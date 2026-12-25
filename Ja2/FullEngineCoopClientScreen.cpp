@@ -9,6 +9,7 @@
 #include "CoopClientCountry.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientSpeech.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -1263,24 +1264,38 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	return true;
 }
 
-// An NPC the merc can talk to (stock's IsValidTalkableNPC for the talk
-// cursor): a named, friendly, conscious actor of another team on the merc's
-// level, at any distance. A click beyond the talk radius has the authority
-// walk the merc up first, as stock's does (11.8). A public preflight only; the
-// authority rechecks everything.
+// Townspeople and militia without a name of their own say one line in a box
+// (GetCivType's grown-ups and children).
+bool SaysALine(const TacticalActorSnapshot& actor) noexcept
+{
+	if (actor.team != CIV_TEAM && actor.team != MILITIA_TEAM) return false;
+	switch (actor.presentation.bodyType)
+	{
+		case REGMALE: case BIGMALE: case STOCKYMALE: case REGFEMALE: case FATCIV: case MANCIV: case MINICIV:
+		case DRESSCIV: case CRIPPLECIV: case HATKIDCIV: case KIDCIV: return true;
+		default: return false;
+	}
+}
+
+// Somebody the merc can talk to (stock's IsValidTalkableNPC for the talk
+// cursor): a friendly, conscious actor of another team on the merc's level who
+// has a name or a line to say, at any distance. A click beyond the talk radius
+// has the authority walk the merc up first, as stock's does (11.8). A public
+// preflight only; the authority rechecks everything.
 bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
 	const TacticalActorSnapshot& actor, bool escorted = false) noexcept
 {
-	return snapshot.dimensions().columns > 0 && actor.id != merc.id && (actor.team != merc.team || escorted) && actor.profile &&
+	return snapshot.dimensions().columns > 0 && actor.id != merc.id && (actor.team != merc.team || escorted) && (actor.profile || SaysALine(actor)) &&
 		!actor.hostileToPlayerTeam && actor.active && actor.inSector && actor.life >= 15 && actor.level == merc.level;
 }
 
-// A talkable NPC within four tiles of the merc (stock's talk radius, where a
+// A talkable NPC with a name within four tiles of the merc (stock's talk radius, where a
 // talk or a give needs no walk); the squared distance.
 bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
 	const TacticalActorSnapshot& actor, std::int64_t& distance) noexcept
 {
 	if (!Talkable(snapshot, merc, actor)) return false;
+	if (!actor.profile) return false;
 	const std::int64_t columns = snapshot.dimensions().columns;
 	const std::int64_t dx = actor.grid % columns - merc.grid % columns;
 	const std::int64_t dy = actor.grid / columns - merc.grid / columns;
@@ -1324,11 +1339,28 @@ bool TalkPanelGiveDue = false;
 bool TalkPanelDrawn = false;
 FullEngineCoopClientTalkPanelView TalkPanelShown;
 std::array<wchar_t, 32> TalkPanelName{};
-std::array<wchar_t, CoopSession::CoopConversationQuoteUnits + 1> TalkPanelQuote{};
 
+CoopSession::CoopConversation TalkPanelLast; // as it stood while the server had it open
+bool TalkPanelLinePressed = false;           // the left button went down on the panel while it talked
+
+// The authority's conversation. Its lines run at each player's own pace, so the
+// panel talks as long as a line of it is said here, and stands until the last one
+// is through even when the authority has closed it.
 bool OpenConversation(CoopSession::CoopConversation& conversation) noexcept
 {
-	return GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation != 0;
+	const bool talking = CoopClientPanelTalks();
+	const bool known = GetFullEngineCoopClientRuntime().conversation(conversation);
+	if (known && conversation.conversation != 0)
+	{
+		TalkPanelLast = conversation;
+		conversation.speaking = conversation.speaking || talking;
+		return true;
+	}
+	if (!known || conversation.question || !talking) TalkPanelLast = {};
+	if (!TalkPanelLast.conversation) return false;
+	conversation = TalkPanelLast;
+	conversation.speaking = true;
+	return true;
 }
 
 // Follows the authority's conversation; true while one is open. A new one
@@ -1345,7 +1377,7 @@ bool SynchronizeTalkPanel(const FullEngineCoopClientPresentationView* presentati
 	{
 		TalkPanelGiveDue = !open && TalkPanelGiveConversation == TalkPanelConversation;
 		TalkPanelConversation = 0;
-		TalkPanelDonePressed = false;
+		TalkPanelDonePressed = TalkPanelLinePressed = false;
 	}
 	if (!open)
 	{
@@ -1395,10 +1427,12 @@ void AnswerTalkPanel(const CoopSession::CoopConversation& conversation, std::uin
 // While a conversation is open the panel takes every event. Esc leaves when
 // released, as HandleTalkingMenuEscape (stock acts on KEY_UP). A row answers
 // when the left button is released over it: MSYS sends LBUTTON_UP to the
-// region under the mouse, wherever the press was. Done leaves when released
-// where it was pressed, as stock's buttons do. Row 4 is stock's Give for an
-// NPC who deals in nothing: the panel closes and the merc's inventory panel
-// opens (dealers' buy and sell come with 11.27b).
+// region under the mouse, wherever the press was; the name asks who they are.
+// Done leaves when released where it was pressed, as stock's buttons do. Row 4
+// is stock's Give for an NPC who deals in nothing: the panel closes, the NPC
+// waits and the merc's inventory panel opens (dealers' buy and sell come with
+// 11.27b). While the panel talks, a click on it or on its words ends the line
+// (TalkPanelBaseRegionClickCallback, TextRegionClickCallback).
 bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
 {
 	CoopSession::CoopConversation conversation;
@@ -1416,19 +1450,23 @@ bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientController
 		break;
 	case LEFT_BUTTON_DOWN:
 		TalkPanelDonePressed = state.doneEnabled && TalkPanel.doneAt(x, y);
+		TalkPanelLinePressed = CoopClientPanelTalks() && TalkPanel.over(x, y);
 		break;
 	case LEFT_BUTTON_UP:
 	{
 		const std::int32_t row = TalkPanel.rowAt(x, y);
-		if (state.rowsEnabled && row >= 0)
+		if (TalkPanelLinePressed && TalkPanel.over(x, y)) (void)EndCoopClientLine();
+		else if (state.rowsEnabled && row >= 0)
 		{
 			if (static_cast<std::size_t>(row) == TalkPanelGiveRow)
-				AnswerTalkPanel(conversation, CoopSession::TacticalConverseLeave, view, true);
+				AnswerTalkPanel(conversation, CoopSession::TacticalConverseGive, view, true);
 			else AnswerTalkPanel(conversation, TalkPanelRowApproaches[static_cast<std::size_t>(row)], view);
 		}
+		else if (state.rowsEnabled && TalkPanel.nameAt(x, y))
+			AnswerTalkPanel(conversation, CoopSession::TacticalConverseWhoAreYou, view);
 		else if (TalkPanelDonePressed && state.doneEnabled && TalkPanel.doneAt(x, y))
 			AnswerTalkPanel(conversation, CoopSession::TacticalConverseLeave, view);
-		TalkPanelDonePressed = false;
+		TalkPanelDonePressed = TalkPanelLinePressed = false;
 		break;
 	}
 	default:
@@ -1752,6 +1790,10 @@ bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept
 	const TacticalEntityId npc = TalkTargetUnderMouse(view);
 	if (!npc.valid()) return false;
 	TalkCursor = false;
+	// Stock's click on somebody without a name takes the last box away first
+	// (HandleTalkInit), and only the next one makes them talk.
+	const auto* const person = view.snapshot->find(npc);
+	if (person != nullptr && !person->profile && EndCoopClientBox()) return true;
 	FullEngineCoopClientIntentRequest request;
 	request.actor = Controller.selectedActor();
 	request.payload = CoopSession::TalkTacticalIntent{npc};
@@ -3802,6 +3844,20 @@ void AttachSkills() noexcept
 	AttachCoopClientSkills(hands);
 }
 
+// Esc ends a spoken line when it has nothing else to end; Backspace always does,
+// as in stock (Turn Based Input.cpp).
+bool EscapeEndsALine() noexcept
+{
+	CoopSession::CoopConversation conversation;
+	if (OpenConversation(conversation)) return true;
+	return !Controller.inventoryOpen() && Controller.actionCursor() == ActionCursor::None &&
+		!Controller.targetingAttack() && !Controller.throwTargeting() && !Controller.enteringDestination() &&
+		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !Controller.aidTargeting() &&
+		!LookCursorUp() && !TalkCursorUp() && !AutoBandageRunning() && !HandOverInput.armed() &&
+		!CoopClientOverheadMapOpen() && !CoopClientSkillBoxUp() && !CoopClientMilitiaMenuUp() &&
+		!RetirementConfirmation.pending();
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -3818,6 +3874,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			RetirementConfirmation.cancel();
 			continue;
 		}
+		if (HandleCoopClientSpeechInput(event, EscapeEndsALine())) continue;
 		if (HandleTalkPanelInput(event, view))
 		{
 			RetirementConfirmation.cancel();
@@ -4076,7 +4133,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					if (GiveRobotHeldItem(presentation, view, hovered)) {}
 					else if (teammate)
 						(void)Submit(Controller.passHeldItem(view, hovered), view);
-					else if (npc.valid())
+					else if (const auto* const person = npc.valid() ? view.snapshot->find(npc) : nullptr;
+						person != nullptr && person->profile)
 						(void)Submit(Controller.giveHeldItem(view, npc), view);
 					else if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
 						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
@@ -7883,6 +7941,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	if (OpenConversation(conversation)) return input;
 	// Stock's plain arrow on its overhead map too.
 	if (CoopClientOverheadMapOpen()) return input;
+	// And over the boxes people speak in.
+	if (OverCoopClientSpeech(gusMouseXPos, gusMouseYPos)) return input;
 	// The tactical presentation is ready only while the tactical view is
 	// shown (the world unloads for the map).
 	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
@@ -8327,6 +8387,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	if (!presentationReady)
 	{
 		RenderWaiting(runtime);
+		RenderCoopClientSpeech(true);
 		(void)RenderCampaignComplete(runtime);
 		RenderCampaignBox(false);
 		InvalidateScreen();
@@ -8337,6 +8398,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation);
+	RenderCoopClientSpeech(false);
 	(void)RenderCampaignComplete(runtime);
 	RenderCampaignBox(true);
 	InvalidateScreen();
@@ -8371,11 +8433,10 @@ bool RenderTalkPanel() noexcept
 	TalkPanelShown.name = TalkPanelName.data();
 	for (std::size_t row = 0; row < TalkPanelRows; ++row) TalkPanelShown.words[row] = zTalkMenuStrings[row];
 	TalkPanelShown.done = zDialogActions[0];
-	TalkPanelQuote = {};
-	for (std::size_t i = 0; i < conversation.quoteLength && i < CoopSession::CoopConversationQuoteUnits; ++i)
-		TalkPanelQuote[i] = static_cast<wchar_t>(conversation.quote[i]);
-	TalkPanelShown.quote = TalkPanelQuote.data();
-	TalkPanelShown.speaking = conversation.speaking;
+	// The line said here now: its words beside the panel, and the face that says it.
+	const CoopClientPanelSpeech said = CoopClientPanelLine();
+	TalkPanelShown.quote = said.text;
+	TalkPanelShown.speaking = said.text != nullptr;
 	const auto use = runtime.conversationUse(conversation);
 	TalkPanelShown.state = TalkPanelStateFor(use != CoopSession::CoopConversationUse::None,
 		conversation.speaking, use == CoopSession::CoopConversationUse::Leave);
@@ -8384,9 +8445,18 @@ bool RenderTalkPanel() noexcept
 	TalkPanelShown.litRow = TalkPanel.rowAt(mouseX, mouseY);
 	TalkPanelShown.doneLit = TalkPanel.doneAt(mouseX, mouseY);
 	TalkPanelShown.donePressed = TalkPanelDonePressed && TalkPanelShown.doneLit;
+	TalkPanelShown.nameLit = TalkPanelShown.state.rowsEnabled && TalkPanel.nameAt(mouseX, mouseY);
 	if (havePresentation && presentation.snapshot != nullptr)
 		if (const auto* npc = presentation.snapshot->find(conversation.npc))
 			TalkPanelShown.face = npc->presentation.portrait;
+	if (said.face.family && said.speaker == conversation.npc)
+	{
+		TalkPanelShown.face.family = static_cast<TacticalPortraitFamily>(said.face.family);
+		TalkPanelShown.face.faceIndex = said.face.index;
+		TalkPanelShown.variant = said.face.variant;
+		TalkPanelShown.spots = said.face.bigSpots;
+		TalkPanelShown.frames = said.frames;
+	}
 	TalkPanel.render(&TalkPanelShown);
 	TalkPanelDrawn = TalkPanel.drawn().shown;
 	return true;
@@ -8473,6 +8543,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 
 void RenderFullEngineCoopClientBoxes() noexcept
 {
+	RenderCoopClientSpeech(false);
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderCoopClientSkills();
@@ -8515,6 +8586,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AttachSquadOrders();
 	AttachSkills();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
+	ServeCoopClientSpeech();
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
@@ -8529,6 +8601,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; bool leader = false;
 			const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
 			(void)CaptureFullEngineCoopClientMeanwhileControls(sceneControls);
+			if (HandleCoopClientSpeechInput(event, false)) continue;
 			KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);
 			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, false);
 			const auto answer = FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,
@@ -8707,6 +8780,14 @@ void HandleFullEngineCoopClientInput() noexcept
 			// leave-server confirmation.
 			if (event.usEvent == KEY_DOWN && event.usParam == ESC && !MapContract.confirming() &&
 				MapAssign.message() == FullEngineCoopClientMapAssign::Message::None && EndMapNote())
+			{
+				RetirementConfirmation.cancel();
+				continue;
+			}
+			// Then a line somebody says: Esc and Backspace end it, and so does a click
+			// on its box, which lies over the map.
+			if (HandleCoopClientSpeechInput(event, !MapContract.confirming() &&
+				MapAssign.message() == FullEngineCoopClientMapAssign::Message::None))
 			{
 				RetirementConfirmation.cancel();
 				continue;

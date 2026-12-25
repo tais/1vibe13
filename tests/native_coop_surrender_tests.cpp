@@ -14,9 +14,16 @@
 #include "mapscreen.h"
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopNativePrompt.h"
+#include "DedicatedCoopConversation.h"
+#include "DedicatedCoopSpeech.h"
+#include "Dialogue Control.h"
+#include "Points.h"
+#include "SpokenLineObserver.h"
 #include "Animation Control.h"
 #include "DedicatedServerOptions.h"
 #include "GameContext.h"
+#include "GameSettings.h"
+#include "NPC.h"
 #include "TacticalActor.h"
 #include "TacticalActorRouteExecution.h"
 #include "SoldierRepository.h"
@@ -30,6 +37,7 @@
 #include "Game Clock.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
+#include "TacticalActorStateFlags.h"
 #include "Strategic Movement.h"
 #include "StrategicGroupHost.h"
 #include "ai.h"
@@ -50,6 +58,7 @@
 #include "screenids.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <chrono>
+#include <array>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -673,10 +682,199 @@ int TestNativePrompts()
 	std::puts(failures ? "native co-op prompts: FAIL" : "native co-op prompts: PASS");
 	return failures ? 1 : 0;
 }
+
+// The chapter Speech as one player gets it from the server.
+struct SpeechPages
+{
+	explicit SpeechPages(std::uint8_t player) { view.player[0] = player; view.tactical = true; }
+	void look()
+	{
+		WriteDedicatedCoopSpeech(view, book);
+		CoopSession::TransportPeer line; line.value = 1;
+		book.flush(line, 1, [this](const std::uint8_t* bytes, std::size_t size) {
+			CoopSession::CoopBookPage page;
+			if (CoopSession::DecodeCoopBookPage(bytes, size, page)) pages[page.number] = page.bytes;
+			return true;
+		});
+	}
+	CoopSession::CoopSpeechHead head() const
+	{
+		CoopSession::CoopSpeechHead head;
+		(void)CoopSession::ReadCoopSpeechHead(pages[CoopSession::CoopSpeechHeadPage], head);
+		return head;
+	}
+	CoopSession::CoopSpokenLine line(std::uint32_t number) const
+	{
+		CoopSession::CoopSpokenLine line;
+		if (!CoopSession::ReadCoopSpokenLine(pages[CoopSession::CoopSpeechPageOf(number)], line) || line.number != number) return {};
+		return line;
+	}
+	CoopSession::CoopBookOutcome end(std::uint32_t number) const
+	{
+		CoopSession::CoopBookOrder order; CoopSession::CoopBookWriter bytes;
+		CoopSession::WriteCoopEndLine(number, bytes);
+		order.kind = CoopSession::CoopEndLineOrder; order.bytes = bytes.bytes();
+		return RunDedicatedCoopEndLine(view, order).outcome;
+	}
+	CoopSession::CoopBookOutcome mute(TacticalEntityId merc, bool quiet) const
+	{
+		CoopSession::CoopBookOrder order; CoopSession::CoopBookWriter bytes;
+		CoopSession::WriteCoopMuteMerc(merc, quiet, bytes);
+		order.kind = CoopSession::CoopMuteMercOrder; order.bytes = bytes.bytes();
+		return RunDedicatedCoopMuteMerc(view, order).outcome;
+	}
+	std::vector<TacticalEntityId> muted() const
+	{
+		std::vector<TacticalEntityId> mercs;
+		(void)CoopSession::ReadCoopMutedMercs(pages[CoopSession::CoopSpeechMutedPage], mercs);
+		return mercs;
+	}
+	CoopSession::CoopBookView view;
+	CoopSession::CoopBookPublisher book;
+	std::array<std::vector<std::uint8_t>, 256> pages;
+};
+
+// What stock says on a dedicated server reaches the players, and a merc talks to people without a name.
+int TestSpeech()
+{
+	MessageHistory history;
+	if (!history.start()) return 1;
+	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(options);
+	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
+	SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(41);
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+	gbPlayerNum = OUR_TEAM; is_networked = is_client = is_server = false;
+	gusSelectedSoldier = NOBODY;
+	for (auto& team : gTacticalStatus.Team) { team.bFirstID = SoldierID{1}; team.bLastID = SoldierID{0}; }
+	gTacticalStatus.Team[OUR_TEAM].bFirstID = gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{0};
+
+	auto& merc = *repository.resolve(0);
+	merc.identity().id() = SoldierID{0}; merc.identity().incarnation() = 101; merc.identity().profile() = 21;
+	merc.identity().bodyType() = REGMALE; merc.roster().active() = merc.roster().inSector() = TRUE;
+	merc.roster().team() = OUR_TEAM; merc.roster().side() = 0;
+	merc.deployment().setSector(9, 1, 0); merc.position().gridNo() = 80 * WORLD_COLS + 80;
+	merc.vitals().health() = 71; merc.vitals().maximumHealth() = 88;
+	merc.vitals().breath() = 60; merc.vitals().maximumBreath() = 90;
+	merc.actionPoints().current() = 50;
+	SetProfileName(merc.identity().name(), L"Scully");
+	gMercProfiles[21].ubFaceIndex = 21;
+	CHECK(AdoptJa2TacticalEntity(merc), "native merc adopted");
+	auto& person = *repository.resolve(200);
+	person.identity().id() = SoldierID{200}; person.identity().incarnation() = 9; person.identity().profile() = NO_PROFILE;
+	person.identity().bodyType() = FATCIV; person.roster().active() = person.roster().inSector() = TRUE;
+	person.roster().team() = CIV_TEAM; person.roster().side() = 0; person.aiBehavior().neutral() = TRUE;
+	person.awareness().visibility() = TRUE; person.animationPlayback().state() = STANDING;
+	person.deployment().setSector(9, 1, 0); person.position().gridNo() = 80 * WORLD_COLS + 84;
+	person.vitals().health() = person.vitals().maximumHealth() = 40;
+	CHECK(AdoptJa2TacticalEntity(person), "native townsman adopted");
+	if (failures) return 1;
+	const TacticalEntityId mercId = GetJa2TacticalEntityId(merc), personId = GetJa2TacticalEntityId(person);
+
+	// The lines.
+	CHECK(VoicesPlayElsewhere(), "a dedicated server plays no voices");
+	SpeechPages one{1}, two{2};
+	one.look();
+	SpokenLineStarted(DIALOGUE_TACTICAL_UI, 3, 21, &merc, L"Nobody listens yet.", 1500);
+	one.look();
+	CHECK(!one.head().newest, "nothing is told while nobody serves the players");
+	BindDedicatedCoopSpeech();
+	(void)NoteVoiceElsewhere("SPEECH\\not_there.wav", TRUE);
+	SpokenLineStarted(DIALOGUE_TACTICAL_UI, 3, 21, &merc, L"Hello.", 1500);
+	one.look(); two.look();
+	auto line = one.line(1);
+	CHECK(one.head().newest == 1 && two.line(1).text == line.text && line.text == L"\"Hello.\"", "both players get the same line");
+	CHECK(line.kind == CoopSession::CoopLineKind::Merc && line.name == L"Scully" && line.speaker == mercId && line.profile == 21 &&
+		line.milliseconds == 1500 && line.voices.empty(), "with the speaker and the time, and no voice file that is not there");
+	CHECK(line.here && line.life == 71 && line.lifeMax == 88 && line.breath == 60 && line.breathMax == 90 && line.place.empty() &&
+		line.face.family == 1 && line.face.index == 21, "and their face and bars");
+	CHECK(one.end(1) == CoopSession::CoopBookOutcome::Applied && one.end(7) == CoopSession::CoopBookOutcome::Applied,
+		"one player ends the line for themselves");
+	SpokenLineEnded(5, TRUE);
+	one.look();
+	CHECK(!one.head().cut(1), "another face's end is not this line's");
+	SpokenLineEnded(3, TRUE);
+	one.look(); two.look();
+	CHECK(one.head().cut(1) && two.head().cut(1), "a line that is broken off stops everywhere");
+	SpokenLineStarted(DIALOGUE_SHOPKEEPER_UI, 4, 57, nullptr, L"What do you want?", 900);
+	SpokenLineStarted(DIALOGUE_CONTACTPAGE_UI, 4, 22, nullptr, L"This is me.", 900);
+	one.look();
+	CHECK(one.head().newest == 1, "the shop and the laptop have pages of their own");
+	SpokenBoxShown(&person, L"\"Good day.\"", 2000, 30);
+	one.look();
+	line = one.line(2);
+	CHECK(line.kind == CoopSession::CoopLineKind::Box && line.speaker == personId && line.text == L"\"Good day.\"" &&
+		line.grid == person.position().gridNo() && line.raise == 30, "a box stands over whoever says it");
+	SpokenBoxEnded(FALSE);
+	one.look();
+	CHECK(!one.head().cut(2), "a box that ran out was not broken off");
+
+	// Stock's mute button.
+	CHECK(one.mute(mercId, true) == CoopSession::CoopBookOutcome::Refused && !(merc.status().flags() & SOLDIER_MUTE),
+		"nobody silences another player's merc");
+	one.view.mercs = {mercId};
+	told.clear();
+	CHECK(one.mute(mercId, true) == CoopSession::CoopBookOutcome::Applied && (merc.status().flags() & SOLDIER_MUTE) && told.size() == 1,
+		"a player silences their own, and stock says so");
+	one.look();
+	CHECK(one.muted() == std::vector<TacticalEntityId>{mercId}, "every client knows who is silent");
+	CHECK(one.mute(mercId, true) == CoopSession::CoopBookOutcome::Applied && told.size() == 1 &&
+		one.mute(mercId, false) == CoopSession::CoopBookOutcome::Applied && !(merc.status().flags() & SOLDIER_MUTE), "and lets them speak again");
+	UnbindDedicatedCoopSpeech();
+
+	// A merc's answer about their contract: the words stay, the map screen's lock does not.
+	DialogueQueueSummary queued{};
+	EmptyDialogueQueue();
+	const auto lock = [](UINT32 on) { (void)SpecialCharacterDialogueEvent(DIALOGUE_SPECIAL_EVENT_LOCK_INTERFACE, on, MAP_SCREEN, 0, 0, 0); };
+	lock(0);
+	lock(1);
+	(void)CharacterDialogue(21, QUOTE_ACCEPT_CONTRACT_RENEWAL, 3, DIALOGUE_TACTICAL_UI, TRUE, FALSE);
+	lock(0);
+	CHECK(DialogueQueueLength() == 4, "stock queues the answer between two locks");
+	KeepDialogueQueueWords(1);
+	CHECK(DialogueQueueLength() == 2 && SummarizeDialogueQueue(&queued) &&
+		queued.specialFlags == DIALOGUE_SPECIAL_EVENT_LOCK_INTERFACE, "what somebody else queued before stays as it was");
+	KeepDialogueQueueWords(0);
+	CHECK(DialogueQueueLength() == 1 && SummarizeDialogueQueue(&queued) && !queued.specialFlags &&
+		queued.quote == QUOTE_ACCEPT_CONTRACT_RENEWAL && queued.character == 21, "and the answer is there to be said");
+	EmptyDialogueQueue();
+
+	// Talking to somebody without a name, also in a battle. Stock's screen
+	// options for people who can be captured stay out of it.
+	gSkillTraitValues.fCOTurncoats = FALSE;
+	gGameExternalOptions.fEnemyCanSurrender = gGameExternalOptions.fPlayerCanAsktoSurrender = FALSE;
+	using Code = DedicatedCoopTalkCode;
+	SimulationCommand order = StopMovementCommand{mercId, SimulationCommandSource::NetworkPeer};
+	const auto talk = [&]() { return PrepareDedicatedCoopTalk(mercId, personId, order); };
+	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "a townsman without a name answers");
+	APBPConstants[AP_TALK] = 6;
+	gGameExternalOptions.ubStraightSightRange = 13;
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	CHECK(talk() == Code::Prepared, "in a battle too");
+	merc.actionPoints().current() = 5;
+	CHECK(talk() == Code::TooFewPoints, "for stock's points");
+	merc.actionPoints().current() = 50;
+	person.position().gridNo() = 80 * WORLD_COLS + 80 + TACTICAL_RANGE;
+	CHECK(TACTICAL_RANGE > NPC_TALK_RADIUS && talk() == Code::OutOfRange, "nobody walks up to talk in the middle of a battle");
+	person.roster().team() = MILITIA_TEAM; person.identity().bodyType() = REGMALE;
+	CHECK(talk() == Code::Prepared, "the militia hear a merc from farther away");
+	person.position().gridNo() += 1;
+	CHECK(talk() == Code::OutOfRange, "but not from anywhere");
+	person.roster().team() = CIV_TEAM; person.position().gridNo() = 80 * WORLD_COLS + 84;
+	person.aiBehavior().neutral() = FALSE; person.roster().side() = 1;
+	CHECK(talk() == Code::TargetUnavailable, "an enemy is not talked to");
+	person.aiBehavior().neutral() = TRUE; person.roster().team() = CREATURE_TEAM;
+	CHECK(talk() == Code::TargetUnavailable, "nor is a creature");
+	history.stop();
+	if (failures) return 1;
+	std::puts("native co-op speech tests passed");
+	return 0;
+}
 }
 
 int main(int argc, char** argv)
 {
+	if (argc == 2 && std::strcmp(argv[1], "--speech") == 0) return TestSpeech();
 	if (argc == 2 && std::strcmp(argv[1], "--native-prompts") == 0) return TestNativePrompts();
 	if (argc == 2 && std::strcmp(argv[1], "--creatures") == 0) return TestCreatureAttack();
 	if (argc == 2 && std::strcmp(argv[1], "--assignments") == 0) return TestAssignments();

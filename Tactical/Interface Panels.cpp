@@ -4902,6 +4902,20 @@ void BtnTalkCallback(GUI_BUTTON *btn,INT32 reason)
 
 }
 
+void MuteMerc( TacticalActor *pSoldier, BOOLEAN fMute )
+{
+	if ( fMute )
+	{
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_ON_STR ], pSoldier->identity().name() );
+		pSoldier->status().flags() |= ( SOLDIER_MUTE );
+	}
+	else
+	{
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_OFF_STR ], pSoldier->identity().name() );
+		pSoldier->status().flags() &= ( ~SOLDIER_MUTE );
+	}
+}
+
 void BtnMuteCallback(GUI_BUTTON *btn,INT32 reason)
 {
 	if (!(btn->uiFlags & BUTTON_ENABLED))
@@ -4909,16 +4923,7 @@ void BtnMuteCallback(GUI_BUTTON *btn,INT32 reason)
 
 	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
-		if ( GetSMCurrentMerc()->status().flags() & SOLDIER_MUTE )
-		{
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_OFF_STR ], GetSMCurrentMerc()->identity().name() );
-			GetSMCurrentMerc()->status().flags() &= ( ~SOLDIER_MUTE );
-		}
-		else
-		{
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_ON_STR ], GetSMCurrentMerc()->identity().name() );
-			GetSMCurrentMerc()->status().flags() |= ( SOLDIER_MUTE );
-		}
+		MuteMerc( GetSMCurrentMerc(), !( GetSMCurrentMerc()->status().flags() & SOLDIER_MUTE ) );
 	}
 
 }

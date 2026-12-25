@@ -274,6 +274,19 @@ bool DedicatedCoopTacticalJa2LiveState::prepareTalk(const CoopSession::PeerIdent
 	return true;
 }
 
+CoopSession::CoopTacticalIntentReceiptReason DedicatedCoopTacticalJa2LiveState::refusedTalkReason(
+	TacticalEntityId actor, TacticalEntityId target) const noexcept
+{
+	using Reason = CoopSession::CoopTacticalIntentReceiptReason;
+	SimulationCommand unused = StopMovementCommand{actor, SimulationCommandSource::NetworkPeer};
+	switch (onMainThread() ? PrepareDedicatedCoopTalk(actor, target, unused) : DedicatedCoopTalkCode::WorldUnavailable)
+	{
+		case DedicatedCoopTalkCode::TooFewPoints: return Reason::NotEnoughPoints;
+		case DedicatedCoopTalkCode::NoPath: return Reason::NoPath;
+		default: return Reason::GameplayRejected;
+	}
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareConverse(const CoopSession::PeerIdentity& peer,
 	TacticalEntityId actor, std::uint32_t conversation, std::uint8_t approach,
 	std::uint64_t worldGeneration, AuthoritativeConverseCommand& command) const noexcept

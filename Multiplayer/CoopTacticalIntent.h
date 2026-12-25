@@ -152,10 +152,18 @@ struct TalkTacticalIntent
 };
 
 // Answer the open conversation: a stock approach (1 friendly, 2 direct,
-// 3 threaten, 4 recruit, 5 repeat) or 0 to leave it. Bound to the exact
-// replicated conversation identity; CoopConversationUseFor says who may.
+// 3 threaten, 4 recruit, 5 repeat, 9 who are you: a click on the name), 28 to
+// leave it and give the waiting person something, or 0 to leave it. Bound to the
+// exact replicated conversation identity; CoopConversationUseFor says who may.
 inline constexpr std::uint8_t TacticalConverseLeave = 0;
 inline constexpr std::uint8_t MaximumTacticalConverseApproach = 5;
+inline constexpr std::uint8_t TacticalConverseWhoAreYou = 9;
+inline constexpr std::uint8_t TacticalConverseGive = 28;
+constexpr bool ValidTacticalConverseApproach(std::uint8_t approach) noexcept
+{
+	return approach <= MaximumTacticalConverseApproach || approach == TacticalConverseWhoAreYou ||
+		approach == TacticalConverseGive;
+}
 struct ConverseTacticalIntent
 {
 	std::uint32_t conversation = 0;

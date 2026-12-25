@@ -89,18 +89,12 @@ inline CoopSession::CoopMessageLine FullEngineCoopClientLocalLine(
 	return line;
 }
 
-// Stock's MSG_DIALOG: what a person says.
-inline constexpr std::uint8_t FullEngineCoopClientDialoguePriority = 1;
-
 // Stock shows in tactical what ScreenMsg wrote while time was not compressed.
 // What a person says stands only in the map screen's list, and in tactical in
-// a box beside the face. The co-op client has no such box yet, so the words
-// still stand among the lines, but not while the talk panel shows them.
-inline bool FullEngineCoopClientLineInTactical(const CoopSession::CoopMessageLine& line, bool talking) noexcept
+// a box beside the face (CoopClientSpeech.h).
+inline bool FullEngineCoopClientLineInTactical(const CoopSession::CoopMessageLine& line) noexcept
 {
-	if (line.route == CoopSession::CoopMessageRoute::TacticalAndMapList) return true;
-	return line.route == CoopSession::CoopMessageRoute::MapList &&
-		line.priority == FullEngineCoopClientDialoguePriority && !talking;
+	return line.route == CoopSession::CoopMessageRoute::TacticalAndMapList;
 }
 
 // Gives every line to stock's queue once, in order of arrival.
@@ -136,7 +130,7 @@ public:
 	// client's own line is the newer. Returns how many were shown.
 	template <typename Show>
 	std::size_t feed(const CoopSession::CoopMessageHistory& history,
-		const FullEngineCoopClientLocalMessages& local, bool talking, Show show) noexcept
+		const FullEngineCoopClientLocalMessages& local, Show show) noexcept
 	{
 		follow(history);
 		std::size_t server = 0, mine = 0, shown = 0;
@@ -154,7 +148,7 @@ public:
 			}
 			given_ = history.number(server);
 			const CoopSession::CoopMessageHistoryEntry& entry = history.at(server++);
-			if (!FullEngineCoopClientLineInTactical(entry.line, talking)) continue;
+			if (!FullEngineCoopClientLineInTactical(entry.line)) continue;
 			show(entry.line, entry.sequence);
 			++shown;
 		}

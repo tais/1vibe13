@@ -243,6 +243,13 @@ target_include_directories(full_engine_coop_client_map_routes_tests PRIVATE
 target_compile_features(full_engine_coop_client_map_routes_tests PRIVATE cxx_std_17)
 add_test(NAME full_engine_coop_client_map_routes COMMAND full_engine_coop_client_map_routes_tests)
 
+add_executable(coop_speech_tests coop_speech_tests.cpp)
+target_include_directories(coop_speech_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_speech_tests PRIVATE cxx_std_17)
+add_test(NAME coop_speech COMMAND coop_speech_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

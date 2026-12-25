@@ -48,6 +48,7 @@
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
 #include "DedicatedCoopTacticalPreview.h"
@@ -2862,6 +2863,7 @@ struct DedicatedCoopRuntime::Impl
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			BindDedicatedCoopBattleEvents();
+			BindDedicatedCoopSpeech();
 			admissionConfigured = true;
 		}
 
@@ -5475,6 +5477,7 @@ void DedicatedCoopRuntime::close() noexcept
 	UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);
 	BindDedicatedCoopMercOwners(nullptr);
 	UnbindDedicatedCoopBattleEvents();
+	UnbindDedicatedCoopSpeech();
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);

@@ -216,10 +216,10 @@ struct Shown
 };
 
 std::vector<std::u16string> Feed(FullEngineCoopClientMessageFeed& feed, const CoopMessageHistory& history,
-	const FullEngineCoopClientLocalMessages& local, bool talking = false, std::vector<std::uint64_t>* sequences = nullptr)
+	const FullEngineCoopClientLocalMessages& local, std::vector<std::uint64_t>* sequences = nullptr)
 {
 	Shown shown;
-	const std::size_t count = feed.feed(history, local, talking,
+	const std::size_t count = feed.feed(history, local,
 		[&shown](const CoopMessageLine& line, std::uint64_t sequence) { shown(line, sequence); });
 	CHECK(count == shown.texts.size(), "the feed counts what it showed");
 	if (sequences != nullptr) *sequences = shown.sequences;
@@ -275,7 +275,7 @@ void FeedRules()
 	CHECK(!feed.open(*history, *local, 1, 1200 + FullEngineCoopClientMessageLifetimeMs),
 		"the first view starts with empty lines");
 	std::vector<std::uint64_t> sequences;
-	auto shown = Feed(feed, *history, *local, false, &sequences);
+	auto shown = Feed(feed, *history, *local, &sequences);
 	CHECK(shown == std::vector<std::u16string>({u"loading", u"my loading"}) &&
 		sequences == std::vector<std::uint64_t>({2, FullEngineCoopClientLocalMessageSequence}),
 		"a new view shows what came while it was made, and nothing older than stock's ten seconds");
@@ -289,19 +289,18 @@ void FeedRules()
 	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"server 1", u"mine", u"server 2", u"tie"}),
 		"the client's lines stand between the server's in order of arrival, and on a tie after them");
 
-	// Speech: in tactical only while no panel shows the words.
-	const auto speech = Line(u"Speak up.", 1, FullEngineCoopClientDialoguePriority, CoopMessageRoute::MapList);
-	CHECK(FullEngineCoopClientLineInTactical(speech, false) && !FullEngineCoopClientLineInTactical(speech, true),
-		"what a person says is not shown twice");
-	CHECK(FullEngineCoopClientLineInTactical(Line(u"hit"), true), "every line of ScreenMsg is");
-	CHECK(!FullEngineCoopClientLineInTactical(Line(u"arrived", 1, 0, CoopMessageRoute::MapListWithBeep), false) &&
-		!FullEngineCoopClientLineInTactical(Line(u"note", 1, 0, CoopMessageRoute::MapList), false),
+	// Speech has a box of its own in tactical (MSG_DIALOG is 1).
+	const auto speech = Line(u"Speak up.", 1, 1, CoopMessageRoute::MapList);
+	CHECK(!FullEngineCoopClientLineInTactical(speech), "what a person says is not shown twice");
+	CHECK(FullEngineCoopClientLineInTactical(Line(u"hit")), "every line of ScreenMsg is");
+	CHECK(!FullEngineCoopClientLineInTactical(Line(u"arrived", 1, 0, CoopMessageRoute::MapListWithBeep)) &&
+		!FullEngineCoopClientLineInTactical(Line(u"note", 1, 0, CoopMessageRoute::MapList)),
 		"what stock writes only in the map screen's list stays there");
 	ledger->append(speech);
 	ledger->append(Line(u"after"));
 	history->merge(ledger->value(), 23000);
-	CHECK(Feed(feed, *history, *local, true) == std::vector<std::u16string>({u"after"}) &&
-		Feed(feed, *history, *local, false).empty(), "a line passed over in a conversation does not come back");
+	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"after"}) &&
+		Feed(feed, *history, *local).empty(), "and does not come back later");
 
 	// More lines of its own than the client keeps: the newest, none twice.
 	for (std::size_t i = 0; i < FullEngineCoopClientLocalMessages::Capacity + 3; ++i) local->add(Line(u"again"), 24000);
@@ -447,7 +446,7 @@ void OwnLines()
 		history.at(1).line.text[0] == u'o' && history.at(2).sequence == 2 && history.missed() == 0 &&
 		history.changes() == before + 2, "the server's next line follows it and nothing is missed");
 	std::vector<std::uint64_t> sequences;
-	CHECK(Feed(feed, history, *local, false, &sequences) == std::vector<std::u16string>({u"own", u"server 2"}) &&
+	CHECK(Feed(feed, history, *local, &sequences) == std::vector<std::u16string>({u"own", u"server 2"}) &&
 		sequences == std::vector<std::uint64_t>({FullEngineCoopClientLocalMessageSequence, 2}) &&
 		Feed(feed, history, *local).empty(), "in a sector it shows with the others, once");
 	// Once is what V prints at most.

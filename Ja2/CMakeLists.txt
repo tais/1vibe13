@@ -62,6 +62,8 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientAtmosphere.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSkills.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSkills.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSpeech.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSpeech.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAssignment.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAssignments.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientAssignments.cpp"

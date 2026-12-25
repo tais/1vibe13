@@ -97,6 +97,7 @@
 #include "worldman.h"
 #include "World Tile Map.h"
 #include "ai.h"
+#include "Soldier Profile.h"
 
 extern BOOLEAN gfAutofireInitBulletNum;
 extern BOOLEAN gfDedicatedServer;
@@ -1646,9 +1647,18 @@ namespace
 		// for that party. The answer's preflight decided who may close it.
 		if (merc.identity().profile() != sourceProfile && approach != 0)
 			return false;
-		if (approach == 0)
+		if (approach == 0 || approach == APPROACH_BUYSELL)
 		{
+			TacticalActor* const person = approach ? FindSoldierByProfileID(npcProfile, FALSE) : nullptr;
 			(void)HandleTalkingMenuEscape(TRUE, FALSE);
+			// Give: the person waits for what the merc brings out of their pockets
+			// (TalkPanelClickCallback).
+			if (person)
+			{
+				person->aiPlanning().nextAction() = AI_ACTION_WAIT;
+				person->aiPlanning().nextActionData() = 10000;
+				if (person->aiPlanning().action() != AI_ACTION_PENDING_ACTION) CancelAIAction(person, TRUE);
+			}
 			return true;
 		}
 		Converse(gTalkPanel.ubCharNum, gubSrcSoldierProfile, static_cast<INT8>(approach), 0);
@@ -3961,7 +3971,7 @@ namespace
 					GetJa2TacticalWorldAdapter().liveTurnIdentity();
 				// Leaving is no action of the merc: stock's Done closes the panel at
 				// any time, also in the enemies' turn or an interrupt.
-				TacticalActor* const merc = value.approach == 0
+				TacticalActor* const merc = value.approach == 0 || value.approach == APPROACH_BUYSELL
 					? ResolveLiveCommandActor(value.soldier)
 					: ResolveCoopAuthorizedLegacyCommandActor(
 						value.soldier, value.source, value.authority);

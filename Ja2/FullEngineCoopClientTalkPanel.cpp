@@ -167,21 +167,25 @@ void FullEngineCoopClientTalkPanel::releaseSubtitle() noexcept
 }
 
 // InitFace's big face: FACES\b<index>.sti (IMPFACES\ for an IMP), and
-// FACES\placeholder.sti when it cannot be loaded. Kept for the next panel
-// with the same face; frame 0 only (the eyes and mouth are not replicated).
-bool FullEngineCoopClientTalkPanel::loadFace(const TacticalPortraitSnapshot& face) noexcept
+// FACES\placeholder.sti when it cannot be loaded; with a letter behind the number
+// for somebody who looks different by now. Kept for the next panel with the same face.
+bool FullEngineCoopClientTalkPanel::loadFace(const TacticalPortraitSnapshot& face, std::uint8_t variant) noexcept
 {
 	// Camouflage paints only the small faces.
-	if (faceTried_ && faceKey_.family == face.family && faceKey_.faceIndex == face.faceIndex) return faceLoaded_;
+	if (faceTried_ && faceKey_.family == face.family && faceKey_.faceIndex == face.faceIndex &&
+		faceVariant_ == variant) return faceLoaded_;
 	if (faceLoaded_) DeleteVideoObjectFromIndex(faceObject_);
 	faceTried_ = true;
 	faceKey_ = face;
+	faceVariant_ = variant;
 	faceLoaded_ = false;
 	facePath_ = {};
 	std::array<char, 32> named{};
 	const bool hasName = face.family != TacticalPortraitFamily::Absent &&
 		std::snprintf(named.data(), named.size(), "%s\\b%02u.sti",
 			face.family == TacticalPortraitFamily::ImpFaces ? "IMPFACES" : "FACES", unsigned(face.faceIndex)) > 0;
+	if (hasName && variant)
+		std::snprintf(named.data(), named.size(), "FACES\\b%02u%c.sti", unsigned(face.faceIndex), int(variant));
 	for (int attempt = hasName ? 0 : 1; attempt < 2 && !faceLoaded_; ++attempt)
 	{
 		const char* file = attempt == 0 ? named.data() : "FACES\\placeholder.sti";
@@ -233,12 +237,10 @@ void FullEngineCoopClientTalkPanel::render(const FullEngineCoopClientTalkPanelVi
 		BltVideoObjectFromIndex(FRAME_BUFFER, Panel, 0, panel.x, panel.y, VO_BLT_SRCTRANSPARENCY, nullptr);
 		SetFont(MILITARYFONT1);
 		SetFontBackground(FONT_MCOLOR_BLACK);
-		// 11.27a: the name answers nothing yet (stock's "who are you"), so it
-		// never lights up.
-		SetFontForeground(static_cast<UINT8>(TalkPanelNameColor));
+		SetFontForeground(static_cast<UINT8>(view->nameLit ? FONT_WHITE : TalkPanelNameColor));
 		SetFontShadow(DEFAULT_SHADOW);
 		Centred(panel.x + TalkPanelNameX, panel.y + TalkPanelNameY, TalkPanelNameWidth, TalkPanelNameHeight, view->name);
-		if (loadFace(view->face))
+		if (loadFace(view->face, view->variant))
 		{
 			// The face's save buffer, copied opaque: frame 0 over black.
 			HVOBJECT picture = nullptr;
@@ -249,6 +251,17 @@ void FullEngineCoopClientTalkPanel::render(const FullEngineCoopClientTalkPanelVi
 					panel.x + TalkPanelFaceX + frame.usWidth, panel.y + TalkPanelFaceY + frame.usHeight, 0);
 				BltVideoObjectFromIndex(FRAME_BUFFER, faceObject_, 0, panel.x + TalkPanelFaceX, panel.y + TalkPanelFaceY,
 					VO_BLT_SRCTRANSPARENCY, nullptr);
+				if (picture->usNumberOfObjects >= CoopClientFaceMoves::PictureFrames)
+				{
+					if (view->frames.eyes)
+						BltVideoObjectFromIndex(FRAME_BUFFER, faceObject_, view->frames.eyes,
+							panel.x + TalkPanelFaceX + view->spots.eyesX, panel.y + TalkPanelFaceY + view->spots.eyesY,
+							VO_BLT_SRCTRANSPARENCY, nullptr);
+					if (view->frames.mouth)
+						BltVideoObjectFromIndex(FRAME_BUFFER, faceObject_, view->frames.mouth,
+							panel.x + TalkPanelFaceX + view->spots.mouthX, panel.y + TalkPanelFaceY + view->spots.mouthY,
+							VO_BLT_SRCTRANSPARENCY, nullptr);
+				}
 				drawn_.face = facePath_;
 			}
 		}
@@ -263,7 +276,7 @@ void FullEngineCoopClientTalkPanel::render(const FullEngineCoopClientTalkPanelVi
 		else if (subtitleBox_ == -1 || subtitleText_ != view->quote)
 		{
 			releaseSubtitle();
-			CHAR16 text[256];
+			CHAR16 text[CoopSession::MaximumCoopSpokenText + 1];
 			Copy(view->quote, text);
 			UINT16 width = 0, height = 0;
 			const INT32 box = PrepareMercPopupBox(-1, BASIC_MERC_POPUP_BACKGROUND, BASIC_MERC_POPUP_BORDER, text,
@@ -349,4 +362,10 @@ bool FullEngineCoopClientTalkPanel::doneAt(std::int32_t x, std::int32_t y) const
 bool FullEngineCoopClientTalkPanel::nameAt(std::int32_t x, std::int32_t y) const noexcept
 {
 	return drawn_.shown && TalkPanelNameRegion(drawn_.panel).contains(x, y);
+}
+
+bool FullEngineCoopClientTalkPanel::over(std::int32_t x, std::int32_t y) const noexcept
+{
+	return drawn_.shown && (TalkPanelBackRegion(drawn_.panel, drawn_.width, drawn_.height).contains(x, y) ||
+		(drawn_.subtitleShown && TalkPanelBackRegion(drawn_.subtitle, drawn_.subtitleWidth, drawn_.subtitleHeight).contains(x, y)));
 }

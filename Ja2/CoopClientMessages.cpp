@@ -60,7 +60,7 @@ void RenderCoopClientMessages(std::uint64_t world, bool talking, bool overheadMa
 		}
 		Open = true;
 	}
-	(void)Feed.feed(*history, *local, talking, Show);
+	(void)Feed.feed(*history, *local, Show);
 	const bool hide = talking || overheadMap;
 	if (hide != Hidden)
 	{
