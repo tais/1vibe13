@@ -17,6 +17,7 @@
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
+#include "Squads.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"

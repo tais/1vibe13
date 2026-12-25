@@ -18,6 +18,7 @@
 #include "Queen Command.h"
 #include "Rotting Corpses.h"
 #include "Soldier Find.h"
+#include "Soldier Profile Constants.h"
 #include "Soldier macros.h"
 #include "strategicmap.h"
 #include "TacticalActor.h"
@@ -336,11 +337,11 @@ CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)
 		case CoopSkill::Drag:
 		{
 			const bool person = use.drag == CoopDragKind::Person, corpse = use.drag == CoopDragKind::Corpse;
-			if (person ? use.what >= NOBODY || !TacticalActorDragging::canDragPerson(merc, SoldierID(static_cast<UINT16>(use.what))) :
+			if (person ? use.what >= NOBODY.i || !TacticalActorDragging::canDragPerson(merc, SoldierID(static_cast<UINT16>(use.what))) :
 				corpse ? use.what > 0x7FFF || !TacticalActorDragging::canDragCorpse(merc, static_cast<std::uint16_t>(use.what)) :
 				!TacticalActorDragging::canDragStructure(merc, use.what)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 			result = TacticalActorSkills::use(merc, skill, person || corpse ? NOWHERE : use.what,
-				static_cast<std::uint32_t>(person ? use.what : corpse ? use.what + NOBODY : 0));
+				static_cast<std::uint32_t>(person ? use.what : corpse ? use.what + NOBODY.i : 0));
 			break;
 		}
 		case CoopSkill::FillCanteens:
