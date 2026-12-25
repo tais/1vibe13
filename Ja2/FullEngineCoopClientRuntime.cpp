@@ -601,6 +601,22 @@ struct FullEngineCoopClientRuntime::Impl
 	unsigned reconnectAttempts = 0;
 	bool reconnectScheduled = false;
 	bool contentManifestCaptured = false;
+
+	// The book's page of mine flags, read once each time it changes; null while
+	// there is none.
+	const CoopSession::CoopMineFlags* mineFlags(const CoopSession::CoopBookStore& book) noexcept
+	{
+		const CoopSession::CoopBookPage* const page = book.page(CoopSession::CoopBookChapter::MineFlags);
+		if (page == nullptr) return nullptr;
+		const std::uint64_t changes = book.changes(CoopSession::CoopBookChapter::MineFlags);
+		if (minePage.revision != changes)
+		{
+			(void)CoopSession::ReadCoopMineFlags(page->bytes, minePage);
+			minePage.revision = changes;
+		}
+		return minePage.worldGeneration != 0 ? &minePage : nullptr;
+	}
+	CoopSession::CoopMineFlags minePage;
 };
 
 FullEngineCoopClientRuntime::FullEngineCoopClientRuntime() noexcept
@@ -1490,6 +1506,24 @@ CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestCamp
 	return impl_->composition->client.requestCampaignAction(request);
 }
 
+const CoopSession::CoopBookStore* FullEngineCoopClientRuntime::book() const noexcept
+{
+	return impl_ && impl_->composition ? &impl_->composition->client.book() : nullptr;
+}
+
+CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::sendBookOrder(std::uint16_t kind,
+	std::uint64_t seen, const std::vector<std::uint8_t>& bytes) noexcept
+{
+	if (!campaignReady() || failed() || selfRetirementPending() || retired())
+		return CoopSession::FullEngineCoopClientResult::InvalidState;
+	return impl_->composition->client.sendBookOrder(kind, seen, bytes);
+}
+
+bool FullEngineCoopClientRuntime::takeBookAnswer(CoopSession::CoopBookAnswer& answer) noexcept
+{
+	return impl_ && impl_->composition && impl_->composition->client.takeBookAnswer(answer);
+}
+
 bool FullEngineCoopClientRuntime::campaignActionFeedback(CoopSession::CoopCampaignActionResult& output,
 	bool& pending) const noexcept
 {
@@ -1634,10 +1668,10 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.lamps = lamps;
-	const CoopSession::CoopMineFlags* const mineFlags = client.mineFlags();
+	const CoopSession::CoopMineFlags* const mineFlags = impl_->mineFlags(client.book());
 	if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&
 		committed.epoch() == client.acceptedState().worldGeneration &&
-		CoopSession::CoopMineFlagsBoundTo(*mineFlags, client.sessionEpoch(),
+		CoopSession::CoopMineFlagsBoundTo(*mineFlags,
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.mineFlags = mineFlags;

@@ -131,65 +131,57 @@ void Ledger(CoopLampsLedger& ledger, CoopLamps& captured)
 	CHECK(!ledger.value().sessionEpoch && ledger.beginSession(11), "and a new session may begin");
 }
 
-// The flags beside the mines the team found travel by the same rules.
-static_assert(MaximumCoopMineFlagsWireSize == 8232, "40-byte header and 2048 tiles of 4 bytes");
-void MineFlags(CoopMineFlags& value, CoopMineFlags& decoded, CoopMineFlagsBytes& bytes, CoopMineFlagsBytes& copy)
+// The flags beside the mines the team found: a page of the shared book.
+void MineFlags(CoopMineFlags& value, CoopMineFlags& decoded)
 {
-	std::size_t size = 0;
 	const auto field = [&] {
 		value = {};
-		value.sessionEpoch = 7; value.revision = 3; value.loaded = true; value.worldGeneration = 4;
-		value.sectorX = 13; value.sectorY = 7; value.count = 2;
+		value.worldGeneration = 4; value.sectorX = 13; value.sectorY = 7; value.count = 2;
 		value.flags[0] = {0x0123, 80}; value.flags[1] = {12, 81};
 	};
+	const auto page = [&] { CoopBookWriter writer; WriteCoopMineFlags(value, writer); return writer.bytes(); };
+	const auto same = [&] {
+		return decoded.worldGeneration == value.worldGeneration && decoded.sectorX == value.sectorX &&
+			decoded.sectorY == value.sectorY && decoded.sectorZ == value.sectorZ && decoded.count == value.count &&
+			decoded.flags == value.flags;
+	};
 	field();
-	CHECK(EncodeCoopMineFlags(value, bytes, size) && size == 48 && bytes[0] == 'J' && bytes[1] == '2' && bytes[2] == 'M' &&
-		bytes[3] == 'F' && bytes[6] == 1 && bytes[7] == 1 && bytes[8] == 7 && bytes[16] == 3 && bytes[24] == 4 &&
-		bytes[32] == 13 && bytes[34] == 7 && bytes[36] == 0 && bytes[37] == 0 && bytes[38] == 2 && bytes[40] == 0x23 &&
-		bytes[41] == 1 && bytes[42] == 80 && bytes[44] == 12 && bytes[46] == 81, "the header and the tiles, low byte first");
-	CHECK(DecodeCoopMineFlags(bytes.data(), size, decoded) && SameCoopMineFlagsContent(value, decoded) &&
-		decoded.sessionEpoch == 7 && decoded.revision == 3, "a record comes back as it was");
+	value.sectorZ = -1;
+	const auto bytes = page();
+	CHECK(bytes.size() == 23 && ReadCoopMineFlags(bytes, decoded) && same(), "a page comes back as it was");
 	CHECK(CoopMineFlagAt(value, 80 * 360 + 0x0123, 360) && CoopMineFlagAt(value, 81 * 360 + 12, 360) &&
 		!CoopMineFlagAt(value, 81 * 360 + 13, 360) && !CoopMineFlagAt(value, -1, 360) && !CoopMineFlagAt(value, 12, 0),
 		"a tile has a flag or not");
+	const auto rejects = [&](const std::vector<std::uint8_t>& from) {
+		return !ReadCoopMineFlags(from, decoded) && !decoded.worldGeneration && !decoded.count && decoded.flags[0] == CoopMineFlag{};
+	};
+	for (std::size_t size = 0; size < bytes.size(); ++size)
+		CHECK(rejects({bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size)}), "a page cut short");
+	auto longer = bytes;
+	longer.push_back(0);
+	CHECK(rejects(longer), "a page with something behind it");
 	const auto broken = [&](std::size_t at, std::uint8_t to, const char* message) {
-		copy = bytes; copy[at] = to; CHECK(!DecodeCoopMineFlags(copy.data(), size, decoded), message); };
-	broken(0, 'X', "another record"); broken(4, 99, "another protocol"); broken(6, 2, "another format");
-	broken(7, 5, "an unknown flag"); broken(8, 0, "no session"); broken(37, 1, "a filled gap");
-	broken(38, 1, "fewer tiles than sent"); broken(42, 82, "tiles out of order");
-	CHECK(!DecodeCoopMineFlags(bytes.data(), size - 4, decoded) && !DecodeCoopMineFlags(bytes.data(), size + 4, decoded) &&
-		!DecodeCoopMineFlags(bytes.data(), 39, decoded) && !DecodeCoopMineFlags(nullptr, size, decoded), "a wrong length");
+		auto copy = bytes; copy[at] = to; CHECK(rejects(copy), message); };
+	broken(0, 0, "no world"); broken(13, 1, "fewer tiles than sent"); broken(14, 255, "far more tiles than sent");
+	broken(17, 82, "tiles out of order"); broken(22, 255, "a tile outside every world");
 	const auto refused = [&](const char* message, auto change) {
-		field(); change(value); CHECK(!EncodeCoopMineFlags(value, bytes, size), message); };
-	refused("no session", [](CoopMineFlags& v) { v.sessionEpoch = 0; });
-	refused("no revision", [](CoopMineFlags& v) { v.revision = 0; });
-	refused("no world", [](CoopMineFlags& v) { v.worldGeneration = 0; });
-	refused("flags without a loaded world", [](CoopMineFlags& v) { v.loaded = false; });
-	refused("flags in a record that says it has none", [](CoopMineFlags& v) { v.unavailable = true; });
+		field(); change(value); CHECK(rejects(page()), message); };
 	refused("the same tile twice", [](CoopMineFlags& v) { v.flags[1] = v.flags[0]; });
-	refused("a tile outside every world", [](CoopMineFlags& v) { v.flags[1].column = 2000; });
-	refused("a flag after the last one", [](CoopMineFlags& v) { v.flags[2].row = 90; });
-	refused("too many flags", [](CoopMineFlags& v) { v.count = static_cast<std::uint16_t>(MaximumCoopMineFlags + 1); });
+	refused("a column outside every world", [](CoopMineFlags& v) { v.flags[1].column = 2000; });
 	field();
 	value.count = static_cast<std::uint16_t>(MaximumCoopMineFlags);
 	for (std::size_t i = 0; i < MaximumCoopMineFlags; ++i)
 		value.flags[i] = {static_cast<std::uint16_t>(i % 100), static_cast<std::uint16_t>(i / 100)};
-	CHECK(EncodeCoopMineFlags(value, bytes, size) && size == MaximumCoopMineFlagsWireSize &&
-		DecodeCoopMineFlags(bytes.data(), size, decoded) && SameCoopMineFlagsContent(value, decoded), "the longest record");
+	auto longest = page();
+	CHECK(longest.size() < MaximumCoopBookPageBytes && ReadCoopMineFlags(longest, decoded) && same(), "the longest page");
+	longest[13] = 1; longest[14] = 8;
+	longest.insert(longest.end(), {0xFF, 0, 0xFF, 0});
+	CHECK(rejects(longest), "one tile too many");
 	field();
-	CHECK(CoopMineFlagsBoundTo(value, 7, 4, 13, 7, 0) && !CoopMineFlagsBoundTo(value, 8, 4, 13, 7, 0) &&
-		!CoopMineFlagsBoundTo(value, 7, 5, 13, 7, 0) && !CoopMineFlagsBoundTo(value, 7, 4, 12, 7, 0) &&
-		!CoopMineFlagsBoundTo(value, 7, 4, 13, 8, 0) && !CoopMineFlagsBoundTo(value, 7, 4, 13, 7, 1),
-		"the record binds to its own world alone");
-	const auto ledger = std::make_unique<CoopMineFlagsLedger>();
-	CHECK(!ledger->observe(value) && !ledger->beginSession(0) && ledger->beginSession(9) && !ledger->beginSession(10) &&
-		ledger->value().revision == 1, "one session, starting without a world");
-	CHECK(ledger->observe(value) && value.sessionEpoch == 9 && ledger->value().revision == 2 && ledger->observe(value) &&
-		ledger->value().revision == 2, "the first flags are news, the same flags are not");
-	value.flags[1] = {}; value.count = 1;
-	CHECK(ledger->observe(value) && ledger->value().revision == 3 && ledger->value().count == 1, "a flag that is gone is");
-	value.count = 2;
-	CHECK(!ledger->observe(value) && ledger->value().revision == 3, "a broken capture changes nothing");
+	CHECK(CoopMineFlagsBoundTo(value, 4, 13, 7, 0) && !CoopMineFlagsBoundTo(value, 5, 13, 7, 0) &&
+		!CoopMineFlagsBoundTo(value, 4, 12, 7, 0) && !CoopMineFlagsBoundTo(value, 4, 13, 8, 0) &&
+		!CoopMineFlagsBoundTo(value, 4, 13, 7, 1) && !CoopMineFlagsBoundTo(CoopMineFlags{}, 0, 0, 0, 0),
+		"the page speaks for its own world alone");
 }
 }
 
@@ -203,8 +195,7 @@ int main()
 	Binding(*value);
 	Ledger(*ledger, *value);
 	const auto flags = std::make_unique<CoopMineFlags>(), decodedFlags = std::make_unique<CoopMineFlags>();
-	const auto flagBytes = std::make_unique<CoopMineFlagsBytes>(), copiedFlags = std::make_unique<CoopMineFlagsBytes>();
-	MineFlags(*flags, *decodedFlags, *flagBytes, *copiedFlags);
+	MineFlags(*flags, *decodedFlags);
 	std::printf("coop lamps: %d failures\n", failures);
 	return failures ? 1 : 0;
 }

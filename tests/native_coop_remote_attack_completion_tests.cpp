@@ -450,7 +450,7 @@ int main(int argc, char** argv)
         CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the downed walk-up retires");
 
         CHECK(begin(MERC_PUNCH), "a fifth walk-up starts");
-        for (int frame = 0; frame < 7200; ++frame)
+        for (int frame = 0; frame < 3000; ++frame)
             if (UpdateDedicatedCoopMeleeApproach()) { why = "early"; break; }
         why = UpdateDedicatedCoopMeleeApproach();
         CHECK(why && std::strcmp(why, "stalled") == 0 && !shooter.pendingAction().active(),

@@ -1236,6 +1236,22 @@ void TestExplicitCredentialAbandonRetry()
 	}
 
 	{
+		// The connection breaks while the player's own shot is in the air.
+		Harness harness;
+		ReachBaseline(harness, configuration, 424, oldPeer, oldToken);
+		Activate(harness, 424, 10);
+		CHECK(harness.client.sendIntent(TacticalEntityId{1, 1},
+			AimedFirearmAttackTacticalIntent{TacticalEntityId{7, 3}, 2}) == FullEngineCoopClientResult::Success, "a shot is ordered");
+		const auto queued = ReceiptBytes(harness.client.acceptedState(), oldPeer, 10, 11,
+			CoopTacticalIntentReceiptStatus::Queued, CoopTacticalIntentReceiptReason::None);
+		CHECK(harness.client.receiveIntentReceipt(queued.data(), queued.size()) == FullEngineCoopClientResult::Success &&
+			harness.client.hasLastIntentReceipt(), "and the server says it is under way");
+		harness.client.transportDisconnected();
+		CHECK(!harness.client.hasLastIntentReceipt() && harness.client.outstandingCommandId() == 0,
+			"nothing of it is left to wait for after the connection is lost");
+	}
+
+	{
 		Harness harness;
 		ReachBaseline(harness, configuration, 426, oldPeer, oldToken);
 		harness.client.transportDisconnected();
@@ -2426,49 +2442,6 @@ void TestLampsLifecycle()
 			"an older list, other lamps under the same number and another session fail closed");
 	}
 }
-// The flags beside the mines the team found, by the same rules.
-void TestMineFlagsLifecycle()
-{
-	const auto deliver = [](Harness& harness, const CoopMineFlags& value) {
-		const auto bytes = std::make_unique<CoopMineFlagsBytes>(); std::size_t size = 0;
-		CHECK(EncodeCoopMineFlags(value, *bytes, size), "client flag fixture encodes");
-		return harness.client.receiveMineFlags(bytes->data(), size);
-	};
-	const auto flags = [] {
-		auto value = std::make_unique<CoopMineFlags>(); value->sessionEpoch = 902; value->revision = 10; value->loaded = true;
-		value->worldGeneration = 3; value->sectorX = 5; value->sectorY = 3; value->count = 1; value->flags[0] = {70, 80};
-		return value;
-	};
-	Harness harness; const auto value = flags();
-	CHECK(deliver(harness, *value) == FullEngineCoopClientResult::InvalidState && !harness.client.mineFlags(),
-		"no flags before admission");
-	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30));
-	CHECK(!harness.client.mineFlags() && deliver(harness, *value) == FullEngineCoopClientResult::Success &&
-		harness.client.mineFlags() && SameCoopMineFlagsContent(*harness.client.mineFlags(), *value),
-		"the flags may come before the baseline");
-	Activate(harness, 902);
-	value->revision = 11; value->count = 0; value->flags[0] = {};
-	CHECK(deliver(harness, *value) == FullEngineCoopClientResult::Success &&
-		deliver(harness, *value) == FullEngineCoopClientResult::Success &&
-		harness.client.mineFlags()->count == 0, "a mine that went off takes its flag along; the list may be repeated");
-	harness.client.transportDisconnected();
-	CHECK(!harness.client.mineFlags(), "the flags go with the connection");
-	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30), false);
-	CHECK(!harness.client.mineFlags() && deliver(harness, *flags()) == FullEngineCoopClientResult::Success,
-		"a fresh connection starts over");
-	for (unsigned fault = 0; fault < 3; ++fault)
-	{
-		Harness rejected; ReachBaseline(rejected, Configuration(), 902, Identity(10), Token(30));
-		const auto wrong = flags();
-		CHECK(deliver(rejected, *wrong) == FullEngineCoopClientResult::Success, "flag rejection fixture populated");
-		if (fault == 0) --wrong->revision;
-		if (fault == 1) wrong->flags[0].column = 72;
-		if (fault == 2) ++wrong->sessionEpoch;
-		CHECK(deliver(rejected, *wrong) == FullEngineCoopClientResult::InvalidMessage && !rejected.client.mineFlags() &&
-			rejected.client.state() == FullEngineCoopClientState::Failed,
-			"an older list, other flags under the same number and another session fail closed");
-	}
-}
 // The rooms the team has seen: only forward, only for this session, and gone
 // with the connection (the next world's roofs must not follow an old list).
 void TestRevealedRoomsLifecycle()
@@ -2997,7 +2970,6 @@ int main()
 	TestCampaignMapLifecycle();
 	TestRevealedRoomsLifecycle();
 	TestLampsLifecycle();
-	TestMineFlagsLifecycle();
 	TestCampaignEconomyLifecycle();
 	TestCampaignHireControls();
 	TestCampaignHireReceiptRejections();

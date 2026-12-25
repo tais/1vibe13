@@ -1187,7 +1187,7 @@ namespace
 		OBJECTTYPE& object = giver.inventory()[source];
 		OBJECTTYPE& empty = taker.inventory()[destination];
 		if (!object.exists() || object.ubNumberOfObjects < 2 || !IsCanonicalEmptyInventoryObject(empty) ||
-			IsWornGearSlot(source) || IsWornGearSlot(destination)) return 0;
+			source < HANDPOS || destination < HANDPOS || IsWornGearSlot(source) || IsWornGearSlot(destination)) return 0;
 		const UINT8 capacity = ItemSlotLimit(&object, destination, &taker, FALSE);
 		return capacity < object.ubNumberOfObjects ? capacity : 0;
 	}

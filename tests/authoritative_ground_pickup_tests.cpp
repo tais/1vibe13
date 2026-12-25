@@ -32,6 +32,7 @@
 #include "Timer Control.h"
 #include "World Items.h"
 #include "structure.h"
+#include "TacticalActorStateFlags.h"
 #include "TileDat.h"
 #include "worldman.h"
 #include "MemMan.h"

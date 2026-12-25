@@ -67,10 +67,12 @@ bool SteadyAnimation(UINT16 state) noexcept
 	case SLEEPING:
 	case BEING_DOCTOR:
 	case BEING_PATIENT:
+	case BEING_REPAIRMAN:
 	// The standing poses of crows at a corpse, larvae, the queen and an idle robot.
 	case CROW_EAT:
 	case LARVAE_BREATH:
 	case QUEEN_MONSTER_BREATHING:
+	case QUEEN_READY:
 	case ROBOT_CAMERA_NOT_MOVING:
 		return true;
 	default:

@@ -170,6 +170,8 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 // deferred as usual. Called from the native arrival before the group moves;
 // true means the arrival was postponed.
 bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept;
+// A dedicated co-op campaign keeps arrivals: nobody can answer a stock box about one.
+bool DedicatedCoopArrivalsKept() noexcept;
 // Enemies or militia who arrive in the loaded surface sector while it is still
 // fought over join that fight, also when only militia are left to fight it.
 bool DedicatedCoopArrivalJoinsLoadedBattle(const GROUP* group) noexcept;

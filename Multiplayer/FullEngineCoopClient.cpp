@@ -998,7 +998,8 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {}; lamps_ = {}; mineFlags_ = {};
+	revealedRooms_ = {}; lamps_ = {};
+	book_.disconnected();
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1120,7 +1121,8 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {}; lamps_ = {}; mineFlags_ = {};
+	revealedRooms_ = {}; lamps_ = {};
+	book_.disconnected();
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1178,6 +1180,13 @@ void FullEngineCoopClient::clearReceiptHistory() noexcept
 
 void FullEngineCoopClient::clearReplicaState() noexcept
 {
+	// An order under way whose end this connection will not hear of: the next
+	// picture shows what became of it. Its late answer is still recognised.
+	if (hasLastIntentReceipt_ && lastIntentReceipt_.status == CoopTacticalIntentReceiptStatus::Queued)
+	{
+		lastIntentReceipt_ = CoopTacticalIntentReceipt{};
+		hasLastIntentReceipt_ = false;
+	}
 	ownerInventories_ = {};
 	acceptedState_ = CoopTacticalStateIdentity{};
 	hasAcceptedState_ = false;
@@ -1200,7 +1209,8 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {}; lamps_ = {}; mineFlags_ = {};
+	revealedRooms_ = {}; lamps_ = {};
+	book_.disconnected();
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1478,25 +1488,46 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveLamps(const std::uint8_t
 	return FullEngineCoopClientResult::Success;
 }
 
-const CoopMineFlags* FullEngineCoopClient::mineFlags() const noexcept
-{
-	return mineFlags_.sessionEpoch == sessionEpoch_ && mineFlags_.revision ? &mineFlags_ : nullptr;
-}
-
-FullEngineCoopClientResult FullEngineCoopClient::receiveMineFlags(const std::uint8_t* bytes, std::size_t size) noexcept
+FullEngineCoopClientResult FullEngineCoopClient::receiveBookPage(const std::uint8_t* bytes, std::size_t size) noexcept
 {
 	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
 		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
 		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
 		return FullEngineCoopClientResult::InvalidState;
-	CoopMineFlags candidate;
-	// Revisions only move forward; an equal revision must carry equal flags.
-	if (!DecodeCoopMineFlags(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||
-		(mineFlags_.sessionEpoch == sessionEpoch_ && (candidate.revision < mineFlags_.revision ||
-		 (candidate.revision == mineFlags_.revision && !SameCoopMineFlagsContent(candidate, mineFlags_)))))
-		return fail(FullEngineCoopClientResult::InvalidMessage);
-	mineFlags_ = candidate;
+	try
+	{
+		if (book_.receive(bytes, size, sessionEpoch_)) return FullEngineCoopClientResult::Success;
+	}
+	catch (...) {}
+	return fail(FullEngineCoopClientResult::InvalidMessage);
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::sendBookOrder(std::uint16_t kind, std::uint64_t seen,
+	const std::vector<std::uint8_t>& bytes) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !campaignStatus())
+		return FullEngineCoopClientResult::InvalidState;
+	if (book_.pending()) return FullEngineCoopClientResult::IntentOutstanding;
+	try
+	{
+		CoopBookOrder order;
+		order.sessionEpoch = sessionEpoch_;
+		order.kind = kind; order.seen = seen; order.bytes = bytes;
+		if (!book_.prepare(order)) return FullEngineCoopClientResult::InvalidState;
+		std::vector<std::uint8_t> wire;
+		if (!EncodeCoopBookOrder(order, wire)) return FullEngineCoopClientResult::InvalidIntent;
+		if (!sendFrame(CoopBookOrderMessageName, wire.data(), wire.size()))
+			return fail(FullEngineCoopClientResult::WireFailure);
+		book_.sent(order);
+	}
+	catch (...) { return FullEngineCoopClientResult::InvalidState; }
 	return FullEngineCoopClientResult::Success;
+}
+
+bool FullEngineCoopClient::takeBookAnswer(CoopBookAnswer& answer) noexcept
+{
+	try { return book_.takeAnswer(answer); }
+	catch (...) { return false; }
 }
 
 FullEngineCoopClientResult FullEngineCoopClient::requestTacticalPreview(CoopTacticalPreviewRequest request) noexcept

@@ -138,15 +138,24 @@ void MinesUnderAFlag(INT32 tile)
 	};
 	plant(0, true, true); plant(1, true, true); plant(2, true, false); plant(3, true, true); plant(4, false, false);
 	gWorldItems[3].ubLevel = 1;
-	CHECK(CaptureDedicatedCoopMineFlags(*flags) == nullptr && flags->loaded && !flags->unavailable && flags->count == 2 &&
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) && flags->count == 2 &&
 		flags->worldGeneration == CaptureJa2TacticalWorld().worldGeneration && flags->sectorX == 10 &&
 		CoopSession::CoopMineFlagAt(*flags, tiles[1], static_cast<std::uint16_t>(WORLD_COLS)) &&
 		CoopSession::CoopMineFlagAt(*flags, tiles[0], static_cast<std::uint16_t>(WORLD_COLS)),
 		"only the found mines, each once, by row and column");
-	flags->sessionEpoch = flags->revision = 1;
-	CHECK(CoopSession::ValidCoopMineFlags(*flags), "a valid record");
+	// The page of the book carries exactly that, for every player.
+	using Chapter = CoopSession::CoopBookChapter;
+	CoopSession::CoopBookPublisher book;
+	CoopSession::CoopBookWriter page;
+	CoopSession::WriteCoopMineFlags(*flags, page);
+	WriteDedicatedCoopMineFlags({}, book);
+	CHECK(CoopSession::ValidCoopMineFlags(*flags) && book.revision(Chapter::MineFlags, 0) == 1 &&
+		book.write(Chapter::MineFlags, 0, page.bytes()) && book.revision(Chapter::MineFlags, 0) == 1,
+		"the page says the same");
 	bombs[1].fExists = FALSE; gWorldItems[0].fExists = FALSE; bombs[5].iItemIndex = 6;
-	CHECK(CaptureDedicatedCoopMineFlags(*flags) == nullptr && flags->loaded && !flags->count, "a flag goes with its mine");
+	WriteDedicatedCoopMineFlags({}, book);
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) && !flags->count && book.revision(Chapter::MineFlags, 0) == 2,
+		"a flag goes with its mine");
 	for (int at = 5; at >= 0; --at)
 	{
 		GetMapElement(tiles[at]).pStructHead = saved[at];
@@ -352,9 +361,14 @@ int main()
 	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, outside, 1, scripted) == Code::InvalidDestination,
 		"out-of-map insertion grids are refused");
 	second.vitals().health() = 1;
-	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, scripted) == Code::MemberNotReady,
-		"the scripted traversal keeps the whole-group readiness rule");
-	second.vitals().health() = 100;
+	DedicatedCoopExitGridPlan without;
+	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, without) == Code::Planned && without.scripted &&
+		without.memberCount == 1 && without.members[0] == members[0].actor && without.downCount == 1 && without.down[0] == members[1].actor,
+		"a scene goes on without the unconscious, as stock's does");
+	first.vitals().health() = 1;
+	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, scripted) == Code::GroupUnavailable,
+		"but somebody has to be able to walk");
+	first.vitals().health() = second.vitals().health() = 100;
 	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, scripted) == Code::Planned &&
 		scripted.scripted && scripted.x == 10 && scripted.y == 1 && scripted.z == 1 && scripted.memberCount == 2 &&
 		scripted.insertionGrids[0] == 13362 && scripted.insertionGrids[1] == 13363 && scripted.sourceGrid == -1,
@@ -551,7 +565,10 @@ int main()
 	const auto dark = std::make_unique<CoopSession::CoopLamps>();
 	CHECK(CaptureDedicatedCoopLamps(*dark) == nullptr && !dark->loaded && !dark->worldGeneration, "and no lamps");
 	const auto bare = std::make_unique<CoopSession::CoopMineFlags>();
-	CHECK(CaptureDedicatedCoopMineFlags(*bare) == nullptr && !bare->loaded && !bare->worldGeneration, "and no flags");
+	CoopSession::CoopBookPublisher shut;
+	WriteDedicatedCoopMineFlags({}, shut);
+	CHECK(!CaptureDedicatedCoopMineFlags(*bare) && !bare->worldGeneration &&
+		!shut.revision(CoopSession::CoopBookChapter::MineFlags, 0), "and no flags");
 	gusWorldRoomInfo = savedRooms;
 
 	RetreatOutOfABattle(east[0], east[1], stairs);

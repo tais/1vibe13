@@ -590,8 +590,7 @@ void TestProductionStaticGeometryReplay()
 			return geometry.synchronizeMineFlags(*flags) == FullEngineCoopClientPresentationStaticGeometryResult::Success;
 		};
 		const auto marks = GetMapElement(1).uiFlags;
-		flags->sessionEpoch = flags->revision = flags->worldGeneration = 1;
-		flags->loaded = true;
+		flags->worldGeneration = 1;
 		Check(shown() && standing(0) == 0 && standing(1) == 0, "no mine found, no flag");
 		flags->count = 2;
 		flags->flags[0] = {0, 0};

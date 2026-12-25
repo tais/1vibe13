@@ -1837,6 +1837,7 @@ bool FullEngineCoopTacticalServer::advancePendingCommandDeadlines(
 {
 	const std::uint64_t maximum =
 		(std::numeric_limits<std::uint64_t>::max)();
+	if (deadlinesHeld_) return false;
 	if (worldFrameSequence_ != maximum)
 		++worldFrameSequence_;
 	for (std::size_t peerIndex = 0; peerIndex < peerCount_; ++peerIndex)

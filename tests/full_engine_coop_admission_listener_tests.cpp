@@ -4,7 +4,6 @@
 #include "CoopCampaignMap.h"
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
-#include "CoopMineFlags.h"
 #include "CoopCampaignTime.h"
 #include "CoopCampaignTravelPreview.h"
 #include "CoopTacticalPreview.h"
@@ -1075,13 +1074,6 @@ void TestAuthenticatedCampaignQueueAndTargetedDelivery()
 		!sendLamps(CoopLampsHeaderWireSize - CoopLampsUnitWireSize) && !sendLamps(CoopLampsHeaderWireSize + 4) &&
 		!sendLamps(MaximumCoopLampsWireSize + CoopLampsUnitWireSize),
 		"so do the lamps, in whole units");
-	const auto sendFlags = [&](std::size_t size) {
-		return listener.sendToPeer(admitted.peerIdentity, CoopMineFlagsMessageName, lampBytes.data(), size); };
-	static_assert(MaximumCoopMineFlagsWireSize + CoopMineFlagWireSize <= MaximumCoopLampsWireSize, "the lamps' bytes are enough");
-	CHECK(sendFlags(CoopMineFlagsHeaderWireSize) && sendFlags(MaximumCoopMineFlagsWireSize) &&
-		!sendFlags(CoopMineFlagsHeaderWireSize - CoopMineFlagWireSize) && !sendFlags(CoopMineFlagsHeaderWireSize + 2) &&
-		!sendFlags(MaximumCoopMineFlagsWireSize + CoopMineFlagWireSize),
-		"and the flags of the mines the team found");
 	actionResult.fill(0xcau);
 	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignActionResultMessageName,
 			actionResult.data(), actionResult.size()) &&
