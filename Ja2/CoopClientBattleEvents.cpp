@@ -30,7 +30,6 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -50,6 +49,7 @@ constexpr std::size_t MaximumMovers = 160;
 constexpr std::size_t MaximumLights = 4;
 constexpr std::size_t MaximumMarks = 12;
 constexpr std::size_t MaximumDoors = 32;
+constexpr std::size_t MaximumSounds = 64;
 constexpr std::uint64_t MarkFrameMs = 80;
 constexpr std::uint64_t ItemMarkFrameMs = 120;
 constexpr unsigned MarkFrames = 5;
@@ -82,6 +82,7 @@ struct Mover
 	std::uint32_t id = 0;
 	Look look = Look::None;
 	bool tracer = false;
+	bool fragment = false;
 	std::uint8_t direction = 0;
 	std::uint16_t picture = 0;
 	CoopBattlePath path;
@@ -117,6 +118,8 @@ struct Door
 };
 
 struct Voice { TacticalEntityId actor; UINT32 sound = NO_SAMPLE; };
+// The low half of its event's number, for the event that ends it.
+struct Playing { std::uint32_t number = 0; UINT32 sound = NO_SAMPLE; bool repeats = false; };
 
 class Show
 {
@@ -201,6 +204,8 @@ public:
 		flashes_.clear();
 		marks_.clear();
 		if (IsWorldPreparedForStaticPresentation()) (void)LightShowFlashesForStaticPresentation(NULL, 0);
+		// A turret that turns or a fire is not heard on after the world it is in.
+		silence();
 		drawnWorld_ = 0;
 		cameras_.clear();
 		lives_.clear();
@@ -238,6 +243,15 @@ public:
 		doors_.push_back(std::move(made));
 	}
 
+	// The circles round somebody, as at the start of a turn.
+	void point(TacticalEntityId actor)
+	{
+		if (!drawnWorld_ || !actor.valid()) return;
+		CoopBattleEvent event;
+		event.kind = Kind::PersonMark;
+		mark(event, actor, Now(), MarkFrameMs, 5 * MarkFrames * MarkFrameMs);
+	}
+
 	bool takeCamera(CoopClientBattleCamera& output) noexcept
 	{
 		if (cameras_.empty()) return false;
@@ -269,6 +283,7 @@ private:
 			player_.clear();
 			revisions_ = {};
 			bombs_.clear();
+			silence();
 			return;
 		}
 		if (player_.head(head)) revisions_ = {};
@@ -295,9 +310,10 @@ private:
 		if (event.kind == Kind::Sound) { sound(event); return; }
 		if (event.kind == Kind::SoundEnd)
 		{
-			const auto found = playing_.find(event.what);
+			const auto found = std::find_if(playing_.begin(), playing_.end(),
+				[&](const Playing& sound) { return sound.number == event.mover; });
 			if (found == playing_.end()) return;
-			(void)SoundStop(found->second);
+			(void)SoundStop(found->sound);
 			playing_.erase(found);
 			return;
 		}
@@ -319,7 +335,10 @@ private:
 			case Kind::ItemMark: mark(event, {}, now, ItemMarkFrameMs, 4 * MarkFrames * ItemMarkFrameMs); break;
 			case Kind::CameraToSelected: camera({CoopClientBattleCamera::To::Selected, {}, -1, (event.flags & Flag::Slide) != 0}); break;
 			case Kind::CameraToPerson: camera({CoopClientBattleCamera::To::Person, actor, event.grid, (event.flags & Flag::Slide) != 0}); break;
-			case Kind::CameraToPlace: camera({CoopClientBattleCamera::To::Place, {}, event.grid, (event.flags & Flag::Slide) != 0}); break;
+			case Kind::CameraToPlace:
+				// Where one's own shot missed, for who has stock's setting for it on.
+				if (event.flags & Flag::Own && !gGameSettings.fOptions[TOPTION_SHOW_MISSES]) break;
+				camera({CoopClientBattleCamera::To::Place, {}, event.grid, (event.flags & Flag::Slide) != 0}); break;
 			case Kind::Life:
 				if (lives_.size() < 64) lives_.push_back({actor, event.amount, (event.flags & Flag::Hidden) != 0});
 				break;
@@ -327,11 +346,21 @@ private:
 		}
 	}
 
-	// Only the last one counts when stock changes its mind at once.
+	// Only the last one counts when stock changes its mind at once; but the merc of the
+	// player's turn gets their circles all the same.
 	void camera(const CoopClientBattleCamera& to)
 	{
-		cameras_.clear();
+		using To = CoopClientBattleCamera::To;
+		cameras_.erase(std::remove_if(cameras_.begin(), cameras_.end(), [&](const CoopClientBattleCamera& old) {
+			return old.to != To::Selected || to.to == To::Selected;
+		}), cameras_.end());
 		cameras_.push_back(to);
+	}
+
+	void silence() noexcept
+	{
+		for (const Playing& sound : playing_) if (sound.repeats) (void)SoundStop(sound.sound);
+		playing_.erase(std::remove_if(playing_.begin(), playing_.end(), [](const Playing& sound) { return sound.repeats; }), playing_.end());
 	}
 
 	void sound(const CoopBattleEvent& event)
@@ -342,16 +371,14 @@ private:
 		if (event.flags & Flag::Voice) { voice(event, pan); return; }
 		const UINT32 volume = event.flags & Flag::Fades ?
 			static_cast<UINT32>(SoundVolume(static_cast<INT8>(event.volume), event.grid)) : event.volume;
-		if (event.flags & Flag::Named)
-		{
-			(void)PlayJA2SampleFromFile(event.name.c_str(), RATE_11025, volume, event.loops, pan);
-			return;
-		}
-		if (event.what >= NUM_SAMPLES) return;
-		const UINT32 started = PlayJA2Sample(event.what, RATE_11025, volume, event.loops, pan);
-		if (started == SOUND_ERROR || started == NO_SAMPLE) return;
-		if (playing_.size() > 256) playing_.clear();
-		playing_[event.what] = started;
+		UINT32 started = SOUND_ERROR;
+		if (event.flags & Flag::Named) started = PlayJA2SampleFromFile(event.name.c_str(), RATE_11025, volume, event.loops, pan);
+		else if (event.what < NUM_SAMPLES) started = PlayJA2Sample(event.what, RATE_11025, volume, event.loops, pan);
+		if (started == SOUND_ERROR) return;
+		if (playing_.size() >= MaximumSounds)
+			playing_.erase(std::remove_if(playing_.begin(), playing_.end(),
+				[](const Playing& sound) { return !SoundIsPlaying(sound.sound); }), playing_.end());
+		playing_.push_back({static_cast<std::uint32_t>(event.number), started, event.loops > 1});
 	}
 
 	// As stock plays the battle sound of a person: with the volume of speech, and not
@@ -461,6 +488,7 @@ private:
 		mover.id = event.mover;
 		mover.look = event.look;
 		mover.tracer = (event.flags & Flag::Tracer) != 0;
+		mover.fragment = (event.flags & Flag::Fragment) != 0;
 		mover.direction = event.direction;
 		if (event.look == Look::Bullet) mover.picture = BULLETTILE1;
 		else if (event.look == Look::Item)
@@ -559,6 +587,8 @@ private:
 			return;
 		}
 		// Stock's other picture of a bullet: the line it drew in the last moment, no shadow.
+		// The pieces of a burst are too many for a line each.
+		if (mover.fragment) return;
 		CoopBattlePath::Point behind;
 		if (shown < TailMs || !mover.path.where(shown - TailMs, behind))
 		{
@@ -657,7 +687,7 @@ private:
 	std::vector<Mark> marks_;
 	std::vector<Door> doors_;
 	std::vector<Voice> voices_;
-	std::unordered_map<std::uint32_t, UINT32> playing_;
+	std::vector<Playing> playing_;
 	std::deque<CoopClientBattleCamera> cameras_;
 	std::deque<CoopClientBattleLife> lives_;
 };
@@ -677,6 +707,11 @@ void MoveCoopClientDoor(std::int32_t grid, std::uint16_t picture, std::uint16_t 
 {
 	// Without room for it the door simply has its new picture.
 	try { TheShow().door(grid, picture, next, open); }
+	catch (...) {}
+}
+void PointCoopClientBattleAt(TacticalEntityId actor) noexcept
+{
+	try { TheShow().point(actor); }
 	catch (...) {}
 }
 bool TakeCoopClientBattleCamera(CoopClientBattleCamera& output) noexcept { return TheShow().takeCamera(output); }

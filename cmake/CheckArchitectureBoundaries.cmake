@@ -10914,7 +10914,7 @@ require_ordered_fragments(coop_battle_recorder_code
   "gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY"
   "SoldierTo3DLocationLineOfSightTest(merc, tile, level > 0 ? 1 : 0, 0, TRUE, CALC_FROM_ALL_DIRS) != 0;"
   "if (note.partly) { settlePartOfFlight(std::move(event)); continue; }"
-  "if (note.audience != Audience::Everyone && !seen(event.grid, RoofOf(event)))"
+  "if (note.audience != Audience::Everyone && !struck(event) && !seen(event.grid, RoofOf(event)))"
   "if (note.audience == Audience::Seen) continue;"
   "event.grid = CoopSession::CoopBattleHeardPlace(event.grid, WORLD_COLS, WORLD_ROWS);"
   "log_.add(std::move(event));")

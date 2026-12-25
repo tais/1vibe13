@@ -538,7 +538,7 @@ BOOLEAN	PhysicsUpdateLife( REAL_OBJECT *pObject, real DeltaTime )
 		{
 			if ( pObject->iSoundID != NO_SAMPLE )
 			{
-				SoundStop( pObject->iSoundID );
+				StopJA2Sample( pObject->iSoundID );
 			}
 
 			if ( pObject->ubActionCode == THROW_ARM_ITEM && !pObject->fInWater )

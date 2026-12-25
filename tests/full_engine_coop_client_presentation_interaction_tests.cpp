@@ -1004,12 +1004,15 @@ void TestDamageNumbersAsTheServerTellsThem()
 	tracker.add(merc, -5, false, 1200);
 	CHECK(tracker.shown(1200, shown) == 2 && shown[0].pose.id == Id(40, 9) && shown[0].damage == 7 && !shown[0].hidden &&
 		shown[1].pose.id == Id(1, 2) && shown[1].damage == -5, "each number floats as told, life won back below zero");
+	tracker.add(merc, 5, false, 1250);
+	CHECK(tracker.shown(1250, shown) == 1 && shown[0].pose.id == Id(40, 9), "life won back and lost again shows no number");
+	tracker.add(merc, -5, false, 1250);
 	tracker.add(enemy, 1, true, 1300);
 	CHECK(tracker.shown(1300, shown) == 2 && shown[0].hidden, "a hit whose damage the game keeps secret makes the number secret");
 	enemy.grid = 232;
 	tracker.observe(Snapshot({merc, enemy}), 11, 1400, true);
 	CHECK(tracker.shown(1400, shown) == 2 && shown[0].pose.grid == 232, "the number goes along with whoever was hit");
-	CHECK(tracker.shown(1200 + FullEngineCoopClientDamageLifetimeMs, shown) == 1, "each lasts as long as stock's");
+	CHECK(tracker.shown(1250 + FullEngineCoopClientDamageLifetimeMs, shown) == 1, "each lasts as long as stock's");
 	merc.life = 50;
 	tracker.observe(Snapshot({merc, enemy}), 11, 9000, true);
 	merc.life = 40;

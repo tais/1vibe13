@@ -86,13 +86,14 @@ public:
 		if (FullEngineCoopClientDamageNumber* number = findNumber(actor.id)) number->hidden = number->hidden || hidden;
 	}
 
-	// The numbers shown at `now`, in the order their actors were first hit.
+	// The numbers shown at `now`, in the order their actors were first hit. Life lost and won
+	// back to nothing shows no number.
 	std::size_t shown(std::uint64_t now,
 		std::array<FullEngineCoopClientDamageNumber, FullEngineCoopClientDamageNumbers>& output) const noexcept
 	{
 		std::size_t count = 0;
 		for (std::size_t index = 0; index < numberCount_; ++index)
-			if (live(numbers_[index], now)) output[count++] = numbers_[index];
+			if (live(numbers_[index], now) && (numbers_[index].damage != 0 || numbers_[index].hidden)) output[count++] = numbers_[index];
 		return count;
 	}
 
