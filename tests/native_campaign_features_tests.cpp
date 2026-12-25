@@ -9,7 +9,6 @@
 #include "GameContext.h"
 #include "GameInitOptionsScreen.h"
 #include "GameSettings.h"
-#include "Text.h"
 #include "local.h"
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
@@ -33,6 +32,7 @@ void ShutdownWithErrorBox(const CHAR8* message)
 }
 extern BOOLEAN gfEditMode;
 extern UINT8 MaxDifficultySettingsValues;
+extern STR16 z113FeaturesToggleText[];
 
 namespace
 {
@@ -244,17 +244,32 @@ void ThePlayersAreTold()
 	gGameOptions.ubSquadSize = 8;
 	gGameOptions.fNewTraitSystem = TRUE;
 	ApplyCampaignFeatures(AllCampaignFeatures & ~Bit(CampaignFeature::DropAll) & ~Bit(CampaignFeature::AggressiveAi));
+	zDiffSetting[2].szDiffName[0] = L'X';
 	const auto lines = DescribeCampaignSettings();
-	const auto told = [&](const std::wstring& what) {
-		for (const auto& line : lines) if (line.find(what) != std::wstring::npos) return true;
+	// Every choice of the new-game screen has one line of its own.
+	const auto told = [&](void (*choose)()) {
+		const GAME_OPTIONS before = gGameOptions;
+		choose();
+		const auto changed = DescribeCampaignSettings();
+		gGameOptions = before;
+		std::size_t differ = 0;
+		for (std::size_t i = 0; i < lines.size() && i < changed.size(); ++i) differ += changed[i] != lines[i];
+		return changed.size() == lines.size() && differ == 1;
+	};
+	CHECK(told([] { gGameOptions.ubDifficultyLevel = 2; }) && told([] { gGameOptions.fNewTraitSystem = FALSE; }) &&
+		told([] { gGameOptions.ubInventorySystem = INVENTORY_NEW; }) &&
+		told([] { gGameOptions.ubInventorySystem = INVENTORY_NEW; gGameOptions.ubAttachmentSystem = ATTACHMENT_NEW; }) &&
+		told([] { gGameOptions.ubSquadSize = 10; }) && told([] { gGameOptions.ubIronManMode = 3; }) &&
+		told([] { gGameOptions.fGunNut = TRUE; }) && told([] { gGameOptions.ubGameStyle = STYLE_SCIFI; }) &&
+		told([] { gGameOptions.ubProgressSpeedOfItemsChoices = ITEM_PROGRESS_FAST; }) &&
+		told([] { gGameOptions.ubBobbyRayQuality = 10; }) && told([] { gGameOptions.ubBobbyRayQuantity = 10; }),
+		"every choice of the new-game screen is told");
+	const auto named = [&](CampaignFeature feature) {
+		for (const auto& line : lines)
+			if (line.find(z113FeaturesToggleText[CampaignFeatureFlag(feature)]) != std::wstring::npos) return true;
 		return false;
 	};
-	CHECK(told(std::wstring(gzGIOScreenText[GIO_SQUAD_SIZE_TITLE_TEXT]) + L": 8") &&
-		told(std::wstring(gzGIOScreenText[GIO_TRAITS_TEXT]) + L": " + gzGIOScreenText[GIO_TRAITS_NEW_TEXT]) &&
-		told(gzGIOScreenText[GIO_INV_SETTING_OLD_TEXT]) && told(gzGIOScreenText[GIO_SAVE_ANYWHERE_TEXT]),
-		"the choices that stock's own lines leave out are told too");
-	CHECK(told(z113FeaturesToggleText[FF_DISEASE]) && told(z113FeaturesToggleText[FF_STRATEGIC_TRANSPORT_GROUPS]),
-		"and every feature that is on");
+	CHECK(named(CampaignFeature::Disease) && named(CampaignFeature::TransportGroups), "and every feature that is on");
 	bool fits = !lines.empty() && lines.size() <= 32;
 	for (const auto& line : lines) fits = fits && !line.empty() && line.size() <= 240;
 	CHECK(fits, "with every feature on it all fits the page the client takes");
