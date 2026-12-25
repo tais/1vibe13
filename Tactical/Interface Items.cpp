@@ -2921,7 +2921,8 @@ void HandleAnyMercInSquadHasCompatibleStuff( UINT8 ubSquad, OBJECTTYPE *pObject,
 	{
 		TacticalActor* squadMember =
 			ResolveSquadMember( iCurrentTacticalSquad, iCounter );
-		if( squadMember != NULL )
+		// A member without a face has no place in the list of faces.
+		if( squadMember != NULL && squadMember->renderBindings().faceIndex() >= 0 )
 		{
 			if ( !fReset )
 			{
