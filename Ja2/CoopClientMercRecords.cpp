@@ -40,6 +40,7 @@ struct CoopClientMercRecords::Entry
 	std::array<CoopItem, CoopSession::MaximumCoopMercSlots> worn;
 	SoldierInventory inventory;
 	INT32 face = -1;
+	bool faceless = false;    // no picture of this face: not asked for again
 	SoldierUiPresentationComponent ui;
 	INT32 flashTimer = 0, panelTimer = 0;
 	// A stat's change is told by the server's clock; its colour runs on this client's.
@@ -76,17 +77,18 @@ void PutProfile(const CoopMercSheet& sheet) noexcept
 {
 	if (sheet.profile >= NUM_PROFILES) return;
 	MERCPROFILESTRUCT& profile = gMercProfiles[sheet.profile];
-	if (sheet.made)
-	{
-		profile.Type = PROFILETYPE_IMP;
-		profile.ubFaceIndex = sheet.face;
-		profile.usEyesX = sheet.facePlaces[0];
-		profile.usEyesY = sheet.facePlaces[1];
-		profile.usMouthX = sheet.facePlaces[2];
-		profile.usMouthY = sheet.facePlaces[3];
-		PutName(sheet.name, profile.zNickname);
-		PutName(sheet.fullName, profile.zName);
-	}
+	// The client reads no profiles from its files: stock's loader also starts a campaign.
+	if (sheet.made) profile.Type = PROFILETYPE_IMP;
+	profile.ubFaceIndex = sheet.face;
+	profile.usEyesX = sheet.facePlaces[0];
+	profile.usEyesY = sheet.facePlaces[1];
+	profile.usMouthX = sheet.facePlaces[2];
+	profile.usMouthY = sheet.facePlaces[3];
+	PutName(sheet.name, profile.zNickname);
+	PutName(sheet.fullName, profile.zName);
+	// Stock's own for a character somebody made (IMP Compile Character.cpp).
+	if (profile.uiBlinkFrequency < 2000) profile.uiBlinkFrequency = 3000;
+	if (profile.uiExpressionFrequency == 0) profile.uiExpressionFrequency = 2000;
 	if (!sheet.full) return;
 	profile.sExpLevelGain = sheet.gains[CoopMercSheet::Level];
 	profile.sLifeGain = sheet.gains[CoopMercSheet::Health];
@@ -113,13 +115,14 @@ void PutProfile(const CoopMercSheet& sheet) noexcept
 void PutSheet(const CoopMercSheet& sheet, const std::array<std::uint32_t, CoopSession::CoopMercStats>& changed,
 	TacticalActor& soldier) noexcept
 {
-	soldier.status().set(sheet.status);
+	// The panels ask the vehicle itself for its driver, and there is none here yet.
+	soldier.status().set(sheet.status & ~static_cast<std::uint32_t>(SOLDIER_DRIVER | SOLDIER_PASSENGER));
 	soldier.vitals().bleeding() = sheet.bleeding;
 	soldier.morale().morale() = sheet.morale;
 	soldier.assignment().current() = sheet.assignment;
 	soldier.assignment().previous() = sheet.previousAssignment;
 	if (sheet.asleep) soldier.assignment().fallAsleep(); else soldier.assignment().wakeUp();
-	soldier.deployment().vehicleId() = sheet.vehicle;
+	soldier.deployment().vehicleId() = -1;
 	soldier.service().providerCount() = sheet.aidProviders;
 	if (sheet.aidPartner == CoopSession::CoopMercNobody) soldier.service().finishProviding();
 	else soldier.service().beginProvidingTo(SoldierID{static_cast<UINT16>(sheet.aidPartner)});
@@ -398,10 +401,11 @@ std::int32_t CoopClientMercRecords::face(TacticalEntityId merc) noexcept
 	Entry* const entry = const_cast<Entry*>(find(merc));
 	TacticalActor* const soldier = entry && entry->dressed ? SoldierOf(merc) : nullptr;
 	if (!soldier) return -1;
-	if (entry->face < 0)
+	if (entry->face < 0 && !entry->faceless)
 	{
 		entry->face = InitSoldierFace(soldier);
 		soldier->renderBindings().faceIndex() = entry->face;
+		entry->faceless = entry->face < 0;
 	}
 	return entry->face;
 }

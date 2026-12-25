@@ -35,6 +35,7 @@
 	#include "Utilities.h"
 	#include "Sound Control.h"
 	#include "Interface Panels.h"
+	#include "PanelHost.h"
 	#include "Animation Control.h"
 	#include "TacticalActor.h"
 	#include "PATHAI.H"
@@ -933,6 +934,11 @@ void UpdateSMPanel( )
 			break;
 	}
 
+	if ( TacticalPanelHosted() && ubStanceState != ANIM_PRONE && !TacticalPanelHostSays( TacticalPanelFact::CanGoLower, *GetSMCurrentMerc() ) )
+	{
+		DisableButton( iSMPanelButtons[ STANCEDOWN_BUTTON ] );
+	}
+
 	// Stance button done wether we're disabled or not...
 	if ( gfUIStanceDifferent )
 	{
@@ -1057,6 +1063,14 @@ void UpdateSMPanel( )
 		{
 			EnableButton(iSMPanelButtons[CLIMB_BUTTON]);
 		}
+	}
+
+	if ( TacticalPanelHosted() )
+	{
+		if ( TacticalPanelHostSays( TacticalPanelFact::CanClimb, *GetSMCurrentMerc() ) )
+			EnableButton( iSMPanelButtons[ CLIMB_BUTTON ] );
+		else
+			DisableButton( iSMPanelButtons[ CLIMB_BUTTON ] );
 	}
 
 	if ( (GetJa2TacticalCurrentTeam() != gbPlayerNum) || (gTacticalStatus.uiFlags & REALTIME ) || !(IsJa2TacticalCombatActive() ) )
@@ -1262,8 +1276,8 @@ void RenderBackpackButtons(int bpAction)
 				RemoveButton( giSMDropPackButton );
 			if(giSMDropPackImages != -1)
 				UnloadButtonImage( giSMDropPackImages );
-			GetSMCurrentMerc()->inventory().dropPackFlag() = FALSE;
-			if(GetSMCurrentMerc()->inventory()[BPACKPOCKPOS].exists() == FALSE)
+			GetSMCurrentMerc()->inventory().dropPackFlag() = TacticalPanelHostSays( TacticalPanelFact::LeftPack, *GetSMCurrentMerc() );
+			if(!TacticalPanelHosted() && GetSMCurrentMerc()->inventory()[BPACKPOCKPOS].exists() == FALSE)
 			{
 				for(unsigned int wi = 0; wi < guiNumWorldItems; wi++)
 				{
@@ -3412,6 +3426,11 @@ void SMInvMoveCammoCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void SMInvClickCamoCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	if (iReason & MSYS_CALLBACK_REASON_INIT)
 	{
 		return;
@@ -3704,6 +3723,11 @@ UINT16 GetInvMovementCost(OBJECTTYPE* pObj, INT16 old_pos, INT16 new_pos)
 
 void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT32 uiHandPos;
 	// Copies of values
 	UINT16 usOldItemIndex, usNewItemIndex;
@@ -4397,6 +4421,11 @@ void MergeMessageBoxCallBack( UINT8 ubExitValue )
 
 void HandleMouseOverSoldierFaceForContMove( TacticalActor *pSoldier, BOOLEAN fOn )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	FACETYPE *pFace;
 	INT32 sGridNo = NOWHERE;
 
@@ -4466,6 +4495,11 @@ void SelectedMercButtonMoveCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void SelectedMercButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 
 	if ( GetSMCurrentMerc() == NULL )
 	{
@@ -4522,6 +4556,11 @@ void SelectedMercButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void SelectedMercEnemyIndicatorCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	if ( GetSMCurrentMerc() == NULL )
 	{
 		return;
@@ -4574,6 +4613,8 @@ void BtnStanceUpCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::StanceUp, GetSMCurrentMerc() ) )
+			return;
 
 		bNewStance = gAnimControl[ GetSMCurrentMerc()->animationPlayback().state() ].ubEndHeight;
 
@@ -4611,6 +4652,8 @@ void BtnDropPackCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::DropPack, GetSMCurrentMerc() ) )
+			return;
 		//CHRISL: Added "SHIFT-LMB" option to drop packs for all members of current squad
 		if ( _KeyDown( SHIFT ) )
 		{
@@ -4671,6 +4714,8 @@ void BtnZipperCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Zipper, GetSMCurrentMerc() ) )
+			return;
 		//Are we in combat, do we have a backpack on and is the pack closed? Open it
 		if((IsJa2TacticalCombatActive()) && GetSMCurrentMerc()->inventory()[BPACKPOCKPOS].exists() == true && !GetSMCurrentMerc()->inventory().zipperFlag())
 		{
@@ -4705,6 +4750,8 @@ void BtnUpdownCallback(GUI_BUTTON *btn,INT32 reason)
 	else if( reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::ViewLevel, GetSMCurrentMerc() ) )
+			return;
 
 		//gsInterfaceLevel = GetSMCurrentMerc()->uiPresentation().interfaceLevel();
 
@@ -4737,6 +4784,8 @@ void BtnClimbCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Climb, GetSMCurrentMerc() ) )
+			return;
 
 		GetMercClimbDirection( GetSMCurrentMerc()->identity().id(), &fNearLowerLevel, &fNearHeigherLevel );
 
@@ -4824,6 +4873,8 @@ void BtnStanceDownCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::StanceDown, GetSMCurrentMerc() ) )
+			return;
 
 		bNewStance = gAnimControl[ GetSMCurrentMerc()->animationPlayback().state() ].ubEndHeight;
 
@@ -4858,6 +4909,8 @@ void BtnStealthModeCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Stealth, GetSMCurrentMerc() ) )
+			return;
 
 		TacticalActor* const soldier = GetSMCurrentMerc();
 		if (soldier && TryDispatchSetStealthModeCommandNow(
@@ -4884,6 +4937,8 @@ void BtnHandCursorCallback(GUI_BUTTON *btn,INT32 reason)
 
 	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
+		if ( TacticalPanelHostTakes( TacticalPanelAction::HandCursor, GetSMCurrentMerc() ) )
+			return;
 		ToggleHandCursorMode( &guiCurrentEvent );
 	}
 
@@ -4896,6 +4951,8 @@ void BtnTalkCallback(GUI_BUTTON *btn,INT32 reason)
 
 	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Talk, GetSMCurrentMerc() ) )
+			return;
 			ToggleTalkCursorMode( &guiCurrentEvent );
 	}
 
@@ -4908,6 +4965,8 @@ void BtnMuteCallback(GUI_BUTTON *btn,INT32 reason)
 
 	if (reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Mute, GetSMCurrentMerc() ) )
+			return;
 		if ( GetSMCurrentMerc()->status().flags() & SOLDIER_MUTE )
 		{
 			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_OFF_STR ], GetSMCurrentMerc()->identity().name() );
@@ -4935,6 +4994,8 @@ void BtnPrevMercCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::PreviousMerc, GetSMCurrentMerc() ) )
+			return;
 
 		SoldierID sID = FindPrevActiveAndAliveMerc( GetSMCurrentMerc(), TRUE, TRUE );
 
@@ -4981,6 +5042,8 @@ void BtnNextMercCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::NextMerc, GetSMCurrentMerc() ) )
+			return;
 
 		SoldierID sID = FindNextActiveAndAliveMerc( GetSMCurrentMerc(), TRUE, TRUE );
 
@@ -5029,6 +5092,8 @@ void BtnOptionsCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Options, GetSMCurrentMerc() ) )
+			return;
 
 		SetOptionsPreviousScreen(GetCurrentScreen());
 		LeaveTacticalScreen( OPTIONS_SCREEN );
@@ -5054,6 +5119,8 @@ void BtnSMDoneCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::EndTurn, GetSMCurrentMerc() ) )
+			return;
 
 		gfBeginEndTurn = TRUE;
 	}
@@ -5077,6 +5144,8 @@ void BtnMapScreenCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Map, GetSMCurrentMerc() ) )
+			return;
 
 		// Enter mapscreen...
 		//gfEnteringMapScreen = TRUE;
@@ -5114,6 +5183,8 @@ void BtnBurstModeCallback(GUI_BUTTON *btn,INT32 reason)
 
 	if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
+		if ( TacticalPanelHostTakes( TacticalPanelAction::FireMode, GetSMCurrentMerc() ) )
+			return;
 		if ( GetSMCurrentMerc() )
 			TryDispatchCycleWeaponModeCommandNow(
 				GetJa2TacticalEntityId(*GetSMCurrentMerc()) );
@@ -5134,6 +5205,8 @@ void BtnLookCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Look, GetSMCurrentMerc() ) )
+			return;
 
 		ToggleLookCursorMode( NULL );
 
@@ -5988,6 +6061,8 @@ void BtnEndTurnCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::EndTurn ) )
+			return;
 
 		// END TURN
 		UIHandleEndTurn( NULL );
@@ -6009,6 +6084,8 @@ void BtnRostermodeCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Map ) )
+			return;
 
 		if ( GetCurrentScreen() == GAME_SCREEN )
 		{
@@ -6031,6 +6108,8 @@ void BtnSquadCallback(GUI_BUTTON *btn,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Squads ) )
+			return;
 
 		// ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Not Implemented Yet" );
 		ToggleRadarScreenRender( );
@@ -6176,6 +6255,11 @@ void HandleMouseOverTeamFaceForContMove( BOOLEAN fOn )
 
 void MercFacePanelMoveCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT16 ubID;
 	SoldierID ubSoldierID;
 	TacticalActor	*pSoldier;
@@ -6224,6 +6308,11 @@ void MercFacePanelMoveCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void EnemyIndicatorClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT16 ubID;
 	SoldierID ubSoldierID;
 
@@ -6278,6 +6367,11 @@ void EnemyIndicatorClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void MercFacePanelCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT16 ubID;
 	SoldierID ubSoldierID;
 
@@ -6734,7 +6828,8 @@ void HandlePanelFaceAnimations( TacticalActor *pSoldier )
 
 						RestoreExternBackgroundRect( pSoldier->uiPresentation().panelFaceX(), pSoldier->uiPresentation().panelFaceY(), TM_FACE_WIDTH, TM_FACE_HEIGHT );
 					}
-					HandlePlayerTeamMemberDeathAfterSkullAnimation( pSoldier );
+					if ( !TacticalPanelHosted() )
+						HandlePlayerTeamMemberDeathAfterSkullAnimation( pSoldier );
 
 				}
 				pSoldier->timing().start(SoldierTimingComponent::Timer::PanelAnimation, 160);
@@ -6834,6 +6929,11 @@ void RenderSoldierTeamInv( TacticalActor *pSoldier, INT16 sX, INT16 sY, UINT8 ub
 
 void TMFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT16 ubID;
 	SoldierID ubSoldierID;
 
@@ -6886,6 +6986,11 @@ void TMFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void TMClickFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT16	ubID;
 	SoldierID ubSoldierID;
 	UINT16	usOldHandItem;
@@ -6940,6 +7045,11 @@ void TMClickFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void TMClickSecondHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT16 ubID;
 	SoldierID ubSoldierID;
 	UINT16	usOldHandItem;
@@ -7510,6 +7620,11 @@ void BeginKeyPanelFromKeyShortcut( )
 
 void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	TacticalActor *pSoldier = NULL;
 	INT16 sStartYPosition = 0;
 	INT16 sWidth = 0, sHeight = 0;
@@ -7580,6 +7695,11 @@ void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	UINT32 uiKeyRing;
 	// Copyies of values
 	UINT16	usOldItemIndex;
@@ -7976,6 +8096,11 @@ void EnableButtonsForInItemBox( BOOLEAN fEnable )
 
 void SMInvMoneyButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	if (iReason & MSYS_CALLBACK_REASON_INIT)
 	{
 		return;

@@ -43,6 +43,7 @@
 	#include "Timer Control.h"
 	#include "lighting.h"
 	#include "Interface Panels.h"
+	#include "PanelHost.h"
 	#include "PATHAI.H"
 	#include <shading.h>
 	#include "faces.h"
@@ -5142,6 +5143,12 @@ void TurnExpiredCallBack( UINT8 bExitValue )
 
 void CheckForAndHandleEndPlayerTimeLimit( )
 {
+	// Only shown here: the server ends the turn.
+	if ( TacticalPanelHosted() )
+	{
+		return;
+	}
+
 	if ( gTacticalStatus.combatUI.fInTopMessage )
 	{
 		if ( gGameOptions.fTurnTimeLimit )

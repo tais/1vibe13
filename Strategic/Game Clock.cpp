@@ -17,6 +17,7 @@
 #include "Event Pump.h"
 #include "TextCatalog.h"
 #include "Interface Control.h"
+#include "PanelHost.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface Bottom.h"
 #include "gamescreen.h"
@@ -1076,6 +1077,8 @@ void PauseOfClockBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
 	if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
 	{
+		if ( TacticalPanelHostTakes( TacticalPanelAction::Pause ) )
+			return;
 		HandlePlayerPauseUnPauseOfGame(	);
 	}
 }
