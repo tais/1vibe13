@@ -953,6 +953,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_auto_resolve_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  set_target_properties(native_coop_auto_resolve_tests PROPERTIES ENABLE_EXPORTS ON) # TEMPORARY
   foreach(auto_resolve_case IN ITEMS militia server-stops)
     add_test(NAME native_coop_auto_resolve_${auto_resolve_case}
       COMMAND native_coop_auto_resolve_tests --${auto_resolve_case})

@@ -4,10 +4,12 @@
 // only made easy to hit. Each case runs in its own process.
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopAutoResolve.h"
+#include "DedicatedServerOptions.h"
 #include "Auto Resolve Coop.h"
 #include "Auto Resolve Internal.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "GameInitOptionsScreen.h"
 #include "CampaignClockAdapter.h"
 #include "CampaignEventAdapter.h"
 #include "Game Clock.h"
@@ -44,6 +46,18 @@
 #include <memory>
 #include <string>
 #include <vector>
+
+#if !defined(_WIN32) // TEMPORARY
+#include <csignal>
+#include <execinfo.h>
+#include <unistd.h>
+static void Died(int signal)
+{
+	void* frames[64];
+	backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
+	std::_Exit(128 + signal);
+}
+#endif
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -180,6 +194,19 @@ struct Table
 
 using Outcome = CoopBookOutcome;
 
+// The enemies fall at the first hit, and neither side is lucky: who wins is no question.
+void Uneven()
+{
+	for (INT32 i = 0; i < gpAR->ubEnemies; ++i)
+	{
+		gpEnemies[i].pSoldier->vitals().health() = OKLIFE;
+		gpEnemies[i].usAttack = 1;
+	}
+	for (INT32 i = 0; i < gpAR->ubMercs; ++i)
+		if (gpMercs[i].pSoldier->vitals().health() >= OKLIFE) gpMercs[i].usAttack = 1000;
+	for (INT32 i = 0; i < gpAR->ubCivs; ++i) gpCivs[i].usAttack = 1000;
+}
+
 // Two players: who may press what, and what each of them sees.
 void Mercs(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalActor& ann, TacticalActor& bob, UINT8 army)
 {
@@ -226,12 +253,7 @@ void Mercs(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalAct
 	CHECK(gpAR->uiTotalElapsedBattleTimeInMilliseconds == elapsed, "the battle waits for a player who can see it");
 	table.here = {Ann, Bob};
 
-	// The enemies fall at the first hit, and hardly hit back.
-	for (INT32 i = 0; i < gpAR->ubEnemies; ++i)
-	{
-		gpEnemies[i].pSoldier->vitals().health() = OKLIFE;
-		gpEnemies[i].usAttack = 1;
-	}
+	Uneven();
 	CHECK(table.fightOn(decision), "the battle comes to an end");
 	if (failures) return;
 	CHECK(table.state(0, now) && now.status == Status::Victory && now.aliveMercs == 1 && !now.aliveEnemies && now.elapsedMilliseconds,
@@ -274,11 +296,7 @@ void Militia(DedicatedCoopArrivalState& state, std::uint64_t decision, UINT8 arm
 	CoopAutoResolveFight fight;
 	CHECK(table.fight(0, fight) && fight.militiaCount == 9 && fight.militia.size() == 9 && fight.enemyCount == 3, "nine militia against three soldiers");
 	CHECK(fight.militia[0].cell == CoopAutoResolveKind::Militia, "with their own faces");
-	for (INT32 i = 0; i < gpAR->ubEnemies; ++i)
-	{
-		gpEnemies[i].pSoldier->vitals().health() = OKLIFE;
-		gpEnemies[i].usAttack = 1;
-	}
+	Uneven();
 	CHECK(table.order(0, Order::Finish, decision).outcome == Outcome::Applied, "finish");
 	CHECK(table.fightOn(decision), "the battle comes to an end");
 	CoopAutoResolveState now;
@@ -295,6 +313,12 @@ int main(int argc, char** argv)
 	const bool militia = argc == 2 && std::strcmp(argv[1], "--militia") == 0, atOnce = argc == 2 && std::strcmp(argv[1], "--server-stops") == 0;
 	if (argc > 2 || (argc == 2 && !militia && !atOnce)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if !defined(_WIN32) // TEMPORARY
+	std::signal(SIGFPE, Died); std::signal(SIGSEGV, Died); std::signal(SIGABRT, Died);
+#endif
+	// As on a server: a failed assertion ends the step with its own words.
+	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(options);
 	CHECK(InstallGameSimulationRandom(20261225) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
 	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(), "actual native fixture starts");
@@ -316,6 +340,16 @@ int main(int argc, char** argv)
 	gTacticalStatus.Team[MILITIA_TEAM].bFirstID = SoldierID{40}; gTacticalStatus.Team[MILITIA_TEAM].bLastID = SoldierID{47};
 	gGameOptions.fNewTraitSystem = FALSE; gGameExternalOptions.fDisease = FALSE; gGameOptions.ubSquadSize = 6;
 	gGameExternalOptions.iStrengthToLiftHalfKilo = 2; gGameExternalOptions.gfAllowReinforcements = FALSE;
+	// What a hit is worth, and how much a merc learns from it: divisors the ini gives a real game.
+	LoadGameAPBPConstants();
+	gGameExternalOptions.iMeleeDamageModifier = 100; gGameExternalOptions.iAutoResolveLuckFactor = 0.0f;
+	for (UINT16* points : {&gGameExternalOptions.usHealthSubpointsToImprove, &gGameExternalOptions.usStrengthSubpointsToImprove,
+			&gGameExternalOptions.usDexteritySubpointsToImprove, &gGameExternalOptions.usAgilitySubpointsToImprove,
+			&gGameExternalOptions.usWisdomSubpointsToImprove, &gGameExternalOptions.usMarksmanshipSubpointsToImprove,
+			&gGameExternalOptions.usMedicalSubpointsToImprove, &gGameExternalOptions.usMechanicalSubpointsToImprove,
+			&gGameExternalOptions.usExplosivesSubpointsToImprove, &gGameExternalOptions.usLeadershipSubpointsToImprove}) *points = 50;
+	gGameExternalOptions.usLevelSubpointsToImprove = 350;
+	gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY; zDiffSetting[DIF_LEVEL_EASY].iNumKillsPerProgressPoint = 10;
 	gGameExternalOptions.iMaxEnemyGroupSize = 20; gGameExternalOptions.ubGameMaximumNumberOfEnemies = 32;
 	RestoreJa2TacticalTurnState(0, OUR_TEAM, 0); RestoreJa2CampaignClock(Minute * 60, Minute * 60);
 	SetJa2TacticalWorldSector(0, 0, -1); SetPendingNewScreen(NO_PENDING_SCREEN); gusSelectedSoldier = NOBODY;
@@ -360,7 +394,7 @@ int main(int argc, char** argv)
 			// The server stops in the middle: the battle is fought to its end and closed, so that a save is possible.
 			Table table;
 			CHECK(table.order(0, Order::Start, decision).outcome == Outcome::Applied && table.frame() && gpAR, "it begins");
-			for (INT32 i = 0; gpAR && i < gpAR->ubEnemies; ++i) gpEnemies[i].pSoldier->vitals().health() = OKLIFE;
+			if (gpAR) Uneven();
 			CHECK(FinishDedicatedCoopAutoResolve(table.failure) && !table.failure && !DedicatedCoopAutoResolveActive() && !state.size() && !gpAR,
 				"the rest is fought at once, and nothing is left open");
 		}
