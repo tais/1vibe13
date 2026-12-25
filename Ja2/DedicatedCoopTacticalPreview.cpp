@@ -1,4 +1,5 @@
 #include "DedicatedCoopTacticalPreview.h"
+#include "DedicatedCoopBattleView.h"
 #include "Simulation Commands.h"
 #include "TacticalWorldAdapter.h"
 
@@ -74,6 +75,11 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		result.chance = static_cast<std::uint8_t>(aid.refusal);
 		result.actionPoints = aid.priced ? aid.actionPointCost : 0;
 		result.availablePoints = aid.actionPointsAvailable;
+		return result;
+	}
+	if (request.kind == CoopSession::CoopTacticalPreviewKind::Pointer)
+	{
+		AnswerDedicatedCoopPointer(request, result);
 		return result;
 	}
 	AimedFirearmAttackPreview preview;
