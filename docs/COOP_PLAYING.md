@@ -95,7 +95,7 @@ the game.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
-  To leave them behind, choose Unescort in the menu on their assignment on the map.
+  To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
@@ -117,6 +117,10 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| The menu of ways to move and act | Hold the right button on the ground for a moment |
+| Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
+| Give a merc other work | Hold the right button on them, in a sector you won |
+| What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Inventory | \` or a right-click on the merc's portrait |

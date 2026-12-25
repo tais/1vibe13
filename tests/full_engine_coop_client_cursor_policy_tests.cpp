@@ -114,6 +114,19 @@ int main()
 	input.inventoryOpen = false;
 	input.edge = FullEngineCoopClientEdge::South;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no exit arrows while the talk cursor is up");
+	// The hand of the right-button menu: plain over nothing to use, the OK hand over
+	// items and doors; no exit cursors.
+	input = OverTheMap();
+	input.handCursor = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Pickup, "the hand cursor over nothing to use");
+	input.handOverItems = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "over items the OK hand");
+	input.handOverItems = false;
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "and over a door");
+	input.edge = FullEngineCoopClientEdge::South;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "no exit arrows while the hand is up");
 	// An order without an answer: stock's wait cursor, for clicks do nothing now.
 	input = OverTheMap();
 	input.waiting = true;

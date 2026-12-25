@@ -154,6 +154,37 @@ int LeavingAnEscortBehind()
 	if (!failures) std::printf("leaving an escort behind passed\n");
 	return failures ? 1 : 0;
 }
+
+// Stock's assignment menu beside a merc in a loaded sector (the battle menus' order).
+int InALoadedSector()
+{
+	using Code = DedicatedCoopAssignmentCode;
+	using Kind = DedicatedCoopAssignmentKind;
+	std::vector<MAP_ELEMENT> tiles(static_cast<std::size_t>(WORLD_MAX));
+	gpWorldLevelData = tiles.data();
+	auto& merc = OnSquad(0, Nowhere, FIRST_SQUAD);
+	(void)OnSquad(1, Nowhere, FIRST_SQUAD);
+	merc.vitals().health() = 60;
+	merc.roster().inSector() = TRUE;
+	const auto order = [&](Kind kind, std::uint8_t parameter, bool inSector) {
+		return ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(merc), static_cast<std::uint8_t>(kind), parameter, inSector);
+	};
+	NotifyJa2TacticalWorldLoaded(1);
+	CHECK(order(Kind::Patient, 0, false) == Code::WorldLoaded && merc.assignment().current() == FIRST_SQUAD,
+		"the map's order changes nobody under a loaded sector");
+	CHECK(order(Kind::Patient, 0, true) == Code::Applied && merc.assignment().current() == PATIENT, "the sector's own menu does");
+	CHECK(order(Kind::Patient, 0, true) == Code::Unchanged, "a patient stays one");
+	CHECK(order(Kind::Squad, FIRST_SQUAD + 1, true) == Code::Applied && merc.assignment().current() == FIRST_SQUAD,
+		"and takes the merc back into the squad");
+	merc.roster().inSector() = FALSE;
+	CHECK(order(Kind::Patient, 0, true) == Code::MercUnavailable, "only for a merc who stands in the sector");
+	merc.roster().inSector() = TRUE;
+	NotifyJa2TacticalWorldUnloaded();
+	CHECK(order(Kind::Patient, 0, true) == Code::WorldLoaded && merc.assignment().current() == FIRST_SQUAD, "and only while one is loaded");
+	RemoveAllGroups(); GetJa2CampaignEventQueue().clear(); gpWorldLevelData = nullptr;
+	if (!failures) std::printf("an assignment in a loaded sector passed\n");
+	return failures ? 1 : 0;
+}
 }
 
 int main(int argc, char** argv)
@@ -165,9 +196,9 @@ int main(int argc, char** argv)
 	const bool patient = option("--patient"), withSquad = option("--with-squad"), dead = option("--dead"), landed = option("--landed");
 	const bool captive = option("--captive"), spy = option("--spy"), vehicle = option("--vehicle"), closed = option("--closed");
 	const bool unconscious = option("--unconscious");
-	const bool escort = option("--escort");
+	const bool escort = option("--escort"), inSector = option("--in-sector");
 	const bool refused = captive || spy || vehicle || closed;
-	if (argc > 2 || (argc == 2 && !escort && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
+	if (argc > 2 || (argc == 2 && !escort && !inSector && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261215) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -206,6 +237,7 @@ int main(int argc, char** argv)
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId = BLANK_SECTOR;
 	InitSquads(); // the native, heap-owned movement groups
 	if (escort) return LeavingAnEscortBehind();
+	if (inSector) return InALoadedSector();
 	const UINT8 west = SECTOR(8, 1);
 	TacticalActor* const first = patient ? &OnAssignment(0, west, PATIENT) : captive ? &OnAssignment(0, west, ASSIGNMENT_POW) :
 		spy ? &OnAssignment(0, west, CONCEALED) : vehicle ? &OnSquad(0, west, FIRST_SQUAD) : dead ? &OnSquad(0, west, FIRST_SQUAD) :

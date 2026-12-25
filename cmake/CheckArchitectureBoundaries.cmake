@@ -7183,8 +7183,8 @@ require_ordered_fragments(coop_stock_door_policy_source
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleMenus.cpp" coop_battle_menus_client_source)
 require_ordered_fragments(coop_battle_menus_client_source
   "The battle menus must be drawn with stock's pictures from the geometry the clicks use"
-  "DrawSoldierTooltip(Person.text.c_str());"
   "LoadPicture(\"INTERFACE\\\\newicons3.sti\", Icons) && LoadPicture(\"INTERFACE\\\\door_op2.sti\", DoorIcons) &&"
+  "DrawSoldierTooltip(Person.text.c_str());"
   "if (ActionGreyed(entry, hand, CoopClientBattleMenuMerc(MenuMerc))) break;"
   "BuildFullEngineCoopClientDoorMenuGeometry(view.door, geometry) && PicturesReady();")
 require_ordered_fragments(coop_stock_door_screen_source

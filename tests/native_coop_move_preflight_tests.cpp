@@ -3,6 +3,7 @@
 #include "TacticalActorRouteExecution.h"
 // Native pathfinding and MoveToGrid execution with inert animation pixels.
 // Reproduce the exhausted standing tile-wait seen in the closed co-op trace.
+#include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedServerOptions.h"
@@ -816,6 +817,43 @@ int main()
 				state() == before, "the door menu preview is stock's DoorMenuActionAvailable per row, without side effects");
 			CHECK(!PreviewTacticalDoorMenu(TacticalEntityId{}, actor.position().gridNo() + 1, nobody) &&
 				!PreviewTacticalDoorMenu(id, -1, nobody) && !nobody.computed, "no merc or no door is no menu");
+			// The battle menus' page: what each choice costs, and what stock's
+			// right-button menu greys.
+			using Entry = CoopSession::CoopBattleMenuEntry;
+			const CoopSession::CoopBattleMenuMerc menus = CaptureDedicatedCoopBattleMenus(actor);
+			CHECK(menus.merc == id && menus.doorCost(HANDLE_DOOR_OPEN) == GetAPsToOpenDoor(&actor) &&
+				menus.doorCost(HANDLE_DOOR_LOCKPICK) == GetAPsToPicklock(&actor) &&
+				menus.doorCost(HANDLE_DOOR_EXAMINE) == APBPConstants[AP_EXAMINE_DOOR] &&
+				menus.doorCost(HANDLE_DOOR_CROWBAR) == APBPConstants[AP_USE_CROWBAR] && menus.doorCost(HANDLE_DOOR_LOCK) == 0 &&
+				!menus.isGreyed(Entry::Walk) && !menus.isGreyed(Entry::Run) && !menus.isGreyed(Entry::Look) &&
+				!menus.isGreyed(Entry::Action) && !menus.isGreyed(Entry::Talk) && !menus.isGreyed(Entry::Hand) &&
+				!menus.climbUp && !menus.climbDown && state() == before,
+				"a merc's row has stock's door costs and greys nothing they can do, without side effects");
+			CHECK(DoorMenuActionAvailable(&actor, HANDLE_DOOR_OPEN, FALSE) ==
+				EnoughPoints(&actor, GetAPsToOpenDoor(&actor), APBPConstants[BP_OPEN_DOOR], FALSE), "opening asks for points alone");
+			const UINT32 flags = actor.status().flags();
+			actor.status().flags() |= SOLDIER_ROBOT;
+			const CoopSession::CoopBattleMenuMerc robot = CaptureDedicatedCoopBattleMenus(actor);
+			actor.status().flags() = flags;
+			CHECK(robot.isGreyed(Entry::Run) && !robot.isGreyed(Entry::Hand), "a robot never runs");
+
+			// Stock's words with Alt over a person: for one the merc sees, never for one the team does not.
+			const INT8 seen = enemy.awareness().visibility();
+			const INT8 knows = actor.awareness().opponentKnowledge()[enemy.identity().id()];
+			const auto range = gGameExternalOptions.ubStraightSightRange;
+			const auto helmet = gGameExternalOptions.fEnableSoldierTooltipHelmet;
+			gGameExternalOptions.ubStraightSightRange = 20; gGameExternalOptions.fEnableSoldierTooltipHelmet = TRUE;
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+			CHECK(!DedicatedCoopPersonText(actor, enemy).empty(), "a seen enemy has words");
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = NOT_HEARD_OR_SEEN;
+			CHECK(DedicatedCoopPersonText(actor, enemy).empty(), "one this merc does not see has none");
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+			enemy.awareness().visibility() = -1;
+			CHECK(DedicatedCoopPersonText(actor, enemy).empty(), "nor has one the team can't know of");
+			enemy.awareness().visibility() = seen;
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = knows;
+			gGameExternalOptions.ubStraightSightRange = range; gGameExternalOptions.fEnableSoldierTooltipHelmet = helmet;
+			CHECK(state() == before, "looking changes nothing");
 		}
 		TacticalMovePreview raisedPreview;
 		{

@@ -14319,3 +14319,32 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Stock's battle menus in a sector
+
+- **The right button held** on the ground for a quarter of a second opens stock's menu of ways to move and act, with its
+  icons, help texts and grey entries. Walk, Run, Sneak and Crawl set the stance and pace; Look, Talk, the hand and the item's
+  own action bring up their cursor. Let go sooner it is the click it always was.
+- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there. The server changes the
+  assignment in the loaded sector. During a fight, or while enemies may be about, the ways-to-move menu opens instead: stock
+  shows a mostly grey assignment menu then. Rest and Wake stay on the map, and doctors, patients and repairers start where they
+  stand (stock moves them to the place they entered the sector).
+- **A locked door** shows stock's panel of nine buttons over the merc instead of a list of words, with the points of each
+  choice in a turn. Open is a choice too, as in stock.
+- **The left button held on the selected merc** and drawn up or down shows stock's arrows; letting go changes the stance or
+  climbs.
+- **Alt with the mouse on a person** shows stock's words about them. The server writes the words, for a person the asking merc
+  sees; the client is never told what it may not know.
+- **An attack on one of your own** asks stock's question first, once for each person until the answer is Yes.
+- Stock has no question about ending the turn while somebody could still act, so co-op has none.
+
+The data is the shared book's chapter `BattleMenus` (`Multiplayer/CoopBattleMenus.h`): page 0 has each merc's grey entries,
+climbs and door costs, page 1 the words about the person asked for. Every choice is an order that already existed, except Open
+at the door menu (`DoorAction` code 1), the look and the assignment in a sector (`CoopPersonLookOrder`,
+`CoopSectorAssignOrder`). Server: `Ja2/DedicatedCoopBattleMenus.cpp`; client: `Ja2/CoopClientBattleMenus.cpp` with the rules in
+`Ja2/FullEngineCoopClientBattleMenuPolicy.h`.
+
+One fault was in the port itself: stock's tooltip about a person was cut after 255 characters.
+
+Tests: `coop_battle_menus`, `full_engine_coop_client_cursor_policy`, `native_coop_move_preflight`,
+`native_coop_on_assignment_battle_in-sector`. Not yet seen on the installed game.
