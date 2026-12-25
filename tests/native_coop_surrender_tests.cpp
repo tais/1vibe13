@@ -396,11 +396,10 @@ int TestSpeech()
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
 	InstallDedicatedServerOptions(options);
 	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
-	NotifyJa2TacticalWorldLoaded(41);
+	SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(41);
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
 	gbPlayerNum = OUR_TEAM; is_networked = is_client = is_server = false;
 	gusSelectedSoldier = NOBODY;
-	gWorldSectorX = 9; gWorldSectorY = 1; gbWorldSectorZ = 0;
 	for (auto& team : gTacticalStatus.Team) { team.bFirstID = SoldierID{1}; team.bLastID = SoldierID{0}; }
 	gTacticalStatus.Team[OUR_TEAM].bFirstID = gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{0};
 
