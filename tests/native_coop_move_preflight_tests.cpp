@@ -17,6 +17,9 @@
 #include "Timer Control.h"
 #include "MemMan.h"
 #include "FileMan.h"
+#include "Font.h"
+#include "Font Control.h"
+#include "message.h"
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
@@ -35,6 +38,7 @@
 #include "TacticalActorVisibility.h"
 #include "Interface.h"
 #include "interface Dialogue.h"
+#include "faces.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorConditions.h"
@@ -74,6 +78,9 @@
 #include <vfs/Core/vfs_init.h>
 
 extern UINT8* gubGridNoMarkers;
+extern BOOLEAN gfConversationPending;
+extern FACETYPE* gpCurrentTalkingFace;
+extern void HandlePendingInitConv();
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 int iWindowedMode = 1;
@@ -81,6 +88,7 @@ BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
 BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
 bool g_bUseXML_Structures = false;
 extern EXITGRID* ExitGridTable;
+extern HVOBJECT FontObjs[MAX_FONTS];
 extern UINT16 gusNumExitGrids;
 CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
@@ -1113,6 +1121,117 @@ int main()
 		CHECK(GetJa2PendingTacticalCombatActions() == 0, "no refused order leaves an attack pending");
 		(void)TacticalActorWorldPlacement::removeFromGrid(actor);
 	}
+	// Stock fires a mortar only with a free tile in front of the merc, and looks at
+	// that before it counts the points. The refusal says which of the two it was.
+	{
+		const INT32 stands = 16255, inFront = NewGridNo(stands, DirectionInc(NORTH));
+		const INT32 target = NewGridNo(NewGridNo(inFront, DirectionInc(NORTH)), DirectionInc(NORTH));
+		const UINT8 way = gubWorldMovementCosts[inFront][NORTH][0];
+		const auto flags = Item[5].usItemFlag;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = stands;
+		actor.renderBindings().faceIndex() = -1;
+		actor.attackSelection().hand() = HANDPOS;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc holds something to fire in an arc");
+		Item[5].usItemClass = IC_GRENADE; Item[5].ubCursor = TOSSCURS;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "and it is no gun");
+		const INT16 points = actor.actionPoints().current();
+		AuthoritativeThrowCommand shot;
+		DedicatedCoopThrowRefusal why = DedicatedCoopThrowRefusal::NotNow;
+		Item[5].usItemFlag |= ITEM_mortar;
+		CHECK(PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why), "a mortar with a free tile in front of it fires");
+		actor.actionPoints().current() = 0;
+		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::TooFewPoints,
+			"without the points it does not, and the refusal says so");
+		gubWorldMovementCosts[inFront][NORTH][0] = TRAVELCOST_BLOCKED;
+		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NoRoom,
+			"a blocked tile in front is told before the points, as in stock");
+		actor.actionPoints().current() = points;
+		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NoRoom,
+			"and with points it is refused all the same");
+		CHECK(!PrepareAuthoritativeThrowCommand(id, stands, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NotNow,
+			"every other refusal is the plain one");
+		Item[5].usItemFlag = flags;
+		CHECK(PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why), "only a mortar needs the room");
+		gubWorldMovementCosts[inFront][NORTH][0] = way;
+		Item[5].usItemClass = IC_GUN; Item[5].ubCursor = 0;
+		actor.inventory()[HANDPOS].initialize();
+	}
+	// A magazine put onto a gun in the merc's panel is stock's reload: for the points
+	// it costs in a battle and for nothing outside one. What was left in the gun
+	// stays in the pocket the full magazine came from.
+	{
+		// Stock tells the player who reloads, and its message list measures the line.
+		auto* table = CreateEnglishTransTable();
+		CHECK(table && InitializeFontManager(8, table), "a font for stock's messages");
+		if (!table) return 1;
+		std::vector<ETRLEObject> glyphs(table->usNumberOfSymbols);
+		MemFree(table);
+		for (auto& glyph : glyphs) { glyph.usWidth = 6; glyph.usHeight = 10; }
+		SGPVObject font{};
+		font.usNumberOfObjects = static_cast<UINT16>(glyphs.size());
+		font.pETRLEObject = glyphs.data();
+		const auto tinyFont = TINYFONT1;
+		FontObjs[0] = &font; TINYFONT1 = 0;
+
+		const auto rifle = Weapon[5];
+		const auto magazine = Magazine[0];
+		const auto reloadModifier = gItemSettings.fAPtoReloadModifierGun[GUN_RIFLE];
+		Weapon[5].swapClips = 1; Weapon[5].APsToReload = 10;
+		gItemSettings.fAPtoReloadModifierGun[GUN_RIFLE] = 1.0f;
+		const auto carries = [&](INT16 points) {
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.pathing().finalDestinationGrid() = origin;
+			actor.renderBindings().faceIndex() = -1;
+			actor.actionPoints().current() = points;
+			CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]) && CreateAmmo(6, &actor.inventory()[BIGPOCK1POS], 30),
+				"the merc holds a rifle and has a full magazine in a pocket");
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 12;
+		};
+		const auto prepared = [&](AuthoritativeAttachItemCommand& order) {
+			return PrepareAuthoritativeAttachItemCommand(id, BIGPOCK1POS, HANDPOS, order);
+		};
+		const auto reloaded = [&](INT16 cost, INT16 pointsLeft) {
+			AuthoritativeAttachItemCommand order;
+			if (!prepared(order) || order.expectedActionPointCost != cost) return false;
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			if (TryDispatchSimulationCommandNow(SimulationCommand{order}).status != SimulationCommandDispatchStatus::Applied)
+				return false;
+			const OBJECTTYPE& gun = actor.inventory()[HANDPOS];
+			const OBJECTTYPE& pocket = actor.inventory()[BIGPOCK1POS];
+			return gun.usItem == 5 && gun[0]->data.gun.ubGunShotsLeft == 30 && gun[0]->data.gun.usGunAmmoItem == 6 &&
+				pocket.usItem == 6 && pocket.ubNumberOfObjects == 1 && pocket[0]->data.ubShotsLeft == 12 &&
+				actor.actionPoints().current() == pointsLeft;
+		};
+		AuthoritativeAttachItemCommand refused;
+		carries(60);
+		CHECK(reloaded(10, 50), "in a battle the reload takes stock's points and leaves the old rounds in the pocket");
+		carries(9);
+		CHECK(!prepared(refused), "without the points nothing is loaded");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		CHECK(reloaded(0, 9), "outside a battle it costs nothing");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		carries(60);
+		Magazine[0].ubMagType = AMMO_BOX;
+		CHECK(!prepared(refused), "a box of ammunition does not go into a gun");
+		Magazine[0].ubMagType = AMMO_MAGAZINE; Magazine[0].ubCalibre = 2;
+		CHECK(!prepared(refused), "nor does a magazine of another calibre");
+		Magazine[0].ubCalibre = 1;
+		CHECK(prepared(refused), "the same magazine fits again");
+		CHECK(!PrepareAuthoritativeAttachItemCommand(id, HANDPOS, BIGPOCK1POS, refused), "a gun does not go onto a magazine");
+
+		Weapon[5] = rifle; Magazine[0] = magazine;
+		gItemSettings.fAPtoReloadModifierGun[GUN_RIFLE] = reloadModifier;
+		actor.inventory()[HANDPOS].initialize(); actor.inventory()[BIGPOCK1POS].initialize();
+		ClearTacticalMessageQueue();
+		FreeGlobalMessageList();
+		FontObjs[0] = nullptr; TINYFONT1 = tinyFont;
+		ShutdownFontManager();
+	}
 	// 10.10: a plain walk debits exactly what stock's move cursor, and so the
 	// co-op preview, priced for it.
 	for (bool alternate : {false, true})
@@ -1197,6 +1316,11 @@ int main()
 			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE;
 			AddDoorInfoToTable(&lock);
 		}
+		else if (order == AtWalksEnd::OpenDoor)
+		{
+			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE; lock.ubTrapID = EXPLOSION; lock.ubTrapLevel = 3;
+			AddDoorInfoToTable(&lock);
+		}
 		APBPConstants[AP_OPEN_DOOR] = 3; APBPConstants[AP_BOOT_DOOR] = 8; APBPConstants[AP_JUMPFENCE] = 6;
 		gGameExternalOptions.ubStraightSightRange = 13;
 		std::fill(std::begin(gGameExternalOptions.ubBrightnessVisionMod), std::end(gGameExternalOptions.ubBrightnessVisionMod), 100);
@@ -1244,8 +1368,13 @@ int main()
 			AuthoritativeDoorOpenCloseCommand command;
 			gTacticalStatus.Team[ENEMY_TEAM].bFirstID = gTacticalStatus.Team[ENEMY_TEAM].bLastID = enemy.identity().id();
 			CHECK(SetTacticalTeamPopulation(ENEMY_TEAM, 1, TRUE), "the enemy is there to hear it");
+			CHECK(!PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command), "a locked door does not open");
+			// The trap is in the lock: stock sets it off at a locked door only.
+			FindDoorInfoAtGridNo(object)->fLocked = FALSE;
 			CHECK(PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command) && applied(command),
-				"a merc at the end of a walk opens the door, sneaking or not");
+				"a merc at the end of a walk opens the door, sneaking or not, with a trap in its open lock");
+			CHECK(FindDoorInfoAtGridNo(object)->ubTrapID == EXPLOSION && actor.vitals().health() == stopped.vitals().health(),
+				"and the trap stays quiet");
 			CHECK((enemy.perception().noiseVolume() != 0) == !sneaks, "a sneaking merc opens it without a noise");
 			CHECK((node.pStructureData->fFlags & STRUCTURE_OPEN) != 0 && actor.actionPoints().current() == beforeAP - 3 &&
 				actor.animationPlayback().state() == STANDING && !actor.movement().outOfActionPoints(),
@@ -2072,6 +2201,45 @@ int main()
 		CHECK(answered(0) && !answered(1), "another merc closes Barry's panel but never speaks for him");
 		gfInTalkPanel = FALSE;
 		gTalkPanel.fHandled = FALSE; gTalkPanel.fHandledTalkingVal = FALSE;
+		actor.animationCache().reset(); actor = stopped;
+	}
+	// A gift whose talk has to wait for somebody's line: stock leaves it in the one
+	// temporary item, which whoever arms or drops something meanwhile overwrites.
+	{
+		FACETYPE speaking{};
+		actor.renderBindings().faceIndex() = -1;
+		gViewportRegion.uiFlags &= ~MSYS_MOUSE_IN_AREA;
+		const auto give = [&](INT16 status) {
+			CHECK(CreateItem(5, status, &gTempObject), "the gift is a native rifle");
+			gpCurrentTalkingFace = &speaking;
+			const BOOLEAN talking = InitiateConversation(&enemy, &actor, APPROACH_GIVINGITEM, reinterpret_cast<uintptr_t>(&gTempObject));
+			gpCurrentTalkingFace = nullptr;
+			const bool waits = !talking && gfConversationPending && DedicatedCoopConversationStarting() && !gTempObject.exists();
+			CHECK(CreateItem(5, 11, &gTempObject), "somebody else uses the temporary item");
+			return waits;
+		};
+		const auto inHand = [&] {
+			OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+			const int status = hand.exists() ? hand[0]->data.objectStatus : 0;
+			DeleteObj(&hand);
+			return status;
+		};
+		CHECK(give(70) && !inHand(), "the gift waits with its talk");
+		CHECK(give(60) && inHand() == 70, "a second gift takes the place of the first, which goes back to the giver");
+		// No talk panel can open here: there is no picture for it.
+		HandlePendingInitConv();
+		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 60,
+			"a gift whose talk cannot open goes back to the giver");
+		CHECK(give(50), "another gift waits");
+		ReleaseJa2TacticalEntity(enemy); actor.roster().inSector() = FALSE;
+		HandlePendingInitConv();
+		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 50,
+			"so does the gift for somebody who is gone by then, also when the giver has left the sector");
+		actor.roster().inSector() = TRUE;
+		HandlePendingInitConv();
+		CHECK(!inHand(), "and only once");
+		CHECK(AdoptJa2TacticalEntity(enemy), "the enemy is back");
+		DeleteObj(&gTempObject);
 		actor.animationCache().reset(); actor = stopped;
 	}
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);

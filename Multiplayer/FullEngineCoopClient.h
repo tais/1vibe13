@@ -83,6 +83,8 @@ struct FullEngineCoopClientConfiguration
 	std::size_t maximumAssignedActors =
 		MaximumCoopTacticalAssignedActors;
 	bool durableReconnectCredentialRequired = false;
+	// This player's key for this campaign (CoopSessionProtocol.h); zero: none.
+	PlayerKey playerKey{};
 };
 
 // send() must copy or enqueue all bytes before returning and return false on

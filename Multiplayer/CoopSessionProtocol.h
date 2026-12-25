@@ -13,10 +13,10 @@ namespace CoopSession
 // release label (Ja2/CoopAdmissionFingerprint.h), so another release is
 // rejected at admission.
 constexpr std::uint16_t CurrentProtocolVersion = 1;
-constexpr std::size_t AdmissionRequestWireSize = 116;
+constexpr std::size_t AdmissionRequestWireSize = 148;
 constexpr std::size_t AdmissionResponseWireSize = 68;
 constexpr std::size_t AdmissionAckWireSize = 64;
-constexpr std::size_t AdmissionCredentialAbandonWireSize = 116;
+constexpr std::size_t AdmissionCredentialAbandonWireSize = 148;
 constexpr std::size_t AdmissionSelfRetirementRequestWireSize = 24;
 constexpr std::size_t AdmissionSelfRetirementResultWireSize = 48;
 
@@ -30,6 +30,11 @@ struct RuntimeCompatibilityFingerprint
 using ContentManifestSha256 = std::array<std::uint8_t, 32>;
 using PeerIdentity = std::array<std::uint8_t, 16>;
 using ReconnectToken = std::array<std::uint8_t, 32>;
+// Says who a player is on every evening of one campaign. The player's own
+// computer makes it up and keeps it; the server never stores, logs or repeats
+// it, only the identity it works out from it (PlayerIdentityForKey). Zero: no
+// key, so an identity for this server run only.
+using PlayerKey = std::array<std::uint8_t, 32>;
 
 struct AdmissionRequest
 {
@@ -39,6 +44,7 @@ struct AdmissionRequest
 	ContentManifestSha256 contentManifestSha256{};
 	PeerIdentity peerIdentity{};
 	ReconnectToken reconnectToken{};
+	PlayerKey playerKey{};
 };
 
 enum class AdmissionRejectReason : std::uint16_t
@@ -60,7 +66,8 @@ enum class AdmissionRejectReason : std::uint16_t
 	TokenSourceUnavailable = 14,
 	TokenIssuanceFailed = 15,
 	CredentialRetired = 16,
-	CredentialRetirementPending = 17
+	CredentialRetirementPending = 17,
+	PlayerAlreadyConnected = 18
 };
 
 struct AdmissionResponse
@@ -97,6 +104,7 @@ struct AdmissionCredentialAbandon
 	ContentManifestSha256 contentManifestSha256{};
 	PeerIdentity peerIdentity{};
 	ReconnectToken reconnectToken{};
+	PlayerKey playerKey{};
 };
 
 // Voluntary retirement is deliberately self-only. The authenticated transport

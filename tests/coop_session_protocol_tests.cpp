@@ -174,10 +174,11 @@ void TestRequestCodec()
 	request.contentManifestSha256 = ContentHash(0x20);
 	request.peerIdentity = Identity(0x40);
 	request.reconnectToken = Token(0x50);
+	request.playerKey = Token(0x90);
 
 	AdmissionRequestBytes bytes{};
 	CHECK(EncodeAdmissionRequest(request, bytes), "canonical request encodes");
-	CHECK(bytes.size() == 116, "request wire size is exactly 116 bytes");
+	CHECK(bytes.size() == 148, "request wire size is exactly 148 bytes");
 	CHECK(bytes[0] == 'J' && bytes[1] == '2' && bytes[2] == 'C' && bytes[3] == 'A',
 		"request magic is byte exact");
 	CHECK(bytes[4] == 1 && bytes[5] == 0 && bytes[6] == 1 && bytes[7] == 0,
@@ -192,6 +193,8 @@ void TestRequestCodec()
 		CHECK(bytes[68 + index] == index + 0x40, "peer identity occupies its exact range");
 	for (std::size_t index = 0; index < 32; ++index)
 		CHECK(bytes[84 + index] == index + 0x50, "reconnect token occupies its exact range");
+	for (std::size_t index = 0; index < 32; ++index)
+		CHECK(bytes[116 + index] == index + 0x90, "player key occupies its exact range");
 
 	AdmissionRequest decoded;
 	CHECK(DecodeAdmissionRequest(bytes.data(), bytes.size(), decoded) == DecodeResult::Ok,
@@ -201,7 +204,8 @@ void TestRequestCodec()
 		decoded.runtimeFingerprint == request.runtimeFingerprint &&
 		decoded.contentManifestSha256 == request.contentManifestSha256 &&
 		decoded.peerIdentity == request.peerIdentity &&
-		decoded.reconnectToken == request.reconnectToken,
+		decoded.reconnectToken == request.reconnectToken &&
+		decoded.playerKey == request.playerKey,
 		"request round trip preserves every field");
 
 	AdmissionRequest unchanged = request;
@@ -352,13 +356,13 @@ void TestResponseCodec()
 	{
 		const bool expectedKnown = raw <=
 			static_cast<std::uint16_t>(
-				AdmissionRejectReason::CredentialRetirementPending);
+				AdmissionRejectReason::PlayerAlreadyConnected);
 		CHECK(IsKnownAdmissionRejectReason(static_cast<AdmissionRejectReason>(raw)) ==
 			expectedKnown, "reject reason domain is exhaustive");
 	}
 	for (std::uint16_t raw = 0;
 		raw <= static_cast<std::uint16_t>(
-			AdmissionRejectReason::CredentialRetirementPending); ++raw)
+			AdmissionRejectReason::PlayerAlreadyConnected); ++raw)
 	{
 		AdmissionResponse enumerated;
 		enumerated.sessionEpoch = 7;
@@ -374,7 +378,7 @@ void TestResponseCodec()
 			"reject reason numeric value is stable");
 	}
 	malformed = bytes;
-	malformed[64] = 18;
+	malformed[64] = 19;
 	CHECK(DecodeAdmissionResponse(malformed.data(), malformed.size(), decoded) ==
 		DecodeResult::InvalidRejectReason, "undefined reject reason is rejected");
 	malformed = bytes;
@@ -398,7 +402,7 @@ void TestResponseCodec()
 	CHECK(!EncodeAdmissionResponse(invalidAccepted, malformed),
 		"encoder refuses acceptance without token");
 	AdmissionResponse invalidReason;
-	invalidReason.rejectReason = static_cast<AdmissionRejectReason>(18);
+	invalidReason.rejectReason = static_cast<AdmissionRejectReason>(19);
 	CHECK(!EncodeAdmissionResponse(invalidReason, malformed),
 		"encoder refuses undefined rejection reason");
 	AdmissionResponse invalidVersion;
@@ -488,8 +492,9 @@ void TestCredentialAbandonCodec()
 	credential.sessionEpoch = configuration.sessionEpoch;
 	credential.peerIdentity = Identity(0x20);
 	credential.reconnectToken = Token(0x40);
-	const AdmissionCredentialAbandon abandonment =
+	AdmissionCredentialAbandon abandonment =
 		AbandonFor(configuration, credential);
+	abandonment.playerKey = Token(0x90);
 	AdmissionCredentialAbandonBytes bytes{};
 	CHECK(EncodeAdmissionCredentialAbandon(abandonment, bytes),
 		"canonical credential abandonment encodes");
@@ -506,7 +511,8 @@ void TestCredentialAbandonCodec()
 		decoded.contentManifestSha256 ==
 			abandonment.contentManifestSha256 &&
 		decoded.peerIdentity == abandonment.peerIdentity &&
-		decoded.reconnectToken == abandonment.reconnectToken,
+		decoded.reconnectToken == abandonment.reconnectToken &&
+		decoded.playerKey == abandonment.playerKey,
 		"credential abandonment round trips every offered field");
 	for (std::size_t size = 0; size < bytes.size(); ++size)
 		CHECK(DecodeAdmissionCredentialAbandon(
@@ -1159,6 +1165,158 @@ void TestMaximumCapacityBoundary()
 	CHECK(source.calls == MaximumAuthorityPeers,
 		"capacity rejection does not invoke credential source");
 }
+
+// 7.3: the same key is the same player on another evening, and only that.
+void TestPlayerKeyIdentity()
+{
+	const PlayerKey key = Token(0x90);
+	const PeerIdentity golden{
+		0x6a, 0x56, 0x2e, 0x35, 0xf1, 0x74, 0x1c, 0x35,
+		0x32, 0x58, 0xbe, 0x3d, 0x01, 0x50, 0xd5, 0x28};
+	CHECK(PlayerIdentityForKey(key) == golden, "a saved campaign relies on this exact derivation");
+	CHECK(IsZero(PlayerIdentityForKey(PlayerKey{})), "no key is no lasting player");
+	CHECK(PlayerIdentityForKey(Token(0x91)) != golden, "another key is another player");
+
+	const AuthorityConfiguration first = CompleteConfiguration();
+	AuthorityConfiguration second = first;
+	second.sessionEpoch = first.sessionEpoch + 1;
+	ScriptedTokenSource source;
+	source.script = {MakeCredential(1, 0x20), MakeCredential(2, 0x60), MakeCredential(3, 0xa0)};
+	AdmissionRegistry registry(&source);
+	registry.beginSession(first);
+	AdmissionRequest request = FirstJoinRequest(first);
+	request.playerKey = key;
+	const AdmissionResponse evening = registry.admit(TransportPeer{1}, request);
+	CHECK(evening.admitted() && evening.peerIdentity == golden && evening.reconnectToken == Token(0x20),
+		"a player with a key joins as themselves under a fresh credential");
+	registry.beginSession(second);
+	request.sessionEpoch = second.sessionEpoch;
+	const AdmissionResponse another = registry.admit(TransportPeer{2}, request);
+	CHECK(another.admitted() && another.peerIdentity == golden && another.reconnectToken == Token(0x60),
+		"on another evening the same key is the same player under another credential");
+	const AdmissionResponse stranger = registry.admit(TransportPeer{3}, FirstJoinRequest(second));
+	CHECK(stranger.admitted() && stranger.peerIdentity == Identity(3) && registry.peerCount() == 2,
+		"without a key a player is new, as before");
+}
+
+void TestPlayerKeyTakesNobodysPlace()
+{
+	const AuthorityConfiguration configuration = CompleteConfiguration();
+	ScriptedTokenSource source;
+	for (std::uint8_t index = 0; index < 8; ++index)
+		source.script.push_back(MakeCredential(static_cast<std::uint8_t>(1 + index),
+			static_cast<std::uint8_t>(0x10 + index * 8)));
+	AdmissionRegistry registry(&source);
+	registry.beginSession(configuration);
+	AdmissionRequest request = FirstJoinRequest(configuration);
+	request.playerKey = Token(0x90);
+	const TransportPeer player{1}, copy{2}, back{3}, returning{4};
+
+	// The answer to a first join got lost with its connection, which the server
+	// still holds: nobody plays there yet, so the player gets in.
+	const AdmissionResponse lost = registry.admit(player, request);
+	const AdmissionRegistryResult again = registry.admitWithEffects(back, request);
+	CHECK(lost.admitted() && again.response.admitted() && again.displacedTransport == player &&
+		again.response.peerIdentity == lost.peerIdentity && again.response.reconnectToken != lost.reconnectToken &&
+		registry.peerCount() == 1, "a join that never finished is repeated in its own seat");
+	CHECK(registry.acknowledge(player, AckFor(configuration, lost)) != AdmissionRejectReason::None,
+		"the abandoned connection can no longer finish it");
+	CHECK(registry.acknowledge(back, AckFor(configuration, again.response)) == AdmissionRejectReason::None, "the new one can");
+
+	// Connected: a copy of the key is refused by name and moves nothing.
+	const std::size_t issued = source.calls;
+	const AdmissionRegistryResult takeover = registry.admitWithEffects(copy, request);
+	CheckReason(takeover.response, AdmissionRejectReason::PlayerAlreadyConnected, "a key takes no connected player's place");
+	CHECK(!takeover.displaced() && IsZero(takeover.response.peerIdentity) && source.calls == issued &&
+		registry.authorizesIntent(back, configuration.sessionEpoch) &&
+		!registry.authorizesIntent(copy, configuration.sessionEpoch) && registry.peerCount() == 1,
+		"the connected player keeps playing and the copy learns nothing");
+
+	// Gone, without the credential: the key gives the seat back, not a second.
+	registry.disconnect(back);
+	const AdmissionRegistryResult returned = registry.admitWithEffects(copy, request);
+	CHECK(returned.response.admitted() && !returned.displaced() &&
+		returned.response.peerIdentity == lost.peerIdentity && registry.peerCount() == 1 && source.calls == issued + 1 &&
+		returned.response.reconnectToken != again.response.reconnectToken,
+		"a player who is away gets their own seat back by key, under a new credential");
+	CHECK(!registry.authorizesIntent(copy, configuration.sessionEpoch), "but plays only once it is confirmed");
+	CHECK(registry.acknowledge(copy, AckFor(configuration, again.response)) == AdmissionRejectReason::InvalidReconnectToken &&
+		registry.acknowledge(copy, AckFor(configuration, returned.response)) == AdmissionRejectReason::None &&
+		registry.authorizesIntent(copy, configuration.sessionEpoch), "and then does");
+	registry.disconnect(copy);
+	AdmissionRequest copied = ReconnectRequest(configuration, returned.response);
+	copied.playerKey = request.playerKey;
+	const AdmissionRegistryResult resumed = registry.admitWithEffects(copy, copied);
+	CHECK(resumed.response.admitted() && resumed.response.reconnectToken == returned.response.reconnectToken &&
+		registry.acknowledge(copy, AckFor(configuration, resumed.response)) == AdmissionRejectReason::None,
+		"that credential brings them back after a drop");
+
+	// Two people with one folder, a copy: whoever sat there before cannot put
+	// out who sits there now, and is told why.
+	const std::size_t beforeEnded = source.calls;
+	AdmissionRequest ended = ReconnectRequest(configuration, again.response);
+	CheckReason(registry.admit(returning, ended), AdmissionRejectReason::InvalidReconnectToken,
+		"the credential from before has ended");
+	ended.playerKey = Token(0x91);
+	CheckReason(registry.admit(returning, ended), AdmissionRejectReason::InvalidReconnectToken,
+		"and somebody else's key does not help it");
+	ended.playerKey = request.playerKey;
+	const AdmissionRegistryResult refused = registry.admitWithEffects(returning, ended);
+	CheckReason(refused.response, AdmissionRejectReason::PlayerAlreadyConnected, "the key with it is told why");
+	CHECK(!refused.displaced() && registry.authorizesIntent(copy, configuration.sessionEpoch) &&
+		source.calls == beforeEnded, "and who is there plays on");
+	registry.disconnect(copy);
+	const AdmissionRegistryResult later = registry.admitWithEffects(returning, ended);
+	CHECK(later.response.admitted() && !later.displaced() && later.response.peerIdentity == lost.peerIdentity &&
+		later.response.reconnectToken != again.response.reconnectToken &&
+		later.response.reconnectToken != returned.response.reconnectToken && registry.peerCount() == 1 &&
+		registry.acknowledge(returning, AckFor(configuration, later.response)) == AdmissionRejectReason::None,
+		"an ended credential does not keep the key out of an empty seat");
+	// A seat somebody played on is not given up with an unfinished return.
+	registry.disconnect(returning);
+	CHECK(registry.admit(copy, request).admitted(), "the key comes back once more");
+	registry.disconnect(copy);
+	CHECK(registry.peerCount() == 1 && registry.boundPeerCount() == 0, "but drops before it is confirmed");
+	const AdmissionResponse last = registry.admit(copy, request);
+	CHECK(last.admitted() && last.peerIdentity == lost.peerIdentity &&
+		registry.acknowledge(copy, AckFor(configuration, last)) == AdmissionRejectReason::None, "and the seat is still theirs");
+
+	// Left for good: the key brings nobody back in this session.
+	CHECK(registry.beginSelfRetirement(copy, configuration.sessionEpoch, 5).result ==
+		AdmissionSelfRetirementRegistryResult::Success, "leaving begins");
+	CheckReason(registry.admit(player, request), AdmissionRejectReason::CredentialRetirementPending,
+		"a key cannot undo leaving");
+	CHECK(registry.completeSelfRetirement(lost.peerIdentity, 5) == AdmissionSelfRetirementRegistryResult::Success,
+		"leaving completes");
+	CheckReason(registry.admit(player, request), AdmissionRejectReason::CredentialRetired,
+		"who left for good is told so");
+	CheckReason(registry.admit(player, ReconnectRequest(configuration, last)),
+		AdmissionRejectReason::CredentialRetired, "also by the credential they left with");
+}
+
+void TestPlayerKeyAfterLostCredential()
+{
+	const AuthorityConfiguration configuration = CompleteConfiguration();
+	ScriptedTokenSource source;
+	source.script = {MakeCredential(1, 0x20), MakeCredential(2, 0x20), MakeCredential(3, 0x60)};
+	AdmissionRegistry registry(&source);
+	registry.beginSession(configuration);
+	AdmissionRequest request = FirstJoinRequest(configuration);
+	request.playerKey = Token(0x90);
+	const TransportPeer sender{1}, next{2};
+	const AdmissionResponse accepted = registry.admit(sender, request);
+	registry.disconnect(sender);
+	AdmissionRequest reconnect = ReconnectRequest(configuration, accepted);
+	reconnect.playerKey = request.playerKey;
+	CheckReason(registry.admit(next, reconnect), AdmissionRejectReason::UnknownPeer,
+		"an unconfirmed credential is gone with its connection");
+	AdmissionCredentialAbandon abandonment = AbandonFor(configuration, accepted);
+	abandonment.playerKey = request.playerKey;
+	const AdmissionRegistryResult fresh = registry.abandonUnknownCredential(next, abandonment);
+	CHECK(fresh.response.admitted() && fresh.response.peerIdentity == accepted.peerIdentity &&
+		fresh.response.reconnectToken == Token(0x60) && registry.peerCount() == 1,
+		"giving up the credential keeps the player and never issues the same bearer again");
+}
 }
 
 int main()
@@ -1177,6 +1335,9 @@ int main()
 	TestPendingAdmissionReclamation();
 	TestCredentialIssuanceUniqueness();
 	TestMaximumCapacityBoundary();
+	TestPlayerKeyIdentity();
+	TestPlayerKeyTakesNobodysPlace();
+	TestPlayerKeyAfterLostCredential();
 
 	if (failures != 0)
 	{

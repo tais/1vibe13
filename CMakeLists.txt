@@ -890,7 +890,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   target_compile_definitions(native_integrated_first_aid_tests PRIVATE ${debugFlags})
   target_link_libraries(native_integrated_first_aid_tests PRIVATE ${campaign_aim_native_libraries})
   add_test(NAME native_integrated_first_aid_allocation_failure COMMAND native_integrated_first_aid_tests)
-  foreach(integrated_aid_case IN ITEMS missing-animation missing-mapping missing-prone-mapping standing-missing-mapping standing-start prone-start native-success prone-recipient prone-pair auto-bandage lying-patient)
+  foreach(integrated_aid_case IN ITEMS missing-animation missing-mapping missing-prone-mapping standing-missing-mapping standing-start prone-start native-success prone-recipient prone-pair auto-bandage lying-patient cowering water)
     string(REPLACE "-" "_" integrated_aid_name ${integrated_aid_case})
     add_test(NAME native_integrated_first_aid_${integrated_aid_name}
       COMMAND native_integrated_first_aid_tests --${integrated_aid_case})
@@ -951,7 +951,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_on_assignment_battle_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)
+  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})
   endforeach()

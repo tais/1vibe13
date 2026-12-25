@@ -51,6 +51,7 @@
 	#include "Interface Items.h"
 	#include "Soldier Profile.h"
 	#include "interface Dialogue.h"
+	#include "NPC.h"
 	#include "Quests.h"
 	#include "message.h"
 	#include "Isometric Utils.h"
@@ -5959,6 +5960,68 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 	if (DedicatedCoopGiveReturnsToGiver() && pSoldier->pendingAction().action() == MERC_GIVEITEM)
 		pSoldier->pendingAction().clearAction();
 
+}
+
+// Stock ends a gift in its animation only. A new situation (a shot, somebody seen)
+// wipes the giver's walk there, and a fight that starts then finds no gift left to
+// end: both stay engaged for good. The AI does nothing for somebody engaged, so the
+// civilians' turn never ended.
+bool EndInterruptedDedicatedCoopGifts() noexcept
+{
+	if (!DedicatedCoopGiveReturnsToGiver()) return false;
+	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
+	const auto here = [](const TacticalActor& actor) { return actor.roster().active() && actor.roster().inSector(); };
+	bool engaged = false;
+	for (std::size_t cnt = 0; cnt < soldiers.capacity(); ++cnt)
+	{
+		const TacticalActor& actor = soldiers.record(cnt);
+		if (!here(actor)) continue;
+		if (actor.pendingAction().action() == MERC_GIVEITEM || actor.animationPlayback().state() == GIVE_ITEM ||
+			actor.animationIntent().pendingAnimation() == GIVE_ITEM) return false;
+		engaged = engaged || (actor.status().flags() & SOLDIER_ENGAGEDINACTION) != 0;
+	}
+	if (!engaged) return false;
+	for (std::size_t cnt = 0; cnt < soldiers.capacity(); ++cnt)
+	{
+		TacticalActor& actor = soldiers.record(cnt);
+		if (!here(actor) || (actor.status().flags() & SOLDIER_ENGAGEDINACTION) == 0) continue;
+		actor.status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+		if (actor.pendingItem().hasThrowParameters()) continue; // about to throw, no gift
+		OBJECTTYPE* const gift = actor.pendingItem().object();
+		// The walk was wiped, but not whom it led to.
+		const UINT32 taker = actor.pendingAction().quaternaryData();
+		const TacticalActor* const to = taker < TOTAL_SOLDIERS ? soldiers.resolve(taker) : nullptr;
+		if (!gift || !gift->exists() || gift->usItem >= MAXITEMS || TileIsOutOfBounds(actor.position().gridNo()))
+		{
+			actor.pendingItem().clearObject();
+			continue;
+		}
+		if (actor.roster().team() == gbPlayerNum)
+		{
+			// A player's gift is out of the pocket already: it goes back.
+			if (!AutoPlaceObject(&actor, gift, FALSE))
+				AddItemToPool(actor.position().gridNo(), gift, 1, actor.position().level(), 0, -1);
+			actor.pendingItem().clearObject();
+		}
+		else if (actor.identity().profile() != NO_PROFILE && !IsJa2TacticalCombatActive() &&
+			to && to->roster().active() && to->roster().team() == gbPlayerNum)
+		{
+			// As when stock finds nobody where the merc stood: it lies at the giver's
+			// feet, and the scene goes on as if it was given. In the pocket is the
+			// thing itself, in hand a copy.
+			const UINT16 item = gift->usItem;
+			AddItemToPool(actor.position().gridNo(), gift, 1, actor.position().level(), 0, -1);
+			actor.pendingItem().clearObject();
+			const INT8 pocket = FindObj(&actor, item);
+			if (pocket != NO_SLOT) DeleteObj(&actor.inventory()[pocket]);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ITEM_HAS_BEEN_PLACED_ON_GROUND_STR], ShortItemNames[item]);
+			TriggerNPCWithGivenApproach(actor.identity().profile(), APPROACH_DONE_GIVING_ITEM, TRUE);
+		}
+		// In a fight they keep it. So does Fatima the letter: only a talk with Miguel
+		// hands it over, and the next entry starts that scene again.
+		else actor.pendingItem().clearObject();
+	}
+	return true;
 }
 
 

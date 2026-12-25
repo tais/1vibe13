@@ -238,6 +238,8 @@ BOOLEAN VerifyGiveItem( TacticalActor *pSoldier, TacticalActor **ppTargetSoldier
 // True on the dedicated co-op authority, which has no item cursor: given
 // items that come back are placed on the giver or their tile instead.
 bool DedicatedCoopGiveReturnsToGiver() noexcept;
+// Ends a gift that something interrupted on the way there; true when there was one.
+bool EndInterruptedDedicatedCoopGifts() noexcept;
 void SoldierGiveItemFromAnimation( TacticalActor *pSoldier );
 void SoldierGiveItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, OBJECTTYPE *pObject, INT8 bInvPos );
 

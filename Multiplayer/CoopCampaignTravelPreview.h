@@ -174,7 +174,8 @@ inline bool ValidCoopCampaignTravelPreviewResult(const CoopCampaignTravelPreview
 			(value.outcome != Outcome::Stale || (!value.planCode && !value.nativeError));
 	// A route: the origin, then one adjacent sector per leg, each taking time,
 	// never twice through a sector (the planner's own rule), ending at the
-	// destination; the total is the legs' sum.
+	// destination; the total is the legs' sum. Only the origin may come once
+	// more: a squad on the road reaches the next sector before it can turn round.
 	if (value.sectorCount < 2 || value.planCode || value.nativeError || value.sectors[0].minutesFromPrevious)
 		return false;
 	std::array<bool, 256> visited{};
@@ -185,7 +186,7 @@ inline bool ValidCoopCampaignTravelPreviewResult(const CoopCampaignTravelPreview
 		if (!ValidCoopCampaignSector(sector.x, sector.y)) return false;
 		bool& seen = visited[(sector.y - 1u) * 16u + (sector.x - 1u)];
 		if (seen) return false;
-		seen = true;
+		seen = i != 0;
 		if (i && (!TravelPreviewWire::Adjacent(value.sectors[i - 1], sector) || !sector.minutesFromPrevious))
 			return false;
 		total += sector.minutesFromPrevious;

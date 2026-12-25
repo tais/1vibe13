@@ -48,6 +48,7 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Soldier Ani.h"
 #include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
@@ -821,6 +822,15 @@ namespace
 				((gAnimControl[animation].uiFlags & ANIM_MERCIDLE) != 0 || TacticalActorConditions::isCowering(actor)));
 	}
 
+	// The height the merc was last told to take is the one they have. Who went
+	// down to cower keeps the old one: stock corrects it as they get out of it.
+	bool KeepsAskedHeight(const TacticalActor& actor) noexcept
+	{
+		const auto& intent = actor.animationIntent();
+		return !intent.hasDesiredHeight() || TacticalActorConditions::isCowering(actor) ||
+			intent.desiredHeight() == gAnimControl[actor.animationPlayback().state()].ubEndHeight;
+	}
+
 	// A fire-ready state that is not one of the settled aim poses: raising,
 	// shooting or another transition still owns the actor's animation.
 	bool IsUnsettledFireReadyPose(UINT16 animation) noexcept
@@ -1017,7 +1027,6 @@ namespace
 
 	bool InventorySwapPoseReady(const TacticalActor& actor) noexcept
 	{
-		const UINT16 animation = actor.animationPlayback().state();
 		// Some active traversals (including HOPFENCE) are ANIM_STATIONARY.
 		// Only settled idle or stationary aim poses, or a stride the merc rests
 		// in, may enter an equipment continuation; the native hand refresh
@@ -1034,10 +1043,10 @@ namespace
 			!intent.hasPendingStance() && !intent.hasPendingDirection() &&
 			!intent.continuesAfterStance() && !intent.stopPendingNextTile() &&
 			!intent.turningFromUi() &&
-			(!intent.hasDesiredHeight() || intent.desiredHeight() == gAnimControl[animation].ubEndHeight) &&
+			KeepsAskedHeight(actor) &&
 			!activity.nonInterruptible() && !activity.realtimeNonInterruptible() &&
 			!activity.turningUntilDone() && !activity.turningFromProneMode() &&
-			!activity.turningToShoot() && !activity.turningToFall() && !activity.tryingToFall() &&
+			!activity.turningToShoot() && !activity.turningToFall() && // at rest, so no fall is on (tryingToFall may be left over)
 			!activity.paused() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
 			!activity.suppressionStanceChange() &&
 			!actor.pendingAction().active() && !actor.runtime().worldObject.active() &&
@@ -2175,7 +2184,6 @@ namespace
 
 	bool FirstAidStartPoseReady(const TacticalActor& actor) noexcept
 	{
-		const UINT16 animation = actor.animationPlayback().state();
 		// Some active traversals (including HOPFENCE) are ANIM_STATIONARY.
 		// Only settled idle or stationary aim poses may start or receive this
 		// medical service; native START_AID replaces the medic's pose. Stock's
@@ -2183,7 +2191,11 @@ namespace
 		// too: stock's pending first aid (MERC_GIVEAID, Overhead.cpp) begins
 		// from it on arrival, as the walk-up's aid does after it (slice 10).
 		// So is the stride a merc was halted in; the begin ends that walk first.
-		if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))
+		// People the squad escorts crouch low in their own way, and can be helped there.
+		const TacticalActor* const person = &actor;
+		const bool escortCowers = TacticalActorConditions::isCowering(actor) &&
+			actor.roster().team() == gbPlayerNum && AM_AN_EPC(person);
+		if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
 		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
@@ -2194,10 +2206,10 @@ namespace
 			!intent.hasPendingStance() && !intent.hasPendingDirection() &&
 			!intent.continuesAfterStance() && !intent.stopPendingNextTile() &&
 			!intent.turningFromUi() &&
-			(!intent.hasDesiredHeight() || intent.desiredHeight() == gAnimControl[animation].ubEndHeight) &&
+			KeepsAskedHeight(actor) &&
 			!activity.nonInterruptible() && !activity.realtimeNonInterruptible() &&
 			!activity.turningUntilDone() && !activity.turningFromProneMode() &&
-			!activity.turningToShoot() && !activity.turningToFall() && !activity.tryingToFall() &&
+			!activity.turningToShoot() && !activity.turningToFall() && // at rest, so no fall is on (tryingToFall may be left over)
 			!activity.paused() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
 			!activity.suppressionStanceChange() &&
 			!actor.pendingAction().active() && !actor.runtime().worldObject.active() &&
@@ -2218,6 +2230,24 @@ namespace
 			FireSequenceIdle(actor) &&
 			!actor.service().hasPartner() && !actor.service().hasProviders() &&
 			!actor.vitals().isUndergoingSurgery();
+	}
+
+	// Whether the medic can take the aid's pose where they stand: stock's
+	// START_AID kneels, and the prone aid lies. Nobody kneels in water, and who
+	// lies the wrong way round rises, turns and lies down again. Asked before the
+	// aid begins: stock starts it even when the change of stance is refused.
+	bool FirstAidStancePossible(TacticalActor& medic, const TacticalActor& patient, std::uint8_t direction) noexcept
+	{
+		const UINT16 medicState = medic.animationPlayback().state();
+		const UINT16 patientState = patient.animationPlayback().state();
+		if (medicState >= NUMANIMATIONSTATES || patientState >= NUMANIMATIONSTATES) return false;
+		const UINT8 height = gAnimControl[medicState].ubEndHeight;
+		if (height == ANIM_CROUCH) return true;
+		if (height != ANIM_PRONE || gAnimControl[patientState].ubEndHeight != ANIM_PRONE)
+			return TacticalActorMobility::isValidStance(medic, ANIM_CROUCH);
+		return direction == medic.position().direction() ||
+			(TacticalActorMobility::isValidStance(medic, ANIM_CROUCH) &&
+			 TacticalActorMobility::isValidStance(medic, static_cast<std::int8_t>(direction), ANIM_PRONE));
 	}
 
 	// Where a fall or a collapse leaves someone who does not get up again: the
@@ -2391,7 +2421,8 @@ namespace
 			return false;
 		UINT8 direction = 0;
 		if (!ResolveFirstAidActionTile(*resolvedMedic, *resolvedPatient, direction) ||
-			direction != command.direction)
+			direction != command.direction ||
+			!FirstAidStancePossible(*resolvedMedic, *resolvedPatient, direction))
 			return false;
 		const INT16 cost = TacticalActorMedicalSession::beginActionPointCost(*resolvedMedic);
 		if (cost != command.expectedActionPointCost ||
@@ -2741,9 +2772,26 @@ namespace
 		return true;
 	}
 
-	// A stock throw of an exact idle co-op merc's hand grenade or thrown item.
-	TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command) noexcept
+	// Stock sets a mortar up on the tile in front of the merc, toward the target
+	// (HandleItem, ITEM_HANDLE_NOROOM).
+	bool RoomForMortar(TacticalActor& soldier, INT32 targetGrid) noexcept
 	{
+		if (!ItemIsMortar(soldier.inventory()[HANDPOS].usItem)) return true;
+		const UINT8 direction = static_cast<UINT8>(GetDirectionFromGridNo(targetGrid, &soldier));
+		const INT32 inFront = NewGridNo(soldier.position().gridNo(), static_cast<UINT16>(DirectionInc(direction)));
+		return OKFallDirection(&soldier, inFront, soldier.position().level(), direction,
+			soldier.animationPlayback().state()) != FALSE;
+	}
+
+	// A stock throw of an exact idle co-op merc's hand grenade or thrown item.
+	TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal* refusal = nullptr) noexcept
+	{
+		const auto refuse = [refusal](DedicatedCoopThrowRefusal why) -> TacticalActor* {
+			if (refusal) *refusal = why;
+			return nullptr;
+		};
+		(void)refuse(DedicatedCoopThrowRefusal::NotNow);
 		if (!IsStructurallyValidAuthoritativeThrowCommand(command) || is_networked || is_client || is_server ||
 			!IsJa2TacticalWorldLoaded() || TileIsOutOfBounds(command.targetGrid))
 			return nullptr;
@@ -2778,8 +2826,12 @@ namespace
 			EnoughAmmo(soldier, FALSE, HANDPOS) != FALSE;
 		if (!tossed && !launched)
 			return nullptr;
+		// Stock looks for the mortar's room before it counts the points.
+		if (!RoomForMortar(*soldier, command.targetGrid)) return refuse(DedicatedCoopThrowRefusal::NoRoom);
 		const INT16 actionPointCost = MinAPsToAttack(soldier, command.targetGrid, TRUE, 0, 0);
-		if (actionPointCost < 0 || EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE) return nullptr;
+		if (actionPointCost < 0) return nullptr;
+		if (EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE)
+			return refuse(DedicatedCoopThrowRefusal::TooFewPoints);
 		return soldier;
 	}
 
@@ -4103,7 +4155,7 @@ namespace
 					// prone aid when both lie prone, else START_AID, entered at
 					// once from a crouch, after KNEEL_DOWN from any standing
 					// height (idle, aim or a kept last stride) and after PRONE_UP
-					// from a prone one.
+					// from a prone one. A medic who cowers gets out of that first.
 					if (value.expectedAnimationState >= NUMANIMATIONSTATES ||
 						value.expectedTargetAnimationState >= NUMANIMATIONSTATES)
 						throw std::runtime_error("authoritative first aid startup failed");
@@ -4121,13 +4173,16 @@ namespace
 					const bool pendingProneAid = requestedAid == START_AID_PRN &&
 						medic->animationIntent().pendingAnimation() == requestedAid &&
 						startedAnimation == PRONE_DOWN;
+					const bool pendingCowerEnd = medic->animationIntent().pendingAnimation() == requestedAid &&
+						((value.expectedAnimationState == COWERING && startedAnimation == END_COWER_CROUCHED) ||
+						 (value.expectedAnimationState == COWERING_PRONE && startedAnimation == END_COWER_PRONE));
 					// An invalid aid mapping can leave the old idle surface loaded
 					// while legacy startup still associates a service. Prove actual
 					// aid entry or its exact native stance continuation before Applied.
 					if (medic->service().partner() != patient->identity().id() ||
 						!patient->service().hasProviders() ||
 						medic->targeting().gridNo() != value.expectedTargetGrid ||
-						(startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid) ||
+						(startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid && !pendingCowerEnd) ||
 						!IsAnimationValidForBodyType(medic, requestedAid) ||
 						!hasLoadedSurface(*medic) || !hasLoadedSurface(*patient))
 						throw std::runtime_error("authoritative first aid startup failed");
@@ -5511,6 +5566,14 @@ bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 		if (refusal == TacticalFirstAidRefusal::None) output.refusal = TacticalFirstAidRefusal::NoWay;
 		return true;
 	}
+	// Nobody kneels in water; stock's line for a patient who can't be treated here.
+	if (refusal == TacticalFirstAidRefusal::None &&
+		(actionGrid == liveMedic->position().gridNo() ? !FirstAidStancePossible(*liveMedic, *livePatient, direction) :
+			Water(actionGrid, liveMedic->position().level()) != FALSE))
+	{
+		output.refusal = TacticalFirstAidRefusal::CannotTreat;
+		return true;
+	}
 	const INT32 begin = TacticalActorMedicalSession::beginActionPointCost(*liveMedic);
 	const INT32 cost = begin + walk + turn;
 	if (begin < 0 || turn < 0 || cost > INT16_MAX)
@@ -5886,8 +5949,9 @@ static_assert(HANDLE_DOOR_EXAMINE == 2 && HANDLE_DOOR_LOCKPICK == 3 && HANDLE_DO
 	"the co-op door-action codes are the stock HANDLE_DOOR_* menu codes");
 
 bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targetGrid, std::int8_t targetLevel,
-	AuthoritativeThrowCommand& output) noexcept
+	AuthoritativeThrowCommand& output, DedicatedCoopThrowRefusal* refusal) noexcept
 {
+	if (refusal) *refusal = DedicatedCoopThrowRefusal::NotNow;
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 	if (!live || !identity || !live->inventory()[HANDPOS].exists()) return false;
@@ -5898,7 +5962,7 @@ bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targe
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
 	prepared.expectedWorldGeneration = identity.worldGeneration;
 	prepared.expectedTurnSerial = identity.serial;
-	if (ResolveAuthoritativeThrow(prepared) != live) return false;
+	if (ResolveAuthoritativeThrow(prepared, refusal) != live) return false;
 	output = prepared;
 	return true;
 }
@@ -6332,7 +6396,8 @@ bool PrepareDedicatedCoopFirstAidApproach(
 	INT16 walk = 0;
 	const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);
 	if (TileIsOutOfBounds(actionGrid) || actionGrid == medic->position().gridNo() ||
-		WhoIsThere2(treated, patient->position().level()) != patient->identity().id())
+		WhoIsThere2(treated, patient->position().level()) != patient->identity().id() ||
+		Water(actionGrid, medic->position().level())) // nobody kneels there, so no walk to it either
 		return false;
 	// Stock's check before the walk: the begin and the walk together
 	// (EnoughPoints is always true outside turn-based combat).

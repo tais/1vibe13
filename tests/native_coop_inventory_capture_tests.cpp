@@ -32,6 +32,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 	std::exit(1);
 }
 
+// No header declares it (Rotting Corpses.cpp).
+extern void ReduceAmmoDroppedByNonPlayerSoldiers(TacticalActor* pSoldier, INT32 iInvSlot);
+
 namespace
 {
 int failures = 0;
@@ -131,9 +134,34 @@ void CheckHandActionCursor()
 	for (UINT16 index = 0; index < 15; ++index) Item[first + index] = saved[index];
 }
 
+// What the client takes for "this goes onto that" when a player clicks a gun with a
+// magazine on the cursor: the server loads it, or answers why not.
+void CheckMagazineOntoGun()
+{
+	constexpr UINT16 rifle = MAXITEMS - 20, clip = MAXITEMS - 19;
+	const INVTYPE savedRifle = Item[rifle], savedClip = Item[clip];
+	const auto savedWeapon = Weapon[rifle];
+	const auto savedMagazine = Magazine[3];
+	Item[rifle] = INVTYPE{}; Item[rifle].usItemClass = IC_GUN;
+	Item[clip] = INVTYPE{}; Item[clip].usItemClass = IC_AMMO; Item[clip].ubClassIndex = 3;
+	Weapon[rifle].ubCalibre = 7;
+	Magazine[3].ubCalibre = 7; Magazine[3].ubMagType = AMMO_MAGAZINE;
+	CHECK(FullEngineCoopClientItemFitsOnto(clip, rifle), "a magazine goes onto a gun of its calibre");
+	CHECK(!FullEngineCoopClientItemFitsOnto(rifle, clip), "the gun does not go onto the magazine");
+	Magazine[3].ubMagType = AMMO_BOX;
+	CHECK(!FullEngineCoopClientItemFitsOnto(clip, rifle), "a box of ammunition fills magazines, not guns");
+	Magazine[3].ubMagType = AMMO_BULLET; Magazine[3].ubCalibre = 8;
+	CHECK(!FullEngineCoopClientItemFitsOnto(clip, rifle), "another calibre does not fit");
+	Magazine[3].ubCalibre = 7;
+	CHECK(FullEngineCoopClientItemFitsOnto(clip, rifle), "loose rounds of its calibre load the gun too");
+	Item[rifle] = savedRifle; Item[clip] = savedClip;
+	Weapon[rifle] = savedWeapon; Magazine[3] = savedMagazine;
+}
+
 int main()
 {
 	CheckHandActionCursor();
+	CheckMagazineOntoGun();
 	using Status = CoopSession::CoopInventoryStatusKind;
 	using Support = CoopSession::CoopInventorySlotSupport;
 	GameContext& game = GetGameContext();
@@ -276,6 +304,21 @@ int main()
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a launcher with its grenade attached is ordinary");
 		MakeObject(loot, ADRENALINE_BOOSTER, 1, 100);
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "an appliable is ordinary");
+		// What a dead enemy leaves of a stack of magazines can be picked up.
+		const auto team = actor.roster().team();
+		Magazine[Item[CLIP38_6].ubClassIndex].ubMagType = AMMO_MAGAZINE;
+		bool fewer = false;
+		for (int fallen = 0; fallen < 40; ++fallen)
+		{
+			MakeObject(loot, CLIP38_6, 5, 6);
+			actor.roster().team() = ENEMY_TEAM;
+			ReduceAmmoDroppedByNonPlayerSoldiers(&actor, BIGPOCK3POS);
+			actor.roster().team() = team;
+			fewer = fewer || loot.ubNumberOfObjects < 5;
+			CHECK(loot.ubNumberOfObjects >= 1 && loot.objectStack.size() == loot.ubNumberOfObjects &&
+				CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a dead enemy's magazines are as many as they say");
+		}
+		CHECK(fewer, "some of the magazines are lost, as in stock");
 		MakeObject(loot, DEFAULT_VEST, 1, 100);
 		const auto emptyVest = CaptureInventorySwapObjectState(id, BIGPOCK3POS);
 		CHECK(emptyVest != 0, "an empty vest is ordinary");

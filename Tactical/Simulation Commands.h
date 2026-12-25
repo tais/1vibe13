@@ -134,7 +134,7 @@ bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
 enum class TacticalFirstAidRefusal : std::uint8_t
 {
 	None = 0,
-	CannotTreat = 1,    // the patient is a vehicle or the robot
+	CannotTreat = 1,    // the patient is a vehicle or the robot, or the medic cannot kneel there (water)
 	NoMedicalSkill = 2, // the medic has no medical skill
 	NeedsRest = 3,      // not bleeding, below full life
 	NoNeed = 4,         // not bleeding, at full life
@@ -240,8 +240,9 @@ bool PrepareAuthoritativePickupWorldItemCommand(TacticalEntityId actor,
 // The retained command repeats source/pose/AP proofs and commits one native
 // item insertion; no asynchronous drop animation or client inventory mutation.
 // A stock throw of an idle co-op merc's hand grenade or thrown item at a tile.
+// `refusal` says why there is none.
 bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targetGrid, std::int8_t targetLevel,
-	AuthoritativeThrowCommand& output) noexcept;
+	AuthoritativeThrowCommand& output, DedicatedCoopThrowRefusal* refusal = nullptr) noexcept;
 // The stock unload of a loaded gun in a slot of a settled co-op merc.
 bool PrepareAuthoritativeUnloadGunCommand(TacticalEntityId actor, std::uint8_t slot,
 	AuthoritativeUnloadGunCommand& output) noexcept;

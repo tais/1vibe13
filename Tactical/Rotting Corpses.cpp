@@ -2593,6 +2593,8 @@ void ReduceAmmoDroppedByNonPlayerSoldiers( TacticalActor *pSoldier, INT32 iInvSl
 		{
 			//don't drop all the clips, just a random # of them between 1 and how many there are
 			pObj->ubNumberOfObjects = ( UINT8 ) ( 1 + Random( pObj->ubNumberOfObjects ) );
+			// The stack itself must hold no more than it says, or nobody can take it.
+			if ( pObj->objectStack.size() > pObj->ubNumberOfObjects ) pObj->objectStack.resize( pObj->ubNumberOfObjects );
 			// recalculate the weight
 			//ADB ubWeight has been removed, see comments in OBJECTTYPE
 			//pObj->ubWeight = CalculateObjectWeight( pObj );

@@ -27,6 +27,7 @@
 	#include "Dialogue Control.h"
 	#include "renderworld.h"
 	#include "NPC.h"
+	#include "Exit Grids.h"
 	#include "MercTextBox.h"
 	#include "message.h"
 	#include "Items.h"
@@ -335,7 +336,8 @@ void ReturnPendingGift()
 {
 	if ( gPendingConversation.approach != APPROACH_GIVINGITEM || !gPendingGift.exists() ) return;
 	TacticalActor* const giver = gPendingConversation.source.resolve();
-	if ( giver && giver->roster().inSector() && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
+	// They may have left the sector since; the gift goes with them.
+	if ( giver && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
 	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : gPendingConversation.destination.resolve();
 	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
 		AddItemToPool( place->position().gridNo(), &gPendingGift, 1, place->position().level(), 0, -1 );
@@ -455,10 +457,21 @@ void HandlePendingInitConv( )
 			gTacticalStatus.uiFlags &= (~ENGAGED_IN_CONV);
 			return;
 		}
+		const PendingConversationContext started = gPendingConversation;
 		gPendingConversation.reset();
 		// OK, if pending, remove and now call........
-		InternalInitiateConversation(
+		const BOOLEAN talking = InternalInitiateConversation(
 			destination, source, approach, approachData);
+		if ( gfConversationPending ) return;
+		if ( !talking )
+		{
+			// No panel opened, so nobody was asked about the gift.
+			gPendingConversation = started;
+			ReturnPendingGift();
+			gPendingConversation.reset();
+		}
+		// Whoever took it holds a copy.
+		DeleteObj( &gPendingGift );
 	}
 }
 
@@ -5377,11 +5390,44 @@ void ApplyDedicatedCoopHideoutSurfaceChanges() noexcept
 	AddStructToUnLoadedMapTempFile( gModSettings.iHideoutEntryGrid, gModSettings.usTrapdoorTileDef, gModSettings.ubHideoutSurfaceX, gModSettings.ubHideoutSurfaceY, gModSettings.ubHideoutSurfaceZ );
 }
 
+bool DedicatedCoopHideoutSurfaceUnfinished() noexcept
+{
+	const INT32 entry = gModSettings.iHideoutEntryGrid;
+	const auto& fatima = gMercProfiles[ FATIMA ];
+	EXITGRID way{};
+	// NPC_ACTION_GOTO_HIDEOUT made the exit and sent her down; the crate went only
+	// with the unloaded map.
+	if ( !IsJa2TacticalWorldLoaded() || TileIsOutOfBounds( entry ) ||
+		 gWorldSectorX != gModSettings.ubHideoutSurfaceX || gWorldSectorY != gModSettings.ubHideoutSurfaceY ||
+		 gbWorldSectorZ != gModSettings.ubHideoutSurfaceZ ||
+		 fatima.sSectorX != gModSettings.ubHideoutSectorX || fatima.sSectorY != gModSettings.ubHideoutSectorY ||
+		 fatima.bSectorZ != gModSettings.ubHideoutSectorZ || !GetExitGrid( entry, &way ) ||
+		 way.ubGotoSectorX != gModSettings.ubHideoutSectorX || way.ubGotoSectorY != gModSettings.ubHideoutSectorY ||
+		 way.ubGotoSectorZ != gModSettings.ubHideoutSectorZ ) return false;
+	for ( const LEVELNODE* node = GetMapElement( entry ).pStructHead; node; node = node->pNext )
+		if ( node->usIndex == gModSettings.usCrateTileDef ) return true;
+	return false;
+}
+
 const char* StartDedicatedCoopHideoutScene() noexcept
 {
 	if ( gWorldSectorX != gModSettings.ubHideoutSectorX || gWorldSectorY != gModSettings.ubHideoutSectorY ||
-		 gbWorldSectorZ != gModSettings.ubHideoutSectorZ || gubQuest[ QUEST_DELIVER_LETTER ] != QUESTINPROGRESS ||
+		 gbWorldSectorZ != gModSettings.ubHideoutSectorZ ||
 		 (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) || DedicatedCoopNpcGiftUnderWay() ) return nullptr;
+	if ( gubQuest[ QUEST_DELIVER_LETTER ] == QUESTDONE )
+	{
+		// The letter is read, and the talk broke off before Miguel spoke of the food:
+		// stock goes on with Ira's first record (59), then with his own sixth.
+		if ( !FindSoldierByProfileID( 57, FALSE ) || !EnsureQuoteFileLoaded( 57 ) || !HasNpcSaidQuoteBefore( 57, 3 ) ||
+			 HasNpcSaidQuoteBefore( 57, 6 ) || CheckFact( FACT_CONVO_MIGUEL_2, 0 ) ||
+			 CheckFact( FACT_REBELS_HATE_PLAYER, 0 ) ) return nullptr;
+		if ( CheckFact( FACT_CONVO_IRA, 0 ) ) TriggerNPCRecordImmediately( 57, 6 );
+		else if ( FindSoldierByProfileID( 59, FALSE ) && EnsureQuoteFileLoaded( 59 ) && !HasNpcSaidQuoteBefore( 59, 1 ) )
+			TriggerNPCRecordImmediately( 59, 1 );
+		else return nullptr;
+		return "after the letter";
+	}
+	if ( gubQuest[ QUEST_DELIVER_LETTER ] != QUESTINPROGRESS ) return nullptr;
 	TacticalActor* const fatima = FindSoldierByProfileID( FATIMA, FALSE );
 	if ( !fatima || !FindSoldierByProfileID( 58, FALSE ) || !FindSoldierByProfileID( 57, FALSE ) ||
 		 !EnsureQuoteFileLoaded( 58 ) || !EnsureQuoteFileLoaded( 57 ) ) return nullptr;

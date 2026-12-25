@@ -789,6 +789,15 @@ int main(int argc, char** argv)
         CHECK(CaptureDedicatedCoopAttackOutcome(13, 1, id) == Outcome::Interrupted && !state.failure() &&
             ReleaseDedicatedCoopAttack(13, 1, id), "a weapon lost before the first round is an interrupted attack, not a failure");
         shooter.inventory()[HANDPOS] = lost;
+        // Or the shooter's own blast takes it after the round has left.
+        CHECK(BeginDedicatedCoopAttack(14, shooter), "another shot starts");
+        RecordDedicatedCoopAttackAmmunitionUse(shooter, 5);
+        DeleteObj(&shooter.inventory()[HANDPOS]);
+        CHECK(BeginJa2TacticalCombatAction(), "its round is in the air");
+        (void)ReduceAttackBusyCount();
+        CHECK(CaptureDedicatedCoopAttackOutcome(14, 1, id) == Outcome::Completed && !state.failure() &&
+            ReleaseDedicatedCoopAttack(14, 1, id), "a weapon lost after the round is a completed attack, not a failure");
+        shooter.inventory()[HANDPOS] = lost;
         RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
         target.actionPoints().current() = -30;
         SetJa2PendingInterrupt(DISABLED_INTERRUPT);
