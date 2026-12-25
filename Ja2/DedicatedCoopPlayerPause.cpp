@@ -1,5 +1,6 @@
 #include "DedicatedCoopPlayerPause.h"
 
+#include "types.h"
 #include "Timer Control.h"
 
 #include <cstdio>

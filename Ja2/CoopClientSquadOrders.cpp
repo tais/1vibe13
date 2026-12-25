@@ -12,6 +12,7 @@
 #include "Font.h"
 #include "MercTextBox.h"
 #include "TextCatalog.h"
+#include "english.h"
 #include "himage.h"
 #include "input.h"
 #include "line.h"
