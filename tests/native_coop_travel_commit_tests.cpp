@@ -58,7 +58,14 @@ void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 void* operator new(std::size_t n, const std::nothrow_t&) noexcept
 { try { return ::operator new(n); } catch (...) { return nullptr; } }
 void operator delete(void* p, const std::nothrow_t&) noexcept { ::operator delete(p); }
-#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+void Check(int line, bool passed, const char* what)
+{
+	if (passed) return;
+	++failures;
+	std::printf("FAIL %d: %s\n", line, what);
+}
+// Variadic: a list in braces holds commas of its own.
+#define CHECK(...) Check(__LINE__, __VA_ARGS__)
 
 int main()
 {

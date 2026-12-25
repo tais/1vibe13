@@ -24,6 +24,8 @@
 #include "Strategic Pathing.h"
 #include "Strategic Town Loyalty.h"
 
+extern UINT32 UndergroundTacticalTraversalTime(INT8 bExitDirection); // strategicmap.cpp
+
 bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const DedicatedCoopExitGridPlan& b) noexcept
 {
 	if (a.group != b.group || a.sourceGrid != b.sourceGrid || a.destinationGrid != b.destinationGrid ||
