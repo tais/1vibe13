@@ -14319,3 +14319,19 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Songs, sounds, fades and loading pictures
+
+The chapter Atmosphere of the shared book (`Multiplayer/CoopAtmosphere.h`) has two pages. The first says which song stock
+would play now, the loaded sector, its weather and a counter of its lightning; the second says for every merc of the team
+which voice it has (a merc the players made speaks with the voice they chose) and whether it is in low spirits. The client
+does the rest with stock's functions and its own clock (`Ja2/CoopClientAtmosphere.cpp`, its rules in
+`CoopClientAtmospherePolicy.h`): stock's title picture while there is no campaign, the zoom into the map, the loading
+picture with its bar and hint, the fades, the songs, the steady and the random sounds of the place, rain and thunder, the
+buttons, the gong of a new turn, and the mercs' "OK" and "attention". The home-made pages the client had for this are gone.
+
+The dedicated server says no "attention" itself: it selects a merc only because the turns need one, and each player hears
+the one they selected. Not there yet: the light of a flash of lightning, and stock's extra waiting time on the loading
+picture for reading the hint.
+
+Test: `coop_atmosphere`, and the songs in `platform_legacy`.

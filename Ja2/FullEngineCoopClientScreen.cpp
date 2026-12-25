@@ -6487,6 +6487,13 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 {
 	try
 	{
+		// Stock has no pointer while the map zooms; a box over it needs one.
+		if (!CampaignBoxDrawn && HideCoopClientPointer())
+		{
+			LastCursorChoice = FullEngineCoopClientCursor::Normal;
+			LastCursorDecoration = {};
+			return true;
+		}
 		// The stock cursor for what a click would do; the plain arrow if that
 		// cursor cannot be drawn here.
 		const FullEngineCoopClientCursorInput input = CurrentCursorInput();

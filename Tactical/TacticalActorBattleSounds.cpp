@@ -226,6 +226,14 @@ bool TacticalActorBattleSounds::playWithCode(TacticalActor& subject, UINT8 ubBat
 	// DOUBLECHECK RANGE
 	CHECKF( ubBattleSoundID < NUM_MERC_BATTLE_SOUNDS );
 
+	// Nobody at a dedicated server selects anybody; the turns do it, for want of a
+	// player. Every player's own game lets the merc speak whom that player selected.
+	extern BOOLEAN gfDedicatedServer;
+	if ( gfDedicatedServer && ubBattleSoundID == BATTLE_SOUND_ATTN1 )
+	{
+		return(FALSE);
+	}
+
 	if ( (subject.status().flags() & SOLDIER_VEHICLE) )
 	{
 		// Pick a passenger from vehicle....
