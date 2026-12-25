@@ -93,6 +93,14 @@ public:
 	// launcher at a grid on a level (UIHandleMercAttack: a soldier's own level).
 	FullEngineCoopClientIntentRequest throwAt(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid, std::int8_t level) const noexcept;
+	// Stock's click with the item in hand on a tile or on whoever stands there
+	// (HandleItem); `question` and `answer` once stock's box was answered.
+	FullEngineCoopClientIntentRequest useHandItem(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid, std::int8_t level, HandItemQuestion question = HandItemQuestion::None,
+		std::uint8_t answer = 0) const noexcept;
+	// The selected merc stands settled: an idle or aim pose, or stock's last
+	// stride kept at the tile's centre. Then the authority takes the next order.
+	bool mercSettled(const FullEngineCoopClientControllerView& view) const noexcept;
 	const char* destinationText() const noexcept { return destination_; }
 	bool reverse() const noexcept { return reverse_; }
 
@@ -125,7 +133,8 @@ public:
 	// button toggles the move and action cursors, and what the action cursor
 	// does follows the hand item. Fire and melee start with nothing locked (a
 	// hovered or clicked target locks); throw and aid act on one left-click.
-	enum class ActionCursor : std::uint8_t { None, Fire, Melee, Throw, Aid };
+	// Use: the item in hand on a tile or a person (cutters, a tool kit, a bomb...).
+	enum class ActionCursor : std::uint8_t { None, Fire, Melee, Throw, Aid, Use };
 	// byHover: stock's mouse-over switch (the move cursor became the action
 	// cursor because it points at an enemy; it goes back when it leaves).
 	bool beginActionCursor(const FullEngineCoopClientControllerView& view, ActionCursor kind,
@@ -147,6 +156,7 @@ public:
 	bool stepAttackAim(int delta, std::uint8_t maximum) noexcept;
 	bool throwTargeting() const noexcept { return throwTargeting_; }
 	bool aidTargeting() const noexcept { return aidTargeting_; }
+	bool useTargeting() const noexcept { return useTargeting_; }
 
 	// Stock's door click (11.2; Handle Doors.cpp): a door the selected merc
 	// stands at opens, or closes when open; the authority answers a locked one
@@ -448,6 +458,7 @@ private:
 	// Stock action cursor for a grenade or a medical kit (one left-click).
 	bool throwTargeting_ = false;
 	bool aidTargeting_ = false;
+	bool useTargeting_ = false;
 	std::uint64_t actionWorldEpoch_ = 0;
 	bool actionByHover_ = false;
 	bool reverse_ = false;

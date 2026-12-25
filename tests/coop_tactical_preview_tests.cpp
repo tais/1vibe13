@@ -227,6 +227,45 @@ void FirstAidCodec()
 		"only stock's refusals, and no aim, in a first-aid answer");
 }
 
+// Stock's cursor for the item in hand: a tile and the level in view, no target;
+// a price only where there is something to use it on.
+void HandItemCodec()
+{
+	CoopTacticalPreviewRequest request;
+	request.sessionEpoch = 7; request.worldGeneration = 3; request.requestId = 44;
+	request.shooter = {1, 2}; request.kind = CoopTacticalPreviewKind::HandItem;
+	request.destination = 0x0102a3; request.aim = 1;
+	CoopTacticalPreviewRequestBytes bytes{};
+	CoopTacticalPreviewRequest decoded;
+	CHECK(EncodeCoopTacticalPreviewRequest(request, bytes) && bytes[6] == 6 && bytes[7] == 1 && bytes[38] == 0xff &&
+		bytes[40] == 0 && bytes[44] == 0xa3 && bytes[45] == 0x02 && bytes[46] == 0x01 && bytes[47] == 0 &&
+		DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, request), "a hand-item request carries its tile and level and roundtrips");
+	auto third = request; third.aim = 2;
+	auto targeted = request; targeted.target = {40, 9};
+	auto nowhere = request; nowhere.destination = -1;
+	CHECK(!EncodeCoopTacticalPreviewRequest(third, bytes) && !EncodeCoopTacticalPreviewRequest(targeted, bytes) &&
+		!EncodeCoopTacticalPreviewRequest(nowhere, bytes), "ground or roof, a tile, and nobody as the target");
+	CoopTacticalPreviewResult result;
+	result.request = request;
+	result.outcome = CoopTacticalPreviewOutcome::Ready;
+	result.computed = true; result.actionPoints = 14; result.availablePoints = 9;
+	CoopTacticalPreviewResultBytes answer{};
+	CoopTacticalPreviewResult back;
+	CHECK(EncodeCoopTacticalPreviewResult(result, answer) &&
+		DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), back) && back.actionPoints == 14 &&
+		back.availablePoints == 9, "the walk and the use have one price, affordable or not");
+	auto nothing = result; nothing.outcome = CoopTacticalPreviewOutcome::Refused;
+	CHECK(!ValidCoopTacticalPreviewResult(nothing), "nothing to use it on has no price");
+	nothing.actionPoints = 0;
+	CHECK(ValidCoopTacticalPreviewResult(nothing), "nothing to use it on is an answer");
+	auto chance = result; chance.chance = 1;
+	auto aimed = result; aimed.maximumAim = 1;
+	auto negative = result; negative.actionPoints = -1;
+	CHECK(!ValidCoopTacticalPreviewResult(chance) && !ValidCoopTacticalPreviewResult(aimed) &&
+		!ValidCoopTacticalPreviewResult(negative), "no chance, no aim and no negative price in it");
+}
+
 int main()
 {
 	RequestCodec();
@@ -234,6 +273,7 @@ int main()
 	ResultCodec();
 	DoorMenuCodec();
 	FirstAidCodec();
+	HandItemCodec();
 	if (failures) return 1;
 	std::printf("coop tactical preview tests passed\n");
 	return 0;

@@ -61,6 +61,7 @@
 #include "Interface Items.h"
 #include "Isometric Utils.h"
 #include "Items.h"
+#include "HandItemUse.h"
 #include "random.h"
 #include "TacticalActorEquipment.h"
 #include "UI Cursors.h"
@@ -3151,6 +3152,53 @@ namespace
 		return consumable ? soldier : nullptr;
 	}
 
+	// Who may use the item in hand at all, and when: an exact settled co-op merc
+	// on the turn stock gives them, conscious and not swimming, with that item in
+	// hand. Stock shows no such cursor for a robot, a vehicle or an escortee.
+	TacticalActor* ResolveHandItemUser(TacticalEntityId actor, UINT16 expectedHandItem, SimulationCommandSource source,
+		TacticalCommandAuthorityPolicy authority) noexcept
+	{
+		if (is_networked || is_client || is_server || !IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
+			return nullptr;
+		if (IsJa2TacticalTurnBasedCombat() &&
+			(GetJa2TacticalCurrentTeam() != gbPlayerNum || GetJa2PendingTacticalCombatActions() != 0 ||
+			 CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving))
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(actor, source, authority);
+		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
+			soldier->identity().bodyType() > REGFEMALE || AM_AN_EPC(soldier) ||
+			(soldier->status().flags() & (SOLDIER_VEHICLE | SOLDIER_ROBOT | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0 ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(actor)) ||
+			soldier->vitals().health() < OKLIFE || soldier->inventory().size() <= HANDPOS ||
+			!CanAttackFromPose(*soldier) || !FireSequenceIdle(*soldier) || soldier->fireControl().reloading() ||
+			// First aid's pose check also takes stock's last stride kept at the
+			// end of a walk, which is where the walk-up leaves the merc.
+			(!InventorySwapPoseReady(*soldier) && !FirstAidStartPoseReady(*soldier)))
+			return nullptr;
+		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
+		return hand.exists() && hand.usItem == expectedHandItem && expectedHandItem < MAXITEMS ? soldier : nullptr;
+	}
+
+	// Stock's use of the item in hand from where the merc stands, the answer to
+	// stock's box included.
+	TacticalActor* ResolveAuthoritativeUseHandItem(const AuthoritativeUseHandItemCommand& command,
+		HandItemUsePlan& plan) noexcept
+	{
+		plan = {};
+		if (!IsStructurallyValidAuthoritativeUseHandItemCommand(command)) return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		TacticalActor* const soldier = ResolveHandItemUser(command.soldier, command.expectedHandItem, command.source,
+			command.authority);
+		if (!soldier || soldier->position().gridNo() != command.expectedActorGrid) return nullptr;
+		plan = PlanHandItemUse(*soldier, command.targetGrid, command.targetLevel);
+		return plan.result == HandItemUseResult::Ready && plan.question == command.question &&
+			HandItemAnswerPossible(plan, command.answer) ? soldier : nullptr;
+	}
+
 	// Where stock's HandleItem strikes from: its action tile (the merc's own
 	// when adjacent), the tile it strikes and the direction.
 	struct MeleeStrikePlan
@@ -4656,6 +4704,16 @@ namespace
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeUseHandItemCommand>::value)
+			{
+				HandItemUsePlan plan;
+				TacticalActor* const soldier = ResolveAuthoritativeUseHandItem(value, plan);
+				if (!soldier) return CommandDisposition::Discard;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
+				return BeginHandItemUse(*soldier, plan, value.answer)
+					? CommandDisposition::Applied : CommandDisposition::Discard;
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeUseItemCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeUseItem(value);
@@ -5577,6 +5635,30 @@ bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	return true;
 }
 
+bool PreviewTacticalHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	TacticalHandItemPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || grid < 0 || level < FIRST_LEVEL || level > SECOND_LEVEL || !IsJa2TacticalWorldLoaded())
+		return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const merc = ResolveLiveCommandActor(actor);
+	if (!merc || !gubWorldMovementCosts || !merc->roster().active() || !merc->roster().inSector() ||
+		merc->roster().team() != gbPlayerNum || merc->inventory().size() <= HANDPOS ||
+		TileIsOutOfBounds(merc->position().gridNo()) || TileIsOutOfBounds(grid) ||
+		merc->position().level() < FIRST_LEVEL || merc->position().level() > SECOND_LEVEL)
+		return true;
+	const HandItemUsePlan plan = PlanHandItemUse(*merc, grid, level);
+	output.computed = true;
+	output.useful = plan.result == HandItemUseResult::Ready || plan.result == HandItemUseResult::Walk ||
+		plan.result == HandItemUseResult::TooFewPoints;
+	output.actionPointCost = output.useful ? plan.cost : 0;
+	output.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, merc->actionPoints().current()));
+	return true;
+}
+
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,
@@ -6105,6 +6187,63 @@ bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t 
 	return true;
 }
 
+DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(TacticalEntityId actor, std::int32_t grid,
+	std::int8_t level, std::uint16_t expectedHandItem, HandItemQuestion question, std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use, MoveToGridCommand& walk, HandItemQuestion& asked) noexcept
+{
+	using Answer = DedicatedCoopHandItemAnswer;
+	asked = HandItemQuestion::None;
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	TacticalActor* const live = identity ? ResolveHandItemUser(actor, expectedHandItem,
+		SimulationCommandSource::NetworkPeer, TacticalCommandAuthorityPolicy::DedicatedCoop) : nullptr;
+	if (!live || !gubWorldMovementCosts || TileIsOutOfBounds(grid) || TileIsOutOfBounds(live->position().gridNo()))
+		return Answer::NotNow;
+	const HandItemUsePlan plan = PlanHandItemUse(*live, grid, level);
+	switch (plan.result)
+	{
+		case HandItemUseResult::NothingThere: return Answer::NothingThere;
+		case HandItemUseResult::Refused: return Answer::Refused;
+		case HandItemUseResult::Broken: return Answer::Broken;
+		case HandItemUseResult::NoDetonator: return Answer::NoDetonator;
+		case HandItemUseResult::AlreadyArmed: return Answer::AlreadyArmed;
+		case HandItemUseResult::NoBuilding: return Answer::NoBuilding;
+		case HandItemUseResult::TooFewPoints: return Answer::TooFewPoints;
+		case HandItemUseResult::NoPath: return Answer::NoPath;
+		case HandItemUseResult::Ready:
+		case HandItemUseResult::Walk: break;
+	}
+	// Stock asks when the merc is there; the player is asked before the walk, so
+	// that nothing waits for them on the server.
+	if (plan.question != HandItemQuestion::None && question != plan.question)
+	{
+		asked = plan.question;
+		return Answer::Asks;
+	}
+	const std::uint8_t chosen = plan.question == HandItemQuestion::None ? 0 : answer;
+	if (!HandItemAnswerPossible(plan, chosen)) return Answer::Refused;
+	if (plan.result == HandItemUseResult::Walk)
+	{
+		walk = MoveToGridCommand{actor, plan.actionGrid, static_cast<std::uint16_t>(live->movement().mode()), false, false,
+			SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+			TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+		return Answer::Walk;
+	}
+	AuthoritativeUseHandItemCommand prepared;
+	prepared.soldier = actor;
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	prepared.expectedActorGrid = live->position().gridNo();
+	prepared.targetGrid = grid;
+	prepared.targetLevel = level;
+	prepared.expectedHandItem = expectedHandItem;
+	prepared.question = plan.question;
+	prepared.answer = chosen;
+	HandItemUsePlan checked;
+	if (ResolveAuthoritativeUseHandItem(prepared, checked) != live) return Answer::NotNow;
+	use = prepared;
+	return Answer::Use;
+}
+
 bool PrepareAuthoritativeUseItemCommand(TacticalEntityId actor, std::uint8_t slot,
 	AuthoritativeUseItemCommand& output) noexcept
 {
@@ -6468,6 +6607,7 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeTraverseCommand>::value ||
 			std::is_same<Command, AuthoritativeMeleeAttackCommand>::value ||
 			std::is_same<Command, AuthoritativeUseItemCommand>::value ||
+			std::is_same<Command, AuthoritativeUseHandItemCommand>::value ||
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
 			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
 			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value ||
@@ -6679,6 +6819,14 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			{
 				if (!IsStructurallyValidAuthoritativeFireAtTileCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
 					return SimulationCommandDomainError::InvalidActor;
+				return TileIsOutOfBounds(value.targetGrid)
+					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeUseHandItemCommand>::value)
+			{
+				if (!IsStructurallyValidAuthoritativeUseHandItemCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
+					return SimulationCommandDomainError::InvalidActor;
+				if (TileIsOutOfBounds(value.expectedActorGrid)) return SimulationCommandDomainError::InvalidActorGrid;
 				return TileIsOutOfBounds(value.targetGrid)
 					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
 			}

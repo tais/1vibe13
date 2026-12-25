@@ -242,6 +242,16 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 // the turn stock's first-aid cursor adds there (CalculateActionTurningCost).
 INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
 	INT16& walkCost, INT16* turnCost = nullptr) noexcept;
+// How stock's HandleItem looks for the tile an item in hand is used from: on
+// the tile itself (a bomb), beside it (building), beside the person or the thing
+// there (most items), or at a door. A blade has FindMeleeActionGrid.
+enum class HandItemReach : UINT8 { OntoTile, Beside, BesidePerson, Door };
+// That tile, the direction the merc then faces, the tile the item is used on
+// (the person's own) and the walk's cost, found inside a probe scope. A vehicle
+// is served from any tile that touches it, else from stock's sweet spot beside
+// it. NOWHERE when there is no such tile or no path to it.
+INT32 FindHandItemActionGrid(TacticalActor& merc, INT32 targetGrid, HandItemReach reach, TacticalActor* vehicle,
+	UINT8& direction, INT32& usedGrid, INT16& walkCost) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 

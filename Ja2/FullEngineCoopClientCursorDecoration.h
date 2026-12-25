@@ -38,6 +38,10 @@ struct FullEngineCoopClientCursorDecorationInput
 	bool aidPriced = false;
 	std::int16_t aidCost = 0;
 	std::int16_t aidPoints = 0;
+	// The preview of the item in hand, only over something to use it on.
+	bool handPriced = false;
+	std::int16_t handCost = 0;
+	std::int16_t handPoints = 0;
 	bool singleShot = true;          // the weapon mode is WM_NORMAL
 	bool chanceCursorOption = true;  // the player's TOPTION_CTH_CURSOR
 };
@@ -99,6 +103,15 @@ public:
 				decoration.number = true;
 				decoration.value = input.aidCost;
 				decoration.invalid = input.aidCost > input.aidPoints;
+				decoration.centred = true;
+			}
+			else if (input.cursor == Cursor::HandItem && input.handPriced)
+			{
+				// The same for every other item (MOVEUI_TARGET_WIREFENCE and on):
+				// the walk there and the use together.
+				decoration.number = true;
+				decoration.value = input.handCost;
+				decoration.invalid = input.handCost > input.handPoints;
 				decoration.centred = true;
 			}
 		}

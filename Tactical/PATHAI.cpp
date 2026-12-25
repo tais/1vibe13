@@ -4235,6 +4235,80 @@ INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& dir
 	catch (...) { return NOWHERE; }
 }
 
+// The tile stock uses the item in hand from (HandleItem's branches), inside a
+// probe scope: no campaign random, and every borrowed path global comes back.
+INT32 FindHandItemActionGrid(TacticalActor& merc, INT32 targetGrid, HandItemReach reach, TacticalActor* vehicle,
+	UINT8& direction, INT32& usedGrid, INT16& walkCost) noexcept
+{
+	usedGrid = targetGrid;
+	walkCost = 0;
+	direction = merc.position().direction();
+	if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom ||
+		!guiPathingData || !pathQ || !trailTree)
+		return NOWHERE;
+	try
+	{
+		std::vector<UINT32> scratch(MAX_PATH_DATA_LENGTH);
+		SimulationRandom probeRandom(0);
+		INT32 grid = targetGrid;
+		{
+			const PathProbeScope scope(merc, scratch.data(), probeRandom);
+			if (vehicle)
+			{
+				// Stock searches once, before the walk. Here the merc who arrived is
+				// looked at again, so whoever touches the vehicle stays put.
+				usedGrid = vehicle->position().gridNo();
+				direction = static_cast<UINT8>(GetDirectionFromGridNo(usedGrid, &merc));
+				grid = NOWHERE;
+				for (UINT8 side = 0; side < NUM_WORLD_DIRECTIONS; ++side)
+					if (WhoIsThere2(NewGridNo(merc.position().gridNo(), DirectionInc(side)), vehicle->position().level()) ==
+						vehicle->identity().id()) grid = merc.position().gridNo();
+				UINT8 side = 0;
+				if (grid == NOWHERE)
+					grid = FindGridNoFromSweetSpotWithStructDataFromSoldier(&merc, merc.movement().mode(), 5,
+						&side, FALSE, vehicle, TRUE);
+			}
+			else if (reach == HandItemReach::Beside)
+			{
+				grid = FindAdjacentGridEx(&merc, targetGrid, &direction, &usedGrid, FALSE, FALSE);
+				// Stock's search may end on the tile itself; nobody builds where
+				// they stand, so the nearest free tile beside it then.
+				if (grid == targetGrid)
+				{
+					grid = NOWHERE;
+					INT32 shortest = INT32_MAX;
+					for (const UINT8 side : {NORTH, EAST, SOUTH, WEST})
+					{
+						const INT32 spot = NewGridNo(targetGrid, DirectionInc(side));
+						if (spot == targetGrid || !NewOKDestination(&merc, spot, TRUE, merc.position().level())) continue;
+						const INT32 walk = PlotPath(&merc, spot, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(),
+							NOT_STEALTH, FORWARD, merc.actionPoints().current());
+						if (walk <= 0 || walk >= shortest) continue;
+						shortest = walk;
+						grid = spot;
+					}
+				}
+			}
+			else if (reach == HandItemReach::BesidePerson)
+				grid = FindAdjacentGridEx(&merc, targetGrid, &direction, &usedGrid, TRUE, FALSE);
+			else if (reach == HandItemReach::Door)
+				grid = FindAdjacentGridEx(&merc, targetGrid, &direction, &usedGrid, FALSE, TRUE);
+			else if (targetGrid != merc.position().gridNo() &&
+				!NewOKDestination(&merc, targetGrid, TRUE, merc.position().level()))
+				grid = NOWHERE;
+			if (!TileIsOutOfBounds(grid) && grid != merc.position().gridNo())
+			{
+				const INT32 walk = PlotPath(&merc, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(),
+					NOT_STEALTH, FORWARD, merc.actionPoints().current());
+				if (walk <= 0 || walk > INT16_MAX) grid = NOWHERE;
+				else walkCost = static_cast<INT16>(walk);
+			}
+		}
+		return probeRandom.healthy() && !TileIsOutOfBounds(grid) ? grid : NOWHERE;
+	}
+	catch (...) { return NOWHERE; }
+}
+
 bool FindBestPathForMoveAdmission(TacticalActor& actor, INT32 destination,
 	INT8 level, INT16 movementMode, UINT8& firstDirection, TacticalMoveFailure* failure,
 	bool exitGridPath) noexcept

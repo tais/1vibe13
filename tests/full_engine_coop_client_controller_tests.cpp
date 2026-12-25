@@ -1372,9 +1372,12 @@ void TestStockActionCursorLocksAimsAndCancels()
 		controller.throwTargeting() && !controller.targetingAttack(), "a grenade's cursor replaces the blade's");
 	CHECK(controller.beginActionCursor(view, Cursor::Aid) && controller.actionCursor() == Cursor::Aid &&
 		controller.aidTargeting() && !controller.throwTargeting(), "a medical kit's cursor replaces the grenade's");
+	CHECK(controller.beginActionCursor(view, Cursor::Use) && controller.actionCursor() == Cursor::Use &&
+		controller.useTargeting() && !controller.aidTargeting() && !controller.targetingAttack(),
+		"the cursor of another item replaces the medical kit's");
 	controller.cancelAttackTargeting();
-	CHECK(controller.actionCursor() == Cursor::None && !controller.aidTargeting(),
-		"every cancel ends the throw and aid cursors too");
+	CHECK(controller.actionCursor() == Cursor::None && !controller.aidTargeting() && !controller.useTargeting(),
+		"every cancel ends the throw, aid and item cursors too");
 }
 
 void TestAttackTargetingUsesCanonicalHostility()
@@ -1403,6 +1406,39 @@ void TestAttackTargetingUsesCanonicalHostility()
 	CHECK(controller.selectNextTarget(view) &&
 		controller.attackTarget() == (TacticalEntityId{5, 1}),
 		"targeting skips neutral militia and trusts hostility over team number");
+}
+
+// Stock's click with the item in hand: the tile and the item it was made with,
+// the merc's own tile too (a bomb underfoot), and only an answer stock's box has.
+void TestHandItemCarriesTheItemAndTheAnswer()
+{
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1003)};
+	actors[0].loadout.primaryHand.item = 260;
+	actors[0].loadout.primaryHand.quantity = 1;
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(12, TacticalWorldDimensions{160, 160},
+		TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}},
+		Turn(0), std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "hand-item fixture is valid");
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.selectActor(view, TacticalEntityId{1, 1}), "the merc with the bomb is selected");
+	const FullEngineCoopClientIntentRequest asked = controller.useHandItem(view, 1001, 0);
+	const auto* const plain = asked ? std::get_if<CoopSession::UseHandItemTacticalIntent>(&asked.payload) : nullptr;
+	CHECK(plain != nullptr && plain->grid == 1001 && plain->level == 0 && plain->expectedHandItem == 260 &&
+		plain->question == HandItemQuestion::None && plain->answer == 0, "a click carries the tile and the item in the hand");
+	const FullEngineCoopClientIntentRequest told = controller.useHandItem(view, 1050, 1, HandItemQuestion::Timer, 4);
+	const auto* const timed = told ? std::get_if<CoopSession::UseHandItemTacticalIntent>(&told.payload) : nullptr;
+	CHECK(timed != nullptr && timed->level == 1 && timed->question == HandItemQuestion::Timer && timed->answer == 4,
+		"the box's answer goes with it");
+	CHECK(!controller.useHandItem(view, 1050, 0, HandItemQuestion::Timer, 5) &&
+		!controller.useHandItem(view, 1050, 0, HandItemQuestion::Timer, 0) &&
+		!controller.useHandItem(view, 1050, 0, HandItemQuestion::None, 1), "only a button the box has");
+	CHECK(!controller.useHandItem(view, 1050, 2) && !controller.useHandItem(view, -1, 0) &&
+		!controller.useHandItem(view, 160 * 160, 0), "a tile of the map, on the ground or a roof");
+	CHECK(controller.selectActor(view, TacticalEntityId{2, 1}) && !controller.useHandItem(view, 1050, 0),
+		"an empty hand uses nothing");
 }
 
 // Stock's throw click (UIHandleMercAttack): a soldier under the cursor is the
@@ -3123,6 +3159,7 @@ void TestInventoryOrdinaryEquipmentRemainsAuthorityValidated()
 int main()
 {
 	TestThrowCarriesTheTargetLevel();
+	TestHandItemCarriesTheItemAndTheAnswer();
 	TestInventoryOrdinarySwapsArePureAndSlotBounded();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();

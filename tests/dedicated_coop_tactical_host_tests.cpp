@@ -381,6 +381,34 @@ public:
 		return true;
 	}
 	bool meleePreparationSucceeds = true;
+	DedicatedCoopHandItemAnswer prepareUseHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+		std::uint16_t expectedHandItem, HandItemQuestion question, std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use, MoveToGridCommand& walk, HandItemQuestion& asked) const noexcept override
+	{
+		if (handItemAnswer == DedicatedCoopHandItemAnswer::Asks && question == handItemAsks)
+			return handItemUse(actor, grid, level, expectedHandItem, question, answer, use);
+		asked = handItemAsks;
+		if (handItemAnswer == DedicatedCoopHandItemAnswer::Use)
+			return handItemUse(actor, grid, level, expectedHandItem, question, answer, use);
+		if (handItemAnswer == DedicatedCoopHandItemAnswer::Walk)
+			walk = MoveToGridCommand{actor, handItemActionGrid, 2, false, false,
+				SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+				TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+		return handItemAnswer;
+	}
+	DedicatedCoopHandItemAnswer handItemUse(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+		std::uint16_t expectedHandItem, HandItemQuestion question, std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use) const noexcept
+	{
+		use = AuthoritativeUseHandItemCommand{};
+		use.soldier = actor; use.targetGrid = grid; use.targetLevel = level; use.expectedHandItem = expectedHandItem;
+		use.question = question; use.answer = answer; use.expectedActorGrid = 1234;
+		use.expectedWorldGeneration = 7; use.expectedTurnSerial = 3;
+		return DedicatedCoopHandItemAnswer::Use;
+	}
+	DedicatedCoopHandItemAnswer handItemAnswer = DedicatedCoopHandItemAnswer::Use;
+	HandItemQuestion handItemAsks = HandItemQuestion::None;
+	std::int32_t handItemActionGrid = -1;
 	bool prepareUseItem(TacticalEntityId actor, std::uint8_t slot, AuthoritativeUseItemCommand& command) const noexcept override
 	{
 		if (!useItemPreparationSucceeds) return false;
@@ -1431,6 +1459,59 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState refusedUse; refusedUse.useItemPreparationSucceeds = false;
 		rejects(refusedUse, Intent(1, UseItemTacticalIntent{5, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a non-consumable, a changed object or a busy merc never enters the inbox");
+		// Stock's use of the item in hand: begun, walked to first, asked about, or
+		// refused in the words stock has for it.
+		const UseHandItemTacticalIntent plant{1500, 0, 301, HandItemQuestion::Timer, 3};
+		FakeLiveState handLive; FakeCommandService handQueue; RecordingReceiptSink handSink;
+		HeapHost handHostOwner(handLive, handQueue, handSink, CampaignPackageId, 4);
+		CHECK((*handHostOwner).execute(Intent(1, plant)) == TacticalIntentExecutionDisposition::Retained,
+			"the use of the item in hand enters the retained command inbox");
+		const auto* hand = std::get_if<AuthoritativeUseHandItemCommand>(&handQueue.submissions[0].command);
+		CHECK(hand && hand->targetGrid == 1500 && hand->expectedHandItem == 301 && hand->question == HandItemQuestion::Timer &&
+			hand->answer == 3 && hand->source == SimulationCommandSource::NetworkPeer,
+			"with the tile, the item and the answer the owner chose");
+		FakeLiveState farAway; FakeCommandService walkQueue; RecordingReceiptSink walkSink;
+		farAway.handItemAnswer = DedicatedCoopHandItemAnswer::Walk;
+		farAway.handItemActionGrid = 1499;
+		HeapHost walkHostOwner(farAway, walkQueue, walkSink, CampaignPackageId, 4);
+		CHECK((*walkHostOwner).execute(Intent(1, plant)) == TacticalIntentExecutionDisposition::Retained,
+			"from afar the merc walks first");
+		const auto* handWalk = std::get_if<MoveToGridCommand>(&walkQueue.submissions[0].command);
+		CHECK(handWalk && handWalk->destinationGrid == 1499 && farAway.lastMoveDestination == 1499,
+			"to the authority's tile, after the ordinary move admission");
+		FakeLiveState walled;
+		walled.handItemAnswer = DedicatedCoopHandItemAnswer::Walk;
+		walled.moveRefusal = TacticalMoveFailure::NoPath;
+		walled.handItemActionGrid = walled.blockedMoveGrid = 1499;
+		rejects(walled, Intent(1, plant), CoopTacticalIntentReceiptReason::NoPath,
+			"a walk that is not admitted is refused with its own reason");
+		for (const HandItemQuestion asks : {HandItemQuestion::CorpseUse, HandItemQuestion::Timer,
+				HandItemQuestion::RemoteFrequency, HandItemQuestion::TriggerFrequency, HandItemQuestion::TimerAndDefuse,
+				HandItemQuestion::RemoteAndDefuse, HandItemQuestion::TripwireNetwork})
+		{
+			FakeLiveState asking;
+			asking.handItemAnswer = DedicatedCoopHandItemAnswer::Asks;
+			asking.handItemAsks = asks;
+			rejects(asking, Intent(1, UseHandItemTacticalIntent{1500, 0, 301, HandItemQuestion::None, 0}),
+				CoopSession::HandItemQuestionReason(asks), "an order without the answer names stock's question");
+			CHECK(CoopSession::HandItemQuestionAsked(CoopSession::HandItemQuestionReason(asks)) == asks,
+				"and the reason leads back to it");
+		}
+		for (const auto& [answer, why] : {
+				std::pair(DedicatedCoopHandItemAnswer::NotNow, CoopTacticalIntentReceiptReason::GameplayRejected),
+				std::pair(DedicatedCoopHandItemAnswer::NothingThere, CoopTacticalIntentReceiptReason::HandItemNothingThere),
+				std::pair(DedicatedCoopHandItemAnswer::Refused, CoopTacticalIntentReceiptReason::HandItemRefused),
+				std::pair(DedicatedCoopHandItemAnswer::Broken, CoopTacticalIntentReceiptReason::HandItemBroken),
+				std::pair(DedicatedCoopHandItemAnswer::NoDetonator, CoopTacticalIntentReceiptReason::HandItemNoDetonator),
+				std::pair(DedicatedCoopHandItemAnswer::AlreadyArmed, CoopTacticalIntentReceiptReason::HandItemAlreadyArmed),
+				std::pair(DedicatedCoopHandItemAnswer::NoBuilding, CoopTacticalIntentReceiptReason::HandItemNoBuilding),
+				std::pair(DedicatedCoopHandItemAnswer::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
+				std::pair(DedicatedCoopHandItemAnswer::NoPath, CoopTacticalIntentReceiptReason::NoPath)})
+		{
+			FakeLiveState refusing;
+			refusing.handItemAnswer = answer;
+			rejects(refusing, Intent(1, plant), why, "each refusal of the item in hand says why");
+		}
 		FakeLiveState tileLive; FakeCommandService tileQueue; RecordingReceiptSink tileSink;
 		HeapHost tileHostOwner(tileLive, tileQueue, tileSink, CampaignPackageId, 4);
 		DedicatedCoopTacticalHost& tileHost = *tileHostOwner;

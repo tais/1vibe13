@@ -14397,3 +14397,32 @@ flag, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (t
 `static_presentation_world_lifecycle` (the flags on the client's map), `coop_inventory_protocol`,
 `dedicated_coop_tactical_host` and `full_engine_coop_client_controller` (the questions). None of this has been tried on the
 installed game yet.
+
+## The item in hand on a tile or a person
+
+Stock's click with an item in hand (`HandleItem`) is one order now, `UseHandItem` (intent 30): tile, level, the item the
+player saw, and the answer to stock's box when there is one. It cuts fences, mends and refuels, draws blood from bodies and
+people, puts a can on a door, builds and removes sandbags, handcuffs, takes pictures, splints, gives items to somebody
+else, plants bombs, mines and tripwire, presses the detonator, and takes the head, the clothes or the whole body.
+
+- `Tactical/HandItemUse.cpp` first looks (`PlanHandItemUse`: stock's branches in stock's order, no change and no dice) and
+  then begins with the same stock functions. `HandleItem` itself is untouched for single player.
+- **A walk first.** The server answers with an ordinary walk to stock's action tile. The client keeps the order
+  (`FullEngineCoopClientHandItemOrder`) and gives it again when the merc stands still there. Another order, another
+  selection, another item in the hand or a fight that breaks out ends it.
+- **Stock's boxes.** The server never opens one. It names the question in the answer (receipt reasons 41 to 47), before the
+  walk; the client puts up stock's box (`FullEngineCoopClientHandItemBox`), and the order goes again with the button. The
+  server holds the button until the animation reaches the place where stock would ask (`TakeHandItemAnswer`).
+- **Refusals.** Stock's own words where it has any (no detonator, armed already, no building with enemies around, no path,
+  not enough points); where stock only shows a grey cursor, a plain line.
+- **The cursor** is stock's for every such item, good or bad, with the points for the walk and the use in turn-based combat.
+  Both come from the server (preview kind 6), which looks at the tile with the same function.
+- **Explosions.** Bombs set off by the detonator go through stock's explosion queue, which the server waits for before it
+  takes the next order, as after a grenade.
+
+Not in it: the X-ray device, a tripwire the team knows of under a fence (cutters refuse it; disarming is an order of its
+own), and mending in the middle of a fight, which stock does not do either.
+
+Tests: `native_coop_move_preflight` (the look), `dedicated_coop_tactical_host`, `coop_tactical_authority`,
+`coop_tactical_protocol`, `coop_tactical_preview`, `simulation_command_world_object_model`, `native_coop_inventory_capture`
+(cursors), and the client's controller, cursor and command-feedback tests.

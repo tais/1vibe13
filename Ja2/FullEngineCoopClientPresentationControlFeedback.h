@@ -20,7 +20,9 @@ enum class FullEngineCoopClientPresentationControlMode : std::uint8_t
 	// Stock's action cursor with a grenade, thrown item or launcher, and with
 	// a medical kit (one left-click each).
 	Throw,
-	Aid
+	Aid,
+	// Stock's cursor of another item in hand: cutters, a tool kit, a bomb.
+	Use
 };
 
 inline constexpr std::size_t

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <vector>
 
+#include <Engine/Adapters/JA2/HandItemQuestion.h>
 #include <Engine/Adapters/JA2/TacticalWorldDeltaCodec.h>
 #include <Engine/Adapters/JA2/TacticalWorldSnapshotCodec.h>
 
@@ -162,8 +163,45 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	// A mortar with something in the way right beside the merc: stock's "There is
 	// no room to fire from here" (Handle Items.cpp, ITEM_HANDLE_NOROOM). Only ever
 	// a rejection.
-	NoRoomToFire = 26
+	NoRoomToFire = 26,
+	// Stock's use of the item in hand (UseHandItem) asks the player something
+	// first: the numbers follow HandItemQuestion, whose box the client puts up
+	// before it sends the order again with the answer. Only ever rejections.
+	HandItemAsksCorpseUse = 41,
+	HandItemAsksTimer = 42,
+	HandItemAsksRemoteFrequency = 43,
+	HandItemAsksTriggerFrequency = 44,
+	HandItemAsksTimerAndDefuse = 45,
+	HandItemAsksRemoteAndDefuse = 46,
+	HandItemAsksTripwireNetwork = 47,
+	// What stops the item in hand before any step, each in stock's own words
+	// or, where stock only shows a grey cursor, in plain ones: nothing there to
+	// use it on, a person or a place it may not be used on, a broken item, a
+	// bomb without a detonator, a bomb that is armed already, no building with
+	// the enemy in the sector. Only ever rejections.
+	HandItemNothingThere = 50,
+	HandItemRefused = 51,
+	HandItemBroken = 52,
+	HandItemNoDetonator = 53,
+	HandItemAlreadyArmed = 54,
+	HandItemNoBuilding = 55
 };
+
+// The question a refusal asks, or None.
+constexpr HandItemQuestion HandItemQuestionAsked(CoopTacticalIntentReceiptReason reason) noexcept
+{
+	const std::uint8_t value = static_cast<std::uint8_t>(reason);
+	const std::uint8_t first = static_cast<std::uint8_t>(CoopTacticalIntentReceiptReason::HandItemAsksCorpseUse);
+	return value >= first && value <= static_cast<std::uint8_t>(CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork)
+		? static_cast<HandItemQuestion>(value - first + 1) : HandItemQuestion::None;
+}
+// The refusal that asks `question`; only for one of stock's questions.
+constexpr CoopTacticalIntentReceiptReason HandItemQuestionReason(HandItemQuestion question) noexcept
+{
+	return static_cast<CoopTacticalIntentReceiptReason>(
+		static_cast<std::uint8_t>(CoopTacticalIntentReceiptReason::HandItemAsksCorpseUse) - 1 +
+		static_cast<std::uint8_t>(question));
+}
 
 struct CoopTacticalIntentReceipt
 {

@@ -162,6 +162,18 @@ struct TacticalFirstAidPreview
 bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	TacticalFirstAidPreview& output) noexcept;
 
+// Stock's cursor for the item in hand over a tile (UseHandItem): whether there
+// is anything to use it on, and the points the walk and the use take.
+struct TacticalHandItemPreview
+{
+	bool computed = false;
+	bool useful = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	TacticalHandItemPreview& output) noexcept;
+
 struct AimedFirearmAttackPreview
 {
 	bool computed = false;
@@ -337,6 +349,21 @@ DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	std::int32_t lootGrid,
 	std::uint16_t movementMode,
 	MoveToGridCommand& output) noexcept;
+
+// Stock's click with the item in hand on a tile or on whoever stands there
+// (HandleItem, by the plan in HandItemUse.h). Use fills `use`, Walk fills
+// `walk` (the way to stock's action tile; the click comes again on arrival),
+// Asks fills `asked`: the answer sent along was not to that question.
+DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	std::int8_t level,
+	std::uint16_t expectedHandItem,
+	HandItemQuestion question,
+	std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use,
+	MoveToGridCommand& walk,
+	HandItemQuestion& asked) noexcept;
 
 enum class SimulationCommandDispatchStatus
 {

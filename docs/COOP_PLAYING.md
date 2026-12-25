@@ -137,6 +137,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 |---|---|
 | Move | Click a tile. In a turn-based battle, click twice. |
 | Shoot, hit, throw, first aid | Point at an enemy, or right-click for the action cursor of the item in hand, then click |
+| Use a tool, a bomb, a can, handcuffs... | Take it in the hand, right-click for its cursor, then click the tile or the person. The merc walks there; a bomb's delay or frequency is asked first |
+| Take a head or clothes off a body | A knife in the hand, right-click for its cursor, then click the body |
 | Aim longer | Right-click while the cursor is on the target (turn-based) |
 | Next merc | Space, or the mouse wheel |
 | Stand, crouch, lie down | S, C, P |

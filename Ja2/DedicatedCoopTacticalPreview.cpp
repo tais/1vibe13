@@ -76,6 +76,19 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		result.availablePoints = aid.actionPointsAvailable;
 		return result;
 	}
+	if (request.kind == CoopSession::CoopTacticalPreviewKind::HandItem)
+	{
+		// Stock's cursor for the item in hand: what the click would do there.
+		TacticalHandItemPreview hand;
+		if (!PreviewTacticalHandItem(request.shooter, request.destination, static_cast<std::int8_t>(request.aim), hand) ||
+			!hand.computed)
+			return result;
+		result.outcome = hand.useful ? Outcome::Ready : Outcome::Refused;
+		result.computed = true;
+		result.actionPoints = hand.actionPointCost;
+		result.availablePoints = hand.actionPointsAvailable;
+		return result;
+	}
 	AimedFirearmAttackPreview preview;
 	if (!PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview) || !preview.computed)
 		return result;

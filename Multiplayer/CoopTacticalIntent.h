@@ -8,6 +8,7 @@
 #include <variant>
 #include <vector>
 
+#include <Engine/Adapters/JA2/HandItemQuestion.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
@@ -50,6 +51,7 @@ enum class TacticalIntentKind : std::uint8_t
 	UnloadGun = 27,
 	DepositMoney = 28,
 	TakeMoney = 29,
+	UseHandItem = 30,
 	TrapAnswer = 32
 };
 
@@ -260,6 +262,19 @@ struct UseItemTacticalIntent
 	std::uint16_t slot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// Stock's click with the item in hand on a tile or on whoever stands there
+// (HandleItem): cut a fence, repair, refuel, plant a bomb, take a head and so
+// on; the server decides which from the item it saw in the hand. Where stock
+// asks something first, `question` and `answer` carry the button the player
+// chose; without them the server's refusal names the question.
+struct UseHandItemTacticalIntent
+{
+	std::int32_t grid = -1;
+	std::int8_t level = 0;
+	std::uint16_t expectedHandItem = 0;
+	HandItemQuestion question = HandItemQuestion::None;
+	std::uint8_t answer = 0;
+};
 // A stock knife stab or punch (the hand item decides; an empty hand punches)
 // at an adjacent hostile.
 struct MeleeAttackTacticalIntent
@@ -328,6 +343,7 @@ using TacticalIntentPayload = std::variant<
 	UnloadGunTacticalIntent,
 	DepositMoneyTacticalIntent,
 	TakeMoneyTacticalIntent,
+	UseHandItemTacticalIntent,
 	TrapAnswerTacticalIntent>;
 
 struct TacticalIntent

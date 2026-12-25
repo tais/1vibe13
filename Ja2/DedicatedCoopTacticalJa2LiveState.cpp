@@ -377,6 +377,21 @@ bool DedicatedCoopTacticalJa2LiveState::prepareFireAtTile(
 	return onMainThread() && PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, command);
 }
 
+DedicatedCoopHandItemAnswer DedicatedCoopTacticalJa2LiveState::prepareUseHandItem(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	std::int8_t level,
+	std::uint16_t expectedHandItem,
+	HandItemQuestion question,
+	std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use,
+	MoveToGridCommand& walk,
+	HandItemQuestion& asked) const noexcept
+{
+	return onMainThread() ? PrepareDedicatedCoopUseHandItem(actor, grid, level, expectedHandItem, question, answer,
+		use, walk, asked) : DedicatedCoopHandItemAnswer::NotNow;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareUseItem(
 	TacticalEntityId actor,
 	std::uint8_t slot,

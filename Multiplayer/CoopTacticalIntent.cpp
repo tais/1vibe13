@@ -114,6 +114,7 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::DepositMoney: return 10;
 		case TacticalIntentKind::TakeMoney: return 14;
 		case TacticalIntentKind::TrapAnswer: return 13;
+		case TacticalIntentKind::UseHandItem: return 9;
 		case TacticalIntentKind::Stop:
 		case TacticalIntentKind::EndTurn:
 		case TacticalIntentKind::Reload: return 0;
@@ -156,6 +157,7 @@ bool IsKnownTacticalIntentKind(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::DepositMoney:
 		case TacticalIntentKind::TakeMoney:
 		case TacticalIntentKind::TrapAnswer:
+		case TacticalIntentKind::UseHandItem:
 			return true;
 	}
 	return false;
@@ -239,6 +241,8 @@ TacticalIntentKind KindOf(const TacticalIntentPayload& payload) noexcept
 			return TacticalIntentKind::TakeMoney;
 		if constexpr (std::is_same<Payload, TrapAnswerTacticalIntent>::value)
 			return TacticalIntentKind::TrapAnswer;
+		if constexpr (std::is_same<Payload, UseHandItemTacticalIntent>::value)
+			return TacticalIntentKind::UseHandItem;
 		return TacticalIntentKind::PassInterrupt;
 	}, payload);
 }
@@ -316,6 +320,9 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 			return payload.grid >= 0 && (payload.item == TacticalWorldItemId{}
 				? payload.answer >= TrapAnswerDisarm && payload.answer <= TrapAnswerBlowUp
 				: payload.item.valid() && payload.answer == TrapAnswerDisarm);
+		if constexpr (std::is_same<Payload, UseHandItemTacticalIntent>::value)
+			return payload.grid >= 0 && (payload.level == 0 || payload.level == 1) &&
+				payload.expectedHandItem != 0 && IsHandItemAnswer(payload.question, payload.answer);
 		if constexpr (std::is_same<Payload, FireAtTileTacticalIntent>::value)
 			return payload.grid >= 0 && (payload.level == 0 || payload.level == 1) &&
 				payload.aimTime <= MaximumTacticalFirearmAimTime;
@@ -417,6 +424,14 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteI32(encoded, payload.grid);
 				WriteU32(encoded, payload.item.slot);
 				WriteU32(encoded, payload.item.incarnation);
+				encoded.push_back(payload.answer);
+			}
+			else if constexpr (std::is_same<Payload, UseHandItemTacticalIntent>::value)
+			{
+				WriteI32(encoded, payload.grid);
+				encoded.push_back(static_cast<std::uint8_t>(payload.level));
+				WriteU16(encoded, payload.expectedHandItem);
+				encoded.push_back(static_cast<std::uint8_t>(payload.question));
 				encoded.push_back(payload.answer);
 			}
 			else if constexpr (std::is_same<Payload, FireAtTileTacticalIntent>::value)
@@ -693,6 +708,18 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			if (!ReadU16(input, end, payload.slot) ||
 				!ReadU64(input, end, payload.expectedInventoryRevision))
 				return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::UseHandItem:
+		{
+			UseHandItemTacticalIntent payload;
+			if (!ReadI32(input, end, payload.grid) || input == end) return TacticalIntentCodecResult::Invalid;
+			payload.level = static_cast<std::int8_t>(*input++);
+			if (!ReadU16(input, end, payload.expectedHandItem) || end - input < 2)
+				return TacticalIntentCodecResult::Invalid;
+			payload.question = static_cast<HandItemQuestion>(*input++);
+			payload.answer = *input++;
 			decoded.payload = payload;
 			break;
 		}
