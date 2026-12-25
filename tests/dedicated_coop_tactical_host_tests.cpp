@@ -202,6 +202,8 @@ public:
 			command = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
 		return true;
 	}
+	CoopTacticalIntentReceiptReason refusedTalkReason(TacticalEntityId, TacticalEntityId) const noexcept override { return talkRefusal; }
+	CoopTacticalIntentReceiptReason talkRefusal = CoopTacticalIntentReceiptReason::GameplayRejected;
 	bool prepareConverse(const CoopSession::PeerIdentity& peer, TacticalEntityId actor,
 		std::uint32_t conversation, std::uint8_t approach, std::uint64_t generation,
 		AuthoritativeConverseCommand& command) const noexcept override
@@ -1481,6 +1483,12 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	rejects(invalidTalk, Intent(1, TalkTacticalIntent{ActorTwo}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"combat, a busy panel, a far or non-NPC target cannot open a conversation");
+	FakeLiveState tiredTalk;
+	tiredTalk.talkPreparationSucceeds = false;
+	tiredTalk.talkRefusal = CoopTacticalIntentReceiptReason::NotEnoughPoints;
+	rejects(tiredTalk, Intent(1, TalkTacticalIntent{ActorTwo}),
+		CoopTacticalIntentReceiptReason::NotEnoughPoints,
+		"a merc without the points to talk hears just that");
 	// 11.8: a preparation may only yield a talk or stock's walk-up to talk.
 	FakeLiveState strayTalk;
 	strayTalk.talkPreparationOther = true;
@@ -1680,7 +1688,9 @@ void TestLeavingAConversationWaitsForNoTurn()
 	{
 		CHECK(run(*live, 1, CoopSession::TacticalConverseLeave),
 			"the published panel closes in the enemies' turn, an attack or an interrupt");
-		CHECK(!run(*live, 1, 1) && !run(*live, 1, CoopSession::MaximumTacticalConverseApproach),
+		CHECK(run(*live, 1, CoopSession::TacticalConverseGive), "and so does the one that closes it to give something");
+		CHECK(!run(*live, 1, 1) && !run(*live, 1, CoopSession::MaximumTacticalConverseApproach) &&
+			!run(*live, 1, CoopSession::TacticalConverseWhoAreYou),
 			"every other answer stays refused there");
 		CHECK(!run(*live, 2, CoopSession::TacticalConverseLeave),
 			"and a panel that is not the published one is never closed");

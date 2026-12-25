@@ -837,7 +837,9 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_surrender_stale COMMAND native_coop_surrender_tests --stale)
   add_test(NAME native_coop_native_prompts COMMAND native_coop_surrender_tests --native-prompts)
   add_test(NAME native_coop_creature_attack COMMAND native_coop_surrender_tests --creatures)
+  add_test(NAME native_coop_speech COMMAND native_coop_surrender_tests --speech)
   set_tests_properties(native_coop_surrender native_coop_surrender_stale native_coop_native_prompts native_coop_creature_attack
+    native_coop_speech
     PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_surrender_tests)
   add_executable(native_coop_battle_notice_tests tests/native_coop_battle_notice_tests.cpp)

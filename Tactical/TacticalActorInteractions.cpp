@@ -66,6 +66,7 @@
 #include <cstddef>
 #include <cstdint>
 
+extern BOOLEAN gfDedicatedServer;
 extern void ReduceAttachmentsOnGunForNonPlayerChars(
 	TacticalActor* actor,
 	OBJECTTYPE* object);
@@ -663,7 +664,6 @@ bool TacticalActorInteractions::startConversation(
 	{
 		// A dedicated server opens no menu: the militia man says his line, and the
 		// player's own screen has the orders.
-		extern BOOLEAN gfDedicatedServer;
 		if (!gfDedicatedServer &&
 			target.roster().team() == MILITIA_TEAM &&
 			gGameExternalOptions

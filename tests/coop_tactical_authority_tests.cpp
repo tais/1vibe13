@@ -840,7 +840,22 @@ void TestIntentCodec()
 	invalid.payload = ConverseTacticalIntent{0, 1};
 	CHECK(!IsStructurallyValidTacticalIntent(invalid), "an answer needs a conversation identity");
 	invalid.payload = ConverseTacticalIntent{1, 6};
-	CHECK(!IsStructurallyValidTacticalIntent(invalid), "only the five stock approaches and leave exist");
+	CHECK(!IsStructurallyValidTacticalIntent(invalid), "only the five stock approaches, the name, give and leave exist");
+	for (const std::uint8_t approach : {std::uint8_t{8}, std::uint8_t{10}, std::uint8_t{27}, std::uint8_t{29}, std::uint8_t{255}})
+	{
+		invalid.payload = ConverseTacticalIntent{1, approach};
+		CHECK(!IsStructurallyValidTacticalIntent(invalid), "and nothing beside them");
+	}
+	for (const std::uint8_t approach : {TacticalConverseWhoAreYou, TacticalConverseGive})
+	{
+		TacticalIntent question = intent;
+		question.payload = ConverseTacticalIntent{1, approach};
+		std::vector<std::uint8_t> bytes;
+		TacticalIntent back = sentinel;
+		CHECK(EncodeTacticalIntent(question, bytes) == TacticalIntentCodecResult::Success && bytes[76] == approach &&
+			DecodeTacticalIntent(bytes, back) == TacticalIntentCodecResult::Success && SameIntent(back, question),
+			"who are you and give come over the line");
+	}
 	{
 		TacticalIntent answer = intent;
 		answer.payload = ConverseTacticalIntent{0x04030201, 0};
