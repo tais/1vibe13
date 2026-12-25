@@ -736,6 +736,14 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_campaign_economy COMMAND native_campaign_economy_tests)
   add_dependencies(ja2_headless_tests native_campaign_economy_tests)
 
+  # The co-op campaign stream: stock's own records out, and in again.
+  add_executable(native_campaign_sections_tests tests/native_campaign_sections_tests.cpp)
+  target_compile_definitions(native_campaign_sections_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_campaign_sections_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_campaign_sections COMMAND native_campaign_sections_tests)
+  set_tests_properties(native_campaign_sections PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_campaign_sections_tests)
+
   # Compose checked actor/event creation with exact native payment and history.
   add_executable(native_coop_aim_hire_transaction_tests tests/native_coop_aim_hire_transaction_tests.cpp)
   target_compile_definitions(native_coop_aim_hire_transaction_tests PRIVATE ${debugFlags})

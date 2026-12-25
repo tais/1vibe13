@@ -174,22 +174,28 @@ bool LoadAvailability(const Bytes& bytes)
 
 bool LoadProfiles(const Bytes& bytes)
 {
-	std::vector<MERCPROFILESTRUCT> pending(NUM_PROFILES);
-	if (!LoadFile(bytes.data(), bytes.size(), [&](HWFILE file) {
-		return std::all_of(pending.begin(), pending.end(),
+	// Assigning a profile leaves some fields behind, so they are read twice: once to
+	// see that all of them are right, then into their places.
+	const auto trial = std::make_unique<MERCPROFILESTRUCT>();
+	return LoadFile(bytes.data(), bytes.size(), [&](HWFILE file) {
+		for (unsigned i = 0; i < NUM_PROFILES; ++i)
+			if (!trial->Load(file, false, false, true)) return false;
+		return true;
+	}) && LoadFile(bytes.data(), bytes.size(), [](HWFILE file) {
+		return std::all_of(gMercProfiles, gMercProfiles + NUM_PROFILES,
 			[&](MERCPROFILESTRUCT& profile) { return profile.Load(file, false, false, true) != FALSE; });
-	})) return false;
-	std::move(pending.begin(), pending.end(), gMercProfiles);
-	return true;
+	});
 }
 
 // Stock saves mail with this platform's wide characters; here every field is written.
+// In the order of the mails' numbers: a player may sort the list as they like.
 void CaptureMail(CoopBookWriter& write)
 {
-	std::uint16_t count = 0;
-	for (EmailPtr mail = pEmailList; mail; mail = mail->Next) ++count;
-	write.u16(count);
-	for (EmailPtr mail = pEmailList; mail; mail = mail->Next)
+	std::vector<const Email*> mails;
+	for (EmailPtr mail = pEmailList; mail; mail = mail->Next) mails.push_back(mail);
+	std::sort(mails.begin(), mails.end(), [](const Email* a, const Email* b) { return a->iId < b->iId; });
+	write.u16(static_cast<std::uint16_t>(mails.size()));
+	for (const Email* const mail : mails)
 	{
 		write.text(mail->pSubject, MAIL_STRING_SIZE - 1);
 		write.u16(mail->usOffset); write.u16(mail->usLength); write.u8(mail->ubSender);
