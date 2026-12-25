@@ -160,9 +160,9 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	// rejection.
 	NoPath = 25,
 	// An item the merc, the teammate or the slot has no place for, and ammunition
-	// that is not for the robot's gun. Only ever rejections.
-	NoRoom = 26,
-	WrongAmmunition = 27
+	// that is not for the robot's gun. Only ever rejections. (26 is NoRoomToFire's.)
+	NoRoom = 27,
+	WrongAmmunition = 28
 };
 
 struct CoopTacticalIntentReceipt

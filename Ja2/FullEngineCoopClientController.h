@@ -247,6 +247,9 @@ public:
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
+	// The same while the merc has to wait for a moment, as for a teammate's shot:
+	// the things are still in reach and it is still the merc's turn.
+	bool pileInReach(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	// Stock's pickup menu (Interface Items.cpp, InitItemPickupMenu): the things
 	// that one click could take there, by their number in the merc's ground list,
 	// and the order for those the player chose from it. The choice only counts for

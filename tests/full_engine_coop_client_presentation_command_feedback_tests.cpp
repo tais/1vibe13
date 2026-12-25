@@ -422,6 +422,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 		for (unsigned value = 0;
 			value <= unsigned(ReceiptReason::WrongAmmunition); ++value)
 		{
+			if (value == 26) continue; // NoRoomToFire's number, which comes with another change.
 			const auto reason = static_cast<ReceiptReason>(value);
 			const auto receipt = Receipt(12, 40 + value, status, reason);
 			LaneLine line = sentinel;
