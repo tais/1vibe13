@@ -460,6 +460,15 @@ bool FullEngineCoopAdmissionListener::authenticatedTransportForPeer(
 	return false;
 }
 
+bool FullEngineCoopAdmissionListener::pendingBytesToPeer(
+	const PeerIdentity& peerIdentity, std::size_t& bytes) noexcept
+{
+	TransportPeer transport;
+	return running_ && transport_ != nullptr &&
+		authenticatedTransportForPeer(peerIdentity, transport) &&
+		transport_->PendingWriteBytes(transport, bytes);
+}
+
 bool FullEngineCoopAdmissionListener::silentMilliseconds(
 	const PeerIdentity& peerIdentity, std::uint64_t& milliseconds) const noexcept
 {
