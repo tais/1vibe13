@@ -1150,7 +1150,7 @@ int main()
 			// As stock's fire-mode key leaves a merc who has not fired yet.
 			actor.attackSelection().weaponMode() = mode;
 			actor.fireControl().burstCounter() = mode == WM_NORMAL ? 0 : 1;
-			actor.fireControl().autofireShots() = mode == WM_AUTOFIRE ? 1 : 0;
+			actor.fireControl().autofireShots() = mode == WM_AUTOFIRE || mode == WM_ATTACHED_UB_AUTO ? 1 : 0;
 			actor.actionPoints().current() = 100;
 		};
 		auto priced = [&](std::uint8_t rounds) {
@@ -1202,6 +1202,22 @@ int main()
 			"six rounds at the legs are ordered at the price that was shown");
 		CHECK(actor.fireControl().autofireShots() == 6 && actor.attackSelection().shotLocation() == AIM_SHOT_LEGS &&
 			actor.fireControl().spreadIndex() == FALSE, "and are what the merc is about to fire");
+
+		// A gun under the barrel fires its own rounds, though the rifle is empty.
+		armed(WM_ATTACHED_UB_AUTO, PRONE);
+		{
+			OBJECTTYPE under;
+			CHECK(CreateItem(5, 100, &under), "a gun goes under the barrel");
+			under[0]->data.gun.ubGunShotsLeft = 2;
+			under[0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+			actor.inventory()[HANDPOS][0]->attachments.push_back(under);
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 0;
+		}
+		CHECK(priced(9).rounds == 2 && priced(9).loadedRounds == 2, "the cursor counts the rounds of the gun under the barrel");
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 3) &&
+			PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 2), "and an order names no more than those");
+		actor.attackSelection().weaponMode() = WM_AUTOFIRE;
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 1), "the rifle itself has none");
 
 		// A burst drawn over three tiles.
 		const std::array<std::int32_t, TacticalMaximumSpreadTiles> line{{16415, 16416, 16417}};

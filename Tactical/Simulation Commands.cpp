@@ -450,6 +450,15 @@ namespace
 			 !WaterTooDeepForAttacks(actor.position().gridNo(), actor.position().level()));
 	}
 
+	// A rifle grenade is driven by a round in the rifle (stock's cursor refuses
+	// it with an empty one); EnoughAmmo looks at the grenade alone.
+	bool RifleGrenadeHasItsRound(TacticalActor& actor) noexcept
+	{
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		return actor.attackSelection().weaponMode() != WM_ATTACHED_GL ||
+			!HasAttachmentOfClass(&hand, AC_RIFLEGRENADE) || hand[0]->data.gun.ubGunShotsLeft > 0;
+	}
+
 	bool ResolveAimedFirearmAttack(
 		const AimedFirearmAttackCommand& command,
 		TacticalActor*& soldier,
@@ -512,6 +521,7 @@ namespace
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(resolvedSoldier, HANDPOS) == FALSE ||
 			EnoughAmmo(resolvedSoldier, FALSE, HANDPOS) == FALSE ||
+			!RifleGrenadeHasItsRound(*resolvedSoldier) ||
 			command.aimTime > AllowedAimingLevels(
 				resolvedSoldier, command.expectedTargetGrid))
 			return false;
@@ -3136,6 +3146,7 @@ namespace
 			(soldier->attackSelection().weaponMode() == WM_NORMAL &&
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(soldier, HANDPOS) == FALSE || EnoughAmmo(soldier, FALSE, HANDPOS) == FALSE ||
+			!RifleGrenadeHasItsRound(*soldier) ||
 			command.aimTime > AllowedAimingLevels(soldier, command.targetGrid))
 			return nullptr;
 		if (command.spreadCount != 0 && RepeatingRounds(*soldier, command.rounds) == 0) return nullptr;
