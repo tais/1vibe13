@@ -62,19 +62,9 @@ bool SteadyAnimation(UINT16 state) noexcept
 	case PUNCH_BREATH:
 	case NINJA_BREATH:
 	case KNIFE_BREATH:
-	case DEEP_WATER_TRED:
-	// What a placement leaves people in until somebody needs them.
-	case SLEEPING:
-	case BEING_DOCTOR:
-	case BEING_PATIENT:
-	// The standing poses of crows at a corpse, larvae, the queen and an idle robot.
-	case CROW_EAT:
-	case LARVAE_BREATH:
-	case QUEEN_MONSTER_BREATHING:
-	case ROBOT_CAMERA_NOT_MOVING:
 		return true;
 	default:
-		return false;
+		return TacticalActorConditions::loopsInPlace(state);
 	}
 }
 

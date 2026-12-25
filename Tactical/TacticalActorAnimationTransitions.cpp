@@ -390,6 +390,7 @@ bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalAct
 	if (!(gTacticalStatus.uiFlags & LOADING_SAVED_GAME) ||
 		(state != STANDING && state != CROUCHING && state != PRONE &&
 		 !TacticalActorConditions::cowersOrLiesStill(subject) &&
+		 !TacticalActorConditions::loopsInPlace(state) &&
 		 !TacticalActorRouteExecution::haltedMidStride(subject)) ||
 		subject.animationPlayback().code() >= MAX_FRAMES_PER_ANIM ||
 		subject.identity().bodyType() >= TOTALBODYTYPES ||

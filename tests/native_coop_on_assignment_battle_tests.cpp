@@ -97,6 +97,21 @@ TacticalActor& OnSquad(unsigned slot, UINT8 previousSector, INT8 squad)
 	return actor;
 }
 
+// Somebody the squad escorts, or Madlab's robot: both know no orders of their own.
+void MakeEscorted(TacticalActor& actor, UINT8 profile)
+{
+	actor.identity().profile() = profile; actor.employment().mercenaryType() = MERC_TYPE__EPC;
+	auto& known = gMercProfiles[profile];
+	known.Type = PROFILETYPE_NPC; known.ubMiscFlags = PROFILE_MISC_FLAG_EPCACTIVE; known.bLife = known.bLifeMax = 80;
+}
+
+void MakeRobot(TacticalActor& actor)
+{
+	constexpr UINT8 Robot = 62; // Madlab's robot in the stock profiles
+	actor.identity().profile() = Robot; actor.identity().bodyType() = ROBOTNOWEAPON;
+	gMercProfiles[Robot].ubBodyType = ROBOTNOWEAPON;
+}
+
 // Stock's EPC box, Unescort: the escorted stay behind in this sector.
 int LeavingAnEscortBehind()
 {
@@ -165,9 +180,9 @@ int main(int argc, char** argv)
 	const bool patient = option("--patient"), withSquad = option("--with-squad"), dead = option("--dead"), landed = option("--landed");
 	const bool captive = option("--captive"), spy = option("--spy"), vehicle = option("--vehicle"), closed = option("--closed");
 	const bool unconscious = option("--unconscious");
-	const bool escort = option("--escort");
+	const bool escort = option("--escort"), escorted = option("--escorted"), robot = option("--robot");
 	const bool refused = captive || spy || vehicle || closed;
-	if (argc > 2 || (argc == 2 && !escort && !patient && !withSquad && !dead && !landed && !unconscious && !refused)) return 2;
+	if (argc > 2 || (argc == 2 && !escort && !patient && !withSquad && !dead && !landed && !unconscious && !escorted && !robot && !refused)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261215) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -209,11 +224,13 @@ int main(int argc, char** argv)
 	const UINT8 west = SECTOR(8, 1);
 	TacticalActor* const first = patient ? &OnAssignment(0, west, PATIENT) : captive ? &OnAssignment(0, west, ASSIGNMENT_POW) :
 		spy ? &OnAssignment(0, west, CONCEALED) : vehicle ? &OnSquad(0, west, FIRST_SQUAD) : dead ? &OnSquad(0, west, FIRST_SQUAD) :
-		landed || unconscious ? &OnSquad(0, west, FIRST_SQUAD) : &OnAssignment(0, Nowhere, TRAIN_TOWN);
+		landed || unconscious || escorted || robot ? &OnSquad(0, west, FIRST_SQUAD) : &OnAssignment(0, Nowhere, TRAIN_TOWN);
 	if (vehicle) first->assignment().current() = VEHICLE;
 	if (patient) first->assignment().fallAsleep();
 	TacticalActor* second = nullptr;
-	if (withSquad || unconscious) second = &OnSquad(1, west, FIRST_SQUAD);
+	if (withSquad || unconscious || escorted || robot) second = &OnSquad(1, west, FIRST_SQUAD);
+	if (escorted) MakeEscorted(*second, JOHN);
+	if (robot) MakeRobot(*second); // and nobody carries its remote control
 	if (landed) second = &OnSquad(1, Nowhere, static_cast<INT8>(FIRST_SQUAD + 1));
 	if (dead)
 	{
@@ -270,6 +287,22 @@ int main(int argc, char** argv)
 		CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
 			"with everybody unconscious the server settles the battle, as stock's autoresolve does");
 		CHECK(!NativeOnlyUnconsciousMercsDefend(8, 1) && !NativeOnlyUnconsciousMercsDefend(9, 2), "only in their own sector");
+		{
+			// Beside an unconscious merc neither of these two can fight, on their feet or not.
+			const UINT8 profile = second->identity().profile();
+			second->vitals().health() = 80;
+			MakeEscorted(*second, JOHN);
+			CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
+				"a person the squad escorts shares its fate");
+			gMercProfiles[JOHN].ubMiscFlags = 0; second->employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+			MakeRobot(*second);
+			CHECK(NativeOnlyUnconsciousMercsDefend(9, 1) && kind() == DedicatedCoopArrivalKind::MilitiaBattle,
+				"the robot does nothing without somebody to control it");
+			first->vitals().health() = 0;
+			CHECK(!NativeOnlyUnconsciousMercsDefend(9, 1), "a robot alone defends nothing");
+			first->vitals().health() = OKLIFE - 1;
+			second->identity().profile() = profile; second->identity().bodyType() = REGMALE; second->vitals().health() = 1;
+		}
 
 		// The other way round: our squad walks into the army.
 		const auto ourKind = [&] {
@@ -349,11 +382,12 @@ int main(int argc, char** argv)
 	}
 	else
 	{
-		const unsigned involved = withSquad || landed ? 2 : 1;
+		const unsigned involved = withSquad || landed || escorted ? 2 : 1;
 		CHECK(prepared == Prepared::Prepared && state.preparedBattle() && IsHeadlessPreBattleActive() && !first->assignment().isAsleep(),
 			"a merc on assignment defends the sector, and is woken for it");
 		CHECK(report.involvedMercs == involved && report.actions.enterSector && report.actions.retreat && !report.actions.tacticalPlacement,
 			"stock counts the merc as involved and leaves both ways open; the dead are not counted");
+		CHECK(report.uninvolvedMercs == (robot ? 1u : 0u), "a robot nobody controls only stands there");
 		CHECK(first->assignment().current() == assignment, "the question alone ends no assignment");
 		if (!state.preparedBattle()) return 1;
 		const auto held = GetGameSimulationRandomSource()->checkpoint();
@@ -382,6 +416,13 @@ int main(int argc, char** argv)
 			left(*second, 8, "the squad retreats the way it came");
 			CHECK(first->deployment().groupId() == second->deployment().groupId() && GetGroup(second->deployment().groupId())->ubGroupSize == 2,
 				"they walk together");
+		}
+		else if (escorted || robot)
+		{
+			left(*first, 8, "the squad retreats the way it came");
+			left(*second, 8, "and takes the escorted or the robot along");
+			CHECK(first->deployment().groupId() == second->deployment().groupId() && GetGroup(first->deployment().groupId())->ubGroupSize == 2,
+				"in the same squad");
 		}
 		else if (landed)
 		{

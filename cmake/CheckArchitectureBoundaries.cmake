@@ -5234,11 +5234,19 @@ require_ordered_fragments(coop_halted_readiness_source
 require_ordered_fragments(coop_halted_lifecycle_source
   "A loaded merc in a lasting pose must take the exact saved-presentation restore"
   "TacticalActorConditions::cowersOrLiesStill(subject) ||"
+  "TacticalActorConditions::loopsInPlace(usState) ||"
   "TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject)")
 require_ordered_fragments(coop_halted_transition_source
   "The exact saved-presentation restore must accept the lasting poses"
   "bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalActor& subject)"
-  "!TacticalActorConditions::cowersOrLiesStill(subject) &&")
+  "!TacticalActorConditions::cowersOrLiesStill(subject) &&"
+  "!TacticalActorConditions::loopsInPlace(state) &&")
+# Every pose a battle may be saved in and that makes sounds of its own goes on
+# after the load where it was: a sound drawn at random would refuse the save.
+require_ordered_fragments(coop_halted_readiness_source
+  "The poses that loop in place must be at rest by the rule the load restores them by"
+  "bool SteadyAnimation(UINT16 state) noexcept"
+  "return TacticalActorConditions::loopsInPlace(state);")
 
 require_ordered_fragments(coop_halted_lifecycle_source
   "The server must load a saved pose exactly or not at all, and an ordinary game must start an odd one anew"

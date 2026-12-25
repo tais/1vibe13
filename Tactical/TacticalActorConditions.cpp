@@ -132,6 +132,24 @@ bool cowersOrLiesStill(const TacticalActor& actor) noexcept
 		(flags & ANIM_NONINTERRUPT) == 0;
 }
 
+bool loopsInPlace(std::uint16_t animation) noexcept
+{
+	switch (animation)
+	{
+	case SLEEPING:
+	case BEING_DOCTOR:
+	case BEING_PATIENT:
+	case DEEP_WATER_TRED:
+	case CROW_EAT:
+	case LARVAE_BREATH:
+	case QUEEN_MONSTER_BREATHING:
+	case ROBOT_CAMERA_NOT_MOVING:
+		return true;
+	default:
+		return false;
+	}
+}
+
 bool isUnconscious(const TacticalActor& actor) noexcept
 {
 	return actor.collapseState().tactical() &&

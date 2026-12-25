@@ -69,6 +69,7 @@ CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "unexpected shutdown: %s\n", message ? message : ""); std::exit(1); }
 extern BOOLEAN IsDeadGuyOnAnySquad(TacticalActor* actor);
+extern BOOLEAN CheckForLosingEndOfBattle(); // Overhead.cpp
 
 namespace
 {
@@ -330,7 +331,7 @@ int main(int argc, char** argv)
 		otherPrisoner.identity().profile() = 22; otherPrisoner.identity().bodyType() = REGMALE;
 		otherPrisoner.roster().active() = TRUE; otherPrisoner.roster().team() = OUR_TEAM;
 		otherPrisoner.roster().inSector() = TRUE; otherPrisoner.deployment().setSector(9, 1, 0);
-		otherPrisoner.assignment().current() = FIRST_SQUAD;
+		otherPrisoner.assignment().current() = PATIENT;
 		otherPrisoner.vitals().health() = otherPrisoner.vitals().maximumHealth() = 80;
 		otherPrisoner.vitals().breath() = otherPrisoner.vitals().maximumBreath() = 100;
 		otherPrisoner.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
@@ -338,8 +339,11 @@ int main(int argc, char** argv)
 		otherPrisoner.combatResult().currentAttacker() = NOBODY;
 		gMercProfiles[22].Type = PROFILETYPE_AIM; gMercProfiles[22].ubBodyType = REGMALE;
 		gMercProfiles[22].bLife = gMercProfiles[22].bLifeMax = 80; gMercProfiles[22].bMercStatus = 7;
-		CHECK(AdoptJa2TacticalEntity(otherPrisoner) && AddCharacterToSquad(&otherPrisoner, FIRST_SQUAD),
+		// A patient: on no squad, with a group of their own.
+		CHECK(AdoptJa2TacticalEntity(otherPrisoner) && AssignMercToAMovementGroup(&otherPrisoner),
 			"second capture participant has a real independent identity and heap-owned native membership");
+		const UINT8 patientGroup = otherPrisoner.deployment().groupId();
+		CHECK(patientGroup && patientGroup != group->ubGroupID && GetGroup(patientGroup), "the patient has a group of their own");
 		BeginCaptureSquence(); EnemyCapturesPlayerSoldier(&alive); EnemyCapturesPlayerSoldier(&otherPrisoner); EndCaptureSequence();
 		SetPendingNewScreen(NO_PENDING_SCREEN); NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector();
 		UnLockPauseState(); PauseGame(); StopTimeCompression();
@@ -348,6 +352,7 @@ int main(int argc, char** argv)
 			alive.vitals().health() == 40 && alive.vitals().breath() == 50 &&
 			gStrategicStatus.ubNumCapturedForRescue == 2 && gubQuest[QUEST_HELD_IN_ALMA] == QUESTINPROGRESS &&
 			otherPrisoner.assignment().current() == ASSIGNMENT_POW &&
+			!otherPrisoner.deployment().groupId() && !GetGroup(patientGroup) &&
 			otherPrisoner.deployment().strategicInsertionData() == 1001 &&
 			alive.deployment().strategicInsertionData() == 1000,
 			"actual native capture removes live membership, places and heals the prisoner, and starts rescue");
@@ -418,6 +423,67 @@ int main(int argc, char** argv)
 		inspectPrisoner(State::EstablishedStrategicCold);
 		(void)ReleaseJa2TacticalEntity(otherPrisoner);
 		otherPrisoner.roster().active() = FALSE;
+
+		// A rescue that fails: two rescuers lie there, and the prisoner still stands in
+		// the cell. Stock's end of a lost battle neither waits for the prisoner nor
+		// captures them a second time.
+		SetPendingNewScreen(MAINMENU_SCREEN);
+		SetJa2TacticalWorldSector(13, 9, 0);
+		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{5};
+		gTacticalStatus.Team[MILITIA_TEAM].bFirstID = gTacticalStatus.Team[MILITIA_TEAM].bLastID = SoldierID{100};
+		gModSettings.ubTixaPrisonSectorX = 9; gModSettings.ubTixaPrisonSectorY = 10;
+		for (unsigned index = 0; index < 3; ++index)
+		{
+			gModSettings.iTixaPrisonPOWGridNo[index] = 3000 + index;
+			gModSettings.iTixaPrisonPOWItemGridNo[index] = 4000 + index;
+		}
+		for (unsigned slot = 4; slot < 6; ++slot)
+		{
+			auto& rescuer = *repository.resolve(slot);
+			const UINT8 profileId = static_cast<UINT8>(20 + slot);
+			rescuer.identity().id() = SoldierID{static_cast<UINT16>(slot)}; rescuer.identity().incarnation() = 101 + slot;
+			rescuer.identity().profile() = profileId; rescuer.identity().bodyType() = REGMALE;
+			rescuer.roster().active() = rescuer.roster().inSector() = TRUE; rescuer.roster().team() = OUR_TEAM;
+			rescuer.deployment().setSector(13, 9, 0);
+			rescuer.vitals().health() = 8; rescuer.vitals().maximumHealth() = 80;
+			rescuer.vitals().breath() = rescuer.vitals().maximumBreath() = 100;
+			rescuer.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+			rescuer.employment().totalLength() = 7; rescuer.employment().endTime() = 13740;
+			rescuer.combatResult().currentAttacker() = NOBODY;
+			auto& known = gMercProfiles[profileId];
+			known.Type = PROFILETYPE_AIM; known.ubBodyType = REGMALE; known.bLife = known.bLifeMax = 80; known.bMercStatus = 7;
+			CHECK(AdoptJa2TacticalEntity(rescuer) && AddCharacterToSquad(&rescuer, FIRST_SQUAD + 1), "a rescuer joins a real squad");
+		}
+		alive.roster().inSector() = TRUE;
+		CHECK(SetTacticalTeamPopulation(ENEMY_TEAM, 3, TRUE), "the army is there");
+		CHECK(CheckForLosingEndOfBattle() == TRUE, "a rescue is lost with the prisoner still on their feet in the cell");
+		CHECK(alive.assignment().current() == ASSIGNMENT_POW && alive.vitals().health() == 40 &&
+			alive.deployment().sectorX() == 13 && alive.deployment().sectorY() == 9 && alive.deployment().strategicInsertionData() == 1000,
+			"the prisoner stays where they were held");
+		for (unsigned slot = 4; slot < 6; ++slot)
+		{
+			auto& rescuer = *repository.resolve(slot);
+			CHECK(rescuer.assignment().current() == ASSIGNMENT_POW && rescuer.deployment().sectorX() == 9 && rescuer.deployment().sectorY() == 10 &&
+				rescuer.deployment().strategicInsertionData() == 3000 + slot - 4 && !rescuer.deployment().groupId(),
+				"and the rescuers are taken prisoner themselves");
+		}
+		CHECK(gubQuest[QUEST_HELD_IN_TIXA] == QUESTINPROGRESS && gStrategicStatus.ubNumCapturedForRescue == 2, "which starts the next rescue");
+		// The same with everybody dead, and with nobody but prisoners on the ground.
+		alive.roster().inSector() = TRUE;
+		for (unsigned slot = 4; slot < 6; ++slot)
+		{
+			auto& rescuer = *repository.resolve(slot);
+			rescuer.assignment().current() = FIRST_SQUAD; rescuer.vitals().health() = 0; rescuer.roster().inSector() = TRUE;
+		}
+		CHECK(CheckForLosingEndOfBattle() == TRUE && alive.vitals().health() == 40 && alive.roster().inSector(),
+			"with every rescuer dead the battle is lost too, and the prisoner lives");
+		SetPendingNewScreen(NO_PENDING_SCREEN); ClearJa2TacticalWorldSector();
+		(void)SetTacticalTeamPopulation(ENEMY_TEAM, 0, FALSE);
+		for (unsigned slot = 4; slot < 6; ++slot)
+		{
+			auto& rescuer = *repository.resolve(slot);
+			(void)ReleaseJa2TacticalEntity(rescuer); rescuer.roster().active() = FALSE;
+		}
 	}
 	else
 	{
