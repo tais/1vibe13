@@ -10544,6 +10544,36 @@ require_ordered_fragments(coop_book_server_source
   "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "reader->orders.answer(order, std::move(answer));")
 
+# Stock's assignment menu in full. The server checks an order again before it carries it
+# out, tells the price before anything changes, and reads stock's reasons instead of
+# opening the box; the client only shows the lines it was sent.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAssignments.cpp" coop_assignments_source)
+require_ordered_fragments(coop_assignments_source
+  "The server must check an assignment order with stock's rules before it changes the merc"
+  "CoopBookAnswer WorkAtFacility(TacticalActor& merc, const CoopAssignOrder& order)"
+  "DedicatedCoopBoxCapture box;"
+  "if (!CanCharacterFacilityWithErrorReport("
+  "if (!IsOutstandingFacilityDebtWithErrorReport())"
+  "if (order.agreed != static_cast<std::uint32_t>(perHour) + 1)"
+  "(void)RemoveCharacterFromSquads(&merc);"
+  "CoopBookAnswer RunDedicatedCoopAssignOrder("
+  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "CarryOut(*merc, order);")
+file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_box_capture_source)
+require_ordered_fragments(coop_box_capture_source
+  "A box whose words belong to a player's order must not open on the server"
+  "INT32 DoMessageBox("
+  "if ( CaptureDedicatedCoopBox( zString, usFlags ) )"
+  "if (IsDedicatedCoopProcess())")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientAssignments.cpp" coop_client_assignments_source)
+foreach(coop_client_assignment_rule IN ITEMS "SetSoldierAssignment" "ChangeSoldiersAssignment" "CanCharacter" "ghAssignmentBox")
+  string(FIND "${coop_client_assignments_source}" "${coop_client_assignment_rule}" coop_client_assignment_decides)
+  if(NOT coop_client_assignment_decides EQUAL -1)
+    message(FATAL_ERROR "The client must show the server's assignment menu, not work it out: ${coop_client_assignment_rule}")
+  endif()
+endforeach()
+
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
 # stock's own light code and never decides which lamp burns or what time it is.

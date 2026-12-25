@@ -26,8 +26,10 @@ CoopClientAssignMenu Chain;
 // Whose menu is open.
 TacticalEntityId OpenFor{};
 
-// The order on its way, and whether the menu goes once it is carried out.
+// The order on its way, whether the menu it came from is still open, and whether that
+// menu goes now that the order is carried out.
 CoopAssignOrder Sent;
+bool MenuWaits = false;
 bool MenuDone = false;
 
 // What this client's own order made stock ask or say.
@@ -70,7 +72,7 @@ void Read()
 	for (unsigned number = CoopAssignFirstMenuPage; number <= 0xFFu; ++number)
 	{
 		const CoopBookPage* const page = CoopClientBookPage(Chapter, static_cast<std::uint8_t>(number));
-		if (!page) break;
+		if (!page) continue;
 		CoopAssignMenu menu;
 		if (ReadCoopAssignMenu(page->bytes, menu)) menus.push_back(std::move(menu));
 	}
@@ -129,6 +131,7 @@ bool Send(const CoopAssignOrder& order)
 	WriteCoopAssignOrder(bytes, order);
 	if (!SendCoopClientBookOrder(CoopAssignWorkOrder, bytes)) return false;
 	Sent = order;
+	MenuWaits = OpenFor == order.merc;
 	return true;
 }
 
@@ -148,7 +151,7 @@ void Keep(const Assign& assign) noexcept
 	if (merc == OpenFor) return;
 	OpenFor = merc;
 	Chain.close();
-	MenuDone = false;
+	MenuWaits = MenuDone = false;
 }
 
 const CoopAssignQuestion* Standing() noexcept
@@ -212,7 +215,7 @@ void Answer(std::int32_t button)
 void CloseCoopClientAssignments() noexcept
 {
 	Chain.close();
-	MenuDone = false;
+	MenuWaits = MenuDone = false;
 	Help = {};
 }
 
@@ -369,7 +372,7 @@ bool TakeCoopClientAssignmentAnswer(const CoopBookAnswer& answer)
 			}
 		}
 		else if (!answer.text.empty()) Open(Ask::About::Words, answer.text);
-		if (OpenFor != Sent.merc) return true;
+		if (!MenuWaits) return true;
 		const CoopAssignMenu* const menu = MenuOf(Sent.merc);
 		if (ask == CoopAssignAsk::Prisoners && menu) Chain.showPrisoners(*menu);
 		// Paying the debt leaves stock's menu open for the next try.

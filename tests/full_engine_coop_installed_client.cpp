@@ -2201,18 +2201,22 @@ void PrintMapContract() noexcept
 
 // The MAP reply's assignment menu (S2c): the model's boxes, merc and
 // message, and what the boxes and the OK box drew last (where their lines
-// and the button are, each line's text and shading).
+// and the button are, each line's text and shading). A box the server's menu
+// opened (CoopClientAssignments.h) is known by what is drawn in its column.
 void PrintMapAssign() noexcept
 {
 	using Assign = FullEngineCoopClientMapAssign;
 	const Assign* assign = GetFullEngineCoopClientMapAssign();
 	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
 	const TacticalEntityId merc = assign != nullptr ? assign->merc() : TacticalEntityId{};
+	const Assign::Box second = assign == nullptr || assign->first() == Assign::Box::None ? Assign::Box::None :
+		assign->second() != Assign::Box::None ? assign->second() : drawn.boxes[1].kind;
+	const bool attribute = assign != nullptr && (assign->attribute() || (assign->first() != Assign::Box::None &&
+		drawn.boxes[2].kind == Assign::Box::Attribute));
 	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"message_squad\":%u,"
 		"\"message_value\":%u,\"message_fee\":%u,\"merc\":[%u,%u],\"frames\":%llu,\"boxes\":[",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->first()) : 0u),
-		unsigned(assign != nullptr ? static_cast<unsigned>(assign->second()) : 0u),
-		assign != nullptr && assign->attribute() ? "true" : "false",
+		static_cast<unsigned>(second), attribute ? "true" : "false",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u),
 		unsigned(assign != nullptr ? assign->messageSquad() : 0u),
 		unsigned(assign != nullptr ? assign->messageValue() : 0u),

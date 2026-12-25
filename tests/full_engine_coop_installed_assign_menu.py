@@ -85,6 +85,10 @@ ON_DUTY_BIT, DOCTOR_BIT, DOCTOR_NO_KIT_BIT, PATIENT_BIT = 1, 2, 4, 8
 REPAIR_BIT, REPAIR_NO_KIT_BIT, REPAIR_ITEMS_BIT, PRACTISE_BIT = 16, 32, 64, 128
 TRAIN_MILITIA_BIT, TRAIN_MILITIA_BASIC_BIT = 256, 512
 GREEN, YELLOW, GRAY = range(3)
+# The main box's lines the team record shades; the others follow the server's
+# menu for the merc (Multiplayer/CoopAssignments.h), as do the training box's
+# workers, teammates and trained-by-another lines.
+TEAM_LINES = (ON_DUTY_LINE, DOCTOR_LINE, PATIENT_LINE, VEHICLE_LINE, TRAIN_LINE, MILITIA_LINE, CANCEL_LINE)
 # The co-op assignment codes the menu sends, and the native assignments they set.
 SQUAD_KIND, DOCTOR, PATIENT, REPAIR, TRAIN_SELF, TRAIN_MILITIA = 1, 2, 3, 4, 5, 6
 NATIVE = {DOCTOR: 41, PATIENT: 42, REPAIR: 45, TRAIN_SELF: 47, TRAIN_MILITIA: 48}
@@ -140,12 +144,20 @@ def shading(shades):
     return shaded, secondary
 
 
+def shades_of(box, lines):
+    """(shaded, secondary) of these lines of a drawn box."""
+    mask = sum(1 << line for line in lines)
+    return box["shaded"] & mask, box["secondary"] & mask
+
+
 def main_shading(menu, listed=True):
-    return shading([main_shade(menu, line, listed) for line in range(MAIN_LINES)])
+    return shades_of(dict(zip(("shaded", "secondary"),
+                              shading([main_shade(menu, line, listed) for line in range(MAIN_LINES)]))), TEAM_LINES)
 
 
 def training_shading(menu):
-    return shading([GREEN if menu & PRACTISE_BIT else GRAY, GRAY, GRAY, GRAY, GREEN])
+    """Practise and Cancel."""
+    return shading([GREEN if menu & PRACTISE_BIT else GRAY, GREEN, GREEN, GREEN, GREEN])
 
 
 def attribute_shading(trainable):
@@ -249,6 +261,8 @@ def order_by_menu(probe, guard, timeout, actor, kind):
     click(probe, guard, deadline, *lit(probe, guard, deadline, 0, line, f"merc {actor}'s line {line}"), "LEFT")
     opened = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["second"] == box and
                       v["assign"]["boxes"][1]["kind"] == box, f"merc {actor}'s box {box}")
+    if kind == REPAIR:  # vehicles, a SAM site and the robot stand above Items
+        target = len(opened["assign"]["boxes"][1]["lines"]) - 2
     if not green(opened["assign"]["boxes"][1], target):
         close_with_escape(probe, guard, deadline, "Esc closing a box that does not offer the order")
         no_request(probe, guard, deadline, earlier, "a box without the order")
@@ -401,7 +415,7 @@ def train_by_menu(probes, guard, timeout, actor, miss_line):
             "main": box}
     if shown["assign"]["first"] != MAIN or len(box["lines"]) != MAIN_LINES or not box["lines"][CANCEL_LINE]:
         raise SmokeFailure(f"merc {actor} did not get stock's assignment box: {shown['assign']}")
-    if (box["shaded"], box["secondary"]) != main_shading(member["assign_menu"], bool(squad_joins(member))):
+    if shades_of(box, TEAM_LINES) != main_shading(member["assign_menu"], bool(squad_joins(member))):
         raise SmokeFailure(f"the box's shading is not the server's checks': {box} {member}")
     suffix = on_duty_suffix(member["assignment"])
     if suffix and not box["lines"][ON_DUTY_LINE].endswith(suffix):
@@ -425,7 +439,8 @@ def train_by_menu(probes, guard, timeout, actor, miss_line):
     if (second["rect"][0] != first["rect"][0] + first["rect"][2] or
             second["rect"][1] != first["rect"][1] + first["line_height"] * TRAIN_LINE or first["highlight"] != TRAIN_LINE):
         raise SmokeFailure(f"the training box is not beside the Train line, or Train is not lit: {first} {second}")
-    if (second["shaded"], second["secondary"]) != training_shading(member["assign_menu"]):
+    if len(second["lines"]) != TRAINING_LINES or \
+            shades_of(second, (PRACTICE, TRAINING_CANCEL)) != training_shading(member["assign_menu"]):
         raise SmokeFailure(f"the training box's shading is not stock's: {second}")
     seen["training"] = second
     spot = lit(probe, guard, deadline, 1, PRACTICE, "the Practice line")
