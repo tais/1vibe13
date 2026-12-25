@@ -830,6 +830,20 @@ BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept
 	}
 }
 
+BOOLEAN HidePresentationCursor() noexcept
+{
+	gfPresentationCursorDrawn = false;
+	if (!gfCursorDatabaseInit) return FALSE;
+	try
+	{
+		return SelectCursorFromDatabase(VIDEO_NO_CURSOR, false);
+	}
+	catch (...)
+	{
+		return FALSE;
+	}
+}
+
 BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept
 {
 	// A held item's picture is never decorated.

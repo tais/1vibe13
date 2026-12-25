@@ -38,6 +38,7 @@
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
+#include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopBook.h"
 #include "DedicatedCoopPlayerPause.h"
 #include "DedicatedCoopSquadOrders.h"
@@ -2412,6 +2413,7 @@ struct DedicatedCoopRuntime::Impl
 			}
 		const CoopSession::CoopTacticalPreviewResult result =
 			AnswerDedicatedCoopTacticalPreview(request, shooterOwned);
+		RememberDedicatedCoopPointer(message.peerIdentity, result);
 		CoopSession::CoopTacticalPreviewResultBytes bytes;
 		if (CoopSession::EncodeCoopTacticalPreviewResult(result, bytes))
 			(void)tactical->listener.sendToPeer(message.peerIdentity,

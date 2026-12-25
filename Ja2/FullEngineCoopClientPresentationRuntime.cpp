@@ -6,6 +6,7 @@
 #include "CoopClientOverheadMap.h"
 #include "CoopClientRadar.h"
 #include "CoopClientSectorPicture.h"
+#include "CoopClientBattleView.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -242,7 +243,12 @@ public:
 					doorResult);
 			return false;
 		}
-		const auto result = actors_.materialize(snapshot);
+		// Somebody who just went out of sight stays while they fade, as in stock.
+		TacticalWorldSnapshot fading;
+		const bool leaving = AddCoopClientLeavingPeople(snapshot, fading) && actors_.materialize(fading) ==
+			FullEngineCoopClientPresentationActorProxyResult::Success;
+		const auto result = leaving ? FullEngineCoopClientPresentationActorProxyResult::Success
+			: actors_.materialize(snapshot);
 		if (result !=
 			FullEngineCoopClientPresentationActorProxyResult::Success)
 		{
@@ -252,8 +258,9 @@ public:
 		}
 		// Whoever walks goes on from where they are drawn now.
 		const std::uint64_t now = FullEngineCoopClientMessageClock();
-		walk_.observe(snapshot, snapshot.epoch(), now);
+		walk_.observe(leaving ? fading : snapshot, snapshot.epoch(), now);
 		(void)showWalk(now);
+		CoopClientBattlePeopleChanged();
 		return true;
 	}
 
@@ -368,6 +375,7 @@ public:
 		viewLevel_.reset();
 		playAreaHeight_ = 0;
 		applyViewLevel();
+		ResetCoopClientBattleView();
 		actors_.teardown();
 		geometry_.teardown();
 		if (optionCaptured_)
@@ -598,13 +606,17 @@ public:
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
-		FullEngineCoopClientPresentationView view;
 		// The player's own choice of how smoke, blood and items look.
 		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
 			view.snapshot != nullptr && view.state.worldGeneration == passiveWorldGeneration())
 			if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
 				(void)geometry_.synchronizeSectorPicture(*picture, view.snapshot->doors());
 		geometry_.animateSectorPicture();
+		// Stock's rings, footsteps and tile marks stand in the world for this one picture;
+		// the overhead map has none.
+		if (interfaceReady_ && !CoopClientOverheadMapOpen() && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && !view.resynchronizing)
+			BeginCoopClientBattleWorld(*view.snapshot, focusedActor_, previousLogicalBodyTypes_);
 	}
 
 	bool captureLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
@@ -633,7 +645,7 @@ public:
 				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
 				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
 					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
-				}, hover))
+				}, hover, &CoopClientBattlePictureBox))
 		{
 			hover = {};
 			return false;
@@ -699,6 +711,7 @@ public:
 				!ProjectFullEngineCoopClientActorBody(CapturePresentationViewportTransform(),
 					candidate, height, body))
 				return false;
+			CoopClientBattlePictureBox(candidate, body);
 			name = candidate.presentation.displayNameUtf16;
 			return true;
 		}
@@ -725,6 +738,7 @@ public:
 
 	bool renderInterface() noexcept
 	{
+		EndCoopClientBattleWorld();
 		if (!assignmentConfigurationValid_ || !interfaceReady_ ||
 			!passiveUi_.ready())
 		{
@@ -777,6 +791,7 @@ public:
 		// The drawn actor under the mouse (10.5b), every frame.
 		FullEngineCoopClientHoverLabel hover;
 		if (!talking) (void)chooseHover(view, hover);
+		hover.labelled = !overheadMap && DrawCoopClientBattleLabels(*view.snapshot, hover.actor);
 		passiveUi_.updateHover(hover);
 		// Stock's door menu while it is open (11.2).
 		FullEngineCoopClientDoorMenuView doorMenu;

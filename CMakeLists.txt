@@ -905,6 +905,14 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   set_tests_properties(native_coop_medical_input PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_medical_input_tests)
 
+  # What the co-op battle view puts into the world stands there for one picture only.
+  add_executable(native_coop_battle_view_tests tests/native_coop_battle_view_tests.cpp)
+  target_compile_definitions(native_coop_battle_view_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_battle_view_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_battle_view COMMAND native_coop_battle_view_tests)
+  set_tests_properties(native_coop_battle_view PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_battle_view_tests)
+
   # Isolated ROOT integration checks for the reviewed medical command graft.
   add_executable(native_integrated_first_aid_tests tests/native_integrated_first_aid_tests.cpp)
   target_compile_definitions(native_integrated_first_aid_tests PRIVATE ${debugFlags})

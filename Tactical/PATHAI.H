@@ -216,6 +216,22 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 // Stock's move cursor cost for a preview: PlotPath inside a probe scope that
 // restores every path global it borrows. False when there is no path.
 bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept;
+// One tile of the path stock's move cursor plots: the FOOTPRINTS pictures of the foot
+// that enters it (1 to 8) and the one that leaves it (9 to 16), and which of the five
+// colours: 0 crawl, 1 swat, 2 walk, 3 run, 4 too far, and always 4 outside a turn.
+struct PlottedFootstep
+{
+	INT32 grid = -1;
+	UINT8 entering = 1;
+	UINT8 leaving = 9;
+	UINT8 colour = 0;
+};
+// Puts one plotted step into the world, and takes all steps of a tile out again.
+void DrawPlottedFootstep(const PlottedFootstep& step, INT8 bLevel);
+void ErasePlottedFootsteps(INT32 sGridNo);
+// Those footprints for a preview: the world and the path the UI shows stay as they are.
+bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,
+	std::vector<PlottedFootstep>& steps) noexcept;
 // Stock's talk walk-up spot (HandleTalkInit): the sweet spot within `radius` of
 // the NPC the merc walks to before talking, found inside a probe scope (no
 // campaign random, every path global restored). NOWHERE when he can't get there.

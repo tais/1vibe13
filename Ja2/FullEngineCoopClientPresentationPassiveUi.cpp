@@ -513,7 +513,7 @@ bool PrepareHoverLabel(const FullEngineCoopClientPassiveUiModel& model,
 {
 	PreparedHoverLabel candidate;
 	const FullEngineCoopClientHoverLabel& hover = model.hover;
-	if (!hover.actor.valid())
+	if (!hover.actor.valid() || hover.labelled)
 	{
 		output = candidate;
 		return true;

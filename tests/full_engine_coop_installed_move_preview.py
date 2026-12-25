@@ -39,8 +39,10 @@ STANDING = 1
 # 500 ms dark).
 WHITE, DARK = 208, 141
 FLASH_WHITE_MS, FLASH_CYCLE_MS = 150, 650
-# The walk and the run cursor's number sits on stock's point (16,14) of the
-# cursor, whose box is 35 x 35 with its hotspot at (17,20) in this install.
+# The run cursor's number sits on stock's point (16,14) of the cursor, whose
+# box is 35 x 35 with its hotspot at (17,20) in this install; the walk cursor's
+# is centred in it. A confirmed move's number stands on its tile instead, with no
+# cursor over it.
 MOVE_NUMBER_POINT, MOVE_BOX = [16, 14], [17, 20, 35, 35]
 
 
@@ -69,17 +71,20 @@ def flash_color(flash_ms):
 
 
 def check_move_number(cursor, preview):
-    """The walk or run cursor shows the server's price as stock's does: on its
-    point, not centred, flagged and coloured for what the merc can pay."""
+    """The walk or run cursor shows the server's price as stock's does: in its
+    place, flagged and coloured for what the merc can pay."""
     number = shown_number(cursor)
     box = (cursor.get("decoration") or {}).get("box")
     if cursor.get("cursor") not in (WALK, RUN) or number is None:
         raise SmokeFailure(f"the move cursor carries no number: {cursor}")
     if number["value"] != preview["ap"] or number["invalid"] != (preview["ap"] > preview["available"]):
         raise SmokeFailure(f"the cursor's number is not the server's price {preview}: {number}")
-    if number["point"] != MOVE_NUMBER_POINT or number["centred"] or box != MOVE_BOX:
-        raise SmokeFailure(f"the move number is not on stock's point {MOVE_NUMBER_POINT} of the box {MOVE_BOX}: "
-                           f"box {box}, number {number}")
+    on_tile = box is None and preview.get("armed") and not number["centred"]
+    placed = box == MOVE_BOX and (number["centred"] if cursor["cursor"] == WALK else
+                                  not number["centred"] and number["point"] == MOVE_NUMBER_POINT)
+    if not on_tile and not placed:
+        raise SmokeFailure(f"the move number is not in stock's place (centred, or {MOVE_NUMBER_POINT} for a run) of "
+                           f"the box {MOVE_BOX}: box {box}, number {number}")
     if number["color"] != flash_color(number["flash_ms"]) or (not number["invalid"] and number["color"] != WHITE):
         raise SmokeFailure(f"the cursor's number has colour {number['color']} at {number['flash_ms']} ms: {number}")
     if (cursor.get("decoration") or {}).get("bar", {}).get("shown"):
@@ -365,7 +370,7 @@ def main(argv=None):
         other = priced[1]
         print(f"PASS: client A's move cursor showed the server's price for merc {merc[0]}:{merc[1]} (grid "
               f"{grid}: {cost} AP of {available}; grid {other[0]}: {other[2]['preview']['ap']} AP), in white on "
-              f"stock's point {MOVE_NUMBER_POINT} of the cursor, and flashed white and near-black for grid "
+              f"stock's place on the cursor, and flashed white and near-black for grid "
               f"{far[0]} ({far[2]['preview']['ap']} AP); the first left-click armed the move (stock's confirm mode, "
               f"nothing sent, the number stayed), the second walked there and both clients show {before} -> "
               f"{after} points.", flush=True)

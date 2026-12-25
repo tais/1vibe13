@@ -776,6 +776,27 @@ int main()
 		const auto ran = run.compose(move(Cursor::Run, 9, 40), 1000);
 		Check(ran.number && ran.value == 9 && !ran.centred && ran.x == 16 && ran.y == 14,
 			"the run cursor shows its cost on the same point");
+		// Stock's cursor of the moment has its own place for the number.
+		Input placed = move(Cursor::Walk, 16, 40);
+		placed.placed = true;
+		placed.placedCentred = true;
+		const auto centred = walk.compose(placed, 1000);
+		placed.placedCentred = false;
+		placed.placedX = 16;
+		placed.placedY = 9;
+		const auto low = walk.compose(placed, 1000);
+		Check(centred.number && centred.centred && low.number && !low.centred && low.x == 16 && low.y == 9,
+			"the number stands where stock's cursor of the moment has it");
+		// A door, a pile, a talk or a blow: the server's price for it.
+		Input door = move(Cursor::Door, 16, 40);
+		door.movePriced = false;
+		door.pointerPriced = true;
+		door.pointerCost = 21;
+		door.pointerPoints = 20;
+		const auto priced = walk.compose(door, 1000);
+		door.turnBasedCombat = false;
+		Check(priced.number && priced.value == 21 && priced.invalid && !walk.compose(door, 1000).number,
+			"another action shows its own price, in a turn only");
 
 		Decorator realTime;
 		Input realWalk = move(Cursor::Walk, 16, 40);

@@ -573,6 +573,11 @@ void DrawEnemyHealthBar( TacticalActor* pSoldier, INT32 sX, INT32 sY, UINT8 ubLi
 
 // Flugente: show enemy role
 BOOLEAN ShowSoldierRoleSymbol(TacticalActor* pSoldier);
+// Which pictures show the role, and, on a co-op client, who says so instead.
+#define MAX_SOLDIER_ROLE_SYMBOLS 8
+UINT8 GetSoldierRoleSymbols( TacticalActor* pSoldier, UINT8 (&ubSymbols)[ MAX_SOLDIER_ROLE_SYMBOLS ] );
+typedef UINT8 (*SoldierRoleSymbolSource)( TacticalActor* pSoldier, UINT8 (&ubSymbols)[ MAX_SOLDIER_ROLE_SYMBOLS ] );
+void SetSoldierRoleSymbolSource( SoldierRoleSymbolSource pSource );
 
 //sevenfm: draw additional info for NCTH indicator
 void DrawItemPic( INVTYPE *pItem, INT16 sX, INT16 sY );

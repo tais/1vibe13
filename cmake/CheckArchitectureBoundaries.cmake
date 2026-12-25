@@ -6948,6 +6948,65 @@ require_ordered_fragments(coop_hover_passive_ui_source
   "!PrepareHoverLabel(model, layout, preparedHover) ||"
   "RenderHoverLabel(preparedHover,")
 
+# The battle view (CoopClientBattleView): stock's rings, footsteps and tile marks stand
+# in the client's world for one picture only, its names replace the overlay's, and the
+# stand-ins it writes to are gone with the world. Drawing never plans, orders or draws lots.
+require_ordered_fragments(coop_hover_presentation_source
+  "The battle view must be put up and taken down around each picture of the world"
+  "AddCoopClientLeavingPeople(snapshot, fading) && actors_.materialize(fading) =="
+  "CoopClientBattlePeopleChanged();"
+  "ResetCoopClientBattleView();"
+  "actors_.teardown();"
+  "void prepareWorldFrame() noexcept"
+  "BeginCoopClientBattleWorld(*view.snapshot, focusedActor_, previousLogicalBodyTypes_);"
+  "bool renderInterface() noexcept\n\t{\n\t\tEndCoopClientBattleWorld();"
+  "hover.labelled = !overheadMap && DrawCoopClientBattleLabels(*view.snapshot, hover.actor);")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleView.cpp" coop_battle_view_source)
+foreach(coop_battle_view_forbidden IN ITEMS "HandleTacticalUI" "FindBestPath(" "PlotPath(" "Random(" "PumpJA2Clock("
+    "SelectSoldier(" "SetUICursor(" "HandleSight(")
+  string(FIND "${coop_battle_view_source}" "${coop_battle_view_forbidden}" coop_battle_view_forbidden_position)
+  if(NOT coop_battle_view_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op battle view must only draw what the server said, not '${coop_battle_view_forbidden}'")
+  endif()
+endforeach()
+
+# The server's half answers about nobody the side has lost, and never with the campaign's
+# random numbers.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleView.cpp" coop_battle_pages_source)
+require_ordered_fragments(coop_battle_pages_source
+  "The battle view pages must keep to what the side sees"
+  "return actor.roster().team() == gbPlayerNum ||"
+  "gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY);"
+  "if (person && (!target || !SideSees(*target, request.target.slot))) return;"
+  "AddAmmunition(pointer, merc);"
+  "!SideSees(*actor, id.slot)) continue;"
+  "pages.back().people.push_back(ReadPerson(*actor, id));"
+  "ScopedReconstructionRandom privateRandom;"
+  "switch (static_cast<CoopPointerAsk>(request.aim))"
+  "ScopedReconstructionRandom privateRandom;"
+  "if (privateRandom.active()) BuildPointer(answered, *merc, pointer);")
+
+# The footprints under a player's mouse come from stock's PlotPath with PLOT, recorded
+# into a list: inside the shared probe scope, never into the server's world or plot.
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_footsteps_source)
+extract_brace_bounded_slice(coop_footsteps_source
+  "bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,\n\tstd::vector<PlottedFootstep>& steps) noexcept"
+  coop_footsteps_probe "Cannot bound the recorded footprints")
+require_ordered_fragments(coop_footsteps_probe
+  "The recorded footprints must be plotted inside the shared probe scope and the recording"
+  "if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom || gpRecordedFootsteps ||"
+  "~Recording() { gpRecordedFootsteps = nullptr; }"
+  "const PathProbeScope scope(actor, scratch.data(), probeRandom);"
+  "const Recording recording(plotted);"
+  "PlotPath(&actor, destination, NO_COPYROUTE, PLOT, TEMPORARY, movementMode, NOT_STEALTH, FORWARD,")
+require_ordered_fragments(coop_footsteps_source
+  "A recorded plot must leave the world, the shown path and its count alone"
+  "if ( bPlot && gusPathShown && !gpRecordedFootsteps )"
+  "if ( !gpRecordedFootsteps )\n\t\t\t\t\tgiPlotCnt = 0;"
+  "if ( !gpRecordedFootsteps )\n\t\t\t\t\t\tguiPlottedPath[giPlotCnt++] = sTempGrid;"
+  "gpRecordedFootsteps->push_back( step );\n\t\t\t\t\telse\n\t\t\t\t\t\tDrawPlottedFootstep( step, pSold->position().level() );"
+  "if ( bPlot && !gpRecordedFootsteps )")
+
 # 10.6b: life lost floats as stock's damage numbers. The pure tracker learns
 # of damage only as a lower life in the replicated snapshot of the same world,
 # adds a hit to a number still showing and restarts it, shows it for stock's
@@ -7150,14 +7209,16 @@ require_ordered_fragments(coop_move_preview_screen_source
   "The Screen must ask for a move's price only with the turn-based move cursor and show only its answer"
   "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);"
-  "if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move ||"
+  "if (CoopSession::CoopTacticalPreviewNamesTile(wanted.kind) ||"
   "request.destination = wanted.targetGrid;"
   "ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
-  "if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||"
+  "if (presentation.snapshot == nullptr ||"
   "Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||"
+  "(!TurnBasedCombat(presentation) && MercUnderWay(presentation, *merc)))"
   "key.kind = CoopSession::CoopTacticalPreviewKind::Move;"
   "FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept"
   "!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||"
+  "!answered.computed || !TurnBasedCombat(presentation))"
   "candidate.shotPreview = CurrentShotPreview();"
   "candidate.movePreview = CurrentMovePreview();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp" coop_move_preview_feedback_source)
@@ -12295,15 +12356,16 @@ require_ordered_fragments(coop_cursor_policy_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_cursor_screen_source)
 require_ordered_fragments(coop_cursor_screen_source
   "The client must draw the policy's stock cursor and fall back to the plain arrow"
-  "UINT32 BurstCursorIndex() noexcept"
-  "return CURSOR_TARGET;"
-  "if (Controller.spreading()) return CURSOR_TARGETBURSTRED;"
-  "return Controller.attackLocked() ? CURSOR_TARGETBURSTCONFIRM : CURSOR_TARGETBURST;"
   "case Cursor::Walk: return CURSOR_WALK1;"
-  "case Cursor::Target: return BurstCursorIndex();"
+  "case Cursor::Target: return CURSOR_TARGET;"
+  "bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept"
+  "input.burst = FireControlModel::FullAutoMode(merc->weaponMode) || FireControlModel::BurstMode(merc->weaponMode);"
+  "input.spread = Controller.spreading();"
+  "pointer.cursor = ChooseCoopClientBattleCursor(input);"
   "bool RefreshFullEngineCoopClientCursor() noexcept"
   "const FullEngineCoopClientCursorInput input = CurrentCursorInput();"
   "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);"
+  "const bool stock = ShowBattleCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
   "DecorateCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))")

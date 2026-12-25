@@ -42,6 +42,8 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSquadOrders.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopPlayerPause.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopBattleView.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientBattleView.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMessages.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientRadar.cpp"

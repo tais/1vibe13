@@ -19,6 +19,7 @@
 #include <Multiplayer/CoopAssignments.h>
 
 #include "DedicatedCoopSkills.h"
+#include "DedicatedCoopBattleView.h"
 
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
@@ -33,6 +34,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere},
 		{CoopSession::CoopBookChapter::Assignments, 250, WriteDedicatedCoopAssignments},
 		{CoopSession::CoopBookChapter::Skills, 0, &WriteDedicatedCoopSkills},
+		{CoopSession::CoopBookChapter::BattleView, 100, &WriteDedicatedCoopBattlePeople},
+		{CoopSession::CoopBookChapter::BattleView, 0, &WriteDedicatedCoopBattlePointer},
 	};
 	return rows;
 }
