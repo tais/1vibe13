@@ -1,0 +1,38 @@
+#ifndef COOP_CLIENT_AUTO_RESOLVE_H
+#define COOP_CLIENT_AUTO_RESOLVE_H
+
+#include "CoopClientAutoResolveButtons.h"
+
+#include <cstdint>
+
+struct InputAtom;
+
+// Stock's autoresolve window on a co-op client (Strategic/Auto Resolve.cpp): stock's
+// cells filled from the server's pages and drawn by stock's own code. The battle itself
+// is fought on the server; every button is an order.
+
+// The pre-battle panel's Autoresolve button. False: another order is still under way.
+bool StartCoopClientAutoResolve(std::uint64_t decision) noexcept;
+
+// Once a frame on the map: opens, updates or closes the window. True while it stands,
+// and then it has the screen, the mouse and the keys to itself.
+bool ServeCoopClientAutoResolve() noexcept;
+void HandleCoopClientAutoResolveInput(const InputAtom& event) noexcept;
+// Over the finished picture of the map.
+void RenderCoopClientAutoResolve() noexcept;
+// The answer to one of its orders; false = say the usual.
+bool TakeCoopClientAutoResolveAnswer(const CoopSession::CoopBookAnswer& answer);
+
+// What the last frame drew, for the test client.
+struct CoopClientAutoResolveDrawn
+{
+	bool shown = false;
+	std::uint64_t fight = 0;
+	struct Rect { std::int32_t x = 0, y = 0, width = 0, height = 0; };
+	std::array<Rect, CoopClientAutoResolve::Buttons> buttons{};
+	CoopClientAutoResolve::ButtonStates states{};
+	bool box = false;
+};
+const CoopClientAutoResolveDrawn& GetCoopClientAutoResolveDrawn() noexcept;
+
+#endif

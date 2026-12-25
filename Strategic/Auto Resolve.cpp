@@ -1522,20 +1522,28 @@ BOOLEAN AutoBandageMercs()
 		}
 	}
 	//The headless server tells its players itself.
-	if( gfHeadlessAutoResolve )
-	{
-	}
-	else if( fComplete )
-	{
-		DoScreenIndependantMessageBox( gzLateLocalizedString[ 13 ], MSG_BOX_FLAG_OK, AutoBandageFinishedCallback );
-	}
-	else
-	{
-		DoScreenIndependantMessageBox( gzLateLocalizedString[ 10 ], MSG_BOX_FLAG_OK, AutoBandageFinishedCallback );
-	}
+	if( !gfHeadlessAutoResolve )
+		DoScreenIndependantMessageBox( gzLateLocalizedString[ fComplete ? 13 : 10 ], MSG_BOX_FLAG_OK, AutoBandageFinishedCallback );
 
 	gpAR->uiTotalElapsedBattleTimeInMilliseconds += uiParallelPointsUsed * 200;
 	return fComplete;
+}
+
+STR16 AutoResolveWord( AUTORESOLVE_WORD word )
+{
+	switch( word )
+	{
+		case AR_WORD_RETREAT:				return gpStrategicString[ STR_AR_RETREAT_BUTTON ];
+		case AR_WORD_DONE:					return gpStrategicString[ STR_AR_DONE_BUTTON ];
+		case AR_WORD_NOBODY_BLEEDS:			return gzLateLocalizedString[ 11 ];
+		case AR_WORD_NO_DOCTOR:				return gzLateLocalizedString[ 8 ];
+		case AR_WORD_NO_KIT:				return gzLateLocalizedString[ 9 ];
+		case AR_WORD_BANDAGE:				return gzLateLocalizedString[ 12 ];
+		case AR_WORD_ALL_BANDAGED:			return gzLateLocalizedString[ 13 ];
+		case AR_WORD_SOME_STILL_BLEED:		return gzLateLocalizedString[ 10 ];
+		case AR_WORD_OK:					return pMessageStrings[ MSG_OK ];
+		default:							return NULL;
+	}
 }
 
 // Handle merc morale, global loyalty, first-battle facts, the battle log and

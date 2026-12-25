@@ -231,6 +231,21 @@ void LoadAutoResolveMercFace( SOLDIERCELL *pCell, BOOLEAN fIMP, UINT8 ubFaceInde
 void BuildInterfaceBuffer();
 void RenderAutoResolve();
 void RenderSoldierCell( SOLDIERCELL *pCell );
+// Its words, for a co-op client, which draws the buttons itself.
+enum AUTORESOLVE_WORD
+{
+	AR_WORD_NONE,
+	AR_WORD_RETREAT,
+	AR_WORD_DONE,
+	AR_WORD_NOBODY_BLEEDS,
+	AR_WORD_NO_DOCTOR,
+	AR_WORD_NO_KIT,
+	AR_WORD_BANDAGE,
+	AR_WORD_ALL_BANDAGED,
+	AR_WORD_SOME_STILL_BLEED,
+	AR_WORD_OK,
+};
+STR16 AutoResolveWord( AUTORESOLVE_WORD word );
 
 // The dedicated co-op server: stock's battle without the screen.
 #define HEADLESS_AUTORESOLVE_MAX_MS ( 6u * 60u * 60u * 1000u )

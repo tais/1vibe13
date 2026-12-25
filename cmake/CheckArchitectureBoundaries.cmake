@@ -8402,9 +8402,9 @@ foreach(coop_map_exit_pair IN ITEMS
 endforeach()
 
 # S4a: stock's pre-battle panel on the client's map answers a prepared
-# battle. Go to Sector and Retreat are its buttons (Autoresolve stays
-# disabled: co-op has no autoresolve for a battle with mercs), so the E and R
-# keys and their hints are gone. The server sends what stock's panel shows
+# battle. Go to Sector and Retreat are campaign actions and Autoresolve an
+# order over the shared book; stock's A, E and R keys press them, without
+# hints. The server sends what stock's panel shows
 # from stock's own functions (the enemies only when stock shows their number,
 # the militia, each merc's condition, breath and place in the battle); the
 # client draws stock's panel pictures and buttons from that and never reads a
@@ -8456,8 +8456,8 @@ require_ordered_fragments(coop_map_battle_model_source
   "The pre-battle panel's buttons must offer stock's own choices for the one waiting battle, and its lists only a team that agrees with the battle"
   "status->arrival.stage == CoopCampaignArrivalStage::Prepared;"
   "if (!Shown(status) || !usable || pending || status->arrival.pendingCount != 1) return {};"
-  "return {false, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};"
-  "if (index >= Buttons || !Enabled(status, usable, pending)[index]) return {};"
+  "return {status->arrival.nativeAutoResolve, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};"
+  "if (button == Button::AutoResolve || index >= Buttons || !Enabled(status, usable, pending)[index]) return {};"
   "request.decision = status->arrival.decision;"
   ": status->arrival.nativePlacement ? Action::EnterArrivalSpread : Action::EnterArrivalForced;"
   "if (!member.life || member.vehicleActor) continue;"
@@ -8483,7 +8483,8 @@ require_ordered_fragments(coop_map_battle_screen_source
   "view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],"
   "pConditionStrings[member.condition]"
   "view.enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);"
-  "const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);"
+  "(void)StartCoopClientAutoResolve(campaign->arrival.decision);"
+  "const auto request = Battle::Press(button, campaign, inputs.usable, inputs.pending);"
   "LastSendResult = runtime.requestCampaignAction(*request);"
   "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"

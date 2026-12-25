@@ -3,9 +3,11 @@
 #include "Animation Data.h"
 #include "Auto Resolve Coop.h"
 #include "Auto Resolve Internal.h"
+#include "CampaignMercenaryPolicy.h"
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "GameContext.h"
 #include "GameSettings.h"
 #include "mapscreen.h"
 #include "Overhead Types.h"
@@ -103,6 +105,9 @@ CoopAutoResolveOther OtherOf(const SOLDIERCELL& cell)
 	other.soldier = ENEMYROBOT(cell.pSoldier) ? Kind::EnemyRobot :
 		other.cell == Kind::EnemyRobot ? Kind::Troop : other.cell;
 	other.face = static_cast<std::uint8_t>(cell.usIndex);
+	if (other.soldier == Kind::EnemyRobot) // stock reuses the face of Madlab's robot
+		other.face = gMercProfiles[CampaignMercenaryPolicy(GetGameContext().capabilities()).profile(
+			CampaignProfileCode::Role::Robot)].ubFaceIndex;
 	other.body = soldier.identity().bodyType();
 	other.voice = static_cast<std::uint8_t>((std::max)(0, static_cast<int>(soldier.dialogue().battleSoundSet())));
 	return other;
