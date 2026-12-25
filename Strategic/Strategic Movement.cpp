@@ -2048,6 +2048,11 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 	const bool isArulcoMeanwhile =
 		!GetGameContext().capabilities().isUnfinishedBusiness() &&
 		AreInMeanwhile();
+	// Dedicated co-op: the players fight elsewhere and can answer no box about
+	// bloodcats or a stranger until that battle is over, so this waits like one.
+	extern BOOLEAN gfDedicatedServer;
+	const bool mayMeetSomebody = gfDedicatedServer && pGroup->usGroupTeam == OUR_TEAM &&
+		ArrivalMayMeetSomebody(*pGroup);
 	if( fExceptionQueue
 		|| ((fCheckForBattle && (gTacticalStatus.fEnemyInSector || HostileCiviliansPresent() || HostileBloodcatsPresent())) // if there is an active battle
 		&& (pGroup->ubNextX != gWorldSectorX || pGroup->ubNextY != gWorldSectorY || gbWorldSectorZ > 0)) // and the group is arriving at a different sector
@@ -2055,7 +2060,8 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 		)
 	{
 		if (((pGroup->usGroupTeam == OUR_TEAM || pGroup->usGroupTeam == MILITIA_TEAM) && NumHostilesInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) > 0) // if a friendly movement group will arrive at an enemy sector
-		|| (pGroup->usGroupTeam == ENEMY_TEAM && (NumPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) + NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0))) // or an enemy movement group will arrive at a friendly sector
+		|| (pGroup->usGroupTeam == ENEMY_TEAM && (NumPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) + NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0)) // or an enemy movement group will arrive at a friendly sector
+		|| mayMeetSomebody) // or, in co-op, our squad may meet somebody the players are asked about
 		{
 			//QUEUE BATTLE!
 			//Delay arrival by a random value ranging from 3-5 minutes, so it doesn't get the player
@@ -5612,8 +5618,6 @@ void RandomizePatrolGroupLocation( GROUP *pGroup )
 	gfRandomizingPatrolGroup = FALSE;
 }
 
-//Whenever a player group arrives in a sector, and if bloodcats exist in the sector,
-//roll the dice to see if this will become an ambush random encounter.
 // Whether stock may ask the players something when the squad reaches its next
 // sector though no army stands there: about somebody nobody has spoken to yet, or
 // about bloodcats. Draws no random number and changes nothing.
@@ -5636,6 +5640,8 @@ static bool ArrivalMayMeetSomebody( const GROUP& group )
 		( GetWorldTotalMin() - SectorInfo[ sector ].uiTimeCurrentSectorWasLastLoaded ) / 60 > 0;
 }
 
+//Whenever a player group arrives in a sector, and if bloodcats exist in the sector,
+//roll the dice to see if this will become an ambush random encounter.
 BOOLEAN TestForBloodcatAmbush( GROUP *pGroup )
 {
 	if ( GetGameContext().capabilities().isUnfinishedBusiness() )

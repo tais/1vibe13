@@ -5731,7 +5731,7 @@ require_ordered_fragments(coop_self_aid_command_header
 require_ordered_fragments(coop_traverse_command_source
   "Settled-pose gates must accept the stock halted flag and self-aid must keep the medic's facing"
   "bool InventorySwapPoseReady(const TacticalActor& actor) noexcept"
-  "if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))"
   "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);"
   "// as idle and clears the flag when the next animation starts."
   "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
@@ -20911,6 +20911,7 @@ require_ordered_fragments(dedicated_live_first_aid_resolve_slice
   "return false"
   "ResolveCoopAuthorizedLegacyCommandActor("
   "ResolveLiveCommandActor(command.target)"
+  "!FirstAidStancePossible(*resolvedMedic, *resolvedPatient, direction)"
   "medic = resolvedMedic"
   "patient = resolvedPatient"
   "return true")
@@ -20953,10 +20954,13 @@ require_ordered_fragments(dedicated_live_first_aid_native_try_slice
   "(medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));"
   "const bool pendingProneAid = requestedAid == START_AID_PRN &&"
   "startedAnimation == PRONE_DOWN;"
+  "const bool pendingCowerEnd = medic->animationIntent().pendingAnimation() == requestedAid &&"
+  "((value.expectedAnimationState == COWERING && startedAnimation == END_COWER_CROUCHED) ||"
+  "(value.expectedAnimationState == COWERING_PRONE && startedAnimation == END_COWER_PRONE));"
   "medic->service().partner() != patient->identity().id()"
   "!patient->service().hasProviders()"
   "medic->targeting().gridNo() != value.expectedTargetGrid"
-  "startedAnimation != requestedAid && !pendingAidStance"
+  "startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid && !pendingCowerEnd"
   "!IsAnimationValidForBodyType(medic, requestedAid)"
   "!hasLoadedSurface(*medic) || !hasLoadedSurface(*patient)"
   "throw std::runtime_error("
@@ -20987,7 +20991,7 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
   native_first_aid_pose_slice "Cannot bound native medical pose preflight")
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
-  "if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))"
   "return false" "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
