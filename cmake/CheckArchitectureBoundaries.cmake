@@ -4739,8 +4739,10 @@ require_ordered_fragments(coop_exit_grid_apply_slice
   "Exit-grid relocation must run worldless on the exact planned group before relocating it"
   "if (IsJa2TacticalWorldLoaded() || gfTacticalTraversal) return Code::WorldUnavailable;"
   "group->ubSectorX != plan.originX"
-  "if (members != plan.memberCount) return Code::Changed;"
-  "(plan.scripted || plan.edge != NoDedicatedCoopEdge) && NumHostilesInSector(plan.x, plan.y, plan.z) != 0"
+  "if (members != plan.memberCount + plan.downCount) return Code::Changed;"
+  "(plan.scripted || (plan.edge != NoDedicatedCoopEdge && plan.z == 0)) &&"
+  "NumHostilesInSector(plan.x, plan.y, plan.z) != 0"
+  "(void)AddCharacterToUniqueSquad(merc);"
   "strategicInsertionCode() = INSERTION_CODE_GRIDNO"
   "strategicInsertionData() = plan.scripted ? plan.insertionGrids[i] : plan.destinationGrid"
   "useExitGridForReentryDirection() = plan.scripted ? FALSE : TRUE"
@@ -4790,7 +4792,7 @@ extract_brace_bounded_slice(coop_conversation_source
 require_ordered_fragments(coop_conversation_talk_slice
   "Talk preflight lost its peaceful, idle-panel, exact-pair, stock-radius or walk-up checks"
   "if (IsJa2TacticalCombatActive()) return Code::CombatActive;"
-  "if (gfInTalkPanel) return Code::PanelBusy;"
+  "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"
   "merc->roster().team() != OUR_TEAM"
   "(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||"
   "npc->identity().profile() == NO_PROFILE ||"
@@ -4850,14 +4852,14 @@ require_ordered_fragments(coop_conversation_admission_slice
   "Only leaving a conversation may pass the turn, attack and interrupt checks, after the world, turn and actor checks"
   "turn.turnSerial != intent.context.turnSerial"
   "if (!actor.playerTeam)"
-  "if (!actor.controllable)"
+  "if (!actor.controllable && !std::holds_alternative<CoopSession::EndTurnTacticalIntent>(intent.payload))"
   "if (!turn.sharedBoxPending && IsLeaveConversationIntent(intent.payload)) return true;"
   "if (turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||"
   "switch (turn.interruptPhase)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_conversation_runtime_source)
 require_ordered_fragments(coop_conversation_runtime_source
   "A conversation's initiator may only come from an accepted Talk for exactly the opened pair, and only while connected"
-  "const bool opened = open && !talkPanelWasOpen;"
+  "const bool opened = open && (!talkPanelWasOpen || parties != talkPanelParties);"
   "!tactical->server.peerCommandState(conversationInitiator, state) || !state.connected)"
   "conversationInitiator = {};"
   "CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)"
@@ -4899,7 +4901,7 @@ extract_brace_bounded_slice(coop_conversation_command_source
   coop_give_resolve_slice "Cannot bound give-to-NPC resolver")
 require_ordered_fragments(coop_give_resolve_slice
   "Give-to-NPC lost its peaceful idle-panel, exact proof, NPC or adjacency checks"
-  "if (IsJa2TacticalCombatActive() || gfInTalkPanel) return fail(\"give-combat-or-panel\");"
+  "if (IsJa2TacticalCombatActive() || gfInTalkPanel || DedicatedCoopConversationStarting()) return fail(\"give-combat-or-panel\");"
   "if (actorState != command.expectedActorStateFingerprint)"
   "objectState != command.sourceStateFingerprint"
   "target->roster().team() == OUR_TEAM"
@@ -4919,9 +4921,10 @@ file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_give_handle_items_sour
 require_ordered_fragments(coop_give_handle_items_source
   "A failed give must return its pending object to the giver in dedicated co-op"
   "void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )"
-  "DedicatedCoopGiveReturnsToGiver() && pendingObject && pendingObject->exists()"
-  "AutoPlaceObject(pSoldier, pendingObject, FALSE)"
-  "AddItemToPool(pSoldier->position().gridNo(), pendingObject"
+  "OBJECTTYPE* const left = pSoldier->pendingItem().object();"
+  "DedicatedCoopGiveReturnsToGiver() && left && left->exists()"
+  "AutoPlaceObject(pSoldier, left, FALSE)"
+  "AddItemToPool(pSoldier->position().gridNo(), left"
   "pSoldier->pendingItem().clearObject();"
   "pSoldier->pendingAction().action() == MERC_GIVEITEM"
   "pSoldier->pendingAction().clearAction();"
@@ -5348,10 +5351,10 @@ file(READ "${SOURCE_ROOT}/Ja2/TacticalCheckpointReadiness.cpp" coop_battle_readi
 # A corpse is an animation tile for as long as the map is loaded. Counting it
 # refused every battle save from the first death on.
 require_ordered_fragments(coop_battle_readiness_source
-  "Corpses must not count as an animation under way, and every other animation tile must"
+  "Corpses and clouds must not count as an animation under way, and every other animation tile must"
   "for (const ANITILE* tile = pAniTileHead; tile != nullptr && !result.animationTilesPresent; tile = tile->pNext)"
-  "result.animationTilesPresent = tile->pLevelNode == nullptr ||"
-  "(tile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) == 0;")
+  "result.animationTilesPresent = (tile->uiFlags & ANITILE_SMOKE_EFFECT) == 0 && (tile->pLevelNode == nullptr ||"
+  "(tile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) == 0);")
 require_ordered_fragments(coop_battle_readiness_source
   "Only AI planning on an actor that is not executing may be dormant evidence"
   "if (planning.hasActionInProgress() &&"
@@ -5731,7 +5734,7 @@ require_ordered_fragments(coop_self_aid_command_header
 require_ordered_fragments(coop_traverse_command_source
   "Settled-pose gates must accept the stock halted flag and self-aid must keep the medic's facing"
   "bool InventorySwapPoseReady(const TacticalActor& actor) noexcept"
-  "if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))"
   "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);"
   "// as idle and clears the flag when the next animation starts."
   "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
@@ -5748,11 +5751,13 @@ require_ordered_fragments(coop_traverse_command_source
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_attach_command_source)
 require_ordered_fragments(coop_attach_command_source
   "The co-op attach must resolve both exact object states and run the stock attach and AP"
+  "if (!loaded) return AttachmentAPCost(source.usItem, &target, &soldier);"
+  "GetAPsToReloadGunWithAmmo(&soldier, loaded, &source)"
   "TacticalActor* ResolveAuthoritativeAttachItem(const AuthoritativeAttachItemCommand& command) noexcept"
   "CaptureOrdinaryInventoryObject(source) != command.sourceStateFingerprint ||"
   "CaptureOrdinaryInventoryObject(target) != command.targetStateFingerprint ||"
   "ValidAttachment(source.usItem, &target) == FALSE"
-  "const INT16 cost = AttachmentAPCost(source.usItem, &target, soldier);"
+  "const INT16 cost = AttachItemCost(*soldier, source, target);"
   "EnoughPoints(soldier, cost, 0, FALSE) == FALSE"
   "TacticalActor* const soldier = ResolveAuthoritativeAttachItem(value);"
   "if (target.AttachObject(soldier, &source, FALSE, 0, -1))"
@@ -5920,7 +5925,7 @@ require_ordered_fragments(coop_contract_source
   "merc->employment().lifeInsurance() = 0;"
   "const BOOLEAN handled = MercContractHandling(merc, action);"
   "merc->employment().lifeInsurance() = insurance;"
-  "EmptyDialogueQueue();"
+  "KeepDialogueQueueHead(queued);"
   "DedicatedCoopContractCode DismissDedicatedCoopMerc("
   "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
@@ -6537,7 +6542,7 @@ require_ordered_fragments(dedicated_live_runtime_checkpoint_slice
   "CollectCheckpointEligibility(context, true"
   "tacticalCommandsDrained(), tacticalNetworkDrained()"
   "if (eligibility != DedicatedCheckpointEligibilityReason::None)"
-  "boot.checkpoint(GetWorldTotalMin())"
+  "boot.checkpoint(GetWorldTotalMin(), !required)"
   "supersedeCampaignCheckpoint()"
   "lastCheckpoint = Clock::now()"
   "nextCheckpointAttempt = lastCheckpoint + checkpointInterval"
@@ -6934,7 +6939,8 @@ require_ordered_fragments(coop_preview_screen_source
   "ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);"
-  "if (answered.request.requestId == ShotPreviewAskedId && answered.computed) return;"
+  "const bool here = answered.request.requestId == ShotPreviewAskedId;"
+  "if (here && answered.computed) return;"
   "FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept"
   "!(CurrentShotPreviewKey(presentation) == ShotPreviewAsked) ||"
   "answered.request.requestId != ShotPreviewAskedId || !answered.computed)"
@@ -7339,7 +7345,8 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cp
 require_ordered_fragments(coop_stock_attach_native_source
   "The fit preflight must use the native attachment and launcher tables"
   "bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept"
-  "(ValidAttachment(held, target) || ValidLaunchable(held, target));")
+  "if (Item[held].usItemClass == IC_AMMO && Item[target].usItemClass == IC_GUN)"
+  "return ValidAttachment(held, target) || ValidLaunchable(held, target);")
 # The letter A is stock's Alt+A auto-bandage (5.6) and nothing else: one
 # named test of it, always paired with Alt, never an attach key.
 foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
@@ -7598,16 +7605,17 @@ require_ordered_fragments(coop_autoplace_cursor_source
 # route, and never the save buffer the tactical view restores from.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPlot.h" coop_map_plot_source)
 require_ordered_fragments(coop_map_plot_source
-  "A squad the map may send must be on the surface, standing, on foot, without a route"
-  "return group.memberCount > 0 && !group.betweenSectors && !group.vehicle && group.z == 0 &&"
-  "group.destinationX == 0 && CoopSession::ValidCoopCampaignSector(group.x, group.y);")
+  "A squad the map may send must be on the surface, on foot, standing without a route or on the road to a sector"
+  "return group.memberCount > 0 && !group.vehicle && group.z == 0 &&"
+  "(group.betweenSectors ? CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY) : group.destinationX == 0) &&"
+  "CoopSession::ValidCoopCampaignSector(group.x, group.y);")
 require_ordered_fragments(coop_map_plot_source
   "The map plot must start on a routable squad's own sector and send only on the second click on its destination"
   "if (!Routable(squad) || Sector{squad.x, squad.y} != sector) continue;"
   "squad.id == selected"
   "FullEngineCoopClientSquadOnDuty(*groups, squad)"
   "!FullEngineCoopClientSquadOnDuty(*groups, *chosen)"
-  "if (sector == from_) return {};"
+  "if (sector == from_ && !onTheRoad_) return {};"
   "if (sector == destination_)"
   "const Click order{Answer::Send, group_, destination_};"
   "destination_ = sector;"
@@ -9232,11 +9240,10 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
   "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
-  "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
+  "case ReceiptReason::RevisionMismatch:" "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
-  "case ReceiptReason::DoorLocked:" "case ReceiptReason::RevisionMismatch:"
-  "case ReceiptReason::SessionEnded:" "return false;")
+  "case ReceiptReason::DoorLocked:" "case ReceiptReason::SessionEnded:" "return false;")
 string(FIND "${coop_receipt_lane_refusal_slice}" "default:" coop_receipt_lane_default_position)
 if(NOT coop_receipt_lane_default_position EQUAL -1)
   message(FATAL_ERROR "The actionable refusal list must name every reason, without a default")
@@ -9269,7 +9276,7 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
-    "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
+    "ReceiptReasonName(" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
   string(FIND "${coop_receipt_refusal_screen_slice}" "${coop_receipt_refusal_screen_forbidden}"
     coop_receipt_refusal_screen_position)
   if(NOT coop_receipt_refusal_screen_position EQUAL -1)
@@ -9570,7 +9577,7 @@ require_ordered_fragments(coop_aid_walk_route_source
   "if (pathIndex < pathSize && !halted && !redirected) return reject(TacticalMoveFailure::PathUnconsumed);"
   "const bool retainedLocomotion = retainedLocomotionAtDestination(actor);"
   "const bool cowering = TacticalActorConditions::isCowering(actor) &&"
-  "actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;"
+  "(actor.identity().bodyType() <= REGFEMALE || escort) && actor.roster().team() == gbPlayerNum;"
   "if (!idleStance && !completedLocomotion && !retainedLocomotion && !haltedStride && !cowering && !fidgeting &&"
   "const StepTargetScope from(actor, redirected);"
   "if (!FindBestPathForMoveAdmission(actor, destinationGrid,")
@@ -9855,10 +9862,12 @@ require_ordered_fragments(dedicated_live_strategic_map_source
 require_ordered_fragments(coop_exit_grid_source
   "The map-edge exit must plan with stock's sector-exit rules"
   "DedicatedCoopExitGridCode PlanEdge(StrategicGroupId identity,"
-  "const INT32 minutes = GetSectorMvtTimeForGroupWithoutUiCache("
-  "if (minutes <= 0) return Code::ImpassableEdge;"
+  "const INT32 minutes = underground"
+  "? (UndergroundTacticalTraversalTime(static_cast<INT8>(move)) == 0 ? 0 : -1)"
+  ": GetSectorMvtTimeForGroupWithoutUiCache("
+  "if (minutes < 0 || (minutes == 0 && !underground)) return Code::ImpassableEdge;"
   "if (!SoldierOKForSectorExit(member, static_cast<INT8>(move), 0)) return Code::NotAtEdge;"
-  "plan.edgeTravel = plan.retreat || minutes > 5 || NumHostilesInSector(x, y, 0) != 0;"
+  "plan.edgeTravel = !underground && (plan.retreat || minutes > 5 || NumHostilesInSector(x, y, 0) != 0);"
   "DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId identity,"
   "const Code planned = PlanEdge(identity, x, y, plan);"
   "if (accepted.edge != NoDedicatedCoopEdge)"
@@ -15564,9 +15573,9 @@ require_ordered_fragments(dedicated_live_client_command_feedback_classifier_slic
   "input.receipt.commandId < input.outstandingCommandId"
   "input.receipt.status != ReceiptStatus::Queued"
   "FeedbackState::Accepted"
-  "input.receipt.status == ReceiptStatus::Queued"
   "if (currentLocalFailure)"
   "SetLocalFailure(input, candidate)"
+  "input.receipt.status == ReceiptStatus::Queued"
   "StateForTerminal(input.receipt.status)"
   "output = candidate"
   "return true")
@@ -15648,7 +15657,7 @@ foreach(dedicated_live_client_command_feedback_test_contract IN ITEMS
     "TestMaximumCommandIdFormatting()"
     "TestInvalidInputsPreserveOutput()"
     "a stale terminal receipt cannot label the newer outstanding command"
-    "Queued without its outstanding causal lock fails closed"
+    "an order under way that nobody waits for any more says nothing and breaks nothing"
     "a current-world local send failure is distinct from an authority receipt"
     "Command not sent: network write failed"
     "a local send failure from an older tactical world is suppressed"
@@ -21037,7 +21046,7 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
   native_first_aid_pose_slice "Cannot bound native medical pose preflight")
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
-  "if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))"
   "return false" "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
@@ -22987,7 +22996,7 @@ require_ordered_fragments(coop_travel_commit_test_source
   "initVirtualFileSystem(config, false)" "route.sectorCount == 3"
   "Code::EventConflict" "CampaignEventQueue tiny(1)" "failAfter = allocation"
   "start.code == Code::Started" "CaptureDedicatedCoopCampaignGroups(observed)"
-  "StartDedicatedCoopTravel(identity, 10, 1).code == Code::PreflightRejected"
+  "StartDedicatedCoopTravel(identity, 11, 1).code == Code::PreflightRejected"
   "TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_60MINS)" "AdvanceClockFromFixedStep(scheduler, 10000)"
   "!group.fBetweenSectors && group.ubSectorX == 10" "LaptopSaveInfo.dMilitiaVolunteerPool == volunteers + 7"
   "crossing.uiArrivalTime > group.uiArrivalTime" "elsewhere.uiArrivalTime == elsewhereArrival")
@@ -23583,14 +23592,16 @@ require_ordered_fragments(dedicated_live_client_transport_outbound_slice
   "CoopTacticalPreviewRequestWireSize"
   "CoopCampaignTravelPreviewRequestMessageName"
   "CoopCampaignTravelPreviewRequestWireSize"
+  "CoopBookOrderMessageName"
+  "ValidCoopBookOrderWireSize(size)"
   "return false")
 string(REGEX MATCHALL "SameName\\(" dedicated_live_client_outbound_names
   "${dedicated_live_client_transport_outbound_slice}")
 list(LENGTH dedicated_live_client_outbound_names
   dedicated_live_client_outbound_name_count)
-if(NOT dedicated_live_client_outbound_name_count EQUAL 16)
+if(NOT dedicated_live_client_outbound_name_count EQUAL 17)
   message(FATAL_ERROR
-    "Co-op client transport must admit exactly sixteen outbound namespaces")
+    "Co-op client transport must admit exactly seventeen outbound namespaces")
 endif()
 
 set(dedicated_live_client_transport_callback_marker
@@ -25693,8 +25704,11 @@ file(GLOB_RECURSE direct_legacy_text_include_candidates
   "${SOURCE_ROOT}/*.cxx"
   "${SOURCE_ROOT}/*.h"
   "${SOURCE_ROOT}/*.hpp")
+# Work trees of other branches (.claude/worktrees) are no part of this one, and
+# this one may itself be such a tree: only what lies below its own root counts.
+string(REGEX REPLACE "([][+.*()^$?|\\\\])" "\\\\\\1" direct_legacy_text_root "${SOURCE_ROOT}")
 list(FILTER direct_legacy_text_include_candidates EXCLUDE REGEX
-  "/(build|build-[^/]+|cmake-build[^/]*)/")
+  "^${direct_legacy_text_root}/([.][^/]*|build|build-[^/]+|cmake-build[^/]*)/")
 set(direct_legacy_text_include_count 0)
 foreach(direct_legacy_text_include_candidate IN LISTS
     direct_legacy_text_include_candidates)
@@ -29116,13 +29130,14 @@ foreach(runtime_campaign_inventory_file IN LISTS
 endforeach()
 math(EXPR runtime_campaign_raw_selector_count
   "${runtime_campaign_context_selector_count} + ${runtime_campaign_cached_selector_count} + ${runtime_campaign_package_selector_count}")
-if(NOT runtime_campaign_context_selector_count EQUAL 98 OR
+# The 99th: Unfinished Business has no Arulco campaign for the co-op travel rule.
+if(NOT runtime_campaign_context_selector_count EQUAL 99 OR
     NOT runtime_campaign_cached_selector_count EQUAL 4 OR
     NOT runtime_campaign_package_selector_count EQUAL 1 OR
-    NOT runtime_campaign_raw_selector_count EQUAL 103 OR
+    NOT runtime_campaign_raw_selector_count EQUAL 104 OR
     NOT runtime_campaign_raw_selector_file_count EQUAL 28)
   message(FATAL_ERROR
-    "Raw runtime campaign selector inventory changed from the reviewed 98 context + 4 cached-campaign + 1 active-package leaves across 28 files")
+    "Raw runtime campaign selector inventory changed from the reviewed 99 context + 4 cached-campaign + 1 active-package leaves across 28 files")
 endif()
 if(NOT runtime_campaign_raw_option_consumer_count EQUAL 31 OR
     NOT runtime_campaign_external_option_executable_count EQUAL 252 OR
@@ -52444,7 +52459,7 @@ if(NOT revealed_ownership_position EQUAL -1)
   message(FATAL_ERROR "The private inventory projection must not tell a player that a pile belongs to somebody")
 endif()
 extract_brace_bounded_slice(inventory_authority_code
-  "bool CaptureNearbyLoot(TacticalEntityId actor,\n\tCoopSession::CoopOwnerInventorySnapshot& candidate, std::uint64_t& fingerprint)"
+  "bool CaptureNearbyLoot(TacticalEntityId actor,\n\tCoopSession::CoopOwnerInventorySnapshot& candidate)"
   nearby_loot_projection "Cannot bound private nearby-loot projection")
 require_ordered_fragments(nearby_loot_projection
   "Nearby loot must use clipped actor-radius tiles, strict native proofs, positive kit points and bounded marker revisions"
@@ -52459,9 +52474,7 @@ require_ordered_fragments(nearby_loot_projection
   "medical = summary.resourceTotal != 0"
   "candidate.nearbyLoot.size() == MaximumCoopNearbyLootMarkers"
   "candidate.nearbyLootTruncated = true"
-  "std::sort(candidate.nearbyLoot.begin(), candidate.nearbyLoot.end()"
-  "Mix(fingerprint, marker.hasMedicalKit)"
-  "Mix(fingerprint, marker.height)" "Mix(fingerprint, marker.inContainer)")
+  "std::sort(candidate.nearbyLoot.begin(), candidate.nearbyLoot.end()")
 foreach(nearby_loot_forbidden IN ITEMS
     "GetJa2TacticalWorldItemId(" "RevealRoofsAndItems" "LookForHiddenItems" "SetItemPoolVisibilityOn"
     "SoldierPickupItem" "TryDispatch" "ShowAllItems" "Random(")
@@ -53575,7 +53588,8 @@ require_ordered_fragments(coop_attack_end_source
   "bool ResolveDedicatedCoopAttackChainOwner(TacticalActor*& actor) noexcept"
   "if (!actor->animationActivity().turningToShoot() &&" "ANIM_ATTACK"
   "void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept"
-  "if (!sameWeapon && !bound->roundCommitted_)" "DedicatedCoopAttackOutcome::Interrupted"
+  "if (!sameWeapon)" "bound->outcome_ = bound->roundCommitted_"
+  "? DedicatedCoopAttackOutcome::Completed : DedicatedCoopAttackOutcome::Interrupted;"
   "bool DedicatedCoopAttackAwaitsStance(const TacticalActor& actor) noexcept"
   "ANIM_FIREREADY" "hasPendingAnimation() && !weaponUp;")
 file(READ "${SOURCE_ROOT}/Tactical/Soldier Ani.cpp" coop_animation_script_source)
@@ -53749,7 +53763,8 @@ require_ordered_fragments(coop_view_level_screen_source
   "Tab must show the roofs or the ground, and with another level in view nothing may be offered to the merc"
   "bool ViewOnMercLevel(const TacticalWorldSnapshot* snapshot) noexcept"
   "const std::int32_t grid = ViewOnMercLevel(presentation.snapshot) ? GridUnderMouse() : -1;"
-  "FullEngineCoopClientPresentationViewLevel() != Controller.attackTileLevel())))"
+  "const std::int8_t level = other != nullptr ? other->level : FullEngineCoopClientPresentationViewLevel();"
+  "(tile != Controller.attackTileGrid() || level != Controller.attackTileLevel())))"
   "!ViewOnMercLevel(view.snapshot)) return -1;"
   "if (!ViewOnMercLevel(view.snapshot)) return -1;"
   "ViewOnMercLevel(presentation.snapshot) && TileBesideSelected(presentation, click.grid))"
