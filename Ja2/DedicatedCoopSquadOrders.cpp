@@ -205,9 +205,9 @@ std::size_t MoveGroup(const CoopBookView& view, const CoopGroupOrder& group, con
 	const auto room = [&](std::int32_t tile) {
 		if (TileIsOutOfBounds(tile) || !IsLocationSittableExcludingPeople(tile, level != 0) ||
 			std::find(taken.begin(), taken.end(), tile) != taken.end()) return false;
-		// Nobody is sent onto a mine the player did not click on themselves.
-		if (tile != group.tile && (GetMapElement(tile).uiFlags & (MAPELEMENT_ENEMY_MINE_PRESENT | MAPELEMENT_PLAYER_MINE_PRESENT)))
-			return false;
+		// Nobody is sent onto a mine the squad knows of, but for the player's own click on
+		// it. One they don't know of is not hinted at.
+		if (tile != group.tile && (GetMapElement(tile).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT)) return false;
 		const SoldierID there = WhoIsThere2(tile, level);
 		return there == NOBODY || std::any_of(members.begin(), members.end(), [&](const Member& member) {
 			return member.merc->identity().id() == there;
@@ -377,6 +377,10 @@ CoopBookAnswer RunDedicatedCoopGroupOrder(const CoopBookView& view, const CoopBo
 	if (!PlayersMayAct(view)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	if ((group.action == CoopGroupAction::Move || group.action == CoopGroupAction::Look) && TileIsOutOfBounds(group.tile))
 		return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	// Stock's group exists in real time only, but for the two keys of the whole squad. Turns
+	// began while this order was on its way, and nobody meant to spend everybody's points.
+	if (IsJa2TacticalTurnBasedCombat() && group.action != CoopGroupAction::Stealth && group.action != CoopGroupAction::Reload)
+		return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 
 	std::vector<CoopSquadRefusal> refused;
 	std::vector<Member> members;
