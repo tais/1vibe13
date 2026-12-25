@@ -234,7 +234,8 @@ message containing:
 - server session epoch;
 - runtime compatibility fingerprint, with the release label folded in;
 - installed-content manifest digest;
-- optional server-issued peer identity and reconnect token.
+- optional server-issued peer identity and reconnect token;
+- optional 32-byte player key, which outlives a server session (see "Lasting players" below).
 
 The fingerprint both sides compare is the runtime's with the game's release
 label folded in (`Ja2/CoopAdmissionFingerprint.h`; the release workflow stamps
@@ -245,13 +246,13 @@ Unstamped builds share the placeholder label. Campaign saves keep the plain
 runtime fingerprint, so a campaign resumes on an upgraded server.
 
 The live listener sends a fixed 72-byte server hello before processing the
-current 116-byte request. Neither has a separate application or campaign-name
+current 148-byte request. Neither has a separate application or campaign-name
 field: the session is derived from the server endpoint and the exact runtime
 and installed-content identities opened by that worker, never from
 client-provided prose.
 
-An all-zero identity/token requests a new seat. A successful response returns a
-unique identity and opaque reconnect token, but that seat remains pending and
+An all-zero identity/token requests a new seat, or, with a player key, that
+player's own. A successful response returns a unique identity and opaque reconnect token, but that seat remains pending and
 non-authorizing until the same transport returns the exact fixed 64-byte ACK.
 Pending seats are reclaimed on disconnect, timeout, rejection-budget
 exhaustion, or listener shutdown. A reconnect presents the pair, atomically
@@ -260,7 +261,40 @@ it can authorize gameplay. The registry binds identity to the
 transport-derived opaque connection ID; gameplay payloads never select their
 own sender identity.
 
-Reconnect tokens travel over the current plaintext transport. They are bearer
+### Lasting players
+
+A session epoch, and with it every credential, ends with the server process. So
+that a player gets their own mercs back on another evening, the client keeps a
+random 32-byte key next to its credential and sends it with every admission
+request and credential abandonment. The key belongs to one campaign: the server
+of another campaign never sees it.
+
+- `client-player-key.bin` is a private 104-byte record outside the mounted
+  profile: `J2PK`, a version, the campaign identity, the key and their SHA-256.
+  It is made once (staged, flushed, atomically published), survives new epochs
+  and the end of the credential, and is refused rather than replaced when it is
+  damaged, unsafe or of another campaign: a new key is a new player.
+- The registry derives the public peer identity as the first 16 bytes of
+  SHA-256("JA2 co-op player 1" || key) and forgets the key. Neither side prints
+  it. The derivation is pinned by a test, for saves rely on it.
+- A key gives nobody a connected player's place: that request is refused with
+  `PlayerAlreadyConnected` and moves nothing. An acknowledged seat whose player
+  is away is given back with its present token; a pending seat, whose client
+  never confirmed it, is replaced under a fresh one. A retired identity stays
+  retired for the epoch.
+- Without a key (all zero) a player is new, as before.
+
+The campaign save carries `OWNR`, an optional section
+(`Ja2/DedicatedCoopMercOwnerSaveState.h`): the public identities of everybody who
+was dealt mercs, and per merc profile whose it is. Every client receives the
+save, so it holds identities and never keys. A resume gives the mercs back to
+the ownership ledger before the first checkpoint and before anybody is admitted.
+A save without the section deals the mercs as before; a damaged section refuses
+the save. A release from before the section refuses a save that has it, and a
+client from before the key refuses a folder that has one.
+
+Reconnect tokens travel over the current plaintext transport, and so does the
+player key: who can listen in can be that player while they are away. They are bearer
 identity continuity, not encryption, Internet authentication, or protection
 from an on-path attacker. Public Internet hosting requires a separately scoped
 secure transport or authenticated tunnel.

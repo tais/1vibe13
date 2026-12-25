@@ -139,6 +139,7 @@ bool EncodeAdmissionRequest(
 	WriteBytes(output, request.contentManifestSha256);
 	WriteBytes(output, request.peerIdentity);
 	WriteBytes(output, request.reconnectToken);
+	WriteBytes(output, request.playerKey);
 	bytes = encoded;
 	return true;
 }
@@ -162,6 +163,7 @@ DecodeResult DecodeAdmissionRequest(
 	ReadBytes(input, decoded.contentManifestSha256);
 	ReadBytes(input, decoded.peerIdentity);
 	ReadBytes(input, decoded.reconnectToken);
+	ReadBytes(input, decoded.playerKey);
 
 	if (decoded.protocolVersion != CurrentProtocolVersion)
 		return DecodeResult::UnsupportedProtocol;
@@ -315,6 +317,7 @@ bool EncodeAdmissionCredentialAbandon(
 	WriteBytes(output, abandonment.contentManifestSha256);
 	WriteBytes(output, abandonment.peerIdentity);
 	WriteBytes(output, abandonment.reconnectToken);
+	WriteBytes(output, abandonment.playerKey);
 	bytes = encoded;
 	return true;
 }
@@ -341,6 +344,7 @@ DecodeResult DecodeAdmissionCredentialAbandon(
 	ReadBytes(input, decoded.contentManifestSha256);
 	ReadBytes(input, decoded.peerIdentity);
 	ReadBytes(input, decoded.reconnectToken);
+	ReadBytes(input, decoded.playerKey);
 	if (decoded.protocolVersion != CurrentProtocolVersion)
 		return DecodeResult::UnsupportedProtocol;
 	if (decoded.sessionEpoch == 0 ||
@@ -477,6 +481,7 @@ bool IsKnownAdmissionRejectReason(AdmissionRejectReason reason) noexcept
 		case AdmissionRejectReason::TokenIssuanceFailed:
 		case AdmissionRejectReason::CredentialRetired:
 		case AdmissionRejectReason::CredentialRetirementPending:
+		case AdmissionRejectReason::PlayerAlreadyConnected:
 			return true;
 	}
 	return false;

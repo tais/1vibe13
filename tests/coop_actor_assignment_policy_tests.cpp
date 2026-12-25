@@ -1,9 +1,12 @@
 #include "Multiplayer/CoopActorAssignmentPolicy.h"
+#include "Ja2/DedicatedCoopMercOwners.h"
 
 #include <array>
 #include <cstdint>
 #include <chrono>
 #include <cstdio>
+#include <optional>
+#include <vector>
 
 using namespace CoopSession;
 
@@ -299,6 +302,8 @@ void TestJoiningPlayerTakesAShare()
 	CHECK(lent.assign(both.data(), both.size(), four.data(), four.size(), deal, count) ==
 		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m4) == Peer(2) &&
 		*lent.ownerOf(m4) == Peer(3), "a joiner takes a lend, not the absent owner's merc");
+	CHECK(OwnerIn(deal, count, m2) == Peer(2) && OwnerIn(deal, count, m3) == Peer(1) && *lent.ownerOf(m3) == Peer(1),
+		"while there is a lend to take, nobody here gives up their own merc");
 	// Two joiners at once share with the first player.
 	CoopActorOwnershipLedger three;
 	const std::array<PeerIdentity, 3> all{Peer(1), Peer(2), Peer(3)};
@@ -351,8 +356,119 @@ void TestOfflinePlayerIsLeftOutAfterGrace()
 		"the returning player gets exactly their own mercs back");
 }
 
+// 7.3: a stop and a resume on another evening. The slots and incarnations are
+// new, the profiles are not, and the players come back one after the other.
+void TestOwnersComeBackOnAnotherEvening()
+{
+	const TacticalEntityId m1{1, 1}, m2{2, 1}, m3{3, 1}, m4{4, 1};
+	const std::array<TacticalEntityId, 4> four{m1, m2, m3, m4};
+	const std::array<PeerIdentity, 1> second{Peer(2)};
+	const std::array<PeerIdentity, 2> both{Peer(1), Peer(2)};
+	Deal deal{}; std::size_t count = 0;
+	CoopActorOwnershipLedger evening;
+	const std::array<DedicatedCoopTeamMerc, 4> team{{{40, m1}, {12, m2}, {77, m3}, {5, m4}}};
+	CHECK(!CollectDedicatedCoopMercOwners(evening, team.data(), team.size()), "a campaign nobody played yet saves no owners");
+	(void)evening.assign(both.data(), both.size(), four.data(), four.size(), deal, count);
+	CHECK(evening.handOver(m3, Peer(1), Peer(2)), "player 1 gives the third merc away for good");
+	const auto collected = CollectDedicatedCoopMercOwners(evening, team.data(), team.size());
+	std::vector<std::uint8_t> bytes;
+	DedicatedCoopMercOwnerSaveState saved;
+	CHECK(collected && EncodeDedicatedCoopMercOwnerSaveState(*collected, bytes) &&
+		DecodeDedicatedCoopMercOwnerSaveState(bytes, saved) && saved.players.size() == 2 && saved.mercs.size() == 4,
+		"the owners go through a save");
+
+	// The mercs in another order, one of them gone and one hired since.
+	const TacticalEntityId n1{1, 9}, n2{2, 9}, n3{3, 9}, n4{4, 9};
+	const std::array<TacticalEntityId, 4> now{n1, n2, n3, n4};
+	const std::array<DedicatedCoopTeamMerc, 4> later{{{5, n1}, {77, n2}, {40, n3}, {90, n4}}};
+	CoopActorOwnershipLedger next;
+	CHECK(RestoreDedicatedCoopMercOwners(saved, later.data(), later.size(), next) == 3 && next.seatedCount() == 2 &&
+		!next.ownerOf(n4), "every merc the save knows goes back, the new one belongs to nobody yet");
+	// Player 2 is first this evening; the count alone would have dealt them all.
+	CHECK(next.assign(second.data(), second.size(), now.data(), now.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, n3) == Peer(2) && *next.ownerOf(n3) == Peer(1) &&
+		*next.ownerOf(n4) == Peer(2), "who is late locks nothing: their merc is lent, the new one is dealt");
+	CHECK(next.assign(both.data(), both.size(), now.data(), now.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, n1) == Peer(2) && OwnerIn(deal, count, n2) == Peer(2) &&
+		OwnerIn(deal, count, n3) == Peer(1) && OwnerIn(deal, count, n4) == Peer(2) && next.joinShares() == 0,
+		"player 1 gets exactly their own merc back and the hand-over stands");
+
+	// Somebody without a known key is a new player and takes a share as before.
+	CoopActorOwnershipLedger replaced;
+	(void)RestoreDedicatedCoopMercOwners(saved, later.data(), later.size(), replaced);
+	const std::array<PeerIdentity, 2> stranger{Peer(2), Peer(7)};
+	(void)replaced.assign(second.data(), second.size(), now.data(), now.size(), deal, count);
+	CHECK(replaced.assign(stranger.data(), stranger.size(), now.data(), now.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && replaced.joinShares() == 2 && OwnerIn(deal, count, n3) == Peer(7) &&
+		*replaced.ownerOf(n3) == Peer(1), "a new player takes a share, the absent player's merc as a loan");
+
+	// Nobody can own a merc twice, and a restored owner never replaces one.
+	CHECK(!next.restoreOwner(n1, Peer(1)) && *next.ownerOf(n1) == Peer(2) && !next.restoreOwner(TacticalEntityId{}, Peer(1)) &&
+		!next.restoreOwner(m1, PeerIdentity{}), "a restored owner only fills a gap");
+	const std::size_t seats = next.seatedCount();
+	next.restorePlayer(Peer(1));
+	next.restorePlayer(PeerIdentity{});
+	CHECK(next.seatedCount() == seats, "a player has one seat and nobody has none");
+}
+
+void TestLeavingForGoodGivesUpTheMercs()
+{
+	const TacticalEntityId m1{1, 1}, m2{2, 1}, m3{3, 1}, m4{4, 1};
+	const std::array<TacticalEntityId, 4> four{m1, m2, m3, m4};
+	const std::array<TacticalEntityId, 2> two{m1, m2};
+	const std::array<PeerIdentity, 1> alone{Peer(1)};
+	const std::array<PeerIdentity, 2> both{Peer(1), Peer(2)};
+	Deal deal{}; std::size_t count = 0;
+	CoopActorOwnershipLedger ledger;
+	(void)ledger.assign(both.data(), both.size(), four.data(), four.size(), deal, count);
+	// Player 2 owns m2 and m4; m2 is on loan to player 1 in this world.
+	(void)ledger.assign(alone.data(), alone.size(), two.data(), two.size(), deal, count);
+	ledger.forget(Peer(2));
+	CHECK(*ledger.ownerOf(m2) == Peer(1) && !ledger.ownerOf(m4) && *ledger.ownerOf(m1) == Peer(1) && ledger.seatedCount() == 1,
+		"who leads a leaver's merc keeps them, the others belong to nobody");
+	const std::array<DedicatedCoopTeamMerc, 4> team{{{1, m1}, {2, m2}, {3, m3}, {4, m4}}};
+	const auto saved = CollectDedicatedCoopMercOwners(ledger, team.data(), team.size());
+	CHECK(saved && saved->players.size() == 1 && saved->mercs.size() == 3, "the next save has forgotten them");
+	CHECK(ledger.assign(alone.data(), alone.size(), four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && *ledger.ownerOf(m4) == Peer(1), "and the rest is dealt for good");
+}
+
+void TestMercOwnerSaveStateIsStrict()
+{
+	DedicatedCoopMercOwnerSaveState state;
+	std::vector<std::uint8_t> bytes{9};
+	CHECK(!EncodeDedicatedCoopMercOwnerSaveState(state, bytes) && bytes.size() == 1, "an empty table is no section");
+	state.players = {Peer(1), Peer(2)};
+	state.mercs = {{3, 1}, {8, 0}};
+	CHECK(EncodeDedicatedCoopMercOwnerSaveState(state, bytes) && bytes.size() == 12 + 2 * 16 + 2 * 4 &&
+		bytes[0] == 1 && bytes[4] == 2 && bytes[8] == 2 && bytes[12] == 1 && bytes[28] == 2 &&
+		bytes[44] == 3 && bytes[46] == 1 && bytes[48] == 8 && bytes[50] == 0, "the section's bytes are pinned");
+	DedicatedCoopMercOwnerSaveState output;
+	for (std::size_t size = 0; size < bytes.size(); ++size)
+	{
+		const std::vector<std::uint8_t> cut(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(size));
+		CHECK(!DecodeDedicatedCoopMercOwnerSaveState(cut, output) && output.players.empty(), "a cut section is refused");
+	}
+	const auto refused = [&](std::size_t at, std::uint8_t value, const char* message) {
+		auto damaged = bytes;
+		damaged[at] = value;
+		CHECK(!DecodeDedicatedCoopMercOwnerSaveState(damaged, output) && output.players.empty(), message);
+	};
+	refused(0, 2, "another version is refused");
+	refused(7, 0xff, "a huge count is refused before anything is allocated");
+	refused(12, 0, "a player without an identity is refused");
+	refused(28, 1, "a player listed twice is refused");
+	refused(46, 2, "a merc of a player who is not listed is refused");
+	refused(48, 3, "a merc listed twice is refused");
+	bytes.push_back(0);
+	CHECK(!DecodeDedicatedCoopMercOwnerSaveState(bytes, output), "extra bytes are refused");
+}
+
 int main()
 {
+	TestOwnersComeBackOnAnotherEvening();
+	TestLeavingForGoodGivesUpTheMercs();
+	TestMercOwnerSaveStateIsStrict();
 	TestStableOwnershipLedger();
 	TestOfflinePlayerIsLeftOutAfterGrace();
 	TestJoiningPlayerTakesAShare();

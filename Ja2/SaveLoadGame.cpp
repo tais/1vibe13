@@ -46,6 +46,7 @@
 #include "CampaignStrategicAiScenarioPolicy.h"
 #include "RuntimeSaveState.h"
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopMercOwners.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
 #include "Tactical Save.h"
@@ -2787,6 +2788,9 @@ static BOOLEAN SaveGameToPathImpl(int ubSaveGameID, CHAR16* pGameDesc,
 			goto FAILED_TO_SAVE;
 		// A battle or a question the players have not answered yet (6.5).
 		if (!CaptureDedicatedCoopArrivals(preparedRuntimeSave.arrivalState))
+			goto FAILED_TO_SAVE;
+		// Whose merc is whose, for another evening (7.3).
+		if (!CaptureDedicatedCoopMercOwners(preparedRuntimeSave.mercOwnerState))
 			goto FAILED_TO_SAVE;
 	}
 
@@ -6165,7 +6169,10 @@ static BOOLEAN LoadSavedGameFromPathImpl(int ubSavedGameID,
 	// The decisions the players owed when this campaign was saved wait for the
 	// co-op runtime, which takes them over when it binds its own.
 	if (dedicatedCampaign)
+	{
 		StageDedicatedCoopArrivals(std::move(preparedRuntimeLoad.arrivalState));
+		StageDedicatedCoopMercOwners(std::move(preparedRuntimeLoad.mercOwnerState));
+	}
 
 	//now change the savegame format so that temp files are saved and loaded correctly
 	guiCurrentSaveGameVersion = SAVE_GAME_VERSION;

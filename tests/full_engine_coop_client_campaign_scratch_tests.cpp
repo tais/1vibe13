@@ -930,6 +930,105 @@ void TestReleaseLabelInAdmissionFingerprint()
 		"the label is read no further than its 16 bytes");
 }
 
+std::uint8_t KeysMade = 0;
+bool MakeKey(std::uint8_t* bytes, std::size_t size) noexcept
+{
+	++KeysMade;
+	for (std::size_t index = 0; index < size; ++index)
+		bytes[index] = static_cast<std::uint8_t>(KeysMade * 0x20 + index);
+	return true;
+}
+bool NoRandomNumbers(std::uint8_t*, std::size_t) noexcept { return false; }
+
+// 7.3: the key says who a player is on every evening of one campaign.
+void TestPlayerKeyOutlivesTheServerSession()
+{
+	using KeyResult = FullEngineCoopPlayerKeyResult;
+	const CoopCampaignBootstrapDescriptor bootstrap = Bootstrap(0x4a);
+	const AdmissionAck credential = Credential(bootstrap, 0x24);
+	TemporaryStateRoot root;
+	KeysMade = 0;
+	PlayerKey key{};
+	std::filesystem::path file;
+	{
+		// A folder from before 7.3 has a credential and no key: it just gets one.
+		FullEngineCoopClientCampaignScratch scratch;
+		CHECK(scratch.loadOrCreatePlayerKey(key, &MakeKey) == KeyResult::InvalidState && KeysMade == 0,
+			"no key without the campaign's own folder");
+		CHECK(scratch.prepare(root.path(), bootstrap) == FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+			scratch.persistReconnectCredential(credential), "an older folder is prepared");
+		file = CampaignDirectory(root.path()) / "client-player-key.bin";
+		CHECK(scratch.loadOrCreatePlayerKey(key, &NoRandomNumbers) == KeyResult::RandomSourceFailure &&
+			key == PlayerKey{} && !std::filesystem::exists(file), "without random numbers there is no key at all");
+		CHECK(scratch.loadOrCreatePlayerKey(key, &MakeKey) == KeyResult::Ready && KeysMade == 1 && key != PlayerKey{},
+			"the first join makes a key");
+		PlayerKey again{};
+		CHECK(scratch.loadOrCreatePlayerKey(again, &MakeKey) == KeyResult::Ready && again == key && KeysMade == 1,
+			"and keeps it");
+		CHECK(OwnerReadWriteOnlyFile(file) && file.parent_path() != scratch.profileDirectory() &&
+			!std::filesystem::exists(CampaignDirectory(root.path()) / "client-player-key.staging"),
+			"only this player can read it, and the game's file system cannot");
+	}
+	const std::vector<std::uint8_t> record = ReadBytes(file);
+	CHECK(record.size() == 104 && record[0] == 'J' && record[1] == '2' && record[2] == 'P' && record[3] == 'K' &&
+		record[4] == 1 && record[8] == 0x4a && std::equal(key.begin(), key.end(), record.begin() + 40),
+		"the record is pinned: a later release must read it");
+	{
+		CoopCampaignBootstrapDescriptor anotherEvening = bootstrap;
+		++anotherEvening.sessionEpoch;
+		++anotherEvening.runtimeFingerprint.low;
+		CHECK(WriteBytes(file.parent_path() / "client-player-key.staging", {1, 2, 3}), "a half-written key is left over");
+#ifndef _WIN32
+		std::filesystem::permissions(file.parent_path() / "client-player-key.staging",
+			std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+			std::filesystem::perm_options::replace);
+#endif
+		FullEngineCoopClientCampaignScratch scratch;
+		AdmissionAck stale;
+		PlayerKey again{};
+		CHECK(scratch.prepare(root.path(), anotherEvening) == FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+			scratch.loadReconnectCredential(stale) == FullEngineCoopReconnectCredentialLoadResult::StaleSession &&
+			scratch.eraseStaleReconnectCredential() &&
+			scratch.loadOrCreatePlayerKey(again, &MakeKey) == KeyResult::Ready && again == key && KeysMade == 1,
+			"a new server session ends the credential and not the player");
+		CHECK(!std::filesystem::exists(file.parent_path() / "client-player-key.staging"), "the leftover is gone");
+	}
+	{
+		// Another campaign on this computer: another key, which that server's
+		// operator cannot use here.
+		FullEngineCoopClientCampaignScratch scratch;
+		PlayerKey other{};
+		CHECK(scratch.prepare(root.path(), Bootstrap(0x4b)) == FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+			scratch.loadOrCreatePlayerKey(other, &MakeKey) == KeyResult::Ready && other != key && KeysMade == 2,
+			"every campaign has a key of its own");
+	}
+	const auto refused = [&](const std::vector<std::uint8_t>& bytes, const char* message) {
+		CHECK(WriteBytes(file, bytes), "the key file is changed");
+		FullEngineCoopClientCampaignScratch scratch;
+		PlayerKey untouched = key;
+		CHECK(scratch.prepare(root.path(), bootstrap) == FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+			scratch.loadOrCreatePlayerKey(untouched, &MakeKey) == KeyResult::CorruptRecord && untouched == key &&
+			KeysMade == 2 && ReadBytes(file) == bytes, message);
+	};
+	auto damaged = record;
+	++damaged[50];
+	refused(damaged, "a damaged key is refused, never silently replaced by a new player");
+	refused({record.begin(), record.end() - 1}, "a cut key is refused");
+	damaged = record;
+	damaged[4] = 2;
+	refused(damaged, "a key of another layout is refused");
+#ifndef _WIN32
+	CHECK(WriteBytes(file, record), "the key is put back");
+	std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+		std::filesystem::perms::group_read, std::filesystem::perm_options::replace);
+	FullEngineCoopClientCampaignScratch scratch;
+	PlayerKey unread{};
+	CHECK(scratch.prepare(root.path(), bootstrap) == FullEngineCoopClientCampaignScratchPrepareResult::Success &&
+		scratch.loadOrCreatePlayerKey(unread, &MakeKey) == KeyResult::UnsafeStorage && unread == PlayerKey{} &&
+		scratch.failStopped(), "a key others could have read is refused");
+#endif
+}
+
 void TestReconnectCredentialAdversarialStorage()
 {
 	const CoopCampaignBootstrapDescriptor bootstrap = Bootstrap(0x46);
@@ -1440,6 +1539,7 @@ int main()
 	TestUpgradedServerIsARestart();
 	TestReleaseLabelInAdmissionFingerprint();
 	TestReconnectCredentialAdversarialStorage();
+	TestPlayerKeyOutlivesTheServerSession();
 	TestRetiredMarkerAdversarialStorage();
 	TestSequentialCommitAlternationAndAbort();
 	TestFailureClassificationAndFailStop();

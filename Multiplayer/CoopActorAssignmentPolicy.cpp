@@ -176,6 +176,43 @@ bool CoopActorOwnershipLedger::handOver(const TacticalEntityId& actor, const Pee
 	return false;
 }
 
+void CoopActorOwnershipLedger::restorePlayer(const PeerIdentity& player) noexcept
+{
+	const auto end = seated_.begin() + seatedCount_;
+	if (player == PeerIdentity{} || seatedCount_ == seated_.size() || std::find(seated_.begin(), end, player) != end)
+		return;
+	seated_[seatedCount_++] = player;
+}
+
+bool CoopActorOwnershipLedger::restoreOwner(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept
+{
+	if (!actor.valid() || owner == PeerIdentity{} || ownerCount_ == owners_.size() || ownerOf(actor)) return false;
+	owners_[ownerCount_++] = {actor, owner};
+	return true;
+}
+
+void CoopActorOwnershipLedger::forget(const PeerIdentity& player) noexcept
+{
+	std::size_t kept = 0;
+	for (std::size_t i = 0; i < ownerCount_; ++i)
+	{
+		auto row = owners_[i];
+		if (row.peerIdentity == player)
+		{
+			std::size_t lent = 0;
+			while (lent < lendCount_ && lends_[lent].actor != row.actor) ++lent;
+			if (lent == lendCount_) continue;
+			row.peerIdentity = lends_[lent].peerIdentity;
+			std::move(lends_.begin() + lent + 1, lends_.begin() + lendCount_, lends_.begin() + lent);
+			--lendCount_;
+		}
+		owners_[kept++] = row;
+	}
+	ownerCount_ = kept;
+	const auto end = seated_.begin() + seatedCount_;
+	seatedCount_ = static_cast<std::size_t>(std::remove(seated_.begin(), end, player) - seated_.begin());
+}
+
 const PeerIdentity* CoopActorOwnershipLedger::ownerOf(const TacticalEntityId& actor) const noexcept
 {
 	for (std::size_t i = 0; i < ownerCount_; ++i)
@@ -293,8 +330,8 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 		owners[ownerCount++] = {actors[a], peers[fewest]};
 	}
 	// 3. A joining player's fair share: the last mercs of whoever holds the
-	// most move to them (an owned merc changes owner, a lent one its lend)
-	// until no one holds more than one above them. On a first deal step 2 is
+	// most, those on loan first, move to them (an owned merc changes owner, a
+	// lent one its lend) until no one holds more than one above them. On a first deal step 2 is
 	// already that balanced, so nothing moves.
 	std::size_t shared = 0;
 	for (std::size_t p = 0; p < peerCount; ++p)
@@ -307,7 +344,15 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 				if (present[q] > present[most]) most = q;
 			if (present[most] <= present[p] + 1) break;
 			std::size_t a = actorCount;
-			while (dealt[--a] != most) {}
+			for (std::size_t i = actorCount; i-- != 0;)
+			{
+				if (dealt[i] != most) continue;
+				if (a == actorCount) a = i;
+				const std::size_t whose = find(owners, ownerCount, actors[i]);
+				if (whose == ownerCount || owners[whose].peerIdentity == peers[most]) continue;
+				a = i;
+				break;
+			}
 			dealt[a] = p;
 			--present[most];
 			++present[p];

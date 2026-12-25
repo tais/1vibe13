@@ -262,6 +262,7 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveServerHello(
 		configuration_.contentManifestSha256;
 	request.peerIdentity = peerIdentity_;
 	request.reconnectToken = reconnectToken_;
+	request.playerKey = configuration_.playerKey;
 	AdmissionRequestBytes encoded{};
 	if (!EncodeAdmissionRequest(request, encoded))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
@@ -325,6 +326,7 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 				configuration_.contentManifestSha256;
 			abandonment.peerIdentity = peerIdentity_;
 			abandonment.reconnectToken = reconnectToken_;
+			abandonment.playerKey = configuration_.playerKey;
 			AdmissionCredentialAbandonBytes encoded{};
 			if (!EncodeAdmissionCredentialAbandon(abandonment, encoded))
 				return fail(FullEngineCoopClientResult::InvalidMessage);
@@ -340,8 +342,11 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 
 	if (credentialAbandonPending_)
 	{
+		// Without a key a fresh seat is a new identity; with one it is still
+		// this player, under a new credential.
 		if (!hasReconnectCredential() ||
-			response.peerIdentity == peerIdentity_ ||
+			(response.peerIdentity == peerIdentity_ &&
+				IsZero(configuration_.playerKey)) ||
 			response.reconnectToken == reconnectToken_)
 			return fail(FullEngineCoopClientResult::InvalidMessage);
 	}

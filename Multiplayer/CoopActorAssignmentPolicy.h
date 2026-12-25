@@ -81,7 +81,8 @@ private:
 };
 
 inline constexpr std::size_t MaximumCoopActorOwnershipEntries = 256;
-// Stable merc ownership for one server run. Dealing round-robin over whoever
+// Stable merc ownership for one server run; a campaign save carries it to the
+// next (Ja2/DedicatedCoopMercOwners.h). Dealing round-robin over whoever
 // is present re-dealt every merc whenever the present set changed (a merc
 // falling unconscious, getting up, arriving or leaving), so ownership flipped
 // mid-battle. The ledger records each merc's owner the first time it is dealt
@@ -92,8 +93,9 @@ inline constexpr std::size_t MaximumCoopActorOwnershipEntries = 256;
 // order), which on a first deal is exactly the round-robin. A player's first
 // deal with mercs present seats them: a player who joined after the others
 // were dealt (the battle starts when the first player is ready) takes a fair
-// share then, the last mercs in actor order of whoever holds the most, until
-// no one holds more than one merc above them. A seated player is never
+// share then, the last mercs in actor order of whoever holds the most (their
+// lent ones first, so nobody gives up their own for a player who is away),
+// until no one holds more than one merc above them. A seated player is never
 // re-dealt, so giving every merc away by hand-over sticks. assign() is
 // transactional: failure leaves the ledger and both outputs untouched.
 class CoopActorOwnershipLedger
@@ -114,12 +116,22 @@ public:
 	// lent merc moves its lend. False (nothing changed) when `from` does not
 	// control it this way or `to` is `from`.
 	bool handOver(const TacticalEntityId& actor, const PeerIdentity& from, const PeerIdentity& to) noexcept;
+	// What a campaign save brings back. A restored player is seated: they come
+	// back to their own mercs and take no share of anybody else's. A restored
+	// owner only fills a gap; false when `actor` has an owner or none fits.
+	void restorePlayer(const PeerIdentity& player) noexcept;
+	bool restoreOwner(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept;
+	// A player who left the campaign for good: whoever leads one of their mercs
+	// in this world keeps the merc, the next deal gives out the others.
+	void forget(const PeerIdentity& player) noexcept;
 	// The recorded owner (not a per-world lend), or nullptr.
 	const PeerIdentity* ownerOf(const TacticalEntityId& actor) const noexcept;
 	std::size_t ownerCount() const noexcept { return ownerCount_; }
 	// Mercs moved to joining players so far this run (a log counter).
 	std::size_t joinShares() const noexcept { return joinShares_; }
 	static constexpr std::size_t MaximumSeatedPlayers = 32;
+	std::size_t seatedCount() const noexcept { return seatedCount_; }
+	const PeerIdentity& seated(std::size_t index) const noexcept { return seated_[index]; }
 private:
 	std::array<CoopTacticalActorAssignment, MaximumCoopActorOwnershipEntries> owners_{};
 	std::size_t ownerCount_ = 0;

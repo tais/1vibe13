@@ -18,6 +18,12 @@ constexpr std::size_t MaximumRetiredAdmissionCredentials = 64;
 // binding is scoped to one server-owned session epoch.
 using TransportPeer = ja2::mp::ConnectionId;
 
+// Who a player is on every evening: a one-way digest of the key their own
+// computer keeps, the same on every server run. It goes into the campaign save
+// and to the other players, neither of which can get the key back from it.
+// Zero without a key.
+PeerIdentity PlayerIdentityForKey(const PlayerKey& key) noexcept;
+
 struct AuthorityConfiguration
 {
 	bool enabled = false;
@@ -90,6 +96,10 @@ public:
 	void beginSession(const AuthorityConfiguration& configuration) noexcept;
 	const AuthorityConfiguration& configuration() const noexcept { return configuration_; }
 
+	// A request without a credential seats a new player, or with a player key
+	// the player that key belongs to. A key never takes a connected player's
+	// place: that needs the reconnect credential of this session.
+	//
 	// Source-compatible wire-only convenience. It applies the same registry
 	// transition but intentionally discards any displaced socket effect; live
 	// transports must call admitWithEffects so they can close that old socket.
@@ -175,6 +185,13 @@ private:
 	AdmissionResponse reject(const AdmissionRequest& request,
 		AdmissionRejectReason reason) const noexcept;
 	AdmissionResponse accept(const PeerRecord& peer) const noexcept;
+	// Seats a sender who holds no usable credential: as the player of their key,
+	// or without one as a new player for this session. `displaced` receives a
+	// connection of the same player that never finished joining; without it
+	// such a player is refused. `abandoned` is a credential not to issue again.
+	AdmissionRejectReason seat(const TransportPeer& sender,
+		const PlayerKey& key, const AdmissionCredentialAbandon* abandoned,
+		TransportPeer* displaced, const PeerRecord*& seated) noexcept;
 	bool issueUniqueCredential(
 		PeerIdentity& identity, ReconnectToken& token,
 		const PeerIdentity* excludedIdentity = nullptr,
