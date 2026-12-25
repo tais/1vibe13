@@ -576,6 +576,39 @@ void TestProductionStaticGeometryReplay()
 				"no step into the movement costs for a door either");
 		}
 	}
+	// The blue flags over the mines the team has found: only the client's picture
+	// of the map gets them, and they go when the authority's go.
+	{
+		const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
+		const auto standing = [](INT32 grid) {
+			int count = 0;
+			for (const LEVELNODE* node = GetMapElement(grid).pStructHead; node != nullptr; node = node->pNext)
+				count += node->usIndex == BLUEFLAG_GRAPHIC && (node->uiFlags & LEVELNODE_SHOW_THROUGH) != 0;
+			return count;
+		};
+		const auto shown = [&] {
+			return geometry.synchronizeMineFlags(*flags) == FullEngineCoopClientPresentationStaticGeometryResult::Success;
+		};
+		const auto marks = GetMapElement(1).uiFlags;
+		flags->sessionEpoch = flags->revision = flags->worldGeneration = 1;
+		flags->loaded = true;
+		Check(shown() && standing(0) == 0 && standing(1) == 0, "no mine found, no flag");
+		flags->count = 2;
+		flags->flags[0] = {0, 0};
+		flags->flags[1] = {1, 0};
+		Check(shown() && standing(0) == 1 && standing(1) == 1 && shown() && standing(0) == 1 && standing(1) == 1,
+			"a flag for each mine, and no second one for the same news");
+		flags->count = 1;
+		flags->flags[0] = {1, 0};
+		flags->flags[1] = {};
+		Check(shown() && standing(0) == 0 && standing(1) == 1, "a disarmed mine loses its flag, the other keeps it");
+		flags->flags[0] = {1999, 1999};
+		Check(shown() && standing(1) == 0 && GetMapElement(1).uiFlags == marks,
+			"a flag outside the map is left out, and stock's own mark is never set here");
+		flags->count = 0;
+		flags->flags[0] = {};
+		Check(shown() && standing(0) == 0 && standing(1) == 0, "and all are gone");
+	}
 	// The lamps the authority says burn, drawn with stock's own light: tile 0
 	// lies west of a lamp on tile 1, and what stands between them stops it.
 	{
@@ -632,6 +665,8 @@ void TestProductionStaticGeometryReplay()
 		"no roof, door or crate is touched without a loaded presentation world");
 	Check(geometry.synchronizeLamps({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded &&
 		!LightDrawAllForStaticPresentation(nullptr, 0), "and no lamp is lit");
+	Check(geometry.synchronizeMineFlags(*std::make_unique<CoopSession::CoopMineFlags>()) ==
+		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded, "nor a flag put up");
 	Check(!geometry.loaded() &&
 		!IsWorldPreparedForStaticPresentation() &&
 		GetMapElement(0).pLandHead == nullptr &&

@@ -1549,6 +1549,10 @@ constexpr bool IsStructurallyValidAuthoritativeTakeMoneyCommand(const Authoritat
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+inline constexpr std::uint32_t TacticalMaximumWorldItemSlot =
+	static_cast<std::uint32_t>(
+		std::numeric_limits<std::int32_t>::max());
+
 // A merc's answer to a mine the team has found (stock's box of four), or to a
 // booby trap on an exact ground item within reach: stock's YES to a noticed one,
 // or reaching for the item while nobody has noticed the trap.
@@ -1814,10 +1818,6 @@ constexpr bool IsValidTacticalWorldItemPickupKind(
 	}
 	return false;
 }
-
-inline constexpr std::uint32_t TacticalMaximumWorldItemSlot =
-	static_cast<std::uint32_t>(
-		std::numeric_limits<std::int32_t>::max());
 
 // Exact, synchronous dedicated-co-op pickup into an empty ordinary pocket.
 // These proofs are captured by the authority, never supplied by a client.
