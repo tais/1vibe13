@@ -50,7 +50,7 @@ public:
 			}
 			if (delivery.pending) return false;
 			const auto outcome = ValidateCoopCampaignTimeRequest(request, ledger.value(), peer.identity, ready, strategic);
-			if (outcome == CoopCampaignTimeOutcome::Applied && !ledger.consumeTimeControlRevision(request.controlRevision)) return false;
+			if (outcome == CoopCampaignTimeOutcome::Applied && !ledger.consumeTimeControlRevision(ledger.value().timeControlRevision)) return false;
 			delivery.result = {request, ledger.value().timeControlRevision, outcome};
 			delivery.pending = true;
 			// Also consume a native-blocked request: a delayed duplicate must not

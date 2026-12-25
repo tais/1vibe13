@@ -1100,7 +1100,6 @@ EnterDedicatedCoopSector(StrategicGroupId identity) noexcept
 		const INT16 x = group->ubSectorX, y = group->ubSectorY;
 		const INT8 z = static_cast<INT8>(group->ubSectorZ);
 		if (x < 1 || x > 16 || y < 1 || y > 16 || z < 0 || z > 3) return Code::GroupUnavailable;
-		const bool hostile = NumHostilesInSector(x, y, z) != 0;
 		if (!AbleSquadMercInSector(x, y, z)) return Code::NobodyAble;
 		// CanGoToTacticalInSector consults the canonical map selection as well as
 		// the requested coordinates; publish the group's own sector first.
@@ -1108,11 +1107,14 @@ EnterDedicatedCoopSector(StrategicGroupId identity) noexcept
 		if (!CanGoToTacticalInSector(x, y, static_cast<std::uint8_t>(z))) return Code::NativeRejected;
 		// Enemies or not, stock loads the sector at once, without the pre-battle panel: by its map
 		// button and on the stairs (AllMercsWalkedToExitGrid, which also clears this count first).
-		if (hostile) std::memset(&gTacticalStatus.bNumFoughtInBattle, 0, MAXTEAMS);
+		// The strategic map counts only the queen's people and the creatures. Townspeople whose
+		// group turned on the players (Kingpin's men, the Hicks) and bloodcats that let a scout
+		// pass are hostile too, and only the loaded sector shows them.
+		std::memset(&gTacticalStatus.bNumFoughtInBattle, 0, MAXTEAMS);
 		if (!SetCurrentWorldSector(x, y, z)) return Code::EntryFailed;
 		const bool enemies = NumEnemyInSector() != 0;
 		if (!IsJa2TacticalWorldLoaded() || gWorldSectorX != x || gWorldSectorY != y || gbWorldSectorZ != z ||
-			CountDedicatedCoopControllableActors() == 0 || (enemies && !hostile))
+			CountDedicatedCoopControllableActors() == 0)
 			return Code::EntryFailed;
 		if (!enemies) return Code::Entered;
 		// "Enemy presence", said by one of the squad (DoneFadeOutExitGridSector).

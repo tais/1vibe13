@@ -32,8 +32,14 @@
 namespace
 {
 constexpr unsigned LiveTransportDrainMilliseconds = 100;
-constexpr unsigned MaximumReconnectAttempts = 8;
+// For a player without a seat yet, one attempt a second: as long as the start
+// waits for a server (FullEngineCoopClientServerWait).
+constexpr unsigned MaximumReconnectAttempts = 180;
 constexpr auto ReconnectDelay = std::chrono::seconds(1);
+// The server sends something every five seconds. After this long without a word
+// the line is dead, or the server is: a new connection finds out, and costs a
+// player who comes back little (their seat, and the campaign they already hold).
+constexpr unsigned SilentServerMilliseconds = 30000;
 
 using MonotonicClock = std::chrono::steady_clock;
 
@@ -544,6 +550,7 @@ struct FullEngineCoopClientRuntime::Impl
 		CoopSession::FullEngineCoopClientTransportConfiguration transport;
 		transport.serverEndpoint = ja2::mp::net::SdlNetEndpoint(
 			options.serverPort, options.serverHost.c_str());
+		transport.timeoutMilliseconds = SilentServerMilliseconds;
 		lastTransportConnectResult = composition->transport.connect(
 			composition->client, composition->campaignSink, transport);
 		return lastTransportConnectResult;
@@ -711,7 +718,9 @@ bool FullEngineCoopClientRuntime::prepareEarly(
 		{
 			waitAnnounced = true;
 			std::fprintf(stderr,
-				"[co-op client] no server at %s:%u yet; trying again for up to %d minutes\n",
+				bootstrap.result() == CoopSession::FullEngineCoopClientBootstrapTransportResult::ConnectionLost
+					? "[co-op client] the server at %s:%u hung up; trying again for up to %d minutes\n"
+					: "[co-op client] no server at %s:%u yet; trying again for up to %d minutes\n",
 				impl_->options.serverHost.c_str(),
 				static_cast<unsigned>(impl_->options.serverPort),
 				static_cast<int>(std::chrono::duration_cast<std::chrono::minutes>(
@@ -1508,6 +1517,12 @@ FullEngineCoopClientRuntime::connectionPhase() const noexcept
 		: CoopSession::FullEngineCoopClientState::Disconnected);
 }
 
+std::uint64_t FullEngineCoopClientRuntime::serverSilentMilliseconds() const noexcept
+{
+	return impl_ != nullptr && impl_->composition != nullptr
+		? impl_->composition->transport.silentMilliseconds() : 0;
+}
+
 bool FullEngineCoopClientRuntime::selfRetirementPending() const noexcept
 {
 	return impl_ != nullptr && impl_->composition != nullptr &&
@@ -1622,6 +1637,7 @@ bool FullEngineCoopClientRuntime::presentationView(
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();
+	output.lastOrderEndsTurn = client.lastOrderEndsTurn();
 	return true;
 }
 

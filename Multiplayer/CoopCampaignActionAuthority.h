@@ -55,7 +55,7 @@ public:
 				ValidateCoopCampaignActionRequest(request, ledger.value(), groups, peer.identity, ready, authorized, strategic);
 			// Serialize all campaign actions and time controls against one barrier.
 			// Consume before the native call, including calls that reject or fail.
-			if (outcome == CoopCampaignActionOutcome::Applied && !ledger.consumeTimeControlRevision(request.controlRevision))
+			if (outcome == CoopCampaignActionOutcome::Applied && !ledger.consumeTimeControlRevision(ledger.value().timeControlRevision))
 				outcome = CoopCampaignActionOutcome::Failed;
 			delivery.result = {request, ledger.value().timeControlRevision, groups.revision, outcome, 0};
 			delivery.pending = true;

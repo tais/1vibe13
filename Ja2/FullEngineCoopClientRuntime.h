@@ -171,6 +171,7 @@ struct FullEngineCoopClientPresentationView
 	CoopSession::CoopTacticalStateIdentity state{};
 	CoopSession::CoopTacticalIntentReceipt lastReceipt{};
 	bool hasLastReceipt = false;
+	bool lastOrderEndsTurn = false;
 	bool resynchronizing = false;
 	// True only after the exact authority-published basename resolved through
 	// the already manifest-matched VFS and its map dimensions matched this
@@ -518,6 +519,8 @@ public:
 	CoopSession::FullEngineCoopClientResult requestCampaignAction(const CoopSession::CoopCampaignActionRequest& request) noexcept;
 	bool campaignActionFeedback(CoopSession::CoopCampaignActionResult& output, bool& pending) const noexcept;
 	FullEngineCoopClientConnectionPhase connectionPhase() const noexcept;
+	// How long the open connection has brought nothing at all.
+	std::uint64_t serverSilentMilliseconds() const noexcept;
 	bool retired() const noexcept;
 	bool selfRetirementPending() const noexcept;
 	bool failed() const noexcept;

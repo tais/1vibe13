@@ -117,6 +117,12 @@ struct FullEngineCoopTacticalServerDrainState
 	std::size_t peersAwaitingReplication = 0;
 	std::size_t inFlightDeltas = 0;
 
+	// Every order that arrived is carried out. Says nothing about what the
+	// players have received since.
+	bool ordersSettled() const noexcept
+	{
+		return inboundMessages == 0 && pendingCommands == 0;
+	}
 	bool receiptObligationsCleared() const noexcept
 	{
 		return transientReceipts == 0 && pendingCommands == 0 &&

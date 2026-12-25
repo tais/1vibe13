@@ -202,6 +202,13 @@ struct FakeScratch final : FullEngineCoopCampaignScratch
 		++abortCalls;
 		probe();
 	}
+
+	bool holds(const CoopCampaignSyncMetadata&) const noexcept override
+	{
+		return held;
+	}
+
+	bool held = false;
 };
 
 struct SentFrame
@@ -520,6 +527,40 @@ void TestMalformedFutureTransferFailsClosed()
 		"descriptor mismatch should close transport");
 }
 
+// A connection that drops and comes back brings the same checkpoint under a new
+// transfer. The client has it, so it says so and nothing is sent again.
+void TestAHeldCheckpointIsNotFetchedAgain()
+{
+	FakeScratch scratch;
+	FakeWire wire;
+	FullEngineCoopCampaignSyncClient client(scratch, wire);
+	const auto bootstrap = MakeBootstrap();
+	const auto peer = MakePeer();
+	const auto metadata = MakeMetadata(bootstrap, 21);
+	Begin(client, bootstrap, peer);
+	scratch.held = true;
+	wire.accepting = false;
+	const auto metadataBytes = EncodeMetadata(metadata);
+	Expect(client.receiveMetadata(metadataBytes.data(), metadataBytes.size()) ==
+			FullEngineCoopCampaignSyncClientResult::Backpressured &&
+		client.state() == FullEngineCoopCampaignSyncClientState::CommitPending,
+		"the answer waits for a full connection");
+	wire.accepting = true;
+	Expect(client.flushOutbound() ==
+			FullEngineCoopCampaignSyncClientResult::Success &&
+		client.state() == FullEngineCoopCampaignSyncClientState::Ready,
+		"a checkpoint the client holds makes it ready at once");
+	Expect(wire.sent.size() == 1 && scratch.beginCalls == 0 &&
+		scratch.commitCalls == 0,
+		"nothing is staged, written or loaded again");
+	if (wire.sent.empty()) return;
+	const auto result = DecodeResult(wire.sent.back());
+	Expect(result.peerIdentity == peer &&
+		result.status == CoopCampaignSyncResultStatus::Committed &&
+		SameCoopCampaignSyncTransfer(result.transfer, metadata.transfer),
+		"the answer names the new transfer");
+}
+
 void TestActiveLifecycleCannotDropCommittedResult()
 {
 	FakeScratch scratch;
@@ -791,6 +832,7 @@ int main()
 	TestSupersessionAndStaleFrames();
 	TestStorageAndCommitFailuresAreTerminalResults();
 	TestMalformedFutureTransferFailsClosed();
+	TestAHeldCheckpointIsNotFetchedAgain();
 	TestActiveLifecycleCannotDropCommittedResult();
 	TestScratchCallbacksAreUniformlyReentrancyGuarded();
 	TestServerRejectIsRestrictedToRejectedTransfer();

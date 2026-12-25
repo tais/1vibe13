@@ -99,6 +99,23 @@ void Authority()
 	CHECK(authority.submit(r, peers[0], true, true, ledger, apply) && executions == 1 &&
 		authority.deliveries()[0].result.outcome == CoopCampaignTimeOutcome::Stale, "consumed revision cannot undo a later native pause");
 	authority.delivered(0);
+	// The other player's order got there first: the stop still stops.
+	for (const auto action : {CoopCampaignTimeAction::Pause, CoopCampaignTimeAction::PlayerPause})
+	{
+		auto stop = request(); stop.requestId = 20 + unsigned(action); stop.action = action;
+		CHECK(ledger.consumeTimeControlRevision(ledger.value().timeControlRevision), "another order moves the shared revision");
+		const auto before = executions;
+		CoopCampaignTimeResultBytes stopped;
+		CHECK(authority.submit(stop, peers[0], true, true, ledger, apply) && executions == before + 1 &&
+			authority.deliveries()[0].result.outcome == CoopCampaignTimeOutcome::Applied &&
+			EncodeCoopCampaignTimeResult(authority.deliveries()[0].result, stopped), "a stop given a moment ago is carried out");
+		authority.delivered(0);
+		stop.requestId += 10; stop.controlRevision = ledger.value().timeControlRevision + 1;
+		CHECK(authority.submit(stop, peers[0], true, true, ledger, apply) && executions == before + 1 &&
+			authority.deliveries()[0].result.outcome == CoopCampaignTimeOutcome::Stale, "a revision the server never had is refused");
+		authority.delivered(0);
+	}
+	executions = 1;
 	nativeAllowed = false; r = request(); r.requestId = 4;
 	CHECK(authority.submit(r, peers[0], true, true, ledger, apply) && executions == 2 &&
 		authority.deliveries()[0].result.outcome == CoopCampaignTimeOutcome::NativeBlocked, "native refusal is an explicit consumed terminal outcome");

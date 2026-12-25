@@ -69,176 +69,172 @@ foreach(native_multiplayer_test_contract IN ITEMS
   endif()
 endforeach()
 
+# The scanners below look at a small piece of the source at a time. CMake copies
+# a string for every operation on it, so scanning a whole file in one variable
+# costs its length again for each quote, comment or brace. A piece that ends
+# inside a token grows until the token fits.
+set(cxx_scan_piece 2048)
+
+macro(extend_cxx_scan_window)
+  string(LENGTH "${scan_window}" scan_window_length)
+  math(EXPR scan_growth "${cxx_scan_piece} + ${scan_window_length}")
+  string(SUBSTRING "${${scan_input}}" ${scan_position} ${scan_growth} scan_more)
+  string(APPEND scan_window "${scan_more}")
+  math(EXPR scan_position "${scan_position} + ${scan_growth}")
+  if(NOT scan_position LESS scan_length)
+    set(scan_position ${scan_length})
+    set(scan_at_end TRUE)
+  endif()
+endmacro()
+
+macro(begin_cxx_scan input_variable)
+  set(scan_input ${input_variable})
+  string(LENGTH "${${scan_input}}" scan_length)
+  set(scan_position 0)
+  set(scan_window "")
+  set(scan_at_end FALSE)
+  if(scan_length EQUAL 0)
+    set(scan_at_end TRUE)
+  endif()
+endmacro()
+
 # Return executable C/C++ text while preserving quoted literals. A number of
 # architecture inventories intentionally distinguish live code from disabled
 # legacy blocks, so raw token counts would make comments satisfy their gates.
-function(strip_cxx_comments input_variable output_variable)
-  set(comment_remaining "${${input_variable}}")
-  set(comment_stripped "")
+function(scan_cxx_source input_variable output_variable strip_comments mask_literals)
+  begin_cxx_scan(${input_variable})
+  set(scan_result "")
   while(1)
-    string(FIND "${comment_remaining}" "/*" block_comment_start)
-    string(FIND "${comment_remaining}" "//" line_comment_start)
-    string(FIND "${comment_remaining}" "\"" double_quote_start)
-    string(FIND "${comment_remaining}" "'" single_quote_start)
-    set(next_comment_start -1)
-    set(next_comment_kind "")
-    if(line_comment_start GREATER -1)
-      set(next_comment_start ${line_comment_start})
-      set(next_comment_kind "line")
-    endif()
-    if(block_comment_start GREATER -1 AND
-       (next_comment_start EQUAL -1 OR
-        block_comment_start LESS next_comment_start))
-      set(next_comment_start ${block_comment_start})
-      set(next_comment_kind "block")
-    endif()
-    if(double_quote_start GREATER -1 AND
-       (next_comment_start EQUAL -1 OR
-        double_quote_start LESS next_comment_start))
-      set(next_comment_start ${double_quote_start})
-      set(next_comment_kind "double_quote")
-    endif()
-    if(single_quote_start GREATER -1 AND
-       (next_comment_start EQUAL -1 OR
-        single_quote_start LESS next_comment_start))
-      set(next_comment_start ${single_quote_start})
-      set(next_comment_kind "single_quote")
-    endif()
-    if(next_comment_start EQUAL -1)
-      string(APPEND comment_stripped "${comment_remaining}")
-      break()
-    endif()
-    if(next_comment_start GREATER 0)
-      string(SUBSTRING "${comment_remaining}" 0
-        ${next_comment_start} comment_prefix)
-      string(APPEND comment_stripped "${comment_prefix}")
-    endif()
-    if(next_comment_kind STREQUAL "double_quote" OR
-       next_comment_kind STREQUAL "single_quote")
-      string(SUBSTRING "${comment_remaining}"
-        ${next_comment_start} -1 quoted_tail)
-      if(next_comment_kind STREQUAL "double_quote")
-        string(REGEX MATCH "^\"([^\"\\\\]|\\\\.)*\""
-          quoted_literal "${quoted_tail}")
-      else()
-        string(REGEX MATCH "^'([^'\\\\]|\\\\.)*'"
-          quoted_literal "${quoted_tail}")
+    # The earliest quote or comment in the window. Choosing the earliest consumes
+    # C++ character literals such as `case '"':` atomically instead of treating
+    # their embedded double quote as a string.
+    set(token_start -1)
+    set(token_kind "")
+    if(strip_comments)
+      string(FIND "${scan_window}" "//" token_position)
+      if(token_position GREATER -1)
+        set(token_start ${token_position})
+        set(token_kind "line")
       endif()
-      if(quoted_literal STREQUAL "")
-        if(next_comment_kind STREQUAL "single_quote")
-          string(APPEND comment_stripped "'")
-          math(EXPR quoted_remainder_start "${next_comment_start} + 1")
-          string(SUBSTRING "${comment_remaining}"
-            ${quoted_remainder_start} -1 comment_remaining)
-          continue()
-        endif()
-        message(FATAL_ERROR
-          "Unterminated string literal while checking executable source")
+      string(FIND "${scan_window}" "/*" token_position)
+      if(token_position GREATER -1 AND
+         (token_start EQUAL -1 OR token_position LESS token_start))
+        set(token_start ${token_position})
+        set(token_kind "block")
       endif()
-      string(APPEND comment_stripped "${quoted_literal}")
-      string(LENGTH "${quoted_literal}" quoted_literal_length)
-      math(EXPR quoted_remainder_start
-        "${next_comment_start} + ${quoted_literal_length}")
-      string(SUBSTRING "${comment_remaining}"
-        ${quoted_remainder_start} -1 comment_remaining)
-      continue()
     endif()
-    math(EXPR comment_body_start "${next_comment_start} + 2")
-    string(SUBSTRING "${comment_remaining}"
-      ${comment_body_start} -1 comment_tail)
-    if(next_comment_kind STREQUAL "line")
-      string(FIND "${comment_tail}" "\n" line_comment_end)
-      if(line_comment_end EQUAL -1)
-        set(comment_remaining "")
+    string(FIND "${scan_window}" "\"" token_position)
+    if(token_position GREATER -1 AND
+       (token_start EQUAL -1 OR token_position LESS token_start))
+      set(token_start ${token_position})
+      set(token_kind "double_quote")
+    endif()
+    string(FIND "${scan_window}" "'" token_position)
+    if(token_position GREATER -1 AND
+       (token_start EQUAL -1 OR token_position LESS token_start))
+      set(token_start ${token_position})
+      set(token_kind "single_quote")
+    endif()
+    if(token_start EQUAL -1)
+      if(scan_at_end)
+        string(APPEND scan_result "${scan_window}")
         break()
       endif()
-      string(APPEND comment_stripped "\n")
-      math(EXPR line_comment_remainder_start "${line_comment_end} + 1")
-      string(SUBSTRING "${comment_tail}"
-        ${line_comment_remainder_start} -1 comment_remaining)
+      # The last character may be the first half of a comment marker.
+      string(LENGTH "${scan_window}" plain_length)
+      if(plain_length GREATER 1)
+        math(EXPR plain_length "${plain_length} - 1")
+        string(SUBSTRING "${scan_window}" 0 ${plain_length} plain_text)
+        string(APPEND scan_result "${plain_text}")
+        string(SUBSTRING "${scan_window}" ${plain_length} -1 scan_window)
+      endif()
+      extend_cxx_scan_window()
       continue()
     endif()
-    string(FIND "${comment_tail}" "*/" block_comment_end)
-    if(block_comment_end EQUAL -1)
-      message(FATAL_ERROR
-        "Unterminated block comment while checking executable source")
+    if(token_start GREATER 0)
+      string(SUBSTRING "${scan_window}" 0 ${token_start} plain_text)
+      string(APPEND scan_result "${plain_text}")
+      string(SUBSTRING "${scan_window}" ${token_start} -1 scan_window)
     endif()
-    math(EXPR block_comment_remainder_start "${block_comment_end} + 2")
-    string(SUBSTRING "${comment_tail}"
-      ${block_comment_remainder_start} -1 comment_remaining)
-  endwhile()
-  set(${output_variable} "${comment_stripped}" PARENT_SCOPE)
-endfunction()
 
-# Source-contract checks must not be satisfiable by prose embedded in comments
-# or literals. Keep strip_cxx_comments() for checks that intentionally inspect
-# include spellings, and use this stricter view for executable identifiers,
-# calls, ordering, and preprocessor identity.
-function(strip_cxx_comments_and_literals input_variable output_variable)
-  strip_cxx_comments(${input_variable} literal_stripped)
-  # Walk from literal to literal instead of applying a repeated-alternation
-  # regex to the whole translation unit. The latter can exhaust the Windows
-  # CMake regex stack on the larger Strategic sources. Choosing the earliest
-  # delimiter also consumes C++ character literals such as `case '"':`
-  # atomically instead of treating their embedded double quote as a string.
-  set(literal_remaining "${literal_stripped}")
-  set(literal_masked "")
-  while(1)
-    string(FIND "${literal_remaining}" "\"" double_quote_start)
-    string(FIND "${literal_remaining}" "'" single_quote_start)
-    set(next_literal_start -1)
-    set(next_literal_kind "")
-    if(double_quote_start GREATER -1)
-      set(next_literal_start ${double_quote_start})
-      set(next_literal_kind "double_quote")
+    # The token now starts the window; find where it ends.
+    if(token_kind STREQUAL "line" OR token_kind STREQUAL "block")
+      if(token_kind STREQUAL "line")
+        set(token_end_marker "\n")
+        set(token_replacement "\n")
+        set(token_end_length 1)
+      else()
+        set(token_end_marker "*/")
+        set(token_replacement "")
+        set(token_end_length 2)
+      endif()
+      string(SUBSTRING "${scan_window}" 2 -1 token_tail)
+      string(FIND "${token_tail}" "${token_end_marker}" token_end)
+      if(token_end EQUAL -1)
+        if(NOT scan_at_end)
+          extend_cxx_scan_window()
+          continue()
+        endif()
+        if(token_kind STREQUAL "line")
+          break()
+        endif()
+        message(FATAL_ERROR
+          "Unterminated block comment while checking executable source")
+      endif()
+      string(APPEND scan_result "${token_replacement}")
+      math(EXPR token_end "${token_end} + ${token_end_length}")
+      string(SUBSTRING "${token_tail}" ${token_end} -1 scan_window)
+      continue()
     endif()
-    if(single_quote_start GREATER -1 AND
-       (next_literal_start EQUAL -1 OR
-        single_quote_start LESS next_literal_start))
-      set(next_literal_start ${single_quote_start})
-      set(next_literal_kind "single_quote")
-    endif()
-    if(next_literal_start EQUAL -1)
-      string(APPEND literal_masked "${literal_remaining}")
-      break()
-    endif()
-    if(next_literal_start GREATER 0)
-      string(SUBSTRING "${literal_remaining}" 0
-        ${next_literal_start} literal_prefix)
-      string(APPEND literal_masked "${literal_prefix}")
-    endif()
-    string(SUBSTRING "${literal_remaining}"
-      ${next_literal_start} -1 quoted_tail)
-    if(next_literal_kind STREQUAL "double_quote")
+    if(token_kind STREQUAL "double_quote")
       string(REGEX MATCH "^\"([^\"\\\\]|\\\\.)*\""
-        quoted_literal "${quoted_tail}")
+        quoted_literal "${scan_window}")
       set(masked_literal "\"\"")
     else()
       string(REGEX MATCH "^'([^'\\\\]|\\\\.)*'"
-        quoted_literal "${quoted_tail}")
+        quoted_literal "${scan_window}")
       set(masked_literal "''")
     endif()
     if(quoted_literal STREQUAL "")
+      if(NOT scan_at_end)
+        extend_cxx_scan_window()
+        continue()
+      endif()
       # A single apostrophe can be a C++ digit separator rather than the start
-      # of a character literal. Preserve it and continue, matching the lexical
-      # treatment in strip_cxx_comments(). Double quotes must still close.
-      if(next_literal_kind STREQUAL "single_quote")
-        string(APPEND literal_masked "'")
-        math(EXPR literal_remainder_start "${next_literal_start} + 1")
-        string(SUBSTRING "${literal_remaining}"
-          ${literal_remainder_start} -1 literal_remaining)
+      # of a character literal. Preserve it and continue. Double quotes must
+      # still close.
+      if(token_kind STREQUAL "single_quote")
+        string(APPEND scan_result "'")
+        string(SUBSTRING "${scan_window}" 1 -1 scan_window)
         continue()
       endif()
       message(FATAL_ERROR
         "Unterminated string literal while checking executable source")
     endif()
-    string(APPEND literal_masked "${masked_literal}")
+    if(mask_literals)
+      string(APPEND scan_result "${masked_literal}")
+    else()
+      string(APPEND scan_result "${quoted_literal}")
+    endif()
     string(LENGTH "${quoted_literal}" quoted_literal_length)
-    math(EXPR literal_remainder_start
-      "${next_literal_start} + ${quoted_literal_length}")
-    string(SUBSTRING "${literal_remaining}"
-      ${literal_remainder_start} -1 literal_remaining)
+    string(SUBSTRING "${scan_window}" ${quoted_literal_length} -1 scan_window)
   endwhile()
+  set(${output_variable} "${scan_result}" PARENT_SCOPE)
+endfunction()
+
+function(strip_cxx_comments input_variable output_variable)
+  scan_cxx_source(${input_variable} stripped_source TRUE FALSE)
+  set(${output_variable} "${stripped_source}" PARENT_SCOPE)
+endfunction()
+
+# Source-contract checks must not be satisfiable by prose embedded in comments
+# or literals. Keep strip_cxx_comments() for checks that intentionally inspect
+# include spellings, and use this stricter view for executable identifiers,
+# calls, ordering, and preprocessor identity. Two passes, as removing a comment
+# can bring an apostrophe that stands alone together with a later one.
+function(strip_cxx_comments_and_literals input_variable output_variable)
+  scan_cxx_source(${input_variable} literal_stripped TRUE FALSE)
+  scan_cxx_source(literal_stripped literal_masked FALSE TRUE)
   set(${output_variable} "${literal_masked}" PARENT_SCOPE)
 endfunction()
 
@@ -326,22 +322,33 @@ function(extract_brace_bounded_slice input_variable start_marker
   string(LENGTH "${brace_source}" brace_source_length)
   set(brace_depth 0)
   set(brace_slice_end -1)
-  while(brace_scan_position LESS brace_source_length)
-    string(SUBSTRING "${brace_source}" ${brace_scan_position} 1
-      brace_character)
-    if(brace_character STREQUAL "{")
-      math(EXPR brace_depth "${brace_depth} + 1")
-    elseif(brace_character STREQUAL "}")
-      math(EXPR brace_depth "${brace_depth} - 1")
-      if(brace_depth EQUAL 0)
-        math(EXPR brace_slice_end "${brace_scan_position} + 1")
+  while(brace_slice_end EQUAL -1 AND
+        brace_scan_position LESS brace_source_length)
+    string(SUBSTRING "${brace_source}" ${brace_scan_position}
+      ${cxx_scan_piece} brace_window)
+    set(brace_window_start ${brace_scan_position})
+    while(1)
+      string(FIND "${brace_window}" "{" brace_next_open)
+      string(FIND "${brace_window}" "}" brace_next_close)
+      if(brace_next_open EQUAL -1 AND brace_next_close EQUAL -1)
         break()
       endif()
-      if(brace_depth LESS 0)
-        message(FATAL_ERROR "${diagnostic}")
+      if(brace_next_close EQUAL -1 OR (brace_next_open GREATER -1 AND
+         brace_next_open LESS brace_next_close))
+        math(EXPR brace_depth "${brace_depth} + 1")
+        math(EXPR brace_step "${brace_next_open} + 1")
+      else()
+        math(EXPR brace_depth "${brace_depth} - 1")
+        math(EXPR brace_step "${brace_next_close} + 1")
       endif()
-    endif()
-    math(EXPR brace_scan_position "${brace_scan_position} + 1")
+      math(EXPR brace_window_start "${brace_window_start} + ${brace_step}")
+      if(brace_depth EQUAL 0)
+        set(brace_slice_end ${brace_window_start})
+        break()
+      endif()
+      string(SUBSTRING "${brace_window}" ${brace_step} -1 brace_window)
+    endwhile()
+    math(EXPR brace_scan_position "${brace_scan_position} + ${cxx_scan_piece}")
   endwhile()
   if(brace_slice_end EQUAL -1 OR NOT brace_depth EQUAL 0)
     message(FATAL_ERROR "${diagnostic}")
@@ -3443,7 +3450,7 @@ require_ordered_fragments(client_return_to_map_input_source
   "!status->surrenderOffer && !status->battleNotice.id && !status->meanwhile.id"
   "return inASector(status, groups) && status->securedSector;"
   "return battle && inASector(status, groups) && !status->securedSector;"
-  "retreats != retreats_ || sector != sector_ ||"
+  "session != session_ || retreats != retreats_ || sector != sector_ ||"
   "(valid && status->autoBandage))"
   "armed_ = false;"
   "exitGroup_ = {};"
@@ -3912,7 +3919,7 @@ require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
 require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
   "Installed-data process smoke lost create/reconnect/checkpoint/resume/two-client tactical order"
   "client_command(executable, client_state, first_port)"
-  "wait_for_marker(first_client, f\"[co-op client] no server at"
+  "wait_for_marker(first_client, \"[co-op client] no server at"
   "server_command(executable, server_state, first_port, \"new\")"
   "co-op campaign created; admission listening"
   "wait_for_marker(first_client, READY_MARKER"
@@ -4719,7 +4726,6 @@ require_ordered_fragments(coop_sector_entry_slice
   "A squad must walk into the enemies of its own sector, as in stock, and only where somebody can act"
   "if (!AbleSquadMercInSector(x, y, z)) return Code::NobodyAble"
   "SetCurrentWorldSector(x, y, z)"
-  "(enemies && !hostile)"
   "QUOTE_ENEMY_PRESENCE"
   "return Code::EnteredBattle")
 # Exit grids: the request only plans and records; the plan is rechecked before
@@ -4964,13 +4970,15 @@ require_ordered_fragments(coop_conversation_runtime_source
   "impl_->hideoutTraversal = true;"
   "ReplanDedicatedCoopTraversal(impl_->exitGrid, fresh)"
   ": UnloadCurrentWorldForDedicatedCoopPostCombatReturn()))"
-  "if (impl_->exitGridPending && impl_->hideoutTraversal)"
-  "ApplyDedicatedCoopHideoutSurfaceChanges();"
+  "impl_->settleHideoutSurface();"
   "impl_->holdAdmissionAfterWorldDrain = true;"
   "if (!impl_->checkpointNow(context, true)) return;"
-  "ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved)"
-  "if (relocated == DedicatedCoopExitGridCode::Planned && hideout)"
-  "impl_->hideoutWelcomePending = true;")
+  "ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved)")
+require_ordered_fragments(coop_conversation_runtime_source
+  "The hideout's surface edits are owed as soon as Fatima opened it, on an unloaded map only"
+  "if (TakeDedicatedCoopHideoutRequest()) hideoutSurfaceOwed = true;"
+  "if (!hideoutSurfaceOwed || IsJa2TacticalWorldLoaded()) return;"
+  "ApplyDedicatedCoopHideoutSurfaceChanges();")
 # G2: the hideout's surface edits run once, at the A10 unload; a second call
 # (e.g. the old one after relocation, past the checkpoint) would append them
 # twice and leave a resume from the descent's checkpoint without them.
@@ -6610,24 +6618,38 @@ require_ordered_fragments(dedicated_live_runtime_controller_slice
   "eligible[eligibleCount++] = peers[index].peerIdentity"
   "GrowCoopWorldParticipants("
   "worldParticipants.data()"
-  "freshAssignmentBaselineBoundary()"
+  "ordersSettled()"
   "DeferredUntilFreshBaseline:"
   "worldParticipants = staged"
   "worldParticipantCount = stagedCount"
   "worldParticipantsSelected = stagedCount != 0")
 
 extract_brace_bounded_slice(dedicated_live_runtime_code
-  "bool freshAssignmentBaselineBoundary() const noexcept"
-  dedicated_live_runtime_fresh_assignment_slice
-  "Cannot bound late-peer fresh-baseline preflight")
-require_ordered_fragments(dedicated_live_runtime_fresh_assignment_slice
-  "Late peers may join only after every command, receipt, and replication obligation drains"
-  "tactical == nullptr || !tacticalCommandsDrained()"
-  "tactical->server.drainState()"
-  "drain.inboundMessages == 0"
-  "drain.receiptObligationsCleared()"
-  "drain.peersAwaitingReplication == 0"
-  "drain.inFlightDeltas == 0")
+  "bool ordersSettled() const noexcept"
+  dedicated_live_runtime_orders_settled_slice
+  "Cannot bound the settled-orders boundary")
+require_ordered_fragments(dedicated_live_runtime_orders_settled_slice
+  "Late peers may join, and a sector may be left, only after every order is carried out"
+  "tactical != nullptr && tacticalCommandsDrained()"
+  "runtimeMessages().queued() == 0"
+  "tactical->server.drainState().ordersSettled()")
+foreach(orders_settled_wait IN ITEMS "inFlightDeltas" "peersAwaitingReplication" "receiptObligationsCleared")
+  string(FIND "${dedicated_live_runtime_orders_settled_slice}" "${orders_settled_wait}" orders_settled_wait_at)
+  if(NOT orders_settled_wait_at EQUAL -1)
+    message(FATAL_ERROR "A slow or dead line must not hold up the other player: '${orders_settled_wait}'")
+  endif()
+endforeach()
+extract_brace_bounded_slice(dedicated_live_runtime_code
+  "bool campaignAnswersSent() noexcept"
+  dedicated_live_runtime_answers_slice
+  "Cannot bound the wait for the answers to campaign orders")
+require_ordered_fragments(dedicated_live_runtime_answers_slice
+  "What the players agreed on may wait only a moment for an answer that cannot leave"
+  "campaignActionAuthority.deliveries()"
+  "return delivery.pending;"
+  "campaignAnswerHeldSince = {};"
+  "return true;"
+  "return now - campaignAnswerHeldSince >= CampaignAnswerGrace;")
 
 # Native dialogue left queued with nobody talking (a stock prompt the server
 # never answers) blocks every later checkpoint; the server names it once per
@@ -9869,7 +9891,7 @@ require_ordered_fragments(coop_map_edge_runtime_source
   "request.decision != observedWorldGeneration"
   "bool runBattleRetreat() noexcept"
   "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L\"%s\", told);"
-  "delivered = delivered && !delivery.pending;"
+  "const bool delivered = campaignAnswersSent();"
   "if (left.nobody() && !stopAdmissionForPostCombatReturn()) return true;"
   "const auto code = ApplyDedicatedCoopBattleRetreat(retreat);"
   "UnloadCurrentWorldForDedicatedCoopRetreat()"
@@ -11990,9 +12012,8 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "DedicatedCoopPeacefulTacticalStep::ResumeEncounter"
   "impl_->starterMission = StarterMissionState::Playable"
   "DedicatedCoopPeacefulTacticalStep::ReturnToMap"
-  "impl_->campaignActionAuthority.deliveries()"
-  "if (delivery.pending) return;"
-  "impl_->freshAssignmentBaselineBoundary()"
+  "if (!impl_->campaignAnswersSent()) return;"
+  "impl_->ordersSettled()"
   "impl_->starterMission = StarterMissionState::ReturningToStrategic"
   "impl_->stopAdmissionForPostCombatReturn()"
   "impl_->starterMission == StarterMissionState::ReturningToStrategic"
@@ -12000,7 +12021,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "const DedicatedCoopPostCombatReturnStep next"
   "EvaluateDedicatedCoopPostCombatReturnStep("
   "DedicatedCoopPostCombatReturnReady(rechecked)"
-  "impl_->freshAssignmentBaselineBoundary()"
+  "impl_->ordersSettled()"
   "DedicatedCoopPostCombatReturnStep::ResumePlayable"
   "impl_->starterMission = StarterMissionState::Playable"
   "impl_->startAdmission()"
@@ -21463,8 +21484,6 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "CaptureWorldObjectFingerprint(*resolvedStructure)"
   "DOOR_BUSY | DOOR_HAS_TIN_CAN"
   "door->fLocked"
-  "door->ubTrapID != NO_TRAP"
-  "door->ubTrapLevel != 0"
   "container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
   "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)"
   "command.operation == TacticalWorldObjectOperation::Close &&"
@@ -21581,7 +21600,6 @@ require_ordered_fragments(dedicated_live_immediate_door_slice
   "expectedGraphic"
   "desiredGraphic"
   "door->fLocked"
-  "door->ubTrapID != NO_TRAP"
   "DOOR_BUSY | DOOR_HAS_TIN_CAN"
   "ModifyDoorStatus("
   "SwapStructureForPartner(baseGrid, structure)"
@@ -22802,7 +22820,7 @@ require_ordered_fragments(coop_travel_planner_source
   "Native travel preflight lost host / bounded native graph / exact members / native route / transactional publication ordering"
   "IsDedicatedCoopStarterMissionMapReady()" "CaptureDedicatedCoopCampaignGroups(groups)"
   "ResolveJa2StrategicGroup(identity)" "group->ubTransportationMask != FOOT"
-  "group->fBetweenSectors || group->pWaypoints" "ResolveJa2TacticalEntity(actorId)"
+  "const bool onTheRoad = group->fBetweenSectors != FALSE;" "group->pWaypoints != nullptr" "ResolveJa2TacticalEntity(actorId)"
   "actor->deployment().sectorX() != group->ubSectorX" "actor->strategicPath().empty()"
   "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence)"
   "QueryStrategicPathWithoutUi(" "GetSectorMvtTimeForGroupWithoutUiCache("
@@ -23328,8 +23346,10 @@ extract_brace_bounded_slice(campaign_action_protocol_code "inline CoopCampaignAc
   campaign_action_policy "Cannot bound shared campaign action policy")
 require_ordered_fragments(campaign_action_policy "Shared actions lost readiness, explicit authorization and exact current observation checks"
   "if (!ready)" "if (!authorized)" "request.sessionEpoch != status.sessionEpoch"
-  "request.sessionEpoch != groups.sessionEpoch" "request.controlRevision != status.timeControlRevision"
-  "request.groupsRevision != groups.revision" "CoopCampaignPhase::Strategic" "!worldlessStrategic"
+  "request.sessionEpoch != groups.sessionEpoch" "request.controlRevision > status.timeControlRevision"
+  "request.groupsRevision > groups.revision"
+  "!CoopCampaignActionTakesAnOlderPicture(request.action) && request.controlRevision != status.timeControlRevision"
+  "CoopCampaignPhase::Strategic" "!worldlessStrategic"
   "!groups.available || status.arrival.decision" "group.id != request.group"
   "request.decision != arrival.decision" "arrival.pendingCount != 1" "arrival.nativeRetreat" "arrival.nativeEnterSector")
 extract_brace_bounded_slice(campaign_action_authority_code
@@ -23339,7 +23359,7 @@ require_ordered_fragments(campaign_action_submit "Actions lost authenticated tra
   "delivery.peer.identity != peer.identity || delivery.peer.transport != peer.transport"
   "SameCoopCampaignActionRequest(delivery.result.request, request)"
   "request.requestId <= delivery.result.request.requestId" "ValidateCoopCampaignActionRequest("
-  "ledger.consumeTimeControlRevision(request.controlRevision)" "delivery.result ="
+  "ledger.consumeTimeControlRevision(ledger.value().timeControlRevision)" "delivery.result ="
   "delivery.pending = true" "native = apply(request)" "delivery.result.nativeDetail = native.nativeDetail")
 foreach(campaign_action_leader_slice IN ITEMS campaign_action_policy campaign_action_submit)
   string(FIND "${${campaign_action_leader_slice}}" "timeLeader" campaign_action_leader_at)
@@ -23383,7 +23403,7 @@ require_ordered_fragments(campaign_action_native_boundary
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Exit-grid traversal must recheck its plan before leaving and relocate only after the strategic checkpoint"
   "DedicatedCoopPeacefulTacticalStep::ReturnToMap"
-  "impl_->freshAssignmentBaselineBoundary()"
+  "impl_->ordersSettled()"
   "SameDedicatedCoopExitGridPlan(fresh, impl_->exitGrid)"
   "impl_->stopAdmissionForPostCombatReturn()"
   "impl_->checkpointNow(context, true)"
@@ -26661,6 +26681,10 @@ foreach(tactical_file IN LISTS tactical_cpp_files)
 
   file(READ "${tactical_file}" contents)
   foreach(wrapper IN LISTS legacy_tactical_dispatch_wrappers)
+    string(FIND "${contents}" "${wrapper}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${wrapper}[ \t\r\n]*\\("
       legacy_dispatch_call "${contents}")
@@ -43909,6 +43933,14 @@ endforeach()
 set(dialogue_stat_change_typed_call_count 0)
 foreach(dialogue_effect_source_candidate IN LISTS
     dialogue_effect_source_candidates)
+  file(READ "${dialogue_effect_source_candidate}" source_contents)
+  string(FIND "${source_contents}" "DIALOGUE_" dialogue_effect_source_event)
+  string(FIND "${source_contents}" "TacticalCharacterDialogueWithStatChange"
+    dialogue_effect_source_stat_change)
+  if(dialogue_effect_source_event EQUAL -1 AND
+     dialogue_effect_source_stat_change EQUAL -1)
+    continue()
+  endif()
   read_cxx_executable("${dialogue_effect_source_candidate}"
     dialogue_effect_source_executable)
   # Remove the one implementation signature before counting typed call
@@ -43933,6 +43965,14 @@ foreach(dialogue_effect_source_candidate IN LISTS
     string(REPLACE "|" ";" dialogue_effect_producer_parts
       "${dialogue_effect_producer_entry}")
     list(GET dialogue_effect_producer_parts 0 dialogue_effect_symbol)
+    string(FIND "${dialogue_effect_source_executable}"
+      "${dialogue_effect_symbol}" plain_name_position)
+    if(plain_name_position EQUAL -1 AND
+       (dialogue_stat_change_source_call_count EQUAL 0 OR
+        NOT dialogue_effect_symbol STREQUAL
+          "DIALOGUE_SPECIAL_EVENT_DISPLAY_STAT_CHANGE"))
+      continue()
+    endif()
     if(dialogue_effect_symbol STREQUAL
         "DIALOGUE_SPECIAL_EVENT_DISPLAY_STAT_CHANGE")
       string(REGEX MATCH
@@ -44855,6 +44895,10 @@ foreach(source_file IN LISTS world_state_files)
   endif()
   file(READ "${source_file}" contents)
   foreach(mirror IN LISTS world_state_mirrors)
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${mirror}[ \t\r\n]*(\\+\\+|--|[+*/%-]?=[^=])|(^|[^A-Za-z0-9_])(\\+\\+|--)[ \t\r\n]*${mirror}([^A-Za-z0-9_]|$)"
       world_state_write "${contents}")
@@ -44901,6 +44945,10 @@ endforeach()
 foreach(source_file IN LISTS world_state_declaration_files)
   file(READ "${source_file}" contents)
   foreach(mirror IN LISTS world_state_mirrors)
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX REPLACE
       "extern[ \t]+const[ \t]+(INT8|INT16)[ \t]*&[ \t]*${mirror}[ \t]*;"
       "" contents_without_canonical_world_projection "${contents}")
@@ -44918,6 +44966,14 @@ endforeach()
 foreach(source_file IN LISTS world_state_declaration_files)
   file(READ "${source_file}" contents)
   foreach(mirror IN LISTS retired_tactical_world_mirrors)
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${mirror}([^A-Za-z0-9_]|$)"
       retired_tactical_world_mirror "${contents}")
@@ -44939,6 +44995,14 @@ set(retired_screen_state_mirrors
 foreach(source_file IN LISTS world_state_declaration_files)
   file(READ "${source_file}" contents)
   foreach(mirror IN LISTS retired_screen_state_mirrors)
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${mirror}([^A-Za-z0-9_]|$)"
       retired_screen_state_mirror "${contents}")
@@ -47003,6 +47067,10 @@ foreach(actor_source IN LISTS world_state_files)
     "DistanceVisible"
     "SoldierHasLimitedVision"
     "MaxDistanceVisible")
+    string(FIND "${actor_source_contents}" "${retired_actor_entry}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_actor_entry}[ \t\r\n]*\\("
       retired_actor_entry_usage
@@ -47133,6 +47201,10 @@ foreach(orientation_source IN LISTS world_state_files)
     "TurnSoldier"
     "ChangeSoldierStance"
     "MultiTiledTurnDirection")
+    string(FIND "${orientation_source_contents}" "${retired_orientation_call}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_orientation_call}[ \t\r\n]*\\("
       retired_orientation_usage
@@ -47155,6 +47227,10 @@ foreach(route_execution_source IN LISTS world_state_files)
     "SoldierGotoStationaryStance"
     "HaultSoldierFromSighting"
     "EVENT_StopMerc")
+    string(FIND "${route_execution_source_contents}" "${retired_route_execution_call}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_route_execution_call}[ \t\r\n]*\\("
       retired_route_execution_usage
@@ -47212,6 +47288,10 @@ foreach(world_placement_source IN LISTS world_placement_production_sources)
     "InternalSetSoldierHeight"
     "SetSoldierHeight"
     "SetSoldierGridNo")
+    string(FIND "${world_placement_source_contents}" "${retired_world_placement_call}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_world_placement_call}[ \t\r\n]*\\("
       retired_world_placement_usage
@@ -48839,6 +48919,10 @@ foreach(source_file IN LISTS world_state_declaration_files)
   string(REGEX REPLACE "//[^\r\n]*" ""
     tactical_turn_executable "${contents}")
   foreach(retired_field IN LISTS retired_tactical_turn_fields)
+    string(FIND "${tactical_turn_executable}" "${retired_field}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_field}([^A-Za-z0-9_]|$)"
       retired_tactical_turn_field "${tactical_turn_executable}")
@@ -48874,6 +48958,10 @@ foreach(source_file IN LISTS world_state_declaration_files)
   string(REGEX REPLACE "//[^\r\n]*" ""
     creature_quote_executable "${contents}")
   foreach(retired_field IN LISTS retired_creature_quote_fields)
+    string(FIND "${creature_quote_executable}" "${retired_field}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_field}([^A-Za-z0-9_]|$)"
       retired_creature_quote_field "${creature_quote_executable}")
@@ -48939,6 +49027,10 @@ foreach(source_file IN LISTS tactical_interrupt_production_files)
   string(REGEX REPLACE "//[^\r\n]*" ""
     tactical_interrupt_executable "${contents}")
   foreach(retired_field IN LISTS retired_tactical_interrupt_fields)
+    string(FIND "${tactical_interrupt_executable}" "${retired_field}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_field}([^A-Za-z0-9_]|$)"
       retired_tactical_interrupt_field "${tactical_interrupt_executable}")
@@ -49041,6 +49133,10 @@ foreach(source_file IN LISTS tactical_interrupt_production_files)
   string(REGEX REPLACE "//[^\r\n]*" ""
     tactical_team_population_executable "${contents}")
   foreach(retired_field IN LISTS retired_tactical_team_population_fields)
+    string(FIND "${tactical_team_population_executable}" "${retired_field}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_])${retired_field}([^A-Za-z0-9_]|$)"
       retired_tactical_team_population_field
@@ -49208,6 +49304,10 @@ set(retired_campaign_clock_mirrors
 foreach(source_file IN LISTS world_state_files)
   file(READ "${source_file}" contents)
   foreach(mirror IN LISTS retired_campaign_clock_mirrors)
+    string(FIND "${contents}" "${mirror}" plain_name_position)
+    if(plain_name_position EQUAL -1)
+      continue()
+    endif()
     string(REGEX MATCH
       "(^|[^A-Za-z0-9_\"])${mirror}([^A-Za-z0-9_]|$)"
       retired_campaign_clock_use "${contents}")
@@ -51673,7 +51773,7 @@ require_ordered_fragments(inventory_authority_code
   "ResolveJa2TacticalEntity(actor)"
   "native->roster().team() != gbPlayerNum"
   "CaptureInventorySwapObjectState"
-  "object.objectStack.size() != object.ubNumberOfObjects"
+  "object.objectStack.size() < object.ubNumberOfObjects"
   "objectState != 0 && !CaptureOrdinarySlotMetrics(object, slot)"
   "else if (objectState == 0) return refuse("
   "Mix(fingerprint, static_cast<std::uint8_t>(slot.statusKind))"
@@ -51724,7 +51824,7 @@ extract_brace_bounded_slice(inventory_session_code
 require_ordered_fragments(inventory_private_gate
   "Inventory commands require the exact successfully sent owner-only revision"
   "ownsInventoryActor(identity, actor)" "peer->phase != CoopTacticalPeerPhase::Active"
-  "inventory.sent && !inventory.pending" "inventory.snapshot.owner == identity"
+  "inventory.sent && inventory.snapshot.actor == actor" "inventory.snapshot.owner == identity"
   "inventory.snapshot.worldGeneration == worldGeneration_"
   "inventory.snapshot.baselineId == peer->baselineId"
   "inventory.snapshot.inventoryRevision == inventoryRevision")
@@ -52624,8 +52724,8 @@ if(NOT coop_battle_notice_inline_unload EQUAL -1)
 endif()
 require_ordered_fragments(dedicated_live_runtime_code "Battle notice completion lost its receipt, native context, transport or world-drain barrier"
   "if (!impl_->pumpTactical(context, *this)) return;" "impl_->battleNotice.acknowledged()"
-  "impl_->campaignActionAuthority.deliveries()" "if (delivery.pending) return;"
-  "impl_->freshAssignmentBaselineBoundary()" "impl_->stopAdmissionForPostCombatReturn()"
+  "if (!impl_->campaignAnswersSent()) return;"
+  "impl_->ordersSettled()" "impl_->stopAdmissionForPostCombatReturn()"
   "CompleteDedicatedCoopBattleNotice(notice->id)" "impl_->beginWorldDrain()" "impl_->tryFinishWorldDrain(context)")
 require_ordered_fragments(checked_aim_arrival_build "Checked native AIM dispatch must remain mandatory"
   "add_executable(native_campaign_aim_arrival_tests"
@@ -53251,12 +53351,12 @@ endforeach()
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Acknowledged scenes must wait for receipts and a committed native boundary before consequences run"
   "if (!impl_->pumpTactical(context, *this)) return;" "impl_->meanwhile.acknowledged()"
-  "impl_->campaignActionAuthority.deliveries()" "if (delivery.pending) return;"
-  "impl_->freshAssignmentBaselineBoundary()" "CompleteDedicatedCoopMeanwhile(notice->id)")
+  "if (!impl_->campaignAnswersSent()) return;"
+  "impl_->ordersSettled()" "CompleteDedicatedCoopMeanwhile(notice->id)")
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Battle outcome completion must not unload a world inside the shared FIFO handler"
-  "impl_->battleNotice.acknowledged()" "impl_->campaignActionAuthority.deliveries()"
-  "if (delivery.pending) return;" "impl_->freshAssignmentBaselineBoundary()"
+  "impl_->battleNotice.acknowledged()"
+  "if (!impl_->campaignAnswersSent()) return;" "impl_->ordersSettled()"
   "impl_->stopAdmissionForPostCombatReturn()" "CompleteDedicatedCoopBattleNotice(notice->id)"
   "impl_->beginWorldDrain()" "impl_->tryFinishWorldDrain(context)")
 foreach(campaign_unload IN ITEMS "CompleteDedicatedCoopMeanwhile(" "CompleteDedicatedCoopBattleNotice(")

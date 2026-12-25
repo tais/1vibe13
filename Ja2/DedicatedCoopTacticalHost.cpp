@@ -254,7 +254,8 @@ bool DedicatedCoopTacticalHost::validateContextAndActor(
 		reason = CoopTacticalIntentReceiptReason::WrongTeam;
 		return rejectContext(TacticalMoveFailure::WrongTeam);
 	}
-	if (!actor.controllable)
+	// Somebody whose mercs are all down can still end the turn.
+	if (!actor.controllable && !std::holds_alternative<CoopSession::EndTurnTacticalIntent>(intent.payload))
 	{
 		reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 		return rejectContext(TacticalMoveFailure::NotControllable);
@@ -962,6 +963,10 @@ TacticalIntentExecutionDisposition DedicatedCoopTacticalHost::execute(
 		CoopTacticalIntentReceiptReason::GameplayRejected;
 	if (!validateContextAndActor(intent, turn, reason))
 		return reject(intent, reason, *obligation);
+	// The end of the turn and a passed interrupt are nobody's own order.
+	if (!IsPassInterruptIntent(intent.payload) &&
+		!std::holds_alternative<CoopSession::EndTurnTacticalIntent>(intent.payload))
+		liveState_->wakeForOrder(intent.actor);
 
 	SimulationCommand command = StopMovementCommand{
 		intent.actor, SimulationCommandSource::NetworkPeer};

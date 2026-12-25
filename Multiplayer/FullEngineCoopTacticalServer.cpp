@@ -1461,12 +1461,6 @@ FullEngineCoopTacticalServer::flushOutboundInternal() noexcept
 	result.replicationResult = flushed.result;
 	result.messagesSent = flushed.messagesSent;
 	result.inventoryPending = flushed.inventoryPending;
-	if (flushed.backpressured)
-	{
-		result.result = FullEngineCoopTacticalServerResult::TransportBackpressured;
-		result.backpressured = true;
-		return result;
-	}
 	if (flushed.result == FullEngineCoopServerSessionResult::ResyncRequired)
 	{
 		result.resyncRequired = true;
@@ -1475,6 +1469,12 @@ FullEngineCoopTacticalServer::flushOutboundInternal() noexcept
 	else if (flushed.result != FullEngineCoopServerSessionResult::Success)
 	{
 		result.result = ResultForReplication(flushed.result);
+		return result;
+	}
+	if (flushed.backpressured)
+	{
+		result.result = FullEngineCoopTacticalServerResult::TransportBackpressured;
+		result.backpressured = true;
 		return result;
 	}
 
@@ -1732,13 +1732,9 @@ FullEngineCoopTacticalServer::pumpInbound(
 	diagnostics.replicationResult = before.replicationResult;
 	diagnostics.resyncRequired = before.resyncRequired;
 	diagnostics.inventoryPending = before.inventoryPending;
-	if (before.backpressured)
-	{
-		diagnostics.result = before.result;
-		diagnostics.backpressured = true;
-		return diagnostics;
-	}
-	if (before.result != FullEngineCoopTacticalServerResult::Success)
+	// One player's full connection does not stop the orders of the others.
+	if (!before.backpressured &&
+		before.result != FullEngineCoopTacticalServerResult::Success)
 	{
 		diagnostics.result = before.result;
 		failed_ = true;

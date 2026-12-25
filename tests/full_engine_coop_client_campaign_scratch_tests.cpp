@@ -1197,6 +1197,11 @@ void TestSequentialCommitAlternationAndAbort()
 
 	CoopCampaignSyncMetadata sameGeneration = second;
 	++sameGeneration.transfer.transferId;
+	CoopCampaignSyncMetadata otherMinutes = sameGeneration;
+	++otherMinutes.worldMinutes;
+	CHECK(scratch.holds(second) && scratch.holds(sameGeneration) &&
+		!scratch.holds(first) && !scratch.holds(otherMinutes),
+		"the scratch names the checkpoint committed last, whatever transfer brings it");
 	ExpectedCheckpoint = hello;
 	CHECK(scratch.begin(sameGeneration) ==
 			FullEngineCoopCampaignScratchBeginResult::Success &&

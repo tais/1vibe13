@@ -310,6 +310,10 @@ extern std::vector<UINT32> uiExternalStaticNPCFaces;
 BOOLEAN InitalizeDialogueControl();
 void ShutdownDialogueControl();
 void EmptyDialogueQueue( );
+// How much is queued, and a cut back to the first `kept` of it: for what one
+// operation queued on top of what somebody else still has to say.
+UINT32 DialogueQueueLength( );
+void KeepDialogueQueueHead( UINT32 kept );
 void HandleDialogue( );
 
 // The words of an NPC's quote into the message history; FALSE when there are none.

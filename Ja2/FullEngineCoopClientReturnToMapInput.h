@@ -11,8 +11,8 @@
 // arrow at a map edge arms leaving across that edge (1.3), and stock's Alt+A
 // arms auto-bandage (5.6, stock's "Apply first aid automatically?"); Enter or
 // a second click confirms. While auto-bandage runs only its stop (stock's Esc)
-// is offered, as stock masks the rest. Key repeat, a stale or replaced secured
-// sector or group, another pending campaign request, or any modal decision
+// is offered, as stock masks the rest. Key repeat, a replaced secured
+// sector or a group that changed, another pending campaign request, or any modal decision
 // disarms it. Authentication/revisions are filled by Client.
 // In a battle (`battle`: its world, while the squad may walk out of it) only
 // the exit arrow at a map edge arms, for the retreat.
@@ -48,11 +48,8 @@ public:
 		const bool retreats = retreatAvailable(status, groups, battle);
 		const bool valid = retreats || available(status, groups);
 		const auto session = valid ? status->sessionEpoch : 0;
-		const auto control = valid ? status->timeControlRevision : 0;
-		const auto revision = valid ? groups->revision : 0;
 		const std::uint64_t sector = retreats ? battle : valid ? status->securedSector : 0;
-		if (!enabled || pending || session != session_ || control != control_ || revision != groups_ ||
-			retreats != retreats_ || sector != sector_ ||
+		if (!enabled || pending || session != session_ || retreats != retreats_ || sector != sector_ ||
 			(valid && status->autoBandage))
 		{
 			armed_ = false;
@@ -60,7 +57,11 @@ public:
 			edgeGroup_ = {};
 			bandageArmed_ = false;
 		}
-		session_ = session; control_ = control; groups_ = revision; sector_ = sector; retreats_ = retreats;
+		// What the box asks about. A teammate who hands over a merc, or another
+		// squad that arrives somewhere, leaves the question as it was.
+		if (exitGroup_.valid() && !observedGroup(*groups, exitGroup_)) exitGroup_ = {};
+		if (edgeGroup_.valid() && !observedEdge(*groups, edgeGroup_, edgeX_, edgeY_)) edgeGroup_ = {};
+		session_ = session; sector_ = sector; retreats_ = retreats;
 		enabled_ = enabled && valid && !pending;
 	}
 	// ArmEdge names the sector across the edge (edgeX, edgeY) and its stock
@@ -167,7 +168,7 @@ private:
 	std::array<bool, static_cast<unsigned>(Key::Count)> held_{};
 	StrategicGroupId exitGroup_{}, edgeGroup_{};
 	std::uint8_t edgeX_ = 0, edgeY_ = 0, edge_ = 0;
-	std::uint64_t session_ = 0, control_ = 0, groups_ = 0, sector_ = 0;
+	std::uint64_t session_ = 0, sector_ = 0;
 	bool armed_ = false;
 	bool bandageArmed_ = false;
 	bool enabled_ = false;

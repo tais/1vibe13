@@ -96,8 +96,10 @@ public:
 		// campaign that was started with it goes on with it.
 		const DedicatedCampaignContentManifestSha256&
 			olderContentManifestSha256 = {}) noexcept;
+	// An optional save that could not be written leaves the campaign open: the
+	// committed one is untouched as long as no new manifest was published.
 	DedicatedCampaignBootResult checkpoint(
-		std::uint64_t worldMinutes) noexcept;
+		std::uint64_t worldMinutes, bool optional = false) noexcept;
 	void close() noexcept;
 
 	DedicatedCampaignBootState state() const noexcept;

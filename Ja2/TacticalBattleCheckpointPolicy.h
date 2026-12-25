@@ -30,7 +30,6 @@ enum class Ja2TacticalBattleCheckpointReason : std::uint8_t
 	EffectScanIncomplete,
 	ProjectileActive,
 	ExplosionActive,
-	TimedEffectActive,
 	AnimationTileActive,
 	DialogueOrTimerPending,
 	DecisionPending,
@@ -65,7 +64,8 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
 	if (effects.explosions != 0 || effects.queuedExplosions != 0 || effects.explosionQueueActive ||
 		effects.explosionSightUpdatePending || effects.timedWorldBombs != 0)
 		return Reason::ExplosionActive;
-	if (effects.smokeEffects != 0 || effects.lightEffects != 0) return Reason::TimedEffectActive;
+	// Smoke, gas, fire and flares are no reason to wait: they burn down turn by
+	// turn, and stock's save holds both tables and draws them again on load.
 	if (effects.animationTilesPresent) return Reason::AnimationTileActive;
 	const auto& pending = readiness.continuations;
 	if (pending.dialogueActive || pending.dialogueQueued || pending.triggerTimer || pending.customTimer ||
@@ -85,8 +85,7 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
 // walk or change pose do not count: stock halts everyone at that moment, and
 // patrols would never stop by themselves.
 // A turn on the spot ends a moment later. All else must be as quiet as for the
-// save, first aid and throws included; what burns down by the clock does so
-// sooner in real time than turn by turn.
+// save, first aid and throws included.
 inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalCombatStartForSave(
 	Ja2TacticalCheckpointReadiness readiness) noexcept
 {
@@ -127,7 +126,6 @@ inline const char* Ja2TacticalBattleCheckpointReasonName(Ja2TacticalBattleCheckp
 		case Reason::EffectScanIncomplete: return "effect scan incomplete";
 		case Reason::ProjectileActive: return "projectile active";
 		case Reason::ExplosionActive: return "explosion active";
-		case Reason::TimedEffectActive: return "timed effect active";
 		case Reason::AnimationTileActive: return "animation tile active";
 		case Reason::DialogueOrTimerPending: return "dialogue or timer pending";
 		case Reason::DecisionPending: return "decision pending";

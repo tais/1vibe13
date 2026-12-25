@@ -217,8 +217,12 @@ bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) 
 {
 	try
 	{
-		return held != 0 && target != 0 && held < MAXITEMS && target < MAXITEMS && held != target &&
-			(ValidAttachment(held, target) || ValidLaunchable(held, target));
+		if (held == 0 || target == 0 || held >= MAXITEMS || target >= MAXITEMS || held == target) return false;
+		// A magazine loads the gun it fits; a box of ammunition does not.
+		if (Item[held].usItemClass == IC_AMMO && Item[target].usItemClass == IC_GUN)
+			return Magazine[Item[held].ubClassIndex].ubMagType < AMMO_BOX &&
+				Magazine[Item[held].ubClassIndex].ubCalibre == Weapon[target].ubCalibre;
+		return ValidAttachment(held, target) || ValidLaunchable(held, target);
 	}
 	catch (...) { return false; }
 }

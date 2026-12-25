@@ -927,7 +927,10 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (activity.holdAttackerUntilDone()) return reject(TacticalMoveFailure::HeldAttacker);
 	if (activity.suppressionStanceChange()) return reject(TacticalMoveFailure::SuppressionStance);
 	if (actor.pendingAction().active()) return reject(TacticalMoveFailure::PendingAction);
-	if ((actor.status().flags() & (SOLDIER_LOCKPENDINGACTIONCOUNTER | SOLDIER_COWERING)) != 0) return reject(TacticalMoveFailure::ActionLockOrCowering);
+	// Somebody the squad escorts gets up for an order, as in stock.
+	const bool escort = actor.roster().team() == gbPlayerNum && AM_AN_EPC(&actor);
+	if ((actor.status().flags() & SOLDIER_LOCKPENDINGACTIONCOUNTER) != 0 ||
+		((actor.status().flags() & SOLDIER_COWERING) != 0 && !escort)) return reject(TacticalMoveFailure::ActionLockOrCowering);
 	if (actor.fireControl().bulletsLeft() > 0) return reject(TacticalMoveFailure::RemainingShots);
 	if (actor.runtime().pendingAction.delayedDamage) return reject(TacticalMoveFailure::DelayedDamage);
 	if (actor.movement().waitingForAction()) return reject(TacticalMoveFailure::WaitingAction);
@@ -963,7 +966,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	// the player's order ends it (requestPath, stock's StopCowering).
 	const bool haltedStride = halted && (gAnimControl[animationState].uiFlags & ANIM_MOVING) != 0;
 	const bool cowering = TacticalActorConditions::isCowering(actor) &&
-		actor.identity().bodyType() <= REGFEMALE && actor.roster().team() == gbPlayerNum;
+		(actor.identity().bodyType() <= REGFEMALE || escort) && actor.roster().team() == gbPlayerNum;
 	// So does a merc's fidget (a stretch, a head turn, a stone tossed): stock plays
 	// it for the mercs the player has not selected and the next order cuts it off.
 	// The server selects nobody, so every merc fidgets now and then.
@@ -975,13 +978,16 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	// A stopped, exhausted tile-wait route can retain a destination it never
 	// reached. Permit a new explicit route only from an ordinary idle stance;
 	// standing traversal preparations (notably HOPFENCE) were excluded above.
-	// Escalated through-people waits must not lend their policy to this request.
-	const bool stoppedTileWait = movement.delayed() && pathSize != 0 && idleStance &&
+	// A player's merc takes a new order in any such wait, also in one with no way
+	// left or one that has come to push through people; the order ends the wait
+	// first (MoveToGridCommand), so its leave does not carry over.
+	const bool ownMerc = actor.roster().team() == gbPlayerNum;
+	const bool stoppedTileWait = movement.delayed() && (pathSize != 0 || ownMerc) && idleStance &&
 		!movement.movementPaused() && !movement.outOfActionPoints() &&
 		!movement.waitingForAction() && !movement.turnActive() &&
 		!movement.continuedPathValid() && !movement.delayedByNetwork() &&
-		(movement.delayedFlags() & DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE) == 0 &&
-		!TileIsOutOfBounds(movement.delayedCauseGrid());
+		(ownMerc || (movement.delayedFlags() & DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE) == 0) &&
+		(ownMerc || !TileIsOutOfBounds(movement.delayedCauseGrid()));
 	if ((movement.delayed() ||
 		(pathSize != 0 && actor.pathing().finalDestinationGrid() != actor.position().gridNo())) &&
 		!stoppedTileWait && !halted && !redirected)

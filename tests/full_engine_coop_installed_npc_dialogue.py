@@ -782,7 +782,7 @@ def follow_to_hideout(probes, guard, server, clients, timeout, evidence):
     wait_for_marker(server, "[dedicated] exit-grid group relocated to (10,1,1)", timeout)
     wait_for_marker(server, "[dedicated] peaceful sector entered (10,1,1)", timeout)
     wait_tactical(server, clients, counts, timeout)
-    wait_for_marker(server, "[dedicated] hideout welcome started", timeout)
+    wait_for_marker(server, "[dedicated] hideout scene started: welcome", timeout)
     probes = [_Probe(client) for client in clients]
     evidence["basement_entered"] = True
     welcome = wait_conversations(probes, guard, lambda r: r[0]["conversation"] != 0 and r[0]["npc_profile"] == CARLOS,

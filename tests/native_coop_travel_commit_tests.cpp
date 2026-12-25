@@ -186,7 +186,35 @@ int main()
 	CoopSession::CoopCampaignGroups observed;
 	CHECK(!CaptureDedicatedCoopCampaignGroups(observed) && observed.groupCount == 1 && observed.groups[0].betweenSectors &&
 		observed.groups[0].arrivalMinutes == 1949 && observed.groups[0].destinationX == 10, "existing live observation sees committed native travel");
-	CHECK(StartDedicatedCoopTravel(identity, 10, 1).code == Code::PreflightRejected && queue.size() == 3, "repeated start never reposts movement");
+	// On the road: the leg under way and its arrival stay, the way after it is new.
+	const auto sectorsOf = [](const TacticalActor& actor) {
+		std::vector<UINT32> sectors;
+		for (const auto* node = actor.strategicPath().head(); node; node = node->pNext) sectors.push_back(node->uiSectorId);
+		return sectors;
+	};
+	const auto waypoints = [&group] {
+		std::vector<int> sectors;
+		for (const auto* node = group.pWaypoints; node; node = node->next) sectors.push_back(node->x + 18 * node->y);
+		return sectors;
+	};
+	const auto sameLeg = [&] {
+		return group.fBetweenSectors && group.ubSectorX == 9 && group.ubNextX == 10 && group.ubNextY == 1 && group.uiArrivalTime == 1949 &&
+			queue.size() == 3 && queue.validate() && first.deployment().isBetweenSectors() && GetWorldTotalSeconds() == 111600 &&
+			GetGameSimulationRandomSource()->checkpoint() == rng;
+	};
+	const auto onward = StartDedicatedCoopTravel(identity, 11, 1);
+	CHECK(onward.code == Code::Started && onward.arrivalMinutes == 1949 && sameLeg() && waypoints() == std::vector<int>{28, 29} &&
+		sectorsOf(first) == std::vector<UINT32>{27, 28, 29} && sectorsOf(second) == sectorsOf(first) &&
+		first.strategicPath().head() != second.strategicPath().head(), "a squad on the road is sent on from the next sector");
+	const auto back = StartDedicatedCoopTravel(identity, 9, 1);
+	CHECK(back.code == Code::Started && sameLeg() && waypoints() == std::vector<int>{28, 27} &&
+		sectorsOf(first) == std::vector<UINT32>{27, 28, 27}, "or turns round there");
+	second.vitals().health() = OKLIFE - 1;
+	CHECK(StartDedicatedCoopTravel(identity, 11, 1).code == Code::PreflightRejected && waypoints() == std::vector<int>{28, 27},
+		"a refused new way leaves the old one");
+	CHECK(StartDedicatedCoopTravel(identity, 10, 1).code == Code::Started && sameLeg() && waypoints() == std::vector<int>{28} &&
+		sectorsOf(second) == std::vector<UINT32>{27, 28}, "and it can always be told to stop at the next sector");
+	second.vitals().health() = 100;
 	if (failures) return 1;
 	// Use the production fixed-step clock and event callback, not direct arrival
 	// state changes. This test-owned-content case contains no NPC/hostile encounter.

@@ -125,7 +125,11 @@ inline CoopCampaignTimeOutcome ValidateCoopCampaignTimeRequest(const CoopCampaig
 {
 	if (!ready || IsZero(peer)) return CoopCampaignTimeOutcome::NotReady;
 	if (!ValidCoopCampaignTimeRequest(request) || !ValidCoopCampaignStatus(status) || request.sessionEpoch != status.sessionEpoch ||
-		request.controlRevision != status.timeControlRevision) return CoopCampaignTimeOutcome::Stale;
+		request.controlRevision > status.timeControlRevision) return CoopCampaignTimeOutcome::Stale;
+	// A stop is never too late: it stands whatever happened since the player saw
+	// the clock. Only a start belongs to the picture it was given on.
+	const bool stops = request.action == CoopCampaignTimeAction::Pause || request.action == CoopCampaignTimeAction::PlayerPause;
+	if (!stops && request.controlRevision != status.timeControlRevision) return CoopCampaignTimeOutcome::Stale;
 	if (peer != status.timeLeader || !status.timeLeaderReady) return CoopCampaignTimeOutcome::NotLeader;
 	if (status.phase != CoopCampaignPhase::Strategic || !worldlessStrategic) return CoopCampaignTimeOutcome::Unavailable;
 	// Pending native decisions hold the clock: an arrival, a Meanwhile scene, or

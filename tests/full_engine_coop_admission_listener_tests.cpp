@@ -4,6 +4,9 @@
 #include "CoopCampaignMap.h"
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
+#include "CoopCampaignTime.h"
+#include "CoopCampaignTravelPreview.h"
+#include "CoopTacticalPreview.h"
 
 #include <SDL3/SDL.h>
 
@@ -1745,6 +1748,105 @@ void TestTacticalQueueSaturationFailsClosed()
 	listener.stop(0);
 }
 
+// A line that stood still for some seconds delivers all its acknowledgements at once.
+void TestBurstAfterAStallKeepsTheTransport()
+{
+	SequentialTokenSource tokens;
+	RejectingExecutionSink sink;
+	FullEngineCoopIngress ingress(tokens, sink);
+	FullEngineCoopAdmissionListener listener(ingress);
+	const AuthorityConfiguration authority = Authority(0x4456);
+	CHECK(ingress.beginAdmissionSession(authority) == FullEngineCoopStartResult::Success,
+		"acknowledgement burst session starts");
+	FullEngineCoopAdmissionListenerConfiguration configuration = ListenerConfiguration(authority);
+	configuration.enableCampaignRequests = true;
+	CHECK(StartListenerOnLoopback(listener, configuration), "acknowledgement burst listener starts");
+	LiveClient client;
+	CHECK(StartClient(client, configuration.endpoint.port) &&
+		PumpManyUntil(listener, {&client}, [&] {
+			return client.events.connected && client.hello.count == 1 && client.campaignBootstrap.count == 1;
+		}), "acknowledgement burst client receives hello");
+	AdmissionResponse peer;
+	CHECK(AdmitAndAcknowledge(listener, client, authority, {&client}, peer),
+		"acknowledgement burst client authenticates");
+
+	std::array<std::uint8_t, CoopTacticalDeltaAckWireSize> acknowledgement{};
+	std::array<std::uint8_t, TacticalIntentHeaderWireSize> intent{};
+	intent.fill(0x5a);
+	bool sent = true;
+	const auto acknowledge = [&](std::uint8_t first, unsigned count) {
+		for (unsigned index = 0; index < count; ++index)
+		{
+			acknowledgement.fill(static_cast<std::uint8_t>(first + index));
+			sent = sent && client.peer->SendMessage(CoopTacticalDeltaAckMessageName,
+				acknowledgement.data(), acknowledgement.size(), client.events.server, false);
+		}
+	};
+	acknowledge(0, 150);
+	sent = sent && client.peer->SendMessage(CoopTacticalIntentMessageName,
+		intent.data(), intent.size(), client.events.server, false);
+	acknowledge(50, 150);
+	// The last frame tells that the listener has read everything before it.
+	std::array<std::uint8_t, CoopTacticalBaselineAckWireSize> last{};
+	last.fill(0x63);
+	sent = sent && client.peer->SendMessage(CoopTacticalBaselineAckMessageName,
+		last.data(), last.size(), client.events.server, false);
+	CHECK(sent && PumpManyUntil(listener, {&client}, [&] {
+		return listener.pendingInboundCount() == 4;
+	}) && !client.events.disconnected && listener.authenticatedPeerCount() == 1,
+		"three hundred acknowledgements at once do not cost the player the connection");
+	FullEngineCoopTacticalInboundMessage queued;
+	const auto next = [&](FullEngineCoopTacticalInboundKind kind, std::size_t size, std::uint8_t byte) {
+		return listener.popInbound(queued) && queued.kind == kind && queued.size == size &&
+			queued.peerIdentity == peer.peerIdentity && std::all_of(queued.bytes.begin(),
+				queued.bytes.begin() + size, [byte](std::uint8_t value) { return value == byte; });
+	};
+	CHECK(next(FullEngineCoopTacticalInboundKind::DeltaAck, acknowledgement.size(), 149) &&
+		next(FullEngineCoopTacticalInboundKind::Intent, intent.size(), 0x5a) &&
+		next(FullEngineCoopTacticalInboundKind::DeltaAck, acknowledgement.size(), 199) &&
+		next(FullEngineCoopTacticalInboundKind::BaselineAck, last.size(), 0x63) &&
+		!listener.popInbound(queued),
+		"the newest acknowledgement before and after an order stays, in that order");
+
+	// The same for what the client asks for every tile under a moving mouse.
+	std::array<std::uint8_t, CoopTacticalPreviewRequestWireSize> preview{};
+	std::array<std::uint8_t, CoopCampaignTravelPreviewRequestWireSize> travel{};
+	std::array<std::uint8_t, CoopCampaignTimeRequestWireSize> time{};
+	time.fill(0x5b);
+	const auto ask = [&](const char* name, auto& request) {
+		for (unsigned index = 0; index < 150; ++index)
+		{
+			request.fill(static_cast<std::uint8_t>(index));
+			sent = sent && client.peer->SendMessage(name, request.data(), request.size(), client.events.server, false);
+		}
+	};
+	ask(CoopTacticalPreviewRequestMessageName, preview);
+	sent = sent && client.peer->SendMessage(CoopCampaignTimeRequestMessageName,
+		time.data(), time.size(), client.events.server, false);
+	ask(CoopTacticalPreviewRequestMessageName, preview);
+	ask(CoopCampaignTravelPreviewRequestMessageName, travel);
+	sent = sent && client.peer->SendMessage(CoopTacticalBaselineAckMessageName,
+		last.data(), last.size(), client.events.server, false);
+	CHECK(sent && PumpManyUntil(listener, {&client}, [&] {
+		return listener.pendingInboundCount() == 1;
+	}) && !client.events.disconnected && listener.authenticatedPeerCount() == 1,
+		"hundreds of questions at once do not cost the player the connection");
+	FullEngineCoopCampaignInboundMessage question;
+	const auto nextQuestion = [&](FullEngineCoopCampaignInboundKind kind, std::size_t size, std::uint8_t byte) {
+		return listener.popCampaignInbound(question) && question.kind == kind && question.size == size &&
+			question.peerIdentity == peer.peerIdentity && std::all_of(question.bytes.begin(),
+				question.bytes.begin() + size, [byte](std::uint8_t value) { return value == byte; });
+	};
+	CHECK(nextQuestion(FullEngineCoopCampaignInboundKind::PreviewRequest, preview.size(), 149) &&
+		nextQuestion(FullEngineCoopCampaignInboundKind::TimeRequest, time.size(), 0x5b) &&
+		nextQuestion(FullEngineCoopCampaignInboundKind::PreviewRequest, preview.size(), 149) &&
+		nextQuestion(FullEngineCoopCampaignInboundKind::TravelPreviewRequest, travel.size(), 149) &&
+		!listener.popCampaignInbound(question),
+		"the newest question of each kind stays, on its own side of an order");
+	DestroyClient(client);
+	listener.stop(0);
+}
+
 void TestTacticalQueueSaturationEvictsDominantProducer()
 {
 	SequentialTokenSource tokens;
@@ -1872,11 +1974,11 @@ void TestTacticalQueueSaturationDoesNotChooseAnEqualVictim()
 		secondPeer.peerIdentity, secondTransport),
 		"second equal-share peer has an authenticated transport");
 
-	std::array<std::uint8_t, CoopTacticalDeltaAckWireSize> firstMessage{};
+	std::array<std::uint8_t, TacticalIntentHeaderWireSize> firstMessage{};
 	std::array<std::uint8_t, CoopTacticalBaselineAckWireSize> secondMessage{};
 	firstMessage.fill(0x74u);
 	secondMessage.fill(0x85u);
-	CHECK(first.peer->SendMessage(CoopTacticalDeltaAckMessageName,
+	CHECK(first.peer->SendMessage(CoopTacticalIntentMessageName,
 			firstMessage.data(), firstMessage.size(), first.events.server,
 			false) &&
 		second.peer->SendMessage(CoopTacticalBaselineAckMessageName,
@@ -1885,7 +1987,7 @@ void TestTacticalQueueSaturationDoesNotChooseAnEqualVictim()
 		PumpManyUntil(listener, {&first, &second}, [&] {
 			return listener.pendingInboundCount() == 2;
 		}), "equal tactical producers each occupy one FIFO slot");
-	CHECK(first.peer->SendMessage(CoopTacticalDeltaAckMessageName,
+	CHECK(first.peer->SendMessage(CoopTacticalIntentMessageName,
 		firstMessage.data(), firstMessage.size(), first.events.server, false),
 		"one equal producer sends at the shared ceiling");
 	CHECK(PumpManyUntil(listener, {&first, &second}, [&] {
@@ -2354,6 +2456,7 @@ int main()
 	TestCampaignQueueSaturationDoesNotChooseAnEqualVictim();
 	TestAuthenticatedTacticalQueueAndTargetedDelivery();
 	TestTacticalQueueSaturationFailsClosed();
+	TestBurstAfterAStallKeepsTheTransport();
 	TestTacticalQueueSaturationEvictsDominantProducer();
 	TestTacticalQueueSaturationDoesNotChooseAnEqualVictim();
 	TestTemporaryOutboundHighWaterRetainsConnection();

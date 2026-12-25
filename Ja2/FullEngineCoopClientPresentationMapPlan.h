@@ -153,6 +153,10 @@ public:
 	// a basement and in caves. Some maps lie on a plateau; stock draws those
 	// that much lower.
 	std::uint8_t playAreaHeight() const noexcept;
+	// Whether the map has an entry point on that side (0 north, 1 east, 2 south,
+	// 3 west): underground that is what makes the edge passable (stock's
+	// UndergroundTacticalTraversalTime).
+	bool entryPointOn(std::uint8_t side) const noexcept;
 
 private:
 	friend FullEngineCoopClientPresentationMapPlanResult

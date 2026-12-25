@@ -1530,6 +1530,59 @@ int main( int, char** )
 		DestroySdlNetPeer( invalidBind );
 	}
 
+	// A line that dies says nothing: how long a peer has been silent can be read,
+	// and an attempt that nobody answers ends by itself.
+	{
+		SdlNetPeer* silentServer = CreateSdlNetPeer();
+		bool silentStarted = false;
+		for ( unsigned int attempt = 0; attempt < 128 && !silentStarted; ++attempt )
+		{
+			g_port = ListenerTestPort(seed, 512, attempt);
+			silentStarted = silentServer->Start(1, SdlNetEndpoint(g_port, "127.0.0.1"));
+		}
+		CHECK(silentStarted, "silence server binds listener" );
+		silentServer->SetMaximumIncomingConnections(1);
+		silentServer->SetTimeout(3000);
+		PeerLog silentLog{ silentServer };
+		RawConn raw;
+		CHECK(silentStarted && ConnectRaw(silentLog, raw), "silent raw client connects" );
+		if (raw.sock)
+		{
+			const ConnectionId peer = raw.onServer;
+			std::uint64_t silent = 0;
+			CHECK(PumpUntil({ &silentLog }, [&] {
+				return silentServer->SilentMilliseconds(peer, silent) && silent >= 300; }),
+				"the silence of a connection grows" );
+			const std::vector<unsigned char> ping = WireFrame(5, {});
+			CHECK(SendRaw(raw, ping) && PumpUntil({ &silentLog }, [&] {
+				return silentServer->SilentMilliseconds(peer, silent) && silent < 300; }),
+				"any word from the other side ends it" );
+			const size_t before = silentLog.ids.size();
+			CHECK(PumpUntil({ &silentLog }, [&] { return LostSince(silentLog, before, peer); }) &&
+				!silentServer->SilentMilliseconds(peer, silent),
+				"a peer that stays silent is lost, and has no silence any more" );
+			NET_DestroyStreamSocket(raw.sock);
+		}
+		silentServer->Shutdown(0);
+		DestroySdlNetPeer(silentServer);
+
+		// 192.0.2.1 is reserved for documentation: nothing answers there. Where the
+		// system knows no way to it the attempt fails at once, which will do as well.
+		SdlNetPeer* nobody = CreateSdlNetPeer();
+		SdlNetEndpoint none;
+		CHECK(nobody->Start(1, none), "client without a server starts" );
+		nobody->SetConnectTimeout(300);
+		PeerLog nobodyLog{ nobody };
+		CHECK(nobody->Connect("192.0.2.1", 60005) && PumpUntil({ &nobodyLog }, [&] {
+			return nobodyLog.Got(SDLNET_CONNECTION_ATTEMPT_FAILED); }, 4000),
+			"an attempt that nobody answers ends after its limit" );
+		CHECK(nobody->Connect("127.0.0.1", 1) && PumpUntil({ &nobodyLog }, [&] {
+			return nobodyLog.ids.size() >= 2; }, 4000),
+			"and the next attempt can start" );
+		nobody->Shutdown(0);
+		DestroySdlNetPeer(nobody);
+	}
+
 	printf( g_failures ? "\n%d FAILURE(S)\n" : "\nALL TESTS PASSED\n", g_failures );
 	SDL_Quit();
 	return g_failures == 0 ? 0 : 1;

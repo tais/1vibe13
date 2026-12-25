@@ -722,6 +722,7 @@ void NotifyJa2TacticalWorldUnloaded() noexcept
 	Ja2TacticalWorldAdapter& adapter = GetJa2TacticalWorldAdapter();
 	adapter.onWorldUnloaded();
 	ResetTacticalReinforcementState();
+	ForgetPendingNonPlayerTeams();
 	SynchronizeLegacyWorldMirrors(adapter.session());
 }
 

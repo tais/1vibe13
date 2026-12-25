@@ -2830,7 +2830,13 @@ void EnemyCapturesPlayerSoldier( TacticalActor *pSoldier )
 		}
 
 		ChangeSoldiersAssignment(pSoldier, ASSIGNMENT_POW);
-		RemoveCharacterFromSquads(pSoldier);
+		// Whoever is on no squad (a patient, say) has a group of their own, which
+		// would stay behind in the lost sector.
+		if (!RemoveCharacterFromSquads(pSoldier) && pSoldier->deployment().groupId())
+		{
+			RemovePlayerFromGroup(pSoldier->deployment().groupId(), pSoldier);
+			pSoldier->deployment().groupId() = 0;
+		}
 
 
 		INT32 itemdropoffgridno = -1;

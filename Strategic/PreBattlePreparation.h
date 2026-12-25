@@ -39,8 +39,15 @@ enum class NativePreBattleEnterResult : std::uint8_t
 };
 enum class NativePreBattleRetreatResult : std::uint8_t
 {
-	Retreated, InvalidContext, NotPermitted, UnsupportedContext, AutoResolveRequired, Failed
+	Retreated, InvalidContext, NotPermitted, UnsupportedContext, AutoResolveRequired, Failed,
+	// The mercs are gone and the militia fight on: autoresolve settles it, as
+	// stock's Retreat button does.
+	RetreatedMilitiaFightsOn
 };
+
+// The army group the militia would go on fighting if the mercs retreat now, or
+// null: no militia there, or no group of the army to fight.
+GROUP* ResolveHeadlessPreBattleMilitiaFight();
 
 bool NativePreBattleUsesTacticalPlacement(const GROUP* battleGroup);
 // Whether the pre-battle panel shows the enemies' number rather than "?":

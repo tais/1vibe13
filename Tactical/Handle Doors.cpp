@@ -147,9 +147,7 @@ ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
 		return ImmediateDoorOpenCloseResult::Rejected;
 	if (const DOOR* door = FindDoorInfoAtGridNo(baseGrid))
 	{
-		if (door->fLocked || door->ubTrapID != NO_TRAP ||
-			door->ubTrapLevel != 0)
-			return ImmediateDoorOpenCloseResult::Rejected;
+		if (door->fLocked) return ImmediateDoorOpenCloseResult::Rejected;
 	}
 	DOOR_STATUS* status = GetDoorStatus(baseGrid);
 	const bool currentlyOpen = !desiredOpen;

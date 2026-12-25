@@ -49,7 +49,7 @@ int main()
 	Expect(Reason::ProjectileActive, [](auto& r) { r.effects.physicsObjects = 1; }, "a flying grenade waits");
 	Expect(Reason::ProjectileActive, [](auto& r) { r.effects.bullets = 1; }, "a bullet in flight waits");
 	Expect(Reason::ExplosionActive, [](auto& r) { r.effects.timedWorldBombs = 1; }, "a timed bomb is not yet supported");
-	Expect(Reason::TimedEffectActive, [](auto& r) { r.effects.smokeEffects = 1; }, "smoke is not yet qualified");
+	Expect(Reason::None, [](auto& r) { r.effects.smokeEffects = 3; r.effects.lightEffects = 1; }, "smoke, fire and flares are saved with the battle");
 	Expect(Reason::AnimationTileActive, [](auto& r) { r.effects.animationTilesPresent = true; }, "a transient tile waits");
 	Expect(Reason::DialogueOrTimerPending, [](auto& r) { r.continuations.dialogueQueued = true; }, "queued dialogue waits");
 	Expect(Reason::DecisionPending, [](auto& r) { r.continuations.surrenderDecision = true; }, "a pending surrender waits");
@@ -74,7 +74,7 @@ int main()
 		auto r = realTime(Hazard::RouteContinuation); r.turn.pendingCombatActions = 1;
 		CHECK(!Ja2TacticalCombatMayStartForSave(r), "an attack under way ends first");
 		r = realTime(Hazard::RouteContinuation); r.effects.smokeEffects = 1;
-		CHECK(!Ja2TacticalCombatMayStartForSave(r), "smoke clears by the clock, which turns would stop");
+		CHECK(Ja2TacticalCombatMayStartForSave(r), "nor does smoke, which the save holds");
 		r = realTime(Hazard::RouteContinuation); r.continuations.dialogueActive = true;
 		CHECK(!Ja2TacticalCombatMayStartForSave(r), "a line is spoken to its end");
 		r = realTime(Hazard::RouteContinuation); r.continuations.arrivalDecision = true;

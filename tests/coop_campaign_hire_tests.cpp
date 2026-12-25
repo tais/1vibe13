@@ -349,7 +349,7 @@ void ReceiptsAndBarriers()
 	CoopCampaignActionRequest travel; travel.sessionEpoch = 1; travel.controlRevision = first.controlRevision; travel.groupsRevision = travel.requestId = 1;
 	travel.group = {1,1}; travel.destinationX = 10; travel.destinationY = 1; unsigned moves = 0;
 	CHECK(actions.submit(travel,actionPeers[0],true,true,true,f.status,groups,[&](const CoopCampaignActionRequest&) { ++moves; return CoopCampaignActionNativeResult{CoopCampaignActionOutcome::Applied,0}; }) &&
-		actions.deliveries()[0].result.outcome == CoopCampaignActionOutcome::Stale && !moves, "hire invalidates a concurrent travel against the same shared barrier");
+		actions.deliveries()[0].result.outcome == CoopCampaignActionOutcome::Applied && moves == 1, "a hire that came first does not stop a squad's order");
 	auto next = f.request(2); CHECK(f.status.consumeTimeControlRevision(next.controlRevision), "separate time control consumes same revision");
 	CHECK(f.authority.submit(next,f.peers[1],true,true,true,f.status,f.economy,f.quotes,apply) && f.authority.deliveries()[1].result.outcome == O::Stale && hires == 1,
 		"time mutation invalidates previously prepared hire");

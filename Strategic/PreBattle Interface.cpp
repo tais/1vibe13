@@ -960,8 +960,11 @@ bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y)
 		if (!actor || !actor->roster().active() || !actor->vitals().health() || actor->deployment().isBetweenSectors() ||
 			actor->deployment().sectorX() != x || actor->deployment().sectorY() != y || actor->deployment().sectorZ() ||
 			AssignmentStaysOutOfBattle(*actor)) continue;
+		// The robot does nothing without somebody on their feet to control it. A
+		// person the squad escorts never fights, and shares the squad's fate.
+		if (AM_A_ROBOT(actor)) continue;
 		GROUP* const group = GetGroup(actor->deployment().groupId());
-		if (actor->vitals().health() >= OKLIFE || (actor->status().flags() & SOLDIER_VEHICLE) || AM_A_ROBOT(actor) || AM_AN_EPC(actor) ||
+		if ((actor->vitals().health() >= OKLIFE && !AM_AN_EPC(actor)) || (actor->status().flags() & SOLDIER_VEHICLE) ||
 			AssignmentUnsupportedInBattle(*actor) || !group || group->fVehicle || GroupHasInTransitDeadOrPOWMercs(group)) return false;
 		++down;
 	}
@@ -1140,6 +1143,8 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	prepared.enemiesKnown = NativePreBattleEnemyCountKnown();
 	if (prepared.enemiesKnown) prepared.enemies = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, ENEMY_TEAM);
 	prepared.militia = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, MILITIA_TEAM);
+	// A choice the server could not carry out is not offered.
+	if (prepared.militia && !ResolveHeadlessPreBattleMilitiaFight()) prepared.actions.retreat = false;
 	prepared.ambushRadiusModifier = gAmbushRadiusModifier;
 	gHeadlessPreBattleActions = prepared.actions;
 	gubSpecialEncounterCodeForEnemyHeli = FALSE;
@@ -1211,15 +1216,17 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 		static_cast<UINT16>(gTacticalStatus.Team[OUR_TEAM].bLastID) >= GetJa2SoldierRepository().capacity()) return Result::InvalidContext;
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
-		const auto* actor = GetJa2SoldierRepository().resolve(i);
+		auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor) return Result::InvalidContext;
 		// Pending hires already carry their landing coordinates and the dead keep
-		// theirs, but native PlayerMercInvolvedInThisCombat excludes both.
+		// theirs, but native PlayerMercInvolvedInThisCombat excludes both. So it
+		// does a robot nobody controls; people the squad escorts come along.
 		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
-			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ())) continue;
+			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ()) ||
+			(AM_A_ROBOT(actor) && !PlayerMercInvolvedInThisCombat(actor))) continue;
 		if (!actor->vitals().health() || AssignmentUnsupportedInBattle(*actor) ||
 			(actor->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) ||
-			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP) || AM_A_ROBOT(actor) || AM_AN_EPC(actor))
+			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP))
 			return Result::UnsupportedContext;
 		if (gHeadlessPreBattleActions.tacticalPlacement && GetEnemyEncounterCode() != ENEMY_AMBUSH_DEPLOYMENT_CODE &&
 			!(actor->featureFlags().secondaryFlags() & SOLDIER_CONCEALINSERTION))
@@ -1269,6 +1276,19 @@ NativePreBattleEnterResult EnterHeadlessPreBattle(NativePreBattleDeployment depl
 	return Result::Entered;
 }
 
+GROUP* ResolveHeadlessPreBattleMilitiaFight()
+{
+	if (!NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, MILITIA_TEAM)) return nullptr;
+	const auto fights = [](const GROUP* group) {
+		return group && group->usGroupTeam == ENEMY_TEAM && group->pEnemyGroup && !group->fBetweenSectors &&
+			group->ubSectorX == gubPBSectorX && group->ubSectorY == gubPBSectorY && !group->ubSectorZ;
+	};
+	if (GROUP* const attacker = ResolvePreBattleGroup(); fights(attacker)) return attacker;
+	for (GROUP* group = gpGroupList; group; group = group->next)
+		if (fights(group)) return group;
+	return nullptr;
+}
+
 NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 {
 	using Result = NativePreBattleRetreatResult;
@@ -1284,23 +1304,24 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 	if (is_networked || gbPlayerNum != OUR_TEAM || gubPBSectorZ ||
 		gubPBSectorX < 1 || gubPBSectorX > 16 || gubPBSectorY < 1 || gubPBSectorY > 16)
 		return Result::UnsupportedContext;
-	// The local button can hand this battle to autoresolve after retreating.
-	// Until that continuation exists on the host, do not abandon the militia.
-	if (NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, MILITIA_TEAM))
-		return Result::AutoResolveRequired;
+	// Stock's button hands the battle to autoresolve when militia stay behind; the
+	// caller does that with the army group they fight.
+	const bool militiaStays = NumNonPlayerTeamMembersInSector(gubPBSectorX, gubPBSectorY, MILITIA_TEAM) != 0;
+	if (militiaStays && !ResolveHeadlessPreBattleMilitiaFight()) return Result::AutoResolveRequired;
 	if (gTacticalStatus.Team[OUR_TEAM].bFirstID > gTacticalStatus.Team[OUR_TEAM].bLastID ||
 		static_cast<UINT16>(gTacticalStatus.Team[OUR_TEAM].bLastID) >= GetJa2SoldierRepository().capacity())
 		return Result::InvalidContext;
 	unsigned involved = 0;
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
-		const auto* actor = GetJa2SoldierRepository().resolve(i);
+		auto* actor = GetJa2SoldierRepository().resolve(i);
 		if (!actor) return Result::InvalidContext;
 		if (!actor->roster().active() || actor->deployment().isBetweenSectors() || AssignmentStaysOutOfBattle(*actor) ||
-			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ())) continue;
+			!CurrentBattleSectorIs(actor->deployment().sectorX(), actor->deployment().sectorY(), actor->deployment().sectorZ()) ||
+			(AM_A_ROBOT(actor) && !PlayerMercInvolvedInThisCombat(actor))) continue;
 		if (!actor->vitals().health() || actor->roster().inSector() || AssignmentUnsupportedInBattle(*actor) ||
 			(actor->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) ||
-			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP) || AM_A_ROBOT(actor) || AM_AN_EPC(actor))
+			(actor->featureFlags().primaryFlags() & SOLDIER_AIRDROP))
 			return Result::UnsupportedContext;
 		auto* group = GetGroup(actor->deployment().groupId());
 		if (!group || !PlayerGroupInvolvedInThisCombat(group)) return Result::InvalidContext;
@@ -1345,7 +1366,7 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 		departures[count++].group = group;
 	}
 	if (!count) return Result::Failed;
-	if (ApplyNativePreBattleRetreatGameplay() || !queue.validate() || GetWorldTotalSeconds() != seconds ||
+	if (ApplyNativePreBattleRetreatGameplay() != militiaStays || !queue.validate() || GetWorldTotalSeconds() != seconds ||
 		IsJa2TacticalWorldLoaded() || GetPendingNewScreen() == MSG_BOX_SCREEN ||
 		!gHeadlessPreBattleActive || GetCurrentScreen() != MAP_SCREEN) return Result::Failed;
 	for (std::size_t i = 0; i < count; ++i)
@@ -1380,6 +1401,7 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 	}
 	ResetHeadlessPreBattle();
 	StopTimeCompression(); PauseGame();
+	if (militiaStays) return Result::RetreatedMilitiaFightsOn;
 	return Result::Retreated;
 }
 

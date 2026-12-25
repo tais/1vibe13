@@ -74,7 +74,9 @@ int main(int argc, char** argv)
 	const bool retreat = argc == 2 && std::strcmp(argv[1], "--retreat") == 0;
 	const bool pendingHire = invasion || retreat || (argc == 2 && std::strcmp(argv[1], "--pending-hire") == 0);
 	const bool loadedSector = argc == 2 && std::strcmp(argv[1], "--loaded-sector") == 0;
-	if (argc > 2 || (argc == 2 && !pendingHire && !loadedSector)) return 2;
+	const bool militiaStays = argc == 2 && std::strcmp(argv[1], "--militia-stays") == 0;
+	const bool meetsSomebody = argc == 2 && std::strcmp(argv[1], "--meets-somebody") == 0;
+	if (argc > 2 || (argc == 2 && !pendingHire && !loadedSector && !militiaStays && !meetsSomebody)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20260922) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -175,6 +177,58 @@ int main(int argc, char** argv)
 			GetPendingNewScreen() != MSG_BOX_SCREEN && LaptopSaveInfo.iCurrentBalance == balance && pendingUnchanged();
 	};
 	DedicatedCoopArrivalState state;
+	if (meetsSomebody)
+	{
+		// The other players stand in a quiet, loaded sector while this squad reaches
+		// one with bloodcats, or with somebody nobody has spoken to. Stock's boxes
+		// for them could not be answered there: the squad arrives once the players are
+		// on the map.
+		CHECK(BindDedicatedCoopArrivalState(state), "arrival state bound");
+		gpGroupList = &defenders; defenders.next = nullptr;
+		const UINT8 ahead = SECTOR(10, 1);
+		auto& there = StrategicMap[CALCULATE_STRATEGIC_INDEX(10, 1)];
+		for (auto& place : gBloodcatPlacements[ahead]) place = {};
+		for (auto& profile : gMercProfiles) { profile.Type = PROFILETYPE_AIM; profile.sSectorX = profile.sSectorY = 0; }
+		SectorInfo[ahead].bBloodCats = 0; SectorInfo[ahead].uiTimeCurrentSectorWasLastLoaded = 0; there.bNameId = BLANK_SECTOR;
+		const auto meets = [&](const char* what, bool expected) {
+			defenders.ubSectorX = 9; defenders.ubSectorY = 1; defenders.ubNextX = 10; defenders.ubNextY = 1;
+			defenders.fBetweenSectors = TRUE; defenders.uiArrivalTime = 1875; defenders.uiTraverseTime = 60;
+			[[maybe_unused]] auto tactical = OverrideCurrentScreen(GAME_SCREEN);
+			fInMapMode = FALSE; SetJa2TacticalWorldSector(5, 5, 0); NotifyJa2TacticalWorldLoaded(1);
+			const auto random = GetGameSimulationRandomSource()->checkpoint();
+			if (expected)
+			{
+				GroupArrivedAtSector(20, TRUE, FALSE);
+				unsigned arrivals = 0;
+				for (const auto* event = queue.head(); event; event = event->next)
+					if (event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == 20) ++arrivals;
+				CHECK(arrivals == 1 && defenders.fBetweenSectors && defenders.uiArrivalTime == 1876 && defenders.ubSectorX == 9 &&
+					DedicatedCoopArrivalWaitsForMap() && GetPendingNewScreen() == NO_PENDING_SCREEN && !state.failure() &&
+					GetGameSimulationRandomSource()->checkpoint() == random, what);
+				DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, 20);
+			}
+			else CHECK(!DedicatedCoopArrivalWaitsForMap(), what);
+			NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1); fInMapMode = TRUE;
+		};
+		auto& person = gMercProfiles[60];
+		person.Type = PROFILETYPE_NPC; person.sSectorX = 10; person.sSectorY = 1; person.bSectorZ = 0;
+		person.bLife = 80; person.bMercStatus = 0; person.ubLastDateSpokenTo = 0; person.ubMiscFlags = 0;
+		meets("somebody unspoken to in the wilderness waits for the map", true);
+		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
+		person.sSectorX = 0;
+		SectorInfo[ahead].bBloodCats = 6;
+		meets("so do the bloodcats of a lair", true);
+		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
+		SectorInfo[ahead].bBloodCats = 0;
+		for (auto& place : gBloodcatPlacements[ahead]) { place.PlacementType = BLOODCAT_PLACEMENT_AMBUSH; place.ubAmbushChance = 20; }
+		meets("and a sector where they may ambush the squad", true);
+		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
+		meets("nothing waits any more on the map", false);
+		UnbindDedicatedCoopArrivalState(state);
+		gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); queue.clear();
+		if (!failures) std::puts("all native arrivals that meet somebody passed");
+		return failures ? 1 : 0;
+	}
 	if (loadedSector)
 	{
 		// Walls 3/3n: the players stand in the quiet, loaded sector the army
@@ -245,6 +299,7 @@ int main(int argc, char** argv)
 	const auto pending = *state.front();
 	CHECK(pending.group == GetJa2StrategicGroupId(80) && pending.dialogGroup == GetJa2StrategicGroupId(20) &&
 		pending.x == 9 && pending.y == 1 && pending.worldSeconds == 112500 && unchanged(), "exact defensive context is deferred without native mutation");
+	if (militiaStays) SectorInfo[SECTOR(9, 1)].ubNumberOfCivsAtLevel[0] = 3;
 	auto& defender = *repository.resolve(0); defender.assignment().fallAsleep();
 	NativePreBattlePreparation report; report.encounterCode = 244;
 	const auto untouched = report;
@@ -300,6 +355,20 @@ int main(int argc, char** argv)
 		CHECK(EnterDedicatedCoopArrivalBattle(pending.id, Deployment::Forced) == Enter::MapUnavailable &&
 			state.size() == 1 && !state.failure() && GetGameSimulationRandomSource()->checkpoint() == preparedRandom && unchanged(),
 			"valid defensive entry reaches the actual missing-map boundary, not an IN_TRANSIT eligibility rejection");
+	if (militiaStays)
+	{
+		// Stock's Retreat button hands the battle to autoresolve when militia stay.
+		CHECK(RetreatFromDedicatedCoopArrivalBattle(pending.id) == Retreat::Retreated && !state.failure() && state.size() == 1 &&
+			!IsHeadlessPreBattleActive() && !state.preparedBattle(), "the mercs retreat though militia stay");
+		const auto* fight = state.front();
+		CHECK(fight && fight->kind == DedicatedCoopArrivalKind::MilitiaBattle && fight->group == GetJa2StrategicGroupId(80) &&
+			!fight->dialogGroup.valid() && fight->x == 9 && fight->y == 1 && fight->z == 0 && fight->worldSeconds == GetWorldTotalSeconds(),
+			"and the militia's own battle comes next, at the same minute");
+		CHECK(state.captureObservation(observation) && !observation.decision && defenders.fBetweenSectors &&
+			(defenders.uiFlags & GROUPFLAG_JUST_RETREATED_FROM_BATTLE) && !attacker.fBetweenSectors && attacker.ubSectorX == 9 &&
+			NumNonPlayerTeamMembersInSector(9, 1, MILITIA_TEAM) == 3 && enemies.ubIntention != PURSUIT,
+			"nobody has to decide it, the squad is on the road, and the army stays to fight the militia");
+	}
 	if (retreat)
 	{
 		const auto firstRecords = gMercProfiles[21].records.usBattlesRetreated;
@@ -379,7 +448,7 @@ int main(int argc, char** argv)
 				"duplicate defensive retreat cannot replay movement, records, enemy pursuit or delayed hire");
 		}
 	}
-	else
+	else if (!militiaStays)
 	{
 		const auto old = GetJa2TacticalEntityId(defender);
 		CHECK(ReleaseJa2TacticalEntity(defender), "release defender identity for stale cache test");

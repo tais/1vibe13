@@ -46,6 +46,7 @@ from full_engine_coop_installed_loot import certify_two_client_loot_views
 from full_engine_coop_installed_drop import certify_two_client_drop
 from full_engine_coop_installed_drop_input import certify_two_client_drop_input
 from full_engine_coop_installed_first_aid import certify_two_client_first_aid
+from full_engine_coop_installed_slow_link import through_slow_link
 
 
 READY_MARKER = "[co-op client] campaign synchronized and ready"
@@ -666,7 +667,7 @@ def client_command(executable: Path, state_root: Path, port: int) -> list[str]:
         str(executable),
         "--coop-client",
         "--coop-server=127.0.0.1",
-        f"--coop-port={port}",
+        f"--coop-port={through_slow_link(port)}",
         f"--coop-state-dir={state_root}",
     ]
 
@@ -705,7 +706,7 @@ def run_smoke(arguments: argparse.Namespace, temporary_root: Path,
         run_roots["client-first"],
         environment,
     )
-    wait_for_marker(first_client, f"[co-op client] no server at 127.0.0.1:{first_port} yet",
+    wait_for_marker(first_client, "[co-op client] no server at 127.0.0.1:",
                     arguments.phase_timeout_seconds)
     server = supervisor.start(
         "server-create",

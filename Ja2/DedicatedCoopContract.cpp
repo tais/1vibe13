@@ -73,13 +73,16 @@ DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId identity,
 		// insurance on renewal, so hide the flag from MercContractHandling.
 		const UINT16 insurance = merc->employment().lifeInsurance();
 		merc->employment().lifeInsurance() = 0;
+		// Somebody else may be saying that they leave: that line takes them off
+		// the team and lets the time go again.
+		const UINT32 queued = DialogueQueueLength();
 		const UINT8 action = length == 1 ? CONTRACT_EXTEND_1_DAY : length == 2 ? CONTRACT_EXTEND_1_WEEK : CONTRACT_EXTEND_2_WEEK;
 		const BOOLEAN handled = MercContractHandling(merc, action);
 		merc->employment().lifeInsurance() = insurance;
 		// The renewal quotes are queued for a talking face the server never
 		// shows; do not let them pause-lock time later.
 		fPausedTimeDuringQuote = FALSE;
-		EmptyDialogueQueue();
+		KeepDialogueQueueHead(queued);
 		if (!handled || merc->employment().endTime() <= before || LaptopSaveInfo.iCurrentBalance >= balance)
 			return handled ? Code::Failed : Code::MercRefuses;
 		return Code::Applied;
@@ -102,6 +105,16 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity) no
 			merc->assignment().current() == ASSIGNMENT_POW ||
 			merc->employment().mercenaryType() == MERC_TYPE__EPC || merc->employment().mercenaryType() == MERC_TYPE__VEHICLE)
 			return Code::MercUnavailable;
+		const UINT32 queued = DialogueQueueLength();
+		// Stock's "Remove Merc" for the dead: their gear lies with the body already,
+		// and until then a recruit's wages go on.
+		if (merc->vitals().health() <= 0)
+		{
+			if (!StrategicRemoveMerc(merc)) return Code::Failed;
+			fPausedTimeDuringQuote = FALSE;
+			KeepDialogueQueueHead(queued);
+			return Code::Applied;
+		}
 		// A merc on the road may go as well, as in stock; the gear stays in the sector
 		// the squad left. An ended contract holds the clock, so a squad that had to
 		// arrive first would never arrive.
@@ -121,7 +134,7 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity) no
 		HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());
 		if (!StrategicRemoveMerc(merc)) return Code::Failed;
 		fPausedTimeDuringQuote = FALSE;
-		EmptyDialogueQueue();
+		KeepDialogueQueueHead(queued);
 		return Code::Applied;
 	}
 	catch (...)

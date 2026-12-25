@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -130,6 +131,7 @@ public:
 			rejectNext = false;
 			return false;
 		}
+		if (peer == full) return false;
 		try
 		{
 			messages.push_back(SentMessage{
@@ -144,6 +146,7 @@ public:
 	}
 
 	bool rejectNext = false;
+	PeerIdentity full{};		// this player's connection takes nothing
 	std::vector<SentMessage> messages;
 };
 
@@ -498,6 +501,147 @@ void TestDeltaRingForcesResync()
 		FullEngineCoopServerSessionResult::Success &&
 		session.peerPhase(peer) == CoopTacticalPeerPhase::Active,
 		"fresh replacement ACK completes recovery after delta eviction");
+}
+
+// A line with a long round trip that also stands still for a while: with 40 deltas
+// a second, 200 of them wait for their acknowledgement. The player stays in step.
+void TestSlowLineStaysInStep()
+{
+	const auto session = std::make_unique<FullEngineCoopServerSession>();
+	RecordingSink sink;
+	const PeerIdentity peer = Identity(0x34);
+	CHECK(session->beginSession(331) == FullEngineCoopServerSessionResult::Success &&
+		session->connectPeer(peer) == FullEngineCoopServerSessionResult::Success &&
+		session->beginWorld(16, 1, 1) == FullEngineCoopServerSessionResult::Success,
+		"slow line fixture starts");
+	CHECK(session->stageBaseline(peer, Snapshot(16, 1), 1) == FullEngineCoopServerSessionResult::Success &&
+		session->flush(sink).messagesSent == 1, "slow line baseline is on its way");
+	const CoopTacticalBaseline baseline = DecodeBaseline(sink.messages.back());
+	std::uint64_t revision = 1;
+	const auto publish = [&](unsigned count) {
+		bool published = true;
+		for (unsigned index = 0; index < count; ++index)
+		{
+			published = published && session->publishDelta(EmptyDelta(16), ++revision, 1) ==
+				FullEngineCoopServerSessionResult::Success;
+			(void)session->flush(sink);
+		}
+		return published;
+	};
+	sink.messages.clear();
+	CHECK(publish(200) && session->peerPhase(peer) == CoopTacticalPeerPhase::AwaitingBaselineAck,
+		"a battle that moves on does not outrun the baseline of a slow player");
+	const CoopTacticalBaselineAckBytes joined = BaselineAckBytes(baseline, peer);
+	CHECK(session->acknowledgeBaseline(peer, joined.data(), joined.size()) ==
+		FullEngineCoopServerSessionResult::Success &&
+		session->peerPhase(peer) == CoopTacticalPeerPhase::Active,
+		"the late baseline acknowledgement still counts");
+	while (session->flush(sink).messagesSent != 0) {}
+	CoopTacticalPeerReplicationState state;
+	CHECK(session->peerState(peer, state) && state.inFlightDeltas == 200 && sink.messages.size() == 200,
+		"everything published in the meantime follows at once");
+	CHECK(publish(56) && session->peerState(peer, state) &&
+		state.inFlightDeltas == MaximumCoopTacticalInFlightDeltas &&
+		publish(1) && session->peerState(peer, state) &&
+		state.inFlightDeltas == MaximumCoopTacticalInFlightDeltas,
+		"the window has an end");
+	const CoopTacticalDeltaAckBytes newest = DeltaAckBytes(DecodeDelta(sink.messages.back()), peer);
+	CHECK(session->acknowledgeDelta(peer, newest.data(), newest.size()) ==
+		FullEngineCoopServerSessionResult::Success &&
+		session->flush(sink).messagesSent == 1 && session->peerState(peer, state) &&
+		state.inFlightDeltas == 1 && state.phase == CoopTacticalPeerPhase::Active,
+		"one acknowledgement of the newest clears the whole window");
+	CHECK(publish(static_cast<unsigned>(MaximumCoopTacticalDeltaHistory) + 1) &&
+		session->deltaHistorySize() == MaximumCoopTacticalDeltaHistory &&
+		session->peerPhase(peer) == CoopTacticalPeerPhase::ResyncRequired,
+		"a player who falls out of the history gets a baseline");
+}
+
+// A player whose connection takes nothing more does not hold up the other one.
+void TestFullConnectionHoldsUpOnlyItsPlayer()
+{
+	const auto session = std::make_unique<FullEngineCoopServerSession>();
+	RecordingSink sink;
+	const PeerIdentity silent = Identity(0x21), playing = Identity(0x61);
+	const std::array<CoopTacticalActorAssignment, 2> assignments{{{{1, 1}, silent}, {{2, 1}, playing}}};
+	CHECK(session->beginSession(361) == FullEngineCoopServerSessionResult::Success &&
+		session->connectPeer(silent) == FullEngineCoopServerSessionResult::Success &&
+		session->connectPeer(playing) == FullEngineCoopServerSessionResult::Success &&
+		session->beginWorld(18, 1, 1) == FullEngineCoopServerSessionResult::Success &&
+		session->replaceAssignments(assignments.data(), assignments.size()) ==
+			FullEngineCoopServerSessionResult::Success, "full connection fixture starts two players");
+	const std::vector<CoopInventorySlotSummary> slots{{0, 991, 1, 85, CoopInventorySlotSupport::OrdinarySwappable}};
+	const auto reaches = [&](std::size_t messages) {
+		sink.messages.clear();
+		const auto flushed = session->flush(sink);
+		return flushed.result == FullEngineCoopServerSessionResult::Success && flushed.backpressured &&
+			flushed.messagesSent == messages && sink.messages.size() == messages &&
+			std::all_of(sink.messages.begin(), sink.messages.end(),
+				[&](const SentMessage& message) { return message.peer == playing; });
+	};
+	sink.full = silent;
+	CHECK(session->stageBaseline(silent, Snapshot(18, 1, 2), 1) == FullEngineCoopServerSessionResult::Success &&
+		session->stageBaseline(playing, Snapshot(18, 1, 2), 1) == FullEngineCoopServerSessionResult::Success &&
+		reaches(1), "the other player's battle still arrives");
+	if (sink.messages.empty()) return;
+	const auto ack = BaselineAckBytes(DecodeBaseline(sink.messages.front()), playing);
+	CHECK(session->acknowledgeBaseline(playing, ack.data(), ack.size()) == FullEngineCoopServerSessionResult::Success,
+		"the other player joins the battle");
+	sink.full = {};
+	sink.messages.clear();
+	CHECK(session->flush(sink).messagesSent == 1, "the silent player's battle leaves later");
+	if (sink.messages.empty()) return;
+	const auto late = BaselineAckBytes(DecodeBaseline(sink.messages.front()), silent);
+	CHECK(session->acknowledgeBaseline(silent, late.data(), late.size()) == FullEngineCoopServerSessionResult::Success,
+		"the silent player joins the battle");
+	sink.full = silent;
+	CHECK(session->publishDelta(EmptyDelta(18), 2, 1) == FullEngineCoopServerSessionResult::Success &&
+		reaches(1), "changes still arrive");
+	sink.full = {};
+	CHECK(session->flush(sink).messagesSent == 1, "the silent player's change leaves later");
+	sink.full = silent;
+	for (const auto& assignment : assignments)
+		CHECK(session->stageInventory(assignment.peerIdentity, assignment.actor, 1, true, slots) ==
+			FullEngineCoopServerSessionResult::Success, "both players' own things change");
+	CHECK(reaches(1), "the other player's own things still arrive");
+	sink.full = {};
+	CHECK(session->flush(sink).messagesSent == 1, "the silent player's own things leave later");
+	sink.full = silent;
+	CHECK(session->recordReceipt(Receipt(silent, 1, 361, 18, 2, 1)) == FullEngineCoopServerSessionResult::Success &&
+		session->recordReceipt(Receipt(playing, 1, 361, 18, 2, 1)) == FullEngineCoopServerSessionResult::Success &&
+		reaches(1), "answers to orders still arrive");
+}
+
+// The window also has an end in bytes, and one delta larger than it still goes out.
+void TestInFlightDeltaBytesAreBounded()
+{
+	std::size_t deltaBytes = 0;
+	const auto check = [&deltaBytes](std::size_t limit, std::size_t expected) {
+		FullEngineCoopServerSessionConfiguration configuration;
+		configuration.maximumInFlightDeltaBytesPerPeer = limit;
+		const auto session = std::make_unique<FullEngineCoopServerSession>(configuration);
+		RecordingSink sink;
+		const PeerIdentity peer = Identity(0x36);
+		CHECK(session->beginSession(341) == FullEngineCoopServerSessionResult::Success &&
+			session->connectPeer(peer) == FullEngineCoopServerSessionResult::Success &&
+			session->beginWorld(16, 1, 1) == FullEngineCoopServerSessionResult::Success,
+			"byte window fixture starts");
+		MakePeerLive(*session, sink, peer, Snapshot(16, 1));
+		sink.messages.clear();
+		for (std::uint64_t revision = 2; revision <= 4; ++revision)
+			CHECK(session->publishDelta(EmptyDelta(16), revision, 1) ==
+				FullEngineCoopServerSessionResult::Success, "byte window delta publishes");
+		CHECK(session->flush(sink).messagesSent == expected && session->flush(sink).messagesSent == 0,
+			"the window stops at its bytes");
+		if (sink.messages.empty()) return;
+		deltaBytes = sink.messages.front().bytes.size();
+		const CoopTacticalDeltaAckBytes ack = DeltaAckBytes(DecodeDelta(sink.messages.back()), peer);
+		CHECK(session->acknowledgeDelta(peer, ack.data(), ack.size()) ==
+			FullEngineCoopServerSessionResult::Success && session->flush(sink).messagesSent == 1,
+			"an acknowledgement makes room again");
+	};
+	check(1, 1);
+	check(2 * deltaBytes, 2);
 }
 
 void TestCumulativeDeltaAckAndReceiptOrdering()
@@ -1329,24 +1473,52 @@ void TestOwnerInventoryIsolationAndReplacement()
 		session.stageInventory(owner, {1, 1}, 1, true, privateSlots) == FullEngineCoopServerSessionResult::StaleContext &&
 		session.hasInventoryRevision(owner, {1, 1}, 2),
 		"same-revision total-only/kind-only/status/mode conflicts and backward revisions preserve staged truth");
-	CHECK(session.stageInventory(owner, {1, 1}, 3, true, changedSlots) == FullEngineCoopServerSessionResult::Success &&
-		!session.hasInventoryRevision(owner, {1, 1}, 2),
+	// Somebody takes a pile ten tiles away: the mark goes, the revision stands,
+	// and an order that names it stays good while the new marks are on their way.
+	CoopOwnerInventorySnapshot marked;
+	marked.actor = {1, 1};
+	marked.inventoryRevision = 2;
+	marked.usesNewInventory = true;
+	marked.slots = privateSlots;
+	marked.nearbyLootTruncated = false;
+	const auto stagedMarks = [&](std::vector<CoopNearbyLootMarker> marks) {
+		marked.nearbyLoot = std::move(marks);
+		return session.stageInventory(owner, marked);
+	};
+	marked.groundGrid = 200;
+	marked.groundLevel = 0;
+	CHECK(stagedMarks({}) == FullEngineCoopServerSessionResult::InvalidContext,
+		"another tile is another revision");
+	marked.inventoryRevision = 3;
+	sink.messages.clear();
+	CHECK(stagedMarks({{201, 0, false}}) == FullEngineCoopServerSessionResult::Success &&
+		!session.hasInventoryRevision(owner, {1, 1}, 3) && stagedMarks({{202, 0, false}}) == FullEngineCoopServerSessionResult::Success &&
+		!session.hasInventoryRevision(owner, {1, 1}, 3) && session.flush(sink).messagesSent == 1 &&
+		session.hasInventoryRevision(owner, {1, 1}, 3),
+		"marks that change before the revision went out do not make it known");
+	CHECK(stagedMarks({}) == FullEngineCoopServerSessionResult::Success && session.hasInventoryRevision(owner, {1, 1}, 3) &&
+		session.flush(sink).messagesSent == 1 && session.hasInventoryRevision(owner, {1, 1}, 3) &&
+		stagedMarks({}) == FullEngineCoopServerSessionResult::Success && session.flush(sink).messagesSent == 0,
+		"marks alone go out once under a revision that stays good all the while");
+	sink.messages.clear();
+	CHECK(session.stageInventory(owner, {1, 1}, 4, true, changedSlots) == FullEngineCoopServerSessionResult::Success &&
+		!session.hasInventoryRevision(owner, {1, 1}, 3),
 		"new private revision immediately revokes old token without a public delta");
 	sink.rejectNext = true;
-	CHECK(session.flush(sink).backpressured && !session.hasInventoryRevision(owner, {1, 1}, 3),
+	CHECK(session.flush(sink).backpressured && !session.hasInventoryRevision(owner, {1, 1}, 4),
 		"failed enqueue never grants a private swap token");
-	CHECK(session.flush(sink).messagesSent == 1 && session.hasInventoryRevision(owner, {1, 1}, 3),
+	CHECK(session.flush(sink).messagesSent == 1 && session.hasInventoryRevision(owner, {1, 1}, 4),
 		"retry enqueues the exact latest private replacement once");
 	CoopOwnerInventorySnapshot resourceReplacement;
 	CHECK(sink.messages.size() == 1 && sink.messages[0].peer == owner &&
 		DecodeCoopOwnerInventorySnapshot(sink.messages[0].bytes.data(), sink.messages[0].bytes.size(),
 			resourceReplacement) == CoopInventoryCodecResult::Success &&
-		resourceReplacement.inventoryRevision == 3 && resourceReplacement.slots == changedSlots &&
+		resourceReplacement.inventoryRevision == 4 && resourceReplacement.slots == changedSlots &&
 		resourceReplacement.slots[0].firstCondition == privateSlots[0].firstCondition,
 		"new-revision total-only replacement reaches only its owner with exact metrics and unchanged first status");
-	CHECK(session.stageInventory(owner, {1, 1}, 4, true, privateSlots) == FullEngineCoopServerSessionResult::Success &&
+	CHECK(session.stageInventory(owner, {1, 1}, 5, true, privateSlots) == FullEngineCoopServerSessionResult::Success &&
 		session.disconnectPeer(owner) == FullEngineCoopServerSessionResult::Success &&
-		!session.hasInventoryRevision(owner, {1, 1}, 3), "disconnect clears pending and sent private state");
+		!session.hasInventoryRevision(owner, {1, 1}, 4), "disconnect clears pending and sent private state");
 	sink.messages.clear();
 	CHECK(session.flush(sink).messagesSent == 0, "disconnected private bytes cannot flush to another peer");
 	CHECK(session.connectPeer(owner) == FullEngineCoopServerSessionResult::Success, "private owner reconnects");
@@ -1425,6 +1597,9 @@ int main()
 	TestConfigurationLifecycleAndAssignments();
 	TestBaselineAckGatingAndCatchup();
 	TestDeltaRingForcesResync();
+	TestSlowLineStaysInStep();
+	TestInFlightDeltaBytesAreBounded();
+	TestFullConnectionHoldsUpOnlyItsPlayer();
 	TestCumulativeDeltaAckAndReceiptOrdering();
 	TestReceiptReplayAndCapacity();
 	TestCommittedPeerRetirementFreesCapacityExactly();

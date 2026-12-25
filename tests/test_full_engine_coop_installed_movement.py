@@ -217,6 +217,17 @@ class MovementEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(movement.MovementFailure, "disjoint actor ownership"):
             movement._require_two_owners(observed)
 
+    def test_a_merc_changing_hands_is_waited_for(self):
+        both, settled = [state(), state()], [state(), state()]
+        settled[1]["assigned"] = [[1, 1], [2, 1]]
+        with patch.object(movement, "_states", side_effect=[both, both, settled]), \
+                patch.object(movement.time, "sleep"):
+            self.assertIs(movement._settled_owners([], movement.time.monotonic() + 60, None), settled)
+        with patch.object(movement, "_states", return_value=both), \
+                patch.object(movement, "OWNERSHIP_SETTLE_SECONDS", 0):
+            with self.assertRaisesRegex(movement.MovementFailure, "disjoint actor ownership"):
+                movement._settled_owners([], movement.time.monotonic() + 60, None)
+
     def certification_fixture(self):
         first = state()
         second_actor = copy.deepcopy(first["actors"][0])

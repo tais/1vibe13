@@ -7867,6 +7867,17 @@ UINT16 TotalPoints( OBJECTTYPE * pObj )
 	return( usPoints );
 }
 
+// The last object of a stack is used up. The stack loses it too: a count that
+// is smaller than the list behind it is refused elsewhere. Of a single object
+// only the count goes, and the caller deletes it.
+static void DropUsedUpObject( OBJECTTYPE * pObj )
+{
+	if ( pObj->ubNumberOfObjects > 1 )
+		pObj->RemoveObjectAtIndex( pObj->ubNumberOfObjects - 1 );
+	else
+		pObj->ubNumberOfObjects--;
+}
+
 UINT16 UseKitPoints( OBJECTTYPE * pObj, UINT16 usPoints, TacticalActor *pSoldier )
 {
 	// start consuming from the last kit in, so we end up with fewer fuller kits rather than
@@ -7904,7 +7915,7 @@ UINT16 UseKitPoints( OBJECTTYPE * pObj, UINT16 usPoints, TacticalActor *pSoldier
 			usPoints -= (*pObj)[bLoop]->data.objectStatus * 100 / max( 1, (100 - Item[pObj->usItem].percentstatusdrainreduction) );   // was /((100-reduction)/100) == /0 for reduction 1..100
 			(*pObj)[bLoop]->data.objectStatus = 0;
 
-			pObj->ubNumberOfObjects--;
+			DropUsedUpObject( pObj );
 		}
 		/*
 		// SANDRO - heh, this is not very right solution.. in second case, the percentstatusdrainreduction should be taken into account too
@@ -14648,7 +14659,7 @@ BOOLEAN UseTotalMedicalKitPoints( TacticalActor * pSoldier, UINT16 usPointsToCon
 					usPointsToConsume -= (*pObj)[bLoop]->data.objectStatus * 100 / max( 1, (100 - Item[pObj->usItem].percentstatusdrainreduction) );   // was /(100-reduction)/100 -> /0 at reduction>=100 and near-zero result
 					(*pObj)[bLoop]->data.objectStatus = 0;
 
-					pObj->ubNumberOfObjects--;
+					DropUsedUpObject( pObj );
 				}
 			}
 			// check if pocket/hand emptied..update inventory, then update panel
@@ -15497,7 +15508,7 @@ BOOLEAN DeductBulletViaExternalFeeding(TacticalActor* pSoldier, OBJECTTYPE * pOb
 
 		if ( (*pObjExtMag)[lastobjinstack]->data.ubShotsLeft == 0 )
 		{
-			pObjExtMag->ubNumberOfObjects--;
+			DropUsedUpObject( pObjExtMag );
 
 			if ( !pObjExtMag->exists() )
 			{

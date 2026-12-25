@@ -884,9 +884,21 @@ bool TacticalActorInteractions::beginGivingItem(
 		target->position().gridNo() != targetGrid ||
 		target->position().level() != actor.position().level())
 	{
+		// Somebody of the script finds nobody where the merc stood: VerifyGiveItem
+		// put the thing on the ground, and the scene goes on as if it was given.
+		const bool scripted = pendingObject != nullptr && actor.roster().team() != gbPlayerNum && actor.identity().profile() != NO_PROFILE &&
+			actor.pendingItem().object() == nullptr && !target;
 		UnSetEngagedInConvFromPCAction(&actor);
 		actor.pendingItem().clearObject();
 		releaseUi(actor);
+		if (scripted)
+		{
+			// What lies there was a copy of what is still in the pocket.
+			OBJECTTYPE& pocket = actor.inventory()[actor.pendingAction().inventorySlot()];
+			if (pocket.exists()) DeleteObj(&pocket);
+			actor.pendingAction().clearAction();
+			TriggerNPCWithGivenApproach(actor.identity().profile(), APPROACH_DONE_GIVING_ITEM, TRUE);
+		}
 		return false;
 	}
 

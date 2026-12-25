@@ -31,7 +31,7 @@ bool operator==(const CoopInventorySlotSummary& left,
 		left.support == right.support && left.statusKind == right.statusKind &&
 		left.resourceTotal == right.resourceTotal;
 }
-bool operator==(const CoopOwnerInventorySnapshot& left,
+bool SameCoopInventoryBesidesNearbyLoot(const CoopOwnerInventorySnapshot& left,
 	const CoopOwnerInventorySnapshot& right) noexcept
 {
 	return left.sessionEpoch == right.sessionEpoch && left.worldGeneration == right.worldGeneration &&
@@ -39,7 +39,12 @@ bool operator==(const CoopOwnerInventorySnapshot& left,
 		left.owner == right.owner && left.actor == right.actor &&
 		left.usesNewInventory == right.usesNewInventory && left.slots == right.slots &&
 		left.groundGrid == right.groundGrid && left.groundLevel == right.groundLevel &&
-		left.groundItemsTruncated == right.groundItemsTruncated && left.groundItems == right.groundItems &&
+		left.groundItemsTruncated == right.groundItemsTruncated && left.groundItems == right.groundItems;
+}
+bool operator==(const CoopOwnerInventorySnapshot& left,
+	const CoopOwnerInventorySnapshot& right) noexcept
+{
+	return SameCoopInventoryBesidesNearbyLoot(left, right) &&
 		left.nearbyLoot == right.nearbyLoot && left.nearbyLootTruncated == right.nearbyLootTruncated;
 }
 bool operator==(const CoopGroundItemSummary& left, const CoopGroundItemSummary& right) noexcept

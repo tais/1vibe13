@@ -106,6 +106,27 @@ public:
 		return {};
 	}
 
+	// A stop pressed while an earlier order of this player is still under way
+	// is kept until that order's answer is here; the clock would run on for all
+	// of a slow line's round trip. Only a stop the player sees a reason for:
+	// Space on a stopped clock starts it, and a second Space must not undo that.
+	void keepStop(Control control, const CoopSession::CoopCampaignStatus& status) noexcept
+	{
+		stop_ = running(status) && !status.playerPaused && (control == Control::Toggle || control == Control::Pause);
+		stopControl_ = control;
+	}
+	void dropStop() noexcept { stop_ = false; }
+	// The kept stop, once: `pending` while the earlier order is unanswered,
+	// `allowed` as for request().
+	std::optional<CoopSession::CoopCampaignTimeAction> keptStop(
+		const CoopSession::CoopCampaignStatus& status, bool allowed, bool pending) noexcept
+	{
+		if (!stop_ || pending) return {};
+		stop_ = false;
+		if (!running(status)) return {};
+		return request(stopControl_, status, allowed);
+	}
+
 	// The row of stock's TimeCompression text table to show: the level while
 	// running, "Paused" (row 0) otherwise (DisplayCompressMode).
 	static std::size_t speedText(const CoopSession::CoopCampaignStatus& status) noexcept
@@ -130,6 +151,8 @@ private:
 
 	std::uint64_t session_ = 0;
 	std::int8_t resume_ = FiveMinutes;
+	Control stopControl_ = Control::Toggle;
+	bool stop_ = false;
 };
 
 // Whether the local player may use the map's time controls: the ready time

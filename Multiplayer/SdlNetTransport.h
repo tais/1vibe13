@@ -206,6 +206,13 @@ public:
 
 	void SetMaximumIncomingConnections(std::uint16_t maximum);
 	void SetTimeout(unsigned milliseconds);
+	// A line that swallows every packet leaves an attempt open for as long as the
+	// operating system keeps trying, often over a minute. Zero leaves it to that.
+	void SetConnectTimeout(unsigned milliseconds) noexcept;
+	// How long this connection has brought nothing. The other side sends a
+	// keepalive every five seconds, so more than that says something.
+	bool SilentMilliseconds(
+		ConnectionId connection, std::uint64_t& milliseconds) const noexcept;
 	void CloseConnection(ConnectionId connection, bool notifyPeer);
 
 	void AttachFileTransfer(SdlNetFileTransfer& transfer);

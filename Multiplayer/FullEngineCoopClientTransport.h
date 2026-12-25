@@ -81,6 +81,8 @@ struct FullEngineCoopClientTransportConfiguration
 	// listener, so it cannot accept a self-connection or legacy arena traffic.
 	ja2::mp::net::SdlNetEndpoint serverEndpoint;
 	unsigned timeoutMilliseconds = 120000;
+	// Limit on the attempt itself; see SdlNetPeer::SetConnectTimeout.
+	unsigned connectTimeoutMilliseconds = 15000;
 	// May narrow the physical callback FIFO for constrained embeddings. The
 	// immutable SDL parser batch remains the hard 16-slot capacity, so a smaller
 	// configured queue retains explicit fail-closed overload semantics.
@@ -161,6 +163,8 @@ public:
 
 	bool running() const noexcept { return running_; }
 	bool connected() const noexcept { return connected_; }
+	// Zero while there is no connection.
+	std::uint64_t silentMilliseconds() const noexcept;
 	std::size_t pendingInboundCount() const noexcept { return inboundCount_; }
 	FullEngineCoopClientTransportFailure lastFailure() const noexcept
 	{

@@ -13,6 +13,12 @@ bool CaptureDedicatedCoopConversation(std::uint32_t conversation,
 
 // True while the native talk panel is open.
 bool DedicatedCoopTalkPanelOpen() noexcept;
+// The open panel's two profiles in one value.
+std::uint32_t DedicatedCoopTalkPanelParties() noexcept;
+// Takes down, as stock's Done does, an open panel that cannot be shown to the
+// players: its person left the sector or died, or stock found nobody to speak to
+// and paired the person with themselves. Waits for the last spoken line.
+bool CloseDedicatedCoopUnansweredPanel() noexcept;
 
 // Preflight for a co-op Talk intent: peaceful realtime (no combat), no open
 // talk panel (merc chatter may play; the stock start queues behind it), an

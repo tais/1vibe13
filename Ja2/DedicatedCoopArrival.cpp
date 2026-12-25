@@ -89,11 +89,12 @@ bool ArrivesOnceAt(const GROUP& group, std::uint32_t minute) noexcept
 }
 
 // No player group (alive, unconscious or empty vehicle) stands in the sector.
+// Stock leaves out a group of prisoners or the dead wherever it looks for one.
 bool NoPlayerGroupInSector(std::uint8_t x, std::uint8_t y) noexcept
 {
-	for (const GROUP* group = gpGroupList; group; group = group->next)
+	for (GROUP* group = gpGroupList; group; group = group->next)
 		if (group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors &&
-			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ) return false;
+			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ && !GroupHasInTransitDeadOrPOWMercs(group)) return false;
 	return true;
 }
 
@@ -121,6 +122,8 @@ bool ValidBattleEntryPaths(const CoopSession::CoopCampaignGroups& groups) noexce
 	{
 		const auto& group = groups.groups[i];
 		if (group.betweenSectors || group.x != gubPBSectorX || group.y != gubPBSectorY || group.z != gubPBSectorZ) continue;
+		// Their own group may have stayed where the prisoners or the dead were lost.
+		if (GROUP* const native = ResolveJa2StrategicGroup(group.id); native && GroupHasInTransitDeadOrPOWMercs(native)) continue;
 		if (group.vehicle || group.transportationMask != FOOT) return false;
 		for (std::size_t j = group.firstMember; j < group.firstMember + group.memberCount; ++j)
 		{
@@ -328,6 +331,13 @@ bool PostponeDedicatedCoopArrivalForMap(GROUP* group) noexcept
 		static_cast<unsigned>(group->uiArrivalTime));
 	std::fflush(stdout);
 	return true;
+}
+
+bool DedicatedCoopArrivalJoinsLoadedBattle(const GROUP* group) noexcept
+{
+	return bound && group && group->usGroupTeam != OUR_TEAM && IsJa2TacticalWorldLoaded() &&
+		gTacticalStatus.fEnemyInSector && gbWorldSectorZ == 0 && group->ubSectorZ == 0 &&
+		group->ubSectorX == gWorldSectorX && group->ubSectorY == gWorldSectorY;
 }
 
 bool DedicatedCoopArrivalWaitsForMap() noexcept
@@ -664,6 +674,8 @@ DedicatedCoopArrivalRetreatResult RetreatFromDedicatedCoopArrivalBattle(std::uin
 	}
 	try
 	{
+		GROUP* const attacker = ResolveHeadlessPreBattleMilitiaFight();
+		const StrategicGroupId attackers = attacker ? GetJa2StrategicGroupId(attacker->ubGroupID) : StrategicGroupId{};
 		const auto retreated = RetreatHeadlessPreBattle();
 		if (!random->healthy() || retreated == NativePreBattleRetreatResult::Failed)
 		{
@@ -678,12 +690,28 @@ DedicatedCoopArrivalRetreatResult RetreatFromDedicatedCoopArrivalBattle(std::uin
 			case NativePreBattleRetreatResult::NotPermitted: return Result::NotPermitted;
 			case NativePreBattleRetreatResult::AutoResolveRequired: return Result::AutoResolveRequired;
 			case NativePreBattleRetreatResult::Retreated: break;
+			case NativePreBattleRetreatResult::RetreatedMilitiaFightsOn: break;
 			default: bound->failure_ = "invalid native battle retreat result"; return Result::Failed;
 		}
+		const auto battle = bound->decisions_[0];
 		bound->decisions_[0] = {}; bound->count_ = 0;
 		bound->battlePreparation_ = {}; bound->preparedGroups_ = {};
 		bound->battlePreparationStarted_ = bound->battlePrepared_ = false;
 		bound->battleStage_ = CoopSession::CoopCampaignArrivalStage::Pending;
+		if (retreated == NativePreBattleRetreatResult::RetreatedMilitiaFightsOn)
+		{
+			// The militia's own battle comes next, at the same minute.
+			if (!attackers.valid() || !ResolveJa2StrategicGroup(attackers))
+			{
+				bound->failure_ = "the militia's enemies were gone after the retreat";
+				return Result::Failed;
+			}
+			auto& fight = bound->decisions_[0];
+			fight = battle;
+			fight.kind = DedicatedCoopArrivalKind::MilitiaBattle;
+			fight.group = attackers; fight.dialogGroup = {};
+			bound->count_ = 1;
+		}
 		return Result::Retreated;
 	}
 	catch (...)

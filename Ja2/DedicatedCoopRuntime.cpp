@@ -136,6 +136,15 @@ constexpr auto OfflineInterruptGrace = std::chrono::seconds(30);
 // After this long offline, a player's mercs are lent to the players who are
 // here (a client relaunch or a short drop stays within it).
 constexpr auto OfflineLendGrace = std::chrono::seconds(45);
+// A client sends something every five seconds. After this long without a word the
+// player counts as gone; the client gives up on such a line sooner and comes back.
+constexpr unsigned SilentPlayerMilliseconds = 45000;
+// Sooner than that the player still has their seat, but not the campaign's clock:
+// nobody else could stop it. Longer than a bad line's pauses with what they hold up.
+constexpr std::uint64_t SilentTimeLeaderMilliseconds = 12000;
+// What the players agreed on goes ahead without the answer to somebody's last
+// order when that answer cannot leave: their line is dead, or they are not back.
+constexpr auto CampaignAnswerGrace = std::chrono::seconds(5);
 constexpr auto DialogueStallLimit = std::chrono::seconds(60);
 constexpr auto PauseLockStallLimit = std::chrono::seconds(60);
 // Interrupts resolve within the action that raised them; a merc who has been
@@ -147,6 +156,10 @@ constexpr auto NobodyTurnLimit = std::chrono::seconds(2);
 // Stock auto-bandage finishes once no medic can treat anyone (its "complete");
 // a session that never gets there is ended rather than holding the clock.
 constexpr auto AutoBandageStallLimit = std::chrono::seconds(120);
+// A script's scene in which nobody has moved, spoken or given for so long ends.
+constexpr auto SceneStallLimit = std::chrono::seconds(15);
+// A return to the map waits so long for somebody of a script with a gift.
+constexpr auto NpcGiftPatience = std::chrono::seconds(20);
 
 // The stock tactical clock: compression is forced to 1x on the game screen; a
 // pause lock (a native modal sequence) is never overridden.
@@ -1188,7 +1201,9 @@ struct DedicatedCoopRuntime::Impl
 	bool publishConversation() noexcept
 	{
 		const bool open = DedicatedCoopTalkPanelOpen();
-		const bool opened = open && !talkPanelWasOpen;
+		// The panel of another pair in the same place is a panel of its own.
+		const std::uint32_t parties = open ? DedicatedCoopTalkPanelParties() : 0;
+		const bool opened = open && (!talkPanelWasOpen || parties != talkPanelParties);
 		if (opened)
 		{
 			if (lastConversation == UINT32_MAX)
@@ -1197,7 +1212,9 @@ struct DedicatedCoopRuntime::Impl
 				return false;
 			}
 			conversation = ++lastConversation;
+			conversationInitiator = {};
 		}
+		talkPanelParties = parties;
 		if (!open) { conversation = 0; conversationInitiator = {}; }
 		// The initiator left: the panel is for whoever commands its merc, who
 		// is lent out after OfflineLendGrace.
@@ -1212,6 +1229,13 @@ struct DedicatedCoopRuntime::Impl
 		if (!open || !CaptureDedicatedCoopConversation(conversation, conversationInitiator, captured)) captured = {};
 		// Stock closes the panel before the person's question opens.
 		if (const auto* question = DedicatedCoopNpcQuestion()) captured = *question;
+		// Nobody sees a panel whose person has left or speaks to themselves, so
+		// nobody would ever close it. Once the last line is out it goes.
+		if (open && !captured.conversation && CloseDedicatedCoopUnansweredPanel())
+		{
+			std::printf("[dedicated] talk panel closed: no two parties; panel=%u\n", static_cast<unsigned>(conversation));
+			std::fflush(stdout);
+		}
 		// A panel opened by an accepted Talk intent for exactly this pair belongs
 		// to that player; one opened by native gameplay has no initiator.
 		if (opened && captured.conversation)
@@ -1474,7 +1498,17 @@ struct DedicatedCoopRuntime::Impl
 		}
 		const auto& leader = campaignStatusLedger.value().timeLeader;
 		if (CoopSession::IsZero(leader) || !campaignTimePeerReady(leader))
+		{
 			(void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);
+			return;
+		}
+		std::uint64_t silent = 0;
+		if (!IsTimeBeingCompressed() || !tactical->listener.silentMilliseconds(leader, silent) ||
+			silent < SilentTimeLeaderMilliseconds) return;
+		if (TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0) == FALSE) return;
+		std::printf("[dedicated] time stops: no word from the time leader for %llu ms\n",
+			static_cast<unsigned long long>(silent));
+		std::fflush(stdout);
 	}
 
 	bool reconcileCampaignTimePeers() noexcept
@@ -1991,13 +2025,12 @@ struct DedicatedCoopRuntime::Impl
 		if (IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != gbPlayerNum)
 			return drop("the players' turn ended first", L"Nobody retreated: your turn ended first.");
 		const auto field = captureSecuredSectorEvidence();
-		bool delivered = true;
-		for (const auto& delivery : campaignActionAuthority.deliveries()) delivered = delivered && !delivery.pending;
+		const bool delivered = campaignAnswersSent();
 		if (field.tacticalActionsPending || field.interruptPending || field.bulletsPending || field.explosionsPending ||
 			field.dialogueActive || field.dialogueQueued || field.triggerTimerPending || field.autoResolveActive ||
 			field.autoResolvePending || field.meanwhileActive || field.meanwhilePending || field.tacticalTraversal ||
 			field.autoBandageActive || field.boxingActive || field.saveLoadActive || field.uiTransitionPending ||
-			field.customTimerPending || !delivered || !freshAssignmentBaselineBoundary())
+			field.customTimerPending || !delivered || !ordersSettled())
 		{
 			if (!retreatWaitLogged)
 			{
@@ -2149,6 +2182,10 @@ struct DedicatedCoopRuntime::Impl
 			if (tactical->listener.sendToPeer(delivery.peer.identity, CoopSession::CoopCampaignActionResultMessageName, bytes.data(), bytes.size()))
 				campaignActionAuthority.delivered(i);
 		}
+		// Whatever waited for these answers waits anew next time.
+		const auto& left = campaignActionAuthority.deliveries();
+		if (std::none_of(left.begin(), left.end(), [](const auto& delivery) noexcept { return delivery.pending; }))
+			campaignAnswerHeldSince = {};
 		return true;
 	}
 
@@ -2230,8 +2267,8 @@ struct DedicatedCoopRuntime::Impl
 
 	// A shot preview (10.8): answered at once to the asking peer only, from the
 	// live world, changing nothing. A malformed request, a second one from the
-	// same peer in one frame (an honest client keeps one in flight) and an
-	// answer the transport cannot take now are dropped; the client asks again.
+	// same peer in one frame (the listener keeps only the newest of a burst) and
+	// an answer the transport cannot take now are dropped; the client asks again.
 	void answerTacticalPreview(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers>& answered,
 		std::size_t& answeredCount) noexcept
@@ -2665,6 +2702,7 @@ struct DedicatedCoopRuntime::Impl
 		configuration.enableCampaignRequests = true;
 		configuration.endpoint = ja2::mp::net::SdlNetEndpoint(
 			options.coopPort, options.coopBindAddress.c_str());
+		configuration.timeoutMilliseconds = SilentPlayerMilliseconds;
 		configuration.maximumConnections =
 			static_cast<std::uint16_t>(CoopSession::MaximumAuthorityPeers * 2);
 		configuration.campaignBootstrap.protocolVersion =
@@ -2784,7 +2822,21 @@ struct DedicatedCoopRuntime::Impl
 			return false;
 		}
 
-		campaignResult = boot.checkpoint(GetWorldTotalMin());
+		const auto saved = boot.checkpoint(GetWorldTotalMin(), !required);
+		if (!saved && !required && boot.state() != DedicatedCampaignBootState::Poisoned)
+		{
+			// A full disk, say. The committed save still stands and the game goes on;
+			// the players must know, for a stop now loses what they did since.
+			std::fprintf(stderr, "[dedicated] optional save failed: %s: %s\n",
+				DedicatedCampaignBootErrorName(saved.error), CampaignBootDetail(saved));
+			ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE,
+				L"%s", L"The server could not save the campaign (is its disk full?). The last save is still good.");
+			lastEligibility = DedicatedCheckpointEligibilityReason::None;
+			nextCheckpointAttempt = Clock::now() + checkpointInterval;
+			if (restartListener) (void)startAdmission();
+			return false;
+		}
+		campaignResult = saved;
 		if (!campaignResult)
 		{
 			fail(DedicatedCoopRuntimeError::CheckpointFailed,
@@ -2843,26 +2895,37 @@ struct DedicatedCoopRuntime::Impl
 				std::printf("[dedicated] pause autosave committed at world minute %u; clients reconnect\n",
 					static_cast<unsigned>(minute));
 			else if (!fatal)
-				std::printf("[dedicated] pause autosave skipped: %s\n",
-					DedicatedCheckpointEligibilityReasonName(lastEligibility));
+				std::printf("[dedicated] pause autosave skipped: %s\n", lastEligibility == DedicatedCheckpointEligibilityReason::None
+					? "not written" : DedicatedCheckpointEligibilityReasonName(lastEligibility));
 		}
 		std::fflush(stdout);
 	}
 
-	bool freshAssignmentBaselineBoundary() const noexcept
+	// Every order is carried out and no message of a player waits here. What is
+	// still on its way to them is no obstacle: over a slow line something always
+	// is while anybody walks, and over a dead one for two minutes. A fresh
+	// baseline replaces it, and a connection that closes takes nothing along that
+	// the next one does not bring again.
+	bool ordersSettled() const noexcept
 	{
-		if (tactical == nullptr || !tacticalCommandsDrained() ||
-			(tacticalContext != nullptr &&
-				tacticalContext->runtimeMessages().queued() != 0))
+		return tactical != nullptr && tacticalCommandsDrained() &&
+			(tacticalContext == nullptr || tacticalContext->runtimeMessages().queued() == 0) &&
+			tactical->server.drainState().ordersSettled();
+	}
+
+	// The answers to the players' last campaign orders are on their way.
+	bool campaignAnswersSent() noexcept
+	{
+		const auto& deliveries = campaignActionAuthority.deliveries();
+		if (std::none_of(deliveries.begin(), deliveries.end(),
+			[](const auto& delivery) noexcept { return delivery.pending; }))
 		{
-			return false;
+			campaignAnswerHeldSince = {};
+			return true;
 		}
-		const CoopSession::FullEngineCoopTacticalServerDrainState drain =
-			tactical->server.drainState();
-		return drain.inboundMessages == 0 &&
-			drain.receiptObligationsCleared() &&
-			drain.peersAwaitingReplication == 0 &&
-			drain.inFlightDeltas == 0;
+		const auto now = Clock::now();
+		if (campaignAnswerHeldSince == Clock::time_point{}) campaignAnswerHeldSince = now;
+		return now - campaignAnswerHeldSince >= CampaignAnswerGrace;
 	}
 
 	bool reconcileWorldParticipants() noexcept
@@ -2895,7 +2958,7 @@ struct DedicatedCoopRuntime::Impl
 				worldParticipantCount == 0 ? nullptr : worldParticipants.data(),
 				worldParticipantCount,
 				eligibleCount == 0 ? nullptr : eligible.data(), eligibleCount,
-				!assignmentsPublished || freshAssignmentBaselineBoundary(),
+				!assignmentsPublished || ordersSettled(),
 				staged, stagedCount);
 		switch (result)
 		{
@@ -3573,6 +3636,7 @@ struct DedicatedCoopRuntime::Impl
 	std::uint32_t conversation = 0, lastConversation = 0;
 	CoopSession::PeerIdentity conversationInitiator{};
 	bool talkPanelWasOpen = false;
+	std::uint32_t talkPanelParties = 0;
 	const char* lastCampaignEconomyDiagnostic = nullptr;
 	const char* lastCampaignQuotesDiagnostic = nullptr;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> campaignEconomyDeliveries{}, campaignQuotesDeliveries{};
@@ -3668,6 +3732,7 @@ struct DedicatedCoopRuntime::Impl
 	std::uint32_t securedSector = 0;
 	std::uint32_t lastSecuredSector = 0;
 	bool returnToMapRequested = false;
+	Clock::time_point campaignAnswerHeldSince{};
 	bool returnWaitLogged = false;
 	// The loaded sector was entered peacefully (no battle was won in it).
 	bool sectorSecuredByEntry = false;
@@ -3679,7 +3744,17 @@ struct DedicatedCoopRuntime::Impl
 	// The pending traversal is the deferred Omerta hideout cutscene; once
 	// relocated it owes the stock surface edits and Carlos's welcome.
 	bool hideoutTraversal = false;
-	bool hideoutWelcomePending = false;
+	// Fatima has opened the trapdoor in A10: stock's edits of that map are owed
+	// once it is unloaded, whether or not the squad went down with them.
+	bool hideoutSurfaceOwed = false;
+	// The sector was secured and an enemy turned up in it: until a fight begins
+	// nothing else can prove that it is won again.
+	bool reopenedWithoutCombat = false;
+	// A script's scene that holds the clock while nobody moves in it.
+	std::uint32_t sceneMovement = 0;
+	Clock::time_point sceneStillSince{};
+	// Somebody of a script on the way with a gift holds a return for so long.
+	Clock::time_point giftSince{};
 	DedicatedCoopExitGridPlan exitGrid{};
 	// An accepted retreat out of the loaded battle (runBattleRetreat).
 	DedicatedCoopExitGridPlan retreat{};
@@ -3690,13 +3765,57 @@ struct DedicatedCoopRuntime::Impl
 	bool autoBandageStopRequested = false;
 	Clock::time_point autoBandageStarted{};
 
-	DedicatedCoopPostCombatReturnEvidence captureSecuredSectorEvidence() const noexcept
+	// Stock's fade-out down to the hideout edits A10 once it is unloaded.
+	void settleHideoutSurface() noexcept
+	{
+		if (TakeDedicatedCoopHideoutRequest()) hideoutSurfaceOwed = true;
+		if (!hideoutSurfaceOwed || IsJa2TacticalWorldLoaded()) return;
+		hideoutSurfaceOwed = false;
+		ApplyDedicatedCoopHideoutSurfaceChanges();
+	}
+
+	void tellHideoutOpen() noexcept
+	{
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+			L"The way down is open now. Leave the sector and come back to use it.");
+	}
+
+	// A scene ends for good when somebody in it is killed or cannot get there.
+	// Stock's player loads a game then; here the clock would stand still for good.
+	void releaseStalledScene() noexcept
+	{
+		std::uint32_t movement = 0;
+		const auto now = Clock::now();
+		if (!DedicatedCoopSceneHoldsClock(movement)) { sceneStillSince = {}; return; }
+		if (sceneStillSince == Clock::time_point{} || movement != sceneMovement)
+		{
+			sceneMovement = movement;
+			sceneStillSince = now;
+			return;
+		}
+		if (now - sceneStillSince < SceneStallLimit) return;
+		ReleaseDedicatedCoopScene();
+		sceneStillSince = {};
+		std::printf("[dedicated] a scene nobody can finish was ended\n");
+		std::fflush(stdout);
+	}
+
+	DedicatedCoopPostCombatReturnEvidence captureSecuredSectorEvidence() noexcept
 	{
 		DedicatedCoopPostCombatReturnEvidence evidence =
 			CapturePostCombatReturnEvidence(true, postCombatReturnArmed);
 		// A peacefully entered sector has no won battle: its hostile-free state,
-		// checked by the same evidence, is the proof instead.
-		if (sectorSecuredByEntry) evidence.lastBattleWon = true;
+		// checked by the same evidence, is the proof instead. So it is after an
+		// enemy who was gone again before any fight.
+		if (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector) reopenedWithoutCombat = false;
+		if (sectorSecuredByEntry || reopenedWithoutCombat) evidence.lastBattleWon = true;
+		// A gift on its way is part of a scene that leaving would cut short.
+		if (!DedicatedCoopNpcGiftUnderWay()) giftSince = {};
+		else
+		{
+			if (giftSince == Clock::time_point{}) giftSince = Clock::now();
+			if (Clock::now() - giftSince < NpcGiftPatience) evidence.tacticalActionsPending = true;
+		}
 		// Stock's "won" is still the last battle's until this one begins.
 		if (bloodcatBattle && HostileBloodcatsPresent() != FALSE) evidence.enemiesRemaining = true;
 		return evidence;
@@ -4352,9 +4471,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	if (!impl_->pumpTactical(context, *this)) return;
 	if (impl_->meanwhile.acknowledged())
 	{
-		for (const auto& delivery : impl_->campaignActionAuthority.deliveries())
-			if (delivery.pending) return;
-		if (!impl_->freshAssignmentBaselineBoundary()) return;
+		if (!impl_->campaignAnswersSent()) return;
+		if (!impl_->ordersSettled()) return;
 		const auto* notice = impl_->meanwhile.pending();
 		if (!notice || CompleteDedicatedCoopMeanwhile(notice->id) != DedicatedCoopMeanwhileResult::Applied)
 			impl_->fail(DedicatedCoopRuntimeError::InvalidState, "campaign.meanwhile.skip", impl_->meanwhile.failure());
@@ -4366,9 +4484,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	{
 		// Queue every retained campaign receipt before closing transport. Native
 		// unloading must not invalidate the publication captured by pumpTactical.
-		for (const auto& delivery : impl_->campaignActionAuthority.deliveries())
-			if (delivery.pending) return;
-		if (!impl_->freshAssignmentBaselineBoundary()) return;
+		if (!impl_->campaignAnswersSent()) return;
+		if (!impl_->ordersSettled()) return;
 		const auto* notice = impl_->battleNotice.pending();
 		if (!notice || !impl_->stopAdmissionForPostCombatReturn()) return;
 		if (CompleteDedicatedCoopBattleNotice(notice->id) != DedicatedCoopBattleNoticeResult::Applied)
@@ -4630,15 +4747,15 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			}
 			impl_->securedSector = ++impl_->lastSecuredSector;
 			impl_->returnToMapRequested = false;
+			if (impl_->reopenedWithoutCombat) impl_->sectorSecuredByEntry = true;
+			impl_->reopenedWithoutCombat = false;
 			impl_->starterMission = StarterMissionState::PeacefulTactical;
 			std::printf("[dedicated] co-op sector secured; peaceful tactical play (%u)\n",
 				impl_->securedSector);
 			std::fflush(stdout);
-			if (impl_->hideoutWelcomePending)
+			if (const char* const scene = StartDedicatedCoopHideoutScene())
 			{
-				impl_->hideoutWelcomePending = false;
-				std::printf("[dedicated] hideout welcome %s\n",
-					StartDedicatedCoopHideoutWelcome() ? "started" : "skipped (Carlos absent)");
+				std::printf("[dedicated] hideout scene started: %s\n", scene);
 				std::fflush(stdout);
 			}
 		}
@@ -4666,6 +4783,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 	if (impl_->starterMission == StarterMissionState::PeacefulTactical)
 	{
+		impl_->releaseStalledScene();
 		// The campaign clock runs at the tactical rate, as in stock, so wounds
 		// bleed, bandages take, breath returns and schedules move. It holds for
 		// any pending campaign decision or notice, an ended contract, the end of
@@ -4685,7 +4803,9 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			RunDedicatedCoopTacticalClock();
 		// The stock hideout cutscene fired: take the squad that followed Fatima
 		// down through the checkpointed traversal instead of the native fade.
-		if (!impl_->returnToMapRequested && TakeDedicatedCoopHideoutRequest())
+		const bool hideoutRequested = TakeDedicatedCoopHideoutRequest();
+		if (hideoutRequested) impl_->hideoutSurfaceOwed = true;
+		if (hideoutRequested && !impl_->returnToMapRequested)
 		{
 			DedicatedCoopExitGridPlan plan;
 			const auto code = PlanDedicatedCoopScriptedTraversal(DedicatedCoopGroupNearestToProfile(FATIMA),
@@ -4702,8 +4822,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 					unsigned(plan.x), unsigned(plan.y), unsigned(plan.z), plan.memberCount);
 			}
 			else
+			{
 				std::printf("[dedicated] hideout traversal refused (%u); the exit grid stays for the players\n",
 					static_cast<unsigned>(code));
+				impl_->tellHideoutOpen();
+			}
 			std::fflush(stdout);
 		}
 		// Miguel's "leave the hideout" action: the squad goes back up to A10 the
@@ -4741,6 +4864,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			impl_->securedSector = 0;
 			impl_->returnToMapRequested = false;
 			impl_->sectorSecuredByEntry = false;
+			impl_->reopenedWithoutCombat = true;
+			if (impl_->hideoutTraversal) impl_->tellHideoutOpen();
 			impl_->exitGridPending = false;
 			impl_->hideoutTraversal = false;
 			impl_->starterMission = StarterMissionState::Playable;
@@ -4770,9 +4895,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		impl_->returnWaitLogged = false;
 		// Queue every retained campaign receipt before closing transport, then
 		// freeze ingress at a fresh-baseline boundary like a battle notice.
-		for (const auto& delivery : impl_->campaignActionAuthority.deliveries())
-			if (delivery.pending) return;
-		if (!impl_->freshAssignmentBaselineBoundary()) return;
+		if (!impl_->campaignAnswersSent()) return;
+		if (!impl_->ordersSettled()) return;
 		if (impl_->exitGridPending)
 		{
 			// The accepted plan must still describe this exact world: otherwise
@@ -4781,6 +4905,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			if (ReplanDedicatedCoopTraversal(impl_->exitGrid, fresh) != DedicatedCoopExitGridCode::Planned ||
 				!SameDedicatedCoopExitGridPlan(fresh, impl_->exitGrid))
 			{
+				if (impl_->hideoutTraversal) impl_->tellHideoutOpen();
 				impl_->exitGridPending = false;
 				impl_->hideoutTraversal = false;
 				impl_->returnToMapRequested = false;
@@ -4804,7 +4929,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		const DedicatedCoopPostCombatReturnStep next =
 			EvaluateDedicatedCoopPostCombatReturnStep(
 				DedicatedCoopPostCombatReturnReady(rechecked),
-				impl_->freshAssignmentBaselineBoundary());
+				impl_->ordersSettled());
 		if (next == DedicatedCoopPostCombatReturnStep::ResumePlayable)
 		{
 			// The unload proof regressed after ingress was frozen. Restore the
@@ -4830,8 +4955,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// A10 once it is unloaded: the crate moves off the trapdoor tile and the
 		// trapdoor shows. Here, before the checkpoint, so a resume from it (a
 		// crash in the basement) keeps them; the unload happens once.
-		if (impl_->exitGridPending && impl_->hideoutTraversal)
-			ApplyDedicatedCoopHideoutSurfaceChanges();
+		// The way down stays open for whoever did not go along with Fatima, too.
+		impl_->settleHideoutSurface();
 		impl_->holdAdmissionAfterWorldDrain = true;
 		if (!impl_->beginWorldDrain()) return;
 		return;
@@ -4881,7 +5006,6 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		if (impl_->exitGridPending)
 		{
 			impl_->exitGridPending = false;
-			const bool hideout = impl_->hideoutTraversal;
 			impl_->hideoutTraversal = false;
 			const DedicatedCoopExitGridPlan& plan = impl_->exitGrid;
 			const bool edge = plan.edge != NoDedicatedCoopEdge;
@@ -4903,8 +5027,6 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			}
 			StrategicGroupId moved{};
 			const auto relocated = ApplyDedicatedCoopExitGridRelocation(impl_->exitGrid, moved);
-			if (relocated == DedicatedCoopExitGridCode::Planned && hideout)
-				impl_->hideoutWelcomePending = true;
 			if (relocated != DedicatedCoopExitGridCode::Planned)
 			{
 				std::printf("[dedicated] exit-grid relocation refused (%u); the group stays on the map\n",
@@ -4918,7 +5040,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			std::fflush(stdout);
 			// Stock's tactical traversal takes five minutes before the adjacent
 			// sector loads (AllMercsHaveWalkedOffSector, surface).
-			if (edge)
+			if (edge && impl_->exitGrid.z == 0)
 				WarpGameTime((GetWorldTotalMin() + 5) * 60 - GetWorldTotalSeconds(), WARPTIME_PROCESS_TARGET_TIME_FIRST);
 			const auto entered = enterSector(moved);
 			if (entered != DedicatedCoopSectorEntryCode::Entered &&
@@ -4986,7 +5108,10 @@ DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId 
 	if (!impl_ || impl_->error != DedicatedCoopRuntimeError::None || !impl_->campaignEntered ||
 		impl_->starterMission != StarterMissionState::StrategicIdle || impl_->worldDraining ||
 		!impl_->tactical || impl_->tactical->server.worldActive() || impl_->selfRetirementActive ||
-		impl_->arrivalDecisions.front())
+		impl_->arrivalDecisions.front() ||
+		// The minutes a crossing takes can bring a lost sector or a scene, which
+		// both players read on the map first.
+		DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending())
 		return Code::HostUnavailable;
 	const Code result = EnterDedicatedCoopSector(group);
 	if (result == Code::EntryFailed)
@@ -5003,6 +5128,7 @@ DedicatedCoopSectorEntryCode DedicatedCoopRuntime::enterSector(StrategicGroupId 
 	impl_->minimumControllableActors = 1;
 	impl_->postCombatReturnArmed = true;
 	impl_->sectorSecuredByEntry = result == Code::Entered;
+	impl_->reopenedWithoutCombat = false;
 	impl_->starterActorArrivalDeadline = Clock::now() + StarterActorArrivalTimeout;
 	std::printf(result == Code::Entered ? "[dedicated] peaceful sector entered (%d,%d,%d)\n" :
 		"[dedicated] hostile sector entered (%d,%d,%d)\n", gWorldSectorX, gWorldSectorY, gbWorldSectorZ);

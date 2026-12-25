@@ -78,6 +78,8 @@ public:
 	virtual FullEngineCoopCampaignScratchCommitResult commitAndLoad(
 		const CoopCampaignSyncMetadata& metadata) noexcept = 0;
 	virtual void abort() noexcept = 0;
+	// The checkpoint committed last is this very one, whatever transfer brought it.
+	virtual bool holds(const CoopCampaignSyncMetadata& metadata) const noexcept = 0;
 };
 
 // send() must copy or enqueue the complete frame before returning. false is

@@ -2368,6 +2368,9 @@ BOOLEAN OBJECTTYPE::Load( HWFILE hFile )
 			}
 		}
 	}
+	// Saves from before UseKitPoints kept count and list together hold used-up
+	// objects behind the counted ones.
+	if (ubNumberOfObjects != 0 && objectStack.size() > ubNumberOfObjects) objectStack.resize(ubNumberOfObjects);
 	RemoveProhibitedAttachments(NULL, this, (*this).usItem);
 	return TRUE;
 }
@@ -7178,7 +7181,8 @@ template<class Ar> static void XferTacticalStatus(
 	ar.boolean(s.fGoingToEnterDemo);
 	ar.boolean(s.fNOTDOLASTDEMO);
 	ar.boolean(s.fMultiplayer);
-	for (i = 0; i < NUM_CIV_GROUPS; ++i) ar.boolean(s.fCivGroupHostile[i]);
+	// Not a yes or no: 2 and 3 are "will be hostile" and "hostile".
+	for (i = 0; i < NUM_CIV_GROUPS; ++i) ar.u8(s.fCivGroupHostile[i]);
 	ar.u8 (s.ubLastBattleSectorX);
 	ar.u8 (s.ubLastBattleSectorY);
 	ar.boolean(s.fLastBattleWon);

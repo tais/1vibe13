@@ -140,10 +140,12 @@ FullEngineCoopCampaignSyncClient::receiveMetadata(
 
 	FullEngineCoopCampaignScratchBeginResult begun =
 		FullEngineCoopCampaignScratchBeginResult::StorageFailure;
+	bool held = false;
 	{
 		ScratchCallbackGuard guard(inCallback_);
 		if (hasMetadata_) scratch_.abort();
-		begun = scratch_.begin(incoming);
+		held = scratch_.holds(incoming);
+		if (!held) begun = scratch_.begin(incoming);
 	}
 	metadata_ = incoming;
 	hasMetadata_ = true;
@@ -152,6 +154,17 @@ FullEngineCoopCampaignSyncClient::receiveMetadata(
 	previousChunkChecksum_ = 0;
 	previousChunkSize_ = 0;
 	pendingOutbound_ = {};
+	if (held)
+	{
+		// The connection dropped and came back, and the server still has the
+		// checkpoint this client committed before. Several megabytes stay where
+		// they are.
+		nextExpectedOffset_ = incoming.transfer.totalSize;
+		state_ = FullEngineCoopCampaignSyncClientState::CommitPending;
+		failureReason_ = CoopCampaignSyncFailureReason::None;
+		return queueResult(CoopCampaignSyncResultStatus::Committed,
+			CoopCampaignSyncFailureReason::None);
+	}
 	if (begun != FullEngineCoopCampaignScratchBeginResult::Success)
 	{
 		const CoopCampaignSyncFailureReason reason = begun ==

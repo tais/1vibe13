@@ -18219,29 +18219,34 @@ BOOLEAN PutMercInAwakeState( TacticalActor *pSoldier )
 			}
 		}
 
-		// set merc awake
-		pSoldier->assignment().wakeUp();
-
-		// HEADROCK HAM 3.6: Merc hasn't been working all this time, so let's reset his assignment start time. This
-		// will squash an exploit, and is a bit more realistic anyway.
-		pSoldier->assignment().lastChangeMinute() = GetWorldTotalMin();
-
-		// refresh panels
-		fCharacterInfoPanelDirty = TRUE;
-		fTeamPanelDirty = TRUE;
-
-		// determine if merc is being forced to stay awake
-		if ( pSoldier->vitals().maximumBreath() < BREATHMAX_PRETTY_TIRED )
-		{
-			pSoldier->assignment().forceAwake();
-		}
-		else
-		{
-			pSoldier->assignment().releaseForcedAwake();
-		}
+		WakeMercForOrders( *pSoldier );
 	}
 
 	return( TRUE );
+}
+
+void WakeMercForOrders( TacticalActor& soldier )
+{
+	// set merc awake
+	soldier.assignment().wakeUp();
+
+	// HEADROCK HAM 3.6: Merc hasn't been working all this time, so let's reset his assignment start time. This
+	// will squash an exploit, and is a bit more realistic anyway.
+	soldier.assignment().lastChangeMinute() = GetWorldTotalMin();
+
+	// refresh panels
+	fCharacterInfoPanelDirty = TRUE;
+	fTeamPanelDirty = TRUE;
+
+	// determine if merc is being forced to stay awake
+	if ( soldier.vitals().maximumBreath() < BREATHMAX_PRETTY_TIRED )
+	{
+		soldier.assignment().forceAwake();
+	}
+	else
+	{
+		soldier.assignment().releaseForcedAwake();
+	}
 }
 
 BOOLEAN IsThereASoldierInThisSector( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ )

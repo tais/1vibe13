@@ -143,6 +143,9 @@ public:
 			"release acknowledges only the exact captured native attack");
 		++attackReleases;
 	}
+	void wakeForOrder(TacticalEntityId actor) noexcept override { ++wakes; lastWoken = actor; }
+	int wakes = 0;
+	TacticalEntityId lastWoken{};
 	bool prepareReloadWeapon(
 		TacticalEntityId actor,
 		ReloadWeaponCommand& command) const noexcept override
@@ -755,9 +758,10 @@ void TestTranslatesSupportedIntentVocabulary()
 	CHECK(host.execute(Intent(4, StopTacticalIntent{})) ==
 		TacticalIntentExecutionDisposition::Retained,
 		"stop enters the retained command inbox");
+	CHECK(live.wakes == 4 && live.lastWoken == ActorOne, "a merc's own orders wake them first");
 	CHECK(host.execute(Intent(5, EndTurnTacticalIntent{})) ==
-		TacticalIntentExecutionDisposition::Retained,
-		"end turn enters the retained command inbox");
+		TacticalIntentExecutionDisposition::Retained && live.wakes == 4,
+		"end turn enters the retained command inbox and wakes nobody");
 	CHECK(host.execute(Intent(6, AimedFirearmAttackTacticalIntent{
 		ActorTwo, 4})) == TacticalIntentExecutionDisposition::Retained,
 		"aimed firearm attack enters the retained command inbox");
@@ -1705,7 +1709,7 @@ void TestInterruptAuthorityAndPassTranslation()
 
 	CHECK(host.execute(Intent(1, PassInterruptTacticalIntent{44})) ==
 			TacticalIntentExecutionDisposition::Retained &&
-		commands.submissionCount == 1,
+		commands.submissionCount == 1 && active.wakes == 0,
 		"eligible assigned actor can retain one exact interrupt pass");
 	const PassInterruptCommand* pass = std::get_if<PassInterruptCommand>(
 		&commands.submissions[0].command);

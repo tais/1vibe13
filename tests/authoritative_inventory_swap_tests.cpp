@@ -569,9 +569,17 @@ int main(int argc, char** argv)
 	CHECK(!PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, sentinel),
 		"an attachment that is not ordinary itself rejects without implicit graph operations");
 	pocket[0]->attachments.front().initialize();
-	pocket.ubNumberOfObjects = 2; pocket.objectStack.resize(2);
-	CHECK(!PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, sentinel), "hand capacity rejects partial-stack movement");
-	pocket.ubNumberOfObjects = 1; pocket.objectStack.resize(1);
+	// As with stock's cursor: the hand takes what it holds of a stack, the rest stays.
+	const OBJECTTYPE oneKit = pocket;
+	pocket.ubNumberOfObjects = 3; pocket.objectStack.resize(3);
+	for (int kit = 0; kit < 3; ++kit) pocket[kit]->data.objectStatus = static_cast<INT16>(90 - kit);
+	CHECK(PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, command) &&
+		dispatch(command).status == SimulationCommandDispatchStatus::Applied &&
+		hand.usItem == FIRSTAIDKIT && hand.ubNumberOfObjects == 1 && hand.objectStack.size() == 1 && hand[0]->data.objectStatus == 90 &&
+		pocket.usItem == FIRSTAIDKIT && pocket.ubNumberOfObjects == 2 && pocket.objectStack.size() == 2 &&
+		pocket[0]->data.objectStatus == 89 && IsJa2TacticalWorldIntegrityValid(), "one of three kits goes to the hand");
+	CHECK(!PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, sentinel), "a hand that holds one takes no part of a stack");
+	hand.initialize(); pocket = oneKit; actor.actionPoints().current() = 20;
 	actor.service().beginProvidingTo(SoldierID{1});
 	CHECK(!PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, sentinel), "active medical service cannot be silently cancelled by inventory");
 	actor.service().finishProviding();

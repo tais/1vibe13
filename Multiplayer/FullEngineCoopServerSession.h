@@ -17,7 +17,17 @@ inline constexpr std::size_t MaximumCoopTacticalSessionPeers =
 	MaximumAuthorityPeers;
 inline constexpr std::size_t MaximumCoopTacticalAssignments =
 	MaximumCoopTacticalAssignedActors;
-inline constexpr std::size_t MaximumCoopTacticalDeltaHistory = 64;
+// A moving battle publishes 20 to 60 deltas a second. The history has to
+// outlast the time a player's acknowledgements take, hiccups of the line
+// included: a player who falls out of it gets a whole baseline, and a line on
+// which that keeps happening never catches up. The window has to hold what is
+// published during one round trip.
+inline constexpr std::size_t MaximumCoopTacticalDeltaHistory = 512;
+inline constexpr std::size_t MaximumCoopTacticalInFlightDeltas = 256;
+// Most deltas are a few hundred bytes, some are fifty thousand. A slow player's
+// share stays well below what the transport takes for one connection: once that
+// is full the server also stops reading what the others send.
+inline constexpr std::size_t MaximumCoopTacticalInFlightDeltaBytes = 128u * 1024u;
 inline constexpr std::size_t MaximumCoopTacticalReceiptHistoryPerPeer = 64;
 inline constexpr std::size_t MaximumCoopTacticalMessagesPerFlush = 256;
 inline constexpr std::size_t MaximumCoopInventoryMessagesPerPeerPerFlush = 2;
@@ -26,9 +36,10 @@ struct FullEngineCoopServerSessionConfiguration
 {
 	std::size_t maximumPeers = MaximumCoopTacticalSessionPeers;
 	std::size_t maximumAssignments = MaximumCoopTacticalAssignments;
-	std::size_t maximumDeltaHistory = 32;
+	std::size_t maximumDeltaHistory = MaximumCoopTacticalDeltaHistory;
 	std::size_t maximumReceiptHistoryPerPeer = 32;
-	std::size_t maximumInFlightDeltasPerPeer = 8;
+	std::size_t maximumInFlightDeltasPerPeer = MaximumCoopTacticalInFlightDeltas;
+	std::size_t maximumInFlightDeltaBytesPerPeer = MaximumCoopTacticalInFlightDeltaBytes;
 	std::size_t maximumMessagesPerFlush = 64;
 	std::uint64_t maximumBaselineId =
 		std::numeric_limits<std::uint64_t>::max();
@@ -324,7 +335,7 @@ private:
 			MaximumCoopTacticalReceiptHistoryPerPeer> receipts{};
 		std::size_t receiptHead = 0;
 		std::size_t receiptCount = 0;
-		std::array<SentCheckpoint, MaximumCoopTacticalDeltaHistory + 2>
+		std::array<SentCheckpoint, MaximumCoopTacticalInFlightDeltas + 2>
 			sentCheckpoints{};
 		std::size_t sentCheckpointHead = 0;
 		std::size_t sentCheckpointCount = 0;

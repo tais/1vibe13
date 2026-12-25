@@ -1150,7 +1150,11 @@ void ReturnToMapConfirmation()
 		if (change == 8) changed.status.surrenderOffer = 9;
 		if (change == 9) changed.status.battleNotice = {11, CoopCampaignBattleNoticeKind::Defeated, 9, 1, 0};
 		if (change == 10) { changed.status.phase = CoopCampaignPhase::Strategic; changed.status.securedSector = 0; }
-		CHECK(!confirm.handle(K::Confirm, true, false, &changed.status, &changed.groups, changed.enabled, changed.pending) && !confirm.armed(),
+		const auto confirmed = confirm.handle(K::Confirm, true, false, &changed.status, &changed.groups, changed.enabled, changed.pending);
+		if (change < 2)
+			CHECK(confirmed && confirmed->action == CoopCampaignAction::ReturnToMap && confirmed->decision == 4,
+				"what the teammate or another squad does leaves the box and its answer as they were");
+		else CHECK(!confirmed && !confirm.armed(),
 			"stale sector, reconnect, pending request or another decision cannot confirm the retained return");
 	}
 	input.reset(); (void)key(K::Arm); (void)key(K::Cancel);
@@ -1403,9 +1407,29 @@ void MapPlot()
 	CHECK(!plot.plotting(), "the plot ends when the squad got a route elsewhere");
 	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "a squad with a route cannot start a plot");
 	f.groups.groups[0].destinationX = f.groups.groups[0].destinationY = 0;
-	f.groups.groups[0].betweenSectors = true;
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad between sectors");
-	f.groups.groups[0].betweenSectors = false; f.groups.groups[0].vehicle = true;
+	// On the road it goes on from the next sector, stops there, or turns round there.
+	f.groups.groups[0].betweenSectors = true; f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
+	f.groups.groups[0].destinationX = 13; f.groups.groups[0].destinationY = 4;
+	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::Started && plot.group() == squad && plot.routeEnd(a9) == a9 &&
+		plot.leftClick(&f.groups, a10, true).answer == Answer::Plotted, "a squad on the road takes a new route");
+	const auto halt = plot.leftClick(&f.groups, a10, true);
+	CHECK(halt.answer == Answer::Send && halt.group == squad && halt.destination == a10, "and may be told to stop at the next sector");
+	(void)plot.leftClick(&f.groups, a9, true); (void)plot.leftClick(&f.groups, a9, true);
+	CHECK(plot.leftClick(&f.groups, a9, true).destination == a9 && !plot.plotting(), "or to turn round");
+	(void)plot.leftClick(&f.groups, a9, true);
+	f.groups.groups[0].betweenSectors = false; f.groups.groups[0].nextX = f.groups.groups[0].nextY = 0;
+	f.groups.groups[0].destinationX = f.groups.groups[0].destinationY = 0;
+	plot.synchronize(&f.groups, true);
+	CHECK(!plot.plotting(), "the plot ends when the squad arrives");
+	{
+		auto two = f.groups;
+		two.groups[1].x = 9; two.groups[1].y = 1;
+		two.groups[0].betweenSectors = true; two.groups[0].nextX = 10; two.groups[0].nextY = 1;
+		Plot own;
+		CHECK(own.leftClick(&two, a9, true).answer == Answer::Started && own.group() == two.groups[1].id,
+			"a click takes the squad that stands there before one that left it");
+	}
+	f.groups.groups[0].vehicle = true;
 	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a vehicle");
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].z = 1;
 	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad underground");
@@ -2117,6 +2141,36 @@ void MapTime()
 				"the player's pause: every control unpauses, as stock's any key and the pause's mask");
 		CHECK(!pauseTime.request(Control::Pause, pausing, false), "Pause: not for a player who may not lead time");
 		CHECK(Time::speedText(pausing) == 0, "the player's pause shows stock's stopped speed text");
+	}
+
+	// A stop pressed before the answer to the last order is here waits for it.
+	{
+		CoopSession::CoopCampaignStatus runs;
+		runs.sessionEpoch = 9;
+		runs.phase = CoopSession::CoopCampaignPhase::Strategic;
+		runs.timeLeaderReady = true;
+		runs.compressionActive = true;
+		runs.compressionMode = Time::SixtyMinutes;
+		Time kept;
+		kept.keepStop(Control::Toggle, runs);
+		CHECK(!kept.keptStop(runs, false, true) && kept.keptStop(runs, true, false) == Action::Pause &&
+			!kept.keptStop(runs, true, false), "Space on a running clock stops it once the way is free, and only once");
+		kept.keepStop(Control::Pause, runs);
+		CHECK(kept.keptStop(runs, true, false) == Action::PlayerPause, "the Pause key keeps its own pause");
+		for (const Control control : {Control::Faster, Control::Slower})
+		{
+			kept.keepStop(Control::Toggle, runs); kept.keepStop(control, runs);
+			CHECK(!kept.keptStop(runs, true, false), "another control pressed since takes the stop's place");
+		}
+		kept.keepStop(Control::Toggle, runs); kept.dropStop();
+		CHECK(!kept.keptStop(runs, true, false), "a player who no longer leads time stops nothing");
+		kept.keepStop(Control::Toggle, runs);
+		CHECK(!kept.keptStop(runs, false, false) && !kept.keptStop(runs, true, false), "a stop that is not allowed is not kept for later");
+		auto stopped = runs; stopped.compressionActive = false; stopped.compressionMode = 0; stopped.gamePaused = true;
+		kept.keepStop(Control::Toggle, runs);
+		CHECK(!kept.keptStop(stopped, true, false) && !kept.keptStop(runs, true, false), "time that stopped meanwhile is not started");
+		kept.keepStop(Control::Toggle, stopped);
+		CHECK(!kept.keptStop(runs, true, false), "a second Space on a stopped clock does not undo the first");
 	}
 
 	// Allowed only for the ready leader with nothing holding the clock.

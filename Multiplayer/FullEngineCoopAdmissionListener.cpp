@@ -170,6 +170,30 @@ TransportPeer DominantQueuedProducer(
 	}
 	return dominant;
 }
+
+// When a line that stood still moves again, what a player sent meanwhile
+// arrives all at once and could fill the queue, which costs them the
+// connection. The newest message of a kind that replaces the ones before it
+// takes the place of the one that still waits, unless something else of that
+// player came in between.
+template <typename Message, std::size_t Capacity, typename Kind>
+bool ReplaceNewestQueued(std::array<Message, Capacity>& messages,
+	std::size_t head, std::size_t count, const TransportPeer& transport,
+	const PeerIdentity& peerIdentity, Kind kind,
+	const ja2::mp::net::SdlNetMessage& message) noexcept
+{
+	for (std::size_t offset = count; offset != 0; --offset)
+	{
+		Message& waiting = messages[(head + offset - 1) % Capacity];
+		if (waiting.transport != transport) continue;
+		if (waiting.kind != kind || waiting.peerIdentity != peerIdentity ||
+			message.size > waiting.bytes.size()) return false;
+		waiting.size = message.size;
+		std::copy(message.data, message.data + message.size, waiting.bytes.begin());
+		return true;
+	}
+	return false;
+}
 }
 
 FullEngineCoopAdmissionListener::FullEngineCoopAdmissionListener(
@@ -428,6 +452,15 @@ bool FullEngineCoopAdmissionListener::authenticatedTransportForPeer(
 		return true;
 	}
 	return false;
+}
+
+bool FullEngineCoopAdmissionListener::silentMilliseconds(
+	const PeerIdentity& peerIdentity, std::uint64_t& milliseconds) const noexcept
+{
+	TransportPeer transport;
+	return transport_ != nullptr &&
+		authenticatedTransportForPeer(peerIdentity, transport) &&
+		transport_->SilentMilliseconds(transport, milliseconds);
 }
 
 bool FullEngineCoopAdmissionListener::popInbound(
@@ -1148,6 +1181,11 @@ bool FullEngineCoopAdmissionListener::queueTacticalMessage(
 	const ja2::mp::net::SdlNetMessage& message,
 	FullEngineCoopTacticalInboundKind kind) noexcept
 {
+	// A delta acknowledgement covers every delta before it.
+	if (kind == FullEngineCoopTacticalInboundKind::DeltaAck &&
+		ReplaceNewestQueued(inbound_, inboundHead_, inboundCount_,
+			state.transport, peerIdentity, kind, message))
+		return true;
 	if (maximumQueuedTacticalMessages_ == 0 ||
 		message.size > MaximumCoopTacticalInboundWireSize ||
 		(inboundCount_ >= maximumQueuedTacticalMessages_ &&
@@ -1212,6 +1250,13 @@ bool FullEngineCoopAdmissionListener::queueCampaignMessage(
 	const ja2::mp::net::SdlNetMessage& message,
 	FullEngineCoopCampaignInboundKind kind) noexcept
 {
+	// The client asks what a move or a shot costs for each tile under the mouse
+	// and shows only the newest answer.
+	if ((kind == FullEngineCoopCampaignInboundKind::PreviewRequest ||
+		 kind == FullEngineCoopCampaignInboundKind::TravelPreviewRequest) &&
+		ReplaceNewestQueued(campaignInbound_, campaignInboundHead_, campaignInboundCount_,
+			state.transport, peerIdentity, kind, message))
+		return true;
 	if (maximumQueuedCampaignMessages_ == 0 ||
 		message.size > MaximumCoopCampaignInboundWireSize ||
 		(campaignInboundCount_ >= maximumQueuedCampaignMessages_ &&

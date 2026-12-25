@@ -114,6 +114,19 @@ int main()
 	input.inventoryOpen = false;
 	input.edge = FullEngineCoopClientEdge::South;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no exit arrows while the talk cursor is up");
+	// An order without an answer: stock's wait cursor, for clicks do nothing now.
+	input = OverTheMap();
+	input.waiting = true;
+	input.targetingAttack = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "a late answer shows the wait cursor");
+	input.overViewport = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "over the panels too, whose buttons wait as well");
+	input.inventoryOpen = true;
+	input.heldItem = 12;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "but a held item stays on the mouse");
+	input = {};
+	input.waiting = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the map screen has no such order");
 	// 11.16: stock's hand over the items at the merc's feet; the OK hand in
 	// turn-based combat. Stock looks for items before interactive tiles.
 	input = OverTheMap();

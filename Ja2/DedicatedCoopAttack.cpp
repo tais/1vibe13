@@ -254,14 +254,16 @@ void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 	bool melee = false;
 	const bool sameWeapon = NativeWeapon(actor, item, ammunition, melee) && melee == bound->melee_ &&
 		item == bound->handItem_;
-	// Nothing was fired or struck, and an enemy's hit in their interrupt can have
-	// knocked the weapon out of the hand: the attack just did not come.
-	if (!sameWeapon && !bound->roundCommitted_)
+	// The weapon can be knocked out of the hand before the attack is over: by an
+	// enemy's hit in their interrupt, and then the attack just did not come, or by
+	// the shooter's own blast, and then it did.
+	if (!sameWeapon)
 	{
-		bound->outcome_ = DedicatedCoopAttackOutcome::Interrupted;
+		bound->outcome_ = bound->roundCommitted_
+			? DedicatedCoopAttackOutcome::Completed : DedicatedCoopAttackOutcome::Interrupted;
 		return;
 	}
-	if (!sameWeapon || ammunition > bound->ammunition_ ||
+	if (ammunition > bound->ammunition_ ||
 		(ammunition < bound->ammunition_ && !bound->roundCommitted_))
 	{ bound->failure_ = "native attack weapon changed before completion"; return; }
 	bound->outcome_ = bound->roundCommitted_

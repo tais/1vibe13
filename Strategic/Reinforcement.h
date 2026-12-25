@@ -21,6 +21,8 @@ GROUP* GetNonPlayerGroupInSectorForReinforcement( INT16 sMapX, INT16 sMapY, UINT
 // Reset at world boundaries; native saves preserve these through an optional
 // runtime-container extension without changing the legacy domain layout.
 void ResetTacticalReinforcementState() noexcept;
+// Nobody waits for a place in a sector that is no longer loaded.
+void ForgetPendingNonPlayerTeams() noexcept;
 TacticalReinforcementSaveState CaptureTacticalReinforcementState() noexcept;
 // Null retains the historical loader guesses and their exact RNG draws.
 void RestoreTacticalReinforcementStateAfterLoad(

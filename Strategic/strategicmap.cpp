@@ -6488,7 +6488,9 @@ static BOOLEAN CheckAndHandleUnloadingOfCurrentWorldInternal(
 		for ( SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i )
 		{ //If we have a live and valid soldier
 			TacticalActor *pSoldier = GetJa2SoldierRepository().resolve(i);
-			if ( pSoldier->roster().active() && pSoldier->vitals().health() && !pSoldier->deployment().isBetweenSectors() && pSoldier->roster().inSector() && !(pSoldier->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT( pSoldier ) && !AM_AN_EPC( pSoldier ) )
+			// Prisoners stay behind in their cells: they do not hold the sector open.
+			if ( pSoldier->roster().active() && pSoldier->vitals().health() && !pSoldier->deployment().isBetweenSectors() && pSoldier->roster().inSector() && !(pSoldier->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT( pSoldier ) && !AM_AN_EPC( pSoldier ) &&
+				 pSoldier->assignment().current() != ASSIGNMENT_POW )
 			{
 				if ( pSoldier->deployment().sectorX() == gWorldSectorX &&
 					 pSoldier->deployment().sectorY() == gWorldSectorY &&
@@ -6571,6 +6573,16 @@ static BOOLEAN CheckAndHandleUnloadingOfCurrentWorldInternal(
 	EndTopMessage( );
 
 
+	// The prisoners who stay behind are out of the unloaded world as well.
+	for ( SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i )
+	{
+		TacticalActor *pSoldier = GetJa2SoldierRepository().resolve(i);
+		if ( pSoldier && pSoldier->roster().active() && pSoldier->roster().inSector() && pSoldier->assignment().current() == ASSIGNMENT_POW )
+		{
+			RemoveSoldierFromTacticalSector( pSoldier, FALSE );
+		}
+	}
+
 	//Clear the world sector values.
 	ClearJa2TacticalWorldSector();
 
@@ -6605,6 +6617,12 @@ static BOOLEAN UnloadCurrentWorldForDedicatedCoopAndReleaseMercs()
 			pSoldier->deployment().sectorZ() == sectorZ)
 			RemoveSoldierFromTacticalSector(pSoldier, FALSE);
 	}
+	// A scene somebody was still walking through (a gift, patients on their way to
+	// a bed) ends with the sector: nobody is left to finish it, and its hold on the
+	// clock and the interface would stay for good.
+	gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
+	giNPCReferenceCount = 0;
+	giNPCSpecialReferenceCount = 0;
 	return TRUE;
 }
 

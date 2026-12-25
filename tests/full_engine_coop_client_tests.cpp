@@ -1374,15 +1374,26 @@ void TestBaselineSupersedesOutstandingReceipt()
 		"unconsumed replacement fixture has an outstanding command");
 	const std::vector<std::uint8_t> unchangedCursorBaseline =
 		BaselineBytes(451, 46, 4, 4, 2, 8);
-	CHECK(unconsumed.client.receiveBaseline(unchangedCursorBaseline.data(),
+	CHECK(!unconsumed.client.hasLastIntentReceipt() &&
+		unconsumed.client.receiveBaseline(unchangedCursorBaseline.data(),
 			unchangedCursorBaseline.size()) ==
 			FullEngineCoopClientResult::Success &&
 		unconsumed.client.outstandingCommandId() == 0 &&
-		unconsumed.client.nextExpectedCommandId() == 8 &&
-		unconsumed.client.sendIntent(TacticalEntityId{1, 1},
-			StopTacticalIntent{}) == FullEngineCoopClientResult::Success &&
-		unconsumed.client.outstandingCommandId() == 8,
+		unconsumed.client.nextExpectedCommandId() == 8,
 		"unchanged replacement cursor proves non-consumption and safely unlocks retry");
+	const CoopTacticalIntentReceipt lost = unconsumed.client.lastIntentReceipt();
+	CoopTacticalIntentReceiptBytes lostBytes{};
+	CHECK(unconsumed.client.hasLastIntentReceipt() && lost.commandId == 8 &&
+		lost.status == CoopTacticalIntentReceiptStatus::Rejected &&
+		lost.reason == CoopTacticalIntentReceiptReason::NotBaselineReady &&
+		lost.state.revision == 4 && lost.peerIdentity == peer &&
+		EncodeCoopTacticalIntentReceipt(lost, lostBytes) == CoopTacticalCodecResult::Success,
+		"the player is told that the order the authority threw away was not carried out");
+	CHECK(unconsumed.client.sendIntent(TacticalEntityId{1, 1},
+			StopTacticalIntent{}) == FullEngineCoopClientResult::Success &&
+		unconsumed.client.outstandingCommandId() == 8 &&
+		!unconsumed.client.hasLastIntentReceipt(),
+		"the next order has the same number, and the old refusal is not its answer");
 }
 
 void TestNewWorldBaselineRetiresOldOutstandingCommand()
@@ -1847,7 +1858,7 @@ void TestPrivateOwnerInventory()
 
 void TestPrivateOwnerInventoryRejectsForeignAndConflictingFrames()
 {
-	for (unsigned scenario = 0; scenario < 16; ++scenario)
+	for (unsigned scenario = 0; scenario < 14; ++scenario)
 	{
 		Harness harness;
 		const auto peer = Identity(10);
@@ -1877,15 +1888,29 @@ void TestPrivateOwnerInventoryRejectsForeignAndConflictingFrames()
 				break;
 			case 10: ++invalid.groundItems[0].id.incarnation; break;
 			case 11: --invalid.groundItems[0].summary.resourceTotal; break;
-			case 12: invalid.nearbyLoot[1].hasMedicalKit = false; break;
-			case 13: ++invalid.nearbyLoot[0].grid; break;
-			case 14: ++invalid.inventoryRevision; invalid.nearbyLoot.back().grid = 160 * 160; break;
-			case 15: ++invalid.inventoryRevision; invalid.nearbyLoot[0].grid = 1014; break;
+			case 12: ++invalid.inventoryRevision; invalid.nearbyLoot.back().grid = 160 * 160; break;
+			case 13: ++invalid.inventoryRevision; invalid.nearbyLoot[0].grid = 1014; break;
 		}
 		CHECK(DeliverInventory(harness, invalid) != FullEngineCoopClientResult::Success &&
 			harness.client.state() == FullEngineCoopClientState::Failed && !harness.client.ownerInventory(original.actor),
 			"foreign/future/exact-actor mismatch or same-revision changed mode/typed metrics fails closed and clears owner state");
 	}
+	// The marks of loot nearby are no part of a revision: an order names only
+	// what the merc carries and what lies in reach.
+	Harness harness;
+	const auto peer = Identity(10);
+	ReachBaseline(harness, Configuration(), 901, peer, Token(30));
+	Activate(harness, 901);
+	auto marked = OwnerInventory(peer);
+	marked.groundGrid = 1001;
+	marked.groundLevel = 0;
+	marked.nearbyLoot = {{1002, 0, false}, {1163, 0, true}};
+	CHECK(DeliverInventory(harness, marked) == FullEngineCoopClientResult::Success, "marked fixture commits");
+	marked.nearbyLoot.pop_back();
+	marked.nearbyLoot[0].hasMedicalKit = true;
+	CHECK(DeliverInventory(harness, marked) == FullEngineCoopClientResult::Success &&
+		harness.client.ownerInventory(marked.actor) && *harness.client.ownerInventory(marked.actor) == marked,
+		"new marks of loot nearby replace the old ones under the same revision");
 }
 }
 

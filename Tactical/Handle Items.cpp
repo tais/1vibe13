@@ -3268,6 +3268,13 @@ void SoldierGetItemFromWorld( TacticalActor *pSoldier, INT32 iItemIndex, INT32 s
 
 void AwaitOwnerReaction( TacticalActor& thief, INT32 sGridNo )
 {
+	// There is one such timer in the game. Whatever waits on it already (the sector
+	// that is lost, the queen's last words) is worth more than somebody's grumble.
+	if ( !OwnerReactionCanWait() )
+	{
+		return;
+	}
+
 	if ( gOwnershipCallbackContext.capture(
 			GetJa2TacticalEntityId(thief),
 			sGridNo, thief.position().level() ) )
@@ -5750,9 +5757,11 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 	{
 		// Dedicated co-op has no item cursor to fall back on: a failed give
 		// returns the whole pending object to the giver, else to their tile.
-		if (DedicatedCoopGiveReturnsToGiver() && pendingObject && pendingObject->exists() &&
-			!AutoPlaceObject(pSoldier, pendingObject, FALSE))
-			AddItemToPool(pSoldier->position().gridNo(), pendingObject, 1, pSoldier->position().level(), 0, -1);
+		// Nothing is left of it once VerifyGiveItem has dropped it at their feet.
+		OBJECTTYPE* const left = pSoldier->pendingItem().object();
+		if (DedicatedCoopGiveReturnsToGiver() && left && left->exists() &&
+			!AutoPlaceObject(pSoldier, left, FALSE))
+			AddItemToPool(pSoldier->position().gridNo(), left, 1, pSoldier->position().level(), 0, -1);
 		pSoldier->pendingItem().clearObject();
 		if (DedicatedCoopGiveReturnsToGiver() && pSoldier->pendingAction().action() == MERC_GIVEITEM)
 			pSoldier->pendingAction().clearAction();

@@ -453,7 +453,7 @@ int main(int argc, char** argv)
 		const auto knife = insertAt(nearbyGrid, COMBAT_KNIFE, 1, 80);
 		if (!emptyKit.valid() || !knife.valid()) { cleanup(); return 1; }
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
-			changed.inventoryRevision > markers.inventoryRevision && changed.groundItems == singleGround &&
+			changed.inventoryRevision == markers.inventoryRevision && changed.groundItems == singleGround &&
 			changed.nearbyLoot.size() == 2 && hasMarker(changed, nearbyGrid, false),
 			"actual nearby multi-item tile has one marker, no pickup token, and no medical flag for a zero-point kit");
 		markers = changed;
@@ -461,8 +461,8 @@ int main(int argc, char** argv)
 			"independent unchanged nearby marker capture retains the entire private snapshot and revision");
 		ResolveJa2TacticalWorldItem(emptyKit)->object[0]->data.objectStatus = 1;
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
-			changed.inventoryRevision > markers.inventoryRevision && changed.groundItems == singleGround &&
-			hasMarker(changed, nearbyGrid, true), "positive medical points change the nearby flag and advance private revision");
+			changed.inventoryRevision == markers.inventoryRevision && changed.groundItems == singleGround &&
+			hasMarker(changed, nearbyGrid, true), "positive medical points change the nearby flag alone: the revision is what the merc has and reaches");
 		markers = changed;
 		ResolveJa2TacticalWorldItem(emptyKit)->object[0]->data.objectStatus = 2;
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, repeated) && repeated == markers,
@@ -471,7 +471,7 @@ int main(int argc, char** argv)
 		const auto retainedFlags = gTacticalStatus.uiFlags;
 		gTacticalStatus.uiFlags |= SHOW_ALL_ITEMS;
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
-			changed.inventoryRevision > markers.inventoryRevision && hasMarker(changed, nearbyGrid, false),
+			changed.inventoryRevision == markers.inventoryRevision && hasMarker(changed, nearbyGrid, false),
 			"visible knife cannot reveal a hidden kit through aggregate pool visibility or debug reveal");
 		gTacticalStatus.uiFlags = retainedFlags;
 		ResolveJa2TacticalWorldItem(emptyKit)->bVisible = VISIBLE;
@@ -486,8 +486,8 @@ int main(int argc, char** argv)
 		CHECK(RemoveItemFromPool(nearbyGrid, static_cast<INT32>(emptyKit.slot), FIRST_LEVEL) &&
 			RemoveItemFromPool(nearbyGrid, static_cast<INT32>(knife.slot), FIRST_LEVEL), "nearby fixture items removed natively");
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
-			changed.inventoryRevision > markers.inventoryRevision && changed.nearbyLoot.size() == 1,
-			"removing the last nearby loot object removes its marker and advances revision");
+			changed.inventoryRevision == markers.inventoryRevision && changed.nearbyLoot.size() == 1,
+			"removing the last nearby loot object removes its marker under the same revision");
 		for (auto& stack : worldObject().objectStack) stack.data.objectStatus = 0;
 		CHECK(authority.capture(actorId, command.expectedWorldGeneration, changed) &&
 			changed.nearbyLoot.size() == 1 && hasMarker(changed, origin, false) &&

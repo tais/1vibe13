@@ -2598,7 +2598,12 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Autoresolve2");
 					StrategicHandlePlayerTeamMercDeath( gpMercs[ i ].pSoldier );
 
 					// now remove character from a squad
-					RemoveCharacterFromSquads( gpMercs[ i ].pSoldier );
+					if( !RemoveCharacterFromSquads( gpMercs[ i ].pSoldier ) && gpMercs[ i ].pSoldier->deployment().groupId() )
+					{
+						// on no squad: a patient, say, has a group of their own
+						RemovePlayerFromGroup( gpMercs[ i ].pSoldier->deployment().groupId(), gpMercs[ i ].pSoldier );
+						gpMercs[ i ].pSoldier->deployment().groupId() = 0;
+					}
 					ChangeSoldiersAssignment( gpMercs[ i ].pSoldier, ASSIGNMENT_DEAD );
 
 					AddDeadSoldierToUnLoadedSector( gpAR->ubSectorX, gpAR->ubSectorY, 0, gpMercs[ i ].pSoldier, AutoResolveCorpseGridNo(), ADD_DEAD_SOLDIER_TO_SWEETSPOT );
@@ -5953,9 +5958,9 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 		( IsJa2TacticalWorldLoaded() && gWorldSectorX == x && gWorldSectorY == y && !gbWorldSectorZ ) ||
 		( !unconscious && !NumNonPlayerTeamMembersInSector( x, y, MILITIA_TEAM ) ) || !NumNonPlayerTeamMembersInSector( x, y, ENEMY_TEAM ) )
 		return Result::UnsupportedContext;
-	for( const GROUP* group = gpGroupList; group && !unconscious; group = group->next )
+	for( GROUP* group = gpGroupList; group && !unconscious; group = group->next )
 		if( group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors &&
-			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ )
+			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ && !GroupHasInTransitDeadOrPOWMercs( group ) )
 			return Result::UnsupportedContext; // mercs fight their own battles
 
 	// As the stock pre-battle interface does: an attack on a town or a SAM site

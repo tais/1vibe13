@@ -33,6 +33,8 @@ bool SupportedInventoryTransferSlot(std::uint16_t slot) noexcept
 bool FirstAidIdlePose(const TacticalActorSnapshot& actor) noexcept
 {
 	if ((actor.presentation.flags & TacticalActorRenderPosePresent) == 0) return false;
+	for (const std::uint16_t fidget : TacticalFidgetAnimations)
+		if (actor.animation == fidget) return true;
 	// Settled idle or stationary aim pose, matching the native first-aid gate.
 	switch (actor.stance)
 	{
@@ -87,6 +89,9 @@ bool FirstAidFallenPose(const TacticalActorSnapshot& actor) noexcept
 		if (actor.animation == fallen) return true;
 	return false;
 }
+
+// Stock's OKLIFE: below it a merc lies unconscious and takes no orders.
+constexpr int StandingLife = 15;
 
 bool ValidView(const FullEngineCoopClientControllerView& view) noexcept
 {
@@ -945,6 +950,22 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 		output.valid = output.actor.valid();
 		return output;
 	}
+	// The end of the turn is nobody's own order: with the selected merc down it
+	// goes in the name of one who stands, and otherwise in that merc's.
+	FullEngineCoopClientIntentRequest output;
+	const TacticalActorSnapshot* const selected = ready(view) ? view.snapshot->find(selectedActor_) : nullptr;
+	if (selected != nullptr && selected->life < StandingLife && !view.resynchronizing &&
+		view.outstandingCommandId == 0 && !turn.commandsBlocked && !inventoryOpen_ && turn.activeTeam == selected->team &&
+		turn.interruptPhase == TacticalInterruptPhase::None)
+		for (std::size_t index = 0; index < view.assignedActorCount; ++index)
+		{
+			const TacticalActorSnapshot* const actor = view.snapshot->find(view.assignedActors[index]);
+			if (actor == nullptr || !actor->active || !actor->inSector || actor->life < StandingLife) continue;
+			output.actor = actor->id;
+			output.payload = CoopSession::EndTurnTacticalIntent{};
+			output.valid = true;
+			return output;
+		}
 	return request(view, CoopSession::EndTurnTacticalIntent{});
 }
 

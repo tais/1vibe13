@@ -299,7 +299,11 @@ int main()
 	actor = stopped; actor.movement().setContinuedPath(oldDestination);
 	rejected(TacticalMoveFailure::ContinuedPath, "native path continuation remains pending");
 	actor = stopped; actor.movement().delayedFlags() = DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE;
-	rejected(TacticalMoveFailure::RetainedRoute, "escalated through-people wait cannot lend its old policy to a new destination");
+	CHECK(TacticalActorRouteExecution::canBeginMoveToGrid(actor, destination, WALKING, false),
+		"a merc who has come to push through people takes a new order too");
+	actor.roster().team() = CIV_TEAM;
+	rejected(TacticalMoveFailure::RetainedRoute, "somebody else's escalated wait cannot lend its old policy to a new destination");
+	actor.roster().team() = gbPlayerNum;
 	actor = stopped; actor.movement().pauseMovement();
 	rejected(TacticalMoveFailure::MovementPaused, "paused native movement is not an ordinary tile wait");
 	CHECK(TacticalActorRouteExecution::movementPausedEnRoute(actor), "a pause with an unreached final tile holds the merc");

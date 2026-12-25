@@ -210,6 +210,9 @@ public:
 	bool authenticatedPeerForTransport(
 		const TransportPeer& transport,
 		PeerIdentity& peerIdentity) const noexcept;
+	// How long nothing has come from this player's connection; false without one.
+	bool silentMilliseconds(const PeerIdentity& peerIdentity,
+		std::uint64_t& milliseconds) const noexcept;
 	bool authenticatedTransportForPeer(
 		const PeerIdentity& peerIdentity,
 		TransportPeer& transport) const noexcept;

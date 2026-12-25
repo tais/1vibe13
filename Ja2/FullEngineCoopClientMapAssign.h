@@ -85,7 +85,9 @@ public:
 		MilitiaTrainers, MilitiaFee, MilitiaCantAfford
 	};
 	// What a click asks the Screen to send (the server's assignment kinds).
-	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5, TrainMilitia = 6, Unescort = 9 };
+	enum class Kind : std::uint8_t { None = 0, Squad = 1, Doctor = 2, Patient = 3, Repair = 4, TrainSelf = 5, TrainMilitia = 6, Unescort = 9,
+		// Not an assignment: stock's "Remove Merc", which the server knows as the dismissal.
+		Remove = 255 };
 	struct Choice
 	{
 		Kind kind = Kind::None;
@@ -166,7 +168,9 @@ public:
 				if (line == EpcOnDuty) return green(has(Menu::OnDuty) && SquadLines(member) > 0);
 				if (line == EpcPatient) return green(has(Menu::Patient));
 				return green(line == EpcUnescort || line == EpcCancel);
-			case Box::Remove: return green(line == RemoveCancel);
+			// The server gives back no prisoner.
+			case Box::Remove: return green(line == RemoveCancel ||
+				(line == RemoveMerc && member.life == 0 && member.assignment != FullEngineCoopClientMapTeam::Pow));
 			case Box::Training:
 				if (line == TrainSelf) return green(has(Menu::Practise));
 				return green(line == TrainCancel);
@@ -323,6 +327,7 @@ public:
 			if (box == Box::Remove || box == Box::Epc)
 			{
 				if (at == (box == Box::Remove ? std::uint8_t(RemoveCancel) : std::uint8_t(EpcCancel))) close();
+				else if (box == Box::Remove) return assign(Kind::Remove, 0);
 				else if (box == Box::Epc && at == EpcPatient) return assign(Kind::Patient, 0);
 				else if (box == Box::Epc && at == EpcOnDuty) second_ = Box::Squad;
 				else if (box == Box::Epc && at == EpcUnescort) return assign(Kind::Unescort, 0);

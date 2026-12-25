@@ -51,12 +51,15 @@ public:
 		Sector destination{};
 	};
 
-	// A squad the map may send: on the surface, standing in its sector, on
-	// foot, with no route yet (the squads the server's travel order takes).
+	// A squad the map may send: on the surface, on foot, standing in its sector
+	// with no route yet, or on the road (the squads the server's travel order
+	// takes). One on the road goes on from the next sector, may stop there, or turns
+	// round there when its own sector is the destination.
 	static bool Routable(const CoopSession::CoopCampaignGroup& group) noexcept
 	{
-		return group.memberCount > 0 && !group.betweenSectors && !group.vehicle && group.z == 0 &&
-			group.destinationX == 0 && CoopSession::ValidCoopCampaignSector(group.x, group.y);
+		return group.memberCount > 0 && !group.vehicle && group.z == 0 &&
+			(group.betweenSectors ? CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY) : group.destinationX == 0) &&
+			CoopSession::ValidCoopCampaignSector(group.x, group.y);
 	}
 
 	// The plot ends when the map may not be used, or the squad can no longer
@@ -65,7 +68,8 @@ public:
 	{
 		if (!plotting()) return;
 		const auto* squad = enabled && groups != nullptr && groups->available ? find(*groups, group_) : nullptr;
-		if (squad == nullptr || !Routable(*squad) || Sector{squad->x, squad->y} != from_) cancel();
+		if (squad == nullptr || !Routable(*squad) || Sector{squad->x, squad->y} != from_ ||
+			squad->betweenSectors != onTheRoad_) cancel();
 	}
 
 	Click leftClick(const CoopSession::CoopCampaignGroups* groups, Sector sector, bool enabled,
@@ -80,17 +84,21 @@ public:
 			{
 				const auto& squad = groups->groups[index];
 				if (!Routable(squad) || Sector{squad.x, squad.y} != sector) continue;
+				// The selected squad first, then one that stands there, then one on duty.
 				if (chosen == nullptr || squad.id == selected ||
-					(chosen->id != selected && FullEngineCoopClientSquadOnDuty(*groups, squad) &&
+					(chosen->id != selected && !squad.betweenSectors && chosen->betweenSectors) ||
+					(chosen->id != selected && squad.betweenSectors == chosen->betweenSectors &&
+						FullEngineCoopClientSquadOnDuty(*groups, squad) &&
 						!FullEngineCoopClientSquadOnDuty(*groups, *chosen))) chosen = &squad;
 			}
 			if (chosen == nullptr) return {};
 			group_ = chosen->id;
+			onTheRoad_ = chosen->betweenSectors;
 			from_ = sector;
 			destination_ = {};
 			return {Answer::Started};
 		}
-		if (sector == from_) return {};
+		if (sector == from_ && !onTheRoad_) return {};
 		if (sector == destination_)
 		{
 			const Click order{Answer::Send, group_, destination_};
@@ -109,6 +117,7 @@ public:
 		const auto* squad = find(*groups, group);
 		if (squad == nullptr || !Routable(*squad)) return Answer::None;
 		group_ = squad->id;
+		onTheRoad_ = squad->betweenSectors;
 		from_ = {squad->x, squad->y};
 		destination_ = {};
 		return Answer::Started;
@@ -122,6 +131,7 @@ public:
 	void cancel() noexcept
 	{
 		group_ = {};
+		onTheRoad_ = false;
 		from_ = destination_ = {};
 	}
 
@@ -131,12 +141,12 @@ public:
 	Sector from() const noexcept { return from_; }
 	Sector destination() const noexcept { return destination_; }
 	// Where the shown route ends: the plotted destination, else the sector
-	// under the mouse (none over the squad's own sector).
+	// under the mouse (none over the squad's own sector, unless it is on the road).
 	Sector routeEnd(Sector hovered) const noexcept
 	{
 		if (!plotting()) return {};
 		if (confirming()) return destination_;
-		return hovered.valid() && hovered != from_ ? hovered : Sector{};
+		return hovered.valid() && (hovered != from_ || onTheRoad_) ? hovered : Sector{};
 	}
 
 private:
@@ -149,6 +159,7 @@ private:
 	}
 
 	StrategicGroupId group_{};
+	bool onTheRoad_ = false;
 	Sector from_{};
 	Sector destination_{};
 };

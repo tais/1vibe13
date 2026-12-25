@@ -25,6 +25,7 @@
 #include "Overhead.h"
 #include "Soldier macros.h"
 #include "TacticalActor.h"
+#include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorMobility.h"
 #include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
@@ -162,6 +163,19 @@ bool DedicatedCoopTacticalJa2LiveState::captureActor(
 	if (!onMainThread()) return false;
 	state = InspectJa2Actor(actor);
 	return true;
+}
+
+void DedicatedCoopTacticalJa2LiveState::wakeForOrder(TacticalEntityId actorId) noexcept
+{
+	if (!onMainThread()) return;
+	TacticalActor* const actor = ResolveJa2TacticalEntity(actorId);
+	if (!actor || !actor->assignment().isAsleep() || !actor->roster().inSector()) return;
+	// On their feet at once, as off the tactical screen (PutMercInAwakeState): the
+	// second that getting up takes would only refuse the order that woke them.
+	const UINT16 animation = actor->animationPlayback().state();
+	if (animation == SLEEPING || animation == GOTO_SLEEP)
+		TacticalActorAnimationTransitions::changeState(*actor, STANDING, 1, TRUE);
+	WakeMercForOrders(*actor);
 }
 
 bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(

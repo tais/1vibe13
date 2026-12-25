@@ -1939,6 +1939,13 @@ FullEngineCoopClientCampaignScratch::commitAndLoad(
 	return FullEngineCoopCampaignScratchCommitResult::Committed;
 }
 
+bool FullEngineCoopClientCampaignScratch::holds(
+	const CoopCampaignSyncMetadata& metadata) const noexcept
+{
+	return impl_ && impl_->hasActive && !impl_->failStopped &&
+		SameCheckpointMetadata(metadata, impl_->activeMetadata);
+}
+
 const PassiveCampaignView* FullEngineCoopClientCampaignScratch::activeView() const noexcept
 {
 	return impl_ && impl_->hasActive ? &impl_->activeView : nullptr;

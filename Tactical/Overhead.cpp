@@ -6413,6 +6413,23 @@ void CommonEnterCombatModeCode( )
                 pSoldier->dialogue().clearSaid(SOLDIER_QUOTE_SAID_IN_SHIT);
                 pSoldier->dialogue().clearSaid(SOLDIER_QUOTE_SAID_MULTIPLE_CREATURES);
 
+                // Whoever of the script was on the way to hand something over stops
+                // for the fight, and so does the one who was to get it: else neither
+                // would ever act again. They still have it, only a copy was in hand.
+                if ( pSoldier->pendingAction().action() == MERC_GIVEITEM && pSoldier->roster().team() != gbPlayerNum &&
+                     pSoldier->animationPlayback().state() != GIVE_ITEM )
+                {
+                    pSoldier->status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+                    if ( pSoldier->pendingAction().quaternaryData() < TOTAL_SOLDIERS )
+                    {
+                        TacticalActor* const taker =
+                            soldiers.resolve(SoldierID{pSoldier->pendingAction().quaternaryData()});
+                        if ( taker ) taker->status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+                    }
+                    pSoldier->pendingItem().clearObject();
+                    pSoldier->pendingAction().clearAction();
+                }
+
                 // Hault!
                 (void)TacticalActorRouteExecution::stopAt(*pSoldier, pSoldier->position().gridNo(), pSoldier->position().direction() );
 
@@ -6431,6 +6448,10 @@ void CommonEnterCombatModeCode( )
                 if ( pSoldier->assignment().isAsleep() == TRUE )
                 {
                     TacticalActorAnimationTransitions::changeState(*pSoldier,  WKAEUP_FROM_SLEEP, 1, TRUE );
+                    // Stock ends the sleep itself as the player selects the merc. The co-op
+                    // server selects nobody, and who sleeps sees no enemy.
+                    extern BOOLEAN gfDedicatedServer;
+                    if ( gfDedicatedServer && pSoldier->roster().team() == gbPlayerNum ) WakeMercForOrders( *pSoldier );
                 }
 
                 // ATE: Refresh APs
@@ -8530,7 +8551,10 @@ BOOLEAN CheckForLosingEndOfBattle( )
     {
         pTeamSoldier = GetJa2SoldierRepository().resolve(cnt.i);
         // Are we active and in sector.....
-        if ( pTeamSoldier->roster().active() && pTeamSoldier->roster().inSector() && !( pTeamSoldier->status().flags() & SOLDIER_VEHICLE ) )
+        // Prisoners who wait here for their rescue do not fight: a rescue that fails
+        // is lost with them still standing in their cells.
+        if ( pTeamSoldier->roster().active() && pTeamSoldier->roster().inSector() && !( pTeamSoldier->status().flags() & SOLDIER_VEHICLE ) &&
+             pTeamSoldier->assignment().current() != ASSIGNMENT_POW )
         {
             bNumInBattle++;
 
@@ -8626,7 +8650,8 @@ BOOLEAN CheckForLosingEndOfBattle( )
                 pTeamSoldier =
                     GetJa2SoldierRepository().resolve(cnt.i);
                 // Are we active and in sector.....
-                if ( pTeamSoldier->roster().active() && pTeamSoldier->roster().inSector() )
+                if ( pTeamSoldier->roster().active() && pTeamSoldier->roster().inSector() &&
+                     pTeamSoldier->assignment().current() != ASSIGNMENT_POW )
                 {
                     if ( pTeamSoldier->vitals().health() != 0 && pTeamSoldier->vitals().health() < OKLIFE || AM_AN_EPC( pTeamSoldier ) || AM_A_ROBOT( pTeamSoldier ) )
                     {

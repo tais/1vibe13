@@ -219,6 +219,19 @@ inline bool DecodeCoopCampaignActionResult(const std::uint8_t* bytes, std::size_
 // The transport supplies identity; authorization is an explicit campaign policy
 // decision, independent of both admission readiness and time leadership. Applied
 // here means eligible for fresh native validation, never an executed command.
+// An order that names its group, merc or won sector is checked against that as
+// it is now, whatever else changed since the player saw it: squads on the march
+// change the groups every second or two. The others need the current picture,
+// because the second of two would do the thing again (pay a contract twice) or
+// answer a question twice.
+inline bool CoopCampaignActionTakesAnOlderPicture(CoopCampaignAction action) noexcept
+{
+	using Action = CoopCampaignAction;
+	return action == Action::Travel || action == Action::EnterSector || action == Action::SetAssignment ||
+		action == Action::ReturnToMap || action == Action::TakeExitGrid || action == Action::ExitSector ||
+		action == Action::RetreatFromSector || action == Action::AutoBandage || action == Action::StopAutoBandage ||
+		action == Action::HandOverMerc;
+}
 inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCampaignActionRequest& request,
 	const CoopCampaignStatus& status, const CoopCampaignGroups& groups,
 	bool ready, bool authorized, bool worldlessStrategic) noexcept
@@ -228,7 +241,9 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 	if (!authorized) return Outcome::Unauthorized;
 	if (!ValidCoopCampaignActionRequest(request) || !ValidCoopCampaignStatus(status) || !ValidCoopCampaignGroups(groups) ||
 		request.sessionEpoch != status.sessionEpoch || request.sessionEpoch != groups.sessionEpoch ||
-		request.controlRevision != status.timeControlRevision || request.groupsRevision != groups.revision) return Outcome::Stale;
+		request.controlRevision > status.timeControlRevision || request.groupsRevision > groups.revision) return Outcome::Stale;
+	if (!CoopCampaignActionTakesAnOlderPicture(request.action) && request.controlRevision != status.timeControlRevision)
+		return Outcome::Stale;
 	// Who may move the time controls depends on the requesting peer; the
 	// peer-aware overload below decides that.
 	if (request.action == CoopCampaignAction::TransferTimeLead) return Outcome::Applied;
@@ -293,7 +308,8 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 			const auto& group = groups.groups[i];
 			if (group.id != request.group) continue;
 			if (group.betweenSectors || group.destinationX) return Outcome::Unavailable;
-			if (group.vehicle || group.z) return Outcome::Unsupported;
+			// Underground the squad crosses into the next sector, but nobody retreats there.
+			if (group.vehicle || (retreats && group.z)) return Outcome::Unsupported;
 			const int dx = static_cast<int>(request.destinationX) - group.x;
 			const int dy = static_cast<int>(request.destinationY) - group.y;
 			return (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1
@@ -348,8 +364,12 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 		{
 			const auto& group = groups.groups[i];
 			if (group.id != request.group) continue;
-			if (group.betweenSectors) return Outcome::Unavailable;
 			if (group.z || group.vehicle) return Outcome::Unsupported;
+			// A squad on the road goes on from the next sector, or stops or turns
+			// round there: for a player who has seen that it left, not for the
+			// second of two orders for a squad that stood still.
+			if (group.betweenSectors)
+				return request.groupsRevision == groups.revision ? Outcome::Applied : Outcome::Unavailable;
 			// Any other surface sector: the server plans the native route.
 			return request.destinationX != group.x || request.destinationY != group.y ? Outcome::Applied : Outcome::Unsupported;
 		}

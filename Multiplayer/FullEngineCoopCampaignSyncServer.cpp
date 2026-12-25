@@ -826,6 +826,17 @@ FullEngineCoopCampaignSyncServer::handleResultInternal(
 	{
 		if (peer->phase == FullEngineCoopCampaignSyncPeerPhase::Ready)
 			return FullEngineCoopCampaignSyncServerResult::Success;
+		// Somebody who comes back may still hold this very checkpoint, and says so
+		// in answer to its metadata: nothing has to be sent.
+		if (peer->phase ==
+			FullEngineCoopCampaignSyncPeerPhase::AwaitingInitialAck)
+		{
+			peer->acknowledgedOffset = peer->transfer.totalSize;
+			peer->highestSentOffset = peer->transfer.totalSize;
+			peer->nextSendOffset = peer->transfer.totalSize;
+			peer->phase = FullEngineCoopCampaignSyncPeerPhase::Ready;
+			return FullEngineCoopCampaignSyncServerResult::Success;
+		}
 		if (peer->phase !=
 			FullEngineCoopCampaignSyncPeerPhase::AwaitingResult)
 			return FullEngineCoopCampaignSyncServerResult::UnexpectedFrame;

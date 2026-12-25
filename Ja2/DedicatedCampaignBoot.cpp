@@ -222,11 +222,17 @@ DedicatedCampaignBootResult DedicatedCampaignBoot::openCampaign(
 }
 
 DedicatedCampaignBootResult DedicatedCampaignBoot::checkpoint(
-	std::uint64_t worldMinutes) noexcept
+	std::uint64_t worldMinutes, bool optional) noexcept
 {
 	if (!isOpen()) return Failure(DedicatedCampaignBootError::InvalidState);
 	const DedicatedCampaignStoreError checkpointed =
 		store_->checkpoint(worldMinutes);
+	if (optional && checkpointed == DedicatedCampaignStoreError::BackendFailure)
+	{
+		DedicatedCampaignBootResult unwritten = Failure(DedicatedCampaignBootError::CheckpointFailed);
+		unwritten.storeError = checkpointed;
+		return unwritten;
+	}
 	if (checkpointed != DedicatedCampaignStoreError::None)
 		return poison(DedicatedCampaignBootError::CheckpointFailed,
 			DedicatedCampaignFilesystemError::None, checkpointed);

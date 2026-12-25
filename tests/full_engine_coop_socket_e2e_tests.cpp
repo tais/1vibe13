@@ -573,6 +573,12 @@ public:
 		++abortCalls;
 	}
 
+	// Always fetches again, so that the reconnect below moves every byte.
+	bool holds(const CoopCampaignSyncMetadata&) const noexcept override
+	{
+		return false;
+	}
+
 	std::size_t beginCalls = 0;
 	std::size_t writeCalls = 0;
 	std::size_t commitAttempts = 0;
@@ -1425,9 +1431,9 @@ void TestSharedCampaignActionsOverTwoSockets()
 	flushResults();
 	CHECK(pumpUntil([&] { return !leader.admission.campaignActionPending() && !follower.admission.campaignActionPending(); }) &&
 		follower.admission.lastCampaignActionResult() && follower.admission.lastCampaignActionResult()->outcome == CoopCampaignActionOutcome::Applied &&
-		leader.admission.lastCampaignActionResult() && leader.admission.lastCampaignActionResult()->outcome == CoopCampaignActionOutcome::Stale &&
+		leader.admission.lastCampaignActionResult() && leader.admission.lastCampaignActionResult()->outcome == CoopCampaignActionOutcome::Unsupported &&
 		follower.admission.campaignGroups()->groups[0].x == 10 && leader.admission.campaignGroups()->groups[0].x == 10,
-		"nonleader sees Applied and competitor sees Stale after both copies of the committed roster");
+		"nonleader sees Applied and the competitor's squad already stands there, after both copies of the committed roster");
 	CoopCampaignActionRequestBytes duplicate;
 	CHECK(EncodeCoopCampaignActionRequest(firstTravel, duplicate) &&
 		follower.transport.send(CoopCampaignActionRequestMessageName, duplicate.data(), duplicate.size()) &&
@@ -1450,9 +1456,9 @@ void TestSharedCampaignActionsOverTwoSockets()
 	consume(); flushResults();
 	CHECK(pumpUntil([&] { return !leader.admission.campaignTimePending() && !follower.admission.campaignActionPending(); }) &&
 		leader.admission.campaignTimeResult() && leader.admission.campaignTimeResult()->outcome == CoopCampaignTimeOutcome::Applied &&
-		follower.admission.lastCampaignActionResult() && follower.admission.lastCampaignActionResult()->outcome == CoopCampaignActionOutcome::Stale &&
-		nativeTimes == 1 && nativeActions == 1 && status.value().timeControlRevision == 3,
-		"time and travel serialize across different sockets against the same consumed control revision");
+		follower.admission.lastCampaignActionResult() && follower.admission.lastCampaignActionResult()->outcome == CoopCampaignActionOutcome::Applied &&
+		nativeTimes == 1 && nativeActions == 2 && status.value().timeControlRevision == 4,
+		"an order given while the leader starts time is carried out after it");
 	first.transport.stop(0); second.transport.stop(0); listener.stop(0);
 }
 

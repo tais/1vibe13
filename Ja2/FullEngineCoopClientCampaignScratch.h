@@ -88,6 +88,7 @@ public:
 	FullEngineCoopCampaignScratchCommitResult commitAndLoad(
 		const CoopCampaignSyncMetadata& metadata) noexcept override;
 	void abort() noexcept override;
+	bool holds(const CoopSession::CoopCampaignSyncMetadata& metadata) const noexcept override;
 
 private:
 	struct Impl;

@@ -36,7 +36,10 @@ public:
 		const auto economic = haveEconomy ? economy->revision : 0;
 		const auto quoted = haveQuotes ? quotes->revision : 0;
 		if (session != session_) { open_ = false; profile_ = NoProfile; days_ = 7; gearOffered_ = buyGear_ = false; }
-		if (!enabled || pending || session != session_ || control != control_ || economic != economyRevision_ || quoted != quoteRevision_)
+		// Any squad's step gives the balance and the offers a new revision. What the
+		// player agrees to is the merc, the days, the equipment and the price.
+		if (!enabled || pending || session != session_ || !haveEconomy || !economy->available ||
+			(haveQuotes && (!quotes->available || total(*quotes) != armedTotal_)))
 			armed_ = false;
 		session_ = session; control_ = control; economyRevision_ = economic; quoteRevision_ = quoted;
 		if (!strategic) open_ = false;
@@ -82,9 +85,31 @@ public:
 			return {};
 		}
 		if (key != Key::Confirm || !canHire(*status,*economy,*quotes)) return {};
-		if (!armed_) { armed_ = true; return {}; }
+		if (!armed_) { armed_ = true; armedTotal_ = total(*quotes); return {}; }
 		armed_ = false;
-		return FullEngineCoopClientCampaignHireSelection{profile_,days_,buyGear_};
+		asked_ = {profile_,days_,buyGear_}; askedTotal_ = armedTotal_; triesLeft_ = Tries;
+		return asked_;
+	}
+	// The server refused the hire because something else changed while it was on its
+	// way (a squad's step, the teammate's order). The same merc at the same price is
+	// still what the player agreed to, so it is asked again, a few times at most.
+	std::optional<FullEngineCoopClientCampaignHireSelection> again(const CoopSession::CoopCampaignHireResult* result,
+		const CoopSession::CoopCampaignStatus* status, const CoopSession::CoopCampaignEconomy* economy,
+		const CoopSession::CoopCampaignAimQuotes* quotes, bool enabled, bool pending) noexcept
+	{
+		synchronize(status,economy,quotes,enabled,pending);
+		if (!triesLeft_ || pending) return {};
+		using Outcome = CoopSession::CoopCampaignHireOutcome;
+		if (!result || !status || (result->outcome != Outcome::Stale && result->outcome != Outcome::StaleQuote) ||
+			!open_ || armed_ || profile_ != asked_.profile || days_ != asked_.days || buyGear_ != asked_.buyGear)
+		{
+			triesLeft_ = 0;
+			return {};
+		}
+		if (!enabled_) return {}; // the offers that go with this balance are still on their way
+		if (total(*quotes) != askedTotal_ || !canHire(*status,*economy,*quotes)) { triesLeft_ = 0; return {}; }
+		--triesLeft_;
+		return asked_;
 	}
 	bool canHire(const CoopSession::CoopCampaignStatus& status, const CoopSession::CoopCampaignEconomy& economy,
 		const CoopSession::CoopCampaignAimQuotes& quotes) const noexcept
@@ -120,6 +145,15 @@ public:
 	std::uint16_t profile() const noexcept { return profile_; }
 	std::uint8_t days() const noexcept { return days_; }
 private:
+	static constexpr unsigned Tries = 3;
+	// The price of what is chosen now; -1 for nothing on offer.
+	std::int32_t total(const CoopSession::CoopCampaignAimQuotes& quotes) const noexcept
+	{
+		const auto* quote = selectedQuote(quotes);
+		const auto choice = CoopSession::CoopCampaignHireChoiceIndex(days_, buyGear_);
+		return quote && quote->status == CoopSession::CoopCampaignAimQuoteStatus::Available && choice < quote->total.size()
+			? quote->total[choice] : -1;
+	}
 	// Stock calls a merc with "Buy Equipment" chosen, unless there is none to pay for.
 	static bool OffersEquipment(const CoopSession::CoopCampaignAimQuote* quote) noexcept
 	{ return quote && quote->gearAvailable && quote->gearCost > 0; }
@@ -132,6 +166,9 @@ private:
 	std::uint64_t session_ = 0, control_ = 0, economyRevision_ = 0, quoteRevision_ = 0;
 	std::uint16_t profile_ = NoProfile;
 	std::uint8_t days_ = 7;
+	FullEngineCoopClientCampaignHireSelection asked_{};
+	std::int32_t armedTotal_ = -1, askedTotal_ = -1;
+	unsigned triesLeft_ = 0;
 	bool open_ = false, armed_ = false, enabled_ = false, gearOffered_ = false, buyGear_ = false;
 };
 

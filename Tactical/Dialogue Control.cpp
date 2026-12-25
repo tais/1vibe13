@@ -370,6 +370,29 @@ void EmptyDialogueQueue( )
 }
 
 
+UINT32 DialogueQueueLength( )
+{
+	return static_cast<UINT32>( ghDialogueQ.size() );
+}
+
+
+void KeepDialogueQueueHead( UINT32 kept )
+{
+	if ( kept == 0 )
+	{
+		EmptyDialogueQueue( );
+		return;
+	}
+	std::queue<DIALOGUE_Q_STRUCT> head;
+	for ( ; kept > 0 && !ghDialogueQ.empty(); --kept )
+	{
+		head.push( ghDialogueQ.front() );
+		ghDialogueQ.pop();
+	}
+	ghDialogueQ.swap( head );
+}
+
+
 BOOLEAN SummarizeDialogueQueue( DialogueQueueSummary* summary )
 {
 	if ( summary == NULL || ghDialogueQ.empty() )

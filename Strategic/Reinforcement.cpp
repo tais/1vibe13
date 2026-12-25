@@ -46,6 +46,12 @@ void RestoreTacticalReinforcementStateAfterLoad(
 		guiMilitiaReinforceTurn = guiTurnCnt + gGameExternalOptions.sMinDelayMilitiaReinforcements/2 + Random(gGameExternalOptions.sRndDelayMilitiaReinforcements+1);
 }
 
+void ForgetPendingNonPlayerTeams() noexcept
+{
+	gfPendingNonPlayerTeam[ENEMY_TEAM] = FALSE;
+	gfPendingNonPlayerTeam[MILITIA_TEAM] = FALSE;
+}
+
 void ResetTacticalReinforcementState() noexcept
 {
 	guiTurnCnt = 0;

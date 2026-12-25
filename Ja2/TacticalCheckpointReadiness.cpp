@@ -63,6 +63,15 @@ bool SteadyAnimation(UINT16 state) noexcept
 	case NINJA_BREATH:
 	case KNIFE_BREATH:
 	case DEEP_WATER_TRED:
+	// What a placement leaves people in until somebody needs them.
+	case SLEEPING:
+	case BEING_DOCTOR:
+	case BEING_PATIENT:
+	// The standing poses of crows at a corpse, larvae, the queen and an idle robot.
+	case CROW_EAT:
+	case LARVAE_BREATH:
+	case QUEEN_MONSTER_BREATHING:
+	case ROBOT_CAMERA_NOT_MOVING:
 		return true;
 	default:
 		return false;
@@ -174,6 +183,12 @@ Ja2TacticalCheckpointActorEvidence CaptureActors(std::uint8_t actingTeam) noexce
 			static_cast<std::uint16_t>(actor.identity().id()) != slot ||
 			!GetJa2TacticalEntityId(actor).valid())
 			hazards |= static_cast<std::uint32_t>(Hazard::InvalidBinding);
+		// Whoever is not in the loaded sector keeps the pose and the path they left
+		// their last one with. The next placement sets both anew.
+		if (!actor.roster().inSector())
+			hazards &= ~(static_cast<std::uint32_t>(Hazard::NonIdleAnimation) | static_cast<std::uint32_t>(Hazard::CoweringOrCollapsed) |
+				static_cast<std::uint32_t>(Hazard::RouteContinuation) | static_cast<std::uint32_t>(Hazard::Turning) |
+				static_cast<std::uint32_t>(Hazard::AnimationContinuation));
 		result.hazards |= hazards;
 		if ((hazards & Ja2TacticalCheckpointBlockingActorHazards) != 0)
 		{
@@ -206,9 +221,10 @@ Ja2TacticalCheckpointEffectEvidence CaptureEffects() noexcept
 	result.explosionSightUpdatePending = gfExplosionQueueMayHaveChangedSight != FALSE;
 	// A corpse is drawn as an animation tile too, for as long as the map is loaded.
 	// It is no work under way: the save carries the corpses in a table of their own.
+	// Nor is a cloud, one looping tile for each of its tiles: the load draws it again.
 	for (const ANITILE* tile = pAniTileHead; tile != nullptr && !result.animationTilesPresent; tile = tile->pNext)
-		result.animationTilesPresent = tile->pLevelNode == nullptr ||
-			(tile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) == 0;
+		result.animationTilesPresent = (tile->uiFlags & ANITILE_SMOKE_EFFECT) == 0 && (tile->pLevelNode == nullptr ||
+			(tile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) == 0);
 
 	// Bound the legacy bomb table and validate references before dereferencing
 	// its item objects. This is observation, not the native detonation helper.

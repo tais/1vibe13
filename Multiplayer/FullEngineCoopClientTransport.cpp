@@ -166,6 +166,7 @@ FullEngineCoopClientTransport::connectInternal(
 	}
 	transport_->SetMaximumIncomingConnections(0);
 	transport_->SetTimeout(configuration.timeoutMilliseconds);
+	transport_->SetConnectTimeout(configuration.connectTimeoutMilliseconds);
 
 	bool connecting = false;
 	try
@@ -194,6 +195,13 @@ FullEngineCoopClientTransport::connectInternal(
 	running_ = true;
 	connected_ = false;
 	return FullEngineCoopClientTransportConnectResult::Success;
+}
+
+std::uint64_t FullEngineCoopClientTransport::silentMilliseconds() const noexcept
+{
+	std::uint64_t silent = 0;
+	return running_ && connected_ && transport_ != nullptr &&
+		transport_->SilentMilliseconds(server_, silent) ? silent : 0;
 }
 
 void FullEngineCoopClientTransport::poll() noexcept

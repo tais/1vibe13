@@ -142,15 +142,22 @@ public:
 		return FullEngineCoopCampaignScratchWriteResult::Success;
 	}
 	FullEngineCoopCampaignScratchCommitResult commitAndLoad(
-		const CoopCampaignSyncMetadata&) noexcept override
+		const CoopCampaignSyncMetadata& metadata) noexcept override
 	{
 		++commits;
-		return std::all_of(written.begin(), written.end(),
-			[](bool value) { return value; })
-			? FullEngineCoopCampaignScratchCommitResult::Committed
-			: FullEngineCoopCampaignScratchCommitResult::StorageFailure;
+		if (!std::all_of(written.begin(), written.end(),
+			[](bool value) { return value; }))
+			return FullEngineCoopCampaignScratchCommitResult::StorageFailure;
+		committed = metadata.transfer.checkpointGeneration;
+		return FullEngineCoopCampaignScratchCommitResult::Committed;
 	}
 	void abort() noexcept override { ++aborts; }
+	bool holds(const CoopCampaignSyncMetadata& metadata) const noexcept override
+	{
+		return committed != 0 &&
+			metadata.transfer.checkpointGeneration == committed;
+	}
+	std::uint64_t committed = 0;
 	std::vector<std::uint8_t> bytes;
 	std::vector<bool> written;
 	unsigned commits = 0;
@@ -264,6 +271,33 @@ void TestExactEndToEndTransfer()
 		scratch.commits == 1 && scratch.bytes == source.bytes &&
 		!clientWire.closed,
 		"only verified loaded client becomes campaign-ready");
+
+	// The line drops and the player is back on a new connection.
+	client.disconnect();
+	serverWire.transport = TransportPeer{56};
+	const FullEngineCoopCampaignSyncAuthenticatedPeer returned{
+		peer, serverWire.transport};
+	CHECK(client.beginSession(bootstrap, peer) ==
+			FullEngineCoopCampaignSyncClientResult::Success &&
+		server.reconcilePeers(&returned, 1) ==
+			FullEngineCoopCampaignSyncServerResult::Success &&
+		server.readyPeers(ready) == 0,
+		"a new connection starts out without the campaign");
+	CHECK(server.flushOutbound().result ==
+			FullEngineCoopCampaignSyncServerResult::Success &&
+		serverWire.frames.size() == 1 &&
+		serverWire.frames.front().name == CoopCampaignSyncMetadataMessageName &&
+		DeliverServerFrames(serverWire, client) &&
+		client.flushOutbound() ==
+			FullEngineCoopCampaignSyncClientResult::Success &&
+		DeliverClientFrames(clientWire, server, peer, serverWire.transport),
+		"the client answers the description of a checkpoint it holds");
+	CHECK(server.readyPeers(ready) == 1 && ready[0] == peer &&
+		client.state() == FullEngineCoopCampaignSyncClientState::Ready &&
+		scratch.commits == 1,
+		"the returning player is ready after one message each way");
+	CHECK(server.flushOutbound().messagesSent == 0 && serverWire.frames.empty(),
+		"the campaign is not sent a second time");
 }
 }
 

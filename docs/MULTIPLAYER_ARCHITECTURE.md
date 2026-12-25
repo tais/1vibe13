@@ -1369,8 +1369,10 @@ reconciles campaign/tactical Ready sets to empty, and discards inbound work;
 continued ACKs or otherwise valid intents therefore cannot starve the return.
 A pure three-way decision rechecks gameplay evidence on subsequent committed
 frames. Regressed evidence restores `Playable` and same-epoch admission; stable
-evidence waits for the command/receipt/replication fresh-baseline boundary; only
-stable evidence plus that boundary invokes the dedicated cold-unload seam. That
+evidence waits until every order that reached the server is carried out
+(`ordersSettled`); only stable evidence plus that invokes the dedicated
+cold-unload seam. It does not wait for peers to confirm what they were sent: on a
+slow line that moment need not come, and each gets a complete baseline later. That
 seam bypasses only JA2's live-player occupancy guard and
 reuses the normal sector-temp, `HandleDefiniteUnloadingOfWorld`, `TrashWorld`,
 flag-clear, temporary-schedule retirement, and tactical-world notification path.
@@ -1628,8 +1630,8 @@ simulation.
 ## Replication
 
 Join and reconnect begin with a complete, checksummed baseline for one world
-generation. A campaign-ready peer arriving after the first cohort waits for a
-clean fresh-baseline boundary before assignment; it never inherits an existing
+generation. A campaign-ready peer arriving after the first cohort waits until
+every order that reached the server is carried out; it never inherits an existing
 participant's actor merely because that transport disconnected. Ordered deltas
 then advance a monotonically increasing revision. Clients acknowledge applied
 revisions; the isolated client core treats a gap, checksum mismatch, queue
@@ -2040,9 +2042,10 @@ non-null campaign sink selects that maximum campaign profile; bootstrap,
 core-only, legacy, and other generic peers keep the strict defaults. Its static
 bound covers one canonical campaign window at 144 FPS. The production socket
 E2E sends an exact 11,796,517-byte checkpoint twice, 193 chunks per transfer,
-with 7 ms pump pacing.
+with 7 ms pump pacing. A client that still holds the offered checkpoint answers
+its metadata with `Committed`, and no chunk is sent.
 
-One legal authority flush can contain 64 in-flight deltas, 64 retained
+One legal authority window can contain 256 in-flight deltas, 64 retained
 receipts, and 64 transient receipts, while multiple flushes may occur before an
 independently scheduled client polls. No finite callback-FIFO enlargement can
 therefore establish the receive bound. `FullEngineCoopClientTransport` instead

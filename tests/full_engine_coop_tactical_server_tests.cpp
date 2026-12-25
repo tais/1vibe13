@@ -1,4 +1,5 @@
 #include "FullEngineCoopTacticalServer.h"
+#include "CoopRevealedRooms.h"
 #include <Ja2/DedicatedCheckpointRuntimeEvidence.h>
 
 #include <SDL3/SDL.h>
@@ -12,6 +13,7 @@
 #include <limits>
 #include <string>
 #include <utility>
+#include <thread>
 #include <vector>
 
 using namespace CoopSession;
@@ -1391,7 +1393,7 @@ void TestCoordinatorEndToEnd(bool interrupted = false)
 		QueueArrived(listener, reconnect) &&
 		server.pumpInbound().intentsConsumed == 1 &&
 		server.peerCommandState(admitted.peerIdentity, commandState) &&
-		commandState.pendingCommands == 1,
+		commandState.pendingCommands == 1 && !server.drainState().ordersSettled(),
 		"offline-receipt fixture retains one accepted command");
 	reconnect.peer->Shutdown(20);
 	CHECK(WaitUntil(listener, {&reconnect}, [&] {
@@ -1406,7 +1408,7 @@ void TestCoordinatorEndToEnd(bool interrupted = false)
 	terminal.reason = CoopTacticalIntentReceiptReason::None;
 	CHECK(server.recordReceipt(terminal) ==
 		FullEngineCoopTacticalServerResult::Success &&
-		server.drainState().pendingCommands == 0 &&
+		server.drainState().ordersSettled() &&
 		server.drainState().pendingReplicationReceipts == 0,
 		"offline terminal retires host obligation without blocking on delivery");
 	CHECK(server.endWorld() == FullEngineCoopTacticalServerResult::Success &&
@@ -2313,16 +2315,10 @@ void TestFrameOnlyTurnEndRevisionWindow()
 			CoopTacticalDelta delta;
 			CHECK(DecodeCoopTacticalDelta(client.delta.messages[index], delta) ==
 					CoopTacticalCodecResult::Success &&
-				SendDeltaAck(client, delta, admitted.peerIdentity), "frame-window delta ACK is exact");
+				SendDeltaAck(client, delta, admitted.peerIdentity) && QueueArrived(listener, client) &&
+				server.pumpInbound(602).acknowledgementsAccepted == 1, "frame-window delta ACK is exact");
 		}
-		const std::size_t remainingAcknowledgements =
-			client.delta.messages.size() - firstUnacknowledgedDelta;
-		CHECK(WaitUntil(listener, {&client}, [&] {
-				return listener.pendingInboundCount() == remainingAcknowledgements;
-			}) &&
-			server.pumpInbound(602).acknowledgementsAccepted ==
-				remainingAcknowledgements &&
-			SendIntent(client, admitted.peerIdentity, 2, revision) && QueueArrived(listener, client) &&
+		CHECK(SendIntent(client, admitted.peerIdentity, 2, revision) && QueueArrived(listener, client) &&
 			server.pumpInbound(603).intentsConsumed == 1 &&
 			WaitUntil(listener, {&client}, [&] { return client.receipt.messages.size() == 2; }) &&
 			execution.calls == (commandApplied ? 2U : 1U) &&
@@ -2330,6 +2326,108 @@ void TestFrameOnlyTurnEndRevisionWindow()
 			"exact latest ACK and fresh cursor still recover normally");
 		listener.stop(20);
 		DestroyClient(client);
+	}
+}
+
+// One player's connection takes nothing more, as when their computer has left the
+// network. The other player's orders still count and are still answered.
+void TestFullConnectionDoesNotStopTheOtherPlayer()
+{
+	for (std::size_t silent = 0; silent < 2; ++silent)
+	{
+		const std::size_t playing = 1 - silent;
+		SequentialTokenSource tokens;
+		PublishingExecutionSink execution;
+		FullEngineCoopIngress ingress(tokens, execution);
+		const AuthorityConfiguration authority = Authority(2);
+		CHECK(ingress.beginAdmissionSession(authority) == FullEngineCoopStartResult::Success,
+			"full connection admission starts");
+		FullEngineCoopAdmissionListener listener(ingress);
+		FullEngineCoopAdmissionListenerConfiguration listenerConfiguration;
+		listenerConfiguration.campaignBootstrap = Bootstrap(authority);
+		CHECK(StartListener(listener, listenerConfiguration), "full connection listener starts");
+		Client clients[2];
+		AdmissionResponse admitted[2];
+		CHECK(StartClient(clients[0], listenerConfiguration.endpoint.port) &&
+			Admit(listener, clients[0], authority, admitted[0]) &&
+			StartClient(clients[1], listenerConfiguration.endpoint.port) &&
+			Admit(listener, clients[1], authority, admitted[1]), "both players connect");
+		const auto server = std::make_unique<FullEngineCoopTacticalServer>(ingress, listener);
+		execution.server = server.get();
+		execution.mode = PublishingExecutionSink::Mode::AppliedTerminal;
+		std::array<PeerIdentity, 2> ready{admitted[0].peerIdentity, admitted[1].peerIdentity};
+		std::sort(ready.begin(), ready.end());
+		const CoopTacticalActorAssignment assignments[2]{
+			{TacticalEntityId{1, 1}, admitted[0].peerIdentity}, {TacticalEntityId{2, 1}, admitted[1].peerIdentity}};
+		const TacticalWorldSnapshot snapshot = RenderedSnapshot(0, 20, 2);
+		CHECK(server->beginEpoch(SessionEpoch) == FullEngineCoopTacticalServerResult::Success &&
+			server->beginWorld(WorldGeneration, InitialRevision, TurnSerial) ==
+				FullEngineCoopTacticalServerResult::Success &&
+			server->setCampaignReadyPeers(ready.data(), ready.size()) ==
+				FullEngineCoopTacticalServerResult::Success &&
+			server->reconcilePeers() == FullEngineCoopTacticalServerResult::Success &&
+			server->replaceAssignments(assignments, 2) == FullEngineCoopTacticalServerResult::Success &&
+			server->stageBaselines(snapshot) == FullEngineCoopTacticalServerResult::Success &&
+			server->flushOutbound().result == FullEngineCoopTacticalServerResult::Success &&
+			WaitUntil(listener, {&clients[0], &clients[1]}, [&] {
+				return clients[0].baseline.messages.size() == 1 && clients[1].baseline.messages.size() == 1;
+			}), "both players see the battle");
+		for (std::size_t index = 0; index < 2; ++index)
+			CHECK(SendBaselineAck(clients[index], DecodeLastBaseline(clients[index]), admitted[index].peerIdentity) &&
+				QueueArrived(listener, clients[index]) && server->pumpInbound(620).acknowledgementsAccepted == 1,
+				"the player is in the battle");
+
+		// Nobody reads the silent player's connection from here on; fill it to the brim,
+		// at the end with messages smaller than a change in the battle. The system may
+		// take a little more after a while, so it has to stay full for a moment.
+		const std::vector<std::uint8_t> filler(MaximumCoopCampaignSyncWireSize, 1);
+		const auto refused = [&](const char* name, std::size_t size) {
+			bool first = true;
+			while (listener.sendToPeer(admitted[silent].peerIdentity, name, filler.data(), size)) first = false;
+			return first;
+		};
+		unsigned fullRounds = 0;
+		for (unsigned round = 0; round < 2000 && fullRounds < 25; ++round)
+		{
+			const bool large = refused(CoopCampaignSyncChunkMessageName, filler.size());
+			const bool medium = refused(CoopCampaignSyncChunkMessageName, CoopCampaignSyncChunkHeaderWireSize);
+			const bool little = refused(CoopRevealedRoomsMessageName, CoopRevealedRoomsHeaderWireSize);
+			fullRounds = large && medium && little ? fullRounds + 1 : 0;
+			listener.poll();
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		}
+		CHECK(fullRounds == 25 && listener.authenticatedPeerCount() == 2,
+			"the silent player's connection is full and still counts as a connection");
+
+		CHECK(server->publishDelta(EmptyDelta(), InitialRevision + 1, TurnSerial) ==
+			FullEngineCoopTacticalServerResult::Success, "the battle moves on");
+		CHECK(server->flushOutbound().backpressured && WaitUntil(listener, {&clients[playing]}, [&] {
+				return clients[playing].delta.messages.size() == 1;
+			}), "the other player sees it");
+		CoopTacticalDelta delta;
+		CHECK(!clients[playing].delta.messages.empty() &&
+			DecodeCoopTacticalDelta(clients[playing].delta.messages.front(), delta) ==
+				CoopTacticalCodecResult::Success &&
+			SendDeltaAck(clients[playing], delta, admitted[playing].peerIdentity) &&
+			QueueArrived(listener, clients[playing]) && server->pumpInbound(621).acknowledgementsAccepted == 1,
+			"the other player's confirmation is read");
+		CHECK(SendIntent(clients[playing], admitted[playing].peerIdentity, 1, InitialRevision + 1,
+				assignments[playing].actor) && QueueArrived(listener, clients[playing]) &&
+			server->pumpInbound(622).intentsConsumed == 1 && execution.calls == 1 &&
+			WaitUntil(listener, {&clients[playing]}, [&] {
+				return clients[playing].receipt.messages.size() == 1;
+			}) && DecodeLastReceipt(clients[playing]).status == CoopTacticalIntentReceiptStatus::Applied,
+			"the other player's order counts and is answered");
+		CHECK(clients[silent].delta.messages.empty() && listener.authenticatedPeerCount() == 2,
+			"all that time the silent player's connection was full");
+		// Nor does what the silent player has not received hold up what the server does
+		// next, such as leaving the sector.
+		const FullEngineCoopTacticalServerDrainState state = server->drainState();
+		CHECK(state.peersAwaitingReplication == 1 && state.ordersSettled(),
+			"every order is carried out, whatever is still on its way");
+		listener.stop(20);
+		DestroyClient(clients[0]);
+		DestroyClient(clients[1]);
 	}
 }
 
@@ -3610,6 +3708,7 @@ int main()
 	TestPrivateBudgetHoldsTransientReceiptsAndWorldEnd();
 	TestDeltaLagConsumesCommandBeforeFreshRevisionRecovery();
 	TestFrameOnlyTurnEndRevisionWindow();
+	TestFullConnectionDoesNotStopTheOtherPlayer();
 	TestPendingCommandClosesTurnEndWindowForOtherPeer();
 	TestExecutionBackpressureClosesTurnEndWindowImmediately();
 	TestOrderStandsWhileTheOtherPlayersMercWalks();

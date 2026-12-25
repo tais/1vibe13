@@ -838,7 +838,9 @@ void EnvDoLightning(void)
 
 BOOLEAN LightningEndOfTurn( UINT8 ubTeam )
 {
-	if ( SectorInfo[SECTOR( gWorldSectorX, gWorldSectorY )].usWeather != WEATHER_FORECAST_THUNDERSHOWERS )
+	// Below ground no storm shows, and nothing there would carry the lightning on
+	// to its end (EnvironmentController), which is what begins the next turn.
+	if ( gfBasement || gfCaves || GetWeatherInCurrentSector() != WEATHER_FORECAST_THUNDERSHOWERS )
 		return TRUE;
 
 	if ( Random(100) >= CHANCE_TO_DO_LIGHTNING_BETWEEN_TURNS )

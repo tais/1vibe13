@@ -189,6 +189,7 @@ void CancelEmptyPersistentGroupMovement( GROUP *pGroup );
 
 BOOLEAN HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote( GROUP *pGroup );
 BOOLEAN WildernessSectorWithAllProfiledNPCsNotSpokenWith( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ );
+static bool ArrivalMayMeetSomebody( const GROUP& group );
 void HandlePlayerGroupEnteringSectorToCheckForNPCsOfNoteCallback( UINT8 ubExitValue );
 void DelayEnemyGroupsIfPathsCross( GROUP *pPlayerGroup );
 
@@ -1435,6 +1436,15 @@ BOOLEAN CheckConditionsForBattle( GROUP *pGroup )
 		//look for people arriving in the currently loaded sector. This handles reinforcements.
 		curr = FindMovementGroupInSector( (UINT8)gWorldSectorX, (UINT8)gWorldSectorY, OUR_TEAM );
 
+		// Co-op: with every merc down or gone, the militia fight on in the loaded
+		// sector. Whoever arrives there joins that fight, instead of asking for a
+		// second battle on top of it.
+		if( DedicatedCoopArrivalJoinsLoadedBattle( pGroup ) )
+		{
+			HandleArrivalOfReinforcements( pGroup );
+			return( TRUE );
+		}
+
 		if( !gbWorldSectorZ && PlayerMercsInSector( (UINT8)gWorldSectorX, (UINT8)gWorldSectorY, gbWorldSectorZ ) &&
 				pGroup->ubSectorX == gWorldSectorX && pGroup->ubSectorY == gWorldSectorY &&
 				curr )
@@ -1449,6 +1459,11 @@ BOOLEAN CheckConditionsForBattle( GROUP *pGroup )
 			if( gTacticalStatus.fEnemyInSector )
 			{
 				HandleArrivalOfReinforcements( pGroup );
+				// The players' squad is in the battle now, as if it had come by the
+				// panel: the rest of its way ends here, or it could go nowhere after.
+				extern BOOLEAN gfDedicatedServer;
+				if( gfDedicatedServer && pGroup->usGroupTeam == OUR_TEAM )
+					ClearMercPathsAndWaypointsForAllInGroup( pGroup );
 				return( TRUE );
 			}
 		}
@@ -2021,6 +2036,7 @@ void GroupArrivedAtSector( UINT8 ubGroupID, BOOLEAN fCheckForBattle, BOOLEAN fNe
 	if (fCheckForBattle &&
 		(((pGroup->usGroupTeam == OUR_TEAM || pGroup->usGroupTeam == MILITIA_TEAM) &&
 			NumHostilesInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) > 0) ||
+		 (pGroup->usGroupTeam == OUR_TEAM && ArrivalMayMeetSomebody(*pGroup)) ||
 		 (pGroup->usGroupTeam == ENEMY_TEAM &&
 			(NumPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, pGroup->ubSectorZ) +
 			 NumNonPlayerTeamMembersInSector(pGroup->ubNextX, pGroup->ubNextY, MILITIA_TEAM) > 0))) &&
@@ -5598,6 +5614,28 @@ void RandomizePatrolGroupLocation( GROUP *pGroup )
 
 //Whenever a player group arrives in a sector, and if bloodcats exist in the sector,
 //roll the dice to see if this will become an ambush random encounter.
+// Whether stock may ask the players something when the squad reaches its next
+// sector though no army stands there: about somebody nobody has spoken to yet, or
+// about bloodcats. Draws no random number and changes nothing.
+static bool ArrivalMayMeetSomebody( const GROUP& group )
+{
+	if ( group.ubSectorZ || group.ubNextX < 1 || group.ubNextX > 16 || group.ubNextY < 1 || group.ubNextY > 16 )
+		return false;
+	// Stock asks in the wilderness only (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote).
+	if ( StrategicMap[ CALCULATE_STRATEGIC_INDEX( group.ubNextX, group.ubNextY ) ].bNameId == BLANK_SECTOR &&
+		!IsThisSectorASAMSector( group.ubNextX, group.ubNextY, 0 ) &&
+		WildernessSectorWithAllProfiledNPCsNotSpokenWith( group.ubNextX, group.ubNextY, 0 ) )
+		return true;
+	if ( GetGameContext().capabilities().isUnfinishedBusiness() ) return false;
+	const UINT8 sector = SECTOR( group.ubNextX, group.ubNextY );
+	if ( SectorInfo[ sector ].bBloodCats > 0 ) return true;
+	if ( gBloodcatPlacements[ sector ][0].PlacementType != BLOODCAT_PLACEMENT_AMBUSH ) return false;
+	const UINT8 level = gGameOptions.ubDifficultyLevel;
+	const UINT8 difficulty = level >= DIF_LEVEL_EASY && level <= DIF_LEVEL_INSANE ? level - DIF_LEVEL_EASY : 0;
+	return gBloodcatPlacements[ sector ][ difficulty ].ubAmbushChance != 0 &&
+		( GetWorldTotalMin() - SectorInfo[ sector ].uiTimeCurrentSectorWasLastLoaded ) / 60 > 0;
+}
+
 BOOLEAN TestForBloodcatAmbush( GROUP *pGroup )
 {
 	if ( GetGameContext().capabilities().isUnfinishedBusiness() )

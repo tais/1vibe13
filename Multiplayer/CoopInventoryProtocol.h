@@ -127,6 +127,9 @@ struct CoopOwnerInventorySnapshot
 
 bool operator==(const CoopOwnerInventorySnapshot& left,
 	const CoopOwnerInventorySnapshot& right) noexcept;
+// Everything but the marks of loot nearby, which may change within a revision.
+bool SameCoopInventoryBesidesNearbyLoot(const CoopOwnerInventorySnapshot& left,
+	const CoopOwnerInventorySnapshot& right) noexcept;
 inline bool operator!=(const CoopOwnerInventorySnapshot& left,
 	const CoopOwnerInventorySnapshot& right) noexcept { return !(left == right); }
 bool IsValidCoopInventorySlots(

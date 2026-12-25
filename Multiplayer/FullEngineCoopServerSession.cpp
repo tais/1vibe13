@@ -81,7 +81,10 @@ bool FullEngineCoopServerSession::configurationValid() const noexcept
 			MaximumCoopTacticalReceiptHistoryPerPeer &&
 		configuration_.maximumInFlightDeltasPerPeer != 0 &&
 		configuration_.maximumInFlightDeltasPerPeer <=
+			MaximumCoopTacticalInFlightDeltas &&
+		configuration_.maximumInFlightDeltasPerPeer <=
 			configuration_.maximumDeltaHistory &&
+		configuration_.maximumInFlightDeltaBytesPerPeer != 0 &&
 		configuration_.maximumMessagesPerFlush != 0 &&
 		configuration_.maximumMessagesPerFlush <=
 			MaximumCoopTacticalMessagesPerFlush &&
@@ -627,22 +630,28 @@ FullEngineCoopServerSessionResult FullEngineCoopServerSession::stageInventory(
 		!IsValidCoopNearbyLootGeometry(captured, worldDimensions_.columns, worldDimensions_.rows))
 		return FullEngineCoopServerSessionResult::InvalidContext;
 	InventoryRecord& current = inventories_[actor.slot];
+	// New marks of loot nearby go out under the same revision, which the peer
+	// may name all the while.
+	bool revisionSent = false;
 	if (current.snapshot.actor == actor && current.snapshot.owner == identity &&
 		current.snapshot.baselineId == peer->baselineId)
 	{
 		if (inventoryRevision < current.snapshot.inventoryRevision)
 			return FullEngineCoopServerSessionResult::StaleContext;
 		if (inventoryRevision == current.snapshot.inventoryRevision)
-			return current.snapshot.slots == captured.slots &&
-				current.snapshot.usesNewInventory == captured.usesNewInventory &&
-				current.snapshot.groundGrid == captured.groundGrid &&
-				current.snapshot.groundLevel == captured.groundLevel &&
-				current.snapshot.groundItemsTruncated == captured.groundItemsTruncated &&
-				current.snapshot.groundItems == captured.groundItems &&
-				current.snapshot.nearbyLoot == captured.nearbyLoot &&
-				current.snapshot.nearbyLootTruncated == captured.nearbyLootTruncated
-				? FullEngineCoopServerSessionResult::Success
-				: FullEngineCoopServerSessionResult::InvalidContext;
+		{
+			if (current.snapshot.slots != captured.slots ||
+				current.snapshot.usesNewInventory != captured.usesNewInventory ||
+				current.snapshot.groundGrid != captured.groundGrid ||
+				current.snapshot.groundLevel != captured.groundLevel ||
+				current.snapshot.groundItemsTruncated != captured.groundItemsTruncated ||
+				current.snapshot.groundItems != captured.groundItems)
+				return FullEngineCoopServerSessionResult::InvalidContext;
+			if (current.snapshot.nearbyLoot == captured.nearbyLoot &&
+				current.snapshot.nearbyLootTruncated == captured.nearbyLootTruncated)
+				return FullEngineCoopServerSessionResult::Success;
+			revisionSent = current.sent;
+		}
 	}
 	try
 	{
@@ -661,6 +670,7 @@ FullEngineCoopServerSessionResult FullEngineCoopServerSession::stageInventory(
 				: FullEngineCoopServerSessionResult::CodecFailure;
 		staged.publicRevision = revision_;
 		staged.pending = true;
+		staged.sent = revisionSent;
 		current = std::move(staged);
 		return FullEngineCoopServerSessionResult::Success;
 	}
@@ -675,7 +685,7 @@ bool FullEngineCoopServerSession::hasInventoryRevision(
 	const PeerRecord* peer = findPeer(identity);
 	if (!peer || !peer->connected || peer->phase != CoopTacticalPeerPhase::Active) return false;
 	const auto& inventory = inventories_[actor.slot];
-	return inventory.sent && !inventory.pending && inventory.snapshot.actor == actor &&
+	return inventory.sent && inventory.snapshot.actor == actor &&
 		inventory.snapshot.owner == identity && inventory.snapshot.sessionEpoch == sessionEpoch_ &&
 		inventory.snapshot.worldGeneration == worldGeneration_ && inventory.snapshot.baselineId == peer->baselineId &&
 		inventory.snapshot.inventoryRevision == inventoryRevision;
@@ -877,17 +887,17 @@ FullEngineCoopServerSession::deltaAt(std::size_t offset) const noexcept
 FullEngineCoopServerSession::DeltaRecord*
 FullEngineCoopServerSession::findDelta(std::uint64_t id) noexcept
 {
-	for (std::size_t index = 0; index < deltaCount_; ++index)
-		if (deltaAt(index).id == id) return &deltaAt(index);
-	return nullptr;
+	return const_cast<DeltaRecord*>(
+		static_cast<const FullEngineCoopServerSession*>(this)->findDelta(id));
 }
 
 const FullEngineCoopServerSession::DeltaRecord*
 FullEngineCoopServerSession::findDelta(std::uint64_t id) const noexcept
 {
-	for (std::size_t index = 0; index < deltaCount_; ++index)
-		if (deltaAt(index).id == id) return &deltaAt(index);
-	return nullptr;
+	// The history holds consecutive ids.
+	if (deltaCount_ == 0 || id < deltaAt(0).id || id - deltaAt(0).id >= deltaCount_)
+		return nullptr;
+	return &deltaAt(static_cast<std::size_t>(id - deltaAt(0).id));
 }
 
 void FullEngineCoopServerSession::evictOldestDelta() noexcept
@@ -1396,9 +1406,12 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 		bool& active_;
 	} guard(flushing_);
 
+	// A connection that takes no more, as one that died without a word, holds up
+	// only its own player.
 	for (std::size_t peerIndex = 0; peerIndex < peerCount_; ++peerIndex)
 	{
 		PeerRecord& peer = peers_[peerIndex];
+		bool connectionFull = false;
 		if (!peer.connected) continue;
 		if (result.messagesSent >= configuration_.maximumMessagesPerFlush)
 			return finish();
@@ -1423,7 +1436,7 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 					peer.baselineBytes.data(), peer.baselineBytes.size()))
 			{
 				result.backpressured = true;
-				return finish();
+				continue;
 			}
 			peer.baselineSent = true;
 			recordSentCheckpoint(peer, SentCheckpoint{0, true, peer.baselineId, 0,
@@ -1433,6 +1446,14 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 		}
 		if (peer.phase != CoopTacticalPeerPhase::Active) continue;
 
+		std::size_t inFlightBytes = 0;
+		std::uint64_t inFlightId = peer.nextDeltaToAcknowledge;
+		for (std::size_t index = 0; index < peer.inFlightDeltas; ++index)
+		{
+			if (const DeltaRecord* sent = findDelta(inFlightId))
+				inFlightBytes += sent->bytes.size();
+			inFlightId = nextDeltaId(inFlightId);
+		}
 		while (peer.inFlightDeltas <
 			configuration_.maximumInFlightDeltasPerPeer)
 		{
@@ -1450,6 +1471,9 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 					FullEngineCoopServerSessionResult::ResyncRequired;
 				break;
 			}
+			if (peer.inFlightDeltas != 0 && inFlightBytes + delta->bytes.size() >
+				configuration_.maximumInFlightDeltaBytesPerPeer)
+				break;
 			if (peer.nextSentCheckpointOrdinal == 0)
 			{
 				result.result =
@@ -1466,8 +1490,8 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 					CoopTacticalDeltaMessageName,
 					delta->bytes.data(), delta->bytes.size()))
 			{
-				result.backpressured = true;
-				return finish();
+				connectionFull = true;
+				break;
 			}
 			peer.nextDeltaToSend = nextDeltaId(delta->id);
 			recordSentCheckpoint(peer, SentCheckpoint{0, false, peer.baselineId,
@@ -1475,7 +1499,13 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 				peer.baselineNextExpectedCommandId, delta->checksum});
 			peer.lastSentRevision = delta->revision;
 			++peer.inFlightDeltas;
+			inFlightBytes += delta->bytes.size();
 			++result.messagesSent;
+		}
+		if (connectionFull)
+		{
+			result.backpressured = true;
+			continue;
 		}
 
 		// A private full replacement is emitted only to its current owner, after
@@ -1501,7 +1531,7 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 				CoopOwnerInventoryMessageName, inventory.bytes.data(), inventory.bytes.size()))
 			{
 				result.backpressured = true;
-				return finish();
+				break;
 			}
 			inventory.pending = false;
 			inventory.sent = true;
@@ -1539,7 +1569,7 @@ FullEngineCoopServerSessionFlushResult FullEngineCoopServerSession::flush(
 					receipt.bytes.data(), receipt.bytes.size()))
 			{
 				result.backpressured = true;
-				return finish();
+				break;
 			}
 			receipt.pending = false;
 			++result.messagesSent;

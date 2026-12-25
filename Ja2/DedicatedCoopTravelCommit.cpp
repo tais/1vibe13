@@ -95,6 +95,25 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 	const auto arrival = plan.observedWorldSeconds / 60 + minutes;
 	auto& queue = GetJa2CampaignEventQueue();
 	if (!queue.validate()) return {Code::EventQueueFailure, preflight};
+	if (plan.onTheRoad)
+	{
+		// The leg under way stays as it is, with its one arrival event.
+		unsigned arrivals = 0;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->parameter == identity.slot && event->callbackId == EVENT_GROUP_ARRIVAL)
+				arrivals += event->scheduledSeconds == group->uiArrivalTime * 60u ? 1 : 2;
+		if (arrivals != 1) return {Code::EventConflict, preflight};
+		PreparedDeparture onward;
+		if (!onward.allocate(plan)) return {Code::AllocationFailure, preflight};
+		ClearMercPathsAndWaypointsForAllInGroup(group);
+		group->pWaypoints = onward.waypoint; onward.waypoint = nullptr;
+		group->ubNextWaypointID = 0;
+		for (std::size_t i = 0; i < plan.memberCount; ++i)
+		{
+			members[i]->strategicPath().adopt(onward.paths[i]); onward.paths[i] = nullptr;
+		}
+		return {Code::Started, preflight, group->uiArrivalTime};
+	}
 	for (const auto* event = queue.head(); event; event = event->next)
 		if (event->parameter == identity.slot &&
 			(event->callbackId == EVENT_GROUP_ARRIVAL || event->callbackId == EVENT_GROUP_ABOUT_TO_ARRIVE))
@@ -118,6 +137,8 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 	group->fBetweenSectors = TRUE;
 	for (std::size_t i = 0; i < plan.memberCount; ++i)
 	{
+		// Nobody walks in their sleep.
+		if (members[i]->assignment().isAsleep()) WakeMercForOrders(*members[i]);
 		members[i]->strategicPath().adopt(prepared.paths[i]); prepared.paths[i] = nullptr;
 		members[i]->deployment().beginStrategicTransit();
 		RemoveSoldierFromTacticalSector(members[i], FALSE);

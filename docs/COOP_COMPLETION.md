@@ -14239,3 +14239,54 @@ address 2, in single player too. That was found in the compiled code, not in a c
 
 The merc with the launcher is made a good shot for these runs: stock takes 25 off the chance of anyone untrained with it,
 which left the starter merc none at night.
+
+### A slow or dying connection
+
+Until now every test had both players on the server's own computer. `full_engine_coop_installed_slow_link.py` puts a
+relay between each client and the server that behaves like a real line: `JA2_COOP_TEST_LINK="delay=40 jitter=15
+kbit=8000"` in the environment is a good VPN, `"delay=150 jitter=60 kbit=2000 stall=20:3"` a very bad one (0.3 s there and
+back, 2 Mbit, silent for three seconds in every twenty). It works for every installed test.
+
+**On the bad line a battle could not be played.** The server kept 32 changes of the battle for a player who had not
+confirmed them yet, and had at most 8 on their way. A moving battle has 20 to 40 changes a second. Whoever was more than a
+second behind got the whole battle again, which was out of date before it arrived: 4444 times in half an hour, against 4
+times on the good line. An order given in between belonged to a picture that no longer counted, so it was refused.
+
+- The server keeps 512 changes now and has up to 256 on their way, together at most 128 KB. The limit in bytes is there
+  because a connection holds at most 256 KB of unsent data.
+- After a silence the confirmations arrive all at once, more than the server's queue of 64 holds, and that closed the
+  connection. A confirmation covers all changes before it, so a newer one now replaces the one that still waits. The same
+  goes for the questions the client asks while the mouse moves over the map (the cost of a walk, the chance to hit).
+- A player whose connection is full holds up only their own pictures. The other player's go on, and so do everybody's
+  orders.
+
+**Nobody waits any more for a player to confirm.** The return to the map, the stairs, a retreat, the end of a scene or a
+battle's notice, and a player joining a sector that is already loaded all waited for an instant in which nobody owed the
+server a confirmation. With anybody walking on a slow line that instant never came: "return to the map" was accepted and
+nothing happened. None of those steps needs it. A player who was behind gets the whole picture afresh in every case. They
+now wait until every order that reached the server is carried out (`ordersSettled`), and up to five seconds for the answer
+to somebody's order to leave.
+
+**Dead lines.** `full_engine_coop_installed_dead_line.py` cuts one player off in the middle of a battle without a word, and
+restarts them or lets the line come back.
+
+- Either side now gives up on a silent connection sooner: the client after 30 seconds, the server after 45 (both 120). An
+  attempt to connect that nobody answers ends after 15 seconds and is tried again.
+- After about ten seconds of silence the client says so, and it says so again when the server is back.
+- A returning player no longer fetches the campaign again (several megabytes) if the server still has the same one. During
+  that download they counted as absent, so their interrupt passed and their mercs were lent.
+- The clock stops when nothing has come from the player who leads time for twelve seconds. Nobody else could stop it.
+- A client started before the server, or while the server changes sectors, waits for three minutes instead of ending.
+
+**Orders on the map.** Every order named the exact state it was given on, and a squad on the march changes that every second
+or two. On the bad line a third of the orders came back as out of date. An order that names its squad, merc or sector is now
+judged on that alone; paying a contract, dismissing a merc, handing over the time controls and answers to a question still
+need the current state, because two players could otherwise do them twice. Stopping time is never too late, and a stop
+pressed while the last order is unanswered is kept until it can go. A hire that was refused only because something else
+changed is asked again at the same price.
+
+Results on the installed game with the bad line: SLOWLINERESULTS
+
+Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
+`full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
+`coop_campaign_action`, `coop_campaign_time`, and the client's input tests.

@@ -28,6 +28,17 @@ bool DedicatedCoopTalkPanelOpen() noexcept
 	return gfInTalkPanel != FALSE;
 }
 
+std::uint32_t DedicatedCoopTalkPanelParties() noexcept
+{
+	return static_cast<std::uint32_t>(gTalkPanel.ubCharNum) << 8 | gubSrcSoldierProfile;
+}
+
+bool CloseDedicatedCoopUnansweredPanel() noexcept
+{
+	if (!gfInTalkPanel || DialogueActive() || !DialogueQueueIsEmpty() || DedicatedCoopConversationStarting()) return false;
+	return HandleTalkingMenuEscape(TRUE, FALSE) != FALSE && !gfInTalkPanel;
+}
+
 bool CaptureDedicatedCoopConversation(std::uint32_t conversation,
 	const CoopSession::PeerIdentity& initiator, CoopSession::CoopConversation& output) noexcept
 {
@@ -68,7 +79,7 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 	using Code = DedicatedCoopTalkCode;
 	if (!IsJa2TacticalWorldLoaded()) return Code::WorldUnavailable;
 	if (IsJa2TacticalCombatActive()) return Code::CombatActive;
-	if (gfInTalkPanel) return Code::PanelBusy;
+	if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;
 	TacticalActor* const merc = ResolveJa2TacticalEntity(actor);
 	if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->roster().team() != OUR_TEAM ||
 		merc->vitals().health() < OKLIFE || merc->identity().profile() == NO_PROFILE) return Code::ActorUnavailable;

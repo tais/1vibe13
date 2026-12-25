@@ -101,6 +101,9 @@ public:
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept = 0;
 	virtual void releaseAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) noexcept = 0;
+	// Stock wakes a sleeping merc as the player selects them. The server selects
+	// nobody: the first order for them does it.
+	virtual void wakeForOrder(TacticalEntityId actor) noexcept = 0;
 	virtual bool prepareReloadWeapon(
 		TacticalEntityId actor,
 		ReloadWeaponCommand& command) const noexcept = 0;
@@ -257,6 +260,7 @@ public:
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept override;
 	void releaseAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) noexcept override;
+	void wakeForOrder(TacticalEntityId actor) noexcept override;
 	bool prepareReloadWeapon(
 		TacticalEntityId actor,
 		ReloadWeaponCommand& command) const noexcept override;

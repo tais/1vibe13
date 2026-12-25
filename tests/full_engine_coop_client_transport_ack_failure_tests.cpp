@@ -196,6 +196,11 @@ void SdlNetPeer::SetMaximumIncomingConnections(std::uint16_t maximum)
 	CHECK(maximum == 0, "client fixture cannot accept inbound connections");
 }
 void SdlNetPeer::SetTimeout(unsigned) {}
+void SdlNetPeer::SetConnectTimeout(unsigned) noexcept {}
+bool SdlNetPeer::SilentMilliseconds(ConnectionId, std::uint64_t&) const noexcept
+{
+	return false;
+}
 
 bool SdlNetPeer::PendingWriteBytes(ConnectionId connection, std::size_t& bytes) noexcept
 {

@@ -805,6 +805,19 @@ namespace
 			IsStationaryAimPose(animation);
 	}
 
+	// What a merc does with their hands free: a settled pose, a fidget (a stretch, a
+	// head turn; stock plays those for every merc it has not selected, and the
+	// server selects nobody), or crouching low under fire. Stock's panel takes all
+	// of them, and what the merc does next cuts them off.
+	bool RestsInIdlePose(const TacticalActor& actor) noexcept
+	{
+		const UINT16 animation = actor.animationPlayback().state();
+		return IsSettledIdleOrAimPose(animation) ||
+			(animation < NUMANIMATIONSTATES && actor.roster().team() == gbPlayerNum &&
+				actor.identity().bodyType() <= REGFEMALE &&
+				((gAnimControl[animation].uiFlags & ANIM_MERCIDLE) != 0 || TacticalActorConditions::isCowering(actor)));
+	}
+
 	// A fire-ready state that is not one of the settled aim poses: raising,
 	// shooting or another transition still owns the actor's animation.
 	bool IsUnsettledFireReadyPose(UINT16 animation) noexcept
@@ -913,7 +926,7 @@ namespace
 		const UINT32 itemClass = Item[object.usItem].usItemClass;
 		switch (itemClass)
 		{
-			case IC_GUN: case IC_AMMO: case IC_BLADE: case IC_THROWING_KNIFE:
+			case IC_GUN: case IC_AMMO: case IC_BLADE: case IC_THROWING_KNIFE: case IC_PUNCH:
 			case IC_ARMOUR: case IC_MEDKIT: case IC_KIT: case IC_FACE: case IC_MISC:
 			// Loot a campaign needs: launchers, thrown items and grenades,
 			// unarmed explosives, appliables, keys and load-bearing gear.
@@ -994,7 +1007,7 @@ namespace
 		// Only settled idle or stationary aim poses, or a stride the merc rests
 		// in, may enter an equipment continuation; the native hand refresh
 		// handles a raised weapon.
-		if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))
+		if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
 		// What is left of a halted walk stays the merc's, as in stock.
 		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
@@ -1151,6 +1164,20 @@ namespace
 			((source != HEAD2POS && destination != HEAD2POS) || CompatibleFaceItem(second.usItem, first.usItem));
 	}
 
+	// How much of a stack goes into an empty slot that holds less of it, as when
+	// stock's cursor puts one grenade of three into the hand; the rest stays where
+	// it is. 0: it all fits, or nothing does.
+	std::uint8_t InventoryStackPart(TacticalActor& giver, std::uint8_t source,
+		TacticalActor& taker, std::uint8_t destination)
+	{
+		OBJECTTYPE& object = giver.inventory()[source];
+		OBJECTTYPE& empty = taker.inventory()[destination];
+		if (!object.exists() || object.ubNumberOfObjects < 2 || !IsCanonicalEmptyInventoryObject(empty) ||
+			IsWornGearSlot(source) || IsWornGearSlot(destination)) return 0;
+		const UINT8 capacity = ItemSlotLimit(&object, destination, &taker, FALSE);
+		return capacity < object.ubNumberOfObjects ? capacity : 0;
+	}
+
 	bool InventorySwapPlacementReady(TacticalActor& actor, std::uint8_t source,
 		std::uint8_t destination)
 	{
@@ -1186,7 +1213,8 @@ namespace
 				 Armour[Item[object.usItem].ubClassIndex].uiIndex != Item[object.usItem].ubClassIndex))
 				return false; // Bound the native armour lookup before placement.
 			const UINT8 capacity = ItemSlotLimit(&object, slot, &actor, FALSE);
-			return capacity != 0 && object.ubNumberOfObjects <= capacity &&
+			return capacity != 0 && (object.ubNumberOfObjects <= capacity ||
+					(&object == &left && InventoryStackPart(actor, source, actor, destination) != 0)) &&
 				CanItemFitInPosition(&actor, &object, slot, FALSE);
 		};
 		TakenOffGear leftGear, rightGear;
@@ -1399,6 +1427,17 @@ namespace
 		return true;
 	}
 
+	// Moves that part and says whether both slots now hold what they should.
+	bool MoveStackPart(OBJECTTYPE& source, OBJECTTYPE& destination, std::uint8_t part)
+	{
+		const UINT16 item = source.usItem;
+		const UINT8 before = source.ubNumberOfObjects;
+		(void)source.MoveThisObjectTo(destination, part);
+		return source.usItem == item && destination.usItem == item && source.ubNumberOfObjects + part == before &&
+			destination.ubNumberOfObjects == part && CaptureOrdinaryInventoryObject(source) != 0 &&
+			CaptureOrdinaryInventoryObject(destination) != 0;
+	}
+
 	TacticalActor* ResolveInventorySwap(const SwapInventorySlotsCommand& command)
 	{
 		const auto reject = [&](const char* stage, const TacticalActor* actor = nullptr,
@@ -1541,7 +1580,8 @@ namespace
 			if (finalHand.exists() && ItemIsTwoHanded(finalHand.usItem) && finalOffhand.exists()) return false;
 		}
 		const UINT8 capacity = ItemSlotLimit(&object, command.destinationSlot, to, FALSE);
-		if (capacity == 0 || object.ubNumberOfObjects > capacity ||
+		if (capacity == 0 || (object.ubNumberOfObjects > capacity &&
+				InventoryStackPart(*from, command.sourceSlot, *to, command.destinationSlot) == 0) ||
 			!CanItemFitInPosition(to, &object, command.destinationSlot, FALSE) ||
 			PythSpacesAway(command.expectedActorGrid, command.expectedTargetGrid) > PASSING_ITEM_DISTANCE_OKLIFE ||
 			!SoldierTo3DLocationLineOfSightTest(from, command.expectedTargetGrid,
@@ -2054,7 +2094,7 @@ namespace
 		};
 		if (!IsStructurallyValidAuthoritativeGiveItemCommand(command)) return fail("give-structure");
 		if (!HasNetworkPeerTacticalExecutionContext() || gpItemPointer != nullptr) return fail("give-context");
-		if (IsJa2TacticalCombatActive() || gfInTalkPanel) return fail("give-combat-or-panel");
+		if (IsJa2TacticalCombatActive() || gfInTalkPanel || DedicatedCoopConversationStarting()) return fail("give-combat-or-panel");
 		const auto identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
 			identity.serial != command.expectedTurnSerial)
@@ -2121,7 +2161,7 @@ namespace
 		// too: stock's pending first aid (MERC_GIVEAID, Overhead.cpp) begins
 		// from it on arrival, as the walk-up's aid does after it (slice 10).
 		// So is the stride a merc was halted in; the begin ends that walk first.
-		if (!IsSettledIdleOrAimPose(animation) && !TacticalActorRouteExecution::restsInStride(actor))
+		if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
 		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
@@ -2630,8 +2670,8 @@ namespace
 			CaptureWorldObjectFingerprint(*resolvedStructure) !=
 				command.expectedObjectFingerprint)
 			return false;
-		// Only a door has a door status, and stock springs a container's trap
-		// only while its lock is locked.
+		// Only a door has a door status. Stock springs a trap only while the lock is
+		// locked, so an unlocked door or crate opens like any other.
 		if (const DOOR_STATUS* status = container ? nullptr :
 			GetDoorStatus(command.object.grid))
 		{
@@ -2644,9 +2684,7 @@ namespace
 		if (const DOOR* door =
 			FindDoorInfoAtGridNo(command.object.grid))
 		{
-			if (door->fLocked || (!container &&
-				(door->ubTrapID != NO_TRAP || door->ubTrapLevel != 0)))
-				return false;
+			if (door->fLocked) return false;
 		}
 		if (container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
 			!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
@@ -2722,8 +2760,29 @@ namespace
 		return soldier;
 	}
 
+	// Stock's magazine put onto a gun (PlaceObject): of the gun's calibre, or of
+	// the weapon under its barrel while that is the one in use. A box of ammunition
+	// fills magazines instead. The weapon it loads, or null.
+	OBJECTTYPE* WeaponLoadedWith(TacticalActor& soldier, const OBJECTTYPE& ammunition, OBJECTTYPE& gun) noexcept
+	{
+		if (Item[ammunition.usItem].usItemClass != IC_AMMO || Item[gun.usItem].usItemClass != IC_GUN ||
+			gun.ubNumberOfObjects != 1) return nullptr;
+		OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(soldier, &gun);
+		const auto& magazine = Magazine[Item[ammunition.usItem].ubClassIndex];
+		return used && used->exists() && magazine.ubMagType < AMMO_BOX &&
+			Weapon[used->usItem].ubCalibre == magazine.ubCalibre ? used : nullptr;
+	}
+
+	INT16 AttachItemCost(TacticalActor& soldier, OBJECTTYPE& source, OBJECTTYPE& target) noexcept
+	{
+		OBJECTTYPE* const loaded = WeaponLoadedWith(soldier, source, target);
+		if (!loaded) return AttachmentAPCost(source.usItem, &target, &soldier);
+		return IsJa2TacticalTurnBasedCombat() ? GetAPsToReloadGunWithAmmo(&soldier, loaded, &source) : 0;
+	}
+
 	// The stock attach of one ordinary inventory object onto another, for an
-	// exact idle co-op merc, as the item description box does it.
+	// exact idle co-op merc, as the item description box does it, or a magazine
+	// put onto a gun it fits.
 	TacticalActor* ResolveAuthoritativeAttachItem(const AuthoritativeAttachItemCommand& command) noexcept
 	{
 		if (!IsStructurallyValidAuthoritativeAttachItemCommand(command) || is_networked || is_client || is_server ||
@@ -2751,9 +2810,9 @@ namespace
 			CaptureOrdinaryInventoryObject(target) != command.targetStateFingerprint ||
 			// A pouch on a vest gives it pockets, which co-op does not hand out.
 			Item[target.usItem].usItemClass == IC_LBEGEAR ||
-			ValidAttachment(source.usItem, &target) == FALSE)
+			(!WeaponLoadedWith(*soldier, source, target) && ValidAttachment(source.usItem, &target) == FALSE))
 			return nullptr;
-		const INT16 cost = AttachmentAPCost(source.usItem, &target, soldier);
+		const INT16 cost = AttachItemCost(*soldier, source, target);
 		if (cost != command.expectedActionPointCost || EnoughPoints(soldier, cost, 0, FALSE) == FALSE) return nullptr;
 		return soldier;
 	}
@@ -3741,7 +3800,13 @@ namespace
 				{
 					// Native OBJECTTYPE copy-swap can allocate; once entered, neither
 					// a failed copy nor an equipment continuation is transactional.
-					SwapObjs(&actor->inventory()[value.sourceSlot], &actor->inventory()[value.destinationSlot]);
+					const std::uint8_t part = InventoryStackPart(*actor, value.sourceSlot, *actor, value.destinationSlot);
+					const bool parted = part != 0 &&
+						MoveStackPart(actor->inventory()[value.sourceSlot], actor->inventory()[value.destinationSlot], part);
+					if (part != 0 && !parted)
+						throw std::runtime_error("authoritative inventory stack was not parted");
+					if (part == 0)
+						SwapObjs(&actor->inventory()[value.sourceSlot], &actor->inventory()[value.destinationSlot]);
 					const auto complete = [&](std::uint8_t slot, UINT16 previousItem, UINT16 changedItem) {
 						TacticalWeaponConfigurationResult result{};
 						bool refreshHand = false;
@@ -3756,7 +3821,7 @@ namespace
 								TacticalWeaponConfigurationPostApplyPolicy::None,
 								slot, previousItem, changedItem, refreshHand);
 					};
-					complete(value.sourceSlot, leftItem, rightItem);
+					if (part == 0) complete(value.sourceSlot, leftItem, rightItem);
 					complete(value.destinationSlot, rightItem, leftItem);
 					if ((IsInventoryFaceSlot(value.sourceSlot) || IsInventoryFaceSlot(value.destinationSlot)) &&
 						!TacticalActorLighting::refreshEquipmentPersonalLight(*actor))
@@ -3771,8 +3836,9 @@ namespace
 					actor->actionPoints().current() -= value.expectedActionPointCost;
 					const UINT16 surface = actor->animationPlayback().surface();
 					if (ResolveJa2TacticalEntity(value.soldier) != actor ||
-						CaptureOrdinaryInventoryObject(actor->inventory()[value.sourceSlot]) != value.destinationStateFingerprint ||
-						CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint ||
+						(part == 0 &&
+							(CaptureOrdinaryInventoryObject(actor->inventory()[value.sourceSlot]) != value.destinationStateFingerprint ||
+							 CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)) ||
 						surface >= NUMANIMATIONSURFACETYPES || !gAnimSurfaceDatabase[surface].hVideoObject)
 						throw std::runtime_error("authoritative inventory swap failed after mutation");
 					return CommandDisposition::Applied;
@@ -3797,14 +3863,19 @@ namespace
 					// allocation. No cursor object, split, autoplace or world drop.
 					static_assert(std::is_nothrow_swappable<OBJECTTYPE>::value,
 						"retained transfer must exchange native storage without allocation");
-					std::swap(actor->inventory()[value.sourceSlot], target->inventory()[value.destinationSlot]);
+					const std::uint8_t part = InventoryStackPart(*actor, value.sourceSlot, *target, value.destinationSlot);
+					if (part != 0 &&
+						!MoveStackPart(actor->inventory()[value.sourceSlot], target->inventory()[value.destinationSlot], part))
+						throw std::runtime_error("authoritative inventory stack was not parted");
+					if (part == 0)
+						std::swap(actor->inventory()[value.sourceSlot], target->inventory()[value.destinationSlot]);
 					const auto complete = CompleteCoopHandEquipmentChange;
 					// Ordinary pockets (14..54) contribute no worn bonuses and
 					// trigger no human hand/head equipment continuation. Leaving
 					// opaque untouched hands alone is essential to normal rosters.
 					if (value.sourceSlot < 14 || value.destinationSlot < 14)
 					{
-						complete(*actor, value.sourceSlot, item, NOTHING);
+						if (part == 0) complete(*actor, value.sourceSlot, item, NOTHING);
 						complete(*target, value.destinationSlot, NOTHING, item);
 					}
 					const auto validSurface = [](const TacticalActor& merc) {
@@ -3812,8 +3883,8 @@ namespace
 						return surface < NUMANIMATIONSURFACETYPES && gAnimSurfaceDatabase[surface].hVideoObject;
 					};
 					if (ResolveJa2TacticalEntity(value.soldier) != actor || ResolveJa2TacticalEntity(value.target) != target ||
-						!IsCanonicalEmptyInventoryObject(actor->inventory()[value.sourceSlot]) ||
-						CaptureOrdinaryInventoryObject(target->inventory()[value.destinationSlot]) != value.sourceStateFingerprint ||
+						(part == 0 && (!IsCanonicalEmptyInventoryObject(actor->inventory()[value.sourceSlot]) ||
+							CaptureOrdinaryInventoryObject(target->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)) ||
 						!validSurface(*actor) || !validSurface(*target))
 						throw std::runtime_error("authoritative inventory transfer failed after mutation");
 					// Match successful native inventory-panel placement, not the
@@ -4035,6 +4106,13 @@ namespace
 				{
 					TraceDedicatedCoopMoveRejection("execution-readiness", diagnostic);
 					return CommandDisposition::Discard;
+				}
+				// The order ends the wait for a tile, and with it the leave to walk
+				// through people that a long wait gives (stock's GetNewSoldierPath).
+				if (value.authority == TacticalCommandAuthorityPolicy::DedicatedCoop && soldier->movement().delayed())
+				{
+					soldier->movement().clearDelay();
+					soldier->movement().delayedFlags() &= ~DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE;
 				}
 				// Revalidation accepts zero-route locomotion only at the native
 				// retained arrival boundary. Seed the new first tile while preserving
@@ -4513,6 +4591,10 @@ namespace
 				if (!soldier) return CommandDisposition::Discard;
 				OBJECTTYPE& source = soldier->inventory()[value.sourceSlot];
 				OBJECTTYPE& target = soldier->inventory()[value.targetSlot];
+				// Stock's reload charges its own points and leaves the old magazine in
+				// the pocket the new one came from, or wherever it fits.
+				if (OBJECTTYPE* const loaded = WeaponLoadedWith(*soldier, source, target))
+					return ReloadGun(soldier, loaded, &source) ? CommandDisposition::Applied : CommandDisposition::Discard;
 				// The stock attach either fits the object (the item box then charges
 				// its AP) or fails its skill check and damages both: both are the
 				// action. A refusal that changed nothing is a discard. No sound on a
@@ -5901,7 +5983,7 @@ bool PrepareAuthoritativeAttachItemCommand(TacticalEntityId actor, std::uint8_t 
 	prepared.targetSlot = targetSlot;
 	prepared.sourceStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[sourceSlot]);
 	prepared.targetStateFingerprint = CaptureOrdinaryInventoryObject(live->inventory()[targetSlot]);
-	prepared.expectedActionPointCost = AttachmentAPCost(live->inventory()[sourceSlot].usItem, &live->inventory()[targetSlot], live);
+	prepared.expectedActionPointCost = AttachItemCost(*live, live->inventory()[sourceSlot], live->inventory()[targetSlot]);
 	prepared.expectedWorldGeneration = identity.worldGeneration;
 	prepared.expectedTurnSerial = identity.serial;
 	if (ResolveAuthoritativeAttachItem(prepared) != live) return false;
@@ -7990,6 +8072,13 @@ bool TryCompletePendingConversationCommand(TacticalActor& soldier) noexcept
 
 	TacticalActor* target = ResolveLiveCommandActor(targetId);
 	if (!target || !IsValidConversationPair(soldier, *target)) return false;
+	// Stock holds the interface while somebody talks, so nobody arrives then. In
+	// co-op another player's merc may have walked on; that talk goes on.
+	if (gfDedicatedServer && !is_networked && (gfInTalkPanel || DedicatedCoopConversationStarting()))
+	{
+		(void)TacticalActorRouteExecution::settleIntoStationaryStance(soldier);
+		return true;
+	}
 	(void)TacticalActorInteractions::startConversation(
 		soldier,
 		*target,

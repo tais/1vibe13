@@ -457,6 +457,9 @@ std::uint16_t MovementModeFor(const TacticalActorSnapshot& actor,
 	return mode;
 }
 
+// The refusal the lane showed last (RefreshReceiptRefusal).
+FullEngineCoopClientReceiptLaneMark ReceiptLaneShown;
+
 bool Submit(FullEngineCoopClientIntentRequest request,
 	FullEngineCoopClientControllerView& view) noexcept
 {
@@ -483,6 +486,8 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 	view.outstandingCommandId =
 		GetFullEngineCoopClientRuntime().presentationView(refreshed)
 		? refreshed.outstandingCommandId : 1;
+	// The number of an order that got lost is used again: its refusal may show.
+	if (!refreshed.hasLastReceipt) ReceiptLaneShown = {};
 	return true;
 }
 
@@ -1320,6 +1325,9 @@ ShotPreviewKey ShotPreviewAsked;
 std::uint64_t ShotPreviewAskedId = 0;
 std::uint64_t ShotPreviewAskedAt = 0;
 constexpr std::uint64_t ShotPreviewOverdueMs = 1000;
+// One still on its way: nothing gets lost on the line, a slow one only takes
+// longer. The server drops a request it cannot answer, so ask again in the end.
+constexpr std::uint64_t ShotPreviewUnansweredMs = 5000;
 constexpr std::uint64_t ShotPreviewSpacingMs = 100;
 
 // The shot aimed now: the controller's live state, never a copy taken earlier
@@ -1353,10 +1361,10 @@ void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	if (wanted == ShotPreviewAsked && ShotPreviewAskedId != 0)
 	{
-		// A usable answer stands; one in flight, or an answer without numbers,
-		// is given a second before asking again.
-		if (answered.request.requestId == ShotPreviewAskedId && answered.computed) return;
-		if (now - ShotPreviewAskedAt < ShotPreviewOverdueMs) return;
+		// A usable answer stands; one without numbers is asked again after a second.
+		const bool here = answered.request.requestId == ShotPreviewAskedId;
+		if (here && answered.computed) return;
+		if (now - ShotPreviewAskedAt < (here ? ShotPreviewOverdueMs : ShotPreviewUnansweredMs)) return;
 	}
 	if (ShotPreviewAskedAt != 0 && now - ShotPreviewAskedAt < ShotPreviewSpacingMs) return;
 	CoopSession::CoopTacticalPreviewRequest request;
@@ -1636,12 +1644,24 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 		EAST_STRATEGIC_MOVE : result.direction == SOUTH ? SOUTH_STRATEGIC_MOVE : WEST_STRATEGIC_MOVE;
 	const int x = group->x + (move == EAST_STRATEGIC_MOVE ? 1 : move == WEST_STRATEGIC_MOVE ? -1 : 0);
 	const int y = group->y + (move == SOUTH_STRATEGIC_MOVE ? 1 : move == NORTH_STRATEGIC_MOVE ? -1 : 0);
-	// Underground edges are not crossed in co-op yet.
-	const bool onMap = group->z == 0 && group->x >= 1 && group->x <= 16 && group->y >= 1 && group->y <= 16 &&
+	const bool onMap = group->x >= 1 && group->x <= 16 && group->y >= 1 && group->y <= 16 &&
 		x >= 1 && x <= 16 && y >= 1 && y <= 16;
-	const UINT8 terrain = onMap ? SectorInfo[SECTOR(group->x, group->y)].ubTraversability[move] : EDGEOFWORLD;
-	result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;
-	result.town = onMap && terrain == TOWN && !retreats; // a retreat always goes by the map
+	if (group->z == 0)
+	{
+		const UINT8 terrain = onMap ? SectorInfo[SECTOR(group->x, group->y)].ubTraversability[move] : EDGEOFWORLD;
+		result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;
+		result.town = onMap && terrain == TOWN && !retreats; // a retreat always goes by the map
+	}
+	else
+	{
+		// Underground the next sector lies right behind any side with an entry
+		// point, and the squad walks straight on, as through a town. Nobody
+		// retreats from a fight down there yet.
+		static_assert(NORTH_STRATEGIC_MOVE == 0 && EAST_STRATEGIC_MOVE == 1 && SOUTH_STRATEGIC_MOVE == 2 &&
+			WEST_STRATEGIC_MOVE == 3, "the map plan counts its sides in this order");
+		result.impassable = !onMap || retreats || presentation.mapPlan == nullptr || !presentation.mapPlan->entryPointOn(move);
+		result.town = !result.impassable;
+	}
 	result.x = onMap ? static_cast<std::uint8_t>(x) : 0;
 	result.y = onMap ? static_cast<std::uint8_t>(y) : 0;
 	bool everyone = group->memberCount != 0;
@@ -1797,6 +1817,27 @@ void AnnounceIdleInterrupt(const FullEngineCoopClientControllerView& view) noexc
 	ScreenFeedback(L"Your teammate has done nothing with this interrupt for a minute. Press D to let it pass.", nullptr);
 }
 
+// The server sends something at least every five seconds. Twice that without a
+// word means the line is down or very bad, and every order would only wait: said
+// once, and again when the server is back. After a while longer the client hangs
+// up and connects again by itself.
+bool SilentServerTold = false;
+void AnnounceSilentServer() noexcept
+{
+	const auto& runtime = GetFullEngineCoopClientRuntime();
+	if (runtime.connectionPhase() != FullEngineCoopClientConnectionPhase::Ready &&
+		runtime.connectionPhase() != FullEngineCoopClientConnectionPhase::AwaitingBaseline)
+	{
+		SilentServerTold = false;
+		return;
+	}
+	const bool silent = runtime.serverSilentMilliseconds() >= 11000;
+	if (silent == SilentServerTold) return;
+	SilentServerTold = silent;
+	ScreenFeedback(silent ? L"No word from the server for ten seconds. Orders wait until the line is back."
+		: L"The server is back.", nullptr);
+}
+
 // Stock's D and its End Turn button: the players' turn, this player's
 // interrupt or, after that minute, the teammate's.
 void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
@@ -1819,7 +1860,6 @@ void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
 // Slice 8, part 5 (D2 c): with the strip gone, a refusal the player can act
 // on shows once through ScreenFeedback, where stock shows its own refusals.
 // The pure line decides which receipts and words; the mark keeps it once.
-FullEngineCoopClientReceiptLaneMark ReceiptLaneShown;
 
 // The command number of the last walk to a pool: a refused one says why in
 // stock's words, and the walk itself forgets the number with the refusal.
@@ -1832,6 +1872,14 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 			presentation.lastReceipt, ReceiptLaneShown, LootWalkCommand, line))
 		return;
 	ReceiptLaneShown = line.mark;
+	using Reason = CoopSession::CoopTacticalIntentReceiptReason;
+	if (presentation.lastReceipt.reason == Reason::NotBaselineReady && presentation.lastOrderEndsTurn)
+		return ScreenFeedback(L"Somebody is still moving. Press D again when nobody moves.", nullptr);
+	if (presentation.lastReceipt.reason == Reason::GameplayRejected && presentation.snapshot != nullptr &&
+		presentation.snapshot->turn().commandsBlocked)
+		return ScreenFeedback(L"Wait until the shot is over.", nullptr);
+	if (presentation.lastReceipt.reason == Reason::RevisionMismatch)
+		return ScreenFeedback(L"The items there changed meanwhile. Try again.", nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)
 		return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoStanceChange)
@@ -1868,6 +1916,26 @@ void NoteAutoBandageRefusal(const CoopSession::CoopCampaignStatus& status) noexc
 		result.nativeDetail == AUTOBANDAGE_REFUSED_NO_KIT ? gzLateLocalizedString[9] :
 		result.nativeDetail == AUTOBANDAGE_REFUSED_CANNOT ? TacticalStr[CANT_AUTOBANDAGE_PROMPT] : nullptr;
 	if (text != nullptr) OpenTacticalNotice(text, status);
+}
+
+// An order to leave, or to hand a merc over, that the server refused: the map
+// says so in its own place, the tactical view here, once per request.
+void NoteLeaveRefusal() noexcept
+{
+	using Action = CoopSession::CoopCampaignAction;
+	using Outcome = CoopSession::CoopCampaignActionOutcome;
+	static std::uint64_t shown = 0;
+	CoopSession::CoopCampaignActionResult result;
+	bool pending = false;
+	if (!GetFullEngineCoopClientRuntime().campaignActionFeedback(result, pending) || pending ||
+		result.request.requestId == shown) return;
+	shown = result.request.requestId;
+	const Action action = result.request.action;
+	if (action != Action::ReturnToMap && action != Action::TakeExitGrid && action != Action::ExitSector &&
+		action != Action::RetreatFromSector && action != Action::HandOverMerc) return;
+	if (result.outcome == Outcome::Stale || result.outcome == Outcome::Unavailable || result.outcome == Outcome::NativeRejected)
+		ScreenFeedback(result.outcome == Outcome::Unavailable ? L"That is not possible right now." :
+			FullEngineCoopClientCampaignActionOutcomeText(result.outcome), nullptr);
 }
 
 // A click on stock's exit arrow opens stock's "Exiting Sector" menu for
@@ -2101,11 +2169,43 @@ TacticalEntityId HostileUnderMouse(const FullEngineCoopClientControllerView& vie
 		TacticalEntityId{}, grid, FullEngineCoopClientPresentationViewLevel(), target) ? target : TacticalEntityId{};
 }
 
+// Anybody the mouse means who is no hostile: the hovered body, else whoever
+// stands on the tile. The selected merc is not among them.
+const TacticalActorSnapshot* OtherPersonUnderMouse(const FullEngineCoopClientControllerView& view, TacticalEntityId hovered,
+	std::int32_t grid) noexcept
+{
+	if (view.snapshot == nullptr) return nullptr;
+	if (const TacticalActorSnapshot* const body = hovered.valid() ? view.snapshot->find(hovered) : nullptr) return body;
+	const std::int8_t level = FullEngineCoopClientPresentationViewLevel();
+	for (const TacticalActorSnapshot& actor : view.snapshot->actors())
+		if (actor.active && actor.inSector && actor.grid == grid && actor.level == level) return &actor;
+	return nullptr;
+}
+
 // The shot's aim limit from the authority's preview, or the protocol's.
+// The limit does not depend on the aim, so between two right-clicks the last
+// answer for this shot stands: the next one is still on its way.
 std::uint8_t ShotAimLimit() noexcept
 {
+	static ShotPreviewKey known;
+	static std::uint16_t knownWeapon = 0;
+	static std::uint8_t limit = 0;
+	FullEngineCoopClientPresentationView presentation;
+	if (!GetFullEngineCoopClientRuntime().presentationView(presentation) || presentation.snapshot == nullptr)
+		return static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
+	ShotPreviewKey shot = CurrentShotPreviewKey(presentation);
+	shot.aim = 0;
+	const TacticalActorSnapshot* const shooter = presentation.snapshot->find(shot.shooter);
+	const std::uint16_t weapon = shooter != nullptr ? shooter->loadout.primaryHand.item : 0;
 	const FullEngineCoopClientPresentationShotPreview preview = CurrentShotPreview();
-	return preview.ready ? preview.maximumAim
+	if (preview.ready)
+	{
+		known = shot;
+		knownWeapon = weapon;
+		limit = preview.maximumAim;
+		return limit;
+	}
+	return shot.valid() && shot == known && weapon == knownWeapon ? limit
 		: static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
 }
 
@@ -2141,9 +2241,11 @@ void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentatio
 	}
 	if (cursor != ActionCursor::Fire) return;
 	if (target.valid() && Controller.lockAttackTarget(view, target)) return;
+	const TacticalActorSnapshot* const other = OtherPersonUnderMouse(view, hovered, grid);
+	const std::int32_t tile = other != nullptr ? other->grid : grid;
+	const std::int8_t level = other != nullptr ? other->level : FullEngineCoopClientPresentationViewLevel();
 	if (Controller.attackTarget().valid() ||
-		(Controller.attackTileSelected() && (grid != Controller.attackTileGrid() ||
-			FullEngineCoopClientPresentationViewLevel() != Controller.attackTileLevel())))
+		(Controller.attackTileSelected() && (tile != Controller.attackTileGrid() || level != Controller.attackTileLevel())))
 		Controller.clearAttackLock();
 }
 
@@ -2197,13 +2299,19 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 				return;
 			}
 			if (melee) return;
-			// No one is shot through a teammate or a civilian standing there.
-			const std::int8_t level = FullEngineCoopClientPresentationViewLevel();
-			for (const TacticalActorSnapshot& actor : view.snapshot->actors())
-				if (actor.active && actor.inSector && actor.grid == grid && actor.level == level) return;
-			const bool locked = Controller.attackTileSelected() && Controller.attackTileGrid() == grid &&
+			// Whoever else the mouse means is shot at where they stand, the queen
+			// too, whom the game counts as neutral. Not the players' own people.
+			std::int32_t tile = grid;
+			std::int8_t level = FullEngineCoopClientPresentationViewLevel();
+			if (const TacticalActorSnapshot* const other = OtherPersonUnderMouse(view, hovered, grid))
+			{
+				if (other->team == OUR_TEAM || other->team == MILITIA_TEAM) return;
+				tile = other->grid;
+				level = other->level;
+			}
+			const bool locked = Controller.attackTileSelected() && Controller.attackTileGrid() == tile &&
 				Controller.attackTileLevel() == level;
-			if (!Controller.lockAttackTile(view, grid, level)) return;
+			if (!Controller.lockAttackTile(view, tile, level)) return;
 			if (locked || !turnBased) fire();
 			return;
 		}
@@ -4742,12 +4850,8 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	LastSendWorldGeneration = 0;
 }
 
-// Whether the local player may use the map's time controls now: the ready
-// time leader with nothing holding the clock (FullEngineCoopClientMapTimeAllowed),
-// no campaign request in flight, and, as stock's AllowedToTimeCompress, no
-// open menu or prompt and no route being plotted.
-bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign,
-	bool localLeader) noexcept
+// Whether an order of this player on the map still waits for its answer.
+bool MapOrderPending(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignActionResult action;
 	CoopSession::CoopCampaignHireResult hire;
@@ -4755,8 +4859,18 @@ bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 	(void)runtime.campaignTimeFeedback(time, timePending);
 	(void)runtime.campaignActionFeedback(action, actionPending);
 	(void)runtime.campaignHireFeedback(hire, hirePending);
+	return timePending || actionPending || hirePending;
+}
+
+// Whether the local player may use the map's time controls now: the ready
+// time leader with nothing holding the clock (FullEngineCoopClientMapTimeAllowed),
+// no campaign request in flight, and, as stock's AllowedToTimeCompress, no
+// open menu or prompt and no route being plotted.
+bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign,
+	bool localLeader) noexcept
+{
 	return MapPanelShown && FullEngineCoopClientMapTimeAllowed(campaign, localLeader,
-			timePending || actionPending || hirePending, MapPlot.plotting()) &&
+			MapOrderPending(runtime), MapPlot.plotting()) &&
 		!CampaignHireInput.open() && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
 		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&
 		!runtime.selfRetirementPending() &&
@@ -5125,9 +5239,52 @@ void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		CancelMapPlot();
 		return;
 	}
+	MapTime.dropStop();
+	if (localLeader && MapOrderPending(runtime))
+	{
+		MapTime.keepStop(control, campaign);
+		return;
+	}
 	const auto request = MapTime.request(control, campaign, MapTimeAllowed(runtime, campaign, localLeader));
 	if (!request) return;
 	LastSendResult = runtime.requestCampaignTime(*request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+}
+
+// Every frame: a stop that had to wait for the answer to an earlier order.
+void SendKeptMapStop(FullEngineCoopClientRuntime& runtime) noexcept
+{
+	CoopSession::CoopCampaignStatus campaign;
+	bool localLeader = false;
+	if (!runtime.campaignStatus(campaign, localLeader) || !localLeader ||
+		campaign.phase != CoopSession::CoopCampaignPhase::Strategic)
+	{
+		MapTime.dropStop();
+		return;
+	}
+	const bool pending = MapOrderPending(runtime);
+	const auto request = MapTime.keptStop(campaign, !pending && MapTimeAllowed(runtime, campaign, localLeader), pending);
+	if (!request) return;
+	LastSendResult = runtime.requestCampaignTime(*request);
+	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
+	LastSendWorldGeneration = 0;
+}
+
+// Every frame: a hire the server refused only because something else had changed.
+void RepeatRefusedHire(FullEngineCoopClientRuntime& runtime) noexcept
+{
+	CoopSession::CoopCampaignStatus campaign; CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
+	CoopSession::CoopCampaignHireResult result;
+	bool localLeader = false, hirePending = false;
+	const bool haveCampaign = runtime.campaignStatus(campaign, localLeader);
+	const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
+	const bool haveResult = runtime.campaignHireFeedback(result, hirePending);
+	const auto hire = CampaignHireInput.again(haveResult ? &result : nullptr, haveCampaign ? &campaign : nullptr,
+		haveEconomy ? &economy : nullptr, haveQuotes ? &quotes : nullptr,
+		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(), MapOrderPending(runtime));
+	if (!hire) return;
+	LastSendResult = runtime.requestCampaignHire(hire->profile, hire->days, hire->buyGear);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
 }
@@ -5308,8 +5465,13 @@ bool SendMapAssign(FullEngineCoopClientRuntime& runtime, const FullEngineCoopCli
 {
 	if (!choice.send()) return true;
 	CoopSession::CoopCampaignActionRequest request;
-	request.action = CoopSession::CoopCampaignAction::SetAssignment;
 	request.decision = MapTeamDecision(choice.merc);
+	if (choice.kind == FullEngineCoopClientMapAssign::Kind::Remove)
+	{
+		request.action = CoopSession::CoopCampaignAction::DismissMerc;
+		return SendMapTeamAction(runtime, request);
+	}
+	request.action = CoopSession::CoopCampaignAction::SetAssignment;
 	request.destinationX = static_cast<std::uint8_t>(choice.kind);
 	request.destinationY = choice.stat;
 	return SendMapTeamAction(runtime, request);
@@ -5993,11 +6155,11 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 						static_cast<unsigned>(group->z), static_cast<unsigned>(group->memberCount));
 				}
 				if (group->betweenSectors)
-					Column.print(282, L"Travelling to %lc%u | native arrival day %u %02u:%02u",
+					Column.print(282, L"On the way to %lc%u, there on day %u at %02u:%02u. It can be sent on from there.",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
 						group->arrivalMinutes / 1440u, (group->arrivalMinutes / 60u) % 24u, group->arrivalMinutes % 60u);
 				else if (group->vehicle || group->z || group->destinationX)
-					Column.print(282, group->vehicle || group->destinationX ? L"Travel controls currently require an idle, surface, on-foot group."
+					Column.print(282, group->vehicle || group->destinationX ? L"This squad cannot be sent from the map right now."
 						: L"The Tactical button under the map enters this sector.");
 				else Column.print(282, L"To travel, click the squad's sector, then the destination twice.");
 				// The leader hands the time controls on from stock's clock (S5d).
@@ -6014,7 +6176,17 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			else Column.print(236, L"Waiting for the server's friendly group observation...");
 			if (actionPending) Column.print(336, L"Waiting for the server's campaign-action result...");
 			else if (haveActionResult && !MapTravelRefusal.told(actionResult))
-				Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
+			{
+				// The server's DedicatedCoopContractCode, for the three a player can mend.
+				const bool renewal = actionResult.request.action == CoopSession::CoopCampaignAction::ExtendContract &&
+					actionResult.outcome == CoopSession::CoopCampaignActionOutcome::NativeRejected;
+				constexpr std::uint16_t TooLittleMoney = 5, WillNotStay = 6;
+				if (renewal && actionResult.nativeDetail == WillNotStay)
+					Column.print(336, L"The merc will not renew: a colleague, the losses, low morale or another job. Dismiss them to go on.");
+				else if (renewal && actionResult.nativeDetail == TooLittleMoney)
+					Column.print(336, L"There is not enough money for that contract.");
+				else Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
+			}
 			if (!campaign.arrival.decision)
 			{
 				if (haveEconomy && economy.available && compact) Column.print(358, L"Laptop button: AIM hiring");
@@ -6475,6 +6647,8 @@ void DecorateCursor(FullEngineCoopClientCursor choice) noexcept
 	LastCursorDecoration = record;
 }
 
+constexpr std::uint64_t WaitCursorMs = 400;
+
 UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
@@ -6492,6 +6666,7 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 		// TALK_A_UICURSOR over somebody, TALK_NA_UICURSOR over nobody.
 		case Cursor::Talk: return CURSOR_REDTALK;
 		case Cursor::TalkNobody: return CURSOR_TALK;
+		case Cursor::Waiting: return CURSOR_WAIT_NODELAY;
 		case Cursor::ExitGrid: return CURSOR_EXIT_GRID;
 		case Cursor::Look: return CURSOR_LOOK;
 		case Cursor::Pickup: return CURSOR_NORMGRAB;
@@ -6600,8 +6775,17 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	}
 	input.running = Controller.running();
 	FullEngineCoopClientPresentationView presentation;
-	if (input.meleeTargeting && GetFullEngineCoopClientRuntime().presentationView(presentation) &&
-		presentation.snapshot != nullptr)
+	const bool shown = GetFullEngineCoopClientRuntime().presentationView(presentation);
+	// On a good line the answer is here before anybody could notice.
+	static std::uint64_t unanswered = 0, unansweredSince = 0;
+	const std::uint64_t order = input.ready && shown ? presentation.outstandingCommandId : 0;
+	if (order != unanswered)
+	{
+		unanswered = order;
+		unansweredSince = FullEngineCoopClientMessageClock();
+	}
+	input.waiting = order != 0 && FullEngineCoopClientMessageClock() - unansweredSince >= WaitCursorMs;
+	if (input.meleeTargeting && shown && presentation.snapshot != nullptr)
 	{
 		const TacticalActorSnapshot* const actor = presentation.snapshot->find(Controller.selectedActor());
 		input.emptyHand = actor != nullptr && actor->loadout.primaryHand.item == 0;
@@ -6813,6 +6997,7 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
 		NoteAutoBandageRefusal(status);
+		NoteLeaveRefusal();
 		if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
 		else mprintf(300, 26, L"%ls", L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
 		SetFontForeground(FONT_MCOLOR_LTGRAY);
@@ -6903,6 +7088,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		bool leader = false;
 		if (runtime.campaignStatus(status, leader)) MapTime.observe(status);
 	}
+	AnnounceSilentServer();
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
@@ -7018,6 +7204,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		Controller.synchronize(FullEngineCoopClientControllerView{});
+		SendKeptMapStop(runtime);
+		RepeatRefusedHire(runtime);
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{

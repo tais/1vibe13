@@ -553,6 +553,8 @@ BOOLEAN SetMercAwake( TacticalActor *pSoldier, BOOLEAN fGiveWarning, BOOLEAN fFo
 BOOLEAN SetMercAsleep( TacticalActor *pSoldier, BOOLEAN fGiveWarning );
 BOOLEAN PutMercInAsleepState( TacticalActor *pSoldier );
 BOOLEAN PutMercInAwakeState( TacticalActor *pSoldier );
+// The same without a pose: the merc's own state only.
+void WakeMercForOrders( TacticalActor& soldier );
 
 BOOLEAN AssignMercToAMovementGroup( TacticalActor *pSoldier );
 

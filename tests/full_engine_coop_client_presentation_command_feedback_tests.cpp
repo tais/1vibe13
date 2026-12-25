@@ -386,6 +386,8 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 				return "Command rejected: actor unavailable";
 			case ReceiptReason::NotBaselineReady:
 				return "Command rejected: state catching up; retry";
+			case ReceiptReason::RevisionMismatch:
+				return "Command rejected: state advanced; retry";
 			case ReceiptReason::NotEnoughPoints:
 				return "Command rejected: not enough points";
 			case ReceiptReason::NoStanceChange:
@@ -437,7 +439,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 				exact = false;
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
-	CHECK(checked == 5 * 26 && shown == 10 && exact,
+	CHECK(checked == 5 * 26 && shown == 11 && exact,
 		"exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");

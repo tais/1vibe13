@@ -106,8 +106,17 @@ void Invalidation()
 		if (fault == 8) ++f.economy.revision;
 		if (fault == 9) f.economy.available = false;
 		f.input.synchronize(&f.status,&f.economy,&f.quotes,f.enabled,f.pending);
-		CHECK(!f.input.armed() && !f.key(Key::Confirm), "session/revision/pending/context changes invalidate old confirmation and held Enter");
-		if (fault < 3) CHECK(!f.press(Key::Confirm) && f.input.armed(), "fresh terms require re-arming instead of auto-confirming");
+		const bool same = fault < 3 || fault == 8;
+		CHECK(f.input.armed() == same, "only another context ends the review: a squad's step changes neither merc nor price");
+		CHECK(!f.key(Key::Confirm), "held Enter cannot confirm");
+		if (fault < 3) CHECK(f.press(Key::Confirm), "the terms the player read are the terms that are sent");
+		if (fault == 8) CHECK(!f.press(Key::Confirm), "nothing is sent until the offers for this balance are here");
+	}
+	{
+		Fixture f; f.open(); (void)f.press(Key::Confirm);
+		f.quotes.quotes[0].salary = {100,700,1100}; f.quotes.quotes[0].total = {400,0,1000,0,1400,0}; ++f.quotes.revision;
+		f.input.synchronize(&f.status,&f.economy,&f.quotes,true,false);
+		CHECK(!f.input.armed(), "another price needs another review");
 	}
 	Fixture f; f.open(); (void)f.press(Key::Confirm);
 	CHECK(!f.press(Key::Next) && !f.input.armed() && f.input.profile() == 7, "changing selected mercenary cancels confirmation");
@@ -115,6 +124,42 @@ void Invalidation()
 	CHECK(!f.press(Key::SevenDays) && !f.input.armed(), "contract choice clears confirmation even if same length is selected");
 	f.pending = true; CHECK(!f.press(Key::Cancel) && !f.input.open(), "panel may close while server mutation remains pending");
 	CHECK(!f.laptopAvailable() && !f.laptop() && !f.input.open(), "pending campaign mutation cannot open new hiring controls");
+}
+// A squad that reached a sector while the order was on its way makes the server
+// refuse it as out of date.
+void AskedAgain()
+{
+	using Outcome = CoopCampaignHireOutcome;
+	const auto refused = [](Outcome outcome) { CoopCampaignHireResult result; result.outcome = outcome; return result; };
+	const auto step = [](Fixture& f) { ++f.economy.revision; ++f.quotes.economyRevision; ++f.quotes.revision; };
+	const auto again = [](Fixture& f, const CoopCampaignHireResult* result, bool pending = false) {
+		return f.input.again(result,&f.status,&f.economy,&f.quotes,f.enabled,pending); };
+	const auto stale = refused(Outcome::Stale), staleQuote = refused(Outcome::StaleQuote);
+	Fixture f; f.open();
+	CHECK(!again(f, &stale), "nothing was asked yet");
+	(void)f.press(Key::Confirm); const auto hire = f.press(Key::Confirm);
+	CHECK(hire && !again(f, nullptr, true), "the answer is still on its way");
+	for (unsigned time = 0; time < 3; ++time)
+	{
+		step(f);
+		const auto repeat = again(f, time ? &stale : &staleQuote);
+		CHECK(repeat && repeat->profile == hire->profile && repeat->days == hire->days && repeat->buyGear == hire->buyGear,
+			"the same merc at the same price is asked again");
+	}
+	CHECK(!again(f, &stale), "but not for ever");
+	for (unsigned fault = 0; fault < 7; ++fault)
+	{
+		Fixture g; g.open(); (void)g.press(Key::Confirm); (void)g.press(Key::Confirm);
+		step(g);
+		if (fault == 0) g.quotes.quotes[0].total = {400,0,901,0,1400,0};
+		if (fault == 1) g.economy.balance = 899;
+		if (fault == 2) (void)g.press(Key::Next);
+		if (fault == 3) (void)g.press(Key::Cancel);
+		if (fault == 4) (void)g.press(Key::OneDay);
+		if (fault == 5) g.input.reset();
+		const auto rejected = refused(Outcome::NativeRejected);
+		CHECK(!again(g, fault == 6 ? &rejected : &stale) && !again(g, &stale), "what the player changed, cannot pay or was told no is not asked again");
+	}
 }
 void ServerEligibility()
 {
@@ -137,4 +182,4 @@ void ServerEligibility()
 	f.input.reset(); CHECK(!f.input.open() && f.input.profile() == FullEngineCoopClientCampaignHireInput::NoProfile, "new screen session resets local choices and latches");
 }
 }
-int main() { SelectionAndConfirmation(); EquipmentSelection(); Invalidation(); ServerEligibility(); return failures ? 1 : 0; }
+int main() { SelectionAndConfirmation(); EquipmentSelection(); Invalidation(); AskedAgain(); ServerEligibility(); return failures ? 1 : 0; }

@@ -468,6 +468,25 @@ void TestCallbackBatchConfigurationInvariant()
 		"configuration cannot expand the fixed callback-batch bound");
 }
 
+// The time since the server's last word, which the player is told about.
+void TestSilenceOfTheServer()
+{
+	LoopbackServer server;
+	CHECK(StartServer(server), "silence server starts");
+	FullEngineCoopClientTransport transport;
+	RecordingReplica replica;
+	FullEngineCoopClient client(transport, replica);
+	CHECK(transport.silentMilliseconds() == 0, "no connection is not silent");
+	CHECK(ConnectClient(server, transport, client,
+		TransportConfiguration(server.port)), "silence client connects");
+	CHECK(PumpUntil(server, transport, [&] {
+		return transport.silentMilliseconds() >= 200; }),
+		"the silence of a connection that brings nothing grows");
+	transport.stop(0);
+	CHECK(transport.silentMilliseconds() == 0, "it ends with the connection");
+	StopServer(server);
+}
+
 void TestMaximumInFlightDeltaWindowSurvivesBoundedCallbackBatches()
 {
 	LoopbackServer server;
@@ -1531,6 +1550,7 @@ int main()
 	TestCampaignActionWireWidthsFailClosed(true);
 	TestCampaignStatusWireDelivery();
 	TestCallbackBatchConfigurationInvariant();
+	TestSilenceOfTheServer();
 	TestMaximumInFlightDeltaWindowSurvivesBoundedCallbackBatches();
 	TestLoopbackHandshakeFifoAndExactNamespaces();
 	TestCampaignBridgeFifoAndExactNamespaces();

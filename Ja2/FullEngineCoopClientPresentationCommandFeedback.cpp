@@ -354,6 +354,8 @@ bool ActionableRefusal(
 		case ReceiptReason::ActorUnavailable:
 		// The client core has sent this one again by itself before it shows.
 		case ReceiptReason::NotBaselineReady:
+		// What the merc carries, or what lies in reach, was not what the order named.
+		case ReceiptReason::RevisionMismatch:
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
@@ -368,7 +370,6 @@ bool ActionableRefusal(
 		case ReceiptReason::NotAdmitted:
 		case ReceiptReason::SessionMismatch:
 		case ReceiptReason::WorldMismatch:
-		case ReceiptReason::RevisionMismatch:
 		case ReceiptReason::InvalidCommandSequence:
 		case ReceiptReason::InboxCapacityReached:
 		case ReceiptReason::InboxSequenceExhausted:

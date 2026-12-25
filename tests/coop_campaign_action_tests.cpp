@@ -158,6 +158,15 @@ void PolicyAndState()
 		if (fault == 4) ++r.group.slot;
 		CHECK(allowed(r) == CoopCampaignActionOutcome::Stale, "epoch/control/groups/exact group identity must match server observation");
 	}
+	// Another squad's step and the other player's order came in between.
+	const auto seen = f.request();
+	++f.groups.revision;
+	CHECK(f.status.consumeTimeControlRevision(f.status.value().timeControlRevision) && allowed(seen) == CoopCampaignActionOutcome::Applied,
+		"an order for a squad that still stands there is not refused for what happened elsewhere");
+	for (unsigned action = 1; action <= 29; ++action)
+		CHECK(CoopCampaignActionTakesAnOlderPicture(static_cast<CoopCampaignAction>(action)) ==
+			(action == 1 || (action >= 11 && action <= 14) || (action >= 20 && action <= 23) || action == 29),
+			"what can be paid or answered twice needs the current picture");
 	auto r = f.request(); r.destinationX = 11;
 	CHECK(allowed(r) == CoopCampaignActionOutcome::Applied, "a multi-leg destination is planned by the server");
 	r.destinationX = 10; r.destinationY = 2;
@@ -167,7 +176,12 @@ void PolicyAndState()
 	f.groups.groups[0].vehicle = true;
 	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Unsupported, "vehicles await native travel implementation");
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].betweenSectors = true; f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
-	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Unavailable, "in-transit groups cannot receive new routes");
+	auto onward = f.request();
+	CHECK(allowed(onward) == CoopCampaignActionOutcome::Applied, "a squad on the road takes a new way from the next sector");
+	onward.destinationX = f.groups.groups[0].x; onward.destinationY = f.groups.groups[0].y;
+	CHECK(allowed(onward) == CoopCampaignActionOutcome::Applied, "or back to where it came from");
+	--onward.groupsRevision;
+	CHECK(allowed(onward) == CoopCampaignActionOutcome::Unavailable, "but only from a player who saw it leave");
 	f.groups.groups[0].betweenSectors = false; f.groups.groups[0].nextX = f.groups.groups[0].nextY = 0;
 	CoopCampaignArrival npc; npc.decision = 1; npc.kind = CoopCampaignArrivalKind::WildernessNpc;
 	npc.stage = CoopCampaignArrivalStage::Pending; npc.x = 10; npc.y = 1; npc.pendingCount = 1;
@@ -317,7 +331,9 @@ void ReturnToMapFromSecuredSector()
 		"any ready player may return from a secured sector, independent of time leadership");
 	CHECK(allowed(returnRequest(4)) == CoopCampaignActionOutcome::Stale, "an older secured-sector token is stale");
 	auto old = returnRequest(5); --old.controlRevision;
-	CHECK(allowed(old) == CoopCampaignActionOutcome::Stale, "return binds the current control revision");
+	CHECK(allowed(old) == CoopCampaignActionOutcome::Applied, "the return is about the sector, whatever else changed");
+	++old.controlRevision; ++old.controlRevision;
+	CHECK(allowed(old) == CoopCampaignActionOutcome::Stale, "a revision the server never had is refused");
 	clock = f.status.value(); clock.surrenderOffer = 3;
 	CHECK(f.status.observe(clock, f.identities, 2) && allowed(returnRequest(5)) == CoopCampaignActionOutcome::Unavailable,
 		"a pending surrender offer keeps the sector open");
@@ -703,8 +719,13 @@ void ReceiptsAndSerialization()
 	};
 	auto first = f.request();
 	CHECK(f.authority.submit(first, f.peers[1], true, true, true, f.status, f.groups, apply) && executions == 1, "non-time-leader can execute shared campaign action");
+	// The server observes the groups again before the next order, so the other
+	// player's order for the same squad meets it on its way.
+	auto& marched = f.groups.groups[0];
+	marched.betweenSectors = true; marched.nextX = 10; marched.nextY = 1; ++f.groups.revision;
 	CHECK(f.authority.submit(first, f.peers[0], true, true, true, f.status, f.groups, apply) && executions == 1 &&
-		f.authority.deliveries()[0].result.outcome == CoopCampaignActionOutcome::Stale, "competing peer request against same campaign barrier cannot execute");
+		f.authority.deliveries()[0].result.outcome == CoopCampaignActionOutcome::Unavailable, "the second order for the same squad finds it gone");
+	marched.betweenSectors = false; marched.nextX = marched.nextY = 0; ++f.groups.revision;
 	f.authority.delivered(0);
 	CHECK(f.authority.submit(first, f.peers[1], false, false, false, f.status, f.groups, apply) && executions == 1 &&
 		f.authority.deliveries()[1].result.outcome == CoopCampaignActionOutcome::Applied, "exact duplicate preserves historical success through resync");

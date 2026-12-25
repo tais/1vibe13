@@ -322,6 +322,30 @@ struct PendingConversationContext
 };
 
 PendingConversationContext gPendingConversation;
+
+// The item a waiting conversation is about. The give leaves it in gTempObject,
+// which anybody who arms, drops or picks up something meanwhile overwrites.
+OBJECTTYPE gPendingGift;
+
+// A gift nobody will be asked about goes back to the giver, or to the ground
+// where one of the two stands.
+void ReturnPendingGift()
+{
+	if ( gPendingConversation.approach != APPROACH_GIVINGITEM || !gPendingGift.exists() ) return;
+	TacticalActor* const giver = gPendingConversation.source.resolve();
+	if ( giver && giver->roster().inSector() && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
+	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : gPendingConversation.destination.resolve();
+	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
+		AddItemToPool( place->position().gridNo(), &gPendingGift, 1, place->position().level(), 0, -1 );
+	DeleteObj( &gPendingGift );
+}
+}
+
+// Somebody speaks up in a moment: a talk waits for a spoken line to end, or a
+// script's trigger for its half second.
+bool DedicatedCoopConversationStarting() noexcept
+{
+	return gfConversationPending || gfWaitingForTriggerTimer;
 }
 
 TacticalActor* GetDialogueSourceSoldier( void )
@@ -373,6 +397,7 @@ BOOLEAN InitiateConversation( TacticalActor *pDestSoldier, TacticalActor *pSrcSo
 	if ( DialogueQueueIsEmptyOrSomebodyTalkingNow( ) )
 	{
 		gfConversationPending = FALSE;
+		ReturnPendingGift();
 		gPendingConversation.reset();
 
 		// Initiate directly....
@@ -381,12 +406,18 @@ BOOLEAN InitiateConversation( TacticalActor *pDestSoldier, TacticalActor *pSrcSo
 	else
 	{
 		// Wait.....
+		ReturnPendingGift();
 		if (!gPendingConversation.capture(
 				GetJa2TacticalEntityId(*pDestSoldier),
 				GetJa2TacticalEntityId(*pSrcSoldier),
 				bApproach, uiApproachData))
 		{
 			return FALSE;
+		}
+		if ( bApproach == APPROACH_GIVINGITEM && uiApproachData == (uintptr_t)&gTempObject && gTempObject.exists() )
+		{
+			gTempObject.MoveThisObjectTo( gPendingGift );
+			gPendingConversation.approachData = (uintptr_t)&gPendingGift;
 		}
 		gfConversationPending = TRUE;
 
@@ -416,6 +447,7 @@ void HandlePendingInitConv( )
 		if (!gPendingConversation.resolve(
 				destination, source, approach, approachData))
 		{
+			ReturnPendingGift();
 			gPendingConversation.reset();
 			gfConversationPending = FALSE;
 			gTacticalStatus.uiFlags &= (~ENGAGED_IN_CONV);
@@ -1794,6 +1826,8 @@ void HandleNPCTrigger( )
 				if (!TileIsOutOfBounds(sPlayerGridNo))
 				{
 					ubPlayerID = WhoIsThere2( sPlayerGridNo, 0 );
+					// The closest merc may be on the roof there.
+					if (ubPlayerID == NOBODY) ubPlayerID = WhoIsThere2( sPlayerGridNo, 1 );
 					if (ubPlayerID != NOBODY)
 					{
 						TacticalActor* player =
@@ -4067,7 +4101,12 @@ void HandleNPCDoAction( UINT8 ubTargetNPC, UINT16 usActionCode, UINT8 ubQuoteNum
 						if ( pSoldier->roster().active() && pSoldier->roster().inSector() && pSoldier->vitals().health() > 0 && (pSoldier->vitals().health() < pSoldier->vitals().maximumHealth() || TacticalActorMedicalTreatment::damagedStatCount(*pSoldier) > 0) && pSoldier->assignment().current() != ASSIGNMENT_HOSPITAL && PythSpacesAway( pSoldier->position().gridNo(), pSoldier2->position().gridNo() ) < HOSPITAL_PATIENT_DISTANCE )
 						{
 							SetSoldierAssignment( pSoldier, ASSIGNMENT_HOSPITAL, 0, 0, 0 );
-							TriggerNPCRecord( pSoldier->identity().profile(), 2 );
+							// Whoever lies there cannot walk to a bed, and the scene
+							// would wait for them for good.
+							if ( pSoldier->vitals().health() >= OKLIFE && !pSoldier->collapseState().tactical() && !AM_A_ROBOT( pSoldier ) )
+							{
+								TriggerNPCRecord( pSoldier->identity().profile(), 2 );
+							}
 							pSoldier->employment().hospitalPriceModifier() = gbHospitalPriceModifier;
 							// make sure this person doesn't have an absolute dest any more
 							pSoldier->movement().absoluteDestination() = NOWHERE;
@@ -5336,11 +5375,60 @@ void ApplyDedicatedCoopHideoutSurfaceChanges() noexcept
 	AddStructToUnLoadedMapTempFile( gModSettings.iHideoutEntryGrid, gModSettings.usTrapdoorTileDef, gModSettings.ubHideoutSurfaceX, gModSettings.ubHideoutSurfaceY, gModSettings.ubHideoutSurfaceZ );
 }
 
-bool StartDedicatedCoopHideoutWelcome() noexcept
+const char* StartDedicatedCoopHideoutScene() noexcept
 {
-	if ( !FindSoldierByProfileID( 58, FALSE ) ) return false;
-	TriggerNPCRecordImmediately( 58, 1 );
+	if ( gWorldSectorX != gModSettings.ubHideoutSectorX || gWorldSectorY != gModSettings.ubHideoutSectorY ||
+		 gbWorldSectorZ != gModSettings.ubHideoutSectorZ || gubQuest[ QUEST_DELIVER_LETTER ] != QUESTINPROGRESS ||
+		 (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) || DedicatedCoopNpcGiftUnderWay() ) return nullptr;
+	TacticalActor* const fatima = FindSoldierByProfileID( FATIMA, FALSE );
+	if ( !fatima || !FindSoldierByProfileID( 58, FALSE ) || !FindSoldierByProfileID( 57, FALSE ) ||
+		 !EnsureQuoteFileLoaded( 58 ) || !EnsureQuoteFileLoaded( 57 ) ) return nullptr;
+	if ( !HasNpcSaidQuoteBefore( 58, 1 ) )
+	{
+		TriggerNPCRecordImmediately( 58, 1 );
+		return "welcome";
+	}
+	// Miguel's record 3 takes the letter and ends the quest; it asks for the fact
+	// that his own record 2 sets.
+	if ( HasNpcSaidQuoteBefore( 57, 3 ) || FindObj( fatima, LETTER ) == NO_SLOT ) return nullptr;
+	SetFactTrue( FACT_CONVO_MIGUEL_1 );
+	HandleNPCDoAction( FATIMA, NPC_ACTION_FATIMA_GIVE_LETTER, 0 );
+	return "letter";
+}
+
+bool DedicatedCoopNpcGiftUnderWay() noexcept
+{
+	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
+	for ( INT32 cnt = 0; cnt < soldiers.capacity(); ++cnt )
+	{
+		const TacticalActor& actor = soldiers.record( cnt );
+		if ( actor.roster().active() && actor.roster().inSector() && actor.roster().team() != gbPlayerNum &&
+			 actor.vitals().health() >= OKLIFE && actor.pendingAction().action() == MERC_GIVEITEM ) return true;
+	}
+	return false;
+}
+
+bool DedicatedCoopSceneHoldsClock( std::uint32_t& movement ) noexcept
+{
+	movement = 0;
+	if ( !(gTacticalStatus.uiFlags & ENGAGED_IN_CONV) || gfInTalkPanel || IsJa2TacticalCombatActive() ||
+		 DialogueActive() || !DialogueQueueIsEmpty() || gfWaitingForTriggerTimer ) return false;
+	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
+	for ( INT32 cnt = 0; cnt < soldiers.capacity(); ++cnt )
+	{
+		const TacticalActor& actor = soldiers.record( cnt );
+		if ( actor.roster().active() && actor.roster().inSector() && actor.vitals().health() >= OKLIFE &&
+			 (actor.dialogue().hasQuoteRecord() || actor.pendingAction().action() == MERC_GIVEITEM) )
+			movement = movement * 31u + static_cast<std::uint32_t>(actor.position().gridNo()) + 1u;
+	}
 	return true;
+}
+
+void ReleaseDedicatedCoopScene() noexcept
+{
+	gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
+	giNPCReferenceCount = 0;
+	giNPCSpecialReferenceCount = 0;
 }
 
 void	DoneFadeOutActionBasement( )

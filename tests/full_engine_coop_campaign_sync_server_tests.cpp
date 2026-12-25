@@ -982,7 +982,10 @@ void CheckClientRejectionAtPhase(RejectionPhase target,
 		DecodeComplete(fixture.sink.attempts.back());
 	}
 
-	if (target != RejectionPhase::AwaitingResult)
+	// In answer to the metadata alone it means that the client holds this very
+	// checkpoint: TestAHeldCheckpointIsNotSent.
+	if (target == RejectionPhase::Streaming ||
+		target == RejectionPhase::CompletePending)
 	{
 		CHECK(fixture.server.handleResult(authenticated.peerIdentity,
 			authenticated.transport,
@@ -1022,6 +1025,38 @@ void CheckClientRejectionAtPhase(RejectionPhase target,
 		authenticated.transport, rejected) ==
 		FullEngineCoopCampaignSyncServerResult::ClientRejected,
 		"duplicate exact client rejection is idempotent");
+}
+
+void TestAHeldCheckpointIsNotSent()
+{
+	Fixture fixture(3);
+	const auto authenticated = Authenticated(0x10, 701);
+	const CoopCampaignSyncMetadata metadata = BeginOne(fixture, authenticated);
+	const CoopCampaignSyncResult held = Result(metadata.transfer,
+		authenticated.peerIdentity, CoopCampaignSyncResultStatus::Committed,
+		CoopCampaignSyncFailureReason::None);
+	CHECK(fixture.server.handleResult(authenticated.peerIdentity,
+		authenticated.transport, held) ==
+		FullEngineCoopCampaignSyncServerResult::Success,
+		"a client that holds the checkpoint says so in answer to its metadata");
+	FullEngineCoopCampaignSyncPeerDiagnostics diagnostics;
+	std::array<PeerIdentity, MaximumFullEngineCoopCampaignSyncPeers> ready{};
+	CHECK(fixture.server.peerDiagnostics(authenticated.peerIdentity, diagnostics) &&
+		diagnostics.campaignReady &&
+		diagnostics.acknowledgedOffset == metadata.transfer.totalSize &&
+		fixture.server.readyPeers(ready) == 1,
+		"it is ready without a transfer");
+	CHECK(fixture.server.flushOutbound().messagesSent == 0,
+		"and nothing is sent to it");
+	CHECK(fixture.server.handleResult(authenticated.peerIdentity,
+		authenticated.transport, held) ==
+		FullEngineCoopCampaignSyncServerResult::Success &&
+		fixture.server.handleAck(authenticated.peerIdentity,
+			authenticated.transport, Ack(metadata.transfer,
+				authenticated.peerIdentity, 0, 0)) !=
+		FullEngineCoopCampaignSyncServerResult::Success &&
+		fixture.server.readyPeers(ready) == 1,
+		"saying it twice changes nothing, and a late request for the bytes is refused");
 }
 
 void TestEarlyClientRejections()
@@ -1131,6 +1166,7 @@ int main()
 	TestSpoofingStaleAndMalformedFrames();
 	TestReconnectAndSupersession();
 	TestReadySupersessionAndSourceRecheck();
+	TestAHeldCheckpointIsNotSent();
 	TestEarlyClientRejections();
 	TestSourceFailuresAndTransferExhaustion();
 	if (failures != 0)

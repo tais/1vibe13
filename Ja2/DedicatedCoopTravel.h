@@ -34,10 +34,13 @@ struct DedicatedCoopTravelPlan
 	// Includes the origin. Each subsequent entry is one native adjacent leg.
 	std::array<DedicatedCoopTravelSector, 256> sectors{};
 	std::array<TacticalEntityId, 256> members{};
+	// The squad is on the road already: it goes on to sectors[1], and the way from
+	// there on is new.
+	bool onTheRoad = false;
 };
 
-// Main-thread, read-only preflight of an idle, surface, on-foot group in an
-// established worldless campaign. Checks actual members, not GUI selections.
+// Main-thread, read-only preflight of a surface, on-foot group in an established
+// worldless campaign, idle or on its way to the next sector. Checks actual members, not GUI selections.
 // Native terrain/weight/trait/quest/fatigue rules remain authoritative. Does not
 // grant peer authority, reserve a route, create events or initiate movement.
 // Every failure leaves output unchanged; callers must revalidate before commit.
@@ -62,6 +65,9 @@ struct DedicatedCoopTravelStartResult
 // native arrival processing continues each later leg), and stock's delay of an
 // enemy group that comes the other way. Tactical/pre-battle contexts require a
 // separate native interaction boundary.
+// A squad on the road keeps its present leg and that leg's arrival event; only the
+// way after it changes. The destination may be the sector it is walking to (it
+// stops there) or the one it came from (it turns round there).
 // All resources/events are prepared before mutation. A rejection starts no
 // movement and preserves existing events/identities, actor paths and clocks.
 // Success schedules the normal native arrival callback, without advancing time.

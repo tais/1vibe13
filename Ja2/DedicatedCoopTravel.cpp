@@ -30,9 +30,15 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 	if (!group) return {Code::GroupUnavailable};
 	if (group->fVehicle || group->ubTransportationMask != FOOT || group->ubSectorZ || group->ubMoveType != ONE_WAY)
 		return {Code::UnsupportedGroup};
-	if (group->fBetweenSectors || group->pWaypoints) return {Code::Busy};
-	if (group->ubSectorX == destinationX && group->ubSectorY == destinationY) return {Code::InvalidDestination};
+	const bool onTheRoad = group->fBetweenSectors != FALSE;
+	// Where the new way starts: the squad's sector, or the one it is walking to.
+	const std::uint8_t startX = onTheRoad ? group->ubNextX : group->ubSectorX;
+	const std::uint8_t startY = onTheRoad ? group->ubNextY : group->ubSectorY;
+	if (onTheRoad ? !CoopSession::ValidCoopCampaignSector(startX, startY) || group->uiArrivalTime <= GetWorldTotalMin()
+		: group->pWaypoints != nullptr) return {Code::Busy};
+	if (!onTheRoad && startX == destinationX && startY == destinationY) return {Code::InvalidDestination};
 	DedicatedCoopTravelPlan plan;
+	plan.onTheRoad = onTheRoad;
 	plan.group = identity; plan.observedWorldSeconds = GetWorldTotalSeconds();
 	for (std::size_t i = 0; i < found->memberCount; ++i)
 	{
@@ -40,15 +46,17 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 		auto* actor = ResolveJa2TacticalEntity(actorId);
 		if (!actor || actor->deployment().groupId() != identity.slot ||
 			actor->deployment().sectorX() != group->ubSectorX || actor->deployment().sectorY() != group->ubSectorY ||
-			actor->deployment().sectorZ() != group->ubSectorZ || actor->deployment().isBetweenSectors())
+			actor->deployment().sectorZ() != group->ubSectorZ || (actor->deployment().isBetweenSectors() != FALSE) != onTheRoad)
 			return {Code::GroupUnavailable, actorId};
 		if ((actor->status().flags() & SOLDIER_VEHICLE) || actor->assignment().current() == VEHICLE || actor->assignment().current() < 0)
 			return {Code::UnsupportedGroup, actorId};
-		if (!actor->strategicPath().empty()) return {Code::Busy, actorId};
+		if (!onTheRoad && !actor->strategicPath().empty()) return {Code::Busy, actorId};
 		// Stock names its own message, or none at all (-1); a customized one (-99)
 		// by its sentence.
 		INT8 error = -1, sentence = -1;
-		if (!CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence))
+		// Whoever walks can always be told to stop at the next sector.
+		if (!(onTheRoad && startX == destinationX && startY == destinationY) &&
+			!CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence))
 		{
 			return {Code::NativeRejected, actorId, error, static_cast<std::int8_t>(error >= 0 ? error : sentence),
 				static_cast<std::uint8_t>(i)};
@@ -56,16 +64,26 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 		plan.members[plan.memberCount++] = actorId;
 	}
 	StrategicPathDirections path;
-	if (!QueryStrategicPathWithoutUi(*group, destinationX, destinationY, path)) return {Code::NoRoute};
-	if (!path.count || path.count >= plan.sectors.size()) return {Code::InvalidRoute};
+	GROUP from = *group;
+	from.ubSectorX = startX; from.ubSectorY = startY;
+	if (startX != destinationX || startY != destinationY)
+	{
+		if (!QueryStrategicPathWithoutUi(from, destinationX, destinationY, path)) return {Code::NoRoute};
+		if (!path.count || path.count >= plan.sectors.size() - 1) return {Code::InvalidRoute};
+	}
 	std::array<bool, 256> visited{};
-	std::uint8_t x = group->ubSectorX, y = group->ubSectorY;
-	visited[SECTOR(x, y)] = true; plan.sectors[plan.sectorCount++] = {x, y, 0};
+	std::uint8_t x = startX, y = startY;
+	if (onTheRoad)
+	{
+		plan.sectors[plan.sectorCount++] = {group->ubSectorX, group->ubSectorY, 0};
+		plan.totalMinutes = group->uiArrivalTime - GetWorldTotalMin();
+	}
+	visited[SECTOR(x, y)] = true; plan.sectors[plan.sectorCount++] = {x, y, plan.totalMinutes};
 	for (std::size_t i = 0; i < path.count; ++i)
 	{
 		const auto direction = path.directions[i];
 		if (direction > 6 || direction % 2) return {Code::InvalidRoute};
-		const auto minutes = GetSectorMvtTimeForGroupWithoutUiCache(SECTOR(x, y), direction / 2, group);
+		const auto minutes = GetSectorMvtTimeForGroupWithoutUiCache(SECTOR(x, y), direction / 2, &from);
 		if (minutes <= 0) return {Code::InvalidRoute};
 		if (direction == 0) --y;
 		else if (direction == 2) ++x;

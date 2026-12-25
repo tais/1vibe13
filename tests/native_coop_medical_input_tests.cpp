@@ -29,6 +29,12 @@ static_assert(TacticalMedicalAimHipAnimation == AIM_ALTERNATIVE_STAND);
 static_assert(TacticalMedicalAfterPunchAnimation == PUNCH_BREATH);
 static_assert(TacticalMedicalAfterKickAnimation == NINJA_BREATH);
 static_assert(TacticalMedicalAfterStabAnimation == KNIFE_BREATH);
+static_assert(TacticalFidgetAnimations[0] == BIGBUY_FLEX && TacticalFidgetAnimations[3] == BIGBUY_HEADTURN);
+static_assert(TacticalFidgetAnimations[4] == FEM_CLEAN && TacticalFidgetAnimations[10] == REG_SPIT);
+static_assert(TacticalFidgetAnimations[11] == CRIPPLE_BEG && TacticalFidgetAnimations[12] == BIGMERC_IDLE_NECK);
+static_assert(TacticalFidgetAnimations[13] == MERC_HURT_IDLE_ANIM && TacticalFidgetAnimations[14] == DRUNK_IDLE);
+static_assert(TacticalFidgetAnimations[15] == BIGGUY_STONE && TacticalFidgetAnimations[16] == BIGMERC_IDLE_NECK2);
+static_assert(TacticalFidgetAnimations[17] == COWERING && TacticalFidgetAnimations[18] == COWERING_PRONE);
 static_assert(TacticalRetainedWalkingAnimation == WALKING);
 static_assert(TacticalRetainedRunningAnimation == RUNNING);
 static_assert(TacticalRetainedCrawlingAnimation == CRAWLING);
@@ -354,6 +360,10 @@ void TestStationaryAimPosesSelectMedicalService()
   {TacticalMedicalAfterKickAnimation, TacticalStance::Standing, true},
   {TacticalMedicalAfterStabAnimation, TacticalStance::Standing, true},
   {TacticalMedicalAimRifleCrouchedAnimation, TacticalStance::Standing, false},
+  {BIGBUY_HEADTURN, TacticalStance::Standing, true},
+  {MERC_HURT_IDLE_ANIM, TacticalStance::Standing, true},
+  {COWERING, TacticalStance::Crouched, true},
+  {COWERING_PRONE, TacticalStance::Prone, true},
   {READY_RIFLE_STAND, TacticalStance::Standing, false},
   {SHOOT_RIFLE_STAND, TacticalStance::Standing, false},
  };

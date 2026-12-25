@@ -520,12 +520,28 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveBaseline(
 		index < assignedActors_.size(); ++index)
 		assignedActors_[index] = TacticalEntityId{};
 	nextExpectedCommandId_ = baseline.nextExpectedCommandId;
+	const bool orderLost = outstandingCommandId_ != 0 && !preserveOutstanding;
 	if (!preserveOutstanding)
 	{
 		outstandingCommandId_ = 0;
 		outstandingNextExpectedCommandId_ = 0;
 	}
 	endRetry();
+	// The order crossed this picture on its way: the authority threw it away
+	// unread and sends no answer. The player reads that it was not carried out.
+	// It is not sent again: what changed the picture (somebody went down, an
+	// interrupt) may well change the order.
+	if (orderLost && baseline.state.worldGeneration == orderWorldGeneration_)
+	{
+		CoopTacticalIntentReceipt lost;
+		lost.state = baseline.state;
+		lost.peerIdentity = peerIdentity_;
+		lost.commandId = orderCommandId_;
+		lost.nextExpectedCommandId = CommandAfter(orderCommandId_);
+		lost.reason = CoopTacticalIntentReceiptReason::NotBaselineReady;
+		lastIntentReceipt_ = lost;
+		hasLastIntentReceipt_ = true;
+	}
 	lastDeltaId_ = 0;
 	acceptedBaselineId_ = baseline.baselineId;
 	acceptedDimensions_ = baseline.snapshot.dimensions();
@@ -592,9 +608,9 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveOwnerInventory(
 	{
 		if (incoming.inventoryRevision < current.inventoryRevision)
 			return FullEngineCoopClientResult::Success;
-		if (incoming.inventoryRevision == current.inventoryRevision)
-			return incoming == current ? FullEngineCoopClientResult::Success
-				: fail(FullEngineCoopClientResult::InvalidMessage);
+		if (incoming.inventoryRevision == current.inventoryRevision &&
+			!SameCoopInventoryBesidesNearbyLoot(incoming, current))
+			return fail(FullEngineCoopClientResult::InvalidMessage);
 	}
 	current = std::move(incoming);
 	lastResult_ = FullEngineCoopClientResult::Success;
@@ -827,7 +843,14 @@ FullEngineCoopClientResult FullEngineCoopClient::sendIntent(
 	const FullEngineCoopClientResult sent = sendIntentNow(actor, payload);
 	if (sent == FullEngineCoopClientResult::Success)
 	{
+		// A lost order's number is used again; its refusal is not this one's answer.
+		if (hasLastIntentReceipt_ && lastIntentReceipt_.commandId == outstandingCommandId_)
+		{
+			lastIntentReceipt_ = CoopTacticalIntentReceipt{};
+			hasLastIntentReceipt_ = false;
+		}
 		orderCommandId_ = outstandingCommandId_;
+		orderWorldGeneration_ = acceptedState_.worldGeneration;
 		retryBudget_ = MaximumBaselineRetries;
 	}
 	return sent;

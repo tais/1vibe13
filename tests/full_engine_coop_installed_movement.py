@@ -13,6 +13,7 @@ CELL_Q8 = 10 * 256
 # GameplayRejected, NotEnoughPoints, NoPath.
 STALE_REASONS = (5, 9)
 REFUSED_WALK_REASONS = (12, 23, 25)
+OWNERSHIP_SETTLE_SECONDS = 30.0
 MAX_FRESH_SNAPSHOT_ATTEMPTS = 8
 FRESH_SNAPSHOT_RETRY_DELAYS = (0.01, 0.03, 0.05, 0.09)
 STABLE_FIELDS = (
@@ -262,6 +263,24 @@ def _wait_move(probes, guard, sender: int, command: int,
         f"last movement observations={_movement_observations(last_states, identity)}")
 
 
+def _settled_owners(probes, deadline: float, guard) -> list[dict]:
+    """Both clients' states once each has mercs of their own.
+
+    A merc that changes hands leaves one screen before it is on the other, or the
+    other way round; over a slow connection that takes a moment.
+    """
+    until = min(deadline, time.monotonic() + OWNERSHIP_SETTLE_SECONDS)
+    while True:
+        states = _states(probes, deadline, guard)
+        try:
+            _require_two_owners(states)
+            return states
+        except MovementFailure:
+            if time.monotonic() >= until:
+                raise
+        time.sleep(0.1)
+
+
 def certify_two_client_movement(clients, server, timeout_seconds: float) -> dict:
     """Move A, await settlement on A+B, then move B and await both again."""
     if len(clients) != 2:
@@ -269,11 +288,10 @@ def certify_two_client_movement(clients, server, timeout_seconds: float) -> dict
     deadline = time.monotonic() + timeout_seconds
     probes = [_Probe(client) for client in clients]
     guard = _guard([server, *clients])
-    initial = _states(probes, deadline, guard)
+    initial = _settled_owners(probes, deadline, guard)
     world = (initial[0].get("session"), initial[0].get("world"))
     if not all(world) or not _same_world(initial, world):
         raise MovementFailure("two clients are not ready in the same tactical world")
-    _require_two_owners(initial)
     expected = {"session": world[0], "world": world[1], "actors": [], "ap_checks": []}
     for sender in range(2):
         states = _states(probes, deadline, guard)

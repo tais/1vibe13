@@ -751,6 +751,23 @@ std::uint8_t FullEngineCoopClientPresentationMapPlan::playAreaHeight() const noe
 	return 0;
 }
 
+bool FullEngineCoopClientPresentationMapPlan::entryPointOn(std::uint8_t side) const noexcept
+{
+	const Span& information = section(Section::MapInformation);
+	const bool old = information.size == LegacyMapInformationBytes;
+	if (side > 3 || !information.present || !information.validFor(bytes_.size()) ||
+		(!old && information.size != CurrentMapInformationBytes)) return false;
+	if (old)
+	{
+		std::int16_t narrow = -1;
+		std::memcpy(&narrow, bytes_.data() + information.offset + side * 2u, 2);
+		return narrow != -1;
+	}
+	std::int32_t grid = -1;
+	std::memcpy(&grid, bytes_.data() + information.offset + side * 4u, 4);
+	return grid != -1;
+}
+
 bool FullEngineCoopClientPresentationMapPlan::exitGridAt(std::int32_t grid) const noexcept
 {
 	const FullEngineCoopClientPresentationMapByteSpan& span =

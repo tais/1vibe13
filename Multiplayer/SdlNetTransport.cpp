@@ -279,6 +279,9 @@ struct SdlNetPeerState
 	// Dead-peer detection. 0 == disabled. A peer that has not sent any bytes for
 	// timeoutMs is declared lost.
 	unsigned int timeoutMs = 0;
+	// Limit on one outgoing attempt, name lookup included. 0 == none.
+	unsigned int connectTimeoutMs = 0;
+	Uint64 connectStartedMs = 0;
 
 	void Synthesize( unsigned char id, const ConnectionId& from )
 	{
@@ -742,6 +745,15 @@ void SdlNetPeerState::PumpSockets()
 {
 	messageFramesThisPoll = 0;
 	// 1. client-side pending connect
+	if ( ( resolving || connecting ) && connectTimeoutMs != 0 &&
+		SDL_GetTicks() - connectStartedMs >= connectTimeoutMs )
+	{
+		if ( resolving ) NET_UnrefAddress( resolving );
+		if ( connecting ) NET_DestroyStreamSocket( connecting );
+		resolving = nullptr;
+		connecting = nullptr;
+		Synthesize( SDLNET_CONNECTION_ATTEMPT_FAILED, AnyConnection );
+	}
 	if ( resolving )
 	{
 		NET_Status st = NET_GetAddressStatus( resolving );
@@ -1036,6 +1048,7 @@ bool SdlNetPeer::Connect(const char* host, std::uint16_t remotePort)
 		return false;
 	state_->resolving = NET_ResolveHostname( host );
 	state_->connectPort = remotePort;
+	state_->connectStartedMs = SDL_GetTicks();
 	if ( !state_->resolving )
 	{
 		state_->Synthesize( SDLNET_CONNECTION_ATTEMPT_FAILED, AnyConnection );
@@ -1305,6 +1318,20 @@ void SdlNetPeer::SetMaximumIncomingConnections(std::uint16_t numberAllowed)
 void SdlNetPeer::SetTimeout(unsigned milliseconds)
 {
 	state_->timeoutMs = milliseconds;
+}
+
+void SdlNetPeer::SetConnectTimeout(unsigned milliseconds) noexcept
+{
+	state_->connectTimeoutMs = milliseconds;
+}
+
+bool SdlNetPeer::SilentMilliseconds(
+	ConnectionId connection, std::uint64_t& milliseconds) const noexcept
+{
+	const Conn* c = state_ ? state_->Find( connection ) : nullptr;
+	if ( !c ) return false;
+	milliseconds = SDL_GetTicks() - c->lastRecvMs;
+	return true;
 }
 
 void SdlNetPeer::CloseConnection(ConnectionId target, bool notifyPeer)

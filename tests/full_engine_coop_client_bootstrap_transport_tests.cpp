@@ -760,7 +760,8 @@ void TestConfigurationThreadingAndConnectionFailure()
 }
 }
 
-// A server that isn't listening yet is waited for; one that answered is not.
+// A server that isn't listening yet or hangs up is waited for; one that gave a
+// wrong answer is not.
 void TestWaitForAServerThatIsNotUpYet()
 {
 	using Result = CoopSession::FullEngineCoopClientBootstrapTransportResult;
@@ -768,15 +769,19 @@ void TestWaitForAServerThatIsNotUpYet()
 	CHECK(FullEngineCoopClientShouldWaitForServer(Result::ConnectionAttemptFailed, 0s) &&
 		FullEngineCoopClientShouldWaitForServer(Result::ConnectionAttemptFailed, 179s),
 		"a refused connection is tried again");
+	CHECK(FullEngineCoopClientShouldWaitForServer(Result::ConnectionLost, 0s),
+		"a server that hangs up to save or to change sectors is tried again");
 	CHECK(!FullEngineCoopClientShouldWaitForServer(Result::ConnectionAttemptFailed,
-		FullEngineCoopClientServerWait), "the wait for a server ends");
+			FullEngineCoopClientServerWait) &&
+		!FullEngineCoopClientShouldWaitForServer(Result::ConnectionLost, FullEngineCoopClientServerWait),
+		"the wait for a server ends");
 	for (const Result result : {Result::None, Result::Success, Result::Stopped, Result::WrongThread,
-		Result::ConnectionLost, Result::Timeout, Result::InboundCapacityReached, Result::InboundWrongSize,
+		Result::Timeout, Result::InboundCapacityReached, Result::InboundWrongSize,
 		Result::WrongMessageOrder, Result::HelloDecodeFailed, Result::BootstrapDecodeFailed,
 		Result::DescriptorMismatch, Result::UnexpectedConnection, Result::UnexpectedTransportEvent,
 		Result::PendingWriteLimit, Result::TransportFailure})
 		CHECK(!FullEngineCoopClientShouldWaitForServer(result, 0s),
-			"only a refused connection is tried again");
+			"nothing else is tried again");
 }
 
 int main()

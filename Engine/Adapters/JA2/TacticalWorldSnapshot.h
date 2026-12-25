@@ -315,6 +315,10 @@ inline constexpr std::uint16_t TacticalRetainedPistolRunningAnimation = 325;
 // FLYBACKHIT_STOP, FALLBACKHIT_STOP, FALLOFF_STOP, FALLOFF_FORWARD_STOP,
 // STAND_FALLFORWARD_STOP, PRONE_LAYFROMHIT_STOP). Native first aid treats them so.
 inline constexpr std::uint16_t TacticalFallenAnimations[] = {61, 62, 63, 64, 65, 66};
+// A merc's fidgets (native ANIM_MERCIDLE) and the two poses of one who cowers
+// under fire. The next order cuts them off; native first aid begins from them.
+inline constexpr std::uint16_t TacticalFidgetAnimations[] =
+	{111, 112, 113, 114, 131, 132, 133, 134, 135, 136, 137, 202, 238, 276, 294, 312, 360, 222, 358};
 inline constexpr std::uint16_t TacticalAnimationSurfaceCount = 496;
 inline constexpr std::uint16_t TacticalAnimationSurfaceAbsent = 32000;
 inline constexpr std::size_t TacticalActorDisplayNameCodeUnits = 10;

@@ -302,6 +302,13 @@ public:
 		return outstandingCommandId_ != 0 || retryPending_ ? orderCommandId_ : 0;
 	}
 	bool retryPending() const noexcept { return retryPending_; }
+	// The last order given ends the turn or lets an interrupt pass, which the
+	// authority takes only while nobody moves.
+	bool lastOrderEndsTurn() const noexcept
+	{
+		return std::holds_alternative<EndTurnTacticalIntent>(lastIntentPayload_) ||
+			std::holds_alternative<PassInterruptTacticalIntent>(lastIntentPayload_);
+	}
 	std::size_t assignedActorCount() const noexcept
 	{
 		return assignedActorCount_;
@@ -433,6 +440,7 @@ private:
 	bool retryPending_ = false;
 	std::uint8_t retryBudget_ = 0;
 	std::uint64_t orderCommandId_ = 0;
+	std::uint64_t orderWorldGeneration_ = 0;
 	CoopTacticalIntentReceipt retryRefusal_{};
 	TacticalEntityId lastIntentActor_{};
 	TacticalIntentPayload lastIntentPayload_{};

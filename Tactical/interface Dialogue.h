@@ -454,6 +454,17 @@ bool TakeDedicatedCoopLeaveHideoutRequest() noexcept;
 // The stock fade-out's surface edits (crate moved, trapdoor added) on the
 // unloaded surface map; worldless, after the squad left it.
 void ApplyDedicatedCoopHideoutSurfaceChanges() noexcept;
-// The stock fade-in's welcome: Carlos starts his record 1 in the basement.
-bool StartDedicatedCoopHideoutWelcome() noexcept;
+// The rebels' scene in the basement, on every quiet entry while the letter is
+// not handed over: Carlos starts his record 1 (stock's fade-in), or Fatima gives
+// Miguel the letter if a stop cut the scene short after that. Returns the part
+// that started, or null.
+const char* StartDedicatedCoopHideoutScene() noexcept;
+// A talk that has not opened its panel yet: it waits for a line or a script's timer.
+bool DedicatedCoopConversationStarting() noexcept;
+// Somebody of the script is on the way to hand something over.
+bool DedicatedCoopNpcGiftUnderWay() noexcept;
+// A scene holds the clock and the interface (stock's TURN_UI_OFF) with nobody
+// left who walks, speaks or gives in it. The value changes while somebody moves.
+bool DedicatedCoopSceneHoldsClock(std::uint32_t& movement) noexcept;
+void ReleaseDedicatedCoopScene() noexcept;
 #endif

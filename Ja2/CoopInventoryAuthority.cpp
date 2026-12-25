@@ -54,7 +54,7 @@ bool CaptureOrdinarySlotMetrics(const OBJECTTYPE& object,
 			// existing raw value without inventing condition or resource points.
 			slot.statusKind = Kind::Unknown;
 			return true;
-		case IC_GUN: case IC_BLADE: case IC_THROWING_KNIFE:
+		case IC_GUN: case IC_BLADE: case IC_THROWING_KNIFE: case IC_PUNCH:
 		case IC_ARMOUR: case IC_FACE:
 		case IC_LAUNCHER: case IC_THROWN: case IC_GRENADE: case IC_BOMB: case IC_KEY: case IC_LBEGEAR:
 			slot.statusKind = Kind::Condition;
@@ -203,8 +203,11 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 	return true;
 }
 
+// What the map shows around the merc. It is no part of the revision: an order
+// names what the merc carries and what lies in reach, and a pile that somebody
+// else takes ten tiles away changes neither.
 bool CaptureNearbyLoot(TacticalEntityId actor,
-	CoopSession::CoopOwnerInventorySnapshot& candidate, std::uint64_t& fingerprint)
+	CoopSession::CoopOwnerInventorySnapshot& candidate)
 {
 	using namespace CoopSession;
 	static_assert(CoopNearbyLootRadius == TacticalCoopNearbyLootRadius,
@@ -300,16 +303,6 @@ bool CaptureNearbyLoot(TacticalEntityId actor,
 			return left.grid < right.grid;
 		});
 	}
-	Mix(fingerprint, candidate.nearbyLootTruncated);
-	Mix(fingerprint, candidate.nearbyLoot.size());
-	for (const auto& marker : candidate.nearbyLoot)
-	{
-		Mix(fingerprint, static_cast<std::uint32_t>(marker.grid));
-		Mix(fingerprint, static_cast<std::uint8_t>(marker.level));
-		Mix(fingerprint, marker.hasMedicalKit);
-		Mix(fingerprint, marker.height);
-		Mix(fingerprint, marker.inContainer);
-	}
 	return true;
 }
 }
@@ -353,9 +346,11 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 				actor, static_cast<std::uint8_t>(index));
 			if (object.usItem != NOTHING || object.ubNumberOfObjects != 0)
 			{
+				// A list longer than its count is no reason to stop: such a pocket
+				// is shown, and takes no orders (its state is 0).
 				if (object.usItem == NOTHING || object.usItem >= MAXITEMS ||
 					object.usItem >= gMAXITEMS_READ || object.ubNumberOfObjects == 0 ||
-					object.objectStack.size() != object.ubNumberOfObjects) return refuse("pocket object");
+					object.objectStack.size() < object.ubNumberOfObjects) return refuse("pocket object");
 				slot.item = object.usItem;
 				slot.count = object.ubNumberOfObjects;
 				slot.firstCondition = object.objectStack.front().data.objectStatus;
@@ -378,7 +373,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 		}
 		if (!IsValidCoopInventorySlots(candidate.slots)) return refuse("pockets");
 		if (!CaptureGroundItems(actor, *native, candidate, fingerprint)) return refuse("items on the tile");
-		if (!CaptureNearbyLoot(actor, candidate, fingerprint)) return refuse("items nearby");
+		if (!CaptureNearbyLoot(actor, candidate)) return refuse("items nearby");
 		if (!IsValidCoopGroundItems(candidate)) return refuse("ground list");
 		if (worldGeneration_ != worldGeneration)
 		{
@@ -391,8 +386,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			entry.usesNewInventory == candidate.usesNewInventory && entry.slots == candidate.slots &&
 			entry.groundGrid == candidate.groundGrid && entry.groundLevel == candidate.groundLevel &&
 			entry.groundItemsTruncated == candidate.groundItemsTruncated &&
-			entry.groundItems == candidate.groundItems && entry.nearbyLoot == candidate.nearbyLoot &&
-			entry.nearbyLootTruncated == candidate.nearbyLootTruncated;
+			entry.groundItems == candidate.groundItems;
 		if (!unchanged && sameIdentity && entry.revision ==
 			(std::numeric_limits<std::uint64_t>::max)()) return refuse("revision");
 		candidate.inventoryRevision = !sameIdentity ? 1 :
@@ -409,8 +403,6 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 		entry.groundLevel = candidate.groundLevel;
 		entry.groundItemsTruncated = candidate.groundItemsTruncated;
 		entry.groundItems = std::move(candidate.groundItems);
-		entry.nearbyLoot = std::move(candidate.nearbyLoot);
-		entry.nearbyLootTruncated = candidate.nearbyLootTruncated;
 		output = std::move(copied);
 		return true;
 	}
