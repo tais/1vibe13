@@ -23,6 +23,8 @@
 #include "TacticalWorldAdapter.h"
 #include "Grid Direction.h"
 #include <deque>
+#include "DedicatedCoopNativePrompt.h"
+#include "screenids.h"
 	#include "Disease.h"
 	#include "Soldier Background Types.h"
 #ifndef _WIN32
@@ -5826,6 +5828,10 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 			}*/
 			else if ( !NPCWillingToAcceptItem( pTSoldier->identity().profile(), pSoldier->identity().profile(), &gTempObject ) )
 			{
+
+				// No shop on a co-op server: the merc keeps the item.
+				if ( RefuseDedicatedCoopScreen( SHOPKEEPER_SCREEN ) )
+					return;
 
 				//Enter the shopkeeper interface
 				EnterShopKeeperInterfaceScreen( pTSoldier->identity().profile() );

@@ -1,0 +1,136 @@
+#ifndef MULTIPLAYER_COOP_BOOK_SERVER_H
+#define MULTIPLAYER_COOP_BOOK_SERVER_H
+
+#include "CoopBook.h"
+#include "CoopAdmission.h"
+
+#include <Engine/Adapters/JA2/TacticalEntity.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// The server's side of the shared book (CoopBook.h): every player's pages, order
+// numbers and answers. The tables of chapters and orders come from
+// Ja2/DedicatedCoopBook.cpp, so this file knows no game.
+namespace CoopSession
+{
+// Who a page is written for or an order comes from, and what the campaign does now.
+struct CoopBookView
+{
+	PeerIdentity player{};
+	bool timeLeader = false;
+	// The map: no sector is loaded.
+	bool strategic = false;
+	// A sector is loaded; `securedSector` is not zero once it is won.
+	bool tactical = false;
+	std::uint32_t securedSector = 0;
+	std::uint64_t worldGeneration = 0;
+	// The mercs this player controls in the loaded sector.
+	std::vector<TacticalEntityId> mercs;
+
+	bool controls(const TacticalEntityId& merc) const noexcept
+	{
+		return std::find(mercs.begin(), mercs.end(), merc) != mercs.end();
+	}
+};
+
+// Writes a chapter's pages as this player may see them now. A page left out keeps what
+// it had: truncate() takes away what is no longer there.
+struct CoopBookChapterRow
+{
+	CoopBookChapter chapter;
+	// Not more often than this for one player; 0 = every frame.
+	std::uint32_t everyMilliseconds;
+	void (*write)(const CoopBookView& view, CoopBookPublisher& book);
+};
+
+// Carries out one order, checked again with the game's own rules, and answers it.
+struct CoopBookOrderRow
+{
+	std::uint16_t kind;
+	CoopBookAnswer (*run)(const CoopBookView& view, const CoopBookOrder& order);
+};
+
+inline CoopBookAnswer MakeCoopBookAnswer(CoopBookOutcome outcome, const wchar_t* text = nullptr, std::uint32_t detail = 0)
+{
+	CoopBookAnswer answer;
+	answer.outcome = outcome;
+	answer.detail = detail;
+	if (text) answer.text = text;
+	return answer;
+}
+
+class CoopBookServer
+{
+public:
+	// The pages this player is owed, once a frame. `send(bytes, size)` says whether it
+	// went out; what did not follows later.
+	template <class Send>
+	void publish(const CoopBookView& view, const TransportPeer& transport, std::uint64_t sessionEpoch,
+		std::uint64_t nowMilliseconds, const std::vector<CoopBookChapterRow>& chapters, Send&& send)
+	{
+		Reader* const reader = readerFor(view.player);
+		if (!reader) return;
+		reader->written.resize(chapters.size(), 0);
+		for (std::size_t i = 0; i < chapters.size(); ++i)
+		{
+			auto& last = reader->written[i];
+			if (last && chapters[i].everyMilliseconds && nowMilliseconds - last < chapters[i].everyMilliseconds) continue;
+			last = nowMilliseconds ? nowMilliseconds : 1;
+			if (chapters[i].write) chapters[i].write(view, reader->book);
+		}
+		CoopBookWriter orders;
+		reader->orders.write(orders);
+		(void)reader->book.write(CoopBookChapter::Orders, 0, orders.bytes());
+		reader->book.flush(transport, sessionEpoch, send);
+	}
+
+	// One order as it came in; `mayRun` false answers it with "not now". False when it is
+	// not one of this session: a client of ours never sends that.
+	bool receive(const CoopBookView& view, const std::uint8_t* bytes, std::size_t size, std::uint64_t sessionEpoch,
+		const std::vector<CoopBookOrderRow>& orders, bool mayRun = true)
+	{
+		CoopBookOrder order;
+		if (!DecodeCoopBookOrder(bytes, size, order) || order.sessionEpoch != sessionEpoch) return false;
+		Reader* const reader = readerFor(view.player);
+		if (!reader || !reader->orders.take(order)) return true;
+		const auto row = std::find_if(orders.begin(), orders.end(),
+			[&](const CoopBookOrderRow& candidate) { return candidate.kind == order.kind && candidate.run; });
+		CoopBookAnswer answer = row == orders.end() ? MakeCoopBookAnswer(CoopBookOutcome::Invalid) :
+			mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		if (answer.outcome == CoopBookOutcome::None || answer.outcome == CoopBookOutcome::Lost)
+			answer.outcome = CoopBookOutcome::Invalid;
+		reader->orders.answer(order, std::move(answer));
+		return true;
+	}
+
+	void clear() { readers_ = {}; }
+
+private:
+	struct Reader
+	{
+		PeerIdentity player{};
+		CoopBookPublisher book;
+		CoopBookOrderSeat orders;
+		// When each chapter was written last.
+		std::vector<std::uint64_t> written;
+	};
+	// A session never admits more players than there are seats.
+	Reader* readerFor(const PeerIdentity& player)
+	{
+		const PeerIdentity nobody{};
+		if (player == nobody) return nullptr;
+		for (Reader& reader : readers_)
+			if (reader.player == player) return &reader;
+		for (Reader& reader : readers_)
+			if (reader.player == nobody) { reader.player = player; return &reader; }
+		return nullptr;
+	}
+	std::array<Reader, MaximumAuthorityPeers> readers_{};
+};
+}
+
+#endif

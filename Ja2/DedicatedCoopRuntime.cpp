@@ -37,6 +37,7 @@
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
+#include "DedicatedCoopBook.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
@@ -1441,6 +1442,74 @@ struct DedicatedCoopRuntime::Impl
 			lampsSize, burning.revision, lampsDeliveries);
 	}
 
+	CoopSession::CoopBookView bookView(const CoopSession::PeerIdentity& player) const
+	{
+		CoopSession::CoopBookView view;
+		view.player = player;
+		view.timeLeader = player == campaignStatusLedger.value().timeLeader;
+		view.strategic = worldlessStrategicTimeControl();
+		view.tactical = !worldDraining && tactical->server.worldActive() &&
+			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		if (!view.tactical) return view;
+		view.securedSector = starterMission == StarterMissionState::PeacefulTactical ? securedSector : 0;
+		const TacticalWorldPublicationView world = GetJa2TacticalWorldObserverService().latest();
+		view.worldGeneration = world ? world.snapshot->epoch() : 0;
+		const auto& replication = tactical->server.replication();
+		for (std::size_t i = 0; i < replication.assignmentCount(); ++i)
+			if (const auto* assignment = replication.assignment(i); assignment && assignment->peerIdentity == player)
+				view.mercs.push_back(assignment->actor);
+		return view;
+	}
+
+	// The shared book (Multiplayer/CoopBook.h): every ready player's pages as they may
+	// see them now. A full line keeps the rest for the next frame.
+	bool publishBook() noexcept
+	{
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+		const std::size_t count = tactical->server.campaignReadyPeers(ready);
+		const auto now = static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+		try
+		{
+			for (std::size_t i = 0; i < count; ++i)
+			{
+				CoopSession::TransportPeer transport;
+				if (!tactical->listener.authenticatedTransportForPeer(ready[i], transport)) continue;
+				book.publish(bookView(ready[i]), transport, sessionEpoch, now, DedicatedCoopBookChapters(),
+					[&](const std::uint8_t* bytes, std::size_t size) {
+						return tactical->listener.sendToPeer(ready[i], CoopSession::CoopBookPageMessageName, bytes, size);
+					});
+			}
+			return true;
+		}
+		catch (...)
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "book", "a page could not be written");
+			return false;
+		}
+	}
+
+	bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept
+	{
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+		const std::size_t count = tactical->server.campaignReadyPeers(ready);
+		// Answered even when nothing may run now: the player's next order waits for it.
+		const bool mayRun = !selfRetirementActive &&
+			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count;
+		try
+		{
+			if (!book.receive(bookView(message.peerIdentity), message.bytes.data(), message.size, sessionEpoch,
+				DedicatedCoopBookOrders(), mayRun))
+				std::fprintf(stderr, "[dedicated] an order that is none of this session was left out\n");
+			return true;
+		}
+		catch (...)
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "book", "an order could not be carried out");
+			return false;
+		}
+	}
+
 	// The stock message history (10.6), replicated to every campaign-ready peer
 	// as its newest lines. The bound observer fills the ledger as stock prints;
 	// the window is encoded once per revision.
@@ -2064,6 +2133,7 @@ struct DedicatedCoopRuntime::Impl
 					code != DedicatedCoopExitGridCode::Planned ? "the squad could not leave" : "tactical world unload failed");
 				return true;
 			}
+			settleHideoutSurface();
 			holdAdmissionAfterWorldDrain = true;
 			(void)beginWorldDrain();
 			return true;
@@ -2339,7 +2409,8 @@ struct DedicatedCoopRuntime::Impl
 			using Inbound = CoopSession::FullEngineCoopCampaignInboundKind;
 			if (message.peerIdentity == campaignStatusLedger.value().timeLeader &&
 				(message.kind == Inbound::TravelPreviewRequest || message.kind == Inbound::HireRequest ||
-				 message.kind == Inbound::ActionRequest || message.kind == Inbound::TimeRequest)) ++timeLeaderRequests;
+				 message.kind == Inbound::ActionRequest || message.kind == Inbound::TimeRequest ||
+				 message.kind == Inbound::BookOrder)) ++timeLeaderRequests;
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::PreviewRequest)
 			{
 				answerTacticalPreview(message, previewed, previewedCount);
@@ -2348,6 +2419,11 @@ struct DedicatedCoopRuntime::Impl
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::TravelPreviewRequest)
 			{
 				answerTravelPreview(message, travelPreviewed, travelPreviewedCount);
+				continue;
+			}
+			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::BookOrder)
+			{
+				if (!handleBookOrder(message)) return false;
 				continue;
 			}
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::HireRequest)
@@ -2686,6 +2762,7 @@ struct DedicatedCoopRuntime::Impl
 			lastRevealedRoomsDiagnostic = nullptr;
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
+			book.clear();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -3353,9 +3430,25 @@ struct DedicatedCoopRuntime::Impl
 		return false;
 	}
 
+	// As in PrepareGameFrame: native frames stand still until a player answers.
+	static bool nativeFramesHeld() noexcept
+	{
+		return DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
+			DedicatedCoopNpcQuestionPending();
+	}
+
+	// Then, and while a player thinks about an interrupt, what an order started
+	// earlier cannot end.
+	static bool gameWaitsForPlayers() noexcept
+	{
+		return nativeFramesHeld() || (IsJa2TacticalWorldLoaded() &&
+			CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active);
+	}
+
 	bool pumpTactical(GameContext& context, DedicatedCoopRuntime& runtime) noexcept
 	{
 		if (tactical == nullptr || !admissionConfigured) return true;
+		tactical->server.holdPendingCommandDeadlines(gameWaitsForPlayers());
 		const Ja2TacticalWorldObserverDiagnostics observerDiagnostics =
 			GetJa2TacticalWorldObserverDiagnostics();
 		switch (observerDiagnostics.lastUpdate)
@@ -3421,7 +3514,8 @@ struct DedicatedCoopRuntime::Impl
 		pauseStrategicTimeWithoutLeader();
 		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
-			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
+			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults() ||
+			!publishBook())
 			return false;
 		const CoopSession::FullEngineCoopTacticalServerResult reconciled =
 			tactical->server.reconcilePeers();
@@ -3626,6 +3720,7 @@ struct DedicatedCoopRuntime::Impl
 	std::size_t revealedRoomsSize = 0;
 	std::uint64_t revealedRoomsEncodedRevision = 0;
 	const char* lastRevealedRoomsDiagnostic = nullptr;
+	CoopSession::CoopBookServer book;
 	CoopSession::CoopLampsLedger lampsLedger;
 	CoopSession::CoopLamps lampsCapture;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> lampsDeliveries{};
@@ -4356,7 +4451,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 	// A stab or punch that walks up first (4.4b) and stopped short ends as
 	// interrupted; stock's leftover pending strike goes with it.
-	if (const char* const why = UpdateDedicatedCoopMeleeApproach())
+	if (const char* const why = impl_->nativeFramesHeld() ? nullptr : UpdateDedicatedCoopMeleeApproach())
 	{
 		std::printf("[dedicated] melee walk-up ended (%s)\n", why);
 		std::fflush(stdout);

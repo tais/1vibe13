@@ -25,6 +25,7 @@
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "Overhead.h"
+#include "Queen Command.h"
 #include "screenids.h"
 #include "gameloop.h"
 #include "Dialogue Control.h"
@@ -224,6 +225,22 @@ int main(int argc, char** argv)
 		meets("and a sector where they may ambush the squad", true);
 		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
 		meets("nothing waits any more on the map", false);
+		{
+			// Somebody still fights elsewhere: the squad waits like one that reaches
+			// the army, and nobody is asked anything.
+			defenders.ubSectorX = 9; defenders.ubSectorY = 1; defenders.ubNextX = 10; defenders.ubNextY = 1;
+			defenders.fBetweenSectors = TRUE; defenders.uiArrivalTime = 1875; defenders.uiTraverseTime = 60;
+			[[maybe_unused]] auto tactical = OverrideCurrentScreen(GAME_SCREEN);
+			fInMapMode = FALSE; SetJa2TacticalWorldSector(5, 5, 0); NotifyJa2TacticalWorldLoaded(1);
+			gTacticalStatus.fEnemyInSector = TRUE;
+			GroupArrivedAtSector(20, TRUE, FALSE);
+			CHECK(defenders.fBetweenSectors && defenders.ubSectorX == 9 && defenders.uiArrivalTime >= 1878 &&
+				defenders.uiArrivalTime <= 1880 && !DedicatedCoopArrivalWaitsForMap() && !state.failure() &&
+				GetPendingNewScreen() == NO_PENDING_SCREEN, "during a battle elsewhere the squad waits a few minutes at a time");
+			DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, 20);
+			gTacticalStatus.fEnemyInSector = FALSE;
+			NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1); fInMapMode = TRUE;
+		}
 		UnbindDedicatedCoopArrivalState(state);
 		gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); queue.clear();
 		if (!failures) std::puts("all native arrivals that meet somebody passed");

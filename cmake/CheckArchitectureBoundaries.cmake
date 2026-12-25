@@ -5582,7 +5582,7 @@ require_ordered_fragments(coop_melee_arrival_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_melee_runtime_source)
 require_ordered_fragments(coop_melee_runtime_source
   "The runtime must end a halted walk-up every committed frame, before the attack tracker's failure check"
-  "if (const char* const why = UpdateDedicatedCoopMeleeApproach())"
+  "if (const char* const why = impl_->nativeFramesHeld() ? nullptr : UpdateDedicatedCoopMeleeApproach())"
   "if (const char* failure = impl_->nativeAttack.failure())")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAttack.cpp" coop_melee_tracker_source)
 require_ordered_fragments(coop_melee_tracker_source
@@ -9912,11 +9912,11 @@ require_ordered_fragments(client_return_to_map_input_source
   "The exit arrow at a map edge must arm and confirm the exact sector across it"
   "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };"
   "if (key == Key::ArmEdge)"
-  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);"
+  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY, retreats_);"
   "request.action = retreats_ ? CoopSession::CoopCampaignAction::RetreatFromSector"
   ": CoopSession::CoopCampaignAction::ExitSector;"
   "request.destinationX = edgeX_; request.destinationY = edgeY_;"
-  "return !group.z && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
+  "return !(retreats && group.z) && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_edge_cursor_source)
 require_ordered_fragments(coop_map_edge_cursor_source
   "The cursor policy must show stock's exit arrows in the move mode, over the panel too"
@@ -10519,6 +10519,30 @@ require_ordered_fragments(coop_revealed_rooms_host_source
   "commit.revealedRooms->revision != revealedRoomsRevision_)"
   "adapter.revealRooms(*commit.revealedRooms)"
   "result_ = Result::Ready;")
+
+# The shared book: one channel for new pages and orders. An order runs once, and only
+# through the server's table; the answer comes back on a page of the same book.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_book_runtime_source)
+strip_cxx_comments(coop_book_runtime_source coop_book_runtime_code)
+require_ordered_fragments(coop_book_runtime_code
+  "The runtime must publish the shared book after the orders of the frame and answer every order"
+  "bool publishBook() noexcept"
+  "book.publish(bookView(ready[i]), transport, sessionEpoch, now, DedicatedCoopBookChapters(),"
+  "bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept"
+  "const bool mayRun = !selfRetirementActive &&"
+  "DedicatedCoopBookOrders(), mayRun))"
+  "if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::BookOrder)"
+  "if (!handleBookOrder(message)) return false;"
+  "book.clear();"
+  "!pumpCampaignInboundAndOutbound(runtime))"
+  "!publishBook())")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopBookServer.h" coop_book_server_source)
+require_ordered_fragments(coop_book_server_source
+  "The server must run an order of the shared book once"
+  "if (!DecodeCoopBookOrder(bytes, size, order) || order.sessionEpoch != sessionEpoch) return false;"
+  "if (!reader || !reader->orders.take(order)) return true;"
+  "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "reader->orders.answer(order, std::move(answer));")
 
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
@@ -11749,9 +11773,10 @@ require_ordered_fragments(coop_turn_banner_screen
 
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
-# stock buttons do; ExitMsgBox then runs the callback), or fails the run by
-# name. What an NPC asks is declined, except that Sergeant Krott is spared; both
-# give the players a line. The lie to the queen is never answered automatically.
+# stock buttons do; ExitMsgBox then runs the callback). What an NPC asks goes to
+# the players, or is declined with a line for them. A box the table does not know
+# gets the answer that agrees to nothing, is named in the log and told to the
+# players; only one that keeps coming back fails the run by name.
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_native_prompt_box_source)
 require_ordered_fragments(coop_native_prompt_box_source
   "A dedicated co-op message box must be answered from the co-op table or named and failed"
@@ -11765,16 +11790,22 @@ require_ordered_fragments(coop_native_prompt_box_source
   "[dedicated] native dialog requires handling: screen=%u; flags=%u; text=%.512ls")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopNativePrompt.cpp" coop_native_prompt_table_source)
 require_ordered_fragments(coop_native_prompt_table_source
-  "The co-op native prompt table must answer only the known stock callbacks"
+  "The co-op native prompt table must ask, answer or decline every stock box in words"
   "bool AskedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_KROTT_REQUESTOR:"
   "return true;"
   "bool DeclinedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
+  "case NPC_ACTION_PROMPT_PLAYER_TO_LIE:"
   "return true;"
-  "void TellPlayersDeclined(const CHAR16* question) noexcept"
+  "void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept"
   "ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,"
   "void TellPlayersNotice(const CHAR16* text) noexcept"
+  "INT8 AnswerUnknownBox(UINT32 flags, const CHAR16* text) noexcept"
+  "TellPlayersDeclined(words, false);"
+  "return MSG_BOX_RETURN_NO;"
+  "return ChoseNothing;"
+  "bool KeepsComingBack(MSGBOX_CALLBACK callback, UINT32 flags) noexcept"
   "bool AskPlayers(const CHAR16* text) noexcept"
   "(void)HoldDedicatedCoopNpcQuestionPause();"
   "if (question != asked.question) return Result::StaleQuestion;"
@@ -11798,14 +11829,31 @@ require_ordered_fragments(coop_native_prompt_table_source
   "DeclinedNpcRequestor(gusDialogueMessageBoxType)"
   "answer = MSG_BOX_RETURN_NO;"
   "TellPlayersDeclined("
+  "if (answer == 0 && !KeepsComingBack(callback, flags))"
+  "answer = AnswerUnknownBox(flags, text);"
   "[dedicated] native prompt answered %s (%s): %.200ls"
-  "has no co-op answer")
-string(FIND "${coop_native_prompt_table_source}" "NPC_ACTION_PROMPT_PLAYER_TO_LIE"
-  coop_native_prompt_lie_position)
-if(NOT coop_native_prompt_lie_position EQUAL -1)
-  message(FATAL_ERROR
-    "The lie to the queen must not get an automatic co-op answer")
-endif()
+  "keeps coming back"
+  "bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept"
+  "if (!options.enabled || options.mode != DedicatedServerMode::Coop) return false;"
+  "case SHOPKEEPER_SCREEN:"
+  "Trading is not possible in co-op yet."
+  "case SEX_SCREEN:")
+# A stock screen only a person could leave must not open on the co-op server.
+file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_refused_screen_loop_source)
+require_ordered_fragments(coop_refused_screen_loop_source
+  "The co-op server must refuse a stock screen nobody can leave before it is requested"
+  "void SetPendingNewScreen( UINT32 uiNewScreen )"
+  "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
+  "RequestScreenTransition(uiNewScreen);")
+file(READ "${SOURCE_ROOT}/Ja2/gamescreen.cpp" coop_refused_screen_leave_source)
+require_ordered_fragments(coop_refused_screen_leave_source
+  "The co-op server must refuse a stock screen nobody can leave before the sector is left for it"
+  "void LeaveTacticalScreen( UINT32 uiNewScreen )"
+  "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
+  "guiTacticalLeaveScreen = TRUE;"
+  "void InternalLeaveTacticalScreen( UINT32 uiNewScreen )"
+  "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
+  "CheckAndHandleUnloadingOfCurrentWorld();")
 # Creatures attack a held town while nobody has the sector open: stock's battle
 # screens would lock the co-op campaign for good, so whoever is there beats them off.
 file(READ "${SOURCE_ROOT}/Strategic/Creature Spreading.cpp" coop_creature_attack_source)
@@ -11821,7 +11869,7 @@ require_ordered_fragments(coop_creature_attack_source
   "LockPauseState( 2 );")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
 require_ordered_fragments(coop_native_prompt_runtime_source
-  "The dedicated runtime must fail by name on a native prompt without a co-op answer"
+  "The dedicated runtime must fail by name on a native prompt that keeps coming back"
   "#include \"DedicatedCoopNativePrompt.h\""
   "if (const char* failure = DedicatedCoopNativePromptFailure())"
   "impl_->fail(DedicatedCoopRuntimeError::InvalidState, \"campaign.native-prompt\", failure);")
@@ -17182,7 +17230,8 @@ foreach(dedicated_live_listener_registration IN ITEMS
     "CoopCampaignActionRequestMessageName"
     "CoopCampaignHireRequestMessageName"
     "CoopTacticalPreviewRequestMessageName"
-    "CoopCampaignTravelPreviewRequestMessageName")
+    "CoopCampaignTravelPreviewRequestMessageName"
+    "CoopBookOrderMessageName")
   string(REGEX MATCHALL
     "RegisterMessage\\([ \t\r\n]*${dedicated_live_listener_registration}"
     dedicated_live_listener_registration_matches
@@ -17198,9 +17247,9 @@ string(REGEX MATCHALL "RegisterMessage\\(" dedicated_live_listener_handlers
   "${dedicated_live_listener_start_slice}")
 list(LENGTH dedicated_live_listener_handlers
   dedicated_live_listener_handler_count)
-if(NOT dedicated_live_listener_handler_count EQUAL 16)
+if(NOT dedicated_live_listener_handler_count EQUAL 17)
   message(FATAL_ERROR
-    "Full-engine co-op listener must register exactly sixteen isolated handlers")
+    "Full-engine co-op listener must register exactly seventeen isolated handlers")
 endif()
 
 set(dedicated_live_listener_admission_marker
@@ -22839,6 +22888,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopExitGridsMessageName"
     "CoopRevealedRoomsMessageName"
     "CoopLampsMessageName"
+    "CoopBookPageMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
@@ -22863,9 +22913,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 27)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 28)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-seven inbound handlers")
+    "Co-op client transport must register exactly twenty-eight inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither

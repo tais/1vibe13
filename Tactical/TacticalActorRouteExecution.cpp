@@ -26,6 +26,7 @@
 #include "TacticalActor.h"
 #include "Soldier Functions.h"
 #include "Soldier Profile.h"
+#include "Soldier macros.h"
 #include "TacticalActorAiBehavior.h"
 #include "TacticalActorCombatReactions.h"
 #include "TacticalActorConditions.h"
@@ -928,7 +929,7 @@ bool TacticalActorRouteExecution::canBeginMoveToGrid(
 	if (activity.suppressionStanceChange()) return reject(TacticalMoveFailure::SuppressionStance);
 	if (actor.pendingAction().active()) return reject(TacticalMoveFailure::PendingAction);
 	// Somebody the squad escorts gets up for an order, as in stock.
-	const bool escort = actor.roster().team() == gbPlayerNum && AM_AN_EPC(&actor);
+	const bool escort = actor.roster().team() == gbPlayerNum && AM_AN_EPC((&actor));
 	if ((actor.status().flags() & SOLDIER_LOCKPENDINGACTIONCOUNTER) != 0 ||
 		((actor.status().flags() & SOLDIER_COWERING) != 0 && !escort)) return reject(TacticalMoveFailure::ActionLockOrCowering);
 	if (actor.fireControl().bulletsLeft() > 0) return reject(TacticalMoveFailure::RemainingShots);

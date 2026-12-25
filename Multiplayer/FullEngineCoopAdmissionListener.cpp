@@ -111,6 +111,8 @@ bool ValidOutboundMessage(
 	if (std::strcmp(name, CoopLampsMessageName) == 0)
 		return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&
 			(size - CoopLampsHeaderWireSize) % CoopLampsUnitWireSize == 0;
+	if (std::strcmp(name, CoopBookPageMessageName) == 0)
+		return ValidCoopBookPageWireSize(size);
 	if (std::strcmp(name, CoopTacticalPreviewResultMessageName) == 0)
 		return size == CoopTacticalPreviewResultWireSize;
 	if (std::strcmp(name, CoopCampaignTravelPreviewResultMessageName) == 0)
@@ -295,7 +297,9 @@ FullEngineCoopAdmissionListener::start(
 		!transport_->RegisterMessage(CoopTacticalPreviewRequestMessageName,
 			&FullEngineCoopAdmissionListener::HandleTacticalPreviewRequestMessage, this) ||
 		!transport_->RegisterMessage(CoopCampaignTravelPreviewRequestMessageName,
-			&FullEngineCoopAdmissionListener::HandleTravelPreviewRequestMessage, this))
+			&FullEngineCoopAdmissionListener::HandleTravelPreviewRequestMessage, this) ||
+		!transport_->RegisterMessage(CoopBookOrderMessageName,
+			&FullEngineCoopAdmissionListener::HandleBookOrderMessage, this))
 	{
 		ja2::mp::net::DestroySdlNetPeer(transport_);
 		transport_ = nullptr;
@@ -1039,6 +1043,16 @@ void FullEngineCoopAdmissionListener::HandleTravelPreviewRequestMessage(
 	listener.finishHandler();
 }
 
+void FullEngineCoopAdmissionListener::HandleBookOrderMessage(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	if (!message || !context) return;
+	auto& listener = *static_cast<FullEngineCoopAdmissionListener*>(context);
+	++listener.handlerDepth_;
+	listener.handleCampaignMessage(*message, FullEngineCoopCampaignInboundKind::BookOrder);
+	listener.finishHandler();
+}
+
 void FullEngineCoopAdmissionListener::handleCampaignMessage(
 	ja2::mp::net::SdlNetMessage& message,
 	FullEngineCoopCampaignInboundKind kind) noexcept
@@ -1251,6 +1265,8 @@ bool FullEngineCoopAdmissionListener::validCampaignInboundSize(
 			return size == CoopTacticalPreviewRequestWireSize;
 		case FullEngineCoopCampaignInboundKind::TravelPreviewRequest:
 			return size == CoopCampaignTravelPreviewRequestWireSize;
+		case FullEngineCoopCampaignInboundKind::BookOrder:
+			return ValidCoopBookOrderWireSize(size);
 	}
 	return false;
 }
