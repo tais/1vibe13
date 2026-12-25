@@ -590,7 +590,14 @@ void PlayCoopClientTyping(bool removing) noexcept
 	PlayJA2Sample(removing ? REMOVING_TEXT : ENTERING_TEXT, RATE_11025, BTNVOLUME, 1, MIDDLEPAN);
 }
 
-void PlayCoopClientMapClick() noexcept { PlayGlowRegionSound(); }
+void PlayCoopClientClick() noexcept { PlayJA2Sample(SM_SWITCH2_IN, RATE_11025, 15, 1, MIDDLEPAN); }
+
+void CoopClientMapGlow(std::int32_t cell) noexcept
+{
+	static std::int32_t last = -1;
+	if (cell >= 0 && cell != last) PlayGlowRegionSound();
+	last = cell;
+}
 
 void PlayCoopClientBattlePanel() noexcept
 {
@@ -601,6 +608,13 @@ void PlayCoopClientBattlePanel() noexcept
 void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept
 {
 	Say(profile, bodyType, grid, false);
+}
+
+void SayCoopClientOkOnMap(const std::uint16_t* profiles, std::size_t count) noexcept
+{
+	if (!count) return;
+	const std::uint16_t profile = profiles[SoundRandomRange(static_cast<UINT32>(count))];
+	if (profile < NUM_PROFILES) Say(profile, gMercProfiles[profile].ubBodyType, -1, false);
 }
 
 void ServiceCoopClientAtmosphere() noexcept

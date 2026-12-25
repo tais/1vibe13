@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientAtmosphere.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -172,7 +173,11 @@ public:
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
 		lastFailureDetail_ = "none";
+		// Stock's loading picture and bar, while this takes the client's time.
+		const TacticalSectorSnapshot& sector = snapshot.sector();
+		BeginCoopClientSectorLoad(sector.x, sector.y, sector.z);
 		const auto result = geometry_.load(mapPlan, snapshot.lighting());
+		EndCoopClientSectorLoad();
 		if (result !=
 			FullEngineCoopClientPresentationStaticGeometryResult::Success)
 		{
@@ -1011,7 +1016,9 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 	FullEngineCoopClientPresentationView view;
 	if (!GetFullEngineCoopClientRuntime().presentationView(view) ||
 		view.snapshot == nullptr || view.mapPlan == nullptr ||
-		view.resynchronizing)
+		view.resynchronizing ||
+		// The map's zoom or the last sector's fade is not over yet.
+		CoopClientSceneHoldsSectorLoad())
 	{
 		composition.host.reset(composition.adapter);
 		composition.result =

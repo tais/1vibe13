@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 
+#include "CoopClientAtmosphere.h"
 #include "Render Fun.h"
 #include "TileDat.h"
 #include "environment.h"
@@ -402,6 +403,8 @@ Result ReplayGeometry(const FullEngineCoopClientPresentationMapPlan& plan,
 		}
 		if (cursor != entries.offset + entries.size)
 			return Result::InvalidPlan;
+		// Stock's bar has the tile pictures up to 35 percent.
+		CoopClientSectorLoadStep(35, 44 + 9 * static_cast<unsigned>(layer));
 	}
 
 	const Span& rooms = plan.section(Section::Rooms);
@@ -600,6 +603,7 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 	}
 
 	loaded_ = true;
+	CoopClientSectorLoadStep(35, 100);
 	return Result::Success;
 }
 

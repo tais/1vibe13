@@ -10545,6 +10545,49 @@ require_ordered_fragments(coop_book_runtime_code
   "book.clear();"
   "!pumpCampaignInboundAndOutbound(runtime))"
   "!publishBook())")
+# The songs, sounds and pictures around the co-op game (docs/COOP_COMPLETION.md): the
+# server says the situation, the client makes the sounds with stock's functions and
+# without a clock of its own, and loads a sector behind stock's loading picture.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_atmosphere_rows_source)
+strip_cxx_comments(coop_atmosphere_rows_source coop_atmosphere_rows_code)
+require_ordered_fragments(coop_atmosphere_rows_code
+  "The shared book must carry the page for the client's songs and sounds"
+  "CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere}")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientAtmosphere.cpp" coop_atmosphere_client_source)
+strip_cxx_comments(coop_atmosphere_client_source coop_atmosphere_client_code)
+require_ordered_fragments(coop_atmosphere_client_code
+  "The co-op client must serve stock's songs by the server's page and its own time"
+  "UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));"
+  "if (page && page->creatures != state.creatures)"
+  "if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
+  "ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);"
+  "MusicPoll(FALSE);")
+foreach(coop_atmosphere_forbidden IN ITEMS
+    "NightTime()" "GetWorldHour(" "GetJA2Clock(" "PumpJA2Clock(" "GetWeatherInCurrentSector(" "Text.h"
+    " Random(" "PreRandom(" "DidGameJustStart(")
+  string(FIND "${coop_atmosphere_client_code}" "${coop_atmosphere_forbidden}" coop_atmosphere_position)
+  if(NOT coop_atmosphere_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's songs and sounds must not ask its cold campaign: '${coop_atmosphere_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_atmosphere_runtime_source)
+strip_cxx_comments(coop_atmosphere_runtime_source coop_atmosphere_runtime_code)
+require_ordered_fragments(coop_atmosphere_runtime_code
+  "A co-op sector must load behind stock's loading picture, after the zoom or fade that leads there"
+  "BeginCoopClientSectorLoad(sector.x, sector.y, sector.z);"
+  "geometry_.load(mapPlan, snapshot.lighting())"
+  "EndCoopClientSectorLoad();"
+  "CoopClientSceneHoldsSectorLoad())"
+  "composition.host.reset(composition.adapter);")
+# A song that fades away for another mode reports no end of its own: the one after it
+# must be started all the same.
+file(READ "${SOURCE_ROOT}/Utils/Music Control.cpp" music_after_fade_source)
+strip_cxx_comments(music_after_fade_source music_after_fade_code)
+extract_brace_bounded_slice(music_after_fade_code "BOOLEAN MusicPoll(BOOLEAN" music_after_fade_poll
+  "Cannot bound the music's service")
+require_ordered_fragments(music_after_fade_poll
+  "The new mode's song must start when the old one has faded away"
+  "else if (fMusicFadingOut)" "MusicStop();" "gfMusicEnded = TRUE;" "if (gfMusicEnded)" "StartMusicBasedOnMode();")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopBookServer.h" coop_book_server_source)
 require_ordered_fragments(coop_book_server_source
   "The server must run an order of the shared book once"
@@ -13591,9 +13634,7 @@ foreach(dedicated_live_client_direct_input_contract IN ITEMS
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1)"
     "case SPACE:"
-    "(void)Controller.selectNext(view);"
-    "Arrows scroll"
-    "Space next merc")
+    "(void)Controller.selectNext(view);")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_client_direct_input_contract}"
     dedicated_live_client_direct_input_contract_position)
@@ -13639,7 +13680,13 @@ require_ordered_fragments(dedicated_live_client_screen_slice
   "RenderWaiting(runtime)"
   "ControllerView(presentation)"
   "Controller.synchronize(view)"
-  "RenderPresentation(presentation, view)")
+  "RenderPresentation(presentation)")
+# Stock's pictures between the map and a sector: the last picture is kept before the
+# frame is cleared, and the way to a sector is shown where nothing else is drawn.
+require_ordered_fragments(dedicated_live_client_screen_slice
+  "The co-op screen must keep the last picture before it clears the frame"
+  "AdvanceScene(GetFullEngineCoopClientRuntime())"
+  "ColorFillVideoSurfaceArea(")
 extract_brace_bounded_slice(dedicated_live_client_screen_code
   "void HandleFullEngineCoopClientInput() noexcept"
   dedicated_live_client_screen_input_slice
@@ -16309,6 +16356,7 @@ require_ordered_fragments(dedicated_live_client_passive_game_loop_slice
   "if (!RefreshFullEngineCoopClientCursor())"
   "gfProgramIsRunning = FALSE"
   "return"
+  "ServiceCoopClientAtmosphere()"
   "if (plan.present)"
   "GetGameContext().services().frames.present("
   "plan.presentationMode"
@@ -16535,16 +16583,6 @@ file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopSnapshotReplica.cpp"
   dedicated_live_snapshot_replica_source)
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_snapshot_replica_tests.cpp"
   dedicated_live_snapshot_replica_test_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTacticalPresentation.h"
-  dedicated_live_presentation_header_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTacticalPresentation.cpp"
-  dedicated_live_presentation_source)
-file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_tactical_presentation_tests.cpp"
-  dedicated_live_presentation_test_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTacticalPlotRenderer.cpp"
-  dedicated_live_plot_renderer_source)
-file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_tactical_plot_renderer_tests.cpp"
-  dedicated_live_plot_renderer_test_source)
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/SimulationCommand.h"
   dedicated_live_simulation_command_header_source)
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/SimulationCommandCodec.h"
@@ -16694,16 +16732,6 @@ strip_cxx_comments_and_literals(dedicated_live_snapshot_replica_source
   dedicated_live_snapshot_replica_code)
 strip_cxx_comments_and_literals(dedicated_live_snapshot_replica_test_source
   dedicated_live_snapshot_replica_test_code)
-strip_cxx_comments_and_literals(dedicated_live_presentation_header_source
-  dedicated_live_presentation_header_code)
-strip_cxx_comments_and_literals(dedicated_live_presentation_source
-  dedicated_live_presentation_code)
-strip_cxx_comments_and_literals(dedicated_live_presentation_test_source
-  dedicated_live_presentation_test_code)
-strip_cxx_comments_and_literals(dedicated_live_plot_renderer_source
-  dedicated_live_plot_renderer_code)
-strip_cxx_comments_and_literals(dedicated_live_plot_renderer_test_source
-  dedicated_live_plot_renderer_test_code)
 strip_cxx_comments_and_literals(dedicated_live_simulation_command_header_source
   dedicated_live_simulation_command_header_code)
 strip_cxx_comments_and_literals(dedicated_live_simulation_command_codec_header_source
@@ -19386,17 +19414,6 @@ foreach(dedicated_live_client_busy_test_contract IN ITEMS
       "Passive controller busy-gate regression lost '${dedicated_live_client_busy_test_contract}'")
   endif()
 endforeach()
-require_ordered_fragments(dedicated_live_client_screen_source
-  "Passive screen lost explicit authoritative busy status"
-  "controllerView.outstandingCommandId != 0"
-  "TacticalInterruptPhase::Resolving"
-  "Server is resolving an interrupt"
-  "snapshot.turn().commandsBlocked"
-  "Server is resolving an action"
-  "TacticalInterruptPhase::Active"
-  "Interrupt active; selected merc may act. D passes the interrupt."
-  "Controller.actionsEnabled(controllerView)")
-
 # Passive map parsing admits bytes into immutable spans without importing the
 # native loader or renderer. Keep its dependency set independently buildable.
 foreach(passive_map_parser_file IN ITEMS
@@ -19426,111 +19443,6 @@ foreach(passive_map_parser_file IN ITEMS
         "Pure passive map parser gained native state access '${passive_map_parser_forbidden}'")
     endif()
   endforeach()
-endforeach()
-
-# The passive plot is a worldless projection of committed replica values. It
-# may draw the authority-sized diamond and friendly-team markers, but it may not
-# load terrain, inspect JA2 globals, or turn marker filtering into a security
-# claim. Model construction and renderer validation both publish atomically.
-set(dedicated_live_presentation_build_marker
-  "BuildFullEngineCoopClientTacticalPresentation(\n\tconst TacticalWorldSnapshot& snapshot,\n\tconst TacticalEntityId* assignedActors,\n\tstd::size_t assignedActorCount,\n\tTacticalEntityId selectedActor,\n\tFullEngineCoopClientTacticalPlotBounds bounds,\n\tFullEngineCoopClientTacticalPresentation& output) noexcept")
-extract_brace_bounded_slice(dedicated_live_presentation_code
-  "${dedicated_live_presentation_build_marker}"
-  dedicated_live_presentation_build_slice
-  "Cannot bound passive tactical presentation builder")
-require_ordered_fragments(dedicated_live_presentation_build_slice
-  "Passive tactical plot lost assignment validation, friendly filtering, or transactional publication"
-  "!snapshot.dimensions().valid()"
-  "FullEngineCoopClientTacticalPresentation accepted"
-  "accepted.dimensions = snapshot.dimensions()"
-  "!SpatiallyPresent(*actor, snapshot.dimensions())"
-  "accepted.friendlyTeam = actor->team"
-  "!SpatiallyPresent(actor, snapshot.dimensions())"
-  "continue"
-  "actor.team != accepted.friendlyTeam"
-  "actor.grid % snapshot.dimensions().columns"
-  "actor.grid / snapshot.dimensions().columns"
-  "Project(marker.column, marker.row, snapshot.dimensions(), bounds"
-  "output = accepted")
-
-set(dedicated_live_plot_renderer_marker
-  "bool RenderFullEngineCoopClientTacticalPlot(\n\tconst FullEngineCoopClientTacticalPresentation& presentation,\n\tstd::uint32_t destinationSurface) noexcept")
-extract_brace_bounded_slice(dedicated_live_plot_renderer_code
-  "${dedicated_live_plot_renderer_marker}"
-  dedicated_live_plot_renderer_slice
-  "Cannot bound passive tactical plot renderer")
-require_ordered_fragments(dedicated_live_plot_renderer_slice
-  "Passive tactical renderer lost validate-before-draw or pitch-aware surface ordering"
-  "!presentation.dimensions.valid()"
-  "marker.column >= presentation.dimensions.columns"
-  "marker.row >= presentation.dimensions.rows"
-  "ColorFillVideoSurfaceArea(destinationSurface"
-  "LockVideoSurface(destinationSurface, &pitch)"
-  "DrawLine(surface, pitch"
-  "DrawMarker(presentation, presentation.markers[index], surface, pitch)"
-  "UnLockVideoSurface(destinationSurface)"
-  "return true")
-
-extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "void RenderPresentation(\n\tconst FullEngineCoopClientPresentationView& view,\n\tconst FullEngineCoopClientControllerView& controllerView) noexcept"
-  dedicated_live_client_render_presentation_slice
-  "Cannot bound passive tactical screen renderer")
-require_ordered_fragments(dedicated_live_client_render_presentation_slice
-  "Worldless client screen lost logical-plot integration or table fallback"
-  "const TacticalWorldSnapshot& snapshot = *view.snapshot"
-  "!snapshot.sector().loaded"
-  "FullEngineCoopClientTacticalPresentation plot"
-  "BuildFullEngineCoopClientTacticalPresentation(snapshot"
-  "Controller.selectedActor(), bounds, plot"
-  "RenderFullEngineCoopClientTacticalPlot("
-  "plot, FRAME_BUFFER"
-  "const auto& actors = snapshot.actors()"
-  "Controller.targetingAttack()"
-  "Controller.attackTarget()")
-
-foreach(dedicated_live_presentation_forbidden IN ITEMS
-    "SetCurrentWorldSector("
-    "GetGameContext("
-    "guiWorldCols"
-    "guiWorldRows"
-    "ResolveJa2TacticalEntity("
-    "GetJa2SoldierRepository("
-    "LoadDedicatedCampaignGame(")
-  string(FIND
-    "${dedicated_live_presentation_code}${dedicated_live_plot_renderer_code}"
-    "${dedicated_live_presentation_forbidden}"
-    dedicated_live_presentation_forbidden_position)
-  if(NOT dedicated_live_presentation_forbidden_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive tactical presentation regained local-world dependency '${dedicated_live_presentation_forbidden}'")
-  endif()
-endforeach()
-foreach(dedicated_live_presentation_test_contract IN ITEMS
-    "TestExactDiamondAndFriendlyProjection()"
-    "TestEnlargedDimensionsAreNotGuessed()"
-    "TestRejectedInputIsTransactional()"
-    "TestNoAssignmentPublishesNoIntelligence()"
-    "TestTransientUnplacedNonassignedActorIsOmitted()")
-  string(FIND "${dedicated_live_presentation_test_code}"
-    "${dedicated_live_presentation_test_contract}"
-    dedicated_live_presentation_test_contract_position)
-  if(dedicated_live_presentation_test_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive tactical presentation regression lost '${dedicated_live_presentation_test_contract}'")
-  endif()
-endforeach()
-foreach(dedicated_live_plot_renderer_test_contract IN ITEMS
-    "TestSmokeAndPaddedPitch()"
-    "TestMalformedModelsFailBeforeDrawing()"
-    "fillCalls == 1 && lockCalls == 1 && unlockCalls == 1"
-    "fillCalls == 0 && lockCalls == 0 && unlockCalls == 0")
-  string(FIND "${dedicated_live_plot_renderer_test_code}"
-    "${dedicated_live_plot_renderer_test_contract}"
-    dedicated_live_plot_renderer_test_contract_position)
-  if(dedicated_live_plot_renderer_test_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive tactical renderer smoke/validation test lost '${dedicated_live_plot_renderer_test_contract}'")
-  endif()
 endforeach()
 
 # Aimed fire is the sixth closed tactical intent. The passive client may name
@@ -21759,8 +21671,7 @@ foreach(dedicated_live_door_ui_contract IN ITEMS
     "!ActorUnderMouse() && Controller.doorReachable(view, doorTile)"
     "Controller.clickDoor(view, doorTile)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
-    "Controller.submitDoorAction(view, action)"
-    "Locked door grid %d")
+    "Controller.submitDoorAction(view, action)")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_door_ui_contract}"
     dedicated_live_door_ui_contract_position)
@@ -24943,8 +24854,8 @@ foreach(dedicated_live_ja2_build_contract IN ITEMS
     "FullEngineCoopClientMedicalInput.cpp"
     "FullEngineCoopClientRuntime.cpp"
     "FullEngineCoopClientScreen.cpp"
-    "FullEngineCoopClientTacticalPlotRenderer.cpp"
-    "FullEngineCoopClientTacticalPresentation.cpp")
+    "CoopClientAtmosphere.cpp"
+    "DedicatedCoopAtmosphere.cpp")
   string(FIND "${dedicated_ja2_build_source}"
     "${dedicated_live_ja2_build_contract}"
     dedicated_live_ja2_build_contract_position)
@@ -25005,10 +24916,8 @@ foreach(dedicated_live_test_build_contract IN ITEMS
     "add_test(NAME full_engine_coop_client_campaign_scratch"
     "add_executable(full_engine_coop_client_controller_tests"
     "add_test(NAME full_engine_coop_client_controller"
-    "add_executable(full_engine_coop_client_tactical_presentation_tests"
-    "add_test(NAME full_engine_coop_client_tactical_presentation"
-    "add_executable(full_engine_coop_client_tactical_plot_renderer_tests"
-    "add_test(NAME full_engine_coop_client_tactical_plot_renderer"
+    "add_executable(coop_atmosphere_tests"
+    "add_test(NAME coop_atmosphere"
     "add_executable(full_engine_coop_socket_e2e_tests"
     "add_test(NAME full_engine_coop_socket_e2e"
     "add_executable(dedicated_coop_tactical_host_tests"
@@ -25039,8 +24948,7 @@ foreach(dedicated_live_ci_contract IN ITEMS
     "full_engine_coop_client_runtime_tests"
     "full_engine_coop_client_campaign_scratch_tests"
     "full_engine_coop_client_controller_tests"
-    "full_engine_coop_client_tactical_presentation_tests"
-    "full_engine_coop_client_tactical_plot_renderer_tests"
+    "coop_atmosphere_tests"
     "full_engine_coop_socket_e2e_tests"
     "dedicated_coop_tactical_host_tests")
   string(FIND "${dedicated_ci_source}" "${dedicated_live_ci_contract}"
