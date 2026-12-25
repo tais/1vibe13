@@ -63,6 +63,10 @@ void SetMusicFadeSpeed(INT8 bFadeSpeed);
 BOOLEAN UsingCreatureMusic(void);
 void UseCreatureMusic(BOOLEAN fUseCreatureMusic);
 
+// For a co-op client: the night of the server's game picks the songs, and the end of the
+// death song unloads no world.
+void UseMusicForRemoteGame(BOOLEAN fNight);
+
 // only for luaglobal.cpp
 BOOLEAN IsMusicPlaying(void);
 UINT32 GetMusicHandle(void);

@@ -12,6 +12,8 @@
 
 #include <Multiplayer/CoopCampaignStart.h>
 
+#include "DedicatedCoopAtmosphere.h"
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
@@ -22,6 +24,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
+		{CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere},
 	};
 	return rows;
 }

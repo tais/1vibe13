@@ -163,6 +163,9 @@ void RenderFullEngineCoopClientBoxes() noexcept;
 // Authority identity currently selected by the isolated co-op controller.
 // Presentation adapters may use it for camera/panel focus only.
 TacticalEntityId GetFullEngineCoopClientSelectedActor() noexcept;
+// Which button of the co-op client's own panels and boxes is held down now, 0 for none:
+// for stock's button sounds.
+std::uint32_t GetFullEngineCoopClientHeldControl() noexcept;
 // The NPC a talk click would address right now for the selected merc (11.4).
 TacticalEntityId GetFullEngineCoopClientTalkTarget() noexcept;
 

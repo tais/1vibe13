@@ -27,6 +27,7 @@
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
 #include "DedicatedCoopPlayerPause.h"
+	#include "CoopClientAtmosphere.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
 	#include "FullEngineCoopClientRuntime.h"
 	#include "FullEngineCoopClientScreen.h"
@@ -769,6 +770,8 @@ void GameLoop(void)
 			gfProgramIsRunning = FALSE;
 			return;
 		}
+		// Songs, sounds and stock's fades, once a frame on every screen.
+		ServiceCoopClientAtmosphere();
 		if (plan.present)
 			GetGameContext().services().frames.present(
 				plan.presentationMode);
