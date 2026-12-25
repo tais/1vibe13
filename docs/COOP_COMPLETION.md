@@ -9952,10 +9952,9 @@ Two filters work in this slice:
   also hides the routes the client draws for every travelling squad. The
   route being plotted stays, as stock's plot does.
 
-Mines, Militia, Airspace and Items show data the client does not have yet
-(mines, militia, airspace and sector items are not replicated). Their
-buttons are hatched, as stock draws a disabled button, and their buttons and
-keys do nothing.
+Mines, Militia, Airspace and Items showed data the client did not have in
+this slice, so their buttons were hatched. Militia came with M1b; the other
+three with "Strategic map: what the team knows of the country" below.
 
 Test client: `MAP` reports the filters' state (airspace as 0, 1 or 2), each
 button's region, the frame drawn and whether it was hatched, and the layers
@@ -9999,13 +9998,6 @@ Negative controls:
   toggles, the airspace cycle that follows them, and both plot starts).
 
 Left:
-- Mines, Militia, Airspace and Items need their data replicated first (mine
-  names and production, militia counts, airspace and SAM control, sector
-  items).
-- A town's loyalty line under its name, and stock's red name when loyalty is
-  too low to train militia, need replicated loyalty.
-- Tixa and Orta: their discovery on the server does not reach the client yet,
-  so their names stay hidden there.
 - Stock keeps the filters in its save. The client keeps them only while it
   runs, so a restarted client starts at the defaults again.
 
@@ -14314,3 +14306,39 @@ Results on the installed game with the bad line: SLOWLINERESULTS
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Strategic map: what the team knows of the country
+
+The co-op map drew the country as if nobody had ever been anywhere: no shading, no enemies, no mines, no loyalty, no
+landing zone. It now shows what stock's map shows, and nothing else travels.
+
+**The page.** `Multiplayer/CoopCampaignKnowledge.h` is page 0 of the book's chapter Country, at most 4549 bytes. For each
+sector: visited or not, whose airspace, who holds it, the landform, militia training, the seen items, and the enemies as
+exactly as stock knows them (nobody, "there", or a number, with a heading only where stock draws the arrow). Then the towns
+(found or not, loyalty, control), the mines with their income, the found SAM and refuel sites, the prisons, Skyrider's
+helicopter and the landing zone. `CaptureDedicatedCoopCampaignKnowledge` asks stock's own question
+(`QueryPlayerKnowledgeOfEnemiesInSector`, split out of `WhatPlayerKnowsAboutEnemiesInSector` so that asking changes
+nothing). A town, SAM site or prison nobody has found is not on the page, nor is a count nobody has made.
+
+**The picture.** `FullEngineCoopClientMapKnowledgeLayers.cpp` draws with stock's pictures, places and order: the shading, the
+sites, the mines' text, the enemy boxes after the squads' and the militia's, the question mark, the arrows, the item counts,
+the bullseye and the helicopter. The rules without a renderer are in `FullEngineCoopClientMapKnowledge.h`. Towns have their
+loyalty line, and the red name when it is too low to train militia. All six filter buttons work.
+
+**The sector information box.** A right click on a sector opens stock's town, mine or sector box
+(`FullEngineCoopClientMapSectorLines.h` builds its lines, `FullEngineCoopClientMapSectorBox.cpp` draws it). Its Inventory
+button is greyed: there is no sector inventory on the co-op map.
+
+**The landing zone.** Every hire landed where the campaign began, because the zone could not be moved. In airspace a click on
+the bullseye picks it up and the next click puts it down (`FullEngineCoopClientMapLanding.h`); the order carries the zone the
+player saw. `MoveDedicatedCoopLandingZone` checks it again with stock's rules (not before the first landing, not in a closed
+sector, not under the enemy's sky) and takes the mercs already on the way along. Any player may move it. Every player reads
+stock's line when it moves, also when the server moves it because the enemy took the airspace.
+
+Left: weather, intel and disease on the map, the levels below the ground, the items' list, militia orders with a right
+click, and flying the helicopter.
+
+Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`, and
+`test_full_engine_coop_installed_map_filters.py` for the helpers of the installed probe
+`full_engine_coop_installed_map_filters.py`. The probe's new steps (mines, items, airspace, the box, the landing zone there
+and back) have not been run on an installed game yet.

@@ -138,12 +138,16 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Hire a merc | The Laptop button (A.I.M. only) |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
+| Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| What you know of a sector | Right-click it |
+| Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
 
 ## What is not there yet
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
