@@ -221,6 +221,9 @@ public:
 	bool authenticatedTransportForPeer(
 		const PeerIdentity& peerIdentity,
 		TransportPeer& transport) const noexcept;
+	// What this player's connection still has to send; false without one.
+	bool pendingBytesToPeer(const PeerIdentity& peerIdentity,
+		std::size_t& bytes) noexcept;
 
 	std::size_t pendingInboundCount() const noexcept
 	{
