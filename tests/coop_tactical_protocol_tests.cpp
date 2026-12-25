@@ -370,7 +370,8 @@ void TestNativeAttackInterruptionReceipt()
 	CHECK(EncodeCoopTacticalIntentReceipt(locked, lockedBytes) == CoopTacticalCodecResult::Invalid,
 		"a locked door never accompanies an applied command");
 	for (const auto [reason, byte] : {std::pair(CoopTacticalIntentReceiptReason::NotEnoughPoints, 23), std::pair(CoopTacticalIntentReceiptReason::NoStanceChange, 24),
-		std::pair(CoopTacticalIntentReceiptReason::NoPath, 25)})
+		std::pair(CoopTacticalIntentReceiptReason::NoPath, 25), std::pair(CoopTacticalIntentReceiptReason::NoRoom, 26),
+		std::pair(CoopTacticalIntentReceiptReason::WrongAmmunition, 27)})
 	{
 		auto stance = value;
 		stance.status = CoopTacticalIntentReceiptStatus::Rejected; stance.reason = reason; stance.authoritativeSequence = 0;

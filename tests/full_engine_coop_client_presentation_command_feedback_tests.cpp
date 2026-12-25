@@ -396,6 +396,8 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 			case ReceiptReason::NoStanceChange:
 				return "Command rejected: no stance change here";
 			case ReceiptReason::NoPath: return "Command rejected: no path";
+			case ReceiptReason::NoRoom: return "Command rejected: no room for it";
+			case ReceiptReason::WrongAmmunition: return "Command rejected: wrong ammunition";
 			default: return nullptr;
 		}
 	if (status == ReceiptStatus::Cancelled &&
@@ -418,7 +420,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 	bool exact = true, untouched = true, noFormat = true;
 	for (const ReceiptStatus status : statuses)
 		for (unsigned value = 0;
-			value <= unsigned(ReceiptReason::NoPath); ++value)
+			value <= unsigned(ReceiptReason::WrongAmmunition); ++value)
 		{
 			const auto reason = static_cast<ReceiptReason>(value);
 			const auto receipt = Receipt(12, 40 + value, status, reason);
@@ -438,12 +440,14 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 				line.stock != (reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 					reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
 					reason == ReceiptReason::NoPath ? FullEngineCoopClientReceiptStockLine::NoPath :
+					reason == ReceiptReason::NoRoom ? FullEngineCoopClientReceiptStockLine::NoRoom :
+					reason == ReceiptReason::WrongAmmunition ? FullEngineCoopClientReceiptStockLine::WrongAmmunition :
 					FullEngineCoopClientReceiptStockLine::None))
 				exact = false;
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
-	CHECK(checked == 5 * 26 && shown == 11 && exact,
-		"exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command");
+	CHECK(checked == 5 * 28 && shown == 13 && exact,
+		"exactly the thirteen actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");

@@ -76,6 +76,7 @@
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "Vehicles.h"
+#include "Weapons.h"
 #include "Soldier Components.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
@@ -431,6 +432,10 @@ const wchar_t* ReceiptReasonName(
 			return L"no stance change here";
 		case CoopSession::CoopTacticalIntentReceiptReason::NoPath:
 			return L"no path";
+		case CoopSession::CoopTacticalIntentReceiptReason::NoRoom:
+			return L"no room for it";
+		case CoopSession::CoopTacticalIntentReceiptReason::WrongAmmunition:
+			return L"wrong ammunition";
 	}
 	return L"unknown reason";
 }
@@ -1866,6 +1871,18 @@ void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
 // stock's words, and the walk itself forgets the number with the refusal.
 std::uint64_t LootWalkCommand = 0;
 
+// Stock IsValidAmmoToReloadRobot's line, with the calibre of the robot's gun.
+void RobotNeedsOtherAmmunition(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	std::uint16_t gun = 0;
+	if (presentation.snapshot != nullptr)
+		for (const TacticalActorSnapshot& actor : presentation.snapshot->actors())
+			if (actor.presentation.bodyType == ROBOTNOWEAPON && !actor.hostileToPlayerTeam && actor.loadout.primaryHand.item != 0 &&
+				actor.loadout.primaryHand.item < gMAXITEMS_READ)
+				gun = actor.loadout.primaryHand.item;
+	ScreenFeedback(TacticalStr[ROBOT_NEEDS_GIVEN_CALIBER_STR], AmmoCaliber[Weapon[gun].ubCalibre]);
+}
+
 void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
 	FullEngineCoopClientReceiptLaneLine line;
@@ -1894,6 +1911,10 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 	}
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)
 		return ScreenFeedback(TacticalStr[NO_PATH], nullptr);
+	if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoom)
+		return ScreenFeedback(L"There is no room for it.", nullptr);
+	if (line.stock == FullEngineCoopClientReceiptStockLine::WrongAmmunition)
+		return RobotNeedsOtherAmmunition(presentation);
 	std::array<wchar_t, FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
 	for (std::size_t index = 0; index < line.length && index + 1 < text.size(); ++index)
 		text[index] = static_cast<wchar_t>(static_cast<unsigned char>(line.text[index]));

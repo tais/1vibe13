@@ -61,6 +61,8 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
+		case ReceiptReason::NoRoom:
+		case ReceiptReason::WrongAmmunition:
 			return true;
 	}
 	return false;
@@ -244,6 +246,8 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::NotEnoughPoints: return "not enough points";
 		case ReceiptReason::NoStanceChange: return "no stance change here";
 		case ReceiptReason::NoPath: return "no path";
+		case ReceiptReason::NoRoom: return "no room for it";
+		case ReceiptReason::WrongAmmunition: return "wrong ammunition";
 	}
 	return nullptr;
 }
@@ -359,6 +363,8 @@ bool ActionableRefusal(
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
+		case ReceiptReason::NoRoom:
+		case ReceiptReason::WrongAmmunition:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -409,6 +415,8 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 	candidate.length = writer.length;
 	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
+		receipt.reason == ReceiptReason::NoRoom ? FullEngineCoopClientReceiptStockLine::NoRoom :
+		receipt.reason == ReceiptReason::WrongAmmunition ? FullEngineCoopClientReceiptStockLine::WrongAmmunition :
 		receipt.reason == ReceiptReason::NoPath ||
 			(receipt.reason == ReceiptReason::GameplayRejected && lootWalk != 0 && receipt.commandId == lootWalk) ?
 			FullEngineCoopClientReceiptStockLine::NoPath :

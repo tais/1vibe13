@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 #include <utility>
 #include <vector>
@@ -29,7 +30,7 @@ static_assert(noexcept(
 	std::declval<TacticalIntentAuthority&>().retirePeerSequence(
 		std::declval<const PeerIdentity&>())));
 static_assert(TacticalIntentHeaderWireSize == 72);
-static_assert(MaximumTacticalIntentWireSize == 98);
+static_assert(MaximumTacticalIntentWireSize == 100);
 
 PeerIdentity Identity(std::uint8_t seed)
 {
@@ -232,7 +233,31 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 	{
 		const auto& other = std::get<AttachItemTacticalIntent>(right.payload);
 		return attach->sourceSlot == other.sourceSlot && attach->targetSlot == other.targetSlot &&
-			attach->expectedInventoryRevision == other.expectedInventoryRevision;
+			attach->expectedInventoryRevision == other.expectedInventoryRevision && attach->object == other.object;
+	}
+	if (const auto* pile = std::get_if<PickupPileTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<PickupPileTacticalIntent>(right.payload);
+		return pile->chosen == other.chosen && pile->expectedInventoryRevision == other.expectedInventoryRevision;
+	}
+	if (const auto* detach = std::get_if<DetachItemTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<DetachItemTacticalIntent>(right.payload);
+		return detach->slot == other.slot && detach->object == other.object && detach->attachment == other.attachment &&
+			detach->item == other.item && detach->destinationSlot == other.destinationSlot &&
+			detach->expectedInventoryRevision == other.expectedInventoryRevision;
+	}
+	if (const auto* robot = std::get_if<ReloadRobotTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<ReloadRobotTacticalIntent>(right.payload);
+		return robot->target == other.target && robot->sourceSlot == other.sourceSlot && robot->object == other.object &&
+			robot->expectedInventoryRevision == other.expectedInventoryRevision;
+	}
+	if (const auto* given = std::get_if<GiveItemTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<GiveItemTacticalIntent>(right.payload);
+		return given->target == other.target && given->sourceSlot == other.sourceSlot && given->part == other.part &&
+			given->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
 	if (const auto* thrown = std::get_if<ThrowItemTacticalIntent>(&left.payload))
 	{
@@ -255,14 +280,14 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 	{
 		const auto& other = std::get<SwapInventorySlotsTacticalIntent>(right.payload);
 		return swap->sourceSlot == other.sourceSlot &&
-			swap->destinationSlot == other.destinationSlot &&
+			swap->destinationSlot == other.destinationSlot && swap->part == other.part &&
 			 swap->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
 	if (const auto* transfer = std::get_if<TransferInventoryItemTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<TransferInventoryItemTacticalIntent>(right.payload);
 		return transfer->target == other.target && transfer->sourceSlot == other.sourceSlot &&
-			transfer->destinationSlot == other.destinationSlot &&
+			transfer->destinationSlot == other.destinationSlot && transfer->part == other.part &&
 			transfer->expectedInventoryRevision == other.expectedInventoryRevision &&
 			transfer->expectedTargetInventoryRevision == other.expectedTargetInventoryRevision;
 	}
@@ -275,7 +300,7 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 	if (const auto* drop = std::get_if<DropInventoryItemTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<DropInventoryItemTacticalIntent>(right.payload);
-		return drop->sourceSlot == other.sourceSlot &&
+		return drop->sourceSlot == other.sourceSlot && drop->part == other.part &&
 			drop->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
 	return true;
@@ -420,7 +445,7 @@ void TestIntentCodec()
 		TacticalIntentPayload payload;
 		std::size_t wireSize;
 	};
-	const std::array<PayloadCase, 30> payloads{{
+	const std::array<PayloadCase, 38> payloads{{
 		{MoveTacticalIntent{12, 3, false}, 79},
 		{FaceTacticalIntent{7}, 73},
 		{StanceTacticalIntent{TacticalIntentStance::Prone}, 73},
@@ -433,18 +458,24 @@ void TestIntentCodec()
 		{PassInterruptTacticalIntent{
 			UINT64_C(0x0807060504030201)}, 80},
 		{BeginFirstAidTacticalIntent{TacticalEntityId{0x1234, 0x50607080}}, 78},
-		{SwapInventorySlotsTacticalIntent{14, 5, UINT64_C(0x0807060504030201)}, 84},
+		{SwapInventorySlotsTacticalIntent{14, 5, UINT64_C(0x0807060504030201)}, 86},
+		{SwapInventorySlotsTacticalIntent{14, 5, UINT64_C(0x0807060504030201), {3}}, 86},
 		{TransferInventoryItemTacticalIntent{{9, 5}, 14, 14,
-			UINT64_C(0x0807060504030201), UINT64_C(0x1817161514131211)}, 98},
+			UINT64_C(0x0807060504030201), UINT64_C(0x1817161514131211)}, 100},
+		{TransferInventoryItemTacticalIntent{{9, 5}, 14, 255,
+			UINT64_C(0x0807060504030201), UINT64_C(0x1817161514131211), {1, 4}}, 100},
 		{PickupWorldItemTacticalIntent{{0x04030201, 0x08070605}, 14, UINT64_C(0x1817161514131211)}, 90},
-		{DropInventoryItemTacticalIntent{54, UINT64_C(0x1817161514131211)}, 82},
+		{DropInventoryItemTacticalIntent{54, UINT64_C(0x1817161514131211)}, 84},
+		{DropInventoryItemTacticalIntent{54, UINT64_C(0x1817161514131211), {1}}, 84},
 		{TalkTacticalIntent{TacticalEntityId{0x1234, 0x50607080}}, 78},
 		{ConverseTacticalIntent{0x04030201, 5}, 77},
-		{GiveItemTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, 6, UINT64_C(0x1817161514131211)}, 88},
+		{GiveItemTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, 6, UINT64_C(0x1817161514131211)}, 90},
+		{GiveItemTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, 6, UINT64_C(0x1817161514131211), {2}}, 90},
 		{DoorActionTacticalIntent{0x04030201, 0x0605, 3}, 79},
 		{CycleWeaponModeTacticalIntent{1}, 73},
 		{ThrowItemTacticalIntent{0x04030201, 1}, 77},
-		{AttachItemTacticalIntent{20, 0, 0x0807060504030201ull}, 84},
+		{AttachItemTacticalIntent{20, 0, 0x0807060504030201ull}, 85},
+		{AttachItemTacticalIntent{20, 0, 0x0807060504030201ull, 2}, 85},
 		{ToggleStealthTacticalIntent{true}, 73},
 		{TraverseTacticalIntent{true}, 73},
 		{MeleeAttackTacticalIntent{TacticalEntityId{0x1234, 0x50607080}}, 78},
@@ -453,7 +484,10 @@ void TestIntentCodec()
 		{UnloadGunTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{DepositMoneyTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{TakeMoneyTacticalIntent{5, 0x01020304u / 10 * 10, 0x0807060504030201ull}, 86},
-		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86}}};
+		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86},
+		{PickupPileTacticalIntent{UINT64_C(0x8000000000000005), 0x0807060504030201ull}, 88},
+		{DetachItemTacticalIntent{5, 1, 3, 0x0203, 31, 0x0807060504030201ull}, 88},
+		{ReloadRobotTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, 31, 2, 0x0807060504030201ull}, 89}}};
 	for (const PayloadCase& payloadCase : payloads)
 	{
 		TacticalIntent candidate = intent;
@@ -575,10 +609,11 @@ void TestIntentCodec()
 	swapIntent.payload = SwapInventorySlotsTacticalIntent{14, 5, UINT64_C(0x0807060504030201)};
 	std::vector<std::uint8_t> swapBytes;
 	CHECK(EncodeTacticalIntent(swapIntent, swapBytes) == TacticalIntentCodecResult::Success &&
-		swapBytes.size() == 84 && swapBytes[6] == 11 && swapBytes[70] == 12 &&
+		swapBytes.size() == 86 && swapBytes[6] == 11 && swapBytes[70] == 14 &&
 		swapBytes[71] == 0 && swapBytes[72] == 14 && swapBytes[73] == 0 &&
 		swapBytes[74] == 5 && swapBytes[75] == 0,
 		"swap pins kind 11, two LE slots, and an independent private inventory revision");
+	CHECK(swapBytes[84] == 0 && swapBytes[85] == 255, "a swap of the whole stack names no part of it");
 	for (std::size_t index = 0; index < 8; ++index)
 		CHECK(swapBytes[76 + index] == index + 1, "private revision is little endian");
 	for (std::size_t size = 0; size < swapBytes.size(); ++size)
@@ -609,8 +644,8 @@ void TestIntentCodec()
 		UINT64_C(0x0807060504030201), UINT64_C(0x1817161514131211)};
 	std::vector<std::uint8_t> transferBytes;
 	CHECK(EncodeTacticalIntent(transferIntent, transferBytes) == TacticalIntentCodecResult::Success &&
-		transferBytes.size() == MaximumTacticalIntentWireSize && transferBytes.size() == 98 &&
-		transferBytes[6] == 12 && transferBytes[70] == 26 && transferBytes[71] == 0 &&
+		transferBytes.size() == MaximumTacticalIntentWireSize && transferBytes.size() == 100 &&
+		transferBytes[6] == 12 && transferBytes[70] == 28 && transferBytes[71] == 0 &&
 		transferBytes[72] == 0x34 && transferBytes[73] == 0x12 && transferBytes[74] == 0x80 &&
 		transferBytes[75] == 0x70 && transferBytes[76] == 0x60 && transferBytes[77] == 0x50 &&
 		transferBytes[78] == 14 && transferBytes[79] == 0 &&
@@ -634,8 +669,8 @@ void TestIntentCodec()
 		else if (mutation == 2) std::fill(malformedTransfer.begin() + 74, malformedTransfer.begin() + 78, 0);
 		else if (mutation == 3) malformedTransfer[79] = 1;
 		else if (mutation == 4) malformedTransfer[81] = 1;
-		else if (mutation == 5) malformedTransfer[70] = 25;
-		else if (mutation == 6) malformedTransfer[70] = 27;
+		else if (mutation == 5) malformedTransfer[70] = 27;
+		else if (mutation == 6) malformedTransfer[70] = 29;
 		else if (mutation == 7) malformedTransfer.push_back(0);
 		else std::copy(malformedTransfer.begin() + 64, malformedTransfer.begin() + 70,
 			malformedTransfer.begin() + 72);
@@ -730,9 +765,9 @@ void TestIntentCodec()
 	dropIntent.payload = DropInventoryItemTacticalIntent{54, UINT64_C(0x1817161514131211)};
 	std::vector<std::uint8_t> dropBytes;
 	CHECK(EncodeTacticalIntent(dropIntent, dropBytes) == TacticalIntentCodecResult::Success &&
-		dropBytes.size() == 82 && dropBytes[6] == 14 && dropBytes[70] == 10 &&
+		dropBytes.size() == 84 && dropBytes[6] == 14 && dropBytes[70] == 12 &&
 		dropBytes[71] == 0 && dropBytes[72] == 54 && dropBytes[73] == 0,
-		"drop pins kind14 and exact10-byte pocket/revision payload without a destination or item ID");
+		"drop pins kind14 and exact12-byte pocket/revision/part payload without a destination or item ID");
 	for (std::size_t index = 0; index < 8; ++index)
 		CHECK(dropBytes[74 + index] == index + 17, "drop private revision is exact little endian");
 	for (std::size_t size = 0; size < dropBytes.size(); ++size)
@@ -770,6 +805,33 @@ void TestIntentCodec()
 	std::vector<std::uint8_t> dropSentinel{0xaa};
 	CHECK(EncodeTacticalIntent(dropIntent, dropSentinel) == TacticalIntentCodecResult::Invalid &&
 		dropSentinel == std::vector<std::uint8_t>({0xaa}), "drop requires a nonzero private revision");
+	// Part of a stack: how many, and which one when it is one.
+	for (const auto [part, supported] : {std::pair(HeldStackPart{}, true), std::pair(HeldStackPart{255}, true),
+		std::pair(HeldStackPart{1, 0}, true), std::pair(HeldStackPart{2, 0}, false), std::pair(HeldStackPart{0, 0}, false)})
+	{
+		dropIntent.payload = DropInventoryItemTacticalIntent{14, 1, part};
+		swapIntent.payload = SwapInventorySlotsTacticalIntent{14, 5, 1, part};
+		transferIntent.payload = TransferInventoryItemTacticalIntent{{9, 5}, 14, 5, 1, 1, part};
+		CHECK(IsStructurallyValidTacticalIntent(dropIntent) == supported &&
+			IsStructurallyValidTacticalIntent(swapIntent) == supported &&
+			IsStructurallyValidTacticalIntent(transferIntent) == supported,
+			"only a single object of a stack can be named, by its number");
+	}
+	for (const TacticalIntentPayload& malformed : std::initializer_list<TacticalIntentPayload>{
+		PickupPileTacticalIntent{0, 1}, PickupPileTacticalIntent{1, 0},
+		DetachItemTacticalIntent{5, 0, 0, 0, 31, 1}, DetachItemTacticalIntent{5, 0, 0, 7, 5, 1},
+		DetachItemTacticalIntent{5, 0, 0, 7, 31, 0}, DetachItemTacticalIntent{256, 0, 0, 7, 31, 1},
+		ReloadRobotTacticalIntent{{}, 31, 0, 1}, ReloadRobotTacticalIntent{intent.actor, 31, 0, 1},
+		ReloadRobotTacticalIntent{{9, 5}, 31, 0, 0}})
+	{
+		TacticalIntent bad = intent;
+		bad.payload = malformed;
+		std::vector<std::uint8_t> output{0xaa};
+		CHECK(!IsStructurallyValidTacticalIntent(bad) &&
+			EncodeTacticalIntent(bad, output) == TacticalIntentCodecResult::Invalid &&
+			output == std::vector<std::uint8_t>({0xaa}),
+			"an empty choice, a nameless attachment, a merc for the robot and a missing revision never encode");
+	}
 	std::vector<std::uint8_t> unchanged{0xaa, 0xbb};
 	for (std::uint8_t version : {3, 4, 6})
 	{

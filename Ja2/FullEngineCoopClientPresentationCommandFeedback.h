@@ -166,7 +166,9 @@ enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
 	None,
 	NotEnoughPoints,   // TacticalStr[NOT_ENOUGH_APS_STR]
 	NoStanceChange,    // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
-	NoPath             // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
+	NoPath,            // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
+	NoRoom,            // Stock keeps it on the cursor in silence; the player gets a sentence
+	WrongAmmunition    // TacticalStr[ROBOT_NEEDS_GIVEN_CALIBER_STR], the calibre of the robot's gun
 };
 
 struct FullEngineCoopClientReceiptLaneLine
@@ -183,7 +185,8 @@ struct FullEngineCoopClientReceiptLaneLine
 // puts its own refusals (ScreenMsg with MSG_UI_FEEDBACK). True, with the line
 // and its mark, for a receipt from the view's own session and world that is
 //   - Rejected for GameplayRejected, TurnMismatch, WrongTeam, ActorNotOwned,
-//     ActorUnavailable, NotEnoughPoints, NoStanceChange or NoPath, or
+//     ActorUnavailable, NotEnoughPoints, NoStanceChange, NoPath, NoRoom or
+//     WrongAmmunition, or
 //   - Cancelled for NativeAttackInterrupted,
 // unless `shown` already marks it. False, with output untouched, for all
 // else: no receipt, an invalid or other-world receipt, Queued, Applied and

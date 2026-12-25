@@ -158,7 +158,11 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	NoStanceChange = 24,
 	// A walk to a tile no path leads to: stock's "Path Blocked". Only ever a
 	// rejection.
-	NoPath = 25
+	NoPath = 25,
+	// An item the merc, the teammate or the slot has no place for, and ammunition
+	// that is not for the robot's gun. Only ever rejections.
+	NoRoom = 26,
+	WrongAmmunition = 27
 };
 
 struct CoopTacticalIntentReceipt

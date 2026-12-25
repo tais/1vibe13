@@ -337,13 +337,13 @@ public:
 		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
 		return true;
 	}
-	bool prepareAttachItem(TacticalEntityId actor, std::uint8_t source, std::uint8_t target,
+	bool prepareAttachItem(TacticalEntityId actor, std::uint8_t source, std::uint8_t target, std::uint8_t object,
 		AuthoritativeAttachItemCommand& command) const noexcept override
 	{
 		++attachPreparationCalls;
 		if (!attachPreparationSucceeds) return false;
 		command = AuthoritativeAttachItemCommand{};
-		command.soldier = actor; command.sourceSlot = source; command.targetSlot = target;
+		command.soldier = actor; command.sourceSlot = source; command.targetSlot = target; command.object = object;
 		command.sourceStateFingerprint = 11; command.targetStateFingerprint = 13; command.expectedActionPointCost = 4;
 		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
 		return true;
@@ -451,7 +451,60 @@ public:
 		command.expectedActorStateFingerprint = 11; command.expectedObjectFingerprint = 12;
 		return true;
 	}
-	bool prepareGiveItem(TacticalEntityId actor, TacticalEntityId target, std::uint16_t source,
+	DedicatedCoopItemAnswer prepareMoveStack(TacticalEntityId actor, TacticalEntityId target, std::uint16_t source,
+		std::uint16_t destination, HeldStackPart part, std::uint64_t revision, std::uint64_t targetRevision,
+		AuthoritativeMoveStackCommand& command) const noexcept override
+	{
+		++stackPreparationCalls;
+		lastStackRevisions = {revision, targetRevision};
+		if (itemAnswer != DedicatedCoopItemAnswer::Ready) return itemAnswer;
+		command = AuthoritativeMoveStackCommand{};
+		command.soldier = actor; command.target = target; command.sourceSlot = static_cast<std::uint8_t>(source);
+		command.destinationSlot = static_cast<std::uint8_t>(destination); command.count = part.count;
+		command.object = part.object; command.expectedActionPointCost = 3; command.sourceStateFingerprint = 12;
+		command.destinationStateFingerprint = destination == AuthoritativeStackGround ? 0 : 13;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return itemAnswer;
+	}
+	DedicatedCoopItemAnswer preparePickupPile(TacticalEntityId actor, std::uint64_t chosen, std::uint64_t,
+		AuthoritativePickupPileCommand& command) const noexcept override
+	{
+		if (itemAnswer != DedicatedCoopItemAnswer::Ready) return itemAnswer;
+		command = AuthoritativePickupPileCommand{};
+		command.soldier = actor; command.grid = 1000; command.level = 0; command.chosen = chosen;
+		command.expectedActionPointCost = 3; command.pileStateFingerprint = 12; command.inventoryStateFingerprint = 13;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return itemAnswer;
+	}
+	DedicatedCoopItemAnswer prepareDetachItem(TacticalEntityId actor, const DetachItemTacticalIntent& order,
+		AuthoritativeDetachItemCommand& command) const noexcept override
+	{
+		if (itemAnswer != DedicatedCoopItemAnswer::Ready) return itemAnswer;
+		command = AuthoritativeDetachItemCommand{};
+		command.soldier = actor; command.slot = static_cast<std::uint8_t>(order.slot); command.object = order.object;
+		command.attachment = order.attachment; command.destinationSlot = 31; command.item = order.item;
+		command.expectedActionPointCost = 5; command.objectStateFingerprint = 12;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return itemAnswer;
+	}
+	DedicatedCoopItemAnswer prepareReloadRobot(TacticalEntityId actor, const ReloadRobotTacticalIntent& order,
+		AuthoritativeReloadRobotCommand& command) const noexcept override
+	{
+		if (itemAnswer != DedicatedCoopItemAnswer::Ready) return itemAnswer;
+		command = AuthoritativeReloadRobotCommand{};
+		command.soldier = actor; command.robot = order.target;
+		command.sourceSlot = static_cast<std::uint8_t>(order.sourceSlot); command.object = order.object;
+		command.expectedActorGrid = 1000; command.expectedRobotGrid = 1001; command.sourceStateFingerprint = 12;
+		command.gunStateFingerprint = 13; command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return itemAnswer;
+	}
+	bool hasRoomFor(TacticalEntityId, TacticalWorldItemId) const noexcept override { return room; }
+	bool hasRoomFor(TacticalEntityId, TacticalEntityId, std::uint16_t) const noexcept override { return room; }
+	DedicatedCoopItemAnswer itemAnswer = DedicatedCoopItemAnswer::Ready;
+	bool room = true;
+	mutable std::size_t stackPreparationCalls = 0;
+	mutable std::array<std::uint64_t, 2> lastStackRevisions{};
+	bool prepareGiveItem(TacticalEntityId actor, TacticalEntityId target, std::uint16_t source, HeldStackPart part,
 		std::uint64_t revision, AuthoritativeGiveItemCommand& command) const noexcept override
 	{
 		++givePreparationCalls;
@@ -460,6 +513,7 @@ public:
 		command = AuthoritativeGiveItemCommand{};
 		command.soldier = actor; command.target = target;
 		command.sourceSlot = static_cast<std::uint8_t>(source);
+		command.count = part.count; command.object = part.object;
 		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
 		command.expectedActorGrid = 1000; command.expectedTargetGrid = 1001;
 		command.expectedActorLevel = 0; command.expectedAnimationState = 1;
@@ -1550,6 +1604,62 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		DoorOpenCloseTacticalIntent{1400, 91, false}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"stale, locked, trapped, non-adjacent, or unaffordable door is terminal");
+	// Stacks, piles, attachments and the robot: one order each, and a refusal with
+	// its reason.
+	const std::array<TacticalIntentPayload, 6> itemOrders{{
+		SwapInventorySlotsTacticalIntent{14, 31, 9, {1}},
+		TransferInventoryItemTacticalIntent{ActorTwo, 14, 255, 9, 8, {2}},
+		DropInventoryItemTacticalIntent{14, 9, {1, 1}},
+		PickupPileTacticalIntent{5, 9},
+		DetachItemTacticalIntent{5, 0, 2, 207, DetachItemFreePlace, 9},
+		ReloadRobotTacticalIntent{ActorTwo, 31, 1, 9}}};
+	for (std::size_t order = 0; order < itemOrders.size(); ++order)
+	{
+		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
+		HeapHost itemHostOwner(live, queue, sink, CampaignPackageId, 4);
+		CHECK((*itemHostOwner).execute(Intent(1, itemOrders[order])) == TacticalIntentExecutionDisposition::Retained &&
+			queue.submissionCount == 1, "an item order enters the retained command inbox");
+		if (queue.submissionCount != 1) continue;
+		const auto& command = queue.submissions[0].command;
+		if (const auto* stack = std::get_if<AuthoritativeMoveStackCommand>(&command))
+			CHECK((order == 0 && stack->target == ActorOne && stack->destinationSlot == 31 && stack->count == 1 &&
+					stack->object == AnyStackObject && live.lastStackRevisions[1] == 9) ||
+				(order == 1 && stack->target == ActorTwo && stack->destinationSlot == AuthoritativeStackFreePlace &&
+					stack->count == 2 && live.lastStackRevisions[1] == 8) ||
+				(order == 2 && stack->target == ActorOne && stack->destinationSlot == AuthoritativeStackGround &&
+					stack->count == 1 && stack->object == 1),
+				"part of a stack goes to the slot, the teammate or the ground the player chose");
+		else if (const auto* pile = std::get_if<AuthoritativePickupPileCommand>(&command))
+			CHECK(order == 3 && pile->chosen == 5, "a pile keeps the player's choice");
+		else if (const auto* detach = std::get_if<AuthoritativeDetachItemCommand>(&command))
+			CHECK(order == 4 && detach->slot == 5 && detach->attachment == 2 && detach->item == 207,
+				"an attachment is the one the player saw");
+		else if (const auto* robot = std::get_if<AuthoritativeReloadRobotCommand>(&command))
+			CHECK(order == 5 && robot->robot == ActorTwo && robot->sourceSlot == 31 && robot->object == 1,
+				"the robot gets the magazine the player held");
+		else CHECK(false, "an item order became some other command");
+		for (const auto [answer, named] : {
+			std::pair(DedicatedCoopItemAnswer::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
+			std::pair(DedicatedCoopItemAnswer::NoRoom, CoopTacticalIntentReceiptReason::NoRoom),
+			std::pair(DedicatedCoopItemAnswer::WrongAmmunition, CoopTacticalIntentReceiptReason::WrongAmmunition),
+			std::pair(DedicatedCoopItemAnswer::NotNow, CoopTacticalIntentReceiptReason::GameplayRejected)})
+		{
+			FakeLiveState refusing;
+			refusing.itemAnswer = answer;
+			rejects(refusing, Intent(1, itemOrders[order]), named, "a refused item order says why");
+		}
+		rejects(legacyNetwork, Intent(1, itemOrders[order]), CoopTacticalIntentReceiptReason::UnavailableContext,
+			"item orders fail closed while a legacy network role is active");
+	}
+	{
+		FakeLiveState full;
+		full.room = false;
+		rejects(full, Intent(1, PickupWorldItemTacticalIntent{{91, 2}, PickupWorldItemAutoPlaceSlot, 31}),
+			CoopTacticalIntentReceiptReason::NoRoom, "a merc without room for the item says so");
+		rejects(full, Intent(1, TransferInventoryItemTacticalIntent{ActorTwo, 14, TransferInventoryItemAutoPlaceSlot, 31, 47}),
+			CoopTacticalIntentReceiptReason::NoRoom, "a teammate without room for the item says so");
+		CHECK(legacyNetwork.stackPreparationCalls == 0, "no part of a stack is prepared for a legacy role");
+	}
 	for (const auto [answer, named] : {
 		std::pair(DedicatedCoopStanceAnswer::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
 		std::pair(DedicatedCoopStanceAnswer::NotHere, CoopTacticalIntentReceiptReason::NoStanceChange),

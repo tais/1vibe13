@@ -309,9 +309,10 @@ bool DedicatedCoopTacticalJa2LiveState::prepareAttachItem(
 	TacticalEntityId actor,
 	std::uint8_t sourceSlot,
 	std::uint8_t targetSlot,
+	std::uint8_t object,
 	AuthoritativeAttachItemCommand& command) const noexcept
 {
-	return onMainThread() && PrepareAuthoritativeAttachItemCommand(actor, sourceSlot, targetSlot, command);
+	return onMainThread() && PrepareAuthoritativeAttachItemCommand(actor, sourceSlot, targetSlot, command, object);
 }
 
 DedicatedCoopStanceAnswer DedicatedCoopTacticalJa2LiveState::answerStance(
@@ -517,7 +518,7 @@ bool DedicatedCoopTacticalJa2LiveState::prepareDropInventoryItem(
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareGiveItem(
-	TacticalEntityId actor, TacticalEntityId target, std::uint16_t sourceSlot,
+	TacticalEntityId actor, TacticalEntityId target, std::uint16_t sourceSlot, CoopSession::HeldStackPart part,
 	std::uint64_t expectedInventoryRevision, AuthoritativeGiveItemCommand& command) const noexcept
 {
 	if (!onMainThread() || sourceSlot >= 256 ||
@@ -527,7 +528,82 @@ bool DedicatedCoopTacticalJa2LiveState::prepareGiveItem(
 	const auto world = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 	return world && inventoryAuthority_.capture(actor, world.worldGeneration, current) &&
 		current.inventoryRevision == expectedInventoryRevision &&
-		PrepareAuthoritativeGiveItemCommand(actor, target, static_cast<std::uint8_t>(sourceSlot), command);
+		PrepareAuthoritativeGiveItemCommand(actor, target, static_cast<std::uint8_t>(sourceSlot), command,
+			part.count, part.object);
+}
+
+// The merc's inventory is still the one the player saw.
+bool DedicatedCoopTacticalJa2LiveState::inventoryAsSeen(TacticalEntityId actor, std::uint64_t expectedRevision,
+	CoopSession::CoopOwnerInventorySnapshot& current) const noexcept
+{
+	const auto world = onMainThread() ? GetJa2TacticalWorldAdapter().liveTurnIdentity() : Ja2TacticalTurnIdentity{};
+	return expectedRevision != 0 && world && inventoryAuthority_.capture(actor, world.worldGeneration, current) &&
+		current.inventoryRevision == expectedRevision;
+}
+
+DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareMoveStack(
+	TacticalEntityId actor, TacticalEntityId target, std::uint16_t sourceSlot, std::uint16_t destinationSlot,
+	CoopSession::HeldStackPart part, std::uint64_t expectedInventoryRevision,
+	std::uint64_t expectedTargetInventoryRevision, AuthoritativeMoveStackCommand& command) const noexcept
+{
+	CoopSession::CoopOwnerInventorySnapshot giver, taker;
+	if (sourceSlot >= 256 || destinationSlot >= 256 || part.count == 0 ||
+		!inventoryAsSeen(actor, expectedInventoryRevision, giver) ||
+		(target != actor && !inventoryAsSeen(target, expectedTargetInventoryRevision, taker)))
+		return DedicatedCoopItemAnswer::NotNow;
+	return PrepareAuthoritativeMoveStackCommand(actor, target, static_cast<std::uint8_t>(sourceSlot),
+		static_cast<std::uint8_t>(destinationSlot), part.count, part.object, command);
+}
+
+DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::preparePickupPile(
+	TacticalEntityId actor, std::uint64_t chosen, std::uint64_t expectedInventoryRevision,
+	AuthoritativePickupPileCommand& command) const noexcept
+{
+	CoopSession::CoopOwnerInventorySnapshot current;
+	if (!inventoryAsSeen(actor, expectedInventoryRevision, current)) return DedicatedCoopItemAnswer::NotNow;
+	std::array<TacticalWorldItemId, 64> items{};
+	std::size_t count = 0;
+	for (std::size_t entry = 0; entry < items.size(); ++entry)
+	{
+		if (((chosen >> entry) & 1u) == 0) continue;
+		if (entry >= current.groundItems.size()) return DedicatedCoopItemAnswer::NotNow;
+		items[count++] = current.groundItems[entry].id;
+	}
+	return PrepareAuthoritativePickupPileCommand(actor, items.data(), count, command);
+}
+
+DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareDetachItem(
+	TacticalEntityId actor, const CoopSession::DetachItemTacticalIntent& order,
+	AuthoritativeDetachItemCommand& command) const noexcept
+{
+	CoopSession::CoopOwnerInventorySnapshot current;
+	if (order.slot >= 55 || order.destinationSlot >= 256 ||
+		!inventoryAsSeen(actor, order.expectedInventoryRevision, current)) return DedicatedCoopItemAnswer::NotNow;
+	return PrepareAuthoritativeDetachItemCommand(actor, static_cast<std::uint8_t>(order.slot), order.object,
+		order.attachment, order.item, static_cast<std::uint8_t>(order.destinationSlot), command);
+}
+
+DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareReloadRobot(
+	TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
+	AuthoritativeReloadRobotCommand& command) const noexcept
+{
+	CoopSession::CoopOwnerInventorySnapshot current;
+	if (order.sourceSlot >= 55 || !inventoryAsSeen(actor, order.expectedInventoryRevision, current))
+		return DedicatedCoopItemAnswer::NotNow;
+	return PrepareAuthoritativeReloadRobotCommand(actor, order.target,
+		static_cast<std::uint8_t>(order.sourceSlot), order.object, command);
+}
+
+bool DedicatedCoopTacticalJa2LiveState::hasRoomFor(TacticalEntityId taker, TacticalWorldItemId item) const noexcept
+{
+	return !onMainThread() || CoopMercHasRoomFor(taker, item);
+}
+
+bool DedicatedCoopTacticalJa2LiveState::hasRoomFor(
+	TacticalEntityId taker, TacticalEntityId giver, std::uint16_t sourceSlot) const noexcept
+{
+	return !onMainThread() || sourceSlot >= 256 ||
+		CoopMercHasRoomFor(taker, giver, static_cast<std::uint8_t>(sourceSlot));
 }
 
 bool DedicatedCoopTacticalJa2LiveState::collectControllableActors(

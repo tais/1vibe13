@@ -107,6 +107,9 @@ enum class DedicatedCoopStanceAnswer : std::uint8_t { Allowed, NotNow, NotHere, 
 // on, and if not, whether only the points are missing.
 enum class DedicatedCoopApproach : std::uint8_t { Ready, TooFewPoints, Refused };
 
+// Whether a player's merc can handle an item that way now, and if not, why.
+enum class DedicatedCoopItemAnswer : std::uint8_t { Ready, NotNow, TooFewPoints, NoRoom, WrongAmmunition };
+
 struct ChangeStanceCommand
 {
 	TacticalEntityId soldier;
