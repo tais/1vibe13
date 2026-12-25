@@ -14332,7 +14332,9 @@ another evening the mercs were dealt by number: the one who joined first got all
 - Whoever leaves the campaign for good with Alt+X gives their mercs up: who leads one keeps them, the others are dealt.
 - A campaign saved before this and a folder without a key go on as before; the first new save has the section.
 
-Not shown on the installed game yet: two players, a stop, a resume with a new server, and each merc with its own player.
+Written but not run on the installed game yet: `full_engine_coop_installed_battle_resume.py --own-mercs`. One player gives
+a merc to the other, which makes a split of one to three that no fresh deal makes; the server stops and resumes, and
+everybody must have exactly their own mercs. It also looks for the players' keys in the server's files and logs.
 
 Tests: `coop_session_protocol` (the key, the derivation, who gets which seat), `full_engine_coop_admission_listener` (a
 copied key over a real connection), `full_engine_coop_client`, `full_engine_coop_client_campaign_scratch` (the key
