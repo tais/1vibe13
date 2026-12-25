@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <variant>
 
+#include <Engine/Adapters/JA2/HandItemQuestion.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
@@ -106,6 +107,25 @@ enum class DedicatedCoopStanceAnswer : std::uint8_t { Allowed, NotNow, NotHere, 
 // Whether a player's merc may walk to a door, a crate or loot it cannot stand
 // on, and if not, whether only the points are missing.
 enum class DedicatedCoopApproach : std::uint8_t { Ready, TooFewPoints, Refused };
+
+// What the server makes of a click with the item in hand (UseHandItem): begin
+// it, walk there first, ask the player something, or say why not. Each refusal
+// is one stock gives in words, in a merc's voice or with a grey cursor.
+enum class DedicatedCoopHandItemAnswer : std::uint8_t
+{
+	Use,
+	Walk,
+	Asks,
+	NotNow,  // the turn, the world or the merc does not allow any order
+	NothingThere,
+	Refused,
+	Broken,
+	NoDetonator,
+	AlreadyArmed,
+	NoBuilding,
+	TooFewPoints,
+	NoPath
+};
 
 struct ChangeStanceCommand
 {
@@ -1549,6 +1569,37 @@ constexpr bool IsStructurallyValidAuthoritativeTakeMoneyCommand(const Authoritat
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// Stock's use of the item in hand on a tile or on whoever stands there
+// (HandleItem's branches past the weapons), by an exact settled co-op merc on
+// the tile stock uses it from: the walk there is an ordinary move before this.
+// Which use it is follows from the item and the tile (HandItemUse.h); the
+// answer to stock's own box, where it has one, comes with the order.
+struct AuthoritativeUseHandItemCommand
+{
+	TacticalEntityId soldier;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	std::int32_t expectedActorGrid = TacticalNoTargetGrid;
+	std::int32_t targetGrid = TacticalNoTargetGrid;
+	std::int8_t targetLevel = 0;
+	std::uint16_t expectedHandItem = 0;
+	HandItemQuestion question = HandItemQuestion::None;
+	std::uint8_t answer = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeUseHandItemCommand>::value,
+	"hand-item commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeUseHandItemCommand(const AuthoritativeUseHandItemCommand& command) noexcept
+{
+	return command.soldier.valid() && command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		command.expectedActorGrid >= 0 && command.targetGrid >= 0 &&
+		(command.targetLevel == 0 || command.targetLevel == 1) && command.expectedHandItem != 0 &&
+		IsHandItemAnswer(command.question, command.answer) &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // The stock shot of an exact idle co-op merc's hand gun at a tile, with an aim
 // level, through the stock HandleItem fire sequence (no actor target proof:
 // stock fires at the location, hitting whoever the shot meets).
@@ -2063,7 +2114,8 @@ using SimulationCommand = std::variant<
 	AuthoritativeFireAtTileCommand,
 	AuthoritativeUnloadGunCommand,
 	AuthoritativeDepositMoneyCommand,
-	AuthoritativeTakeMoneyCommand>;
+	AuthoritativeTakeMoneyCommand,
+	AuthoritativeUseHandItemCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2264,6 +2316,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeUseItemCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeUseItemCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeUseHandItemCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeUseHandItemCommand(value);
 		}
 		else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 		{

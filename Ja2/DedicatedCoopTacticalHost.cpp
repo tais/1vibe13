@@ -44,6 +44,29 @@ bool DoorMenuOffered(const DedicatedCoopTacticalLiveState& liveState, TacticalEn
 	return false;
 }
 
+// Why the item in hand is not used, or what the player is asked first.
+CoopTacticalIntentReceiptReason HandItemReason(DedicatedCoopHandItemAnswer answer, HandItemQuestion asked) noexcept
+{
+	switch (answer)
+	{
+		case DedicatedCoopHandItemAnswer::Asks:
+			return asked == HandItemQuestion::None ? CoopTacticalIntentReceiptReason::GameplayRejected
+				: CoopSession::HandItemQuestionReason(asked);
+		case DedicatedCoopHandItemAnswer::NothingThere: return CoopTacticalIntentReceiptReason::HandItemNothingThere;
+		case DedicatedCoopHandItemAnswer::Refused: return CoopTacticalIntentReceiptReason::HandItemRefused;
+		case DedicatedCoopHandItemAnswer::Broken: return CoopTacticalIntentReceiptReason::HandItemBroken;
+		case DedicatedCoopHandItemAnswer::NoDetonator: return CoopTacticalIntentReceiptReason::HandItemNoDetonator;
+		case DedicatedCoopHandItemAnswer::AlreadyArmed: return CoopTacticalIntentReceiptReason::HandItemAlreadyArmed;
+		case DedicatedCoopHandItemAnswer::NoBuilding: return CoopTacticalIntentReceiptReason::HandItemNoBuilding;
+		case DedicatedCoopHandItemAnswer::TooFewPoints: return CoopTacticalIntentReceiptReason::NotEnoughPoints;
+		case DedicatedCoopHandItemAnswer::NoPath: return CoopTacticalIntentReceiptReason::NoPath;
+		case DedicatedCoopHandItemAnswer::Use:
+		case DedicatedCoopHandItemAnswer::Walk:
+		case DedicatedCoopHandItemAnswer::NotNow: break;
+	}
+	return CoopTacticalIntentReceiptReason::GameplayRejected;
+}
+
 static_assert(CoopSession::MaximumTacticalFirearmAimTime ==
 	TacticalMaximumAimedFirearmAimTime,
 	"co-op firearm aim vocabulary must match the command boundary");
@@ -634,6 +657,35 @@ bool DedicatedCoopTacticalHost::translate(
 				return;
 			}
 			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::UseHandItemTacticalIntent>::value)
+		{
+			AuthoritativeUseHandItemCommand use{};
+			MoveToGridCommand walk{};
+			HandItemQuestion asked = HandItemQuestion::None;
+			const DedicatedCoopHandItemAnswer answer = liveState_->legacyNetworkingActive()
+				? DedicatedCoopHandItemAnswer::NotNow
+				: liveState_->prepareUseHandItem(intent.actor, payload.grid, payload.level, payload.expectedHandItem,
+					payload.question, payload.answer, use, walk, asked);
+			if (answer == DedicatedCoopHandItemAnswer::Use)
+			{
+				command = use;
+				return;
+			}
+			TacticalMoveFailure refusal = TacticalMoveFailure::None;
+			if (answer == DedicatedCoopHandItemAnswer::Walk && walk.soldier == intent.actor &&
+				liveState_->canBeginMoveToGrid(intent.actor, walk.destinationGrid, walk.movementMode, false, false, &refusal))
+			{
+				// Stock walks the merc to where the item is used; the client
+				// asks for the use again once they stand there.
+				command = walk;
+				return;
+			}
+			reason = refusal == TacticalMoveFailure::InsufficientPoints ? CoopTacticalIntentReceiptReason::NotEnoughPoints :
+				refusal == TacticalMoveFailure::NoPath ? CoopTacticalIntentReceiptReason::NoPath :
+				HandItemReason(answer, asked);
+			translated = false;
 		}
 		else if constexpr (std::is_same<Payload,
 			CoopSession::UseItemTacticalIntent>::value)

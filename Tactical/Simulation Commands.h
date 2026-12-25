@@ -329,6 +329,21 @@ DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	std::uint16_t movementMode,
 	MoveToGridCommand& output) noexcept;
 
+// Stock's click with the item in hand on a tile or on whoever stands there
+// (HandleItem, by the plan in HandItemUse.h). Use fills `use`, Walk fills
+// `walk` (the way to stock's action tile; the click comes again on arrival),
+// Asks fills `asked`: the answer sent along was not to that question.
+DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	std::int8_t level,
+	std::uint16_t expectedHandItem,
+	HandItemQuestion question,
+	std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use,
+	MoveToGridCommand& walk,
+	HandItemQuestion& asked) noexcept;
+
 enum class SimulationCommandDispatchStatus
 {
 	Applied,

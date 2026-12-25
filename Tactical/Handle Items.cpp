@@ -115,6 +115,7 @@
 #include "lighting.h"
 #include "MemMan.h"
 #include "DedicatedServerOptions.h"
+#include "HandItemUse.h"
 
 #include <algorithm>
 #include <cstring>
@@ -6046,6 +6047,17 @@ void StartCorpseMessageBox( TacticalActor * pSoldier, INT32 sGridNo,  INT8 bLeve
 		return;
 	}
 
+	// Co-op: nobody clicks here; the choice came with the order.
+	if ( HandItemAnswersComeWithTheOrder() )
+	{
+		UINT8 ubAnswer = 0;
+		if ( TakeHandItemAnswer( *pSoldier, HandItemQuestion::CorpseUse, ubAnswer ) )
+			CorpseMessageBoxCallBack( ubAnswer );
+		else
+			gCorpseCallbackContext.reset();
+		return;
+	}
+
 	wcscpy( gzUserDefinedButton[0], TacticalStr[ DECAPITATE_STR ] );
 	wcscpy( gzUserDefinedButton[1], TacticalStr[ GUT_STR ] );
 	wcscpy( gzUserDefinedButton[2], TacticalStr[ TAKE_CLOTHES_STR ] );
@@ -6057,6 +6069,26 @@ void StartBombMessageBox( TacticalActor * pSoldier, INT32 sGridNo )
 {
 	//DBrot: More Rooms
 	UINT16 usRoom;
+
+	// Co-op: nobody clicks here; the choice came with the order, and a bomb that
+	// is armed already or has no detonator was refused before the merc began. Only
+	// the statue's remote goes on below, which asks nothing.
+	if ( HandItemAnswersComeWithTheOrder() )
+	{
+		const HandItemQuestion question = BombBoxQuestion( pSoldier->inventory()[HANDPOS] );
+		if ( question != HandItemQuestion::None )
+		{
+			UINT8 ubAnswer = 0;
+			if ( TakeHandItemAnswer( *pSoldier, question, ubAnswer ) &&
+				gBombCallbackContext.capture( GetJa2TacticalEntityId(*pSoldier),
+					sGridNo, pSoldier->position().level(), true ) )
+				BombMessageBoxCallBack( ubAnswer );
+			return;
+		}
+		if ( pSoldier->inventory()[HANDPOS].usItem != REMOTETRIGGER ||
+			( pSoldier->inventory()[HANDPOS].fFlags & OBJECT_ARMED_BOMB ) )
+			return;
+	}
 
 	// sevenfm: cannot arm already armed bomb (for example, in inventory)
 	if( pSoldier->inventory()[HANDPOS].fFlags & OBJECT_ARMED_BOMB )

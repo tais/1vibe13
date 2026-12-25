@@ -186,6 +186,18 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		AuthoritativeMeleeAttackCommand& command) const noexcept = 0;
+	// Stock's click with the item in hand: the use itself, the walk to stock's
+	// action tile, the question the player has to answer first, or a refusal.
+	virtual DedicatedCoopHandItemAnswer prepareUseHandItem(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		std::int8_t level,
+		std::uint16_t expectedHandItem,
+		HandItemQuestion question,
+		std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use,
+		MoveToGridCommand& walk,
+		HandItemQuestion& asked) const noexcept = 0;
 	virtual bool prepareUseItem(
 		TacticalEntityId actor,
 		std::uint8_t slot,
@@ -345,6 +357,16 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		AuthoritativeMeleeAttackCommand& command) const noexcept override;
+	DedicatedCoopHandItemAnswer prepareUseHandItem(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		std::int8_t level,
+		std::uint16_t expectedHandItem,
+		HandItemQuestion question,
+		std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use,
+		MoveToGridCommand& walk,
+		HandItemQuestion& asked) const noexcept override;
 	bool prepareUseItem(
 		TacticalEntityId actor,
 		std::uint8_t slot,
