@@ -170,6 +170,39 @@ void History()
 	CHECK(history->merge(*invalid, 700) == 0 && history->size() == 1, "an invalid window is ignored");
 }
 
+// Every connection begins with lines that were written before it.
+void OldLines()
+{
+	const auto ledger = std::make_unique<CoopMessageLogLedger>();
+	ledger->beginSession(5);
+	const auto history = std::make_unique<CoopMessageHistory>();
+	history->merge(ledger->value(), 100);
+	CHECK(history->oldNumber() == 0 && history->sessionEpoch() == 5, "an empty first window has no old line");
+	ledger->append(Line(u"first"));
+	history->merge(ledger->value(), 200);
+	CHECK(history->oldNumber() == 0, "what comes after it is new");
+	const auto late = std::make_unique<CoopMessageHistory>();
+	late->merge(ledger->value(), 200);
+	CHECK(late->oldNumber() == 1, "a late joiner's first window is old");
+	ledger->append(Line(u"second"));
+	late->merge(ledger->value(), 300);
+	CHECK(late->oldNumber() == 1 && late->lastSequence() == 2, "and its second is not");
+	late->disconnected();
+	ledger->append(Line(u"while away"));
+	late->merge(ledger->value(), 400);
+	CHECK(late->oldNumber() == 3 && late->size() == 3 && late->missed() == 0,
+		"what was written while the client was away is in its history, and old");
+	late->disconnected();
+	late->merge(ledger->value(), 500);
+	ledger->append(Line(u"back"));
+	late->merge(ledger->value(), 600);
+	CHECK(late->oldNumber() == 3 && late->lastSequence() == 4, "the first line after the return is new again");
+	const auto next = std::make_unique<CoopMessageLogLedger>();
+	next->beginSession(6); next->append(Line(u"new server"));
+	late->merge(next->value(), 700);
+	CHECK(late->oldNumber() == 1, "another session begins with old lines too");
+}
+
 struct Shown
 {
 	std::vector<std::u16string> texts;
@@ -200,7 +233,8 @@ void Burst()
 	const auto history = std::make_unique<CoopMessageHistory>();
 	const auto local = std::make_unique<FullEngineCoopClientLocalMessages>();
 	FullEngineCoopClientMessageFeed feed;
-	feed.open(*history, *local, 1000);
+	history->merge(ledger->value(), 900);
+	feed.open(*history, *local, 1, 1000);
 	ledger->append(Numbered(0));
 	history->merge(ledger->value(), 1000);
 	CHECK(Feed(feed, *history, *local).size() == 1, "one line before the burst");
@@ -237,7 +271,8 @@ void FeedRules()
 	history->merge(ledger->value(), 9000);
 	local->add(Line(u"my loading"), 9500);
 	FullEngineCoopClientMessageFeed feed;
-	feed.open(*history, *local, 1200 + FullEngineCoopClientMessageLifetimeMs);
+	CHECK(!feed.open(*history, *local, 1, 1200 + FullEngineCoopClientMessageLifetimeMs),
+		"the first view starts with empty lines");
 	std::vector<std::uint64_t> sequences;
 	auto shown = Feed(feed, *history, *local, false, &sequences);
 	CHECK(shown == std::vector<std::u16string>({u"loading", u"my loading"}) &&
@@ -274,10 +309,62 @@ void FeedRules()
 
 	const auto next = std::make_unique<CoopMessageLogLedger>();
 	next->beginSession(5);
-	next->append(Line(u"new server"));
+	next->append(Line(u"before us"));
 	history->merge(next->value(), 25000);
+	next->append(Line(u"new server"));
+	history->merge(next->value(), 25100);
 	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"new server"}),
 		"another session numbers its lines from 1 again");
+}
+
+// A player who joins, loses the line or gets the state anew reads no line twice
+// and none from before.
+void FeedAfterABreak()
+{
+	const auto ledger = std::make_unique<CoopMessageLogLedger>();
+	ledger->beginSession(4);
+	for (int i = 0; i < 5; ++i) ledger->append(Numbered(i));
+	const auto history = std::make_unique<CoopMessageHistory>();
+	auto local = std::make_unique<FullEngineCoopClientLocalMessages>();
+	history->merge(ledger->value(), 1000);
+	FullEngineCoopClientMessageFeed feed;
+	CHECK(!feed.open(*history, *local, 7, 1500) && Feed(feed, *history, *local).empty(),
+		"a late joiner is not told what happened before");
+	ledger->append(Line(u"now"));
+	history->merge(ledger->value(), 2000);
+	local->add(Line(u"mine"), 2000);
+	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"now", u"mine"}), "but what happens then");
+
+	feed.close(2100);
+	ledger->append(Line(u"meanwhile"));
+	history->merge(ledger->value(), 2200);
+	CHECK(feed.open(*history, *local, 7, 2300), "the same sector a moment later keeps its lines");
+	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"meanwhile"}),
+		"none of them comes twice, and none is lost");
+	feed.close(2400);
+	CHECK(!feed.open(*history, *local, 8, 2500) && Feed(feed, *history, *local).empty(),
+		"another sector starts empty, without the lines of the last one");
+	feed.close(2600);
+	CHECK(!feed.open(*history, *local, 8, 2600 + FullEngineCoopClientMessageLifetimeMs),
+		"after stock's ten seconds no line would stand there any more");
+
+	history->disconnected();
+	ledger->append(Line(u"while away"));
+	history->merge(ledger->value(), 20000);
+	CHECK(Feed(feed, *history, *local).empty(), "nor does a line that was written while the line was down");
+	ledger->append(Line(u"back"));
+	history->merge(ledger->value(), 20100);
+	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"back"}), "the next one is shown");
+
+	// A client that starts over counts its own lines from 1 again.
+	feed.close(20200);
+	local->add(Line(u"mine 2"), 20200);
+	(void)feed.open(*history, *local, 8, 20300);
+	(void)Feed(feed, *history, *local);
+	local = std::make_unique<FullEngineCoopClientLocalMessages>();
+	local->add(Line(u"fresh"), 20400);
+	(void)feed.open(*history, *local, 8, 20500);
+	CHECK(Feed(feed, *history, *local) == std::vector<std::u16string>({u"fresh"}), "and they are shown");
 }
 
 void MapBeep()
@@ -303,6 +390,11 @@ void MapBeep()
 	beep.close();
 	add(CoopMessageRoute::MapListWithBeep);
 	CHECK(!beep.observe(*history), "the map opens in silence again");
+	history->disconnected();
+	add(CoopMessageRoute::MapListWithBeep);
+	CHECK(!beep.observe(*history), "nothing old beeps after a lost connection");
+	add(CoopMessageRoute::MapListWithBeep);
+	CHECK(beep.observe(*history), "and the next line does again");
 }
 
 void LocalLines()
@@ -337,10 +429,11 @@ void OwnLines()
 	CoopMessageLogLedger& ledger = *held;
 	CoopMessageHistory& history = *kept;
 	ledger.beginSession(8);
+	history.merge(ledger.value(), 900);
 	ledger.append(Line(u"server 1"));
 	history.merge(ledger.value(), 1000);
 	FullEngineCoopClientMessageFeed feed;
-	feed.open(history, *local, 1000);
+	(void)feed.open(history, *local, 1, 1000);
 	FullEngineCoopClientMapBeep beep;
 	CHECK(Feed(feed, history, *local).size() == 1 && !beep.observe(history), "the map opens in silence");
 	const std::uint64_t before = history.changes();
@@ -367,8 +460,10 @@ int main()
 	Codec();
 	Ledger();
 	History();
+	OldLines();
 	Burst();
 	FeedRules();
+	FeedAfterABreak();
 	MapBeep();
 	OwnLines();
 	LocalLines();

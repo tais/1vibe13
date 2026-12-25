@@ -41,8 +41,10 @@ void Show(const CoopSession::CoopMessageLine& line, std::uint64_t sequence) noex
 }
 }
 
-void RenderCoopClientMessages(bool talking, bool overheadMap, bool newInventory) noexcept
+void RenderCoopClientMessages(std::uint64_t world, bool talking, bool overheadMap, bool newInventory) noexcept
 {
+	// The map screen is not shown: what arrives now is no news when it opens.
+	MapBeep.close();
 	const auto& runtime = GetFullEngineCoopClientRuntime();
 	const CoopSession::CoopMessageHistory* const history = runtime.messageHistory();
 	const FullEngineCoopClientLocalMessages* const local = runtime.localMessages();
@@ -50,8 +52,12 @@ void RenderCoopClientMessages(bool talking, bool overheadMap, bool newInventory)
 	const UINT32 now = LineClock();
 	if (!Open)
 	{
-		ClearTacticalMessageQueue();
-		Feed.open(*history, *local, FullEngineCoopClientMessageClock());
+		if (!Feed.open(*history, *local, world, FullEngineCoopClientMessageClock()))
+		{
+			if (Hidden) UnHideMessagesForStaticPresentation(now);
+			Hidden = false;
+			ClearTacticalMessageQueue();
+		}
 		Open = true;
 	}
 	(void)Feed.feed(*history, *local, talking, Show);
@@ -71,9 +77,11 @@ void RenderCoopClientMessages(bool talking, bool overheadMap, bool newInventory)
 void CloseCoopClientMessages() noexcept
 {
 	if (!Open) return;
-	if (Hidden) UnHideMessagesForStaticPresentation(LineClock());
-	ClearTacticalMessageQueue();
-	Open = Hidden = false;
+	// Whether they are still wanted is known only when a view opens again.
+	if (!Hidden) HideMessagesForStaticPresentation(LineClock());
+	Hidden = true;
+	Open = false;
+	Feed.close(FullEngineCoopClientMessageClock());
 }
 
 void ClearCoopClientMessages(bool waitingToo) noexcept
