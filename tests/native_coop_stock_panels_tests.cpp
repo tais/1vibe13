@@ -398,7 +398,7 @@ TacticalWorldSnapshot Battle(INT32 grid, std::uint8_t team, std::int16_t firstLi
 	turn.activeTeam = team;
 	turn.serial = 7;
 	TacticalWorldSnapshot snapshot;
-	CHECK(TacticalWorldSnapshot::create(1, {WORLD_COLS, WORLD_ROWS}, {9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}}, turn,
+	CHECK(TacticalWorldSnapshot::create(1, {static_cast<std::uint16_t>(WORLD_COLS), static_cast<std::uint16_t>(WORLD_ROWS)}, {9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}}, turn,
 		std::move(actors), std::vector<TacticalDoorSnapshot>{}, snapshot) == TacticalSnapshotCreateError::None, "a picture of the battle");
 	return snapshot;
 }

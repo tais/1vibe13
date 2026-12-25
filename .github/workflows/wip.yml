@@ -70,6 +70,10 @@ jobs:
       - name: Build
         run: cmake --build build -- -k 0
 
+      # Temporary: the installed test programs are not in the default build.
+      - name: Build the installed test programs
+        run: cmake --build build --target full_engine_coop_installed_client full_engine_coop_installed_entry installed_single_player -- -k 0
+
       - name: Run engine tests
         env:
           SDL_VIDEODRIVER: dummy

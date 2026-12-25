@@ -119,7 +119,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
-| Inventory | \` or a right-click on the merc's portrait |
+| Inventory and the merc's own panel | \` or a right-click on the merc's portrait. The buttons of both panels work as they always did, and you can play on with the merc's panel open |
+| Swap what a merc has in both hands | Right-click on one of the hands beside the portrait |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
@@ -143,6 +144,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
+- **In the panels:** the mute, backpack and zip buttons, and the options screen during a sector, say that they cannot
+  be used yet. You can go to the map only from a secured sector. The bar at the top does not show how many enemies are done.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
@@ -173,5 +176,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).
+- **The panel at the bottom looks wrong:** start the game with `JA2_COOP_OLD_PANELS=1` in front of the command to get
+  the plain panel of the earlier alphas, and please report it. The game also takes that one by itself when a picture of
+  the original panels is missing from the game files.
 - **Something hangs or looks wrong:** note the time and what you did last, and copy the last 40 lines of the
   server's terminal. Report it on [GitHub](https://github.com/tais/1vibe13/issues).

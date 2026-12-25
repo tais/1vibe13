@@ -3,12 +3,16 @@
 // save and a quick load in its middle, and on to its end. It wraps the real game loop and
 // uses the player's own keys and the calls behind the mouse; only the mercs are made tough
 // enough to win. Run it with tests/installed_single_player.py.
+// With JA2_SINGLE_PLAYER_PANELS=<soldier> it only loads the game in the quick-save slot and
+// makes a screenshot of the team panel and one of that merc's panel, for
+// tests/full_engine_coop_installed_stock_panels.py.
 #include <SDL3/SDL.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "types.h"
@@ -42,11 +46,16 @@
 #include "Interface.h"
 #include "Interface Items.h"
 #include "Interface Panels.h"
+#include "Radar Screen.h"
+#include "renderworld.h"
+#include "video.h"
 
 extern INT32 iSMPanelButtons[NUM_SM_BUTTONS];
 extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
 
 extern BOOLEAN gfProgramIsRunning;
+extern BOOLEAN gfLoadGameUponEntry;
+extern SoldierID gubNewPanelParam;
 
 namespace
 {
@@ -147,6 +156,15 @@ public:
 		switch (screen)
 		{
 			case MAINMENU_SCREEN:
+				if (!begun_ && panels_)
+				{
+					// The menu's "continue", straight into the quick save.
+					begun_ = true;
+					gGameSettings.bLastSavedGameSlot = 0;
+					gfLoadGameUponEntry = TRUE;
+					Press(SDLK_C, SDL_SCANCODE_C);
+					Wait(2000);
+				}
 				if (!begun_) { begun_ = true; Press(SDLK_N, SDL_SCANCODE_N); Wait(2000); }
 				break;
 			case GAME_INIT_OPTIONS_SCREEN: case MSG_BOX_SCREEN:
@@ -157,7 +175,9 @@ public:
 				break;
 			case LAPTOP_SCREEN: Laptop(); break;
 			case MAP_SCREEN: Map(); break;
-			case GAME_SCREEN: Tactical(); break;
+			case GAME_SCREEN:
+				if (panels_) Panels(); else Tactical();
+				break;
 			default: break;
 		}
 	}
@@ -202,6 +222,33 @@ private:
 			Press(SDLK_EQUALS, SDL_SCANCODE_EQUALS, SDL_KMOD_SHIFT);
 			StartTimeCompression();
 			Wait(1500);
+		}
+	}
+
+	// Each panel gets three seconds to open its faces before its picture is taken.
+	void Panels()
+	{
+		const SoldierID merc{static_cast<UINT16>(std::atoi(panels_))};
+		const auto show = [&](UINT8 panel) {
+			gfSwitchPanel = TRUE;
+			gbNewPanel = panel;
+			gubNewPanelParam = merc;
+			Wait(3000);
+		};
+		const auto take = [](const char* panel, INT16 radarX, INT16 radarY) {
+			PrintScreen();
+			Say(std::string("picture ") + panel + ": top " + std::to_string(gsVIEWPORT_WINDOW_END_Y) + " size " +
+				std::to_string(SCREEN_WIDTH) + "x" + std::to_string(SCREEN_HEIGHT) + " radar " + std::to_string(radarX) + "," +
+				std::to_string(radarY) + "," + std::to_string(RADAR_WINDOW_WIDTH) + "," + std::to_string(RADAR_WINDOW_HEIGHT));
+		};
+		switch (picture_++)
+		{
+			case 0: Wait(4000); break;
+			case 1: SelectSoldier(merc, FALSE, TRUE); show(TEAM_PANEL); break;
+			case 2: take("team", RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y); Wait(1500); break;
+			case 3: show(SM_PANEL); break;
+			case 4: take("merc", RADAR_WINDOW_SM_X, RADAR_WINDOW_SM_Y); Wait(1500); break;
+			default: gfProgramIsRunning = FALSE; break;
 		}
 	}
 
@@ -344,6 +391,8 @@ private:
 		return acted;
 	}
 
+	const char* const panels_ = std::getenv("JA2_SINGLE_PLAYER_PANELS");
+	int picture_ = 0;
 	Clock::time_point next_{}, told_{};
 	UINT32 screen_ = 0xffffffff;
 	bool begun_ = false, hired_ = false, landed_ = false, fought_ = false, myTurn_ = false, lastActed_ = false;

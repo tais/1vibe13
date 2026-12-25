@@ -1,3 +1,4 @@
+#include <Ja2/CoopClientStockPanels.h>
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
 #include <Ja2/FullEngineCoopClientCursorPolicy.h>
@@ -29,6 +30,7 @@
 
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
+#include <TileEngine/Radar Screen.h>
 #include <TileEngine/Render Fun.h>
 #include <TileEngine/Isometric Utils.h>
 #include <TileEngine/renderworld.h>
@@ -2646,6 +2648,20 @@ void ReplyTurnUi(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// STOCK_PANEL: whether stock's own panel is on the screen, which one, from where down it
+// reaches, and the place of the radar in it, which the client draws itself.
+void ReplyStockPanel(std::uint64_t request) noexcept
+{
+	const bool shown = GetCurrentScreen() == GAME_SCREEN && CoopClientStockPanelsShown();
+	const bool merc = shown && CoopClientMercPanelShown();
+	std::printf("%s{\"request\":%llu,\"kind\":\"stock_panel\",\"shown\":%s,\"merc\":%s,\"top\":%d,\"size\":[%d,%d],"
+		"\"radar\":[%d,%d,%d,%d]}", ReplyPrefix, static_cast<unsigned long long>(request), shown ? "true" : "false",
+		merc ? "true" : "false", int(gsVIEWPORT_WINDOW_END_Y), int(SCREEN_WIDTH), int(SCREEN_HEIGHT),
+		int(merc ? RADAR_WINDOW_SM_X : RADAR_WINDOW_TM_X), int(merc ? RADAR_WINDOW_SM_Y : RADAR_WINDOW_TM_Y),
+		int(RADAR_WINDOW_WIDTH), int(RADAR_WINDOW_HEIGHT));
+	FlushReply();
+}
+
 // MESSAGES: the server's stock message lines this client received (oldest
 // first: sequence, stock colour, priority and UTF-16 text units), the
 // sequences its tactical view shows now, and stock's UI message.
@@ -5077,6 +5093,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "STOCK_PANEL")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "STOCK_PANEL takes only a request id");
+			else ReplyStockPanel(request);
 			return;
 		}
 		if (operation == "AIM_PREVIEW")

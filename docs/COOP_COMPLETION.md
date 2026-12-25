@@ -14319,3 +14319,41 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## UI parity: stock's own team panel, merc panel and turn bar on the client (2026-12-25)
+
+What lies under the world on a client's screen is now stock itself: `RenderTEAMPanel`, `RenderSMPanel` with the whole
+inventory, the faces, tooltips and buttons, and `HandleTopMessages` for the bar that says whose turn it is. The plain
+panel, the turn banner with its button, the two black strips over the battle and the yellow line for a secured sector are
+gone from the screen.
+
+**Records.** Stock draws from soldiers, so the client's soldiers now hold what stock looks for. Three chapters of the
+shared book carry it: how the campaign is played (`CoopCampaignRules`: inventory, attachments, squad size, traits and what
+else decides how something is drawn), a sheet for each merc of the team (`CoopMercSheet`) and every item in every slot
+with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc the sheet is the short one: what stock
+shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
+all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
+soldiers.
+
+**The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
+frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
+nothing else, and the regions under faces, hands and slots do nothing at all. What the host hears becomes the order the
+client already gives for the key (`CoopClientPanelOrders`): the end of the turn, the map, the stances, climbing, stealth,
+the fire mode, looking, the hand and the talk cursor, the next merc, the next squad, the view of the roofs. No single
+player code path changed: without a host each gate is one test that fails.
+
+**Differences from single player, on purpose.** An item that hangs on the cursor is still the merc's until it is put
+somewhere, so the panel is drawn with that slot empty while the soldier keeps the item. Swapping both hands by a
+right-click costs what the server asks for a swap. The panel of a merc stays open while the player gives orders beside it;
+with an item on the cursor it takes every click, as before.
+
+Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the mute, backpack and zip
+buttons, the squad list in the place of the radar, how far the enemies are in the bar at the top, and the stealing the
+hand cursor does in single player. `JA2_COOP_OLD_PANELS=1`, or a missing picture, brings the plain panel back.
+
+Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
+again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
+(stock's real drawing on three screens over pictures made by the test: places, colours, tooltips, buttons, and that no
+soldier, item or command changed); `architecture_boundaries` keeps the gate in every callback. For the installed game,
+`tests/full_engine_coop_installed_stock_panels.py` puts the client's two panels beside single player's for the same save;
+it has not been run yet.
