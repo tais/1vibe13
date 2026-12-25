@@ -50,6 +50,7 @@ using namespace std;
 #include <new>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -230,6 +231,9 @@ struct FileHandle
 	std::unique_ptr<UINT8[]> readBuffer;
 	UINT32 readBufferPos;
 	UINT32 readBufferLen;
+	// Set for a file that exists only in memory; such a handle has no state.
+	std::unique_ptr<std::vector<UINT8>> memory;
+	bool memoryWritable = false;
 };
 
 void ReleaseOpenFileState(
@@ -492,6 +496,66 @@ HWFILE MakeFileHandle(std::shared_ptr<OpenFileState> state)
 	if(!handle)
 		ReleaseOpenFileState(state);
 	return StoreFileHandle(std::move(handle));
+}
+
+HWFILE MakeMemoryHandle(std::vector<UINT8> bytes, bool writable)
+{
+	try
+	{
+		auto handle = std::make_unique<FileHandle>(std::shared_ptr<OpenFileState>());
+		handle->memory = std::make_unique<std::vector<UINT8>>(std::move(bytes));
+		handle->memoryWritable = writable;
+		return StoreFileHandle(std::move(handle));
+	}
+	catch(const std::bad_alloc&) { return 0; }
+}
+
+BOOLEAN ReadMemory(FileHandle& handle, void* destination, UINT32 bytes,
+	UINT32* bytesRead)
+{
+	const std::vector<UINT8>& contents = *handle.memory;
+	const std::size_t left = handle.position < contents.size()
+		? contents.size() - static_cast<std::size_t>(handle.position) : 0;
+	const UINT32 take = left < bytes ? static_cast<UINT32>(left) : bytes;
+	if(destination && take)
+		memcpy(destination, contents.data() + handle.position, take);
+	// The same promise as for a file: no caller sees what was not read.
+	if(destination && take < bytes)
+		memset(static_cast<UINT8*>(destination) + take, 0, bytes - take);
+	handle.position += take;
+	if(bytesRead) *bytesRead = take;
+	return take == bytes ? TRUE : FALSE;
+}
+
+BOOLEAN WriteMemory(FileHandle& handle, const void* source, UINT32 bytes,
+	UINT32* bytesWritten)
+{
+	if(bytesWritten) *bytesWritten = 0;
+	if(!handle.memoryWritable || !source) return FALSE;
+	std::vector<UINT8>& contents = *handle.memory;
+	const std::size_t end = static_cast<std::size_t>(handle.position) + bytes;
+	try
+	{
+		if(contents.size() < end) contents.resize(end);
+	}
+	catch(const std::bad_alloc&) { return FALSE; }
+	memcpy(contents.data() + handle.position, source, bytes);
+	handle.position = end;
+	if(bytesWritten) *bytesWritten = bytes;
+	return TRUE;
+}
+
+BOOLEAN SeekMemory(FileHandle& handle, INT32 distance, UINT8 how)
+{
+	INT64 target = distance;
+	if(how == FILE_SEEK_FROM_END)
+		target = static_cast<INT64>(handle.memory->size()) +
+			(distance > 0 ? -static_cast<INT64>(distance) : distance);
+	else if(how != FILE_SEEK_FROM_START)
+		target += static_cast<INT64>(handle.position);
+	if(target < 0) return FALSE;
+	handle.position = static_cast<vfs::size_t>(target);
+	return TRUE;
 }
 }
 
@@ -853,6 +917,27 @@ void FileClose( HWFILE hFile )
 	ReleaseFileHandle(hFile);
 }
 
+HWFILE FileOpenMemory( const UINT8 *pBytes, UINT32 uiSize )
+{
+	if(!pBytes && uiSize) return 0;
+	try { return MakeMemoryHandle(std::vector<UINT8>(pBytes, pBytes + uiSize), false); }
+	catch(const std::bad_alloc&) { return 0; }
+}
+
+HWFILE FileCreateMemory( void )
+{
+	return MakeMemoryHandle({}, true);
+}
+
+BOOLEAN FileTakeMemory( HWFILE hFile, std::vector<UINT8>& bytes )
+{
+	FileHandle* handle = GetFileHandle(hFile);
+	if(!handle || !handle->memory || !handle->memoryWritable) return FALSE;
+	bytes = std::move(*handle->memory);
+	ReleaseFileHandle(hFile);
+	return TRUE;
+}
+
 //**************************************************************************
 //
 // FileRead
@@ -909,6 +994,8 @@ BOOLEAN FileRead( HWFILE hFile, PTR pDest, UINT32 uiBytesToRead, UINT32 *puiByte
 		*puiBytesRead = 0;
 
 	FileHandle* handle = GetFileHandle(hFile);
+	if(handle && handle->memory)
+		return ReadMemory(*handle, pDest, uiBytesToRead, puiBytesRead);
 	if(handle && handle->reader)
 	{
 		vfs::tReadableFile *pRF = handle->reader;
@@ -1047,6 +1134,8 @@ BOOLEAN FileWrite( HWFILE hFile, const void *pDest, UINT32 uiBytesToWrite, UINT3
 		return(TRUE);
 	}
 	FileHandle* handle = GetFileHandle(hFile);
+	if(handle && handle->memory)
+		return WriteMemory(*handle, pDest, uiBytesToWrite, puiBytesWritten);
 	if(handle && handle->writer)
 	{
 		vfs::tWritableFile *pWF = handle->writer;
@@ -1197,6 +1286,8 @@ BOOLEAN FilePrintf( HWFILE hFile, STR8	strFormatted, ... )
 BOOLEAN FileSeek( HWFILE hFile, UINT32 uiDistance, UINT8 uiHow )
 {
 	FileHandle* handle = GetFileHandle(hFile);
+	if(handle && handle->memory)
+		return SeekMemory(*handle, static_cast<INT32>(uiDistance), uiHow);
 	if(!handle || !handle->state)
 		return FALSE;
 
@@ -1298,7 +1389,7 @@ BOOLEAN FileSeek( HWFILE hFile, UINT32 uiDistance, UINT8 uiHow )
 INT32 FileGetPos( HWFILE hFile )
 {
 	FileHandle* handle = GetFileHandle(hFile);
-	if(!handle || (!handle->reader && !handle->writer) ||
+	if(!handle || (!handle->reader && !handle->writer && !handle->memory) ||
 		handle->position > static_cast<vfs::size_t>(
 			std::numeric_limits<INT32>::max()))
 	{
@@ -1333,6 +1424,8 @@ INT32 FileGetPos( HWFILE hFile )
 UINT32 FileGetSize( HWFILE hFile )
 {
 	FileHandle* handle = GetFileHandle(hFile);
+	if(handle && handle->memory)
+		return static_cast<UINT32>(handle->memory->size());
 	if(handle && handle->file && handle->state)
 	{
 		std::lock_guard<std::mutex> lock(handle->state->ioMutex);
@@ -1494,6 +1587,8 @@ void GetFileClose( GETFILESTRUCT *pGFStruct )
 BOOLEAN	FileCheckEndOfFile( HWFILE hFile )
 {
 	FileHandle* handle = GetFileHandle(hFile);
+	if(handle && handle->memory)
+		return handle->position >= handle->memory->size();
 	if(handle && handle->file && handle->state &&
 		(handle->reader || handle->writer))
 	{

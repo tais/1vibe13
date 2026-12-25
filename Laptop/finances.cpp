@@ -1,5 +1,6 @@
 	#include "laptop.h"
 	#include "finances.h"
+	#include "LaptopGate.h"
 	#include "LaptopPageResourceOwner.h"
 	#include "LaptopRecordFile.h"
 	#include "CampaignLedgerInternal.h"
@@ -450,6 +451,7 @@ INT32 GetTodaysIncome( void )
 
 INT32 GetProjectedTotalDailyIncome( void )
 {
+	if (gLaptopGate.mirror) return gLaptopGate.projectedIncome;
 	// return total	projected income, including what is earned today already
 
 	// CJC: I DON'T THINK SO!
@@ -477,6 +479,7 @@ INT32 GetProjectedTotalDailyIncome( void )
 // HEADROCK HAM 3.6: Predict expenses today. Takes into account facilities, and in the future merc contracts.
 INT32 GetProjectedExpenses( void )
 {
+	if (gLaptopGate.mirror) return gLaptopGate.projectedExpenses;
 	INT32 total = LaptopRecordPageModel::SaturatingMultiply(
 		GetTotalFacilityHourlyCosts(FALSE), 15);
 	total = LaptopRecordPageModel::SaturatingAdd(

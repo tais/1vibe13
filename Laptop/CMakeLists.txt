@@ -27,6 +27,7 @@ set(LaptopCommonSrc
 "${CMAKE_CURRENT_SOURCE_DIR}/Encyclopedia_Data_new.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Encyclopedia_new.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FacilityProduction.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/LaptopGate.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/finances.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/files.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/florist Cards.cpp"

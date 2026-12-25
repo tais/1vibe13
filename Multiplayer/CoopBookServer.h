@@ -21,6 +21,8 @@ namespace CoopSession
 struct CoopBookView
 {
 	PeerIdentity player{};
+	// Changes with every new connection of this player; 0 while an order runs.
+	std::uint64_t connection = 0;
 	bool timeLeader = false;
 	// The map: no sector is loaded.
 	bool strategic = false;
@@ -75,12 +77,14 @@ public:
 		Reader* const reader = readerFor(view.player);
 		if (!reader) return;
 		reader->written.resize(chapters.size(), 0);
+		CoopBookView now = view;
+		now.connection = transport.value;
 		for (std::size_t i = 0; i < chapters.size(); ++i)
 		{
 			auto& last = reader->written[i];
 			if (last && chapters[i].everyMilliseconds && nowMilliseconds - last < chapters[i].everyMilliseconds) continue;
 			last = nowMilliseconds ? nowMilliseconds : 1;
-			if (chapters[i].write) chapters[i].write(view, reader->book);
+			if (chapters[i].write) chapters[i].write(now, reader->book);
 		}
 		CoopBookWriter orders;
 		reader->orders.write(orders);

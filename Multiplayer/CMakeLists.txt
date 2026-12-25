@@ -22,6 +22,7 @@ add_library(Multiplayer STATIC
   "CoopAdmission.cpp"
   "CoopActorAssignmentPolicy.cpp"
   "CoopCampaignBootstrapProtocol.cpp"
+  "CoopCampaignSections.cpp"
   "CoopCampaignSyncProtocol.cpp"
   "CoopHandshakeProtocol.cpp"
   "CoopInventoryProtocol.cpp"

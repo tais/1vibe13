@@ -1,4 +1,5 @@
 #include "CoopClientBook.h"
+#include "CoopClientMirror.h"
 
 #include "FullEngineCoopClientRuntime.h"
 
@@ -10,6 +11,8 @@ using CoopSession::CoopBookOutcome;
 const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
+		// What the client still has of the campaign: nobody asked, nobody needs to hear.
+		{CoopSession::CoopBookChapter::Campaign, [](const CoopBookAnswer&) { return true; }},
 	};
 	return rows;
 }
@@ -56,6 +59,7 @@ const wchar_t* CoopClientBookAnswerText(const CoopBookAnswer& answer) noexcept
 
 void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 {
+	ServeCoopClientMirror();
 	try
 	{
 		CoopBookAnswer answer;
