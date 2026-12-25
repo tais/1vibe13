@@ -1294,6 +1294,16 @@ bool FullEngineCoopClientRuntime::campaignMap(CoopSession::CoopCampaignMap& outp
 	return true;
 }
 
+bool FullEngineCoopClientRuntime::campaignKnowledge(CoopSession::CoopCampaignKnowledge& output) const noexcept
+{
+	output = {};
+	if (!campaignReady() || failed()) return false;
+	const auto* known = impl_->composition->client.campaignKnowledge();
+	if (!known) return false;
+	output = *known;
+	return true;
+}
+
 bool FullEngineCoopClientRuntime::campaignTeamNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept
 {
 	output = {};

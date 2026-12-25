@@ -8,6 +8,7 @@
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
 #include "CoopCampaignTeam.h"
+#include "CoopCampaignKnowledge.h"
 #include "CoopCampaignMap.h"
 
 #include <SDL3/SDL.h>
@@ -88,6 +89,8 @@ bool ValidOutboundMessage(
 		return size >= CoopCampaignTeamHeaderSize && size <= MaximumCoopCampaignTeamWireSize;
 	if (std::strcmp(name, CoopCampaignMapMessageName) == 0)
 		return size >= CoopCampaignMapHeaderSize && size <= MaximumCoopCampaignMapWireSize;
+	if (std::strcmp(name, CoopCampaignKnowledgeMessageName) == 0)
+		return size >= CoopCampaignKnowledgeHeaderSize && size <= MaximumCoopCampaignKnowledgeWireSize;
 	if (std::strcmp(name, CoopCampaignTimeResultMessageName) == 0)
 		return size == CoopCampaignTimeResultWireSize;
 	if (std::strcmp(name, CoopCampaignActionResultMessageName) == 0)

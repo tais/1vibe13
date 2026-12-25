@@ -51,6 +51,8 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// checkmark over the plotted destination (mapscreen.cpp, HandleMapUI).
 	MapFoot,
 	MapConfirm,
+	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
+	MapBullseye,
 	// Stock's red cross over a soldier while aiding (HandleAidCursor).
 	AidActive,
 	// The talk cursor of the panel's Talk button, over nobody to talk to.
@@ -97,12 +99,14 @@ struct FullEngineCoopClientCursorInput
 	bool running = false;
 	bool mapPlotting = false;    // the strategic map plots a route; the mouse is over the map
 	bool overPlotEnd = false;    // ... over the destination a second click confirms
+	bool mapLanding = false;     // the landing zone is on the cursor; the mouse is over the map
 };
 
 inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	const FullEngineCoopClientCursorInput& input) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
+	if (!input.ready && input.mapLanding) return Cursor::MapBullseye;
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;

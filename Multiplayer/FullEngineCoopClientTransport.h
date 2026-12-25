@@ -35,6 +35,8 @@ static_assert(MaximumCoopCampaignTeamWireSize <= MaximumFullEngineCoopClientInbo
 	"the client callback FIFO must retain the complete team replacement");
 static_assert(MaximumCoopCampaignMapWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the complete map replacement");
+static_assert(MaximumCoopCampaignKnowledgeWireSize <= MaximumFullEngineCoopClientInboundWireSize,
+	"the client callback FIFO must retain the complete knowledge replacement");
 static_assert(CoopCampaignTimeResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the terminal time-control result");
 static_assert(CoopCampaignActionResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
@@ -188,6 +190,7 @@ private:
 		CampaignGroups,
 		CampaignTeam,
 		CampaignMap,
+		CampaignKnowledge,
 		CampaignTimeResult,
 		CampaignActionResult,
 		CampaignEconomy,
@@ -233,6 +236,8 @@ private:
 	static void HandleCampaignGroups(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignTeam(
+		ja2::mp::net::SdlNetMessage* message, void* context);
+	static void HandleCampaignKnowledge(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignMap(
 		ja2::mp::net::SdlNetMessage* message, void* context);

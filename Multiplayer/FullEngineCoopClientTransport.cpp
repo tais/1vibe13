@@ -442,6 +442,12 @@ void FullEngineCoopClientTransport::HandleCampaignMap(
 	QueueFromCallback(message, context, InboundKind::CampaignMap);
 }
 
+void FullEngineCoopClientTransport::HandleCampaignKnowledge(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::CampaignKnowledge);
+}
+
 void FullEngineCoopClientTransport::HandleMessageLog(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -694,6 +700,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveCampaignTeam(message.bytes.data(), message.size);
 		case InboundKind::CampaignMap:
 			return client_->receiveCampaignMap(message.bytes.data(), message.size);
+		case InboundKind::CampaignKnowledge:
+			return client_->receiveCampaignKnowledge(message.bytes.data(), message.size);
 		case InboundKind::CampaignTimeResult:
 			return client_->receiveCampaignTimeResult(message.bytes.data(), message.size);
 		case InboundKind::CampaignActionResult:
@@ -849,6 +857,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleCampaignTeam, this) &&
 			transport_->RegisterMessage(CoopCampaignMapMessageName,
 				&FullEngineCoopClientTransport::HandleCampaignMap, this) &&
+			transport_->RegisterMessage(CoopCampaignKnowledgeMessageName,
+				&FullEngineCoopClientTransport::HandleCampaignKnowledge, this) &&
 			transport_->RegisterMessage(CoopCampaignTimeResultMessageName,
 				&FullEngineCoopClientTransport::HandleCampaignTimeResult, this) &&
 			transport_->RegisterMessage(CoopCampaignActionResultMessageName,
@@ -919,6 +929,8 @@ bool FullEngineCoopClientTransport::validInbound(
 			return size >= CoopCampaignTeamHeaderSize && size <= MaximumCoopCampaignTeamWireSize;
 		case InboundKind::CampaignMap:
 			return size >= CoopCampaignMapHeaderSize && size <= MaximumCoopCampaignMapWireSize;
+		case InboundKind::CampaignKnowledge:
+			return size >= CoopCampaignKnowledgeHeaderSize && size <= MaximumCoopCampaignKnowledgeWireSize;
 		case InboundKind::CampaignTimeResult:
 			return size == CoopCampaignTimeResultWireSize;
 		case InboundKind::CampaignActionResult:
