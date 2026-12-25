@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientSectorExit.h"
 
 #include "CoopClientBook.h"
+#include "types.h"
 #include "mousesystem.h"
 
 #include <algorithm>
