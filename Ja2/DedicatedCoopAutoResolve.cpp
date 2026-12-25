@@ -42,6 +42,8 @@ enum class Reply : std::uint8_t { Open, Fight, Surrender };
 struct Fight
 {
 	std::uint64_t id = 0;
+	// Nobody pressed Autoresolve: no merc can fight, and stock leaves it to this window.
+	bool byItself = false;
 	bool retreat = false;
 	bool endTold = false;
 	// Stock's Done button was pressed.
@@ -259,6 +261,12 @@ bool Close(const char*& failure)
 		outcome.held ? "won" : outcome.captured ? "captured" : "lost or left", unsigned(outcome.mercs), unsigned(outcome.mercsKilled),
 		unsigned(outcome.militia), unsigned(outcome.militiaLost), unsigned(outcome.enemies), unsigned(outcome.enemiesKilled),
 		outcome.battleSeconds, unsigned(outcome.sectorLost));
+	// The same line as for a battle that nobody watched.
+	if (fight.byItself)
+		std::printf("[dedicated] militia battle autoresolved: sector=%u,%u; outcome=%s; militia=%u; militia_lost=%u; enemies=%u; enemies_killed=%u; battle_seconds=%u; sector_lost=%u; mercs=%u; mercs_killed=%u\n",
+			unsigned(outcome.x), unsigned(outcome.y), outcome.held ? "held" : outcome.captured ? "captured" : "defeated",
+			unsigned(outcome.militia), unsigned(outcome.militiaLost), unsigned(outcome.enemies), unsigned(outcome.enemiesKilled),
+			outcome.battleSeconds, unsigned(outcome.sectorLost), unsigned(outcome.mercs), unsigned(outcome.mercsKilled));
 	std::fflush(stdout);
 	fight = {};
 	try { ApplyHeadlessAutoResolveSectorLoss(); }
@@ -351,7 +359,7 @@ bool UpdateDedicatedCoopAutoResolve(const DedicatedCoopAutoResolveFrame& frame, 
 			const std::uint64_t decision = frame.militiaBattle;
 			if (frame.mayBegin && !frame.players.empty() && decision && decision != notWatched)
 			{
-				if (BeginDedicatedCoopArrivalFight(decision) == DedicatedCoopArrivalFightResult::Started) Adopt(decision);
+				if (BeginDedicatedCoopArrivalFight(decision) == DedicatedCoopArrivalFightResult::Started) { Adopt(decision); fight.byItself = true; }
 				else notWatched = decision;
 			}
 			if (!fight.id) return true;

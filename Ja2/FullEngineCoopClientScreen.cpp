@@ -5128,7 +5128,7 @@ bool HandleMapBattleMouse(FullEngineCoopClientRuntime& runtime, const InputAtom&
 				return true;
 			}
 			// Where stock lets the player place the squad, the sector waits for that.
-			if (static_cast<Battle::Button>(pressed) == Battle::Button::EnterSector && enabled[pressed] && campaign->arrival.nativePlacement)
+			if (static_cast<Battle::Button>(pressed) == Battle::Button::GoToSector && enabled[pressed] && campaign->arrival.nativePlacement)
 			{
 				BeginCoopPlacement(campaign->arrival.decision);
 				return true;

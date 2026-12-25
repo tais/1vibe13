@@ -43,6 +43,7 @@ import re
 import tempfile
 import time
 
+from full_engine_coop_installed_battle_windows import place_squads
 from full_engine_coop_installed_campaign import (
     apply_time, checkpoint_record, group_with_id, order_travel, press_battle, qualification_guard, query,
     require_applied, validate_ui, wait_shared, wait_ui,
@@ -513,6 +514,8 @@ def main(argv=None):
         entry = wait_ui(probes[follower], deadline, guard,
                         lambda value: value["ready"] and value["enabled"] and value["decision"] == arrival["decision"])
         press_battle(probes[follower], entry, "go_to_sector", deadline, guard)
+        if arrival["native_placement"]:
+            evidence["placement"] = place_squads(probes, guard, timeout)
         wait_tactical(server, clients, counts, timeout)
         probes = [_Probe(client) for client in clients]
         checkpoints = log_text(server).count(CHECKPOINT_MARKER)

@@ -2224,6 +2224,10 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_campaign_status.py)
   add_test(
+    NAME full_engine_coop_installed_battle_windows_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_battle_windows.py)
+  add_test(
     NAME full_engine_coop_installed_movement_probe
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_movement.py)

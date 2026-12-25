@@ -1,25 +1,26 @@
 #!/usr/bin/env python3
 """Installed militia battle: the server autoresolves an army attack on a
-sector that only militia defend, and both players acknowledge the outcome.
+sector that only militia defend, in the autoresolve window of both players.
 
 Two clients win the starter battle (seeded) and return to the map. The test
 host then makes B9 a player-held wilderness sector defended only by militia
 (12 elites for --outcome held, one green for --outcome defeated) and sends an
 army group from C9 to attack it. The time leader runs the clock; when the group
-arrives the server runs the stock autoresolve without its screen and publishes
-the result as a shared battle notice that holds the clock. The non-leader
-acknowledges it on the map (C then Enter) and the clock runs again.
+arrives both players see stock's autoresolve window, and time stands still. The
+non-leader lets the battle run to its end (Finish) and presses Done, and the clock
+runs again. A town that is lost with it is told in stock's box, which the
+non-leader answers.
 
 With --outcome army a hundred soldiers come: one group attacks, and four next door join
 in. A loaded sector has places for 64 a side, and the server crashed when it looked for
 a 65th.
-With --outcome town-taken --with-scene a cutaway scene comes due in the same minute.
-The players see and skip the scene first, as in stock, and then get the notice. Both
-at once used to stop the server.
+With --outcome town-taken nobody defends the town: there is only the box. With
+--with-scene a cutaway scene comes due in the same minute. The players see and skip the
+scene first, as in stock, and then get the notice. Both at once used to stop the server.
 With --outcome mercs-killed, mercs-captured or mercs-held one or two of the
 players' mercs lie unconscious in B9 instead (the last case with militia): stock
 sends that battle to autoresolve too. The mercs must die, become prisoners or
-stay, the box must say so, and the campaign must save and resume afterwards.
+stay, and the campaign must save and resume afterwards.
 With mercs-arrive it is the merc who comes: they pass out on the road from A9 and
 reach the garrison of B9.
 Seeded fixture; queued Screen input, not physical OS input or painted pixels.
@@ -33,6 +34,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_battle_notice import KEY_ENTER, OK_LABEL, scope, send_key, validate as validate_notice
+from full_engine_coop_installed_battle_windows import finish_autoresolve, window
 from full_engine_coop_installed_campaign import (
     checkpoint_record, paired_query, qualification_guard, query, validate_action_result, validate_ui, wait_campaign_box,
 )
@@ -84,7 +86,7 @@ def parse_arguments(argv=None):
                                               "town-taken", *MERC_OUTCOMES),
                         default="held")
     parser.add_argument("--stop-at-notice", action="store_true",
-                        help="stop the server while the notice is open: it closes the box itself and saves")
+                        help="with town-taken: stop the server while the notice is open: it closes the box itself and saves")
     parser.add_argument("--with-scene", action="store_true", help="with town-taken: a cutaway scene comes due in the same minute")
     parser.add_argument("--timeout-seconds", type=float, default=300)
     args = parser.parse_args(argv)
@@ -92,6 +94,8 @@ def parse_arguments(argv=None):
         parser.error("timeout must be 1..900 seconds")
     if args.with_scene and args.outcome != "town-taken":
         parser.error("--with-scene goes with --outcome town-taken")
+    if args.stop_at_notice and args.outcome != "town-taken":
+        parser.error("--stop-at-notice goes with --outcome town-taken")
     return args
 
 
@@ -154,8 +158,7 @@ def skip_scene_if_shown(probes, guard, timeout, evidence):
 
 
 def check_resolution(resolution, outcome):
-    """The server's autoresolve summary must match the seeded battle; returns
-    the notice both clients must then show."""
+    """The server's autoresolve summary must match the seeded battle."""
     target = (10, 1) if outcome == "town-defeated" else (9, 2)
     if (outcome == "mercs-captured") != resolution["captured"]:
         raise SmokeFailure(f"unexpected autoresolve result: {resolution}")
@@ -169,8 +172,6 @@ def check_resolution(resolution, outcome):
         raise SmokeFailure(f"the militia lost without losing every defender: {resolution}")
     if resolution["sector_lost"] == resolution["held"]:
         raise SmokeFailure(f"the militia must keep a sector they held and lose one they did not: {resolution}")
-    wanted = expected_notice(resolution, important=outcome == "town-defeated")
-    return wanted
 
 
 def leader_index(campaigns):
@@ -197,6 +198,49 @@ def run_until_notice(probes, guard, server, timeout, evidence):
             last_time = press_run(probes[leader], guard, last_time, evidence)
         time.sleep(1.0)
     raise SmokeFailure(f"no militia battle notice reached both clients: {log_text(server)[-400:]}")
+
+
+def run_until_window(probes, guard, server, timeout, evidence):
+    """The leader runs the clock until both clients show stock's autoresolve window."""
+    deadline = time.monotonic() + timeout
+    leader = leader_index(ready_campaigns(probes, guard, deadline))
+    last_time = 0
+    while time.monotonic() < deadline:
+        seen = [window(probe, "autoresolve", guard, deadline) for probe in probes]
+        if all(seen):
+            if seen[0]["fight"] != seen[1]["fight"]:
+                raise SmokeFailure(f"the players see different battles: {seen}")
+            evidence["windows"] = seen
+            return leader
+        if any(seen) or skip_scene_if_shown(probes, guard, timeout, evidence):
+            continue
+        if not ready_campaigns(probes, guard, deadline)[0]["compression_active"]:
+            last_time = press_run(probes[leader], guard, last_time, evidence)
+        time.sleep(1.0)
+    raise SmokeFailure(f"no autoresolve window reached both clients: {log_text(server)[-400:]}")
+
+
+def watch_battle(probes, guard, server, timeout, evidence, outcome):
+    """The battle in the window, up to its Done, which the non-leader presses. Time stands still until then. Returns the
+    leader and the server's summary."""
+    leader = run_until_window(probes, guard, server, timeout, evidence)
+    before = ready_campaigns(probes, guard, time.monotonic() + timeout)[0]
+    if before["compression_active"]:
+        raise SmokeFailure(f"the clock runs behind the autoresolve window: {before}")
+    if not finish_autoresolve([probes[1 - leader]], guard, timeout):
+        raise SmokeFailure("the autoresolve window closed by itself")
+    deadline = time.monotonic() + timeout
+    while not (resolution := parse_resolution(log_text(server))):
+        if time.monotonic() > deadline:
+            raise SmokeFailure("the battle closed without an autoresolve summary")
+        time.sleep(0.1)
+    check_resolution(resolution, outcome)
+    after = ready_campaigns(probes, guard, time.monotonic() + timeout)[0]
+    if after["world_seconds"] != before["world_seconds"]:
+        raise SmokeFailure("the clock moved during the autoresolve")
+    if any(window(probe, "autoresolve", guard, deadline) for probe in probes):
+        raise SmokeFailure("a player still sees the autoresolve window after Done")
+    return leader, resolution
 
 
 def notice_text(view):
@@ -368,34 +412,32 @@ def main(argv=None):
         if args.outcome == "mercs-captured":
             run_until_seeded(probes, guard, server, args.timeout_seconds, evidence)
 
-        leader, views = run_until_notice(probes, guard, server, timeout, evidence)
-        if args.outcome == "town-taken":
-            # No battle: the stock sector-lost box became a SectorLost notice.
+        resolution = {"held": False, "militia": 0, "militia_lost": 0, "enemies": 0, "enemies_killed": 0, "sector_lost": True}
+        if args.outcome != "town-taken":
+            leader, resolution = watch_battle(probes, guard, server, timeout, evidence, args.outcome)
+        evidence["resolution"] = resolution
+        views = []
+        if args.outcome.startswith("town"):
+            # A lost town: the stock sector-lost box became a SectorLost notice.
+            leader, views = run_until_notice(probes, guard, server, timeout, evidence)
             wanted = {"outcome": SECTOR_LOST, "x": 10, "y": 1, "z": 0, "sector_control_lost": True,
                       "militia_lost": 0, "enemies_killed": 0}
-            resolution = {"held": False, "militia": 0, "militia_lost": 0, "enemies": 0, "enemies_killed": 0, "sector_lost": True}
-        else:
-            resolution = parse_resolution(log_text(server))
-        if not resolution:
-            raise SmokeFailure("the server published a notice without an autoresolve summary")
-        evidence["resolution"] = resolution
-        if args.outcome != "town-taken":
-            wanted = check_resolution(resolution, args.outcome)
         for view in views:
             if any(view[key] != value for key, value in wanted.items()) or not view["enabled"] or view["pending"]:
                 raise SmokeFailure(f"a client shows a different militia notice: {view} != {wanted}")
 
-        # The notice holds the clock: world time stands still and running is refused.
+        # The notice, if there is one, holds the clock: world time stands still and running is refused.
         held = ready_campaigns(probes, guard, time.monotonic() + timeout)
         if args.with_scene and str(held[0]["world_seconds"]) not in (times := FLOWERS_PENDING.findall(log_text(server))):
             raise SmokeFailure(f"no scene came due in the minute of the notice ({held[0]['world_seconds']}): {times}")
         if held[0]["compression_active"] or held[0]["world_seconds"] != held[1]["world_seconds"] or held[0]["phase"] != 2:
-            raise SmokeFailure(f"the clock is not held on the map by the notice: {held[0]}")
-        outcomes = evidence.setdefault("run_outcomes", [])
-        seen = len(outcomes)
-        press_run(probes[leader], guard, 0, evidence)
-        if len(outcomes) > seen and outcomes[-1] != TIME_NATIVE_BLOCKED:
-            raise SmokeFailure(f"running time past an unacknowledged militia notice must be refused: {outcomes[-1]}")
+            raise SmokeFailure(f"the clock is not held on the map: {held[0]}")
+        if views:
+            outcomes = evidence.setdefault("run_outcomes", [])
+            seen = len(outcomes)
+            press_run(probes[leader], guard, 0, evidence)
+            if len(outcomes) > seen and outcomes[-1] != TIME_NATIVE_BLOCKED:
+                raise SmokeFailure(f"running time past an unacknowledged militia notice must be refused: {outcomes[-1]}")
         still = ready_campaigns(probes, guard, time.monotonic() + timeout)
         if still[0]["world_seconds"] != held[0]["world_seconds"]:
             raise SmokeFailure("the clock moved while the militia notice awaited acknowledgement")
@@ -407,8 +449,9 @@ def main(argv=None):
             print(f"PASS: stopped with the notice of {args.outcome} open, the server closed the box itself and saved "
                   f"checkpoint {evidence['stop']['after']}.", flush=True)
             return 0
-        acknowledge(probes, guard, views, 1 - leader, timeout, evidence)
-        wait_for_marker(server, ACKNOWLEDGED_MARKER, timeout)
+        if views:
+            acknowledge(probes, guard, views, 1 - leader, timeout, evidence)
+            wait_for_marker(server, ACKNOWLEDGED_MARKER, timeout)
         start = still[0]["world_seconds"]
         deadline = time.monotonic() + timeout
         last_time = 0
@@ -464,15 +507,15 @@ def main(argv=None):
             evidence["resume"] = stop_and_resume(supervisor, server, fixture, run, environment, timeout)
         evidence["passed"] = True
         if args.outcome in MERC_OUTCOMES:
-            print(f"PASS: {resolution['mercs']} unconscious merc(s) in B9, {args.outcome}: the server resolved the battle "
-                  f"({resolution['mercs_killed']} killed); both clients showed the notice, the clock ran again after the "
-                  f"non-leader acknowledged it, and the campaign saved and resumed.", flush=True)
+            print(f"PASS: {resolution['mercs']} unconscious merc(s) in B9, {args.outcome}: both clients showed the autoresolve "
+                  f"({resolution['mercs_killed']} killed), the clock ran again after the non-leader's Done, and the campaign "
+                  f"saved and resumed.", flush=True)
             return 0
         where = "A10 (Omerta)" if args.outcome.startswith("town") else "B9"
-        print(f"PASS: militia-held {where}, {args.outcome}: the server resolved it ("
+        print(f"PASS: militia-held {where}, {args.outcome}: "
               f"{resolution['militia_lost']}/{resolution['militia']} militia lost, "
-              f"{resolution['enemies_killed']}/{resolution['enemies']} attackers killed); both clients showed the notice, "
-              f"the clock was held until the non-leader acknowledged it and then ran again.", flush=True)
+              f"{resolution['enemies_killed']}/{resolution['enemies']} attackers killed; both clients showed it, "
+              f"the clock was held until the non-leader closed it and then ran again.", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

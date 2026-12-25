@@ -1,3 +1,5 @@
+#include <Ja2/CoopClientAutoResolve.h>
+#include <Ja2/CoopClientPlacement.h>
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
 #include <Ja2/FullEngineCoopClientCursorPolicy.h>
@@ -2169,6 +2171,32 @@ void PrintMapBattle() noexcept
 	else std::printf("],\"rect\":null}");
 }
 
+void PrintWindowButton(std::size_t index, const CoopClientRect& rect, bool enabled, bool down) noexcept
+{
+	std::printf("%s{\"rect\":[%d,%d,%d,%d],\"enabled\":%s,\"down\":%s}", index ? "," : "", static_cast<int>(rect.x), static_cast<int>(rect.y),
+		static_cast<int>(rect.width), static_cast<int>(rect.height), enabled ? "true" : "false", down ? "true" : "false");
+}
+
+// The MAP reply's two windows over the map, as the last frame drew them: stock's
+// placement of the squad and its autoresolve.
+void PrintBattleWindows() noexcept
+{
+	const CoopClientPlacementDrawn& placement = GetCoopClientPlacementDrawn();
+	std::printf(",\"placement\":{\"shown\":%s,\"battle\":%llu,\"picture\":%s,\"box\":%s,\"selected\":%d,\"faces\":%d,"
+		"\"view\":[%d,%d,%d,%d],\"buttons\":[", placement.shown ? "true" : "false", static_cast<unsigned long long>(placement.battle),
+		placement.picture ? "true" : "false", placement.box ? "true" : "false", placement.selected, placement.faces,
+		static_cast<int>(placement.view.x), static_cast<int>(placement.view.y),
+		static_cast<int>(placement.view.width), static_cast<int>(placement.view.height));
+	for (std::size_t i = 0; i < placement.buttons.size(); ++i)
+		PrintWindowButton(i, placement.buttons[i], placement.enabled[i], false);
+	const CoopClientAutoResolveDrawn& fight = GetCoopClientAutoResolveDrawn();
+	std::printf("]},\"autoresolve\":{\"shown\":%s,\"fight\":%llu,\"box\":%s,\"buttons\":[", fight.shown ? "true" : "false",
+		static_cast<unsigned long long>(fight.fight), fight.box ? "true" : "false");
+	for (std::size_t i = 0; i < fight.buttons.size(); ++i)
+		PrintWindowButton(i, fight.buttons[i], fight.states[i].shown && fight.states[i].enabled, fight.states[i].down);
+	std::printf("]}");
+}
+
 // The MAP reply's contract menu (S2b): the model's state and merc, and what
 // the menu and its "Are you sure?" drew last (where their lines and buttons are).
 void PrintMapContract() noexcept
@@ -2437,6 +2465,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	PrintMapContract();
 	PrintMapAssign();
 	PrintMapBattle();
+	PrintBattleWindows();
 	std::printf("}");
 	FlushReply();
 }
