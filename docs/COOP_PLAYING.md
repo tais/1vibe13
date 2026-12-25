@@ -89,6 +89,8 @@ the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
+- **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
+  when something on the map needs you. Hiring and buying has to wait until the squads have left the sector.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
@@ -135,7 +137,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Travel | Click the squad's sector, then the destination twice |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
 | Go into a sector | Select a merc there, then the Tactical button |
-| Hire a merc | The Laptop button (A.I.M. only) |
+| Hire, buy, insure, read mail | The Laptop button, or L: the whole laptop, as in single player |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 
@@ -144,7 +146,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
-- **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
+- **Shops and laptop:** no trading. The laptop does not show the later sites (campaign history, W.H.O., private
+  military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.

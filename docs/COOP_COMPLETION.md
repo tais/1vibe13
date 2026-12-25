@@ -14319,3 +14319,44 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Stock's own laptop
+
+The Laptop button (and stock's L) opens stock's laptop on a client: the same pages, pictures, sounds, mouse and keys, run by
+stock's own code. It replaces the co-op text panel, which only the older installed probes still open.
+
+- **A copy of the campaign.** The server reads eleven parts of the running campaign with stock's own savers (options, quests
+  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team) and the clients
+  put them into stock's own data (`Multiplayer/CoopCampaignSections.*`, `Ja2/DedicatedCoopSections.*`,
+  `Ja2/CoopCampaignSectionData.*`, `Ja2/CoopClientMirror.*`; chapter `Campaign` of the shared book). Only blocks that changed
+  travel. After a break in the connection the client says what it still has.
+- **The screen.** `Ja2/CoopClientStockScreens.*` does for the laptop and stock's message boxes what the game loop does in
+  single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
+  player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player.
+- **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
+  A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, a M.E.R.C. account, its bill and its mercs, a
+  finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
+  it out with stock's functions (`Ja2/DedicatedCoopLaptopOrders.*`) and answers; the page then goes on as stock does, with
+  stock's words for too little money or a full team. An order is refused as out of date only when it would now cost more than
+  the player saw. Hiring and buying need the map: no squad stands in a loaded sector then.
+- **Nothing else can change the copy.** Money, history, mail, facts, events, hiring, saving and starting a campaign do nothing
+  on a client, in stock's own functions. What a page writes down itself (words of the M.E.R.C. site that were spoken,
+  bookmarks) is noticed after the frame and sent (`Ja2/CoopLaptopSeen.*`). Whatever a page tried out, such as a weapon kit in
+  a merc's profile, is gone when the page is left.
+- **Answers.** The book sends an answer before the campaign's pages. The campaign's last page says which order is in it, and
+  the page of the laptop hears the answer only then.
+
+Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
+company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
+in the main campaign's M.E.R.C. A merc of A.I.M. who comes back with used equipment comes without it. Bobby Ray's form
+does not know which destination the army holds; the server refuses it.
+
+Found on the way: the laptop's picture that grows and shrinks waited in a loop for a clock that only moves once a frame, so
+single player hung there unless the animation was switched off in the options; it uses the running clock now. The landing of a merc
+who was not hired at A.I.M. stopped the server.
+
+Tests: `coop_campaign_sections` and `coop_laptop_orders` (bytes there and back, broken ones, a line that breaks),
+`native_campaign_sections` (stock's data out and in again, byte for byte), `native_coop_laptop_orders` (every order on the
+server, what is refused, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
+site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
+server's after every press, and hires through stock's video call; it has not run on the installed game yet.
