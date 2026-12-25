@@ -10977,7 +10977,7 @@ require_ordered_fragments(coop_mine_flags_book_source
   "{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},")
 require_ordered_fragments(coop_exit_grids_view_source
   "The presentation view must bind the flag list to the committed world"
-  "const CoopSession::CoopMineFlags* const mineFlags = impl_->mineFlags(client.book());"
+  "const CoopSession::CoopMineFlags* const mineFlags = impl_->composition->mineFlags.read(client.book());"
   "if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&"
   "CoopSession::CoopMineFlagsBoundTo(*mineFlags,"
   "output.mineFlags = mineFlags;")

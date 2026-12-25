@@ -2136,6 +2136,7 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 			presentation.lastReceipt, ReceiptLaneShown, order, line))
 		return;
 	ReceiptLaneShown = line.mark;
+	Controller.orderRefused();
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)
 		return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoStanceChange)

@@ -879,7 +879,8 @@ bool DedicatedCoopTacticalHost::translate(
 					payload.destinationSlot, payload.expectedInventoryRevision, prepared))
 			{
 				// Something is on it that nobody has noticed: the merc reaches for it
-				// as in stock, and sees the trap or sets it off.
+				// as in stock, and sees the trap or sets it off. When even that cannot be,
+				// the answer is the one for any other item: another would tell of the trap.
 				AuthoritativeTrapAnswerCommand trap{};
 				if (liveState_->prepareTrapAnswer(intent.actor, -1, payload.item,
 						AuthoritativeTrapTouch, trap) == DedicatedCoopApproach::Ready)

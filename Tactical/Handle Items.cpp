@@ -7279,9 +7279,14 @@ void BoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
 				gTempObject.fFlags &= ~( OBJECT_ARMED_BOMB );
 				gTempObject[0]->data.ubWireNetworkFlag = 0;
 				gTempObject[0]->data.bDefuseFrequency = 0;
-				gTempObject[0]->data.misc.bDetonatorType = 0;
-				gTempObject[0]->data.misc.bDelay = 0;
-				gTempObject[0]->data.misc.bFrequency = 0;
+				// Only explosives have these. In anything else the same bytes are a gun's
+				// ammunition, a key's number or part of an amount of money.
+				if ( !callbackContext.leftoverToGround || ( Item[ gTempObject.usItem ].usItemClass & IC_EXPLOSV ) )
+				{
+					gTempObject[0]->data.misc.bDetonatorType = 0;
+					gTempObject[0]->data.misc.bDelay = 0;
+					gTempObject[0]->data.misc.bFrequency = 0;
+				}
 			}
 
 			// place it in the guy's inventory/cursor

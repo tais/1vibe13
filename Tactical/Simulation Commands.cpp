@@ -17,6 +17,7 @@
 #include "Arms Dealer Init.h"
 #include "NPC.h"
 #include "Dialogue Control.h"
+#include "Explosion Control.h"
 #include "interface Dialogue.h"
 #include "Simulation Command Legacy.h"
 #include "SoldierRepository.h"
@@ -3245,6 +3246,10 @@ namespace
 	{
 		tooFewPoints = false;
 		if (!IsStructurallyValidAuthoritativeTrapAnswerCommand(command) || gpItemPointer != nullptr) return nullptr;
+		// A bomb that was set off lies there until it blows up, a moment later. Stock
+		// locks its screen for that time; here somebody else could take it away or set
+		// it off again.
+		if (gfExplosionQueueActive) return nullptr;
 		TacticalActor* const merc = ResolveMoneyMerc(command);
 		if (!merc || AM_AN_EPC(merc) || merc->vitals().health() < CONSCIOUSNESS || TileIsOutOfBounds(command.grid) ||
 			!ItemPoolWithinReach(merc, command.grid)) return nullptr;
@@ -3269,6 +3274,8 @@ namespace
 				selected != item || objectState != command.itemStateFingerprint ||
 				CaptureTrappedInventoryObject(item->object) != objectState ||
 				((item->object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0) != (command.answer == AuthoritativeTrapDisarm) ||
+				// As for a pickup without a trap.
+				(BelongsToSomebody(*item) && !OwnerReactionCanWait()) ||
 				!PickupFromHere(*merc, item->sGridNo, cost) || cost == 0 || cost > INT16_MAX) return nullptr;
 			// Reaching for the item takes what a pickup needs; stock charges it only
 			// for what the merc then has.
@@ -4904,11 +4911,17 @@ namespace
 				{
 					const std::array<UINT16, 2> hands = CoopHandItems(*soldier);
 					const INT32 item = static_cast<INT32>(value.item.slot);
+					const bool owned = !value.mine && BelongsToSomebody(gWorldItems[item]);
 					if (value.answer == AuthoritativeTrapTouch) (void)ReachForBoobyTrap(soldier, item);
 					else if (!AnswerTrapForPlayer(soldier, item, value.mine, value.answer))
 						return CommandDisposition::Discard;
 					// An explosion does its harm in later frames; the merc is still here.
-					if (ResolveJa2TacticalEntity(value.soldier) == soldier) CompleteAutoPlacedHands(*soldier, hands);
+					if (ResolveJa2TacticalEntity(value.soldier) == soldier)
+					{
+						CompleteAutoPlacedHands(*soldier, hands);
+						// Stock's pickup ends with this, whatever became of the item.
+						if (owned) AwaitOwnerReaction(*soldier, value.grid);
+					}
 					if (!IsJa2TacticalWorldIntegrityValid() || gpItemPointer != nullptr)
 						throw std::runtime_error("trap answer failed after mutation");
 					return CommandDisposition::Applied;
