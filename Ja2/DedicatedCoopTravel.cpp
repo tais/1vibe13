@@ -69,7 +69,8 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId ident
 	if (startX != destinationX || startY != destinationY)
 	{
 		if (!QueryStrategicPathWithoutUi(from, destinationX, destinationY, path)) return {Code::NoRoute};
-		if (!path.count || path.count >= plan.sectors.size() - 1) return {Code::InvalidRoute};
+		// Where it starts, and on the road also the sector it left.
+		if (!path.count || path.count + (onTheRoad ? 2u : 1u) > plan.sectors.size()) return {Code::InvalidRoute};
 	}
 	std::array<bool, 256> visited{};
 	std::uint8_t x = startX, y = startY;
