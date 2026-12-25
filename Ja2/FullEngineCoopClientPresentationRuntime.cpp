@@ -260,6 +260,18 @@ public:
 		return false;
 	}
 
+	bool synchronizeMineFlags(
+		const CoopSession::CoopMineFlags& flags) noexcept override
+	{
+		const auto result = geometry_.synchronizeMineFlags(flags);
+		if (result ==
+			FullEngineCoopClientPresentationStaticGeometryResult::Success)
+			return true;
+		lastFailureDetail_ =
+			FullEngineCoopClientPresentationStaticGeometryResultName(result);
+		return false;
+	}
+
 	bool synchronizeInterface(
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
@@ -1039,7 +1051,8 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 			view.state.turnSerial,
 			view.resynchronizing,
 			view.revealedRooms,
-			view.lamps},
+			view.lamps,
+			view.mineFlags},
 		composition.adapter);
 	if (composition.result ==
 		FullEngineCoopClientPresentationWorldResult::Ready)

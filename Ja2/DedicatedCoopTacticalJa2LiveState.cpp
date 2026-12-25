@@ -354,6 +354,17 @@ bool DedicatedCoopTacticalJa2LiveState::prepareTakeMoney(
 	return onMainThread() && PrepareAuthoritativeTakeMoneyCommand(actor, sourceSlot, amount, command);
 }
 
+DedicatedCoopApproach DedicatedCoopTacticalJa2LiveState::prepareTrapAnswer(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	TacticalWorldItemId item,
+	std::uint8_t answer,
+	AuthoritativeTrapAnswerCommand& command) const noexcept
+{
+	return onMainThread() ? PrepareAuthoritativeTrapAnswerCommand(actor, grid, item, answer, command)
+		: DedicatedCoopApproach::Refused;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareFireAtTile(
 	TacticalEntityId actor,
 	std::int32_t grid,

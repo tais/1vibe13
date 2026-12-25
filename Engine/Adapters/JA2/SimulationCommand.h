@@ -1549,6 +1549,41 @@ constexpr bool IsStructurallyValidAuthoritativeTakeMoneyCommand(const Authoritat
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// A merc's answer to a mine the team has found (stock's box of four), or to a
+// booby trap on an exact ground item within reach: stock's YES to a noticed one,
+// or reaching for the item while nobody has noticed the trap.
+inline constexpr std::uint8_t AuthoritativeTrapTouch = 0;
+inline constexpr std::uint8_t AuthoritativeTrapDisarm = 1;
+inline constexpr std::uint8_t AuthoritativeTrapInspect = 2;
+inline constexpr std::uint8_t AuthoritativeTrapRemoveFlag = 3;
+inline constexpr std::uint8_t AuthoritativeTrapBlowUp = 4;
+struct AuthoritativeTrapAnswerCommand
+{
+	TacticalEntityId soldier;
+	TacticalWorldItemId item;
+	std::int32_t grid = -1;
+	bool mine = false;
+	std::uint8_t answer = AuthoritativeTrapTouch;
+	// The bomb or the trapped object, exactly as prepared.
+	std::uint64_t itemStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeTrapAnswerCommand>::value,
+	"trap answers must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeTrapAnswerCommand(const AuthoritativeTrapAnswerCommand& command) noexcept
+{
+	return command.soldier.valid() && command.item.valid() && command.item.slot <= TacticalMaximumWorldItemSlot &&
+		command.grid >= 0 && (command.mine
+			? command.answer >= AuthoritativeTrapDisarm && command.answer <= AuthoritativeTrapBlowUp
+			: command.answer <= AuthoritativeTrapDisarm) &&
+		command.itemStateFingerprint != 0 && command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // The stock shot of an exact idle co-op merc's hand gun at a tile, with an aim
 // level, through the stock HandleItem fire sequence (no actor target proof:
 // stock fires at the location, hitting whoever the shot meets).
@@ -2063,7 +2098,8 @@ using SimulationCommand = std::variant<
 	AuthoritativeFireAtTileCommand,
 	AuthoritativeUnloadGunCommand,
 	AuthoritativeDepositMoneyCommand,
-	AuthoritativeTakeMoneyCommand>;
+	AuthoritativeTakeMoneyCommand,
+	AuthoritativeTrapAnswerCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2280,6 +2316,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeTakeMoneyCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeTrapAnswerCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{

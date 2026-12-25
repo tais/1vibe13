@@ -428,6 +428,21 @@ public:
 		return true;
 	}
 	bool takePreparationSucceeds = true;
+	DedicatedCoopApproach prepareTrapAnswer(TacticalEntityId actor, std::int32_t grid, TacticalWorldItemId item,
+		std::uint8_t answer, AuthoritativeTrapAnswerCommand& command) const noexcept override
+	{
+		++trapPreparationCalls;
+		if (trapPreparation != DedicatedCoopApproach::Ready) return trapPreparation;
+		command = AuthoritativeTrapAnswerCommand{};
+		command.soldier = actor; command.answer = answer; command.mine = !item.valid();
+		command.item = command.mine ? TacticalWorldItemId{41, 2} : item;
+		command.grid = grid < 0 ? 1000 : grid;
+		command.itemStateFingerprint = 21;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return DedicatedCoopApproach::Ready;
+	}
+	DedicatedCoopApproach trapPreparation = DedicatedCoopApproach::Refused;
+	mutable int trapPreparationCalls = 0;
 	bool prepareWeaponMode(TacticalEntityId actor, std::uint8_t mode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override
 	{
@@ -1458,6 +1473,34 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		FakeLiveState wideTake;
 		rejects(wideTake, Intent(1, TakeMoneyTacticalIntent{255, 450, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot never passes for the account");
+		for (const TacticalWorldItemId trapped : {TacticalWorldItemId{}, TacticalWorldItemId{12, 3}})
+		{
+			FakeLiveState trapLive; FakeCommandService trapQueue; RecordingReceiptSink trapSink;
+			trapLive.trapPreparation = DedicatedCoopApproach::Ready;
+			HeapHost trapHostOwner(trapLive, trapQueue, trapSink, CampaignPackageId, 4);
+			CHECK((*trapHostOwner).execute(Intent(1, TrapAnswerTacticalIntent{6611, trapped, TrapAnswerDisarm})) ==
+				TacticalIntentExecutionDisposition::Retained, "an answer about a mine or a trap enters the retained command inbox");
+			const auto* trap = std::get_if<AuthoritativeTrapAnswerCommand>(&trapQueue.submissions[0].command);
+			CHECK(trap && trap->grid == 6611 && trap->mine == !trapped.valid() && trap->answer == AuthoritativeTrapDisarm &&
+				trap->source == SimulationCommandSource::NetworkPeer, "the prepared order keeps the tile, the item and the answer");
+		}
+		FakeLiveState refusedTrap;
+		rejects(refusedTrap, Intent(1, TrapAnswerTacticalIntent{6611, {}, TrapAnswerInspect}),
+			CoopTacticalIntentReceiptReason::GameplayRejected, "a mine nobody has found, or gone, never enters the inbox");
+		FakeLiveState poorTrap; poorTrap.trapPreparation = DedicatedCoopApproach::TooFewPoints;
+		rejects(poorTrap, Intent(1, TrapAnswerTacticalIntent{6611, {}, TrapAnswerDisarm}),
+			CoopTacticalIntentReceiptReason::NotEnoughPoints, "a merc without the points hears so");
+		// A pickup the authority cannot make because of a trap nobody has noticed
+		// becomes the merc's reach for that item.
+		FakeLiveState reachLive; FakeCommandService reachQueue; RecordingReceiptSink reachSink;
+		reachLive.pickupPreparationSucceeds = false;
+		reachLive.trapPreparation = DedicatedCoopApproach::Ready;
+		HeapHost reachHostOwner(reachLive, reachQueue, reachSink, CampaignPackageId, 4);
+		CHECK((*reachHostOwner).execute(Intent(1, PickupWorldItemTacticalIntent{{12, 3}, PickupWorldItemAutoPlaceSlot, 9})) ==
+			TacticalIntentExecutionDisposition::Retained, "reaching for a trapped item enters the retained command inbox");
+		const auto* reach = std::get_if<AuthoritativeTrapAnswerCommand>(&reachQueue.submissions[0].command);
+		CHECK(reach && !reach->mine && reach->answer == AuthoritativeTrapTouch && reach->item == (TacticalWorldItemId{12, 3}),
+			"the merc reaches for the item that was clicked");
 		FakeLiveState wideUse;
 		rejects(wideUse, Intent(1, UseItemTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot beyond the native inventory never reaches native preparation");

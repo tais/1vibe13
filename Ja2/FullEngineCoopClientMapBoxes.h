@@ -108,6 +108,38 @@ private:
 	FullEngineCoopClientMapMessageDrawn drawn_;
 };
 
+// Stock's message box with four choices one under the other (DoMessageBox with
+// MSG_BOX_BASIC_MEDIUM_BUTTONS and MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS), centred on
+// the whole screen: what a merc does with a mine (ExtendedDisarmMessageBox).
+inline constexpr std::size_t FullEngineCoopClientMapChoices = 4;
+struct FullEngineCoopClientMapChoiceView
+{
+	const wchar_t* text = nullptr;
+	std::array<const wchar_t*, FullEngineCoopClientMapChoices> buttons{};
+	std::int32_t pressed = -1;                   // the button held down
+};
+struct FullEngineCoopClientMapChoiceDrawn
+{
+	bool shown = false;
+	std::int32_t buttonX = 0, buttonWidth = 0, buttonHeight = 0;
+	std::array<std::int32_t, FullEngineCoopClientMapChoices> buttonY{};
+};
+class FullEngineCoopClientMapChoice
+{
+public:
+	// Draws the box (null: none, and its box is released).
+	void render(const FullEngineCoopClientMapChoiceView* view) noexcept;
+	// The button under a screen point (-1: none).
+	std::int32_t buttonAt(std::int32_t x, std::int32_t y) const noexcept;
+	const FullEngineCoopClientMapChoiceDrawn& drawn() const noexcept { return drawn_; }
+private:
+	void release() noexcept;
+	std::int32_t box_ = -1;
+	std::wstring text_;
+	std::uint16_t width_ = 0, height_ = 0;
+	FullEngineCoopClientMapChoiceDrawn drawn_;
+};
+
 // Stock's "Exiting Sector" menu (Strategic Exit GUI.cpp: InternalInitSectorExitMenu,
 // UpdateSectorExitMenu, RenderSectorExitMenu; 11.26): a dialog merc popup box
 // with the title (100 wide, margins 85, 2 and 75) centred over the tactical

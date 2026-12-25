@@ -797,6 +797,34 @@ int main()
 		std::get<AuthoritativeTakeMoneyCommand>(decodedTaken[1].command).amount == 1230 &&
 		EncodeSimulationCommandJournal(decodedTaken, takenDropped, takenReencoded) && takenReencoded == takenWire,
 		"money taken from the account or from a slot round trips under its append-only tag");
+	AuthoritativeTrapAnswerCommand mine;
+	mine.soldier = {4, 0x01020304}; mine.item = {17, 0x02030405}; mine.grid = 6611; mine.mine = true;
+	mine.answer = AuthoritativeTrapBlowUp; mine.itemStateFingerprint = 0x2233445566778899ull;
+	mine.expectedWorldGeneration = 9; mine.expectedTurnSerial = 11;
+	auto trapped = mine; trapped.mine = false; trapped.answer = AuthoritativeTrapTouch;
+	const std::vector<RecordedSimulationCommand> trapRecords{
+		{26, 30, CommandJournalStatus::Applied, SimulationCommand{mine}},
+		{27, 31, CommandJournalStatus::Applied, SimulationCommand{trapped}}};
+	std::vector<std::uint8_t> trapWire, trapReencoded;
+	std::vector<RecordedSimulationCommand> decodedTrap;
+	std::uint64_t trapDropped = 0;
+	Require(EncodeSimulationCommandJournal(trapRecords, 0, trapWire) &&
+		DecodeSimulationCommandJournal(trapWire, decodedTrap, trapDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedTrap.size() == 2 &&
+		std::holds_alternative<AuthoritativeTrapAnswerCommand>(decodedTrap[0].command) &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[0].command).mine &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[0].command).answer == AuthoritativeTrapBlowUp &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[1].command).item == trapped.item &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[1].command).itemStateFingerprint == trapped.itemStateFingerprint &&
+		EncodeSimulationCommandJournal(decodedTrap, trapDropped, trapReencoded) && trapReencoded == trapWire,
+		"an answer to a mine and a reach for a trapped item round trip under their append-only tag");
+	auto blownItem = mine; blownItem.mine = false;
+	auto touchedMine = trapped; touchedMine.mine = true;
+	auto unprovenMine = mine; unprovenMine.itemStateFingerprint = 0;
+	auto localMine = mine; localMine.source = SimulationCommandSource::LocalPlayer;
+	for (const auto& invalid : {blownItem, touchedMine, unprovenMine, localMine})
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
+			"a mine takes stock's four answers, an item a touch or a disarm, both with an exact object and a co-op peer");
 	auto unprovenChange = change; unprovenChange.sourceStateFingerprint = 0;
 	auto provenAccount = taken; provenAccount.sourceStateFingerprint = 1;
 	auto nothingTaken = taken; nothingTaken.amount = 0;

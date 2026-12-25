@@ -320,6 +320,8 @@ struct BoobyTrapCallbackContext
 	INT8 difficulty = 0;
 	bool disarmingBuriedBomb = false;
 	bool justFound = false;
+	// Nobody holds an item cursor: what does not fit goes to the merc's feet.
+	bool leftoverToGround = false;
 	std::uint64_t worldGeneration = 0;
 
 	bool captureTactical(
@@ -428,6 +430,7 @@ struct BoobyTrapCallbackContext
 		difficulty = 0;
 		disarmingBuriedBomb = false;
 		justFound = false;
+		leftoverToGround = false;
 		worldGeneration = 0;
 	}
 };
@@ -7185,6 +7188,17 @@ void BoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
 				// remove it from the ground
 				RemoveItemFromPool( gsBoobyTrapGridNo, boobyTrapItemIndex, gbBoobyTrapLevel );
 			}
+			else if ( callbackContext.leftoverToGround )
+			{
+				RemoveItemFromPool( gsBoobyTrapGridNo, boobyTrapItemIndex, gbBoobyTrapLevel );
+				// The first try may have swapped it for something the merc wore.
+				if ( gTempObject.exists() && !AutoPlaceObject( gpBoobyTrapSoldier, &gTempObject, TRUE ) &&
+					gTempObject.exists() )
+				{
+					AddItemToPool( gpBoobyTrapSoldier->position().gridNo(), &gTempObject, 1,
+						gpBoobyTrapSoldier->position().level(), 0, -1 );
+				}
+			}
 			else
 			{
 				//CHRISL: because the above AutoPlaceObject may fail due to an item swap, we need a few more checks
@@ -7731,6 +7745,25 @@ void RemoveBlueFlagDialogueCallBack( UINT8 ubExitValue )
 			callbackContext.grid,
 			callbackContext.level );
 	}
+}
+
+BOOLEAN BlueFlagStandsOn( INT32 sGridNo )
+{
+	if ( TileIsOutOfBounds( sGridNo ) )
+		return( FALSE );
+
+	// The mark alone is no flag: it stays when the players take the flag away, and
+	// militia and the team's own mines set it, too.
+	const MAP_ELEMENT& tile = GetMapElement( sGridNo );
+	if ( !( tile.uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT ) )
+		return( FALSE );
+
+	for ( const LEVELNODE *pNode = tile.pStructHead; pNode != NULL; pNode = pNode->pNext )
+	{
+		if ( pNode->usIndex == BLUEFLAG_GRAPHIC )
+			return( TRUE );
+	}
+	return( FALSE );
 }
 
 void AddBlueFlag( INT32 sGridNo ,INT8 bLevel )
@@ -10507,6 +10540,48 @@ void ExtendedBoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
                         SetOffBoobyTrap( gpBoobyTrapItemPool );
                 }       
         }
+}
+
+BOOLEAN ReachForBoobyTrap( TacticalActor *pSoldier, INT32 iItemIndex )
+{
+	const INT32 sGridNo = gWorldItems[ iItemIndex ].sGridNo;
+	const INT8 bLevel = gWorldItems[ iItemIndex ].ubLevel;
+	OBJECTTYPE& object = gWorldItems[ iItemIndex ].object;
+	const INT8 bTrapDifficulty = object[0]->data.bTrap;
+
+	// As ContinuePastBoobyTrap, which asks with a box once the merc has warned.
+	if ( CalcTrapDetectLevel( pSoldier, FALSE ) < bTrapDifficulty )
+	{
+		SetOffBoobyTrap( GetItemPoolForIndex( sGridNo, iItemIndex, bLevel ) );
+		return( FALSE );
+	}
+
+	object.fFlags |= OBJECT_KNOWN_TO_BE_TRAPPED;
+	// Stock gives this as its box is answered, whatever the answer.
+	// WISDOM GAIN:	Detected a booby-trap
+	StatChange( pSoldier, WISDOMAMT, (UINT16) (3 * bTrapDifficulty), FALSE );
+	// EXPLOSIVES GAIN:	Detected a booby-trap
+	StatChange( pSoldier, EXPLODEAMT, (UINT16) (3 * bTrapDifficulty), FALSE );
+	TacticalCharacterDialogue( pSoldier, QUOTE_BOOBYTRAP_ITEM );
+	return( TRUE );
+}
+
+BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer )
+{
+	if ( !gBoobyTrapCallbackContext.captureTactical(
+			GetJa2TacticalEntityId(*pSoldier),
+			iItemIndex, gWorldItems[ iItemIndex ].sGridNo,
+			gWorldItems[ iItemIndex ].ubLevel, fMine != FALSE ) )
+	{
+		return( FALSE );
+	}
+	gBoobyTrapCallbackContext.leftoverToGround = true;
+
+	if ( fMine )
+		ExtendedBoobyTrapMessageBoxCallBack( ubAnswer );
+	else
+		BoobyTrapMessageBoxCallBack( MSG_BOX_RETURN_YES );
+	return( TRUE );
 }
 
 void HandleTakeNewBombFromInventory(TacticalActor* pSoldier, OBJECTTYPE* pObj)

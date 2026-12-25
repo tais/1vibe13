@@ -7569,7 +7569,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
   "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
   "if (ItemWalk.update(seen, now))"
-  "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
+  "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view) || Controller.trapQuestion(view), now);"
   "if (Controller.itemsNearby(view, loot) &&"
   "(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))"
   "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
@@ -10127,7 +10127,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10365,7 +10365,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -10376,7 +10376,7 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "ExitMenu.render(&menu);"
   "ExitMenu.render(nullptr);"
   "if (box != TacticalBox::ExitMenu) ReleaseExitMenu();"
-  "if (box == TacticalBox::ExitMenu && RenderExitMenu())"
+  "if ((box == TacticalBox::ExitMenu && RenderExitMenu()) || (box == TacticalBox::Mine && RenderMineBox()))"
   "if (key == ENTER || key == ESC) AnswerExitMenu(key == ENTER, presentation, view);"
   "if (button >= 0 && button == TacticalBoxPressed) AnswerExitMenu(button == 0, presentation, view);"
   "result.town = onMap && terrain == TOWN;"
@@ -10489,8 +10489,8 @@ require_ordered_fragments(coop_exit_grids_runtime_source
   "if (!revealedRoomsLedger.observe(revealedRoomsCapture))"
   "return queueCampaignEconomicObservation(CoopSession::CoopRevealedRoomsMessageName, revealedRoomsBytes.data(),"
   "if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;"
-  "!publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() ||"
-  "!publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() ||")
+  "!publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishMineFlags() || !publishCampaignEconomyAndQuotes() ||"
+  "!publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishMineFlags() || !publishCampaignEconomyAndQuotes() ||")
 require_ordered_fragments(coop_exit_grids_listener_source
   "The listener must send only well-formed room lists"
   "if (std::strcmp(name, CoopRevealedRoomsMessageName) == 0)"
@@ -10594,6 +10594,81 @@ require_ordered_fragments(coop_lamps_lighting_source
   "!IsWorldPreparedForStaticPresentation()"
   "LightResetAllTiles();"
   "RunWithMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );")
+
+# Mines and booby traps. Clients hear only of what the team has noticed: the
+# tiles where stock's blue flag stands, and the known trap on an item in reach.
+# The questions are asked on the client, in stock's boxes, and the answer goes
+# with the order; the server looks at the bomb or the item again and lets stock's
+# own callbacks do the rest, so no box ever opens there.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMineFlags.cpp" coop_mine_flags_capture_source)
+strip_cxx_comments(coop_mine_flags_capture_source coop_mine_flags_capture_code)
+require_ordered_fragments(coop_mine_flags_capture_code
+  "The flag capture must list only the mines under stock's blue flag, and only read"
+  "const char* CaptureDedicatedCoopMineFlags(CoopSession::CoopMineFlags& output) noexcept"
+  "if (!IsJa2TacticalWorldLoaded()) return nullptr;"
+  "if (!item.fExists || item.ubLevel != 0 || !BlueFlagStandsOn(item.sGridNo)) continue;"
+  "output.unavailable = true;")
+foreach(coop_mine_flags_mutator IN ITEMS
+    "AddBlueFlag" "RemoveBlueFlag" "uiFlags |=" "uiFlags &=" "AddStruct" "RemoveStruct" "#include \"Text.h\"")
+  string(FIND "${coop_mine_flags_capture_code}" "${coop_mine_flags_mutator}" coop_mine_flags_mutator_position)
+  if(NOT coop_mine_flags_mutator_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopMineFlags.cpp must only read stock's flags: it names '${coop_mine_flags_mutator}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_exit_grids_runtime_source
+  "The runtime must publish the flags of the mines the team found"
+  "bool publishMineFlags() noexcept"
+  "CaptureDedicatedCoopMineFlags(mineFlagsCapture);"
+  "if (!mineFlagsLedger.observe(mineFlagsCapture))"
+  "return queueCampaignEconomicObservation(CoopSession::CoopMineFlagsMessageName, mineFlagsBytes.data(),")
+require_ordered_fragments(coop_exit_grids_listener_source
+  "The listener must send only well-formed flag lists"
+  "if (std::strcmp(name, CoopMineFlagsMessageName) == 0)"
+  "return size >= CoopMineFlagsHeaderWireSize && size <= MaximumCoopMineFlagsWireSize &&")
+require_ordered_fragments(coop_exit_grids_client_source
+  "The client must accept flag lists only forward"
+  "FullEngineCoopClientResult FullEngineCoopClient::receiveMineFlags(const std::uint8_t* bytes, std::size_t size) noexcept"
+  "if (!DecodeCoopMineFlags(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||"
+  "mineFlags_ = candidate;")
+require_ordered_fragments(coop_exit_grids_view_source
+  "The presentation view must bind the flag list to the committed world"
+  "if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&"
+  "CoopSession::CoopMineFlagsBoundTo(*mineFlags, client.sessionEpoch(),"
+  "output.mineFlags = mineFlags;")
+require_ordered_fragments(coop_revealed_rooms_geometry_source
+  "The client must put stock's flag on exactly the tiles of the list, without a map journal"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeMineFlags("
+  "RemoveStructForStaticPresentation(mineFlags_[index], BLUEFLAG_GRAPHIC);"
+  "AddStructToTailForStaticPresentation(grid, BLUEFLAG_GRAPHIC);")
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "A changed flag list must reach the drawn world without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "if (commit.mineFlags != nullptr && commit.mineFlags->revision != mineFlagsRevision_)"
+  "adapter.synchronizeMineFlags(*commit.mineFlags)"
+  "result_ = Result::Ready;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_mine_screen_source)
+strip_cxx_comments(coop_mine_screen_source coop_mine_screen_code)
+require_ordered_fragments(coop_mine_screen_code
+  "The client must ask stock's questions about a mine and a trapped item, and send only the answer"
+  "if (MineAsked >= 0) return TacticalBox::Mine;"
+  "if (TrapAsked) return TacticalBox::Trap;"
+  "!Controller.flaggedMineInReach(view, MineAsked)))"
+  "TrapAsked = shown && Controller.trapQuestion(view);"
+  "DISARM_DIALOG_DISARM, DISARM_DIALOG_INSPECT,"
+  "DISARM_DIALOG_REMOVE_BLUEFLAG, DISARM_DIALOG_BLOWUP};"
+  "box.text = TacticalStr[DISARM_BOOBYTRAP_PROMPT];"
+  "box == TacticalBox::Trap ? TacticalStr[DISARM_BOOBYTRAP_PROMPT] :"
+  "(void)Submit(Controller.answerTrapQuestion(view, yes), view);"
+  "(void)Submit(Controller.answerMine(view, mine, Answers[button]), view);"
+  "if (Controller.flaggedMineInReach(view, mine)) AskAboutMine(mine);"
+  "else WalkToMine(presentation, view, mine);")
+file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_mine_stock_source)
+require_ordered_fragments(coop_mine_stock_source
+  "An answer about a mine or a trap must run stock's own callbacks, with no item left on the server's cursor"
+  "BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer )"
+  "gBoobyTrapCallbackContext.leftoverToGround = true;"
+  "ExtendedBoobyTrapMessageBoxCallBack( ubAnswer );"
+  "BoobyTrapMessageBoxCallBack( MSG_BOX_RETURN_YES );")
 
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
@@ -19577,7 +19652,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 32> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 7"
@@ -19993,7 +20068,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 27)
+if(NOT dedicated_live_authority_write_call_count EQUAL 28)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20007,7 +20082,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 27)
+if(NOT dedicated_live_authority_read_call_count EQUAL 28)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -21346,7 +21421,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 32> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -22775,6 +22850,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopExitGridsMessageName"
     "CoopRevealedRoomsMessageName"
     "CoopLampsMessageName"
+    "CoopMineFlagsMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
@@ -22799,9 +22875,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 27)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 28)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-seven inbound handlers")
+    "Co-op client transport must register exactly twenty-eight inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
@@ -51749,7 +51825,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29" "TakeMoneyTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "TrapAnswer = 32" "TrapAnswerTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")

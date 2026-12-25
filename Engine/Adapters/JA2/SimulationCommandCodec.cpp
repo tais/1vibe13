@@ -67,7 +67,8 @@ enum class CommandTag : std::uint8_t
 	AuthoritativeFireAtTile = 50,
 	AuthoritativeUnloadGun = 51,
 	AuthoritativeDepositMoney = 52,
-	AuthoritativeTakeMoney = 53
+	AuthoritativeTakeMoney = 53,
+	AuthoritativeTrapAnswer = 82
 };
 
 constexpr std::uint8_t MoveReverseFlag = 0x01u;
@@ -361,6 +362,23 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU8(value.destinationSlot);
 			writer.writeU32(value.amount);
 			writer.writeU64(value.sourceStateFingerprint);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeTrapAnswer));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU32(value.item.slot);
+			writer.writeU32(value.item.incarnation);
+			writer.writeI32(value.grid);
+			writer.writeU8(value.mine ? 1 : 0);
+			writer.writeU8(value.answer);
+			writer.writeU64(value.itemStateFingerprint);
 			writer.writeU64(value.expectedWorldGeneration);
 			writer.writeU64(value.expectedTurnSerial);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
@@ -1187,6 +1205,28 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!ReadAuthorityPolicy(reader, value.authority))
 				return false;
 			if (!IsStructurallyValidAuthoritativeTakeMoneyCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeTrapAnswer:
+		{
+			AuthoritativeTrapAnswerCommand value{};
+			std::uint8_t mine = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU32(value.item.slot) ||
+				!reader.readU32(value.item.incarnation) ||
+				!reader.readI32(value.grid) ||
+				!reader.readU8(mine) || mine > 1 ||
+				!reader.readU8(value.answer) ||
+				!reader.readU64(value.itemStateFingerprint) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			value.mine = mine != 0;
+			if (!IsStructurallyValidAuthoritativeTrapAnswerCommand(value)) return false;
 			command = value;
 			return true;
 		}

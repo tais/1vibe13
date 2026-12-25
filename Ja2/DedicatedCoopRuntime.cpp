@@ -38,6 +38,7 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopMineFlags.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -1441,6 +1442,33 @@ struct DedicatedCoopRuntime::Impl
 			lampsSize, burning.revision, lampsDeliveries);
 	}
 
+	// Stock's blue flags beside the mines the team has found, replicated to
+	// every campaign-ready peer as a full replacement.
+	bool publishMineFlags() noexcept
+	{
+		const char* diagnostic = CaptureDedicatedCoopMineFlags(mineFlagsCapture);
+		if (diagnostic && !lastMineFlagsDiagnostic)
+			std::fprintf(stderr, "[dedicated] mine flags unavailable: %s\n", diagnostic);
+		lastMineFlagsDiagnostic = diagnostic;
+		if (!mineFlagsLedger.observe(mineFlagsCapture))
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "mine-flags", "invalid mine flag observation");
+			return false;
+		}
+		const auto& standing = mineFlagsLedger.value();
+		if (mineFlagsEncodedRevision != standing.revision)
+		{
+			if (!CoopSession::EncodeCoopMineFlags(standing, mineFlagsBytes, mineFlagsSize))
+			{
+				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "mine-flags", "mine flag encoding failed");
+				return false;
+			}
+			mineFlagsEncodedRevision = standing.revision;
+		}
+		return queueCampaignEconomicObservation(CoopSession::CoopMineFlagsMessageName, mineFlagsBytes.data(),
+			mineFlagsSize, standing.revision, mineFlagsDeliveries);
+	}
+
 	// The stock message history (10.6), replicated to every campaign-ready peer
 	// as its newest lines. The bound observer fills the ledger as stock prints;
 	// the window is encoded once per revision.
@@ -2686,6 +2714,8 @@ struct DedicatedCoopRuntime::Impl
 			lastRevealedRoomsDiagnostic = nullptr;
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
+			mineFlagsLedger.clear(); mineFlagsDeliveries = {}; mineFlagsEncodedRevision = 0; mineFlagsSize = 0;
+			lastMineFlagsDiagnostic = nullptr;
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -2693,6 +2723,7 @@ struct DedicatedCoopRuntime::Impl
 				!conversationLedger.beginSession(epoch) || !messageLogLedger.beginSession(epoch)) return false;
 			if (!exitGridsLedger.beginSession(epoch)) return false;
 			if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;
+			if (!mineFlagsLedger.beginSession(epoch)) return false;
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			admissionConfigured = true;
@@ -3411,7 +3442,7 @@ struct DedicatedCoopRuntime::Impl
 			return finishSelfRetirementAtBoundary();
 		if (!reconcileCampaignPeersAndGateTactical()) return false;
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishMineFlags() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
 			!publishMessageLog() || !reconcileCampaignTimePeers() ||
 			!reconcileCampaignActionPeers() || !reconcileCampaignHirePeers() || !pumpCampaignInboundAndOutbound(runtime))
@@ -3419,7 +3450,7 @@ struct DedicatedCoopRuntime::Impl
 		// A resync in this FIFO can remove readiness too. Never auto-resume on
 		// reconnect or overwrite a native event pause on a later frame.
 		pauseStrategicTimeWithoutLeader();
-		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
+		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishMineFlags() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
 			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
 			return false;
@@ -3633,6 +3664,13 @@ struct DedicatedCoopRuntime::Impl
 	std::size_t lampsSize = 0;
 	std::uint64_t lampsEncodedRevision = 0;
 	const char* lastLampsDiagnostic = nullptr;
+	CoopSession::CoopMineFlagsLedger mineFlagsLedger;
+	CoopSession::CoopMineFlags mineFlagsCapture;
+	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> mineFlagsDeliveries{};
+	CoopSession::CoopMineFlagsBytes mineFlagsBytes{};
+	std::size_t mineFlagsSize = 0;
+	std::uint64_t mineFlagsEncodedRevision = 0;
+	const char* lastMineFlagsDiagnostic = nullptr;
 	std::uint32_t conversation = 0, lastConversation = 0;
 	CoopSession::PeerIdentity conversationInitiator{};
 	bool talkPanelWasOpen = false;

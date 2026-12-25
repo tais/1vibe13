@@ -466,6 +466,12 @@ void FullEngineCoopClientTransport::HandleLamps(
 	QueueFromCallback(message, context, InboundKind::Lamps);
 }
 
+void FullEngineCoopClientTransport::HandleMineFlags(
+	ja2::mp::net::SdlNetMessage* message, void* context)
+{
+	QueueFromCallback(message, context, InboundKind::MineFlags);
+}
+
 void FullEngineCoopClientTransport::HandleTacticalPreviewResult(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -712,6 +718,8 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveRevealedRooms(message.bytes.data(), message.size);
 		case InboundKind::Lamps:
 			return client_->receiveLamps(message.bytes.data(), message.size);
+		case InboundKind::MineFlags:
+			return client_->receiveMineFlags(message.bytes.data(), message.size);
 		case InboundKind::TacticalPreviewResult:
 			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::TravelPreviewResult:
@@ -867,6 +875,8 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleRevealedRooms, this) &&
 			transport_->RegisterMessage(CoopLampsMessageName,
 				&FullEngineCoopClientTransport::HandleLamps, this) &&
+			transport_->RegisterMessage(CoopMineFlagsMessageName,
+				&FullEngineCoopClientTransport::HandleMineFlags, this) &&
 			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
 				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignTravelPreviewResultMessageName,
@@ -940,6 +950,9 @@ bool FullEngineCoopClientTransport::validInbound(
 		case InboundKind::Lamps:
 			return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&
 				(size - CoopLampsHeaderWireSize) % CoopLampsUnitWireSize == 0;
+		case InboundKind::MineFlags:
+			return size >= CoopMineFlagsHeaderWireSize && size <= MaximumCoopMineFlagsWireSize &&
+				(size - CoopMineFlagsHeaderWireSize) % CoopMineFlagWireSize == 0;
 		case InboundKind::TacticalPreviewResult:
 			return size == CoopTacticalPreviewResultWireSize;
 		case InboundKind::TravelPreviewResult:

@@ -17,6 +17,13 @@ std::int32_t GroundItemGrid(const FullEngineCoopClientControllerView& view,
 		view.snapshot->dimensions().columns, view.snapshot->dimensions().rows);
 }
 
+// Somebody of the team has noticed a booby trap on this item in reach.
+bool KnownTrapIn(const CoopSession::CoopOwnerInventorySnapshot& inventory, TacticalWorldItemId item) noexcept
+{
+	return std::any_of(inventory.groundItems.begin(), inventory.groundItems.end(),
+		[&](const auto& entry) { return entry.id == item && entry.knownTrapped; });
+}
+
 bool SupportedInventorySwapSlot(std::uint16_t slot) noexcept
 {
 	// Everything a merc wears, holds or carries. Native placement and projected
@@ -1780,8 +1787,75 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpAtFeet(
 	}
 	askedItem_ = {selectedActor_, grid, inventory->worldGeneration, inventory->inventoryRevision,
 		next.valid() ? next : first};
+	reachedItem_ = trappedItem_ = {};
+	if (KnownTrapIn(*inventory, askedItem_.item))
+	{
+		trappedItem_ = askedItem_;
+		return {};
+	}
+	reachedItem_ = askedItem_;
 	return {selectedActor_, CoopSession::PickupWorldItemTacticalIntent{askedItem_.item,
 		CoopSession::PickupWorldItemAutoPlaceSlot, inventory->inventoryRevision}, true};
+}
+
+bool FullEngineCoopClientController::trapQuestion(const FullEngineCoopClientControllerView& view) noexcept
+{
+	const auto* inventory = ready(view) ? view.inventoryFor(selectedActor_) : nullptr;
+	const auto current = [&](const AskedItem& asked) noexcept {
+		return inventory != nullptr && asked.actor == selectedActor_ && asked.world == inventory->worldGeneration;
+	};
+	if (reachedItem_.item.valid())
+	{
+		if (!current(reachedItem_)) reachedItem_ = {};
+		// The first news about what this merc carries and can reach says what
+		// became of it: taken, gone off, or a trap they noticed in time.
+		else if (inventory->inventoryRevision != reachedItem_.revision)
+		{
+			if (KnownTrapIn(*inventory, reachedItem_.item)) trappedItem_ = reachedItem_;
+			reachedItem_ = {};
+		}
+	}
+	if (trappedItem_.item.valid() && (!current(trappedItem_) || !KnownTrapIn(*inventory, trappedItem_.item)))
+		trappedItem_ = {};
+	return trappedItem_.item.valid() && actionsEnabled(view);
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::answerTrapQuestion(
+	const FullEngineCoopClientControllerView& view, bool yes) noexcept
+{
+	synchronize(view);
+	const bool standing = trapQuestion(view);
+	const AskedItem asked = trappedItem_;
+	trappedItem_ = {};
+	if (!standing || !yes) return {};
+	return {selectedActor_, CoopSession::TrapAnswerTacticalIntent{asked.grid, asked.item,
+		CoopSession::TrapAnswerDisarm}, true};
+}
+
+bool FullEngineCoopClientController::flaggedMineInReach(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept
+{
+	if (!actionsEnabled(view) || transferringInventory() || pickingUpInventory() ||
+		(inventoryOpen_ && inventorySourceSlot_ != 0xffff)) return false;
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (actor == nullptr || inventory == nullptr || grid < 0 || inventory->groundGrid != actor->grid ||
+		inventory->groundLevel != actor->level) return false;
+	using Reach = CoopSession::CoopGroundReach;
+	for (const Reach reach : {Reach::OwnTile, Reach::North, Reach::East, Reach::South, Reach::West})
+		if ((inventory->minesInReach & (1u << static_cast<unsigned>(reach))) != 0 &&
+			CoopSession::CoopGroundReachGrid(inventory->groundGrid, reach, view.snapshot->dimensions().columns,
+				view.snapshot->dimensions().rows) == grid) return true;
+	return false;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::answerMine(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::uint8_t answer) noexcept
+{
+	synchronize(view);
+	if (!flaggedMineInReach(view, grid) || answer < CoopSession::TrapAnswerDisarm ||
+		answer > CoopSession::TrapAnswerBlowUp) return {};
+	return {selectedActor_, CoopSession::TrapAnswerTacticalIntent{grid, {}, answer}, true};
 }
 
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(

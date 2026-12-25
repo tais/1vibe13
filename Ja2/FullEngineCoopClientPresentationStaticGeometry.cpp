@@ -499,6 +499,7 @@ void FullEngineCoopClientPresentationStaticGeometry::rollback() noexcept
 	loaded_ = false;
 	structuresLeftOut_ = 0;
 	lamps_ = {};
+	mineFlags_.clear();
 }
 
 void FullEngineCoopClientPresentationStaticGeometry::teardown() noexcept
@@ -631,6 +632,50 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLamps(
 		return Result::NotLoaded;
 	lamps_ = lamps;
 	return drawLamps() ? Result::Success : Result::RendererInitializationFailure;
+}
+
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeMineFlags(
+	const CoopSession::CoopMineFlags& flags) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	const auto columns = static_cast<std::uint16_t>(WORLD_COLS);
+	bool changed = false;
+	try
+	{
+		mineFlags_.reserve(mineFlags_.size() + flags.count);
+		for (std::size_t index = 0; index < mineFlags_.size();)
+		{
+			if (CoopSession::CoopMineFlagAt(flags, mineFlags_[index], columns))
+			{
+				++index;
+				continue;
+			}
+			RemoveStructForStaticPresentation(mineFlags_[index], BLUEFLAG_GRAPHIC);
+			mineFlags_[index] = mineFlags_.back();
+			mineFlags_.pop_back();
+			changed = true;
+		}
+		for (std::size_t index = 0; index < flags.count; ++index)
+		{
+			const CoopSession::CoopMineFlag& flag = flags.flags[index];
+			const std::int32_t grid = static_cast<std::int32_t>(flag.row) * WORLD_COLS + flag.column;
+			if (flag.column >= WORLD_COLS || flag.row >= WORLD_ROWS || TileIsOutOfBounds(grid) ||
+				std::find(mineFlags_.begin(), mineFlags_.end(), grid) != mineFlags_.end()) continue;
+			// Stock's AddBlueFlag. Where something else stands in the way the
+			// authority's own flag did not come up either.
+			LEVELNODE* const node = AddStructToTailForStaticPresentation(grid, BLUEFLAG_GRAPHIC);
+			if (node == nullptr) continue;
+			node->uiFlags |= LEVELNODE_SHOW_THROUGH;
+			mineFlags_.push_back(grid);
+			changed = true;
+		}
+	}
+	catch (...) { return Result::LayerInsertionFailure; }
+	if (changed) SetRenderFlags(RENDER_FLAG_FULL);
+	return Result::Success;
 }
 
 bool FullEngineCoopClientPresentationStaticGeometry::drawLamps() const noexcept

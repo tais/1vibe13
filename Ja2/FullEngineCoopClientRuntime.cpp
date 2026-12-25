@@ -1634,6 +1634,13 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.lamps = lamps;
+	const CoopSession::CoopMineFlags* const mineFlags = client.mineFlags();
+	if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&
+		committed.epoch() == client.acceptedState().worldGeneration &&
+		CoopSession::CoopMineFlagsBoundTo(*mineFlags, client.sessionEpoch(),
+			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
+			committed.sector().z))
+		output.mineFlags = mineFlags;
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();

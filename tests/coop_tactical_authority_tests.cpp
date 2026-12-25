@@ -212,6 +212,11 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 		return taken->slot == other.slot && taken->amount == other.amount &&
 			taken->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
+	if (const auto* trap = std::get_if<TrapAnswerTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<TrapAnswerTacticalIntent>(right.payload);
+		return trap->grid == other.grid && trap->item == other.item && trap->answer == other.answer;
+	}
 	if (const auto* tile = std::get_if<FireAtTileTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<FireAtTileTacticalIntent>(right.payload);
@@ -420,7 +425,7 @@ void TestIntentCodec()
 		TacticalIntentPayload payload;
 		std::size_t wireSize;
 	};
-	const std::array<PayloadCase, 30> payloads{{
+	const std::array<PayloadCase, 32> payloads{{
 		{MoveTacticalIntent{12, 3, false}, 79},
 		{FaceTacticalIntent{7}, 73},
 		{StanceTacticalIntent{TacticalIntentStance::Prone}, 73},
@@ -453,7 +458,9 @@ void TestIntentCodec()
 		{UnloadGunTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{DepositMoneyTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{TakeMoneyTacticalIntent{5, 0x01020304u / 10 * 10, 0x0807060504030201ull}, 86},
-		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86}}};
+		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86},
+		{TrapAnswerTacticalIntent{0x04030201, {}, TrapAnswerBlowUp}, 85},
+		{TrapAnswerTacticalIntent{0x04030201, {0x04030201, 0x08070605}, TrapAnswerDisarm}, 85}}};
 	for (const PayloadCase& payloadCase : payloads)
 	{
 		TacticalIntent candidate = intent;
@@ -468,6 +475,17 @@ void TestIntentCodec()
 		CHECK(DecodeTacticalIntent(candidateBytes, output) ==
 			TacticalIntentCodecResult::Success && SameIntent(candidate, output),
 			"every closed intent payload round trips");
+	}
+	for (const TrapAnswerTacticalIntent& answer : {TrapAnswerTacticalIntent{-1, {}, TrapAnswerDisarm},
+		TrapAnswerTacticalIntent{7, {}, 0}, TrapAnswerTacticalIntent{7, {}, 5},
+		TrapAnswerTacticalIntent{7, {3, 0}, TrapAnswerDisarm}, TrapAnswerTacticalIntent{7, {3, 1}, TrapAnswerInspect},
+		TrapAnswerTacticalIntent{7, {3, 1}, 0}})
+	{
+		TacticalIntent candidate = intent;
+		candidate.payload = answer;
+		std::vector<std::uint8_t> refused;
+		CHECK(EncodeTacticalIntent(candidate, refused) == TacticalIntentCodecResult::Invalid,
+			"a mine takes one of stock's four answers, an item's trap only the disarm");
 	}
 	TacticalIntent attackIntent = intent;
 	attackIntent.payload = AimedFirearmAttackTacticalIntent{

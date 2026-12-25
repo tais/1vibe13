@@ -623,6 +623,21 @@ bool DedicatedCoopTacticalHost::translate(
 			command = prepared;
 		}
 		else if constexpr (std::is_same<Payload,
+			CoopSession::TrapAnswerTacticalIntent>::value)
+		{
+			AuthoritativeTrapAnswerCommand prepared{};
+			const DedicatedCoopApproach answer = liveState_->legacyNetworkingActive() ? DedicatedCoopApproach::Refused :
+				liveState_->prepareTrapAnswer(intent.actor, payload.grid, payload.item, payload.answer, prepared);
+			if (answer != DedicatedCoopApproach::Ready)
+			{
+				reason = answer == DedicatedCoopApproach::TooFewPoints ?
+					CoopTacticalIntentReceiptReason::NotEnoughPoints : CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
 			CoopSession::FireAtTileTacticalIntent>::value)
 		{
 			AuthoritativeFireAtTileCommand prepared{};
@@ -791,6 +806,15 @@ bool DedicatedCoopTacticalHost::translate(
 			if (!liveState_->preparePickupWorldItem(intent.actor, payload.item,
 					payload.destinationSlot, payload.expectedInventoryRevision, prepared))
 			{
+				// Something is on it that nobody has noticed: the merc reaches for it
+				// as in stock, and sees the trap or sets it off.
+				AuthoritativeTrapAnswerCommand trap{};
+				if (liveState_->prepareTrapAnswer(intent.actor, -1, payload.item,
+						AuthoritativeTrapTouch, trap) == DedicatedCoopApproach::Ready)
+				{
+					command = trap;
+					return;
+				}
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;

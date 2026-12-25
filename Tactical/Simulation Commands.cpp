@@ -914,8 +914,9 @@ namespace
 		return nullptr;
 	}
 
+	// `trapped`: the object itself, not what is on or in it, may carry a booby trap.
 	std::uint64_t CaptureOrdinaryInventoryObjectAtDepth(const OBJECTTYPE& object, unsigned depth,
-		unsigned gearDepth = 0) noexcept
+		unsigned gearDepth = 0, bool trapped = false) noexcept
 	{
 		if (!object.exists())
 			return IsCanonicalEmptyInventoryObject(object) ? 1 : 0;
@@ -923,7 +924,8 @@ namespace
 			object.usItem == SWITCH || object.usItem == ACTION_ITEM || object.usItem == OWNERSHIP ||
 			object.ubNumberOfObjects == 0 || object.objectStack.size() != object.ubNumberOfObjects ||
 			(object.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED |
-				OBJECT_DISABLED_BOMB | OBJECT_ALARM_TRIGGER)) != 0)
+				OBJECT_DISABLED_BOMB | OBJECT_ALARM_TRIGGER) &
+				(trapped ? ~OBJECT_KNOWN_TO_BE_TRAPPED : ~0)) != 0)
 			return 0;
 		const UINT32 itemClass = Item[object.usItem].usItemClass;
 		switch (itemClass)
@@ -948,7 +950,9 @@ namespace
 		{
 			const ObjectData& data = stack.data;
 			const bool filledGear = itemClass == IC_LBEGEAR && data.lbe.bLBE == -1;
-			if (data.bTrap != 0 || !std::isfinite(data.bTemperature) ||
+			// Stock reads the trap of the first object of a stack only.
+			const bool allowedTrap = trapped && data.bTrap > 0 && &stack == &object.objectStack.front();
+			if ((data.bTrap != 0 && !allowedTrap) || !std::isfinite(data.bTemperature) ||
 				stack.attachments.size() > MAX_ATTACHMENTS || (data.gun.ubGunAmmoType == UINT8_MAX && !filledGear))
 				return 0; // Only load-bearing gear can hold something.
 			if (gunLike)
@@ -1000,6 +1004,14 @@ namespace
 	std::uint64_t CaptureOrdinaryInventoryObject(const OBJECTTYPE& object) noexcept
 	{
 		return CaptureOrdinaryInventoryObjectAtDepth(object, 0);
+	}
+
+	// An object that is ordinary but for the booby trap on it: stock shows it like
+	// any other, and only a merc who reaches for it finds the trap.
+	std::uint64_t CaptureTrappedInventoryObject(const OBJECTTYPE& object) noexcept
+	{
+		return object.exists() && !object.objectStack.empty() && object.objectStack.front().data.bTrap > 0
+			? CaptureOrdinaryInventoryObjectAtDepth(object, 0, 0, true) : 0;
 	}
 
 	bool InventorySwapPoseReady(const TacticalActor& actor) noexcept
@@ -1617,8 +1629,12 @@ namespace
 		return ItemTileContainer::None;
 	}
 
+	// What lies there with a booby trap can be seen, but a pickup does not take it:
+	// the merc who reaches for it first has to deal with the trap.
+	enum class GroundTraps : std::uint8_t { Refused, Shown };
 	bool CaptureOrdinaryGroundItemPool(TacticalWorldItemId itemId, WORLDITEM*& item,
-		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint) noexcept
+		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint,
+		GroundTraps traps = GroundTraps::Refused) noexcept
 	{
 		item = nullptr;
 		itemPool = nullptr;
@@ -1636,7 +1652,9 @@ namespace
 				WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT)) != 0 || !selected->object.exists() ||
 			selected->object.usItem == SWITCH || selected->object.usItem == ACTION_ITEM ||
 			selected->object.usItem == OWNERSHIP) return false;
-		const std::uint64_t objectState = CaptureOrdinaryInventoryObject(selected->object);
+		std::uint64_t objectState = CaptureOrdinaryInventoryObject(selected->object);
+		if (objectState == 0 && traps == GroundTraps::Shown)
+			objectState = CaptureTrappedInventoryObject(selected->object);
 		if (objectState == 0) return false;
 		ITEM_POOL* pool = nullptr;
 		if (!GetItemPool(selected->sGridNo, &pool, selected->ubLevel)) return false;
@@ -1692,7 +1710,8 @@ namespace
 	}
 
 	bool CaptureGroundPickupPool(TacticalActor& actor, TacticalWorldItemId itemId,
-		WORLDITEM*& item, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint) noexcept
+		WORLDITEM*& item, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint,
+		GroundTraps traps = GroundTraps::Refused) noexcept
 	{
 		item = nullptr;
 		objectFingerprint = poolFingerprint = 0;
@@ -1703,7 +1722,7 @@ namespace
 			selected->ubLevel != actor.position().level() ||
 			!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;
 		ITEM_POOL* selectedPool = nullptr;
-		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint);
+		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint, traps);
 	}
 
 	bool BelongsToSomebody(const WORLDITEM& item) noexcept
@@ -2941,6 +2960,66 @@ namespace
 		}
 		OBJECTTYPE taken;
 		return CreateMoney(command.amount, &taken) && MoneyFits(*soldier, command.destinationSlot, taken) ? soldier : nullptr;
+	}
+
+	// The bomb under a blue flag, as a trap answer names it. Only a flag makes it
+	// known; the merc's own floor decides which of two floors it is on.
+	WORLDITEM* FlaggedMine(INT32 grid, INT8 level) noexcept
+	{
+		if (!BlueFlagStandsOn(grid)) return nullptr;
+		const INT32 index = FindWorldItemForBombInGridNo(grid, level);
+		return index >= 0 && static_cast<std::size_t>(index) < gWorldItems.size() &&
+			gWorldItems[index].fExists && gWorldItems[index].object.exists() ? &gWorldItems[index] : nullptr;
+	}
+
+	std::uint64_t CaptureMineState(const WORLDITEM& mine) noexcept
+	{
+		std::uint64_t fingerprint = 1469598103934665603ull;
+		MixTraversalState(fingerprint, mine.object.usItem);
+		MixTraversalState(fingerprint, mine.object.ubNumberOfObjects);
+		MixTraversalState(fingerprint, mine.object.fFlags);
+		if (!mine.object.objectStack.empty())
+			MixInventoryObjectData(fingerprint, mine.object.objectStack.front().data);
+		return fingerprint != 0 ? fingerprint : 1;
+	}
+
+	// Stock's boxes for a mine and for a booby trap, answered by an exact settled
+	// co-op merc who stands at it; `tooFewPoints` when only the points are missing.
+	TacticalActor* ResolveAuthoritativeTrapAnswer(const AuthoritativeTrapAnswerCommand& command, bool& tooFewPoints)
+	{
+		tooFewPoints = false;
+		if (!IsStructurallyValidAuthoritativeTrapAnswerCommand(command) || gpItemPointer != nullptr) return nullptr;
+		TacticalActor* const merc = ResolveMoneyMerc(command);
+		if (!merc || AM_AN_EPC(merc) || merc->vitals().health() < CONSCIOUSNESS || TileIsOutOfBounds(command.grid) ||
+			!ItemPoolWithinReach(merc, command.grid)) return nullptr;
+		WORLDITEM* const item = ResolveJa2TacticalWorldItem(command.item);
+		if (!item || item->sGridNo != command.grid || item->ubLevel != merc->position().level()) return nullptr;
+		INT32 points = GetAPsToDisarmMine(merc), breath = APBPConstants[BP_DISARM_MINE];
+		if (command.mine)
+		{
+			if (FlaggedMine(command.grid, merc->position().level()) != item ||
+				CaptureMineState(*item) != command.itemStateFingerprint) return nullptr;
+			const INT32 share = command.answer == AuthoritativeTrapDisarm ? 1 :
+				command.answer == AuthoritativeTrapBlowUp ? 4 : 2;
+			points /= share;
+			breath /= share;
+		}
+		else
+		{
+			WORLDITEM* selected = nullptr;
+			std::uint64_t objectState = 0, poolState = 0;
+			UINT16 cost = 0;
+			if (!CaptureGroundPickupPool(*merc, command.item, selected, objectState, poolState, GroundTraps::Shown) ||
+				selected != item || objectState != command.itemStateFingerprint ||
+				CaptureTrappedInventoryObject(item->object) != objectState ||
+				((item->object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0) != (command.answer == AuthoritativeTrapDisarm) ||
+				!PickupFromHere(*merc, item->sGridNo, cost) || cost == 0 || cost > INT16_MAX) return nullptr;
+			// Reaching for the item takes what a pickup needs; stock charges it only
+			// for what the merc then has.
+			if (command.answer == AuthoritativeTrapTouch) { points = cost; breath = 0; }
+		}
+		tooFewPoints = !EnoughPoints(merc, static_cast<INT16>(points), breath, FALSE);
+		return tooFewPoints ? nullptr : merc;
 	}
 
 	// The stock shot of an exact idle co-op merc's weapon in hand at a tile: the aimed
@@ -4474,6 +4553,31 @@ namespace
 				}
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+			{
+				bool tooFewPoints = false;
+				TacticalActor* const soldier = ResolveAuthoritativeTrapAnswer(value, tooFewPoints);
+				if (!soldier) return CommandDisposition::Discard;
+				try
+				{
+					const std::array<UINT16, 2> hands = CoopHandItems(*soldier);
+					const INT32 item = static_cast<INT32>(value.item.slot);
+					if (value.answer == AuthoritativeTrapTouch) (void)ReachForBoobyTrap(soldier, item);
+					else if (!AnswerTrapForPlayer(soldier, item, value.mine, value.answer))
+						return CommandDisposition::Discard;
+					// An explosion does its harm in later frames; the merc is still here.
+					if (ResolveJa2TacticalEntity(value.soldier) == soldier) CompleteAutoPlacedHands(*soldier, hands);
+					if (!IsJa2TacticalWorldIntegrityValid() || gpItemPointer != nullptr)
+						throw std::runtime_error("trap answer failed after mutation");
+					return CommandDisposition::Applied;
+				}
+				catch (...)
+				{
+					MarkJa2TacticalWorldIntegrityFailure();
+					throw;
+				}
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
@@ -5634,9 +5738,10 @@ bool CaptureCoopPickupGroundItem(TacticalEntityId actor, TacticalWorldItemId ite
 	if (!live) return false;
 	WORLDITEM* selected = nullptr;
 	std::uint64_t objectState = 0, poolState = 0;
-	if (!CaptureGroundPickupPool(*live, item, selected, objectState, poolState)) return false;
+	if (!CaptureGroundPickupPool(*live, item, selected, objectState, poolState, GroundTraps::Shown)) return false;
 	output = TacticalCoopGroundItemCandidate{item, selected->sGridNo,
-		static_cast<std::int8_t>(selected->ubLevel), objectState};
+		static_cast<std::int8_t>(selected->ubLevel), objectState,
+		(selected->object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0};
 	return true;
 }
 
@@ -5655,7 +5760,7 @@ bool CaptureCoopNearbyLootItem(TacticalEntityId actor, TacticalWorldItemId item,
 	WORLDITEM* checkedItem = nullptr;
 	ITEM_POOL* selectedPool = nullptr;
 	std::uint64_t objectState = 0, poolState = 0;
-	if (!CaptureOrdinaryGroundItemPool(item, checkedItem, selectedPool, objectState, poolState) ||
+	if (!CaptureOrdinaryGroundItemPool(item, checkedItem, selectedPool, objectState, poolState, GroundTraps::Shown) ||
 		((selectedPool->usFlags & WORLD_ITEM_DONTRENDER) != 0 &&
 			ContainerOnTile(checkedItem->sGridNo, checkedItem->ubLevel) != ItemTileContainer::Open)) return false;
 	output = TacticalCoopGroundItemCandidate{item, checkedItem->sGridNo,
@@ -5680,7 +5785,7 @@ TacticalContainerContents CaptureCoopContainerContents(std::int32_t grid) noexce
 		ITEM_POOL* itemPool = nullptr;
 		std::uint64_t objectState = 0, poolState = 0;
 		if (CaptureOrdinaryGroundItemPool(GetJa2TacticalWorldItemDirectory().identity(
-				static_cast<std::uint32_t>(pool->iItemIndex)), item, itemPool, objectState, poolState))
+				static_cast<std::uint32_t>(pool->iItemIndex)), item, itemPool, objectState, poolState, GroundTraps::Shown))
 			return TacticalContainerContents::Takeable;
 		contents = TacticalContainerContents::NotForCoop;
 	}
@@ -5883,6 +5988,37 @@ bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t s
 		return true;
 	}
 	catch (...) { return false; }
+}
+
+DedicatedCoopApproach PrepareAuthoritativeTrapAnswerCommand(TacticalEntityId actor, std::int32_t grid,
+	TacticalWorldItemId item, std::uint8_t answer, AuthoritativeTrapAnswerCommand& output) noexcept
+{
+	try
+	{
+		TacticalActor* const live = ResolveLiveCommandActor(actor);
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!live || !identity) return DedicatedCoopApproach::Refused;
+		AuthoritativeTrapAnswerCommand prepared;
+		prepared.soldier = actor;
+		prepared.answer = answer;
+		prepared.mine = !item.valid();
+		const WORLDITEM* const target = prepared.mine
+			? FlaggedMine(grid, live->position().level()) : ResolveJa2TacticalWorldItem(item);
+		if (!target) return DedicatedCoopApproach::Refused;
+		prepared.item = prepared.mine ? GetJa2TacticalWorldItemDirectory().identity(
+			static_cast<std::uint32_t>(target - gWorldItems.data())) : item;
+		prepared.grid = target->sGridNo;
+		prepared.itemStateFingerprint = prepared.mine
+			? CaptureMineState(*target) : CaptureTrappedInventoryObject(target->object);
+		prepared.expectedWorldGeneration = identity.worldGeneration;
+		prepared.expectedTurnSerial = identity.serial;
+		bool tooFewPoints = false;
+		if (ResolveAuthoritativeTrapAnswer(prepared, tooFewPoints) != live)
+			return tooFewPoints ? DedicatedCoopApproach::TooFewPoints : DedicatedCoopApproach::Refused;
+		output = prepared;
+		return DedicatedCoopApproach::Ready;
+	}
+	catch (...) { return DedicatedCoopApproach::Refused; }
 }
 
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
@@ -6205,12 +6341,12 @@ DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	if (!merc || !CoopGroundProjectionActorReady(*merc) || !gubWorldMovementCosts || AM_AN_EPC(merc) ||
 		TileIsOutOfBounds(lootGrid) || static_cast<UINT32>(lootGrid) >= GetWorldTileMapSize() ||
 		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopApproach::Refused;
-	// Only to something this merc could take there: the tile itself stays
-	// blocked for every other walk.
+	// Only to something this merc could take there, or to a mine under its flag:
+	// the tile itself stays blocked for every other walk.
 	ITEM_POOL* pool = nullptr;
 	GetItemPool(lootGrid, &pool, static_cast<UINT8>(merc->position().level()));
 	const std::size_t maximum = std::min<std::size_t>(guiNumWorldItems, gWorldItems.size());
-	bool offered = false;
+	bool offered = FlaggedMine(lootGrid, merc->position().level()) != nullptr;
 	for (std::size_t count = 0; pool && !offered; pool = pool->pNext)
 	{
 		if (++count > maximum || pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum)
@@ -6270,7 +6406,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
 			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
 			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value ||
-			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value ||
+			std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -6465,6 +6602,13 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			{
 				return IsStructurallyValidAuthoritativeTakeMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+			{
+				if (!IsStructurallyValidAuthoritativeTrapAnswerCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
+					return SimulationCommandDomainError::InvalidActor;
+				return TileIsOutOfBounds(value.grid)
+					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{

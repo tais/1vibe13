@@ -389,7 +389,7 @@ void TestNearbyLootMarkers()
 			EncodeCoopOwnerInventorySnapshot(bad, output) == CoopInventoryCodecResult::Invalid && output == bytes,
 			"nearby scope/floor/order/cap/truncation errors reject transactionally");
 	}
-	for (std::size_t offset : {std::size_t(73), std::size_t(74), std::size_t(75), std::size_t(76),
+	for (std::size_t offset : {std::size_t(73), std::size_t(74),
 		std::size_t(77), std::size_t(78), std::size_t(79), std::size_t(132)})
 	{
 		auto bad = bytes;
@@ -422,6 +422,50 @@ void TestNearbyLootMarkers()
 	geometry.groundGrid = 160*160;
 	CHECK(!IsValidCoopNearbyLootGeometry(geometry,160,160), "known ground origin itself must occupy current map");
 }
+}
+// The team knows of a trap on an item, a flagged mine lies beside the merc, and
+// what a disarm costs them: also bytes that were always zero before.
+void TestKnownTrapsAndMines()
+{
+	auto original = Snapshot();
+	original.groundGrid = 20 * 160 + 20;
+	original.groundLevel = 0;
+	original.groundItems = {{{0x08070605, 0x0c0b0a09},
+		{0, 45, 2, 93, CoopInventorySlotSupport::OrdinarySwappable,
+			CoopInventoryStatusKind::MedicalKitPoints, 170}, CoopGroundReach::South}};
+	auto known = original;
+	known.groundItems[0].knownTrapped = true;
+	known.disarmPoints = 12;
+	known.minesInReach = 0x1f;
+	std::vector<std::uint8_t> bytes, plain;
+	CoopOwnerInventorySnapshot decoded;
+	CHECK(EncodeCoopOwnerInventorySnapshot(original, plain) == CoopInventoryCodecResult::Success &&
+		EncodeCoopOwnerInventorySnapshot(known, bytes) == CoopInventoryCodecResult::Success && bytes.size() == plain.size() &&
+		plain[75] == 0 && plain[76] == 0 && plain[145] == 3 && bytes[75] == 12 && bytes[76] == 0x1f && bytes[145] == 11 &&
+		DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
+		decoded == known && decoded != original && decoded.groundItems[0].reach == CoopGroundReach::South,
+		"a noticed trap, a mine in reach and the price of a disarm travel in bytes that were spare");
+	for (unsigned field = 0; field < 3; ++field)
+	{
+		auto one = original;
+		if (field == 0) one.groundItems[0].knownTrapped = true;
+		else if (field == 1) one.disarmPoints = 1;
+		else one.minesInReach = 1;
+		CHECK(one != original, "each of them alone makes another snapshot");
+	}
+	auto bad = bytes;
+	bad[76] = 0x20;
+	decoded = original;
+	CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
+		decoded == original, "a mine on no side of the merc is refused");
+	auto nowhere = Snapshot();
+	nowhere.minesInReach = 1;
+	CHECK(EncodeCoopOwnerInventorySnapshot(nowhere, bytes) == CoopInventoryCodecResult::Invalid,
+		"nor does a merc without a tile stand beside one");
+	bad = plain;
+	bad[CoopOwnerInventoryHeaderWireSize + 9] = 8;
+	CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid,
+		"what a merc carries has no known trap");
 }
 int main()
 {
@@ -530,6 +574,7 @@ int main()
 	TestTypedMetrics();
 	TestGroundItems();
 	TestNearbyLootMarkers();
+	TestKnownTrapsAndMines();
 	std::printf("owner inventory protocol: %s\n", failures == 0 ? "PASS" : "FAIL");
 	return failures == 0 ? 0 : 1;
 }

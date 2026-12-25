@@ -203,6 +203,14 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept = 0;
+	// An answer to a flagged mine (`grid`, no item) or to the booby trap on an item
+	// within reach; AuthoritativeTrapTouch reaches for one nobody has noticed.
+	virtual DedicatedCoopApproach prepareTrapAnswer(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		TacticalWorldItemId item,
+		std::uint8_t answer,
+		AuthoritativeTrapAnswerCommand& command) const noexcept = 0;
 	virtual bool prepareFireAtTile(
 		TacticalEntityId actor,
 		std::int32_t grid,
@@ -368,6 +376,12 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept override;
+	DedicatedCoopApproach prepareTrapAnswer(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		TacticalWorldItemId item,
+		std::uint8_t answer,
+		AuthoritativeTrapAnswerCommand& command) const noexcept override;
 	bool collectControllableActors(
 		DedicatedCoopTacticalActorList& actors,
 		std::size_t& count) const noexcept override;

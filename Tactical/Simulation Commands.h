@@ -210,6 +210,9 @@ struct TacticalCoopGroundItemCandidate
 	std::int32_t grid = -1;
 	std::int8_t level = -1;
 	std::uint64_t objectStateFingerprint = 0;
+	// Somebody of the team has noticed the booby trap on it. One nobody has
+	// noticed is for the server's log at most, never for a client.
+	bool knownTrapped = false;
 };
 
 // Read-only projection of one exact visible, neutral, ordinary ground item on
@@ -249,6 +252,11 @@ bool PrepareAuthoritativeDepositMoneyCommand(TacticalEntityId actor, std::uint8_
 // money in a slot of a settled co-op merc, into the first free place it fits.
 bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint32_t amount,
 	AuthoritativeTakeMoneyCommand& output) noexcept;
+// A settled co-op merc's answer to the mine under the blue flag on `grid` (no
+// item), or to the booby trap on an exact item within reach: AuthoritativeTrapDisarm
+// for a noticed one, AuthoritativeTrapTouch while nobody has noticed it.
+DedicatedCoopApproach PrepareAuthoritativeTrapAnswerCommand(TacticalEntityId actor, std::int32_t grid,
+	TacticalWorldItemId item, std::uint8_t answer, AuthoritativeTrapAnswerCommand& output) noexcept;
 // The stock shot of an idle co-op merc's hand gun at a tile, with an aim level.
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
 	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept;

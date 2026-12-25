@@ -998,7 +998,7 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {}; lamps_ = {};
+	revealedRooms_ = {}; lamps_ = {}; mineFlags_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1120,7 +1120,7 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {}; lamps_ = {};
+	revealedRooms_ = {}; lamps_ = {}; mineFlags_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1200,7 +1200,7 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	campaignGroups_ = {}; campaignTeam_ = {}; campaignMap_ = {};
 	campaignEconomy_ = {}; campaignAimQuotes_ = {}; conversation_ = {}; messageLog_ = {};
 	if (exitGrids_) ResetCoopExitGrids(*exitGrids_);
-	revealedRooms_ = {}; lamps_ = {};
+	revealedRooms_ = {}; lamps_ = {}; mineFlags_ = {};
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
 	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
@@ -1475,6 +1475,27 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveLamps(const std::uint8_t
 		 (candidate.revision == lamps_.revision && !SameCoopLampsContent(candidate, lamps_)))))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 	lamps_ = candidate;
+	return FullEngineCoopClientResult::Success;
+}
+
+const CoopMineFlags* FullEngineCoopClient::mineFlags() const noexcept
+{
+	return mineFlags_.sessionEpoch == sessionEpoch_ && mineFlags_.revision ? &mineFlags_ : nullptr;
+}
+
+FullEngineCoopClientResult FullEngineCoopClient::receiveMineFlags(const std::uint8_t* bytes, std::size_t size) noexcept
+{
+	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ ||
+		(state_ != FullEngineCoopClientState::AwaitingBaseline && state_ != FullEngineCoopClientState::Active &&
+		 state_ != FullEngineCoopClientState::ResyncRequired && state_ != FullEngineCoopClientState::Retiring))
+		return FullEngineCoopClientResult::InvalidState;
+	CoopMineFlags candidate;
+	// Revisions only move forward; an equal revision must carry equal flags.
+	if (!DecodeCoopMineFlags(bytes, size, candidate) || candidate.sessionEpoch != sessionEpoch_ ||
+		(mineFlags_.sessionEpoch == sessionEpoch_ && (candidate.revision < mineFlags_.revision ||
+		 (candidate.revision == mineFlags_.revision && !SameCoopMineFlagsContent(candidate, mineFlags_)))))
+		return fail(FullEngineCoopClientResult::InvalidMessage);
+	mineFlags_ = candidate;
 	return FullEngineCoopClientResult::Success;
 }
 

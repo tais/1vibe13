@@ -78,6 +78,9 @@ struct CoopGroundItemSummary
 	// Dense list index, not a native item slot. Only supported ordinary objects.
 	CoopInventorySlotSummary summary;
 	CoopGroundReach reach = CoopGroundReach::OwnTile;
+	// Somebody of the team has noticed a booby trap on it: stock asks before a
+	// merc touches it. A trap nobody has noticed is never told.
+	bool knownTrapped = false;
 };
 // The tile an item in reach lies on, or -1 outside a map of this size.
 std::int32_t CoopGroundReachGrid(std::int32_t groundGrid, CoopGroundReach reach,
@@ -123,6 +126,12 @@ struct CoopOwnerInventorySnapshot
 	std::vector<CoopGroundItemSummary> groundItems;
 	std::vector<CoopNearbyLootMarker> nearbyLoot;
 	bool nearbyLootTruncated = false;
+	// The points stock asks of this merc to disarm a mine or a booby trap
+	// (GetAPsToDisarmMine), for the numbers on its box.
+	std::uint8_t disarmPoints = 0;
+	// Where a flagged mine lies that this merc can work on from here: a bit per
+	// CoopGroundReach.
+	std::uint8_t minesInReach = 0;
 };
 
 bool operator==(const CoopOwnerInventorySnapshot& left,

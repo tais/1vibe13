@@ -5,6 +5,9 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopMineFlags.h"
+#include "World Items.h"
+#include "TileDat.h"
 #include "lighting.h"
 #include "Render Fun.h"
 #include "GameContext.h"
@@ -103,6 +106,54 @@ void LampsThatBurn()
 	CHECK(CaptureDedicatedCoopLamps(*lamps) == nullptr && lamps->loaded && !lamps->count && !lamps->shapeCount,
 		"no lamp burns");
 	for (INT32 i = 0; i < 3; ++i) pLightNames[First + i] = nullptr;
+}
+
+// The flags beside the mines the team found: not a mine nobody has seen, not one
+// that has only stock's mark (militia's, the team's own, a flag taken away), not a
+// roof, and nothing where the bomb is gone.
+void MinesUnderAFlag(INT32 tile)
+{
+	const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
+	auto savedItems = std::move(gWorldItems);
+	const UINT32 savedCount = guiNumWorldItems, savedBombs = guiNumWorldBombs;
+	WORLDBOMB* const savedBombList = gWorldBombs;
+	const INT32 tiles[] = {tile + 7, tile + 2, tile + 3, tile + 4, tile + 5, tile + 7};
+	gWorldItems.clear(); gWorldItems.resize(6); guiNumWorldItems = 6;
+	std::vector<WORLDBOMB> bombs(6);
+	gWorldBombs = bombs.data(); guiNumWorldBombs = 6;
+	std::vector<LEVELNODE> flag(6);
+	LEVELNODE* saved[6];
+	UINT32 savedFlags[6];
+	for (int at = 0; at < 6; ++at)
+	{
+		gWorldItems[at].fExists = TRUE; gWorldItems[at].sGridNo = tiles[at]; gWorldItems[at].ubLevel = 0;
+		bombs[at].fExists = TRUE; bombs[at].iItemIndex = at;
+		saved[at] = GetMapElement(tiles[at]).pStructHead;
+		savedFlags[at] = GetMapElement(tiles[at]).uiFlags;
+		flag[at] = {}; flag[at].usIndex = BLUEFLAG_GRAPHIC;
+	}
+	const auto plant = [&](int at, bool mark, bool graphic) {
+		if (mark) GetMapElement(tiles[at]).uiFlags |= MAPELEMENT_PLAYER_MINE_PRESENT;
+		if (graphic) GetMapElement(tiles[at]).pStructHead = &flag[at];
+	};
+	plant(0, true, true); plant(1, true, true); plant(2, true, false); plant(3, true, true); plant(4, false, false);
+	gWorldItems[3].ubLevel = 1;
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) == nullptr && flags->loaded && !flags->unavailable && flags->count == 2 &&
+		flags->worldGeneration == CaptureJa2TacticalWorld().worldGeneration && flags->sectorX == 10 &&
+		CoopSession::CoopMineFlagAt(*flags, tiles[1], static_cast<std::uint16_t>(WORLD_COLS)) &&
+		CoopSession::CoopMineFlagAt(*flags, tiles[0], static_cast<std::uint16_t>(WORLD_COLS)),
+		"only the found mines, each once, by row and column");
+	flags->sessionEpoch = flags->revision = 1;
+	CHECK(CoopSession::ValidCoopMineFlags(*flags), "a valid record");
+	bombs[1].fExists = FALSE; gWorldItems[0].fExists = FALSE; bombs[5].iItemIndex = 6;
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) == nullptr && flags->loaded && !flags->count, "a flag goes with its mine");
+	for (int at = 5; at >= 0; --at)
+	{
+		GetMapElement(tiles[at]).pStructHead = saved[at];
+		GetMapElement(tiles[at]).uiFlags = savedFlags[at];
+	}
+	gWorldItems = std::move(savedItems); guiNumWorldItems = savedCount;
+	gWorldBombs = savedBombList; guiNumWorldBombs = savedBombs;
 }
 
 // Stock's exit arrows with enemies in the sector: the squad's conscious mercs
@@ -493,11 +544,14 @@ int main()
 		!seen.rooms[0], "more rooms than the record carries: marked unavailable");
 	std::fill(gubWorldRoomHidden, gubWorldRoomHidden + MAX_ROOMS, static_cast<UINT8>(TRUE));
 	LampsThatBurn();
+	MinesUnderAFlag(stairs);
 	NotifyJa2TacticalWorldUnloaded();
 	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && !seen.loaded && !seen.worldGeneration,
 		"no world loaded: no rooms");
 	const auto dark = std::make_unique<CoopSession::CoopLamps>();
 	CHECK(CaptureDedicatedCoopLamps(*dark) == nullptr && !dark->loaded && !dark->worldGeneration, "and no lamps");
+	const auto bare = std::make_unique<CoopSession::CoopMineFlags>();
+	CHECK(CaptureDedicatedCoopMineFlags(*bare) == nullptr && !bare->loaded && !bare->worldGeneration, "and no flags");
 	gusWorldRoomInfo = savedRooms;
 
 	RetreatOutOfABattle(east[0], east[1], stairs);

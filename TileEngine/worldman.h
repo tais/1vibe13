@@ -99,6 +99,8 @@ LEVELNODE *AddStructToTail( INT32 iMapIndex, UINT16 usIndex );
 // but must never persist their locally replayed nodes into campaign map-temp
 // files.
 LEVELNODE *AddStructToTailForStaticPresentation( INT32 iMapIndex, UINT16 usIndex );
+// Its opposite: no movement costs, nothing in the map's saved changes.
+BOOLEAN RemoveStructForStaticPresentation( INT32 iMapIndex, UINT16 usIndex );
 LEVELNODE *AddStructToTailCommon( INT32 iMapIndex, UINT16 usIndex, BOOLEAN fAddStructDBInfo );
 LEVELNODE *ForceStructToTail( INT32 iMapIndex, UINT16 usIndex );
 
