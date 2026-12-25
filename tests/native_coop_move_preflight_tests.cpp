@@ -2055,10 +2055,11 @@ int main()
 		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 60,
 			"a gift whose talk cannot open goes back to the giver");
 		CHECK(give(50), "another gift waits");
-		ReleaseJa2TacticalEntity(enemy);
+		ReleaseJa2TacticalEntity(enemy); actor.roster().inSector() = FALSE;
 		HandlePendingInitConv();
 		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 50,
-			"so does the gift for somebody who is gone by then");
+			"so does the gift for somebody who is gone by then, also when the giver has left the sector");
+		actor.roster().inSector() = TRUE;
 		HandlePendingInitConv();
 		CHECK(!inHand(), "and only once");
 		CHECK(AdoptJa2TacticalEntity(enemy), "the enemy is back");
