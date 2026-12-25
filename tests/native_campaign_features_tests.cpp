@@ -1,7 +1,7 @@
 // A new co-op campaign's options in the real game: the 1.13 features as stock's features
 // screen sets them and as the campaign's own save keeps them, and the choices of the
 // server's owner over the player's own single-player settings.
-#include "Types.h"
+#include "types.h"
 #include "CampaignFeatures.h"
 #include "DedicatedCoopCampaignStart.h"
 #include "DedicatedServerOptions.h"

@@ -1,6 +1,6 @@
 #include "DedicatedCoopCampaignStart.h"
 
-#include "Types.h"
+#include "types.h"
 #include "CampaignFeatures.h"
 #include "DedicatedServerOptions.h"
 #include "GameInitOptionsScreen.h"
