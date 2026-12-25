@@ -10559,6 +10559,22 @@ require_ordered_fragments(coop_book_server_source
   "reader->orders.answer(order, std::move(answer));"
   "std::fill(reader->written.begin(), reader->written.end(), std::uint64_t{0});")
 
+# The skills menu: the client draws what the server says a merc may do, and the server asks
+# stock's own functions again when the order comes. Nothing on the way may open a box.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source)
+strip_cxx_comments(coop_skills_server_source coop_skills_server_code)
+require_ordered_fragments(coop_skills_server_code
+  "The server must check who gives a skill's order and ask stock again before it runs"
+  "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "TacticalActorSkills::canUse(merc, static_cast<std::int32_t>(skill), true,"
+  "CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)"
+  "const bool may = MayUse(merc, use.skill, tile);"
+  "ResolveTurncoatAttempt(&merc, target, use.number);"
+  "TacticalActor* const merc = Ready(view, use.look.merc, answer);")
+if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
+  message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
+endif()
+
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
 # stock's own light code and never decides which lamp burns or what time it is.

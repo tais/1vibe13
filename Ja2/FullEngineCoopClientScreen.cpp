@@ -3166,7 +3166,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					const bool teammate = HoveredActor(hovered) && Controller.passTarget(view, hovered);
 					const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);
 					FullEngineCoopClientPresentationClick click;
-					if (GiveRobotHeldItem(presentation, view, hovered)) Controller.cancelInventoryTransfer();
+					// It leaves the cursor when the server says that it left the pocket.
+					if (GiveRobotHeldItem(presentation, view, hovered)) {}
 					else if (teammate)
 						(void)Submit(Controller.passHeldItem(view, hovered), view);
 					else if (npc.valid())

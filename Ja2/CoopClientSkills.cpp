@@ -411,9 +411,31 @@ void Show(CoopDisplay what, const wchar_t* text = nullptr)
 	Line(text);
 }
 
+const wchar_t* TrapWords(CoopDisplay shown) noexcept
+{
+	// Stock has these in English only (ToggleTrapNetworkView).
+	switch (shown)
+	{
+		case CoopDisplay::Detector: return L"Display enemy traps";
+		case CoopDisplay::Network: return L"Display trap network";
+		case CoopDisplay::Colouring: return L"Display trap network colouring";
+		case CoopDisplay::NetA: return L"Display trap network A";
+		case CoopDisplay::NetB: return L"Display trap network B";
+		case CoopDisplay::NetC: return L"Display trap network C";
+		case CoopDisplay::NetD: return L"Display trap network D";
+		default: return L"Turning off trap display";
+	}
+}
+// DC_MSG__COVER_DRAW_OFF and the two after it.
+enum { CoverTextOff = 3, CoverTextMercView = 4, CoverTextEnemyView = 5 };
+
 void ServeDisplayOrder(const CoopClientSkillView& view)
 {
-	if (display.held && !_KeyDown(display.held)) Show(CoopDisplay::Off);
+	if (display.held && !_KeyDown(display.held))
+	{
+		const bool traps = display.wanted.display == CoopDisplay::Detector || display.wanted.display == CoopDisplay::Network;
+		Show(CoopDisplay::Off, traps ? TrapWords(CoopDisplay::Off) : gzDisplayCoverText[CoverTextOff]);
+	}
 	// Stock's displays are always about the selected merc.
 	if (display.wanted.display == CoopDisplay::Off) display.wanted.merc = {};
 	else if (view.selected.valid()) display.wanted.merc = view.selected;
@@ -824,24 +846,6 @@ void SendPlan(const CoopClientSkillView& view, bool build)
 	WriteCoopPlanOrder(order, plan);
 	Order(CoopSkillOrder::Plan, order);
 }
-
-const wchar_t* TrapWords(CoopDisplay shown) noexcept
-{
-	// Stock has these in English only (ToggleTrapNetworkView).
-	switch (shown)
-	{
-		case CoopDisplay::Detector: return L"Display enemy traps";
-		case CoopDisplay::Network: return L"Display trap network";
-		case CoopDisplay::Colouring: return L"Display trap network colouring";
-		case CoopDisplay::NetA: return L"Display trap network A";
-		case CoopDisplay::NetB: return L"Display trap network B";
-		case CoopDisplay::NetC: return L"Display trap network C";
-		case CoopDisplay::NetD: return L"Display trap network D";
-		default: return L"Turning off trap display";
-	}
-}
-// DC_MSG__COVER_DRAW_OFF and the two after it.
-enum { CoverTextOff = 3, CoverTextMercView = 4, CoverTextEnemyView = 5 };
 
 void Toggle(CoopDisplay view, const wchar_t* on, const wchar_t* off)
 {
