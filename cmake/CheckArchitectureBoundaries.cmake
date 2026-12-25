@@ -7605,13 +7605,14 @@ require_ordered_fragments(coop_autoplace_cursor_source
 # route, and never the save buffer the tactical view restores from.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPlot.h" coop_map_plot_source)
 require_ordered_fragments(coop_map_plot_source
-  "A squad the map may send must be on the surface, on foot, standing without a route or on the road to a sector"
-  "return group.memberCount > 0 && !group.vehicle && group.z == 0 &&"
+  "A squad the map may send must be on the surface, on foot or in a vehicle on the road, standing without a route or under way to a sector"
+  "return group.memberCount > 0 && group.z == 0 &&"
+  "(!group.vehicle || (!(group.transportationMask & Air) && FullEngineCoopClientVehicleCrewed(groups, group))) &&"
   "(group.betweenSectors ? CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY) : group.destinationX == 0) &&"
   "CoopSession::ValidCoopCampaignSector(group.x, group.y);")
 require_ordered_fragments(coop_map_plot_source
   "The map plot must start on a routable squad's own sector and send only on the second click on its destination"
-  "if (!Routable(squad) || Sector{squad.x, squad.y} != sector) continue;"
+  "if (!Routable(*groups, squad) || Sector{squad.x, squad.y} != sector) continue;"
   "squad.id == selected"
   "FullEngineCoopClientSquadOnDuty(*groups, squad)"
   "!FullEngineCoopClientSquadOnDuty(*groups, *chosen)"
