@@ -12,6 +12,7 @@
 #include "Strategic Movement.h"
 #include "Queen Command.h"
 #include "StrategicGroupHost.h"
+#include "StrategicSquadHost.h"
 #include "Exit Grids.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
@@ -323,6 +324,31 @@ void LeavingByTheMenu(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.memberCount == 1 && plan.downCount == 1 && !plan.alone,
 		"but the unconscious stay where they lie");
 	mate.vitals().health() = 100; mate.position().gridNo() = alsoAtEdge;
+	// Every other squad is taken: whoever goes alone, or stays unconscious, needs one.
+	for (INT8 squad = 0; squad < NUMBER_OF_SQUADS; ++squad)
+	{
+		if (!SquadIsEmpty(squad)) continue;
+		auto& filler = *repository.resolve(10u + squad);
+		filler.identity().id() = SoldierID{static_cast<UINT16>(10 + squad)}; filler.identity().incarnation() = 501 + squad;
+		filler.identity().profile() = NO_PROFILE; filler.identity().bodyType() = REGMALE;
+		filler.roster().active() = TRUE; filler.roster().team() = OUR_TEAM;
+		filler.vitals().health() = filler.vitals().maximumHealth() = 100;
+		CHECK(AdoptJa2TacticalEntity(filler) && AddJa2StrategicSquadActor(squad, GetJa2TacticalEntityId(filler)) >= 0, "a squad is taken");
+	}
+	leave.whole = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NoFreeSquad, "nobody goes alone without a squad to go in");
+	leave.whole = true;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned, "the squad needs no other one");
+	mate.vitals().health() = 8;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NoFreeSquad, "unless somebody of it stays behind");
+	mate.vitals().health() = 100;
+	for (INT8 squad = 0; squad < NUMBER_OF_SQUADS; ++squad)
+	{
+		auto& filler = *repository.resolve(10u + squad);
+		if (!filler.roster().active()) continue;
+		CHECK(RemoveJa2StrategicSquadActor(GetJa2TacticalEntityId(filler)) && ReleaseJa2TacticalEntity(filler), "and is free again");
+		filler.roster().active() = FALSE;
+	}
 	leave.battle = leave.load = true;
 	SectorInfo[SECTOR(10, 1)].ubNumTroops = 3; gTacticalStatus.fEnemyInSector = TRUE;
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
@@ -348,6 +374,28 @@ void LeavingByTheMenu(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 	CHECK(walker.assignment().desiredSquad() == FIRST_SQUAD && walker.assignment().mergeTraversalAllowance() == 2 &&
 		mate.assignment().current() == FIRST_SQUAD && gMercProfiles[21].records.usBattlesRetreated == 0, "whoever left remembers the squad");
 	CHECK(ApplyDedicatedCoopSectorLeave(plan) != Code::Planned, "nobody leaves twice");
+
+	// Down the stairs at once, while the one who is left plays on up here.
+	EXITGRID basement; basement.ubGotoSectorX = 10; basement.ubGotoSectorY = 1; basement.ubGotoSectorZ = 1; basement.usGridNo = 12722;
+	AddExitGridToWorld(inside, &basement);
+	other.position().gridNo() = alsoAtEdge; mate.position().gridNo() = atEdge;
+	leave.merc = view.mercs[1]; leave.way = -1; leave.whole = true; leave.battle = leave.load = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NotOnExitGrid, "the merc has to stand on the stairs");
+	mate.position().gridNo() = inside;
+	leave.load = true;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && !plan.keepWorld && !plan.edgeTravel, "with the basement loaded everybody sees it");
+	leave.load = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.keepWorld && !plan.edgeTravel && !plan.alone &&
+		plan.memberCount == 1 && plan.sourceGrid == inside && plan.destinationGrid == 12722 && plan.x == 10 && plan.y == 1 && plan.z == 1,
+		"the last of a squad leaves with all of it");
+	CHECK(ApplyDedicatedCoopSectorLeave(plan) == Code::Planned, "the merc goes down");
+	const GROUP* const down = GetGroup(mate.deployment().groupId());
+	CHECK(!mate.roster().inSector() && !mate.deployment().isBetweenSectors() && mate.deployment().sectorX() == 10 &&
+		mate.deployment().sectorY() == 1 && mate.deployment().sectorZ() == 1 && down && !down->fBetweenSectors && down->ubSectorZ == 1,
+		"and is there without any time passing");
+	CHECK(mate.deployment().strategicInsertionCode() == INSERTION_CODE_GRIDNO && mate.deployment().strategicInsertionData() == 12722 &&
+		mate.deployment().useExitGridForReentryDirection(), "at the foot of the stairs, for whoever loads the basement later");
+	CHECK(other.roster().inSector() && IsJa2TacticalWorldLoaded() && !gfTacticalTraversal, "the sector upstairs stays as it is");
 	NotifyJa2TacticalWorldUnloaded();
 }
 }
