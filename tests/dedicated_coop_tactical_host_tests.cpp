@@ -1503,6 +1503,12 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		const auto* reach = std::get_if<AuthoritativeTrapAnswerCommand>(&reachQueue.submissions[0].command);
 		CHECK(reach && !reach->mine && reach->answer == AuthoritativeTrapTouch && reach->item == (TacticalWorldItemId{12, 3}),
 			"the merc reaches for the item that was clicked");
+		for (const DedicatedCoopApproach why : {DedicatedCoopApproach::Refused, DedicatedCoopApproach::TooFewPoints})
+		{
+			FakeLiveState untold; untold.pickupPreparationSucceeds = false; untold.trapPreparation = why;
+			rejects(untold, Intent(1, PickupWorldItemTacticalIntent{{12, 3}, PickupWorldItemAutoPlaceSlot, 9}),
+				CoopTacticalIntentReceiptReason::GameplayRejected, "a refused pickup never tells that there is a trap");
+		}
 		FakeLiveState wideUse;
 		rejects(wideUse, Intent(1, UseItemTacticalIntent{300, 9}), CoopTacticalIntentReceiptReason::GameplayRejected,
 			"a slot beyond the native inventory never reaches native preparation");

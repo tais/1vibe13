@@ -14336,18 +14336,28 @@ client saw it, and nobody could do anything with it.
 - A click on the flag walks the merc beside it and brings up stock's four answers with their points: disarm, inspect,
   remove the flag, blow it up. The box is the client's; the answer goes along with the order (`TrapAnswerTacticalIntent`,
   kind 32), the server checks that the same mine is still there and in reach, and calls stock's callback.
+- A mine that was set off blows up a moment later. Stock locks its screen for that time; here the server refuses every
+  other answer about a mine or a trap until the explosion is over, or a second player could set the same mine off again.
+- Whoever takes the flag away gets it back as in stock: a merc ordered onto that tile stops in front of it, says so, and the
+  flag stands again.
 
 **Booby traps on items.** An item with a trap was hidden from the players and could not be taken.
 - It shows like any other item now, and nothing tells the player about a trap nobody has noticed.
 - A merc who reaches for it does what stock does: they notice the trap, or it goes off. When they notice it, the client asks
   stock's question. "Yes" sends the disarm order, "no" leaves the item where it is. The next click on it asks at once.
 - Reaching costs no points, a disarm costs stock's.
+- An owner nearby reacts to the reach and to the disarm, as to any other pickup.
+- What does not fit into the merc's hands and pockets lies at their feet; stock puts it on the mouse.
+- Stock clears the settings of a detonator after every disarm. In a gun, a key or money the same bytes mean something else:
+  a gun forgot its kind of ammunition, a large sum lost a part. The co-op server clears them for explosives only. Single
+  player still has that fault.
+- A pickup that is refused never says that a trap is the reason.
 
-Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
-is armed or a tripwire.
+Not covered: mines on roofs, and the box for something that is armed or a tripwire.
 
-Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed and disarmed, a mine under its
-flag, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the page of flags),
+Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed, disarmed or gone off, a mine
+disarmed and set off, full pockets, an owner, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the
+page of flags),
 `static_presentation_world_lifecycle` (the flags on the client's map), `coop_inventory_protocol`,
 `dedicated_coop_tactical_host` and `full_engine_coop_client_controller` (the questions). None of this has been tried on the
 installed game yet.

@@ -1986,6 +1986,7 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 			presentation.lastReceipt, ReceiptLaneShown, LootWalkCommand, line))
 		return;
 	ReceiptLaneShown = line.mark;
+	Controller.orderRefused();
 	using Reason = CoopSession::CoopTacticalIntentReceiptReason;
 	if (presentation.lastReceipt.reason == Reason::NotBaselineReady && presentation.lastOrderEndsTurn)
 		return ScreenFeedback(L"Somebody is still moving. Press D again when nobody moves.", nullptr);

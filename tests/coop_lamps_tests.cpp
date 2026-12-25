@@ -183,6 +183,40 @@ void MineFlags(CoopMineFlags& value, CoopMineFlags& decoded)
 		!CoopMineFlagsBoundTo(value, 4, 13, 7, 1) && !CoopMineFlagsBoundTo(CoopMineFlags{}, 0, 0, 0, 0),
 		"the page speaks for its own world alone");
 }
+
+// What the client reads from the book: every page that comes in, and nothing from a
+// session before.
+void MineFlagsOfTheBook(CoopMineFlags& value)
+{
+	struct Session { CoopBookStore book; CoopMineFlagsReader reader; std::uint64_t pages = 0; };
+	const auto arrives = [&](Session& session, bool sector, std::uint16_t column) {
+		value = {};
+		value.worldGeneration = 4; value.sectorX = 13; value.sectorY = 7; value.count = 1; value.flags[0] = {column, 80};
+		CoopBookWriter writer;
+		if (sector) WriteCoopMineFlags(value, writer);
+		CoopBookPage page;
+		page.sessionEpoch = 9; page.revision = ++session.pages; page.chapter = CoopBookChapter::MineFlags;
+		page.bytes = writer.bytes();
+		std::vector<std::uint8_t> wire;
+		return EncodeCoopBookPage(page, wire) && session.book.receive(wire.data(), wire.size(), 9);
+	};
+	const auto shows = [](Session& session, std::uint16_t column) {
+		const CoopMineFlags* const flags = session.reader.read(session.book);
+		return flags != nullptr && flags->count == 1 && flags->flags[0].column == column;
+	};
+	const auto first = std::make_unique<Session>(), second = std::make_unique<Session>();
+	CHECK(first->reader.read(first->book) == nullptr, "no page, no flags");
+	CHECK(arrives(*first, true, 5) && shows(*first, 5) && shows(*first, 5), "the first page");
+	const std::uint64_t seen = first->reader.read(first->book)->revision;
+	CHECK(arrives(*first, true, 6) && shows(*first, 6) && first->reader.read(first->book)->revision != seen, "a newer one");
+	CHECK(arrives(*first, false, 0) && first->reader.read(first->book) == nullptr, "no sector is loaded");
+	CHECK(arrives(*first, true, 7) && shows(*first, 7), "and the next one is");
+	first->book.disconnected();
+	CHECK(first->reader.read(first->book) == nullptr, "without a connection there is no page");
+	first->pages = 0;
+	CHECK(arrives(*first, true, 8) && shows(*first, 8), "the server's first page after it is read");
+	CHECK(arrives(*second, true, 9) && shows(*second, 9), "a new session starts with its own first page");
+}
 }
 
 int main()
@@ -196,6 +230,7 @@ int main()
 	Ledger(*ledger, *value);
 	const auto flags = std::make_unique<CoopMineFlags>(), decodedFlags = std::make_unique<CoopMineFlags>();
 	MineFlags(*flags, *decodedFlags);
+	MineFlagsOfTheBook(*flags);
 	std::printf("coop lamps: %d failures\n", failures);
 	return failures ? 1 : 0;
 }

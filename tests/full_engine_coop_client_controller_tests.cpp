@@ -2644,6 +2644,17 @@ void TestTrappedItemsAskBeforeTheyAreTouched()
 	fixture.first.groundItems.erase(fixture.first.groundItems.begin());
 	fixture.first.groundItems[0].summary.slot = 0;
 	CHECK(!controller.trapQuestion(fixture.view()), "somebody else took the item, or it went off");
+	// A refused order ends the reach: what others find out later is not asked here.
+	fixture.first.groundItems[0].knownTrapped = false;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(controller.pickUpAtFeet(view, feet), "the merc reaches for the other item");
+	controller.orderRefused();
+	fixture.first.groundItems[0].knownTrapped = true;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.trapQuestion(view) && !controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view),
+		"somebody else notices its trap: only a new click asks");
 }
 
 // A mine under its blue flag: only where the authority says this merc can work on
