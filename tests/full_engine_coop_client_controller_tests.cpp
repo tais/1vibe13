@@ -1200,7 +1200,7 @@ void TestHandItemCarriesTheItemAndTheAnswer()
 	CHECK(TacticalWorldSnapshot::create(12, TacticalWorldDimensions{160, 160},
 		TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}},
 		Turn(0), std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "hand-item fixture is valid");
-	const std::array<TacticalEntityId, 2> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}};
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
 	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
