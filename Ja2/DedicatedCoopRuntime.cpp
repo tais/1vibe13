@@ -3849,6 +3849,7 @@ struct DedicatedCoopRuntime::Impl
 	bool returnWaitLogged = false;
 	// The loaded sector was entered peacefully (no battle was won in it).
 	bool sectorSecuredByEntry = false;
+	bool wasBoxing = false, wonBeforeBoxing = false;
 	// The loaded battle is against bloodcats only: it lasts while one is alive, seen or not.
 	bool bloodcatBattle = false;
 	// An accepted exit-grid traversal: leave through the ordinary return, then
@@ -3911,6 +3912,17 @@ struct DedicatedCoopRuntime::Impl
 		sceneStillSince = {};
 		std::printf("[dedicated] a scene nobody can finish was ended\n");
 		std::fflush(stdout);
+	}
+
+	// Entering combat mode forgets the victory that secured the sector, and a boxing
+	// match gives none back. What held before the match holds after it; a match that
+	// became a real fight is an encounter of its own.
+	void keepVictoryThroughBoxing() noexcept
+	{
+		const bool boxing = gTacticalStatus.bBoxingState != NOT_BOXING;
+		if (!boxing && !wasBoxing) wonBeforeBoxing = gTacticalStatus.fLastBattleWon != FALSE;
+		else if (!boxing && !IsJa2TacticalCombatActive()) gTacticalStatus.fLastBattleWon = wonBeforeBoxing ? TRUE : FALSE;
+		wasBoxing = boxing;
 	}
 
 	DedicatedCoopPostCombatReturnEvidence captureSecuredSectorEvidence() noexcept
@@ -4864,6 +4876,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			impl_->returnToMapRequested = false;
 			if (impl_->reopenedWithoutCombat) impl_->sectorSecuredByEntry = true;
 			impl_->reopenedWithoutCombat = false;
+			impl_->wasBoxing = false;
 			impl_->starterMission = StarterMissionState::PeacefulTactical;
 			std::printf("[dedicated] co-op sector secured; peaceful tactical play (%u)\n",
 				impl_->securedSector);
@@ -4899,6 +4912,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	if (impl_->starterMission == StarterMissionState::PeacefulTactical)
 	{
 		impl_->releaseStalledScene();
+		impl_->keepVictoryThroughBoxing();
 		// The campaign clock runs at the tactical rate, as in stock, so wounds
 		// bleed, bandages take, breath returns and schedules move. It holds for
 		// any pending campaign decision or notice, an ended contract, the end of

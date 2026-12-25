@@ -14340,9 +14340,12 @@ the noise, three mercs at a time down the ropes and a few steps aside (`Ja2/Coop
 
 **Boxing and Daryl.** Darren's questions and Daryl's proposal go to the players like every other question; before, the
 server said no. The match runs on the server as in single player, and the bell rings on both screens.
+A match uses combat mode, which made the server take the ring for a new battle that nobody could win any more: the squad
+could never have left San Mona. The sector now stays secured during a match (`EvaluateDedicatedCoopPeacefulTacticalStep`),
+and the victory that combat mode forgets is put back after it (`keepVictoryThroughBoxing`).
 
 **Not shown.** The guards in the queen's room, the swelling of Elliot's face, moving lips, and the mercs' weapons in the
 last scene. An air raid cannot happen in this version of the game, in single player neither: nothing schedules one.
 
 Tests: `coop_scenes_tests` (pages, scripts, the player of a scene, the helicopter's timetable), `native_coop_surrender_tests`
-(who is asked). Not yet tried on the installed game.
+(who is asked), `dedicated_coop_mission_bootstrap_tests` (a match is no encounter). Not yet tried on the installed game.

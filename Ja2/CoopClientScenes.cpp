@@ -62,8 +62,8 @@ constexpr std::uint64_t LineStays = 500;
 constexpr std::uint64_t LineLingers = 300, LetterTime = 60, ShortestLine = 1500;
 // A sound that never ends must not hold up the scene.
 constexpr std::uint64_t LongestVoice = 60000;
-// The connection may be gone for a moment.
-constexpr std::uint64_t PageMayBeGone = 5000;
+// The connection may be gone for a moment; longer, and the other player skipped it.
+constexpr std::uint64_t PageMayBeGone = 2500;
 constexpr std::uint64_t TellAgain = 5000;
 // What the pages already say when a player comes in has been before their time.
 constexpr std::uint64_t ComingIn = 3000;
