@@ -62,6 +62,7 @@ bool CoopClientHelicopterConfirming() noexcept;
 void CancelCoopClientHelicopterPlot() noexcept;
 bool ClickCoopClientHelicopter(FullEngineCoopClientMapPlot::Sector sector, bool right, bool airspace) noexcept;
 // The destination column of somebody who sits in the helicopter.
+bool CoopClientHelicopterCarries(TacticalEntityId merc) noexcept;
 bool StartCoopClientHelicopterPlot(TacticalEntityId merc) noexcept;
 // The sector the second click confirms.
 FullEngineCoopClientMapPlot::Sector CoopClientHelicopterEnd() noexcept;

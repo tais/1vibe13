@@ -1,10 +1,11 @@
 // The team's vehicles on the map of a co-op server: getting in, driving off with mercs of
 // both players, Skyrider's flight, his bill, his questions, and a helicopter that is gone.
-// Real vehicles, squads, groups and routes; no rule of the vehicles is replaced. Each case
-// runs in its own process.
+// Real vehicles, squads, groups and routes; no rule of the vehicles is replaced. One case
+// is the car in a loaded sector. Each case runs in its own process.
 #include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopTravel.h"
 #include "DedicatedServerOptions.h"
+#include "Animation Control.h"
 #include "Animation Data.h"
 #include "Assignments.h"
 #include "Campaign Types.h"
@@ -24,10 +25,17 @@
 #include "MemMan.h"
 #include "MessageBoxScreen.h"
 #include "Overhead.h"
+#include "PATHAI.H"
+#include "Points.h"
 #include "PreBattle Interface.h"
 #include "Quests.h"
 #include "random.h"
 #include "screenids.h"
+#include "Interface.h"
+#include "Interface Control.h"
+#include "Simulation Commands.h"
+#include "Simulation Command Legacy.h"
+#include "structure.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
@@ -39,10 +47,12 @@
 #include "strategicmap.h"
 #include "Sys Globals.h"
 #include "TacticalActor.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Vehicles.h"
+#include "World Tile Map.h"
 #include "worlddef.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <vfs/Core/vfs_init.h>
@@ -189,6 +199,124 @@ int OnTheRoad()
 	return 0;
 }
 
+// The same car in the sector the players see: the walk to its door, its seats, its wheel, and out again.
+int InSector()
+{
+	auto& merc = Merc(0, FIRST_SQUAD, 9, 1);
+	auto& other = Merc(1, AnotherSquad, 9, 1);
+	const INT32 hummer = AddVehicleToList(9, 1, 0, HUMMER);
+	auto& car = Actor(4, HUMMER, 9, 1);
+	car.identity().bodyType() = HUMVEE;
+	car.status().flags() |= SOLDIER_VEHICLE;
+	car.vehicleState().tacticalVehicleId() = static_cast<INT8>(hummer);
+	car.vitals().breathReduction() = 7300;
+	const auto id = GetJa2TacticalEntityId(merc), otherId = GetJa2TacticalEntityId(other), body = GetJa2TacticalEntityId(car);
+
+	// Open ground, with a way to every tile.
+	gpWorldLevelData = nullptr;
+	CHECK(AllocateWorldTileMap(static_cast<UINT32>(WORLD_MAX)), "a sector is loaded");
+	SetJa2TacticalWorldSector(9, 1, 0);
+	NotifyJa2TacticalWorldLoaded(1);
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
+	CHECK(gubWorldMovementCosts != nullptr && InitPathAI(), "stock looks for ways");
+	if (failures) return 1;
+	std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	APBPConstants[AP_MAXIMUM] = 100; APBPConstants[AP_MOVEMENT_FLAT] = 2;
+	guiTacticalInterfaceFlags |= INTERFACE_MAPSCREEN;   // no panel is drawn here
+	DB_STRUCTURE_TILE tile{};
+	DB_STRUCTURE_TILE* shape[] = {&tile};
+	DB_STRUCTURE person{};
+	person.ubNumberOfTiles = 1;
+	DB_STRUCTURE_REF refs[NUM_WORLD_DIRECTIONS];
+	for (auto& ref : refs) ref = {&person, shape};
+	STRUCTURE_FILE_REF file{};
+	file.pDBStructureRef = refs; file.usNumberOfStructures = NUM_WORLD_DIRECTIONS;
+	gAnimStructureDatabase[REGMALE][S_STRUCT].pStructureFileRef = &file;
+	const UINT16 walk = DetermineSoldierAnimationSurface(&merc, WALKING);
+	CHECK(walk < NUMANIMATIONSURFACETYPES, "a merc has a picture for walking");
+	if (failures) return 1;
+	gAnimSurfaceDatabase[walk].bStructDataType = S_STRUCT;
+
+	const INT32 middle = (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2;
+	const auto place = [](TacticalActor& actor, INT32 grid) {
+		actor.roster().inSector() = TRUE;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = grid;
+		actor.position().level() = FIRST_LEVEL;
+		actor.position().direction() = SOUTH; actor.pathing().desiredDirection() = SOUTH;
+		actor.animationPlayback().state() = STANDING;
+		actor.movement().mode() = WALKING;
+		actor.actionPoints().current() = 100;
+		actor.awareness().setVisibilityAndRendered(TRUE);
+		actor.fireControl().selectBarrelMode(1);
+	};
+	place(merc, middle - 8); place(other, middle + 8); place(car, middle);
+	const auto page = [&] { return Page()->find(static_cast<std::uint8_t>(hummer))->riders; };
+	std::uint64_t frame = 0;
+	using Use = AuthoritativeVehicleUse;
+	AuthoritativeVehicleCommand order;
+	const auto ready = [&](TacticalEntityId who, Use use, std::uint8_t seat) {
+		return PrepareAuthoritativeVehicleCommand(who, body, use, seat, order);
+	};
+	const auto run = [&] {
+		BeginSimulationCommandFrameBudget(++frame, 1);
+		return TryDispatchSimulationCommandNow(SimulationCommand{order}).status == SimulationCommandDispatchStatus::Applied;
+	};
+
+	SetFactFalse(FACT_OK_USE_HUMMER);
+	CHECK(!ready(id, Use::Enter, 0), "nobody gets into a car the team has not bought");
+	SetFactTrue(FACT_OK_USE_HUMMER);
+	CHECK(!ready(id, Use::Leave, 0) && !ready(id, Use::Seat, 1), "nobody leaves a car or changes seats from outside");
+	CHECK(!ready(id, Use::Enter, 3), "nor sits on a seat it does not have");
+	CHECK(ready(id, Use::Enter, 0) && run(), "a click from afar");
+	CHECK(merc.pendingAction().action() == MERC_ENTER_VEHICLE && merc.pendingAction().secondaryData() == INT32(body.slot) &&
+		merc.runtime().pendingAction.targetIncarnation == body.incarnation && merc.pathing().pathSize() != 0 &&
+		(merc.status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0, "sends the merc there, with the seat waiting");
+	CHECK(!ready(id, Use::Enter, 0), "and one walk is enough");
+
+	place(merc, merc.pathing().finalDestinationGrid());
+	merc.pathing().pathIndex() = merc.pathing().pathSize() = 0;
+	merc.animationIntent().clearPendingAnimations();
+	CHECK(TryCompletePendingVehicleCommand(merc) && (merc.status().flags() & SOLDIER_DRIVER) != 0 && page()[0] == id,
+		"at the door the merc gets in, behind the wheel");
+	CHECK(!ready(id, Use::Enter, 1), "nobody gets in twice");
+	if (failures) return 1;
+
+	TacticalEntityId moves = id;
+	std::uint16_t mode = SWATTING;
+	gGameExternalOptions.fAllowDrivingVehiclesInTactical = TRUE;
+	CHECK(TacticalMoverFor(id, moves, mode) && moves == body && mode == WALKING, "the driver's click moves the car");
+	CHECK(TacticalMoverFor(otherId, moves, mode = RUNNING) && moves == otherId && mode == RUNNING, "everybody else walks");
+	gGameExternalOptions.fAllowDrivingVehiclesInTactical = FALSE;
+	CHECK(!TacticalMoverFor(id, moves, mode), "unless cars stay where they are");
+	gGameExternalOptions.fAllowDrivingVehiclesInTactical = TRUE;
+
+	CHECK(!ready(id, Use::Seat, 0) && ready(id, Use::Seat, 2) && run() && page()[2] == id && !page()[0].valid(), "to the back seat");
+	CHECK(!TacticalMoverFor(id, moves, mode), "where nobody drives");
+	place(other, middle + 1);
+	CHECK(ready(otherId, Use::Enter, 0), "the other player's merc takes the wheel");
+	order.expectedTurnSerial += 1;
+	CHECK(!run() && !page()[0].valid(), "not with an order from another turn");
+	CHECK(ready(otherId, Use::Enter, 0) && run(), "but now");
+	if (other.pendingAction().action() == MERC_ENTER_VEHICLE)
+	{
+		place(other, other.pathing().finalDestinationGrid());
+		CHECK(TryCompletePendingVehicleCommand(other), "after a step or two");
+	}
+	CHECK(page()[0] == otherId, "at the wheel");
+	CHECK(ready(id, Use::Seat, 0) && run() && page()[0] == id && page()[2] == otherId, "both change places, as in stock");
+
+	CHECK(ready(id, Use::Leave, 0) && run() && (merc.status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0 &&
+		merc.assignment().current() < ON_DUTY && !page()[0].valid() && merc.position().gridNo() != middle &&
+		!TileIsOutOfBounds(merc.position().gridNo()), "out on a free tile, in a squad again");
+	CHECK(!ready(id, Use::Leave, 0), "once");
+	ShutDownPathAI();
+	MemFree(gubWorldMovementCosts);
+	gubWorldMovementCosts = nullptr;
+	ReleaseWorldTileMap();
+	return 0;
+}
+
 // Skyrider in B13 with one merc aboard, and a SAM site that watches the way north-west.
 INT32 Skyrider()
 {
@@ -256,7 +384,10 @@ int Flight()
 	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {13, 1}, {14, 1}}, stale) == CoopVehicleRefusal::None && group.ubNextX == 13 && group.ubNextY == 1,
 		"a new way in the air keeps the leg he is on");
 	CHECK(Page()->helicopter.way.back() == CoopVehicleSector{14, 1}, "and ends somewhere else");
-	CHECK(FlyDedicatedCoopHelicopter({{13, 2}}, stale) == CoopVehicleRefusal::None && Page()->helicopter.way.empty(), "no way at all is told by his own sector");
+	// He is back over the airport at once, and this hop costs nothing, so nobody gets a bill.
+	gGameExternalOptions.usHelicopterBaseCostPerGreenTile = 0;
+	CHECK(FlyDedicatedCoopHelicopter({{13, 2}}, stale) == CoopVehicleRefusal::None && Page()->helicopter.way.empty() && !group.fBetweenSectors &&
+		group.ubSectorX == 13 && group.ubSectorY == 2 && merc.assignment().current() == VEHICLE, "his own sector alone brings him back, with everybody aboard");
 	CHECK(DialogueQueueIsEmpty() && GetPendingNewScreen() == NO_PENDING_SCREEN, "and nothing waits for a click");
 	return 0;
 }
@@ -391,8 +522,8 @@ int main(int argc, char** argv)
 {
 	WatchCrashes();
 	const auto option = [=](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
-	const bool flight = option("--flight"), debt = option("--debt"), questions = option("--questions");
-	if (argc > 2 || (argc == 2 && !flight && !debt && !questions)) return 2;
+	const bool flight = option("--flight"), debt = option("--debt"), questions = option("--questions"), sector = option("--sector");
+	if (argc > 2 || (argc == 2 && !flight && !debt && !questions && !sector)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261225) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -441,7 +572,8 @@ int main(int argc, char** argv)
 	gfEditMode = TRUE;
 	InitAllVehicles();
 	InitSquads();
-	const int result = flight ? Flight() : debt ? Debt() : questions ? Questions() : OnTheRoad();
+	uiExternalStaticNPCFaces.assign(2, 0);   // Skyrider's and Waldo's, made when a campaign starts
+	const int result = flight ? Flight() : debt ? Debt() : questions ? Questions() : sector ? InSector() : OnTheRoad();
 	GetJa2CampaignEventQueue().clear();
 	gpWorldLevelData = nullptr;
 	if (!failures) std::printf("co-op vehicles passed\n");

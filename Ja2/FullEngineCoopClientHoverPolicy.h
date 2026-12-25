@@ -54,6 +54,9 @@ inline bool IsFullEngineCoopClientDrawnActor(const TacticalActorSnapshot& actor,
 		(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;
 }
 
+// Stock's body types from here on are vehicles (Animation Data.h).
+inline constexpr std::uint8_t FullEngineCoopClientFirstVehicleBody = 22;
+
 // The renderer's placement of a soldier (renderworld.cpp): its world position
 // projected, raised by the terrain height under it and by its own height
 // adjustment (stock sets WALL_HEIGHT there on a roof). The box is sized for
@@ -76,9 +79,12 @@ inline bool ProjectFullEngineCoopClientActorBody(
 	else if (actor.stance == TacticalStance::Prone) { halfWidth = 20; height = 18; }
 	constexpr std::int64_t Limit = (std::numeric_limits<std::int32_t>::max)() / 2;
 	if (x < -Limit || x > Limit || y < -Limit || y > Limit) return false;
+	std::int32_t below = 4;
+	// A vehicle's picture lies around its middle tile.
+	if (actor.presentation.bodyType >= FullEngineCoopClientFirstVehicleBody) { halfWidth = 45; height = 50; below = 20; }
 	output = {static_cast<std::int32_t>(x), static_cast<std::int32_t>(y),
 		static_cast<std::int32_t>(x) - halfWidth, static_cast<std::int32_t>(y) - height,
-		static_cast<std::int32_t>(x) + halfWidth, static_cast<std::int32_t>(y) + 4};
+		static_cast<std::int32_t>(x) + halfWidth, static_cast<std::int32_t>(y) + below};
 	return true;
 }
 

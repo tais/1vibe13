@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
 #include "CoopClientVehicles.h"
+#include "CoopClientVehicleSeats.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -2268,6 +2269,23 @@ void HandleActionRightClick(const FullEngineCoopClientPresentationView& presenta
 	Controller.cancelActionCursor();
 }
 
+// A click on a vehicle with the move cursor up: stock's wheel brings the merc to its
+// door, its right button opens the menu of seats. A player's own merc inside is selected
+// first, as stock's click on somebody of theirs does. False: it was about no vehicle.
+bool ClickVehicleUnderMouse(FullEngineCoopClientControllerView& view, bool right, std::int32_t x, std::int32_t y) noexcept
+{
+	TacticalEntityId hovered;
+	const TacticalEntityId merc = Controller.selectedActor();
+	if (view.snapshot == nullptr || !ViewOnMercLevel(view.snapshot) || !HoveredActor(hovered) || !hovered.valid()) return false;
+	TacticalEntityId rider = right ? TacticalEntityId{} : CoopClientRiderAt(hovered, 0);
+	for (std::size_t next = 1; rider.valid(); rider = CoopClientRiderAt(hovered, next++))
+		if (rider == merc || Controller.selectActor(view, rider)) return true;
+	FullEngineCoopClientIntentRequest request;
+	if (!ClickCoopClientVehicle(*view.snapshot, merc, hovered, right, x, y, request)) return false;
+	if (request) (void)Submit(request, view);
+	return true;
+}
+
 // Stock's first-aid click on a patient the medic does not stand beside
 // (slice 10): the authority walks the medic to its action tile; once the
 // medic has stood still beside the patient for a moment, the click goes again,
@@ -2918,6 +2936,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			RetirementConfirmation.cancel();
 			continue;
 		}
+		if (FullEngineCoopClientIntentRequest seat; HandleCoopClientSeatMenu(event, seat))
+		{
+			RetirementConfirmation.cancel();
+			if (seat) (void)Submit(seat, view);
+			continue;
+		}
 		const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);
 		medicalModal = medicalModal || Controller.selectingFirstAid();
 		if (medical.consumed)
@@ -3065,6 +3089,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				Controller.disarmMove();
 				continue;
 			}
+			if (!Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
+				!Controller.selectingFirstAid() && Controller.actionCursor() == ActionCursor::None && !LookCursorUp() &&
+				!TalkCursorUp() && ClickVehicleUnderMouse(view, true, static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)))) continue;
 			// A right-click closes stock's door menu.
 			if (Controller.selectingDoor()) Controller.cancelDoorSelection();
 			else if (!Controller.inventoryOpen() && !Controller.enteringDestination() &&
@@ -3189,6 +3217,13 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					presentation.state.worldGeneration, click.grid);
 				continue;
 			}
+			// A rider's second hand in the TEAM panel is stock's way out of the vehicle.
+			if (click.kind == FullEngineCoopClientPresentationClickKind::RosterActor && click.secondHand &&
+				CoopClientRideOf(click.actor) != CoopClientRide::OnFoot)
+			{
+				(void)Submit(LeaveCoopClientVehicle(click.actor), view);
+				continue;
+			}
 			// Stock's look cursor: a click turns the merc toward the tile.
 			if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 			{
@@ -3222,6 +3257,18 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				TacticalEntityId own;
 				if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&
 					Controller.selectActor(view, own)) continue;
+				if (ClickVehicleUnderMouse(view, false, static_cast<std::int32_t>(_EvMouseX(&event)),
+						static_cast<std::int32_t>(_EvMouseY(&event)))) continue;
+				// Whoever drives sends the vehicle; doors, things on the ground and the ways out
+				// are for people on foot. A passenger's click does nothing.
+				const CoopClientRide ride = CoopClientRideOf(Controller.selectedActor());
+				if (ride == CoopClientRide::Passenger) continue;
+				if (ride == CoopClientRide::Driver)
+				{
+					const auto drive = DispatchFullEngineCoopClientPresentationClick(Controller, view, click);
+					if (drive.kind == FullEngineCoopClientPresentationInteractionKind::IntentReady) (void)Submit(drive.intent, view);
+					continue;
+				}
 			}
 			// Stock's hand over items farther away (11.23): once the hand shows
 			// over a pool (the mouse rested there), a click walks the merc to it
@@ -5706,9 +5753,10 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		SynchronizeMapPlot(squads, enabled);
 		// Somebody aboard the helicopter plots for Skyrider, on the airspace map.
 		CancelCoopClientHelicopterPlot();
-		if (enabled && StartCoopClientHelicopterPlot(MapTeam.actor(row)))
+		if (enabled && CoopClientHelicopterCarries(MapTeam.actor(row)))
 		{
-			MapPlot.cancel();
+			CancelMapPlot();
+			(void)StartCoopClientHelicopterPlot(MapTeam.actor(row));
 			if (MapFilterEnabled(FullEngineCoopClientMapFilter::Airspace) && !MapFilters.on(FullEngineCoopClientMapFilter::Airspace))
 				(void)MapFilters.press(FullEngineCoopClientMapFilter::Airspace);
 			return true;
@@ -6712,6 +6760,15 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
 	if (cursor == Cursor::MapFoot && CoopClientHelicopterPlotting()) return CURSOR_STRATEGIC_VEHICLE;
+	if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Door || cursor == Cursor::Pickup ||
+		cursor == Cursor::PickupCombat || cursor == Cursor::ExitGrid)
+	{
+		FullEngineCoopClientPresentationView shown;
+		TacticalEntityId hovered;
+		(void)HoveredActor(hovered);
+		if (const UINT32 vehicle = CoopClientVehicleCursor(Controller.selectedActor(), hovered,
+				GetFullEngineCoopClientRuntime().presentationView(shown) && TurnBasedCombat(shown))) return vehicle;
+	}
 	switch (cursor)
 	{
 		case Cursor::Walk: return CURSOR_WALK1;
@@ -6756,7 +6813,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
 	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
-	if (CoopClientVehicleBoxShown()) return input;
+	if (CoopClientVehicleBoxShown() || CoopClientSeatMenuOpen()) return input;
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;
@@ -7122,6 +7179,8 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderTacticalBox();
+	RenderCoopClientSeatMenu(Controller.inventoryOpen() ? TacticalEntityId{} : Controller.selectedActor(),
+		pSkillMenuStrings[SKILLMENU_CANCEL]);
 }
 
 void HandleFullEngineCoopClientInput() noexcept
@@ -7158,6 +7217,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AnnounceSilentServer();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	ServeCoopClientVehicles(VehicleWords());
+	SeatCoopClientRiders(presentationReady && GetFullEngineCoopClientPresentationReadiness().ready() ? presentation.snapshot : nullptr);
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))

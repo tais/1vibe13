@@ -933,6 +933,10 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 	CHECK(ProjectFullEngineCoopClientActorBody(transform, roof, 0, body) && body.footY == 182 &&
 		body.right - body.left == 40 && body.bottom - body.top == 22,
 		"a merc on a roof is raised by its height adjustment; prone is low and wide");
+	auto car = merc;
+	car.presentation.bodyType = FullEngineCoopClientFirstVehicleBody;
+	CHECK(ProjectFullEngineCoopClientActorBody(transform, car, 0, body) && body.right - body.left == 90 && body.bottom > body.footY + 4,
+		"a vehicle is found by the mouse on all of its picture, not only where a person would stand");
 	FullEngineCoopClientPresentationViewportTransform invalid;
 	CHECK(!ProjectFullEngineCoopClientActorBody(invalid, merc, 0, body), "no projection without a view");
 }

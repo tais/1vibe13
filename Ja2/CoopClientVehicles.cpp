@@ -638,13 +638,20 @@ bool ClickCoopClientHelicopter(MapSector sector, bool right, bool airspace) noex
 	}
 }
 
+bool CoopClientHelicopterCarries(TacticalEntityId merc) noexcept
+{
+	const CoopHelicopter* const heli = Helicopter();
+	const CoopVehicle* const aboard = heli ? Page.carrying(merc) : nullptr;
+	return aboard && aboard->id == heli->vehicle;
+}
+
 bool StartCoopClientHelicopterPlot(TacticalEntityId merc) noexcept
 {
 	try
 	{
+		if (!CoopClientHelicopterCarries(merc)) return false;
 		const CoopHelicopter* const heli = Helicopter();
-		const CoopVehicle* const aboard = heli ? Page.carrying(merc) : nullptr;
-		if (!aboard || aboard->id != heli->vehicle) return false;
+		const CoopVehicle* const aboard = Page.carrying(merc);
 		Take(Plot.start(heli, aboard->aboard()));
 		return true;
 	}

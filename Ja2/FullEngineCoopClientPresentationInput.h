@@ -34,6 +34,8 @@ struct FullEngineCoopClientPresentationClick
 	FullEngineCoopClientPresentationLootHit loot;
 	// The level `grid` lies on: the one the view shows.
 	std::int8_t level = 0;
+	// The merc's second hand in the TEAM panel, where stock lets a rider get out.
+	bool secondHand = false;
 };
 
 // Immutable renderer state required to invert one logical-screen point into
