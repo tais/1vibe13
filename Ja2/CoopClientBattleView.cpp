@@ -20,7 +20,7 @@
 #include "PATHAI.H"
 #include "Soldier Find.h"
 #include "Soldier Profile Constants.h"
-#include "Soldier Profile Type.h"
+#include "soldier profile type.h"
 #include "SoldierRepository.h"
 #include "Squads.h"
 #include "TacticalActor.h"
@@ -32,6 +32,7 @@
 #include "renderworld.h"
 #include "structure.h"
 #include "tiledef.h"
+#include "video.h"
 #include "worlddef.h"
 #include "worldman.h"
 

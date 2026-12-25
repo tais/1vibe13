@@ -919,6 +919,15 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, label) &&
 		label.actor == Id(40, 9) && label.hostile,
 		"where two bodies overlap the frontmost (lowest) one wins");
+	const auto lying = [](const TacticalActorSnapshot& actor, FullEngineCoopClientActorScreenBox& box) noexcept {
+		if (actor.id != Id(1, 2)) return;
+		box.left = 340; box.right = 460; box.top = 225; box.bottom = 241;
+	};
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 345, 230, heights, label, lying) &&
+		label.actor == Id(1, 2) && label.body.left == 340 && label.body.footY == 240,
+		"the box of the drawn picture counts where there is one");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 200, heights, label, lying) &&
+		label.actor != Id(1, 2), "and the body box does not then");
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 500, heights, label) &&
 		!label.actor.valid(), "outside the view nothing is labelled");
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 470, 200, heights, label) &&

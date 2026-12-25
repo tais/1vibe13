@@ -162,6 +162,18 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+# The battle view's rules are pure; stock's list of cursors only wants the engine's types.
+add_executable(coop_battle_view_tests coop_battle_view_tests.cpp)
+target_include_directories(coop_battle_view_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Tactical
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_link_libraries(coop_battle_view_tests PRIVATE bfVFS JA2::RuntimeAdapter)
+target_compile_features(coop_battle_view_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_view COMMAND coop_battle_view_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

@@ -337,10 +337,26 @@ int main()
 		INT16 cost = -1;
 		CHECK(PreviewPlotPathCost(actor, newDestination, WALKING, cost) && cost > 0 && state() == previewBefore,
 			"the move preview prices a route and restores the path globals, the actor and the campaign stream");
+		// The coloured path of the same route: the same scope, and nothing is drawn here.
+		std::vector<PlottedFootstep> steps;
+		const bool plotted = PreviewPlotPathSteps(actor, newDestination, WALKING, steps);
+		CHECK(plotted && !steps.empty() && state() == previewBefore,
+			"the footsteps of a route are read without touching the path globals, the actor or the campaign stream");
+		bool drawn = false, known = true;
+		for (const PlottedFootstep& step : steps)
+		{
+			known = known && !TileIsOutOfBounds(step.grid) && step.entering >= 1 && step.entering <= 8 &&
+				step.leaving >= 9 && step.leaving <= 16 && step.colour <= 4;
+			drawn = drawn || (!TileIsOutOfBounds(step.grid) && GetMapElement(step.grid).pObjectHead != nullptr);
+		}
+		CHECK(known, "every footstep has a tile, stock's two feet and one of stock's colours");
+		CHECK(!drawn, "and none of them is put into the server's world");
 		std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 		INT16 blockedCost = -1;
 		CHECK(!PreviewPlotPathCost(actor, newDestination, WALKING, blockedCost) && blockedCost == -1 &&
 			state() == previewBefore, "a move without a path has no price and changes nothing");
+		CHECK(!PreviewPlotPathSteps(actor, newDestination, WALKING, steps) && steps.empty() && state() == previewBefore,
+			"nor has it footsteps");
 		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 	}
 	CHECK(!live.canBeginMoveToGrid(id, origin, WALKING, false, false) && state() == before,

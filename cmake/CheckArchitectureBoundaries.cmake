@@ -6831,6 +6831,28 @@ require_ordered_fragments(coop_hover_passive_ui_source
   "!PrepareHoverLabel(model, layout, preparedHover) ||"
   "RenderHoverLabel(preparedHover,")
 
+# The battle view (CoopClientBattleView): stock's rings, footsteps and tile marks stand
+# in the client's world for one picture only, its names replace the overlay's, and the
+# stand-ins it writes to are gone with the world. Drawing never plans, orders or draws lots.
+require_ordered_fragments(coop_hover_presentation_source
+  "The battle view must be put up and taken down around each picture of the world"
+  "AddCoopClientLeavingPeople(snapshot, fading) && actors_.materialize(fading) =="
+  "CoopClientBattlePeopleChanged();"
+  "ResetCoopClientBattleView();"
+  "actors_.teardown();"
+  "void prepareWorldFrame() noexcept"
+  "BeginCoopClientBattleWorld(*view.snapshot, focusedActor_, previousLogicalBodyTypes_);"
+  "bool renderInterface() noexcept\n\t{\n\t\tEndCoopClientBattleWorld();"
+  "hover.labelled = DrawCoopClientBattleLabels(*view.snapshot, hover.actor);")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleView.cpp" coop_battle_view_source)
+foreach(coop_battle_view_forbidden IN ITEMS "HandleTacticalUI" "FindBestPath(" "PlotPath(" "Random(" "PumpJA2Clock("
+    "SelectSoldier(" "SetUICursor(" "HandleSight(")
+  string(FIND "${coop_battle_view_source}" "${coop_battle_view_forbidden}" coop_battle_view_forbidden_position)
+  if(NOT coop_battle_view_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op battle view must only draw what the server said, not '${coop_battle_view_forbidden}'")
+  endif()
+endforeach()
+
 # 10.6b: life lost floats as stock's damage numbers. The pure tracker learns
 # of damage only as a lower life in the replicated snapshot of the same world,
 # adds a hit to a number still showing and restarts it, shows it for stock's
@@ -11625,6 +11647,7 @@ require_ordered_fragments(coop_cursor_screen_source
   "bool RefreshFullEngineCoopClientCursor() noexcept"
   "const FullEngineCoopClientCursorInput input = CurrentCursorInput();"
   "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);"
+  "const bool stock = ShowBattleCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
   "DecorateCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))")
