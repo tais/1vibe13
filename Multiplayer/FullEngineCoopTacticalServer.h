@@ -251,6 +251,10 @@ public:
 	// reconciliation, input consumption, replication or receipt publication.
 	// Call instead of pumpInbound(), never additionally for the same boundary.
 	FullEngineCoopTacticalServerPumpResult pumpPendingCommandDeadlines() noexcept;
+	// The bound above counts boundaries at which native work could go on. While the
+	// game itself waits for a person (a question, a battle's notice, an interrupt), a
+	// shot in the air cannot land: the caller says so before each pump.
+	void holdPendingCommandDeadlines(bool held) noexcept { deadlinesHeld_ = held; }
 	FullEngineCoopTacticalServerPumpResult flushOutbound() noexcept;
 	// World teardown may strand one unconsumed intent in the coordinator's
 	// deferred slot after the live execution sink becomes unavailable.  Once the
@@ -425,6 +429,7 @@ private:
 	std::uint64_t turnEndRevisionFloor_ = 0;
 	std::uint64_t nextAuthoritativeSequence_ = 1;
 	std::uint64_t worldFrameSequence_ = 0;
+	bool deadlinesHeld_ = false;
 	FullEngineCoopTacticalInboundMessage deferredInbound_;
 	bool deferredInboundOccupied_ = false;
 	bool active_ = false;
