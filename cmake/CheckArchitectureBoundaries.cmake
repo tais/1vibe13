@@ -12842,6 +12842,16 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "LaunchDedicatedCoopEstablishedMission()"
   "CountDedicatedCoopControllableActors()"
   "StarterMissionState::Playable")
+require_ordered_fragments(dedicated_live_runtime_source
+  "The first landing must wait for every player whose line is up, also one whose game still loads the campaign"
+  "std::vector<CoopSession::PeerIdentity> playersAtTheTable() const"
+  "tactical->listener.authenticatedPeers(here)"
+  "sync.phase == Phase::RejectPending || sync.phase == Phase::Rejected || sync.phase == Phase::Failed"
+  "bool firstTeamLands(Clock::time_point now)"
+  "ObserveDedicatedCoopCampaignStart(playersAtTheTable(), CountDedicatedCoopFirstTeam(),"
+  "campaignReadyPeerCount() != 0"
+  "!selfRetirementActive"
+  "DedicatedCoopFirstTeamLands()")
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Dedicated co-op actor-arrival timeout lost non-sensitive state diagnostics"
   "CaptureDedicatedCoopActorArrivalDiagnostics()"
@@ -15079,6 +15089,7 @@ require_ordered_fragments(dedicated_live_init_screen_create_slice
   "InitGameOptions()"
   "ChooseDedicatedCoopCampaignOptions()"
   "InitNewGame(FALSE)"
+  "PrintDedicatedCoopCampaignSettings()"
   "SetLaptopExitScreen(MAP_SCREEN)"
   "SetPendingNewScreen(MAP_SCREEN)")
 string(REGEX MATCHALL "InitGameOptions[ \t\r\n]*\\("

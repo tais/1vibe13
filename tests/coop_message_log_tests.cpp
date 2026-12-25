@@ -1,4 +1,5 @@
 #include "CoopMessageLog.h"
+#include "CoopCampaignStart.h"
 #include "Ja2/FullEngineCoopClientMessageLogPolicy.h"
 #include <cstdio>
 #include <memory>
@@ -449,9 +450,14 @@ void OwnLines()
 	CHECK(Feed(feed, history, *local, false, &sequences) == std::vector<std::u16string>({u"own", u"server 2"}) &&
 		sequences == std::vector<std::uint64_t>({FullEngineCoopClientLocalMessageSequence, 2}) &&
 		Feed(feed, history, *local).empty(), "in a sector it shows with the others, once");
+	// Once is what V prints at most.
+	for (int twice = 0; twice < 2; ++twice)
+		for (std::size_t i = 0; i < MaximumCoopCampaignSettingsLines; ++i) history.addOwn(Line(u"settings"), 4500);
+	CHECK(history.at(0).sequence == 1 && history.at(2).sequence == 2, "V, pressed twice, takes away none of the server's lines");
+	(void)Feed(feed, history, *local);
 	for (std::size_t i = 0; i < CoopMessageHistoryLines + 2; ++i) history.addOwn(Line(u"more"), 5000);
 	CHECK(history.size() == CoopMessageHistoryLines && history.at(0).receivedAt == 5000 &&
-		history.number(0) == before + 5 && history.number(history.size() - 1) == history.changes(), "the oldest line makes room");
+		history.number(history.size() - 1) == history.changes(), "the oldest line makes room");
 	CHECK(Feed(feed, history, *local).size() == CoopMessageHistoryLines, "and all that is held is shown");
 }
 

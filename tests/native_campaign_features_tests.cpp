@@ -10,6 +10,7 @@
 #include "GameInitOptionsScreen.h"
 #include "GameSettings.h"
 #include "local.h"
+#include <Multiplayer/CoopCampaignStart.h>
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 
@@ -122,14 +123,18 @@ struct Files
 {
 	std::filesystem::path root = std::filesystem::temp_directory_path() /
 		("ja2-campaign-features-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	void own(const char* settings)
+	{
+		std::ofstream(root / "ja2_sp.ini", std::ios::binary | std::ios::trunc) <<
+			"[JA2 Singleplayer Initial Settings]\r\n" << settings;
+	}
 	// The new inventory is only for a game with the 1.13 data, which stock tells by this name.
 	Files()
 	{
 		std::filesystem::create_directories(root);
-		std::ofstream(root / "ja2_sp.ini", std::ios::binary) << "[JA2 Singleplayer Initial Settings]\r\n"
-			"DIFFICULTY_LEVEL = 2\r\nBOBBY_RAY_QUALITY = 4\r\nBOBBY_RAY_QUANTITY = 1\r\n"
+		own("DIFFICULTY_LEVEL = 2\r\nBOBBY_RAY_QUALITY = 4\r\nBOBBY_RAY_QUANTITY = 1\r\n"
 			"PROGRESS_SPEED_OF_ITEM_CHOICES = 3\r\nSKILL_TRAITS = 1\r\nINVENTORY_ATTACHMENTS = 2\r\nGAME_STYLE = 1\r\n"
-			"EXTRA_DIFFICULTY = 0\r\nAVAILABLE_ARSENAL = 1\r\nSQUAD_SIZE = 8\r\n";
+			"EXTRA_DIFFICULTY = 1\r\nAVAILABLE_ARSENAL = 1\r\nSQUAD_SIZE = 8\r\n");
 		auto* profile = new vfs::CVirtualProfile(L"v1.13", vfs::Path(root.c_str()), true);
 		getVFS()->getProfileStack()->pushProfile(profile);
 		auto* tree = new vfs::CDirectoryTree(vfs::Path(""), vfs::Path(root.c_str()));
@@ -170,7 +175,8 @@ void TheOwnersChoices()
 		gGameOptions.ubBobbyRayQuantity == 1 && gGameOptions.ubProgressSpeedOfItemsChoices == ITEM_PROGRESS_FAST &&
 		gGameOptions.fNewTraitSystem && UsingNewInventorySystem() && UsingNewAttachmentSystem() &&
 		gGameOptions.ubGameStyle == STYLE_SCIFI && gGameOptions.fGunNut && gGameOptions.ubSquadSize == 8 &&
-		!gGameOptions.ubIronManMode && gGameOptions.ubCampaignFeatureCount == CampaignFeatureCount,
+		gGameOptions.ubIronManMode == 1 && gGameOptions.fIronManMode &&
+		gGameOptions.ubCampaignFeatureCount == CampaignFeatureCount,
 		"without a word from the owner the campaign has the player's own single-player settings");
 
 	auto options = Campaign();
@@ -226,6 +232,14 @@ void TheOwnersChoices()
 	CHECK(!Choose(wrong) && Choose(Campaign()) && !gGameOptions.fNewTraitSystem, "new traits need their data");
 	gGameExternalOptions.fReadProfileDataFromXML = TRUE;
 
+	// A file with values stock's screen does not have: Bobby Ray's chances are divided by them.
+	files.own("DIFFICULTY_LEVEL = 9\r\nBOBBY_RAY_QUALITY = 0\r\nBOBBY_RAY_QUANTITY = 99\r\nPROGRESS_SPEED_OF_ITEM_CHOICES = 40\r\n"
+		"GAME_STYLE = 7\r\nEXTRA_DIFFICULTY = 12\r\nSQUAD_SIZE = 3\r\n");
+	CHECK(Choose(Campaign()) && gGameOptions.ubDifficultyLevel == 4 && gGameOptions.ubBobbyRayQuality == BR_GOOD &&
+		gGameOptions.ubBobbyRayQuantity == BR_AWESOME && gGameOptions.ubProgressSpeedOfItemsChoices == ITEM_PROGRESS_VERY_FAST &&
+		gGameOptions.ubGameStyle == STYLE_SCIFI && !gGameOptions.ubIronManMode && gGameOptions.ubSquadSize == 6,
+		"no campaign starts with settings that stock does not have");
+
 	// The test programs' campaign does not depend on anybody's settings.
 	auto starters = Campaign();
 	starters.campaignOpening = DedicatedCoopCampaignOpening::Starters;
@@ -234,6 +248,70 @@ void TheOwnersChoices()
 	gGameOptions.ubSquadSize = 6;
 	CHECK(Choose(starters) && gGameOptions.ubDifficultyLevel == 2 && gGameOptions.ubSquadSize == 6 &&
 		!UsingNewInventorySystem() && !gGameOptions.fNewTraitSystem, "the four starters' campaign keeps the options it always had");
+}
+
+CoopSession::PeerIdentity Player(std::uint8_t number)
+{
+	CoopSession::PeerIdentity player{};
+	player[0] = number;
+	return player;
+}
+
+// The order "I am ready to land" and the page before the landing, as the server runs them.
+void ReadyToLand()
+{
+	using namespace CoopSession;
+	const PeerIdentity ann = Player(1), bob = Player(2);
+	const auto say = [](const PeerIdentity& player, bool ready, bool strategic = true) {
+		CoopBookView view;
+		view.player = player;
+		view.strategic = strategic;
+		CoopBookOrder order;
+		CoopBookWriter bytes;
+		bytes.flag(ready);
+		order.kind = CoopCampaignStartReadyOrder;
+		order.bytes = bytes.bytes();
+		return RunDedicatedCoopReadyToLand(view, order);
+	};
+	const auto hasPage = [&](CoopBookPublisher& book) {
+		CoopBookView view;
+		view.player = ann;
+		WriteDedicatedCoopCampaignStart(view, book);
+		std::size_t bytes = 0;
+		book.flush(TransportPeer{}, 1, [&](const std::uint8_t* wire, std::size_t size) {
+			CoopBookPage page;
+			CHECK(DecodeCoopBookPage(wire, size, page), "the page can be read");
+			bytes = page.bytes.size();
+			return true;
+		});
+		return bytes == CoopCampaignStartPageWireSize;
+	};
+	EndDedicatedCoopCampaignStart();
+	CHECK(say(ann, true).outcome == CoopBookOutcome::NotNow, "later in the campaign there is nothing to land");
+	ObserveDedicatedCoopCampaignStart({ann, bob}, 0, 1000);
+	const auto nobody = say(ann, true);
+	CHECK(nobody.outcome == CoopBookOutcome::Refused && nobody.detail == CoopCampaignStartNobodyHired,
+		"with nobody hired the client shows stock's box");
+	ObserveDedicatedCoopCampaignStart({ann, bob}, 1, 1010);
+	const auto stranger = say(Player(3), true);
+	CHECK(stranger.outcome == CoopBookOutcome::NotNow && stranger.detail == 0,
+		"who is not at the table yet is not told that nobody is hired");
+	CHECK(say(ann, true, false).outcome == CoopBookOutcome::NotNow, "nor while a sector is loaded");
+	CHECK(say(ann, true).outcome == CoopBookOutcome::Applied && !DedicatedCoopFirstTeamLands(), "one of two waits");
+	CHECK(say(bob, true).outcome == CoopBookOutcome::Applied && DedicatedCoopFirstTeamLands(), "both land");
+	DedicatedCoopFirstTeamHired(bob);
+	CHECK(!DedicatedCoopFirstTeamLands(), "whoever hires again is not ready any more");
+	CoopBookOrder broken;
+	broken.kind = CoopCampaignStartReadyOrder;
+	broken.bytes = {7};
+	CoopBookView view;
+	view.player = bob;
+	view.strategic = true;
+	CHECK(RunDedicatedCoopReadyToLand(view, broken).outcome == CoopBookOutcome::Invalid, "broken bytes are no order");
+	CoopBookPublisher book;
+	CHECK(hasPage(book), "before the landing there is a page");
+	EndDedicatedCoopCampaignStart();
+	CHECK(!hasPage(book) && !DedicatedCoopFirstTeamLands(), "and none once the campaign has begun");
 }
 
 // V prints this for the players.
@@ -288,6 +366,7 @@ int main()
 	FinerValuesStay();
 	ACampaignKeepsItsFeatures();
 	TheOwnersChoices();
+	ReadyToLand();
 	ThePlayersAreTold();
 	std::printf("native campaign features: %d failures\n", failures);
 	return failures ? 1 : 0;

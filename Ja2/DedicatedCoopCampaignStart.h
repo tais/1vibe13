@@ -15,8 +15,12 @@
 // what the server's owner chose on the command line goes on top. False, with the reason
 // on stderr, when the owner chose something this installation cannot play.
 bool ChooseDedicatedCoopCampaignOptions() noexcept;
+// After InitNewGame, for the server's owner: what V tells the players. Not before, because
+// some lines are about the campaign itself (its progress, its reinforcements).
+void PrintDedicatedCoopCampaignSettings() noexcept;
 
-// Every frame: the first team is being chosen and these players are here.
+// Every frame: the first team is being chosen and these players are here, those whose
+// game is still loading the campaign included.
 void ObserveDedicatedCoopCampaignStart(const std::vector<CoopSession::PeerIdentity>& present, std::size_t hired,
 	std::uint64_t nowMilliseconds);
 // Everyone who is here has said they are ready to land.

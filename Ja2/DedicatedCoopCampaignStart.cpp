@@ -32,16 +32,10 @@ bool Refuse(const char* reason) noexcept
 	return false;
 }
 
-void PrintSettings()
+// Stock's new-game screen lets nobody go outside these either.
+UINT8 BobbyRayLevel(unsigned level) noexcept
 {
-	std::printf("[dedicated] the new campaign's settings:\n");
-	for (const std::wstring& line : DescribeCampaignSettings())
-	{
-		std::string plain;
-		for (const wchar_t unit : line) plain.push_back(unit >= 32 && unit < 127 ? static_cast<char>(unit) : '?');
-		std::printf("[dedicated]   %s\n", plain.c_str());
-	}
-	std::fflush(stdout);
+	return static_cast<UINT8>((std::max)(unsigned{BR_GOOD}, (std::min)(level, unsigned{BR_AWESOME})));
 }
 }
 
@@ -98,6 +92,9 @@ bool ChooseDedicatedCoopCampaignOptions() noexcept
 			gGameOptions.ubProgressSpeedOfItemsChoices = ITEM_PROGRESS_VERY_FAST;
 		if (choices.bobbyRayQuality) gGameOptions.ubBobbyRayQuality = *choices.bobbyRayQuality;
 		if (choices.bobbyRayQuantity) gGameOptions.ubBobbyRayQuantity = *choices.bobbyRayQuantity;
+		// A 0 in the player's own file would be divided by when Bobby Ray restocks.
+		gGameOptions.ubBobbyRayQuality = BobbyRayLevel(gGameOptions.ubBobbyRayQuality);
+		gGameOptions.ubBobbyRayQuantity = BobbyRayLevel(gGameOptions.ubBobbyRayQuantity);
 		if (choices.tonsOfGuns) gGameOptions.fGunNut = *choices.tonsOfGuns ? TRUE : FALSE;
 		if (choices.extraDifficulty) gGameOptions.ubIronManMode = *choices.extraDifficulty;
 		if (gGameOptions.ubIronManMode > 3) gGameOptions.ubIronManMode = 0;
@@ -115,13 +112,28 @@ bool ChooseDedicatedCoopCampaignOptions() noexcept
 			}
 		ApplyCampaignFeatures(features);
 		KeepCampaignFeatures();
-		PrintSettings();
 		return true;
 	}
 	catch (...)
 	{
 		return Refuse("its settings could not be read");
 	}
+}
+
+void PrintDedicatedCoopCampaignSettings() noexcept
+{
+	try
+	{
+		std::printf("[dedicated] the new campaign's settings:\n");
+		for (const std::wstring& line : DescribeCampaignSettings())
+		{
+			std::string plain;
+			for (const wchar_t unit : line) plain.push_back(unit >= 32 && unit < 127 ? static_cast<char>(unit) : '?');
+			std::printf("[dedicated]   %s\n", plain.c_str());
+		}
+	}
+	catch (...) {}
+	std::fflush(stdout);
 }
 
 void ObserveDedicatedCoopCampaignStart(const std::vector<CoopSession::PeerIdentity>& present, std::size_t hired,
@@ -170,7 +182,9 @@ CoopSession::CoopBookAnswer RunDedicatedCoopReadyToLand(const CoopSession::CoopB
 	if (!CoopSession::ReadCoopCampaignStartReady(order.bytes, ready)) return CoopSession::MakeCoopBookAnswer(Outcome::Invalid);
 	if (!Choosing || !view.strategic) return CoopSession::MakeCoopBookAnswer(Outcome::NotNow);
 	if (!Readiness.say(view.player, ready))
-		return CoopSession::MakeCoopBookAnswer(Outcome::Refused, nullptr, CoopSession::CoopCampaignStartNobodyHired);
+		return ready && !Readiness.anybodyHired()
+			? CoopSession::MakeCoopBookAnswer(Outcome::Refused, nullptr, CoopSession::CoopCampaignStartNobodyHired)
+			: CoopSession::MakeCoopBookAnswer(Outcome::NotNow);
 	std::printf("[dedicated] a player is %s to land\n", ready ? "ready" : "not ready");
 	std::fflush(stdout);
 	return CoopSession::MakeCoopBookAnswer(Outcome::Applied);

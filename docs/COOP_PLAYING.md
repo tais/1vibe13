@@ -118,8 +118,9 @@ Squads of 8 or 10 need room on the server's screen setting, as in the normal gam
 
 As in the normal game, the campaign begins at the laptop, with the money of its difficulty and no mercs. Both players
 hire their own first team there; whoever hires a merc owns them. Close the laptop and let time run (Space, + or the
-arrow under the map) to say that you are ready to land. Once both of you are ready, everybody lands in Omerta together. A
-player who is alone just goes, and - or Space takes your word back while the other one is not ready. Whoever comes later,
+arrow under the map) to say that you are ready to land. Once both of you are ready, everybody lands in Omerta together,
+also when one of you is still loading the campaign: the other one waits. A player who is alone just goes, and - or Space
+takes your word back while the other one is not ready. Whoever comes later,
 even on another evening, gets a fair share of the mercs if they have none.
 
 You can stop the server before the landing and go on another day: the mercs you hired are still there.

@@ -121,10 +121,10 @@ void TwoPlayersLandTogether()
 {
 	CoopCampaignStartReadiness start;
 	start.observe({Ann, Bob}, 0, 1000);
-	CHECK(!start.say(Ann, true) && !start.landing(), "with nobody hired there is no landing to be ready for");
+	CHECK(!start.say(Ann, true) && !start.landing() && !start.anybodyHired(), "with nobody hired there is no landing to be ready for");
 	CHECK(start.say(Ann, false), "and saying so again does no harm");
 	start.observe({Ann, Bob}, 2, 1100);
-	CHECK(!start.landing(), "a hire alone starts nothing");
+	CHECK(!start.landing() && start.anybodyHired(), "a hire alone starts nothing");
 	CHECK(start.say(Ann, true) && start.ready(Ann) && !start.landing(), "one of two waits for the other");
 	CHECK(start.page(Ann) == Page(2, true, 1, 0) && start.page(Bob) == Page(2, false, 1, 1), "each player sees both");
 	CHECK(start.say(Ann, false) && start.say(Bob, true) && !start.landing(), "who takes it back is waited for");
