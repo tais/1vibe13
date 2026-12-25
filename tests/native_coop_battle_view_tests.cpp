@@ -70,7 +70,7 @@ TacticalWorldSnapshot World(std::uint64_t generation, std::uint8_t team, std::ve
 	TacticalSectorSnapshot sector{9, 10, 0, true};
 	CHECK(AssignTacticalMapAssetKey(sector.mapAssetKey, "A9.dat"), "the map has a name");
 	TacticalWorldSnapshot snapshot;
-	CHECK(TacticalWorldSnapshot::create(generation, {static_cast<std::uint32_t>(WORLD_COLS), static_cast<std::uint32_t>(WORLD_ROWS)},
+	CHECK(TacticalWorldSnapshot::create(generation, {static_cast<std::uint16_t>(WORLD_COLS), static_cast<std::uint16_t>(WORLD_ROWS)},
 		sector, TacticalTurnSnapshot{true, true, team, 1}, std::move(actors), snapshot) == TacticalSnapshotCreateError::None,
 		"the world is a valid snapshot");
 	return snapshot;
