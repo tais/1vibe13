@@ -312,7 +312,7 @@ void TestJoiningPlayerTakesAShare()
 // The first team: whoever hires a merc owns them, and the first deal keeps to it.
 void TestWhoHiresOwns()
 {
-	const auto m1 = Actor(1, 1), m2 = Actor(2, 1), m3 = Actor(3, 1), m4 = Actor(4, 1);
+	const TacticalEntityId m1{1, 1}, m2{2, 1}, m3{3, 1}, m4{4, 1};
 	const std::array<PeerIdentity, 2> both{Peer(1), Peer(2)};
 	const std::array<TacticalEntityId, 4> four{m1, m2, m3, m4};
 	Deal deal{}; std::size_t count = 0;
