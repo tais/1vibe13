@@ -75,8 +75,3 @@ jobs:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: ctest --test-dir build --output-on-failure -j 4
-
-      # Temporary: the installed test programs are not in the default build.
-      - name: Build the installed test programs
-        if: ${{ !cancelled() }}
-        run: cmake --build build --target full_engine_coop_installed_client installed_single_player -- -k 0

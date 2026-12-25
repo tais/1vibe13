@@ -70,6 +70,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -205,6 +206,8 @@ void DrawFiles(const std::filesystem::path& root)
 		"SMALLCOMPFONT", "FONT10ROMAN", "FONT12ROMAN", "FONT14SANSERIF", "FONT10ARIAL", "FONT14ARIAL", "FONT10ARIALBOLD",
 		"FONT12ARIAL", "BLOCKFONT", "BLOCKFONT2", "FONT12ARIALFIXEDWIDTH", "FONT16ARIAL", "BLOCKFONTNARROW", "FONT14HUMANIST"})
 		Picture(root / "FONTS" / (std::string(name) + ".sti"), 300, 4, 7, OtherColour);
+	for (const char* const name : {"GENBUTN.STI", "GENBUTN2.STI", "GENBUTN3.STI", "GENBUTN4.STI"})
+		Picture(root / name, 16, 8, 8, OtherColour);
 	const auto small = [&](const char* name, UINT32 colour = OtherColour) {
 		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 64, 16, 16, colour);
 	};
@@ -477,6 +480,7 @@ int Buttons() { return static_cast<int>(std::count_if(ButtonList.begin(), Button
 
 void TeamPanel(INT32 grid)
 {
+	std::puts("the team panel");
 	TacticalWorldSnapshot battle = Battle(grid, OUR_TEAM);
 	View.snapshot = &battle;
 	const std::vector<std::uint8_t> before = Campaign();
@@ -530,6 +534,7 @@ void TeamPanel(INT32 grid)
 
 void MercPanel(INT32 grid)
 {
+	std::puts("the merc panel");
 	const TacticalWorldSnapshot battle = Battle(grid, OUR_TEAM);
 	View.snapshot = &battle;
 	View.merc = Id(0);
@@ -600,6 +605,7 @@ void MercPanel(INT32 grid)
 // Stock's skull hangs in the place of a merc who dies, and then the place is free.
 void Death(INT32 grid)
 {
+	std::puts("a merc dies");
 	const TacticalWorldSnapshot battle = Battle(grid, OUR_TEAM, 0);
 	GetJa2SoldierRepository().resolve(0)->vitals().health() = 0;
 	View.snapshot = &battle;
@@ -619,11 +625,9 @@ void Death(INT32 grid)
 		"stock's skull, and the others close up");
 	CHECK(GetJa2SoldierRepository().resolve(0)->roster().active(), "the soldier himself is the server's business");
 }
-}
 
-int main(int argc, char** argv)
+int Run(int argc, char** argv)
 {
-	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	const int width = argc > 1 ? std::atoi(argv[1]) : 1024;
 	GameContext& game = GetGameContext();
 	const bool running = game.beginInitialization() &&
@@ -706,9 +710,17 @@ int main(int argc, char** argv)
 	GetCoopClientMercRecords().clear();
 	CHECK(game.commands().empty() && game.commandJournal().size() == 0, "nothing of all this is an order");
 	std::printf("co-op client on stock's panels, %d wide: %s\n", width, failures ? "FAIL" : "PASS");
-	std::fflush(stdout);
-	const int result = failures ? 1 : 0;
-	folder.~Folder();
-	// The game's own end of the program takes its window and its tables down in another order.
+	return failures ? 1 : 0;
+}
+}
+
+int main(int argc, char** argv)
+{
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	int result = 1;
+	try { result = Run(argc, argv); }
+	catch (const std::exception& error) { std::printf("FAIL: %s\n", error.what()); }
+	catch (...) { std::puts("FAIL: an exception"); }
+	// Without the game's own end, which takes its window and its tables down in another order.
 	std::_Exit(result);
 }
