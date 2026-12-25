@@ -5983,7 +5983,11 @@ bool EndInterruptedDedicatedCoopGifts() noexcept
 		TacticalActor& actor = soldiers.record(cnt);
 		if (!here(actor) || (actor.status().flags() & SOLDIER_ENGAGEDINACTION) == 0) continue;
 		actor.status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+		if (actor.pendingItem().hasThrowParameters()) continue; // about to throw, no gift
 		OBJECTTYPE* const gift = actor.pendingItem().object();
+		// The walk was wiped, but not whom it led to.
+		const UINT32 taker = actor.pendingAction().quaternaryData();
+		const TacticalActor* const to = taker < TOTAL_SOLDIERS ? soldiers.resolve(taker) : nullptr;
 		if (!gift || !gift->exists() || gift->usItem >= MAXITEMS || TileIsOutOfBounds(actor.position().gridNo()))
 		{
 			actor.pendingItem().clearObject();
@@ -5996,7 +6000,8 @@ bool EndInterruptedDedicatedCoopGifts() noexcept
 				AddItemToPool(actor.position().gridNo(), gift, 1, actor.position().level(), 0, -1);
 			actor.pendingItem().clearObject();
 		}
-		else if (actor.identity().profile() != NO_PROFILE && !IsJa2TacticalCombatActive())
+		else if (actor.identity().profile() != NO_PROFILE && !IsJa2TacticalCombatActive() &&
+			to && to->roster().active() && to->roster().team() == gbPlayerNum)
 		{
 			// As when stock finds nobody where the merc stood: it lies at the giver's
 			// feet, and the scene goes on as if it was given. In the pocket is the
@@ -6009,7 +6014,9 @@ bool EndInterruptedDedicatedCoopGifts() noexcept
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ITEM_HAS_BEEN_PLACED_ON_GROUND_STR], ShortItemNames[item]);
 			TriggerNPCWithGivenApproach(actor.identity().profile(), APPROACH_DONE_GIVING_ITEM, TRUE);
 		}
-		else actor.pendingItem().clearObject(); // in a fight they keep it
+		// In a fight they keep it. So does Fatima the letter: only a talk with Miguel
+		// hands it over, and the next entry starts that scene again.
+		else actor.pendingItem().clearObject();
 	}
 	return true;
 }

@@ -14322,11 +14322,13 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 
 **Six walls the campaign review found.** Written and tested by unit tests only; none has been seen on the installed game.
 - A Meanwhile scene that came up while somebody's shot was in the air held the very frames that end the shot, and its Skip
-  waited for that end. The scene now waits for the shot (`DeferDedicatedCoopMeanwhile`).
+  waited for that end. The scene now waits for the shot (`DeferDedicatedCoopMeanwhile`). If that shot begins a fight, the
+  scene comes later, as stock does it with enemies about.
 - A retreat or a lost battle in the middle of a scripted talk left "in conversation" set, which held the clock and refused
   orders in every later sector. Every way out of a sector now ends its scene (`UnloadCurrentWorldAndItsScene`).
 - A gift that a shot or a sighting interrupted left giver and taker engaged, and the civilians' turn never ended.
-  `EndInterruptedDedicatedCoopGifts` lets both go on; a scripted gift then lies at the giver's feet and the quest goes on.
+  `EndInterruptedDedicatedCoopGifts` lets both go on; a scripted gift to a merc then lies at the giver's feet and the quest
+  goes on, and between two people of the script the giver keeps it.
 - A server stopped between Fatima's descent and the departure from A10 forgot that the crate had to move. The map itself
   shows it, so the server sees it again (`DedicatedCoopHideoutSurfaceUnfinished`). A stop just after Miguel read the letter
   no longer ends his talk before the food quest either: the next entry goes on from there.

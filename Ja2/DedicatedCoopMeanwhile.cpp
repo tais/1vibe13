@@ -5,6 +5,7 @@
 #include "types.h"
 #include "Meanwhile.h"
 #include "Game Clock.h"
+#include "Game Event Hook.h"
 #include "Overhead.h"
 #include "PreBattle Interface.h"
 #include "strategicmap.h"
@@ -35,6 +36,23 @@ bool SameContext(const DedicatedCoopMeanwhileNotice& notice) noexcept
 		notice.scene == scene.ubMeanwhileID && notice.npc == scene.ubNPCNumber &&
 		notice.triggerEvent == scene.usTriggerEvent && notice.sceneX == scene.sSectorX && notice.sceneY == scene.sSectorY;
 }
+// A fight began while the scene still waited to start (the shot it waited for hit a
+// civilian, say). Stock puts a scene off for as long as there are enemies about
+// (DelayEventIfBattleInProgress): so does this one, and the clock goes back to the fight.
+bool PutOffForFight() noexcept
+{
+	if (!gfMeanwhileTryingToStart || gfInMeanwhile || !IsJa2TacticalCombatActive()) return false;
+	constexpr UINT32 minutes = 5;
+	const UINT32 scene = gCurrentMeanwhileDef.ubMeanwhileID;
+	try { if (!AddStrategicEvent(EVENT_MEANWHILE, GetWorldTotalMin() + minutes, scene)) return false; }
+	catch (...) { return false; }
+	gfMeanwhileTryingToStart = FALSE;
+	if (PauseStateLocked() && guiLockPauseStateLastReasonId == 6) UnLockPauseState();
+	if (!PauseStateLocked()) UnPauseGame();
+	std::printf("[dedicated] native meanwhile put off: scene=%u; a fight began\n", unsigned(scene));
+	std::fflush(stdout);
+	return true;
+}
 }
 
 DedicatedCoopMeanwhileState::~DedicatedCoopMeanwhileState()
@@ -56,6 +74,7 @@ bool DeferDedicatedCoopMeanwhile() noexcept
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server) return false;
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	if (bound->failure_) return true;
+	if (!bound->notice_.id && PutOffForFight()) return true;
 	// Somebody's shot is still in the air. The box holds the frames that would end it,
 	// and its Skip waits for just that end. Stock asks again every frame.
 	if (!bound->notice_.id && (DedicatedCoopAttackPending() || GetJa2PendingTacticalCombatActions() != 0)) return true;

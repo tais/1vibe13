@@ -255,6 +255,29 @@ int main(int argc, char** argv)
         check(EndInterruptedDedicatedCoopGifts() && !(stuck.status().flags() & SOLDIER_ENGAGEDINACTION) &&
             !(next.status().flags() & SOLDIER_ENGAGEDINACTION), "a gift cut short lets both of them act again");
         check(!EndInterruptedDedicatedCoopGifts(), "and that is done once");
+        // Somebody of the script gives to another of the script (Fatima the letter to Miguel).
+        const auto turn = CaptureJa2TacticalTurn();
+        RestoreJa2TacticalTurnState(0, turn.currentTeam, turn.pendingCombatActions);
+        OBJECTTYPE gift;
+        gift.initialize();
+        gift.usItem = 1; gift.ubNumberOfObjects = 1; gift.objectStack.resize(1); gift[0]->data.objectStatus = 100;
+        stuck.identity().profile() = 101;
+        stuck.position().gridNo() = 1000;
+        stuck.inventory()[HANDPOS] = gift;
+        stuck.pendingItem().copyObject(gift);
+        stuck.pendingAction().quaternaryData() = 11;
+        stuck.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        check(EndInterruptedDedicatedCoopGifts() && !stuck.pendingItem().hasObject() && stuck.inventory()[HANDPOS].exists(),
+            "a gift between two of the script stays with the giver, so the scene can start again");
+        // Whoever was to get something may be throwing by now.
+        stuck.pendingItem().copyObject(gift);
+        stuck.pendingItem().setThrowParameters(THROW_PARAMS{});
+        stuck.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        check(EndInterruptedDedicatedCoopGifts() && stuck.pendingItem().readyToThrow(), "a throw is not taken back");
+        stuck.pendingItem().reset();
+        stuck.inventory()[HANDPOS].initialize();
+        stuck.identity().profile() = NO_PROFILE;
+        RestoreJa2TacticalTurnState(turn.turnBased || turn.inCombat ? (TURNBASED | INCOMBAT) : 0, turn.currentTeam, turn.pendingCombatActions);
         InstallDedicatedServerOptions(before);
     }
     check(stuck.vitals().health() == 80 && next.vitals().health() == 80,

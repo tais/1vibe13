@@ -138,7 +138,8 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 	// end of the hit animation. A merc who cowers or falls instead keeps the old
 	// choice. The way to fall (tryingToFall) is settled once they lie there, and a
 	// merc at rest is not falling: a save from before 25 December may still say so.
-	const bool rests = still || (state < NUMANIMATIONSTATES && SteadyAnimation(state));
+	const bool rests = still || (state < NUMANIMATIONSTATES && SteadyAnimation(state)) ||
+		TacticalActorRouteExecution::haltedMidStride(actor);
 	if (activity.gettingHit() || activity.holdAttackerUntilDone() ||
 		(activity.tryingToFall() && !rests) ||
 		activity.suppressionStanceChange() || activity.reactingFromShot() ||

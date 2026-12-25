@@ -32,6 +32,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 	std::exit(1);
 }
 
+// No header declares it (Rotting Corpses.cpp).
+extern void ReduceAmmoDroppedByNonPlayerSoldiers(TacticalActor* pSoldier, INT32 iInvSlot);
+
 namespace
 {
 int failures = 0;
@@ -40,7 +43,6 @@ unsigned injectedFailures = 0;
 #define CHECK(condition, message) do { if (!(condition)) { \
 	std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, message); ++failures; } } while (false)
 
-extern void ReduceAmmoDroppedByNonPlayerSoldiers(TacticalActor* pSoldier, INT32 iInvSlot);
 void MakeObject(OBJECTTYPE& object, UINT16 item, UINT8 quantity, INT16 condition)
 {
 	object.initialize();
