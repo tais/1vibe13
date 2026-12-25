@@ -165,7 +165,8 @@ public:
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
 		std::int8_t targetLevel,
-		AuthoritativeThrowCommand& command) const noexcept = 0;
+		AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal& refusal) const noexcept = 0;
 	virtual bool prepareAttachItem(
 		TacticalEntityId actor,
 		std::uint8_t sourceSlot,
@@ -324,7 +325,8 @@ public:
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
 		std::int8_t targetLevel,
-		AuthoritativeThrowCommand& command) const noexcept override;
+		AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal& refusal) const noexcept override;
 	bool prepareAttachItem(
 		TacticalEntityId actor,
 		std::uint8_t sourceSlot,

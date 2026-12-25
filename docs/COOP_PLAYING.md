@@ -123,12 +123,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
-| Bandage everyone after a battle | Alt+A |
+| Bandage everyone, once the sector is won | Alt+A |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |
 | Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
-| Back to the map | M |
+| Back to the map, once the sector is won | M |
 
 | On the map | |
 |---|---|

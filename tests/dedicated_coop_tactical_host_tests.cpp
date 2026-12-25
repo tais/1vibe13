@@ -328,9 +328,10 @@ public:
 		return true;
 	}
 	bool prepareThrow(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
-		AuthoritativeThrowCommand& command) const noexcept override
+		AuthoritativeThrowCommand& command, DedicatedCoopThrowRefusal& refusal) const noexcept override
 	{
 		++throwPreparationCalls;
+		refusal = throwRefusal;
 		if (!throwPreparationSucceeds) return false;
 		command = AuthoritativeThrowCommand{};
 		command.soldier = actor; command.targetGrid = grid; command.targetLevel = level; command.expectedHandItem = 236;
@@ -555,6 +556,7 @@ public:
 	bool doorActionPreparationSucceeds = true;
 	bool weaponModePreparationSucceeds = true;
 	bool throwPreparationSucceeds = true;
+	DedicatedCoopThrowRefusal throwRefusal = DedicatedCoopThrowRefusal::NotNow;
 	mutable std::size_t throwPreparationCalls = 0;
 	mutable std::size_t weaponModePreparationCalls = 0;
 	mutable std::size_t doorActionPreparationCalls = 0;
@@ -1339,7 +1341,14 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			"the prepared stock throw reaches the command service");
 		FakeLiveState refused; refused.throwPreparationSucceeds = false;
 		rejects(refused, Intent(1, ThrowItemTacticalIntent{2400, 0}), CoopTacticalIntentReceiptReason::GameplayRejected,
-			"no throwable in hand, too few points or a busy merc never enters the inbox");
+			"no throwable in hand or a busy merc never enters the inbox");
+		for (const auto [why, named] : {
+			std::pair(DedicatedCoopThrowRefusal::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
+			std::pair(DedicatedCoopThrowRefusal::NoRoom, CoopTacticalIntentReceiptReason::NoRoomToFire)})
+		{
+			FakeLiveState stands; stands.throwPreparationSucceeds = false; stands.throwRefusal = why;
+			rejects(stands, Intent(1, ThrowItemTacticalIntent{2400, 0}), named, "a refused throw says why, as stock does");
+		}
 	}
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;

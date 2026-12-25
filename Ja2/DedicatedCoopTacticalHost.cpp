@@ -573,9 +573,13 @@ bool DedicatedCoopTacticalHost::translate(
 				return;
 			}
 			AuthoritativeThrowCommand prepared{};
-			if (!liveState_->prepareThrow(intent.actor, payload.targetGrid, payload.targetLevel, prepared))
+			DedicatedCoopThrowRefusal refusal = DedicatedCoopThrowRefusal::NotNow;
+			if (!liveState_->prepareThrow(intent.actor, payload.targetGrid, payload.targetLevel, prepared, refusal))
 			{
-				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				// Stock says so when the points do not reach, or a mortar has no room.
+				reason = refusal == DedicatedCoopThrowRefusal::TooFewPoints ? CoopTacticalIntentReceiptReason::NotEnoughPoints :
+					refusal == DedicatedCoopThrowRefusal::NoRoom ? CoopTacticalIntentReceiptReason::NoRoomToFire :
+					CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}

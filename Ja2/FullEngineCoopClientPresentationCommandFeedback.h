@@ -166,7 +166,17 @@ enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
 	None,
 	NotEnoughPoints,   // TacticalStr[NOT_ENOUGH_APS_STR]
 	NoStanceChange,    // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
-	NoPath             // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
+	NoPath,            // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
+	NoRoomToFire       // pMessageStrings[MSG_CANT_FIRE_HERE]
+};
+
+// What the client knows about the refused order, for the reasons that mean
+// different things for different orders.
+struct FullEngineCoopClientReceiptLaneOrder
+{
+	std::uint64_t lootWalk = 0; // the command of the last walk to loot, 0 for none
+	bool endsTurn = false;      // the last order was the end of the turn
+	bool shotRunning = false;   // the server still carries out a shot (commandsBlocked)
 };
 
 struct FullEngineCoopClientReceiptLaneLine
@@ -183,19 +193,22 @@ struct FullEngineCoopClientReceiptLaneLine
 // puts its own refusals (ScreenMsg with MSG_UI_FEEDBACK). True, with the line
 // and its mark, for a receipt from the view's own session and world that is
 //   - Rejected for GameplayRejected, TurnMismatch, WrongTeam, ActorNotOwned,
-//     ActorUnavailable, NotEnoughPoints, NoStanceChange or NoPath, or
+//     ActorUnavailable, NotBaselineReady, RevisionMismatch, NotEnoughPoints,
+//     NoStanceChange, NoPath or NoRoomToFire, or
 //   - Cancelled for NativeAttackInterrupted,
 // unless `shown` already marks it. False, with output untouched, for all
 // else: no receipt, an invalid or other-world receipt, Queued, Applied and
 // Discarded receipts, sync and server-internal reasons, DoorLocked (stock's
 // door menu answers it), an ended session, and a refusal already shown. The
-// words are the strip's (ReasonText); plainer ones come with the i18n tables.
-// `lootWalk` is the command of the last walk to loot (0 for none): refused by
-// the game itself, it means that nobody can stand where it is taken from.
+// words are plain ones where the order says what went wrong (an end of turn
+// while somebody moves, any order during a shot, items that changed meanwhile),
+// else the strip's (ReasonText). A walk to loot refused by the game itself means
+// that nobody can stand where it is taken from.
 bool BuildFullEngineCoopClientReceiptLaneLine(
 	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
 	const CoopSession::CoopTacticalIntentReceipt& receipt,
-	const FullEngineCoopClientReceiptLaneMark& shown, std::uint64_t lootWalk,
+	const FullEngineCoopClientReceiptLaneMark& shown,
+	const FullEngineCoopClientReceiptLaneOrder& order,
 	FullEngineCoopClientReceiptLaneLine& output) noexcept;
 
 #endif

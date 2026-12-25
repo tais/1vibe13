@@ -392,6 +392,7 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::NotEnoughPoints:
 		case CoopTacticalIntentReceiptReason::NoStanceChange:
 		case CoopTacticalIntentReceiptReason::NoPath:
+		case CoopTacticalIntentReceiptReason::NoRoomToFire:
 			return true;
 	}
 	return false;

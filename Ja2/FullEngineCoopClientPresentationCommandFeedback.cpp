@@ -61,6 +61,7 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
+		case ReceiptReason::NoRoomToFire:
 			return true;
 	}
 	return false;
@@ -244,6 +245,7 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::NotEnoughPoints: return "not enough points";
 		case ReceiptReason::NoStanceChange: return "no stance change here";
 		case ReceiptReason::NoPath: return "no path";
+		case ReceiptReason::NoRoomToFire: return "no room to fire";
 	}
 	return nullptr;
 }
@@ -359,6 +361,7 @@ bool ActionableRefusal(
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
+		case ReceiptReason::NoRoomToFire:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -388,7 +391,8 @@ bool ActionableRefusal(
 bool BuildFullEngineCoopClientReceiptLaneLine(
 	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
 	const CoopSession::CoopTacticalIntentReceipt& receipt,
-	const FullEngineCoopClientReceiptLaneMark& shown, std::uint64_t lootWalk,
+	const FullEngineCoopClientReceiptLaneMark& shown,
+	const FullEngineCoopClientReceiptLaneOrder& order,
 	FullEngineCoopClientReceiptLaneLine& output) noexcept
 {
 	if (!hasReceipt || !ValidReceipt(receipt) || current.sessionEpoch == 0 ||
@@ -402,16 +406,24 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		receipt.commandId};
 	if (candidate.mark == shown) return false;
 	TextWriter writer{candidate.text};
-	if (!writer.append("Command") ||
+	const bool duringShot = receipt.reason == ReceiptReason::GameplayRejected && order.shotRunning;
+	const char* const plain =
+		receipt.reason == ReceiptReason::NotBaselineReady && order.endsTurn ?
+			"Somebody is still moving. Press D again when nobody moves." :
+		duringShot ? "Wait until the shot is over." :
+		receipt.reason == ReceiptReason::RevisionMismatch ? "The items there changed meanwhile. Try again." : nullptr;
+	if (plain != nullptr ? !writer.append(plain) : (!writer.append("Command") ||
 		!writer.append(StateText(StateForTerminal(receipt.status))) ||
-		!writer.append(": ") || !writer.append(ReasonText(receipt.reason)))
+		!writer.append(": ") || !writer.append(ReasonText(receipt.reason))))
 		return false;
 	candidate.length = writer.length;
 	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
 		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
 		receipt.reason == ReceiptReason::NoPath ||
-			(receipt.reason == ReceiptReason::GameplayRejected && lootWalk != 0 && receipt.commandId == lootWalk) ?
+			(receipt.reason == ReceiptReason::GameplayRejected && !duringShot && order.lootWalk != 0 &&
+				receipt.commandId == order.lootWalk) ?
 			FullEngineCoopClientReceiptStockLine::NoPath :
+		receipt.reason == ReceiptReason::NoRoomToFire ? FullEngineCoopClientReceiptStockLine::NoRoomToFire :
 		FullEngineCoopClientReceiptStockLine::None;
 	output = candidate;
 	return true;
