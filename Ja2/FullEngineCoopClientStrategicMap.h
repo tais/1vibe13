@@ -33,7 +33,7 @@ bool FullEngineCoopClientStrategicMapReady() noexcept;
 // come from the replicated team (F2), null while it is not known for the
 // session. Militia (M1b): stock's militia boxes from the server's map record,
 // null while it is not known for the session. `country`: what the team knows
-// of the country (coop.campaign.knowledge) and the filters that need it: the
+// of the country (CoopCampaignKnowledge.h) and the filters that need it: the
 // shading, the sites, the enemies, the item counts, the helicopter and the
 // landing zone. With it a town shows once the team has found it, and its
 // loyalty under its name.

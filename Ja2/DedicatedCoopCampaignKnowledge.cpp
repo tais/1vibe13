@@ -25,6 +25,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <string>
+#include <utility>
 
 namespace
 {
@@ -311,9 +314,45 @@ const char* CaptureDedicatedCoopCampaignKnowledge(CoopCampaignKnowledge& output)
 	if (const char* const diagnostic = CaptureMines(captured)) return diagnostic;
 	if (const char* const diagnostic = CaptureSites(captured)) return diagnostic;
 	CaptureHelicopter(captured);
-	captured.sessionEpoch = 1; captured.revision = 1;
 	if (!ValidCoopCampaignKnowledge(captured)) return "invalid knowledge projection";
-	captured.sessionEpoch = 0; captured.revision = 0;
 	output = captured;
 	return nullptr;
+}
+
+// Stock works this out whenever it draws a map: every sector against every merc
+// and militia nearby. So the book's row looks a few times a second, not every
+// frame. While the campaign may not be read, the last page stands.
+void WriteDedicatedCoopCountry(const CoopBookView& view, CoopBookPublisher& book)
+{
+	if (!view.strategic && !view.tactical) return;
+	static std::string told;
+	CoopCampaignKnowledge captured;
+	CoopBookWriter page;
+	const char* const diagnostic = CaptureDedicatedCoopCampaignKnowledge(captured);
+	if (diagnostic == nullptr && WriteCoopCampaignKnowledge(captured, page) &&
+		book.write(CoopBookChapter::Country, 0, page.bytes()))
+	{
+		// For the probes: how much of the country is known, never what is hidden.
+		unsigned visited = 0, seen = 0, counted = 0;
+		for (const auto& sector : captured.sectors)
+		{
+			visited += sector.visited ? 1u : 0u;
+			seen += sector.enemies == CoopCampaignEnemyKnowledge::Somebody ? 1u : 0u;
+			counted += sector.enemies == CoopCampaignEnemyKnowledge::Counted ? 1u : 0u;
+		}
+		std::string line = "visited=" + std::to_string(visited) + " enemies=" + std::to_string(seen) + "," +
+			std::to_string(counted) + " mines=" + std::to_string(captured.mineCount) + " sams=" +
+			std::to_string(captured.samCount) + " landing=" + std::to_string(captured.landingX) + "," +
+			std::to_string(captured.landingY);
+		if (line == told) return;
+		std::printf("[dedicated] country %s bytes=%zu\n", line.c_str(), page.size());
+		std::fflush(stdout);
+		told = std::move(line);
+		return;
+	}
+	// Without a sound record the players see stock's empty map.
+	book.truncate(CoopBookChapter::Country, 0);
+	const std::string line = diagnostic ? diagnostic : "the page does not fit";
+	if (line != told) std::fprintf(stderr, "[dedicated] country unavailable: %s\n", line.c_str());
+	told = line;
 }

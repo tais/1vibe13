@@ -1,12 +1,14 @@
 #ifndef MULTIPLAYER_COOP_CAMPAIGN_KNOWLEDGE_H
 #define MULTIPLAYER_COOP_CAMPAIGN_KNOWLEDGE_H
 
+#include "CoopBook.h"
 #include "CoopCampaignMap.h"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <vector>
 
 namespace CoopSession
 {
@@ -20,9 +22,9 @@ namespace CoopSession
 // or box shows it: a sector the team knows nothing about says no more than
 // that. So nothing here tells a player something single player would hide.
 //
-// Full replacement. The sector and town tables have a fixed size; the short
-// lists after them carry their own length.
-inline constexpr const char* CoopCampaignKnowledgeMessageName = "coop.campaign.knowledge";
+// It is page 0 of the shared book's chapter Country, the same for every player,
+// because stock keeps one map for the whole team. The sector and town tables
+// have a fixed size; the short lists after them carry their own length.
 inline constexpr std::size_t CoopCampaignKnowledgeTowns = 50;         // stock's MAX_TOWNS
 inline constexpr std::size_t CoopCampaignKnowledgeMines = 64;
 inline constexpr std::size_t CoopCampaignKnowledgeSamSites = 50;      // stock's MAX_NUMBER_OF_SAMS
@@ -31,7 +33,6 @@ inline constexpr std::size_t CoopCampaignKnowledgePrisons = 32;
 inline constexpr std::size_t CoopCampaignKnowledgePrisonerKinds = 8;  // stock's PRISONER_MAX
 inline constexpr std::uint8_t CoopCampaignHelicopterSteps = 16;       // parts of a flight between two sectors
 
-inline constexpr std::size_t CoopCampaignKnowledgeHeaderSize = 32;
 inline constexpr std::size_t CoopCampaignKnowledgeSectorWireSize = 10;
 inline constexpr std::size_t CoopCampaignKnowledgeTownWireSize = 4;
 inline constexpr std::size_t CoopCampaignKnowledgeMineWireSize = 16;
@@ -39,16 +40,16 @@ inline constexpr std::size_t CoopCampaignKnowledgeSamWireSize = 3;
 inline constexpr std::size_t CoopCampaignKnowledgeRefuelWireSize = 2;
 inline constexpr std::size_t CoopCampaignKnowledgePrisonWireSize = 1 + 2 * CoopCampaignKnowledgePrisonerKinds;
 // Landing zone and helicopter, then the four lists' lengths.
-inline constexpr std::size_t CoopCampaignKnowledgeSingleWireSize = 8 + 4;
-inline constexpr std::size_t MinimumAvailableCoopCampaignKnowledgeWireSize = CoopCampaignKnowledgeHeaderSize +
+inline constexpr std::size_t CoopCampaignKnowledgeSingleWireSize = 7 + 4;
+inline constexpr std::size_t MinimumCoopCampaignKnowledgeWireSize =
 	CoopCampaignMapSectors * CoopCampaignKnowledgeSectorWireSize +
 	CoopCampaignKnowledgeTowns * CoopCampaignKnowledgeTownWireSize + CoopCampaignKnowledgeSingleWireSize;
-inline constexpr std::size_t MaximumCoopCampaignKnowledgeWireSize = MinimumAvailableCoopCampaignKnowledgeWireSize +
+inline constexpr std::size_t MaximumCoopCampaignKnowledgeWireSize = MinimumCoopCampaignKnowledgeWireSize +
 	CoopCampaignKnowledgeMines * CoopCampaignKnowledgeMineWireSize +
 	CoopCampaignKnowledgeSamSites * CoopCampaignKnowledgeSamWireSize +
 	CoopCampaignKnowledgeRefuelSites * CoopCampaignKnowledgeRefuelWireSize +
 	CoopCampaignKnowledgePrisons * CoopCampaignKnowledgePrisonWireSize;
-static_assert(MinimumAvailableCoopCampaignKnowledgeWireSize == 2804 && MaximumCoopCampaignKnowledgeWireSize == 4582,
+static_assert(MinimumCoopCampaignKnowledgeWireSize == 2771 && MaximumCoopCampaignKnowledgeWireSize == 4549,
 	"the campaign knowledge record");
 
 // What the team knows of the enemies in a sector (WhatPlayerKnowsAboutEnemiesInSector).
@@ -135,9 +136,10 @@ struct CoopCampaignKnowledgePrison
 
 struct CoopCampaignKnowledge
 {
-	std::uint64_t sessionEpoch = 0, revision = 0;
-	// Unavailable is an explicit replacement: nothing is known.
+	// Not on the page: whether there is a record at all, and on the client the
+	// session it came from.
 	bool available = false;
+	std::uint64_t sessionEpoch = 0;
 	std::array<CoopCampaignKnowledgeSector, CoopCampaignMapSectors> sectors{};
 	std::array<CoopCampaignKnowledgeTown, CoopCampaignKnowledgeTowns> towns{};
 	// Stock's fDidGameJustStart, until the first mercs land: the map shows no
@@ -157,7 +159,6 @@ struct CoopCampaignKnowledge
 	std::array<CoopCampaignKnowledgeRefuel, CoopCampaignKnowledgeRefuelSites> refuels{};
 	std::array<CoopCampaignKnowledgePrison, CoopCampaignKnowledgePrisons> prisons{};
 };
-using CoopCampaignKnowledgeBytes = std::array<std::uint8_t, MaximumCoopCampaignKnowledgeWireSize>;
 
 inline bool operator==(const CoopCampaignKnowledgeSector& a, const CoopCampaignKnowledgeSector& b) noexcept
 {
@@ -233,25 +234,16 @@ inline bool CoopCampaignKnowledgeListEnds(const List& list, std::size_t count) n
 
 inline bool ValidCoopCampaignKnowledge(const CoopCampaignKnowledge& value) noexcept
 {
-	if (!value.sessionEpoch || !value.revision) return false;
+	if (!value.available) return false;
 	if (!CoopCampaignKnowledgeListEnds(value.mines, value.mineCount) ||
 		!CoopCampaignKnowledgeListEnds(value.sams, value.samCount) ||
 		!CoopCampaignKnowledgeListEnds(value.refuels, value.refuelCount) ||
 		!CoopCampaignKnowledgeListEnds(value.prisons, value.prisonCount)) return false;
 	const auto position = [](std::uint8_t x, std::uint8_t y) { return x >= 1 && x <= 16 && y >= 1 && y <= 16; };
-	if (!value.available)
-	{
-		if (value.mineCount || value.samCount || value.refuelCount || value.prisonCount || value.landingX ||
-			value.landingY || value.justStarted) return false;
-		if (!std::all_of(value.sectors.begin(), value.sectors.end(),
-				[](const auto& sector) { return sector == CoopCampaignKnowledgeSector{}; }) ||
-			!std::all_of(value.towns.begin(), value.towns.end(),
-				[](const auto& town) { return town == CoopCampaignKnowledgeTown{}; })) return false;
-	}
-	else if (!position(value.landingX, value.landingY)) return false;
+	if (!position(value.landingX, value.landingY)) return false;
 	if (value.helicopter)
 	{
-		if (!value.available || !position(value.helicopterX, value.helicopterY) ||
+		if (!position(value.helicopterX, value.helicopterY) ||
 			!position(value.helicopterNextX, value.helicopterNextY) ||
 			value.helicopterStep > CoopCampaignHelicopterSteps) return false;
 	}
@@ -263,8 +255,8 @@ inline bool ValidCoopCampaignKnowledge(const CoopCampaignKnowledge& value) noexc
 	return true;
 }
 
-// Everything but the epoch and the revision.
-inline bool SameCoopCampaignKnowledgeContent(const CoopCampaignKnowledge& a, const CoopCampaignKnowledge& b) noexcept
+// Everything that is on the page.
+inline bool SameCoopCampaignKnowledge(const CoopCampaignKnowledge& a, const CoopCampaignKnowledge& b) noexcept
 {
 	return a.available == b.available && a.sectors == b.sectors && a.towns == b.towns && a.landingX == b.landingX &&
 		a.landingY == b.landingY && a.justStarted == b.justStarted && a.helicopter == b.helicopter &&
@@ -275,205 +267,173 @@ inline bool SameCoopCampaignKnowledgeContent(const CoopCampaignKnowledge& a, con
 		a.refuels == b.refuels && a.prisons == b.prisons;
 }
 
-inline bool SameCoopCampaignKnowledge(const CoopCampaignKnowledge& a, const CoopCampaignKnowledge& b) noexcept
-{
-	return a.sessionEpoch == b.sessionEpoch && a.revision == b.revision && SameCoopCampaignKnowledgeContent(a, b);
-}
-
-// 32 bytes unavailable, 2,804 to 4,582 available. No native pointers, padding
-// or gameplay authority cross this channel.
-inline bool EncodeCoopCampaignKnowledge(const CoopCampaignKnowledge& value, CoopCampaignKnowledgeBytes& output,
-	std::size_t& size) noexcept
+// The record as page 0 of the chapter Country: 2,771 to 4,549 bytes. No native
+// pointers, padding or gameplay authority on it.
+inline bool WriteCoopCampaignKnowledge(const CoopCampaignKnowledge& value, CoopBookWriter& page)
 {
 	if (!ValidCoopCampaignKnowledge(value)) return false;
-	output.fill(0);
-	std::size_t at = 0;
-	const auto put = [&](std::uint64_t number, unsigned count) {
-		for (unsigned i = 0; i < count; ++i) output[at++] = static_cast<std::uint8_t>(number >> (8 * i));
-	};
 	const auto bits = [](std::initializer_list<bool> values) {
 		unsigned byte = 0, bit = 0;
 		for (const bool one : values) byte |= (one ? 1u : 0u) << bit++;
-		return byte;
+		return static_cast<std::uint8_t>(byte);
 	};
-	put('J', 1); put('2', 1); put('M', 1); put('K', 1);
-	put(CurrentProtocolVersion, 2); put(1, 1); put(value.available ? 1 : 0, 1);
-	put(value.sessionEpoch, 8); put(value.revision, 8);
-	at = CoopCampaignKnowledgeHeaderSize;
-	if (value.available)
+	for (const auto& sector : value.sectors)
 	{
-		for (const auto& sector : value.sectors)
-		{
-			put(bits({sector.visited, sector.airOurs, sector.airTheirs, sector.controlShown, sector.enemyControlled,
-				sector.onceOurs, sector.enemyHelicopter}), 1);
-			put(static_cast<unsigned>(sector.enemies) | static_cast<unsigned>(sector.enemyHeading) << 2 |
-				static_cast<unsigned>(sector.highlight) << 6, 1);
-			put(static_cast<unsigned>(sector.militiaHeading) | static_cast<unsigned>(sector.samCoverage) << 4, 1);
-			put(sector.landform, 1); put(sector.enemyCount, 2); put(sector.enemyVehicles, 1);
-			put(sector.militiaTraining, 1); put(sector.items, 2);
-		}
-		for (const auto& town : value.towns)
-		{
-			put(bits({town.known, town.icon, town.loyaltyShown, town.loyaltyTooLow}), 1);
-			put(town.loyalty, 1); put(town.control, 1); put(town.sectors, 1);
-		}
-		put(value.landingX, 1); put(value.landingY, 1);
-		put(bits({value.justStarted, value.helicopter}), 1);
-		// Two positions of 1..16 fit in a byte each.
-		put(value.helicopter ? CoopCampaignMapSector(value.helicopterX, value.helicopterY) : 0, 1);
-		put(value.helicopter ? CoopCampaignMapSector(value.helicopterNextX, value.helicopterNextY) : 0, 1);
-		put(value.helicopterStep, 1); put(value.helicopterPassengers, 1); put(0, 1);
-		put(value.mineCount, 1); put(value.samCount, 1); put(value.refuelCount, 1); put(value.prisonCount, 1);
-		for (std::size_t i = 0; i < value.mineCount; ++i)
-		{
-			const auto& mine = value.mines[i];
-			put(mine.sector, 1); put(mine.type, 1); put(mine.town, 1);
-			put(bits({mine.empty, mine.shutDown, mine.runningOut, mine.ours, mine.productive}), 1);
-			put(mine.income, 4); put(mine.potential, 4); put(mine.workers, 2); put(mine.mostWorkers, 2);
-		}
-		for (std::size_t i = 0; i < value.samCount; ++i)
-		{
-			put(value.sams[i].sector, 1); put(static_cast<std::uint8_t>(value.sams[i].condition), 1);
-			put(static_cast<std::uint8_t>(value.sams[i].hackStatus), 1);
-		}
-		for (std::size_t i = 0; i < value.refuelCount; ++i)
-		{
-			put(value.refuels[i].sector, 1); put(value.refuels[i].available ? 1 : 0, 1);
-		}
-		for (std::size_t i = 0; i < value.prisonCount; ++i)
-		{
-			put(value.prisons[i].sector, 1);
-			for (const std::uint16_t count : value.prisons[i].prisoners) put(count, 2);
-		}
+		page.u8(bits({sector.visited, sector.airOurs, sector.airTheirs, sector.controlShown, sector.enemyControlled,
+			sector.onceOurs, sector.enemyHelicopter}));
+		page.u8(static_cast<std::uint8_t>(static_cast<unsigned>(sector.enemies) | unsigned{sector.enemyHeading} << 2 |
+			static_cast<unsigned>(sector.highlight) << 6));
+		page.u8(static_cast<std::uint8_t>(unsigned{sector.militiaHeading} | unsigned{sector.samCoverage} << 4));
+		page.u8(sector.landform); page.u16(sector.enemyCount); page.u8(sector.enemyVehicles);
+		page.u8(sector.militiaTraining); page.u16(sector.items);
 	}
-	size = at;
+	for (const auto& town : value.towns)
+	{
+		page.u8(bits({town.known, town.icon, town.loyaltyShown, town.loyaltyTooLow}));
+		page.u8(town.loyalty); page.u8(town.control); page.u8(town.sectors);
+	}
+	page.u8(value.landingX); page.u8(value.landingY);
+	page.u8(bits({value.justStarted, value.helicopter}));
+	// A position of 1..16 by 1..16 fits in a byte.
+	page.u8(value.helicopter ? static_cast<std::uint8_t>(CoopCampaignMapSector(value.helicopterX, value.helicopterY)) : 0);
+	page.u8(value.helicopter ? static_cast<std::uint8_t>(CoopCampaignMapSector(value.helicopterNextX, value.helicopterNextY)) : 0);
+	page.u8(value.helicopterStep); page.u8(value.helicopterPassengers);
+	page.u8(value.mineCount); page.u8(value.samCount); page.u8(value.refuelCount); page.u8(value.prisonCount);
+	for (std::size_t i = 0; i < value.mineCount; ++i)
+	{
+		const auto& mine = value.mines[i];
+		page.u8(mine.sector); page.u8(mine.type); page.u8(mine.town);
+		page.u8(bits({mine.empty, mine.shutDown, mine.runningOut, mine.ours, mine.productive}));
+		page.u32(mine.income); page.u32(mine.potential); page.u16(mine.workers); page.u16(mine.mostWorkers);
+	}
+	for (std::size_t i = 0; i < value.samCount; ++i)
+	{
+		page.u8(value.sams[i].sector); page.i8(value.sams[i].condition); page.i8(value.sams[i].hackStatus);
+	}
+	for (std::size_t i = 0; i < value.refuelCount; ++i)
+	{
+		page.u8(value.refuels[i].sector); page.flag(value.refuels[i].available);
+	}
+	for (std::size_t i = 0; i < value.prisonCount; ++i)
+	{
+		page.u8(value.prisons[i].sector);
+		for (const std::uint16_t count : value.prisons[i].prisoners) page.u16(count);
+	}
 	return true;
 }
 
 // Transactional: the output changes only for a whole valid record in its one form.
-inline bool DecodeCoopCampaignKnowledge(const std::uint8_t* bytes, std::size_t size, CoopCampaignKnowledge& output) noexcept
+inline bool ReadCoopCampaignKnowledge(const std::vector<std::uint8_t>& bytes, CoopCampaignKnowledge& output)
 {
-	if (!bytes || size < CoopCampaignKnowledgeHeaderSize || size > MaximumCoopCampaignKnowledgeWireSize ||
-		bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'M' || bytes[3] != 'K' || bytes[6] != 1 || bytes[7] > 1)
-		return false;
-	for (std::size_t i = 24; i < CoopCampaignKnowledgeHeaderSize; ++i) if (bytes[i]) return false;
-	// The length is checked for each part before it is read.
-	std::size_t at = 4;
-	const auto get = [&](unsigned count) {
-		std::uint64_t number = 0;
-		for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at++]) << (8 * i);
-		return number;
-	};
-	const auto byte = [&]() { return static_cast<std::uint8_t>(get(1)); };
-	if (get(2) != CurrentProtocolVersion) return false;
-	const bool available = bytes[7] != 0;
-	if (available ? size < MinimumAvailableCoopCampaignKnowledgeWireSize : size != CoopCampaignKnowledgeHeaderSize) return false;
+	CoopBookReader read(bytes);
 	CoopCampaignKnowledge value;
-	value.available = available;
-	at = 8; value.sessionEpoch = get(8); value.revision = get(8);
-	at = CoopCampaignKnowledgeHeaderSize;
-	if (available)
+	bool sound = true;
+	for (auto& sector : value.sectors)
 	{
-		for (auto& sector : value.sectors)
-		{
-			const std::uint8_t flags = byte(), enemies = byte(), headings = byte();
-			if (flags & 0x80) return false;
-			sector.visited = flags & 1; sector.airOurs = flags & 2; sector.airTheirs = flags & 4;
-			sector.controlShown = flags & 8; sector.enemyControlled = flags & 16; sector.onceOurs = flags & 32;
-			sector.enemyHelicopter = flags & 64;
-			sector.enemies = static_cast<CoopCampaignEnemyKnowledge>(enemies & 3);
-			sector.enemyHeading = static_cast<std::uint8_t>((enemies >> 2) & 15);
-			sector.highlight = static_cast<CoopCampaignSectorHighlight>(enemies >> 6);
-			sector.militiaHeading = headings & 15; sector.samCoverage = static_cast<std::uint8_t>(headings >> 4);
-			sector.landform = byte(); sector.enemyCount = static_cast<std::uint16_t>(get(2)); sector.enemyVehicles = byte();
-			sector.militiaTraining = byte(); sector.items = static_cast<std::uint16_t>(get(2));
-		}
-		for (auto& town : value.towns)
-		{
-			const std::uint8_t flags = byte();
-			if (flags & ~15u) return false;
-			town.known = flags & 1; town.icon = flags & 2; town.loyaltyShown = flags & 4; town.loyaltyTooLow = flags & 8;
-			town.loyalty = byte(); town.control = byte(); town.sectors = byte();
-		}
-		value.landingX = byte(); value.landingY = byte();
-		const std::uint8_t flags = byte(), from = byte(), next = byte();
-		if (flags & ~3u) return false;
-		value.justStarted = flags & 1; value.helicopter = flags & 2;
-		value.helicopterStep = byte(); value.helicopterPassengers = byte();
-		if (byte()) return false;
-		if (value.helicopter)
-		{
-			value.helicopterX = static_cast<std::uint8_t>(from % 16 + 1); value.helicopterY = static_cast<std::uint8_t>(from / 16 + 1);
-			value.helicopterNextX = static_cast<std::uint8_t>(next % 16 + 1);
-			value.helicopterNextY = static_cast<std::uint8_t>(next / 16 + 1);
-		}
-		else if (from || next) return false;
-		value.mineCount = byte(); value.samCount = byte(); value.refuelCount = byte(); value.prisonCount = byte();
-		if (value.mineCount > value.mines.size() || value.samCount > value.sams.size() ||
-			value.refuelCount > value.refuels.size() || value.prisonCount > value.prisons.size() ||
-			size != at + value.mineCount * CoopCampaignKnowledgeMineWireSize +
-				value.samCount * CoopCampaignKnowledgeSamWireSize + value.refuelCount * CoopCampaignKnowledgeRefuelWireSize +
-				value.prisonCount * CoopCampaignKnowledgePrisonWireSize) return false;
-		for (std::size_t i = 0; i < value.mineCount; ++i)
-		{
-			auto& mine = value.mines[i];
-			mine.sector = byte(); mine.type = byte(); mine.town = byte();
-			const std::uint8_t state = byte();
-			if (state & ~31u) return false;
-			mine.empty = state & 1; mine.shutDown = state & 2; mine.runningOut = state & 4; mine.ours = state & 8;
-			mine.productive = state & 16;
-			mine.income = static_cast<std::uint32_t>(get(4)); mine.potential = static_cast<std::uint32_t>(get(4));
-			mine.workers = static_cast<std::uint16_t>(get(2)); mine.mostWorkers = static_cast<std::uint16_t>(get(2));
-		}
-		for (std::size_t i = 0; i < value.samCount; ++i)
-		{
-			value.sams[i].sector = byte(); value.sams[i].condition = static_cast<std::int8_t>(byte());
-			value.sams[i].hackStatus = static_cast<std::int8_t>(byte());
-		}
-		for (std::size_t i = 0; i < value.refuelCount; ++i)
-		{
-			value.refuels[i].sector = byte();
-			const std::uint8_t open = byte();
-			if (open > 1) return false;
-			value.refuels[i].available = open != 0;
-		}
-		for (std::size_t i = 0; i < value.prisonCount; ++i)
-		{
-			value.prisons[i].sector = byte();
-			for (std::uint16_t& count : value.prisons[i].prisoners) count = static_cast<std::uint16_t>(get(2));
-		}
+		const std::uint8_t flags = read.u8(), enemies = read.u8(), headings = read.u8();
+		if (flags & 0x80) sound = false;
+		sector.visited = flags & 1; sector.airOurs = flags & 2; sector.airTheirs = flags & 4;
+		sector.controlShown = flags & 8; sector.enemyControlled = flags & 16; sector.onceOurs = flags & 32;
+		sector.enemyHelicopter = flags & 64;
+		sector.enemies = static_cast<CoopCampaignEnemyKnowledge>(enemies & 3);
+		sector.enemyHeading = static_cast<std::uint8_t>((enemies >> 2) & 15);
+		sector.highlight = static_cast<CoopCampaignSectorHighlight>(enemies >> 6);
+		sector.militiaHeading = headings & 15; sector.samCoverage = static_cast<std::uint8_t>(headings >> 4);
+		sector.landform = read.u8(); sector.enemyCount = read.u16(); sector.enemyVehicles = read.u8();
+		sector.militiaTraining = read.u8(); sector.items = read.u16();
 	}
-	if (!ValidCoopCampaignKnowledge(value)) return false;
+	for (auto& town : value.towns)
+	{
+		const std::uint8_t flags = read.u8();
+		if (flags & ~15u) sound = false;
+		town.known = flags & 1; town.icon = flags & 2; town.loyaltyShown = flags & 4; town.loyaltyTooLow = flags & 8;
+		town.loyalty = read.u8(); town.control = read.u8(); town.sectors = read.u8();
+	}
+	value.landingX = read.u8(); value.landingY = read.u8();
+	const std::uint8_t flags = read.u8(), from = read.u8(), next = read.u8();
+	if (flags & ~3u) sound = false;
+	value.justStarted = flags & 1; value.helicopter = flags & 2;
+	value.helicopterStep = read.u8(); value.helicopterPassengers = read.u8();
+	if (value.helicopter)
+	{
+		value.helicopterX = static_cast<std::uint8_t>(from % 16 + 1); value.helicopterY = static_cast<std::uint8_t>(from / 16 + 1);
+		value.helicopterNextX = static_cast<std::uint8_t>(next % 16 + 1);
+		value.helicopterNextY = static_cast<std::uint8_t>(next / 16 + 1);
+	}
+	else if (from || next) sound = false;
+	value.mineCount = read.u8(); value.samCount = read.u8(); value.refuelCount = read.u8(); value.prisonCount = read.u8();
+	if (!sound || !read.ok() || value.mineCount > value.mines.size() || value.samCount > value.sams.size() ||
+		value.refuelCount > value.refuels.size() || value.prisonCount > value.prisons.size()) return false;
+	for (std::size_t i = 0; i < value.mineCount; ++i)
+	{
+		auto& mine = value.mines[i];
+		mine.sector = read.u8(); mine.type = read.u8(); mine.town = read.u8();
+		const std::uint8_t state = read.u8();
+		if (state & ~31u) return false;
+		mine.empty = state & 1; mine.shutDown = state & 2; mine.runningOut = state & 4; mine.ours = state & 8;
+		mine.productive = state & 16;
+		mine.income = read.u32(); mine.potential = read.u32(); mine.workers = read.u16(); mine.mostWorkers = read.u16();
+	}
+	for (std::size_t i = 0; i < value.samCount; ++i)
+	{
+		value.sams[i].sector = read.u8(); value.sams[i].condition = read.i8(); value.sams[i].hackStatus = read.i8();
+	}
+	for (std::size_t i = 0; i < value.refuelCount; ++i)
+	{
+		value.refuels[i].sector = read.u8(); value.refuels[i].available = read.flag();
+	}
+	for (std::size_t i = 0; i < value.prisonCount; ++i)
+	{
+		value.prisons[i].sector = read.u8();
+		for (std::uint16_t& count : value.prisons[i].prisoners) count = read.u16();
+	}
+	value.available = true;
+	if (!read.done() || !ValidCoopCampaignKnowledge(value)) return false;
 	output = value;
 	return true;
 }
 
-class CoopCampaignKnowledgeLedger
+// The order that moves the landing zone of hired mercs, by stock's two clicks on
+// the airspace map: the zone the player saw and the sector they put it down in.
+inline constexpr std::uint16_t CoopCampaignLandingOrder = CoopBookOrderKind(CoopBookChapter::Country, 0);
+
+struct CoopCampaignLandingMove
 {
-public:
-	bool beginSession(std::uint64_t epoch) noexcept
-	{
-		if (!epoch || value_.sessionEpoch) return false;
-		value_ = {}; value_.sessionEpoch = epoch; return true;
-	}
-	void clear() noexcept { value_ = {}; }
-	const CoopCampaignKnowledge& value() const noexcept { return value_; }
-	// A captured record (any stamps) becomes the session's next revision when
-	// its content changed.
-	bool observe(CoopCampaignKnowledge captured) noexcept
-	{
-		if (!value_.sessionEpoch) return false;
-		captured.sessionEpoch = value_.sessionEpoch; captured.revision = value_.revision ? value_.revision : 1;
-		if (!ValidCoopCampaignKnowledge(captured)) return false;
-		if (value_.revision && !SameCoopCampaignKnowledgeContent(value_, captured))
-		{
-			if (captured.revision == UINT64_MAX) return false;
-			++captured.revision;
-		}
-		value_ = captured; return true;
-	}
-private:
-	CoopCampaignKnowledge value_;
+	std::uint8_t seenX = 0, seenY = 0;
+	std::uint8_t x = 0, y = 0;
 };
+
+// Why it stays where it is: the detail of the order's answer.
+enum class CoopCampaignLandingRefusal : std::uint8_t
+{
+	None,
+	JustStarted,    // nobody has landed yet: the first mercs go where the campaign starts
+	MovedAlready,   // somebody else, or the enemy's airspace, moved it first
+	ClosedSector,   // nobody can stand there
+	EnemyAirspace   // they cannot be flown there
+};
+
+inline bool ValidCoopCampaignLandingMove(const CoopCampaignLandingMove& move) noexcept
+{
+	const auto inside = [](std::uint8_t value) { return value >= 1 && value <= 16; };
+	return inside(move.seenX) && inside(move.seenY) && inside(move.x) && inside(move.y);
+}
+
+inline bool WriteCoopCampaignLandingMove(const CoopCampaignLandingMove& move, CoopBookWriter& order)
+{
+	if (!ValidCoopCampaignLandingMove(move)) return false;
+	order.u8(move.seenX); order.u8(move.seenY); order.u8(move.x); order.u8(move.y);
+	return true;
+}
+
+inline bool ReadCoopCampaignLandingMove(const std::vector<std::uint8_t>& bytes, CoopCampaignLandingMove& output)
+{
+	CoopBookReader read(bytes);
+	CoopCampaignLandingMove move;
+	move.seenX = read.u8(); move.seenY = read.u8(); move.x = read.u8(); move.y = read.u8();
+	if (!read.done() || !ValidCoopCampaignLandingMove(move)) return false;
+	output = move;
+	return true;
+}
 }
 #endif

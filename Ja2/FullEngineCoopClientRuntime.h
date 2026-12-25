@@ -468,10 +468,6 @@ public:
 	// Militia's note); like groups, true means a current message exists
 	// (inspect output.available).
 	bool campaignMap(CoopSession::CoopCampaignMap& output) const noexcept;
-	// Copied knowledge record (the map's shading, markers, sites and landing
-	// zone); like groups, true means a current message exists (inspect
-	// output.available).
-	bool campaignKnowledge(CoopSession::CoopCampaignKnowledge& output) const noexcept;
 	// A current team member's display name, from the synchronized passive
 	// checkpoint (stock's nickname for the profile); false for other profiles.
 	bool campaignTeamNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;

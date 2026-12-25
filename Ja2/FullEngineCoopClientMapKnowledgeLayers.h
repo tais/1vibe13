@@ -9,7 +9,7 @@
 #include <string>
 
 // The layers of stock's strategic map that need the campaign's knowledge
-// (coop.campaign.knowledge), drawn as DrawMap draws them, into the frame buffer
+// (CoopCampaignKnowledge.h), drawn as DrawMap draws them, into the frame buffer
 // and with stock's own pictures, fonts and colours. The strategic map calls
 // them between its own layers, in DrawMap's order.
 

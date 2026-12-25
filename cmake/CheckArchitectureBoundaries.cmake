@@ -10982,12 +10982,15 @@ require_ordered_fragments(coop_map_panel_source
   "if (!view.filterEnabled[index] && FilterRegion(filter, region))")
 require_ordered_fragments(coop_strategic_map_source
   "The client's map must draw the towns' names and lines only with Towns on, and the squads only with Teams on"
+  "return country.known() ? country.knowledge->towns[static_cast<std::size_t>(town)].known : gfHiddenTown[town] == TRUE;"
   "const PIXEL grey = Get16BPPColor(FROMRGB(100, 100, 100));"
-  "if (town <= 0 || town >= MAX_TOWNS || gfHiddenTown[town] != TRUE ||"
+  "if (town <= 0 || town >= MAX_TOWNS || !shown(town) ||"
   "const INT32 font = iResolution <= _800x600 ? MAP_FONT : FONT14ARIAL;"
-  "SetFontForeground(FONT_MCOLOR_LTGREEN);"
-  "mprintf(static_cast<INT16>(x - StringPixLength(name, font) / 2), static_cast<INT16>(y), L\"%s\", name);"
-  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;"
+  "SetFontForeground(facts != nullptr && facts->loyaltyTooLow ? FONT_MCOLOR_RED : FONT_MCOLOR_LTGREEN);"
+  "const int left = x - StringPixLength(name, font) / 2;"
+  "mprintf(static_cast<INT16>(left), static_cast<INT16>(y), L\"%s\", name);"
+  "if (facts == nullptr || !facts->loyaltyShown || country.texts.loyalty == nullptr) continue;"
+  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;"
   "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&"
   "if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))"
   "if (layers.teams && groups != nullptr && groups->available)")
@@ -11002,7 +11005,7 @@ require_ordered_fragments(coop_map_filters_screen_source
   "layers.teams = MapFilters.on(FullEngineCoopClientMapFilter::Teams);"
   "layers.towns = MapFilters.on(FullEngineCoopClientMapFilter::Towns);"
   "return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||"
-  "(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown)"
+  "(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter))"
   "if (!MapFilterEnabled(filter)) return;"
   "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
   "if (endedPlot) CancelMapPlot()"
@@ -11196,7 +11199,7 @@ require_ordered_fragments(coop_strategic_map_source
   "RestoreClipRegionToFullScreen()"
   "else if (!LoadMilitiaSheet())"
   "else MilitiaSheet = true"
-  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0"
+  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0"
   "if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap)"
   "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&")
 extract_bounded_slice(coop_strategic_map_source "bool LoadMap()" "void SetMapScreenRect() noexcept"
@@ -11282,14 +11285,14 @@ require_ordered_fragments(coop_map_filters_screen_source
   "MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&"
   "layers.militia = MapFilters.on(FullEngineCoopClientMapFilter::Militia)"
   "layers.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr"
-  "(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown)"
+  "(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter))"
   "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
   "if (endedPlot) CancelMapPlot()"
   "if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return"
   "note == Note::Training ? pMapErrorString[28] : zMarksMapScreenText[1]"
   "if (MapPlot.confirming() || !FullEngineCoopClientMapNoteShown(FullEngineCoopClientMessageClock())) return false"
   "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
-  "clicked) && EndMapNote()) return"
+  "if (overMap && EndMapNote() && !MapLanding.choosing()) return"
   "if (event.usEvent == RIGHT_BUTTON_UP)"
   "CancelMapPlot()"
   "SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign))"
@@ -11382,6 +11385,101 @@ foreach(coop_campaign_map_test_contract IN ITEMS
   string(FIND "${${coop_campaign_map_test_file}}" "${coop_campaign_map_test_text}" coop_campaign_map_test_position)
   if(coop_campaign_map_test_position EQUAL -1)
     message(FATAL_ERROR "The M1b tests lost ${coop_campaign_map_test_text}")
+  endif()
+endforeach()
+
+# What the team knows of the country: stock's map needs the campaign itself
+# for its shading, enemy markers, mines, sites, airspace, item counts,
+# helicopter and landing zone. The server reads stock's own answers, the
+# enemies no further than what stock says the player knows of them, into page 0
+# of the shared book's chapter Country. The client draws that page and never
+# asks its own campaign tables, which hold no campaign.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopCampaignKnowledge.cpp" coop_country_capture_raw)
+strip_cxx_comments(coop_country_capture_raw coop_country_capture_source)
+require_ordered_fragments(coop_country_capture_source
+  "The country's capture must guard stock's unguarded walks and tell of enemies only what stock says the player knows"
+  "return \"invalid group list\""
+  "return \"group without forces\""
+  "return \"invalid player team slot\""
+  "const UINT32 knowledge = QueryPlayerKnowledgeOfEnemiesInSector(x, y)"
+  "if (knowledge == KNOWS_NOTHING) continue"
+  "sector.enemies = CoopCampaignEnemyKnowledge::Somebody"
+  "if (knowledge == KNOWS_THEYRE_THERE_AND_HOW_MANY || knowledge == KNOWS_THEYRE_THERE_AND_WHERE_GOING_AND_HOW_MANY)"
+  "sector.enemyCount = count"
+  "if (knowledge == KNOWS_THEYRE_THERE_AND_WHERE_GOING || knowledge == KNOWS_THEYRE_THERE_AND_WHERE_GOING_AND_HOW_MANY)"
+  "sector.enemyHeading = enemies[at]"
+  "GetEnemyHeliSectors(TRUE)"
+  "if (!town.known) continue"
+  "if (!fSamSiteFound[i] || !OnTheMap(gpSamSectorX[i], gpSamSectorY[i])) continue"
+  "if (!ValidCoopCampaignKnowledge(captured)) return \"invalid knowledge projection\""
+  "output = captured"
+  "if (!view.strategic && !view.tactical) return"
+  "book.write(CoopBookChapter::Country, 0, page.bytes())"
+  "book.truncate(CoopBookChapter::Country, 0)")
+foreach(coop_country_capture_forbidden IN ITEMS "WhatPlayerKnowsAboutEnemiesInSector(" "MapScreenMessage("
+    "DoScreenIndependantMessageBox" "gsMercArriveSectorX =" "#include \"Text.h\"")
+  string(FIND "${coop_country_capture_source}" "${coop_country_capture_forbidden}" coop_country_capture_position)
+  if(NOT coop_country_capture_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopCampaignKnowledge.cpp must only read stock's answers: it names '${coop_country_capture_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopLandingZone.cpp" coop_landing_zone_source)
+require_ordered_fragments(coop_landing_zone_source
+  "The landing zone must move by stock's checks alone, from the place the player saw"
+  "if (DidGameJustStart()) return Refusal::JustStarted"
+  "if (move.seenX != gsMercArriveSectorX || move.seenY != gsMercArriveSectorY) return Refusal::MovedAlready"
+  "!IsTheCursorAllowedToHighLightThisSector(move.x, move.y)"
+  "ubTraversability[THROUGH_STRATEGIC_MOVE] == GROUNDBARRIER"
+  "return Refusal::ClosedSector"
+  "usAirType & AIRSPACE_ENEMY_ACTIVE"
+  "return Refusal::EnemyAirspace"
+  "gsMercArriveSectorX = move.x"
+  "gsMercArriveSectorY = move.y"
+  "UpdateAnyInTransitMercsWithGlobalArrivalSector()")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_country_book_source)
+require_ordered_fragments(coop_country_book_source
+  "The shared book must carry the country and the landing zone's order"
+  "{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry}"
+  "{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder}")
+# The client draws the country in DrawMap's order: the shades on the picture
+# itself, sites before towns, the landing zone before the squads, the enemies'
+# boxes behind the squads' in their sector, the helicopter over the routes.
+require_ordered_fragments(coop_strategic_map_source
+  "The client map must draw what the team knows of the country in stock's order"
+  "DrawMapPicture();"
+  "DrawFullEngineCoopClientMapShades(layers.country)"
+  "DrawFullEngineCoopClientMapSites(layers.country)"
+  "Drawn.townLabels = layers.towns ?"
+  "DrawFullEngineCoopClientMapLanding(layers.country)"
+  "DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces)"
+  "DrawFullEngineCoopClientMapHelicopters(layers.country)")
+foreach(coop_country_client_path IN ITEMS "Ja2/FullEngineCoopClientMapKnowledgeLayers.cpp"
+    "Ja2/FullEngineCoopClientMapSectorBox.cpp" "Ja2/CoopClientCountry.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_country_client_path}" coop_country_client_raw)
+  strip_cxx_comments(coop_country_client_raw coop_country_client_source)
+  foreach(coop_country_client_forbidden IN ITEMS "guiSAVEBUFFER" "SectorInfo" "gpGroupList" "gMineStatus"
+      "gTownLoyalty" "fSamSiteFound" "KnowledgeOfEnemiesInSector(" "KnowsAboutEnemiesInSector(" "gsMercArriveSector"
+      "MapScreenMessage(" "MSYS_DefineRegion")
+    string(FIND "${coop_country_client_source}" "${coop_country_client_forbidden}" coop_country_client_position)
+    if(NOT coop_country_client_position EQUAL -1)
+      message(FATAL_ERROR "${coop_country_client_path} must not use ${coop_country_client_forbidden}: what the team knows comes from the server's page, drawn into the frame buffer")
+    endif()
+  endforeach()
+endforeach()
+require_ordered_fragments(coop_map_filters_screen_source
+  "The Screen must take the landing zone's two clicks before a click selects a sector, and open the information box only without a route"
+  "MapKnowledge = MapShown ? CoopClientCountry() : nullptr"
+  "layers.country.knowledge = MapKnowledge"
+  "if (answer.send && !OrderCoopClientLandingZone({answer.from.x, answer.from.y, answer.to.x, answer.to.y}))"
+  "if (overMap && event.usEvent == RIGHT_BUTTON_UP && MapLanding.choosing())"
+  "if (!plotting && overMap) OpenMapSectorBox(clicked)"
+  "if (HandleMapLandingClick(sector)) return"
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC && MapLanding.choosing())"
+  "if (HandleMapSectorBoxInput(event)) continue")
+foreach(coop_country_define IN ITEMS "SMALL_RED_BOX[ \t]+6" "SMALL_RED_10X_BOX[ \t]+15" "SMALL_QUESTION_MARK[ \t]+8")
+  string(REGEX MATCH "#define[ \t]+${coop_country_define}[^0-9]" coop_country_match "${coop_squad_boxes_stock_source}")
+  if(coop_country_match STREQUAL "")
+    message(FATAL_ERROR "Stock's map icon define '${coop_country_define}' changed: the client's enemy boxes copy it")
   endif()
 endforeach()
 
@@ -21188,7 +21286,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -21197,7 +21295,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)")
 

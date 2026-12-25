@@ -42,8 +42,6 @@
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
-#include "DedicatedCoopCampaignKnowledge.h"
-#include "DedicatedCoopLandingZone.h"
 #include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopTravelPreview.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
@@ -1352,65 +1350,7 @@ struct DedicatedCoopRuntime::Impl
 			std::fflush(stdout);
 		}
 		return queueCampaignEconomicObservation(CoopSession::CoopCampaignMapMessageName, campaignMapBytes.data(),
-			campaignMapSize, map.revision, campaignMapDeliveries) && publishCampaignKnowledge();
-	}
-
-	// What the team knows of the country (coop.campaign.knowledge), next to
-	// the map record and for display only. Stock works it out when it draws a
-	// map: every sector against every merc and militia nearby. So the server
-	// looks twice a second, not every frame; an order that changes it looks at
-	// once (campaignKnowledgeDue). While the campaign may not be read, the last
-	// record stands.
-	bool publishCampaignKnowledge() noexcept
-	{
-		const auto now = Clock::now();
-		if (now >= campaignKnowledgeDue && !worldDraining && (starterMission == StarterMissionState::Playable ||
-			starterMission == StarterMissionState::PeacefulTactical || starterMission == StarterMissionState::StrategicIdle))
-		{
-			campaignKnowledgeDue = now + std::chrono::milliseconds(500);
-			CoopSession::CoopCampaignKnowledge captured;
-			const char* const diagnostic = CaptureDedicatedCoopCampaignKnowledge(captured);
-			if (diagnostic)
-			{
-				captured = {};
-				if (!lastCampaignKnowledgeDiagnostic || std::strcmp(lastCampaignKnowledgeDiagnostic, diagnostic) != 0)
-					std::fprintf(stderr, "[dedicated] campaign knowledge unavailable: %s\n", diagnostic);
-			}
-			lastCampaignKnowledgeDiagnostic = diagnostic;
-			if (!campaignKnowledgeLedger.observe(captured))
-			{
-				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "campaign.knowledge", "invalid campaign knowledge observation");
-				return false;
-			}
-		}
-		const auto& known = campaignKnowledgeLedger.value();
-		if (!known.revision) return true;
-		if (campaignKnowledgeEncodedRevision != known.revision)
-		{
-			if (!CoopSession::EncodeCoopCampaignKnowledge(known, campaignKnowledgeBytes, campaignKnowledgeSize))
-			{
-				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "campaign.knowledge", "knowledge encoding failed");
-				return false;
-			}
-			campaignKnowledgeEncodedRevision = known.revision;
-			// One line per revision, for the probes: how much of the country
-			// is known, never what is hidden.
-			unsigned visited = 0, seen = 0, counted = 0;
-			for (const auto& sector : known.sectors)
-			{
-				visited += sector.visited ? 1u : 0u;
-				seen += sector.enemies == CoopSession::CoopCampaignEnemyKnowledge::Somebody ? 1u : 0u;
-				counted += sector.enemies == CoopSession::CoopCampaignEnemyKnowledge::Counted ? 1u : 0u;
-			}
-			std::printf("[dedicated] campaign knowledge r%llu visited=%u enemies=%u,%u mines=%u sams=%u landing=%u,%u%s\n",
-				static_cast<unsigned long long>(known.revision), visited, seen, counted,
-				static_cast<unsigned>(known.mineCount), static_cast<unsigned>(known.samCount),
-				static_cast<unsigned>(known.landingX), static_cast<unsigned>(known.landingY),
-				known.available ? "" : " unavailable");
-			std::fflush(stdout);
-		}
-		return queueCampaignEconomicObservation(CoopSession::CoopCampaignKnowledgeMessageName, campaignKnowledgeBytes.data(),
-			campaignKnowledgeSize, known.revision, campaignKnowledgeDeliveries);
+			campaignMapSize, map.revision, campaignMapDeliveries);
 	}
 
 	// The loaded world's live exit-grid table, replicated to every
@@ -1906,18 +1846,6 @@ struct DedicatedCoopRuntime::Impl
 				return {result == Code::Applied ? Outcome::Applied :
 					result == Code::UnsupportedKind ? Outcome::Unsupported : Outcome::NativeRejected,
 					static_cast<std::uint16_t>(result)};
-			}
-			case Action::SetLandingZone:
-			{
-				using Refusal = CoopSession::CoopCampaignLandingRefusal;
-				const auto refusal = MoveDedicatedCoopLandingZone(request.decision, request.destinationX, request.destinationY);
-				// Every player sees it move at once.
-				campaignKnowledgeDue = {};
-				std::printf("[dedicated] landing zone to (%u,%u): %s %u\n", unsigned(request.destinationX),
-					unsigned(request.destinationY), refusal == Refusal::None ? "moved" : "refused", unsigned(refusal));
-				std::fflush(stdout);
-				return {refusal == Refusal::None ? Outcome::Applied : Outcome::NativeRejected,
-					static_cast<std::uint16_t>(refusal)};
 			}
 			case Action::Travel:
 			{
@@ -2822,8 +2750,6 @@ struct DedicatedCoopRuntime::Impl
 			lastCampaignTeamDiagnostic = nullptr;
 			campaignMapLedger.clear(); campaignMapDeliveries = {}; campaignMapEncodedRevision = 0; campaignMapSize = 0;
 			lastCampaignMapDiagnostic = nullptr;
-			campaignKnowledgeLedger.clear(); campaignKnowledgeDeliveries = {}; campaignKnowledgeEncodedRevision = 0;
-			campaignKnowledgeSize = 0; lastCampaignKnowledgeDiagnostic = nullptr; campaignKnowledgeDue = {};
 			campaignTimeAuthority.clear();
 			campaignActionAuthority.clear();
 			campaignHireAuthority.clear();
@@ -2845,7 +2771,6 @@ struct DedicatedCoopRuntime::Impl
 			if (!exitGridsLedger.beginSession(epoch)) return false;
 			if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;
 			if (!campaignMapLedger.beginSession(epoch)) return false;
-			if (!campaignKnowledgeLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			admissionConfigured = true;
 		}
@@ -3768,13 +3693,6 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopCampaignMapBytes campaignMapBytes{};
 	std::size_t campaignMapSize = 0;
 	std::uint64_t campaignMapEncodedRevision = 0;
-	CoopSession::CoopCampaignKnowledgeLedger campaignKnowledgeLedger;
-	const char* lastCampaignKnowledgeDiagnostic = nullptr;
-	Clock::time_point campaignKnowledgeDue{};
-	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> campaignKnowledgeDeliveries{};
-	CoopSession::CoopCampaignKnowledgeBytes campaignKnowledgeBytes{};
-	std::size_t campaignKnowledgeSize = 0;
-	std::uint64_t campaignKnowledgeEncodedRevision = 0;
 	CoopSession::CoopCampaignTimeAuthority campaignTimeAuthority;
 	CoopSession::CoopCampaignActionAuthority campaignActionAuthority;
 	CoopSession::CoopCampaignHireAuthority campaignHireAuthority;

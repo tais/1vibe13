@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
+#include "CoopClientCountry.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -170,9 +171,8 @@ FullEngineCoopClientMapTeam::Names MapTeamNames{};
 bool MapMilitiaKnown = false;
 CoopSession::CoopCampaignMap MapMilitiaReplica;
 // What the team knows of the country this frame (its shading, enemies, mines,
-// sites, items and landing zone), and whether it is known for the session.
-bool MapKnowledgeKnown = false;
-CoopSession::CoopCampaignKnowledge MapKnowledgeReplica;
+// sites, items and landing zone), or null while the server has not said.
+const CoopSession::CoopCampaignKnowledge* MapKnowledge = nullptr;
 // Stock's two clicks on the landing zone, and the sector whose information
 // box is open (none: no box) with its Exit button held down.
 FullEngineCoopClientMapLanding MapLanding;
@@ -4652,24 +4652,22 @@ void ShowMapLandingNote(FullEngineCoopClientMapLanding::Note note, FullEngineCoo
 // The landing zone and the sector's information box follow the server's
 // record: a zone that moved and an order it refused have their words here, and
 // neither outlives the map, its airspace colours or another box on it.
-void SynchronizeMapKnowledge(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign) noexcept
+void SynchronizeMapKnowledge() noexcept
 {
-	MapKnowledgeKnown = MapShown && runtime.campaignKnowledge(MapKnowledgeReplica) && MapKnowledgeReplica.available &&
-		MapKnowledgeReplica.sessionEpoch == campaign->sessionEpoch;
+	MapKnowledge = MapShown ? CoopClientCountry() : nullptr;
 	const bool boxed = MapBattleShown || MapReinforcementShown || MapCoordinationShown || MapNoticeShown ||
 		MapTimeLead.shown() || MapTravelRefusal.shown();
-	if (!MapKnowledgeKnown || boxed)
+	if (MapKnowledge == nullptr || boxed)
 	{
 		MapSectorBox = {};
 		MapSectorBoxExitPressed = false;
 	}
 	if (!MapShown || boxed || MapPlot.plotting() || !MapFilters.on(FullEngineCoopClientMapFilter::Airspace)) MapLanding.drop();
+	CoopSession::CoopBookAnswer answer;
+	const bool answered = CoopClientCountryAnswer(answer);
 	if (!MapShown) return;
-	CoopSession::CoopCampaignActionResult action;
-	bool actionPending = false;
-	const bool haveAction = runtime.campaignActionFeedback(action, actionPending);
-	ShowMapLandingNote(MapLanding.answered(haveAction ? &action : nullptr), {}, {});
-	const auto moved = MapLanding.observe(MapKnowledgeKnown ? &MapKnowledgeReplica : nullptr);
+	if (answered) ShowMapLandingNote(FullEngineCoopClientMapLanding::answered(answer), {}, {});
+	const auto moved = MapLanding.observe(MapKnowledge);
 	ShowMapLandingNote(moved.note, moved.from, moved.to);
 }
 
@@ -4679,8 +4677,8 @@ void RenderMapSectorBox() noexcept
 	static std::array<const wchar_t*, MAX_TOWNS> towns{};
 	for (std::size_t town = 0; town < towns.size(); ++town) towns[town] = pTownNames[town];
 	FullEngineCoopClientMapSectorBoxView view;
-	if (MapShown && MapKnowledgeKnown) view.sector = MapSectorBox;
-	view.knowledge = &MapKnowledgeReplica;
+	if (MapShown && MapKnowledge != nullptr) view.sector = MapSectorBox;
+	view.knowledge = MapKnowledge;
 	view.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr;
 	view.mines = MapFilters.on(FullEngineCoopClientMapFilter::Mines);
 	view.exitPressed = MapSectorBoxExitPressed;
@@ -4815,7 +4813,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// Stock's militia come from the server's map record (M1b), once it is known for the session.
 	MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&
 		MapMilitiaReplica.sessionEpoch == campaign->sessionEpoch;
-	SynchronizeMapKnowledge(runtime, campaign);
+	SynchronizeMapKnowledge();
 	if (!MapShown)
 	{
 		MapEta = FullEngineCoopClientMapEta{};
@@ -4842,7 +4840,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	layers.militia = MapFilters.on(FullEngineCoopClientMapFilter::Militia);
 	layers.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr;
 	// And what the team knows of the country, once that record is here.
-	layers.country.knowledge = MapKnowledgeKnown ? &MapKnowledgeReplica : nullptr;
+	layers.country.knowledge = MapKnowledge;
 	layers.country.colour = MapFilters.colour();
 	layers.country.teams = layers.teams;
 	layers.country.militia = layers.militia;
@@ -4873,7 +4871,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 {
 	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||
-		(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledgeKnown || MapFilters.on(filter));
+		(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter));
 }
 
 // A press on a filter's button or key, with stock's rules; a filter stock
@@ -4913,26 +4911,16 @@ bool EndMapNote() noexcept
 
 // A left click on the airspace map takes the landing zone on the cursor or
 // puts it down (FullEngineCoopClientMapLanding). True when it did.
-bool HandleMapLandingClick(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMapPlot::Sector sector) noexcept
+bool HandleMapLandingClick(FullEngineCoopClientMapPlot::Sector sector) noexcept
 {
-	const bool open = MapKnowledgeKnown && IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y) &&
-		MapKnowledgeReplica.sectors[CoopSession::CoopCampaignMapSector(sector.x, sector.y)].landform != GROUNDBARRIER;
-	const auto answer = MapLanding.click(MapKnowledgeKnown ? &MapKnowledgeReplica : nullptr, sector,
+	const bool open = MapKnowledge != nullptr && IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y) &&
+		MapKnowledge->sectors[CoopSession::CoopCampaignMapSector(sector.x, sector.y)].landform != GROUNDBARRIER;
+	const auto answer = MapLanding.click(MapKnowledge, sector,
 		MapFilters.on(FullEngineCoopClientMapFilter::Airspace) && !MapPlot.plotting() && !MapBattleShown, open);
 	ShowMapLandingNote(answer.note, answer.from, answer.to);
-	if (answer.send)
-	{
-		CoopSession::CoopCampaignActionRequest request;
-		request.action = CoopSession::CoopCampaignAction::SetLandingZone;
-		request.decision = CoopSession::PackCoopCampaignLandingZone(answer.from.x, answer.from.y);
-		request.destinationX = answer.to.x;
-		request.destinationY = answer.to.y;
-		LastSendResult = runtime.requestCampaignAction(request);
-		HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
-		LastSendWorldGeneration = 0;
-		// An order that could not leave moves nothing.
-		if (HaveSendResult) ShowMapLandingNote(FullEngineCoopClientMapLanding::Note::Unchanged, {}, {});
-	}
+	// An order that could not leave moves nothing.
+	if (answer.send && !OrderCoopClientLandingZone({answer.from.x, answer.from.y, answer.to.x, answer.to.y}))
+		ShowMapLandingNote(FullEngineCoopClientMapLanding::Note::Unchanged, {}, {});
 	return answer.taken;
 }
 
@@ -4941,7 +4929,7 @@ bool HandleMapLandingClick(FullEngineCoopClientRuntime& runtime, FullEngineCoopC
 // there instead, which the co-op map does not offer.
 void OpenMapSectorBox(FullEngineCoopClientMapPlot::Sector sector) noexcept
 {
-	if (!MapKnowledgeKnown || MapKnowledgeReplica.justStarted || MapBattleShown ||
+	if (MapKnowledge == nullptr || MapKnowledge->justStarted || MapBattleShown ||
 		MapFilters.on(FullEngineCoopClientMapFilter::Militia) ||
 		!IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y)) return;
 	MapTeam.selectSector({sector.x, sector.y, 0}, false);
@@ -5000,7 +4988,7 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	if (!FullEngineCoopClientMapSectorAt(static_cast<std::int32_t>(_EvMouseX(&event)),
 		static_cast<std::int32_t>(_EvMouseY(&event)), sector)) return;
 	// The landing zone's two clicks do not select a sector.
-	if (HandleMapLandingClick(runtime, sector)) return;
+	if (HandleMapLandingClick(sector)) return;
 	const bool sameSession = groups != nullptr && CoopSession::ValidCoopCampaignGroups(*groups) &&
 		groups->sessionEpoch == campaign->sessionEpoch;
 	// Stock's click on a sector selects it (its yellow box), unless a route is being plotted (S2a).
@@ -6370,11 +6358,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					Column.print(336, L"The merc will not renew: a colleague, the losses, low morale or another job. Dismiss them to go on.");
 				else if (renewal && actionResult.nativeDetail == TooLittleMoney)
 					Column.print(336, L"There is not enough money for that contract.");
-				else if (FullEngineCoopClientMapLanding::refused(actionResult, CoopSession::CoopCampaignLandingRefusal::MovedAlready))
-					Column.print(336, L"Another player moved the landing zone first.");
-				// The map's note has the words about the landing zone.
-				else if (!MapLanding.told(actionResult))
-					Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
+				else Column.print(336, L"Last campaign action: %ls", FullEngineCoopClientCampaignActionOutcomeText(actionResult.outcome));
 			}
 			if (!campaign.arrival.decision)
 			{

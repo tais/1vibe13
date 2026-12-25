@@ -14,7 +14,6 @@
 #include "CoopBook.h"
 #include "CoopLamps.h"
 #include "CoopCampaignTeam.h"
-#include "CoopCampaignKnowledge.h"
 #include "CoopCampaignMap.h"
 #include "CoopTacticalPreview.h"
 #include "CoopCampaignTravelPreview.h"
@@ -177,10 +176,6 @@ public:
 	// boxes and the answers behind Militia's note): display only.
 	FullEngineCoopClientResult receiveCampaignMap(const std::uint8_t* bytes, std::size_t size) noexcept;
 	const CoopCampaignMap* campaignMap() const noexcept;
-	// What the team knows of the country (the map's shading, enemy markers,
-	// towns, mines, sites, items, helicopter and landing zone): display only.
-	FullEngineCoopClientResult receiveCampaignKnowledge(const std::uint8_t* bytes, std::size_t size) noexcept;
-	const CoopCampaignKnowledge* campaignKnowledge() const noexcept;
 	FullEngineCoopClientResult receiveCampaignEconomy(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveCampaignAimQuotes(const std::uint8_t* bytes, std::size_t size) noexcept;
 	FullEngineCoopClientResult receiveConversation(const std::uint8_t* bytes, std::size_t size) noexcept;
@@ -394,7 +389,6 @@ private:
 	CoopCampaignGroups campaignGroups_;
 	CoopCampaignTeam campaignTeam_;
 	CoopCampaignMap campaignMap_;
-	CoopCampaignKnowledge campaignKnowledge_;
 	CoopCampaignEconomy campaignEconomy_;
 	CoopCampaignAimQuotes campaignAimQuotes_;
 	CoopConversation conversation_;

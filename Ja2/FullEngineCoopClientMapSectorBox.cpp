@@ -7,6 +7,7 @@
 #include "Map Screen Interface Map.h"
 #include "PopUpBox.h"
 #include "Utilities.h"
+#include "line.h"
 #include "local.h"
 #include "mapscreen.h"
 #include "strategic.h"

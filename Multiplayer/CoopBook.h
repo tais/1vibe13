@@ -40,7 +40,7 @@ inline constexpr std::size_t CoopBookBytesPerFlush = 48u * 1024u;
 
 enum class CoopBookChapter : std::uint8_t
 {
-	None = 0,
+	None = 0, Country = 1,
 	BattleEvents = 2, Atmosphere = 3, BattleView = 4, Messages = 5, SquadOrders = 6,
 	Routes = 7, MapBoxes = 8, Assignments = 9, Vehicles = 10, AutoResolve = 11,
 	Placement = 12, Scenes = 13, Saves = 14, Chat = 15, Shop = 16, Speech = 17,

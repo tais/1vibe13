@@ -56,25 +56,8 @@ enum class CoopCampaignAction : std::uint8_t
 	// exact group walk off one edge of the sector they fight in (decision = the
 	// battle's world generation) and travel to the adjacent surface sector
 	// destinationX/Y. The wounded and other squads stay.
-	RetreatFromSector = 29,
-	// Stock's two clicks on the airspace map that move the landing zone of hired
-	// mercs to destinationX/Y. Decision packs the zone the player saw
-	// (PackCoopCampaignLandingZone), so of two players' orders one holds.
-	SetLandingZone = 30
+	RetreatFromSector = 29
 };
-// Why the server left the landing zone where it is: the result's nativeDetail.
-enum class CoopCampaignLandingRefusal : std::uint16_t
-{
-	None = 0,
-	JustStarted = 1,      // stock keeps it until the first mercs have landed
-	MovedAlready = 2,     // it is no longer where the player saw it
-	ClosedSector = 3,     // nobody can land there: off the campaign's country, or no ground to stand on
-	EnemyAirspace = 4     // stock's pBullseyeStrings[2]
-};
-constexpr std::uint64_t PackCoopCampaignLandingZone(std::uint8_t x, std::uint8_t y) noexcept
-{
-	return static_cast<std::uint64_t>(x) | static_cast<std::uint64_t>(y) << 8;
-}
 enum class CoopCampaignActionOutcome : std::uint8_t
 {
 	Applied = 1, NotReady = 2, Unauthorized = 3, Stale = 4,
@@ -106,7 +89,7 @@ using CoopCampaignActionResultBytes = std::array<std::uint8_t, CoopCampaignActio
 
 inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
-	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::SetLandingZone;
+	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::RetreatFromSector;
 }
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
@@ -127,11 +110,6 @@ inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& requ
 	if (request.action == CoopCampaignAction::AutoBandage || request.action == CoopCampaignAction::StopAutoBandage)
 		return request.decision && !request.group.slot && !request.group.incarnation &&
 			!request.destinationX && !request.destinationY;
-	// The landing zone moves from one surface sector to another.
-	if (request.action == CoopCampaignAction::SetLandingZone)
-		return !(request.decision >> 16) && !request.group.slot && !request.group.incarnation &&
-			ValidCoopCampaignSector(static_cast<std::uint8_t>(request.decision), static_cast<std::uint8_t>(request.decision >> 8)) &&
-			ValidCoopCampaignSector(request.destinationX, request.destinationY);
 	const bool packedMerc = (request.decision & 0xFFFFu) != 0xFFFFu && (request.decision >> 16) != 0 &&
 		(request.decision >> 48) == 0 && !request.group.slot && !request.group.incarnation;
 	if (request.action == CoopCampaignAction::SetAssignment)
@@ -252,7 +230,7 @@ inline bool CoopCampaignActionTakesAnOlderPicture(CoopCampaignAction action) noe
 	return action == Action::Travel || action == Action::EnterSector || action == Action::SetAssignment ||
 		action == Action::ReturnToMap || action == Action::TakeExitGrid || action == Action::ExitSector ||
 		action == Action::RetreatFromSector || action == Action::AutoBandage || action == Action::StopAutoBandage ||
-		action == Action::HandOverMerc || action == Action::SetLandingZone;
+		action == Action::HandOverMerc;
 }
 inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCampaignActionRequest& request,
 	const CoopCampaignStatus& status, const CoopCampaignGroups& groups,
@@ -376,9 +354,8 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 	}
 	// Any ready player may reassign any merc on the strategic map, as with
 	// shared travel; the native gates decide whether that merc can take it.
-	// The same goes for the landing zone.
 	if (request.action == CoopCampaignAction::SetAssignment || request.action == CoopCampaignAction::ExtendContract ||
-		request.action == CoopCampaignAction::DismissMerc || request.action == CoopCampaignAction::SetLandingZone)
+		request.action == CoopCampaignAction::DismissMerc)
 		return status.arrival.decision ? Outcome::Unavailable : Outcome::Applied;
 	if (request.action == CoopCampaignAction::Travel)
 	{
