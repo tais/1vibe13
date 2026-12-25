@@ -91,7 +91,8 @@ DedicatedCoopExitGridCode PlanDedicatedCoopScriptedTraversal(StrategicGroupId gr
 // edge of the loaded one: the same whole-group readiness, every member near
 // that edge (stock's SoldierOKForSectorExit for an all-squad move) and a native
 // crossing (GetSectorMvtTimeForGroup). Five minutes or less into a hostile-free
-// sector enters it at once; otherwise `edgeTravel` sends the squad on the map.
+// sector enters it at once; otherwise `edgeTravel` sends the squad on the map, as it
+// always does a vehicle, which leaves with everybody in it.
 DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId group,
 	std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& output) noexcept;
 

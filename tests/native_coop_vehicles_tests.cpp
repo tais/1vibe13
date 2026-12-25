@@ -3,6 +3,7 @@
 // Real vehicles, squads, groups and routes; no rule of the vehicles is replaced. One case
 // is the car in a loaded sector. Each case runs in its own process.
 #include "DedicatedCoopVehicles.h"
+#include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopTravel.h"
 #include "DedicatedServerOptions.h"
 #include "Animation Control.h"
@@ -30,6 +31,8 @@
 #include "PreBattle Interface.h"
 #include "Quests.h"
 #include "random.h"
+#include "renderworld.h"
+#include "Render Fun.h"
 #include "screenids.h"
 #include "Interface.h"
 #include "Interface Control.h"
@@ -306,10 +309,53 @@ int InSector()
 	CHECK(page()[0] == otherId, "at the wheel");
 	CHECK(ready(id, Use::Seat, 0) && run() && page()[0] == id && page()[2] == otherId, "both change places, as in stock");
 
+	// Off the map in it: across an edge with everybody aboard, by the road only.
+	using Code = DedicatedCoopExitGridCode;
+	const auto group = GetJa2StrategicGroupId(pVehicleList[hummer].ubMovementGroup);
+	INT32 edge = 0;
+	{
+		[[maybe_unused]] auto screen = OverrideCurrentScreen(GAME_SCREEN);
+		RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+		InitRenderParams(0);
+		const INT32 door = merc.position().gridNo();
+		while (edge < WORLD_MAX && !(GridNoOnVisibleWorldTile(edge) && GridNoNearSectorExitEdge(edge, EAST_STRATEGIC_MOVE))) ++edge;
+		DedicatedCoopExitGridPlan plan;
+		CHECK(PlanDedicatedCoopEdgeTraversal(group, 10, 1, plan) == Code::NotAtEdge, "the car is in the middle of the sector");
+		for (TacticalActor* const one : {&merc, &other, &car}) one->position().gridNo() = edge;
+		CHECK(PlanDedicatedCoopEdgeTraversal(group, 10, 1, plan) == Code::Planned && plan.memberCount == 2 && !plan.downCount && plan.edgeTravel,
+			"it drives off with both players' mercs");
+		CHECK(PlanDedicatedCoopExitGridTraversal(group, plan) == Code::UnsupportedGroup, "stairs are for people on foot");
+		SectorInfo[SECTOR(9, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = PLAINS;
+		CHECK(PlanDedicatedCoopEdgeTraversal(group, 10, 1, plan) == Code::ImpassableEdge, "a car needs a road");
+		SectorInfo[SECTOR(9, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = ROAD;
+		gTacticalStatus.fEnemyInSector = TRUE;
+		other.vitals().health() = OKLIFE - 1;
+		CHECK(PlanDedicatedCoopBattleRetreat(group, 10, 1, plan) == Code::Planned && plan.memberCount == 2 && !plan.downCount,
+			"out of a battle nobody aboard is left behind");
+		merc.vitals().health() = OKLIFE - 1;
+		CHECK(PlanDedicatedCoopBattleRetreat(group, 10, 1, plan) == Code::MemberNotReady, "but somebody has to be awake");
+		merc.vitals().health() = other.vitals().health() = 100;
+		gTacticalStatus.fEnemyInSector = FALSE;
+		merc.position().gridNo() = other.position().gridNo() = door; car.position().gridNo() = middle;
+	}
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
 	CHECK(ready(id, Use::Leave, 0) && run() && (merc.status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0 &&
 		merc.assignment().current() < ON_DUTY && !page()[0].valid() && merc.position().gridNo() != middle &&
 		!TileIsOutOfBounds(merc.position().gridNo()), "out on a free tile, in a squad again");
 	CHECK(!ready(id, Use::Leave, 0), "once");
+	if (failures) return 1;
+	{
+		[[maybe_unused]] auto screen = OverrideCurrentScreen(GAME_SCREEN);
+		RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+		gTacticalStatus.fEnemyInSector = TRUE;
+		other.position().gridNo() = car.position().gridNo() = edge;
+		DedicatedCoopExitGridPlan plan;
+		CHECK(PlanDedicatedCoopBattleRetreat(group, 10, 1, plan) == Code::Planned && ApplyDedicatedCoopBattleRetreat(plan) == Code::Planned &&
+			other.deployment().isBetweenSectors() && !other.roster().inSector() && pVehicleList[hummer].fBetweenSectors &&
+			car.deployment().isBetweenSectors() && !car.roster().inSector() && merc.roster().inSector(),
+			"the car leaves the field with its rider; whoever got out fights on");
+		gTacticalStatus.fEnemyInSector = FALSE;
+	}
 	ShutDownPathAI();
 	MemFree(gubWorldMovementCosts);
 	gubWorldMovementCosts = nullptr;

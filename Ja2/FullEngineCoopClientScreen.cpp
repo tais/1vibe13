@@ -1641,7 +1641,8 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 	const bool retreats = FullEngineCoopClientReturnToMapInput::retreatAvailable(&status, &groups, BattleToWalkOutOf(status));
 	if (!retreats && !FullEngineCoopClientReturnToMapInput::available(&status, &groups)) return {};
 	const CoopSession::CoopCampaignGroup* const group = SelectedMercGroup(groups);
-	if (group == nullptr || group->betweenSectors || group->vehicle) return result;
+	if (group == nullptr || group->betweenSectors || (group->vehicle && CoopClientRideOf(Controller.selectedActor()) == CoopClientRide::OnFoot))
+		return result;
 	result.group = group->id;
 	const std::uint8_t move = result.direction == NORTH ? NORTH_STRATEGIC_MOVE : result.direction == EAST ?
 		EAST_STRATEGIC_MOVE : result.direction == SOUTH ? SOUTH_STRATEGIC_MOVE : WEST_STRATEGIC_MOVE;
@@ -1652,8 +1653,9 @@ EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept
 	if (group->z == 0)
 	{
 		const UINT8 terrain = onMap ? SectorInfo[SECTOR(group->x, group->y)].ubTraversability[move] : EDGEOFWORLD;
-		result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;
-		result.town = onMap && terrain == TOWN && !retreats; // a retreat always goes by the map
+		result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER ||
+			(group->vehicle && !CoopClientVehicleMayCross(group->transportationMask, SECTOR(group->x, group->y), move));
+		result.town = onMap && terrain == TOWN && !retreats && !group->vehicle; // a retreat or a vehicle always goes by the map
 	}
 	else
 	{

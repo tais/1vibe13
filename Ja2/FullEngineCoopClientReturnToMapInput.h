@@ -148,7 +148,7 @@ private:
 	{
 		if (!id.valid() || groups.groupCount > groups.groups.size()) return false;
 		for (std::size_t i = 0; i < groups.groupCount; ++i)
-			if (groups.groups[i].id == id) return !groups.groups[i].betweenSectors && !groups.groups[i].vehicle;
+			if (groups.groups[i].id == id) return !groups.groups[i].betweenSectors;
 		return false;
 	}
 	// (x,y) is the sector across one edge of the group's own, on the same level (the

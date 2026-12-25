@@ -9,6 +9,7 @@
 #include "Cursors.h"
 #include "GameSettings.h"
 #include "Overhead Types.h"
+#include "Strategic Movement.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "Vehicles.h"
@@ -160,6 +161,14 @@ CoopClientRide CoopClientRideOf(TacticalEntityId merc) noexcept
 	const CoopVehicle* const one = VehicleOfRider(merc);
 	if (!one || std::find(Inside.begin(), Inside.end(), merc) == Inside.end()) return CoopClientRide::OnFoot;
 	return one->seatOf(merc) == one->driver ? CoopClientRide::Driver : CoopClientRide::Passenger;
+}
+
+bool CoopClientVehicleMayCross(std::uint8_t transportation, std::uint8_t sector, std::uint8_t direction) noexcept
+{
+	GROUP vehicle{};
+	vehicle.usGroupTeam = OUR_TEAM;
+	vehicle.ubTransportationMask = transportation;
+	return GetSectorMvtTimeForGroupWithoutUiCache(sector, direction, &vehicle) >= 0;
 }
 
 TacticalEntityId CoopClientRiderAt(TacticalEntityId hovered, std::size_t at) noexcept

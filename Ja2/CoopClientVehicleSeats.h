@@ -25,6 +25,8 @@ void NameCoopClientVehicle(const TacticalWorldSnapshot& snapshot, FullEngineCoop
 
 enum class CoopClientRide : std::uint8_t { OnFoot, Passenger, Driver };
 CoopClientRide CoopClientRideOf(TacticalEntityId merc) noexcept;
+// Whether a vehicle finds a way out on that side of the sector (GetSectorMvtTimeForGroup).
+bool CoopClientVehicleMayCross(std::uint8_t transportation, std::uint8_t sector, std::uint8_t direction) noexcept;
 
 // A click with `merc` selected. False: it was about no vehicle. `request` is what to
 // send, if anything.

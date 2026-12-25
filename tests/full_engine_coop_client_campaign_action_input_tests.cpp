@@ -1228,6 +1228,10 @@ void MapEdgeConfirmation()
 	release(K::Cancel); (void)key(K::ArmEdge, squad, 9, 2, 4);
 	++f.groups.revision; release(K::ArmEdge);
 	CHECK(input.edgeArmed(), "another squad's arrival leaves the question as it was");
+	f.groups.groups[0].vehicle = true; ++f.groups.revision;
+	(void)key(K::Cancel); release(K::Cancel); (void)key(K::ArmEdge, squad, 9, 2, 4); release(K::ArmEdge);
+	CHECK(input.edgeArmed(), "a car drives across an edge like a squad");
+	f.groups.groups[0].vehicle = false; ++f.groups.revision;
 	f.groups.groups[0].x = 11; ++f.groups.revision;
 	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a squad that is somewhere else disarms the edge");
 	release(K::Confirm);
