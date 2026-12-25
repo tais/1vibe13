@@ -231,6 +231,15 @@ CoopBookAnswer PayMercs()
 	return Applied(CalculateHowMuchPlayerOwesSpeck() == 0 ? 1 : 0);
 }
 
+// The pages show only these.
+bool OnTheMercSite(std::uint8_t profile)
+{
+	const UINT16 count = CountAvailableMercsAtMercSite();
+	for (UINT16 i = 0; i < count; ++i)
+		if (GetAvailableMercIDFromMERCArray(static_cast<UINT8>(i)) == profile) return true;
+	return false;
+}
+
 CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked)
 {
 	// Mister Kulba's flight has its own story, which this hire does not tell.
@@ -238,7 +247,8 @@ CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked)
 		return Invalid();
 	const UINT8 account = LaptopSaveInfo.gubPlayersMercAccountStatus;
 	if (account != MERC_ACCOUNT_VALID && account != MERC_ACCOUNT_VALID_FIRST_WARNING) return Refused();
-	if (!IsMercHireable(asked.profile) || gMercProfiles[asked.profile].iMercMercContractLength) return Changed();
+	if (!OnTheMercSite(asked.profile) || !IsMercHireable(asked.profile) || gMercProfiles[asked.profile].iMercMercContractLength)
+		return Changed();
 	const MercPages pages;
 	KitOnTrial kit(asked.profile);
 	if (asked.gear && KitMayBeChosen(asked.profile)) GiveMercGearKit(asked.profile, asked.kit);

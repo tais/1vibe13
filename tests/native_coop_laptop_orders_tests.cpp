@@ -1,0 +1,560 @@
+// Stock's laptop between a co-op client and the server, on stock's own functions, actors
+// and private ledger files: what an order does on the server, what it refuses, and that a
+// page of a client changes nothing of its copy but asks the server.
+#include "types.h"
+#include "Animation Data.h"
+#include "BobbyRGuns.h"
+#include "BobbyRMailOrder.h"
+#include "CampaignClockAdapter.h"
+#include "CampaignEventAdapter.h"
+#include "CampaignStats.h"
+#include "CharProfile.h"
+#include "CoopCampaignSectionData.h"
+#include "CoopImpOrder.h"
+#include "CoopLaptopSeen.h"
+#include "DedicatedCoopLaptopOrders.h"
+#include "Dialogue Control.h"
+#include "email.h"
+#include "FileMan.h"
+#include "finances.h"
+#include "Game Clock.h"
+#include "Game Event Hook.h"
+#include "Game Events.h"
+#include "Game Init.h"
+#include "GameContext.h"
+#include "GameSettings.h"
+#include "himage.h"
+#include "history.h"
+#include "imgfmt.h"
+#include "IMP Confirm.h"
+#include "IMP Portraits.h"
+#include "insurance Contract.h"
+#include "laptop.h"
+#include "LaptopGate.h"
+#include "LaptopSave.h"
+#include "MemMan.h"
+#include "Merc Hiring.h"
+#include "mercs.h"
+#include "mercs Account.h"
+#include "MessageBoxScreen.h"
+#include "Overhead.h"
+#include "Quests.h"
+#include "SaveLoadGame.h"
+#include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
+#include "SoldierRepository.h"
+#include "TacticalActor.h"
+#include "TacticalActorLifecycle.h"
+#include "TacticalWorldAdapter.h"
+#include "vobject.h"
+#include "World Tile Map.h"
+#include "worlddef.h"
+
+#include <Multiplayer/CoopLaptopOrders.h>
+
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/Location/vfs_directory_tree.h>
+
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <string>
+#include <vector>
+
+int iWindowedMode = 1;
+BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
+BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
+bool g_bUseXML_Structures = false;
+CHAR8 gzCommandLine[100] = {};
+void ShutdownWithErrorBox(const CHAR8* message)
+{
+	std::fprintf(stderr, "unexpected shutdown: %s\n", message ? message : ""); std::exit(1);
+}
+
+// The pages' own functions, called as their buttons and boxes call them.
+void MercAuthorizePaymentMessageBoxCallBack(UINT8 bExitValue);
+BOOLEAN MercFilesHireMerc(UINT8 ubMercID);
+extern INT32 giMercTotalContractCharge;
+
+namespace
+{
+using namespace CoopSession;
+using Bytes = std::vector<std::uint8_t>;
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); std::fflush(stdout); } } while (0)
+
+constexpr std::uint8_t AimMerc = 0, MercMerc = 40, ImpSlot = 51;
+constexpr std::int32_t Money = 50000;
+
+void WriteImage(const std::filesystem::path& path, std::uint16_t frames)
+{
+	std::filesystem::create_directories(path.parent_path());
+	STCIHeader header{};
+	std::memcpy(header.cID, "STCI", 4);
+	header.uiOriginalSize = frames; header.uiStoredSize = frames * 3;
+	header.fFlags = STCI_INDEXED | STCI_ETRLE_COMPRESSED;
+	header.usWidth = header.usHeight = 1; header.Indexed.uiNumberOfColours = 256;
+	header.Indexed.usNumberOfSubImages = frames;
+	header.Indexed.ubRedDepth = header.Indexed.ubGreenDepth = header.Indexed.ubBlueDepth = 8;
+	header.ubDepth = 8; header.uiAppDataSize = frames * sizeof(AuxObjectData);
+	std::ofstream file(path, std::ios::binary);
+	file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+	std::array<STCIPaletteElement, 256> palette{}; palette[1] = {64, 96, 128};
+	file.write(reinterpret_cast<const char*>(palette.data()), sizeof(palette));
+	for (unsigned i = 0; i < frames; ++i)
+	{
+		STCISubImage image{}; image.uiDataOffset = i * 3; image.uiDataLength = 3;
+		image.usHeight = image.usWidth = 1;
+		file.write(reinterpret_cast<const char*>(&image), sizeof(image));
+	}
+	const char pixel[3] = {1, 1, 0};
+	for (unsigned i = 0; i < frames; ++i) file.write(pixel, sizeof(pixel));
+	AuxObjectData aux{}; aux.ubNumberOfFrames = 1;
+	for (unsigned i = 0; i < frames; ++i) file.write(reinterpret_cast<const char*>(&aux), sizeof(aux));
+	CHECK(file.good(), "a picture is written");
+}
+
+struct Fixture
+{
+	std::filesystem::path root = std::filesystem::temp_directory_path() /
+		("ja2-coop-laptop-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	Fixture()
+	{
+		WriteImage(root / "FACES/01.sti", 1); WriteImage(root / "FACES/02.sti", 1); WriteImage(root / "IMPFACES/03.sti", 1);
+		WriteImage(root / "ANIMS/S_MERC/S_WALK.STI", 8);
+		std::filesystem::create_directories(root / "TEMP");
+		ledgers();
+		CHECK(InitializeMemoryManager(), "memory starts");
+		auto* profile = new vfs::CVirtualProfile(L"_COOP_LAPTOP", vfs::Path(root.c_str()), true);
+		getVFS()->getProfileStack()->pushProfile(profile);
+		auto* tree = new vfs::CDirectoryTree(vfs::Path(""), vfs::Path(root.c_str()));
+		CHECK(tree->init(), "the private files are there");
+		profile->addLocation(tree);
+		CHECK(getVFS()->addLocation(tree, profile), "and mounted");
+		CHECK(InitializeFileManager(nullptr) && InitializeVideoObjectManager(), "the readers start");
+		CHECK(AllocateWorldTileMap(WORLD_MAX), "a world without a map");
+		LoadGameAPBPConstants();
+	}
+	~Fixture()
+	{
+		clear();
+		ReleaseWorldTileMap(); ShutdownVideoObjectManager(); ShutdownFileManager();
+		vfs::CVirtualFileSystem::shutdownVFS(); ShutdownMemoryManager();
+		std::error_code ignored; std::filesystem::remove_all(root, ignored);
+	}
+	void ledgers() const
+	{
+		std::ofstream finance(root / "TEMP/finances.dat", std::ios::binary | std::ios::trunc);
+		finance.write(reinterpret_cast<const char*>(&Money), sizeof(Money));
+		std::ofstream history(root / "TEMP/History.dat", std::ios::binary | std::ios::trunc);
+	}
+	void clear()
+	{
+		auto& repository = GetJa2SoldierRepository();
+		for (std::size_t slot = 0; slot < repository.capacity(); ++slot)
+		{
+			auto* actor = repository.resolve(slot);
+			if (actor && actor->roster().active()) CHECK(TacticalActorLifecycle::destroy(*actor), "a merc is taken out");
+		}
+		GetJa2CampaignEventQueue().clear();
+		ShutDownEmailList();
+	}
+	// A campaign with one merc on offer at each site, an I.M.P. place, two mails and money.
+	void campaign()
+	{
+		clear();
+		gLaptopGate = {};
+		ledgers();
+		LaptopSaveInfo.iCurrentBalance = Money;
+		gCampaignStats.clear();
+		InitializeJa2CampaignClock(86400 + 8 * 3600);
+		std::fill(std::begin(gubFact), std::end(gubFact), UINT8{0});
+		for (unsigned i = 0; i < NUM_PROFILES; ++i)
+		{
+			gMercProfiles[i].initialize();
+			gMercProfiles[i].Type = PROFILETYPE_NPC;
+		}
+		person(AimMerc, PROFILETYPE_AIM, 1, L"Barry");
+		person(MercMerc, PROFILETYPE_MERC, 2, L"Biff");
+		gMercProfiles[ImpSlot].Type = PROFILETYPE_IMP;
+		gIMPValues[3] = {};
+		gIMPValues[3].uiIndex = 3; gIMPValues[3].PortraitId = 3; gIMPValues[3].Enabled = 1; gIMPValues[3].bSex = MALE;
+		gGameExternalOptions.iIMPProfileCost = 3000; gGameExternalOptions.fDynamicIMPProfileCost = FALSE;
+		for (unsigned i = 0; i < NUM_PROFILES; ++i)
+		{
+			gConditionsForMercAvailability[i] = {};
+			gConditionsForMercAvailability[i].uiAlternateIndex = 255;
+			gubMercArray[i] = NO_PROFILE;
+		}
+		gubMercArray[0] = MercMerc; gConditionsForMercAvailability[0].ProfilId = MercMerc;
+		gConditionsForMercAvailability[0].StartMercsAvailable = TRUE;
+		NUMBER_OF_MERCS = 1; LAST_MERC_ID = 0; gubCurMercIndex = 0;
+		LaptopSaveInfo.gubLastMercIndex = 0;
+		LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_NO_ACCOUNT;
+		LaptopSaveInfo.uiSpeckQuoteFlags = 0; LaptopSaveInfo.uiFlowerOrderNumber = 1000;
+		LaptopSaveInfo.fNewMercsAvailableAtMercSite = TRUE; LaptopSaveInfo.ubPlayerBeenToMercSiteStatus = 0;
+		LaptopSaveInfo.fIMPCompletedFlag = FALSE;
+		std::fill(std::begin(LaptopSaveInfo.iBookMarkList), std::end(LaptopSaveInfo.iBookMarkList), -1);
+		for (auto& value : LaptopSaveInfo.ubDeadCharactersList) value = -1;
+		for (auto& value : LaptopSaveInfo.ubLeftCharactersList) value = -1;
+		for (auto& value : LaptopSaveInfo.ubOtherCharactersList) value = -1;
+		std::wstring first = L"First", second = L"Second";
+		AddEmailMessage(10, 2, first.data(), 700, 5, FALSE, 1, 2, 3, 4, 5, 6, -1, -1, 0, 0);
+		AddEmailMessage(12, 3, second.data(), 800, 1, FALSE, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0);
+	}
+	static void person(std::uint8_t id, UINT32 type, UINT8 face, const wchar_t* name)
+	{
+		MERCPROFILESTRUCT& profile = gMercProfiles[id];
+		profile.Type = type; profile.bMercStatus = 0; profile.uiDayBecomesAvailable = 0;
+		(void)(std::swprintf)(profile.zName, 30, L"%ls", name);
+		(void)(std::swprintf)(profile.zNickname, 10, L"%ls", name);
+		profile.ubBodyType = REGMALE; profile.bLife = profile.bLifeMax = 80; profile.ubFaceIndex = face;
+		profile.bAgility = profile.bDexterity = profile.bStrength = profile.bWisdom = 80; profile.bExpLevel = 5;
+		profile.uiBlinkFrequency = 3000; profile.uiExpressionFrequency = 2000;
+		profile.sSalary = 100; profile.uiWeeklySalary = 600; profile.uiBiWeeklySalary = 1100;
+		std::fill(profile.inv.begin(), profile.inv.end(), NOTHING);
+		std::fill(std::begin(profile.bHated), std::end(profile.bHated), -1);
+		std::fill(std::begin(profile.bBuddy), std::end(profile.bBuddy), -1);
+		profile.bLearnToHate = profile.bLearnToLike = -1; profile.bDeathRate = profile.bReputationTolerance = 100;
+	}
+};
+
+TacticalActor* Hired(std::uint8_t profile) { return FindSoldierByProfileID(profile, TRUE); }
+
+unsigned Landings(std::uint8_t profile)
+{
+	const TacticalActor* const merc = Hired(profile);
+	unsigned count = 0;
+	for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+		if (merc && event->ubCallbackID == EVENT_DELAYED_HIRING_OF_MERC && event->uiParam == merc->identity().id().i) ++count;
+	return count;
+}
+
+CoopBookAnswer Run(CoopLaptopOrder kind, Bytes bytes, bool onTheMap = true)
+{
+	CoopBookView view;
+	view.strategic = onTheMap; view.tactical = !onTheMap;
+	CoopBookOrder order;
+	order.sessionEpoch = order.number = 1;
+	order.kind = CoopLaptopOrderKind(kind);
+	order.bytes = std::move(bytes);
+	for (const CoopBookOrderRow& row : DedicatedCoopLaptopOrders())
+		if (row.kind == order.kind) return row.run(view, order);
+	CHECK(false, "the server knows every order of the laptop");
+	return {};
+}
+template <class Order>
+CoopBookAnswer Send(CoopLaptopOrder kind, const Order& order, bool onTheMap = true)
+{
+	return Run(kind, WriteCoopLaptopOrder(order).bytes(), onTheMap);
+}
+bool Says(const CoopBookAnswer& answer, CoopLaptopRefusal why)
+{
+	return answer.outcome == CoopBookOutcome::Refused && answer.detail == static_cast<std::uint32_t>(why);
+}
+
+void Nonsense(Fixture& fixture)
+{
+	fixture.campaign();
+	for (unsigned kind = 0; kind <= static_cast<unsigned>(CoopLaptopOrder::SendFlowers); ++kind)
+		CHECK(Run(static_cast<CoopLaptopOrder>(kind), Bytes(700, 0xFF)).outcome == CoopBookOutcome::Invalid, "noise is no order");
+	CHECK(LaptopSaveInfo.iCurrentBalance == Money && !Hired(AimMerc) && !Hired(MercMerc) &&
+		GetJa2CampaignEventQueue().empty(), "and changes nothing");
+}
+
+void Mail(Fixture& fixture)
+{
+	fixture.campaign();
+	const EmailPtr first = GetEmailMessage(0);
+	CHECK(first && !first->fRead, "a new mail");
+	if (!first) return;
+	CoopMailOrder order;
+	order.id = first->iId; order.date = 1;
+	CHECK(Send(CoopLaptopOrder::Mail, order).outcome == CoopBookOutcome::Applied && !GetEmailMessage(0)->fRead,
+		"another mail with its number is left alone");
+	order.date = static_cast<std::uint32_t>(first->iDate);
+	CHECK(Send(CoopLaptopOrder::Mail, order, false).outcome == CoopBookOutcome::Applied && GetEmailMessage(0)->fRead,
+		"a mail is read, in a sector too");
+	order.remove = true;
+	CHECK(Send(CoopLaptopOrder::Mail, order).outcome == CoopBookOutcome::Applied && pEmailList && !pEmailList->Next,
+		"a mail is thrown away");
+	CHECK(Send(CoopLaptopOrder::Mail, order).outcome == CoopBookOutcome::Applied && pEmailList && !pEmailList->Next,
+		"twice is once");
+}
+
+void Aim(Fixture& fixture)
+{
+	fixture.campaign();
+	CoopAimHireOrder order;
+	order.profile = AimMerc; order.days = 7; order.price = 600;
+	CHECK(Send(CoopLaptopOrder::HireAim, order, false).outcome == CoopBookOutcome::NotNow && !Hired(AimMerc),
+		"nobody is hired while a sector is loaded");
+	order.price = 599;
+	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Stale && !Hired(AimMerc),
+		"the player never pays more than they saw");
+	order.price = 600; LaptopSaveInfo.iCurrentBalance = Money;
+	order.profile = MercMerc;
+	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Invalid, "A.I.M. does not have everyone");
+	order.profile = AimMerc; order.days = 3;
+	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Invalid, "nor every contract");
+	order.days = 7;
+	const CoopBookAnswer answer = Send(CoopLaptopOrder::HireAim, order);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail > GetWorldTotalMin(), "an A.I.M. merc is hired");
+	CHECK(Hired(AimMerc) && Landings(AimMerc) == 1 && LaptopSaveInfo.iCurrentBalance == Money - 600, "for the price they saw");
+	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Stale && LaptopSaveInfo.iCurrentBalance == Money - 600,
+		"nobody is hired twice");
+
+	fixture.campaign();
+	CoopAimTalkOrder talk;
+	talk.profile = AimMerc;
+	CHECK(Send(CoopLaptopOrder::AimTalk, talk).outcome == CoopBookOutcome::Applied &&
+		(gMercProfiles[AimMerc].ubMiscFlags3 & PROFILE_MISC_FLAG3_PLAYER_LEFT_MSG_FOR_MERC_AT_AIM), "the machine takes a message");
+	talk.annoyed = true;
+	CHECK(Send(CoopLaptopOrder::AimTalk, talk).outcome == CoopBookOutcome::Applied &&
+		gMercProfiles[AimMerc].bMercStatus == MERC_ANNOYED_BUT_CAN_STILL_CONTACT, "who waits too long is annoyed");
+	CHECK(Send(CoopLaptopOrder::AimTalk, talk).outcome == CoopBookOutcome::Applied &&
+		gMercProfiles[AimMerc].bMercStatus == MERC_ANNOYED_WONT_CONTACT && GetJa2CampaignEventQueue().size() == 2,
+		"then more so, for some hours each time");
+}
+
+void Merc(Fixture& fixture)
+{
+	fixture.campaign();
+	CoopMercHireOrder order;
+	order.profile = MercMerc;
+	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Refused, "M.E.R.C. wants an account first");
+	CHECK(Run(CoopLaptopOrder::OpenMercAccount, {}, false).outcome == CoopBookOutcome::Applied &&
+		LaptopSaveInfo.gubPlayersMercAccountStatus == MERC_ACCOUNT_VALID, "an account is opened");
+	gConditionsForMercAvailability[0].StartMercsAvailable = FALSE;
+	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Stale && !Hired(MercMerc),
+		"who is not on the site cannot be hired");
+	gConditionsForMercAvailability[0].StartMercsAvailable = TRUE;
+	const CoopBookAnswer answer = Send(CoopLaptopOrder::HireMerc, order);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail > GetWorldTotalMin() && Hired(MercMerc) &&
+		Landings(MercMerc) == 1 && LaptopSaveInfo.iCurrentBalance == Money, "a M.E.R.C. merc is hired on credit");
+	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Stale, "once");
+
+	gMercProfiles[MercMerc].iMercMercContractLength = 4;
+	LaptopSaveInfo.iCurrentBalance = 399;
+	CHECK(Says(Run(CoopLaptopOrder::PayMercs, {}), CoopLaptopRefusal::NoMoney) &&
+		gMercProfiles[MercMerc].iMercMercContractLength == 4, "M.E.R.C. is not paid with nothing");
+	LaptopSaveInfo.iCurrentBalance = Money;
+	fixture.ledgers();
+	const CoopBookAnswer paid = Run(CoopLaptopOrder::PayMercs, {});
+	CHECK(paid.outcome == CoopBookOutcome::Applied && paid.detail == 1 && LaptopSaveInfo.iCurrentBalance == Money - 400 &&
+		!gMercProfiles[MercMerc].iMercMercContractLength, "the account is settled");
+	CHECK(Run(CoopLaptopOrder::PayMercs, {}).outcome == CoopBookOutcome::Applied && LaptopSaveInfo.iCurrentBalance == Money - 400,
+		"nobody pays twice");
+}
+
+CoopImpOrder NewImp()
+{
+	CoopImpOrder order;
+	order.price = 3000;
+	ImpCharacter& character = order.character;
+	character.fullName = L"Test Person"; character.nickname = L"Tester";
+	character.stats.fill(60); character.level = 1; character.portrait = 3; character.bodyType = REGMALE;
+	character.hair = "BROWNHEAD"; character.skin = "PINKSKIN"; character.pants = "BLUEPANTS"; character.vest = "WHITEVEST";
+	character.choseGear = true;
+	return order;
+}
+
+void Imp(Fixture& fixture)
+{
+	fixture.campaign();
+	CoopImpOrder order = NewImp();
+	order.character.stats[0] = 101;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nobody is better than 100");
+	order = NewImp(); order.character.portrait = 7;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "a face that is not there is none");
+	order = NewImp(); order.price = 2999;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Stale, "a character has its price");
+	order = NewImp(); LaptopSaveInfo.iCurrentBalance = 100;
+	CHECK(Says(Send(CoopLaptopOrder::HireImp, order), CoopLaptopRefusal::NoMoney), "that has to be paid");
+	LaptopSaveInfo.iCurrentBalance = Money;
+	CHECK(!gMercProfiles[ImpSlot].zName[0] && !Hired(ImpSlot) && !LaptopSaveInfo.fIMPCompletedFlag, "a refusal leaves the place free");
+
+	const CoopBookAnswer answer = Send(CoopLaptopOrder::HireImp, order);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == ImpSlot, "the character gets its place");
+	const MERCPROFILESTRUCT& profile = gMercProfiles[ImpSlot];
+	CHECK(!std::wcscmp(profile.zName, L"Test Person") && !std::wcscmp(profile.zNickname, L"Tester") && profile.bLifeMax == 60 &&
+		profile.bMarksmanship == 60 && profile.ubFaceIndex == 3 && !std::strcmp(profile.VEST, "WHITEVEST"), "as the player made it");
+	CHECK(Hired(ImpSlot) && Landings(ImpSlot) == 1 && Hired(ImpSlot)->employment().totalLength() == -1 &&
+		LaptopSaveInfo.iCurrentBalance == Money - 3000 && LaptopSaveInfo.fIMPCompletedFlag, "and joins for good");
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Refused && LaptopSaveInfo.iCurrentBalance == Money - 3000,
+		"there was one place");
+}
+
+void ShopAndFlowers(Fixture& fixture)
+{
+	fixture.campaign();
+	CoopFlowerOrder flowers;
+	flowers.price = 100; flowers.destination = 1;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Applied &&
+		LaptopSaveInfo.iCurrentBalance == Money - 100 && LaptopSaveInfo.uiFlowerOrderNumber > 1000, "flowers are paid");
+	flowers.price = Money;
+	CHECK(Says(Send(CoopLaptopOrder::SendFlowers, flowers), CoopLaptopRefusal::NoMoney), "if there is money");
+	flowers.price = -1;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Invalid, "nobody is paid for flowers");
+
+	CoopBobbyRayOrder cart;
+	cart.items.push_back({1, 0, 1, false});
+	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = FALSE;
+	CHECK(Send(CoopLaptopOrder::BuyFromBobbyRay, cart).outcome == CoopBookOutcome::Invalid, "a closed shop sells nothing");
+	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = TRUE; cart.destination = 60000;
+	CHECK(Send(CoopLaptopOrder::BuyFromBobbyRay, cart).outcome == CoopBookOutcome::Invalid &&
+		LaptopSaveInfo.iCurrentBalance == Money - 100, "nor one that delivers nowhere");
+
+	CoopInsuranceOrder insurance;
+	insurance.profile = AimMerc; insurance.days = 7; insurance.price = 1000;
+	CHECK(Send(CoopLaptopOrder::Insure, insurance).outcome == CoopBookOutcome::Stale, "who is not hired is not insured");
+}
+
+void Seen(Fixture& fixture)
+{
+	fixture.campaign();
+	const CoopLaptopMemory before = RememberCoopLaptop();
+	CHECK(CoopLaptopSeenSince(before).empty(), "nothing happened yet");
+	LaptopSaveInfo.fNewMercsAvailableAtMercSite = FALSE; LaptopSaveInfo.ubPlayerBeenToMercSiteStatus = 1;
+	SetBookMark(AIM_BOOKMARK);
+	const CoopLaptopSeenOrder seen = CoopLaptopSeenSince(before);
+	CHECK(seen.told == CoopLaptopSeenOrder::NewMercs && seen.mercVisits == 1 && seen.bookmarks == 1u << AIM_BOOKMARK &&
+		!seen.removedBookmarks && seen.mourned.empty(), "a visit is what the pages remember of it");
+	fixture.campaign();
+	CHECK(Send(CoopLaptopOrder::Seen, seen, false).outcome == CoopBookOutcome::Applied &&
+		!LaptopSaveInfo.fNewMercsAvailableAtMercSite && LaptopSaveInfo.ubPlayerBeenToMercSiteStatus == 1 &&
+		LaptopSaveInfo.iBookMarkList[0] == AIM_BOOKMARK, "and the server remembers it for everyone");
+	CoopLaptopSeenOrder old;
+	old.mercVisits = 0; old.mourned = {AimMerc};
+	CHECK(Send(CoopLaptopOrder::Seen, old).outcome == CoopBookOutcome::Applied &&
+		LaptopSaveInfo.ubPlayerBeenToMercSiteStatus == 1 && !gMercProfiles[AimMerc].ubMiscFlags3, "the living are not mourned");
+}
+
+// What the pages asked the server for.
+class Asked final : public LaptopOrders
+{
+public:
+	std::vector<std::string> orders;
+	LaptopReply reply = nullptr;
+	void readMail(INT32, UINT32) override { orders.push_back("read"); }
+	void deleteMail(INT32, UINT32) override { orders.push_back("delete"); }
+	void leaveAimMessage(UINT8) override { orders.push_back("message"); }
+	void annoyAimMerc(UINT8) override { orders.push_back("annoy"); }
+	bool hireAim(const LaptopAimHire&, LaptopReply then) override { return ask("aim", then); }
+	bool openMercAccount(LaptopReply then) override { return ask("account", then); }
+	bool payMercs(LaptopReply then) override { return ask("pay", then); }
+	bool hireMerc(UINT8, bool, UINT8, LaptopReply then) override { return ask("merc", then); }
+	bool hireImp(const ImpCharacter&, INT32, LaptopReply then) override { return ask("imp", then); }
+	bool insure(UINT8, INT32, INT32, LaptopReply then) override { return ask("insure", then); }
+	bool orderFromBobbyRay(UINT16, UINT8, INT32, LaptopReply then) override { return ask("bobby ray", then); }
+	bool sendFlowers(UINT16, INT32, bool, LaptopReply then) override { return ask("flowers", then); }
+	void explain(LaptopAnswer) override { orders.push_back("explain"); }
+
+private:
+	bool ask(const char* what, LaptopReply then) { orders.push_back(what); reply = then; return true; }
+};
+
+struct Copy
+{
+	std::array<Bytes, CoopCampaignSectionCount> sections;
+	Copy()
+	{
+		for (std::size_t i = 0; i < sections.size(); ++i)
+			CHECK(CaptureCoopCampaignSection(static_cast<CoopCampaignSection>(i), sections[i]), "the copy is read");
+	}
+	bool same(const char* what) const
+	{
+		const Copy now;
+		for (std::size_t i = 0; i < sections.size(); ++i)
+			if (now.sections[i] != sections[i])
+			{
+				std::printf("%s changed section %u\n", what, static_cast<unsigned>(i));
+				return false;
+			}
+		return true;
+	}
+};
+
+// Everything in the engine that a page could change the campaign with, on a client.
+void NothingHappensOnACopy(Fixture& fixture)
+{
+	fixture.campaign();
+	LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_ACCOUNT_VALID;
+	CoopAimHireOrder hire;
+	hire.profile = AimMerc; hire.days = 7; hire.price = 600;
+	CHECK(Send(CoopLaptopOrder::HireAim, hire).outcome == CoopBookOutcome::Applied, "someone is on the team");
+	Asked asked;
+	gLaptopGate.mirror = true;
+	gLaptopGate.orders = &asked;
+	const Copy before;
+	const std::size_t events = GetJa2CampaignEventQueue().size();
+	const auto quiet = [&](const char* what, const std::function<void()>& run, const char* order)
+	{
+		asked.orders.clear();
+		run();
+		CHECK(before.same(what) && GetJa2CampaignEventQueue().size() == events && !Hired(MercMerc), what);
+		CHECK(order ? asked.orders.size() == 1 && asked.orders[0] == order : asked.orders.empty(), what);
+	};
+	quiet("money", [] { AddTransactionToPlayersBook(PURCHASED_FLOWERS, 0, GetWorldTotalMin(), -100); }, nullptr);
+	quiet("history", [] {
+		AddHistoryToPlayersLog(HISTORY_SETTLED_ACCOUNTS_AT_MERC, 1, GetWorldTotalMin(), -1, -1);
+		SetHistoryFact(HISTORY_QUEST_FINISHED, 1, GetWorldTotalMin(), 9, 1);
+	}, nullptr);
+	quiet("mail", [] { AddEmail(10, 2, 5, GetWorldTotalMin(), -1, -1, TYPE_EMAIL_EMAIL_EDT); }, nullptr);
+	quiet("facts", [] { SetFactTrue(117); }, nullptr);
+	quiet("events", [] { AddStrategicEvent(EVENT_DAY3_ADD_EMAIL_FROM_SPECK, GetWorldTotalMin() + 60, 0); }, nullptr);
+	quiet("hiring", [] {
+		MERC_HIRE_STRUCT merc{};
+		merc.ubProfileID = MercMerc; merc.iTotalContractLength = 1; merc.uiTimeTillMercArrives = GetWorldTotalMin() + 60;
+		CHECK(HireMerc(&merc) == MERC_HIRE_FAILED, "a client hires nobody itself");
+	}, nullptr);
+	quiet("a new game", [] { CHECK(!InitNewGame(FALSE), "a client starts no campaign"); }, nullptr);
+	quiet("a save", [] {
+		std::wstring name = L"copy";
+		CHECK(!SaveGame(1, name.data()), "a client saves no campaign");
+	}, nullptr);
+
+	quiet("the account paid", [] {
+		giMercTotalContractCharge = 400;
+		MercAuthorizePaymentMessageBoxCallBack(MSG_BOX_RETURN_YES);
+	}, "pay");
+	quiet("a M.E.R.C. hire", [] { CHECK(!MercFilesHireMerc(MercMerc), "the page waits for the server"); }, "merc");
+	CHECK(asked.reply != nullptr, "and hears the answer");
+	guiCurrentLaptopMode = LAPTOP_MODE_MERC_FILES;
+	if (asked.reply) asked.reply(LaptopAnswer::Done, 5000);
+	CHECK(guiCurrentLaptopMode == LAPTOP_MODE_MERC && LaptopSaveInfo.sLastHiredMerc.iIdOfMerc == MercMerc &&
+		LaptopSaveInfo.sLastHiredMerc.uiArrivalTime == 5000, "with which stock's pages go on");
+	gLaptopGate = {};
+}
+}
+
+int main()
+{
+	auto& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(), "the game starts");
+	if (failures) return 1;
+	Fixture fixture;
+	GetJa2SoldierRepository().initializeSlots(); ResetJa2TacticalActorRosters();
+	gbPlayerNum = OUR_TEAM;
+	gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0};
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{17};
+	gTacticalStatus.fDidGameJustStart = FALSE; gGameExternalOptions.ubGameMaximumNumberOfPlayerVehicles = 2;
+	gGameExternalOptions.fShowCamouflageFaces = FALSE; gGameExternalOptions.autoSaveOnAssertionFailure = FALSE;
+	gsMercArriveSectorX = 9; gsMercArriveSectorY = 1;
+	Nonsense(fixture);
+	Mail(fixture);
+	Aim(fixture);
+	Merc(fixture);
+	Imp(fixture);
+	ShopAndFlowers(fixture);
+	Seen(fixture);
+	NothingHappensOnACopy(fixture);
+	if (!failures) std::puts("native co-op laptop orders: all right");
+	return failures ? 1 : 0;
+}
