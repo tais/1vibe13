@@ -4,6 +4,8 @@
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorEvents.h"
+#include "TacticalActorConditions.h"
+#include "TacticalActorMovementState.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalActorOrientation.h"

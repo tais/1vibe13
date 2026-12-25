@@ -26,6 +26,7 @@
 #include "TacticalActor.h"
 #include "Soldier Functions.h"
 #include "Soldier Profile.h"
+#include "Soldier macros.h"
 #include "TacticalActorAiBehavior.h"
 #include "TacticalActorCombatReactions.h"
 #include "TacticalActorConditions.h"
