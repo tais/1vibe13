@@ -39,6 +39,8 @@ bool HandleCoopClientSkillInput(const InputAtom& event, const CoopClientSkillVie
 bool GiveCoopClientRobot(const CoopClientSkillView& view, TacticalEntityId person, std::uint16_t pocket, std::uint16_t item) noexcept;
 // Over everything else of the tactical view.
 void RenderCoopClientSkills() noexcept;
+// Something both players have to answer came up: it takes the mouse and the keys.
+void CloseCoopClientSkillBoxes() noexcept;
 // The mouse belongs to one of the boxes: stock's plain arrow.
 bool CoopClientSkillBoxUp() noexcept;
 

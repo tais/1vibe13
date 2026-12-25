@@ -1,5 +1,8 @@
 #include "DedicatedCoopSkills.h"
 
+#include "DedicatedCoopTacticalHost.h"
+#include "GameContext.h"
+
 #include "Animation Control.h"
 #include "Assignments.h"
 #include "Dialogue Control.h"
@@ -17,6 +20,7 @@
 #include "Points.h"
 #include "Queen Command.h"
 #include "Rotting Corpses.h"
+#include "ScreenMessageObserver.h"
 #include "Soldier Find.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier macros.h"
@@ -33,8 +37,8 @@
 #include "TacticalActorStateFlags.h"
 #include "TacticalActorTurncoats.h"
 #include "TacticalEntityHost.h"
-#include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Weapons.h"
 #include "soldier profile type.h"
 #include "worlddef.h"
 #include "worldman.h"
@@ -44,6 +48,7 @@
 #include <cstdlib>
 #include <map>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -92,15 +97,6 @@ constexpr auto CoverSlice = std::chrono::milliseconds(3);
 Clock::time_point coverUntil{};
 BOOLEAN CoverGoesOn() { return Clock::now() < coverUntil; }
 
-// The players' time to give orders: real time, or their turn with nothing under way.
-bool PlayersMayAct(const CoopBookView& view) noexcept
-{
-	return view.tactical && IsJa2TacticalWorldLoaded() &&
-		(!IsJa2TacticalTurnBasedCombat() || GetJa2TacticalCurrentTeam() == gbPlayerNum) &&
-		GetJa2PendingTacticalCombatActions() == 0 &&
-		CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving;
-}
-
 TacticalActor* InSector(const TacticalEntityId& id) noexcept
 {
 	TacticalActor* const actor = ResolveJa2TacticalEntity(id);
@@ -108,22 +104,29 @@ TacticalActor* InSector(const TacticalEntityId& id) noexcept
 		!TileIsOutOfBounds(actor->position().gridNo()) ? actor : nullptr;
 }
 
-// One of this player's mercs who takes an order now; else what the player hears.
+// One of this player's mercs who takes an order now; else what the player hears. The
+// moment and the merc are the ones every other tactical order asks for
+// (DedicatedCoopTacticalHost): their turn, nothing under way, no question open to
+// both players, and nobody who is on an assignment.
 TacticalActor* Ready(const CoopBookView& view, const TacticalEntityId& id, CoopBookAnswer& answer)
 {
-	if (!PlayersMayAct(view))
+	const DedicatedCoopTacticalJa2LiveState live(GetGameContext());
+	DedicatedCoopTacticalTurnState turn;
+	if (!view.tactical || !live.captureTurn(turn) || !turn.worldLoaded || turn.sharedDecisionPending ||
+		turn.pendingCombatActions != 0 || turn.interruptPending ||
+		(turn.turnBased && turn.inCombat && turn.currentTeam != turn.playerTeam))
 	{
 		answer = MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		return nullptr;
 	}
 	TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;
-	if (!merc || merc->collapseState().tactical())
+	DedicatedCoopTacticalActorState state;
+	if (!merc || merc->collapseState().tactical() || !live.captureActor(id, state) || !state.exactIdentity || !state.controllable)
 	{
 		answer = MakeCoopBookAnswer(CoopBookOutcome::Refused);
 		return nullptr;
 	}
-	if (CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
-		!IsJa2TacticalInterruptActorEligible(id))
+	if (turn.interruptPhase == TacticalInterruptPhase::Active && !state.interruptActionEligible)
 	{
 		answer = MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		return nullptr;
@@ -167,11 +170,40 @@ private:
 };
 
 CoopBookAnswer Refused(const wchar_t* text = nullptr) { return MakeCoopBookAnswer(CoopBookOutcome::Refused, text); }
-// Stock has said why in the message lines, or has said what came of it.
-CoopBookAnswer Said(bool worked)
+
+// Listens to stock while it carries out one order. Its longer lines go to both players by
+// themselves, but its short answers ("not enough action points") are a box on the screen
+// of whoever clicked: here that is the player who gave the order.
+class Heard
 {
-	return MakeCoopBookAnswer(worked ? CoopBookOutcome::Applied : CoopBookOutcome::Refused, nullptr, CoopSkillSaidIt);
-}
+public:
+	Heard() noexcept : lines_(GetScreenMessageCount())
+	{
+		text_.clear();
+		SetScreenFeedbackObserver(&Take);
+	}
+	~Heard() { SetScreenFeedbackObserver(nullptr); }
+	Heard(const Heard&) = delete;
+	Heard& operator=(const Heard&) = delete;
+	// What came of the order. Only where stock said nothing at all are the words ours.
+	CoopBookAnswer answer(bool worked, const wchar_t* silent = nullptr) const
+	{
+		const CoopBookOutcome outcome = worked ? CoopBookOutcome::Applied : CoopBookOutcome::Refused;
+		if (!text_.empty()) return MakeCoopBookAnswer(outcome, text_.c_str());
+		if (GetScreenMessageCount() != lines_) return MakeCoopBookAnswer(outcome, nullptr, CoopSkillSaidIt);
+		return MakeCoopBookAnswer(outcome, worked ? nullptr : silent);
+	}
+private:
+	static void Take(const CHAR16* text)
+	{
+		// The last one stands, as the newer box takes the place of the older.
+		try { text_ = text; }
+		catch (...) {}
+	}
+	static std::wstring text_;
+	UINT32 lines_;
+};
+std::wstring Heard::text_;
 
 // Filling canteens looks at the screen, which a server has none of (SKILLS_FILL_CANTEENS).
 bool MayFillCanteens() noexcept
@@ -295,6 +327,7 @@ CoopSkillMenu MenuFor(TacticalActor& merc, const CoopSkillLook& look)
 
 CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)
 {
+	const Heard heard;
 	const std::int32_t tile = use.look.tile;
 	const std::uint8_t level = use.look.level;
 	const UINT32 skill = static_cast<UINT32>(use.skill);
@@ -347,8 +380,9 @@ CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)
 		case CoopSkill::FillCanteens:
 			if (!may) return Refused();
 			SectorFillCanteens();
-			result = true;
-			break;
+			// Stock's own use of it always ends in "no", and the merc's words go by that.
+			(void)AdditionalTacticalCharacterDialogue_CallsLua(&merc, ADE_SKILL_RESULT, skill, false);
+			return heard.answer(true);
 		default:
 			// Stock looks for somebody on the ground only, where its skills look at the level in view.
 			result = TacticalActorSkills::use(merc, skill, tile, WhoIsThere2(tile, level));
@@ -356,16 +390,15 @@ CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)
 			if (may && use.skill == CoopSkill::Focus)
 			{
 				(void)AdditionalTacticalCharacterDialogue_CallsLua(&merc, ADE_SKILL_RESULT, skill, result);
-				return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+				return heard.answer(true);
 			}
-			if (!may) return Said(false);
-			if (!result && use.skill == CoopSkill::ActivateTurncoat) return Refused();
+			if (!may) return heard.answer(false);
 			break;
 	}
 	if (!may && !result) return Refused();
 	// The merc's own words about it, as after stock's menu.
 	(void)AdditionalTacticalCharacterDialogue_CallsLua(&merc, ADE_SKILL_RESULT, skill, result);
-	return Said(result);
+	return heard.answer(result);
 }
 
 COVER_DRAW_MODE StockMode(CoopDisplay display) noexcept
@@ -425,7 +458,10 @@ void ServeDisplay(const CoopBookView& view, Desk& desk)
 	TacticalActor* const merc = view.controls(desk.display.shown.merc) ? InSector(desk.display.shown.merc) : nullptr;
 	const COVER_DRAW_MODE mode = StockMode(display);
 	std::vector<OVERLAY_TILE> tiles;
-	if (merc && (mode == COVER_DRAW_ENEMY_VIEW || mode == COVER_DRAW_MERC_VIEW))
+	// The game's settings can switch stock's displays off altogether (DisplayCover).
+	const bool off = gGameExternalOptions.ubCoverDisplayUpdateWait == UINT16(-1);
+	if (off) desk.covering = false;
+	else if (merc && (mode == COVER_DRAW_ENEMY_VIEW || mode == COVER_DRAW_MERC_VIEW))
 	{
 		if (!desk.covering)
 		{
@@ -444,9 +480,8 @@ void ServeDisplay(const CoopBookView& view, Desk& desk)
 	desk.covering = false;
 	PutOnPage(desk, tiles);
 	// Stock's own pace, but not faster than twice a second for two players.
-	const std::uint32_t wait = gGameExternalOptions.ubCoverDisplayUpdateWait == UINT16(-1) ? 500u :
-		gGameExternalOptions.ubCoverDisplayUpdateWait;
-	desk.next = Clock::now() + std::chrono::milliseconds((std::max)(wait, 500u));
+	const std::uint32_t wait = gGameExternalOptions.ubCoverDisplayUpdateWait;
+	desk.next = Clock::now() + std::chrono::milliseconds(off ? 500u : (std::max)(wait, 500u));
 }
 
 Desk& DeskOf(const CoopBookView& view)
@@ -462,6 +497,47 @@ Desk& DeskOf(const CoopBookView& view)
 	return desk;
 }
 
+// The mercs who hold a magazine for the robot between their pocket and its gun. Stock
+// leaves it there for good when the walk ends anywhere else: gone from every pocket, and
+// no campaign can be saved while somebody holds one (TacticalCheckpointReadiness).
+struct Loading
+{
+	TacticalEntityId merc;
+	Clock::time_point ended{}; // since when they are neither on the way nor at it
+};
+std::vector<Loading> loading;
+constexpr auto LoadingRests = std::chrono::milliseconds(300);
+
+void TakeBack(TacticalActor& merc)
+{
+	OBJECTTYPE* const object = merc.pendingItem().object();
+	if (!AutoPlaceObject(&merc, object, FALSE) && object->exists() && merc.roster().inSector() &&
+		!TileIsOutOfBounds(merc.position().gridNo()))
+		(void)AddItemToPool(merc.position().gridNo(), object, VISIBLE, static_cast<UINT8>(merc.position().level()), 0, -1);
+	merc.pendingItem().clearObject();
+}
+
+void ServeLoading()
+{
+	const auto now = Clock::now();
+	loading.erase(std::remove_if(loading.begin(), loading.end(), [&](Loading& row) {
+		TacticalActor* const merc = ResolveJa2TacticalEntity(row.merc);
+		if (!merc || !merc->roster().active() || !merc->pendingItem().hasObject() ||
+			merc->pendingItem().hasThrowParameters()) return true;
+		// Overhead.cpp begins the loading where the walk ends; another order ends both.
+		if (merc->roster().inSector() && (merc->pendingAction().action() == MERC_RELOADROBOT ||
+			merc->animationPlayback().state() == RELOAD_ROBOT || merc->animationIntent().pendingAnimation() == RELOAD_ROBOT))
+		{
+			row.ended = {};
+			return false;
+		}
+		if (row.ended == Clock::time_point{}) row.ended = now;
+		if (now - row.ended < LoadingRests) return false;
+		TakeBack(*merc);
+		return true;
+	}), loading.end());
+}
+
 template <class Run>
 CoopBookAnswer Guarded(Run&& run)
 {
@@ -474,6 +550,7 @@ void WriteDedicatedCoopSkills(const CoopBookView& view, CoopBookPublisher& book)
 {
 	try
 	{
+		ServeLoading();
 		const auto found = desks.find(view.player);
 		if (found == desks.end()) return;
 		Desk& desk = found->second;
@@ -565,12 +642,13 @@ CoopBookAnswer PlanDedicatedCoopFortification(const CoopBookView& view, const Co
 			return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 		if (!view.tactical || !IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		if (!view.controls(plan.merc)) return Refused();
+		const Heard heard;
 		const auto before = GetAllForticationGridNo();
 		AddFortificationPlanNode(plan.tile, static_cast<INT8>(plan.level), static_cast<INT16>(plan.structure), plan.index, plan.build);
 		// Both who look at it see it at once.
 		for (auto& [player, desk] : desks) if (desk.display.shown.display == CoopDisplay::Plan) desk.next = {};
-		// Stock says so when nothing there can be built or torn down.
-		return Said(GetAllForticationGridNo() != before);
+		return heard.answer(GetAllForticationGridNo() != before,
+			plan.build ? L"Nothing can be built there." : L"Nothing there is part of the plan.");
 	});
 }
 
@@ -585,17 +663,16 @@ CoopBookAnswer ActDedicatedCoopAhead(const CoopBookView& view, const CoopBookOrd
 		if (!merc) return answer;
 		Wake(*merc);
 		SelectedMerc selected(*merc, static_cast<std::uint8_t>(merc->position().level()));
+		const Heard heard;
 		if (TacticalActorFieldOperations::canBreakWindow(*merc))
-		{
-			if (!EnoughPoints(merc, GetAPsToBreakWindow(merc, TRUE), BP_USE_CROWBAR, TRUE)) return Said(false);
-			return TacticalActorFieldOperations::breakWindow(*merc) ? MakeCoopBookAnswer(CoopBookOutcome::Applied) : Refused();
-		}
+			return heard.answer(EnoughPoints(merc, GetAPsToBreakWindow(merc, TRUE), BP_USE_CROWBAR, TRUE) &&
+				TacticalActorFieldOperations::breakWindow(*merc));
 		if (!TacticalActorDragging::canStart(*merc)) return Refused();
 		const INT32 ahead = NewGridNo(merc->position().gridNo(), DirectionInc(merc->position().direction()));
 		if (TileIsOutOfBounds(ahead) || ahead == merc->position().gridNo()) return Refused();
-		if (!EnoughPoints(merc, GetAPsToStartDrag(merc, ahead), 0, TRUE)) return Said(false);
+		if (!EnoughPoints(merc, GetAPsToStartDrag(merc, ahead), 0, TRUE)) return heard.answer(false);
 		TacticalActorDragging::start(*merc);
-		return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+		return heard.answer(true);
 	});
 }
 
@@ -619,38 +696,47 @@ CoopBookAnswer EquipDedicatedCoopRobot(const CoopBookView& view, const CoopBookO
 			merc->pendingItem().hasObject() || merc->pendingAction().active()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		Wake(*merc);
 		SelectedMerc selected(*merc, static_cast<std::uint8_t>(merc->position().level()));
+		const Heard heard;
 
 		if (Item[held.usItem].usItemClass & IC_AMMO)
 		{
-			if (!EnoughPoints(merc, GetAPsToReloadRobot(merc, robot), 0, TRUE)) return Said(false);
+			if (!EnoughPoints(merc, GetAPsToReloadRobot(merc, robot), 0, TRUE)) return heard.answer(false);
 			OBJECTTYPE one = held;
-			if (!IsValidAmmoToReloadRobot(robot, &one)) return Said(false);
+			if (!IsValidAmmoToReloadRobot(robot, &one)) return heard.answer(false);
 			UINT8 direction = 0;
 			INT32 beside = NOWHERE;
 			const INT32 tile = FindAdjacentGridEx(merc, robot->position().gridNo(), &direction, &beside, TRUE, FALSE);
 			if (tile == -1) return Refused();
 			if (one.ubNumberOfObjects > 1) one.RemoveObjectsFromStack(one.ubNumberOfObjects - 1);
+			// First the place on the list: from here on the magazine is in no pocket.
+			loading.push_back({give.merc, {}});
 			merc->pendingItem().copyObject(one);
 			held.RemoveObjectsFromStack(1);
 			merc->pendingAction().secondaryData() = beside;
 			merc->pendingAction().primaryData() = give.pocket;
 			merc->pendingAction().tertiaryData() = static_cast<INT8>(direction);
 			merc->pendingAction().resetAnimationCount();
+			bool goes = false;
 			if (merc->position().gridNo() == tile)
-				(void)TacticalActorFieldOperations::beginRobotReload(*merc, beside, direction);
+				goes = TacticalActorFieldOperations::beginRobotReload(*merc, beside, direction);
 			else
 			{
 				merc->pendingAction().begin(MERC_RELOADROBOT);
-				(void)TacticalActorRouteExecution::requestPath(*merc, tile, merc->movement().mode(),
+				goes = TacticalActorRouteExecution::requestPath(*merc, tile, merc->movement().mode(),
 					TacticalActorRouteExecution::PathOrigin::System, false);
 			}
-			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+			if (goes) return heard.answer(true);
+			merc->pendingAction().clearAction();
+			TakeBack(*merc);
+			return heard.answer(false);
 		}
 
 		// The panel's own rule for something from another merc's hand.
 		if (!gGameExternalOptions.fRobotUpgradeable || PythSpacesAway(merc->position().gridNo(), robot->position().gridNo()) >
 				PASSING_ITEM_DISTANCE_OKLIFE || merc->position().level() != robot->position().level()) return Refused();
-		if (!EnoughPoints(merc, APBPConstants[AP_PICKUP_ITEM], 0, TRUE)) return Said(false);
+		// It asks three points of both and takes two (SMInvClickCallback, UIHandleItemPlacement).
+		const bool robotPays = robot->vitals().health() >= CONSCIOUSNESS;
+		if (!EnoughPoints(merc, 3, 0, TRUE) || (robotPays && !EnoughPoints(robot, 3, 0, TRUE))) return heard.answer(false);
 		// Its plain pocket is left out: no player can take anything out of the robot yet.
 		for (const INT8 slot : {INT8(ROBOT_TARGETING_SLOT), INT8(ROBOT_CHASSIS_SLOT), INT8(ROBOT_UTILITY_SLOT)})
 		{
@@ -660,8 +746,10 @@ CoopBookAnswer EquipDedicatedCoopRobot(const CoopBookView& view, const CoopBookO
 			if (one.ubNumberOfObjects > 1) one.RemoveObjectsFromStack(one.ubNumberOfObjects - 1);
 			if (!PlaceObject(robot, slot, &one)) continue;
 			held.RemoveObjectsFromStack(1);
-			DeductPoints(merc, APBPConstants[AP_PICKUP_ITEM], 0);
-			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+			DeductPoints(merc, 2, 0, UNTRIGGERED_INTERRUPT);
+			if (robotPays) DeductPoints(robot, 2, 0, UNTRIGGERED_INTERRUPT);
+			HandleTacticalEffectsOfEquipmentChange(robot, slot, NOTHING, give.item);
+			return heard.answer(true);
 		}
 		return Refused(L"There is no free place for that on the robot.");
 	});

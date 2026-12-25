@@ -1950,7 +1950,8 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 	for ( ; i < tiles.size() && fGoOn(); ++i )
 	{
 		OVERLAY_TILE& tile = tiles[i];
-		tile.bOverlayType = INVALID_COVER;
+		// CalculateCoverFromEnemies starts from cover everywhere, CalculateCover from nothing
+		tile.bOverlayType = ubMode == COVER_DRAW_ENEMY_VIEW ? MAX_COVER : INVALID_COVER;
 		if ( !CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) )
 			continue;
 		tile.bOverlayType = MAX_COVER;
@@ -1977,4 +1978,17 @@ void TakeOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
 {
 	if ( ubColour >= 1 && ubColour <= 5 && !TileIsOutOfBounds( sGridNo ) )
 		RemoveCoverObjectFromWorld( sGridNo, (UINT16)(SPECIALTILE_COVER_1 + ubColour - 1), fRoof );
+}
+
+BOOLEAN OverlayTileLies( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
+{
+	if ( ubColour < 1 || ubColour > 5 || TileIsOutOfBounds( sGridNo ) )
+		return FALSE;
+	const MAP_ELEMENT& element = GetMapElement( sGridNo );
+	for ( const LEVELNODE* pNode = fRoof ? element.pOnRoofHead : element.pObjectHead; pNode != NULL; pNode = pNode->pNext )
+	{
+		if ( pNode->usIndex == SPECIALTILE_COVER_1 + ubColour - 1 )
+			return TRUE;
+	}
+	return FALSE;
 }

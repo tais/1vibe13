@@ -6733,6 +6733,8 @@ require_ordered_fragments(coop_message_log_stock_source
   "MapScreenMessage( usColor, ubPriority, L\"%ls\", DestString );"
   "void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )"
   "if ( ubPriority == MSG_UI_FEEDBACK )"
+  "if ( gScreenFeedbackObserver != NULL )"
+  "BeginUIMessage( L\"%ls\", DestString );"
   "if ( ubPriority == MSG_ERROR )"
   "if ( ubPriority == MSG_DEBUG )"
   "usColor = DIALOGUE_COLOR;"
@@ -10565,7 +10567,9 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source
 strip_cxx_comments(coop_skills_server_source coop_skills_server_code)
 require_ordered_fragments(coop_skills_server_code
   "The server must check who gives a skill's order and ask stock again before it runs"
+  "!live.captureTurn(turn) || !turn.worldLoaded || turn.sharedDecisionPending ||"
   "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "!live.captureActor(id, state) || !state.exactIdentity || !state.controllable)"
   "TacticalActorSkills::canUse(merc, static_cast<std::int32_t>(skill), true,"
   "CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)"
   "const bool may = MayUse(merc, use.skill, tile);"

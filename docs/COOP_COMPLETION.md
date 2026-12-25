@@ -14329,11 +14329,18 @@ The chapter `Skills` of the shared book (`Multiplayer/CoopSkills.h`, `Ja2/Dedica
 page with what this merc may do there now, asked of stock's own `TacticalActorSkills::canUse`; the client draws stock's boxes
 from it, with stock's grey lines and hover texts and the rings of the spotter. A box that asks where from, how many or what to
 drag opens from the page too, so one order goes out at the end and nothing on the server waits for a click. The server asks
-stock again and runs stock's function. What stock writes about it goes to both players' message lines. The box to win an enemy
-over is stock's as well; its callback was split in two (`ResolveTurncoatAttempt`, `GetTurncoatApproaches`), so that a server can
-answer it. "Bandage" in the first box is the player's own Alt+A.
+stock again and runs stock's function. An order is taken at the moments and from the mercs every other tactical order is
+(`DedicatedCoopTacticalHost`): not during a question to both players or the team's first aid, and not from somebody on an
+assignment. The box to win an enemy over is stock's as well; its callback was split in two (`ResolveTurncoatAttempt`,
+`GetTurncoatApproaches`), so that a server can answer it. "Bandage" in the first box is the player's own Alt+A.
 
-**The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, Alt+C, Alt+V, Del and End work as in stock. The
+**What stock says.** Its lines go to both players' message lines. Its short answers ("not enough action points",
+`MSG_UI_FEEDBACK`) are a box on the screen of whoever clicked, so on the server they reached nobody: while an order of this
+chapter runs, `SetScreenFeedbackObserver` catches them and the player who gave the order gets them as its answer. Where stock
+says nothing at all, the server does.
+
+**The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, both with Alt for the traps, Del and End work as
+in stock (`KeyMeans`). The
 server sends the coloured tiles of the display each player has switched on: the two views of cover (24 tiles around the merc,
 worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, and the
 building plan. The client puts them on its map. Nobody learns about a mine their merc's detector does not find.
@@ -14344,14 +14351,16 @@ the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own,
 **The robot and `\`.** A click on the robot with ammunition in the cursor sends the merc over to load it; another part goes
 into the first free place of the robot it is made for. A robot nobody holds the remote for is no longer offered as a merc to
 command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
-hold of what can be dragged.
+hold of what can be dragged. On the way to the robot the magazine is in no pocket; when the walk ends elsewhere it goes back to
+the merc, because nobody could load again and no campaign be saved while they held it (`ServeLoading`).
 
 A fault of stock's found on the way: `AddFortificationPlanNode` was meant to refuse a picture the structure does not have, and
 let every one through.
 
 Tests: `coop_skills` (every page and order, cut and wrong bytes, the menu's boxes, the lists, the cover menu's buttons, the
-order of Alt+V); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio operator with militia
-who have mortars next door, a skill used and refused, a display on and off, the plan, the robot, another sector).
+order of Alt+Shift+V, every key); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio
+operator with militia who have mortars next door, a skill used and refused and who says so, a display on and off, the coloured
+tiles, the plan, a part and a magazine for the robot, another sector).
 
 Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
 the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on

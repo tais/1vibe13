@@ -127,6 +127,8 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 // One coloured tile on this machine's own map, and off again.
 void PutOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
 void TakeOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
+// Whether it is still there: a map that was loaded again has none of them.
+BOOLEAN OverlayTileLies( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
 // Whether the player looks at the roof of this tile rather than at its floor.
 BOOLEAN IsTheRoofVisible( const INT32& sGridNo );
 

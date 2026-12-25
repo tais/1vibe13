@@ -125,7 +125,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Split money | Right-click it in the inventory |
 | Bandage everyone after a battle | Alt+A |
 | Skills: radio, spying, disguise, spotter, focus, drag, water | A, or Alt+right-click on the tile it is about |
-| Show cover, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+C and Alt+V for traps |
+| Show cover, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+Shift+C and Alt+Shift+V for traps |
 | Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
 | Break the window just ahead with a crowbar, or drag what is there | \\ |
 | Load the robot, or give it a part | In the inventory, take the item and click the robot |

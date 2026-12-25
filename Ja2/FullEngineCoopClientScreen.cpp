@@ -7144,6 +7144,11 @@ void HandleFullEngineCoopClientInput() noexcept
 	AttachSkills();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
+	{
+		std::uint64_t decision = 0;
+		bool pending = false;
+		if (StandingCampaignBox(decision, pending) != CampaignBox::None) CloseCoopClientSkillBoxes();
+	}
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{

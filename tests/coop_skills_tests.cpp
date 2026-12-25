@@ -332,7 +332,21 @@ void Displays()
 		CoopDisplay::NetC, CoopDisplay::NetD, CoopDisplay::Off};
 	bool right = true;
 	for (const CoopDisplay next : order) right = right && (shown = NextTrapDisplay(shown)) == next;
-	CHECK(right && NextTrapDisplay(CoopDisplay::Tracker) == CoopDisplay::Detector, "Alt+V goes round as in stock");
+	CHECK(right && NextTrapDisplay(CoopDisplay::Tracker) == CoopDisplay::Detector, "one key goes round them as in stock");
+	// Shift is in the letter; Ctrl and Alt count where stock asks for them.
+	CHECK(KeyMeans('a', false, false) == KeyAct::Menu && KeyMeans('$', false, false) == KeyAct::Menu, "A and $ open the menu");
+	CHECK(KeyMeans('a', false, true) == KeyAct::None, "Alt+A stays first aid for all");
+	CHECK(KeyMeans('a', true, false) == KeyAct::PlanBuild && KeyMeans('b', true, false) == KeyAct::PlanTearDown &&
+		KeyMeans('a', true, true) == KeyAct::PlanBox && KeyMeans('b', false, false) == KeyAct::None && KeyMeans('b', true, true) == KeyAct::None,
+		"the plan's keys");
+	CHECK(KeyMeans('A', false, false) == KeyAct::None && KeyMeans('A', true, false) == KeyAct::None && KeyMeans('B', true, false) == KeyAct::None,
+		"with Shift they are other keys of stock's");
+	CHECK(KeyMeans('c', true, false) == KeyAct::CoverBox && KeyMeans('c', false, false) == KeyAct::None && KeyMeans('c', false, true) == KeyAct::None,
+		"Ctrl+C opens the cover menu, C alone crouches");
+	CHECK(KeyMeans('C', false, false) == KeyAct::EnemyView && KeyMeans('V', false, false) == KeyAct::MercView, "Shift+C and Shift+V");
+	CHECK(KeyMeans('C', false, true) == KeyAct::EnemyTraps && KeyMeans('V', false, true) == KeyAct::TrapNetwork && KeyMeans('v', false, true) == KeyAct::None,
+		"the traps take Alt and Shift");
+	CHECK(KeyMeans('\\', false, false) == KeyAct::Ahead && KeyMeans('x', false, false) == KeyAct::None, "and the one for what is ahead");
 	CHECK(CoverButtonPressed(5, CoopDisplay::Off) == CoopDisplay::Plan && CoverButtonPressed(5, CoopDisplay::Plan) == CoopDisplay::Off,
 		"the plan's button is a switch");
 	CHECK(CoverButtonPressed(1, CoopDisplay::EnemyView) == CoopDisplay::EnemyView, "the danger zones' is not");

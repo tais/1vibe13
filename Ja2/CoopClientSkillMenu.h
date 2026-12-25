@@ -371,7 +371,29 @@ constexpr Ring RingAt(std::int32_t fromMerc, std::int32_t fromTarget, std::int32
 		fromTarget == 1 ? Ring::First : Ring::None;
 }
 
-// Stock's keys for its displays of traps (DisplayCover.cpp).
+// What stock's tactical keys do here (Turn Based Input.cpp). The letter tells whether Shift
+// is down, and like stock a key looks only at the modifiers it has a meaning for.
+enum class KeyAct : std::uint8_t
+{
+	None, Menu, PlanBox, PlanBuild, PlanTearDown, CoverBox, EnemyView, MercView, EnemyTraps, TrapNetwork, Ahead
+};
+constexpr KeyAct KeyMeans(std::uint32_t key, bool ctrl, bool alt) noexcept
+{
+	switch (key)
+	{
+		case L'$': return ctrl ? KeyAct::None : KeyAct::Menu;
+		// Alt+A alone is first aid for all.
+		case L'a': return ctrl ? alt ? KeyAct::PlanBox : KeyAct::PlanBuild : alt ? KeyAct::None : KeyAct::Menu;
+		case L'b': return ctrl && !alt ? KeyAct::PlanTearDown : KeyAct::None;
+		case L'c': return ctrl && !alt ? KeyAct::CoverBox : KeyAct::None;
+		case L'C': return alt ? KeyAct::EnemyTraps : KeyAct::EnemyView;
+		case L'V': return alt ? KeyAct::TrapNetwork : KeyAct::MercView;
+		case L'\\': return KeyAct::Ahead;
+		default: return KeyAct::None;
+	}
+}
+
+// Stock's order of the displays that one key goes through (ToggleTrapNetworkView).
 constexpr CoopSession::CoopDisplay NextTrapDisplay(CoopSession::CoopDisplay shown) noexcept
 {
 	using CoopSession::CoopDisplay;
