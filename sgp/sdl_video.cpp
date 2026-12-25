@@ -244,6 +244,64 @@ void PlatformVideoMarkFrameChanged()
 
 // ---- Public API -----------------------------------------------------------
 
+static bool CreateFrameRenderer()
+{
+	gRenderer.reset(SDL_CreateRenderer(gWindow.get(), nullptr));
+	if (!gRenderer) {
+		std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+		return false;
+	}
+
+	// Cap presentation to the display's refresh (vsync) by default. JA2 is a 2D
+	// game whose logic runs off its own clock; without this the render loop
+	// presents as fast as it can spin -- thousands of frames/second of a single
+	// textured quad -- which pegs the GPU and tears. Opt out with JA2_VSYNC=0.
+	{
+		const char* v = std::getenv("JA2_VSYNC");
+		if (!(v && v[0] == '0')) SDL_SetRenderVSync(gRenderer.get(), 1);
+	}
+
+	// Establish a fixed 640x480 (logical) coordinate space. Default mode
+	// is LETTERBOX: aspect-correct, scales smoothly as the window
+	// resizes, crisp at the native integer multiples (e.g. exact 2x on a
+	// 2x Retina panel). JA2_PIXEL_PERFECT=1 switches to INTEGER_SCALE for
+	// pixel-perfect output at the cost of stepwise resizing + black bars.
+	// Either way the texture's NEAREST scale mode (set below) means no
+	// colour blending -- pixel values reach the screen unchanged.
+	// Mouse coordinates are mapped back into this logical space in the
+	// event pump via SDL_ConvertEventToRenderCoordinates.
+	const bool pixelPerfect = (SDL_getenv("JA2_PIXEL_PERFECT") != nullptr);
+	const SDL_RendererLogicalPresentation presMode =
+		pixelPerfect ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
+		             : SDL_LOGICAL_PRESENTATION_LETTERBOX;
+	if (!SDL_SetRenderLogicalPresentation(gRenderer.get(), SCREEN_WIDTH, SCREEN_HEIGHT,
+	                                      presMode)) {
+		std::fprintf(stderr, "[video] SDL_SetRenderLogicalPresentation failed: %s\n",
+		             SDL_GetError());
+	}
+	return true;
+}
+
+// The one picture that goes to the screen each frame.
+static bool CreateFrameTexture()
+{
+	gFrameTex.reset(SDL_CreateTexture(gRenderer.get(),
+#if SGP_PIXEL_DEPTH == 32
+		SDL_PIXELFORMAT_ARGB8888,
+#else
+		SDL_PIXELFORMAT_RGB565,
+#endif
+		SDL_TEXTUREACCESS_STREAMING,
+		SCREEN_WIDTH, SCREEN_HEIGHT));
+	if (!gFrameTex) {
+		std::fprintf(stderr, "SDL_CreateTexture failed: %s\n",
+		             SDL_GetError());
+		return false;
+	}
+	SDL_SetTextureScaleMode(gFrameTex.get(), SDL_SCALEMODE_NEAREST);
+	return true;
+}
+
 BOOLEAN InitializeVideoManager(void)
 {
 	if (SCREEN_WIDTH == 0)  SCREEN_WIDTH  = 640;
@@ -298,56 +356,10 @@ BOOLEAN InitializeVideoManager(void)
 		ApplyFocusMouseLock(gWindow.get(), true);
 	}
 
-	gRenderer.reset(SDL_CreateRenderer(gWindow.get(), nullptr));
-	if (!gRenderer) {
-		std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+	if (!CreateFrameRenderer() || !CreateFrameTexture()) {
 		ShutdownVideoManager();
 		return FALSE;
 	}
-
-	// Cap presentation to the display's refresh (vsync) by default. JA2 is a 2D
-	// game whose logic runs off its own clock; without this the render loop
-	// presents as fast as it can spin -- thousands of frames/second of a single
-	// textured quad -- which pegs the GPU and tears. Opt out with JA2_VSYNC=0.
-	{
-		const char* v = std::getenv("JA2_VSYNC");
-		if (!(v && v[0] == '0')) SDL_SetRenderVSync(gRenderer.get(), 1);
-	}
-
-	// Establish a fixed 640x480 (logical) coordinate space. Default mode
-	// is LETTERBOX: aspect-correct, scales smoothly as the window
-	// resizes, crisp at the native integer multiples (e.g. exact 2x on a
-	// 2x Retina panel). JA2_PIXEL_PERFECT=1 switches to INTEGER_SCALE for
-	// pixel-perfect output at the cost of stepwise resizing + black bars.
-	// Either way the texture's NEAREST scale mode (set below) means no
-	// colour blending -- pixel values reach the screen unchanged.
-	// Mouse coordinates are mapped back into this logical space in the
-	// event pump via SDL_ConvertEventToRenderCoordinates.
-	const bool pixelPerfect = (SDL_getenv("JA2_PIXEL_PERFECT") != nullptr);
-	const SDL_RendererLogicalPresentation presMode =
-		pixelPerfect ? SDL_LOGICAL_PRESENTATION_INTEGER_SCALE
-		             : SDL_LOGICAL_PRESENTATION_LETTERBOX;
-	if (!SDL_SetRenderLogicalPresentation(gRenderer.get(), SCREEN_WIDTH, SCREEN_HEIGHT,
-	                                      presMode)) {
-		std::fprintf(stderr, "[video] SDL_SetRenderLogicalPresentation failed: %s\n",
-		             SDL_GetError());
-	}
-
-	gFrameTex.reset(SDL_CreateTexture(gRenderer.get(),
-#if SGP_PIXEL_DEPTH == 32
-		SDL_PIXELFORMAT_ARGB8888,
-#else
-		SDL_PIXELFORMAT_RGB565,
-#endif
-		SDL_TEXTUREACCESS_STREAMING,
-		SCREEN_WIDTH, SCREEN_HEIGHT));
-	if (!gFrameTex) {
-		std::fprintf(stderr, "SDL_CreateTexture failed: %s\n",
-		             SDL_GetError());
-		ShutdownVideoManager();
-		return FALSE;
-	}
-	SDL_SetTextureScaleMode(gFrameTex.get(), SDL_SCALEMODE_NEAREST);
 
 	// JA2 renders its own cursor (crosshairs, walk, look, etc.) into
 	// gMouseBuf and we composite it onto the framebuffer below; hide
@@ -431,6 +443,22 @@ void ShutdownVideoManager(void)
 // Exposed so the event pump (sgp.cpp) can map window-space mouse
 // coordinates into the renderer's logical 640x480 space.
 SDL_Renderer* SGP_GetSDLRenderer(void) { return gRenderer.get(); }
+
+// Windows takes the graphics device away now and then (a driver update, a remote
+// desktop, a sleeping laptop). Its textures are gone then, and after a lost device the
+// renderer too; the frame itself lives in our own memory and only has to be sent again.
+void SGP_RecoverRenderer(bool rendererLost)
+{
+	if (!gWindow || !gRenderer) return;
+	gFrameTex.reset();
+	if (rendererLost)
+	{
+		gRenderer.reset();
+		if (!CreateFrameRenderer()) return;
+	}
+	if (!CreateFrameTexture()) return;
+	InvalidateScreen();
+}
 
 void SuspendVideoManager(void)
 {

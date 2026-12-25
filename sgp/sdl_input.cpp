@@ -165,6 +165,17 @@ bool SgpHandleSDLEvent(const SDL_Event* ev)
 		InvalidateScreen();
 		break;
 
+	case SDL_EVENT_RENDER_DEVICE_RESET:
+	case SDL_EVENT_RENDER_DEVICE_LOST: {
+		extern void SGP_RecoverRenderer(bool);
+		SGP_RecoverRenderer(ev->type == SDL_EVENT_RENDER_DEVICE_LOST);
+		break;
+	}
+
+	case SDL_EVENT_RENDER_TARGETS_RESET:
+		InvalidateScreen();
+		break;
+
 	case SDL_EVENT_KEY_DOWN: {
 		if (!sWindowFocused) break;
 		refreshModifierState();
