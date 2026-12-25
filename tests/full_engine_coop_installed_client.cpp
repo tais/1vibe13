@@ -26,7 +26,7 @@
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
-#include <Ja2/ScreenIDs.h>
+#include <Ja2/screenids.h>
 #include <Ja2/gameloop.h>
 
 #include <Tactical/Interface.h>
