@@ -1,4 +1,5 @@
 #include "TacticalActorMedicalTreatment.h"
+#include "BattleEventObserver.h"
 
 #include "TacticalActorBloodState.h"
 #include "TacticalActorSkills.h"
@@ -739,12 +740,20 @@ std::uint32_t TacticalActorMedicalTreatment::treatInSector(
 			// display healing done
 			pVictim->damageDisplay().displayFlag() = TRUE;
 			pVictim->combatResult().accumulatedDamage() -= (usLifeReturned / 100);
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->lifeShown( *pVictim, -static_cast<INT32>( usLifeReturned / 100 ) );
+			}
 		}
 		else // pSoldier shouldn't even happen, but we still want to have it here for sure
 		{
 			// display healing done
 			pVictim->damageDisplay().displayFlag() = TRUE;
 			pVictim->combatResult().accumulatedDamage() -= (pVictim->vitals().maximumHealth() - pVictim->vitals().health());
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->lifeShown( *pVictim, pVictim->vitals().health() - pVictim->vitals().maximumHealth() );
+			}
 
 			pVictim->vitals().health() = pVictim->vitals().maximumHealth();
 			pVictim->vitals().healableInjury() = 0;
@@ -1135,12 +1144,20 @@ std::uint32_t TacticalActorMedicalTreatment::treatAbstract(
 			// display healing done
 			pVictim->damageDisplay().displayFlag() = TRUE;
 			pVictim->combatResult().accumulatedDamage() -= (iLifeReturned / 100);
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->lifeShown( *pVictim, -static_cast<INT32>( iLifeReturned / 100 ) );
+			}
 		}
 		else // this shouldn't even happen, but we still want to have it here for sure
 		{
 			// display healing done
 			pVictim->damageDisplay().displayFlag() = TRUE;
 			pVictim->combatResult().accumulatedDamage() -= (pVictim->vitals().maximumHealth() - pVictim->vitals().health());
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->lifeShown( *pVictim, pVictim->vitals().health() - pVictim->vitals().maximumHealth() );
+			}
 
 			pVictim->vitals().health() = pVictim->vitals().maximumHealth();
 			pVictim->vitals().healableInjury() = 0;

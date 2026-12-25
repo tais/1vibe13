@@ -180,6 +180,7 @@
 #include "Meanwhile.h"
 #include "Strategic AI.h"
 #include "Map Screen Helicopter.h"
+#include "BattleEventObserver.h"
 #include "End Game.h"
 // anv: for playable Speck
 	#include "mercs.h"
@@ -3430,6 +3431,15 @@ void LocateSoldier( SoldierID usID, BOOLEAN fSetLocator)
     //if (!bCenter && SoldierOnScreen(usID))
     //return;
 
+    // Whoever listens sees for themselves whether this is in view.
+    if ( gpBattleEventObserver != NULL )
+    {
+        if ( const TacticalActor *pLocated = GetJa2SoldierRepository().resolve(usID.i) )
+        {
+            gpBattleEventObserver->cameraToPerson( *pLocated, FALSE );
+        }
+    }
+
     // do we need to move the screen?
     //ATE: Force this baby to locate if told to
     if (!SoldierOnScreen(usID) || fSetLocator == 10 )
@@ -3470,6 +3480,11 @@ void LocateSoldier( SoldierID usID, BOOLEAN fSetLocator)
 void InternalLocateGridNo( INT32 sGridNo, BOOLEAN fForce )
 {
     INT16 sNewCenterWorldX, sNewCenterWorldY;
+
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPlace( sGridNo, FALSE );
+    }
 
     ConvertGridNoToCenterCellXY( sGridNo, &sNewCenterWorldX, &sNewCenterWorldY );
 
@@ -3520,6 +3535,11 @@ void SlideTo(SoldierID usSoldierID, BOOLEAN fSetLocator)
     if (fSetLocator)
         ShowRadioLocator( usSoldierID, SHOW_LOCATOR_NORMAL );
 
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPerson( *soldier, TRUE );
+    }
+
     // FIRST CHECK IF WE ARE ON SCREEN
     if ( GridNoOnScreen( soldier->position().gridNo() ) )
     {
@@ -3539,6 +3559,11 @@ void SlideToLocation( INT32 sDestGridNo )
     if (TileIsOutOfBounds(sDestGridNo))
     {
         return;
+    }
+
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPlace( sDestGridNo, TRUE );
     }
 
     // FIRST CHECK IF WE ARE ON SCREEN

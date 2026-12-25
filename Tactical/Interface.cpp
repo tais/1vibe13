@@ -77,6 +77,7 @@
 #include "InterfaceItemImages.h"
 #include "Ja25_Tactical.h"
 #include "TacticalDoorUiAdapter.h"
+#include "BattleEventObserver.h"
 
 #include "connect.h"
 //const UINT32 INTERFACE_START_X			= 0;
@@ -5939,6 +5940,15 @@ void BeginMultiPurposeLocator( INT32 sGridNo, INT8 bLevel, BOOLEAN fSlideTo )
 
 	gsMultiPurposeLocatorGridNo = sGridNo;
 	gbMultiPurposeLocatorLevel	= bLevel;
+
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->placeMarked( sGridNo, bLevel );
+		if ( fSlideTo )
+		{
+			gpBattleEventObserver->cameraToPlace( sGridNo, TRUE );
+		}
+	}
 
 	if ( fSlideTo )
 	{

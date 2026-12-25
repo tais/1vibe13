@@ -3510,6 +3510,20 @@ BOOLEAN PrepareWorldForStaticPresentation(
 }
 
 
+// The costs of the last run, with its margin, until the next one or the end of the world.
+static UINT8 ( *gpKeptMovementCosts )[MAXDIR][2] = NULL;
+static UINT32 guiKeptMovementCostsMargin = 0;
+
+static void ForgetKeptMovementCosts( void )
+{
+	if ( gpKeptMovementCosts != NULL )
+	{
+		MemFree( gpKeptMovementCosts );
+		gpKeptMovementCosts = NULL;
+	}
+}
+
+
 BOOLEAN RunWithMovementCostsForStaticPresentation( void ( *pRun )( void * ), void *pContext )
 {
 	if ( pRun == NULL || !IsWorldPreparedForStaticPresentation() || gpWorldLevelData == NULL )
@@ -3531,7 +3545,27 @@ BOOLEAN RunWithMovementCostsForStaticPresentation( void ( *pRun )( void * ), voi
 	CompileWorldMovementCosts();
 	pRun( pContext );
 	gubWorldMovementCosts = pPrevious;
-	MemFree( pCosts );
+	ForgetKeptMovementCosts();
+	gpKeptMovementCosts = pCosts;
+	guiKeptMovementCostsMargin = uiMargin;
+	return TRUE;
+}
+
+
+BOOLEAN RunWithKeptMovementCostsForStaticPresentation( void ( *pRun )( void * ), void *pContext )
+{
+	if ( pRun == NULL || !IsWorldPreparedForStaticPresentation() || gpWorldLevelData == NULL )
+	{
+		return FALSE;
+	}
+	if ( gpKeptMovementCosts == NULL )
+	{
+		return RunWithMovementCostsForStaticPresentation( pRun, pContext );
+	}
+	UINT8 ( * const pPrevious )[MAXDIR][2] = gubWorldMovementCosts;
+	gubWorldMovementCosts = gpKeptMovementCosts + guiKeptMovementCostsMargin;
+	pRun( pContext );
+	gubWorldMovementCosts = pPrevious;
 	return TRUE;
 }
 
@@ -3542,6 +3576,9 @@ void TrashStaticPresentationWorld(void)
 	{
 		return;
 	}
+
+	LightForgetFlashesForStaticPresentation();
+	ForgetKeptMovementCosts();
 
 	const UINT32 storageCount = GetWorldTileMapSize();
 	const UINT32 tileCount = guiStaticPresentationWorldTileCount < storageCount

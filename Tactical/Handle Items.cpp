@@ -117,6 +117,7 @@
 #include "lighting.h"
 #include "MemMan.h"
 #include "DedicatedServerOptions.h"
+#include "BattleEventObserver.h"
 
 #include <algorithm>
 #include <cstring>
@@ -5351,6 +5352,10 @@ void SetItemPoolLocator( ITEM_POOL *pItemPool )
 	pItemPool->bFlashColor = 59;
 
 	pItemPool->uiTimerID		= AddFlashItemSlot( pItemPool, NULL, 0 );
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->itemsMarked( pItemPool->sGridNo, pItemPool->ubLevel );
+	}
 
 }
 
@@ -5359,6 +5364,10 @@ void SetItemPoolLocatorWithCallback( ITEM_POOL *pItemPool, ITEM_POOL_LOCATOR_HOO
 	pItemPool->bFlashColor = 59;
 
 	pItemPool->uiTimerID		= AddFlashItemSlot( pItemPool, Callback, 0 );
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->itemsMarked( pItemPool->sGridNo, pItemPool->ubLevel );
+	}
 
 }
 

@@ -1,11 +1,13 @@
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
 #include <Ja2/FullEngineCoopClientHoverPolicy.h>
 #include <Ja2/FullEngineCoopClientDamagePolicy.h>
+#include <Ja2/FullEngineCoopClientWalkPolicy.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include <array>
 #include <cstdio>
+#include <memory>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -969,6 +971,85 @@ void TestDamageNumbersFollowLostLife()
 	CHECK(tracker.shown(8200, shown) == 0, "a new world forgets every number");
 }
 
+void TestDamageNumbersAsTheServerTellsThem()
+{
+	FullEngineCoopClientDamageTracker tracker;
+	auto merc = Actor(Id(1, 2), 0, 210);
+	auto enemy = Actor(Id(40, 9), 1, 231, TacticalStance::Standing, true);
+	std::array<FullEngineCoopClientDamageNumber, FullEngineCoopClientDamageNumbers> shown{};
+	tracker.observe(Snapshot({merc, enemy}), 11, 1000, true);
+	enemy.life = 62;
+	tracker.observe(Snapshot({merc, enemy}), 11, 1100, true);
+	CHECK(tracker.shown(1100, shown) == 0, "where the server tells the numbers a lower life shows none of its own");
+	tracker.add(enemy, 7, false, 1200);
+	tracker.add(merc, -5, false, 1200);
+	CHECK(tracker.shown(1200, shown) == 2 && shown[0].pose.id == Id(40, 9) && shown[0].damage == 7 && !shown[0].hidden &&
+		shown[1].pose.id == Id(1, 2) && shown[1].damage == -5, "each number floats as told, life won back below zero");
+	tracker.add(enemy, 1, true, 1300);
+	CHECK(tracker.shown(1300, shown) == 2 && shown[0].hidden, "a hit whose damage the game keeps secret makes the number secret");
+	enemy.grid = 232;
+	tracker.observe(Snapshot({merc, enemy}), 11, 1400, true);
+	CHECK(tracker.shown(1400, shown) == 2 && shown[0].pose.grid == 232, "the number goes along with whoever was hit");
+	CHECK(tracker.shown(1200 + FullEngineCoopClientDamageLifetimeMs, shown) == 1, "each lasts as long as stock's");
+	merc.life = 50;
+	tracker.observe(Snapshot({merc, enemy}), 11, 9000, true);
+	merc.life = 40;
+	tracker.observe(Snapshot({merc, enemy}), 11, 9100);
+	CHECK(tracker.shown(9100, shown) == 1 && shown[0].damage == 10, "and without the server's word the lower life counts again");
+}
+
+// In stock a walking merc moves with every frame, not only when a snapshot comes.
+void TestPeopleWalkBetweenTwoSnapshots()
+{
+	const auto walk = std::make_unique<FullEngineCoopClientWalkPolicy>();
+	using Place = FullEngineCoopClientWalkPolicy::Place;
+	const auto at = [&](TacticalEntityId who, std::uint64_t now) {
+		Place place{-1, -1, -1};
+		walk->show(now, [&](TacticalEntityId actor, const Place& where) { if (actor == who) place = where; });
+		return place;
+	};
+	const auto stands = [](TacticalActorSnapshot& actor, int x, int y, int height = 0) {
+		actor.grid = y / TacticalWorldCellSize * 20 + x / TacticalWorldCellSize;
+		actor.presentation.worldXQ8 = x * TacticalWorldCoordinateScale;
+		actor.presentation.worldYQ8 = y * TacticalWorldCoordinateScale;
+		actor.presentation.heightAdjustment = static_cast<std::int16_t>(height);
+	};
+	auto merc = Actor(Id(1, 2), 0, 210), enemy = Actor(Id(40, 9), 1, 231);
+	stands(merc, 100, 100); stands(enemy, 110, 110);
+	walk->observe(Snapshot({merc, enemy}), 11, 1000);
+	CHECK((at(Id(1, 2), 1000) == Place{100, 100, 0}) && (at(Id(40, 9), 1000) == Place{110, 110, 0}),
+		"at first everybody is where the snapshot says");
+	stands(merc, 104, 100);
+	walk->observe(Snapshot({merc, enemy}), 11, 1080);
+	CHECK((at(Id(1, 2), 1080) == Place{100, 100, 0}) && (at(Id(1, 2), 1120) == Place{102, 100, 0}) &&
+		(at(Id(1, 2), 1160) == Place{104, 100, 0}) && (at(Id(1, 2), 5000) == Place{104, 100, 0}),
+		"a step takes as long as the snapshots are apart, and then they stand there");
+	CHECK((at(Id(40, 9), 1120) == Place{110, 110, 0}), "whoever stands still stands still");
+	stands(merc, 108, 104, 10);
+	walk->observe(Snapshot({merc, enemy}), 11, 1120);
+	CHECK((at(Id(1, 2), 1120) == Place{102, 100, 0}) && (at(Id(1, 2), 1140) == Place{105, 102, 5}),
+		"an early snapshot goes on from where they are drawn, never back");
+	walk->observe(Snapshot({merc, enemy}), 11, 1150);
+	CHECK((at(Id(1, 2), 1160) == Place{108, 104, 10}), "a snapshot about something else does not slow a step down");
+	stands(merc, 111, 104, 10);
+	walk->observe(Snapshot({merc, enemy}), 11, 9000);
+	CHECK((at(Id(1, 2), 9050) == Place{109.5f, 104, 10}) && (at(Id(1, 2), 9100) == Place{111, 104, 10}),
+		"the first step after a rest is a usual one");
+	stands(merc, 150, 104, 10);
+	walk->observe(Snapshot({merc, enemy}), 11, 9100);
+	CHECK((at(Id(1, 2), 9100) == Place{150, 104, 10}), "somebody far away at once did not walk there");
+	auto newcomer = Actor(Id(1, 3), 0, 210);
+	stands(newcomer, 149, 104);
+	walk->observe(Snapshot({newcomer, enemy}), 11, 9200);
+	CHECK((at(Id(1, 3), 9200) == Place{149, 104, 0}) && (at(Id(1, 2), 9200) == Place{-1, -1, -1}),
+		"another person in the same slot does not come from where the last one was");
+	stands(newcomer, 140, 104);
+	walk->observe(Snapshot({newcomer, enemy}), 12, 9300);
+	CHECK((at(Id(1, 3), 9300) == Place{140, 104, 0}) && walk->worldGeneration() == 12, "nobody walks from one sector into another");
+	walk->clear();
+	CHECK((at(Id(1, 3), 9300) == Place{-1, -1, -1}) && walk->worldGeneration() == 0, "without a world there is nobody");
+}
+
 // 11.20: stock's move clicks (Turn Based Input.cpp): in turn-based combat the
 // first click only arms (C_WAIT_FOR_CONFIRM) and the next one moves to the tile
 // clicked then (C_MOVE_MERC); real time moves at once. Another merc, a new turn
@@ -1023,6 +1104,8 @@ void TestTurnBasedMovesNeedStocksConfirmClick()
 int main()
 {
 	TestDamageNumbersFollowLostLife();
+	TestDamageNumbersAsTheServerTellsThem();
+	TestPeopleWalkBetweenTwoSnapshots();
 	TestHoverLabelPicksTheFrontmostDrawnActor();
 	TestRadarClicksNeverMutateControllerOrProduceIntent();
 	TestRosterActorClicksUseExactIdentityAndNeverSubmit();

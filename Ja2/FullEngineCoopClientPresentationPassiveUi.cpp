@@ -872,11 +872,12 @@ bool RenderDoorMenu(const PreparedDoorMenu& prepared,
 }
 
 // Stock's damage counter (Interface Control.cpp): "-N" in white over black in
-// the tiny font beside the hurt soldier.
+// the tiny font beside the hurt soldier, "+N" in light green, "?" for a secret one.
 struct PreparedDamageNumbers
 {
 	std::size_t count = 0;
 	std::array<PreparedRosterTextRun<12>, FullEngineCoopClientDamageNumbers> runs{};
+	std::array<PIXEL, FullEngineCoopClientDamageNumbers> colors{};
 };
 
 bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,
@@ -900,8 +901,9 @@ bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,
 	{
 		const FullEngineCoopClientPassiveDamageNumber& number = damage.numbers[index];
 		char digits[16] = {};
-		const int written = std::snprintf(digits, sizeof(digits), "%c%d", number.damage < 0 ? '+' : '-',
-			number.damage < 0 ? -number.damage : number.damage);
+		const int written = number.hidden ? std::snprintf(digits, sizeof(digits), "?") :
+			std::snprintf(digits, sizeof(digits), "%c%d", number.damage < 0 ? '+' : '-',
+				number.damage < 0 ? -number.damage : number.damage);
 		if (written <= 0 || written >= static_cast<int>(sizeof(digits))) return false;
 		PreparedRosterTextRun<12>& run = candidate.runs[candidate.count];
 		run.font = font;
@@ -912,6 +914,12 @@ bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,
 			run.glyphs[run.count] = static_cast<std::uint16_t>(glyph);
 			run.widths[run.count] = GetWidth(font, glyph);
 			++run.count;
+		}
+		candidate.colors[candidate.count] = Get16BPPColor(FROMRGB(250, 250, 250));
+		if (!number.hidden && number.damage < 0 && font->pPaletteEntry != nullptr)
+		{
+			const SGPPaletteEntry& green = font->pPaletteEntry[FONT_MCOLOR_LTGREEN];
+			candidate.colors[candidate.count] = Get16BPPColor(FROMRGB(green.peRed, green.peGreen, green.peBlue));
 		}
 		run.x = number.x;
 		run.y = number.y;
@@ -926,10 +934,9 @@ bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,
 bool RenderDamageNumbers(const PreparedDamageNumbers& prepared,
 	PIXEL* pixels, std::uint32_t pitchBytes) noexcept
 {
-	const PIXEL white = Get16BPPColor(FROMRGB(250, 250, 250));
 	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
 	for (std::size_t index = 0; index < prepared.count; ++index)
-		if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.runs[index], white, shadow)) return false;
+		if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.runs[index], prepared.colors[index], shadow)) return false;
 	return true;
 }
 
