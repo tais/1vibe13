@@ -334,7 +334,7 @@ void FacesMove()
 
 void Put(std::vector<std::uint8_t>& bytes, std::uint64_t value, unsigned count)
 {
-	for (unsigned i = 0; i < count; ++i) bytes.push_back(static_cast<std::uint8_t>(value >> (8 * i)));
+	for (unsigned i = 0; i < count; ++i) bytes.push_back(i < 8 ? static_cast<std::uint8_t>(value >> (8 * i)) : std::uint8_t{0});
 }
 void Put(std::vector<std::uint8_t>& bytes, const char* text)
 {
