@@ -431,6 +431,9 @@ inline bool ReadCoopTownMilitiaOrder(const std::vector<std::uint8_t>& bytes, Coo
 	return true;
 }
 
+// Stock has no words for these: in single player every merc is the player's.
+inline constexpr const wchar_t* CoopRouteOthersSquad = L"That squad belongs to the other player.";
+inline constexpr const wchar_t* CoopRouteOthersMerc = L"Mercs of the other player stay with their squad.";
 // The detail of an applied route.
 inline constexpr std::uint32_t CoopRouteSet = 1, CoopRouteEnded = 2;
 // What an answer's detail says about a refused route or split: stock's sentence, and

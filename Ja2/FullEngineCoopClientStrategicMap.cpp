@@ -774,8 +774,20 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			const auto& group = groups->groups[index];
 			const Sector at{group.x, group.y}, next{group.nextX, group.nextY},
 				destination{group.destinationX, group.destinationY};
-			if (group.z != 0 || !at.valid() || !destination.valid() || !group.betweenSectors || !next.valid()) continue;
+			// The squad whose route is plotted: the plot shows it as it will be.
+			if (plot.plotting() && plot.group() == group.id) continue;
 			FullEngineCoopClientMapRoute route;
+			// The server's own way of the squad, with every turn the players gave it.
+			const auto* const known = layers.routes != nullptr ? layers.routes->squad(group.id) : nullptr;
+			if (group.z == 0 && known != nullptr && known->way.size() > 1 && known->way.size() <= route.indices.size())
+			{
+				for (const CoopSession::CoopRouteLeg& leg : known->way)
+					route.indices[route.count++] = leg.sector.x + 18u * leg.sector.y;
+				DrawRoute(route.indices.data(), route.count);
+				++Drawn.routes;
+				continue;
+			}
+			if (group.z != 0 || !at.valid() || !destination.valid() || !group.betweenSectors || !next.valid()) continue;
 			route.indices[0] = at.x + 18u * at.y;
 			route.count = 1;
 			FullEngineCoopClientMapRoute rest;
@@ -792,23 +804,31 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			DrawRoute(route.indices.data(), route.count);
 			++Drawn.routes;
 		}
-	// The plot's route (map E1): the server's for the real squad once it has
-	// answered, else the client's estimate, to where the ETA box's route ends
-	// (it stays while the mouse is off the map).
+	// The plot's route (map E1): the way it has, then from its end the server's for the
+	// real squad once it has answered, else the client's estimate, to where the ETA box's
+	// route ends (it stays while the mouse is off the map).
 	const bool etaPlotting = eta != nullptr && eta->plotting() && plot.plotting();
 	const Sector end = etaPlotting ? eta->end() : plot.routeEnd(hovered);
-	FullEngineCoopClientMapRoute preview;
-	Drawn.plotRouteFromServer = false;
-	if (etaPlotting && eta->routeKnown() && eta->routeCount() <= preview.indices.size())
+	FullEngineCoopClientMapRoute preview, way;
+	for (std::size_t index = 0; index < plot.wayCount(); ++index)
+		way.indices[way.count++] = plot.way()[index].sector.x + 18u * plot.way()[index].sector.y;
+	const bool further = end.valid() && end != plot.end();
+	Drawn.plotRouteFromServer = !further && way.count > 1;
+	if (further)
 	{
-		for (std::size_t index = 0; index < eta->routeCount(); ++index)
-			preview.indices[index] = eta->route()[index].x + 18u * eta->route()[index].y;
-		preview.count = eta->routeCount();
-		DrawRoute(preview.indices.data(), preview.count);
-		Drawn.plotRouteFromServer = true;
+		if (etaPlotting && eta->routeKnown() && eta->routeCount() <= preview.indices.size())
+		{
+			for (std::size_t index = 0; index < eta->routeCount(); ++index)
+				preview.indices[index] = eta->route()[index].x + 18u * eta->route()[index].y;
+			preview.count = eta->routeCount();
+			Drawn.plotRouteFromServer = true;
+		}
+		else if (!FullEngineCoopClientMapRouteBetween(plot.end(), end, preview)) preview.count = 0;
 	}
-	else if (end.valid() && FullEngineCoopClientMapRouteBetween(plot.from(), end, preview))
-		DrawRoute(preview.indices.data(), preview.count);
+	for (std::size_t index = 1; index < preview.count && way.count < way.indices.size(); ++index)
+		way.indices[way.count++] = preview.indices[index];
+	preview = way;
+	if (preview.count > 1) DrawRoute(preview.indices.data(), preview.count);
 	else preview.count = 0;
 	RestoreClipRegionToFullScreen();
 	// Stock's ETA box after the paths, as MapScreenHandle draws them.

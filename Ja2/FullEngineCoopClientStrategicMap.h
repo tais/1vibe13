@@ -40,6 +40,9 @@ struct FullEngineCoopClientMapLayers
 	const CoopSession::CoopCampaignTeam* team = nullptr;
 	bool militia = false;
 	const CoopSession::CoopCampaignMap* campaignMap = nullptr;
+	// The travelling squads' whole ways from the server; without them (null) the client
+	// draws the likely way to their destination.
+	const CoopSession::CoopRoutesOnMap* routes = nullptr;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`

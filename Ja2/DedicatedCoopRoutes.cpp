@@ -33,9 +33,6 @@ using CoopSession::MakeCoopBookAnswer;
 
 namespace
 {
-constexpr const wchar_t* OthersSquad = L"That squad belongs to the other player.";
-constexpr const wchar_t* OthersMerc = L"Mercs of the other player stay with their squad.";
-
 std::vector<TacticalEntityId> MembersOf(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignGroup& group)
 {
 	std::vector<TacticalEntityId> members;
@@ -183,7 +180,7 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 		if (!group || group->z || group->x != route.from.x || group->y != route.from.y || group->betweenSectors != route.onTheRoad)
 			return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 		if (!DedicatedCoopSquadObeys(view, MembersOf(groups, *group)))
-			return MakeCoopBookAnswer(CoopBookOutcome::Refused, OthersSquad);
+			return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersSquad);
 	}
 	std::vector<DedicatedCoopTravelSector> steps;
 	CoopBookAnswer answer;
@@ -253,9 +250,9 @@ CoopBookAnswer RunDedicatedCoopSquadSplitOrder(const CoopSession::CoopBookView& 
 				return MakeCoopBookAnswer(CoopBookOutcome::Refused, nullptr, CoopSession::CoopRouteRefusal(reason, person.actor.slot));
 		if (person.parts && person.merc->deployment().isBetweenSectors())
 			return MakeCoopBookAnswer(CoopBookOutcome::Refused, pMapErrorString[41]);
-		if (person.parts && !DedicatedCoopMercObeys(view, person.actor)) return MakeCoopBookAnswer(CoopBookOutcome::Refused, OthersMerc);
+		if (person.parts && !DedicatedCoopMercObeys(view, person.actor)) return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersMerc);
 		if (person.goes && !person.parts && !DedicatedCoopSquadObeys(view, squadMembers(person.merc->assignment().current())))
-			return MakeCoopBookAnswer(CoopBookOutcome::Refused, OthersSquad);
+			return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersSquad);
 	}
 	for (const Person& person : people)
 	{

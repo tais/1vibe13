@@ -168,6 +168,12 @@ target_include_directories(coop_routes_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/Multiplayer)
 target_compile_features(coop_routes_tests PRIVATE cxx_std_17)
 add_test(NAME coop_routes COMMAND coop_routes_tests)
+add_executable(full_engine_coop_client_map_routes_tests full_engine_coop_client_map_routes_tests.cpp)
+target_include_directories(full_engine_coop_client_map_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_map_routes_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_map_routes COMMAND full_engine_coop_client_map_routes_tests)
 
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE

@@ -80,6 +80,8 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientRuntime.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientScreen.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientStrategicMap.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapRoutes.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMilitiaBoxPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapTeamPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapContractPanel.cpp"

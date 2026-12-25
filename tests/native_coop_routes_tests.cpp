@@ -18,6 +18,7 @@
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "PreBattle Interface.h"
+#include "Animation Data.h"
 #include "Assignments.h"
 #include "Squads.h"
 #include "SoldierRepository.h"

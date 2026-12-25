@@ -222,10 +222,13 @@ bool FullEngineCoopClientMapPopup::build(const FullEngineCoopClientMapPopupView&
 	SetBoxSecondaryShade(box, FONT_YELLOW);
 	if (view.titleLine >= 0 && static_cast<std::size_t>(view.titleLine) < view.lineCount)
 		SetBoxLineForeground(box, view.titleLine, FONT_YELLOW);
+	if (view.whiteLine >= 0 && static_cast<std::size_t>(view.whiteLine) < view.lineCount)
+		SetBoxLineForeground(box, view.whiteLine, FONT_WHITE);
 	ResizeBoxToText(box);
 	ShowBox(box);
 	centred_ = view.centred;
 	titleLine_ = view.titleLine;
+	whiteLine_ = view.whiteLine;
 	x_ = view.x;
 	y_ = view.y;
 	return true;
@@ -233,8 +236,8 @@ bool FullEngineCoopClientMapPopup::build(const FullEngineCoopClientMapPopupView&
 
 bool FullEngineCoopClientMapPopup::same(const FullEngineCoopClientMapPopupView& view) const noexcept
 {
-	if (view.lineCount != texts_.size() || view.centred != centred_ || view.titleLine != titleLine_ || view.x != x_ ||
-		view.y != y_) return false;
+	if (view.lineCount != texts_.size() || view.centred != centred_ || view.titleLine != titleLine_ ||
+		view.whiteLine != whiteLine_ || view.x != x_ || view.y != y_) return false;
 	for (std::size_t line = 0; line < view.lineCount; ++line)
 		if (texts_[line] != LineText(view, line)) return false;
 	return true;

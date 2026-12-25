@@ -27,6 +27,7 @@ struct FullEngineCoopClientMapPopupView
 	std::size_t lineCount = 0;
 	bool centred = false;                   // POPUP_BOX_FLAG_CENTER_TEXT
 	std::int32_t titleLine = -1;            // a line drawn in FONT_YELLOW (SetBoxLineForeground)
+	std::int32_t whiteLine = -1;            // a line drawn in FONT_WHITE (the move box's title)
 	std::uint64_t shaded = 0;               // a bit per line: FONT_GRAY7 (ShadeStringInBox)
 	std::uint64_t secondary = 0;            // a bit per line: FONT_YELLOW (SecondaryShadeStringInBox)
 	std::int32_t highlight = -1;            // the line in FONT_WHITE
@@ -66,7 +67,7 @@ private:
 	std::int32_t box_ = -1;
 	std::vector<std::wstring> texts_;
 	bool centred_ = false;
-	std::int32_t titleLine_ = -1, x_ = 0, y_ = 0;
+	std::int32_t titleLine_ = -1, whiteLine_ = -1, x_ = 0, y_ = 0;
 	FullEngineCoopClientMapPopupDrawn drawn_;
 };
 
