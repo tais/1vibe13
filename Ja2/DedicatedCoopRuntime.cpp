@@ -5,6 +5,7 @@
 #include "GameVersion.h"
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopTravel.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
@@ -1442,6 +1443,24 @@ struct DedicatedCoopRuntime::Impl
 			lampsSize, burning.revision, lampsDeliveries);
 	}
 
+	// The mercs on the map whose owner is another player, while that one is here.
+	std::vector<TacticalEntityId> mercsOfOtherPlayers(const CoopSession::PeerIdentity& player) const
+	{
+		std::vector<TacticalEntityId> others;
+		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+		const std::size_t count = tactical->server.campaignReadyPeers(ready);
+		for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+		{
+			const TacticalActor* const merc = GetJa2SoldierRepository().resolve(id);
+			if (!merc || !merc->roster().active()) continue;
+			const TacticalEntityId identity = GetJa2TacticalEntityId(*merc);
+			const auto* const owner = actorOwnership.ownerOf(identity);
+			if (owner && *owner != player && std::find(ready.begin(), ready.begin() + count, *owner) != ready.begin() + count)
+				others.push_back(identity);
+		}
+		return others;
+	}
+
 	CoopSession::CoopBookView bookView(const CoopSession::PeerIdentity& player) const
 	{
 		CoopSession::CoopBookView view;
@@ -1450,6 +1469,8 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		view.playerPaused = playerPaused;
+		if (view.strategic) view.others = mercsOfOtherPlayers(player);
 		if (!view.tactical) return view;
 		view.securedSector = starterMission == StarterMissionState::PeacefulTactical ? securedSector : 0;
 		const TacticalWorldPublicationView world = GetJa2TacticalWorldObserverService().latest();
@@ -2763,6 +2784,7 @@ struct DedicatedCoopRuntime::Impl
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
 			book.clear();
+			ClearDedicatedCoopMapBoxes();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;

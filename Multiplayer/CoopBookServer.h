@@ -30,7 +30,16 @@ struct CoopBookView
 	std::uint64_t worldGeneration = 0;
 	// The mercs this player controls in the loaded sector.
 	std::vector<TacticalEntityId> mercs;
+	// On the map: the mercs of another player who is here too. Nobody owns one whose
+	// player is away: then everybody may answer for them.
+	std::vector<TacticalEntityId> others;
+	// The time leader's own pause stands (stock's Pause key).
+	bool playerPaused = false;
 
+	bool ownedByOther(const TacticalEntityId& merc) const noexcept
+	{
+		return std::find(others.begin(), others.end(), merc) != others.end();
+	}
 	bool controls(const TacticalEntityId& merc) const noexcept
 	{
 		return std::find(mercs.begin(), mercs.end(), merc) != mercs.end();

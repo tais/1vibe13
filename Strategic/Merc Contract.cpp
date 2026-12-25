@@ -1,4 +1,5 @@
 #include "builddefines.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "SoldierRepository.h"
 #include "Soldier Profile Constants.h"
 #include "TacticalActorEmploymentTypes.h"
@@ -956,6 +957,11 @@ BOOLEAN BeginStrategicRemoveMerc( TacticalActor *pSoldier, BOOLEAN fAddRehireBut
 	if (gLeavingSoldier.valid())
 		return FALSE;
 
+	// Dedicated co-op, on the map: the merc's owner says where the gear goes, and the
+	// merc stays until then. Nothing waits for that.
+	if (AskDedicatedCoopLeavingGear(pSoldier))
+		return TRUE;
+
 	Ja2TacticalEntityReference departureSoldier;
 	if (!pSoldier ||
 		!departureSoldier.capture(
@@ -1362,6 +1368,10 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement( TacticalActor *pSol
 			}
 		}
 	}
+
+	// Dedicated co-op: these words are for a player's own screen.
+	if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2 ) )
+		return;
 
 	/// which screen are we in?
 	if ( (guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) )

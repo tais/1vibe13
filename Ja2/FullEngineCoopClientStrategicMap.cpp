@@ -737,6 +737,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 		for (std::uint8_t x = 1; x <= 16; ++x)
 			for (std::uint8_t y = 1; y <= 16; ++y)
 			{
+				if (layers.emptied == Sector{x, y}) continue;
 				Boxes::Frames frames{};
 				const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);
 				for (std::size_t place = 0; place < count; ++place)
