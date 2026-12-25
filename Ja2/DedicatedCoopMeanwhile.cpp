@@ -47,6 +47,8 @@ void UnbindDedicatedCoopMeanwhileState(DedicatedCoopMeanwhileState& state) noexc
 { if (bound == &state) bound = nullptr; }
 bool DedicatedCoopMeanwhilePending() noexcept
 { return bound && (bound->pending() || bound->failure()); }
+const DedicatedCoopMeanwhileNotice* PendingDedicatedCoopMeanwhile() noexcept
+{ return bound && !bound->failure() && !bound->acknowledged() ? bound->pending() : nullptr; }
 bool DedicatedCoopMeanwhileComesFirst() noexcept
 { return bound && (bound->pending() || (gfMeanwhileTryingToStart && !gfInMeanwhile)); }
 

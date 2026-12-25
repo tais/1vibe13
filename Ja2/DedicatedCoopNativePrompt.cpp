@@ -11,6 +11,7 @@
 #include "message.h"
 #include "screenids.h"
 
+#include "DedicatedCoopScenes.h"
 #include "DedicatedServerOptions.h"
 
 #include <cstdio>
@@ -301,7 +302,9 @@ bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Trading is not possible in co-op yet.");
 			break;
 		case SEX_SCREEN:
-			// The scene itself is only a picture; its time passes as in stock.
+			// The scene itself is only a picture, which every player sees on their own
+			// screen; its time passes as in stock.
+			NoteDedicatedCoopSmile();
 			WarpGameTime((5 + Random(20)) * NUM_SEC_IN_MIN, WARPTIME_NO_PROCESSING_OF_EVENTS);
 			break;
 		case MINIGAME_SCREEN: // a script's picture or game
