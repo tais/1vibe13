@@ -238,6 +238,8 @@ BOOLEAN VerifyGiveItem( TacticalActor *pSoldier, TacticalActor **ppTargetSoldier
 // True on the dedicated co-op authority, which has no item cursor: given
 // items that come back are placed on the giver or their tile instead.
 bool DedicatedCoopGiveReturnsToGiver() noexcept;
+// Ends a gift that something interrupted on the way there; true when there was one.
+bool EndInterruptedDedicatedCoopGifts() noexcept;
 void SoldierGiveItemFromAnimation( TacticalActor *pSoldier );
 void SoldierGiveItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, OBJECTTYPE *pObject, INT8 bInvPos );
 
@@ -278,6 +280,12 @@ void SetItemPoolVisibilityHidden( ITEM_POOL *pItemPool );
 
 INT32 GetItemOfClassTypeInPool( INT32 sGridNo, UINT32 uiItemClass, UINT8 ubLevel );
 void RemoveItemPool( INT32 sGridNo, UINT8 ubLevel );
+
+// Only the picture of an item that lies in sight in a static presentation world:
+// no world item, so nothing can be picked up, explode or be saved. All of them
+// go together, before the world itself does.
+BOOLEAN AddItemPictureForStaticPresentation( INT32 sGridNo, UINT8 ubLevel, UINT16 usItem, INT8 bRenderZHeightAboveLevel );
+void RemoveItemPicturesForStaticPresentation( void );
 void RenderTopmostFlashingItems( );
 
 void RemoveAllUnburiedItems( INT32 sGridNo, UINT8 ubLevel );
@@ -312,6 +320,16 @@ void MineSpottedDialogueCallBack( void );
 
 void AddBlueFlag( INT32 sGridNo, INT8 bLevel );
 void RemoveBlueFlag( INT32 sGridNo, INT8 bLevel  );
+// Stock's blue flag stands on this tile, beside a mine the team knows of.
+BOOLEAN BlueFlagStandsOn( INT32 sGridNo );
+// Stock's answers to a mine or a booby trap without its boxes, for a server where
+// nobody can click them. ReachForBoobyTrap: a merc reaches for an item whose trap
+// nobody has noticed; TRUE when they notice it, else it goes off.
+BOOLEAN ReachForBoobyTrap( TacticalActor *pSoldier, INT32 iItemIndex );
+// ubAnswer: the button of ExtendedDisarmMessageBox (1 disarm, 2 inspect, 3 remove
+// the flag, 4 blow up) for the mine, or 1 for the trap on an item. What the merc
+// has no room for lies at their feet. FALSE: nothing there to answer.
+BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer );
 
 // check if item is booby trapped
 BOOLEAN ContinuePastBoobyTrapInMapScreen( OBJECTTYPE *pObject, TacticalActor *pSoldier );

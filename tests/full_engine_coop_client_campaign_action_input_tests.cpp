@@ -15,10 +15,13 @@
 #include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
+#include <Ja2/CoopClientAssignMenu.h>
 #include <Ja2/FullEngineCoopClientMapBattle.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
+#include <Ja2/DedicatedCoopExitGrid.h>
 #include <cstring>
 #include <cstdio>
+#include <string>
 
 using namespace CoopSession;
 namespace
@@ -180,6 +183,88 @@ void MapContract()
 	list.glowCells(-1, -1);
 	list.tick(2140, false);
 	CHECK(list.contractGlow() == 0 && list.sleepLine() == -1, "with nothing glowing the contract glow goes black");
+}
+
+// The boxes beside stock's assignment menu whose lines the server writes.
+void AssignMenuBoxes()
+{
+	using Kind = CoopAssignBox;
+	using Act = CoopAssignAct;
+	using Shade = CoopAssignShade;
+	using Work = CoopAssignWork;
+	const auto line = [](std::uint8_t place, Act act, std::uint8_t opens = 0, Work work = Work::None, Shade shade = Shade::Green) {
+		CoopAssignLine made;
+		made.place = place; made.act = act; made.opens = opens; made.work = work; made.shade = shade;
+		return made;
+	};
+	CoopAssignMenu menu;
+	menu.merc = {3, 11};
+	menu.boxes = {
+		{Kind::Main, 0, {line(7, Act::Open, 1), line(8, Act::Open, 3), line(11, Act::Order, 0, Work::Fortify), line(15, Act::Open, 5)}},
+		{Kind::Snitch, 0, {line(0, Act::Open, 2), line(1, Act::Close)}},
+		{Kind::SnitchToggle, 0, {line(0, Act::Nothing, 0, Work::None, Shade::Gray), line(1, Act::Order, 0, Work::SnitchOff), line(2, Act::Close)}},
+		{Kind::Training, 0, {line(0, Act::Open, 4), line(1, Act::Order, 0, Work::TrainWorkers), line(2, Act::Close)}},
+		{Kind::Attribute, 0, {line(0, Act::Order, 0, Work::TrainSelf), line(1, Act::Close)}},
+		{Kind::Facility, 0, {line(0, Act::Open, 6), line(1, Act::Close)}},
+		{Kind::FacilityWork, 4, {line(0, Act::Order, 0, Work::Facility, Shade::Yellow), line(1, Act::Close)}},
+		{Kind::Prisoners, 0, {line(0, Act::Order, 0, Work::Interrogate), line(1, Act::Close)}},
+	};
+	CoopClientAssignMenu open;
+	CHECK(!CoopClientAssignMenu::first(menu, 1) && CoopClientAssignMenu::first(menu, 11) && open.parentLine(menu) == -1,
+		"a line the server does not list is not this menu's");
+	const CoopAssignLine* order = open.clickFirst(menu, 11);
+	CHECK(order && order->work == Work::Fortify && !open.open(), "a line without a box is an order");
+	CHECK(!open.clickFirst(menu, 8) && open.open() == 1 && open.box(menu, 0)->kind == Kind::Training && open.parentLine(menu) == 8,
+		"Train opens its box beside it and stays lit");
+	CHECK(!open.clickFirst(menu, 11) && open.open() == 1, "the main box ignores clicks while another is open");
+	CHECK(open.highlight(menu, 0, 0, 1) == 1 && open.highlight(menu, 0, 1, 1) == -1 && open.highlight(menu, 0, 0, -1) == -1,
+		"the line under the mouse is lit");
+	CHECK(!open.click(menu, 0, 0, false) && open.open() == 2 && open.box(menu, 1)->kind == Kind::Attribute &&
+		open.highlight(menu, 0, 0, 1) == 0, "Practise opens the stats and stays lit");
+	CHECK(!open.click(menu, 1, 0, true) && open.open() == 2, "the stats know no right button");
+	order = open.click(menu, 1, 0, false);
+	CHECK(order && order->work == Work::TrainSelf && open.open() == 2, "a stat is an order, and the boxes wait for its answer");
+	CHECK(!open.click(menu, 0, 1, false) && open.open() == 1, "a click on the training box closes the stats first");
+	order = open.click(menu, 0, 1, false);
+	CHECK(order && order->work == Work::TrainWorkers, "and then it counts");
+	CHECK(!open.click(menu, 0, 2, false) && !open.open(), "Cancel closes the box it is in");
+	CHECK(!open.click(menu, 0, 0, false) && !open.open(), "a closed box takes no clicks");
+
+	(void)open.clickFirst(menu, 7);
+	CHECK(!open.click(menu, 0, 0, false) && open.open() == 2 && !open.click(menu, 0, 1, false) && open.open() == 2,
+		"the snitch box waits for its own to close");
+	CHECK(!open.click(menu, 1, 0, false) && open.highlight(menu, 1, 1, 0) == -1 && open.highlight(menu, 1, 1, 1) == 1,
+		"a gray line does nothing and does not light");
+	CHECK(!open.click(menu, 1, 2, false) && open.open() == 1, "its Cancel closes only that box");
+	open.close();
+
+	(void)open.clickFirst(menu, 15);
+	(void)open.click(menu, 0, 0, false);
+	order = open.click(menu, 1, 0, false);
+	CHECK(order && order->work == Work::Facility && open.highlight(menu, 1, 1, 0) == 0, "a yellow line lights and asks the server why not");
+	open.showPrisoners(menu);
+	CHECK(open.open() == 3 && open.box(menu, 2)->kind == Kind::Prisoners, "the box of prisoners opens as the fourth");
+	open.showPrisoners(menu);
+	CHECK(open.open() == 3, "there is never a fifth");
+	order = open.click(menu, 2, 0, false);
+	CHECK(order && order->work == Work::Interrogate, "which prisoners is an order too");
+
+	// The server writes the menu again: boxes are found by what they are, not by number.
+	CoopAssignMenu moved = menu;
+	moved.boxes.erase(moved.boxes.begin() + 1, moved.boxes.begin() + 3);
+	moved.boxes[0].lines.erase(moved.boxes[0].lines.begin());
+	for (CoopAssignBoxPage& box : moved.boxes)
+		for (CoopAssignLine& one : box.lines)
+			if (one.opens) one.opens = static_cast<std::uint8_t>(one.opens - 2);
+	open.follow(moved);
+	CHECK(open.open() == 3 && open.box(moved, 1)->kind == Kind::FacilityWork && open.parentLine(moved) == 15,
+		"the boxes stay open when others disappear");
+	moved.boxes[4].key = 5;
+	open.follow(moved);
+	CHECK(open.open() == 1 && open.box(moved, 0)->kind == Kind::Facility, "work at another facility is another box");
+	CHECK(!open.click(moved, 0, 0, true) && open.open() == 1, "a right click on the facilities closes only what is beside them");
+	open.follow(CoopAssignMenu{});
+	CHECK(!open.open() && !open.box(menu, 0), "without a menu nothing is open");
 }
 
 // Stock's squad box from On Duty (S2d): CreateSquadBox,
@@ -1305,6 +1390,88 @@ void AutoBandageConfirmation()
 		"Esc stops it in exactly that secured sector");
 }
 
+// M and Alt+A do nothing before the sector is won: the player is told so, once
+// per press, and nothing is armed or sent.
+void RefusedBeforeWon()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	for (const auto k : {K::Arm, K::ArmBandage})
+		for (const std::uint64_t battle : {std::uint64_t(0), std::uint64_t(77)})
+		{
+			Fixture f; FullEngineCoopClientReturnToMapInput input;
+			f.status.phase = CoopCampaignPhase::Tactical;
+			CHECK(input.refusedBeforeWon(k, f.status), "M and Alt+A in a sector with enemies are answered");
+			CHECK(!input.handle(k, true, false, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle) &&
+				!input.armed() && !input.bandageArmed(), "and arm nothing");
+			CHECK(!input.refusedBeforeWon(k, f.status), "a held key is answered once");
+			(void)input.handle(k, false, true, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle);
+			CHECK(input.refusedBeforeWon(k, f.status), "the next press again");
+			auto won = f.status; won.securedSector = 4;
+			CHECK(!input.refusedBeforeWon(k, won), "a won sector takes the order instead");
+			auto map = f.status; map.phase = CoopCampaignPhase::Strategic;
+			CHECK(!input.refusedBeforeWon(k, map), "the map has its own answers");
+			auto offer = f.status; offer.surrenderOffer = 9;
+			auto notice = f.status; notice.battleNotice = {11, CoopCampaignBattleNoticeKind::Defeated, 9, 1, 0};
+			auto question = f.status; question.npcQuestion = question.gamePaused = true;
+			CHECK(!input.refusedBeforeWon(k, offer) && !input.refusedBeforeWon(k, notice) &&
+				!input.refusedBeforeWon(k, question), "a question that stands takes the key");
+		}
+	Fixture f; const FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical;
+	for (const auto k : {K::None, K::Confirm, K::Cancel, K::ArmExit, K::ArmEdge, K::StopBandage, K::Count})
+		CHECK(!input.refusedBeforeWon(k, f.status), "no other key is answered here");
+}
+
+// What the tactical view says about an order the server turned down.
+void SectorOrderRefusals()
+{
+	using Action = CoopCampaignAction;
+	using Outcome = CoopCampaignActionOutcome;
+	auto text = [](Action action, Outcome outcome, std::uint16_t detail = 0) {
+		CoopCampaignActionResult result;
+		result.request.action = action; result.outcome = outcome; result.nativeDetail = detail;
+		const wchar_t* const words = FullEngineCoopClientSectorOrderRefusalText(result);
+		return words != nullptr ? std::wstring(words) : std::wstring();
+	};
+	for (const auto action : {Action::ReturnToMap, Action::TakeExitGrid, Action::ExitSector, Action::RetreatFromSector,
+			Action::HandOverMerc, Action::AutoBandage})
+	{
+		CHECK(text(action, Outcome::Applied).empty(), "an order that was carried out needs no words");
+		for (const auto outcome : {Outcome::NotReady, Outcome::Unauthorized, Outcome::Stale, Outcome::Unavailable,
+				Outcome::NativeRejected, Outcome::Unsupported, Outcome::Failed})
+			CHECK(!text(action, outcome).empty(), "every refusal has some");
+	}
+	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 3) == L"There is no other player in this sector.",
+		"a merc with nobody to take them");
+	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 2) == L"That merc cannot be handed over right now.",
+		"or not to be given");
+	// The number is the server's own.
+	constexpr auto notAtEdge = static_cast<std::uint16_t>(DedicatedCoopExitGridCode::NotAtEdge);
+	for (const auto action : {Action::RetreatFromSector, Action::ExitSector})
+		CHECK(text(action, Outcome::NativeRejected, notAtEdge) ==
+			L"Bring everyone in the squad who can walk to that edge first." &&
+			text(action, Outcome::NativeRejected, 5) != text(action, Outcome::NativeRejected, notAtEdge),
+			"a squad that is not at the edge");
+	for (std::uint16_t detail = 1; detail <= 4; ++detail)
+		CHECK(text(Action::AutoBandage, Outcome::NativeRejected, detail).empty(), "stock's box names those reasons");
+	for (const auto action : {Action::Travel, Action::AcknowledgeBattleNotice, Action::DeclineSurrender,
+			Action::TransferTimeLead, Action::EnterSector})
+		CHECK(text(action, Outcome::NativeRejected).empty(), "other orders are answered in their own place");
+}
+
+void NoSquadWords()
+{
+	CoopCampaignGroups groups;
+	const std::wstring waiting = FullEngineCoopClientNoSquadText(nullptr);
+	CHECK(waiting.find(L"Waiting") == 0 && FullEngineCoopClientNoSquadText(&groups) == waiting,
+		"without the server's list the map waits for it");
+	groups.available = true;
+	CHECK(std::wstring(FullEngineCoopClientNoSquadText(&groups)).find(L"None of your mercs") == 0,
+		"an empty list means nobody is in the country");
+	groups.groupCount = 1;
+	CHECK(FullEngineCoopClientNoSquadText(&groups) == waiting, "with a squad somewhere the map picks one");
+}
+
 void SurrenderConfirmation()
 {
 	using K = FullEngineCoopClientSurrenderInput::Key;
@@ -2345,6 +2512,24 @@ void MapEta()
 	frame.nowMs = 40000;
 	CHECK(!eta.update(frame, none, ask), "and never asks");
 
+	// A squad on the road may be sent back to the sector it left: the server's
+	// route goes through the next sector and home again.
+	const Sector a9{9, 1};
+	frame.end = a9;
+	frame.nowMs = 41000;
+	(void)eta.update(frame, none, ask);
+	frame.nowMs = 41201;
+	CHECK(eta.update(frame, none, ask) && ask.destinationX == 9 && ask.destinationY == 1, "the way back is asked too");
+	eta.asked(13, 5, 5, 41201);
+	auto turned = EtaAnswer(13, a9);
+	turned.request.groupsRevision = 5; turned.groupsRevision = 5;
+	turned.sectors = {}; turned.sectorCount = 3;
+	turned.sectors[0] = {9, 1, 0}; turned.sectors[1] = {10, 1, 25}; turned.sectors[2] = {9, 1, 90};
+	turned.totalMinutes = 115;
+	CHECK(!eta.update(frame, turned, ask) && eta.minutes() == 115 && eta.routeCount() == 3 &&
+		eta.route()[1] == (Sector{10, 1}) && eta.route()[2] == a9,
+		"a squad that turns round has its arrival time and its route");
+
 	// A short visit to a sector before leaving the map: stock's wait does not
 	// run off the map, and finishes at once on the way back.
 	frame.end = b10;
@@ -2381,4 +2566,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }

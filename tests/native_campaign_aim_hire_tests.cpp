@@ -228,7 +228,11 @@ void TestPreflight()
 	}
 	gsMercArriveSectorX = 9; gsMercArriveSectorY = 17; Reject(request, Error::InvalidLandingZone);
 	gsMercArriveSectorY = 1;
-	gTacticalStatus.fDidGameJustStart = TRUE; Reject(request, Error::UnsupportedCampaignState);
+	// Before the first landing a hire joins the first team (TestTheFirstTeam), as long as
+	// that helicopter has not left yet.
+	gTacticalStatus.fDidGameJustStart = TRUE;
+	gGameExternalOptions.iGameStartingTime = 86400; gGameExternalOptions.iFirstArrivalDelay = 6 * 3600;
+	Reject(request, Error::TimeOutOfRange);
 	gTacticalStatus.fDidGameJustStart = FALSE;
 	gTacticalStatus.uiFlags |= LOADING_SAVED_GAME; Reject(request, Error::UnsupportedCampaignState);
 	gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
@@ -301,6 +305,22 @@ void TestTimingAndReadOnlyCapture()
 			!plan.request.copyProfileEquipment && plan.landingX == 9 && plan.landingY == 1,
 			"checked timing matches native flight and signed finite contract semantics");
 	}
+	// The first team: everybody in the one helicopter that opens the game, on the same
+	// morning, so stock counts no day for the flight.
+	gTacticalStatus.fDidGameJustStart = TRUE;
+	for (const std::uint32_t start : {86400u + 3600u, 86400u + 14u * 3600u})
+		for (const std::uint32_t days : {1u, 7u, 14u})
+	{
+		gGameExternalOptions.iGameStartingTime = start; gGameExternalOptions.iFirstArrivalDelay = 6 * 3600;
+		InitializeJa2CampaignClock(start);
+		CampaignAimHirePlan first;
+		const std::uint32_t arrival = (start + 6 * 3600) / 60;
+		CHECK(PrepareCampaignAimHire({0, days, false}, first) == Error::None && first.arrivalMinute == arrival &&
+			first.landingX == 9 && first.landingY == 1 &&
+			first.contractEndMinute == GetMidnightOfFutureDayInMinutes(days) + ((arrival % 1440) / 60) * 60,
+			"the first team lands together, in stock's own minute");
+	}
+	gTacticalStatus.fDidGameJustStart = FALSE;
 	InitializeJa2CampaignClock(0xffffffffu);
 	Reject({0, 14, false}, Error::TimeOutOfRange);
 	InitializeJa2CampaignClock(86400 + 8 * 3600);
@@ -473,6 +493,13 @@ void TestNativeCreation()
 		run(days, false, 10, false, false);
 		run(days, true, 10, false, false);
 	}
+	// The first team, through the same native constructor: the helicopter's minute, and
+	// a contract that starts the same morning.
+	gTacticalStatus.fDidGameJustStart = TRUE;
+	gGameExternalOptions.iGameStartingTime = GetWorldTotalMin() * 60;
+	gGameExternalOptions.iFirstArrivalDelay = 6 * 3600;
+	for (std::uint32_t days : {1u, 7u, 14u}) run(days, true, 10, false, false);
+	gTacticalStatus.fDidGameJustStart = FALSE;
 	run(7, false, 0, false, false);
 	run(7, false, 10, true, false);
 	run(7, false, 10, false, true);

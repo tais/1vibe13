@@ -80,6 +80,16 @@ prefix and production schedule, event, and RNG state. It checks restoration,
 malformed payload rejection, and the legacy reconstruction negative control;
 it does not qualify a full installed `SaveGame`/`LoadSavedGame` round trip.
 
+### Co-op merc owner extension
+
+A dedicated co-op save contains optional application section `OWNR` as soon as
+somebody has a merc of their own: version `1`, a player count (at most 512) and a merc
+count (at most 256), each `uint32`; then 16 bytes per player, the public
+identities in ascending order; then per merc a `uint16` profile and a `uint16`
+index into the players, in ascending profile order. Every client receives the
+save, so it never holds a player's key. Preflight rejects any other version,
+length or order. A save without the section deals the mercs anew.
+
 ### Passive campaign display projection
 
 New dedicated saves contain `PCVW`, an owned passive-client projection. Version 1

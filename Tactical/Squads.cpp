@@ -608,6 +608,16 @@ BOOLEAN RemoveCharacterFromSquads( TacticalActor *pCharacter )
 	return ( FALSE );
 }
 
+void RemoveCharacterFromSquadOrOwnGroup( TacticalActor *pCharacter )
+{
+	if( !pCharacter || RemoveCharacterFromSquads( pCharacter ) || !pCharacter->deployment().groupId() )
+	{
+		return;
+	}
+	RemovePlayerFromGroup( pCharacter->deployment().groupId(), pCharacter );
+	pCharacter->deployment().groupId() = 0;
+}
+
 BOOLEAN RemoveCharacterFromASquad( TacticalActor *pCharacter, INT8 bSquadValue )
 {
 

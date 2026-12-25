@@ -515,12 +515,139 @@ UINT16 GetCorpseStructIndex( ROTTING_CORPSE_DEFINITION *pCorpseDef, BOOLEAN fFor
 }
 
 
+// The picture of the corpse in this slot, with its own colours. The slot is free
+// again when there is none.
+static BOOLEAN ShowRottingCorpse( INT32 iIndex, UINT32 uiDirectionUseFlag, ANITILE_PARAMS &AniParams )
+{
+	ROTTING_CORPSE			*pCorpse = &gRottingCorpse[ iIndex ];
+	UINT8					ubLevelID;
+
+	// Check if on roof or not...
+	if ( pCorpse->def.bLevel == 0 )
+	{
+		//ubLevelID = ANI_OBJECT_LEVEL;
+		ubLevelID = ANI_STRUCT_LEVEL;
+	}
+	else
+	{
+		ubLevelID = ANI_ONROOF_LEVEL;
+	}
+
+	memset( &AniParams, 0, sizeof( ANITILE_PARAMS ) );
+	AniParams.sGridNo							= pCorpse->def.sGridNo;
+	AniParams.ubLevelID						= ubLevelID;
+	AniParams.sDelay							= (INT16)( 150 );
+	AniParams.sStartFrame					= 0;
+	AniParams.uiFlags							= ANITILE_CACHEDTILE | ANITILE_PAUSED | ANITILE_OPTIMIZEFORSLOWMOVING | ANITILE_ANIMATE_Z | ANITILE_ERASEITEMFROMSAVEBUFFFER | uiDirectionUseFlag;
+
+	// use the x,y coordinates provided in the definition when adding a corpse
+	if (pCorpse->def.usFlags & ROTTING_CORPSE_USE_XY_PROVIDED)
+	{
+		AniParams.sX = pCorpse->def.dXPos;
+		AniParams.sY = pCorpse->def.dYPos;
+	}
+	else
+	{
+		ConvertGridNoToCenterCellXY(pCorpse->def.sGridNo, &AniParams.sX, &AniParams.sY);
+	}
+		
+	AniParams.sZ									= (INT16)pCorpse->def.sHeightAdjustment;
+	AniParams.uiUserData3					= pCorpse->def.ubDirection;
+	
+	if ( !gGameSettings.fOptions[ TOPTION_BLOOD_N_GORE ] )
+	{
+		strcpy( AniParams.zCachedFile, zNoBloodCorpseFilenames[ pCorpse->def.ubType ] );
+	}
+	else
+	{
+		strcpy( AniParams.zCachedFile, zCorpseFilenames[ pCorpse->def.ubType ] );
+	}
+
+	pCorpse->pAniTile = CreateAnimationTile( &AniParams );
+
+	if ( pCorpse->pAniTile == NULL )
+	{
+		pCorpse->fActivated = FALSE;
+		return( FALSE );
+	}
+
+	// Set flag and index values
+	pCorpse->pAniTile->pLevelNode->uiFlags		|= ( LEVELNODE_ROTTINGCORPSE );
+
+	pCorpse->pAniTile->pLevelNode->ubShadeLevel					=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubShadeLevel;
+	pCorpse->pAniTile->pLevelNode->ubSumLights					=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubSumLights;
+	pCorpse->pAniTile->pLevelNode->ubMaxLights					=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubMaxLights;
+	pCorpse->pAniTile->pLevelNode->ubNaturalShadeLevel	=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubNaturalShadeLevel;
+
+	pCorpse->pAniTile->uiUserData								= iIndex;
+	pCorpse->iID																= iIndex;
+
+	pCorpse->fActivated = TRUE;
+
+	pCorpse->iCachedTileID = pCorpse->pAniTile->sCachedTileID;
+
+	if ( pCorpse->iCachedTileID == -1 )
+	{
+		DeleteAniTile( pCorpse->pAniTile );
+		pCorpse->fActivated = FALSE;
+		return( FALSE );
+	}
+
+	// Get palette and create palettes and do substitutions
+	if ( !CreateCorpsePalette( pCorpse ) )
+	{
+		DeleteAniTile( pCorpse->pAniTile );
+		pCorpse->fActivated = FALSE;
+		return( FALSE );
+	}
+
+	SetRenderFlags(RENDER_FLAG_FULL);
+
+	if ( pCorpse->def.usFlags & ROTTING_CORPSE_VEHICLE )
+	{
+		pCorpse->pAniTile->uiFlags |= ( ANITILE_FORWARD | ANITILE_LOOPING );
+
+		// Turn off pause...
+		pCorpse->pAniTile->uiFlags &= (~ANITILE_PAUSED);
+	}
+
+	InvalidateWorldRedundency( );
+
+	return( TRUE );
+}
+
+
+INT32 AddRottingCorpseForStaticPresentation( const ROTTING_CORPSE_DEFINITION &CorpseDef, BOOLEAN fFourDirections )
+{
+	if ( TileIsOutOfBounds( CorpseDef.sGridNo ) || CorpseDef.ubType == NO_CORPSE || CorpseDef.ubType >= NUM_CORPSES ||
+		CorpseDef.ubBodyType >= TOTALBODYTYPES || !IsWorldPreparedForStaticPresentation() ||
+		GetMapElement( CorpseDef.sGridNo ).pLandHead == NULL )
+	{
+		return( -1 );
+	}
+
+	const INT32 iIndex = GetFreeRottingCorpse();
+	if ( iIndex == -1 )
+	{
+		return( -1 );
+	}
+
+	ROTTING_CORPSE &Corpse = gRottingCorpse[ iIndex ];
+	Corpse.def = CorpseDef;
+	Corpse.name[ 0 ] = 0;
+	Corpse.fAttractCrowsOnlyWhenOnScreen = FALSE;
+
+	ANITILE_PARAMS AniParams;
+	return( ShowRottingCorpse( iIndex, fFourDirections ? ANITILE_USE_4DIRECTION_FOR_START_FRAME :
+		ANITILE_USE_DIRECTION_FOR_START_FRAME, AniParams ) ? iIndex : -1 );
+}
+
+
 INT32	AddRottingCorpse( ROTTING_CORPSE_DEFINITION *pCorpseDef )
 {
 	INT32					iIndex;
 	ROTTING_CORPSE			*pCorpse;
 	ANITILE_PARAMS			AniParams;
-	UINT8					ubLevelID;
 	STRUCTURE_FILE_REF		*pStructureFileRef = NULL;
 	CHAR8					zFilename[150];
 	DB_STRUCTURE_REF		*pDBStructureRef;
@@ -599,71 +726,14 @@ INT32	AddRottingCorpse( ROTTING_CORPSE_DEFINITION *pCorpseDef )
 		}
 	}
 
-	// Check if on roof or not...
-	if ( pCorpse->def.bLevel == 0 )
+	if ( !ShowRottingCorpse( iIndex, uiDirectionUseFlag, AniParams ) )
 	{
-		//ubLevelID = ANI_OBJECT_LEVEL;
-		ubLevelID = ANI_STRUCT_LEVEL;
-	}
-	else
-	{
-		ubLevelID = ANI_ONROOF_LEVEL;
-	}
-
-	memset( &AniParams, 0, sizeof( ANITILE_PARAMS ) );
-	AniParams.sGridNo							= pCorpse->def.sGridNo;
-	AniParams.ubLevelID						= ubLevelID;
-	AniParams.sDelay							= (INT16)( 150 );
-	AniParams.sStartFrame					= 0;
-	AniParams.uiFlags							= ANITILE_CACHEDTILE | ANITILE_PAUSED | ANITILE_OPTIMIZEFORSLOWMOVING | ANITILE_ANIMATE_Z | ANITILE_ERASEITEMFROMSAVEBUFFFER | uiDirectionUseFlag;
-
-	// use the x,y coordinates provided in the definition when adding a corpse
-	if (pCorpse->def.usFlags & ROTTING_CORPSE_USE_XY_PROVIDED)
-	{
-		AniParams.sX = pCorpse->def.dXPos;
-		AniParams.sY = pCorpse->def.dYPos;
-	}
-	else
-	{
-		ConvertGridNoToCenterCellXY(pCorpse->def.sGridNo, &AniParams.sX, &AniParams.sY);
-	}
-		
-	AniParams.sZ									= (INT16)pCorpse->def.sHeightAdjustment;
-	AniParams.uiUserData3					= pCorpse->def.ubDirection;
-	
-	if ( !gGameSettings.fOptions[ TOPTION_BLOOD_N_GORE ] )
-	{
-		strcpy( AniParams.zCachedFile, zNoBloodCorpseFilenames[ pCorpse->def.ubType ] );
-	}
-	else
-	{
-		strcpy( AniParams.zCachedFile, zCorpseFilenames[ pCorpse->def.ubType ] );
-	}
-
-	pCorpse->pAniTile = CreateAnimationTile( &AniParams );
-
-	if ( pCorpse->pAniTile == NULL )
-	{
-		pCorpse->fActivated = FALSE;
 		return( -1 );
 	}
-
-	// Set flag and index values
-	pCorpse->pAniTile->pLevelNode->uiFlags		|= ( LEVELNODE_ROTTINGCORPSE );
-
-	pCorpse->pAniTile->pLevelNode->ubShadeLevel					=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubShadeLevel;
-	pCorpse->pAniTile->pLevelNode->ubSumLights					=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubSumLights;
-	pCorpse->pAniTile->pLevelNode->ubMaxLights					=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubMaxLights;
-	pCorpse->pAniTile->pLevelNode->ubNaturalShadeLevel	=	gpWorldLevelData[ pCorpse->def.sGridNo ].pLandHead->ubNaturalShadeLevel;
-
-	pCorpse->pAniTile->uiUserData								= iIndex;
-	pCorpse->iID																= iIndex;
 
 	// copy name of corpse definition...
 	memcpy( &(pCorpse->name), &(pCorpseDef->name), sizeof(CHAR16) * 10 );
 	pCorpse->name[9] = '\0';
-
-	pCorpse->fActivated = TRUE;
 
 	if ( Random( 100 ) > 50 )
 	{
@@ -673,35 +743,6 @@ INT32	AddRottingCorpse( ROTTING_CORPSE_DEFINITION *pCorpseDef )
 	{
 		pCorpse->fAttractCrowsOnlyWhenOnScreen = FALSE;
 	}
-
-	pCorpse->iCachedTileID = pCorpse->pAniTile->sCachedTileID;
-
-	if ( pCorpse->iCachedTileID == -1 )
-	{
-		DeleteAniTile( pCorpse->pAniTile );
-		pCorpse->fActivated = FALSE;
-		return( -1 );
-	}
-
-	// Get palette and create palettes and do substitutions
-	if ( !CreateCorpsePalette( pCorpse ) )
-	{
-		DeleteAniTile( pCorpse->pAniTile );
-		pCorpse->fActivated = FALSE;
-		return( -1 );
-	}
-
-	SetRenderFlags(RENDER_FLAG_FULL);
-
-	if ( pCorpse->def.usFlags & ROTTING_CORPSE_VEHICLE )
-	{
-		pCorpse->pAniTile->uiFlags |= ( ANITILE_FORWARD | ANITILE_LOOPING );
-
-		// Turn off pause...
-		pCorpse->pAniTile->uiFlags &= (~ANITILE_PAUSED);
-	}
-
-	InvalidateWorldRedundency( );
 
 	// OK, loop through gridnos for corpse and remove blood.....
 
@@ -2593,6 +2634,8 @@ void ReduceAmmoDroppedByNonPlayerSoldiers( TacticalActor *pSoldier, INT32 iInvSl
 		{
 			//don't drop all the clips, just a random # of them between 1 and how many there are
 			pObj->ubNumberOfObjects = ( UINT8 ) ( 1 + Random( pObj->ubNumberOfObjects ) );
+			// The stack itself must hold no more than it says, or nobody can take it.
+			if ( pObj->objectStack.size() > pObj->ubNumberOfObjects ) pObj->objectStack.resize( pObj->ubNumberOfObjects );
 			// recalculate the weight
 			//ADB ubWeight has been removed, see comments in OBJECTTYPE
 			//pObj->ubWeight = CalculateObjectWeight( pObj );

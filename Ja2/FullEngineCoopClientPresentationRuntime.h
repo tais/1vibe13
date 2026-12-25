@@ -146,6 +146,8 @@ void RefreshFullEngineCoopClientPresentationFocus() noexcept;
 // never submit a command or change a controller mode.
 bool CenterFullEngineCoopClientPresentationCameraAtGrid(
 	std::uint64_t worldGeneration, std::int32_t grid) noexcept;
+bool CenterFullEngineCoopClientPresentationCameraAtPoint(
+	std::uint64_t worldGeneration, std::int32_t worldX, std::int32_t worldY) noexcept;
 bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 	std::uint64_t worldGeneration) noexcept;
 // Stock arrow-key scrolling: a few tiles in the screen direction of

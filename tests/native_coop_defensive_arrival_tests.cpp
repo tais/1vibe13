@@ -211,18 +211,45 @@ int main(int argc, char** argv)
 			else CHECK(!DedicatedCoopArrivalWaitsForMap(), what);
 			NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1); fInMapMode = TRUE;
 		};
+		// While the players fight elsewhere the squad waits for the end of that, the
+		// 3 to 5 minutes stock gives a second battle.
+		const auto waitsForTheBattle = [&](const char* what) {
+			{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
+			defenders.ubSectorX = 9; defenders.ubSectorY = 1; defenders.ubNextX = 10; defenders.ubNextY = 1;
+			defenders.fBetweenSectors = TRUE; defenders.uiArrivalTime = 1875; defenders.uiTraverseTime = 60;
+			[[maybe_unused]] auto tactical = OverrideCurrentScreen(GAME_SCREEN);
+			fInMapMode = FALSE; SetJa2TacticalWorldSector(5, 5, 0); NotifyJa2TacticalWorldLoaded(1);
+			gTacticalStatus.fEnemyInSector = TRUE; RestoreJa2TacticalTurnState(TURNBASED | INCOMBAT, OUR_TEAM, 0);
+			GroupArrivedAtSector(20, TRUE, FALSE);
+			unsigned arrivals = 0;
+			for (const auto* event = queue.head(); event; event = event->next)
+				if (event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == 20)
+				{
+					++arrivals;
+					CHECK(event->scheduledSeconds == defenders.uiArrivalTime * 60u, what);
+				}
+			CHECK(arrivals == 1 && defenders.fBetweenSectors && defenders.uiArrivalTime >= 1878 && defenders.uiArrivalTime <= 1880 &&
+				defenders.ubSectorX == 9 && defenders.ubNextX == 10 && !DedicatedCoopArrivalWaitsForMap() && !state.size() && !state.failure() &&
+				GetPendingNewScreen() == NO_PENDING_SCREEN && DialogueQueueIsEmpty() && !PauseStateLocked(), what);
+			DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, 20);
+			gTacticalStatus.fEnemyInSector = FALSE; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+			NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1); fInMapMode = TRUE;
+		};
 		auto& person = gMercProfiles[60];
 		person.Type = PROFILETYPE_NPC; person.sSectorX = 10; person.sSectorY = 1; person.bSectorZ = 0;
 		person.bLife = 80; person.bMercStatus = 0; person.ubLastDateSpokenTo = 0; person.ubMiscFlags = 0;
 		meets("somebody unspoken to in the wilderness waits for the map", true);
+		waitsForTheBattle("nobody is asked about a stranger during a battle elsewhere");
 		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
 		person.sSectorX = 0;
 		SectorInfo[ahead].bBloodCats = 6;
 		meets("so do the bloodcats of a lair", true);
+		waitsForTheBattle("a lair of bloodcats waits for the end of a battle elsewhere");
 		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
 		SectorInfo[ahead].bBloodCats = 0;
 		for (auto& place : gBloodcatPlacements[ahead]) { place.PlacementType = BLOODCAT_PLACEMENT_AMBUSH; place.ubAmbushChance = 20; }
 		meets("and a sector where they may ambush the squad", true);
+		waitsForTheBattle("so does a sector where they may ambush the squad");
 		{ [[maybe_unused]] auto map = OverrideCurrentScreen(MAP_SCREEN); SettleDedicatedCoopArrivalMapWait(); }
 		meets("nothing waits any more on the map", false);
 		{

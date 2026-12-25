@@ -28,4 +28,11 @@ namespace TacticalActorWeaponHandling
 
 	[[nodiscard]] bool isWeaponMounted(
 		TacticalActor& actor);
+
+	// What the merc fires the gun in hand over, as stock's icon beside it shows
+	// (Interface Items.cpp): 0 its own iron sights, 1 from the hip or with one
+	// hand, 2 a scope, 3 improved iron sights, 4 another sight. 0 without a gun
+	// or with stock's scope modes switched off.
+	[[nodiscard]] std::uint8_t gunSight(
+		TacticalActor& actor) noexcept;
 }

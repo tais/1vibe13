@@ -16,6 +16,7 @@
 	#include "GameSettings.h"
 	#include "FileMan.h"
 	#include "lighting.h"
+	#include "BattleEventObserver.h"
 
 // Defines
 // HEADROCK HAM 5: Increasing... with the hope of making spectacular fragmenting explosives.
@@ -167,6 +168,11 @@ void HandleBulletSpecialFlags( INT32 iBulletIndex )
 			}
 
 		}
+
+		if ( gpBattleEventObserver != NULL )
+		{
+			gpBattleEventObserver->bulletFlies( iBulletIndex );
+		}
 	}
 }
 
@@ -188,6 +194,11 @@ void RemoveBullet( INT32 iBullet )
 
 	if (gBullets[ iBullet ].fReal)
 	{
+		if ( gpBattleEventObserver != NULL )
+		{
+			gpBattleEventObserver->bulletEnds( iBullet );
+		}
+
 		// set to be deleted at next update
 		gBullets[ iBullet ].fToDelete = TRUE;
 
@@ -319,6 +330,11 @@ void UpdateBullets( )
 				if ( gBullets[ uiCount ].usFlags & BULLET_STOPPED )
 				{
 					continue;
+				}
+
+				if ( gpBattleEventObserver != NULL )
+				{
+					gpBattleEventObserver->bulletFlies( uiCount );
 				}
 
 				// Display bullet
@@ -697,6 +713,12 @@ BOOLEAN LoadBulletStructureFromSavedGameFile( HWFILE hFile )
 void StopBullet( INT32 iBullet )
 {
 	gBullets[ iBullet ].usFlags |= BULLET_STOPPED;
+
+	// A hit or a miss takes its place, and that is the end of it for whoever watches.
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->bulletEnds( iBullet );
+	}
 
 	RemoveStruct( gBullets[ iBullet ].sGridNo, BULLETTILE1 );
 	RemoveStruct( gBullets[ iBullet ].sGridNo, BULLETTILE2 );

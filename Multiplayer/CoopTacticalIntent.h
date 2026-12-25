@@ -3,11 +3,13 @@
 
 #include "CoopSessionProtocol.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <variant>
 #include <vector>
 
+#include <Engine/Adapters/JA2/HandItemQuestion.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
@@ -49,7 +51,10 @@ enum class TacticalIntentKind : std::uint8_t
 	FireAtTile = 26,
 	UnloadGun = 27,
 	DepositMoney = 28,
-	TakeMoney = 29
+	TakeMoney = 29,
+	UseHandItem = 30,
+	TrapAnswer = 32,
+	CycleScopeMode = 33
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -229,13 +234,42 @@ struct TakeMoneyTacticalIntent
 	std::uint32_t amount = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// What a merc does with a mine the team has found (stock's box of four
+// answers), or with a booby trap it has noticed on an item within reach (its
+// YES). Without an item, `grid` is the flagged tile, and the authority picks the
+// mine there; with one, only TrapAnswerDisarm is an answer.
+inline constexpr std::uint8_t TrapAnswerDisarm = 1;
+inline constexpr std::uint8_t TrapAnswerInspect = 2;
+inline constexpr std::uint8_t TrapAnswerRemoveFlag = 3;
+inline constexpr std::uint8_t TrapAnswerBlowUp = 4;
+struct TrapAnswerTacticalIntent
+{
+	std::int32_t grid = -1;
+	TacticalWorldItemId item;
+	std::uint8_t answer = 0;
+};
+
+// What stock's cursor adds to a shot. In full auto the rounds it counts, 0 for
+// the count stock proposes; no rounds are named in any other fire mode. The
+// aimed body part: 0 anywhere, 1 head, 2 torso, 3 legs.
+inline constexpr std::uint8_t MaximumTacticalAutofireRounds = 100;
+inline constexpr std::uint8_t MaximumTacticalAimedBodyPart = 3;
+// Stock's spread: at most one tile a round for the first six rounds. A tile
+// takes three bytes on the wire.
+inline constexpr std::size_t MaximumTacticalSpreadTiles = 6;
+inline constexpr std::int32_t MaximumTacticalSpreadGrid = 0xffffff;
 // The stock shot of the hand gun at a tile (suppression, or where an enemy
-// was heard): aim levels as for an aimed shot.
+// was heard): aim levels as for an aimed shot. A burst or full auto drawn over
+// several tiles (stock's drag with the left button) names them in `spread`, in
+// the order they are fired at; `grid` is then where the button was let go.
 struct FireAtTileTacticalIntent
 {
 	std::int32_t grid = 0;
 	std::int8_t level = 0;
 	std::uint8_t aimTime = 0;
+	std::uint8_t rounds = 0;
+	std::uint8_t spreadCount = 0;
+	std::array<std::int32_t, MaximumTacticalSpreadTiles> spread{};
 };
 // The stock use of a consumable on the merc itself (an object dropped on its
 // own portrait): drink a canteen, apply camouflage, take a drug, eat. The
@@ -245,11 +279,26 @@ struct UseItemTacticalIntent
 	std::uint16_t slot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// Stock's click with the item in hand on a tile or on whoever stands there
+// (HandleItem): cut a fence, repair, refuel, plant a bomb, take a head and so
+// on; the server decides which from the item it saw in the hand. Where stock
+// asks something first, `question` and `answer` carry the button the player
+// chose; without them the server's refusal names the question.
+struct UseHandItemTacticalIntent
+{
+	std::int32_t grid = -1;
+	std::int8_t level = 0;
+	std::uint16_t expectedHandItem = 0;
+	HandItemQuestion question = HandItemQuestion::None;
+	std::uint8_t answer = 0;
+};
 // A stock knife stab or punch (the hand item decides; an empty hand punches)
-// at an adjacent hostile.
+// at a hostile. `aimed` is stock's one aim level for a blow, for more points.
 struct MeleeAttackTacticalIntent
 {
 	TacticalEntityId target;
+	bool aimed = false;
+	std::uint8_t bodyPart = 0;
 };
 // The stock J key (climb a roof, jump a fence, climb a wall) or, with
 // `window`, Shift+J (jump through a window), from where the merc stands.
@@ -267,6 +316,15 @@ struct CycleWeaponModeTacticalIntent
 {
 	std::uint8_t expectedWeaponMode = 0;
 };
+// Stock's scope mode key: the next sight of the gun in hand (the best scope, a
+// smaller one, the iron sights, from the hip). The gun and the sight the owner
+// saw (stale otherwise); the sight as in TacticalActorSnapshot::sight.
+inline constexpr std::uint8_t MaximumTacticalSight = 4;
+struct CycleScopeModeTacticalIntent
+{
+	std::uint16_t expectedHandItem = 0;
+	std::uint8_t expectedSight = 0;
+};
 constexpr bool IsSupportedTacticalDoorAction(std::uint8_t action) noexcept
 {
 	return action == 2 || action == 3 || action == 4 || action == 6 || action == 7 || action == 8 || action == 9;
@@ -281,6 +339,8 @@ struct AimedFirearmAttackTacticalIntent
 {
 	TacticalEntityId target;
 	std::uint8_t aimTime = 0;
+	std::uint8_t rounds = 0;
+	std::uint8_t bodyPart = 0;
 };
 
 using TacticalIntentPayload = std::variant<
@@ -312,7 +372,10 @@ using TacticalIntentPayload = std::variant<
 	FireAtTileTacticalIntent,
 	UnloadGunTacticalIntent,
 	DepositMoneyTacticalIntent,
-	TakeMoneyTacticalIntent>;
+	TakeMoneyTacticalIntent,
+	UseHandItemTacticalIntent,
+	TrapAnswerTacticalIntent,
+	CycleScopeModeTacticalIntent>;
 
 struct TacticalIntent
 {

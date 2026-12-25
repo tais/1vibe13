@@ -4228,16 +4228,9 @@ Installed evidence (`full_engine_coop_installed_hand_over.py`): in the starter
 battle a player selects a merc of theirs, presses Alt+J and Enter through the
 Screen; both clients then show it under the teammate's control and the other
 three where they were. Negative control: with the ledger change skipped the
-merc never moves and the probe fails. Not yet: a claim by the receiving side,
-and ownership across a resume (7.3).
-
-Ownership across a resume (7.3) is deferred: player identities are issued
-afresh in every admission session (`CoopAdmission`), and a client rejoining a
-new session gives up its old credential, so there is no stable player to
-record yet. It needs a player key that outlives a server session (an admission
-protocol change); the merc side would be keyed by profile, since entity
-incarnations change when a save is restored. Until then, players rebalance
-after a restart with J.
+merc never moves and the probe fails. Not yet: a claim by the receiving side.
+Ownership across a resume (7.3) came later; see "Everybody gets their own mercs
+back" at the end.
 
 ## Phase 4.1 evidence: a burst at a real enemy
 
@@ -9587,9 +9580,9 @@ Tests:
   7888, 7887 down again.
 
 Left:
-- After a crash in the basement, Carlos's welcome is not repeated.
 - A hideout descent the server abandons (a contested sector, or a replan that
-  no longer matches) keeps the exit grid but makes no surface edits.
+  no longer matches) keeps the exit grid; the surface edits are made when A10
+  is left, also after the server was stopped in between.
 - Clients still draw the map file's structures, so the moved crate and the
   trapdoor graphic do not show on them.
 
@@ -9813,9 +9806,8 @@ in `Ja2/FullEngineCoopClientPresentationInventoryNative.cpp`):
 - An attached grenade launcher's modes (`WM_ATTACHED_GL`, `_BURST`, `_AUTO`)
   and an underbarrel gun's modes keep the gun's target cursor. Stock shows
   the trajectory cursor for the launcher, but co-op's aimed-fire command
-  takes those modes and the stock `FireWeapon` launches the attached grenade
-  at the target (it treats those modes as `IC_LAUNCHER`), so the gun's cursor
-  is the one that works.
+  takes those modes and gives stock's `HandleItem` the launcher, as stock's
+  click does, so the gun's cursor is the one that works.
 - A bayonet (`WM_ATTACHED_BAYONET`) gets no cursor. Stock shows the knife,
   but co-op's melee command takes only a blade or a fist in the hand. See the
   server gap below.
@@ -9952,10 +9944,9 @@ Two filters work in this slice:
   also hides the routes the client draws for every travelling squad. The
   route being plotted stays, as stock's plot does.
 
-Mines, Militia, Airspace and Items show data the client does not have yet
-(mines, militia, airspace and sector items are not replicated). Their
-buttons are hatched, as stock draws a disabled button, and their buttons and
-keys do nothing.
+Mines, Militia, Airspace and Items showed data the client did not have in
+this slice, so their buttons were hatched. Militia came with M1b; the other
+three with "Strategic map: what the team knows of the country" below.
 
 Test client: `MAP` reports the filters' state (airspace as 0, 1 or 2), each
 button's region, the frame drawn and whether it was hatched, and the layers
@@ -9999,13 +9990,6 @@ Negative controls:
   toggles, the airspace cycle that follows them, and both plot starts).
 
 Left:
-- Mines, Militia, Airspace and Items need their data replicated first (mine
-  names and production, militia counts, airspace and SAM control, sector
-  items).
-- A town's loyalty line under its name, and stock's red name when loyalty is
-  too low to train militia, need replicated loyalty.
-- Tixa and Orta: their discovery on the server does not reach the client yet,
-  so their names stay hidden there.
 - Stock keeps the filters in its save. The client keeps them only while it
   runs, so a restarted client starts at the defaults again.
 
@@ -14319,6 +14303,429 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+**The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
+player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3
+are the same. Of such a pair the second picture now counts as the open one, on the server and on every client
+(`StructureStandsOpen`). Tests: `native_coop_move_preflight`, `authoritative_ground_pickup`,
+`static_presentation_world_lifecycle`. The way itself (crate, remote, statue, tunnel, palace) has not been walked yet.
+
+**Six walls the campaign review found.** Written and tested by unit tests only; none has been seen on the installed game.
+- A Meanwhile scene that came up while somebody's shot was in the air held the very frames that end the shot, and its Skip
+  waited for that end. The scene now waits for the shot (`DeferDedicatedCoopMeanwhile`). If that shot begins a fight, the
+  scene comes later, as stock does it with enemies about.
+- A retreat or a lost battle in the middle of a scripted talk left "in conversation" set, which held the clock and refused
+  orders in every later sector. Every way out of a sector now ends its scene (`UnloadCurrentWorldAndItsScene`).
+- A gift that a shot or a sighting interrupted left giver and taker engaged, and the civilians' turn never ended.
+  `EndInterruptedDedicatedCoopGifts` lets both go on; a scripted gift to a merc then lies at the giver's feet and the quest
+  goes on, and between two people of the script the giver keeps it.
+- A server stopped between Fatima's descent and the departure from A10 forgot that the crate had to move. The map itself
+  shows it, so the server sees it again (`DedicatedCoopHideoutSurfaceUnfinished`). A stop just after Miguel read the letter
+  no longer ends his talk before the food quest either: the next entry goes on from there.
+- Of a dead enemy's magazines stock only lowered the number, not the pile, and nobody could pick up a pile that says less
+  than it holds. The pile now matches.
+- The mark of an old fall (`tryingToFall`) in a save made before 25 December refused orders and saves for good. A merc who
+  is at rest no longer counts as falling.
+
+### Everybody gets their own mercs back (7.3)
+
+Whose merc is whose lived only in the server's memory. A new server process gave every player a new identity, so on
+another evening the mercs were dealt by number: the one who joined first got all of them, the other then took the last half.
+
+- The client makes a random key once per campaign and keeps it in its co-op folder (`client-player-key.bin`). It goes to
+  the server with every request to join. The server works out a public identity from it that cannot be turned back into
+  the key, and keeps, saves and shows only that.
+- The save has a new optional section `OWNR`: the players who had a merc of their own, and per merc whose they are. A resume
+  puts this into the ownership ledger before the first save and before anybody can join.
+- A player who comes back is not new: they get their own mercs and take no share of anybody else's, also when they gave
+  most of theirs away with Alt+J. Who does not come back locks nothing, their mercs are on loan as after a drop.
+  A loan ends when the owner is back, also in the middle of a sector. Until now it outlived that, and Alt+J on their own
+  merc was refused until the next sector.
+- An unknown key, or none, is a new player with a fair share as before. They now take mercs on loan first, so
+  nobody who is here gives up their own for a player who is away.
+- Whoever joined but never got a merc of their own, only loans or nothing because one merc cannot be split, still has
+  that share coming: they take it once they lead nobody and every owner is there, or on another evening as a new
+  player. Before, the owner's return left them with nobody for good.
+- A connected player's place cannot be taken with the key: "this player is already in the game; every player needs a
+  co-op folder of their own". A player who is away gets their seat back with it, also when the credential was lost.
+  That ends the credential from before: of two people with copies of one folder, the one who is in the game stays, and
+  the other cannot put them out with what they got earlier. Only a copy of the whole folder made during that same
+  server run holds the present credential, and moves the connection as it always did.
+- Whoever leaves the campaign for good with Alt+X gives their mercs up: who leads one keeps them, the others are dealt.
+- A campaign saved before this and a folder without a key go on as before; the first new save has the section.
+
+Written but not run on the installed game yet: `full_engine_coop_installed_battle_resume.py --own-mercs`. One player gives
+a merc to the other, which makes a split of one to three that no fresh deal makes; the server stops and resumes, and
+everybody must have exactly their own mercs. It also looks for the players' keys in the server's files and logs.
+
+Tests: `coop_session_protocol` (the key, the derivation, who gets which seat), `full_engine_coop_admission_listener` (a
+copied key over a real connection), `full_engine_coop_client`, `full_engine_coop_client_campaign_scratch` (the key
+file), `coop_actor_assignment_policy` (another evening, a new player, a borrower's share, leaving, the section's bytes),
+`ja2_headless` (the section in a save file) and `native_coop_arrival_battle` (the native team and vehicles).
+
+### Wall switches, mines and booby traps
+
+**Switches.** A lever or button on a wall (`STRUCTURE_SWITCH`) was on no client: no hand, no order. Now it travels in the
+door snapshot with a mark of its own (`wallSwitch`). The hand shows over its picture, a click walks the merc in front of it,
+and the door order throws it. The server makes stock's own change (`ActivateSwitchInGridNo`), which sets off everything that
+listens to that switch: doors, lights, explosives. What those do reaches the players like any other change of the sector.
+
+**Mines.** When a merc spotted a mine, the dedicated server answered stock's question with "yes" and put up the flag, but no
+client saw it, and nobody could do anything with it.
+- The flags are a page of the shared book (chapter `MineFlags`, `Multiplayer/CoopMineFlags.h`). Only tiles where stock's flag
+  stands are on it. Stock's mark in the map without a flag (militia found it, the team laid it, somebody took the flag
+  away) is not, and a mine nobody has found never is.
+- Routes are planned on the server, where the flag has always kept the mercs off the tile.
+- A click on the flag walks the merc beside it and brings up stock's four answers with their points: disarm, inspect,
+  remove the flag, blow it up. The box is the client's; the answer goes along with the order (`TrapAnswerTacticalIntent`,
+  kind 32), the server checks that the same mine is still there and in reach, and calls stock's callback.
+- A mine that was set off blows up a moment later. Stock locks its screen for that time; here the server refuses every
+  other answer about a mine or a trap until the explosion is over, or a second player could set the same mine off again.
+- A mine whose flag somebody took away is still there. A merc ordered onto its tile stops in front of it and says so, and
+  the flag stands again, as in stock.
+
+**Booby traps on items.** An item with a trap was hidden from the players and could not be taken.
+- It shows like any other item now, and nothing tells the player about a trap nobody has noticed.
+- A merc who reaches for it does what stock does: they notice the trap, or it goes off. When they notice it, the client asks
+  stock's question. "Yes" sends the disarm order, "no" leaves the item where it is. The next click on it asks at once.
+- An owner nearby reacts to the reach and to the disarm, as to any other pickup.
+- What does not fit into the merc's hands and pockets lies at their feet; stock puts it on the mouse.
+- Stock clears the settings of a detonator after every disarm. In a gun, a key or money the same bytes mean something else:
+  a gun forgot its kind of ammunition, a large sum lost a part. The co-op server clears them for explosives only. Single
+  player still has that fault.
+- A pickup that is refused never says that a trap is the reason.
+- Reaching costs no points, a disarm costs stock's.
+
+A flag goes with its danger: once a lever has switched the mine off, or when all that is left on the tile only works by
+remote control, the flag comes down and the tile is free again (`StepIsDangerousInGridNo`). In the palace basement such a
+flag stood in the only doorway to the queen.
+
+Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
+is armed or a tripwire.
+
+Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed, disarmed or gone off, a mine
+disarmed and set off, full pockets, an owner, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the
+page of flags), `static_presentation_world_lifecycle` (the flags on the client's map), `coop_inventory_protocol`,
+`dedicated_coop_tactical_host` and `full_engine_coop_client_controller` (the questions). None of this has been tried on the
+installed game yet.
+
+## The item in hand on a tile or a person
+
+Stock's click with an item in hand (`HandleItem`) is one order now, `UseHandItem` (intent 30): tile, level, the item the
+player saw, and the answer to stock's box when there is one. It cuts fences, mends and refuels, draws blood from bodies and
+people, puts a can on a door, builds and removes sandbags, handcuffs, takes pictures, splints, gives items to somebody
+else, plants bombs, mines and tripwire, presses the detonator, and takes the head, the clothes or the whole body.
+
+- `Tactical/HandItemUse.cpp` first looks (`PlanHandItemUse`: stock's branches in stock's order, no change and no dice) and
+  then begins with the same stock functions. `HandleItem` itself is untouched for single player.
+- **A walk first.** The server answers with an ordinary walk to stock's action tile. The client keeps the order
+  (`FullEngineCoopClientHandItemOrder`) and gives it again when the merc stands still there. Another order, another
+  selection, another item in the hand or a fight that breaks out ends it. A merc who stops on the way and gets no further
+  ends it too, and the player reads that they stopped.
+- **Stock's boxes.** The server never opens one. It names the question in the answer (receipt reasons 41 to 47), before the
+  walk; the client puts up stock's box (`FullEngineCoopClientHandItemBox`), and the order goes again with the button. The
+  server holds the button until the animation reaches the place where stock would ask (`TakeHandItemAnswer`).
+- **Refusals.** Stock's own words where it has any (no detonator, armed already, no building with enemies around, no path,
+  not enough points); where stock only shows a grey cursor, a plain line.
+- **The cursor** is stock's for every such item, good or bad, with the points for the walk and the use in turn-based combat.
+  Both come from the server (preview kind 6), which looks at the tile with the same function.
+- **Explosions.** Bombs set off by the detonator go through stock's explosion queue, which the server waits for before it
+  takes the next order, as after a grenade.
+
+One stock fault went with it: the last piece of wire on a roll armed whatever stock had handled last instead of a wire.
+
+Not in it: the X-ray device, a tripwire the team knows of under a fence (cutters refuse it; disarming is an order of its
+own), and mending in the middle of a fight, which stock does not do either.
+
+Tests: `native_coop_move_preflight` (the look, and the fuel can), `authoritative_ground_drop` (a wire off the roll, from
+the order to the ground), `dedicated_coop_tactical_host`, `coop_tactical_authority`,
+`coop_tactical_protocol`, `coop_tactical_preview`, `simulation_command_world_object_model`, `native_coop_inventory_capture`
+(cursors), and the client's controller, cursor and command-feedback tests.
+
+### Fire control as in single player
+
+Full auto fired the one round stock starts to count from, a burst went into one tile, nobody could aim at a head, the
+sights could not be changed, and a rifle with an empty magazine kept its own grenade launcher from firing. Now:
+
+- **Rounds.** On a locked shot in full auto the right-click goes to the next count that costs more points, and from the
+  last one (in orange) back to one; the wheel steps up and down, with Alt or after L where `USE_AIMED_BURST` lets it aim
+  too, and the comma aims. The count stands beside the bars, or above the points with the loaded rounds below.
+- **Spread.** The left button held for stock's 300 ms on a burst or full auto and drawn over other tiles spreads the rounds
+  over them, one tile for each round, six at most. Letting go shoots; the right button, or letting go over a panel, gives
+  it up. The drag does not latch on the players' own people, which stock's does.
+- **Body part.** The part of a standing or crouching person under the mouse is aimed at, for a shot and for a blow, and
+  named under the points. A blow has stock's one aim level and shows its points, the walk there included.
+- **Sights.** `.` and Q step through the sights of the gun in hand, firing from the hip included (`SCOPE_MODES`).
+- **Under the barrel.** The launcher or gun under the barrel fires with the rifle's own magazine empty. The server gives
+  stock what it gives itself, the launcher or that gun and not the rifle that holds it (`StockAttackItem`): the launch
+  took the points of a throw by hand before, made the wrong sound and was not in the merc's records, and the bullets of a
+  gun under the barrel were the rifle's. The chance at the cursor is the one the launch rolls. A rifle grenade needs a
+  round in the rifle.
+- **Real time.** Nobody aims there. Stock's click gives every shot and blow all the aim there is, and so does the server.
+
+The rules are pure (`Utils/FireControlModel.h`); stock keeps its own code. The client never prices anything: the preview
+request carries the wanted rounds, the body part or the tile, and the answer says what so many rounds cost, what the next
+and the previous count are, how many are loaded and the chance for each bar. The server computes it with the same
+functions as the shot, with the order's rounds and body part put on the merc for that moment (`OrderedFireControl`), so
+that the shown points are the points of the order. An order without a number, from the first click on somebody, gets the
+count stock's cursor starts with. An attack that does not come takes its rounds, spread and body part off the merc again,
+where the next attack would have found them.
+
+Wire: `AimedFirearmAttack` and `MeleeAttack` have two bytes more, `FireAtTile` carries rounds and up to six tiles in the 26
+bytes there are, `CycleScopeMode` is intent 33, and the sight rides in three free bits of the public fire-mode byte.
+
+An aimed blow is paid for with half of its aim and strikes with the whole of it, as stock's (`UseHandToHand`, `UseBlade`).
+A drag let go before its price has come names no rounds if it has gathered more tiles than were counted; the server then
+gives every tile one, as far as the merc can pay. A box, the talk panel, the inventory or a door menu that comes up during
+a drag ends it. Found on the way, also in single player: after the sixth tile of a spread the burst script looked for a
+seventh behind the array and could turn the merc anywhere for a moment (`Tactical/Soldier Ani.cpp`, code 448).
+
+Two differences from stock on purpose: the wheel for fewer rounds goes back a step where stock's steps over the price and
+returns to where it was, and a shot is never ordered for more rounds than are loaded. The rounds a tired or untrained merc
+fires beyond the order are stock's and happen on the server.
+
+Not done: stock's cursor pictures for each aim level and the cursor of the new chance-to-hit system
+(`NCTH`), and the head or legs of somebody lying down (`ALLOW_TARGET_HEADANDLEG_IFPRONE`, off in the game's options).
+
+Tests: `native_coop_move_preflight`, `native_coop_attack_lifecycle`, `native_coop_launch`, `native_coop_melee_approach`,
+`coop_tactical_authority`, `coop_tactical_preview`, `dedicated_coop_tactical_host`,
+`full_engine_coop_client_controller`, `full_engine_coop_client_cursor_policy`, `simulation_command_world_object_model`,
+`tactical_world_snapshot_codec`, `utils_cursor_state_model`.
+
+## Radar, message lines and overhead map (2026-12-25)
+
+The client had a radar and six message lines of its own. Stock's code draws them now, on what the server replicates.
+
+- **Radar.** `RenderRadarScreenForStaticPresentation` (`TileEngine/Radar Screen.cpp`) draws stock's picture, dark at night,
+  and the dots of the client's copies of the people. A press moves the view, and it follows the mouse while the left button
+  is down. The marks of doors and the pink outline are gone. `Ja2/CoopClientRadar.*`.
+- **Message lines.** The window in `coop.message.log` holds 48 lines instead of 8 and says how stock got each of them: into
+  the tactical lines, into the map's list with a beep, or into that list in silence. `Ja2/CoopClientMessages.*` hands every
+  line once to stock's queue, which does the rows, the gaps, the age and the beep. F12 and Ctrl+F12 work. The server itself
+  no longer keeps a queue of tactical lines: nothing ever took one off.
+- **Overhead map.** Insert or a right click on the radar. It shows the people the client has, and the items its own mercs
+  know of: by name within reach, else only a dot. Stock's game waits while this map is up and the server's does not, so the
+  map closes by itself when a fight or a talk begins, or the sector goes away. `Ja2/CoopClientOverheadMap.*`.
+
+What a person says still stands among the message lines, because the client has no text box beside the face yet.
+
+Tests: `coop_message_log`, `coop_client_radar`, `full_engine_coop_client_presentation_passive_ui` and
+`full_engine_coop_client_presentation_actor_proxy_bank`. The installed driver has a `RADAR` verb and the keys `INSERT`, `F12`
+and `CTRL_F12`.
+
+### What became of a sector
+
+A client draws a sector from its own copy of the map file. Until now it got lamps, seen rooms, exits and doors from the
+server on top of that, and nothing else: a blown wall stood on, smoke was not to be seen, and neither were corpses, blood or
+what lies on the ground.
+
+The server now tells every player what the loaded sector looks like where that is not what the map file says
+(`Multiplayer/CoopSectorPicture.h`), in four chapters of the shared book. A page is one kind of thing in one block of 16 by 16
+tiles (larger blocks in maps larger than stock's):
+
+- **Tiles**: every picture on a changed layer (ground, things on the ground, walls and structures, their shadows, roofs,
+  things on roofs). That covers walls, fences, windows, trees, craters, debris, blood, broken crates, and what a script moves,
+  such as the hideout's crate and trapdoor. The server remembers each map file as it reads it (`SetWorldMapReadObserver`, the
+  last line of `LoadWorld`) and compares; nothing is hooked into the explosions. Open doors and crates are told shut, because
+  doors have their own record.
+- **Clouds**: smoke, the gases, burning ground, signal and extinguisher smoke, on the ground and on roofs.
+- **Corpses** the team has seen, with place, clothes and camouflage. Wrecks burn.
+- **Items** in sight, the first three of a pile, as stock draws them.
+
+What is on the ground in a room that nobody has looked into is held back until somebody does. The last page names the world it
+belongs to: a client draws nothing of a new sector before it has all of it. A player who joins late or comes back gets every
+page there is. The pages come after those of all other chapters and after the answers to orders, so nobody waits for a picture.
+A block with more to tell than one page holds (32 KB) is cut off, and the rest of it looks like the map file. On a map of stock's
+size a page has room for a block of which every tile was blown to pieces.
+
+The client puts the pages on its own world with stock's pictures and layers
+(`Ja2/FullEngineCoopClientPresentationSectorPicture.cpp`). None of it can do anything. Stock's own step for moving pictures
+(`UpdateAniTiles`) can set off explosions and hurt people, so the client has another one that only turns pages
+(`UpdateAniTilesForStaticPresentation`). The drawn items are no items, the dead do not rot, and none of the game's random numbers
+are used. A picture that this installation does not have is left out. A door or crate that has no room to change stays as it is
+until the next snapshot; it no longer takes the whole sector off the screen. The player's own settings for blood, moving smoke and glowing
+items count.
+
+Shots through smoke needed nothing: the chance to hit that the client shows is the server's, and the server's line of sight
+already goes through its own smoke.
+
+Not in it: the explosion itself and bullets in flight. An item under the cursor is still
+picked up through the markers beside the merc.
+
+Tests: `coop_sector_picture` (the record), `static_presentation_world_lifecycle` (drawn, stepped, taken back, and read back as
+the server reads it), `full_engine_coop_client_presentation_world_host`, `full_engine_coop_admission_listener`.
+
+## Strategic map: what the team knows of the country
+
+The co-op map drew the country as if nobody had ever been anywhere: no shading, no enemies, no mines, no loyalty, no
+landing zone. It now shows what stock's map shows, and nothing else travels.
+
+**The page.** `Multiplayer/CoopCampaignKnowledge.h` is page 0 of the book's chapter Country, at most 4549 bytes. For each
+sector: visited or not, whose airspace, who holds it, the landform, militia training, the seen items, and the enemies as
+exactly as stock knows them (nobody, "there", or a number, with a heading only where stock draws the arrow). Then the towns
+(found or not, loyalty, control), the mines with their income, the found SAM and refuel sites, the prisons, Skyrider's
+helicopter and the landing zone. `CaptureDedicatedCoopCampaignKnowledge` asks stock's own question
+(`QueryPlayerKnowledgeOfEnemiesInSector`, split out of `WhatPlayerKnowsAboutEnemiesInSector` so that asking changes
+nothing). A town, SAM site or prison nobody has found is not on the page, nor is a count nobody has made.
+
+**The picture.** `FullEngineCoopClientMapKnowledgeLayers.cpp` draws with stock's pictures, places and order: the shading, the
+sites, the mines' text, the enemy boxes after the squads' and the militia's, the question mark, the arrows, the item counts,
+the bullseye and the helicopter. The rules without a renderer are in `FullEngineCoopClientMapKnowledge.h`. Towns have their
+loyalty line, and the red name when it is too low to train militia. All six filter buttons work.
+
+**The sector information box.** A right click on a sector opens stock's town, mine or sector box
+(`FullEngineCoopClientMapSectorLines.h` builds its lines, `FullEngineCoopClientMapSectorBox.cpp` draws it). Its Inventory
+button is greyed: there is no sector inventory on the co-op map.
+
+**The landing zone.** Every hire landed where the campaign began, because the zone could not be moved. In airspace a click on
+the bullseye picks it up and the next click puts it down (`FullEngineCoopClientMapLanding.h`); the order carries the zone the
+player saw. `MoveDedicatedCoopLandingZone` checks it again with stock's rules (not before the first landing, not in a closed
+sector, not under the enemy's sky) and takes the mercs already on the way along. Any player may move it. Every player reads
+stock's line when it moves, also when the server moves it because the enemy took the airspace. Stock does not tell the
+mercs on the way about that move; it lands them where the zone is when they arrive. So a landing that comes due first
+follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
+refusal ended the server.
+
+Left: weather, intel and disease on the map, the levels below the ground, the items' list, militia orders with a right
+click, and flying the helicopter.
+
+Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
+`native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
+`test_full_engine_coop_installed_map_filters.py` for the helpers of the installed probe
+`full_engine_coop_installed_map_filters.py`. The probe's new steps (mines, items, airspace, the box, the landing zone there
+and back) have not been run on an installed game yet.
+
+## Battle events: what is heard and seen for a moment
+
+Everything a battle shows and is over at once travels as one short event: shots and their light, bullets and thrown things
+on their way, hits, blood, explosions, sounds and voices, the circles that point at somebody, camera jumps and the damage
+numbers. What an event did to the world travels in the world itself, as before; an event changes nothing.
+
+- **On the server** stock's own entry points tell one listener (`Utils/BattleEventObserver.h`) what they start: every way to
+  start a sound, `CreateAnimationTile`, the bullets, the physics objects, the muzzle light, the locators, `LocateSoldier`,
+  `SlideTo` and their kin, and every place that sets a damage number. Without a listener, as in single player, nothing
+  changes. `Ja2/DedicatedCoopBattleEvents.cpp` listens and takes notes; it settles them when the pages are written.
+- **Who gets what**: a merc of the team must see the tile (`SoldierTo3DLocationLineOfSightTest`) for a picture, except for an
+  explosion, which stock shows everybody. A sound is always heard, but one from an unseen place comes from the middle of a
+  square of twelve tiles: a direction, as stock gives it, never a place. An unseen shooter's bullet appears where it comes
+  into view. Whose voice an unseen one is stays unknown. A camera jump to one player's merc goes to that player only.
+- **The pages** (`Multiplayer/CoopBattleEvents.h`): a ring of 48 blocks of 64 events, kept for ten seconds, and a head that
+  tells a computer that comes in where to begin. So nothing old is played after a new connection.
+- **On the client** `Multiplayer/CoopBattleEventPlayer.h` plays each event once, 150 ms late, in the rhythm in which the
+  server saw it. `Ja2/CoopClientBattleEvents.cpp` draws them with stock's pictures as guests on the drawn world, without the
+  settings of a tile animation that hurt or set off something, and takes them away again. The light of a shot or explosion
+  keeps the shades it covers and puts them back (`LightShowFlashesForStaticPresentation`).
+- People walk between two snapshots instead of jumping (`Ja2/FullEngineCoopClientWalkPolicy.h`), and a door swings from one
+  picture to the other.
+
+Tests: `coop_battle_events`, `full_engine_coop_client_presentation_interaction`, `static_presentation_world_lifecycle` (the
+drawn world is the same before and after the effects).
+
+## Squad orders, turns and the pause in a sector
+
+The chapter `SquadOrders` of the shared book (`Multiplayer/CoopSquadOrders.h`, `Ja2/DedicatedCoopSquadOrders.cpp`,
+`Ja2/CoopClientSquadOrders.cpp`).
+
+**Several mercs at once, in real time.** Stock's rubber band, `=` (everybody this player commands), Shift+click on a face and
+Alt+click on a body pick a group; a plain click on one of the own mercs ends it. The group stays on the player's own screen.
+Then a click on the ground, L or W, S/C/P, PgUp/PgDn, Z and Esc reach everybody picked; a right click while the left button is
+held sends the whole squad, twice quickly at a run. Alt+Z and Shift+R are for the whole squad, as in stock. Only this player's
+own mercs come along.
+
+**One order, one answer.** A group order names what, whom, where and how. The server gives each merc the command their own
+order would give, with the same checks (`DedicatedCoopTacticalHost::orderOneOfMany`), so one who cannot holds nobody up; who
+that was and why comes back in one list and is told in stock's words. For a move everybody gets a free tile of their own
+around the one that was clicked, never behind a wall and never on a mine the squad knows of; with Shift they keep their
+places. A merc who is only behind the rest of the group is asked again for a few seconds, until the way is clear. An order
+that turns overtook on its way is refused.
+
+**The other keys.** X changes places with somebody beside the merc, or lies down when nobody is there. A click on a militia
+opens stock's menu: grey without line of sight or radio, "Move to" in real time only. D begins the turns while an enemy is
+about, Ctrl+X while sneaking up on one, Ctrl+Shift+X and Ctrl+T switch as in stock, and Ctrl+D ends the turn without
+interrupts. That last switch is one for the whole team in stock, so it holds for both players until their next turn.
+
+**The pause.** Stock's Pause key stops a loaded sector for both players, and both see stock's "Game Paused" box with who
+pressed it (their own I.M.P. merc's name). Any key or click of either goes on. Native frames stop as for a box both players
+share; the server's own clock for deadlines and watchdogs stands still too (`DedicatedCoopGameNow`). Whoever leaves meanwhile
+holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
+three seconds.
+
+Tests: `coop_squad_orders`, `native_coop_squad_orders`, `dedicated_coop_tactical_host`, `full_engine_coop_client_cursor_policy`.
+
+## A campaign begins at the laptop (2026-12-25)
+
+A new campaign used to start with four mercs the server hired and landed by itself, on options written into the server.
+It now begins as stock's does.
+
+**The first team.** The server creates the campaign, pauses its clock and waits (`StarterMissionState::StrategicIdle` while
+`gTacticalStatus.fDidGameJustStart`). Both players hire at the laptop with the starting cash of the difficulty. A checked
+A.I.M. hire now works before the first landing, with stock's own timing: everybody in the one helicopter, no extra day for
+the flight. In stock the player lets time run and lands; here the same controls say "ready to land", and the server
+launches once everybody who is there is ready (`CoopCampaignStartReadiness`). A player whose connection broke is waited for
+half a minute. A hire takes back that player's own "ready". The client opens the laptop once, as stock does, shows stock's
+box when somebody wants to land without a team, and asks in a YES/NO box when only the teammate is ready.
+
+- The launch path took exactly four starters with a week's contract and paid gear. It now takes any first team that is
+  hired, on its way, and has one arrival event each (`ClassifyDedicatedCoopStarterCampaign`). That is also what a resume
+  before the landing meets: the server goes back to the laptop stage with the mercs that were hired.
+- Whoever hires a merc owns them, in the first team and later (`CoopActorOwnershipLedger::claim`). A player who hired
+  nobody still gets a share at the first battle. As before, this is kept for one server run.
+- `--campaign-start=starters` keeps the old automatic start. Every installed probe uses it (`server_command`).
+
+**The settings.** `DedicatedCoopCampaignChoices.h` has an option for everything stock's new-game screen offers and for the
+1.13 features screen. What is left out comes from the player's own `ja2_sp.ini`, read by stock's own function
+(`GameInitOptionsScreenInit`). A choice the server cannot play is refused in words before the campaign exists; a mere
+setting that does not fit its screen gives way as in stock. Campaigns that exist keep what they started with: the options
+were in the save already, the features now are too (`GAME_OPTIONS`, in bytes that were filler, count 0 in older saves,
+which go on taking the features from the files). Mini events are left out on purpose, because their scripts wait for a click
+on the server.
+
+The settings travel as page 1 of the book's chapter `CampaignStart`, in the lines that stock's V key prints, with the
+choices those lines leave out. V prints them on the map and in a sector.
+
+Known limits: a landing still needs an enemy in the arrival sector, as before. A player who sits in the laptop sees the
+teammate's question only once they are back on the map.
+
+Tests: `coop_campaign_start`, `native_campaign_features`, `dedicated_server_options`, `dedicated_coop_mission_bootstrap`,
+`native_campaign_aim_hire`, `coop_actor_assignment_policy`, `coop_message_log`. Not yet tried on the installed game.
+
+## The skills menu, the cover menu, the building plan and the robot
+
+The chapter `Skills` of the shared book (`Multiplayer/CoopSkills.h`, `Ja2/DedicatedCoopSkills.cpp`, `Ja2/CoopClientSkills.cpp`,
+`Ja2/CoopClientSkillMenu.h`).
+
+**The menu.** A or $ opens stock's skills menu for the tile under the mouse, and so does Alt+right-click. The server fills one
+page with what this merc may do there now, asked of stock's own `TacticalActorSkills::canUse`; the client draws stock's boxes
+from it, with stock's grey lines and hover texts and the rings of the spotter. A box that asks where from, how many or what to
+drag opens from the page too, so one order goes out at the end and nothing on the server waits for a click. The server asks
+stock again and runs stock's function. What stock writes about it goes to both players' message lines. The box to win an enemy
+over is stock's as well; its callback was split in two (`ResolveTurncoatAttempt`, `GetTurncoatApproaches`), so that a server can
+answer it. "Bandage" in the first box is the player's own Alt+A.
+
+**The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, Alt+C, Alt+V, Del and End work as in stock. The
+server sends the coloured tiles of the display each player has switched on: the two views of cover (24 tiles around the merc,
+worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, and the
+building plan. The client puts them on its map. Nobody learns about a mine their merc's detector does not find.
+
+**The plan.** Ctrl+Alt+A chooses what is built (stock's box with two lists and the picture), Ctrl+A puts it on the plan under
+the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own, so both players work on the same one.
+
+**The robot and `\`.** A click on the robot with ammunition in the cursor sends the merc over to load it; another part goes
+into the first free place of the robot it is made for. A robot nobody holds the remote for is no longer offered as a merc to
+command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
+hold of what can be dragged.
+
+A fault of stock's found on the way: `AddFortificationPlanNode` was meant to refuse a picture the structure does not have, and
+let every one through.
+
+Tests: `coop_skills` (every page and order, cut and wrong bytes, the menu's boxes, the lists, the cover menu's buttons, the
+order of Alt+V); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio operator with militia
+who have mortars next door, a skill used and refused, a display on and off, the plan, the robot, another sector).
+
+Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
+the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on
+a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
+is nothing to rebuild. None of this has been tried on the installed game yet.
 
 ### Scenes, the ending, the helicopter and the ring are shown
 

@@ -1,6 +1,7 @@
 #include "DedicatedCoopMoveDiagnostic.h"
 #include "DedicatedCoopInventoryDiagnostic.h"
 #include "DedicatedCoopAttack.h"
+#include "FireControlModel.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorEvents.h"
@@ -16,6 +17,7 @@
 #include "Arms Dealer Init.h"
 #include "NPC.h"
 #include "Dialogue Control.h"
+#include "Explosion Control.h"
 #include "interface Dialogue.h"
 #include "Simulation Command Legacy.h"
 #include "SoldierRepository.h"
@@ -47,6 +49,8 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Soldier Ani.h"
+#include "Font Control.h"
 #include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
@@ -60,6 +64,8 @@
 #include "Interface Items.h"
 #include "Isometric Utils.h"
 #include "Items.h"
+#include "HandItemUse.h"
+#include "message.h"
 #include "random.h"
 #include "TacticalActorEquipment.h"
 #include "UI Cursors.h"
@@ -279,6 +285,180 @@ namespace
 			: actor.fireControl().burstCounter() == 0 && actor.fireControl().autofireShots() == 0;
 	}
 
+	static_assert(FireControlModel::BurstMode(WM_BURST) && FireControlModel::BurstMode(WM_ATTACHED_GL_BURST) &&
+		FireControlModel::BurstMode(WM_ATTACHED_UB_BURST) && FireControlModel::FullAutoMode(WM_AUTOFIRE) &&
+		FireControlModel::FullAutoMode(WM_ATTACHED_GL_AUTO) && FireControlModel::FullAutoMode(WM_ATTACHED_UB_AUTO),
+		"the fire modes of the co-op cursor rules must be stock's");
+	static_assert(static_cast<int>(FireControlModel::BodyPart::Anywhere) == AIM_SHOT_RANDOM &&
+		static_cast<int>(FireControlModel::BodyPart::Head) == AIM_SHOT_HEAD &&
+		static_cast<int>(FireControlModel::BodyPart::Torso) == AIM_SHOT_TORSO &&
+		static_cast<int>(FireControlModel::BodyPart::Legs) == AIM_SHOT_LEGS,
+		"the body parts of the co-op cursor rules must be stock's");
+	static_assert(FireControlModel::MaximumRounds == TacticalMaximumAutofireRounds &&
+		FireControlModel::MaximumSpreadTiles == TacticalMaximumSpreadTiles &&
+		TacticalMaximumSpreadTiles == MAX_BURST_SPREAD_TARGETS &&
+		TacticalMaximumShotChances == CTH_BURST_SAMPLE_CAPACITY,
+		"the bounds of a co-op shot must be stock's");
+
+	// Stock's cursor keeps the rounds of full auto, the aimed body part and the
+	// spread in the merc itself. A co-op order carries them instead: this puts
+	// them on the merc for a price, a check or the attack, and takes them off
+	// again unless the attack keeps them.
+	class OrderedFireControl
+	{
+	public:
+		OrderedFireControl(TacticalActor& actor, std::uint8_t rounds, std::uint8_t bodyPart) noexcept
+			: actor_(actor), rounds_(actor.fireControl().autofireShots()),
+			  lastStep_(actor.fireControl().autofireLastStep()), spread_(actor.fireControl().spreadIndex()),
+			  shotLocation_(actor.attackSelection().shotLocation()),
+			  meleeLocation_(actor.attackSelection().meleeLocation())
+		{
+			std::copy(std::begin(actor.fireControl().spreadLocations()),
+				std::end(actor.fireControl().spreadLocations()), tiles_.begin());
+			auto& fire = actor.fireControl();
+			if (FireControlModel::FullAutoMode(actor.attackSelection().weaponMode()))
+				fire.autofireShots() = rounds != 0 ? rounds : 1;
+			fire.autofireLastStep() = FALSE;
+			fire.spreadIndex() = FALSE;
+			actor.attackSelection().shotLocation() = bodyPart;
+			actor.attackSelection().meleeLocation() = bodyPart;
+		}
+		~OrderedFireControl()
+		{
+			if (kept_) return;
+			auto& fire = actor_.fireControl();
+			fire.autofireShots() = rounds_;
+			fire.autofireLastStep() = lastStep_;
+			fire.spreadIndex() = spread_;
+			std::copy(tiles_.begin(), tiles_.end(), std::begin(fire.spreadLocations()));
+			actor_.attackSelection().shotLocation() = shotLocation_;
+			actor_.attackSelection().meleeLocation() = meleeLocation_;
+		}
+		OrderedFireControl(const OrderedFireControl&) = delete;
+		OrderedFireControl& operator=(const OrderedFireControl&) = delete;
+		void spreadOver(const std::array<std::int32_t, TacticalMaximumSpreadTiles>& tiles) noexcept
+		{
+			std::copy(tiles.begin(), tiles.end(), std::begin(actor_.fireControl().spreadLocations()));
+			actor_.fireControl().spreadIndex() = TRUE;
+		}
+		void keep() noexcept { kept_ = true; }
+
+	private:
+		TacticalActor& actor_;
+		UINT8 rounds_;
+		BOOLEAN lastStep_;
+		BOOLEAN spread_;
+		UINT8 shotLocation_;
+		UINT8 meleeLocation_;
+		std::array<INT32, TacticalMaximumSpreadTiles> tiles_{};
+		bool kept_ = false;
+	};
+
+	// The rounds full auto can fire: those in the gun it is fired with (the one
+	// under the barrel has its own), and with a gun in each hand no more than in
+	// the emptier one, as stock's cursor counts them.
+	int LoadedAutofireRounds(TacticalActor& actor) noexcept
+	{
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		if (!hand.exists()) return 0;
+		int loaded = 0;
+		if (actor.attackSelection().weaponMode() == WM_ATTACHED_GL_AUTO)
+		{
+			const OBJECTTYPE* const grenades = FindLaunchableAttachment(&hand, GetAttachedGrenadeLauncher(&hand));
+			loaded = grenades != nullptr && grenades->exists() ? grenades->ubNumberOfObjects : 0;
+		}
+		else
+		{
+			OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(actor, &hand);
+			loaded = used != nullptr && used->exists() ? (*used)[0]->data.gun.ubGunShotsLeft : 0;
+			if (actor.attackSelection().weaponMode() == WM_AUTOFIRE &&
+				TacticalActorWeaponHandling::isValidSecondHandBurst(actor))
+				loaded = (std::min)(loaded, static_cast<int>(actor.inventory()[SECONDHANDPOS][0]->data.gun.ubGunShotsLeft));
+		}
+		return (std::min)(loaded, FireControlModel::MaximumRounds);
+	}
+
+	// An order names rounds only in full auto, and none that are not loaded.
+	bool CanFireOrderedRounds(TacticalActor& actor, std::uint8_t rounds) noexcept
+	{
+		return rounds == 0 || (FireControlModel::FullAutoMode(actor.attackSelection().weaponMode()) &&
+			rounds <= LoadedAutofireRounds(actor));
+	}
+
+	// What `rounds` rounds of full auto at the tile cost, for the rules of
+	// FireControlModel. Only under an OrderedFireControl, which puts the count back.
+	auto AutofirePrice(TacticalActor& actor, INT32 grid, INT16 aimTime) noexcept
+	{
+		return [&actor, grid, aimTime](int rounds) noexcept {
+			actor.fireControl().autofireShots() = static_cast<UINT8>(rounds);
+			return static_cast<int>(CalcTotalAPsToAttack(&actor, grid, TRUE, aimTime));
+		};
+	}
+
+	auto CanPay(TacticalActor& actor) noexcept
+	{
+		return [&actor](int points) noexcept {
+			return points >= 0 && EnoughPoints(&actor, static_cast<INT16>(points), 0, FALSE) != FALSE;
+		};
+	}
+
+	// The rounds an order without a number fires, 0 where rounds mean nothing.
+	// Turn-based this is where stock's cursor starts to count: the number set for
+	// the class of gun, or as many as can be paid with the best aim. In real time
+	// stock fires six. A drag over more tiles than that raises the count, as in
+	// stock: one round for each tile.
+	std::uint8_t ProposedAutofireRounds(TacticalActor& actor, INT32 grid, std::uint8_t aimTime,
+		std::uint8_t tiles = 0) noexcept
+	{
+		if (!FireControlModel::FullAutoMode(actor.attackSelection().weaponMode()) || TileIsOutOfBounds(grid) ||
+			!actor.inventory()[HANDPOS].exists())
+			return 0;
+		const OrderedFireControl control(actor, 1, AIM_SHOT_RANDOM);
+		const int loaded = LoadedAutofireRounds(actor);
+		if (loaded < 1) return 0;
+		if (!IsJa2TacticalTurnBasedCombat())
+			return static_cast<std::uint8_t>((std::min)(loaded, FireControlModel::RealTimeRounds));
+		const int wanted = DefaultAutofireBulletsByGunClass(&actor);
+		const INT16 aim = wanted == 0 ? static_cast<INT16>(AllowedAimingLevels(&actor, grid)) : static_cast<INT16>(aimTime);
+		return static_cast<std::uint8_t>(FireControlModel::AffordedRounds(
+			wanted == 0 ? loaded : (std::max)(wanted, static_cast<int>(tiles)), loaded,
+			AutofirePrice(actor, grid, aim), CanPay(actor)));
+	}
+
+	// The aim of a shot. In real time nobody sets one: stock's click then gives
+	// every attack all the aim that the weapon allows at that range.
+	std::uint8_t ShotAimTime(TacticalActor& actor, INT32 grid, std::uint8_t ordered) noexcept
+	{
+		if (IsJa2TacticalTurnBasedCombat() || TileIsOutOfBounds(grid) ||
+			actor.attackSelection().hand() != HANDPOS || !actor.inventory()[HANDPOS].exists())
+			return ordered;
+		return static_cast<std::uint8_t>((std::min)(static_cast<int>(AllowedAimingLevels(&actor, grid)),
+			static_cast<int>(TacticalMaximumAimedFirearmAimTime)));
+	}
+
+	// How many rounds a burst or full auto fires; 0 for a single shot.
+	std::size_t RepeatingRounds(TacticalActor& actor, std::uint8_t rounds) noexcept
+	{
+		const INT8 mode = actor.attackSelection().weaponMode();
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		if (FireControlModel::FullAutoMode(mode)) return rounds != 0 ? rounds : 1;
+		if (!FireControlModel::BurstMode(mode) || !hand.exists()) return 0;
+		if (mode == WM_ATTACHED_GL_BURST)
+		{
+			const UINT16 launcher = GetAttachedGrenadeLauncher(&hand);
+			return launcher < MAXITEMS ? Weapon[launcher].ubShotsPerBurst : 0;
+		}
+		OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(actor, &hand);
+		return used != nullptr ? GetShotsPerBurst(used) : 0;
+	}
+
+	// What the aim of a blow costs: nothing, or the one level stock's cursor
+	// offers. The blow itself counts it double (UseBlade, UseHandToHand).
+	INT16 MeleeAimTime(bool aimed, bool blade) noexcept
+	{
+		return static_cast<INT16>(!aimed ? 0 : (blade ? REFINE_KNIFE_2 : REFINE_PUNCH_2) / 2);
+	}
+
 	// Where no weapon can be raised or struck with, the attack would never end:
 	// someone who collapsed (out of breath, hurt) or swims in deep water, which
 	// stock's cursor refuses, and someone in an animation that may not be cut off.
@@ -288,6 +468,15 @@ namespace
 			!actor.animationActivity().nonInterruptible() &&
 			(actor.position().level() != FIRST_LEVEL ||
 			 !WaterTooDeepForAttacks(actor.position().gridNo(), actor.position().level()));
+	}
+
+	// A rifle grenade is driven by a round in the rifle (stock's cursor refuses
+	// it with an empty one); EnoughAmmo looks at the grenade alone.
+	bool RifleGrenadeHasItsRound(TacticalActor& actor) noexcept
+	{
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		return actor.attackSelection().weaponMode() != WM_ATTACHED_GL ||
+			!HasAttachmentOfClass(&hand, AC_RIFLEGRENADE) || hand[0]->data.gun.ubGunShotsLeft > 0;
 	}
 
 	bool ResolveAimedFirearmAttack(
@@ -352,9 +541,12 @@ namespace
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(resolvedSoldier, HANDPOS) == FALSE ||
 			EnoughAmmo(resolvedSoldier, FALSE, HANDPOS) == FALSE ||
+			!RifleGrenadeHasItsRound(*resolvedSoldier) ||
 			command.aimTime > AllowedAimingLevels(
 				resolvedSoldier, command.expectedTargetGrid))
 			return false;
+		const OrderedFireControl control(*resolvedSoldier, command.rounds, command.bodyPart);
+		if (!CanFireOrderedRounds(*resolvedSoldier, command.rounds)) return false;
 		const INT16 actionPointCost = CalcTotalAPsToAttack(
 			resolvedSoldier, command.expectedTargetGrid, TRUE,
 			static_cast<INT16>(command.aimTime));
@@ -508,6 +700,20 @@ namespace
 		return weaponMode == WM_ATTACHED_GL ||
 			weaponMode == WM_ATTACHED_GL_BURST ||
 			weaponMode == WM_ATTACHED_GL_AUTO;
+	}
+
+	// The item stock's click gives to HandleItem: the launcher or the gun under
+	// the barrel, not the rifle that holds it. The price that is taken, the sound,
+	// the bullets and the merc's records go by it.
+	UINT16 StockAttackItem(TacticalActor& actor) noexcept
+	{
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		if (!IsAttachedLauncherWeaponMode(actor.attackSelection().weaponMode()))
+			return TacticalActorEquipment::usedWeaponNumber(actor, &hand);
+		// HandleItem says yes to an item of another class and does nothing, and then
+		// the attack would never end.
+		const UINT16 launcher = GetAttachedGrenadeLauncher(&hand);
+		return launcher < MAXITEMS && Item[launcher].usItemClass == IC_LAUNCHER ? launcher : hand.usItem;
 	}
 
 	bool ResolveExpectedWeaponConfiguration(
@@ -820,6 +1026,15 @@ namespace
 				((gAnimControl[animation].uiFlags & ANIM_MERCIDLE) != 0 || TacticalActorConditions::isCowering(actor)));
 	}
 
+	// The height the merc was last told to take is the one they have. Who went
+	// down to cower keeps the old one: stock corrects it as they get out of it.
+	bool KeepsAskedHeight(const TacticalActor& actor) noexcept
+	{
+		const auto& intent = actor.animationIntent();
+		return !intent.hasDesiredHeight() || TacticalActorConditions::isCowering(actor) ||
+			intent.desiredHeight() == gAnimControl[actor.animationPlayback().state()].ubEndHeight;
+	}
+
 	// A fire-ready state that is not one of the settled aim poses: raising,
 	// shooting or another transition still owns the actor's animation.
 	bool IsUnsettledFireReadyPose(UINT16 animation) noexcept
@@ -914,8 +1129,9 @@ namespace
 		return nullptr;
 	}
 
+	// `trapped`: the object itself, not what is on or in it, may carry a booby trap.
 	std::uint64_t CaptureOrdinaryInventoryObjectAtDepth(const OBJECTTYPE& object, unsigned depth,
-		unsigned gearDepth = 0) noexcept
+		unsigned gearDepth = 0, bool trapped = false) noexcept
 	{
 		if (!object.exists())
 			return IsCanonicalEmptyInventoryObject(object) ? 1 : 0;
@@ -923,7 +1139,8 @@ namespace
 			object.usItem == SWITCH || object.usItem == ACTION_ITEM || object.usItem == OWNERSHIP ||
 			object.ubNumberOfObjects == 0 || object.objectStack.size() != object.ubNumberOfObjects ||
 			(object.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED |
-				OBJECT_DISABLED_BOMB | OBJECT_ALARM_TRIGGER)) != 0)
+				OBJECT_DISABLED_BOMB | OBJECT_ALARM_TRIGGER) &
+				(trapped ? ~OBJECT_KNOWN_TO_BE_TRAPPED : ~0)) != 0)
 			return 0;
 		const UINT32 itemClass = Item[object.usItem].usItemClass;
 		switch (itemClass)
@@ -948,7 +1165,9 @@ namespace
 		{
 			const ObjectData& data = stack.data;
 			const bool filledGear = itemClass == IC_LBEGEAR && data.lbe.bLBE == -1;
-			if (data.bTrap != 0 || !std::isfinite(data.bTemperature) ||
+			// Stock reads the trap of the first object of a stack only.
+			const bool allowedTrap = trapped && data.bTrap > 0 && &stack == &object.objectStack.front();
+			if ((data.bTrap != 0 && !allowedTrap) || !std::isfinite(data.bTemperature) ||
 				stack.attachments.size() > MAX_ATTACHMENTS || (data.gun.ubGunAmmoType == UINT8_MAX && !filledGear))
 				return 0; // Only load-bearing gear can hold something.
 			if (gunLike)
@@ -1002,9 +1221,16 @@ namespace
 		return CaptureOrdinaryInventoryObjectAtDepth(object, 0);
 	}
 
+	// An object that is ordinary but for the booby trap on it: stock shows it like
+	// any other, and only a merc who reaches for it finds the trap.
+	std::uint64_t CaptureTrappedInventoryObject(const OBJECTTYPE& object) noexcept
+	{
+		return object.exists() && !object.objectStack.empty() && object.objectStack.front().data.bTrap > 0
+			? CaptureOrdinaryInventoryObjectAtDepth(object, 0, 0, true) : 0;
+	}
+
 	bool InventorySwapPoseReady(const TacticalActor& actor) noexcept
 	{
-		const UINT16 animation = actor.animationPlayback().state();
 		// Some active traversals (including HOPFENCE) are ANIM_STATIONARY.
 		// Only settled idle or stationary aim poses, or a stride the merc rests
 		// in, may enter an equipment continuation; the native hand refresh
@@ -1021,10 +1247,10 @@ namespace
 			!intent.hasPendingStance() && !intent.hasPendingDirection() &&
 			!intent.continuesAfterStance() && !intent.stopPendingNextTile() &&
 			!intent.turningFromUi() &&
-			(!intent.hasDesiredHeight() || intent.desiredHeight() == gAnimControl[animation].ubEndHeight) &&
+			KeepsAskedHeight(actor) &&
 			!activity.nonInterruptible() && !activity.realtimeNonInterruptible() &&
 			!activity.turningUntilDone() && !activity.turningFromProneMode() &&
-			!activity.turningToShoot() && !activity.turningToFall() && !activity.tryingToFall() &&
+			!activity.turningToShoot() && !activity.turningToFall() && // at rest, so no fall is on (tryingToFall may be left over)
 			!activity.paused() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
 			!activity.suppressionStanceChange() &&
 			!actor.pendingAction().active() && !actor.runtime().worldObject.active() &&
@@ -1611,14 +1837,18 @@ namespace
 		{
 			if ((box->fFlags & STRUCTURE_ANYDOOR) != 0 ||
 				box->sCubeOffset != (level ? STRUCTURE_ON_ROOF : STRUCTURE_ON_GROUND)) continue;
-			return (box->fFlags & STRUCTURE_SWITCH) == 0 && (box->fFlags & STRUCTURE_OPEN) != 0 ?
+			return (box->fFlags & STRUCTURE_SWITCH) == 0 && StructureStandsOpen(box) ?
 				ItemTileContainer::Open : ItemTileContainer::Closed;
 		}
 		return ItemTileContainer::None;
 	}
 
+	// What lies there with a booby trap can be seen, but a pickup does not take it:
+	// the merc who reaches for it first has to deal with the trap.
+	enum class GroundTraps : std::uint8_t { Refused, Shown };
 	bool CaptureOrdinaryGroundItemPool(TacticalWorldItemId itemId, WORLDITEM*& item,
-		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint) noexcept
+		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint,
+		GroundTraps traps = GroundTraps::Refused) noexcept
 	{
 		item = nullptr;
 		itemPool = nullptr;
@@ -1636,7 +1866,9 @@ namespace
 				WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT)) != 0 || !selected->object.exists() ||
 			selected->object.usItem == SWITCH || selected->object.usItem == ACTION_ITEM ||
 			selected->object.usItem == OWNERSHIP) return false;
-		const std::uint64_t objectState = CaptureOrdinaryInventoryObject(selected->object);
+		std::uint64_t objectState = CaptureOrdinaryInventoryObject(selected->object);
+		if (objectState == 0 && traps == GroundTraps::Shown)
+			objectState = CaptureTrappedInventoryObject(selected->object);
 		if (objectState == 0) return false;
 		ITEM_POOL* pool = nullptr;
 		if (!GetItemPool(selected->sGridNo, &pool, selected->ubLevel)) return false;
@@ -1692,7 +1924,8 @@ namespace
 	}
 
 	bool CaptureGroundPickupPool(TacticalActor& actor, TacticalWorldItemId itemId,
-		WORLDITEM*& item, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint) noexcept
+		WORLDITEM*& item, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint,
+		GroundTraps traps = GroundTraps::Refused) noexcept
 	{
 		item = nullptr;
 		objectFingerprint = poolFingerprint = 0;
@@ -1703,7 +1936,7 @@ namespace
 			selected->ubLevel != actor.position().level() ||
 			!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;
 		ITEM_POOL* selectedPool = nullptr;
-		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint);
+		return CaptureOrdinaryGroundItemPool(itemId, item, selectedPool, objectFingerprint, poolFingerprint, traps);
 	}
 
 	bool BelongsToSomebody(const WORLDITEM& item) noexcept
@@ -2155,7 +2388,6 @@ namespace
 
 	bool FirstAidStartPoseReady(const TacticalActor& actor) noexcept
 	{
-		const UINT16 animation = actor.animationPlayback().state();
 		// Some active traversals (including HOPFENCE) are ANIM_STATIONARY.
 		// Only settled idle or stationary aim poses may start or receive this
 		// medical service; native START_AID replaces the medic's pose. Stock's
@@ -2163,7 +2395,11 @@ namespace
 		// too: stock's pending first aid (MERC_GIVEAID, Overhead.cpp) begins
 		// from it on arrival, as the walk-up's aid does after it (slice 10).
 		// So is the stride a merc was halted in; the begin ends that walk first.
-		if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))
+		// People the squad escorts crouch low in their own way, and can be helped there.
+		const TacticalActor* const person = &actor;
+		const bool escortCowers = TacticalActorConditions::isCowering(actor) &&
+			actor.roster().team() == gbPlayerNum && AM_AN_EPC(person);
+		if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
 		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
@@ -2174,10 +2410,10 @@ namespace
 			!intent.hasPendingStance() && !intent.hasPendingDirection() &&
 			!intent.continuesAfterStance() && !intent.stopPendingNextTile() &&
 			!intent.turningFromUi() &&
-			(!intent.hasDesiredHeight() || intent.desiredHeight() == gAnimControl[animation].ubEndHeight) &&
+			KeepsAskedHeight(actor) &&
 			!activity.nonInterruptible() && !activity.realtimeNonInterruptible() &&
 			!activity.turningUntilDone() && !activity.turningFromProneMode() &&
-			!activity.turningToShoot() && !activity.turningToFall() && !activity.tryingToFall() &&
+			!activity.turningToShoot() && !activity.turningToFall() && // at rest, so no fall is on (tryingToFall may be left over)
 			!activity.paused() && !activity.gettingHit() && !activity.holdAttackerUntilDone() &&
 			!activity.suppressionStanceChange() &&
 			!actor.pendingAction().active() && !actor.runtime().worldObject.active() &&
@@ -2198,6 +2434,24 @@ namespace
 			FireSequenceIdle(actor) &&
 			!actor.service().hasPartner() && !actor.service().hasProviders() &&
 			!actor.vitals().isUndergoingSurgery();
+	}
+
+	// Whether the medic can take the aid's pose where they stand: stock's
+	// START_AID kneels, and the prone aid lies. Nobody kneels in water, and who
+	// lies the wrong way round rises, turns and lies down again. Asked before the
+	// aid begins: stock starts it even when the change of stance is refused.
+	bool FirstAidStancePossible(TacticalActor& medic, const TacticalActor& patient, std::uint8_t direction) noexcept
+	{
+		const UINT16 medicState = medic.animationPlayback().state();
+		const UINT16 patientState = patient.animationPlayback().state();
+		if (medicState >= NUMANIMATIONSTATES || patientState >= NUMANIMATIONSTATES) return false;
+		const UINT8 height = gAnimControl[medicState].ubEndHeight;
+		if (height == ANIM_CROUCH) return true;
+		if (height != ANIM_PRONE || gAnimControl[patientState].ubEndHeight != ANIM_PRONE)
+			return TacticalActorMobility::isValidStance(medic, ANIM_CROUCH);
+		return direction == medic.position().direction() ||
+			(TacticalActorMobility::isValidStance(medic, ANIM_CROUCH) &&
+			 TacticalActorMobility::isValidStance(medic, static_cast<std::int8_t>(direction), ANIM_PRONE));
 	}
 
 	// Where a fall or a collapse leaves someone who does not get up again: the
@@ -2371,7 +2625,8 @@ namespace
 			return false;
 		UINT8 direction = 0;
 		if (!ResolveFirstAidActionTile(*resolvedMedic, *resolvedPatient, direction) ||
-			direction != command.direction)
+			direction != command.direction ||
+			!FirstAidStancePossible(*resolvedMedic, *resolvedPatient, direction))
 			return false;
 		const INT16 cost = TacticalActorMedicalSession::beginActionPointCost(*resolvedMedic);
 		if (cost != command.expectedActionPointCost ||
@@ -2609,7 +2864,7 @@ namespace
 			 TacticalActorRouteExecution::restsInStride(soldier));
 	}
 
-	// A door, or a crate, locker or cupboard: the same order opens both.
+	// A door, a crate, locker or cupboard, or a switch on a wall: the same order opens all.
 	bool ResolveAuthoritativeDoorOpenClose(
 		const AuthoritativeDoorOpenCloseCommand& command,
 		TacticalActor*& soldier,
@@ -2651,12 +2906,13 @@ namespace
 		STRUCTURE* const resolvedStructure =
 			ResolveLiveWorldObject(command.object);
 		const bool container = IsWorkingContainer(resolvedStructure) != FALSE;
+		const bool wallSwitch = IsWorkingSwitch(resolvedStructure) != FALSE;
 		if (!resolvedStructure ||
 			FindBaseStructure(resolvedStructure) != resolvedStructure ||
 			resolvedStructure->sGridNo != command.object.grid ||
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
-			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
-			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
+			(!container && !wallSwitch && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
+			(!wallSwitch && (resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0) ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 			!resolvedStructure->pDBStructureRef ||
 			!resolvedStructure->pDBStructureRef->pDBStructure ||
@@ -2674,7 +2930,7 @@ namespace
 			return false;
 		// Only a door has a door status. Stock springs a trap only while the lock is
 		// locked, so an unlocked door or crate opens like any other.
-		if (const DOOR_STATUS* status = container ? nullptr :
+		if (const DOOR_STATUS* status = container || wallSwitch ? nullptr :
 			GetDoorStatus(command.object.grid))
 		{
 			const bool open =
@@ -2688,7 +2944,7 @@ namespace
 		{
 			if (door->fLocked) return false;
 		}
-		if (container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
+		if (container || wallSwitch ? !IsContainerVisibleToPlayerTeam(*resolvedStructure) :
 			!IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid))
 			return false;
 		// Stock takes what shows in an open container; only an empty one closes.
@@ -2720,9 +2976,26 @@ namespace
 		return true;
 	}
 
-	// A stock throw of an exact idle co-op merc's hand grenade or thrown item.
-	TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command) noexcept
+	// Stock sets a mortar up on the tile in front of the merc, toward the target
+	// (HandleItem, ITEM_HANDLE_NOROOM).
+	bool RoomForMortar(TacticalActor& soldier, INT32 targetGrid) noexcept
 	{
+		if (!ItemIsMortar(soldier.inventory()[HANDPOS].usItem)) return true;
+		const UINT8 direction = static_cast<UINT8>(GetDirectionFromGridNo(targetGrid, &soldier));
+		const INT32 inFront = NewGridNo(soldier.position().gridNo(), static_cast<UINT16>(DirectionInc(direction)));
+		return OKFallDirection(&soldier, inFront, soldier.position().level(), direction,
+			soldier.animationPlayback().state()) != FALSE;
+	}
+
+	// A stock throw of an exact idle co-op merc's hand grenade or thrown item.
+	TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal* refusal = nullptr) noexcept
+	{
+		const auto refuse = [refusal](DedicatedCoopThrowRefusal why) -> TacticalActor* {
+			if (refusal) *refusal = why;
+			return nullptr;
+		};
+		(void)refuse(DedicatedCoopThrowRefusal::NotNow);
 		if (!IsStructurallyValidAuthoritativeThrowCommand(command) || is_networked || is_client || is_server ||
 			!IsJa2TacticalWorldLoaded() || TileIsOutOfBounds(command.targetGrid))
 			return nullptr;
@@ -2757,8 +3030,12 @@ namespace
 			EnoughAmmo(soldier, FALSE, HANDPOS) != FALSE;
 		if (!tossed && !launched)
 			return nullptr;
+		// Stock looks for the mortar's room before it counts the points.
+		if (!RoomForMortar(*soldier, command.targetGrid)) return refuse(DedicatedCoopThrowRefusal::NoRoom);
 		const INT16 actionPointCost = MinAPsToAttack(soldier, command.targetGrid, TRUE, 0, 0);
-		if (actionPointCost < 0 || EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE) return nullptr;
+		if (actionPointCost < 0) return nullptr;
+		if (EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE)
+			return refuse(DedicatedCoopThrowRefusal::TooFewPoints);
 		return soldier;
 	}
 
@@ -2942,6 +3219,72 @@ namespace
 		return CreateMoney(command.amount, &taken) && MoneyFits(*soldier, command.destinationSlot, taken) ? soldier : nullptr;
 	}
 
+	// The bomb under a blue flag, as a trap answer names it. Only a flag makes it
+	// known; the merc's own floor decides which of two floors it is on.
+	WORLDITEM* FlaggedMine(INT32 grid, INT8 level) noexcept
+	{
+		if (!BlueFlagStandsOn(grid)) return nullptr;
+		const INT32 index = FindWorldItemForBombInGridNo(grid, level);
+		return index >= 0 && static_cast<std::size_t>(index) < gWorldItems.size() &&
+			gWorldItems[index].fExists && gWorldItems[index].object.exists() ? &gWorldItems[index] : nullptr;
+	}
+
+	std::uint64_t CaptureMineState(const WORLDITEM& mine) noexcept
+	{
+		std::uint64_t fingerprint = 1469598103934665603ull;
+		MixTraversalState(fingerprint, mine.object.usItem);
+		MixTraversalState(fingerprint, mine.object.ubNumberOfObjects);
+		MixTraversalState(fingerprint, mine.object.fFlags);
+		if (!mine.object.objectStack.empty())
+			MixInventoryObjectData(fingerprint, mine.object.objectStack.front().data);
+		return fingerprint != 0 ? fingerprint : 1;
+	}
+
+	// Stock's boxes for a mine and for a booby trap, answered by an exact settled
+	// co-op merc who stands at it; `tooFewPoints` when only the points are missing.
+	TacticalActor* ResolveAuthoritativeTrapAnswer(const AuthoritativeTrapAnswerCommand& command, bool& tooFewPoints)
+	{
+		tooFewPoints = false;
+		if (!IsStructurallyValidAuthoritativeTrapAnswerCommand(command) || gpItemPointer != nullptr) return nullptr;
+		// A bomb that was set off lies there until it blows up, a moment later. Stock
+		// locks its screen for that time; here somebody else could take it away or set
+		// it off again.
+		if (gfExplosionQueueActive) return nullptr;
+		TacticalActor* const merc = ResolveMoneyMerc(command);
+		if (!merc || AM_AN_EPC(merc) || merc->vitals().health() < CONSCIOUSNESS || TileIsOutOfBounds(command.grid) ||
+			!ItemPoolWithinReach(merc, command.grid)) return nullptr;
+		WORLDITEM* const item = ResolveJa2TacticalWorldItem(command.item);
+		if (!item || item->sGridNo != command.grid || item->ubLevel != merc->position().level()) return nullptr;
+		INT32 points = GetAPsToDisarmMine(merc), breath = APBPConstants[BP_DISARM_MINE];
+		if (command.mine)
+		{
+			if (FlaggedMine(command.grid, merc->position().level()) != item ||
+				CaptureMineState(*item) != command.itemStateFingerprint) return nullptr;
+			const INT32 share = command.answer == AuthoritativeTrapDisarm ? 1 :
+				command.answer == AuthoritativeTrapBlowUp ? 4 : 2;
+			points /= share;
+			breath /= share;
+		}
+		else
+		{
+			WORLDITEM* selected = nullptr;
+			std::uint64_t objectState = 0, poolState = 0;
+			UINT16 cost = 0;
+			if (!CaptureGroundPickupPool(*merc, command.item, selected, objectState, poolState, GroundTraps::Shown) ||
+				selected != item || objectState != command.itemStateFingerprint ||
+				CaptureTrappedInventoryObject(item->object) != objectState ||
+				((item->object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0) != (command.answer == AuthoritativeTrapDisarm) ||
+				// As for a pickup without a trap.
+				(BelongsToSomebody(*item) && !OwnerReactionCanWait()) ||
+				!PickupFromHere(*merc, item->sGridNo, cost) || cost == 0 || cost > INT16_MAX) return nullptr;
+			// Reaching for the item takes what a pickup needs; stock charges it only
+			// for what the merc then has.
+			if (command.answer == AuthoritativeTrapTouch) { points = cost; breath = 0; }
+		}
+		tooFewPoints = !EnoughPoints(merc, static_cast<INT16>(points), breath, FALSE);
+		return tooFewPoints ? nullptr : merc;
+	}
+
 	// The stock shot of an exact idle co-op merc's weapon in hand at a tile: the aimed
 	// shot's weapon, ammunition, aim and AP gates without a target actor.
 	TacticalActor* ResolveAuthoritativeFireAtTile(const AuthoritativeFireAtTileCommand& command) noexcept
@@ -2974,8 +3317,15 @@ namespace
 			(soldier->attackSelection().weaponMode() == WM_NORMAL &&
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(soldier, HANDPOS) == FALSE || EnoughAmmo(soldier, FALSE, HANDPOS) == FALSE ||
+			!RifleGrenadeHasItsRound(*soldier) ||
 			command.aimTime > AllowedAimingLevels(soldier, command.targetGrid))
 			return nullptr;
+		if (command.spreadCount != 0 && RepeatingRounds(*soldier, command.rounds) == 0) return nullptr;
+		for (std::size_t tile = 0; tile < command.spreadCount; ++tile)
+			if (TileIsOutOfBounds(command.spread[tile]) || command.spread[tile] == soldier->position().gridNo())
+				return nullptr;
+		const OrderedFireControl control(*soldier, command.rounds, AIM_SHOT_RANDOM);
+		if (!CanFireOrderedRounds(*soldier, command.rounds)) return nullptr;
 		const INT16 actionPointCost = CalcTotalAPsToAttack(soldier, command.targetGrid, TRUE,
 			static_cast<INT16>(command.aimTime));
 		if (actionPointCost < 0 || EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE)
@@ -3017,6 +3367,53 @@ namespace
 			ItemIsCanteen(object.usItem) || object.usItem == JAR_ELIXIR || item.clothestype || item.foodtype ||
 			item.drugtype;
 		return consumable ? soldier : nullptr;
+	}
+
+	// Who may use the item in hand at all, and when: an exact settled co-op merc
+	// on the turn stock gives them, conscious and not swimming, with that item in
+	// hand. Stock shows no such cursor for a robot, a vehicle or an escortee.
+	TacticalActor* ResolveHandItemUser(TacticalEntityId actor, UINT16 expectedHandItem, SimulationCommandSource source,
+		TacticalCommandAuthorityPolicy authority) noexcept
+	{
+		if (is_networked || is_client || is_server || !IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid())
+			return nullptr;
+		if (IsJa2TacticalTurnBasedCombat() &&
+			(GetJa2TacticalCurrentTeam() != gbPlayerNum || GetJa2PendingTacticalCombatActions() != 0 ||
+			 CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Resolving))
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(actor, source, authority);
+		if (!soldier || OK_CONTROLLABLE_MERC(soldier) == FALSE || soldier->roster().team() != gbPlayerNum ||
+			soldier->identity().bodyType() > REGFEMALE || AM_AN_EPC(soldier) ||
+			(soldier->status().flags() & (SOLDIER_VEHICLE | SOLDIER_ROBOT | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0 ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(actor)) ||
+			soldier->vitals().health() < OKLIFE || soldier->inventory().size() <= HANDPOS ||
+			!CanAttackFromPose(*soldier) || !FireSequenceIdle(*soldier) || soldier->fireControl().reloading() ||
+			// First aid's pose check also takes stock's last stride kept at the
+			// end of a walk, which is where the walk-up leaves the merc.
+			(!InventorySwapPoseReady(*soldier) && !FirstAidStartPoseReady(*soldier)))
+			return nullptr;
+		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
+		return hand.exists() && hand.usItem == expectedHandItem && expectedHandItem < MAXITEMS ? soldier : nullptr;
+	}
+
+	// Stock's use of the item in hand from where the merc stands, the answer to
+	// stock's box included.
+	TacticalActor* ResolveAuthoritativeUseHandItem(const AuthoritativeUseHandItemCommand& command,
+		HandItemUsePlan& plan) noexcept
+	{
+		plan = {};
+		if (!IsStructurallyValidAuthoritativeUseHandItemCommand(command)) return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		TacticalActor* const soldier = ResolveHandItemUser(command.soldier, command.expectedHandItem, command.source,
+			command.authority);
+		if (!soldier || soldier->position().gridNo() != command.expectedActorGrid) return nullptr;
+		plan = PlanHandItemUse(*soldier, command.targetGrid, command.targetLevel);
+		return plan.result == HandItemUseResult::Ready && plan.question == command.question &&
+			HandItemAnswerPossible(plan, command.answer) ? soldier : nullptr;
 	}
 
 	// Where stock's HandleItem strikes from: its action tile (the merc's own
@@ -3078,7 +3475,8 @@ namespace
 		MeleeStrikePlan found;
 		INT16 actionPointCost = 0;
 		found.actionGrid = FindMeleeActionGrid(*attacker, command.expectedTargetGrid,
-			Item[item].usItemClass == IC_BLADE, found.direction, found.strikeGrid, actionPointCost);
+			Item[item].usItemClass == IC_BLADE, found.direction, found.strikeGrid, actionPointCost,
+			MeleeAimTime(command.aimed, Item[item].usItemClass == IC_BLADE));
 		if (TileIsOutOfBounds(found.actionGrid) || actionPointCost <= 0 ||
 			EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)
 			return false;
@@ -3147,6 +3545,32 @@ namespace
 		return soldier;
 	}
 
+	// Stock's scope mode key for a co-op merc's gun: as the fire mode above,
+	// against the scope mode the merc had when the order was taken.
+	TacticalActor* ResolveAuthoritativeScopeMode(const AuthoritativeScopeModeCommand& command) noexcept
+	{
+		if (!IsStructurallyValidAuthoritativeScopeModeCommand(command) || is_networked || is_client || is_server ||
+			!gGameExternalOptions.fScopeModes)
+			return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(command.soldier, command.source, command.authority);
+		if (!soldier || soldier->roster().team() != gbPlayerNum ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
+			soldier->attackSelection().scopeMode() != command.expectedScopeMode ||
+			!FireSequenceIdle(*soldier) || soldier->fireControl().reloading())
+			return nullptr;
+		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
+		const UINT16 animation = soldier->animationPlayback().state();
+		if (!hand.exists() || hand.usItem != command.expectedHandItem || Item[hand.usItem].usItemClass != IC_GUN ||
+			animation >= NUMANIMATIONSTATES || (gAnimControl[animation].uiFlags & ANIM_FIRE) != 0)
+			return nullptr;
+		return soldier;
+	}
+
 	// A stock door-menu choice: the same exact actor/door/adjacency proofs as an
 	// open/close, on a locked closed door or container, with the stock menu button
 	// available.
@@ -3185,7 +3609,7 @@ namespace
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
 			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
 			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
-			(resolvedStructure->fFlags & STRUCTURE_OPEN) != 0 ||
+			StructureStandsOpen(resolvedStructure) ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 			!FindLevelNodeBasedOnStructure(command.object.grid, resolvedStructure) ||
 			(FindLevelNodeBasedOnStructure(command.object.grid, resolvedStructure)->uiFlags & LEVELNODE_ANIMATION) != 0 ||
@@ -3211,7 +3635,7 @@ namespace
 		const STRUCTURE& structure,
 		TacticalWorldObjectOperation operation) noexcept
 	{
-		const bool open = (structure.fFlags & STRUCTURE_OPEN) != 0;
+		const bool open = StructureStandsOpen(&structure) != FALSE;
 		const STRUCTURE* base = FindBaseStructure(
 			const_cast<STRUCTURE*>(&structure));
 		const DOOR* door = base ? FindDoorInfoAtGridNo(base->sGridNo) : nullptr;
@@ -3771,14 +4195,15 @@ namespace
 				const INT8 previousShownAimTime =
 					soldier->aiPlanning().shownAimTime();
 				soldier->aiPlanning().aimTime() =
-					static_cast<INT8>(value.aimTime);
+					ShotAimTime(*soldier, value.expectedTargetGrid, value.aimTime);
 				soldier->aiPlanning().shownAimTime() =
 					static_cast<INT8>(value.aimTime);
+				OrderedFireControl control(*soldier, value.rounds, value.bodyPart);
 				const INT32 result =
 					HandleItemFromWeaponConfigurationCommand(
 						soldier, value.expectedTargetGrid,
 						value.expectedTargetLevel,
-						static_cast<UINT16>(value.expectedHandItem),
+						StockAttackItem(*soldier),
 						value.source, TacticalEventPolicy::LocalOnly);
 				if (result != ITEM_HANDLE_OK)
 				{
@@ -3788,6 +4213,7 @@ namespace
 						previousShownAimTime;
 					return CommandDisposition::Discard;
 				}
+				control.keep();
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
@@ -4016,7 +4442,7 @@ namespace
 					// prone aid when both lie prone, else START_AID, entered at
 					// once from a crouch, after KNEEL_DOWN from any standing
 					// height (idle, aim or a kept last stride) and after PRONE_UP
-					// from a prone one.
+					// from a prone one. A medic who cowers gets out of that first.
 					if (value.expectedAnimationState >= NUMANIMATIONSTATES ||
 						value.expectedTargetAnimationState >= NUMANIMATIONSTATES)
 						throw std::runtime_error("authoritative first aid startup failed");
@@ -4034,13 +4460,16 @@ namespace
 					const bool pendingProneAid = requestedAid == START_AID_PRN &&
 						medic->animationIntent().pendingAnimation() == requestedAid &&
 						startedAnimation == PRONE_DOWN;
+					const bool pendingCowerEnd = medic->animationIntent().pendingAnimation() == requestedAid &&
+						((value.expectedAnimationState == COWERING && startedAnimation == END_COWER_CROUCHED) ||
+						 (value.expectedAnimationState == COWERING_PRONE && startedAnimation == END_COWER_PRONE));
 					// An invalid aid mapping can leave the old idle surface loaded
 					// while legacy startup still associates a service. Prove actual
 					// aid entry or its exact native stance continuation before Applied.
 					if (medic->service().partner() != patient->identity().id() ||
 						!patient->service().hasProviders() ||
 						medic->targeting().gridNo() != value.expectedTargetGrid ||
-						(startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid) ||
+						(startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid && !pendingCowerEnd) ||
 						!IsAnimationValidForBodyType(medic, requestedAid) ||
 						!hasLoadedSurface(*medic) || !hasLoadedSurface(*patient))
 						throw std::runtime_error("authoritative first aid startup failed");
@@ -4473,6 +4902,37 @@ namespace
 				}
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+			{
+				bool tooFewPoints = false;
+				TacticalActor* const soldier = ResolveAuthoritativeTrapAnswer(value, tooFewPoints);
+				if (!soldier) return CommandDisposition::Discard;
+				try
+				{
+					const std::array<UINT16, 2> hands = CoopHandItems(*soldier);
+					const INT32 item = static_cast<INT32>(value.item.slot);
+					const bool owned = !value.mine && BelongsToSomebody(gWorldItems[item]);
+					if (value.answer == AuthoritativeTrapTouch) (void)ReachForBoobyTrap(soldier, item);
+					else if (!AnswerTrapForPlayer(soldier, item, value.mine, value.answer))
+						return CommandDisposition::Discard;
+					// An explosion does its harm in later frames; the merc is still here.
+					if (ResolveJa2TacticalEntity(value.soldier) == soldier)
+					{
+						CompleteAutoPlacedHands(*soldier, hands);
+						// Stock's pickup ends with this, whatever became of the item.
+						if (owned) AwaitOwnerReaction(*soldier, value.grid);
+					}
+					if (!IsJa2TacticalWorldIntegrityValid() || gpItemPointer != nullptr)
+						throw std::runtime_error("trap answer failed after mutation");
+					return CommandDisposition::Applied;
+				}
+				catch (...)
+				{
+					MarkJa2TacticalWorldIntegrityFailure();
+					throw;
+				}
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);
@@ -4481,11 +4941,17 @@ namespace
 				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
 				const INT8 previousAimTime = soldier->aiPlanning().aimTime();
 				const INT8 previousShownAimTime = soldier->aiPlanning().shownAimTime();
-				soldier->aiPlanning().aimTime() = static_cast<INT8>(value.aimTime);
+				soldier->aiPlanning().aimTime() = ShotAimTime(*soldier, value.targetGrid, value.aimTime);
 				soldier->aiPlanning().shownAimTime() = static_cast<INT8>(value.aimTime);
+				OrderedFireControl control(*soldier, value.rounds, AIM_SHOT_RANDOM);
+				// Stock's PickBurstLocations: a tile for each round, along the drag.
+				std::array<std::int32_t, TacticalMaximumSpreadTiles> tiles{};
+				if (FireControlModel::PickSpreadTiles(value.spread.data(), value.spreadCount,
+						RepeatingRounds(*soldier, value.rounds), tiles) != 0)
+					control.spreadOver(tiles);
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
 					soldier, value.targetGrid, value.targetLevel,
-					static_cast<UINT16>(value.expectedHandItem), value.source, TacticalEventPolicy::LocalOnly);
+					StockAttackItem(*soldier), value.source, TacticalEventPolicy::LocalOnly);
 				if (result != ITEM_HANDLE_OK)
 				{
 					AbandonDedicatedCoopAttack(sequence);
@@ -4493,7 +4959,18 @@ namespace
 					soldier->aiPlanning().shownAimTime() = previousShownAimTime;
 					return CommandDisposition::Discard;
 				}
+				control.keep();
 				return CommandDisposition::Applied;
+			}
+			else if constexpr (
+				std::is_same<Command, AuthoritativeUseHandItemCommand>::value)
+			{
+				HandItemUsePlan plan;
+				TacticalActor* const soldier = ResolveAuthoritativeUseHandItem(value, plan);
+				if (!soldier) return CommandDisposition::Discard;
+				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
+				return BeginHandItemUse(*soldier, plan, value.answer)
+					? CommandDisposition::Applied : CommandDisposition::Discard;
 			}
 			else if constexpr (
 				std::is_same<Command, AuthoritativeUseItemCommand>::value)
@@ -4529,8 +5006,14 @@ namespace
 				const UINT8 previousAnimCount = soldier->pendingAction().animationCount();
 				const INT32 previousData2 = soldier->pendingAction().secondaryData();
 				const INT8 previousData3 = soldier->pendingAction().tertiaryData();
-				soldier->aiPlanning().aimTime() = 0;
-				soldier->aiPlanning().shownAimTime() = 0;
+				// The blow counts the whole aim and is charged for half of it. In real
+				// time stock's click gives all the aim there is.
+				const INT16 aim = static_cast<INT16>(2 *
+					MeleeAimTime(value.aimed, Item[value.expectedHandItem].usItemClass == IC_BLADE));
+				soldier->aiPlanning().aimTime() = IsJa2TacticalTurnBasedCombat() ? aim
+					: static_cast<INT16>(AllowedAimingLevels(soldier, value.expectedTargetGrid));
+				soldier->aiPlanning().shownAimTime() = static_cast<INT8>(aim);
+				OrderedFireControl control(*soldier, 0, value.bodyPart);
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
 					soldier, value.expectedTargetGrid, value.expectedTargetLevel,
 					static_cast<UINT16>(value.expectedHandItem), value.source, TacticalEventPolicy::LocalOnly);
@@ -4562,6 +5045,7 @@ namespace
 					soldier->aiPlanning().shownAimTime() = previousShownAimTime;
 					return CommandDisposition::Discard;
 				}
+				control.keep();
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
@@ -4619,6 +5103,14 @@ namespace
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
+				std::is_same<Command, AuthoritativeScopeModeCommand>::value)
+			{
+				TacticalActor* const soldier = ResolveAuthoritativeScopeMode(value);
+				if (!soldier) return CommandDisposition::Discard;
+				ChangeScopeMode(soldier, NOWHERE);
+				return CommandDisposition::Applied;
+			}
+			else if constexpr (
 				std::is_same<Command, AuthoritativeDoorActionCommand>::value)
 			{
 				TacticalActor* soldier = nullptr;
@@ -4667,7 +5159,7 @@ namespace
 				// committed.
 				const UINT8 doorNoise =
 					DoorOpeningNoise(soldier, value.object.grid);
-				const bool container = IsWorkingContainer(structure) != FALSE;
+				const bool container = IsWorkingContainer(structure) || IsWorkingSwitch(structure);
 				const ImmediateDoorOpenCloseResult changed = container ?
 					TryHandleContainerOpenCloseImmediately(
 						*soldier, value.object.grid,
@@ -5279,10 +5771,13 @@ bool PrepareAimedFirearmAttackCommand(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
-	AimedFirearmAttackCommand& output) noexcept
+	AimedFirearmAttackCommand& output,
+	std::uint8_t rounds,
+	std::uint8_t bodyPart) noexcept
 {
 	if (!actor.valid() || !target.valid() || actor == target ||
-		aimTime > TacticalMaximumAimedFirearmAimTime)
+		aimTime > TacticalMaximumAimedFirearmAimTime ||
+		rounds > TacticalMaximumAutofireRounds || bodyPart > TacticalMaximumAimedBodyPart)
 		return false;
 	TacticalActor* const liveTarget = ResolveLiveCommandActor(target);
 	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
@@ -5295,7 +5790,9 @@ bool PrepareAimedFirearmAttackCommand(
 		liveTarget->position().level(),
 		aimTime,
 		liveActor->inventory()[HANDPOS].usItem,
-		SimulationCommandSource::NetworkPeer};
+		SimulationCommandSource::NetworkPeer,
+		rounds != 0 ? rounds : ProposedAutofireRounds(*liveActor, liveTarget->position().gridNo(), aimTime),
+		bodyPart};
 	TacticalActor* checkedActor = nullptr;
 	TacticalActor* checkedTarget = nullptr;
 	if (!ResolveAimedFirearmAttack(
@@ -5393,6 +5890,14 @@ bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 		if (refusal == TacticalFirstAidRefusal::None) output.refusal = TacticalFirstAidRefusal::NoWay;
 		return true;
 	}
+	// Nobody kneels in water; stock's line for a patient who can't be treated here.
+	if (refusal == TacticalFirstAidRefusal::None &&
+		(actionGrid == liveMedic->position().gridNo() ? !FirstAidStancePossible(*liveMedic, *livePatient, direction) :
+			Water(actionGrid, liveMedic->position().level()) != FALSE))
+	{
+		output.refusal = TacticalFirstAidRefusal::CannotTreat;
+		return true;
+	}
 	const INT32 begin = TacticalActorMedicalSession::beginActionPointCost(*liveMedic);
 	const INT32 cost = begin + walk + turn;
 	if (begin < 0 || turn < 0 || cost > INT16_MAX)
@@ -5409,27 +5914,82 @@ bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	return true;
 }
 
+bool PreviewTacticalHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	TacticalHandItemPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || grid < 0 || level < FIRST_LEVEL || level > SECOND_LEVEL || !IsJa2TacticalWorldLoaded())
+		return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const merc = ResolveLiveCommandActor(actor);
+	if (!merc || !gubWorldMovementCosts || !merc->roster().active() || !merc->roster().inSector() ||
+		merc->roster().team() != gbPlayerNum || merc->inventory().size() <= HANDPOS ||
+		TileIsOutOfBounds(merc->position().gridNo()) || TileIsOutOfBounds(grid) ||
+		merc->position().level() < FIRST_LEVEL || merc->position().level() > SECOND_LEVEL)
+		return true;
+	const HandItemUsePlan plan = PlanHandItemUse(*merc, grid, level);
+	output.computed = true;
+	output.useful = plan.result == HandItemUseResult::Ready || plan.result == HandItemUseResult::Walk ||
+		plan.result == HandItemUseResult::TooFewPoints;
+	output.actionPointCost = output.useful ? plan.cost : 0;
+	output.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, merc->actionPoints().current()));
+	return true;
+}
+
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
-	AimedFirearmAttackPreview& output) noexcept
+	AimedFirearmAttackPreview& output,
+	const TacticalShotDetails& details) noexcept
 {
 	output = {};
-	if (!actor.valid() || !target.valid() || actor == target ||
-		aimTime > TacticalMaximumAimedFirearmAimTime || !IsJa2TacticalWorldLoaded())
+	const bool atTile = !target.valid();
+	if (!actor.valid() || actor == target || aimTime > TacticalMaximumAimedFirearmAimTime ||
+		details.rounds > TacticalMaximumAutofireRounds || details.bodyPart > TacticalMaximumAimedBodyPart ||
+		(atTile && (details.tile < 0 || (details.level != 0 && details.level != 1))) || !IsJa2TacticalWorldLoaded())
 		return false;
 	// A preview never moves the campaign's random numbers.
 	ScopedReconstructionRandom privateRandom;
 	if (!privateRandom.active()) return false;
 	TacticalActor* const shooter = ResolveLiveCommandActor(actor);
-	TacticalActor* const aimed = ResolveLiveCommandActor(target);
-	if (!shooter || !aimed || shooter->inventory().size() <= HANDPOS ||
+	TacticalActor* const aimed = atTile ? nullptr : ResolveLiveCommandActor(target);
+	if (!shooter || (!atTile && !aimed) || shooter->inventory().size() <= HANDPOS ||
 		shooter->attackSelection().hand() != HANDPOS) return true;
 	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
-	const INT32 grid = aimed->position().gridNo();
-	if (!hand.exists() || !IsDedicatedCoopAimedWeapon(hand.usItem) || TileIsOutOfBounds(grid)) return true;
+	const INT32 grid = atTile ? details.tile : aimed->position().gridNo();
+	const INT8 level = atTile ? details.level : aimed->position().level();
+	if (!hand.exists() || !IsDedicatedCoopAimedWeapon(hand.usItem) || TileIsOutOfBounds(grid) ||
+		(atTile && grid == shooter->position().gridNo())) return true;
+	aimTime = ShotAimTime(*shooter, grid, aimTime);
 	AimedFirearmAttackPreview preview;
+	const INT8 mode = shooter->attackSelection().weaponMode();
+	const bool fullAuto = FireControlModel::FullAutoMode(mode);
+	const std::uint8_t wanted = !fullAuto ? 0 : details.rounds != 0 ? details.rounds
+		: ProposedAutofireRounds(*shooter, grid, aimTime);
+	OrderedFireControl control(*shooter, wanted, details.bodyPart);
+	preview.rounds = 1;
+	if (fullAuto)
+	{
+		// Stock's cursor lowers the count to what the merc can pay, and steps by
+		// what one more point buys.
+		const int loaded = LoadedAutofireRounds(*shooter);
+		const auto price = AutofirePrice(*shooter, grid, static_cast<INT16>(aimTime));
+		const auto enough = CanPay(*shooter);
+		const int rounds = FireControlModel::AffordedRounds(wanted, loaded, price, enough);
+		const FireControlModel::RoundsStep more = FireControlModel::MoreRounds(rounds, loaded, price, enough);
+		preview.rounds = static_cast<std::uint8_t>(rounds);
+		preview.moreRounds = static_cast<std::uint8_t>(more.rounds);
+		preview.moreIsLast = more.last;
+		preview.fewerRounds = static_cast<std::uint8_t>(FireControlModel::FewerRounds(rounds, price));
+		preview.loadedRounds = static_cast<std::uint8_t>(loaded);
+		shooter->fireControl().autofireShots() = preview.rounds;
+	}
+	else if (FireControlModel::BurstMode(mode))
+		preview.rounds = static_cast<std::uint8_t>((std::min)(RepeatingRounds(*shooter, 0),
+			std::size_t{TacticalMaximumAutofireRounds}));
 	// The cost exactly as the shot's own checks compute it.
 	const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));
 	if (cost < 0) return true;
@@ -5441,22 +6001,96 @@ bool PreviewAimedFirearmAttack(
 	const UINT16 previousWeapon = shooter->attackSelection().weapon();
 	OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(*shooter, &shooter->inventory()[HANDPOS]);
 	shooter->attackSelection().weapon() = used != nullptr ? used->usItem : hand.usItem;
-	shooter->targeting().level() = aimed->position().level();
-	UINT32 chance = Item[shooter->attackSelection().weapon()].usItemClass == IC_THROWING_KNIFE
-		? CalcThrownChanceToHit(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation())
-		: CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation());
-	if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);
+	shooter->targeting().level() = level;
+	const auto chanceNow = [shooter, grid, aimTime, mode]() noexcept {
+		// UseLauncher rolls for a grenade as for a throw, at the torso.
+		UINT32 chance = IsAttachedLauncherWeaponMode(mode)
+			? CalcThrownChanceToHit(shooter, grid, static_cast<INT16>(aimTime), AIM_SHOT_TORSO)
+			: Item[shooter->attackSelection().weapon()].usItemClass == IC_THROWING_KNIFE
+			? CalcThrownChanceToHit(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation())
+			: CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation());
+		if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);
+		return static_cast<std::uint8_t>(chance > 100 ? 100 : chance);
+	};
+	preview.chanceToHit = chanceNow();
+	preview.chances[0] = preview.chanceToHit;
+	preview.chanceCount = 1;
+	// Stock's bars for the later rounds count the burst on for the penalty each
+	// round adds: every round of a burst, or the last one of full auto.
+	const INT8 burst = shooter->fireControl().burstCounter();
+	const UINT8 bars = gGameExternalOptions.ubNewCTHBars;
+	if (fullAuto)
+	{
+		preview.chanceCount = bars == 1 || bars == 3 ? 2 : 0;
+		if (preview.chanceCount == 2)
+		{
+			shooter->fireControl().burstCounter() = static_cast<INT8>(preview.rounds);
+			preview.chances[1] = chanceNow();
+		}
+		else preview.chances[0] = 0;
+	}
+	else if (bars == 1 || bars == 2)
+		for (; preview.chanceCount < preview.rounds && preview.chanceCount < preview.chances.size(); ++preview.chanceCount)
+		{
+			shooter->fireControl().burstCounter()++;
+			preview.chances[preview.chanceCount] = chanceNow();
+		}
+	shooter->fireControl().burstCounter() = burst;
 	shooter->targeting().level() = previousLevel;
 	shooter->attackSelection().weapon() = previousWeapon;
-	AimedFirearmAttackCommand prepared;
-	preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared);
+	const std::uint8_t ordered = fullAuto ? preview.rounds : 0;
+	if (atTile)
+	{
+		AuthoritativeFireAtTileCommand prepared;
+		preview.possible = PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, prepared, ordered);
+	}
+	else
+	{
+		AimedFirearmAttackCommand prepared;
+		preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared, ordered, details.bodyPart);
+	}
 	preview.computed = true;
 	preview.actionPointCost = cost;
 	preview.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, shooter->actionPoints().current()));
-	preview.chanceToHit = static_cast<std::uint8_t>(chance > 100 ? 100 : chance);
 	preview.maximumAim = static_cast<std::uint8_t>(allowedAim > TacticalMaximumAimedFirearmAimTime
 		? TacticalMaximumAimedFirearmAimTime : allowedAim);
 	output = preview;
+	return true;
+}
+
+bool PreviewMeleeAttack(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	bool aimed,
+	std::uint8_t bodyPart,
+	AimedFirearmAttackPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || !target.valid() || actor == target || bodyPart > TacticalMaximumAimedBodyPart ||
+		!IsJa2TacticalWorldLoaded())
+		return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const attacker = ResolveLiveCommandActor(actor);
+	TacticalActor* const victim = ResolveLiveCommandActor(target);
+	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS) return true;
+	const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
+	const UINT16 item = hand.exists() ? hand.usItem : NOTHING;
+	if (item >= MAXITEMS || (Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH)) return true;
+	const bool blade = Item[item].usItemClass == IC_BLADE;
+	UINT8 direction = 0;
+	INT32 strikeGrid = NOWHERE;
+	INT16 cost = 0;
+	if (TileIsOutOfBounds(FindMeleeActionGrid(*attacker, victim->position().gridNo(), blade, direction, strikeGrid,
+			cost, MeleeAimTime(aimed, blade))) || cost <= 0)
+		return true;
+	AuthoritativeMeleeAttackCommand prepared;
+	output.possible = PrepareAuthoritativeMeleeAttackCommand(actor, target, prepared, aimed, bodyPart);
+	output.computed = true;
+	output.actionPointCost = cost;
+	output.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, attacker->actionPoints().current()));
+	output.maximumAim = 1;
 	return true;
 }
 
@@ -5633,9 +6267,10 @@ bool CaptureCoopPickupGroundItem(TacticalEntityId actor, TacticalWorldItemId ite
 	if (!live) return false;
 	WORLDITEM* selected = nullptr;
 	std::uint64_t objectState = 0, poolState = 0;
-	if (!CaptureGroundPickupPool(*live, item, selected, objectState, poolState)) return false;
+	if (!CaptureGroundPickupPool(*live, item, selected, objectState, poolState, GroundTraps::Shown)) return false;
 	output = TacticalCoopGroundItemCandidate{item, selected->sGridNo,
-		static_cast<std::int8_t>(selected->ubLevel), objectState};
+		static_cast<std::int8_t>(selected->ubLevel), objectState,
+		(selected->object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0};
 	return true;
 }
 
@@ -5654,7 +6289,7 @@ bool CaptureCoopNearbyLootItem(TacticalEntityId actor, TacticalWorldItemId item,
 	WORLDITEM* checkedItem = nullptr;
 	ITEM_POOL* selectedPool = nullptr;
 	std::uint64_t objectState = 0, poolState = 0;
-	if (!CaptureOrdinaryGroundItemPool(item, checkedItem, selectedPool, objectState, poolState) ||
+	if (!CaptureOrdinaryGroundItemPool(item, checkedItem, selectedPool, objectState, poolState, GroundTraps::Shown) ||
 		((selectedPool->usFlags & WORLD_ITEM_DONTRENDER) != 0 &&
 			ContainerOnTile(checkedItem->sGridNo, checkedItem->ubLevel) != ItemTileContainer::Open)) return false;
 	output = TacticalCoopGroundItemCandidate{item, checkedItem->sGridNo,
@@ -5679,7 +6314,7 @@ TacticalContainerContents CaptureCoopContainerContents(std::int32_t grid) noexce
 		ITEM_POOL* itemPool = nullptr;
 		std::uint64_t objectState = 0, poolState = 0;
 		if (CaptureOrdinaryGroundItemPool(GetJa2TacticalWorldItemDirectory().identity(
-				static_cast<std::uint32_t>(pool->iItemIndex)), item, itemPool, objectState, poolState))
+				static_cast<std::uint32_t>(pool->iItemIndex)), item, itemPool, objectState, poolState, GroundTraps::Shown))
 			return TacticalContainerContents::Takeable;
 		contents = TacticalContainerContents::NotForCoop;
 	}
@@ -5767,8 +6402,9 @@ static_assert(HANDLE_DOOR_EXAMINE == 2 && HANDLE_DOOR_LOCKPICK == 3 && HANDLE_DO
 	"the co-op door-action codes are the stock HANDLE_DOOR_* menu codes");
 
 bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targetGrid, std::int8_t targetLevel,
-	AuthoritativeThrowCommand& output) noexcept
+	AuthoritativeThrowCommand& output, DedicatedCoopThrowRefusal* refusal) noexcept
 {
+	if (refusal) *refusal = DedicatedCoopThrowRefusal::NotNow;
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
 	if (!live || !identity || !live->inventory()[HANDPOS].exists()) return false;
@@ -5779,7 +6415,7 @@ bool PrepareAuthoritativeThrowCommand(TacticalEntityId actor, std::int32_t targe
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
 	prepared.expectedWorldGeneration = identity.worldGeneration;
 	prepared.expectedTurnSerial = identity.serial;
-	if (ResolveAuthoritativeThrow(prepared) != live) return false;
+	if (ResolveAuthoritativeThrow(prepared, refusal) != live) return false;
 	output = prepared;
 	return true;
 }
@@ -5884,8 +6520,40 @@ bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t s
 	catch (...) { return false; }
 }
 
+DedicatedCoopApproach PrepareAuthoritativeTrapAnswerCommand(TacticalEntityId actor, std::int32_t grid,
+	TacticalWorldItemId item, std::uint8_t answer, AuthoritativeTrapAnswerCommand& output) noexcept
+{
+	try
+	{
+		TacticalActor* const live = ResolveLiveCommandActor(actor);
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!live || !identity) return DedicatedCoopApproach::Refused;
+		AuthoritativeTrapAnswerCommand prepared;
+		prepared.soldier = actor;
+		prepared.answer = answer;
+		prepared.mine = !item.valid();
+		const WORLDITEM* const target = prepared.mine
+			? FlaggedMine(grid, live->position().level()) : ResolveJa2TacticalWorldItem(item);
+		if (!target) return DedicatedCoopApproach::Refused;
+		prepared.item = prepared.mine ? GetJa2TacticalWorldItemDirectory().identity(
+			static_cast<std::uint32_t>(target - gWorldItems.data())) : item;
+		prepared.grid = target->sGridNo;
+		prepared.itemStateFingerprint = prepared.mine
+			? CaptureMineState(*target) : CaptureTrappedInventoryObject(target->object);
+		prepared.expectedWorldGeneration = identity.worldGeneration;
+		prepared.expectedTurnSerial = identity.serial;
+		bool tooFewPoints = false;
+		if (ResolveAuthoritativeTrapAnswer(prepared, tooFewPoints) != live)
+			return tooFewPoints ? DedicatedCoopApproach::TooFewPoints : DedicatedCoopApproach::Refused;
+		output = prepared;
+		return DedicatedCoopApproach::Ready;
+	}
+	catch (...) { return DedicatedCoopApproach::Refused; }
+}
+
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
-	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept
+	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output, std::uint8_t rounds,
+	const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread, std::uint8_t spreadCount) noexcept
 {
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
@@ -5899,9 +6567,69 @@ bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t 
 	prepared.targetLevel = level;
 	prepared.aimTime = aimTime;
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
+	prepared.rounds = rounds != 0 ? rounds : ProposedAutofireRounds(*live, grid, aimTime, spreadCount);
+	prepared.spreadCount = spreadCount;
+	prepared.spread = spread;
 	if (ResolveAuthoritativeFireAtTile(prepared) != live) return false;
 	output = prepared;
 	return true;
+}
+
+DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(TacticalEntityId actor, std::int32_t grid,
+	std::int8_t level, std::uint16_t expectedHandItem, HandItemQuestion question, std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use, MoveToGridCommand& walk, HandItemQuestion& asked) noexcept
+{
+	using Answer = DedicatedCoopHandItemAnswer;
+	asked = HandItemQuestion::None;
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	TacticalActor* const live = identity ? ResolveHandItemUser(actor, expectedHandItem,
+		SimulationCommandSource::NetworkPeer, TacticalCommandAuthorityPolicy::DedicatedCoop) : nullptr;
+	if (!live || !gubWorldMovementCosts || TileIsOutOfBounds(grid) || TileIsOutOfBounds(live->position().gridNo()))
+		return Answer::NotNow;
+	const HandItemUsePlan plan = PlanHandItemUse(*live, grid, level);
+	switch (plan.result)
+	{
+		case HandItemUseResult::NothingThere: return Answer::NothingThere;
+		case HandItemUseResult::Refused: return Answer::Refused;
+		case HandItemUseResult::Broken: return Answer::Broken;
+		case HandItemUseResult::NoDetonator: return Answer::NoDetonator;
+		case HandItemUseResult::AlreadyArmed: return Answer::AlreadyArmed;
+		case HandItemUseResult::NoBuilding: return Answer::NoBuilding;
+		case HandItemUseResult::TooFewPoints: return Answer::TooFewPoints;
+		case HandItemUseResult::NoPath: return Answer::NoPath;
+		case HandItemUseResult::Ready:
+		case HandItemUseResult::Walk: break;
+	}
+	// Stock asks when the merc is there; the player is asked before the walk, so
+	// that nothing waits for them on the server.
+	if (plan.question != HandItemQuestion::None && question != plan.question)
+	{
+		asked = plan.question;
+		return Answer::Asks;
+	}
+	const std::uint8_t chosen = plan.question == HandItemQuestion::None ? 0 : answer;
+	if (!HandItemAnswerPossible(plan, chosen)) return Answer::Refused;
+	if (plan.result == HandItemUseResult::Walk)
+	{
+		walk = MoveToGridCommand{actor, plan.actionGrid, static_cast<std::uint16_t>(live->movement().mode()), false, false,
+			SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+			TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+		return Answer::Walk;
+	}
+	AuthoritativeUseHandItemCommand prepared;
+	prepared.soldier = actor;
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	prepared.expectedActorGrid = live->position().gridNo();
+	prepared.targetGrid = grid;
+	prepared.targetLevel = level;
+	prepared.expectedHandItem = expectedHandItem;
+	prepared.question = plan.question;
+	prepared.answer = chosen;
+	HandItemUsePlan checked;
+	if (ResolveAuthoritativeUseHandItem(prepared, checked) != live) return Answer::NotNow;
+	use = prepared;
+	return Answer::Use;
 }
 
 bool PrepareAuthoritativeUseItemCommand(TacticalEntityId actor, std::uint8_t slot,
@@ -5924,7 +6652,7 @@ bool PrepareAuthoritativeUseItemCommand(TacticalEntityId actor, std::uint8_t slo
 }
 
 bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEntityId target,
-	AuthoritativeMeleeAttackCommand& output) noexcept
+	AuthoritativeMeleeAttackCommand& output, bool aimed, std::uint8_t bodyPart) noexcept
 {
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	TacticalActor* const liveTarget = ResolveLiveCommandActor(target);
@@ -5940,6 +6668,8 @@ bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEnti
 	prepared.expectedTargetLevel = static_cast<std::int8_t>(liveTarget->position().level());
 	const OBJECTTYPE& hand = live->inventory()[HANDPOS];
 	prepared.expectedHandItem = hand.exists() ? hand.usItem : NOTHING;
+	prepared.aimed = aimed;
+	prepared.bodyPart = bodyPart;
 	TacticalActor* checked = nullptr;
 	TacticalActor* checkedTarget = nullptr;
 	MeleeStrikePlan plan;
@@ -6006,6 +6736,26 @@ bool PrepareAuthoritativeWeaponModeCommand(TacticalEntityId actor, std::uint8_t 
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
 	prepared.expectedWeaponMode = expectedWeaponMode;
 	if (ResolveAuthoritativeWeaponMode(prepared) != live) return false;
+	output = prepared;
+	return true;
+}
+
+bool PrepareAuthoritativeScopeModeCommand(TacticalEntityId actor, std::uint16_t expectedHandItem,
+	std::uint8_t expectedSight, AuthoritativeScopeModeCommand& output) noexcept
+{
+	TacticalActor* const live = ResolveLiveCommandActor(actor);
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	if (!live || !identity || !live->inventory()[HANDPOS].exists() ||
+		live->inventory()[HANDPOS].usItem != expectedHandItem ||
+		TacticalActorWeaponHandling::gunSight(*live) != expectedSight)
+		return false;
+	AuthoritativeScopeModeCommand prepared;
+	prepared.soldier = actor;
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	prepared.expectedHandItem = expectedHandItem;
+	prepared.expectedScopeMode = live->attackSelection().scopeMode();
+	if (ResolveAuthoritativeScopeMode(prepared) != live) return false;
 	output = prepared;
 	return true;
 }
@@ -6142,9 +6892,10 @@ DedicatedCoopApproach PrepareDedicatedCoopDoorApproach(
 		return DedicatedCoopApproach::Refused;
 	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
 	STRUCTURE* const liveStructure = ResolveLiveWorldObject(object);
-	if (!liveActor || !liveStructure || ((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||
+	if (!liveActor || !liveStructure || (StructureStandsOpen(liveStructure) != FALSE) == desiredOpen ||
 		((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&
-			!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))
+			!((IsWorkingContainer(liveStructure) || IsWorkingSwitch(liveStructure)) &&
+				IsContainerVisibleToPlayerTeam(*liveStructure))))
 		return DedicatedCoopApproach::Refused;
 	UINT8 direction = 0;
 	INT32 walk = 0;
@@ -6181,7 +6932,8 @@ bool PrepareDedicatedCoopFirstAidApproach(
 	INT16 walk = 0;
 	const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);
 	if (TileIsOutOfBounds(actionGrid) || actionGrid == medic->position().gridNo() ||
-		WhoIsThere2(treated, patient->position().level()) != patient->identity().id())
+		WhoIsThere2(treated, patient->position().level()) != patient->identity().id() ||
+		Water(actionGrid, medic->position().level())) // nobody kneels there, so no walk to it either
 		return false;
 	// Stock's check before the walk: the begin and the walk together
 	// (EnoughPoints is always true outside turn-based combat).
@@ -6203,12 +6955,12 @@ DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	if (!merc || !CoopGroundProjectionActorReady(*merc) || !gubWorldMovementCosts || AM_AN_EPC(merc) ||
 		TileIsOutOfBounds(lootGrid) || static_cast<UINT32>(lootGrid) >= GetWorldTileMapSize() ||
 		ItemPoolWithinReach(merc, lootGrid)) return DedicatedCoopApproach::Refused;
-	// Only to something this merc could take there: the tile itself stays
-	// blocked for every other walk.
+	// Only to something this merc could take there, or to a mine under its flag:
+	// the tile itself stays blocked for every other walk.
 	ITEM_POOL* pool = nullptr;
 	GetItemPool(lootGrid, &pool, static_cast<UINT8>(merc->position().level()));
 	const std::size_t maximum = std::min<std::size_t>(guiNumWorldItems, gWorldItems.size());
-	bool offered = false;
+	bool offered = FlaggedMine(lootGrid, merc->position().level()) != nullptr;
 	for (std::size_t count = 0; pool && !offered; pool = pool->pNext)
 	{
 		if (++count > maximum || pool->iItemIndex < 0 || static_cast<std::size_t>(pool->iItemIndex) >= maximum)
@@ -6265,10 +7017,13 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeTraverseCommand>::value ||
 			std::is_same<Command, AuthoritativeMeleeAttackCommand>::value ||
 			std::is_same<Command, AuthoritativeUseItemCommand>::value ||
+			std::is_same<Command, AuthoritativeUseHandItemCommand>::value ||
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
 			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
 			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value ||
-			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value ||
+			std::is_same<Command, AuthoritativeTrapAnswerCommand>::value ||
+			std::is_same<Command, AuthoritativeScopeModeCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -6464,10 +7219,27 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 				return IsStructurallyValidAuthoritativeTakeMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
 			}
+			else if constexpr (std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+			{
+				if (!IsStructurallyValidAuthoritativeTrapAnswerCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
+					return SimulationCommandDomainError::InvalidActor;
+				return TileIsOutOfBounds(value.grid)
+					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
+			}
 			else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 			{
 				if (!IsStructurallyValidAuthoritativeFireAtTileCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
 					return SimulationCommandDomainError::InvalidActor;
+				for (std::size_t tile = 0; tile < value.spreadCount; ++tile)
+					if (TileIsOutOfBounds(value.spread[tile])) return SimulationCommandDomainError::InvalidTargetGrid;
+				return TileIsOutOfBounds(value.targetGrid)
+					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeUseHandItemCommand>::value)
+			{
+				if (!IsStructurallyValidAuthoritativeUseHandItemCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
+					return SimulationCommandDomainError::InvalidActor;
+				if (TileIsOutOfBounds(value.expectedActorGrid)) return SimulationCommandDomainError::InvalidActorGrid;
 				return TileIsOutOfBounds(value.targetGrid)
 					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
 			}
@@ -6506,6 +7278,11 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			else if constexpr (std::is_same<Command, AuthoritativeWeaponModeCommand>::value)
 			{
 				return IsStructurallyValidAuthoritativeWeaponModeCommand(value) && value.expectedHandItem < MAXITEMS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidAttackingWeapon;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeScopeModeCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeScopeModeCommand(value) && value.expectedHandItem < MAXITEMS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidAttackingWeapon;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeDoorActionCommand>::value)
@@ -7610,7 +8387,7 @@ TryDispatchSystemPathWorldObjectInteractionCommandNow(
 		TacticalWorldObjectId{objectGrid, structureId});
 	if (!structure) return InvalidCommandDomainResult();
 	const TacticalWorldObjectOperation operation =
-		(structure->fFlags & STRUCTURE_OPEN) != 0
+		StructureStandsOpen(structure)
 			? TacticalWorldObjectOperation::Close
 			: TacticalWorldObjectOperation::Open;
 	SystemWorldObjectInteractionCommand command{};
@@ -7658,7 +8435,7 @@ TryDispatchSystemPendingWorldObjectInteractionCommandNow(
 		TacticalWorldObjectId{objectGrid, structureId});
 	if (!structure) return InvalidCommandDomainResult();
 	const TacticalWorldObjectOperation operation =
-		(structure->fFlags & STRUCTURE_OPEN) != 0
+		StructureStandsOpen(structure)
 			? TacticalWorldObjectOperation::Close
 			: TacticalWorldObjectOperation::Open;
 	SystemWorldObjectInteractionCommand command{};
@@ -8075,9 +8852,12 @@ bool TryCompletePendingConversationCommand(TacticalActor& soldier) noexcept
 	TacticalActor* target = ResolveLiveCommandActor(targetId);
 	if (!target || !IsValidConversationPair(soldier, *target)) return false;
 	// Stock holds the interface while somebody talks, so nobody arrives then. In
-	// co-op another player's merc may have walked on; that talk goes on.
+	// co-op another player's merc may have walked on; that talk goes on, and whoever
+	// sent this one reads why nothing happens.
 	if (gfDedicatedServer && !is_networked && (gfInTalkPanel || DedicatedCoopConversationStarting()))
 	{
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+			L"%s does not talk now: another talk is still going on.", soldier.GetName());
 		(void)TacticalActorRouteExecution::settleIntoStationaryStance(soldier);
 		return true;
 	}

@@ -357,9 +357,17 @@ void TrashStaticPresentationWorld(void);
 // world does not have. Compiles them from the drawn structures as they stand
 // now, runs pRun with them, and takes them away again.
 BOOLEAN RunWithMovementCostsForStaticPresentation( void ( *pRun )( void * ), void *pContext );
+// The same with the costs of the last time, for a light that is there for a moment only:
+// compiling them takes longer than the light burns. A door that moved since then does
+// not count.
+BOOLEAN RunWithKeptMovementCostsForStaticPresentation( void ( *pRun )( void * ), void *pContext );
 
 BOOLEAN SaveWorld(const STR8 puiFilename, FLOAT dMajorMapVersion=MAJOR_MAP_VERSION, UINT8 ubMinorMapVersion=MINOR_MAP_VERSION);//dnl ch33 150909
 BOOLEAN LoadWorld(const STR8 puiFilename, FLOAT* pMajorMapVersion=NULL, UINT8* pMinorMapVersion=NULL);//dnl ch44 290909
+// Called at the end of every LoadWorld, when the world is exactly what the map
+// file says and before anything that happened in the sector is put back into it.
+// It must only read. NULL, as in single player, for nobody.
+void SetWorldMapReadObserver( void ( *pObserver )( void ) );
 
 void CompileWorldMovementCosts(void);//dnl ch56 151009
 void RecompileLocalMovementCosts( INT32 sCentreGridNo );

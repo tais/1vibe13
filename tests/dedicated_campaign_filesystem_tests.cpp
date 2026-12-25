@@ -16,11 +16,14 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <thread>
 #else
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
+
+#include "Ja2/BusyFileRetry.h"
 
 namespace
 {
@@ -440,6 +443,72 @@ void TestProfilePathIdentity()
 	Check(next.open(root.path(), "next_owner") ==
 		DedicatedCampaignFilesystemError::None,
 		"profile handles close before the root lock is handed to the next owner");
+}
+
+void TestBusyFilesAreTriedAgain()
+{
+	unsigned calls = 0;
+	unsigned long waited = 0;
+	const auto pause = [&](unsigned milliseconds) { waited += milliseconds; };
+	Check(RetryWhileFileIsBusy([&]() -> unsigned long
+			{ return ++calls < 4 ? 32 : 0; }, pause) == 0 && calls == 4 &&
+		waited == 3 * BusyFilePauseMilliseconds,
+		"a file that is free again after a moment is dealt with");
+	calls = 0;
+	waited = 0;
+	Check(RetryWhileFileIsBusy([&]() -> unsigned long
+			{ ++calls; return 5; }, pause) == 5 && calls == BusyFileAttempts &&
+		waited == (BusyFileAttempts - 1) * BusyFilePauseMilliseconds,
+		"a file that stays in use fails with the reason, after a second");
+	calls = 0;
+	waited = 0;
+	Check(RetryWhileFileIsBusy([&]() -> unsigned long
+			{ ++calls; return 183; }, pause) == 183 && calls == 1 && waited == 0,
+		"any other failure is reported at once");
+	calls = 0;
+	Check(RetryWhileFileIsBusy([&]() -> unsigned long
+			{ return ++calls == 1 ? 1176 : 2; }, pause) == 2 && calls == 2,
+		"a replacement that stopped halfway ends as a missing file, which the "
+		"caller then moves into place");
+
+#ifdef _WIN32
+	// What a virus scanner does: it opens a file in the profile for a moment.
+	// Windows then refuses to rename the folder around it.
+	const auto scan = [](const std::filesystem::path& path)
+	{
+		WriteBytes(path, {'x'});
+		return CreateFileW(path.c_str(), GENERIC_READ,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	};
+	TemporaryRoot root;
+	const std::filesystem::path plain = root.path() / "plain";
+	const std::filesystem::path renamed = root.path() / "renamed";
+	std::filesystem::create_directory(plain);
+	const HANDLE plainScanner = scan(plain / "a.sav");
+	const bool moved = MoveFileExW(plain.c_str(), renamed.c_str(), 0) != FALSE;
+	const DWORD refusal = GetLastError();
+	Check(plainScanner != INVALID_HANDLE_VALUE && !moved &&
+		IsBusyFileError(refusal), "Windows refuses with one of these numbers");
+	(void)CloseHandle(plainScanner);
+
+	DedicatedCampaignFilesystemBackend backend;
+	Check(backend.open(root.path(), "busy_profile") ==
+		DedicatedCampaignFilesystemError::None, "busy profile fixture opens");
+	const HANDLE scanner = scan(backend.profileDirectory() / "a.sav");
+	Check(scanner != INVALID_HANDLE_VALUE, "the scanner opens the file");
+	std::thread scanning([scanner] {
+		Sleep(200);
+		(void)CloseHandle(scanner);
+	});
+	const DedicatedCampaignProfileRecoveryResult recovered =
+		backend.recoverProfileForNewCampaign();
+	scanning.join();
+	Check(recovered == DedicatedCampaignProfileRecoveryResult::Ready &&
+		backend.profileDirectoryState() ==
+			DedicatedCampaignProfileDirectoryState::Empty,
+		"another program's look into the profile does not end the start");
+#endif
 }
 
 void TestSha256PaddingBoundariesAndSizeCap()
@@ -1021,6 +1090,7 @@ int main(int argc, char** argv)
 #endif
 	TestOpenAndLock();
 	TestProfilePathIdentity();
+	TestBusyFilesAreTriedAgain();
 	TestStoreRoundTripAndSha256();
 	TestImmutableCheckpointReaderAndBounds();
 	TestCheckpointReaderRejectsChangedAndUnsafeFiles();

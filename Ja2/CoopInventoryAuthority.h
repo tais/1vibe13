@@ -38,6 +38,7 @@ private:
 		std::int8_t groundLevel = -1;
 		bool groundItemsTruncated = false;
 		std::vector<CoopSession::CoopGroundItemSummary> groundItems;
+		std::uint8_t disarmPoints = 0, minesInReach = 0;
 	};
 	std::uint64_t worldGeneration_ = 0;
 	std::array<Entry, 256> entries_{};
