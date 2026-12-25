@@ -51,14 +51,14 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// checkmark over the plotted destination (mapscreen.cpp, HandleMapUI).
 	MapFoot,
 	MapConfirm,
-	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
-	MapBullseye,
 	// Stock's red cross over a soldier while aiding (HandleAidCursor).
 	AidActive,
 	// The talk cursor of the panel's Talk button, over nobody to talk to.
 	TalkNobody,
 	// Stock's wait cursor: the last order is not answered yet, so a click does nothing.
-	Waiting
+	Waiting,
+	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
+	MapBullseye
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).

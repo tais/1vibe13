@@ -152,7 +152,7 @@ void InformationBox()
 	record->prisonCount = 1; record->prisons[0].sector = 9; record->prisons[0].prisoners = {2, 0, 3};
 	lines = Box::build(*record, militia.get(), 9, false, place, words.texts);
 	CHECK(Value(lines, L"t11:") == L"9 (5/3/1)" && Value(lines, L"s4:") == L"s6" && Value(lines, L"t10:") == L"never" &&
-		Value(lines, L"t8:") == L"none" && Value(lines, L"t12:") == L"5/100" && lines[lines.size() - 6].value == L"2 officers",
+		Value(lines, L"t8:") == L"none" && Value(lines, L"t12:") == L"5/100" && lines[lines.size() - 7].value == L"2 officers",
 		"the militia by rank, the enemy's hold, no training, no facilities, the prisoners");
 
 	// With Mines on the same sector is its mine.
