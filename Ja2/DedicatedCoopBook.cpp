@@ -14,6 +14,10 @@
 
 #include "DedicatedCoopAtmosphere.h"
 
+#include "DedicatedCoopAssignments.h"
+
+#include <Multiplayer/CoopAssignments.h>
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
@@ -25,6 +29,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
 		{CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere},
+		{CoopSession::CoopBookChapter::Assignments, 250, WriteDedicatedCoopAssignments},
 	};
 	return rows;
 }
@@ -41,6 +46,8 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopSquadOrder::Pause, &RunDedicatedCoopPlayerPause},
 		{CoopSession::CoopSquadOrder::EndTurnQuietly, &RunDedicatedCoopEndTurnQuietly},
 		{CoopSession::CoopCampaignStartReadyOrder, RunDedicatedCoopReadyToLand},
+		{CoopSession::CoopAssignWorkOrder, RunDedicatedCoopAssignOrder},
+		{CoopSession::CoopAssignReplyOrder, RunDedicatedCoopAssignReply},
 	};
 	return rows;
 }

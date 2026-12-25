@@ -25,11 +25,13 @@
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
 #include <Ja2/FullEngineCoopClientMapAssignPanel.h>
+#include <Ja2/CoopClientAskBox.h>
+#include <Ja2/CoopClientAssignments.h>
 #include <Ja2/FullEngineCoopClientMapBattlePanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
-#include <Ja2/ScreenIDs.h>
+#include <Ja2/screenids.h>
 #include <Ja2/gameloop.h>
 
 #include <Tactical/Interface.h>
@@ -2285,18 +2287,22 @@ void PrintMapContract() noexcept
 
 // The MAP reply's assignment menu (S2c): the model's boxes, merc and
 // message, and what the boxes and the OK box drew last (where their lines
-// and the button are, each line's text and shading).
+// and the button are, each line's text and shading). A box the server's menu
+// opened (CoopClientAssignments.h) is known by what is drawn in its column.
 void PrintMapAssign() noexcept
 {
 	using Assign = FullEngineCoopClientMapAssign;
 	const Assign* assign = GetFullEngineCoopClientMapAssign();
 	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
 	const TacticalEntityId merc = assign != nullptr ? assign->merc() : TacticalEntityId{};
+	const Assign::Box second = assign == nullptr || assign->first() == Assign::Box::None ? Assign::Box::None :
+		assign->second() != Assign::Box::None ? assign->second() : drawn.boxes[1].kind;
+	const bool attribute = assign != nullptr && (assign->attribute() || (assign->first() != Assign::Box::None &&
+		drawn.boxes[2].kind == Assign::Box::Attribute));
 	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"message_squad\":%u,"
 		"\"message_value\":%u,\"message_fee\":%u,\"merc\":[%u,%u],\"frames\":%llu,\"boxes\":[",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->first()) : 0u),
-		unsigned(assign != nullptr ? static_cast<unsigned>(assign->second()) : 0u),
-		assign != nullptr && assign->attribute() ? "true" : "false",
+		static_cast<unsigned>(second), attribute ? "true" : "false",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u),
 		unsigned(assign != nullptr ? assign->messageSquad() : 0u),
 		unsigned(assign != nullptr ? assign->messageValue() : 0u),
@@ -2332,7 +2338,15 @@ void PrintMapAssign() noexcept
 	// The buttons' words as drawn (S4c: OK, or Continue and Stop).
 	PrintAsciiField("label", drawn.labels[0].data());
 	PrintAsciiField("label_no", drawn.labels[1].data());
-	std::printf("}");
+	// A question of stock's about assignments (CoopClientAssignments.h), over the map or the sector.
+	const CoopClientAskDrawn& ask = GetCoopClientAssignmentAskDrawn();
+	std::printf(",\"ask\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d],\"buttons\":[", ask.shown ? "true" : "false",
+		static_cast<int>(ask.x), static_cast<int>(ask.y), static_cast<int>(ask.width), static_cast<int>(ask.height));
+	for (std::size_t button = 0; button < ask.buttons && button < ask.buttonX.size(); ++button)
+		std::printf("%s[%d,%d,%d,%d]", button ? "," : "", static_cast<int>(ask.buttonX[button]), static_cast<int>(ask.buttonY),
+			static_cast<int>(ask.buttonWidth), static_cast<int>(ask.buttonHeight));
+	std::printf("],\"list\":[%d,%d,%d,%d]}}", static_cast<int>(ask.listX), static_cast<int>(ask.listY),
+		static_cast<int>(ask.listWidth), static_cast<int>(ask.rows));
 }
 
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept

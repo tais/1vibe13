@@ -8201,7 +8201,8 @@ require_ordered_fragments(coop_map_assign_panel_source
   "box.render(&message);"
   "(column > 0 && Drawn.boxes[column - 1].kind == Box::None))"
   "x = before.x + before.width;"
-  "y = before.y + (column == 1 ? before.lineHeight * view->parentLine : 0);"
+  "y = before.y + (column == 1 ? before.lineHeight * view->parentLine :"
+  "column == 3 ? before.lineHeight * FullEngineCoopClientMapAssign::Facility : 0);"
   "popup.centred = box->kind != FullEngineCoopClientMapAssign::Box::Squad;"
   "Boxes[column].render(&popup);"
   "for (std::size_t column = Boxes.size(); column-- > 0;)"
@@ -10435,6 +10436,7 @@ require_ordered_fragments(coop_campaign_box_handler
   "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
+  "if (CoopClientAssignmentAsks())" "${coop_campaign_box_hold}" "while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);"
   "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_campaign_box_controller)
 extract_brace_bounded_slice(coop_campaign_box_controller "void FullEngineCoopClientController::hold(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
@@ -10844,6 +10846,35 @@ require_ordered_fragments(coop_squad_orders_source
   "view.controls(id) ? ResolveJa2TacticalEntity(id) : nullptr;"
   "TacticalActor* const merc = OwnMerc(view, id);"
   "host->orderOneOfMany(view.player, member.id, payload);")
+# Stock's assignment menu in full. The server checks an order again before it carries it
+# out, tells the price before anything changes, and reads stock's reasons instead of
+# opening the box; the client only shows the lines it was sent.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAssignments.cpp" coop_assignments_source)
+require_ordered_fragments(coop_assignments_source
+  "The server must check an assignment order with stock's rules before it changes the merc"
+  "CoopBookAnswer WorkAtFacility(TacticalActor& merc, const CoopAssignOrder& order)"
+  "DedicatedCoopBoxCapture box;"
+  "if (!CanCharacterFacilityWithErrorReport("
+  "if (!IsOutstandingFacilityDebtWithErrorReport())"
+  "if (order.agreed != static_cast<std::uint32_t>(perHour) + 1)"
+  "(void)RemoveCharacterFromSquads(&merc);"
+  "CoopBookAnswer RunDedicatedCoopAssignOrder("
+  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "CarryOut(*merc, order);")
+file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_box_capture_source)
+require_ordered_fragments(coop_box_capture_source
+  "A box whose words belong to a player's order must not open on the server"
+  "INT32 DoMessageBox("
+  "if ( CaptureDedicatedCoopBox( zString, usFlags ) )"
+  "if (IsDedicatedCoopProcess())")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientAssignments.cpp" coop_client_assignments_source)
+foreach(coop_client_assignment_rule IN ITEMS "SetSoldierAssignment" "ChangeSoldiersAssignment" "CanCharacter" "ghAssignmentBox")
+  string(FIND "${coop_client_assignments_source}" "${coop_client_assignment_rule}" coop_client_assignment_decides)
+  if(NOT coop_client_assignment_decides EQUAL -1)
+    message(FATAL_ERROR "The client must show the server's assignment menu, not work it out: ${coop_client_assignment_rule}")
+  endif()
+endforeach()
 
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
@@ -14028,9 +14059,9 @@ string(REGEX MATCHALL "while[ \t\r\n]*[(]DequeueEvent[(]&event[)][)]"
   "${dedicated_live_client_screen_code}")
 list(LENGTH dedicated_live_client_screen_fifo_drains
   dedicated_live_client_screen_fifo_drain_count)
-if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 6)
+if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 7)
   message(FATAL_ERROR
-    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, battle-notice and presentation states")
+    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, assignment question, battle-notice and presentation states")
 endif()
 foreach(dedicated_live_client_retirement_ui_test_contract IN ITEMS
     "TestRetirementConfirmationRequiresReleaseAndSecondPress()"
