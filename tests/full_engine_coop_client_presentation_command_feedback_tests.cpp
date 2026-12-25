@@ -480,6 +480,21 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 		words(ReceiptReason::GameplayRejected, {0, true, false}) == "Command rejected: gameplay rejected" &&
 		words(ReceiptReason::TurnMismatch, {9, true, true}) == "Command rejected: turn mismatch",
 		"an order during a shot says to wait, a walk to loot too");
+	const auto stockFor = [&](ReceiptReason reason, const LaneOrder& order) {
+		LaneLine answer = sentinel;
+		return BuildFullEngineCoopClientReceiptLaneLine(current, true,
+			Receipt(12, 9, ReceiptStatus::Rejected, reason), LaneMark{}, order, answer) ? answer.stock
+				: FullEngineCoopClientReceiptStockLine::None;
+	};
+	using Stock = FullEngineCoopClientReceiptStockLine;
+	CHECK(stockFor(ReceiptReason::GameplayRejected, {0, false, false, true}) == Stock::Unavailable &&
+		stockFor(ReceiptReason::GameplayRejected, {9, false, true, true}) == Stock::Unavailable,
+		"an order for a merc who is down says so, during a shot and for a walk to loot too");
+	CHECK(stockFor(ReceiptReason::GameplayRejected, {0, true, false, true}) == Stock::None &&
+		words(ReceiptReason::GameplayRejected, {0, true, true, true}) == "Wait until the shot is over." &&
+		stockFor(ReceiptReason::TurnMismatch, {0, false, false, true}) == Stock::None &&
+		stockFor(ReceiptReason::NotEnoughPoints, {0, false, false, true}) == Stock::NotEnoughPoints,
+		"somebody who is down can still end the turn, and the other refusals keep their own words");
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(current, true,
 			Receipt(12, 9, ReceiptStatus::Rejected, ReceiptReason::DoorLocked),
 			LaneMark{}, LaneOrder{}, line) && SameLane(line, sentinel),

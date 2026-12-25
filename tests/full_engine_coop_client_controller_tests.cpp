@@ -1146,6 +1146,34 @@ void TestWhyNoOrderGoes()
 		FullEngineCoopClientOrderRefusalWords(Refusal::None) == nullptr, "stock's lines are the Screen's");
 }
 
+// Stock's keys that open something with any cursor up, and no other.
+void TestKeysThatWorkOverACursor()
+{
+	for (std::uint32_t key = 0; key < 512; ++key)
+	{
+		const bool letter = key == 'a' || key == 'A' || key == 'j' || key == 'J' || key == 'x' || key == 'X';
+		CHECK(FullEngineCoopClientKeyWorksOverCursor(key, true) == (letter || key == 'm') &&
+			FullEngineCoopClientKeyWorksOverCursor(key, false) == (key == 'm'),
+			"M goes to the map, and Alt with A, J or X bandages, hands over or leaves");
+	}
+	// What the Screen does with such a key: the cursor goes, chosen or hovered.
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{5, 1}};
+	const TacticalWorldSnapshot snapshot = Snapshot();
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	for (const bool hovered : {true, false})
+	{
+		CHECK(controller.beginActionCursor(view, Cursor::Fire, hovered) && controller.targetingAttack() &&
+			controller.actionCursorByHover() == hovered, "only the mouse's own cursor counts as hovered");
+		controller.cancelActionCursor();
+		CHECK(!controller.targetingAttack() && !controller.actionCursorByHover() &&
+			controller.actionCursor() == Cursor::None, "nothing of the cursor is left");
+	}
+}
+
 // The gun cursor on somebody who is no enemy: the queen is neutral to the game.
 void TestAttackClickOnOtherPeople()
 {
@@ -3032,6 +3060,7 @@ int main()
 	TestRemainingTypedActions();
 	TestEndTurnWithTheSelectedMercDown();
 	TestWhyNoOrderGoes();
+	TestKeysThatWorkOverACursor();
 	TestAttackClickOnOtherPeople();
 	TestWhyNoAidStarts();
 	TestItemsThatStay();

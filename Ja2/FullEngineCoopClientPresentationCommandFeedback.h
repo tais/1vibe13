@@ -167,7 +167,8 @@ enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
 	NotEnoughPoints,   // TacticalStr[NOT_ENOUGH_APS_STR]
 	NoStanceChange,    // TacticalStr[CANNOT_STANCE_CHANGE_STR], the merc's name
 	NoPath,            // TacticalStr[NO_PATH], also for a walk to loot nobody can get beside
-	NoRoomToFire       // pMessageStrings[MSG_CANT_FIRE_HERE]
+	NoRoomToFire,      // pMessageStrings[MSG_CANT_FIRE_HERE]
+	Unavailable        // TacticalStr[MERC_IS_UNAVAILABLE_STR], the merc's name
 };
 
 // What the client knows about the refused order, for the reasons that mean
@@ -177,6 +178,7 @@ struct FullEngineCoopClientReceiptLaneOrder
 	std::uint64_t lootWalk = 0; // the command of the last walk to loot, 0 for none
 	bool endsTurn = false;      // the last order was the end of the turn
 	bool shotRunning = false;   // the server still carries out a shot (commandsBlocked)
+	bool mercDown = false;      // the selected merc lies unconscious, or is dead
 };
 
 struct FullEngineCoopClientReceiptLaneLine
@@ -202,8 +204,9 @@ struct FullEngineCoopClientReceiptLaneLine
 // door menu answers it), an ended session, and a refusal already shown. The
 // words are plain ones where the order says what went wrong (an end of turn
 // while somebody moves, any order during a shot, items that changed meanwhile),
-// else the strip's (ReasonText). A walk to loot refused by the game itself means
-// that nobody can stand where it is taken from.
+// else the strip's (ReasonText). An order the game itself refused to a merc who is
+// down says that the merc is unavailable; a walk to loot, that nobody can stand
+// where it is taken from.
 bool BuildFullEngineCoopClientReceiptLaneLine(
 	const CoopSession::CoopTacticalStateIdentity& current, bool hasReceipt,
 	const CoopSession::CoopTacticalIntentReceipt& receipt,

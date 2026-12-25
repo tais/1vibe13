@@ -50,6 +50,14 @@ inline const wchar_t* FullEngineCoopClientOrderRefusalWords(FullEngineCoopClient
 		refusal == FullEngineCoopClientOrderRefusal::ShotRunning ? L"Wait until the shot is over." : nullptr;
 }
 
+// Stock's keys that work whatever the cursor is: M, Alt+A, Alt+J and Alt+X. An
+// action cursor goes first, as with Esc.
+inline constexpr bool FullEngineCoopClientKeyWorksOverCursor(std::uint32_t key, bool alt) noexcept
+{
+	return key == 'm' ||
+		(alt && (key == 'a' || key == 'A' || key == 'j' || key == 'J' || key == 'x' || key == 'X'));
+}
+
 // Stock's OUR_TEAM and MILITIA_TEAM (Overhead Types.h; the Screen checks them).
 inline constexpr std::uint8_t FullEngineCoopClientOwnTeam = 0;
 inline constexpr std::uint8_t FullEngineCoopClientMilitiaTeam = 3;
