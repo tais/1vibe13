@@ -47,6 +47,7 @@
 #include "LogicalBodyTypes/AbstractXMLLoader.h"
 #include "MemMan.h"
 #include "Music Control.h"
+#include "Timer Control.h"
 #include "Map Screen Helicopter.h"
 #include "Render Dirty.h"
 #include "SaveSerializer.h"
@@ -2845,7 +2846,8 @@ int main()
 		"audio lifecycle fixture is written through VFS");
 	Check(InitializeSoundManager(), "sound manager initializes transactionally");
 	std::filesystem::create_directories(root / "MUSIC", error);
-	Check(storage.writeAll("MUSIC/menumix1.wav", MakeSilentWav()),
+	Check(storage.writeAll("MUSIC/menumix1.wav", MakeSilentWav()) &&
+		storage.writeAll("MUSIC/Tactical_00.wav", MakeSilentWav()),
 		"music lifecycle fixture is written through VFS");
 	InitializeMusicLists();
 	std::size_t musicEntries = 0;
@@ -2961,6 +2963,17 @@ int main()
 		firstMusicHandle != replacementMusicHandle && IsMusicPlaying() &&
 		GetMusicHandle() == replacementMusicHandle,
 		"stale music completion callbacks cannot retire replacement playback");
+	// Another mode while a song plays: the old song fades away and reports no end, and
+	// the new mode's song must follow all the same.
+	const bool modeChanged = SetMusicMode(MUSIC_TACTICAL_NOTHING);
+	for (int step = 0; step < 300 && GetMusicHandle() == replacementMusicHandle; ++step)
+	{
+		ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);
+		MusicPoll(FALSE);
+	}
+	Check(modeChanged && IsMusicPlaying() && GetMusicHandle() != NO_SAMPLE &&
+		GetMusicHandle() != replacementMusicHandle,
+		"a new music mode's song follows the old one's fade");
 	ShutdownMusicLists();
 	SoundServiceStreams();
 	Check(!IsMusicPlaying() && GetMusicHandle() == NO_SAMPLE,
