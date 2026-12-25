@@ -6844,7 +6844,8 @@ require_ordered_fragments(coop_hover_policy_source
   "(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;"
   "terrainHeight - actor.presentation.heightAdjustment + transform.renderHeight;"
   "if (!IsFullEngineCoopClientDrawnActor(actor, snapshot.dimensions()) ||"
-  "!body.contains(mouseX, mouseY) || (best && body.footY <= bestBody.footY))"
+  "!body.contains(mouseX, mouseY) ||"
+  "(best && (big != bestBig ? big : body.footY <= bestBody.footY)))"
   "candidate.name = best->presentation.displayNameUtf16;")
 foreach(coop_hover_policy_forbidden IN ITEMS
     "FindSoldier" "MercPtrs" "GetSoldier(" "gusSelectedSoldier" "DrawSelectedUIAboveGuy(")
@@ -10574,12 +10575,16 @@ require_ordered_fragments(coop_book_runtime_code
   "The runtime must publish the shared book after the orders of the frame and answer every order"
   "bool publishBook() noexcept"
   "book.publish(bookView(ready[i]), transport, sessionEpoch, now, DedicatedCoopBookChapters(),"
+  "waiting + size > MostWaitingBytes) return false;"
   "bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept"
   "const bool mayRun = !selfRetirementActive &&"
-  "DedicatedCoopBookOrders(), mayRun))"
+  "DedicatedCoopBookChapters(), DedicatedCoopBookOrders(), mayRun)"
   "if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::BookOrder)"
   "if (!handleBookOrder(message)) return false;"
+  "book.forget(selfRetirement.peerIdentity);"
   "book.clear();"
+  "listenerStarted = tactical->listener.start(configuration);"
+  "book.linesGone();"
   "!pumpCampaignInboundAndOutbound(runtime))"
   "!publishBook())")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopBookServer.h" coop_book_server_source)
@@ -10588,7 +10593,8 @@ require_ordered_fragments(coop_book_server_source
   "if (!DecodeCoopBookOrder(bytes, size, order) || order.sessionEpoch != sessionEpoch) return false;"
   "if (!reader || !reader->orders.take(order)) return true;"
   "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
-  "reader->orders.answer(order, std::move(answer));")
+  "reader->orders.answer(order, std::move(answer));"
+  "std::fill(reader->written.begin(), reader->written.end(), std::uint64_t{0});")
 
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with

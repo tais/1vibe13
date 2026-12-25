@@ -547,6 +547,11 @@ DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t decisi
 	return Result::Applied;
 }
 
+bool DedicatedCoopArrivalBattleMustWait() noexcept
+{
+	return gfProcessingGameEvents || !IsDedicatedCoopStarterMissionMapReady() || GetPendingNewScreen() == MSG_BOX_SCREEN;
+}
+
 DedicatedCoopArrivalPrepareResult PrepareDedicatedCoopArrivalBattle(std::uint64_t decision,
 	NativePreBattlePreparation& output) noexcept
 {
@@ -562,8 +567,10 @@ DedicatedCoopArrivalPrepareResult PrepareDedicatedCoopArrivalBattle(std::uint64_
 		bound->battleStage_ = CoopSession::CoopCampaignArrivalStage::Unsupported;
 		return result;
 	};
-	if (gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds ||
-		!IsDedicatedCoopStarterMissionMapReady() || GetPendingNewScreen() == MSG_BOX_SCREEN || gfPreBattleInterfaceActive || gfTacticalTraversal)
+	// These pass by themselves within a few frames (the server answers its own
+	// boxes), and the battle is asked about again then.
+	if (DedicatedCoopArrivalBattleMustWait()) return Result::NativeContextUnavailable;
+	if (GetWorldTotalSeconds() != pending.worldSeconds || gfPreBattleInterfaceActive || gfTacticalTraversal)
 		return unavailable(Result::NativeContextUnavailable);
 	CoopSession::CoopCampaignGroups groups;
 	if (CaptureDedicatedCoopCampaignGroups(groups)) return unavailable(Result::GroupChanged);

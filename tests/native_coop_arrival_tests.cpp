@@ -744,21 +744,24 @@ int main(int argc, char** argv)
 			for (unsigned fault = 0; fault < 7; ++fault)
 			{
 				if (fault == 0) gfProcessingGameEvents = TRUE;
-				if (fault == 1) group.next = &group;
-				if (fault == 2) SectorInfo[SECTOR(10, 1)].ubTroopsInBattle = 1;
+				if (fault == 1) SetPendingNewScreen(MSG_BOX_SCREEN);
+				if (fault == 2) gfTacticalTraversal = TRUE;
 				if (fault == 3) gfPreBattleInterfaceActive = TRUE;
 				if (fault == 4) RestoreJa2CampaignClock(pending.worldSeconds + 1, pending.worldSeconds + 1);
 				if (fault == 5) group.ubSectorX = 11;
-				if (fault == 6) SetPendingNewScreen(MSG_BOX_SCREEN);
+				if (fault == 6) group.next = &group;
 				CHECK(PrepareDedicatedCoopArrivalBattle(pending.id, report) != Prepared::Prepared && SamePreparation(report, untouched) &&
 					!state.preparedBattle() && !IsHeadlessPreBattleActive() && actor.assignment().isAsleep() &&
 					GetGameSimulationRandomSource()->checkpoint() == beforePrepare,
 					"invalid preparation is side-effect-free before native wake/RNG/publication");
-				CHECK(state.captureObservation(observation) && observation.stage == ObservationStage::Unsupported &&
-					!observation.nativeEnterSector, "a refused preparation is not presented as a battle still loading");
-				CHECK(!DedicatedCoopArrivalsSavable(), "a battle co-op cannot offer is not saved: the save before it is the way out");
+				// The first two pass by themselves, and the battle is asked about again.
+				CHECK(state.captureObservation(observation) && !observation.nativeEnterSector &&
+					observation.stage == (fault < 2 ? ObservationStage::Pending : ObservationStage::Unsupported),
+					"a refused preparation is not presented as a battle still loading, a notice in the way is");
+				CHECK(DedicatedCoopArrivalsSavable() == (fault < 2),
+					"a battle co-op cannot offer is not saved: the save before it is the way out");
 				gfProcessingGameEvents = FALSE; group.next = (ambush || deployment || scout) ? &later : nullptr;
-				SectorInfo[SECTOR(10, 1)].ubTroopsInBattle = 0; gfPreBattleInterfaceActive = FALSE;
+				gfTacticalTraversal = FALSE; gfPreBattleInterfaceActive = FALSE;
 				RestoreJa2CampaignClock(pending.worldSeconds, pending.worldSeconds); group.ubSectorX = 10;
 				SetPendingNewScreen(NO_PENDING_SCREEN);
 			}
@@ -799,8 +802,11 @@ int main(int argc, char** argv)
 			}
 			else
 			{
+				// Left over from a battle that is over: no sector is loaded.
+				SectorInfo[SECTOR(10, 1)].ubTroopsInBattle = 1;
 				CHECK(PrepareDedicatedCoopArrivalBattle(pending.id, report) == Prepared::Prepared && state.preparedBattle() &&
 					IsHeadlessPreBattleActive() && !actor.assignment().isAsleep(), "one native preparation wakes mercs without screen widgets");
+				CHECK(!SectorInfo[SECTOR(10, 1)].ubTroopsInBattle, "nobody counts as in a battle that is not there");
 				if (!state.preparedBattle()) return 1;
 				if (saved)
 				{

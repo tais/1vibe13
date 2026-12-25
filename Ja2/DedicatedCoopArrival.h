@@ -218,6 +218,9 @@ void DeferDedicatedCoopLandingBattle(const CampaignAimArrivalRequest& request,
 // Replies never resume time, choose a battle result or rebuild a multi-leg path.
 DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t decision,
 	DedicatedCoopArrivalReply reply) noexcept;
+// Something that passes by itself stands in the way of the preparation below:
+// the events of the same minute, or a box the server is about to answer.
+bool DedicatedCoopArrivalBattleMustWait() noexcept;
 // Internal exact-once native battle preparation. No battle choice, world load,
 // time resume, peer authority or output publication on failure. A valid retry
 // returns the cached result without repeating native RNG/morale/wake effects.
