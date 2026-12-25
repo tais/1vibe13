@@ -13396,9 +13396,9 @@ string(REGEX MATCHALL "while[ \t\r\n]*[(]DequeueEvent[(]&event[)][)]"
   "${dedicated_live_client_screen_code}")
 list(LENGTH dedicated_live_client_screen_fifo_drains
   dedicated_live_client_screen_fifo_drain_count)
-if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 6)
+if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 7)
   message(FATAL_ERROR
-    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, battle-notice and presentation states")
+    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, vehicle question, battle-notice and presentation states")
 endif()
 foreach(dedicated_live_client_retirement_ui_test_contract IN ITEMS
     "TestRetirementConfirmationRequiresReleaseAndSecondPress()"

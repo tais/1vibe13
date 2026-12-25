@@ -291,7 +291,9 @@ CoopVehicleRefusal BoardDedicatedCoopVehicle(TacticalEntityId identity, std::uin
 		merc->assignment().current() == ASSIGNMENT_POW || SPY_LOCATION(merc->assignment().current()) ||
 		merc->deployment().isBetweenSectors() || merc->deployment().sectorZ() != 0) return Refusal::MercUnavailable;
 	const INT8 before = merc->assignment().current();
-	if (before == VEHICLE && merc->deployment().vehicleId() == vehicle) return Refusal::None;
+	// A merc keeps the number of a vehicle that is gone until somebody gives them other work.
+	if (before == VEHICLE && merc->deployment().vehicleId() == vehicle)
+		return VehicleIdIsValid(vehicle) ? Refusal::None : Refusal::OutOfReach;
 	// CanCharacterVehicle: nobody climbs out of the helicopter over enemies.
 	if (before == VEHICLE && merc->deployment().vehicleId() == iHelicopterVehicleId &&
 		NumNonPlayerTeamMembersInSector(merc->deployment().sectorX(), merc->deployment().sectorY(), ENEMY_TEAM) > 0)

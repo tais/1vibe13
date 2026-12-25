@@ -57,6 +57,7 @@
 #include "Vehicles.h"
 #include "World Tile Map.h"
 #include "worlddef.h"
+#include "worldman.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <vfs/Core/vfs_init.h>
 #include <cstdio>
@@ -220,6 +221,7 @@ int InSector()
 	CHECK(AllocateWorldTileMap(static_cast<UINT32>(WORLD_MAX)), "a sector is loaded");
 	SetJa2TacticalWorldSector(9, 1, 0);
 	NotifyJa2TacticalWorldLoaded(1);
+	InitRenderParams(0);
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
 	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
 	CHECK(gubWorldMovementCosts != nullptr && InitPathAI(), "stock looks for ways");
@@ -254,6 +256,10 @@ int InSector()
 		actor.fireControl().selectBarrelMode(1);
 	};
 	place(merc, middle - 8); place(other, middle + 8); place(car, middle);
+	STRUCTURE there{};
+	there.fFlags = STRUCTURE_PERSON; there.usStructureID = car.identity().id().i; there.sGridNo = middle;
+	gpWorldLevelData[middle].pStructureHead = &there;
+	CHECK(WhoIsThere2(middle, FIRST_LEVEL) == car.identity().id(), "the car takes its tile");
 	const auto page = [&] { return Page()->find(static_cast<std::uint8_t>(hummer))->riders; };
 	std::uint64_t frame = 0;
 	using Use = AuthoritativeVehicleUse;
@@ -271,11 +277,14 @@ int InSector()
 	SetFactTrue(FACT_OK_USE_HUMMER);
 	CHECK(!ready(id, Use::Leave, 0) && !ready(id, Use::Seat, 1), "nobody leaves a car or changes seats from outside");
 	CHECK(!ready(id, Use::Enter, 3), "nor sits on a seat it does not have");
-	CHECK(ready(id, Use::Enter, 0) && run(), "a click from afar");
+	CHECK(ready(id, Use::Enter, 0), "a click from afar");
+	CHECK(run(), "is an order");
 	CHECK(merc.pendingAction().action() == MERC_ENTER_VEHICLE && merc.pendingAction().secondaryData() == INT32(body.slot) &&
 		merc.runtime().pendingAction.targetIncarnation == body.incarnation && merc.pathing().pathSize() != 0 &&
 		(merc.status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0, "sends the merc there, with the seat waiting");
+	CHECK(merc.pathing().finalDestinationGrid() != middle, "beside it, not into it");
 	CHECK(!ready(id, Use::Enter, 0), "and one walk is enough");
+	if (failures) return 1;
 
 	place(merc, merc.pathing().finalDestinationGrid());
 	merc.pathing().pathIndex() = merc.pathing().pathSize() = 0;
@@ -316,7 +325,6 @@ int InSector()
 	{
 		[[maybe_unused]] auto screen = OverrideCurrentScreen(GAME_SCREEN);
 		RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
-		InitRenderParams(0);
 		const INT32 door = merc.position().gridNo();
 		while (edge < WORLD_MAX && !(GridNoOnVisibleWorldTile(edge) && GridNoNearSectorExitEdge(edge, EAST_STRATEGIC_MOVE))) ++edge;
 		DedicatedCoopExitGridPlan plan;
@@ -356,6 +364,7 @@ int InSector()
 			"the car leaves the field with its rider; whoever got out fights on");
 		gTacticalStatus.fEnemyInSector = FALSE;
 	}
+	gpWorldLevelData[middle].pStructureHead = nullptr;
 	ShutDownPathAI();
 	MemFree(gubWorldMovementCosts);
 	gubWorldMovementCosts = nullptr;
@@ -465,8 +474,9 @@ int Debt()
 	const auto gone = Page();
 	CHECK(!gone->helicopter.owned && gone->vehicles.empty() && DedicatedCoopHelicopterGrounded() == CoopHelicopterGrounded::Unavailable,
 		"shot down, it is on no page");
-	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {13, 3}}, stale) == CoopVehicleRefusal::Grounded &&
-		BoardDedicatedCoopVehicle(id, static_cast<std::uint8_t>(helicopter)) == CoopVehicleRefusal::OutOfReach, "and takes no orders");
+	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {13, 3}}, stale) == CoopVehicleRefusal::Grounded, "it flies nowhere");
+	CHECK(merc.assignment().current() == VEHICLE && BoardDedicatedCoopVehicle(id, static_cast<std::uint8_t>(helicopter)) == CoopVehicleRefusal::OutOfReach,
+		"and nobody who just got out of it counts as aboard");
 	return 0;
 }
 
