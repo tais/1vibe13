@@ -44,26 +44,6 @@ constexpr std::array<Section, 6> LayerSections{{
 	Section::Roofs,
 	Section::OnRoofs}};
 
-// A door or crate as it stands now. Its change throws the structure away before
-// it looks for room for the other one, and leaves the picture with the old name.
-class StandingPiece
-{
-public:
-	explicit StandingPiece(STRUCTURE& piece) noexcept :
-		reference_(piece.pDBStructureRef), picture_(FindLevelNodeBasedOnStructure(piece.sGridNo, &piece)),
-		grid_(piece.sGridNo), level_(static_cast<INT8>(piece.sCubeOffset / PROFILE_Z_SIZE)) {}
-	// Without a picture nothing was changed.
-	void putBack() const noexcept
-	{
-		if (picture_ != nullptr && !AddStructureToWorld(grid_, level_, reference_, picture_)) picture_->pStructureData = nullptr;
-	}
-private:
-	DB_STRUCTURE_REF* const reference_;
-	LEVELNODE* const picture_;
-	const INT32 grid_;
-	const INT8 level_;
-};
-
 bool SameDimensions(const TacticalWorldDimensions& left,
 	const TacticalWorldDimensions& right) noexcept
 {
@@ -700,17 +680,20 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 		if (door.container ? !IsWorkingContainer(piece) :
 			piece == nullptr || FindBaseStructure(piece) != piece || piece->pDBStructureRef == nullptr ||
 			piece->pDBStructureRef->pDBStructure == nullptr) continue;
-		const StandingPiece was(*piece);
 		if (((piece->fFlags & STRUCTURE_OPEN) != 0) != door.open)
 		{
 			if (!door.container && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			DB_STRUCTURE_REF* const was = piece->pDBStructureRef;
+			const INT8 level = static_cast<INT8>(piece->sCubeOffset / PROFILE_Z_SIZE);
+			LEVELNODE* const drawn = FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+			if (drawn == nullptr) continue;
 			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);
 			if (piece == nullptr)
 			{
 				// Something this map still has stands in its way. That is no reason to
 				// lose the whole sector: it stays as it was, and the next snapshot tries
-				// again.
-				was.putBack();
+				// again. The change has thrown its structure away already.
+				if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;
 				continue;
 			}
 			SetRenderFlags(RENDER_FLAG_FULL);

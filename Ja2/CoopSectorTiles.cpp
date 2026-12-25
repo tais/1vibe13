@@ -13,20 +13,14 @@ namespace
 {
 using CoopSession::CoopSectorLayer;
 
-// An open crate's step back to its shut picture, or 0.
-INT8 StepToShutPicture(const LEVELNODE& node) noexcept
-{
-	const STRUCTURE* const piece = node.pStructureData;
-	return IsWorkingContainer(piece) && (piece->fFlags & STRUCTURE_OPEN) != 0 ?
-		piece->pDBStructureRef->pDBStructure->bPartnerDelta : INT8{0};
-}
-
-// The same for any node of a tile. One can still name a structure that stock has
-// thrown away, so only what stands on the tile is looked at.
+// An open crate's step back to its shut picture, or 0. The crate is looked up on
+// its tile: a node can still name a structure that stock has thrown away.
 INT8 StepToShutPicture(std::int32_t grid, const LEVELNODE& node) noexcept
 {
-	return node.pStructureData != nullptr && FindStructure(grid, STRUCTURE_OPENABLE) == node.pStructureData ?
-		StepToShutPicture(node) : INT8{0};
+	if (node.pStructureData == nullptr) return 0;
+	const STRUCTURE* const piece = FindStructure(grid, STRUCTURE_OPENABLE);
+	return piece == node.pStructureData && IsWorkingContainer(piece) && (piece->fFlags & STRUCTURE_OPEN) != 0 ?
+		piece->pDBStructureRef->pDBStructure->bPartnerDelta : INT8{0};
 }
 }
 
