@@ -10606,7 +10606,7 @@ require_ordered_fragments(coop_sector_picture_capture_code
   "(level == 0 && OutOfSight(grid))) continue;"
   "if (!body.fActivated || def.bVisible != 1 ||"
   "item.fExists && item.bVisible == VISIBLE && !(item.usFlags & WORLD_ITEM_DONTRENDER)"
-  "SetWorldMapReadObserver(&RememberMapFile);")
+  "SetWorldMapReadObserver(&RememberDedicatedCoopSectorMap);")
 foreach(coop_sector_picture_mutator IN ITEMS
     "ubExtFlags[level] |=" "uiFlags |=" "uiFlags &=" "AddSmokeEffectToTile" "RemoveSmokeEffectFromTile" "AddRottingCorpse"
     "RemoveCorpse" "AddItemToPool" "RemoveItemFromPool" "ToTail(" "ToHead(" "Random(" "#include \"Text.h\"")
@@ -22839,7 +22839,6 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopExitGridsMessageName"
     "CoopRevealedRoomsMessageName"
     "CoopLampsMessageName"
-    "CoopSectorPageMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
@@ -22864,9 +22863,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 28)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 27)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-eight inbound handlers")
+    "Co-op client transport must register exactly twenty-seven inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither

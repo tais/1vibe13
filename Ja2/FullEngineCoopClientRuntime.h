@@ -164,8 +164,6 @@ struct FullEngineCoopClientPresentationView
 	// The lamps that burn in the server's world, set under the same conditions.
 	// Null: the light stays as it is.
 	const CoopSession::CoopLamps* lamps = nullptr;
-	// What that world looks like now where that is not its map file, likewise.
-	const CoopSession::CoopSectorPictureStore* sectorPicture = nullptr;
 	std::array<TacticalEntityId,
 		CoopSession::MaximumCoopTacticalAssignedActors> assignedActors{};
 	std::size_t assignedActorCount = 0;

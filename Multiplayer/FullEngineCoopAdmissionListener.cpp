@@ -7,7 +7,6 @@
 #include "CoopExitGrids.h"
 #include "CoopRevealedRooms.h"
 #include "CoopLamps.h"
-#include "CoopSectorPicture.h"
 #include "CoopCampaignTeam.h"
 #include "CoopCampaignMap.h"
 
@@ -112,8 +111,6 @@ bool ValidOutboundMessage(
 	if (std::strcmp(name, CoopLampsMessageName) == 0)
 		return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&
 			(size - CoopLampsHeaderWireSize) % CoopLampsUnitWireSize == 0;
-	if (std::strcmp(name, CoopSectorPageMessageName) == 0)
-		return size >= CoopSectorPageHeaderWireSize && size <= MaximumCoopSectorPageWireSize;
 	if (std::strcmp(name, CoopTacticalPreviewResultMessageName) == 0)
 		return size == CoopTacticalPreviewResultWireSize;
 	if (std::strcmp(name, CoopCampaignTravelPreviewResultMessageName) == 0)

@@ -460,12 +460,6 @@ void FullEngineCoopClientTransport::HandleRevealedRooms(
 	QueueFromCallback(message, context, InboundKind::RevealedRooms);
 }
 
-void FullEngineCoopClientTransport::HandleSectorPage(
-	ja2::mp::net::SdlNetMessage* message, void* context)
-{
-	QueueFromCallback(message, context, InboundKind::SectorPage);
-}
-
 void FullEngineCoopClientTransport::HandleLamps(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -718,8 +712,6 @@ FullEngineCoopClientResult FullEngineCoopClientTransport::deliver(
 			return client_->receiveRevealedRooms(message.bytes.data(), message.size);
 		case InboundKind::Lamps:
 			return client_->receiveLamps(message.bytes.data(), message.size);
-		case InboundKind::SectorPage:
-			return client_->receiveSectorPage(message.bytes.data(), message.size);
 		case InboundKind::TacticalPreviewResult:
 			return client_->receiveTacticalPreviewResult(message.bytes.data(), message.size);
 		case InboundKind::TravelPreviewResult:
@@ -875,8 +867,6 @@ bool FullEngineCoopClientTransport::registerMessages() noexcept
 				&FullEngineCoopClientTransport::HandleRevealedRooms, this) &&
 			transport_->RegisterMessage(CoopLampsMessageName,
 				&FullEngineCoopClientTransport::HandleLamps, this) &&
-			transport_->RegisterMessage(CoopSectorPageMessageName,
-				&FullEngineCoopClientTransport::HandleSectorPage, this) &&
 			transport_->RegisterMessage(CoopTacticalPreviewResultMessageName,
 				&FullEngineCoopClientTransport::HandleTacticalPreviewResult, this) &&
 			transport_->RegisterMessage(CoopCampaignTravelPreviewResultMessageName,
@@ -950,8 +940,6 @@ bool FullEngineCoopClientTransport::validInbound(
 		case InboundKind::Lamps:
 			return size >= CoopLampsHeaderWireSize && size <= MaximumCoopLampsWireSize &&
 				(size - CoopLampsHeaderWireSize) % CoopLampsUnitWireSize == 0;
-		case InboundKind::SectorPage:
-			return size >= CoopSectorPageHeaderWireSize && size <= MaximumCoopSectorPageWireSize;
 		case InboundKind::TacticalPreviewResult:
 			return size == CoopTacticalPreviewResultWireSize;
 		case InboundKind::TravelPreviewResult:

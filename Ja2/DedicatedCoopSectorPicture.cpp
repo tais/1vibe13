@@ -37,28 +37,6 @@ std::uint64_t LayerNumber(const CoopSectorLayerPictures& pictures, std::size_t c
 	return number;
 }
 
-void RememberMapFile()
-{
-	mapFileTiles.clear();
-	mapFileRows = mapFileColumns = 0;
-	try
-	{
-		CoopSectorLayerPictures pictures{};
-		std::vector<std::uint64_t> tiles;
-		tiles.reserve(static_cast<std::size_t>(WORLD_MAX) * CoopSectorLayers);
-		for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
-			for (std::size_t layer = 0; layer < CoopSectorLayers; ++layer)
-				tiles.push_back(LayerNumber(pictures,
-					ReadCoopSectorTileLayer(grid, static_cast<CoopSectorLayer>(layer), pictures)));
-		mapFileTiles = std::move(tiles);
-		mapFileRows = WORLD_ROWS; mapFileColumns = WORLD_COLS;
-	}
-	catch (...)
-	{
-		// The capture says that it cannot tell this sector's changes.
-	}
-}
-
 template <typename Entry>
 Entry At(INT32 grid) noexcept
 {
@@ -216,9 +194,31 @@ void CaptureItems(CoopSectorPageBuilder& pages)
 }
 }
 
+void RememberDedicatedCoopSectorMap() noexcept
+{
+	mapFileTiles.clear();
+	mapFileRows = mapFileColumns = 0;
+	try
+	{
+		CoopSectorLayerPictures pictures{};
+		std::vector<std::uint64_t> tiles;
+		tiles.reserve(static_cast<std::size_t>(WORLD_MAX) * CoopSectorLayers);
+		for (INT32 grid = 0; grid < WORLD_MAX; ++grid)
+			for (std::size_t layer = 0; layer < CoopSectorLayers; ++layer)
+				tiles.push_back(LayerNumber(pictures,
+					ReadCoopSectorTileLayer(grid, static_cast<CoopSectorLayer>(layer), pictures)));
+		mapFileTiles = std::move(tiles);
+		mapFileRows = WORLD_ROWS; mapFileColumns = WORLD_COLS;
+	}
+	catch (...)
+	{
+		// The capture says that it cannot tell this sector's changes.
+	}
+}
+
 void WatchDedicatedCoopSectorMaps() noexcept
 {
-	SetWorldMapReadObserver(&RememberMapFile);
+	SetWorldMapReadObserver(&RememberDedicatedCoopSectorMap);
 }
 
 const char* CaptureDedicatedCoopSectorPicture(CoopSectorWorld& world,

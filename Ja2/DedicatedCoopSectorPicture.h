@@ -10,6 +10,9 @@
 // before the first sector is loaded; the changes of a world loaded before are
 // not told.
 void WatchDedicatedCoopSectorMaps() noexcept;
+// What it does with each: from now on the loaded world, as it is now, is the
+// one its changes are told against.
+void RememberDedicatedCoopSectorMap() noexcept;
 
 // Read-only observation of the loaded world: every tile whose pictures are no
 // longer the map file's, the clouds, the corpses the team has seen and the

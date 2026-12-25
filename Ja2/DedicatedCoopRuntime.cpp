@@ -38,7 +38,6 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopLamps.h"
-#include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -1442,55 +1441,6 @@ struct DedicatedCoopRuntime::Impl
 			lampsSize, burning.revision, lampsDeliveries);
 	}
 
-	// What the loaded sector looks like where that is not what its map file says
-	// (walls blown away, clouds, corpses, items in sight). Every player gets the
-	// pages they do not have yet, oldest change first, and no faster than their
-	// connection takes them: no turn may wait behind a picture.
-	void publishSectorPicture() noexcept
-	{
-		constexpr auto CaptureEvery = std::chrono::milliseconds(500);
-		constexpr std::size_t MaximumWaitingBytes = 64u * 1024u;
-		const std::uint64_t generation = IsJa2TacticalWorldLoaded() ? CaptureJa2TacticalWorld().worldGeneration : 0;
-		if (!generation) return;
-		const auto now = Clock::now();
-		if (generation != sectorPictureLedger.world().generation || now >= nextSectorPictureCapture)
-		{
-			nextSectorPictureCapture = now + CaptureEvery;
-			CoopSession::CoopSectorWorld world;
-			std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> pages;
-			const char* diagnostic = CaptureDedicatedCoopSectorPicture(world, pages);
-			// The clients keep the picture they have. That is no reason to stop a campaign.
-			if (world.generation && !sectorPictureLedger.observe(world, std::move(pages))) diagnostic = "invalid page";
-			if (diagnostic && !lastSectorPictureDiagnostic)
-				std::fprintf(stderr, "[dedicated] sector picture incomplete: %s\n", diagnostic);
-			lastSectorPictureDiagnostic = diagnostic;
-		}
-		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
-		const auto count = tactical->server.campaignReadyPeers(ready);
-		for (auto& delivery : sectorPictureDeliveries)
-			if (std::find(ready.begin(), ready.begin() + count, delivery.peer) == ready.begin() + count) delivery = {};
-		for (std::size_t i = 0; i < count; ++i)
-		{
-			CoopSession::TransportPeer transport;
-			if (!tactical->listener.authenticatedTransportForPeer(ready[i], transport)) continue;
-			auto sent = std::find_if(sectorPictureDeliveries.begin(), sectorPictureDeliveries.end(),
-				[&](const auto& delivery) { return delivery.peer == ready[i]; });
-			if (sent == sectorPictureDeliveries.end()) sent = std::find_if(sectorPictureDeliveries.begin(),
-				sectorPictureDeliveries.end(), [](const auto& delivery) { return CoopSession::IsZero(delivery.peer); });
-			if (sent == sectorPictureDeliveries.end()) continue;
-			// Somebody who connects again gets it all again.
-			if (!(sent->peer == ready[i]) || !(sent->transport == transport)) *sent = {ready[i], transport, 0};
-			while (const auto* page = sectorPictureLedger.next(sent->revision))
-			{
-				std::size_t waiting = 0;
-				if (!tactical->listener.pendingWriteBytes(ready[i], waiting) || waiting > MaximumWaitingBytes ||
-					!tactical->listener.sendToPeer(ready[i], CoopSession::CoopSectorPageMessageName,
-						page->bytes.data(), page->bytes.size())) break;
-				sent->revision = page->page.revision;
-			}
-		}
-	}
-
 	// The stock message history (10.6), replicated to every campaign-ready peer
 	// as its newest lines. The bound observer fills the ledger as stock prints;
 	// the window is encoded once per revision.
@@ -2736,8 +2686,6 @@ struct DedicatedCoopRuntime::Impl
 			lastRevealedRoomsDiagnostic = nullptr;
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
-			sectorPictureLedger.clear(); sectorPictureDeliveries = {}; nextSectorPictureCapture = {};
-			lastSectorPictureDiagnostic = nullptr;
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -2745,7 +2693,6 @@ struct DedicatedCoopRuntime::Impl
 				!conversationLedger.beginSession(epoch) || !messageLogLedger.beginSession(epoch)) return false;
 			if (!exitGridsLedger.beginSession(epoch)) return false;
 			if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;
-			if (!sectorPictureLedger.beginSession(epoch)) return false;
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			admissionConfigured = true;
@@ -3476,7 +3423,6 @@ struct DedicatedCoopRuntime::Impl
 			!publishExitGrids() ||
 			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults())
 			return false;
-		publishSectorPicture();
 		const CoopSession::FullEngineCoopTacticalServerResult reconciled =
 			tactical->server.reconcilePeers();
 		if (reconciled !=
@@ -3687,12 +3633,6 @@ struct DedicatedCoopRuntime::Impl
 	std::size_t lampsSize = 0;
 	std::uint64_t lampsEncodedRevision = 0;
 	const char* lastLampsDiagnostic = nullptr;
-	// The pages of the loaded sector's picture; a delivery keeps the newest
-	// revision a player was sent, and has every page up to it.
-	CoopSession::CoopSectorPictureLedger sectorPictureLedger;
-	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> sectorPictureDeliveries{};
-	Clock::time_point nextSectorPictureCapture{};
-	const char* lastSectorPictureDiagnostic = nullptr;
 	std::uint32_t conversation = 0, lastConversation = 0;
 	CoopSession::PeerIdentity conversationInitiator{};
 	bool talkPanelWasOpen = false;
@@ -4039,8 +3979,6 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 			"campaign.open", "campaign simulation is disabled");
 		return false;
 	}
-	// Before the first sector of the campaign is loaded.
-	WatchDedicatedCoopSectorMaps();
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(

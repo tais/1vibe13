@@ -2426,59 +2426,6 @@ void TestLampsLifecycle()
 			"an older list, other lamps under the same number and another session fail closed");
 	}
 }
-// What the sector looks like now comes in pages, each with its own revision.
-void TestSectorPictureLifecycle()
-{
-	CoopSectorWorld world;
-	world.generation = 3; world.x = 13; world.y = 4; world.columns = 160; world.rows = 160;
-	const auto page = [&](std::uint64_t revision, std::uint8_t block, std::uint8_t cloud) {
-		CoopSectorPage told;
-		told.sessionEpoch = 902; told.revision = revision; told.world = world;
-		told.key = {CoopSectorPageKind::Clouds, block, 0};
-		if (cloud) told.clouds.push_back({static_cast<std::uint16_t>(block * CoopSectorBlockSide + 2), 3, cloud, false, false});
-		return told;
-	};
-	const auto deliver = [](Harness& harness, const CoopSectorPage& value) {
-		std::vector<std::uint8_t> bytes;
-		CHECK(EncodeCoopSectorPage(value, bytes), "client sector page fixture encodes");
-		return harness.client.receiveSectorPage(bytes.data(), bytes.size());
-	};
-	const auto clouds = [](const Harness& harness, std::uint8_t block) {
-		const auto found = harness.client.sectorPicture().pages().find({CoopSectorPageKind::Clouds, block, 0});
-		return found == harness.client.sectorPicture().pages().end() ? std::size_t{99} : found->second.clouds.size();
-	};
-	Harness harness;
-	CHECK(deliver(harness, page(1, 0, 1)) == FullEngineCoopClientResult::InvalidState &&
-		harness.client.sectorPicture().pages().empty(), "no picture before admission");
-	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30));
-	CHECK(deliver(harness, page(1, 0, 1)) == FullEngineCoopClientResult::Success &&
-		deliver(harness, page(2, 1, 5)) == FullEngineCoopClientResult::Success && clouds(harness, 0) == 1 &&
-		clouds(harness, 1) == 1 && harness.client.sectorPicture().boundTo(902, world),
-		"the picture may come before the baseline, page by page");
-	Activate(harness, 902);
-	CHECK(deliver(harness, page(3, 0, 0)) == FullEngineCoopClientResult::Success && clouds(harness, 0) == 0 &&
-		clouds(harness, 1) == 1, "a cloud blows away, the other page stays");
-	CHECK(deliver(harness, page(2, 1, 5)) == FullEngineCoopClientResult::Success && clouds(harness, 1) == 1,
-		"a page may be told twice");
-	harness.client.transportDisconnected();
-	CHECK(harness.client.sectorPicture().pages().empty(), "the picture goes with the connection");
-	ReachBaseline(harness, Configuration(), 902, Identity(10), Token(30), false);
-	CHECK(deliver(harness, page(2, 1, 5)) == FullEngineCoopClientResult::Success && clouds(harness, 1) == 1,
-		"a fresh connection starts over, with the oldest page the server still has");
-	for (unsigned fault = 0; fault < 3; ++fault)
-	{
-		Harness rejected; ReachBaseline(rejected, Configuration(), 902, Identity(10), Token(30));
-		CHECK(deliver(rejected, page(5, 0, 1)) == FullEngineCoopClientResult::Success, "page rejection fixture populated");
-		CoopSectorPage wrong = page(fault == 0 ? 4 : 6, 0, 2);
-		if (fault == 1) ++wrong.sessionEpoch;
-		std::vector<std::uint8_t> bytes;
-		CHECK(EncodeCoopSectorPage(wrong, bytes), "client sector page fixture encodes");
-		if (fault == 2) bytes.pop_back();
-		CHECK(rejected.client.receiveSectorPage(bytes.data(), bytes.size()) == FullEngineCoopClientResult::InvalidMessage &&
-			rejected.client.sectorPicture().pages().empty() && rejected.client.state() == FullEngineCoopClientState::Failed,
-			"an older page, another session and a torn page fail closed");
-	}
-}
 // The rooms the team has seen: only forward, only for this session, and gone
 // with the connection (the next world's roofs must not follow an old list).
 void TestRevealedRoomsLifecycle()
@@ -3007,7 +2954,6 @@ int main()
 	TestCampaignMapLifecycle();
 	TestRevealedRoomsLifecycle();
 	TestLampsLifecycle();
-	TestSectorPictureLifecycle();
 	TestCampaignEconomyLifecycle();
 	TestCampaignHireControls();
 	TestCampaignHireReceiptRejections();

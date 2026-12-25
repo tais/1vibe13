@@ -1008,7 +1008,7 @@ and a separate private revision, but not full object graphs. Complete stack
 tails, attachments/LBE, cross-owner transfers and other inventory actions remain future work.
 General structures, door lock/key/trap state and asynchronous door work,
 complete per-peer
-visibility/opponent knowledge, bombs/smoke, projectiles/explosions,
+visibility/opponent knowledge, bombs, projectiles/explosions,
 interactions, broader attacks, interrupt detail, and pending asynchronous
 actions are not yet complete replica domains. Friendly-only plot markers are a
 presentation choice: the table exposes every record that passed the shared
@@ -1728,11 +1728,13 @@ The existing tactical observer is only a starting point. The current guarded
 and committed public-visibility-filtered actor proxies; the worldless INIT
 diamond and table remain the waiting/diagnostic fallback. This renderer does
 not calculate local visibility or run live tactical panels; its `I` inventory
-panel is presentation-only. The five-slot public combat-equipment projection
+panel is presentation-only. What became of the sector since its map file (blown
+walls, craters, blood, clouds, corpses, items in sight) arrives as pages to look
+at (`Multiplayer/CoopSectorPicture.h`). The five-slot public combat-equipment projection
 and separate owner-only slot summaries are not complete inventory objects.
 A full combat baseline additionally needs bounded remaining equipment-stack objects,
 attachments/LBE, other items, general structures, door lock/key/trap and
-asynchronous interaction state, bombs, smoke,
+asynchronous interaction state, bombs,
 projectiles/explosions, statuses, per-peer visibility/opponent knowledge,
 interrupts, broader attacks/interactions, and pending asynchronous actions.
 

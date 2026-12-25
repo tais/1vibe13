@@ -53,8 +53,6 @@ static_assert(MaximumCoopRevealedRoomsWireSize <= MaximumFullEngineCoopClientInb
 	"the client callback FIFO must retain the longest room list");
 static_assert(MaximumCoopLampsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the longest lamp list");
-static_assert(MaximumCoopSectorPageWireSize <= MaximumFullEngineCoopClientInboundWireSize,
-	"the client callback FIFO must retain a full page of the sector's picture");
 static_assert(CoopTacticalPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain a shot preview answer");
 static_assert(CoopCampaignTravelPreviewResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
@@ -199,7 +197,6 @@ private:
 		ExitGrids,
 		RevealedRooms,
 		Lamps,
-		SectorPage,
 		TacticalPreviewResult,
 		TravelPreviewResult,
 		CampaignHireResult,
@@ -252,8 +249,6 @@ private:
 	static void HandleExitGrids(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleRevealedRooms(
-		ja2::mp::net::SdlNetMessage* message, void* context);
-	static void HandleSectorPage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleLamps(
 		ja2::mp::net::SdlNetMessage* message, void* context);

@@ -3,35 +3,55 @@
 #include <SDL3/SDL.h>
 
 #include "types.h"
+#include "Animation Data.h"
 #include "Buildings.h"
+#include "CoopSectorTiles.h"
+#include "DedicatedCoopSectorPicture.h"
 #include "FileMan.h"
+#include "GameSettings.h"
+#include "Handle Items.h"
+#include "Item Types.h"
 #include "Isometric Utils.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "MemMan.h"
 #include "PATHAI.H"
 #include "Render Fun.h"
+#include "Rotting Corpses.h"
+#include "SmokeEffects.h"
 #include "TacticalWorldAdapter.h"
+#include "Tile Animation.h"
+#include "Tile Cache.h"
 #include "TileDat.h"
+#include "Timer Control.h"
 #include "Tile Surface.h"
+#include "World Items.h"
 #include "World Tile Map.h"
 #include "WorldDat.h"
 #include "ai.h"
 #include "environment.h"
+#include "himage.h"
+#include "imgfmt.h"
 #include "lighting.h"
 #include "renderworld.h"
 #include "structure.h"
 #include "tiledef.h"
+#include "vobject.h"
 #include "worlddef.h"
+#include "worldman.h"
 
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -759,6 +779,374 @@ void TestProductionStaticGeometryReplay()
 	gubNumSets = savedSetCount;
 }
 
+// A picture file with this many frames in each of its eight directions.
+void WriteFrames(const std::filesystem::path& path, std::uint8_t frames)
+{
+	const std::uint16_t images = static_cast<std::uint16_t>(frames * 8);
+	std::filesystem::create_directories(path.parent_path());
+	STCIHeader header{};
+	std::memcpy(header.cID, "STCI", 4);
+	header.uiOriginalSize = images; header.uiStoredSize = images * 3;
+	header.fFlags = STCI_INDEXED | STCI_ETRLE_COMPRESSED;
+	header.usWidth = header.usHeight = 1;
+	header.Indexed.uiNumberOfColours = 256;
+	header.Indexed.usNumberOfSubImages = images;
+	header.Indexed.ubRedDepth = header.Indexed.ubGreenDepth = header.Indexed.ubBlueDepth = 8;
+	header.ubDepth = 8; header.uiAppDataSize = images * sizeof(AuxObjectData);
+	std::ofstream file(path, std::ios::binary);
+	file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+	const std::array<STCIPaletteElement, 256> palette{};
+	file.write(reinterpret_cast<const char*>(palette.data()), sizeof(palette));
+	for (unsigned i = 0; i < images; ++i)
+	{
+		STCISubImage image{};
+		image.uiDataOffset = i * 3; image.uiDataLength = 3;
+		image.usHeight = image.usWidth = 1;
+		file.write(reinterpret_cast<const char*>(&image), sizeof(image));
+	}
+	const char pixel[3] = {1, 1, 0};
+	for (unsigned i = 0; i < images; ++i) file.write(pixel, sizeof(pixel));
+	AuxObjectData aux{}; aux.ubNumberOfFrames = frames;
+	for (unsigned i = 0; i < images; ++i) file.write(reinterpret_cast<const char*>(&aux), sizeof(aux));
+	Check(file.good(), "a picture for the test is written");
+}
+
+void WriteSectorPictureFiles(const std::filesystem::path& root)
+{
+	WriteFrames(root / "TILECACHE" / "TEARGAS.STI", 5);
+	WriteFrames(root / "ANIMS" / "CORPSES" / "S_D_JFK.STI", 1);
+	WriteFrames(root / "ANIMS" / "CORPSES" / "M_D_JFK_NB.STI", 1);
+}
+
+// The authority's pages of what became of a sector, drawn over the map file's
+// own picture, and what the server reads from its world to make them.
+void TestSectorPicture()
+{
+	using Layer = CoopSession::CoopSectorLayer;
+	using Kind = CoopSession::CoopSectorPageKind;
+	using Shown = std::vector<std::uint16_t>;
+	using Result = FullEngineCoopClientPresentationStaticGeometryResult;
+	enum : std::uint16_t { Grass, Crater, Shed, ShedShadow, Rubble, Debris, Blood, Roof, BrokenRoof, Sandbags, Rifle, Knife, Known };
+
+	TrashStaticPresentationWorld();
+	const std::vector<TILE_ELEMENT> savedTiles(gTileDatabase, gTileDatabase + Known);
+	const UINT8 savedSetCount = gubNumSets;
+	const INT32 savedTileTypes = giNumberOfTileTypes, savedTileCount = giNumberOfTiles, savedTileset = giCurrentTilesetID;
+	const UINT16 savedDatabaseSize = gTileDatabaseSize;
+	const UINT16 savedTypeStart = gTileTypeStartIndex[0], savedTypeCount = gNumTilesPerType[0];
+	const UINT16 savedItemStart = gTileTypeStartIndex[P1ITEMS];
+	const UINT32 savedItemCount = gMAXITEMS_READ;
+	const UINT8 savedGraphicType[] = {Item[5].ubGraphicType, Item[6].ubGraphicType};
+	const auto savedGraphicNum = std::make_pair(Item[5].ubGraphicNum, Item[6].ubGraphicNum);
+	const auto savedBlood = gGameSettings.fOptions[TOPTION_BLOOD_N_GORE];
+	const auto savedSmoke = gGameSettings.fOptions[TOPTION_ANIMATE_SMOKE];
+	const TacticalWorldSession::Snapshot savedSession = CaptureJa2TacticalWorld();
+
+	static DB_STRUCTURE definition{};
+	static DB_STRUCTURE_REF reference{};
+	static DB_STRUCTURE_TILE piece{};
+	static DB_STRUCTURE_TILE* pieces[] = {&piece};
+	definition.ubHitPoints = 100; definition.ubNumberOfTiles = 1; definition.fFlags = STRUCTURE_OBSTACLE;
+	reference.pDBStructure = &definition; reference.ppTile = pieces;
+	const std::uint16_t types[Known] = {FIRSTTEXTURE, FIRSTTEXTURE, FIRSTOSTRUCT, FIRSTSHADOW, FIRSTOSTRUCT, DEBRISROCKS,
+		HUMANBLOOD, FIRSTROOF, FIRSTROOF, FIRSTOSTRUCT, P1ITEMS, P1ITEMS};
+	for (std::uint16_t tile = 0; tile < Known; ++tile)
+	{
+		gTileDatabase[tile] = {};
+		gTileDatabase[tile].fType = types[tile];
+		gTileDatabase[tile].sBuddyNum = -1;
+	}
+	gTileDatabase[Grass].ubFullTile = gTileDatabase[Crater].ubFullTile = 1;
+	gTileDatabase[Shed].pDBStructureRef = &reference;
+	gTileDatabase[Shed].uiFlags = HAS_SHADOW_BUDDY;
+	gTileDatabase[Shed].sBuddyNum = ShedShadow;
+	gubNumSets = 1; giCurrentTilesetID = 0;
+	giNumberOfTileTypes = 1; giNumberOfTiles = Known; gTileDatabaseSize = Known;
+	gTileTypeStartIndex[0] = 0; gNumTilesPerType[0] = 1; gTileTypeStartIndex[P1ITEMS] = Rifle;
+	gMAXITEMS_READ = 10;
+	Item[5].ubGraphicType = Item[6].ubGraphicType = 1; Item[5].ubGraphicNum = 0; Item[6].ubGraphicNum = 1;
+	gGameSettings.fOptions[TOPTION_BLOOD_N_GORE] = TRUE;
+	gGameSettings.fOptions[TOPTION_ANIMATE_SMOKE] = TRUE;
+	Check(InitTileCache() != FALSE, "the cache for clouds and corpses starts");
+
+	FullEngineCoopClientPresentationStaticGeometry geometry;
+	const FullEngineCoopClientPresentationMapPlan plan = PresentationPlan(false, true);
+	const auto dark = std::make_unique<CoopSession::CoopLamps>();
+	const INT32 seen = 80 * WORLD_COLS + 80, unseen = seen + 9, open = seen + 4, edge = 40 * WORLD_COLS + 120;
+	// What this map file has: a shed under a roof in two rooms, and grass.
+	const auto load = [&] {
+		bool done = geometry.load(plan, TacticalWorldLightingSnapshot{9}) == Result::Success;
+		giNumberOfTileTypes = NUMBEROFTILETYPES; // the items' among them, without a picture file
+		gfBasement = FALSE; // stock puts no shadows in one
+		for (const INT32 grid : {seen, unseen, open, edge}) done = AddLandToHead(grid, Grass) && done;
+		for (const INT32 grid : {seen, unseen})
+			done = AddStructToTailForStaticPresentation(grid, Shed) && AddRoofToTail(grid, Roof) && done;
+		gusWorldRoomInfo[seen] = 55; gusWorldRoomInfo[unseen] = 56;
+		gubWorldRoomHidden[55] = gubWorldRoomHidden[56] = TRUE;
+		CoopSession::CoopRevealedRooms rooms;
+		rooms.count = 1; rooms.rooms[0] = 55;
+		done = geometry.revealRooms(rooms) == Result::Success && geometry.synchronizeLamps(*dark) == Result::Success && done;
+		InvalidateWorldRedundency();
+		return done;
+	};
+	const auto close = [&] { giNumberOfTileTypes = 1; geometry.teardown(); };
+	const auto shows = [](INT32 grid, Layer layer) {
+		CoopSectorLayerPictures pictures{};
+		const std::size_t count = ReadCoopSectorTileLayer(grid, layer, pictures);
+		return Shown(pictures.begin(), pictures.begin() + static_cast<std::ptrdiff_t>(count));
+	};
+	Check(load() && WORLD_COLS == 160 && shows(seen, Layer::Structures) == Shown{Shed} &&
+		shows(seen, Layer::Shadows) == Shown{ShedShadow} && GetMapElement(seen).pStructureHead != nullptr,
+		"a map with two sheds");
+	const auto mapFile = CaptureStaticGeometryCells();
+	RememberDedicatedCoopSectorMap();
+
+	// From the server's list of pages to the client's, as they come and go.
+	CoopSession::CoopSectorWorld world;
+	world.generation = 4; world.x = 9; world.y = 10; world.columns = world.rows = 160;
+	CoopSession::CoopSectorPictureLedger ledger;
+	CoopSession::CoopSectorPictureStore picture;
+	std::uint64_t sent = 0;
+	Check(ledger.beginSession(1), "one session");
+	const auto tell = [&](CoopSession::CoopSectorPageBuilder& pages) {
+		bool done = ledger.observe(world, pages.finish());
+		while (const auto* next = ledger.next(sent))
+		{
+			CoopSession::CoopSectorPage page = next->page;
+			sent = page.revision;
+			done = picture.accept(std::move(page)) == CoopSession::CoopSectorPictureStore::Result::Accepted && done;
+		}
+		return done && geometry.synchronizeSectorPicture(picture, {}) == Result::Success;
+	};
+	const auto at = [](auto entry, INT32 grid) {
+		entry.column = static_cast<std::uint16_t>(grid % WORLD_COLS);
+		entry.row = static_cast<std::uint16_t>(grid / WORLD_COLS);
+		return entry;
+	};
+	CoopSession::CoopSectorTerrain blown = at(CoopSession::CoopSectorTerrain{}, seen);
+	blown.layers = 63;
+	blown.pictures = {{{Crater, Grass}, {Debris, Blood}, {Rubble}, {}, {BrokenRoof}, {Sandbags}}};
+	CoopSession::CoopSectorTerrain bloody = at(CoopSession::CoopSectorTerrain{}, edge);
+	bloody.layers = 2; bloody.pictures[1] = {Blood};
+	CoopSession::CoopSectorCloud gas = at(CoopSession::CoopSectorCloud{}, open);
+	gas.type = TEARGAS_SMOKE_EFFECT;
+	CoopSession::CoopSectorCorpse fallen = at(CoopSession::CoopSectorCorpse{}, open);
+	fallen.x = fallen.column * CoopSession::CoopSectorCellUnits + 70; fallen.y = fallen.row * CoopSession::CoopSectorCellUnits + 90;
+	fallen.type = 1; fallen.body = REGMALE; fallen.direction = 3; fallen.height = 2;
+	std::memcpy(fallen.vest.data(), "REDVEST", 7);
+	CoopSession::CoopSectorItem rifle = at(CoopSession::CoopSectorItem{}, open), knife = rifle;
+	rifle.item = 5; knife.item = 6; knife.height = 12;
+	const auto everything = [&](CoopSession::CoopSectorPageBuilder& pages) {
+		pages.add(bloody); pages.add(blown); pages.add(gas); pages.add(fallen); pages.add(rifle); pages.add(knife);
+	};
+	const auto lies = [&](INT32 grid) {
+		std::vector<INT32> items;
+		ITEM_POOL* pool = nullptr;
+		if (GetItemPool(grid, &pool, 0))
+			for (; pool != nullptr; pool = pool->pNext) items.push_back(pool->pLevelNode->usIndex);
+		return items;
+	};
+
+	CoopSession::CoopSectorPageBuilder pages;
+	everything(pages);
+	Check(tell(pages) && geometry.sectorPictureLeftOut() == 0, "a shed is blown up under its roof");
+	const MAP_ELEMENT& ruin = GetMapElement(seen);
+	Check(shows(seen, Layer::Land) == Shown{Crater, Grass} && ruin.pLandStart == ruin.pLandHead &&
+		shows(seen, Layer::Objects) == Shown{Debris, Blood} && shows(seen, Layer::Structures) == Shown{Rubble} &&
+		shows(seen, Layer::Shadows).empty() && shows(seen, Layer::Roof) == Shown{BrokenRoof} &&
+		shows(seen, Layer::OnRoof) == Shown{Sandbags} && ruin.pStructureHead == nullptr,
+		"a crater, debris, blood and rubble lie where it stood, without its shadow");
+	Check((ruin.pRoofHead->uiFlags & LEVELNODE_HIDDEN) != 0 && NodeHasAuthorityShade(ruin.pLandHead, 9) &&
+		NodeHasAuthorityShade(ruin.pObjectHead, 9) && NodeHasAuthorityShade(ruin.pStructHead, 9),
+		"the room stays open to the eye, and what is new has the light of the place");
+	Check(shows(unseen, Layer::Structures) == Shown{Shed} && GetMapElement(unseen).pStructureHead != nullptr &&
+		shows(edge, Layer::Objects) == Shown{Blood}, "the other shed stands, and blood lies far off");
+	ANITILE* const cloud = GetCachedAniTileOfType(open, ANI_STRUCT_LEVEL, ANITILE_SMOKE_EFFECT);
+	Check(cloud != nullptr && cloud->usNumFrames == 5 && (GetMapElement(open).ubExtFlags[0] & ANY_SMOKE_EFFECT) == 0,
+		"tear gas is drawn, and is gas to nobody");
+	Check(giNumRottingCorpse == 1 && gRottingCorpse[0].fActivated && gRottingCorpse[0].pAniTile != nullptr &&
+		gRottingCorpse[0].pAniTile->sCurrentFrame == gOneCDirection[3] && gRottingCorpse[0].def.sGridNo == open &&
+		(gRottingCorpse[0].pAniTile->pLevelNode->uiFlags & LEVELNODE_ROTTINGCORPSE) != 0 &&
+		GetMapElement(open).pStructureHead == nullptr, "the fallen one lies as they fell, in nobody's way");
+	ITEM_POOL* pile = nullptr;
+	Check(lies(open) == std::vector<INT32>({Rifle, Knife}) && GetItemPool(open, &pile, 0) && pile != nullptr &&
+		!gWorldItems[pile->iItemIndex].fExists && gWorldItems[pile->iItemIndex].bVisible == VISIBLE,
+		"a rifle and a knife lie in sight, and cannot be anybody's");
+
+	// Time goes by for smoke, and for nothing that could do more.
+	if (cloud != nullptr)
+	{
+		ANITILE_PARAMS explosion{};
+		explosion.sGridNo = open; explosion.ubLevelID = ANI_ONROOF_LEVEL; explosion.sDelay = 50;
+		explosion.uiFlags = ANITILE_CACHEDTILE | ANITILE_FORWARD | ANITILE_LOOPING | ANITILE_EXPLOSION;
+		std::strcpy(explosion.zCachedFile, "TILECACHE\\TEARGAS.STI");
+		ANITILE* const bomb = CreateAnimationTile(&explosion);
+		std::array<bool, 5> frames{};
+		const UINT32 savedClock = guiBaseJA2NoPauseClock;
+		for (int step = 0; step < 12; ++step)
+		{
+			if (cloud->sCurrentFrame >= 0 && cloud->sCurrentFrame < 5) frames[static_cast<std::size_t>(cloud->sCurrentFrame)] = true;
+			guiBaseJA2NoPauseClock += 1000;
+			geometry.animateSectorPicture();
+		}
+		// Stock's clouds go round from the picture they began with.
+		Check(cloud->sStartFrame >= 0 && cloud->sStartFrame < 4 &&
+			std::all_of(frames.begin() + cloud->sStartFrame, frames.end(), [](bool drawn) { return drawn; }) &&
+			cloud->sCurrentFrame < 5 && cloud->pLevelNode->sCurrentFrame == cloud->sCurrentFrame,
+			"the smoke moves on, round and round");
+		Check(bomb != nullptr && bomb->sCurrentFrame == 0 && gRottingCorpse[0].pAniTile->sCurrentFrame == gOneCDirection[3],
+			"an explosion does not, and the dead lie still");
+		guiBaseJA2NoPauseClock = savedClock;
+		if (bomb != nullptr)
+		{
+			bomb->uiFlags &= ~static_cast<UINT32>(ANITILE_EXPLOSION);
+			DeleteAniTile(bomb);
+		}
+	}
+
+	// The server reads its own world as this one was drawn.
+	{
+		TacticalWorldSession::Snapshot session = savedSession;
+		session.loaded = true; session.worldGeneration = 91;
+		RestoreJa2TacticalWorldSession(session);
+		CoopSession::CoopSectorWorld loaded;
+		std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> captured;
+		GetMapElement(open).ubExtFlags[0] |= MAPELEMENT_EXT_TEARGAS;
+		const auto read = [&] { return CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr; };
+		Check(read() && loaded.generation == 91 && loaded.columns == 160 && loaded.rows == 160, "the server reads its world");
+		// Its items are none of this: the drawn ones do not exist.
+		CoopSession::CoopSectorPageBuilder expected;
+		expected.add(bloody); expected.add(blown); expected.add(gas); expected.add(fallen);
+		const auto bytes = [&](std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> all) {
+			std::vector<std::vector<std::uint8_t>> encoded;
+			for (auto& [key, page] : all)
+			{
+				page.sessionEpoch = page.revision = 1; page.world = world;
+				encoded.emplace_back();
+				if (!EncodeCoopSectorPage(page, encoded.back())) encoded.back().push_back(0);
+			}
+			return encoded;
+		};
+		Check(captured.size() == 4 && bytes(captured) == bytes(expected.finish()),
+			"every change since the map file, the cloud and the corpse, as they were told");
+
+		const auto count = [&](Kind kind) {
+			std::size_t all = 0;
+			for (const auto& [key, page] : captured) if (key.kind == kind) all += page.count();
+			return all;
+		};
+		Check(AddObjectToTail(unseen, Blood) != nullptr, "somebody bleeds in the other shed");
+		GetMapElement(unseen).ubExtFlags[0] |= MAPELEMENT_EXT_SMOKE;
+		GetMapElement(unseen).ubExtFlags[1] |= MAPELEMENT_EXT_SMOKE;
+		gRottingCorpse[0].def.bVisible = -1;
+		Check(read() && count(Kind::Terrain) == 2 && count(Kind::Clouds) == 2 && count(Kind::Corpses) == 0,
+			"nobody is told what is in a room nobody has looked into, nor of a corpse nobody has seen");
+		gubWorldRoomHidden[56] = FALSE;
+		gRottingCorpse[0].def.bVisible = 1;
+		Check(read() && count(Kind::Terrain) == 3 && count(Kind::Clouds) == 3 && count(Kind::Corpses) == 1,
+			"once somebody has, it is told");
+		gubWorldRoomHidden[56] = TRUE;
+		(void)RemoveLevelNodeForStaticPresentation(unseen, 2, GetMapElement(unseen).pObjectHead);
+		for (const INT32 grid : {open, unseen})
+			for (int level = 0; level < 2; ++level) GetMapElement(grid).ubExtFlags[level] &= ~ANY_SMOKE_EFFECT;
+		RestoreJa2TacticalWorldSession(savedSession);
+		Check(read() && !loaded.generation && captured.empty(), "no world, no picture");
+	}
+
+	// The player's own choice, without a word from the server.
+	gGameSettings.fOptions[TOPTION_BLOOD_N_GORE] = FALSE;
+	Check(geometry.sectorPictureOptionsChanged() && geometry.synchronizeSectorPicture(picture, {}) == Result::Success &&
+		!geometry.sectorPictureOptionsChanged() && shows(seen, Layer::Objects) == Shown{Debris} &&
+		shows(edge, Layer::Objects).empty() && gRottingCorpse[0].fActivated, "without blood there is none");
+	gGameSettings.fOptions[TOPTION_BLOOD_N_GORE] = TRUE;
+	Check(geometry.sectorPictureOptionsChanged() && geometry.synchronizeSectorPicture(picture, {}) == Result::Success &&
+		shows(seen, Layer::Objects) == Shown{Debris, Blood} && shows(edge, Layer::Objects) == Shown{Blood},
+		"and with it there is again");
+
+	// A picture this installation does not have leaves the rest of its tile.
+	blown.pictures[1] = {Debris, 5000};
+	everything(pages);
+	Check(tell(pages) && geometry.sectorPictureLeftOut() == 1 && shows(seen, Layer::Objects) == Shown{Debris} &&
+		shows(seen, Layer::Structures) == Shown{Rubble}, "an unknown picture is left out");
+	// The knife is picked up, the gas is gone.
+	pages.add(bloody); pages.add(fallen); pages.add(rifle);
+	Check(tell(pages) && lies(open) == std::vector<INT32>({Rifle}) && gRottingCorpse[0].fActivated &&
+		GetCachedAniTileOfType(open, ANI_STRUCT_LEVEL, ANITILE_SMOKE_EFFECT) == nullptr &&
+		shows(seen, Layer::Structures) == Shown{Shed} && GetMapElement(seen).pStructureHead != nullptr,
+		"what is not told any more is drawn no more, and a tile that is not told looks like the map file");
+	Check(tell(pages) && !gRottingCorpse[0].fActivated && lies(open).empty() && CaptureStaticGeometryCells() == mapFile,
+		"with nothing to tell every tile is the map file's again");
+
+	// Somebody who comes late draws the same pages over a new world.
+	blown.pictures[1] = {Debris, Blood};
+	everything(pages);
+	Check(tell(pages), "the shed is blown up again");
+	close();
+	Check(pAniTileHead == nullptr && giNumRottingCorpse == 0 && GetMapElement(open).pStructHead == nullptr &&
+		geometry.synchronizeSectorPicture(picture, {}) == Result::NotLoaded,
+		"nothing drawn outlives its world");
+	Check(load() && CaptureStaticGeometryCells() == mapFile &&
+		geometry.synchronizeSectorPicture(picture, {}) == Result::Success && geometry.sectorPictureLeftOut() == 0 &&
+		shows(seen, Layer::Structures) == Shown{Rubble} && shows(seen, Layer::Land) == Shown{Crater, Grass} &&
+		giNumRottingCorpse == 1 && lies(open) == std::vector<INT32>({Rifle, Knife}),
+		"the next world shows the whole picture at once");
+	Check(tell(pages) && CaptureStaticGeometryCells() == mapFile, "and gives it back");
+
+	// The server's items: those in sight, the first ones of a pile.
+	{
+		TacticalWorldSession::Snapshot session = savedSession;
+		session.loaded = true; session.worldGeneration = 92;
+		RestoreJa2TacticalWorldSession(session);
+		const auto savedItems = gWorldItems;
+		const UINT32 savedCount = guiNumWorldItems;
+		const INT8 visible[] = {HIDDEN_ITEM, VISIBLE, VISIBLE, INVISIBLE, VISIBLE, VISIBLE};
+		constexpr std::size_t Lying = std::size(visible);
+		std::array<ITEM_POOL, Lying> pool{};
+		gWorldItems.assign(Lying, WORLDITEM());
+		guiNumWorldItems = Lying;
+		LEVELNODE* const node = AddStructToTailForStaticPresentation(open, Rifle);
+		for (std::size_t i = 0; i < Lying; ++i)
+		{
+			gWorldItems[i].fExists = TRUE; gWorldItems[i].bVisible = visible[i]; gWorldItems[i].sGridNo = open;
+			gWorldItems[i].object.usItem = static_cast<UINT16>(i + 1);
+			pool[i].iItemIndex = static_cast<INT32>(i); pool[i].sGridNo = open;
+			pool[i].bRenderZHeightAboveLevel = static_cast<INT8>(i);
+			pool[i].pNext = i + 1 < Lying ? &pool[i + 1] : nullptr;
+			pool[i].pLevelNode = node;
+		}
+		if (node != nullptr) { node->uiFlags |= LEVELNODE_ITEM; node->pItemPool = &pool[0]; }
+		CoopSession::CoopSectorWorld loaded;
+		std::map<CoopSession::CoopSectorPageKey, CoopSession::CoopSectorPage> captured;
+		Check(node != nullptr && CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr && captured.size() == 1 &&
+			captured.begin()->first.kind == Kind::Items && captured.begin()->second.items.size() == 3,
+			"three items of a pile are told");
+		if (captured.size() == 1 && captured.begin()->second.items.size() == 3)
+		{
+			const auto& items = captured.begin()->second.items;
+			Check(items[0].item == 2 && items[1].item == 3 && items[2].item == 5 && items[2].height == 4,
+				"and none that nobody has found");
+		}
+		if (node != nullptr) (void)RemoveLevelNodeForStaticPresentation(open, 3, node);
+		gWorldItems = savedItems;
+		guiNumWorldItems = savedCount;
+		RestoreJa2TacticalWorldSession(savedSession);
+	}
+
+	close();
+	DeleteTileCache();
+	gGameSettings.fOptions[TOPTION_BLOOD_N_GORE] = savedBlood;
+	gGameSettings.fOptions[TOPTION_ANIMATE_SMOKE] = savedSmoke;
+	Item[5].ubGraphicType = savedGraphicType[0]; Item[6].ubGraphicType = savedGraphicType[1];
+	Item[5].ubGraphicNum = savedGraphicNum.first; Item[6].ubGraphicNum = savedGraphicNum.second;
+	gMAXITEMS_READ = savedItemCount;
+	gTileTypeStartIndex[P1ITEMS] = savedItemStart;
+	gTileTypeStartIndex[0] = savedTypeStart; gNumTilesPerType[0] = savedTypeCount;
+	gTileDatabaseSize = savedDatabaseSize;
+	giNumberOfTileTypes = savedTileTypes; giNumberOfTiles = savedTileCount;
+	giCurrentTilesetID = savedTileset; gubNumSets = savedSetCount;
+	std::copy(savedTiles.begin(), savedTiles.end(), gTileDatabase);
+}
+
 void TestTransactionalStaticShadeTables()
 {
 	TrashStaticPresentationWorld();
@@ -926,6 +1314,7 @@ int main()
 	std::error_code error;
 	std::filesystem::create_directories(root, error);
 	Check(!error, "temporary VFS root is available");
+	WriteSectorPictureFiles(root);
 
 	vfs_init::VfsConfig config;
 	vfs_init::Profile* profile = new vfs_init::Profile();
@@ -936,7 +1325,7 @@ int main()
 	Check(vfs_init::initVirtualFileSystem(config),
 		"writable VFS profile initializes");
 	Check(InitializeMemoryManager(), "memory manager initializes");
-	Check(InitializeFileManager(NULL), "FileMan initializes");
+	Check(InitializeFileManager(NULL) && InitializeVideoObjectManager(), "FileMan and image readers initialize");
 
 	TrashStaticPresentationWorld();
 	ReleaseWorldTileMap();
@@ -1083,6 +1472,7 @@ int main()
 		"presentation tileset loading is unavailable outside its explicit lifecycle");
 
 	TestProductionStaticGeometryReplay();
+	TestSectorPicture();
 	TestTransactionalStaticShadeTables();
 	TestFailedStaticTilesetLoadEntersRetryableColdState();
 
