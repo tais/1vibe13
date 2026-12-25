@@ -20,6 +20,8 @@
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
 #include <Ja2/FullEngineCoopClientMapAssignPanel.h>
+#include <Ja2/CoopClientAskBox.h>
+#include <Ja2/CoopClientAssignments.h>
 #include <Ja2/FullEngineCoopClientMapBattlePanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
@@ -2252,7 +2254,15 @@ void PrintMapAssign() noexcept
 	// The buttons' words as drawn (S4c: OK, or Continue and Stop).
 	PrintAsciiField("label", drawn.labels[0].data());
 	PrintAsciiField("label_no", drawn.labels[1].data());
-	std::printf("}");
+	// A question of stock's about assignments (CoopClientAssignments.h), over the map or the sector.
+	const CoopClientAskDrawn& ask = GetCoopClientAssignmentAskDrawn();
+	std::printf(",\"ask\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d],\"buttons\":[", ask.shown ? "true" : "false",
+		static_cast<int>(ask.x), static_cast<int>(ask.y), static_cast<int>(ask.width), static_cast<int>(ask.height));
+	for (std::size_t button = 0; button < ask.buttons && button < ask.buttonX.size(); ++button)
+		std::printf("%s[%d,%d,%d,%d]", button ? "," : "", static_cast<int>(ask.buttonX[button]), static_cast<int>(ask.buttonY),
+			static_cast<int>(ask.buttonWidth), static_cast<int>(ask.buttonHeight));
+	std::printf("],\"list\":[%d,%d,%d,%d]}}", static_cast<int>(ask.listX), static_cast<int>(ask.listY),
+		static_cast<int>(ask.listWidth), static_cast<int>(ask.rows));
 }
 
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept

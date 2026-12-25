@@ -8,6 +8,7 @@
 #include <cstdint>
 
 struct InputAtom;
+struct CoopClientAskDrawn;
 
 // Every assignment of stock's menu on the co-op client: the lines and boxes the server
 // writes (Multiplayer/CoopAssignments.h) added to the team list's assignment menu, stock's
@@ -34,6 +35,8 @@ bool CoopClientAssignmentAsks() noexcept;
 // The three words are stock's for its buttons; only the Screen has them.
 void RenderCoopClientAssignmentAsk(bool wholeScreen, const wchar_t* ok, const wchar_t* yes, const wchar_t* no) noexcept;
 void AnswerCoopClientAssignmentAsk(const InputAtom& event) noexcept;
+// Where it was drawn last, for the probes.
+const CoopClientAskDrawn& GetCoopClientAssignmentAskDrawn() noexcept;
 
 // The row in CoopClientBook.cpp: false leaves the usual words to it.
 bool TakeCoopClientAssignmentAnswer(const CoopSession::CoopBookAnswer& answer);

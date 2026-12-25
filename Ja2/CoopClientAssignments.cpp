@@ -7,6 +7,7 @@
 #include "input.h"
 #include "renderworld.h"
 
+#include <algorithm>
 #include <chrono>
 #include <vector>
 
@@ -78,6 +79,9 @@ void Read()
 	}
 	Menus = std::move(menus);
 	Questions = std::move(questions);
+	// Settled: a restarted server counts its questions from the start again.
+	if (std::none_of(Questions.begin(), Questions.end(), [](const CoopAssignQuestion& question) { return question.number == Answered; }))
+		Answered = 0;
 }
 
 const CoopAssignMenu* MenuOf(const TacticalEntityId& merc) noexcept
@@ -437,6 +441,8 @@ void RenderCoopClientAssignmentAsk(bool wholeScreen, const wchar_t* ok, const wc
 	}
 	catch (...) {}
 }
+
+const CoopClientAskDrawn& GetCoopClientAssignmentAskDrawn() noexcept { return Box.drawn(); }
 
 void AnswerCoopClientAssignmentAsk(const InputAtom& event) noexcept
 {

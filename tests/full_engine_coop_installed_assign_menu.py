@@ -15,7 +15,10 @@ clients. A right click on the main box closes its submenus and Esc closes
 the menu, a click off the boxes closes it too, all without a request. A line
 stock shows yellow (a doctor or repairer without a kit) brings stock's OK box
 with the merc's name; OK, or stock's o key, leaves the menu. Doctor, Patient
-and Repair > Items assign whoever the server's checks offer them to. The time
+and Repair > Items assign whoever the server's checks offer them to. The lines
+of the server's own menu (the shared book): Train > Teammates opens stock's
+second box of stats, whose Cancel closes only it; Move items lists sectors; and
+Exploration sends one merc exploring, on both lists. The time
 leader's run key sends nothing while the menu shows. On Duty opens stock's
 squad box beside the main box (S2d), with stock's squad lines and headcounts
 and the server's CanCharacterSquad shading: a merc's own squad closes the
@@ -95,6 +98,11 @@ NATIVE = {DOCTOR: 41, PATIENT: 42, REPAIR: 45, TRAIN_SELF: 47, TRAIN_MILITIA: 48
 NATIVE_ON_DUTY, NATIVE_VEHICLE = 40, 43
 STRENGTH = 3
 A9 = [9, 1]
+# The lines and boxes of the server's menu (Multiplayer/CoopAssignments.h).
+MOVE_ITEMS_LINE, EXPLORATION_LINE = 10, 14
+TEAMMATES = 2
+MOVE_ITEMS_BOX = 13
+NATIVE_EXPLORATION = 82
 
 
 def _map():
@@ -144,20 +152,18 @@ def shading(shades):
     return shaded, secondary
 
 
-def shades_of(box, lines):
-    """(shaded, secondary) of these lines of a drawn box."""
+def same_shades(box, expected, lines):
+    """Whether these lines of a drawn box have the expected (shaded, secondary) bits."""
     mask = sum(1 << line for line in lines)
-    return box["shaded"] & mask, box["secondary"] & mask
+    return (box["shaded"] & mask, box["secondary"] & mask) == tuple(bits & mask for bits in expected)
 
 
 def main_shading(menu, listed=True):
-    return shades_of(dict(zip(("shaded", "secondary"),
-                              shading([main_shade(menu, line, listed) for line in range(MAIN_LINES)]))), TEAM_LINES)
+    return shading([main_shade(menu, line, listed) for line in range(MAIN_LINES)])
 
 
 def training_shading(menu):
-    """Practise and Cancel."""
-    return shading([GREEN if menu & PRACTISE_BIT else GRAY, GREEN, GREEN, GREEN, GREEN])
+    return shading([GREEN if menu & PRACTISE_BIT else GRAY, GRAY, GRAY, GRAY, GREEN])
 
 
 def attribute_shading(trainable):
@@ -415,7 +421,7 @@ def train_by_menu(probes, guard, timeout, actor, miss_line):
             "main": box}
     if shown["assign"]["first"] != MAIN or len(box["lines"]) != MAIN_LINES or not box["lines"][CANCEL_LINE]:
         raise SmokeFailure(f"merc {actor} did not get stock's assignment box: {shown['assign']}")
-    if shades_of(box, TEAM_LINES) != main_shading(member["assign_menu"], bool(squad_joins(member))):
+    if not same_shades(box, main_shading(member["assign_menu"], bool(squad_joins(member))), TEAM_LINES):
         raise SmokeFailure(f"the box's shading is not the server's checks': {box} {member}")
     suffix = on_duty_suffix(member["assignment"])
     if suffix and not box["lines"][ON_DUTY_LINE].endswith(suffix):
@@ -440,7 +446,7 @@ def train_by_menu(probes, guard, timeout, actor, miss_line):
             second["rect"][1] != first["rect"][1] + first["line_height"] * TRAIN_LINE or first["highlight"] != TRAIN_LINE):
         raise SmokeFailure(f"the training box is not beside the Train line, or Train is not lit: {first} {second}")
     if len(second["lines"]) != TRAINING_LINES or \
-            shades_of(second, (PRACTICE, TRAINING_CANCEL)) != training_shading(member["assign_menu"]):
+            not same_shades(second, training_shading(member["assign_menu"]), (PRACTICE, TRAINING_CANCEL)):
         raise SmokeFailure(f"the training box's shading is not stock's: {second}")
     seen["training"] = second
     spot = lit(probe, guard, deadline, 1, PRACTICE, "the Practice line")
@@ -582,6 +588,44 @@ def assign_by_menu(probes, guard, timeout, team_value):
             raise SmokeFailure(f"the menu's order for merc {actor} was neither applied nor refused by stock: {receipt}")
         results.append({"kind": kind, "offered": True, "actor": actor, "receipt": receipt})
     return results
+
+
+def server_menu(probes, guard, timeout, actor):
+    """The lines that come from the server's menu for the merc: a box beside a
+    box, its Cancel, a box of sectors, and an order that both lists show."""
+    _, _, _, wait_map = _map()
+    probe = probes[0]
+    deadline = time.monotonic() + timeout
+    open_menu(probe, guard, deadline, actor)
+    shown = wait_map(probe, guard, deadline, A9, lambda v: green(v["assign"]["boxes"][0], EXPLORATION_LINE) and
+                     green(v["assign"]["boxes"][0], MOVE_ITEMS_LINE), "the server's lines in the main box")
+    seen = {"actor": actor, "main": shown["assign"]["boxes"][0]}
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 0, TRAIN_LINE, "the Train line"), "LEFT")
+    trained = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["boxes"][1]["kind"] == TRAINING, "the training box")
+    if green(trained["assign"]["boxes"][1], TEAMMATES):
+        click(probe, guard, deadline, *lit(probe, guard, deadline, 1, TEAMMATES, "Teammates"), "LEFT")
+        stats = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["boxes"][2]["kind"] == ATTRIBUTE and
+                         v["assign"]["boxes"][1]["highlight"] == TEAMMATES, "the stats to teach")
+        seen["teach"] = stats["assign"]["boxes"][2]
+        click(probe, guard, deadline, *lit(probe, guard, deadline, 2, STATS, "the stats' Cancel"), "LEFT")
+        wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["boxes"][2]["kind"] == NONE and
+                 v["assign"]["boxes"][1]["kind"] == TRAINING, "Cancel closing the stats only")
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 1, TRAINING_CANCEL, "the training box's Cancel"), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == MAIN and
+             v["assign"]["boxes"][1]["kind"] == NONE, "the main box alone")
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 0, MOVE_ITEMS_LINE, "Move items"), "LEFT")
+    moving = wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["boxes"][1]["kind"] == MOVE_ITEMS_BOX,
+                      "stock's box of sectors")
+    seen["sectors"] = moving["assign"]["boxes"][1]
+    cancel = len(seen["sectors"]["lines"]) - 1
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 1, cancel, "the box of sectors' Cancel"), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == MAIN and
+             v["assign"]["boxes"][1]["kind"] == NONE, "the main box alone again")
+    click(probe, guard, deadline, *lit(probe, guard, deadline, 0, EXPLORATION_LINE, "Exploration"), "LEFT")
+    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == NONE and
+             v["assign"]["boxes"][0]["kind"] == NONE, "the menu closed once the server answered")
+    both_show(probes, guard, deadline, actor, NATIVE_EXPLORATION, f"merc {actor} exploring")
+    return seen
 
 
 def menu_holds_time(probes, guard, timeout):
@@ -832,6 +876,8 @@ def main(argv=None):
         # 4. Doctor, Patient, Repair > Items.
         value = wait_map(probes[0], guard, time.monotonic() + timeout, A9, lambda v: v["team"]["shown"], "the list")
         evidence["assigned"] = assign_by_menu(probes, guard, timeout, value["team"])
+        # 4b. The server's menu: teaching, moving items, exploring.
+        evidence["server_menu"] = server_menu(probes, guard, timeout, trainers[0])
         # 5. The time leader's keys under the menu.
         evidence["menu_holds_time"] = menu_holds_time(probes, guard, timeout)
         # 6. On Duty > a squad through stock's squad box.
