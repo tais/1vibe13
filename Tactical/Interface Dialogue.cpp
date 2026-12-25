@@ -455,10 +455,21 @@ void HandlePendingInitConv( )
 			gTacticalStatus.uiFlags &= (~ENGAGED_IN_CONV);
 			return;
 		}
+		const PendingConversationContext started = gPendingConversation;
 		gPendingConversation.reset();
 		// OK, if pending, remove and now call........
-		InternalInitiateConversation(
+		const BOOLEAN talking = InternalInitiateConversation(
 			destination, source, approach, approachData);
+		if ( gfConversationPending ) return;
+		if ( !talking )
+		{
+			// No panel opened, so nobody was asked about the gift.
+			gPendingConversation = started;
+			ReturnPendingGift();
+			gPendingConversation.reset();
+		}
+		// Whoever took it holds a copy.
+		DeleteObj( &gPendingGift );
 	}
 }
 

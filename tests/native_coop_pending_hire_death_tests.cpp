@@ -477,6 +477,21 @@ int main(int argc, char** argv)
 		}
 		CHECK(CheckForLosingEndOfBattle() == TRUE && alive.vitals().health() == 40 && alive.roster().inSector(),
 			"with every rescuer dead the battle is lost too, and the prisoner lives");
+		{
+			// A patient who dies in a battle nobody plays leaves their own group by the
+			// same way as a prisoner; somebody on a squad leaves only that.
+			auto& patient = *repository.resolve(4); auto& walker = *repository.resolve(5);
+			patient.deployment().setSector(9, 1, 0); walker.deployment().setSector(9, 1, 0);
+			patient.assignment().current() = PATIENT; walker.assignment().current() = NO_ASSIGNMENT;
+			patient.vitals().health() = walker.vitals().health() = 80;
+			CHECK(AssignMercToAMovementGroup(&patient) && AddCharacterToSquad(&walker, FIRST_SQUAD + 2), "one in bed, one on a squad");
+			const UINT8 bed = patient.deployment().groupId(), squad = walker.deployment().groupId();
+			patient.vitals().health() = 0;
+			RemoveCharacterFromSquadOrOwnGroup(&patient); RemoveCharacterFromSquadOrOwnGroup(&walker);
+			CHECK(bed && !GetGroup(bed) && !patient.deployment().groupId(), "nobody lies on in a group of their own");
+			CHECK(squad && GetGroup(squad) && !GetGroup(squad)->ubGroupSize && !walker.deployment().groupId(), "a squad's group stays for the next one");
+			RemoveCharacterFromSquadOrOwnGroup(&patient); RemoveCharacterFromSquadOrOwnGroup(nullptr);
+		}
 		SetPendingNewScreen(NO_PENDING_SCREEN); ClearJa2TacticalWorldSector();
 		(void)SetTacticalTeamPopulation(ENEMY_TEAM, 0, FALSE);
 		for (unsigned slot = 4; slot < 6; ++slot)

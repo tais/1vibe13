@@ -33,6 +33,7 @@
 #include "TacticalActorVisibility.h"
 #include "Interface.h"
 #include "interface Dialogue.h"
+#include "faces.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorConditions.h"
@@ -72,6 +73,9 @@
 #include <vfs/Core/vfs_init.h>
 
 extern UINT8* gubGridNoMarkers;
+extern BOOLEAN gfConversationPending;
+extern FACETYPE* gpCurrentTalkingFace;
+extern void HandlePendingInitConv();
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 int iWindowedMode = 1;
@@ -1195,6 +1199,11 @@ int main()
 			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE;
 			AddDoorInfoToTable(&lock);
 		}
+		else if (order == AtWalksEnd::OpenDoor)
+		{
+			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE; lock.ubTrapID = EXPLOSION; lock.ubTrapLevel = 3;
+			AddDoorInfoToTable(&lock);
+		}
 		APBPConstants[AP_OPEN_DOOR] = 3; APBPConstants[AP_BOOT_DOOR] = 8; APBPConstants[AP_JUMPFENCE] = 6;
 		gGameExternalOptions.ubStraightSightRange = 13;
 		std::fill(std::begin(gGameExternalOptions.ubBrightnessVisionMod), std::end(gGameExternalOptions.ubBrightnessVisionMod), 100);
@@ -1242,8 +1251,13 @@ int main()
 			AuthoritativeDoorOpenCloseCommand command;
 			gTacticalStatus.Team[ENEMY_TEAM].bFirstID = gTacticalStatus.Team[ENEMY_TEAM].bLastID = enemy.identity().id();
 			CHECK(SetTacticalTeamPopulation(ENEMY_TEAM, 1, TRUE), "the enemy is there to hear it");
+			CHECK(!PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command), "a locked door does not open");
+			// The trap is in the lock: stock sets it off at a locked door only.
+			FindDoorInfoAtGridNo(object)->fLocked = FALSE;
 			CHECK(PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command) && applied(command),
-				"a merc at the end of a walk opens the door, sneaking or not");
+				"a merc at the end of a walk opens the door, sneaking or not, with a trap in its open lock");
+			CHECK(FindDoorInfoAtGridNo(object)->ubTrapID == EXPLOSION && actor.vitals().health() == stopped.vitals().health(),
+				"and the trap stays quiet");
 			CHECK((enemy.perception().noiseVolume() != 0) == !sneaks, "a sneaking merc opens it without a noise");
 			CHECK((node.pStructureData->fFlags & STRUCTURE_OPEN) != 0 && actor.actionPoints().current() == beforeAP - 3 &&
 				actor.animationPlayback().state() == STANDING && !actor.movement().outOfActionPoints(),
@@ -2011,6 +2025,44 @@ int main()
 		CHECK(answered(0) && !answered(1), "another merc closes Barry's panel but never speaks for him");
 		gfInTalkPanel = FALSE;
 		gTalkPanel.fHandled = FALSE; gTalkPanel.fHandledTalkingVal = FALSE;
+		actor.animationCache().reset(); actor = stopped;
+	}
+	// A gift whose talk has to wait for somebody's line: stock leaves it in the one
+	// temporary item, which whoever arms or drops something meanwhile overwrites.
+	{
+		FACETYPE speaking{};
+		actor.renderBindings().faceIndex() = -1;
+		gViewportRegion.uiFlags &= ~MSYS_MOUSE_IN_AREA;
+		const auto give = [&](INT16 status) {
+			CHECK(CreateItem(5, status, &gTempObject), "the gift is a native rifle");
+			gpCurrentTalkingFace = &speaking;
+			const BOOLEAN talking = InitiateConversation(&enemy, &actor, APPROACH_GIVINGITEM, reinterpret_cast<uintptr_t>(&gTempObject));
+			gpCurrentTalkingFace = nullptr;
+			const bool waits = !talking && gfConversationPending && DedicatedCoopConversationStarting() && !gTempObject.exists();
+			CHECK(CreateItem(5, 11, &gTempObject), "somebody else uses the temporary item");
+			return waits;
+		};
+		const auto inHand = [&] {
+			OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+			const int status = hand.exists() ? hand[0]->data.objectStatus : 0;
+			DeleteObj(&hand);
+			return status;
+		};
+		CHECK(give(70) && !inHand(), "the gift waits with its talk");
+		CHECK(give(60) && inHand() == 70, "a second gift takes the place of the first, which goes back to the giver");
+		// No talk panel can open here: there is no picture for it.
+		HandlePendingInitConv();
+		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 60,
+			"a gift whose talk cannot open goes back to the giver");
+		CHECK(give(50), "another gift waits");
+		ReleaseJa2TacticalEntity(enemy);
+		HandlePendingInitConv();
+		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 50,
+			"so does the gift for somebody who is gone by then");
+		HandlePendingInitConv();
+		CHECK(!inHand(), "and only once");
+		CHECK(AdoptJa2TacticalEntity(enemy), "the enemy is back");
+		DeleteObj(&gTempObject);
 		actor.animationCache().reset(); actor = stopped;
 	}
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);

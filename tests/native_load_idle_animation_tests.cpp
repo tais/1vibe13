@@ -490,7 +490,7 @@ int main()
 	}
 	{
 		// Whether a group of townspeople is hostile has more than two answers.
-		for (UINT8 team = 0; team < MAXTEAMS; ++team)
+		for (int team = 0; team < MAXTEAMS; ++team)
 		{
 			gTacticalStatus.Team[team].bFirstID = SoldierID{team}; gTacticalStatus.Team[team].bLastID = SoldierID{team};
 		}
