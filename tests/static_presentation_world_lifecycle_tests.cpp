@@ -532,29 +532,6 @@ void TestProductionStaticGeometryReplay()
 			Check(recompileBefore[0] == gsRecompileAreaTop && recompileBefore[1] == gsRecompileAreaLeft &&
 				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
 				"without a step into the movement costs");
-
-			// This map still has something where the open lid would go.
-			static DB_STRUCTURE thing{};
-			static DB_STRUCTURE_REF thingReference{};
-			thing.ubHitPoints = 100; thing.ubNumberOfTiles = 1; thing.fFlags = STRUCTURE_OBSTACLE;
-			thingReference.pDBStructure = &thing; thingReference.ppTile = tiles;
-			definitions[1].fFlags |= STRUCTURE_OBSTACLE;
-			LEVELNODE* const barrel = AllocateNode();
-			if (barrel != nullptr) box->pNext = barrel;
-			Check(barrel != nullptr && AddStructureToWorld(grid, 0, &thingReference, barrel) != FALSE, "a barrel beside the crate");
-			for (int snapshot = 0; snapshot < 2; ++snapshot)
-				Check(shows({{grid, 7, true, true}}) == 40 && box->pStructureData != nullptr &&
-					box->pStructureData == FindStructure(grid, STRUCTURE_OPENABLE) &&
-					(box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
-					"a crate without room to open stays shut, and the sector stays on the screen");
-			if (barrel != nullptr)
-			{
-				DeleteStructureFromWorldForStaticPresentation(barrel->pStructureData);
-				box->pNext = nullptr;
-				MemFree(barrel);
-			}
-			Check(shows({{grid, 7, true, true}}) == 41 && shows({{grid, 7, false, true}}) == 40, "with the barrel gone it opens and shuts");
-			definitions[1].fFlags &= ~static_cast<UINT32>(STRUCTURE_OBSTACLE);
 		}
 	}
 	// So does a door, whose other picture stands in stock's lists.
@@ -885,14 +862,18 @@ void TestSectorPicture()
 	gTileDatabase[Shed].pDBStructureRef = &reference;
 	gTileDatabase[Shed].uiFlags = HAS_SHADOW_BUDDY;
 	gTileDatabase[Shed].sBuddyNum = ShedShadow;
+	// A crate, and its lid that reaches over the next tile when it is open.
 	static DB_STRUCTURE lids[2]{};
 	static DB_STRUCTURE_REF crates[2]{};
+	static DB_STRUCTURE_TILE beside{};
+	static DB_STRUCTURE_TILE* wide[] = {&piece, &beside};
+	beside.sPosRelToBase = beside.bXPosRelToBase = 1;
 	for (int lid = 0; lid < 2; ++lid)
 	{
-		lids[lid].ubHitPoints = 100; lids[lid].ubNumberOfTiles = 1;
+		lids[lid].ubHitPoints = 100; lids[lid].ubNumberOfTiles = lid ? 2 : 1;
 		lids[lid].fFlags = STRUCTURE_OPENABLE | STRUCTURE_GENERIC | (lid ? STRUCTURE_OPEN : 0);
 		lids[lid].bPartnerDelta = lid ? -1 : 1;
-		crates[lid].pDBStructure = &lids[lid]; crates[lid].ppTile = pieces;
+		crates[lid].pDBStructure = &lids[lid]; crates[lid].ppTile = lid ? wide : pieces;
 		gTileDatabase[Crate + lid].pDBStructureRef = &crates[lid];
 		gTileDatabase[Crate + lid].uiFlags = HAS_SHADOW_BUDDY;
 		gTileDatabase[Crate + lid].sBuddyNum = static_cast<INT16>(CrateShadow + lid);
@@ -1169,6 +1150,17 @@ void TestSectorPicture()
 		LEVELNODE* const box = AddStructToTailForStaticPresentation(edge, Crate);
 		Check(box != nullptr && box->pStructureData != nullptr && shows(edge, Layer::Structures) == Shown{Crate} &&
 			shows(edge, Layer::Shadows) == Shown{CrateShadow}, "a crate in the map file");
+		const std::vector<TacticalDoorSnapshot> lifted{{edge, 7, true, true}};
+		// This map can still have something where the lid would go.
+		LEVELNODE* const barrel = AddLandToHead(edge + 1, Grass) ? AddStructToTailForStaticPresentation(edge + 1, Shed) : nullptr;
+		Check(barrel != nullptr && barrel->pStructureData != nullptr, "something beside the crate");
+		for (int snapshot = 0; snapshot < 2; ++snapshot)
+			Check(geometry.synchronizeDoors(lifted) == Result::Success && box != nullptr && box->usIndex == Crate &&
+				box->pStructureData != nullptr && box->pStructureData == FindStructure(edge, STRUCTURE_OPENABLE) &&
+				(box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
+				"a crate without room to open stays shut, and the sector stays on the screen");
+		if (barrel != nullptr) (void)RemoveLevelNodeForStaticPresentation(edge + 1, 3, barrel);
+		Check(GetMapElement(edge + 1).pStructureHead == nullptr, "now there is room");
 		RememberDedicatedCoopSectorMap();
 		TacticalWorldSession::Snapshot session = savedSession;
 		session.loaded = true; session.worldGeneration = 93;
@@ -1179,8 +1171,8 @@ void TestSectorPicture()
 			return CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr && captured.size() == 1 &&
 				captured.begin()->second.terrain.size() == 1 ? captured.begin()->second.terrain[0].pictures : decltype(blown.pictures){};
 		};
-		const std::vector<TacticalDoorSnapshot> lifted{{edge, 7, true, true}};
 		Check(geometry.synchronizeDoors(lifted) == Result::Success && box != nullptr && box->usIndex == OpenCrate &&
+			GetMapElement(edge + 1).pStructureHead != nullptr &&
 			GetMapElement(edge).pShadowHead != nullptr && GetMapElement(edge).pShadowHead->usIndex == OpenCrateShadow &&
 			CaptureDedicatedCoopSectorPicture(loaded, captured) == nullptr && captured.empty(),
 			"an open crate is not told, nor is its shadow");
