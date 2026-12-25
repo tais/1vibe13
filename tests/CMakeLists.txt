@@ -162,6 +162,14 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_sector_exit_tests coop_sector_exit_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_sector_exit_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_sector_exit_tests PRIVATE cxx_std_17)
+add_test(NAME coop_sector_exit COMMAND coop_sector_exit_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

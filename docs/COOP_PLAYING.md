@@ -126,9 +126,13 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Bandage everyone after a battle | Alt+A |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
-| Leave for the next sector | Click at the map's edge, or on the stairs |
-| Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
-| Back to the map | M |
+| Leave for the next sector | Click at the map's edge, or on the stairs. The game's menu asks: this merc alone or the whole squad, and whether to go there at once |
+| Retreat from a battle | The same, in your turn. Whoever stays fights on |
+| Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
+
+Time does not run and nobody travels while a sector is open. In a sector you have won, such an order on the map first
+asks "Go back to the map? Every player leaves this sector."; after a yes it is carried out. During a battle it has to
+wait.
 
 | On the map | |
 |---|---|
@@ -141,9 +145,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 ## What is not there yet
 
-- **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
-  retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
-- **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight).
+  A retreat leaves the unconscious behind.
+- **Travel:** no vehicles and no helicopter.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.

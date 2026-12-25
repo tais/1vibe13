@@ -1,6 +1,7 @@
 #include "CoopClientBook.h"
 
 #include "FullEngineCoopClientRuntime.h"
+#include "FullEngineCoopClientSectorExit.h"
 
 #include <algorithm>
 
@@ -10,6 +11,7 @@ using CoopSession::CoopBookOutcome;
 const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
+		{CoopSession::CoopBookChapter::SectorExit, &TakeCoopClientSectorExitAnswer},
 	};
 	return rows;
 }

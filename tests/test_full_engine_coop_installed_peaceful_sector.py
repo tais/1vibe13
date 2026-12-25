@@ -23,13 +23,14 @@ def menu():
             "options": [["", False, False], ["", False, False], ["", False, False]]}
 
 
-def ui(sector=3, armed=False, enabled=True, pending=False, ready=True, text=None):
+def ui(sector=3, armed=False, enabled=True, pending=False, ready=True, text=None, map_view=False):
     if not ready:
         return {"kind": "return_map_ui", "ready": False}
     return {"kind": "return_map_ui", "ready": True, "session": 7, "control_revision": 9,
             "groups_revision": 4, "sector": sector, "armed": armed, "exit_armed": False, "exit_group": [0, 0],
             "edge_armed": False, "edge": [0, 0], "bandage_armed": False, "enabled": enabled, "pending": pending,
-            "ui_message": {"shown": False, "box": [0, 0, 0, 0], "text": ""}, "box": box(text), "money_box": {"shown": False}, "menu": menu(), "exit_tile": -1, "exit_walking": False}
+            "ui_message": {"shown": False, "box": [0, 0, 0, 0], "text": ""}, "box": box(text), "money_box": {"shown": False}, "menu": menu(), "exit_tile": -1, "exit_walking": False,
+            "map_view": map_view, "map_panel": False}
 
 
 class ExitMenuTests(unittest.TestCase):
@@ -59,9 +60,14 @@ class ExitMenuTests(unittest.TestCase):
             self.wait(self.shown("Go to Map"))
         self.assertTrue(self.wait(self.shown("Go to Map"), "Go to Map")["menu"]["shown"])
 
-    def test_a_selectable_single_merc_is_not_co_ops_menu(self):
+    def test_the_single_merc_can_be_chosen_or_is_the_squad(self):
+        for single in (True, False):
+            options = peaceful.exit_menu_options("Go to Sector", single=single)
+            self.assertEqual(self.wait(self.shown(options=options))["menu"]["options"], options)
+
+    def test_the_squad_goes_whole_unless_somebody_chooses(self):
         options = peaceful.exit_menu_options("Go to Sector")
-        options[0] = ["Selected Merc", False, True]
+        options[0], options[1] = ["Selected Merc", True, True], ["All Mercs in Squad", False, True]
         with self.assertRaises(peaceful.SmokeFailure):
             self.wait(self.shown(options=options))
 
@@ -82,6 +88,7 @@ class FakeProbe:
     def __init__(self, server, on_confirm=True, question=peaceful.RETURN_TEXT):
         self.server, self.on_confirm, self.question = server, on_confirm, question
         self.view = ui()
+        self.shows_map = True
         self.keys = []
         self.request = 0
 
@@ -91,9 +98,11 @@ class FakeProbe:
         if verb == "RETURN_MAP_INPUT":
             key = args[-1]
             self.keys.append(key)
-            if key == 1:
-                self.view = ui(armed=True, text=self.question)
-            if key == 2 and self.on_confirm:
+            if key == peaceful.MAP_KEY:
+                self.view = ui(sector=self.view["sector"], map_view=self.shows_map)
+            if key == peaceful.TIME_KEY:
+                self.view = ui(sector=self.view["sector"], map_view=True, armed=True, text=self.question)
+            if key == peaceful.YES_KEY and self.on_confirm:
                 self.server.lines.append(peaceful.RETURNING_MARKER)
         return self.request
 
@@ -115,19 +124,35 @@ class PeacefulSectorTests(unittest.TestCase):
         probes = [FakeProbe(server), FakeProbe(server)]
         evidence = self.run_return(probes, server)
         self.assertEqual(evidence["secured_sector"], 3)
-        self.assertEqual(probes[1].keys, [1, 2])
+        self.assertEqual(probes[1].keys, [1, 4, 2])
         self.assertEqual(probes[0].keys, [])
         self.assertGreater(evidence["hold_samples"], 0)
         self.assertIs(evidence["physical_input_verified"], False)
         self.assertIs(evidence["paint_verified"], False)
 
     def test_the_return_needs_stocks_yes_no_box(self):
-        # m armed the return but asked in another box (or none): no Enter is sent.
+        # The return was armed but asked in another box (or none): no Enter is sent.
         server = FakeServer()
         probes = [FakeProbe(server), FakeProbe(server, question="Return to map? Enter: confirm")]
         with self.assertRaises(peaceful.SmokeFailure):
             self.run_return(probes, server)
+        self.assertEqual(probes[1].keys, [1, 4])
+
+    def test_the_map_is_one_players_look(self):
+        server = FakeServer()
+        probes = [FakeProbe(server), FakeProbe(server)]
+        original = probes[1].send
+
+        def send(verb, *args):
+            request = original(verb, *args)
+            if verb == "RETURN_MAP_INPUT":
+                probes[0].view = ui(map_view=True)
+            return request
+        probes[1].send = send
+        with self.assertRaises(peaceful.SmokeFailure):
+            self.run_return(probes, server)
         self.assertEqual(probes[1].keys, [1])
+        self.assertNotIn(peaceful.RETURNING_MARKER, server.lines)
 
     def test_unprompted_return_fails_the_hold(self):
         server = FakeServer()
@@ -150,14 +175,6 @@ class PeacefulSectorTests(unittest.TestCase):
         probes = [FakeProbe(server), FakeProbe(server)]
         for probe in probes:
             probe.view = ui(sector=4)
-        original = probes[1].send
-
-        def send(verb, *args):
-            request = original(verb, *args)
-            if verb == "RETURN_MAP_INPUT" and args[-1] == 1:
-                probes[1].view = ui(sector=4, armed=True, text=peaceful.RETURN_TEXT)
-            return request
-        probes[1].send = send
         evidence = self.run_return(probes, server, previous=3)
         self.assertEqual(evidence["secured_sector"], 4)
         self.assertEqual(server.lines.count(peaceful.RETURNING_MARKER), 2)

@@ -46,11 +46,11 @@ bool somebodyLeaves = false;
 bool leaveAccepted = false;
 DedicatedCoopExitGridPlan acceptedLeave;
 
-CoopBookAnswer Refuse(CoopSectorExitRefusal refusal, const std::wstring& escorted = {})
+CoopBookAnswer Refuse(CoopSectorExitRefusal refusal, const std::wstring& escorted = {}, bool female = false)
 {
 	const bool later = refusal == CoopSectorExitRefusal::NotNow || refusal == CoopSectorExitRefusal::Leaving;
 	return CoopSession::MakeCoopBookAnswer(later ? CoopBookOutcome::NotNow : CoopBookOutcome::Refused, escorted.c_str(),
-		static_cast<std::uint32_t>(refusal));
+		CoopSession::PackCoopSectorExitRefusal(refusal, female));
 }
 
 INT8 StockWay(CoopSectorExitWay way) noexcept
@@ -87,6 +87,7 @@ CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSectorExitOrder& 
 {
 	using Refusal = CoopSectorExitRefusal;
 	escorted.clear();
+	facts = {};
 	const TacticalActor* const merc = ResolveJa2TacticalEntity(wish.merc);
 	if (!merc || !IsJa2TacticalWorldLoaded() || !merc->roster().inSector()) return Refusal::Unavailable;
 	if (merc->assignment().current() == VEHICLE ||
@@ -101,6 +102,8 @@ CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSectorExitOrder& 
 	GROUP* const group = GetGroup(merc->deployment().groupId());
 	if (!group || group->fBetweenSectors) return Refusal::Unavailable;
 	CoopSectorExitFacts now;
+	// A refusal names the merc as "he" or "she" as well.
+	now.female = facts.female = merc->identity().profile() != NO_PROFILE && gMercProfiles[merc->identity().profile()].bSex != MALE;
 	if (grid)
 	{
 		EXITGRID exit;
@@ -145,7 +148,6 @@ CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSectorExitOrder& 
 	now.robot = robot;
 	now.company = NumberOfPlayerControllableMercsInSquad(squad) > 1;
 	now.escorted = AM_AN_EPC(merc) != 0;
-	now.female = merc->identity().profile() != NO_PROFILE && gMercProfiles[merc->identity().profile()].bSex != MALE;
 	now.enemies = battle || gTacticalStatus.fEnemyInSector;
 	now.militia = gbWorldSectorZ <= 0 && NumNonPlayerTeamMembersInSector(gWorldSectorX, gWorldSectorY, MILITIA_TEAM) != 0;
 	now.alone = true;
@@ -187,7 +189,7 @@ CoopBookAnswer AskDedicatedCoopSectorExit(const CoopSession::CoopBookView& view,
 	CoopSectorExitFacts facts;
 	std::wstring escorted;
 	const CoopSectorExitRefusal refusal = CaptureDedicatedCoopSectorExit(wish, !view.securedSector, facts, escorted);
-	if (refusal != CoopSectorExitRefusal::None) return Refuse(refusal, escorted);
+	if (refusal != CoopSectorExitRefusal::None) return Refuse(refusal, escorted, facts.female);
 	return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Applied, escorted.c_str(), CoopSession::PackCoopSectorExitFacts(facts));
 }
 
@@ -201,7 +203,7 @@ CoopBookAnswer LeaveDedicatedCoopSector(const CoopSession::CoopBookView& view, c
 	CoopSectorExitFacts facts;
 	std::wstring escorted;
 	const CoopSectorExitRefusal refusal = CaptureDedicatedCoopSectorExit(wish, battle, facts, escorted);
-	if (refusal != CoopSectorExitRefusal::None) return Refuse(refusal, escorted);
+	if (refusal != CoopSectorExitRefusal::None) return Refuse(refusal, escorted, facts.female);
 	// Somebody walked away, fell or came since the menu opened.
 	if (!CoopSession::CoopSectorExitMenu::offers(facts, wish.whole)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Stale);
 	DedicatedCoopSectorLeave leave;

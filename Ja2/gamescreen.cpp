@@ -44,6 +44,7 @@
 #include "FullEngineCoopClientGameScreenPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
+#include "FullEngineCoopClientScreen.h"
 #include "SoldierRepository.h"
 
 //DEF: Test Code
@@ -446,6 +447,8 @@ UINT32 HandleFullEngineCoopClientGameScreenPresentationFrame(
 	if (!policy.runs(FullEngineCoopClientGameScreenPhase::
 			NormalTacticalPresentation))
 		return GAME_SCREEN;
+	// This player looks at the map; the sector stays as it is behind it.
+	if (RenderFullEngineCoopClientMapView()) return GAME_SCREEN;
 
 	// This normal view is the ordinary map/actor renderer plus adapter-owned
 	// camera, TEAM chrome, and read-only radar state. It does not run legacy

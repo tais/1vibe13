@@ -14319,3 +14319,29 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Leaving a sector as stock does, and the map as one player's view
+
+**The exit menu is stock's.** A click on an exit arrow or an exit tile asks the server (chapter `SectorExit` of the shared
+book, layouts in `Multiplayer/CoopSectorExit.h`). `CaptureDedicatedCoopSectorExit` lets stock's own `OKForSectorExitOf`
+judge it and answers with the facts stock's menu is built from, or with the reason, which the client says in stock's words.
+`CoopSectorExitMenu` is `InternalInitSectorExitMenu`, `SingleMoveAction` and `AllMoveAction`: the selected merc or the whole
+squad, the check box for the next sector, and the help text of each line. The server plays the same menu again before it
+accepts the OK. A merc who goes alone gets a squad of their own and remembers the old one (stock's merge allowance), the
+unconscious stay, and the frame loop lets them go once nothing they do is still under way (`runSectorLeave`). While others
+stay, the sector stays loaded and whoever left travels on the map; that also works on stairs, underground and out of a
+battle. "Every player goes" is still the old way: the world is put away, saved and the next sector opened.
+
+**M shows the map to one player.** `FullEngineCoopClientMapView` lets the map's own rules read the campaign as if no sector
+were loaded, on this client's screen alone; the server knows nothing of it and judges every order as before. The team list,
+the filters, the messages and the sleep, contract and assignment menus are the map's own. A click on the battle or on the
+time controls shows stock's small "BATTLE IN PROGRESS" panel, whose Go to Sector goes back. An order the server only takes
+with no sector loaded waits as a wish: in a won sector the client asks "Go back to the map?" and sends it once everybody is
+out; in a battle it says that it has to wait. The view closes by itself when a question, a conversation of the player's merc
+or their interrupt needs them.
+
+Not done: during a battle nobody can order the mercs elsewhere, although stock can; the travel box shows no time over a won
+sector, because the server plans travel only without one; and the creature lair's warp question does not come up.
+
+Tests: `coop_sector_exit`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
+`full_engine_coop_client_campaign_action_input`, and the Python tests of the peaceful-sector and retreat probes.

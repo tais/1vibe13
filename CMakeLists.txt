@@ -943,6 +943,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     endif()
     add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)
   endforeach()
+  add_test(NAME native_coop_exit_grid_menu COMMAND native_coop_exit_grid_tests --menu)
   target_compile_definitions(native_coop_travel_commit_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_arrival_tests PRIVATE

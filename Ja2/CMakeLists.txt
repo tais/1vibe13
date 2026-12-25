@@ -78,6 +78,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationWorldHost.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientRuntime.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientScreen.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientSectorExit.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientStrategicMap.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapPanel.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientMapTeamPanel.cpp"

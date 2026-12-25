@@ -197,6 +197,13 @@ bool CaptureFullEngineCoopClientPresentationLocalFailure(
 // unavailable or being resynchronized.
 void HandleFullEngineCoopClientScreen() noexcept;
 
+// Stock's map screen over the loaded sector, for this player alone: opened by m and by
+// the panel's Map button (false when stock would not go there now), and drawn instead of
+// the tactical view while it is open.
+bool OpenFullEngineCoopClientMapView() noexcept;
+bool FullEngineCoopClientMapViewOpen() noexcept;
+bool RenderFullEngineCoopClientMapView() noexcept;
+
 struct FullEngineCoopClientSurrenderControls
 {
 	std::uint64_t sessionEpoch = 0, controlRevision = 0, groupsRevision = 0, offer = 0;
@@ -277,6 +284,8 @@ struct FullEngineCoopClientReturnToMapControls
 	std::array<bool, 3> menuOn{}, menuEnabled{};
 	std::int32_t exitTile = -1;
 	bool exitWalking = false;
+	// This player looks at the map over the loaded sector; its small battle panel stands.
+	bool mapView = false, mapPanel = false;
 };
 bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnToMapControls& output) noexcept;
 

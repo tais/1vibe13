@@ -91,6 +91,21 @@ enum class CoopSectorExitRefusal : std::uint8_t
 	Count
 };
 
+// A refusal's `detail`: the reason, and which of stock's two sentences fits the merc.
+inline constexpr std::uint32_t CoopSectorExitRefusalFemale = 0x100;
+inline std::uint32_t PackCoopSectorExitRefusal(CoopSectorExitRefusal why, bool female) noexcept
+{
+	return static_cast<std::uint32_t>(why) | (female ? CoopSectorExitRefusalFemale : 0u);
+}
+inline bool UnpackCoopSectorExitRefusal(std::uint32_t value, CoopSectorExitRefusal& why, bool& female) noexcept
+{
+	const std::uint32_t reason = value & ~CoopSectorExitRefusalFemale;
+	if (!reason || reason >= static_cast<std::uint32_t>(CoopSectorExitRefusal::Count)) return false;
+	why = static_cast<CoopSectorExitRefusal>(reason);
+	female = (value & CoopSectorExitRefusalFemale) != 0;
+	return true;
+}
+
 // What stock's menu is built from (InternalInitSectorExitMenu).
 struct CoopSectorExitFacts
 {
