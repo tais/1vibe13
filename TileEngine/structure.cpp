@@ -1473,11 +1473,12 @@ STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTU
 	return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );
 }
 
-BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )
+// One piece of the wanted kind, and nothing of the others, that stock's click opens and closes.
+static BOOLEAN OpensWithAClick( const STRUCTURE * pStructure, UINT32 fKind, UINT32 fOtherKinds )
 {
 	if ( pStructure == NULL || ( pStructure->fFlags & STRUCTURE_BASE_TILE ) == 0 ||
-		( pStructure->fFlags & STRUCTURE_OPENABLE ) == 0 || ( pStructure->fFlags & STRUCTURE_GENERIC ) == 0 ||
-		( pStructure->fFlags & ( STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) ) != 0 ||
+		( pStructure->fFlags & STRUCTURE_OPENABLE ) == 0 || ( pStructure->fFlags & fKind ) == 0 ||
+		( pStructure->fFlags & fOtherKinds ) != 0 ||
 		pStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 		pStructure->pDBStructureRef == NULL || pStructure->pDBStructureRef->pDBStructure == NULL )
 	{
@@ -1492,6 +1493,16 @@ BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )
 	// Stock opens the first openable piece it finds on the tile.
 	return( pPartner != NULL && ( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&
 		FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );
+}
+
+BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )
+{
+	return( OpensWithAClick( pStructure, STRUCTURE_GENERIC, STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) );
+}
+
+BOOLEAN IsWorkingSwitch( const STRUCTURE * pStructure )
+{
+	return( OpensWithAClick( pStructure, STRUCTURE_SWITCH, STRUCTURE_WALLSTUFF | STRUCTURE_GENERIC ) );
 }
 
 // Finds the first structure with matching flag

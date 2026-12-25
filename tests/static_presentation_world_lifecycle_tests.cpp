@@ -509,6 +509,17 @@ void TestProductionStaticGeometryReplay()
 				"opened by the authority it shows open, and a crate this map does not have is left out");
 			Check(shows({{grid, 8, false, true}}) == 40 && (box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
 				"and closed again");
+			// A switch on a wall is thrown the same way.
+			TacticalDoorSnapshot lever{grid, 9, true};
+			lever.wallSwitch = true;
+			Check(shows({lever}) == 40, "a switch is not looked for in a crate");
+			for (DB_STRUCTURE& definition : definitions)
+				definition.fFlags = (definition.fFlags & ~STRUCTURE_GENERIC) | STRUCTURE_SWITCH | STRUCTURE_ON_LEFT_WALL;
+			box->pStructureData->fFlags = (box->pStructureData->fFlags & ~STRUCTURE_GENERIC) | STRUCTURE_SWITCH | STRUCTURE_ON_LEFT_WALL;
+			Check(shows({{grid, 9, true, true}}) == 40 && shows({lever}) == 41 && shows({lever}) == 41 &&
+				(box->pStructureData->fFlags & STRUCTURE_OPEN) != 0, "a switch somebody threw shows thrown");
+			lever.open = false;
+			Check(shows({lever}) == 40 && (box->pStructureData->fFlags & STRUCTURE_OPEN) == 0, "and thrown back");
 			Check(recompileBefore[0] == gsRecompileAreaTop && recompileBefore[1] == gsRecompileAreaLeft &&
 				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
 				"without a step into the movement costs");
@@ -564,6 +575,38 @@ void TestProductionStaticGeometryReplay()
 				recompileBefore[2] == gsRecompileAreaRight && recompileBefore[3] == gsRecompileAreaBottom,
 				"no step into the movement costs for a door either");
 		}
+	}
+	// The blue flags over the mines the team has found: only the client's picture
+	// of the map gets them, and they go when the authority's go.
+	{
+		const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
+		const auto standing = [](INT32 grid) {
+			int count = 0;
+			for (const LEVELNODE* node = GetMapElement(grid).pStructHead; node != nullptr; node = node->pNext)
+				count += node->usIndex == BLUEFLAG_GRAPHIC && (node->uiFlags & LEVELNODE_SHOW_THROUGH) != 0;
+			return count;
+		};
+		const auto shown = [&] {
+			return geometry.synchronizeMineFlags(*flags) == FullEngineCoopClientPresentationStaticGeometryResult::Success;
+		};
+		const auto marks = GetMapElement(1).uiFlags;
+		flags->worldGeneration = 1;
+		Check(shown() && standing(0) == 0 && standing(1) == 0, "no mine found, no flag");
+		flags->count = 2;
+		flags->flags[0] = {0, 0};
+		flags->flags[1] = {1, 0};
+		Check(shown() && standing(0) == 1 && standing(1) == 1 && shown() && standing(0) == 1 && standing(1) == 1,
+			"a flag for each mine, and no second one for the same news");
+		flags->count = 1;
+		flags->flags[0] = {1, 0};
+		flags->flags[1] = {};
+		Check(shown() && standing(0) == 0 && standing(1) == 1, "a disarmed mine loses its flag, the other keeps it");
+		flags->flags[0] = {1999, 1999};
+		Check(shown() && standing(1) == 0 && GetMapElement(1).uiFlags == marks,
+			"a flag outside the map is left out, and stock's own mark is never set here");
+		flags->count = 0;
+		flags->flags[0] = {};
+		Check(shown() && standing(0) == 0 && standing(1) == 0, "and all are gone");
 	}
 	// The lamps the authority says burn, drawn with stock's own light: tile 0
 	// lies west of a lamp on tile 1, and what stands between them stops it.
@@ -621,6 +664,8 @@ void TestProductionStaticGeometryReplay()
 		"no roof, door or crate is touched without a loaded presentation world");
 	Check(geometry.synchronizeLamps({}) == FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded &&
 		!LightDrawAllForStaticPresentation(nullptr, 0), "and no lamp is lit");
+	Check(geometry.synchronizeMineFlags(*std::make_unique<CoopSession::CoopMineFlags>()) ==
+		FullEngineCoopClientPresentationStaticGeometryResult::NotLoaded, "nor a flag put up");
 	Check(!geometry.loaded() &&
 		!IsWorldPreparedForStaticPresentation() &&
 		GetMapElement(0).pLandHead == nullptr &&

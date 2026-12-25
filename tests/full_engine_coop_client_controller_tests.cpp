@@ -1612,6 +1612,22 @@ void TestWheelStepsAimWithinTheShot()
 void TestStockDoorClickAndMenu()
 {
 	using Cursor = FullEngineCoopClientController::ActionCursor;
+	{
+		// A switch on a wall is clicked like a door, and no door selection names it.
+		TacticalDoorSnapshot lever{1000, 41, true};
+		lever.wallSwitch = true;
+		const TacticalWorldSnapshot world = Snapshot(true, 0, {lever, TacticalDoorSnapshot{1001, 42, true}});
+		const std::array<TacticalEntityId, 3> team{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{3, 1}};
+		const FullEngineCoopClientControllerView seen = View(world, team);
+		FullEngineCoopClientController hand;
+		hand.synchronize(seen);
+		const FullEngineCoopClientIntentRequest thrown = hand.clickDoor(seen, 1000);
+		const auto* const order = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&thrown.payload);
+		CHECK(hand.doorUsable(seen, 1000) && thrown && order && order->baseGrid == 1000 && order->structureId == 41 &&
+			!order->desiredOpen, "a click on a thrown switch asks to throw it back");
+		CHECK(hand.beginDoorSelection(seen) && hand.selectedDoorBaseGrid() == 1001 && hand.selectNextDoor(seen) &&
+			hand.selectedDoorBaseGrid() == 1001, "and no key steps to a switch");
+	}
 	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, {
 		TacticalDoorSnapshot{1000, 41, false},
 		TacticalDoorSnapshot{1001, 42, true},
@@ -2807,6 +2823,78 @@ void TestItemsBesideTheMercAreTakenPerTile()
 		"a table on the other side of a wall is one to walk to");
 }
 
+// Stock's question before a merc touches an item with a booby trap somebody has
+// noticed: asked here, answered to the authority. A trap nobody has noticed never
+// shows; a merc who finds it while reaching for the item gets the question then.
+void TestTrappedItemsAskBeforeTheyAreTouched()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.trapQuestion(view) && !controller.answerTrapQuestion(view, true), "nothing is asked without a trap");
+	CHECK(controller.pickUpAtFeet(view, feet) && !controller.trapQuestion(view), "the merc reaches for the item");
+	CHECK(!controller.trapQuestion(fixture.view(1)), "and nothing is known before the answer");
+	fixture.first.groundItems[0].knownTrapped = true;
+	++fixture.first.inventoryRevision;
+	CHECK(!controller.trapQuestion(fixture.view(1)), "a merc who is still at it is not asked yet");
+	view = fixture.view();
+	CHECK(controller.trapQuestion(view) && controller.trapQuestion(view), "they noticed a trap: the question stands");
+	const auto yes = controller.answerTrapQuestion(view, true);
+	const auto* answer = std::get_if<CoopSession::TrapAnswerTacticalIntent>(&yes.payload);
+	CHECK(yes && yes.actor == (TacticalEntityId{1,1}) && answer && answer->grid == feet &&
+		answer->item == (TacticalWorldItemId{30,7}) && answer->answer == CoopSession::TrapAnswerDisarm &&
+		!controller.trapQuestion(view), "YES has the merc disarm that item, once");
+	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view),
+		"a click on an item with a known trap asks and sends nothing");
+	CHECK(!controller.answerTrapQuestion(view, false) && !controller.trapQuestion(view), "NO leaves it where it lies");
+	const auto below = controller.pickUpAtFeet(view, feet);
+	const auto* under = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&below.payload);
+	CHECK(below && under && under->item == (TacticalWorldItemId{31,8}) && !controller.trapQuestion(view),
+		"and the next click is for what lies under it");
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view), "it can be asked again");
+	controller.dropTrapQuestion();
+	CHECK(!controller.trapQuestion(view), "a box that cannot be drawn takes its question along");
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view), "and again");
+	fixture.first.groundItems.erase(fixture.first.groundItems.begin());
+	fixture.first.groundItems[0].summary.slot = 0;
+	CHECK(!controller.trapQuestion(fixture.view()), "somebody else took the item, or it went off");
+}
+
+// A mine under its blue flag: only where the authority says this merc can work on
+// it, with one of stock's four answers.
+void TestFlaggedMinesTakeStocksFourAnswers()
+{
+	using Reach = CoopSession::CoopGroundReach;
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	const std::int32_t columns = fixture.snapshot.dimensions().columns;
+	FullEngineCoopClientController controller;
+	auto view = fixture.view(); controller.synchronize(view);
+	CHECK(!controller.flaggedMineInReach(view, feet + 1) && !controller.answerMine(view, feet + 1, CoopSession::TrapAnswerDisarm),
+		"no mine, no answer");
+	fixture.first.minesInReach = static_cast<std::uint8_t>((1u << static_cast<unsigned>(Reach::East)) |
+		(1u << static_cast<unsigned>(Reach::North)));
+	view = fixture.view();
+	CHECK(controller.flaggedMineInReach(view, feet + 1) && controller.flaggedMineInReach(view, feet - columns) &&
+		!controller.flaggedMineInReach(view, feet) && !controller.flaggedMineInReach(view, feet - 1) &&
+		!controller.flaggedMineInReach(view, feet + columns) && !controller.flaggedMineInReach(view, -1),
+		"the mines beside the merc, by their own tiles");
+	for (std::uint8_t choice = CoopSession::TrapAnswerDisarm; choice <= CoopSession::TrapAnswerBlowUp; ++choice)
+	{
+		const auto request = controller.answerMine(view, feet + 1, choice);
+		const auto* answer = std::get_if<CoopSession::TrapAnswerTacticalIntent>(&request.payload);
+		CHECK(request && request.actor == (TacticalEntityId{1,1}) && answer && answer->grid == feet + 1 &&
+			!answer->item.valid() && answer->answer == choice, "each answer names the tile");
+	}
+	CHECK(!controller.answerMine(view, feet + 1, 0) && !controller.answerMine(view, feet + 1, 5), "and there are four");
+	CHECK(!controller.flaggedMineInReach(fixture.view(1), feet + 1), "not while the merc is busy");
+}
+
 // 11.23: stock's hand over items farther away. Only a pool the merc's private
 // view marks on his level, not his own tile, and only while he can act.
 void TestItemsNearbyAreThePoolsTheMercsViewMarks()
@@ -3090,6 +3178,8 @@ int main()
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestItemsBesideTheMercAreTakenPerTile();
+	TestTrappedItemsAskBeforeTheyAreTouched();
+	TestFlaggedMinesTakeStocksFourAnswers();
 	TestItemsNearbyAreThePoolsTheMercsViewMarks();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();

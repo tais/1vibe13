@@ -679,18 +679,23 @@ struct TacticalDoorSnapshot
 	// A crate, locker or cupboard, not a door.
 	bool container = false;
 	TacticalContainerContents contents = TacticalContainerContents::None;
+	// A switch or lever on a wall. What it does is the authority's to know.
+	bool wallSwitch = false;
+
+	// What stock's mouse finds by its picture, not by its tile.
+	bool furniture() const noexcept { return container || wallSwitch; }
 
 	bool valid() const noexcept
 	{
-		return contents == TacticalContainerContents::None ||
-			(container && open && contents <= TacticalContainerContents::NotForCoop);
+		return !(container && wallSwitch) && (contents == TacticalContainerContents::None ||
+			(container && open && contents <= TacticalContainerContents::NotForCoop));
 	}
 };
 
 inline bool operator==(const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept
 {
 	return left.baseGrid == right.baseGrid && left.structureId == right.structureId && left.open == right.open &&
-		left.container == right.container && left.contents == right.contents;
+		left.container == right.container && left.contents == right.contents && left.wallSwitch == right.wallSwitch;
 }
 
 inline bool operator!=(const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept
@@ -699,19 +704,20 @@ inline bool operator!=(const TacticalDoorSnapshot& left, const TacticalDoorSnaps
 }
 
 // The door's state in one byte: bit 0 open, bit 1 a container, bits 2 and 3 its
-// contents. Other bits, and a state that cannot be, are refused.
+// contents, bit 4 a switch. Other bits, and a state that cannot be, are refused.
 inline std::uint8_t PackTacticalDoorState(const TacticalDoorSnapshot& door) noexcept
 {
 	return static_cast<std::uint8_t>((door.open ? 1u : 0u) | (door.container ? 2u : 0u) |
-		(static_cast<unsigned>(door.contents) << 2));
+		(static_cast<unsigned>(door.contents) << 2) | (door.wallSwitch ? 16u : 0u));
 }
 
 inline bool UnpackTacticalDoorState(std::uint8_t state, TacticalDoorSnapshot& door) noexcept
 {
-	if (state > 15u) return false;
+	if (state > 31u) return false;
 	door.open = (state & 1u) != 0;
 	door.container = (state & 2u) != 0;
-	door.contents = static_cast<TacticalContainerContents>(state >> 2);
+	door.contents = static_cast<TacticalContainerContents>((state >> 2) & 3u);
+	door.wallSwitch = (state & 16u) != 0;
 	return door.valid();
 }
 

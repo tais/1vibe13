@@ -7174,14 +7174,16 @@ require_ordered_fragments(coop_stock_door_screen_source
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
   "const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);"
   "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
-  "PendingDoor.approach = !atDoor;")
+  "const bool walks = !atDoor || door.wallSwitch;"
+  "PendingDoor.approach = walks;")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
 require_ordered_fragments(coop_door_walk_up_command_source
   "The door walk-up must go to stock's action tile for a door that is not yet as wanted"
   "DedicatedCoopApproach PrepareDedicatedCoopDoorApproach("
   "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||"
   "((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&"
-  "!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))"
+  "!((IsWorkingContainer(liveStructure) || IsWorkingSwitch(liveStructure)) &&"
+  "IsContainerVisibleToPlayerTeam(*liveStructure))))"
   "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction, walk);"
   "if (TileIsOutOfBounds(actionGrid)) return DedicatedCoopApproach::Refused;"
   "const INT32 cost = walk + GetAPsToOpenDoor(liveActor);"
@@ -7611,14 +7613,14 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
   "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
   "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
-  "if (door.container && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
-  "return door != nullptr && door->container ? loot : clicked;"
+  "if (door.furniture() && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
+  "return door != nullptr && door->furniture() ? loot : clicked;"
   "return LootTileMeant(view, under, x, y);"
   "const std::int32_t grid = LootTileUnderMouse(view);"
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
   "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
   "if (!ItemWalk.update(seen, now)) return;"
-  "const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view);"
+  "const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view) || Controller.trapQuestion(view);"
   "ItemWalk.sent(sent, now);"
   "if (!sent && !ItemWalk.armed()) (void)SayWhyNoOrder(view);"
   "if (Controller.itemsNearby(view, loot) &&"
@@ -10197,7 +10199,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10435,7 +10437,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -10446,7 +10448,7 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "ExitMenu.render(&menu);"
   "ExitMenu.render(nullptr);"
   "if (box != TacticalBox::ExitMenu) ReleaseExitMenu();"
-  "if (box == TacticalBox::ExitMenu && RenderExitMenu())"
+  "if ((box == TacticalBox::ExitMenu && RenderExitMenu()) || (box == TacticalBox::Mine && RenderMineBox()))"
   "if (key == ENTER || key == ESC) AnswerExitMenu(key == ENTER, presentation, view);"
   "if (button >= 0 && button == TacticalBoxPressed) AnswerExitMenu(button == 0, presentation, view);"
   "result.town = onMap && terrain == TOWN;"
@@ -10693,6 +10695,73 @@ require_ordered_fragments(coop_lamps_lighting_source
   "!IsWorldPreparedForStaticPresentation()"
   "LightResetAllTiles();"
   "RunWithMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );")
+
+# Mines and booby traps. Clients hear only of what the team has noticed: the
+# tiles where stock's blue flag stands, and the known trap on an item in reach.
+# The questions are asked on the client, in stock's boxes, and the answer goes
+# with the order; the server looks at the bomb or the item again and lets stock's
+# own callbacks do the rest, so no box ever opens there.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMineFlags.cpp" coop_mine_flags_capture_source)
+strip_cxx_comments(coop_mine_flags_capture_source coop_mine_flags_capture_code)
+require_ordered_fragments(coop_mine_flags_capture_code
+  "The flag capture must list only the mines under stock's blue flag, and only read"
+  "bool CaptureDedicatedCoopMineFlags(CoopSession::CoopMineFlags& output) noexcept"
+  "if (!IsJa2TacticalWorldLoaded()) return false;"
+  "if (!item.fExists || item.ubLevel != 0 || !BlueFlagStandsOn(item.sGridNo)) continue;"
+  "if (CaptureDedicatedCoopMineFlags(flags)) CoopSession::WriteCoopMineFlags(flags, page);"
+  "book.write(CoopSession::CoopBookChapter::MineFlags, 0, page.bytes());")
+foreach(coop_mine_flags_mutator IN ITEMS
+    "AddBlueFlag" "RemoveBlueFlag" "uiFlags |=" "uiFlags &=" "AddStruct" "RemoveStruct" "#include \"Text.h\"")
+  string(FIND "${coop_mine_flags_capture_code}" "${coop_mine_flags_mutator}" coop_mine_flags_mutator_position)
+  if(NOT coop_mine_flags_mutator_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopMineFlags.cpp must only read stock's flags: it names '${coop_mine_flags_mutator}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_mine_flags_book_source)
+require_ordered_fragments(coop_mine_flags_book_source
+  "The book must have the chapter with the flags of the mines the team found"
+  "DedicatedCoopBookChapters()"
+  "{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},")
+require_ordered_fragments(coop_exit_grids_view_source
+  "The presentation view must bind the flag list to the committed world"
+  "const CoopSession::CoopMineFlags* const mineFlags = impl_->mineFlags(client.book());"
+  "if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&"
+  "CoopSession::CoopMineFlagsBoundTo(*mineFlags,"
+  "output.mineFlags = mineFlags;")
+require_ordered_fragments(coop_revealed_rooms_geometry_source
+  "The client must put stock's flag on exactly the tiles of the list, without a map journal"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeMineFlags("
+  "RemoveStructForStaticPresentation(mineFlags_[index], BLUEFLAG_GRAPHIC);"
+  "AddStructToTailForStaticPresentation(grid, BLUEFLAG_GRAPHIC);")
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "A changed flag list must reach the drawn world without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "if (commit.mineFlags != nullptr && commit.mineFlags->revision != mineFlagsRevision_)"
+  "adapter.synchronizeMineFlags(*commit.mineFlags)"
+  "result_ = Result::Ready;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_mine_screen_source)
+strip_cxx_comments(coop_mine_screen_source coop_mine_screen_code)
+require_ordered_fragments(coop_mine_screen_code
+  "The client must ask stock's questions about a mine and a trapped item, and send only the answer"
+  "if (MineAsked >= 0) return TacticalBox::Mine;"
+  "if (TrapAsked) return TacticalBox::Trap;"
+  "!Controller.flaggedMineInReach(view, MineAsked)))"
+  "TrapAsked = shown && Controller.trapQuestion(view);"
+  "DISARM_DIALOG_DISARM, DISARM_DIALOG_INSPECT,"
+  "DISARM_DIALOG_REMOVE_BLUEFLAG, DISARM_DIALOG_BLOWUP};"
+  "box.text = TacticalStr[DISARM_BOOBYTRAP_PROMPT];"
+  "box == TacticalBox::Trap ? TacticalStr[DISARM_BOOBYTRAP_PROMPT] :"
+  "(void)Submit(Controller.answerTrapQuestion(view, yes), view);"
+  "(void)Submit(Controller.answerMine(view, mine, Answers[button]), view);"
+  "if (Controller.flaggedMineInReach(view, mine)) AskAboutMine(mine);"
+  "else WalkToMine(presentation, view, mine);")
+file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_mine_stock_source)
+require_ordered_fragments(coop_mine_stock_source
+  "An answer about a mine or a trap must run stock's own callbacks, with no item left on the server's cursor"
+  "BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer )"
+  "gBoobyTrapCallbackContext.leftoverToGround = true;"
+  "ExtendedBoobyTrapMessageBoxCallBack( ubAnswer );"
+  "BoobyTrapMessageBoxCallBack( MSG_BOX_RETURN_YES );")
 
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
@@ -15847,7 +15916,7 @@ require_ordered_fragments(dedicated_live_client_passive_door_model_builder_slice
   "door.structureId == 0"
   "snapshot.doors()[index - 1].baseGrid >="
   "door.baseGrid"
-  "if (door.container) continue;"
+  "if (door.furniture()) continue;"
   "candidate.doors.push_back("
   "door.baseGrid, door.structureId, door.open, false"
   "output = std::move(candidate)")
@@ -18798,9 +18867,11 @@ require_ordered_fragments(dedicated_live_snapshot_capture_slice
   "actorScratch_.push_back(projected)"
   "gpWorldLevelData"
   "doorScratch_.clear()"
-  "IsWorkingContainer(structure) &&"
+  "const bool wallSwitch = IsWorkingSwitch(structure) != FALSE;"
+  "(wallSwitch || IsWorkingContainer(structure)) &&"
   "IsContainerVisibleToPlayerTeam(*structure))"
-  "container.contents = CaptureCoopContainerContents(grid);"
+  "container.wallSwitch = wallSwitch;"
+  "if (container.open && !wallSwitch) container.contents = CaptureCoopContainerContents(grid);"
   "containerScratch_.push_back(container);"
   "STRUCTURE_ANYDOOR"
   "STRUCTURE_SWITCH"
@@ -19679,7 +19750,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 32> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 7"
@@ -20095,7 +20166,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 27)
+if(NOT dedicated_live_authority_write_call_count EQUAL 28)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20109,7 +20180,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 27)
+if(NOT dedicated_live_authority_read_call_count EQUAL 28)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -21452,7 +21523,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 32> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -21609,16 +21680,17 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "CaptureWorldObjectActorStateFingerprint(*resolvedSoldier)"
   "ResolveLiveWorldObject(command.object)"
   "const bool container = IsWorkingContainer(resolvedStructure) != FALSE;"
+  "const bool wallSwitch = IsWorkingSwitch(resolvedStructure) != FALSE;"
   "STRUCTURE_BASE_TILE"
-  "(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0)"
-  "STRUCTURE_SWITCH"
+  "(!container && !wallSwitch && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0)"
+  "(!wallSwitch && (resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0)"
   "STRUCTURE_ON_GROUND"
   "NO_PARTNER_STRUCTURE"
   "LEVELNODE_ANIMATION"
   "CaptureWorldObjectFingerprint(*resolvedStructure)"
   "DOOR_BUSY | DOOR_HAS_TIN_CAN"
   "door->fLocked"
-  "container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
+  "container || wallSwitch ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
   "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)"
   "command.operation == TacticalWorldObjectOperation::Close &&"
   "CaptureCoopContainerContents(command.object.grid) != TacticalContainerContents::None)"
@@ -21690,10 +21762,10 @@ extract_brace_bounded_slice(dedicated_live_handle_doors_code
 require_ordered_fragments(dedicated_live_immediate_container_slice
   "Native synchronous container helper lost its preflight, stock's own change or the check after it"
   "FindStructureByID(baseGrid, expectedStructureId)"
-  "if (!IsWorkingContainer(structure) || structure->sGridNo != baseGrid ||"
+  "if ((!wallSwitch && !IsWorkingContainer(structure)) || structure->sGridNo != baseGrid ||"
   "if (lock && lock->fLocked) return ImmediateDoorOpenCloseResult::Rejected;"
   "HandleStructChangeFromGridNo(&actor, baseGrid);"
-  "if (IsWorkingContainer(base) &&"
+  "if ((wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base)) &&"
   "return ImmediateDoorOpenCloseResult::Applied;"
   "MarkJa2TacticalWorldIntegrityFailure()")
 file(READ "${SOURCE_ROOT}/TileEngine/structure.cpp" coop_container_structure_source)
@@ -21702,10 +21774,13 @@ require_ordered_fragments(coop_container_structure_source
   "A container must be one that stock opens and closes, and a client must change only its picture"
   "STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure )"
   "return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );"
-  "BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )"
-  "( pStructure->fFlags & ( STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) ) != 0 ||"
+  "( pStructure->fFlags & fOtherKinds ) != 0 ||"
   "( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&"
-  "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );")
+  "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );"
+  "BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )"
+  "return( OpensWithAClick( pStructure, STRUCTURE_GENERIC, STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) );"
+  "BOOLEAN IsWorkingSwitch( const STRUCTURE * pStructure )"
+  "return( OpensWithAClick( pStructure, STRUCTURE_SWITCH, STRUCTURE_WALLSTUFF | STRUCTURE_GENERIC ) );")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationStaticGeometry.cpp" coop_container_picture_source)
 require_ordered_fragments(coop_container_picture_source
   "The client must show a door or a container as the authority has it, and change only its picture"
@@ -51860,7 +51935,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29" "TakeMoneyTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "TrapAnswer = 32" "TrapAnswerTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")

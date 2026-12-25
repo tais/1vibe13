@@ -49,7 +49,8 @@ enum class TacticalIntentKind : std::uint8_t
 	FireAtTile = 26,
 	UnloadGun = 27,
 	DepositMoney = 28,
-	TakeMoney = 29
+	TakeMoney = 29,
+	TrapAnswer = 32
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -229,6 +230,20 @@ struct TakeMoneyTacticalIntent
 	std::uint32_t amount = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// What a merc does with a mine the team has found (stock's box of four
+// answers), or with a booby trap it has noticed on an item within reach (its
+// YES). Without an item, `grid` is the flagged tile, and the authority picks the
+// mine there; with one, only TrapAnswerDisarm is an answer.
+inline constexpr std::uint8_t TrapAnswerDisarm = 1;
+inline constexpr std::uint8_t TrapAnswerInspect = 2;
+inline constexpr std::uint8_t TrapAnswerRemoveFlag = 3;
+inline constexpr std::uint8_t TrapAnswerBlowUp = 4;
+struct TrapAnswerTacticalIntent
+{
+	std::int32_t grid = -1;
+	TacticalWorldItemId item;
+	std::uint8_t answer = 0;
+};
 // The stock shot of the hand gun at a tile (suppression, or where an enemy
 // was heard): aim levels as for an aimed shot.
 struct FireAtTileTacticalIntent
@@ -312,7 +327,8 @@ using TacticalIntentPayload = std::variant<
 	FireAtTileTacticalIntent,
 	UnloadGunTacticalIntent,
 	DepositMoneyTacticalIntent,
-	TakeMoneyTacticalIntent>;
+	TakeMoneyTacticalIntent,
+	TrapAnswerTacticalIntent>;
 
 struct TacticalIntent
 {

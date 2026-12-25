@@ -1483,7 +1483,19 @@ BOOLEAN RemoveStructFromTailCommon( INT32 iMapIndex, BOOLEAN fRemoveStructDBInfo
 
 
 
+static BOOLEAN InternalRemoveStruct( INT32 iMapIndex, UINT16 usIndex, BOOLEAN fForPresentation );
+
 BOOLEAN RemoveStruct( INT32 iMapIndex, UINT16 usIndex )
+{
+	return( InternalRemoveStruct( iMapIndex, usIndex, FALSE ) );
+}
+
+BOOLEAN RemoveStructForStaticPresentation( INT32 iMapIndex, UINT16 usIndex )
+{
+	return( InternalRemoveStruct( iMapIndex, usIndex, TRUE ) );
+}
+
+static BOOLEAN InternalRemoveStruct( INT32 iMapIndex, UINT16 usIndex, BOOLEAN fForPresentation )
 {
 	LEVELNODE	*pStruct		= NULL;
 	LEVELNODE	*pOldStruct	= NULL;
@@ -1520,10 +1532,18 @@ BOOLEAN RemoveStruct( INT32 iMapIndex, UINT16 usIndex )
 			}
 
 			// Delete memory assosiated with item
-			DeleteStructureFromWorld( pStruct->pStructureData );
+			if ( fForPresentation )
+			{
+				// A passive presentation owns only transient renderer nodes.
+				DeleteStructureFromWorldForStaticPresentation( pStruct->pStructureData );
+			}
+			else
+			{
+				DeleteStructureFromWorld( pStruct->pStructureData );
 
-			//If we have to, make sure to remove this node when we reload the map from a saved game
-			RemoveStructFromMapTempFile( iMapIndex, usIndex );
+				//If we have to, make sure to remove this node when we reload the map from a saved game
+				RemoveStructFromMapTempFile( iMapIndex, usIndex );
+			}
 
 			if ( usIndex < giNumberOfTiles )
 			{

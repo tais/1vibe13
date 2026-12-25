@@ -314,6 +314,16 @@ void MineSpottedDialogueCallBack( void );
 
 void AddBlueFlag( INT32 sGridNo, INT8 bLevel );
 void RemoveBlueFlag( INT32 sGridNo, INT8 bLevel  );
+// Stock's blue flag stands on this tile, beside a mine the team knows of.
+BOOLEAN BlueFlagStandsOn( INT32 sGridNo );
+// Stock's answers to a mine or a booby trap without its boxes, for a server where
+// nobody can click them. ReachForBoobyTrap: a merc reaches for an item whose trap
+// nobody has noticed; TRUE when they notice it, else it goes off.
+BOOLEAN ReachForBoobyTrap( TacticalActor *pSoldier, INT32 iItemIndex );
+// ubAnswer: the button of ExtendedDisarmMessageBox (1 disarm, 2 inspect, 3 remove
+// the flag, 4 blow up) for the mine, or 1 for the trap on an item. What the merc
+// has no room for lies at their feet. FALSE: nothing there to answer.
+BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer );
 
 // check if item is booby trapped
 BOOLEAN ContinuePastBoobyTrapInMapScreen( OBJECTTYPE *pObject, TacticalActor *pSoldier );

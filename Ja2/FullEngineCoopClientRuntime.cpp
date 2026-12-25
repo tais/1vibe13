@@ -627,6 +627,22 @@ struct FullEngineCoopClientRuntime::Impl
 	unsigned reconnectAttempts = 0;
 	bool reconnectScheduled = false;
 	bool contentManifestCaptured = false;
+
+	// The book's page of mine flags, read once each time it changes; null while
+	// there is none.
+	const CoopSession::CoopMineFlags* mineFlags(const CoopSession::CoopBookStore& book) noexcept
+	{
+		const CoopSession::CoopBookPage* const page = book.page(CoopSession::CoopBookChapter::MineFlags);
+		if (page == nullptr) return nullptr;
+		const std::uint64_t changes = book.changes(CoopSession::CoopBookChapter::MineFlags);
+		if (minePage.revision != changes)
+		{
+			(void)CoopSession::ReadCoopMineFlags(page->bytes, minePage);
+			minePage.revision = changes;
+		}
+		return minePage.worldGeneration != 0 ? &minePage : nullptr;
+	}
+	CoopSession::CoopMineFlags minePage;
 };
 
 FullEngineCoopClientRuntime::FullEngineCoopClientRuntime() noexcept
@@ -1691,6 +1707,13 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.lamps = lamps;
+	const CoopSession::CoopMineFlags* const mineFlags = impl_->mineFlags(client.book());
+	if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&
+		committed.epoch() == client.acceptedState().worldGeneration &&
+		CoopSession::CoopMineFlagsBoundTo(*mineFlags,
+			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
+			committed.sector().z))
+		output.mineFlags = mineFlags;
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();

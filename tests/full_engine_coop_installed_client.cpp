@@ -397,13 +397,15 @@ void ReplyState(std::uint64_t request) noexcept
 				? "true" : "false");
 	}
 	// The replicated doors: base grid, structure, open, a container instead of a
-	// door, and what the team sees in it (TacticalContainerContents).
+	// door, what the team sees in it (TacticalContainerContents), and a switch
+	// instead of either.
 	std::fputs("],\"doors\":[", stdout);
 	bool firstDoor = true;
 	for (const TacticalDoorSnapshot& door : snapshot.doors())
 	{
-		std::printf("%s[%d,%u,%s,%s,%u]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
-			door.open ? "true" : "false", door.container ? "true" : "false", static_cast<unsigned>(door.contents));
+		std::printf("%s[%d,%u,%s,%s,%u,%s]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
+			door.open ? "true" : "false", door.container ? "true" : "false", static_cast<unsigned>(door.contents),
+			door.wallSwitch ? "true" : "false");
 		firstDoor = false;
 	}
 	std::fputs("]}", stdout);

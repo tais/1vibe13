@@ -54,6 +54,7 @@ void FullEngineCoopClientPresentationWorldHost::clearState() noexcept
 	materializedRevision_ = 0;
 	revealedRoomsRevision_ = 0;
 	lampsRevision_ = 0;
+	mineFlagsRevision_ = 0;
 	mapIdentityVerified_ = false;
 	staticGeometryLoaded_ = false;
 	replicaMaterialized_ = false;
@@ -151,6 +152,12 @@ FullEngineCoopClientPresentationWorldHost::synchronize(
 		if (!adapter.synchronizeLamps(*commit.lamps))
 			return fail(Result::StaticGeometryFailure, adapter);
 		lampsRevision_ = commit.lamps->revision;
+	}
+	if (commit.mineFlags != nullptr && commit.mineFlags->revision != mineFlagsRevision_)
+	{
+		if (!adapter.synchronizeMineFlags(*commit.mineFlags))
+			return fail(Result::StaticGeometryFailure, adapter);
+		mineFlagsRevision_ = commit.mineFlags->revision;
 	}
 
 	result_ = Result::Ready;

@@ -34,6 +34,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopExitGrids.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopRevealedRooms.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopLamps.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMineFlags.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAssignment.cpp"

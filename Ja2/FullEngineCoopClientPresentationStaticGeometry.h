@@ -5,6 +5,7 @@
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 #include <Multiplayer/CoopLamps.h>
+#include <Multiplayer/CoopMineFlags.h>
 #include <Multiplayer/CoopRevealedRooms.h>
 
 #include <array>
@@ -70,6 +71,11 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLamps(
 		const CoopSession::CoopLamps& lamps) noexcept;
 
+	// Puts stock's blue flag on exactly these tiles, the ones the authority says
+	// carry one, and takes every other one of its flags away.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeMineFlags(
+		const CoopSession::CoopMineFlags& flags) noexcept;
+
 	// Safe after success, after any failed load, and when already empty.
 	void teardown() noexcept;
 
@@ -96,6 +102,8 @@ private:
 	bool loaded_ = false;
 	std::uint32_t structuresLeftOut_ = 0;
 	CoopSession::CoopLamps lamps_;
+	// The tiles whose flag this class put up.
+	std::vector<std::int32_t> mineFlags_;
 };
 
 // The picture of the furniture standing on this ground tile lies under the

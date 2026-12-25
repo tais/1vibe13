@@ -104,6 +104,11 @@ public:
 		calls.emplace_back("lamps " + std::to_string(lamps.count));
 		return lampsSucceed;
 	}
+	bool synchronizeMineFlags(const CoopSession::CoopMineFlags& flags) noexcept override
+	{
+		calls.emplace_back("flags " + std::to_string(flags.count));
+		return flagsSucceed;
+	}
 	void teardown() noexcept override { calls.emplace_back("teardown"); }
 
 	std::vector<std::string> calls;
@@ -112,6 +117,7 @@ public:
 	bool interfaceSucceeds = true;
 	bool roomsSucceed = true;
 	bool lampsSucceed = true;
+	bool flagsSucceed = true;
 };
 
 // The rooms the team has seen come in their own message: the roofs must go
@@ -180,6 +186,40 @@ void TestLampsLightTheWorld()
 		adapter.calls.back() == "lamps 2", "the next world is lit again, whatever the last list's number was");
 	adapter.lampsSucceed = false;
 	lamps->revision = 4;
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
+		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
+}
+
+// And the flags beside the mines the team found: one appears the moment a merc
+// sees it, and goes with its mine.
+void TestFoundMinesCarryTheirFlags()
+{
+	const TacticalWorldSnapshot first = Snapshot(7, 11, "A9.dat");
+	const TacticalWorldSnapshot next = Snapshot(8, 12, "A9_a.dat");
+	const FullEngineCoopClientPresentationMapPlan firstPlan = MapPlan(first);
+	const FullEngineCoopClientPresentationMapPlan nextPlan = MapPlan(next);
+	const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
+	flags->revision = 2; flags->count = 1;
+	FullEngineCoopClientPresentationWorldHost host;
+	FakeAdapter adapter;
+	auto commit = Commit(first, &firstPlan, 3);
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 3, "a world is shown before anybody knows of a mine");
+	commit.mineFlags = flags.get();
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4 && adapter.calls.back() == "flags 1", "a flag goes up between two snapshots");
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4, "the same flags are not put up again");
+	flags->revision = 3; flags->count = 0;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "flags 0" && host.readiness().ready(), "the flag goes with its mine");
+	auto replaced = Commit(next, &nextPlan, 1);
+	replaced.mineFlags = flags.get();
+	adapter.calls.clear();
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "flags 0", "the next world gets its flags again");
+	adapter.flagsSucceed = false;
+	flags->revision = 4;
 	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
 		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
 }
@@ -314,6 +354,7 @@ int main()
 	TestStaleRevisionRevokesReadyState();
 	TestSeenRoomsLoseTheirRoofs();
 	TestLampsLightTheWorld();
+	TestFoundMinesCarryTheirFlags();
 	if (failures != 0)
 	{
 		std::printf("%d co-op presentation-world host test(s) failed\n",

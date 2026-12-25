@@ -673,7 +673,9 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 // their box once what it asks about changes. A click on stock's exit arrow at
 // a map edge or on an exit tile opens stock's "Exiting Sector" menu instead
 // (11.26), which takes only Enter (OK) and Esc (Cancel), as RenderSectorExitMenu does.
-enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };
+// A mine under its blue flag and an item with a booby trap ask here before a
+// merc touches them, as stock's boxes do; the answer goes with the order.
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap };
 const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
 std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
 // Stock's question at the money button: the amount asked about, 0 without one.
@@ -685,6 +687,14 @@ FullEngineCoopClientMoneyButton MoneyPressed = FullEngineCoopClientMoneyButton::
 bool MoneyPressedRight = false;
 std::int32_t TacticalBoxPressed = -1;
 bool TacticalBoxDrawn = false;
+// Stock's box with what a merc can do with a mine (ExtendedDisarmMessageBox):
+// the tile asked about (-1 without one), whose hands, and its price in a battle.
+FullEngineCoopClientMapChoice MineBox;
+std::int32_t MineAsked = -1;
+TacticalEntityId MineAskedMerc;
+std::uint8_t MineAskedPoints = 0;  // 0: stock names no price outside a battle
+bool MineBoxDrawn = false;
+bool TrapAsked = false;            // the controller's question about a trapped item
 
 // Stock's "Exiting Sector" menu (11.26): the exit tile it opened for (-1 for
 // a map edge), whether the squad goes to the sector across (stock's
@@ -709,6 +719,8 @@ TacticalBox CurrentTacticalBox() noexcept
 	if (HandOverInput.armed()) return TacticalBox::HandOver;
 	if (DepositAsked != 0) return TacticalBox::Deposit;
 	if (MoneyBox.isOpen()) return TacticalBox::Money;
+	if (MineAsked >= 0) return TacticalBox::Mine;
+	if (TrapAsked) return TacticalBox::Trap;
 	return TacticalBox::None;
 }
 
@@ -832,6 +844,8 @@ void RenderMoneyBox() noexcept
 	if (!GetFullEngineCoopClientMoneyBoxDrawn().shown) CloseMoneyBox();
 }
 
+bool TurnBasedCombat(const FullEngineCoopClientPresentationView& presentation) noexcept;
+
 // Closes a box whose question went stale: the inputs disarm themselves
 // (another session, sector, group or control revision, a request in flight,
 // a battle notice, a surrender offer, a Meanwhile scene), and an open
@@ -857,6 +871,61 @@ void SynchronizeTacticalBox() noexcept
 	if (TacticalNotice != nullptr && (talking || !observed || status.phase != CoopSession::CoopCampaignPhase::Tactical ||
 		status.sessionEpoch != TacticalNoticeSession || status.securedSector != TacticalNoticeSector))
 		TacticalNotice = nullptr;
+	// A mine that went off or lost its flag, an item somebody took, or a merc who
+	// moved or cannot act: nothing is left to ask.
+	FullEngineCoopClientPresentationView presentation;
+	const bool shown = !talking && runtime.presentationView(presentation) && presentation.snapshot != nullptr;
+	const FullEngineCoopClientControllerView view = ControllerView(presentation);
+	if (MineAsked >= 0 && (!shown || Controller.selectedActor() != MineAskedMerc ||
+		!Controller.flaggedMineInReach(view, MineAsked)))
+		MineAsked = -1;
+	const auto* const owner = MineAsked >= 0 ? view.inventoryFor(MineAskedMerc) : nullptr;
+	MineAskedPoints = owner != nullptr && TurnBasedCombat(presentation) ? owner->disarmPoints : 0;
+	TrapAsked = shown && Controller.trapQuestion(view);
+}
+
+// Stock's question to the selected merc about the mine there (HandleSoldierPickupItem).
+void AskAboutMine(std::int32_t grid) noexcept
+{
+	MineAsked = grid;
+	MineAskedMerc = Controller.selectedActor();
+	TacticalBoxPressed = -1;
+}
+
+// ExtendedDisarmMessageBox: disarm, inspect, remove the flag, blow up; in a
+// battle each with its price.
+bool RenderMineBox() noexcept
+{
+	bool drawn = false;
+	try
+	{
+		static constexpr int Words[FullEngineCoopClientMapChoices] = {DISARM_DIALOG_DISARM, DISARM_DIALOG_INSPECT,
+			DISARM_DIALOG_REMOVE_BLUEFLAG, DISARM_DIALOG_BLOWUP};
+		static constexpr unsigned Share[FullEngineCoopClientMapChoices] = {1, 2, 2, 4};
+		std::array<std::wstring, FullEngineCoopClientMapChoices> words;
+		FullEngineCoopClientMapChoiceView box;
+		box.text = TacticalStr[DISARM_BOOBYTRAP_PROMPT];
+		for (std::size_t button = 0; button < words.size(); ++button)
+		{
+			words[button] = TacticalStr[Words[button]];
+			if (MineAskedPoints != 0) words[button] += L" " + std::to_wstring(MineAskedPoints / Share[button]);
+			box.buttons[button] = words[button].c_str();
+		}
+		box.pressed = TacticalBoxPressed;
+		if (FullEngineCoopClientMapAssignReady()) MineBox.render(&box);
+		drawn = MineBox.drawn().shown;
+	}
+	catch (...) {}
+	MineBoxDrawn = MineBoxDrawn || drawn;
+	return drawn;
+}
+
+void ReleaseMineBox() noexcept
+{
+	if (!MineBoxDrawn) return;
+	MineBox.render(nullptr);
+	SetRenderFlags(RENDER_FLAG_FULL);
+	MineBoxDrawn = false;
 }
 
 // Stock's "Exiting Sector" menu as co-op offers it: the squad leaves whole,
@@ -902,7 +971,8 @@ void RenderTacticalBox() noexcept
 	RenderMoneyBox();
 	const TacticalBox box = CurrentTacticalBox();
 	if (box != TacticalBox::ExitMenu) ReleaseExitMenu();
-	if (box == TacticalBox::ExitMenu && RenderExitMenu())
+	if (box != TacticalBox::Mine) ReleaseMineBox();
+	if ((box == TacticalBox::ExitMenu && RenderExitMenu()) || (box == TacticalBox::Mine && RenderMineBox()))
 	{
 		if (TacticalBoxDrawn)
 		{
@@ -913,13 +983,14 @@ void RenderTacticalBox() noexcept
 		return;
 	}
 	if (box != TacticalBox::None && box != TacticalBox::ExitMenu && box != TacticalBox::Money &&
-		FullEngineCoopClientMapAssignReady())
+		box != TacticalBox::Mine && FullEngineCoopClientMapAssignReady())
 	{
 		const bool question = box != TacticalBox::Notice;
 		FullEngineCoopClientMapAssignMessageView message;
 		message.text = box == TacticalBox::Notice ? TacticalNotice :
 			box == TacticalBox::Bandage ? TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR] :
 			box == TacticalBox::Deposit ? DepositQuestion :
+			box == TacticalBox::Trap ? TacticalStr[DISARM_BOOBYTRAP_PROMPT] :
 			box == TacticalBox::ReturnToMap ? L"Go back to the map? Every player leaves this sector." :
 			L"Give this merc to your teammate?";
 		message.ok = pMessageStrings[question ? MSG_YES : MSG_OK];
@@ -941,6 +1012,10 @@ void RenderTacticalBox() noexcept
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
 		TacticalNotice = nullptr;
 		DepositAsked = 0;
+		ReleaseMineBox();
+		MineAsked = -1;
+		Controller.dropTrapQuestion();
+		TrapAsked = false;
 	}
 	TacticalBoxPressed = -1;
 	if (!TacticalBoxDrawn) return;
@@ -1000,6 +1075,37 @@ void AnswerDeposit(bool yes, FullEngineCoopClientControllerView& view) noexcept
 	TacticalBoxPressed = -1;
 	// After a no the money stays on the item cursor, as in stock.
 	if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);
+}
+
+// YES has the merc try to disarm the trap; NO leaves the item where it lies.
+void AnswerTrap(bool yes, FullEngineCoopClientControllerView& view) noexcept
+{
+	TrapAsked = false;
+	TacticalBoxPressed = -1;
+	(void)Submit(Controller.answerTrapQuestion(view, yes), view);
+}
+
+// Stock's box for a mine: Esc and N close it, a button answers when released
+// where it was pressed.
+void HandleMineBoxInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
+{
+	if (event.usEvent == KEY_DOWN)
+	{
+		if (event.usParam == ESC || event.usParam == 'n') MineAsked = -1;
+		return;
+	}
+	const std::int32_t button = MineBox.buttonAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+		static_cast<std::int32_t>(_EvMouseY(&event)));
+	if (event.usEvent == LEFT_BUTTON_DOWN) TacticalBoxPressed = button;
+	if (event.usEvent != LEFT_BUTTON_UP) return;
+	const bool answered = button >= 0 && button == TacticalBoxPressed;
+	TacticalBoxPressed = -1;
+	if (!answered) return;
+	static constexpr std::uint8_t Answers[FullEngineCoopClientMapChoices] = {CoopSession::TrapAnswerDisarm,
+		CoopSession::TrapAnswerInspect, CoopSession::TrapAnswerRemoveFlag, CoopSession::TrapAnswerBlowUp};
+	const std::int32_t mine = MineAsked;
+	MineAsked = -1;
+	(void)Submit(Controller.answerMine(view, mine, Answers[button]), view);
 }
 
 // Done with an amount: the authority pays it out or splits it off, and the
@@ -1074,6 +1180,7 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	const bool question = box != TacticalBox::Notice;
 	const auto answer = [&](bool yes) noexcept {
 		if (box == TacticalBox::Deposit) AnswerDeposit(yes, view);
+		else if (box == TacticalBox::Trap) AnswerTrap(yes, view);
 		else AnswerTacticalBox(box, yes);
 	};
 	const UINT32 key = event.usParam;
@@ -1085,6 +1192,11 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	if (box == TacticalBox::Money)
 	{
 		HandleMoneyBoxInput(event, view);
+		return true;
+	}
+	if (box == TacticalBox::Mine)
+	{
+		HandleMineBoxInput(event, view);
 		return true;
 	}
 	if (box == TacticalBox::ExitMenu)
@@ -1120,6 +1232,7 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 			if (box == TacticalBox::Notice) TacticalNotice = nullptr;
 			else if (box == TacticalBox::HandOver) HandleHandOverKey(key, KEY_DOWN);
 			else if (box == TacticalBox::Deposit) answer(key == ENTER);
+			else if (box == TacticalBox::Trap) answer(key == ENTER);
 			else HandleReturnToMapKey(key, KEY_DOWN);
 			TacticalBoxPressed = -1;
 		}
@@ -2735,19 +2848,19 @@ std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 			if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);
 	// Stock's mouse finds doors and furniture on the ground only.
 	for (const TacticalDoorSnapshot& door : view.snapshot->doors())
-		if (door.container && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);
+		if (door.furniture() && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);
 	return meant;
 }
 
-// The door or the crate that click means: a crate by its picture, a door by
-// its own tile; -1 with another level in view.
+// The door, crate or switch that click means: a crate or switch by its picture,
+// a door by its own tile; -1 with another level in view.
 std::int32_t DoorTileMeant(const FullEngineCoopClientControllerView& view,
 	std::int32_t clicked, std::int32_t loot) noexcept
 {
 	if (!ViewOnMercLevel(view.snapshot)) return -1;
 	const TacticalDoorSnapshot* const door =
 		view.snapshot != nullptr && loot >= 0 ? view.snapshot->findDoor(loot) : nullptr;
-	return door != nullptr && door->container ? loot : clicked;
+	return door != nullptr && door->furniture() ? loot : clicked;
 }
 
 // The same for the mouse; -1 off the map view or over a soldier.
@@ -2757,6 +2870,40 @@ std::int32_t LootTileUnderMouse(const FullEngineCoopClientControllerView& view) 
 	FullEngineCoopClientPresentationClick under;
 	if (ActorUnderMouse() || !ResolveFullEngineCoopClientPresentationClick(x, y, under)) return -1;
 	return LootTileMeant(view, under, x, y);
+}
+
+// The tile under a blue flag a click at x, y means: the flag's picture reaches
+// over the tiles behind it, as furniture does. -1 without one.
+std::int32_t MineTileMeant(const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientPresentationClick& click, std::int32_t x, std::int32_t y) noexcept
+{
+	if (click.kind != FullEngineCoopClientPresentationClickKind::WorldGrid || presentation.snapshot == nullptr ||
+		presentation.mineFlags == nullptr || !ViewOnMercLevel(presentation.snapshot) ||
+		FullEngineCoopClientPresentationViewLevel() != 0) return -1;
+	const std::int32_t columns = presentation.snapshot->dimensions().columns;
+	if (columns <= 0 || click.grid < 0) return -1;
+	constexpr std::int32_t Reach = 3;
+	const std::int32_t column = click.grid % columns, row = click.grid / columns;
+	std::int32_t meant = -1, nearest = (Reach + 1) * (Reach + 1) * 2;
+	for (std::size_t index = 0; index < presentation.mineFlags->count; ++index)
+	{
+		const auto& flag = presentation.mineFlags->flags[index];
+		const std::int32_t rows = flag.row - row, cols = flag.column - column;
+		const std::int32_t distance = rows * rows + cols * cols, grid = flag.row * columns + flag.column;
+		if (rows < -Reach || rows > Reach || cols < -Reach || cols > Reach || distance >= nearest ||
+			(distance != 0 && !FullEngineCoopClientFurniturePictureAt(grid, x, y))) continue;
+		nearest = distance;
+		meant = grid;
+	}
+	return meant;
+}
+
+std::int32_t MineTileUnderMouse(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	const std::int32_t x = static_cast<std::int32_t>(gusMouseXPos), y = static_cast<std::int32_t>(gusMouseYPos);
+	FullEngineCoopClientPresentationClick under;
+	if (ActorUnderMouse() || !ResolveFullEngineCoopClientPresentationClick(x, y, under)) return -1;
+	return MineTileMeant(presentation, under, x, y);
 }
 
 // The pool farther away the mouse means; -1 for none.
@@ -2808,6 +2955,69 @@ void WalkToItems(const FullEngineCoopClientPresentationView& presentation,
 	}
 }
 
+// The hand click on a flagged mine: from beside it the box comes up, else the
+// merc walks there first and it comes up on arrival (RefreshMineWalk).
+FullEngineCoopClientItemWalk MineWalk;
+
+void WalkToMine(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, std::int32_t mine) noexcept
+{
+	const TacticalEntityId walker = Controller.selectedActor();
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(walker) : nullptr;
+	if (merc == nullptr) return;
+	bool validMode = false;
+	const std::uint16_t movementMode = MovementModeFor(*merc, validMode);
+	if (validMode && Submit(Controller.moveToGrid(view, mine, movementMode), view))
+	{
+		MineWalk.arm(presentation.state.worldGeneration, walker, mine, view.outstandingCommandId);
+		LootWalkCommand = view.outstandingCommandId;
+	}
+}
+
+void ClickMine(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, std::int32_t mine) noexcept
+{
+	if (EscortedPersonRefusesLoot()) return;
+	if (Controller.flaggedMineInReach(view, mine)) AskAboutMine(mine);
+	else WalkToMine(presentation, view, mine);
+}
+
+// Once the merc who walked has stood still beside the mine, stock's box; any
+// other box ends the wait.
+void RefreshMineWalk(const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	if (!MineWalk.armed()) return;
+	if (TacticalBoxShown())
+	{
+		MineWalk.disarm();
+		return;
+	}
+	using Answer = FullEngineCoopClientItemWalk::Answer;
+	using Status = CoopSession::CoopTacticalIntentReceiptStatus;
+	FullEngineCoopClientItemWalk::Seen seen;
+	seen.world = presentation.state.worldGeneration;
+	seen.selected = Controller.selectedActor();
+	seen.outstanding = view.outstandingCommandId;
+	if (!MineWalk.walking() && presentation.hasLastReceipt &&
+		presentation.lastReceipt.commandId == MineWalk.command())
+	{
+		const Status status = presentation.lastReceipt.status;
+		seen.move = status == Status::Queued ? Answer::Queued
+			: status == Status::Applied ? Answer::Applied : Answer::Refused;
+	}
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
+	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
+	seen.mercGrid = merc != nullptr ? merc->grid : -1;
+	seen.goalReached = seen.mercPresent && Controller.flaggedMineInReach(view, MineWalk.grid());
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (!MineWalk.update(seen, now)) return;
+	AskAboutMine(MineWalk.grid());
+	MineWalk.sent(true, now);
+}
+
 // Once the merc who walked has stood still on the pool for a moment, stock's
 // hand click there picks the top item up (11.16), once.
 void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
@@ -2834,7 +3044,8 @@ void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
 	seen.goalReached = seen.mercPresent && Controller.itemsAtFeet(view, ItemWalk.grid());
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
 	if (!ItemWalk.update(seen, now)) return;
-	const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view);
+	// An item with a known booby trap asks first (TacticalBox::Trap).
+	const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view) || Controller.trapQuestion(view);
 	ItemWalk.sent(sent, now);
 	if (!sent && !ItemWalk.armed()) (void)SayWhyNoOrder(view);
 }
@@ -3269,7 +3480,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 					{
 						const std::int32_t loot = LootTileMeant(view, click, x, y);
-						if (Controller.itemsAtFeet(view, loot) && !EscortedPersonRefusesLoot())
+						const std::int32_t mine = MineTileMeant(presentation, click, x, y);
+						if (Controller.flaggedMineInReach(view, mine)) ClickMine(presentation, view, mine);
+						else if (Controller.itemsAtFeet(view, loot) && !EscortedPersonRefusesLoot())
 							(void)Submit(Controller.pickUpAtFeet(view, loot), view);
 					}
 				}
@@ -3355,6 +3568,18 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&
 					Controller.selectActor(view, own)) continue;
 			}
+			// Stock's click on a mine under its blue flag asks what to do with it,
+			// before anything else that lies there (HandleSoldierPickupItem).
+			if (!ActorUnderMouse())
+			{
+				const std::int32_t mine = MineTileMeant(presentation, click, static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)));
+				if (mine >= 0)
+				{
+					ClickMine(presentation, view, mine);
+					continue;
+				}
+			}
 			// Stock's hand over items farther away (11.23): once the hand shows
 			// over a pool (the mouse rested there), a click walks the merc to it
 			// and he picks the top item up on arrival (RefreshItemWalk). Before
@@ -3405,7 +3630,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// locked one answers with the door menu (RefreshDoorMenu); a far one
 			// walks him there first (RefreshDoorArrival). A soldier under the
 			// mouse comes first, as in stock. A crate, locker or cupboard is one
-			// too, by its picture.
+			// too, by its picture, and so is a switch on a wall.
 			const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
 				!ActorUnderMouse() && Controller.doorReachable(view, doorTile))
@@ -3413,6 +3638,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				const bool atDoor = Controller.doorUsable(view, doorTile);
 				const TacticalDoorSnapshot door = *view.snapshot->findDoor(doorTile);
 				const bool desiredOpen = !door.open;
+				// Stock works a switch from one side of its wall only, so the authority
+				// may walk the merc round to it from the next tile as well.
+				const bool walks = !atDoor || door.wallSwitch;
 				const TacticalEntityId merc = Controller.selectedActor();
 				// Stock takes what shows in an open container instead of closing it.
 				if (door.contents == TacticalContainerContents::NotForCoop)
@@ -3423,8 +3651,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (door.contents == TacticalContainerContents::Takeable && EscortedPersonRefusesLoot()) continue;
 				if (Submit(Controller.clickDoor(view, doorTile), view))
 				{
-					// Only the walk to a crate can fail for want of a way there.
-					if (door.container && !atDoor) LootWalkCommand = view.outstandingCommandId;
+					// Only the walk to a crate or a switch can fail for want of a way there.
+					if (door.furniture() && walks) LootWalkCommand = view.outstandingCommandId;
 					// Too far away to see what is in it: the merc walks there and
 					// takes the top item (RefreshItemWalk).
 					if (door.contents == TacticalContainerContents::Takeable)
@@ -3434,7 +3662,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					}
 					PendingDoor = {view.outstandingCommandId, presentation.state.worldGeneration, doorTile,
 						static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))};
-					PendingDoor.approach = !atDoor;
+					PendingDoor.approach = walks;
 					PendingDoor.desiredOpen = desiredOpen;
 					PendingDoor.merc = merc;
 				}
@@ -6897,6 +7125,10 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
 		input.handOverItems = Controller.itemsNearby(doorView, loot) &&
 			ItemHover.handOver(doorPresentation.state.worldGeneration, loot);
+		// The same hand over a flagged mine, at once as over a table.
+		const std::int32_t mine = MineTileUnderMouse(doorPresentation);
+		if (mine >= 0 && Controller.flaggedMineInReach(doorView, mine)) input.overItemsAtFeet = true;
+		else if (mine >= 0) input.handOverItems = true;
 		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
@@ -7609,6 +7841,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	RefreshReceiptRefusal(presentation);
 	AnnounceIdleInterrupt(ControllerView(presentation));
 	RefreshItemWalk(presentation, view);
+	RefreshMineWalk(presentation, view);
 	RefreshAidWalk(presentation, view);
 	RefreshExitWalk(presentation);
 	if (!talking) RefreshItemHover(presentation, view);

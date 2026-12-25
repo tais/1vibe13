@@ -14365,3 +14365,35 @@ Tests: `coop_session_protocol` (the key, the derivation, who gets which seat), `
 copied key over a real connection), `full_engine_coop_client`, `full_engine_coop_client_campaign_scratch` (the key
 file), `coop_actor_assignment_policy` (another evening, a new player, a borrower's share, leaving, the section's bytes),
 `ja2_headless` (the section in a save file) and `native_coop_arrival_battle` (the native team and vehicles).
+
+### Wall switches, mines and booby traps
+
+**Switches.** A lever or button on a wall (`STRUCTURE_SWITCH`) was on no client: no hand, no order. Now it travels in the
+door snapshot with a mark of its own (`wallSwitch`). The hand shows over its picture, a click walks the merc in front of it,
+and the door order throws it. The server makes stock's own change (`ActivateSwitchInGridNo`), which sets off everything that
+listens to that switch: doors, lights, explosives. What those do reaches the players like any other change of the sector.
+
+**Mines.** When a merc spotted a mine, the dedicated server answered stock's question with "yes" and put up the flag, but no
+client saw it, and nobody could do anything with it.
+- The flags are a page of the shared book (chapter `MineFlags`, `Multiplayer/CoopMineFlags.h`). Only tiles where stock's flag
+  stands are on it. Stock's mark in the map without a flag (militia found it, the team laid it, somebody took the flag
+  away) is not, and a mine nobody has found never is.
+- Routes are planned on the server, where the flag has always kept the mercs off the tile.
+- A click on the flag walks the merc beside it and brings up stock's four answers with their points: disarm, inspect,
+  remove the flag, blow it up. The box is the client's; the answer goes along with the order (`TrapAnswerTacticalIntent`,
+  kind 32), the server checks that the same mine is still there and in reach, and calls stock's callback.
+
+**Booby traps on items.** An item with a trap was hidden from the players and could not be taken.
+- It shows like any other item now, and nothing tells the player about a trap nobody has noticed.
+- A merc who reaches for it does what stock does: they notice the trap, or it goes off. When they notice it, the client asks
+  stock's question. "Yes" sends the disarm order, "no" leaves the item where it is. The next click on it asks at once.
+- Reaching costs no points, a disarm costs stock's.
+
+Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
+is armed or a tripwire.
+
+Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed and disarmed, a mine under its
+flag, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the page of flags),
+`static_presentation_world_lifecycle` (the flags on the client's map), `coop_inventory_protocol`,
+`dedicated_coop_tactical_host` and `full_engine_coop_client_controller` (the questions). None of this has been tried on the
+installed game yet.

@@ -239,6 +239,21 @@ public:
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
+	// Stock's question before a merc touches an item with a booby trap somebody has
+	// noticed (ContinuePastBoobyTrap): up once such an item is the one the click
+	// asks for, or once the merc who reached for one noticed its trap. It stands
+	// while the item lies there for that merc, and waits while they cannot act.
+	bool trapQuestion(const FullEngineCoopClientControllerView& view) noexcept;
+	// YES has the merc disarm the trap, NO leaves the item; the question is gone.
+	FullEngineCoopClientIntentRequest answerTrapQuestion(const FullEngineCoopClientControllerView& view,
+		bool yes) noexcept;
+	void dropTrapQuestion() noexcept { trappedItem_ = {}; }
+	// A mine under its blue flag that the selected merc can work on from where they
+	// stand, and stock's answer to it (ExtendedDisarmMessageBox: disarm, inspect,
+	// remove the flag, blow up).
+	bool flaggedMineInReach(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
+	FullEngineCoopClientIntentRequest answerMine(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid, std::uint8_t answer) noexcept;
 	// Stock's hand over items farther away (11.23; Turn Based Input.cpp,
 	// HandleMoveModeInteractiveClick): a pool the selected merc's private view
 	// marks nearby, on his level, with nothing in it he could take from where he
@@ -499,6 +514,9 @@ private:
 		TacticalWorldItemId item;
 	};
 	AskedItem askedItem_{};
+	// The item a merc reaches for right now, and the one whose trap stock asks about.
+	AskedItem reachedItem_{};
+	AskedItem trappedItem_{};
 	std::uint64_t inventoryPickupRevision_ = 0;
 	CoopSession::PeerIdentity inventoryPickupOwner_{};
 	std::int32_t inventoryPickupGrid_ = -1;
