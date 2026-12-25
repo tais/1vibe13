@@ -49,7 +49,8 @@ enum class TacticalIntentKind : std::uint8_t
 	FireAtTile = 26,
 	UnloadGun = 27,
 	DepositMoney = 28,
-	TakeMoney = 29
+	TakeMoney = 29,
+	UseVehicle = 45
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -229,6 +230,17 @@ struct TakeMoneyTacticalIntent
 	std::uint32_t amount = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// The vehicle's body in the sector, from stock's click on it, its menu of seats, or the
+// click on its picture in the panel: walk there and get in, get out, or take another seat,
+// also from whoever sits there. The seat counts for the first and the last.
+enum class VehicleUse : std::uint8_t { Enter = 0, Leave = 1, Seat = 2 };
+inline constexpr std::uint8_t MaximumTacticalVehicleSeats = 10;
+struct UseVehicleTacticalIntent
+{
+	TacticalEntityId vehicle;
+	VehicleUse use = VehicleUse::Enter;
+	std::uint8_t seat = 0;
+};
 // The stock shot of the hand gun at a tile (suppression, or where an enemy
 // was heard): aim levels as for an aimed shot.
 struct FireAtTileTacticalIntent
@@ -312,7 +324,8 @@ using TacticalIntentPayload = std::variant<
 	FireAtTileTacticalIntent,
 	UnloadGunTacticalIntent,
 	DepositMoneyTacticalIntent,
-	TakeMoneyTacticalIntent>;
+	TakeMoneyTacticalIntent,
+	UseVehicleTacticalIntent>;
 
 struct TacticalIntent
 {

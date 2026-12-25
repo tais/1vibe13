@@ -67,7 +67,8 @@ enum class CommandTag : std::uint8_t
 	AuthoritativeFireAtTile = 50,
 	AuthoritativeUnloadGun = 51,
 	AuthoritativeDepositMoney = 52,
-	AuthoritativeTakeMoney = 53
+	AuthoritativeTakeMoney = 53,
+	AuthoritativeVehicle = 60
 };
 
 constexpr std::uint8_t MoveReverseFlag = 0x01u;
@@ -346,6 +347,21 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeU32(value.soldier.incarnation);
 			writer.writeU8(value.slot);
 			writer.writeU64(value.objectStateFingerprint);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeVehicleCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeVehicle));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			writer.writeU16(value.vehicle.slot);
+			writer.writeU32(value.vehicle.incarnation);
+			writer.writeU8(static_cast<std::uint8_t>(value.use));
+			writer.writeU8(value.seat);
 			writer.writeU64(value.expectedWorldGeneration);
 			writer.writeU64(value.expectedTurnSerial);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
@@ -1169,6 +1185,26 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!ReadAuthorityPolicy(reader, value.authority))
 				return false;
 			if (!IsStructurallyValidAuthoritativeDepositMoneyCommand(value)) return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeVehicle:
+		{
+			AuthoritativeVehicleCommand value{};
+			std::uint8_t use = 0;
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation) ||
+				!reader.readU16(value.vehicle.slot) ||
+				!reader.readU32(value.vehicle.incarnation) ||
+				!reader.readU8(use) ||
+				!reader.readU8(value.seat) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority))
+				return false;
+			value.use = static_cast<AuthoritativeVehicleUse>(use);
+			if (!IsStructurallyValidAuthoritativeVehicleCommand(value)) return false;
 			command = value;
 			return true;
 		}

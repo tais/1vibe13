@@ -807,6 +807,32 @@ int main()
 	for (const auto& refused : {unprovenChange, provenAccount, nothingTaken, tooMuchTaken, intoItself, intoTheAccount, localTake})
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
 			"money moves by an exact amount from an exact place to another, for a co-op peer");
+	AuthoritativeVehicleCommand ride;
+	ride.soldier = {4, 0x01020304}; ride.vehicle = {18, 0x05060708};
+	ride.use = AuthoritativeVehicleUse::Seat; ride.seat = 3;
+	ride.expectedWorldGeneration = 9; ride.expectedTurnSerial = 11;
+	const std::vector<RecordedSimulationCommand> rideRecords{
+		{28, 32, CommandJournalStatus::Applied, SimulationCommand{ride}}};
+	std::vector<std::uint8_t> rideWire, rideReencoded;
+	std::vector<RecordedSimulationCommand> decodedRide;
+	std::uint64_t rideDropped = 0;
+	Require(EncodeSimulationCommandJournal(rideRecords, 0, rideWire) &&
+		DecodeSimulationCommandJournal(rideWire, decodedRide, rideDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedRide.size() == 1 &&
+		std::holds_alternative<AuthoritativeVehicleCommand>(decodedRide[0].command) &&
+		std::get<AuthoritativeVehicleCommand>(decodedRide[0].command).vehicle == ride.vehicle &&
+		std::get<AuthoritativeVehicleCommand>(decodedRide[0].command).use == AuthoritativeVehicleUse::Seat &&
+		std::get<AuthoritativeVehicleCommand>(decodedRide[0].command).seat == 3 &&
+		EncodeSimulationCommandJournal(decodedRide, rideDropped, rideReencoded) && rideReencoded == rideWire,
+		"an order about a vehicle round trips under its append-only tag");
+	auto rideInItself = ride; rideInItself.vehicle = rideInItself.soldier;
+	auto noSuchSeat = ride; noSuchSeat.seat = 10;
+	auto leaveForASeat = ride; leaveForASeat.use = AuthoritativeVehicleUse::Leave;
+	auto noSuchUse = ride; noSuchUse.use = static_cast<AuthoritativeVehicleUse>(3);
+	auto localRide = ride; localRide.source = SimulationCommandSource::LocalPlayer;
+	for (const auto& refused : {rideInItself, noSuchSeat, leaveForASeat, noSuchUse, localRide})
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
+			"somebody else's vehicle, a real seat, and a co-op peer");
 	auto localSneak = sneak; localSneak.source = SimulationCommandSource::LocalPlayer;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{localSneak}),
 		"a co-op stealth toggle comes from a co-op peer");

@@ -206,6 +206,11 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 		const auto& other = std::get<DepositMoneyTacticalIntent>(right.payload);
 		return deposit->slot == other.slot && deposit->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
+	if (const auto* ride = std::get_if<UseVehicleTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<UseVehicleTacticalIntent>(right.payload);
+		return ride->vehicle == other.vehicle && ride->use == other.use && ride->seat == other.seat;
+	}
 	if (const auto* taken = std::get_if<TakeMoneyTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<TakeMoneyTacticalIntent>(right.payload);
@@ -420,7 +425,7 @@ void TestIntentCodec()
 		TacticalIntentPayload payload;
 		std::size_t wireSize;
 	};
-	const std::array<PayloadCase, 30> payloads{{
+	const std::array<PayloadCase, 33> payloads{{
 		{MoveTacticalIntent{12, 3, false}, 79},
 		{FaceTacticalIntent{7}, 73},
 		{StanceTacticalIntent{TacticalIntentStance::Prone}, 73},
@@ -453,7 +458,10 @@ void TestIntentCodec()
 		{UnloadGunTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{DepositMoneyTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{TakeMoneyTacticalIntent{5, 0x01020304u / 10 * 10, 0x0807060504030201ull}, 86},
-		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86}}};
+		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86},
+		{UseVehicleTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, VehicleUse::Enter, 5}, 80},
+		{UseVehicleTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, VehicleUse::Leave, 0}, 80},
+		{UseVehicleTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, VehicleUse::Seat, 9}, 80}}};
 	for (const PayloadCase& payloadCase : payloads)
 	{
 		TacticalIntent candidate = intent;
@@ -468,6 +476,24 @@ void TestIntentCodec()
 		CHECK(DecodeTacticalIntent(candidateBytes, output) ==
 			TacticalIntentCodecResult::Success && SameIntent(candidate, output),
 			"every closed intent payload round trips");
+	}
+	TacticalIntent rideIntent = intent;
+	rideIntent.payload = UseVehicleTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, VehicleUse::Seat, 3};
+	std::vector<std::uint8_t> rideBytes;
+	CHECK(EncodeTacticalIntent(rideIntent, rideBytes) == TacticalIntentCodecResult::Success &&
+		rideBytes.size() == 80 && rideBytes[6] == 45 && rideBytes[70] == 8 && rideBytes[72] == 0x34 && rideBytes[73] == 0x12 &&
+		rideBytes[77] == 0x50 && rideBytes[78] == 2 && rideBytes[79] == 3,
+		"an order about a vehicle names its body, what the merc does there, and the seat");
+	std::vector<std::uint8_t> strangeRide = rideBytes, farSeat = rideBytes, leaveWithSeat = rideBytes, bodylessRide = rideBytes;
+	strangeRide[78] = 3;
+	farSeat[79] = MaximumTacticalVehicleSeats;
+	leaveWithSeat[78] = 1;
+	std::fill(bodylessRide.begin() + 74, bodylessRide.begin() + 78, std::uint8_t(0));
+	for (const auto& broken : {strangeRide, farSeat, leaveWithSeat, bodylessRide})
+	{
+		TacticalIntent output = sentinel;
+		CHECK(DecodeTacticalIntent(broken, output) != TacticalIntentCodecResult::Success && SameIntent(output, sentinel),
+			"an unknown use, a seat no vehicle has, a seat to leave for, or no vehicle at all is refused");
 	}
 	TacticalIntent attackIntent = intent;
 	attackIntent.payload = AimedFirearmAttackTacticalIntent{

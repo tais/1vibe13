@@ -428,6 +428,23 @@ public:
 		return true;
 	}
 	bool takePreparationSucceeds = true;
+	bool prepareVehicle(TacticalEntityId actor, TacticalEntityId vehicle, AuthoritativeVehicleUse use, std::uint8_t seat,
+		AuthoritativeVehicleCommand& command) const noexcept override
+	{
+		if (!vehiclePreparationSucceeds) return false;
+		command = AuthoritativeVehicleCommand{};
+		command.soldier = actor; command.vehicle = vehicle; command.use = use; command.seat = seat;
+		command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return true;
+	}
+	bool vehiclePreparationSucceeds = true;
+	DedicatedCoopMover moverFor(TacticalEntityId actor, std::uint16_t movementMode) const noexcept override
+	{
+		if (passenger) return {};
+		return drives.valid() ? DedicatedCoopMover{drives, 0} : DedicatedCoopMover{actor, movementMode};
+	}
+	bool passenger = false;
+	TacticalEntityId drives;
 	bool prepareWeaponMode(TacticalEntityId actor, std::uint8_t mode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override
 	{
@@ -1454,6 +1471,47 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 				take->amount == 450 && take->source == SimulationCommandSource::NetworkPeer,
 				"the prepared order keeps the account or the slot, and the amount");
 		}
+		const TacticalEntityId car{18, 5};
+		for (const VehicleUse use : {VehicleUse::Enter, VehicleUse::Leave, VehicleUse::Seat})
+		{
+			FakeLiveState rideLive; FakeCommandService rideQueue; RecordingReceiptSink rideSink;
+			HeapHost rideHostOwner(rideLive, rideQueue, rideSink, CampaignPackageId, 4);
+			const std::uint8_t seat = use == VehicleUse::Leave ? 0 : 2;
+			CHECK((*rideHostOwner).execute(Intent(1, UseVehicleTacticalIntent{car, use, seat})) ==
+				TacticalIntentExecutionDisposition::Retained, "an order about a vehicle enters the retained command inbox");
+			const auto* ride = std::get_if<AuthoritativeVehicleCommand>(&rideQueue.submissions[0].command);
+			CHECK(ride && ride->vehicle == car && ride->seat == seat &&
+				static_cast<std::uint8_t>(ride->use) == static_cast<std::uint8_t>(use) &&
+				ride->source == SimulationCommandSource::NetworkPeer, "the prepared order keeps the vehicle, the deed and the seat");
+		}
+		FakeLiveState refusedRide; refusedRide.vehiclePreparationSucceeds = false;
+		rejects(refusedRide, Intent(1, UseVehicleTacticalIntent{car, VehicleUse::Enter, 0}),
+			CoopTacticalIntentReceiptReason::GameplayRejected, "a full, broken or walled-in vehicle never enters the inbox");
+		{
+			// The driver's click is the vehicle's: the same tile, stock's vehicle speed.
+			FakeLiveState driverLive; driverLive.drives = car;
+			FakeCommandService driverQueue; RecordingReceiptSink driverSink;
+			HeapHost driverHostOwner(driverLive, driverQueue, driverSink, CampaignPackageId, 4);
+			CHECK((*driverHostOwner).execute(Intent(1, MoveTacticalIntent{1234, 17, false})) ==
+				TacticalIntentExecutionDisposition::Retained, "a driver's move enters the inbox");
+			const auto* drive = std::get_if<MoveToGridCommand>(&driverQueue.submissions[0].command);
+			CHECK(drive && drive->soldier == car && drive->destinationGrid == 1234 && drive->movementMode == 0 &&
+				driverLive.lastMoveActor == car, "the vehicle moves, not the merc behind its wheel");
+			CHECK((*driverHostOwner).execute(Intent(2, StopTacticalIntent{})) ==
+				TacticalIntentExecutionDisposition::Retained, "a driver's halt enters the inbox");
+			const auto* brake = std::get_if<StopMovementCommand>(&driverQueue.submissions[1].command);
+			CHECK(brake && brake->soldier == car, "the vehicle halts");
+		}
+		FakeLiveState reversing; reversing.drives = car;
+		rejects(reversing, Intent(1, MoveTacticalIntent{1234, 17, true}),
+			CoopTacticalIntentReceiptReason::GameplayRejected, "a vehicle has no walk backwards");
+		FakeLiveState blockedCar; blockedCar.drives = car; blockedCar.movePreparationSucceeds = false;
+		blockedCar.moveRefusal = TacticalMoveFailure::NoPath;
+		rejects(blockedCar, Intent(1, MoveTacticalIntent{1234, 17, false}),
+			CoopTacticalIntentReceiptReason::NoPath, "a vehicle without a way says so");
+		FakeLiveState backSeat; backSeat.passenger = true;
+		rejects(backSeat, Intent(1, MoveTacticalIntent{1234, 17, false}),
+			CoopTacticalIntentReceiptReason::GameplayRejected, "a passenger drives nowhere");
 		FakeLiveState refusedTake; refusedTake.takePreparationSucceeds = false;
 		rejects(refusedTake, Intent(1, TakeMoneyTacticalIntent{TakeMoneyFromAccount, 450, 9}),
 			CoopTacticalIntentReceiptReason::GameplayRejected, "an account without the money or a merc without room refuses");

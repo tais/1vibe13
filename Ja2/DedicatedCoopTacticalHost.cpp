@@ -335,6 +335,34 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
+			// Whoever drives moves the vehicle; a passenger goes nowhere.
+			const DedicatedCoopMover mover = liveState_->moverFor(intent.actor, payload.movementMode);
+			if (!mover.body.valid())
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			if (mover.body != intent.actor)
+			{
+				TacticalMoveFailure blocked = TacticalMoveFailure::None;
+				if (payload.reverse || payload.exitGrid || !liveState_->canBeginMoveToGrid(
+						mover.body, payload.destinationGrid, mover.movementMode, false, false, &blocked))
+				{
+					reason = blocked == TacticalMoveFailure::InsufficientPoints ? CoopTacticalIntentReceiptReason::NotEnoughPoints :
+						blocked == TacticalMoveFailure::NoPath ? CoopTacticalIntentReceiptReason::NoPath :
+						CoopTacticalIntentReceiptReason::GameplayRejected;
+					translated = false;
+					return;
+				}
+				command = MoveToGridCommand{
+					mover.body, payload.destinationGrid, mover.movementMode,
+					false, false, SimulationCommandSource::NetworkPeer,
+					TacticalMoveOrigin::TeamAwareUi,
+					TacticalPendingActionPolicy::Clear,
+					TacticalCommandAuthorityPolicy::DedicatedCoop, false};
+				return;
+			}
 			TacticalMoveFailure refusal = TacticalMoveFailure::None;
 			if (!liveState_->canBeginMoveToGrid(
 					intent.actor, payload.destinationGrid, payload.movementMode,
@@ -418,8 +446,9 @@ bool DedicatedCoopTacticalHost::translate(
 		else if constexpr (std::is_same<Payload,
 			CoopSession::StopTacticalIntent>::value)
 		{
+			const DedicatedCoopMover mover = liveState_->moverFor(intent.actor, 0);
 			command = StopMovementCommand{
-				intent.actor, SimulationCommandSource::NetworkPeer,
+				mover.body.valid() ? mover.body : intent.actor, SimulationCommandSource::NetworkPeer,
 				TacticalCommandAuthorityPolicy::DedicatedCoop};
 		}
 		else if constexpr (std::is_same<Payload,
@@ -618,6 +647,20 @@ bool DedicatedCoopTacticalHost::translate(
 			if (liveState_->legacyNetworkingActive() || (!account && payload.slot >= AuthoritativeMoneyAccount) ||
 				!liveState_->prepareTakeMoney(intent.actor,
 					account ? AuthoritativeMoneyAccount : static_cast<std::uint8_t>(payload.slot), payload.amount, prepared))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::UseVehicleTacticalIntent>::value)
+		{
+			AuthoritativeVehicleCommand prepared{};
+			if (liveState_->legacyNetworkingActive() ||
+				!liveState_->prepareVehicle(intent.actor, payload.vehicle,
+					static_cast<AuthoritativeVehicleUse>(payload.use), payload.seat, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;

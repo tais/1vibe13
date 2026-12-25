@@ -249,6 +249,12 @@ bool PrepareAuthoritativeDepositMoneyCommand(TacticalEntityId actor, std::uint8_
 // money in a slot of a settled co-op merc, into the first free place it fits.
 bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint32_t amount,
 	AuthoritativeTakeMoneyCommand& output) noexcept;
+// A co-op merc into, out of, or across a vehicle in the sector.
+bool PrepareAuthoritativeVehicleCommand(TacticalEntityId actor, TacticalEntityId vehicle, AuthoritativeVehicleUse use,
+	std::uint8_t seat, AuthoritativeVehicleCommand& output) noexcept;
+// Whose body goes where this merc is sent, in a movement mode it knows: stock's click
+// moves the vehicle of whoever drives. False for a passenger, or where vehicles stay put.
+bool TacticalMoverFor(TacticalEntityId actor, TacticalEntityId& body, std::uint16_t& movementMode) noexcept;
 // The stock shot of an idle co-op merc's hand gun at a tile, with an aim level.
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
 	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept;

@@ -50,6 +50,7 @@
 #include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "VehiclePassengerHost.h"
 #include "Grid Direction.h"
 #include "Handle UI.h"
 #include "Handle Items.h"
@@ -71,6 +72,7 @@
 #include "PATHAI.H"
 #include "Points.h"
 #include "TacticalActor.h"
+#include "Soldier Add.h"
 #include "Soldier Functions.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier macros.h"
@@ -241,6 +243,18 @@ namespace
 		return soldier;
 	}
 
+	// Stock's click with a driver selected moves the vehicle (Handle UI.cpp), unless the
+	// players' settings keep vehicles where they stand.
+	bool DrivenByOwnMerc(const TacticalActor& vehicle) noexcept
+	{
+		if ((vehicle.status().flags() & SOLDIER_VEHICLE) == 0 || !gGameExternalOptions.fAllowDrivingVehiclesInTactical ||
+			!VehicleIdIsValid(vehicle.vehicleState().tacticalVehicleId())) return false;
+		const TacticalActor* const driver = ResolveJa2TacticalEntity(
+			GetJa2VehicleDriverActor(static_cast<std::size_t>(vehicle.vehicleState().tacticalVehicleId())));
+		return driver != nullptr && OK_CONTROLLABLE_MERC(driver) &&
+			driver->deployment().vehicleId() == vehicle.vehicleState().tacticalVehicleId();
+	}
+
 	TacticalActor* ResolveCoopAuthorizedLegacyCommandActor(
 		TacticalEntityId actor,
 		SimulationCommandSource source,
@@ -258,8 +272,8 @@ namespace
 			 !IsJa2TacticalInterruptActorEligible(actor)) ||
 			OK_CONTROLLABLE_MERC(soldier) == FALSE ||
 			soldier->assignment().current() >= ON_DUTY ||
-			(soldier->status().flags() &
-				(SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0)
+			((soldier->status().flags() &
+				(SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0 && !DrivenByOwnMerc(*soldier)))
 			return nullptr;
 		return soldier;
 	}
@@ -2942,6 +2956,72 @@ namespace
 		return CreateMoney(command.amount, &taken) && MoneyFits(*soldier, command.destinationSlot, taken) ? soldier : nullptr;
 	}
 
+	// Where stock's click on a vehicle sends a merc: the tile beside it, their own when
+	// they stand there. False: no room, no way, or too few points.
+	bool FindVehicleDoor(TacticalActor& soldier, TacticalActor& vehicle, INT32& grid, UINT8& direction, UINT16& mode) noexcept
+	{
+		mode = soldier.movement().mode();
+		if (!TacticalActorMobility::isValidMovementMode(soldier, mode))
+			mode = TacticalActorMobility::movementStateForStance(soldier,
+				gAnimControl[soldier.animationPlayback().state()].ubEndHeight);
+		direction = NORTH;
+		grid = FindGridNoFromSweetSpotWithStructDataFromSoldier(&soldier, mode, 5, &direction, 0, &vehicle, TRUE);
+		if (TileIsOutOfBounds(grid) || !IsValidTacticalDirection(direction)) return false;
+		return grid == soldier.position().gridNo() ||
+			TacticalActorRouteExecution::canBeginMoveToGrid(soldier, grid, mode, false);
+	}
+
+	// Stock's menu of seats, its click on a vehicle, and the click on the vehicle's picture
+	// in the panel. A rider's pose is the seat's, so only somebody on foot must stand still.
+	TacticalActor* ResolveAuthoritativeVehicle(const AuthoritativeVehicleCommand& command, TacticalActor*& vehicle) noexcept
+	{
+		vehicle = nullptr;
+		if (!IsStructurallyValidAuthoritativeVehicleCommand(command) || is_networked || is_client || is_server ||
+			!IsJa2TacticalWorldLoaded() || !IsJa2TacticalWorldIntegrityValid() || !HasNetworkPeerTacticalExecutionContext())
+			return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(command.soldier)))
+			return nullptr;
+		TacticalActor* const soldier = ResolveLiveCommandActor(command.soldier);
+		TacticalActor* const body = ResolveLiveCommandActor(command.vehicle);
+		if (!soldier || !body || OK_CONTROLLABLE_MERC(soldier) == FALSE || (soldier->status().flags() & SOLDIER_VEHICLE) != 0 ||
+			(body->status().flags() & SOLDIER_VEHICLE) == 0 || !VehicleIdIsValid(body->vehicleState().tacticalVehicleId()))
+			return nullptr;
+		const bool riding = (soldier->status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0;
+		if (command.use == AuthoritativeVehicleUse::Enter)
+		{
+			if (riding || soldier->assignment().current() >= ON_DUTY || !InventorySwapPoseReady(*soldier) ||
+				!CanEnterCommandVehicle(*soldier, *body, command.seat)) return nullptr;
+		}
+		else if (!riding || soldier->deployment().vehicleId() != body->vehicleState().tacticalVehicleId() ||
+			(command.use == AuthoritativeVehicleUse::Seat && (!HasValidVehicleSeat(*body, command.seat) ||
+				GetSeatIndexFromSoldier(soldier) == static_cast<INT8>(command.seat)))) return nullptr;
+		vehicle = body;
+		return soldier;
+	}
+
+	// The walk to the vehicle, with the seat waiting for the merc's arrival
+	// (TryCompletePendingVehicleCommand), as ApproachVehicleCommand.
+	bool WalkToVehicle(TacticalActor& soldier, const AuthoritativeVehicleCommand& command, INT32 grid, UINT8 direction,
+		UINT16 mode) noexcept
+	{
+		soldier.movement().mode() = mode;
+		soldier.pendingAction().begin(MERC_ENTER_VEHICLE);
+		soldier.pendingAction().primaryData() = 0;
+		soldier.runtime().pendingAction.targetIncarnation = command.vehicle.incarnation;
+		soldier.pendingAction().secondaryData() = command.vehicle.slot;
+		soldier.pendingAction().tertiaryData() = direction;
+		soldier.pendingAction().quaternaryData() = command.seat;
+		soldier.pendingAction().resetAnimationCount();
+		if (TacticalActorRouteExecution::requestPath(soldier, grid, mode, TacticalActorRouteExecution::PathOrigin::TeamAwareUi,
+				false)) return true;
+		ClearPendingSteal(soldier);
+		return false;
+	}
+
 	// The stock shot of an exact idle co-op merc's weapon in hand at a tile: the aimed
 	// shot's weapon, ammunition, aim and AP gates without a target actor.
 	TacticalActor* ResolveAuthoritativeFireAtTile(const AuthoritativeFireAtTileCommand& command) noexcept
@@ -4436,6 +4516,27 @@ namespace
 					MarkJa2TacticalWorldIntegrityFailure();
 					throw;
 				}
+			}
+			else if constexpr (
+				std::is_same<Command, AuthoritativeVehicleCommand>::value)
+			{
+				TacticalActor* vehicle = nullptr;
+				TacticalActor* const soldier = ResolveAuthoritativeVehicle(value, vehicle);
+				if (!soldier) return CommandDisposition::Discard;
+				bool done = false;
+				if (value.use == AuthoritativeVehicleUse::Leave) done = ExitVehicle(soldier) != FALSE;
+				else if (value.use == AuthoritativeVehicleUse::Seat)
+					done = SwapVehicleSeat(vehicle, soldier, value.seat) != FALSE;
+				else
+				{
+					INT32 grid = NOWHERE;
+					UINT8 direction = NORTH;
+					UINT16 mode = WALKING;
+					if (FindVehicleDoor(*soldier, *vehicle, grid, direction, mode))
+						done = grid == soldier->position().gridNo() ? EnterVehicle(vehicle, soldier, value.seat) != FALSE
+							: WalkToVehicle(*soldier, value, grid, direction, mode);
+				}
+				return done ? CommandDisposition::Applied : CommandDisposition::Discard;
 			}
 			else if constexpr (
 				std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
@@ -5970,6 +6071,48 @@ bool PrepareAuthoritativeTraverseCommand(TacticalEntityId actor, bool window,
 	return true;
 }
 
+bool PrepareAuthoritativeVehicleCommand(TacticalEntityId actor, TacticalEntityId vehicle, AuthoritativeVehicleUse use,
+	std::uint8_t seat, AuthoritativeVehicleCommand& output) noexcept
+{
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	if (!identity) return false;
+	AuthoritativeVehicleCommand prepared;
+	prepared.soldier = actor;
+	prepared.vehicle = vehicle;
+	prepared.use = use;
+	prepared.seat = seat;
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	TacticalActor* body = nullptr;
+	TacticalActor* const soldier = ResolveAuthoritativeVehicle(prepared, body);
+	if (!soldier) return false;
+	if (use == AuthoritativeVehicleUse::Enter)
+	{
+		INT32 grid = NOWHERE;
+		UINT8 direction = NORTH;
+		UINT16 mode = WALKING;
+		if (!FindVehicleDoor(*soldier, *body, grid, direction, mode)) return false;
+	}
+	output = prepared;
+	return true;
+}
+
+bool TacticalMoverFor(TacticalEntityId actor, TacticalEntityId& body, std::uint16_t& movementMode) noexcept
+{
+	const TacticalActor* const soldier = ResolveJa2TacticalEntity(actor);
+	if (!soldier || (soldier->status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) == 0)
+	{
+		body = actor;
+		return true;
+	}
+	TacticalActor* const vehicle = GetSoldierStructureForVehicle(soldier->deployment().vehicleId());
+	if (!vehicle || (soldier->status().flags() & SOLDIER_DRIVER) == 0 || !DrivenByOwnMerc(*vehicle)) return false;
+	body = GetJa2TacticalEntityId(*vehicle);
+	// A driver sits; the vehicle knows only stock's two speeds.
+	if (movementMode != RUNNING) movementMode = WALKING;
+	return body.valid();
+}
+
 bool PrepareAuthoritativeAttachItemCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint8_t targetSlot,
 	AuthoritativeAttachItemCommand& output) noexcept
 {
@@ -6268,7 +6411,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeFireAtTileCommand>::value ||
 			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
 			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value ||
-			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
+			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value ||
+			std::is_same<Command, AuthoritativeVehicleCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -6458,6 +6602,13 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			{
 				return IsStructurallyValidAuthoritativeDepositMoneyCommand(value) && value.soldier.slot < TOTAL_SOLDIERS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeVehicleCommand>::value)
+			{
+				if (!IsStructurallyValidAuthoritativeVehicleCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
+					return SimulationCommandDomainError::InvalidActor;
+				return value.vehicle.slot < TOTAL_SOLDIERS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidTargetActor;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
 			{
