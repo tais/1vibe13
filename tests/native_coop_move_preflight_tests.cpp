@@ -1531,8 +1531,9 @@ int main()
 		actor.animationPlayback().state() = STANDING;
 		constexpr UINT16 thing = 6;
 		const INVTYPE savedThing = Item[thing];
-		const INT16 savedBury = APBPConstants[AP_BURY_MINE], savedRemote = APBPConstants[AP_USE_REMOTE];
-		APBPConstants[AP_BURY_MINE] = 10; APBPConstants[AP_USE_REMOTE] = 6;
+		const INT16 savedBury = APBPConstants[AP_BURY_MINE], savedRemote = APBPConstants[AP_USE_REMOTE],
+			savedPutDown = APBPConstants[AP_DROP_BOMB];
+		APBPConstants[AP_BURY_MINE] = 10; APBPConstants[AP_USE_REMOTE] = 6; APBPConstants[AP_DROP_BOMB] = 4;
 		const auto hold = [&](UINT32 itemClass, UINT8 cursor, UINT64 flags) {
 			Item[thing] = INVTYPE{};
 			Item[thing].usItemClass = itemClass; Item[thing].ubCursor = cursor; Item[thing].usItemFlag2 = flags;
@@ -1574,6 +1575,39 @@ int main()
 		CHECK(ask(15455, 0) == Answer::TooFewPoints && PreviewTacticalHandItem(id, 15455, 0, price) && price.useful &&
 			price.actionPointCost == 30, "stock wants the points for both before the first step");
 		actor.actionPoints().current() = points;
+		{
+			// A charge with a timer is put down, not buried: stock's smaller number.
+			constexpr UINT16 fuse = 4;
+			const INVTYPE savedFuse = Item[fuse];
+			Item[fuse].attachmentclass = AC_DETONATOR;
+			hold(IC_BOMB, INVALIDCURS, 0);
+			OBJECTTYPE timer;
+			timer.usItem = fuse; timer.ubNumberOfObjects = 1;
+			actor.inventory()[HANDPOS][0]->attachments.push_back(timer);
+			CHECK(ask(15455, 0) == Answer::Asks && asked == HandItemQuestion::Timer &&
+				PreviewTacticalHandItem(id, 15455, 0, price) && price.useful && price.actionPointCost == 24,
+				"a charge costs less than a mine, as stock's cursor says");
+			actor.actionPoints().current() = 24;
+			CHECK(ask(15455, 0, HandItemQuestion::Timer, 2) == Answer::Walk && walk.destinationGrid == 15455,
+				"and those points are enough to go and put it down");
+			actor.actionPoints().current() = points;
+			Item[fuse] = savedFuse;
+		}
+		{
+			// From the next tile (sandbags), never from behind a wall: stock's own
+			// search may end on the tile itself, and then the nearest side counts.
+			const INT32 pile = 16255 - 3 * WORLD_COLS, nearSide = pile + WORLD_COLS;
+			UINT8 facing = 0; INT32 usedTile = NOWHERE; INT16 walkCost = 0;
+			const auto spot = [&] {
+				return FindHandItemActionGrid(actor, pile, HandItemReach::Beside, nullptr, facing, usedTile, walkCost);
+			};
+			CHECK(spot() == nearSide, "the near side of a bare tile");
+			const UINT8 back = gubWorldMovementCosts[nearSide][SOUTH][0], forth = gubWorldMovementCosts[pile][NORTH][0];
+			gubWorldMovementCosts[nearSide][SOUTH][0] = gubWorldMovementCosts[pile][NORTH][0] = TRAVELCOST_WALL;
+			const INT32 around = spot();
+			CHECK(!TileIsOutOfBounds(around) && around != nearSide && around != pile, "a wall in between sends the merc round it");
+			gubWorldMovementCosts[nearSide][SOUTH][0] = back; gubWorldMovementCosts[pile][NORTH][0] = forth;
+		}
 		hold(IC_MISC, WIRECUTCURS, ITEM_wirecutters);
 		CHECK(ask(15455, 0) == Answer::NothingThere && PreviewTacticalHandItem(id, 15455, 0, price) && !price.useful,
 			"cutters need a fence");
@@ -1617,9 +1651,36 @@ int main()
 		CHECK(DeleteStructureFromWorld(lyingNode.pStructureData), "the body is taken away");
 		GetMapElement(bodyGrid).pStructHead = nullptr;
 		gRottingCorpse.pop_back();
+
+		// A vehicle beside the merc and a fuel can: the animation that pours looks
+		// for the vehicle on the pending action's tile (Soldier Ani.cpp).
+		{
+			auto& car = *repository.resolve(5);
+			const auto savedCar = std::make_unique<TacticalActor>(car);
+			const INT32 carGrid = NewGridNo(16255, DirectionInc(EAST));
+			car.identity().id() = SoldierID{5};
+			car.roster().active() = car.roster().inSector() = TRUE; car.roster().team() = OUR_TEAM;
+			car.status().flags() = SOLDIER_VEHICLE; car.vitals().health() = 80;
+			car.position().gridNo() = carGrid; car.position().level() = FIRST_LEVEL;
+			STRUCTURE carBody{}; carBody.usStructureID = 5; carBody.fFlags = STRUCTURE_PERSON;
+			GetMapElement(carGrid).pStructureHead = GetMapElement(carGrid).pStructureTail = &carBody;
+			for (const UINT16 animation : {UINT16(REFUEL_VEHICLE), UINT16(KNEEL_DOWN)})
+			{ gubAnimSurfaceIndex[REGMALE][animation] = 0; gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION; gusAnimInst[animation][0] = 1; }
+			hold(IC_MISC, REFUELCURS, ITEM_gascan);
+			CHECK(ask(carGrid, 0) == Answer::Use && use.targetGrid == carGrid, "a vehicle is refuelled from the next tile");
+			const HandItemUsePlan fuel = PlanHandItemUse(actor, carGrid, 0);
+			actor.pendingAction().secondaryData() = 1;
+			CHECK(fuel.kind == HandItemUseKind::Refuel && BeginHandItemUse(actor, fuel, 0) &&
+				actor.pendingAction().secondaryData() == carGrid, "and the fuel goes into that vehicle");
+			GetMapElement(carGrid).pStructureHead = GetMapElement(carGrid).pStructureTail = nullptr;
+			(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+			actor.animationCache().reset(); actor = stopped;
+			car = *savedCar;
+		}
 		actor.inventory()[HANDPOS].initialize();
 		Item[thing] = savedThing;
 		APBPConstants[AP_BURY_MINE] = savedBury; APBPConstants[AP_USE_REMOTE] = savedRemote;
+		APBPConstants[AP_DROP_BOMB] = savedPutDown;
 	}
 
 	// A merc who walked up to a door or a fence in combat still holds the last

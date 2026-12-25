@@ -2852,8 +2852,17 @@ void RefreshHandItemOrder(const FullEngineCoopClientPresentationView& presentati
 			Controller.cancelActionCursor();
 			break;
 		case Step::Send:
-			if (!SendHandItemOrder(presentation, view, HandItemOrder.order())) HandItemOrder.refused(now);
+			if (!SendHandItemOrder(presentation, view, HandItemOrder.order()) && !HandItemOrder.refused(now))
+				ScreenFeedback(L"That is not possible now. Try again.", nullptr);
 			break;
+		case Step::Stopped:
+		{
+			std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
+			for (std::size_t index = 0; index < TacticalActorDisplayNameCodeUnits; ++index)
+				name[index] = static_cast<wchar_t>(merc->presentation.displayNameUtf16[index]);
+			ScreenFeedback(L"%s stopped on the way. Click again to go on.", name.data());
+			break;
+		}
 		case Step::Nothing: break;
 	}
 }
