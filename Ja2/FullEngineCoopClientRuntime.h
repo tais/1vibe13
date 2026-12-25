@@ -518,6 +518,11 @@ public:
 	bool campaignTimeFeedback(CoopSession::CoopCampaignTimeResult& output, bool& pending) const noexcept;
 	CoopSession::FullEngineCoopClientResult requestCampaignAction(const CoopSession::CoopCampaignActionRequest& request) noexcept;
 	bool campaignActionFeedback(CoopSession::CoopCampaignActionResult& output, bool& pending) const noexcept;
+	// The shared book (Multiplayer/CoopBook.h), or null while there is no session.
+	const CoopSession::CoopBookStore* book() const noexcept;
+	CoopSession::FullEngineCoopClientResult sendBookOrder(std::uint16_t kind, std::uint64_t seen,
+		const std::vector<std::uint8_t>& bytes) noexcept;
+	bool takeBookAnswer(CoopSession::CoopBookAnswer& answer) noexcept;
 	FullEngineCoopClientConnectionPhase connectionPhase() const noexcept;
 	// How long the open connection has brought nothing at all.
 	std::uint64_t serverSilentMilliseconds() const noexcept;

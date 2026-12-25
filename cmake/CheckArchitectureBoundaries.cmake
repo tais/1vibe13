@@ -10528,6 +10528,30 @@ require_ordered_fragments(coop_revealed_rooms_host_source
   "adapter.revealRooms(*commit.revealedRooms)"
   "result_ = Result::Ready;")
 
+# The shared book: one channel for new pages and orders. An order runs once, and only
+# through the server's table; the answer comes back on a page of the same book.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_book_runtime_source)
+strip_cxx_comments(coop_book_runtime_source coop_book_runtime_code)
+require_ordered_fragments(coop_book_runtime_code
+  "The runtime must publish the shared book after the orders of the frame and answer every order"
+  "bool publishBook() noexcept"
+  "book.publish(bookView(ready[i]), transport, sessionEpoch, now, DedicatedCoopBookChapters(),"
+  "bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept"
+  "const bool mayRun = !selfRetirementActive &&"
+  "DedicatedCoopBookOrders(), mayRun))"
+  "if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::BookOrder)"
+  "if (!handleBookOrder(message)) return false;"
+  "book.clear();"
+  "!pumpCampaignInboundAndOutbound(runtime))"
+  "!publishBook())")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopBookServer.h" coop_book_server_source)
+require_ordered_fragments(coop_book_server_source
+  "The server must run an order of the shared book once"
+  "if (!DecodeCoopBookOrder(bytes, size, order) || order.sessionEpoch != sessionEpoch) return false;"
+  "if (!reader || !reader->orders.take(order)) return true;"
+  "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "reader->orders.answer(order, std::move(answer));")
+
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
 # stock's own light code and never decides which lamp burns or what time it is.
@@ -17118,7 +17142,8 @@ foreach(dedicated_live_listener_registration IN ITEMS
     "CoopCampaignActionRequestMessageName"
     "CoopCampaignHireRequestMessageName"
     "CoopTacticalPreviewRequestMessageName"
-    "CoopCampaignTravelPreviewRequestMessageName")
+    "CoopCampaignTravelPreviewRequestMessageName"
+    "CoopBookOrderMessageName")
   string(REGEX MATCHALL
     "RegisterMessage\\([ \t\r\n]*${dedicated_live_listener_registration}"
     dedicated_live_listener_registration_matches
@@ -17134,9 +17159,9 @@ string(REGEX MATCHALL "RegisterMessage\\(" dedicated_live_listener_handlers
   "${dedicated_live_listener_start_slice}")
 list(LENGTH dedicated_live_listener_handlers
   dedicated_live_listener_handler_count)
-if(NOT dedicated_live_listener_handler_count EQUAL 16)
+if(NOT dedicated_live_listener_handler_count EQUAL 17)
   message(FATAL_ERROR
-    "Full-engine co-op listener must register exactly sixteen isolated handlers")
+    "Full-engine co-op listener must register exactly seventeen isolated handlers")
 endif()
 
 set(dedicated_live_listener_admission_marker
@@ -22779,6 +22804,7 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopExitGridsMessageName"
     "CoopRevealedRoomsMessageName"
     "CoopLampsMessageName"
+    "CoopBookPageMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
     "CoopCampaignHireResultMessageName"
@@ -22803,9 +22829,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 27)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 28)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-seven inbound handlers")
+    "Co-op client transport must register exactly twenty-eight inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
