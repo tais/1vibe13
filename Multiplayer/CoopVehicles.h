@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // The team's vehicles and Skyrider's helicopter: the chapter Vehicles of the shared
@@ -33,6 +34,7 @@ inline constexpr std::size_t MaximumCoopHelicopterWay = 200;    // sectors, the 
 inline constexpr std::size_t MaximumCoopRefuelSites = 30;       // stock's MAX_NUMBER_OF_REFUEL_SITES
 inline constexpr std::size_t MaximumCoopPointedSectors = 4;
 inline constexpr std::size_t MaximumCoopVehicleSayings = 8;
+inline constexpr std::size_t MaximumCoopSayingName = 32, MaximumCoopSayingText = 240;
 
 inline constexpr std::uint16_t CoopVehicleBoardOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 0);
 inline constexpr std::uint16_t CoopHelicopterFlyOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 1);
@@ -118,6 +120,9 @@ struct CoopHelicopter
 	std::vector<RefuelSite> refuel;
 	std::vector<CoopVehicleSector> pointed;        // sectors he is talking about (stock's red locator)
 	std::array<std::uint8_t, 32> enemyAir{};       // a bit for every sector the enemy's SAM sites watch
+	// Skyrider himself, for what he answers to the player who plots for him.
+	std::uint16_t pilotVoice = 0, pilotFace = 0;   // the numbers of his sounds and his picture
+	std::wstring pilotName;
 
 	static constexpr std::size_t bit(CoopVehicleSector sector) noexcept
 	{
@@ -147,6 +152,7 @@ struct CoopVehicleQuestion
 	CoopVehicleQuestionKind kind = CoopVehicleQuestionKind::None;
 	std::uint32_t price = 0;        // Waldo's
 	std::uint8_t hours = 0;
+	std::wstring who;               // and his name
 };
 
 struct CoopVehiclesPage
@@ -278,9 +284,10 @@ inline bool WriteCoopVehiclesPage(const CoopVehiclesPage& page, CoopBookWriter& 
 		for (const auto& site : heli.refuel) { Put(out, site.sector); out.flag(site.available); }
 		Put(out, heli.pointed);
 		out.raw(heli.enemyAir.data(), heli.enemyAir.size());
+		out.u16(heli.pilotVoice); out.u16(heli.pilotFace); out.text(heli.pilotName.c_str(), MaximumCoopSayingName);
 	}
 	out.u32(page.question.number); out.u8(static_cast<std::uint8_t>(page.question.kind));
-	out.u32(page.question.price); out.u8(page.question.hours);
+	out.u32(page.question.price); out.u8(page.question.hours); out.text(page.question.who.c_str(), MaximumCoopSayingName);
 	return true;
 }
 
@@ -325,9 +332,10 @@ inline bool ReadCoopVehiclesPage(const std::vector<std::uint8_t>& bytes, CoopVeh
 		}
 		if (!Sectors(in, MaximumCoopPointedSectors, heli.pointed)) return false;
 		(void)in.raw(heli.enemyAir.data(), heli.enemyAir.size());
+		heli.pilotVoice = in.u16(); heli.pilotFace = in.u16(); heli.pilotName = in.text(MaximumCoopSayingName);
 	}
 	page.question.number = in.u32(); page.question.kind = static_cast<CoopVehicleQuestionKind>(in.u8());
-	page.question.price = in.u32(); page.question.hours = in.u8();
+	page.question.price = in.u32(); page.question.hours = in.u8(); page.question.who = in.text(MaximumCoopSayingName);
 	if (!in.done() || !ValidCoopVehiclesPage(page)) return false;
 	output = std::move(page);
 	return true;
@@ -339,6 +347,8 @@ struct CoopVehicleSaying
 {
 	std::uint32_t number = 0;
 	std::uint16_t profile = 0, quote = 0;
+	std::uint16_t voice = 0, face = 0;   // the numbers of the sound and the picture
+	std::wstring name, text;
 };
 inline bool ValidCoopVehicleSayings(const std::vector<CoopVehicleSaying>& sayings) noexcept
 {
@@ -351,17 +361,22 @@ inline bool WriteCoopVehicleSayings(const std::vector<CoopVehicleSaying>& saying
 {
 	if (!ValidCoopVehicleSayings(sayings)) return false;
 	out.u16(static_cast<std::uint16_t>(sayings.size()));
-	for (const CoopVehicleSaying& one : sayings) { out.u32(one.number); out.u16(one.profile); out.u16(one.quote); }
+	for (const CoopVehicleSaying& one : sayings)
+	{
+		out.u32(one.number); out.u16(one.profile); out.u16(one.quote); out.u16(one.voice); out.u16(one.face);
+		out.text(one.name.c_str(), MaximumCoopSayingName); out.text(one.text.c_str(), MaximumCoopSayingText);
+	}
 	return true;
 }
 inline bool ReadCoopVehicleSayings(const std::vector<std::uint8_t>& bytes, std::vector<CoopVehicleSaying>& output)
 {
 	CoopBookReader in(bytes);
 	std::vector<CoopVehicleSaying> sayings;
-	for (std::size_t left = in.count(8); left; --left)
+	for (std::size_t left = in.count(16); left; --left)
 	{
 		CoopVehicleSaying one;
-		one.number = in.u32(); one.profile = in.u16(); one.quote = in.u16();
+		one.number = in.u32(); one.profile = in.u16(); one.quote = in.u16(); one.voice = in.u16(); one.face = in.u16();
+		one.name = in.text(MaximumCoopSayingName); one.text = in.text(MaximumCoopSayingText);
 		sayings.push_back(one);
 	}
 	if (!in.done() || !ValidCoopVehicleSayings(sayings)) return false;

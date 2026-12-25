@@ -1,4 +1,6 @@
 #include <Multiplayer/CoopVehicles.h>
+#include <Ja2/CoopClientSayings.h>
+#include <Ja2/FullEngineCoopClientMapHelicopter.h>
 
 #include <cstdio>
 #include <memory>
@@ -36,7 +38,8 @@ CoopVehiclesPage Example()
 	heli.refuel = {{{13, 2}, true}, {{6, 9}, false}};
 	heli.pointed = {{4, 15}};
 	heli.setUnsafe({12, 3}); heli.setUnsafe({16, 16}); heli.setUnsafe({1, 1});
-	page.question = {9, CoopVehicleQuestionKind::WaldoRepair, 1500, 12};
+	heli.pilotVoice = 97; heli.pilotFace = 98; heli.pilotName = L"Skyrider";
+	page.question = {9, CoopVehicleQuestionKind::WaldoRepair, 1500, 12, L"Waldo"};
 	return page;
 }
 
@@ -60,7 +63,8 @@ void Page()
 		"the airspace, sector by sector");
 	CHECK(heli.price(heli.way) == 1100 && heli.price({{13, 2}}) == 0 && heli.price({}) == 0,
 		"a way costs what stock charges for each sector it enters");
-	CHECK(read->question.number == 9 && read->question.price == 1500 && read->question.hours == 12, "and Waldo's offer");
+	CHECK(heli.pilotVoice == 97 && heli.pilotFace == 98 && heli.pilotName == L"Skyrider", "his voice and face");
+	CHECK(read->question.number == 9 && read->question.price == 1500 && read->question.hours == 12 && read->question.who == L"Waldo", "and Waldo's offer");
 
 	// Cut off anywhere, or with something behind it, it is no page and changes nothing.
 	read->question.number = 77;
@@ -147,16 +151,136 @@ void Orders()
 
 void Sayings()
 {
-	const std::vector<CoopVehicleSaying> said{{4, 97, 12}, {5, 97, 13}, {9, 185, 1}};
+	std::vector<CoopVehicleSaying> said(3);
+	said[0].number = 4; said[0].profile = 97; said[0].quote = 12;
+	said[1].number = 5; said[1].profile = 97; said[1].quote = 13;
+	said[2].number = 9; said[2].profile = 185; said[2].quote = 1; said[2].voice = 186; said[2].face = 187;
+	said[2].name = L"Waldo"; said[2].text = L"She's fixed.";
 	std::vector<CoopVehicleSaying> read;
 	CoopBookWriter out;
 	CHECK(WriteCoopVehicleSayings(said, out) && ReadCoopVehicleSayings(out.bytes(), read) && read.size() == 3 &&
-		read[2].number == 9 && read[2].profile == 185 && read[1].quote == 13, "what was said");
+		read[2].number == 9 && read[2].profile == 185 && read[1].quote == 13 && read[2].voice == 186 && read[2].face == 187 &&
+		read[2].name == L"Waldo" && read[2].text == L"She's fixed." && read[0].text.empty(), "what was said, by whom and in which voice");
+	auto twice = said, unnumbered = said;
+	twice[2].number = 5; unnumbered[0].number = 0;
 	CoopBookWriter wrong;
-	CHECK(!WriteCoopVehicleSayings({{5, 1, 1}, {5, 1, 2}}, wrong) && !WriteCoopVehicleSayings({{0, 1, 1}}, wrong), "every line once");
+	CHECK(!WriteCoopVehicleSayings(twice, wrong) && !WriteCoopVehicleSayings(unnumbered, wrong), "every line once");
 	CHECK(!ReadCoopVehicleSayings({}, read) && !ReadCoopVehicleSayings({9, 0, 1}, read) && read.size() == 3, "wrong bytes say nothing");
 	CoopBookWriter silence;
 	CHECK(WriteCoopVehicleSayings({}, silence) && ReadCoopVehicleSayings(silence.bytes(), read) && read.empty(), "silence");
+}
+
+// Which of those lines a client plays.
+void Hearing()
+{
+	const auto line = [](std::uint32_t number) { CoopVehicleSaying one; one.number = number; one.quote = static_cast<std::uint16_t>(number); return one; };
+	std::vector<CoopVehicleSaying> page{line(4), line(5)};
+	CoopClientSayings heard;
+	CoopVehicleSaying next;
+	heard.follow(&page);
+	CHECK(!heard.take(next), "what was said before it came is over");
+	page.push_back(line(6)); page.push_back(line(8));
+	heard.follow(&page);
+	heard.follow(&page);
+	CHECK(heard.take(next) && next.number == 6 && heard.take(next) && next.number == 8 && !heard.take(next), "each new line once, in order");
+	page.erase(page.begin(), page.begin() + 3);
+	heard.follow(&page);
+	CHECK(!heard.take(next), "an old line that stays is not new");
+	page = {line(9)};
+	heard.follow(&page);
+	heard.follow(nullptr);
+	CHECK(!heard.take(next), "a lost connection takes away what still waited");
+	page = {line(2)};
+	heard.follow(&page);
+	page.push_back(line(3));
+	heard.follow(&page);
+	CHECK(heard.take(next) && next.number == 3 && !heard.take(next), "another server counts from the start again");
+}
+
+// Skyrider's way, clicked together as on stock's airspace map.
+void Plot()
+{
+	using Plotter = FullEngineCoopClientMapHelicopter;
+	using Say = Plotter::Say;
+	using Sector = CoopVehicleSector;
+	// Straight west or east, then north or south; nobody flies to row P.
+	const Plotter::Search search = [](Sector from, Sector to, Plotter::Way& way) {
+		way.clear();
+		if (to.y == 16) return false;
+		while (from != to)
+		{
+			if (from.x != to.x) from.x = static_cast<std::uint8_t>(from.x < to.x ? from.x + 1 : from.x - 1);
+			else from.y = static_cast<std::uint8_t>(from.y < to.y ? from.y + 1 : from.y - 1);
+			way.push_back(from);
+		}
+		return true;
+	};
+	CoopHelicopter heli;
+	heli.owned = true; heli.x = 13; heli.y = 2; heli.sectorMinutes = 10; heli.range = 20; heli.safeCost = 100; heli.unsafeCost = 1000;
+	heli.grounded = CoopHelicopterGrounded::No;
+	heli.refuel = {{{13, 2}, true}, {{6, 9}, false}};
+	heli.setUnsafe({10, 2});
+
+	Plotter plot;
+	CHECK(!plot.start(nullptr, 0).taken && !plot.plotting(), "no helicopter, no plot");
+	heli.grounded = CoopHelicopterGrounded::OwedMoney;
+	CHECK(plot.start(&heli, 2).say == Say::WhyNot && !plot.plotting(), "he says why he does not fly");
+	heli.grounded = CoopHelicopterGrounded::No; heli.mercsBelow = 3;
+	CHECK(plot.start(&heli, 0).say == Say::EmptyHelp && !plot.plotting(), "first the hint that nobody got in");
+	CHECK(plot.start(&heli, 0).say == Say::Hi && plot.plotting() && !plot.confirming(), "only once: he may fly empty");
+	auto click = plot.leftClick(heli, {13, 2}, search);
+	CHECK(click.taken && click.say == Say::Unchanged && click.order.empty() && !plot.plotting(), "his own sector without a way changes nothing");
+
+	// Two legs and the confirming click.
+	(void)plot.start(&heli, 1);
+	CHECK(plot.leftClick(heli, {11, 2}, search).say == Say::ClickAgain && plot.confirming() && plot.way().size() == 3, "the first leg");
+	CHECK(plot.leftClick(heli, {9, 2}, search).say == Say::ClickAgain && plot.way().size() == 5, "the next one goes on from its end");
+	const auto figures = plot.figures(heli, {9, 4}, search);
+	CHECK(figures.sectors == 6 && figures.safe == 5 && figures.unsafe == 1 && figures.cost == 1500 && figures.minutes == 60 &&
+		figures.fuel == 14 && figures.refuel == 6 && figures.way.size() == 7, "the box counts the leg to the mouse too");
+	CHECK(plot.leftClick(heli, {9, 3}, search).say == Say::EnemyAirspace, "he warns when the way crosses the enemy's air");
+	CHECK(plot.leftClick(heli, {3, 9}, search).say == Say::TooFar && plot.way().size() == 6, "he must reach fuel from the end");
+	CHECK(plot.leftClick(heli, {9, 16}, search).say == Say::Nothing && plot.way().size() == 6, "there is no way there");
+	click = plot.leftClick(heli, {9, 3}, search);
+	CHECK(click.order.size() == 6 && click.order.front() == Sector{13, 2} && click.order.back() == Sector{9, 3} && !plot.plotting(),
+		"the last sector again sends the whole way");
+	CHECK(ValidCoopHelicopterWay(click.order), "which the server can read");
+
+	// Shorten, then give up; the way he flies stays.
+	heli.way = click.order;
+	(void)plot.start(&heli, 1);
+	CHECK(plot.way() == heli.way && !plot.confirming(), "a new plot goes on from the way he has");
+	click = plot.rightClick(heli, {11, 2});
+	CHECK(click.say == Say::Shortened && plot.way().size() == 3 && plot.end() == Sector{11, 2} && plot.confirming(), "a right click on the way cuts it there");
+	click = plot.rightClick(heli, {5, 5});
+	CHECK(click.taken && click.order.empty() && !plot.plotting(), "anywhere else gives up");
+	(void)plot.start(&heli, 1);
+	click = plot.rightClick(heli, {13, 2});
+	CHECK(click.say == Say::Canceled && click.order == Plotter::Way{{13, 2}} && !plot.plotting(), "on his own sector it takes his way back");
+	heli.way.clear();
+	(void)plot.start(&heli, 1);
+	(void)plot.leftClick(heli, {11, 2}, search);
+	click = plot.rightClick(heli, {13, 2});
+	CHECK(click.say == Say::Canceled && click.order.empty() && !plot.plotting(), "without one there is nothing to send");
+	CHECK(!plot.rightClick(heli, {13, 2}).taken && !plot.leftClick(heli, {13, 2}, search).taken, "without a plot the clicks are not his");
+
+	// He flies on while the player thinks.
+	heli.way = {{13, 2}, {12, 2}, {11, 2}, {10, 2}};
+	(void)plot.start(&heli, 1);
+	heli.x = 11;
+	CHECK(!plot.follow(&heli) && plot.way().size() == 2 && plot.way().front() == Sector{11, 2}, "what he has behind him is gone");
+	heli.x = 14;
+	CHECK(plot.follow(&heli) && !plot.plotting(), "somebody sent him elsewhere: the plot is over");
+	heli.x = 13; heli.way.clear();
+	(void)plot.start(&heli, 1);
+	heli.grounded = CoopHelicopterGrounded::UnderRepair;
+	CHECK(plot.follow(&heli) && !plot.plotting() && !plot.follow(&heli), "nor does it outlast his flying days");
+	heli.next = {12, 2};
+	CHECK(Plotter::Over(heli) == Sector{13, 2}, "his picture");
+	heli.overNext = true;
+	CHECK(Plotter::Over(heli) == Sector{12, 2}, "is over the next sector from half way");
+	heli.refuel.clear();
+	CHECK(Plotter::refuelDistance(heli, {13, 2}, search) == 9999, "no place to refuel");
 }
 }
 
@@ -166,6 +290,8 @@ int main()
 	Rules();
 	Orders();
 	Sayings();
+	Hearing();
+	Plot();
 	if (!failures) std::printf("coop vehicles: all checks passed\n");
 	return failures ? 1 : 0;
 }

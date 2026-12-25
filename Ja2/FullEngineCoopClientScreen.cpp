@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
+#include "CoopClientVehicles.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -3766,6 +3767,7 @@ void RenderCampaignBox(bool wholeScreen) noexcept
 		}
 	}
 	CampaignBoxPressed = -1;
+	RenderCoopClientVehicleBox(wholeScreen);
 	if (!CampaignBoxDrawn) return;
 	// Release the box, and redraw the tactical world it stood over.
 	RenderFullEngineCoopClientCampaignMessage(nullptr);
@@ -3879,6 +3881,32 @@ bool MapContractAllowed(const FullEngineCoopClientRuntime& runtime) noexcept
 		!RetirementConfirmation.pending();
 }
 
+// Stock's words for the vehicles and Skyrider, which only this file may name.
+const CoopClientVehicleWords& VehicleWords() noexcept
+{
+	static CoopClientVehicleWords words;
+	words.ok = pMessageStrings[MSG_OK];
+	words.yes = pMessageStrings[MSG_YES];
+	words.no = pMessageStrings[MSG_NO];
+	words.cancel = pSquadMenuStrings[NUMBER_OF_SQUADS];
+	words.full = gzLateLocalizedString[18];
+	words.figures = {pHelicopterEtaStrings[STR_HELI_ETA_TOTAL_DISTANCE], pHelicopterEtaStrings[STR_HELI_ETA_SAFE],
+		pHelicopterEtaStrings[STR_HELI_ETA_UNSAFE], pHelicopterEtaStrings[STR_HELI_ETA_TOTAL_COST],
+		pHelicopterEtaStrings[STR_HELI_ETA_ETA], pHelicopterEtaStrings[STR_HELI_ETA_PASSENGERS],
+		pHelicopterEtaStrings[STR_HELI_ETA_REMAINING_FUEL], pHelicopterEtaStrings[STR_HELI_ETA_DISTANCE_TO_REFUEL_SITE]};
+	words.kickOut = pHelicopterEtaStrings[STR_HELI_ETA_KICK_OUT_PASSENGERS_PROMPT];
+	words.repairOffer = pHelicopterRepairRefuelStrings[STR_HELI_RR_REPAIR_PROMPT];
+	words.repairing = pHelicopterRepairRefuelStrings[STR_HELI_RR_REPAIR_IN_PROGRESS];
+	words.outOfRange = pHelicopterRepairRefuelStrings[STR_HELI_TOOFAR_ERROR];
+	words.emptyHelp = pSkyriderText[6];
+	words.clickAgain = pMapPlotStrings[0];
+	words.unchanged = pMapPlotStrings[2];
+	words.canceled = pMapPlotStrings[3];
+	words.shortened = pMapPlotStrings[4];
+	words.money = &FormatMoney;
+	return words;
+}
+
 // Closes the contract menu and its question, and forgets a pressed button.
 void CloseMapContract() noexcept
 {
@@ -3891,6 +3919,7 @@ void CloseMapAssign() noexcept
 {
 	MapAssign.close();
 	MapAssignPressed = -1;
+	CloseCoopClientVehicleMenu();
 }
 
 // Stock's assignment menu (S2c) shows where its contract menu does: stock
@@ -3986,6 +4015,7 @@ void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
 void CancelMapPlot() noexcept
 {
 	const bool plotting = MapPlot.plotting();
+	CancelCoopClientHelicopterPlot();
 	MapPlot.cancel();
 	if (plotting) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
 }
@@ -3998,6 +4028,7 @@ void SynchronizeMapPlot(const CoopSession::CoopCampaignGroups* groups, bool enab
 {
 	const bool plotting = MapPlot.plotting();
 	MapPlot.synchronize(groups, enabled);
+	if (!enabled) CancelCoopClientHelicopterPlot();
 	if (plotting && !MapPlot.plotting() && MapShown) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
 }
 
@@ -4392,6 +4423,7 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		view.parentLine = MapAssign.second() == Assign::Box::RepairItems ? Assign::Repair
 			: MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty
 			: MapAssign.second() == Assign::Box::Militia ? Assign::Militia : Assign::Train;
+		ShowCoopClientVehicleMenu(MapAssign, *member, hit, view);
 		RenderFullEngineCoopClientMapAssign(&view);
 		// Boxes that could not be drawn must not take the mouse.
 		if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();
@@ -4758,6 +4790,9 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	RefreshMapEta(*campaign, haveGroups ? &groups : nullptr, hovered);
 	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,
 		&MapEta);
+	std::int32_t balance = 0;
+	const bool haveBalance = MapContractBalance(runtime, balance);
+	RenderCoopClientHelicopter(hovered, MapFilters.on(FullEngineCoopClientMapFilter::Airspace), haveBalance ? &balance : nullptr);
 	return true;
 }
 
@@ -4784,6 +4819,8 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 	if (!MapFilterEnabled(filter)) return;
 	const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting();
 	if (endedPlot) CancelMapPlot();
+	// Airspace off also ends Skyrider's plot (ToggleAirspaceMode).
+	if (filter == FullEngineCoopClientMapFilter::Airspace && !MapFilters.on(filter)) CancelCoopClientHelicopterPlot();
 	if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return;
 	using Note = FullEngineCoopClientMapMilitiaBoxes::Note;
 	const Note note = FullEngineCoopClientMapMilitiaBoxes::note(MapMilitiaKnown ? &MapMilitiaReplica : nullptr);
@@ -4798,6 +4835,7 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 // PollLeftButtonInMapView, PollRightButtonInMapView). True when it ended one.
 bool EndMapNote() noexcept
 {
+	if (CoopClientHelicopterConfirming()) return false;
 	if (MapPlot.confirming() || !FullEngineCoopClientMapNoteShown(FullEngineCoopClientMessageClock())) return false;
 	EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
 	return true;
@@ -4813,6 +4851,10 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	FullEngineCoopClientMapPlot::Sector clicked;
 	if (FullEngineCoopClientMapSectorAt(static_cast<std::int32_t>(_EvMouseX(&event)),
 		static_cast<std::int32_t>(_EvMouseY(&event)), clicked) && EndMapNote()) return;
+	// While Skyrider is plotted for, the map's clicks are his; with the airspace
+	// shown a click on his helicopter starts that.
+	if (clicked.valid() && MapPlotEnabled(runtime, *campaign) && ClickCoopClientHelicopter(clicked, event.usEvent == RIGHT_BUTTON_UP,
+		MapFilters.on(FullEngineCoopClientMapFilter::Airspace) && !MapPlot.plotting())) return;
 	// The right click's cancel is stock's abort, which ends the note too (M1b).
 	if (event.usEvent == RIGHT_BUTTON_UP)
 	{
@@ -4871,7 +4913,7 @@ bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 	bool localLeader) noexcept
 {
 	return MapPanelShown && FullEngineCoopClientMapTimeAllowed(campaign, localLeader,
-			MapOrderPending(runtime), MapPlot.plotting()) &&
+			MapOrderPending(runtime), MapPlot.plotting() || CoopClientHelicopterPlotting()) &&
 		!CampaignHireInput.open() && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
 		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&
 		!runtime.selfRetirementPending() &&
@@ -5590,6 +5632,12 @@ bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	{
 		const Assign before = MapAssign;
 		const FullEngineCoopClientMapAssignHit hit = FullEngineCoopClientMapAssignAt(x, y);
+		bool boarded = false;
+		if (ClickCoopClientVehicleMenu(MapAssign, *member, hit, kind == RIGHT_BUTTON_UP, boarded))
+		{
+			if (boarded) CloseMapAssign();
+			return true;
+		}
 		std::int32_t balance = 0;
 		const bool known = MapContractBalance(runtime, balance);
 		if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member, known, balance)))
@@ -5656,6 +5704,15 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		const bool enabled = campaign != nullptr && MapPlotEnabled(runtime, *campaign);
 		// A plot that can no longer go ends through the Screen's helper, not inside the start.
 		SynchronizeMapPlot(squads, enabled);
+		// Somebody aboard the helicopter plots for Skyrider, on the airspace map.
+		CancelCoopClientHelicopterPlot();
+		if (enabled && StartCoopClientHelicopterPlot(MapTeam.actor(row)))
+		{
+			MapPlot.cancel();
+			if (MapFilterEnabled(FullEngineCoopClientMapFilter::Airspace) && !MapFilters.on(FullEngineCoopClientMapFilter::Airspace))
+				(void)MapFilters.press(FullEngineCoopClientMapFilter::Airspace);
+			return true;
+		}
 		if (MapTeamSquadOf(squads, MapTeam.actor(row), group) &&
 			MapPlot.start(squads, group, enabled) == FullEngineCoopClientMapPlot::Answer::Started)
 		{
@@ -6214,6 +6271,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapAssign(runtime);
 	// Stock's map note over the panel and menus, as its overlay draws (M1b).
 	RenderFullEngineCoopClientMapNote();
+	RenderCoopClientSpeech(mapShown);
 	RenderMapReinforcement(haveCampaign ? &campaign : nullptr);
 	RenderMapCoordination(haveCampaign ? &campaign : nullptr);
 	RenderMapNotice(haveCampaign ? &campaign : nullptr);
@@ -6653,6 +6711,7 @@ constexpr std::uint64_t WaitCursorMs = 400;
 UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
+	if (cursor == Cursor::MapFoot && CoopClientHelicopterPlotting()) return CURSOR_STRATEGIC_VEHICLE;
 	switch (cursor)
 	{
 		case Cursor::Walk: return CURSOR_WALK1;
@@ -6697,6 +6756,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
 	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
+	if (CoopClientVehicleBoxShown()) return input;
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;
@@ -6711,6 +6771,12 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	{
 		input.mapPlotting = true;
 		input.overPlotEnd = MapPlot.confirming() && overMap == MapPlot.destination();
+	}
+	if (!input.ready && MapShown && CoopClientHelicopterPlotting() &&
+		FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, overMap))
+	{
+		input.mapPlotting = true;
+		input.overPlotEnd = CoopClientHelicopterConfirming() && overMap == CoopClientHelicopterEnd();
 	}
 	input.overViewport = gusMouseXPos >= gsVIEWPORT_START_X && gusMouseXPos < gsVIEWPORT_END_X &&
 		gusMouseYPos >= gsVIEWPORT_WINDOW_START_Y && gusMouseYPos < gsVIEWPORT_WINDOW_END_Y;
@@ -7091,6 +7157,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	}
 	AnnounceSilentServer();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
+	ServeCoopClientVehicles(VehicleWords());
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
@@ -7202,6 +7269,17 @@ void HandleFullEngineCoopClientInput() noexcept
 		return;
 	}
 	NpcQuestionInput.reset();
+	// Stock's box about the helicopter (CoopClientVehicles.h).
+	if (CoopClientVehicleBoxShown())
+	{
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		if (medicalFrame) return;
+		InputAtom event;
+		while (DequeueEvent(&event)) AnswerCoopClientVehicleBox(event);
+		return;
+	}
 	if (!presentationReady)
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
@@ -7251,6 +7329,8 @@ void HandleFullEngineCoopClientInput() noexcept
 				RetirementConfirmation.cancel();
 				continue;
 			}
+			// Whoever speaks on the map ends the line at a click on the panel.
+			if (ClickCoopClientSpeech(event)) continue;
 			// Stock's contract menu and its question next (S2b): they sit over everything else.
 			if (HandleMapContractInput(runtime, event)) continue;
 			if (HandleMapAssignInput(runtime, event)) continue;
@@ -7311,7 +7391,8 @@ void HandleFullEngineCoopClientInput() noexcept
 					// While plotting, a press on a compression control only cancels
 					// the plot (stock's CommonTimeCompressionChecks); the clock's
 					// region does not check.
-					if (MapPlot.plotting() && hit != Hit::Clock) CancelMapPlot();
+					if (CoopClientHelicopterPlotting() && hit != Hit::Clock) CancelCoopClientHelicopterPlot();
+					else if (MapPlot.plotting() && hit != Hit::Clock) CancelMapPlot();
 					else if (MapTimeControlEnabled(hit, campaign, MapTimeAllowed(runtime, campaign, localLeader)))
 						MapPanelPressed = hit;
 				}

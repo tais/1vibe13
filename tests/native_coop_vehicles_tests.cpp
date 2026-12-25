@@ -339,7 +339,8 @@ int Questions()
 	NoteDedicatedCoopExternalSpeech(SKYRIDER, 27);
 	NoteDedicatedCoopExternalSpeech(WALDO, 22);
 	const auto said = DedicatedCoopVehicleSayings();
-	CHECK(said.size() == 2 && said[0].profile == SKYRIDER && said[0].quote == 27 && said[1].profile == WALDO && said[1].number == said[0].number + 1,
+	CHECK(said.size() == 2 && said[0].profile == SKYRIDER && said[0].quote == 27 && said[1].profile == WALDO && said[1].number == said[0].number + 1 &&
+		said[0].name == gMercProfiles[SKYRIDER].zNickname && said[1].voice == gMercProfiles[WALDO].usVoiceIndex,
 		"what they say is kept for the players");
 	for (unsigned line = 0; line < 20; ++line) NoteDedicatedCoopExternalSpeech(SKYRIDER, line);
 	CHECK(DedicatedCoopVehicleSayings().size() == CoopSession::MaximumCoopVehicleSayings &&

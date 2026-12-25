@@ -3,6 +3,8 @@
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "DedicatedCoopRuntime.h"
+#include "Dialogue Control.h"
+#include "Encrypted File.h"
 #include "Game Clock.h"
 #include "GameSettings.h"
 #include "Facilities.h"
@@ -33,6 +35,7 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <utility>
 
 // Stock's words after a new destination (mapscreen.cpp).
 void HandleNewDestConfirmation(INT16 sMapX, INT16 sMapY);
@@ -154,6 +157,9 @@ void CaptureHelicopter(CoopSession::CoopHelicopter& heli)
 	heli.unsafeCost = static_cast<std::uint32_t>((std::max)(0, int(gGameExternalOptions.usHelicopterBaseCostPerRedTile) + gsSkyriderCostModifier));
 	heli.bill = static_cast<std::uint32_t>((std::max)(0, int(iTotalAccumulatedCostByPlayer)));
 	heli.owed = static_cast<std::uint32_t>((std::max)(0, -int(gMercProfiles[SKYRIDER].iBalance)));
+	heli.pilotVoice = static_cast<std::uint16_t>(gMercProfiles[SKYRIDER].usVoiceIndex);
+	heli.pilotFace = gMercProfiles[SKYRIDER].ubFaceIndex;
+	heli.pilotName = gMercProfiles[SKYRIDER].zNickname;
 	std::size_t nodes = 0;
 	for (PathStPtr node = MoveToBeginningOfPathList(pVehicleList[iHelicopterVehicleId].pMercPath); node; node = node->pNext)
 	{
@@ -212,7 +218,12 @@ bool Ask(CoopVehicleQuestionKind kind, std::uint32_t price, std::uint8_t hours) 
 	if (!IsDedicatedCoopProcess() || LastQuestion == UINT32_MAX) return false;
 	// A newer question replaces an older one, which then gets its "No".
 	DeclineDedicatedCoopVehicleQuestion("a newer one");
-	Question = {++LastQuestion, kind, price, hours};
+	Question = {++LastQuestion, kind, price, hours, {}};
+	try
+	{
+		if (kind == CoopVehicleQuestionKind::WaldoRepair) Question.who = gMercProfiles[WALDO].zNickname;
+	}
+	catch (...) {}
 	AskedAt = GetWorldTotalMin();
 	// As stock's box: the clock stands still until somebody starts it again.
 	StopTimeCompression();
@@ -462,11 +473,24 @@ bool AskDedicatedCoopAboutHelicopterRepair() noexcept
 
 void NoteDedicatedCoopExternalSpeech(unsigned profile, unsigned quote) noexcept
 {
-	if (!IsDedicatedCoopProcess() || LastSaying == UINT32_MAX) return;
+	if (!IsDedicatedCoopProcess() || LastSaying == UINT32_MAX || profile >= NUM_PROFILES) return;
 	try
 	{
+		CoopSession::CoopVehicleSaying saying;
+		saying.profile = static_cast<std::uint16_t>(profile);
+		saying.quote = static_cast<std::uint16_t>(quote);
+		saying.voice = static_cast<std::uint16_t>(gMercProfiles[profile].usVoiceIndex);
+		saying.face = gMercProfiles[profile].ubFaceIndex;
+		saying.name = gMercProfiles[profile].zNickname;
+		// A record of the quote file holds two bytes a character, whatever the size of a CHAR16 here.
+		constexpr UINT32 Record = 480;
+		CHAR16 words[Record / 2 + 1] = {};
+		STR8 file = nullptr;
+		if (DialogueDataFileExistsForProfile(static_cast<UINT8>(profile), 0, FALSE, &file) &&
+			LoadEncryptedDataFromFile(file, words, quote * Record, Record)) saying.text = words;
+		saying.number = ++LastSaying;
 		if (Sayings.size() == CoopSession::MaximumCoopVehicleSayings) Sayings.erase(Sayings.begin());
-		Sayings.push_back({{++LastSaying, static_cast<std::uint16_t>(profile), static_cast<std::uint16_t>(quote)}, Clock::now() + SayingStays});
+		Sayings.push_back({std::move(saying), Clock::now() + SayingStays});
 	}
 	catch (...) {}
 }
