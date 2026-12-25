@@ -6587,7 +6587,7 @@ completion".
   (`UpdateDedicatedCoopMeleeApproach`). The attack ends as interrupted when
   the merc is gone or down, when stock's pending strike was replaced
   (cancelled), when the walk halted (stopped: stock's halt for a sighting or
-  an interrupt), or after 7200 frames (stalled). Stock's leftover pending
+  an interrupt), or after 3000 frames (stalled). Stock's leftover pending
   strike is cleared. The receipt is Cancelled with `NativeAttackInterrupted`,
   and the server logs "[dedicated] melee walk-up ended (why)".
 - Client: melee targeting offers every hostile on the merc's level. In
@@ -6608,7 +6608,7 @@ Tests: native `native_coop_melee_approach` (the attack fixture's
   meanwhile is not claimed;
 - stock's sighting halt ends it "stopped" (stock's pending strike cleared);
   a stop ends it "cancelled", as does another pending action, which it leaves
-  untouched; a merc below OKLIFE ends it "merc down"; 7200 frames end it
+  untouched; a merc below OKLIFE ends it "merc down"; 3000 frames end it
   "stalled"; an abandoned walk-up resets;
 - another merc's arrival is ignored; the arrival hands over the native
   chain, which completes the attack at the strike; an arrival whose begin
