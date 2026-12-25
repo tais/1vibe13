@@ -70,12 +70,13 @@ jobs:
       - name: Build
         run: cmake --build build -- -k 0
 
-      # Only for this check: the installed probes' programs, not part of the build.
-      - name: Build the installed probes' programs
-        run: cmake --build build --target full_engine_coop_installed_client full_engine_coop_installed_entry -- -k 0
-
       - name: Run engine tests
         env:
           SDL_VIDEODRIVER: dummy
           SDL_AUDIODRIVER: dummy
         run: ctest --test-dir build --output-on-failure -j 4
+
+      # Only for this check: the installed probe's client, not part of the build.
+      - name: Build the installed probe's client
+        if: always()
+        run: cmake --build build --target full_engine_coop_installed_client -- -k 0
