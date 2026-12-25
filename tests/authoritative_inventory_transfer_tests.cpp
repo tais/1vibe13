@@ -291,9 +291,9 @@ int main(int argc, char** argv)
 	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, BIGPOCK2POS, command),
 		"native default-LBE ordinary pocket transfer prepares");
 	LBEPocketType[1].ItemCapacityPerSize[0] = 1;
-	CHECK(!PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, BIGPOCK2POS, sentinel) &&
-		dispatch(command).status == SimulationCommandDispatchStatus::Discarded && unchanged(),
-		"insufficient whole-stack pocket capacity cannot split or drop overflow");
+	TransferInventoryItemCommand part;
+	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, BIGPOCK2POS, part) && unchanged(),
+		"a pocket that holds less than the stack takes what fits, as with stock's cursor");
 	LBEPocketType[1].ItemCapacityPerSize[0] = 4;
 	MakeObject(receiver.inventory()[CPACKPOCKPOS], DEFAULT_CPACK, 1, 100);
 	receiver.inventory()[CPACKPOCKPOS][0]->data.lbe.bLBE = 1;
@@ -351,6 +351,16 @@ int main(int argc, char** argv)
 		"reverse transfer restores exact original stack, charging both actors again");
 	sender.inventory()[SECONDHANDPOS].initialize();
 	receiver.inventory()[SECONDHANDPOS].initialize();
+	const auto pocketHolds = Item[source.usItem].ubPerPocket;
+	Item[source.usItem].ubPerPocket = 1;
+	const UINT16 stacked = source.usItem;
+	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, BIGPOCK2POS, command) &&
+		dispatch(command).status == SimulationCommandDispatchStatus::Applied &&
+		source.usItem == stacked && source.ubNumberOfObjects == 1 && source.objectStack.size() == 1 &&
+		destination.usItem == stacked && destination.ubNumberOfObjects == 1 && destination.objectStack.size() == 1 &&
+		IsJa2TacticalWorldIntegrityValid(), "one of the two goes over, the other stays, and none is lost or made");
+	Item[stacked].ubPerPocket = pocketHolds;
+	source.initialize(); destination.initialize();
 	MakeObject(source, FIRSTAIDKIT, 1, 73);
 	CHECK(PrepareTransferInventoryItemCommand(from, to, BIGPOCK1POS, HANDPOS, command) &&
 		command.handStateFingerprint != 0 && command.targetOffhandStateFingerprint != 0 &&
