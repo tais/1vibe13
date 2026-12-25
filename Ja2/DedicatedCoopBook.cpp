@@ -8,9 +8,15 @@
 #include "DedicatedCoopBattleEvents.h"
 #include "DedicatedCoopSquadOrders.h"
 
+#include "DedicatedCoopCampaignStart.h"
+
+#include <Multiplayer/CoopCampaignStart.h>
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
+		{CoopSession::CoopBookChapter::CampaignStart, 0, WriteDedicatedCoopCampaignStart},
+		{CoopSession::CoopBookChapter::CampaignStart, 5000, WriteDedicatedCoopCampaignSettings},
 		{CoopSession::CoopBookChapter::SquadOrders, 0, &WriteDedicatedCoopSquadOrders},
 		{CoopSession::CoopBookChapter::BattleEvents, 50, &WriteDedicatedCoopBattleEvents},
 		{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},
@@ -31,6 +37,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopSquadOrder::TurnMode, &RunDedicatedCoopTurnMode},
 		{CoopSession::CoopSquadOrder::Pause, &RunDedicatedCoopPlayerPause},
 		{CoopSession::CoopSquadOrder::EndTurnQuietly, &RunDedicatedCoopEndTurnQuietly},
+		{CoopSession::CoopCampaignStartReadyOrder, RunDedicatedCoopReadyToLand},
 	};
 	return rows;
 }

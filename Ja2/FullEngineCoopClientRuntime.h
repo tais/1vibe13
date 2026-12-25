@@ -491,6 +491,9 @@ public:
 	// first, each stamped on arrival with FullEngineCoopClientMessageClock().
 	// Kept across reconnects within one server session; null before opening.
 	const CoopSession::CoopMessageHistory* messageHistory() const noexcept;
+	// A line stock prints for this player's own key, kept among the server's: the
+	// map's message list shows it too, and scrolls back to it.
+	bool addOwnMessage(const CoopSession::CoopMessageLine& line) noexcept;
 	// The client's own stock lines for the same lane (a refused click it
 	// answers by itself), stamped with FullEngineCoopClientMessageClock();
 	// false (nothing kept) before opening or for an empty line.

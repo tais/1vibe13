@@ -216,6 +216,20 @@ void CoopActorOwnershipLedger::forget(const PeerIdentity& player) noexcept
 		[&](const Seat& seat) { return seat.player == player; }) - seated_.begin());
 }
 
+bool CoopActorOwnershipLedger::claim(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept
+{
+	if (!actor.valid() || owner == PeerIdentity{}) return false;
+	std::size_t at = 0, seat = 0;
+	while (at < ownerCount_ && owners_[at].actor != actor) ++at;
+	while (seat < seatedCount_ && seated_[seat].player != owner) ++seat;
+	if (at == owners_.size() || seat == seated_.size()) return false;
+	owners_[at] = {actor, owner};
+	if (at == ownerCount_) ++ownerCount_;
+	seated_[seat] = {owner, false};
+	if (seat == seatedCount_) ++seatedCount_;
+	return true;
+}
+
 const PeerIdentity* CoopActorOwnershipLedger::ownerOf(const TacticalEntityId& actor) const noexcept
 {
 	for (std::size_t i = 0; i < ownerCount_; ++i)

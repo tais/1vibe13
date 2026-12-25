@@ -64,6 +64,7 @@
 #include "SaveLoadScreen.h"
 #include "GameVersion.h"
 #include "GameSettings.h"
+#include "CampaignFeatures.h"
 #include "Music Control.h"
 #include "Options Screen.h"
 #include "ai.h"
@@ -4252,6 +4253,8 @@ static BOOLEAN LoadSavedGameFromPathImpl(int ubSavedGameID,
 	if(guiCurrentSaveGameVersion >= MOVED_GENERAL_INFO)
 	{
 		FileRead(hFile, &gGameOptions, sizeof( GAME_OPTIONS ), &uiNumBytesRead );
+		// A co-op campaign keeps the 1.13 features it was started with.
+		if (dedicatedCampaign) RestoreCampaignFeatures();
 	}
 	else
 	{

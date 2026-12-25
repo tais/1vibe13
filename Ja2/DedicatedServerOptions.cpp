@@ -112,6 +112,7 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 	bool sawStateDirectory = false;
 	bool sawCoopBindAddress = false;
 	bool sawCoopPort = false;
+	bool sawOpening = false;
 	bool sawDedicated = false;
 	bool sawDedicatedOption = false;
 
@@ -329,6 +330,41 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 				continue;
 			}
 
+			if (readValue("--campaign-start"))
+			{
+				sawDedicatedOption = true;
+				if (sawOpening)
+					return Failure(options,
+						DedicatedServerOptionError::DuplicateOption, argument);
+				sawOpening = true;
+				if (value.empty())
+					return Failure(options,
+						DedicatedServerOptionError::MissingValue, argument);
+				const std::string opening = LowerAscii(value);
+				if (opening == "laptop")
+					options.campaignOpening = DedicatedCoopCampaignOpening::Laptop;
+				else if (opening == "starters")
+					options.campaignOpening = DedicatedCoopCampaignOpening::Starters;
+				else return Failure(options,
+					DedicatedServerOptionError::InvalidCampaignOpening, argument);
+				continue;
+			}
+
+			// The new-game screen's choices (DedicatedCoopCampaignChoices.h).
+			auto choiceTaken = DedicatedCoopCampaignChoiceResult::NotOne;
+			for (const std::string_view choice : DedicatedCoopCampaignChoiceOptions)
+			{
+				if (!readValue(choice)) continue;
+				sawDedicatedOption = true;
+				choiceTaken = TakeDedicatedCoopCampaignChoice(options.campaignChoices, choice, LowerAscii(value));
+				break;
+			}
+			if (choiceTaken == DedicatedCoopCampaignChoiceResult::Taken) continue;
+			if (choiceTaken != DedicatedCoopCampaignChoiceResult::NotOne)
+				return Failure(options, choiceTaken == DedicatedCoopCampaignChoiceResult::Missing
+					? DedicatedServerOptionError::MissingValue : choiceTaken == DedicatedCoopCampaignChoiceResult::Twice
+					? DedicatedServerOptionError::DuplicateOption : DedicatedServerOptionError::InvalidCampaignChoice, argument);
+
 			if (HasReservedDedicatedPrefix(argument))
 				return Failure(options,
 					DedicatedServerOptionError::UnknownDedicatedOption, argument);
@@ -340,7 +376,8 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 		if (!options.enabled) return {options, DedicatedServerOptionError::None, {}};
 		if (options.mode == DedicatedServerMode::Pvp &&
 			(sawCampaign || sawAction || sawCampaignSeed || sawCheckpoint ||
-				sawAutosave || sawStateDirectory))
+				sawAutosave || sawStateDirectory || sawOpening ||
+				AnyDedicatedCoopCampaignChoice(options.campaignChoices)))
 			return Failure(options,
 				DedicatedServerOptionError::PvpCampaignOption, {});
 		if (options.mode == DedicatedServerMode::Pvp &&
@@ -366,6 +403,14 @@ DedicatedServerOptionParseResult ParseDedicatedServerOptions(
 			sawCampaignSeed)
 			return Failure(options,
 				DedicatedServerOptionError::CoopResumeSeedForbidden, {});
+		// A campaign that exists keeps what it started with.
+		if (options.campaignAction == DedicatedCampaignAction::Resume &&
+			AnyDedicatedCoopCampaignChoice(options.campaignChoices))
+			return Failure(options,
+				DedicatedServerOptionError::CoopResumeChoiceForbidden, {});
+		if (!DedicatedCoopCampaignChoicesFit(options.campaignChoices))
+			return Failure(options,
+				DedicatedServerOptionError::CampaignChoicesDoNotFit, {});
 		options.campaignId = LowerAscii(options.campaignId);
 		return {options, DedicatedServerOptionError::None, {}};
 	}
@@ -476,6 +521,10 @@ const char* DedicatedServerOptionErrorName(
 		case DedicatedServerOptionError::InvalidCoopBindAddress: return "invalid dedicated co-op bind address";
 		case DedicatedServerOptionError::InvalidCoopPort: return "invalid dedicated co-op port";
 		case DedicatedServerOptionError::PvpCoopNetworkOption: return "dedicated co-op network options require co-op mode";
+		case DedicatedServerOptionError::InvalidCampaignOpening: return "--campaign-start takes laptop or starters";
+		case DedicatedServerOptionError::InvalidCampaignChoice: return "invalid value for a new-campaign option (docs/COOP_PLAYING.md lists them)";
+		case DedicatedServerOptionError::CampaignChoicesDoNotFit: return "new attachments need the new inventory";
+		case DedicatedServerOptionError::CoopResumeChoiceForbidden: return "a resumed campaign keeps the settings it started with; its options are for --campaign-action=new";
 	}
 	return "unknown dedicated option error";
 }

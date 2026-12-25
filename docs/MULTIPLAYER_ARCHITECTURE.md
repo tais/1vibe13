@@ -1238,7 +1238,11 @@ The full-engine process now has an explicit startup contract:
   Campaign identifiers are lowercase-canonical. Creating a campaign also
   requires an explicit decimal `--campaign-seed` (zero is valid); resume
   forbids an operator seed and discovers the immutable value from the two
-  bounded manifests instead. Before SDL/VFS startup the worker acquires the
+  bounded manifests instead. A new campaign also takes the new-game screen's
+  choices as `--campaign-...` options and begins in the laptop stage, where the
+  players hire their first team, unless `--campaign-start=starters` asks for the
+  four automatic starters described below; resume forbids those choices, since a
+  campaign keeps what it started with. Before SDL/VFS startup the worker acquires the
   campaign lease, prepares its isolated writable profile and fixed empty
   logical save-scratch entries, and installs the manifest-bound simulation RNG.
   After data packages mount, a separate rollback-safe `co-op installed content
@@ -1365,10 +1369,10 @@ This vertical slice recognizes three cold campaign shapes:
   checkpoint resumed cold) with no player mercenaries, no tactical world/
   sector, initial world time, no delayed hire, a valid configured arrival
   sector, and at least one hostile there;
-- on `--campaign-action=resume`, the exact durable prepared-initial shape: four
-  validated seven-day A.I.M. mercenaries still in transit, with their profile
-  equipment already purchased and exactly one matching ordinary delayed-hire
-  event apiece, while all other initial-state predicates still hold; or
+- on `--campaign-action=resume`, the durable prepared-initial shape: any
+  non-empty team of validated mercenaries still in transit, with exactly one
+  matching ordinary delayed-hire event apiece, while all other initial-state
+  predicates still hold; or
 - on resume, a cold non-initial strategic checkpoint with no loaded world/
   sector and at least one valid live on-foot squad mercenary. It is classified
   as established, byte-preserved at entry, and starts admission/campaign sync
@@ -1377,8 +1381,12 @@ This vertical slice recognizes three cold campaign shapes:
 
 Any ambiguous/partial initial roster/event set, loaded tactical state, invalid
 starter environment, or prepared/established shape presented as a new campaign
-is rejected; this path does not repair or silently reinterpret it. For an
-untouched state the server scans the hireable healthy A.I.M. profiles, computes
+is rejected; this path does not repair or silently reinterpret it. An untouched
+or prepared initial campaign waits in the laptop stage: a worldless
+`StrategicIdle` with the clock paused, in which the ordinary quote and hire
+transactions work and the players say when they are ready to land. The launch
+below then takes whatever first team they hired. With `--campaign-start=starters`
+an untouched state gets four mercenaries instead: the server scans the hireable healthy A.I.M. profiles, computes
 their campaign-specific seven-day hire/equipment/deposit charge, and selects
 the cheapest four by charge then profile ID. It requires the whole roster to
 fit team capacity and available funds before the first mutation, then uses the
@@ -1393,8 +1401,8 @@ listener starts or campaign bytes can reach a client. An exact prepared resume
 is observed and left unchanged rather than hiring twice. Once the strategic map
 is ready, the server launches immediately if four campaign-ready peers have
 arrived, or after a ten-second gather grace if at least one remains ready. It
-then uses JA2's ordinary first-arrival/time-compression path and requires all
-four actors to become controllable within two minutes. For an established cold
+then uses JA2's ordinary first-arrival/time-compression path and requires the
+whole first team to become controllable within two minutes. For an established cold
 campaign, the first campaign-ready peer triggers selection of the canonical
 surface/depth, row, then column hostile sector occupied by an eligible on-foot
 squad actor. A peaceful-only established campaign remains connected and

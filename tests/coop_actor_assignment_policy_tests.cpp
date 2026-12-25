@@ -314,6 +314,32 @@ void TestJoiningPlayerTakesAShare()
 		OwnerIn(deal, count, m4) == Peer(2), "two joiners: nobody holds two more than anyone");
 }
 
+// The first team: whoever hires a merc owns them, and the first deal keeps to it.
+void TestWhoHiresOwns()
+{
+	const TacticalEntityId m1{1, 1}, m2{2, 1}, m3{3, 1}, m4{4, 1};
+	const std::array<PeerIdentity, 2> both{Peer(1), Peer(2)};
+	const std::array<TacticalEntityId, 4> four{m1, m2, m3, m4};
+	Deal deal{}; std::size_t count = 0;
+	CoopActorOwnershipLedger ledger;
+	CHECK(!ledger.claim(TacticalEntityId{}, Peer(1)) && !ledger.claim(m1, PeerIdentity{}) && ledger.ownerCount() == 0,
+		"nobody is no merc and no player");
+	CHECK(ledger.claim(m1, Peer(1)) && ledger.claim(m2, Peer(1)) && ledger.claim(m3, Peer(1)) && ledger.claim(m4, Peer(2)) &&
+		ledger.ownerCount() == 4 && *ledger.ownerOf(m3) == Peer(1), "a hire is its player's");
+	ledger.beginWorld();
+	CHECK(ledger.assign(both.data(), both.size(), four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m1) == Peer(1) && OwnerIn(deal, count, m2) == Peer(1) &&
+		OwnerIn(deal, count, m3) == Peer(1) && OwnerIn(deal, count, m4) == Peer(2) && ledger.joinShares() == 0,
+		"three and one stay three and one after the landing");
+	CHECK(ledger.claim(m4, Peer(1)) && ledger.ownerCount() == 4 && *ledger.ownerOf(m4) == Peer(1), "a merc has one owner");
+	// Whoever hired nobody still gets mercs to play with.
+	CoopActorOwnershipLedger alone;
+	for (const auto& merc : four) CHECK(alone.claim(merc, Peer(1)), "one player hires everybody");
+	alone.beginWorld();
+	CHECK(alone.assign(both.data(), both.size(), four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && alone.joinShares() == 2, "the player with none takes a share");
+}
+
 // A player who stays offline past the grace is left out of the deal, so the
 // ledger lends their mercs to whoever is here; they get them back on return.
 void TestOfflinePlayerIsLeftOutAfterGrace()
@@ -534,6 +560,7 @@ int main()
 	TestStableOwnershipLedger();
 	TestOfflinePlayerIsLeftOutAfterGrace();
 	TestJoiningPlayerTakesAShare();
+	TestWhoHiresOwns();
 	TestBalancedCanonicalAssignment();
 	TestNoPeerProducesNoAcl();
 	TestInvalidInputsPreserveOutputs();

@@ -116,9 +116,9 @@ public:
 			return now > at && now - at >= FullEngineCoopClientMessageLifetimeMs;
 		};
 		session_ = history.sessionEpoch();
-		sequence_ = 0;
+		given_ = history.changes() - history.size();
 		for (std::size_t index = 0; index < history.size() && old(history.at(index).receivedAt); ++index)
-			sequence_ = history.at(index).sequence;
+			given_ = history.number(index);
 		number_ = local.lastNumber() - local.size();
 		for (std::size_t index = 0; index < local.size() && old(local.at(index)); ++index)
 			number_ = local.number(index);
@@ -130,10 +130,10 @@ public:
 	std::size_t feed(const CoopSession::CoopMessageHistory& history,
 		const FullEngineCoopClientLocalMessages& local, bool talking, Show show) noexcept
 	{
-		// A new server session numbers its lines from 1 again.
-		if (history.sessionEpoch() != session_) { session_ = history.sessionEpoch(); sequence_ = 0; }
+		// A new server session starts a new history.
+		if (history.sessionEpoch() != session_) { session_ = history.sessionEpoch(); given_ = 0; }
 		std::size_t server = 0, mine = 0, shown = 0;
-		while (server < history.size() && history.at(server).sequence <= sequence_) ++server;
+		while (server < history.size() && history.number(server) <= given_) ++server;
 		while (mine < local.size() && local.number(mine) <= number_) ++mine;
 		while (server < history.size() || mine < local.size())
 		{
@@ -145,8 +145,8 @@ public:
 				++shown;
 				continue;
 			}
+			given_ = history.number(server);
 			const CoopSession::CoopMessageHistoryEntry& entry = history.at(server++);
-			sequence_ = entry.sequence;
 			if (!FullEngineCoopClientLineInTactical(entry.line, talking)) continue;
 			show(entry.line, entry.sequence);
 			++shown;
@@ -155,7 +155,7 @@ public:
 	}
 
 private:
-	std::uint64_t session_ = 0, sequence_ = 0, number_ = 0;
+	std::uint64_t session_ = 0, given_ = 0, number_ = 0;
 };
 
 // Stock's beep on the map screen, for each line ScreenMsg writes there. Lines
@@ -166,20 +166,20 @@ public:
 	void close() noexcept { open_ = false; }
 	bool observe(const CoopSession::CoopMessageHistory& history) noexcept
 	{
-		const std::uint64_t before = sequence_;
+		const std::uint64_t before = known_;
 		const bool followed = open_ && history.sessionEpoch() == session_;
 		open_ = true;
 		session_ = history.sessionEpoch();
-		sequence_ = history.lastSequence();
+		known_ = history.changes();
 		if (!followed) return false;
-		for (std::size_t index = history.size(); index-- > 0 && history.at(index).sequence > before;)
+		for (std::size_t index = history.size(); index-- > 0 && history.number(index) > before;)
 			if (history.at(index).line.route != CoopSession::CoopMessageRoute::MapList) return true;
 		return false;
 	}
 
 private:
 	bool open_ = false;
-	std::uint64_t session_ = 0, sequence_ = 0;
+	std::uint64_t session_ = 0, known_ = 0;
 };
 
 #endif
