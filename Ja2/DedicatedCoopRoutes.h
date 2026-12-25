@@ -21,8 +21,7 @@ CoopSession::CoopBookAnswer RunDedicatedCoopTownMilitiaOrder(const CoopSession::
 // Somebody's merc obeys them alone while they are here.
 inline bool DedicatedCoopMercObeys(const CoopSession::CoopBookView& view, TacticalEntityId merc) noexcept
 {
-	const CoopSession::PeerIdentity* const owner = view.ownerOf(merc);
-	return owner == nullptr || *owner == view.player;
+	return !view.ownedByOther(merc);
 }
 // A whole squad: not when everybody in it is another player's. One with mercs of both,
 // or of nobody who is here, goes where either of them says.
