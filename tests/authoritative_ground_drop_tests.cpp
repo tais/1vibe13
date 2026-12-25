@@ -611,7 +611,9 @@ int main(int argc, char** argv)
 			Item[item].usItemFlag2 = ITEM_mine | ITEM_tripwire;
 		}
 		Item[Roll].usItemFlag |= TRIPWIREROLL; Item[Roll].usBuddyItem = Wire;
+		// Skilled and in good spirits: stock's roll for planting cannot fail.
 		actor.statistics().explosives() = actor.statistics().wisdom() = 100; actor.statistics().experienceLevel() = 5;
+		actor.morale().morale() = 100;
 		actor.animationPlayback().state() = CROUCHING; actor.position().level() = FIRST_LEVEL;
 		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
 		MakeObject(hand, Roll, 1, 2);
@@ -632,9 +634,9 @@ int main(int argc, char** argv)
 			GetJa2TacticalWorldItemDirectory().activeCount() == 1 &&
 			wireOf(0, TRIPWIRE_NETWORK_NET_2 | TRIPWIRE_NETWORK_LVL_2), "the answer that came with the order names the network");
 		gTempObject.initialize();
-		CHECK(BeginHandItemUse(actor, plan, 1) && !hand.exists() &&
-			GetJa2TacticalWorldItemDirectory().activeCount() == 2 &&
-			wireOf(1, TRIPWIRE_NETWORK_NET_1 | TRIPWIRE_NETWORK_LVL_1), "the last piece on the roll is laid as well");
+		CHECK(BeginHandItemUse(actor, plan, 1) && !hand.exists(), "the last piece takes the roll out of the hand");
+		CHECK(GetJa2TacticalWorldItemDirectory().activeCount() == 2 && gTempObject.usItem == Wire, "and is laid as well");
+		CHECK(wireOf(1, TRIPWIRE_NETWORK_NET_1 | TRIPWIRE_NETWORK_LVL_1), "as a wire of its own network");
 		UINT8 left = 0;
 		CHECK(!TakeHandItemAnswer(actor, HandItemQuestion::TripwireNetwork, left), "and no answer stays behind");
 		InstallDedicatedServerOptions(DedicatedServerOptions{});
