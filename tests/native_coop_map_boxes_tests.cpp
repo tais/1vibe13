@@ -33,6 +33,8 @@
 #include "TacticalActorEmploymentTypes.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "World Tile Map.h"
+#include "worlddef.h"
 #include "gameloop.h"
 #include "random.h"
 #include "screenids.h"
@@ -457,6 +459,8 @@ int main(int argc, char** argv)
 		config.addProfile(own, true);
 	}
 	CHECK(vfs_init::initVirtualFileSystem(config, false) && InitializeFileManager(nullptr), "test-owned Lua mounted without installed assets");
+	// A server on the map has no sector loaded, but always the room for one.
+	CHECK(AllocateWorldTileMap(WORLD_MAX), "allocate native world storage without loading a tactical world");
 	if (failures) return 1;
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
 	InstallDedicatedServerOptions(options);
