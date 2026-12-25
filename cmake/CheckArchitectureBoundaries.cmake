@@ -6796,6 +6796,14 @@ require_ordered_fragments(coop_client_messages_source
   "ExecuteVideoOverlays();"
   "ScrollStringForStaticPresentation(now, newInventory ? TRUE : FALSE);")
 
+# Stock colours a person on the radar by side, and shows nobody who is dead.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationActorProxyBank.cpp" coop_client_radar_people_source)
+require_ordered_fragments(coop_client_radar_people_source
+  "The client's copies of people must carry what stock's radar colours them by"
+  "destination.roster().side() = source.hostileToPlayerTeam ? 1 : 0;"
+  "source.team == CIV_TEAM && !source.hostileToPlayerTeam ? TRUE : FALSE;"
+  "if (source.life <= 0) destination.status().set(SOLDIER_DEAD);")
+
 # The radar and the overhead map are stock's own code (TileEngine), drawn from
 # the client's copies of the server's people. The client hands over only what
 # its team knows, never a list of the server's, and the map holds the keys and
@@ -15780,7 +15788,6 @@ endforeach()
 foreach(dedicated_live_client_control_feedback_ui_header_contract IN ITEMS
     "bool targeted = false"
     "FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback"
-    "Target,\n\tTargetRoof"
     "bool updateControlFeedback(")
   string(FIND "${dedicated_live_client_passive_ui_header_source}"
     "${dedicated_live_client_control_feedback_ui_header_contract}"

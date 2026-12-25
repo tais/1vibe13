@@ -203,11 +203,6 @@ void TestOwnedModelMembershipAndRefresh()
 	CHECK(model.markers[2].actor == (TacticalEntityId{3, 6}) &&
 		model.markers[2].hostile,
 		"hostile pin eligibility is limited to authority-published snapshot membership");
-	CHECK(FullEngineCoopClientPassiveMarkerColor(model.markers[1]) ==
-		FullEngineCoopClientPassiveUiColor::SelectedRoof &&
-		FullEngineCoopClientPassiveMarkerColor(model.markers[2]) ==
-		FullEngineCoopClientPassiveUiColor::Hostile,
-		"fixed colors preserve selection and roof distinctions");
 
 	const auto refreshed = Snapshot(7, "A9.dat",
 		{Actor(3, 6, 29, dimensions, true, 1)});
@@ -632,9 +627,7 @@ void TestControlFeedbackAndExactTargetMarkerRefresh()
 		ui.model().controlFeedback.feedback.turnBased &&
 		std::count_if(ui.model().markers.begin(), ui.model().markers.end(),
 			[](const auto& marker) { return marker.targeted; }) == 1 &&
-		ui.model().markers[1].targeted &&
-		FullEngineCoopClientPassiveMarkerColor(ui.model().markers[1]) ==
-			FullEngineCoopClientPassiveUiColor::TargetRoof,
+		ui.model().markers[1].targeted,
 		"attack mode publishes the exact authority target and one distinct target marker");
 
 	// A gun aimed with no actor (nothing picked yet, or a tile) keeps the view:
