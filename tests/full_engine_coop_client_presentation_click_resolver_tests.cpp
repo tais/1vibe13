@@ -113,6 +113,24 @@ void TestRosterWinsOverSimultaneouslyValidTerrain()
 		click.kind == ClickKind::RosterActor &&
 		click.actor == model.roster[0].actor && click.grid == -1,
 		"TEAM roster identity wins when roster and tactical viewport overlap");
+
+	// Stock's own panel finds its faces itself, and has no button in the bar at the top.
+	auto stock = model;
+	stock.stockPanels = true;
+	stock.turn.endTurnAvailable = true;
+	click = RetainedClick();
+	CHECK(ResolveFullEngineCoopClientPresentationClick(
+			stock, layout, Radar(), viewport, 10, 10, click) &&
+		click.kind == ClickKind::WorldGrid && click.grid == underlyingGrid,
+		"with stock's own panel no hand-made roster takes a click");
+	FullEngineCoopClientPassiveTurnBannerGeometry banner;
+	if (BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner))
+	{
+		click = RetainedClick();
+		(void)ResolveFullEngineCoopClientPresentationClick(stock, layout, Radar(), viewport,
+			banner.endTurn.left + 1, banner.endTurn.top + 1, click);
+		CHECK(click.kind != ClickKind::EndTurn, "nor does the hand-made banner");
+	}
 }
 
 void TestRosterPageRetainsExactAuthorityIdentity()

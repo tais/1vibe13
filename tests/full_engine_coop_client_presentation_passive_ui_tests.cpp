@@ -581,6 +581,47 @@ void TestPortraitIdentityAndImmediateRevocation()
 		"missing portrait assets preserve successful ordinary tactical UI rendering");
 }
 
+// With stock's own panel on the screen this one draws the radar and what lies over the
+// world: no plain panel and no portraits of its own, and it goes along when stock's merc
+// panel, higher and with another place for the radar, comes up.
+void TestStockPanelTakesThePlaceOfThePlainOne()
+{
+	const TacticalWorldDimensions dimensions{20, 10};
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 4, 21, dimensions)};
+	actors[0].presentation.portrait = {TacticalPortraitFamily::Faces, 7, TacticalPortraitCamouflage::None};
+	const TacticalEntityId assigned[]{{1, 4}};
+	FakeServices fake;
+	auto services = fake.services();
+	services.portraits = fake.portraitServices();
+	FullEngineCoopClientPresentationPassiveUi ui(services);
+	CHECK(!ui.updatePanel(Layout(), true), "nothing to change before there is a world");
+	CHECK(ui.synchronize(Snapshot(40, "A9.dat", actors), assigned, 1, assigned[0], Layout()) ==
+		FullEngineCoopClientPassiveUiResult::Success && fake.portraitLoads == 1, "the plain panel has its portrait");
+	auto merc = Layout();
+	merc.panel.top -= 20;
+	merc.radar.top -= 20;
+	merc.radar.bottom -= 20;
+	CHECK(ui.updatePanel(merc, true) && ui.model().stockPanels && fake.portraitReleases == 1 &&
+		ui.layout().panel.top == merc.panel.top, "stock's panel has faces of its own");
+	fake.calls.clear();
+	CHECK(ui.render(Projection(merc)) == FullEngineCoopClientPassiveUiRenderResult::Success && fake.blits == 1 &&
+		fake.portraitBlits == 0 && fake.calls.size() == 2 && fake.calls.back() == "overlay",
+		"only the radar and the overlay are drawn");
+	CHECK(ui.render(Projection(Layout())) == FullEngineCoopClientPassiveUiRenderResult::NotReady,
+		"and the radar only where that panel has it");
+	fake.calls.clear();
+	CHECK(ui.synchronize(Snapshot(40, "A9.dat", actors), assigned, 1, assigned[0], merc) ==
+		FullEngineCoopClientPassiveUiResult::Success && ui.model().stockPanels && fake.calls.empty() &&
+		fake.portraitLoads == 1, "a new picture of the battle changes nothing about that");
+	auto bad = merc;
+	bad.panel.bottom = bad.screenHeight + 1;
+	CHECK(!ui.updatePanel(bad, false) && ui.model().stockPanels && ui.layout().panel.bottom == merc.panel.bottom,
+		"a place off the screen is refused");
+	CHECK(ui.updatePanel(Layout(), false) && fake.portraitLoads == 2 &&
+		ui.render(Projection(Layout())) == FullEngineCoopClientPassiveUiRenderResult::Success && fake.portraitBlits == 1,
+		"when stock's panel cannot be, the plain one is back");
+}
+
 void TestOwnedDoorMarkerRefreshAndRemoval()
 {
 	const TacticalWorldDimensions dimensions{20, 10};
@@ -1678,6 +1719,7 @@ int main()
 	TestNonCenteredRectangularCameraAlignsWithMarkerProjection();
 	TestOwnedDoorMarkerRefreshAndRemoval();
 	TestStatefulRosterWindowTransitions();
+	TestStockPanelTakesThePlaceOfThePlainOne();
 	TestPortraitIdentityAndImmediateRevocation();
 	TestCommandFeedbackRefreshAndTransactionalRejection();
 	TestControlFeedbackAndExactTargetMarkerRefresh();

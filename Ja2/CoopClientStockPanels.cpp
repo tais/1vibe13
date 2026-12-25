@@ -170,7 +170,8 @@ bool PicturesExist()
 	for (const char* const file : {merc, team, "INTERFACE\\inventory_gold_front.sti", "INTERFACE\\inv_frn.sti",
 		"INTERFACE\\secondary_gun_hidden.sti", "INTERFACE\\Bars.sti", "INTERFACE\\inventory_buttons.sti",
 		"INTERFACE\\gold_front.sti", "INTERFACE\\bottom_bar_buttons.sti", "INTERFACE\\inventory_figure_large_male.sti",
-		"INTERFACE\\inventory_normal_male.sti"})
+		"INTERFACE\\inventory_normal_male.sti",
+		"INTERFACE\\invadd-ons.sti", "INTERFACE\\inventory_buttons_2.sti"})
 		if (!Exists(file)) return false;
 	// The bar at the top of the screen (Interface.cpp, CreateTopMessage).
 	const bool thin = gGameExternalOptions.fSmallSizeProgressBar != FALSE;
@@ -419,12 +420,11 @@ CoopClientPanelTurn PutTurn(const CoopClientStockPanelsView& view)
 void PutClock(std::uint32_t worldSeconds)
 {
 	const auto day = i18n::GetCompiledTextPack().text(i18n::TextKey::GameClockDay);
-	const std::uint32_t minutes = worldSeconds / 60;
-	std::array<wchar_t, 64> text{};
-	std::swprintf(text.data(), text.size(), L"%ls %u, %02u:%02u", std::wstring(day.data(), day.size()).c_str(),
-		static_cast<unsigned>(minutes / 1440), static_cast<unsigned>(minutes / 60 % 24), static_cast<unsigned>(minutes % 60));
+	const std::uint32_t minutes = worldSeconds / 60, hour = minutes / 60 % 24, minute = minutes % 60;
+	const std::wstring text = std::wstring(day.data(), day.size()) + L" " + std::to_wstring(minutes / 1440) +
+		(hour < 10 ? L", 0" : L", ") + std::to_wstring(hour) + (minute < 10 ? L":0" : L":") + std::to_wstring(minute);
 	std::size_t at = 0;
-	for (; at + 1 < std::size(WORLDTIMESTR) && text[at]; ++at) WORLDTIMESTR[at] = static_cast<CHAR16>(text[at]);
+	for (; at + 1 < std::size(WORLDTIMESTR) && at < text.size(); ++at) WORLDTIMESTR[at] = static_cast<CHAR16>(text[at]);
 	for (; at < std::size(WORLDTIMESTR); ++at) WORLDTIMESTR[at] = 0;
 }
 

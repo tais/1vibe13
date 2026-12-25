@@ -1819,6 +1819,35 @@ void TestHeldItemFittedOntoAnotherLeavesTheCursor()
 		controller.inventorySourceSlot() == 14, "fitting another pocket's item leaves the held one alone");
 }
 
+// Stock's merc panel stays up while the player plays on beside it: put aside it holds
+// back no order and no cursor, and it follows whoever is selected. Under the mouse, or with
+// an item on the cursor, it takes everything, as the hand-made panel always does.
+void TestMercPanelStandsAside()
+{
+	InventoryFixture fixture; auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(controller.openInventory(view) && controller.inventoryOpen() && controller.inventoryShown() &&
+		!controller.endTurn(view) && !controller.stance(view, CoopSession::TacticalIntentStance::Prone),
+		"in the way the panel holds back every order of the world");
+	controller.setInventoryAside(true);
+	CHECK(!controller.inventoryOpen() && controller.inventoryShown() && controller.endTurn(view) &&
+		controller.stance(view, CoopSession::TacticalIntentStance::Prone), "aside it holds back none");
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) && controller.inventoryShown(),
+		"the action cursor comes up and the panel stays");
+	controller.cancelActionCursor();
+	CHECK(controller.selectNext(view) && controller.selectedActor() == (TacticalEntityId{2,1}) &&
+		controller.inventoryShown() && controller.inventoryDisplayActor() == (TacticalEntityId{2,1}) &&
+		controller.selectActor(view,{1,1}) && controller.inventoryShown() &&
+		controller.inventoryDisplayActor() == (TacticalEntityId{1,1}), "it follows whoever is selected");
+	controller.setInventoryAside(false);
+	CHECK(controller.selectInventorySource(view,14) && controller.inventoryOpen() && !controller.endTurn(view),
+		"an item on the cursor puts the panel in the way again");
+	controller.setInventoryAside(true);
+	controller.closeInventory();
+	CHECK(!controller.inventoryShown() && !controller.inventoryOpen() && controller.selectNext(view) && !controller.inventoryShown(),
+		"closed it stays closed, whoever is selected");
+}
+
 // 11.14: stock's Space with the merc panel up (InternalSelectSoldier keeps the
 // panel and shows the new merc). Nothing held: the next merc, his panel up.
 // An item held: the next teammate in reach shows while the holder stays
@@ -2858,6 +2887,7 @@ int main()
 	TestHeldItemIsGivenByAClickOnAnNpc();
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestSpaceWithThePanelUpFollowsStock();
+	TestMercPanelStandsAside();
 	TestHeldItemIsUsedByAClickOnTheBody();
 	TestHeldMoneyIsPaidIn();
 	TestMoneyIsTakenAndHeld();

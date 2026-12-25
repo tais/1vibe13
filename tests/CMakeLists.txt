@@ -448,6 +448,27 @@ target_compile_features(full_engine_coop_client_controller_tests PRIVATE
 add_test(NAME full_engine_coop_client_controller
   COMMAND full_engine_coop_client_controller_tests)
 
+# Stock's panels on the co-op client: who stands in them, what the bar at the top says and
+# what their buttons ask for, without stock's code or a session.
+add_executable(coop_panel_plan_tests
+  coop_panel_plan_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopClientPanelOrders.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
+target_include_directories(coop_panel_plan_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/Tactical
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_link_libraries(coop_panel_plan_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(coop_panel_plan_tests PRIVATE cxx_std_17)
+add_test(NAME coop_panel_plan COMMAND coop_panel_plan_tests)
+
 # The passive client projects authority-published world dimensions and actor
 # grids into a bounded, worldless tactical view without loading or simulating a
 # local JA2 sector.
