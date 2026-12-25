@@ -14640,21 +14640,27 @@ The chapter `SquadOrders` of the shared book (`Multiplayer/CoopSquadOrders.h`, `
 
 **Several mercs at once, in real time.** Stock's rubber band, `=` (everybody this player commands), Shift+click on a face and
 Alt+click on a body pick a group; a plain click on one of the own mercs ends it. The group stays on the player's own screen.
-Then a click on the ground, L or W, S/C/P, PgUp/PgDn, Z and Esc reach everybody picked; a right click while the left button is
-held sends the whole squad, twice quickly at a run. Alt+Z and Shift+R are for the whole squad, as in stock. Only this player's
-own mercs come along.
+Then a click on the ground, L or W, S/C/P, PgUp/PgDn, Z and Esc reach everybody picked; a right click while the left button
+is held sends the whole squad, twice quickly at a run. Alt+Z and Shift+R are for the whole squad, as in stock. Only this
+player's own mercs come along. While the band is drawn the view stays where it is. Shift+R does what stock's does
+(`ReloadWeaponsLikeReloadAll`): with no enemy left in the sector it fills every gun and magazine this player's mercs carry,
+from what lies around too; with enemies about, whoever holds a gun loads theirs from their own magazines, and in turns only
+the gun in hand, for points.
 
 **One order, one answer.** A group order names what, whom, where and how. The server gives each merc the command their own
 order would give, with the same checks (`DedicatedCoopTacticalHost::orderOneOfMany`), so one who cannot holds nobody up; who
 that was and why comes back in one list and is told in stock's words. For a move everybody gets a free tile of their own
-around the one that was clicked, never behind a wall and never on a mine the squad knows of; with Shift they keep their
-places. A merc who is only behind the rest of the group is asked again for a few seconds, until the way is clear. An order
-that turns overtook on its way is refused.
+around the one that was clicked, never behind a wall and never on a mine the squad knows of; with Shift, or with stock's
+option for it, they keep their places. Nor does an answer give away somebody the squad doesn't see. A merc who is only behind
+the rest of the group is asked again for a few seconds, until the way is clear, but not when their player was away meanwhile.
+An order that turns overtook on its way is refused; one that a pause overtook waits and runs when the game goes on, as a
+single merc's order does.
 
-**The other keys.** X changes places with somebody beside the merc, or lies down when nobody is there. A click on a militia
-opens stock's menu: grey without line of sight or radio, "Move to" in real time only. D begins the turns while an enemy is
-about, Ctrl+X while sneaking up on one, Ctrl+Shift+X and Ctrl+T switch as in stock, and Ctrl+D ends the turn without
-interrupts. That last switch is one for the whole team in stock, so it holds for both players until their next turn.
+**The other keys.** X changes places with somebody beside the merc, or lies down when nobody is there; in turns nobody spends
+the points of a teammate's merc on it. A click on a militia opens stock's menu: grey without line of sight or radio, "Move
+to" in real time only. From too far away the merc walks up to them first. D begins the turns while an enemy is about, Ctrl+X
+while sneaking up on one, Ctrl+Shift+X and Ctrl+T switch as in stock, and Ctrl+D ends the turn without interrupts. That last
+switch is one for the whole team in stock, so it holds for both players until their next turn.
 
 **The pause.** Stock's Pause key stops a loaded sector for both players, and both see stock's "Game Paused" box with who
 pressed it (their own I.M.P. merc's name). Any key or click of either goes on. Native frames stop as for a box both players
