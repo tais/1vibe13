@@ -6029,6 +6029,31 @@ require_ordered_fragments(coop_paced_battle_source
   "RemoveAutoResolveInterface( TRUE );"
   "gfPersistantPBI = FALSE;"
   "gfHeadlessAutoResolve = false;")
+# Stock's autoresolve and placement windows on a client only show what the server
+# keeps: a click is an order, and nothing here fights, places or waits for a widget.
+foreach(coop_battle_window IN ITEMS CoopClientAutoResolve CoopClientPlacement CoopClientWindowParts)
+  file(READ "${SOURCE_ROOT}/Ja2/${coop_battle_window}.cpp" coop_battle_window_source)
+  strip_cxx_comments_and_literals(coop_battle_window_source coop_battle_window_code)
+  foreach(coop_battle_window_forbidden IN ITEMS "ProcessBattleFrame" "StepPacedBattle" "EnterAutoResolveMode"
+      "MSYS_DefineRegion" "MSYS_AddRegion" "QuickCreateButton" "DoMessageBox" "HandleTacticalPlacementClicksInOverheadMap"
+      "PutDownMercPiece" "EnterSector" "PumpJA2Clock" "GetJA2Clock")
+    string(FIND "${coop_battle_window_code}" "${coop_battle_window_forbidden}" coop_battle_window_position)
+    if(NOT coop_battle_window_position EQUAL -1)
+      message(FATAL_ERROR "The client's ${coop_battle_window}.cpp must leave '${coop_battle_window_forbidden}' to the server or to stock's own screens")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopPlacement.cpp" coop_placement_server_source)
+require_ordered_fragments(coop_placement_server_source
+  "A merc is placed only by the player who leads them, where stock allows it, and the battle waits for everybody or a while"
+  "if (!CoopPlacementAllowed(placement.world, placement.squad, placement.squad.mercs[merc].side, tile, CoopPlacementHill))"
+  "if (placement.battle != frame.battle)"
+  "if (frame.players.empty()) { placement.firstDone = 0; return 0; }"
+  "if (!frame.mayEnter || (!everybody && frame.nowMilliseconds - placement.firstDone < WaitMilliseconds)) return 0;"
+  "WishHeadlessPreBattlePlacements(std::move(wishes));"
+  "if (!placement.battle || request.battle != placement.battle) return Answer(CoopBookOutcome::Stale);"
+  "if (mine.empty()) return Answer(CoopBookOutcome::Refused,"
+  "if (!Leads(view.player, merc)) return Answer(CoopBookOutcome::Refused,")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAutoResolve.cpp" coop_autoresolve_server_source)
 require_ordered_fragments(coop_autoresolve_server_source
   "Players call back and let surrender only the mercs they lead; the battle waits while nobody sees it"
