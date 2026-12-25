@@ -232,7 +232,7 @@ void FullEngineCoopClientController::synchronize(
 				// A lost target ends the lock and keeps the cursor, as moving
 				// the cursor off it does in stock.
 				clearAttackLock();
-			if ((throwTargeting_ || aidTargeting_) && view.snapshot->epoch() != actionWorldEpoch_)
+			if ((throwTargeting_ || aidTargeting_ || useTargeting_) && view.snapshot->epoch() != actionWorldEpoch_)
 				cancelActionCursor();
 			if (selectingDoor_ && !exactDoorSelectionCurrent(view))
 				cancelDoorSelection();
@@ -498,6 +498,21 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::throwAt(
 	return request(view, CoopSession::ThrowItemTacticalIntent{grid, level});
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHandItem(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level,
+	HandItemQuestion question, std::uint8_t answer) const noexcept
+{
+	if (!actionsEnabled(view) || view.snapshot == nullptr || !view.snapshot->dimensions().contains(grid) ||
+		level < 0 || level > 1 || !IsHandItemAnswer(question, answer))
+		return {};
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	if (actor == nullptr || !actor->active || !actor->inSector || actor->life <= 0 ||
+		actor->loadout.primaryHand.item == 0)
+		return {};
+	return request(view, CoopSession::UseHandItemTacticalIntent{grid, level, actor->loadout.primaryHand.item,
+		question, answer});
+}
+
 void FullEngineCoopClientController::toggleReverse() noexcept
 {
 	if (enteringDestination_) reverse_ = !reverse_;
@@ -515,6 +530,7 @@ bool FullEngineCoopClientController::beginAttackTargeting(
 	meleeTargeting_ = melee;
 	attackTarget_ = TacticalEntityId{};
 	attackWorldEpoch_ = view.snapshot->epoch();
+	resetFireControl();
 	attackAimTime_ = melee ? 0 : 1;
 	// Fire targeting starts even with no visible hostile: a tile can be chosen.
 	if (selectTargetRelative(view, true) || !melee) return true;
@@ -539,11 +555,12 @@ bool FullEngineCoopClientController::beginActionCursor(
 		attackTarget_ = TacticalEntityId{};
 		attackTileGrid_ = -1;
 		attackWorldEpoch_ = view.snapshot->epoch();
-		attackAimTime_ = 0;
+		resetFireControl();
 		return true;
 	}
 	throwTargeting_ = kind == ActionCursor::Throw;
 	aidTargeting_ = kind == ActionCursor::Aid;
+	useTargeting_ = kind == ActionCursor::Use;
 	actionWorldEpoch_ = view.snapshot->epoch();
 	return true;
 }
@@ -553,6 +570,7 @@ FullEngineCoopClientController::ActionCursor FullEngineCoopClientController::act
 	if (targetingAttack_) return meleeTargeting_ ? ActionCursor::Melee : ActionCursor::Fire;
 	if (throwTargeting_) return ActionCursor::Throw;
 	if (aidTargeting_) return ActionCursor::Aid;
+	if (useTargeting_) return ActionCursor::Use;
 	return ActionCursor::None;
 }
 
@@ -569,7 +587,7 @@ bool FullEngineCoopClientController::lockAttackTarget(
 	{
 		attackTarget_ = target;
 		attackTileGrid_ = -1;
-		attackAimTime_ = 0;
+		resetFireControl();
 	}
 	return true;
 }
@@ -579,7 +597,7 @@ bool FullEngineCoopClientController::lockAttackTile(
 {
 	const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;
 	if (!selectAttackTile(view, grid, level)) return false;
-	if (!same) attackAimTime_ = 0;
+	if (!same) resetFireControl();
 	return true;
 }
 
@@ -588,13 +606,147 @@ void FullEngineCoopClientController::clearAttackLock() noexcept
 	if (!targetingAttack_) return;
 	attackTarget_ = TacticalEntityId{};
 	attackTileGrid_ = -1;
+	resetFireControl();
+}
+
+// Another shot starts as stock's cursor does: the first aim level, the rounds
+// the authority proposes, and the wheel on the aim.
+void FullEngineCoopClientController::resetFireControl() noexcept
+{
 	attackAimTime_ = 0;
+	attackRounds_ = 0;
+	attackRoundsLast_ = false;
+	attackBodyPart_ = 0;
+	wheelRounds_ = false;
+}
+
+bool FullEngineCoopClientController::cycleAttackRounds(const AttackRoundsSteps& steps) noexcept
+{
+	if (!attackLocked() || meleeTargeting_ || steps.more == 0) return false;
+	attackRounds_ = attackRoundsLast_ ? 1 : steps.more;
+	attackRoundsLast_ = !attackRoundsLast_ && steps.moreIsLast;
+	return true;
+}
+
+bool FullEngineCoopClientController::stepAttackRounds(int delta, const AttackRoundsSteps& steps) noexcept
+{
+	if (!attackLocked() || meleeTargeting_ || steps.more == 0 || (delta != 1 && delta != -1)) return false;
+	attackRounds_ = delta > 0 ? steps.more : steps.fewer;
+	attackRoundsLast_ = delta > 0 && steps.moreIsLast;
+	return true;
+}
+
+void FullEngineCoopClientController::aimAtBodyPart(std::uint8_t part) noexcept
+{
+	attackBodyPart_ = targetingAttack_ && attackTarget_.valid() && part <= CoopSession::MaximumTacticalAimedBodyPart
+		? part : 0;
+}
+
+// Rounds mean something in full auto only.
+std::uint8_t FullEngineCoopClientController::orderedRounds(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	return actor != nullptr && FireControlModel::FullAutoMode(actor->weaponMode) ? attackRounds_ : 0;
+}
+
+bool FullEngineCoopClientController::beginSpread(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept
+{
+	cancelSpread();
+	if (!targetingAttack_ || meleeTargeting_ || !actionsEnabled(view) || view.snapshot->epoch() != attackWorldEpoch_ ||
+		!view.snapshot->dimensions().contains(grid) || level < 0 || level > 1)
+		return false;
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	if (actor == nullptr || !(FireControlModel::FullAutoMode(actor->weaponMode) ||
+			FireControlModel::BurstMode(actor->weaponMode)))
+		return false;
+	spreadHeld_ = true;
+	spreadStart_ = spreadGrid_ = grid;
+	spreadLevel_ = level;
+	return true;
+}
+
+void FullEngineCoopClientController::gatherSpreadTile(std::int32_t grid) noexcept
+{
+	for (std::size_t index = 0; index < spreadCount_; ++index)
+		if (spreadTiles_[index] == grid) return;
+	if (spreadCount_ < spreadTiles_.size()) spreadTiles_[spreadCount_++] = grid;
+}
+
+void FullEngineCoopClientController::dragSpread(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept
+{
+	if (!spreadHeld_) return;
+	if (!targetingAttack_ || view.snapshot == nullptr || view.snapshot->epoch() != attackWorldEpoch_)
+	{
+		cancelSpread();
+		return;
+	}
+	const TacticalWorldDimensions dimensions = view.snapshot->dimensions();
+	if (!dimensions.contains(grid)) return;
+	spreadGrid_ = grid;
+	const TacticalActorSnapshot* const shooter = view.snapshot->find(selectedActor_);
+	if (shooter == nullptr || (spreadCount_ == 0 && grid == spreadStart_)) return;
+	// Stock's AccumulateBurstLocation: whoever is on the tile, then whoever is
+	// within two tiles of it, and the tile itself where there is nobody. It takes
+	// anybody; here the players' own people are left out, as for a click, and so
+	// is the tile they stand on.
+	constexpr std::int32_t Range = 2;
+	const std::int32_t row = grid / dimensions.columns, column = grid % dimensions.columns;
+	const auto standing = [&](std::int32_t tile, bool own) noexcept {
+		for (const TacticalActorSnapshot& actor : view.snapshot->actors())
+			if (actor.grid == tile && actor.active && actor.inSector && actor.life > 0 &&
+				(!actor.hostileToPlayerTeam && actor.team == shooter->team) == own)
+				return true;
+		return false;
+	};
+	bool found = standing(grid, false);
+	if (found) gatherSpreadTile(grid);
+	for (std::int32_t down = -Range; down <= Range; ++down)
+		for (std::int32_t across = -Range; across <= Range; ++across)
+		{
+			const std::int32_t nearRow = row + down, nearColumn = column + across;
+			if (nearRow < 0 || nearRow >= dimensions.rows || nearColumn < 0 || nearColumn >= dimensions.columns) continue;
+			const std::int32_t tile = nearRow * dimensions.columns + nearColumn;
+			if (!standing(tile, false)) continue;
+			gatherSpreadTile(tile);
+			found = true;
+		}
+	if (!found && !standing(grid, true)) gatherSpreadTile(grid);
+}
+
+void FullEngineCoopClientController::cancelSpread() noexcept
+{
+	spreadHeld_ = false;
+	spreadStart_ = spreadGrid_ = -1;
+	spreadCount_ = 0;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::submitSpread(
+	const FullEngineCoopClientControllerView& view, std::uint8_t rounds) noexcept
+{
+	if (!spreading() || !targetingAttack_ || meleeTargeting_ || !actionsEnabled(view) ||
+		view.snapshot->epoch() != attackWorldEpoch_)
+		return {};
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	if (actor == nullptr) return {};
+	CoopSession::FireAtTileTacticalIntent payload;
+	payload.level = spreadLevel_;
+	payload.aimTime = attackAimTime_;
+	payload.rounds = FireControlModel::FullAutoMode(actor->weaponMode) ? (rounds != 0 ? rounds : attackRounds_) : 0;
+	payload.spreadCount = static_cast<std::uint8_t>(FireControlModel::PickSpreadTiles(spreadTiles_.data(), spreadCount_,
+		rounds != 0 ? rounds : FireControlModel::MaximumSpreadTiles, payload.spread));
+	// One tile gathered: stock fires every round at it.
+	payload.grid = spreadCount_ == 1 ? spreadTiles_[0] : spreadGrid_;
+	if (payload.grid == actor->grid) payload.grid = spreadTiles_[0];
+	cancelAttackTargeting();
+	return request(view, payload);
 }
 
 bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexcept
 {
-	if (!attackLocked() || meleeTargeting_) return false;
-	const std::uint8_t top = maximum < CoopSession::MaximumTacticalFirearmAimTime
+	if (!attackLocked()) return false;
+	const std::uint8_t top = meleeTargeting_ ? 1 : maximum < CoopSession::MaximumTacticalFirearmAimTime
 		? maximum : static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
 	attackAimTime_ = attackAimTime_ >= top ? 0 : static_cast<std::uint8_t>(attackAimTime_ + 1);
 	return true;
@@ -602,8 +754,8 @@ bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexce
 
 bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maximum) noexcept
 {
-	if (!attackLocked() || meleeTargeting_ || (delta != 1 && delta != -1)) return false;
-	const int top = maximum < CoopSession::MaximumTacticalFirearmAimTime
+	if (!attackLocked() || (delta != 1 && delta != -1)) return false;
+	const int top = meleeTargeting_ ? 1 : maximum < CoopSession::MaximumTacticalFirearmAimTime
 		? maximum : static_cast<int>(CoopSession::MaximumTacticalFirearmAimTime);
 	const int next = static_cast<int>(attackAimTime_) + delta;
 	if (next < 0 || next > top) return false;
@@ -656,7 +808,8 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::submitFireAtTi
 		return {};
 	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
 	if (actor == nullptr || !view.snapshot->dimensions().contains(attackTileGrid_)) return {};
-	const CoopSession::FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_};
+	const CoopSession::FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_,
+		orderedRounds(view)};
 	cancelAttackTargeting();
 	return request(view, payload);
 }
@@ -676,6 +829,8 @@ void FullEngineCoopClientController::cancelAttackTargeting() noexcept
 {
 	attackTarget_ = TacticalEntityId{};
 	attackWorldEpoch_ = 0;
+	resetFireControl();
+	cancelSpread();
 	attackAimTime_ = 1;
 	targetingAttack_ = false;
 	meleeTargeting_ = false;
@@ -683,6 +838,7 @@ void FullEngineCoopClientController::cancelAttackTargeting() noexcept
 	// One action cursor at a time: every cancel ends the throw and aid ones too.
 	throwTargeting_ = false;
 	aidTargeting_ = false;
+	useTargeting_ = false;
 	actionWorldEpoch_ = 0;
 	actionByHover_ = false;
 }
@@ -706,7 +862,7 @@ bool FullEngineCoopClientController::doorReachable(
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickDoor(
 	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept
 {
-	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ ||
+	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ || useTargeting_ ||
 		selectingDoor_ || selectingFirstAid_ || !doorReachable(view, baseGrid))
 		return {};
 	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
@@ -1003,6 +1159,17 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::cycleWeaponMod
 	return request(view, CoopSession::CycleWeaponModeTacticalIntent{actor->weaponMode});
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::cycleScopeMode(
+	const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (!actionsEnabled(view)) return {};
+	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
+	if (actor == nullptr || !actor->active || !actor->inSector || actor->life <= 0 ||
+		actor->loadout.primaryHand.item == 0 || actor->sight > CoopSession::MaximumTacticalSight)
+		return {};
+	return request(view, CoopSession::CycleScopeModeTacticalIntent{actor->loadout.primaryHand.item, actor->sight});
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::toggleStealth(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
@@ -1090,6 +1257,13 @@ bool FullEngineCoopClientController::firstAidPosesSettled(
 		(FirstAidIdlePose(*patient) || FirstAidKeptStride(*patient, columns) || FirstAidFallenPose(*patient));
 }
 
+bool FullEngineCoopClientController::mercSettled(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (view.snapshot == nullptr || !view.snapshot->dimensions().valid()) return false;
+	const TacticalActorSnapshot* const merc = view.snapshot->find(selectedActor_);
+	return merc != nullptr && (FirstAidIdlePose(*merc) || FirstAidKeptStride(*merc, view.snapshot->dimensions().columns));
+}
+
 FullEngineCoopClientIntentRequest
 FullEngineCoopClientController::submitAimedFirearmAttack(
 	const FullEngineCoopClientControllerView& view) noexcept
@@ -1099,9 +1273,11 @@ FullEngineCoopClientController::submitAimedFirearmAttack(
 		return {};
 	const TacticalEntityId target = attackTarget_;
 	const std::uint8_t aimTime = attackAimTime_;
+	const std::uint8_t rounds = orderedRounds(view);
+	const std::uint8_t bodyPart = attackBodyPart_;
 	cancelAttackTargeting();
 	return request(view, CoopSession::AimedFirearmAttackTacticalIntent{
-		target, aimTime});
+		target, aimTime, rounds, bodyPart});
 }
 
 FullEngineCoopClientIntentRequest
@@ -1112,8 +1288,10 @@ FullEngineCoopClientController::submitMeleeAttack(
 		!attackTargetCandidate(view, attackTarget_))
 		return {};
 	const TacticalEntityId target = attackTarget_;
+	const bool aimed = attackAimTime_ != 0;
+	const std::uint8_t bodyPart = attackBodyPart_;
 	cancelAttackTargeting();
-	return request(view, CoopSession::MeleeAttackTacticalIntent{target});
+	return request(view, CoopSession::MeleeAttackTacticalIntent{target, aimed, bodyPart});
 }
 
 FullEngineCoopClientIntentRequest

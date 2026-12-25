@@ -29,8 +29,8 @@ mkdir -m 700 ~/ja2-coop-client     # on each player's computer
 ```
 
 Start everything from the folder with the game (where `Ja2.ini` is). On a Mac, write
-`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`; on Windows, `JA2_ENGLISH.exe`.
-First the server:
+`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`. These are commands for a Mac or
+Linux; for a player on Windows they are [further down](#a-player-on-windows). First the server:
 
 ```bash
 ./JA2_ENGLISH --dedicated --dedicated-mode=coop \
@@ -43,6 +43,8 @@ First the server:
 - `--dedicated-coop-bind=0.0.0.0` lets other computers join. Leave it out when everybody plays on the same one.
 - The server opens no window. It writes what happens to its terminal, so keep that open.
 - The computer must not go to sleep. On a Mac, put `caffeinate -i` before the command.
+- Use this command once. The campaign is saved before the first player can join, so every later start, also after a
+  mistake in the command, is one that [goes on with it](#stopping-and-going-on-another-day).
 
 The server is ready once it says "admission listening", which can take a minute. Players may start earlier: the game
 then waits up to three minutes for the server. In alpha5 and older it gives up at once, so wait there. Each player
@@ -53,8 +55,27 @@ starts with the server's address:
   --coop-state-dir=$HOME/ja2-coop-client
 ```
 
-On Windows the game shows no messages in the terminal. Add `> client.log 2>&1` to the command and look in that file
-if the game does not start or closes by itself.
+No window opens before the server has answered.
+
+### A player on Windows
+
+Open the folder with the game in the Explorer, click on the address bar, type `cmd` and press Enter. In the black window
+that opens, make co-op's folder once:
+
+```bat
+mkdir "%USERPROFILE%\ja2-coop-client"
+```
+
+Then start the game, with the server's address, as one line:
+
+```bat
+JA2_ENGLISH.exe --coop-client --coop-server=192.168.1.50 "--coop-state-dir=%USERPROFILE%\ja2-coop-client"
+```
+
+If the game cannot start or go on, a box says why (in alpha6 and older it closes without a word). To read more, put
+`> client.log 2>&1` at the end of the command and look in the file `client.log`; the box does not appear then.
+
+### The port, and trying it alone
 
 The port is 60005 unless you choose another with `--dedicated-coop-port` (server) and `--coop-port` (players).
 To try it alone, start two clients on one computer, each with its own folder and `--coop-server=127.0.0.1`.
@@ -116,6 +137,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 |---|---|
 | Move | Click a tile. In a turn-based battle, click twice. |
 | Shoot, hit, throw, first aid | Point at an enemy, or right-click for the action cursor of the item in hand, then click |
+| Use a tool, a bomb, a can, handcuffs... | Take it in the hand, right-click for its cursor, then click the tile or the person. The merc walks there; a bomb's delay or frequency is asked first |
+| Take a head or clothes off a body | A knife in the hand, right-click for its cursor, then click the body |
 | Aim longer | Right-click while the cursor is on the target (turn-based) |
 | Next merc | Space, or the mouse wheel |
 | Stand, crouch, lie down | S, C, P |
@@ -124,6 +147,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
+| Move the view on the radar | Click it, or drag with the left button down |
+| See the whole sector | Insert, or a right-click on the radar. Click a place to go there |
+| Take the message lines away | F12; Ctrl+F12 also takes those that wait |
 | Open a door or a crate, throw a switch, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Disarm a mine | Click its blue flag. The merc walks up to it and the game's menu asks what to do |
 | Inventory | \` or a right-click on the merc's portrait |
@@ -145,12 +171,16 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Hire a merc | The Laptop button (A.I.M. only) |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
+| Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| What you know of a sector | Right-click it |
+| Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
 
 ## What is not there yet
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
@@ -168,7 +198,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **"The server has other game files":** the terminal of the player who was refused lists the game files by folder,
   with a short check for each. The server's terminal showed such a list when it started. Read them to each other:
   where the check of a folder differs, a file in it is different, missing or extra. Hidden files that the computer
-  puts into folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, and names that start with `._`) do not count.
+  puts into folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`, and names that start with `._`) do
+  not count. In alpha6 and older `.directory`, which KDE's file manager on Linux makes, does count: delete it.
 - **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
   manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
   has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
@@ -177,6 +208,16 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
   it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
   started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
   and do not open those folders in the Finder. Campaigns started with a newer release do not have this.
+- **The server says that the campaign already exists** ("create profile not empty" in alpha6 and older): nothing is
+  lost. Use `--campaign-action=resume` in place of `--campaign-action=new` and `--campaign-seed`.
+- **The server ends with "listener transport start failed":** the port is taken, perhaps by a server that still runs, or
+  the address after `--dedicated-coop-bind` is not one of this computer. For another port, use `--dedicated-coop-port`
+  on the server and `--coop-port` for the players. The campaign has been saved by then: go on with it as above. In
+  alpha6 and older a Linux computer with IPv6 switched off says this too: give its own address in place of `0.0.0.0`.
+- **On Linux, "Could not initialize library [ Data/BigItems.slf ]"** (alpha6 and older): the file is there, but its
+  name is spelled `Bigitems.slf`. Rename it to `BigItems.slf`; do not make a copy.
+- **"It must be a full path":** the folder for co-op's files was not understood. `$HOME` works in the terminal of a Mac or
+  Linux, `%USERPROFILE%` in the Command Prompt of Windows, and `~` in neither place inside these commands.
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).

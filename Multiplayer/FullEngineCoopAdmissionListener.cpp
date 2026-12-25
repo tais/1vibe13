@@ -103,7 +103,7 @@ bool ValidOutboundMessage(
 	if (std::strcmp(name, CoopConversationMessageName) == 0)
 		return size == CoopConversationWireSize;
 	if (std::strcmp(name, CoopMessageLogMessageName) == 0)
-		return size == CoopMessageLogWireSize;
+		return ValidCoopMessageLogWireSize(size);
 	if (std::strcmp(name, CoopExitGridsMessageName) == 0)
 		return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&
 			(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;
@@ -762,8 +762,20 @@ void FullEngineCoopAdmissionListener::handleAdmissionMessage(
 	// transport. Retire the displaced socket on every subsequent path, including
 	// failure to queue the replacement response; otherwise an unauthoritative,
 	// already-authenticated old connection could occupy a listener slot forever.
+	// Two computers with the same folder would put each other out without end, so
+	// the one that loses the seat is told and stays away.
 	if (result.displacedTransport)
+	{
+		AdmissionResponse elsewhere;
+		elsewhere.sessionEpoch = result.request.sessionEpoch;
+		elsewhere.peerIdentity = result.response.peerIdentity;
+		elsewhere.rejectReason = AdmissionRejectReason::PlaysFromElsewhere;
+		AdmissionResponseBytes words{};
+		if (EncodeAdmissionResponse(elsewhere, words))
+			(void)transport_->SendMessage(CoopAdmissionResponseMessageName,
+				words.data(), words.size(), result.displacedTransport, false);
 		closeConnection(result.displacedTransport, true);
+	}
 	state = findConnection(message.sender);
 	if (state == nullptr) return;
 	const bool offerCredentialAbandon =

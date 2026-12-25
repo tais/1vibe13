@@ -4,7 +4,6 @@
 #include "FullEngineCoopClientPresentationCommandFeedback.h"
 #include "FullEngineCoopClientPresentationControlFeedback.h"
 #include "FullEngineCoopClientPresentationPortraits.h"
-#include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientDamagePolicy.h"
 #include "FullEngineCoopClientDoorMenuPolicy.h"
@@ -189,8 +188,6 @@ struct FullEngineCoopClientPassiveUiModel
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 	FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback;
 	FullEngineCoopClientPassiveTurnBanner turn;
-	// The server's stock message lines shown now (10.6), oldest first.
-	FullEngineCoopClientMessageView messages;
 	// The drawn actor under the mouse and its label (10.5b); none when the
 	// actor id is invalid.
 	FullEngineCoopClientHoverLabel hover;
@@ -278,48 +275,12 @@ inline bool BuildFullEngineCoopClientPassiveTurnBannerGeometry(
 	return true;
 }
 
-// Stock's tactical message placement: two pixels in from the left, the
-// newest row's top 30 pixels above the TEAM panel (stock's SCREEN_HEIGHT - 150
-// over a 120-pixel panel, - 210 over the 180-pixel one), older rows stacked
-// upward, as wide as stock's tactical line (screen width - 320).
-inline constexpr std::int32_t FullEngineCoopClientPassiveMessageLeft = 2;
-inline constexpr std::int32_t FullEngineCoopClientPassiveMessageAbovePanel = 30;
-inline constexpr std::int32_t FullEngineCoopClientPassiveMessageWidthMargin = 320;
-
-struct FullEngineCoopClientPassiveMessageArea
-{
-	// Where message rows may draw (their clip).
-	FullEngineCoopClientPassiveUiRect area;
-	std::int32_t newestRowTop = 0;
-	std::int32_t rowHeight = 0;
-};
-
-inline bool BuildFullEngineCoopClientPassiveMessageArea(
-	const FullEngineCoopClientPassiveUiLayout& layout, std::int32_t fontHeight,
-	FullEngineCoopClientPassiveMessageArea& output) noexcept
-{
-	if (fontHeight <= 0 || fontHeight > 64 || !layout.panel.valid() ||
-		layout.screenWidth <= FullEngineCoopClientPassiveMessageWidthMargin + FullEngineCoopClientPassiveMessageLeft)
-		return false;
-	FullEngineCoopClientPassiveMessageArea candidate;
-	candidate.rowHeight = fontHeight + 1;
-	candidate.newestRowTop = layout.panel.top - FullEngineCoopClientPassiveMessageAbovePanel;
-	const std::int32_t top = candidate.newestRowTop -
-		static_cast<std::int32_t>(FullEngineCoopClientMessageViewLines - 1) * candidate.rowHeight;
-	if (top < 0) return false;
-	candidate.area = {FullEngineCoopClientPassiveMessageLeft, top,
-		layout.screenWidth - FullEngineCoopClientPassiveMessageWidthMargin,
-		candidate.newestRowTop + candidate.rowHeight};
-	output = candidate;
-	return true;
-}
-
 struct FullEngineCoopClientPassiveUiProjection
 {
 	FullEngineCoopClientPassiveUiRect radar;
 	double scaleX = 0.0;
 	double scaleY = 0.0;
-	// Absolute isometric screen coordinates for map cell (0, 0).
+	// Where map cell (0, 0) is on a radar of the whole map, before scaling.
 	std::int32_t markerOriginX = 0;
 	std::int32_t markerOriginY = 0;
 	// Presentation-owned local camera state, in JA2 world-pixel coordinates.
@@ -337,66 +298,14 @@ struct FullEngineCoopClientPassiveUiPoint
 	std::int32_t y = 0;
 };
 
-// Pure helpers used by both production rendering and data-free regression
-// tests. Outputs are clipped for each marker's complete raster extent.
-bool ProjectFullEngineCoopClientPassiveMarker(
-	const FullEngineCoopClientPassiveMarker& marker,
-	const TacticalWorldDimensions& dimensions,
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiPoint& output) noexcept;
-
-bool ProjectFullEngineCoopClientPassiveDoorMarker(
-	const FullEngineCoopClientPassiveDoorMarker& marker,
-	const TacticalWorldDimensions& dimensions,
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiPoint& output) noexcept;
-
-bool ProjectFullEngineCoopClientPassiveCamera(
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiRect& output) noexcept;
-
-enum class FullEngineCoopClientPassiveUiColor : std::uint8_t
-{
-	Camera,
-	Friendly,
-	FriendlyRoof,
-	Assigned,
-	AssignedRoof,
-	Hostile,
-	HostileRoof,
-	Selected,
-	SelectedRoof,
-	Target,
-	TargetRoof,
-	DoorClosed,
-	DoorOpen,
-	DoorSelected,
-	Count
-};
-
-FullEngineCoopClientPassiveUiColor
-FullEngineCoopClientPassiveMarkerColor(
-	const FullEngineCoopClientPassiveMarker& marker) noexcept;
-
-inline constexpr std::size_t FullEngineCoopClientPassiveUiAssetPathBytes = 100;
-
 // Returns the stock TEAM chrome selected solely from initialized native layout.
 const char* FullEngineCoopClientPassiveTeamPanelAsset(
 	const FullEngineCoopClientPassiveUiLayout& layout) noexcept;
-
-// Produces exactly RADARMAPS\<authority basename without .dat>.STI.  The key
-// is never interpreted as a path and output is untouched on failure.
-bool BuildFullEngineCoopClientPassiveRadarAssetPath(
-	const TacticalMapAssetKey& key,
-	char* output,
-	std::size_t outputCapacity) noexcept;
 
 struct FullEngineCoopClientPassiveUiServices
 {
 	using LoadResource = bool (*)(const char* path,
 		std::uint32_t& handle, void* context) noexcept;
-	using ShadeResource = bool (*)(std::uint32_t handle,
-		std::uint8_t shade, void* context) noexcept;
 	using ReleaseResource = void (*)(std::uint32_t handle,
 		void* context) noexcept;
 	using BlitResource = bool (*)(std::uint32_t handle,
@@ -408,8 +317,6 @@ struct FullEngineCoopClientPassiveUiServices
 		void* context) noexcept;
 
 	LoadResource loadPanel = nullptr;
-	LoadResource loadRadar = nullptr;
-	ShadeResource shadeRadar = nullptr;
 	ReleaseResource release = nullptr;
 	BlitResource blit = nullptr;
 	RenderOverlay renderOverlay = nullptr;
@@ -423,10 +330,7 @@ enum class FullEngineCoopClientPassiveUiResult : std::uint8_t
 	Success,
 	InvalidInput,
 	ModelFailure,
-	PanelAssetFailure,
-	RadarPathFailure,
-	RadarAssetFailure,
-	RadarShadeFailure
+	PanelAssetFailure
 };
 
 enum class FullEngineCoopClientPassiveUiRenderResult : std::uint8_t
@@ -434,7 +338,6 @@ enum class FullEngineCoopClientPassiveUiRenderResult : std::uint8_t
 	NotReady,
 	Success,
 	PanelBlitFailure,
-	RadarBlitFailure,
 	OverlayFailure
 };
 
@@ -483,9 +386,6 @@ public:
 		const TacticalWorldSnapshot& snapshot,
 		const FullEngineCoopClientPresentationControlFeedbackInput& input)
 		noexcept;
-	// The message lines to show, refreshed at the render boundary like the
-	// command feedback (they age without any tactical revision).
-	void updateMessages(const FullEngineCoopClientMessageView& messages) noexcept;
 	// The actor label under the mouse, refreshed at the render boundary (the
 	// mouse and the camera move without any tactical revision).
 	void updateHover(const FullEngineCoopClientHoverLabel& hover) noexcept;
@@ -522,11 +422,9 @@ private:
 	FullEngineCoopClientPassiveUiModel model_;
 	FullEngineCoopClientPassiveUiLayout layout_;
 	std::uint32_t panelHandle_ = 0;
-	std::uint32_t radarHandle_ = 0;
 	FullEngineCoopClientPassiveUiRenderResult renderResult_ =
 		FullEngineCoopClientPassiveUiRenderResult::NotReady;
 	bool panelLoaded_ = false;
-	bool radarLoaded_ = false;
 	bool ready_ = false;
 };
 

@@ -19,6 +19,8 @@ static_assert(static_cast<int>(CoopSession::CoopTacticalFirstAidRefusal::None) =
 		static_cast<int>(TacticalFirstAidRefusal::TooFewPoints) &&
 	CoopSession::MaximumCoopTacticalFirstAidRefusal == static_cast<int>(TacticalFirstAidRefusal::TooFewPoints),
 	"first-aid refusal numbers differ between the wire and the native preview");
+static_assert(CoopSession::MaximumCoopTacticalPreviewChances == TacticalMaximumShotChances,
+	"the wire carries every chance bar of the native preview");
 
 CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 	const CoopSession::CoopTacticalPreviewRequest& request, bool shooterOwned) noexcept
@@ -76,14 +78,43 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		result.availablePoints = aid.actionPointsAvailable;
 		return result;
 	}
-	AimedFirearmAttackPreview preview;
-	if (!PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview) || !preview.computed)
+	if (request.kind == CoopSession::CoopTacticalPreviewKind::HandItem)
+	{
+		// Stock's cursor for the item in hand: what the click would do there.
+		TacticalHandItemPreview hand;
+		if (!PreviewTacticalHandItem(request.shooter, request.destination, static_cast<std::int8_t>(request.aim), hand) ||
+			!hand.computed)
+			return result;
+		result.outcome = hand.useful ? Outcome::Ready : Outcome::Refused;
+		result.computed = true;
+		result.actionPoints = hand.actionPointCost;
+		result.availablePoints = hand.actionPointsAvailable;
 		return result;
+	}
+	AimedFirearmAttackPreview preview;
+	TacticalShotDetails details;
+	details.rounds = request.rounds;
+	details.bodyPart = request.bodyPart;
+	details.tile = request.destination;
+	details.level = static_cast<std::int8_t>(request.level);
+	if (!PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview, details)) return result;
+	// No gun in the hand: the blow of a blade or a fist, where the merc has one.
+	if (!preview.computed && request.target.valid() &&
+		!PreviewMeleeAttack(request.shooter, request.target, request.aim != 0, request.bodyPart, preview))
+		return result;
+	if (!preview.computed) return result;
 	result.outcome = preview.possible ? Outcome::Ready : Outcome::Refused;
 	result.computed = true;
 	result.chance = preview.chanceToHit;
 	result.maximumAim = preview.maximumAim;
 	result.actionPoints = preview.actionPointCost;
 	result.availablePoints = preview.actionPointsAvailable;
+	result.rounds = preview.rounds;
+	result.moreRounds = preview.moreRounds;
+	result.moreIsLast = preview.moreIsLast;
+	result.fewerRounds = preview.fewerRounds;
+	result.loadedRounds = preview.loadedRounds;
+	result.chanceCount = preview.chanceCount;
+	result.chances = preview.chances;
 	return result;
 }

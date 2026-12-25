@@ -56,7 +56,13 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// The talk cursor of the panel's Talk button, over nobody to talk to.
 	TalkNobody,
 	// Stock's wait cursor: the last order is not answered yet, so a click does nothing.
-	Waiting
+	Waiting,
+	// Stock's cursor of the item in hand (cutters, a tool kit, a bomb...): over
+	// something it can be used on, and over nothing. The Screen knows the item.
+	HandItem,
+	HandItemIdle,
+	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
+	MapBullseye
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -71,6 +77,8 @@ struct FullEngineCoopClientCursorInput
 	bool meleeTargeting = false;
 	bool emptyHand = false;      // the selected merc's hand is empty: a punch
 	bool throwTargeting = false;  // stock's throw cursor (a grenade or launcher in hand)
+	bool useTargeting = false;     // stock's cursor of an item used on a tile or a person
+	bool handItemUseful = false;   // ... with something under the mouse to use it on
 	bool selectingDoor = false;    // stock's door menu is open: the plain arrow
 	bool overUsableDoor = false;   // a door the selected merc stands at (11.2)
 	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
@@ -97,12 +105,14 @@ struct FullEngineCoopClientCursorInput
 	bool running = false;
 	bool mapPlotting = false;    // the strategic map plots a route; the mouse is over the map
 	bool overPlotEnd = false;    // ... over the destination a second click confirms
+	bool mapLanding = false;     // the landing zone is on the cursor; the mouse is over the map
 };
 
 inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	const FullEngineCoopClientCursorInput& input) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
+	if (!input.ready && input.mapLanding) return Cursor::MapBullseye;
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
@@ -112,7 +122,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	// Stock's exit arrows belong to the move mode and win there, also over the
 	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).
 	if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&
-		!input.throwTargeting && !input.lookCursor && !input.talkCursor && !input.selectingDoor && !input.selectingFirstAid &&
+		!input.throwTargeting && !input.useTargeting && !input.lookCursor && !input.talkCursor && !input.selectingDoor && !input.selectingFirstAid &&
 		!input.enteringDestination && input.hasSelection)
 	{
 		const int side = static_cast<int>(input.edge) - static_cast<int>(FullEngineCoopClientEdge::North);
@@ -124,6 +134,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
 	if (input.throwTargeting) return Cursor::Throw;
+	if (input.useTargeting) return input.handItemUseful ? Cursor::HandItem : Cursor::HandItemIdle;
 	if (input.lookCursor) return Cursor::Look;
 	if (input.selectingDoor) return Cursor::Normal;
 	if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;

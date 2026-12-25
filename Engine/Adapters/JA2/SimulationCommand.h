@@ -8,6 +8,7 @@
 #include <type_traits>
 #include <variant>
 
+#include <Engine/Adapters/JA2/HandItemQuestion.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
@@ -111,6 +112,25 @@ enum class DedicatedCoopThrowRefusal : std::uint8_t { NotNow, TooFewPoints, NoRo
 // on, and if not, whether only the points are missing.
 enum class DedicatedCoopApproach : std::uint8_t { Ready, TooFewPoints, Refused };
 
+// What the server makes of a click with the item in hand (UseHandItem): begin
+// it, walk there first, ask the player something, or say why not. Each refusal
+// is one stock gives in words, in a merc's voice or with a grey cursor.
+enum class DedicatedCoopHandItemAnswer : std::uint8_t
+{
+	Use,
+	Walk,
+	Asks,
+	NotNow,  // the turn, the world or the merc does not allow any order
+	NothingThere,
+	Refused,
+	Broken,
+	NoDetonator,
+	AlreadyArmed,
+	NoBuilding,
+	TooFewPoints,
+	NoPath
+};
+
 struct ChangeStanceCommand
 {
 	TacticalEntityId soldier;
@@ -145,6 +165,16 @@ struct BeginSelectedFireWeaponCommand
 };
 
 inline constexpr std::uint8_t TacticalMaximumAimedFirearmAimTime = 8;
+// What stock keeps in the merc itself while its cursor aims: the rounds counted
+// for full auto (0 in every other fire mode), the aimed body part (stock's
+// AIM_SHOT codes: 0 anywhere, 1 head, 2 torso, 3 legs) and the tiles of a spread
+// (one a round, MAX_BURST_SPREAD_TARGETS). An order carries them, so that the
+// attack is the one its player saw.
+inline constexpr std::uint8_t TacticalMaximumAutofireRounds = 100;
+inline constexpr std::uint8_t TacticalMaximumAimedBodyPart = 3;
+inline constexpr std::size_t TacticalMaximumSpreadTiles = 6;
+// The kinds of sight a merc's gun is fired over (TacticalActorSnapshot::sight).
+inline constexpr std::uint8_t TacticalSightCount = 5;
 
 // A server-authorized single-shot attack captures every identity and mutable
 // lookup needed to reject drift at execution time. The JA2 compatibility
@@ -159,6 +189,8 @@ struct AimedFirearmAttackCommand
 	std::uint8_t aimTime;
 	std::uint32_t expectedHandItem;
 	SimulationCommandSource source;
+	std::uint8_t rounds = 0;
+	std::uint8_t bodyPart = 0;
 };
 
 // Server-prepared, adjacent first aid. The patient identity and both poses
@@ -1468,6 +1500,20 @@ struct AuthoritativeWeaponModeCommand
 	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
 	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
 };
+// Stock's scope mode key (ChangeScopeMode) for a co-op merc: the next sight of
+// the gun in hand, against the exact gun and scope mode it was ordered for.
+struct AuthoritativeScopeModeCommand
+{
+	TacticalEntityId soldier;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	std::uint16_t expectedHandItem = 0;
+	std::int8_t expectedScopeMode = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeScopeModeCommand>::value,
+	"scope-mode commands must remain pointer-free values");
 // The stock stealth (sneaking) toggle of an exact co-op merc: the movement
 // flag the stock ToggleStealthMode sets, without its interface-panel state.
 struct AuthoritativeStealthCommand
@@ -1592,6 +1638,37 @@ constexpr bool IsStructurallyValidAuthoritativeTrapAnswerCommand(const Authorita
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// Stock's use of the item in hand on a tile or on whoever stands there
+// (HandleItem's branches past the weapons), by an exact settled co-op merc on
+// the tile stock uses it from: the walk there is an ordinary move before this.
+// Which use it is follows from the item and the tile (HandItemUse.h); the
+// answer to stock's own box, where it has one, comes with the order.
+struct AuthoritativeUseHandItemCommand
+{
+	TacticalEntityId soldier;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	std::int32_t expectedActorGrid = TacticalNoTargetGrid;
+	std::int32_t targetGrid = TacticalNoTargetGrid;
+	std::int8_t targetLevel = 0;
+	std::uint16_t expectedHandItem = 0;
+	HandItemQuestion question = HandItemQuestion::None;
+	std::uint8_t answer = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeUseHandItemCommand>::value,
+	"hand-item commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeUseHandItemCommand(const AuthoritativeUseHandItemCommand& command) noexcept
+{
+	return command.soldier.valid() && command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		command.expectedActorGrid >= 0 && command.targetGrid >= 0 &&
+		(command.targetLevel == 0 || command.targetLevel == 1) && command.expectedHandItem != 0 &&
+		IsHandItemAnswer(command.question, command.answer) &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // The stock shot of an exact idle co-op merc's hand gun at a tile, with an aim
 // level, through the stock HandleItem fire sequence (no actor target proof:
 // stock fires at the location, hitting whoever the shot meets).
@@ -1606,11 +1683,20 @@ struct AuthoritativeFireAtTileCommand
 	std::uint16_t expectedHandItem = 0;
 	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
 	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+	std::uint8_t rounds = 0;
+	// A burst or full auto drawn over several tiles: the tiles in the order they
+	// are fired at, and zeroes behind the last one.
+	std::uint8_t spreadCount = 0;
+	std::array<std::int32_t, TacticalMaximumSpreadTiles> spread{};
 };
 static_assert(std::is_trivially_copyable<AuthoritativeFireAtTileCommand>::value,
 	"fire-at-tile commands must remain pointer-free values");
 constexpr bool IsStructurallyValidAuthoritativeFireAtTileCommand(const AuthoritativeFireAtTileCommand& command) noexcept
 {
+	if (command.spreadCount == 1 || command.spreadCount > command.spread.size() ||
+		command.rounds > TacticalMaximumAutofireRounds) return false;
+	for (std::size_t tile = 0; tile < command.spread.size(); ++tile)
+		if (tile < command.spreadCount ? command.spread[tile] <= 0 : command.spread[tile] != 0) return false;
 	return command.soldier.valid() && command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		command.targetGrid >= 0 && (command.targetLevel == 0 || command.targetLevel == 1) &&
 		command.aimTime <= TacticalMaximumAimedFirearmAimTime && command.expectedHandItem != 0 &&
@@ -1657,6 +1743,9 @@ struct AuthoritativeMeleeAttackCommand
 	std::uint16_t expectedHandItem = 0;
 	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
 	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+	// Stock's one aim level for a blow, and the body part it is aimed at.
+	bool aimed = false;
+	std::uint8_t bodyPart = 0;
 };
 static_assert(std::is_trivially_copyable<AuthoritativeMeleeAttackCommand>::value,
 	"melee commands must remain pointer-free values");
@@ -1667,6 +1756,7 @@ constexpr bool IsStructurallyValidAuthoritativeMeleeAttackCommand(const Authorit
 		command.expectedActorGrid >= 0 && command.expectedTargetGrid >= 0 &&
 		command.expectedActorGrid != command.expectedTargetGrid &&
 		(command.expectedTargetLevel == 0 || command.expectedTargetLevel == 1) &&
+		command.bodyPart <= TacticalMaximumAimedBodyPart &&
 		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
@@ -1715,6 +1805,16 @@ constexpr bool IsStructurallyValidAuthoritativeWeaponModeCommand(
 {
 	return command.soldier.valid() && command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		command.expectedHandItem != 0 && command.expectedWeaponMode < TacticalWeaponModeCount &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
+constexpr bool IsStructurallyValidAuthoritativeScopeModeCommand(
+	const AuthoritativeScopeModeCommand& command) noexcept
+{
+	return command.soldier.valid() && command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		command.expectedHandItem != 0 && command.expectedScopeMode >= TacticalMinimumScopeMode &&
+		command.expectedScopeMode < TacticalScopeModeCount &&
 		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
@@ -2103,7 +2203,9 @@ using SimulationCommand = std::variant<
 	AuthoritativeUnloadGunCommand,
 	AuthoritativeDepositMoneyCommand,
 	AuthoritativeTakeMoneyCommand,
-	AuthoritativeTrapAnswerCommand>;
+	AuthoritativeUseHandItemCommand,
+	AuthoritativeTrapAnswerCommand,
+	AuthoritativeScopeModeCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2247,6 +2349,8 @@ inline bool IsStructurallyValidSimulationCommand(
 				value.expectedTargetLevel >= 0 &&
 				value.expectedTargetLevel <= 1 &&
 				value.aimTime <= TacticalMaximumAimedFirearmAimTime &&
+				value.rounds <= TacticalMaximumAutofireRounds &&
+				value.bodyPart <= TacticalMaximumAimedBodyPart &&
 				value.expectedHandItem != 0 &&
 				IsSimulationSynchronizationSource(value.source);
 		}
@@ -2305,6 +2409,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		{
 			return IsStructurallyValidAuthoritativeUseItemCommand(value);
 		}
+		else if constexpr (std::is_same<Command, AuthoritativeUseHandItemCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeUseHandItemCommand(value);
+		}
 		else if constexpr (std::is_same<Command, AuthoritativeFireAtTileCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeFireAtTileCommand(value);
@@ -2324,6 +2432,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeTrapAnswerCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeScopeModeCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeScopeModeCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{

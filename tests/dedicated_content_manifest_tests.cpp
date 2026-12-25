@@ -651,6 +651,7 @@ void TestRealVfsOperatingSystemFilesAreNotContent()
 	WriteNative(base / "Maps" / "._A9.dat", "copied to another disk");
 	WriteNative(base / "Sounds" / "THUMBS.DB", "explorer");
 	WriteNative(base / "Sounds" / "Desktop.ini", "explorer");
+	WriteNative(base / "Sounds" / ".directory", "dolphin");
 	DedicatedContentManifestSha256 older{};
 	Check(FreshlyMountedDigest(base, writable,
 			"an install with system files computes", &older) == clean,

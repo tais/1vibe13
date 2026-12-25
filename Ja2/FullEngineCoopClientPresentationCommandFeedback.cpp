@@ -62,6 +62,19 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
 		case ReceiptReason::NoRoomToFire:
+		case ReceiptReason::HandItemAsksCorpseUse:
+		case ReceiptReason::HandItemAsksTimer:
+		case ReceiptReason::HandItemAsksRemoteFrequency:
+		case ReceiptReason::HandItemAsksTriggerFrequency:
+		case ReceiptReason::HandItemAsksTimerAndDefuse:
+		case ReceiptReason::HandItemAsksRemoteAndDefuse:
+		case ReceiptReason::HandItemAsksTripwireNetwork:
+		case ReceiptReason::HandItemNothingThere:
+		case ReceiptReason::HandItemRefused:
+		case ReceiptReason::HandItemBroken:
+		case ReceiptReason::HandItemNoDetonator:
+		case ReceiptReason::HandItemAlreadyArmed:
+		case ReceiptReason::HandItemNoBuilding:
 			return true;
 	}
 	return false;
@@ -246,6 +259,19 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::NoStanceChange: return "no stance change here";
 		case ReceiptReason::NoPath: return "no path";
 		case ReceiptReason::NoRoomToFire: return "no room to fire";
+		case ReceiptReason::HandItemAsksCorpseUse: return "what to do with the body";
+		case ReceiptReason::HandItemAsksTimer: return "which delay";
+		case ReceiptReason::HandItemAsksRemoteFrequency:
+		case ReceiptReason::HandItemAsksTriggerFrequency: return "which frequency";
+		case ReceiptReason::HandItemAsksTimerAndDefuse: return "which delay and frequency";
+		case ReceiptReason::HandItemAsksRemoteAndDefuse: return "which frequencies";
+		case ReceiptReason::HandItemAsksTripwireNetwork: return "which network";
+		case ReceiptReason::HandItemNothingThere: return "nothing there to use it on";
+		case ReceiptReason::HandItemRefused: return "not possible there";
+		case ReceiptReason::HandItemBroken: return "the item is broken";
+		case ReceiptReason::HandItemNoDetonator: return "no detonator";
+		case ReceiptReason::HandItemAlreadyArmed: return "armed already";
+		case ReceiptReason::HandItemNoBuilding: return "no building with enemies around";
 	}
 	return nullptr;
 }
@@ -362,11 +388,25 @@ bool ActionableRefusal(
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
 		case ReceiptReason::NoRoomToFire:
+		case ReceiptReason::HandItemNothingThere:
+		case ReceiptReason::HandItemRefused:
+		case ReceiptReason::HandItemBroken:
+		case ReceiptReason::HandItemNoDetonator:
+		case ReceiptReason::HandItemAlreadyArmed:
+		case ReceiptReason::HandItemNoBuilding:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
 		// Stock's locked-door menu answers this one (11.2).
 		case ReceiptReason::DoorLocked:
+		// And stock's boxes these.
+		case ReceiptReason::HandItemAsksCorpseUse:
+		case ReceiptReason::HandItemAsksTimer:
+		case ReceiptReason::HandItemAsksRemoteFrequency:
+		case ReceiptReason::HandItemAsksTriggerFrequency:
+		case ReceiptReason::HandItemAsksTimerAndDefuse:
+		case ReceiptReason::HandItemAsksRemoteAndDefuse:
+		case ReceiptReason::HandItemAsksTripwireNetwork:
 		// Sync, admission and server-internal reasons: nothing to act on.
 		case ReceiptReason::None:
 		case ReceiptReason::MalformedIntent:
@@ -385,6 +425,26 @@ bool ActionableRefusal(
 			return false;
 	}
 	return false;
+}
+
+// Stock's own line for a refusal, where there is one.
+FullEngineCoopClientReceiptStockLine StockLine(ReceiptReason reason) noexcept
+{
+	using Line = FullEngineCoopClientReceiptStockLine;
+	switch (reason)
+	{
+		case ReceiptReason::NotEnoughPoints: return Line::NotEnoughPoints;
+		case ReceiptReason::NoStanceChange: return Line::NoStanceChange;
+		case ReceiptReason::NoPath: return Line::NoPath;
+		case ReceiptReason::NoRoomToFire: return Line::NoRoomToFire;
+		case ReceiptReason::HandItemNothingThere: return Line::HandItemNothingThere;
+		case ReceiptReason::HandItemRefused: return Line::HandItemRefused;
+		case ReceiptReason::HandItemBroken: return Line::HandItemBroken;
+		case ReceiptReason::HandItemNoDetonator: return Line::HandItemNoDetonator;
+		case ReceiptReason::HandItemAlreadyArmed: return Line::HandItemAlreadyArmed;
+		case ReceiptReason::HandItemNoBuilding: return Line::HandItemNoBuilding;
+		default: return Line::None;
+	}
 }
 }
 
@@ -406,7 +466,9 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		receipt.commandId};
 	if (candidate.mark == shown) return false;
 	TextWriter writer{candidate.text};
-	const bool duringShot = receipt.reason == ReceiptReason::GameplayRejected && order.shotRunning;
+	// Somebody who is down can still end the turn.
+	const bool mercDown = receipt.reason == ReceiptReason::GameplayRejected && order.mercDown && !order.endsTurn;
+	const bool duringShot = receipt.reason == ReceiptReason::GameplayRejected && order.shotRunning && !mercDown;
 	const char* const plain =
 		receipt.reason == ReceiptReason::NotBaselineReady && order.endsTurn ?
 			"Somebody is still moving. Press D again when nobody moves." :
@@ -417,14 +479,10 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		!writer.append(": ") || !writer.append(ReasonText(receipt.reason))))
 		return false;
 	candidate.length = writer.length;
-	candidate.stock = receipt.reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
-		receipt.reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
-		receipt.reason == ReceiptReason::NoPath ||
-			(receipt.reason == ReceiptReason::GameplayRejected && !duringShot && order.lootWalk != 0 &&
-				receipt.commandId == order.lootWalk) ?
-			FullEngineCoopClientReceiptStockLine::NoPath :
-		receipt.reason == ReceiptReason::NoRoomToFire ? FullEngineCoopClientReceiptStockLine::NoRoomToFire :
-		FullEngineCoopClientReceiptStockLine::None;
+	candidate.stock = mercDown ? FullEngineCoopClientReceiptStockLine::Unavailable :
+		receipt.reason == ReceiptReason::GameplayRejected && !duringShot && order.lootWalk != 0 &&
+			receipt.commandId == order.lootWalk ? FullEngineCoopClientReceiptStockLine::NoPath :
+		StockLine(receipt.reason);
 	output = candidate;
 	return true;
 }

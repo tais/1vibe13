@@ -356,13 +356,13 @@ void TestResponseCodec()
 	{
 		const bool expectedKnown = raw <=
 			static_cast<std::uint16_t>(
-				AdmissionRejectReason::PlayerAlreadyConnected);
+				AdmissionRejectReason::PlaysFromElsewhere);
 		CHECK(IsKnownAdmissionRejectReason(static_cast<AdmissionRejectReason>(raw)) ==
 			expectedKnown, "reject reason domain is exhaustive");
 	}
 	for (std::uint16_t raw = 0;
 		raw <= static_cast<std::uint16_t>(
-			AdmissionRejectReason::PlayerAlreadyConnected); ++raw)
+			AdmissionRejectReason::PlaysFromElsewhere); ++raw)
 	{
 		AdmissionResponse enumerated;
 		enumerated.sessionEpoch = 7;

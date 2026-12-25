@@ -462,7 +462,7 @@ const char* DedicatedServerOptionErrorName(
 		case DedicatedServerOptionError::InvalidCampaignAction: return "invalid campaign action";
 		case DedicatedServerOptionError::InvalidCampaignId: return "invalid campaign id";
 		case DedicatedServerOptionError::InvalidCampaignSeed: return "invalid campaign seed";
-		case DedicatedServerOptionError::InvalidStateDirectory: return "invalid dedicated state directory";
+		case DedicatedServerOptionError::InvalidStateDirectory: return "invalid dedicated state directory (it must be a full path)";
 		case DedicatedServerOptionError::InvalidCheckpointInterval: return "invalid checkpoint interval";
 		case DedicatedServerOptionError::InvalidAutosaveInterval: return "invalid autosave interval";
 		case DedicatedServerOptionError::UnknownDedicatedOption: return "unknown dedicated option";

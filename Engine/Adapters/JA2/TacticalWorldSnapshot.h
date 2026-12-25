@@ -555,6 +555,10 @@ struct TacticalActorSnapshot
 	std::uint8_t weaponMode = 0;
 	// The stock stealth (sneaking) flag. Public: co-op shares one team view.
 	bool stealth = false;
+	// What a player's merc fires the gun in hand over (stock's scope mode): 0 its
+	// own iron sights, 1 from the hip or with one hand, 2 a scope, 3 improved
+	// iron sights, 4 another sight. Public: co-op shares one team view.
+	std::uint8_t sight = 0;
 
 	bool medicalStateValid() const noexcept
 	{
@@ -578,7 +582,7 @@ struct TacticalActorSnapshot
 			loadout == other.loadout && presentation == other.presentation &&
 			bleeding == other.bleeding && handMedicalKitPoints == other.handMedicalKitPoints &&
 			medicalService == other.medicalService && weaponMode == other.weaponMode &&
-			stealth == other.stealth;
+			stealth == other.stealth && sight == other.sight;
 	}
 
 	bool operator!=(const TacticalActorSnapshot& other) const noexcept
@@ -587,15 +591,22 @@ struct TacticalActorSnapshot
 	}
 };
 
-// The wire's mode byte carries the fire mode (0-9) and the stealth flag in its
-// top bit. Unpacks a decoded byte in place; false for an unknown fire mode or
-// any other set bit.
+// The wire's mode byte carries the fire mode (0-9) in its low four bits, the
+// sight (0-4) in the next three and the stealth flag in its top bit.
+inline std::uint8_t PackTacticalActorModeByte(const TacticalActorSnapshot& actor) noexcept
+{
+	return static_cast<std::uint8_t>((actor.weaponMode & 0x0fu) | ((actor.sight & 0x07u) << 4) |
+		(actor.stealth ? 0x80u : 0u));
+}
+
+// Unpacks a decoded byte in place; false for an unknown fire mode or sight.
 inline bool UnpackTacticalActorModeByte(TacticalActorSnapshot& actor) noexcept
 {
 	const std::uint8_t packed = actor.weaponMode;
 	actor.stealth = (packed & 0x80u) != 0;
-	actor.weaponMode = static_cast<std::uint8_t>(packed & 0x7fu);
-	return actor.weaponMode < 10;
+	actor.sight = static_cast<std::uint8_t>((packed >> 4) & 0x07u);
+	actor.weaponMode = static_cast<std::uint8_t>(packed & 0x0fu);
+	return actor.weaponMode < 10 && actor.sight <= 4;
 }
 
 inline bool IsValidTacticalActorPresentation(

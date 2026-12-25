@@ -482,6 +482,7 @@ bool IsKnownAdmissionRejectReason(AdmissionRejectReason reason) noexcept
 		case AdmissionRejectReason::CredentialRetired:
 		case AdmissionRejectReason::CredentialRetirementPending:
 		case AdmissionRejectReason::PlayerAlreadyConnected:
+		case AdmissionRejectReason::PlaysFromElsewhere:
 			return true;
 	}
 	return false;

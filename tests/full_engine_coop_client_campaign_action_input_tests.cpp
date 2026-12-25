@@ -17,6 +17,7 @@
 #include <Ja2/FullEngineCoopClientMapAssign.h>
 #include <Ja2/FullEngineCoopClientMapBattle.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
+#include <Ja2/DedicatedCoopExitGrid.h>
 #include <cstring>
 #include <cstdio>
 #include <string>
@@ -1361,10 +1362,13 @@ void SectorOrderRefusals()
 		"a merc with nobody to take them");
 	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 2) == L"That merc cannot be handed over right now.",
 		"or not to be given");
-	CHECK(text(Action::RetreatFromSector, Outcome::NativeRejected, 11) ==
-		L"Bring everyone in the squad who can walk to that edge first." &&
-		text(Action::RetreatFromSector, Outcome::NativeRejected, 5) !=
-		text(Action::RetreatFromSector, Outcome::NativeRejected, 11), "a squad that is not at the edge");
+	// The number is the server's own.
+	constexpr auto notAtEdge = static_cast<std::uint16_t>(DedicatedCoopExitGridCode::NotAtEdge);
+	for (const auto action : {Action::RetreatFromSector, Action::ExitSector})
+		CHECK(text(action, Outcome::NativeRejected, notAtEdge) ==
+			L"Bring everyone in the squad who can walk to that edge first." &&
+			text(action, Outcome::NativeRejected, 5) != text(action, Outcome::NativeRejected, notAtEdge),
+			"a squad that is not at the edge");
 	for (std::uint16_t detail = 1; detail <= 4; ++detail)
 		CHECK(text(Action::AutoBandage, Outcome::NativeRejected, detail).empty(), "stock's box names those reasons");
 	for (const auto action : {Action::Travel, Action::AcknowledgeBattleNotice, Action::DeclineSurrender,

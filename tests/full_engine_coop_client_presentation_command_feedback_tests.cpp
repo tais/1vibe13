@@ -399,12 +399,44 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 				return "Command rejected: no stance change here";
 			case ReceiptReason::NoPath: return "Command rejected: no path";
 			case ReceiptReason::NoRoomToFire: return "Command rejected: no room to fire";
+			case ReceiptReason::HandItemNothingThere:
+				return "Command rejected: nothing there to use it on";
+			case ReceiptReason::HandItemRefused:
+				return "Command rejected: not possible there";
+			case ReceiptReason::HandItemBroken:
+				return "Command rejected: the item is broken";
+			case ReceiptReason::HandItemNoDetonator:
+				return "Command rejected: no detonator";
+			case ReceiptReason::HandItemAlreadyArmed:
+				return "Command rejected: armed already";
+			case ReceiptReason::HandItemNoBuilding:
+				return "Command rejected: no building with enemies around";
 			default: return nullptr;
 		}
 	if (status == ReceiptStatus::Cancelled &&
 		reason == ReceiptReason::NativeAttackInterrupted)
 		return "Command cancelled: attack interrupted";
 	return nullptr;
+}
+
+// The refusals with a line of their own on the Screen.
+FullEngineCoopClientReceiptStockLine ExpectedStockLine(ReceiptReason reason)
+{
+	using Line = FullEngineCoopClientReceiptStockLine;
+	switch (reason)
+	{
+		case ReceiptReason::NotEnoughPoints: return Line::NotEnoughPoints;
+		case ReceiptReason::NoStanceChange: return Line::NoStanceChange;
+		case ReceiptReason::NoPath: return Line::NoPath;
+		case ReceiptReason::NoRoomToFire: return Line::NoRoomToFire;
+		case ReceiptReason::HandItemNothingThere: return Line::HandItemNothingThere;
+		case ReceiptReason::HandItemRefused: return Line::HandItemRefused;
+		case ReceiptReason::HandItemBroken: return Line::HandItemBroken;
+		case ReceiptReason::HandItemNoDetonator: return Line::HandItemNoDetonator;
+		case ReceiptReason::HandItemAlreadyArmed: return Line::HandItemAlreadyArmed;
+		case ReceiptReason::HandItemNoBuilding: return Line::HandItemNoBuilding;
+		default: return Line::None;
+	}
 }
 
 void TestReceiptLaneShowsOnlyActionableRefusals()
@@ -421,8 +453,10 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 	bool exact = true, untouched = true, noFormat = true;
 	for (const ReceiptStatus status : statuses)
 		for (unsigned value = 0;
-			value <= unsigned(ReceiptReason::NoRoomToFire); ++value)
+			value <= unsigned(ReceiptReason::HandItemNoBuilding); ++value)
 		{
+			// The numbers between belong to nobody here.
+			if (value > unsigned(ReceiptReason::NoRoomToFire) && value < unsigned(ReceiptReason::HandItemAsksCorpseUse)) continue;
 			const auto reason = static_cast<ReceiptReason>(value);
 			const auto receipt = Receipt(12, 40 + value, status, reason);
 			LaneLine line = sentinel;
@@ -438,16 +472,12 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 			++shown;
 			if (!built || !LaneEquals(line, expected) ||
 				line.mark != LaneMark{71, 12, 40 + value} ||
-				line.stock != (reason == ReceiptReason::NotEnoughPoints ? FullEngineCoopClientReceiptStockLine::NotEnoughPoints :
-					reason == ReceiptReason::NoStanceChange ? FullEngineCoopClientReceiptStockLine::NoStanceChange :
-					reason == ReceiptReason::NoPath ? FullEngineCoopClientReceiptStockLine::NoPath :
-					reason == ReceiptReason::NoRoomToFire ? FullEngineCoopClientReceiptStockLine::NoRoomToFire :
-					FullEngineCoopClientReceiptStockLine::None))
+				line.stock != ExpectedStockLine(reason))
 				exact = false;
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
-	CHECK(checked == 5 * 27 && shown == 12 && exact,
-		"exactly the twelve actionable refusals give a line, in the strip's words, marked by session, world and command");
+	CHECK(checked == 5 * (27 + 15) && shown == 12 + 6 && exact,
+		"exactly the eighteen actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");
@@ -480,10 +510,30 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 		words(ReceiptReason::GameplayRejected, {0, true, false}) == "Command rejected: gameplay rejected" &&
 		words(ReceiptReason::TurnMismatch, {9, true, true}) == "Command rejected: turn mismatch",
 		"an order during a shot says to wait, a walk to loot too");
+	const auto stockFor = [&](ReceiptReason reason, const LaneOrder& order) {
+		LaneLine answer = sentinel;
+		return BuildFullEngineCoopClientReceiptLaneLine(current, true,
+			Receipt(12, 9, ReceiptStatus::Rejected, reason), LaneMark{}, order, answer) ? answer.stock
+				: FullEngineCoopClientReceiptStockLine::None;
+	};
+	using Stock = FullEngineCoopClientReceiptStockLine;
+	CHECK(stockFor(ReceiptReason::GameplayRejected, {0, false, false, true}) == Stock::Unavailable &&
+		stockFor(ReceiptReason::GameplayRejected, {9, false, true, true}) == Stock::Unavailable,
+		"an order for a merc who is down says so, during a shot and for a walk to loot too");
+	CHECK(stockFor(ReceiptReason::GameplayRejected, {0, true, false, true}) == Stock::None &&
+		words(ReceiptReason::GameplayRejected, {0, true, true, true}) == "Wait until the shot is over." &&
+		stockFor(ReceiptReason::TurnMismatch, {0, false, false, true}) == Stock::None &&
+		stockFor(ReceiptReason::NotEnoughPoints, {0, false, false, true}) == Stock::NotEnoughPoints,
+		"somebody who is down can still end the turn, and the other refusals keep their own words");
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(current, true,
 			Receipt(12, 9, ReceiptStatus::Rejected, ReceiptReason::DoorLocked),
 			LaneMark{}, LaneOrder{}, line) && SameLane(line, sentinel),
 		"a locked door gives no line: stock's door menu answers it");
+	line = sentinel;
+	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(current, true,
+			Receipt(12, 9, ReceiptStatus::Rejected, ReceiptReason::HandItemAsksTimer),
+			LaneMark{}, LaneOrder{}, line) && SameLane(line, sentinel),
+		"a question about the item in hand gives no line: stock's box asks it");
 	line = sentinel;
 	CHECK(!BuildFullEngineCoopClientReceiptLaneLine(current, true,
 			Receipt(12, 9, ReceiptStatus::Cancelled, ReceiptReason::SessionEnded),

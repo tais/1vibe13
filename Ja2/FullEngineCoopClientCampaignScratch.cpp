@@ -18,6 +18,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "BusyFileRetry.h"
 #else
 #include <fcntl.h>
 #if defined(__APPLE__)
@@ -683,7 +684,7 @@ PrivateFileRemoveResult RemovePrivateFile(NativeDirectory directory,
 			PathNamesIdentity(directory, directoryPath, name, identity);
 		const bool closed = CloseNativeFile(file);
 		if (!exact || !closed) return PrivateFileRemoveResult::Unsafe;
-		if (DeleteFileW(path.c_str()) == FALSE)
+		if (!CallWhileFileIsBusy([&] { return DeleteFileW(path.c_str()); }))
 			return PrivateFileRemoveResult::Failure;
 		return SyncNativeDirectory(directory)
 			? PrivateFileRemoveResult::Removed
@@ -711,9 +712,10 @@ bool ReplacePrivateFile(NativeDirectory directory,
 	{
 		const std::filesystem::path staging = directoryPath / stagingName;
 		const std::filesystem::path targetPath = directoryPath / targetName;
-		return MoveFileExW(staging.c_str(), targetPath.c_str(),
-			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE &&
-			PathNamesIdentity(directory, directoryPath,
+		return CallWhileFileIsBusy([&] {
+				return MoveFileExW(staging.c_str(), targetPath.c_str(),
+					MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+			}) && PathNamesIdentity(directory, directoryPath,
 				targetName, stagingIdentity);
 	}
 	catch (...)
@@ -746,8 +748,10 @@ bool RetirePrivateFileNoReplace(NativeDirectory directory,
 		const std::filesystem::path retiredPath = directoryPath / retiredName;
 		// Deliberately omit MOVEFILE_REPLACE_EXISTING. A pre-existing terminal
 		// marker is evidence which must be validated, never overwritten.
-		if (MoveFileExW(sourcePath.c_str(), retiredPath.c_str(),
-				MOVEFILE_WRITE_THROUGH) == FALSE)
+		if (!CallWhileFileIsBusy([&] {
+				return MoveFileExW(sourcePath.c_str(), retiredPath.c_str(),
+					MOVEFILE_WRITE_THROUGH);
+			}))
 			return false;
 	}
 	catch (...)

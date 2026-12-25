@@ -1,6 +1,7 @@
 #ifndef TACTICAL_SIMULATION_COMMANDS_H
 #define TACTICAL_SIMULATION_COMMANDS_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -86,11 +87,15 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 // Main-thread server seam for one exact hostile target. Success captures the
 // current target position and hand item into a NetworkPeer command; failure
 // leaves output unchanged. The executor repeats every live precondition.
+// `rounds` are those of full auto: 0 lets the server choose as stock's cursor
+// does, and the command then names the number. `bodyPart` is stock's AIM_SHOT code.
 bool PrepareAimedFirearmAttackCommand(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
-	AimedFirearmAttackCommand& output) noexcept;
+	AimedFirearmAttackCommand& output,
+	std::uint8_t rounds = 0,
+	std::uint8_t bodyPart = 0) noexcept;
 
 // The numbers stock's targeting cursor shows for an aimed shot (10.8),
 // computed on the server without firing. The shot's own checks
@@ -162,6 +167,19 @@ struct TacticalFirstAidPreview
 bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	TacticalFirstAidPreview& output) noexcept;
 
+// Stock's cursor for the item in hand over a tile (UseHandItem): whether there
+// is anything to use it on, and the points the walk and the use take.
+struct TacticalHandItemPreview
+{
+	bool computed = false;
+	bool useful = false;
+	std::int16_t actionPointCost = 0;
+	std::int16_t actionPointsAvailable = 0;
+};
+bool PreviewTacticalHandItem(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
+	TacticalHandItemPreview& output) noexcept;
+
+inline constexpr std::size_t TacticalMaximumShotChances = 10;
 struct AimedFirearmAttackPreview
 {
 	bool computed = false;
@@ -170,11 +188,43 @@ struct AimedFirearmAttackPreview
 	std::int16_t actionPointsAvailable = 0;
 	std::uint8_t chanceToHit = 0;
 	std::uint8_t maximumAim = 0;
+	// The rounds these numbers are for: in full auto as many of the wanted ones
+	// as can be paid, in a burst what the gun fires, else 1.
+	std::uint8_t rounds = 0;
+	// Full auto: the count after one step of the cursor up (and whether that is
+	// its last step, which stock shows in orange) and down, and what is loaded.
+	std::uint8_t moreRounds = 0;
+	bool moreIsLast = false;
+	std::uint8_t fewerRounds = 0;
+	std::uint8_t loadedRounds = 0;
+	// The chance bars stock's cursor draws: one, or one for each round of a
+	// burst, or the first and the last round of full auto (USE_NEW_BURST-AUTO_
+	// TARGETING_CURSORS; full auto has none without it).
+	std::uint8_t chanceCount = 0;
+	std::array<std::uint8_t, TacticalMaximumShotChances> chances{};
+};
+// What else the cursor holds: the rounds wanted in full auto (0: stock's own
+// first count), the aimed body part, and for a shot without a target the tile.
+struct TacticalShotDetails
+{
+	std::uint8_t rounds = 0;
+	std::uint8_t bodyPart = 0;
+	std::int32_t tile = -1;
+	std::int8_t level = 0;
 };
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
+	AimedFirearmAttackPreview& output,
+	const TacticalShotDetails& details = {}) noexcept;
+// The same for a blade or a fist: stock's melee cursor shows the points of the
+// walk and the blow, aimed or not, and no chance. computed is false for a gun.
+bool PreviewMeleeAttack(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	bool aimed,
+	std::uint8_t bodyPart,
 	AimedFirearmAttackPreview& output) noexcept;
 
 // Main-thread server seam for the native selected-actor reload action. The
@@ -258,15 +308,19 @@ bool PrepareAuthoritativeTakeMoneyCommand(TacticalEntityId actor, std::uint8_t s
 // for a noticed one, AuthoritativeTrapTouch while nobody has noticed it.
 DedicatedCoopApproach PrepareAuthoritativeTrapAnswerCommand(TacticalEntityId actor, std::int32_t grid,
 	TacticalWorldItemId item, std::uint8_t answer, AuthoritativeTrapAnswerCommand& output) noexcept;
-// The stock shot of an idle co-op merc's hand gun at a tile, with an aim level.
+// The stock shot of an idle co-op merc's hand gun at a tile, with an aim level
+// and, in full auto, a number of rounds (0: as stock's cursor chooses). A burst
+// or full auto can be spread over up to `spreadCount` tiles.
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
-	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept;
+	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output, std::uint8_t rounds = 0,
+	const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread = {}, std::uint8_t spreadCount = 0) noexcept;
 // The stock use of a consumable on a settled co-op merc itself, from a slot.
 bool PrepareAuthoritativeUseItemCommand(TacticalEntityId actor, std::uint8_t slot,
 	AuthoritativeUseItemCommand& output) noexcept;
-// A stock knife stab or punch of a settled co-op merc at an adjacent hostile.
+// A stock knife stab or punch of a settled co-op merc at an adjacent hostile,
+// aimed (stock's one aim level) or not, at a body part.
 bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEntityId target,
-	AuthoritativeMeleeAttackCommand& output) noexcept;
+	AuthoritativeMeleeAttackCommand& output, bool aimed = false, std::uint8_t bodyPart = 0) noexcept;
 // The stock J / Shift+J (climb or jump; `window` for a window) of a settled
 // co-op merc from where it stands now.
 bool PrepareAuthoritativeTraverseCommand(TacticalEntityId actor, bool window,
@@ -284,6 +338,10 @@ bool PrepareAuthoritativeAttachItemCommand(TacticalEntityId actor, std::uint8_t 
 // one its owner saw.
 bool PrepareAuthoritativeWeaponModeCommand(TacticalEntityId actor, std::uint8_t expectedWeaponMode,
 	AuthoritativeWeaponModeCommand& output) noexcept;
+// Stock's scope mode key for an idle co-op merc whose gun and sight are still
+// the ones its owner saw.
+bool PrepareAuthoritativeScopeModeCommand(TacticalEntityId actor, std::uint16_t expectedHandItem,
+	std::uint8_t expectedSight, AuthoritativeScopeModeCommand& output) noexcept;
 // A stock door-menu choice (HANDLE_DOOR_* code) on an exact adjacent locked
 // closed door, with the stock button's availability proven against live state.
 bool PrepareAuthoritativeDoorActionCommand(TacticalEntityId actor, TacticalWorldObjectId object,
@@ -337,6 +395,21 @@ DedicatedCoopApproach PrepareDedicatedCoopLootApproach(
 	std::int32_t lootGrid,
 	std::uint16_t movementMode,
 	MoveToGridCommand& output) noexcept;
+
+// Stock's click with the item in hand on a tile or on whoever stands there
+// (HandleItem, by the plan in HandItemUse.h). Use fills `use`, Walk fills
+// `walk` (the way to stock's action tile; the click comes again on arrival),
+// Asks fills `asked`: the answer sent along was not to that question.
+DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	std::int8_t level,
+	std::uint16_t expectedHandItem,
+	HandItemQuestion question,
+	std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use,
+	MoveToGridCommand& walk,
+	HandItemQuestion& asked) noexcept;
 
 enum class SimulationCommandDispatchStatus
 {

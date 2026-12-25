@@ -1,5 +1,9 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientMessages.h"
+#include "CoopClientOverheadMap.h"
+#include "CoopClientRadar.h"
+#include "CoopClientSectorPicture.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -272,6 +276,19 @@ public:
 		return false;
 	}
 
+	bool synchronizeSectorPicture(
+		const CoopSession::CoopSectorPicture& picture,
+		const TacticalWorldSnapshot& snapshot) noexcept override
+	{
+		const auto result = geometry_.synchronizeSectorPicture(picture, snapshot.doors());
+		if (result ==
+			FullEngineCoopClientPresentationStaticGeometryResult::Success)
+			return true;
+		lastFailureDetail_ =
+			FullEngineCoopClientPresentationStaticGeometryResultName(result);
+		return false;
+	}
+
 	bool synchronizeInterface(
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
@@ -309,10 +326,13 @@ public:
 	void teardown() noexcept override
 	{
 		interfaceReady_ = false;
+		CloseCoopClientMessages();
+		// Its small tiles use the colours of the sector's own tile set.
+		ReleaseCoopClientOverheadMap();
 		cameraInitialized_ = false;
 		cameraPolicy_.reset();
 		focusedActor_ = {};
-		// The panel/radar VObjects are allowed to reference the same renderer
+		// The panel's VObjects are allowed to reference the same renderer
 		// infrastructure as the proxy/world layers, so revoke them first.
 		passiveUi_.teardown();
 		inventoryUi_.teardown();
@@ -361,8 +381,10 @@ public:
 		return true;
 	}
 
-	bool centerCameraAtGrid(std::uint64_t worldGeneration,
-		std::int32_t grid) noexcept
+	// Stock's radar and overhead map put the middle of the view on a point of
+	// the world.
+	bool centerCameraAtPoint(std::uint64_t worldGeneration,
+		std::int64_t worldX, std::int64_t worldY) noexcept
 	{
 		if (!interfaceReady_ || !cameraInitialized_ ||
 			cameraPolicy_.worldGeneration() != worldGeneration ||
@@ -372,17 +394,8 @@ public:
 		if (!GetFullEngineCoopClientRuntime().presentationView(view) ||
 			view.snapshot == nullptr || view.resynchronizing ||
 			view.state.worldGeneration != worldGeneration ||
-			passiveWorldGeneration() != worldGeneration ||
-			!view.snapshot->dimensions().contains(grid))
+			passiveWorldGeneration() != worldGeneration)
 			return false;
-
-		const TacticalWorldDimensions dimensions = view.snapshot->dimensions();
-		const std::int64_t column = grid % dimensions.columns;
-		const std::int64_t row = grid / dimensions.columns;
-		const std::int64_t worldX =
-			column * TacticalWorldCellSize + TacticalWorldCellSize / 2;
-		const std::int64_t worldY =
-			row * TacticalWorldCellSize + TacticalWorldCellSize / 2;
 		if (worldX < (std::numeric_limits<INT16>::min)() ||
 			worldX > (std::numeric_limits<INT16>::max)() ||
 			worldY < (std::numeric_limits<INT16>::min)() ||
@@ -395,6 +408,22 @@ public:
 			return false;
 		SetRenderFlags(RENDER_FLAG_FULL);
 		return true;
+	}
+
+	bool centerCameraAtGrid(std::uint64_t worldGeneration,
+		std::int32_t grid) noexcept
+	{
+		FullEngineCoopClientPresentationView view;
+		if (!GetFullEngineCoopClientRuntime().presentationView(view) ||
+			view.snapshot == nullptr ||
+			!view.snapshot->dimensions().contains(grid))
+			return false;
+		const TacticalWorldDimensions dimensions = view.snapshot->dimensions();
+		const std::int64_t column = grid % dimensions.columns;
+		const std::int64_t row = grid / dimensions.columns;
+		return centerCameraAtPoint(worldGeneration,
+			column * TacticalWorldCellSize + TacticalWorldCellSize / 2,
+			row * TacticalWorldCellSize + TacticalWorldCellSize / 2);
 	}
 
 	// Stock arrow-key scrolling: the camera moves a few tiles in the screen
@@ -467,6 +496,13 @@ public:
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
+		FullEngineCoopClientPresentationView view;
+		// The player's own choice of how smoke, blood and items look.
+		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && view.state.worldGeneration == passiveWorldGeneration())
+			if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
+				(void)geometry_.synchronizeSectorPicture(*picture, view.snapshot->doors());
+		geometry_.animateSectorPicture();
 	}
 
 	bool captureLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
@@ -483,6 +519,11 @@ public:
 	static bool chooseHover(const FullEngineCoopClientPresentationView& view,
 		FullEngineCoopClientHoverLabel& hover) noexcept
 	{
+		if (CoopClientOverheadMapOpen())
+		{
+			hover = {};
+			return false;
+		}
 		SGPPoint mouse{};
 		GetMousePos(&mouse);
 		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
@@ -569,13 +610,6 @@ public:
 		return true;
 	}
 
-	bool captureMessages(FullEngineCoopClientMessageView& output) const noexcept
-	{
-		if (!interfaceReady_ || !passiveUi_.ready()) return false;
-		output = passiveUi_.model().messages;
-		return true;
-	}
-
 	bool captureTurnBanner(FullEngineCoopClientPassiveTurnBanner& banner,
 		FullEngineCoopClientPassiveTurnBannerGeometry& geometry) const noexcept
 	{
@@ -624,27 +658,20 @@ public:
 			lastFailureDetail_ = "passive command-feedback refresh failed";
 			return false;
 		}
-		if (!renderLoot())
+		// Stock's overhead map covers the view: nothing that belongs to a tile
+		// or to a person's body is drawn over it.
+		const bool overheadMap = CoopClientOverheadMapOpen();
+		if (!overheadMap && !renderLoot())
 		{
 			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";
 			return false;
 		}
-		// The server's stock message lines age on this client's clock (10.6).
-		// Stock hides them while its talk panel is up
+		// Stock hides its message lines while its talk panel is up
 		// (HideMessagesDuringNPCDialogue), and the panel holds the mouse, so
 		// no actor under it is labelled either (11.27a).
 		CoopSession::CoopConversation conversation;
 		const bool talking = GetFullEngineCoopClientRuntime().conversation(conversation) &&
 			conversation.conversation != 0;
-		// The client's own stock lines (a refused click it answers by itself)
-		// join them in arrival order.
-		const CoopSession::CoopMessageHistory* history =
-			GetFullEngineCoopClientRuntime().messageHistory();
-		const FullEngineCoopClientLocalMessages* local =
-			GetFullEngineCoopClientRuntime().localMessages();
-		passiveUi_.updateMessages(history && local && !talking
-			? SelectFullEngineCoopClientMessageView(*history, *local, FullEngineCoopClientMessageClock())
-			: FullEngineCoopClientMessageView{});
 		// The drawn actor under the mouse (10.5b), every frame.
 		FullEngineCoopClientHoverLabel hover;
 		if (!talking) (void)chooseHover(view, hover);
@@ -661,7 +688,7 @@ public:
 		std::array<FullEngineCoopClientDamageNumber, FullEngineCoopClientDamageNumbers> shown{};
 		const std::size_t shownCount = damageTracker_.shown(now, shown);
 		FullEngineCoopClientPassiveDamageNumbers damage;
-		for (std::size_t index = 0; plan != nullptr && index < shownCount; ++index)
+		for (std::size_t index = 0; plan != nullptr && !overheadMap && index < shownCount; ++index)
 		{
 			std::uint16_t height = 0;
 			FullEngineCoopClientActorScreenBox body;
@@ -683,7 +710,12 @@ public:
 			interfaceReady_ = false;
 			return false;
 		}
-		RenderFullEngineCoopClientCampaignStatus();
+		RenderCoopClientRadar(*view.snapshot);
+		// Stock's message lines, the server's and the client's own, stand over
+		// the world and its panels, and under every box.
+		if (const auto* const owner = view.inventoryFor(focusedActor_)) newInventory_ = owner->usesNewInventory;
+		RenderCoopClientMessages(talking, overheadMap, newInventory_);
+		if (!overheadMap) RenderFullEngineCoopClientCampaignStatus();
 		FullEngineCoopClientPresentationInventoryControls controls;
 		FullEngineCoopClientPresentationInventoryModel inventory;
 		FullEngineCoopClientPresentationInventoryLayout inventoryLayout;
@@ -732,7 +764,7 @@ public:
 		FullEngineCoopClientPresentationClick& output) const noexcept
 	{
 		if (!assignmentConfigurationValid_ || !interfaceReady_ ||
-			!passiveUi_.ready())
+			!passiveUi_.ready() || CoopClientOverheadMapOpen())
 			return false;
 		const FullEngineCoopClientPassiveUiModel& model = passiveUi_.model();
 		const FullEngineCoopClientPassiveUiLayout& layout = passiveUi_.layout();
@@ -982,6 +1014,9 @@ private:
 	bool previousLogicalBodyTypes_ = false;
 	bool optionCaptured_ = false;
 	bool selectionCaptured_ = false;
+	// The campaign's inventory: stock's message lines stand higher above the
+	// taller panel of the new one.
+	bool newInventory_ = true;
 	FullEngineCoopClientViewLevelPolicy viewLevel_;
 	std::uint8_t playAreaHeight_ = 0;
 	bool interfaceReady_ = false;
@@ -1052,7 +1087,8 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 			view.resynchronizing,
 			view.revealedRooms,
 			view.lamps,
-			view.mineFlags},
+			view.mineFlags,
+			CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration)},
 		composition.adapter);
 	if (composition.result ==
 		FullEngineCoopClientPresentationWorldResult::Ready)
@@ -1104,6 +1140,16 @@ bool CenterFullEngineCoopClientPresentationCameraAtGrid(
 			FullEngineCoopClientPresentationWorldResult::Ready &&
 		composition.host.readiness().ready() &&
 		composition.adapter.centerCameraAtGrid(worldGeneration, grid);
+}
+
+bool CenterFullEngineCoopClientPresentationCameraAtPoint(
+	std::uint64_t worldGeneration, std::int32_t worldX, std::int32_t worldY) noexcept
+{
+	PresentationComposition& composition = Composition();
+	return composition.result ==
+			FullEngineCoopClientPresentationWorldResult::Ready &&
+		composition.host.readiness().ready() &&
+		composition.adapter.centerCameraAtPoint(worldGeneration, worldX, worldY);
 }
 
 std::int8_t FullEngineCoopClientPresentationViewLevel() noexcept
@@ -1186,7 +1232,7 @@ bool CaptureFullEngineCoopClientPresentationTurnBanner(
 
 bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessageView& output) noexcept
 {
-	return Composition().adapter.captureMessages(output);
+	return CaptureCoopClientMessages(output);
 }
 
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept

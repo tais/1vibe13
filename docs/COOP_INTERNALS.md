@@ -414,13 +414,14 @@ That run predates the medical wire change and does not certify first aid or
 active-battle persistence.
 
 The client now has a bounded JA2 static-map and actor viewport plus
-adapter-owned native TEAM chrome and a passive exact-map radar with replicated
-actor pins. The TEAM chrome now shows an authority-copied controlled roster:
+adapter-owned native TEAM chrome. The radar, the overhead map and the message
+lines are stock's own code, on the client's copies of the replicated people and
+lines. The TEAM chrome now shows an authority-copied controlled roster:
 names, AP, simple life/breath bars, static portraits with neutral silhouettes
 for unavailable artwork, and bounded
 primary/secondary hand condition/jam indicators. Six actors are visible at a
 time, and clicking a visible entry selects that exact assigned actor; this is
-an ownership view, not a reconstructed strategic squad. Hostile pins are
+an ownership view, not a reconstructed strategic squad. Hostile people are
 limited to records admitted by the server's shared team-public
 `SEEN_CURRENTLY` visibility gate. Terrain clicks and targeting clicks pass only
 through the isolated co-op translator described above; door-mode clicks select
@@ -428,7 +429,7 @@ only exact adjacent public door records, and all modal feedback stays in the
 same native status strip. Client-side send failures are shown there in red and
 cannot masquerade as authoritative receipts or survive into a later tactical
 world. These visuals do not
-invoke the legacy TEAM/SM panel, radar input, animated faces, full inventory,
+invoke the legacy TEAM/SM panel, animated faces, full inventory,
 clock/town, cursor, mouse regions, or tactical mouse handlers. The
 complete interactive tactical interface, per-peer visibility/fog, dynamic world
 effects, renderer-facing door proxies, and animated face/gear overlays are not yet present.

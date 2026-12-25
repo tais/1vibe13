@@ -101,6 +101,10 @@ LEVELNODE *AddStructToTail( INT32 iMapIndex, UINT16 usIndex );
 LEVELNODE *AddStructToTailForStaticPresentation( INT32 iMapIndex, UINT16 usIndex );
 // Its opposite: no movement costs, nothing in the map's saved changes.
 BOOLEAN RemoveStructForStaticPresentation( INT32 iMapIndex, UINT16 usIndex );
+// Takes one node with its structure out of a map element's list (any layer but
+// the land) the same way. A shadow that belongs to it stays: shadows are
+// replayed as their own layer.
+BOOLEAN RemoveLevelNodeForStaticPresentation( INT32 iMapIndex, UINT8 ubLayer, LEVELNODE *pNode );
 LEVELNODE *AddStructToTailCommon( INT32 iMapIndex, UINT16 usIndex, BOOLEAN fAddStructDBInfo );
 LEVELNODE *ForceStructToTail( INT32 iMapIndex, UINT16 usIndex );
 

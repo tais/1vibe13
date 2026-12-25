@@ -18,6 +18,7 @@ bool KnownMode(Mode mode) noexcept
 		case Mode::Door:
 		case Mode::Throw:
 		case Mode::Aid:
+		case Mode::Use:
 			return true;
 	}
 	return false;
@@ -229,6 +230,7 @@ bool Classify(const TacticalWorldSnapshot& snapshot, const Input& input,
 
 		case Mode::Throw:
 		case Mode::Aid:
+		case Mode::Use:
 			if (!SelectedCanControl(snapshot, selected) ||
 				!EmptyDestination(input) || !EmptyAttack(input) || input.doorBaseGrid != -1)
 				return false;

@@ -273,6 +273,13 @@ public:
 	{
 		return lastResult_;
 	}
+	// The server let this player in; an admission answer now can only end the game here.
+	bool seated() const noexcept
+	{
+		return state_ == FullEngineCoopClientState::AwaitingBaseline ||
+			state_ == FullEngineCoopClientState::Active ||
+			state_ == FullEngineCoopClientState::ResyncRequired;
+	}
 	AdmissionRejectReason lastAdmissionRejectReason() const noexcept
 	{
 		return lastAdmissionRejectReason_;

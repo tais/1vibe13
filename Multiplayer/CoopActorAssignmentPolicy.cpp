@@ -289,10 +289,11 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 		dealt[a] = peerCount;
 		const std::size_t owned = find(owners, ownerCount, actors[a]);
 		if (owned != ownerCount) dealt[a] = participant(owners[owned].peerIdentity);
-		if (dealt[a] == peerCount)
+		if (const std::size_t lent = find(lends, lendCount, actors[a]); lent != lendCount)
 		{
-			const std::size_t lent = find(lends, lendCount, actors[a]);
-			if (lent != lendCount) dealt[a] = participant(lends[lent].peerIdentity);
+			if (dealt[a] == peerCount) dealt[a] = participant(lends[lent].peerIdentity);
+			// The owner is here, so the loan is over: the merc is theirs to give away.
+			else lends[lent] = lends[--lendCount];
 		}
 		if (dealt[a] != peerCount) ++present[dealt[a]];
 	}

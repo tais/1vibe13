@@ -286,7 +286,9 @@ of another campaign never sees it.
   key again when the seat is empty. A retired identity stays retired for the
   epoch.
 - The reconnect credential of the running session does move the connection. A
-  folder copied during that session holds it too.
+  folder copied during that session holds it too. The client that loses its seat
+  hears `PlaysFromElsewhere` before the connection ends and does not come back:
+  otherwise two computers would put each other out without end.
 - Without a key (all zero) a player is new, as before.
 
 The campaign save carries `OWNR`, an optional section
@@ -1049,7 +1051,7 @@ and a separate private revision, but not full object graphs. Complete stack
 tails, attachments/LBE, cross-owner transfers and other inventory actions remain future work.
 General structures, door lock/key/trap state and asynchronous door work,
 complete per-peer
-visibility/opponent knowledge, bombs/smoke, projectiles/explosions,
+visibility/opponent knowledge, bombs, projectiles/explosions,
 interactions, broader attacks, interrupt detail, and pending asynchronous
 actions are not yet complete replica domains. Friendly-only plot markers are a
 presentation choice: the table exposes every record that passed the shared
@@ -1769,11 +1771,13 @@ The existing tactical observer is only a starting point. The current guarded
 and committed public-visibility-filtered actor proxies; the worldless INIT
 diamond and table remain the waiting/diagnostic fallback. This renderer does
 not calculate local visibility or run live tactical panels; its `I` inventory
-panel is presentation-only. The five-slot public combat-equipment projection
+panel is presentation-only. What became of the sector since its map file (blown
+walls, craters, blood, clouds, corpses, items in sight) arrives as pages of the
+shared book (`Multiplayer/CoopSectorPicture.h`), only to look at. The five-slot public combat-equipment projection
 and separate owner-only slot summaries are not complete inventory objects.
 A full combat baseline additionally needs bounded remaining equipment-stack objects,
 attachments/LBE, other items, general structures, door lock/key/trap and
-asynchronous interaction state, bombs, smoke,
+asynchronous interaction state, bombs,
 projectiles/explosions, statuses, per-peer visibility/opponent knowledge,
 interrupts, broader attacks/interactions, and pending asynchronous actions.
 

@@ -4,6 +4,7 @@
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "MemMan.h"
+#include "Overhead Types.h"
 #include "Render Palette Bank.h"
 #include "Render Palette Effects.h"
 #include "Soldier Palette.h"
@@ -196,6 +197,12 @@ bool ProjectActor(const TacticalActorSnapshot& source,
 	destination.roster().active() = TRUE;
 	destination.roster().inSector() = TRUE;
 	destination.roster().team() = static_cast<INT8>(source.team);
+	// What stock's radar and overhead map colour a person by: a hostile civilian
+	// red, and nobody at all once they are dead.
+	destination.roster().side() = source.hostileToPlayerTeam ? 1 : 0;
+	destination.aiBehavior().neutral() =
+		source.team == CIV_TEAM && !source.hostileToPlayerTeam ? TRUE : FALSE;
+	if (source.life <= 0) destination.status().set(SOLDIER_DEAD);
 	destination.actionPoints().current() = source.actionPoints;
 	destination.vitals().health() = static_cast<INT8>(source.life);
 	destination.vitals().maximumHealth() =

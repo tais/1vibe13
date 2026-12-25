@@ -2,6 +2,7 @@
 #define MULTIPLAYER_COOP_TACTICAL_PREVIEW_H
 
 #include "CoopSessionProtocol.h"
+#include "CoopTacticalIntent.h"
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <array>
 #include <cstddef>
@@ -16,13 +17,19 @@ namespace CoopSession
 // player is in flight at a time; the answer goes to that player only.
 inline constexpr const char* CoopTacticalPreviewRequestMessageName = "coop.tactical.preview.request";
 inline constexpr const char* CoopTacticalPreviewResultMessageName = "coop.tactical.preview.result";
-inline constexpr std::size_t CoopTacticalPreviewRequestWireSize = 48;
-inline constexpr std::size_t CoopTacticalPreviewResultWireSize = 64;
+inline constexpr std::size_t CoopTacticalPreviewRequestWireSize = 56;
+inline constexpr std::size_t CoopTacticalPreviewResultWireSize = 88;
 // Stock aim clicks are a small count; anything wider is not a request.
 inline constexpr std::uint8_t MaximumCoopTacticalPreviewAim = 63;
+// Stock's cursor draws one bar for each round of a burst, up to ten.
+inline constexpr std::size_t MaximumCoopTacticalPreviewChances = 10;
 
 enum class CoopTacticalPreviewKind : std::uint8_t
 {
+	// The target, or the tile and its level where the shot has no target. In
+	// full auto `rounds` is the wanted count (0: as stock proposes), `bodyPart`
+	// the aimed part. With a blade or a fist in the hand this is the blow: any
+	// aim is stock's one aim level, and the answer has a price and no chance.
 	AimedFire = 1,
 	// Stock's move cursor in turn-based combat (10.10): the action points a
 	// move to a tile would cost. No target actor; the destination tile and the
@@ -42,8 +49,19 @@ enum class CoopTacticalPreviewKind : std::uint8_t
 	// so no price. Either way `chance` holds the click's refusal in stock's
 	// order, a CoopTacticalFirstAidRefusal, and `availablePoints` the medic's
 	// points. Kind 4 stays free for the throw preview.
-	FirstAid = 5
+	FirstAid = 5,
+	// Stock's cursor for the item in hand (UseHandItem): the tile in
+	// `destination` and the level in view in `aim`; no target. Ready: there is
+	// something to use it on, for the points the walk and the use take. Refused:
+	// there is nothing, so no price.
+	HandItem = 6
 };
+// The kinds that name a tile instead of a target.
+constexpr bool CoopTacticalPreviewNamesTile(CoopTacticalPreviewKind kind) noexcept
+{
+	return kind == CoopTacticalPreviewKind::Move || kind == CoopTacticalPreviewKind::DoorMenu ||
+		kind == CoopTacticalPreviewKind::HandItem;
+}
 inline constexpr std::uint8_t CoopTacticalDoorMenuFirstCode = 2; // HANDLE_DOOR_EXAMINE
 
 // Stock's first-aid click refusals, in stock's order: first the UI's
@@ -94,8 +112,12 @@ struct CoopTacticalPreviewRequest
 	CoopTacticalPreviewKind kind = CoopTacticalPreviewKind::AimedFire;
 	// The aim for a shot; the JA2 movement mode for a move.
 	std::uint8_t aim = 0;
-	// The move's tile; -1 for a shot.
+	// The move's tile, or a shot's that has no target; -1 for a targeted shot.
 	std::int32_t destination = -1;
+	// A shot's rounds in full auto and body part, and the level of its tile.
+	std::uint8_t rounds = 0;
+	std::uint8_t bodyPart = 0;
+	std::uint8_t level = 0;
 };
 
 struct CoopTacticalPreviewResult
@@ -110,6 +132,20 @@ struct CoopTacticalPreviewResult
 	std::int16_t availablePoints = 0;
 	// The authority's turn serial when it computed the numbers.
 	std::uint64_t turnSerial = 0;
+	// A shot only. The rounds the price is for: as many of the wanted ones as
+	// the merc can pay in full auto, those of a burst, 1 for a single shot, 0 for
+	// a blow. In full auto also what one step of the cursor up and down gives
+	// (`moreIsLast`: stock shows that count in orange, and starts again at one),
+	// and the rounds in the gun.
+	std::uint8_t rounds = 0;
+	std::uint8_t moreRounds = 0;
+	bool moreIsLast = false;
+	std::uint8_t fewerRounds = 0;
+	std::uint8_t loadedRounds = 0;
+	// The bars of stock's cursor: a chance for each round of a burst, or for the
+	// first and the last of full auto. None: the cursor shows no chance.
+	std::uint8_t chanceCount = 0;
+	std::array<std::uint8_t, MaximumCoopTacticalPreviewChances> chances{};
 };
 
 using CoopTacticalPreviewRequestBytes = std::array<std::uint8_t, CoopTacticalPreviewRequestWireSize>;
@@ -139,10 +175,18 @@ inline bool ValidCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& va
 	if (!value.sessionEpoch || !value.worldGeneration || !value.requestId || !value.shooter.valid() ||
 		value.aim > MaximumCoopTacticalPreviewAim)
 		return false;
+	if (value.kind != CoopTacticalPreviewKind::AimedFire && (value.rounds || value.bodyPart || value.level))
+		return false;
 	switch (value.kind)
 	{
 		case CoopTacticalPreviewKind::AimedFire:
-			return value.target.valid() && value.shooter != value.target && value.destination == -1;
+			if (value.rounds > MaximumTacticalAutofireRounds || value.bodyPart > MaximumTacticalAimedBodyPart ||
+				value.level > 1)
+				return false;
+			// At a target, or at a tile: nobody there has a body part to aim at.
+			return value.target.valid()
+				? value.shooter != value.target && value.destination == -1 && value.level == 0
+				: value.target == TacticalEntityId{} && value.destination >= 0 && value.bodyPart == 0;
 		case CoopTacticalPreviewKind::Move:
 			// The one encoding of "no target": the default id.
 			return value.target == TacticalEntityId{} && value.destination >= 0;
@@ -151,6 +195,8 @@ inline bool ValidCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& va
 		case CoopTacticalPreviewKind::FirstAid:
 			// The patient, the medic itself for self-aid; no tile and no aim.
 			return value.target.valid() && value.destination == -1 && value.aim == 0;
+		case CoopTacticalPreviewKind::HandItem:
+			return value.target == TacticalEntityId{} && value.destination >= 0 && value.aim <= 1;
 	}
 	return false;
 }
@@ -160,7 +206,14 @@ inline bool SameCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& a,
 {
 	return a.sessionEpoch == b.sessionEpoch && a.worldGeneration == b.worldGeneration && a.requestId == b.requestId &&
 		a.shooter == b.shooter && a.target == b.target && a.kind == b.kind && a.aim == b.aim &&
-		a.destination == b.destination;
+		a.destination == b.destination && a.rounds == b.rounds && a.bodyPart == b.bodyPart && a.level == b.level;
+}
+
+// Bytes 44-47: the tile of a kind that names one, or of a shot without a target.
+inline bool CoopTacticalPreviewCarriesTile(const CoopTacticalPreviewRequest& value) noexcept
+{
+	return CoopTacticalPreviewNamesTile(value.kind) ||
+		(value.kind == CoopTacticalPreviewKind::AimedFire && value.target == TacticalEntityId{});
 }
 
 inline bool EncodeCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& value,
@@ -179,28 +232,37 @@ inline bool EncodeCoopTacticalPreviewRequest(const CoopTacticalPreviewRequest& v
 	Put(bytes.data() + 34, value.shooter.incarnation, 4);
 	Put(bytes.data() + 38, value.target.slot, 2);
 	Put(bytes.data() + 40, value.target.incarnation, 4);
-	if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)
+	if (CoopTacticalPreviewCarriesTile(value))
 		Put(bytes.data() + 44, static_cast<std::uint32_t>(value.destination), 4);
+	bytes[48] = value.rounds;
+	bytes[49] = value.bodyPart;
+	bytes[50] = value.level;
 	output = bytes;
 	return true;
 }
 
-inline bool DecodeCoopTacticalPreviewRequestBody(const std::uint8_t* bytes, CoopTacticalPreviewRequest& output) noexcept
+// `details` are the request's bytes 48-55, which an answer keeps elsewhere.
+inline bool DecodeCoopTacticalPreviewRequestBody(const std::uint8_t* bytes, const std::uint8_t* details,
+	CoopTacticalPreviewRequest& output) noexcept
 {
 	using namespace TacticalPreviewWire;
 	if (Get(bytes + 4, 2) != CurrentProtocolVersion) return false;
 	CoopTacticalPreviewRequest value;
 	value.kind = static_cast<CoopTacticalPreviewKind>(bytes[6]);
-	// Bytes 44-47 carry a move's or a door's tile and stay zero for a shot.
-	if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)
-		value.destination = static_cast<std::int32_t>(static_cast<std::uint32_t>(Get(bytes + 44, 4)));
-	else if (!Zero(bytes + 44, 4)) return false;
 	value.aim = bytes[7];
 	value.sessionEpoch = Get(bytes + 8, 8);
 	value.worldGeneration = Get(bytes + 16, 8);
 	value.requestId = Get(bytes + 24, 8);
 	value.shooter = {static_cast<std::uint16_t>(Get(bytes + 32, 2)), static_cast<std::uint32_t>(Get(bytes + 34, 4))};
 	value.target = {static_cast<std::uint16_t>(Get(bytes + 38, 2)), static_cast<std::uint32_t>(Get(bytes + 40, 4))};
+	// The tile's bytes stay zero for everything that names a target.
+	if (CoopTacticalPreviewCarriesTile(value))
+		value.destination = static_cast<std::int32_t>(static_cast<std::uint32_t>(Get(bytes + 44, 4)));
+	else if (!Zero(bytes + 44, 4)) return false;
+	if (!Zero(details + 3, 5)) return false;
+	value.rounds = details[0];
+	value.bodyPart = details[1];
+	value.level = details[2];
 	if (!ValidCoopTacticalPreviewRequest(value)) return false;
 	output = value;
 	return true;
@@ -211,7 +273,24 @@ inline bool DecodeCoopTacticalPreviewRequest(const std::uint8_t* bytes, std::siz
 {
 	if (!bytes || size != CoopTacticalPreviewRequestWireSize || bytes[0] != 'J' || bytes[1] != '2' ||
 		bytes[2] != 'P' || bytes[3] != 'Q') return false;
-	return DecodeCoopTacticalPreviewRequestBody(bytes, output);
+	return DecodeCoopTacticalPreviewRequestBody(bytes, bytes + 48, output);
+}
+
+// The rounds and the bars belong to a computed shot. A price of a burst or of
+// full auto names its rounds; only full auto has steps.
+inline bool ValidCoopTacticalPreviewRounds(const CoopTacticalPreviewResult& value) noexcept
+{
+	if (value.chanceCount > MaximumCoopTacticalPreviewChances) return false;
+	for (std::size_t i = 0; i < value.chances.size(); ++i)
+		if (value.chances[i] > (i < value.chanceCount ? 100 : 0)) return false;
+	if (value.request.kind != CoopTacticalPreviewKind::AimedFire || !value.computed)
+		return !value.rounds && !value.moreRounds && !value.moreIsLast && !value.fewerRounds &&
+			!value.loadedRounds && !value.chanceCount;
+	if (value.rounds > MaximumTacticalAutofireRounds || value.moreRounds > MaximumTacticalAutofireRounds ||
+		value.loadedRounds > MaximumTacticalAutofireRounds) return false;
+	return value.moreRounds == 0 ? !value.moreIsLast && !value.fewerRounds && !value.loadedRounds
+		: value.rounds != 0 && value.moreRounds >= value.rounds && value.fewerRounds != 0 &&
+			value.fewerRounds <= value.rounds;
 }
 
 inline bool ValidCoopTacticalPreviewResult(const CoopTacticalPreviewResult& value) noexcept
@@ -221,6 +300,7 @@ inline bool ValidCoopTacticalPreviewResult(const CoopTacticalPreviewResult& valu
 		value.outcome > Outcome::Unavailable) return false;
 	if (value.outcome == Outcome::Ready && !value.computed) return false;
 	if (value.outcome != Outcome::Ready && value.outcome != Outcome::Refused && value.computed) return false;
+	if (!ValidCoopTacticalPreviewRounds(value)) return false;
 	if (!value.computed)
 		return !value.chance && !value.maximumAim && !value.actionPoints && !value.availablePoints;
 	// A door menu's `chance` is its availability bits, any byte.
@@ -238,6 +318,10 @@ inline bool ValidCoopTacticalPreviewResult(const CoopTacticalPreviewResult& valu
 		return value.outcome == Outcome::Ready ? value.actionPoints >= 0 && refusal != Refusal::NoWay :
 			!value.actionPoints && refusal != Refusal::None && refusal != Refusal::TooFewPoints;
 	}
+	// The item in hand has a price only where there is something to use it on.
+	if (value.request.kind == CoopTacticalPreviewKind::HandItem)
+		return !value.chance && !value.maximumAim && value.availablePoints >= 0 && value.actionPoints >= 0 &&
+			(value.outcome == Outcome::Ready || !value.actionPoints);
 	return value.chance <= 100 && value.maximumAim <= MaximumCoopTacticalPreviewAim &&
 		value.actionPoints >= 0 && value.availablePoints >= 0;
 }
@@ -250,7 +334,8 @@ inline bool EncodeCoopTacticalPreviewResult(const CoopTacticalPreviewResult& val
 	CoopTacticalPreviewRequestBytes request;
 	if (!EncodeCoopTacticalPreviewRequest(value.request, request)) return false;
 	CoopTacticalPreviewResultBytes bytes{};
-	for (std::size_t i = 0; i < request.size(); ++i) bytes[i] = request[i];
+	for (std::size_t i = 0; i < 48; ++i) bytes[i] = request[i];
+	for (std::size_t i = 48; i < request.size(); ++i) bytes[i + 16] = request[i];
 	bytes[3] = 'R';
 	bytes[48] = static_cast<std::uint8_t>(value.outcome);
 	bytes[49] = value.computed ? 1 : 0;
@@ -259,6 +344,13 @@ inline bool EncodeCoopTacticalPreviewResult(const CoopTacticalPreviewResult& val
 	Put(bytes.data() + 52, static_cast<std::uint16_t>(value.actionPoints), 2);
 	Put(bytes.data() + 54, static_cast<std::uint16_t>(value.availablePoints), 2);
 	Put(bytes.data() + 56, value.turnSerial, 8);
+	bytes[72] = value.rounds;
+	bytes[73] = value.moreRounds;
+	bytes[74] = value.moreIsLast ? 1 : 0;
+	bytes[75] = value.fewerRounds;
+	bytes[76] = value.loadedRounds;
+	bytes[77] = value.chanceCount;
+	for (std::size_t i = 0; i < value.chances.size(); ++i) bytes[78 + i] = value.chances[i];
 	output = bytes;
 	return true;
 }
@@ -268,9 +360,9 @@ inline bool DecodeCoopTacticalPreviewResult(const std::uint8_t* bytes, std::size
 {
 	using namespace TacticalPreviewWire;
 	if (!bytes || size != CoopTacticalPreviewResultWireSize || bytes[0] != 'J' || bytes[1] != '2' ||
-		bytes[2] != 'P' || bytes[3] != 'R' || bytes[49] > 1) return false;
+		bytes[2] != 'P' || bytes[3] != 'R' || bytes[49] > 1 || bytes[74] > 1) return false;
 	CoopTacticalPreviewResult value;
-	if (!DecodeCoopTacticalPreviewRequestBody(bytes, value.request)) return false;
+	if (!DecodeCoopTacticalPreviewRequestBody(bytes, bytes + 64, value.request)) return false;
 	value.outcome = static_cast<CoopTacticalPreviewOutcome>(bytes[48]);
 	value.computed = bytes[49] != 0;
 	value.chance = bytes[50];
@@ -278,6 +370,13 @@ inline bool DecodeCoopTacticalPreviewResult(const std::uint8_t* bytes, std::size
 	value.actionPoints = static_cast<std::int16_t>(static_cast<std::uint16_t>(Get(bytes + 52, 2)));
 	value.availablePoints = static_cast<std::int16_t>(static_cast<std::uint16_t>(Get(bytes + 54, 2)));
 	value.turnSerial = Get(bytes + 56, 8);
+	value.rounds = bytes[72];
+	value.moreRounds = bytes[73];
+	value.moreIsLast = bytes[74] != 0;
+	value.fewerRounds = bytes[75];
+	value.loadedRounds = bytes[76];
+	value.chanceCount = bytes[77];
+	for (std::size_t i = 0; i < value.chances.size(); ++i) value.chances[i] = bytes[78 + i];
 	if (!ValidCoopTacticalPreviewResult(value)) return false;
 	output = value;
 	return true;

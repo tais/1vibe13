@@ -1107,6 +1107,35 @@ void TestLocalAndRemoteDisconnectLifecycle()
 			"remote close retires queued input and notifies the core once");
 		StopServer(server);
 	}
+
+	{
+		// The seat goes to another computer: the words and the end arrive together.
+		LoopbackServer server;
+		CHECK(StartServer(server), "displacing server starts");
+		FullEngineCoopClientTransport transport;
+		RecordingReplica replica;
+		FullEngineCoopClient client(transport, replica);
+		CHECK(ConnectClient(server, transport, client, TransportConfiguration(server.port)), "displaced client connects");
+		const auto hello = HelloBytes(ClientConfiguration(), 914);
+		const auto admission = ResponseBytes(914, Identity(10), Token(30));
+		CHECK(Send(server, CoopServerHelloMessageName, hello.data(), hello.size()) &&
+			Send(server, CoopAdmissionResponseMessageName, admission.data(), admission.size()) &&
+			PumpUntil(server, transport, [&] { return client.seated(); }), "displaced client had its seat");
+		AdmissionResponse elsewhere;
+		elsewhere.sessionEpoch = 914;
+		elsewhere.peerIdentity = Identity(10);
+		elsewhere.rejectReason = AdmissionRejectReason::PlaysFromElsewhere;
+		AdmissionResponseBytes words{};
+		CHECK(EncodeAdmissionResponse(elsewhere, words) &&
+			Send(server, CoopAdmissionResponseMessageName, words.data(), words.size()), "the server says why");
+		server.peer->CloseConnection(server.client, true);
+		CHECK(PumpUntil(server, transport, [&] { return !transport.running(); }) &&
+			client.state() == FullEngineCoopClientState::Failed &&
+			client.lastResult() == FullEngineCoopClientResult::AdmissionRejected &&
+			client.lastAdmissionRejectReason() == AdmissionRejectReason::PlaysFromElsewhere,
+			"the words are heard although the connection ended with them, and nothing reconnects");
+		StopServer(server);
+	}
 }
 }
 
