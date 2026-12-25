@@ -42,6 +42,11 @@
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
+#include <Laptop/laptop.h>
+#include <Ja2/CoopClientMirror.h>
+#include <Ja2/CoopClientStockScreens.h>
+#include <Ja2/MessageBoxScreen.h>
+#include "coop_laptop_watch.h"
 #include "full_engine_coop_installed_shades.h"
 
 #include <array>
@@ -69,6 +74,10 @@ extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
 extern INT16 gsRenderCenterY;
 extern INT16 gsVIEWPORT_WINDOW_END_Y; // TileEngine/renderworld.cpp: the map view's bottom edge
+
+extern UINT8 gbCurrentIndex, gbCurrentSoldier;
+extern INT32 iCurrentProfileMode;
+extern BOOLEAN gfInMsgBox;
 
 namespace
 {
@@ -2472,6 +2481,81 @@ void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 	FlushReply();
 }
 
+// LAPTOP_UI: stock's own laptop (CoopClientStockScreens.h): the page, everything on it
+// that a click presses, and per section of the copied campaign how many bytes are not
+// the server's: those of the campaign, and those a visit may leave (coop_laptop_watch.h).
+void ReplyLaptopUi(std::uint64_t request) noexcept
+{
+	const bool open = CoopClientStockScreenOpen();
+	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_ui\",\"open\":%s,\"complete\":%s,\"mode\":%u,\"shown_mode\":%u,"
+		"\"loading\":%s,\"box\":%s,\"merc\":%u,\"imp_page\":%d,\"screen\":[%d,%d],\"spots\":[", ReplyPrefix,
+		static_cast<unsigned long long>(request), open ? "true" : "false", CoopClientMirrorComplete() ? "true" : "false",
+		unsigned(guiCurrentLaptopMode), unsigned(guiPreviousLaptopMode), fLoadPendingFlag ? "true" : "false",
+		gfInMsgBox ? "true" : "false", unsigned(gbCurrentSoldier), int(iCurrentProfileMode), int(SCREEN_WIDTH), int(SCREEN_HEIGHT));
+	try
+	{
+		const char* comma = "";
+		if (open)
+			for (const LaptopSpot& spot : LaptopSpots(static_cast<INT16>(SCREEN_WIDTH), static_cast<INT16>(SCREEN_HEIGHT)))
+			{
+				const MOUSE_REGION& region = *spot.region;
+				std::printf("%s{\"rect\":[%d,%d,%d,%d],\"point\":[%d,%d],\"button\":%s,\"works\":%s", comma, int(region.RegionTopLeftX),
+					int(region.RegionTopLeftY), region.RegionBottomRightX - region.RegionTopLeftX,
+					region.RegionBottomRightY - region.RegionTopLeftY, int(spot.x), int(spot.y), spot.button ? "true" : "false",
+					!spot.button || (spot.button->uiFlags & BUTTON_ENABLED) ? "true" : "false");
+				PrintAsciiField("text", spot.button && spot.button->string ? spot.button->string : L"");
+				std::printf("}");
+				comma = ",";
+			}
+		std::printf("],\"copy\":[");
+		comma = "";
+		std::vector<std::uint8_t> server;
+		for (std::size_t i = 0; open && i < CoopSession::CoopCampaignSectionCount; ++i)
+		{
+			const auto section = static_cast<CoopSession::CoopCampaignSection>(i);
+			if (!CoopClientMirrorSection(section, server)) continue;
+			const LaptopCopyDifference difference = CompareLaptopCopy(section, server);
+			if (difference.none()) continue;
+			std::printf("%s{\"section\":%u,\"campaign\":%u,\"visit\":%u}", comma, unsigned(i), unsigned(difference.campaign),
+				unsigned(difference.visit));
+			comma = ",";
+		}
+	}
+	catch (...) {} // Not a complete line: the probe refuses it.
+	std::printf("]}");
+	FlushReply();
+}
+
+// LAPTOP_SITE bookmark: what a click on one of stock's bookmarks does.
+// LAPTOP_GO page index: what a link to a page does, for the page about one merc of
+// A.I.M. (the place in A.I.M.'s list) or the step of I.M.P. with the index.
+void ReplyLaptopGo(std::uint64_t request, bool site, std::uint64_t page, std::uint64_t index) noexcept
+{
+	if (!CoopClientStockScreenOpen() || gfInMsgBox || page >= (site ? std::uint64_t{TEXT_NUM_LAPTOP_BOOKMARKS} : std::uint64_t{LAPTOP_MODE_MAX}) ||
+		index > 254)
+	{ ReplyError(request, "LAPTOP_SITE and LAPTOP_GO need stock's laptop open without a box, and a page"); return; }
+	if (site) GoToWebPage(static_cast<INT32>(page));
+	else
+	{
+		if (page == LAPTOP_MODE_AIM_MEMBERS) gbCurrentIndex = static_cast<UINT8>(index);
+		if (page == LAPTOP_MODE_CHAR_PROFILE) iCurrentProfileMode = static_cast<INT32>(index);
+		guiCurrentLaptopMode = static_cast<UINT32>(page);
+	}
+	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_go\",\"queued\":true}", ReplyPrefix, static_cast<unsigned long long>(request));
+	FlushReply();
+}
+
+// LAPTOP_KEY code: a key press with that character (13 = Enter, 27 = Esc).
+void ReplyLaptopKey(std::uint64_t request, std::uint64_t key) noexcept
+{
+	if (!CoopClientStockScreenOpen() || !key || key > 255 || GetInputQueueStatistics().queued)
+	{ ReplyError(request, "LAPTOP_KEY needs a key, stock's laptop open and an idle input queue"); return; }
+	QueueEvent(KEY_DOWN, static_cast<UINT32>(key), 0);
+	QueueEvent(KEY_UP, static_cast<UINT32>(key), 0);
+	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_key\",\"queued\":true}", ReplyPrefix, static_cast<unsigned long long>(request));
+	FlushReply();
+}
+
 void ReplyCursor(std::uint64_t request) noexcept
 {
 	// The Screen's selected merc too: what a player's keys act on.
@@ -2573,7 +2657,8 @@ void ReplyMapHold(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool 
 void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right, bool alt) noexcept
 {
 	// The tactical view, or the strategic map the client's INIT shell draws (S1).
-	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN && GetFullEngineCoopClientMapPlot() != nullptr;
+	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN &&
+		(GetFullEngineCoopClientMapPlot() != nullptr || CoopClientStockScreenOpen());
 	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
 		(GetCurrentScreen() != GAME_SCREEN && !strategicMap))
 	{
@@ -4381,6 +4466,8 @@ private:
 	bool initialize() noexcept
 	{
 		initialized_ = true;
+		// The older probes hire through the text panel; LAPTOP_STOCK turns to the player's laptop.
+		UseFullEngineCoopClientHiringPanel(true);
 		const int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
 		if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
 		{
@@ -4999,6 +5086,32 @@ private:
 				return;
 			}
 			ReplyDropInput(request, values, dropInputSequence_);
+			return;
+		}
+		if (operation == "LAPTOP_STOCK" || operation == "LAPTOP_UI")
+		{
+			if (!cursor.exhausted()) { ReplyError(request, "LAPTOP_STOCK and LAPTOP_UI take only a request id"); return; }
+			if (operation == "LAPTOP_STOCK") UseFullEngineCoopClientHiringPanel(false);
+			ReplyLaptopUi(request);
+			return;
+		}
+		if (operation == "LAPTOP_SITE" || operation == "LAPTOP_GO")
+		{
+			const bool site = operation == "LAPTOP_SITE";
+			std::string_view token;
+			std::uint64_t page = 0, index = 0;
+			if (!cursor.next(token) || !ParseInteger(token, page) ||
+				(!site && (!cursor.next(token) || !ParseInteger(token, index))) || !cursor.exhausted())
+				ReplyError(request, "LAPTOP_SITE takes a bookmark, LAPTOP_GO a page and an index");
+			else ReplyLaptopGo(request, site, page, index);
+			return;
+		}
+		if (operation == "LAPTOP_KEY")
+		{
+			std::string_view token;
+			std::uint64_t key = 0;
+			if (!cursor.next(token) || !ParseInteger(token, key) || !cursor.exhausted()) ReplyError(request, "LAPTOP_KEY takes a character");
+			else ReplyLaptopKey(request, key);
 			return;
 		}
 		if (operation == "CURSOR")

@@ -7,6 +7,7 @@
 	#include "WordWrap.h"
 	#include "Cursors.h"
 	#include "Soldier Profile.h"
+	#include "Soldier Profile Constants.h"
 	#include "stdio.h"
 	#include "Encrypted File.h"
 	#include "AimMembers.h"

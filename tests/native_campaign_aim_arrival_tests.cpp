@@ -644,6 +644,7 @@ void TestNativeArrival(bool dispatch)
 			std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
 		 std::to_string(std::random_device{}()));
 	WriteFixtureImage(root / "FACES/01.sti", 1);
+	WriteFixtureImage(root / "IMPFACES/01.sti", 1);
 	WriteFixtureImage(root / "ANIMS/S_MERC/S_WALK.STI", 8);
 	CHECK(InitializeMemoryManager(), "initialize native memory");
 	vfs_init::VfsConfig config;
@@ -924,6 +925,36 @@ void TestNativeArrival(bool dispatch)
 	{
 		for (int mode : {1, 2, 3, 4, 5, 6, 7}) run(7, mode);
 		for (auto days : {1u, 7u, 14u}) run(days, 8); // Wall 4: booked again, then lands once.
+		// The laptop hires at M.E.R.C. and I.M.P. too: a landing that is not from A.I.M. once
+		// stopped the server.
+		for (const UINT32 type : {UINT32{PROFILETYPE_MERC}, UINT32{PROFILETYPE_IMP}})
+		{
+			const INT32 contract = type == PROFILETYPE_MERC ? 1 : -1;
+			InitializeJa2CampaignClock(86400 + 8 * 3600);
+			NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector();
+			gMercProfiles[0].Type = type; gMercProfiles[0].bMercStatus = 0;
+			MERC_HIRE_STRUCT order{};
+			order.iTotalContractLength = contract; order.fUseLandingZoneForArrival = TRUE;
+			order.sSectorX = gsMercArriveSectorX; order.sSectorY = gsMercArriveSectorY;
+			if (type == PROFILETYPE_IMP) order.ubInsertionCode = INSERTION_CODE_ARRIVING_GAME;
+			order.uiTimeTillMercArrives = GetMercArrivalTimeOfDay();
+			CHECK(HireMerc(&order) == MERC_HIRE_OK, "stock's own hire for the other sites");
+			auto* const actor = FindSoldierByProfileID(0, TRUE);
+			const STRATEGICEVENT* const event = GetStrategicEventListHead();
+			CHECK(actor && event, "a merc is on the way");
+			if (!actor || !event) break;
+			const CampaignAimArrivalRequest request{event->id, GetJa2TacticalEntityId(*actor)};
+			InitializeJa2CampaignClock(order.uiTimeTillMercArrives * NUM_SEC_IN_MIN);
+			const auto result = ArriveAimMercChecked(request);
+			CHECK(result && result.landingX == 9 && result.landingY == 1 && result.group.valid() &&
+				actor->assignment().current() < ON_DUTY && actor->employment().totalLength() == contract,
+				"who was not hired at A.I.M. lands the same way");
+			if (!result) std::printf("landing error %u\n", static_cast<unsigned>(result.error));
+			if (actor->assignment().current() < ON_DUTY) CHECK(RemoveCharacterFromSquads(actor), "and leaves the squad again");
+			CHECK(TacticalActorLifecycle::destroy(*actor), "destroy the landed merc");
+			EmptyDialogueQueue(); GetJa2CampaignEventQueue().clear();
+		}
+		gMercProfiles[0].Type = PROFILETYPE_AIM;
 	}
 	if (dispatch)
 	{

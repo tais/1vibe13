@@ -163,13 +163,8 @@ void ReleaseCoopClientMirror() noexcept
 	catch (...) {}
 }
 
-bool CoopClientMirrorUntouched(CoopCampaignSection section) noexcept
+bool CoopClientMirrorSection(CoopCampaignSection section, std::vector<std::uint8_t>& bytes) noexcept
 {
-	try
-	{
-		std::vector<std::uint8_t> wanted, present;
-		return TheMirror().store.section(section, wanted) && CaptureCoopCampaignSection(section, present) &&
-			present == wanted;
-	}
+	try { return TheMirror().store.section(section, bytes); }
 	catch (...) { return false; }
 }

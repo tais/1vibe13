@@ -53,6 +53,8 @@
 
 #include <Multiplayer/CoopLaptopOrders.h>
 
+#include "coop_laptop_watch.h"
+
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 
@@ -531,6 +533,19 @@ void NothingHappensOnACopy(Fixture& fixture)
 	if (asked.reply) asked.reply(LaptopAnswer::Done, 5000);
 	CHECK(guiCurrentLaptopMode == LAPTOP_MODE_MERC && LaptopSaveInfo.sLastHiredMerc.iIdOfMerc == MercMerc &&
 		LaptopSaveInfo.sLastHiredMerc.uiArrivalTime == 5000, "with which stock's pages go on");
+
+	// The same comparison watches the installed game's client (full_engine_coop_installed_laptop.py).
+	const auto compare = [&](CoopCampaignSection section) {
+		return CompareLaptopCopy(section, before.sections[static_cast<std::size_t>(section)]);
+	};
+	LaptopSaveInfo.fVisitedBookmarkAlready[AIM_BOOKMARK] = TRUE;
+	pEmailList->fRead = TRUE;
+	const auto laptop = compare(CoopCampaignSection::Laptop), mail = compare(CoopCampaignSection::Mail);
+	CHECK(!laptop.campaign && laptop.visit && !mail.campaign && mail.visit == 1 && compare(CoopCampaignSection::Profiles).none() &&
+		LaptopSaveInfo.sLastHiredMerc.iIdOfMerc == MercMerc && pEmailList->fRead, "a visit leaves only its own marks");
+	--LaptopSaveInfo.iCurrentBalance;
+	++gMercProfiles[MercMerc].bMercStatus;
+	CHECK(compare(CoopCampaignSection::Laptop).campaign && compare(CoopCampaignSection::Profiles).campaign, "and more is seen");
 	gLaptopGate = {};
 }
 }

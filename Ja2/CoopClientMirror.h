@@ -4,6 +4,7 @@
 #include <Multiplayer/CoopCampaignSections.h>
 
 #include <cstdint>
+#include <vector>
 
 // The client's copy of the campaign (Multiplayer/CoopCampaignSections.h). It fills stock's own
 // data, so that stock's own screens can be shown: the laptop now, the shop and map
@@ -30,7 +31,7 @@ bool ReloadCoopClientMirror(CoopClientMirrorHold hold = nullptr) noexcept;
 // Stock's soldier table is empty again, as the rest of the client expects it.
 void ReleaseCoopClientMirror() noexcept;
 
-// True when stock's data of the section is byte for byte what the server last sent.
-bool CoopClientMirrorUntouched(CoopSession::CoopCampaignSection section) noexcept;
+// What the server last sent of a section, whole and unpacked; false = it is not here.
+bool CoopClientMirrorSection(CoopSession::CoopCampaignSection section, std::vector<std::uint8_t>& bytes) noexcept;
 
 #endif
