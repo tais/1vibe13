@@ -221,6 +221,7 @@ enum class FullEngineCoopClientRuntimeError : std::uint8_t
 	ReconnectCredentialLoadFailed,
 	ReconnectCredentialRestoreFailed,
 	ReconnectCredentialStorageFailed,
+	PlayerKeyFailed,
 	TransportConnectFailed,
 	LiveServerDescriptorMismatch,
 	CampaignSyncFailed,

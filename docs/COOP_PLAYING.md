@@ -68,7 +68,12 @@ players. The battle starts soon after the first player is in; whoever comes late
    quiet moment in your own turn, for at most two minutes, and saves the battle.
 2. The players close their game.
 3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
-   `--campaign-seed`. The players use the same command as before.
+   `--campaign-seed`. The players use the same command as before, with the same folder, and everybody gets their own
+   mercs back.
+
+Your folder says who you are. Keep it: with a new one you join as a new player, and take a share of the mercs again.
+Each player needs their own, never a copy of somebody else's: the server takes the copy for that player, and refuses it
+or puts one of the two out. Do not give yours to anybody, for whoever has it can take your place.
 
 In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
 for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.
@@ -83,7 +88,8 @@ the game.
 
 - **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
   press Alt+J. A merc you hire goes to the player with the fewest.
-- **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
+- **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back. The same goes for
+  a player who does not come back on another day: their mercs are on loan to whoever plays.
 - **When a player only walks away,** with the game still running, the other one waits a minute at most. Then a message
   says that D lets the absent player's interrupt pass, and a click on the time controls offers to take them over.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
@@ -173,5 +179,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).
+- **"This player is already in the game":** another game is running with the same co-op folder, or with a copy of it.
+  Give every player a folder of their own.
+- **"Player key unavailable":** the file `client-player-key.bin` in your co-op folder is damaged or readable by others.
+  Put a copy of it back if you have one. Without it you can only join as a new player: delete the file and start again.
 - **Something hangs or looks wrong:** note the time and what you did last, and copy the last 40 lines of the
   server's terminal. Report it on [GitHub](https://github.com/tais/1vibe13/issues).

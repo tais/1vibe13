@@ -13,6 +13,7 @@
 #include <new>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 #ifdef _WIN32
@@ -39,6 +40,8 @@ constexpr char RetiredReconnectCredentialFileName[] =
 	"client-reconnect-credential.retired";
 constexpr char ReconnectCredentialStagingFileName[] =
 	"client-reconnect-credential.staging";
+constexpr char PlayerKeyFileName[] = "client-player-key.bin";
+constexpr char PlayerKeyStagingFileName[] = "client-player-key.staging";
 constexpr char CheckpointAFileName[] = "checkpoint-a.sav";
 constexpr char CheckpointBFileName[] = "checkpoint-b.sav";
 constexpr char ProfileQuarantinePrefix[] = "profile.orphan.";
@@ -50,6 +53,11 @@ constexpr std::size_t ReconnectCredentialRecordBytes =
 	ReconnectCredentialPayloadBytes + 32;
 using ReconnectCredentialRecord =
 	std::array<std::uint8_t, ReconnectCredentialRecordBytes>;
+// "J2PK", version, two reserved bytes; the campaign; the key; their SHA-256.
+constexpr std::array<std::uint8_t, 8> PlayerKeyRecordHead = {'J', '2', 'P', 'K', 1, 0, 0, 0};
+constexpr std::size_t PlayerKeyPayloadBytes = PlayerKeyRecordHead.size() +
+	std::tuple_size<CoopCampaignIdentitySha256>::value + std::tuple_size<PlayerKey>::value;
+using PlayerKeyRecord = std::array<std::uint8_t, PlayerKeyPayloadBytes + 32>;
 
 const std::filesystem::path& EmptyPath() noexcept
 {
@@ -341,6 +349,32 @@ bool DecodeReconnectCredentialRecord(
 		return false;
 	bootstrap = decodedBootstrap;
 	credential = decodedCredential;
+	return true;
+}
+
+PlayerKeyRecord EncodePlayerKeyRecord(const CoopCampaignIdentitySha256& campaign,
+	const PlayerKey& key) noexcept
+{
+	PlayerKeyRecord record{};
+	auto output = std::copy(PlayerKeyRecordHead.begin(), PlayerKeyRecordHead.end(), record.begin());
+	output = std::copy(campaign.begin(), campaign.end(), output);
+	output = std::copy(key.begin(), key.end(), output);
+	Sha256 hasher;
+	hasher.update(record.data(), PlayerKeyPayloadBytes);
+	const DedicatedCampaignCheckpointSha256 digest = hasher.finish();
+	std::copy(digest.begin(), digest.end(), output);
+	return record;
+}
+
+bool DecodePlayerKeyRecord(const PlayerKeyRecord& record,
+	const CoopCampaignIdentitySha256& campaign, PlayerKey& key) noexcept
+{
+	PlayerKey decoded{};
+	std::copy(record.begin() + (PlayerKeyPayloadBytes - decoded.size()),
+		record.begin() + PlayerKeyPayloadBytes, decoded.begin());
+	// Another campaign's key, another version or a damaged byte all differ here.
+	if (IsZero(decoded) || EncodePlayerKeyRecord(campaign, decoded) != record) return false;
+	key = decoded;
 	return true;
 }
 
@@ -1198,7 +1232,8 @@ CampaignDirectoryScan ScanCampaignDirectory(
 			}
 			if (name == ReconnectCredentialFileName ||
 				name == RetiredReconnectCredentialFileName ||
-				name == ReconnectCredentialStagingFileName)
+				name == ReconnectCredentialStagingFileName ||
+				name == PlayerKeyFileName || name == PlayerKeyStagingFileName)
 			{
 				if (!SafeRegularPath(path))
 					return CampaignDirectoryScan::Unsafe;
@@ -1507,6 +1542,15 @@ FullEngineCoopClientCampaignScratch::prepare(
 		if (staleCredentialStaging == PrivateFileRemoveResult::Unsafe)
 			return FullEngineCoopClientCampaignScratchPrepareResult::UnsafeProfile;
 		if (staleCredentialStaging == PrivateFileRemoveResult::Failure)
+			return FullEngineCoopClientCampaignScratchPrepareResult::StorageFailure;
+		// A key is only ever used once its own file is in place, so what a
+		// stopped client left half written was nobody's.
+		const PrivateFileRemoveResult staleKeyStaging =
+			RemovePrivateFile(prepared->campaignDirectory,
+				prepared->backend.campaignDirectory(), PlayerKeyStagingFileName);
+		if (staleKeyStaging == PrivateFileRemoveResult::Unsafe)
+			return FullEngineCoopClientCampaignScratchPrepareResult::UnsafeProfile;
+		if (staleKeyStaging == PrivateFileRemoveResult::Failure)
 			return FullEngineCoopClientCampaignScratchPrepareResult::StorageFailure;
 
 		// This profile is only a passive VFS/load workspace. Once the complete
@@ -1828,6 +1872,73 @@ bool FullEngineCoopClientCampaignScratch::eraseStaleReconnectCredential()
 	if (removed == PrivateFileRemoveResult::Unsafe)
 		impl_->failStopped = true;
 	return false;
+}
+
+FullEngineCoopPlayerKeyResult
+FullEngineCoopClientCampaignScratch::loadOrCreatePlayerKey(PlayerKey& key,
+	bool (*random)(std::uint8_t* bytes, std::size_t size) noexcept) noexcept
+{
+	using Result = FullEngineCoopPlayerKeyResult;
+	if (!impl_ || !prepared() || impl_->failStopped || random == nullptr)
+		return Result::InvalidState;
+	const NativeDirectory directory = impl_->campaignDirectory;
+	const std::filesystem::path& campaign = impl_->backend.campaignDirectory();
+	const PrivateFileEntryState entry =
+		CredentialEntryState(directory, campaign, PlayerKeyFileName);
+	if (entry == PrivateFileEntryState::Unsafe)
+	{
+		impl_->failStopped = true;
+		return Result::UnsafeStorage;
+	}
+	if (entry == PrivateFileEntryState::Failure) return Result::StorageFailure;
+	PlayerKeyRecord record{};
+	NativeFileIdentity identity{};
+	std::uint64_t size = 0;
+	if (entry == PrivateFileEntryState::Safe)
+	{
+		bool created = false;
+		NativeFile file = OpenRelativeFile(directory, campaign,
+			PlayerKeyFileName, false, false, created);
+		const bool safe = file != InvalidNativeFile &&
+			SafePrivateCredentialFile(file) && CaptureIdentity(file, identity) &&
+			PathNamesIdentity(directory, campaign, PlayerKeyFileName, identity);
+		const bool sized = safe && NativeFileSize(file, size);
+		const bool read = sized && size == record.size() &&
+			ReadNativeAt(file, 0, record.data(), record.size());
+		const bool closed = file != InvalidNativeFile && CloseNativeFile(file);
+		if (!safe)
+		{
+			impl_->failStopped = true;
+			return Result::UnsafeStorage;
+		}
+		if (!sized || !closed) return Result::StorageFailure;
+		if (size != record.size()) return Result::CorruptRecord;
+		if (!read) return Result::StorageFailure;
+		return DecodePlayerKeyRecord(record, impl_->bootstrap.campaignIdentitySha256, key)
+			? Result::Ready : Result::CorruptRecord;
+	}
+
+	PlayerKey made{};
+	if (!random(made.data(), made.size()) || IsZero(made))
+		return Result::RandomSourceFailure;
+	record = EncodePlayerKeyRecord(impl_->bootstrap.campaignIdentitySha256, made);
+	NativeFile staging = CreateExclusivePrivateFile(
+		directory, campaign, PlayerKeyStagingFileName);
+	if (staging == InvalidNativeFile) return Result::StorageFailure;
+	bool written = CaptureIdentity(staging, identity) &&
+		WriteNativeAt(staging, 0, record.data(), record.size()) &&
+		TruncateNative(staging, record.size()) && SyncNativeFile(staging) &&
+		NativeFileSize(staging, size) && size == record.size() &&
+		SafePrivateCredentialFile(staging);
+	if (!CloseNativeFile(staging)) written = false;
+	if (!written || !ReplacePrivateFile(directory, campaign,
+		PlayerKeyStagingFileName, PlayerKeyFileName, identity))
+	{
+		(void)RemovePrivateFile(directory, campaign, PlayerKeyStagingFileName);
+		return Result::StorageFailure;
+	}
+	key = made;
+	return Result::Ready;
 }
 
 FullEngineCoopCampaignScratchBeginResult

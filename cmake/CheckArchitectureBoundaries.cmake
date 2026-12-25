@@ -5162,16 +5162,20 @@ require_ordered_fragments(coop_ownership_source
 # Playtest finding: the starter battle begins once the first player is ready,
 # so a second player arriving later owned nothing. A player's first deal with
 # mercs present seats them and gives them a fair share from whoever holds the
-# most; a seated player is never re-dealt (a full hand-over sticks).
+# most; a seated player is never re-dealt (a full hand-over sticks), except one
+# who never owned a merc: their share is still to come.
 require_ordered_fragments(coop_ownership_source
   "A player joining after the deal must take a fair share once, from whoever holds the most"
   "// 0. Seat players dealt for the first time with mercs present."
   "for (std::size_t p = 0; actorCount != 0 && p < peerCount; ++p)"
   "joining[p] = true;"
+  "const bool everyOwnerHere = std::all_of("
+  "seated[i].guest && p != peerCount && present[p] == 0)"
   "// 3. A joining player's fair share:"
   "if (!joining[p]) continue;"
   "if (present[most] <= present[p] + 1) break;"
   "if (owned != ownerCount && owners[owned].peerIdentity == peers[most])"
+  "// 4. Whoever owns a merc now has had their share, whatever they do with it."
   "owners_ = owners;"
   "seated_ = seated;")
 require_ordered_fragments(dedicated_live_runtime_source
@@ -53675,7 +53679,56 @@ require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carr
 file(READ "${SOURCE_ROOT}/Ja2/RuntimeSaveState.cpp" coop_saved_arrival_container)
 require_ordered_fragments(coop_saved_arrival_container "The pending decisions must be one optional, strictly decoded section"
   "EncodeDedicatedCoopArrivalSaveState(*prepared.arrivalState, bytes)" "container.find(DedicatedCoopArrivalSaveSection)"
-  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u))")
+  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u))")
+# 7.3: on another evening every player gets their own mercs back. The player's
+# computer keeps a key; the server works out a one-way identity from it, and the
+# save, which every client receives, holds that identity and never the key.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopAdmission.cpp" coop_player_key_registry)
+extract_brace_bounded_slice(coop_player_key_registry
+  "AdmissionRejectReason AdmissionRegistry::seat(const TransportPeer& sender,\n\tconst PlayerKey& key, const AdmissionCredentialAbandon* abandoned,\n\tTransportPeer* displaced, const PeerRecord*& seated) noexcept"
+  coop_player_key_seat "Cannot bound the seat a player key gets")
+require_ordered_fragments(coop_player_key_seat
+  "A player key must bring its own player back and never take a connected player's place"
+  "PlayerIdentityForKey(key)" "findRetiredCredential(player) != nullptr" "AdmissionRejectReason::CredentialRetired"
+  "if (known->bound && (known->credentialAcknowledged || displaced == nullptr))"
+  "return AdmissionRejectReason::PlayerAlreadyConnected;"
+  "issueUniqueCredential(identity, token," "known->identity = IsZero(player) ? identity : player;"
+  "known->token = token;" "known->bindingAcknowledged = false;")
+require_ordered_fragments(dedicated_live_retirement_admit_slice
+  "An ended credential must get in only by the key it belongs to"
+  "if (!ConstantTimeTokenEqual(peer->token, request.reconnectToken))"
+  "PlayerIdentityForKey(request.playerKey) != peer->identity)" "AdmissionRejectReason::InvalidReconnectToken"
+  "seat(sender, request.playerKey,")
+string(FIND "${coop_player_key_registry}" "playerKey =" coop_player_key_stored_at)
+if(NOT coop_player_key_stored_at EQUAL -1)
+  message(FATAL_ERROR "The admission registry must not keep a player's key")
+endif()
+foreach(coop_player_key_secret_file IN ITEMS "Ja2/DedicatedCoopRuntime.cpp" "Ja2/DedicatedCoopMercOwners.cpp"
+    "Ja2/DedicatedCoopMercOwners.h" "Ja2/DedicatedCoopMercOwnerSaveState.h" "Ja2/SaveLoadGame.cpp" "Ja2/RuntimeSaveState.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_player_key_secret_file}" coop_player_key_secret_source)
+  foreach(coop_player_key_secret_name IN ITEMS "PlayerKey" "playerKey")
+    string(FIND "${coop_player_key_secret_source}" "${coop_player_key_secret_name}" coop_player_key_secret_at)
+    if(NOT coop_player_key_secret_at EQUAL -1)
+      message(FATAL_ERROR "${coop_player_key_secret_file} must know players by identity, never by their key")
+    endif()
+  endforeach()
+endforeach()
+require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carry and restore whose merc is whose"
+  "if (!CaptureDedicatedCoopMercOwners(preparedRuntimeSave.mercOwnerState))"
+  "StageDedicatedCoopMercOwners(std::move(preparedRuntimeLoad.mercOwnerState));")
+require_ordered_fragments(coop_saved_arrival_container "The merc owners must be one optional, strictly decoded section"
+  "EncodeDedicatedCoopMercOwnerSaveState(*prepared.mercOwnerState, bytes)" "container.find(DedicatedCoopMercOwnerSaveSection)"
+  "DecodeDedicatedCoopMercOwnerSaveState(mercOwners->payload, state)" "(mercOwners ? 1u : 0u))")
+require_ordered_fragments(coop_saved_arrival_runtime
+  "A player who left for good must give up their mercs, and a resume must know the owners before it saves or admits anybody"
+  "actorOwnership.forget(identity);" "LoadDedicatedCampaignGame(state->activeSlot)"
+  "BindDedicatedCoopMercOwners(&impl_->actorOwnership);" "if (rosterCheckpointRequired && !impl_->checkpointNow(context, true))"
+  "if (!impl_->startAdmission()) return;" "BindDedicatedCoopMercOwners(nullptr);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_player_key_client)
+require_ordered_fragments(coop_player_key_client "The client must have its player key before it asks for a seat"
+  "impl_->scratch.loadOrCreatePlayerKey(" "&CoopSession::FillOsSecureRandomBytes" "client.playerKey = playerKey;"
+  "impl_->composition->client.configure(client)" "impl_->startTransport()")
+
 require_ordered_fragments(wall2_root_build "Every kind of pending decision must stay tested through a stop and a resume"
   "wilderness nonfinal multiple coordinate coordinate-together coordinate-alone battle bloodcats ambush deployment scout retreat concealed reinforcements retreat-action"
   "native_coop_arrival_saved_")

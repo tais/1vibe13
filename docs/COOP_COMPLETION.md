@@ -4228,16 +4228,9 @@ Installed evidence (`full_engine_coop_installed_hand_over.py`): in the starter
 battle a player selects a merc of theirs, presses Alt+J and Enter through the
 Screen; both clients then show it under the teammate's control and the other
 three where they were. Negative control: with the ledger change skipped the
-merc never moves and the probe fails. Not yet: a claim by the receiving side,
-and ownership across a resume (7.3).
-
-Ownership across a resume (7.3) is deferred: player identities are issued
-afresh in every admission session (`CoopAdmission`), and a client rejoining a
-new session gives up its old credential, so there is no stable player to
-record yet. It needs a player key that outlives a server session (an admission
-protocol change); the merc side would be keyed by profile, since entity
-incarnations change when a save is restored. Until then, players rebalance
-after a restart with J.
+merc never moves and the probe fails. Not yet: a claim by the receiving side.
+Ownership across a resume (7.3) came later; see "Everybody gets their own mercs
+back" at the end.
 
 ## Phase 4.1 evidence: a burst at a real enemy
 
@@ -14336,3 +14329,37 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
   than it holds. The pile now matches.
 - The mark of an old fall (`tryingToFall`) in a save made before 25 December refused orders and saves for good. A merc who
   is at rest no longer counts as falling.
+
+### Everybody gets their own mercs back (7.3)
+
+Whose merc is whose lived only in the server's memory. A new server process gave every player a new identity, so on
+another evening the mercs were dealt by number: the one who joined first got all of them, the other then took the last half.
+
+- The client makes a random key once per campaign and keeps it in its co-op folder (`client-player-key.bin`). It goes to
+  the server with every request to join. The server works out a public identity from it that cannot be turned back into
+  the key, and keeps, saves and shows only that.
+- The save has a new optional section `OWNR`: the players who had a merc of their own, and per merc whose they are. A resume
+  puts this into the ownership ledger before the first save and before anybody can join.
+- A player who comes back is not new: they get their own mercs and take no share of anybody else's, also when they gave
+  most of theirs away with Alt+J. Who does not come back locks nothing, their mercs are on loan as after a drop.
+- An unknown key, or none, is a new player with a fair share as before. They now take mercs on loan first, so
+  nobody who is here gives up their own for a player who is away.
+- Whoever joined but never got a merc of their own, only loans or nothing because one merc cannot be split, still has
+  that share coming: they take it once they lead nobody and every owner is there, or on another evening as a new
+  player. Before, the owner's return left them with nobody for good.
+- A connected player's place cannot be taken with the key: "this player is already in the game; every player needs a
+  co-op folder of their own". A player who is away gets their seat back with it, also when the credential was lost.
+  That ends the credential from before: of two people with copies of one folder, the one who is in the game stays, and
+  the other cannot put them out with what they got earlier. Only a copy of the whole folder made during that same
+  server run holds the present credential, and moves the connection as it always did.
+- Whoever leaves the campaign for good with Alt+X gives their mercs up: who leads one keeps them, the others are dealt.
+- A campaign saved before this and a folder without a key go on as before; the first new save has the section.
+
+Written but not run on the installed game yet: `full_engine_coop_installed_battle_resume.py --own-mercs`. One player gives
+a merc to the other, which makes a split of one to three that no fresh deal makes; the server stops and resumes, and
+everybody must have exactly their own mercs. It also looks for the players' keys in the server's files and logs.
+
+Tests: `coop_session_protocol` (the key, the derivation, who gets which seat), `full_engine_coop_admission_listener` (a
+copied key over a real connection), `full_engine_coop_client`, `full_engine_coop_client_campaign_scratch` (the key
+file), `coop_actor_assignment_policy` (another evening, a new player, a borrower's share, leaving, the section's bytes),
+`ja2_headless` (the section in a save file) and `native_coop_arrival_battle` (the native team and vehicles).

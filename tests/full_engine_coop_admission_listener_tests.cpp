@@ -1,4 +1,5 @@
 #include "FullEngineCoopAdmissionListener.h"
+#include "CoopAdmission.h"
 #include "CoopCampaignStatus.h"
 #include "CoopCampaignGroups.h"
 #include "CoopCampaignMap.h"
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <tuple>
 #include <vector>
 
 using namespace CoopSession;
@@ -151,12 +153,14 @@ FullEngineCoopAdmissionListenerConfiguration ListenerConfiguration(
 }
 
 AdmissionRequestBytes FirstJoinBytes(
-	const AuthorityConfiguration& configuration)
+	const AuthorityConfiguration& configuration,
+	const PlayerKey& playerKey = {})
 {
 	AdmissionRequest request;
 	request.sessionEpoch = configuration.sessionEpoch;
 	request.runtimeFingerprint = configuration.runtimeFingerprint;
 	request.contentManifestSha256 = configuration.contentManifestSha256;
+	request.playerKey = playerKey;
 	AdmissionRequestBytes bytes{};
 	CHECK(EncodeAdmissionRequest(request, bytes),
 		"listener test request encodes");
@@ -783,37 +787,42 @@ void TestLostAckCredentialAbandonRetry()
 		"one transport cannot renew an unused abandonment offer");
 	DestroyClient(repeated);
 
-	LiveClient mismatched;
-	CHECK(StartClient(mismatched, configuration.endpoint.port),
-		"mismatched-abandon client reconnects");
-	CHECK(PumpManyUntil(listener, {&mismatched}, [&] {
-		return mismatched.events.connected && mismatched.hello.count == 1 &&
-			mismatched.campaignBootstrap.count == 1;
-	}), "mismatched-abandon client receives hello");
-	CHECK(mismatched.peer->SendMessage(CoopAdmissionRequestMessageName,
-		reconnect.data(), reconnect.size(), mismatched.events.server, false),
-		"stale reconnect credential sends");
-	CHECK(PumpManyUntil(listener, {&mismatched}, [&] {
-		return mismatched.response.count == 1;
-	}), "stale reconnect receives explicit response");
-	AdmissionResponse unknown;
-	CHECK(DecodeLatestResponse(mismatched, unknown) &&
-		unknown.rejectReason == AdmissionRejectReason::UnknownPeer &&
-		unknown.peerIdentity == lostCredential.peerIdentity &&
-		!mismatched.events.disconnected,
-		"exact UnknownPeer offer does not consume the rejection budget");
-	AdmissionCredentialAbandonBytes wrongAbandon = exactAbandon;
-	wrongAbandon.back() ^= 1;
-	CHECK(mismatched.peer->SendMessage(
-		CoopAdmissionCredentialAbandonMessageName,
-		wrongAbandon.data(), wrongAbandon.size(),
-		mismatched.events.server, false),
-		"mismatched abandonment echo sends");
-	CHECK(PumpManyUntil(listener, {&mismatched}, [&] {
-		return mismatched.events.disconnected;
-	}) && ingress.admittedPeerCount() == 0,
-		"mismatched abandonment consumes its one-shot permit without issuing");
-	DestroyClient(mismatched);
+	// The bearer or, since 7.3, the player key: neither may differ from the offer.
+	for (const std::size_t changed : {exactAbandon.size() - std::tuple_size<PlayerKey>::value - 1,
+		exactAbandon.size() - 1})
+	{
+		LiveClient mismatched;
+		CHECK(StartClient(mismatched, configuration.endpoint.port),
+			"mismatched-abandon client reconnects");
+		CHECK(PumpManyUntil(listener, {&mismatched}, [&] {
+			return mismatched.events.connected && mismatched.hello.count == 1 &&
+				mismatched.campaignBootstrap.count == 1;
+		}), "mismatched-abandon client receives hello");
+		CHECK(mismatched.peer->SendMessage(CoopAdmissionRequestMessageName,
+			reconnect.data(), reconnect.size(), mismatched.events.server, false),
+			"stale reconnect credential sends");
+		CHECK(PumpManyUntil(listener, {&mismatched}, [&] {
+			return mismatched.response.count == 1;
+		}), "stale reconnect receives explicit response");
+		AdmissionResponse unknown;
+		CHECK(DecodeLatestResponse(mismatched, unknown) &&
+			unknown.rejectReason == AdmissionRejectReason::UnknownPeer &&
+			unknown.peerIdentity == lostCredential.peerIdentity &&
+			!mismatched.events.disconnected,
+			"exact UnknownPeer offer does not consume the rejection budget");
+		AdmissionCredentialAbandonBytes wrongAbandon = exactAbandon;
+		wrongAbandon[changed] ^= 1;
+		CHECK(mismatched.peer->SendMessage(
+			CoopAdmissionCredentialAbandonMessageName,
+			wrongAbandon.data(), wrongAbandon.size(),
+			mismatched.events.server, false),
+			"mismatched abandonment echo sends");
+		CHECK(PumpManyUntil(listener, {&mismatched}, [&] {
+			return mismatched.events.disconnected;
+		}) && ingress.admittedPeerCount() == 0,
+			"mismatched abandonment consumes its one-shot permit without issuing");
+		DestroyClient(mismatched);
+	}
 
 	LiveClient recovered;
 	CHECK(StartClient(recovered, configuration.endpoint.port),
@@ -2288,6 +2297,56 @@ void TestReconnectDisplacesLiveTransport()
 	listener.stop(0);
 }
 
+// 7.3: a co-op folder copied to another computer brings its key along.
+void TestCopiedPlayerKeyTakesNobodysPlace()
+{
+	SequentialTokenSource tokens;
+	RejectingExecutionSink sink;
+	FullEngineCoopIngress ingress(tokens, sink);
+	FullEngineCoopAdmissionListener listener(ingress);
+	const AuthorityConfiguration authority = Authority(0x4404);
+	CHECK(ingress.beginAdmissionSession(authority) == FullEngineCoopStartResult::Success, "player-key session starts");
+	FullEngineCoopAdmissionListenerConfiguration configuration = ListenerConfiguration(authority);
+	configuration.maximumConnections = 2;
+	CHECK(StartListenerOnLoopback(listener, configuration), "player-key listener starts");
+	PlayerKey key{};
+	key.fill(0x5a);
+	const AdmissionRequestBytes join = FirstJoinBytes(authority, key);
+	const auto ask = [&](LiveClient& client, std::vector<LiveClient*> others, AdmissionResponse& response) {
+		CHECK(StartClient(client, configuration.endpoint.port), "a keyed client connects");
+		others.push_back(&client);
+		const auto pump = [&](auto done) { return PumpManyUntil(listener, others, done); };
+		CHECK(pump([&] { return client.events.connected && client.hello.count == 1 &&
+			client.campaignBootstrap.count == 1; }), "a keyed client receives hello");
+		CHECK(client.peer->SendMessage(CoopAdmissionRequestMessageName, join.data(), join.size(),
+			client.events.server, false) && pump([&] { return client.response.count == 1; }) &&
+			DecodeLatestResponse(client, response), "a keyed client is answered");
+	};
+
+	LiveClient player, copy, back;
+	AdmissionResponse seat, refused, again;
+	ask(player, {}, seat);
+	CHECK(seat.admitted() && seat.peerIdentity == PlayerIdentityForKey(key) && SendAck(player, seat) &&
+		PumpManyUntil(listener, {&player}, [&] { return listener.authenticatedPeerCount() == 1; }),
+		"the player is seated under the identity of their key");
+	ask(copy, {&player}, refused);
+	CHECK(refused.rejectReason == AdmissionRejectReason::PlayerAlreadyConnected && !player.events.disconnected &&
+		listener.authenticatedPeerCount() == 1 && ingress.admittedPeerCount() == 1,
+		"the copy is told why, and the player notices nothing");
+	DestroyClient(copy);
+	player.peer->Shutdown(20);
+	CHECK(PumpManyUntil(listener, {&player}, [&] { return ingress.boundPeerCount() == 0; }) &&
+		ingress.admittedPeerCount() == 1, "the player goes away and keeps the seat");
+	DestroyClient(player);
+	ask(back, {}, again);
+	CHECK(again.admitted() && again.peerIdentity == seat.peerIdentity &&
+		again.reconnectToken != seat.reconnectToken && SendAck(back, again) &&
+		PumpManyUntil(listener, {&back}, [&] { return listener.authenticatedPeerCount() == 1; }) &&
+		ingress.admittedPeerCount() == 1, "the same key gives the seat back without a credential");
+	DestroyClient(back);
+	listener.stop(0);
+}
+
 void TestHandshakeDeadlineAndRejectionBudget()
 {
 	{
@@ -2463,6 +2522,7 @@ int main()
 	TestTacticalOutboundHighWaterFailsClosed();
 	TestHelloPrecedesPresendRequest();
 	TestReconnectDisplacesLiveTransport();
+	TestCopiedPlayerKeyTakesNobodysPlace();
 	TestHandshakeDeadlineAndRejectionBudget();
 	TestStopDefersAcrossActiveHandler();
 	SDL_Quit();

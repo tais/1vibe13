@@ -52,6 +52,7 @@ AdmissionCredentialAbandon AbandonmentFor(
 	abandonment.contentManifestSha256 = request.contentManifestSha256;
 	abandonment.peerIdentity = request.peerIdentity;
 	abandonment.reconnectToken = request.reconnectToken;
+	abandonment.playerKey = request.playerKey;
 	return abandonment;
 }
 
@@ -63,7 +64,8 @@ bool SameAbandonment(const AdmissionCredentialAbandon& left,
 		left.runtimeFingerprint == right.runtimeFingerprint &&
 		left.contentManifestSha256 == right.contentManifestSha256 &&
 		left.peerIdentity == right.peerIdentity &&
-		left.reconnectToken == right.reconnectToken;
+		left.reconnectToken == right.reconnectToken &&
+		left.playerKey == right.playerKey;
 }
 
 bool ValidOutboundMessage(

@@ -176,6 +176,46 @@ bool CoopActorOwnershipLedger::handOver(const TacticalEntityId& actor, const Pee
 	return false;
 }
 
+void CoopActorOwnershipLedger::restorePlayer(const PeerIdentity& player) noexcept
+{
+	if (player == PeerIdentity{} || seatedCount_ == seated_.size()) return;
+	for (std::size_t i = 0; i < seatedCount_; ++i)
+		if (seated_[i].player == player) return;
+	seated_[seatedCount_++] = {player, false};
+}
+
+bool CoopActorOwnershipLedger::restoreOwner(const TacticalEntityId& actor, const PeerIdentity& owner) noexcept
+{
+	if (!actor.valid() || owner == PeerIdentity{} || ownerCount_ == owners_.size() || ownerOf(actor)) return false;
+	owners_[ownerCount_++] = {actor, owner};
+	return true;
+}
+
+void CoopActorOwnershipLedger::forget(const PeerIdentity& player) noexcept
+{
+	std::size_t kept = 0;
+	for (std::size_t i = 0; i < ownerCount_; ++i)
+	{
+		auto row = owners_[i];
+		if (row.peerIdentity == player)
+		{
+			std::size_t lent = 0;
+			while (lent < lendCount_ && lends_[lent].actor != row.actor) ++lent;
+			if (lent == lendCount_) continue;
+			row.peerIdentity = lends_[lent].peerIdentity;
+			std::move(lends_.begin() + lent + 1, lends_.begin() + lendCount_, lends_.begin() + lent);
+			--lendCount_;
+			// A teammate can hand a borrowed merc back to their owner.
+			if (row.peerIdentity == player) continue;
+		}
+		owners_[kept++] = row;
+	}
+	ownerCount_ = kept;
+	const auto end = seated_.begin() + seatedCount_;
+	seatedCount_ = static_cast<std::size_t>(std::remove_if(seated_.begin(), end,
+		[&](const Seat& seat) { return seat.player == player; }) - seated_.begin());
+}
+
 const PeerIdentity* CoopActorOwnershipLedger::ownerOf(const TacticalEntityId& actor) const noexcept
 {
 	for (std::size_t i = 0; i < ownerCount_; ++i)
@@ -227,19 +267,19 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 	std::array<bool, MaximumCoopTacticalSessionPeers> joining{};
 	for (std::size_t p = 0; actorCount != 0 && p < peerCount; ++p)
 	{
-		if (std::find(seated.begin(), seated.begin() + seatedCount, peers[p]) != seated.begin() + seatedCount)
-			continue;
+		if (std::any_of(seated.begin(), seated.begin() + seatedCount,
+			[&](const Seat& seat) { return seat.player == peers[p]; })) continue;
 		joining[p] = true;
 		if (seatedCount == seated.size())
 		{
 			// Full: forget the seat of a player who is not in this world.
 			const auto stale = std::find_if(seated.begin(), seated.begin() + seatedCount,
-				[&](const PeerIdentity& peer) { return participant(peer) == peerCount; });
+				[&](const Seat& seat) { return participant(seat.player) == peerCount; });
 			if (stale == seated.begin() + seatedCount) return CoopActorAssignmentPolicyResult::CapacityReached;
 			std::move(stale + 1, seated.begin() + seatedCount, stale);
 			--seatedCount;
 		}
-		seated[seatedCount++] = peers[p];
+		seated[seatedCount++] = {peers[p], true};
 	}
 	std::array<std::size_t, MaximumCoopTacticalSessionPeers> present{};
 	std::array<std::size_t, MaximumCoopTacticalAssignments> dealt{};
@@ -292,10 +332,18 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 		}
 		owners[ownerCount++] = {actors[a], peers[fewest]};
 	}
+	// Who joined earlier but never got a merc of their own, only loans that went
+	// back or nothing at all, joins now. Not while an owner is away: then there
+	// is a merc to borrow, here or in another sector.
+	const bool everyOwnerHere = std::all_of(owners.begin(), owners.begin() + ownerCount,
+		[&](const CoopTacticalActorAssignment& row) { return participant(row.peerIdentity) != peerCount; });
+	for (std::size_t i = 0; actorCount != 0 && everyOwnerHere && i < seatedCount; ++i)
+		if (const std::size_t p = participant(seated[i].player); seated[i].guest && p != peerCount && present[p] == 0)
+			joining[p] = true;
 	// 3. A joining player's fair share: the last mercs of whoever holds the
-	// most move to them (an owned merc changes owner, a lent one its lend)
-	// until no one holds more than one above them. On a first deal step 2 is
-	// already that balanced, so nothing moves.
+	// most, those on loan first, move to them (an owned merc changes owner, a
+	// lent one its lend) until no one holds more than one above them. On a
+	// first deal step 2 is already that balanced, so nothing moves.
 	std::size_t shared = 0;
 	for (std::size_t p = 0; p < peerCount; ++p)
 	{
@@ -307,7 +355,15 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 				if (present[q] > present[most]) most = q;
 			if (present[most] <= present[p] + 1) break;
 			std::size_t a = actorCount;
-			while (dealt[--a] != most) {}
+			for (std::size_t i = actorCount; i-- != 0;)
+			{
+				if (dealt[i] != most) continue;
+				if (a == actorCount) a = i;
+				const std::size_t whose = find(owners, ownerCount, actors[i]);
+				if (whose == ownerCount || owners[whose].peerIdentity == peers[most]) continue;
+				a = i;
+				break;
+			}
 			dealt[a] = p;
 			--present[most];
 			++present[p];
@@ -322,6 +378,11 @@ CoopActorAssignmentPolicyResult CoopActorOwnershipLedger::assign(
 			}
 		}
 	}
+	// 4. Whoever owns a merc now has had their share, whatever they do with it.
+	for (std::size_t i = 0; i < seatedCount; ++i)
+		if (seated[i].guest)
+			seated[i].guest = std::none_of(owners.begin(), owners.begin() + ownerCount,
+				[&](const CoopTacticalActorAssignment& row) { return row.peerIdentity == seated[i].player; });
 	for (std::size_t a = 0; a < actorCount; ++a)
 		staged[a] = {actors[a], peers[dealt[a]]};
 	owners_ = owners;

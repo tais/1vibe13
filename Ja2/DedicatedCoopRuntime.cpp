@@ -4,6 +4,7 @@
 #include "types.h"
 #include "GameVersion.h"
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopTravel.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
@@ -2580,6 +2581,9 @@ struct DedicatedCoopRuntime::Impl
 			worldParticipants[index] = CoopSession::PeerIdentity{};
 		worldParticipantCount = output;
 		worldParticipantsSelected = output != 0;
+		// They left for good, so their mercs wait for nobody: not in this world,
+		// and not in the next save.
+		actorOwnership.forget(identity);
 
 		// The replication layer has already removed the retired peer's assignments.
 		// Force the next committed publication to deterministically redistribute the
@@ -4271,6 +4275,10 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				SetPendingNewScreen(MAP_SCREEN);
 			}
 		}
+		// Every save from here on, also the one just below, knows whose merc is
+		// whose; a resumed campaign's save gives them back first (7.3).
+		impl_->actorOwnership.clear();
+		BindDedicatedCoopMercOwners(&impl_->actorOwnership);
 		// A battle checkpoint is an established campaign by construction (it was
 		// saved from a running co-op battle); the classifier's worldless rule is
 		// the strategic resume's.
@@ -5354,6 +5362,7 @@ void DedicatedCoopRuntime::close() noexcept
 {
 	if (!impl_) return;
 	UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);
+	BindDedicatedCoopMercOwners(nullptr);
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);
