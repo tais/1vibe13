@@ -2626,10 +2626,13 @@ void TestTrappedItemsAskBeforeTheyAreTouched()
 	CHECK(yes && yes.actor == (TacticalEntityId{1,1}) && answer && answer->grid == feet &&
 		answer->item == (TacticalWorldItemId{30,7}) && answer->answer == CoopSession::TrapAnswerDisarm &&
 		!controller.trapQuestion(view), "YES has the merc disarm that item, once");
-	CHECK(controller.pickUpAtFeet(view, feet), "the next click is for the next item there");
 	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view),
 		"a click on an item with a known trap asks and sends nothing");
 	CHECK(!controller.answerTrapQuestion(view, false) && !controller.trapQuestion(view), "NO leaves it where it lies");
+	const auto below = controller.pickUpAtFeet(view, feet);
+	const auto* under = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&below.payload);
+	CHECK(below && under && under->item == (TacticalWorldItemId{31,8}) && !controller.trapQuestion(view),
+		"and the next click is for what lies under it");
 	++fixture.first.inventoryRevision;
 	view = fixture.view();
 	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view), "it can be asked again");

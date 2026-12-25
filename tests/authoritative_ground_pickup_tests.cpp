@@ -1451,6 +1451,11 @@ int main(int argc, char** argv)
 				furnish(Table);
 				stand(beside(NORTH));
 				const auto mine = bury();
+				MoveToGridCommand walk{};
+				stand(table - 4);
+				CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == Ready::Refused,
+					"nobody walks up to a mine nobody has found");
+				stand(beside(NORTH));
 				CHECK(FindWorldItemForBombInGridNo(table, FIRST_LEVEL) == static_cast<INT32>(mine.slot) &&
 					ready(table, {}, AuthoritativeTrapDisarm) == Ready::Refused && look() && seen.minesInReach == 0 &&
 					seen.nearbyLoot.empty(), "a mine nobody has found is on no client and cannot be asked for");
@@ -1460,6 +1465,11 @@ int main(int argc, char** argv)
 				flag();
 				CHECK(look() && seen.minesInReach == (1u << static_cast<unsigned>(CoopSession::CoopGroundReach::South)),
 					"the flag does, and the merc north of it can work on it");
+				stand(table - 4);
+				CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == Ready::Ready &&
+					walk.destinationGrid == beside(WEST) && ready(table, {}, AuthoritativeTrapDisarm) == Ready::Refused,
+					"from farther away they walk up beside it first");
+				stand(beside(NORTH));
 				CHECK(ready(table, mine, AuthoritativeTrapDisarm) == Ready::Refused, "a mine is no item that lies there");
 				CHECK(ready(table, {}, AuthoritativeTrapInspect) == Ready::Ready && order.item == mine && order.mine &&
 					ready(table, {}, AuthoritativeTrapBlowUp) == Ready::Ready, "stock's other answers are there too");
