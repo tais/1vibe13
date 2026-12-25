@@ -11,6 +11,7 @@
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientViewLevel.h"
+#include "CoopClientMercRecords.h"
 
 #include "GameSettings.h"
 #include "Interface.h"
@@ -225,7 +226,10 @@ public:
 					doorResult);
 			return false;
 		}
+		// What the mercs carry and their loaded faces go from the old soldiers to the new.
+		GetCoopClientMercRecords().undress();
 		const auto result = actors_.materialize(snapshot);
+		GetCoopClientMercRecords().dress();
 		if (result !=
 			FullEngineCoopClientPresentationActorProxyResult::Success)
 		{
@@ -315,6 +319,7 @@ public:
 		viewLevel_.reset();
 		playAreaHeight_ = 0;
 		applyViewLevel();
+		GetCoopClientMercRecords().undress();
 		actors_.teardown();
 		geometry_.teardown();
 		if (optionCaptured_)

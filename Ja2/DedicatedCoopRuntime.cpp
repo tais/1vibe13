@@ -1450,6 +1450,15 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		if (view.strategic)
+		{
+			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+			const auto last = ready.begin() + tactical->server.campaignReadyPeers(ready);
+			const auto& team = campaignTeamLedger.value();
+			for (std::size_t i = 0; i < team.memberCount; ++i)
+				if (const auto* owner = actorOwnership.ownerOf(team.members[i].actor); owner && std::find(ready.begin(), last, *owner) != last)
+					view.owners.push_back({team.members[i].actor, *owner});
+		}
 		if (!view.tactical) return view;
 		view.securedSector = starterMission == StarterMissionState::PeacefulTactical ? securedSector : 0;
 		const TacticalWorldPublicationView world = GetJa2TacticalWorldObserverService().latest();
