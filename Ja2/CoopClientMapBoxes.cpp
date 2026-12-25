@@ -56,7 +56,7 @@ Opening Panel;
 CoopClientAutoResolve AutoResolve;
 
 // The chapter's pages as they last came.
-std::uint64_t PagesSeen = UINT64_MAX;
+std::uint64_t PagesSeen = UINT64_MAX, PagesSession = 0;
 bool HaveGear = false, HaveUpdate = false, HaveMap = false;
 CoopMapGearQuestion Gear;
 CoopMapUpdateBox Update;
@@ -400,6 +400,15 @@ void FollowCoopClientMapBoxes() noexcept
 		PagesSeen = changes;
 		std::vector<CoopMapNotice> notices;
 		const CoopBookPage* const page = CoopClientBookPage(CoopBookChapter::MapBoxes, CoopMapBoxesPageNumber(CoopMapBoxesPage::Notices));
+		if (page && page->sessionEpoch != PagesSession)
+		{
+			// A server that was started again counts its boxes from one again.
+			PagesSession = page->sessionEpoch;
+			GearAnswered.again();
+			UpdateAnswered.again();
+			Ends.reset();
+			BeepedFor = 0;
+		}
 		if (page && ReadCoopMapNotices(page->bytes, notices))
 			Told.follow(page->sessionEpoch, notices, FullEngineCoopClientMessageClock());
 		else Told.lost();

@@ -16,6 +16,7 @@
 #include "Overhead.h"
 #include "Queen Command.h"
 #include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
 #include "Strategic Movement.h"
 #include "TacticalActor.h"

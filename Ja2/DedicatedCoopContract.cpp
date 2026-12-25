@@ -10,6 +10,7 @@
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "Game Clock.h"
+#include "GameSettings.h"
 #include "LaptopSave.h"
 #include "history.h"
 #include "Overhead.h"
