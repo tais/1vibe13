@@ -68,7 +68,6 @@
 #include "TacticalActorDamageResolution.h"
 #include "World Items.h"
 #include "Items.h"
-#include "Structure.h"
 #include "Tactical Placement GUI.h"
 #include "Overhead.h"
 #include "PATHAI.H"
