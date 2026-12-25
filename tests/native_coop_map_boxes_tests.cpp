@@ -64,7 +64,13 @@ using namespace CoopSession;
 namespace
 {
 int failures = 0;
-#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+void Check(int line, bool passed, const char* what)
+{
+	if (passed) return;
+	++failures;
+	std::printf("FAIL %d: %s\n", line, what);
+}
+#define CHECK(...) Check(__LINE__, __VA_ARGS__)
 using Outcome = CoopBookOutcome;
 using Bytes = std::vector<std::uint8_t>;
 
