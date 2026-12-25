@@ -2,6 +2,8 @@
 
 #include "FullEngineCoopClientMapBoxes.h"
 
+#include <algorithm>
+
 static_assert(FullEngineCoopClientMapAssignMostLines <= FullEngineCoopClientMapPopup::MostLines,
 	"a squad box listing every squad fits a popup box");
 
@@ -52,8 +54,8 @@ void RenderMessage(FullEngineCoopClientMapMessage& box, FullEngineCoopClientMapA
 	record.messageWidth = drawn.width;
 	record.messageHeight = drawn.height;
 	record.buttonCount = drawn.buttonCount;
-	record.buttonX = drawn.buttonX;
-	record.buttonY = drawn.buttonY;
+	std::copy_n(drawn.buttonX.begin(), record.buttonX.size(), record.buttonX.begin());
+	std::copy_n(drawn.buttonY.begin(), record.buttonY.size(), record.buttonY.begin());
 	record.buttonWidth = drawn.buttonWidth;
 	record.buttonHeight = drawn.buttonHeight;
 	record.pressed = drawn.pressed;

@@ -5929,6 +5929,7 @@ require_ordered_fragments(coop_contract_source
   "DedicatedCoopContractCode DismissDedicatedCoopMerc("
   "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
+  "ResentEarlyFiring(merc);"
   "merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;"
   "? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : last;"
   "HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());"
@@ -7921,7 +7922,7 @@ require_ordered_fragments(coop_map_boxes_source
   "drawn_.lineHeight = static_cast<std::int32_t>(GetLineSpace(box_)) + GetFontHeight(GetBoxFont(box_));")
 require_ordered_fragments(coop_map_boxes_source
   "The client's map messages must be stock's basic message box, centred as DoMapMessageBox centres it (in tactical as DoMessageBox without a rect, 11.24), with stock's buttons"
-  "const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,"
+  "const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message.data(),"
   "MessageDefaultWidth, 40, 10, 30, &width, &height);"
   "const std::int32_t left = view->wholeScreen ? 0 : xResOffset;"
   "const std::int32_t right = view->wholeScreen ? SCREEN_WIDTH : SCREEN_WIDTH - xResOffset;"
@@ -7929,8 +7930,8 @@ require_ordered_fragments(coop_map_boxes_source
   "const std::int32_t bottom = view->wholeScreen ? SCREEN_HEIGHT :"
   "INV_INTERFACE_START_Y > top ? INV_INTERFACE_START_Y : SCREEN_HEIGHT;"
   "if (!RenderMercPopUpBoxFromIndex(box_, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))"
-  "const std::int32_t row = count * ButtonWidth + (count - 1) * ButtonGap;"
-  "const std::int32_t buttonY = height_ - ButtonHeight - 10;")
+  "const std::int32_t buttonY = height_ - ButtonHeight - 10;"
+  "drawn_.buttonX[button] = x + FullEngineCoopClientMapMessageButtonX(width_, count, button);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapContractPanel.cpp" coop_map_contract_panel_raw)
 strip_cxx_comments(coop_map_contract_panel_raw coop_map_contract_panel_source)
 require_ordered_fragments(coop_map_contract_panel_source
@@ -10566,7 +10567,7 @@ strip_cxx_comments(coop_map_boxes_server_source coop_map_boxes_server_code)
 require_ordered_fragments(coop_map_boxes_server_code
   "The server must take one answer to a map box, from whoever may give it, and never let time run under a battle"
   "return DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();"
-  "bool AskDedicatedCoopLeavingGear(TacticalActor* merc) noexcept"
+  "bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept"
   "if (!Serving() || IsJa2TacticalWorldLoaded() || !merc) return false;"
   "CoopBookAnswer AnswerDedicatedCoopUpdateBox("
   "if (state.updates.empty() || state.updates.front().box.number != number) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
@@ -10575,14 +10576,23 @@ require_ordered_fragments(coop_map_boxes_server_code
   "CoopBookAnswer AnswerDedicatedCoopLeavingGear("
   "if (Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "if (found == state.gear.end() || !AskedOf(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
-  "if (dropOff && place != now.dropOff) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (!now.rehire) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (answer.place != (dropOff ? now.dropOff : now.here)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
   "state.gear.erase(found);"
   "DismissDedicatedCoopMerc(row.merc,")
 file(READ "${SOURCE_ROOT}/Strategic/Merc Contract.cpp" coop_map_boxes_contract_source)
 require_ordered_fragments(coop_map_boxes_contract_source
   "A merc who leaves on the map must have their owner asked about the gear, in stock's own words"
-  "if (AskDedicatedCoopLeavingGear(pSoldier))"
-  "if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2 ) )")
+  "if (AskDedicatedCoopLeavingGear(pSoldier, fAddRehireButton != FALSE))"
+  "if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2, fAddRehireButton != FALSE ) )")
+file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface.cpp" coop_map_boxes_update_source)
+require_ordered_fragments(coop_map_boxes_update_source
+  "Every merc of stock's update box must reach the players, also after a name the server's log cannot write"
+  "static void SkipUpdateBoxForDedicatedCoop()"
+  "AddDedicatedCoopUpdateMerc(*merc);"
+  "if (written < 0 || static_cast<size_t>(written) >= sizeof(names) - used) names[used] = '\\0';"
+  "ShowDedicatedCoopUpdateBox(iReasonForSoldierUpDate);"
+  "StopTimeCompression();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_boxes_screen_source)
 strip_cxx_comments(coop_map_boxes_screen_source coop_map_boxes_screen_code)
 require_ordered_fragments(coop_map_boxes_screen_code

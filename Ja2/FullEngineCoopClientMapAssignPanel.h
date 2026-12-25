@@ -75,7 +75,8 @@ struct FullEngineCoopClientMapAssignDrawn
 	std::size_t buttonCount = 0;
 	std::array<std::int32_t, 2> buttonX{}, buttonY{};
 	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
-	std::array<wchar_t, 160> text{};
+	// All of the longest box: an invasion, how it ended and what is lost with the sector.
+	std::array<wchar_t, 640> text{};
 	// The buttons' words, OK or YES first (S4c: Continue and Stop).
 	std::array<std::array<wchar_t, 24>, 2> labels{};
 };

@@ -70,10 +70,12 @@ private:
 	FullEngineCoopClientMapPopupDrawn drawn_;
 };
 
+inline constexpr std::size_t FullEngineCoopClientMapMessageButtons = 3;
 struct FullEngineCoopClientMapMessageView
 {
 	const wchar_t* text = nullptr;               // the message
-	std::array<const wchar_t*, 2> buttons{};     // OK alone, or YES and NO
+	// OK alone, YES and NO, or two places and Rehire (MSG_BOX_FLAG_GENERICCONTRACT)
+	std::array<const wchar_t*, FullEngineCoopClientMapMessageButtons> buttons{};
 	std::size_t buttonCount = 1;
 	std::int32_t pressed = -1;                   // the button held down
 	// DoMessageBox without a centring rect, as tactical asks (11.24): centred
@@ -81,12 +83,24 @@ struct FullEngineCoopClientMapMessageView
 	bool wholeScreen = false;
 };
 
+// MessageBoxScreen.cpp: the buttons' size and gap, and where DoMessageBox puts them from
+// the box's left side: one or two in its middle. Three begin at a third of what two leave.
+inline constexpr std::int32_t FullEngineCoopClientMapMessageButtonWidth = 61, FullEngineCoopClientMapMessageButtonHeight = 20,
+	FullEngineCoopClientMapMessageButtonGap = 15;
+constexpr std::int32_t FullEngineCoopClientMapMessageButtonX(std::int32_t boxWidth, std::int32_t count, std::int32_t button) noexcept
+{
+	const std::int32_t step = FullEngineCoopClientMapMessageButtonWidth + FullEngineCoopClientMapMessageButtonGap;
+	const std::int32_t left = count >= 3 ? (boxWidth - (step + FullEngineCoopClientMapMessageButtonWidth)) / 3
+		: (boxWidth - ((count - 1) * step + FullEngineCoopClientMapMessageButtonWidth)) / 2;
+	return left + button * step;
+}
+
 struct FullEngineCoopClientMapMessageDrawn
 {
 	bool shown = false;
 	std::int32_t x = 0, y = 0, width = 0, height = 0;
 	std::size_t buttonCount = 0;
-	std::array<std::int32_t, 2> buttonX{}, buttonY{};
+	std::array<std::int32_t, FullEngineCoopClientMapMessageButtons> buttonX{}, buttonY{};
 	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
 };
 

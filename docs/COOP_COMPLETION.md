@@ -14337,7 +14337,11 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
 - **A leaving merc's gear.** Dismissing somebody brings up stock's question about the equipment for the player who asked. A
   merc who goes unasked on the map stays on the team until their owner has answered; when that owner is away, whoever is
   here is asked. The two places are worked out when the box is shown and checked again with the answer, because the army may
-  take the airfield in between. In a loaded sector the gear stays at their feet, as before.
+  take the airfield in between, or the merc may walk on. An A.I.M. merc who has not signed elsewhere has stock's Rehire
+  button beside them: they stay, and their contract menu opens again. In a loaded sector the gear stays at their feet, as
+  before. Unlike stock, a merc too weak to talk and the robot are asked about too, where stock lets their gear vanish.
+- **Fired too soon.** Whoever is dismissed within three hours of signing stays away for some days, and an A.I.M. merc tells
+  A.I.M. and their friends, as in stock. It counts when they leave, not when somebody only opens the box.
 - **Contracts.** The contract menu opens by itself, once, for each merc whose time is up.
 - **Refusals on the map:** nobody can sleep just now, and why; a squad under the ground; time that cannot run before the
   first merc is hired.
@@ -14353,7 +14357,7 @@ stock lets them go again.
 
 Tests: `coop_map_boxes` (the pages, bytes that are none, and what the client remembers), `native_coop_map_boxes` (both
 players answer the update box in the same moment, a box that stands when a player comes back, who is asked about the gear and
-in which words, nobody leaves while a battle waits) and `native_coop_map_boxes_dismiss` (the real departure behind an
-answer). The test client answers the boxes by itself, so that the other probes go on: OK, the gear stays, time stays
-stopped. `MAP_BOXES` tells what stands there, and `MAP_BOXES HOLD` leaves the boxes to the probe. Not run on the installed
-game yet.
+in which words, Rehire, a click on a button that has changed since, nobody leaves while a battle waits) and
+`native_coop_map_boxes_dismiss` (the real departure behind an answer, and what firing somebody too soon costs). The test
+client answers the boxes by itself, so that the other probes go on: OK, the gear stays, time stays stopped. `MAP_BOXES`
+tells what stands there, and `MAP_BOXES HOLD` leaves the boxes to the probe. Not run on the installed game yet.
