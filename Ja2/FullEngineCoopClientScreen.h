@@ -160,6 +160,10 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept;
 // last in the frame: over the merc's panel, which is painted every frame.
 void RenderFullEngineCoopClientBoxes() noexcept;
 
+// What stock's panels show now (CoopClientStockPanels.h). False: no world to show.
+struct CoopClientStockPanelsView;
+bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcept;
+
 // Authority identity currently selected by the isolated co-op controller.
 // Presentation adapters may use it for camera/panel focus only.
 TacticalEntityId GetFullEngineCoopClientSelectedActor() noexcept;

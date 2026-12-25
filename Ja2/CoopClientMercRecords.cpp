@@ -129,6 +129,8 @@ void PutSheet(const CoopMercSheet& sheet, const std::array<std::uint32_t, CoopSe
 	soldier.animationActivity().hitPhase() = sheet.hit;
 	// The panel only asks whether the two differ.
 	soldier.pathing().finalDestinationGrid() = sheet.moving ? -1 : soldier.position().gridNo();
+	// The stance button then goes by the animation, which the picture of the battle has.
+	soldier.animationIntent().clearDesiredHeight();
 	soldier.perception().blindnessTurns() = sheet.blinded ? 1 : 0;
 	soldier.skillState().counter(SOLDIER_COUNTER_SPOTTER) = sheet.spotting ? 1 : 0;
 	soldier.featureFlags().primaryFlags() = sheet.features;

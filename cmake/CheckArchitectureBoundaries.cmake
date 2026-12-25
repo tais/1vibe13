@@ -7063,7 +7063,8 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "if (!HoveredActor(hovered)) return;"
   "const TacticalEntityId target = HostileUnderMouse(view, hovered, grid);"
   "if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||"
-  "Controller.selectingFirstAid() || TalkCursorUp() || !Controller.beginActionCursor(view, kind, true))"
+  "Controller.selectingFirstAid() || TalkCursorUp() || HandCursorUp() ||"
+  "!Controller.beginActionCursor(view, kind, true))"
   "else if (Controller.actionCursorByHover() && !target.valid())"
   "if (target.valid() && Controller.lockAttackTarget(view, target)) return;"
   "void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,"
@@ -7203,7 +7204,6 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "HandleReturnToMapInput(key == 'm' ? Key::Arm : key == ENTER ? Key::Confirm :"
   "constexpr UINT32 StockCentreKey = '/';"
   "bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,"
-  "bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept"
   "const bool leaveKey = (key == 'x' || key == 'X') &&"
   "const bool returnKey = key == 'm';"
   "if (key == StockCentreKey)"
@@ -7213,7 +7213,7 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "(void)Submit(Controller.stop(view), view);"
   "if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, GridUnderMouse(), direction))"
   "(void)Submit(Controller.stance(view, CoopSession::TacticalIntentStance::Standing), view);"
-  "if (actor != nullptr && SteppedStance(actor->stance, key == PGUP, stance))"
+  "if (actor != nullptr && CoopClientSteppedStance(actor->stance, key == PGUP, stance))"
   "if ((event.usKeyState & ALT_DOWN) != 0) (void)Submit(Controller.reload(view), view);"
   "else Controller.toggleRunning();"
   "case 'b':"
@@ -7577,12 +7577,13 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (ItemWalk.update(seen, now))"
   "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
   "if (Controller.itemsNearby(view, loot) &&"
-  "(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))"
+  "(hand || Controller.itemsOnFurniture(view, loot) ||"
+  "ItemHover.handOver(presentation.state.worldGeneration, loot)))"
   "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
   "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
   "(void)Submit(Controller.pickUpAtFeet(view, loot), view);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
-  "input.handOverItems = Controller.itemsNearby(doorView, loot) &&"
+  "input.handOverItems = HandCursorUp() || (Controller.itemsNearby(doorView, loot) &&"
   "RefreshItemWalk(presentation, view);"
   "RefreshItemHover(presentation, view);")
 extract_brace_bounded_slice(coop_stock_talk_screen_source
@@ -10768,7 +10769,7 @@ require_ordered_fragments(coop_talk_panel_screen_source
   "for (std::size_t row = 0; row < TalkPanelRows; ++row) TalkPanelShown.words[row] = zTalkMenuStrings[row];"
   "TalkPanelShown.done = zDialogActions[0];"
   "TalkPanel.render(&TalkPanelShown);"
-  "const bool conversationShown = RenderTalkPanel();"
+  "(void)RenderTalkPanel();"
   "const bool talking = SynchronizeTalkPanel(&presentation);"
   "if (Controller.selectActor(view, TalkPanelGiveMerc)) (void)Controller.openInventory(view);"
   "if (!talking) RefreshActionCursor(presentation, view);"
@@ -11549,7 +11550,7 @@ require_ordered_fragments(coop_stock_wheel_screen_source
   "The co-op tactical Screen must use stock's mouse wheel"
   "if (event.usEvent == MOUSE_WHEEL_UP || event.usEvent == MOUSE_WHEEL_DOWN)"
   "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());"
-  "if (actor != nullptr && SteppedStance(actor->stance, !up, stance))"
+  "if (actor != nullptr && CoopClientSteppedStance(actor->stance, !up, stance))"
   "if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_wheel_controller_source)
 require_ordered_fragments(coop_stock_wheel_controller_source
@@ -11653,7 +11654,8 @@ require_ordered_fragments(coop_camera_scroll_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_turn_banner_source)
 require_ordered_fragments(coop_turn_banner_source
   "The turn banner must be drawn, and name an interrupt, then another team, then a resolving phase, then the players' turn"
-  "!PrepareTurnBanner(model, layout, preparedBanner) ||"
+  "const bool own = !model.stockPanels;"
+  "(own && !PrepareTurnBanner(model, layout, preparedBanner)) ||"
   "RenderTurnBanner(preparedBanner,"
   "FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner("
   "if (!turn.turnBased) return banner;"
@@ -11676,19 +11678,132 @@ require_ordered_fragments(coop_turn_banner_header
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp" coop_turn_banner_resolver)
 require_ordered_fragments(coop_turn_banner_resolver
   "The offered end-turn button must take a click before the roster, radar and terrain"
-  "if (model.turn.endTurnAvailable &&"
+  "if (!model.stockPanels && model.turn.endTurnAvailable &&"
   "BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner)"
   "candidate.kind = FullEngineCoopClientPresentationClickKind::EndTurn;"
-  "if (HitTestFullEngineCoopClientPassiveRoster(")
+  "if (!model.stockPanels && HitTestFullEngineCoopClientPassiveRoster(")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_turn_banner_screen)
 require_ordered_fragments(coop_turn_banner_screen
   "The end-turn button must submit the same EndTurn as stock's D key"
   "void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept"
   "(void)Submit(Controller.endTurn(view), view);"
+  "case Order::EndTurn: EndTurnOrInterrupt(view); break;"
   "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
   "EndTurnOrInterrupt(view);"
   "case 'd':"
   "EndTurnOrInterrupt(view);")
+
+# Stock's own team and merc panel, and stock's bar at the top, on the co-op client. One file
+# hosts them: it may draw them, pump their mouse and keep the clocks of their pictures, and
+# nothing else of the game runs there. No stock callback of a panel changes a soldier: each
+# asks Tactical/PanelHost.h first. What a button means is worked out by a file that knows
+# neither stock nor the session, so a test can ask it.
+file(READ "${SOURCE_ROOT}/Tactical/Interface Panels.cpp" coop_stock_panel_callbacks)
+require_ordered_fragments(coop_stock_panel_callbacks
+  "Every region of stock's panels must do nothing while a host shows them"
+  "void SMInvClickCamoCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void SMInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void SelectedMercButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void SelectedMercEnemyIndicatorCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void EnemyIndicatorClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void MercFacePanelCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void TMFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void TMClickFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void TMClickSecondHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void SMInvMoneyButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )")
+require_ordered_fragments(coop_stock_panel_callbacks
+  "Every button of stock's panels must be handed to the host that shows them"
+  "TacticalPanelHostTakes( TacticalPanelAction::StanceUp,"
+  "TacticalPanelHostTakes( TacticalPanelAction::DropPack,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Zipper,"
+  "TacticalPanelHostTakes( TacticalPanelAction::ViewLevel,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Climb,"
+  "TacticalPanelHostTakes( TacticalPanelAction::StanceDown,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Stealth,"
+  "TacticalPanelHostTakes( TacticalPanelAction::HandCursor,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Talk,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Mute,"
+  "TacticalPanelHostTakes( TacticalPanelAction::PreviousMerc,"
+  "TacticalPanelHostTakes( TacticalPanelAction::NextMerc,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Options,"
+  "TacticalPanelHostTakes( TacticalPanelAction::EndTurn,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Map,"
+  "TacticalPanelHostTakes( TacticalPanelAction::FireMode,"
+  "TacticalPanelHostTakes( TacticalPanelAction::Look,"
+  "TacticalPanelHostTakes( TacticalPanelAction::EndTurn )"
+  "TacticalPanelHostTakes( TacticalPanelAction::Map )"
+  "TacticalPanelHostTakes( TacticalPanelAction::Squads )")
+file(READ "${SOURCE_ROOT}/Tactical/Interface.cpp" coop_stock_panel_interface)
+require_ordered_fragments(coop_stock_panel_interface
+  "Nobody ends a hosted turn by stock's clock"
+  "void CheckForAndHandleEndPlayerTimeLimit( )\n{"
+  "if ( TacticalPanelHosted() )")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientStockPanels.cpp" coop_stock_panels_source)
+require_ordered_fragments(coop_stock_panels_source
+  "The client's host must gate stock's callbacks, give back what it took, and draw stock's own panels and bar"
+  "SetAllAutoFacesInactive();"
+  "ShutdownCurrentPanel();"
+  "RestoreJa2TacticalWorldSession(host.session);"
+  "BindTacticalPanelHost(nullptr);"
+  "SetCurrentInterfacePanel(panel == Panel::Merc ? SM_PANEL : TEAM_PANEL);"
+  "SetCurrentTacticalPanelCurrentMerc(SoldierID{merc.slot});"
+  "try { RenderSMPanel(&fInterfacePanelDirty); }"
+  "else RenderTEAMPanel(fInterfacePanelDirty);"
+  "HandleAutoFaces();"
+  "SaveBackgroundRects();"
+  "std::getenv(\"JA2_COOP_OLD_PANELS\")"
+  "try { RenderButtonsFastHelp(); }")
+foreach(coop_stock_panels_forbidden IN ITEMS
+    "GetFullEngineCoopClientRuntime(" "sendIntent(" "requestCampaign" "SendCoopClientBookOrder(" "DequeueEvent("
+    "HandleTacticalUI(" "ExecuteOverhead(" "SimulateWorld(" "LoadWorld(" "AddSoldierToSector(" "EndTurn("
+    "SetCurrentWorldSector(" "frameDriver().runFrame(" "Random(" "ScreenMsg(" "PlayJA2Sample("
+    "RenderRadarScreen(" "#include \"Text.h\"")
+  string(FIND "${coop_stock_panels_source}" "${coop_stock_panels_forbidden}" coop_stock_panels_forbidden_position)
+  if(NOT coop_stock_panels_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The host of stock's panels only shows them, it may not use '${coop_stock_panels_forbidden}'")
+  endif()
+endforeach()
+foreach(coop_stock_panel_plan_file IN ITEMS CoopClientPanelPlan.h CoopClientPanelOrders.h CoopClientPanelOrders.cpp)
+  file(READ "${SOURCE_ROOT}/Ja2/${coop_stock_panel_plan_file}" coop_stock_panel_plan_source)
+  foreach(coop_stock_panel_plan_forbidden IN ITEMS
+      "GetFullEngineCoopClientRuntime(" "GetJa2SoldierRepository(" "gTacticalStatus" "gTeamPanel" "GetJA2Clock("
+      "#include \"Interface" "#include \"Text.h\"" "DequeueEvent(" "MSYS_")
+    string(FIND "${coop_stock_panel_plan_source}" "${coop_stock_panel_plan_forbidden}" coop_stock_panel_plan_position)
+    if(NOT coop_stock_panel_plan_position EQUAL -1)
+      message(FATAL_ERROR "${coop_stock_panel_plan_file} must stay free of stock and the session, not '${coop_stock_panel_plan_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientPanelOrders.cpp" coop_stock_panel_orders_source)
+require_ordered_fragments(coop_stock_panel_orders_source
+  "A button of stock's panel must make the controller's own order, and only for the merc whose panel it is"
+  "if (!merc || press.merc != merc->id) return {};"
+  "? send(controller.stance(view, stance)) : CoopClientPanelAnswer{};"
+  "case Action::Climb: return send(controller.traverse(view, false));"
+  "case Action::Stealth: return send(controller.toggleStealth(view));"
+  "case Action::FireMode: return send(controller.cycleWeaponMode(view));"
+  "controller.setInventoryAside(aside);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_panels_screen)
+require_ordered_fragments(coop_stock_panels_screen
+  "A question comes before stock's panel, and stock's panel before the world"
+  "if (HandleTacticalBoxInput(event, presentation, view))"
+  "if (HandleTalkPanelInput(event, view))"
+  "HandleCoopClientStockPanelsInput(event, press);"
+  "HandleStockPanelPress(presentation, view, press);"
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(")
+extract_bounded_slice(coop_stock_panels_screen
+  "void RenderFullEngineCoopClientCampaignStatus() noexcept"
+  "void RenderFullEngineCoopClientBoxes() noexcept"
+  coop_stock_panels_status_slice
+  "Cannot bound the co-op status lines")
+foreach(coop_stock_panels_strip IN ITEMS "ColorFillVideoSurfaceArea(" "mprintf(" "Sector secured")
+  string(FIND "${coop_stock_panels_status_slice}" "${coop_stock_panels_strip}" coop_stock_panels_strip_position)
+  if(NOT coop_stock_panels_strip_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client draws no strip of its own over the battle: '${coop_stock_panels_strip}'")
+  endif()
+endforeach()
 
 # 10.2: a native message box on the dedicated server gets the answer of an
 # explicit table of stock callbacks (set as the box's handled value, as the
@@ -13497,7 +13612,7 @@ extract_brace_bounded_slice(dedicated_live_client_controller_code
   "Cannot bound worldless co-op client request construction")
 require_ordered_fragments(dedicated_live_client_controller_request_slice
   "Worldless client controller must emit only selected assigned actor values"
-  "if (!actionsEnabled(view) || inventoryOpen_) return {}"
+  "if (!actionsEnabled(view) || inventoryOpen()) return {}"
   "output.actor = selectedActor_"
   "output.payload = payload"
   "output.valid = true")

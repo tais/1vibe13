@@ -82,8 +82,9 @@ bool ResolveFullEngineCoopClientPresentationClick(
 	FullEngineCoopClientPresentationClick candidate;
 	// The turn banner sits over the top of the viewport: its end-turn button
 	// takes the click first, and only while the banner offers it.
+	// With stock's own panel there is none, and its faces are found by stock's regions.
 	FullEngineCoopClientPassiveTurnBannerGeometry banner;
-	if (model.turn.endTurnAvailable &&
+	if (!model.stockPanels && model.turn.endTurnAvailable &&
 		BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner) &&
 		screenX >= banner.endTurn.left && screenX < banner.endTurn.right &&
 		screenY >= banner.endTurn.top && screenY < banner.endTurn.bottom)
@@ -93,7 +94,7 @@ bool ResolveFullEngineCoopClientPresentationClick(
 		return true;
 	}
 	TacticalEntityId actor;
-	if (HitTestFullEngineCoopClientPassiveRoster(
+	if (!model.stockPanels && HitTestFullEngineCoopClientPassiveRoster(
 			model, layout.panel, screenX, screenY, actor))
 	{
 		candidate.kind =

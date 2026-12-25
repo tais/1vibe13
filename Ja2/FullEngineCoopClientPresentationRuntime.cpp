@@ -12,6 +12,7 @@
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientViewLevel.h"
 #include "CoopClientMercRecords.h"
+#include "CoopClientStockPanels.h"
 
 #include "GameSettings.h"
 #include "Interface.h"
@@ -34,26 +35,31 @@
 
 namespace
 {
+// Stock's merc panel is higher than its team panel, and has the radar in another place.
+FullEngineCoopClientPassiveUiRect CaptureRadarWindow() noexcept
+{
+	const bool merc = CoopClientMercPanelShown();
+	const std::int32_t left = merc ? RADAR_WINDOW_SM_X : RADAR_WINDOW_TM_X;
+	const std::int32_t top = merc ? RADAR_WINDOW_SM_Y : RADAR_WINDOW_TM_Y;
+	return {left, top, left + RADAR_WINDOW_WIDTH, top + RADAR_WINDOW_HEIGHT};
+}
+
 FullEngineCoopClientPassiveUiLayout CapturePassiveUiLayout() noexcept
 {
 	return {
 		SCREEN_WIDTH,
 		SCREEN_HEIGHT,
-		{INTERFACE_START_X, INTERFACE_START_Y,
+		{INTERFACE_START_X, CoopClientMercPanelShown() ? INV_INTERFACE_START_Y : INTERFACE_START_Y,
 			INTERFACE_START_X + INTERFACE_WIDTH,
 			INTERFACE_START_Y + INTERFACE_HEIGHT},
-		{RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y,
-			RADAR_WINDOW_TM_X + RADAR_WINDOW_WIDTH,
-			RADAR_WINDOW_TM_Y + RADAR_WINDOW_HEIGHT}};
+		CaptureRadarWindow()};
 }
 
 FullEngineCoopClientPassiveUiProjection
 CapturePassiveUiProjection() noexcept
 {
 	return {
-		{RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y,
-			RADAR_WINDOW_TM_X + RADAR_WINDOW_WIDTH,
-			RADAR_WINDOW_TM_Y + RADAR_WINDOW_HEIGHT},
+		CaptureRadarWindow(),
 		gdScaleX,
 		gdScaleY,
 		gsCX - gsTLX - 2 * gCenterWorldX + 2 * gCenterWorldY,
@@ -301,6 +307,8 @@ public:
 	void teardown() noexcept override
 	{
 		interfaceReady_ = false;
+		// Stock's panels go first: they show the soldiers and faces that go below.
+		CloseCoopClientStockPanels();
 		cameraInitialized_ = false;
 		cameraPolicy_.reset();
 		focusedActor_ = {};
@@ -457,6 +465,7 @@ public:
 
 	void prepareWorldFrame() noexcept
 	{
+		prepareStockPanels();
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
@@ -495,6 +504,7 @@ public:
 	// read-only diagnostics (a probe clicks a portrait as a player does).
 	bool capturePortraitPoint(TacticalEntityId actor, std::int32_t& x, std::int32_t& y) const noexcept
 	{
+		if (CoopClientStockPanelsShown()) return CoopClientStockPanelMercPoint(actor, x, y);
 		if (!interfaceReady_ || !passiveUi_.ready() || !actor.valid()) return false;
 		const FullEngineCoopClientPassiveUiModel& model = passiveUi_.model();
 		if (model.rosterFirstVisible > model.roster.size()) return false;
@@ -576,6 +586,10 @@ public:
 		FullEngineCoopClientPassiveTurnBannerGeometry candidate;
 		if (!BuildFullEngineCoopClientPassiveTurnBannerGeometry(passiveUi_.layout(), candidate)) return false;
 		banner = passiveUi_.model().turn;
+		// Stock's bar at the top has no button in it: the turn ends in the panel.
+		CoopClientPanelButton done;
+		if (CoopClientStockPanelsShown() && CoopClientStockPanelButton(TacticalPanelAction::EndTurn, done))
+			candidate.endTurn = {done.left, done.top, done.right, done.bottom};
 		geometry = candidate;
 		return true;
 	}
@@ -617,6 +631,10 @@ public:
 			lastFailureDetail_ = "passive command-feedback refresh failed";
 			return false;
 		}
+		// Stock's panel before everything that lies over the world: what a tooltip of the
+		// panel covers is kept from here.
+		if (CoopClientStockPanelsShown() && !RenderCoopClientStockPanels())
+			(void)passiveUi_.updatePanel(CapturePassiveUiLayout(), false);
 		if (!renderLoot())
 		{
 			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";
@@ -680,12 +698,14 @@ public:
 		FullEngineCoopClientPresentationInventoryControls controls;
 		FullEngineCoopClientPresentationInventoryModel inventory;
 		FullEngineCoopClientPresentationInventoryLayout inventoryLayout;
-		if (!CaptureFullEngineCoopClientPresentationInventoryControls(controls) || !controls.open ||
+		if (CoopClientMercPanelShown() ||
+			!CaptureFullEngineCoopClientPresentationInventoryControls(controls) || !controls.open ||
 			!prepareInventory(view, controls, inventory, inventoryLayout))
 		{
 			inventoryUi_.teardown();
 			if (inventoryWasOpen_) SetRenderFlags(RENDER_FLAG_FULL);
 			inventoryWasOpen_ = false;
+			RenderCoopClientStockPanelTips();
 			RenderFullEngineCoopClientBoxes();
 			return true;
 		}
@@ -706,7 +726,9 @@ public:
 	{
 		output = {};
 		FullEngineCoopClientPresentationInventoryControls controls;
-		if (!CaptureFullEngineCoopClientPresentationInventoryControls(controls) || !controls.open)
+		// The mouse is off stock's merc panel, or not on the panel but on its radar.
+		if (!CaptureFullEngineCoopClientPresentationInventoryControls(controls) || !controls.open || controls.aside ||
+			(CoopClientMercPanelShown() && !CoopClientStockPanelsAt(x, y)))
 			return true;
 		// An open but incoherent modal must not become a terrain click while
 		// the screen is synchronizing its ownership/world/selection choices.
@@ -735,6 +757,21 @@ public:
 
 		FullEngineCoopClientPresentationView view;
 		if (!GetFullEngineCoopClientRuntime().presentationView(view) || !view.mapPlan) return false;
+		// Of stock's panel only the faces are clicked here; its buttons went before.
+		if (CoopClientStockPanelsAt(screenX, screenY))
+		{
+			CoopClientPanelPart part{};
+			const TacticalEntityId merc = CoopClientStockPanelMercAt(screenX, screenY, part);
+			if (!merc.valid() || part != CoopClientPanelPart::Face ||
+				std::find(view.assignedActors.begin(), view.assignedActors.begin() +
+					static_cast<std::ptrdiff_t>(view.assignedActorCount), merc) ==
+					view.assignedActors.begin() + static_cast<std::ptrdiff_t>(view.assignedActorCount))
+				return false;
+			output = {};
+			output.kind = FullEngineCoopClientPresentationClickKind::RosterActor;
+			output.actor = merc;
+			return true;
+		}
 		const bool currentLoot = lootCurrent(view);
 		const FullEngineCoopClientPresentationGround ground{LootMapHeight,
 			const_cast<FullEngineCoopClientPresentationMapPlan*>(view.mapPlan), viewLevel_.level(), ROOF_LEVEL_HEIGHT};
@@ -764,6 +801,18 @@ public:
 	}
 
 private:
+	// Stock's own panel for this frame. Where the world's window ends and where the radar
+	// hangs goes by which of the two is up.
+	void prepareStockPanels() noexcept
+	{
+		if (!interfaceReady_ || !passiveUi_.ready()) return;
+		CoopClientStockPanelsView panels;
+		if (CoopClientStockPanelsWanted() && CaptureCoopClientStockPanelsView(panels) &&
+			panels.world == passiveWorldGeneration())
+			PrepareCoopClientStockPanels(panels);
+		(void)passiveUi_.updatePanel(CapturePassiveUiLayout(), CoopClientStockPanelsShown());
+	}
+
 	void followViewLevel(const TacticalWorldSnapshot& snapshot) noexcept
 	{
 		const TacticalActorSnapshot* const merc = snapshot.find(focusedActor_);
@@ -799,7 +848,8 @@ private:
 				view.assignedActors.data(), view.assignedActorCount, controls) ||
 			controls.mode != FullEngineCoopClientPresentationControlMode::None ||
 			controls.selectedActor != focusedActor_ ||
-			!CaptureFullEngineCoopClientPresentationInventoryControls(inventory) || inventory.open) return false;
+			!CaptureFullEngineCoopClientPresentationInventoryControls(inventory) ||
+			(inventory.open && !CoopClientMercPanelShown())) return false;
 		const auto* owner = view.inventoryFor(focusedActor_);
 		// Stock's mouse finds items on the level in view.
 		if (owner && owner->groundLevel != viewLevel_.level()) return false;

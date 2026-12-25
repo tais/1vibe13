@@ -70,6 +70,7 @@ INT16 MSYS_Wheel=0;
 
 BOOLEAN	MSYS_SystemInitialized=FALSE;
 BOOLEAN MSYS_UseMouseHandlerHook=FALSE;
+BOOLEAN gfKeepSameFastHelpText=FALSE;
 
 BOOLEAN MSYS_Mouse_Grabbed=FALSE;
 MOUSE_REGION *MSYS_GrabRegion = NULL;
@@ -1334,6 +1335,9 @@ void RefreshMouseRegions( )
 void SetRegionFastHelpText( MOUSE_REGION *region, const STR16 szText )
 {
 	Assert( region );
+
+	if( gfKeepSameFastHelpText && region->FastHelpText && szText && wcscmp( region->FastHelpText, szText ) == 0 )
+		return;
 
 	if( region->FastHelpText )
 		MemFree( region->FastHelpText );

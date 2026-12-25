@@ -124,13 +124,6 @@ std::size_t RosterWindowStart(
 	return 0;
 }
 
-bool SamePanelAsset(const FullEngineCoopClientPassiveUiLayout& left,
-	const FullEngineCoopClientPassiveUiLayout& right) noexcept
-{
-	return std::strcmp(FullEngineCoopClientPassiveTeamPanelAsset(left),
-		FullEngineCoopClientPassiveTeamPanelAsset(right)) == 0;
-}
-
 #ifndef JA2_PASSIVE_UI_DATA_FREE_TEST
 bool LoadPanelResource(const char* path, std::uint32_t& handle,
 	void*) noexcept
@@ -946,8 +939,10 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	PreparedHoverLabel preparedHover;
 	PreparedDamageNumbers preparedDamage;
 	PreparedDoorMenu preparedDoorMenu;
-	if (!PrepareRosterText(model, layout.panel, preparedText) ||
-		!PrepareTurnBanner(model, layout, preparedBanner) ||
+	// Stock's own panel and stock's own bar at the top say what these three say.
+	const bool own = !model.stockPanels;
+	if ((own && !PrepareRosterText(model, layout.panel, preparedText)) ||
+		(own && !PrepareTurnBanner(model, layout, preparedBanner)) ||
 		!PrepareMessageLog(model, layout, preparedMessages) ||
 		!PrepareHoverLabel(model, layout, preparedHover) ||
 		!PrepareDamageNumbers(model, layout, preparedDamage) ||
@@ -970,13 +965,13 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 		success = RasterFullEngineCoopClientPassiveUiOverlay(model,
 			projection, pixels, pitch, SCREEN_WIDTH, SCREEN_HEIGHT,
 			radarColors) &&
-			RasterFullEngineCoopClientPassiveUiRoster(model, layout.panel,
+			(!own || (RasterFullEngineCoopClientPassiveUiRoster(model, layout.panel,
 				pixels, pitch, SCREEN_WIDTH, SCREEN_HEIGHT, rosterColors) &&
 			RenderRosterText(preparedText,
 				reinterpret_cast<PIXEL*>(pixels), pitch) &&
 			RenderTurnBanner(preparedBanner,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
-				SCREEN_WIDTH, SCREEN_HEIGHT) &&
+				SCREEN_WIDTH, SCREEN_HEIGHT))) &&
 			RenderMessageLog(preparedMessages,
 				reinterpret_cast<PIXEL*>(pixels), pitch) &&
 			RenderHoverLabel(preparedHover,
@@ -1464,7 +1459,7 @@ FullEngineCoopClientPresentationPassiveUi::synchronize(
 
 	const bool replaceAssets = !ready_ ||
 		model_.mapAssetKey != candidate.mapAssetKey ||
-		!SamePanelAsset(layout_, layout);
+		panelAsset_ != FullEngineCoopClientPassiveTeamPanelAsset(layout);
 	if (replaceAssets)
 	{
 		std::array<char, FullEngineCoopClientPassiveUiAssetPathBytes> radarPath{};
@@ -1492,10 +1487,12 @@ FullEngineCoopClientPresentationPassiveUi::synchronize(
 		}
 		releaseHandles();
 		panelHandle_ = candidatePanel;
+		panelAsset_ = FullEngineCoopClientPassiveTeamPanelAsset(layout);
 		radarHandle_ = candidateRadar;
 		panelLoaded_ = true;
 		radarLoaded_ = true;
 	}
+	candidate.stockPanels = model_.stockPanels;
 	model_ = std::move(candidate);
 	layout_ = layout;
 	synchronizePortraits();
@@ -1609,6 +1606,7 @@ void FullEngineCoopClientPresentationPassiveUi::synchronizePortraits() noexcept
 	if (model_.rosterFirstVisible > model_.roster.size() ||
 		model_.rosterFirstVisible % FullEngineCoopClientPassiveUiRosterVisibleSlots != 0)
 	{ portraits_.teardown(); return; }
+	if (model_.stockPanels) { portraits_.teardown(); return; }
 	const auto count = std::min(visible.size(), model_.roster.size() - model_.rosterFirstVisible);
 	for (std::size_t slot = 0; slot < count; ++slot)
 	{
@@ -1629,6 +1627,17 @@ bool FullEngineCoopClientPresentationPassiveUi::updateCommandFeedback(
 			input, candidate))
 		return false;
 	model_.commandFeedback = candidate;
+	return true;
+}
+
+bool FullEngineCoopClientPresentationPassiveUi::updatePanel(
+	const FullEngineCoopClientPassiveUiLayout& layout, bool stockPanels) noexcept
+{
+	if (!ready_ || !layout.valid()) return false;
+	layout_ = layout;
+	if (model_.stockPanels == stockPanels) return true;
+	model_.stockPanels = stockPanels;
+	synchronizePortraits();
 	return true;
 }
 
@@ -1734,7 +1743,7 @@ FullEngineCoopClientPresentationPassiveUi::render(
 		projection.radar.right != layout_.radar.right ||
 		projection.radar.bottom != layout_.radar.bottom)
 		return renderResult_ = Result::NotReady;
-	if (!services_.blit(panelHandle_, layout_.panel.left,
+	if (!model_.stockPanels && !services_.blit(panelHandle_, layout_.panel.left,
 		layout_.panel.top, services_.context))
 		return renderResult_ = Result::PanelBlitFailure;
 	if (!services_.blit(radarHandle_, layout_.radar.left,
@@ -1745,7 +1754,7 @@ FullEngineCoopClientPresentationPassiveUi::render(
 		return renderResult_ = Result::OverlayFailure;
 	// The raster pass has already painted a neutral face. Missing optional
 	// artwork retains that silhouette instead of taking down the tactical view.
-	for (std::size_t slot = 0; slot < FullEngineCoopClientPassiveUiRosterVisibleSlots; ++slot)
+	for (std::size_t slot = 0; !model_.stockPanels && slot < FullEngineCoopClientPassiveUiRosterVisibleSlots; ++slot)
 	{
 		FullEngineCoopClientPassiveRosterSlotGeometry geometry;
 		if (BuildFullEngineCoopClientPassiveRosterSlotGeometry(layout_.panel, slot, geometry))
@@ -1767,6 +1776,7 @@ void FullEngineCoopClientPresentationPassiveUi::releaseHandles() noexcept
 		services_.release(panelHandle_, services_.context);
 		panelLoaded_ = false;
 		panelHandle_ = 0;
+		panelAsset_ = nullptr;
 	}
 }
 

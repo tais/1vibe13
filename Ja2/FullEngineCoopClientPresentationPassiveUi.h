@@ -198,6 +198,9 @@ struct FullEngineCoopClientPassiveUiModel
 	FullEngineCoopClientPassiveDamageNumbers damage;
 	// Stock's locked-door menu while it is open (11.2).
 	FullEngineCoopClientDoorMenuView doorMenu;
+	// Stock's own panel is on the screen (CoopClientStockPanels.h): no plain panel, no
+	// roster and no turn banner here.
+	bool stockPanels = false;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -483,6 +486,10 @@ public:
 		const TacticalWorldSnapshot& snapshot,
 		const FullEngineCoopClientPresentationControlFeedbackInput& input)
 		noexcept;
+	// Which panel is below the world now, and where: stock's merc panel is higher than its
+	// team panel, and its radar hangs in another place. It changes without any tactical
+	// revision.
+	bool updatePanel(const FullEngineCoopClientPassiveUiLayout& layout, bool stockPanels) noexcept;
 	// The message lines to show, refreshed at the render boundary like the
 	// command feedback (they age without any tactical revision).
 	void updateMessages(const FullEngineCoopClientMessageView& messages) noexcept;
@@ -522,6 +529,7 @@ private:
 	FullEngineCoopClientPassiveUiModel model_;
 	FullEngineCoopClientPassiveUiLayout layout_;
 	std::uint32_t panelHandle_ = 0;
+	const char* panelAsset_ = nullptr;
 	std::uint32_t radarHandle_ = 0;
 	FullEngineCoopClientPassiveUiRenderResult renderResult_ =
 		FullEngineCoopClientPassiveUiRenderResult::NotReady;

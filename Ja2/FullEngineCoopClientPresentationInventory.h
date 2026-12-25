@@ -18,6 +18,8 @@ inline constexpr std::size_t FullEngineCoopClientInventoryNameCapacity = 80;
 struct FullEngineCoopClientPresentationInventoryControls
 {
 	bool open = false;
+	// Stock's merc panel is up and the mouse is off it: the world takes the clicks.
+	bool aside = false;
 	TacticalEntityId actor;
 	std::uint64_t worldGeneration = 0;
 	std::uint16_t selectedSourceSlot = FullEngineCoopClientInventoryNoSlot;

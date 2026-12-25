@@ -41,6 +41,7 @@
 #include "GameContext.h"
 #include "CampaignApplicationPolicy.h"
 #include "DedicatedCoopNativePrompt.h"
+#include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientGameScreenPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
@@ -448,10 +449,11 @@ UINT32 HandleFullEngineCoopClientGameScreenPresentationFrame(
 		return GAME_SCREEN;
 
 	// This normal view is the ordinary map/actor renderer plus adapter-owned
-	// camera, TEAM chrome, and read-only radar state. It does not run legacy
-	// TEAM/SM panels, RenderRadarScreen, HandleTacticalUI, SetUpInterface,
-	// cursor animation, clocks, AI, physics, bullets, events, dialogue, fades,
-	// sector transitions, or any other local gameplay/UI producer.
+	// camera, panel, and read-only radar state. Stock's team and merc panel are
+	// drawn by their own host alone (CoopClientStockPanels.h), whose buttons
+	// change nothing here. It does not run RenderRadarScreen, HandleTacticalUI,
+	// SetUpInterface, cursor animation, AI, physics, bullets, events, dialogue,
+	// fades, sector transitions, or any other local gameplay/UI producer.
 	StartFrameBufferRender();
 	// The legacy ScrollWorld path consumes the same arrow-key state as co-op
 	// movement and invokes tactical-interface clear/restore hooks. Authority
@@ -467,11 +469,12 @@ UINT32 HandleFullEngineCoopClientGameScreenPresentationFrame(
 			"[co-op client] passive tactical renderer lost presentation ownership\n");
 		return INIT_SCREEN;
 	}
-	// No legacy tactical panel may inspect the cold campaign yet. Clear its
-	// reserved strip so pixels from the diagnostic INIT fallback cannot survive
-	// underneath the real tactical viewport during the migration milestone.
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, gsVIEWPORT_WINDOW_END_Y,
-		SCREEN_WIDTH, SCREEN_HEIGHT, 0);
+	// Clear the strip of the panel so pixels from the diagnostic INIT fallback
+	// cannot survive underneath the real tactical viewport. A stock panel that
+	// has not changed stays there from frame to frame, as in stock.
+	if (!CoopClientStockPanelsStay())
+		ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, gsVIEWPORT_WINDOW_END_Y,
+			SCREEN_WIDTH, SCREEN_HEIGHT, 0);
 	if (!RenderFullEngineCoopClientPassiveInterface())
 	{
 		EndFrameBufferRender();

@@ -38,6 +38,8 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopItemRecords.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMercRecords.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMercRecords.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientPanelOrders.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientStockPanels.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAssignment.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopContract.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTravel.cpp"

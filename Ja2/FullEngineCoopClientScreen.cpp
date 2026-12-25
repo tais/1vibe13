@@ -1,5 +1,7 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
+#include "CoopClientPanelOrders.h"
+#include "CoopClientStockPanels.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -90,6 +92,7 @@
 #include <cwchar>
 #include <iterator>
 #include <limits>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -801,7 +804,7 @@ void SynchronizeTacticalBox() noexcept
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 	if (talking || !CaptureFullEngineCoopClientHandOverControls(handOverControls))
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
-	if (talking || !Controller.inventoryOpen())
+	if (talking || !Controller.inventoryShown())
 	{
 		DepositAsked = 0;
 		CloseMoneyBox();
@@ -1483,6 +1486,35 @@ bool TalkCursorUp() noexcept
 			Controller.pickingUpInventory() || Controller.selectingDoor() || Controller.selectingFirstAid()))
 		TalkCursor = false;
 	return TalkCursor;
+}
+
+// Nothing hangs on the cursor and no item is being passed or taken.
+bool NothingOnTheCursor() noexcept
+{
+	return Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&
+		!Controller.transferringInventory() && !Controller.pickingUpInventory();
+}
+
+// Stock's merc panel stays up while the player plays on beside it: it takes the mouse over
+// itself, and an item on the cursor takes it everywhere. The hand-made panel does so always.
+void PutMercPanelAside(bool mouseOnPanel) noexcept
+{
+	Controller.setInventoryAside(CoopClientMercPanelShown() && NothingOnTheCursor() && !mouseOnPanel);
+}
+
+// Stock's hand cursor (the panel's Hand button, HANDCURSOR_MODE): the next click on the
+// world is meant for the items, the door or the thing there, without the mouse resting on it
+// first, and not for a walk. The button, a right-click and Esc put it away.
+bool HandCursor = false;
+TacticalEntityId HandCursorActor{};
+
+bool HandCursorUp() noexcept
+{
+	if (HandCursor && (HandCursorActor != Controller.selectedActor() ||
+			Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None || !NothingOnTheCursor() ||
+			Controller.selectingDoor() || Controller.selectingFirstAid()))
+		HandCursor = false;
+	return HandCursor;
 }
 
 // Somebody the squad escorts (stock's AM_AN_EPC), as the team record says.
@@ -2231,7 +2263,8 @@ void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentatio
 		const ActionCursor kind = ActionCursorForSelected(presentation);
 		if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||
 			Controller.inventoryOpen() || Controller.enteringDestination() || Controller.selectingDoor() ||
-			Controller.selectingFirstAid() || TalkCursorUp() || !Controller.beginActionCursor(view, kind, true))
+			Controller.selectingFirstAid() || TalkCursorUp() || HandCursorUp() ||
+			!Controller.beginActionCursor(view, kind, true))
 			return;
 		cursor = kind;
 	}
@@ -2395,7 +2428,8 @@ bool LookCursorUp() noexcept
 {
 	if (LookCursor && (LookCursorActor != Controller.selectedActor() ||
 			Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None ||
-			Controller.inventoryOpen() || Controller.selectingDoor() || Controller.selectingFirstAid()))
+			(Controller.inventoryShown() && !(CoopClientMercPanelShown() && NothingOnTheCursor())) ||
+			Controller.selectingDoor() || Controller.selectingFirstAid()))
 		LookCursor = false;
 	return LookCursor;
 }
@@ -2411,19 +2445,6 @@ bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, s
 	const double degrees = std::atan2(dy, dx) * 180.0 / 3.14159265358979323846;
 	direction = static_cast<std::uint8_t>(static_cast<int>(std::lround((degrees + 90.0) / 45.0) + 8) % 8);
 	return true;
-}
-
-// Stock's PgUp and PgDn: one stance up or down from the merc's.
-bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept
-{
-	using Stance = CoopSession::TacticalIntentStance;
-	switch (current)
-	{
-		case TacticalStance::Standing: if (up) return false; stance = Stance::Crouched; return true;
-		case TacticalStance::Crouched: stance = up ? Stance::Standing : Stance::Prone; return true;
-		case TacticalStance::Prone: if (!up) return false; stance = Stance::Crouched; return true;
-		default: return false;
-	}
 }
 
 // Stock's door click and door menu (11.2; Handle Doors.cpp, Interface.cpp).
@@ -2896,6 +2917,153 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 			(void)ScrollFullEngineCoopClientPresentationCamera(generation, step.deltaRow, step.deltaColumn);
 }
 
+// Stock's words in the bar at the top of the screen (TeamTurns.cpp, AddTopMessage). The
+// interrupt of a teammate's merc names who may act, as stock's message line does.
+const wchar_t* StockTurnWords(CoopClientTurnBar bar, std::uint8_t team)
+{
+	FullEngineCoopClientPresentationView presentation;
+	const TacticalWorldSnapshot* const snapshot =
+		GetFullEngineCoopClientRuntime().presentationView(presentation) ? presentation.snapshot : nullptr;
+	switch (bar)
+	{
+		case CoopClientTurnBar::Players: return TeamTurnString[OUR_TEAM];
+		case CoopClientTurnBar::Interrupt: return Message[STR_INTERRUPT];
+		case CoopClientTurnBar::TeamInterrupt:
+		{
+			static std::array<wchar_t, 96> text;
+			std::size_t out = 0;
+			const auto say = [&out](wchar_t unit) { if (out + 1 < text.size()) text[out++] = unit; };
+			for (const wchar_t* at = Message[STR_INTERRUPT_FOR]; *at != L'\0'; ++at) say(*at);
+			bool first = true;
+			if (snapshot != nullptr)
+				for (const TacticalActorSnapshot& actor : snapshot->actors())
+				{
+					if (!actor.interruptActionEligible || actor.team != OUR_TEAM) continue;
+					if (!first) { say(L','); say(L' '); }
+					first = false;
+					for (const std::uint16_t unit : actor.presentation.displayNameUtf16)
+					{
+						if (unit == 0) break;
+						say(static_cast<wchar_t>(unit));
+					}
+				}
+			text[out] = L'\0';
+			return text.data();
+		}
+		case CoopClientTurnBar::Others:
+			if (team == CREATURE_TEAM && snapshot != nullptr)
+				for (const TacticalActorSnapshot& actor : snapshot->actors())
+					if (actor.team == CREATURE_TEAM && actor.active && actor.inSector &&
+						actor.presentation.bodyType == BLOODCAT)
+						return Message[STR_BLOODCATS_TURN];
+			return TeamTurnString[team <= CIV_TEAM ? team : ENEMY_TEAM];
+		default: return nullptr;
+	}
+}
+
+// What there is to say about an item that was not given or taken goes to the message
+// lines: stock's panel has no place for words.
+void TellPanelNotice(bool again) noexcept
+{
+	static const char* told = "";
+	const char* const notice = Controller.inventoryShown() ? Controller.inventoryNotice() : "";
+	if (!again && std::strcmp(notice, told) == 0) return;
+	told = notice;
+	if (!CoopClientMercPanelShown() || *notice == '\0') return;
+	std::array<wchar_t, 128> text{};
+	for (std::size_t index = 0; index + 1 < text.size() && notice[index] != '\0'; ++index)
+		text[index] = static_cast<wchar_t>(static_cast<unsigned char>(notice[index]));
+	ScreenFeedback(text.data(), nullptr);
+}
+
+// A button of stock's panel does what the key for it does.
+void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press) noexcept
+{
+	using Order = CoopClientPanelOrder;
+	if (press.action == TacticalPanelAction::None) return;
+	const TacticalEntityId merc = Controller.selectedActor();
+	const auto answer = DispatchCoopClientPanelPress(Controller, view, press, CoopClientStockPanelsNextSquad());
+	const bool talk = TalkCursorUp(), look = LookCursorUp(), hand = HandCursorUp();
+	// The mouse is on the panel, and the panel holds back no order of its own button.
+	PutMercPanelAside(false);
+	switch (answer.order)
+	{
+		case Order::None: break;
+		case Order::Request: (void)Submit(answer.request, view); break;
+		case Order::EndTurn: EndTurnOrInterrupt(view); break;
+		case Order::Map:
+		{
+			CoopSession::CoopCampaignStatus status;
+			bool leader = false;
+			if (GetFullEngineCoopClientRuntime().campaignStatus(status, leader) && !status.securedSector)
+			{
+				ScreenFeedback(L"You can go to the map once the sector is secured.", nullptr);
+				break;
+			}
+			Controller.cancelActionCursor();
+			HandOverInput.reset();
+			HandleReturnToMapKey('m', KEY_DOWN);
+			HandleReturnToMapKey('m', KEY_UP);
+			break;
+		}
+		case Order::Options:
+			ScreenFeedback(L"The options can't be opened in co-op yet.", nullptr);
+			break;
+		case Order::Pause:
+			ScreenFeedback(L"Time can be stopped on the map screen.", nullptr);
+			break;
+		// One of the three cursors is up at a time; its own button puts it away.
+		case Order::Look:
+		case Order::Talk:
+		case Order::Hand:
+			LookCursor = answer.order == Order::Look && !look;
+			TalkCursor = answer.order == Order::Talk && !talk;
+			HandCursor = answer.order == Order::Hand && !hand;
+			LookCursorActor = TalkCursorActor = HandCursorActor = merc;
+			if (Controller.actionCursor() != ActionCursor::None) Controller.cancelActionCursor();
+			break;
+		case Order::ViewLevel: (void)ToggleFullEngineCoopClientPresentationViewLevel(); break;
+		case Order::Selected:
+			(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(presentation.state.worldGeneration);
+			break;
+		case Order::NotYet:
+			ScreenFeedback(L"That can't be done in co-op yet.", nullptr);
+			break;
+	}
+}
+
+// A click on a picture of stock's panel with nothing on the cursor; false when it was on
+// none, or on a face of the team panel, which every click takes the same way.
+bool HandleStockPanelClick(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y, bool right) noexcept
+{
+	CoopClientPanelPart part{};
+	const TacticalEntityId merc = CoopClientStockPanelMercAt(x, y, part);
+	if (!merc.valid() || !NothingOnTheCursor()) return false;
+	if (CoopClientMercPanelShown())
+	{
+		// Stock's SelectedMercButtonCallback: back to the team panel, or where he is.
+		if (right) Controller.closeInventory();
+		else (void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(presentation.state.worldGeneration);
+		return true;
+	}
+	if (part == CoopClientPanelPart::Face) return false;
+	if (right)
+	{
+		// Stock's TMClickFirstHandInvCallback: what is in one hand goes to the other.
+		if (Controller.selectActor(view, merc)) (void)Submit(SwapCoopClientHands(Controller, view), view);
+	}
+	// A hand is the way to the action cursor; the other one takes the slung weapon out.
+	else if (part == CoopClientPanelPart::FirstHand)
+	{
+		if (Controller.actionCursor() == ActionCursor::None)
+			(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));
+	}
+	else if (UsingNewInventorySystem()) ScreenFeedback(L"That can't be done in co-op yet.", nullptr);
+	return true;
+}
+
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
 	bool retirementEligible, bool medicalModal) noexcept
@@ -2907,16 +3075,32 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
 	while (DequeueEvent(&event))
 	{
+		const bool release = event.usEvent == LEFT_BUTTON_UP || event.usEvent == RIGHT_BUTTON_UP;
+		CoopClientPanelPress press;
 		if (HandleTacticalBoxInput(event, presentation, view))
 		{
 			RetirementConfirmation.cancel();
+			// A button of the panel that was down when the question came is not down any more.
+			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
 			continue;
 		}
 		if (HandleTalkPanelInput(event, view))
 		{
 			RetirementConfirmation.cancel();
+			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
 			continue;
 		}
+		// Stock's door menu covers the buttons.
+		const bool panelButton = (release || !Controller.selectingDoor()) && HandleCoopClientStockPanelsInput(event, press);
+		if (panelButton && !Controller.selectingDoor())
+		{
+			RetirementConfirmation.cancel();
+			HandleStockPanelPress(presentation, view, press);
+			continue;
+		}
+		PutMercPanelAside((release || event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_DOWN ||
+				event.usEvent == LEFT_BUTTON_REPEAT || event.usEvent == RIGHT_BUTTON_REPEAT) &&
+			CoopClientStockPanelsAt(static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))));
 		const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);
 		medicalModal = medicalModal || Controller.selectingFirstAid();
 		if (medical.consumed)
@@ -2997,6 +3181,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			LookCursor = false;
 			continue;
 		}
+		if (event.usEvent == RIGHT_BUTTON_UP && HandCursorUp())
+		{
+			HandCursor = false;
+			continue;
+		}
 		// The talk cursor too, but the merc's panel keeps its own right-clicks.
 		if (event.usEvent == RIGHT_BUTTON_UP && TalkCursorUp())
 		{
@@ -3048,11 +3237,16 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock: a right-click on a merc's face in the TEAM panel opens that
 			// merc's panel (Interface Panels.cpp, gbNewPanel = SM_PANEL).
 			FullEngineCoopClientPresentationClick portrait;
+			if (!Controller.selectingDoor() && HandleStockPanelClick(presentation, view,
+					static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)), true))
+				continue;
 			if (!Controller.inventoryOpen() && !Controller.selectingDoor() &&
 				ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)), portrait) &&
 				portrait.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
 			{
+				// Stock has no panel for somebody the squad escorts, nor for a vehicle.
+				if (CoopClientStockPanelsShown() && CoopClientMercPanelRefused(portrait.actor)) continue;
 				if (Controller.selectedActor() == portrait.actor || Controller.selectActor(view, portrait.actor))
 					(void)Controller.openInventory(view);
 				continue;
@@ -3074,6 +3268,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (event.usEvent == LEFT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
+			if (!Controller.selectingDoor() && HandleStockPanelClick(presentation, view,
+					static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)), false))
+				continue;
 			if (Controller.inventoryOpen())
 			{
 				FullEngineCoopClientPresentationInventoryClick inventoryClick;
@@ -3084,6 +3281,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (onPanel && inventoryClick.slot != FullEngineCoopClientInventoryNoSlot)
 				{
 					(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);
+					TellPanelNotice(true);
+					// Stock's item cursor takes the place of the one that was up.
+					if (!NothingOnTheCursor() && Controller.actionCursor() != ActionCursor::None)
+						Controller.cancelActionCursor();
 				}
 				// Stock's Talk button: its cursor comes up, or goes.
 				else if (onPanel && inventoryClick.talk)
@@ -3199,6 +3400,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Submit(Controller.face(view, direction), view);
 				continue;
 			}
+			// The face of the merc who is selected already shows where he is.
+			if (CoopClientStockPanelsShown() && click.kind == FullEngineCoopClientPresentationClickKind::RosterActor &&
+				click.actor == Controller.selectedActor())
+				(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(presentation.state.worldGeneration);
 			// The action cursor owns world clicks; a portrait still selects
 			// (and, as in stock, returns to the move cursor).
 			if (Controller.actionCursor() != ActionCursor::None)
@@ -3210,8 +3415,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				}
 				Controller.cancelActionCursor();
 			}
+			const bool hand = HandCursorUp();
 			// Stock's talk cursor: a click on an NPC the merc can talk to talks.
-			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !hand)
 			{
 				// With the Talk button's cursor a click on nobody does nothing.
 				const bool talkCursor = TalkCursorUp();
@@ -3232,8 +3438,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				? LootTileMeant(view, click, static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event))) : -1;
 			if (Controller.itemsNearby(view, loot) &&
-				(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))
+				(hand || Controller.itemsOnFurniture(view, loot) ||
+				 ItemHover.handOver(presentation.state.worldGeneration, loot)))
 			{
+				HandCursor = false;
 				if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);
 				continue;
 			}
@@ -3242,7 +3450,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Where no menu opens (no secured sector, a request in flight) it is
 			// an ordinary move onto the tile.
 			// Furniture with loot in front of the exit tile is meant first.
-			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !ActorUnderMouse() &&
+			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid && !hand && !ActorUnderMouse() &&
 				loot == click.grid && ExitGridAt(presentation, click.grid))
 			{
 				using ExitKey = FullEngineCoopClientReturnToMapInput::Key;
@@ -3265,6 +3473,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// looks for items before doors.
 			if (Controller.itemsAtFeet(view, loot))
 			{
+				HandCursor = false;
 				if (!EscortedPersonRefusesLoot()) (void)Submit(Controller.pickUpAtFeet(view, loot), view);
 				continue;
 			}
@@ -3277,6 +3486,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
 				!ActorUnderMouse() && Controller.doorReachable(view, doorTile))
 			{
+				HandCursor = false;
 				const bool atDoor = Controller.doorUsable(view, doorTile);
 				const TacticalDoorSnapshot door = *view.snapshot->findDoor(doorTile);
 				const bool desiredOpen = !door.open;
@@ -3307,6 +3517,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				}
 				continue;
 			}
+			// The hand found nothing there, and stays up.
+			if (hand && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid) continue;
 			const auto interaction =
 				DispatchFullEngineCoopClientPresentationClick(
 					Controller, view, click);
@@ -3340,7 +3552,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
 					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
 				CoopSession::TacticalIntentStance stance{};
-				if (actor != nullptr && SteppedStance(actor->stance, !up, stance))
+				if (actor != nullptr && CoopClientSteppedStance(actor->stance, !up, stance))
 					(void)Submit(Controller.stance(view, stance), view);
 				continue;
 			}
@@ -3356,8 +3568,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		// panel (ToggleTacticalPanels); the merc's panel is his inventory.
 		if (key == '`')
 		{
-			if (Controller.inventoryOpen()) Controller.closeInventory();
-			else (void)Controller.openInventory(view);
+			if (Controller.inventoryShown()) Controller.closeInventory();
+			else if (!CoopClientStockPanelsShown() || !CoopClientMercPanelRefused(Controller.selectedActor()))
+				(void)Controller.openInventory(view);
+			continue;
+		}
+		if (key == ESC && HandCursorUp())
+		{
+			HandCursor = false;
 			continue;
 		}
 		if (key == ESC && TalkCursorUp())
@@ -3388,7 +3606,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				if (key == ESC) Controller.cancelInventoryTransfer();
 				continue;
 			}
-			if (key == ESC) Controller.closeInventory();
+			if (key == ESC)
+			{
+				// The item goes back where it was, and stock's panel stays.
+				const std::uint16_t held = Controller.inventorySourceSlot();
+				if (!CoopClientMercPanelShown() || held == FullEngineCoopClientInventoryNoSlot ||
+					!Controller.selectInventorySource(view, held))
+					Controller.closeInventory();
+			}
 			continue;
 		}
 		// Stock / centres the camera on the selected merc.
@@ -3520,7 +3745,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				const TacticalActorSnapshot* const actor = presentation.snapshot != nullptr
 					? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
 				CoopSession::TacticalIntentStance stance{};
-				if (actor != nullptr && SteppedStance(actor->stance, key == PGUP, stance))
+				if (actor != nullptr && CoopClientSteppedStance(actor->stance, key == PGUP, stance))
 					(void)Submit(Controller.stance(view, stance), view);
 				break;
 			}
@@ -6748,8 +6973,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && loot >= 0 && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
-		input.handOverItems = Controller.itemsNearby(doorView, loot) &&
-			ItemHover.handOver(doorPresentation.state.worldGeneration, loot);
+		input.handOverItems = HandCursorUp() || (Controller.itemsNearby(doorView, loot) &&
+			ItemHover.handOver(doorPresentation.state.worldGeneration, loot));
 		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
 	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
@@ -6981,73 +7206,20 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept
 	CoopSession::CoopCampaignStatus status;
 	bool localLeader = false;
 	const bool available = GetFullEngineCoopClientRuntime().campaignStatus(status, localLeader);
-	const auto text = BuildFullEngineCoopClientCampaignStatusText(available ? &status : nullptr, localLeader);
-	// Fixed opaque backing also erases a longer prior value without running
-	// any tactical UI/clock handler or requesting a full-world redraw.
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, 8, 8, std::min(518, static_cast<int>(SCREEN_WIDTH) - 8), 42, 0);
-	SetFont(FONT10ARIAL);
-	SetFontBackground(FONT_MCOLOR_BLACK);
-	SetFontShadow(FONT_MCOLOR_BLACK);
-	SetFontForeground(FONT_MCOLOR_LTGRAY);
-	mprintf(12, 12, L"%ls", text.clock.data());
-	mprintf(12, 26, L"%ls", text.leader.data());
-	// The hint only describes the replicated state; input revalidates it.
+	// What the server answered in a secured sector; the panel shows the clock and the turn.
 	if (available && status.phase == CoopSession::CoopCampaignPhase::Tactical && status.securedSector &&
 		!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id && !status.npcQuestion)
 	{
-		SetFontForeground(FONT_MCOLOR_LTYELLOW);
 		// Stock's answer when auto-bandage cannot start (BeginAutoBandage's boxes).
 		NoteAutoBandageRefusal(status);
 		NoteLeaveRefusal();
-		if (status.autoBandage) mprintf(300, 26, L"Applying first aid automatically...   Esc: stop");
-		else mprintf(300, 26, L"%ls", L"Sector secured. M: map   Alt+A: first aid   Leave: an exit or the map's edge");
-		SetFontForeground(FONT_MCOLOR_LTGRAY);
 	}
-
-	// Clear the fixed HUD lane even when another modal suppresses its text.
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, 8, 44, std::min(638, static_cast<int>(SCREEN_WIDTH) - 8), 78, 0);
-	const bool conversationShown = RenderTalkPanel();
-
-	// GAME_SCREEN uses this overlay, while RenderPresentation owns INIT fallback.
-	// Observe only: queued input retains responsibility for modal revocation.
-	FullEngineCoopClientMedicalControls medical;
-	FullEngineCoopClientMeanwhileControls medicalScene;
-	FullEngineCoopClientBattleNoticeControls medicalNotice;
-	FullEngineCoopClientSurrenderControls medicalSurrender;
-	FullEngineCoopClientNpcQuestionControls medicalQuestion;
-	FullEngineCoopClientPresentationView presentation;
-	if (!conversationShown && !CaptureFullEngineCoopClientMeanwhileControls(medicalScene) &&
-		!CaptureFullEngineCoopClientBattleNoticeControls(medicalNotice) &&
-		!CaptureFullEngineCoopClientSurrenderControls(medicalSurrender) &&
-		!CaptureFullEngineCoopClientNpcQuestionControls(medicalQuestion) &&
-		CaptureFullEngineCoopClientMedicalControls(medical) &&
-		GetFullEngineCoopClientRuntime().presentationView(presentation) && presentation.snapshot &&
-		!Controller.inventoryOpen() && !Controller.enteringDestination() &&
-		!Controller.targetingAttack() && !Controller.selectingDoor())
-	{
-		const auto* actor = presentation.snapshot->find(medical.selecting ? medical.patient : medical.medic);
-		if (actor && medical.selecting)
-		{
-			std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
-			for (std::size_t index = 0; index < TacticalActorDisplayNameCodeUnits; ++index)
-				name[index] = static_cast<wchar_t>(actor->presentation.displayNameUtf16[index]);
-			mprintf(12, 46, L"Aid %ls (%u:%u)  life %d/%d  bleeding %d", name.data(),
-				unsigned(medical.patient.slot), unsigned(medical.patient.incarnation), actor->life, actor->maximumLife, actor->bleeding);
-			mprintf(12, 62, L"Up/Down/Tab patient   Enter begin aid   Esc/Space cancel");
-		}
-		else if (actor)
-		{
-			{
-				static const wchar_t* const Modes[] = {L"single", L"burst", L"auto", L"launcher", L"launcher burst",
-					L"launcher auto", L"underbarrel", L"underbarrel burst", L"underbarrel auto", L"mode 9"};
-				mprintf(12, 46, L"Kit %u | bleeding %d | B fire mode: %ls | R %ls | Z %ls", unsigned(actor->handMedicalKitPoints),
-					actor->bleeding, Modes[actor->weaponMode < 10 ? actor->weaponMode : 9], Controller.running() ? L"running" : L"walking",
-					actor->stealth ? L"sneaking" : L"no stealth");
-			}
-			mprintf(12, 62, L"Providing aid %ls | receiving %u | Esc stops aid", actor->medicalService.providing ? L"yes" : L"no",
-				unsigned(actor->medicalService.receivingCount));
-		}
-	}
+	// Stock's own box has a button to stop it; here Esc does (5.6).
+	static bool bandaging = false;
+	const bool now = available && status.autoBandage;
+	if (now && !bandaging) ScreenFeedback(L"Applying first aid automatically. Esc stops it.", nullptr);
+	bandaging = now;
+	(void)RenderTalkPanel();
 	RenderUiMessage();
 }
 
@@ -7440,6 +7612,17 @@ void HandleFullEngineCoopClientInput() noexcept
 		RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 			presentation.state.worldGeneration))
 		Controller.interruptFocusDone();
+	// Stock's merc panel: gone when stock has none for the merc who is selected now, and out
+	// of the way while the mouse is off it.
+	if (Controller.inventoryShown() && CoopClientStockPanelsShown() &&
+		CoopClientMercPanelRefused(Controller.selectedActor()))
+		Controller.closeInventory();
+	TellPanelNotice(false);
+	const auto aside = []() noexcept {
+		PutMercPanelAside(CoopClientStockPanelsAt(static_cast<std::int32_t>(gusMouseXPos),
+			static_cast<std::int32_t>(gusMouseYPos)));
+	};
+	aside();
 	// Stock's talk panel holds the mouse while it is up (11.27a): no hover
 	// picks a cursor, a lock, an item label or a preview under it. Once a
 	// panel closed after its Give row, the merc's inventory panel opens.
@@ -7463,6 +7646,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!talking) RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
+	aside();
 }
 
 bool CaptureFullEngineCoopClientMedicalControls(FullEngineCoopClientMedicalControls& output) noexcept
@@ -7747,6 +7931,34 @@ bool CaptureFullEngineCoopClientCampaignHireControls(FullEngineCoopClientCampaig
 	return true;
 }
 
+bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcept
+{
+	// The list of this player's mercs is in it.
+	static FullEngineCoopClientPresentationView presentation;
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	if (!runtime.presentationView(presentation) || presentation.snapshot == nullptr || presentation.resynchronizing)
+		return false;
+	CoopSession::CoopCampaignStatus status;
+	bool leader = false;
+	output = {};
+	output.snapshot = presentation.snapshot;
+	output.world = presentation.state.worldGeneration;
+	output.revision = presentation.state.revision;
+	output.own = presentation.assignedActors.data();
+	output.ownCount = presentation.assignedActorCount;
+	output.selected = Controller.selectedActor();
+	if (Controller.inventoryShown() && Controller.activeModalWorldMatches(presentation.state.worldGeneration))
+	{
+		output.merc = Controller.inventoryDisplayActor();
+		if (!Controller.transferringInventory()) output.heldSlot = Controller.inventorySourceSlot();
+	}
+	if (runtime.campaignStatus(status, leader)) output.worldSeconds = status.worldSeconds;
+	output.cursor = TalkCursorUp() ? TacticalPanelAction::Talk : LookCursorUp() ? TacticalPanelAction::Look :
+		HandCursorUp() ? TacticalPanelAction::HandCursor : TacticalPanelAction::None;
+	output.turnWords = StockTurnWords;
+	return true;
+}
+
 bool CaptureFullEngineCoopClientPresentationInventoryControls(
 	FullEngineCoopClientPresentationInventoryControls& output) noexcept
 {
@@ -7755,10 +7967,11 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 	if (!GetFullEngineCoopClientRuntime().presentationView(presentation)) return false;
 	const auto view = ControllerView(presentation);
 	Controller.synchronize(view);
-	if (Controller.inventoryOpen() && view.inventoryFor(Controller.selectedActor()) &&
+	if (Controller.inventoryShown() && view.inventoryFor(Controller.selectedActor()) &&
 		Controller.activeModalWorldMatches(presentation.state.worldGeneration))
 	{
 		candidate.open = true;
+		candidate.aside = Controller.inventoryAside();
 		candidate.actor = Controller.inventoryDisplayActor();
 		candidate.worldGeneration = presentation.state.worldGeneration;
 		candidate.selectedSourceSlot = Controller.inventorySourceSlot();

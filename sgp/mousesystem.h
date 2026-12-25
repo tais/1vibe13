@@ -253,6 +253,9 @@ void SetRegionHelpEndCallback( MOUSE_REGION *region, MOUSE_HELPTEXT_DONE_CALLBAC
 // Now also used by Wizardry -- DB
 void DisplayFastHelp( MOUSE_REGION *region );
 void RenderFastHelp();
+// Set while a host draws panels anew that did not change: a help text that says the same
+// as before then stays up instead of blinking. Nothing in the game itself sets it.
+extern BOOLEAN gfKeepSameFastHelpText;
 
 void SetFastHelpDelay( INT16 sFastHelpDelay );
 void EnableMouseFastHelp( void );

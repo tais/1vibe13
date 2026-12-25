@@ -182,7 +182,14 @@ public:
 
 	bool openInventory(const FullEngineCoopClientControllerView& view) noexcept;
 	void closeInventory() noexcept;
-	bool inventoryOpen() const noexcept { return inventoryOpen_; }
+	bool inventoryOpen() const noexcept { return inventoryOpen_ && !inventoryAside_; }
+	// Stock's merc panel stays up while the player plays on (Interface Panels.cpp,
+	// SM_PANEL). While it stands aside it blocks no order and no cursor, and goes along
+	// to the merc who is selected next; `inventoryOpen` is then false. The screen puts it
+	// aside whenever the mouse is off the panel and nothing is on the cursor.
+	void setInventoryAside(bool aside) noexcept { inventoryAside_ = aside; }
+	bool inventoryAside() const noexcept { return inventoryAside_; }
+	bool inventoryShown() const noexcept { return inventoryOpen_; }
 	std::uint16_t inventorySourceSlot() const noexcept { return inventorySourceSlot_; }
 	std::uint16_t inventoryInspectedSlot() const noexcept { return inventoryInspectedSlot_; }
 	// Reading an owned item is independent of command eligibility or swap support.
@@ -464,7 +471,15 @@ private:
 	std::uint64_t firstAidInventoryRevision_ = 0;
 	// The shown teammate (give mode) only; the held item stays.
 	void clearInventoryRecipient() noexcept;
+	// Another mode begins: a panel in the way closes, one that stands aside stays.
+	void clearInventoryAway() noexcept;
+	// The panel shows the merc who was just selected.
+	void followSelection(const FullEngineCoopClientControllerView& view) noexcept;
+	void showInventory(const FullEngineCoopClientControllerView& view,
+		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
+
 	bool inventoryOpen_ = false;
+	bool inventoryAside_ = false;
 	TacticalEntityId inventoryActor_;
 	// Owner stream that opened the modal; a different owner closes it.
 	CoopSession::PeerIdentity inventoryOwner_{};
