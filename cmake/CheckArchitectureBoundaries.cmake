@@ -5582,7 +5582,7 @@ require_ordered_fragments(coop_melee_arrival_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_melee_runtime_source)
 require_ordered_fragments(coop_melee_runtime_source
   "The runtime must end a halted walk-up every committed frame, before the attack tracker's failure check"
-  "if (const char* const why = UpdateDedicatedCoopMeleeApproach())"
+  "if (const char* const why = impl_->nativeFramesHeld() ? nullptr : UpdateDedicatedCoopMeleeApproach())"
   "if (const char* failure = impl_->nativeAttack.failure())")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAttack.cpp" coop_melee_tracker_source)
 require_ordered_fragments(coop_melee_tracker_source

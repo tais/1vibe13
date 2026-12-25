@@ -14293,6 +14293,12 @@ need the current state, because two players could otherwise do them twice. Stopp
 pressed while the last order is unanswered is kept until it can go. A hire that was refused only because something else
 changed is asked again at the same price.
 
+**An order under way outlives a cut and a question.** An order that never ended stopped the server after 3600 frames, and
+those were counted while the whole game stood still for somebody's yes or no, or while a player thought about an interrupt:
+a shot still in the air then ended the session after a minute. The count now stands still too. And a player whose connection
+broke during their own shot could lose the battle's picture for good after coming back, because the client still had "under
+way" for an order nobody waited for.
+
 Results on the installed game with the bad line: SLOWLINERESULTS
 
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,

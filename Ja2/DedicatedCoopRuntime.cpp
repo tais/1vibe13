@@ -3353,9 +3353,25 @@ struct DedicatedCoopRuntime::Impl
 		return false;
 	}
 
+	// As in PrepareGameFrame: native frames stand still until a player answers.
+	static bool nativeFramesHeld() noexcept
+	{
+		return DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
+			DedicatedCoopNpcQuestionPending();
+	}
+
+	// Then, and while a player thinks about an interrupt, what an order started
+	// earlier cannot end.
+	static bool gameWaitsForPlayers() noexcept
+	{
+		return nativeFramesHeld() || (IsJa2TacticalWorldLoaded() &&
+			CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active);
+	}
+
 	bool pumpTactical(GameContext& context, DedicatedCoopRuntime& runtime) noexcept
 	{
 		if (tactical == nullptr || !admissionConfigured) return true;
+		tactical->server.holdPendingCommandDeadlines(gameWaitsForPlayers());
 		const Ja2TacticalWorldObserverDiagnostics observerDiagnostics =
 			GetJa2TacticalWorldObserverDiagnostics();
 		switch (observerDiagnostics.lastUpdate)
@@ -4356,7 +4372,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 	// A stab or punch that walks up first (4.4b) and stopped short ends as
 	// interrupted; stock's leftover pending strike goes with it.
-	if (const char* const why = UpdateDedicatedCoopMeleeApproach())
+	if (const char* const why = impl_->nativeFramesHeld() ? nullptr : UpdateDedicatedCoopMeleeApproach())
 	{
 		std::printf("[dedicated] melee walk-up ended (%s)\n", why);
 		std::fflush(stdout);

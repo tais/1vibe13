@@ -1178,6 +1178,13 @@ void FullEngineCoopClient::clearReceiptHistory() noexcept
 
 void FullEngineCoopClient::clearReplicaState() noexcept
 {
+	// An order under way whose end this connection will not hear of: the next
+	// picture shows what became of it. Its late answer is still recognised.
+	if (hasLastIntentReceipt_ && lastIntentReceipt_.status == CoopTacticalIntentReceiptStatus::Queued)
+	{
+		lastIntentReceipt_ = CoopTacticalIntentReceipt{};
+		hasLastIntentReceipt_ = false;
+	}
 	ownerInventories_ = {};
 	acceptedState_ = CoopTacticalStateIdentity{};
 	hasAcceptedState_ = false;
