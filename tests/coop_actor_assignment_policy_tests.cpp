@@ -354,6 +354,14 @@ void TestOfflinePlayerIsLeftOutAfterGrace()
 		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m2) == Peer(2) &&
 		OwnerIn(deal, count, m4) == Peer(2) && OwnerIn(deal, count, m1) == Peer(1),
 		"the returning player gets exactly their own mercs back");
+	// Still the same world: the loan is over, so they can give a merc away.
+	CHECK(!ledger.handOver(m2, Peer(1), Peer(2)) && ledger.handOver(m2, Peer(2), Peer(1)) && *ledger.ownerOf(m2) == Peer(1),
+		"and they are theirs to give away at once, not the borrower's");
+	CHECK(ledger.assign(both.data(), 2, four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m2) == Peer(1) && OwnerIn(deal, count, m4) == Peer(2),
+		"the next deal follows it");
+	ledger.forget(Peer(2));
+	CHECK(!ledger.ownerOf(m4), "who came back and then leaves for good leaves no loan behind either");
 }
 
 // 7.3: a stop and a resume on another evening. The slots and incarnations are
@@ -481,7 +489,6 @@ void TestLeavingForGoodGivesUpTheMercs()
 	(void)returned.assign(both.data(), both.size(), four.data(), four.size(), deal, count);
 	(void)returned.assign(alone.data(), alone.size(), four.data(), four.size(), deal, count);
 	CHECK(returned.handOver(m2, Peer(1), Peer(2)), "player 1 hands the borrowed merc back");
-	(void)returned.assign(both.data(), both.size(), four.data(), four.size(), deal, count);
 	returned.forget(Peer(2));
 	CHECK(!returned.ownerOf(m2) && *returned.ownerOf(m4) == Peer(1) && returned.seatedCount() == 1,
 		"nobody who left for good stays an owner");

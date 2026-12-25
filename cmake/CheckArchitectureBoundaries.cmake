@@ -5178,6 +5178,14 @@ require_ordered_fragments(coop_ownership_source
   "// 4. Whoever owns a merc now has had their share, whatever they do with it."
   "owners_ = owners;"
   "seated_ = seated;")
+# The owner of a merc on loan can be back while the same sector is loaded. A
+# loan that outlived that would refuse their own hand-over of the merc.
+require_ordered_fragments(coop_ownership_source
+  "A loan must end once the merc's owner takes part again"
+  "// 1. Recorded owners who take part in this world, then this world's lends."
+  "if (dealt[a] == peerCount) dealt[a] = participant(lends[lent].peerIdentity);"
+  "else lends[lent] = lends[--lendCount];"
+  "// 2. Everyone else, in actor order, to the participant with the fewest.")
 require_ordered_fragments(dedicated_live_runtime_source
   "The server must report a joining player's share"
   "actorOwnership.assign("
