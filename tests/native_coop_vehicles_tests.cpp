@@ -59,11 +59,17 @@
 #include "worlddef.h"
 #include "worldman.h"
 #include <Engine/Core/SimulationRandom.h>
+#include <vfs/Core/Location/vfs_directory_tree.h>
+#include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
+#include <string>
+#include <system_error>
 #include <vector>
 
 void PaySkyriderBill();   // Map Screen Helicopter.cpp keeps it to itself
@@ -493,6 +499,17 @@ int ShotDown()
 	bool stale = false;
 	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {13, 1}}, stale) == CoopVehicleRefusal::None && fHelicopterIsAirBorne, "off he goes");
 	if (failures) return 1;
+	// The players' history and the sector they fall into are written to disk.
+	const std::filesystem::path folder = std::filesystem::temp_directory_path() /
+		("ja2-shot-down-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(folder / "TEMP");
+	auto* const profile = new vfs::CVirtualProfile(L"_SHOT_DOWN", vfs::Path(folder.c_str()), true);
+	getVFS()->getProfileStack()->pushProfile(profile);
+	auto* const tree = new vfs::CDirectoryTree(vfs::Path(""), vfs::Path(folder.c_str()));
+	CHECK(tree->init(), "the campaign has a folder");
+	profile->addLocation(tree);
+	CHECK(getVFS()->addLocation(tree, profile), "and may write there");
+	if (failures) return 1;
 	APBPConstants[AP_MAXIMUM] = 100; APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4; APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
 	SkyriderDestroyed();
 	CHECK(!merc.vitals().health() && !other.vitals().health() && merc.assignment().current() == ASSIGNMENT_DEAD &&
@@ -504,6 +521,8 @@ int ShotDown()
 	iTotalHeliDistanceSinceRefuel = 5;
 	SkyriderDestroyed();
 	CHECK(iTotalHeliDistanceSinceRefuel == 5, "the end of the crash's sound is no second crash");
+	std::error_code ignored;
+	std::filesystem::remove_all(folder, ignored);
 	return 0;
 }
 
@@ -617,6 +636,7 @@ int main(int argc, char** argv)
 	gNewVehicle[HELICOPTER].iNewSeatingCapacities = 6; gNewVehicle[HELICOPTER].iNewMvtTypes = 4;
 	// Stock's own progress needs the difficulty's data; its quotes are not the subject here.
 	gfEditMode = TRUE;
+	gGameExternalOptions.autoSaveOnAssertionFailure = FALSE;
 	InitAllVehicles();
 	InitSquads();
 	uiExternalStaticNPCFaces.assign(2, 0);   // Skyrider's and Waldo's, made when a campaign starts
