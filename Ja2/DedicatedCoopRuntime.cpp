@@ -1518,7 +1518,7 @@ struct DedicatedCoopRuntime::Impl
 		const auto& log = messageLogLedger.value();
 		if (messageLogEncodedRevision != log.revision)
 		{
-			if (!CoopSession::EncodeCoopMessageLog(log, messageLogBytes))
+			if (!CoopSession::EncodeCoopMessageLog(log, messageLogBytes, messageLogSize))
 			{
 				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "message.log", "message log encoding failed");
 				return false;
@@ -1526,7 +1526,7 @@ struct DedicatedCoopRuntime::Impl
 			messageLogEncodedRevision = log.revision;
 		}
 		return queueCampaignEconomicObservation(CoopSession::CoopMessageLogMessageName, messageLogBytes.data(),
-			messageLogBytes.size(), log.revision, messageLogDeliveries);
+			messageLogSize, log.revision, messageLogDeliveries);
 	}
 
 	bool campaignEconomicObservationsDelivered(const CoopSession::PeerIdentity& peer,
@@ -3704,6 +3704,7 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopMessageLogLedger messageLogLedger;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> messageLogDeliveries{};
 	CoopSession::CoopMessageLogBytes messageLogBytes{};
+	std::size_t messageLogSize = 0;
 	std::uint64_t messageLogEncodedRevision = 0;
 	// The live exit-grid table (about 48 KB each: members, never stack locals).
 	CoopSession::CoopExitGridsLedger exitGridsLedger;

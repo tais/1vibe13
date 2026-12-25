@@ -1,6 +1,4 @@
 #include "Ja2/FullEngineCoopClientPresentationPassiveUi.h"
-#include "Ja2/FullEngineCoopClientPresentationPassiveUiNativeShade.h"
-#include "Ja2/FullEngineCoopClientPresentationPassiveUiRaster.h"
 #include "Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.h"
 
 #include "pixfmt.h"
@@ -179,25 +177,6 @@ void TestExactAssetsAndBounds()
 	CHECK(std::strcmp(FullEngineCoopClientPassiveTeamPanelAsset(
 		adjusted1280Family), "INTERFACE\\bottom_bar_1024x768.sti") == 0,
 		"window-adjusted 1280-family layout retains shifted 1024-family chrome");
-
-	TacticalMapAssetKey key;
-	CHECK(AssignTacticalMapAssetKey(key, "A9_A.DaT"),
-		"mixed-case exact map key is valid");
-	std::array<char, FullEngineCoopClientPassiveUiAssetPathBytes> path{};
-	CHECK(BuildFullEngineCoopClientPassiveRadarAssetPath(
-		key, path.data(), path.size()) &&
-		std::strcmp(path.data(), "RADARMAPS\\A9_A.STI") == 0,
-		"radar path strips only the validated extension and keeps exact stem");
-
-	std::string longName(90, 'A');
-	longName += ".dat";
-	TacticalMapAssetKey longKey;
-	CHECK(AssignTacticalMapAssetKey(longKey, longName.c_str(),
-		longName.size() + 1), "long key remains a valid snapshot key");
-	path.fill('x');
-	CHECK(!BuildFullEngineCoopClientPassiveRadarAssetPath(
-		longKey, path.data(), path.size()) && path[0] == 'x',
-		"derived paths beyond native SGP storage fail without touching output");
 }
 
 void TestOwnedModelMembershipAndRefresh()
@@ -350,116 +329,13 @@ void TestOwnedRosterStatusValidationAndWindowing()
 		"a generic snapshot above the co-op 256-actor wire ceiling is rejected transactionally");
 }
 
-void TestProjectionClippingAndColors()
-{
-	const FullEngineCoopClientPassiveUiLayout layout = Layout();
-	auto projection = Projection(layout);
-	FullEngineCoopClientPassiveMarker marker{{1, 1}, 22, 0, false,
-		FullEngineCoopClientPassiveMarkerKind::Friendly, false};
-	FullEngineCoopClientPassiveUiPoint point;
-	CHECK(ProjectFullEngineCoopClientPassiveMarker(
-		marker, {20, 10}, projection, point) &&
-		point.x >= layout.radar.left && point.x <= layout.radar.right - 2 &&
-		point.y >= layout.radar.top && point.y <= layout.radar.bottom - 2,
-		"rectangular-world marker projection remains inside radar bounds");
-	projection.markerOriginX = 3;
-	projection.markerOriginY = 3;
-	projection.scaleX = 0.2;
-	projection.scaleY = 0.2;
-	marker.grid = 0;
-	CHECK(ProjectFullEngineCoopClientPassiveMarker(
-		marker, {20, 10}, projection, point) &&
-		point.x == layout.radar.left && point.y == layout.radar.top,
-		"fractional native radar coordinates truncate instead of rounding");
-	marker.grid = 22;
-	projection = Projection(layout);
-	projection.markerOriginX = 1000000;
-	projection.markerOriginY = -1000000;
-	CHECK(ProjectFullEngineCoopClientPassiveMarker(
-		marker, {20, 10}, projection, point) &&
-		point.x == layout.radar.right - 2 && point.y == layout.radar.top,
-		"outlying projected pins are clipped for their full two-pixel extent");
-
-	projection = Projection(layout);
-	FullEngineCoopClientPassiveUiRect camera;
-	CHECK(ProjectFullEngineCoopClientPassiveCamera(projection, camera) &&
-		camera.left >= layout.radar.left &&
-		camera.right <= layout.radar.right &&
-		camera.top >= layout.radar.top &&
-		camera.bottom <= layout.radar.bottom,
-		"camera outline is clipped to the radar bitmap");
-	projection.viewportWidth = 100000;
-	projection.viewportHeight = 100000;
-	CHECK(ProjectFullEngineCoopClientPassiveCamera(projection, camera) &&
-		camera.left == layout.radar.left &&
-		camera.right == layout.radar.right &&
-		camera.top == layout.radar.top &&
-		camera.bottom == layout.radar.bottom,
-		"oversized camera view collapses to the complete radar bounds");
-	projection = Projection(layout);
-	projection.scaleX = 1.0;
-	projection.scaleY = 1.0;
-	projection.cameraCenterX = (std::numeric_limits<std::int32_t>::max)();
-	camera = {11, 12, 13, 14};
-	CHECK(!ProjectFullEngineCoopClientPassiveCamera(projection, camera) &&
-		camera.left == 11 && camera.top == 12 &&
-		camera.right == 13 && camera.bottom == 14,
-		"extreme absolute camera coordinates fail without signed overflow or partial output");
-
-	projection = Projection(layout);
-	FullEngineCoopClientPassiveDoorMarker door{22, 41, false, false};
-	CHECK(ProjectFullEngineCoopClientPassiveDoorMarker(
-		door, {20, 10}, projection, point) &&
-		point.x >= layout.radar.left && point.x <= layout.radar.right - 3 &&
-		point.y >= layout.radar.top && point.y <= layout.radar.bottom - 3,
-		"authority door projection reserves its complete three-pixel marker extent");
-	projection.markerOriginX = 1000000;
-	projection.markerOriginY = 1000000;
-	CHECK(ProjectFullEngineCoopClientPassiveDoorMarker(
-		door, {20, 10}, projection, point) &&
-		point.x == layout.radar.right - 3 &&
-		point.y == layout.radar.bottom - 3,
-		"outlying door pins clip to both exclusive radar edges");
-	const FullEngineCoopClientPassiveUiPoint retainedPoint{17, 19};
-	point = retainedPoint;
-	door.structureId = 0;
-	CHECK(!ProjectFullEngineCoopClientPassiveDoorMarker(
-		door, {20, 10}, projection, point) &&
-		point.x == retainedPoint.x && point.y == retainedPoint.y,
-		"an invalid door token fails projection without partially changing output");
-}
-
-void TestNonCenteredRectangularCameraAlignsWithMarkerProjection()
-{
-	const TacticalWorldDimensions dimensions{37, 11};
-	const FullEngineCoopClientPassiveUiProjection projection{
-		{30, 20, 230, 120}, 0.125, 0.2, 400, 0,
-		290, 70, 16, 10};
-	const FullEngineCoopClientPassiveMarker marker{
-		{1, 1}, 7 * dimensions.columns + 29, 0, false,
-		FullEngineCoopClientPassiveMarkerKind::Assigned, true};
-	FullEngineCoopClientPassiveUiPoint point;
-	FullEngineCoopClientPassiveUiRect camera;
-	CHECK(ProjectFullEngineCoopClientPassiveMarker(
-		marker, dimensions, projection, point) &&
-		ProjectFullEngineCoopClientPassiveCamera(projection, camera) &&
-		point.x == 135 && point.y == 92 &&
-		(camera.left + camera.right - 1) / 2 == point.x &&
-		(camera.top + camera.bottom - 1) / 2 == point.y,
-		"non-centered rectangular camera outline and authority marker share the exact absolute projection origin");
-}
-
 struct FakeServices
 {
 	std::vector<std::string> calls;
 	std::uint32_t nextHandle = 40;
 	bool panelSucceeds = true;
-	bool radarSucceeds = true;
-	bool shadeSucceeds = true;
-	bool firstBlitSucceeds = true;
-	bool secondBlitSucceeds = true;
+	bool blitSucceeds = true;
 	bool overlaySucceeds = true;
-	std::size_t blits = 0;
 	std::size_t portraitLoads = 0, portraitReleases = 0, portraitBlits = 0;
 	bool portraitLoadSucceeds = true, portraitBlitSucceeds = true;
 
@@ -475,22 +351,6 @@ struct FakeServices
 		handle = self.nextHandle++;
 		return self.panelSucceeds;
 	}
-	static bool LoadRadar(const char* path, std::uint32_t& handle,
-		void* context) noexcept
-	{
-		auto& self = Self(context);
-		self.calls.emplace_back(std::string("load-radar:") + path);
-		handle = self.nextHandle++;
-		return self.radarSucceeds;
-	}
-	static bool Shade(std::uint32_t handle, std::uint8_t shade,
-		void* context) noexcept
-	{
-		auto& self = Self(context);
-		self.calls.emplace_back("shade:" + std::to_string(handle) + ":" +
-			std::to_string(shade));
-		return self.shadeSucceeds;
-	}
 	static void Release(std::uint32_t handle, void* context) noexcept
 	{
 		Self(context).calls.emplace_back(
@@ -501,8 +361,7 @@ struct FakeServices
 	{
 		auto& self = Self(context);
 		self.calls.emplace_back("blit:" + std::to_string(handle));
-		return self.blits++ == 0
-			? self.firstBlitSucceeds : self.secondBlitSucceeds;
+		return self.blitSucceeds;
 	}
 	static bool Overlay(const FullEngineCoopClientPassiveUiModel&,
 		const FullEngineCoopClientPassiveUiLayout&,
@@ -515,7 +374,7 @@ struct FakeServices
 	}
 	FullEngineCoopClientPassiveUiServices services()
 	{
-		return {LoadPanel, LoadRadar, Shade, Release, Blit, Overlay, this};
+		return {LoadPanel, Release, Blit, Overlay, this};
 	}
 	FullEngineCoopClientPortraitServices portraitServices()
 	{
@@ -898,12 +757,9 @@ void TestTransactionalResourcesRenderingAndTeardown()
 	FullEngineCoopClientPresentationPassiveUi ui(fake.services());
 	CHECK(ui.synchronize(snapshot, assigned, 1, {1, 4}, layout) ==
 		FullEngineCoopClientPassiveUiResult::Success && ui.ready(),
-		"panel, exact radar, and fixed shade commit atomically");
-	CHECK(fake.calls.size() == 3 &&
-		fake.calls[0].find("load-panel:") == 0 &&
-		fake.calls[1] == "load-radar:RADARMAPS\\A9.STI" &&
-		fake.calls[2] == "shade:41:0",
-		"resource order and fixed day shade are explicit");
+		"the TEAM chrome commits with the model");
+	CHECK(fake.calls.size() == 1 && fake.calls[0].find("load-panel:") == 0,
+		"the panel's chrome is the only picture this panel owns; the radar is stock's");
 
 	fake.calls.clear();
 	CHECK(ui.synchronize(snapshot, assigned, 1, {1, 4}, layout) ==
@@ -992,8 +848,8 @@ void TestTransactionalResourcesRenderingAndTeardown()
 		"same-revision stale assignment refresh fails without partially changing roster or marker ownership");
 	CHECK(ui.render(Projection(layout)) ==
 		FullEngineCoopClientPassiveUiRenderResult::Success &&
-		fake.calls == std::vector<std::string>({"blit:40", "blit:41", "overlay"}),
-		"render order is TEAM chrome, radar bitmap, then snapshot overlay");
+		fake.calls == std::vector<std::string>({"blit:40", "overlay"}),
+		"render order is TEAM chrome, then snapshot overlay");
 
 	ui.updateSelected({99, 1});
 	CHECK(!ui.model().selectedActor.valid() &&
@@ -1006,8 +862,8 @@ void TestTransactionalResourcesRenderingAndTeardown()
 	fake.calls.clear();
 	ui.teardown();
 	ui.teardown();
-	CHECK(fake.calls == std::vector<std::string>({"release:41", "release:40"}) &&
-		!ui.ready(), "teardown is reverse-ordered and idempotent");
+	CHECK(fake.calls == std::vector<std::string>({"release:40"}) &&
+		!ui.ready(), "teardown is idempotent");
 }
 
 void TestFailureRollbackAndFailClosedRendering()
@@ -1030,22 +886,12 @@ void TestFailureRollbackAndFailClosedRendering()
 	}
 	{
 		FakeServices fake;
-		fake.radarSucceeds = false;
+		fake.panelSucceeds = false;
 		FullEngineCoopClientPresentationPassiveUi ui(fake.services());
 		CHECK(ui.synchronize(snapshot, assigned, 1, {1, 4}, layout) ==
-			FullEngineCoopClientPassiveUiResult::RadarAssetFailure &&
-			!ui.ready() && fake.calls.back() == "release:40",
-			"radar load failure rolls back staged TEAM chrome");
-	}
-	{
-		FakeServices fake;
-		fake.shadeSucceeds = false;
-		FullEngineCoopClientPresentationPassiveUi ui(fake.services());
-		CHECK(ui.synchronize(snapshot, assigned, 1, {1, 4}, layout) ==
-			FullEngineCoopClientPassiveUiResult::RadarShadeFailure &&
-			fake.calls[fake.calls.size() - 2] == "release:41" &&
-			fake.calls.back() == "release:40",
-			"shade failure releases both staged resources in reverse order");
+			FullEngineCoopClientPassiveUiResult::PanelAssetFailure &&
+			!ui.ready() && fake.calls.size() == 1,
+			"a missing TEAM chrome leaves the panel unready and holds nothing");
 	}
 	{
 		FakeServices fake;
@@ -1053,309 +899,13 @@ void TestFailureRollbackAndFailClosedRendering()
 		CHECK(ui.synchronize(snapshot, assigned, 1, {1, 4}, layout) ==
 			FullEngineCoopClientPassiveUiResult::Success,
 			"render failure fixture initializes");
-		fake.firstBlitSucceeds = false;
+		fake.blitSucceeds = false;
 		fake.calls.clear();
 		CHECK(ui.render(Projection(layout)) ==
 			FullEngineCoopClientPassiveUiRenderResult::PanelBlitFailure &&
 			fake.calls == std::vector<std::string>({"blit:40"}),
-			"first native blit failure stops before radar or overlay");
+			"a failed native blit stops before the overlay");
 	}
-}
-
-struct FakeShadeAllocator
-{
-	PIXEL* result = nullptr;
-	int creates = 0;
-	int releases = 0;
-	static PIXEL* Create(const SGPPaletteEntry*, void* context) noexcept
-	{
-		auto& self = *static_cast<FakeShadeAllocator*>(context);
-		++self.creates;
-		return self.result;
-	}
-	static void Release(PIXEL*, void* context) noexcept
-	{
-		++static_cast<FakeShadeAllocator*>(context)->releases;
-	}
-	FullEngineCoopClientPassiveRadarShadeServices services()
-	{
-		return {Create, Release, this};
-	}
-};
-
-void TestNativeRadarShadeTransaction()
-{
-	std::array<SGPPaletteEntry, 256> source{};
-	std::array<PIXEL, 256> base{};
-	std::array<PIXEL, 256> day{};
-	SGPVObject object{};
-	object.pPaletteEntry = source.data();
-	object.p16BPPPalette = base.data();
-	object.pShadeCurrent = base.data();
-	FakeShadeAllocator allocator;
-	allocator.result = day.data();
-	CHECK(InstallFullEngineCoopClientPassiveRadarDayShade(
-		&object, allocator.services()) ==
-		FullEngineCoopClientPassiveRadarShadeResult::Success &&
-		object.pShades[0] == day.data() &&
-		object.pShadeCurrent == day.data() && allocator.creates == 1 &&
-		allocator.releases == 0,
-		"native radar transaction publishes one distinct object-owned day shade");
-	CHECK(InstallFullEngineCoopClientPassiveRadarDayShade(
-		&object, allocator.services()) ==
-		FullEngineCoopClientPassiveRadarShadeResult::NonFreshPaletteState &&
-		allocator.creates == 1,
-		"installed palette cannot be overwritten or multiply owned");
-
-	SGPVObject aliased{};
-	aliased.pPaletteEntry = source.data();
-	aliased.p16BPPPalette = base.data();
-	aliased.pShadeCurrent = base.data();
-	allocator = {};
-	allocator.result = base.data();
-	CHECK(InstallFullEngineCoopClientPassiveRadarDayShade(
-		&aliased, allocator.services()) ==
-		FullEngineCoopClientPassiveRadarShadeResult::AliasedAllocation &&
-		allocator.releases == 0 && aliased.p16BPPPalette == base.data() &&
-		aliased.pShadeCurrent == base.data() && aliased.pShades[0] == nullptr,
-		"malicious alias is rejected without freeing borrowed object storage");
-
-	SGPVObject shared{};
-	shared.pPaletteEntry = source.data();
-	shared.p16BPPPalette = base.data();
-	shared.pShadeCurrent = base.data();
-	shared.fFlags = VOBJECT_FLAG_SHADETABLE_SHARED;
-	allocator = {};
-	allocator.result = day.data();
-	CHECK(InstallFullEngineCoopClientPassiveRadarDayShade(
-		&shared, allocator.services()) ==
-		FullEngineCoopClientPassiveRadarShadeResult::SharedPaletteState &&
-		allocator.creates == 0,
-		"shared palette objects fail before allocating or mutating state");
-}
-
-void TestRealLineRasterPitchClipAndRestoration()
-{
-	FullEngineCoopClientPassiveUiModel model;
-	model.worldGeneration = 7;
-	model.dimensions = {20, 10};
-	model.markers.push_back({{1, 4}, 21, 0, false,
-		FullEngineCoopClientPassiveMarkerKind::Assigned, true, true});
-	FullEngineCoopClientPassiveUiProjection projection{
-		{8, 6, 40, 26}, 0.1, 0.1, 10, 10,
-		100, 100, 80, 40};
-	constexpr std::int32_t width = 48;
-	constexpr std::int32_t height = 32;
-	constexpr std::int32_t stride = width + 5;
-	const PIXEL sentinel = static_cast<PIXEL>(0x5a5a5a5au);
-	std::vector<PIXEL> pixels(static_cast<std::size_t>(stride) * height + 8,
-		sentinel);
-	FullEngineCoopClientPassiveUiPixelColors colors{};
-	for (std::size_t index = 0; index < colors.size(); ++index)
-		colors[index] = static_cast<PIXEL>(0x1100u + index);
-	const SGPLineDrawState prior{777, 3, 17, 4, 18};
-	SetLineDrawState(&prior);
-	CHECK(RasterFullEngineCoopClientPassiveUiOverlay(model, projection,
-		reinterpret_cast<UINT8*>(pixels.data()),
-		stride * sizeof(PIXEL), width, height, colors),
-		"real line renderer accepts padded byte pitch and bounded radar clip");
-	SGPLineDrawState restored{};
-	GetLineDrawState(&restored);
-	CHECK(restored.imageWidth == prior.imageWidth &&
-		restored.clipXMin == prior.clipXMin &&
-		restored.clipXMax == prior.clipXMax &&
-		restored.clipYMin == prior.clipYMin &&
-		restored.clipYMax == prior.clipYMax,
-		"overlay restores the exact prior line pitch and clipping state");
-	bool changedInside = false;
-	bool outsideUntouched = true;
-	for (std::int32_t y = 0; y < height; ++y)
-	{
-		for (std::int32_t x = 0; x < stride; ++x)
-		{
-			const bool insideRadar = x >= projection.radar.left &&
-				x < projection.radar.right && y >= projection.radar.top &&
-				y < projection.radar.bottom;
-			if (insideRadar && x < width &&
-				pixels[static_cast<std::size_t>(y) * stride + x] != sentinel)
-				changedInside = true;
-			if ((!insideRadar || x >= width) &&
-				pixels[static_cast<std::size_t>(y) * stride + x] != sentinel)
-				outsideUntouched = false;
-		}
-	}
-	for (std::size_t index = static_cast<std::size_t>(stride) * height;
-		index < pixels.size(); ++index)
-		outsideUntouched = outsideUntouched && pixels[index] == sentinel;
-	CHECK(changedInside && outsideUntouched,
-		"real raster writes radar pixels only, preserving row padding and sentinels");
-	FullEngineCoopClientPassiveUiPoint targetPoint;
-	CHECK(ProjectFullEngineCoopClientPassiveMarker(model.markers[0],
-		model.dimensions, projection, targetPoint),
-		"target marker projection remains available for raster inspection");
-	const std::int32_t outlineX =
-		(std::max)(projection.radar.left, targetPoint.x - 2);
-	const std::int32_t outlineY =
-		(std::max)(projection.radar.top, targetPoint.y - 2);
-	const PIXEL targetColor = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::Target)]);
-	CHECK(pixels[static_cast<std::size_t>(outlineY) * stride + outlineX] ==
-			targetColor &&
-		pixels[static_cast<std::size_t>(targetPoint.y) * stride +
-			targetPoint.x] == targetColor,
-		"target raster draws a clipped distinctive outline and center pin");
-}
-
-void TestTargetOutlineClipsAtRadarBottomRightEdge()
-{
-	FullEngineCoopClientPassiveUiModel model;
-	model.worldGeneration = 7;
-	model.dimensions = {1, 1};
-	model.markers.push_back({{1, 4}, 0, 0, true,
-		FullEngineCoopClientPassiveMarkerKind::Hostile, false, true});
-	const FullEngineCoopClientPassiveUiProjection projection{
-		{2, 2, 12, 12}, 1.0, 1.0, 9, 9,
-		0, 0, 2, 2};
-	constexpr std::int32_t width = 14;
-	constexpr std::int32_t height = 14;
-	constexpr std::int32_t stride = width + 3;
-	const PIXEL sentinel = static_cast<PIXEL>(0x5a5a5a5au);
-	std::vector<PIXEL> pixels(
-		static_cast<std::size_t>(stride) * height + 5, sentinel);
-	FullEngineCoopClientPassiveUiPixelColors colors{};
-	for (std::size_t index = 0; index < colors.size(); ++index)
-		colors[index] = static_cast<PIXEL>(0x3300u + index);
-	CHECK(RasterFullEngineCoopClientPassiveUiOverlay(model, projection,
-		reinterpret_cast<UINT8*>(pixels.data()), stride * sizeof(PIXEL),
-		width, height, colors),
-		"a targeted pin at the radar bottom-right edge rasterizes safely");
-	const PIXEL target = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::Target)]);
-	CHECK(pixels[static_cast<std::size_t>(8) * stride + 8] == target &&
-		pixels[static_cast<std::size_t>(11) * stride + 11] == target,
-		"the widened target outline clips to both exclusive radar edges");
-	bool outsideUntouched = true;
-	for (std::int32_t y = 0; y < height; ++y)
-		for (std::int32_t x = 0; x < stride; ++x)
-		{
-			const bool outside = x < projection.radar.left ||
-				x >= projection.radar.right || y < projection.radar.top ||
-				y >= projection.radar.bottom || x >= width;
-			if (outside &&
-				pixels[static_cast<std::size_t>(y) * stride + x] != sentinel)
-				outsideUntouched = false;
-		}
-	for (std::size_t index = static_cast<std::size_t>(stride) * height;
-		index < pixels.size(); ++index)
-		outsideUntouched = outsideUntouched && pixels[index] == sentinel;
-	CHECK(outsideUntouched,
-		"edge-clipped target rendering preserves exterior pixels and padding");
-}
-
-void TestDoorRasterStateSelectionAndPreflight()
-{
-	FullEngineCoopClientPassiveUiModel model;
-	model.worldGeneration = 7;
-	model.dimensions = {20, 10};
-	model.markers = {{{1, 1}, 22, 0, false,
-		FullEngineCoopClientPassiveMarkerKind::Assigned, false, false}};
-	model.doors = {{21, 41, false, true}, {45, 77, true, false}};
-	const FullEngineCoopClientPassiveUiProjection projection{
-		{8, 6, 40, 26}, 0.1, 0.1, 10, 10,
-		100, 100, 80, 40};
-	constexpr std::int32_t width = 48;
-	constexpr std::int32_t height = 32;
-	constexpr std::int32_t stride = width + 5;
-	const PIXEL sentinel = static_cast<PIXEL>(0x5a5a5a5au);
-	std::vector<PIXEL> pixels(
-		static_cast<std::size_t>(stride) * height + 8, sentinel);
-	FullEngineCoopClientPassiveUiPixelColors colors{};
-	for (std::size_t index = 0; index < colors.size(); ++index)
-		colors[index] = static_cast<PIXEL>(0x4400u + index);
-	CHECK(RasterFullEngineCoopClientPassiveUiOverlay(model, projection,
-		reinterpret_cast<UINT8*>(pixels.data()), stride * sizeof(PIXEL),
-		width, height, colors),
-		"closed, open, and selected authority door markers rasterize safely");
-	FullEngineCoopClientPassiveUiPoint closedPoint;
-	FullEngineCoopClientPassiveUiPoint openPoint;
-	CHECK(ProjectFullEngineCoopClientPassiveDoorMarker(
-		model.doors[0], model.dimensions, projection, closedPoint) &&
-		ProjectFullEngineCoopClientPassiveDoorMarker(
-			model.doors[1], model.dimensions, projection, openPoint),
-		"door raster fixture uses the checked production projection");
-	auto pixel = [&](std::int32_t x, std::int32_t y) -> PIXEL {
-		return pixels[static_cast<std::size_t>(y) * stride + x];
-	};
-	const PIXEL closed = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::DoorClosed)]);
-	const PIXEL open = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::DoorOpen)]);
-	const PIXEL selected = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::DoorSelected)]);
-	CHECK(pixel(closedPoint.x + 1, closedPoint.y + 1) == closed &&
-		pixel(openPoint.x, openPoint.y) == open &&
-		pixel((std::max)(projection.radar.left, closedPoint.x - 1),
-			(std::max)(projection.radar.top, closedPoint.y - 1)) == selected,
-		"closed fill, open outline, and exact selected outline remain visually distinct");
-
-	std::fill(pixels.begin(), pixels.end(), sentinel);
-	model.doors[1].structureId = 0;
-	CHECK(!RasterFullEngineCoopClientPassiveUiOverlay(model, projection,
-		reinterpret_cast<UINT8*>(pixels.data()), stride * sizeof(PIXEL),
-		width, height, colors) &&
-		std::all_of(pixels.begin(), pixels.end(),
-			[&](PIXEL value) { return value == sentinel; }),
-		"an invalid door marker fails preflight before camera or marker pixels are written");
-
-	std::fill(pixels.begin(), pixels.end(), sentinel);
-	model.doors[1].structureId = 77;
-	model.markers[0].level = 2;
-	CHECK(!RasterFullEngineCoopClientPassiveUiOverlay(model, projection,
-		reinterpret_cast<UINT8*>(pixels.data()), stride * sizeof(PIXEL),
-		width, height, colors) &&
-		std::all_of(pixels.begin(), pixels.end(),
-			[&](PIXEL value) { return value == sentinel; }),
-		"an invalid actor marker fails preflight before camera or door pixels are written");
-}
-
-void TestDoorActorOverlapPreservesActorAndSelectedOutline()
-{
-	FullEngineCoopClientPassiveUiModel model;
-	model.worldGeneration = 7;
-	model.dimensions = {1, 1};
-	model.markers.push_back({{1, 4}, 0, 0, true,
-		FullEngineCoopClientPassiveMarkerKind::Hostile, false, true});
-	model.doors.push_back({0, 41, false, true});
-	const FullEngineCoopClientPassiveUiProjection projection{
-		{2, 2, 24, 24}, 1.0, 1.0, 8, 8,
-		0, 0, 2, 2};
-	constexpr std::int32_t width = 26;
-	constexpr std::int32_t height = 26;
-	constexpr std::int32_t stride = width + 3;
-	const PIXEL sentinel = static_cast<PIXEL>(0x5a5a5a5au);
-	std::vector<PIXEL> pixels(
-		static_cast<std::size_t>(stride) * height, sentinel);
-	FullEngineCoopClientPassiveUiPixelColors colors{};
-	for (std::size_t index = 0; index < colors.size(); ++index)
-		colors[index] = static_cast<PIXEL>(0x5500u + index);
-	CHECK(RasterFullEngineCoopClientPassiveUiOverlay(model, projection,
-		reinterpret_cast<UINT8*>(pixels.data()), stride * sizeof(PIXEL),
-		width, height, colors),
-		"co-located actor, target, and selected closed door rasterize safely");
-	FullEngineCoopClientPassiveUiPoint point;
-	CHECK(ProjectFullEngineCoopClientPassiveMarker(
-		model.markers[0], model.dimensions, projection, point),
-		"door-overlap regression uses the checked production projection");
-	const auto pixel = [&](std::int32_t x, std::int32_t y) -> PIXEL {
-		return pixels[static_cast<std::size_t>(y) * stride + x];
-	};
-	const PIXEL target = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::Target)]);
-	const PIXEL selected = PixFromColor16(colors[static_cast<std::size_t>(
-		FullEngineCoopClientPassiveUiColor::DoorSelected)]);
-	CHECK(pixel(point.x, point.y) == target &&
-		pixel(point.x - 1, point.y - 1) == selected,
-		"door state stays below a co-located target pin while the exact selected-door outline stays above it");
 }
 
 void TestRosterHitTestingUsesExactPageAndIdentity()
@@ -1674,8 +1224,6 @@ int main()
 	TestExactAssetsAndBounds();
 	TestOwnedModelMembershipAndRefresh();
 	TestOwnedRosterStatusValidationAndWindowing();
-	TestProjectionClippingAndColors();
-	TestNonCenteredRectangularCameraAlignsWithMarkerProjection();
 	TestOwnedDoorMarkerRefreshAndRemoval();
 	TestStatefulRosterWindowTransitions();
 	TestPortraitIdentityAndImmediateRevocation();
@@ -1683,11 +1231,6 @@ int main()
 	TestControlFeedbackAndExactTargetMarkerRefresh();
 	TestTransactionalResourcesRenderingAndTeardown();
 	TestFailureRollbackAndFailClosedRendering();
-	TestNativeRadarShadeTransaction();
-	TestRealLineRasterPitchClipAndRestoration();
-	TestTargetOutlineClipsAtRadarBottomRightEdge();
-	TestDoorRasterStateSelectionAndPreflight();
-	TestDoorActorOverlapPreservesActorAndSelectedOutline();
 	TestRosterHitTestingUsesExactPageAndIdentity();
 	TestRosterHitTestingExclusiveBoundsAndMalformedModels();
 	TestRosterGeometryAndPaddedRasterBounds();

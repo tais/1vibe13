@@ -134,6 +134,18 @@ target_include_directories(coop_message_log_tests PRIVATE
 target_compile_features(coop_message_log_tests PRIVATE cxx_std_17)
 add_test(NAME coop_message_log COMMAND coop_message_log_tests)
 
+# The client's radar and overhead map: night, blink, what the mouse and the keys
+# do, and which items on the ground the team knows of.
+add_executable(coop_client_radar_tests
+  coop_client_radar_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_client_radar_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_client_radar_tests PRIVATE cxx_std_17)
+add_test(NAME coop_client_radar COMMAND coop_client_radar_tests)
+
 add_executable(coop_exit_grids_tests coop_exit_grids_tests.cpp)
 target_include_directories(coop_exit_grids_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -651,20 +663,17 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_actor_directory
   COMMAND full_engine_coop_client_presentation_actor_directory_tests)
 
-# The passive GAME_SCREEN chrome/radar projection owns its native resources and
-# consumes a bounded copy of one committed snapshot.  A narrow fake render seam
-# pins exact paths, rollback, clipping, colors, ordering, and stale-pin removal
-# without loading installed JA2 artwork or touching tactical globals.
+# The passive GAME_SCREEN chrome owns its native resources and consumes a
+# bounded copy of one committed snapshot.  A narrow fake render seam pins exact
+# paths, ordering, failure and stale-pin removal without loading installed JA2
+# artwork or touching tactical globals.
 add_executable(full_engine_coop_client_presentation_passive_ui_tests
   full_engine_coop_client_presentation_passive_ui_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPortraits.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiNativeShade.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRaster.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp
-  ${CMAKE_SOURCE_DIR}/sgp/line.cpp)
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_passive_ui_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

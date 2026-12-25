@@ -3527,10 +3527,6 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.h"
   dedicated_live_client_passive_ui_header_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
   dedicated_live_client_passive_ui_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiNativeShade.cpp"
-  dedicated_live_client_passive_ui_native_shade_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRaster.cpp"
-  dedicated_live_client_passive_ui_raster_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp"
   dedicated_live_client_passive_ui_roster_raster_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp"
@@ -3661,9 +3657,6 @@ strip_cxx_comments_and_literals(
 strip_cxx_comments_and_literals(
   dedicated_live_client_passive_ui_header_source
   dedicated_live_client_passive_ui_header_code)
-strip_cxx_comments_and_literals(
-  dedicated_live_client_passive_ui_raster_source
-  dedicated_live_client_passive_ui_raster_code)
 strip_cxx_comments_and_literals(
   dedicated_live_client_passive_ui_roster_raster_source
   dedicated_live_client_passive_ui_roster_raster_code)
@@ -6724,8 +6717,11 @@ file(READ "${SOURCE_ROOT}/Utils/message.cpp" coop_message_log_stock_source)
 require_ordered_fragments(coop_message_log_stock_source
   "The stock message history must be observed after stock's own filters"
   "void SetScreenMessageObserver( ScreenMessageObserver observer )"
+  "if ( !gfDedicatedServer )"
   "TacticalScreenMsg( usColor, ubPriority, L\"%ls\", DestString );"
+  "gubScreenMessageRoute = giTimeCompressMode > TIME_COMPRESS_X1"
   "MapScreenMessage( usColor, ubPriority, L\"%ls\", DestString );"
+  "gubScreenMessageRoute = SCREEN_MESSAGE_MAP_LIST;"
   "void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )"
   "if ( ubPriority == MSG_UI_FEEDBACK )"
   "if ( ubPriority == MSG_ERROR )"
@@ -6747,7 +6743,9 @@ require_ordered_fragments(coop_message_log_speech
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMessageLog.cpp" coop_message_log_binding_source)
 require_ordered_fragments(coop_message_log_binding_source
   "The dedicated server must feed stock's history into the replicated ledger"
-  "if (bound && MakeDedicatedCoopMessageLine(color, priority, text, line)) (void)bound->append(line);"
+  "if (!bound || !MakeDedicatedCoopMessageLine(color, priority, text, line)) return;"
+  "line.route = static_cast<CoopMessageRoute>(GetScreenMessageRoute());"
+  "(void)bound->append(line);"
   "if (!text || priority > CoopSession::MaximumCoopMessagePriority) return false;"
   "SetScreenMessageObserver(&ObserveStockMessage);"
   "SetScreenMessageObserver(nullptr);")
@@ -6763,15 +6761,15 @@ require_ordered_fragments(coop_message_log_runtime_source
   "UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);")
 file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_message_log_listener_source)
 require_ordered_fragments(coop_message_log_listener_source
-  "The listener must send the message log only at its exact width"
+  "The listener must send the message log only within its widths"
   "if (std::strcmp(name, CoopMessageLogMessageName) == 0)"
-  "return size == CoopMessageLogWireSize;")
+  "return ValidCoopMessageLogWireSize(size);")
 file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_message_log_transport_source)
 require_ordered_fragments(coop_message_log_transport_source
-  "The client must accept the message log only at its exact width"
+  "The client must accept the message log only within its widths"
   "return client_->receiveMessageLog(message.bytes.data(), message.size);"
   "&FullEngineCoopClientTransport::HandleMessageLog, this) &&"
-  "case InboundKind::MessageLog:\n\t\t\treturn size == CoopMessageLogWireSize;")
+  "case InboundKind::MessageLog:\n\t\t\treturn ValidCoopMessageLogWireSize(size);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_message_log_client_runtime_source)
 require_ordered_fragments(coop_message_log_client_runtime_source
   "The client must merge each received window into its history"
@@ -6779,18 +6777,61 @@ require_ordered_fragments(coop_message_log_client_runtime_source
   "(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_message_log_presentation_source)
 require_ordered_fragments(coop_message_log_presentation_source
-  "The tactical view must refresh the shown lines on every render"
-  "passiveUi_.updateMessages(history"
-  "SelectFullEngineCoopClientMessageView(*history, *local, FullEngineCoopClientMessageClock())"
-  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_message_log_passive_ui_source)
-require_ordered_fragments(coop_message_log_passive_ui_source
-  "The passive overlay must draw the message rows in stock's colours"
-  "const SGPPaletteEntry& entry = font->pPaletteEntry[color];"
-  "bool PrepareMessageLog(const FullEngineCoopClientPassiveUiModel& model,"
-  "if (!ResolveRosterGlyph(font, static_cast<CHAR16>(source.text[index]), glyph)) return false;"
-  "!PrepareMessageLog(model, layout, preparedMessages) ||"
-  "RenderMessageLog(preparedMessages,")
+  "The tactical view must show stock's message lines on every render, under the boxes, and start each view with none"
+  "CloseCoopClientMessages();"
+  "const auto result = passiveUi_.render(CapturePassiveUiProjection());"
+  "RenderCoopClientMessages(talking, overheadMap, newInventory_);"
+  "RenderFullEngineCoopClientBoxes();")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMessages.cpp" coop_client_messages_source)
+require_ordered_fragments(coop_client_messages_source
+  "The client's tactical lines must go through stock's own queue, by the client's clock"
+  "TacticalScreenMsg(line.color, line.priority, const_cast<STR16>(L\"%ls\"), text.data());"
+  "Feed.open(*history, *local, FullEngineCoopClientMessageClock());"
+  "(void)Feed.feed(*history, *local, talking, Show);"
+  "ExecuteVideoOverlays();"
+  "ScrollStringForStaticPresentation(now, newInventory ? TRUE : FALSE);")
+
+# The radar and the overhead map are stock's own code (TileEngine), drawn from
+# the client's copies of the server's people. The client hands over only what
+# its team knows, never a list of the server's, and the map holds the keys and
+# the mouse while it is open.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientRadar.cpp" coop_client_radar_source)
+require_ordered_fragments(coop_client_radar_source
+  "The client's radar must be stock's, with the server's night, and move only the view"
+  "LoadRadarScreenBitmap(key.c_str())"
+  "CenterFullEngineCoopClientPresentationCameraAtPoint(view.state.worldGeneration, worldX, worldY)"
+  "RenderRadarScreenForStaticPresentation(RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y,"
+  "CoopClientRadarNight(CoopClientNight(), snapshot.sector().z)"
+  "night = CoopClientNightAt(status.worldSeconds);"
+  "if (!open && (blocked || view.snapshot == nullptr)) return false;"
+  "case CoopClientRadarAct::ClearLinesAndQueue: ClearCoopClientMessages(true); break;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientOverheadMap.cpp" coop_client_overhead_source)
+require_ordered_fragments(coop_client_overhead_source
+  "The client's overhead map must show only the items its own mercs know of, and close by itself"
+  "owners[count++] = view.inventoryFor(view.assignedActors[index]);"
+  "CollectCoopClientKnownItems(owners.data(), count,"
+  "SetOverheadMapItemsForStaticPresentation("
+  "if (!Current(view) || view.state.worldGeneration != World || Talking() || Picture.interrupted(Fighting(view)))"
+  "ScrollOverheadMap();"
+  "RenderOverheadMapForStaticPresentation("
+  "TrashOverheadMap();")
+foreach(coop_client_radar_unit coop_client_radar_source coop_client_overhead_source)
+  foreach(coop_client_radar_forbidden IN ITEMS
+      "RenderRadarScreen(" "HandleOverheadMap(" "GoIntoOverheadMap(" "SetRenderCenter(" "sendIntent(" "NightTime("
+      "gWorldItems" "GetJa2SoldierRepository(" "MSYS_")
+    string(FIND "${${coop_client_radar_unit}}" "${coop_client_radar_forbidden}" coop_client_radar_forbidden_position)
+    if(NOT coop_client_radar_forbidden_position EQUAL -1)
+      message(FATAL_ERROR "The client's radar and overhead map must not use '${coop_client_radar_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_client_radar_screen_source)
+require_ordered_fragments(coop_client_radar_screen_source
+  "The radar and the overhead map take their input before the tactical view, the map screen beeps, and the arrow stands over the map"
+  "if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor()))"
+  "BeepForCoopClientMapMessages(mapShown);"
+  "if (CoopClientOverheadMapOpen()) return input;"
+  "RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown());")
 
 # 10.5b: the actor under the mouse is labelled with its name and life, as
 # stock labels the soldier under the cursor. The pure policy places bodies the
@@ -10769,8 +10810,8 @@ endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_talk_panel_presentation_source)
 require_ordered_fragments(coop_talk_panel_presentation_source
   "While the talk panel is up the message lines hide and no actor is labelled (11.27a)"
-  "passiveUi_.updateMessages(history && local && !talking"
-  "if (!talking) (void)chooseHover(view, hover);")
+  "if (!talking) (void)chooseHover(view, hover);"
+  "RenderCoopClientMessages(talking, overheadMap, newInventory_);")
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_talk_panel_driver_source)
 require_ordered_fragments(coop_talk_panel_driver_source
   "The test client must report stock's talk panel as drawn (11.27a)"
@@ -10797,8 +10838,8 @@ require_ordered_fragments(coop_local_lines_policy_source
   "inline constexpr std::uint64_t FullEngineCoopClientLocalMessageSequence = 0;"
   "if (line.length == 0 || line.length > CoopSession::CoopMessageLogLineUnits) return false;"
   "line.text[line.length++] = static_cast<std::uint16_t>(unit == L'\\n' ? u' ' : unit < 0x10000 ? unit : u'?');"
-  "if (mineFresh && (!serverFresh || local.at(mine - 1) >= history.at(server - 1).receivedAt))"
-  "view.sequences[view.count] = isLocal ? FullEngineCoopClientLocalMessageSequence : history.at(at).sequence;")
+  "(server == history.size() || local.at(mine) < history.at(server).receivedAt))"
+  "show(local.line(mine), FullEngineCoopClientLocalMessageSequence);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_local_lines_runtime_source)
 require_ordered_fragments(coop_local_lines_runtime_source
   "The runtime must stamp the client's own lines on the lane's clock (10.6c)"
@@ -14549,11 +14590,11 @@ if(NOT passive_presentation_legacy_scrolling_position EQUAL -1)
 endif()
 
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
-	"bool centerCameraAtGrid(std::uint64_t worldGeneration,\n\t\tstd::int32_t grid) noexcept"
+	"bool centerCameraAtPoint(std::uint64_t worldGeneration,\n\t\tstd::int64_t worldX, std::int64_t worldY) noexcept"
   dedicated_live_client_presentation_camera_pan_slice
   "Cannot bound passive radar camera pan")
 require_ordered_fragments(dedicated_live_client_presentation_camera_pan_slice
-  "Passive radar pan lost ready/epoch/grid gates or static-only camera detachment"
+  "Passive radar pan lost ready/epoch gates or static-only camera detachment"
   "!interfaceReady_ || !cameraInitialized_"
   "cameraPolicy_.worldGeneration() != worldGeneration"
   "cameraPolicy_.focusedActor() != focusedActor_"
@@ -14562,13 +14603,22 @@ require_ordered_fragments(dedicated_live_client_presentation_camera_pan_slice
   "view.resynchronizing"
   "view.state.worldGeneration != worldGeneration"
   "passiveWorldGeneration() != worldGeneration"
-  "!view.snapshot->dimensions().contains(grid)"
-  "grid % dimensions.columns"
-  "grid / dimensions.columns"
   "ApplyScrollingForStaticPresentation("
   "cameraPolicy_.detach(worldGeneration, focusedActor_)"
   "SetRenderFlags(RENDER_FLAG_FULL)"
   "return true")
+extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
+	"bool centerCameraAtGrid(std::uint64_t worldGeneration,\n\t\tstd::int32_t grid) noexcept"
+  dedicated_live_client_presentation_camera_grid_slice
+  "Cannot bound passive tile camera pan")
+require_ordered_fragments(dedicated_live_client_presentation_camera_grid_slice
+  "Passive tile pan lost its grid gate or the shared camera pan"
+  "GetFullEngineCoopClientRuntime().presentationView(view)"
+  "view.snapshot == nullptr"
+  "!view.snapshot->dimensions().contains(grid)"
+  "grid % dimensions.columns"
+  "grid / dimensions.columns"
+  "return centerCameraAtPoint(worldGeneration,")
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
 	"bool recenterCameraOnSelectedActor(\n\t\tstd::uint64_t worldGeneration) noexcept"
   dedicated_live_client_presentation_camera_recenter_slice
@@ -15067,6 +15117,7 @@ require_ordered_fragments(dedicated_live_client_presentation_resolve_click_slice
 
 foreach(dedicated_live_client_camera_facade_header_contract IN ITEMS
     "CenterFullEngineCoopClientPresentationCameraAtGrid("
+    "CenterFullEngineCoopClientPresentationCameraAtPoint("
     "RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(")
   string(FIND "${dedicated_live_client_presentation_runtime_header_source}"
     "${dedicated_live_client_camera_facade_header_contract}"
@@ -15086,6 +15137,15 @@ require_ordered_fragments(dedicated_live_client_public_camera_pan_slice
   "composition.host.readiness().ready()"
   "composition.adapter.centerCameraAtGrid(worldGeneration, grid)")
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
+	"bool CenterFullEngineCoopClientPresentationCameraAtPoint(\n\tstd::uint64_t worldGeneration, std::int32_t worldX, std::int32_t worldY) noexcept"
+  dedicated_live_client_public_camera_point_slice
+  "Cannot bound passive public radar-point camera facade")
+require_ordered_fragments(dedicated_live_client_public_camera_point_slice
+  "Public radar-point camera facade lost ready-host and adapter-only routing"
+  "FullEngineCoopClientPresentationWorldResult::Ready"
+  "composition.host.readiness().ready()"
+  "composition.adapter.centerCameraAtPoint(worldGeneration, worldX, worldY)")
+extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
 	"bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(\n\tstd::uint64_t worldGeneration) noexcept"
   dedicated_live_client_public_camera_recenter_slice
   "Cannot bound passive public selected-actor camera facade")
@@ -15096,6 +15156,7 @@ require_ordered_fragments(dedicated_live_client_public_camera_recenter_slice
   "composition.adapter.recenterCameraOnSelectedActor(worldGeneration)")
 foreach(dedicated_live_client_public_camera_slice IN ITEMS
     dedicated_live_client_public_camera_pan_slice
+    dedicated_live_client_public_camera_point_slice
     dedicated_live_client_public_camera_recenter_slice)
   foreach(dedicated_live_client_public_camera_forbidden IN ITEMS
       "sendIntent("
@@ -15155,14 +15216,12 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
   dedicated_live_client_native_click_dispatch_slice
   "Cannot bound isolated passive native click dispatch")
 require_ordered_fragments(dedicated_live_client_native_click_dispatch_slice
-  "Passive native click dispatch lost local radar precedence or exact command routing"
+  "Passive native click dispatch lost the radar's own release or exact command routing"
   "event.usEvent == LEFT_BUTTON_UP"
   "ResolveFullEngineCoopClientPresentationClick("
   "_EvMouseX(&event)"
   "_EvMouseY(&event)"
   "FullEngineCoopClientPresentationClickKind::RadarGrid"
-  "CenterFullEngineCoopClientPresentationCameraAtGrid("
-  "presentation.state.worldGeneration, click.grid"
   "continue"
   "DispatchFullEngineCoopClientPresentationClick("
   "Controller, view, click"
@@ -15740,11 +15799,7 @@ require_ordered_fragments(dedicated_live_client_passive_door_marker_slice
   "structureId == other.structureId && open == other.open"
   "selected == other.selected")
 foreach(dedicated_live_client_passive_door_header_contract IN ITEMS
-    "std::vector<FullEngineCoopClientPassiveDoorMarker> doors"
-    "bool ProjectFullEngineCoopClientPassiveDoorMarker("
-    "DoorClosed,"
-    "DoorOpen,"
-    "DoorSelected,")
+    "std::vector<FullEngineCoopClientPassiveDoorMarker> doors")
   string(FIND "${dedicated_live_client_passive_ui_header_code}"
     "${dedicated_live_client_passive_door_header_contract}"
     dedicated_live_client_passive_door_header_position)
@@ -15849,91 +15904,12 @@ require_ordered_fragments(dedicated_live_client_control_feedback_render_slice
   "passiveUi_.updateControlFeedback(*view.snapshot, controlInput)"
   "passiveUi_.updateCommandFeedback("
   "passiveUi_.render(CapturePassiveUiProjection())")
-require_ordered_fragments(dedicated_live_client_passive_ui_raster_source
-  "Passive target marker lost its widened clipped presentation-only outline"
-  "if (marker.targeted)"
-  "static_cast<std::int64_t>(projection.radar.left)"
-  "static_cast<std::int64_t>(point.x) - 2"
-  "static_cast<std::int64_t>(projection.radar.top)"
-  "static_cast<std::int64_t>(point.y) - 2"
-  "static_cast<std::int64_t>(projection.radar.right) - 1"
-  "static_cast<std::int64_t>(point.x) + 3"
-  "static_cast<std::int64_t>(projection.radar.bottom) - 1"
-  "static_cast<std::int64_t>(point.y) + 3"
-  "RectangleDraw(FALSE, left, top, right, bottom, color, pixels)"
-  "RectangleDraw(TRUE, point.x, point.y")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_raster_code
-  "bool RasterFullEngineCoopClientPassiveUiOverlay(\n\tconst FullEngineCoopClientPassiveUiModel& model,\n\tconst FullEngineCoopClientPassiveUiProjection& projection,\n\tUINT8* pixels, std::uint32_t pitchBytes,\n\tstd::int32_t surfaceWidth, std::int32_t surfaceHeight,\n\tconst FullEngineCoopClientPassiveUiPixelColors& colors) noexcept"
-  dedicated_live_client_passive_door_raster_slice
-  "Cannot bound passive door-marker raster")
-
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
-  "bool ProjectFullEngineCoopClientPassiveCamera(\n\tconst FullEngineCoopClientPassiveUiProjection& projection,\n\tFullEngineCoopClientPassiveUiRect& output) noexcept"
-  dedicated_live_client_passive_camera_projection_slice
-  "Cannot bound passive camera projection")
-require_ordered_fragments(dedicated_live_client_passive_camera_projection_slice
-  "Passive camera outline no longer shares the absolute marker/click projection"
-  "!projection.valid()"
-  "centerX ="
-  "projection.radar.left"
-  "projection.markerOriginX"
-  "2.0 * projection.cameraCenterX"
-  "2.0 * projection.cameraCenterY"
-  "projection.scaleX"
-  "centerY ="
-  "projection.radar.top"
-  "projection.markerOriginY"
-  "projection.cameraCenterX"
-  "projection.cameraCenterY"
-  "projection.scaleY"
-  "projection.viewportWidth"
-  "projection.viewportHeight"
-  "output = {left, top, rightInclusive + 1, bottomInclusive + 1}"
-  "return true")
-string(FIND "${dedicated_live_client_passive_camera_projection_slice}"
-  "projection.worldCenter"
-  dedicated_live_client_passive_camera_projection_world_center_position)
-if(NOT dedicated_live_client_passive_camera_projection_world_center_position EQUAL -1)
-  message(FATAL_ERROR
-    "Passive camera projection regained an assumed radar/map center")
-endif()
-require_ordered_fragments(dedicated_live_client_passive_door_raster_slice
-  "Passive door raster lost preflight-before-write and state/selection styling"
-  "ProjectFullEngineCoopClientPassiveCamera(projection, camera)"
-  "for (const FullEngineCoopClientPassiveMarker& marker : model.markers)"
-  "if (!ProjectFullEngineCoopClientPassiveMarker("
-  "return false"
-  "for (const FullEngineCoopClientPassiveDoorMarker& door : model.doors)"
-  "if (!ProjectFullEngineCoopClientPassiveDoorMarker("
-  "return false"
-  "LineStateLease lineState(pitchBytes, projection.radar)"
-  "for (const FullEngineCoopClientPassiveDoorMarker& door : model.doors)"
-  "(void)ProjectFullEngineCoopClientPassiveDoorMarker("
-  "door.open"
-  "FullEngineCoopClientPassiveUiColor::DoorOpen"
-  "FullEngineCoopClientPassiveUiColor::DoorClosed"
-  "RectangleDraw(TRUE, point.x, point.y"
-  "if (!door.open)"
-  "LineDraw(TRUE, point.x, point.y + 1"
-  "for (const FullEngineCoopClientPassiveMarker& marker : model.markers)"
-  "FullEngineCoopClientPassiveMarkerColor(marker)"
-  "for (const FullEngineCoopClientPassiveDoorMarker& door : model.doors)"
-  "if (!door.selected) continue"
-  "RectangleDraw(FALSE, left, top, right, bottom"
-  "FullEngineCoopClientPassiveUiColor::DoorSelected")
 foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
     "TestOwnedDoorMarkerRefreshAndRemoval()"
     "the passive model owns every exact authority door identity and state"
     "same-world refresh replaces a swapped door token/state and removes absent doors without reloading assets"
     "exact adjacent door mode selects the matching authority marker and the door state"
-    "a stale open-state identity cannot move or clear the selected door marker"
-    "authority door projection reserves its complete three-pixel marker extent"
-    "an invalid door token fails projection without partially changing output"
-    "closed fill, open outline, and exact selected outline remain visually distinct"
-    "TestDoorActorOverlapPreservesActorAndSelectedOutline()"
-    "door state stays below a co-located target pin while the exact selected-door outline stays above it"
-    "an invalid door marker fails preflight before camera or marker pixels are written"
-    "an invalid actor marker fails preflight before camera or door pixels are written")
+    "a stale open-state identity cannot move or clear the selected door marker")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
     "${dedicated_live_client_passive_door_ui_test_contract}"
     dedicated_live_client_passive_door_ui_test_position)
@@ -15944,16 +15920,13 @@ foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
 endforeach()
 foreach(dedicated_live_client_control_feedback_ui_test_contract IN ITEMS
     "TestControlFeedbackAndExactTargetMarkerRefresh()"
-    "TestTargetOutlineClipsAtRadarBottomRightEdge()"
     "attack mode publishes the exact authority target and one distinct target marker"
     "a stale target incarnation preserves both feedback and radar state transactionally"
     "a selection refresh immediately invalidates stale local mode and target styling"
     "a rejected assignment refresh preserves control feedback and target styling transactionally"
     "a successful assignment refresh immediately clears stale local mode state"
     "cancelling target mode clears only presentation-owned target styling"
-    "exact adjacent door mode selects the matching authority marker and the door state"
-    "target raster draws a clipped distinctive outline and center pin"
-    "edge-clipped target rendering preserves exterior pixels and padding")
+    "exact adjacent door mode selects the matching authority marker and the door state")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
     "${dedicated_live_client_control_feedback_ui_test_contract}"
     dedicated_live_client_control_feedback_ui_test_position)
@@ -15978,7 +15951,7 @@ require_ordered_fragments(dedicated_live_client_gamescreen_renderer_slice
   "return GAME_SCREEN"
   "StartFrameBufferRender()"
   "PrepareFullEngineCoopClientPassiveWorldFrame()"
-  "if (!RenderWorldForStaticPresentation())"
+  "if (!RenderCoopClientOverheadMap() && !RenderWorldForStaticPresentation())"
   "EndFrameBufferRender()"
   "return INIT_SCREEN"
   "ColorFillVideoSurfaceArea(FRAME_BUFFER"
@@ -16021,14 +15994,10 @@ require_ordered_fragments(dedicated_live_client_passive_ui_source
   "candidate.availableActors.push_back(CopyRosterEntry(actor))"
   "candidate.roster.push_back(*available)"
   "candidate.rosterFirstVisible"
-  "BuildFullEngineCoopClientPassiveRadarAssetPath("
   "services_.loadPanel("
-  "services_.loadRadar("
-  "services_.shadeRadar("
   "releaseHandles()"
   "model_ = std::move(candidate)"
   "services_.blit(panelHandle_"
-  "services_.blit(radarHandle_"
   "services_.renderOverlay(model_")
 # Slice 8, parts 4 and 5 (E3, E5): the control line and then the whole
 # status strip above the panel are gone. Stock has no such strip: the cursor
@@ -16084,10 +16053,6 @@ foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
     "hostile pin eligibility is limited to authority-published snapshot membership"
     "custom physical 1280x720 with an unshifted radar stays on 800-family chrome"
     "window-adjusted 1280-family layout retains shifted 1024-family chrome"
-    "fractional native radar coordinates truncate instead of rounding"
-    "TestNonCenteredRectangularCameraAlignsWithMarkerProjection()"
-    "non-centered rectangular camera outline and authority marker share the exact absolute projection origin"
-    "real raster writes radar pixels only, preserving row padding and sentinels"
     "name, identity, stance, vitals, AP, and both hand records outlive the source snapshot by value"
     "selection chooses the deterministic second six-slot roster window"
     "a stale assigned incarnation is rejected transactionally"
@@ -16108,22 +16073,6 @@ foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
       "Passive native UI regression lost '${dedicated_live_client_passive_ui_test_contract}'")
   endif()
 endforeach()
-require_ordered_fragments(dedicated_live_client_passive_ui_native_shade_source
-  "Passive radar day palette lost staged VObject ownership"
-  "object->pShadeCurrent != object->p16BPPPalette"
-  "for (PIXEL* shade : object->pShades)"
-  "services.create("
-  "day == object->p16BPPPalette"
-  "object->pShades[0] = day"
-  "object->pShadeCurrent = day")
-require_ordered_fragments(dedicated_live_client_passive_ui_raster_source
-  "Passive radar overlay lost pitch/clip lifetime safety"
-  "GetLineDrawState(&previous_)"
-  "SetClippingRegionAndImageWidth(static_cast<int>(pitch)"
-  "~LineStateLease()"
-  "SetLineDrawState(&previous_)"
-  "ProjectFullEngineCoopClientPassiveCamera("
-  "ProjectFullEngineCoopClientPassiveMarker(")
 require_ordered_fragments(dedicated_live_client_passive_ui_roster_raster_source
   "Passive TEAM roster lost exact bounded six-slot raster"
   "std::int32_t RatioExtent("
@@ -16182,7 +16131,6 @@ require_ordered_fragments(dedicated_live_client_passive_ui_overlay_slice
   "PreparedRosterText preparedText"
   "PrepareRosterText(model, layout.panel, preparedText)"
   "LockVideoSurface(FRAME_BUFFER"
-  "RasterFullEngineCoopClientPassiveUiOverlay("
   "RasterFullEngineCoopClientPassiveUiRoster("
   "RenderRosterText(preparedText")
 foreach(dedicated_live_client_passive_ui_forbidden IN ITEMS

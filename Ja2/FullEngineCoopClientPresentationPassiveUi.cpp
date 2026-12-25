@@ -4,20 +4,15 @@
 #include <Multiplayer/CoopTacticalProtocol.h>
 
 #ifndef JA2_PASSIVE_UI_DATA_FREE_TEST
-#include "FullEngineCoopClientPresentationPassiveUiNativeShade.h"
-#include "FullEngineCoopClientPresentationPassiveUiRaster.h"
 #include "FullEngineCoopClientPresentationPassiveUiRosterTextPlan.h"
 #include "Font Control.h"
 #include "Font.h"
-#include "MemMan.h"
 #include "Utilities.h"
 #include "himage.h"
-#include "line.h"
 #include "local.h"
 #include "vobject.h"
 #include "vobject_blitters.h"
 #include "vsurface.h"
-#include "render_palette_registry.h"
 #endif
 
 #include <algorithm>
@@ -29,9 +24,6 @@
 
 namespace
 {
-constexpr std::uint8_t FixedDayRadarShade = 0;
-constexpr std::int32_t TacticalCellPixels = TacticalWorldCellSize;
-
 bool ContainsActor(const TacticalEntityId* actors, std::size_t count,
 	TacticalEntityId sought) noexcept
 {
@@ -142,48 +134,6 @@ bool LoadPanelResource(const char* path, std::uint32_t& handle,
 	return AddVideoObject(&description, &handle) != FALSE;
 }
 
-bool LoadRadarResource(const char* path, std::uint32_t& handle,
-	void*) noexcept
-{
-	if (path == nullptr) return false;
-	const std::size_t length = std::strlen(path);
-	if (length >= SGPFILENAME_LEN) return false;
-	VOBJECT_DESC description{};
-	description.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-	std::memcpy(description.ImageFile, path, length + 1);
-	return AddVideoObject(&description, &handle) != FALSE;
-}
-
-bool ShadeRadarResource(std::uint32_t handle, std::uint8_t shade,
-	void*) noexcept
-{
-	if (shade != FixedDayRadarShade) return false;
-	HVOBJECT object = nullptr;
-	if (!GetVideoObject(&object, handle) || object == nullptr) return false;
-	const FullEngineCoopClientPassiveRadarShadeServices services{
-		[](const SGPPaletteEntry* palette, void*) noexcept -> PIXEL* {
-			try
-			{
-				return Create16BPPPaletteShaded(
-					const_cast<SGPPaletteEntry*>(palette),
-					255, 255, 255, FALSE);
-			}
-			catch (...)
-			{
-				return nullptr;
-			}
-		},
-		[](PIXEL* palette, void*) noexcept {
-			if (palette == nullptr) return;
-			UnregisterLegacyRenderPalette(palette);
-			MemFree(palette);
-		},
-		nullptr};
-	return InstallFullEngineCoopClientPassiveRadarDayShade(
-		object, services) ==
-		FullEngineCoopClientPassiveRadarShadeResult::Success;
-}
-
 void ReleaseResource(std::uint32_t handle, void*) noexcept
 {
 	(void)DeleteVideoObjectFromIndex(handle);
@@ -194,44 +144,6 @@ bool BlitResource(std::uint32_t handle, std::int32_t x,
 {
 	return BltVideoObjectFromIndex(FRAME_BUFFER, handle, 0, x, y,
 		VO_BLT_SRCTRANSPARENCY, nullptr) != FALSE;
-}
-
-PIXEL MarkerPixel(FullEngineCoopClientPassiveUiColor color) noexcept
-{
-	switch (color)
-	{
-		case FullEngineCoopClientPassiveUiColor::Camera:
-			return Get16BPPColor(FROMRGB(0, 255, 0));
-		case FullEngineCoopClientPassiveUiColor::Friendly:
-			return Get16BPPColor(FROMRGB(160, 220, 255));
-		case FullEngineCoopClientPassiveUiColor::FriendlyRoof:
-			return Get16BPPColor(FROMRGB(80, 110, 150));
-		case FullEngineCoopClientPassiveUiColor::Assigned:
-			return Get16BPPColor(FROMRGB(0, 255, 0));
-		case FullEngineCoopClientPassiveUiColor::AssignedRoof:
-			return Get16BPPColor(FROMRGB(0, 150, 0));
-		case FullEngineCoopClientPassiveUiColor::Hostile:
-			return Get16BPPColor(FROMRGB(255, 0, 0));
-		case FullEngineCoopClientPassiveUiColor::HostileRoof:
-			return Get16BPPColor(FROMRGB(150, 0, 0));
-		case FullEngineCoopClientPassiveUiColor::Selected:
-			return Get16BPPColor(FROMRGB(255, 255, 0));
-		case FullEngineCoopClientPassiveUiColor::SelectedRoof:
-			return Get16BPPColor(FROMRGB(150, 150, 0));
-		case FullEngineCoopClientPassiveUiColor::Target:
-			return Get16BPPColor(FROMRGB(255, 80, 255));
-		case FullEngineCoopClientPassiveUiColor::TargetRoof:
-			return Get16BPPColor(FROMRGB(170, 40, 170));
-		case FullEngineCoopClientPassiveUiColor::DoorClosed:
-			return Get16BPPColor(FROMRGB(70, 180, 255));
-		case FullEngineCoopClientPassiveUiColor::DoorOpen:
-			return Get16BPPColor(FROMRGB(255, 165, 45));
-		case FullEngineCoopClientPassiveUiColor::DoorSelected:
-			return Get16BPPColor(FROMRGB(255, 255, 0));
-		case FullEngineCoopClientPassiveUiColor::Count:
-			break;
-	}
-	return Get16BPPColor(FROMRGB(255, 255, 255));
 }
 
 PIXEL RosterPixel(FullEngineCoopClientPassiveRosterColor color) noexcept
@@ -580,117 +492,6 @@ bool RenderTurnBanner(const PreparedTurnBanner& prepared,
 		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.buttonLabel, white, shadow);
 }
 
-// The server's stock message lines (10.6), wrapped like stock's LineWrap at
-// word boundaries to stock's tactical width; the newest six rows are drawn,
-// the newest lowest, each in the stock colour of its line.
-struct PreparedMessageLog
-{
-	std::size_t count = 0;
-	std::array<PreparedRosterTextRun<CoopSession::CoopMessageLogLineUnits>,
-		FullEngineCoopClientMessageViewLines> rows{};
-	std::array<PIXEL, FullEngineCoopClientMessageViewLines> colors{};
-};
-
-// Stock draws a message colour as the message font's palette entry.
-PIXEL MessagePixel(HVOBJECT font, std::uint8_t color) noexcept
-{
-	if (font == nullptr || font->pPaletteEntry == nullptr)
-		return Get16BPPColor(FROMRGB(255, 255, 0));
-	const SGPPaletteEntry& entry = font->pPaletteEntry[color];
-	return Get16BPPColor(FROMRGB(entry.peRed, entry.peGreen, entry.peBlue));
-}
-
-bool PrepareMessageLog(const FullEngineCoopClientPassiveUiModel& model,
-	const FullEngineCoopClientPassiveUiLayout& layout,
-	PreparedMessageLog& output) noexcept
-{
-	PreparedMessageLog candidate;
-	const FullEngineCoopClientMessageView& view = model.messages;
-	if (view.count == 0)
-	{
-		output = candidate;
-		return true;
-	}
-	if (view.count > FullEngineCoopClientMessageViewLines || !gfFontsInit ||
-		TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS || !IsFontLoaded(TINYFONT1))
-		return false;
-	HVOBJECT const font = GetFontObject(TINYFONT1);
-	if (font == nullptr || font->pETRLEObject == nullptr || font->usNumberOfObjects == 0)
-		return false;
-	const std::int32_t fontHeight =
-		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
-		font->pETRLEObject[0].sOffsetY;
-	FullEngineCoopClientPassiveMessageArea area;
-	if (!BuildFullEngineCoopClientPassiveMessageArea(layout, fontHeight, area)) return false;
-	const std::int64_t width = area.area.right - area.area.left;
-	std::array<std::uint16_t, CoopSession::CoopMessageLogLineUnits> glyphs{};
-	std::array<std::uint32_t, CoopSession::CoopMessageLogLineUnits> widths{};
-	std::array<std::size_t, CoopSession::CoopMessageLogLineUnits + 1> rowStarts{};
-	// Newest line first, its last row first, until the rows are full.
-	for (std::size_t line = view.count; line-- > 0 && candidate.count < candidate.rows.size();)
-	{
-		const CoopSession::CoopMessageLine& source = view.lines[line];
-		if (source.length == 0 || source.length > CoopSession::CoopMessageLogLineUnits) return false;
-		for (std::size_t index = 0; index < source.length; ++index)
-		{
-			INT16 glyph = -1;
-			if (!ResolveRosterGlyph(font, static_cast<CHAR16>(source.text[index]), glyph)) return false;
-			glyphs[index] = static_cast<std::uint16_t>(glyph);
-			widths[index] = GetWidth(font, glyph);
-		}
-		std::size_t rows = 0;
-		std::size_t begin = 0;
-		while (begin < source.length)
-		{
-			std::int64_t used = 0;
-			std::size_t end = begin;
-			std::size_t lastBreak = begin;
-			while (end < source.length && (end == begin || used + widths[end] <= width))
-			{
-				used += widths[end];
-				++end;
-				if (source.text[end - 1] == u' ') lastBreak = end;
-			}
-			if (end < source.length && lastBreak > begin) end = lastBreak;
-			rowStarts[rows++] = begin;
-			begin = end;
-			while (begin < source.length && source.text[begin] == u' ') ++begin;
-		}
-		rowStarts[rows] = source.length;
-		for (std::size_t row = rows; row-- > 0 && candidate.count < candidate.rows.size();)
-		{
-			std::size_t end = rowStarts[row + 1];
-			while (end > rowStarts[row] && source.text[end - 1] == u' ') --end;
-			PreparedRosterTextRun<CoopSession::CoopMessageLogLineUnits>& run = candidate.rows[candidate.count];
-			run.font = font;
-			run.count = 0;
-			for (std::size_t index = rowStarts[row]; index < end; ++index)
-			{
-				run.glyphs[run.count] = glyphs[index];
-				run.widths[run.count] = widths[index];
-				++run.count;
-			}
-			run.x = area.area.left;
-			run.y = area.newestRowTop - static_cast<std::int32_t>(candidate.count) * area.rowHeight;
-			run.clip = {area.area.left, area.area.top, area.area.right, area.area.bottom};
-			candidate.colors[candidate.count] = MessagePixel(font, source.color);
-			++candidate.count;
-		}
-	}
-	output = candidate;
-	return true;
-}
-
-bool RenderMessageLog(const PreparedMessageLog& prepared,
-	PIXEL* pixels, std::uint32_t pitchBytes) noexcept
-{
-	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
-	for (std::size_t row = 0; row < prepared.count; ++row)
-		if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.rows[row], prepared.colors[row], shadow))
-			return false;
-	return true;
-}
-
 // The label over the actor under the mouse (10.5b): its name centred above
 // its body, as stock's DrawSelectedUIAboveGuy, and a life bar like stock's
 // health bars on heads. Hostiles' names are drawn red.
@@ -942,13 +743,11 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 		return false;
 	PreparedRosterText preparedText;
 	PreparedTurnBanner preparedBanner;
-	PreparedMessageLog preparedMessages;
 	PreparedHoverLabel preparedHover;
 	PreparedDamageNumbers preparedDamage;
 	PreparedDoorMenu preparedDoorMenu;
 	if (!PrepareRosterText(model, layout.panel, preparedText) ||
 		!PrepareTurnBanner(model, layout, preparedBanner) ||
-		!PrepareMessageLog(model, layout, preparedMessages) ||
 		!PrepareHoverLabel(model, layout, preparedHover) ||
 		!PrepareDamageNumbers(model, layout, preparedDamage) ||
 		!PrepareDoorMenu(model, layout, preparedDoorMenu))
@@ -959,26 +758,17 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	bool success = false;
 	try
 	{
-		FullEngineCoopClientPassiveUiPixelColors radarColors{};
-		for (std::size_t index = 0; index < radarColors.size(); ++index)
-			radarColors[index] = MarkerPixel(
-				static_cast<FullEngineCoopClientPassiveUiColor>(index));
 		FullEngineCoopClientPassiveRosterPixelColors rosterColors{};
 		for (std::size_t index = 0; index < rosterColors.size(); ++index)
 			rosterColors[index] = RosterPixel(
 				static_cast<FullEngineCoopClientPassiveRosterColor>(index));
-		success = RasterFullEngineCoopClientPassiveUiOverlay(model,
-			projection, pixels, pitch, SCREEN_WIDTH, SCREEN_HEIGHT,
-			radarColors) &&
-			RasterFullEngineCoopClientPassiveUiRoster(model, layout.panel,
+		success = RasterFullEngineCoopClientPassiveUiRoster(model, layout.panel,
 				pixels, pitch, SCREEN_WIDTH, SCREEN_HEIGHT, rosterColors) &&
 			RenderRosterText(preparedText,
 				reinterpret_cast<PIXEL*>(pixels), pitch) &&
 			RenderTurnBanner(preparedBanner,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
 				SCREEN_WIDTH, SCREEN_HEIGHT) &&
-			RenderMessageLog(preparedMessages,
-				reinterpret_cast<PIXEL*>(pixels), pitch) &&
 			RenderHoverLabel(preparedHover,
 				reinterpret_cast<PIXEL*>(pixels), pitch,
 				SCREEN_WIDTH, SCREEN_HEIGHT) &&
@@ -998,8 +788,7 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 
 FullEngineCoopClientPassiveUiServices DefaultServices() noexcept
 {
-	return {LoadPanelResource, LoadRadarResource, ShadeRadarResource,
-		ReleaseResource, BlitResource, RenderOverlay, nullptr,
+	return {LoadPanelResource, ReleaseResource, BlitResource, RenderOverlay, nullptr,
 		MakeFullEngineCoopClientPortraitNativeServices()};
 }
 #else
@@ -1008,18 +797,6 @@ FullEngineCoopClientPassiveUiServices DefaultServices() noexcept
 	return {};
 }
 #endif
-
-bool TruncateFinite(double value, std::int32_t& output) noexcept
-{
-	if (!std::isfinite(value) ||
-		value < static_cast<double>((std::numeric_limits<std::int32_t>::min)()) ||
-		value > static_cast<double>((std::numeric_limits<std::int32_t>::max)()))
-		return false;
-	// The native radar projects through INT16 casts. Preserve its
-	// truncation-toward-zero rule while keeping the wider checked domain here.
-	output = static_cast<std::int32_t>(value);
-	return true;
-}
 
 void ResetControlFeedback(
 	FullEngineCoopClientPassiveUiModel& model) noexcept
@@ -1030,40 +807,6 @@ void ResetControlFeedback(
 	model.controlFeedback.feedback.selectedActor = model.selectedActor;
 	for (auto& marker : model.markers) marker.targeted = false;
 	for (auto& door : model.doors) door.selected = false;
-}
-
-bool ProjectGridMarker(std::int32_t grid, std::int32_t markerExtent,
-	const TacticalWorldDimensions& dimensions,
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiPoint& output) noexcept
-{
-	if (!projection.valid() || !dimensions.contains(grid) ||
-		markerExtent <= 0 ||
-		projection.radar.right - projection.radar.left < markerExtent ||
-		projection.radar.bottom - projection.radar.top < markerExtent)
-		return false;
-	const std::int64_t column = grid % dimensions.columns;
-	const std::int64_t row = grid / dimensions.columns;
-	const std::int64_t cellX = column * TacticalCellPixels;
-	const std::int64_t cellY = row * TacticalCellPixels;
-	const std::int64_t screenX =
-		static_cast<std::int64_t>(projection.markerOriginX) +
-		2 * cellX - 2 * cellY;
-	const std::int64_t screenY =
-		static_cast<std::int64_t>(projection.markerOriginY) + cellX + cellY;
-	std::int32_t x = 0;
-	std::int32_t y = 0;
-	if (!TruncateFinite(projection.radar.left +
-		static_cast<double>(screenX) * projection.scaleX, x) ||
-		!TruncateFinite(projection.radar.top +
-		static_cast<double>(screenY) * projection.scaleY, y))
-		return false;
-	x = (std::max)(projection.radar.left,
-		(std::min)(x, projection.radar.right - markerExtent));
-	y = (std::max)(projection.radar.top,
-		(std::min)(y, projection.radar.bottom - markerExtent));
-	output = {x, y};
-	return true;
 }
 }
 
@@ -1226,114 +969,6 @@ BuildFullEngineCoopClientPassiveUiModel(
 	}
 }
 
-bool ProjectFullEngineCoopClientPassiveMarker(
-	const FullEngineCoopClientPassiveMarker& marker,
-	const TacticalWorldDimensions& dimensions,
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiPoint& output) noexcept
-{
-	return marker.level >= 0 && marker.level <= 1 &&
-		ProjectGridMarker(marker.grid, 2, dimensions, projection, output);
-}
-
-bool ProjectFullEngineCoopClientPassiveDoorMarker(
-	const FullEngineCoopClientPassiveDoorMarker& marker,
-	const TacticalWorldDimensions& dimensions,
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiPoint& output) noexcept
-{
-	return marker.structureId != 0 &&
-		ProjectGridMarker(marker.baseGrid, 3, dimensions, projection, output);
-}
-
-bool ProjectFullEngineCoopClientPassiveCamera(
-	const FullEngineCoopClientPassiveUiProjection& projection,
-	FullEngineCoopClientPassiveUiRect& output) noexcept
-{
-	if (!projection.valid()) return false;
-	const double centerX =
-		static_cast<double>(projection.radar.left) +
-		(static_cast<double>(projection.markerOriginX) +
-			2.0 * projection.cameraCenterX -
-			2.0 * projection.cameraCenterY) * projection.scaleX;
-	const double centerY =
-		static_cast<double>(projection.radar.top) +
-		(static_cast<double>(projection.markerOriginY) +
-			projection.cameraCenterX + projection.cameraCenterY) *
-			projection.scaleY;
-	const double halfWidth = projection.viewportWidth * projection.scaleX / 2.0;
-	const double halfHeight =
-		projection.viewportHeight * projection.scaleY / 2.0;
-	std::int32_t left = 0;
-	std::int32_t top = 0;
-	std::int32_t rightInclusive = 0;
-	std::int32_t bottomInclusive = 0;
-	if (!TruncateFinite(centerX - halfWidth, left) ||
-		!TruncateFinite(centerY - halfHeight, top) ||
-		!TruncateFinite(centerX + halfWidth, rightInclusive) ||
-		!TruncateFinite(centerY + halfHeight, bottomInclusive))
-		return false;
-	if (static_cast<std::int64_t>(rightInclusive) - left + 1 >=
-		static_cast<std::int64_t>(projection.radar.right) -
-			projection.radar.left)
-	{
-		left = projection.radar.left;
-		rightInclusive = projection.radar.right - 1;
-	}
-	else
-	{
-		left = (std::max)(left, projection.radar.left);
-		rightInclusive = (std::min)(rightInclusive,
-			projection.radar.right - 1);
-	}
-	if (static_cast<std::int64_t>(bottomInclusive) - top + 1 >=
-		static_cast<std::int64_t>(projection.radar.bottom) -
-			projection.radar.top)
-	{
-		top = projection.radar.top;
-		bottomInclusive = projection.radar.bottom - 1;
-	}
-	else
-	{
-		top = (std::max)(top, projection.radar.top);
-		bottomInclusive = (std::min)(bottomInclusive,
-			projection.radar.bottom - 1);
-	}
-	if (rightInclusive < left || bottomInclusive < top) return false;
-	output = {left, top, rightInclusive + 1, bottomInclusive + 1};
-	return true;
-}
-
-FullEngineCoopClientPassiveUiColor
-FullEngineCoopClientPassiveMarkerColor(
-	const FullEngineCoopClientPassiveMarker& marker) noexcept
-{
-	if (marker.targeted)
-		return marker.level > 0
-			? FullEngineCoopClientPassiveUiColor::TargetRoof
-			: FullEngineCoopClientPassiveUiColor::Target;
-	if (marker.selected)
-		return marker.level > 0
-			? FullEngineCoopClientPassiveUiColor::SelectedRoof
-			: FullEngineCoopClientPassiveUiColor::Selected;
-	switch (marker.kind)
-	{
-		case FullEngineCoopClientPassiveMarkerKind::Assigned:
-			return marker.level > 0
-				? FullEngineCoopClientPassiveUiColor::AssignedRoof
-				: FullEngineCoopClientPassiveUiColor::Assigned;
-		case FullEngineCoopClientPassiveMarkerKind::Hostile:
-			return marker.level > 0
-				? FullEngineCoopClientPassiveUiColor::HostileRoof
-				: FullEngineCoopClientPassiveUiColor::Hostile;
-		case FullEngineCoopClientPassiveMarkerKind::Friendly:
-			return marker.level > 0
-				? FullEngineCoopClientPassiveUiColor::FriendlyRoof
-				: FullEngineCoopClientPassiveUiColor::Friendly;
-	}
-	return FullEngineCoopClientPassiveUiColor::Friendly;
-}
-
 const char* FullEngineCoopClientPassiveTeamPanelAsset(
 	const FullEngineCoopClientPassiveUiLayout& layout) noexcept
 {
@@ -1351,34 +986,6 @@ const char* FullEngineCoopClientPassiveTeamPanelAsset(
 	return "INTERFACE\\bottom_bar.sti";
 }
 
-bool BuildFullEngineCoopClientPassiveRadarAssetPath(
-	const TacticalMapAssetKey& key, char* output,
-	std::size_t outputCapacity) noexcept
-{
-	if (!IsValidTacticalMapAssetKey(key) || output == nullptr ||
-		outputCapacity == 0)
-		return false;
-	std::size_t keyLength = 0;
-	while (key.bytes[keyLength] != '\0') ++keyLength;
-	const std::size_t stemLength = keyLength - 4;
-	constexpr char Prefix[] = "RADARMAPS\\";
-	constexpr char Suffix[] = ".STI";
-	const std::size_t required = sizeof(Prefix) - 1 + stemLength +
-		sizeof(Suffix);
-	if (required > outputCapacity || required >
-		FullEngineCoopClientPassiveUiAssetPathBytes)
-		return false;
-	std::array<char, FullEngineCoopClientPassiveUiAssetPathBytes> candidate{};
-	std::size_t cursor = 0;
-	std::memcpy(candidate.data() + cursor, Prefix, sizeof(Prefix) - 1);
-	cursor += sizeof(Prefix) - 1;
-	std::memcpy(candidate.data() + cursor, key.bytes.data(), stemLength);
-	cursor += stemLength;
-	std::memcpy(candidate.data() + cursor, Suffix, sizeof(Suffix));
-	std::memcpy(output, candidate.data(), required);
-	return true;
-}
-
 const char* FullEngineCoopClientPassiveUiResultName(
 	FullEngineCoopClientPassiveUiResult result) noexcept
 {
@@ -1391,12 +998,6 @@ const char* FullEngineCoopClientPassiveUiResultName(
 			return "passive UI model failure";
 		case FullEngineCoopClientPassiveUiResult::PanelAssetFailure:
 			return "TEAM chrome asset failure";
-		case FullEngineCoopClientPassiveUiResult::RadarPathFailure:
-			return "radar asset path failure";
-		case FullEngineCoopClientPassiveUiResult::RadarAssetFailure:
-			return "radar bitmap asset failure";
-		case FullEngineCoopClientPassiveUiResult::RadarShadeFailure:
-			return "radar day-shade failure";
 	}
 	return "unknown passive UI result";
 }
@@ -1412,10 +1013,8 @@ const char* FullEngineCoopClientPassiveUiRenderResultName(
 			return "success";
 		case FullEngineCoopClientPassiveUiRenderResult::PanelBlitFailure:
 			return "TEAM chrome blit failure";
-		case FullEngineCoopClientPassiveUiRenderResult::RadarBlitFailure:
-			return "radar bitmap blit failure";
 		case FullEngineCoopClientPassiveUiRenderResult::OverlayFailure:
-			return "radar/TEAM overlay failure";
+			return "TEAM overlay failure";
 	}
 	return "unknown passive UI render result";
 }
@@ -1441,8 +1040,7 @@ FullEngineCoopClientPresentationPassiveUi()
 
 bool FullEngineCoopClientPresentationPassiveUi::servicesValid() const noexcept
 {
-	return services_.loadPanel != nullptr && services_.loadRadar != nullptr &&
-		services_.shadeRadar != nullptr && services_.release != nullptr &&
+	return services_.loadPanel != nullptr && services_.release != nullptr &&
 		services_.blit != nullptr && services_.renderOverlay != nullptr;
 }
 
@@ -1462,39 +1060,17 @@ FullEngineCoopClientPresentationPassiveUi::synchronize(
 		FullEngineCoopClientPassiveUiModelResult::Success)
 		return Result::ModelFailure;
 
-	const bool replaceAssets = !ready_ ||
-		model_.mapAssetKey != candidate.mapAssetKey ||
-		!SamePanelAsset(layout_, layout);
+	const bool replaceAssets = !ready_ || !SamePanelAsset(layout_, layout);
 	if (replaceAssets)
 	{
-		std::array<char, FullEngineCoopClientPassiveUiAssetPathBytes> radarPath{};
-		if (!BuildFullEngineCoopClientPassiveRadarAssetPath(
-				candidate.mapAssetKey, radarPath.data(), radarPath.size()))
-			return Result::RadarPathFailure;
 		std::uint32_t candidatePanel = 0;
-		std::uint32_t candidateRadar = 0;
 		if (!services_.loadPanel(
 				FullEngineCoopClientPassiveTeamPanelAsset(layout),
 				candidatePanel, services_.context))
 			return Result::PanelAssetFailure;
-		if (!services_.loadRadar(
-				radarPath.data(), candidateRadar, services_.context))
-		{
-			services_.release(candidatePanel, services_.context);
-			return Result::RadarAssetFailure;
-		}
-		if (!services_.shadeRadar(
-				candidateRadar, FixedDayRadarShade, services_.context))
-		{
-			services_.release(candidateRadar, services_.context);
-			services_.release(candidatePanel, services_.context);
-			return Result::RadarShadeFailure;
-		}
 		releaseHandles();
 		panelHandle_ = candidatePanel;
-		radarHandle_ = candidateRadar;
 		panelLoaded_ = true;
-		radarLoaded_ = true;
 	}
 	model_ = std::move(candidate);
 	layout_ = layout;
@@ -1632,12 +1208,6 @@ bool FullEngineCoopClientPresentationPassiveUi::updateCommandFeedback(
 	return true;
 }
 
-void FullEngineCoopClientPresentationPassiveUi::updateMessages(
-	const FullEngineCoopClientMessageView& messages) noexcept
-{
-	model_.messages = messages;
-}
-
 void FullEngineCoopClientPresentationPassiveUi::updateHover(
 	const FullEngineCoopClientHoverLabel& hover) noexcept
 {
@@ -1727,7 +1297,7 @@ FullEngineCoopClientPresentationPassiveUi::render(
 	const FullEngineCoopClientPassiveUiProjection& projection) noexcept
 {
 	using Result = FullEngineCoopClientPassiveUiRenderResult;
-	if (!ready_ || !panelLoaded_ || !radarLoaded_ ||
+	if (!ready_ || !panelLoaded_ ||
 		!servicesValid() || !projection.valid() ||
 		projection.radar.left != layout_.radar.left ||
 		projection.radar.top != layout_.radar.top ||
@@ -1737,9 +1307,6 @@ FullEngineCoopClientPresentationPassiveUi::render(
 	if (!services_.blit(panelHandle_, layout_.panel.left,
 		layout_.panel.top, services_.context))
 		return renderResult_ = Result::PanelBlitFailure;
-	if (!services_.blit(radarHandle_, layout_.radar.left,
-		layout_.radar.top, services_.context))
-		return renderResult_ = Result::RadarBlitFailure;
 	if (!services_.renderOverlay(model_, layout_, projection,
 			services_.context))
 		return renderResult_ = Result::OverlayFailure;
@@ -1756,12 +1323,6 @@ FullEngineCoopClientPresentationPassiveUi::render(
 
 void FullEngineCoopClientPresentationPassiveUi::releaseHandles() noexcept
 {
-	if (radarLoaded_)
-	{
-		services_.release(radarHandle_, services_.context);
-		radarLoaded_ = false;
-		radarHandle_ = 0;
-	}
 	if (panelLoaded_)
 	{
 		services_.release(panelHandle_, services_.context);
