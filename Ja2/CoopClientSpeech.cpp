@@ -8,6 +8,7 @@
 #include "FullEngineCoopClientTalkPanel.h"
 
 #include "Dialogue Control.h"
+#include "english.h"
 #include "FileMan.h"
 #include "Font Control.h"
 #include "GameSettings.h"
