@@ -276,6 +276,18 @@ void WhatAClientPlays()
 	late.look(server);
 	CHECK(one.ear.cutShort(), "a line is broken off with its speaker");
 	CHECK(!late.ear.cutShort() && !late.ear.waiting(), "and who has not heard it yet does not start it");
+
+	// The server counts from the start again: what it says now is new, whatever its number.
+	(void)server.say(Line());
+	late.look(server);
+	CHECK(late.ear.next(), "somebody talks");
+	CoopSpeechLedger again;
+	(void)again.say(Line());
+	late.look(again);
+	CHECK(!late.ear.talking().number && !late.ear.waiting(), "nothing old goes on after a new start");
+	(void)again.say(Line());
+	late.look(again);
+	CHECK(late.ear.waiting() == 1 && late.ear.next() && late.ear.talking().number == 2, "and new lines are heard");
 }
 
 void BoxesAndCrowds()
@@ -352,6 +364,15 @@ void VoicesHaveALength()
 	wave.resize(wave.size() - 11025);
 	CHECK(VoiceFileMilliseconds(wave.data(), wave.size()) == 1000, "a wave file cut short by what is there");
 	for (std::size_t size = 0; size < 60; ++size) (void)VoiceFileMilliseconds(wave.data(), size);
+	// A file that claims to talk for minutes would hold the game that long.
+	std::vector<std::uint8_t> slow;
+	Put(slow, "RIFF"); Put(slow, 0, 4); Put(slow, "WAVEfmt "); Put(slow, 16, 4);
+	Put(slow, 1, 2); Put(slow, 1, 2); Put(slow, 100, 4); Put(slow, 100, 4); Put(slow, 1, 2); Put(slow, 8, 2);
+	Put(slow, "data"); Put(slow, 6100, 4);
+	slow.resize(slow.size() + 5900);
+	CHECK(VoiceFileMilliseconds(slow.data(), slow.size()) == 59000, "a long line is still a line");
+	slow.resize(slow.size() + 200);
+	CHECK(VoiceFileMilliseconds(slow.data(), slow.size()) == 0, "nobody talks for longer than a minute");
 
 	std::vector<std::uint8_t> ogg;
 	Put(ogg, "OggS"); Put(ogg, 0, 2); Put(ogg, 0, 8); Put(ogg, 0, 12); Put(ogg, 1, 1); Put(ogg, 30, 1);

@@ -1,3 +1,4 @@
+#include "CoopClientTalkTarget.h"
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopNativePrompt.h"
 #include "DedicatedCoopConversation.h"
@@ -12,6 +13,8 @@
 #include "NPC.h"
 #include "TacticalActor.h"
 #include "TacticalActorRouteExecution.h"
+#include "TacticalActorVisibility.h"
+#include "World Tile Map.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
@@ -462,6 +465,18 @@ int TestSpeech()
 	SpokenBoxEnded(FALSE);
 	one.look();
 	CHECK(!one.head().cut(2), "a box that ran out was not broken off");
+	SpokenLineStarted(DIALOGUE_EXTERNAL_NPC_UI, 3, 21, nullptr, L"I am at the airport.", 900);
+	one.look();
+	line = one.line(3);
+	CHECK(line.kind == CoopSession::CoopLineKind::Outside && line.here && line.speaker == mercId && line.life == 71 &&
+		line.name == L"Scully", "whoever speaks from elsewhere has bars too, when stock knows them");
+	SpokenLineEnded(3, FALSE);
+	SpokenLineStarted(DIALOGUE_EXTERNAL_NPC_UI, 3, 57, nullptr, L"I am nowhere.", 900);
+	one.look();
+	line = one.line(4);
+	CHECK(line.kind == CoopSession::CoopLineKind::Outside && !line.here && !line.speaker.valid() && line.profile == 57,
+		"and somebody who is nowhere has none");
+	SpokenLineEnded(3, FALSE);
 
 	// Stock's mute button.
 	CHECK(one.mute(mercId, true) == CoopSession::CoopBookOutcome::Refused && !(merc.status().flags() & SOLDIER_MUTE),
@@ -498,11 +513,22 @@ int TestSpeech()
 	gSkillTraitValues.fCOTurncoats = FALSE;
 	gGameExternalOptions.fEnemyCanSurrender = gGameExternalOptions.fPlayerCanAsktoSurrender = FALSE;
 	using Code = DedicatedCoopTalkCode;
+	// An empty field in daylight, where a merc sees farther than the militia hear.
+	CHECK(AllocateWorldTileMap(static_cast<UINT32>(WORLD_MAX)), "there is a field");
+	gGameExternalOptions.ubStraightSightRange = 13;
+	for (auto& modifier : gGameExternalOptions.ubBrightnessVisionMod) modifier = 120;
+	TacticalActorVisibility::initializeRanges();
+	if (failures) return 1;
 	SimulationCommand order = StopMovementCommand{mercId, SimulationCommandSource::NetworkPeer};
 	const auto talk = [&]() { return PrepareDedicatedCoopTalk(mercId, personId, order); };
 	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "a townsman without a name answers");
+	merc.perception().setBlindness(2);
+	CHECK(talk() == Code::NoSight, "a merc talks to nobody they cannot see");
+	merc.perception().setBlindness(0);
+	person.collapseState().tactical() = TRUE;
+	CHECK(talk() == Code::TargetUnavailable, "nor to somebody who lies collapsed");
+	person.collapseState().tactical() = FALSE;
 	APBPConstants[AP_TALK] = 6;
-	gGameExternalOptions.ubStraightSightRange = 13;
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 	CHECK(talk() == Code::Prepared, "in a battle too");
 	merc.actionPoints().current() = 5;
@@ -514,11 +540,38 @@ int TestSpeech()
 	CHECK(talk() == Code::Prepared, "the militia hear a merc from farther away");
 	person.position().gridNo() += 1;
 	CHECK(talk() == Code::OutOfRange, "but not from anywhere");
+	// An extended ear counts as a radio (CheckIfRadioIsEquipped).
+	Item[EXTENDEDEAR].usItemClass = IC_FACE;
+	Item[EXTENDEDEAR].hearingrangebonus = 10;
+	OBJECTTYPE& ear = merc.inventory()[HEAD1POS];
+	ear.initialize(); ear.usItem = EXTENDEDEAR; ear.ubNumberOfObjects = 1; ear.objectStack.resize(1);
+	ear.objectStack.front().data.objectStatus = 100;
+	merc.perception().setBlindness(2);
+	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "over a radio the militia hear a merc from anywhere");
+	person.roster().team() = CIV_TEAM; person.identity().bodyType() = FATCIV;
+	CHECK(talk() == Code::NoSight, "a townsman has to be seen all the same");
+	merc.perception().setBlindness(0);
+	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "and then needs nobody to walk up");
+	ear.initialize();
 	person.roster().team() = CIV_TEAM; person.position().gridNo() = 80 * WORLD_COLS + 84;
 	person.aiBehavior().neutral() = FALSE; person.roster().side() = 1;
 	CHECK(talk() == Code::TargetUnavailable, "an enemy is not talked to");
 	person.aiBehavior().neutral() = TRUE; person.roster().team() = CREATURE_TEAM;
 	CHECK(talk() == Code::TargetUnavailable, "nor is a creature");
+
+	// Whom a client shows the talk cursor on.
+	TacticalActorSnapshot seen;
+	seen.team = CIV_TEAM; seen.profile = NO_PROFILE; seen.presentation.bodyType = FATCIV; seen.animation = STANDING;
+	CHECK(!CoopClientHasName(seen) && CoopClientSaysALine(seen) && !CoopClientWalksBy(seen, false),
+		"a townsman without a name who stands still says a line");
+	seen.animation = WALKING;
+	CHECK(CoopClientWalksBy(seen, false) && !CoopClientWalksBy(seen, true), "one who walks by is not stopped, except in a battle");
+	seen.presentation.bodyType = COW;
+	CHECK(!CoopClientSaysALine(seen), "a cow says nothing");
+	seen.presentation.bodyType = FATCIV; seen.profile = 57;
+	CHECK(CoopClientHasName(seen) && !CoopClientSaysALine(seen), "a person with a name has the talk panel");
+	seen.profile = 0;
+	CHECK(CoopClientHasName(seen), "the first profile is a person too");
 	history.stop();
 	if (failures) return 1;
 	std::puts("native co-op speech tests passed");

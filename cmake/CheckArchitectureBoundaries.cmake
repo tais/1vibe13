@@ -4797,15 +4797,18 @@ require_ordered_fragments(coop_conversation_source
   "person.interaction().isNonNpcTrader()) return false;"
   "TacticalActorConditions::canBeCaptured(person));")
 require_ordered_fragments(coop_conversation_talk_slice
-  "Talk preflight lost its idle-panel, exact-pair, stock-points, stock-radius or walk-up checks"
+  "Talk preflight lost its idle-panel, exact-pair, stock-sight, stock-points, stock-radius or walk-up checks"
   "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"
   "merc->roster().team() != OUR_TEAM"
   "(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||"
   "(npc->identity().profile() == NO_PROFILE && !SaysALine(*merc, *npc))) return Code::TargetUnavailable;"
   "if (npc->position().level() != merc->position().level()) return Code::OutOfRange;"
+  "const bool radio = RadioIsEquipped(merc) != FALSE;"
+  "if (!(radio && npc->roster().team() == MILITIA_TEAM) &&"
+  "!SoldierToSoldierLineOfSightTest(merc, npc, TRUE, CALC_FROM_ALL_DIRS)) return Code::NoSight;"
   "if (!EnoughPoints(merc, APBPConstants[AP_TALK], 0, FALSE)) return Code::TooFewPoints;"
   "const INT32 radius = npc->roster().team() == MILITIA_TEAM ? TACTICAL_RANGE : NPC_TALK_RADIUS;"
-  "if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)"
+  "if (radio || PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)"
   "output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};"
   "if (IsJa2TacticalTurnBasedCombat()) return Code::OutOfRange;"
   "FindTalkApproachGrid(*merc, npc->position().gridNo(), mode, NPC_TALK_RADIUS - 1);"
@@ -7257,8 +7260,10 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_talk_sc
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must talk through stock's talk cursor"
   "bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
+  "(CoopClientHasName(actor) || CoopClientSaysALine(actor)) && !CoopClientWalksBy(actor, snapshot.turn().inCombat) &&"
   "bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
   "if (!Talkable(snapshot, merc, actor)) return false;"
+  "if (!CoopClientHasName(actor)) return false;"
   "return distance <= 16;"
   "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
   "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};"
@@ -9243,7 +9248,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the ten actionable refusals only (every reason listed, no default), from
+# the eleven actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9255,6 +9260,7 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
   "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
   "case ReceiptReason::RevisionMismatch:" "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
+  "case ReceiptReason::NoSightToTalk:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
   "case ReceiptReason::DoorLocked:" "case ReceiptReason::SessionEnded:" "return false;")
@@ -9288,7 +9294,17 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)"
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoSightToTalk)"
+  "return SayNoSightToTalk(presentation.snapshot);"
   "ScreenFeedback(text.data(), nullptr);")
+# HandleTalkInit's two sentences: a name nobody knows yet is not given away.
+require_ordered_fragments(dedicated_live_client_screen_source
+  "A person the merc cannot see must be refused in stock's words, without a hidden name"
+  "void SayNoSightToTalk(const TacticalWorldSnapshot* snapshot) noexcept"
+  "if (other == nullptr || !CoopClientHasName(*other) || zHiddenNames[other->profile].Hidden)"
+  "return ScreenFeedback(gzLateLocalizedString[45], merc.data());"
+  "swprintf(text, TacticalStr[NO_LOS_TO_TALK_TARGET], merc.data(), person.data());"
+  "ScreenFeedback(text, nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
     "ReceiptReasonName(" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
   string(FIND "${coop_receipt_refusal_screen_slice}" "${coop_receipt_refusal_screen_forbidden}"
@@ -9305,7 +9321,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the eleven actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -10234,6 +10250,7 @@ require_ordered_fragments(coop_campaign_box_source
   "if (CaptureFullEngineCoopClientMeanwhileControls(scene))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
+  "if (SurrenderStillSpoken(surrender.offer)) return CampaignBox::None;"
   "if (CaptureFullEngineCoopClientNpcQuestionControls(question))"
   "if (GetFullEngineCoopClientRuntime().conversation(asked) && asked.question)"
   "pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));"
@@ -10258,11 +10275,23 @@ require_ordered_fragments(coop_campaign_box_source
   "FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,"
   "KeepCampaignBoxPress(CampaignBox::Notice, notice.notice);"
   "FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,"
+  "if (SurrenderStillSpoken(surrender.offer))"
   "KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);"
   "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);"
   "FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,"
   "KeepCampaignBoxPress(CampaignBox::NpcQuestion, question.question);"
   "FeedCampaignBox(NpcQuestionInput, read.yes ? Key::Yes : Key::No, read,")
+# The enemy's words come before the question, as in stock, but only for a while:
+# the battle stands still until somebody answers.
+extract_brace_bounded_slice(coop_campaign_box_source "bool SurrenderStillSpoken(std::uint64_t offer) noexcept"
+  coop_surrender_words_slice "Cannot bound the surrender offer's wait for the enemy's words")
+require_ordered_fragments(coop_surrender_words_slice
+  "The surrender question must wait for the enemy's words, never without end, and stay once it stands"
+  "constexpr std::uint64_t WordsMayCome = 400, LongestWait = 20000;"
+  "if (offer == SurrenderAsked) return false;"
+  "if (waited < WordsMayCome || (waited < LongestWait && CoopClientBoxTalks())) return true;"
+  "SurrenderAsked = offer;"
+  "return false;")
 # While a decision stands the tactical panel is still drawn under its box, and
 # it refuses a frame with nobody selected while the player owns a merc. An
 # emptied controller made every frame fail: the view was rebuilt without end,
@@ -30289,6 +30318,7 @@ foreach(required_campaign_civilian_quote_source_fragment IN ITEMS
     "#include \"CampaignCivilianQuotePolicy.h\""
     "CampaignCivilianQuotePolicy campaignPolicy("
     "campaignPolicy.completesSurrenderOfferAfterQuote()"
+    "!DedicatedCoopSurrenderPending() &&"
     "campaignPolicy.civilianGroupQuoteBoundary("
     "campaignPolicy.usesUnfinishedBusinessQuoteCatalogue()"
     "campaignPolicy.discardsUnavailableQuote(ubCivQuoteID)")

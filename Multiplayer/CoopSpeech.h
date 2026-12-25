@@ -50,7 +50,7 @@ enum class CoopLineKind : std::uint8_t
 {
 	Merc = 0,    // somebody with a face, in stock's box in the corner
 	Panel = 1,   // the person of the open talk panel
-	Outside = 2, // somebody who is not here: Skyrider, a mine's foreman, Waldo
+	Outside = 2, // Skyrider, a mine's foreman, Waldo: with a place of its own on the map
 	Box = 3,     // words in a box over somebody without a face of their own
 	Last = Box
 };
@@ -382,6 +382,8 @@ public:
 			*this = {};
 			return;
 		}
+		// Numbers only rise: a server with a lower one began again, and so does this player.
+		if (value->newest < head_.newest) *this = {};
 		if (!heard_)
 		{
 			heard_ = true;

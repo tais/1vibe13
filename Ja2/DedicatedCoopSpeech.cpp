@@ -182,7 +182,7 @@ void LineStarted(const SpokenLine& said)
 		// Stock's box asks for anybody with this profile, also the dead and the others' people.
 		const TacticalActor* const soldier = said.pSoldier || said.ubProfile == NO_PROFILE ? said.pSoldier :
 			FindSoldierByProfileID(said.ubProfile, FALSE);
-		if (soldier && line.kind != CoopLineKind::Outside) DescribeSoldier(*soldier, line);
+		if (soldier) DescribeSoldier(*soldier, line);
 		line.face = FaceOf(said.ubProfile, soldier);
 		line.text = std::wstring(L"\"") + said.pText + L"\"";
 		for (const CHAR8* const voice : said.pVoices)

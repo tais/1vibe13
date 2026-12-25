@@ -278,6 +278,7 @@ CoopSession::CoopTacticalIntentReceiptReason DedicatedCoopTacticalJa2LiveState::
 	{
 		case DedicatedCoopTalkCode::TooFewPoints: return Reason::NotEnoughPoints;
 		case DedicatedCoopTalkCode::NoPath: return Reason::NoPath;
+		case DedicatedCoopTalkCode::NoSight: return Reason::NoSightToTalk;
 		default: return Reason::GameplayRejected;
 	}
 }

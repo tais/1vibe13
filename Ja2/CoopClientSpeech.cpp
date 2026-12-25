@@ -320,7 +320,9 @@ void ReadPages()
 		speech.panel = {};
 		return;
 	}
+	const bool talked = speech.ear.talking().number != 0;
 	speech.ear.head(&head);
+	if (talked && !speech.ear.talking().number) FinishLine();
 	for (std::size_t i = 0; i < CoopSession::CoopSpeechLinePages; ++i)
 	{
 		const auto* const page = CoopClientBookPage(CoopBookChapter::Speech,
@@ -356,7 +358,8 @@ void BarPart(std::int32_t x, std::int32_t bottom, int from, int percent, PIXEL s
 }
 
 // DrawLifeUIBarEx, DrawBreathUIBarEx and DrawMoraleUIBarEx from the line's own numbers.
-void DrawBars(const CoopSpokenLine& line, std::int32_t boxX, std::int32_t boxY)
+// The breath bar of the merc who acts now stands on gold, everybody else's on brown.
+void DrawBars(const CoopSpokenLine& line, std::int32_t boxX, std::int32_t boxY, bool acting)
 {
 	if (!line.life) return;
 	const std::int32_t bottom = boxY + 47;
@@ -366,7 +369,7 @@ void DrawBars(const CoopSpokenLine& line, std::int32_t boxX, std::int32_t boxY)
 	BarPart(boxX + 69, bottom, line.life + (std::max)(bandaged, 0), line.bleeding, Colour(128, 128, 60), Colour(240, 240, 20));
 	Speech& speech = State();
 	if (speech.bars.load("INTERFACE\\Bars.sti"))
-		BltVideoObjectFromIndex(FRAME_BUFFER, speech.bars.id, 0, boxX + 75, bottom - 42, VO_BLT_SRCTRANSPARENCY, nullptr);
+		BltVideoObjectFromIndex(FRAME_BUFFER, speech.bars.id, acting ? 1 : 0, boxX + 75, bottom - 42, VO_BLT_SRCTRANSPARENCY, nullptr);
 	if (line.breathMax <= 97)
 		BarPart(boxX + 75, bottom, 0, line.breathMax + 3, Colour(1, 1, 1), Colour(1, 1, 1));
 	BarPart(boxX + 75, bottom, 0, line.breathMax, Colour(0, 0, 0), Colour(0, 0, 0));
@@ -387,7 +390,7 @@ void DrawCentred(std::int32_t x, std::int32_t y, const std::wstring& text, INT16
 }
 
 // RenderFaceOverlay.
-Rect DrawFaceBox(const CoopSpokenLine& line, std::int32_t x, std::int32_t y, std::uint64_t now)
+Rect DrawFaceBox(const CoopSpokenLine& line, std::int32_t x, std::int32_t y, std::uint64_t now, bool acting)
 {
 	Speech& speech = State();
 	Picture& frame = line.here ? speech.frameWithBars : speech.frame;
@@ -400,7 +403,7 @@ Rect DrawFaceBox(const CoopSpokenLine& line, std::int32_t x, std::int32_t y, std
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
 	DrawCentred(x + (line.here ? 12 : 9), y + 55, line.name, 0);
 	if (line.here && !line.place.empty()) DrawCentred(x + 12, y + 68, line.place, 64);
-	if (line.here) DrawBars(line, x, y);
+	if (line.here) DrawBars(line, x, y, acting);
 	const auto frames = speech.moves.step(now, !speech.quiet, speech.gaps.audio_gap_active != FALSE, Roll());
 	if (!speech.faceFile.empty() && speech.face.load(speech.faceFile))
 	{
@@ -454,7 +457,7 @@ void PlaceBox(const CoopSpokenLine& box)
 	speech.boxPlaced = true;
 }
 
-void Render(bool map)
+void Render(bool map, TacticalEntityId acting)
 {
 	Speech& speech = State();
 	const Rect faceBefore = speech.faceAt, wordsBefore = speech.wordsAt, boxBefore = speech.boxAt;
@@ -471,7 +474,8 @@ void Render(bool map)
 		const std::int32_t faceX = map && outside ? line.mapX + left : FaceBoxX + left;
 		const std::int32_t faceY = map && outside ? line.mapY + top : SpeechBoxY + top;
 		const std::int32_t wordsX = map && outside ? faceX + MapTextBesideFace : TextBoxX + left;
-		if (gGameSettings.fOptions[TOPTION_SPEECH]) speech.faceAt = DrawFaceBox(line, faceX, faceY, now);
+		if (gGameSettings.fOptions[TOPTION_SPEECH])
+			speech.faceAt = DrawFaceBox(line, faceX, faceY, now, acting.valid() && line.speaker == acting);
 		if ((gGameSettings.fOptions[TOPTION_SUBTITLES] || !speech.voiced) && speech.words.prepare(line.text))
 			speech.wordsAt = speech.words.draw(wordsX, faceY);
 	}
@@ -526,9 +530,9 @@ void ServeCoopClientSpeech() noexcept
 	catch (...) {}
 }
 
-void RenderCoopClientSpeech(bool map) noexcept
+void RenderCoopClientSpeech(bool map, TacticalEntityId acting) noexcept
 {
-	try { Render(map); }
+	try { Render(map, acting); }
 	catch (...) {}
 }
 
@@ -547,12 +551,17 @@ bool EndCoopClientLine() noexcept
 	catch (...) { return false; }
 }
 
-bool EndCoopClientBox() noexcept
+bool EndCoopClientBox(bool force) noexcept
 {
 	Speech& speech = State();
 	if (!speech.ear.box().number) return false;
-	if (Now() - speech.boxBegan >= BoxStays) speech.ear.boxGone();
+	if (force || Now() - speech.boxBegan >= BoxStays) speech.ear.boxGone();
 	return true;
+}
+
+bool CoopClientBoxTalks() noexcept
+{
+	return State().ear.box().number != 0;
 }
 
 bool HandleCoopClientSpeechInput(const InputAtom& event, bool escape) noexcept

@@ -61,6 +61,7 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
+		case ReceiptReason::NoSightToTalk:
 			return true;
 	}
 	return false;
@@ -244,6 +245,7 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::NotEnoughPoints: return "not enough points";
 		case ReceiptReason::NoStanceChange: return "no stance change here";
 		case ReceiptReason::NoPath: return "no path";
+		case ReceiptReason::NoSightToTalk: return "out of sight";
 	}
 	return nullptr;
 }
@@ -359,6 +361,7 @@ bool ActionableRefusal(
 		case ReceiptReason::NotEnoughPoints:
 		case ReceiptReason::NoStanceChange:
 		case ReceiptReason::NoPath:
+		case ReceiptReason::NoSightToTalk:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -412,6 +415,7 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		receipt.reason == ReceiptReason::NoPath ||
 			(receipt.reason == ReceiptReason::GameplayRejected && lootWalk != 0 && receipt.commandId == lootWalk) ?
 			FullEngineCoopClientReceiptStockLine::NoPath :
+		receipt.reason == ReceiptReason::NoSightToTalk ? FullEngineCoopClientReceiptStockLine::NoSightToTalk :
 		FullEngineCoopClientReceiptStockLine::None;
 	output = candidate;
 	return true;

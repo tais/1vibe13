@@ -370,7 +370,7 @@ void TestNativeAttackInterruptionReceipt()
 	CHECK(EncodeCoopTacticalIntentReceipt(locked, lockedBytes) == CoopTacticalCodecResult::Invalid,
 		"a locked door never accompanies an applied command");
 	for (const auto [reason, byte] : {std::pair(CoopTacticalIntentReceiptReason::NotEnoughPoints, 23), std::pair(CoopTacticalIntentReceiptReason::NoStanceChange, 24),
-		std::pair(CoopTacticalIntentReceiptReason::NoPath, 25)})
+		std::pair(CoopTacticalIntentReceiptReason::NoPath, 25), std::pair(CoopTacticalIntentReceiptReason::NoSightToTalk, 29)})
 	{
 		auto stance = value;
 		stance.status = CoopTacticalIntentReceiptStatus::Rejected; stance.reason = reason; stance.authoritativeSequence = 0;
@@ -380,7 +380,7 @@ void TestNativeAttackInterruptionReceipt()
 			stanceBytes[9] == byte &&
 			DecodeCoopTacticalIntentReceipt(stanceBytes.data(), stanceBytes.size(), stanceDecoded) ==
 				CoopTacticalCodecResult::Success && stanceDecoded.reason == reason,
-			"a refused stance or walk has its own known reasons");
+			"a refused stance, walk or talk has its own known reasons");
 		stance.status = CoopTacticalIntentReceiptStatus::Applied;
 		CHECK(EncodeCoopTacticalIntentReceipt(stance, stanceBytes) == CoopTacticalCodecResult::Invalid,
 			"such a refusal never accompanies an applied command");
