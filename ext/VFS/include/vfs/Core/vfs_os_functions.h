@@ -95,6 +95,14 @@ namespace vfs
 		VFS_API bool deleteRealFile(vfs::Path const& sDir);
 
 		/**
+		 * A configured name can differ in case from the file or folder on the disk.
+		 * Windows and most Macs forgive that, Linux does not. Returns the path as the
+		 * disk spells it if one entry fits, else (or if the exact name is there) the
+		 * path as it was given.
+		 */
+		VFS_API vfs::Path spelledAsOnDisk(vfs::Path const& path);
+
+		/**
 		 * Owns a same-directory replacement file from exclusive creation through
 		 * exact write, checked content flush, checked close, and publication.
 		 * Destruction removes an unpublished temporary file.  This does not claim

@@ -23,6 +23,7 @@
 
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
+#include <vfs/Core/vfs_os_functions.h>
 #include <vfs/Core/File/vfs_file.h>
 #include <vfs/Core/File/vfs_buffer_file.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
@@ -309,7 +310,8 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf, bool repla
 				vfs::tReadableFile *pLibFile = NULL;
 				bool bOwnFile = false;
 
-				vfs::Path fullpath = profileRoot + loc->m_path;
+				// The stock config says Data/BigItems.slf, stock's file is Data/Bigitems.slf.
+				vfs::Path fullpath = vfs::OS::spelledAsOnDisk(profileRoot + loc->m_path);
 				VFS_LOG_INFO( _BS(L"    library : \"") << fullpath << L"\"" << _BS::wget );
 
 				if(!loc->m_path.empty())
@@ -375,6 +377,11 @@ bool vfs_init::initVirtualFileSystem(vfs_init::VfsConfig const& conf, bool repla
 				vfs::Path fullpath = profileRoot + loc->m_path;
 				VFS_LOG_INFO( _BS(L"    directory : \"") << fullpath << L"\"" << _BS::wget );
 
+				// A folder to write in is made under its configured name; one to read has to be there.
+				if(!bIsWritable)
+				{
+					fullpath = vfs::OS::spelledAsOnDisk(fullpath);
+				}
 				vfs::IBaseLocation *pDirLocation = NULL;
 				bool init_success = false;
 				if(bIsWritable)
