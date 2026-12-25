@@ -4165,7 +4165,7 @@ bool FindItemPickupAction(TacticalActor& merc, INT32 poolGrid, INT32& actionGrid
 // borrowed path global and the merc's melee path cache come back. NOWHERE
 // when there is no tile or no path to it.
 INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
-	INT32& strikeGrid, INT16& apCost) noexcept
+	INT32& strikeGrid, INT16& apCost, INT16 aimTime) noexcept
 {
 	strikeGrid = NOWHERE;
 	apCost = 0;
@@ -4186,7 +4186,7 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 				PlotPath(&merc, grid, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(), NOT_STEALTH, FORWARD,
 					merc.actionPoints().current()) <= 0)
 				grid = NOWHERE;
-			if (grid != NOWHERE) apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, 0);
+			if (grid != NOWHERE) apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, aimTime);
 		}
 		merc.meleeApproach() = cache;
 		return probeRandom.healthy() ? grid : NOWHERE;

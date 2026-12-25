@@ -42,12 +42,24 @@ struct FullEngineCoopClientPresentationShotPreview
 	std::uint8_t maximumAim = 0;
 	std::int16_t actionPoints = 0;
 	std::int16_t availablePoints = 0;
+	// The rounds of the price, the counts one step of the cursor away in full
+	// auto and what is loaded, and the chances of stock's bars (none for a blow).
+	std::uint8_t rounds = 0;
+	std::uint8_t moreRounds = 0;
+	bool moreIsLast = false;
+	std::uint8_t fewerRounds = 0;
+	std::uint8_t loadedRounds = 0;
+	std::uint8_t chanceCount = 0;
+	std::array<std::uint8_t, 10> chances{};
 
 	bool operator==(const FullEngineCoopClientPresentationShotPreview& other) const noexcept
 	{
 		return ready == other.ready && possible == other.possible && chance == other.chance &&
 			maximumAim == other.maximumAim && actionPoints == other.actionPoints &&
-			availablePoints == other.availablePoints;
+			availablePoints == other.availablePoints && rounds == other.rounds &&
+			moreRounds == other.moreRounds && moreIsLast == other.moreIsLast &&
+			fewerRounds == other.fewerRounds && loadedRounds == other.loadedRounds &&
+			chanceCount == other.chanceCount && chances == other.chances;
 	}
 	bool operator!=(const FullEngineCoopClientPresentationShotPreview& other) const noexcept
 	{

@@ -38,6 +38,7 @@
 #include "World Items.h"
 #include "Render Fun.h"
 #include "TacticalActorVisibility.h"
+#include "TacticalActorWeaponHandling.h"
 #include "Interface.h"
 #include "interface Dialogue.h"
 #include "faces.h"
@@ -1235,6 +1236,150 @@ int main()
 		FreeGlobalMessageList();
 		FontObjs[0] = nullptr; TINYFONT1 = tinyFont;
 		ShutdownFontManager();
+	}
+	// Fire control as in single player: the rounds of full auto, the aimed body
+	// part, a spread and the sight. The price the cursor shows is the price of the
+	// order that is given for it, and the order puts what it names on the merc.
+	{
+		const auto weapon = Weapon[5];
+		const auto classIndex = Item[5].ubClassIndex;
+		const auto maximumPoints = gubMaxActionPoints[REGMALE];
+		const auto rateOfFire = gItemSettings.fShotsPer4TurnsModifierGun[GUN_RIFLE];
+		const auto autoRate = gItemSettings.fAFShotsPer5APModifierGun[GUN_RIFLE];
+		const auto autoPoints = APBPConstants[AUTOFIRE_SHOTS_AP_VALUE];
+		const auto firstCount = gGameExternalOptions.ubSetDefaultAutofireBulletsAR;
+		const auto scopeModes = gGameExternalOptions.fScopeModes;
+		const auto weaponHold = gGameExternalOptions.ubAllowAlternativeWeaponHolding;
+		gubMaxActionPoints[REGMALE] = 100;
+		gItemSettings.fShotsPer4TurnsModifierGun[GUN_RIFLE] = 1.0f;
+		gItemSettings.fAFShotsPer5APModifierGun[GUN_RIFLE] = 1.0f;
+		APBPConstants[AUTOFIRE_SHOTS_AP_VALUE] = 20;
+		Weapon[5].ubShotsPer4Turns = 20; Weapon[5].bAutofireShotsPerFiveAP = 5; Weapon[5].ubShotsPerBurst = 3;
+		auto armed = [&](INT8 mode, UINT16 pose) {
+			(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+			INT16 armedX = 0, armedY = 0;
+			ConvertGridNoToCenterCellXY(actor.position().gridNo(), &armedX, &armedY);
+			actor.position().setWorldCoordinates(armedX, armedY);
+			actor.pathing().destinationX() = armedX; actor.pathing().destinationY() = armedY;
+			actor.renderBindings().faceIndex() = -1;
+			actor.animationPlayback().state() = pose;
+			CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc holds a real native rifle");
+			actor.attackSelection().hand() = HANDPOS;
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+			// As stock's fire-mode key leaves a merc who has not fired yet.
+			actor.attackSelection().weaponMode() = mode;
+			actor.fireControl().burstCounter() = mode == WM_NORMAL ? 0 : 1;
+			actor.fireControl().autofireShots() = mode == WM_AUTOFIRE || mode == WM_ATTACHED_UB_AUTO ? 1 : 0;
+			actor.actionPoints().current() = 100;
+		};
+		auto priced = [&](std::uint8_t rounds) {
+			TacticalShotDetails details;
+			details.rounds = rounds;
+			AimedFirearmAttackPreview shot;
+			CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot, details) && shot.computed && shot.possible,
+				"the shot is priced");
+			return shot;
+		};
+		auto given = [&](const SimulationCommand& command) {
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			return TryDispatchSimulationCommandNow(command).status == SimulationCommandDispatchStatus::Applied;
+		};
+
+		armed(WM_AUTOFIRE, PRONE);
+		const auto before = state();
+		const auto one = priced(1), six = priced(6), seven = priced(7);
+		CHECK(one.rounds == 1 && six.rounds == 6 && seven.rounds == 7 && six.loadedRounds == 30 &&
+			one.actionPointCost < six.actionPointCost && six.actionPointCost < seven.actionPointCost,
+			"more rounds of full auto cost more");
+		CHECK(six.moreRounds == 7 && !six.moreIsLast && six.fewerRounds == 5 && one.fewerRounds == 1,
+			"a step of the cursor goes to the next count with another price");
+		actor.actionPoints().current() = six.actionPointCost;
+		const auto most = priced(30);
+		CHECK(most.rounds == 6 && most.actionPointCost == six.actionPointCost && most.moreRounds == 6 && most.moreIsLast,
+			"the cursor counts no more rounds than the merc can pay for");
+		actor.actionPoints().current() = 100;
+		CHECK(state() == before && actor.fireControl().autofireShots() == 1 && actor.fireControl().burstCounter() == 1 &&
+			actor.fireControl().spreadIndex() == FALSE && actor.attackSelection().shotLocation() == AIM_SHOT_RANDOM,
+			"a preview leaves nothing behind on the merc");
+		AimedFirearmAttackCommand order;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 3;
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 4) &&
+			PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 3) && order.rounds == 3,
+			"an order names no more rounds than are loaded");
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+		// Without a number stock's own first count for this class of gun.
+		Item[5].ubClassIndex = 5;
+		gGameExternalOptions.ubSetDefaultAutofireBulletsAR = 4;
+		CHECK(priced(0).rounds == 4 && PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && order.rounds == 4,
+			"the first count is the one stock's option sets");
+		Item[5].ubClassIndex = classIndex;
+		// The points for six rounds and no more: stock's extra rounds, for a merc who
+		// holds the trigger too long, cannot be paid and do not blur the count.
+		actor.actionPoints().current() = six.actionPointCost;
+		CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 6, AIM_SHOT_LEGS) && order.rounds == 6 &&
+			order.bodyPart == AIM_SHOT_LEGS && given(SimulationCommand{order}),
+			"six rounds at the legs are ordered at the price that was shown");
+		CHECK(actor.fireControl().autofireShots() == 6 && actor.attackSelection().shotLocation() == AIM_SHOT_LEGS &&
+			actor.fireControl().spreadIndex() == FALSE, "and are what the merc is about to fire");
+
+		// A gun under the barrel fires its own rounds, though the rifle is empty.
+		armed(WM_ATTACHED_UB_AUTO, PRONE);
+		{
+			OBJECTTYPE under;
+			CHECK(CreateItem(5, 100, &under), "a gun goes under the barrel");
+			under[0]->data.gun.ubGunShotsLeft = 2;
+			under[0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+			actor.inventory()[HANDPOS][0]->attachments.push_back(under);
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 0;
+		}
+		CHECK(priced(9).rounds == 2 && priced(9).loadedRounds == 2, "the cursor counts the rounds of the gun under the barrel");
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 3) &&
+			PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 2), "and an order names no more than those");
+		actor.attackSelection().weaponMode() = WM_AUTOFIRE;
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 1), "the rifle itself has none");
+
+		// A burst drawn over three tiles.
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles> line{{16415, 16416, 16417}};
+		AuthoritativeFireAtTileCommand sweep;
+		armed(WM_NORMAL, PRONE);
+		CHECK(!PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep, 0, line, 3),
+			"a single shot is not spread over tiles");
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 2), "nor has it rounds to name");
+		armed(WM_BURST, PRONE);
+		CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep, 0, line, 3) && given(SimulationCommand{sweep}),
+			"a burst is spread over the tiles of the drag");
+		const auto& tiles = actor.fireControl().spreadLocations();
+		CHECK(actor.fireControl().spreadIndex() != FALSE && tiles[0] == 16415 && tiles[1] == 16416 && tiles[2] == 16417 &&
+			tiles[3] == 0, "one tile for each round, as stock picks them");
+
+		// Stock's key for the sights: a rifle with none but its own is fired from the hip next.
+		gGameExternalOptions.fScopeModes = TRUE;
+		gGameExternalOptions.ubAllowAlternativeWeaponHolding = 3;
+		armed(WM_NORMAL, STANDING);
+		AuthoritativeScopeModeCommand sight;
+		CHECK(!PrepareAuthoritativeScopeModeCommand(id, 5, 1, sight), "another sight than the player saw is not left");
+		CHECK(PrepareAuthoritativeScopeModeCommand(id, 5, 0, sight) && given(SimulationCommand{sight}) &&
+			actor.attackSelection().scopeMode() == USE_ALT_WEAPON_HOLD && TacticalActorWeaponHandling::gunSight(actor) == 1,
+			"the key goes from the iron sights to the hip");
+		CHECK(!given(SimulationCommand{sight}) && actor.attackSelection().scopeMode() == USE_ALT_WEAPON_HOLD,
+			"the same order does not step twice");
+		CHECK(GetJa2PendingTacticalCombatActions() == 0, "no attack of these is under way yet");
+
+		(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+		actor.inventory()[HANDPOS].initialize();
+		Weapon[5] = weapon; gubMaxActionPoints[REGMALE] = maximumPoints;
+		gItemSettings.fShotsPer4TurnsModifierGun[GUN_RIFLE] = rateOfFire;
+		gItemSettings.fAFShotsPer5APModifierGun[GUN_RIFLE] = autoRate;
+		APBPConstants[AUTOFIRE_SHOTS_AP_VALUE] = autoPoints;
+		gGameExternalOptions.ubSetDefaultAutofireBulletsAR = firstCount;
+		gGameExternalOptions.fScopeModes = scopeModes;
+		gGameExternalOptions.ubAllowAlternativeWeaponHolding = weaponHold;
 	}
 	// 10.10: a plain walk debits exactly what stock's move cursor, and so the
 	// co-op preview, priced for it.

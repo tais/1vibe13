@@ -28,6 +28,9 @@ BOOLEAN GetMouseRecalcAndShowAPFlags( UINT32 *puiCursorFlags, BOOLEAN *pfShowAPs
 
 // HEADROCK HAM B2.7: This function calculates the nearest value (display purposes only) 
 // based on how trained the shooter is.
-UINT32 ChanceToHitApproximation( TacticalActor * pSoldier, UINT32 uiChance );
+UINT32 ChanceToHitApproximation( TacticalActor * pSoldier, UINT32 uiChance );
+
+// The rounds the cursor starts with in full auto, by the class of the gun in hand; 0: as many as it can.
+UINT8 DefaultAutofireBulletsByGunClass( TacticalActor* pSoldier );
 
 #endif

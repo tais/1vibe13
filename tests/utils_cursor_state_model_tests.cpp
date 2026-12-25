@@ -1,4 +1,5 @@
 #include "CursorStateModel.h"
+#include "FireControlModel.h"
 
 #include <array>
 #include <cstdlib>
@@ -117,6 +118,60 @@ int main()
 		OneBasedIndex(5, 5).value() == 4 &&
 		OneBasedIndex(255, 5).value() == 4,
 		"one-based AP shades clamp oversized requests");
+
+	// Stock's gun cursor (FireControlModel): three rounds for each further point.
+	{
+		using namespace FireControlModel;
+		const auto cost = [](int rounds) { return 5 + (rounds + 2) / 3; };
+		const auto enough = [](int have) { return [have](int points) { return points <= have; }; };
+		Require(FullAutoMode(2) && FullAutoMode(5) && FullAutoMode(8) && !FullAutoMode(1) && !FullAutoMode(0) &&
+			BurstMode(1) && BurstMode(4) && BurstMode(7) && !BurstMode(2) && !BurstMode(6),
+			"bursts and full auto of the gun, the launcher and the underbarrel gun");
+		Require(AffordedRounds(20, 30, cost, enough(8)) == 9 && AffordedRounds(5, 30, cost, enough(8)) == 5 &&
+			AffordedRounds(20, 4, cost, enough(8)) == 4 && AffordedRounds(20, 30, cost, enough(1)) == 1,
+			"as many rounds as wanted, loaded and paid, and always one");
+		const auto step = [&](int rounds, int loaded, int have, int wanted, bool last)
+		{
+			const RoundsStep next = MoreRounds(rounds, loaded, cost, enough(have));
+			return next.rounds == wanted && next.last == last;
+		};
+		Require(step(1, 30, 40, 6, false) && step(6, 30, 40, 9, false) && step(0, 30, 40, 6, false),
+			"one step more is the next point, with every round it pays for");
+		Require(step(9, 30, 8, 9, true) && step(7, 30, 8, 9, true) && step(1, 30, 4, 1, true),
+			"without the points it ends at the rounds the present ones pay for");
+		Require(step(6, 8, 40, 8, false) && step(8, 8, 40, 8, true) && step(1, 2, 40, 2, false),
+			"and at the last loaded round");
+		Require(FewerRounds(9, cost) == 6 && FewerRounds(8, cost) == 6 && FewerRounds(6, cost) == 3 &&
+			FewerRounds(3, cost) == 1 && FewerRounds(1, cost) == 1,
+			"one step fewer gives a point back, down to one round");
+
+		std::array<int, MaximumSpreadTiles> tiles{};
+		const std::array<int, 3> gathered{{10, 20, 30}};
+		Require(PickSpreadTiles(gathered.data(), 3, 6, tiles) == 6 &&
+			tiles == std::array<int, 6>{{10, 10, 10, 20, 20, 30}} &&
+			PickSpreadTiles(gathered.data(), 3, 9, tiles) == 6 &&
+			PickSpreadTiles(gathered.data(), 3, 2, tiles) == 2 && tiles == std::array<int, 6>{{10, 30, 0, 0, 0, 0}},
+			"a spread divides its tiles over the rounds, the last round on the last tile");
+		Require(PickSpreadTiles(gathered.data(), 1, 6, tiles) == 0 && PickSpreadTiles(gathered.data(), 3, 1, tiles) == 0 &&
+			PickSpreadTiles<int>(nullptr, 3, 6, tiles) == 0 && tiles[0] == 0,
+			"one tile or one round is no spread");
+
+		constexpr int Standing = 6, Crouched = 3, Lying = 1;
+		Require(AimedBodyPart(Standing, 100, 100, 200) == BodyPart::Head &&
+			AimedBodyPart(Standing, 119, 100, 200) == BodyPart::Head &&
+			AimedBodyPart(Standing, 120, 100, 200) == BodyPart::Torso &&
+			AimedBodyPart(Standing, 159, 100, 200) == BodyPart::Torso &&
+			AimedBodyPart(Standing, 160, 100, 200) == BodyPart::Legs &&
+			AimedBodyPart(Standing, 200, 100, 200) == BodyPart::Legs,
+			"the head is a fifth of a standing body, the torso ends at three fifths");
+		Require(AimedBodyPart(Crouched, 169, 100, 200) == BodyPart::Torso &&
+			AimedBodyPart(Crouched, 170, 100, 200) == BodyPart::Legs &&
+			AimedBodyPart(Lying, 110, 100, 200) == BodyPart::Anywhere &&
+			AimedBodyPart(Standing, 99, 100, 200) == BodyPart::Anywhere &&
+			AimedBodyPart(Standing, 201, 100, 200) == BodyPart::Anywhere &&
+			AimedBodyPart(Standing, 100, 100, 100) == BodyPart::Anywhere,
+			"a crouched body shows more torso, a lying one no part, and beside the body there is none");
+	}
 
 	std::cout << "Utils cursor state model tests passed\n";
 	return 0;

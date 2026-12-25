@@ -14426,3 +14426,41 @@ own), and mending in the middle of a fight, which stock does not do either.
 Tests: `native_coop_move_preflight` (the look), `dedicated_coop_tactical_host`, `coop_tactical_authority`,
 `coop_tactical_protocol`, `coop_tactical_preview`, `simulation_command_world_object_model`, `native_coop_inventory_capture`
 (cursors), and the client's controller, cursor and command-feedback tests.
+
+### Fire control as in single player
+
+Full auto fired the one round stock starts to count from, a burst went into one tile, nobody could aim at a head, the
+sights could not be changed, and a rifle with an empty magazine kept its own grenade launcher from firing. Now:
+
+- **Rounds.** On a locked shot in full auto the right-click goes to the next count that costs more points, and from the
+  last one (in orange) back to one; the wheel steps up and down, with Alt or after L where `USE_AIMED_BURST` lets it aim
+  too, and the comma aims. The count stands beside the bars, or above the points with the loaded rounds below.
+- **Spread.** The left button held for stock's 300 ms on a burst or full auto and drawn over other tiles spreads the rounds
+  over them, one tile for each round, six at most. Letting go shoots; the right button, or letting go over a panel, gives
+  it up. The drag does not latch on the players' own people, which stock's does.
+- **Body part.** The part of a standing or crouching person under the mouse is aimed at, for a shot and for a blow, and
+  named under the points. A blow has stock's one aim level and shows its points, the walk there included.
+- **Sights.** `.` and Q step through the sights of the gun in hand, firing from the hip included (`SCOPE_MODES`).
+- **Under the barrel.** The launcher or gun under the barrel fires with the rifle's own magazine empty.
+
+The rules are pure (`Utils/FireControlModel.h`); stock keeps its own code. The client never prices anything: the preview
+request carries the wanted rounds, the body part or the tile, and the answer says what so many rounds cost, what the next
+and the previous count are, how many are loaded and the chance for each bar. The server computes it with the same
+functions as the shot, with the order's rounds and body part put on the merc for that moment (`OrderedFireControl`), so
+that the shown points are the points of the order. An order without a number, from the first click on somebody, gets the
+count stock's cursor starts with. An attack that does not come takes its rounds, spread and body part off the merc again,
+where the next attack would have found them.
+
+Wire: `AimedFirearmAttack` and `MeleeAttack` have two bytes more, `FireAtTile` carries rounds and up to six tiles in the 26
+bytes there are, `CycleScopeMode` is intent 33, and the sight rides in three free bits of the public fire-mode byte.
+
+Two differences from stock on purpose: the wheel for fewer rounds goes back a step where stock's steps over the price and
+returns to where it was, and a shot is never ordered for more rounds than are loaded. The rounds a tired or untrained merc
+fires beyond the order are stock's and happen on the server.
+
+Not done: stock's cursor pictures for each aim level and the cursor of the new chance-to-hit system
+(`NCTH`), and the head or legs of somebody lying down (`ALLOW_TARGET_HEADANDLEG_IFPRONE`, off in the game's options).
+
+Tests: `native_coop_move_preflight`, `native_coop_attack_lifecycle`, `coop_tactical_authority`, `coop_tactical_preview`,
+`dedicated_coop_tactical_host`, `full_engine_coop_client_controller`, `full_engine_coop_client_cursor_policy`,
+`simulation_command_world_object_model`, `tactical_world_snapshot_codec`, `utils_cursor_state_model`.

@@ -96,6 +96,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept = 0;
 	virtual DedicatedCoopAttackOutcome captureAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept = 0;
@@ -161,6 +163,11 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t expectedWeaponMode,
 		AuthoritativeWeaponModeCommand& command) const noexcept = 0;
+	virtual bool prepareScopeMode(
+		TacticalEntityId actor,
+		std::uint16_t expectedHandItem,
+		std::uint8_t expectedSight,
+		AuthoritativeScopeModeCommand& command) const noexcept = 0;
 	virtual bool prepareThrow(
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
@@ -186,6 +193,8 @@ public:
 	virtual bool prepareMeleeAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
+		bool aimed,
+		std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept = 0;
 	// Stock's click with the item in hand: the use itself, the walk to stock's
 	// action tile, the question the player has to answer first, or a refusal.
@@ -229,6 +238,9 @@ public:
 		std::int32_t grid,
 		std::int8_t level,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+		std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept = 0;
 	virtual bool preparePickupWorldItem(
 		TacticalEntityId actor, TacticalWorldItemId item, std::uint16_t destinationSlot,
@@ -276,6 +288,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept override;
 	DedicatedCoopAttackOutcome captureAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept override;
@@ -341,6 +355,11 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t expectedWeaponMode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override;
+	bool prepareScopeMode(
+		TacticalEntityId actor,
+		std::uint16_t expectedHandItem,
+		std::uint8_t expectedSight,
+		AuthoritativeScopeModeCommand& command) const noexcept override;
 	bool prepareThrow(
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
@@ -366,6 +385,8 @@ public:
 	bool prepareMeleeAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
+		bool aimed,
+		std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept override;
 	DedicatedCoopHandItemAnswer prepareUseHandItem(
 		TacticalEntityId actor,
@@ -386,6 +407,9 @@ public:
 		std::int32_t grid,
 		std::int8_t level,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+		std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept override;
 	bool prepareUnloadGun(
 		TacticalEntityId actor,

@@ -2519,6 +2519,11 @@ void ReplyCursor(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(composed.flashMs), unsigned(composed.color),
 		composed.centred ? "true" : "false", int(composed.x), int(composed.y),
 		decoration.numberDrawn ? "true" : "false", int(decoration.numberX), int(decoration.numberY));
+	std::printf(",\"rounds\":{\"shown\":%s,\"value\":%u,\"last\":%s,\"drawn\":%s},"
+		"\"body_part\":{\"shown\":%s,\"drawn\":%s}",
+		composed.rounds ? "true" : "false", unsigned(composed.roundsValue), composed.roundsLast ? "true" : "false",
+		decoration.roundsDrawn ? "true" : "false", composed.bodyPart ? "true" : "false",
+		decoration.bodyPartDrawn ? "true" : "false");
 	std::printf(",\"bar\":{\"shown\":%s,\"option\":%s,\"chance\":%u,\"value\":%u,\"drawn\":%s,"
 		"\"left\":%d,\"top\":%d,\"interior\":%u,\"fill\":%u}}}",
 		composed.bar ? "true" : "false", decoration.option ? "true" : "false", unsigned(composed.chance),
@@ -2801,12 +2806,17 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 	{
 		const FullEngineCoopClientPresentationShotPreview& preview = feedback.shotPreview;
 		std::printf(",\"shooter\":[%u,%u],\"target\":[%u,%u],\"aim\":%u,\"preview\":{\"ready\":%s,"
-			"\"possible\":%s,\"chance\":%u,\"max_aim\":%u,\"ap\":%d,\"available\":%d}",
+			"\"possible\":%s,\"chance\":%u,\"max_aim\":%u,\"ap\":%d,\"available\":%d,"
+			"\"rounds\":%u,\"more\":%u,\"last\":%s,\"fewer\":%u,\"loaded\":%u,\"chances\":[",
 			unsigned(feedback.selectedActor.slot), unsigned(feedback.selectedActor.incarnation),
 			unsigned(feedback.attackTarget.slot), unsigned(feedback.attackTarget.incarnation),
 			unsigned(feedback.attackAimTime), preview.ready ? "true" : "false", preview.possible ? "true" : "false",
 			unsigned(preview.chance), unsigned(preview.maximumAim), int(preview.actionPoints),
-			int(preview.availablePoints));
+			int(preview.availablePoints), unsigned(preview.rounds), unsigned(preview.moreRounds),
+			preview.moreIsLast ? "true" : "false", unsigned(preview.fewerRounds), unsigned(preview.loadedRounds));
+		for (std::size_t bar = 0; bar < preview.chanceCount && bar < preview.chances.size(); ++bar)
+			std::printf("%s%u", bar == 0 ? "" : ",", unsigned(preview.chances[bar]));
+		std::printf("]}");
 	}
 	std::printf("}");
 	FlushReply();

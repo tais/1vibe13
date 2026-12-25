@@ -5500,6 +5500,7 @@ require_ordered_fragments(coop_battle_save_loader_source
 
 # 4.5 stealth: the stock movement flag, toggled only from the state the owner
 # saw; it rides in the mode byte's top bit, so the actor wire size is unchanged.
+# The sight the gun is aimed with sits between the two, in three bits.
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_stealth_command_source)
 require_ordered_fragments(coop_stealth_command_source
   "The co-op stealth toggle must check the flag the owner saw and set the stock movement flag"
@@ -5509,11 +5510,12 @@ require_ordered_fragments(coop_stealth_command_source
   "soldier->movement().setStealth(!value.expectedStealth);")
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/TacticalWorldSnapshot.h" coop_stealth_snapshot_source)
 require_ordered_fragments(coop_stealth_snapshot_source
-  "Stealth must ride in the mode byte without hiding an unknown fire mode"
+  "Stealth and the sight must ride in the mode byte without hiding an unknown fire mode or sight"
   "inline bool UnpackTacticalActorModeByte(TacticalActorSnapshot& actor) noexcept"
   "actor.stealth = (packed & 0x80u) != 0;"
-  "actor.weaponMode = static_cast<std::uint8_t>(packed & 0x7fu);"
-  "return actor.weaponMode < 10;")
+  "actor.sight = static_cast<std::uint8_t>((packed >> 4) & 0x07u);"
+  "actor.weaponMode = static_cast<std::uint8_t>(packed & 0x0fu);"
+  "return actor.weaponMode < 10 && actor.sight <= 4;")
 
 # 4.6 traversal: one stock J / Shift+J choice (roof down, roof up, fence, wall;
 # window) with the key's own gates, used by the stock key and by the co-op
@@ -5593,7 +5595,7 @@ require_ordered_fragments(coop_melee_probe_source
   "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
   "FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE, true)"
   ": FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE);"
-  "apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, 0);"
+  "apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, aimTime);"
   "merc.meleeApproach() = cache;"
   "return probeRandom.healthy() ? grid : NOWHERE;")
 file(READ "${SOURCE_ROOT}/Tactical/Overhead.cpp" coop_melee_arrival_source)
@@ -5616,7 +5618,10 @@ require_ordered_fragments(coop_melee_tracker_source
   "The attack tracker must accept melee hands and commit a melee attack only at its strike"
   "melee = Item[NOTHING].usItemClass == IC_PUNCH;"
   "if (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH)"
-  "(!melee && !ammunition)) return false;"
+  "bool FiresFromUnderTheBarrel(const TacticalActor& actor) noexcept"
+  "case WM_ATTACHED_GL:"
+  "case WM_ATTACHED_UB:"
+  "(!melee && !ammunition && !FiresFromUnderTheBarrel(actor))) return false;"
   "bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;"
   "if (bound->launch_ && bound->roundCommitted_)"
   "void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) noexcept"
@@ -5625,6 +5630,16 @@ require_ordered_fragments(coop_melee_tracker_source
   "void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept"
   "bound->melee_ || item != bound->handItem_)"
   "bound->roundCommitted_ = true;")
+require_ordered_fragments(coop_melee_tracker_source
+  "An attack that did not come must leave no rounds, spread or body part of its order on the merc"
+  "void ForgetUnfiredOrder(TacticalActor& actor) noexcept"
+  "if (fire.autofiring()) fire.autofireShots() = 1;"
+  "fire.spreadIndex() = FALSE;"
+  "actor.attackSelection().shotLocation() = AIM_SHOT_RANDOM;"
+  "void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept"
+  "if (!sameWeapon)"
+  "if (!bound->roundCommitted_) ForgetUnfiredOrder(actor);"
+  "if (!bound->roundCommitted_) ForgetUnfiredOrder(actor);")
 require_ordered_fragments(coop_melee_tracker_source
   "A walk-up must own no native chain and strike nothing until it arrives, and a halted walk must end interrupted"
   "bool BeginDedicatedCoopMeleeApproach(std::uint64_t sequence, TacticalActor& actor,"
@@ -6930,12 +6945,15 @@ require_ordered_fragments(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "ScopedReconstructionRandom privateRandom;"
   "if (!privateRandom.active()) return false;"
+  "OrderedFireControl control(*shooter, wanted, details.bodyPart);"
   "const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));"
-  "shooter->targeting().level() = aimed->position().level();"
+  "shooter->targeting().level() = level;"
   "if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);"
+  "shooter->fireControl().burstCounter() = burst;"
   "shooter->targeting().level() = previousLevel;"
   "shooter->attackSelection().weapon() = previousWeapon;"
-  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared);")
+  "PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, prepared, ordered);"
+  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared, ordered, details.bodyPart);")
 extract_bounded_slice(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "std::uint64_t CaptureInventorySwapObjectState("
@@ -6952,7 +6970,8 @@ require_ordered_fragments(coop_preview_answer_source
   "A preview must be refused for another world or another player's merc before anything is computed"
   "if (identity.worldGeneration != request.worldGeneration)"
   "if (!shooterOwned)"
-  "PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview)")
+  "PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview, details)"
+  "PreviewMeleeAttack(request.shooter, request.target, request.aim != 0, request.bodyPart, preview)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_preview_runtime_source)
 require_ordered_fragments(coop_preview_runtime_source
   "The runtime must answer each preview to the asking peer only, once per frame per peer"
@@ -7061,12 +7080,15 @@ require_ordered_fragments(coop_move_preview_answer_source
   "PreviewTacticalMove(request.shooter, request.destination, request.aim, move)")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_move_preview_protocol_source)
 require_ordered_fragments(coop_move_preview_protocol_source
-  "A move preview must name a tile and the empty target, a shot a target and no tile"
+  "A move preview must name a tile and the empty target, a shot a target or a tile, never both"
   "case CoopTacticalPreviewKind::AimedFire:"
-  "return value.target.valid() && value.shooter != value.target && value.destination == -1;"
+  "? value.shooter != value.target && value.destination == -1 && value.level == 0"
+  ": value.target == TacticalEntityId{} && value.destination >= 0 && value.bodyPart == 0;"
   "case CoopTacticalPreviewKind::Move:"
   "return value.target == TacticalEntityId{} && value.destination >= 0;"
-  "if (CoopTacticalPreviewNamesTile(value.kind))"
+  "return CoopTacticalPreviewNamesTile(value.kind) ||"
+  "(value.kind == CoopTacticalPreviewKind::AimedFire && value.target == TacticalEntityId{});"
+  "if (CoopTacticalPreviewCarriesTile(value))"
   "else if (!Zero(bytes + 44, 4)) return false;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_move_preview_screen_source)
 require_ordered_fragments(coop_move_preview_screen_source
@@ -7114,10 +7136,11 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||"
   "Controller.selectingFirstAid() || TalkCursorUp() || !Controller.beginActionCursor(view, kind, true))"
   "else if (Controller.actionCursorByHover() && !target.valid())"
-  "if (target.valid() && Controller.lockAttackTarget(view, target)) return;"
+  "if (target.valid() && Controller.lockAttackTarget(view, target))"
+  "AimAtBodyPartUnderMouse(view);"
   "void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,"
   "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
-  "(void)Controller.cycleAttackAim(ShotAimLimit());"
+  "AdjustLockedShot(presentation, _KeyDown(COMMA) != FALSE);"
   "Controller.cancelActionCursor();"
   "void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,"
   "if (locked || !turnBased) fire();"
@@ -7280,7 +7303,7 @@ extract_bounded_slice(coop_stock_keys_screen_source
   coop_stock_keys_switch_source
   "Cannot bound the co-op tactical key switch")
 foreach(coop_stock_keys_forbidden IN ITEMS
-    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 'q':" "case 't':" "case TAB:" "case 'v':"
+    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 't':" "case TAB:" "case 'v':"
     "Controller.beginDestinationEntry(view)" "Controller.selectPrevious(view)")
   string(FIND "${coop_stock_keys_switch_source}" "${coop_stock_keys_forbidden}" coop_stock_keys_forbidden_position)
   if(NOT coop_stock_keys_forbidden_position EQUAL -1)
@@ -9170,8 +9193,9 @@ require_ordered_fragments(coop_cursor_colours_stock_slice
   "FROMRGB(110, 100 - 100 * firstChance / 99, 0)")
 # Slice 8, part 2: which decoration the client's cursor shows is a pure policy:
 # a number only in turn-based combat, the walk and run number on stock's point
-# (16,14), the shot's cost centred, stock's 150/500 ms flash, and one bar for a
-# single shot with stock's smoothing.
+# (16,14), the cost of a shot or a blow centred, stock's 150/500 ms flash, and
+# stock's bars with its smoothing: one for a single shot, one for each round of
+# a burst, two for full auto, whose rounds stand beside them.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorDecoration.h"
   coop_cursor_decoration_policy_source)
 require_ordered_fragments(coop_cursor_decoration_policy_source
@@ -9186,13 +9210,16 @@ require_ordered_fragments(coop_cursor_decoration_policy_source
   "if (move && input.movePriced)"
   "decoration.x = FullEngineCoopClientMoveNumberX;"
   "decoration.y = FullEngineCoopClientMoveNumberY;"
-  "else if (target && input.shotPriced)"
+  "else if ((target || blow) && input.shotPriced)"
   "decoration.centred = true;"
   "(FullEngineCoopClientCursorFlashWhiteMs +"
   "FullEngineCoopClientCursorFlashDarkMs);"
   "phase < FullEngineCoopClientCursorFlashWhiteMs ?"
-  "if (target && input.shotPriced && input.chanceCursorOption && input.singleShot)"
-  "shown_ = static_cast<std::uint8_t>((shown_ + input.shotChance) / 2);")
+  "if (target && input.shotPriced && input.chanceCursorOption && !input.shotSpread)"
+  "static_cast<std::uint8_t>((shown_[index] + input.shotChances[index]) / 2);"
+  "if (target && input.shotPriced && input.fullAuto && input.shotRounds != 0 &&"
+  "decoration.roundsLast = input.shotLastStep;"
+  "decoration.bodyPart = (target || blow) && input.bodyPart && !input.shotSpread &&")
 string(REPLACE "#include \"FullEngineCoopClientCursorPolicy.h\"" ""
   coop_cursor_decoration_policy_rest "${coop_cursor_decoration_policy_source}")
 foreach(coop_cursor_decoration_policy_forbidden IN ITEMS
@@ -9229,7 +9256,9 @@ require_ordered_fragments(coop_cursor_decoration_screen_slice
   "input.turnBasedCombat = TurnBasedCombat(presentation);"
   "const FullEngineCoopClientPresentationMovePreview move = CurrentMovePreview();"
   "const FullEngineCoopClientPresentationShotPreview shot = CurrentShotPreview();"
-  "input.singleShot = shooter != nullptr && shooter->weaponMode == WM_NORMAL;"
+  "input.fullAuto = FireControlModel::FullAutoMode(fireMode);"
+  "input.singleShot = shooter != nullptr && !input.fullAuto && !FireControlModel::BurstMode(fireMode);"
+  "input.shotRounds = shot.rounds;"
   "input.chanceCursorOption = gGameSettings.fOptions[TOPTION_CTH_CURSOR] != FALSE;"
   "record.composed = CursorDecorator.compose(input, FullEngineCoopClientMessageClock());"
   "!GetPresentationCursorBox(box)"
@@ -9237,7 +9266,7 @@ require_ordered_fragments(coop_cursor_decoration_screen_slice
   "decoration.text.background = FONT_MCOLOR_BLACK;"
   "decoration.text.shadow = DEFAULT_SHADOW;"
   "CursorStateModel::ComputeChanceBarGeometry("
-  "box.hotX, box.hotY, box.width, box.height, false, 0);"
+  "box.hotX, box.hotY, box.width, box.height, record.composed.barCount > 1, row);"
   "CursorStateModel::ChanceBarColors(record.composed.shown);"
   "CursorStateModel::ChanceBarFillPixels("
   "(void)DecoratePresentationCursor(decoration, &drawn);"
@@ -11704,15 +11733,81 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_wheel_s
 require_ordered_fragments(coop_stock_wheel_screen_source
   "The co-op tactical Screen must use stock's mouse wheel"
   "if (event.usEvent == MOUSE_WHEEL_UP || event.usEvent == MOUSE_WHEEL_DOWN)"
-  "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());"
+  "WheelOnLockedShot(presentation, up, (event.usKeyState & ALT_DOWN) != 0);"
   "if (actor != nullptr && SteppedStance(actor->stance, !up, stance))"
   "if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_wheel_controller_source)
 require_ordered_fragments(coop_stock_wheel_controller_source
   "The wheel must step aim one level within the shot, without wrapping"
   "bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maximum) noexcept"
-  "if (!attackLocked() || meleeTargeting_ || (delta != 1 && delta != -1)) return false;"
+  "if (!attackLocked() || (delta != 1 && delta != -1)) return false;"
+  "const int top = meleeTargeting_ ? 1 : maximum < CoopSession::MaximumTacticalFirearmAimTime"
   "if (next < 0 || next > top) return false;")
+
+# Fire control as in single player (Tactical/UI Cursors.cpp): the right-click
+# and the wheel count the rounds of full auto, by what one more point buys; the
+# button held on a burst or full auto draws it over several tiles; the part of
+# the body under the mouse is aimed at; . and Q step the sights. Every number
+# comes from the authority's preview, and the order carries what was shown. The
+# rules themselves are pure; stock keeps its own code.
+require_ordered_fragments(coop_stock_wheel_screen_source
+  "A locked shot's right-click and wheel must count rounds in full auto and aim anything else"
+  "void ApplyRoundsClicks(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "const FullEngineCoopClientPresentationShotPreview preview = CurrentShotPreview();"
+  "if (!preview.ready) return;"
+  "void AdjustLockedShot(const FullEngineCoopClientPresentationView& presentation, bool comma) noexcept"
+  "if (FireControlModel::FullAutoMode(mode) && !(comma && aimedBurst))"
+  "CountRounds(presentation, RoundsClick::Next);"
+  "(void)Controller.cycleAttackAim(ShotAimLimit());"
+  "void WheelOnLockedShot(const FullEngineCoopClientPresentationView& presentation, bool up, bool alt) noexcept"
+  "CountRounds(presentation, up ? RoundsClick::Fewer : RoundsClick::More);"
+  "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());")
+require_ordered_fragments(coop_stock_wheel_screen_source
+  "A burst must be drawn with the left button held for stock's 300 ms, and ordered with the rounds that were shown"
+  "void BeginSpread(const FullEngineCoopClientPresentationView& presentation,"
+  "bool ReleaseSpread(FullEngineCoopClientControllerView& view, bool overWorld) noexcept"
+  "FullEngineCoopClientMessageClock() - SpreadHeldSince < 300)"
+  "(void)Submit(Controller.submitSpread(view, preview.ready ? preview.rounds : std::uint8_t{0}), view);"
+  "Controller.takeAttackRounds(preview.rounds);"
+  "BeginSpread(presentation, view);"
+  "case 'q':"
+  "(void)Submit(Controller.cycleScopeMode(view), view);")
+file(READ "${SOURCE_ROOT}/Utils/FireControlModel.h" coop_fire_control_model_source)
+foreach(coop_fire_control_forbidden IN ITEMS "#include \"" "gGame" "TacticalActor" "APBPConstants")
+  string(FIND "${coop_fire_control_model_source}" "${coop_fire_control_forbidden}" coop_fire_control_position)
+  if(NOT coop_fire_control_position EQUAL -1)
+    message(FATAL_ERROR "The fire control rules must stay pure: '${coop_fire_control_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_fire_control_command_source)
+require_ordered_fragments(coop_fire_control_command_source
+  "An order's rounds, body part and spread must be on the merc only for a price, a check or its own attack"
+  "FireControlModel::MaximumRounds == TacticalMaximumAutofireRounds"
+  "TacticalMaximumSpreadTiles == MAX_BURST_SPREAD_TARGETS"
+  "class OrderedFireControl"
+  "~OrderedFireControl()"
+  "if (kept_) return;"
+  "fire.autofireShots() = rounds_;"
+  "fire.spreadIndex() = spread_;"
+  "actor_.attackSelection().shotLocation() = shotLocation_;"
+  "bool CanFireOrderedRounds(TacticalActor& actor, std::uint8_t rounds) noexcept"
+  "rounds <= LoadedAutofireRounds(actor));"
+  "if (!CanFireOrderedRounds(*resolvedSoldier, command.rounds)) return false;"
+  "if (command.spreadCount != 0 && RepeatingRounds(*soldier, command.rounds) == 0) return nullptr;"
+  "if (!CanFireOrderedRounds(*soldier, command.rounds)) return nullptr;"
+  "OrderedFireControl control(*soldier, value.rounds, value.bodyPart);"
+  "control.keep();"
+  "control.spreadOver(tiles);"
+  "control.keep();")
+require_ordered_fragments(coop_fire_control_command_source
+  "The sights must be stepped by stock's own function, from the sight the player saw"
+  "TacticalActor* ResolveAuthoritativeScopeMode(const AuthoritativeScopeModeCommand& command) noexcept"
+  "!gGameExternalOptions.fScopeModes)"
+  "soldier->attackSelection().scopeMode() != command.expectedScopeMode ||"
+  "(gAnimControl[animation].uiFlags & ANIM_FIRE) != 0)"
+  "TacticalActor* const soldier = ResolveAuthoritativeScopeMode(value);"
+  "ChangeScopeMode(soldier, NOWHERE);"
+  "TacticalActorWeaponHandling::gunSight(*live) != expectedSight)")
 
 # 11.7: stock's look cursor (L, LOOKCURSOR_MODE / LC_LOOK): L raises it, a
 # click turns the selected merc toward the clicked tile, a right-click or Esc
@@ -11780,8 +11875,12 @@ require_ordered_fragments(coop_cursor_policy_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_cursor_screen_source)
 require_ordered_fragments(coop_cursor_screen_source
   "The client must draw the policy's stock cursor and fall back to the plain arrow"
+  "UINT32 BurstCursorIndex() noexcept"
+  "return CURSOR_TARGET;"
+  "if (Controller.spreading()) return CURSOR_TARGETBURSTRED;"
+  "return Controller.attackLocked() ? CURSOR_TARGETBURSTCONFIRM : CURSOR_TARGETBURST;"
   "case Cursor::Walk: return CURSOR_WALK1;"
-  "case Cursor::Target: return CURSOR_TARGET;"
+  "case Cursor::Target: return BurstCursorIndex();"
   "bool RefreshFullEngineCoopClientCursor() noexcept"
   "const FullEngineCoopClientCursorInput input = CurrentCursorInput();"
   "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);"
@@ -19734,8 +19833,8 @@ extract_brace_bounded_slice(dedicated_live_intent_code
   dedicated_live_aimed_intent_size_slice
   "Cannot bound aimed-fire intent payload sizing")
 require_ordered_fragments(dedicated_live_aimed_intent_size_slice
-  "Aimed-fire intent lost its exact seven-byte payload"
-  "case TacticalIntentKind::AimedFirearmAttack: return 7"
+  "Aimed-fire intent lost its exact nine-byte payload"
+  "case TacticalIntentKind::AimedFirearmAttack: return 9"
   "MaximumTacticalIntentPayloadWireSize + 1")
 
 extract_brace_bounded_slice(dedicated_live_intent_code
@@ -19743,10 +19842,12 @@ extract_brace_bounded_slice(dedicated_live_intent_code
   dedicated_live_aimed_intent_validation_slice
   "Cannot bound tactical-intent structural validation")
 require_ordered_fragments(dedicated_live_aimed_intent_validation_slice
-  "Aimed-fire intent lost exact target/aim structural validation"
+  "Aimed-fire intent lost exact target/aim/rounds/body-part structural validation"
   "AimedFirearmAttackTacticalIntent>::value"
   "payload.target.valid()"
-  "payload.aimTime <= MaximumTacticalFirearmAimTime")
+  "payload.aimTime <= MaximumTacticalFirearmAimTime"
+  "payload.rounds <= MaximumTacticalAutofireRounds"
+  "payload.bodyPart <= MaximumTacticalAimedBodyPart")
 
 extract_brace_bounded_slice(dedicated_live_intent_code
   "TacticalIntentCodecResult EncodeTacticalIntent(\n\tconst TacticalIntent& intent,\n\tstd::vector<std::uint8_t>& bytes) noexcept"
@@ -19758,6 +19859,8 @@ require_ordered_fragments(dedicated_live_aimed_intent_encode_slice
   "WriteU16(encoded, payload.target.slot)"
   "WriteU32(encoded, payload.target.incarnation)"
   "encoded.push_back(payload.aimTime)"
+  "encoded.push_back(payload.rounds)"
+  "encoded.push_back(payload.bodyPart)"
   "bytes = std::move(encoded)")
 
 extract_brace_bounded_slice(dedicated_live_intent_code
@@ -19770,15 +19873,17 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "ReadU16(input, end, payload.target.slot)"
   "ReadU32(input, end, payload.target.incarnation)"
   "payload.aimTime = *input++"
+  "payload.rounds = *input++"
+  "payload.bodyPart = *input++"
   "decoded.payload = payload"
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 34> payloads"
+    "const std::array<PayloadCase, 36> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
-    "attackBytes[70] == 7"
+    "attackBytes[70] == 9"
     "attackBytes[78] == 6"
     "unresolved firearm target is rejected"
     "out-of-range firearm aim is rejected")
@@ -19956,7 +20061,7 @@ require_ordered_fragments(dedicated_live_simulation_execute_slice
   "return CommandDisposition::Applied")
 
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
-  "bool PrepareAimedFirearmAttackCommand(\n\tTacticalEntityId actor,\n\tTacticalEntityId target,\n\tstd::uint8_t aimTime,\n\tAimedFirearmAttackCommand& output) noexcept"
+  "bool PrepareAimedFirearmAttackCommand(\n\tTacticalEntityId actor,\n\tTacticalEntityId target,\n\tstd::uint8_t aimTime,\n\tAimedFirearmAttackCommand& output,\n\tstd::uint8_t rounds,\n\tstd::uint8_t bodyPart) noexcept"
   dedicated_live_aimed_prepare_slice
   "Cannot bound aimed-fire command preparation")
 require_ordered_fragments(dedicated_live_aimed_prepare_slice
@@ -19986,7 +20091,7 @@ require_ordered_fragments(dedicated_live_aimed_host_translate_slice
   "CoopTacticalIntentReceiptReason::UnavailableContext"
   "AimedFirearmAttackCommand prepared"
   "liveState_->prepareAimedFirearmAttack("
-  "intent.actor, payload.target, payload.aimTime, prepared"
+  "intent.actor, payload.target, payload.aimTime, payload.rounds, payload.bodyPart, prepared"
   "CoopTacticalIntentReceiptReason::GameplayRejected"
   "command = prepared")
 
@@ -20191,7 +20296,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 29)
+if(NOT dedicated_live_authority_write_call_count EQUAL 30)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20205,7 +20310,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 29)
+if(NOT dedicated_live_authority_read_call_count EQUAL 30)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -21516,7 +21621,7 @@ foreach(dedicated_live_door_intent_header_contract IN ITEMS
 endforeach()
 require_ordered_fragments(dedicated_live_reload_intent_size_slice
   "Door intent lost its exact seven-byte payload"
-  "case TacticalIntentKind::AimedFirearmAttack: return 7"
+  "case TacticalIntentKind::AimedFirearmAttack: return 9"
   "case TacticalIntentKind::DoorOpenClose: return 7"
   "case TacticalIntentKind::Stop")
 require_ordered_fragments(dedicated_live_reload_known_slice
@@ -21548,7 +21653,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 34> payloads"
+    "const std::array<PayloadCase, 36> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -51960,7 +52065,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32" "TrapAnswerTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33" "CycleScopeModeTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
@@ -53960,7 +54065,7 @@ require_ordered_fragments(coop_view_level_controller_source
   "A shot at a tile must go to the level the tile was picked on"
   "const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;"
   "attackTileLevel_ = level;"
-  "FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_};")
+  "FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_,")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_view_level_screen_source)
 require_ordered_fragments(coop_view_level_screen_source
   "Tab must show the roofs or the ground, and with another level in view nothing may be offered to the merc"

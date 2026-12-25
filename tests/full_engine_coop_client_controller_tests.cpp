@@ -1366,8 +1366,11 @@ void TestStockActionCursorLocksAimsAndCancels()
 	CHECK(controller.actionCursor() == Cursor::None && !controller.targetingAttack(),
 		"Esc or a right-click ends the cursor");
 	CHECK(controller.beginActionCursor(view, Cursor::Melee) && controller.actionCursor() == Cursor::Melee &&
-		controller.lockAttackTarget(view, TacticalEntityId{3, 1}) == controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
-		!controller.cycleAttackAim(4), "a blade's cursor takes no aim");
+		!controller.cycleAttackAim(4) && controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+		controller.attackAimTime() == 0, "a blade's cursor locks unaimed");
+	CHECK(controller.cycleAttackAim(4) && controller.attackAimTime() == 1 &&
+		controller.cycleAttackAim(4) && controller.attackAimTime() == 0,
+		"a right-click aims a blade by stock's one level, and the next one takes it back");
 	CHECK(controller.beginActionCursor(view, Cursor::Throw) && controller.actionCursor() == Cursor::Throw &&
 		controller.throwTargeting() && !controller.targetingAttack(), "a grenade's cursor replaces the blade's");
 	CHECK(controller.beginActionCursor(view, Cursor::Aid) && controller.actionCursor() == Cursor::Aid &&
@@ -1563,11 +1566,15 @@ void TestMeleeTargetingOffersHostilesOnTheMercsLevel()
 		!controller.lockAttackTarget(view, TacticalEntityId{5, 1}) &&
 		controller.attackTarget() == (TacticalEntityId{3, 1}),
 		"the melee cursor locks a hostile two tiles away, never one on the roof");
+	CHECK(controller.stepAttackAim(1, 8) && !controller.stepAttackAim(1, 8) && controller.attackAimTime() == 1,
+		"the wheel aims a blow by its one level");
+	controller.aimAtBodyPart(2);
 	CHECK(!controller.submitAimedFirearmAttack(view) && controller.targetingAttack(),
 		"melee targeting never submits an aimed shot");
 	const FullEngineCoopClientIntentRequest strike = controller.submitMeleeAttack(view);
 	const auto* melee = std::get_if<CoopSession::MeleeAttackTacticalIntent>(&strike.payload);
 	CHECK(strike && melee != nullptr && melee->target == (TacticalEntityId{3, 1}) &&
+		melee->aimed && melee->bodyPart == 2 &&
 		!controller.targetingAttack() && !controller.meleeTargeting(),
 		"Enter sends the stab or punch at the exact distant hostile and ends targeting");
 	CHECK(controller.beginAttackTargeting(view) && !controller.meleeTargeting() &&
@@ -1642,7 +1649,155 @@ void TestWheelStepsAimWithinTheShot()
 	CHECK(controller.stepAttackAim(-1, 2) && controller.attackAimTime() == 1 && !controller.stepAttackAim(2, 2) &&
 		controller.attackAimTime() == 1, "wheel up takes one level a step");
 	CHECK(controller.beginActionCursor(view, Cursor::Melee) && !controller.stepAttackAim(1, 2),
-		"a blade's cursor takes no aim");
+		"a blade's cursor takes no aim without a lock");
+}
+
+// A merc with a gun in the given fire mode, a teammate and two enemies who stand
+// next to each other: grid 1200 is column 80 of row 7.
+TacticalWorldSnapshot FireControlSnapshot(std::uint8_t weaponMode, std::uint8_t sight = 0)
+{
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1006), Actor(3, 1200), Actor(4, 1206)};
+	actors[0].weaponMode = weaponMode;
+	actors[0].sight = sight;
+	actors[0].loadout.primaryHand.item = 17;
+	actors[0].loadout.primaryHand.quantity = 1;
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160},
+		TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}}, Turn(0),
+		std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "fire-control fixture is valid");
+	return snapshot;
+}
+
+// Stock's count of full auto (HandleRightClickAdjustCursor, the wheel): the steps
+// are the authority's, the client only keeps where it is.
+void TestFullAutoCountsRounds()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	using Steps = FullEngineCoopClientController::AttackRoundsSteps;
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const TacticalWorldSnapshot snapshot = FireControlSnapshot(2);
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && !controller.cycleAttackRounds(Steps{4, false, 1}),
+		"nothing counts without a lock");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{3, 1}) && controller.attackRounds() == 0 &&
+		!controller.cycleAttackRounds(Steps{}) && !controller.stepAttackRounds(1, Steps{}),
+		"a shot starts with the rounds the authority proposes, and counts only where it names steps");
+	CHECK(controller.cycleAttackRounds(Steps{4, false, 1}) && controller.attackRounds() == 4 &&
+		!controller.attackRoundsLast() && controller.cycleAttackRounds(Steps{6, true, 1}) &&
+		controller.attackRounds() == 6 && controller.attackRoundsLast() &&
+		controller.cycleAttackRounds(Steps{6, true, 4}) && controller.attackRounds() == 1 && !controller.attackRoundsLast(),
+		"a right-click takes the next step and starts over after the last");
+	CHECK(controller.stepAttackRounds(1, Steps{4, true, 1}) && controller.attackRounds() == 4 &&
+		controller.attackRoundsLast() && controller.stepAttackRounds(1, Steps{4, true, 1}) &&
+		controller.attackRounds() == 4 && controller.stepAttackRounds(-1, Steps{4, true, 1}) &&
+		controller.attackRounds() == 1 && !controller.attackRoundsLast() && !controller.stepAttackRounds(2, Steps{4, true, 1}),
+		"the wheel steps up and down and stops at the ends");
+	CHECK(!controller.wheelRounds(), "the wheel starts on the aim");
+	controller.toggleWheelRounds();
+	CHECK(controller.wheelRounds() && controller.lockAttackTarget(view, TacticalEntityId{4, 1}) &&
+		!controller.wheelRounds() && controller.attackRounds() == 0, "another target starts over");
+	controller.takeAttackRounds(5);
+	controller.aimAtBodyPart(3);
+	CHECK(controller.attackRounds() == 5 && controller.attackBodyPart() == 3, "the shot is what the cursor shows");
+	controller.takeAttackRounds(CoopSession::MaximumTacticalAutofireRounds + 1);
+	controller.aimAtBodyPart(4);
+	CHECK(controller.attackRounds() == 5 && controller.attackBodyPart() == 0,
+		"no more rounds than an order can name, and only stock's body parts");
+	controller.aimAtBodyPart(1);
+	const FullEngineCoopClientIntentRequest shot = controller.submitAimedFirearmAttack(view);
+	const auto* attack = std::get_if<CoopSession::AimedFirearmAttackTacticalIntent>(&shot.payload);
+	CHECK(shot && attack && attack->target == (TacticalEntityId{4, 1}) && attack->rounds == 5 && attack->bodyPart == 1 &&
+		attack->aimTime == 0, "the order names the rounds and the body part");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.lockAttackTile(view, 50, 0),
+		"a tile locks too");
+	controller.takeAttackRounds(7);
+	controller.aimAtBodyPart(1);
+	const FullEngineCoopClientIntentRequest tiled = controller.submitFireAtTile(view);
+	const auto* tile = std::get_if<CoopSession::FireAtTileTacticalIntent>(&tiled.payload);
+	CHECK(tiled && tile && tile->grid == 50 && tile->rounds == 7 && tile->spreadCount == 0,
+		"a shot at a tile carries its rounds and spreads over nothing");
+	const TacticalWorldSnapshot burst = FireControlSnapshot(1);
+	const FullEngineCoopClientControllerView burstView = View(burst, assigned);
+	controller.synchronize(burstView);
+	CHECK(controller.beginActionCursor(burstView, Cursor::Fire) &&
+		controller.lockAttackTarget(burstView, TacticalEntityId{3, 1}), "a burst locks");
+	controller.takeAttackRounds(7);
+	const FullEngineCoopClientIntentRequest three = controller.submitAimedFirearmAttack(burstView);
+	const auto* fixed = std::get_if<CoopSession::AimedFirearmAttackTacticalIntent>(&three.payload);
+	CHECK(three && fixed && fixed->rounds == 0, "a burst has the rounds of its gun, never a count");
+}
+
+// Stock's spread (AccumulateBurstLocation, PickBurstLocations): drag the left
+// button from one tile over others.
+void TestSpreadGathersTheTilesOfTheDrag()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const TacticalWorldSnapshot single = FireControlSnapshot(0);
+	const FullEngineCoopClientControllerView singleView = View(single, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(singleView);
+	CHECK(controller.beginActionCursor(singleView, Cursor::Fire) && !controller.beginSpread(singleView, 1200, 0) &&
+		!controller.spreadHeld(), "single shots do not spread");
+	const TacticalWorldSnapshot snapshot = FireControlSnapshot(2);
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	controller.synchronize(view);
+	CHECK(!controller.beginSpread(view, -1, 0) && !controller.beginSpread(view, 1200, 2) &&
+		controller.beginSpread(view, 1200, 0) && controller.spreadHeld() && !controller.spreading(),
+		"the button goes down on a tile of the map");
+	controller.dragSpread(view, 1200);
+	CHECK(!controller.spreading() && controller.spreadCount() == 0 && !controller.submitSpread(view, 6),
+		"a button that stays on its tile is a click");
+	controller.dragSpread(view, 1201);
+	CHECK(controller.spreading() && controller.spreadCount() == 1 && controller.spreadGrid() == 1201,
+		"beside the first enemy the drag takes them");
+	controller.dragSpread(view, 1203);
+	CHECK(controller.spreadCount() == 2, "between two enemies, out of reach of both, it takes the tile");
+	controller.dragSpread(view, 1205);
+	controller.dragSpread(view, 1206);
+	CHECK(controller.spreadCount() == 3, "and then the second enemy, once");
+	const FullEngineCoopClientIntentRequest spread = controller.submitSpread(view, 5);
+	const auto* tiles = std::get_if<CoopSession::FireAtTileTacticalIntent>(&spread.payload);
+	CHECK(spread && tiles && tiles->grid == 1206 && tiles->level == 0 && tiles->rounds == 5 && tiles->spreadCount == 5 &&
+		tiles->spread == (std::array<std::int32_t, 6>{1200, 1200, 1203, 1203, 1206, 0}) &&
+		!controller.spreadHeld() && !controller.targetingAttack(),
+		"the rounds go evenly over the gathered tiles, the last one at the last tile");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.beginSpread(view, 60, 0),
+		"another drag begins");
+	controller.dragSpread(view, 1007);
+	CHECK(controller.spreadCount() == 1, "a teammate beside the way is no target; the tile is");
+	controller.dragSpread(view, 1006);
+	controller.dragSpread(view, 1001);
+	CHECK(controller.spreadCount() == 1, "a drag across a teammate, or the merc, fires at neither");
+	controller.dragSpread(view, 60);
+	CHECK(!controller.spreading(), "back on the first tile there is nothing to spread");
+	controller.cancelSpread();
+	CHECK(!controller.spreadHeld() && controller.spreadCount() == 0 && controller.actionCursor() == Cursor::Fire,
+		"giving the drag up keeps the cursor");
+	CHECK(controller.beginSpread(view, 60, 1), "a drag on the roofs");
+	controller.dragSpread(view, 70);
+	const FullEngineCoopClientIntentRequest one = controller.submitSpread(view, 0);
+	const auto* alone = std::get_if<CoopSession::FireAtTileTacticalIntent>(&one.payload);
+	CHECK(one && alone && alone->grid == 70 && alone->level == 1 && alone->spreadCount == 0,
+		"one gathered tile takes every round");
+}
+
+// Stock's scope key: the gun and the sight the player sees go with the order.
+void TestScopeModeNamesTheSeenSight()
+{
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const TacticalWorldSnapshot snapshot = FireControlSnapshot(0, 2);
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	const FullEngineCoopClientIntentRequest next = controller.cycleScopeMode(view);
+	const auto* scope = std::get_if<CoopSession::CycleScopeModeTacticalIntent>(&next.payload);
+	CHECK(next && scope && scope->expectedHandItem == 17 && scope->expectedSight == 2,
+		"the scope key asks for the next sight of the gun in the hand");
+	CHECK(controller.selectActor(view, TacticalEntityId{2, 1}) && !controller.cycleScopeMode(view),
+		"an empty hand has no sight");
 }
 
 void TestStockDoorClickAndMenu()
@@ -3193,6 +3348,9 @@ int main()
 	TestStockActionCursorLocksAimsAndCancels();
 	TestStockDoorClickAndMenu();
 	TestWheelStepsAimWithinTheShot();
+	TestFullAutoCountsRounds();
+	TestSpreadGathersTheTilesOfTheDrag();
+	TestScopeModeNamesTheSeenSight();
 	TestAttackTargetingUsesCanonicalHostility();
 	TestMeleeTargetingOffersHostilesOnTheMercsLevel();
 	TestFirstAidOffersSelfAid();

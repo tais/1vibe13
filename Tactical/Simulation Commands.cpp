@@ -1,6 +1,7 @@
 #include "DedicatedCoopMoveDiagnostic.h"
 #include "DedicatedCoopInventoryDiagnostic.h"
 #include "DedicatedCoopAttack.h"
+#include "FireControlModel.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorEvents.h"
@@ -281,6 +282,165 @@ namespace
 			: actor.fireControl().burstCounter() == 0 && actor.fireControl().autofireShots() == 0;
 	}
 
+	static_assert(FireControlModel::BurstMode(WM_BURST) && FireControlModel::BurstMode(WM_ATTACHED_GL_BURST) &&
+		FireControlModel::BurstMode(WM_ATTACHED_UB_BURST) && FireControlModel::FullAutoMode(WM_AUTOFIRE) &&
+		FireControlModel::FullAutoMode(WM_ATTACHED_GL_AUTO) && FireControlModel::FullAutoMode(WM_ATTACHED_UB_AUTO),
+		"the fire modes of the co-op cursor rules must be stock's");
+	static_assert(static_cast<int>(FireControlModel::BodyPart::Anywhere) == AIM_SHOT_RANDOM &&
+		static_cast<int>(FireControlModel::BodyPart::Head) == AIM_SHOT_HEAD &&
+		static_cast<int>(FireControlModel::BodyPart::Torso) == AIM_SHOT_TORSO &&
+		static_cast<int>(FireControlModel::BodyPart::Legs) == AIM_SHOT_LEGS,
+		"the body parts of the co-op cursor rules must be stock's");
+	static_assert(FireControlModel::MaximumRounds == TacticalMaximumAutofireRounds &&
+		FireControlModel::MaximumSpreadTiles == TacticalMaximumSpreadTiles &&
+		TacticalMaximumSpreadTiles == MAX_BURST_SPREAD_TARGETS &&
+		TacticalMaximumShotChances == CTH_BURST_SAMPLE_CAPACITY,
+		"the bounds of a co-op shot must be stock's");
+
+	// Stock's cursor keeps the rounds of full auto, the aimed body part and the
+	// spread in the merc itself. A co-op order carries them instead: this puts
+	// them on the merc for a price, a check or the attack, and takes them off
+	// again unless the attack keeps them.
+	class OrderedFireControl
+	{
+	public:
+		OrderedFireControl(TacticalActor& actor, std::uint8_t rounds, std::uint8_t bodyPart) noexcept
+			: actor_(actor), rounds_(actor.fireControl().autofireShots()),
+			  lastStep_(actor.fireControl().autofireLastStep()), spread_(actor.fireControl().spreadIndex()),
+			  shotLocation_(actor.attackSelection().shotLocation()),
+			  meleeLocation_(actor.attackSelection().meleeLocation())
+		{
+			std::copy(std::begin(actor.fireControl().spreadLocations()),
+				std::end(actor.fireControl().spreadLocations()), tiles_.begin());
+			auto& fire = actor.fireControl();
+			if (FireControlModel::FullAutoMode(actor.attackSelection().weaponMode()))
+				fire.autofireShots() = rounds != 0 ? rounds : 1;
+			fire.autofireLastStep() = FALSE;
+			fire.spreadIndex() = FALSE;
+			actor.attackSelection().shotLocation() = bodyPart;
+			actor.attackSelection().meleeLocation() = bodyPart;
+		}
+		~OrderedFireControl()
+		{
+			if (kept_) return;
+			auto& fire = actor_.fireControl();
+			fire.autofireShots() = rounds_;
+			fire.autofireLastStep() = lastStep_;
+			fire.spreadIndex() = spread_;
+			std::copy(tiles_.begin(), tiles_.end(), std::begin(fire.spreadLocations()));
+			actor_.attackSelection().shotLocation() = shotLocation_;
+			actor_.attackSelection().meleeLocation() = meleeLocation_;
+		}
+		OrderedFireControl(const OrderedFireControl&) = delete;
+		OrderedFireControl& operator=(const OrderedFireControl&) = delete;
+		void spreadOver(const std::array<std::int32_t, TacticalMaximumSpreadTiles>& tiles) noexcept
+		{
+			std::copy(tiles.begin(), tiles.end(), std::begin(actor_.fireControl().spreadLocations()));
+			actor_.fireControl().spreadIndex() = TRUE;
+		}
+		void keep() noexcept { kept_ = true; }
+
+	private:
+		TacticalActor& actor_;
+		UINT8 rounds_;
+		BOOLEAN lastStep_;
+		BOOLEAN spread_;
+		UINT8 shotLocation_;
+		UINT8 meleeLocation_;
+		std::array<INT32, TacticalMaximumSpreadTiles> tiles_{};
+		bool kept_ = false;
+	};
+
+	// The rounds full auto can fire: those in the gun it is fired with (the one
+	// under the barrel has its own), and with a gun in each hand no more than in
+	// the emptier one, as stock's cursor counts them.
+	int LoadedAutofireRounds(TacticalActor& actor) noexcept
+	{
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		if (!hand.exists()) return 0;
+		int loaded = 0;
+		if (actor.attackSelection().weaponMode() == WM_ATTACHED_GL_AUTO)
+		{
+			const OBJECTTYPE* const grenades = FindLaunchableAttachment(&hand, GetAttachedGrenadeLauncher(&hand));
+			loaded = grenades != nullptr && grenades->exists() ? grenades->ubNumberOfObjects : 0;
+		}
+		else
+		{
+			OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(actor, &hand);
+			loaded = used != nullptr && used->exists() ? (*used)[0]->data.gun.ubGunShotsLeft : 0;
+			if (actor.attackSelection().weaponMode() == WM_AUTOFIRE &&
+				TacticalActorWeaponHandling::isValidSecondHandBurst(actor))
+				loaded = (std::min)(loaded, static_cast<int>(actor.inventory()[SECONDHANDPOS][0]->data.gun.ubGunShotsLeft));
+		}
+		return (std::min)(loaded, FireControlModel::MaximumRounds);
+	}
+
+	// An order names rounds only in full auto, and none that are not loaded.
+	bool CanFireOrderedRounds(TacticalActor& actor, std::uint8_t rounds) noexcept
+	{
+		return rounds == 0 || (FireControlModel::FullAutoMode(actor.attackSelection().weaponMode()) &&
+			rounds <= LoadedAutofireRounds(actor));
+	}
+
+	// What `rounds` rounds of full auto at the tile cost, for the rules of
+	// FireControlModel. Only under an OrderedFireControl, which puts the count back.
+	auto AutofirePrice(TacticalActor& actor, INT32 grid, INT16 aimTime) noexcept
+	{
+		return [&actor, grid, aimTime](int rounds) noexcept {
+			actor.fireControl().autofireShots() = static_cast<UINT8>(rounds);
+			return static_cast<int>(CalcTotalAPsToAttack(&actor, grid, TRUE, aimTime));
+		};
+	}
+
+	auto CanPay(TacticalActor& actor) noexcept
+	{
+		return [&actor](int points) noexcept {
+			return points >= 0 && EnoughPoints(&actor, static_cast<INT16>(points), 0, FALSE) != FALSE;
+		};
+	}
+
+	// The rounds an order without a number fires, 0 where rounds mean nothing.
+	// Turn-based this is where stock's cursor starts to count: the number set for
+	// the class of gun, or as many as can be paid with the best aim. In real time
+	// stock fires six.
+	std::uint8_t ProposedAutofireRounds(TacticalActor& actor, INT32 grid, std::uint8_t aimTime) noexcept
+	{
+		if (!FireControlModel::FullAutoMode(actor.attackSelection().weaponMode()) || TileIsOutOfBounds(grid) ||
+			!actor.inventory()[HANDPOS].exists())
+			return 0;
+		const OrderedFireControl control(actor, 1, AIM_SHOT_RANDOM);
+		const int loaded = LoadedAutofireRounds(actor);
+		if (loaded < 1) return 0;
+		if (!IsJa2TacticalTurnBasedCombat())
+			return static_cast<std::uint8_t>((std::min)(loaded, FireControlModel::RealTimeRounds));
+		const int wanted = DefaultAutofireBulletsByGunClass(&actor);
+		const INT16 aim = wanted == 0 ? static_cast<INT16>(AllowedAimingLevels(&actor, grid)) : static_cast<INT16>(aimTime);
+		return static_cast<std::uint8_t>(FireControlModel::AffordedRounds(wanted == 0 ? loaded : wanted, loaded,
+			AutofirePrice(actor, grid, aim), CanPay(actor)));
+	}
+
+	// How many rounds a burst or full auto fires; 0 for a single shot.
+	std::size_t RepeatingRounds(TacticalActor& actor, std::uint8_t rounds) noexcept
+	{
+		const INT8 mode = actor.attackSelection().weaponMode();
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		if (FireControlModel::FullAutoMode(mode)) return rounds != 0 ? rounds : 1;
+		if (!FireControlModel::BurstMode(mode) || !hand.exists()) return 0;
+		if (mode == WM_ATTACHED_GL_BURST)
+		{
+			const UINT16 launcher = GetAttachedGrenadeLauncher(&hand);
+			return launcher < MAXITEMS ? Weapon[launcher].ubShotsPerBurst : 0;
+		}
+		OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(actor, &hand);
+		return used != nullptr ? GetShotsPerBurst(used) : 0;
+	}
+
+	// Stock's aim for a blow: none, or the one level its cursor offers.
+	INT16 MeleeAimTime(bool aimed, bool blade) noexcept
+	{
+		return static_cast<INT16>(!aimed ? 0 : (blade ? REFINE_KNIFE_2 : REFINE_PUNCH_2) / 2);
+	}
+
 	// Where no weapon can be raised or struck with, the attack would never end:
 	// someone who collapsed (out of breath, hurt) or swims in deep water, which
 	// stock's cursor refuses, and someone in an animation that may not be cut off.
@@ -290,6 +450,15 @@ namespace
 			!actor.animationActivity().nonInterruptible() &&
 			(actor.position().level() != FIRST_LEVEL ||
 			 !WaterTooDeepForAttacks(actor.position().gridNo(), actor.position().level()));
+	}
+
+	// A rifle grenade is driven by a round in the rifle (stock's cursor refuses
+	// it with an empty one); EnoughAmmo looks at the grenade alone.
+	bool RifleGrenadeHasItsRound(TacticalActor& actor) noexcept
+	{
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		return actor.attackSelection().weaponMode() != WM_ATTACHED_GL ||
+			!HasAttachmentOfClass(&hand, AC_RIFLEGRENADE) || hand[0]->data.gun.ubGunShotsLeft > 0;
 	}
 
 	bool ResolveAimedFirearmAttack(
@@ -354,9 +523,12 @@ namespace
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(resolvedSoldier, HANDPOS) == FALSE ||
 			EnoughAmmo(resolvedSoldier, FALSE, HANDPOS) == FALSE ||
+			!RifleGrenadeHasItsRound(*resolvedSoldier) ||
 			command.aimTime > AllowedAimingLevels(
 				resolvedSoldier, command.expectedTargetGrid))
 			return false;
+		const OrderedFireControl control(*resolvedSoldier, command.rounds, command.bodyPart);
+		if (!CanFireOrderedRounds(*resolvedSoldier, command.rounds)) return false;
 		const INT16 actionPointCost = CalcTotalAPsToAttack(
 			resolvedSoldier, command.expectedTargetGrid, TRUE,
 			static_cast<INT16>(command.aimTime));
@@ -3107,8 +3279,15 @@ namespace
 			(soldier->attackSelection().weaponMode() == WM_NORMAL &&
 			 Weapon[Item[command.expectedHandItem].ubClassIndex].NoSemiAuto) ||
 			HandItemWorks(soldier, HANDPOS) == FALSE || EnoughAmmo(soldier, FALSE, HANDPOS) == FALSE ||
+			!RifleGrenadeHasItsRound(*soldier) ||
 			command.aimTime > AllowedAimingLevels(soldier, command.targetGrid))
 			return nullptr;
+		if (command.spreadCount != 0 && RepeatingRounds(*soldier, command.rounds) == 0) return nullptr;
+		for (std::size_t tile = 0; tile < command.spreadCount; ++tile)
+			if (TileIsOutOfBounds(command.spread[tile]) || command.spread[tile] == soldier->position().gridNo())
+				return nullptr;
+		const OrderedFireControl control(*soldier, command.rounds, AIM_SHOT_RANDOM);
+		if (!CanFireOrderedRounds(*soldier, command.rounds)) return nullptr;
 		const INT16 actionPointCost = CalcTotalAPsToAttack(soldier, command.targetGrid, TRUE,
 			static_cast<INT16>(command.aimTime));
 		if (actionPointCost < 0 || EnoughPoints(soldier, actionPointCost, 0, FALSE) == FALSE)
@@ -3258,7 +3437,8 @@ namespace
 		MeleeStrikePlan found;
 		INT16 actionPointCost = 0;
 		found.actionGrid = FindMeleeActionGrid(*attacker, command.expectedTargetGrid,
-			Item[item].usItemClass == IC_BLADE, found.direction, found.strikeGrid, actionPointCost);
+			Item[item].usItemClass == IC_BLADE, found.direction, found.strikeGrid, actionPointCost,
+			MeleeAimTime(command.aimed, Item[item].usItemClass == IC_BLADE));
 		if (TileIsOutOfBounds(found.actionGrid) || actionPointCost <= 0 ||
 			EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)
 			return false;
@@ -3323,6 +3503,32 @@ namespace
 		const UINT16 animation = soldier->animationPlayback().state();
 		if (!hand.exists() || hand.usItem != command.expectedHandItem || animation >= NUMANIMATIONSTATES ||
 			(gAnimControl[animation].uiFlags & ANIM_FIRE) != 0)
+			return nullptr;
+		return soldier;
+	}
+
+	// Stock's scope mode key for a co-op merc's gun: as the fire mode above,
+	// against the scope mode the merc had when the order was taken.
+	TacticalActor* ResolveAuthoritativeScopeMode(const AuthoritativeScopeModeCommand& command) noexcept
+	{
+		if (!IsStructurallyValidAuthoritativeScopeModeCommand(command) || is_networked || is_client || is_server ||
+			!gGameExternalOptions.fScopeModes)
+			return nullptr;
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!identity || identity.worldGeneration != command.expectedWorldGeneration ||
+			identity.serial != command.expectedTurnSerial)
+			return nullptr;
+		TacticalActor* const soldier = ResolveCoopAuthorizedLegacyCommandActor(command.soldier, command.source, command.authority);
+		if (!soldier || soldier->roster().team() != gbPlayerNum ||
+			(CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
+			 !IsJa2TacticalInterruptActorEligible(command.soldier)) ||
+			soldier->attackSelection().scopeMode() != command.expectedScopeMode ||
+			!FireSequenceIdle(*soldier) || soldier->fireControl().reloading())
+			return nullptr;
+		const OBJECTTYPE& hand = soldier->inventory()[HANDPOS];
+		const UINT16 animation = soldier->animationPlayback().state();
+		if (!hand.exists() || hand.usItem != command.expectedHandItem || Item[hand.usItem].usItemClass != IC_GUN ||
+			animation >= NUMANIMATIONSTATES || (gAnimControl[animation].uiFlags & ANIM_FIRE) != 0)
 			return nullptr;
 		return soldier;
 	}
@@ -3954,6 +4160,7 @@ namespace
 					static_cast<INT8>(value.aimTime);
 				soldier->aiPlanning().shownAimTime() =
 					static_cast<INT8>(value.aimTime);
+				OrderedFireControl control(*soldier, value.rounds, value.bodyPart);
 				const INT32 result =
 					HandleItemFromWeaponConfigurationCommand(
 						soldier, value.expectedTargetGrid,
@@ -3968,6 +4175,7 @@ namespace
 						previousShownAimTime;
 					return CommandDisposition::Discard;
 				}
+				control.keep();
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
@@ -4691,6 +4899,12 @@ namespace
 				const INT8 previousShownAimTime = soldier->aiPlanning().shownAimTime();
 				soldier->aiPlanning().aimTime() = static_cast<INT8>(value.aimTime);
 				soldier->aiPlanning().shownAimTime() = static_cast<INT8>(value.aimTime);
+				OrderedFireControl control(*soldier, value.rounds, AIM_SHOT_RANDOM);
+				// Stock's PickBurstLocations: a tile for each round, along the drag.
+				std::array<std::int32_t, TacticalMaximumSpreadTiles> tiles{};
+				if (FireControlModel::PickSpreadTiles(value.spread.data(), value.spreadCount,
+						RepeatingRounds(*soldier, value.rounds), tiles) != 0)
+					control.spreadOver(tiles);
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
 					soldier, value.targetGrid, value.targetLevel,
 					static_cast<UINT16>(value.expectedHandItem), value.source, TacticalEventPolicy::LocalOnly);
@@ -4701,6 +4915,7 @@ namespace
 					soldier->aiPlanning().shownAimTime() = previousShownAimTime;
 					return CommandDisposition::Discard;
 				}
+				control.keep();
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
@@ -4747,8 +4962,11 @@ namespace
 				const UINT8 previousAnimCount = soldier->pendingAction().animationCount();
 				const INT32 previousData2 = soldier->pendingAction().secondaryData();
 				const INT8 previousData3 = soldier->pendingAction().tertiaryData();
-				soldier->aiPlanning().aimTime() = 0;
-				soldier->aiPlanning().shownAimTime() = 0;
+				// Stock's melee cursor shows twice the aim it strikes with.
+				const INT16 aim = MeleeAimTime(value.aimed, Item[value.expectedHandItem].usItemClass == IC_BLADE);
+				soldier->aiPlanning().aimTime() = static_cast<INT8>(aim);
+				soldier->aiPlanning().shownAimTime() = static_cast<INT8>(aim * 2);
+				OrderedFireControl control(*soldier, 0, value.bodyPart);
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
 					soldier, value.expectedTargetGrid, value.expectedTargetLevel,
 					static_cast<UINT16>(value.expectedHandItem), value.source, TacticalEventPolicy::LocalOnly);
@@ -4780,6 +4998,7 @@ namespace
 					soldier->aiPlanning().shownAimTime() = previousShownAimTime;
 					return CommandDisposition::Discard;
 				}
+				control.keep();
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
@@ -4834,6 +5053,14 @@ namespace
 				TacticalActor* const soldier = ResolveAuthoritativeWeaponMode(value);
 				if (!soldier) return CommandDisposition::Discard;
 				ChangeWeaponMode(soldier);
+				return CommandDisposition::Applied;
+			}
+			else if constexpr (
+				std::is_same<Command, AuthoritativeScopeModeCommand>::value)
+			{
+				TacticalActor* const soldier = ResolveAuthoritativeScopeMode(value);
+				if (!soldier) return CommandDisposition::Discard;
+				ChangeScopeMode(soldier, NOWHERE);
 				return CommandDisposition::Applied;
 			}
 			else if constexpr (
@@ -5497,10 +5724,13 @@ bool PrepareAimedFirearmAttackCommand(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
-	AimedFirearmAttackCommand& output) noexcept
+	AimedFirearmAttackCommand& output,
+	std::uint8_t rounds,
+	std::uint8_t bodyPart) noexcept
 {
 	if (!actor.valid() || !target.valid() || actor == target ||
-		aimTime > TacticalMaximumAimedFirearmAimTime)
+		aimTime > TacticalMaximumAimedFirearmAimTime ||
+		rounds > TacticalMaximumAutofireRounds || bodyPart > TacticalMaximumAimedBodyPart)
 		return false;
 	TacticalActor* const liveTarget = ResolveLiveCommandActor(target);
 	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
@@ -5513,7 +5743,9 @@ bool PrepareAimedFirearmAttackCommand(
 		liveTarget->position().level(),
 		aimTime,
 		liveActor->inventory()[HANDPOS].usItem,
-		SimulationCommandSource::NetworkPeer};
+		SimulationCommandSource::NetworkPeer,
+		rounds != 0 ? rounds : ProposedAutofireRounds(*liveActor, liveTarget->position().gridNo(), aimTime),
+		bodyPart};
 	TacticalActor* checkedActor = nullptr;
 	TacticalActor* checkedTarget = nullptr;
 	if (!ResolveAimedFirearmAttack(
@@ -5663,23 +5895,53 @@ bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
-	AimedFirearmAttackPreview& output) noexcept
+	AimedFirearmAttackPreview& output,
+	const TacticalShotDetails& details) noexcept
 {
 	output = {};
-	if (!actor.valid() || !target.valid() || actor == target ||
-		aimTime > TacticalMaximumAimedFirearmAimTime || !IsJa2TacticalWorldLoaded())
+	const bool atTile = !target.valid();
+	if (!actor.valid() || actor == target || aimTime > TacticalMaximumAimedFirearmAimTime ||
+		details.rounds > TacticalMaximumAutofireRounds || details.bodyPart > TacticalMaximumAimedBodyPart ||
+		(atTile && (details.tile < 0 || (details.level != 0 && details.level != 1))) || !IsJa2TacticalWorldLoaded())
 		return false;
 	// A preview never moves the campaign's random numbers.
 	ScopedReconstructionRandom privateRandom;
 	if (!privateRandom.active()) return false;
 	TacticalActor* const shooter = ResolveLiveCommandActor(actor);
-	TacticalActor* const aimed = ResolveLiveCommandActor(target);
-	if (!shooter || !aimed || shooter->inventory().size() <= HANDPOS ||
+	TacticalActor* const aimed = atTile ? nullptr : ResolveLiveCommandActor(target);
+	if (!shooter || (!atTile && !aimed) || shooter->inventory().size() <= HANDPOS ||
 		shooter->attackSelection().hand() != HANDPOS) return true;
 	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
-	const INT32 grid = aimed->position().gridNo();
-	if (!hand.exists() || !IsDedicatedCoopAimedWeapon(hand.usItem) || TileIsOutOfBounds(grid)) return true;
+	const INT32 grid = atTile ? details.tile : aimed->position().gridNo();
+	const INT8 level = atTile ? details.level : aimed->position().level();
+	if (!hand.exists() || !IsDedicatedCoopAimedWeapon(hand.usItem) || TileIsOutOfBounds(grid) ||
+		(atTile && grid == shooter->position().gridNo())) return true;
 	AimedFirearmAttackPreview preview;
+	const INT8 mode = shooter->attackSelection().weaponMode();
+	const bool fullAuto = FireControlModel::FullAutoMode(mode);
+	const std::uint8_t wanted = !fullAuto ? 0 : details.rounds != 0 ? details.rounds
+		: ProposedAutofireRounds(*shooter, grid, aimTime);
+	OrderedFireControl control(*shooter, wanted, details.bodyPart);
+	preview.rounds = 1;
+	if (fullAuto)
+	{
+		// Stock's cursor lowers the count to what the merc can pay, and steps by
+		// what one more point buys.
+		const int loaded = LoadedAutofireRounds(*shooter);
+		const auto price = AutofirePrice(*shooter, grid, static_cast<INT16>(aimTime));
+		const auto enough = CanPay(*shooter);
+		const int rounds = FireControlModel::AffordedRounds(wanted, loaded, price, enough);
+		const FireControlModel::RoundsStep more = FireControlModel::MoreRounds(rounds, loaded, price, enough);
+		preview.rounds = static_cast<std::uint8_t>(rounds);
+		preview.moreRounds = static_cast<std::uint8_t>(more.rounds);
+		preview.moreIsLast = more.last;
+		preview.fewerRounds = static_cast<std::uint8_t>(FireControlModel::FewerRounds(rounds, price));
+		preview.loadedRounds = static_cast<std::uint8_t>(loaded);
+		shooter->fireControl().autofireShots() = preview.rounds;
+	}
+	else if (FireControlModel::BurstMode(mode))
+		preview.rounds = static_cast<std::uint8_t>((std::min)(RepeatingRounds(*shooter, 0),
+			std::size_t{TacticalMaximumAutofireRounds}));
 	// The cost exactly as the shot's own checks compute it.
 	const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));
 	if (cost < 0) return true;
@@ -5691,22 +5953,93 @@ bool PreviewAimedFirearmAttack(
 	const UINT16 previousWeapon = shooter->attackSelection().weapon();
 	OBJECTTYPE* const used = TacticalActorEquipment::usedWeapon(*shooter, &shooter->inventory()[HANDPOS]);
 	shooter->attackSelection().weapon() = used != nullptr ? used->usItem : hand.usItem;
-	shooter->targeting().level() = aimed->position().level();
-	UINT32 chance = Item[shooter->attackSelection().weapon()].usItemClass == IC_THROWING_KNIFE
-		? CalcThrownChanceToHit(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation())
-		: CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation());
-	if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);
+	shooter->targeting().level() = level;
+	const auto chanceNow = [shooter, grid, aimTime]() noexcept {
+		UINT32 chance = Item[shooter->attackSelection().weapon()].usItemClass == IC_THROWING_KNIFE
+			? CalcThrownChanceToHit(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation())
+			: CalcChanceToHitGun(shooter, grid, static_cast<INT16>(aimTime), shooter->attackSelection().shotLocation());
+		if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);
+		return static_cast<std::uint8_t>(chance > 100 ? 100 : chance);
+	};
+	preview.chanceToHit = chanceNow();
+	preview.chances[0] = preview.chanceToHit;
+	preview.chanceCount = 1;
+	// Stock's bars for the later rounds count the burst on for the penalty each
+	// round adds: every round of a burst, or the last one of full auto.
+	const INT8 burst = shooter->fireControl().burstCounter();
+	const UINT8 bars = gGameExternalOptions.ubNewCTHBars;
+	if (fullAuto)
+	{
+		preview.chanceCount = bars == 1 || bars == 3 ? 2 : 0;
+		if (preview.chanceCount == 2)
+		{
+			shooter->fireControl().burstCounter() = static_cast<INT8>(preview.rounds);
+			preview.chances[1] = chanceNow();
+		}
+		else preview.chances[0] = 0;
+	}
+	else if (bars == 1 || bars == 2)
+		for (; preview.chanceCount < preview.rounds && preview.chanceCount < preview.chances.size(); ++preview.chanceCount)
+		{
+			shooter->fireControl().burstCounter()++;
+			preview.chances[preview.chanceCount] = chanceNow();
+		}
+	shooter->fireControl().burstCounter() = burst;
 	shooter->targeting().level() = previousLevel;
 	shooter->attackSelection().weapon() = previousWeapon;
-	AimedFirearmAttackCommand prepared;
-	preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared);
+	const std::uint8_t ordered = fullAuto ? preview.rounds : 0;
+	if (atTile)
+	{
+		AuthoritativeFireAtTileCommand prepared;
+		preview.possible = PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, prepared, ordered);
+	}
+	else
+	{
+		AimedFirearmAttackCommand prepared;
+		preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared, ordered, details.bodyPart);
+	}
 	preview.computed = true;
 	preview.actionPointCost = cost;
 	preview.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, shooter->actionPoints().current()));
-	preview.chanceToHit = static_cast<std::uint8_t>(chance > 100 ? 100 : chance);
 	preview.maximumAim = static_cast<std::uint8_t>(allowedAim > TacticalMaximumAimedFirearmAimTime
 		? TacticalMaximumAimedFirearmAimTime : allowedAim);
 	output = preview;
+	return true;
+}
+
+bool PreviewMeleeAttack(
+	TacticalEntityId actor,
+	TacticalEntityId target,
+	bool aimed,
+	std::uint8_t bodyPart,
+	AimedFirearmAttackPreview& output) noexcept
+{
+	output = {};
+	if (!actor.valid() || !target.valid() || actor == target || bodyPart > TacticalMaximumAimedBodyPart ||
+		!IsJa2TacticalWorldLoaded())
+		return false;
+	// A preview never moves the campaign's random numbers.
+	ScopedReconstructionRandom privateRandom;
+	if (!privateRandom.active()) return false;
+	TacticalActor* const attacker = ResolveLiveCommandActor(actor);
+	TacticalActor* const victim = ResolveLiveCommandActor(target);
+	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS) return true;
+	const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
+	const UINT16 item = hand.exists() ? hand.usItem : NOTHING;
+	if (item >= MAXITEMS || (Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH)) return true;
+	const bool blade = Item[item].usItemClass == IC_BLADE;
+	UINT8 direction = 0;
+	INT32 strikeGrid = NOWHERE;
+	INT16 cost = 0;
+	if (TileIsOutOfBounds(FindMeleeActionGrid(*attacker, victim->position().gridNo(), blade, direction, strikeGrid,
+			cost, MeleeAimTime(aimed, blade))) || cost <= 0)
+		return true;
+	AuthoritativeMeleeAttackCommand prepared;
+	output.possible = PrepareAuthoritativeMeleeAttackCommand(actor, target, prepared, aimed, bodyPart);
+	output.computed = true;
+	output.actionPointCost = cost;
+	output.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, attacker->actionPoints().current()));
+	output.maximumAim = 1;
 	return true;
 }
 
@@ -6168,7 +6501,8 @@ DedicatedCoopApproach PrepareAuthoritativeTrapAnswerCommand(TacticalEntityId act
 }
 
 bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t grid, std::int8_t level,
-	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output) noexcept
+	std::uint8_t aimTime, AuthoritativeFireAtTileCommand& output, std::uint8_t rounds,
+	const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread, std::uint8_t spreadCount) noexcept
 {
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
@@ -6182,6 +6516,9 @@ bool PrepareAuthoritativeFireAtTileCommand(TacticalEntityId actor, std::int32_t 
 	prepared.targetLevel = level;
 	prepared.aimTime = aimTime;
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
+	prepared.rounds = rounds != 0 ? rounds : ProposedAutofireRounds(*live, grid, aimTime);
+	prepared.spreadCount = spreadCount;
+	prepared.spread = spread;
 	if (ResolveAuthoritativeFireAtTile(prepared) != live) return false;
 	output = prepared;
 	return true;
@@ -6264,7 +6601,7 @@ bool PrepareAuthoritativeUseItemCommand(TacticalEntityId actor, std::uint8_t slo
 }
 
 bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEntityId target,
-	AuthoritativeMeleeAttackCommand& output) noexcept
+	AuthoritativeMeleeAttackCommand& output, bool aimed, std::uint8_t bodyPart) noexcept
 {
 	TacticalActor* const live = ResolveLiveCommandActor(actor);
 	TacticalActor* const liveTarget = ResolveLiveCommandActor(target);
@@ -6280,6 +6617,8 @@ bool PrepareAuthoritativeMeleeAttackCommand(TacticalEntityId actor, TacticalEnti
 	prepared.expectedTargetLevel = static_cast<std::int8_t>(liveTarget->position().level());
 	const OBJECTTYPE& hand = live->inventory()[HANDPOS];
 	prepared.expectedHandItem = hand.exists() ? hand.usItem : NOTHING;
+	prepared.aimed = aimed;
+	prepared.bodyPart = bodyPart;
 	TacticalActor* checked = nullptr;
 	TacticalActor* checkedTarget = nullptr;
 	MeleeStrikePlan plan;
@@ -6346,6 +6685,26 @@ bool PrepareAuthoritativeWeaponModeCommand(TacticalEntityId actor, std::uint8_t 
 	prepared.expectedHandItem = live->inventory()[HANDPOS].usItem;
 	prepared.expectedWeaponMode = expectedWeaponMode;
 	if (ResolveAuthoritativeWeaponMode(prepared) != live) return false;
+	output = prepared;
+	return true;
+}
+
+bool PrepareAuthoritativeScopeModeCommand(TacticalEntityId actor, std::uint16_t expectedHandItem,
+	std::uint8_t expectedSight, AuthoritativeScopeModeCommand& output) noexcept
+{
+	TacticalActor* const live = ResolveLiveCommandActor(actor);
+	const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+	if (!live || !identity || !live->inventory()[HANDPOS].exists() ||
+		live->inventory()[HANDPOS].usItem != expectedHandItem ||
+		TacticalActorWeaponHandling::gunSight(*live) != expectedSight)
+		return false;
+	AuthoritativeScopeModeCommand prepared;
+	prepared.soldier = actor;
+	prepared.expectedWorldGeneration = identity.worldGeneration;
+	prepared.expectedTurnSerial = identity.serial;
+	prepared.expectedHandItem = expectedHandItem;
+	prepared.expectedScopeMode = live->attackSelection().scopeMode();
+	if (ResolveAuthoritativeScopeMode(prepared) != live) return false;
 	output = prepared;
 	return true;
 }
@@ -6612,7 +6971,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeUnloadGunCommand>::value ||
 			std::is_same<Command, AuthoritativeDepositMoneyCommand>::value ||
 			std::is_same<Command, AuthoritativeTakeMoneyCommand>::value ||
-			std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
+			std::is_same<Command, AuthoritativeTrapAnswerCommand>::value ||
+			std::is_same<Command, AuthoritativeScopeModeCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -6819,6 +7179,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			{
 				if (!IsStructurallyValidAuthoritativeFireAtTileCommand(value) || value.soldier.slot >= TOTAL_SOLDIERS)
 					return SimulationCommandDomainError::InvalidActor;
+				for (std::size_t tile = 0; tile < value.spreadCount; ++tile)
+					if (TileIsOutOfBounds(value.spread[tile])) return SimulationCommandDomainError::InvalidTargetGrid;
 				return TileIsOutOfBounds(value.targetGrid)
 					? SimulationCommandDomainError::InvalidTargetGrid : SimulationCommandDomainError::None;
 			}
@@ -6865,6 +7227,11 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			else if constexpr (std::is_same<Command, AuthoritativeWeaponModeCommand>::value)
 			{
 				return IsStructurallyValidAuthoritativeWeaponModeCommand(value) && value.expectedHandItem < MAXITEMS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidAttackingWeapon;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeScopeModeCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeScopeModeCommand(value) && value.expectedHandItem < MAXITEMS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidAttackingWeapon;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeDoorActionCommand>::value)

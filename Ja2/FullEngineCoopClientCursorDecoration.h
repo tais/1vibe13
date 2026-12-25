@@ -1,6 +1,8 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_CURSOR_DECORATION_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_CURSOR_DECORATION_H
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include "FullEngineCoopClientCursorPolicy.h"
@@ -32,7 +34,18 @@ struct FullEngineCoopClientCursorDecorationInput
 	bool shotPriced = false;
 	std::int16_t shotCost = 0;
 	std::int16_t shotPoints = 0;
-	std::uint8_t shotChance = 0;
+	// The chances of stock's bars: the single shot's, one for each round of a
+	// burst, or the first and the last round of full auto. None, no bar.
+	std::uint8_t shotChanceCount = 0;
+	std::array<std::uint8_t, 10> shotChances{};
+	// Full auto: the rounds the price is for, whether that was the last step
+	// of the cursor, and the rounds in the gun.
+	bool fullAuto = false;
+	std::uint8_t shotRounds = 0;
+	bool shotLastStep = false;
+	std::uint8_t shotLoaded = 0;
+	bool shotSpread = false;         // the shot is being drawn over several tiles
+	bool bodyPart = false;           // the mouse is on a part of the locked target
 	// The first-aid preview (slice 10), only when stock's tile beside exactly
 	// the patient under the red cross exists.
 	bool aidPriced = false;
@@ -42,7 +55,7 @@ struct FullEngineCoopClientCursorDecorationInput
 	bool handPriced = false;
 	std::int16_t handCost = 0;
 	std::int16_t handPoints = 0;
-	bool singleShot = true;          // the weapon mode is WM_NORMAL
+	bool singleShot = true;          // neither a burst nor full auto
 	bool chanceCursorOption = true;  // the player's TOPTION_CTH_CURSOR
 };
 
@@ -57,8 +70,16 @@ struct FullEngineCoopClientCursorDecoration
 	std::int16_t x = 0;
 	std::int16_t y = 0;
 	bool bar = false;
-	std::uint8_t chance = 0;         // the server's
-	std::uint8_t shown = 0;          // stock's smoothed value the bar draws
+	std::uint8_t chance = 0;         // the server's, of the first bar
+	std::uint8_t shown = 0;          // stock's smoothed value the first bar draws
+	std::uint8_t barCount = 0;
+	std::array<std::uint8_t, 10> bars{};     // the smoothed values, first included
+	bool rounds = false;             // stock's gfUIAutofireBulletCount
+	std::uint8_t roundsValue = 0;
+	bool roundsLast = false;         // in orange: the last step
+	bool loaded = false;             // the rounds in the gun below them
+	std::uint8_t loadedValue = 0;
+	bool bodyPart = false;           // stock's gfUIBodyHitLocation
 };
 
 class FullEngineCoopClientCursorDecorator
@@ -72,6 +93,7 @@ public:
 		FullEngineCoopClientCursorDecoration decoration;
 		const bool move = input.cursor == Cursor::Walk || input.cursor == Cursor::Run;
 		const bool target = input.cursor == Cursor::Target;
+		const bool blow = input.cursor == Cursor::Punch || input.cursor == Cursor::Knife;
 		// Stock shows a cursor number only in turn-based combat (Handle
 		// UI.cpp's move block, UI Cursors.cpp's activated target cursor).
 		if (input.turnBasedCombat)
@@ -85,9 +107,10 @@ public:
 				decoration.x = FullEngineCoopClientMoveNumberX;
 				decoration.y = FullEngineCoopClientMoveNumberY;
 			}
-			else if (target && input.shotPriced)
+			else if ((target || blow) && input.shotPriced)
 			{
-				// HandleActivatedTargetCursor centres the shot's cost. Stock
+				// HandleActivatedTargetCursor centres the shot's cost, and the
+				// punch and knife cursors the blow's, the walk there included. Stock
 				// flashes it only at aim 0 because its aim never passes what the
 				// merc can afford; the client's can, so it flashes at any aim.
 				decoration.number = true;
@@ -138,18 +161,40 @@ public:
 					FullEngineCoopClientCursorNumberDark;
 			}
 		}
-		// One bar for a single shot with TOPTION_CTH_CURSOR, in both modes
-		// (stock draws it outside the turn-based block). Burst and autofire
-		// need a chance per bullet, which the preview does not give.
-		if (target && input.shotPriced && input.chanceCursorOption && input.singleShot)
+		// Stock's bars with TOPTION_CTH_CURSOR, in both modes (stock draws them
+		// outside the turn-based block): one for a single shot, one for each
+		// round of a burst, two for full auto. A spread has none.
+		if (target && input.shotPriced && input.chanceCursorOption && !input.shotSpread)
 		{
-			// Stock's gbCtH[0] = (gbCtH[0] + chance) / 2, every frame; kept
+			decoration.barCount = static_cast<std::uint8_t>(
+				input.shotChanceCount < shown_.size() ? input.shotChanceCount : shown_.size());
+			// Stock's gbCtH[i] = (gbCtH[i] + chance) / 2, every frame; kept
 			// while the bar is hidden.
-			shown_ = static_cast<std::uint8_t>((shown_ + input.shotChance) / 2);
-			decoration.bar = true;
-			decoration.chance = input.shotChance;
-			decoration.shown = shown_;
+			for (std::size_t index = 0; index < decoration.barCount; ++index)
+				decoration.bars[index] = shown_[index] =
+					static_cast<std::uint8_t>((shown_[index] + input.shotChances[index]) / 2);
+			decoration.bar = decoration.barCount != 0;
+			if (decoration.bar)
+			{
+				decoration.chance = input.shotChances[0];
+				decoration.shown = shown_[0];
+			}
 		}
+		// Stock's count of full auto, in turn-based combat and for a spread. With
+		// a bar for the first and the last round it stands beside them; without,
+		// the loaded rounds show below.
+		if (target && input.shotPriced && input.fullAuto && input.shotRounds != 0 &&
+			(input.turnBasedCombat || input.shotSpread))
+		{
+			decoration.rounds = true;
+			decoration.roundsValue = input.shotRounds;
+			decoration.roundsLast = input.shotLastStep;
+			decoration.loaded = input.shotChanceCount < 2;
+			decoration.loadedValue = input.shotLoaded;
+		}
+		// The body part in words: for a burst or full auto only with the new bars.
+		decoration.bodyPart = (target || blow) && input.bodyPart && !input.shotSpread &&
+			(blow || input.singleShot || (input.shotPriced && input.shotChanceCount > 1));
 		return decoration;
 	}
 
@@ -158,13 +203,13 @@ public:
 	{
 		flashing_ = false;
 		flashSince_ = 0;
-		shown_ = 0;
+		shown_ = {};
 	}
 
 private:
 	bool flashing_ = false;
 	std::uint64_t flashSince_ = 0;
-	std::uint8_t shown_ = 0;
+	std::array<std::uint8_t, 10> shown_{};
 };
 
 // What the Screen last put on the cursor, for the test driver: the policy's
@@ -186,6 +231,8 @@ struct FullEngineCoopClientCursorDecorationRecord
 	std::int16_t barTop = 0;
 	std::uint16_t barInterior = 0;
 	std::uint16_t barFill = 0;
+	bool roundsDrawn = false;
+	bool bodyPartDrawn = false;
 };
 
 #endif

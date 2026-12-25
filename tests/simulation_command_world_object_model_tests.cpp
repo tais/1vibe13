@@ -572,6 +572,32 @@ int main()
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
 			"a weapon-mode cycle needs a hand item, a stock mode and a co-op peer");
 
+	AuthoritativeScopeModeCommand sight;
+	sight.soldier = {2, 0x11223344}; sight.expectedWorldGeneration = 9; sight.expectedTurnSerial = 11;
+	sight.expectedHandItem = 4; sight.expectedScopeMode = TacticalMinimumScopeMode;
+	const std::vector<RecordedSimulationCommand> sightRecords{
+		{17, 21, CommandJournalStatus::Applied, SimulationCommand{sight}}};
+	std::vector<std::uint8_t> sightWire, sightReencoded;
+	std::vector<RecordedSimulationCommand> decodedSight;
+	std::uint64_t sightDropped = 0;
+	Require(IsStructurallyValidSimulationCommand(SimulationCommand{sight}) &&
+		EncodeSimulationCommandJournal(sightRecords, 0, sightWire) &&
+		DecodeSimulationCommandJournal(sightWire, decodedSight, sightDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedSight.size() == 1 &&
+		std::holds_alternative<AuthoritativeScopeModeCommand>(decodedSight[0].command) &&
+		std::get<AuthoritativeScopeModeCommand>(decodedSight[0].command).expectedScopeMode == TacticalMinimumScopeMode &&
+		EncodeSimulationCommandJournal(decodedSight, sightDropped, sightReencoded) && sightReencoded == sightWire,
+		"a scope-mode journal round trips the gun and the sight, the one below zero too, under its append-only tag");
+	std::array<AuthoritativeScopeModeCommand, 4> invalidSights;
+	invalidSights.fill(sight);
+	invalidSights[0].expectedHandItem = 0;
+	invalidSights[1].expectedScopeMode = TacticalScopeModeCount;
+	invalidSights[2].expectedScopeMode = TacticalMinimumScopeMode - 1;
+	invalidSights[3].source = SimulationCommandSource::LocalPlayer;
+	for (const auto& invalid : invalidSights)
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
+			"a scope-mode step needs a gun, a stock scope mode and a co-op peer");
+
 	AuthoritativeThrowCommand toss;
 	toss.soldier = {2, 0x11223344}; toss.targetGrid = 5510; toss.targetLevel = 0; toss.expectedHandItem = 39;
 	toss.expectedWorldGeneration = 9; toss.expectedTurnSerial = 11;
@@ -665,6 +691,7 @@ int main()
 	stab.soldier = {4, 0x01020304}; stab.target = {9, 0x0a0b0c0d};
 	stab.expectedActorGrid = 12345; stab.expectedTargetGrid = 12346; stab.expectedTargetLevel = 1;
 	stab.expectedHandItem = 0; stab.expectedWorldGeneration = 9; stab.expectedTurnSerial = 11;
+	stab.aimed = true; stab.bodyPart = 2;
 	const std::vector<RecordedSimulationCommand> stabRecords{
 		{22, 26, CommandJournalStatus::Applied, SimulationCommand{stab}}};
 	std::vector<std::uint8_t> stabWire, stabReencoded;
@@ -678,15 +705,18 @@ int main()
 		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).target == stab.target &&
 		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).expectedTargetGrid == 12346 &&
 		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).expectedTargetLevel == 1 &&
+		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).aimed &&
+		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).bodyPart == 2 &&
 		EncodeSimulationCommandJournal(decodedStab, stabDropped, stabReencoded) && stabReencoded == stabWire,
 		"a co-op stab or punch (an empty hand: item 0) journal round trips its proofs under its append-only tag");
-	std::array<AuthoritativeMeleeAttackCommand, 5> invalidStabs;
+	std::array<AuthoritativeMeleeAttackCommand, 6> invalidStabs;
 	invalidStabs.fill(stab);
 	invalidStabs[0].target = stab.soldier;
 	invalidStabs[1].expectedTargetGrid = stab.expectedActorGrid;
 	invalidStabs[2].expectedTargetLevel = 2;
 	invalidStabs[3].source = SimulationCommandSource::LocalPlayer;
 	invalidStabs[4].expectedWorldGeneration = 0;
+	invalidStabs[5].bodyPart = TacticalMaximumAimedBodyPart + 1;
 	for (const auto& invalid : invalidStabs)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
 			"a stab or punch needs another actor on another tile, a level, a world and a co-op peer");
@@ -715,6 +745,7 @@ int main()
 	AuthoritativeFireAtTileCommand volley;
 	volley.soldier = {4, 0x01020304}; volley.targetGrid = 6611; volley.targetLevel = 1; volley.aimTime = 3;
 	volley.expectedHandItem = 4; volley.expectedWorldGeneration = 9; volley.expectedTurnSerial = 11;
+	volley.rounds = 14; volley.spreadCount = 3; volley.spread = {6600, 6605, 6611};
 	const std::vector<RecordedSimulationCommand> volleyRecords{
 		{24, 28, CommandJournalStatus::Applied, SimulationCommand{volley}}};
 	std::vector<std::uint8_t> volleyWire, volleyReencoded;
@@ -727,17 +758,24 @@ int main()
 		std::holds_alternative<AuthoritativeFireAtTileCommand>(decodedVolley[0].command) &&
 		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).targetGrid == 6611 &&
 		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).aimTime == 3 &&
+		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).rounds == 14 &&
+		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).spreadCount == 3 &&
+		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).spread == volley.spread &&
 		EncodeSimulationCommandJournal(decodedVolley, volleyDropped, volleyReencoded) && volleyReencoded == volleyWire,
 		"a co-op shot at a tile journal round trips its tile, aim and weapon under its append-only tag");
-	std::array<AuthoritativeFireAtTileCommand, 4> invalidVolleys;
+	std::array<AuthoritativeFireAtTileCommand, 8> invalidVolleys;
 	invalidVolleys.fill(volley);
 	invalidVolleys[0].targetGrid = -1;
 	invalidVolleys[1].aimTime = 9;
 	invalidVolleys[2].expectedHandItem = 0;
 	invalidVolleys[3].source = SimulationCommandSource::LocalPlayer;
+	invalidVolleys[4].rounds = TacticalMaximumAutofireRounds + 1;
+	invalidVolleys[5].spreadCount = 1;
+	invalidVolleys[6].spreadCount = 4;
+	invalidVolleys[7].spread[4] = 6612;
 	for (const auto& invalid : invalidVolleys)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
-			"a shot at a tile needs a tile, a bounded aim, a hand weapon and a co-op peer");
+			"a shot at a tile needs a tile, a bounded aim, a hand weapon, a co-op peer and a spread as it counts it");
 	AuthoritativeUseHandItemCommand plant;
 	plant.soldier = {4, 0x01020304}; plant.expectedWorldGeneration = 9; plant.expectedTurnSerial = 11;
 	plant.expectedActorGrid = 6610; plant.targetGrid = 6611; plant.targetLevel = 1; plant.expectedHandItem = 260;

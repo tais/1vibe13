@@ -456,7 +456,7 @@ bool DedicatedCoopTacticalHost::translate(
 			}
 			AimedFirearmAttackCommand prepared{};
 			if (!liveState_->prepareAimedFirearmAttack(
-					intent.actor, payload.target, payload.aimTime, prepared))
+					intent.actor, payload.target, payload.aimTime, payload.rounds, payload.bodyPart, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -672,7 +672,8 @@ bool DedicatedCoopTacticalHost::translate(
 		{
 			AuthoritativeFireAtTileCommand prepared{};
 			if (liveState_->legacyNetworkingActive() ||
-				!liveState_->prepareFireAtTile(intent.actor, payload.grid, payload.level, payload.aimTime, prepared))
+				!liveState_->prepareFireAtTile(intent.actor, payload.grid, payload.level, payload.aimTime,
+					payload.rounds, payload.spread, payload.spreadCount, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -727,7 +728,7 @@ bool DedicatedCoopTacticalHost::translate(
 		{
 			AuthoritativeMeleeAttackCommand prepared{};
 			if (liveState_->legacyNetworkingActive() ||
-				!liveState_->prepareMeleeAttack(intent.actor, payload.target, prepared))
+				!liveState_->prepareMeleeAttack(intent.actor, payload.target, payload.aimed, payload.bodyPart, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -780,6 +781,18 @@ bool DedicatedCoopTacticalHost::translate(
 		{
 			AuthoritativeWeaponModeCommand prepared{};
 			if (!liveState_->prepareWeaponMode(intent.actor, payload.expectedWeaponMode, prepared))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::CycleScopeModeTacticalIntent>::value)
+		{
+			AuthoritativeScopeModeCommand prepared{};
+			if (!liveState_->prepareScopeMode(intent.actor, payload.expectedHandItem, payload.expectedSight, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;

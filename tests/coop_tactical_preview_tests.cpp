@@ -266,9 +266,87 @@ void HandItemCodec()
 		!ValidCoopTacticalPreviewResult(negative), "no chance, no aim and no negative price in it");
 }
 
+// What stock's cursor adds to a shot: the rounds of full auto, the aimed body
+// part and, without a target, a tile with its level; and in the answer the
+// rounds the price is for, one step of the cursor up and down, and its bars.
+void FireControlCodec()
+{
+	auto request = Request();
+	request.rounds = 12; request.bodyPart = 3;
+	CoopTacticalPreviewRequestBytes bytes{};
+	CoopTacticalPreviewRequest decoded;
+	CHECK(EncodeCoopTacticalPreviewRequest(request, bytes) && bytes.size() == 56 && bytes[48] == 12 && bytes[49] == 3 &&
+		bytes[50] == 0 && DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, request) && decoded.rounds == 12 && decoded.bodyPart == 3,
+		"a shot names its rounds and the aimed body part");
+	for (std::size_t at = 51; at < 56; ++at)
+	{
+		auto bad = bytes; bad[at] = 1;
+		CHECK(!DecodeCoopTacticalPreviewRequest(bad.data(), bad.size(), decoded), "the spare bytes stay zero");
+	}
+	auto other = request; other.rounds = 13;
+	CHECK(!SameCoopTacticalPreviewRequest(other, request), "other rounds are another request");
+	auto tooMany = request; tooMany.rounds = MaximumTacticalAutofireRounds + 1;
+	auto noPart = request; noPart.bodyPart = MaximumTacticalAimedBodyPart + 1;
+	auto leveled = request; leveled.level = 1;
+	CHECK(!EncodeCoopTacticalPreviewRequest(tooMany, bytes) && !EncodeCoopTacticalPreviewRequest(noPart, bytes) &&
+		!EncodeCoopTacticalPreviewRequest(leveled, bytes),
+		"a shot has at most a magazine of rounds, stock's body parts and no level of its own beside a target");
+
+	auto tile = Request();
+	tile.target = {}; tile.destination = 0x0102a3; tile.level = 1; tile.rounds = 6;
+	CHECK(EncodeCoopTacticalPreviewRequest(tile, bytes) && bytes[38] == 0xff && bytes[44] == 0xa3 && bytes[46] == 1 &&
+		bytes[48] == 6 && bytes[50] == 1 && DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), decoded) &&
+		SameCoopTacticalPreviewRequest(decoded, tile) && decoded.destination == 0x0102a3 && decoded.level == 1,
+		"a shot at a tile names it and its level instead of a target");
+	auto partOfNobody = tile; partOfNobody.bodyPart = 1;
+	auto nowhere = tile; nowhere.destination = -1;
+	auto sky = tile; sky.level = 2;
+	CHECK(!EncodeCoopTacticalPreviewRequest(partOfNobody, bytes) && !EncodeCoopTacticalPreviewRequest(nowhere, bytes) &&
+		!EncodeCoopTacticalPreviewRequest(sky, bytes), "a tile has no body, and is on the map or on a roof");
+	auto roundsOfAMove = MoveRequest(); roundsOfAMove.rounds = 1;
+	CHECK(!EncodeCoopTacticalPreviewRequest(roundsOfAMove, bytes), "only a shot has rounds");
+
+	CoopTacticalPreviewResult result;
+	result.request = request;
+	result.outcome = CoopTacticalPreviewOutcome::Ready;
+	result.computed = true; result.chance = 63; result.maximumAim = 4;
+	result.actionPoints = 24; result.availablePoints = 40;
+	result.rounds = 11; result.moreRounds = 14; result.moreIsLast = true; result.fewerRounds = 9;
+	result.loadedRounds = 28; result.chanceCount = 2; result.chances = {63, 20};
+	CoopTacticalPreviewResultBytes answer{};
+	CoopTacticalPreviewResult back;
+	CHECK(EncodeCoopTacticalPreviewResult(result, answer) && answer.size() == 88 && answer[64] == 12 && answer[65] == 3 &&
+		answer[72] == 11 && answer[73] == 14 && answer[74] == 1 && answer[75] == 9 && answer[76] == 28 && answer[77] == 2 &&
+		answer[78] == 63 && answer[79] == 20 && answer[87] == 0 &&
+		DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), back) &&
+		SameCoopTacticalPreviewRequest(back.request, request) && back.rounds == 11 && back.moreRounds == 14 &&
+		back.moreIsLast && back.fewerRounds == 9 && back.loadedRounds == 28 && back.chanceCount == 2 &&
+		back.chances == result.chances, "the answer carries the rounds, the steps of the cursor and its bars");
+	auto flag = answer; flag[74] = 2;
+	auto stray = answer; stray[80] = 1;
+	CHECK(!DecodeCoopTacticalPreviewResult(flag.data(), flag.size(), back) &&
+		!DecodeCoopTacticalPreviewResult(stray.data(), stray.size(), back),
+		"the last step is a strict boolean, and there is no chance behind the counted ones");
+	auto less = result; less.moreRounds = 10;
+	auto more = result; more.fewerRounds = 12;
+	auto none = result; none.fewerRounds = 0;
+	auto single = result; single.moreRounds = 0;
+	auto bars = result; bars.chanceCount = MaximumCoopTacticalPreviewChances + 1;
+	auto sure = result; sure.chances[1] = 101;
+	CHECK(!ValidCoopTacticalPreviewResult(less) && !ValidCoopTacticalPreviewResult(more) &&
+		!ValidCoopTacticalPreviewResult(none) && !ValidCoopTacticalPreviewResult(single) &&
+		!ValidCoopTacticalPreviewResult(bars) && !ValidCoopTacticalPreviewResult(sure),
+		"steps go up and down, belong to full auto, and chances are at most ten percentages");
+	auto stale = result; stale.outcome = CoopTacticalPreviewOutcome::Stale; stale.computed = false;
+	stale.chance = 0; stale.maximumAim = 0; stale.actionPoints = 0; stale.availablePoints = 0;
+	CHECK(!ValidCoopTacticalPreviewResult(stale), "an answer without numbers has no rounds either");
+}
+
 int main()
 {
 	RequestCodec();
+	FireControlCodec();
 	MoveRequestCodec();
 	ResultCodec();
 	DoorMenuCodec();
