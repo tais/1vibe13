@@ -735,6 +735,13 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   target_link_libraries(native_campaign_economy_tests PRIVATE ${campaign_aim_native_libraries})
   add_test(NAME native_campaign_economy COMMAND native_campaign_economy_tests)
   add_dependencies(ja2_headless_tests native_campaign_economy_tests)
+  # A new co-op campaign's options over the real game settings and features.
+  add_executable(native_campaign_features_tests tests/native_campaign_features_tests.cpp)
+  target_compile_definitions(native_campaign_features_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_campaign_features_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_campaign_features COMMAND native_campaign_features_tests)
+  set_tests_properties(native_campaign_features PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_campaign_features_tests)
 
   # Compose checked actor/event creation with exact native payment and history.
   add_executable(native_coop_aim_hire_transaction_tests tests/native_coop_aim_hire_transaction_tests.cpp)

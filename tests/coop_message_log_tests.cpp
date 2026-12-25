@@ -174,11 +174,35 @@ void LocalLines()
 		SelectFullEngineCoopClientMessageView(history, 4000).count, "no lines of its own, the server's view");
 }
 
+// V prints the campaign's settings for one player only: they stand in that player's
+// own list among the server's lines, on the map as in a sector.
+void OwnLines()
+{
+	CoopMessageLogLedger ledger;
+	ledger.beginSession(8);
+	ledger.append(Line(u"server 1"));
+	CoopMessageHistory history;
+	history.merge(ledger.value(), 1000);
+	const std::uint64_t before = history.changes();
+	CHECK(!history.addOwn(CoopMessageLine{}, 1500) && history.size() == 1 && history.changes() == before, "an empty line is not kept");
+	CHECK(history.addOwn(Line(u"own"), 2000) && history.size() == 2 && history.changes() == before + 1 &&
+		history.lastSequence() == 1 && history.missed() == 0, "the player's own line is no line of the server's");
+	ledger.append(Line(u"server 2"));
+	CHECK(history.merge(ledger.value(), 3000) == 1 && history.size() == 3 && history.at(1).sequence == 0 &&
+		history.at(1).line.text[0] == u'o' && history.at(2).sequence == 2 && history.missed() == 0 &&
+		history.changes() == before + 2, "the server's next line follows it and nothing is missed");
+	const auto view = SelectFullEngineCoopClientMessageView(history, 4000);
+	CHECK(view.count == 3 && view.lines[1].text[0] == u'o', "in a sector it shows with the others");
+	for (std::size_t i = 0; i < CoopMessageHistoryLines; ++i) history.addOwn(Line(u"more"), 5000);
+	CHECK(history.size() == CoopMessageHistoryLines && history.at(0).receivedAt == 5000, "the oldest line makes room");
+}
+
 int main()
 {
 	Codec();
 	Ledger();
 	History();
+	OwnLines();
 	View();
 	LocalLines();
 	if (failures) return 1;

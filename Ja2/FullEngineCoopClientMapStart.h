@@ -68,7 +68,7 @@ public:
 			return {};
 		}
 		if (!page_.ready) return true;
-		line_ = Line::Waiting;
+		if (page_.others > page_.othersReady) line_ = Line::Waiting;
 		return {};
 	}
 	// The server knew better: the last merc hired is gone again.

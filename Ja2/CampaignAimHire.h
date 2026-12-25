@@ -67,8 +67,9 @@ CampaignAimHireError ReadCampaignAimHireArrival(
 
 // Read-only native eligibility and timing for worldless Arulco AIM hires, into a
 // running campaign or into the first team before the game starts: that one lands
-// together with the opening helicopter (INSERTION_CODE_CHOPPER), as in stock. Failure preserves planOut. This is neither willingness nor a
-// financial quote; the plan is observation, not a reusable authorization.
+// together with the opening helicopter (INSERTION_CODE_CHOPPER), as in stock.
+// Failure preserves planOut. This is neither willingness nor a financial quote;
+// the plan is observation, not a reusable authorization.
 CampaignAimHireError PrepareCampaignAimHire(
 	const CampaignAimHireRequest& request,
 	CampaignAimHirePlan& planOut) noexcept;

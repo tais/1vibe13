@@ -14319,3 +14319,40 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## A campaign begins at the laptop (2026-12-25)
+
+A new campaign used to start with four mercs the server hired and landed by itself, on options written into the server.
+It now begins as stock's does.
+
+**The first team.** The server creates the campaign, pauses its clock and waits (`StarterMissionState::StrategicIdle` while
+`gTacticalStatus.fDidGameJustStart`). Both players hire at the laptop with the starting cash of the difficulty. A checked
+A.I.M. hire now works before the first landing, with stock's own timing: everybody in the one helicopter, no extra day for
+the flight. In stock the player lets time run and lands; here the same controls say "ready to land", and the server
+launches once everybody who is there is ready (`CoopCampaignStartReadiness`). A player whose connection broke is waited for
+half a minute. A hire takes back that player's own "ready". The client opens the laptop once, as stock does, shows stock's
+box when somebody wants to land without a team, and asks in a YES/NO box when only the teammate is ready.
+
+- The launch path took exactly four starters with a week's contract and paid gear. It now takes any first team that is
+  hired, on its way, and has one arrival event each (`ClassifyDedicatedCoopStarterCampaign`). That is also what a resume
+  before the landing meets: the server goes back to the laptop stage with the mercs that were hired.
+- Whoever hires a merc owns them, in the first team and later (`CoopActorOwnershipLedger::claim`). A player who hired
+  nobody still gets a share at the first battle. As before, this is kept for one server run.
+- `--campaign-start=starters` keeps the old automatic start. Every installed probe uses it (`server_command`).
+
+**The settings.** `DedicatedCoopCampaignChoices.h` has an option for everything stock's new-game screen offers and for the
+1.13 features screen. What is left out comes from the player's own `ja2_sp.ini`, read by stock's own function
+(`GameInitOptionsScreenInit`). A choice the server cannot play is refused in words before the campaign exists; a mere
+setting that does not fit its screen gives way as in stock. Campaigns that exist keep what they started with: the options
+were in the save already, the features now are too (`GAME_OPTIONS`, in bytes that were filler, count 0 in older saves,
+which go on taking the features from the files). Mini events are left out on purpose, because their scripts wait for a click
+on the server.
+
+The settings travel as page 1 of the book's chapter `CampaignStart`, in the lines that stock's V key prints, with the
+choices those lines leave out. V prints them on the map and in a sector.
+
+Known limits: a landing still needs an enemy in the arrival sector, as before. A player who sits in the laptop sees the
+teammate's question only once they are back on the map.
+
+Tests: `coop_campaign_start`, `native_campaign_features`, `dedicated_server_options`, `dedicated_coop_mission_bootstrap`,
+`native_campaign_aim_hire`, `coop_actor_assignment_policy`, `coop_message_log`. Not yet tried on the installed game.

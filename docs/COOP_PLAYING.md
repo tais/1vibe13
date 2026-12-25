@@ -59,8 +59,48 @@ if the game does not start or closes by itself.
 The port is 60005 unless you choose another with `--dedicated-coop-port` (server) and `--coop-port` (players).
 To try it alone, start two clients on one computer, each with its own folder and `--coop-server=127.0.0.1`.
 
-The campaign begins with four mercs, already hired for a week, landing in Omerta. They are shared out between the
-players. The battle starts soon after the first player is in; whoever comes later gets a fair share of the mercs.
+### Choosing how to play
+
+A new campaign takes difficulty, traits, inventory, squad size and the rest from the server's own single-player
+settings: what stands in `ja2_sp.ini` in the game's folder, and the 1.13 features you last switched in the game or in
+`Ja2_Options.INI`. To choose differently, add any of these to the command that makes the campaign:
+
+| Option | What you can write |
+|---|---|
+| `--campaign-difficulty=` | `novice`, `experienced`, `expert`, `insane` (or the number of a mod's own level) |
+| `--campaign-extra-difficulty=` | `none`, `soft-iron-man`, `iron-man`, `extreme-iron-man` |
+| `--campaign-traits=` | `old`, `new` |
+| `--campaign-inventory=` | `old`, `new` |
+| `--campaign-attachments=` | `old`, `new` (new ones need the new inventory) |
+| `--campaign-squad-size=` | `6`, `8`, `10` |
+| `--campaign-style=` | `realistic`, `scifi` |
+| `--campaign-item-progress=` | `very-slow`, `slow`, `normal`, `fast`, `very-fast` |
+| `--campaign-bobby-ray-quality=`, `--campaign-bobby-ray-quantity=` | `normal`, `great`, `excellent`, `awesome`, or 1 to 10 |
+| `--campaign-arsenal=` | `reduced`, `tons-of-guns` |
+| `--campaign-features=` | Names with `:on` or `:off`, such as `disease:on,food:off` |
+
+The features are `new-chance-to-hit`, `drop-all`, `drop-all-damaged`, `suppression`, `drassen-counterattack`,
+`aggressive-ai`, `aggressive-ai-2`, `intel`, `prisoners`, `mine-workers`, `enemy-ambushes`, `enemy-assassins`,
+`enemy-roles`, `enemy-medics`, `enemy-officers`, `enemy-generals`, `kerberus`, `food`, `disease`, `dynamic-opinions`,
+`dynamic-dialogue`, `strategic-division`, `enemy-helicopters`, `enemy-vehicles-move`, `zombies`, `bloodcat-raids`,
+`bandit-raids`, `zombie-raids`, `militia-volunteers`, `militia-tactical-command`, `militia-strategic-command`,
+`militia-sector-equipment`, `militia-resources`, `close-combat`, `improved-interrupts`, `overheating`, `rain`,
+`lightning`, `sandstorms`, `snow`, `rebel-command` and `transport-groups`. They mean what the game's own features screen
+says. That a feature can be switched on does not say that co-op shows all of it yet (see below).
+
+The server prints the settings when it makes the campaign, and each player sees them with V. They cannot be changed
+later: a campaign keeps what it started with, also when you change the files or your own single-player settings.
+Squads of 8 or 10 need room on the server's screen setting, as in the normal game (800x600 and 1280x720).
+
+### The first team
+
+As in the normal game, the campaign begins at the laptop, with the money of its difficulty and no mercs. Both players
+hire their own first team there; whoever hires a merc owns them. Close the laptop and let time run (Space, + or the
+arrow under the map) to say that you are ready to land. Once both of you are ready, everybody lands in Omerta together. A
+player who is alone just goes, and - or Space takes your word back while the other one is not ready. Whoever comes later,
+even on another evening, gets a fair share of the mercs if they have none.
+
+You can stop the server before the landing and go on another day: the mercs you hired are still there.
 
 ## Stopping and going on another day
 
@@ -68,7 +108,7 @@ players. The battle starts soon after the first player is in; whoever comes late
    quiet moment in your own turn, for at most two minutes, and saves the battle.
 2. The players close their game.
 3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
-   `--campaign-seed`. The players use the same command as before.
+   `--campaign-seed`, and without the options that chose the settings. The players use the same command as before.
 
 In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
 for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.
@@ -82,7 +122,7 @@ the game.
 ## Playing together
 
 - **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
-  press Alt+J. A merc you hire goes to the player with the fewest.
+  press Alt+J. A merc you hire is yours.
 - **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
 - **When a player only walks away,** with the game still running, the other one waits a minute at most. Then a message
   says that D lets the absent player's interrupt pass, and a click on the time controls offers to take them over.
@@ -136,6 +176,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire a merc | The Laptop button (A.I.M. only) |
+| The campaign's difficulty and settings | V, here and in a sector |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 
