@@ -25,6 +25,8 @@
 
 #include "DedicatedCoopSpeech.h"
 
+#include "DedicatedCoopBattleMenus.h"
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
@@ -43,6 +45,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopRoutes},
 		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopTownsMilitia},
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
+		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 	};
 	return rows;
 }
@@ -72,6 +75,8 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopTownMilitiaOrderKind, &RunDedicatedCoopTownMilitiaOrder},
 		{CoopSession::CoopEndLineOrder, &RunDedicatedCoopEndLine},
 		{CoopSession::CoopMuteMercOrder, &RunDedicatedCoopMuteMerc},
+		{CoopSession::CoopPersonLookOrder, RunDedicatedCoopPersonLook},
+		{CoopSession::CoopSectorAssignOrder, RunDedicatedCoopSectorAssign},
 	};
 	return rows;
 }

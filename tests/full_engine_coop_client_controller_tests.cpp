@@ -1201,11 +1201,14 @@ void TestAttackClickOnOtherPeople()
 	CHECK(shot(click(roof.id, 1142), 1302, 1) && shot(click(nobody, 1302), 1302, 0) && shot(click(nobody, 1302, 1), 1302, 1),
 		"somebody on a roof is shot at up there, and is not on the ground below");
 	CHECK(shot(click(nobody, 1400), 1400, 0), "an empty tile is a tile");
-	CHECK(click({2, 1}, 1002).kind == Kind::OwnPeople && click(nobody, 1002).kind == Kind::OwnPeople &&
-		click(militia.id, 1301).kind == Kind::OwnPeople, "not the players' own people, militia included");
+	const auto asked = [](const Click& made, std::int32_t grid) {
+		return made.kind == Kind::OwnPeople && made.grid == grid && made.level == 0;
+	};
+	CHECK(asked(click({2, 1}, 1140), 1002) && asked(click(nobody, 1002), 1002) && asked(click(militia.id, 1301), 1301),
+		"a shot at the players' own people, militia included, asks first and then goes to where they stand");
 	CHECK(click(shooter, 1001).kind == Kind::Nothing && click(nobody, 1001).kind == Kind::Nothing,
 		"nobody aims at themselves");
-	CHECK(click(queen.id, 1300, 0, true).kind == Kind::OnlyEnemies && click({2, 1}, 1002, 0, true).kind == Kind::OwnPeople &&
+	CHECK(click(queen.id, 1300, 0, true).kind == Kind::OnlyEnemies && click({2, 1}, 1002, 0, true).kind == Kind::OnlyEnemies &&
 		click(nobody, 1400, 0, true).kind == Kind::Nothing, "a fist or a blade needs an enemy");
 	// What it chooses the controller takes: aim it, then shoot.
 	const std::array<TacticalEntityId, 3> assigned{shooter, TacticalEntityId{2, 1}, TacticalEntityId{9, 1}};
@@ -1617,8 +1620,8 @@ void TestDoorSelectionProducesExactInverseIntent()
 	CHECK(!snapshot.findDoor(1000)->open,
 		"door selection never speculates into the passive replica");
 	CHECK(controller.beginDoorSelection(view) && controller.selectedDoorBaseGrid() == 1000 &&
-		!controller.submitDoorAction(view, 1) && controller.selectingDoor(),
-		"open is not a locked-door menu choice");
+		!controller.submitDoorAction(view, 5) && controller.selectingDoor(),
+		"locking is not a locked-door menu choice");
 	const FullEngineCoopClientIntentRequest pick = controller.submitDoorAction(view, 3);
 	const auto* action = std::get_if<CoopSession::DoorActionTacticalIntent>(&pick.payload);
 	CHECK(pick && pick.actor == (TacticalEntityId{1, 1}) && action && action->baseGrid == 1000 &&

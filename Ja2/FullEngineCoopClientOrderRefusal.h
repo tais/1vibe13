@@ -80,7 +80,7 @@ struct FullEngineCoopClientAttackClick
 	{
 		Nothing,    // the merc's own tile, or a fist or blade at nobody
 		Tile,       // a shot at this tile
-		OwnPeople,  // refused: stock asks first here, co-op has no such question
+		OwnPeople,  // a shot at this tile, once the player answered stock's question
 		OnlyEnemies // refused: a fist or a blade at somebody who is no enemy
 	};
 	Kind kind = Kind::Nothing;
@@ -97,10 +97,9 @@ inline FullEngineCoopClientAttackClick ChooseFullEngineCoopClientAttackClick(con
 	if (person != nullptr)
 	{
 		if (person->id == attacker) return {};
-		if (person->team == FullEngineCoopClientOwnTeam || person->team == FullEngineCoopClientMilitiaTeam)
-			return {Kind::OwnPeople, -1, 0};
 		if (melee) return {Kind::OnlyEnemies, -1, 0};
-		return {Kind::Tile, person->grid, person->level};
+		return {person->team == FullEngineCoopClientOwnTeam || person->team == FullEngineCoopClientMilitiaTeam ?
+			Kind::OwnPeople : Kind::Tile, person->grid, person->level};
 	}
 	return melee ? FullEngineCoopClientAttackClick{} : FullEngineCoopClientAttackClick{Kind::Tile, grid, level};
 }

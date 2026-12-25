@@ -1417,7 +1417,7 @@ static_assert(std::is_trivially_copyable<AuthoritativeDoorActionCommand>::value,
 
 constexpr bool IsSupportedAuthoritativeDoorAction(std::uint8_t code) noexcept
 {
-	return code == 2 || code == 3 || code == 4 || code == 6 || code == 7 || code == 8 || code == 9;
+	return code == 1 || code == 2 || code == 3 || code == 4 || code == 6 || code == 7 || code == 8 || code == 9;
 }
 
 constexpr bool IsStructurallyValidAuthoritativeDoorActionCommand(

@@ -1770,7 +1770,7 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 	rejects(farDoor, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),
 		CoopTacticalIntentReceiptReason::GameplayRejected,
 		"an unlocked, far, unseen or busy door is refused plainly");
-	CHECK(farDoor.doorActionPreparationCalls == 7,
+	CHECK(farDoor.doorActionPreparationCalls == 8,
 		"every stock menu action is tried before an open is refused plainly");
 	// 11.9: stock's door click from afar walks the merc to the door's action
 	// tile as an ordinary move; the door itself is asked for again on arrival.

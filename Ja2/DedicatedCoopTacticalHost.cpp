@@ -34,7 +34,7 @@ bool DoorMenuOffered(const DedicatedCoopTacticalLiveState& liveState, TacticalEn
 	TacticalWorldObjectId door) noexcept
 {
 	for (const std::uint8_t action : {std::uint8_t{6}, std::uint8_t{9}, std::uint8_t{3}, std::uint8_t{7},
-			std::uint8_t{2}, std::uint8_t{4}, std::uint8_t{8}})
+			std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{4}, std::uint8_t{8}})
 	{
 		AuthoritativeDoorActionCommand command{};
 		if (CoopSession::IsSupportedTacticalDoorAction(action) &&
