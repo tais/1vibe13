@@ -1024,7 +1024,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
       ${debugFlags} GameLoop=FullEngineCoopInstalledTestGameLoop)
     target_link_libraries(ja2_coop_installed_test_entry PRIVATE
       SDL3::SDL3 JA2::RuntimeAdapter)
-    add_executable(full_engine_coop_installed_client EXCLUDE_FROM_ALL
+    add_executable(full_engine_coop_installed_client
       tests/full_engine_coop_installed_client.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_client PRIVATE
