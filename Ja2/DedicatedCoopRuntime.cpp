@@ -4535,7 +4535,9 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		decision && decision->kind != DedicatedCoopArrivalKind::MilitiaBattle)
 	{
 		StopTimeCompression(); PauseGame();
-		if (decision->id != impl_->lastArrivalDecisionLogged)
+		// A notice of the same minute can still stand in the way for a few frames.
+		if (decision->id != impl_->lastArrivalDecisionLogged &&
+			(decision->kind != DedicatedCoopArrivalKind::Battle || !DedicatedCoopArrivalBattleMustWait()))
 		{
 			if (decision->kind == DedicatedCoopArrivalKind::Battle)
 			{

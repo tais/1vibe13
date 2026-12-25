@@ -6808,7 +6808,8 @@ require_ordered_fragments(coop_hover_policy_source
   "(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;"
   "terrainHeight - actor.presentation.heightAdjustment + transform.renderHeight;"
   "if (!IsFullEngineCoopClientDrawnActor(actor, snapshot.dimensions()) ||"
-  "!body.contains(mouseX, mouseY) || (best && body.footY <= bestBody.footY))"
+  "!body.contains(mouseX, mouseY) ||"
+  "(best && (big != bestBig ? big : body.footY <= bestBody.footY)))"
   "candidate.name = best->presentation.displayNameUtf16;")
 foreach(coop_hover_policy_forbidden IN ITEMS
     "FindSoldier" "MercPtrs" "GetSoldier(" "gusSelectedSoldier" "DrawSelectedUIAboveGuy(")
