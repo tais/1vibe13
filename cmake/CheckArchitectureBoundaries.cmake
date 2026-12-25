@@ -4909,13 +4909,14 @@ require_ordered_fragments(coop_give_resolve_slice
   "target->position().gridNo() != command.expectedTargetGrid"
   "FindAdjacentGridEx(live, target->position().gridNo(), &direction, &adjusted, TRUE, FALSE) !=\n\t\t\tlive->position().gridNo()")
 require_ordered_fragments(coop_conversation_command_source
-  "Give-to-NPC must move the whole object out of its slot and restore it when no give pends"
+  "Give-to-NPC must move the chosen objects out of their slot and restore the slot when no give pends"
   "!ResolveAuthoritativeGiveItem(value, merc, npc)) return CommandDisposition::Discard;"
-  "OBJECTTYPE given(merc->inventory()[value.sourceSlot]);"
-  "DeleteObj(&merc->inventory()[value.sourceSlot]);"
+  "const OBJECTTYPE untouched(stack);"
+  "BringToFront(stack, value.object)"
+  "LiftFromStack(stack, value.count == 0 ? stack.ubNumberOfObjects : value.count, given);"
   "SoldierGiveItem(merc, npc, &given, NO_SLOT);"
   "merc->pendingAction().action() != MERC_GIVEITEM"
-  "merc->inventory()[value.sourceSlot] = given;"
+  "merc->inventory()[value.sourceSlot] = untouched;"
   "MarkJa2TacticalWorldIntegrityFailure();")
 file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_give_handle_items_source)
 require_ordered_fragments(coop_give_handle_items_source
@@ -5681,6 +5682,17 @@ require_ordered_fragments(coop_unload_server_source
   "Money must be taken only at the owner's current private inventory revision"
   "const auto* moneyTaken = std::get_if<TakeMoneyTacticalIntent>(&intent.payload);"
   "(moneyTaken && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
+
+# A pile, an attachment and the robot's ammunition: the player chose from what
+# they saw, so the choice only counts at that inventory revision.
+require_ordered_fragments(coop_unload_server_source
+  "Item orders must be checked against the owner's current private inventory revision"
+  "std::get_if<PickupPileTacticalIntent>(&intent.payload);"
+  "std::get_if<DetachItemTacticalIntent>(&intent.payload);"
+  "std::get_if<ReloadRobotTacticalIntent>(&intent.payload);"
+  "(pilePickup && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
+  "(attachmentTaken && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
+  "(robotReload && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
 
 # 4.2 (second slice): the hand gun fired at a tile through the stock fire
 # sequence, with the aimed shot's weapon/ammunition/aim/AP gates and the attack
@@ -9275,6 +9287,9 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)"
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoom)"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::WrongAmmunition)"
+  "return RobotNeedsOtherAmmunition(presentation);"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
     "ReceiptReasonName(" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
@@ -9292,7 +9307,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the thirteen actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -19547,7 +19562,7 @@ endforeach()
 foreach(dedicated_live_aimed_intent_header_contract IN ITEMS
     "TacticalIntentWireVersion = 1;"
     "TacticalIntentHeaderWireSize = 72"
-    "MaximumTacticalIntentPayloadWireSize = 26"
+    "MaximumTacticalIntentPayloadWireSize = 28"
     "MaximumTacticalIntentWireSize ="
     "AimedFirearmAttack = 6"
     "Reload = 7"
@@ -19613,7 +19628,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 38> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 7"
@@ -20029,7 +20044,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 27)
+if(NOT dedicated_live_authority_write_call_count EQUAL 31)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20043,7 +20058,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 27)
+if(NOT dedicated_live_authority_read_call_count EQUAL 31)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -21330,7 +21345,7 @@ endforeach()
 foreach(dedicated_live_door_intent_header_contract IN ITEMS
     "TacticalIntentWireVersion = 1;"
     "TacticalIntentHeaderWireSize = 72"
-    "MaximumTacticalIntentPayloadWireSize = 26"
+    "MaximumTacticalIntentPayloadWireSize = 28"
     "MaximumTacticalIntentWireSize ="
     "DoorOpenClose = 8"
     "struct DoorOpenCloseTacticalIntent"
@@ -21382,7 +21397,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 38> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -51782,25 +51797,25 @@ foreach(inventory_face_forbidden IN ITEMS "TryDispatch" "AutoPlaceObject" "Place
   endif()
 endforeach()
 foreach(inventory_wire_contract IN ITEMS
-    "TacticalIntentWireVersion = 1;" "MaximumTacticalIntentPayloadWireSize = 26"
+    "TacticalIntentWireVersion = 1;" "MaximumTacticalIntentPayloadWireSize = 28"
     "SwapInventorySlots = 11" "SwapInventorySlotsTacticalIntent,"
     "TransferInventoryItem = 12" "TransferInventoryItemTacticalIntent,"
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29" "TakeMoneyTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29" "TakeMoneyTacticalIntent," "PickupPile = 34," "PickupPileTacticalIntent," "DetachItem = 35," "DetachItemTacticalIntent," "ReloadRobot = 36" "ReloadRobotTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
   endif()
 endforeach()
 require_ordered_fragments(dedicated_live_aimed_intent_size_slice
-  "Inventory swap lost its exact twelve-byte payload beneath the 98-byte envelope"
-  "case TacticalIntentKind::SwapInventorySlots: return 12"
+  "Inventory swap lost its exact fourteen-byte payload beneath the 100-byte envelope"
+  "case TacticalIntentKind::SwapInventorySlots: return 14"
   "MaximumTacticalIntentPayloadWireSize + 1")
 require_ordered_fragments(dedicated_live_aimed_intent_size_slice
-  "Pocket drop lost its exact ten-byte source/revision payload beneath the unchanged envelope"
-  "case TacticalIntentKind::DropInventoryItem: return 10"
+  "Pocket drop lost its exact twelve-byte source/revision/part payload beneath the unchanged envelope"
+  "case TacticalIntentKind::DropInventoryItem: return 12"
   "MaximumTacticalIntentPayloadWireSize + 1")
 foreach(inventory_tag_contract IN ITEMS
     "SwapInventorySlots = 36" "CommandTag::SwapInventorySlots"
