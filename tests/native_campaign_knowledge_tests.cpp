@@ -104,6 +104,13 @@ void EnemiesAndSectors()
 	drassen.uiFlags = SF_ALREADY_VISITED;
 	CHECK(!Capture()->sectors[D13].enemyHeading, "and nobody else does");
 
+	// Stock's walk over the transport groups never leaves one without a route.
+	gGameExternalOptions.fStrategicTransportGroupsEnabled = TRUE;
+	forces.ubIntention = TRANSPORT;
+	CHECK(Capture()->sectors[D13].highlight == CoopCampaignSectorHighlight::None, "a transport without a route ends the capture all the same");
+	forces.ubIntention = 0;
+	gGameExternalOptions.fStrategicTransportGroupsEnabled = FALSE;
+
 	// Faults: each names itself, and the output stays.
 	patrol.pEnemyGroup = nullptr;
 	CHECK(Fails("group without forces"), "a group without its forces");

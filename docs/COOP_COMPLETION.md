@@ -14567,12 +14567,16 @@ button is greyed: there is no sector inventory on the co-op map.
 the bullseye picks it up and the next click puts it down (`FullEngineCoopClientMapLanding.h`); the order carries the zone the
 player saw. `MoveDedicatedCoopLandingZone` checks it again with stock's rules (not before the first landing, not in a closed
 sector, not under the enemy's sky) and takes the mercs already on the way along. Any player may move it. Every player reads
-stock's line when it moves, also when the server moves it because the enemy took the airspace.
+stock's line when it moves, also when the server moves it because the enemy took the airspace. Stock does not tell the
+mercs on the way about that move; it lands them where the zone is when they arrive. So a landing that comes due first
+follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
+refusal ended the server.
 
 Left: weather, intel and disease on the map, the levels below the ground, the items' list, militia orders with a right
 click, and flying the helicopter.
 
-Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`, and
+Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
+`native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
 `test_full_engine_coop_installed_map_filters.py` for the helpers of the installed probe
 `full_engine_coop_installed_map_filters.py`. The probe's new steps (mines, items, airspace, the box, the landing zone there
 and back) have not been run on an installed game yet.

@@ -53388,8 +53388,9 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" wall4_landing_owner)
 strip_cxx_comments(wall4_landing_owner wall4_landing_owner_code)
 extract_brace_bounded_slice(wall4_landing_owner_code "DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArrivalRequest& request) noexcept"
   wall4_landing_owner_slice "Cannot bound the co-op AIM landing postponement")
-require_ordered_fragments(wall4_landing_owner_slice "Co-op AIM landing must wait only through the checked postponement (the two waits or an overdue landing), name its path, stop on a refusal and want the map only for the loaded sector"
+require_ordered_fragments(wall4_landing_owner_slice "Co-op AIM landing must follow the landing zone, wait only through the checked postponement (the two waits or an overdue landing), name its path, stop on a refusal and want the map only for the loaded sector"
   "if (!bound) return Wait::Arrive;"
+  "UpdateAnyInTransitMercsWithGlobalArrivalSector();"
   "const auto path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());"
   "if (path != CampaignAimLandingPath::WaitForMap && path != CampaignAimLandingPath::WaitForBattle &&"
   "!CampaignAimArrivalOverdue(request)) return Wait::Arrive;"
@@ -53434,6 +53435,9 @@ require_ordered_fragments(wall4_landing_tests "Wall 4 native tests lost the deci
   "after the battle the real dispatcher lands the merc beside the loaded world at its booked minute, on the strategic map"
   "later ticks cannot land the merc again"
   "once the map is up the runtime's settle clears the map wait"
+  "void TestNativeDispatchMovedZone(const CampaignAimHireResult& hire)"
+  "a landing whose zone moved into the loaded sector waits for the map instead of ending the server"
+  "the merc and their squad stand where the landing zone is now"
   "a landing that can arrive beside the loaded world never waits"
   "TestLandingPolicy();" "TestNativeArrival(dispatch);")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall4_landing_probe_build)
