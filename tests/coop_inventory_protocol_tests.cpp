@@ -575,8 +575,18 @@ int main()
 	maximum.nearbyLootTruncated = true;
 	for (std::size_t index = 0; index < MaximumCoopNearbyLootMarkers; ++index)
 		maximum.nearbyLoot.push_back({static_cast<std::int32_t>(index),0,index % 2 == 0});
-	CHECK(EncodeCoopOwnerInventorySnapshot(maximum, bytes) == CoopInventoryCodecResult::Success &&
-		bytes.size() == MaximumCoopOwnerInventoryWireSize && bytes.size() == 6480 &&
+	// Eight full stacks and a small one fill the list of objects to its end.
+	maximum.slots[8].count = 8;
+	maximum.slots[8].resourceTotal = 8u * 65535u;
+	for (std::size_t slot = 0; slot < 9; ++slot)
+		for (std::size_t object = 0; object < maximum.slots[slot].count; ++object)
+			maximum.stackObjects.push_back({static_cast<std::uint8_t>(slot), static_cast<std::uint8_t>(object), 65535});
+	for (std::size_t index = 0; index < MaximumCoopAttachments; ++index)
+		maximum.attachments.push_back({static_cast<std::uint8_t>(index / 128), static_cast<std::uint8_t>(index % 128),
+			static_cast<std::uint8_t>(255), 65535, 65535});
+	CHECK(maximum.stackObjects.size() == MaximumCoopStackObjects &&
+		EncodeCoopOwnerInventorySnapshot(maximum, bytes) == CoopInventoryCodecResult::Success &&
+		bytes.size() == MaximumCoopOwnerInventoryWireSize && bytes.size() == 6480 + 2048 * 4 + 1024 * 7 &&
 		DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 		decoded == maximum, "maximum dense frame remains below transport ceiling without truncation");
 	maximum.slots.push_back({256, 0, 0, 0, CoopInventorySlotSupport::Empty});
