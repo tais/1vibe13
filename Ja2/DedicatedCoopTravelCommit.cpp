@@ -67,15 +67,25 @@ struct PreparedDeparture
 		return true;
 	}
 };
+
+// Stock's GroupReversingDirectionsBetweenSectors for a squad whose route changed: the
+// sector it walked to becomes the one it comes from, and it is back as long as it has
+// walked, or at once in the minute it left. Its old warning must go with its arrival.
+void TurnBack(GROUP& group) noexcept
+{
+	ClearMercPathsAndWaypointsForAllInGroup(&group);
+	while (DeleteStrategicEvent(EVENT_GROUP_ABOUT_TO_ARRIVE, group.ubGroupID)) {}
+	// A squad held up to arrive with others has not walked longer than from now.
+	if (group.uiArrivalTime > group.uiTraverseTime && group.uiArrivalTime - group.uiTraverseTime > GetWorldTotalMin())
+		group.uiTraverseTime = group.uiArrivalTime - GetWorldTotalMin();
+	(void)GroupReversingDirectionsBetweenSectors(&group, group.ubSectorX, group.ubSectorY, FALSE);
 }
 
-DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identity,
-	std::uint8_t destinationX, std::uint8_t destinationY) noexcept
+// Carries out a plan of this moment, for one destination as for a whole route.
+DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,
+	const DedicatedCoopTravelPlanningResult& preflight) noexcept
 {
 	using Code = DedicatedCoopTravelStartCode;
-	DedicatedCoopTravelPlan plan;
-	const auto preflight = PlanDedicatedCoopTravel(identity, destinationX, destinationY, plan);
-	if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return {Code::PreflightRejected, preflight};
 	// The first leg is committed here; native arrival processing continues each
 	// later leg toward the next waypoint, with its usual encounter checks.
 	if (plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors)
@@ -105,6 +115,13 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 		if (arrivals != 1) return {Code::EventConflict, preflight};
 		PreparedDeparture onward;
 		if (!onward.allocate(plan)) return {Code::AllocationFailure, preflight};
+		if (plan.turnsBack)
+		{
+			TurnBack(*group);
+			// Stock's cancelled route: they walk back without a destination of their
+			// own. Whoever stands there already has no way to adopt either.
+			if (plan.sectorCount == 2 || !group->fBetweenSectors) return {Code::Started, preflight, group->uiArrivalTime};
+		}
 		ClearMercPathsAndWaypointsForAllInGroup(group);
 		group->pWaypoints = onward.waypoint; onward.waypoint = nullptr;
 		group->ubNextWaypointID = 0;
@@ -118,6 +135,7 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 		if (event->parameter == identity.slot &&
 			(event->callbackId == EVENT_GROUP_ARRIVAL || event->callbackId == EVENT_GROUP_ABOUT_TO_ARRIVE))
 			return {Code::EventConflict, preflight};
+	// Where stock stopped a squad on its way it may still have the rest of it.
 	PreparedDeparture prepared;
 	if (!prepared.allocate(plan)) return {Code::AllocationFailure, preflight};
 	// Match native arrival and optional 30-minute warning scheduling. The batch
@@ -129,6 +147,7 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 		return {Code::EventQueueFailure, preflight};
 	// No allocation or failing operation remains. This is the idle, worldless,
 	// on-foot subset of native departure; normal arrival processing owns the rest.
+	ClearMercPathsAndWaypointsForAllInGroup(group);
 	group->pWaypoints = prepared.waypoint; prepared.waypoint = nullptr;
 	group->ubNextWaypointID = 0;
 	group->ubNextX = plan.sectors[1].x; group->ubNextY = plan.sectors[1].y;
@@ -149,4 +168,29 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 	DelayEnemyGroupsIfPathsCross(group);
 	gfReEvaluateEveryonesNothingToDo = TRUE;
 	return {Code::Started, preflight, arrival};
+}
+}
+
+DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identity,
+	std::uint8_t destinationX, std::uint8_t destinationY) noexcept
+{
+	DedicatedCoopTravelPlan plan;
+	const auto preflight = PlanDedicatedCoopTravel(identity, destinationX, destinationY, plan);
+	if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return {DedicatedCoopTravelStartCode::PreflightRejected, preflight};
+	return CommitDedicatedCoopTravel(identity, plan, preflight);
+}
+
+DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,
+	const DedicatedCoopTravelSector* steps, std::size_t count) noexcept
+{
+	using Code = DedicatedCoopTravelStartCode;
+	DedicatedCoopTravelPlan plan;
+	const auto preflight = PlanDedicatedCoopRoute(identity, steps, count, plan);
+	if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return {Code::PreflightRejected, preflight};
+	const auto started = CommitDedicatedCoopTravel(identity, plan, preflight);
+	const GROUP* const group = ResolveJa2StrategicGroup(identity);
+	// Turned back in the minute they left: they stand in their sector and set out anew.
+	if (started.code == Code::Started && plan.turnsBack && count && group && !group->fBetweenSectors)
+		return StartDedicatedCoopRoute(identity, steps, count);
+	return started;
 }

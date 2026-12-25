@@ -20,6 +20,7 @@ void MapScreenDefaultOkBoxCallback(UINT8 bExitValue);
 void MineSpottedMessageBoxCallBack(UINT8 ubExitValue);
 void DialogueMessageBoxCallBack(UINT8 ubExitValue);
 void MercDepartEquipmentBoxCallBack(UINT8 bExitValue);
+void RetreatBandageCallback(UINT8 ubResult);
 extern UINT16 gusDialogueMessageBoxType;
 extern BOOLEAN gfInMsgBox;
 
@@ -224,6 +225,13 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 	{
 		// Militia promotions and other map notices: the callback only redraws.
 		name = "map notice";
+		answer = MSG_BOX_RETURN_OK;
+		TellPlayersNotice(text);
+	}
+	else if (callback == &RetreatBandageCallback)
+	{
+		// Somebody bleeds on the way: they bandage themselves as soon as the box closes.
+		name = "bandage while travelling";
 		answer = MSG_BOX_RETURN_OK;
 		TellPlayersNotice(text);
 	}

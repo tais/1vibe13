@@ -38,6 +38,7 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopCampaignTeam.h"
@@ -1450,6 +1451,15 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		if (view.strategic)
+		{
+			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+			const auto last = ready.begin() + tactical->server.campaignReadyPeers(ready);
+			const auto& team = campaignTeamLedger.value();
+			for (std::size_t i = 0; i < team.memberCount; ++i)
+				if (const auto* owner = actorOwnership.ownerOf(team.members[i].actor); owner && std::find(ready.begin(), last, *owner) != last)
+					view.owners.push_back({team.members[i].actor, *owner});
+		}
 		if (!view.tactical) return view;
 		view.securedSector = starterMission == StarterMissionState::PeacefulTactical ? securedSector : 0;
 		const TacticalWorldPublicationView world = GetJa2TacticalWorldObserverService().latest();
@@ -2193,6 +2203,18 @@ struct DedicatedCoopRuntime::Impl
 		return {Outcome::Applied, 0};
 	}
 
+	// A squad of another player's mercs alone waits for that player.
+	bool squadObeys(const CoopSession::PeerIdentity& player, StrategicGroupId squad) const
+	{
+		const auto& groups = campaignGroupsLedger.value();
+		std::vector<TacticalEntityId> members;
+		for (std::size_t i = 0; i < groups.groupCount; ++i)
+			if (groups.groups[i].id == squad)
+				for (std::size_t j = 0; j < groups.groups[i].memberCount; ++j)
+					members.push_back(groups.members[groups.groups[i].firstMember + j].actor);
+		return DedicatedCoopSquadObeys(bookView(player), members);
+	}
+
 	bool handleCampaignActionRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
 		DedicatedCoopRuntime& runtime) noexcept
 	{
@@ -2212,6 +2234,8 @@ struct DedicatedCoopRuntime::Impl
 					return handOverMerc(message.peerIdentity, accepted.decision);
 				if (accepted.action == CoopSession::CoopCampaignAction::PassIdleInterrupt)
 					return passIdleInterrupt(message.peerIdentity, accepted.decision);
+				if (accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group))
+					return {CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;

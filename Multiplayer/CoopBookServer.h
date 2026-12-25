@@ -17,6 +17,12 @@
 // Ja2/DedicatedCoopBook.cpp, so this file knows no game.
 namespace CoopSession
 {
+struct CoopBookOwner
+{
+	TacticalEntityId merc{};
+	PeerIdentity player{};
+};
+
 // Who a page is written for or an order comes from, and what the campaign does now.
 struct CoopBookView
 {
@@ -30,10 +36,19 @@ struct CoopBookView
 	std::uint64_t worldGeneration = 0;
 	// The mercs this player controls in the loaded sector.
 	std::vector<TacticalEntityId> mercs;
+	// On the map: whose mercs they are, as far as that player is here. Whoever is not
+	// in it obeys everybody.
+	std::vector<CoopBookOwner> owners;
 
 	bool controls(const TacticalEntityId& merc) const noexcept
 	{
 		return std::find(mercs.begin(), mercs.end(), merc) != mercs.end();
+	}
+	const PeerIdentity* ownerOf(const TacticalEntityId& merc) const noexcept
+	{
+		const auto found = std::find_if(owners.begin(), owners.end(),
+			[&](const CoopBookOwner& candidate) { return candidate.merc == merc; });
+		return found == owners.end() ? nullptr : &found->player;
 	}
 };
 

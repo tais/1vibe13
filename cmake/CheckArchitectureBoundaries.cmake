@@ -9332,7 +9332,8 @@ require_ordered_fragments(coop_travel_preview_answer_source
   "The travel preview must answer against the groups record the players were sent, with the order's own planner"
   "if (!groupsRevision) return result;"
   "if (request.groupsRevision != groupsRevision)"
-  "PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan);"
+  "PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan,"
+  "request.fromX ? &from : nullptr);"
   "plan.sectorCount > CoopSession::MaximumCoopCampaignTravelPreviewSectors)"
   "result.outcome = Outcome::Planned;")
 foreach(coop_travel_preview_forbidden IN ITEMS "StartDedicatedCoopTravel" "AddWaypointToPGroup" "SetGroupSectorValue"
@@ -22925,10 +22926,33 @@ require_ordered_fragments(coop_travel_native_test_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTravelCommit.cpp" coop_travel_commit_source)
 extract_brace_bounded_slice(coop_travel_commit_source
   "DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identity,\n\tstd::uint8_t destinationX, std::uint8_t destinationY) noexcept"
-  coop_travel_commit_slice "Cannot bound native single-leg travel commit")
-require_ordered_fragments(coop_travel_commit_slice
-  "Native departure lost current preflight / bounded interaction gates / prepared resources / event-first atomic commit ordering"
+  coop_travel_start_slice "Cannot bound native travel to one destination")
+extract_brace_bounded_slice(coop_travel_commit_source
+  "DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,\n\tconst DedicatedCoopTravelSector* steps, std::size_t count) noexcept"
+  coop_route_start_slice "Cannot bound native travel along a whole route")
+require_ordered_fragments(coop_travel_start_slice
+  "Native departure must commit only a plan made from current state"
   "PlanDedicatedCoopTravel(identity, destinationX, destinationY, plan)"
+  "if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return"
+  "return CommitDedicatedCoopTravel(identity, plan, preflight)")
+require_ordered_fragments(coop_route_start_slice
+  "A whole route must commit only a plan made from current state, and set out anew only from its own sector"
+  "PlanDedicatedCoopRoute(identity, steps, count, plan)"
+  "if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return"
+  "CommitDedicatedCoopTravel(identity, plan, preflight)"
+  "plan.turnsBack && count && group && !group->fBetweenSectors)")
+extract_brace_bounded_slice(coop_travel_commit_source
+  "DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,\n\tconst DedicatedCoopTravelPlanningResult& preflight) noexcept"
+  coop_travel_commit_slice "Cannot bound native travel commit")
+extract_brace_bounded_slice(coop_travel_commit_source "void TurnBack(GROUP& group) noexcept"
+  coop_travel_turn_slice "Cannot bound a squad's turning back")
+require_ordered_fragments(coop_travel_turn_slice
+  "A squad must turn back with stock's own function, after its old route and warning are gone"
+  "ClearMercPathsAndWaypointsForAllInGroup(&group)"
+  "while (DeleteStrategicEvent(EVENT_GROUP_ABOUT_TO_ARRIVE, group.ubGroupID))"
+  "GroupReversingDirectionsBetweenSectors(&group, group.ubSectorX, group.ubSectorY, FALSE)")
+require_ordered_fragments(coop_travel_commit_slice
+  "Native departure lost bounded interaction gates / prepared resources / event-first atomic commit ordering"
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
   "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "members[i]->roster().inSector()"
