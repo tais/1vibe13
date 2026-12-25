@@ -138,6 +138,13 @@ inline std::uint16_t ChooseCoopClientBattleCursor(const CoopClientBattleCursorIn
 		case Cursor::Talk:
 			return input.has(CoopSession::CoopPointerUnheard) ? TALK_OUT_RANGE_A_UICURSOR : TALK_A_UICURSOR;
 		case Cursor::TalkNobody: return input.inTalkRange ? TALK_NA_UICURSOR : TALK_OUT_RANGE_NA_UICURSOR;
+		// The hand of the pile, a closed one once the click counts.
+		case Cursor::Pickup: return NORMALHANDCURSOR_UICURSOR;
+		case Cursor::PickupCombat: return OKHANDCURSOR_UICURSOR;
+		case Cursor::Aid: return ACTION_FIRSTAID_GRAY;
+		case Cursor::AidActive: return ACTION_FIRSTAID_RED;
+		case Cursor::Throw: return GOOD_THROW_UICURSOR;
+		case Cursor::Look: return LOOK_UICURSOR;
 		case Cursor::ExitGrid:
 			return !input.exitAllowed ? NOEXIT_GRID_UICURSOR : input.armed ? CONFIRM_EXIT_GRID_UICURSOR : EXIT_GRID_UICURSOR;
 		default: return CoopClientOwnCursor;

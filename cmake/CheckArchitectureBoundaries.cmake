@@ -7016,7 +7016,8 @@ require_ordered_fragments(coop_move_preview_protocol_source
   "return value.target.valid() && value.shooter != value.target && value.destination == -1;"
   "case CoopTacticalPreviewKind::Move:"
   "return value.target == TacticalEntityId{} && value.destination >= 0;"
-  "if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)"
+  "if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu ||"
+  "value.kind == CoopTacticalPreviewKind::Pointer)"
   "else if (!Zero(bytes + 44, 4)) return false;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_move_preview_screen_source)
 require_ordered_fragments(coop_move_preview_screen_source
@@ -7026,11 +7027,13 @@ require_ordered_fragments(coop_move_preview_screen_source
   "if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move ||"
   "request.destination = wanted.targetGrid;"
   "ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
-  "if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||"
+  "if (presentation.snapshot == nullptr ||"
   "Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||"
+  "(!TurnBasedCombat(presentation) && MercUnderWay(presentation, *merc)))"
   "key.kind = CoopSession::CoopTacticalPreviewKind::Move;"
   "FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept"
   "!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||"
+  "!answered.computed || !TurnBasedCombat(presentation))"
   "candidate.shotPreview = CurrentShotPreview();"
   "candidate.movePreview = CurrentMovePreview();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp" coop_move_preview_feedback_source)

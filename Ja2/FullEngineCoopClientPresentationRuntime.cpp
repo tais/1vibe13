@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientBattleView.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -225,6 +226,14 @@ public:
 					doorResult);
 			return false;
 		}
+		// Somebody who just went out of sight stays while they fade, as in stock.
+		TacticalWorldSnapshot fading;
+		if (AddCoopClientLeavingPeople(snapshot, fading) && actors_.materialize(fading) ==
+				FullEngineCoopClientPresentationActorProxyResult::Success)
+		{
+			CoopClientBattlePeopleChanged();
+			return true;
+		}
 		const auto result = actors_.materialize(snapshot);
 		if (result !=
 			FullEngineCoopClientPresentationActorProxyResult::Success)
@@ -233,6 +242,7 @@ public:
 				FullEngineCoopClientPresentationActorProxyResultName(result);
 			return false;
 		}
+		CoopClientBattlePeopleChanged();
 		return true;
 	}
 
@@ -315,6 +325,7 @@ public:
 		viewLevel_.reset();
 		playAreaHeight_ = 0;
 		applyViewLevel();
+		ResetCoopClientBattleView();
 		actors_.teardown();
 		geometry_.teardown();
 		if (optionCaptured_)
@@ -455,6 +466,11 @@ public:
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
+		// Stock's rings, footsteps and tile marks stand in the world for this one picture.
+		FullEngineCoopClientPresentationView view;
+		if (interfaceReady_ && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && !view.resynchronizing)
+			BeginCoopClientBattleWorld(*view.snapshot, focusedActor_, previousLogicalBodyTypes_);
 	}
 
 	bool captureLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
@@ -478,7 +494,7 @@ public:
 				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
 				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
 					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
-				}, hover))
+				}, hover, &CoopClientBattlePictureBox))
 		{
 			hover = {};
 			return false;
@@ -577,6 +593,7 @@ public:
 
 	bool renderInterface() noexcept
 	{
+		EndCoopClientBattleWorld();
 		if (!assignmentConfigurationValid_ || !interfaceReady_ ||
 			!passiveUi_.ready())
 		{
@@ -636,6 +653,7 @@ public:
 		// The drawn actor under the mouse (10.5b), every frame.
 		FullEngineCoopClientHoverLabel hover;
 		if (!talking) (void)chooseHover(view, hover);
+		hover.labelled = DrawCoopClientBattleLabels(*view.snapshot, hover.actor);
 		passiveUi_.updateHover(hover);
 		// Stock's door menu while it is open (11.2).
 		FullEngineCoopClientDoorMenuView doorMenu;

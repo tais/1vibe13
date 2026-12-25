@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientScreen.h"
+#include "CoopClientBattleView.h"
 #include "CoopClientBook.h"
 
 #include "FullEngineCoopClientController.h"
@@ -1288,13 +1289,14 @@ struct ShotPreviewKey
 	std::int32_t targetGrid = -1;
 	CoopSession::CoopTacticalPreviewKind kind = CoopSession::CoopTacticalPreviewKind::AimedFire;
 	// First aid (slice 10): the patient's life and bleeding, so a changed
-	// patient is asked about again.
+	// patient is asked about again. A move and a pointer: where the merc stands.
 	std::int32_t targetState = 0;
 
 	bool valid() const noexcept
 	{
 		return worldGeneration != 0 && shooter.valid() &&
 			(kind == CoopSession::CoopTacticalPreviewKind::Move ||
+				kind == CoopSession::CoopTacticalPreviewKind::Pointer ||
 				kind == CoopSession::CoopTacticalPreviewKind::DoorMenu ? targetGrid >= 0 : target.valid());
 	}
 	bool operator==(const ShotPreviewKey& other) const noexcept
@@ -1306,6 +1308,15 @@ struct ShotPreviewKey
 };
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
 ShotPreviewKey CurrentFirstAidPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
+
+// What else the mouse points at: a door, a pile, somebody to talk to or to strike, a shot
+// not locked on anybody. The cursor of the last picture says which (ShowBattleCursor).
+ShotPreviewKey PointerPreviewWanted;
+ShotPreviewKey CurrentPointerPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	return presentation.snapshot != nullptr &&
+		PointerPreviewWanted.worldGeneration == presentation.state.worldGeneration ? PointerPreviewWanted : ShotPreviewKey{};
+}
 
 // Stock's door menu (11.22): while it is open, which rows the selected merc can
 // use, asked of the authority for exactly that merc, door and points.
@@ -1353,6 +1364,7 @@ void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation
 	ShotPreviewKey wanted = CurrentShotPreviewKey(presentation);
 	if (!wanted.valid()) wanted = CurrentDoorMenuPreviewKey(presentation);
 	if (!wanted.valid()) wanted = CurrentFirstAidPreviewKey(presentation);
+	if (!wanted.valid()) wanted = CurrentPointerPreviewKey(presentation);
 	if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);
 	if (!wanted.valid()) return;
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
@@ -1375,6 +1387,7 @@ void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation
 	request.aim = wanted.aim;
 	request.kind = wanted.kind;
 	if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move ||
+		wanted.kind == CoopSession::CoopTacticalPreviewKind::Pointer ||
 		wanted.kind == CoopSession::CoopTacticalPreviewKind::DoorMenu)
 		request.destination = wanted.targetGrid;
 	if (runtime.requestTacticalPreview(request) != CoopSession::FullEngineCoopClientResult::Success ||
@@ -1988,13 +2001,29 @@ std::int32_t GridUnderMouse() noexcept
 		under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid ? under.grid : -1;
 }
 
-// Stock's move cursor cost (10.10): in turn-based combat, with the move cursor
-// and nothing open, a move of the selected merc to the tile under the mouse in
-// the mode a click would use.
+// The merc took a step a moment ago: they are on their way.
+bool MercUnderWay(const FullEngineCoopClientPresentationView& presentation, const TacticalActorSnapshot& merc) noexcept
+{
+	static std::uint64_t world = 0, steppedAt = 0;
+	static TacticalEntityId walker;
+	static std::int32_t grid = -1;
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (world != presentation.state.worldGeneration || !(walker == merc.id)) steppedAt = 0;
+	else if (grid != merc.grid) steppedAt = now;
+	world = presentation.state.worldGeneration;
+	walker = merc.id;
+	grid = merc.grid;
+	return steppedAt != 0 && now - steppedAt < 600;
+}
+
+// Stock's move cursor cost (10.10): with the move cursor and nothing open, a
+// move of the selected merc to the tile under the mouse in the mode a click
+// would use. In real time there is no cost, only the way there, and none while
+// the merc walks (stock erases the path then).
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
 	ShotPreviewKey key;
-	if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||
+	if (presentation.snapshot == nullptr ||
 		Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||
 		Controller.enteringDestination() || Controller.selectingDoor() || Controller.selectingFirstAid())
 		return key;
@@ -2003,13 +2032,15 @@ ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView&
 	bool validMode = false;
 	const std::uint16_t mode = merc != nullptr ? MovementModeFor(*merc, validMode) : 0;
 	if (merc == nullptr || !validMode || grid < 0 || grid == merc->grid ||
-		mode > CoopSession::MaximumCoopTacticalPreviewAim)
+		mode > CoopSession::MaximumCoopTacticalPreviewAim ||
+		(!TurnBasedCombat(presentation) && MercUnderWay(presentation, *merc)))
 		return key;
 	key.worldGeneration = presentation.state.worldGeneration;
 	key.shooter = merc->id;
 	key.aim = static_cast<std::uint8_t>(mode);
 	key.shooterPoints = merc->actionPoints;
 	key.targetGrid = grid;
+	key.targetState = merc->grid;
 	key.kind = CoopSession::CoopTacticalPreviewKind::Move;
 	return key;
 }
@@ -2027,7 +2058,7 @@ FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept
 	if (ShotPreviewAskedId == 0 || ShotPreviewAsked.kind != CoopSession::CoopTacticalPreviewKind::Move ||
 		!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||
 		!runtime.tacticalPreview(answered, pending) || answered.request.requestId != ShotPreviewAskedId ||
-		!answered.computed)
+		!answered.computed || !TurnBasedCombat(presentation))
 		return preview;
 	preview.ready = true;
 	preview.possible = answered.outcome == CoopSession::CoopTacticalPreviewOutcome::Ready;
@@ -2250,6 +2281,29 @@ void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentatio
 		Controller.clearAttackLock();
 }
 
+// Stock's yellow ring: one right-click more at the highest aim, before the aim starts over.
+struct AimRing
+{
+	TacticalEntityId target;
+	std::int32_t tile = -1;
+	std::uint8_t aim = 0;
+	bool full = false;
+};
+AimRing AimRingShown;
+
+AimRing AimRingNow(bool full) noexcept
+{
+	return {Controller.attackTarget(), Controller.attackTileSelected() ? Controller.attackTileGrid() : -1,
+		Controller.attackAimTime(), full};
+}
+
+bool AimRingFull() noexcept
+{
+	const AimRing now = AimRingNow(true);
+	return AimRingShown.full && Controller.attackLocked() && AimRingShown.target == now.target &&
+		AimRingShown.tile == now.tile && AimRingShown.aim == now.aim;
+}
+
 void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
 {
@@ -2261,6 +2315,12 @@ void HandleActionRightClick(const FullEngineCoopClientPresentationView& presenta
 	}
 	if (current == ActionCursor::Fire && Controller.attackLocked() && TurnBasedCombat(presentation))
 	{
+		if (Controller.attackAimTime() >= ShotAimLimit() && !AimRingFull())
+		{
+			AimRingShown = AimRingNow(true);
+			return;
+		}
+		AimRingShown = {};
 		(void)Controller.cycleAttackAim(ShotAimLimit());
 		return;
 	}
@@ -6542,6 +6602,32 @@ bool FitsInt16(int value) noexcept
 	return value >= (std::numeric_limits<INT16>::min)() && value <= (std::numeric_limits<INT16>::max)();
 }
 
+constexpr std::uint64_t WaitCursorMs = 400;
+
+// Stock's cursor on the screen now (UICursorDefines), or CoopClientOwnCursor.
+std::uint16_t BattleCursorShown = CoopClientOwnCursor;
+
+// What another action under the mouse costs (CurrentPointerPreviewKey), or not ready.
+FullEngineCoopClientPresentationMovePreview CurrentPointerPreview() noexcept
+{
+	FullEngineCoopClientPresentationMovePreview preview;
+	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+	FullEngineCoopClientPresentationView presentation;
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	if (ShotPreviewAskedId == 0 || ShotPreviewAsked.kind != CoopSession::CoopTacticalPreviewKind::Pointer ||
+		!runtime.presentationView(presentation) || !(CurrentPointerPreviewKey(presentation) == ShotPreviewAsked) ||
+		!runtime.tacticalPreview(answered, pending) || answered.request.requestId != ShotPreviewAskedId ||
+		!answered.computed)
+		return preview;
+	preview.ready = true;
+	preview.possible = answered.outcome == CoopSession::CoopTacticalPreviewOutcome::Ready;
+	preview.grid = ShotPreviewAsked.targetGrid;
+	preview.actionPoints = answered.actionPoints;
+	preview.availablePoints = answered.availablePoints;
+	return preview;
+}
+
 // The policy chooses from the authority's previews; sgp draws into the
 // cursor's box as stock's DrawMouseText and DrawChanceToHitBars do. A failed
 // decoration never fails the cursor: its plain picture is already drawn.
@@ -6578,11 +6664,33 @@ void DecorateCursor(FullEngineCoopClientCursor choice) noexcept
 	input.aidPriced = aid.ready && aid.priced;
 	input.aidCost = aid.actionPoints;
 	input.aidPoints = aid.availablePoints;
+	// The price is for an unaimed blow or shot; an empty gun nobody can load has none.
+	const FullEngineCoopClientPresentationMovePreview other = CurrentPointerPreview();
+	input.pointerPriced = other.ready && Controller.attackAimTime() == 0 && BattleCursorShown != BAD_RELOAD_UICURSOR;
+	input.pointerCost = other.actionPoints;
+	input.pointerPoints = other.availablePoints;
+	const CoopClientNumberPlace place = CoopClientCursorNumberPlace(BattleCursorShown);
+	if (BattleCursorShown != CoopClientOwnCursor)
+	{
+		input.movePriced = input.movePriced && BattleCursorShown != CANNOT_MOVE_UICURSOR &&
+			BattleCursorShown != FLOATING_X_UICURSOR && BattleCursorShown != NO_UICURSOR;
+		input.placed = true;
+		input.placedCentred = place.centred;
+		input.placedX = place.x;
+		input.placedY = place.y;
+	}
 	const TacticalActorSnapshot* const shooter = presentation.snapshot->find(Controller.selectedActor());
 	input.singleShot = shooter != nullptr && shooter->weaponMode == WM_NORMAL;
 	input.chanceCursorOption = gGameSettings.fOptions[TOPTION_CTH_CURSOR] != FALSE;
 	record.option = input.chanceCursorOption;
 	record.composed = CursorDecorator.compose(input, FullEngineCoopClientMessageClock());
+	if (record.composed.number && BattleCursorShown != CoopClientOwnCursor && place.onTile)
+	{
+		// A confirmed move's number stands on its tile, not on the mouse.
+		ShowCoopClientBattleTileNumber(record.composed.value,
+			record.composed.color == FullEngineCoopClientCursorNumberDark);
+		record.numberDrawn = true;
+	}
 	PresentationCursorBox box;
 	if ((!record.composed.number && !record.composed.bar) || !GetPresentationCursorBox(box))
 	{
@@ -6647,8 +6755,6 @@ void DecorateCursor(FullEngineCoopClientCursor choice) noexcept
 	record.barDrawn = drawn.bars != 0;
 	LastCursorDecoration = record;
 }
-
-constexpr std::uint64_t WaitCursorMs = 400;
 
 UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 {
@@ -6795,6 +6901,185 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 }
 }
 
+namespace
+{
+// What the cursor asks the server about, beside a locked shot, a patient and a move.
+ShotPreviewKey PointerPreviewKeyFor(FullEngineCoopClientCursor choice,
+	const FullEngineCoopClientPresentationView& presentation, const TacticalActorSnapshot& merc,
+	std::int32_t grid, bool roof) noexcept
+{
+	using Cursor = FullEngineCoopClientCursor;
+	using Ask = CoopSession::CoopPointerAsk;
+	ShotPreviewKey key;
+	Ask ask{};
+	switch (choice)
+	{
+		case Cursor::Pickup: case Cursor::PickupCombat: ask = Ask::Pickup; break;
+		case Cursor::Door: ask = Ask::Door; break;
+		case Cursor::Talk: ask = Ask::Talk; break;
+		case Cursor::Punch: case Cursor::Knife: ask = Ask::Strike; break;
+		case Cursor::Target:
+			if (Controller.attackTarget().valid()) return key;
+			ask = roof ? Ask::ShotRoof : Ask::ShotGround;
+			break;
+		default: return key;
+	}
+	if (grid < 0) return key;
+	key.worldGeneration = presentation.state.worldGeneration;
+	key.shooter = merc.id;
+	key.aim = static_cast<std::uint8_t>(ask);
+	key.shooterPoints = merc.actionPoints;
+	key.targetGrid = grid;
+	key.targetState = merc.grid;
+	key.kind = CoopSession::CoopTacticalPreviewKind::Pointer;
+	return key;
+}
+
+CoopClientGait GaitOf(const TacticalActorSnapshot& merc) noexcept
+{
+	if (merc.presentation.bodyType >= HUMVEE && merc.presentation.bodyType <= COMBAT_JEEP) return CoopClientGait::Vehicle;
+	bool valid = false;
+	switch (MovementModeFor(merc, valid))
+	{
+		case Ja2RunningMovementMode: return CoopClientGait::Run;
+		case Ja2CrouchedMovementMode: return CoopClientGait::Swat;
+		case Ja2ProneMovementMode: return CoopClientGait::Prone;
+		default: return CoopClientGait::Walk;
+	}
+}
+
+// Stock's cursor for what the policy chose, with what the last answer says about it, and
+// the marks that go with it in the world (CoopClientBattleView.h). False: the policy's
+// own picture is still to be drawn.
+bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
+{
+	using Cursor = FullEngineCoopClientCursor;
+	BattleCursorShown = CoopClientOwnCursor;
+	PointerPreviewWanted = {};
+	CoopClientBattlePointer pointer;
+	FullEngineCoopClientPresentationView presentation;
+	const TacticalActorSnapshot* const merc = choice != Cursor::Normal && choice != Cursor::Waiting &&
+		GetFullEngineCoopClientPresentationReadiness().ready() &&
+		GetFullEngineCoopClientRuntime().presentationView(presentation) && presentation.snapshot != nullptr &&
+		!presentation.resynchronizing ? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
+	if (merc == nullptr)
+	{
+		(void)ShowCoopClientBattlePointer(pointer);
+		return false;
+	}
+	const FullEngineCoopClientControllerView view = ControllerView(presentation);
+	const TacticalWorldSnapshot& world = *presentation.snapshot;
+	const bool turnBased = TurnBasedCombat(presentation);
+	const TacticalActorSnapshot* const under = HoveredActor(pointer.hovered) && pointer.hovered.valid()
+		? world.find(pointer.hovered) : nullptr;
+	pointer.worldGeneration = world.epoch();
+	pointer.selected = merc->id;
+	pointer.stealth = merc->stealth;
+	pointer.roofView = FullEngineCoopClientPresentationViewLevel() > 0;
+	if (choice == Cursor::HeldItem || (turnBased && world.turn().activeTeam != merc->team))
+	{
+		// With an item on the mouse stock says over people what a click does with it.
+		if (choice == Cursor::HeldItem && under != nullptr)
+			pointer.offer = Controller.passTarget(view, under->id) ? 4 : TalkTargetUnderMouse(view).valid() ? 2 : 0;
+		(void)ShowCoopClientBattlePointer(pointer);
+		return false;
+	}
+
+	const bool moves = choice == Cursor::Walk || choice == Cursor::Run;
+	const bool melee = choice == Cursor::Punch || choice == Cursor::Knife;
+	const std::int32_t loot = LootTileUnderMouse(view);
+	std::int32_t grid = under != nullptr ? under->grid : GridUnderMouse();
+	if (choice == Cursor::Pickup || choice == Cursor::PickupCombat) grid = loot;
+	else if (choice == Cursor::Door) grid = DoorTileMeant(view, GridUnderMouse(), loot);
+	else if (choice == Cursor::Target && Controller.attackTileSelected()) grid = Controller.attackTileGrid();
+	else if (const TacticalActorSnapshot* const struck = melee && Controller.attackTarget().valid()
+		? world.find(Controller.attackTarget()) : nullptr) grid = struck->grid;
+	pointer.grid = grid;
+	if (!melee || under != nullptr || Controller.attackTarget().valid())
+		PointerPreviewWanted = PointerPreviewKeyFor(choice, presentation, *merc, grid, choice == Cursor::Target &&
+			(Controller.attackTileSelected() ? Controller.attackTileLevel() : under != nullptr ? under->level
+				: FullEngineCoopClientPresentationViewLevel()) > 0);
+	const TacticalDoorSnapshot* const crate = loot >= 0 ? world.findDoor(loot) : nullptr;
+	if (choice == Cursor::Door) pointer.interactive = grid;
+	else if ((choice == Cursor::Pickup || choice == Cursor::PickupCombat) && crate != nullptr && crate->container)
+		pointer.interactive = loot;
+
+	// The question about exactly this, and its answer: the preview has the price, the book
+	// the way there and what is in it.
+	ShotPreviewKey asked = CurrentShotPreviewKey(presentation);
+	if (!asked.valid()) asked = CurrentFirstAidPreviewKey(presentation);
+	if (!asked.valid()) asked = CurrentPointerPreviewKey(presentation);
+	if (!asked.valid() && moves) asked = CurrentMovePreviewKey(presentation);
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	const bool known = asked.valid() && asked == ShotPreviewAsked && ShotPreviewAskedId != 0;
+	const bool priced = known && GetFullEngineCoopClientRuntime().tacticalPreview(answered, pending) &&
+		answered.request.requestId == ShotPreviewAskedId;
+	const CoopSession::CoopBattlePointer* const said = known ? CoopClientBattlePointerAnswer() : nullptr;
+	const bool here = said != nullptr && said->requestId == ShotPreviewAskedId;
+	// A price that lets itself be waited for shows as stock's hourglass, never as a number
+	// that may be wrong.
+	static ShotPreviewKey waitingFor;
+	static std::uint64_t waitingSince = 0;
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (!(asked == waitingFor))
+	{
+		waitingFor = asked;
+		waitingSince = now;
+	}
+	if (turnBased && asked.valid() && !priced && now - waitingSince >= WaitCursorMs)
+	{
+		(void)ShowCoopClientBattlePointer(pointer);
+		return SetPresentationCursorFromDatabase(CURSOR_WAIT_NODELAY) != FALSE;
+	}
+
+	CoopClientBattleCursorInput input;
+	input.choice = choice;
+	input.turnBased = turnBased;
+	input.answered = here;
+	input.flags = here ? said->flags : 0;
+	input.gait = GaitOf(*merc);
+	// In real time a click walks at once, and stock shows it while the button is down.
+	input.armed = choice == Cursor::ExitGrid ? ReturnToMapInput.exitArmed() && ExitMenuTile >= 0
+		: turnBased && moves ? Controller.moveArmed(view) : gfLeftButtonState != FALSE;
+	input.overPerson = under != nullptr;
+	input.overFriend = under != nullptr && !under->hostileToPlayerTeam;
+	input.otherHeight = moves && under == nullptr && CoopClientBattleHeightsDiffer(merc->grid, grid);
+	input.locked = turnBased && Controller.attackLocked();
+	input.aim = Controller.attackAimTime();
+	input.burst = merc->weaponMode == WM_BURST || merc->weaponMode == WM_AUTOFIRE ||
+		merc->weaponMode == WM_ATTACHED_GL_BURST || merc->weaponMode == WM_ATTACHED_GL_AUTO ||
+		merc->weaponMode == WM_ATTACHED_UB_BURST || merc->weaponMode == WM_ATTACHED_UB_AUTO;
+	input.throwingKnife = CoopClientBattleThrowingKnife(merc->loadout.primaryHand.item);
+	input.fullRing = AimRingFull();
+	input.inTalkRange = CoopClientBattleInTalkRange(merc->grid, grid);
+	input.exitAllowed = !turnBased || gGameExternalOptions.fGridExitInTurnBased;
+	pointer.cursor = ChooseCoopClientBattleCursor(input);
+
+	if (moves && under != nullptr && !under->hostileToPlayerTeam)
+	{
+		const auto* const first = presentation.assignedActors.data();
+		const bool own = std::find(first, first + presentation.assignedActorCount, under->id) !=
+			first + presentation.assignedActorCount;
+		pointer.ring = own && under != merc ? CoopClientRing::Other : CoopClientRing::Chosen;
+	}
+	const bool otherLevel = !ViewOnMercLevel(presentation.snapshot);
+	pointer.noPoints = moves && (otherLevel || (turnBased && priced && answered.computed &&
+		(answered.actionPoints <= 0 || answered.actionPoints > answered.availablePoints)));
+	pointer.path = here && !otherLevel && pointer.ring == CoopClientRing::None &&
+		(turnBased || (gGameSettings.fOptions[TOPTION_ALWAYS_SHOW_MOVEMENT_PATH] && !MercUnderWay(presentation, *merc)));
+	try { if (here) pointer.answer = *said; }
+	catch (...) { pointer.path = false; }
+	pointer.actionLocked = melee && input.locked;
+	pointer.aimed = choice == Cursor::Target && input.locked && !(input.aim == 0 && input.has(CoopSession::CoopPointerTooDear));
+	pointer.blocked = input.has(CoopSession::CoopPointerBlocked);
+	pointer.outOfRange = input.has(CoopSession::CoopPointerOutOfRange);
+	if (!ShowCoopClientBattlePointer(pointer)) return false;
+	BattleCursorShown = pointer.cursor;
+	return true;
+}
+}
+
 FullEngineCoopClientCursor GetFullEngineCoopClientCursorChoice() noexcept
 {
 	return LastCursorChoice;
@@ -6862,6 +7147,7 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 		// cursor cannot be drawn here.
 		const FullEngineCoopClientCursorInput input = CurrentCursorInput();
 		const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);
+		const bool stock = ShowBattleCursor(choice);
 		if (choice == FullEngineCoopClientCursor::HeldItem)
 		{
 			// Stock's item cursor: the held item's picture (11.19).
@@ -6874,6 +7160,12 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 				LastCursorDecoration = {};
 				return true;
 			}
+		}
+		else if (stock)
+		{
+			LastCursorChoice = choice;
+			DecorateCursor(choice);
+			return true;
 		}
 		else if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))
 		{

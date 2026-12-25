@@ -37,6 +37,7 @@
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
+#include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopBook.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopMessageLog.h"
