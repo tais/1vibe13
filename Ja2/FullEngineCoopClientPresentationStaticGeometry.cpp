@@ -725,7 +725,7 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 		if (door.container ? !IsWorkingContainer(piece) : door.wallSwitch ? !IsWorkingSwitch(piece) :
 			piece == nullptr || FindBaseStructure(piece) != piece || piece->pDBStructureRef == nullptr ||
 			piece->pDBStructureRef->pDBStructure == nullptr) continue;
-		if (((piece->fFlags & STRUCTURE_OPEN) != 0) != door.open)
+		if ((StructureStandsOpen(piece) != FALSE) != door.open)
 		{
 			if (!door.furniture() && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
 			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);

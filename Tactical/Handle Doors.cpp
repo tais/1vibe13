@@ -257,7 +257,7 @@ ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 		FindStructureByID(baseGrid, expectedStructureId);
 	const bool wallSwitch = IsWorkingSwitch(structure) != FALSE;
 	if ((!wallSwitch && !IsWorkingContainer(structure)) || structure->sGridNo != baseGrid ||
-		((structure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
+		(StructureStandsOpen(structure) != FALSE) == desiredOpen)
 		return ImmediateDoorOpenCloseResult::Rejected;
 	const LEVELNODE* const node =
 		FindLevelNodeBasedOnStructure(baseGrid, structure);
@@ -270,7 +270,7 @@ ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 		HandleStructChangeFromGridNo(&actor, baseGrid);
 		STRUCTURE* const base = FindStructure(baseGrid, STRUCTURE_OPENABLE);
 		if ((wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base)) &&
-			((base->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen)
+			(StructureStandsOpen(base) != FALSE) == desiredOpen)
 		{
 			resultingBase = base;
 			return ImmediateDoorOpenCloseResult::Applied;

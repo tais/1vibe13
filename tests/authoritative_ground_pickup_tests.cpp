@@ -1119,6 +1119,22 @@ int main(int argc, char** argv)
 			CHECK(holds() == Contents::None, "nor of anything in a closed one");
 			furnish(Table);
 			CHECK(holds() == Contents::None, "and a table is no crate");
+			// Neither picture of a few crates has the open flag: the second is the open one.
+			{
+				DB_STRUCTURE pictures[] = {*shapeRef.pDBStructure, *shapeRef.pDBStructure};
+				DB_STRUCTURE_REF pair[] = {shapeRef, shapeRef};
+				for (int open = 0; open < 2; ++open)
+				{
+					pictures[open].fFlags = STRUCTURE_GENERIC | STRUCTURE_OPENABLE;
+					pictures[open].bPartnerDelta = open ? -1 : 1;
+					pair[open].pDBStructure = &pictures[open];
+				}
+				furnish(Crate);
+				furniture.pDBStructureRef = &pair[0];
+				CHECK(!prepared(item) && holds() == Contents::None, "a closed one of those keeps its secret too");
+				furniture.pDBStructureRef = &pair[1];
+				CHECK(prepared(item) && holds() == Contents::Takeable, "and shows it once it stands open");
+			}
 			furnish(Crate | STRUCTURE_OPEN);
 			CHECK(prepared(item) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item),
 				"and gives it");

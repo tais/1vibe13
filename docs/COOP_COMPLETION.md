@@ -14305,6 +14305,12 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
 
+**The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
+player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3
+are the same. Of such a pair the second picture now counts as the open one, on the server and on every client
+(`StructureStandsOpen`). Tests: `native_coop_move_preflight`, `authoritative_ground_pickup`,
+`static_presentation_world_lifecycle`. The way itself (crate, remote, statue, tunnel, palace) has not been walked yet.
+
 **Six walls the campaign review found.** Written and tested by unit tests only; none has been seen on the installed game.
 - A Meanwhile scene that came up while somebody's shot was in the air held the very frames that end the shot, and its Skip
   waited for that end. The scene now waits for the shot (`DeferDedicatedCoopMeanwhile`). If that shot begins a fight, the

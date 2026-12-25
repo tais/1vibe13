@@ -529,6 +529,10 @@ void TestProductionStaticGeometryReplay()
 				"opened by the authority it shows open, and a crate this map does not have is left out");
 			Check(shows({{grid, 8, false, true}}) == 40 && (box->pStructureData->fFlags & STRUCTURE_OPEN) == 0,
 				"and closed again");
+			definitions[1].fFlags &= ~STRUCTURE_OPEN;
+			Check(shows({{grid, 8, true, true}}) == 41 && shows({{grid, 8, true, true}}) == 41 && shows({{grid, 8, false, true}}) == 40,
+				"a crate whose open picture lacks the flag does the same");
+			definitions[1].fFlags |= STRUCTURE_OPEN;
 			// A switch on a wall is thrown the same way.
 			TacticalDoorSnapshot lever{grid, 9, true};
 			lever.wallSwitch = true;

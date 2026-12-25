@@ -1855,11 +1855,25 @@ int main()
 			gusWorldRoomInfo = roomsBefore;
 		}
 
+		// A few crates of stock's maps have the open flag on neither picture, among them
+		// the one in O3 with the remote control of the statue: the second is the open one.
+		{
+			build(Kind, false);
+			stand(south);
+			const auto standsOpen = [&] { return node.pStructureData && StructureStandsOpen(node.pStructureData); };
+			CHECK(IsWorkingContainer(node.pStructureData) && !standsOpen() && !prepared(false) && prepared(true) && applied() &&
+				standsOpen() && !isOpen() && node.usIndex == 41 && IsJa2TacticalWorldIntegrityValid(),
+				"a crate whose pictures lack the open flag opens");
+			CHECK(!prepared(true) && prepared(false) && applied() && !standsOpen() && node.usIndex == 40 &&
+				IsJa2TacticalWorldIntegrityValid(), "once, and closes like any other");
+			build(Kind | STRUCTURE_OPEN, true);
+			CHECK(!IsWorkingContainer(node.pStructureData), "furniture that stands open in both pictures is no crate");
+		}
+
 		// What only looks like one. Nothing changes.
 		for (const auto& [kind, partnerOpens, reason] : {
 				std::make_tuple(Kind | STRUCTURE_SWITCH, true, "a switch is no crate"),
 				std::make_tuple(Kind | STRUCTURE_WALLNWINDOW, true, "nor is a window"),
-				std::make_tuple(Kind, false, "nor furniture whose other picture is just as closed"),
 				std::make_tuple(UINT32(STRUCTURE_GENERIC), true, "nor furniture that does not open")})
 		{
 			build(kind, partnerOpens);

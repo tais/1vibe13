@@ -1473,6 +1473,29 @@ STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTU
 	return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );
 }
 
+// The two pictures of a crate or a switch, one after the other, with the open flag on neither.
+static BOOLEAN PairWithoutOpenFlag( const DB_STRUCTURE * pDBStructure, const DB_STRUCTURE * pPartner )
+{
+	return( pPartner != NULL && ( ( pDBStructure->fFlags | pPartner->fFlags ) & ( STRUCTURE_OPEN | STRUCTURE_WALLSTUFF ) ) == 0 &&
+		pPartner->bPartnerDelta == -pDBStructure->bPartnerDelta );
+}
+
+BOOLEAN StructureStandsOpen( const STRUCTURE * pStructure )
+{
+	if ( pStructure->fFlags & STRUCTURE_OPEN )
+	{
+		return( TRUE );
+	}
+	if ( ( pStructure->fFlags & STRUCTURE_OPENABLE ) == 0 ||
+		pStructure->pDBStructureRef == NULL || pStructure->pDBStructureRef->pDBStructure == NULL )
+	{
+		return( FALSE );
+	}
+	const DB_STRUCTURE * pDBStructure = pStructure->pDBStructureRef->pDBStructure;
+	return( pDBStructure->bPartnerDelta < 0 &&
+		PairWithoutOpenFlag( pDBStructure, ( pStructure->pDBStructureRef + pDBStructure->bPartnerDelta )->pDBStructure ) );
+}
+
 // One piece of the wanted kind, and nothing of the others, that stock's click opens and closes.
 static BOOLEAN OpensWithAClick( const STRUCTURE * pStructure, UINT32 fKind, UINT32 fOtherKinds )
 {
@@ -1491,7 +1514,8 @@ static BOOLEAN OpensWithAClick( const STRUCTURE * pStructure, UINT32 fKind, UINT
 	}
 	const DB_STRUCTURE * pPartner = ( pStructure->pDBStructureRef + bPartnerDelta )->pDBStructure;
 	// Stock opens the first openable piece it finds on the tile.
-	return( pPartner != NULL && ( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&
+	return( pPartner != NULL && ( ( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 ||
+		PairWithoutOpenFlag( pStructure->pDBStructureRef->pDBStructure, pPartner ) ) &&
 		FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );
 }
 

@@ -1807,7 +1807,7 @@ namespace
 		{
 			if ((box->fFlags & STRUCTURE_ANYDOOR) != 0 ||
 				box->sCubeOffset != (level ? STRUCTURE_ON_ROOF : STRUCTURE_ON_GROUND)) continue;
-			return (box->fFlags & STRUCTURE_SWITCH) == 0 && (box->fFlags & STRUCTURE_OPEN) != 0 ?
+			return (box->fFlags & STRUCTURE_SWITCH) == 0 && StructureStandsOpen(box) ?
 				ItemTileContainer::Open : ItemTileContainer::Closed;
 		}
 		return ItemTileContainer::None;
@@ -3573,7 +3573,7 @@ namespace
 			(resolvedStructure->fFlags & STRUCTURE_BASE_TILE) == 0 ||
 			(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0) ||
 			(resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0 ||
-			(resolvedStructure->fFlags & STRUCTURE_OPEN) != 0 ||
+			StructureStandsOpen(resolvedStructure) ||
 			resolvedStructure->sCubeOffset != STRUCTURE_ON_GROUND ||
 			!FindLevelNodeBasedOnStructure(command.object.grid, resolvedStructure) ||
 			(FindLevelNodeBasedOnStructure(command.object.grid, resolvedStructure)->uiFlags & LEVELNODE_ANIMATION) != 0 ||
@@ -3599,7 +3599,7 @@ namespace
 		const STRUCTURE& structure,
 		TacticalWorldObjectOperation operation) noexcept
 	{
-		const bool open = (structure.fFlags & STRUCTURE_OPEN) != 0;
+		const bool open = StructureStandsOpen(&structure) != FALSE;
 		const STRUCTURE* base = FindBaseStructure(
 			const_cast<STRUCTURE*>(&structure));
 		const DOOR* door = base ? FindDoorInfoAtGridNo(base->sGridNo) : nullptr;
@@ -6843,7 +6843,7 @@ DedicatedCoopApproach PrepareDedicatedCoopDoorApproach(
 		return DedicatedCoopApproach::Refused;
 	TacticalActor* const liveActor = ResolveLiveCommandActor(actor);
 	STRUCTURE* const liveStructure = ResolveLiveWorldObject(object);
-	if (!liveActor || !liveStructure || ((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||
+	if (!liveActor || !liveStructure || (StructureStandsOpen(liveStructure) != FALSE) == desiredOpen ||
 		((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&
 			!((IsWorkingContainer(liveStructure) || IsWorkingSwitch(liveStructure)) &&
 				IsContainerVisibleToPlayerTeam(*liveStructure))))
@@ -8338,7 +8338,7 @@ TryDispatchSystemPathWorldObjectInteractionCommandNow(
 		TacticalWorldObjectId{objectGrid, structureId});
 	if (!structure) return InvalidCommandDomainResult();
 	const TacticalWorldObjectOperation operation =
-		(structure->fFlags & STRUCTURE_OPEN) != 0
+		StructureStandsOpen(structure)
 			? TacticalWorldObjectOperation::Close
 			: TacticalWorldObjectOperation::Open;
 	SystemWorldObjectInteractionCommand command{};
@@ -8386,7 +8386,7 @@ TryDispatchSystemPendingWorldObjectInteractionCommandNow(
 		TacticalWorldObjectId{objectGrid, structureId});
 	if (!structure) return InvalidCommandDomainResult();
 	const TacticalWorldObjectOperation operation =
-		(structure->fFlags & STRUCTURE_OPEN) != 0
+		StructureStandsOpen(structure)
 			? TacticalWorldObjectOperation::Close
 			: TacticalWorldObjectOperation::Open;
 	SystemWorldObjectInteractionCommand command{};

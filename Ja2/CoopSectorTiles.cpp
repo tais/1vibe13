@@ -17,7 +17,7 @@ using CoopSession::CoopSectorLayer;
 INT8 StepToShutPicture(const LEVELNODE& node) noexcept
 {
 	const STRUCTURE* const piece = node.pStructureData;
-	return (IsWorkingContainer(piece) || IsWorkingSwitch(piece)) && (piece->fFlags & STRUCTURE_OPEN) != 0 ?
+	return (IsWorkingContainer(piece) || IsWorkingSwitch(piece)) && StructureStandsOpen(piece) ?
 		piece->pDBStructureRef->pDBStructure->bPartnerDelta : INT8{0};
 }
 }
