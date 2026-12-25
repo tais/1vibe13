@@ -6752,7 +6752,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
 	// Stock's plain arrow over a message box (11.24, 11.25).
-	if (TacticalBoxShown() || CampaignBoxDrawn || CoopClientGamePaused() || CoopClientMilitiaMenuUp()) return input;
+	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
+	if (CoopClientGamePaused() || CoopClientMilitiaMenuUp()) return input;
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;

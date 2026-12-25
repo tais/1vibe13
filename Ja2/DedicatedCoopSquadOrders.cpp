@@ -277,8 +277,9 @@ void ServeWaiting(const CoopBookView& view)
 	{
 		if (one.player != view.player) { kept.push_back(one); continue; }
 		TacticalActor* const merc = view.tactical && one.world == view.worldGeneration ? OwnMerc(view, one.merc) : nullptr;
-		// Another order, or somebody moved them: this one is over, and nobody needs to hear it.
-		if (!merc || host->ownOrders(one.merc) != one.ownOrders || merc->position().gridNo() != one.stood) continue;
+		// Another order, turns that began, or somebody moved them: this one is over, and
+		// nobody needs to hear it.
+		if (!merc || IsJa2TacticalTurnBasedCombat() || host->ownOrders(one.merc) != one.ownOrders || merc->position().gridNo() != one.stood) continue;
 		if (now < one.next) { kept.push_back(one); continue; }
 		const Reason reason = mayAct ? host->orderOneOfMany(one.player, one.merc,
 			MoveTacticalIntent{one.tile, one.movement, false, false}) : Reason::NoPath;
