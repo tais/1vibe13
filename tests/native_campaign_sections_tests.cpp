@@ -13,6 +13,7 @@
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "history.h"
+#include "laptop.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
 #include "Merc Hiring.h"
@@ -118,6 +119,8 @@ void Campaign()
 	gConditionsForMercAvailability[0].ProfilId = 40; gConditionsForMercAvailability[0].usMoneyPaid = 5000;
 	LaptopSaveInfo.iCurrentBalance = 34567; LaptopSaveInfo.gubPlayersMercAccountStatus = 1;
 	LaptopSaveInfo.gubLastMercIndex = 6; LaptopSaveInfo.iIMPIndex = 51;
+	InitBookMarkList();
+	SetBookMark(AIM_BOOKMARK); SetBookMark(MERC_BOOKMARK);
 	for (unsigned i = 0; i < NUM_PROFILES; ++i)
 	{
 		MERCPROFILESTRUCT& profile = gMercProfiles[i];

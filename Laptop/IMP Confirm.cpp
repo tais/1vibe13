@@ -44,7 +44,6 @@
 #include "ImpPageResourceOwner.h"
 #include "ImpCharacter.h"
 #include "LaptopGate.h"
-#include "Text.h"
 
 // Changed by ADB (rev 1513) to resolve IMPs created prior to structural changes
 //#define IMP_FILENAME_SUFFIX ".dat"
@@ -359,7 +358,7 @@ static void ImpHireRefused( LaptopAnswer answer )
 	if( answer == LaptopAnswer::NoMoney )
 		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[3], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
 	else if( answer == LaptopAnswer::TeamFull )
-		DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, AimPopUpText[ AIM_MEMBER_ALREADY_HAVE_MAX_MERCS ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[5], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
 	else
 		gLaptopGate.orders->explain( answer );
 }
