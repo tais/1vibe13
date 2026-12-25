@@ -311,10 +311,12 @@ void TestInvalidInputsPreserveOutput()
 
 	const auto orphanedQueued = Receipt(
 		12, 42, ReceiptStatus::Queued, ReceiptReason::None);
-	auto abandoned = original;
+	auto abandoned = original, idle = original;
 	CHECK(BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
+			FeedbackInput{12, 0, false, {}}, idle) &&
+		BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
 			FeedbackInput{12, 0, true, orphanedQueued}, abandoned) &&
-		abandoned.feedback.state == FeedbackState::None && abandoned.textLength == 0,
+		abandoned.feedback.state == FeedbackState::None && abandoned == idle,
 		"an order under way that nobody waits for any more says nothing and breaks nothing");
 
 	CHECK(!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
@@ -337,7 +339,7 @@ void TestInvalidInputsPreserveOutput()
 	classified.commandId = 88;
 	const Feedback classifiedOriginal = classified;
 	CHECK(!ClassifyFullEngineCoopClientPresentationCommandFeedback(
-			FeedbackInput{12, 0, true, orphanedQueued}, classified) &&
+			FeedbackInput{12, 42, true, terminal}, classified) &&
 		classified == classifiedOriginal,
 		"the standalone classifier is independently transactional");
 }
@@ -471,7 +473,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
 	CHECK(checked == 5 * (26 + 15) && shown == 11 + 6 && exact,
-		"exactly the sixteen actionable refusals give a line, in the strip's words, marked by session, world and command");
+		"exactly the seventeen actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");
