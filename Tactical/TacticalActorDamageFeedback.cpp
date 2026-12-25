@@ -471,9 +471,7 @@ void TacticalActorDamageFeedback::applyExplosionHit(
 			case 7:
 			case 8:
 				// 3 of 10 - fall forward
-				(void)TacticalActorCombatReactions::
-					beginFall(*pSoldier);
-				TacticalActorAnimationTransitions::initializeAnimation(*pSoldier,  FALLFORWARD_FROMHIT_STAND, 0, FALSE );
+				(void)TacticalActorCombatReactions::fallForward(*pSoldier, FALLFORWARD_FROMHIT_STAND);
 				break;
 			case 9:
 				// 1 of 10 - still standing
@@ -513,9 +511,7 @@ void TacticalActorDamageFeedback::applyExplosionHit(
 				}
 				else
 				{
-					(void)TacticalActorCombatReactions::
-						beginFall(*pSoldier);
-					TacticalActorAnimationTransitions::initializeAnimation(*pSoldier,  FALLFORWARD_FROMHIT_STAND, 0, FALSE );
+					(void)TacticalActorCombatReactions::fallForward(*pSoldier, FALLFORWARD_FROMHIT_STAND);
 				}
 				break;
 			case 9:
@@ -557,9 +553,7 @@ void TacticalActorDamageFeedback::applyExplosionHit(
 		{
 			if ( gAnimControl[pSoldier->animationPlayback().state()].ubEndHeight == ANIM_STAND )
 			{
-				(void)TacticalActorCombatReactions::
-					beginFall(*pSoldier);
-				TacticalActorAnimationTransitions::initializeAnimation(*pSoldier,  FALLFORWARD_FROMHIT_STAND, 0, FALSE );
+				(void)TacticalActorCombatReactions::fallForward(*pSoldier, FALLFORWARD_FROMHIT_STAND);
 			}
 			else
 			{
@@ -723,9 +717,7 @@ void TacticalActorDamageFeedback::applyVehicleHit(
 		{
 			(void)TacticalActorOrientation::setDirection(*pSoldier, bDirection );
 			(void)TacticalActorOrientation::setDesiredDirection(*pSoldier, pSoldier->position().direction() );
-			(void)TacticalActorCombatReactions::
-				beginFall(*pSoldier);
-			TacticalActorAnimationTransitions::initializeAnimation(*pSoldier,  FALLFORWARD_FROMHIT_STAND, 0, FALSE );
+			(void)TacticalActorCombatReactions::fallForward(*pSoldier, FALLFORWARD_FROMHIT_STAND);
 		}
 		else
 		{

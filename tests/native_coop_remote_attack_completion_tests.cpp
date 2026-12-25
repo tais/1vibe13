@@ -821,6 +821,21 @@ int main(int argc, char** argv)
             "reused native actor slot fails closed without fallback or a second attack");
         --shooter.identity().incarnation();
         state.reset();
+        // A recruit whose own blast hurts their group leaves the team with it, mid-attack.
+        for (const bool fired : {false, true})
+        {
+            CHECK(BeginDedicatedCoopAttack(30, shooter), "a recruit's attack starts");
+            if (fired) RecordDedicatedCoopAttackAmmunitionUse(shooter, 5);
+            shooter.roster().active() = FALSE;
+            gusSelectedSoldier = NOBODY;
+            CHECK(BeginJa2TacticalCombatAction(), "their round is out");
+            (void)ReduceAttackBusyCount();
+            CHECK(!state.failure() && !DedicatedCoopAttackPending() && CaptureDedicatedCoopAttackOutcome(30, 1, id) ==
+                (fired ? Outcome::Completed : Outcome::Interrupted) && ReleaseDedicatedCoopAttack(30, 1, id),
+                "a merc who is taken off the team ends the attack, not the server");
+            shooter.roster().active() = TRUE;
+            gusSelectedSoldier = SoldierID{0};
+        }
         CHECK(BeginDedicatedCoopAttack(3, shooter), "fresh test context starts the stale-world control");
         NotifyJa2TacticalWorldLoaded(2);
         CHECK(BeginJa2TacticalCombatAction(), "stale-world control owns the completion callback");
