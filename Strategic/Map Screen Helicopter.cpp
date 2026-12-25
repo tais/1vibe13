@@ -1108,6 +1108,12 @@ INT32 GetCostOfPassageForHelicopter( INT16 sX, INT16 sY )
 
 void SkyriderDestroyed( void )
 {
+	// the end of the crash's sound calls this again, when there is no helicopter left to look up
+	if( fHelicopterDestroyed )
+	{
+		return;
+	}
+
 	// remove any arrival events for the helicopter's group
 	DeleteStrategicEvent( EVENT_GROUP_ARRIVAL, pVehicleList[ iHelicopterVehicleId ].ubMovementGroup );
 

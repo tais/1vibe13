@@ -85,10 +85,9 @@ using CoopSession::CoopVehicleQuestionKind;
 using CoopSession::CoopVehicleRefusal;
 using CoopSession::CoopVehicleSector;
 
-int failures = 0, LastLine = 0;
+int failures = 0;
 void Check(int line, bool passed, const char* what)
 {
-	LastLine = line;
 	if (passed) return;
 	++failures;
 	std::printf("FAIL %d: %s\n", line, what);
@@ -480,6 +479,34 @@ int Debt()
 	return 0;
 }
 
+// Shot down on the way, with a merc of each player aboard and one who stayed at home.
+int ShotDown()
+{
+	auto& merc = Merc(0, FIRST_SQUAD, 13, 2);
+	auto& other = Merc(1, AnotherSquad, 13, 2);
+	auto& home = Merc(2, AnotherSquad, 13, 2);
+	const auto id = GetJa2TacticalEntityId(merc), otherId = GetJa2TacticalEntityId(other);
+	const INT32 helicopter = Skyrider();
+	const auto vehicle = static_cast<std::uint8_t>(helicopter);
+	CHECK(BoardDedicatedCoopVehicle(id, vehicle) == CoopVehicleRefusal::None && BoardDedicatedCoopVehicle(otherId, vehicle) == CoopVehicleRefusal::None,
+		"both climb in");
+	bool stale = false;
+	CHECK(FlyDedicatedCoopHelicopter({{13, 2}, {13, 1}}, stale) == CoopVehicleRefusal::None && fHelicopterIsAirBorne, "off he goes");
+	if (failures) return 1;
+	APBPConstants[AP_MAXIMUM] = 100; APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4; APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
+	SkyriderDestroyed();
+	CHECK(!merc.vitals().health() && !other.vitals().health() && merc.assignment().current() == ASSIGNMENT_DEAD &&
+		other.assignment().current() == ASSIGNMENT_DEAD, "nobody aboard survives");
+	CHECK(home.vitals().health() == 100 && home.assignment().current() == AnotherSquad, "whoever stayed at home does");
+	const auto page = Page();
+	CHECK(!page->helicopter.owned && page->vehicles.empty() && !page->carrying(id) && !page->carrying(otherId), "the page knows no helicopter and no riders");
+	CHECK(GetPendingNewScreen() == NO_PENDING_SCREEN, "nothing waits for a click");
+	iTotalHeliDistanceSinceRefuel = 5;
+	SkyriderDestroyed();
+	CHECK(iTotalHeliDistanceSinceRefuel == 5, "the end of the crash's sound is no second crash");
+	return 0;
+}
+
 int Questions()
 {
 	auto& merc = Merc(0, FIRST_SQUAD, 14, 2);
@@ -538,48 +565,12 @@ int Questions()
 }
 }
 
-// TEMPORARY: where it crashes on the build machine.
-#ifdef __linux__
-#include <csignal>
-#include <dlfcn.h>
-#include <execinfo.h>
-#include <string>
-#include <unistd.h>
-static void Crashed(int)
-{
-	void* at[48];
-	const int count = backtrace(at, 48);
-	std::string command = "addr2line -f -C -p -e /proc/" + std::to_string(getpid()) + "/exe";
-	for (int frame = 0; frame < count; ++frame)
-	{
-		Dl_info info{};
-		if (!dladdr(at[frame], &info)) continue;
-		char text[32];
-		std::snprintf(text, sizeof(text), " %#zx", std::size_t(static_cast<char*>(at[frame]) - static_cast<char*>(info.dli_fbase)));
-		command += text;
-	}
-	std::printf("CRASH after line %d\n", LastLine);
-	(void)std::system(command.c_str());
-	_exit(3);
-}
-static void WatchCrashes()
-{
-	static char stack[1 << 16];
-	stack_t other{}; other.ss_sp = stack; other.ss_size = sizeof(stack);
-	sigaltstack(&other, nullptr);
-	struct sigaction action{}; action.sa_handler = Crashed; action.sa_flags = SA_ONSTACK;
-	sigaction(SIGSEGV, &action, nullptr);
-}
-#else
-static void WatchCrashes() {}
-#endif
-
 int main(int argc, char** argv)
 {
-	WatchCrashes();
 	const auto option = [=](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
-	const bool flight = option("--flight"), debt = option("--debt"), questions = option("--questions"), sector = option("--sector");
-	if (argc > 2 || (argc == 2 && !flight && !debt && !questions && !sector)) return 2;
+	const bool flight = option("--flight"), debt = option("--debt"), questions = option("--questions"), sector = option("--sector"),
+		shotDown = option("--shot-down");
+	if (argc > 2 || (argc == 2 && !flight && !debt && !questions && !sector && !shotDown)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261225) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -629,7 +620,7 @@ int main(int argc, char** argv)
 	InitAllVehicles();
 	InitSquads();
 	uiExternalStaticNPCFaces.assign(2, 0);   // Skyrider's and Waldo's, made when a campaign starts
-	const int result = flight ? Flight() : debt ? Debt() : questions ? Questions() : sector ? InSector() : OnTheRoad();
+	const int result = flight ? Flight() : debt ? Debt() : questions ? Questions() : sector ? InSector() : shotDown ? ShotDown() : OnTheRoad();
 	GetJa2CampaignEventQueue().clear();
 	gpWorldLevelData = nullptr;
 	if (!failures) std::printf("co-op vehicles passed\n");

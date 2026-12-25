@@ -20139,7 +20139,8 @@ string(REGEX MATCHALL "TacticalCommandAuthorityPolicy::DedicatedCoop"
   "${dedicated_live_aimed_host_translate_slice}")
 list(LENGTH dedicated_live_host_authority_markers
   dedicated_live_host_authority_marker_count)
-if(NOT dedicated_live_host_authority_marker_count EQUAL 6)
+# Six command shapes, and the driver's order to move, which goes to the vehicle.
+if(NOT dedicated_live_host_authority_marker_count EQUAL 7)
   message(FATAL_ERROR
     "Dedicated host must mark every translated authority-bearing command")
 endif()
