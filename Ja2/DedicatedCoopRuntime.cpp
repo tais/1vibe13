@@ -32,6 +32,7 @@
 #include "DedicatedCampaignSaveBridge.h"
 #include "DedicatedCoopMissionBootstrap.h"
 #include "DedicatedCoopExitGrid.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
@@ -161,6 +162,8 @@ constexpr auto AutoBandageStallLimit = std::chrono::seconds(120);
 constexpr auto SceneStallLimit = std::chrono::seconds(15);
 // A return to the map waits so long for somebody of a script with a gift.
 constexpr auto NpcGiftPatience = std::chrono::seconds(20);
+// How long somebody who leaves a sector the others stay in waits for quiet.
+constexpr auto SectorLeavePatience = std::chrono::seconds(20);
 
 // The stock tactical clock: compression is forced to 1x on the game screen; a
 // pause lock (a native modal sequence) is never overridden.
@@ -1493,6 +1496,7 @@ struct DedicatedCoopRuntime::Impl
 	{
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
+		SetDedicatedCoopSectorExitBusy(returnToMapRequested || retreatPending || sectorLeavePending || autoBandageRunning);
 		// Answered even when nothing may run now: the player's next order waits for it.
 		const bool mayRun = !selfRetirementActive &&
 			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count;
@@ -2073,6 +2077,79 @@ struct DedicatedCoopRuntime::Impl
 		if (!submitted) nobodyTurn = {}; // something is still being settled: look again
 	}
 
+	// The accepted OK of a player's exit menu (DedicatedCoopSectorExit.h): out of a
+	// battle, out of a quiet sector the others stay in, or everybody's way out.
+	void adoptSectorLeave() noexcept
+	{
+		DedicatedCoopExitGridPlan plan;
+		if (!TakeDedicatedCoopSectorLeave(plan)) return;
+		if (returnToMapRequested || retreatPending || sectorLeavePending ||
+			plan.retreat != (starterMission == StarterMissionState::Playable))
+		{
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", L"Nobody left the sector: something changed first.");
+			return;
+		}
+		const bool edge = plan.edge != NoDedicatedCoopEdge;
+		if (plan.retreat)
+		{
+			retreat = plan; retreatPending = true; retreatWaitLogged = false;
+			std::printf("[dedicated] retreat accepted to (%u,%u) across edge %u, %u minute(s), %zu mercs, %zu down\n",
+				unsigned(plan.x), unsigned(plan.y), unsigned(plan.edge), unsigned(plan.edgeMinutes), plan.memberCount,
+				plan.downCount);
+		}
+		else if (plan.keepWorld)
+		{
+			sectorLeave = plan; sectorLeavePending = true; sectorLeaveSince = Clock::now();
+			std::printf("[dedicated] sector exit accepted to (%u,%u,%u), %zu mercs, alone=%u; the sector stays loaded\n",
+				unsigned(plan.x), unsigned(plan.y), unsigned(plan.z), plan.memberCount, unsigned(plan.alone));
+		}
+		else
+		{
+			exitGrid = plan; exitGridPending = true; returnToMapRequested = true; returnWaitLogged = false;
+			if (edge)
+				std::printf("[dedicated] map-edge exit accepted to (%u,%u) across edge %u, %u minute(s), %zu mercs, %s\n",
+					unsigned(plan.x), unsigned(plan.y), unsigned(plan.edge), unsigned(plan.edgeMinutes), plan.memberCount,
+					plan.edgeTravel ? "travel" : "enter");
+			else
+				std::printf("[dedicated] exit-grid traversal accepted to (%u,%u,%u) grid %d with %zu mercs\n",
+					unsigned(plan.x), unsigned(plan.y), unsigned(plan.z), plan.destinationGrid, plan.memberCount);
+		}
+		std::fflush(stdout);
+	}
+
+	// Somebody leaves a quiet sector the others stay in. The sector and its clock go on;
+	// only no order may be half done when they go.
+	void runSectorLeave() noexcept
+	{
+		const auto drop = [this](const char* reason, const CHAR16* told) noexcept {
+			sectorLeavePending = false;
+			std::printf("[dedicated] sector exit abandoned: %s\n", reason);
+			std::fflush(stdout);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", told);
+		};
+		if (returnToMapRequested)
+			return drop("everybody goes back to the map", L"Nobody left alone: everybody goes back to the map.");
+		const auto field = captureSecuredSectorEvidence();
+		if (field.combatActive || field.enemyInSector || field.enemiesRemaining)
+			return drop("enemies are here", L"Nobody left the sector: enemies are here.");
+		if (field.tacticalActionsPending || field.interruptPending || field.bulletsPending || field.explosionsPending ||
+			field.dialogueActive || field.dialogueQueued || field.autoBandageActive || field.boxingActive ||
+			field.meanwhileActive || field.meanwhilePending || field.uiTransitionPending || !campaignAnswersSent() || !ordersSettled())
+		{
+			if (Clock::now() - sectorLeaveSince >= SectorLeavePatience)
+				drop("somebody was busy for too long", L"Nobody left the sector: somebody is still busy. Try again.");
+			return;
+		}
+		const auto code = ApplyDedicatedCoopSectorLeave(sectorLeave);
+		if (code != DedicatedCoopExitGridCode::Planned)
+			return drop("the squad moved before leaving", L"Nobody left the sector: somebody in the squad moved first.");
+		sectorLeavePending = false;
+		std::printf("[dedicated] left for (%u,%u,%u), %s; the sector stays loaded for the others\n",
+			unsigned(sectorLeave.x), unsigned(sectorLeave.y), unsigned(sectorLeave.z),
+			sectorLeave.edgeTravel ? "on the road" : "already there");
+		std::fflush(stdout);
+	}
+
 	// An accepted retreat (RetreatFromSector). Waits, within the players' turn
 	// it was ordered in, until nothing moves and every result is delivered; then
 	// stock takes the squad off the field. Others fight on. When nobody is left
@@ -2134,6 +2211,9 @@ struct DedicatedCoopRuntime::Impl
 				return true;
 			}
 			settleHideoutSurface();
+			// Not over the map: they stand in the next sector already, and it opens as
+			// soon as this one is put away, as stock walks on into it.
+			if (!retreat.edgeTravel) { exitGrid = retreat; exitGridPending = true; exitGridArrived = true; }
 			holdAdmissionAfterWorldDrain = true;
 			(void)beginWorldDrain();
 			return true;
@@ -3854,6 +3934,12 @@ struct DedicatedCoopRuntime::Impl
 	// An accepted retreat out of the loaded battle (runBattleRetreat).
 	DedicatedCoopExitGridPlan retreat{};
 	bool retreatPending = false, retreatWaitLogged = false;
+	// `exitGrid` is there already: the last ones out of a battle, next door at once.
+	bool exitGridArrived = false;
+	// Somebody on the way out of a quiet sector that stays loaded (runSectorLeave).
+	DedicatedCoopExitGridPlan sectorLeave{};
+	bool sectorLeavePending = false;
+	Clock::time_point sectorLeaveSince{};
 	// Stock auto-bandage (5.6) started by a player's AutoBandage action: ended
 	// at stock's completion, by StopAutoBandage, or after AutoBandageStallLimit.
 	bool autoBandageRunning = false;
@@ -4823,6 +4909,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 	if (impl_->starterMission == StarterMissionState::Playable)
 	{
+		impl_->adoptSectorLeave();
 		if (impl_->retreatPending && impl_->runBattleRetreat()) return;
 		const DedicatedCoopPostCombatReturnEvidence evidence =
 			impl_->captureSecuredSectorEvidence();
@@ -4947,6 +5034,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 					static_cast<unsigned>(code));
 			std::fflush(stdout);
 		}
+		impl_->adoptSectorLeave();
+		if (impl_->sectorLeavePending) impl_->runSectorLeave();
 		const DedicatedCoopPostCombatReturnEvidence evidence =
 			impl_->captureSecuredSectorEvidence();
 		const DedicatedCoopPeacefulTacticalStep step =
@@ -5102,6 +5191,17 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		{
 			impl_->exitGridPending = false;
 			impl_->hideoutTraversal = false;
+			if (std::exchange(impl_->exitGridArrived, false))
+			{
+				// The last ones out of a battle, through an exit grid or right next door.
+				const auto entered = enterSector(DedicatedCoopTravellersGroup(impl_->exitGrid));
+				std::printf("[dedicated] the last ones out of the battle walk on: result=%u\n", unsigned(entered));
+				std::fflush(stdout);
+				return;
+			}
+			// Whoever leaves alone, or without the unconscious, is a squad of their own.
+			if (!SeparateDedicatedCoopTravellers(impl_->exitGrid))
+				std::printf("[dedicated] no free squad for whoever leaves\n");
 			const DedicatedCoopExitGridPlan& plan = impl_->exitGrid;
 			const bool edge = plan.edge != NoDedicatedCoopEdge;
 			if (edge && plan.edgeTravel)

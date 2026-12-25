@@ -30,6 +30,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMessageLog.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTacticalPreview.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopExitGrid.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSectorExit.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopExitGrids.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopRevealedRooms.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopLamps.cpp"
