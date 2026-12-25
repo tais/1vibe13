@@ -115,7 +115,8 @@ vfs::OS::CIterateDirectory::CIterateDirectory(vfs::Path const& sPath, vfs::Strin
 		VFS_THROW(_BS(L"Error accessing path [") << (sPath+searchPattern) << L"],  error code : " << error << _BS::wget);
 	}
 #else
-	count = scandir(vfs::String::as_utf8(sPath()).c_str(),&files,NULL,NULL);
+	folder = vfs::String::as_utf8(sPath());
+	count = scandir(folder.c_str(),&files,NULL,NULL);
 	if(count == -1)
 	{
 		vfs::String err = strerror(errno);
@@ -131,6 +132,11 @@ vfs::OS::CIterateDirectory::~CIterateDirectory()
 #ifdef WIN32
 	FindClose(fSearchHandle);
 #else
+	for(int entry = 0; entry < count; ++entry)
+	{
+		free(files[entry]);
+	}
+	free(files);
 #endif
 }
 
@@ -169,7 +175,15 @@ bool vfs::OS::CIterateDirectory::nextFile(vfs::String &fileName, CIterateDirecto
 	{
 		struct dirent* entry = files[current_pos];
 		fileName = vfs::String(entry->d_name);
-		attrib = (entry->d_type == DT_DIR) ? CIterateDirectory::FA_DIRECTORY : CIterateDirectory::FA_FILE;
+		bool isDirectory = entry->d_type == DT_DIR;
+		if(entry->d_type == DT_UNKNOWN)
+		{
+			// Some file systems leave the type out. Then the entry itself is asked.
+			struct stat status;
+			isDirectory = ::lstat((folder + "/" + entry->d_name).c_str(), &status) == 0 &&
+				S_ISDIR(status.st_mode);
+		}
+		attrib = isDirectory ? CIterateDirectory::FA_DIRECTORY : CIterateDirectory::FA_FILE;
 		current_pos++;
 		return true;
 	}
