@@ -125,7 +125,7 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 // explicitly marked exclusive are omitted from both sets: bfVFS stops at the
 // private writable profile for those reserved runtime/cache namespaces, so
 // lower installed bytes are not effective content. Files the operating system
-// drops into folders by itself (.DS_Store, Thumbs.db, desktop.ini, ._*) are
+// drops into folders by itself (.DS_Store, Thumbs.db, desktop.ini, .directory, ._*) are
 // omitted in every folder. Excluded occurrences still undergo path validation
 // and count toward resource bounds. The VFS/profile graph must be quiescent for
 // the duration.

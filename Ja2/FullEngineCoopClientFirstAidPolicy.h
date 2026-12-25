@@ -18,7 +18,7 @@ enum class FullEngineCoopClientFirstAidRefusal : std::uint8_t
 	NoMedicalSkill = 2, // pMessageStrings[MSG_MERC_HAS_NO_MEDSKILL], the medic
 	NeedsRest = 3,      // not bleeding, below full life: gzLateLocalizedString[19], the patient
 	NoNeed = 4,         // not bleeding, at full life: TacticalStr[CANNOT_NO_NEED_FIRST_AID_STR], the patient
-	NoWay = 5,          // no tile beside the patient: stock says nothing
+	NoWay = 5,          // no tile beside the patient: TacticalStr[NO_PATH] (stock is silent here)
 	TooFewPoints = 6    // turn-based: TacticalStr[NOT_ENOUGH_APS_STR], no name
 };
 

@@ -2,6 +2,7 @@
 #include "CampaignApplicationPolicy.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "SoldierRepository.h"
 	#include "TacticalActor.h"
 	#include "TacticalActorStateFlags.h"
 	#include "Soldier Profile Constants.h"
@@ -396,34 +397,10 @@ void RadarRegionButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 
 
+static void RenderRadarOverlay( BOOLEAN fStaticPresentation );
+
 void RenderRadarScreen( )
 {
-	INT16 sRadarTLX, sRadarTLY;
-	INT16 sRadarBRX, sRadarBRY;
-	INT16 sRadarCX, sRadarCY;
-	INT32 iItemNumber = 0;
-
-	INT16	sX_S, sY_S;
-	INT16 sScreenCenterX, sScreenCenterY;
-	INT16 sDistToCenterY, sDistToCenterX;
-	INT16 sTopLeftWorldX, sTopLeftWorldY;
-	INT16 sTopRightWorldX, sTopRightWorldY;
-	INT16 sBottomLeftWorldX, sBottomLeftWorldY;
-	INT16 sBottomRightWorldX, sBottomRightWorldY;
-
-
-	TacticalActor						*pSoldier;
-
-	INT16	sXSoldPos, sYSoldPos, sXSoldScreen, sYSoldScreen, sXSoldRadar, sYSoldRadar;
-
-	UINT32										uiDestPitchBYTES;
-	UINT8											*pDestBuf;
-	PIXEL										usLineColor;
-	UINT32											cnt;
-	INT16											sHeight, sWidth, sX, sY;
-	INT32											iCounter = 0;
-
-
 	// create / destroy squad list regions as nessacary
 	CreateDestroyMouseRegionsForSquadList( );
 
@@ -464,6 +441,85 @@ void RenderRadarScreen( )
 	// FIRST DELETE WHAT'S THERE
 	// CHRISL:
 	RestoreExternBackgroundRect( gsRadarX, gsRadarY, RADAR_WINDOW_WIDTH + 1 , RADAR_WINDOW_HEIGHT + 1 );
+
+	// Cycle fFlash variable
+	if ( COUNTERDONE( RADAR_MAP_BLINK ) )
+	{
+		RESETCOUNTER( RADAR_MAP_BLINK );
+
+		gfRadarCurrentGuyFlash = !gfRadarCurrentGuyFlash;
+	}
+
+	RenderRadarOverlay( FALSE );
+}
+
+BOOLEAN RenderRadarScreenForStaticPresentation( INT16 sRadarX, INT16 sRadarY, BOOLEAN fNight, BOOLEAN fFlash )
+{
+	gsRadarX = sRadarX;
+	gsRadarY = sRadarY;
+	gfRadarCurrentGuyFlash = fFlash;
+
+	if ( fImageLoaded )
+	{
+		SetObjectHandleShade( gusRadarImage, fNight ? 1 : 0 );
+		BltVideoObjectFromIndex( FRAME_BUFFER, gusRadarImage, 0, gsRadarX, gsRadarY, VO_BLT_SRCTRANSPARENCY, NULL );
+	}
+	RenderRadarOverlay( TRUE );
+
+	return( fImageLoaded );
+}
+
+UINT32 GetRadarScreenBitmap( void )
+{
+	return( fImageLoaded ? gusRadarImage : 0 );
+}
+
+// The people the radar may show. The co-op client's copies of the server's
+// people are in the soldier slots, but in no list of this process.
+static UINT32 RadarSoldierCount( BOOLEAN fStaticPresentation )
+{
+	return( fStaticPresentation ? (UINT32)GetJa2SoldierRepository().capacity() : (UINT32)Ja2ActiveTacticalActorSlotCount() );
+}
+
+static TacticalActor* RadarSoldier( UINT32 uiSlot, BOOLEAN fStaticPresentation )
+{
+	if ( !fStaticPresentation )
+	{
+		return( ResolveJa2ActiveTacticalActorSlot( uiSlot ) );
+	}
+
+	TacticalActor *pSoldier = GetJa2SoldierRepository().resolve( uiSlot );
+	return( pSoldier != NULL && pSoldier->roster().active() && pSoldier->roster().inSector() ? pSoldier : NULL );
+}
+
+// The rectangle of the view and the dots, over a radar picture that is drawn.
+static void RenderRadarOverlay( BOOLEAN fStaticPresentation )
+{
+	INT16 sRadarTLX, sRadarTLY;
+	INT16 sRadarBRX, sRadarBRY;
+	INT16 sRadarCX, sRadarCY;
+	INT32 iItemNumber = 0;
+
+	INT16	sX_S, sY_S;
+	INT16 sScreenCenterX, sScreenCenterY;
+	INT16 sDistToCenterY, sDistToCenterX;
+	INT16 sTopLeftWorldX, sTopLeftWorldY;
+	INT16 sTopRightWorldX, sTopRightWorldY;
+	INT16 sBottomLeftWorldX, sBottomLeftWorldY;
+	INT16 sBottomRightWorldX, sBottomRightWorldY;
+
+
+	TacticalActor						*pSoldier;
+
+	INT16	sXSoldPos, sYSoldPos, sXSoldScreen, sYSoldScreen, sXSoldRadar, sYSoldRadar;
+
+	UINT32										uiDestPitchBYTES;
+	UINT8											*pDestBuf;
+	PIXEL										usLineColor;
+	UINT32											cnt;
+	INT16											sHeight, sWidth, sX, sY;
+	INT32											iCounter = 0;
+	const BOOLEAN									fMapScreen = !fStaticPresentation && ( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN );
 
 	// Determine scale factors
 
@@ -531,7 +587,7 @@ void RenderRadarScreen( )
 	// CHRISL:
 	SetClippingRegionAndImageWidth( uiDestPitchBYTES, gsRadarX, gsRadarY, ( gsRadarX + RADAR_WINDOW_WIDTH - 1 ), ( gsRadarY + RADAR_WINDOW_HEIGHT - 1 ) );
 
-	if( !( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) )
+	if( !fMapScreen )
 	{
 		// WANNE: Correct radar rectangle size if it is too large to fit in radar screen [2007-05-14]
 		if (fAllowRadarMovementHor == FALSE)
@@ -550,15 +606,7 @@ void RenderRadarScreen( )
 		RectangleDraw( TRUE, sRadarTLX, sRadarTLY, sRadarBRX, sRadarBRY - 1, usLineColor, pDestBuf );
 	}
 
-	// Cycle fFlash variable
-	if ( COUNTERDONE( RADAR_MAP_BLINK ) )
-	{
-		RESETCOUNTER( RADAR_MAP_BLINK );
-
-		gfRadarCurrentGuyFlash = !gfRadarCurrentGuyFlash;
-	}
-
-	if( ( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) && ( fShowMapInventoryPool == TRUE ) )
+	if( fMapScreen && ( fShowMapInventoryPool == TRUE ) )
 	{
 		INT32 iNumberOfItems = 0;
 
@@ -605,12 +653,12 @@ void RenderRadarScreen( )
 		}
 	}
 
-	if( !( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) )
+	if( !fMapScreen )
 	{
 		// RE-RENDER RADAR
-		for ( cnt = 0; cnt < Ja2ActiveTacticalActorSlotCount(); cnt++ )
+		for ( cnt = 0; cnt < RadarSoldierCount( fStaticPresentation ); cnt++ )
 		{
-			pSoldier = ResolveJa2ActiveTacticalActorSlot(cnt);
+			pSoldier = RadarSoldier( cnt, fStaticPresentation );
 
 			if ( pSoldier != NULL )
 			{
@@ -726,7 +774,7 @@ void RenderRadarScreen( )
 
 	UnLockVideoSurface( FRAME_BUFFER );
 	
-	if( ( guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN ) && ( fShowMapInventoryPool == TRUE ) )
+	if( fMapScreen && ( fShowMapInventoryPool == TRUE ) )
 	{
 		// CHRISL:
 		InvalidateRegion( gsRadarX, gsRadarY,
@@ -735,11 +783,36 @@ void RenderRadarScreen( )
 	}
 }
 
+static void WorldCenterFromRadarCoords( INT16 sRadarX, INT16 sRadarY, INT16 *psNewCenterWorldX, INT16 *psNewCenterWorldY );
+
 void AdjustWorldCenterFromRadarCoords( INT16 sRadarX, INT16 sRadarY )
+{
+	INT16 sNewCenterWorldX, sNewCenterWorldY;
+
+	WorldCenterFromRadarCoords( sRadarX, sRadarY, &sNewCenterWorldX, &sNewCenterWorldY );
+
+	SetRenderCenter( sNewCenterWorldX, sNewCenterWorldY );
+}
+
+BOOLEAN WorldCenterFromRadarPointForStaticPresentation( INT16 sMouseX, INT16 sMouseY, INT16 *psWorldX, INT16 *psWorldY )
+{
+	// A map that fits in the radar does not move, as RadarRegionButtonCallback has it.
+	if ( !fAllowRadarMovementHor && !fAllowRadarMovementVer )
+	{
+		return( FALSE );
+	}
+
+	WorldCenterFromRadarCoords(
+		fAllowRadarMovementHor ? (INT16)( sMouseX - gsRadarX - ( RADAR_WINDOW_WIDTH / 2 ) ) : 0,
+		fAllowRadarMovementVer ? (INT16)( sMouseY - gsRadarY - ( RADAR_WINDOW_HEIGHT / 2 ) ) : 0,
+		psWorldX, psWorldY );
+	return( TRUE );
+}
+
+static void WorldCenterFromRadarCoords( INT16 sRadarX, INT16 sRadarY, INT16 *psNewCenterWorldX, INT16 *psNewCenterWorldY )
 {
 	INT16 sScreenX, sScreenY;
 	INT16	sTempX_W, sTempY_W;
-	INT16 sNewCenterWorldX, sNewCenterWorldY;
 	INT16 sNumXSteps, sNumYSteps;
 
 	// Use radar scale values to get screen values, then convert ot map values, rounding to nearest middle tile
@@ -769,11 +842,8 @@ void AdjustWorldCenterFromRadarCoords( INT16 sRadarX, INT16 sRadarY )
 	FromScreenToCellCoordinates( sScreenX, sScreenY, &sTempX_W, &sTempY_W );
 
 	// Adjust these to world center
-	sNewCenterWorldX = (INT16)(gCenterWorldX + sTempX_W);
-	sNewCenterWorldY = (INT16)(gCenterWorldY + sTempY_W);
-
-	SetRenderCenter( sNewCenterWorldX, sNewCenterWorldY );
-
+	*psNewCenterWorldX = (INT16)(gCenterWorldX + sTempX_W);
+	*psNewCenterWorldY = (INT16)(gCenterWorldY + sTempY_W);
 }
 
 void DisableRadarScreenRender( void )

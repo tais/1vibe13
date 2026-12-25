@@ -99,6 +99,25 @@ void TestBoundsAndTransactionalInstallation()
 		"--coop-state-dir", "relative"}).error ==
 		FullEngineCoopClientOptionError::InvalidStateDirectory,
 		"relative client state roots are rejected");
+	// The guide's folder typed into a prompt that does not expand it.
+	for (const char* folder : {"$HOME/ja2-coop-client", "~/ja2-coop-client",
+		"%USERPROFILE%\\ja2-coop-client"})
+	{
+		const std::string typed = std::string("--coop-state-dir=") + folder;
+		const auto refused = Parse({"ja2", "--coop-client",
+			"--coop-server=192.168.1.50", typed.c_str()});
+		CHECK(refused.error ==
+				FullEngineCoopClientOptionError::InvalidStateDirectory &&
+			refused.argument == typed &&
+			std::string(FullEngineCoopClientOptionErrorName(refused.error))
+				.find("full path") != std::string::npos,
+			"a folder name nobody expanded is refused in words that say why");
+	}
+#ifdef _WIN32
+	CHECK(Parse({"ja2", "--coop-client", "--coop-server=192.168.1.50",
+		"--coop-state-dir=C:\\Users\\A Player\\ja2-coop-client"}),
+		"a Windows user folder with a space is accepted");
+#endif
 
 	FullEngineCoopClientOptions installed;
 	installed.enabled = true;

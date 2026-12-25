@@ -77,6 +77,7 @@
 #include "InterfaceItemImages.h"
 #include "Ja25_Tactical.h"
 #include "TacticalDoorUiAdapter.h"
+#include "BattleEventObserver.h"
 
 #include "connect.h"
 //const UINT32 INTERFACE_START_X			= 0;
@@ -5940,6 +5941,15 @@ void BeginMultiPurposeLocator( INT32 sGridNo, INT8 bLevel, BOOLEAN fSlideTo )
 	gsMultiPurposeLocatorGridNo = sGridNo;
 	gbMultiPurposeLocatorLevel	= bLevel;
 
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->placeMarked( sGridNo, bLevel );
+		if ( fSlideTo )
+		{
+			gpBattleEventObserver->cameraToPlace( sGridNo, TRUE );
+		}
+	}
+
 	if ( fSlideTo )
 	{
 		// FIRST CHECK IF WE ARE ON SCREEN
@@ -6513,22 +6523,10 @@ void DrawEnemyHealthBar( TacticalActor* pSoldier, INT32 sX, INT32 sY, UINT8 ubLi
 	UnLockVideoSurface( FRAME_BUFFER );
 }
 
-// Flugente: show enemy role
-BOOLEAN ShowSoldierRoleSymbol(TacticalActor* pSoldier)
+// Flugente: which pictures of guiENEMYROLES show this soldier's role, top to bottom
+UINT8 GetSoldierRoleSymbols( TacticalActor* pSoldier, UINT8 (&ubSymbols)[ MAX_SOLDIER_ROLE_SYMBOLS ] )
 {
-	// this only works on enemy soldiers
-	if ( pSoldier->roster().team() != ENEMY_TEAM && pSoldier->roster().team() != CIV_TEAM )
-		return false;
-	
-	INT16 sXPos = 0;
-	INT16 sYPos = 0;
-	INT32 iBack = 0;
-
-	GetSoldierAboveGuyPositions( pSoldier, &sXPos, &sYPos, TRUE );
-
-	// Adjust for bars!
-	sXPos += 50;
-	sYPos += 25;
+	UINT8 ubCount = 0;
 
 	if ( pSoldier->skillState().counter(SOLDIER_COUNTER_ROLE_OBSERVED) >= gGameExternalOptions.usTurnsToUncover )
 	{
@@ -6536,122 +6534,41 @@ BOOLEAN ShowSoldierRoleSymbol(TacticalActor* pSoldier)
 		if ( pSoldier->featureFlags().primaryFlags() & SOLDIER_VIP && !pSoldier->deployment().sectorZ() )
 		{
 			if ( PlayerKnowsAboutVIP( pSoldier->deployment().sectorX(), pSoldier->deployment().sectorY() ) )
-			{
-				// Add bars
-				iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-				if ( iBack != -1 )
-				{
-					SetBackgroundRectFilled( iBack );
-				}
-
-				BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 6, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-				sYPos += 20;
-			}
+				ubSymbols[ ubCount++ ] = 6;
 		}
 
 		// is this guy an officer?
 		if ( pSoldier->featureFlags().primaryFlags() & SOLDIER_ENEMY_OFFICER )
 		{
-			// Add bars
-			iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-			if ( iBack != -1 )
-			{
-				SetBackgroundRectFilled( iBack );
-			}
-
 			// if we look at this guy long enough, we might even learn that he is an advanced officer
 			if ( pSoldier->skillState().counter(SOLDIER_COUNTER_ROLE_OBSERVED) > 1.5 * gGameExternalOptions.usTurnsToUncover && NUM_SKILL_TRAITS( pSoldier, SQUADLEADER_NT ) > 1 )
-				BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 5, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
+				ubSymbols[ ubCount++ ] = 5;
 			else
-				BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 0, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-			sYPos += 20;
+				ubSymbols[ ubCount++ ] = 0;
 		}
 
 		// is this guy radio operator with a radio?
 		if (TacticalActorRadio::canUse(*pSoldier, false))
-		{
-			// Add bars
-			iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-			if ( iBack != -1 )
-			{
-				SetBackgroundRectFilled( iBack );
-			}
-
-			BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 3, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-			sYPos += 20;
-		}
+			ubSymbols[ ubCount++ ] = 3;
 
 		// is this guy a doctor? we do not check for medical gear, as we would not have that information from a glance
 		if ( HAS_SKILL_TRAIT( pSoldier, DOCTOR_NT ) )
-		{
-			// Add bars
-			iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-			if ( iBack != -1 )
-			{
-				SetBackgroundRectFilled( iBack );
-			}
-
-			BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 1, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-			sYPos += 20;
-		}
+			ubSymbols[ ubCount++ ] = 1;
 
 		// is this guy a sniper? Just check for the gun, trait is not necessary
 		if (TacticalActorEquipment::hasSniperRifle(*pSoldier))
-		{
-			// Add bars
-			iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-			if ( iBack != -1 )
-			{
-				SetBackgroundRectFilled( iBack );
-			}
-
-			BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 2, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-			sYPos += 20;
-		}
+			ubSymbols[ ubCount++ ] = 2;
 
 		// is this guy a mortar guy? Just check for the gun, trait is not necessary
 		if (TacticalActorEquipment::hasMortar(*pSoldier))
-		{
-			// Add bars
-			iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-			if ( iBack != -1 )
-			{
-				SetBackgroundRectFilled( iBack );
-			}
-
-			BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 4, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-			sYPos += 20;
-		}
+			ubSymbols[ ubCount++ ] = 4;
 
 		// do we carry a key?
 		for ( int ubLoop = 0; ubLoop < NUM_KEYS; ++ubLoop )
 		{
 			if ( SoldierHasKey( pSoldier, ubLoop ) )
 			{
-				// Add bars
-				iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
-
-				if ( iBack != -1 )
-				{
-					SetBackgroundRectFilled( iBack );
-				}
-
-				BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 11, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
-
-				sYPos += 20;
-
+				ubSymbols[ ubCount++ ] = 11;
 				break;
 			}
 		}
@@ -6659,16 +6576,49 @@ BOOLEAN ShowSoldierRoleSymbol(TacticalActor* pSoldier)
 
 	// turncoats are instantly visible
 	if ( gSkillTraitValues.fCOTurncoats && pSoldier->featureFlags().secondaryFlags() & SOLDIER_TURNCOAT )
+		ubSymbols[ ubCount++ ] = 12;
+
+	return ubCount;
+}
+
+// A co-op client cannot work a role out: the server tells it which pictures to show.
+static SoldierRoleSymbolSource gpSoldierRoleSymbolSource = NULL;
+
+void SetSoldierRoleSymbolSource( SoldierRoleSymbolSource pSource )
+{
+	gpSoldierRoleSymbolSource = pSource;
+}
+
+// Flugente: show enemy role
+BOOLEAN ShowSoldierRoleSymbol(TacticalActor* pSoldier)
+{
+	// this only works on enemy soldiers
+	if ( pSoldier->roster().team() != ENEMY_TEAM && pSoldier->roster().team() != CIV_TEAM )
+		return false;
+
+	INT16 sXPos = 0;
+	INT16 sYPos = 0;
+
+	GetSoldierAboveGuyPositions( pSoldier, &sXPos, &sYPos, TRUE );
+
+	// Adjust for bars!
+	sXPos += 50;
+	sYPos += 25;
+
+	UINT8 ubSymbols[ MAX_SOLDIER_ROLE_SYMBOLS ] = {};
+	const UINT8 ubCount = gpSoldierRoleSymbolSource ? gpSoldierRoleSymbolSource( pSoldier, ubSymbols ) : GetSoldierRoleSymbols( pSoldier, ubSymbols );
+
+	for ( UINT8 ubLoop = 0; ubLoop < ubCount; ++ubLoop )
 	{
 		// Add bars
-		iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
+		const INT32 iBack = RegisterBackgroundRect( BGND_FLAG_SINGLE, NULL, sXPos, sYPos, (INT16)( sXPos + 20 ), (INT16)( sYPos + 20 ) );
 
 		if ( iBack != -1 )
 		{
 			SetBackgroundRectFilled( iBack );
 		}
 
-		BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, 12, sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
+		BltVideoObjectFromIndex( FRAME_BUFFER, guiENEMYROLES, ubSymbols[ ubLoop ], sXPos, sYPos, VO_BLT_TRANSSHADOW, NULL );
 
 		sYPos += 20;
 	}

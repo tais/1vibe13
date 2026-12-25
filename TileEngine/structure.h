@@ -67,9 +67,15 @@ STRUCTURE * SwapStructureForPartnerAndStoreChangeInMap( INT32 sGridNo, STRUCTURE
 // stored and no movement cost is touched.
 STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure );
 // A crate, locker or cupboard a merc can open and close. Stock swaps every
-// openable piece that has a partner, also the few whose partner is just as open
-// or closed; those are none.
+// openable piece that has a partner, also a few whose partner is just as open;
+// those are none.
 BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure );
+// Whether a door, container or switch stands open. A few crates have an open
+// picture without its flag (in O3 the one with the remote control of the statue,
+// in P3 five more): of such a pair the second picture is the open one.
+BOOLEAN StructureStandsOpen( const STRUCTURE * pStructure );
+// The same for a switch or lever on a wall.
+BOOLEAN IsWorkingSwitch( const STRUCTURE * pStructure );
 
 STRUCTURE * SwapStructureForPartnerForcingGraphicalChange( INT32 sGridNo, STRUCTURE * pStructure );
 //

@@ -2,6 +2,7 @@
 #define JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
 
 #include "FullEngineCoopClientMapEta.h"
+#include "FullEngineCoopClientMapKnowledgeLayers.h"
 #include "FullEngineCoopClientMapPlot.h"
 
 #include <Multiplayer/CoopCampaignTeam.h>
@@ -31,7 +32,11 @@ bool FullEngineCoopClientStrategicMapReady() noexcept;
 // Screen gives stock's town names by town id (stock's pTownNames). The boxes
 // come from the replicated team (F2), null while it is not known for the
 // session. Militia (M1b): stock's militia boxes from the server's map record,
-// null while it is not known for the session.
+// null while it is not known for the session. `country`: what the team knows
+// of the country (CoopCampaignKnowledge.h) and the filters that need it: the
+// shading, the sites, the enemies, the item counts, the helicopter and the
+// landing zone. With it a town shows once the team has found it, and its
+// loyalty under its name.
 struct FullEngineCoopClientMapLayers
 {
 	bool teams = true, towns = true;
@@ -40,6 +45,7 @@ struct FullEngineCoopClientMapLayers
 	const CoopSession::CoopCampaignTeam* team = nullptr;
 	bool militia = false;
 	const CoopSession::CoopCampaignMap* campaignMap = nullptr;
+	FullEngineCoopClientMapKnowledgeView country;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
@@ -82,7 +88,7 @@ struct FullEngineCoopClientMapDrawn
 	std::array<wchar_t, 64> pausedText{};
 	// The filters' layers as last drawn (S6a): squad boxes, arrows between
 	// sectors, travelling squads' routes and town names.
-	std::uint32_t boxes = 0, arrows = 0, routes = 0, townLabels = 0;
+	std::uint32_t boxes = 0, arrows = 0, routes = 0, townLabels = 0, loyaltyLabels = 0;
 	// The boxes drawn by kind (F2): stock's yellow on-duty boxes, dull yellow
 	// assigned ones and white vehicles, a 10x box counting as one.
 	std::array<std::uint32_t, 3> boxKinds{};

@@ -26,6 +26,9 @@ UINT32 Borders = 0, Buttons = 0, Texture = 0;
 // MessageBoxScreen.cpp: the default width, the buttons' size and gap.
 constexpr UINT16 MessageDefaultWidth = 300;
 constexpr std::int32_t ButtonWidth = 61, ButtonHeight = 20, ButtonGap = 15;
+// MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS: a column of buttons 35 apart, the first 154
+// above the box's bottom, as wide as DoMessageBox takes them to be.
+constexpr std::int32_t ChoiceColumn = 115, ChoiceFirst = 154, ChoiceStep = 35;
 
 bool LoadPictures()
 {
@@ -44,21 +47,22 @@ bool LoadPictures()
 
 // DrawTextOnButton for a centred text button: the text inside a 3-pixel
 // side and 2-pixel top margin, one pixel down and right while pressed.
-void DrawButton(std::int32_t x, std::int32_t y, const wchar_t* text, bool pressed) noexcept
+void DrawTextButton(UINT32 picture, std::int32_t width, std::int32_t height, std::int32_t x, std::int32_t y,
+	const wchar_t* text, bool pressed) noexcept
 {
-	BltVideoObjectFromIndex(FRAME_BUFFER, Buttons, pressed ? 1 : 0, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+	BltVideoObjectFromIndex(FRAME_BUFFER, picture, pressed ? 1 : 0, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
 	if (text == nullptr) return;
 	CHAR16 label[64];
 	const std::size_t length = (std::min)(std::wcslen(text), std::size_t(63));
 	std::copy(text, text + length, label);
 	label[length] = L'\0';
-	SetFontDestBuffer(FRAME_BUFFER, x + 3, y + 2, x + ButtonWidth - 3, y + ButtonHeight - 2, FALSE);
+	SetFontDestBuffer(FRAME_BUFFER, x + 3, y + 2, x + width - 3, y + height - 2, FALSE);
 	SetFont(FONT12ARIAL);
 	SetFontBackground(FONT_MCOLOR_BLACK);
 	SetFontForeground(FONT_MCOLOR_WHITE);
 	SetFontShadow(DEFAULT_SHADOW);
-	std::int32_t textX = ((ButtonWidth - 6) - StringPixLength(label, FONT12ARIAL)) / 2 + x + 3;
-	std::int32_t textY = (ButtonHeight - GetFontHeight(FONT12ARIAL)) / 2 + y + 2 - 1;
+	std::int32_t textX = ((width - 6) - StringPixLength(label, FONT12ARIAL)) / 2 + x + 3;
+	std::int32_t textY = (height - GetFontHeight(FONT12ARIAL)) / 2 + y + 2 - 1;
 	if (pressed)
 	{
 		++textX;
@@ -66,6 +70,48 @@ void DrawButton(std::int32_t x, std::int32_t y, const wchar_t* text, bool presse
 	}
 	mprintf(textX, textY, label);
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+}
+
+void DrawButton(std::int32_t x, std::int32_t y, const wchar_t* text, bool pressed) noexcept
+{
+	DrawTextButton(Buttons, ButtonWidth, ButtonHeight, x, y, text, pressed);
+}
+
+// The wide buttons of stock's box with four choices (MSG_BOX_BASIC_MEDIUM_BUTTONS),
+// loaded apart so a missing picture leaves only that box off.
+Load ChoicePictureLoad = Load::NotTried;
+UINT32 ChoiceButtons = 0;
+std::int32_t ChoiceWidth = 0, ChoiceHeight = 0;
+
+bool ChoicePicturesReady() noexcept
+{
+	if (ChoicePictureLoad == Load::NotTried)
+	{
+		ChoicePictureLoad = Load::Failed;
+		try
+		{
+			VOBJECT_DESC buttons{};
+			buttons.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+			FilenameForBPP(const_cast<STR>("INTERFACE\\PreferencesButtons.sti"), buttons.ImageFile);
+			HVOBJECT object = nullptr;
+			// A button is as big as its first frame.
+			if (AddVideoObject(&buttons, &ChoiceButtons) != FALSE && GetVideoObject(&object, ChoiceButtons) &&
+				object != nullptr && object->pETRLEObject != nullptr && object->usNumberOfObjects >= 2)
+			{
+				ChoiceWidth = object->pETRLEObject[0].usWidth;
+				ChoiceHeight = object->pETRLEObject[0].usHeight;
+				if (ChoiceWidth > 6 && ChoiceHeight > 4) ChoicePictureLoad = Load::Ready;
+			}
+		}
+		catch (...) {}
+		if (ChoicePictureLoad != Load::Ready)
+		{
+			std::fputs("[co-op client] stock's wide buttons could not be loaded; nobody can choose what to do with a mine on this client\n",
+				stderr);
+			std::fflush(stderr);
+		}
+	}
+	return ChoicePictureLoad == Load::Ready;
 }
 
 // Stock's exit menu's radio buttons and check box (11.26), loaded apart from
@@ -386,6 +432,76 @@ std::int32_t FullEngineCoopClientMapMessage::buttonAt(std::int32_t x, std::int32
 	for (std::size_t button = 0; button < drawn_.buttonCount; ++button)
 		if (x >= drawn_.buttonX[button] && x < drawn_.buttonX[button] + ButtonWidth && y >= drawn_.buttonY[button] &&
 			y < drawn_.buttonY[button] + ButtonHeight) return static_cast<std::int32_t>(button);
+	return -1;
+}
+
+void FullEngineCoopClientMapChoice::release() noexcept
+{
+	if (box_ != -1) RemoveMercPopupBoxFromIndex(static_cast<UINT32>(box_));
+	box_ = -1;
+	text_.clear();
+	drawn_ = {};
+}
+
+void FullEngineCoopClientMapChoice::render(const FullEngineCoopClientMapChoiceView* view) noexcept
+{
+	if (view == nullptr || view->text == nullptr || PictureLoad != Load::Ready || !ChoicePicturesReady())
+	{
+		release();
+		return;
+	}
+	try
+	{
+		if (box_ == -1 || text_ != view->text)
+		{
+			release();
+			CHAR16 message[256];
+			const std::size_t length = (std::min)(std::wcslen(view->text), std::size_t(255));
+			std::copy(view->text, view->text + length, message);
+			message[length] = L'\0';
+			// DoMessageBox adds 120 to the bottom margin for the four buttons.
+			UINT16 width = 0, height = 0;
+			const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,
+				MessageDefaultWidth, 40, 10, 30 + 120, &width, &height);
+			if (box == -1) return;
+			box_ = box;
+			width_ = width;
+			height_ = height;
+			text_ = view->text;
+		}
+		const std::int32_t x = (static_cast<std::int32_t>(SCREEN_WIDTH) - width_) / 2;
+		const std::int32_t y = (static_cast<std::int32_t>(SCREEN_HEIGHT) - height_) / 2;
+		if (!RenderMercPopUpBoxFromIndex(box_, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER))
+		{
+			// The box is gone (another screen released the popup boxes): prepare it again next frame.
+			box_ = -1;
+			text_.clear();
+			drawn_ = {};
+			return;
+		}
+		drawn_.buttonX = x + (width_ - ChoiceColumn) / 2;
+		drawn_.buttonWidth = ChoiceWidth;
+		drawn_.buttonHeight = ChoiceHeight;
+		for (std::size_t button = 0; button < drawn_.buttonY.size(); ++button)
+		{
+			drawn_.buttonY[button] = y + height_ - ChoiceFirst + static_cast<std::int32_t>(button) * ChoiceStep;
+			DrawTextButton(ChoiceButtons, ChoiceWidth, ChoiceHeight, drawn_.buttonX, drawn_.buttonY[button],
+				view->buttons[button], view->pressed == static_cast<std::int32_t>(button));
+		}
+		drawn_.shown = true;
+	}
+	catch (...)
+	{
+		release();
+	}
+}
+
+std::int32_t FullEngineCoopClientMapChoice::buttonAt(std::int32_t x, std::int32_t y) const noexcept
+{
+	if (!drawn_.shown || x < drawn_.buttonX || x >= drawn_.buttonX + drawn_.buttonWidth) return -1;
+	for (std::size_t button = 0; button < drawn_.buttonY.size(); ++button)
+		if (y >= drawn_.buttonY[button] && y < drawn_.buttonY[button] + drawn_.buttonHeight)
+			return static_cast<std::int32_t>(button);
 	return -1;
 }
 

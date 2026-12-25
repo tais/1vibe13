@@ -6,6 +6,9 @@
 #include "Interface Items.h"
 #include "InterfaceItemImages.h"
 #include "Items.h"
+#include "Handle Items.h"
+#include "GameSettings.h"
+#include "Cursors.h"
 #include "Weapons.h"
 #include "Utilities.h"
 #include "himage.h"
@@ -237,6 +240,70 @@ bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept
 	return item < MAXITEMS && (Item[item].usItemClass & IC_GUN) != 0;
 }
 
+namespace
+{
+// What stock's cursor for the item in hand stands for when a click uses it on a
+// tile or a person: GetActionModeCursor from item numbers alone, where the
+// later rules win.
+enum class HandUse : std::uint8_t
+{
+	None, Bomb, Remote, Wirecutters, Repair, Jar, TinCan, Refuel, Fortify, Handcuffs, Camera, BloodBag, Splint, Apply
+};
+HandUse HandUseOf(std::uint16_t item) noexcept
+{
+	const INVTYPE& hand = Item[item];
+	// Weapons and first aid have orders of their own.
+	if ((hand.usItemClass & (IC_GUN | IC_LAUNCHER | IC_THROWING_KNIFE | IC_THROWN | IC_GRENADE)) != 0 ||
+		hand.usItemClass == IC_MEDKIT || item == NONE)
+		return HandUse::None;
+	if (hand.ubCursor != AIDCURS && hand.usItemClass != IC_BOMB && ItemCanBeAppliedToOthers(item)) return HandUse::Apply;
+	if (HasItemFlag(item, MEDICAL_SPLINT)) return HandUse::Splint;
+	if (HasItemFlag(item, EMPTY_BLOOD_BAG)) return HandUse::BloodBag;
+	if (HasItemFlag(item, CAMERA)) return HandUse::Camera;
+	if (gGameExternalOptions.fAllowPrisonerSystem && HasItemFlag(item, HANDCUFFS)) return HandUse::Handcuffs;
+	// The tile does not matter to these two (stock passes 1 as well).
+	if (!ItemIsWirecutters(item) && (IsStructureConstructItem(item, 1, nullptr) || IsStructureDeconstructItem(item, 1, nullptr)))
+		return HandUse::Fortify;
+	if (hand.usItemClass == IC_BOMB) return HandUse::Bomb;
+	switch (hand.ubCursor)
+	{
+		case BOMBCURS: return HandUse::Bomb;
+		case REMOTECURS: return ItemHasXRay(item) ? HandUse::None : HandUse::Remote;
+		case WIRECUTCURS: return HandUse::Wirecutters;
+		case REPAIRCURS: return HandUse::Repair;
+		case JARCURS: return HandUse::Jar;
+		case TINCANCURS: return HandUse::TinCan;
+		case REFUELCURS: return HandUse::Refuel;
+		default: return HandUse::None;
+	}
+}
+}
+
+std::uint32_t FullEngineCoopClientHandItemCursor(std::uint16_t item, bool useful, bool overSomebody) noexcept
+{
+	switch (item < MAXITEMS ? HandUseOf(item) : HandUse::None)
+	{
+		case HandUse::Bomb:
+			if (!overSomebody || !ItemCanBeAppliedToOthers(item)) return CURSOR_BOMB_GRAY;
+			return useful ? CURSOR_APPLYITEM : CURSOR_APPLYITEM_RED;
+		case HandUse::Remote: return CURSOR_REMOTE_GRAY;
+		case HandUse::Wirecutters: return useful ? CURSOR_GOOD_WIRECUT : CURSOR_BAD_WIRECUT;
+		case HandUse::Repair: return useful ? CURSOR_REPAIR : CURSOR_REPAIRRED;
+		// Stock's red jar and red can are the ones with something to fill.
+		case HandUse::Jar: return useful ? CURSOR_JARRED : CURSOR_JAR;
+		case HandUse::Refuel: return useful ? CURSOR_FUEL_RED : CURSOR_FUEL;
+		case HandUse::TinCan: return useful ? CURSOR_CAN : CURSOR_CANRED;
+		case HandUse::Fortify: return useful ? CURSOR_FORTIFICATION : CURSOR_FORTIFICATION_RED;
+		case HandUse::Handcuffs: return useful ? CURSOR_HANDCUFF : CURSOR_HANDCUFF_RED;
+		case HandUse::Camera: return useful ? CURSOR_CAMERA : CURSOR_CAMERA_RED;
+		case HandUse::BloodBag: return useful ? CURSOR_BLOODBAG : CURSOR_BLOODBAG_RED;
+		case HandUse::Splint: return useful ? CURSOR_SPLINT : CURSOR_SPLINT_RED;
+		case HandUse::Apply: return useful ? CURSOR_APPLYITEM : CURSOR_APPLYITEM_RED;
+		case HandUse::None: break;
+	}
+	return CURSOR_NORMAL;
+}
+
 std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept
 {
 	if (item >= MAXITEMS) return 0;
@@ -249,6 +316,7 @@ std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t
 	// melee takes only a blade or a fist in the hand: no cursor.
 	if (weaponMode == WM_ATTACHED_BAYONET) return 0;
 	if (weaponMode >= WM_ATTACHED_GL && weaponMode <= WM_ATTACHED_UB_AUTO) return (hand.usItemClass & IC_GUN) ? 1 : 0;
+	if (HandUseOf(item) != HandUse::None) return 5;
 	// Stock's own cursors for special items, which no co-op action takes.
 	if (HasItemFlag(item, CAMERA) || HasItemFlag(item, EMPTY_BLOOD_BAG) || HasItemFlag(item, MEDICAL_SPLINT) ||
 		(hand.ubCursor != AIDCURS && ItemCanBeAppliedToOthers(item)))

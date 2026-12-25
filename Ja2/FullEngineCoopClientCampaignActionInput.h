@@ -104,4 +104,42 @@ inline const wchar_t* FullEngineCoopClientCampaignActionOutcomeText(CoopSession:
 	}
 	return L"Unknown campaign-action result.";
 }
+
+// The words for an order in a sector that the server turned down: to leave it,
+// to bandage everyone or to hand a merc over. Null when it was carried out, for
+// an order that is answered in a place of its own, and for a refused bandage
+// whose reason stock's own box names (NoteAutoBandageRefusal).
+inline const wchar_t* FullEngineCoopClientSectorOrderRefusalText(const CoopSession::CoopCampaignActionResult& result) noexcept
+{
+	using Action = CoopSession::CoopCampaignAction;
+	using Outcome = CoopSession::CoopCampaignActionOutcome;
+	// The server's own numbers: DedicatedCoopExitGridCode::NotAtEdge, and
+	// handOverMerc's answer when nobody else plays in this sector.
+	constexpr std::uint16_t NotAtEdge = 11, NobodyToHandTo = 3;
+	const Action action = result.request.action;
+	const bool leaves = action == Action::ReturnToMap || action == Action::TakeExitGrid || action == Action::ExitSector ||
+		action == Action::RetreatFromSector;
+	if ((!leaves && action != Action::HandOverMerc && action != Action::AutoBandage) || result.outcome == Outcome::Applied)
+		return nullptr;
+	if (result.outcome == Outcome::NativeRejected)
+	{
+		if (action == Action::HandOverMerc)
+			return result.nativeDetail == NobodyToHandTo ? L"There is no other player in this sector." :
+				L"That merc cannot be handed over right now.";
+		if (action == Action::AutoBandage) return result.nativeDetail == 0 ? L"That is not possible right now." : nullptr;
+		if ((action == Action::ExitSector || action == Action::RetreatFromSector) && result.nativeDetail == NotAtEdge)
+			return L"Bring everyone in the squad who can walk to that edge first.";
+	}
+	if (result.outcome == Outcome::Unavailable) return L"That is not possible right now.";
+	return FullEngineCoopClientCampaignActionOutcomeText(result.outcome);
+}
+
+// The words under the strategic map while no squad is selected there: the
+// record has not come yet, or it came and nobody is in the country.
+inline const wchar_t* FullEngineCoopClientNoSquadText(const CoopSession::CoopCampaignGroups* groups) noexcept
+{
+	return groups != nullptr && groups->available && groups->groupCount == 0
+		? L"None of your mercs is in the country. Hire with the Laptop button, or run time until new ones land."
+		: L"Waiting for the server's list of your squads...";
+}
 #endif

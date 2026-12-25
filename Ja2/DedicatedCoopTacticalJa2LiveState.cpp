@@ -27,6 +27,7 @@
 #include "TacticalActor.h"
 #include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorMobility.h"
+#include "TacticalActorRobotics.h"
 #include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
 
@@ -64,7 +65,9 @@ DedicatedCoopTacticalActorState InspectJa2Actor(
 			actor->assignment().current() < ON_DUTY,
 			(flags & SOLDIER_VEHICLE) != 0,
 			(flags & SOLDIER_DRIVER) != 0,
-			(flags & SOLDIER_PASSENGER) != 0);
+			(flags & SOLDIER_PASSENGER) != 0) &&
+		// The robot does nothing without somebody at its remote control (Handle UI.cpp).
+		((flags & SOLDIER_ROBOT) == 0 || TacticalActorRobotics::canBeControlled(*actor));
 	state.interruptActionEligible =
 		IsJa2TacticalInterruptActorEligible(actorId);
 	return state;
@@ -215,10 +218,12 @@ bool DedicatedCoopTacticalJa2LiveState::prepareAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,
 	std::uint8_t aimTime,
+	std::uint8_t rounds,
+	std::uint8_t bodyPart,
 	AimedFirearmAttackCommand& command) const noexcept
 {
 	return onMainThread() && PrepareAimedFirearmAttackCommand(
-		actor, target, aimTime, command);
+		actor, target, aimTime, command, rounds, bodyPart);
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareReloadWeapon(
@@ -300,9 +305,11 @@ bool DedicatedCoopTacticalJa2LiveState::prepareThrow(
 	TacticalEntityId actor,
 	std::int32_t targetGrid,
 	std::int8_t targetLevel,
-	AuthoritativeThrowCommand& command) const noexcept
+	AuthoritativeThrowCommand& command,
+	DedicatedCoopThrowRefusal& refusal) const noexcept
 {
-	return onMainThread() && PrepareAuthoritativeThrowCommand(actor, targetGrid, targetLevel, command);
+	refusal = DedicatedCoopThrowRefusal::NotNow;
+	return onMainThread() && PrepareAuthoritativeThrowCommand(actor, targetGrid, targetLevel, command, &refusal);
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareAttachItem(
@@ -354,14 +361,44 @@ bool DedicatedCoopTacticalJa2LiveState::prepareTakeMoney(
 	return onMainThread() && PrepareAuthoritativeTakeMoneyCommand(actor, sourceSlot, amount, command);
 }
 
+DedicatedCoopApproach DedicatedCoopTacticalJa2LiveState::prepareTrapAnswer(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	TacticalWorldItemId item,
+	std::uint8_t answer,
+	AuthoritativeTrapAnswerCommand& command) const noexcept
+{
+	return onMainThread() ? PrepareAuthoritativeTrapAnswerCommand(actor, grid, item, answer, command)
+		: DedicatedCoopApproach::Refused;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareFireAtTile(
 	TacticalEntityId actor,
 	std::int32_t grid,
 	std::int8_t level,
 	std::uint8_t aimTime,
+	std::uint8_t rounds,
+	const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+	std::uint8_t spreadCount,
 	AuthoritativeFireAtTileCommand& command) const noexcept
 {
-	return onMainThread() && PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, command);
+	return onMainThread() && PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, command,
+		rounds, spread, spreadCount);
+}
+
+DedicatedCoopHandItemAnswer DedicatedCoopTacticalJa2LiveState::prepareUseHandItem(
+	TacticalEntityId actor,
+	std::int32_t grid,
+	std::int8_t level,
+	std::uint16_t expectedHandItem,
+	HandItemQuestion question,
+	std::uint8_t answer,
+	AuthoritativeUseHandItemCommand& use,
+	MoveToGridCommand& walk,
+	HandItemQuestion& asked) const noexcept
+{
+	return onMainThread() ? PrepareDedicatedCoopUseHandItem(actor, grid, level, expectedHandItem, question, answer,
+		use, walk, asked) : DedicatedCoopHandItemAnswer::NotNow;
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareUseItem(
@@ -375,9 +412,11 @@ bool DedicatedCoopTacticalJa2LiveState::prepareUseItem(
 bool DedicatedCoopTacticalJa2LiveState::prepareMeleeAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,
+	bool aimed,
+	std::uint8_t bodyPart,
 	AuthoritativeMeleeAttackCommand& command) const noexcept
 {
-	return onMainThread() && PrepareAuthoritativeMeleeAttackCommand(actor, target, command);
+	return onMainThread() && PrepareAuthoritativeMeleeAttackCommand(actor, target, command, aimed, bodyPart);
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareTraverse(
@@ -394,6 +433,15 @@ bool DedicatedCoopTacticalJa2LiveState::prepareWeaponMode(
 	AuthoritativeWeaponModeCommand& command) const noexcept
 {
 	return onMainThread() && PrepareAuthoritativeWeaponModeCommand(actor, expectedWeaponMode, command);
+}
+
+bool DedicatedCoopTacticalJa2LiveState::prepareScopeMode(
+	TacticalEntityId actor,
+	std::uint16_t expectedHandItem,
+	std::uint8_t expectedSight,
+	AuthoritativeScopeModeCommand& command) const noexcept
+{
+	return onMainThread() && PrepareAuthoritativeScopeModeCommand(actor, expectedHandItem, expectedSight, command);
 }
 
 bool DedicatedCoopTacticalJa2LiveState::prepareDoorAction(

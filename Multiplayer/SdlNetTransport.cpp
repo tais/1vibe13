@@ -964,6 +964,31 @@ void SdlNetPeerState::PumpSockets()
 	PumpLingering();
 }
 
+// A listening socket on `host`, or on every address of the computer for null.
+static NET_Server* Listen(
+	const char* host, std::uint16_t port, bool reuseAddress )
+{
+	NET_Address* address = nullptr;
+	if ( host )
+	{
+		address = NET_ResolveHostname( host );
+		if ( !address || NET_WaitUntilResolved( address, 5000 ) != NET_SUCCESS )
+		{
+			if ( address ) NET_UnrefAddress( address );
+			return nullptr;
+		}
+	}
+	NET_Server* server = nullptr;
+	SDL_PropertiesID properties = 0;
+	if ( !reuseAddress ) properties = SDL_CreateProperties();
+	if ( reuseAddress || ( properties && SDL_SetBooleanProperty(
+			properties, NET_PROP_SERVER_REUSEADDR_BOOLEAN, false ) ) )
+		server = NET_CreateServer( address, port, properties );
+	if ( properties ) SDL_DestroyProperties( properties );
+	if ( address ) NET_UnrefAddress( address );
+	return server;
+}
+
 // ---- public transport ------------------------------------------------------
 
 SdlNetEndpoint::SdlNetEndpoint(
@@ -1006,28 +1031,17 @@ bool SdlNetPeer::Start(
 		// Honor an explicit bind address when set, so a
 		// caller can restrict the listener to e.g. 127.0.0.1 instead of all interfaces.
 		// Empty / "0.0.0.0" / "::" / "*" keep the all-interfaces behavior (nullptr).
-		NET_Address* bindAddr = nullptr;
 		const char* host = endpoint.host;
-		if ( host && host[0] &&
-		     strcmp( host, "0.0.0.0" ) != 0 && strcmp( host, "::" ) != 0 && strcmp( host, "*" ) != 0 )
-		{
-			bindAddr = NET_ResolveHostname( host );
-			if ( !bindAddr || NET_WaitUntilResolved( bindAddr, 5000 ) != NET_SUCCESS )
-			{
-				if ( bindAddr ) NET_UnrefAddress( bindAddr );
-				NetUnref();
-				state_->netRef = false;
-				return false;
-			}
-		}
-		SDL_PropertiesID properties = 0;
-		if (!endpoint.reuseAddress) properties = SDL_CreateProperties();
-		if (endpoint.reuseAddress || (properties && SDL_SetBooleanProperty(
-				properties, NET_PROP_SERVER_REUSEADDR_BOOLEAN, false)))
-			state_->listener = NET_CreateServer(bindAddr, port, properties);
-		if (properties) SDL_DestroyProperties(properties);
-		if ( bindAddr )
-			NET_UnrefAddress( bindAddr );
+		const bool namesIpv6 = strcmp( host, "::" ) == 0;
+		const bool everywhere = !host[0] || namesIpv6 ||
+			strcmp( host, "0.0.0.0" ) == 0 || strcmp( host, "*" ) == 0;
+		state_->listener = Listen(
+			everywhere ? nullptr : host, port, endpoint.reuseAddress );
+		// SDL_net opens one socket for IPv4 and one for IPv6, and keeps neither when
+		// one of them fails. A Linux with IPv6 switched off still names the IPv6
+		// address, so nobody could join there. IPv4 alone serves everybody else.
+		if ( !state_->listener && everywhere && !namesIpv6 )
+			state_->listener = Listen( "0.0.0.0", port, endpoint.reuseAddress );
 		if ( !state_->listener )
 		{
 			NetUnref();

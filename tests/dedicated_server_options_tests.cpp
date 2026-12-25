@@ -2,7 +2,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -29,10 +31,106 @@ DedicatedServerOptionParseResult Parse(
 	return ParseDedicatedServerOptions(
 		static_cast<int>(argv.size()), argv.data());
 }
+
+// A new co-op campaign with one option more.
+DedicatedServerOptionParseResult New(std::initializer_list<const char*> more)
+{
+	std::vector<const char*> argv{"JA2", "--dedicated", "--dedicated-mode=coop", "--campaign=one",
+		"--campaign-action=new", "--campaign-seed=1", "--dedicated-state-dir", StateRoot};
+	argv.insert(argv.end(), more);
+	return ParseDedicatedServerOptions(static_cast<int>(argv.size()), argv.data());
+}
+
+// What stock asks on its new-game screen (docs/COOP_PLAYING.md lists the words).
+void NewCampaignChoices()
+{
+	using Error = DedicatedServerOptionError;
+	{
+		const auto plain = New({});
+		Check(plain && plain.options.campaignOpening == DedicatedCoopCampaignOpening::Laptop &&
+			!AnyDedicatedCoopCampaignChoice(plain.options.campaignChoices),
+			"a new campaign begins at the laptop with the player's own settings");
+	}
+	Check(New({"--campaign-start=starters"}).options.campaignOpening == DedicatedCoopCampaignOpening::Starters &&
+		New({"--campaign-start", "LAPTOP"}).options.campaignOpening == DedicatedCoopCampaignOpening::Laptop,
+		"four mercs who land by themselves only when asked for");
+	Check(New({"--campaign-start=helicopter"}).error == Error::InvalidCampaignOpening &&
+		New({"--campaign-start="}).error == Error::MissingValue &&
+		New({"--campaign-start=laptop", "--campaign-start=laptop"}).error == Error::DuplicateOption,
+		"no other opening, and only one");
+	{
+		const auto all = New({"--campaign-difficulty=expert", "--campaign-traits=new", "--campaign-inventory", "NEW",
+			"--campaign-attachments=new", "--campaign-squad-size=10", "--campaign-style=realistic",
+			"--campaign-item-progress=very-fast", "--campaign-bobby-ray-quality=awesome", "--campaign-bobby-ray-quantity=3",
+			"--campaign-arsenal=tons-of-guns", "--campaign-extra-difficulty=iron-man",
+			"--campaign-features=disease:on,food:off,enemy-medics:on"});
+		const DedicatedCoopCampaignChoices& choices = all.options.campaignChoices;
+		Check(all && choices.difficulty == std::uint8_t{3} && choices.newTraits == true && choices.newInventory == true &&
+			choices.newAttachments == true && choices.squadSize == std::uint8_t{10} && choices.style == std::uint8_t{0} &&
+			choices.itemProgress == std::uint8_t{4} && choices.bobbyRayQuality == std::uint8_t{10} &&
+			choices.bobbyRayQuantity == std::uint8_t{3} && choices.tonsOfGuns == true && choices.extraDifficulty == std::uint8_t{2},
+			"every choice of stock's screen has its option");
+		Check(choices.featuresNamed == (CampaignFeatureBit(CampaignFeature::Disease) | CampaignFeatureBit(CampaignFeature::Food) |
+			CampaignFeatureBit(CampaignFeature::EnemyMedics)) &&
+			choices.featuresOn == (CampaignFeatureBit(CampaignFeature::Disease) | CampaignFeatureBit(CampaignFeature::EnemyMedics)),
+			"and the features those that were named");
+	}
+	{
+		const auto old = New({"--campaign-traits=old", "--campaign-inventory=old", "--campaign-attachments=old",
+			"--campaign-arsenal=reduced", "--campaign-extra-difficulty=none", "--campaign-style=scifi", "--campaign-difficulty=6"});
+		const DedicatedCoopCampaignChoices& choices = old.options.campaignChoices;
+		Check(old && choices.newTraits == false && choices.newInventory == false && choices.newAttachments == false &&
+			choices.tonsOfGuns == false && choices.extraDifficulty == std::uint8_t{0} && choices.style == std::uint8_t{1} &&
+			choices.difficulty == std::uint8_t{6} && AnyDedicatedCoopCampaignChoice(choices),
+			"the old ways can be chosen too, and a mod's own difficulty by its number");
+	}
+	for (const std::string_view name : DedicatedCoopCampaignChoiceOptions)
+	{
+		const std::string option(name);
+		const std::string broken = option + "=nonsense", empty = option + "=";
+		Check(New({broken.c_str()}).error == Error::InvalidCampaignChoice, "a word stock's screen does not have is refused");
+		Check(New({empty.c_str()}).error == Error::MissingValue && New({option.c_str()}).error == Error::MissingValue,
+			"a choice needs its word");
+		DedicatedServerOptions known;
+		for (const char* const word : {"expert", "new", "6", "scifi", "slow", "great", "reduced", "iron-man", "snow:on"})
+		{
+			const std::string once = option + "=" + word;
+			if (New({once.c_str()}))
+			{
+				Check(New({once.c_str(), once.c_str()}).error == Error::DuplicateOption, "a choice is made once");
+				known.enabled = true;
+			}
+		}
+		Check(known.enabled, "every option takes one of its words");
+	}
+	for (const char* const wrong : {"--campaign-squad-size=7", "--campaign-difficulty=0", "--campaign-difficulty=256",
+			"--campaign-bobby-ray-quality=11", "--campaign-bobby-ray-quantity=0", "--campaign-features=disease",
+			"--campaign-features=disease:maybe", "--campaign-features=mini-events:on", "--campaign-features=food:on,",
+			"--campaign-features=food:on,food:on", "--campaign-features=drop-all:on,drop-all-damaged:on",
+			"--campaign-features=lightning:on,rain:off", "--campaign-features=aggressive-ai:on,aggressive-ai-2:on"})
+		Check(New({wrong}).error == Error::InvalidCampaignChoice, "what cannot be is refused");
+	Check(New({"--campaign-inventory=old", "--campaign-attachments=new"}).error == Error::CampaignChoicesDoNotFit &&
+		New({"--campaign-attachments=new"}), "new attachments bring the new inventory, but not against the owner's word");
+	Check(Parse({"JA2", "--dedicated", "--dedicated-mode=coop", "--campaign=one", "--campaign-action=resume",
+		"--campaign-difficulty=insane", "--dedicated-state-dir", StateRoot}).error == Error::CoopResumeChoiceForbidden,
+		"a campaign that exists keeps what it started with");
+	Check(Parse({"JA2", "--dedicated", "--dedicated-mode=coop", "--campaign=one", "--campaign-action=resume",
+		"--campaign-start=starters", "--dedicated-state-dir", StateRoot}).error == Error::None,
+		"a resumed campaign that has not landed yet may still be told how");
+	Check(Parse({"JA2", "--dedicated", "--campaign-difficulty=insane"}).error == Error::PvpCampaignOption &&
+		Parse({"JA2", "--dedicated", "--campaign-start=laptop"}).error == Error::PvpCampaignOption,
+		"PvP has no campaign to choose");
+	Check(Parse({"JA2", "--campaign-difficulty=insane"}).error == Error::DedicatedOptionWithoutDedicated,
+		"and a choice alone starts no server");
+	for (const Error error : {Error::InvalidCampaignOpening, Error::InvalidCampaignChoice, Error::CampaignChoicesDoNotFit,
+			Error::CoopResumeChoiceForbidden})
+		Check(std::string(DedicatedServerOptionErrorName(error)) != "unknown dedicated option error", "every refusal has its words");
+}
 }
 
 int main()
 {
+	NewCampaignChoices();
 	Check(IsDedicatedCoopCanonicalLoopbackBindAddress("127.0.0.1") &&
 		IsDedicatedCoopCanonicalLoopbackBindAddress("::1") &&
 		IsDedicatedCoopCanonicalLoopbackBindAddress("0:0:0:0:0:0:0:1"),

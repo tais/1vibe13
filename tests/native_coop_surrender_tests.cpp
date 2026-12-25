@@ -43,6 +43,8 @@
 #include "MemMan.h"
 #include "message.h"
 #include "PreBattle Interface.h"
+#include "Simulation Command Legacy.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "strategic.h"
 #include "strategicmap.h"
 #include "sgp.h"
@@ -774,6 +776,33 @@ int TestNativePrompts()
 		!RefuseDedicatedCoopScreen(MAP_SCREEN) && !RefuseDedicatedCoopScreen(MSG_BOX_SCREEN) && GetWorldTotalSeconds() == after,
 		"the campaign's own screens open as before");
 
+	// A merc sent to talk arrives while somebody else's talk is on: that one goes
+	// on, and the players read why this one does not begin.
+	NotifyJa2TacticalWorldLoaded(43);
+	is_networked = false;
+	auto& merc = *repository.resolve(0);
+	merc.identity().id() = SoldierID{0}; merc.identity().incarnation() = 101; merc.identity().profile() = 21;
+	merc.identity().bodyType() = REGMALE;
+	merc.roster().active() = merc.roster().inSector() = TRUE; merc.roster().team() = OUR_TEAM;
+	merc.vitals().health() = merc.vitals().maximumHealth() = 100;
+	merc.position().gridNo() = 121; merc.position().direction() = SOUTH;
+	SetProfileName(merc.identity().name(), L"Barry");
+	CHECK(AdoptJa2TacticalEntity(merc), "native merc adopted");
+	merc.position().direction() = NUM_WORLD_DIRECTIONS; // no pose to settle into: there are no pictures here
+	const auto arrives = [&]
+	{
+		merc.pendingAction().action() = MERC_TALK;
+		merc.pendingAction().primaryData() = npc.identity().id().i;
+		merc.runtime().pendingAction.targetIncarnation = npc.identity().incarnation();
+		told.clear();
+		return TryCompletePendingConversationCommand(merc) && merc.pendingAction().action() == NO_PENDING_ACTION;
+	};
+	gfInTalkPanel = TRUE;
+	CHECK(arrives() && gfInTalkPanel && !DedicatedCoopConversationStarting() &&
+		toldOnce(L"Barry does not talk now: another talk is still going on."), "an open talk goes on, and both players read why this one waits");
+	gfInTalkPanel = FALSE;
+
+	ReleaseJa2TacticalEntity(merc);
 	ReleaseJa2TacticalEntity(npc);
 	history.stop();
 	std::puts(failures ? "native co-op prompts: FAIL" : "native co-op prompts: PASS");

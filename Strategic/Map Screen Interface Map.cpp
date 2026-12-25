@@ -6911,7 +6911,9 @@ void ClearAnySectorsFlashingNumberOfEnemies()
 
 
 
-UINT32 WhatPlayerKnowsAboutEnemiesInSector( INT16 sSectorX, INT16 sSectorY )
+// The knowledge itself, changing nothing: the co-op server asks it for every
+// sector while nobody looks at a map there.
+UINT32 QueryPlayerKnowledgeOfEnemiesInSector( INT16 sSectorX, INT16 sSectorY )
 {
 	UINT32 uiSectorFlags = SectorInfo[ SECTOR( sSectorX, sSectorY ) ].uiFlags;
 	BOOLEAN fDetection = FALSE;
@@ -7039,11 +7041,6 @@ UINT32 WhatPlayerKnowsAboutEnemiesInSector( INT16 sSectorX, INT16 sSectorY )
 			// player remains aware of them as long as Skyrider remains in the sector
 			fDetection = TRUE;
 		}
-		else
-		{
-			// Skyrider is gone, reset the flag that he noticed enemies here
-			SectorInfo[ SECTOR( sSectorX, sSectorY ) ].uiFlags &= ~SF_SKYRIDER_NOTICED_ENEMIES_HERE;
-		}
 	}
 	
 	// HEADROCK HAM 5: New cases below
@@ -7070,6 +7067,21 @@ UINT32 WhatPlayerKnowsAboutEnemiesInSector( INT16 sSectorX, INT16 sSectorY )
 	
 	// Accurate information including direction of travel!
 	return KNOWS_THEYRE_THERE_AND_WHERE_GOING_AND_HOW_MANY;
+}
+
+
+UINT32 WhatPlayerKnowsAboutEnemiesInSector( INT16 sSectorX, INT16 sSectorY )
+{
+	const UINT32 uiKnowledge = QueryPlayerKnowledgeOfEnemiesInSector( sSectorX, sSectorY );
+
+	if ( ( SectorInfo[ SECTOR( sSectorX, sSectorY ) ].uiFlags & SF_SKYRIDER_NOTICED_ENEMIES_HERE ) &&
+		!IsSkyriderIsFlyingInSector( sSectorX, sSectorY ) )
+	{
+		// Skyrider is gone, reset the flag that he noticed enemies here
+		SectorInfo[ SECTOR( sSectorX, sSectorY ) ].uiFlags &= ~SF_SKYRIDER_NOTICED_ENEMIES_HERE;
+	}
+
+	return uiKnowledge;
 }
 
 

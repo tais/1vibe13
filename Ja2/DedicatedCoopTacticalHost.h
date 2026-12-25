@@ -96,6 +96,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept = 0;
 	virtual DedicatedCoopAttackOutcome captureAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept = 0;
@@ -161,11 +163,17 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t expectedWeaponMode,
 		AuthoritativeWeaponModeCommand& command) const noexcept = 0;
+	virtual bool prepareScopeMode(
+		TacticalEntityId actor,
+		std::uint16_t expectedHandItem,
+		std::uint8_t expectedSight,
+		AuthoritativeScopeModeCommand& command) const noexcept = 0;
 	virtual bool prepareThrow(
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
 		std::int8_t targetLevel,
-		AuthoritativeThrowCommand& command) const noexcept = 0;
+		AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal& refusal) const noexcept = 0;
 	virtual bool prepareAttachItem(
 		TacticalEntityId actor,
 		std::uint8_t sourceSlot,
@@ -185,7 +193,21 @@ public:
 	virtual bool prepareMeleeAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
+		bool aimed,
+		std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept = 0;
+	// Stock's click with the item in hand: the use itself, the walk to stock's
+	// action tile, the question the player has to answer first, or a refusal.
+	virtual DedicatedCoopHandItemAnswer prepareUseHandItem(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		std::int8_t level,
+		std::uint16_t expectedHandItem,
+		HandItemQuestion question,
+		std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use,
+		MoveToGridCommand& walk,
+		HandItemQuestion& asked) const noexcept = 0;
 	virtual bool prepareUseItem(
 		TacticalEntityId actor,
 		std::uint8_t slot,
@@ -203,11 +225,22 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept = 0;
+	// An answer to a flagged mine (`grid`, no item) or to the booby trap on an item
+	// within reach; AuthoritativeTrapTouch reaches for one nobody has noticed.
+	virtual DedicatedCoopApproach prepareTrapAnswer(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		TacticalWorldItemId item,
+		std::uint8_t answer,
+		AuthoritativeTrapAnswerCommand& command) const noexcept = 0;
 	virtual bool prepareFireAtTile(
 		TacticalEntityId actor,
 		std::int32_t grid,
 		std::int8_t level,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+		std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept = 0;
 	virtual bool preparePickupWorldItem(
 		TacticalEntityId actor, TacticalWorldItemId item, std::uint16_t destinationSlot,
@@ -255,6 +288,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept override;
 	DedicatedCoopAttackOutcome captureAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept override;
@@ -320,11 +355,17 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t expectedWeaponMode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override;
+	bool prepareScopeMode(
+		TacticalEntityId actor,
+		std::uint16_t expectedHandItem,
+		std::uint8_t expectedSight,
+		AuthoritativeScopeModeCommand& command) const noexcept override;
 	bool prepareThrow(
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
 		std::int8_t targetLevel,
-		AuthoritativeThrowCommand& command) const noexcept override;
+		AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal& refusal) const noexcept override;
 	bool prepareAttachItem(
 		TacticalEntityId actor,
 		std::uint8_t sourceSlot,
@@ -344,7 +385,19 @@ public:
 	bool prepareMeleeAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
+		bool aimed,
+		std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept override;
+	DedicatedCoopHandItemAnswer prepareUseHandItem(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		std::int8_t level,
+		std::uint16_t expectedHandItem,
+		HandItemQuestion question,
+		std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use,
+		MoveToGridCommand& walk,
+		HandItemQuestion& asked) const noexcept override;
 	bool prepareUseItem(
 		TacticalEntityId actor,
 		std::uint8_t slot,
@@ -354,6 +407,9 @@ public:
 		std::int32_t grid,
 		std::int8_t level,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+		std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept override;
 	bool prepareUnloadGun(
 		TacticalEntityId actor,
@@ -368,6 +424,12 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept override;
+	DedicatedCoopApproach prepareTrapAnswer(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		TacticalWorldItemId item,
+		std::uint8_t answer,
+		AuthoritativeTrapAnswerCommand& command) const noexcept override;
 	bool collectControllableActors(
 		DedicatedCoopTacticalActorList& actors,
 		std::size_t& count) const noexcept override;
@@ -432,6 +494,18 @@ public:
 	// player can act: every order names a merc who can, End Turn too. False when
 	// it is not a players' turn that could be ended now.
 	bool endTurnForNobody() noexcept;
+
+	// One merc of a group order (Ja2/DedicatedCoopSquadOrders.cpp): the checks and
+	// the command of the merc's own order, without a receipt, because the group's
+	// one answer names whoever does not go. None = the merc does it.
+	CoopSession::CoopTacticalIntentReceiptReason orderOneOfMany(const CoopSession::PeerIdentity& player,
+		TacticalEntityId actor, const CoopSession::TacticalIntentPayload& payload) noexcept;
+
+	// Goes up with every order a player gives that merc alone.
+	std::uint32_t ownOrders(TacticalEntityId actor) const noexcept
+	{
+		return ownOrders_[actor.slot % ownOrders_.size()];
+	}
 
 	// Deterministic assignment input for the server coordinator. Failure leaves
 	// both caller outputs unchanged.
@@ -525,6 +599,7 @@ private:
 	std::size_t obligationCount_ = 0;
 	std::size_t correlationCount_ = 0;
 	std::size_t immediateReceiptCount_ = 0;
+	std::array<std::uint32_t, MaximumDedicatedCoopTacticalCorrelations> ownOrders_{};
 	bool operationActive_ = false;
 };
 

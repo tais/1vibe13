@@ -1,6 +1,8 @@
 #ifndef JA2_DEDICATED_SERVER_OPTIONS_H
 #define JA2_DEDICATED_SERVER_OPTIONS_H
 
+#include "DedicatedCoopCampaignChoices.h"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -35,6 +37,9 @@ struct DedicatedServerOptions
 	// operator explicitly opts into a LAN-facing interface.
 	std::string coopBindAddress = "127.0.0.1";
 	std::uint16_t coopPort = 60005;
+	// How a new co-op campaign begins, and what stock would ask on its new-game screen.
+	DedicatedCoopCampaignOpening campaignOpening = DedicatedCoopCampaignOpening::Laptop;
+	DedicatedCoopCampaignChoices campaignChoices;
 };
 
 enum class DedicatedServerOptionError : std::uint8_t
@@ -59,7 +64,11 @@ enum class DedicatedServerOptionError : std::uint8_t
 	CoopResumeSeedForbidden,
 	InvalidCoopBindAddress,
 	InvalidCoopPort,
-	PvpCoopNetworkOption
+	PvpCoopNetworkOption,
+	InvalidCampaignOpening,
+	InvalidCampaignChoice,
+	CampaignChoicesDoNotFit,
+	CoopResumeChoiceForbidden
 };
 
 struct DedicatedServerOptionParseResult

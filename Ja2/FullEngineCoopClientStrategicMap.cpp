@@ -17,6 +17,7 @@
 #include "TextCatalog.h"
 #include "Utilities.h"
 #include "himage.h"
+#include "language.hpp"
 #include "local.h"
 #include "mapscreen.h"
 #include "line.h"
@@ -145,8 +146,9 @@ void DrawSquadBox(HVOBJECT icons, UINT16 frame, Sector sector, unsigned position
 	BltVideoObject(FRAME_BUFFER, icons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
 }
 
-// Each sector's box counts, kept out of the stack.
+// Each sector's box counts, kept out of the stack, and the places they take.
 FullEngineCoopClientMapSquadBoxes::Map SquadBoxes{};
+FullEngineCoopClientMapPlaces Places{};
 
 // Stock's people-in-motion icon (ShowPeopleInMotion): the arrow for the
 // direction of travel, on the edge the squad is crossing.
@@ -183,11 +185,17 @@ void DrawRoute(const std::uint32_t* indices, std::size_t count) noexcept
 // Stock's town layer under the Towns filter, into the frame buffer:
 // BlitTownGridMarkers' grey lines on a shown town's edges toward a sector of
 // another name, then ShowTownText's names (DrawTownLabels: centred on the
-// town's point, in stock's map font for the resolution). The loyalty line
-// below a name needs replicated loyalty; every name is drawn in stock's light
-// green, its colour while loyalty is not too low to train. Returns the names drawn.
-std::uint32_t DrawTowns(const wchar_t* const* names, std::size_t count) noexcept
+// town's point, in stock's map font for the resolution) and below each its
+// loyalty from the server's record, red while it is too low to train militia
+// there. Which towns the team has found is the record's word; until it is here,
+// the data files'. Returns the names drawn.
+std::uint32_t DrawTowns(const wchar_t* const* names, std::size_t count, const FullEngineCoopClientMapKnowledgeView& country,
+	std::uint32_t& loyalties) noexcept
 {
+	loyalties = 0;
+	const auto shown = [&country](INT32 town) {
+		return country.known() ? country.knowledge->towns[static_cast<std::size_t>(town)].known : gfHiddenTown[town] == TRUE;
+	};
 	UINT32 pitch = 0;
 	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
 	if (buffer != nullptr)
@@ -197,7 +205,7 @@ std::uint32_t DrawTowns(const wchar_t* const* names, std::size_t count) noexcept
 		for (INT32 index = 0; pTownNamesList[index] != 0; ++index)
 		{
 			const INT32 town = pTownNamesList[index], location = pTownLocationsList[index];
-			if (town <= 0 || town >= MAX_TOWNS || gfHiddenTown[town] != TRUE || location <= MAP_WORLD_X ||
+			if (town <= 0 || town >= MAX_TOWNS || !shown(town) || location <= MAP_WORLD_X ||
 				location + MAP_WORLD_X >= MAP_WORLD_X * MAP_WORLD_Y)
 				continue;
 			INT16 x = 0, y = 0;
@@ -224,10 +232,9 @@ std::uint32_t DrawTowns(const wchar_t* const* names, std::size_t count) noexcept
 	ClipBlitsToMapViewRegion();
 	SetFont(font);
 	SetFontBackground(FONT_MCOLOR_BLACK);
-	SetFontForeground(FONT_MCOLOR_LTGREEN);
 	for (INT8 town = FIRST_TOWN; town < NUM_TOWNS; ++town)
 	{
-		if (gfHiddenTown[town] != TRUE || static_cast<std::size_t>(town) >= count || names[town] == nullptr ||
+		if (!shown(town) || static_cast<std::size_t>(town) >= count || names[town] == nullptr ||
 			names[town][0] == L'\0')
 			continue;
 		const int x = UI_MAP.ViewRegion.x + UI_MAP.GridSize.iX + (pTownPoints[town].x * UI_MAP.GridSize.iX) / 10;
@@ -238,9 +245,21 @@ std::uint32_t DrawTowns(const wchar_t* const* names, std::size_t count) noexcept
 		CHAR16 name[64];
 		std::wcsncpy(name, names[town], 63);
 		name[63] = L'\0';
+		const auto* const facts = country.known() ? &country.knowledge->towns[static_cast<std::size_t>(town)] : nullptr;
+		SetFontForeground(facts != nullptr && facts->loyaltyTooLow ? FONT_MCOLOR_RED : FONT_MCOLOR_LTGREEN);
 		// The name as an argument, not as the format.
-		mprintf(static_cast<INT16>(x - StringPixLength(name, font) / 2), static_cast<INT16>(y), L"%s", name);
+		const int left = x - StringPixLength(name, font) / 2;
+		mprintf(static_cast<INT16>(left), static_cast<INT16>(y), L"%s", name);
 		++drawn;
+		if (facts == nullptr || !facts->loyaltyShown || country.texts.loyalty == nullptr) continue;
+		// DrawTownLabels: the loyalty centred under the name, kept off the left edge.
+		CHAR16 loyalty[64];
+		(std::swprintf)(loyalty, 64, g_lang == i18n::Lang::zh ? L"%u\uff05 %ls" : L"%u%% %ls",
+			static_cast<unsigned>(facts->loyalty), country.texts.loyalty);
+		const int below = left + (StringPixLength(name, font) - StringPixLength(loyalty, font)) / 2;
+		mprintf(static_cast<INT16>((std::max)(below, static_cast<int>(UI_MAP.ViewRegion.x) + 23)),
+			static_cast<INT16>(y + GetFontHeight(font)), L"%s", loyalty);
+		++loyalties;
 	}
 	RestoreClipRegionToFullScreen();
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
@@ -427,6 +446,8 @@ bool FullEngineCoopClientStrategicMapReady() noexcept
 			std::fflush(stderr);
 		}
 		else MilitiaSheet = true;
+		// So do the pictures and palettes of what the team knows.
+		if (MapLoad == Load::Ready) LoadFullEngineCoopClientMapKnowledgePictures(LargeMap(), MediumMap());
 	}
 	return MapLoad == Load::Ready;
 }
@@ -706,6 +727,8 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	if (!FullEngineCoopClientStrategicMapReady()) return;
 	SetMapScreenRect();
 	DrawMapPicture();
+	// What the team knows of the country colours the picture itself (DrawMap).
+	DrawFullEngineCoopClientMapShades(layers.country);
 	HVOBJECT border = nullptr, icons = nullptr, moving = nullptr;
 	if (GetVideoObject(&border, guiMapBorder) && border != nullptr)
 		BltVideoObject(FRAME_BUFFER, border, 0, UI_MAP.BorderRegion.x, UI_MAP.BorderRegion.y, VO_BLT_SRCTRANSPARENCY, nullptr);
@@ -718,15 +741,20 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	sSelMapX = drawSelected ? selected.x : 0;
 	sSelMapY = drawSelected ? selected.y : 0;
 	DrawMapIndexBigMap(selectedYellow ? TRUE : FALSE);
-	// The filters' layers (S6a), in DrawMap's order: towns before teams.
-	Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;
+	// The filters' layers (S6a), in DrawMap's order: sites and mines before
+	// towns, towns before teams.
+	DrawFullEngineCoopClientMapSites(layers.country);
+	Drawn.loyaltyLabels = 0;
+	Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;
 	Drawn.militiaBoxes = 0;
 	Drawn.militiaKinds = {};
 	Drawn.militiaPlaces = {};
 	// Stock's militia boxes with Militia on (M1b), after the towns as DrawMap draws them.
 	if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap);
+	DrawFullEngineCoopClientMapLanding(layers.country);
 	Drawn.boxes = Drawn.arrows = Drawn.routes = 0;
 	Drawn.boxKinds = {};
+	Places = {};
 	// Stock's ShowTeamAndVehicles (F2): per sector the team's on-duty,
 	// assigned and vehicle boxes in stock's colours, from the replicated team.
 	using Boxes = FullEngineCoopClientMapSquadBoxes;
@@ -739,6 +767,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			{
 				Boxes::Frames frames{};
 				const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);
+				Places[CoopSession::CoopCampaignMapSector(x, y)] = static_cast<std::uint8_t>(count);
 				for (std::size_t place = 0; place < count; ++place)
 				{
 					DrawSquadBox(icons, frames[place], {x, y}, static_cast<unsigned>(place));
@@ -756,6 +785,9 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			DrawMovingSquad(moving, group);
 			++Drawn.arrows;
 		}
+	// The enemies' boxes follow the team's in their sector, or with Teams off
+	// the militia's (HandleShowingOfEnemiesWithMilitiaOn).
+	DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces);
 	if (hovered.valid()) RenderMapHighlight(hovered.x, hovered.y, Get16BPPColor(FROMRGB(255, 255, 255)), FALSE);
 	// The selected sector's box over the hovered one's, as stock draws them.
 	if (drawSelected)
@@ -811,6 +843,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 		DrawRoute(preview.indices.data(), preview.count);
 	else preview.count = 0;
 	RestoreClipRegionToFullScreen();
+	DrawFullEngineCoopClientMapHelicopters(layers.country);
 	// Stock's ETA box after the paths, as MapScreenHandle draws them.
 	if (etaPlotting) DrawEta(eta->minutes());
 	else Drawn.etaShown = false;

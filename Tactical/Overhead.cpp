@@ -181,6 +181,7 @@
 #include "Meanwhile.h"
 #include "Strategic AI.h"
 #include "Map Screen Helicopter.h"
+#include "BattleEventObserver.h"
 #include "End Game.h"
 // anv: for playable Speck
 	#include "mercs.h"
@@ -3431,6 +3432,15 @@ void LocateSoldier( SoldierID usID, BOOLEAN fSetLocator)
     //if (!bCenter && SoldierOnScreen(usID))
     //return;
 
+    // Whoever listens sees for themselves whether this is in view.
+    if ( gpBattleEventObserver != NULL )
+    {
+        if ( const TacticalActor *pLocated = GetJa2SoldierRepository().resolve(usID.i) )
+        {
+            gpBattleEventObserver->cameraToPerson( *pLocated, FALSE );
+        }
+    }
+
     // do we need to move the screen?
     //ATE: Force this baby to locate if told to
     if (!SoldierOnScreen(usID) || fSetLocator == 10 )
@@ -3471,6 +3481,11 @@ void LocateSoldier( SoldierID usID, BOOLEAN fSetLocator)
 void InternalLocateGridNo( INT32 sGridNo, BOOLEAN fForce )
 {
     INT16 sNewCenterWorldX, sNewCenterWorldY;
+
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPlace( sGridNo, FALSE );
+    }
 
     ConvertGridNoToCenterCellXY( sGridNo, &sNewCenterWorldX, &sNewCenterWorldY );
 
@@ -3521,6 +3536,11 @@ void SlideTo(SoldierID usSoldierID, BOOLEAN fSetLocator)
     if (fSetLocator)
         ShowRadioLocator( usSoldierID, SHOW_LOCATOR_NORMAL );
 
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPerson( *soldier, TRUE );
+    }
+
     // FIRST CHECK IF WE ARE ON SCREEN
     if ( GridNoOnScreen( soldier->position().gridNo() ) )
     {
@@ -3540,6 +3560,11 @@ void SlideToLocation( INT32 sDestGridNo )
     if (TileIsOutOfBounds(sDestGridNo))
     {
         return;
+    }
+
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPlace( sDestGridNo, TRUE );
     }
 
     // FIRST CHECK IF WE ARE ON SCREEN
@@ -11155,12 +11180,16 @@ static void TurnCoatAttemptMessageBoxCallBack( UINT8 ubExitValue )
 	if ( !pSoldier || !selectedSoldier )
 		return;
 
-	INT16 approachselected = DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey();
+	ResolveTurncoatAttempt( selectedSoldier, pSoldier, DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey() );
+}
 
+// What the box above ends in: the co-op server asks the player on their own screen first.
+void ResolveTurncoatAttempt( TacticalActor* selectedSoldier, TacticalActor* pSoldier, INT16 approachselected )
+{
 	UINT8 approachchance =
 		TacticalActorTurncoats::convictionChance(
 			*selectedSoldier,
-			prisonerdialoguetargetID,
+			pSoldier->identity().id(),
 			approachselected);
 
 	// you can never turn a VIP (though we don't tell the player if someone is a VIP, lest they have an exploit to find out)
@@ -11222,6 +11251,29 @@ static void TurnCoatAttemptMessageBoxCallBack( UINT8 ubExitValue )
 
 CHAR16 gTurncoatDropdownText[4][256];
 
+// The ways there are to talk to this soldier: a bribe only while there is money or intel for it.
+std::vector<TURNCOAT_APPROACH> GetTurncoatApproaches( TacticalActor* selectedSoldier, SoldierID target )
+{
+	std::vector<TURNCOAT_APPROACH> approaches;
+	const INT32 progress = CurrentPlayerProgressPercentage();
+	for ( INT16 cnt = 1; cnt <= 4; ++cnt )
+	{
+		INT32 price = 0;
+		if ( cnt == 3 )
+		{
+			price = 10 * min( 10, progress );
+			if ( price > GetCurrentBalance() ) continue;
+		}
+		else if ( cnt == 4 )
+		{
+			price = max( 2, ( progress + 5 ) / 10 );
+			if ( price > GetIntel() ) continue;
+		}
+		approaches.push_back( { cnt, price, TacticalActorTurncoats::convictionChance( *selectedSoldier, target, cnt ) } );
+	}
+	return approaches;
+}
+
 void HandleTurncoatAttempt( TacticalActor* pSoldier )
 {
     TacticalActor* selectedSoldier =
@@ -11238,51 +11290,14 @@ void HandleTurncoatAttempt( TacticalActor* pSoldier )
 		// remember the target's ID
 		prisonerdialoguetargetID = pSoldier->identity().id();
 
-		UINT8 ubCurrentProgress = CurrentPlayerProgressPercentage();
-
 		std::vector<std::pair<INT16, STR16> > dropdownvector_1;
-		INT16 cnt = 1;
-
-		UINT8 chance =
-			TacticalActorTurncoats::convictionChance(
-				*selectedSoldier,
-				prisonerdialoguetargetID,
-				cnt);
-		swprintf( gTurncoatDropdownText[cnt-1], szTurncoatText[3], chance );
-		dropdownvector_1.push_back( std::make_pair( cnt, gTurncoatDropdownText[cnt - 1] ) );
-
-		++cnt;
-		chance = TacticalActorTurncoats::convictionChance(
-			*selectedSoldier,
-			prisonerdialoguetargetID,
-			cnt);
-		swprintf( gTurncoatDropdownText[cnt - 1], szTurncoatText[4], chance );
-		dropdownvector_1.push_back( std::make_pair( cnt, gTurncoatDropdownText[cnt - 1] ) );
-
-		++cnt;
-		INT32 balance = GetCurrentBalance();
-		INT32 bribeamount = 10 * min( 10, ubCurrentProgress );
-		if ( bribeamount <= balance )
+		for ( const TURNCOAT_APPROACH& approach : GetTurncoatApproaches( selectedSoldier, prisonerdialoguetargetID ) )
 		{
-			chance = TacticalActorTurncoats::convictionChance(
-				*selectedSoldier,
-				prisonerdialoguetargetID,
-				cnt);
-			swprintf( gTurncoatDropdownText[cnt - 1], szTurncoatText[5], bribeamount, chance );
-			dropdownvector_1.push_back( std::make_pair( cnt, gTurncoatDropdownText[cnt - 1] ) );
-		}
-
-		++cnt;
-		FLOAT intelreserve = GetIntel();
-		int intelbribeneeded = max( 2, ( ubCurrentProgress + 5 ) / 10 );
-		if ( intelbribeneeded <= intelreserve )
-		{
-			chance = TacticalActorTurncoats::convictionChance(
-				*selectedSoldier,
-				prisonerdialoguetargetID,
-				cnt);
-			swprintf( gTurncoatDropdownText[cnt - 1], szTurncoatText[6], intelbribeneeded, chance );
-			dropdownvector_1.push_back( std::make_pair( cnt, gTurncoatDropdownText[cnt - 1] ) );
+			if ( approach.sKey <= 2 )
+				swprintf( gTurncoatDropdownText[approach.sKey - 1], szTurncoatText[approach.sKey + 2], approach.ubChance );
+			else
+				swprintf( gTurncoatDropdownText[approach.sKey - 1], szTurncoatText[approach.sKey + 2], approach.iPrice, approach.ubChance );
+			dropdownvector_1.push_back( std::make_pair( approach.sKey, gTurncoatDropdownText[approach.sKey - 1] ) );
 		}
 
 		DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().SetEntries( dropdownvector_1 );

@@ -68,7 +68,6 @@
 #include "TacticalActorDamageResolution.h"
 #include "World Items.h"
 #include "Items.h"
-#include "structure.h"
 #include "Tactical Placement GUI.h"
 #include "Overhead.h"
 #include "PATHAI.H"
@@ -2927,7 +2926,7 @@ void PollFurnitureLootSeed()
 		{
 			const STRUCTURE* const box = FindStructure(grid, STRUCTURE_OPENABLE);
 			const DOOR* const lock = FindDoorInfoAtGridNo(grid);
-			if (box && box->sGridNo == grid && IsWorkingContainer(box) && !(box->fFlags & STRUCTURE_OPEN) &&
+			if (box && box->sGridNo == grid && IsWorkingContainer(box) && !StructureStandsOpen(box) &&
 				!(lock && lock->fLocked))
 				boxes.emplace_back(PythSpacesAway(merc->position().gridNo(), grid), grid);
 		}

@@ -26,6 +26,7 @@
 #include <language.hpp>
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <limits>
 typedef struct
 {
@@ -74,6 +75,22 @@ static ScreenMessageObserver gScreenMessageObserver = NULL;
 void SetScreenMessageObserver( ScreenMessageObserver observer )
 {
 	gScreenMessageObserver = observer;
+}
+
+// How the line the listener hears now reached the history.
+static UINT8 gubScreenMessageRoute = SCREEN_MESSAGE_MAP_LIST;
+
+UINT8 GetScreenMessageRoute( void )
+{
+	return gubScreenMessageRoute;
+}
+
+// Whose line TacticalScreenMsg writes: a number for the caller's own use.
+static UINT32 guiTacticalMessageTag = 0;
+
+void SetTacticalMessageTag( UINT32 uiTag )
+{
+	guiTacticalMessageTag = uiTag;
 }
 
 
@@ -137,12 +154,6 @@ void AddStringToMapScreenMessageList( STR16 pString, UINT16 usColor, UINT32 uiFo
 // clear up a linked list of wrapped strings
 void ClearWrappedStrings( WRAPPED_STRING *pStringWrapperHead );
 void WriteMessageToFile( const STR16 pString );
-
-// tactical screen message
-void TacticalScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... );
-
-// play bee when new message is added
-void PlayNewMessageSound( void );
 
 void HandleLastQuotePopUpTimer( void );
 
@@ -222,6 +233,7 @@ ScrollStringStPtr AddString(STR16 pString, UINT16 usColor, UINT32 uiFont, BOOLEA
 	pStringSt->uiFont = uiFont;
 	pStringSt->fBeginningOfNewString = fStartOfNewString;
 	pStringSt->uiFlags = ubPriority;
+	pStringSt->uiTag = guiTacticalMessageTag;
 
 	SetStringNext(pStringSt, NULL);
 	SetStringPrev(pStringSt, NULL);
@@ -430,7 +442,30 @@ void ClearDisplayedListOfTacticalStrings( void )
 
 
 
+const ScrollStringSt* GetTacticalMessageRow( UINT8 ubRow )
+{
+	return ubRow < std::size( gpDisplayList ) ? gpDisplayList[ ubRow ] : NULL;
+}
+
+
+static void ScrollStringInternal( UINT32 uiNow, BOOLEAN fNewInventory );
+
 void ScrollString( )
+{
+	// might have pop up text timer
+	HandleLastQuotePopUpTimer( );
+
+	ScrollStringInternal( GetJA2Clock(), UsingNewInventorySystem() );
+}
+
+
+void ScrollStringForStaticPresentation( UINT32 uiNow, BOOLEAN fNewInventory )
+{
+	ScrollStringInternal( uiNow, fNewInventory );
+}
+
+
+static void ScrollStringInternal( UINT32 uiNow, BOOLEAN fNewInventory )
 {
 	UINT32 suiTimer=0;
 	UINT32 cnt;
@@ -439,14 +474,11 @@ void ScrollString( )
 	INT32 iMaxAge = 0;
 	BOOLEAN fDitchLastMessage = FALSE;
 
-	INT16 iMsgYStart = ((UsingNewInventorySystem() == false)) ? SCREEN_HEIGHT - 150 : SCREEN_HEIGHT - 210;
+	INT16 iMsgYStart = ((fNewInventory == FALSE)) ? SCREEN_HEIGHT - 150 : SCREEN_HEIGHT - 210;
 
 
 	// UPDATE TIMER
-	suiTimer=GetJA2Clock();
-
-	// might have pop up text timer
-	HandleLastQuotePopUpTimer( );
+	suiTimer=uiNow;
 
 	if( GetCurrentScreen() == MAP_SCREEN )
 	{
@@ -542,7 +574,7 @@ void ScrollString( )
 		}
 
 		// set up age
-		pStringS->uiTimeOfLastUpdate = GetJA2Clock();
+		pStringS->uiTimeOfLastUpdate = uiNow;
 
 		// now move
 		for ( cnt = 0; cnt <= (UINT8)(ubLines - 1); cnt++ )
@@ -600,7 +632,19 @@ void EnableScrollMessages( void )
 	return;
 }
 
+static void HideMessagesFrom( UINT32 uiNow );
+
 void HideMessagesDuringNPCDialogue( void )
+{
+	HideMessagesFrom( GetJA2Clock() );
+}
+
+void HideMessagesForStaticPresentation( UINT32 uiNow )
+{
+	HideMessagesFrom( uiNow );
+}
+
+static void HideMessagesFrom( UINT32 uiNow )
 {
 	// will stop the scroll of messages in tactical and hide them during an NPC's dialogue
 	INT32 cnt;
@@ -615,7 +659,7 @@ void HideMessagesDuringNPCDialogue( void )
 
 
 	fScrollMessagesHidden = TRUE;
-	uiStartOfPauseTime = GetJA2Clock();
+	uiStartOfPauseTime = uiNow;
 
 	UINT8 ubLines = 0;
 
@@ -631,7 +675,7 @@ void HideMessagesDuringNPCDialogue( void )
 
 	for ( cnt = 0; cnt < ubLines; cnt++ )
 	{
-			if ( gpDisplayList[ cnt ] != NULL )
+			if ( gpDisplayList[ cnt ] != NULL && gpDisplayList[ cnt ]->iVideoOverlay != -1 )
 			{
 				RestoreExternBackgroundRectGivenID( gVideoOverlays[ gpDisplayList[ cnt ]->iVideoOverlay ].uiBackground );
 				UpdateVideoOverlay( &VideoOverlayDesc, gpDisplayList[ cnt ]->iVideoOverlay, FALSE );
@@ -642,7 +686,19 @@ void HideMessagesDuringNPCDialogue( void )
 }
 
 
+static void UnHideMessagesAt( UINT32 uiNow );
+
 void UnHideMessagesDuringNPCDialogue( void )
+{
+	UnHideMessagesAt( GetJA2Clock() );
+}
+
+void UnHideMessagesForStaticPresentation( UINT32 uiNow )
+{
+	UnHideMessagesAt( uiNow );
+}
+
+static void UnHideMessagesAt( UINT32 uiNow )
 {
 
 	VIDEO_OVERLAY_DESC		VideoOverlayDesc;
@@ -671,7 +727,7 @@ void UnHideMessagesDuringNPCDialogue( void )
 	{
 		if ( gpDisplayList[ cnt ] != NULL )
 		{
-			gpDisplayList[ cnt ]->uiTimeOfLastUpdate+= GetJA2Clock() - uiStartOfPauseTime;
+			gpDisplayList[ cnt ]->uiTimeOfLastUpdate+= uiNow - uiStartOfPauseTime;
 			UpdateVideoOverlay( &VideoOverlayDesc, gpDisplayList[ cnt ]->iVideoOverlay, FALSE );
 		}
 	}
@@ -760,12 +816,18 @@ void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 		// pass onto tactical message and mapscreen message
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg start: %s", DestString));
 		// The text is finished: a percent sign in it is no format any more.
-		TacticalScreenMsg( usColor, ubPriority, L"%ls", DestString );
+		// The dedicated server never draws the tactical lines, so nothing would
+		// ever take one off again; its players' own games show them.
+		if ( !gfDedicatedServer )
+			TacticalScreenMsg( usColor, ubPriority, L"%ls", DestString );
 		DebugMsg (TOPIC_JA2,DBG_LEVEL_3,String("ScreenMsg end: %s", DestString));
 
 		//	if( ( ubPriority != MSG_DEBUG ) && ( ubPriority != MSG_TESTVERSION ) )
 		{
+			gubScreenMessageRoute = giTimeCompressMode > TIME_COMPRESS_X1
+				? SCREEN_MESSAGE_MAP_LIST_BEEP : SCREEN_MESSAGE_TACTICAL_AND_MAP_LIST;
 			MapScreenMessage( usColor, ubPriority, L"%ls", DestString );
+			gubScreenMessageRoute = SCREEN_MESSAGE_MAP_LIST;
 		}
 
 

@@ -17,6 +17,7 @@
 #include <Multiplayer/FullEngineCoopClientBootstrapTransport.h>
 #include <Multiplayer/FullEngineCoopClientTransport.h>
 #include <Multiplayer/FullEngineCoopSnapshotReplica.h>
+#include <Multiplayer/OsAdmissionTokenSource.h>
 
 #include <vfs/Core/vfs.h>
 
@@ -157,6 +158,27 @@ const char* CredentialLoadResultName(
 	return "unknown credential load result";
 }
 
+// What the player reads: at most 95 characters (CoopRuntimeFailureDiagnostic).
+const char* PlayerKeyResultName(
+	CoopSession::FullEngineCoopPlayerKeyResult result) noexcept
+{
+	using Result = CoopSession::FullEngineCoopPlayerKeyResult;
+	switch (result)
+	{
+		case Result::Ready: return "ready";
+		case Result::InvalidState: return "invalid scratch state";
+		case Result::CorruptRecord:
+			return "your player key is damaged; remove client-player-key.bin to join as a new player";
+		case Result::UnsafeStorage:
+			return "client-player-key.bin must be a plain file that only you can read and write";
+		case Result::RandomSourceFailure:
+			return "the system gave no random numbers for a new player key";
+		case Result::StorageFailure:
+			return "could not read or write the player key in the co-op folder";
+	}
+	return "unknown player key result";
+}
+
 const char* ClientResultName(
 	CoopSession::FullEngineCoopClientResult result) noexcept
 {
@@ -206,8 +228,12 @@ const char* AdmissionRejectReasonName(
 		case Reason::CapacityReached: return "server peer capacity reached";
 		case Reason::TokenSourceUnavailable: return "server credential source unavailable";
 		case Reason::TokenIssuanceFailed: return "server credential issuance failed";
-		case Reason::CredentialRetired: return "credential retired";
+		case Reason::CredentialRetired: return "this player left the campaign for good";
 		case Reason::CredentialRetirementPending: return "credential retirement pending";
+		case Reason::PlayerAlreadyConnected:
+			return "this player is already in the game; every player needs a co-op folder of their own";
+		case Reason::PlaysFromElsewhere:
+			return "this player goes on playing from another computer; every player needs a co-op folder of their own";
 	}
 	return "unknown admission rejection";
 }
@@ -509,6 +535,8 @@ struct FullEngineCoopClientRuntime::Impl
 		ReplicaGate replicaGate;
 		CoopSession::FullEngineCoopClient client;
 		CampaignSink campaignSink;
+		// Of this session's book: a new session counts its pages from the start again.
+		CoopSession::CoopMineFlagsReader mineFlags;
 	};
 
 	void deferFailure(FullEngineCoopClientRuntimeError incoming,
@@ -915,6 +943,18 @@ bool FullEngineCoopClientRuntime::openAfterPackageBootstrap(
 			"credential.load", CredentialLoadResultName(loaded));
 		return false;
 	}
+	// The credential above ends with the server's session; the key does not, and
+	// brings this player their own mercs back on another evening.
+	CoopSession::PlayerKey playerKey{};
+	const CoopSession::FullEngineCoopPlayerKeyResult keyed =
+		impl_->scratch.loadOrCreatePlayerKey(
+			playerKey, &CoopSession::FillOsSecureRandomBytes);
+	if (keyed != CoopSession::FullEngineCoopPlayerKeyResult::Ready)
+	{
+		impl_->fail(FullEngineCoopClientRuntimeError::PlayerKeyFailed,
+			"player-key.load", PlayerKeyResultName(keyed));
+		return false;
+	}
 
 	try
 	{
@@ -938,6 +978,7 @@ bool FullEngineCoopClientRuntime::openAfterPackageBootstrap(
 		impl_->descriptor.contentManifestSha256;
 	client.expectedSessionEpoch = impl_->descriptor.sessionEpoch;
 	client.durableReconnectCredentialRequired = true;
+	client.playerKey = playerKey;
 	const CoopSession::FullEngineCoopClientResult configured =
 		impl_->composition->client.configure(client);
 	if (configured != CoopSession::FullEngineCoopClientResult::Success)
@@ -1339,6 +1380,11 @@ const CoopSession::CoopMessageHistory* FullEngineCoopClientRuntime::messageHisto
 	return impl_ ? &impl_->messageHistory : nullptr;
 }
 
+bool FullEngineCoopClientRuntime::addOwnMessage(const CoopSession::CoopMessageLine& line) noexcept
+{
+	return impl_ && impl_->messageHistory.addOwn(line, FullEngineCoopClientMessageClock());
+}
+
 bool FullEngineCoopClientRuntime::addLocalMessage(const CoopSession::CoopMessageLine& line) noexcept
 {
 	return impl_ && impl_->localMessages.add(line, FullEngineCoopClientMessageClock());
@@ -1652,6 +1698,13 @@ bool FullEngineCoopClientRuntime::presentationView(
 			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
 			committed.sector().z))
 		output.lamps = lamps;
+	const CoopSession::CoopMineFlags* const mineFlags = impl_->composition->mineFlags.read(client.book());
+	if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&
+		committed.epoch() == client.acceptedState().worldGeneration &&
+		CoopSession::CoopMineFlagsBoundTo(*mineFlags,
+			client.acceptedState().worldGeneration, committed.sector().x, committed.sector().y,
+			committed.sector().z))
+		output.mineFlags = mineFlags;
 	output.hasLastReceipt = client.hasLastIntentReceipt();
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();
@@ -1724,6 +1777,8 @@ const char* FullEngineCoopClientRuntimeErrorName(
 			return "reconnect credential restore failed";
 		case FullEngineCoopClientRuntimeError::ReconnectCredentialStorageFailed:
 			return "reconnect credential storage failed";
+		case FullEngineCoopClientRuntimeError::PlayerKeyFailed:
+			return "player key unavailable";
 		case FullEngineCoopClientRuntimeError::TransportConnectFailed:
 			return "live client transport connection failed";
 		case FullEngineCoopClientRuntimeError::LiveServerDescriptorMismatch:

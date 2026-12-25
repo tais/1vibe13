@@ -143,6 +143,25 @@ void RouteRules()
 	}
 	back.sectorCount = 10;
 	CHECK(!ValidCoopCampaignTravelPreviewResult(back), "never twice through a sector");
+	// A squad on the road from A9 to A10 is sent back: it turns round in A10.
+	auto turned = Planned();
+	turned.request.destinationX = 9; turned.request.destinationY = 1;
+	turned.sectors = {}; turned.sectorCount = 3;
+	turned.sectors[0] = {9, 1, 0}; turned.sectors[1] = {10, 1, 25}; turned.sectors[2] = {9, 1, 90};
+	turned.totalMinutes = 115;
+	CoopCampaignTravelPreviewResultBytes turnedBytes{};
+	CoopCampaignTravelPreviewResult turnedDecoded;
+	CHECK(ValidCoopCampaignTravelPreviewResult(turned) && EncodeCoopCampaignTravelPreviewResult(turned, turnedBytes) &&
+		DecodeCoopCampaignTravelPreviewResult(turnedBytes.data(), turnedBytes.size(), turnedDecoded) &&
+		SameResult(turnedDecoded, turned), "a squad on the road may turn round and go home");
+	auto through = turned;
+	through.request.destinationX = 8; through.sectorCount = 4;
+	through.sectors[3] = {8, 1, 90}; through.totalMinutes = 205;
+	CHECK(ValidCoopCampaignTravelPreviewResult(through), "or back through the sector it left");
+	auto circle = turned;
+	circle.sectorCount = 5;
+	circle.sectors[3] = {8, 1, 90}; circle.sectors[4] = {9, 1, 90}; circle.totalMinutes = 295;
+	CHECK(!ValidCoopCampaignTravelPreviewResult(circle), "but not through it a third time");
 	auto instant = Planned(); instant.totalMinutes -= instant.sectors[4].minutesFromPrevious;
 	instant.sectors[4].minutesFromPrevious = 0;
 	CHECK(!ValidCoopCampaignTravelPreviewResult(instant), "every leg takes time");

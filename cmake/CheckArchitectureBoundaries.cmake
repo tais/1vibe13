@@ -3527,10 +3527,6 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.h"
   dedicated_live_client_passive_ui_header_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
   dedicated_live_client_passive_ui_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiNativeShade.cpp"
-  dedicated_live_client_passive_ui_native_shade_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRaster.cpp"
-  dedicated_live_client_passive_ui_raster_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp"
   dedicated_live_client_passive_ui_roster_raster_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp"
@@ -3661,9 +3657,6 @@ strip_cxx_comments_and_literals(
 strip_cxx_comments_and_literals(
   dedicated_live_client_passive_ui_header_source
   dedicated_live_client_passive_ui_header_code)
-strip_cxx_comments_and_literals(
-  dedicated_live_client_passive_ui_raster_source
-  dedicated_live_client_passive_ui_raster_code)
 strip_cxx_comments_and_literals(
   dedicated_live_client_passive_ui_roster_raster_source
   dedicated_live_client_passive_ui_roster_raster_code)
@@ -4365,8 +4358,9 @@ require_ordered_fragments(dedicated_live_mission_classification_slice
   "!evidence.noWorldSector || !evidence.tacticalWorldUnloaded"
   "evidence.gameJustStarted || evidence.initialWorldTime"
   "DedicatedCoopStarterCampaignState::UntouchedInitial"
-  "evidence.validPreparedMercs == DedicatedCoopStarterRosterSize"
-  "evidence.matchedPreparedEvents == DedicatedCoopStarterRosterSize"
+  "evidence.validPreparedMercs == evidence.activePlayerMercs"
+  "evidence.delayedHiringEvents == evidence.activePlayerMercs"
+  "evidence.matchedPreparedEvents == evidence.activePlayerMercs"
   "DedicatedCoopStarterCampaignState::PreparedInitial"
   "evidence.activePlayerMercs != 0"
   "evidence.validEstablishedMercs != 0"
@@ -5162,18 +5156,30 @@ require_ordered_fragments(coop_ownership_source
 # Playtest finding: the starter battle begins once the first player is ready,
 # so a second player arriving later owned nothing. A player's first deal with
 # mercs present seats them and gives them a fair share from whoever holds the
-# most; a seated player is never re-dealt (a full hand-over sticks).
+# most; a seated player is never re-dealt (a full hand-over sticks), except one
+# who never owned a merc: their share is still to come.
 require_ordered_fragments(coop_ownership_source
   "A player joining after the deal must take a fair share once, from whoever holds the most"
   "// 0. Seat players dealt for the first time with mercs present."
   "for (std::size_t p = 0; actorCount != 0 && p < peerCount; ++p)"
   "joining[p] = true;"
+  "const bool everyOwnerHere = std::all_of("
+  "seated[i].guest && p != peerCount && present[p] == 0)"
   "// 3. A joining player's fair share:"
   "if (!joining[p]) continue;"
   "if (present[most] <= present[p] + 1) break;"
   "if (owned != ownerCount && owners[owned].peerIdentity == peers[most])"
+  "// 4. Whoever owns a merc now has had their share, whatever they do with it."
   "owners_ = owners;"
   "seated_ = seated;")
+# The owner of a merc on loan can be back while the same sector is loaded. A
+# loan that outlived that would refuse their own hand-over of the merc.
+require_ordered_fragments(coop_ownership_source
+  "A loan must end once the merc's owner takes part again"
+  "// 1. Recorded owners who take part in this world, then this world's lends."
+  "if (dealt[a] == peerCount) dealt[a] = participant(lends[lent].peerIdentity);"
+  "else lends[lent] = lends[--lendCount];"
+  "// 2. Everyone else, in actor order, to the participant with the fewest.")
 require_ordered_fragments(dedicated_live_runtime_source
   "The server must report a joining player's share"
   "actorOwnership.assign("
@@ -5237,11 +5243,19 @@ require_ordered_fragments(coop_halted_readiness_source
 require_ordered_fragments(coop_halted_lifecycle_source
   "A loaded merc in a lasting pose must take the exact saved-presentation restore"
   "TacticalActorConditions::cowersOrLiesStill(subject) ||"
+  "TacticalActorConditions::loopsInPlace(usState) ||"
   "TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject)")
 require_ordered_fragments(coop_halted_transition_source
   "The exact saved-presentation restore must accept the lasting poses"
   "bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalActor& subject)"
-  "!TacticalActorConditions::cowersOrLiesStill(subject) &&")
+  "!TacticalActorConditions::cowersOrLiesStill(subject) &&"
+  "!TacticalActorConditions::loopsInPlace(state) &&")
+# Every pose a battle may be saved in and that makes sounds of its own goes on
+# after the load where it was: a sound drawn at random would refuse the save.
+require_ordered_fragments(coop_halted_readiness_source
+  "The poses that loop in place must be at rest by the rule the load restores them by"
+  "bool SteadyAnimation(UINT16 state) noexcept"
+  "return TacticalActorConditions::loopsInPlace(state);")
 
 require_ordered_fragments(coop_halted_lifecycle_source
   "The server must load a saved pose exactly or not at all, and an ordinary game must start an odd one anew"
@@ -5434,7 +5448,11 @@ require_ordered_fragments(coop_deep_water_route_source
   "return reject(TacticalMoveFailure::NonIdlePose);")
 require_ordered_fragments(coop_deep_water_readiness_source
   "A battle must be savable while somebody treads deep water"
-  "bool SteadyAnimation(UINT16 state) noexcept" "case DEEP_WATER_TRED:" "return true;")
+  "bool SteadyAnimation(UINT16 state) noexcept" "return TacticalActorConditions::loopsInPlace(state);")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorConditions.cpp" coop_deep_water_conditions_source)
+require_ordered_fragments(coop_deep_water_conditions_source
+  "Treading deep water must count as a pose that repeats in place"
+  "bool loopsInPlace(std::uint16_t animation) noexcept" "case DEEP_WATER_TRED:" "return true;")
 require_ordered_fragments(coop_battle_save_pathai_source
   "Reachability marking must never consume the campaign stream"
   "struct PrivatePathSearchRandomScope"
@@ -5476,6 +5494,7 @@ require_ordered_fragments(coop_battle_save_loader_source
 
 # 4.5 stealth: the stock movement flag, toggled only from the state the owner
 # saw; it rides in the mode byte's top bit, so the actor wire size is unchanged.
+# The sight the gun is aimed with sits between the two, in three bits.
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_stealth_command_source)
 require_ordered_fragments(coop_stealth_command_source
   "The co-op stealth toggle must check the flag the owner saw and set the stock movement flag"
@@ -5485,11 +5504,12 @@ require_ordered_fragments(coop_stealth_command_source
   "soldier->movement().setStealth(!value.expectedStealth);")
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/TacticalWorldSnapshot.h" coop_stealth_snapshot_source)
 require_ordered_fragments(coop_stealth_snapshot_source
-  "Stealth must ride in the mode byte without hiding an unknown fire mode"
+  "Stealth and the sight must ride in the mode byte without hiding an unknown fire mode or sight"
   "inline bool UnpackTacticalActorModeByte(TacticalActorSnapshot& actor) noexcept"
   "actor.stealth = (packed & 0x80u) != 0;"
-  "actor.weaponMode = static_cast<std::uint8_t>(packed & 0x7fu);"
-  "return actor.weaponMode < 10;")
+  "actor.sight = static_cast<std::uint8_t>((packed >> 4) & 0x07u);"
+  "actor.weaponMode = static_cast<std::uint8_t>(packed & 0x0fu);"
+  "return actor.weaponMode < 10 && actor.sight <= 4;")
 
 # 4.6 traversal: one stock J / Shift+J choice (roof down, roof up, fence, wall;
 # window) with the key's own gates, used by the stock key and by the co-op
@@ -5569,7 +5589,7 @@ require_ordered_fragments(coop_melee_probe_source
   "const PathProbeScope scope(merc, scratch.data(), probeRandom);"
   "FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE, true)"
   ": FindAdjacentGridEx(&merc, targetGrid, &direction, &strikeGrid, TRUE, FALSE);"
-  "apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, 0);"
+  "apCost = CalcTotalAPsToAttack(&merc, targetGrid, TRUE, aimTime);"
   "merc.meleeApproach() = cache;"
   "return probeRandom.healthy() ? grid : NOWHERE;")
 file(READ "${SOURCE_ROOT}/Tactical/Overhead.cpp" coop_melee_arrival_source)
@@ -5592,15 +5612,30 @@ require_ordered_fragments(coop_melee_tracker_source
   "The attack tracker must accept melee hands and commit a melee attack only at its strike"
   "melee = Item[NOTHING].usItemClass == IC_PUNCH;"
   "if (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH)"
-  "(!melee && !ammunition)) return false;"
+  "bool FiresFromUnderTheBarrel(const TacticalActor& actor) noexcept"
+  "case WM_ATTACHED_GL:"
+  "case WM_ATTACHED_UB:"
+  "item == handItem || (FiresFromUnderTheBarrel(actor) && item < MAXITEMS && Item[item].usItemClass == IC_LAUNCHER)"
+  "(!melee && !ammunition && !FiresFromUnderTheBarrel(actor))) return false;"
   "bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;"
   "if (bound->launch_ && bound->roundCommitted_)"
   "void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) noexcept"
   "!bound->melee_ || item != bound->handItem_)"
   "bound->roundCommitted_ = true;"
   "void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept"
-  "bound->melee_ || item != bound->handItem_)"
+  "bound->melee_ ||"
+  "!LaunchesFrom(actor, item, bound->handItem_))"
   "bound->roundCommitted_ = true;")
+require_ordered_fragments(coop_melee_tracker_source
+  "An attack that did not come must leave no rounds, spread or body part of its order on the merc"
+  "void ForgetUnfiredOrder(TacticalActor& actor) noexcept"
+  "if (fire.autofiring()) fire.autofireShots() = 1;"
+  "fire.spreadIndex() = FALSE;"
+  "actor.attackSelection().shotLocation() = AIM_SHOT_RANDOM;"
+  "void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept"
+  "if (!sameWeapon)"
+  "if (!bound->roundCommitted_) ForgetUnfiredOrder(actor);"
+  "if (!bound->roundCommitted_) ForgetUnfiredOrder(actor);")
 require_ordered_fragments(coop_melee_tracker_source
   "A walk-up must own no native chain and strike nothing until it arrives, and a halted walk must end interrupted"
   "bool BeginDedicatedCoopMeleeApproach(std::uint64_t sequence, TacticalActor& actor,"
@@ -5745,6 +5780,29 @@ require_ordered_fragments(coop_traverse_command_source
   "if (&medic == &patient)"
   "direction = medic.position().direction();"
   "for (const INT32 treatedGrid : {targetGrid, lyingGrid})")
+
+# The item in hand (UseHandItem): the server names stock's question instead of
+# waiting for a box, the client asks it and sends the order again with the
+# button, and stock's boxes take the answer that came along.
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_hand_item_command_source)
+require_ordered_fragments(coop_hand_item_command_source
+  "The co-op use of the item in hand must look first, ask before the walk and only then begin"
+  "DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(TacticalEntityId actor, std::int32_t grid,"
+  "const HandItemUsePlan plan = PlanHandItemUse(*live, grid, level);"
+  "if (plan.question != HandItemQuestion::None && question != plan.question)"
+  "return Answer::Asks;"
+  "if (!HandItemAnswerPossible(plan, chosen)) return Answer::Refused;"
+  "return Answer::Walk;"
+  "if (ResolveAuthoritativeUseHandItem(prepared, checked) != live) return Answer::NotNow;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_hand_item_screen_source)
+require_ordered_fragments(coop_hand_item_screen_source
+  "The client must ask stock's question about the item in hand in stock's box and follow the walk there"
+  "if (HandItemOrder.question() != HandItemQuestion::None) return TacticalBox::HandItem;"
+  "HandItemBoxDrawn = RenderFullEngineCoopClientHandItemBox(&view);"
+  "AnswerHandItemBox(static_cast<std::uint8_t>(button + 1), presentation, view);"
+  "HandItemOrder.arm(presentation.state.worldGeneration, worker, from, fighting, order, view.outstandingCommandId);"
+  "case Step::Send:"
+  "RefreshHandItemOrder(presentation, view);")
 
 # 5.2: an attach is the stock item-box attach of two ordinary objects of an
 # idle co-op merc, with its stock AP; a refusal that changed nothing discards.
@@ -6316,11 +6374,13 @@ require_ordered_fragments(coop_weapon_mode_capture_source
 require_ordered_fragments(coop_weapon_mode_source
   "Co-op throws must go through the stock toss for grenades and thrown items, or a loaded trajectory launcher"
   "if (actor.pendingItem().hasObject()) return false;"
-  "TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command) noexcept"
+  "bool RoomForMortar(TacticalActor& soldier, INT32 targetGrid) noexcept"
+  "TacticalActor* ResolveAuthoritativeThrow(const AuthoritativeThrowCommand& command,"
   "const bool tossed = (item.usItemClass == IC_GRENADE || item.usItemClass == IC_THROWN) && item.ubCursor == TOSSCURS;"
   "const bool launched = item.usItemClass == IC_LAUNCHER && item.ubCursor == TRAJECTORYCURS &&"
   "EnoughAmmo(soldier, FALSE, HANDPOS) != FALSE;"
   "if (!tossed && !launched)"
+  "if (!RoomForMortar(*soldier, command.targetGrid)) return refuse(DedicatedCoopThrowRefusal::NoRoom);"
   "MinAPsToAttack(soldier, command.targetGrid, TRUE, 0, 0)"
   "std::is_same<Command, AuthoritativeThrowCommand>::value)"
   "HandleItemFromWeaponConfigurationCommand(")
@@ -6729,8 +6789,11 @@ file(READ "${SOURCE_ROOT}/Utils/message.cpp" coop_message_log_stock_source)
 require_ordered_fragments(coop_message_log_stock_source
   "The stock message history must be observed after stock's own filters"
   "void SetScreenMessageObserver( ScreenMessageObserver observer )"
+  "if ( !gfDedicatedServer )"
   "TacticalScreenMsg( usColor, ubPriority, L\"%ls\", DestString );"
+  "gubScreenMessageRoute = giTimeCompressMode > TIME_COMPRESS_X1"
   "MapScreenMessage( usColor, ubPriority, L\"%ls\", DestString );"
+  "gubScreenMessageRoute = SCREEN_MESSAGE_MAP_LIST;"
   "void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )"
   "if ( ubPriority == MSG_UI_FEEDBACK )"
   "if ( ubPriority == MSG_ERROR )"
@@ -6752,7 +6815,9 @@ require_ordered_fragments(coop_message_log_speech
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMessageLog.cpp" coop_message_log_binding_source)
 require_ordered_fragments(coop_message_log_binding_source
   "The dedicated server must feed stock's history into the replicated ledger"
-  "if (bound && MakeDedicatedCoopMessageLine(color, priority, text, line)) (void)bound->append(line);"
+  "if (!bound || !MakeDedicatedCoopMessageLine(color, priority, text, line)) return;"
+  "line.route = static_cast<CoopMessageRoute>(GetScreenMessageRoute());"
+  "(void)bound->append(line);"
   "if (!text || priority > CoopSession::MaximumCoopMessagePriority) return false;"
   "SetScreenMessageObserver(&ObserveStockMessage);"
   "SetScreenMessageObserver(nullptr);")
@@ -6768,15 +6833,15 @@ require_ordered_fragments(coop_message_log_runtime_source
   "UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);")
 file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopAdmissionListener.cpp" coop_message_log_listener_source)
 require_ordered_fragments(coop_message_log_listener_source
-  "The listener must send the message log only at its exact width"
+  "The listener must send the message log only within its widths"
   "if (std::strcmp(name, CoopMessageLogMessageName) == 0)"
-  "return size == CoopMessageLogWireSize;")
+  "return ValidCoopMessageLogWireSize(size);")
 file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopClientTransport.cpp" coop_message_log_transport_source)
 require_ordered_fragments(coop_message_log_transport_source
-  "The client must accept the message log only at its exact width"
+  "The client must accept the message log only within its widths"
   "return client_->receiveMessageLog(message.bytes.data(), message.size);"
   "&FullEngineCoopClientTransport::HandleMessageLog, this) &&"
-  "case InboundKind::MessageLog:\n\t\t\treturn size == CoopMessageLogWireSize;")
+  "case InboundKind::MessageLog:\n\t\t\treturn ValidCoopMessageLogWireSize(size);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_message_log_client_runtime_source)
 require_ordered_fragments(coop_message_log_client_runtime_source
   "The client must merge each received window into its history"
@@ -6784,18 +6849,69 @@ require_ordered_fragments(coop_message_log_client_runtime_source
   "(void)impl_->messageHistory.merge(*log, FullEngineCoopClientMessageClock());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_message_log_presentation_source)
 require_ordered_fragments(coop_message_log_presentation_source
-  "The tactical view must refresh the shown lines on every render"
-  "passiveUi_.updateMessages(history"
-  "SelectFullEngineCoopClientMessageView(*history, *local, FullEngineCoopClientMessageClock())"
-  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_message_log_passive_ui_source)
-require_ordered_fragments(coop_message_log_passive_ui_source
-  "The passive overlay must draw the message rows in stock's colours"
-  "const SGPPaletteEntry& entry = font->pPaletteEntry[color];"
-  "bool PrepareMessageLog(const FullEngineCoopClientPassiveUiModel& model,"
-  "if (!ResolveRosterGlyph(font, static_cast<CHAR16>(source.text[index]), glyph)) return false;"
-  "!PrepareMessageLog(model, layout, preparedMessages) ||"
-  "RenderMessageLog(preparedMessages,")
+  "The tactical view must show stock's message lines on every render, under the boxes, and start each view with none"
+  "CloseCoopClientMessages();"
+  "const auto result = passiveUi_.render(CapturePassiveUiProjection());"
+  "RenderCoopClientMessages(talking, overheadMap, newInventory_);"
+  "RenderFullEngineCoopClientBoxes();")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMessages.cpp" coop_client_messages_source)
+require_ordered_fragments(coop_client_messages_source
+  "The client's tactical lines must go through stock's own queue, by the client's clock"
+  "TacticalScreenMsg(line.color, line.priority, const_cast<STR16>(L\"%ls\"), text.data());"
+  "Feed.open(*history, *local, FullEngineCoopClientMessageClock());"
+  "(void)Feed.feed(*history, *local, talking, Show);"
+  "ExecuteVideoOverlays();"
+  "ScrollStringForStaticPresentation(now, newInventory ? TRUE : FALSE);")
+
+# Stock colours a person on the radar by side, and shows nobody who is dead.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationActorProxyBank.cpp" coop_client_radar_people_source)
+require_ordered_fragments(coop_client_radar_people_source
+  "The client's copies of people must carry what stock's radar colours them by"
+  "destination.roster().side() = source.hostileToPlayerTeam ? 1 : 0;"
+  "source.team == CIV_TEAM && !source.hostileToPlayerTeam ? TRUE : FALSE;"
+  "if (source.life <= 0) destination.status().set(SOLDIER_DEAD);")
+
+# The radar and the overhead map are stock's own code (TileEngine), drawn from
+# the client's copies of the server's people. The client hands over only what
+# its team knows, never a list of the server's, and the map holds the keys and
+# the mouse while it is open.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientRadar.cpp" coop_client_radar_source)
+require_ordered_fragments(coop_client_radar_source
+  "The client's radar must be stock's, with the server's night, and move only the view"
+  "LoadRadarScreenBitmap(key.c_str())"
+  "CenterFullEngineCoopClientPresentationCameraAtPoint(view.state.worldGeneration, worldX, worldY)"
+  "RenderRadarScreenForStaticPresentation(RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y,"
+  "CoopClientRadarNight(CoopClientNight(), snapshot.sector().z)"
+  "night = CoopClientNightAt(status.worldSeconds);"
+  "if (!open && (blocked || view.snapshot == nullptr)) return false;"
+  "case CoopClientRadarAct::ClearLinesAndQueue: ClearCoopClientMessages(true); break;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientOverheadMap.cpp" coop_client_overhead_source)
+require_ordered_fragments(coop_client_overhead_source
+  "The client's overhead map must show only the items its own mercs know of, and close by itself"
+  "owners[count++] = view.inventoryFor(view.assignedActors[index]);"
+  "CollectCoopClientKnownItems(owners.data(), count,"
+  "SetOverheadMapItemsForStaticPresentation("
+  "if (!Current(view) || view.state.worldGeneration != World || Talking() || Picture.interrupted(Fighting(view)))"
+  "ScrollOverheadMap();"
+  "RenderOverheadMapForStaticPresentation("
+  "TrashOverheadMap();")
+foreach(coop_client_radar_unit coop_client_radar_source coop_client_overhead_source)
+  foreach(coop_client_radar_forbidden IN ITEMS
+      "RenderRadarScreen(" "HandleOverheadMap(" "GoIntoOverheadMap(" "SetRenderCenter(" "sendIntent(" "NightTime("
+      "gWorldItems" "GetJa2SoldierRepository(" "MSYS_")
+    string(FIND "${${coop_client_radar_unit}}" "${coop_client_radar_forbidden}" coop_client_radar_forbidden_position)
+    if(NOT coop_client_radar_forbidden_position EQUAL -1)
+      message(FATAL_ERROR "The client's radar and overhead map must not use '${coop_client_radar_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_client_radar_screen_source)
+require_ordered_fragments(coop_client_radar_screen_source
+  "The radar and the overhead map take their input before the tactical view, the map screen beeps, and the arrow stands over the map"
+  "if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor()))"
+  "BeepForCoopClientMapMessages(mapShown);"
+  "if (CoopClientOverheadMapOpen()) return input;"
+  "RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown() || CoopClientMilitiaMenuUp();")
 
 # 10.5b: the actor under the mouse is labelled with its name and life, as
 # stock labels the soldier under the cursor. The pure policy places bodies the
@@ -6832,12 +6948,72 @@ require_ordered_fragments(coop_hover_passive_ui_source
   "!PrepareHoverLabel(model, layout, preparedHover) ||"
   "RenderHoverLabel(preparedHover,")
 
+# The battle view (CoopClientBattleView): stock's rings, footsteps and tile marks stand
+# in the client's world for one picture only, its names replace the overlay's, and the
+# stand-ins it writes to are gone with the world. Drawing never plans, orders or draws lots.
+require_ordered_fragments(coop_hover_presentation_source
+  "The battle view must be put up and taken down around each picture of the world"
+  "AddCoopClientLeavingPeople(snapshot, fading) && actors_.materialize(fading) =="
+  "CoopClientBattlePeopleChanged();"
+  "ResetCoopClientBattleView();"
+  "actors_.teardown();"
+  "void prepareWorldFrame() noexcept"
+  "BeginCoopClientBattleWorld(*view.snapshot, focusedActor_, previousLogicalBodyTypes_);"
+  "bool renderInterface() noexcept\n\t{\n\t\tEndCoopClientBattleWorld();"
+  "hover.labelled = !overheadMap && DrawCoopClientBattleLabels(*view.snapshot, hover.actor);")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleView.cpp" coop_battle_view_source)
+foreach(coop_battle_view_forbidden IN ITEMS "HandleTacticalUI" "FindBestPath(" "PlotPath(" "Random(" "PumpJA2Clock("
+    "SelectSoldier(" "SetUICursor(" "HandleSight(")
+  string(FIND "${coop_battle_view_source}" "${coop_battle_view_forbidden}" coop_battle_view_forbidden_position)
+  if(NOT coop_battle_view_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "The co-op battle view must only draw what the server said, not '${coop_battle_view_forbidden}'")
+  endif()
+endforeach()
+
+# The server's half answers about nobody the side has lost, and never with the campaign's
+# random numbers.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleView.cpp" coop_battle_pages_source)
+require_ordered_fragments(coop_battle_pages_source
+  "The battle view pages must keep to what the side sees"
+  "return actor.roster().team() == gbPlayerNum ||"
+  "gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY);"
+  "if (person && (!target || !SideSees(*target, request.target.slot))) return;"
+  "AddAmmunition(pointer, merc);"
+  "!SideSees(*actor, id.slot)) continue;"
+  "pages.back().people.push_back(ReadPerson(*actor, id));"
+  "ScopedReconstructionRandom privateRandom;"
+  "switch (static_cast<CoopPointerAsk>(request.aim))"
+  "ScopedReconstructionRandom privateRandom;"
+  "if (privateRandom.active()) BuildPointer(answered, *merc, pointer);")
+
+# The footprints under a player's mouse come from stock's PlotPath with PLOT, recorded
+# into a list: inside the shared probe scope, never into the server's world or plot.
+file(READ "${SOURCE_ROOT}/Tactical/PATHAI.cpp" coop_footsteps_source)
+extract_brace_bounded_slice(coop_footsteps_source
+  "bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,\n\tstd::vector<PlottedFootstep>& steps) noexcept"
+  coop_footsteps_probe "Cannot bound the recorded footprints")
+require_ordered_fragments(coop_footsteps_probe
+  "The recorded footprints must be plotted inside the shared probe scope and the recording"
+  "if (pathAiOwnerThread != std::this_thread::get_id() || moveAdmissionRandom || gpRecordedFootsteps ||"
+  "~Recording() { gpRecordedFootsteps = nullptr; }"
+  "const PathProbeScope scope(actor, scratch.data(), probeRandom);"
+  "const Recording recording(plotted);"
+  "PlotPath(&actor, destination, NO_COPYROUTE, PLOT, TEMPORARY, movementMode, NOT_STEALTH, FORWARD,")
+require_ordered_fragments(coop_footsteps_source
+  "A recorded plot must leave the world, the shown path and its count alone"
+  "if ( bPlot && gusPathShown && !gpRecordedFootsteps )"
+  "if ( !gpRecordedFootsteps )\n\t\t\t\t\tgiPlotCnt = 0;"
+  "if ( !gpRecordedFootsteps )\n\t\t\t\t\t\tguiPlottedPath[giPlotCnt++] = sTempGrid;"
+  "gpRecordedFootsteps->push_back( step );\n\t\t\t\t\telse\n\t\t\t\t\t\tDrawPlottedFootstep( step, pSold->position().level() );"
+  "if ( bPlot && !gpRecordedFootsteps )")
+
 # 10.6b: life lost floats as stock's damage numbers. The pure tracker learns
 # of damage only as a lower life in the replicated snapshot of the same world,
 # adds a hit to a number still showing and restarts it, shows it for stock's
 # eight 250 ms steps and keeps the last pose for a killing hit; the
 # presentation observes every frame and hands the placed numbers to the
-# overlay.
+# overlay. Where the server tells the numbers with the battle events, those
+# float and a lower life counts for nothing.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientDamagePolicy.h" coop_damage_policy_source)
 require_ordered_fragments(coop_damage_policy_source
   "Damage numbers must follow lost life the way stock's damage counter does"
@@ -6858,7 +7034,9 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_damage_presentation_source
   "The tactical view must observe lost life every frame and hand the numbers to the overlay"
   "passiveUi_.updateHover(hover);"
-  "damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now);"
+  "damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now,"
+  "CoopClientBattleLifeIsTold(view.state.worldGeneration));"
+  "if (hurt.id == life.actor) damageTracker_.add(hurt, life.lost, life.hidden, now);"
   "passiveUi_.updateDamage(damage);"
   "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_damage_passive_ui_source)
@@ -6881,12 +7059,15 @@ require_ordered_fragments(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "ScopedReconstructionRandom privateRandom;"
   "if (!privateRandom.active()) return false;"
+  "OrderedFireControl control(*shooter, wanted, details.bodyPart);"
   "const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));"
-  "shooter->targeting().level() = aimed->position().level();"
+  "shooter->targeting().level() = level;"
   "if (gGameExternalOptions.fApproximateCTH) chance = ChanceToHitApproximation(shooter, chance);"
+  "shooter->fireControl().burstCounter() = burst;"
   "shooter->targeting().level() = previousLevel;"
   "shooter->attackSelection().weapon() = previousWeapon;"
-  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared);")
+  "PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, prepared, ordered);"
+  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared, ordered, details.bodyPart);")
 extract_bounded_slice(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "std::uint64_t CaptureInventorySwapObjectState("
@@ -6903,7 +7084,8 @@ require_ordered_fragments(coop_preview_answer_source
   "A preview must be refused for another world or another player's merc before anything is computed"
   "if (identity.worldGeneration != request.worldGeneration)"
   "if (!shooterOwned)"
-  "PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview)")
+  "PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview, details)"
+  "PreviewMeleeAttack(request.shooter, request.target, request.aim != 0, request.bodyPart, preview)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_preview_runtime_source)
 require_ordered_fragments(coop_preview_runtime_source
   "The runtime must answer each preview to the asking peer only, once per frame per peer"
@@ -7012,26 +7194,31 @@ require_ordered_fragments(coop_move_preview_answer_source
   "PreviewTacticalMove(request.shooter, request.destination, request.aim, move)")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_move_preview_protocol_source)
 require_ordered_fragments(coop_move_preview_protocol_source
-  "A move preview must name a tile and the empty target, a shot a target and no tile"
+  "A move preview must name a tile and the empty target, a shot a target or a tile, never both"
   "case CoopTacticalPreviewKind::AimedFire:"
-  "return value.target.valid() && value.shooter != value.target && value.destination == -1;"
+  "? value.shooter != value.target && value.destination == -1 && value.level == 0"
+  ": value.target == TacticalEntityId{} && value.destination >= 0 && value.bodyPart == 0;"
   "case CoopTacticalPreviewKind::Move:"
   "return value.target == TacticalEntityId{} && value.destination >= 0;"
-  "if (value.kind == CoopTacticalPreviewKind::Move || value.kind == CoopTacticalPreviewKind::DoorMenu)"
+  "return CoopTacticalPreviewNamesTile(value.kind) ||"
+  "(value.kind == CoopTacticalPreviewKind::AimedFire && value.target == TacticalEntityId{});"
+  "if (CoopTacticalPreviewCarriesTile(value))"
   "else if (!Zero(bytes + 44, 4)) return false;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_move_preview_screen_source)
 require_ordered_fragments(coop_move_preview_screen_source
   "The Screen must ask for a move's price only with the turn-based move cursor and show only its answer"
   "void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept"
   "if (!wanted.valid()) wanted = CurrentMovePreviewKey(presentation);"
-  "if (wanted.kind == CoopSession::CoopTacticalPreviewKind::Move ||"
+  "if (CoopSession::CoopTacticalPreviewNamesTile(wanted.kind) ||"
   "request.destination = wanted.targetGrid;"
   "ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept"
-  "if (presentation.snapshot == nullptr || !TurnBasedCombat(presentation) ||"
+  "if (presentation.snapshot == nullptr ||"
   "Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||"
+  "(!TurnBasedCombat(presentation) && MercUnderWay(presentation, *merc)))"
   "key.kind = CoopSession::CoopTacticalPreviewKind::Move;"
   "FullEngineCoopClientPresentationMovePreview CurrentMovePreview() noexcept"
   "!runtime.presentationView(presentation) || !(CurrentMovePreviewKey(presentation) == ShotPreviewAsked) ||"
+  "!answered.computed || !TurnBasedCombat(presentation))"
   "candidate.shotPreview = CurrentShotPreview();"
   "candidate.movePreview = CurrentMovePreview();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp" coop_move_preview_feedback_source)
@@ -7065,10 +7252,11 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||"
   "Controller.selectingFirstAid() || TalkCursorUp() || !Controller.beginActionCursor(view, kind, true))"
   "else if (Controller.actionCursorByHover() && !target.valid())"
-  "if (target.valid() && Controller.lockAttackTarget(view, target)) return;"
+  "if (target.valid() && Controller.lockAttackTarget(view, target))"
+  "AimAtBodyPartUnderMouse(view);"
   "void HandleActionRightClick(const FullEngineCoopClientPresentationView& presentation,"
   "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
-  "(void)Controller.cycleAttackAim(ShotAimLimit());"
+  "AdjustLockedShot(presentation, _KeyDown(COMMA) != FALSE);"
   "Controller.cancelActionCursor();"
   "void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentation,"
   "if (locked || !turnBased) fire();"
@@ -7139,21 +7327,25 @@ require_ordered_fragments(coop_stock_door_screen_source
   "view.outstandingCommandId != 0)"
   "if (now - PendingDoor.stillSince < DoorArrivalStillMs) return;"
   "if (!Controller.doorUsable(view, PendingDoor.grid))"
-  "if (Submit(Controller.clickDoor(view, arrived.grid), view))"
+  "if (SubmitOnArrival(Controller.clickDoor(view, arrived.grid), view))"
+  "else if (++PendingDoor.sendFailures >= DoorArrivalSendAttempts)"
+  "(void)SayWhyNoOrder(view);"
   "void RefreshDoorMenu(const FullEngineCoopClientPresentationView& presentation,"
   "RefreshDoorArrival(presentation, view);"
   "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
   "const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);"
   "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
-  "PendingDoor.approach = !atDoor;")
+  "const bool walks = !atDoor || door.wallSwitch;"
+  "PendingDoor.approach = walks;")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
 require_ordered_fragments(coop_door_walk_up_command_source
   "The door walk-up must go to stock's action tile for a door that is not yet as wanted"
   "DedicatedCoopApproach PrepareDedicatedCoopDoorApproach("
-  "((liveStructure->fFlags & STRUCTURE_OPEN) != 0) == desiredOpen ||"
+  "(StructureStandsOpen(liveStructure) != FALSE) == desiredOpen ||"
   "((liveStructure->fFlags & STRUCTURE_ANYDOOR) == 0 &&"
-  "!(IsWorkingContainer(liveStructure) && IsContainerVisibleToPlayerTeam(*liveStructure))))"
+  "!((IsWorkingContainer(liveStructure) || IsWorkingSwitch(liveStructure)) &&"
+  "IsContainerVisibleToPlayerTeam(*liveStructure))))"
   "const INT32 actionGrid = FindDoorActionGrid(*liveActor, object.grid, direction, walk);"
   "if (TileIsOutOfBounds(actionGrid)) return DedicatedCoopApproach::Refused;"
   "const INT32 cost = walk + GetAPsToOpenDoor(liveActor);"
@@ -7227,7 +7419,7 @@ extract_bounded_slice(coop_stock_keys_screen_source
   coop_stock_keys_switch_source
   "Cannot bound the co-op tactical key switch")
 foreach(coop_stock_keys_forbidden IN ITEMS
-    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 'q':" "case 't':" "case TAB:" "case 'v':"
+    "case '[':" "case ']':" "case '1':" "case '2':" "case '3':" "case 't':" "case TAB:" "case 'v':"
     "Controller.beginDestinationEntry(view)" "Controller.selectPrevious(view)")
   string(FIND "${coop_stock_keys_switch_source}" "${coop_stock_keys_forbidden}" coop_stock_keys_forbidden_position)
   if(NOT coop_stock_keys_forbidden_position EQUAL -1)
@@ -7344,10 +7536,25 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" coop_stock_attach_native_source)
 require_ordered_fragments(coop_stock_attach_native_source
-  "The fit preflight must use the native attachment and launcher tables"
+  "The fit preflight must use the native magazine, attachment and launcher tables"
   "bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept"
   "if (Item[held].usItemClass == IC_AMMO && Item[target].usItemClass == IC_GUN)"
+  "return Magazine[Item[held].ubClassIndex].ubMagType < AMMO_BOX &&"
+  "Magazine[Item[held].ubClassIndex].ubCalibre == Weapon[target].ubCalibre;"
   "return ValidAttachment(held, target) || ValidLaunchable(held, target);")
+# A click or key that gives no order says why, and an attack click on somebody who
+# is no enemy is decided in one tested place.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "An order the co-op client cannot send must tell the player why"
+  "if (!request)"
+  "(void)SayWhyNoOrder(view);"
+  "bool SubmitOnArrival(const FullEngineCoopClientIntentRequest& request,"
+  "return request && Submit(request, view);"
+  "bool SayWhyNoOrder(const FullEngineCoopClientControllerView& view, bool needsPoints) noexcept"
+  "FullEngineCoopClientWhyNoOrder(view, selected, needsPoints);"
+  "ChooseFullEngineCoopClientAttackClick(OtherPersonUnderMouse(view, hovered, grid),"
+  "if (click.kind == Click::Kind::OwnPeople)"
+  "if (click.kind == Click::Kind::OnlyEnemies)")
 # The letter A is stock's Alt+A auto-bandage (5.6) and nothing else: one
 # named test of it, always paired with Alt, never an attach key.
 foreach(coop_stock_attach_forbidden IN ITEMS "key == 'a'" "key == 'A'")
@@ -7568,14 +7775,16 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
   "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
   "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
-  "if (door.container && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
-  "return door != nullptr && door->container ? loot : clicked;"
+  "if (door.furniture() && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
+  "return door != nullptr && door->furniture() ? loot : clicked;"
   "return LootTileMeant(view, under, x, y);"
   "const std::int32_t grid = LootTileUnderMouse(view);"
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
   "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
-  "if (ItemWalk.update(seen, now))"
-  "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
+  "if (!ItemWalk.update(seen, now)) return;"
+  "const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view) || Controller.trapQuestion(view);"
+  "ItemWalk.sent(sent, now);"
+  "if (!sent && !ItemWalk.armed()) (void)SayWhyNoOrder(view);"
   "if (Controller.itemsNearby(view, loot) &&"
   "(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))"
   "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
@@ -7774,7 +7983,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must list the message history in the map panel, wrapped at the list's width, from the list's own top row"
   "const std::int32_t width = FullEngineCoopClientMapPanelMessageWidth();"
   "FullEngineCoopClientWrapCount(text.c_str() + begin, text.size() - begin, width, measure)"
-  "MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->lastSequence() : 0, rows.size(),"
+  "MapMessages.observe(history ? history->sessionEpoch() : 0, history ? history->changes() : 0, rows.size(),"
   "view.messages[index] = {rows[MapMessages.first() + index].text.c_str(), rows[MapMessages.first() + index].color};")
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must work the map's message list the stock ways: the wheel, the arrows on release and held, the keys"
@@ -8510,7 +8719,7 @@ require_ordered_fragments(coop_map_battle_model_source
   "request.action = yes ? Action::AcceptReinforcements : Action::DeclineReinforcements;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen must ask the reinforcement question in stock's YES/NO box, in stock's text, and send only the box's answer"
-  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown())"
+  "if (!MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&" "CoopClientMapStart().box() == FullEngineCoopClientMapStart::Box::None)"
   "RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "GetSectorIDString(static_cast<INT16>(campaign->arrival.x), static_cast<INT16>(campaign->arrival.y), 0, sector, FALSE);"
   "swprintf(MapReinforcementText, gzCWStrings[0], sector);"
@@ -8858,7 +9067,7 @@ require_ordered_fragments(coop_time_lead_screen_source
   "const auto request = MapTimeLead.answer(answer == 0, campaign, localLeader, MapTimeLeadUsable(runtime));"
   "LastSendResult = runtime.requestCampaignAction(*request);")
 require_ordered_fragments(coop_time_lead_screen_source
-  "Only the leader's right click on stock's clock and another player's click on the time controls may open them (S5d)"
+  "Only the leader's right click on stock's clock and another player's click or key on the time controls may open them (S5d)"
   "if (HandleMapTimeLeadInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "FullEngineCoopClientMapPanelHit::Clock)"
@@ -8866,6 +9075,8 @@ require_ordered_fragments(coop_time_lead_screen_source
   "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
   "if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)"
   "else if (event.usEvent == LEFT_BUTTON_UP && control && pressed == Hit::None && haveCampaign && !localLeader)"
+  "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));"
+  "if (!localLeader && !plotting)"
   "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));")
 # Stock's TellPlayerWhyHeCantCompressTime: the server names the reason in its
 # answer to the refused setting, and the leader's client shows stock's sentence.
@@ -8984,7 +9195,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must unload a gun with stock's Shift+right-click"
   "if (event.usEvent == RIGHT_BUTTON_UP && Controller.inventoryOpen() && (event.usKeyState & SHIFT_DOWN) != 0)"
   "Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&"
-  "if (FullEngineCoopClientItemIsGun(item))"
+  "if (FullEngineCoopClientItemIsGun(item) && !SayItemStays(view, gunClick.slot))"
   "(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);")
 foreach(coop_stock_unload_forbidden IN ITEMS "key == 'e'" "key == 'E'"
     "unloadInventoryGun(view, Controller.inventorySourceSlot())")
@@ -9099,8 +9310,9 @@ require_ordered_fragments(coop_cursor_colours_stock_slice
   "FROMRGB(110, 100 - 100 * firstChance / 99, 0)")
 # Slice 8, part 2: which decoration the client's cursor shows is a pure policy:
 # a number only in turn-based combat, the walk and run number on stock's point
-# (16,14), the shot's cost centred, stock's 150/500 ms flash, and one bar for a
-# single shot with stock's smoothing.
+# (16,14), the cost of a shot or a blow centred, stock's 150/500 ms flash, and
+# stock's bars with its smoothing: one for a single shot, one for each round of
+# a burst, two for full auto, whose rounds stand beside them.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorDecoration.h"
   coop_cursor_decoration_policy_source)
 require_ordered_fragments(coop_cursor_decoration_policy_source
@@ -9115,13 +9327,16 @@ require_ordered_fragments(coop_cursor_decoration_policy_source
   "if (move && input.movePriced)"
   "decoration.x = FullEngineCoopClientMoveNumberX;"
   "decoration.y = FullEngineCoopClientMoveNumberY;"
-  "else if (target && input.shotPriced)"
+  "else if ((target || blow) && input.shotPriced)"
   "decoration.centred = true;"
   "(FullEngineCoopClientCursorFlashWhiteMs +"
   "FullEngineCoopClientCursorFlashDarkMs);"
   "phase < FullEngineCoopClientCursorFlashWhiteMs ?"
-  "if (target && input.shotPriced && input.chanceCursorOption && input.singleShot)"
-  "shown_ = static_cast<std::uint8_t>((shown_ + input.shotChance) / 2);")
+  "if (target && input.shotPriced && input.chanceCursorOption && !input.shotSpread)"
+  "static_cast<std::uint8_t>((shown_[index] + input.shotChances[index]) / 2);"
+  "if (target && input.shotPriced && input.fullAuto && input.shotRounds != 0 &&"
+  "decoration.roundsLast = input.shotLastStep;"
+  "decoration.bodyPart = (target || blow) && input.bodyPart && !input.shotSpread &&")
 string(REPLACE "#include \"FullEngineCoopClientCursorPolicy.h\"" ""
   coop_cursor_decoration_policy_rest "${coop_cursor_decoration_policy_source}")
 foreach(coop_cursor_decoration_policy_forbidden IN ITEMS
@@ -9158,7 +9373,9 @@ require_ordered_fragments(coop_cursor_decoration_screen_slice
   "input.turnBasedCombat = TurnBasedCombat(presentation);"
   "const FullEngineCoopClientPresentationMovePreview move = CurrentMovePreview();"
   "const FullEngineCoopClientPresentationShotPreview shot = CurrentShotPreview();"
-  "input.singleShot = shooter != nullptr && shooter->weaponMode == WM_NORMAL;"
+  "input.fullAuto = FireControlModel::FullAutoMode(fireMode);"
+  "input.singleShot = shooter != nullptr && !input.fullAuto && !FireControlModel::BurstMode(fireMode);"
+  "input.shotRounds = shot.rounds;"
   "input.chanceCursorOption = gGameSettings.fOptions[TOPTION_CTH_CURSOR] != FALSE;"
   "record.composed = CursorDecorator.compose(input, FullEngineCoopClientMessageClock());"
   "!GetPresentationCursorBox(box)"
@@ -9166,7 +9383,7 @@ require_ordered_fragments(coop_cursor_decoration_screen_slice
   "decoration.text.background = FONT_MCOLOR_BLACK;"
   "decoration.text.shadow = DEFAULT_SHADOW;"
   "CursorStateModel::ComputeChanceBarGeometry("
-  "box.hotX, box.hotY, box.width, box.height, false, 0);"
+  "box.hotX, box.hotY, box.width, box.height, record.composed.barCount > 1, row);"
   "CursorStateModel::ChanceBarColors(record.composed.shown);"
   "CursorStateModel::ChanceBarFillPixels("
   "(void)DecoratePresentationCursor(decoration, &drawn);"
@@ -9231,7 +9448,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the ten actionable refusals only (every reason listed, no default), from
+# the eighteen actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9242,10 +9459,15 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::GameplayRejected:" "case ReceiptReason::TurnMismatch:"
   "case ReceiptReason::WrongTeam:" "case ReceiptReason::ActorNotOwned:"
   "case ReceiptReason::ActorUnavailable:" "case ReceiptReason::NotBaselineReady:"
-  "case ReceiptReason::RevisionMismatch:" "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
+  "case ReceiptReason::RevisionMismatch:"
+  "case ReceiptReason::NotEnoughPoints:" "case ReceiptReason::NoStanceChange:" "case ReceiptReason::NoPath:"
+  "case ReceiptReason::NoRoomToFire:"
+  "case ReceiptReason::HandItemNothingThere:" "case ReceiptReason::HandItemRefused:"
+  "case ReceiptReason::HandItemNoDetonator:" "case ReceiptReason::HandItemNoBuilding:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
-  "case ReceiptReason::DoorLocked:" "case ReceiptReason::SessionEnded:" "return false;")
+  "case ReceiptReason::DoorLocked:"
+  "case ReceiptReason::SessionEnded:" "return false;")
 string(FIND "${coop_receipt_lane_refusal_slice}" "default:" coop_receipt_lane_default_position)
 if(NOT coop_receipt_lane_default_position EQUAL -1)
   message(FATAL_ERROR "The actionable refusal list must name every reason, without a default")
@@ -9267,18 +9489,26 @@ extract_brace_bounded_slice(dedicated_live_client_screen_source
   coop_receipt_refusal_screen_slice "Cannot bound the Screen's receipt refusal")
 require_ordered_fragments(coop_receipt_refusal_screen_slice
   "The Screen must show a refusal only through the pure line, once, by ScreenFeedback"
+  "order.lootWalk = LootWalkCommand;"
+  "order.endsTurn = presentation.lastOrderEndsTurn;"
+  "order.shotRunning = presentation.snapshot != nullptr && presentation.snapshot->turn().commandsBlocked;"
+  "order.mercDown = selected != nullptr && selected->life < OKLIFE;"
   "BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,"
-  "presentation.lastReceipt, ReceiptLaneShown, LootWalkCommand, line)"
+  "presentation.lastReceipt, ReceiptLaneShown, order, line)"
   "ReceiptLaneShown = line.mark;"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NotEnoughPoints)"
   "return ScreenFeedback(TacticalStr[NOT_ENOUGH_APS_STR], nullptr);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoStanceChange)"
   "return ScreenFeedback(TacticalStr[CANNOT_STANCE_CHANGE_STR], name.data());"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::Unavailable && selected != nullptr)"
+  "return ActorFeedback(TacticalStr[MERC_IS_UNAVAILABLE_STR], *selected);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)"
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)"
+  "return ScreenFeedback(pMessageStrings[MSG_CANT_FIRE_HERE], nullptr);"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
-    "ReceiptReasonName(" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
+    "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
   string(FIND "${coop_receipt_refusal_screen_slice}" "${coop_receipt_refusal_screen_forbidden}"
     coop_receipt_refusal_screen_position)
   if(NOT coop_receipt_refusal_screen_position EQUAL -1)
@@ -9293,7 +9523,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the ten actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the eighteen actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -9495,7 +9725,8 @@ require_ordered_fragments(coop_aid_walk_command_source
   "bool PrepareDedicatedCoopFirstAidApproach("
   "!FirstAidPairAdmissible(*medic, *patient) || CaptureFirstAidKitStateFingerprint(*medic) == 0)"
   "const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);"
-  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id())"
+  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id() ||"
+  "Water(actionGrid, medic->position().level()))"
   "const INT32 cost = TacticalActorMedicalSession::beginActionPointCost(*medic) + walk;"
   "!EnoughPoints(medic, static_cast<INT16>(cost), 0, FALSE)) return false;"
   "output = MoveToGridCommand{actor, actionGrid,")
@@ -9603,7 +9834,10 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "seen.treating = medic != nullptr && medic->medicalService.providing;"
   "seen.besidePatient = seen.medicPresent && Controller.firstAidAdjacent(view, AidWalk.patient());"
   "seen.settled = seen.medicPresent && Controller.firstAidPosesSettled(view, AidWalk.patient());"
-  "AidWalk.sent(Submit(Controller.beginFirstAid(view, AidWalk.patient()), view), now);"
+  "if (!AidWalk.update(seen, now)) return;"
+  "const bool sent = SubmitOnArrival(Controller.beginFirstAid(view, AidWalk.patient()), view);"
+  "AidWalk.sent(sent, now);"
+  "if (!sent && !AidWalk.armed()) (void)SayWhyNoOrder(view);"
   "RefreshAidWalk(presentation, view);")
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_aid_walk.py" coop_aid_walk_probe_source)
 require_ordered_fragments(coop_aid_walk_probe_source
@@ -10136,7 +10370,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10375,7 +10609,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -10386,7 +10620,7 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "ExitMenu.render(&menu);"
   "ExitMenu.render(nullptr);"
   "if (box != TacticalBox::ExitMenu) ReleaseExitMenu();"
-  "if (box == TacticalBox::ExitMenu && RenderExitMenu())"
+  "if ((box == TacticalBox::ExitMenu && RenderExitMenu()) || (box == TacticalBox::Mine && RenderMineBox()))"
   "if (key == ENTER || key == ESC) AnswerExitMenu(key == ENTER, presentation, view);"
   "if (button >= 0 && button == TacticalBoxPressed) AnswerExitMenu(button == 0, presentation, view);"
   "result.town = onMap && terrain == TOWN;"
@@ -10552,6 +10786,50 @@ require_ordered_fragments(coop_book_runtime_code
   "book.linesGone();"
   "!pumpCampaignInboundAndOutbound(runtime))"
   "!publishBook())")
+# The songs, sounds and pictures around the co-op game: the
+# server says the situation, the client makes the sounds with stock's functions and
+# without a clock of its own, and loads a sector behind stock's loading picture.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_atmosphere_rows_source)
+strip_cxx_comments(coop_atmosphere_rows_source coop_atmosphere_rows_code)
+require_ordered_fragments(coop_atmosphere_rows_code
+  "The shared book must carry the page for the client's songs and sounds"
+  "CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere}")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientAtmosphere.cpp" coop_atmosphere_client_source)
+strip_cxx_comments(coop_atmosphere_client_source coop_atmosphere_client_code)
+require_ordered_fragments(coop_atmosphere_client_code
+  "The co-op client must serve stock's songs by the server's page and its own time"
+  "UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));"
+  "if (page && page->creatures != state.creatures)"
+  "if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
+  "ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);"
+  "MusicPoll(FALSE);")
+foreach(coop_atmosphere_forbidden IN ITEMS
+    "NightTime()" "GetWorldHour(" "GetJA2Clock(" "PumpJA2Clock(" "GetWeatherInCurrentSector(" "Text.h"
+    " Random(" "PreRandom(" "DidGameJustStart(")
+  string(FIND "${coop_atmosphere_client_code}" "${coop_atmosphere_forbidden}" coop_atmosphere_position)
+  if(NOT coop_atmosphere_position EQUAL -1)
+    message(FATAL_ERROR "The co-op client's songs and sounds must not ask its cold campaign: '${coop_atmosphere_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_atmosphere_runtime_source)
+strip_cxx_comments(coop_atmosphere_runtime_source coop_atmosphere_runtime_code)
+require_ordered_fragments(coop_atmosphere_runtime_code
+  "A co-op sector must load behind stock's loading picture, after the zoom or fade that leads there"
+  "BeginCoopClientSectorLoad(sector.x, sector.y, sector.z);"
+  "geometry_.load(mapPlan, snapshot.lighting())"
+  "EndCoopClientSectorLoad();"
+  "CoopClientSceneHoldsSectorLoad())"
+  "composition.host.reset(composition.adapter);")
+# A song that fades away for another mode reports no end of its own: the one after it
+# must be started all the same.
+file(READ "${SOURCE_ROOT}/Utils/Music Control.cpp" music_after_fade_source)
+strip_cxx_comments(music_after_fade_source music_after_fade_code)
+extract_bounded_slice(music_after_fade_code "BOOLEAN MusicPoll(BOOLEAN"
+  "static BOOLEAN SetMusicMode(UINT8 ubMusicMode, BOOLEAN fForce)" music_after_fade_poll
+  "Cannot bound the music's service")
+require_ordered_fragments(music_after_fade_poll
+  "The new mode's song must start when the old one has faded away"
+  "else if (fMusicFadingOut)" "MusicStop();" "gfMusicEnded = TRUE;" "if (gfMusicEnded)" "StartMusicBasedOnMode();")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopBookServer.h" coop_book_server_source)
 require_ordered_fragments(coop_book_server_source
   "The server must run an order of the shared book once"
@@ -10561,6 +10839,74 @@ require_ordered_fragments(coop_book_server_source
   "reader->orders.answer(order, std::move(answer));"
   "std::fill(reader->written.begin(), reader->written.end(), std::uint64_t{0});")
 
+# The battle events: what a shot, a burst or a cry looks and sounds like. The server's
+# recorder only writes down what stock does, and asks stock's own sight before it tells a
+# place. The client's effects are drawings: stock's own clock, damage, doors and dice never
+# get hold of them, and they go before the world they lie on.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleEvents.cpp" coop_battle_recorder_source)
+strip_cxx_comments(coop_battle_recorder_source coop_battle_recorder_code)
+require_ordered_fragments(coop_battle_recorder_code
+  "A player must get only the battle events that their team sees or hears"
+  "gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY"
+  "SoldierTo3DLocationLineOfSightTest(merc, tile, level > 0 ? 1 : 0, 0, TRUE, CALC_FROM_ALL_DIRS) != 0;"
+  "if (note.partly) { settlePartOfFlight(std::move(event)); continue; }"
+  "if (note.audience != Audience::Everyone && !seen(event.grid, RoofOf(event)))"
+  "if (note.audience == Audience::Seen) continue;"
+  "event.grid = CoopSession::CoopBattleHeardPlace(event.grid, WORLD_COLS, WORLD_ROWS);"
+  "log_.add(std::move(event));")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleEvents.cpp" coop_battle_show_source)
+strip_cxx_comments(coop_battle_show_source coop_battle_show_code)
+require_ordered_fragments(coop_battle_show_code
+  "The client must draw an effect tile without anything it does in stock"
+  "parameters.uiFlags = event.tileFlags & CoopSession::CoopBattleTileFlags;"
+  "tile.animation = CreateAnimationTile(&parameters);"
+  "tile.animation->uiFlags |= ANITILE_PAUSED;")
+foreach(coop_battle_file IN ITEMS coop_battle_recorder_code coop_battle_show_code)
+  foreach(coop_battle_forbidden IN ITEMS
+      "Random(" "UpdateAniTiles(" "UpdateBullets(" "SimulateWorld(" "IgniteExplosion(" "SpreadEffect("
+      "SoldierTakeDamage(" "SoldierGotHit(" "HandleDoorChangeFromGridNo(" "StartInteractiveObject("
+      "SwapStructureForPartner" "CompileWorldMovementCosts(" "CreatePhysicalObject(" "sendIntent("
+      "setWorldCoordinates(" "#include \"Text.h\"")
+    string(FIND "${${coop_battle_file}}" "${coop_battle_forbidden}" coop_battle_forbidden_position)
+    if(NOT coop_battle_forbidden_position EQUAL -1)
+      message(FATAL_ERROR "The battle events only watch and draw: ${coop_battle_file} names '${coop_battle_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_battle_presentation_source)
+require_ordered_fragments(coop_battle_presentation_source
+  "The effects must leave the drawn world before it goes, and be drawn before the boxes"
+  "void teardown() noexcept override"
+  "ClearCoopClientBattleEvents();"
+  "actors_.teardown();"
+  "geometry_.teardown();"
+  "ShowCoopClientBattleEvents(view.state.worldGeneration);"
+  "RenderCoopClientBattleMarks(&DrawnBattleActor);"
+  "RenderFullEngineCoopClientBoxes();")
+# The players' pause in a loaded sector: native frames stop, the network goes on, and
+# nothing on the server loses patience meanwhile, because its clock stands still too.
+file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_player_pause_loop)
+require_ordered_fragments(coop_player_pause_loop
+  "A player's pause must hold the server's native frames"
+  "static FramePlan PrepareGameFrame()"
+  "if (DedicatedCoopPlayersPaused()) return FramePlan{};")
+require_ordered_fragments(coop_book_runtime_code
+  "The server's deadlines must stand still while a player has paused, and somebody who comes back must get in"
+  "static time_point now() noexcept { return DedicatedCoopGameNow(); }"
+  "void servePlayerPause() noexcept"
+  "DedicatedCoopPlayerPauseHoldsUp(pauseKeepsSomebodyOut || (selfRetirementActive && !tacticalCommandsDrained()));"
+  "if (DedicatedCoopPlayersPaused())"
+  "if (impl_->pumpTactical(context, *this)) impl_->servePlayerPause();"
+  "SettleDedicatedCoopArrivalMapWait();"
+  "EndDedicatedCoopPlayerPause("
+  "const bool answering = !forced")
+# A group order gives each merc the command of their own order, with its checks.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSquadOrders.cpp" coop_squad_orders_source)
+require_ordered_fragments(coop_squad_orders_source
+  "Only this player's own mercs may take a group order, each through the tactical host's checks"
+  "view.controls(id) ? ResolveJa2TacticalEntity(id) : nullptr;"
+  "TacticalActor* const merc = OwnMerc(view, id);"
+  "host->orderOneOfMany(view.player, member.id, payload);")
 # Stock's assignment menu in full. The server checks an order again before it carries it
 # out, tells the price before anything changes, and reads stock's reasons instead of
 # opening the box; the client only shows the lines it was sent.
@@ -10590,6 +10936,21 @@ foreach(coop_client_assignment_rule IN ITEMS "SetSoldierAssignment" "ChangeSoldi
     message(FATAL_ERROR "The client must show the server's assignment menu, not work it out: ${coop_client_assignment_rule}")
   endif()
 endforeach()
+# The skills menu: the client draws what the server says a merc may do, and the server asks
+# stock's own functions again when the order comes. Nothing on the way may open a box.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source)
+strip_cxx_comments(coop_skills_server_source coop_skills_server_code)
+require_ordered_fragments(coop_skills_server_code
+  "The server must check who gives a skill's order and ask stock again before it runs"
+  "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "TacticalActorSkills::canUse(merc, static_cast<std::int32_t>(skill), true,"
+  "CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)"
+  "const bool may = MayUse(merc, use.skill, tile);"
+  "ResolveTurncoatAttempt(&merc, target, use.number);"
+  "TacticalActor* const merc = Ready(view, use.look.merc, answer);")
+if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
+  message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
+endif()
 
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
@@ -10663,6 +11024,178 @@ require_ordered_fragments(coop_lamps_lighting_source
   "!IsWorldPreparedForStaticPresentation()"
   "LightResetAllTiles();"
   "RunWithMovementCostsForStaticPresentation( DrawStaticPresentationLights, &lights );")
+
+# Mines and booby traps. Clients hear only of what the team has noticed: the
+# tiles where stock's blue flag stands, and the known trap on an item in reach.
+# The questions are asked on the client, in stock's boxes, and the answer goes
+# with the order; the server looks at the bomb or the item again and lets stock's
+# own callbacks do the rest, so no box ever opens there.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMineFlags.cpp" coop_mine_flags_capture_source)
+strip_cxx_comments(coop_mine_flags_capture_source coop_mine_flags_capture_code)
+require_ordered_fragments(coop_mine_flags_capture_code
+  "The flag capture must list only the mines under stock's blue flag, and only read"
+  "bool CaptureDedicatedCoopMineFlags(CoopSession::CoopMineFlags& output) noexcept"
+  "if (!IsJa2TacticalWorldLoaded()) return false;"
+  "if (!item.fExists || item.ubLevel != 0 || !BlueFlagStandsOn(item.sGridNo)) continue;"
+  "if (CaptureDedicatedCoopMineFlags(flags)) CoopSession::WriteCoopMineFlags(flags, page);"
+  "book.write(CoopSession::CoopBookChapter::MineFlags, 0, page.bytes());")
+foreach(coop_mine_flags_mutator IN ITEMS
+    "AddBlueFlag" "RemoveBlueFlag" "uiFlags |=" "uiFlags &=" "AddStruct" "RemoveStruct" "#include \"Text.h\"")
+  string(FIND "${coop_mine_flags_capture_code}" "${coop_mine_flags_mutator}" coop_mine_flags_mutator_position)
+  if(NOT coop_mine_flags_mutator_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopMineFlags.cpp must only read stock's flags: it names '${coop_mine_flags_mutator}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_mine_flags_book_source)
+require_ordered_fragments(coop_mine_flags_book_source
+  "The book must have the chapter with the flags of the mines the team found"
+  "DedicatedCoopBookChapters()"
+  "{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},")
+require_ordered_fragments(coop_exit_grids_view_source
+  "The presentation view must bind the flag list to the committed world"
+  "const CoopSession::CoopMineFlags* const mineFlags = impl_->composition->mineFlags.read(client.book());"
+  "if (output.mapPlan != nullptr && !output.resynchronizing && mineFlags != nullptr &&"
+  "CoopSession::CoopMineFlagsBoundTo(*mineFlags,"
+  "output.mineFlags = mineFlags;")
+require_ordered_fragments(coop_revealed_rooms_geometry_source
+  "The client must put stock's flag on exactly the tiles of the list, without a map journal"
+  "FullEngineCoopClientPresentationStaticGeometry::synchronizeMineFlags("
+  "RemoveStructForStaticPresentation(mineFlags_[index], BLUEFLAG_GRAPHIC);"
+  "AddStructToTailForStaticPresentation(grid, BLUEFLAG_GRAPHIC);")
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "A changed flag list must reach the drawn world without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "if (commit.mineFlags != nullptr && commit.mineFlags->revision != mineFlagsRevision_)"
+  "adapter.synchronizeMineFlags(*commit.mineFlags)"
+  "result_ = Result::Ready;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_mine_screen_source)
+strip_cxx_comments(coop_mine_screen_source coop_mine_screen_code)
+require_ordered_fragments(coop_mine_screen_code
+  "The client must ask stock's questions about a mine and a trapped item, and send only the answer"
+  "if (MineAsked >= 0) return TacticalBox::Mine;"
+  "if (TrapAsked) return TacticalBox::Trap;"
+  "!Controller.flaggedMineInReach(view, MineAsked)))"
+  "TrapAsked = shown && Controller.trapQuestion(view);"
+  "DISARM_DIALOG_DISARM, DISARM_DIALOG_INSPECT,"
+  "DISARM_DIALOG_REMOVE_BLUEFLAG, DISARM_DIALOG_BLOWUP};"
+  "box.text = TacticalStr[DISARM_BOOBYTRAP_PROMPT];"
+  "box == TacticalBox::Trap ? TacticalStr[DISARM_BOOBYTRAP_PROMPT] :"
+  "(void)Submit(Controller.answerTrapQuestion(view, yes), view);"
+  "(void)Submit(Controller.answerMine(view, mine, Answers[button]), view);"
+  "if (Controller.flaggedMineInReach(view, mine)) AskAboutMine(mine);"
+  "else WalkToMine(presentation, view, mine);")
+file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_mine_stock_source)
+require_ordered_fragments(coop_mine_stock_source
+  "An answer about a mine or a trap must run stock's own callbacks, with no item left on the server's cursor"
+  "BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer )"
+  "gBoobyTrapCallbackContext.leftoverToGround = true;"
+  "ExtendedBoobyTrapMessageBoxCallBack( ubAnswer );"
+  "BoobyTrapMessageBoxCallBack( MSG_BOX_RETURN_YES );")
+
+# What a sector looks like now (walls blown away, clouds, corpses, items in
+# sight) reaches the clients as pages. The server only reads its own world; the
+# client only draws. Nothing it draws can go off, hurt, rot or be picked up, and
+# it takes none of the game's random numbers.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSectorPicture.cpp" coop_sector_picture_capture_source)
+strip_cxx_comments(coop_sector_picture_capture_source coop_sector_picture_capture_code)
+require_ordered_fragments(coop_sector_picture_capture_code
+  "The sector capture must keep back what the team cannot see"
+  "if (!InAHiddenRoom(grid, &room)) return false;"
+  "if ((changed & Inside) && OutOfSight(grid)) changed = static_cast<std::uint8_t>(changed & ~Inside);"
+  "(level == 0 && OutOfSight(grid))) continue;"
+  "if (!body.fActivated || def.bVisible != 1 ||"
+  "item.fExists && item.bVisible == VISIBLE && !(item.usFlags & WORLD_ITEM_DONTRENDER)"
+  "SetWorldMapReadObserver(&RememberDedicatedCoopSectorMap);")
+foreach(coop_sector_picture_mutator IN ITEMS
+    "ubExtFlags[level] |=" "uiFlags |=" "uiFlags &=" "AddSmokeEffectToTile" "RemoveSmokeEffectFromTile" "AddRottingCorpse"
+    "RemoveCorpse" "AddItemToPool" "RemoveItemFromPool" "ToTail(" "ToHead(" "Random(" "#include \"Text.h\"")
+  string(FIND "${coop_sector_picture_capture_code}" "${coop_sector_picture_mutator}" coop_sector_picture_mutator_position)
+  if(NOT coop_sector_picture_mutator_position EQUAL -1)
+    message(FATAL_ERROR
+      "Ja2/DedicatedCoopSectorPicture.cpp must only read the loaded world: it names '${coop_sector_picture_mutator}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/TileEngine/worlddef.cpp" coop_sector_picture_world_source)
+require_ordered_fragments(coop_sector_picture_world_source
+  "The map file must be remembered before anything of the campaign changes it, and the drawn world must drop its pictures"
+  "BOOLEAN LoadWorld("
+  "gpWorldMapReadObserver();"
+  "RemoveItemPicturesForStaticPresentation( );"
+  "RemoveCorpses( );"
+  "DeleteAniTiles( );")
+require_ordered_fragments(coop_sector_picture_capture_code
+  "The sector's pages must come from one look at the loaded world for all players, and never stop a campaign"
+  "void WriteDedicatedCoopSectorPicture(const CoopBookView&, CoopBookPublisher& book)"
+  "if (!generation) { CoopSectorPictureBytes::takeAway(book); return; }"
+  "diagnostic = CaptureDedicatedCoopSectorPicture(world, pages);"
+  "if (picture.world().generation == generation) picture.write(book);"
+  "catch (...)")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_sector_picture_book_source)
+require_ordered_fragments(coop_sector_picture_book_source
+  "The shared book must carry what a sector looks like now"
+  "{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},")
+require_ordered_fragments(coop_book_runtime_code
+  "The runtime must remember each map file from the first sector on"
+  "bool DedicatedCoopRuntime::openCampaignAfterBootstrap("
+  "WatchDedicatedCoopSectorMaps();")
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopSectorPicture.h" coop_sector_picture_record_source)
+require_ordered_fragments(coop_sector_picture_record_source
+  "The client must take only whole pages, and a picture only once all of it is there"
+  "if (!input.done() || !ValidCoopSectorPage(page)) return false;"
+  "book.page(CoopBookChapter::SectorItems, CoopSectorWholePage);"
+  "if (!ReadCoopSectorWorld(whole, told) || !whole.done() || !(told == world)) return false;"
+  "else if (page.world == world) pages.emplace(key, std::move(page));")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientSectorPicture.cpp" coop_sector_picture_client_source)
+require_ordered_fragments(coop_sector_picture_client_source
+  "The client must bind the sector's pages to the committed world"
+  "snapshot.epoch() != worldGeneration) return nullptr;"
+  "world.x = snapshot.sector().x; world.y = snapshot.sector().y; world.z = snapshot.sector().z;"
+  "if (!picture.read(*book, world)) return nullptr;")
+require_ordered_fragments(coop_revealed_rooms_host_source
+  "The sector's pages must be drawn after the rooms and before the lamps, without waiting for the next snapshot"
+  "if (commit.revision != materializedRevision_)"
+  "adapter.revealRooms(*commit.revealedRooms)"
+  "commit.sectorPicture->serial() != sectorPictureSerial_)"
+  "adapter.synchronizeSectorPicture(*commit.sectorPicture, *commit.snapshot)"
+  "if (commit.lamps != nullptr && commit.lamps->revision != lampsRevision_)"
+  "result_ = Result::Ready;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationSectorPicture.cpp" coop_sector_picture_drawing_source)
+strip_cxx_comments(coop_sector_picture_drawing_source coop_sector_picture_drawing_code)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_sector_picture_presentation_source)
+foreach(coop_sector_picture_live IN ITEMS
+    "UpdateAniTiles(" "UpdateAniTiles (" "AddSmokeEffectToTile" "NewSmokeEffect" "AddRottingCorpse(" "AddItemToPool"
+    "Explosion" "Random(" "DecideOnCorpse")
+  foreach(coop_sector_picture_client_code IN ITEMS
+      coop_sector_picture_drawing_code coop_sector_picture_presentation_source)
+    string(FIND "${${coop_sector_picture_client_code}}" "${coop_sector_picture_live}" coop_sector_picture_live_position)
+    if(NOT coop_sector_picture_live_position EQUAL -1)
+      message(FATAL_ERROR
+        "The client must draw a sector with harmless pictures only: it names '${coop_sector_picture_live}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/TileEngine/Tile Animation.cpp" coop_sector_picture_animation_source)
+extract_brace_bounded_slice(coop_sector_picture_animation_source
+  "BOOLEAN UpdateAniTilesForStaticPresentation( )" coop_sector_picture_animation_slice
+  "Cannot bound the drawn world's own animation step")
+require_ordered_fragments(coop_sector_picture_animation_slice
+  "The drawn world's animation step must pass over everything that could do more than show a picture"
+  "( pNode->uiFlags & LoopingPicture ) != LoopingPicture"
+  "( ANITILE_PAUSED | ANITILE_EXPLOSION | ANITILE_EXISTINGTILE )"
+  "pNode->pLevelNode->uiFlags |= LEVELNODE_DYNAMIC;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopSectorTiles.cpp" coop_sector_picture_tiles_source)
+require_ordered_fragments(coop_sector_picture_tiles_source
+  "A crate must be looked up on its tile: a node can still name a structure that stock has thrown away"
+  "const STRUCTURE* const piece = FindStructure(grid, STRUCTURE_OPENABLE);"
+  "return piece == node.pStructureData && (IsWorkingContainer(piece) || IsWorkingSwitch(piece)) &&")
+foreach(coop_sector_picture_effect IN ITEMS
+    "DeleteAniTile" "Explosion" "Damage" "PlayJA2" "Random(" "UnSetUIBusy" "HandleBloodAndGore")
+  string(REPLACE "ANITILE_EXPLOSION" "" coop_sector_picture_animation_plain "${coop_sector_picture_animation_slice}")
+  string(FIND "${coop_sector_picture_animation_plain}" "${coop_sector_picture_effect}" coop_sector_picture_effect_position)
+  if(NOT coop_sector_picture_effect_position EQUAL -1)
+    message(FATAL_ERROR "The drawn world's animation step must only change pictures: it names '${coop_sector_picture_effect}'")
+  endif()
+endforeach()
 
 # G1: no client words name a retired key. I (inventory, 11.10) and P (pickup,
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
@@ -10803,6 +11336,7 @@ require_ordered_fragments(coop_talk_panel_screen_source
   "const bool conversationShown = RenderTalkPanel();"
   "const bool talking = SynchronizeTalkPanel(&presentation);"
   "if (Controller.selectActor(view, TalkPanelGiveMerc)) (void)Controller.openInventory(view);"
+  "if (talking || TacticalBoxShown() || Controller.inventoryOpen() || Controller.selectingDoor()) Controller.cancelSpread();"
   "if (!talking) RefreshActionCursor(presentation, view);"
   "bool CaptureFullEngineCoopClientTalkPanel(FullEngineCoopClientTalkPanelControls& output) noexcept")
 foreach(coop_talk_panel_forbidden IN ITEMS
@@ -10816,8 +11350,8 @@ endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_talk_panel_presentation_source)
 require_ordered_fragments(coop_talk_panel_presentation_source
   "While the talk panel is up the message lines hide and no actor is labelled (11.27a)"
-  "passiveUi_.updateMessages(history && local && !talking"
-  "if (!talking) (void)chooseHover(view, hover);")
+  "if (!talking) (void)chooseHover(view, hover);"
+  "RenderCoopClientMessages(talking, overheadMap, newInventory_);")
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_client.cpp" coop_talk_panel_driver_source)
 require_ordered_fragments(coop_talk_panel_driver_source
   "The test client must report stock's talk panel as drawn (11.27a)"
@@ -10844,8 +11378,8 @@ require_ordered_fragments(coop_local_lines_policy_source
   "inline constexpr std::uint64_t FullEngineCoopClientLocalMessageSequence = 0;"
   "if (line.length == 0 || line.length > CoopSession::CoopMessageLogLineUnits) return false;"
   "line.text[line.length++] = static_cast<std::uint16_t>(unit == L'\\n' ? u' ' : unit < 0x10000 ? unit : u'?');"
-  "if (mineFresh && (!serverFresh || local.at(mine - 1) >= history.at(server - 1).receivedAt))"
-  "view.sequences[view.count] = isLocal ? FullEngineCoopClientLocalMessageSequence : history.at(at).sequence;")
+  "(server == history.size() || local.at(mine) < history.at(server).receivedAt))"
+  "show(local.line(mine), FullEngineCoopClientLocalMessageSequence);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_local_lines_runtime_source)
 require_ordered_fragments(coop_local_lines_runtime_source
   "The runtime must stamp the client's own lines on the lane's clock (10.6c)"
@@ -11029,12 +11563,15 @@ require_ordered_fragments(coop_map_panel_source
   "if (!view.filterEnabled[index] && FilterRegion(filter, region))")
 require_ordered_fragments(coop_strategic_map_source
   "The client's map must draw the towns' names and lines only with Towns on, and the squads only with Teams on"
+  "return country.known() ? country.knowledge->towns[static_cast<std::size_t>(town)].known : gfHiddenTown[town] == TRUE;"
   "const PIXEL grey = Get16BPPColor(FROMRGB(100, 100, 100));"
-  "if (town <= 0 || town >= MAX_TOWNS || gfHiddenTown[town] != TRUE ||"
+  "if (town <= 0 || town >= MAX_TOWNS || !shown(town) ||"
   "const INT32 font = iResolution <= _800x600 ? MAP_FONT : FONT14ARIAL;"
-  "SetFontForeground(FONT_MCOLOR_LTGREEN);"
-  "mprintf(static_cast<INT16>(x - StringPixLength(name, font) / 2), static_cast<INT16>(y), L\"%s\", name);"
-  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0;"
+  "SetFontForeground(facts != nullptr && facts->loyaltyTooLow ? FONT_MCOLOR_RED : FONT_MCOLOR_LTGREEN);"
+  "const int left = x - StringPixLength(name, font) / 2;"
+  "mprintf(static_cast<INT16>(left), static_cast<INT16>(y), L\"%s\", name);"
+  "if (facts == nullptr || !facts->loyaltyShown || country.texts.loyalty == nullptr) continue;"
+  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;"
   "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&"
   "if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))"
   "if (layers.teams && groups != nullptr && groups->available)")
@@ -11049,7 +11586,7 @@ require_ordered_fragments(coop_map_filters_screen_source
   "layers.teams = MapFilters.on(FullEngineCoopClientMapFilter::Teams);"
   "layers.towns = MapFilters.on(FullEngineCoopClientMapFilter::Towns);"
   "return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||"
-  "(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown)"
+  "(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter))"
   "if (!MapFilterEnabled(filter)) return;"
   "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
   "if (endedPlot) CancelMapPlot()"
@@ -11243,7 +11780,7 @@ require_ordered_fragments(coop_strategic_map_source
   "RestoreClipRegionToFullScreen()"
   "else if (!LoadMilitiaSheet())"
   "else MilitiaSheet = true"
-  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount) : 0"
+  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0"
   "if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap)"
   "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&")
 extract_bounded_slice(coop_strategic_map_source "bool LoadMap()" "void SetMapScreenRect() noexcept"
@@ -11329,14 +11866,14 @@ require_ordered_fragments(coop_map_filters_screen_source
   "MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&"
   "layers.militia = MapFilters.on(FullEngineCoopClientMapFilter::Militia)"
   "layers.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr"
-  "(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown)"
+  "(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter))"
   "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
   "if (endedPlot) CancelMapPlot()"
   "if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return"
   "note == Note::Training ? pMapErrorString[28] : zMarksMapScreenText[1]"
   "if (MapPlot.confirming() || !FullEngineCoopClientMapNoteShown(FullEngineCoopClientMessageClock())) return false"
   "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
-  "clicked) && EndMapNote()) return"
+  "if (overMap && EndMapNote() && !MapLanding.choosing()) return"
   "if (event.usEvent == RIGHT_BUTTON_UP)"
   "CancelMapPlot()"
   "SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign))"
@@ -11429,6 +11966,101 @@ foreach(coop_campaign_map_test_contract IN ITEMS
   string(FIND "${${coop_campaign_map_test_file}}" "${coop_campaign_map_test_text}" coop_campaign_map_test_position)
   if(coop_campaign_map_test_position EQUAL -1)
     message(FATAL_ERROR "The M1b tests lost ${coop_campaign_map_test_text}")
+  endif()
+endforeach()
+
+# What the team knows of the country: stock's map needs the campaign itself
+# for its shading, enemy markers, mines, sites, airspace, item counts,
+# helicopter and landing zone. The server reads stock's own answers, the
+# enemies no further than what stock says the player knows of them, into page 0
+# of the shared book's chapter Country. The client draws that page and never
+# asks its own campaign tables, which hold no campaign.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopCampaignKnowledge.cpp" coop_country_capture_raw)
+strip_cxx_comments(coop_country_capture_raw coop_country_capture_source)
+require_ordered_fragments(coop_country_capture_source
+  "The country's capture must guard stock's unguarded walks and tell of enemies only what stock says the player knows"
+  "return \"invalid group list\""
+  "return \"group without forces\""
+  "return \"invalid player team slot\""
+  "const UINT32 knowledge = QueryPlayerKnowledgeOfEnemiesInSector(x, y)"
+  "if (knowledge == KNOWS_NOTHING) continue"
+  "sector.enemies = CoopCampaignEnemyKnowledge::Somebody"
+  "if (knowledge == KNOWS_THEYRE_THERE_AND_HOW_MANY || knowledge == KNOWS_THEYRE_THERE_AND_WHERE_GOING_AND_HOW_MANY)"
+  "sector.enemyCount = count"
+  "if (knowledge == KNOWS_THEYRE_THERE_AND_WHERE_GOING || knowledge == KNOWS_THEYRE_THERE_AND_WHERE_GOING_AND_HOW_MANY)"
+  "sector.enemyHeading = enemies[at]"
+  "GetEnemyHeliSectors(TRUE)"
+  "if (!town.known) continue"
+  "if (!fSamSiteFound[i] || !OnTheMap(gpSamSectorX[i], gpSamSectorY[i])) continue"
+  "if (!ValidCoopCampaignKnowledge(captured)) return \"invalid knowledge projection\""
+  "output = captured"
+  "if (!view.strategic && !view.tactical) return"
+  "book.write(CoopBookChapter::Country, 0, page.bytes())"
+  "book.truncate(CoopBookChapter::Country, 0)")
+foreach(coop_country_capture_forbidden IN ITEMS "WhatPlayerKnowsAboutEnemiesInSector(" "MapScreenMessage("
+    "DoScreenIndependantMessageBox" "gsMercArriveSectorX =" "#include \"Text.h\"")
+  string(FIND "${coop_country_capture_source}" "${coop_country_capture_forbidden}" coop_country_capture_position)
+  if(NOT coop_country_capture_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/DedicatedCoopCampaignKnowledge.cpp must only read stock's answers: it names '${coop_country_capture_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopLandingZone.cpp" coop_landing_zone_source)
+require_ordered_fragments(coop_landing_zone_source
+  "The landing zone must move by stock's checks alone, from the place the player saw"
+  "if (DidGameJustStart()) return Refusal::JustStarted"
+  "if (move.seenX != gsMercArriveSectorX || move.seenY != gsMercArriveSectorY) return Refusal::MovedAlready"
+  "!IsTheCursorAllowedToHighLightThisSector(move.x, move.y)"
+  "ubTraversability[THROUGH_STRATEGIC_MOVE] == GROUNDBARRIER"
+  "return Refusal::ClosedSector"
+  "usAirType & AIRSPACE_ENEMY_ACTIVE"
+  "return Refusal::EnemyAirspace"
+  "gsMercArriveSectorX = move.x"
+  "gsMercArriveSectorY = move.y"
+  "UpdateAnyInTransitMercsWithGlobalArrivalSector()")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_country_book_source)
+require_ordered_fragments(coop_country_book_source
+  "The shared book must carry the country and the landing zone's order"
+  "{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry}"
+  "{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder}")
+# The client draws the country in DrawMap's order: the shades on the picture
+# itself, sites before towns, the landing zone before the squads, the enemies'
+# boxes behind the squads' in their sector, the helicopter over the routes.
+require_ordered_fragments(coop_strategic_map_source
+  "The client map must draw what the team knows of the country in stock's order"
+  "DrawMapPicture();"
+  "DrawFullEngineCoopClientMapShades(layers.country)"
+  "DrawFullEngineCoopClientMapSites(layers.country)"
+  "Drawn.townLabels = layers.towns ?"
+  "DrawFullEngineCoopClientMapLanding(layers.country)"
+  "DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces)"
+  "DrawFullEngineCoopClientMapHelicopters(layers.country)")
+foreach(coop_country_client_path IN ITEMS "Ja2/FullEngineCoopClientMapKnowledgeLayers.cpp"
+    "Ja2/FullEngineCoopClientMapSectorBox.cpp" "Ja2/CoopClientCountry.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_country_client_path}" coop_country_client_raw)
+  strip_cxx_comments(coop_country_client_raw coop_country_client_source)
+  foreach(coop_country_client_forbidden IN ITEMS "guiSAVEBUFFER" "SectorInfo" "gpGroupList" "gMineStatus"
+      "gTownLoyalty" "fSamSiteFound" "KnowledgeOfEnemiesInSector(" "KnowsAboutEnemiesInSector(" "gsMercArriveSector"
+      "MapScreenMessage(" "MSYS_DefineRegion")
+    string(FIND "${coop_country_client_source}" "${coop_country_client_forbidden}" coop_country_client_position)
+    if(NOT coop_country_client_position EQUAL -1)
+      message(FATAL_ERROR "${coop_country_client_path} must not use ${coop_country_client_forbidden}: what the team knows comes from the server's page, drawn into the frame buffer")
+    endif()
+  endforeach()
+endforeach()
+require_ordered_fragments(coop_map_filters_screen_source
+  "The Screen must take the landing zone's two clicks before a click selects a sector, and open the information box only without a route"
+  "MapKnowledge = MapShown ? CoopClientCountry() : nullptr"
+  "layers.country.knowledge = MapKnowledge"
+  "if (answer.send && !OrderCoopClientLandingZone({answer.from.x, answer.from.y, answer.to.x, answer.to.y}))"
+  "if (overMap && event.usEvent == RIGHT_BUTTON_UP && MapLanding.choosing())"
+  "if (!plotting && overMap) OpenMapSectorBox(clicked)"
+  "if (HandleMapLandingClick(sector)) return"
+  "if (event.usEvent == KEY_DOWN && event.usParam == ESC && MapLanding.choosing())"
+  "if (HandleMapSectorBoxInput(event)) continue")
+foreach(coop_country_define IN ITEMS "SMALL_RED_BOX[ \t]+6" "SMALL_RED_10X_BOX[ \t]+15" "SMALL_QUESTION_MARK[ \t]+8")
+  string(REGEX MATCH "#define[ \t]+${coop_country_define}[^0-9]" coop_country_match "${coop_squad_boxes_stock_source}")
+  if(coop_country_match STREQUAL "")
+    message(FATAL_ERROR "Stock's map icon define '${coop_country_define}' changed: the client's enemy boxes copy it")
   endif()
 endforeach()
 
@@ -11580,15 +12212,83 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_wheel_s
 require_ordered_fragments(coop_stock_wheel_screen_source
   "The co-op tactical Screen must use stock's mouse wheel"
   "if (event.usEvent == MOUSE_WHEEL_UP || event.usEvent == MOUSE_WHEEL_DOWN)"
-  "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());"
+  "WheelOnLockedShot(presentation, up, (event.usKeyState & ALT_DOWN) != 0);"
   "if (actor != nullptr && SteppedStance(actor->stance, !up, stance))"
   "if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_wheel_controller_source)
 require_ordered_fragments(coop_stock_wheel_controller_source
   "The wheel must step aim one level within the shot, without wrapping"
   "bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maximum) noexcept"
-  "if (!attackLocked() || meleeTargeting_ || (delta != 1 && delta != -1)) return false;"
+  "if (!attackLocked() || (delta != 1 && delta != -1)) return false;"
+  "const int top = meleeTargeting_ ? 1 : maximum < CoopSession::MaximumTacticalFirearmAimTime"
   "if (next < 0 || next > top) return false;")
+
+# Fire control as in single player (Tactical/UI Cursors.cpp): the right-click
+# and the wheel count the rounds of full auto, by what one more point buys; the
+# button held on a burst or full auto draws it over several tiles; the part of
+# the body under the mouse is aimed at; . and Q step the sights. Every number
+# comes from the authority's preview, and the order carries what was shown. The
+# rules themselves are pure; stock keeps its own code.
+require_ordered_fragments(coop_stock_wheel_screen_source
+  "A locked shot's right-click and wheel must count rounds in full auto and aim anything else"
+  "void ApplyRoundsClicks(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "const FullEngineCoopClientPresentationShotPreview preview = CurrentShotPreview();"
+  "if (!preview.ready) return;"
+  "void AdjustLockedShot(const FullEngineCoopClientPresentationView& presentation, bool comma) noexcept"
+  "if (FireControlModel::FullAutoMode(mode) && !(comma && aimedBurst))"
+  "CountRounds(presentation, RoundsClick::Next);"
+  "(void)Controller.cycleAttackAim(ShotAimLimit());"
+  "void WheelOnLockedShot(const FullEngineCoopClientPresentationView& presentation, bool up, bool alt) noexcept"
+  "CountRounds(presentation, up ? RoundsClick::Fewer : RoundsClick::More);"
+  "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());")
+require_ordered_fragments(coop_stock_wheel_screen_source
+  "A burst must be drawn with the left button held for stock's 300 ms, and ordered with the rounds that were shown"
+  "void BeginSpread(const FullEngineCoopClientPresentationView& presentation,"
+  "Controller.cancelSpread();"
+  "bool ReleaseSpread(FullEngineCoopClientControllerView& view, bool overWorld) noexcept"
+  "FullEngineCoopClientMessageClock() - SpreadHeldSince < 300)"
+  "(void)Submit(Controller.submitSpread(view, preview.ready ? preview.rounds : std::uint8_t{0}), view);"
+  "Controller.cancelSpread();"
+  "Controller.takeAttackRounds(preview.rounds);"
+  "BeginSpread(presentation, view);"
+  "case 'q':"
+  "(void)Submit(Controller.cycleScopeMode(view), view);")
+file(READ "${SOURCE_ROOT}/Utils/FireControlModel.h" coop_fire_control_model_source)
+foreach(coop_fire_control_forbidden IN ITEMS "#include \"" "gGame" "TacticalActor" "APBPConstants")
+  string(FIND "${coop_fire_control_model_source}" "${coop_fire_control_forbidden}" coop_fire_control_position)
+  if(NOT coop_fire_control_position EQUAL -1)
+    message(FATAL_ERROR "The fire control rules must stay pure: '${coop_fire_control_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_fire_control_command_source)
+require_ordered_fragments(coop_fire_control_command_source
+  "An order's rounds, body part and spread must be on the merc only for a price, a check or its own attack"
+  "FireControlModel::MaximumRounds == TacticalMaximumAutofireRounds"
+  "TacticalMaximumSpreadTiles == MAX_BURST_SPREAD_TARGETS"
+  "class OrderedFireControl"
+  "~OrderedFireControl()"
+  "if (kept_) return;"
+  "fire.autofireShots() = rounds_;"
+  "fire.spreadIndex() = spread_;"
+  "actor_.attackSelection().shotLocation() = shotLocation_;"
+  "bool CanFireOrderedRounds(TacticalActor& actor, std::uint8_t rounds) noexcept"
+  "rounds <= LoadedAutofireRounds(actor));"
+  "if (!CanFireOrderedRounds(*resolvedSoldier, command.rounds)) return false;"
+  "if (command.spreadCount != 0 && RepeatingRounds(*soldier, command.rounds) == 0) return nullptr;"
+  "if (!CanFireOrderedRounds(*soldier, command.rounds)) return nullptr;"
+  "OrderedFireControl control(*soldier, value.rounds, value.bodyPart);"
+  "control.keep();"
+  "control.spreadOver(tiles);"
+  "control.keep();")
+require_ordered_fragments(coop_fire_control_command_source
+  "The sights must be stepped by stock's own function, from the sight the player saw"
+  "TacticalActor* ResolveAuthoritativeScopeMode(const AuthoritativeScopeModeCommand& command) noexcept"
+  "!gGameExternalOptions.fScopeModes)"
+  "soldier->attackSelection().scopeMode() != command.expectedScopeMode ||"
+  "(gAnimControl[animation].uiFlags & ANIM_FIRE) != 0)"
+  "TacticalActor* const soldier = ResolveAuthoritativeScopeMode(value);"
+  "ChangeScopeMode(soldier, NOWHERE);"
+  "TacticalActorWeaponHandling::gunSight(*live) != expectedSight)")
 
 # 11.7: stock's look cursor (L, LOOKCURSOR_MODE / LC_LOOK): L raises it, a
 # click turns the selected merc toward the clicked tile, a right-click or Esc
@@ -11614,7 +12314,8 @@ require_ordered_fragments(coop_stock_look_screen_source
   "if (event.usEvent == RIGHT_BUTTON_UP && TalkCursorUp())"
   "else if (onPanel && inventoryClick.talk)"
   "TalkCursor = !TalkCursorUp();"
-  "else if (!onPanel && TalkCursorUp()) (void)TalkToTargetUnderMouse(view);"
+  "else if (!onPanel && TalkCursorUp())"
+  "if (!SayWhyNoOrder(view)) (void)TalkToTargetUnderMouse(view);"
   "if (TalkToTargetUnderMouse(view) || talkCursor) continue;"
   "if (key == ESC && TalkCursorUp())"
   "input.talkCursor = TalkCursorUp();")
@@ -11657,9 +12358,14 @@ require_ordered_fragments(coop_cursor_screen_source
   "The client must draw the policy's stock cursor and fall back to the plain arrow"
   "case Cursor::Walk: return CURSOR_WALK1;"
   "case Cursor::Target: return CURSOR_TARGET;"
+  "bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept"
+  "input.burst = FireControlModel::FullAutoMode(merc->weaponMode) || FireControlModel::BurstMode(merc->weaponMode);"
+  "input.spread = Controller.spreading();"
+  "pointer.cursor = ChooseCoopClientBattleCursor(input);"
   "bool RefreshFullEngineCoopClientCursor() noexcept"
   "const FullEngineCoopClientCursorInput input = CurrentCursorInput();"
   "const FullEngineCoopClientCursor choice = ChooseFullEngineCoopClientCursor(input);"
+  "const bool stock = ShowBattleCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CursorIndexFor(choice)))"
   "DecorateCursor(choice);"
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))")
@@ -12030,6 +12736,8 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
 require_ordered_fragments(dedicated_live_runtime_pump_slice
   "Dedicated co-op starter resume/checkpoint/admission/launch ordering changed"
   "InspectDedicatedCoopStarterCampaign(&starterEvidence)"
+  "const bool starters = impl_->options.campaignOpening == DedicatedCoopCampaignOpening::Starters"
+  "const bool choosesFirstTeam = !starters &&"
   "DedicatedCoopStarterCampaignState::UntouchedInitial"
   "PrepareDedicatedCoopStarterMission()"
   "DedicatedCoopStarterCampaignState::PreparedInitial"
@@ -12045,9 +12753,11 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "StarterMissionState::WaitingForCampaignReadyPeer"
   "impl_->startAdmission()"
   "impl_->startCampaignSync()"
+  "impl_->firstTeamLands(now)"
   "impl_->campaignReadyPeerCount()"
   "impl_->starterPeerGatherDeadline = now + StarterPeerGatherGrace"
   "DedicatedCoopStarterLaunchReady(readyPeers, graceElapsed"
+  "const std::size_t firstTeam = CountDedicatedCoopFirstTeam()"
   "LaunchDedicatedCoopStarterMission()"
   "StarterMissionState::WaitingForControllableActor"
   "WaitingForEstablishedCampaignReadyPeer"
@@ -13629,9 +14339,7 @@ foreach(dedicated_live_client_direct_input_contract IN ITEMS
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1)"
     "case SPACE:"
-    "(void)Controller.selectNext(view);"
-    "Arrows scroll"
-    "Space next merc")
+    "(void)Controller.selectNext(view);")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_client_direct_input_contract}"
     dedicated_live_client_direct_input_contract_position)
@@ -13677,7 +14385,13 @@ require_ordered_fragments(dedicated_live_client_screen_slice
   "RenderWaiting(runtime)"
   "ControllerView(presentation)"
   "Controller.synchronize(view)"
-  "RenderPresentation(presentation, view)")
+  "RenderPresentation(presentation)")
+# Stock's pictures between the map and a sector: the last picture is kept before the
+# frame is cleared, and the way to a sector is shown where nothing else is drawn.
+require_ordered_fragments(dedicated_live_client_screen_slice
+  "The co-op screen must keep the last picture before it clears the frame"
+  "AdvanceScene(GetFullEngineCoopClientRuntime())"
+  "ColorFillVideoSurfaceArea(")
 extract_brace_bounded_slice(dedicated_live_client_screen_code
   "void HandleFullEngineCoopClientInput() noexcept"
   dedicated_live_client_screen_input_slice
@@ -13736,7 +14450,9 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
   "Cannot bound passive local send-result capture")
 require_ordered_fragments(dedicated_live_client_local_failure_submit_slice
   "Passive command submission lost generation-stamped local failure and synchronous command lock"
-  "if (!request) return false"
+  "if (!request)"
+  "(void)SayWhyNoOrder(view)"
+  "return false"
   "GetFullEngineCoopClientRuntime().sendIntent("
   "HaveSendResult = LastSendResult !="
   "FullEngineCoopClientResult::Success"
@@ -14283,6 +14999,7 @@ extract_brace_bounded_slice(dedicated_live_init_screen_slice
 require_ordered_fragments(dedicated_live_init_screen_create_slice
   "Dedicated new campaign no longer establishes canonical game options before installed-data initialization"
   "InitGameOptions()"
+  "ChooseDedicatedCoopCampaignOptions()"
   "InitNewGame(FALSE)"
   "SetLaptopExitScreen(MAP_SCREEN)"
   "SetPendingNewScreen(MAP_SCREEN)")
@@ -14596,11 +15313,11 @@ if(NOT passive_presentation_legacy_scrolling_position EQUAL -1)
 endif()
 
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
-	"bool centerCameraAtGrid(std::uint64_t worldGeneration,\n\t\tstd::int32_t grid) noexcept"
+	"bool centerCameraAtPoint(std::uint64_t worldGeneration,\n\t\tstd::int64_t worldX, std::int64_t worldY) noexcept"
   dedicated_live_client_presentation_camera_pan_slice
   "Cannot bound passive radar camera pan")
 require_ordered_fragments(dedicated_live_client_presentation_camera_pan_slice
-  "Passive radar pan lost ready/epoch/grid gates or static-only camera detachment"
+  "Passive radar pan lost ready/epoch gates or static-only camera detachment"
   "!interfaceReady_ || !cameraInitialized_"
   "cameraPolicy_.worldGeneration() != worldGeneration"
   "cameraPolicy_.focusedActor() != focusedActor_"
@@ -14609,13 +15326,22 @@ require_ordered_fragments(dedicated_live_client_presentation_camera_pan_slice
   "view.resynchronizing"
   "view.state.worldGeneration != worldGeneration"
   "passiveWorldGeneration() != worldGeneration"
-  "!view.snapshot->dimensions().contains(grid)"
-  "grid % dimensions.columns"
-  "grid / dimensions.columns"
   "ApplyScrollingForStaticPresentation("
   "cameraPolicy_.detach(worldGeneration, focusedActor_)"
   "SetRenderFlags(RENDER_FLAG_FULL)"
   "return true")
+extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
+	"bool centerCameraAtGrid(std::uint64_t worldGeneration,\n\t\tstd::int32_t grid) noexcept"
+  dedicated_live_client_presentation_camera_grid_slice
+  "Cannot bound passive tile camera pan")
+require_ordered_fragments(dedicated_live_client_presentation_camera_grid_slice
+  "Passive tile pan lost its grid gate or the shared camera pan"
+  "GetFullEngineCoopClientRuntime().presentationView(view)"
+  "view.snapshot == nullptr"
+  "!view.snapshot->dimensions().contains(grid)"
+  "grid % dimensions.columns"
+  "grid / dimensions.columns"
+  "return centerCameraAtPoint(worldGeneration,")
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
 	"bool recenterCameraOnSelectedActor(\n\t\tstd::uint64_t worldGeneration) noexcept"
   dedicated_live_client_presentation_camera_recenter_slice
@@ -15114,6 +15840,7 @@ require_ordered_fragments(dedicated_live_client_presentation_resolve_click_slice
 
 foreach(dedicated_live_client_camera_facade_header_contract IN ITEMS
     "CenterFullEngineCoopClientPresentationCameraAtGrid("
+    "CenterFullEngineCoopClientPresentationCameraAtPoint("
     "RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(")
   string(FIND "${dedicated_live_client_presentation_runtime_header_source}"
     "${dedicated_live_client_camera_facade_header_contract}"
@@ -15133,6 +15860,15 @@ require_ordered_fragments(dedicated_live_client_public_camera_pan_slice
   "composition.host.readiness().ready()"
   "composition.adapter.centerCameraAtGrid(worldGeneration, grid)")
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
+	"bool CenterFullEngineCoopClientPresentationCameraAtPoint(\n\tstd::uint64_t worldGeneration, std::int32_t worldX, std::int32_t worldY) noexcept"
+  dedicated_live_client_public_camera_point_slice
+  "Cannot bound passive public radar-point camera facade")
+require_ordered_fragments(dedicated_live_client_public_camera_point_slice
+  "Public radar-point camera facade lost ready-host and adapter-only routing"
+  "FullEngineCoopClientPresentationWorldResult::Ready"
+  "composition.host.readiness().ready()"
+  "composition.adapter.centerCameraAtPoint(worldGeneration, worldX, worldY)")
+extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
 	"bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(\n\tstd::uint64_t worldGeneration) noexcept"
   dedicated_live_client_public_camera_recenter_slice
   "Cannot bound passive public selected-actor camera facade")
@@ -15143,6 +15879,7 @@ require_ordered_fragments(dedicated_live_client_public_camera_recenter_slice
   "composition.adapter.recenterCameraOnSelectedActor(worldGeneration)")
 foreach(dedicated_live_client_public_camera_slice IN ITEMS
     dedicated_live_client_public_camera_pan_slice
+    dedicated_live_client_public_camera_point_slice
     dedicated_live_client_public_camera_recenter_slice)
   foreach(dedicated_live_client_public_camera_forbidden IN ITEMS
       "sendIntent("
@@ -15202,14 +15939,12 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
   dedicated_live_client_native_click_dispatch_slice
   "Cannot bound isolated passive native click dispatch")
 require_ordered_fragments(dedicated_live_client_native_click_dispatch_slice
-  "Passive native click dispatch lost local radar precedence or exact command routing"
+  "Passive native click dispatch lost the radar's own release or exact command routing"
   "event.usEvent == LEFT_BUTTON_UP"
   "ResolveFullEngineCoopClientPresentationClick("
   "_EvMouseX(&event)"
   "_EvMouseY(&event)"
   "FullEngineCoopClientPresentationClickKind::RadarGrid"
-  "CenterFullEngineCoopClientPresentationCameraAtGrid("
-  "presentation.state.worldGeneration, click.grid"
   "continue"
   "DispatchFullEngineCoopClientPresentationClick("
   "Controller, view, click"
@@ -15759,7 +16494,6 @@ endforeach()
 foreach(dedicated_live_client_control_feedback_ui_header_contract IN ITEMS
     "bool targeted = false"
     "FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback"
-    "Target,\n\tTargetRoof"
     "bool updateControlFeedback(")
   string(FIND "${dedicated_live_client_passive_ui_header_source}"
     "${dedicated_live_client_control_feedback_ui_header_contract}"
@@ -15787,11 +16521,7 @@ require_ordered_fragments(dedicated_live_client_passive_door_marker_slice
   "structureId == other.structureId && open == other.open"
   "selected == other.selected")
 foreach(dedicated_live_client_passive_door_header_contract IN ITEMS
-    "std::vector<FullEngineCoopClientPassiveDoorMarker> doors"
-    "bool ProjectFullEngineCoopClientPassiveDoorMarker("
-    "DoorClosed,"
-    "DoorOpen,"
-    "DoorSelected,")
+    "std::vector<FullEngineCoopClientPassiveDoorMarker> doors")
   string(FIND "${dedicated_live_client_passive_ui_header_code}"
     "${dedicated_live_client_passive_door_header_contract}"
     dedicated_live_client_passive_door_header_position)
@@ -15814,7 +16544,7 @@ require_ordered_fragments(dedicated_live_client_passive_door_model_builder_slice
   "door.structureId == 0"
   "snapshot.doors()[index - 1].baseGrid >="
   "door.baseGrid"
-  "if (door.container) continue;"
+  "if (door.furniture()) continue;"
   "candidate.doors.push_back("
   "door.baseGrid, door.structureId, door.open, false"
   "output = std::move(candidate)")
@@ -15896,91 +16626,12 @@ require_ordered_fragments(dedicated_live_client_control_feedback_render_slice
   "passiveUi_.updateControlFeedback(*view.snapshot, controlInput)"
   "passiveUi_.updateCommandFeedback("
   "passiveUi_.render(CapturePassiveUiProjection())")
-require_ordered_fragments(dedicated_live_client_passive_ui_raster_source
-  "Passive target marker lost its widened clipped presentation-only outline"
-  "if (marker.targeted)"
-  "static_cast<std::int64_t>(projection.radar.left)"
-  "static_cast<std::int64_t>(point.x) - 2"
-  "static_cast<std::int64_t>(projection.radar.top)"
-  "static_cast<std::int64_t>(point.y) - 2"
-  "static_cast<std::int64_t>(projection.radar.right) - 1"
-  "static_cast<std::int64_t>(point.x) + 3"
-  "static_cast<std::int64_t>(projection.radar.bottom) - 1"
-  "static_cast<std::int64_t>(point.y) + 3"
-  "RectangleDraw(FALSE, left, top, right, bottom, color, pixels)"
-  "RectangleDraw(TRUE, point.x, point.y")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_raster_code
-  "bool RasterFullEngineCoopClientPassiveUiOverlay(\n\tconst FullEngineCoopClientPassiveUiModel& model,\n\tconst FullEngineCoopClientPassiveUiProjection& projection,\n\tUINT8* pixels, std::uint32_t pitchBytes,\n\tstd::int32_t surfaceWidth, std::int32_t surfaceHeight,\n\tconst FullEngineCoopClientPassiveUiPixelColors& colors) noexcept"
-  dedicated_live_client_passive_door_raster_slice
-  "Cannot bound passive door-marker raster")
-
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
-  "bool ProjectFullEngineCoopClientPassiveCamera(\n\tconst FullEngineCoopClientPassiveUiProjection& projection,\n\tFullEngineCoopClientPassiveUiRect& output) noexcept"
-  dedicated_live_client_passive_camera_projection_slice
-  "Cannot bound passive camera projection")
-require_ordered_fragments(dedicated_live_client_passive_camera_projection_slice
-  "Passive camera outline no longer shares the absolute marker/click projection"
-  "!projection.valid()"
-  "centerX ="
-  "projection.radar.left"
-  "projection.markerOriginX"
-  "2.0 * projection.cameraCenterX"
-  "2.0 * projection.cameraCenterY"
-  "projection.scaleX"
-  "centerY ="
-  "projection.radar.top"
-  "projection.markerOriginY"
-  "projection.cameraCenterX"
-  "projection.cameraCenterY"
-  "projection.scaleY"
-  "projection.viewportWidth"
-  "projection.viewportHeight"
-  "output = {left, top, rightInclusive + 1, bottomInclusive + 1}"
-  "return true")
-string(FIND "${dedicated_live_client_passive_camera_projection_slice}"
-  "projection.worldCenter"
-  dedicated_live_client_passive_camera_projection_world_center_position)
-if(NOT dedicated_live_client_passive_camera_projection_world_center_position EQUAL -1)
-  message(FATAL_ERROR
-    "Passive camera projection regained an assumed radar/map center")
-endif()
-require_ordered_fragments(dedicated_live_client_passive_door_raster_slice
-  "Passive door raster lost preflight-before-write and state/selection styling"
-  "ProjectFullEngineCoopClientPassiveCamera(projection, camera)"
-  "for (const FullEngineCoopClientPassiveMarker& marker : model.markers)"
-  "if (!ProjectFullEngineCoopClientPassiveMarker("
-  "return false"
-  "for (const FullEngineCoopClientPassiveDoorMarker& door : model.doors)"
-  "if (!ProjectFullEngineCoopClientPassiveDoorMarker("
-  "return false"
-  "LineStateLease lineState(pitchBytes, projection.radar)"
-  "for (const FullEngineCoopClientPassiveDoorMarker& door : model.doors)"
-  "(void)ProjectFullEngineCoopClientPassiveDoorMarker("
-  "door.open"
-  "FullEngineCoopClientPassiveUiColor::DoorOpen"
-  "FullEngineCoopClientPassiveUiColor::DoorClosed"
-  "RectangleDraw(TRUE, point.x, point.y"
-  "if (!door.open)"
-  "LineDraw(TRUE, point.x, point.y + 1"
-  "for (const FullEngineCoopClientPassiveMarker& marker : model.markers)"
-  "FullEngineCoopClientPassiveMarkerColor(marker)"
-  "for (const FullEngineCoopClientPassiveDoorMarker& door : model.doors)"
-  "if (!door.selected) continue"
-  "RectangleDraw(FALSE, left, top, right, bottom"
-  "FullEngineCoopClientPassiveUiColor::DoorSelected")
 foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
     "TestOwnedDoorMarkerRefreshAndRemoval()"
     "the passive model owns every exact authority door identity and state"
     "same-world refresh replaces a swapped door token/state and removes absent doors without reloading assets"
     "exact adjacent door mode selects the matching authority marker and the door state"
-    "a stale open-state identity cannot move or clear the selected door marker"
-    "authority door projection reserves its complete three-pixel marker extent"
-    "an invalid door token fails projection without partially changing output"
-    "closed fill, open outline, and exact selected outline remain visually distinct"
-    "TestDoorActorOverlapPreservesActorAndSelectedOutline()"
-    "door state stays below a co-located target pin while the exact selected-door outline stays above it"
-    "an invalid door marker fails preflight before camera or marker pixels are written"
-    "an invalid actor marker fails preflight before camera or door pixels are written")
+    "a stale open-state identity cannot move or clear the selected door marker")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
     "${dedicated_live_client_passive_door_ui_test_contract}"
     dedicated_live_client_passive_door_ui_test_position)
@@ -15991,16 +16642,13 @@ foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
 endforeach()
 foreach(dedicated_live_client_control_feedback_ui_test_contract IN ITEMS
     "TestControlFeedbackAndExactTargetMarkerRefresh()"
-    "TestTargetOutlineClipsAtRadarBottomRightEdge()"
     "attack mode publishes the exact authority target and one distinct target marker"
     "a stale target incarnation preserves both feedback and radar state transactionally"
     "a selection refresh immediately invalidates stale local mode and target styling"
     "a rejected assignment refresh preserves control feedback and target styling transactionally"
     "a successful assignment refresh immediately clears stale local mode state"
     "cancelling target mode clears only presentation-owned target styling"
-    "exact adjacent door mode selects the matching authority marker and the door state"
-    "target raster draws a clipped distinctive outline and center pin"
-    "edge-clipped target rendering preserves exterior pixels and padding")
+    "exact adjacent door mode selects the matching authority marker and the door state")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
     "${dedicated_live_client_control_feedback_ui_test_contract}"
     dedicated_live_client_control_feedback_ui_test_position)
@@ -16025,7 +16673,7 @@ require_ordered_fragments(dedicated_live_client_gamescreen_renderer_slice
   "return GAME_SCREEN"
   "StartFrameBufferRender()"
   "PrepareFullEngineCoopClientPassiveWorldFrame()"
-  "if (!RenderWorldForStaticPresentation())"
+  "if (!RenderCoopClientOverheadMap() && !RenderWorldForStaticPresentation())"
   "EndFrameBufferRender()"
   "return INIT_SCREEN"
   "ColorFillVideoSurfaceArea(FRAME_BUFFER"
@@ -16068,14 +16716,10 @@ require_ordered_fragments(dedicated_live_client_passive_ui_source
   "candidate.availableActors.push_back(CopyRosterEntry(actor))"
   "candidate.roster.push_back(*available)"
   "candidate.rosterFirstVisible"
-  "BuildFullEngineCoopClientPassiveRadarAssetPath("
   "services_.loadPanel("
-  "services_.loadRadar("
-  "services_.shadeRadar("
   "releaseHandles()"
   "model_ = std::move(candidate)"
   "services_.blit(panelHandle_"
-  "services_.blit(radarHandle_"
   "services_.renderOverlay(model_")
 # Slice 8, parts 4 and 5 (E3, E5): the control line and then the whole
 # status strip above the panel are gone. Stock has no such strip: the cursor
@@ -16131,10 +16775,6 @@ foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
     "hostile pin eligibility is limited to authority-published snapshot membership"
     "custom physical 1280x720 with an unshifted radar stays on 800-family chrome"
     "window-adjusted 1280-family layout retains shifted 1024-family chrome"
-    "fractional native radar coordinates truncate instead of rounding"
-    "TestNonCenteredRectangularCameraAlignsWithMarkerProjection()"
-    "non-centered rectangular camera outline and authority marker share the exact absolute projection origin"
-    "real raster writes radar pixels only, preserving row padding and sentinels"
     "name, identity, stance, vitals, AP, and both hand records outlive the source snapshot by value"
     "selection chooses the deterministic second six-slot roster window"
     "a stale assigned incarnation is rejected transactionally"
@@ -16155,22 +16795,6 @@ foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
       "Passive native UI regression lost '${dedicated_live_client_passive_ui_test_contract}'")
   endif()
 endforeach()
-require_ordered_fragments(dedicated_live_client_passive_ui_native_shade_source
-  "Passive radar day palette lost staged VObject ownership"
-  "object->pShadeCurrent != object->p16BPPPalette"
-  "for (PIXEL* shade : object->pShades)"
-  "services.create("
-  "day == object->p16BPPPalette"
-  "object->pShades[0] = day"
-  "object->pShadeCurrent = day")
-require_ordered_fragments(dedicated_live_client_passive_ui_raster_source
-  "Passive radar overlay lost pitch/clip lifetime safety"
-  "GetLineDrawState(&previous_)"
-  "SetClippingRegionAndImageWidth(static_cast<int>(pitch)"
-  "~LineStateLease()"
-  "SetLineDrawState(&previous_)"
-  "ProjectFullEngineCoopClientPassiveCamera("
-  "ProjectFullEngineCoopClientPassiveMarker(")
 require_ordered_fragments(dedicated_live_client_passive_ui_roster_raster_source
   "Passive TEAM roster lost exact bounded six-slot raster"
   "std::int32_t RatioExtent("
@@ -16229,7 +16853,6 @@ require_ordered_fragments(dedicated_live_client_passive_ui_overlay_slice
   "PreparedRosterText preparedText"
   "PrepareRosterText(model, layout.panel, preparedText)"
   "LockVideoSurface(FRAME_BUFFER"
-  "RasterFullEngineCoopClientPassiveUiOverlay("
   "RasterFullEngineCoopClientPassiveUiRoster("
   "RenderRosterText(preparedText")
 foreach(dedicated_live_client_passive_ui_forbidden IN ITEMS
@@ -16347,6 +16970,7 @@ require_ordered_fragments(dedicated_live_client_passive_game_loop_slice
   "if (!RefreshFullEngineCoopClientCursor())"
   "gfProgramIsRunning = FALSE"
   "return"
+  "ServiceCoopClientAtmosphere()"
   "if (plan.present)"
   "GetGameContext().services().frames.present("
   "plan.presentationMode"
@@ -16573,16 +17197,6 @@ file(READ "${SOURCE_ROOT}/Multiplayer/FullEngineCoopSnapshotReplica.cpp"
   dedicated_live_snapshot_replica_source)
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_snapshot_replica_tests.cpp"
   dedicated_live_snapshot_replica_test_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTacticalPresentation.h"
-  dedicated_live_presentation_header_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTacticalPresentation.cpp"
-  dedicated_live_presentation_source)
-file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_tactical_presentation_tests.cpp"
-  dedicated_live_presentation_test_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientTacticalPlotRenderer.cpp"
-  dedicated_live_plot_renderer_source)
-file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_tactical_plot_renderer_tests.cpp"
-  dedicated_live_plot_renderer_test_source)
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/SimulationCommand.h"
   dedicated_live_simulation_command_header_source)
 file(READ "${SOURCE_ROOT}/Engine/Adapters/JA2/SimulationCommandCodec.h"
@@ -16732,16 +17346,6 @@ strip_cxx_comments_and_literals(dedicated_live_snapshot_replica_source
   dedicated_live_snapshot_replica_code)
 strip_cxx_comments_and_literals(dedicated_live_snapshot_replica_test_source
   dedicated_live_snapshot_replica_test_code)
-strip_cxx_comments_and_literals(dedicated_live_presentation_header_source
-  dedicated_live_presentation_header_code)
-strip_cxx_comments_and_literals(dedicated_live_presentation_source
-  dedicated_live_presentation_code)
-strip_cxx_comments_and_literals(dedicated_live_presentation_test_source
-  dedicated_live_presentation_test_code)
-strip_cxx_comments_and_literals(dedicated_live_plot_renderer_source
-  dedicated_live_plot_renderer_code)
-strip_cxx_comments_and_literals(dedicated_live_plot_renderer_test_source
-  dedicated_live_plot_renderer_test_code)
 strip_cxx_comments_and_literals(dedicated_live_simulation_command_header_source
   dedicated_live_simulation_command_header_code)
 strip_cxx_comments_and_literals(dedicated_live_simulation_command_codec_header_source
@@ -17220,6 +17824,7 @@ require_ordered_fragments(dedicated_live_listener_admission_slice
   "ingress_.handleAdmission("
   "message.sender, message.data, message.size)"
   "if (result.displacedTransport)"
+  "elsewhere.rejectReason = AdmissionRejectReason::PlaysFromElsewhere;"
   "closeConnection(result.displacedTransport, true)"
   "state = findConnection(message.sender)"
   "const bool offerCredentialAbandon ="
@@ -18764,9 +19369,11 @@ require_ordered_fragments(dedicated_live_snapshot_capture_slice
   "actorScratch_.push_back(projected)"
   "gpWorldLevelData"
   "doorScratch_.clear()"
-  "IsWorkingContainer(structure) &&"
+  "const bool wallSwitch = IsWorkingSwitch(structure) != FALSE;"
+  "(wallSwitch || IsWorkingContainer(structure)) &&"
   "IsContainerVisibleToPlayerTeam(*structure))"
-  "container.contents = CaptureCoopContainerContents(grid);"
+  "container.wallSwitch = wallSwitch;"
+  "if (container.open && !wallSwitch) container.contents = CaptureCoopContainerContents(grid);"
   "containerScratch_.push_back(container);"
   "STRUCTURE_ANYDOOR"
   "STRUCTURE_SWITCH"
@@ -19424,17 +20031,6 @@ foreach(dedicated_live_client_busy_test_contract IN ITEMS
       "Passive controller busy-gate regression lost '${dedicated_live_client_busy_test_contract}'")
   endif()
 endforeach()
-require_ordered_fragments(dedicated_live_client_screen_source
-  "Passive screen lost explicit authoritative busy status"
-  "controllerView.outstandingCommandId != 0"
-  "TacticalInterruptPhase::Resolving"
-  "Server is resolving an interrupt"
-  "snapshot.turn().commandsBlocked"
-  "Server is resolving an action"
-  "TacticalInterruptPhase::Active"
-  "Interrupt active; selected merc may act. D passes the interrupt."
-  "Controller.actionsEnabled(controllerView)")
-
 # Passive map parsing admits bytes into immutable spans without importing the
 # native loader or renderer. Keep its dependency set independently buildable.
 foreach(passive_map_parser_file IN ITEMS
@@ -19464,111 +20060,6 @@ foreach(passive_map_parser_file IN ITEMS
         "Pure passive map parser gained native state access '${passive_map_parser_forbidden}'")
     endif()
   endforeach()
-endforeach()
-
-# The passive plot is a worldless projection of committed replica values. It
-# may draw the authority-sized diamond and friendly-team markers, but it may not
-# load terrain, inspect JA2 globals, or turn marker filtering into a security
-# claim. Model construction and renderer validation both publish atomically.
-set(dedicated_live_presentation_build_marker
-  "BuildFullEngineCoopClientTacticalPresentation(\n\tconst TacticalWorldSnapshot& snapshot,\n\tconst TacticalEntityId* assignedActors,\n\tstd::size_t assignedActorCount,\n\tTacticalEntityId selectedActor,\n\tFullEngineCoopClientTacticalPlotBounds bounds,\n\tFullEngineCoopClientTacticalPresentation& output) noexcept")
-extract_brace_bounded_slice(dedicated_live_presentation_code
-  "${dedicated_live_presentation_build_marker}"
-  dedicated_live_presentation_build_slice
-  "Cannot bound passive tactical presentation builder")
-require_ordered_fragments(dedicated_live_presentation_build_slice
-  "Passive tactical plot lost assignment validation, friendly filtering, or transactional publication"
-  "!snapshot.dimensions().valid()"
-  "FullEngineCoopClientTacticalPresentation accepted"
-  "accepted.dimensions = snapshot.dimensions()"
-  "!SpatiallyPresent(*actor, snapshot.dimensions())"
-  "accepted.friendlyTeam = actor->team"
-  "!SpatiallyPresent(actor, snapshot.dimensions())"
-  "continue"
-  "actor.team != accepted.friendlyTeam"
-  "actor.grid % snapshot.dimensions().columns"
-  "actor.grid / snapshot.dimensions().columns"
-  "Project(marker.column, marker.row, snapshot.dimensions(), bounds"
-  "output = accepted")
-
-set(dedicated_live_plot_renderer_marker
-  "bool RenderFullEngineCoopClientTacticalPlot(\n\tconst FullEngineCoopClientTacticalPresentation& presentation,\n\tstd::uint32_t destinationSurface) noexcept")
-extract_brace_bounded_slice(dedicated_live_plot_renderer_code
-  "${dedicated_live_plot_renderer_marker}"
-  dedicated_live_plot_renderer_slice
-  "Cannot bound passive tactical plot renderer")
-require_ordered_fragments(dedicated_live_plot_renderer_slice
-  "Passive tactical renderer lost validate-before-draw or pitch-aware surface ordering"
-  "!presentation.dimensions.valid()"
-  "marker.column >= presentation.dimensions.columns"
-  "marker.row >= presentation.dimensions.rows"
-  "ColorFillVideoSurfaceArea(destinationSurface"
-  "LockVideoSurface(destinationSurface, &pitch)"
-  "DrawLine(surface, pitch"
-  "DrawMarker(presentation, presentation.markers[index], surface, pitch)"
-  "UnLockVideoSurface(destinationSurface)"
-  "return true")
-
-extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "void RenderPresentation(\n\tconst FullEngineCoopClientPresentationView& view,\n\tconst FullEngineCoopClientControllerView& controllerView) noexcept"
-  dedicated_live_client_render_presentation_slice
-  "Cannot bound passive tactical screen renderer")
-require_ordered_fragments(dedicated_live_client_render_presentation_slice
-  "Worldless client screen lost logical-plot integration or table fallback"
-  "const TacticalWorldSnapshot& snapshot = *view.snapshot"
-  "!snapshot.sector().loaded"
-  "FullEngineCoopClientTacticalPresentation plot"
-  "BuildFullEngineCoopClientTacticalPresentation(snapshot"
-  "Controller.selectedActor(), bounds, plot"
-  "RenderFullEngineCoopClientTacticalPlot("
-  "plot, FRAME_BUFFER"
-  "const auto& actors = snapshot.actors()"
-  "Controller.targetingAttack()"
-  "Controller.attackTarget()")
-
-foreach(dedicated_live_presentation_forbidden IN ITEMS
-    "SetCurrentWorldSector("
-    "GetGameContext("
-    "guiWorldCols"
-    "guiWorldRows"
-    "ResolveJa2TacticalEntity("
-    "GetJa2SoldierRepository("
-    "LoadDedicatedCampaignGame(")
-  string(FIND
-    "${dedicated_live_presentation_code}${dedicated_live_plot_renderer_code}"
-    "${dedicated_live_presentation_forbidden}"
-    dedicated_live_presentation_forbidden_position)
-  if(NOT dedicated_live_presentation_forbidden_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive tactical presentation regained local-world dependency '${dedicated_live_presentation_forbidden}'")
-  endif()
-endforeach()
-foreach(dedicated_live_presentation_test_contract IN ITEMS
-    "TestExactDiamondAndFriendlyProjection()"
-    "TestEnlargedDimensionsAreNotGuessed()"
-    "TestRejectedInputIsTransactional()"
-    "TestNoAssignmentPublishesNoIntelligence()"
-    "TestTransientUnplacedNonassignedActorIsOmitted()")
-  string(FIND "${dedicated_live_presentation_test_code}"
-    "${dedicated_live_presentation_test_contract}"
-    dedicated_live_presentation_test_contract_position)
-  if(dedicated_live_presentation_test_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive tactical presentation regression lost '${dedicated_live_presentation_test_contract}'")
-  endif()
-endforeach()
-foreach(dedicated_live_plot_renderer_test_contract IN ITEMS
-    "TestSmokeAndPaddedPitch()"
-    "TestMalformedModelsFailBeforeDrawing()"
-    "fillCalls == 1 && lockCalls == 1 && unlockCalls == 1"
-    "fillCalls == 0 && lockCalls == 0 && unlockCalls == 0")
-  string(FIND "${dedicated_live_plot_renderer_test_code}"
-    "${dedicated_live_plot_renderer_test_contract}"
-    dedicated_live_plot_renderer_test_contract_position)
-  if(dedicated_live_plot_renderer_test_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive tactical renderer smoke/validation test lost '${dedicated_live_plot_renderer_test_contract}'")
-  endif()
 endforeach()
 
 # Aimed fire is the sixth closed tactical intent. The passive client may name
@@ -19604,8 +20095,8 @@ extract_brace_bounded_slice(dedicated_live_intent_code
   dedicated_live_aimed_intent_size_slice
   "Cannot bound aimed-fire intent payload sizing")
 require_ordered_fragments(dedicated_live_aimed_intent_size_slice
-  "Aimed-fire intent lost its exact seven-byte payload"
-  "case TacticalIntentKind::AimedFirearmAttack: return 7"
+  "Aimed-fire intent lost its exact nine-byte payload"
+  "case TacticalIntentKind::AimedFirearmAttack: return 9"
   "MaximumTacticalIntentPayloadWireSize + 1")
 
 extract_brace_bounded_slice(dedicated_live_intent_code
@@ -19613,10 +20104,12 @@ extract_brace_bounded_slice(dedicated_live_intent_code
   dedicated_live_aimed_intent_validation_slice
   "Cannot bound tactical-intent structural validation")
 require_ordered_fragments(dedicated_live_aimed_intent_validation_slice
-  "Aimed-fire intent lost exact target/aim structural validation"
+  "Aimed-fire intent lost exact target/aim/rounds/body-part structural validation"
   "AimedFirearmAttackTacticalIntent>::value"
   "payload.target.valid()"
-  "payload.aimTime <= MaximumTacticalFirearmAimTime")
+  "payload.aimTime <= MaximumTacticalFirearmAimTime"
+  "payload.rounds <= MaximumTacticalAutofireRounds"
+  "payload.bodyPart <= MaximumTacticalAimedBodyPart")
 
 extract_brace_bounded_slice(dedicated_live_intent_code
   "TacticalIntentCodecResult EncodeTacticalIntent(\n\tconst TacticalIntent& intent,\n\tstd::vector<std::uint8_t>& bytes) noexcept"
@@ -19628,6 +20121,8 @@ require_ordered_fragments(dedicated_live_aimed_intent_encode_slice
   "WriteU16(encoded, payload.target.slot)"
   "WriteU32(encoded, payload.target.incarnation)"
   "encoded.push_back(payload.aimTime)"
+  "encoded.push_back(payload.rounds)"
+  "encoded.push_back(payload.bodyPart)"
   "bytes = std::move(encoded)")
 
 extract_brace_bounded_slice(dedicated_live_intent_code
@@ -19640,15 +20135,17 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "ReadU16(input, end, payload.target.slot)"
   "ReadU32(input, end, payload.target.incarnation)"
   "payload.aimTime = *input++"
+  "payload.rounds = *input++"
+  "payload.bodyPart = *input++"
   "decoded.payload = payload"
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 36> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
-    "attackBytes[70] == 7"
+    "attackBytes[70] == 9"
     "attackBytes[78] == 6"
     "unresolved firearm target is rejected"
     "out-of-range firearm aim is rejected")
@@ -19826,7 +20323,7 @@ require_ordered_fragments(dedicated_live_simulation_execute_slice
   "return CommandDisposition::Applied")
 
 extract_brace_bounded_slice(dedicated_live_simulation_command_code
-  "bool PrepareAimedFirearmAttackCommand(\n\tTacticalEntityId actor,\n\tTacticalEntityId target,\n\tstd::uint8_t aimTime,\n\tAimedFirearmAttackCommand& output) noexcept"
+  "bool PrepareAimedFirearmAttackCommand(\n\tTacticalEntityId actor,\n\tTacticalEntityId target,\n\tstd::uint8_t aimTime,\n\tAimedFirearmAttackCommand& output,\n\tstd::uint8_t rounds,\n\tstd::uint8_t bodyPart) noexcept"
   dedicated_live_aimed_prepare_slice
   "Cannot bound aimed-fire command preparation")
 require_ordered_fragments(dedicated_live_aimed_prepare_slice
@@ -19856,7 +20353,7 @@ require_ordered_fragments(dedicated_live_aimed_host_translate_slice
   "CoopTacticalIntentReceiptReason::UnavailableContext"
   "AimedFirearmAttackCommand prepared"
   "liveState_->prepareAimedFirearmAttack("
-  "intent.actor, payload.target, payload.aimTime, prepared"
+  "intent.actor, payload.target, payload.aimTime, payload.rounds, payload.bodyPart, prepared"
   "CoopTacticalIntentReceiptReason::GameplayRejected"
   "command = prepared")
 
@@ -20061,7 +20558,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 27)
+if(NOT dedicated_live_authority_write_call_count EQUAL 30)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20075,7 +20572,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 27)
+if(NOT dedicated_live_authority_read_call_count EQUAL 30)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -21007,6 +21504,7 @@ require_ordered_fragments(dedicated_live_first_aid_resolve_slice
   "return false"
   "ResolveCoopAuthorizedLegacyCommandActor("
   "ResolveLiveCommandActor(command.target)"
+  "!FirstAidStancePossible(*resolvedMedic, *resolvedPatient, direction)"
   "medic = resolvedMedic"
   "patient = resolvedPatient"
   "return true")
@@ -21049,10 +21547,13 @@ require_ordered_fragments(dedicated_live_first_aid_native_try_slice
   "(medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));"
   "const bool pendingProneAid = requestedAid == START_AID_PRN &&"
   "startedAnimation == PRONE_DOWN;"
+  "const bool pendingCowerEnd = medic->animationIntent().pendingAnimation() == requestedAid &&"
+  "((value.expectedAnimationState == COWERING && startedAnimation == END_COWER_CROUCHED) ||"
+  "(value.expectedAnimationState == COWERING_PRONE && startedAnimation == END_COWER_PRONE));"
   "medic->service().partner() != patient->identity().id()"
   "!patient->service().hasProviders()"
   "medic->targeting().gridNo() != value.expectedTargetGrid"
-  "startedAnimation != requestedAid && !pendingAidStance"
+  "startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid && !pendingCowerEnd"
   "!IsAnimationValidForBodyType(medic, requestedAid)"
   "!hasLoadedSurface(*medic) || !hasLoadedSurface(*patient)"
   "throw std::runtime_error("
@@ -21083,7 +21584,7 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
   native_first_aid_pose_slice "Cannot bound native medical pose preflight")
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
-  "if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))"
   "return false" "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
@@ -21235,7 +21736,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -21244,7 +21745,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)")
 
@@ -21382,7 +21883,7 @@ foreach(dedicated_live_door_intent_header_contract IN ITEMS
 endforeach()
 require_ordered_fragments(dedicated_live_reload_intent_size_slice
   "Door intent lost its exact seven-byte payload"
-  "case TacticalIntentKind::AimedFirearmAttack: return 7"
+  "case TacticalIntentKind::AimedFirearmAttack: return 9"
   "case TacticalIntentKind::DoorOpenClose: return 7"
   "case TacticalIntentKind::Stop")
 require_ordered_fragments(dedicated_live_reload_known_slice
@@ -21414,7 +21915,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 30> payloads"
+    "const std::array<PayloadCase, 36> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -21571,16 +22072,17 @@ require_ordered_fragments(dedicated_live_door_resolve_slice
   "CaptureWorldObjectActorStateFingerprint(*resolvedSoldier)"
   "ResolveLiveWorldObject(command.object)"
   "const bool container = IsWorkingContainer(resolvedStructure) != FALSE;"
+  "const bool wallSwitch = IsWorkingSwitch(resolvedStructure) != FALSE;"
   "STRUCTURE_BASE_TILE"
-  "(!container && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0)"
-  "STRUCTURE_SWITCH"
+  "(!container && !wallSwitch && (resolvedStructure->fFlags & STRUCTURE_ANYDOOR) == 0)"
+  "(!wallSwitch && (resolvedStructure->fFlags & STRUCTURE_SWITCH) != 0)"
   "STRUCTURE_ON_GROUND"
   "NO_PARTNER_STRUCTURE"
   "LEVELNODE_ANIMATION"
   "CaptureWorldObjectFingerprint(*resolvedStructure)"
   "DOOR_BUSY | DOOR_HAS_TIN_CAN"
   "door->fLocked"
-  "container ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
+  "container || wallSwitch ? !IsContainerVisibleToPlayerTeam(*resolvedStructure)"
   "IsJa2TacticalDoorVisibleToPlayerTeam(command.object.grid)"
   "command.operation == TacticalWorldObjectOperation::Close &&"
   "CaptureCoopContainerContents(command.object.grid) != TacticalContainerContents::None)"
@@ -21652,10 +22154,10 @@ extract_brace_bounded_slice(dedicated_live_handle_doors_code
 require_ordered_fragments(dedicated_live_immediate_container_slice
   "Native synchronous container helper lost its preflight, stock's own change or the check after it"
   "FindStructureByID(baseGrid, expectedStructureId)"
-  "if (!IsWorkingContainer(structure) || structure->sGridNo != baseGrid ||"
+  "if ((!wallSwitch && !IsWorkingContainer(structure)) || structure->sGridNo != baseGrid ||"
   "if (lock && lock->fLocked) return ImmediateDoorOpenCloseResult::Rejected;"
   "HandleStructChangeFromGridNo(&actor, baseGrid);"
-  "if (IsWorkingContainer(base) &&"
+  "if ((wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base)) &&"
   "return ImmediateDoorOpenCloseResult::Applied;"
   "MarkJa2TacticalWorldIntegrityFailure()")
 file(READ "${SOURCE_ROOT}/TileEngine/structure.cpp" coop_container_structure_source)
@@ -21664,17 +22166,23 @@ require_ordered_fragments(coop_container_structure_source
   "A container must be one that stock opens and closes, and a client must change only its picture"
   "STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure )"
   "return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );"
+  "( pStructure->fFlags & fOtherKinds ) != 0 ||"
+  "( ( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 ||"
+  "PairWithoutOpenFlag( pStructure->pDBStructureRef->pDBStructure, pPartner ) ) &&"
+  "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );"
   "BOOLEAN IsWorkingContainer( const STRUCTURE * pStructure )"
-  "( pStructure->fFlags & ( STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) ) != 0 ||"
-  "( ( pPartner->fFlags ^ pStructure->fFlags ) & STRUCTURE_OPEN ) != 0 &&"
-  "FindStructure( pStructure->sGridNo, STRUCTURE_OPENABLE ) == pStructure );")
+  "return( OpensWithAClick( pStructure, STRUCTURE_GENERIC, STRUCTURE_WALLSTUFF | STRUCTURE_SWITCH ) );"
+  "BOOLEAN IsWorkingSwitch( const STRUCTURE * pStructure )"
+  "return( OpensWithAClick( pStructure, STRUCTURE_SWITCH, STRUCTURE_WALLSTUFF | STRUCTURE_GENERIC ) );")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationStaticGeometry.cpp" coop_container_picture_source)
 require_ordered_fragments(coop_container_picture_source
   "The client must show a door or a container as the authority has it, and change only its picture"
   "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
   "if (TileIsOutOfBounds(door.baseGrid)) continue;"
   "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
-  "node->usIndex = DoorPicture(node->usIndex, door.open);")
+  "if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;"
+  "node->usIndex = CoopSectorDoorPicture(before, door.open);"
+  "MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);")
 
 extract_brace_bounded_slice(dedicated_live_handle_doors_code
   "ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"
@@ -21797,8 +22305,7 @@ foreach(dedicated_live_door_ui_contract IN ITEMS
     "!ActorUnderMouse() && Controller.doorReachable(view, doorTile)"
     "Controller.clickDoor(view, doorTile)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
-    "Controller.submitDoorAction(view, action)"
-    "Locked door grid %d")
+    "Controller.submitDoorAction(view, action)")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_door_ui_contract}"
     dedicated_live_door_ui_contract_position)
@@ -21809,7 +22316,9 @@ foreach(dedicated_live_door_ui_contract IN ITEMS
 endforeach()
 require_ordered_fragments(dedicated_live_client_screen_source
   "Stock's door menu no longer remains modal ahead of ordinary commands/leave"
-  "const bool modal = Controller.targetingAttack() ||"
+  "FullEngineCoopClientKeyWorksOverCursor(key, (event.usKeyState & ALT_DOWN) != 0))"
+  "Controller.cancelActionCursor();"
+  "const bool modal = (Controller.targetingAttack() && !Controller.actionCursorByHover()) ||"
   "Controller.enteringDestination() || Controller.selectingDoor()"
   "if (modal) RetirementConfirmation.cancel()"
   "if (leaveKey && !modal && retirementEligible)"
@@ -24981,8 +25490,8 @@ foreach(dedicated_live_ja2_build_contract IN ITEMS
     "FullEngineCoopClientMedicalInput.cpp"
     "FullEngineCoopClientRuntime.cpp"
     "FullEngineCoopClientScreen.cpp"
-    "FullEngineCoopClientTacticalPlotRenderer.cpp"
-    "FullEngineCoopClientTacticalPresentation.cpp")
+    "CoopClientAtmosphere.cpp"
+    "DedicatedCoopAtmosphere.cpp")
   string(FIND "${dedicated_ja2_build_source}"
     "${dedicated_live_ja2_build_contract}"
     dedicated_live_ja2_build_contract_position)
@@ -25043,10 +25552,8 @@ foreach(dedicated_live_test_build_contract IN ITEMS
     "add_test(NAME full_engine_coop_client_campaign_scratch"
     "add_executable(full_engine_coop_client_controller_tests"
     "add_test(NAME full_engine_coop_client_controller"
-    "add_executable(full_engine_coop_client_tactical_presentation_tests"
-    "add_test(NAME full_engine_coop_client_tactical_presentation"
-    "add_executable(full_engine_coop_client_tactical_plot_renderer_tests"
-    "add_test(NAME full_engine_coop_client_tactical_plot_renderer"
+    "add_executable(coop_atmosphere_tests"
+    "add_test(NAME coop_atmosphere"
     "add_executable(full_engine_coop_socket_e2e_tests"
     "add_test(NAME full_engine_coop_socket_e2e"
     "add_executable(dedicated_coop_tactical_host_tests"
@@ -25077,8 +25584,7 @@ foreach(dedicated_live_ci_contract IN ITEMS
     "full_engine_coop_client_runtime_tests"
     "full_engine_coop_client_campaign_scratch_tests"
     "full_engine_coop_client_controller_tests"
-    "full_engine_coop_client_tactical_presentation_tests"
-    "full_engine_coop_client_tactical_plot_renderer_tests"
+    "coop_atmosphere_tests"
     "full_engine_coop_socket_e2e_tests"
     "dedicated_coop_tactical_host_tests")
   string(FIND "${dedicated_ci_source}" "${dedicated_live_ci_contract}"
@@ -33285,10 +33791,11 @@ extract_bounded_slice(runtime_campaign_merc_hiring_code
 require_ordered_fragments(checked_aim_arrival
   "Checked AIM common arrival lost worldless/safe-time/output guards"
   "GameLifecycle::Running" "usesUnfinishedBusinessRules()"
-  "DidGameJustStart()" "IsJa2TacticalWorldLoaded()"
+  "IsJa2TacticalWorldLoaded()"
   "is_networked || is_client || is_server"
   "gsMercArriveSectorX < 1" "gsMercArriveSectorY > 16"
-  "clock.day !=" "arrival <= now"
+  "clock.day !=" "if (DidGameJustStart())" "iFirstArrivalDelay" "first <= now"
+  "arrivalOut =" "arrival <= now"
   "std::numeric_limits<std::uint32_t>::max() / NUM_SEC_IN_MIN"
   "arrivalOut =")
 extract_bounded_slice(runtime_campaign_merc_hiring_code
@@ -51820,7 +52327,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29" "TakeMoneyTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33" "CycleScopeModeTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
@@ -52425,7 +52932,7 @@ require_ordered_fragments(dedicated_live_simulation_command_code
   "A merc must take only what stock lets it take from where it stands, never out of a closed container"
   "ItemTileContainer ContainerOnTile(INT32 grid, INT8 level) noexcept"
   "if ((box->fFlags & STRUCTURE_ANYDOOR) != 0 ||"
-  "return (box->fFlags & STRUCTURE_SWITCH) == 0 && (box->fFlags & STRUCTURE_OPEN) != 0 ?"
+  "return (box->fFlags & STRUCTURE_SWITCH) == 0 && StructureStandsOpen(box) ?"
   "if (container == ItemTileContainer::Closed ||"
   "!ItemPoolWithinReach(&actor, selected->sGridNo)) return false;"
   "bool PickupFromHere(TacticalActor& actor, INT32 poolGrid, UINT16& cost) noexcept"
@@ -52958,8 +53465,9 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" wall4_landing_owner)
 strip_cxx_comments(wall4_landing_owner wall4_landing_owner_code)
 extract_brace_bounded_slice(wall4_landing_owner_code "DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArrivalRequest& request) noexcept"
   wall4_landing_owner_slice "Cannot bound the co-op AIM landing postponement")
-require_ordered_fragments(wall4_landing_owner_slice "Co-op AIM landing must wait only through the checked postponement (the two waits or an overdue landing), name its path, stop on a refusal and want the map only for the loaded sector"
+require_ordered_fragments(wall4_landing_owner_slice "Co-op AIM landing must follow the landing zone, wait only through the checked postponement (the two waits or an overdue landing), name its path, stop on a refusal and want the map only for the loaded sector"
   "if (!bound) return Wait::Arrive;"
+  "UpdateAnyInTransitMercsWithGlobalArrivalSector();"
   "const auto path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());"
   "if (path != CampaignAimLandingPath::WaitForMap && path != CampaignAimLandingPath::WaitForBattle &&"
   "!CampaignAimArrivalOverdue(request)) return Wait::Arrive;"
@@ -53004,6 +53512,9 @@ require_ordered_fragments(wall4_landing_tests "Wall 4 native tests lost the deci
   "after the battle the real dispatcher lands the merc beside the loaded world at its booked minute, on the strategic map"
   "later ticks cannot land the merc again"
   "once the map is up the runtime's settle clears the map wait"
+  "void TestNativeDispatchMovedZone(const CampaignAimHireResult& hire)"
+  "a landing whose zone moved into the loaded sector waits for the map instead of ending the server"
+  "the merc and their squad stand where the landing zone is now"
   "a landing that can arrive beside the loaded world never waits"
   "TestLandingPolicy();" "TestNativeArrival(dispatch);")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall4_landing_probe_build)
@@ -53263,7 +53774,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"
@@ -53663,7 +54174,56 @@ require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carr
 file(READ "${SOURCE_ROOT}/Ja2/RuntimeSaveState.cpp" coop_saved_arrival_container)
 require_ordered_fragments(coop_saved_arrival_container "The pending decisions must be one optional, strictly decoded section"
   "EncodeDedicatedCoopArrivalSaveState(*prepared.arrivalState, bytes)" "container.find(DedicatedCoopArrivalSaveSection)"
-  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u))")
+  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u))")
+# 7.3: on another evening every player gets their own mercs back. The player's
+# computer keeps a key; the server works out a one-way identity from it, and the
+# save, which every client receives, holds that identity and never the key.
+file(READ "${SOURCE_ROOT}/Multiplayer/CoopAdmission.cpp" coop_player_key_registry)
+extract_brace_bounded_slice(coop_player_key_registry
+  "AdmissionRejectReason AdmissionRegistry::seat(const TransportPeer& sender,\n\tconst PlayerKey& key, const AdmissionCredentialAbandon* abandoned,\n\tTransportPeer* displaced, const PeerRecord*& seated) noexcept"
+  coop_player_key_seat "Cannot bound the seat a player key gets")
+require_ordered_fragments(coop_player_key_seat
+  "A player key must bring its own player back and never take a connected player's place"
+  "PlayerIdentityForKey(key)" "findRetiredCredential(player) != nullptr" "AdmissionRejectReason::CredentialRetired"
+  "if (known->bound && (known->credentialAcknowledged || displaced == nullptr))"
+  "return AdmissionRejectReason::PlayerAlreadyConnected;"
+  "issueUniqueCredential(identity, token," "known->identity = IsZero(player) ? identity : player;"
+  "known->token = token;" "known->bindingAcknowledged = false;")
+require_ordered_fragments(dedicated_live_retirement_admit_slice
+  "An ended credential must get in only by the key it belongs to"
+  "if (!ConstantTimeTokenEqual(peer->token, request.reconnectToken))"
+  "PlayerIdentityForKey(request.playerKey) != peer->identity)" "AdmissionRejectReason::InvalidReconnectToken"
+  "seat(sender, request.playerKey,")
+string(FIND "${coop_player_key_registry}" "playerKey =" coop_player_key_stored_at)
+if(NOT coop_player_key_stored_at EQUAL -1)
+  message(FATAL_ERROR "The admission registry must not keep a player's key")
+endif()
+foreach(coop_player_key_secret_file IN ITEMS "Ja2/DedicatedCoopRuntime.cpp" "Ja2/DedicatedCoopMercOwners.cpp"
+    "Ja2/DedicatedCoopMercOwners.h" "Ja2/DedicatedCoopMercOwnerSaveState.h" "Ja2/SaveLoadGame.cpp" "Ja2/RuntimeSaveState.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_player_key_secret_file}" coop_player_key_secret_source)
+  foreach(coop_player_key_secret_name IN ITEMS "PlayerKey" "playerKey")
+    string(FIND "${coop_player_key_secret_source}" "${coop_player_key_secret_name}" coop_player_key_secret_at)
+    if(NOT coop_player_key_secret_at EQUAL -1)
+      message(FATAL_ERROR "${coop_player_key_secret_file} must know players by identity, never by their key")
+    endif()
+  endforeach()
+endforeach()
+require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carry and restore whose merc is whose"
+  "if (!CaptureDedicatedCoopMercOwners(preparedRuntimeSave.mercOwnerState))"
+  "StageDedicatedCoopMercOwners(std::move(preparedRuntimeLoad.mercOwnerState));")
+require_ordered_fragments(coop_saved_arrival_container "The merc owners must be one optional, strictly decoded section"
+  "EncodeDedicatedCoopMercOwnerSaveState(*prepared.mercOwnerState, bytes)" "container.find(DedicatedCoopMercOwnerSaveSection)"
+  "DecodeDedicatedCoopMercOwnerSaveState(mercOwners->payload, state)" "(mercOwners ? 1u : 0u))")
+require_ordered_fragments(coop_saved_arrival_runtime
+  "A player who left for good must give up their mercs, and a resume must know the owners before it saves or admits anybody"
+  "actorOwnership.forget(identity);" "LoadDedicatedCampaignGame(state->activeSlot)"
+  "BindDedicatedCoopMercOwners(&impl_->actorOwnership);" "if (rosterCheckpointRequired && !impl_->checkpointNow(context, true))"
+  "if (!impl_->startAdmission()) return;" "BindDedicatedCoopMercOwners(nullptr);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientRuntime.cpp" coop_player_key_client)
+require_ordered_fragments(coop_player_key_client "The client must have its player key before it asks for a seat"
+  "impl_->scratch.loadOrCreatePlayerKey(" "&CoopSession::FillOsSecureRandomBytes" "client.playerKey = playerKey;"
+  "impl_->composition->client.configure(client)" "impl_->startTransport()")
+
 require_ordered_fragments(wall2_root_build "Every kind of pending decision must stay tested through a stop and a resume"
   "wilderness nonfinal multiple coordinate coordinate-together coordinate-alone battle bloodcats ambush deployment scout retreat concealed reinforcements retreat-action"
   "native_coop_arrival_saved_")
@@ -53771,7 +54331,7 @@ require_ordered_fragments(coop_view_level_controller_source
   "A shot at a tile must go to the level the tile was picked on"
   "const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;"
   "attackTileLevel_ = level;"
-  "FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_};")
+  "FireAtTileTacticalIntent payload{attackTileGrid_, attackTileLevel_, attackAimTime_,")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_view_level_screen_source)
 require_ordered_fragments(coop_view_level_screen_source
   "Tab must show the roofs or the ground, and with another level in view nothing may be offered to the merc"
