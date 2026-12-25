@@ -21,7 +21,11 @@ constexpr std::uint16_t Greet = CoopBookOrderKind(CoopBookChapter::Chat, 1);
 constexpr std::uint16_t Refuse = CoopBookOrderKind(CoopBookChapter::Chat, 2);
 
 int greeted = 0;
-std::uint32_t weather = 0;
+std::uint32_t weather = 0, houses = 0;
+bool brokenPen = false;
+// The large pictures come behind the answers, and every number has a page of its own.
+static_assert(static_cast<unsigned>(CoopBookChapter::Orders) == 39 && static_cast<unsigned>(CoopBookChapter::Last) == 63 &&
+	static_cast<unsigned>(CoopBookChapter::Options) < static_cast<unsigned>(CoopBookChapter::Orders));
 
 CoopBookAnswer RunGreet(const CoopBookView& view, const CoopBookOrder& order)
 {
@@ -30,6 +34,13 @@ CoopBookAnswer RunGreet(const CoopBookView& view, const CoopBookOrder& order)
 	if (!read.done()) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 	++greeted;
 	return MakeCoopBookAnswer(view.timeLeader ? CoopBookOutcome::Applied : CoopBookOutcome::Refused, word.c_str(), 5);
+}
+// Builds one house on what the player saw.
+CoopBookAnswer RunBuild(const CoopBookView& view, const CoopBookOrder& order)
+{
+	if (!view.sawLatest(order, CoopBookChapter::Shop)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	++houses;
+	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 CoopBookAnswer RunRefuse(const CoopBookView&, const CoopBookOrder&) { return MakeCoopBookAnswer(CoopBookOutcome::Refused, L"No."); }
 
@@ -41,8 +52,18 @@ void WriteWeather(const CoopBookView& view, CoopBookPublisher& book)
 	(void)book.write(CoopBookChapter::Atmosphere, 0, page.bytes());
 }
 
+void WriteHouses(const CoopBookView&, CoopBookPublisher& book)
+{
+	CoopBookWriter page;
+	page.u32(houses);
+	if (brokenPen) throw 1;
+	(void)book.write(CoopBookChapter::Shop, 0, page.bytes());
+}
+
+constexpr std::uint16_t Build = CoopBookOrderKind(CoopBookChapter::Shop, 1);
 const std::vector<CoopBookChapterRow> Chapters{{CoopBookChapter::Atmosphere, 0, &WriteWeather}};
-const std::vector<CoopBookOrderRow> Orders{{Greet, &RunGreet}, {Refuse, &RunRefuse}};
+const std::vector<CoopBookChapterRow> Slow{{CoopBookChapter::Shop, 250, &WriteHouses}};
+const std::vector<CoopBookOrderRow> Orders{{Greet, &RunGreet}, {Refuse, &RunRefuse}, {Build, &RunBuild}};
 
 PeerIdentity Player(std::uint8_t number)
 {
@@ -94,6 +115,13 @@ void Fields()
 		CoopBookReader back(wide.bytes());
 		CHECK(wide.size() == 6 && back.text() == face && back.done(), "a character of two units comes back as one");
 	}
+	// Half a character, alone, before others and at the end.
+	const wchar_t halves[] = {static_cast<wchar_t>(0xD83D), L'a', static_cast<wchar_t>(0xDE00), L'b', static_cast<wchar_t>(0xD83D), 0};
+	const wchar_t whole[] = {static_cast<wchar_t>(0xFFFD), L'a', static_cast<wchar_t>(0xFFFD), L'b', static_cast<wchar_t>(0xFFFD), 0};
+	CoopBookWriter torn;
+	torn.text(halves);
+	CoopBookReader mended(torn.bytes());
+	CHECK(mended.text() == whole && mended.done(), "half a character does not spoil the page");
 }
 
 void Codec()
@@ -151,23 +179,24 @@ struct Line
 	bool full = false;
 	int pages = 0;
 	std::uint64_t now = 1000;
+	const std::vector<CoopBookChapterRow>* chapters = &Chapters;
 
 	void frame()
 	{
 		now += 16;
-		server.publish(view, transport, Epoch, now, Chapters, [this](const std::uint8_t* bytes, std::size_t size) {
+		server.publish(view, transport, Epoch, now, *chapters, [this](const std::uint8_t* bytes, std::size_t size) {
 			if (full) return false;
 			++pages;
 			CHECK(client.receive(bytes, size, Epoch), "the client takes every page the server sends");
 			return true;
 		});
 	}
-	std::vector<std::uint8_t> order(std::uint16_t kind, const wchar_t* word)
+	std::vector<std::uint8_t> order(std::uint16_t kind, const wchar_t* word, std::uint64_t seen = 0)
 	{
 		CoopBookWriter write;
 		write.text(word);
 		CoopBookOrder value;
-		value.sessionEpoch = Epoch; value.kind = kind; value.bytes = write.bytes();
+		value.sessionEpoch = Epoch; value.kind = kind; value.bytes = write.bytes(); value.seen = seen;
 		std::vector<std::uint8_t> wire;
 		CHECK(client.prepare(value) && EncodeCoopBookOrder(value, wire), "the client may order");
 		client.sent(value);
@@ -175,7 +204,7 @@ struct Line
 	}
 	bool arrive(const std::vector<std::uint8_t>& wire, bool runs = true)
 	{
-		return server.receive(view, wire.data(), wire.size(), Epoch, Orders, runs);
+		return server.receive(view, wire.data(), wire.size(), Epoch, *chapters, Orders, runs);
 	}
 	void reconnect(std::uint64_t id)
 	{
@@ -251,7 +280,71 @@ void Session()
 
 	std::vector<std::uint8_t> foreign = wire;
 	foreign[8] ^= 1;
-	CHECK(!ann->arrive(foreign) && !server->receive(ann->view, wire.data(), 3, Epoch, Orders), "an order of another session is none");
+	CHECK(!ann->arrive(foreign) && !server->receive(ann->view, wire.data(), 3, Epoch, Chapters, Orders), "an order of another session is none");
+
+	// The server's listener starts again, as after every sector and every save, and
+	// gives the new connection the number of the last one.
+	ann->frame();
+	CHECK(ann->client.takeAnswer(answer) && answer.text == L"once more", "the last answer is in");
+	wire = ann->order(Greet, L"while it saves");
+	CHECK(ann->arrive(wire) && greeted == 4, "the order arrived before the line went");
+	server->linesGone();
+	ann->reconnect(ann->transport.value);
+	ann->frame();
+	CHECK(ann->client.page(CoopBookChapter::Atmosphere) && ann->client.takeAnswer(answer) && answer.outcome == CoopBookOutcome::Applied &&
+		ann->client.canOrder(), "the same connection number after a restart brings the whole book and the answer");
+
+	// Whoever leaves for good makes room: more players in one evening than seats.
+	for (std::uint8_t number = 10; number < 20; ++number)
+	{
+		auto guest = std::make_unique<Line>(Line{*server});
+		guest->view.player = Player(number); guest->transport.value = number;
+		guest->frame();
+		CHECK(guest->client.canOrder(), "a guest has a book");
+		server->forget(guest->view.player);
+	}
+}
+
+// A chapter that is written four times a second only.
+void SlowChapter()
+{
+	auto server = std::make_unique<CoopBookServer>();
+	auto ann = std::make_unique<Line>(Line{*server}), ben = std::make_unique<Line>(Line{*server});
+	ann->view.player = Player(1); ann->transport.value = 1; ann->chapters = &Slow;
+	ben->view.player = Player(2); ben->transport.value = 2; ben->chapters = &Slow;
+	const auto seen = [](const Line& line) {
+		const CoopBookPage* const page = line.client.page(CoopBookChapter::Shop);
+		return page ? CoopBookReader(page->bytes).u32() : 0xFFFFu;
+	};
+	const auto revision = [](const Line& line) { return line.client.page(CoopBookChapter::Shop)->revision; };
+	ann->frame(); ben->frame();
+	CHECK(seen(*ann) == 0 && seen(*ben) == 0, "both see no house");
+
+	CoopBookAnswer answer;
+	const auto first = ann->order(Build, L"", revision(*ann)), second = ben->order(Build, L"", revision(*ben));
+	CHECK(ann->arrive(first) && ben->arrive(second) && houses == 1, "the second player's page was old before they knew");
+	ann->frame(); ben->frame();
+	CHECK(ann->client.takeAnswer(answer) && answer.outcome == CoopBookOutcome::Applied && seen(*ann) == 1,
+		"the answer brings the page it changed, also between two times");
+	CHECK(ben->client.takeAnswer(answer) && answer.outcome == CoopBookOutcome::Stale && seen(*ben) == 1, "and the refused one sees why");
+
+	// A chapter that fails keeps its page and stops nothing else.
+	brokenPen = true;
+	ann->now += 1000;
+	const CoopBookPage* const held = ann->client.page(CoopBookChapter::Shop);
+	ann->frame();
+	CHECK(ann->client.page(CoopBookChapter::Shop) == held && ann->client.canOrder(), "a broken chapter keeps its page");
+	brokenPen = false;
+	ann->client.disconnected();
+	CHECK(held->bytes.size() == 4 && !ann->client.page(CoopBookChapter::Shop), "a page in a screen's hand outlives the line");
+
+	CoopBookView map;
+	map.player = Player(1);
+	const TacticalEntityId mine{};
+	map.owners.push_back({mine, Player(2)});
+	CHECK(map.ownedByOther(mine) && map.ownerOf(mine) && *map.ownerOf(mine) == Player(2), "a merc of the other player");
+	map.owners[0].player = Player(1);
+	CHECK(!map.ownedByOther(mine), "and one's own");
 }
 
 void Pages()
@@ -303,6 +396,7 @@ int main()
 	Fields();
 	Codec();
 	Session();
+	SlowChapter();
 	Pages();
 	if (!failures) std::puts("the shared book: all checks passed");
 	return failures ? 1 : 0;
