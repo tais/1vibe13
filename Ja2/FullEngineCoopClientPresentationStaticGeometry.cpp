@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 
+#include "CoopClientBattleEvents.h"
 #include "CoopSectorTiles.h"
 #include "Render Fun.h"
 #include "TileDat.h"
@@ -735,7 +736,10 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 		// The change above gives a crate or switch its other picture, but not a door.
 		LEVELNODE* const node = door.furniture() ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
 		if (node == nullptr || CoopSectorDoorPicture(node->usIndex, door.open) == node->usIndex) continue;
-		node->usIndex = CoopSectorDoorPicture(node->usIndex, door.open);
+		const UINT16 before = node->usIndex;
+		node->usIndex = CoopSectorDoorPicture(before, door.open);
+		// Players who look on see it swing.
+		MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 	return Result::Success;

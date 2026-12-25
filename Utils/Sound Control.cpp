@@ -11,6 +11,7 @@
 		#include "GameSettings.h"
 		#include "MediaLifecycleModel.h"
 		#include "SoldierRepository.h"
+		#include "BattleEventObserver.h"
 
 #include <algorithm>
 #include <cmath>
@@ -435,6 +436,14 @@ namespace
 		return filename && *filename;
 	}
 
+	// After the checks that stop a wrong sound, before those that depend on this machine.
+	void TellSoundStarted(UINT32 number, const CHAR8* file, UINT32 volume,
+		UINT32 loops, UINT32 pan, UINT32 delay = 0)
+	{
+		if (gpBattleEventObserver != NULL)
+			gpBattleEventObserver->soundStarted(number, file, volume, loops, PlaceOfSoundPan(pan), delay);
+	}
+
 	bool IsWeaponFilename(STR8 filename) noexcept
 	{
 		if (!filename) return false;
@@ -512,6 +521,7 @@ UINT32 PlayJA2Sample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoo
 	//SoundLog((CHAR8 *)String(" Play sound %s on volume %d", szSoundEffects[usNum], ubVolume));
 
 	if (!IsValidSoundEffect(usNum) || !szSoundEffects[usNum][0]) return NO_SAMPLE;
+	TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -541,6 +551,7 @@ UINT32 PlayJA2Sample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoo
 UINT32 PlayJA2StreamingSample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan )
 {
 	if (!IsValidSoundEffect(usNum) || !szSoundEffects[usNum][0]) return NO_SAMPLE;
+	TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -559,6 +570,7 @@ UINT32 PlayJA2StreamingSample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UIN
 UINT32 PlayWeaponSound(STR8 szFileName, UINT32 ubVolume, UINT32 uiPan)
 {
 	if (!HasSoundFilename(szFileName)) return NO_SAMPLE;
+	TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, 1, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -578,6 +590,7 @@ UINT32 PlayJA2SampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, U
 	// does the same thing as PlayJA2Sound, but one only has to pass the filename, not the index of the sound array
 
 	if (!HasSoundFilename(szFileName)) return NO_SAMPLE;
+	TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -609,6 +622,7 @@ UINT32 PlayJA2StreamingSampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ub
 	// does the same thing as PlayJA2Sound, but one only has to pass the filename, not the index of the sound array
 
 	if (!HasSoundFilename(szFileName)) return NO_SAMPLE;
+	TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -732,6 +746,11 @@ INT32 SoundDir( INT32 sGridNo )
 	{
 		return( MIDDLEPAN );
 	}
+	// Every listener looks at another part of the map.
+	if ( gpBattleEventObserver != NULL )
+	{
+		return static_cast<INT32>( PlacedSoundPan( sGridNo ) );
+	}
 
 	// OK, get screen position of gridno.....
 	ConvertGridNoToXY( sGridNo, &sWorldX, &sWorldY );
@@ -785,6 +804,11 @@ INT32 SoundVolume( INT8 bInitialVolume, INT32 sGridNo )
 	{
 		return( bInitialVolume );
 	}
+	// The same: how far away it is depends on the listener's view.
+	if ( gpBattleEventObserver != NULL )
+	{
+		return( bInitialVolume );
+	}
 
 	// OK, get screen position of gridno.....
 	ConvertGridNoToXY( sGridNo, &sWorldX, &sWorldY );
@@ -819,6 +843,7 @@ INT32 SoundVolume( INT8 bInitialVolume, INT32 sGridNo )
 void PlayDelayedJA2Sample( UINT32 uiDelay, UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan )
 {
 	if (!IsValidSoundEffect(usNum) || !szSoundEffects[usNum][0]) return;
+	TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan, uiDelay);
 
 	memset(&gDelayedSoundParms, 0xff, sizeof(SOUNDPARMS));
 

@@ -4392,7 +4392,7 @@ void HandleExplosionQueue( void )
 extern DragSelection	gDragSelection;
 
 // Flugente: show warnings around armed timebombs both in map and inventories
-void HandleExplosionWarningAnimations( )
+void VisitExplosionWarnings( void (*pVisit)( INT32 sGridNo, INT8 sLevel, INT8 sDelay ) )
 {
 	if ( gGameExternalOptions.fTimeBombWarnAnimations )
 	{
@@ -4407,7 +4407,7 @@ void HandleExplosionWarningAnimations( )
 
 				if ( (*pObj)[0]->data.misc.bDetonatorType == BOMB_TIMED && !((*pObj).fFlags & OBJECT_DISABLED_BOMB) && (*pObj)[0]->data.misc.bDelay )
 				{
-					DrawExplosionWarning( gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].sGridNo, gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].ubLevel, (*pObj)[0]->data.misc.bDelay );
+					pVisit( gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].sGridNo, gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].ubLevel, (*pObj)[0]->data.misc.bDelay );
 				}
 			}
 		}
@@ -4432,7 +4432,7 @@ void HandleExplosionWarningAnimations( )
 
 							if ( (*pObj)[0]->data.misc.bDetonatorType == BOMB_TIMED && (*pObj)[0]->data.misc.bDelay )
 							{
-								DrawExplosionWarning( pSoldier->position().gridNo(), pSoldier->position().level(), (*pObj)[0]->data.misc.bDelay );
+								pVisit( pSoldier->position().gridNo(), pSoldier->position().level(), (*pObj)[0]->data.misc.bDelay );
 
 								break;
 							}
@@ -4442,6 +4442,11 @@ void HandleExplosionWarningAnimations( )
 			}
 		}
 	}
+}
+
+void HandleExplosionWarningAnimations( )
+{
+	VisitExplosionWarnings( DrawExplosionWarning );
 
 	PIXEL usBlue = Get16BPPColor(FROMRGB(0, 0, 255));
 	PIXEL usColor;

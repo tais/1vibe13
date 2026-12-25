@@ -7,6 +7,7 @@
 #include "Buildings.h"
 #include "CoopSectorTiles.h"
 #include "DedicatedCoopSectorPicture.h"
+#include "CoopClientBattleEvents.h"
 #include "FileMan.h"
 #include "GameSettings.h"
 #include "Handle Items.h"
@@ -42,8 +43,10 @@
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
 
+#include <Multiplayer/CoopBattleEvents.h>
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -53,6 +56,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -364,6 +368,140 @@ private:
 	UINT8 orientation_ = 0;
 };
 
+// Everything that lies on these tiles, and how it is lit.
+struct SeenPiece
+{
+	const LEVELNODE* node;
+	std::uint32_t flags;
+	std::uint16_t picture;
+	std::uint8_t sum, most, shade, natural;
+	bool operator==(const SeenPiece& other) const
+	{
+		return node == other.node && flags == other.flags && picture == other.picture && sum == other.sum && most == other.most &&
+			shade == other.shade && natural == other.natural;
+	}
+};
+std::vector<SeenPiece> SeenPieces()
+{
+	std::vector<SeenPiece> seen;
+	for (const INT32 grid : {0, 1})
+		for (UINT32 layer = 0; layer < 9; ++layer)
+			for (const LEVELNODE* node = GetMapElement(grid).pLevelNodes[layer]; node; node = layer == 1 ? nullptr : node->pNext)
+				seen.push_back({node, node->uiFlags, node->usIndex, node->ubSumLights, node->ubMaxLights, node->ubShadeLevel, node->ubNaturalShadeLevel});
+	return seen;
+}
+
+// The battle events come out of the server's book, are drawn as guests on the world, and
+// leave it as it was. The world is loaded.
+void CheckBattleEventsLeaveNoTrace()
+{
+	using namespace CoopSession;
+	constexpr std::uint64_t World = 900;
+	constexpr std::uint64_t Epoch = 3;
+	static UINT16 frames[] = {1, 2, 3};
+	static TILE_ANIMATION_DATA moving{};
+	moving.pusFrames = frames; moving.ubNumFrames = 3;
+	static SGPVObject surface{};
+	const INT32 savedCount = giNumberOfTiles;
+	const TILE_ELEMENT saved[] = {gTileDatabase[1], gTileDatabase[BULLETTILE1], gTileDatabase[BULLETTILE2]};
+	giNumberOfTiles = (std::max)(INT32{BULLETTILE1}, INT32{BULLETTILE2}) + 1;
+	gTileDatabase[1] = {}; gTileDatabase[1].pAnimData = &moving;
+	gTileDatabase[BULLETTILE1] = {}; gTileDatabase[BULLETTILE1].hTileSurface = &surface;
+	gTileDatabase[BULLETTILE2] = {}; gTileDatabase[BULLETTILE2].hTileSurface = &surface;
+
+	const auto store = std::make_unique<CoopBookStore>();
+	CoopBattleEventLog log;
+	CoopBookPublisher book;
+	TransportPeer line;
+	line.value = 1;
+	log.begin(World);
+	const auto send = [&] {
+		bool received = log.write(book, [](const CoopBattleEvent&) { return true; });
+		book.flush(line, Epoch, [&](const std::uint8_t* bytes, std::size_t size) {
+			received = store->receive(bytes, size, Epoch) && received;
+			return true;
+		});
+		return received;
+	};
+	const auto now = [] {
+		return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count());
+	};
+	const auto frame = [&] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		ServeCoopClientBattleEvents(store.get());
+		ShowCoopClientBattleEvents(World);
+	};
+	const auto happens = [&] {
+		const std::uint64_t at = now();
+		CoopBattleEvent burst;
+		burst.kind = CoopBattleEventKind::Tile;
+		burst.at = at; burst.grid = 0; burst.level = ANI_STRUCT_LEVEL; burst.what = 1; burst.delay = 40;
+		burst.tileFlags = CoopBattleTileForward; burst.light = CoopBattleLight::Large;
+		log.add(burst);
+		burst.grid = 1; burst.level = ANI_SHADOW_LEVEL; burst.tileFlags = CoopBattleTileBackward; burst.frame = 2;
+		log.add(burst);
+		CoopBattleEvent shot;
+		shot.kind = CoopBattleEventKind::MoverStart;
+		shot.at = at; shot.mover = 1; shot.look = CoopBattleMoverLook::Bullet; shot.flags = CoopBattleFlag::Tracer;
+		shot.x = 5; shot.y = 5; shot.z = 30;
+		log.add(shot);
+		shot.kind = CoopBattleEventKind::MoverEnd;
+		shot.flags = 0; shot.at = at + 200; shot.x = 15;
+		log.add(shot);
+		CoopBattleEvent hurt;
+		hurt.kind = CoopBattleEventKind::Life;
+		hurt.at = at; hurt.actorSlot = 3; hurt.actorIncarnation = 8; hurt.amount = 14;
+		log.add(hurt);
+		CoopBattleEvent look;
+		look.kind = CoopBattleEventKind::CameraToPlace;
+		look.at = at; look.grid = 1; look.flags = CoopBattleFlag::Slide;
+		log.add(look);
+		return send();
+	};
+
+	const auto before = SeenPieces();
+	Check(!before.empty() && pAniTileHead == nullptr, "the tiles before the battle");
+	Check(send(), "an empty battle arrives");
+	frame();
+	Check(CoopClientBattleLifeIsTold(World) && !CoopClientBattleLifeIsTold(World + 1), "from the first page on the server tells the numbers");
+	Check(happens(), "the battle arrives");
+	std::size_t most = 0;
+	bool bulletOnFirst = false, bulletOnSecond = false;
+	for (int i = 0; i < 80; ++i)
+	{
+		frame();
+		most = (std::max)(most, SeenPieces().size());
+		for (const INT32 grid : {0, 1})
+			for (const LEVELNODE* node = GetMapElement(grid).pStructHead; node; node = node->pNext)
+				if (node->usIndex == BULLETTILE1) (grid ? bulletOnSecond : bulletOnFirst) = true;
+	}
+	Check(most > before.size() && bulletOnFirst && bulletOnSecond, "the burst is seen, and the bullet on every tile of its way");
+	Check(SeenPieces() == before && pAniTileHead == nullptr, "when all is over every tile is as it was");
+	CoopClientBattleLife life;
+	CoopClientBattleCamera camera;
+	Check(TakeCoopClientBattleLife(life) && life.actor == TacticalEntityId{3, 8} && life.lost == 14 && !life.hidden &&
+		!TakeCoopClientBattleLife(life), "the number floats once");
+	Check(TakeCoopClientBattleCamera(camera) && camera.to == CoopClientBattleCamera::To::Place && camera.grid == 1 && camera.slide &&
+		!TakeCoopClientBattleCamera(camera), "and the camera goes there once");
+
+	Check(happens(), "it goes on");
+	for (int i = 0; i < 100 && SeenPieces().size() <= before.size(); ++i) frame();
+	Check(SeenPieces().size() > before.size(), "something is drawn");
+	ClearCoopClientBattleEvents();
+	Check(SeenPieces() == before && pAniTileHead == nullptr, "the world may go away in the middle of it");
+	ServeCoopClientBattleEvents(nullptr);
+	Check(!CoopClientBattleLifeIsTold(World), "without a connection nothing is told");
+	frame();
+	for (int i = 0; i < 30; ++i) frame();
+	Check(SeenPieces() == before, "and after a new one the old battle is not seen again");
+	ServeCoopClientBattleEvents(nullptr);
+	ClearCoopClientBattleEvents();
+
+	gTileDatabase[1] = saved[0]; gTileDatabase[BULLETTILE1] = saved[1]; gTileDatabase[BULLETTILE2] = saved[2];
+	giNumberOfTiles = savedCount;
+}
+
 void TestProductionStaticGeometryReplay()
 {
 	TrashStaticPresentationWorld();
@@ -658,12 +796,36 @@ void TestProductionStaticGeometryReplay()
 		Check(fixture.drawn() && fixture.shades(8, 8), "so is a lamp outside the map");
 		lamps.lamps[0] = {1, 0, 0, false};
 		Check(fixture.drawn() && fixture.shades(3, 8), "the lamp burns again");
+		{
+			// A shot lights the ground for a moment, over the lamp and without it.
+			const STATIC_PRESENTATION_LIGHT shot{"TEST.LHT", 1, 0, FALSE};
+			const auto lit = SeenPieces();
+			Check(LightShowFlashesForStaticPresentation(&shot, 1) && first.pLandHead->ubShadeLevel <= 3 &&
+				LightShowFlashesForStaticPresentation(&shot, 1) && LightShowFlashesForStaticPresentation(nullptr, 0) &&
+				SeenPieces() == lit, "a flash over a lamp goes without a trace");
+			lamps.count = 0;
+			Check(fixture.drawn() && fixture.shades(8, 8), "the lamp is out");
+			const auto dark = SeenPieces();
+			Check(LightShowFlashesForStaticPresentation(&shot, 1) && fixture.shades(3, 8) &&
+				LightShowFlashesForStaticPresentation(&shot, 1) && fixture.shades(3, 8), "a shot lights the ground");
+			Check(LightShowFlashesForStaticPresentation(nullptr, 0) && SeenPieces() == dark, "for a moment");
+			Check(LightShowFlashesForStaticPresentation(&shot, 1) &&
+				geometry.synchronizeLighting(TacticalWorldLightingSnapshot{12}) ==
+					FullEngineCoopClientPresentationStaticGeometryResult::Success && fixture.shades(12, 12) &&
+				LightShowFlashesForStaticPresentation(&shot, 1) && fixture.shades(7, 12) &&
+				LightShowFlashesForStaticPresentation(nullptr, 0) && fixture.shades(12, 12), "also while the sky changes");
+			Check(geometry.synchronizeLighting(TacticalWorldLightingSnapshot{8}) ==
+					FullEngineCoopClientPresentationStaticGeometryResult::Success && SeenPieces() == dark, "and back");
+			lamps.count = 1;
+			Check(fixture.drawn() && fixture.shades(3, 8), "the lamp is on again");
+		}
 		fixture.stands(STRUCTURE_WALL);
 		Check(fixture.drawn() && fixture.shades(8, 8), "no light comes through a wall, not even on the edge of the map");
 		lamps.count = 0;
 		fixture.stands(STRUCTURE_GENERIC);
 		Check(fixture.drawn() && fixture.shades(8, 8), "and goes out");
 	}
+	CheckBattleEventsLeaveNoTrace();
 	Check(gubWorldMovementCosts == movementCostsBefore &&
 		guiPathingData == pathingDataBefore &&
 		gubGridNoMarkers == gridMarkersBefore &&

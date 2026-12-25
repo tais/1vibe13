@@ -181,6 +181,13 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
+target_include_directories(coop_battle_events_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_battle_events_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_events COMMAND coop_battle_events_tests)
+
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

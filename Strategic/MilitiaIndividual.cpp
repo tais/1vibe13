@@ -6,6 +6,7 @@
 #include "MilitiaIndividual.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
+#include "BattleEventObserver.h"
 #include "Disease.h"
 
 #include "random.h"
@@ -316,6 +317,10 @@ void ApplyMilitiaHealthRatioToTactical()
 			// healing done will be displayed the next time the player sees this soldier
 			pSoldier->damageDisplay().displayFlag() = TRUE;
 			pSoldier->combatResult().accumulatedDamage() -= pSoldier->vitals().health() - oldlife;
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->lifeShown( *pSoldier, oldlife - pSoldier->vitals().health() );
+			}
 
 			// while we're here, update kills and assists too
 			militia.AddKills( pSoldier->combatContribution().militiaKills(), pSoldier->combatContribution().militiaAssists() );

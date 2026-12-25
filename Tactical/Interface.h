@@ -389,6 +389,9 @@ extern UINT32		guiSILHOUETTE;
 extern UINT32		guiCOMPANEL;
 extern UINT32		guiCOMPANELB;
 extern UINT32		guiRADIO;
+extern UINT32		guiRADIO2;
+// Where the names over somebody go, or with fRadio the circles that point at them.
+void GetSoldierAboveGuyPositions(TacticalActor *pSoldier, INT16 *psX, INT16 *psY, BOOLEAN fRadio);
 extern UINT32		guiPORTRAITICONS;		// Default JA2 portrait icons (+ additional headgear icons from legion)
 extern UINT32		guiASSIGNMENTICONS;		// Flugente: icons for assignments
 extern UINT32		guiBURSTACCUM;

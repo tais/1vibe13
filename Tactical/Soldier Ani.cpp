@@ -89,6 +89,7 @@
 #include "connect.h"
 #include "fresh_header.h"
 #include "CampaignApplicationPolicy.h"
+#include "BattleEventObserver.h"
 #include "CampaignMercenaryPolicy.h"
 #include "GameContext.h"
 
@@ -682,6 +683,10 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					usNewGridNo = NewGridNo( pSoldier->position().gridNo(), DirectionInc( pSoldier->position().direction() ) );
 					ConvertGridNoToCenterCellXY( usNewGridNo, &sXPos, &sYPos );
 					LightSpritePosition( pSoldier->renderState().muzzleFlashSprite(), (INT16)(sXPos/CELL_X_SIZE), (INT16)(sYPos/CELL_Y_SIZE));
+					if ( gpBattleEventObserver != NULL )
+					{
+						gpBattleEventObserver->muzzleLit( *pSoldier, usNewGridNo );
+					}
 
 					// Start count
 					pSoldier->renderState().startMuzzleFlashSprite(
@@ -1181,6 +1186,10 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 							usNewGridNo = NewGridNo(pSoldier->position().gridNo(), DirectionInc(pSoldier->position().direction()));
 							ConvertGridNoToCenterCellXY(usNewGridNo, &sXPos, &sYPos);
 							LightSpritePosition(pSoldier->renderState().muzzleFlashSprite(), (INT16)(sXPos / CELL_X_SIZE), (INT16)(sYPos / CELL_Y_SIZE));
+							if (gpBattleEventObserver != NULL)
+							{
+								gpBattleEventObserver->muzzleLit(*pSoldier, usNewGridNo);
+							}
 
 							// Start count
 							pSoldier->renderState().startMuzzleFlashSprite(

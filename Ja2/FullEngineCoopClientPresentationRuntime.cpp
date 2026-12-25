@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientBattleEvents.h"
 #include "CoopClientMessages.h"
 #include "CoopClientOverheadMap.h"
 #include "CoopClientRadar.h"
@@ -15,12 +16,16 @@
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientViewLevel.h"
+#include "FullEngineCoopClientWalkPolicy.h"
 
 #include "GameSettings.h"
 #include "Interface.h"
+#include "Isometric Utils.h"
 #include "Overhead.h"
 #include "Radar Screen.h"
+#include "Render Dirty.h"
 #include "Render Fun.h"
+#include "Soldier Find.h"
 #include "TacticalActor.h"
 #include "local.h"
 #include "renderworld.h"
@@ -126,6 +131,9 @@ bool LootPixel(std::int32_t x, std::int32_t y,
 	surface.pixels[std::size_t(y) * surface.stride + x] = color;
 	return true;
 }
+
+// The merc as drawn now, for the circles that point at them.
+TacticalActor* DrawnBattleActor(TacticalEntityId actor) noexcept;
 
 class Ja2PresentationWorldAdapter final :
 	public FullEngineCoopClientPresentationWorldAdapter
@@ -237,6 +245,10 @@ public:
 				FullEngineCoopClientPresentationActorProxyResultName(result);
 			return false;
 		}
+		// Whoever walks goes on from where they are drawn now.
+		const std::uint64_t now = FullEngineCoopClientMessageClock();
+		walk_.observe(snapshot, snapshot.epoch(), now);
+		(void)showWalk(now);
 		return true;
 	}
 
@@ -332,6 +344,10 @@ public:
 		cameraInitialized_ = false;
 		cameraPolicy_.reset();
 		focusedActor_ = {};
+		// The effects on the drawn world are guests of it: out before it goes.
+		ClearCoopClientBattleEvents();
+		walk_.clear();
+		slideGrid_ = -1;
 		// The panel's VObjects are allowed to reference the same renderer
 		// infrastructure as the proxy/world layers, so revoke them first.
 		passiveUi_.teardown();
@@ -386,6 +402,8 @@ public:
 	bool centerCameraAtPoint(std::uint64_t worldGeneration,
 		std::int64_t worldX, std::int64_t worldY) noexcept
 	{
+		// Whoever moves the camera themselves ends a glide.
+		slideGrid_ = -1;
 		if (!interfaceReady_ || !cameraInitialized_ ||
 			cameraPolicy_.worldGeneration() != worldGeneration ||
 			cameraPolicy_.focusedActor() != focusedActor_)
@@ -488,11 +506,90 @@ public:
 			view.state.worldGeneration != worldGeneration ||
 			passiveWorldGeneration() != worldGeneration)
 			return false;
+		slideGrid_ = -1;
 		return refreshFocus(*view.snapshot, true, false);
+	}
+
+	// Everybody is drawn where they are between two snapshots. True when the merc
+	// the camera follows is drawn elsewhere than before.
+	bool showWalk(std::uint64_t now) noexcept
+	{
+		if (walk_.worldGeneration() == 0 || walk_.worldGeneration() != actors_.worldGeneration()) return false;
+		bool followed = false;
+		walk_.show(now, [&](TacticalEntityId actor, const FullEngineCoopClientWalkPolicy::Place& place) {
+			TacticalActor* const drawn = actors_.directory().authorityActorAt(actor.slot) == actor ?
+				actors_.proxy(actor.slot) : nullptr;
+			if (drawn == nullptr) return;
+			const INT16 height = static_cast<INT16>(std::lround(place.height));
+			if (drawn->position().worldX() == place.x && drawn->position().worldY() == place.y &&
+				drawn->position().heightAdjustment() == height) return;
+			drawn->position().setWorldCoordinates(place.x, place.y);
+			drawn->position().heightAdjustment() = height;
+			if (actor == focusedActor_) followed = true;
+		});
+		return followed;
+	}
+
+	// Stock moves the camera to what happens: at once (LocateSoldier) or in a glide
+	// (SlideTo), and only when that is out of view.
+	void followBattle(std::uint64_t worldGeneration, std::uint64_t now) noexcept
+	{
+		// Stock's fast scrolling: about thirty tiles a second.
+		constexpr double UnitsPerMs = 0.3;
+		CoopClientBattleCamera camera;
+		while (TakeCoopClientBattleCamera(camera))
+		{
+			if (camera.to == CoopClientBattleCamera::To::Selected)
+			{
+				(void)recenterCameraOnSelectedActor(worldGeneration);
+				continue;
+			}
+			std::int32_t grid = camera.grid;
+			if (camera.to == CoopClientBattleCamera::To::Person)
+				if (const TacticalActor* const person = battleActor(camera.actor)) grid = person->position().gridNo();
+			if (TileIsOutOfBounds(grid) || GridNoOnScreen(grid)) continue;
+			if (!camera.slide) (void)centerCameraAtGrid(worldGeneration, grid);
+			else if (cameraPolicy_.worldGeneration() == worldGeneration && cameraPolicy_.detach(worldGeneration, focusedActor_))
+			{
+				slideGrid_ = grid;
+				slidAt_ = now;
+			}
+		}
+		if (TileIsOutOfBounds(slideGrid_)) return;
+		const std::uint64_t since = now > slidAt_ ? now - slidAt_ : 0;
+		if (since == 0) return;
+		slidAt_ = now;
+		INT16 toX = 0, toY = 0;
+		ConvertGridNoToCenterCellXY(slideGrid_, &toX, &toY);
+		const double x = toX - gsRenderCenterX, y = toY - gsRenderCenterY;
+		const double distance = std::sqrt(x * x + y * y);
+		const double step = (std::max)(1.0, UnitsPerMs * static_cast<double>((std::min)(since, std::uint64_t{100})));
+		const INT16 beforeX = gsRenderCenterX, beforeY = gsRenderCenterY;
+		const bool last = distance <= step;
+		const INT16 nextX = last ? toX : static_cast<INT16>(beforeX + std::lround(x * step / distance));
+		const INT16 nextY = last ? toY : static_cast<INT16>(beforeY + std::lround(y * step / distance));
+		if (!ApplyScrollingForStaticPresentation(nextX, nextY, TRUE, FALSE) || last || GridNoOnScreen(slideGrid_) ||
+			(gsRenderCenterX == beforeX && gsRenderCenterY == beforeY))
+			slideGrid_ = -1;
+		SetRenderFlags(RENDER_FLAG_FULL);
+	}
+
+	TacticalActor* battleActor(TacticalEntityId actor) noexcept
+	{
+		return actor.valid() && actors_.directory().authorityActorAt(actor.slot) == actor ? actors_.proxy(actor.slot) : nullptr;
 	}
 
 	void prepareWorldFrame() noexcept
 	{
+		FullEngineCoopClientPresentationView view;
+		if (interfaceReady_ && GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr &&
+			!view.resynchronizing && view.state.worldGeneration == actors_.worldGeneration())
+		{
+			const std::uint64_t now = FullEngineCoopClientMessageClock();
+			if (showWalk(now)) (void)refreshFocus(*view.snapshot, false, true);
+			followBattle(view.state.worldGeneration, now);
+			ShowCoopClientBattleEvents(view.state.worldGeneration);
+		}
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
@@ -684,7 +781,14 @@ public:
 		// Life lost since the previous snapshot floats as stock's damage
 		// numbers (10.6b), placed beside the body and drifting up and right.
 		const std::uint64_t now = FullEngineCoopClientMessageClock();
-		damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now);
+		// The server tells them itself with the battle events; without those the
+		// lower life in the snapshot does.
+		damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now,
+			CoopClientBattleLifeIsTold(view.state.worldGeneration));
+		CoopClientBattleLife life;
+		while (TakeCoopClientBattleLife(life))
+			for (const TacticalActorSnapshot& hurt : view.snapshot->actors())
+				if (hurt.id == life.actor) damageTracker_.add(hurt, life.lost, life.hidden, now);
 		std::array<FullEngineCoopClientDamageNumber, FullEngineCoopClientDamageNumbers> shown{};
 		const std::size_t shownCount = damageTracker_.shown(now, shown);
 		FullEngineCoopClientPassiveDamageNumbers damage;
@@ -698,8 +802,15 @@ public:
 					shown[index].pose, height, body))
 				continue;
 			const std::int32_t drift = shown[index].drift(now);
-			damage.numbers[damage.count++] = {shown[index].pose.id, body.right - 4 + drift,
-				body.top + 8 - drift, shown[index].damage};
+			const std::int32_t x = body.right - 4 + drift, y = body.top + 8 - drift;
+			damage.numbers[damage.count++] = {shown[index].pose.id, x, y, shown[index].damage, shown[index].hidden};
+			// The next frame takes it away again, also when the view stands still.
+			const std::int32_t right = (std::min)(x + 48, static_cast<std::int32_t>(gsVIEWPORT_END_X));
+			const std::int32_t bottom = (std::min)(y + 14, static_cast<std::int32_t>(gsVIEWPORT_WINDOW_END_Y));
+			if (x < 0 || y < 0 || x >= right || y >= bottom) continue;
+			const INT32 back = RegisterBackgroundRect(BGND_FLAG_SINGLE, NULL, static_cast<INT16>(x),
+				static_cast<INT16>(y), static_cast<INT16>(right), static_cast<INT16>(bottom));
+			if (back != -1) SetBackgroundRectFilled(back);
 		}
 		passiveUi_.updateDamage(damage);
 		const auto result = passiveUi_.render(CapturePassiveUiProjection());
@@ -710,6 +821,7 @@ public:
 			interfaceReady_ = false;
 			return false;
 		}
+		if (!overheadMap) RenderCoopClientBattleMarks(&DrawnBattleActor);
 		RenderCoopClientRadar(*view.snapshot);
 		// Stock's message lines, the server's and the client's own, stand over
 		// the world and its panels, and under every box.
@@ -999,6 +1111,10 @@ private:
 	FullEngineCoopClientPresentationActorProxyBank actors_;
 	FullEngineCoopClientPresentationPassiveUi passiveUi_;
 	FullEngineCoopClientDamageTracker damageTracker_;
+	FullEngineCoopClientWalkPolicy walk_;
+	// Where the camera glides to, or -1.
+	std::int32_t slideGrid_ = -1;
+	std::uint64_t slidAt_ = 0;
 	FullEngineCoopClientPresentationInventory inventoryUi_{
 		MakeFullEngineCoopClientPresentationInventoryNativeServices()};
 	bool inventoryWasOpen_ = false;
@@ -1041,6 +1157,11 @@ PresentationComposition& Composition() noexcept
 {
 	static PresentationComposition composition;
 	return composition;
+}
+
+TacticalActor* DrawnBattleActor(TacticalEntityId actor) noexcept
+{
+	return Composition().adapter.battleActor(actor);
 }
 
 bool SameAttempt(const CoopSession::CoopTacticalStateIdentity& left,

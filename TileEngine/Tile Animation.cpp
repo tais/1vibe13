@@ -14,6 +14,7 @@
 #include "Bullets.h"
 #include "LightEffects.h"
 #include "SmokeEffects.h"
+#include "BattleEventObserver.h"
 
 #include <climits>
 #include <cstring>
@@ -397,6 +398,8 @@ ANITILE *CreateAnimationTile( ANITILE_PARAMS *pAniParams )
 
 	ResetAnimationLayerOptimizing( pAniParams->ubLevelID );
 	pAniTileHead = pNewAniNode;
+	if ( gpBattleEventObserver != NULL )
+		gpBattleEventObserver->animationStarted( *pAniParams, *pNewAniNode );
 	return pNewAniNode;
 }
 

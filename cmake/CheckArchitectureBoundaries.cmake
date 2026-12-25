@@ -6952,7 +6952,8 @@ require_ordered_fragments(coop_hover_passive_ui_source
 # adds a hit to a number still showing and restarts it, shows it for stock's
 # eight 250 ms steps and keeps the last pose for a killing hit; the
 # presentation observes every frame and hands the placed numbers to the
-# overlay.
+# overlay. Where the server tells the numbers with the battle events, those
+# float and a lower life counts for nothing.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientDamagePolicy.h" coop_damage_policy_source)
 require_ordered_fragments(coop_damage_policy_source
   "Damage numbers must follow lost life the way stock's damage counter does"
@@ -6973,7 +6974,9 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_damage_presentation_source
   "The tactical view must observe lost life every frame and hand the numbers to the overlay"
   "passiveUi_.updateHover(hover);"
-  "damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now);"
+  "damageTracker_.observe(*view.snapshot, view.state.worldGeneration, now,"
+  "CoopClientBattleLifeIsTold(view.state.worldGeneration));"
+  "if (hurt.id == life.actor) damageTracker_.add(hurt, life.lost, life.hidden, now);"
   "passiveUi_.updateDamage(damage);"
   "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_damage_passive_ui_source)
@@ -10727,6 +10730,51 @@ require_ordered_fragments(coop_book_server_source
   "mayRun ? row->run(view, order) : MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "reader->orders.answer(order, std::move(answer));"
   "std::fill(reader->written.begin(), reader->written.end(), std::uint64_t{0});")
+
+# The battle events: what a shot, a burst or a cry looks and sounds like. The server's
+# recorder only writes down what stock does, and asks stock's own sight before it tells a
+# place. The client's effects are drawings: stock's own clock, damage, doors and dice never
+# get hold of them, and they go before the world they lie on.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBattleEvents.cpp" coop_battle_recorder_source)
+strip_cxx_comments(coop_battle_recorder_source coop_battle_recorder_code)
+require_ordered_fragments(coop_battle_recorder_code
+  "A player must get only the battle events that their team sees or hears"
+  "gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY"
+  "SoldierTo3DLocationLineOfSightTest(merc, tile, level > 0 ? 1 : 0, 0, TRUE, CALC_FROM_ALL_DIRS) != 0;"
+  "if (note.partly) { settlePartOfFlight(std::move(event)); continue; }"
+  "if (note.audience != Audience::Everyone && !seen(event.grid, RoofOf(event)))"
+  "if (note.audience == Audience::Seen) continue;"
+  "event.grid = CoopSession::CoopBattleHeardPlace(event.grid, WORLD_COLS, WORLD_ROWS);"
+  "log_.add(std::move(event));")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleEvents.cpp" coop_battle_show_source)
+strip_cxx_comments(coop_battle_show_source coop_battle_show_code)
+require_ordered_fragments(coop_battle_show_code
+  "The client must draw an effect tile without anything it does in stock"
+  "parameters.uiFlags = event.tileFlags & CoopSession::CoopBattleTileFlags;"
+  "tile.animation = CreateAnimationTile(&parameters);"
+  "tile.animation->uiFlags |= ANITILE_PAUSED;")
+foreach(coop_battle_file IN ITEMS coop_battle_recorder_code coop_battle_show_code)
+  foreach(coop_battle_forbidden IN ITEMS
+      "Random(" "UpdateAniTiles(" "UpdateBullets(" "SimulateWorld(" "IgniteExplosion(" "SpreadEffect("
+      "SoldierTakeDamage(" "SoldierGotHit(" "HandleDoorChangeFromGridNo(" "StartInteractiveObject("
+      "SwapStructureForPartner" "CompileWorldMovementCosts(" "CreatePhysicalObject(" "sendIntent("
+      "setWorldCoordinates(" "#include \"Text.h\"")
+    string(FIND "${${coop_battle_file}}" "${coop_battle_forbidden}" coop_battle_forbidden_position)
+    if(NOT coop_battle_forbidden_position EQUAL -1)
+      message(FATAL_ERROR "The battle events only watch and draw: ${coop_battle_file} names '${coop_battle_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_battle_presentation_source)
+require_ordered_fragments(coop_battle_presentation_source
+  "The effects must leave the drawn world before it goes, and be drawn before the boxes"
+  "void teardown() noexcept override"
+  "ClearCoopClientBattleEvents();"
+  "actors_.teardown();"
+  "geometry_.teardown();"
+  "ShowCoopClientBattleEvents(view.state.worldGeneration);"
+  "RenderCoopClientBattleMarks(&DrawnBattleActor);"
+  "RenderFullEngineCoopClientBoxes();")
 
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
@@ -22075,7 +22123,8 @@ require_ordered_fragments(coop_container_picture_source
   "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
   "if (TileIsOutOfBounds(door.baseGrid)) continue;"
   "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
-  "node->usIndex = CoopSectorDoorPicture(node->usIndex, door.open);")
+  "node->usIndex = CoopSectorDoorPicture(before, door.open);"
+  "MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);")
 
 extract_brace_bounded_slice(dedicated_live_handle_doors_code
   "ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(\n\tTacticalActor& actor,\n\tINT32 baseGrid,\n\tstd::uint16_t expectedStructureId,\n\tbool desiredOpen,\n\tSTRUCTURE*& resultingBase) noexcept"

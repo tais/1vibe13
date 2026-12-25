@@ -1,4 +1,5 @@
 #include "CoopClientBook.h"
+#include "CoopClientBattleEvents.h"
 
 #include "CoopClientCountry.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -58,6 +59,7 @@ const wchar_t* CoopClientBookAnswerText(const CoopBookAnswer& answer) noexcept
 
 void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 {
+	ServeCoopClientBattleEvents(GetFullEngineCoopClientRuntime().book());
 	try
 	{
 		CoopBookAnswer answer;

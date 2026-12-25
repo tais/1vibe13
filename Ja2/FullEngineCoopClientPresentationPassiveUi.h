@@ -157,13 +157,14 @@ FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner
 	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster) noexcept;
 
 // A damage number placed on screen (10.6b): where its text starts and how
-// much life the actor lost while it shows.
+// much life the actor lost while it shows (below zero: won back).
 struct FullEngineCoopClientPassiveDamageNumber
 {
 	TacticalEntityId actor;
 	std::int32_t x = 0;
 	std::int32_t y = 0;
 	std::int32_t damage = 0;
+	bool hidden = false;
 };
 
 struct FullEngineCoopClientPassiveDamageNumbers
