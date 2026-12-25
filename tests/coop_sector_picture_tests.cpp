@@ -322,6 +322,20 @@ void Book()
 	ann->book.flush(ann->line, Epoch, [&](const std::uint8_t* bytes, std::size_t size) {
 		return ann->copy.receive(bytes, size, Epoch); });
 	CHECK(!ann->picture.read(ann->copy, Drassen(5)), "on the map there is no sector to look at");
+
+	// The next campaign of the evening: a world of the same number, with as many pages.
+	CoopSectorPicture shown;
+	for (std::uint8_t campaign = 1; campaign <= 2; ++campaign)
+	{
+		CoopBookPublisher book;
+		CoopBookStore copy;
+		CHECK(told->set(Drassen(), Captured(Drassen(), {}, {{9, 9, campaign, false, false}})), "a cloud");
+		told->write(book);
+		book.flush(ann->line, Epoch + campaign, [&](const std::uint8_t* bytes, std::size_t size) {
+			return copy.receive(bytes, size, Epoch + campaign); });
+		CHECK(shown.read(copy, Drassen()) && shown.serial() == campaign && shown.pages().size() == 1 &&
+			shown.pages().begin()->second.clouds[0].type == campaign, "another session shows its own picture");
+	}
 }
 }
 

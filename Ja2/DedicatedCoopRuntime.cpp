@@ -1451,6 +1451,15 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		if (view.strategic)
+		{
+			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+			const auto last = ready.begin() + tactical->server.campaignReadyPeers(ready);
+			const auto& team = campaignTeamLedger.value();
+			for (std::size_t i = 0; i < team.memberCount; ++i)
+				if (const auto* owner = actorOwnership.ownerOf(team.members[i].actor); owner && std::find(ready.begin(), last, *owner) != last)
+					view.owners.push_back({team.members[i].actor, *owner});
+		}
 		if (!view.tactical) return view;
 		view.securedSector = starterMission == StarterMissionState::PeacefulTactical ? securedSector : 0;
 		const TacticalWorldPublicationView world = GetJa2TacticalWorldObserverService().latest();
@@ -1463,11 +1472,12 @@ struct DedicatedCoopRuntime::Impl
 	}
 
 	// The shared book (Multiplayer/CoopBook.h): every ready player's pages as they may
-	// see them now. A full line keeps the rest for the next frame.
+	// see them now. A full line keeps the rest for the next frame. Full is well before the
+	// connection's own limit: the whole state of a battle is one message of up to 64 KB
+	// and needs its room at once, which a stream of pages would take away every time.
 	bool publishBook() noexcept
 	{
-		// Behind this much on its way no more is laid: orders and the battle share the line.
-		constexpr std::size_t MaximumWaitingBytes = 64u * 1024u;
+		constexpr std::size_t MostWaitingBytes = 160u * 1024u;
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
 		const auto now = static_cast<std::uint64_t>(
@@ -1481,8 +1491,8 @@ struct DedicatedCoopRuntime::Impl
 				book.publish(bookView(ready[i]), transport, sessionEpoch, now, DedicatedCoopBookChapters(),
 					[&](const std::uint8_t* bytes, std::size_t size) {
 						std::size_t waiting = 0;
-						return tactical->listener.pendingWriteBytes(ready[i], waiting) && waiting <= MaximumWaitingBytes &&
-							tactical->listener.sendToPeer(ready[i], CoopSession::CoopBookPageMessageName, bytes, size);
+						if (!tactical->listener.pendingBytesToPeer(ready[i], waiting) || waiting + size > MostWaitingBytes) return false;
+						return tactical->listener.sendToPeer(ready[i], CoopSession::CoopBookPageMessageName, bytes, size);
 					});
 			}
 			return true;
@@ -1504,7 +1514,7 @@ struct DedicatedCoopRuntime::Impl
 		try
 		{
 			if (!book.receive(bookView(message.peerIdentity), message.bytes.data(), message.size, sessionEpoch,
-				DedicatedCoopBookOrders(), mayRun))
+				DedicatedCoopBookChapters(), DedicatedCoopBookOrders(), mayRun) && ++strangeBookOrders <= 5)
 				std::fprintf(stderr, "[dedicated] an order that is none of this session was left out\n");
 			return true;
 		}
@@ -2640,6 +2650,7 @@ struct DedicatedCoopRuntime::Impl
 			return false;
 		}
 		removeRetiredWorldParticipant(selfRetirement.peerIdentity);
+		book.forget(selfRetirement.peerIdentity);
 		selfRetirement = {};
 		selfRetirementActive = false;
 		return startAdmission();
@@ -2818,6 +2829,8 @@ struct DedicatedCoopRuntime::Impl
 				"admission.listener", ListenerStartResultName(listenerStarted));
 			return false;
 		}
+		// It counts its connections from 1 again.
+		book.linesGone();
 		return true;
 	}
 
@@ -3726,6 +3739,7 @@ struct DedicatedCoopRuntime::Impl
 	std::uint64_t revealedRoomsEncodedRevision = 0;
 	const char* lastRevealedRoomsDiagnostic = nullptr;
 	CoopSession::CoopBookServer book;
+	unsigned strangeBookOrders = 0;
 	CoopSession::CoopLampsLedger lampsLedger;
 	CoopSession::CoopLamps lampsCapture;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> lampsDeliveries{};
@@ -4542,7 +4556,9 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		decision && decision->kind != DedicatedCoopArrivalKind::MilitiaBattle)
 	{
 		StopTimeCompression(); PauseGame();
-		if (decision->id != impl_->lastArrivalDecisionLogged)
+		// A notice of the same minute can still stand in the way for a few frames.
+		if (decision->id != impl_->lastArrivalDecisionLogged &&
+			(decision->kind != DedicatedCoopArrivalKind::Battle || !DedicatedCoopArrivalBattleMustWait()))
 		{
 			if (decision->kind == DedicatedCoopArrivalKind::Battle)
 			{

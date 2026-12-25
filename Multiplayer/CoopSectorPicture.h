@@ -512,7 +512,8 @@ public:
 		if (!ReadCoopSectorWorld(whole, told) || !whole.done() || !(told == world)) return false;
 		std::array<std::uint64_t, CoopSectorPageKinds.size()> changes{};
 		for (std::size_t i = 0; i < changes.size(); ++i) changes[i] = book.changes(CoopSectorChapter(CoopSectorPageKinds[i]));
-		if (serial_ && world_ == world && changes == changes_) return true;
+		// Two sessions can have a world of the same number, and as many pages.
+		if (serial_ && session_ == last->sessionEpoch && world_ == world && changes == changes_) return true;
 
 		CoopSectorPages pages;
 		unsigned leftOut = 0;
@@ -529,7 +530,7 @@ public:
 			}
 		pages_ = std::move(pages);
 		leftOut_ = leftOut;
-		world_ = world; changes_ = changes;
+		session_ = last->sessionEpoch; world_ = world; changes_ = changes;
 		++serial_;
 		return true;
 	}
@@ -542,7 +543,7 @@ private:
 	CoopSectorWorld world_;
 	CoopSectorPages pages_;
 	std::array<std::uint64_t, CoopSectorPageKinds.size()> changes_{};
-	std::uint64_t serial_ = 0;
+	std::uint64_t serial_ = 0, session_ = 0;
 	unsigned leftOut_ = 0;
 };
 }

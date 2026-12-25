@@ -14341,9 +14341,8 @@ tiles (larger blocks in the largest maps):
 
 What is on the ground in a room that nobody has looked into is held back until somebody does. The last page names the world it
 belongs to: a client draws nothing of a new sector before it has all of it. A player who joins late or comes back gets every
-page there is. The pages come after those of all other chapters, and the shared book as a whole now waits while more than 64 KB
-is on its way to a player, so no order waits behind a picture. A block with more to tell than one page holds (32 KB) is cut off:
-the rest of it looks like the map file.
+page there is. The pages come after those of all other chapters and after the answers to orders, so nobody waits for a picture.
+A block with more to tell than one page holds (32 KB) is cut off: the rest of it looks like the map file.
 
 The client puts the pages on its own world with stock's pictures and layers
 (`Ja2/FullEngineCoopClientPresentationSectorPicture.cpp`). None of it can do anything. Stock's own step for moving pictures

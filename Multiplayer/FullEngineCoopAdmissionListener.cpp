@@ -458,6 +458,15 @@ bool FullEngineCoopAdmissionListener::authenticatedTransportForPeer(
 	return false;
 }
 
+bool FullEngineCoopAdmissionListener::pendingBytesToPeer(
+	const PeerIdentity& peerIdentity, std::size_t& bytes) noexcept
+{
+	TransportPeer transport;
+	return running_ && transport_ != nullptr &&
+		authenticatedTransportForPeer(peerIdentity, transport) &&
+		transport_->PendingWriteBytes(transport, bytes);
+}
+
 bool FullEngineCoopAdmissionListener::silentMilliseconds(
 	const PeerIdentity& peerIdentity, std::uint64_t& milliseconds) const noexcept
 {
@@ -554,17 +563,6 @@ bool FullEngineCoopAdmissionListener::sendCommittedSelfRetirementResult(
 	return transport_->SendMessage(
 		CoopAdmissionSelfRetirementResultMessageName,
 		bytes.data(), bytes.size(), request.transport, false);
-}
-
-bool FullEngineCoopAdmissionListener::pendingWriteBytes(
-	const PeerIdentity& peerIdentity, std::size_t& bytes) noexcept
-{
-	TransportPeer recipient;
-	std::size_t pending = 0;
-	if (!running_ || transport_ == nullptr || !authenticatedTransportForPeer(peerIdentity, recipient) ||
-		!transport_->PendingWriteBytes(recipient, pending)) return false;
-	bytes = pending;
-	return true;
 }
 
 bool FullEngineCoopAdmissionListener::sendToPeer(

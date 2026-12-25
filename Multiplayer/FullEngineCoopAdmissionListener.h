@@ -221,6 +221,9 @@ public:
 	bool authenticatedTransportForPeer(
 		const PeerIdentity& peerIdentity,
 		TransportPeer& transport) const noexcept;
+	// What this player's connection still has to send; false without one.
+	bool pendingBytesToPeer(const PeerIdentity& peerIdentity,
+		std::size_t& bytes) noexcept;
 
 	std::size_t pendingInboundCount() const noexcept
 	{
@@ -260,9 +263,6 @@ public:
 	bool sendCommittedSelfRetirementResult(
 		const FullEngineCoopSelfRetirementInbound& request,
 		const AdmissionSelfRetirementResultBytes& bytes) noexcept;
-	// How many bytes still wait for this player's connection; false without one.
-	// For what may just as well go later. Asking can close a broken connection.
-	bool pendingWriteBytes(const PeerIdentity& peerIdentity, std::size_t& bytes) noexcept;
 	bool sendToPeer(
 		const PeerIdentity& peerIdentity,
 		const char* messageName,
