@@ -75,6 +75,7 @@
 #include "CampaignDoorPolicy.h"
 #include "GameContext.h"
 #include "InterfaceItemImages.h"
+#include "SoldierTooltips.h"
 #include "Ja25_Tactical.h"
 #include "TacticalDoorUiAdapter.h"
 
@@ -122,7 +123,6 @@ INT32 HEIGHT_PROGRESSBAR, PROG_BAR_START_Y;
 
 // sevenfm
 extern BOOLEAN gfCannotGetThrough;			// will use it when showing red laser dot
-extern void SoldierTooltip(TacticalActor*);
 
 BOOLEAN	gfProgBarActive		= FALSE;
 UINT16		gubProgNumEnemies		= 0;
@@ -3852,6 +3852,8 @@ BOOLEAN DoorMenuActionAvailable( TacticalActor *pSoldier, UINT8 ubHandleCode, BO
 		return FALSE;
 	switch( ubHandleCode )
 	{
+		case HANDLE_DOOR_OPEN:
+			return EnoughPoints( pSoldier, GetAPsToOpenDoor( pSoldier ), APBPConstants[BP_OPEN_DOOR], FALSE );
 		case HANDLE_DOOR_UNLOCK:
 			return EnoughPoints( pSoldier, APBPConstants[AP_UNLOCK_DOOR], APBPConstants[BP_UNLOCK_DOOR], FALSE ) &&
 				!AM_AN_EPC( pSoldier ) && SoldierHasKey( pSoldier, ANYKEY );

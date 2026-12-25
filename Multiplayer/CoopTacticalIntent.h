@@ -269,7 +269,7 @@ struct CycleWeaponModeTacticalIntent
 };
 constexpr bool IsSupportedTacticalDoorAction(std::uint8_t action) noexcept
 {
-	return action == 2 || action == 3 || action == 4 || action == 6 || action == 7 || action == 8 || action == 9;
+	return action == 1 || action == 2 || action == 3 || action == 4 || action == 6 || action == 7 || action == 8 || action == 9;
 }
 
 inline constexpr std::uint8_t MaximumTacticalFirearmAimTime = 8;

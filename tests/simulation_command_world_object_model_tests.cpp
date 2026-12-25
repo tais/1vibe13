@@ -536,7 +536,7 @@ int main()
 		"a door-menu journal round trips every field under its append-only tag");
 	std::array<AuthoritativeDoorActionCommand, 6> invalidPicks;
 	invalidPicks.fill(pick);
-	invalidPicks[0].handleCode = 1;  // open is the open/close command
+	invalidPicks[0].handleCode = 10; // no such choice
 	invalidPicks[1].handleCode = 5;  // locking is not a menu choice
 	invalidPicks[2].expectedActorLevel = 1;
 	invalidPicks[3].expectedObjectFingerprint = TacticalWorldObjectNoExpectedFingerprint;

@@ -1,25 +1,24 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_DOOR_MENU_POLICY_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_DOOR_MENU_POLICY_H
 
+#include "FullEngineCoopClientBattleMenuPolicy.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
-// Stock's locked-door menu (Tactical/Interface.cpp InitDoorOpenMenu): what a
-// merc standing at a locked door can try. The client draws it as rows beside
-// the point the door was clicked and sends the chosen HANDLE_DOOR_* code as
-// the co-op door action; the authority proves the choice is available (keys,
-// kits, points), as stock's buttons do. Pure: geometry and hit testing only.
-inline constexpr std::size_t FullEngineCoopClientDoorMenuRows = 8;
+// Stock's locked-door menu (Tactical/Interface.cpp PopupDoorOpenMenu): what a
+// merc standing at a locked door can try. The client draws stock's panel over
+// the merc and sends the chosen HANDLE_DOOR_* code as the co-op door action;
+// the authority proves the choice is available (keys, kits, points), as
+// stock's buttons do. Pure: geometry and hit testing only.
+inline constexpr std::size_t FullEngineCoopClientDoorMenuRows = CoopBattleMenu::Buttons;
 inline constexpr std::uint8_t FullEngineCoopClientDoorMenuCancel = 0;
-// Stock's order: HANDLE_DOOR_UNLOCK, _CROWBAR, _LOCKPICK, _EXPLODE, _EXAMINE,
-// _FORCE, _UNTRAP, then Cancel.
+// Stock's buttons row by row: HANDLE_DOOR_OPEN, _UNLOCK, _CROWBAR; _EXAMINE,
+// Cancel, _LOCKPICK; _FORCE, _UNTRAP, _EXPLODE.
 inline constexpr std::array<std::uint8_t, FullEngineCoopClientDoorMenuRows>
-	FullEngineCoopClientDoorMenuActions{{6, 9, 3, 7, 2, 4, 8, FullEngineCoopClientDoorMenuCancel}};
-inline constexpr std::int32_t FullEngineCoopClientDoorMenuWidth = 150;
-inline constexpr std::int32_t FullEngineCoopClientDoorMenuRowHeight = 14;
-inline constexpr std::int32_t FullEngineCoopClientDoorMenuPadding = 2;
-inline constexpr std::size_t FullEngineCoopClientDoorMenuLabelUnits = 32;
+	FullEngineCoopClientDoorMenuActions{{1, 6, 9, 2, FullEngineCoopClientDoorMenuCancel, 3, 4, 8, 7}};
+inline constexpr std::size_t FullEngineCoopClientDoorMenuLabelUnits = 48;
 
 struct FullEngineCoopClientDoorMenuRect
 {
@@ -40,15 +39,13 @@ struct FullEngineCoopClientDoorMenuGeometry
 	std::array<FullEngineCoopClientDoorMenuRect, FullEngineCoopClientDoorMenuRows> rows{};
 };
 
-// The open menu as the tactical view draws it: the map view it stays inside,
-// where the door was clicked and each row's label (stock's localized button
-// text, UTF-16). Input hit-tests the same geometry.
+// The open menu as the tactical view draws it: the screen it stays inside, the
+// panel's corner and each button's tooltip (stock's localized text with the
+// points it costs, UTF-16). Input hit-tests the same geometry.
 struct FullEngineCoopClientDoorMenuView
 {
 	bool open = false;
 	std::int32_t doorGrid = -1;
-	std::int32_t viewLeft = 0;
-	std::int32_t viewTop = 0;
 	std::int32_t viewRight = 0;
 	std::int32_t viewBottom = 0;
 	std::int32_t anchorX = 0;
@@ -61,40 +58,33 @@ struct FullEngineCoopClientDoorMenuView
 	bool availabilityKnown = false;
 	std::array<bool, FullEngineCoopClientDoorMenuRows> disabled{};
 };
-// The stock row for a HANDLE_DOOR_* code is greyed when the authority's bits
-// (bit code - HANDLE_DOOR_EXAMINE) lack it; Cancel never is.
+// The stock button for a HANDLE_DOOR_* code is greyed when the authority's bits
+// (bit code - HANDLE_DOOR_EXAMINE) lack it. They leave out opening, which takes
+// nothing but points; Cancel never is grey.
 inline bool FullEngineCoopClientDoorMenuRowDisabled(std::uint8_t action, std::uint8_t availableBits) noexcept
 {
 	if (action == FullEngineCoopClientDoorMenuCancel || action < 2 || action > 9) return false;
 	return (availableBits & (1u << (action - 2))) == 0;
 }
-
-// The menu beside (anchorX, anchorY), kept inside the view [left, right) x
-// [top, bottom): to the right of the point unless that leaves the view, and
-// centred on it vertically. False when the view cannot hold the menu.
-inline bool BuildFullEngineCoopClientDoorMenuGeometry(std::int32_t viewLeft, std::int32_t viewTop,
-	std::int32_t viewRight, std::int32_t viewBottom, std::int32_t anchorX, std::int32_t anchorY,
-	FullEngineCoopClientDoorMenuGeometry& output) noexcept
+// Stock's EnoughPoints for opening: only a turn of the battle asks for points.
+inline bool FullEngineCoopClientDoorMenuOpenDisabled(bool turnBased, std::int32_t points, std::int32_t cost) noexcept
 {
-	constexpr std::int32_t width = FullEngineCoopClientDoorMenuWidth;
-	constexpr std::int32_t height = static_cast<std::int32_t>(FullEngineCoopClientDoorMenuRows) *
-		FullEngineCoopClientDoorMenuRowHeight + 2 * FullEngineCoopClientDoorMenuPadding;
-	if (viewRight - viewLeft < width || viewBottom - viewTop < height) return false;
-	std::int32_t left = anchorX + 12;
-	if (left + width > viewRight) left = anchorX - 12 - width;
-	if (left < viewLeft) left = viewLeft;
-	if (left + width > viewRight) left = viewRight - width;
-	std::int32_t top = anchorY - height / 2;
-	if (top < viewTop) top = viewTop;
-	if (top + height > viewBottom) top = viewBottom - height;
+	return turnBased && points < cost;
+}
+
+// Stock's panel with its corner at (anchorX, anchorY), kept inside the screen
+// [0, viewRight) x [0, viewBottom). False when the screen cannot hold it.
+inline bool BuildFullEngineCoopClientDoorMenuGeometry(std::int32_t viewRight, std::int32_t viewBottom,
+	std::int32_t anchorX, std::int32_t anchorY, FullEngineCoopClientDoorMenuGeometry& output) noexcept
+{
+	if (viewRight < CoopBattleMenu::PanelWidth || viewBottom < CoopBattleMenu::PanelHeight) return false;
+	const CoopBattleMenu::Place panel = CoopBattleMenu::KeepPanelInView(anchorX, anchorY, viewRight, viewBottom);
 	FullEngineCoopClientDoorMenuGeometry candidate;
-	candidate.box = {left, top, left + width, top + height};
+	candidate.box = {panel.x, panel.y, panel.x + CoopBattleMenu::PanelWidth, panel.y + CoopBattleMenu::PanelHeight};
 	for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
 	{
-		const std::int32_t rowTop = top + FullEngineCoopClientDoorMenuPadding +
-			static_cast<std::int32_t>(row) * FullEngineCoopClientDoorMenuRowHeight;
-		candidate.rows[row] = {left + FullEngineCoopClientDoorMenuPadding, rowTop,
-			left + width - FullEngineCoopClientDoorMenuPadding, rowTop + FullEngineCoopClientDoorMenuRowHeight};
+		const CoopBattleMenu::Place button = CoopBattleMenu::ButtonPlace(panel, row);
+		candidate.rows[row] = {button.x, button.y, button.x + CoopBattleMenu::ButtonStep, button.y + CoopBattleMenu::ButtonStep};
 	}
 	output = candidate;
 	return true;
@@ -103,12 +93,12 @@ inline bool BuildFullEngineCoopClientDoorMenuGeometry(std::int32_t viewLeft, std
 inline bool BuildFullEngineCoopClientDoorMenuGeometry(const FullEngineCoopClientDoorMenuView& menu,
 	FullEngineCoopClientDoorMenuGeometry& output) noexcept
 {
-	return menu.open && BuildFullEngineCoopClientDoorMenuGeometry(menu.viewLeft, menu.viewTop, menu.viewRight,
-		menu.viewBottom, menu.anchorX, menu.anchorY, output);
+	return menu.open && BuildFullEngineCoopClientDoorMenuGeometry(menu.viewRight, menu.viewBottom, menu.anchorX,
+		menu.anchorY, output);
 }
 
-// The row under (x, y): its action (Cancel is 0) and true. False outside the
-// rows; `inside` tells whether the point is still on the menu's box.
+// The button under (x, y): its action (Cancel is 0) and true. False beside the
+// buttons; `inside` tells whether the point is still on the menu's panel.
 inline bool HitTestFullEngineCoopClientDoorMenu(const FullEngineCoopClientDoorMenuGeometry& geometry,
 	std::int32_t x, std::int32_t y, std::uint8_t& action, bool& inside) noexcept
 {

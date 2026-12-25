@@ -5014,14 +5014,16 @@ require_ordered_fragments(coop_presentation_runtime_source
   "view.state.revision != composition.host.materializedRevision());"
   "composition.result = composition.host.synchronize(")
 
-# Merc assignments: only on the strategic map (stock setters rebuild squads and
-# movement groups), only through the stock gates and setters, and the server
-# re-evaluates idle mercs as the map screen would. The shared policy admits the
-# action only in the worldless strategic phase.
+# Merc assignments: the map's only with no sector loaded (stock setters rebuild
+# squads and movement groups), a won sector's own menu only for a merc in it,
+# always through the stock gates and setters, and the server re-evaluates idle
+# mercs as the map screen would. The shared policy admits the map's action only
+# in the worldless strategic phase.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAssignment.cpp" coop_assignment_source)
 require_ordered_fragments(coop_assignment_source
-  "Assignments must run worldless through the stock gates and setters"
-  "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
+  "Assignments must run through the stock gates and setters: the map's worldless, a loaded sector's only for who stands in it"
+  "if (IsJa2TacticalWorldLoaded() != inSector) return Code::WorldLoaded;"
+  "(inSector && !merc->roster().inSector()))"
   "if (merc->deployment().isBetweenSectors()) return Code::BetweenSectors;"
   "ReEvaluateEveryonesNothingToDo();"
   "CanCharacterSquad(merc, squad) != CHARACTER_CAN_JOIN_SQUAD"
@@ -6865,7 +6867,7 @@ require_ordered_fragments(coop_damage_passive_ui_source
   "The passive overlay must draw the damage numbers over the view only"
   "bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,"
   "run.clip = {0, 0, layout.screenWidth, layout.panel.top};"
-  "!PrepareDamageNumbers(model, layout, preparedDamage) ||"
+  "!PrepareDamageNumbers(model, layout, preparedDamage))"
   "RenderDamageNumbers(preparedDamage,")
 
 # 10.8 (first slice): an aimed shot's chance and cost before it is fired. The
@@ -7106,7 +7108,7 @@ require_ordered_fragments(coop_stock_mouse_controller_source
 # click on a door the selected merc stands at opens it or closes it; the
 # server answers an open at a locked door with DoorLocked (only when one of
 # stock's menu actions can be prepared there), and the client opens stock's
-# door menu beside the click; a row sends that HANDLE_DOOR_* action, a click
+# door menu over the merc; a button sends that HANDLE_DOOR_* action, a click
 # off the menu, a right-click or Esc closes it. The door cursor shows over a
 # door the merc can use; the plain arrow over the open menu.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_door_screen_source)
@@ -7169,17 +7171,32 @@ require_ordered_fragments(coop_door_walk_up_path_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientDoorMenuPolicy.h" coop_stock_door_policy_source)
 require_ordered_fragments(coop_stock_door_policy_source
   "The door menu must list stock's locked-door actions and share one geometry for drawing and clicks"
-  "FullEngineCoopClientDoorMenuActions{{6, 9, 3, 7, 2, 4, 8, FullEngineCoopClientDoorMenuCancel}};"
-  "inline bool BuildFullEngineCoopClientDoorMenuGeometry(std::int32_t viewLeft, std::int32_t viewTop,"
-  "if (left + width > viewRight) left = anchorX - 12 - width;"
+  "FullEngineCoopClientDoorMenuActions{{1, 6, 9, 2, FullEngineCoopClientDoorMenuCancel, 3, 4, 8, 7}};"
+  "inline bool BuildFullEngineCoopClientDoorMenuGeometry(std::int32_t viewRight, std::int32_t viewBottom,"
+  "CoopBattleMenu::KeepPanelInView(anchorX, anchorY, viewRight, viewBottom);"
   "inline bool HitTestFullEngineCoopClientDoorMenu(const FullEngineCoopClientDoorMenuGeometry& geometry,")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_stock_door_passive_ui_source)
-require_ordered_fragments(coop_stock_door_passive_ui_source
-  "The passive overlay must draw stock's door menu from the shared geometry"
-  "bool PrepareDoorMenu(const FullEngineCoopClientPassiveUiModel& model,"
-  "if (!BuildFullEngineCoopClientDoorMenuGeometry(menu, geometry) || !gfFontsInit ||"
-  "!PrepareDoorMenu(model, layout, preparedDoorMenu))"
-  "RenderDoorMenu(preparedDoorMenu,")
+# Stock's menus over the battle (Interface.cpp, PopupMovementMenu, PopupDoorOpenMenu and
+# RenderArrows): stock's own pictures, from the geometry the clicks use. The right button
+# opens a menu when it is held, and letting it go then is no click; the menus take their
+# events before the battle does.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleMenus.cpp" coop_battle_menus_client_source)
+require_ordered_fragments(coop_battle_menus_client_source
+  "The battle menus must be drawn with stock's pictures from the geometry the clicks use"
+  "DrawSoldierTooltip(Person.text.c_str());"
+  "LoadPicture(\"INTERFACE\\\\newicons3.sti\", Icons) && LoadPicture(\"INTERFACE\\\\door_op2.sti\", DoorIcons) &&"
+  "if (ActionGreyed(entry, hand, CoopClientBattleMenuMerc(MenuMerc))) break;"
+  "BuildFullEngineCoopClientDoorMenuGeometry(view.door, geometry) && PicturesReady();")
+require_ordered_fragments(coop_stock_door_screen_source
+  "The co-op tactical Screen must open stock's battle menus on a held right button and let them take their events first"
+  "void RefreshBattleMenus(const FullEngineCoopClientPresentationView& presentation,"
+  "!RightHold.held(FullEngineCoopClientMessageClock())) return;"
+  "if (merc != nullptr && OpenSectorAssign(merc->id)) return;"
+  "OpenCoopClientActionMenu(Controller.selectedActor(),"
+  "RightHold.refuse();"
+  "if (event.usEvent == RIGHT_BUTTON_UP && !RightHold.release()) return true;"
+  "if (HandleTalkPanelInput(event, view))"
+  "if (HandleBattleMenuInput(event, presentation, view))"
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp" coop_stock_door_feedback_source)
 require_ordered_fragments(coop_stock_door_feedback_source
   "The client's command line must know every receipt reason the protocol can send"
@@ -7576,7 +7593,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (ItemWalk.update(seen, now))"
   "ItemWalk.sent(Submit(Controller.pickUpAtFeet(view, ItemWalk.grid()), view), now);"
   "if (Controller.itemsNearby(view, loot) &&"
-  "(Controller.itemsOnFurniture(view, loot) || ItemHover.handOver(presentation.state.worldGeneration, loot)))"
+  "(hand || Controller.itemsOnFurniture(view, loot) ||"
+  "ItemHover.handOver(presentation.state.worldGeneration, loot)))"
   "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
   "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
   "(void)Submit(Controller.pickUpAtFeet(view, loot), view);"
@@ -10134,7 +10152,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, AttackOwn };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10372,7 +10390,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, AttackOwn };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"

@@ -1355,8 +1355,8 @@ void TestDoorSelectionProducesExactInverseIntent()
 	CHECK(!snapshot.findDoor(1000)->open,
 		"door selection never speculates into the passive replica");
 	CHECK(controller.beginDoorSelection(view) && controller.selectedDoorBaseGrid() == 1000 &&
-		!controller.submitDoorAction(view, 1) && controller.selectingDoor(),
-		"open is not a locked-door menu choice");
+		!controller.submitDoorAction(view, 5) && controller.selectingDoor(),
+		"locking is not a locked-door menu choice");
 	const FullEngineCoopClientIntentRequest pick = controller.submitDoorAction(view, 3);
 	const auto* action = std::get_if<CoopSession::DoorActionTacticalIntent>(&pick.payload);
 	CHECK(pick && pick.actor == (TacticalEntityId{1, 1}) && action && action->baseGrid == 1000 &&

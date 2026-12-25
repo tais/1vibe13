@@ -77,6 +77,7 @@ struct FullEngineCoopClientCursorInput
 	bool overExitGrid = false;     // an exit tile of the loaded map (11.5)
 	bool lookCursor = false;       // stock's look cursor (L) is up (11.7)
 	bool talkCursor = false;       // stock's talk cursor (the panel's Talk button) is up
+	bool handCursor = false;       // stock's hand cursor (the hand of its right-button menu) is up
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
 	bool handOverItems = false;    // stock's hand over a pool farther away, once the mouse rested there (11.23)
 	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
@@ -113,7 +114,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).
 	if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&
 		!input.throwTargeting && !input.lookCursor && !input.talkCursor && !input.selectingDoor && !input.selectingFirstAid &&
-		!input.enteringDestination && input.hasSelection)
+		!input.handCursor && !input.enteringDestination && input.hasSelection)
 	{
 		const int side = static_cast<int>(input.edge) - static_cast<int>(FullEngineCoopClientEdge::North);
 		const Cursor first = !input.edgeAllowed ? Cursor::NoExitNorth
@@ -128,6 +129,9 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.selectingDoor) return Cursor::Normal;
 	if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
+	// Stock's hand mode: the OK hand over what the merc can use, else the plain one.
+	if (input.handCursor)
+		return input.overItemsAtFeet || input.handOverItems || input.overUsableDoor ? Cursor::PickupCombat : Cursor::Pickup;
 	// Stock looks for items before interactive tiles such as doors.
 	if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;
 	// The hand mode over a pool farther away shows stock's OK hand (UIHandleHCOnTerrain).

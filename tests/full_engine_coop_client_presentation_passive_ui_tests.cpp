@@ -1614,62 +1614,8 @@ void TestRosterGeometryAndPaddedRasterBounds()
 }
 }
 
-void TestDoorMenuGeometryStaysInTheViewAndHitsRows()
-{
-	FullEngineCoopClientDoorMenuGeometry geometry;
-	CHECK(BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 1366, 648, 683, 300, geometry) &&
-		geometry.box.left == 695 && geometry.box.right - geometry.box.left == FullEngineCoopClientDoorMenuWidth &&
-		geometry.box.top < 300 && geometry.box.bottom > 300,
-		"stock's door menu opens beside the click, centred on it");
-	std::uint8_t action = 99;
-	bool inside = false;
-	const FullEngineCoopClientDoorMenuRect lockpick = geometry.rows[2];
-	CHECK(HitTestFullEngineCoopClientDoorMenu(geometry, lockpick.left + 3, lockpick.top + 3, action, inside) &&
-		action == 3 && inside, "the third row is stock's Lockpick");
-	const FullEngineCoopClientDoorMenuRect cancel = geometry.rows[7];
-	CHECK(HitTestFullEngineCoopClientDoorMenu(geometry, cancel.left, cancel.bottom - 1, action, inside) &&
-		action == FullEngineCoopClientDoorMenuCancel, "the last row cancels");
-	CHECK(!HitTestFullEngineCoopClientDoorMenu(geometry, geometry.box.left - 1, lockpick.top + 3, action, inside) &&
-		!inside, "a click beside the menu is off it");
-	CHECK(!HitTestFullEngineCoopClientDoorMenu(geometry, geometry.box.left, geometry.box.top, action, inside) &&
-		inside, "the border belongs to the menu but sends nothing");
-	CHECK(BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 1366, 648, 1360, 640, geometry) &&
-		geometry.box.right == 1348 && geometry.box.bottom == 648,
-		"near the view's corner it opens to the left and stays inside");
-	CHECK(BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 1366, 648, 2, 2, geometry) &&
-		geometry.box.left == 14 && geometry.box.top == 0, "near the top it stays inside");
-	CHECK(!BuildFullEngineCoopClientDoorMenuGeometry(0, 0, 100, 648, 50, 50, geometry),
-		"a view narrower than the menu has none");
-	FullEngineCoopClientDoorMenuView closed;
-	CHECK(!BuildFullEngineCoopClientDoorMenuGeometry(closed, geometry), "a closed menu has no geometry");
-	for (std::size_t row = 0; row + 1 < FullEngineCoopClientDoorMenuRows; ++row)
-		CHECK(CoopSession::IsSupportedTacticalDoorAction(FullEngineCoopClientDoorMenuActions[row]),
-			"every row but Cancel sends a co-op door action");
-}
-
-// 11.22: stock greys the door-menu buttons the merc cannot use: a row's
-// HANDLE_DOOR_* code is greyed when the authority's bit (code - EXAMINE) is
-// clear; Cancel never is.
-void TestDoorMenuRowsGreyWhatTheMercCannotTry()
-{
-	const std::uint8_t lockpickOnly = static_cast<std::uint8_t>(1u << (3 - 2));
-	bool rows = true;
-	for (std::size_t row = 0; row < FullEngineCoopClientDoorMenuRows; ++row)
-	{
-		const std::uint8_t action = FullEngineCoopClientDoorMenuActions[row];
-		const bool expected = action != FullEngineCoopClientDoorMenuCancel && action != 3;
-		rows = rows && FullEngineCoopClientDoorMenuRowDisabled(action, lockpickOnly) == expected;
-	}
-	CHECK(rows, "with only a locksmith kit, every row but Lockpick and Cancel is greyed");
-	CHECK(!FullEngineCoopClientDoorMenuRowDisabled(9, 0xff) && FullEngineCoopClientDoorMenuRowDisabled(9, 0x7f) &&
-		!FullEngineCoopClientDoorMenuRowDisabled(FullEngineCoopClientDoorMenuCancel, 0),
-		"the crowbar is the top bit; Cancel is never greyed");
-}
-
 int main()
 {
-	TestDoorMenuRowsGreyWhatTheMercCannotTry();
-	TestDoorMenuGeometryStaysInTheViewAndHitsRows();
 	TestTurnBannerFollowsTheReplicatedTurn();
 	TestExactAssetsAndBounds();
 	TestOwnedModelMembershipAndRefresh();
