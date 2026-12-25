@@ -4,7 +4,7 @@
 #include "TacticalWorldAdapter.h"
 #include "SoldierRepository.h"
 #include "BattleEventObserver.h"
-#include "bullets.h"
+#include "Bullets.h"
 #include "Explosion Control.h"
 #include "GameSettings.h"
 #include "Grid Direction.h"
@@ -18,6 +18,7 @@
 #include "soundman.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "Tile Animation.h"
+#include "tiledef.h"
 #include "worlddef.h"
 
 #include <Multiplayer/CoopBattleEvents.h>

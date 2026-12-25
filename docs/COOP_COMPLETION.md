@@ -14319,3 +14319,29 @@ but not yet run again.
 Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`, `full_engine_coop_tactical_server`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
+
+## Battle events: what is heard and seen for a moment
+
+Everything a battle shows and is over at once travels as one short event: shots and their light, bullets and thrown things
+on their way, hits, blood, explosions, sounds and voices, the circles that point at somebody, camera jumps and the damage
+numbers. What an event did to the world travels in the world itself, as before; an event changes nothing.
+
+- **On the server** stock's own entry points tell one listener (`Utils/BattleEventObserver.h`) what they start: every way to
+  start a sound, `CreateAnimationTile`, the bullets, the physics objects, the muzzle light, the locators, `LocateSoldier`,
+  `SlideTo` and their kin, and every place that sets a damage number. Without a listener, as in single player, nothing
+  changes. `Ja2/DedicatedCoopBattleEvents.cpp` listens and takes notes; it settles them when the pages are written.
+- **Who gets what**: a merc of the team must see the tile (`SoldierTo3DLocationLineOfSightTest`) for a picture, except for an
+  explosion, which stock shows everybody. A sound is always heard, but one from an unseen place comes from the middle of a
+  square of twelve tiles: a direction, as stock gives it, never a place. An unseen shooter's bullet appears where it comes
+  into view. Whose voice an unseen one is stays unknown. A camera jump to one player's merc goes to that player only.
+- **The pages** (`Multiplayer/CoopBattleEvents.h`): a ring of 48 blocks of 64 events, kept for ten seconds, and a head that
+  tells a computer that comes in where to begin. So nothing old is played after a new connection.
+- **On the client** `Multiplayer/CoopBattleEventPlayer.h` plays each event once, 150 ms late, in the rhythm in which the
+  server saw it. `Ja2/CoopClientBattleEvents.cpp` draws them with stock's pictures as guests on the drawn world, without the
+  settings of a tile animation that hurt or set off something, and takes them away again. The light of a shot or explosion
+  keeps the shades it covers and puts them back (`LightShowFlashesForStaticPresentation`).
+- People walk between two snapshots instead of jumping (`Ja2/FullEngineCoopClientWalkPolicy.h`), and a door swings from one
+  picture to the other.
+
+Tests: `coop_battle_events`, `full_engine_coop_client_presentation_interaction`, `static_presentation_world_lifecycle` (the
+drawn world is the same before and after the effects).
