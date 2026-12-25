@@ -245,8 +245,18 @@ void Connection()
 	view.player[0] = 1;
 	TransportPeer transport;
 	transport.value = 1234;
-	server->publish(view, transport, 9, 100, chapters, [](const std::uint8_t*, std::size_t) { return true; });
-	CHECK(seenConnection == 1234, "a chapter knows the connection");
+	const auto publish = [&] {
+		server->publish(view, transport, 9, 100, chapters, [](const std::uint8_t*, std::size_t) { return true; });
+		return seenConnection;
+	};
+	const std::uint64_t first = publish();
+	CHECK(first && publish() == first, "a chapter knows the connection");
+	transport.value = 77;
+	const std::uint64_t second = publish();
+	CHECK(second > first, "another one is another");
+	// The listener started again and gave the next connection the number of the last.
+	server->linesGone();
+	CHECK(publish() > second, "also with the same number");
 }
 }
 

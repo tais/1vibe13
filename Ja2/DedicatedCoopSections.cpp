@@ -4,6 +4,7 @@
 
 #include <Multiplayer/CoopCampaignSections.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -37,7 +38,7 @@ struct Stream
 	std::array<std::uint64_t, CoopCampaignSectionCount> readAt{};
 	std::array<bool, CoopCampaignSectionCount> complained{};
 	bool touched = true;
-	struct Seat { PeerIdentity player{}; CoopCampaignSectionSeat seat; };
+	struct Seat { PeerIdentity player{}; CoopCampaignSectionSeat seat; std::uint64_t usedAt = 0; };
 	std::array<Seat, MaximumAuthorityPeers> seats{};
 };
 
@@ -56,13 +57,19 @@ std::uint64_t Now()
 
 CoopCampaignSectionSeat* SeatFor(Stream& stream, const PeerIdentity& player)
 {
-	const PeerIdentity nobody{};
-	if (player == nobody) return nullptr;
-	for (Stream::Seat& seat : stream.seats)
-		if (seat.player == player) return &seat.seat;
-	for (Stream::Seat& seat : stream.seats)
-		if (seat.player == nobody) { seat.player = player; return &seat.seat; }
-	return nullptr;
+	if (player == PeerIdentity{}) return nullptr;
+	auto found = std::find_if(stream.seats.begin(), stream.seats.end(),
+		[&](const Stream::Seat& seat) { return seat.player == player; });
+	if (found == stream.seats.end())
+	{
+		// The place of who has been away longest: whoever is here writes in every frame.
+		found = std::min_element(stream.seats.begin(), stream.seats.end(),
+			[](const Stream::Seat& left, const Stream::Seat& right) { return left.usedAt < right.usedAt; });
+		*found = {};
+		found->player = player;
+	}
+	found->usedAt = Now();
+	return &found->seat;
 }
 
 void Read(Stream& stream, std::size_t which, std::uint64_t now)

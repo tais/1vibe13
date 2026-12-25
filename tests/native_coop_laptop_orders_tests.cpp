@@ -45,6 +45,7 @@
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorLifecycle.h"
+#include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "vobject.h"
 #include "World Tile Map.h"
