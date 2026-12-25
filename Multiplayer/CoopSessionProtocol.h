@@ -67,7 +67,10 @@ enum class AdmissionRejectReason : std::uint16_t
 	TokenIssuanceFailed = 15,
 	CredentialRetired = 16,
 	CredentialRetirementPending = 17,
-	PlayerAlreadyConnected = 18
+	PlayerAlreadyConnected = 18,
+	// Sent to somebody who is in the game: their seat went to another computer
+	// that holds the same folder. It is the last thing they hear.
+	PlaysFromElsewhere = 19
 };
 
 struct AdmissionResponse

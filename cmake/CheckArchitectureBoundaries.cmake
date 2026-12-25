@@ -17232,6 +17232,7 @@ require_ordered_fragments(dedicated_live_listener_admission_slice
   "ingress_.handleAdmission("
   "message.sender, message.data, message.size)"
   "if (result.displacedTransport)"
+  "elsewhere.rejectReason = AdmissionRejectReason::PlaysFromElsewhere;"
   "closeConnection(result.displacedTransport, true)"
   "state = findConnection(message.sender)"
   "const bool offerCredentialAbandon ="

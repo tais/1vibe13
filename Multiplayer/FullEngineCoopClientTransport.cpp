@@ -616,6 +616,7 @@ void FullEngineCoopClientTransport::handleEvent(
 					FullEngineCoopClientTransportFailure::UnexpectedConnection);
 				return;
 			}
+			hearWhyTheServerHungUp();
 			failTransport(
 				FullEngineCoopClientTransportFailure::ConnectionLost);
 			return;
@@ -628,6 +629,21 @@ void FullEngineCoopClientTransport::handleEvent(
 			failTransport(
 				FullEngineCoopClientTransportFailure::UnexpectedTransportEvent);
 			return;
+	}
+}
+
+// The words and the end of the connection arrive together, and the end is handled
+// first. Everything else in the queue is void without a server.
+void FullEngineCoopClientTransport::hearWhyTheServerHungUp() noexcept
+{
+	if (closePending_ || !inbound_ || client_ == nullptr || !client_->seated()) return;
+	for (std::size_t index = 0; index != inboundCount_; ++index)
+	{
+		const InboundMessage& message = inbound_[(inboundHead_ + index) %
+			MaximumFullEngineCoopClientInboundMessages];
+		if (message.kind != InboundKind::AdmissionResponse || message.sender != server_) continue;
+		(void)client_->receiveAdmissionResponse(message.bytes.data(), message.size);
+		return;
 	}
 }
 

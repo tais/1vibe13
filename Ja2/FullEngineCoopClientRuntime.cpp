@@ -232,6 +232,8 @@ const char* AdmissionRejectReasonName(
 		case Reason::CredentialRetirementPending: return "credential retirement pending";
 		case Reason::PlayerAlreadyConnected:
 			return "this player is already in the game; every player needs a co-op folder of their own";
+		case Reason::PlaysFromElsewhere:
+			return "this player goes on playing from another computer; every player needs a co-op folder of their own";
 	}
 	return "unknown admission rejection";
 }

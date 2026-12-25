@@ -210,6 +210,8 @@ private:
 		CampaignReject
 	};
 
+	// The server's last words to somebody in the game, if they lie in the queue.
+	void hearWhyTheServerHungUp() noexcept;
 	struct InboundMessage
 	{
 		InboundKind kind = InboundKind::ServerHello;

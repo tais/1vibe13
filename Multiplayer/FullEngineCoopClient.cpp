@@ -280,6 +280,19 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 {
 	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_)
 		return FullEngineCoopClientResult::InvalidState;
+	if (seated())
+	{
+		// Another computer with this folder took the seat. Coming back would only
+		// take it from them again, so this is final.
+		AdmissionResponse words;
+		if (bytes == nullptr || DecodeAdmissionResponse(bytes, size, words) != DecodeResult::Ok ||
+			words.rejectReason != AdmissionRejectReason::PlaysFromElsewhere ||
+			words.sessionEpoch != sessionEpoch_ || words.peerIdentity != peerIdentity_)
+			return FullEngineCoopClientResult::InvalidState;
+		const auto result = fail(FullEngineCoopClientResult::AdmissionRejected);
+		lastAdmissionRejectReason_ = words.rejectReason;
+		return result;
+	}
 	if (state_ != FullEngineCoopClientState::Admission)
 		return FullEngineCoopClientResult::InvalidState;
 	if (bytes == nullptr || size > configuration_.maximumInboundWireBytes)

@@ -2238,6 +2238,11 @@ void TestReconnectDisplacesLiveTransport()
 	CHECK(PumpManyUntil(listener, {&first, &second}, [&] {
 		return second.response.count == 1 && first.events.disconnected;
 	}), "reconnect response closes and displaces the old live transport");
+	AdmissionResponse elsewhere;
+	CHECK(first.response.count == 2 && DecodeLatestResponse(first, elsewhere) &&
+		elsewhere.rejectReason == AdmissionRejectReason::PlaysFromElsewhere &&
+		elsewhere.peerIdentity == credential.peerIdentity && elsewhere.sessionEpoch == credential.sessionEpoch,
+		"whoever loses the seat to another computer hears why before the connection ends");
 	AdmissionResponse secondResponse;
 	CHECK(DecodeLatestResponse(second, secondResponse) &&
 		secondResponse.admitted() &&

@@ -1253,6 +1253,24 @@ void TestExplicitCredentialAbandonRetry()
 
 	{
 		Harness harness;
+		ReachBaseline(harness, configuration, 425, oldPeer, oldToken);
+		const auto other = ResponseBytes(425, Identity(0x70), oldToken, AdmissionRejectReason::PlaysFromElsewhere);
+		const auto old = ResponseBytes(424, oldPeer, oldToken, AdmissionRejectReason::PlaysFromElsewhere);
+		const auto wrong = ResponseBytes(425, oldPeer, oldToken, AdmissionRejectReason::PlayerAlreadyConnected);
+		for (const auto* bytes : {&other, &old, &wrong})
+			CHECK(harness.client.receiveAdmissionResponse(bytes->data(), bytes->size()) ==
+				FullEngineCoopClientResult::InvalidState && harness.client.seated(),
+				"only the exact words about this player's own seat end a game that is on");
+		const auto elsewhere = ResponseBytes(425, oldPeer, oldToken, AdmissionRejectReason::PlaysFromElsewhere);
+		CHECK(harness.client.receiveAdmissionResponse(elsewhere.data(), elsewhere.size()) ==
+				FullEngineCoopClientResult::AdmissionRejected &&
+			harness.client.state() == FullEngineCoopClientState::Failed &&
+			harness.client.lastAdmissionRejectReason() == AdmissionRejectReason::PlaysFromElsewhere,
+			"a player whose seat went to another computer stays away and can say why");
+	}
+
+	{
+		Harness harness;
 		ReachBaseline(harness, configuration, 426, oldPeer, oldToken);
 		harness.client.transportDisconnected();
 		harness.wire.messages.clear();

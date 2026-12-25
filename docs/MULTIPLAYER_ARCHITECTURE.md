@@ -286,7 +286,9 @@ of another campaign never sees it.
   key again when the seat is empty. A retired identity stays retired for the
   epoch.
 - The reconnect credential of the running session does move the connection. A
-  folder copied during that session holds it too.
+  folder copied during that session holds it too. The client that loses its seat
+  hears `PlaysFromElsewhere` before the connection ends and does not come back:
+  otherwise two computers would put each other out without end.
 - Without a key (all zero) a player is new, as before.
 
 The campaign save carries `OWNR`, an optional section
