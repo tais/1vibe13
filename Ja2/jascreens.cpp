@@ -489,6 +489,7 @@ UINT32 InitScreenHandle(void)
 					gfProgramIsRunning = FALSE;
 					return ERROR_SCREEN;
 				}
+				PrintDedicatedCoopCampaignSettings();
 				SetLaptopExitScreen(MAP_SCREEN);
 				SetPendingNewScreen(MAP_SCREEN);
 			}

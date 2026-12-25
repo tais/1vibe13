@@ -182,8 +182,10 @@ private:
 };
 
 // A peer's own record of the lines it received, oldest first, each with the
-// time it arrived on the caller's clock (for fading, as stock ages its lines).
-inline constexpr std::size_t CoopMessageHistoryLines = 32;
+// time it arrived on the caller's clock (for fading, as stock ages its lines). Enough
+// that V (the campaign's settings, some 30 lines), pressed twice, leaves the server's
+// last lines standing; stock's own list has 256.
+inline constexpr std::size_t CoopMessageHistoryLines = 96;
 
 struct CoopMessageHistoryEntry
 {

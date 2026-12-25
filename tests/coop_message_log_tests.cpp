@@ -1,4 +1,5 @@
 #include "CoopMessageLog.h"
+#include "CoopCampaignStart.h"
 #include "Ja2/FullEngineCoopClientMessageLogPolicy.h"
 #include <cstdio>
 #include <string>
@@ -101,9 +102,9 @@ void History()
 	CoopMessageHistory late;
 	CHECK(late.merge(ledger.value(), 50) == 8 && late.missed() == 0 && late.at(0).sequence == 15,
 		"a late joiner's first window misses nothing");
-	for (int i = 0; i < 40; ++i) { ledger.append(Line(u"long")); history.merge(ledger.value(), 500); }
-	CHECK(history.size() == CoopMessageHistoryLines && history.lastSequence() == 62 &&
-		history.at(0).sequence == 62 - CoopMessageHistoryLines + 1, "the history keeps its newest lines");
+	for (std::size_t i = 0; i < CoopMessageHistoryLines + 8; ++i) { ledger.append(Line(u"long")); history.merge(ledger.value(), 500); }
+	CHECK(history.size() == CoopMessageHistoryLines && history.lastSequence() == 22 + CoopMessageHistoryLines + 8 &&
+		history.at(0).sequence == history.lastSequence() - CoopMessageHistoryLines + 1, "the history keeps its newest lines");
 	CoopMessageLogLedger next;
 	next.beginSession(6); next.append(Line(u"new server"));
 	CHECK(history.merge(next.value(), 600) == 1 && history.size() == 1 && history.sessionEpoch() == 6 &&
@@ -193,6 +194,10 @@ void OwnLines()
 		history.changes() == before + 2, "the server's next line follows it and nothing is missed");
 	const auto view = SelectFullEngineCoopClientMessageView(history, 4000);
 	CHECK(view.count == 3 && view.lines[1].text[0] == u'o', "in a sector it shows with the others");
+	// Once is what V prints at most.
+	for (int twice = 0; twice < 2; ++twice)
+		for (std::size_t i = 0; i < MaximumCoopCampaignSettingsLines; ++i) history.addOwn(Line(u"settings"), 4500);
+	CHECK(history.at(0).sequence == 1 && history.at(2).sequence == 2, "V, pressed twice, takes away none of the server's lines");
 	for (std::size_t i = 0; i < CoopMessageHistoryLines; ++i) history.addOwn(Line(u"more"), 5000);
 	CHECK(history.size() == CoopMessageHistoryLines && history.at(0).receivedAt == 5000, "the oldest line makes room");
 }

@@ -1571,6 +1571,25 @@ struct DedicatedCoopRuntime::Impl
 			std::find(current.begin(), current.begin() + currentCount, peer) != current.begin() + currentCount;
 	}
 
+	// Who chooses the first team together: also a teammate whose game is still loading the
+	// campaign, or the other player would land without them. A game that cannot join this
+	// campaign is not waited for.
+	std::vector<CoopSession::PeerIdentity> playersAtTheTable() const
+	{
+		using Phase = CoopSession::FullEngineCoopCampaignSyncPeerPhase;
+		std::array<CoopSession::FullEngineCoopAuthenticatedPeer, CoopSession::MaximumAuthorityPeers> here{};
+		const std::size_t count = tactical->listener.authenticatedPeers(here);
+		std::vector<CoopSession::PeerIdentity> players;
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			CoopSession::FullEngineCoopCampaignSyncPeerDiagnostics sync;
+			if (tactical->campaignSync && tactical->campaignSync->peerDiagnostics(here[i].peerIdentity, sync) &&
+				(sync.phase == Phase::RejectPending || sync.phase == Phase::Rejected || sync.phase == Phase::Failed)) continue;
+			players.push_back(here[i].peerIdentity);
+		}
+		return players;
+	}
+
 	// The first team is still being chosen. True once everybody who is here wants
 	// to land; the launch itself is the one the four starters always had.
 	bool firstTeamLands(Clock::time_point now)
@@ -1580,11 +1599,10 @@ struct DedicatedCoopRuntime::Impl
 			EndDedicatedCoopCampaignStart();
 			return false;
 		}
-		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
-		const std::size_t count = tactical->server.campaignReadyPeers(ready);
-		ObserveDedicatedCoopCampaignStart(std::vector<CoopSession::PeerIdentity>(ready.begin(), ready.begin() + count), CountDedicatedCoopFirstTeam(),
+		ObserveDedicatedCoopCampaignStart(playersAtTheTable(), CountDedicatedCoopFirstTeam(),
 			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()));
-		return count != 0 && worldlessStrategicTimeControl() && !selfRetirementActive && DedicatedCoopFirstTeamLands();
+		return campaignReadyPeerCount() != 0 && worldlessStrategicTimeControl() && !selfRetirementActive &&
+			DedicatedCoopFirstTeamLands();
 	}
 
 	void pauseStrategicTimeWithoutLeader() noexcept
