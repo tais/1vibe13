@@ -2477,6 +2477,8 @@ std::uint64_t SpreadHeldSince = 0;
 void BeginSpread(const FullEngineCoopClientPresentationView& presentation,
 	const FullEngineCoopClientControllerView& view) noexcept
 {
+	// A drag whose button came up unseen does not go on with this one.
+	Controller.cancelSpread();
 	const std::int32_t grid = GridUnderMouse();
 	if (Controller.actionCursor() != ActionCursor::Fire || grid < 0 ||
 		(TurnBasedCombat(presentation) && !Controller.attackLocked()))
@@ -2503,6 +2505,8 @@ bool ReleaseSpread(FullEngineCoopClientControllerView& view, bool overWorld) noe
 	}
 	const FullEngineCoopClientPresentationShotPreview preview = CurrentShotPreview();
 	(void)Submit(Controller.submitSpread(view, preview.ready ? preview.rounds : std::uint8_t{0}), view);
+	// Also when nothing could be ordered: the button is up.
+	Controller.cancelSpread();
 	return true;
 }
 
@@ -7787,6 +7791,9 @@ void HandleFullEngineCoopClientInput() noexcept
 		if (Controller.selectActor(view, TalkPanelGiveMerc)) (void)Controller.openInventory(view);
 		TalkPanelGiveMerc = {};
 	}
+	// Whatever takes the mouse away from the sector ends a drag: the button would
+	// come up there, and the spread would wait for the next click.
+	if (talking || TacticalBoxShown() || Controller.inventoryOpen() || Controller.selectingDoor()) Controller.cancelSpread();
 	// The mouse over an enemy picks the action cursor and locks the gun before
 	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
 	if (!talking) RefreshActionCursor(presentation, view);

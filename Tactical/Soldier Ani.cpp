@@ -1002,7 +1002,8 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					}
 
 					// MOVETO CURRENT SPREAD LOCATION
-					if ( pSoldier->fireControl().spreadIndex() )
+					// After the last tile the index is one past the array until the next round starts over.
+					if ( pSoldier->fireControl().spreadIndex() && pSoldier->fireControl().spreadIndex() <= SoldierFireControlComponent::SpreadTargetCapacity )
 					{
 						if ( pSoldier->fireControl().spreadLocations()[ pSoldier->fireControl().spreadIndex() - 1 ] != 0 )
 						{

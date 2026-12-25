@@ -9813,9 +9813,8 @@ in `Ja2/FullEngineCoopClientPresentationInventoryNative.cpp`):
 - An attached grenade launcher's modes (`WM_ATTACHED_GL`, `_BURST`, `_AUTO`)
   and an underbarrel gun's modes keep the gun's target cursor. Stock shows
   the trajectory cursor for the launcher, but co-op's aimed-fire command
-  takes those modes and the stock `FireWeapon` launches the attached grenade
-  at the target (it treats those modes as `IC_LAUNCHER`), so the gun's cursor
-  is the one that works.
+  takes those modes and gives stock's `HandleItem` the launcher, as stock's
+  click does, so the gun's cursor is the one that works.
 - A bayonet (`WM_ATTACHED_BAYONET`) gets no cursor. Stock shows the knife,
   but co-op's melee command takes only a blade or a fist in the hand. See the
   server gap below.
@@ -14334,7 +14333,12 @@ sights could not be changed, and a rifle with an empty magazine kept its own gre
 - **Body part.** The part of a standing or crouching person under the mouse is aimed at, for a shot and for a blow, and
   named under the points. A blow has stock's one aim level and shows its points, the walk there included.
 - **Sights.** `.` and Q step through the sights of the gun in hand, firing from the hip included (`SCOPE_MODES`).
-- **Under the barrel.** The launcher or gun under the barrel fires with the rifle's own magazine empty.
+- **Under the barrel.** The launcher or gun under the barrel fires with the rifle's own magazine empty. The server gives
+  stock what it gives itself, the launcher or that gun and not the rifle that holds it (`StockAttackItem`): the launch
+  took the points of a throw by hand before, made the wrong sound and was not in the merc's records, and the bullets of a
+  gun under the barrel were the rifle's. The chance at the cursor is the one the launch rolls. A rifle grenade needs a
+  round in the rifle.
+- **Real time.** Nobody aims there. Stock's click gives every shot and blow all the aim there is, and so does the server.
 
 The rules are pure (`Utils/FireControlModel.h`); stock keeps its own code. The client never prices anything: the preview
 request carries the wanted rounds, the body part or the tile, and the answer says what so many rounds cost, what the next
@@ -14347,6 +14351,12 @@ where the next attack would have found them.
 Wire: `AimedFirearmAttack` and `MeleeAttack` have two bytes more, `FireAtTile` carries rounds and up to six tiles in the 26
 bytes there are, `CycleScopeMode` is intent 33, and the sight rides in three free bits of the public fire-mode byte.
 
+An aimed blow is paid for with half of its aim and strikes with the whole of it, as stock's (`UseHandToHand`, `UseBlade`).
+A drag let go before its price has come names no rounds if it has gathered more tiles than were counted; the server then
+gives every tile one, as far as the merc can pay. A box, the talk panel, the inventory or a door menu that comes up during
+a drag ends it. Found on the way, also in single player: after the sixth tile of a spread the burst script looked for a
+seventh behind the array and could turn the merc anywhere for a moment (`Tactical/Soldier Ani.cpp`, code 448).
+
 Two differences from stock on purpose: the wheel for fewer rounds goes back a step where stock's steps over the price and
 returns to where it was, and a shot is never ordered for more rounds than are loaded. The rounds a tired or untrained merc
 fires beyond the order are stock's and happen on the server.
@@ -14354,6 +14364,7 @@ fires beyond the order are stock's and happen on the server.
 Not done: stock's cursor pictures for each aim level and the cursor of the new chance-to-hit system
 (`NCTH`), and the head or legs of somebody lying down (`ALLOW_TARGET_HEADANDLEG_IFPRONE`, off in the game's options).
 
-Tests: `native_coop_move_preflight`, `native_coop_attack_lifecycle`, `coop_tactical_authority`, `coop_tactical_preview`,
-`dedicated_coop_tactical_host`, `full_engine_coop_client_controller`, `full_engine_coop_client_cursor_policy`,
-`simulation_command_world_object_model`, `tactical_world_snapshot_codec`, `utils_cursor_state_model`.
+Tests: `native_coop_move_preflight`, `native_coop_attack_lifecycle`, `native_coop_launch`, `native_coop_melee_approach`,
+`coop_tactical_authority`, `coop_tactical_preview`, `dedicated_coop_tactical_host`,
+`full_engine_coop_client_controller`, `full_engine_coop_client_cursor_policy`, `simulation_command_world_object_model`,
+`tactical_world_snapshot_codec`, `utils_cursor_state_model`.

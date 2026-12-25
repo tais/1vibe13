@@ -5597,6 +5597,7 @@ require_ordered_fragments(coop_melee_tracker_source
   "bool FiresFromUnderTheBarrel(const TacticalActor& actor) noexcept"
   "case WM_ATTACHED_GL:"
   "case WM_ATTACHED_UB:"
+  "item == handItem || (FiresFromUnderTheBarrel(actor) && item < MAXITEMS && Item[item].usItemClass == IC_LAUNCHER)"
   "(!melee && !ammunition && !FiresFromUnderTheBarrel(actor))) return false;"
   "bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;"
   "if (bound->launch_ && bound->roundCommitted_)"
@@ -5604,7 +5605,8 @@ require_ordered_fragments(coop_melee_tracker_source
   "!bound->melee_ || item != bound->handItem_)"
   "bound->roundCommitted_ = true;"
   "void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept"
-  "bound->melee_ || item != bound->handItem_)"
+  "bound->melee_ ||"
+  "!LaunchesFrom(actor, item, bound->handItem_))"
   "bound->roundCommitted_ = true;")
 require_ordered_fragments(coop_melee_tracker_source
   "An attack that did not come must leave no rounds, spread or body part of its order on the merc"
@@ -10800,6 +10802,7 @@ require_ordered_fragments(coop_talk_panel_screen_source
   "const bool conversationShown = RenderTalkPanel();"
   "const bool talking = SynchronizeTalkPanel(&presentation);"
   "if (Controller.selectActor(view, TalkPanelGiveMerc)) (void)Controller.openInventory(view);"
+  "if (talking || TacticalBoxShown() || Controller.inventoryOpen() || Controller.selectingDoor()) Controller.cancelSpread();"
   "if (!talking) RefreshActionCursor(presentation, view);"
   "bool CaptureFullEngineCoopClientTalkPanel(FullEngineCoopClientTalkPanelControls& output) noexcept")
 foreach(coop_talk_panel_forbidden IN ITEMS
@@ -11609,9 +11612,11 @@ require_ordered_fragments(coop_stock_wheel_screen_source
 require_ordered_fragments(coop_stock_wheel_screen_source
   "A burst must be drawn with the left button held for stock's 300 ms, and ordered with the rounds that were shown"
   "void BeginSpread(const FullEngineCoopClientPresentationView& presentation,"
+  "Controller.cancelSpread();"
   "bool ReleaseSpread(FullEngineCoopClientControllerView& view, bool overWorld) noexcept"
   "FullEngineCoopClientMessageClock() - SpreadHeldSince < 300)"
   "(void)Submit(Controller.submitSpread(view, preview.ready ? preview.rounds : std::uint8_t{0}), view);"
+  "Controller.cancelSpread();"
   "Controller.takeAttackRounds(preview.rounds);"
   "BeginSpread(presentation, view);"
   "case 'q':"

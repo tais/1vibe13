@@ -66,6 +66,13 @@ bool FiresFromUnderTheBarrel(const TacticalActor& actor) noexcept
 	}
 }
 
+// What a launch of this attack may leave from: the weapon in the hand, or the
+// launcher under its barrel, by which stock names such a shot.
+bool LaunchesFrom(const TacticalActor& actor, std::uint16_t item, std::uint16_t handItem) noexcept
+{
+	return item == handItem || (FiresFromUnderTheBarrel(actor) && item < MAXITEMS && Item[item].usItemClass == IC_LAUNCHER);
+}
+
 // Stock clears the rounds of full auto and the spread once the gun has fired.
 // An attack that did not come leaves the order's on the merc, where the next
 // attack of another kind would find them.
@@ -386,7 +393,8 @@ void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) n
 	if (!bound || !bound->occupied_ || bound->outcome_ != DedicatedCoopAttackOutcome::Pending ||
 		GetJa2TacticalEntityId(actor) != bound->actor_) return;
 	TacticalActor* exact = nullptr;
-	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || bound->melee_ || item != bound->handItem_)
+	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || bound->melee_ ||
+		!LaunchesFrom(actor, item, bound->handItem_))
 	{ bound->failure_ = "native attack launched a different weapon or actor"; return; }
 	bound->roundCommitted_ = true;
 }
