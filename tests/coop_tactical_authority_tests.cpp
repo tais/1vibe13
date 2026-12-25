@@ -217,6 +217,12 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 		const auto& other = std::get<FireAtTileTacticalIntent>(right.payload);
 		return tile->grid == other.grid && tile->level == other.level && tile->aimTime == other.aimTime;
 	}
+	if (const auto* hand = std::get_if<UseHandItemTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<UseHandItemTacticalIntent>(right.payload);
+		return hand->grid == other.grid && hand->level == other.level && hand->expectedHandItem == other.expectedHandItem &&
+			hand->question == other.question && hand->answer == other.answer;
+	}
 	if (const auto* use = std::get_if<UseItemTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<UseItemTacticalIntent>(right.payload);
@@ -453,7 +459,9 @@ void TestIntentCodec()
 		{UnloadGunTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{DepositMoneyTacticalIntent{5, 0x0807060504030201ull}, 82},
 		{TakeMoneyTacticalIntent{5, 0x01020304u / 10 * 10, 0x0807060504030201ull}, 86},
-		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86}}};
+		{TakeMoneyTacticalIntent{TakeMoneyFromAccount, 20000, 0x0807060504030201ull}, 86},
+		{UseHandItemTacticalIntent{0x04030201, 1, 0x0605}, 81},
+		{UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::TripwireNetwork, 16}, 81}}};
 	for (const PayloadCase& payloadCase : payloads)
 	{
 		TacticalIntent candidate = intent;
@@ -468,6 +476,21 @@ void TestIntentCodec()
 		CHECK(DecodeTacticalIntent(candidateBytes, output) ==
 			TacticalIntentCodecResult::Success && SameIntent(candidate, output),
 			"every closed intent payload round trips");
+	}
+	// A box stock does not have, a button it does not have, no item, no level.
+	for (const UseHandItemTacticalIntent& wrong : {
+		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::Timer, 5},
+		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::Timer, 0},
+		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::None, 1},
+		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, static_cast<HandItemQuestion>(8), 1},
+		UseHandItemTacticalIntent{0x04030201, 0, 0}, UseHandItemTacticalIntent{0x04030201, 2, 0x0605},
+		UseHandItemTacticalIntent{-1, 0, 0x0605}})
+	{
+		TacticalIntent refused = intent;
+		refused.payload = wrong;
+		std::vector<std::uint8_t> refusedBytes;
+		CHECK(EncodeTacticalIntent(refused, refusedBytes) != TacticalIntentCodecResult::Success,
+			"the item in hand is used on a tile, with one of stock's own answers");
 	}
 	TacticalIntent attackIntent = intent;
 	attackIntent.payload = AimedFirearmAttackTacticalIntent{

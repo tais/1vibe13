@@ -945,7 +945,7 @@ void RenderTacticalBox() noexcept
 		HandItemOrder.disarm();
 		ScreenFeedback(L"The question about the item in hand could not be shown.", nullptr);
 	}
-	if ((box == TacticalBox::ExitMenu && RenderExitMenu()) || (box == TacticalBox::HandItem && HandItemBoxDrawn))
+	if (box == TacticalBox::ExitMenu && RenderExitMenu())
 	{
 		if (TacticalBoxDrawn)
 		{
@@ -978,7 +978,7 @@ void RenderTacticalBox() noexcept
 	}
 	// No box, or one that cannot be drawn (logged once by the pictures' loader):
 	// nothing may stand invisibly over the input.
-	if (box != TacticalBox::None && box != TacticalBox::Money)
+	if (box != TacticalBox::None && box != TacticalBox::Money && box != TacticalBox::HandItem)
 	{
 		ReturnToMapInput.synchronize(nullptr, nullptr, false, false);
 		HandOverInput.synchronize(nullptr, {}, false, false, false);
@@ -1110,6 +1110,38 @@ void HandleMoneyBoxInput(const InputAtom& event, FullEngineCoopClientControllerV
 	}
 }
 
+// The box about the item in hand: a button answers when released where it was
+// pressed, and so does the number or the letter on it. Esc leaves everything as
+// it is, for nothing has happened yet.
+void HandleHandItemBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	const std::int32_t button = FullEngineCoopClientHandItemBoxButtonAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+		static_cast<std::int32_t>(_EvMouseY(&event)));
+	switch (event.usEvent)
+	{
+		case KEY_DOWN:
+		{
+			const std::uint8_t chosen = FullEngineCoopClientHandItemBoxKey(HandItemOrder.question(), event.usParam);
+			if (chosen != 0 || event.usParam == ESC) AnswerHandItemBox(chosen, presentation, view);
+			break;
+		}
+		case LEFT_BUTTON_DOWN:
+			TacticalBoxPressed = button;
+			break;
+		case LEFT_BUTTON_UP:
+		{
+			const std::int32_t pressed = TacticalBoxPressed;
+			TacticalBoxPressed = -1;
+			if (button >= 0 && button == pressed)
+				AnswerHandItemBox(static_cast<std::uint8_t>(button + 1), presentation, view);
+			break;
+		}
+		default:
+			break;
+	}
+}
+
 // The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
 bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
@@ -1135,24 +1167,7 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	}
 	if (box == TacticalBox::HandItem)
 	{
-		// A button answers when released where it was pressed; the number or the
-		// letter on it answers too. Esc leaves everything as it is.
-		if (event.usEvent == KEY_DOWN)
-		{
-			const std::uint8_t chosen = FullEngineCoopClientHandItemBoxKey(HandItemOrder.question(), key);
-			if (chosen != 0 || key == ESC) AnswerHandItemBox(chosen, presentation, view);
-			return true;
-		}
-		const std::int32_t button = FullEngineCoopClientHandItemBoxButtonAt(static_cast<std::int32_t>(_EvMouseX(&event)),
-			static_cast<std::int32_t>(_EvMouseY(&event)));
-		if (event.usEvent == LEFT_BUTTON_DOWN) TacticalBoxPressed = button;
-		else if (event.usEvent == LEFT_BUTTON_UP)
-		{
-			const std::int32_t pressed = TacticalBoxPressed;
-			TacticalBoxPressed = -1;
-			if (button >= 0 && button == pressed)
-				AnswerHandItemBox(static_cast<std::uint8_t>(button + 1), presentation, view);
-		}
+		HandleHandItemBoxInput(event, presentation, view);
 		return true;
 	}
 	if (box == TacticalBox::ExitMenu)

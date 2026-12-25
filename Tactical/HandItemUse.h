@@ -1,7 +1,7 @@
 #ifndef HAND_ITEM_USE_H
 #define HAND_ITEM_USE_H
 
-#include "Types.h"
+#include "types.h"
 
 #include <Engine/Adapters/JA2/HandItemQuestion.h>
 

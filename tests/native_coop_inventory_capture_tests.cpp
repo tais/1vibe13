@@ -2,8 +2,11 @@
 #include "CoopInventoryAuthority.h"
 #include "Ja2/FullEngineCoopClientPresentationInventory.h"
 #include "Weapons.h"
+#include "Cursors.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Handle Items.h"
+#include "Isometric Utils.h"
 #include "Items.h"
 #include "Overhead.h"
 #include "Simulation Commands.h"
@@ -70,9 +73,9 @@ void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 // (the weapon mode, then Item[].ubCursor) as far as a co-op action takes it.
 void CheckHandActionCursor()
 {
-	constexpr UINT16 first = MAXITEMS - 20;
-	INVTYPE saved[15];
-	for (UINT16 index = 0; index < 15; ++index) saved[index] = Item[first + index];
+	constexpr UINT16 first = MAXITEMS - 40, used = 28;
+	static INVTYPE saved[used];
+	for (UINT16 index = 0; index < used; ++index) saved[index] = Item[first + index];
 	const auto make = [](UINT16 item, UINT32 itemClass, UINT8 cursor) {
 		Item[item] = INVTYPE{};
 		Item[item].usItemClass = itemClass;
@@ -120,15 +123,74 @@ void CheckHandActionCursor()
 		FullEngineCoopClientHandActionKind(drugKit, WM_NORMAL) == 4,
 		"a medical kit is stock's aid cursor, drug effects or not");
 	CHECK(FullEngineCoopClientHandActionKind(splint, WM_NORMAL) == 0, "a splint is stock's own cursor: none here");
-	CHECK(FullEngineCoopClientHandActionKind(canteen, WM_NORMAL) == 0 &&
-		FullEngineCoopClientHandActionKind(bomb, WM_NORMAL) == 0,
-		"an item applied to others and a bomb have no co-op cursor");
+	CHECK(FullEngineCoopClientHandActionKind(canteen, WM_NORMAL) == 5 &&
+		FullEngineCoopClientHandActionKind(bomb, WM_NORMAL) == 5,
+		"an item applied to others and a bomb are used on a person or a tile");
+	{
+		// Every other item stock has a cursor for (GetActionModeCursor), with
+		// its good and its bad picture.
+		const UINT16 cutters = first + 14, tools = first + 15, remote = first + 16, xray = first + 17, jar = first + 18,
+			can = first + 19, fuel = first + 20, looseSplint = first + 21, bag = first + 22, camera = first + 23,
+			cuffs = first + 24, shovel = first + 25, mine = first + 26, plain = first + 27;
+		make(cutters, IC_MISC, WIRECUTCURS);
+		Item[cutters].usItemFlag2 = ITEM_wirecutters;
+		make(tools, IC_KIT, REPAIRCURS);
+		make(remote, IC_MISC, REMOTECURS);
+		make(xray, IC_MISC, REMOTECURS);
+		Item[xray].usItemFlag2 = ITEM_xray;
+		make(jar, IC_MISC, JARCURS);
+		make(can, IC_MISC, TINCANCURS);
+		make(fuel, IC_MISC, REFUELCURS);
+		make(looseSplint, IC_MISC, INVALIDCURS);
+		Item[looseSplint].usItemFlag = MEDICAL_SPLINT;
+		make(bag, IC_MISC, INVALIDCURS);
+		Item[bag].usItemFlag = EMPTY_BLOOD_BAG;
+		make(camera, IC_MISC, INVALIDCURS);
+		Item[camera].usItemFlag = CAMERA;
+		make(cuffs, IC_MISC, INVALIDCURS);
+		Item[cuffs].usItemFlag = HANDCUFFS;
+		make(shovel, IC_PUNCH, PUNCHCURS);
+		make(mine, IC_BOMB, BOMBCURS);
+		make(plain, IC_MISC, INVALIDCURS);
+		const BOOLEAN prisoners = gGameExternalOptions.fAllowPrisonerSystem;
+		const UINT16 built = gStructureConstruct[0].usCreationItem;
+		gGameExternalOptions.fAllowPrisonerSystem = TRUE;
+		const auto cursors = [](UINT16 item, UINT32 good, UINT32 bad) {
+			return FullEngineCoopClientHandActionKind(item, WM_NORMAL) == 5 &&
+				FullEngineCoopClientHandItemCursor(item, true, false) == good &&
+				FullEngineCoopClientHandItemCursor(item, false, false) == bad;
+		};
+		CHECK(cursors(cutters, CURSOR_GOOD_WIRECUT, CURSOR_BAD_WIRECUT) && cursors(tools, CURSOR_REPAIR, CURSOR_REPAIRRED) &&
+			cursors(remote, CURSOR_REMOTE_GRAY, CURSOR_REMOTE_GRAY) && cursors(jar, CURSOR_JARRED, CURSOR_JAR) &&
+			cursors(can, CURSOR_CAN, CURSOR_CANRED) && cursors(fuel, CURSOR_FUEL_RED, CURSOR_FUEL),
+			"cutters, tools, a detonator, a jar, a can and a gas can have stock's cursors");
+		CHECK(cursors(looseSplint, CURSOR_SPLINT, CURSOR_SPLINT_RED) && cursors(bag, CURSOR_BLOODBAG, CURSOR_BLOODBAG_RED) &&
+			cursors(camera, CURSOR_CAMERA, CURSOR_CAMERA_RED) && cursors(cuffs, CURSOR_HANDCUFF, CURSOR_HANDCUFF_RED) &&
+			cursors(canteen, CURSOR_APPLYITEM, CURSOR_APPLYITEM_RED), "and so has what is used on a person");
+		CHECK(cursors(mine, CURSOR_BOMB_GRAY, CURSOR_BOMB_GRAY) && cursors(bomb, CURSOR_BOMB_GRAY, CURSOR_BOMB_GRAY),
+			"a bomb is planted, and stock's cursor is the same everywhere");
+		CHECK(FullEngineCoopClientHandActionKind(shovel, WM_NORMAL) == 2, "a tool that builds nothing strikes");
+		if (!TileIsOutOfBounds(1))
+		{
+			gStructureConstruct[0].usCreationItem = shovel;
+			CHECK(cursors(shovel, CURSOR_FORTIFICATION, CURSOR_FORTIFICATION_RED), "sandbags and shovels build");
+		}
+		CHECK(FullEngineCoopClientHandActionKind(xray, WM_NORMAL) == 0 &&
+			FullEngineCoopClientHandActionKind(plain, WM_NORMAL) == 0 &&
+			FullEngineCoopClientHandItemCursor(plain, true, false) == CURSOR_NORMAL &&
+			FullEngineCoopClientHandItemCursor(MAXITEMS, true, false) == CURSOR_NORMAL,
+			"an item stock uses on nothing keeps the arrow");
+		gGameExternalOptions.fAllowPrisonerSystem = FALSE;
+		CHECK(FullEngineCoopClientHandActionKind(cuffs, WM_NORMAL) == 0, "no handcuffs without the prisoner rules");
+		gGameExternalOptions.fAllowPrisonerSystem = prisoners;
+		gStructureConstruct[0].usCreationItem = built;
+	}
 	CHECK(FullEngineCoopClientHandActionKind(oddToss, WM_NORMAL) == 0,
 		"a toss cursor on an item the throw command refuses (not a grenade or thrown item) is none");
 	CHECK(FullEngineCoopClientHandActionKind(MAXITEMS, WM_NORMAL) == 0, "no item, no cursor");
 	CHECK(FullEngineCoopClientItemIsGun(rifle) && !FullEngineCoopClientItemIsGun(rocket) &&
 		!FullEngineCoopClientItemIsGun(MAXITEMS), "the unload's gun test is stock's IC_GUN");
-	for (UINT16 index = 0; index < 15; ++index) Item[first + index] = saved[index];
+	for (UINT16 index = 0; index < used; ++index) Item[first + index] = saved[index];
 }
 
 int main()

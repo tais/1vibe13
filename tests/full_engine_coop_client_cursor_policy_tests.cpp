@@ -4,6 +4,8 @@
 #include "Ja2/FullEngineCoopClientItemWalk.h"
 #include "Ja2/FullEngineCoopClientAidWalk.h"
 #include "Ja2/FullEngineCoopClientFirstAidPolicy.h"
+#include "Ja2/FullEngineCoopClientHandItemBox.h"
+#include "Ja2/FullEngineCoopClientHandItemOrder.h"
 #include "Ja2/FullEngineCoopClientTalkPanelPolicy.h"
 
 #include "Utils/CursorStateModel.h"
@@ -114,6 +116,19 @@ int main()
 	input.inventoryOpen = false;
 	input.edge = FullEngineCoopClientEdge::South;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no exit arrows while the talk cursor is up");
+	// The item in hand: its good and its bad cursor, over the map only, and no
+	// exit arrows meanwhile.
+	input = OverTheMap();
+	input.useTargeting = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HandItemIdle, "the item in hand over nothing to use it on");
+	input.handItemUseful = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HandItem, "and over something");
+	input.edge = FullEngineCoopClientEdge::South;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HandItem, "a map edge does not take it away");
+	input.overViewport = false;
+	input.edge = FullEngineCoopClientEdge::None;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panels stock's arrow");
 	// An order without an answer: stock's wait cursor, for clicks do nothing now.
 	input = OverTheMap();
 	input.waiting = true;
@@ -384,6 +399,154 @@ int main()
 		Check(!walk.armed(), "no command, no walk");
 		walk.arm(7, TacticalEntityId{}, 6451, 50);
 		Check(!walk.armed(), "no merc, no walk");
+	}
+	// The item in hand: the click, stock's box, the walk there and the click
+	// once more, with the box's answer, once the merc stands still.
+	{
+		using Use = FullEngineCoopClientHandItemOrder;
+		using Step = Use::Step;
+		using Question = HandItemQuestion;
+		const TacticalEntityId merc{3, 9};
+		Use::Order bomb;
+		bomb.grid = 6451;
+		bomb.item = 260;
+		const auto seenAt = [&](std::int32_t grid) {
+			Use::Seen seen;
+			seen.world = 7;
+			seen.selected = merc;
+			seen.mercPresent = true;
+			seen.mercGrid = grid;
+			seen.columns = 160;
+			seen.handItem = 260;
+			seen.settled = true;
+			return seen;
+		};
+		Use use;
+		use.arm(7, merc, 6448, false, bomb, 41);
+		Check(use.armed() && use.command() == 41 && use.question() == Question::None, "a click arms the order");
+		auto seen = seenAt(6448);
+		seen.outstanding = 41;
+		seen.order = Use::Answer::Queued;
+		Check(use.update(seen, 0) == Step::Nothing && use.armed() && !use.walking(), "Queued is not the answer yet");
+		seen.outstanding = 0;
+		seen.order = Use::Answer::Refused;
+		seen.asked = Question::Timer;
+		Check(use.update(seen, 10) == Step::Ask && use.question() == Question::Timer, "the authority's question opens stock's box");
+		Check(use.update(seen, 20) == Step::Nothing && use.question() == Question::Timer, "once, and it stays up");
+		Check(!use.answered(5) && !use.answered(0) && use.answered(3) && use.order().question == Question::Timer &&
+			use.order().answer == 3 && use.order().grid == 6451, "one of its buttons goes with the order");
+		use.arm(7, merc, 6448, false, use.order(), 42);
+		Check(use.armed() && use.question() == Question::None && use.order().answer == 3, "the order with the answer is a new one");
+		Use twice = use;
+		Check(twice.update(seen, 30) == Step::Nothing && !twice.armed(), "the same question again is a refusal, not a circle");
+		seen.asked = Question::None;
+		seen.order = Use::Answer::Applied;
+		Check(use.update(seen, 30) == Step::Nothing && use.walking(), "applied: they are on their way or at work");
+		seen = seenAt(6449);
+		seen.settled = false;
+		Check(use.update(seen, 100) == Step::Nothing && use.update(seen, 1700) == Step::Nothing, "somebody on the way waits");
+		seen = seenAt(6450);
+		Check(use.update(seen, 2000) == Step::Nothing && use.update(seen, 2499) == Step::Nothing &&
+			use.update(seen, 2500) == Step::Send && use.order().answer == 3, "beside the tile, still for a moment: the order again");
+		use.refused(2500);
+		Check(use.update(seen, 2999) == Step::Nothing && use.update(seen, 3000) == Step::Send, "a send the core refused is retried");
+		use.arm(7, merc, 6450, false, use.order(), 43);
+		seen.order = Use::Answer::Applied;
+		(void)use.update(seen, 3010);
+		seen.order = Use::Answer::None;
+		Check(use.update(seen, 3020) == Step::Nothing && use.update(seen, 4519) == Step::Nothing && use.armed() &&
+			use.update(seen, 4520) == Step::Nothing && !use.armed(), "applied without a walk was the work itself: the end");
+		const auto walking = [&] {
+			Use there;
+			there.arm(7, merc, 6448, false, bomb, 50);
+			auto applied = seenAt(6448);
+			applied.order = Use::Answer::Applied;
+			(void)there.update(applied, 5000);
+			return there;
+		};
+		use = walking();
+		seen = seenAt(6440);
+		Check(use.update(seen, 5100) == Step::Nothing && use.update(seen, 15099) == Step::Nothing && use.armed() &&
+			use.update(seen, 15100) == Step::Nothing && !use.armed(), "stopped far from it: no order, and the end after ten seconds");
+		use = walking();
+		seen = seenAt(6449);
+		seen.fighting = true;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "a fight that breaks out on the way ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.handItem = 261;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another item in the hand ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.outstanding = 51;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another order of the player ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.selected = TacticalEntityId{4, 1};
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another selection ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.world = 8;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another world ends it");
+		// Never more than three orders for one click.
+		use = walking();
+		unsigned sent = 0;
+		std::uint64_t now = 6000;
+		for (std::int32_t grid = 6449; grid < 6453 && use.armed(); ++grid)
+		{
+			seen = seenAt(grid);
+			(void)use.update(seen, now);
+			if (use.update(seen, now + 500) != Step::Send) break;
+			++sent;
+			use.arm(7, merc, grid, false, use.order(), 60 + sent);
+			seen.order = Use::Answer::Applied;
+			(void)use.update(seen, now + 510);
+			now += 1000;
+		}
+		Check(sent == 2, "the click, the arrival and one short stop more");
+		use.arm(7, merc, 6448, false, Use::Order{}, 70);
+		Check(!use.armed(), "no tile and no item, no order");
+		use.arm(7, merc, 6448, false, bomb, 0);
+		Check(!use.armed(), "nothing sent, nothing to follow");
+	}
+	// The boxes themselves, where DoMessageBox puts their buttons.
+	{
+		using Question = HandItemQuestion;
+		const auto label = [](Question question, std::size_t button, const wchar_t* text) {
+			const auto made = FullEngineCoopClientHandItemBoxLabel(question, button);
+			std::size_t at = 0;
+			while (text[at] != 0 && made[at] == text[at]) ++at;
+			return text[at] == 0 && made[at] == 0;
+		};
+		Check(label(Question::Timer, 0, L"1") && label(Question::RemoteFrequency, 3, L"4") && label(Question::Timer, 4, L"") &&
+			label(Question::TriggerFrequency, 4, L"A") && label(Question::TriggerFrequency, 7, L"D") &&
+			label(Question::TripwireNetwork, 0, L"1-A") && label(Question::TimerAndDefuse, 15, L"4-D") &&
+			label(Question::CorpseUse, 0, L""), "stock's texts on a bomb's buttons");
+		Check(FullEngineCoopClientHandItemBoxKey(Question::Timer, '3') == 3 &&
+			FullEngineCoopClientHandItemBoxKey(Question::Timer, 'a') == 0 &&
+			FullEngineCoopClientHandItemBoxKey(Question::TriggerFrequency, 'a') == 5 &&
+			FullEngineCoopClientHandItemBoxKey(Question::TriggerFrequency, 'D') == 8 &&
+			FullEngineCoopClientHandItemBoxKey(Question::TripwireNetwork, '1') == 0 &&
+			FullEngineCoopClientHandItemBoxKey(Question::CorpseUse, '1') == 0, "a key answers with the button that carries it");
+		bool apart = true, inside = true;
+		for (const Question question : {Question::CorpseUse, Question::Timer, Question::TriggerFrequency,
+			Question::TripwireNetwork})
+		{
+			const std::int32_t width = 300, height = 60 + FullEngineCoopClientHandItemBoxExtraHeight(question);
+			const std::int32_t wide = question == Question::CorpseUse ? 115 : 31;
+			for (std::size_t one = 0; one < HandItemQuestionButtons(question); ++one)
+			{
+				const auto place = FullEngineCoopClientHandItemBoxButtonPlace(question, one, width, height);
+				inside = inside && place.x >= 0 && place.y >= 0 && place.x + wide <= width && place.y + 18 <= height;
+				for (std::size_t two = 0; two < one; ++two)
+				{
+					const auto other = FullEngineCoopClientHandItemBoxButtonPlace(question, two, width, height);
+					apart = apart && (place.x >= other.x + wide || other.x >= place.x + wide ||
+						place.y >= other.y + 18 || other.y >= place.y + 18);
+				}
+			}
+		}
+		Check(inside && apart, "every button lies in its box and none on another");
 	}
 	// Slice 10: the walk to a patient the medic does not stand beside, then the
 	// aid itself once the medic stands still beside the patient, settled.
@@ -724,6 +887,29 @@ int main()
 		Check(!aidHidden.compose(aid(Cursor::Aid, 12, 40), 1000).number &&
 				!aidHidden.compose(aidRealTime, 1000).number && !aidHidden.compose(aidUnpriced, 1000).number,
 			"no number for the cross over nobody, in real time, or without stock's tile beside exactly this patient");
+
+		// The item in hand is priced the same way, only over something to use it on.
+		const auto hand = [](Cursor cursor, std::int16_t cost, std::int16_t points)
+		{
+			Input value;
+			value.cursor = cursor;
+			value.turnBasedCombat = true;
+			value.handPriced = true;
+			value.handCost = cost;
+			value.handPoints = points;
+			return value;
+		};
+		Decorator handShown;
+		const auto cut = handShown.compose(hand(Cursor::HandItem, 14, 40), 1000);
+		const auto dearCut = handShown.compose(hand(Cursor::HandItem, 41, 40), 1000);
+		Input calmCut = hand(Cursor::HandItem, 14, 40);
+		calmCut.turnBasedCombat = false;
+		Input unpricedCut = hand(Cursor::HandItem, 14, 40);
+		unpricedCut.handPriced = false;
+		Check(cut.number && cut.value == 14 && cut.centred && !cut.invalid && !cut.bar && dearCut.invalid &&
+				!handShown.compose(calmCut, 1000).number && !handShown.compose(unpricedCut, 1000).number &&
+				!handShown.compose(hand(Cursor::HandItemIdle, 14, 40), 1000).number,
+			"the item in hand shows its price in the middle, in turn-based combat over something to use it on");
 
 		// Stock's click refusals in stock's order: the authority's answer for
 		// exactly this medic and patient, else what the snapshot shows.

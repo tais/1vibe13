@@ -25,6 +25,8 @@
 #include "SoldierRepository.h"
 #include "Simulation Commands.h"
 #include "Handle Doors.h"
+#include "HandItemUse.h"
+#include "Rotting Corpses.h"
 #include "Dialogue Control.h"
 #include "opplist.h"
 #include "Keys.h"
@@ -55,6 +57,7 @@
 #include "sgp.h"
 #include "worlddef.h"
 #include "Exit Grids.h"
+#include "Tile Animation.h"
 #include "Event Pump.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <array>
@@ -67,6 +70,7 @@
 #include <thread>
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <fstream>
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
@@ -1164,6 +1168,113 @@ int main()
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "cowering fixture releases native world placement");
 	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+
+	// The item in hand (UseHandItem): stock's answer to it, the walk there, and
+	// the box stock would open, all without a change or a roll of the dice.
+	{
+		using Answer = DedicatedCoopHandItemAnswer;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 handX = 0, handY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &handX, &handY);
+		actor.position().setWorldCoordinates(handX, handY);
+		actor.pathing().destinationX() = handX; actor.pathing().destinationY() = handY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		constexpr UINT16 thing = 6;
+		const INVTYPE savedThing = Item[thing];
+		const INT16 savedBury = APBPConstants[AP_BURY_MINE], savedRemote = APBPConstants[AP_USE_REMOTE];
+		APBPConstants[AP_BURY_MINE] = 10; APBPConstants[AP_USE_REMOTE] = 6;
+		const auto hold = [&](UINT32 itemClass, UINT8 cursor, UINT64 flags) {
+			Item[thing] = INVTYPE{};
+			Item[thing].usItemClass = itemClass; Item[thing].ubCursor = cursor; Item[thing].usItemFlag2 = flags;
+			CHECK(CreateItem(thing, 100, &actor.inventory()[HANDPOS]), "the merc holds the item");
+		};
+		AuthoritativeUseHandItemCommand use; MoveToGridCommand walk{}; HandItemQuestion asked = HandItemQuestion::None;
+		const auto ask = [&](INT32 grid, INT8 level, HandItemQuestion question = HandItemQuestion::None, UINT8 answer = 0,
+			UINT16 item = thing) {
+			use = {}; walk = {}; asked = HandItemQuestion::None;
+			const auto before = state();
+			const Answer result = PrepareDedicatedCoopUseHandItem(id, grid, level, item, question, answer, use, walk, asked);
+			CHECK(state() == before, "looking at the use changes nothing and rolls no dice");
+			return result;
+		};
+		hold(IC_BOMB, BOMBCURS, 0);
+		CHECK(ask(15455, 0) == Answer::NoDetonator, "a bomb without a detonator is not planted, and stock says so");
+		actor.inventory()[HANDPOS].fFlags |= OBJECT_ARMED_BOMB;
+		CHECK(ask(15455, 0) == Answer::AlreadyArmed, "nor one that is armed already");
+		hold(IC_BOMB, BOMBCURS, ITEM_mine);
+		CHECK(ask(15455, 0) == Answer::Walk && walk.soldier == id && walk.destinationGrid == 15455 &&
+			walk.source == SimulationCommandSource::NetworkPeer, "a mine is laid where the player clicked: the walk there first");
+		CHECK(ask(16255, 0) == Answer::Use && use.soldier == id && use.targetGrid == 16255 &&
+			use.expectedActorGrid == 16255 && use.expectedHandItem == thing && use.question == HandItemQuestion::None,
+			"and underfoot once the merc is there");
+		CHECK(ask(16255, 0, HandItemQuestion::None, 0, thing + 1) == Answer::NotNow, "only with the item the player saw");
+		CHECK(ask(15455, 1) == Answer::NothingThere, "nobody lays a mine on another level");
+		CHECK(ask(-1, 0) == Answer::NotNow && ask(WORLD_MAX, 0) == Answer::NotNow, "nor outside the map");
+		TacticalHandItemPreview price;
+		{
+			const auto before = state();
+			CHECK(PreviewTacticalHandItem(id, 15455, 0, price) && price.computed && price.useful &&
+				price.actionPointCost == 30 && price.actionPointsAvailable == actor.actionPoints().current() &&
+				PreviewTacticalHandItem(id, 15455, 1, price) && price.computed && !price.useful && price.actionPointCost == 0 &&
+				!PreviewTacticalHandItem(TacticalEntityId{}, 15455, 0, price) && state() == before,
+				"stock's cursor adds the walk and the use, and shows no number over nothing");
+		}
+		const INT16 points = actor.actionPoints().current();
+		actor.actionPoints().current() = 29;
+		CHECK(ask(15455, 0) == Answer::TooFewPoints && PreviewTacticalHandItem(id, 15455, 0, price) && price.useful &&
+			price.actionPointCost == 30, "stock wants the points for both before the first step");
+		actor.actionPoints().current() = points;
+		hold(IC_MISC, WIRECUTCURS, ITEM_wirecutters);
+		CHECK(ask(15455, 0) == Answer::NothingThere && PreviewTacticalHandItem(id, 15455, 0, price) && !price.useful,
+			"cutters need a fence");
+		hold(IC_KIT, REPAIRCURS, ITEM_toolkit);
+		CHECK(ask(15455, 0) == Answer::NothingThere, "a tool kit something to mend");
+		actor.inventory()[HANDPOS][0]->data.objectStatus = USABLE - 1;
+		Item[thing].usItemFlag |= ITEM_damageable;
+		CHECK(ask(15455, 0) == Answer::Broken, "and one that is worn out does nothing");
+		hold(IC_MISC, REMOTECURS, ITEM_remotetrigger);
+		CHECK(ask(16255, 0) == Answer::Asks && asked == HandItemQuestion::TriggerFrequency &&
+			ask(16255, 0, HandItemQuestion::Timer, 1) == Answer::Asks, "a detonator asks for its frequency first");
+		CHECK(ask(16255, 0, HandItemQuestion::TriggerFrequency, 9) == Answer::Refused, "one it has");
+		CHECK(ask(15455, 0, HandItemQuestion::TriggerFrequency, 5) == Answer::Use &&
+			use.question == HandItemQuestion::TriggerFrequency && use.answer == 5, "and then works from where the merc stands");
+		actor.inventory()[HANDPOS].initialize();
+		CHECK(ask(16255, 0) == Answer::NotNow, "an empty hand uses nothing");
+
+		// A body beside the merc and a knife: stock's four choices, before the cut.
+		const INT32 bodyGrid = NewGridNo(16255, DirectionInc(NORTH));
+		DB_STRUCTURE lying{}; DB_STRUCTURE_REF lyingRef{}; DB_STRUCTURE_TILE lyingTile{};
+		DB_STRUCTURE_TILE* lyingTiles[] = {&lyingTile}; LEVELNODE lyingNode{}; ANITILE lyingAnimation{};
+		lying.ubHitPoints = 100; lying.ubNumberOfTiles = 1; lying.fFlags = STRUCTURE_CORPSE;
+		lyingRef.pDBStructure = &lying; lyingRef.ppTile = lyingTiles;
+		lyingNode.pAniTile = &lyingAnimation;
+		lyingAnimation.uiUserData = static_cast<UINT32>(gRottingCorpse.size());
+		auto body = std::make_unique<ROTTING_CORPSE>();
+		body->def.ubType = SMERC_FWD; body->def.sGridNo = bodyGrid; body->def.bVisible = 1; body->fActivated = TRUE;
+		gRottingCorpse.push_back(*body);
+		GetMapElement(bodyGrid).pStructHead = &lyingNode;
+		CHECK(AddStructureToWorld(bodyGrid, 0, &lyingRef, &lyingNode) && lyingNode.pStructureData &&
+			GetCorpseAtGridNo(bodyGrid, 0) == &gRottingCorpse.back(), "a native body lies beside the merc");
+		hold(IC_BLADE, KNIFECURS, 0);
+		CHECK(ask(bodyGrid, 0) == Answer::Asks && asked == HandItemQuestion::CorpseUse, "stock asks what to do with a body");
+		CHECK(ask(bodyGrid, 0, HandItemQuestion::CorpseUse, 1) == Answer::Use && use.answer == 1 && use.targetGrid == bodyGrid,
+			"the head is taken from where the merc stands");
+		CHECK(ask(bodyGrid, 0, HandItemQuestion::CorpseUse, 2) == Answer::Refused, "nobody guts a person");
+		gRottingCorpse.back().def.usFlags |= ROTTING_CORPSE_HEAD_TAKEN;
+		CHECK(ask(bodyGrid, 0, HandItemQuestion::CorpseUse, 1) == Answer::Refused, "nor takes the same head twice");
+		gRottingCorpse.back().def.bVisible = -1;
+		CHECK(ask(bodyGrid, 0) == Answer::NothingThere, "a body the team never saw is not there");
+		CHECK(DeleteStructureFromWorld(lyingNode.pStructureData), "the body is taken away");
+		GetMapElement(bodyGrid).pStructHead = nullptr;
+		gRottingCorpse.pop_back();
+		actor.inventory()[HANDPOS].initialize();
+		Item[thing] = savedThing;
+		APBPConstants[AP_BURY_MINE] = savedBury; APBPConstants[AP_USE_REMOTE] = savedRemote;
+	}
 
 	// A merc who walked up to a door or a fence in combat still holds the last
 	// stride. Stock opens, kicks and jumps from there; so does the co-op order.

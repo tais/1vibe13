@@ -738,6 +738,38 @@ int main()
 	for (const auto& invalid : invalidVolleys)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
 			"a shot at a tile needs a tile, a bounded aim, a hand weapon and a co-op peer");
+	AuthoritativeUseHandItemCommand plant;
+	plant.soldier = {4, 0x01020304}; plant.expectedWorldGeneration = 9; plant.expectedTurnSerial = 11;
+	plant.expectedActorGrid = 6610; plant.targetGrid = 6611; plant.targetLevel = 1; plant.expectedHandItem = 260;
+	plant.question = HandItemQuestion::TimerAndDefuse; plant.answer = 16;
+	const std::vector<RecordedSimulationCommand> plantRecords{
+		{25, 29, CommandJournalStatus::Applied, SimulationCommand{plant}}};
+	std::vector<std::uint8_t> plantWire, plantReencoded;
+	std::vector<RecordedSimulationCommand> decodedPlant;
+	std::uint64_t plantDropped = 0;
+	Require(IsStructurallyValidSimulationCommand(SimulationCommand{plant}) &&
+		EncodeSimulationCommandJournal(plantRecords, 0, plantWire) &&
+		DecodeSimulationCommandJournal(plantWire, decodedPlant, plantDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedPlant.size() == 1 &&
+		std::holds_alternative<AuthoritativeUseHandItemCommand>(decodedPlant[0].command) &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).targetGrid == 6611 &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).targetLevel == 1 &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).expectedHandItem == 260 &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).question == HandItemQuestion::TimerAndDefuse &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).answer == 16 &&
+		EncodeSimulationCommandJournal(decodedPlant, plantDropped, plantReencoded) && plantReencoded == plantWire,
+		"a co-op use of the item in hand journal round trips its tile, item and answer under its append-only tag");
+	std::array<AuthoritativeUseHandItemCommand, 6> invalidPlants;
+	invalidPlants.fill(plant);
+	invalidPlants[0].targetGrid = -1;
+	invalidPlants[1].targetLevel = 2;
+	invalidPlants[2].expectedHandItem = 0;
+	invalidPlants[3].answer = 17;
+	invalidPlants[4].question = HandItemQuestion::None;
+	invalidPlants[5].source = SimulationCommandSource::LocalPlayer;
+	for (const auto& invalid : invalidPlants)
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
+			"the item in hand needs a tile, a level, an item, a button stock has and a co-op peer");
 	AuthoritativeUnloadGunCommand eject;
 	eject.soldier = {4, 0x01020304}; eject.slot = 5; eject.objectStateFingerprint = 0x2233445566778899ull;
 	eject.expectedWorldGeneration = 9; eject.expectedTurnSerial = 11;
