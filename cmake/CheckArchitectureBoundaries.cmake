@@ -13876,7 +13876,7 @@ require_ordered_fragments(shared_campaign_input
   "FeedCampaignBox(MeanwhileInput," "runtime.requestCampaignAction(*answer)"
   "CaptureFullEngineCoopClientBattleNoticeControls(notice)" "FeedCampaignBox(BattleNoticeInput,"
   "CaptureFullEngineCoopClientSurrenderControls(surrender)" "FeedCampaignBox(SurrenderInput,"
-  "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})"
+  "if (!presentationReady || MapView.open())" "Controller.synchronize(FullEngineCoopClientControllerView{})"
   "CampaignHireInput.handle(" "runtime.requestCampaignHire("
   "CampaignActionInput.reset()" "CampaignHireInput.reset()"
   "HandleInput(presentation, view, retirementEligible")
@@ -20412,7 +20412,7 @@ require_ordered_fragments(medical_all_input_owners_slice
   "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
   "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
-  "if (!presentationReady)"
+  "if (!presentationReady || MapView.open())"
   "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
   "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart)")
 extract_brace_bounded_slice(medical_input_router_code
