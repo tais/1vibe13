@@ -59,11 +59,12 @@ class MapFiltersProbeTests(unittest.TestCase):
             return {"country": {"known": True, "landing": landing, "drawn": {"landing": drawn}},
                     "militia": {"note": {"shown": bool(text), "text": text}}}
         moved = probe.LANDING_MOVED + "A10: Farms"
-        self.assertTrue(probe.landing_at([10, 1])(value([10, 1], [10, 1])))
-        self.assertTrue(probe.landing_at([10, 1], probe.LANDING_MOVED)(value([10, 1], [10, 1], moved)))
-        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED)(value([10, 1], [10, 1])))
-        self.assertFalse(probe.landing_at([10, 1])(value([10, 1], [9, 1], moved)))
-        self.assertFalse(probe.landing_at([10, 1])(value([9, 1], [10, 1], moved)))
+        self.assertTrue(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([10, 1], [10, 1], moved)))
+        self.assertTrue(probe.landing_at([10, 1], probe.LANDING_MOVED, False)(value([10, 1], [0, 0], moved)))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, False)(value([10, 1], [10, 1], moved)))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([10, 1], [10, 1])))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([10, 1], [9, 1], moved)))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([9, 1], [10, 1], moved)))
 
     def test_the_note_lines_are_stocks_english_text(self):
         text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8-sig")
