@@ -296,10 +296,10 @@ void TestMapPages(TacticalActor& ivan, TacticalActor& ice)
 	ivan.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
 	ivan.employment().endTime() = static_cast<INT32>(GetWorldTotalMin());
 	CHECK(PagesFor(view).map().ended == std::vector<TacticalEntityId>{ivanId}, "the contract is over");
-	view.others = {ivanId};
+	view.owners = {{ivanId, Player(2).player}};
 	CHECK(PagesFor(view).map().ended.empty(), "the other player's merc is theirs to ask");
 	ivan.employment().endTime() = static_cast<INT32>(GetWorldTotalMin()) + 1440;
-	view.others.clear();
+	view.owners.clear();
 	CHECK(PagesFor(view).map().ended.empty(), "a contract that runs is not over");
 
 	GROUP* const squad = GetGroup(ivan.deployment().groupId());
@@ -331,7 +331,7 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	airport.fEnemyControlled = FALSE;
 	// Ivan is the second player's.
 	CoopBookView stranger = Player(1), owner = Player(2);
-	stranger.others = {ivanId};
+	stranger.owners = owner.owners = {{ivanId, owner.player}};
 
 	LockPauseState(12); PauseGame();
 	CHECK(AskDedicatedCoopLeavingGear(&ivan) && !PauseStateLocked() && !IsTimeBeingCompressed() && ivan.roster().active(),
