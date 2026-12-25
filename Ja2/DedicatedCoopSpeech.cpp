@@ -16,9 +16,6 @@
 #include "strategicmap.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
-#ifdef JA2UB
-#include "Ja25_Tactical.h"
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -80,13 +77,8 @@ std::uint16_t Short(std::uint32_t value) noexcept
 // temper runs out, and a camouflaged Tex has a painted face.
 std::uint8_t BigPictureVariant(UINT8 profile) noexcept
 {
-#ifdef JA2UB
-	const bool painted = profile == TEX_UB && (gGameOptions.fNewTraitSystem ?
-		ProfileHasSkillTrait(TEX_UB, SURVIVAL_NT) : ProfileHasSkillTrait(TEX_UB, CAMOUFLAGED_OT)) > 0;
-#else
 	const bool painted = profile == TEX && (gGameOptions.fNewTraitSystem ?
 		ProfileHasSkillTrait(TEX, RANGER_NT) : ProfileHasSkillTrait(TEX, CAMOUFLAGED_OT)) > 0;
-#endif
 	if (profile == ELLIOT)
 	{
 		const INT8 times = gMercProfiles[ELLIOT].bNPCData;

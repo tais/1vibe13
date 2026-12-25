@@ -411,7 +411,7 @@ int TestSpeech()
 	merc.vitals().health() = 71; merc.vitals().maximumHealth() = 88;
 	merc.vitals().breath() = 60; merc.vitals().maximumBreath() = 90;
 	merc.actionPoints().current() = 50;
-	SetProfileName(gMercProfiles[21].zNickname, L"Scully");
+	SetProfileName(merc.identity().name(), L"Scully");
 	gMercProfiles[21].ubFaceIndex = 21;
 	CHECK(AdoptJa2TacticalEntity(merc), "native merc adopted");
 	auto& person = *repository.resolve(200);
