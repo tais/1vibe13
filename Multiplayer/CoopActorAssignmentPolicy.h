@@ -88,14 +88,15 @@ inline constexpr std::size_t MaximumCoopActorOwnershipEntries = 256;
 // mid-battle. The ledger records each merc's owner the first time it is dealt
 // and keeps it, whether or not the merc is present or the owner connected.
 // Per world: a merc whose owner is not a participant of this world is lent
-// to one who is, and that lend holds until beginWorld(); a merc with no owner
-// yet goes to the participant with the fewest present mercs (ties: identity
-// order), which on a first deal is exactly the round-robin. A player's first
-// deal with mercs present seats them: a player who joined after the others
-// were dealt (the battle starts when the first player is ready) takes a fair
-// share then, the last mercs in actor order of whoever holds the most (their
-// lent ones first, so nobody gives up their own for a player who is away),
-// until no one holds more than one merc above them. A seated player is never
+// to one who is, and that lend holds until beginWorld() or until the owner
+// takes part after all; a merc with no owner yet goes to the participant with
+// the fewest present mercs (ties: identity order), which on a first deal is
+// exactly the round-robin. A player's first deal with mercs present seats
+// them: a player who joined after the others were dealt (the battle starts
+// when the first player is ready) takes a fair share then, the last mercs in
+// actor order of whoever holds the most (their lent ones first, so nobody
+// gives up their own for a player who is away), until no one holds more than
+// one merc above them. A seated player is never
 // re-dealt, so giving every merc away by hand-over sticks. Only a guest, who
 // never owned a merc because there were none but borrowed ones to take, or too
 // few, still has that share coming: they take it once they lead nobody and no

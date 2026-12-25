@@ -14342,6 +14342,8 @@ another evening the mercs were dealt by number: the one who joined first got all
   puts this into the ownership ledger before the first save and before anybody can join.
 - A player who comes back is not new: they get their own mercs and take no share of anybody else's, also when they gave
   most of theirs away with Alt+J. Who does not come back locks nothing, their mercs are on loan as after a drop.
+  A loan ends when the owner is back, also in the middle of a sector. Until now it outlived that, and Alt+J on their own
+  merc was refused until the next sector.
 - An unknown key, or none, is a new player with a fair share as before. They now take mercs on loan first, so
   nobody who is here gives up their own for a player who is away.
 - Whoever joined but never got a merc of their own, only loans or nothing because one merc cannot be split, still has
