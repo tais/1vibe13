@@ -221,6 +221,38 @@ int main()
 		actor.animationPlayback().state() = state;
 		CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "steady native stance/aim/melee pose is idle");
 	}
+	// What a placement leaves people in until they are needed, and how animals and the robot stand.
+	for (UINT16 state : {UINT16(SLEEPING), UINT16(BEING_DOCTOR), UINT16(BEING_PATIENT), UINT16(CROW_EAT), UINT16(LARVAE_BREATH),
+		UINT16(QUEEN_MONSTER_BREATHING), UINT16(QUEEN_READY), UINT16(BEING_REPAIRMAN), UINT16(ROBOT_CAMERA_NOT_MOVING)})
+	{
+		civilian.animationPlayback().state() = state;
+		CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "who sleeps, is treated or feeds holds no save up");
+	}
+	for (UINT16 state : {UINT16(GOTO_SLEEP), UINT16(WKAEUP_FROM_SLEEP), UINT16(CROW_FLY)})
+	{
+		civilian.animationPlayback().state() = state;
+		ExpectHazard(Hazard::NonIdleAnimation, "lying down, getting up and flying do");
+	}
+	civilian.animationPlayback().state() = STANDING;
+	{
+		// Whoever left the sector keeps the pose and the path they left it with. The
+		// next placement sets both; work of their own still counts.
+		const TacticalActor before = away;
+		away.animationPlayback().state() = WALKING;
+		away.pathing().pathIndex() = 1; away.pathing().pathSize() = 4;
+		away.pathing().desiredDirection() = NORTH;
+		away.movement().waitForGrid(12345, 1);
+		away.animationIntent().queueAnimation(HOPFENCE); away.animationIntent().queueStance(ANIM_CROUCH);
+		away.collapseState().collapse();
+		const auto gone = CaptureJa2TacticalCheckpointReadiness();
+		CHECK(gone.actors.hazards == 0 && gone.actors.busyActors == 0, "a pose from the last sector holds no save up");
+		away.roster().inSector() = TRUE;
+		const auto here = CaptureJa2TacticalCheckpointReadiness();
+		CHECK(Has(here, Hazard::NonIdleAnimation) && Has(here, Hazard::RouteContinuation) && Has(here, Hazard::Turning) &&
+			Has(here, Hazard::AnimationContinuation) && Has(here, Hazard::CoweringOrCollapsed) && here.actors.busyActors == 1,
+			"the same in the loaded sector does");
+		away = before;
+	}
 	actor.fireControl().selectAutofire(3);
 	CHECK(CaptureJa2TacticalCheckpointReadiness().actors.hazards == 0, "retained autofire mode alone is not active fire");
 	actor.fireControl().selectSingleShot();
@@ -416,6 +448,13 @@ int main()
 		CHECK(!CaptureJa2TacticalCheckpointReadiness().effects.animationTilesPresent, "the dead on the ground hold no save up");
 		second.pNext = &flash;
 		CHECK(CaptureJa2TacticalCheckpointReadiness().effects.animationTilesPresent, "another animation behind them still does");
+		// A cloud is one looping tile for each of its tiles, for as long as it lasts.
+		LEVELNODE cloudNode{}; ANITILE cloud{};
+		cloud.uiFlags = ANITILE_SMOKE_EFFECT | ANITILE_FORWARD | ANITILE_LOOPING; cloud.pLevelNode = &cloudNode;
+		second.pNext = &cloud;
+		CHECK(!CaptureJa2TacticalCheckpointReadiness().effects.animationTilesPresent, "a cloud holds no save up: the load draws it again");
+		cloud.pNext = &flash;
+		CHECK(CaptureJa2TacticalCheckpointReadiness().effects.animationTilesPresent, "a flash in the cloud does");
 		pAniTileHead = &animation;
 	}
 	GetBulletPtr(NUM_BULLET_SLOTS - 1)->fAllocated = FALSE; ObjectSlots[NUM_OBJECT_SLOTS - 1].fAllocated = FALSE;

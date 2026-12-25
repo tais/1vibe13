@@ -195,6 +195,19 @@ int main(int argc, char** argv)
     actors.resolve(102)->schedule().id() = 0;
     Check(events.replace(savedEvents) == CampaignEventQueueError::None && RestoreTacticalSchedulesAfterLoad(&saved), "reset mixed native fixture");
 
+    // Stock binds no plan to Kingpin's men while the club is hostile: they keep its
+    // number, and it is nobody's. That is saved and comes back as it was.
+    actors.resolve(102)->schedule().id() = 1;
+    TacticalScheduleSaveState unposted, again;
+    Check(CaptureTacticalScheduleState(unposted) && unposted == saved && RestoreTacticalSchedulesAfterLoad(&unposted) &&
+        CaptureTacticalScheduleState(again) && again == saved && actors.resolve(102)->schedule().id() == 1,
+        "a person with the number of a plan bound to nobody can be saved and restored");
+    actors.resolve(102)->schedule().id() = saved.nodes[0].id;
+    Check(!CaptureTacticalScheduleState(again), "the plan of somebody else is still a fault");
+    actors.resolve(102)->schedule().id() = 99;
+    Check(!CaptureTacticalScheduleState(again), "and so is a number without a plan");
+    actors.resolve(102)->schedule().id() = 0;
+
     // Graph failures validate before swapping or touching the already loaded queue.
     for (unsigned fault = 0; fault < 5; ++fault)
     {

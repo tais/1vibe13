@@ -22,6 +22,10 @@
 #include "Font Control.h"
 #include "MemMan.h"
 #include "message.h"
+#include "environment.h"
+#include "strategicmap.h"
+#include "strategic.h"
+#include "Campaign Types.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -38,6 +42,8 @@ void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "%s\n", message ? message : ""); std::exit(1); }
 extern time_t gtTimeSinceMercAIStart;
 extern BOOLEAN gfUIInDeadlock;
+extern UINT32 guiChanceToDoLightningBetweenTurns;
+extern BOOLEAN LightningEndOfTurn(UINT8 ubTeam); // environment.cpp
 extern HVOBJECT FontObjs[MAX_FONTS];
 
 int main(int argc, char** argv)
@@ -279,6 +285,23 @@ int main(int argc, char** argv)
         stuck.identity().profile() = NO_PROFILE;
         RestoreJa2TacticalTurnState(turn.turnBased || turn.inCombat ? (TURNBASED | INCOMBAT) : 0, turn.currentTeam, turn.pendingCombatActions);
         InstallDedicatedServerOptions(before);
+    }
+    {
+        // Lightning between two turns begins the next one when it ends. Below ground
+        // nothing would ever end it, whatever storm rages above.
+        guiChanceToDoLightningBetweenTurns = 100;
+        SectorInfo[SECTOR(9, 1)].usWeather = WEATHER_FORECAST_THUNDERSHOWERS;
+        SetJa2TacticalWorldSector(9, 1, 1);
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "a turn in a mine goes on at once under a storm");
+        SetJa2TacticalWorldSector(9, 1, 0);
+        gfBasement = TRUE;
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "so it does in a cellar on the surface map");
+        gfBasement = FALSE; gfCaves = TRUE;
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "and in a cave");
+        gfCaves = FALSE;
+        check(LightningEndOfTurn(ENEMY_TEAM) == FALSE, "in the open the turn waits for the lightning");
+        SectorInfo[SECTOR(9, 1)].usWeather = WEATHER_FORECAST_NORMAL;
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "without a storm there is none");
     }
     check(stuck.vitals().health() == 80 && next.vitals().health() == 80,
         "watchdog recovery does not damage either actor");

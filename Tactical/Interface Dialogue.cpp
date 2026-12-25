@@ -336,7 +336,8 @@ void ReturnPendingGift()
 {
 	if ( gPendingConversation.approach != APPROACH_GIVINGITEM || !gPendingGift.exists() ) return;
 	TacticalActor* const giver = gPendingConversation.source.resolve();
-	if ( giver && giver->roster().inSector() && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
+	// They may have left the sector since; the gift goes with them.
+	if ( giver && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
 	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : gPendingConversation.destination.resolve();
 	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
 		AddItemToPool( place->position().gridNo(), &gPendingGift, 1, place->position().level(), 0, -1 );
@@ -456,10 +457,21 @@ void HandlePendingInitConv( )
 			gTacticalStatus.uiFlags &= (~ENGAGED_IN_CONV);
 			return;
 		}
+		const PendingConversationContext started = gPendingConversation;
 		gPendingConversation.reset();
 		// OK, if pending, remove and now call........
-		InternalInitiateConversation(
+		const BOOLEAN talking = InternalInitiateConversation(
 			destination, source, approach, approachData);
+		if ( gfConversationPending ) return;
+		if ( !talking )
+		{
+			// No panel opened, so nobody was asked about the gift.
+			gPendingConversation = started;
+			ReturnPendingGift();
+			gPendingConversation.reset();
+		}
+		// Whoever took it holds a copy.
+		DeleteObj( &gPendingGift );
 	}
 }
 

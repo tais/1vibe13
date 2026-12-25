@@ -5237,11 +5237,19 @@ require_ordered_fragments(coop_halted_readiness_source
 require_ordered_fragments(coop_halted_lifecycle_source
   "A loaded merc in a lasting pose must take the exact saved-presentation restore"
   "TacticalActorConditions::cowersOrLiesStill(subject) ||"
+  "TacticalActorConditions::loopsInPlace(usState) ||"
   "TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject)")
 require_ordered_fragments(coop_halted_transition_source
   "The exact saved-presentation restore must accept the lasting poses"
   "bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalActor& subject)"
-  "!TacticalActorConditions::cowersOrLiesStill(subject) &&")
+  "!TacticalActorConditions::cowersOrLiesStill(subject) &&"
+  "!TacticalActorConditions::loopsInPlace(state) &&")
+# Every pose a battle may be saved in and that makes sounds of its own goes on
+# after the load where it was: a sound drawn at random would refuse the save.
+require_ordered_fragments(coop_halted_readiness_source
+  "The poses that loop in place must be at rest by the rule the load restores them by"
+  "bool SteadyAnimation(UINT16 state) noexcept"
+  "return TacticalActorConditions::loopsInPlace(state);")
 
 require_ordered_fragments(coop_halted_lifecycle_source
   "The server must load a saved pose exactly or not at all, and an ordinary game must start an odd one anew"
@@ -5434,7 +5442,11 @@ require_ordered_fragments(coop_deep_water_route_source
   "return reject(TacticalMoveFailure::NonIdlePose);")
 require_ordered_fragments(coop_deep_water_readiness_source
   "A battle must be savable while somebody treads deep water"
-  "bool SteadyAnimation(UINT16 state) noexcept" "case DEEP_WATER_TRED:" "return true;")
+  "bool SteadyAnimation(UINT16 state) noexcept" "return TacticalActorConditions::loopsInPlace(state);")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorConditions.cpp" coop_deep_water_conditions_source)
+require_ordered_fragments(coop_deep_water_conditions_source
+  "Treading deep water must count as a pose that repeats in place"
+  "bool loopsInPlace(std::uint16_t animation) noexcept" "case DEEP_WATER_TRED:" "return true;")
 require_ordered_fragments(coop_battle_save_pathai_source
   "Reachability marking must never consume the campaign stream"
   "struct PrivatePathSearchRandomScope"
@@ -9519,7 +9531,8 @@ require_ordered_fragments(coop_aid_walk_command_source
   "bool PrepareDedicatedCoopFirstAidApproach("
   "!FirstAidPairAdmissible(*medic, *patient) || CaptureFirstAidKitStateFingerprint(*medic) == 0)"
   "const INT32 actionGrid = FindFirstAidActionGrid(*medic, patient->position().gridNo(), direction, treated, walk);"
-  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id())"
+  "WhoIsThere2(treated, patient->position().level()) != patient->identity().id() ||"
+  "Water(actionGrid, medic->position().level()))"
   "const INT32 cost = TacticalActorMedicalSession::beginActionPointCost(*medic) + walk;"
   "!EnoughPoints(medic, static_cast<INT16>(cost), 0, FALSE)) return false;"
   "output = MoveToGridCommand{actor, actionGrid,")
@@ -21002,6 +21015,7 @@ require_ordered_fragments(dedicated_live_first_aid_resolve_slice
   "return false"
   "ResolveCoopAuthorizedLegacyCommandActor("
   "ResolveLiveCommandActor(command.target)"
+  "!FirstAidStancePossible(*resolvedMedic, *resolvedPatient, direction)"
   "medic = resolvedMedic"
   "patient = resolvedPatient"
   "return true")
@@ -21044,10 +21058,13 @@ require_ordered_fragments(dedicated_live_first_aid_native_try_slice
   "(medicHeight == ANIM_PRONE && startedAnimation == PRONE_UP));"
   "const bool pendingProneAid = requestedAid == START_AID_PRN &&"
   "startedAnimation == PRONE_DOWN;"
+  "const bool pendingCowerEnd = medic->animationIntent().pendingAnimation() == requestedAid &&"
+  "((value.expectedAnimationState == COWERING && startedAnimation == END_COWER_CROUCHED) ||"
+  "(value.expectedAnimationState == COWERING_PRONE && startedAnimation == END_COWER_PRONE));"
   "medic->service().partner() != patient->identity().id()"
   "!patient->service().hasProviders()"
   "medic->targeting().gridNo() != value.expectedTargetGrid"
-  "startedAnimation != requestedAid && !pendingAidStance"
+  "startedAnimation != requestedAid && !pendingAidStance && !pendingProneAid && !pendingCowerEnd"
   "!IsAnimationValidForBodyType(medic, requestedAid)"
   "!hasLoadedSurface(*medic) || !hasLoadedSurface(*patient)"
   "throw std::runtime_error("
@@ -21078,7 +21095,7 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
   native_first_aid_pose_slice "Cannot bound native medical pose preflight")
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
-  "if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))"
+  "if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))"
   "return false" "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
@@ -53258,7 +53275,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"

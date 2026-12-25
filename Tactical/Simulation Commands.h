@@ -134,7 +134,7 @@ bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
 enum class TacticalFirstAidRefusal : std::uint8_t
 {
 	None = 0,
-	CannotTreat = 1,    // the patient is a vehicle or the robot
+	CannotTreat = 1,    // the patient is a vehicle or the robot, or the medic cannot kneel there (water)
 	NoMedicalSkill = 2, // the medic has no medical skill
 	NeedsRest = 3,      // not bleeding, below full life
 	NoNeed = 4,         // not bleeding, at full life
