@@ -120,7 +120,7 @@ int main()
 	auto& queue = GetJa2CampaignEventQueue();
 	CHECK(queue.empty(), "native event queue initially empty");
 	const auto sentinel = queue.schedule({180000, 27, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0});
-	CHECK(sentinel, "unrelated native event sentinel");
+	CHECK(static_cast<bool>(sentinel), "unrelated native event sentinel");
 	const auto nextIdentity = queue.nextIdentity();
 	const auto rng = GetGameSimulationRandomSource()->checkpoint();
 	const auto unchanged = [&] {
@@ -249,7 +249,7 @@ int main()
 	GROUP elsewhere = crossing; elsewhere.ubGroupID = 22; elsewhere.ubNextX = 11; elsewhere.ubNextY = 2;
 	const auto elsewhereArrival = elsewhere.uiArrivalTime;
 	for (const GROUP* other : {&crossing, &elsewhere})
-		CHECK(queue.schedule({other->uiArrivalTime * 60, other->ubGroupID, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0}), "enemy arrival event");
+		CHECK(static_cast<bool>(queue.schedule({other->uiArrivalTime * 60, other->ubGroupID, 0, ONETIME_EVENT, EVENT_GROUP_ARRIVAL, 0})), "enemy arrival event");
 	group.next = &crossing; crossing.next = &elsewhere;
 	const auto eventsBeforeShortTrip = queue.size();
 	const auto shortTrip = StartDedicatedCoopTravel(identity, 11, 1);
