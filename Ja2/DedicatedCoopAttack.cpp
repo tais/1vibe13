@@ -5,6 +5,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Items.h"
+#include "SoldierRepository.h"
 #include "Animation Control.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "connect.h"
@@ -230,12 +231,20 @@ bool ResolveDedicatedCoopAttackOwner(TacticalActor*& actor) noexcept
 	// someone else's (an enemy's interrupt, militia in real time).
 	if (bound->approaching_) return false;
 	const auto& world = CaptureJa2TacticalWorld();
-	if (!world.loaded || world.worldGeneration != bound->world_ ||
-		!(actor = ResolveJa2TacticalEntity(bound->actor_)))
+	const bool sameWorld = world.loaded && world.worldGeneration == bound->world_;
+	if (sameWorld && (actor = ResolveJa2TacticalEntity(bound->actor_))) return true;
+	actor = nullptr;
+	// A recruit whose own blast or stray round hurts somebody of their group walks
+	// out on the players with that whole group: stock takes the merc away and makes
+	// a civilian of them, in the middle of the attack. That ends it.
+	const TacticalActor* const place = sameWorld ? GetJa2SoldierRepository().resolve(bound->actor_.slot) : nullptr;
+	if (place && !place->roster().active())
 	{
-		actor = nullptr;
-		bound->failure_ = "native attack owner left its exact world or incarnation";
+		bound->outcome_ = bound->roundCommitted_
+			? DedicatedCoopAttackOutcome::Completed : DedicatedCoopAttackOutcome::Interrupted;
+		return false;
 	}
+	bound->failure_ = "native attack owner left its exact world or incarnation";
 	return true;
 }
 
@@ -272,7 +281,9 @@ void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 	if (!bound || !bound->occupied_ || bound->failure_ || bound->approaching_ ||
 		bound->outcome_ != DedicatedCoopAttackOutcome::Pending) return;
 	TacticalActor* exact = nullptr;
-	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor)
+	const bool pending = ResolveDedicatedCoopAttackOwner(exact);
+	if (bound->outcome_ != DedicatedCoopAttackOutcome::Pending) return;
+	if (!pending || exact != &actor)
 	{ bound->failure_ = "native attack completed for a different actor"; return; }
 	if (GetJa2PendingTacticalCombatActions() != 0) return;
 	// The knife is gone from the hand, and so is a launcher of one shot.

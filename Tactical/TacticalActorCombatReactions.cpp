@@ -180,6 +180,17 @@ bool TacticalActorCombatReactions::beginFall(
 	return true;
 }
 
+bool TacticalActorCombatReactions::fallForward(
+	TacticalActor& actor,
+	std::uint16_t animation)
+{
+	const bool falling = actor.animationActivity().tryingToFall() != FALSE;
+	const bool begun = beginFall(actor);
+	if (TacticalActorAnimationTransitions::initializeAnimation(actor, animation, 0, FALSE)) return true;
+	if (begun && !falling) actor.animationActivity().clearFall();
+	return false;
+}
+
 bool TacticalActorCombatReactions::beginFlyback(
 	TacticalActor& actor,
 	std::uint8_t impactDirection)
