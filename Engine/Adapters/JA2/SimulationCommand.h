@@ -131,6 +131,11 @@ enum class DedicatedCoopHandItemAnswer : std::uint8_t
 	NoPath
 };
 
+// Whether a player's merc can handle an item that way now, and if not, why.
+// Exchange: two single things of a kind that do not stack there; stock then
+// swaps them, as the order for whole slots does.
+enum class DedicatedCoopItemAnswer : std::uint8_t { Ready, NotNow, TooFewPoints, NoRoom, WrongAmmunition, Exchange };
+
 struct ChangeStanceCommand
 {
 	TacticalEntityId soldier;
@@ -1351,6 +1356,8 @@ struct AuthoritativeConverseCommand
 // Stock give-to-NPC on the co-op authority: the whole object in one hand or
 // pocket slot goes to an exact adjacent NPC through SoldierGiveItem. Peaceful
 // realtime only, with every pose, slot and NPC proof re-checked at execution.
+// Any object of a stack: the first ones go. Otherwise its number in the stack.
+inline constexpr std::uint8_t AnyStackObject = UINT8_MAX;
 struct AuthoritativeGiveItemCommand
 {
 	TacticalEntityId soldier;
@@ -1365,6 +1372,9 @@ struct AuthoritativeGiveItemCommand
 	std::uint8_t expectedDirection = 8;
 	std::uint64_t expectedActorStateFingerprint = 0;
 	std::uint64_t sourceStateFingerprint = 0;
+	// How many of the stack go (0: all of it), and which one if it is one.
+	std::uint8_t count = 0;
+	std::uint8_t object = AnyStackObject;
 	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
 	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
 };
@@ -1382,6 +1392,7 @@ constexpr bool IsStructurallyValidAuthoritativeGiveItemCommand(
 {
 	return command.soldier.valid() && command.target.valid() && command.target != command.soldier &&
 		IsSupportedAuthoritativeGiveSlot(command.sourceSlot) &&
+		(command.object == AnyStackObject || command.count == 1) &&
 		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		command.expectedActorGrid >= 0 && command.expectedTargetGrid >= 0 &&
 		command.expectedActorGrid != command.expectedTargetGrid && command.expectedActorLevel == 0 &&
@@ -1462,6 +1473,8 @@ struct AuthoritativeAttachItemCommand
 	std::int16_t expectedActionPointCost = -1;
 	std::uint64_t expectedWorldGeneration = 0;
 	std::uint64_t expectedTurnSerial = 0;
+	// The object of the source stack that is attached.
+	std::uint8_t object = AnyStackObject;
 	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
 	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
 };
@@ -1666,6 +1679,143 @@ constexpr bool IsStructurallyValidAuthoritativeUseHandItemCommand(const Authorit
 		command.expectedActorGrid >= 0 && command.targetGrid >= 0 &&
 		(command.targetLevel == 0 || command.targetLevel == 1) && command.expectedHandItem != 0 &&
 		IsHandItemAnswer(command.question, command.answer) &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
+// Part of a stack, or a stack onto the same item, as stock's item cursor puts
+// it down: into an own or a teammate's slot, wherever it fits at a teammate
+// (stock's click on one), or on the ground where the merc stands. What does not
+// fit stays in the source slot. A different item in the slot makes room for it
+// and goes to `displacedSlot`, the place of stock's cursor.
+inline constexpr std::uint8_t AuthoritativeStackFreePlace = 255;
+inline constexpr std::uint8_t AuthoritativeStackGround = 254;
+inline constexpr std::uint8_t NoDisplacedSlot = 255;
+struct AuthoritativeMoveStackCommand
+{
+	TacticalEntityId soldier;
+	// The merc whose slot takes it; the soldier for an own slot or the ground.
+	TacticalEntityId target;
+	std::uint8_t sourceSlot = UINT8_MAX;
+	std::uint8_t destinationSlot = UINT8_MAX;
+	std::uint8_t count = 0;
+	std::uint8_t object = AnyStackObject;
+	std::uint8_t displacedSlot = NoDisplacedSlot;
+	std::int16_t expectedActionPointCost = -1;
+	std::uint64_t sourceStateFingerprint = 0;
+	// The slot; the whole inventory for a free place; 0 for the ground.
+	std::uint64_t destinationStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeMoveStackCommand>::value,
+	"stack commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeMoveStackCommand(const AuthoritativeMoveStackCommand& command) noexcept
+{
+	const bool own = command.target == command.soldier;
+	const bool ground = command.destinationSlot == AuthoritativeStackGround;
+	const bool freePlace = command.destinationSlot == AuthoritativeStackFreePlace;
+	return command.soldier.valid() && command.target.valid() && command.count != 0 &&
+		(command.object == AnyStackObject || command.count == 1) &&
+		IsSupportedInventorySwapSlot(command.sourceSlot) &&
+		(ground ? own : freePlace ? !own : IsSupportedInventorySwapSlot(command.destinationSlot) &&
+			(!own || command.destinationSlot != command.sourceSlot)) &&
+		(command.displacedSlot == NoDisplacedSlot || (own && !ground &&
+			IsSupportedInventorySwapSlot(command.displacedSlot) && command.displacedSlot != command.destinationSlot)) &&
+		command.expectedActionPointCost >= 0 && command.sourceStateFingerprint > 1 &&
+		ground == (command.destinationStateFingerprint == 0) &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
+// The things chosen in stock's pickup list, in the order they lie there: bit n
+// is the n-th thing on the tile a merc could take, from the top of the furniture
+// first. The points of one pickup pay for all; what finds no place stays.
+struct AuthoritativePickupPileCommand
+{
+	TacticalEntityId soldier;
+	std::int32_t grid = -1;
+	std::int8_t level = -1;
+	std::uint64_t chosen = 0;
+	std::int16_t expectedActionPointCost = -1;
+	// Everything on the tile, and everything the merc carries.
+	std::uint64_t pileStateFingerprint = 0;
+	std::uint64_t inventoryStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativePickupPileCommand>::value,
+	"pile commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativePickupPileCommand(const AuthoritativePickupPileCommand& command) noexcept
+{
+	return command.soldier.valid() && command.grid >= 0 && (command.level == 0 || command.level == 1) &&
+		command.chosen != 0 && command.expectedActionPointCost > 0 && command.pileStateFingerprint != 0 &&
+		command.inventoryStateFingerprint != 0 &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
+// Stock's removal of one attachment (the item description box) from an exact
+// object into an exact empty slot of the same merc.
+struct AuthoritativeDetachItemCommand
+{
+	TacticalEntityId soldier;
+	std::uint8_t slot = UINT8_MAX;
+	std::uint8_t object = 0;
+	std::uint8_t attachment = 0;
+	std::uint8_t destinationSlot = UINT8_MAX;
+	std::uint16_t item = 0;
+	std::int16_t expectedActionPointCost = -1;
+	std::uint64_t objectStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeDetachItemCommand>::value,
+	"detach commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeDetachItemCommand(const AuthoritativeDetachItemCommand& command) noexcept
+{
+	return command.soldier.valid() && IsSupportedInventorySwapSlot(command.slot) &&
+		IsSupportedInventorySwapSlot(command.destinationSlot) && command.destinationSlot != command.slot &&
+		command.item != 0 && command.expectedActionPointCost >= 0 && command.objectStateFingerprint > 1 &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
+// Stock's reload of the robot by a merc beside it: one magazine out of a slot
+// into the gun in the robot's hand. What is left of it goes back to the merc.
+struct AuthoritativeReloadRobotCommand
+{
+	TacticalEntityId soldier;
+	TacticalEntityId robot;
+	std::uint8_t sourceSlot = UINT8_MAX;
+	std::uint8_t object = AnyStackObject;
+	std::int32_t expectedActorGrid = -1;
+	std::int32_t expectedRobotGrid = -1;
+	std::uint64_t sourceStateFingerprint = 0;
+	std::uint64_t gunStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeReloadRobotCommand>::value,
+	"robot commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeReloadRobotCommand(const AuthoritativeReloadRobotCommand& command) noexcept
+{
+	return command.soldier.valid() && command.robot.valid() && command.robot != command.soldier &&
+		IsSupportedInventorySwapSlot(command.sourceSlot) && command.expectedActorGrid >= 0 &&
+		command.expectedRobotGrid >= 0 && command.expectedActorGrid != command.expectedRobotGrid &&
+		command.sourceStateFingerprint > 1 && command.gunStateFingerprint > 1 &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
 		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
@@ -2207,7 +2357,11 @@ using SimulationCommand = std::variant<
 	AuthoritativeTakeMoneyCommand,
 	AuthoritativeUseHandItemCommand,
 	AuthoritativeTrapAnswerCommand,
-	AuthoritativeScopeModeCommand>;
+	AuthoritativeScopeModeCommand,
+	AuthoritativeMoveStackCommand,
+	AuthoritativePickupPileCommand,
+	AuthoritativeDetachItemCommand,
+	AuthoritativeReloadRobotCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2438,6 +2592,22 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeScopeModeCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeScopeModeCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeMoveStackCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeMoveStackCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativePickupPileCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativePickupPileCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeDetachItemCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeDetachItemCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeReloadRobotCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeReloadRobotCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{

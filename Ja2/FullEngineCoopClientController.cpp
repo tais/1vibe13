@@ -200,6 +200,7 @@ void FullEngineCoopClientController::synchronize(
 				inventorySourceRevision_ = 0;
 			}
 			holdTakenMoney(view, *inventory);
+			holdAfterOrder(view, *inventory);
 			if (inventoryInspectedRevision_ != inventory->inventoryRevision ||
 				inventoryInspectedSlot_ >= inventory->slots.size() ||
 				inventory->slots[inventoryInspectedSlot_].item == 0)
@@ -1628,6 +1629,7 @@ void FullEngineCoopClientController::closeInventory() noexcept
 	inventoryInspectedSlot_ = 0xffff;
 	inventoryInspectedRevision_ = 0;
 	moneyTaken_ = 0;
+	heldAfter_ = {};
 }
 
 bool FullEngineCoopClientController::inspectInventorySlot(
@@ -1647,7 +1649,8 @@ bool FullEngineCoopClientController::inspectInventorySlot(
 }
 
 bool FullEngineCoopClientController::selectInventorySource(
-	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot, std::uint8_t count,
+	std::uint8_t object) noexcept
 {
 	synchronize(view);
 	if (transferringInventory() || pickingUpInventory()) return false;
@@ -1659,8 +1662,10 @@ bool FullEngineCoopClientController::selectInventorySource(
 		!SupportedInventorySwapSlot(slot) || slot >= inventory->slots.size()) return false;
 	const auto& item = inventory->slots[slot];
 	if (item.slot != slot || item.support != CoopSession::CoopInventorySlotSupport::OrdinarySwappable ||
-		item.item == 0 || item.count == 0) return false;
+		item.item == 0 || item.count == 0 || count > item.count ||
+		(object != CoopSession::AnyObjectOfStack && (count != 1 || object >= item.count))) return false;
 	inventoryNotice_ = "";
+	heldAfter_ = {};
 	inventoryInspectedSlot_ = slot;
 	inventoryInspectedRevision_ = inventory->inventoryRevision;
 	if (inventorySourceSlot_ == slot && inventorySourceRevision_ == inventory->inventoryRevision)
@@ -1672,8 +1677,86 @@ bool FullEngineCoopClientController::selectInventorySource(
 	{
 		inventorySourceSlot_ = slot;
 		inventorySourceRevision_ = inventory->inventoryRevision;
+		inventoryHeldCount_ = count == 0 ? item.count : count;
+		inventoryHeldObject_ = item.count == 1 ? CoopSession::AnyObjectOfStack : object;
 	}
 	return true;
+}
+
+CoopSession::HeldStackPart FullEngineCoopClientController::heldPart(
+	const CoopSession::CoopInventorySlotSummary& source) const noexcept
+{
+	if (inventoryHeldCount_ >= source.count && inventoryHeldObject_ == CoopSession::AnyObjectOfStack) return {};
+	return {inventoryHeldCount_, inventoryHeldObject_};
+}
+
+void FullEngineCoopClientController::letGoOfInventorySource() noexcept
+{
+	inventorySourceSlot_ = 0xffff;
+	inventorySourceRevision_ = 0;
+}
+
+void FullEngineCoopClientController::expectHeldRest(
+	const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept
+{
+	heldAfter_ = {};
+	if (inventorySourceSlot_ >= inventory.slots.size()) return;
+	const auto& source = inventory.slots[inventorySourceSlot_];
+	heldAfter_.revision = inventory.inventoryRevision;
+	heldAfter_.slot = inventorySourceSlot_;
+	heldAfter_.item = source.item;
+	heldAfter_.held = inventoryHeldCount_;
+	heldAfter_.stack = source.count;
+}
+
+void FullEngineCoopClientController::expectArrival(
+	const CoopSession::CoopOwnerInventorySnapshot& inventory, std::uint16_t item, std::uint8_t count) noexcept
+{
+	heldAfter_.revision = inventory.inventoryRevision;
+	heldAfter_.arrives = item;
+	heldAfter_.arriving = count;
+	heldAfter_.free = 0;
+	for (std::size_t slot = 0; slot < inventory.slots.size() && slot < 64; ++slot)
+		if (inventory.slots[slot].item == 0) heldAfter_.free |= std::uint64_t{1} << slot;
+}
+
+// The order is done once the inventory it was asked for has changed.
+void FullEngineCoopClientController::holdAfterOrder(const FullEngineCoopClientControllerView& view,
+	const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept
+{
+	if (heldAfter_.revision == 0) return;
+	if (!actionsEnabled(view))
+	{
+		heldAfter_.asked = true;
+		return;
+	}
+	if (inventory.inventoryRevision == heldAfter_.revision)
+	{
+		// Answered, and nothing moved: it was refused.
+		if (heldAfter_.asked) heldAfter_ = {};
+		return;
+	}
+	const HeldAfter after = heldAfter_;
+	heldAfter_ = {};
+	if (inventorySourceSlot_ != 0xffff || transferringInventory() || pickingUpInventory()) return;
+	const auto hold = [&](std::uint16_t slot, std::uint8_t count) noexcept {
+		inventorySourceSlot_ = inventoryInspectedSlot_ = slot;
+		inventorySourceRevision_ = inventoryInspectedRevision_ = inventory.inventoryRevision;
+		inventoryHeldCount_ = count;
+		inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
+	};
+	const auto ordinary = [&](std::size_t slot) noexcept {
+		return SupportedInventorySwapSlot(static_cast<std::uint16_t>(slot)) &&
+			inventory.slots[slot].support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable;
+	};
+	for (std::size_t slot = 0; after.arrives != 0 && slot < inventory.slots.size() && slot < 64; ++slot)
+		if ((after.free >> slot & 1) != 0 && ordinary(slot) && inventory.slots[slot].item == after.arrives &&
+			inventory.slots[slot].count == after.arriving) return hold(static_cast<std::uint16_t>(slot), after.arriving);
+	if (after.slot >= inventory.slots.size() || !ordinary(after.slot)) return;
+	const auto& rest = inventory.slots[after.slot];
+	if (rest.item != after.item || rest.count >= after.stack) return;
+	const unsigned moved = after.stack - rest.count;
+	if (moved < after.held) hold(after.slot, static_cast<std::uint8_t>(after.held - moved));
 }
 
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventorySwap(
@@ -1695,9 +1778,16 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventorySwap(
 		source.support != CoopSession::CoopInventorySlotSupport::OrdinarySwappable ||
 		source.item == 0 || source.count == 0 ||
 		destination.support == CoopSession::CoopInventorySlotSupport::UnsupportedComplex) return {};
+	// Onto the same item the held ones join it; a part of a stack goes onto a
+	// different item too, which then hangs on the cursor in its place.
+	const CoopSession::HeldStackPart part = destination.item == source.item
+		? CoopSession::HeldStackPart{inventoryHeldCount_, inventoryHeldObject_} : heldPart(source);
 	FullEngineCoopClientIntentRequest result{selectedActor_,
 		CoopSession::SwapInventorySlotsTacticalIntent{
-			inventorySourceSlot_, destinationSlot, inventory->inventoryRevision}, true};
+			inventorySourceSlot_, destinationSlot, inventory->inventoryRevision, part}, true};
+	expectHeldRest(*inventory);
+	if (part.count != 0 && destination.item != 0 && destination.item != source.item)
+		expectArrival(*inventory, destination.item, destination.count);
 	// No cursor item is removed locally. Only the server's replacement can
 	// change either slot; a lost or rejected command is never retried implicitly.
 	inventorySourceSlot_ = 0xffff;
@@ -1866,15 +1956,22 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventoryTrans
 {
 	if (!inventoryTransferCurrent(view) || target != inventoryRecipient_) return {};
 	const auto* destination = view.inventoryFor(target);
-	if (!SupportedInventoryTransferSlot(destinationSlot) || destinationSlot >= destination->slots.size() ||
-		destination->slots[destinationSlot].support != CoopSession::CoopInventorySlotSupport::Empty)
+	const auto* const holder = view.inventoryFor(selectedActor_);
+	const auto& source = holder->slots[inventorySourceSlot_];
+	const bool same = SupportedInventoryTransferSlot(destinationSlot) && destinationSlot < destination->slots.size() &&
+		destination->slots[destinationSlot].support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable &&
+		destination->slots[destinationSlot].item == source.item;
+	if (!same && (!SupportedInventoryTransferSlot(destinationSlot) || destinationSlot >= destination->slots.size() ||
+		destination->slots[destinationSlot].support != CoopSession::CoopInventorySlotSupport::Empty))
 	{
-		inventoryNotice_ = "Give: choose an empty hand or pocket; no exchange, merge or split";
+		inventoryNotice_ = "Give: choose an empty hand or pocket, or the same item; no exchange";
 		return {};
 	}
 	FullEngineCoopClientIntentRequest result{selectedActor_,
 		CoopSession::TransferInventoryItemTacticalIntent{target, inventorySourceSlot_, destinationSlot,
-			inventorySourceRevision_, inventoryRecipientRevision_}, true};
+			inventorySourceRevision_, inventoryRecipientRevision_,
+			same ? CoopSession::HeldStackPart{inventoryHeldCount_, inventoryHeldObject_} : heldPart(source)}, true};
+	expectHeldRest(*holder);
 	// Only the typed request leaves here. Both inventories and both AP values
 	// remain entirely unchanged until their authority replacements arrive.
 	cancelInventoryTransfer();
@@ -1904,9 +2001,10 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem(
 	synchronize(view);
 	if (!inventoryOpen_ || !actionsEnabled(view) || !inventoryDropCandidate(view)) return {};
 	const FullEngineCoopClientIntentRequest result{selectedActor_,
-		CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_}, true};
+		CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_,
+			heldPart(view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_])}, true};
 	// The object leaves the cursor with the click. The authority alone moves
-	// the complete object, charges AP, and publishes the new exact ground ID.
+	// what was held, charges AP, and publishes the new exact ground ID.
 	inventorySourceSlot_ = 0xffff;
 	inventorySourceRevision_ = 0;
 	inventoryNotice_ = "";
@@ -1971,6 +2069,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpAtFeet(
 	askedItem_ = {selectedActor_, grid, inventory->worldGeneration, inventory->inventoryRevision,
 		next.valid() ? next : first};
 	reachedItem_ = trappedItem_ = {};
+	reachedPileCount_ = 0;
 	if (KnownTrapIn(*inventory, askedItem_.item))
 	{
 		trappedItem_ = askedItem_;
@@ -1995,7 +2094,14 @@ bool FullEngineCoopClientController::trapQuestion(const FullEngineCoopClientCont
 		else if (inventory->inventoryRevision != reachedItem_.revision)
 		{
 			if (KnownTrapIn(*inventory, reachedItem_.item)) trappedItem_ = reachedItem_;
+			for (std::size_t index = 0; !trappedItem_.item.valid() && index < reachedPileCount_; ++index)
+				if (KnownTrapIn(*inventory, reachedPile_[index]))
+				{
+					trappedItem_ = reachedItem_;
+					trappedItem_.item = reachedPile_[index];
+				}
 			reachedItem_ = {};
+			reachedPileCount_ = 0;
 		}
 	}
 	if (trappedItem_.item.valid() && (!current(trappedItem_) || !KnownTrapIn(*inventory, trappedItem_.item)))
@@ -2039,6 +2145,58 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::answerMine(
 	if (!flaggedMineInReach(view, grid) || answer < CoopSession::TrapAnswerDisarm ||
 		answer > CoopSession::TrapAnswerBlowUp) return {};
 	return {selectedActor_, CoopSession::TrapAnswerTacticalIntent{grid, {}, answer}, true};
+}
+
+std::size_t FullEngineCoopClientController::pileAt(const FullEngineCoopClientControllerView& view, std::int32_t grid,
+	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems>& entries) const noexcept
+{
+	if (!itemsAtFeet(view, grid)) return 0;
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	std::size_t count = 0;
+	for (std::size_t index = 0; index < inventory->groundItems.size() && index < entries.size(); ++index)
+		if (GroundItemGrid(view, *inventory, inventory->groundItems[index]) == grid)
+			entries[count++] = static_cast<std::uint8_t>(index);
+	return count;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpPile(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::uint64_t revision,
+	std::uint64_t chosen) noexcept
+{
+	static_assert(CoopSession::MaximumCoopGroundItems <= 64, "a choice has one bit for every ground item");
+	synchronize(view);
+	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems> entries{};
+	const std::size_t count = pileAt(view, grid, entries);
+	std::uint64_t there = 0;
+	for (std::size_t index = 0; index < count; ++index) there |= std::uint64_t{1} << entries[index];
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (chosen == 0 || (chosen & ~there) != 0 || inventory->inventoryRevision != revision) return {};
+	// What has a known booby trap stays out of the order: its box asks once the rest
+	// is taken, or at once when there is no rest.
+	reachedItem_ = trappedItem_ = {};
+	reachedPileCount_ = 0;
+	TacticalWorldItemId trapped;
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		const std::uint64_t bit = std::uint64_t{1} << entries[index];
+		if ((chosen & bit) == 0) continue;
+		const TacticalWorldItemId item = inventory->groundItems[entries[index]].id;
+		if (!KnownTrapIn(*inventory, item)) reachedPile_[reachedPileCount_++] = item;
+		else
+		{
+			chosen &= ~bit;
+			if (!trapped.valid()) trapped = item;
+		}
+	}
+	const AskedItem asked{selectedActor_, grid, inventory->worldGeneration, inventory->inventoryRevision,
+		trapped.valid() ? trapped : reachedPile_[0]};
+	if (chosen == 0)
+	{
+		trappedItem_ = asked;
+		return {};
+	}
+	reachedItem_ = asked;
+	return {selectedActor_, CoopSession::PickupPileTacticalIntent{chosen, revision}, true};
 }
 
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem(
@@ -2115,6 +2273,8 @@ void FullEngineCoopClientController::holdTakenMoney(const FullEngineCoopClientCo
 		{
 			inventorySourceSlot_ = inventoryInspectedSlot_ = slot;
 			inventorySourceRevision_ = inventoryInspectedRevision_ = inventory.inventoryRevision;
+			inventoryHeldCount_ = 1;
+			inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
 			return;
 		}
 }
@@ -2152,7 +2312,9 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem(
 	const auto* recipient = view.inventoryFor(teammate);
 	const FullEngineCoopClientIntentRequest result{selectedActor_,
 		CoopSession::TransferInventoryItemTacticalIntent{teammate, source,
-			CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision}, true};
+			CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision,
+			heldPart(view.inventoryFor(selectedActor_)->slots[source])}, true};
+	expectHeldRest(*view.inventoryFor(selectedActor_));
 	// The object leaves the cursor with the click, as for a drop or a give.
 	inventorySourceSlot_ = 0xffff;
 	inventorySourceRevision_ = 0;
@@ -2169,7 +2331,8 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem(
 		!inventorySourceCurrent(view) || !(source == 5 || source == 6 || (source >= 14 && source < 55)))
 		return {};
 	const FullEngineCoopClientIntentRequest result{selectedActor_,
-		CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_}, true};
+		CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_,
+			heldPart(view.inventoryFor(selectedActor_)->slots[source])}, true};
 	// The object leaves the cursor with the click, as for a drop.
 	inventorySourceSlot_ = 0xffff;
 	inventorySourceRevision_ = 0;
@@ -2189,13 +2352,59 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventor
 		return false;
 	};
 	if (!ordinary(sourceSlot) || !ordinary(targetSlot)) return {};
-	// A held object fitted onto another leaves the cursor (stock's item cursor).
+	// A held object fitted onto another leaves the cursor (stock's item cursor),
+	// and the rest of its stack stays there.
+	std::uint8_t object = CoopSession::AnyObjectOfStack;
 	if (sourceSlot == inventorySourceSlot_)
 	{
-		inventorySourceSlot_ = 0xffff;
-		inventorySourceRevision_ = 0;
+		object = inventoryHeldObject_;
+		expectHeldRest(*inventory);
+		letGoOfInventorySource();
 	}
-	return {selectedActor_, CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};
+	return {selectedActor_, CoopSession::AttachItemTacticalIntent{
+		sourceSlot, targetSlot, inventory->inventoryRevision, object}, true};
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::detachAttachment(
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot, std::uint8_t object,
+	std::uint8_t attachment) noexcept
+{
+	synchronize(view);
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (!inventoryOpen_ || transferringInventory() || pickingUpInventory() || !inventory || !actionsEnabled(view) ||
+		inventorySourceSlot_ != 0xffff) return {};
+	for (const auto& entry : inventory->attachments)
+		if (entry.slot == slot && entry.object == object && entry.attachment == attachment)
+		{
+			heldAfter_ = {};
+			expectArrival(*inventory, entry.item, 1);
+			inventoryNotice_ = "";
+			return {selectedActor_, CoopSession::DetachItemTacticalIntent{slot, object, attachment, entry.item,
+				CoopSession::DetachItemFreePlace, inventory->inventoryRevision}, true};
+		}
+	return {};
+}
+
+bool FullEngineCoopClientController::heldAmmunition(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	return !transferringInventory() && inventorySourceCurrent(view) &&
+		view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_].statusKind ==
+			CoopSession::CoopInventoryStatusKind::AmmoRounds;
+}
+
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::reloadRobot(
+	const FullEngineCoopClientControllerView& view, TacticalEntityId robot) noexcept
+{
+	synchronize(view);
+	if (!heldAmmunition(view) || !robot.valid() || robot == selectedActor_) return {};
+	const auto* target = view.snapshot->find(robot);
+	if (!target || !target->active || !target->inSector || target->team != 0) return {};
+	const FullEngineCoopClientIntentRequest result{selectedActor_, CoopSession::ReloadRobotTacticalIntent{
+		robot, inventorySourceSlot_, inventoryHeldObject_, inventorySourceRevision_}, true};
+	expectHeldRest(*view.inventoryFor(selectedActor_));
+	letGoOfInventorySource();
+	inventoryNotice_ = "";
+	return result;
 }
 
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::useInventoryItem(
@@ -2223,14 +2432,14 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::unloadInventor
 }
 
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickInventorySlot(
-	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot, bool wholeStack) noexcept
 {
 	if (transferringInventory()) return inventoryTransfer(view, inventoryRecipient_, slot);
 	if (pickingUpInventory()) return inventoryPickup(view, slot);
 	(void)inspectInventorySlot(view, slot);
 	if (inventorySourceSlot_ == 0xffff || inventorySourceSlot_ == slot)
 	{
-		(void)selectInventorySource(view, slot);
+		(void)selectInventorySource(view, slot, wholeStack ? 0 : 1);
 		return {};
 	}
 	return inventorySwap(view, slot);

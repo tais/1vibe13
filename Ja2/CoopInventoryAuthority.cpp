@@ -81,6 +81,44 @@ bool CaptureOrdinarySlotMetrics(const OBJECTTYPE& object,
 	return true;
 }
 
+std::uint16_t StatusOf(const OBJECTTYPE& object, const StackedObjectData& one) noexcept
+{
+	return Item[object.usItem].usItemClass == IC_AMMO ? one.data.ubShotsLeft :
+		static_cast<std::uint16_t>(one.data.objectStatus);
+}
+
+// Every object of a stack, and what is attached to each, for stock's stack popup
+// and item box. The object's own fingerprint covers both, so they need no other
+// revision. What a vest or pack holds is not told; its pouches do not come off.
+void CaptureSlotDetails(const OBJECTTYPE& object, std::uint8_t slot,
+	CoopSession::CoopOwnerInventorySnapshot& candidate)
+{
+	using namespace CoopSession;
+	const std::size_t count = object.ubNumberOfObjects;
+	if (count > 1 && candidate.stackObjects.size() + count <= MaximumCoopStackObjects)
+	{
+		std::uint8_t number = 0;
+		for (const StackedObjectData& one : object.objectStack)
+			candidate.stackObjects.push_back({slot, number++, StatusOf(object, one)});
+	}
+	if (Item[object.usItem].usItemClass == IC_LBEGEAR) return;
+	std::uint8_t number = 0;
+	for (const StackedObjectData& one : object.objectStack)
+	{
+		std::size_t place = 0;
+		for (const OBJECTTYPE& attached : one.attachments)
+		{
+			if (place > UINT8_MAX) break;
+			if (attached.exists() && attached.usItem != NOTHING && attached.usItem < MAXITEMS &&
+				!attached.objectStack.empty() && candidate.attachments.size() < MaximumCoopAttachments)
+				candidate.attachments.push_back({slot, number, static_cast<std::uint8_t>(place), attached.usItem,
+					StatusOf(attached, attached.objectStack.front())});
+			++place;
+		}
+		++number;
+	}
+}
+
 // Stock's height of an item pool in pixels, as the nearest quarter of a wall
 // (0, 12, 25, 37 or 50 pixels). A map file can hold any number there; an odd one
 // must not cost the merc its inventory.
@@ -381,6 +419,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 					: CoopInventorySlotSupport::UnsupportedComplex;
 				if (objectState != 0 && !CaptureOrdinarySlotMetrics(object, slot))
 					return refuse("pocket status");
+				if (objectState != 0) CaptureSlotDetails(object, static_cast<std::uint8_t>(index), candidate);
 			}
 			else if (objectState == 0) return refuse("empty pocket"); // Never advertise malformed native storage as an empty slot.
 			Mix(fingerprint, index);
@@ -393,7 +432,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			Mix(fingerprint, objectState);
 			candidate.slots.push_back(slot);
 		}
-		if (!IsValidCoopInventorySlots(candidate.slots)) return refuse("pockets");
+		if (!IsValidCoopInventorySlots(candidate.slots) || !IsValidCoopInventoryDetails(candidate)) return refuse("pockets");
 		if (!CaptureGroundItems(actor, *native, candidate, fingerprint)) return refuse("items on the tile");
 		if (!CaptureNearbyLoot(actor, candidate)) return refuse("items nearby");
 		candidate.disarmPoints = static_cast<std::uint8_t>(std::clamp<int>(

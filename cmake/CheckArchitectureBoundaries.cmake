@@ -4913,13 +4913,14 @@ require_ordered_fragments(coop_give_resolve_slice
   "target->position().gridNo() != command.expectedTargetGrid"
   "FindAdjacentGridEx(live, target->position().gridNo(), &direction, &adjusted, TRUE, FALSE) !=\n\t\t\tlive->position().gridNo()")
 require_ordered_fragments(coop_conversation_command_source
-  "Give-to-NPC must move the whole object out of its slot and restore it when no give pends"
+  "Give-to-NPC must move the chosen objects out of their slot and restore the slot when no give pends"
   "!ResolveAuthoritativeGiveItem(value, merc, npc)) return CommandDisposition::Discard;"
-  "OBJECTTYPE given(merc->inventory()[value.sourceSlot]);"
-  "DeleteObj(&merc->inventory()[value.sourceSlot]);"
+  "const OBJECTTYPE untouched(stack);"
+  "BringToFront(stack, value.object)"
+  "LiftFromStack(stack, value.count == 0 ? stack.ubNumberOfObjects : value.count, given);"
   "SoldierGiveItem(merc, npc, &given, NO_SLOT);"
   "merc->pendingAction().action() != MERC_GIVEITEM"
-  "merc->inventory()[value.sourceSlot] = given;"
+  "merc->inventory()[value.sourceSlot] = untouched;"
   "MarkJa2TacticalWorldIntegrityFailure();")
 file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_give_handle_items_source)
 require_ordered_fragments(coop_give_handle_items_source
@@ -5728,6 +5729,17 @@ require_ordered_fragments(coop_unload_server_source
   "Money must be taken only at the owner's current private inventory revision"
   "const auto* moneyTaken = std::get_if<TakeMoneyTacticalIntent>(&intent.payload);"
   "(moneyTaken && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
+
+# A pile, an attachment and the robot's ammunition: the player chose from what
+# they saw, so the choice only counts at that inventory revision.
+require_ordered_fragments(coop_unload_server_source
+  "Item orders must be checked against the owner's current private inventory revision"
+  "std::get_if<PickupPileTacticalIntent>(&intent.payload);"
+  "std::get_if<DetachItemTacticalIntent>(&intent.payload);"
+  "std::get_if<ReloadRobotTacticalIntent>(&intent.payload);"
+  "(pilePickup && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
+  "(attachmentTaken && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
+  "(robotReload && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
 
 # 4.2 (second slice): the hand gun fired at a tile through the stock fire
 # sequence, with the aimed shot's weapon/ammunition/aim/AP gates and the attack
@@ -7534,7 +7546,8 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must drop as one command from the selected source pocket"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem("
   "if (!inventoryOpen_ || !actionsEnabled(view) || !inventoryDropCandidate(view)) return {};"
-  "CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_}, true};"
+  "CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_,"
+  "heldPart(view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_])}, true};"
   "inventorySourceSlot_ = 0xffff;")
 foreach(coop_stock_drop_forbidden IN ITEMS "InventoryDropKeyGate" "beginInventoryDrop" "droppingInventory")
   foreach(coop_stock_drop_source IN ITEMS coop_stock_talk_screen_source coop_stock_drop_controller_source)
@@ -7550,8 +7563,11 @@ endforeach()
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must give a held object by a click on the NPC"
   "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
-  "const bool teammate = HoveredActor(hovered) && Controller.passTarget(view, hovered);"
+  "const TacticalActorSnapshot* const under = HoveredActor(hovered) && presentation.snapshot != nullptr"
+  "!under->hostileToPlayerTeam && Controller.heldAmmunition(view);"
+  "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
   "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
+  "(void)Submit(Controller.reloadRobot(view, hovered), view);"
   "(void)Submit(Controller.passHeldItem(view, hovered), view);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
@@ -7559,7 +7575,8 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must be given as one command to the clicked NPC"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
   "!inventorySourceCurrent(view) || !(source == 5 || source == 6 || (source >= 14 && source < 55)))"
-  "CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_}, true};"
+  "CoopSession::GiveItemTacticalIntent{target, source, inventorySourceRevision_,"
+  "heldPart(view.inventoryFor(selectedActor_)->slots[source])}, true};"
   "inventorySourceSlot_ = 0xffff;")
 foreach(coop_stock_give_forbidden IN ITEMS "key == 'k'" "key == 'K'")
   string(FIND "${coop_stock_talk_screen_source}" "${coop_stock_give_forbidden}" coop_stock_give_position)
@@ -7573,16 +7590,18 @@ endforeach()
 # native attachment and launcher tables; the client's A key is gone.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must fit a held item by a click on the item it fits onto"
-  "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept"
+  "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot,"
   "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))"
   "return Controller.attachInventoryItem(view, held, slot);"
-  "return Controller.clickInventorySlot(view, slot);"
-  "(void)Submit(InventorySlotClick(view, inventoryClick.slot), view);")
+  "return Controller.clickInventorySlot(view, slot, wholeStack);"
+  "(void)Submit(InventorySlotClick(view, inventoryClick.slot, (event.usKeyState & SHIFT_DOWN) != 0), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item fitted onto another must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventoryItem("
   "if (sourceSlot == inventorySourceSlot_)"
-  "CoopSession::AttachItemTacticalIntent{sourceSlot, targetSlot, inventory->inventoryRevision}, true};")
+  "letGoOfInventorySource();"
+  "CoopSession::AttachItemTacticalIntent{"
+  "sourceSlot, targetSlot, inventory->inventoryRevision, object}, true};")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" coop_stock_attach_native_source)
 require_ordered_fragments(coop_stock_attach_native_source
   "The fit preflight must use the native magazine, attachment and launcher tables"
@@ -7709,6 +7728,32 @@ foreach(coop_money_box_forbidden "Text.h" "MSYS_DefineRegion" "gpItemPointer" "I
     message(FATAL_ERROR "The co-op money box only draws; it must not use '${coop_money_box_forbidden}'")
   endif()
 endforeach()
+# Stock's pickup menu for a pile and its stack popup: they show and choose, one
+# order takes what was chosen, and they only draw.
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A click on a pile must ask with stock's pickup menu, and one order must take what was chosen"
+  "bool TakeFromPile(FullEngineCoopClientControllerView& view, std::int32_t grid, bool arrived = false) noexcept"
+  "if (count < 2 || !FullEngineCoopClientPickupMenuReady(frames))"
+  "const FullEngineCoopClientIntentRequest order = Controller.pickUpAtFeet(view, grid);"
+  "return (arrived ? SubmitOnArrival(order, view) : Submit(order, view)) || Controller.trapQuestion(view);"
+  "PickupMenu.open(Controller.selectedActor(), view.snapshot->epoch(),"
+  "PickupMenu.refresh(owner->inventoryRevision, items, count);"
+  "if (!GetFullEngineCoopClientItemListsDrawn().menu) ClosePickupMenu();"
+  "if (!GetFullEngineCoopClientItemListsDrawn().popup) StackPopup.close();"
+  "Controller.pickUpPile(view, PickupMenu.grid(), PickupMenu.revision(), PickupMenu.choice())"
+  "(void)Submit(Controller.detachAttachment(view, StackPopup.slot(), 0, number), view);"
+  "else (void)Controller.selectInventorySource(view, StackPopup.slot(), 1, number);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemListsPanel.cpp" coop_item_lists_panel_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemLists.h" coop_item_lists_source)
+foreach(coop_item_lists_forbidden "\"Text.h\"" "MSYS_DefineRegion" "gpItemPointer" "gpItemPopupObject" "gItemPickupMenu"
+    "InitializeItemPickupMenu" "InitItemStackPopup" "GetItemPool")
+  foreach(coop_item_lists_checked IN ITEMS coop_item_lists_panel_source coop_item_lists_source)
+    string(FIND "${${coop_item_lists_checked}}" "${coop_item_lists_forbidden}" coop_item_lists_forbidden_position)
+    if(NOT coop_item_lists_forbidden_position EQUAL -1)
+      message(FATAL_ERROR "The co-op item lists only show what the server told; they must not use '${coop_item_lists_forbidden}'")
+    endif()
+  endforeach()
+endforeach()
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item used on the merc must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::useHeldItem("
@@ -7764,7 +7809,7 @@ require_ordered_fragments(coop_autoplace_intent_source
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen must pick up the items in the merc's reach by a click, before doors"
   "if (Controller.itemsAtFeet(view, loot))"
-  "if (!EscortedPersonRefusesLoot()) (void)Submit(Controller.pickUpAtFeet(view, loot), view);"
+  "if (!EscortedPersonRefusesLoot()) (void)TakeFromPile(view, loot);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
   "const std::int32_t loot = LootTileUnderMouse(doorView);"
   "input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);")
@@ -7832,7 +7877,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
   "ItemWalk.arm(presentation.state.worldGeneration, walker, pool, view.outstandingCommandId);"
   "if (!ItemWalk.update(seen, now)) return;"
-  "const bool sent = SubmitOnArrival(Controller.pickUpAtFeet(view, ItemWalk.grid()), view) || Controller.trapQuestion(view);"
+  "const bool sent = TakeFromPile(view, ItemWalk.grid(), true);"
   "ItemWalk.sent(sent, now);"
   "if (!sent && !ItemWalk.armed()) (void)SayWhyNoOrder(view);"
   "if (Controller.itemsNearby(view, loot) &&"
@@ -7840,7 +7885,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "ItemHover.handOver(presentation.state.worldGeneration, loot)))"
   "if (!EscortedPersonRefusesLoot()) WalkToItems(presentation, view, loot);"
   "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
-  "(void)Submit(Controller.pickUpAtFeet(view, loot), view);"
+  "(void)TakeFromPile(view, loot);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
   "input.handOverItems = Controller.itemsNearby(doorView, loot) &&"
   "RefreshItemWalk(presentation, view);"
@@ -9510,7 +9555,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the eighteen actionable refusals only (every reason listed, no default), from
+# the twenty actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9568,6 +9613,9 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)"
   "return ScreenFeedback(pMessageStrings[MSG_CANT_FIRE_HERE], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoom)"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::WrongAmmunition)"
+  "return RobotNeedsOtherAmmunition(presentation);"
   "ScreenFeedback(text.data(), nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
     "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
@@ -9585,7 +9633,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the eighteen actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the twenty actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -10105,7 +10153,8 @@ require_ordered_fragments(coop_stock_drop_controller_source
   "The client must pass a held object to its own teammate for stock's placement"
   "bool FullEngineCoopClientController::passTarget("
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::passHeldItem("
-  "CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision}, true};"
+  "CoopSession::TransferInventoryItemAutoPlaceSlot, inventorySourceRevision_, recipient->inventoryRevision,"
+  "heldPart(view.inventoryFor(selectedActor_)->slots[source])}, true};"
   "inventorySourceSlot_ = 0xffff;")
 
 # 11.22: stock's door menu greys what the merc cannot try (InitDoorOpenMenu:
@@ -10434,7 +10483,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10673,7 +10722,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -20270,7 +20319,7 @@ endforeach()
 foreach(dedicated_live_aimed_intent_header_contract IN ITEMS
     "TacticalIntentWireVersion = 1;"
     "TacticalIntentHeaderWireSize = 72"
-    "MaximumTacticalIntentPayloadWireSize = 26"
+    "MaximumTacticalIntentPayloadWireSize = 28"
     "MaximumTacticalIntentWireSize ="
     "AimedFirearmAttack = 6"
     "Reload = 7"
@@ -20342,7 +20391,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 36> payloads"
+    "const std::array<PayloadCase, 44> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 9"
@@ -20758,7 +20807,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 30)
+if(NOT dedicated_live_authority_write_call_count EQUAL 34)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20772,7 +20821,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 30)
+if(NOT dedicated_live_authority_read_call_count EQUAL 34)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -22063,7 +22112,7 @@ endforeach()
 foreach(dedicated_live_door_intent_header_contract IN ITEMS
     "TacticalIntentWireVersion = 1;"
     "TacticalIntentHeaderWireSize = 72"
-    "MaximumTacticalIntentPayloadWireSize = 26"
+    "MaximumTacticalIntentPayloadWireSize = 28"
     "MaximumTacticalIntentWireSize ="
     "DoorOpenClose = 8"
     "struct DoorOpenCloseTacticalIntent"
@@ -22115,7 +22164,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 36> payloads"
+    "const std::array<PayloadCase, 44> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -52544,25 +52593,25 @@ foreach(inventory_face_forbidden IN ITEMS "TryDispatch" "AutoPlaceObject" "Place
   endif()
 endforeach()
 foreach(inventory_wire_contract IN ITEMS
-    "TacticalIntentWireVersion = 1;" "MaximumTacticalIntentPayloadWireSize = 26"
+    "TacticalIntentWireVersion = 1;" "MaximumTacticalIntentPayloadWireSize = 28"
     "SwapInventorySlots = 11" "SwapInventorySlotsTacticalIntent,"
     "TransferInventoryItem = 12" "TransferInventoryItemTacticalIntent,"
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33" "CycleScopeModeTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33," "CycleScopeModeTacticalIntent," "PickupPile = 34," "PickupPileTacticalIntent," "DetachItem = 35," "DetachItemTacticalIntent," "ReloadRobot = 36" "ReloadRobotTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
   endif()
 endforeach()
 require_ordered_fragments(dedicated_live_aimed_intent_size_slice
-  "Inventory swap lost its exact twelve-byte payload beneath the 98-byte envelope"
-  "case TacticalIntentKind::SwapInventorySlots: return 12"
+  "Inventory swap lost its exact fourteen-byte payload beneath the 100-byte envelope"
+  "case TacticalIntentKind::SwapInventorySlots: return 14"
   "MaximumTacticalIntentPayloadWireSize + 1")
 require_ordered_fragments(dedicated_live_aimed_intent_size_slice
-  "Pocket drop lost its exact ten-byte source/revision payload beneath the unchanged envelope"
-  "case TacticalIntentKind::DropInventoryItem: return 10"
+  "Pocket drop lost its exact twelve-byte source/revision/part payload beneath the unchanged envelope"
+  "case TacticalIntentKind::DropInventoryItem: return 12"
   "MaximumTacticalIntentPayloadWireSize + 1")
 foreach(inventory_tag_contract IN ITEMS
     "SwapInventorySlots = 36" "CommandTag::SwapInventorySlots"

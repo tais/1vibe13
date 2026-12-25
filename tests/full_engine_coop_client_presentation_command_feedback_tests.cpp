@@ -411,6 +411,8 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 				return "Command rejected: armed already";
 			case ReceiptReason::HandItemNoBuilding:
 				return "Command rejected: no building with enemies around";
+			case ReceiptReason::NoRoom: return "Command rejected: no room for it";
+			case ReceiptReason::WrongAmmunition: return "Command rejected: wrong ammunition";
 			default: return nullptr;
 		}
 	if (status == ReceiptStatus::Cancelled &&
@@ -429,6 +431,8 @@ FullEngineCoopClientReceiptStockLine ExpectedStockLine(ReceiptReason reason)
 		case ReceiptReason::NoStanceChange: return Line::NoStanceChange;
 		case ReceiptReason::NoPath: return Line::NoPath;
 		case ReceiptReason::NoRoomToFire: return Line::NoRoomToFire;
+		case ReceiptReason::NoRoom: return Line::NoRoom;
+		case ReceiptReason::WrongAmmunition: return Line::WrongAmmunition;
 		case ReceiptReason::HandItemNothingThere: return Line::HandItemNothingThere;
 		case ReceiptReason::HandItemRefused: return Line::HandItemRefused;
 		case ReceiptReason::HandItemBroken: return Line::HandItemBroken;
@@ -456,7 +460,7 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 			value <= unsigned(ReceiptReason::HandItemNoBuilding); ++value)
 		{
 			// The numbers between belong to nobody here.
-			if (value > unsigned(ReceiptReason::NoRoomToFire) && value < unsigned(ReceiptReason::HandItemAsksCorpseUse)) continue;
+			if (value > unsigned(ReceiptReason::WrongAmmunition) && value < unsigned(ReceiptReason::HandItemAsksCorpseUse)) continue;
 			const auto reason = static_cast<ReceiptReason>(value);
 			const auto receipt = Receipt(12, 40 + value, status, reason);
 			LaneLine line = sentinel;
@@ -476,8 +480,8 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 				exact = false;
 			if (std::strchr(line.text.data(), '%') != nullptr) noFormat = false;
 		}
-	CHECK(checked == 5 * (27 + 15) && shown == 12 + 6 && exact,
-		"exactly the eighteen actionable refusals give a line, in the strip's words, marked by session, world and command");
+	CHECK(checked == 5 * (29 + 15) && shown == 14 + 6 && exact,
+		"exactly the twenty actionable refusals give a line, in the strip's words, marked by session, world and command");
 	CHECK(untouched,
 		"every other status and reason gives no line and leaves the output untouched");
 	CHECK(noFormat, "no refusal line holds a format character for ScreenFeedback");

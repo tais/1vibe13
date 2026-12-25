@@ -333,7 +333,28 @@ bool PrepareAuthoritativeStealthCommand(TacticalEntityId actor, bool expectedSte
 	AuthoritativeStealthCommand& output) noexcept;
 // The stock attach of one ordinary object of an idle co-op merc onto another.
 bool PrepareAuthoritativeAttachItemCommand(TacticalEntityId actor, std::uint8_t sourceSlot, std::uint8_t targetSlot,
-	AuthoritativeAttachItemCommand& output) noexcept;
+	AuthoritativeAttachItemCommand& output, std::uint8_t object = AnyStackObject) noexcept;
+// Stock's item cursor over a slot of the merc or of a teammate, over a teammate
+// (AuthoritativeStackFreePlace) or the ground (AuthoritativeStackGround), with a
+// part of a stack or a stack for the same item.
+DedicatedCoopItemAnswer PrepareAuthoritativeMoveStackCommand(TacticalEntityId actor, TacticalEntityId target,
+	std::uint8_t sourceSlot, std::uint8_t destinationSlot, std::uint8_t count, std::uint8_t object,
+	AuthoritativeMoveStackCommand& output) noexcept;
+// Stock's pickup list with these things on one tile chosen.
+DedicatedCoopItemAnswer PrepareAuthoritativePickupPileCommand(TacticalEntityId actor,
+	const TacticalWorldItemId* items, std::size_t count, AuthoritativePickupPileCommand& output) noexcept;
+// One attachment off an object the merc carries, into this empty slot or (255)
+// the first free place.
+DedicatedCoopItemAnswer PrepareAuthoritativeDetachItemCommand(TacticalEntityId actor, std::uint8_t slot,
+	std::uint8_t object, std::uint8_t attachment, std::uint16_t item, std::uint8_t destinationSlot,
+	AuthoritativeDetachItemCommand& output) noexcept;
+// One magazine of the merc's into the gun of the robot beside them.
+DedicatedCoopItemAnswer PrepareAuthoritativeReloadRobotCommand(TacticalEntityId actor, TacticalEntityId robot,
+	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output) noexcept;
+// Whether the merc has a place for a thing on the ground, or for what a teammate
+// carries in a slot. True when that cannot be told: the order itself decides.
+bool CoopMercHasRoomFor(TacticalEntityId actor, TacticalWorldItemId item) noexcept;
+bool CoopMercHasRoomFor(TacticalEntityId taker, TacticalEntityId giver, std::uint8_t sourceSlot) noexcept;
 // The stock weapon-mode cycle for an idle co-op merc whose mode is still the
 // one its owner saw.
 bool PrepareAuthoritativeWeaponModeCommand(TacticalEntityId actor, std::uint8_t expectedWeaponMode,
@@ -347,7 +368,8 @@ bool PrepareAuthoritativeScopeModeCommand(TacticalEntityId actor, std::uint16_t 
 bool PrepareAuthoritativeDoorActionCommand(TacticalEntityId actor, TacticalWorldObjectId object,
 	std::uint8_t handleCode, AuthoritativeDoorActionCommand& output) noexcept;
 bool PrepareAuthoritativeGiveItemCommand(TacticalEntityId actor, TacticalEntityId target,
-	std::uint8_t sourceSlot, AuthoritativeGiveItemCommand& output) noexcept;
+	std::uint8_t sourceSlot, AuthoritativeGiveItemCommand& output, std::uint8_t count = 0,
+	std::uint8_t object = AnyStackObject) noexcept;
 bool PrepareAuthoritativeDropInventoryItemCommand(TacticalEntityId actor,
 	std::uint8_t sourceSlot, AuthoritativeDropInventoryItemCommand& output) noexcept;
 

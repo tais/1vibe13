@@ -33,6 +33,8 @@ struct FullEngineCoopClientPresentationInventoryControls
 	TacticalWorldItemId groundItem;
 	// Stock's talk cursor is up: the panel's Talk button is pressed.
 	bool talkCursor = false;
+	// How many of the selected stack hang on stock's item cursor; 0: all of it.
+	std::uint8_t heldCount = 0;
 };
 
 struct FullEngineCoopClientPresentationInventoryClick
@@ -106,6 +108,7 @@ struct FullEngineCoopClientPresentationInventoryModel
 	std::size_t groundItemCount = 0;
 	bool groundItemsTruncated = false;
 	bool talkCursor = false;
+	std::uint8_t heldCount = 0;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 };
 
