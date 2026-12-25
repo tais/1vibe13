@@ -91,6 +91,12 @@ UINT8 GetLoadScreenID( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ );
 //and refreshing the screen with it.
 void DisplayLoadScreenWithID( UINT8 ubLoadScreenID );
 
+//The same two for a sector which this process has not loaded, with the hour and the start
+//of a game that runs elsewhere: the co-op client. The second one only draws to the
+//FRAME_BUFFER.
+UINT8 GetLoadScreenIDAt( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, BOOLEAN fNight, BOOLEAN fGameJustStarted );
+void DrawLoadScreenWithID( UINT8 ubLoadScreenID, INT16 sSectorX, INT16 sSectorY );
+
 #define MAX_SECTOR_LOADSCREENS		257	// 16x16 + Start Sector
 #define MAX_LOCATION_CHARS			10
 #define MAX_IMAGE_FORMAT_CHARS		5

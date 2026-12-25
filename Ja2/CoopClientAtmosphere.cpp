@@ -1,0 +1,643 @@
+#include "CoopClientAtmosphere.h"
+
+#include "CoopClientAtmospherePolicy.h"
+#include "CoopClientBook.h"
+#include "FullEngineCoopClientPresentationRuntime.h"
+#include "FullEngineCoopClientRuntime.h"
+#include "FullEngineCoopClientScreen.h"
+
+#include "Ambient Control.h"
+#include "Animated ProgressBar.h"
+#include "Animation Data.h"
+#include "FileMan.h"
+#include "Font.h"
+#include "GameSettings.h"
+#include "Loading Screen.h"
+#include "Map Screen Interface.h"
+#include "Music Control.h"
+#include "Overhead Types.h"
+#include "Render Dirty.h"
+#include "Soldier Profile.h"
+#include "Sound Control.h"
+#include "Timer Control.h"
+#include "WorldDat.h"
+#include "environment.h"
+#include "gameloop.h"
+#include "local.h"
+#include "mainmenuscreen.h"
+#include "screenids.h"
+#include "soundman.h"
+#include "sysutil.h"
+#include "video.h"
+#include "vsurface.h"
+#include "worlddef.h"
+
+#include <array>
+#include <cstdio>
+#include <cstring>
+
+namespace
+{
+constexpr std::uint64_t MusicStepMilliseconds = 10;
+constexpr std::uint64_t SameWordMilliseconds = 2000;
+
+// What guiSAVEBUFFER holds for the scenes. Stock's renderers use it, too, so this is
+// forgotten whenever the map or a sector is drawn.
+enum class SavedPicture : std::uint8_t { None, Title, Captured, Loading };
+
+struct LoadingKey
+{
+	std::int16_t x = 0, y = 0;
+	std::int8_t z = 0;
+	bool night = false, landing = false;
+
+	bool sameSector(const LoadingKey& other) const noexcept { return x == other.x && y == other.y && z == other.z; }
+	bool operator==(const LoadingKey& other) const noexcept
+	{
+		return sameSector(other) && night == other.night && landing == other.landing;
+	}
+	bool valid() const noexcept { return x >= 1 && x <= 16 && y >= 1 && y <= 16 && z >= 0 && z <= 3; }
+};
+
+struct AmbienceKey
+{
+	std::uint8_t x = 0, y = 0, z = 0;
+	std::int32_t tileset = -1;
+	CoopClientDayPart part = CoopClientDayPart::Day;
+
+	bool operator==(const AmbienceKey& other) const noexcept
+	{
+		return x == other.x && y == other.y && z == other.z && tileset == other.tileset && part == other.part;
+	}
+};
+
+struct MercVoice
+{
+	bool ready = false;
+	bool attention = false;
+	std::uint64_t at = 0;
+	std::uint32_t sound = NO_SAMPLE;
+	// How many files there are for "ok" and for "attn"; 0 = not counted yet.
+	std::array<std::uint8_t, 2> files{};
+};
+
+struct AtmosphereState
+{
+	// The engine is up and one of the co-op screens has run.
+	bool started = false;
+	CoopClientSceneInput screen;
+	CoopClientScene scene;
+	SavedPicture saved = SavedPicture::None;
+	LoadingKey loading;
+	bool hintChosen = false, titleMissing = false, bar = false;
+	// The sector's first picture takes long: its fade begins with the second one.
+	bool sectorSeen = false, sectorFades = false;
+	std::uint64_t sectorSince = 0;
+
+	std::uint64_t pageChanges = 0;
+	bool havePage = false;
+	CoopSession::CoopAtmosphere page;
+	unsigned minuteOfDay = 12 * 60;
+
+	CoopClientSongChoice song;
+	bool creatures = false;
+	std::uint64_t musicAt = 0;
+
+	bool ambience = false;
+	AmbienceKey ambienceKey;
+	bool steady = false;
+	CoopSession::CoopWeather weather = CoopSession::CoopWeather::Normal;
+	std::uint32_t weatherSound = NO_SAMPLE;
+	CoopClientThunder thunder;
+
+	CoopClientButtonSound buttons;
+	CoopClientTurnSound turn;
+	std::uint64_t world = 0;
+	TacticalEntityId selected;
+	std::uint64_t messageEpoch = 0, messageSequence = 0;
+	std::uint32_t messageSound = NO_SAMPLE;
+
+	std::array<MercVoice, NUM_PROFILES> voices{};
+};
+
+AtmosphereState& State() noexcept
+{
+	static AtmosphereState state;
+	return state;
+}
+
+void ReadPage(AtmosphereState& state) noexcept
+{
+	const auto chapter = CoopSession::CoopBookChapter::Atmosphere;
+	const std::uint64_t changes = CoopClientBookChanges(chapter);
+	if (state.pageChanges == changes) return;
+	state.pageChanges = changes;
+	state.havePage = false;
+	if (const auto* page = CoopClientBookPage(chapter, CoopSession::CoopAtmospherePageNumber))
+	{
+		CoopSession::CoopBookReader reader(page->bytes);
+		state.havePage = CoopSession::ReadCoopAtmosphere(reader, state.page);
+	}
+}
+
+void ReadHour(AtmosphereState& state) noexcept
+{
+	CoopSession::CoopCampaignStatus status;
+	bool leader = false;
+	if (GetFullEngineCoopClientRuntime().campaignStatus(status, leader))
+		state.minuteOfDay = CoopClientMinuteOfDay(static_cast<std::uint32_t>(status.worldSeconds));
+}
+
+// ---- Pictures -----------------------------------------------------------------------
+
+void SaveFrame() noexcept
+{
+	BlitBufferToBuffer(FRAME_BUFFER, guiSAVEBUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+void RestoreFrame() noexcept
+{
+	BlitBufferToBuffer(guiSAVEBUFFER, FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+}
+
+void BlackFrame() noexcept
+{
+	ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
+}
+
+void DrawTitle(AtmosphereState& state) noexcept
+{
+	if (state.saved == SavedPicture::Title)
+	{
+		RestoreFrame();
+		return;
+	}
+	state.saved = SavedPicture::None;
+	if (state.titleMissing) return;
+	try { state.titleMissing = !DrawMainMenuPictures(); }
+	catch (...) { state.titleMissing = true; }
+	if (state.titleMissing) BlackFrame();
+	else state.saved = SavedPicture::Title;
+}
+
+void DrawLoading(AtmosphereState& state, const LoadingKey& key) noexcept
+{
+	if (state.saved == SavedPicture::Loading && state.loading == key)
+	{
+		RestoreFrame();
+		return;
+	}
+	BlackFrame();
+	try
+	{
+		DrawLoadScreenWithID(GetLoadScreenIDAt(key.x, key.y, key.z, key.night, key.landing), key.x, key.y);
+		if (!state.hintChosen)
+		{
+			SetNewLoadScreenHint();
+			state.hintChosen = true;
+		}
+		// Stock writes the hint as it makes the bar. The bar itself comes with the loading.
+		CreateLoadingScreenProgressBar(FALSE);
+		RemoveProgressBar(0);
+	}
+	// A sector's own picture comes from the installation's scripts and tables.
+	catch (...) { BlackFrame(); }
+	SetFontShadow(DEFAULT_SHADOW);
+	SaveFrame();
+	state.saved = SavedPicture::Loading;
+	state.loading = key;
+}
+
+// ---- Songs --------------------------------------------------------------------------
+
+UINT8 MusicModeFor(CoopClientSong song) noexcept
+{
+	switch (song)
+	{
+		case CoopClientSong::MainMenu: return MUSIC_MAIN_MENU;
+		case CoopClientSong::Laptop: return MUSIC_LAPTOP;
+		case CoopClientSong::Nothing: return MUSIC_TACTICAL_NOTHING;
+		case CoopClientSong::EnemyPresent: return MUSIC_TACTICAL_ENEMYPRESENT;
+		case CoopClientSong::Battle: return MUSIC_TACTICAL_BATTLE;
+		case CoopClientSong::Victory: return MUSIC_TACTICAL_VICTORY;
+		case CoopClientSong::Death: return MUSIC_TACTICAL_DEATH;
+	}
+	return MUSIC_TACTICAL_NOTHING;
+}
+
+void ServiceMusic(AtmosphereState& state, bool sector, std::uint64_t now) noexcept
+{
+	const CoopSession::CoopAtmosphere* page = state.havePage ? &state.page : nullptr;
+	UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));
+	// Only when the server changes it: stock's victory turns the creatures' songs off
+	// itself, and each change starts the song again.
+	if (page && page->creatures != state.creatures)
+	{
+		state.creatures = page->creatures;
+		UseCreatureMusic(state.creatures);
+	}
+	const UINT8 mode = GetMusicMode();
+	const bool triumph = IsMusicPlaying() && (mode == MUSIC_TACTICAL_VICTORY || mode == MUSIC_TACTICAL_DEATH);
+	const CoopClientSong song = CoopClientSongFor(sector || state.screen.campaign, !sector && state.screen.laptop, page);
+	if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
+	// Stock's counters stand still on a client, which has no clock of its own to run.
+	if (now >= state.musicAt + MusicStepMilliseconds)
+	{
+		state.musicAt = now;
+		ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);
+	}
+	MusicPoll(FALSE);
+}
+
+// ---- The sounds of the place ---------------------------------------------------------
+
+void StopWeatherSound(AtmosphereState& state) noexcept
+{
+	if (state.weatherSound != NO_SAMPLE) SoundStop(state.weatherSound);
+	state.weatherSound = NO_SAMPLE;
+}
+
+void StopAmbience(AtmosphereState& state) noexcept
+{
+	if (!state.ambience) return;
+	state.ambience = state.steady = false;
+	SoundStopAllRandom();
+	StopSSA();
+	StopWeatherSound(state);
+	state.weather = CoopSession::CoopWeather::Normal;
+	state.thunder.forget();
+}
+
+void StartRandomSounds(const AmbienceKey& key) noexcept
+{
+	SoundStopAllRandom();
+	if (gfBasement || gfCaves || key.tileset < 0 || key.tileset >= MAX_TILESETS ||
+		!LoadAmbientControlFile(gTilesets[key.tileset].ubAmbientID)) return;
+	for (INT32 index = 0; index < gsNumAmbData && index < MAX_AMBIENT_SOUNDS; ++index)
+		if (gAmbData[index].ubTimeCatagory == static_cast<UINT8>(key.part))
+			(void)SetupNewAmbientSound(static_cast<UINT32>(index));
+}
+
+void ServiceAmbience(AtmosphereState& state, bool sector, std::uint64_t now) noexcept
+{
+	using Weather = CoopSession::CoopWeather;
+	const CoopSession::CoopAtmosphere& page = state.page;
+	if (!sector || !state.havePage || !page.inSector())
+	{
+		StopAmbience(state);
+		return;
+	}
+	const bool fresh = !state.ambience;
+	state.ambience = true;
+	const AmbienceKey key{page.x, page.y, page.z, giCurrentTilesetID, CoopClientDayPartAt(state.minuteOfDay)};
+	const bool moved = fresh || key.x != state.ambienceKey.x || key.y != state.ambienceKey.y || key.z != state.ambienceKey.z;
+	if (fresh || !(key == state.ambienceKey)) StartRandomSounds(key);
+	state.ambienceKey = key;
+
+	// Stock's steady sound gives way to the rain, and is chosen again after it.
+	const bool steady = page.weather == Weather::Normal;
+	if (moved || steady != state.steady)
+	{
+		if (steady) StartSSA(key.x, key.y, static_cast<INT8>(key.z), CoopClientDarkOutside(state.minuteOfDay),
+			state.minuteOfDay / 60);
+		else StopSSA();
+	}
+	state.steady = steady;
+
+	const Weather weather = gGameSettings.fOptions[TOPTION_RAIN_SOUND] ? page.weather : Weather::Normal;
+	if (moved || weather != state.weather)
+	{
+		StopWeatherSound(state);
+		if (weather == Weather::Thunderstorm) state.weatherSound = PlayJA2Ambient(RAIN_1, 140, 0);
+		else if (weather == Weather::Sandstorm) state.weatherSound = PlayJA2Ambient(WIND, 105, 0);
+		else if (weather == Weather::Rain) state.weatherSound = PlayJA2Ambient(RAIN_1, 70, 0);
+	}
+	state.weather = weather;
+	if (state.thunder.observe(page.lightning, now, 1000 + SoundRandomRange(4000)) && page.weather == Weather::Thunderstorm)
+		(void)PlayJA2Ambient(LIGHTNING_1 + SoundRandomRange(2), HIGHVOLUME, 1);
+}
+
+// ---- The mercs ----------------------------------------------------------------------
+
+// Stock's battle sound (TacticalActorBattleSounds) for the two words that answer the
+// player. The client's mercs are pictures of the server's: who spoke last is kept here.
+void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool attention) noexcept
+{
+	AtmosphereState& state = State();
+	if (bodyType == ROBOTNOWEAPON)
+	{
+		const UINT32 volume = CalculateSpeechVolume(HIGHVOLUME);
+		PlayJA2Sample(attention ? ROBOT_GREETING : ROBOT_BEEP, RATE_11025,
+			grid < 0 ? volume : SoundVolume(static_cast<INT8>(volume), grid), 1, grid < 0 ? MIDDLEPAN : SoundDir(grid));
+		return;
+	}
+	if (profile >= state.voices.size() || profile == NO_PROFILE) return;
+	MercVoice& voice = state.voices[profile];
+	const std::uint64_t now = GetJA2MonotonicMilliseconds();
+	if (voice.ready && voice.attention == attention && now < voice.at + SameWordMilliseconds) return;
+	if (voice.sound != NO_SAMPLE && SoundIsPlaying(voice.sound)) return;
+	voice.ready = true;
+	voice.attention = attention;
+	voice.at = now;
+	if (!attention && (gGameSettings.fOptions[TOPTION_MUTE_CONFIRMATIONS] ||
+		static_cast<INT32>(SoundRandomRange(100)) >= gGameExternalOptions.iChanceSayAnnoyingPhrase)) return;
+
+	const char* const word = attention ? "attn" : "ok";
+	const unsigned set = gMercProfiles[profile].usVoiceIndex ? gMercProfiles[profile].usVoiceIndex : profile;
+	char name[SGPFILENAME_LEN], found[SGPFILENAME_LEN];
+	std::uint8_t& files = voice.files[attention ? 1 : 0];
+	if (!files)
+		for (files = 1; files < 99; ++files)
+		{
+			std::snprintf(name, sizeof(name), "BATTLESNDS\\%03u_%s%u", set, word, files + 1u);
+			if (!SoundFileExists(name, found)) break;
+		}
+	const unsigned choice = 1 + SoundRandomRange(files);
+	// The first one is called with or without its number.
+	bool have = false;
+	if (choice == 1)
+	{
+		std::snprintf(name, sizeof(name), "BATTLESNDS\\%03u_%s", set, word);
+		have = SoundFileExists(name, found) != FALSE;
+	}
+	if (!have)
+	{
+		std::snprintf(name, sizeof(name), "BATTLESNDS\\%03u_%s%u", set, word, choice);
+		have = SoundFileExists(name, found) != FALSE;
+	}
+	if (!have)
+	{
+		std::snprintf(name, sizeof(name), "BATTLESNDS\\%c_%s", bodyType == REGFEMALE ? 'f' : 'm', word);
+		have = SoundFileExists(name, found) != FALSE;
+	}
+	if (!have) return;
+	SOUNDPARMS parameters;
+	std::memset(&parameters, 0xff, sizeof(parameters));
+	parameters.uiSpeed = RATE_11025;
+	parameters.uiVolume = CalculateSpeechVolume(HIGHVOLUME);
+	parameters.uiLoop = 1;
+	parameters.uiPan = grid < 0 ? MIDDLEPAN : SoundDir(grid);
+	parameters.uiPriority = GROUP_PLAYER;
+	voice.sound = SoundPlay(found, &parameters);
+}
+
+void SayAttention(const TacticalWorldSnapshot& snapshot, TacticalEntityId actor) noexcept
+{
+	const TacticalActorSnapshot* const merc = snapshot.find(actor);
+	if (merc && merc->team == OUR_TEAM && merc->life >= OKLIFE)
+		Say(merc->profile, merc->presentation.bodyType, merc->grid, true);
+}
+
+void ServiceSectorSounds(AtmosphereState& state, bool sector) noexcept
+{
+	FullEngineCoopClientPresentationView view;
+	if (!sector || !GetFullEngineCoopClientRuntime().presentationView(view) || view.snapshot == nullptr)
+	{
+		state.turn.forget();
+		state.selected = {};
+		return;
+	}
+	if (state.world != view.state.worldGeneration)
+	{
+		state.world = view.state.worldGeneration;
+		state.turn.forget();
+		state.selected = {};
+	}
+	const TacticalEntityId selected = GetFullEngineCoopClientSelectedActor();
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	const bool interrupt = turn.interruptPhase == TacticalInterruptPhase::Active;
+	if (state.turn.observe(turn.turnBased && turn.inCombat, turn.activeTeam == OUR_TEAM &&
+			turn.interruptPhase == TacticalInterruptPhase::None, turn.serial, interrupt, turn.interruptSerial))
+	{
+		PlayJA2Sample(ENDTURN_1, RATE_11025, MIDVOLUME, 1, MIDDLEPAN);
+		SayAttention(*view.snapshot, selected);
+	}
+	else if (selected.valid() && state.selected.valid() && !(selected == state.selected) &&
+		!gGameSettings.fOptions[TOPTION_MUTE_CONFIRMATIONS])
+		SayAttention(*view.snapshot, selected);
+	if (selected.valid()) state.selected = selected;
+}
+
+// ---- The interface ------------------------------------------------------------------
+
+void ServiceButtons(AtmosphereState& state) noexcept
+{
+	switch (state.buttons.observe(GetFullEngineCoopClientHeldControl()))
+	{
+		case CoopClientClick::In: PlayJA2Sample(SM_SWITCH2_IN, RATE_11025, 15, 1, MIDDLEPAN); break;
+		case CoopClientClick::Out: PlayJA2Sample(SM_SWITCH2_OUT, RATE_11025, 15, 1, MIDDLEPAN); break;
+		case CoopClientClick::None: break;
+	}
+}
+
+// Stock's beep for a new line in the map's message list; what the client got with its
+// connection is not new.
+void ServiceMessageBeep(AtmosphereState& state, bool sector) noexcept
+{
+	const CoopSession::CoopMessageHistory* const history = GetFullEngineCoopClientRuntime().messageHistory();
+	if (!history) return;
+	const bool fresh = history->sessionEpoch() == state.messageEpoch && history->lastSequence() > state.messageSequence;
+	state.messageEpoch = history->sessionEpoch();
+	state.messageSequence = history->lastSequence();
+	if (!fresh || sector || !state.screen.map ||
+		(state.messageSound != NO_SAMPLE && SoundIsPlaying(state.messageSound))) return;
+	static char beep[] = "Sounds\\newbeep.wav";
+	state.messageSound = PlayJA2SampleFromFile(beep, RATE_11025, MIDVOLUME, 1, MIDDLEPAN);
+}
+}
+
+void AdvanceCoopClientScene(const CoopClientSceneInput& input) noexcept
+{
+	AtmosphereState& state = State();
+	state.started = true;
+	state.screen = input;
+	ReadPage(state);
+	ReadHour(state);
+	CoopClientSceneNow now;
+	now.nowMilliseconds = GetJA2MonotonicMilliseconds();
+	now.campaign = input.campaign;
+	now.map = input.map;
+	now.entering = input.entering;
+	now.zoom = !gGameExternalOptions.fDisableStrategicTransition;
+	const CoopClientScenePart before = state.scene.part();
+	bool capture = false;
+	const CoopClientScenePart part = state.scene.advance(now, capture);
+	if (capture)
+	{
+		SaveFrame();
+		state.saved = SavedPicture::Captured;
+	}
+	switch (part)
+	{
+		case CoopClientScenePart::None:
+			state.saved = SavedPicture::None;
+			state.hintChosen = false;
+			break;
+		case CoopClientScenePart::Zoom:
+			if (before != CoopClientScenePart::Zoom)
+			{
+				static char blast[] = "SOUNDS\\Final Psionic Blast 01 (16-44).wav";
+				PlayJA2SampleFromFile(blast, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN);
+			}
+			break;
+		case CoopClientScenePart::Title:
+		case CoopClientScenePart::Held: state.hintChosen = false; break;
+		case CoopClientScenePart::FadeOut:
+		case CoopClientScenePart::Loading: break;
+	}
+}
+
+void CoopClientMapShown() noexcept { State().scene.mapShown(); }
+
+bool DrawCoopClientScene() noexcept
+{
+	AtmosphereState& state = State();
+	const std::uint64_t elapsed = state.scene.elapsed(GetJA2MonotonicMilliseconds());
+	switch (state.scene.part())
+	{
+		case CoopClientScenePart::None: return false;
+		case CoopClientScenePart::Title: DrawTitle(state); break;
+		case CoopClientScenePart::Held:
+		case CoopClientScenePart::FadeOut:
+			if (state.saved == SavedPicture::Captured) RestoreFrame();
+			break;
+		case CoopClientScenePart::Zoom:
+			if (state.saved == SavedPicture::Captured)
+			{
+				const CoopClientZoomFrame zoom = CoopClientZoomAt(elapsed, SCREEN_WIDTH, SCREEN_HEIGHT);
+				if (zoom.darken) ShadowVideoSurfaceRectUsingLowPercentTable(guiSAVEBUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+				SGPRect from, to;
+				from.iLeft = zoom.left;
+				from.iTop = zoom.top;
+				from.iRight = zoom.right;
+				from.iBottom = zoom.bottom;
+				to.iLeft = to.iTop = 0;
+				to.iRight = SCREEN_WIDTH;
+				to.iBottom = SCREEN_HEIGHT;
+				BltStretchVideoSurface(FRAME_BUFFER, guiSAVEBUFFER, 0, 0, 0, &from, &to);
+			}
+			break;
+		case CoopClientScenePart::Loading:
+		{
+			LoadingKey key;
+			if (state.havePage && state.page.inSector())
+			{
+				key.x = state.page.x;
+				key.y = state.page.y;
+				key.z = static_cast<std::int8_t>(state.page.z);
+				key.landing = state.page.landing;
+			}
+			key.night = CoopClientNightTime(state.minuteOfDay);
+			if (key.valid()) DrawLoading(state, key);
+			// The server says in a moment which sector it is, or it has none yet.
+			else if (elapsed > 2 * CoopClientZoomMilliseconds) DrawTitle(state);
+			break;
+		}
+	}
+	return true;
+}
+
+bool CoopClientSceneOnItsWay() noexcept
+{
+	const CoopClientScenePart part = State().scene.part();
+	return part == CoopClientScenePart::Held || part == CoopClientScenePart::Zoom ||
+		part == CoopClientScenePart::FadeOut || part == CoopClientScenePart::Loading;
+}
+
+bool CoopClientSceneHoldsSectorLoad() noexcept
+{
+	return State().scene.holdsLoading(GetJA2MonotonicMilliseconds(), !gGameExternalOptions.fDisableStrategicTransition);
+}
+
+void BeginCoopClientSectorLoad(std::int16_t x, std::int16_t y, std::int8_t z) noexcept
+{
+	AtmosphereState& state = State();
+	LoadingKey key;
+	key.x = x;
+	key.y = y;
+	key.z = z;
+	if (!state.started || !key.valid()) return;
+	ReadPage(state);
+	key.night = CoopClientNightTime(state.minuteOfDay);
+	key.landing = state.havePage && state.page.landing && state.page.x == x && state.page.y == y && state.page.z == z;
+	if (state.saved == SavedPicture::Loading && state.loading.sameSector(key)) key = state.loading;
+	DrawLoading(state, key);
+	SetFrameFadeAlpha(0);
+	CreateLoadingScreenProgressBar(FALSE);
+	InvalidateScreen();
+	state.bar = true;
+	RenderProgressBar(0, 0);
+}
+
+void CoopClientSectorLoadStep(unsigned from, unsigned to) noexcept
+{
+	if (!State().bar) return;
+	SetRelativeStartAndEndPercentage(0, static_cast<UINT16>(from), static_cast<UINT16>(to), nullptr);
+	RenderProgressBar(0, 100);
+}
+
+void EndCoopClientSectorLoad() noexcept
+{
+	AtmosphereState& state = State();
+	if (!state.bar) return;
+	state.bar = false;
+	RemoveProgressBar(0);
+	SetFontShadow(DEFAULT_SHADOW);
+}
+
+void PlayCoopClientTyping(bool removing) noexcept
+{
+	PlayJA2Sample(removing ? REMOVING_TEXT : ENTERING_TEXT, RATE_11025, BTNVOLUME, 1, MIDDLEPAN);
+}
+
+void PlayCoopClientMapClick() noexcept { PlayGlowRegionSound(); }
+
+void PlayCoopClientBattlePanel() noexcept
+{
+	static char powerUp[] = "SOUNDS\\Laptop power up (8-11).wav";
+	PlayJA2SampleFromFile(powerUp, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN);
+}
+
+void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept
+{
+	Say(profile, bodyType, grid, false);
+}
+
+void ServiceCoopClientAtmosphere() noexcept
+{
+	AtmosphereState& state = State();
+	const bool sector = GetCurrentScreen() == GAME_SCREEN && GetFullEngineCoopClientPresentationReadiness().ready();
+	if (sector) state.started = true;
+	// The engine starts on this path, too: nothing of it before it is there.
+	if (!state.started) return;
+	const std::uint64_t now = GetJA2MonotonicMilliseconds();
+	ReadPage(state);
+	ReadHour(state);
+
+	std::uint8_t fade = 0;
+	if (sector)
+	{
+		state.scene.sectorShown();
+		state.saved = SavedPicture::None;
+		state.hintChosen = false;
+		if (!state.sectorSeen || !state.sectorFades)
+		{
+			state.sectorFades = state.sectorSeen;
+			state.sectorSeen = true;
+			state.sectorSince = now;
+		}
+		fade = CoopClientFadeInAlpha(now - state.sectorSince);
+	}
+	else
+	{
+		state.sectorSeen = state.sectorFades = false;
+		if (state.scene.part() == CoopClientScenePart::FadeOut) fade = CoopClientFadeOutAlpha(state.scene.elapsed(now));
+	}
+	SetFrameFadeAlpha(fade);
+
+	ServiceMusic(state, sector, now);
+	ServiceAmbience(state, sector, now);
+	ServiceSectorSounds(state, sector);
+	ServiceButtons(state);
+	ServiceMessageBeep(state, sector);
+}

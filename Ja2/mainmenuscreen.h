@@ -35,6 +35,10 @@ extern UINT32		MAINMENU_Y_SPACE;
 BOOLEAN InitMainMenu( );
 void ClearMainMenu( );
 
+// The menu's pictures without the menu, for a co-op client that waits for its server.
+// Leaves them in the FRAME_BUFFER and in guiSAVEBUFFER. FALSE when one is missing.
+BOOLEAN DrawMainMenuPictures( );
+
 void InitDependingGameStyleOptions();
 
 #endif
