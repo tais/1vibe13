@@ -41,6 +41,13 @@ using namespace CoopSession;
 static_assert(MAX_SOLDIER_ROLE_SYMBOLS <= MaximumCoopBattleRoles, "every role picture must fit on the page");
 static_assert(HELMETPOS == 0 && VESTPOS == 1 && LEGPOS == 2, "the page counts attachments by these places");
 
+// The snapshot's own rule: strangers only while the side sees them.
+bool SideSees(const TacticalActor& actor, std::uint16_t slot) noexcept
+{
+	return actor.roster().team() == gbPlayerNum ||
+		(slot < TOTAL_SOLDIERS && gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY);
+}
+
 // The worn things a snapshot leaves out and a body shows (the filters of stock's logical
 // body types): glasses, packs and holsters, and what hangs on helmet, vest and trousers.
 // Stock draws such a body only for people with a profile.
@@ -204,7 +211,8 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 		{
 			// HandleActivatedTargetCursor.
 			TacticalActor* const target = ResolveJa2TacticalEntity(request.target);
-			if (!target || TileIsOutOfBounds(target->position().gridNo())) return;
+			// Nothing about somebody the side has lost, not even whether a wall is between.
+			if (!target || !SideSees(*target, request.target.slot) || TileIsOutOfBounds(target->position().gridNo())) return;
 			const INT32 grid = target->position().gridNo();
 			AddAmmunition(pointer, merc);
 			AddFlag(pointer, SoldierToSoldierBodyPartChanceToGetThrough(&merc, target,
@@ -296,9 +304,8 @@ void WriteDedicatedCoopBattlePeople(const CoopBookView& view, CoopBookPublisher&
 		{
 			const TacticalEntityId id = directory.identity(static_cast<std::uint16_t>(slot));
 			TacticalActor* const actor = id.valid() ? ResolveJa2TacticalEntity(id) : nullptr;
-			// The snapshot's own rule: strangers only while the side sees them.
 			if (!actor || !actor->roster().active() || !actor->roster().inSector() ||
-				(actor->roster().team() != gbPlayerNum && gbPublicOpplist[gbPlayerNum][slot] != SEEN_CURRENTLY)) continue;
+				!SideSees(*actor, id.slot)) continue;
 			if (pages.empty() || pages.back().people.size() == MaximumCoopBattlePeoplePerPage)
 			{
 				if (pages.size() == CoopBattlePeoplePages) break;
