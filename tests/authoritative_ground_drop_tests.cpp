@@ -5,8 +5,10 @@
 #include "Animation Data.h"
 #include "Action Items.h"
 #include "CoopInventoryAuthority.h"
+#include "DedicatedServerOptions.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "HandItemUse.h"
 #include "Handle Items.h"
 #include "Interface Items.h"
 #include "Items.h"
@@ -593,6 +595,50 @@ int main(int argc, char** argv)
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
 	CHECK(GetGameSimulationRandomSource()->checkpoint() == rng && IsJa2TacticalWorldIntegrityValid(),
 		"drop/pickup and rejected proposals do not consume simulation RNG or corrupt the world");
+
+	// The item in hand from the order to the ground: on a co-op server no box
+	// opens for the wire's network, the answer that came along is used. The last
+	// piece on a roll takes the roll out of the hand and is a wire all the same.
+	{
+		constexpr UINT16 Roll = 2, Wire = 3;
+		DedicatedServerOptions coop;
+		coop.enabled = true; coop.mode = DedicatedServerMode::Coop;
+		InstallDedicatedServerOptions(coop);
+		for (const UINT16 item : {Roll, Wire})
+		{
+			Item[item] = INVTYPE{};
+			Item[item].usItemClass = IC_BOMB; Item[item].ubCursor = BOMBCURS; Item[item].ubPerPocket = 4;
+			Item[item].usItemFlag2 = ITEM_mine | ITEM_tripwire;
+		}
+		Item[Roll].usItemFlag |= TRIPWIREROLL; Item[Roll].usBuddyItem = Wire;
+		actor.statistics().explosives() = actor.statistics().wisdom() = 100; actor.statistics().experienceLevel() = 5;
+		actor.animationPlayback().state() = CROUCHING; actor.position().level() = FIRST_LEVEL;
+		OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+		MakeObject(hand, Roll, 1, 2);
+		HandItemUsePlan plan;
+		plan.kind = HandItemUseKind::PlantBomb; plan.result = HandItemUseResult::Ready;
+		plan.question = BombBoxQuestion(hand);
+		plan.actionGrid = plan.usedGrid = origin;
+		CHECK(plan.question == HandItemQuestion::TripwireNetwork && !BeginHandItemUse(actor, plan, 0) &&
+			!BeginHandItemUse(actor, plan, 17) && hand[0]->data.objectStatus == 2 &&
+			GetJa2TacticalWorldItemDirectory().activeCount() == 0, "no wire without one of the box's answers");
+		const auto wireOf = [&](std::size_t slot, UINT32 network) {
+			return slot < gWorldItems.size() && gWorldItems[slot].fExists && gWorldItems[slot].object.usItem == Wire &&
+				gWorldItems[slot].object[0]->data.objectStatus == 100 && gWorldItems[slot].sGridNo == origin &&
+				(gWorldItems[slot].usFlags & WORLD_ITEM_ARMED_BOMB) != 0 && gWorldItems[slot].bVisible == BURIED &&
+				gWorldItems[slot].object[0]->data.ubWireNetworkFlag == (TRIPWIRE_NETWORK_OWNER_PLAYER | network);
+		};
+		CHECK(BeginHandItemUse(actor, plan, 6) && hand.usItem == Roll && hand[0]->data.objectStatus == 1 &&
+			GetJa2TacticalWorldItemDirectory().activeCount() == 1 &&
+			wireOf(0, TRIPWIRE_NETWORK_NET_2 | TRIPWIRE_NETWORK_LVL_2), "the answer that came with the order names the network");
+		gTempObject.initialize();
+		CHECK(BeginHandItemUse(actor, plan, 1) && !hand.exists() &&
+			GetJa2TacticalWorldItemDirectory().activeCount() == 2 &&
+			wireOf(1, TRIPWIRE_NETWORK_NET_1 | TRIPWIRE_NETWORK_LVL_1), "the last piece on the roll is laid as well");
+		UINT8 left = 0;
+		CHECK(!TakeHandItemAnswer(actor, HandItemQuestion::TripwireNetwork, left), "and no answer stays behind");
+		InstallDedicatedServerOptions(DedicatedServerOptions{});
+	}
 	cleanup();
 	if (!failures) std::puts("authoritative ground drop tests passed");
 	return failures ? 1 : 0;

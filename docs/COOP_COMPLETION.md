@@ -14331,7 +14331,8 @@ else, plants bombs, mines and tripwire, presses the detonator, and takes the hea
   then begins with the same stock functions. `HandleItem` itself is untouched for single player.
 - **A walk first.** The server answers with an ordinary walk to stock's action tile. The client keeps the order
   (`FullEngineCoopClientHandItemOrder`) and gives it again when the merc stands still there. Another order, another
-  selection, another item in the hand or a fight that breaks out ends it.
+  selection, another item in the hand or a fight that breaks out ends it. A merc who stops on the way and gets no further
+  ends it too, and the player reads that they stopped.
 - **Stock's boxes.** The server never opens one. It names the question in the answer (receipt reasons 41 to 47), before the
   walk; the client puts up stock's box (`FullEngineCoopClientHandItemBox`), and the order goes again with the button. The
   server holds the button until the animation reaches the place where stock would ask (`TakeHandItemAnswer`).
@@ -14342,9 +14343,12 @@ else, plants bombs, mines and tripwire, presses the detonator, and takes the hea
 - **Explosions.** Bombs set off by the detonator go through stock's explosion queue, which the server waits for before it
   takes the next order, as after a grenade.
 
+One stock fault went with it: the last piece of wire on a roll armed whatever stock had handled last instead of a wire.
+
 Not in it: the X-ray device, a tripwire the team knows of under a fence (cutters refuse it; disarming is an order of its
 own), and mending in the middle of a fight, which stock does not do either.
 
-Tests: `native_coop_move_preflight` (the look), `dedicated_coop_tactical_host`, `coop_tactical_authority`,
+Tests: `native_coop_move_preflight` (the look, and the fuel can), `authoritative_ground_drop` (a wire off the roll, from
+the order to the ground), `dedicated_coop_tactical_host`, `coop_tactical_authority`,
 `coop_tactical_protocol`, `coop_tactical_preview`, `simulation_command_world_object_model`, `native_coop_inventory_capture`
 (cursors), and the client's controller, cursor and command-feedback tests.

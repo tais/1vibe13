@@ -6641,6 +6641,8 @@ void BombMessageBoxCallBack( UINT8 ubExitValue )
 			OBJECTTYPE* pObj = &(gpTempSoldier->inventory()[HANDPOS]);
 			if ( HasItemFlag( gpTempSoldier->inventory()[HANDPOS].usItem, TRIPWIREROLL ) && Item[ gpTempSoldier->inventory()[ HANDPOS ].usItem ].usBuddyItem != NOTHING )
 			{
+				// the last piece of wire takes the roll out of the hand
+				const UINT16 usWire = Item[ pObj->usItem ].usBuddyItem;
 				(*pObj)[0]->data.objectStatus--;
 
 				if ( !(*pObj)[0]->data.objectStatus )
@@ -6652,7 +6654,7 @@ void BombMessageBoxCallBack( UINT8 ubExitValue )
 					DirtyMercPanelInterface( gpTempSoldier, DIRTYLEVEL2 );
 				}
 
-				CreateItem( Item[ gpTempSoldier->inventory()[ HANDPOS ].usItem ].usBuddyItem, 100, &gTempObject );
+				CreateItem( usWire, 100, &gTempObject );
 
 				pObj = &gTempObject;
 			}

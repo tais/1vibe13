@@ -448,8 +448,11 @@ int main()
 		seen = seenAt(6450);
 		Check(use.update(seen, 2000) == Step::Nothing && use.update(seen, 2499) == Step::Nothing &&
 			use.update(seen, 2500) == Step::Send && use.order().answer == 3, "beside the tile, still for a moment: the order again");
-		use.refused(2500);
-		Check(use.update(seen, 2999) == Step::Nothing && use.update(seen, 3000) == Step::Send, "a send the core refused is retried");
+		Use stuck = use;
+		Check(stuck.refused(2500) && stuck.refused(3000) && !stuck.refused(3500) && !stuck.armed(),
+			"three times refused by the core is the end, and the player hears of it");
+		Check(use.refused(2500) && use.update(seen, 2999) == Step::Nothing && use.update(seen, 3000) == Step::Send,
+			"a send the core refused is retried");
 		use.arm(7, merc, 6450, false, use.order(), 43);
 		seen.order = Use::Answer::Applied;
 		(void)use.update(seen, 3010);
@@ -467,7 +470,7 @@ int main()
 		use = walking();
 		seen = seenAt(6440);
 		Check(use.update(seen, 5100) == Step::Nothing && use.update(seen, 15099) == Step::Nothing && use.armed() &&
-			use.update(seen, 15100) == Step::Nothing && !use.armed(), "stopped far from it: no order, and the end after ten seconds");
+			use.update(seen, 15100) == Step::Stopped && !use.armed(), "stopped far from it: no order, and a word after ten seconds");
 		use = walking();
 		seen = seenAt(6449);
 		seen.fighting = true;
@@ -504,6 +507,7 @@ int main()
 			now += 1000;
 		}
 		Check(sent == 2, "the click, the arrival and one short stop more");
+		Check(!use.armed(), "a third stop ends it");
 		use.arm(7, merc, 6448, false, Use::Order{}, 70);
 		Check(!use.armed(), "no tile and no item, no order");
 		use.arm(7, merc, 6448, false, bomb, 0);

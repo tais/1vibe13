@@ -329,7 +329,8 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 		plan.question = BombBoxQuestion(hand);
 		if (plan.question == HandItemQuestion::None && (detonator || !ArmsByItself(item)))
 			return Stopped(plan, plan.kind, HandItemUseResult::NoDetonator);
-		SettleReach(merc, plan, HandItemReach::OntoTile, grid, nullptr, GetAPsToPlantMine(&merc));
+		SettleReach(merc, plan, HandItemReach::OntoTile, grid, nullptr,
+			ItemIsMine(item) ? GetAPsToPlantMine(&merc) : GetAPsToDropBomb(&merc));
 		return plan;
 	}
 	if (itemClass == IC_BLADE)
@@ -369,6 +370,9 @@ bool BeginHandItemUse(TacticalActor& merc, const HandItemUsePlan& plan, UINT8 an
 	merc.attackSelection().weapon() = merc.inventory()[HANDPOS].usItem;
 	if (!HandItemWorks(&merc, HANDPOS)) return true;  // it broke in their hands, and they say so
 	if (plan.question != HandItemQuestion::None && !HoldAnswer(actor, plan.question, answer)) return false;
+	// Some of the animations look here for the tile they work on: the bomb, the
+	// detonator and the fuel can.
+	merc.pendingAction().secondaryData() = plan.usedGrid;
 
 	bool began = false;
 	switch (plan.kind)
@@ -417,11 +421,9 @@ bool BeginHandItemUse(TacticalActor& merc, const HandItemUsePlan& plan, UINT8 an
 			break;
 		case HandItemUseKind::Remote:
 			DeductPoints(&merc, APBPConstants[AP_USE_REMOTE], 0);
-			merc.pendingAction().secondaryData() = plan.usedGrid;
 			began = TacticalActorExplosives::beginDetonatorUse(merc);
 			break;
 		case HandItemUseKind::PlantBomb:
-			merc.pendingAction().secondaryData() = plan.usedGrid;
 			began = TacticalActorExplosives::beginBombPlacement(merc);
 			break;
 		case HandItemUseKind::Corpse:

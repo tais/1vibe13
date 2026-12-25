@@ -4280,7 +4280,10 @@ INT32 FindHandItemActionGrid(TacticalActor& merc, INT32 targetGrid, HandItemReac
 					for (const UINT8 side : {NORTH, EAST, SOUTH, WEST})
 					{
 						const INT32 spot = NewGridNo(targetGrid, DirectionInc(side));
-						if (spot == targetGrid || !NewOKDestination(&merc, spot, TRUE, merc.position().level())) continue;
+						// As in stock's search: not from behind a wall.
+						if (spot == targetGrid || DoorTravelCost(&merc, spot,
+							gubWorldMovementCosts[spot][side][merc.position().level()], FALSE, NULL) >= TRAVELCOST_BLOCKED ||
+							!NewOKDestination(&merc, spot, TRUE, merc.position().level())) continue;
 						const INT32 walk = PlotPath(&merc, spot, NO_COPYROUTE, NO_PLOT, TEMPORARY, merc.movement().mode(),
 							NOT_STEALTH, FORWARD, merc.actionPoints().current());
 						if (walk <= 0 || walk >= shortest) continue;
