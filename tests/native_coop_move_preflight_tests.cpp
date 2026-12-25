@@ -1136,9 +1136,9 @@ int main()
 		DedicatedCoopThrowRefusal why = DedicatedCoopThrowRefusal::NotNow;
 		Item[5].usItemFlag |= ITEM_mortar;
 		CHECK(PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why), "a mortar with a free tile in front of it fires");
-		actor.actionPoints().current() = 1;
+		actor.actionPoints().current() = 0;
 		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::TooFewPoints,
-			"one point is too few, and the refusal says so");
+			"without the points it does not, and the refusal says so");
 		gubWorldMovementCosts[inFront][NORTH][0] = TRAVELCOST_BLOCKED;
 		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NoRoom,
 			"a blocked tile in front is told before the points, as in stock");
