@@ -1,4 +1,7 @@
+#include <Ja2/CoopClientOverheadMap.h>
+#include <Ja2/CoopClientRadar.h>
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientMessageLogPolicy.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
 #include <Ja2/FullEngineCoopClientCursorPolicy.h>
 #include <Ja2/FullEngineCoopClientOptions.h>
@@ -29,6 +32,8 @@
 
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
+#include <sgp/mousesystem.h>
+#include <TileEngine/Radar Screen.h>
 #include <TileEngine/Render Fun.h>
 #include <TileEngine/Isometric Utils.h>
 #include <TileEngine/renderworld.h>
@@ -64,6 +69,7 @@
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
 extern UINT16 gfShiftState; // sgp/input.cpp: likewise for Shift (stock's Shift+right-click unload)
 extern UINT16 gfAltState; // sgp/input.cpp: likewise for Alt (stock's Alt+A auto-bandage)
+extern UINT16 gfCtrlState; // sgp/input.cpp: likewise for Ctrl (stock's Ctrl+F12)
 extern UINT32 guiExternVo; // sgp/Cursor Control.cpp: the picture of stock's item cursor (11.19)
 extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
@@ -1927,6 +1933,20 @@ void ReplyCamera(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// RADAR: where stock's radar is on the screen, whether it has its picture, and
+// whether it is night and the overhead map is open.
+void ReplyRadar(std::uint64_t request) noexcept
+{
+	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
+		GetFullEngineCoopClientPresentationReadiness().ready();
+	std::printf("%s{\"request\":%llu,\"kind\":\"radar\",\"ready\":%s,\"box\":[%d,%d,%d,%d],\"picture\":%s,"
+		"\"night\":%s,\"overhead\":%s}", ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
+		int(RADAR_WINDOW_TM_X), int(RADAR_WINDOW_TM_Y), int(RADAR_WINDOW_WIDTH), int(RADAR_WINDOW_HEIGHT),
+		GetRadarScreenBitmap() != 0 ? "true" : "false", CoopClientNight() ? "true" : "false",
+		CoopClientOverheadMapOpen() ? "true" : "false");
+	FlushReply();
+}
+
 // TACTICAL_KEY UP|DOWN|LEFT|RIGHT|HOME: one key press queued for the tactical
 // Screen, as a player's keyboard would.
 void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
@@ -1944,15 +1964,17 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "TAB") key = TAB;
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
+	else if (name == "INSERT") key = INSERT;
+	else if (name == "F12" || name == "CTRL_F12") key = F12;
 	else if (name == "ALT_A") key = 'a';
 	// Y and N: stock's message-box letters (11.24).
 	else if (name.size() == 1 && std::string_view("RZSCPDWJBLYN").find(name[0]) != std::string_view::npos)
 		key = static_cast<UINT32>(name[0] - 'A' + 'a');
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
-		char message[200];
+		char message[260];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, TAB, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, TAB, PGUP, PGDN, INSERT, F12, CTRL_F12, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
@@ -1960,10 +1982,12 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	}
 	std::uint64_t accepted = 0;
 	// ALT_A: the pair is queued with Alt held, as a player's Alt+A.
-	const UINT16 alt = gfAltState;
+	const UINT16 alt = gfAltState, control = gfCtrlState;
 	if (name == "ALT_A") gfAltState = ALT_DOWN;
+	if (name == "CTRL_F12") gfCtrlState = CTRL_DOWN;
 	const bool queued = QueueInventoryUiPair(false, key, accepted);
 	gfAltState = alt;
+	gfCtrlState = control;
 	std::printf("%s{\"request\":%llu,\"kind\":\"tactical_key\",\"queued\":%s}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false");
 	FlushReply();
@@ -5075,6 +5099,12 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "CAMERA takes only a request id");
 			else ReplyCamera(request);
+			return;
+		}
+		if (operation == "RADAR")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "RADAR takes only a request id");
+			else ReplyRadar(request);
 			return;
 		}
 		if (operation == "TACTICAL_KEY")

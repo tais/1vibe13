@@ -17,7 +17,8 @@ struct stringstruct{
 	UINT32	uiFlags;
 	BOOLEAN fBeginningOfNewString;
 	UINT32	uiTimeOfLastUpdate;
-	UINT32	uiPadding[ 5 ];
+	UINT32	uiTag;
+	UINT32	uiPadding[ 4 ];
 	struct	stringstruct *pNext;
 	struct	stringstruct *pPrev;
 };
@@ -60,7 +61,24 @@ void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
 // same as screen message, but only display to mapscreen message system, not tactical
 void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
 
+// same as screen message, but only for the tactical lines, not the mapscreen list
+void TacticalScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
+
+// play beep when new message is added
+void PlayNewMessageSound( void );
+
 void ScrollString( void );
+
+// The co-op client shows stock's tactical lines while the game's own clock
+// stands still: it says what time it is and which inventory the campaign uses.
+void ScrollStringForStaticPresentation( UINT32 uiNow, BOOLEAN fNewInventory );
+void HideMessagesForStaticPresentation( UINT32 uiNow );
+void UnHideMessagesForStaticPresentation( UINT32 uiNow );
+
+// The caller's own number for the lines TacticalScreenMsg writes from now on
+// (uiTag), and the rows on the screen, 0 the newest; NULL for a free row.
+void SetTacticalMessageTag( UINT32 uiTag );
+const ScrollStringSt* GetTacticalMessageRow( UINT8 ubRow );
 void DisplayStringsInMapScreenMessageList( void );
 
 void InitGlobalMessageList( void );

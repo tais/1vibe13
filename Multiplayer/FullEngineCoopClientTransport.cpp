@@ -956,7 +956,7 @@ bool FullEngineCoopClientTransport::validInbound(
 		case InboundKind::Conversation:
 			return size == CoopConversationWireSize;
 		case InboundKind::MessageLog:
-			return size == CoopMessageLogWireSize;
+			return ValidCoopMessageLogWireSize(size);
 		case InboundKind::ExitGrids:
 			return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&
 				(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;

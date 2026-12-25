@@ -147,6 +147,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
+| Move the view on the radar | Click it, or drag with the left button down |
+| See the whole sector | Insert, or a right-click on the radar. Click a place to go there |
+| Take the message lines away | F12; Ctrl+F12 also takes those that wait |
 | Open a door or a crate, throw a switch, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Disarm a mine | Click its blue flag. The merc walks up to it and the game's menu asks what to do |
 | Inventory | \` or a right-click on the merc's portrait |

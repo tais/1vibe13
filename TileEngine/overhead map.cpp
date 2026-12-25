@@ -92,6 +92,16 @@ INT32 giXA = 0, giYA = WORLD_ROWS/2;
 INT32 giXB = (0 + OLD_WORLD_COLS/2), giYB = (WORLD_ROWS/2 + OLD_WORLD_ROWS/2);
 INT32 giXC = (0 + OLD_WORLD_COLS/2), giYC = (WORLD_ROWS/2 - OLD_WORLD_ROWS/2);
 
+// The co-op client draws this map without the mouse regions, the panels and the
+// clock of this process: it says itself what stock asks those for.
+static BOOLEAN	gfStaticPresentationOverhead = FALSE;
+static BOOLEAN	gfStaticPresentationNight = FALSE;
+static BOOLEAN	gfStaticPresentationMouseInMap = FALSE;
+// What its team knows to lie on the ground, and the piles that makes. Stock's
+// own lists of world items stay empty on the client, or hold no item's name.
+static std::vector<WORLDITEM>	gStaticPresentationItems;
+static std::vector<ITEM_POOL>	gStaticPresentationPools;
+
 extern BOOLEAN gfValidLocationsChanged;//dnl ch45 051009
 
 void HandleOverheadUI( );
@@ -99,6 +109,42 @@ void ClickOverheadRegionCallback(MOUSE_REGION *reg,INT32 reason);
 void MoveOverheadRegionCallback(MOUSE_REGION *reg,INT32 reason);
 void DeleteOverheadDB( );
 BOOLEAN GetOverheadMouseGridNoForFullSoldiersGridNo( INT32 *psGridNo );
+
+static void PlaceOverheadMap( void );
+static void LoadOverheadMapPictures( void );
+static void ShowOverheadItemsAndMercAtMouse( void );
+static void WorldCenterFromOverheadMouse( INT16 *psWorldX, INT16 *psWorldY );
+
+static BOOLEAN OverheadMapAtNight( void )
+{
+	return( gfStaticPresentationOverhead ? gfStaticPresentationNight : NightTime() );
+}
+
+static BOOLEAN MouseInOverheadMap( void )
+{
+	return( gfStaticPresentationOverhead ? gfStaticPresentationMouseInMap :
+		( OverheadRegion.uiFlags & MSYS_MOUSE_IN_AREA ) != 0 );
+}
+
+static BOOLEAN GetOverheadItemPool( INT32 sGridNo, ITEM_POOL **ppItemPool, UINT8 ubLevel )
+{
+	if ( !gfStaticPresentationOverhead )
+	{
+		return( GetItemPool( sGridNo, ppItemPool, ubLevel ) );
+	}
+
+	// The first of a pile stands before the others.
+	for ( ITEM_POOL &Pool : gStaticPresentationPools )
+	{
+		if ( Pool.pPrev == NULL && Pool.sGridNo == sGridNo && Pool.ubLevel == ubLevel )
+		{
+			(*ppItemPool) = &Pool;
+			return( TRUE );
+		}
+	}
+	(*ppItemPool) = NULL;
+	return( FALSE );
+}
 
 
 extern BOOLEAN AnyItemsVisibleOnLevel( ITEM_POOL *pItemPool, INT8 bZLevel );
@@ -308,7 +354,7 @@ BOOLEAN GetClosestItemPool( INT32 sSweetGridNo, ITEM_POOL **ppReturnedItemPool, 
 			if( sGridNo >=0 && sGridNo < WORLD_MAX && sGridNo >= leftmost && sGridNo < ( leftmost + WORLD_COLS ) )
 			{
 				// Go on sweet stop
-				if ( GetItemPool( sGridNo, &pItemPool, bLevel ) )
+				if ( GetOverheadItemPool( sGridNo, &pItemPool, bLevel ) )
 				{
 					uiRange = GetRangeInCellCoordsFromGridNoDiff( sSweetGridNo, sGridNo );
 
@@ -417,20 +463,8 @@ void DisplayMercNameInOverhead(TacticalActor* pSoldier)
 	mprintf(sX, sY, pSoldier->identity().name());
 }
 
-void HandleOverheadMap( )
+static void LoadOverheadMapTiles( void )
 {
-	static BOOLEAN fFirst = TRUE;
-	TacticalActor *pSoldier;
-
-	if ( fFirst )
-	{
-		fFirst = FALSE;
-	}
-
-	gfInOverheadMap = TRUE;
-	gfOverItemPool	= FALSE;
-
-
 	// Check tileset numbers
 	if ( gubSmTileNum != giCurrentTilesetID )
 	{
@@ -454,16 +488,37 @@ void HandleOverheadMap( )
 		InitNewOverheadDB( gubSmTileNum );
 		gfSmTileLoaded = TRUE;
 	}
+}
 
-	// restore background rects
-	RestoreBackgroundRects( );
-
+static void RenderOverheadMapPicture( void )
+{
 	// Render the overhead map
 	//DBrot: use a bigger overhead map if we have the space
 	if(gfUseBiggerOverview)//dnl ch82 090114
 		RenderOverheadMap(giXA, giYA, iOffsetHorizontal, iOffsetVertical, 1438+iOffsetHorizontal, 718+iOffsetVertical, FRAME_BUFFER);
 	else
 		RenderOverheadMap(giXA, giYA, iOffsetHorizontal, iOffsetVertical, 640+iOffsetHorizontal, 320+iOffsetVertical, FRAME_BUFFER);//dnl ch45 011009
+}
+
+void HandleOverheadMap( )
+{
+	static BOOLEAN fFirst = TRUE;
+	TacticalActor *pSoldier;
+
+	if ( fFirst )
+	{
+		fFirst = FALSE;
+	}
+
+	gfInOverheadMap = TRUE;
+	gfOverItemPool	= FALSE;
+
+	LoadOverheadMapTiles( );
+
+	// restore background rects
+	RestoreBackgroundRects( );
+
+	RenderOverheadMapPicture( );
 
 	HandleTalkingAutoFaces( );
 
@@ -500,6 +555,44 @@ void HandleOverheadMap( )
 	}
 
 	if( !gfEditMode && !gfTacticalPlacementGUIActive )
+	{
+		ShowOverheadItemsAndMercAtMouse( );
+	}
+
+	// Soldier dummy and items ...
+	RenderOverheadOverlays();
+
+
+	if( !gfEditMode && !gfTacticalPlacementGUIActive && gusSelectedSoldier != NOBODY )
+	{
+		pSoldier =
+			GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
+
+		if (pSoldier)
+		{
+			DisplayMercNameInOverhead( pSoldier );
+		}
+	}
+
+	RenderButtons( );
+	StartFrameBufferRender( );
+
+	// save background rects
+	SaveBackgroundRects( );
+
+	RenderButtonsFastHelp();
+
+	ExecuteBaseDirtyRectQueue( );
+	EndFrameBufferRender( );
+
+	fInterfacePanelDirty = FALSE;
+
+}
+
+static void ShowOverheadItemsAndMercAtMouse( void )
+{
+	TacticalActor *pSoldier;
+
 	{
 		INT32 usMapPos;
 		ITEM_POOL	*pItemPool;
@@ -564,35 +657,154 @@ void HandleOverheadMap( )
 	}
 
 	}
+}
 
-	// Soldier dummy and items ...
-	RenderOverheadOverlays();
-
-
-	if( !gfEditMode && !gfTacticalPlacementGUIActive && gusSelectedSoldier != NOBODY )
+BOOLEAN OpenOverheadMapForStaticPresentation( BOOLEAN fNight )
+{
+	if ( gfInOverheadMap || !IsWorldPreparedForStaticPresentation() || giCurrentTilesetID < 0 )
 	{
-		pSoldier =
-			GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
+		return( FALSE );
+	}
 
-		if (pSoldier)
+	// The small tiles keep the colours of the hour they were loaded at.
+	if ( gfStaticPresentationNight != fNight )
+	{
+		TrashOverheadMap( );
+	}
+	gfStaticPresentationNight = fNight;
+	gfStaticPresentationOverhead = TRUE;
+	gfStaticPresentationMouseInMap = FALSE;
+	gfInOverheadMap = TRUE;
+
+	ResetScrollOverheadMap( );
+	PlaceOverheadMap( );
+	LoadOverheadMapPictures( );
+	gfOverheadMapDirty = TRUE;
+	return( TRUE );
+}
+
+void SetOverheadMapItemsForStaticPresentation( const OVERHEAD_MAP_ITEM *pItems, UINT32 uiCount )
+{
+	gStaticPresentationItems.clear( );
+	gStaticPresentationPools.clear( );
+	gStaticPresentationItems.resize( uiCount );
+	// The piles point at each other, so they may not move any more.
+	gStaticPresentationPools.reserve( uiCount );
+
+	for ( UINT32 uiItem = 0; uiItem < uiCount; ++uiItem )
+	{
+		const OVERHEAD_MAP_ITEM &Known = pItems[ uiItem ];
+		WORLDITEM &WorldItem = gStaticPresentationItems[ uiItem ];
+		if ( TileIsOutOfBounds( Known.sGridNo ) || Known.ubLevel > 1 || Known.usItem >= gMAXITEMS_READ )
+		{
+			continue;
+		}
+		WorldItem.fExists = TRUE;
+		WorldItem.bVisible = VISIBLE;
+		WorldItem.sGridNo = Known.sGridNo;
+		WorldItem.ubLevel = Known.ubLevel;
+		// A place where something lies has a dot, and only a known thing a name.
+		if ( Known.usItem == NOTHING )
+		{
+			continue;
+		}
+		WorldItem.object.usItem = Known.usItem;
+		WorldItem.object.ubNumberOfObjects = Known.ubNumberOfObjects;
+
+		ITEM_POOL *pTail = NULL;
+		if ( GetOverheadItemPool( Known.sGridNo, &pTail, Known.ubLevel ) )
+		{
+			while ( pTail->pNext != NULL )
+				pTail = pTail->pNext;
+		}
+		gStaticPresentationPools.push_back( ITEM_POOL( ) );
+		ITEM_POOL &Pool = gStaticPresentationPools.back( );
+		Pool.iItemIndex = (INT32)uiItem;
+		Pool.bVisible = VISIBLE;
+		Pool.sGridNo = Known.sGridNo;
+		Pool.ubLevel = Known.ubLevel;
+		Pool.pPrev = pTail;
+		if ( pTail != NULL )
+		{
+			pTail->pNext = &Pool;
+		}
+	}
+}
+
+void RenderOverheadMapForStaticPresentation( BOOLEAN fMouseInMap, BOOLEAN fFlash )
+{
+	if ( !gfStaticPresentationOverhead )
+	{
+		return;
+	}
+	gfStaticPresentationMouseInMap = fMouseInMap;
+	gfRadarCurrentGuyFlash = fFlash;
+	gfOverItemPool = FALSE;
+
+	LoadOverheadMapTiles( );
+	// The save buffer has the picture alone, without people, items and names.
+	if ( !gfOverheadMapDirty )
+	{
+		BlitBufferToBuffer( guiSAVEBUFFER, FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
+	}
+	RenderOverheadMapPicture( );
+
+	// Stock's code below finds the items in the list of world items.
+	gWorldItems.swap( gStaticPresentationItems );
+	const UINT32 uiNumWorldItems = guiNumWorldItems;
+	guiNumWorldItems = (UINT32)gWorldItems.size( );
+
+	SetFontDestBuffer( FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE );
+	ShowOverheadItemsAndMercAtMouse( );
+	RenderOverheadOverlays( );
+
+	guiNumWorldItems = uiNumWorldItems;
+	gWorldItems.swap( gStaticPresentationItems );
+
+	if ( gusSelectedSoldier != NOBODY )
+	{
+		TacticalActor *pSoldier = GetJa2SoldierRepository().resolve( gusSelectedSoldier.i );
+		if ( pSoldier != NULL && pSoldier->roster().active() )
 		{
 			DisplayMercNameInOverhead( pSoldier );
 		}
 	}
 
-	RenderButtons( );
-	StartFrameBufferRender( );
+	// The next frame starts from the save buffer again.
+	EmptyBackgroundRects( );
+	InvalidateScreen( );
+}
 
-	// save background rects
-	SaveBackgroundRects( );
+void DirtyOverheadMapForStaticPresentation( void )
+{
+	gfOverheadMapDirty = TRUE;
+}
 
-	RenderButtonsFastHelp();
+BOOLEAN WorldCenterFromOverheadMapForStaticPresentation( INT16 *psWorldX, INT16 *psWorldY )
+{
+	if ( !gfStaticPresentationOverhead )
+	{
+		return( FALSE );
+	}
+	WorldCenterFromOverheadMouse( psWorldX, psWorldY );
+	return( TRUE );
+}
 
-	ExecuteBaseDirtyRectQueue( );
-	EndFrameBufferRender( );
+void CloseOverheadMapForStaticPresentation( void )
+{
+	if ( !gfStaticPresentationOverhead )
+	{
+		return;
+	}
+	gfStaticPresentationOverhead = FALSE;
+	gfInOverheadMap = FALSE;
+	gfUIHandleSelectionAboveGuy = FALSE;
+	gStaticPresentationItems.clear( );
+	gStaticPresentationPools.clear( );
 
-	fInterfacePanelDirty = FALSE;
-
+	DeleteVideoObjectFromIndex( uiOVERMAP );
+	DeleteVideoObjectFromIndex( uiPERSONS );
+	SetRenderFlags( RENDER_FLAG_FULL );
 }
 
 BOOLEAN InOverheadMap( )
@@ -601,14 +813,52 @@ BOOLEAN InOverheadMap( )
 }
 
 void GoIntoOverheadMap( )
-	{
-	VOBJECT_DESC	VObjectDesc;
-	HVOBJECT				hVObject;
-
+{
 	gfInOverheadMap = TRUE;
 
 	//RestoreExternBackgroundRect( INTERFACE_START_X, INTERFACE_START_Y, SCREEN_WIDTH, INTERFACE_HEIGHT );
 
+	PlaceOverheadMap( );
+
+	MSYS_DefineRegion( &OverheadBackgroundRegion, 0, 0 , SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGH,
+						CURSOR_NORMAL, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
+
+	//Add region
+	MSYS_AddRegion( &OverheadBackgroundRegion );
+
+	MSYS_DefineRegion( &OverheadRegion, 0, 0 , SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGH,
+						CURSOR_NORMAL, MoveOverheadRegionCallback, ClickOverheadRegionCallback );
+
+	// Add region
+	MSYS_AddRegion( &OverheadRegion );
+
+	LoadOverheadMapPictures( );
+
+	gfOverheadMapDirty = TRUE;
+
+	if( !gfEditMode )
+	{
+		// Make sure we are in team panel mode...
+		gfSwitchPanel = TRUE;
+		gbNewPanel = TEAM_PANEL;
+		gubNewPanelParam = gusSelectedSoldier;
+		fInterfacePanelDirty = DIRTYLEVEL2;
+
+		// Disable tactical buttons......
+		if( !gfEnterTacticalPlacementGUI )
+		{
+			// Handle switch of panel....
+			HandleTacticalPanelSwitch( );
+			DisableTacticalTeamPanelButtons( TRUE );
+		}
+
+	EmptyBackgroundRects( );
+	}
+
+}
+
+static void PlaceOverheadMap( void )
+{
 	// Overview map should be centered in the middle of the tactical screen.
 	//DBrot: Allow bigger overview if possible
 	if((iResolution >= _1680x1050) && WORLD_MAX == 129600){
@@ -618,6 +868,7 @@ void GoIntoOverheadMap( )
 	}else{
 	iOffsetHorizontal = (SCREEN_WIDTH / 2) - (640 / 2);		// Horizontal start postion of the overview map
 	iOffsetVertical = (SCREEN_HEIGHT - 160) / 2 - 160;		// Vertical start position of the overview map
+	gfUseBiggerOverview = FALSE;		// the sector before may have been a big one
 	//dnl ch85 060214 Calculate overhead map cords from your current position on big map
 	INT32 Xs, Ys, dX, dY, Xt, Yt, k, l, Xtnew, Ytnew;
 	FLOAT ddw = PointToPointDist(0, WORLD_ROWS/2, (0 + OLD_WORLD_COLS/2), (WORLD_ROWS/2 + OLD_WORLD_ROWS/2)) / 2;
@@ -673,7 +924,7 @@ void GoIntoOverheadMap( )
 		}
 		else
 		{
-			if(NightTime()){
+			if(OverheadMapAtNight()){
 				gubGridDivisor = ubResolutionTable360[gGameExternalOptions.ubGridResolutionNight];
 			}else{
 				gubGridDivisor = ubResolutionTable360[gGameExternalOptions.ubGridResolutionDay];
@@ -686,7 +937,7 @@ void GoIntoOverheadMap( )
 		}
 		else
 		{
-			if(NightTime()){
+			if(OverheadMapAtNight()){
 				gubGridDivisor = ubResolutionTable160[gGameExternalOptions.ubGridResolutionNight];
 			}else{
 				gubGridDivisor = ubResolutionTable160[gGameExternalOptions.ubGridResolutionDay];
@@ -695,19 +946,12 @@ void GoIntoOverheadMap( )
 	}
 	gusGridFrameX = WORLD_COLS * 4;
 	gusGridFrameY = WORLD_ROWS * 2;
-	
-	MSYS_DefineRegion( &OverheadBackgroundRegion, 0, 0 , SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGH,
-						CURSOR_NORMAL, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
+}
 
-	//Add region
-	MSYS_AddRegion( &OverheadBackgroundRegion );
-
-	MSYS_DefineRegion( &OverheadRegion, 0, 0 , SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGH,
-						CURSOR_NORMAL, MoveOverheadRegionCallback, ClickOverheadRegionCallback );
-
-	// Add region
-	MSYS_AddRegion( &OverheadRegion );
-
+static void LoadOverheadMapPictures( void )
+{
+	VOBJECT_DESC	VObjectDesc;
+	HVOBJECT				hVObject;
 
 	// LOAD CLOSE ANIM
 	if (iResolution >= _640x480 && iResolution < _800x600)
@@ -747,28 +991,6 @@ void GoIntoOverheadMap( )
 	hVObject->pShades[ 0 ]		= Create16BPPPaletteShaded( hVObject->pPaletteEntry, 256, 256, 256, FALSE );
 	hVObject->pShades[ 1 ]		= Create16BPPPaletteShaded( hVObject->pPaletteEntry, 310, 310, 310, FALSE );
 	hVObject->pShades[ 2 ]		= Create16BPPPaletteShaded( hVObject->pPaletteEntry, 0, 0, 0, FALSE );
-
-	gfOverheadMapDirty = TRUE;
-
-	if( !gfEditMode )
-	{
-		// Make sure we are in team panel mode...
-		gfSwitchPanel = TRUE;
-		gbNewPanel = TEAM_PANEL;
-		gubNewPanelParam = gusSelectedSoldier;
-		fInterfacePanelDirty = DIRTYLEVEL2;
-
-		// Disable tactical buttons......
-		if( !gfEnterTacticalPlacementGUI )
-		{
-			// Handle switch of panel....
-			HandleTacticalPanelSwitch( );
-			DisableTacticalTeamPanelButtons( TRUE );
-		}
-
-	EmptyBackgroundRects( );
-	}
-
 }
 
 //dnl ch45 021009
@@ -1416,8 +1638,11 @@ void RenderOverheadOverlays()
 
 	PIXEL jamcolour = Get16BPPColor( FROMRGB( 36, 219, 151 ) );
 
+	// The co-op client knows only the enemies it sees: nothing is left to mark.
 	BOOLEAN marklastenemy = FALSE;
-	if ( (gGameSettings.fOptions[TOPTION_SHOW_LAST_ENEMY] && gGameExternalOptions.ubMarkerMode && GetTacticalTeamMenInSector( ENEMY_TEAM ) <= gGameExternalOptions.ubSoldiersLeft)
+	if ( gfStaticPresentationOverhead )
+		showjammers = FALSE;
+	else if ( (gGameSettings.fOptions[TOPTION_SHOW_LAST_ENEMY] && gGameExternalOptions.ubMarkerMode && GetTacticalTeamMenInSector( ENEMY_TEAM ) <= gGameExternalOptions.ubSoldiersLeft)
 		|| RebelCommand::ShowApproximateEnemyLocations())
 		marklastenemy = TRUE;
 	
@@ -2034,9 +2259,6 @@ void MoveInOverheadRegionCallback(MOUSE_REGION *reg, INT32 reason)
 
 void ClickOverheadRegionCallback(MOUSE_REGION *reg,INT32 reason)
 {
-	UINT32 uiCellX, uiCellY;
-	INT16	sWorldScreenX, sWorldScreenY;
-
 	if( gfTacticalPlacementGUIActive )
 	{
 		HandleTacticalPlacementClicksInOverheadMap( reg, reason );
@@ -2053,6 +2275,24 @@ void ClickOverheadRegionCallback(MOUSE_REGION *reg,INT32 reason)
 	else if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		reg->uiFlags &= (~BUTTON_CLICKED_ON );
+
+		INT16 sWorldX, sWorldY;
+		WorldCenterFromOverheadMouse( &sWorldX, &sWorldY );
+		SetRenderCenter( sWorldX, sWorldY );
+
+		KillOverheadMap();
+
+	}
+	else if(reason & MSYS_CALLBACK_REASON_RBUTTON_DWN)
+	{
+		KillOverheadMap();
+	}
+}
+
+static void WorldCenterFromOverheadMouse( INT16 *psWorldX, INT16 *psWorldY )
+{
+	UINT32 uiCellX, uiCellY;
+	INT16	sWorldScreenX, sWorldScreenY;
 
 		// Smaller maps
 		if (gsStartRestrictedX > 0)
@@ -2083,15 +2323,8 @@ void ClickOverheadRegionCallback(MOUSE_REGION *reg,INT32 reason)
 		uiCellX += ((giXA - 0) * CELL_X_SIZE);
 		uiCellY += ((giYA - WORLD_ROWS/2) * CELL_Y_SIZE);
 
-		SetRenderCenter( (INT16)uiCellX, (INT16)uiCellY );
-
-		KillOverheadMap();
-
-	}
-	else if(reason & MSYS_CALLBACK_REASON_RBUTTON_DWN)
-	{
-		KillOverheadMap();
-	}
+		*psWorldX = (INT16)uiCellX;
+		*psWorldY = (INT16)uiCellY;
 }
 
 
@@ -2145,7 +2378,7 @@ BOOLEAN GetOverheadMouseGridNo( INT32 *psGridNo )
 	INT32 uiCellX, uiCellY;
 	INT16	sWorldScreenX, sWorldScreenY;
 
-	if ( ( OverheadRegion.uiFlags & MSYS_MOUSE_IN_AREA ) )
+	if ( MouseInOverheadMap( ) )
 	{
 		// ATE: Adjust alogrithm values a tad to reflect map positioning
 		// Smaller maps
@@ -2207,7 +2440,7 @@ BOOLEAN GetOverheadMouseGridNoForFullSoldiersGridNo( INT32 *psGridNo )
 	INT32 uiCellX, uiCellY;
 	INT16	sWorldScreenX, sWorldScreenY;
 
-	if ( ( OverheadRegion.uiFlags & MSYS_MOUSE_IN_AREA ) )
+	if ( MouseInOverheadMap( ) )
 	{
 		// ATE: Adjust alogrithm values a tad to reflect map positioning
 		// Smaller maps
@@ -2319,7 +2552,7 @@ void CopyOverheadDBShadetablesFromTileset( )
 	}
 
 	// anv: map color variants
-	if (NightTime())
+	if (OverheadMapAtNight())
 	{
 		switch (gGameExternalOptions.ubOverheadMapModeNight)
 		{

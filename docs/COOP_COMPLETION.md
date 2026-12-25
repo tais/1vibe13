@@ -14464,3 +14464,24 @@ Not done: stock's cursor pictures for each aim level and the cursor of the new c
 Tests: `native_coop_move_preflight`, `native_coop_attack_lifecycle`, `coop_tactical_authority`, `coop_tactical_preview`,
 `dedicated_coop_tactical_host`, `full_engine_coop_client_controller`, `full_engine_coop_client_cursor_policy`,
 `simulation_command_world_object_model`, `tactical_world_snapshot_codec`, `utils_cursor_state_model`.
+
+## Radar, message lines and overhead map (2026-12-25)
+
+The client had a radar and six message lines of its own. Stock's code draws them now, on what the server replicates.
+
+- **Radar.** `RenderRadarScreenForStaticPresentation` (`TileEngine/Radar Screen.cpp`) draws stock's picture, dark at night,
+  and the dots of the client's copies of the people. A press moves the view, and it follows the mouse while the left button
+  is down. The marks of doors and the pink outline are gone. `Ja2/CoopClientRadar.*`.
+- **Message lines.** The window in `coop.message.log` holds 48 lines instead of 8 and says how stock got each of them: into
+  the tactical lines, into the map's list with a beep, or into that list in silence. `Ja2/CoopClientMessages.*` hands every
+  line once to stock's queue, which does the rows, the gaps, the age and the beep. F12 and Ctrl+F12 work. The server itself
+  no longer keeps a queue of tactical lines: nothing ever took one off.
+- **Overhead map.** Insert or a right click on the radar. It shows the people the client has, and the items its own mercs
+  know of: by name within reach, else only a dot. Stock's game waits while this map is up and the server's does not, so the
+  map closes by itself when a fight or a talk begins, or the sector goes away. `Ja2/CoopClientOverheadMap.*`.
+
+What a person says still stands among the message lines, because the client has no text box beside the face yet.
+
+Tests: `coop_message_log`, `coop_client_radar`, `full_engine_coop_client_presentation_passive_ui` and
+`full_engine_coop_client_presentation_actor_proxy_bank`. The installed driver has a `RADAR` verb and the keys `INSERT`, `F12`
+and `CTRL_F12`.

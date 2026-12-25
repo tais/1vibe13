@@ -20,6 +20,26 @@ void CalculateRestrictedScaleFactors( INT16 *pScaleX, INT16 *pScaleY );
 
 void TrashOverheadMap( );
 
+// The co-op client draws the same map in its own tactical view, with the
+// server's people and with what its team knows to lie on the ground. Stock's
+// panels, faces, keys and mouse regions have no part in it: the client says
+// whether the mouse is on the map, scrolls with ScrollOverheadMap and closes it.
+struct OVERHEAD_MAP_ITEM
+{
+	INT32	sGridNo;
+	UINT8	ubLevel;
+	UINT16	usItem;					// NOTHING: something lies here, and nobody knows what
+	UINT8	ubNumberOfObjects;
+};
+BOOLEAN OpenOverheadMapForStaticPresentation( BOOLEAN fNight );
+void SetOverheadMapItemsForStaticPresentation( const OVERHEAD_MAP_ITEM *pItems, UINT32 uiCount );
+void RenderOverheadMapForStaticPresentation( BOOLEAN fMouseInMap, BOOLEAN fFlash );
+// The next frame draws the map picture itself again.
+void DirtyOverheadMapForStaticPresentation( void );
+// The place under the mouse, for the middle of the view.
+BOOLEAN WorldCenterFromOverheadMapForStaticPresentation( INT16 *psWorldX, INT16 *psWorldY );
+void CloseOverheadMapForStaticPresentation( void );
+
 //dnl ch45 031009
 void ScrollOverheadMap(void);
 void ResetScrollOverheadMap(void);

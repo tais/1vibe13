@@ -103,7 +103,7 @@ bool ValidOutboundMessage(
 	if (std::strcmp(name, CoopConversationMessageName) == 0)
 		return size == CoopConversationWireSize;
 	if (std::strcmp(name, CoopMessageLogMessageName) == 0)
-		return size == CoopMessageLogWireSize;
+		return ValidCoopMessageLogWireSize(size);
 	if (std::strcmp(name, CoopExitGridsMessageName) == 0)
 		return size >= CoopExitGridsHeaderWireSize && size <= MaximumCoopExitGridsWireSize &&
 			(size - CoopExitGridsHeaderWireSize) % CoopExitGridsEntryWireSize == 0;

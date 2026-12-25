@@ -1,5 +1,8 @@
 #include "FullEngineCoopClientScreen.h"
 #include "CoopClientBook.h"
+#include "CoopClientMessages.h"
+#include "CoopClientOverheadMap.h"
+#include "CoopClientRadar.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -3753,6 +3756,7 @@ void RefreshMouseEdgeScroll(const FullEngineCoopClientPresentationView& presenta
 	CoopSession::CoopConversation conversation;
 	const bool blocked = iDisableMouseScrolling != 0 || _KeyDown(ALT) || _KeyDown(CTRL) ||
 		!GetFullEngineCoopClientPresentationReadiness().ready() || Controller.selectingDoor() || TacticalBoxShown() ||
+		CoopClientOverheadMapOpen() ||
 		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
 	const unsigned edges = MouseEdgeScroll.update(FullEngineCoopClientMouseEdges(gusMouseXPos, gusMouseYPos,
 		static_cast<std::int32_t>(SCREEN_WIDTH), static_cast<std::int32_t>(SCREEN_HEIGHT)), blocked,
@@ -3786,6 +3790,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			continue;
 		}
 		if (HandleTalkPanelInput(event, view))
+		{
+			RetirementConfirmation.cancel();
+			continue;
+		}
+		// Stock's radar and overhead map, and F12 for its message lines.
+		if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor()))
 		{
 			RetirementConfirmation.cancel();
 			continue;
@@ -4096,11 +4106,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			}
 			if (click.kind ==
 				FullEngineCoopClientPresentationClickKind::RadarGrid)
-			{
-				(void)CenterFullEngineCoopClientPresentationCameraAtGrid(
-					presentation.state.worldGeneration, click.grid);
-				continue;
-			}
+				continue; // the press moved the view, as stock's radar does
 			// Stock's look cursor: a click turns the merc toward the tile.
 			if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 			{
@@ -6942,6 +6948,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	// Stock's map note (M1b): it ends with the map and after its time, which
 	// stands still while the player's pause stands.
 	UpdateFullEngineCoopClientMapNote(mapShown, MapPausedShown, FullEngineCoopClientMessageClock());
+	BeepForCoopClientMapMessages(mapShown);
 	// Stock's bottom panel under the map (S3): clock, time controls, balance.
 	MapPanelShown = mapShown && FullEngineCoopClientMapPanelReady();
 	if (!MapPanelShown) MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
@@ -7735,6 +7742,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	// And everywhere while the talk panel is up (11.27a).
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return input;
+	// Stock's plain arrow on its overhead map too.
+	if (CoopClientOverheadMapOpen()) return input;
 	// The tactical presentation is ready only while the tactical view is
 	// shown (the world unloads for the map).
 	input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
@@ -8515,6 +8524,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!talking) ApplyRoundsClicks(presentation);
 	if (!talking) RefreshShotPreview(presentation);
 	RefreshMouseEdgeScroll(presentation);
+	RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown());
 	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
 }
 

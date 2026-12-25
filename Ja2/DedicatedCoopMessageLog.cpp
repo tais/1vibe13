@@ -5,10 +5,18 @@ namespace
 {
 CoopSession::CoopMessageLogLedger* bound = nullptr;
 
+using CoopSession::CoopMessageRoute;
+static_assert(static_cast<UINT8>(CoopMessageRoute::MapList) == SCREEN_MESSAGE_MAP_LIST &&
+	static_cast<UINT8>(CoopMessageRoute::MapListWithBeep) == SCREEN_MESSAGE_MAP_LIST_BEEP &&
+	static_cast<UINT8>(CoopMessageRoute::TacticalAndMapList) == SCREEN_MESSAGE_TACTICAL_AND_MAP_LIST,
+	"a line keeps the way stock got it");
+
 void ObserveStockMessage(UINT16 color, UINT8 priority, const CHAR16* text)
 {
 	CoopSession::CoopMessageLine line;
-	if (bound && MakeDedicatedCoopMessageLine(color, priority, text, line)) (void)bound->append(line);
+	if (!bound || !MakeDedicatedCoopMessageLine(color, priority, text, line)) return;
+	line.route = static_cast<CoopMessageRoute>(GetScreenMessageRoute());
+	(void)bound->append(line);
 }
 }
 

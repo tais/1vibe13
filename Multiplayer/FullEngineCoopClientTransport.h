@@ -45,7 +45,7 @@ static_assert(MaximumCoopCampaignAimQuotesWireSize <= MaximumFullEngineCoopClien
 	"the client callback FIFO must retain all current AIM quotes");
 static_assert(CoopCampaignHireResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the terminal hire result");
-static_assert(CoopMessageLogWireSize <= MaximumFullEngineCoopClientInboundWireSize,
+static_assert(MaximumCoopMessageLogWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the message-log window");
 static_assert(MaximumCoopExitGridsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the largest exit-grid table");
