@@ -1,6 +1,7 @@
 #include "CoopClientBook.h"
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
+#include "CoopClientSkills.h"
 
 #include "CoopClientCountry.h"
 #include "CoopClientCampaignStart.h"
@@ -19,6 +20,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
+		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
 	};
 	return rows;
 }

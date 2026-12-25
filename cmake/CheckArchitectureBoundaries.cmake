@@ -6911,7 +6911,7 @@ require_ordered_fragments(coop_client_radar_screen_source
   "if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor()))"
   "BeepForCoopClientMapMessages(mapShown);"
   "if (CoopClientOverheadMapOpen()) return input;"
-  "RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown() || CoopClientMilitiaMenuUp());")
+  "RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown() || CoopClientMilitiaMenuUp();")
 
 # 10.5b: the actor under the mouse is labelled with its name and life, as
 # stock labels the soldier under the cursor. The pure policy places bodies the
@@ -10875,6 +10875,21 @@ foreach(coop_client_assignment_rule IN ITEMS "SetSoldierAssignment" "ChangeSoldi
     message(FATAL_ERROR "The client must show the server's assignment menu, not work it out: ${coop_client_assignment_rule}")
   endif()
 endforeach()
+# The skills menu: the client draws what the server says a merc may do, and the server asks
+# stock's own functions again when the order comes. Nothing on the way may open a box.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source)
+strip_cxx_comments(coop_skills_server_source coop_skills_server_code)
+require_ordered_fragments(coop_skills_server_code
+  "The server must check who gives a skill's order and ask stock again before it runs"
+  "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "TacticalActorSkills::canUse(merc, static_cast<std::int32_t>(skill), true,"
+  "CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)"
+  "const bool may = MayUse(merc, use.skill, tile);"
+  "ResolveTurncoatAttempt(&merc, target, use.number);"
+  "TacticalActor* const merc = Ready(view, use.look.merc, answer);")
+if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
+  message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
+endif()
 
 # The lamps that burn light the clients' drawn world. The server only reads
 # stock's light sprites; the client draws exactly the lamps of the list with
@@ -21659,7 +21674,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -21668,7 +21683,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)")
 

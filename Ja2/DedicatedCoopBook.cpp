@@ -18,6 +18,8 @@
 
 #include <Multiplayer/CoopAssignments.h>
 
+#include "DedicatedCoopSkills.h"
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
@@ -30,6 +32,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
 		{CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere},
 		{CoopSession::CoopBookChapter::Assignments, 250, WriteDedicatedCoopAssignments},
+		{CoopSession::CoopBookChapter::Skills, 0, &WriteDedicatedCoopSkills},
 	};
 	return rows;
 }
@@ -48,6 +51,12 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopCampaignStartReadyOrder, RunDedicatedCoopReadyToLand},
 		{CoopSession::CoopAssignWorkOrder, RunDedicatedCoopAssignOrder},
 		{CoopSession::CoopAssignReplyOrder, RunDedicatedCoopAssignReply},
+		{CoopSession::CoopSkillOrder::Look, &LookAtDedicatedCoopSkills},
+		{CoopSession::CoopSkillOrder::Use, &UseDedicatedCoopSkill},
+		{CoopSession::CoopSkillOrder::Display, &ShowDedicatedCoopDisplay},
+		{CoopSession::CoopSkillOrder::Plan, &PlanDedicatedCoopFortification},
+		{CoopSession::CoopSkillOrder::Ahead, &ActDedicatedCoopAhead},
+		{CoopSession::CoopSkillOrder::Robot, &EquipDedicatedCoopRobot},
 	};
 	return rows;
 }

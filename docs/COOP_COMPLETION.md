@@ -14688,3 +14688,41 @@ teammate's question only once they are back on the map.
 
 Tests: `coop_campaign_start`, `native_campaign_features`, `dedicated_server_options`, `dedicated_coop_mission_bootstrap`,
 `native_campaign_aim_hire`, `coop_actor_assignment_policy`, `coop_message_log`. Not yet tried on the installed game.
+
+## The skills menu, the cover menu, the building plan and the robot
+
+The chapter `Skills` of the shared book (`Multiplayer/CoopSkills.h`, `Ja2/DedicatedCoopSkills.cpp`, `Ja2/CoopClientSkills.cpp`,
+`Ja2/CoopClientSkillMenu.h`).
+
+**The menu.** A or $ opens stock's skills menu for the tile under the mouse, and so does Alt+right-click. The server fills one
+page with what this merc may do there now, asked of stock's own `TacticalActorSkills::canUse`; the client draws stock's boxes
+from it, with stock's grey lines and hover texts and the rings of the spotter. A box that asks where from, how many or what to
+drag opens from the page too, so one order goes out at the end and nothing on the server waits for a click. The server asks
+stock again and runs stock's function. What stock writes about it goes to both players' message lines. The box to win an enemy
+over is stock's as well; its callback was split in two (`ResolveTurncoatAttempt`, `GetTurncoatApproaches`), so that a server can
+answer it. "Bandage" in the first box is the player's own Alt+A.
+
+**The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, Alt+C, Alt+V, Del and End work as in stock. The
+server sends the coloured tiles of the display each player has switched on: the two views of cover (24 tiles around the merc,
+worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, and the
+building plan. The client puts them on its map. Nobody learns about a mine their merc's detector does not find.
+
+**The plan.** Ctrl+Alt+A chooses what is built (stock's box with two lists and the picture), Ctrl+A puts it on the plan under
+the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own, so both players work on the same one.
+
+**The robot and `\`.** A click on the robot with ammunition in the cursor sends the merc over to load it; another part goes
+into the first free place of the robot it is made for. A robot nobody holds the remote for is no longer offered as a merc to
+command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
+hold of what can be dragged.
+
+A fault of stock's found on the way: `AddFortificationPlanNode` was meant to refuse a picture the structure does not have, and
+let every one through.
+
+Tests: `coop_skills` (every page and order, cut and wrong bytes, the menu's boxes, the lists, the cover menu's buttons, the
+order of Alt+V); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio operator with militia
+who have mortars next door, a skill used and refused, a display on and off, the plan, the robot, another sector).
+
+Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
+the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on
+a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
+is nothing to rebuild. None of this has been tried on the installed game yet.

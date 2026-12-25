@@ -1,0 +1,48 @@
+#ifndef COOP_CLIENT_SKILLS_H
+#define COOP_CLIENT_SKILLS_H
+
+#include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopBook.h>
+
+#include <cstdint>
+
+struct InputAtom;
+
+// The chapter Skills on the player's side (Multiplayer/CoopSkills.h): stock's skills menu
+// with its boxes, the cover menu and the colours it puts on the map, the building plan and
+// its box, the key for what is just ahead of the merc, and what goes into the robot.
+
+// What the tactical screen knows this moment.
+struct CoopClientSkillView
+{
+	const TacticalWorldSnapshot* snapshot = nullptr;
+	std::uint64_t world = 0;
+	TacticalEntityId selected;
+	bool mayAct = false;     // the selected merc takes an order now
+	bool keys = false;       // no panel, menu or question is open: stock's tactical keys work
+};
+// What this file asks the screen to do.
+struct CoopClientSkillHands
+{
+	void (*tell)(const wchar_t* text) = nullptr; // one line the way stock refuses
+	void (*bandage)() = nullptr;                 // the player's own Alt+A
+	const wchar_t* ok = nullptr;                 // stock's word on a button
+};
+void AttachCoopClientSkills(const CoopClientSkillHands& hands) noexcept;
+
+// Once a frame, before the frame's input; null while no sector is shown.
+void ServeCoopClientSkills(const CoopClientSkillView* view) noexcept;
+// True when the event was this file's; before the screen reads it.
+bool HandleCoopClientSkillInput(const InputAtom& event, const CoopClientSkillView& view) noexcept;
+// A click with an item in the cursor on this person: true when it is a robot, which takes
+// ammunition and parts and nothing else.
+bool GiveCoopClientRobot(const CoopClientSkillView& view, TacticalEntityId person, std::uint16_t pocket, std::uint16_t item) noexcept;
+// Over everything else of the tactical view.
+void RenderCoopClientSkills() noexcept;
+// The mouse belongs to one of the boxes: stock's plain arrow.
+bool CoopClientSkillBoxUp() noexcept;
+
+// This chapter's answers (CoopClientBook.cpp).
+bool TakeCoopClientSkillAnswer(const CoopSession::CoopBookAnswer& answer);
+
+#endif
