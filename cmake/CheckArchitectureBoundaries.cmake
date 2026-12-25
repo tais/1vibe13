@@ -5162,16 +5162,20 @@ require_ordered_fragments(coop_ownership_source
 # Playtest finding: the starter battle begins once the first player is ready,
 # so a second player arriving later owned nothing. A player's first deal with
 # mercs present seats them and gives them a fair share from whoever holds the
-# most; a seated player is never re-dealt (a full hand-over sticks).
+# most; a seated player is never re-dealt (a full hand-over sticks), except one
+# who never owned a merc: their share is still to come.
 require_ordered_fragments(coop_ownership_source
   "A player joining after the deal must take a fair share once, from whoever holds the most"
   "// 0. Seat players dealt for the first time with mercs present."
   "for (std::size_t p = 0; actorCount != 0 && p < peerCount; ++p)"
   "joining[p] = true;"
+  "const bool everyOwnerHere = std::all_of("
+  "seated[i].guest && p != peerCount && present[p] == 0)"
   "// 3. A joining player's fair share:"
   "if (!joining[p]) continue;"
   "if (present[most] <= present[p] + 1) break;"
   "if (owned != ownerCount && owners[owned].peerIdentity == peers[most])"
+  "// 4. Whoever owns a merc now has had their share, whatever they do with it."
   "owners_ = owners;"
   "seated_ = seated;")
 require_ordered_fragments(dedicated_live_runtime_source
@@ -53642,9 +53646,15 @@ extract_brace_bounded_slice(coop_player_key_registry
 require_ordered_fragments(coop_player_key_seat
   "A player key must bring its own player back and never take a connected player's place"
   "PlayerIdentityForKey(key)" "findRetiredCredential(player) != nullptr" "AdmissionRejectReason::CredentialRetired"
-  "if (known->credentialAcknowledged && !known->bound)" "return AdmissionRejectReason::None;"
-  "if (known->credentialAcknowledged || displaced == nullptr)" "return AdmissionRejectReason::PlayerAlreadyConnected;"
-  "known->identity = IsZero(player) ? identity : player;")
+  "if (known->bound && (known->credentialAcknowledged || displaced == nullptr))"
+  "return AdmissionRejectReason::PlayerAlreadyConnected;"
+  "issueUniqueCredential(identity, token," "known->identity = IsZero(player) ? identity : player;"
+  "known->token = token;" "known->bindingAcknowledged = false;")
+require_ordered_fragments(dedicated_live_retirement_admit_slice
+  "An ended credential must get in only by the key it belongs to"
+  "if (!ConstantTimeTokenEqual(peer->token, request.reconnectToken))"
+  "PlayerIdentityForKey(request.playerKey) != peer->identity)" "AdmissionRejectReason::InvalidReconnectToken"
+  "seat(sender, request.playerKey,")
 string(FIND "${coop_player_key_registry}" "playerKey =" coop_player_key_stored_at)
 if(NOT coop_player_key_stored_at EQUAL -1)
   message(FATAL_ERROR "The admission registry must not keep a player's key")

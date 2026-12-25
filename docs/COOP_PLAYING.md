@@ -72,8 +72,8 @@ players. The battle starts soon after the first player is in; whoever comes late
    mercs back.
 
 Your folder says who you are. Keep it: with a new one you join as a new player, and take a share of the mercs again.
-Each player needs their own: a copy of somebody's folder is refused while that player is in the game. Do not give it
-to anybody else, for whoever has it can take your place when you are away.
+Each player needs their own, never a copy of somebody else's: the server takes the copy for that player, and refuses it
+or puts one of the two out. Do not give yours to anybody, for whoever has it can take your place.
 
 In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
 for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.

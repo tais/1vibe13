@@ -98,7 +98,9 @@ public:
 
 	// A request without a credential seats a new player, or with a player key
 	// the player that key belongs to. A key never takes a connected player's
-	// place: that needs the reconnect credential of this session.
+	// place: that needs the reconnect credential of this session. Whoever gets an
+	// empty seat by key gets a new credential, and the one before it ends: the
+	// latest to sit down stays, and nobody can put them out with an old one.
 	//
 	// Source-compatible wire-only convenience. It applies the same registry
 	// transition but intentionally discards any displaced socket effect; live

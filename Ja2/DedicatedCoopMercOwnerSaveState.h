@@ -28,7 +28,7 @@ struct DedicatedCoopSavedMercOwner
 
 struct DedicatedCoopMercOwnerSaveState
 {
-	// Everybody who was dealt mercs in this campaign, also who has none now.
+	// Everybody who had a merc of their own in this campaign, also who has none now.
 	std::vector<DedicatedCoopSavedPlayer> players;
 	std::vector<DedicatedCoopSavedMercOwner> mercs;
 };

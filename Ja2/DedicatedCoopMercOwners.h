@@ -20,15 +20,17 @@ struct DedicatedCoopTeamMerc
 	TacticalEntityId actor;
 };
 
-// Who the team's mercs belong to, as the ledger has it. Nothing when nobody was
-// dealt a merc yet. A merc without an owner is left out, and so is one who left
+// Who the team's mercs belong to, as the ledger has it. Nothing when nobody has
+// a merc of their own yet. A merc without an owner is left out, and so is one who left
 // the team: hired again, they are dealt like any new merc.
 inline std::optional<DedicatedCoopMercOwnerSaveState> CollectDedicatedCoopMercOwners(
 	const CoopSession::CoopActorOwnershipLedger& ledger, const DedicatedCoopTeamMerc* team, std::size_t count)
 {
 	static_assert(sizeof(DedicatedCoopSavedPlayer) == sizeof(CoopSession::PeerIdentity), "a player is saved by identity");
 	DedicatedCoopMercOwnerSaveState saved;
-	for (std::size_t i = 0; i < ledger.seatedCount(); ++i) saved.players.push_back(ledger.seated(i));
+	// Who never owned one is a new player on another evening too, and gets a share.
+	for (std::size_t i = 0; i < ledger.seatedCount(); ++i)
+		if (!ledger.guest(i)) saved.players.push_back(ledger.seated(i));
 	for (std::size_t i = 0; i < count; ++i)
 		if (const auto* owner = ledger.ownerOf(team[i].actor)) saved.players.push_back(*owner);
 	std::sort(saved.players.begin(), saved.players.end());

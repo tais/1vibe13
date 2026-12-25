@@ -130,7 +130,19 @@ AdmissionRegistryResult AdmissionRegistry::admitWithEffects(
 		return rejectResult(AdmissionRejectReason::CredentialRetired);
 	}
 	if (!ConstantTimeTokenEqual(peer->token, request.reconnectToken))
-		return rejectResult(AdmissionRejectReason::InvalidReconnectToken);
+	{
+		if (transportPeer != nullptr ||
+			PlayerIdentityForKey(request.playerKey) != peer->identity)
+			return rejectResult(AdmissionRejectReason::InvalidReconnectToken);
+		// The key took the empty seat since, which ended this credential. It
+		// still says who this is, and gets in as it would without a credential.
+		const PeerRecord* seated = nullptr;
+		const AdmissionRejectReason refused = seat(sender, request.playerKey,
+			nullptr, &result.displacedTransport, seated);
+		if (refused != AdmissionRejectReason::None) return rejectResult(refused);
+		result.response = accept(*seated);
+		return result;
+	}
 	if (peer->selfRetirementRequestId != 0)
 		return rejectResult(
 			AdmissionRejectReason::CredentialRetirementPending);
@@ -218,18 +230,9 @@ AdmissionRejectReason AdmissionRegistry::seat(const TransportPeer& sender,
 	{
 		if (known->selfRetirementRequestId != 0)
 			return AdmissionRejectReason::CredentialRetirementPending;
-		if (known->credentialAcknowledged && !known->bound)
-		{
-			// The player left and lost the credential, not the key: their seat.
-			known->bound = true;
-			known->bindingAcknowledged = false;
-			known->transport = sender;
-			seated = known;
-			return AdmissionRejectReason::None;
-		}
 		// A copy of the key takes nobody's place, only that of a connection that
 		// never got as far as confirming its credential.
-		if (known->credentialAcknowledged || displaced == nullptr)
+		if (known->bound && (known->credentialAcknowledged || displaced == nullptr))
 			return AdmissionRejectReason::PlayerAlreadyConnected;
 	}
 	else if (peerCount_ >= configuration_.maximumPeers)
@@ -243,15 +246,13 @@ AdmissionRejectReason AdmissionRegistry::seat(const TransportPeer& sender,
 		abandoned != nullptr ? &abandoned->peerIdentity : nullptr,
 		abandoned != nullptr ? &abandoned->reconnectToken : nullptr))
 		return AdmissionRejectReason::TokenIssuanceFailed;
-	if (known != nullptr)
-	{
-		if (known->bound) *displaced = known->transport;
-	}
-	else known = &peers_[peerCount_++];
-	*known = PeerRecord{};
+	if (known != nullptr && known->bound) *displaced = known->transport;
+	// A seat somebody has played on stays, whether or not this is confirmed.
+	if (known == nullptr) known = &peers_[peerCount_++];
 	known->identity = IsZero(player) ? identity : player;
 	known->token = token;
 	known->bound = true;
+	known->bindingAcknowledged = false;
 	known->transport = sender;
 	seated = known;
 	return AdmissionRejectReason::None;

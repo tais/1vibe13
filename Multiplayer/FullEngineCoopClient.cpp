@@ -351,7 +351,9 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 			return fail(FullEngineCoopClientResult::InvalidMessage);
 	}
 	else if (reconnect && (response.peerIdentity != peerIdentity_ ||
-		response.reconnectToken != reconnectToken_))
+		// The key may have brought this player in under a new credential.
+		(response.reconnectToken != reconnectToken_ &&
+			IsZero(configuration_.playerKey))))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 
 	AdmissionAck acknowledgement;

@@ -1363,6 +1363,22 @@ void TestExplicitCredentialAbandonRetry()
 				(!freshBearer || harness.client.peerIdentity() == oldPeer),
 				"the same player under a new bearer is accepted, the old bearer never");
 		}
+		for (const bool withKey : {true, false})
+		{
+			Harness harness;
+			const FullEngineCoopClientConfiguration& used = withKey ? keyed : configuration;
+			ReachBaseline(harness, used, 431, oldPeer, oldToken);
+			harness.client.transportDisconnected();
+			ReachAdmission(harness, used, 431, false);
+			const AdmissionResponseBytes renewed = ResponseBytes(431, oldPeer, newToken);
+			CHECK(harness.client.receiveAdmissionResponse(renewed.data(), renewed.size()) ==
+				(withKey ? FullEngineCoopClientResult::Success : FullEngineCoopClientResult::InvalidMessage),
+				"only a player with a key can come back under a new bearer");
+			AdmissionAck acknowledgement;
+			CHECK(!withKey || (DecodeAdmissionAck(harness.wire.messages.back().bytes.data(),
+				harness.wire.messages.back().bytes.size(), acknowledgement) == DecodeResult::Ok &&
+				acknowledgement.reconnectToken == newToken), "and confirms the new one");
+		}
 	}
 }
 

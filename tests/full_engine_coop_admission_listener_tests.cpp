@@ -2339,7 +2339,8 @@ void TestCopiedPlayerKeyTakesNobodysPlace()
 		ingress.admittedPeerCount() == 1, "the player goes away and keeps the seat");
 	DestroyClient(player);
 	ask(back, {}, again);
-	CHECK(again.admitted() && again.peerIdentity == seat.peerIdentity && SendAck(back, again) &&
+	CHECK(again.admitted() && again.peerIdentity == seat.peerIdentity &&
+		again.reconnectToken != seat.reconnectToken && SendAck(back, again) &&
 		PumpManyUntil(listener, {&back}, [&] { return listener.authenticatedPeerCount() == 1; }) &&
 		ingress.admittedPeerCount() == 1, "the same key gives the seat back without a credential");
 	DestroyClient(back);

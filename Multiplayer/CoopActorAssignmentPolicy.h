@@ -96,8 +96,11 @@ inline constexpr std::size_t MaximumCoopActorOwnershipEntries = 256;
 // share then, the last mercs in actor order of whoever holds the most (their
 // lent ones first, so nobody gives up their own for a player who is away),
 // until no one holds more than one merc above them. A seated player is never
-// re-dealt, so giving every merc away by hand-over sticks. assign() is
-// transactional: failure leaves the ledger and both outputs untouched.
+// re-dealt, so giving every merc away by hand-over sticks. Only a guest, who
+// never owned a merc because there were none but borrowed ones to take, or too
+// few, still has that share coming: they take it once they lead nobody and no
+// owner is away. assign() is transactional: failure leaves the ledger and both
+// outputs untouched.
 class CoopActorOwnershipLedger
 {
 public:
@@ -131,13 +134,16 @@ public:
 	std::size_t joinShares() const noexcept { return joinShares_; }
 	static constexpr std::size_t MaximumSeatedPlayers = 32;
 	std::size_t seatedCount() const noexcept { return seatedCount_; }
-	const PeerIdentity& seated(std::size_t index) const noexcept { return seated_[index]; }
+	const PeerIdentity& seated(std::size_t index) const noexcept { return seated_[index].player; }
+	// Never owned a merc so far: a new player still, also for a save.
+	bool guest(std::size_t index) const noexcept { return seated_[index].guest; }
 private:
+	struct Seat { PeerIdentity player{}; bool guest = false; };
 	std::array<CoopTacticalActorAssignment, MaximumCoopActorOwnershipEntries> owners_{};
 	std::size_t ownerCount_ = 0;
 	std::array<CoopTacticalActorAssignment, MaximumCoopTacticalAssignments> lends_{};
 	std::size_t lendCount_ = 0;
-	std::array<PeerIdentity, MaximumSeatedPlayers> seated_{};
+	std::array<Seat, MaximumSeatedPlayers> seated_{};
 	std::size_t seatedCount_ = 0;
 	std::size_t joinShares_ = 0;
 };

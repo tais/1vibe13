@@ -411,6 +411,51 @@ void TestOwnersComeBackOnAnotherEvening()
 	CHECK(next.seatedCount() == seats, "a player has one seat and nobody has none");
 }
 
+// Somebody who only had mercs on loan, or nothing, is not left with nothing for
+// good: they still get the share every new player gets.
+void TestABorrowerStillHasAShareComing()
+{
+	const TacticalEntityId m1{1, 1}, m2{2, 1}, m3{3, 1}, m4{4, 1};
+	const std::array<TacticalEntityId, 4> four{m1, m2, m3, m4};
+	const std::array<TacticalEntityId, 2> firstOnes{m1, m3};
+	const std::array<PeerIdentity, 1> alone{Peer(1)};
+	const std::array<PeerIdentity, 2> owners{Peer(1), Peer(3)}, borrowing{Peer(1), Peer(2)};
+	const std::array<PeerIdentity, 3> all{Peer(1), Peer(2), Peer(3)};
+	const std::array<DedicatedCoopTeamMerc, 4> team{{{1, m1}, {2, m2}, {3, m3}, {4, m4}}};
+	Deal deal{}; std::size_t count = 0;
+	CoopActorOwnershipLedger ledger;
+	(void)ledger.assign(owners.data(), owners.size(), four.data(), four.size(), deal, count);
+	ledger.beginWorld();
+	(void)ledger.assign(alone.data(), alone.size(), four.data(), four.size(), deal, count);
+	// Player 3 is away; player 2 joins and leads their two mercs.
+	CHECK(ledger.assign(borrowing.data(), borrowing.size(), four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m2) == Peer(2) && OwnerIn(deal, count, m4) == Peer(2) &&
+		*ledger.ownerOf(m2) == Peer(3) && *ledger.ownerOf(m4) == Peer(3), "a new player leads the absent player's mercs");
+	const auto saved = CollectDedicatedCoopMercOwners(ledger, team.data(), team.size());
+	CHECK(saved && saved->players.size() == 2 && saved->players[0] == Peer(1) && saved->players[1] == Peer(3),
+		"a borrower is a new player again on another evening");
+	CHECK(ledger.assign(borrowing.data(), borrowing.size(), firstOnes.data(), firstOnes.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m1) == Peer(1) && OwnerIn(deal, count, m3) == Peer(1),
+		"when the borrowed mercs go down, nobody gives up their own for that");
+	CHECK(ledger.assign(all.data(), all.size(), four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m2) == Peer(3) && OwnerIn(deal, count, m4) == Peer(3) &&
+		OwnerIn(deal, count, m1) == Peer(1) && OwnerIn(deal, count, m3) == Peer(2) && *ledger.ownerOf(m3) == Peer(2) &&
+		ledger.joinShares() == 3, "the owner gets both back, and the borrower a share of their own");
+	CHECK(ledger.handOver(m3, Peer(2), Peer(1)) &&
+		ledger.assign(all.data(), all.size(), four.data(), four.size(), deal, count) == CoopActorAssignmentPolicyResult::Success &&
+		OwnerIn(deal, count, m3) == Peer(1) && ledger.joinShares() == 3, "which is theirs to give away, and that sticks");
+
+	// Joined where one merc stood: the share follows where there are more.
+	CoopActorOwnershipLedger few;
+	(void)few.assign(alone.data(), alone.size(), four.data(), four.size(), deal, count);
+	CHECK(few.assign(borrowing.data(), borrowing.size(), four.data(), 1, deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m1) == Peer(1) && few.joinShares() == 0, "one merc is not split");
+	few.beginWorld();
+	CHECK(few.assign(borrowing.data(), borrowing.size(), four.data(), four.size(), deal, count) ==
+		CoopActorAssignmentPolicyResult::Success && OwnerIn(deal, count, m3) == Peer(2) && OwnerIn(deal, count, m4) == Peer(2) &&
+		few.joinShares() == 2, "but four are");
+}
+
 void TestLeavingForGoodGivesUpTheMercs()
 {
 	const TacticalEntityId m1{1, 1}, m2{2, 1}, m3{3, 1}, m4{4, 1};
@@ -431,6 +476,15 @@ void TestLeavingForGoodGivesUpTheMercs()
 	CHECK(saved && saved->players.size() == 1 && saved->mercs.size() == 3, "the next save has forgotten them");
 	CHECK(ledger.assign(alone.data(), alone.size(), four.data(), four.size(), deal, count) ==
 		CoopActorAssignmentPolicyResult::Success && *ledger.ownerOf(m4) == Peer(1), "and the rest is dealt for good");
+	// A borrowed merc handed back to their owner is on loan to the owner.
+	CoopActorOwnershipLedger returned;
+	(void)returned.assign(both.data(), both.size(), four.data(), four.size(), deal, count);
+	(void)returned.assign(alone.data(), alone.size(), four.data(), four.size(), deal, count);
+	CHECK(returned.handOver(m2, Peer(1), Peer(2)), "player 1 hands the borrowed merc back");
+	(void)returned.assign(both.data(), both.size(), four.data(), four.size(), deal, count);
+	returned.forget(Peer(2));
+	CHECK(!returned.ownerOf(m2) && *returned.ownerOf(m4) == Peer(1) && returned.seatedCount() == 1,
+		"nobody who left for good stays an owner");
 }
 
 void TestMercOwnerSaveStateIsStrict()
@@ -467,6 +521,7 @@ void TestMercOwnerSaveStateIsStrict()
 int main()
 {
 	TestOwnersComeBackOnAnotherEvening();
+	TestABorrowerStillHasAShareComing();
 	TestLeavingForGoodGivesUpTheMercs();
 	TestMercOwnerSaveStateIsStrict();
 	TestStableOwnershipLedger();

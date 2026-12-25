@@ -278,17 +278,24 @@ of another campaign never sees it.
   SHA-256("JA2 co-op player 1" || key) and forgets the key. Neither side prints
   it. The derivation is pinned by a test, for saves rely on it.
 - A key gives nobody a connected player's place: that request is refused with
-  `PlayerAlreadyConnected` and moves nothing. An acknowledged seat whose player
-  is away is given back with its present token; a pending seat, whose client
-  never confirmed it, is replaced under a fresh one. A retired identity stays
-  retired for the epoch.
+  `PlayerAlreadyConnected` and moves nothing. A pending seat, whose client never
+  confirmed it, is replaced. An acknowledged seat whose player is away is given
+  back under a new token, which ends the one before it. So of two people with
+  copies of one key the one who sits there stays, and the other cannot put them
+  out with a credential from earlier. A client whose token has ended gets in by
+  key again when the seat is empty. A retired identity stays retired for the
+  epoch.
+- The reconnect credential of the running session does move the connection. A
+  folder copied during that session holds it too.
 - Without a key (all zero) a player is new, as before.
 
 The campaign save carries `OWNR`, an optional section
 (`Ja2/DedicatedCoopMercOwnerSaveState.h`): the public identities of everybody who
-was dealt mercs, and per merc profile whose it is. Every client receives the
-save, so it holds identities and never keys. A resume gives the mercs back to
-the ownership ledger before the first checkpoint and before anybody is admitted.
+had a merc of their own, and per merc profile whose it is. A player who only led
+mercs on loan is not in it and joins as a new player on another evening. Every
+client receives the save, so it holds identities and never keys. A resume gives
+the mercs back to the ownership ledger before the first checkpoint and before
+anybody is admitted.
 A save without the section deals the mercs as before; a damaged section refuses
 the save. A release from before the section refuses a save that has it, and a
 client from before the key refuses a folder that has one.

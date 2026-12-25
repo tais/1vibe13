@@ -83,7 +83,7 @@ it does not qualify a full installed `SaveGame`/`LoadSavedGame` round trip.
 ### Co-op merc owner extension
 
 A dedicated co-op save contains optional application section `OWNR` as soon as
-somebody was dealt a merc: version `1`, a player count (at most 512) and a merc
+somebody has a merc of their own: version `1`, a player count (at most 512) and a merc
 count (at most 256), each `uint32`; then 16 bytes per player, the public
 identities in ascending order; then per merc a `uint16` profile and a `uint16`
 index into the players, in ascending profile order. Every client receives the

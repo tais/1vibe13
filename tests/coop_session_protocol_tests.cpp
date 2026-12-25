@@ -1210,7 +1210,7 @@ void TestPlayerKeyTakesNobodysPlace()
 	registry.beginSession(configuration);
 	AdmissionRequest request = FirstJoinRequest(configuration);
 	request.playerKey = Token(0x90);
-	const TransportPeer player{1}, copy{2}, back{3};
+	const TransportPeer player{1}, copy{2}, back{3}, returning{4};
 
 	// The answer to a first join got lost with its connection, which the server
 	// still holds: nobody plays there yet, so the player gets in.
@@ -1236,11 +1236,50 @@ void TestPlayerKeyTakesNobodysPlace()
 	registry.disconnect(back);
 	const AdmissionRegistryResult returned = registry.admitWithEffects(copy, request);
 	CHECK(returned.response.admitted() && !returned.displaced() &&
-		returned.response.peerIdentity == lost.peerIdentity && registry.peerCount() == 1 && source.calls == issued,
-		"a player who is away gets their own seat back by key");
+		returned.response.peerIdentity == lost.peerIdentity && registry.peerCount() == 1 && source.calls == issued + 1 &&
+		returned.response.reconnectToken != again.response.reconnectToken,
+		"a player who is away gets their own seat back by key, under a new credential");
 	CHECK(!registry.authorizesIntent(copy, configuration.sessionEpoch), "but plays only once it is confirmed");
-	CHECK(registry.acknowledge(copy, AckFor(configuration, returned.response)) == AdmissionRejectReason::None &&
+	CHECK(registry.acknowledge(copy, AckFor(configuration, again.response)) == AdmissionRejectReason::InvalidReconnectToken &&
+		registry.acknowledge(copy, AckFor(configuration, returned.response)) == AdmissionRejectReason::None &&
 		registry.authorizesIntent(copy, configuration.sessionEpoch), "and then does");
+	registry.disconnect(copy);
+	AdmissionRequest copied = ReconnectRequest(configuration, returned.response);
+	copied.playerKey = request.playerKey;
+	const AdmissionRegistryResult resumed = registry.admitWithEffects(copy, copied);
+	CHECK(resumed.response.admitted() && resumed.response.reconnectToken == returned.response.reconnectToken &&
+		registry.acknowledge(copy, AckFor(configuration, resumed.response)) == AdmissionRejectReason::None,
+		"that credential brings them back after a drop");
+
+	// Two people with one folder, a copy: whoever sat there before cannot put
+	// out who sits there now, and is told why.
+	const std::size_t beforeEnded = source.calls;
+	AdmissionRequest ended = ReconnectRequest(configuration, again.response);
+	CheckReason(registry.admit(returning, ended), AdmissionRejectReason::InvalidReconnectToken,
+		"the credential from before has ended");
+	ended.playerKey = Token(0x91);
+	CheckReason(registry.admit(returning, ended), AdmissionRejectReason::InvalidReconnectToken,
+		"and somebody else's key does not help it");
+	ended.playerKey = request.playerKey;
+	const AdmissionRegistryResult refused = registry.admitWithEffects(returning, ended);
+	CheckReason(refused.response, AdmissionRejectReason::PlayerAlreadyConnected, "the key with it is told why");
+	CHECK(!refused.displaced() && registry.authorizesIntent(copy, configuration.sessionEpoch) &&
+		source.calls == beforeEnded, "and who is there plays on");
+	registry.disconnect(copy);
+	const AdmissionRegistryResult later = registry.admitWithEffects(returning, ended);
+	CHECK(later.response.admitted() && !later.displaced() && later.response.peerIdentity == lost.peerIdentity &&
+		later.response.reconnectToken != again.response.reconnectToken &&
+		later.response.reconnectToken != returned.response.reconnectToken && registry.peerCount() == 1 &&
+		registry.acknowledge(returning, AckFor(configuration, later.response)) == AdmissionRejectReason::None,
+		"an ended credential does not keep the key out of an empty seat");
+	// A seat somebody played on is not given up with an unfinished return.
+	registry.disconnect(returning);
+	CHECK(registry.admit(copy, request).admitted(), "the key comes back once more");
+	registry.disconnect(copy);
+	CHECK(registry.peerCount() == 1 && registry.boundPeerCount() == 0, "but drops before it is confirmed");
+	const AdmissionResponse last = registry.admit(copy, request);
+	CHECK(last.admitted() && last.peerIdentity == lost.peerIdentity &&
+		registry.acknowledge(copy, AckFor(configuration, last)) == AdmissionRejectReason::None, "and the seat is still theirs");
 
 	// Left for good: the key brings nobody back in this session.
 	CHECK(registry.beginSelfRetirement(copy, configuration.sessionEpoch, 5).result ==
@@ -1251,6 +1290,8 @@ void TestPlayerKeyTakesNobodysPlace()
 		"leaving completes");
 	CheckReason(registry.admit(player, request), AdmissionRejectReason::CredentialRetired,
 		"who left for good is told so");
+	CheckReason(registry.admit(player, ReconnectRequest(configuration, last)),
+		AdmissionRejectReason::CredentialRetired, "also by the credential they left with");
 }
 
 void TestPlayerKeyAfterLostCredential()
