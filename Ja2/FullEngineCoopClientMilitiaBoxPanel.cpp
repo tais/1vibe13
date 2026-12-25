@@ -128,9 +128,9 @@ void DrawButton(const Box& box, Hit hit, const wchar_t* text, UINT8 colour, bool
 {
 	const Rect rect = Button(box, hit);
 	if (rect.width <= 0) return;
-	const bool small = hit.part == Part::Rank;
+	const bool rank = hit.part == Part::Rank;
 	pressed = pressed && Enabled(box, hit);
-	BltVideoObjectFromIndex(FRAME_BUFFER, guiMilitia, small ? (pressed ? SmallDown : SmallUp) : (pressed ? BigDown : BigUp),
+	BltVideoObjectFromIndex(FRAME_BUFFER, guiMilitia, rank ? (pressed ? SmallDown : SmallUp) : (pressed ? BigDown : BigUp),
 		rect.x, rect.y, VO_BLT_SRCTRANSPARENCY, nullptr);
 	SetFontForeground(colour);
 	SetFontShadow(FONT_BLACK);
