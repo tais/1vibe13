@@ -267,7 +267,7 @@ const char* FullEngineCoopClientOptionErrorName(
 		case FullEngineCoopClientOptionError::InvalidServerPort:
 			return "invalid co-op server port";
 		case FullEngineCoopClientOptionError::InvalidStateDirectory:
-			return "invalid co-op client state directory";
+			return "invalid co-op client state directory (it must be a full path)";
 		case FullEngineCoopClientOptionError::UnknownCoopOption:
 			return "unknown co-op client option";
 		case FullEngineCoopClientOptionError::CoopOptionWithoutClient:

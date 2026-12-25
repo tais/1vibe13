@@ -402,9 +402,11 @@ void TestLookingIntoTheFolderCostsNothing()
 			std::filesystem::exists(extra);
 	};
 	CHECK(restartedWith(".DS_Store") && restartedWith("Thumbs.db") &&
-			restartedWith("desktop.ini") && restartedWith("._identity"),
+			restartedWith("desktop.ini") && restartedWith("._identity") &&
+			restartedWith(".directory"),
 		"files the system puts into the campaign's folder are left alone");
-	CHECK(!restartedWith("unexpected.dat") && !restartedWith(".DS_Store2"),
+	CHECK(!restartedWith("unexpected.dat") && !restartedWith(".DS_Store2") &&
+			!restartedWith(".directory2"),
 		"any other file there is still refused");
 }
 

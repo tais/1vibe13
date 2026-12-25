@@ -4031,6 +4031,14 @@ bool DedicatedCoopRuntime::prepareEarly() noexcept
 			"campaign.prepare",
 			DedicatedCampaignBootErrorName(impl_->campaignResult.error),
 			CampaignBootDetail(impl_->campaignResult));
+		try
+		{
+			const std::string advice = DedicatedCampaignBootAdvice(
+				impl_->campaignResult, impl_->options);
+			if (!advice.empty())
+				std::fprintf(stderr, "[dedicated] %s\n", advice.c_str());
+		}
+		catch (...) {}
 		return false;
 	}
 	const GameSimulationRandomInstallError randomInstalled =
@@ -4138,8 +4146,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 		impl_->contentManifest)
 	{
 		std::printf("[dedicated] this campaign was started in an older release that counted the computer's own "
-			"hidden files (.DS_Store, Thumbs.db, desktop.ini, ._*) as game files: leave the ones in Data and "
-			"Data-1.13 as they are\n");
+			"hidden files (.DS_Store, Thumbs.db, desktop.ini, .directory, ._*) as game files: leave the ones in "
+			"Data and Data-1.13 as they are\n");
 		std::fflush(stdout);
 	}
 	impl_->admissionFingerprint = AdmissionFingerprint(fingerprint);
