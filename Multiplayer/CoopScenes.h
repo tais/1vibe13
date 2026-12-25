@@ -108,6 +108,8 @@ struct CoopScene
 	bool complete = true;
 	// Another player still looks at it.
 	bool othersWatch = false;
+	// Stock lets nobody walk out of the interrogation.
+	bool mayLeave = true;
 	// The ending's film.
 	bool miguelDead = false, skyriderDead = false;
 	std::int32_t camera = -1;
@@ -195,6 +197,7 @@ inline void WriteCoopScene(CoopBookWriter& writer, const CoopScene& scene)
 	writer.u8(scene.light);
 	writer.flag(scene.complete);
 	writer.flag(scene.othersWatch);
+	writer.flag(scene.mayLeave);
 	writer.flag(scene.miguelDead);
 	writer.flag(scene.skyriderDead);
 	writer.i32(scene.camera);
@@ -236,6 +239,7 @@ inline bool ReadCoopScene(CoopBookReader& reader, CoopScene& output)
 	scene.light = reader.u8();
 	scene.complete = reader.flag();
 	scene.othersWatch = reader.flag();
+	scene.mayLeave = reader.flag();
 	scene.miguelDead = reader.flag();
 	scene.skyriderDead = reader.flag();
 	scene.camera = reader.i32();

@@ -52,8 +52,8 @@ void RenderMessage(FullEngineCoopClientMapMessage& box, FullEngineCoopClientMapA
 	record.messageWidth = drawn.width;
 	record.messageHeight = drawn.height;
 	record.buttonCount = drawn.buttonCount;
-	record.buttonX = drawn.buttonX;
-	record.buttonY = drawn.buttonY;
+	record.buttonX = {drawn.buttonX[0], drawn.buttonX[1]};
+	record.buttonY = {drawn.buttonY[0], drawn.buttonY[1]};
 	record.buttonWidth = drawn.buttonWidth;
 	record.buttonHeight = drawn.buttonHeight;
 	record.pressed = drawn.pressed;

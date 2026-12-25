@@ -1,3 +1,4 @@
+#include "CoopScenePlayer.h"
 #include "CoopSceneScript.h"
 
 #include <cstdio>
@@ -308,12 +309,162 @@ void Scripts()
 		CHECK(script.run(Queen, 0) && Told(script) == "t0 s0.1 " && script.beats()[0].direction == 3, "they turn, then speak");
 	}
 }
+
+// What the player's host was asked for, in its order.
+struct Watching final : CoopSceneStageHost
+{
+	std::string told;
+	bool speaks = false, silent = false, still = false, blocked = false;
+	CoopSceneMotion motion(std::uint8_t, CoopSceneMove move) override
+	{
+		CoopSceneMotion motion;
+		motion.milliseconds = 100;
+		if (still && move != CoopSceneMove::Stand) return motion;
+		motion.pictures = {0, 1, 2, 3};
+		if (move == CoopSceneMove::Slap) { motion.pictures = {10, 11, 12, 13}; motion.lands = 2; }
+		if (move == CoopSceneMove::Slapped) motion.pictures = {20, 21, 22, 23, 24, 25};
+		motion.distance = 5.0f;
+		return motion;
+	}
+	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to) override
+	{
+		return blocked ? std::vector<std::int32_t>{} :
+			CoopSceneRoute(from, to, CoopSceneMapSide, [](std::int32_t, std::uint8_t) { return true; });
+	}
+	bool say(std::uint8_t person, std::uint16_t quote) override
+	{
+		told += "s" + std::to_string(person) + "." + std::to_string(quote) + " ";
+		speaks = !silent;
+		return speaks;
+	}
+	bool talking() override { return speaks; }
+	void closePanel() override { told += "c "; }
+	void sound(CoopSceneSound sound) override { told += sound == CoopSceneSound::Slap ? "slap " : sound == CoopSceneSound::Shot ? "shot " : "punch "; }
+};
+CoopSceneBeat Beat(CoopSceneBeatKind kind, std::uint8_t person, std::int32_t value = 0, std::uint8_t other = CoopSceneNobody)
+{
+	CoopSceneBeat beat;
+	beat.kind = kind;
+	beat.person = person;
+	beat.other = other;
+	if (kind == CoopSceneBeatKind::Walk) beat.grid = value;
+	else if (kind == CoopSceneBeatKind::Turn) beat.direction = static_cast<std::uint8_t>(value);
+	else beat.quote = static_cast<std::uint16_t>(value);
+	return beat;
+}
+
+void Playing()
+{
+	constexpr std::int32_t Side = CoopSceneMapSide, Corner = 100 * Side + 50;
+	// Round a wall: from the left of column 52 to its right, over the row where it ends.
+	const auto wall = [](std::int32_t from, std::uint8_t direction) {
+		const std::int32_t column = from % Side + CoopSceneColumnStep[direction], row = from / Side + CoopSceneRowStep[direction];
+		return column != 52 || row >= 104;
+	};
+	const auto way = CoopSceneRoute(Corner, Corner + 4, Side, wall);
+	bool crossed = false, through = false;
+	std::int32_t last = Corner;
+	bool joined = true;
+	for (const std::int32_t tile : way)
+	{
+		const std::int32_t columns = tile % Side - last % Side, rows = tile / Side - last / Side;
+		joined = joined && columns >= -1 && columns <= 1 && rows >= -1 && rows <= 1 && tile != last;
+		if (tile % Side == 52) (tile / Side >= 104 ? crossed : through) = true;
+		last = tile;
+	}
+	CHECK(joined && crossed && !through && last == Corner + 4, "they walk round a wall");
+	CHECK(CoopSceneRoute(Corner, Corner + 4, Side, [](std::int32_t, std::uint8_t) { return false; }).empty() &&
+		CoopSceneRoute(Corner, Side * Side, Side, wall).empty(), "no way is no way");
+	CHECK(CoopSceneDirectionTo(Corner, Corner - Side, Side, 9) == 0 && CoopSceneDirectionTo(Corner, Corner + 1, Side, 9) == 2 &&
+		CoopSceneDirectionTo(Corner, Corner + Side + 1, Side, 9) == 3 && CoopSceneDirectionTo(Corner, Corner - 7, Side, 9) == 6 &&
+		CoopSceneDirectionTo(Corner, Corner, Side, 5) == 5, "they look where they should");
+
+	CoopScene scene = Room();
+	scene.people[0].grid = Corner;
+	scene.people[1].grid = Corner + 6;
+	scene.people[0].direction = 1;
+	const std::int32_t before = Corner + 1;
+	{
+		// He walks while she speaks, stops beside her, and is slapped.
+		scene.beats = {Beat(CoopSceneBeatKind::Walk, 1, before), Beat(CoopSceneBeatKind::Say, 0, 3), Beat(CoopSceneBeatKind::Say, 1, 4),
+			Beat(CoopSceneBeatKind::Slap, 0, 0, 1), Beat(CoopSceneBeatKind::Say, 0, 5)};
+		Watching host;
+		CoopScenePlayer player(host, scene, 1000);
+		std::uint64_t now = 1000;
+		player.advance(now);
+		CHECK(host.told == "s0.3 " && player.pose(1).move == CoopSceneMove::Walk && player.pose(1).direction == 6, "she speaks while he walks");
+		host.speaks = false;
+		now += 100;
+		player.advance(now);
+		CHECK(host.told == "s0.3 " && player.pose(1).x < (Corner + 6) % Side * 10 + 5 && player.pose(1).grid >= before,
+			"he does not speak on the way");
+		for (int i = 0; i < 20; ++i) player.advance(now += 100);
+		CHECK(host.told == "s0.3 s1.4 " && player.pose(1).grid == before && player.pose(1).move == CoopSceneMove::Stand,
+			"he speaks once he stands");
+		host.speaks = false;
+		player.advance(now += 10);
+		CHECK(player.pose(0).move == CoopSceneMove::Slap && player.pose(0).direction == 2 && player.pose(1).move == CoopSceneMove::Stand &&
+			host.told == "s0.3 s1.4 c ", "she turns to him and lifts her hand");
+		player.advance(now += 100);
+		CHECK(player.pose(0).picture == 11 && player.pose(1).move == CoopSceneMove::Stand, "not yet");
+		player.advance(now += 100);
+		CHECK(player.pose(1).move == CoopSceneMove::Slapped && host.told == "s0.3 s1.4 c slap ", "it lands when it lands");
+		player.advance(now += 250);
+		CHECK(player.pose(0).move == CoopSceneMove::Stand && host.told == "s0.3 s1.4 c slap " && !player.over(), "she waits until he is over it");
+		for (int i = 0; i < 6; ++i) player.advance(now += 100);
+		CHECK(host.told == "s0.3 s1.4 c slap s0.5 " && !player.over(), "and goes on");
+		host.speaks = false;
+		player.advance(now += 100);
+		CHECK(player.over(), "the scene has an end");
+	}
+	{
+		// Neither words nor pictures: the scene does not stand still for it.
+		scene.beats = {Beat(CoopSceneBeatKind::Walk, 1, before), Beat(CoopSceneBeatKind::Say, 0, 3), Beat(CoopSceneBeatKind::Slap, 0, 0, 1),
+			Beat(CoopSceneBeatKind::Turn, 0, 6), Beat(CoopSceneBeatKind::Leave, 1)};
+		Watching host;
+		host.silent = host.still = true;
+		CoopScenePlayer player(host, scene, 1);
+		player.advance(2);
+		CHECK(player.over() && host.told == "s0.3 c slap " && player.pose(1).gone && player.pose(1).grid == before &&
+			player.pose(0).direction == 6, "what cannot be shown is passed over");
+		Watching walled;
+		walled.blocked = walled.silent = true;
+		scene.beats.resize(1);
+		CoopScenePlayer jump(walled, scene, 1);
+		jump.advance(2);
+		CHECK(jump.over() && jump.pose(1).grid == before, "without a way they are simply there");
+	}
+	{
+		// Shot: they stay down.
+		scene.beats = {Beat(CoopSceneBeatKind::Shoot, 0, 0, 1)};
+		Watching host;
+		CoopScenePlayer player(host, scene, 1);
+		for (std::uint64_t now = 1; now < 2000; now += 50) player.advance(now);
+		CHECK(player.over() && player.pose(1).down && host.told == "c shot ", "who is shot stays down");
+	}
+	{
+		// A question holds the scene until the server has the answer.
+		scene.beats = {Beat(CoopSceneBeatKind::Say, 0, 1), Beat(CoopSceneBeatKind::Ask, 0)};
+		scene.complete = false;
+		Watching host;
+		host.silent = true;
+		CoopScenePlayer player(host, scene, 1);
+		player.advance(2);
+		CHECK(player.asking() && player.beat() == 1 && !player.over(), "she waits");
+		scene.beats.push_back(Beat(CoopSceneBeatKind::Say, 0, 2));
+		scene.complete = true;
+		player.follow(scene);
+		player.advance(3);
+		CHECK(!player.asking() && player.over() && host.told == "s0.1 s0.2 ", "and hears the answer");
+	}
+}
 }
 
 int main()
 {
 	Pages();
 	Scripts();
+	Playing();
 	if (!failures) std::puts("scenes: all checks passed");
 	return failures ? 1 : 0;
 }

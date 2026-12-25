@@ -73,7 +73,7 @@ private:
 struct FullEngineCoopClientMapMessageView
 {
 	const wchar_t* text = nullptr;               // the message
-	std::array<const wchar_t*, 2> buttons{};     // OK alone, or YES and NO
+	std::array<const wchar_t*, 3> buttons{};     // OK alone, YES and NO, or YES, NO and LIE
 	std::size_t buttonCount = 1;
 	std::int32_t pressed = -1;                   // the button held down
 	// DoMessageBox without a centring rect, as tactical asks (11.24): centred
@@ -86,7 +86,7 @@ struct FullEngineCoopClientMapMessageDrawn
 	bool shown = false;
 	std::int32_t x = 0, y = 0, width = 0, height = 0;
 	std::size_t buttonCount = 0;
-	std::array<std::int32_t, 2> buttonX{}, buttonY{};
+	std::array<std::int32_t, 3> buttonX{}, buttonY{};
 	std::int32_t buttonWidth = 0, buttonHeight = 0, pressed = -1;
 };
 

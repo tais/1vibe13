@@ -81,8 +81,8 @@ void RenderFullEngineCoopClientMapContractQuestion(const FullEngineCoopClientMap
 	Drawn.questionY = drawn.y;
 	Drawn.questionWidth = drawn.width;
 	Drawn.questionHeight = drawn.height;
-	Drawn.buttonX = drawn.buttonX;
-	Drawn.buttonY = drawn.buttonY;
+	Drawn.buttonX = {drawn.buttonX[0], drawn.buttonX[1]};
+	Drawn.buttonY = {drawn.buttonY[0], drawn.buttonY[1]};
 	Drawn.buttonWidth = drawn.buttonWidth;
 	Drawn.buttonHeight = drawn.buttonHeight;
 	Drawn.pressed = drawn.pressed;

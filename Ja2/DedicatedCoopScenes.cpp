@@ -16,6 +16,7 @@
 #include "Soldier Create.h"
 #include "Soldier Init List.h"
 #include "Soldier Palette.h"
+#include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "Soldier macros.h"
 #include "SoldierRepository.h"
@@ -58,8 +59,10 @@ namespace
 {
 using namespace CoopSession;
 
-// The queen's two townsmen in the last scene.
+// The two townsmen in the last scene begin with this one.
 constexpr UINT8 DerekRecord = 6;
+// Stock's NO_FACT, which TacticalAI/NPC.cpp keeps to itself.
+constexpr UINT16 NoFact = MAX_FACTS - 1;
 constexpr std::uint64_t EndingNumber = 0xFFFFF;
 constexpr std::uint64_t NoticeMask = 0xFFFFF;
 // Somebody whose pages were written this lately is here.
@@ -140,7 +143,7 @@ public:
 			to.quotes = from.ubNumQuotes;
 			to.triggers = from.ubTriggerNPC;
 			to.triggerRecord = from.ubTriggerNPCRec;
-			to.setsFact = from.usSetFactTrue == NO_FACT ? 0xFFFF : from.usSetFactTrue;
+			to.setsFact = from.usSetFactTrue == NoFact ? 0xFFFF : from.usSetFactTrue;
 			to.neededGrid = from.sRequiredGridNo > 0 && from.sRequiredGridNo < NOWHERE ? from.sRequiredGridNo : -1;
 			to.walksTo = from.usGoToGridNo >= 0 && from.usGoToGridNo < NOWHERE ? from.usGoToGridNo : -1;
 			to.action = from.sActionData;
@@ -161,8 +164,8 @@ public:
 		if (found == scripts_.end() || index >= found->second.stock->size()) return false;
 		// The scene's own facts count, but the campaign does not learn them here.
 		NPCQuoteInfo asked = (*found->second.stock)[index];
-		if (asked.usFactMustBeFalse != NO_FACT && facts.count(asked.usFactMustBeFalse)) return false;
-		if (facts.count(asked.usFactMustBeTrue)) asked.usFactMustBeTrue = NO_FACT;
+		if (asked.usFactMustBeFalse != NoFact && facts.count(asked.usFactMustBeFalse)) return false;
+		if (facts.count(asked.usFactMustBeTrue)) asked.usFactMustBeTrue = NoFact;
 		return NPCConsiderQuote(profile, 0, approach, 0, 0, &asked) != FALSE;
 	}
 	CoopSceneDecision decide(std::uint8_t, std::uint16_t action) override
@@ -366,10 +369,12 @@ bool BuildMeanwhile(const DedicatedCoopMeanwhileNotice& notice, State& state)
 	CoopScene scene;
 	scene.number = NumberBase() | (notice.id & NoticeMask);
 	scene.kind = CoopSceneKind::Meanwhile;
-	scene.stage = CoopSceneStage::Asked;
 	scene.scene = notice.scene;
 	if (notice.scene >= NUM_MEANWHILES) return false;
 	const bool prison = notice.scene == INTERROGATION;
+	// Stock asks nobody before the interrogation, and nobody walks out of it.
+	scene.stage = prison ? CoopSceneStage::Playing : CoopSceneStage::Asked;
+	scene.mayLeave = !prison;
 	const INT16 x = prison ? gModSettings.ubMeanwhileInterrogatePOWSectorX : gModSettings.ubMeanwhilePalaceSectorX;
 	const INT16 y = prison ? gModSettings.ubMeanwhileInterrogatePOWSectorY : gModSettings.ubMeanwhilePalaceSectorY;
 	scene.map = MapFile(x, y, !prison);
@@ -519,9 +524,14 @@ void Advance(State& state, std::uint64_t now)
 			std::printf("[dedicated] scene %u cannot be shown; the players read about it instead\n",
 				notice ? unsigned(notice->scene) : 255u);
 		}
-		else std::printf("[dedicated] scene ready: number=%llu; scene=%u; people=%u; beats=%u; map=%s\n",
-			static_cast<unsigned long long>(state.scene.number), unsigned(state.scene.scene),
-			unsigned(state.scene.people.size()), unsigned(state.scene.beats.size()), state.scene.map.c_str());
+		else
+		{
+			if (state.scene.stage == CoopSceneStage::Playing) state.playingSince = now;
+			state.askedSince = state.playingSince && state.script && state.script->asking() ? now : 0;
+			std::printf("[dedicated] scene ready: number=%llu; scene=%u; people=%u; beats=%u; map=%s\n",
+				static_cast<unsigned long long>(state.scene.number), unsigned(state.scene.scene),
+				unsigned(state.scene.people.size()), unsigned(state.scene.beats.size()), state.scene.map.c_str());
+		}
 		std::fflush(stdout);
 		return;
 	}
@@ -609,8 +619,8 @@ void WriteDedicatedCoopScenes(const CoopBookView& view, CoopBookPublisher& book)
 	if (view.tactical && (state.boxing.worldGeneration != view.worldGeneration || state.boxing.state != boxing))
 	{
 		if (state.boxing.worldGeneration != view.worldGeneration) state.boxing = {view.worldGeneration, 0, 0};
-		// The bell rings at the start and at the end of a match.
-		if (boxing != state.boxing.state && (boxing == BOXING || state.boxing.state == BOXING)) ++state.boxing.bells;
+		// Stock's NPC_ACTION_START_BOXING_MATCH rings the bell and calls the fighters to the ring.
+		if (boxing != state.boxing.state && boxing == BOXING_WAITING_FOR_PLAYER) ++state.boxing.bells;
 		state.boxing.state = boxing;
 	}
 	Page(book, CoopBoxingPage, view.tactical && (state.boxing.state || state.boxing.bells), state.boxing, WriteCoopBoxing);
