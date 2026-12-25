@@ -40,6 +40,7 @@
 #include "Game Init.h"
 #include "GameContext.h"
 #include "CampaignApplicationPolicy.h"
+#include "DedicatedCoopNativePrompt.h"
 #include "FullEngineCoopClientGameScreenPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
@@ -353,6 +354,7 @@ void EnterTacticalScreen( )
 
 void LeaveTacticalScreen( UINT32 uiNewScreen )
 {
+	if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;
 	guiTacticalLeaveScreenID = uiNewScreen;
 	guiTacticalLeaveScreen = TRUE;
 }
@@ -360,6 +362,7 @@ void LeaveTacticalScreen( UINT32 uiNewScreen )
 
 void InternalLeaveTacticalScreen( UINT32 uiNewScreen )
 {
+	if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;
 	gpCustomizableTimerCallback = NULL;
 
 	// unload the sector they teleported out of
