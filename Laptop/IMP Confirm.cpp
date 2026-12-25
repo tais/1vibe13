@@ -1640,6 +1640,7 @@ BOOLEAN LoadImpCharacter( STR nickName )
 	{
 		ImpCharacter character;
 		ReadImpFromProfile(pendingProfile, pendingPortrait, character);
+		character.saved = true;
 		gLaptopGate.orders->hireImp(character, impCost, SavedImpAnswered);
 		return FALSE;
 	}

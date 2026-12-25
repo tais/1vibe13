@@ -87,6 +87,14 @@ CoopBookAnswer CarryOnTheMap(const CoopBookView& view, const CoopBookOrder& orde
 	return Carry(view, order, run);
 }
 
+// A merc lands by the checked way only (ArriveAimMercChecked), which is not there before the
+// campaign's first landing: someone hired then would stop the server when they arrive.
+bool SomeoneCanBeHired()
+{
+	CampaignAimHireArrival arrival;
+	return ReadCampaignAimHireArrival(arrival) == CampaignAimHireError::None;
+}
+
 bool IsProfile(std::uint8_t profile, UINT32 type)
 {
 	return profile < NUM_PROFILES && profile != NO_PROFILE && gMercProfiles[profile].Type == type;
@@ -256,6 +264,7 @@ CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked)
 	if (account != MERC_ACCOUNT_VALID && account != MERC_ACCOUNT_VALID_FIRST_WARNING) return Refused();
 	if (!OnTheMercSite(asked.profile) || !IsMercHireable(asked.profile) || gMercProfiles[asked.profile].iMercMercContractLength)
 		return Changed();
+	if (!SomeoneCanBeHired()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	const MercPages pages;
 	KitOnTrial kit(asked.profile);
 	if (asked.gear && KitMayBeChosen(asked.profile)) GiveMercGearKit(asked.profile, asked.kit);
@@ -273,6 +282,7 @@ CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked)
 
 CoopBookAnswer HireImp(const CoopImpOrder& asked)
 {
+	if (!SomeoneCanBeHired()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	INT32 profile = -1;
 	switch (HireFinishedImp(asked.character, asked.price, profile))
 	{

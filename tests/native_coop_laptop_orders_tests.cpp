@@ -30,6 +30,8 @@
 #include "IMP Confirm.h"
 #include "IMP Portraits.h"
 #include "insurance Contract.h"
+#include "Interface.h"
+#include "Item Types.h"
 #include "laptop.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
@@ -59,6 +61,7 @@
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
@@ -356,6 +359,10 @@ void Merc(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Stale && !Hired(MercMerc),
 		"who is not on the site cannot be hired");
 	gConditionsForMercAvailability[0].StartMercsAvailable = TRUE;
+	gTacticalStatus.fDidGameJustStart = TRUE;
+	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::NotNow && !Hired(MercMerc) &&
+		GetJa2CampaignEventQueue().empty(), "nobody is hired before the first landing: they could not land");
+	gTacticalStatus.fDidGameJustStart = FALSE;
 	const CoopBookAnswer answer = Send(CoopLaptopOrder::HireMerc, order);
 	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail > GetWorldTotalMin() && Hired(MercMerc) &&
 		Landings(MercMerc) == 1 && LaptopSaveInfo.iCurrentBalance == Money, "a M.E.R.C. merc is hired on credit");
@@ -372,6 +379,13 @@ void Merc(Fixture& fixture)
 		!gMercProfiles[MercMerc].iMercMercContractLength, "the account is settled");
 	CHECK(Run(CoopLaptopOrder::PayMercs, {}).outcome == CoopBookOutcome::Applied && LaptopSaveInfo.iCurrentBalance == Money - 400,
 		"nobody pays twice");
+}
+
+std::size_t Mails()
+{
+	std::size_t count = 0;
+	for (EmailPtr mail = pEmailList; mail; mail = mail->Next) ++count;
+	return count;
 }
 
 CoopImpOrder NewImp()
@@ -394,6 +408,15 @@ void Imp(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nobody is better than 100");
 	order = NewImp(); order.character.portrait = 7;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "a face that is not there is none");
+	order = NewImp(); order.character.disability = NUM_DISABILITIES;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor a weakness nobody knows");
+	order = NewImp(); order.character.background = NUM_BACKGROUND;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor such a past");
+	order = NewImp(); order.character.character = NUM_CHAR_TRAITS;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor such a character");
+	order = NewImp(); gTacticalStatus.fDidGameJustStart = TRUE;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::NotNow, "nobody can land yet");
+	gTacticalStatus.fDidGameJustStart = FALSE;
 	order = NewImp(); order.price = 2999;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Stale, "a character has its price");
 	order = NewImp(); LaptopSaveInfo.iCurrentBalance = 100;
@@ -408,8 +431,37 @@ void Imp(Fixture& fixture)
 		profile.bMarksmanship == 60 && profile.ubFaceIndex == 3 && !std::strcmp(profile.VEST, "WHITEVEST"), "as the player made it");
 	CHECK(Hired(ImpSlot) && Landings(ImpSlot) == 1 && Hired(ImpSlot)->employment().totalLength() == -1 &&
 		LaptopSaveInfo.iCurrentBalance == Money - 3000 && LaptopSaveInfo.fIMPCompletedFlag, "and joins for good");
+	CHECK(Mails() == 3, "I.M.P. writes about the results");
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Refused && LaptopSaveInfo.iCurrentBalance == Money - 3000,
 		"there was one place");
+
+	// From a saved file: stock writes no mail then. A trait of the other trait system is none.
+	fixture.campaign();
+	gGameOptions.fNewTraitSystem = FALSE;
+	order = NewImp(); order.character.saved = true;
+	order.character.traits[0] = LOCKPICKING_OT; order.character.traits[1] = SURVIVAL_NT;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Applied && Hired(ImpSlot) && Mails() == 2 &&
+		profile.bSkillTraits[0] == LOCKPICKING_OT && profile.bSkillTraits[1] == NO_SKILLTRAIT_OT, "a saved character comes back");
+
+	// The equipment the campaign deals out: stock gives a lockpicker's tools only to who knows
+	// machines, and asks the page about that, which nobody opened on the server.
+	constexpr UINT16 Tools = 5;
+	const UINT32 items = gMAXITEMS_READ;
+	gMAXITEMS_READ = 10;
+	Item[Tools].usItemClass = IC_MISC; Item[Tools].ubCoolness = 1; Item[Tools].ubPerPocket = 1;
+	IMP_ITEM_CHOICE_TYPE& choice = gIMPItemChoices[IMP_LOCKPICKING];
+	choice.ubChoices = choice.ubNumItems = 1; choice.bItemNo[0] = Tools;
+	for (const UINT8 mechanical : {UINT8{0}, UINT8{60}})
+	{
+		fixture.campaign();
+		order = NewImp(); order.character.choseGear = false;
+		order.character.traits[0] = LOCKPICKING_OT; order.character.stats[8] = mechanical;
+		CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Applied, "a character without chosen equipment");
+		CHECK((std::find(profile.inv.begin(), profile.inv.end(), Tools) != profile.inv.end()) == (mechanical != 0),
+			"gets what stock would give them");
+	}
+	choice = {};
+	gMAXITEMS_READ = items;
 }
 
 void ShopAndFlowers(Fixture& fixture)

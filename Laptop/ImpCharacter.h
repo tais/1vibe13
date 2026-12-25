@@ -35,6 +35,8 @@ struct ImpCharacter
 	bool choseGear = false;
 	struct Gear { UINT16 item = 0; UINT8 status = 100; UINT8 count = 1; };
 	std::vector<Gear> gear;
+	// Read from a saved character's file: stock sends no results by mail then.
+	bool saved = false;
 };
 
 // The character in the pages now, worked out as stock does when the player confirms it.

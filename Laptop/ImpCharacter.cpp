@@ -13,6 +13,7 @@
 #include "IMP MainPage.h"
 #include "IMP Portraits.h"
 #include "ImpCreationStateModel.h"
+#include "Interface.h"
 #include "Item Types.h"
 #include "Items.h"
 #include "LaptopSave.h"
@@ -38,7 +39,7 @@ void GiveItemsToPC(UINT8 ubProfileId);
 namespace
 {
 using Stats = std::array<INT8 MERCPROFILESTRUCT::*, 10>;
-constexpr std::size_t HealthStat = 0;
+constexpr std::size_t HealthStat = 0, MechanicalStat = 8;
 const Stats& StatFields()
 {
 	static const Stats fields{&MERCPROFILESTRUCT::bLifeMax, &MERCPROFILESTRUCT::bAgility, &MERCPROFILESTRUCT::bStrength,
@@ -99,7 +100,10 @@ bool Possible(const ImpCharacter& character)
 		character.stats[HealthStat] < OKLIFE || character.level < 1 || character.level > 10 ||
 		!IsSelectableIMPPortraitForGender(character.portrait, character.male) ||
 		character.bodyType > REGFEMALE || (character.bodyType == REGFEMALE) == character.male) return false;
-	// A trait the campaign does not know would be read past its table.
+	// What the campaign does not know would be read past its table.
+	const int characters = gGameOptions.fNewTraitSystem ? static_cast<int>(NUM_CHAR_TRAITS) : static_cast<int>(NUM_ATTITUDES);
+	if (character.disability < 0 || character.disability >= NUM_DISABILITIES || character.background >= NUM_BACKGROUND ||
+		character.character < 0 || character.character >= characters) return false;
 	if (std::any_of(character.traits.begin(), character.traits.end(),
 		[](INT8 trait) { return trait < 0 || trait >= NUM_SKILLTRAITS_NT; })) return false;
 	return std::all_of(character.gear.begin(), character.gear.end(), [](const ImpCharacter::Gear& item) {
@@ -121,7 +125,10 @@ bool WriteProfile(const ImpCharacter& character, MERCPROFILESTRUCT& profile)
 	profile.bDisability = character.disability;
 	if (gGameOptions.fNewTraitSystem) profile.bCharacterTrait = character.character;
 	else profile.bAttitude = character.character;
-	std::copy(character.traits.begin(), character.traits.end(), std::begin(profile.bSkillTraits));
+	// A saved character may come from a campaign with the other traits, which has more of them.
+	const int known = gGameOptions.fNewTraitSystem ? static_cast<int>(NUM_SKILLTRAITS_NT) : static_cast<int>(NUM_SKILLTRAITS_OT);
+	std::transform(character.traits.begin(), character.traits.end(), std::begin(profile.bSkillTraits),
+		[&](INT8 trait) { return trait < known ? trait : static_cast<INT8>(NO_SKILLTRAIT_NT); });
 	profile.usBackground = character.background;
 	for (std::size_t i = 0; i < PersonFields().size(); ++i) profile.*PersonFields()[i] = character.person[i];
 	profile.bSexist = static_cast<UINT8>(character.person.back());
@@ -220,7 +227,13 @@ ImpHire HireFinishedImp(const ImpCharacter& character, INT32 price, INT32& profi
 	if (character.choseGear)
 		for (const ImpCharacter::Gear& item : character.gear)
 			MakeProfileInvItemAnySlot(&profile, item.item, item.status, item.count);
-	else GiveItemsToPC(id);
+	else
+	{
+		// Stock asks its page how well the character knows machines; nobody was on that page here.
+		const LaptopImpModel::ScopedRollback<INT32> page(iMechanical);
+		iMechanical = character.stats[MechanicalStat];
+		GiveItemsToPC(id);
+	}
 	const IMP_VALUES& face = gIMPValues[character.portrait];
 	SetProfileFaceData(id, static_cast<UINT8>(face.PortraitId), face.uiEyeXPositions, face.uiEyeYPositions,
 		face.uiMouthXPositions, face.uiMouthYPositions);
@@ -243,9 +256,9 @@ ImpHire HireFinishedImp(const ImpCharacter& character, INT32 price, INT32& profi
 
 	const UINT32 now = GetWorldTotalMin();
 	LaptopSaveInfo.fIMPCompletedFlag = TRUE;
-	AddTransactionToPlayersBook(IMP_PROFILE, id, now, -cost);
+	AddTransactionToPlayersBook(IMP_PROFILE, character.saved ? 0 : id, now, -cost);
 	AddHistoryToPlayersLog(HISTORY_CHARACTER_GENERATED, 0, now, -1, -1);
-	AddEmail(IMP_EMAIL_PROFILE_RESULTS, IMP_EMAIL_PROFILE_RESULTS_LENGTH, IMP_PROFILE_RESULTS, now, slot, -1,
+	if (!character.saved) AddEmail(IMP_EMAIL_PROFILE_RESULTS, IMP_EMAIL_PROFILE_RESULTS_LENGTH, IMP_PROFILE_RESULTS, now, slot, -1,
 		TYPE_EMAIL_EMAIL_EDT);
 	// Stock tells nobody where their own character lands.
 	LaptopSaveInfo.sLastHiredMerc.iIdOfMerc = -1;

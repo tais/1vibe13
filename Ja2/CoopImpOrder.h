@@ -6,7 +6,7 @@
 #include "ImpCharacter.h"
 
 // The finished I.M.P. character on its way to the server (Laptop/ImpCharacter.h). An order
-// holds 1024 bytes; the largest character needs less than half of that.
+// holds 2048 bytes; the largest character needs a third of that.
 struct CoopImpOrder
 {
 	std::int32_t price = 0;
@@ -23,6 +23,7 @@ struct CoopImpOrder
 		f.text(c.hair, 29); f.text(c.skin, 29); f.text(c.pants, 29); f.text(c.vest, 29);
 		f(c.choseGear);
 		f.rows(c.gear, 4, MaximumGear, [](auto& row, auto& item) { row(item.item); row(item.status); row(item.count); });
+		f(c.saved);
 	}
 };
 
