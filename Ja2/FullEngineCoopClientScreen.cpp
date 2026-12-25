@@ -1,4 +1,5 @@
 #include "FullEngineCoopClientScreen.h"
+#include "CoopClientAssignments.h"
 #include "CoopClientBook.h"
 
 #include "FullEngineCoopClientController.h"
@@ -3766,6 +3767,7 @@ void RenderCampaignBox(bool wholeScreen) noexcept
 		}
 	}
 	CampaignBoxPressed = -1;
+	RenderCoopClientAssignmentAsk(wholeScreen, pMessageStrings[MSG_OK], pMessageStrings[MSG_YES], pMessageStrings[MSG_NO]);
 	if (!CampaignBoxDrawn) return;
 	// Release the box, and redraw the tactical world it stood over.
 	RenderFullEngineCoopClientCampaignMessage(nullptr);
@@ -3891,6 +3893,7 @@ void CloseMapAssign() noexcept
 {
 	MapAssign.close();
 	MapAssignPressed = -1;
+	CloseCoopClientAssignments();
 }
 
 // Stock's assignment menu (S2c) shows where its contract menu does: stock
@@ -4353,6 +4356,7 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	using Assign = FullEngineCoopClientMapAssign;
 	const CoopSession::CoopCampaignTeamMember* member = nullptr;
+	FollowCoopClientAssignments(MapAssign);
 	if (!MapAssignAllowed(runtime)) CloseMapAssign();
 	else member = MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr);
 	FullEngineCoopClientMapTeamRect list{};
@@ -4392,7 +4396,9 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		view.parentLine = MapAssign.second() == Assign::Box::RepairItems ? Assign::Repair
 			: MapAssign.second() == Assign::Box::Squad ? Assign::OnDuty
 			: MapAssign.second() == Assign::Box::Militia ? Assign::Militia : Assign::Train;
+		ShowCoopClientAssignments(MapAssign, hit, view);
 		RenderFullEngineCoopClientMapAssign(&view);
+		ShowCoopClientAssignmentTip(hit);
 		// Boxes that could not be drawn must not take the mouse.
 		if (GetFullEngineCoopClientMapAssignDrawn().boxes[0].kind == Assign::Box::None) CloseMapAssign();
 	}
@@ -5590,6 +5596,12 @@ bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	{
 		const Assign before = MapAssign;
 		const FullEngineCoopClientMapAssignHit hit = FullEngineCoopClientMapAssignAt(x, y);
+		Assign::Choice choice;
+		if (ClickCoopClientAssignments(MapAssign, hit, kind == RIGHT_BUTTON_UP, choice))
+		{
+			if (choice.send() && SendMapAssign(runtime, choice)) CloseMapAssign();
+			return true;
+		}
 		std::int32_t balance = 0;
 		const bool known = MapContractBalance(runtime, balance);
 		if (!SendMapAssign(runtime, MapAssign.release(hit.box, hit.line, kind == RIGHT_BUTTON_UP, *member, known, balance)))
@@ -7202,6 +7214,17 @@ void HandleFullEngineCoopClientInput() noexcept
 		return;
 	}
 	NpcQuestionInput.reset();
+	// Stock's questions about assignments (CoopClientAssignments.h); the menu under one stays.
+	if (CoopClientAssignmentAsks())
+	{
+		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();
+		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		if (medicalFrame) return;
+		InputAtom event;
+		while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);
+		return;
+	}
 	if (!presentationReady)
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;

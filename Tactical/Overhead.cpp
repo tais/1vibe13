@@ -1,5 +1,6 @@
 #include "DedicatedCoopAttack.h"
 #include "DedicatedCoopBattleNotice.h"
+#include "DedicatedCoopAssignments.h"
 #include "TacticalActorLocomotion.h"
 #include "TacticalActorCrowBehavior.h"
 #include "TacticalActorBattleSounds.h"
@@ -7197,17 +7198,18 @@ extern void DoInterrogation( INT16 sMapX, INT16 sMapY, FLOAT aChanceModifier, IN
 // we cannot simply move all prisoners of a sector. It might be a prison we are already using, so we would move all inmates, not just the new ones
 INT16 gsNumPrisoner[PRISONER_MAX] = {0};
 
-static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
+// The prisoners of a battle go to the prison in this sector, or are questioned on the spot (below 0)
+void SendCapturedEnemies( INT16 sPlace, INT16 sMapX, INT16 sMapY, INT16 sPrisoners[] )
 {
-	if ( DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey() < 0 )
+	if ( sPlace < 0 )
 	{
 		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[PRISONER_FIELDINTERROGATION_STR] );
 
-		DoInterrogation( gWorldSectorX, gWorldSectorY, 0.5f, gsNumPrisoner );
+		DoInterrogation( sMapX, sMapY, 0.5f, sPrisoners );
 	}
 	else
 	{
-		UINT8 usSectorID = (UINT8)( DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey() );
+		UINT8 usSectorID = (UINT8)( sPlace );
 
 		// if sector is still not set, then we did not select one - release prisoners
 		if ( usSectorID == 0 )
@@ -7218,7 +7220,7 @@ static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
 		BOOLEAN success = FALSE;
 		INT16 prisonerstobemoved = 0;
 		for ( int i = PRISONER_ADMIN; i < PRISONER_MAX; ++i )
-			prisonerstobemoved += gsNumPrisoner[i];
+			prisonerstobemoved += sPrisoners[i];
 
 		if ( usSectorID > 0 )
 		{
@@ -7228,7 +7230,7 @@ static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
 			{
 				success = TRUE;
 
-				ChangeNumberOfPrisoners( pPrisonSectorInfo, gsNumPrisoner );
+				ChangeNumberOfPrisoners( pPrisonSectorInfo, sPrisoners );
 
 				CHAR16 wString[128];
 				GetSectorIDString( SECTORX( usSectorID ), SECTORY( usSectorID ), 0, wString, TRUE );
@@ -7236,6 +7238,11 @@ static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
 			}
 		}
 	}
+}
+
+static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
+{
+	SendCapturedEnemies( DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey(), gWorldSectorX, gWorldSectorY, gsNumPrisoner );
 
 	for ( int i = PRISONER_ADMIN; i < PRISONER_MAX; ++i )
 		gsNumPrisoner[i] = 0;
@@ -7415,7 +7422,9 @@ static void RemoveCapturedEnemiesFromSectorInfo( INT16 sMapX, INT16 sMapY, INT8 
 			CHAR16 sString[256];
 			swprintf( sString, TacticalStr[PRISONER_DECIDE_STR], ubNumPrisoners );
 
-			DoMessageBox( MSG_BOX_BASIC_MEDIUM_BUTTONS, sString, GAME_SCREEN, (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_DROPDOWN_1), PrisonerMessageBoxCallBack, NULL );
+			// Co-op server: the players get the box
+			if ( !AskDedicatedCoopPrisonersWhereTo( sString, dropdownvector_1, sNumPrisoner, sMapX, sMapY ) )
+				DoMessageBox( MSG_BOX_BASIC_MEDIUM_BUTTONS, sString, GAME_SCREEN, (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_DROPDOWN_1), PrisonerMessageBoxCallBack, NULL );
 		}
 		// if we control no prison, do a field interrogation
 		else

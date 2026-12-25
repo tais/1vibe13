@@ -68,8 +68,11 @@ public:
 	static constexpr std::uint8_t AttributeCancel = CoopSession::CoopCampaignTrainableStats;
 	static constexpr std::uint8_t AttributeLineCount = AttributeCancel + 1;
 	// The boxes: the first column (main, EPC or Remove), the second (squad,
-	// training, repair or militia) and the third (attribute).
-	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute, Squad, Militia };
+	// training, repair or militia) and the third (attribute). The ones after
+	// Militia this model never opens: they are drawn beside its main box from
+	// the server's menu (CoopClientAssignments.h).
+	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute, Squad, Militia,
+		Snitch, SnitchToggle, SnitchSector, Spy, MoveItems, Facility, FacilityWork, Prisoners };
 	// Stock's line colours: FONT_LTGREEN, the secondary FONT_YELLOW, the shaded FONT_GRAY7.
 	enum class Shade : std::uint8_t { Green, Yellow, Gray };
 	// Stock's OK boxes: pMapErrorString[41], zMarksMapScreenText[19] and [18];
