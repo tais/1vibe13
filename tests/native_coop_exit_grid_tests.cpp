@@ -301,9 +301,14 @@ int main()
 	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, outside, 1, scripted) == Code::InvalidDestination,
 		"out-of-map insertion grids are refused");
 	second.vitals().health() = 1;
-	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, scripted) == Code::MemberNotReady,
-		"the scripted traversal keeps the whole-group readiness rule");
-	second.vitals().health() = 100;
+	DedicatedCoopExitGridPlan without;
+	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, without) == Code::Planned && without.scripted &&
+		without.memberCount == 1 && without.members[0] == members[0].actor && without.downCount == 1 && without.down[0] == members[1].actor,
+		"a scene goes on without the unconscious, as stock's does");
+	first.vitals().health() = 1;
+	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, scripted) == Code::GroupUnavailable,
+		"but somebody has to be able to walk");
+	first.vitals().health() = second.vitals().health() = 100;
 	CHECK(PlanDedicatedCoopScriptedTraversal(identity, 10, 1, 1, entries, 2, scripted) == Code::Planned &&
 		scripted.scripted && scripted.x == 10 && scripted.y == 1 && scripted.z == 1 && scripted.memberCount == 2 &&
 		scripted.insertionGrids[0] == 13362 && scripted.insertionGrids[1] == 13363 && scripted.sourceGrid == -1,
