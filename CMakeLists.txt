@@ -1057,7 +1057,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     target_link_libraries(full_engine_coop_installed_entry PRIVATE ${coop_installed_driver_libraries})
     # TEMPORARY, reverted by the next commit: compile the probe programs once on GitHub.
     add_custom_target(coop_installed_probes_compile ALL DEPENDS
-      full_engine_coop_installed_client full_engine_coop_installed_entry)
+      full_engine_coop_installed_client)
     # The ordinary game played without a window on installed data, by the same
     # wrapper around the real loop (tests/installed_single_player.py).
     add_executable(installed_single_player EXCLUDE_FROM_ALL
