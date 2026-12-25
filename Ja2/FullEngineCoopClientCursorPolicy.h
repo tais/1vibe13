@@ -103,9 +103,10 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	const FullEngineCoopClientCursorInput& input) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
+	// An order of the map without an answer: a click there does nothing either.
+	if (!input.ready && input.waiting) return Cursor::Waiting;
 	if (!input.ready)
-		return input.waiting ? Cursor::Waiting : !input.mapPlotting ? Cursor::Normal :
-			input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
+		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
 	if (input.waiting) return Cursor::Waiting;
 	// The Talk button's cursor, also with the panel up: red over somebody to talk to.
