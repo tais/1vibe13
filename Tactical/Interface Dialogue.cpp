@@ -9,6 +9,7 @@
 #include "TacticalActorMedicalTreatment.h"
 #include "TacticalActorRangedActions.h"
 #include "TacticalActorPredicates.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalWorldAdapter.h"
 	#include "Grid Direction.h"
@@ -195,6 +196,7 @@ extern void EndGameMessageBoxCallBack( UINT8 ubExitValue );
 extern INT32 FindNearestOpenableNonDoor( INT32 sStartGridNo );
 extern void RecalculateOppCntsDueToBecomingNeutral( TacticalActor * pSoldier );
 extern UINT16 NumCapableEnemyInSector( );
+extern BOOLEAN EnsureQuoteFileLoaded( UINT8 ubNPC );
 
 void DelayedMercQuote( UINT16 usProfileID, UINT32 uiQuoteNum, UINT32 uiTimeTillQuoteSaid );
 void DelayedSayingOfMercQuote( UINT32 uiParam );

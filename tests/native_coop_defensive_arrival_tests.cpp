@@ -25,6 +25,7 @@
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "Overhead.h"
+#include "Queen Command.h"
 #include "screenids.h"
 #include "gameloop.h"
 #include "Dialogue Control.h"
