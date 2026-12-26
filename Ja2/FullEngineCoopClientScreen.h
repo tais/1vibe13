@@ -163,6 +163,9 @@ void RenderFullEngineCoopClientBoxes() noexcept;
 // Authority identity currently selected by the isolated co-op controller.
 // Presentation adapters may use it for camera/panel focus only.
 TacticalEntityId GetFullEngineCoopClientSelectedActor() noexcept;
+// Which button of the co-op client's own panels and boxes is held down now, 0 for none:
+// for stock's button sounds.
+std::uint32_t GetFullEngineCoopClientHeldControl() noexcept;
 // The NPC a talk click would address right now for the selected merc (11.4).
 TacticalEntityId GetFullEngineCoopClientTalkTarget() noexcept;
 
@@ -229,6 +232,25 @@ struct FullEngineCoopClientMoneyBoxControls
 	std::array<std::array<std::int32_t, 2>, 4> buttons{};
 };
 FullEngineCoopClientMoneyBoxControls CaptureFullEngineCoopClientMoneyBoxControls() noexcept;
+
+// Stock's pickup menu and stack popup as the last frame drew them.
+struct FullEngineCoopClientItemListControls
+{
+	struct Line
+	{
+		std::uint16_t item = 0;     // 0: no such line
+		std::uint8_t count = 0;
+		bool chosen = false;
+		std::array<std::int32_t, 2> at{};
+	};
+	std::uint32_t pile = 0;         // the things in the menu, 0 without it
+	std::array<Line, 6> lines{};
+	std::array<std::array<std::int32_t, 2>, 5> buttons{};  // OK, up, all, down, cancel
+	std::uint16_t popupSlot = 0xffff;
+	std::uint32_t cells = 0;        // of the popup, 0 without it
+	std::array<std::array<std::int32_t, 2>, 8> cellAt{};
+};
+FullEngineCoopClientItemListControls CaptureFullEngineCoopClientItemListControls() noexcept;
 
 struct FullEngineCoopClientBattleNoticeControls
 {

@@ -392,6 +392,22 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::NotEnoughPoints:
 		case CoopTacticalIntentReceiptReason::NoStanceChange:
 		case CoopTacticalIntentReceiptReason::NoPath:
+		case CoopTacticalIntentReceiptReason::NoRoomToFire:
+		case CoopTacticalIntentReceiptReason::HandItemAsksCorpseUse:
+		case CoopTacticalIntentReceiptReason::HandItemAsksTimer:
+		case CoopTacticalIntentReceiptReason::HandItemAsksRemoteFrequency:
+		case CoopTacticalIntentReceiptReason::HandItemAsksTriggerFrequency:
+		case CoopTacticalIntentReceiptReason::HandItemAsksTimerAndDefuse:
+		case CoopTacticalIntentReceiptReason::HandItemAsksRemoteAndDefuse:
+		case CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork:
+		case CoopTacticalIntentReceiptReason::HandItemNothingThere:
+		case CoopTacticalIntentReceiptReason::HandItemRefused:
+		case CoopTacticalIntentReceiptReason::HandItemBroken:
+		case CoopTacticalIntentReceiptReason::HandItemNoDetonator:
+		case CoopTacticalIntentReceiptReason::HandItemAlreadyArmed:
+		case CoopTacticalIntentReceiptReason::HandItemNoBuilding:
+		case CoopTacticalIntentReceiptReason::NoRoom:
+		case CoopTacticalIntentReceiptReason::WrongAmmunition:
 			return true;
 	}
 	return false;

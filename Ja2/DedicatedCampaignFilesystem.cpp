@@ -13,6 +13,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "BusyFileRetry.h"
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -909,14 +910,18 @@ bool ReplaceCheckpointFile(NativeDirectory directory,
 	// requires the target to exist, so use the no-replace move only for a slot's
 	// first publication. Any other replacement failure stays fail-closed: the
 	// caller will not publish a manifest for these checkpoint bytes.
-	if (ReplaceFileW(target.c_str(), staging.c_str(), nullptr, 0,
-			nullptr, nullptr) != FALSE)
+	if (CallWhileFileIsBusy([&] {
+			return ReplaceFileW(target.c_str(), staging.c_str(), nullptr, 0,
+				nullptr, nullptr);
+		}))
 		return true;
 	const DWORD error = GetLastError();
 	if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
 		return false;
-	return MoveFileExW(staging.c_str(), target.c_str(),
-		MOVEFILE_WRITE_THROUGH) != FALSE;
+	return CallWhileFileIsBusy([&] {
+		return MoveFileExW(staging.c_str(), target.c_str(),
+			MOVEFILE_WRITE_THROUGH);
+	});
 #else
 	if (::renameat(directory, staging.filename().c_str(),
 		directory, target.filename().c_str()) != 0)
@@ -1088,8 +1093,10 @@ DedicatedCampaignStoreBackend::ManifestPublishResult WriteManifestAtomically(
 				DeleteFileW(temporary.c_str());
 				return PublishResult::NotPublished;
 			}
-				if (!MoveFileExW(temporary.c_str(), target.c_str(),
-					MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+				if (!CallWhileFileIsBusy([&] {
+						return MoveFileExW(temporary.c_str(), target.c_str(),
+							MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+					}))
 				{
 					DeleteFileW(temporary.c_str());
 					DedicatedCampaignManifestRead visibleManifest;
@@ -1597,8 +1604,10 @@ DedicatedCampaignFilesystemBackend::recoverProfileForNewCampaign() noexcept
 			orphan = impl_->campaignDirectory /
 				("profile.orphan." + std::to_string(ProcessId()) + "." +
 					std::to_string(sequence));
-			if (MoveFileExW(impl_->profileDirectory.c_str(), orphan.c_str(),
-				MOVEFILE_WRITE_THROUGH)) break;
+			if (CallWhileFileIsBusy([&] {
+					return MoveFileExW(impl_->profileDirectory.c_str(),
+						orphan.c_str(), MOVEFILE_WRITE_THROUGH);
+				})) break;
 			const DWORD moveError = GetLastError();
 			orphan.clear();
 			if (moveError != ERROR_ALREADY_EXISTS &&

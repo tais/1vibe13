@@ -14,7 +14,7 @@ SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
            "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "bandage_armed", "enabled", "pending",
-           "ui_message", "box", "money_box", "menu", "exit_tile", "exit_walking", "map_view", "map_panel"}
+            "ui_message", "box", "money_box", "item_lists", "menu", "exit_tile", "exit_walking", "map_view", "map_panel"}
 # RETURN_MAP_INPUT's keys: m, Enter, Esc, and - (a time key).
 MAP_KEY, YES_KEY, NO_KEY, TIME_KEY = 1, 2, 3, 4
 # Stock's YES/NO box asks before the shared return (11.24).

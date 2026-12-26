@@ -6602,9 +6602,22 @@ static BOOLEAN CheckAndHandleUnloadingOfCurrentWorldInternal(
 	return TRUE;
 }
 
+// A scene somebody was still walking through (a gift, patients on their way to a bed)
+// ends with the sector, also when the squad fled or fell: nobody is left to finish it,
+// and its hold on the clock and the interface would stay for good.
+static BOOLEAN UnloadCurrentWorldAndItsScene()
+{
+	const bool loaded = IsJa2TacticalWorldLoaded();
+	if (!CheckAndHandleUnloadingOfCurrentWorldInternal(FALSE)) return FALSE;
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	if (loaded && !IsJa2TacticalWorldLoaded() && dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop)
+		ReleaseDedicatedCoopScene();
+	return TRUE;
+}
+
 BOOLEAN CheckAndHandleUnloadingOfCurrentWorld()
 {
-	return CheckAndHandleUnloadingOfCurrentWorldInternal(FALSE);
+	return UnloadCurrentWorldAndItsScene();
 }
 
 // The co-op unload leaves player mercs exactly as a cold strategic load would:
@@ -6623,9 +6636,6 @@ static BOOLEAN UnloadCurrentWorldForDedicatedCoopAndReleaseMercs()
 			pSoldier->deployment().sectorZ() == sectorZ)
 			RemoveSoldierFromTacticalSector(pSoldier, FALSE);
 	}
-	// A scene somebody was still walking through (a gift, patients on their way to
-	// a bed) ends with the sector: nobody is left to finish it, and its hold on the
-	// clock and the interface would stay for good.
 	ReleaseDedicatedCoopScene();
 	return TRUE;
 }
@@ -6691,7 +6701,7 @@ BOOLEAN UnloadCurrentWorldForDedicatedCoopRetreat()
 	WarpGameTime(gbWorldSectorZ == 0 ? 300 : 60, WARPTIME_NO_PROCESSING_OF_EVENTS);
 	memset(&(gTacticalStatus.bNumFoughtInBattle), 0, MAXTEAMS);
 	if (IsJa2TacticalCombatActive()) ExitCombatMode();
-	return CheckAndHandleUnloadingOfCurrentWorldInternal(FALSE);
+	return UnloadCurrentWorldAndItsScene();
 }
 
 

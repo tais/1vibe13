@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <array>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace CoopSession;
@@ -165,12 +166,12 @@ void TestGroundItems()
 	std::vector<std::uint8_t> bytes;
 	CoopOwnerInventorySnapshot decoded;
 	CHECK(EncodeCoopOwnerInventorySnapshot(original, bytes) == CoopInventoryCodecResult::Success &&
-		bytes.size() == 152 && bytes[65] == 1 && bytes[66] == 2 && bytes[67] == 3 && bytes[68] == 4 &&
+		bytes.size() == 154 && bytes[65] == 1 && bytes[66] == 2 && bytes[67] == 3 && bytes[68] == 4 &&
 		bytes[69] == 1 && bytes[70] == 1 && bytes[71] == 0 &&
 		DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 		decoded == original, "ground tile/floor/count and exact typed worlditem roundtrip in bounded private frame");
 	for (std::size_t index = 0; index < 8; ++index)
-		CHECK(bytes[128 + index] == index + 5, "ground item slot and incarnation encoded little endian");
+		CHECK(bytes[130 + index] == index + 5, "ground item slot and incarnation encoded little endian");
 	{
 		// A plain misc item lies on the ground with no status kind and no total.
 		auto misc = original;
@@ -242,8 +243,8 @@ void TestGroundItems()
 		else if (mutation == 2) bad[71] = 2;
 		else if (mutation == 3) bad[71] = 1;
 		else if (mutation == 4) bad[70] = 0;
-		else if (mutation == 5) for (std::size_t i = 132; i < 136; ++i) bad[i] = 0;
-		else if (mutation == 6) bad[145] = 5;
+		else if (mutation == 5) for (std::size_t i = 134; i < 138; ++i) bad[i] = 0;
+		else if (mutation == 6) bad[147] = 5;
 		else bad.push_back(0);
 		decoded = original;
 		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
@@ -280,17 +281,17 @@ void TestLootOnFurniture()
 		auto item = original;
 		item.groundItems[0].reach = static_cast<CoopGroundReach>(reach);
 		CoopOwnerInventorySnapshot decoded;
-		CHECK(EncodeCoopOwnerInventorySnapshot(item, bytes) == CoopInventoryCodecResult::Success && bytes.size() == 152 &&
-			bytes[145] == reach && bytes[146] == 0 && bytes[147] == 0 &&
+		CHECK(EncodeCoopOwnerInventorySnapshot(item, bytes) == CoopInventoryCodecResult::Success && bytes.size() == 154 &&
+			bytes[147] == reach && bytes[148] == 0 && bytes[149] == 0 &&
 			DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 			decoded == item && (decoded == original) == (reach == 0) && IsValidCoopNearbyLootGeometry(decoded, 160, 160) &&
 			CoopGroundReachGrid(item.groundGrid, item.groundItems[0].reach, 160, 160) == tiles[reach],
 			"every side a merc can take an item from travels in the item's own record");
 	}
-	for (const std::size_t offset : {std::size_t(145), std::size_t(146), std::size_t(147)})
+	for (const std::size_t offset : {std::size_t(147), std::size_t(148), std::size_t(149)})
 	{
 		auto bad = bytes;
-		bad[offset] = offset == 145 ? 5 : 1;
+		bad[offset] = offset == 147 ? 5 : 1;
 		auto decoded = original;
 		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
 			decoded == original, "an unknown side and the bytes still spare are refused");
@@ -328,14 +329,14 @@ void TestLootOnFurniture()
 		CHECK(EncodeCoopOwnerInventorySnapshot(marked, bytes) ==
 			(valid ? CoopInventoryCodecResult::Success : CoopInventoryCodecResult::Invalid), "a marker has five heights");
 		if (valid)
-			CHECK(bytes.size() == 134 && bytes[133] == flags &&
+			CHECK(bytes.size() == 136 && bytes[135] == flags &&
 				DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 				decoded == marked, "a marker's medkit, height and container travel in its last byte");
 	}
 	for (const std::uint8_t flags : {std::uint8_t(10), std::uint8_t(15), std::uint8_t(26), std::uint8_t(32), std::uint8_t(255)})
 	{
 		auto bad = bytes;
-		bad[133] = flags;
+		bad[135] = flags;
 		auto decoded = original;
 		CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
 			decoded == original, "a sixth height and unknown marker bits are refused");
@@ -358,11 +359,11 @@ void TestNearbyLootMarkers()
 	std::vector<std::uint8_t> bytes;
 	CoopOwnerInventorySnapshot decoded;
 	CHECK(EncodeCoopOwnerInventorySnapshot(original, bytes) == CoopInventoryCodecResult::Success &&
-		bytes.size() == 140 && bytes[72] == 2 && bytes[73] == 0 && bytes[74] == 0 &&
+		bytes.size() == 142 && bytes[72] == 2 && bytes[73] == 0 && bytes[74] == 0 &&
 		DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 		decoded == original, "nearby markers roundtrip with canonical appended header and no item identities");
 	const std::array<std::uint8_t, 12> markerGolden{{1,2,3,4,1,1,2,2,3,4,1,0}};
-	CHECK(std::vector<std::uint8_t>(bytes.begin() + 128, bytes.end()) ==
+	CHECK(std::vector<std::uint8_t>(bytes.begin() + 130, bytes.end()) ==
 		std::vector<std::uint8_t>(markerGolden.begin(), markerGolden.end()),
 		"nearby marker records pin little-endian grid, floor and canonical medical flag");
 	for (std::size_t size = 0; size < bytes.size(); ++size)
@@ -389,8 +390,8 @@ void TestNearbyLootMarkers()
 			EncodeCoopOwnerInventorySnapshot(bad, output) == CoopInventoryCodecResult::Invalid && output == bytes,
 			"nearby scope/floor/order/cap/truncation errors reject transactionally");
 	}
-	for (std::size_t offset : {std::size_t(73), std::size_t(74), std::size_t(75), std::size_t(76),
-		std::size_t(77), std::size_t(78), std::size_t(79), std::size_t(132)})
+	for (std::size_t offset : {std::size_t(73), std::size_t(74),
+		std::size_t(77), std::size_t(78), std::size_t(79), std::size_t(80), std::size_t(81), std::size_t(134)})
 	{
 		auto bad = bytes;
 		bad[offset] = 2;
@@ -423,22 +424,121 @@ void TestNearbyLootMarkers()
 	CHECK(!IsValidCoopNearbyLootGeometry(geometry,160,160), "known ground origin itself must occupy current map");
 }
 }
+// The team knows of a trap on an item, a flagged mine lies beside the merc, and
+// what a disarm costs them: also bytes that were always zero before.
+void TestKnownTrapsAndMines()
+{
+	auto original = Snapshot();
+	original.groundGrid = 20 * 160 + 20;
+	original.groundLevel = 0;
+	original.groundItems = {{{0x08070605, 0x0c0b0a09},
+		{0, 45, 2, 93, CoopInventorySlotSupport::OrdinarySwappable,
+			CoopInventoryStatusKind::MedicalKitPoints, 170}, CoopGroundReach::South}};
+	auto known = original;
+	known.groundItems[0].knownTrapped = true;
+	known.disarmPoints = 12;
+	known.minesInReach = 0x1f;
+	std::vector<std::uint8_t> bytes, plain;
+	CoopOwnerInventorySnapshot decoded;
+	CHECK(EncodeCoopOwnerInventorySnapshot(original, plain) == CoopInventoryCodecResult::Success &&
+		EncodeCoopOwnerInventorySnapshot(known, bytes) == CoopInventoryCodecResult::Success && bytes.size() == plain.size() &&
+		plain[75] == 0 && plain[76] == 0 && plain[147] == 3 && bytes[75] == 12 && bytes[76] == 0x1f && bytes[147] == 11 &&
+		DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
+		decoded == known && decoded != original && decoded.groundItems[0].reach == CoopGroundReach::South,
+		"a noticed trap, a mine in reach and the price of a disarm travel in bytes that were spare");
+	for (unsigned field = 0; field < 3; ++field)
+	{
+		auto one = original;
+		if (field == 0) one.groundItems[0].knownTrapped = true;
+		else if (field == 1) one.disarmPoints = 1;
+		else one.minesInReach = 1;
+		CHECK(one != original, "each of them alone makes another snapshot");
+	}
+	auto bad = bytes;
+	bad[76] = 0x20;
+	decoded = original;
+	CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid &&
+		decoded == original, "a mine on no side of the merc is refused");
+	auto nowhere = Snapshot();
+	nowhere.minesInReach = 1;
+	CHECK(EncodeCoopOwnerInventorySnapshot(nowhere, bytes) == CoopInventoryCodecResult::Invalid,
+		"nor does a merc without a tile stand beside one");
+	bad = plain;
+	bad[CoopOwnerInventoryHeaderWireSize + 9] = 8;
+	CHECK(DecodeCoopOwnerInventorySnapshot(bad.data(), bad.size(), decoded) == CoopInventoryCodecResult::Invalid,
+		"what a merc carries has no known trap");
+}
+
+// The objects of a stack and what is attached, for stock's stack popup.
+void TestStackObjectsAndAttachments()
+{
+	auto value = Snapshot();
+	value.slots[2] = {2, 66, 1, 90, CoopInventorySlotSupport::OrdinarySwappable,
+		CoopInventoryStatusKind::Condition, 0};
+	const auto plain = value;
+	value.stackObjects = {{1, 0, 93}, {1, 1, 77}};
+	value.attachments = {{1, 1, 0, 300, 100}, {2, 0, 2, 207, 88}, {2, 0, 3, 208, 65535}};
+	std::vector<std::uint8_t> bytes, without;
+	CHECK(IsValidCoopInventoryDetails(value) &&
+		EncodeCoopOwnerInventorySnapshot(value, bytes) == CoopInventoryCodecResult::Success &&
+		EncodeCoopOwnerInventorySnapshot(plain, without) == CoopInventoryCodecResult::Success &&
+		bytes.size() == without.size() + 2 * CoopStackObjectWireSize + 3 * CoopAttachmentWireSize &&
+		bytes[77] == 2 && bytes[78] == 0 && bytes[79] == 3 && bytes[80] == 0 && bytes[81] == 0,
+		"the header counts the objects and the attachments");
+	if (bytes.size() < CoopOwnerInventoryHeaderWireSize) return;
+	CoopOwnerInventorySnapshot decoded;
+	CHECK(DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
+		decoded == value && decoded != plain && !SameCoopInventoryBesidesNearbyLoot(decoded, plain),
+		"they come back as they went, and are part of what a merc carries");
+	for (std::size_t size = 0; size < bytes.size(); ++size)
+	{
+		decoded = plain;
+		CHECK(DecodeCoopOwnerInventorySnapshot(bytes.data(), size, decoded) != CoopInventoryCodecResult::Success &&
+			decoded == plain, "a cut-off list changes nothing");
+	}
+	auto reserved = bytes;
+	reserved[81] = 1;
+	CHECK(DecodeCoopOwnerInventorySnapshot(reserved.data(), reserved.size(), decoded) == CoopInventoryCodecResult::Invalid &&
+		decoded == plain, "the reserved byte stays zero");
+	for (unsigned mutation = 0; mutation < 12; ++mutation)
+	{
+		auto bad = value;
+		if (mutation == 0) bad.stackObjects.pop_back(); // Not every object of the stack.
+		else if (mutation == 1) bad.stackObjects.push_back({1, 2, 5}); // More than it has.
+		else if (mutation == 2) std::swap(bad.stackObjects[0], bad.stackObjects[1]);
+		else if (mutation == 3) bad.stackObjects = {{0, 0, 93}, {0, 1, 77}}; // An empty pocket.
+		else if (mutation == 4) bad.stackObjects = {{2, 0, 90}}; // A single item is no stack.
+		else if (mutation == 5) bad.stackObjects = {{9, 0, 93}, {9, 1, 77}};
+		else if (mutation == 6) bad.attachments[0].slot = 0;
+		else if (mutation == 7) bad.attachments[0].object = 2;
+		else if (mutation == 8) bad.attachments[0].item = 0;
+		else if (mutation == 9) std::swap(bad.attachments[1], bad.attachments[2]);
+		else if (mutation == 10) bad.attachments[2].attachment = 2; // The same place twice.
+		else bad.attachments[2].slot = 9;
+		std::vector<std::uint8_t> output{0xaa};
+		CHECK(!IsValidCoopInventoryDetails(bad) &&
+			EncodeCoopOwnerInventorySnapshot(bad, output) == CoopInventoryCodecResult::Invalid &&
+			output == std::vector<std::uint8_t>({0xaa}), "a list that does not fit the pockets is refused");
+	}
+}
+
 int main()
 {
+	TestStackObjectsAndAttachments();
 	const auto original = Snapshot();
 	std::vector<std::uint8_t> bytes;
 	CHECK(EncodeCoopOwnerInventorySnapshot(original, bytes) == CoopInventoryCodecResult::Success &&
 		bytes.size() == CoopOwnerInventoryHeaderWireSize + 3 * CoopInventorySlotWireSize,
 		"bounded private summary encodes exact size");
-	const std::array<std::uint8_t, 128> golden{{
-		0x4a, 0x32, 0x4f, 0x49, 1, 0, 1, 0,
+	const std::array<std::uint8_t, 130> golden{{
+		0x4a, 0x32, 0x4f, 0x49, 2, 0, 1, 0,
 		11, 0, 0, 0, 0, 0, 0, 0,
 		12, 0, 0, 0, 0, 0, 0, 0,
 		13, 0, 0, 0, 0, 0, 0, 0,
 		14, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		7, 0, 9, 0, 0, 0, 3, 0, 1, 255, 255, 255, 255, 255, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 		1, 0, 45, 0, 2, 93, 0, 1, 3, 0, 0, 0, 0xaa, 0, 0, 0,
 		2, 0, 66, 0, 3, 0xf2, 0xff, 2, 0, 0, 0, 0, 0, 0, 0, 0}};
@@ -520,8 +620,18 @@ int main()
 	maximum.nearbyLootTruncated = true;
 	for (std::size_t index = 0; index < MaximumCoopNearbyLootMarkers; ++index)
 		maximum.nearbyLoot.push_back({static_cast<std::int32_t>(index),0,index % 2 == 0});
-	CHECK(EncodeCoopOwnerInventorySnapshot(maximum, bytes) == CoopInventoryCodecResult::Success &&
-		bytes.size() == MaximumCoopOwnerInventoryWireSize && bytes.size() == 6480 &&
+	// Eight full stacks and a small one fill the list of objects to its end.
+	maximum.slots[8].count = 8;
+	maximum.slots[8].resourceTotal = 8u * 65535u;
+	for (std::size_t slot = 0; slot < 9; ++slot)
+		for (std::size_t object = 0; object < maximum.slots[slot].count; ++object)
+			maximum.stackObjects.push_back({static_cast<std::uint8_t>(slot), static_cast<std::uint8_t>(object), 65535});
+	for (std::size_t index = 0; index < MaximumCoopAttachments; ++index)
+		maximum.attachments.push_back({static_cast<std::uint8_t>(index / 128), static_cast<std::uint8_t>(index % 128),
+			static_cast<std::uint8_t>(255), 65535, 65535});
+	CHECK(maximum.stackObjects.size() == MaximumCoopStackObjects &&
+		EncodeCoopOwnerInventorySnapshot(maximum, bytes) == CoopInventoryCodecResult::Success &&
+		bytes.size() == MaximumCoopOwnerInventoryWireSize && bytes.size() == 6482 + 2048 * 4 + 1024 * 7 &&
 		DecodeCoopOwnerInventorySnapshot(bytes.data(), bytes.size(), decoded) == CoopInventoryCodecResult::Success &&
 		decoded == maximum, "maximum dense frame remains below transport ceiling without truncation");
 	maximum.slots.push_back({256, 0, 0, 0, CoopInventorySlotSupport::Empty});
@@ -530,6 +640,7 @@ int main()
 	TestTypedMetrics();
 	TestGroundItems();
 	TestNearbyLootMarkers();
+	TestKnownTrapsAndMines();
 	std::printf("owner inventory protocol: %s\n", failures == 0 ? "PASS" : "FAIL");
 	return failures == 0 ? 0 : 1;
 }

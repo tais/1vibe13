@@ -15,10 +15,13 @@
 #include <Ja2/FullEngineCoopClientMapTeam.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
+#include <Ja2/CoopClientAssignMenu.h>
 #include <Ja2/FullEngineCoopClientMapBattle.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
+#include <Ja2/DedicatedCoopExitGrid.h>
 #include <cstring>
 #include <cstdio>
+#include <string>
 
 using namespace CoopSession;
 namespace
@@ -180,6 +183,88 @@ void MapContract()
 	list.glowCells(-1, -1);
 	list.tick(2140, false);
 	CHECK(list.contractGlow() == 0 && list.sleepLine() == -1, "with nothing glowing the contract glow goes black");
+}
+
+// The boxes beside stock's assignment menu whose lines the server writes.
+void AssignMenuBoxes()
+{
+	using Kind = CoopAssignBox;
+	using Act = CoopAssignAct;
+	using Shade = CoopAssignShade;
+	using Work = CoopAssignWork;
+	const auto line = [](std::uint8_t place, Act act, std::uint8_t opens = 0, Work work = Work::None, Shade shade = Shade::Green) {
+		CoopAssignLine made;
+		made.place = place; made.act = act; made.opens = opens; made.work = work; made.shade = shade;
+		return made;
+	};
+	CoopAssignMenu menu;
+	menu.merc = {3, 11};
+	menu.boxes = {
+		{Kind::Main, 0, {line(7, Act::Open, 1), line(8, Act::Open, 3), line(11, Act::Order, 0, Work::Fortify), line(15, Act::Open, 5)}},
+		{Kind::Snitch, 0, {line(0, Act::Open, 2), line(1, Act::Close)}},
+		{Kind::SnitchToggle, 0, {line(0, Act::Nothing, 0, Work::None, Shade::Gray), line(1, Act::Order, 0, Work::SnitchOff), line(2, Act::Close)}},
+		{Kind::Training, 0, {line(0, Act::Open, 4), line(1, Act::Order, 0, Work::TrainWorkers), line(2, Act::Close)}},
+		{Kind::Attribute, 0, {line(0, Act::Order, 0, Work::TrainSelf), line(1, Act::Close)}},
+		{Kind::Facility, 0, {line(0, Act::Open, 6), line(1, Act::Close)}},
+		{Kind::FacilityWork, 4, {line(0, Act::Order, 0, Work::Facility, Shade::Yellow), line(1, Act::Close)}},
+		{Kind::Prisoners, 0, {line(0, Act::Order, 0, Work::Interrogate), line(1, Act::Close)}},
+	};
+	CoopClientAssignMenu open;
+	CHECK(!CoopClientAssignMenu::first(menu, 1) && CoopClientAssignMenu::first(menu, 11) && open.parentLine(menu) == -1,
+		"a line the server does not list is not this menu's");
+	const CoopAssignLine* order = open.clickFirst(menu, 11);
+	CHECK(order && order->work == Work::Fortify && !open.open(), "a line without a box is an order");
+	CHECK(!open.clickFirst(menu, 8) && open.open() == 1 && open.box(menu, 0)->kind == Kind::Training && open.parentLine(menu) == 8,
+		"Train opens its box beside it and stays lit");
+	CHECK(!open.clickFirst(menu, 11) && open.open() == 1, "the main box ignores clicks while another is open");
+	CHECK(open.highlight(menu, 0, 0, 1) == 1 && open.highlight(menu, 0, 1, 1) == -1 && open.highlight(menu, 0, 0, -1) == -1,
+		"the line under the mouse is lit");
+	CHECK(!open.click(menu, 0, 0, false) && open.open() == 2 && open.box(menu, 1)->kind == Kind::Attribute &&
+		open.highlight(menu, 0, 0, 1) == 0, "Practise opens the stats and stays lit");
+	CHECK(!open.click(menu, 1, 0, true) && open.open() == 2, "the stats know no right button");
+	order = open.click(menu, 1, 0, false);
+	CHECK(order && order->work == Work::TrainSelf && open.open() == 2, "a stat is an order, and the boxes wait for its answer");
+	CHECK(!open.click(menu, 0, 1, false) && open.open() == 1, "a click on the training box closes the stats first");
+	order = open.click(menu, 0, 1, false);
+	CHECK(order && order->work == Work::TrainWorkers, "and then it counts");
+	CHECK(!open.click(menu, 0, 2, false) && !open.open(), "Cancel closes the box it is in");
+	CHECK(!open.click(menu, 0, 0, false) && !open.open(), "a closed box takes no clicks");
+
+	(void)open.clickFirst(menu, 7);
+	CHECK(!open.click(menu, 0, 0, false) && open.open() == 2 && !open.click(menu, 0, 1, false) && open.open() == 2,
+		"the snitch box waits for its own to close");
+	CHECK(!open.click(menu, 1, 0, false) && open.highlight(menu, 1, 1, 0) == -1 && open.highlight(menu, 1, 1, 1) == 1,
+		"a gray line does nothing and does not light");
+	CHECK(!open.click(menu, 1, 2, false) && open.open() == 1, "its Cancel closes only that box");
+	open.close();
+
+	(void)open.clickFirst(menu, 15);
+	(void)open.click(menu, 0, 0, false);
+	order = open.click(menu, 1, 0, false);
+	CHECK(order && order->work == Work::Facility && open.highlight(menu, 1, 1, 0) == 0, "a yellow line lights and asks the server why not");
+	open.showPrisoners(menu);
+	CHECK(open.open() == 3 && open.box(menu, 2)->kind == Kind::Prisoners, "the box of prisoners opens as the fourth");
+	open.showPrisoners(menu);
+	CHECK(open.open() == 3, "there is never a fifth");
+	order = open.click(menu, 2, 0, false);
+	CHECK(order && order->work == Work::Interrogate, "which prisoners is an order too");
+
+	// The server writes the menu again: boxes are found by what they are, not by number.
+	CoopAssignMenu moved = menu;
+	moved.boxes.erase(moved.boxes.begin() + 1, moved.boxes.begin() + 3);
+	moved.boxes[0].lines.erase(moved.boxes[0].lines.begin());
+	for (CoopAssignBoxPage& box : moved.boxes)
+		for (CoopAssignLine& one : box.lines)
+			if (one.opens) one.opens = static_cast<std::uint8_t>(one.opens - 2);
+	open.follow(moved);
+	CHECK(open.open() == 3 && open.box(moved, 1)->kind == Kind::FacilityWork && open.parentLine(moved) == 15,
+		"the boxes stay open when others disappear");
+	moved.boxes[4].key = 5;
+	open.follow(moved);
+	CHECK(open.open() == 1 && open.box(moved, 0)->kind == Kind::Facility, "work at another facility is another box");
+	CHECK(!open.click(moved, 0, 0, true) && open.open() == 1, "a right click on the facilities closes only what is beside them");
+	open.follow(CoopAssignMenu{});
+	CHECK(!open.open() && !open.box(menu, 0), "without a menu nothing is open");
 }
 
 // Stock's squad box from On Duty (S2d): CreateSquadBox,
@@ -1309,6 +1394,88 @@ void AutoBandageConfirmation()
 		"Esc stops it in exactly that secured sector");
 }
 
+// Alt+A does nothing before the sector is won: the player is told so, once
+// per press, and nothing is armed or sent.
+void RefusedBeforeWon()
+{
+	using K = FullEngineCoopClientReturnToMapInput::Key;
+	for (const auto k : {K::ArmBandage})
+		for (const std::uint64_t battle : {std::uint64_t(0), std::uint64_t(77)})
+		{
+			Fixture f; FullEngineCoopClientReturnToMapInput input;
+			f.status.phase = CoopCampaignPhase::Tactical;
+			CHECK(input.refusedBeforeWon(k, f.status), "Alt+A in a sector with enemies is answered");
+			CHECK(!input.handle(k, true, false, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle) &&
+				!input.armed() && !input.bandageArmed(), "and arm nothing");
+			CHECK(!input.refusedBeforeWon(k, f.status), "a held key is answered once");
+			(void)input.handle(k, false, true, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle);
+			CHECK(input.refusedBeforeWon(k, f.status), "the next press again");
+			auto won = f.status; won.securedSector = 4;
+			CHECK(!input.refusedBeforeWon(k, won), "a won sector takes the order instead");
+			auto map = f.status; map.phase = CoopCampaignPhase::Strategic;
+			CHECK(!input.refusedBeforeWon(k, map), "the map has its own answers");
+			auto offer = f.status; offer.surrenderOffer = 9;
+			auto notice = f.status; notice.battleNotice = {11, CoopCampaignBattleNoticeKind::Defeated, 9, 1, 0};
+			auto question = f.status; question.npcQuestion = question.gamePaused = true;
+			CHECK(!input.refusedBeforeWon(k, offer) && !input.refusedBeforeWon(k, notice) &&
+				!input.refusedBeforeWon(k, question), "a question that stands takes the key");
+		}
+	Fixture f; const FullEngineCoopClientReturnToMapInput input;
+	f.status.phase = CoopCampaignPhase::Tactical;
+	for (const auto k : {K::None, K::Arm, K::Confirm, K::Cancel, K::ArmExit, K::ArmEdge, K::StopBandage, K::Count})
+		CHECK(!input.refusedBeforeWon(k, f.status), "no other key is answered here");
+}
+
+// What the tactical view says about an order the server turned down.
+void SectorOrderRefusals()
+{
+	using Action = CoopCampaignAction;
+	using Outcome = CoopCampaignActionOutcome;
+	auto text = [](Action action, Outcome outcome, std::uint16_t detail = 0) {
+		CoopCampaignActionResult result;
+		result.request.action = action; result.outcome = outcome; result.nativeDetail = detail;
+		const wchar_t* const words = FullEngineCoopClientSectorOrderRefusalText(result);
+		return words != nullptr ? std::wstring(words) : std::wstring();
+	};
+	for (const auto action : {Action::ReturnToMap, Action::TakeExitGrid, Action::ExitSector, Action::RetreatFromSector,
+			Action::HandOverMerc, Action::AutoBandage})
+	{
+		CHECK(text(action, Outcome::Applied).empty(), "an order that was carried out needs no words");
+		for (const auto outcome : {Outcome::NotReady, Outcome::Unauthorized, Outcome::Stale, Outcome::Unavailable,
+				Outcome::NativeRejected, Outcome::Unsupported, Outcome::Failed})
+			CHECK(!text(action, outcome).empty(), "every refusal has some");
+	}
+	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 3) == L"There is no other player in this sector.",
+		"a merc with nobody to take them");
+	CHECK(text(Action::HandOverMerc, Outcome::NativeRejected, 2) == L"That merc cannot be handed over right now.",
+		"or not to be given");
+	// The number is the server's own.
+	constexpr auto notAtEdge = static_cast<std::uint16_t>(DedicatedCoopExitGridCode::NotAtEdge);
+	for (const auto action : {Action::RetreatFromSector, Action::ExitSector})
+		CHECK(text(action, Outcome::NativeRejected, notAtEdge) ==
+			L"Bring everyone in the squad who can walk to that edge first." &&
+			text(action, Outcome::NativeRejected, 5) != text(action, Outcome::NativeRejected, notAtEdge),
+			"a squad that is not at the edge");
+	for (std::uint16_t detail = 1; detail <= 4; ++detail)
+		CHECK(text(Action::AutoBandage, Outcome::NativeRejected, detail).empty(), "stock's box names those reasons");
+	for (const auto action : {Action::Travel, Action::AcknowledgeBattleNotice, Action::DeclineSurrender,
+			Action::TransferTimeLead, Action::EnterSector})
+		CHECK(text(action, Outcome::NativeRejected).empty(), "other orders are answered in their own place");
+}
+
+void NoSquadWords()
+{
+	CoopCampaignGroups groups;
+	const std::wstring waiting = FullEngineCoopClientNoSquadText(nullptr);
+	CHECK(waiting.find(L"Waiting") == 0 && FullEngineCoopClientNoSquadText(&groups) == waiting,
+		"without the server's list the map waits for it");
+	groups.available = true;
+	CHECK(std::wstring(FullEngineCoopClientNoSquadText(&groups)).find(L"None of your mercs") == 0,
+		"an empty list means nobody is in the country");
+	groups.groupCount = 1;
+	CHECK(FullEngineCoopClientNoSquadText(&groups) == waiting, "with a squad somewhere the map picks one");
+}
+
 void SurrenderConfirmation()
 {
 	using K = FullEngineCoopClientSurrenderInput::Key;
@@ -1381,89 +1548,160 @@ void NpcQuestionBox()
 
 }
 
-// The strategic map's route plot (S1): stock's click on the squad's sector,
-// click on the destination, click it again to send; a right click cancels.
+// The strategic map's route plot (S1, slice 20): a plot starts from the move box or the
+// list, with the way the squad has; clicks add to it, a right click cuts it off, and a
+// click on its end sends it.
 void MapPlot()
 {
 	using Plot = FullEngineCoopClientMapPlot;
+	using Sector = Plot::Sector;
 	using Answer = Plot::Answer;
 	Fixture f;
 	Plot plot;
-	const Plot::Sector a9{9, 1}, a10{10, 1}, d13{13, 4}, nowhere{3, 3};
+	const Sector a9{9, 1}, a10{10, 1}, a11{11, 1}, b10{10, 2}, b11{11, 2}, d13{13, 4}, nowhere{3, 3};
 	const StrategicGroupId squad{1, 10};
-	CHECK(plot.leftClick(&f.groups, nowhere, true).answer == Answer::None && !plot.plotting(),
-		"a click on a sector without a squad starts nothing");
-	CHECK(plot.leftClick(&f.groups, a9, false).answer == Answer::None && !plot.plotting(),
-		"the map takes no clicks while it is disabled");
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::Started && plot.plotting() && !plot.confirming() &&
-		plot.group() == squad && plot.from() == a9, "a click on the squad's sector starts its plot");
+	// The server's way to a clicked sector: `minutes` for every step but the first.
+	const auto answer = [&](std::initializer_list<Sector> route, std::uint32_t minutes) {
+		std::uint32_t legs[Plot::MostSectors]{};
+		for (std::size_t i = 1; i < route.size(); ++i) legs[i] = minutes;
+		plot.segment(route.begin(), legs, route.size());
+	};
+	const auto click = [&](Sector sector) { return plot.leftClick(&f.groups, sector, true); };
+
+	CHECK(click(a9).answer == Answer::None && !plot.plotting(), "a click on the map starts nothing by itself");
+	CHECK(plot.start(&f.groups, squad, false) == Answer::None && plot.start(nullptr, squad, true) == Answer::None &&
+		plot.start(&f.groups, {9, 99}, true) == Answer::None && !plot.plotting(),
+		"no plot while the map is disabled, without groups, or for a squad that is not there");
+	CHECK(plot.start(&f.groups, squad, true) == Answer::Started && plot.plotting() && !plot.confirming() &&
+		plot.group() == squad && plot.from() == a9 && plot.end() == a9 && !plot.segmentStart().valid(), "the plot starts where the squad is");
 	CHECK(plot.routeEnd(d13) == d13 && !plot.routeEnd(a9).valid() && !plot.routeEnd({}).valid(),
 		"while plotting, the route runs to the sector under the mouse, not the squad's own");
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None && plot.plotting() && !plot.confirming(),
+	CHECK(click(a9).answer == Answer::None && plot.plotting() && !plot.confirming() && !plot.confirms(a9),
 		"a click on the squad's own sector plots nothing");
-	CHECK(plot.leftClick(&f.groups, a10, true).answer == Answer::Plotted && plot.confirming() &&
+	CHECK(click(a10).answer == Answer::Plotted && plot.confirming() && plot.asking() && plot.pending() &&
 		plot.destination() == a10 && plot.routeEnd(d13) == a10, "a click plots the route and asks for a second click");
-	CHECK(plot.leftClick(&f.groups, d13, true).answer == Answer::Plotted && plot.destination() == d13,
-		"a click elsewhere moves the destination");
-	const auto order = plot.leftClick(&f.groups, d13, true);
-	CHECK(order.answer == Answer::Send && order.group == squad && order.destination == d13 &&
-		!plot.plotting(), "the second click on the destination sends the order and ends the plot");
-	CHECK(plot.rightClick() == Answer::None, "a right click with no plot does nothing");
-	(void)plot.leftClick(&f.groups, a9, true);
-	(void)plot.leftClick(&f.groups, d13, true);
-	CHECK(plot.rightClick() == Answer::Cancelled && !plot.plotting() && !plot.confirming(), "a right click cancels");
-	(void)plot.leftClick(&f.groups, a9, true);
-	plot.synchronize(&f.groups, false);
-	CHECK(!plot.plotting(), "the plot ends when the map stops taking orders");
-	(void)plot.leftClick(&f.groups, a9, true);
-	f.groups.groups[0].destinationX = 13; f.groups.groups[0].destinationY = 4;
-	plot.synchronize(&f.groups, true);
-	CHECK(!plot.plotting(), "the plot ends when the squad got a route elsewhere");
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "a squad with a route cannot start a plot");
+	const auto at_once = click(a10);
+	CHECK(at_once.answer == Answer::Send && at_once.simple && at_once.group == squad && at_once.destination == a10 &&
+		at_once.from == a9 && !at_once.onTheRoad && at_once.stopCount == 1 && at_once.stops[0] == a10 && !plot.plotting(),
+		"the second click may come before the server's way");
+
+	// Waypoints: every click lengthens the route, as stock's PlotPathForCharacter does.
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(b10);
+	answer({a10, b10}, 60);
+	CHECK(plot.pending() && plot.wayCount() == 1, "a way that starts elsewhere is not taken");
+	answer({a9, a10, b10}, 60);
+	CHECK(!plot.pending() && plot.wayCount() == 3 && plot.end() == b10 && plot.segmentStart() == b10 && plot.minutes(0) == 120 &&
+		plot.destination() == b10 && !plot.routeEnd(d13).valid(), "the server's way becomes the route, and the mouse shows no other");
+	CHECK(click(a11).answer == Answer::Plotted && plot.routeEnd({}) == a11 && plot.destination() == a11,
+		"a click elsewhere goes on from there");
+	answer({b10, b11, a11}, 90);
+	const auto route = click(a11);
+	CHECK(route.answer == Answer::Send && !route.simple && !route.hadRoute && route.stopCount == 4 && route.stops[0] == a10 &&
+		route.stops[1] == b10 && route.stops[2] == b11 && route.stops[3] == a11, "a route with a waypoint goes whole");
+
+	// Clicks faster than the server answers.
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(b10); (void)click(a11);
+	CHECK(plot.pending() && plot.routeEnd({}) == b10 && plot.lastClicked() == a11, "the first is asked about first");
+	answer({a9, a10, b10}, 60);
+	CHECK(plot.pending() && plot.routeEnd({}) == a11 && plot.segmentStart() == b10, "then the next, from there");
+	const auto fast = click(a11);
+	CHECK(fast.answer == Answer::Send && !fast.simple && fast.stopCount == 3 && fast.stops[2] == a11,
+		"a sector whose way is not known yet is left to the server");
+
+	// No way leads there.
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(d13);
+	plot.segmentRefused();
+	CHECK(plot.plotting() && !plot.confirming() && !plot.pending() && plot.wayCount() == 1, "a sector no way leads to changes nothing");
+	(void)click(a10);
+	const auto after = click(a10);
+	CHECK(after.answer == Answer::Send && after.simple, "and the next one is the first");
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(a10); answer({a9, a10}, 60);
+	(void)click(d13); plot.segmentRefused();
+	CHECK(plot.confirming() && plot.destination() == a10 && plot.wayCount() == 2, "after a waypoint the route stays as it was");
+
+	// The right click.
+	Plot none;
+	CHECK(none.rightClick(a9).answer == Answer::None, "a right click with no plot does nothing");
+	CHECK(plot.rightClick(nowhere).answer == Answer::Cancelled && !plot.plotting(), "beside the route it cancels");
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(b11); answer({a9, a10, b10, b11}, 60);
+	CHECK(plot.rightClick(a10).answer == Answer::Shortened && plot.plotting() && plot.wayCount() == 2 && plot.end() == a10 &&
+		plot.minutes(0) == 60 && plot.confirms(a10) && !plot.asking(), "on the route it cuts the rest off");
+	const auto shorter = click(a10);
+	CHECK(shorter.answer == Answer::Send && !shorter.simple && shorter.stopCount == 1 && shorter.stops[0] == a10, "and that can be sent");
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(a10);
+	const auto unmade = plot.rightClick(a9);
+	CHECK(unmade.answer == Answer::Cleared && !unmade.hadRoute && !plot.plotting(), "on the squad's own sector the plot ends");
+
+	// A squad with a route: the plot takes it up.
+	CoopRouteSquad present;
+	present.group = squad;
+	present.way = {{{9, 1}, 0}, {{10, 1}, 70}, {{10, 2}, 80}};
+	f.groups.groups[0].destinationX = 10; f.groups.groups[0].destinationY = 2;
+	CHECK(plot.start(&f.groups, squad, true, &present) == Answer::Started && plot.wayCount() == 3 && plot.minutes(0) == 150 &&
+		!plot.confirming() && plot.confirms(b10) && plot.routeEnd(b11) == b11, "the plot goes on from the end of the present route");
+	const auto same = click(b10);
+	CHECK(same.answer == Answer::Send && same.hadRoute && !same.simple && same.stopCount == 2, "a click on its end sends it again");
+	(void)plot.start(&f.groups, squad, true, &present);
+	(void)click(b11); answer({b10, b11}, 60);
+	CHECK(click(b11).stopCount == 3, "and it can be lengthened");
+	(void)plot.start(&f.groups, squad, true, &present);
+	const auto ended = plot.rightClick(a9);
+	CHECK(ended.answer == Answer::Cleared && ended.hadRoute && ended.group == squad && ended.stopCount == 0,
+		"a right click on the squad ends the route it had");
+	present.way[0].sector = {8, 1};
+	(void)plot.start(&f.groups, squad, true, &present);
+	CHECK(plot.wayCount() == 1 && plot.rightClick(a9).hadRoute, "a way that no longer fits the squad is left out");
+	present.way.clear();
 	f.groups.groups[0].destinationX = f.groups.groups[0].destinationY = 0;
+
 	// On the road it goes on from the next sector, stops there, or turns round there.
-	f.groups.groups[0].betweenSectors = true; f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
-	f.groups.groups[0].destinationX = 13; f.groups.groups[0].destinationY = 4;
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::Started && plot.group() == squad && plot.routeEnd(a9) == a9 &&
-		plot.leftClick(&f.groups, a10, true).answer == Answer::Plotted, "a squad on the road takes a new route");
-	const auto halt = plot.leftClick(&f.groups, a10, true);
-	CHECK(halt.answer == Answer::Send && halt.group == squad && halt.destination == a10, "and may be told to stop at the next sector");
-	(void)plot.leftClick(&f.groups, a9, true); (void)plot.leftClick(&f.groups, a9, true);
-	CHECK(plot.leftClick(&f.groups, a9, true).destination == a9 && !plot.plotting(), "or to turn round");
-	(void)plot.leftClick(&f.groups, a9, true);
-	f.groups.groups[0].betweenSectors = false; f.groups.groups[0].nextX = f.groups.groups[0].nextY = 0;
-	f.groups.groups[0].destinationX = f.groups.groups[0].destinationY = 0;
+	auto& road = f.groups.groups[0];
+	road.betweenSectors = true; road.nextX = 10; road.nextY = 1; road.traverseMinutes = 80; road.arrivalMinutes = 1000;
+	road.destinationX = 13; road.destinationY = 4;
+	CHECK(plot.start(&f.groups, squad, true) == Answer::Started && plot.onTheRoad() && plot.wayCount() == 2 && plot.end() == a10 &&
+		plot.minutes(970) == 30 && plot.minutes(1200) == 0, "a squad on the road takes a new route from the next sector");
+	const auto halt = click(a10);
+	CHECK(halt.answer == Answer::Send && halt.onTheRoad && halt.stopCount == 1 && halt.stops[0] == a10 && !halt.simple,
+		"and may be told to stop there");
+	(void)plot.start(&f.groups, squad, true);
+	CHECK(click(a9).answer == Answer::Plotted && plot.routeEnd({}) == a9, "it may come back");
+	answer({a10, a9}, 80);
+	const auto round = click(a9);
+	CHECK(round.answer == Answer::Send && round.stopCount == 2 && round.stops[1] == a9, "by way of the next sector");
+	(void)plot.start(&f.groups, squad, true);
+	road.arrivalMinutes = 1010;
+	plot.synchronize(&f.groups, true);
+	CHECK(plot.plotting() && plot.minutes(1000) == 10, "the time left follows the record");
+	road.nextX = 9; road.nextY = 2;
+	plot.synchronize(&f.groups, true);
+	CHECK(!plot.plotting(), "the plot ends when the squad turned elsewhere");
+	road.nextX = 10; road.nextY = 1;
+	(void)plot.start(&f.groups, squad, true);
+	road.betweenSectors = false; road.nextX = road.nextY = 0; road.destinationX = road.destinationY = 0;
+	road.arrivalMinutes = road.traverseMinutes = 0;
 	plot.synchronize(&f.groups, true);
 	CHECK(!plot.plotting(), "the plot ends when the squad arrives");
-	{
-		auto two = f.groups;
-		two.groups[1].x = 9; two.groups[1].y = 1;
-		two.groups[0].betweenSectors = true; two.groups[0].nextX = 10; two.groups[0].nextY = 1;
-		Plot own;
-		CHECK(own.leftClick(&two, a9, true).answer == Answer::Started && own.group() == two.groups[1].id,
-			"a click takes the squad that stands there before one that left it");
-	}
-	f.groups.groups[0].vehicle = true;
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a vehicle");
-	f.groups.groups[0].vehicle = false; f.groups.groups[0].z = 1;
-	CHECK(plot.leftClick(&f.groups, a9, true).answer == Answer::None, "nor a squad underground");
-	f.groups.groups[0].z = 0;
+
+	(void)plot.start(&f.groups, squad, true);
+	plot.synchronize(&f.groups, false);
+	CHECK(!plot.plotting(), "the plot ends when the map stops taking orders");
+	road.vehicle = true;
+	CHECK(plot.start(&f.groups, squad, true) == Answer::None, "a vehicle cannot be sent so");
+	road.vehicle = false; road.z = 1;
+	CHECK(plot.start(&f.groups, squad, true) == Answer::None, "nor a squad underground");
+	road.z = 0;
 	// Two in one sector: a patient left behind, and the squad.
 	{
 		auto both = f.groups;
 		const StrategicGroupId patient = both.groups[0].id, walkers = both.groups[1].id;
 		both.groups[1].x = 9; both.groups[1].y = 1;
 		both.members[0].assignment = std::int8_t(CoopCampaignSquads + 3); both.members[1].assignment = 0;
-		const auto taken = [&](StrategicGroupId selected) {
-			Plot own;
-			return own.leftClick(&both, a9, true, selected).answer == Answer::Started ? own.group() : StrategicGroupId{};
-		};
-		CHECK(taken({}) == walkers && taken(walkers) == walkers, "a click on the sector takes the squad, not the patient");
-		CHECK(taken(patient) == patient, "unless the patient is the selected merc");
-		both.members[0].assignment = 1;
-		CHECK(taken({}) == patient && taken(walkers) == walkers && taken({9, 99}) == patient,
-			"of two squads it takes the selected one, else the first");
-		both.members[0].assignment = std::int8_t(CoopCampaignSquads + 3);
 		FullEngineCoopClientCampaignActionInput fresh;
 		fresh.synchronize(&f.status, &both, true, false);
 		CHECK(fresh.selected() == walkers, "a client that connects again starts with the squad, not the patient");
@@ -1471,11 +1709,25 @@ void MapPlot()
 		fresh.reset(); fresh.synchronize(&f.status, &both, true, false);
 		CHECK(fresh.selected() == patient, "and with the first group when there is no squad");
 	}
-	(void)plot.leftClick(&f.groups, a9, true);
-	f.groups.groups[0].x = 10;
+	(void)plot.start(&f.groups, squad, true);
+	road.x = 10;
 	plot.synchronize(&f.groups, true);
 	CHECK(!plot.plotting(), "the plot ends when the squad left the sector it started from");
-	CHECK(plot.leftClick(nullptr, a10, true).answer == Answer::None, "no groups, no plot");
+	road.x = 9;
+
+	// The longest route: a way that does not fit is refused, and nothing is written past the end.
+	{
+		(void)plot.start(&f.groups, squad, true);
+		for (int turn = 0; turn < 60; ++turn)
+		{
+			const Sector to = turn % 2 ? a9 : a10, back = turn % 2 ? a10 : a9;
+			if (click(to).answer != Answer::Plotted) break;
+			answer({back, to}, 5);
+		}
+		CHECK(plot.wayCount() == 61 && click(d13).answer == Answer::Plotted, "a route may be long");
+		answer({a9, a10, a11, b11, {12, 2}, d13}, 5);
+		CHECK(plot.wayCount() == 61 && !plot.pending() && plot.destination() == a9, "but not longer than an order can say");
+	}
 
 	// Route indices: stock's x + 18 * y, one per direction (0 N, 2 E, 4 S, 6 W).
 	std::uint32_t out[8]{};
@@ -2349,6 +2601,24 @@ void MapEta()
 	frame.nowMs = 40000;
 	CHECK(!eta.update(frame, none, ask), "and never asks");
 
+	// A squad on the road may be sent back to the sector it left: the server's
+	// route goes through the next sector and home again.
+	const Sector a9{9, 1};
+	frame.end = a9;
+	frame.nowMs = 41000;
+	(void)eta.update(frame, none, ask);
+	frame.nowMs = 41201;
+	CHECK(eta.update(frame, none, ask) && ask.destinationX == 9 && ask.destinationY == 1, "the way back is asked too");
+	eta.asked(13, 5, 5, 41201);
+	auto turned = EtaAnswer(13, a9);
+	turned.request.groupsRevision = 5; turned.groupsRevision = 5;
+	turned.sectors = {}; turned.sectorCount = 3;
+	turned.sectors[0] = {9, 1, 0}; turned.sectors[1] = {10, 1, 25}; turned.sectors[2] = {9, 1, 90};
+	turned.totalMinutes = 115;
+	CHECK(!eta.update(frame, turned, ask) && eta.minutes() == 115 && eta.routeCount() == 3 &&
+		eta.route()[1] == (Sector{10, 1}) && eta.route()[2] == a9,
+		"a squad that turns round has its arrival time and its route");
+
 	// A short visit to a sector before leaving the map: stock's wait does not
 	// run off the map, and finishes at once on the way back.
 	frame.end = b10;
@@ -2378,6 +2648,27 @@ void MapEta()
 	CHECK(!eta.update(frame, none, ask) && eta.minutes() == 630, "the answer stays once the client drops it");
 	eta.asked(0, 5, 5, 60300);
 	CHECK(!eta.pending(), "a request without an id is no request");
+
+	// The way the plot has already counts, and the question starts at its end.
+	frame.start = {10, 1}; frame.wayMinutes = 45;
+	frame.end = d13; frame.offMap = false;
+	frame.nowMs = 70000;
+	CHECK(!eta.update(frame, confirmed, ask) && eta.minutes() == 45 && !eta.routeKnown(), "the box counts the way before it");
+	frame.nowMs = 70201;
+	CHECK(eta.update(frame, none, ask) && ask.fromX == 10 && ask.fromY == 1 && ask.destinationX == 13, "and asks from its end");
+	eta.asked(13, 5, 5, 70201);
+	auto onward = EtaAnswer(13, d13); onward.request.groupsRevision = 5; onward.groupsRevision = 5;
+	CHECK(!eta.update(frame, onward, ask) && eta.pending() && eta.minutes() == 45, "an answer from the squad's own sector is not this one");
+	onward.request.fromX = 10; onward.request.fromY = 1;
+	onward.totalMinutes -= onward.sectors[1].minutesFromPrevious;
+	for (std::size_t index = 1; index < onward.sectorCount; ++index) onward.sectors[index - 1] = onward.sectors[index];
+	onward.sectors[--onward.sectorCount] = {}; onward.sectors[0].minutesFromPrevious = 0;
+	CHECK(!eta.update(frame, onward, ask) && eta.minutes() == 45 + 6 * 90 && eta.route()[0] == (Sector{10, 1}), "both parts together");
+	frame.wayMinutes = 40;
+	CHECK(!eta.update(frame, onward, ask) && eta.minutes() == 40 + 6 * 90, "the way before it grows shorter as time goes on");
+	frame.end = {};
+	CHECK(!eta.update(frame, onward, ask) && eta.minutes() == 40 && !eta.routeKnown(), "without a new part only the way counts");
+	frame.start = {}; frame.wayMinutes = 0;
 	frame.sessionEpoch = 8;
 	CHECK(!eta.update(frame, confirmed, ask) && eta.minutes() == 0 && !eta.answered(), "a new session starts over");
 	frame.plotting = false;
@@ -2385,4 +2676,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }

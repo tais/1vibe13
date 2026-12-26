@@ -314,6 +314,8 @@ void EmptyDialogueQueue( );
 // operation queued on top of what somebody else still has to say.
 UINT32 DialogueQueueLength( );
 void KeepDialogueQueueHead( UINT32 kept );
+// The same, but of the rest the words stay: orders to the screen go, and no line holds the clock.
+void KeepDialogueQueueWords( UINT32 kept );
 void HandleDialogue( );
 
 // The words of an NPC's quote into the message history; FALSE when there are none.

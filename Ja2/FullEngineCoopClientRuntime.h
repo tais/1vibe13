@@ -9,6 +9,7 @@
 #include <Multiplayer/CoopCampaignAction.h>
 #include <Multiplayer/CoopCampaignHire.h>
 #include <Multiplayer/CoopInventoryProtocol.h>
+#include <Multiplayer/CoopMineFlags.h>
 #include <Multiplayer/CoopTacticalIntent.h>
 #include <Multiplayer/CoopTacticalProtocol.h>
 #include <Multiplayer/FullEngineCoopClient.h>
@@ -164,6 +165,9 @@ struct FullEngineCoopClientPresentationView
 	// The lamps that burn in the server's world, set under the same conditions.
 	// Null: the light stays as it is.
 	const CoopSession::CoopLamps* lamps = nullptr;
+	// The flags beside the mines the team has found, set under the same
+	// conditions. Null: the drawn flags stay as they are.
+	const CoopSession::CoopMineFlags* mineFlags = nullptr;
 	std::array<TacticalEntityId,
 		CoopSession::MaximumCoopTacticalAssignedActors> assignedActors{};
 	std::size_t assignedActorCount = 0;
@@ -221,6 +225,7 @@ enum class FullEngineCoopClientRuntimeError : std::uint8_t
 	ReconnectCredentialLoadFailed,
 	ReconnectCredentialRestoreFailed,
 	ReconnectCredentialStorageFailed,
+	PlayerKeyFailed,
 	TransportConnectFailed,
 	LiveServerDescriptorMismatch,
 	CampaignSyncFailed,
@@ -486,6 +491,9 @@ public:
 	// first, each stamped on arrival with FullEngineCoopClientMessageClock().
 	// Kept across reconnects within one server session; null before opening.
 	const CoopSession::CoopMessageHistory* messageHistory() const noexcept;
+	// A line stock prints for this player's own key, kept among the server's: the
+	// map's message list shows it too, and scrolls back to it.
+	bool addOwnMessage(const CoopSession::CoopMessageLine& line) noexcept;
 	// The client's own stock lines for the same lane (a refused click it
 	// answers by itself), stamped with FullEngineCoopClientMessageClock();
 	// false (nothing kept) before opening or for an empty line.

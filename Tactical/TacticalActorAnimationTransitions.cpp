@@ -390,6 +390,7 @@ bool TacticalActorAnimationTransitions::restoreSavedIdlePresentation(TacticalAct
 	if (!(gTacticalStatus.uiFlags & LOADING_SAVED_GAME) ||
 		(state != STANDING && state != CROUCHING && state != PRONE &&
 		 !TacticalActorConditions::cowersOrLiesStill(subject) &&
+		 !TacticalActorConditions::loopsInPlace(state) &&
 		 !TacticalActorRouteExecution::haltedMidStride(subject)) ||
 		subject.animationPlayback().code() >= MAX_FRAMES_PER_ANIM ||
 		subject.identity().bodyType() >= TOTALBODYTYPES ||
@@ -566,7 +567,10 @@ bool TacticalActorAnimationTransitions::initializeAnimation(TacticalActor& subje
 
 				// Check if we are going from crouched height to prone height, and adjust fast turning accordingly
 				// Make guy turn while crouched THEN go into prone
-				if ( (gAnimControl[usNewState].ubEndHeight == ANIM_PRONE && gAnimControl[subject.animationPlayback().state()].ubEndHeight == ANIM_CROUCH) && !(IsJa2TacticalCombatActive()) )
+				// Only a pose that turns: a prone medic who rises to turn to a lying patient
+				// (PRONE_UP) waited here for a turn nobody finishes, and stayed like that.
+				if ( (gAnimControl[usNewState].ubEndHeight == ANIM_PRONE && gAnimControl[subject.animationPlayback().state()].ubEndHeight == ANIM_CROUCH) && !(IsJa2TacticalCombatActive()) &&
+					(gAnimControl[subject.animationPlayback().state()].uiFlags & ANIM_TURNING) )
 				{
 					subject.animationActivity().turningUntilDone() = TRUE;
 					subject.animationIntent().pendingStance() = gAnimControl[usNewState].ubEndHeight;
@@ -771,7 +775,9 @@ bool TacticalActorAnimationTransitions::initializeAnimation(TacticalActor& subje
 
 		// Are we cowering and are trying to move, getup first...
 		//if ( gAnimControl[ usNewState ].uiFlags & ANIM_MOVING && subject.animationPlayback().state() == COWERING && gAnimControl[ usNewState ].ubEndHeight == ANIM_STAND )
-		if ( subject.animationPlayback().state() == COWERING )
+		// Told to cower on, they stay as they are: civilians have no way out of the
+		// crouch without standing up, and kept COWERING as an animation still to come.
+		if ( subject.animationPlayback().state() == COWERING && usNewState != COWERING )
 		{
 			if ( gAnimControl[usNewState].ubEndHeight == ANIM_STAND )
 			{

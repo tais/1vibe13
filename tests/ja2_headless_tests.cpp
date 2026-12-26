@@ -10586,6 +10586,51 @@ int main( int argc, char** argv )
 		       std::string( RuntimeCheckpointLoadErrorName(
 		           incompatible.checkpointError ) ) == "incompatible-runtime",
 		       "runtime save preflight exposes stable diagnostic classifications" );
+
+		// 7.3: whose merc is whose is one optional section of the same file.
+		DedicatedCoopMercOwnerSaveState owners;
+		owners.players = { DedicatedCoopSavedPlayer{ { 1 } }, DedicatedCoopSavedPlayer{ { 2 } } };
+		owners.mercs = { { 7, 1 }, { 40, 0 } };
+		const std::string ownedPath = "SavedGames/SaveGameOwned.sav";
+		const auto saveWith = [&]( const DedicatedCoopMercOwnerSaveState& state ) {
+			storage.writeAll( ownedPath, domain );
+			RuntimeSaveExecutionGuard execution =
+				BeginRuntimeSaveExecution( first, RuntimeSavePolicy::Interactive );
+			PreparedRuntimeSave save = PrepareRuntimeSave( first, execution );
+			save.mercOwnerState = state;
+			return static_cast<bool>( CommitRuntimeSave(
+				first, ownedPath, std::move( save ), execution ) );
+		};
+		const auto load = [&] {
+			RuntimeLoadExecutionGuard execution =
+				BeginRuntimeLoadExecution( first, RuntimeSavePolicy::Interactive );
+			PreparedRuntimeLoad loaded = PrepareRuntimeLoad( first, ownedPath, execution );
+			(void)execution.rollback();
+			return loaded;
+		};
+		const bool ownedSaved = saveWith( owners );
+		const PreparedRuntimeLoad owned = load();
+		std::vector<std::uint8_t> rows;
+		(void)EncodeDedicatedCoopMercOwnerSaveState( owners, rows );
+		rows.back() = 0xffu; // The last merc now belongs to a player nobody lists.
+		storage.writeAll( ownedPath, domain );
+		const bool damagedSealed = inspected.sections.size() == 2 &&
+			first.runtimeSaveContainers().seal( ownedPath, {
+				inspected.sections[0], inspected.sections[1],
+				RuntimeSaveSection{ DedicatedCoopMercOwnerSaveSection, rows } } ) ==
+				RuntimeSaveContainerSaveError::None;
+		const PreparedRuntimeLoad damaged = load();
+		CHECK( !compatible.mercOwnerState && ownedSaved && owned && owned.mercOwnerState &&
+		       owned.mercOwnerState->players == owners.players &&
+		       owned.mercOwnerState->mercs.size() == 2 &&
+		       owned.mercOwnerState->mercs[0].profile == 7 && owned.mercOwnerState->mercs[0].player == 1 &&
+		       owned.mercOwnerState->mercs[1].profile == 40 && owned.mercOwnerState->mercs[1].player == 0,
+		       "a save carries whose merc is whose, and one without it still loads" );
+		CHECK( damagedSealed && !damaged && !damaged.mercOwnerState &&
+		       damaged.containerError == RuntimeSaveContainerLoadError::MalformedContainer,
+		       "a save whose merc owners make no sense is refused as a whole" );
+		CHECK( !saveWith( DedicatedCoopMercOwnerSaveState{} ),
+		       "a table that could not be read back is never written" );
 	}
 
 	{

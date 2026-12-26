@@ -5,8 +5,8 @@
 #include <array>
 #include <optional>
 
-// Leaving a secured sector is a shared, irreversible campaign action: M (stock's
-// map key) arms the return to the map, a click on an exit grid (stairs) arms
+// Leaving a secured sector is a shared, irreversible campaign action: what time or an
+// order on the map needs arms the return to the map, a click on an exit grid (stairs) arms
 // taking it for the selected merc's group (11.5), and a click on stock's exit
 // arrow at a map edge arms leaving across that edge (1.3), and stock's Alt+A
 // arms auto-bandage (5.6, stock's "Apply first aid automatically?"); Enter or
@@ -42,6 +42,15 @@ public:
 		const CoopSession::CoopCampaignGroups* groups, std::uint64_t battle) noexcept
 	{
 		return battle && inASector(status, groups) && !status->securedSector;
+	}
+	// Alt+A pressed (not held) in a sector that is not won: handle() does
+	// nothing with it, so the player has to be told. Ask before handle().
+	bool refusedBeforeWon(Key key, const CoopSession::CoopCampaignStatus& status) const noexcept
+	{
+		return key == Key::ArmBandage && !held_[static_cast<unsigned>(key)] &&
+			CoopSession::ValidCoopCampaignStatus(status) &&
+			status.phase == CoopSession::CoopCampaignPhase::Tactical && !status.securedSector &&
+			!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id && !status.npcQuestion;
 	}
 	void synchronize(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending, std::uint64_t battle = 0) noexcept

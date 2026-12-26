@@ -68,6 +68,8 @@ void PrintSuppressionCounter( INT16 x, INT16 y, INT16 sX, INT16 sY, UINT8 data, 
 
 // Flugente: draw moving circles around a gridno. This is used to warn the player of impending explosions
 void DrawExplosionWarning( INT32 sGridno, INT8 sLevel, INT8 sDelay );
+// The same circles at one of their 120 steps, for who keeps their own time.
+void DrawExplosionWarningPhase( INT32 sGridno, INT8 sLevel, INT8 sDelay, INT32 updatecounter );
 
 // Flugente: draw a circle around a gridno
 // For now, we aren't using usColour, but that will likely change in the future

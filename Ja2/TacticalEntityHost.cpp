@@ -18,6 +18,7 @@
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
+#include "TacticalActorWeaponHandling.h"
 #include "Soldier macros.h"
 #include "Soldier Profile Constants.h"
 #include "Strategic Movement.h"
@@ -419,6 +420,9 @@ std::optional<TacticalActorSnapshot> LegacyState(
 		state.weaponMode = mode >= 0 && mode < 10 ? static_cast<std::uint8_t>(mode) : 0;
 	}
 	state.stealth = soldier.movement().stealthMode() != FALSE;
+	// Only the players' own mercs have a sight to choose.
+	if (soldier.roster().active() && soldier.roster().inSector() && soldier.roster().team() == gbPlayerNum)
+		state.sight = TacticalActorWeaponHandling::gunSight(const_cast<TacticalActor&>(soldier));
 	state.medicalService = LegacyMedicalServiceState(soldier);
 	const OBJECTTYPE& hand = soldier.inventory()[HANDPOS];
 	if (hand.exists() && hand.usItem < MAXITEMS &&

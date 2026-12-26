@@ -29,8 +29,9 @@ mkdir -m 700 ~/ja2-coop-client     # on each player's computer
 ```
 
 Start everything from the folder with the game (where `Ja2.ini` is). On a Mac, write
-`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`; on Windows, `JA2_ENGLISH.exe`.
-First the server:
+`JA2_ENGLISH.app/Contents/MacOS/JA2_ENGLISH` where these commands say `JA2_ENGLISH`; with the AppImage for Linux, write
+the name of that file. These are commands for a Mac or Linux; for a player on Windows they are
+[further down](#a-player-on-windows). First the server:
 
 ```bash
 ./JA2_ENGLISH --dedicated --dedicated-mode=coop \
@@ -43,6 +44,8 @@ First the server:
 - `--dedicated-coop-bind=0.0.0.0` lets other computers join. Leave it out when everybody plays on the same one.
 - The server opens no window. It writes what happens to its terminal, so keep that open.
 - The computer must not go to sleep. On a Mac, put `caffeinate -i` before the command.
+- Use this command once. The campaign is saved before the first player can join, so every later start, also after a
+  mistake in the command, is one that [goes on with it](#stopping-and-going-on-another-day).
 
 The server is ready once it says "admission listening", which can take a minute. Players may start earlier: the game
 then waits up to three minutes for the server. In alpha5 and older it gives up at once, so wait there. Each player
@@ -53,14 +56,74 @@ starts with the server's address:
   --coop-state-dir=$HOME/ja2-coop-client
 ```
 
-On Windows the game shows no messages in the terminal. Add `> client.log 2>&1` to the command and look in that file
-if the game does not start or closes by itself.
+No window opens before the server has answered.
+
+### A player on Windows
+
+Open the folder with the game in the Explorer, click on the address bar, type `cmd` and press Enter. In the black window
+that opens, make co-op's folder once:
+
+```bat
+mkdir "%USERPROFILE%\ja2-coop-client"
+```
+
+Then start the game, with the server's address, as one line:
+
+```bat
+JA2_ENGLISH.exe --coop-client --coop-server=192.168.1.50 "--coop-state-dir=%USERPROFILE%\ja2-coop-client"
+```
+
+If the game cannot start or go on, a box says why (in alpha6 and older it closes without a word). To read more, put
+`> client.log 2>&1` at the end of the command and look in the file `client.log`; the box does not appear then.
+
+### The port, and trying it alone
 
 The port is 60005 unless you choose another with `--dedicated-coop-port` (server) and `--coop-port` (players).
 To try it alone, start two clients on one computer, each with its own folder and `--coop-server=127.0.0.1`.
 
-The campaign begins with four mercs, already hired for a week, landing in Omerta. They are shared out between the
-players. The battle starts soon after the first player is in; whoever comes later gets a fair share of the mercs.
+### Choosing how to play
+
+A new campaign takes difficulty, traits, inventory, squad size and the rest from the server's own single-player
+settings: what stands in `ja2_sp.ini` in the game's folder, and the 1.13 features you last switched in the game or in
+`Ja2_Options.INI`. To choose differently, add any of these to the command that makes the campaign:
+
+| Option | What you can write |
+|---|---|
+| `--campaign-difficulty=` | `novice`, `experienced`, `expert`, `insane` (or the number of a mod's own level) |
+| `--campaign-extra-difficulty=` | `none`, `soft-iron-man`, `iron-man`, `extreme-iron-man` |
+| `--campaign-traits=` | `old`, `new` |
+| `--campaign-inventory=` | `old`, `new` |
+| `--campaign-attachments=` | `old`, `new` (new ones need the new inventory) |
+| `--campaign-squad-size=` | `6`, `8`, `10` |
+| `--campaign-style=` | `realistic`, `scifi` |
+| `--campaign-item-progress=` | `very-slow`, `slow`, `normal`, `fast`, `very-fast` |
+| `--campaign-bobby-ray-quality=`, `--campaign-bobby-ray-quantity=` | `normal`, `great`, `excellent`, `awesome`, or 1 to 10 |
+| `--campaign-arsenal=` | `reduced`, `tons-of-guns` |
+| `--campaign-features=` | Names with `:on` or `:off`, such as `disease:on,food:off` |
+
+The features are `new-chance-to-hit`, `drop-all`, `drop-all-damaged`, `suppression`, `drassen-counterattack`,
+`aggressive-ai`, `aggressive-ai-2`, `intel`, `prisoners`, `mine-workers`, `enemy-ambushes`, `enemy-assassins`,
+`enemy-roles`, `enemy-medics`, `enemy-officers`, `enemy-generals`, `kerberus`, `food`, `disease`, `dynamic-opinions`,
+`dynamic-dialogue`, `strategic-division`, `enemy-helicopters`, `enemy-vehicles-move`, `zombies`, `bloodcat-raids`,
+`bandit-raids`, `zombie-raids`, `militia-volunteers`, `militia-tactical-command`, `militia-strategic-command`,
+`militia-sector-equipment`, `militia-resources`, `close-combat`, `improved-interrupts`, `overheating`, `rain`,
+`lightning`, `sandstorms`, `snow`, `rebel-command` and `transport-groups`. They mean what the game's own features screen
+says. That a feature can be switched on does not say that co-op shows all of it yet (see below).
+
+The server prints the settings when it makes the campaign, and each player sees them with V. They cannot be changed
+later: a campaign keeps what it started with, also when you change the files or your own single-player settings.
+Squads of 8 or 10 need room on the server's screen setting, as in the normal game (800x600 and 1280x720).
+
+### The first team
+
+As in the normal game, the campaign begins at the laptop, with the money of its difficulty and no mercs. Both players
+hire their own first team there; whoever hires a merc owns them. Close the laptop and let time run (Space, + or the
+arrow under the map) to say that you are ready to land. Once both of you are ready, everybody lands in Omerta together,
+also when one of you is still loading the campaign: the other one waits. A player who is alone just goes, and - or Space
+takes your word back while the other one is not ready. Whoever comes later,
+even on another evening, gets a fair share of the mercs if they have none.
+
+You can stop the server before the landing and go on another day: the mercs you hired are still there.
 
 ## Stopping and going on another day
 
@@ -68,7 +131,12 @@ players. The battle starts soon after the first player is in; whoever comes late
    quiet moment in your own turn, for at most two minutes, and saves the battle.
 2. The players close their game.
 3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
-   `--campaign-seed`. The players use the same command as before.
+   `--campaign-seed`, and without the options that chose the settings. The players use the same command as before,
+   with the same folder, and everybody gets their own mercs back.
+
+Your folder says who you are. Keep it: with a new one you join as a new player, and take a share of the mercs again.
+Each player needs their own, never a copy of somebody else's: the server takes the copy for that player, and refuses it
+or puts one of the two out. Do not give yours to anybody, for whoever has it can take your place.
 
 In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
 for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.
@@ -82,20 +150,26 @@ the game.
 ## Playing together
 
 - **Each merc belongs to one player,** who gives the orders. To give a merc to the other player, select them and
-  press Alt+J. A merc you hire goes to the player with the fewest.
-- **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back.
+  press Alt+J. A merc you hire is yours.
+- **When a player drops out,** the other one gets their mercs after 45 seconds, until they are back. The same goes for
+  a player who does not come back on another day: their mercs are on loan to whoever plays.
 - **When a player only walks away,** with the game still running, the other one waits a minute at most. Then a message
   says that D lets the absent player's interrupt pass, and a click on the time controls offers to take them over.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
+- **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
+  other player hears it out. In a talk you started, it goes on for both of you.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
+- **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
+  first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
+  or whose merc it is, says where the equipment goes.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
-  To leave them behind, choose Unescort in the menu on their assignment on the map.
+  To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
@@ -110,6 +184,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 |---|---|
 | Move | Click a tile. In a turn-based battle, click twice. |
 | Shoot, hit, throw, first aid | Point at an enemy, or right-click for the action cursor of the item in hand, then click |
+| Use a tool, a bomb, a can, handcuffs... | Take it in the hand, right-click for its cursor, then click the tile or the person. The merc walks there; a bomb's delay or frequency is asked first |
+| Take a head or clothes off a body | A knife in the hand, right-click for its cursor, then click the body |
 | Aim longer | Right-click while the cursor is on the target (turn-based) |
 | Next merc | Space, or the mouse wheel |
 | Stand, crouch, lie down | S, C, P |
@@ -117,13 +193,30 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| The menu of ways to move and act | Hold the right button on the ground for a moment |
+| Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
+| Give a merc other work | Hold the right button on them, in a sector you won |
+| What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
-| Open a door or a crate, talk, pick up | Click it; a locked one brings up the game's lock menu |
+| Move the view on the radar | Click it, or drag with the left button down |
+| See the whole sector | Insert, or a right-click on the radar. Click a place to go there |
+| Take the message lines away | F12; Ctrl+F12 also takes those that wait |
+| Open a door or a crate, throw a switch, talk, pick up | Click it; a locked one brings up the game's lock menu |
+| Disarm a mine | Click its blue flag. The merc walks up to it and the game's menu asks what to do |
 | Inventory | \` or a right-click on the merc's portrait |
+| Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
+| Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
+| Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
+| Reload Madlab's robot | Stand beside it, click ammunition in the inventory, then the robot |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
-| Bandage everyone after a battle | Alt+A |
+| Bandage everyone, once the sector is won | Alt+A |
+| Skills: radio, spying, disguise, spotter, focus, drag, water | A, or Alt+right-click on the tile it is about |
+| Show cover, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+C and Alt+V for traps |
+| Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
+| Break the window just ahead with a crowbar, or drag what is there | \\ |
+| Load the robot, or give it a part | In the inventory, take the item and click the robot |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs. The game's menu asks: this merc alone or the whole squad, and whether to go there at once |
@@ -138,16 +231,22 @@ wait.
 |---|---|
 | Travel | Click the squad's sector, then the destination twice |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
+| Before a battle | The panel's buttons, or E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire a merc | The Laptop button (A.I.M. only) |
+| The campaign's difficulty and settings | V, here and in a sector |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
+| Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| What you know of a sector | Right-click it |
+| Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
 
 ## What is not there yet
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight).
   A retreat leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter.
+- **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.
@@ -155,17 +254,18 @@ wait.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
   sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
-- **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.
 
 ## When something goes wrong
 
 - **A player cannot join:** compare the release and the game files first, then the address, the port and the
   computer's firewall.
-- **"The server has other game files":** the terminal of the player who was refused lists the game files by folder,
-  with a short check for each. The server's terminal showed such a list when it started. Read them to each other:
-  where the check of a folder differs, a file in it is different, missing or extra. Hidden files that the computer
-  puts into folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, and names that start with `._`) do not count.
+- **"The server has other game files":** the terminal of the player who was refused (on Windows the file `client.log`,
+  see [above](#a-player-on-windows)) lists the game files by folder, with a short check for each. The server's terminal
+  showed such a list when it started. Read them to each other: where the check of a folder differs, a file in it is
+  different, missing or extra. Hidden files that the computer puts into folders by itself (`.DS_Store`, `Thumbs.db`,
+  `desktop.ini`, `.directory`, and names that start with `._`) do not count. In alpha6 and older `.directory`, which
+  KDE's file manager on Linux makes, does count: delete it before you start a campaign.
 - **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
   manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
   has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
@@ -173,9 +273,24 @@ wait.
 - **The server will not go on with a campaign ("incompatible campaign manifest"):** a campaign needs the game files
   it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
   started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
-  and do not open those folders in the Finder. Campaigns started with a newer release do not have this.
+  and do not open those folders in the Finder. A campaign started in alpha6 needs only a `.directory` that was there: keep
+  it, and delete the other hidden files if the server refuses. Campaigns started with a newer release do not have this.
+- **The server says that the campaign already exists** ("create profile not empty" in alpha6 and older): nothing is
+  lost. Use `--campaign-action=resume` in place of `--campaign-action=new` and `--campaign-seed`.
+- **The server ends with "listener transport start failed":** the port is taken, perhaps by a server that still runs, or
+  the address after `--dedicated-coop-bind` is not one of this computer. For another port, use `--dedicated-coop-port`
+  on the server and `--coop-port` for the players. The campaign has been saved by then: go on with it as above. In
+  alpha6 and older a Linux computer with IPv6 switched off says this too: give its own address in place of `0.0.0.0`.
+- **On Linux, "Could not initialize library [ Data/BigItems.slf ]"** (alpha6 and older): the file is there, but its
+  name is spelled `Bigitems.slf`. Rename it to `BigItems.slf`; do not make a copy.
+- **"It must be a full path":** the folder for co-op's files was not understood. `$HOME` works in the terminal of a Mac or
+  Linux, `%USERPROFILE%` in the Command Prompt of Windows, and `~` in neither place inside these commands.
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).
+- **"This player is already in the game":** another game is running with the same co-op folder, or with a copy of it.
+  Give every player a folder of their own.
+- **"Player key unavailable":** the file `client-player-key.bin` in your co-op folder is damaged or readable by others.
+  Put a copy of it back if you have one. Without it you can only join as a new player: delete the file and start again.
 - **Something hangs or looks wrong:** note the time and what you did last, and copy the last 40 lines of the
   server's terminal. Report it on [GitHub](https://github.com/tais/1vibe13/issues).

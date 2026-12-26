@@ -31,6 +31,9 @@
 #include "Tactical/Grid Direction.h"
 #include "TacticalActorSkills.h"
 
+#include <set>
+#include <utility>
+
 
 //*******	Local Defines **************************************************
 
@@ -1815,4 +1818,163 @@ void CalculateWeapondata()
 	{
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
+}
+
+
+// ----------------------------- the same for somebody else's screen ----------------------------------------
+
+UINT8 OverlayColour( INT8 bOverlayType )
+{
+	return static_cast<UINT8>(GetOverlayIndex( bOverlayType ) - SPECIALTILE_COVER_1 + 1);
+}
+
+static BOOLEAN CanStandForOverlay( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof )
+{
+	return (!fRoof || FlatRoofAboveGridNo( sGridNo )) && NewOKDestination( pSoldier, sGridNo, FALSE, (INT8)fRoof );
+}
+
+static void CollectTrapTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::vector<OVERLAY_TILE>& tiles )
+{
+	const BOOLEAN fDetect = (ubMode == MINES_DRAW_DETECT_ENEMY);
+	if ( fDetect && FindMetalDetectorInHand( pSoldier ) == NO_SLOT )
+		return;
+
+	// DetermineMineDisplayInTile looks at the mode of this machine's own screen
+	const COVER_DRAW_MODE ubOwnMode = gubDrawMode;
+	gubDrawMode = ubMode;
+	std::set<std::pair<INT32, UINT8> > seen;
+	for ( UINT32 i = 0; i < guiNumWorldBombs; ++i )
+	{
+		if ( !gWorldBombs[i].fExists || gWorldBombs[i].iItemIndex < 0 || (size_t)gWorldBombs[i].iItemIndex >= gWorldItems.size() )
+			continue;
+		const INT32 sGridNo = gWorldItems[gWorldBombs[i].iItemIndex].sGridNo;
+		const UINT8 ubLevel = gWorldItems[gWorldBombs[i].iItemIndex].ubLevel;
+		if ( TileIsOutOfBounds( sGridNo ) || ubLevel > 1 || !seen.insert( std::make_pair( sGridNo, ubLevel ) ).second )
+			continue;
+		if ( (fDetect && PythSpacesAway( pSoldier->position().gridNo(), sGridNo ) > 4) || !CanStandForOverlay( pSoldier, sGridNo, ubLevel ) )
+			continue;
+		OVERLAY_TILE tile = { sGridNo, ubLevel, INVALID_COVER };
+		DetermineMineDisplayInTile( sGridNo, ubLevel, tile.bOverlayType, fDetect );
+		if ( tile.bOverlayType != INVALID_COVER )
+			tiles.push_back( tile );
+	}
+	gubDrawMode = ubOwnMode;
+}
+
+static void CollectTracks( TacticalActor* pSoldier, std::vector<OVERLAY_TILE>& tiles )
+{
+	// what CalculateTrackerRange does with the tiles of the screen
+	const FLOAT trackerskill = (FLOAT)(NUM_SKILL_TRAITS( pSoldier, SURVIVAL_NT ) * gSkillTraitValues.usSVTrackerAbility + TacticalActorModifiers::backgroundValue( *pSoldier, BG_TRACKER_ABILITY )) / 100.0f;
+	if ( trackerskill < 0.01f )
+		return;
+
+	std::vector<OVERLAY_TILE> around;
+	CollectCoverTiles( pSoldier, (INT16)(gSkillTraitValues.usSVTrackerMaxRange * trackerskill), around );
+	for ( OVERLAY_TILE& tile : around )
+	{
+		const auto terrain = GetTerrainType( tile.sGridNo );
+		if ( ((!tile.fRoof && terrain == PAVED_ROAD) || terrain == FLAT_FLOOR) || TERRAIN_IS_WATER( terrain ) )
+			continue;
+		const MAP_ELEMENT& element = GetMapElement( tile.sGridNo );
+		if ( element.ubBloodInfo )
+			tile.bOverlayType = TRACKS_BLOOD;
+		else if ( !tile.fRoof && element.ubSmellInfo )
+			tile.bOverlayType = element.ubSmellInfo < 10 ? TRACKS_VERYOLD : element.ubSmellInfo < 20 ? TRACKS_OLD : TRACKS_RECENT;
+		if ( tile.bOverlayType != INVALID_COVER && CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) &&
+			CanSoldierSeeFloor( pSoldier, tile.sGridNo, (INT8)tile.fRoof ) )
+			tiles.push_back( tile );
+	}
+}
+
+void CollectOverlayTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::vector<OVERLAY_TILE>& tiles )
+{
+	tiles.clear();
+	if ( !pSoldier || !pSoldier->roster().inSector() || TileIsOutOfBounds( pSoldier->position().gridNo() ) )
+		return;
+
+	if ( ubMode >= MINES_DRAW_DETECT_ENEMY && ubMode <= MINES_DRAW_NET_D )
+		CollectTrapTiles( pSoldier, ubMode, tiles );
+	else if ( ubMode == DRAW_MODE_TRACKER_SMELL )
+		CollectTracks( pSoldier, tiles );
+	else if ( ubMode == DRAW_MODE_FORTIFY )
+	{
+		for ( const auto& node : GetAllForticationGridNo() )
+		{
+			const OVERLAY_TILE tile = { node.first, node.second.second != 0, (INT8)node.second.first };
+			if ( !TileIsOutOfBounds( tile.sGridNo ) )
+				tiles.push_back( tile );
+		}
+	}
+}
+
+void CollectCoverTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles )
+{
+	tiles.clear();
+	const INT32 sCentre = pSoldier->position().gridNo();
+	if ( TileIsOutOfBounds( sCentre ) || sRange < 0 )
+		return;
+
+	const INT32 iColumn = sCentre % WORLD_COLS, iRow = sCentre / WORLD_COLS;
+	for ( INT32 y = max( 0, iRow - sRange ); y <= min( WORLD_ROWS - 1, iRow + sRange ); ++y )
+	{
+		for ( INT32 x = max( 0, iColumn - sRange ); x <= min( WORLD_COLS - 1, iColumn + sRange ); ++x )
+		{
+			const INT32 sGridNo = y * WORLD_COLS + x;
+			if ( TileIsOutOfBounds( sGridNo ) || PythSpacesAway( sCentre, sGridNo ) > sRange )
+				continue;
+			tiles.push_back( { sGridNo, FALSE, INVALID_COVER } );
+			if ( FlatRoofAboveGridNo( sGridNo ) )
+				tiles.push_back( { sGridNo, TRUE, INVALID_COVER } );
+		}
+	}
+}
+
+size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() )
+{
+	// the enemies everybody sees now, as in CalculateCoverFromEnemies
+	std::vector<TacticalActor*> opponents;
+	for ( UINT32 i = 0; ubMode == COVER_DRAW_ENEMY_VIEW && i < Ja2ActiveTacticalActorSlotCount(); ++i )
+	{
+		TacticalActor* pOpponent = ResolveJa2ActiveTacticalActorSlot( i );
+		if ( !pOpponent || pOpponent->vitals().health() < OKLIFE || CONSIDERED_NEUTRAL( pSoldier, pOpponent ) ||
+			pSoldier->roster().side() == pOpponent->roster().side() )
+			continue;
+		if ( pSoldier->awareness().opponentKnowledge()[pOpponent->identity().id()] == SEEN_CURRENTLY ||
+			gbPublicOpplist[OUR_TEAM][pOpponent->identity().id()] == SEEN_CURRENTLY )
+			opponents.push_back( pOpponent );
+	}
+
+	const INT8 bStealth = GetStealth( pSoldier );
+	const INT8 bLBESight = GetSightAdjustmentBasedOnLBE( pSoldier );
+	size_t i = uiFirst;
+	for ( ; i < tiles.size() && fGoOn(); ++i )
+	{
+		OVERLAY_TILE& tile = tiles[i];
+		tile.bOverlayType = INVALID_COVER;
+		if ( !CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) )
+			continue;
+		tile.bOverlayType = MAX_COVER;
+		if ( ubMode == COVER_DRAW_MERC_VIEW )
+		{
+			CalculateCoverFromSoldier( pSoldier, tile.sGridNo, tile.fRoof, tile.bOverlayType );
+			tile.bOverlayType = MAX_SEE - tile.bOverlayType;
+			continue;
+		}
+		for ( size_t j = 0; j < opponents.size() && tile.bOverlayType != NO_COVER; ++j )
+			CalculateCoverFromEnemySoldier( opponents[j], tile.sGridNo, tile.fRoof, tile.bOverlayType, pSoldier,
+				TacticalActorConditions::isCowering( *opponents[j] ), GetPercentTunnelVision( opponents[j] ), bStealth, bLBESight );
+	}
+	return i;
+}
+
+void PutOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
+{
+	if ( ubColour >= 1 && ubColour <= 5 && !TileIsOutOfBounds( sGridNo ) )
+		AddCoverObjectToWorld( sGridNo, (UINT16)(SPECIALTILE_COVER_1 + ubColour - 1), fRoof, NightTime() );
+}
+
+void TakeOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
+{
+	if ( ubColour >= 1 && ubColour <= 5 && !TileIsOutOfBounds( sGridNo ) )
+		RemoveCoverObjectFromWorld( sGridNo, (UINT16)(SPECIALTILE_COVER_1 + ubColour - 1), fRoof );
 }

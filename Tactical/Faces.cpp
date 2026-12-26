@@ -25,6 +25,7 @@
 	#include "video.h"
 	#include "vobject_blitters.h"
 	#include "faces.h"
+	#include "SpokenLineObserver.h"
 	#include "Overhead.h"
 	#include "GAP.H"
 	#include "Soldier Profile.h"
@@ -616,6 +617,7 @@ void DeleteFace( INT32 iFaceIndex )
 		// Call dialogue handler function
 		pFace->fTalking = FALSE;
 
+		SpokenLineEnded( iFaceIndex, TRUE );
 		HandleDialogueEnd( pFace );
 	}
 
@@ -1409,6 +1411,7 @@ void HandleTalkingAutoFace( INT32 iFaceIndex )
 						}
 
 						// Call dialogue handler function
+						SpokenLineEnded( iFaceIndex, FALSE );
 						HandleDialogueEnd( pFace );
 					}
 			}
@@ -3256,7 +3259,8 @@ BOOLEAN SetFaceTalking( INT32 iFaceIndex, CHAR8 *zSoundFile, STR16 zTextString,
 	}
 #endif
 	// Play sample
-	if( gGameSettings.fOptions[ TOPTION_SPEECH ] )
+	const UINT32 uiElsewhere = VoicesPlayElsewhere() ? NoteVoiceElsewhere( zSoundFile, TRUE ) : 0;
+	if( gGameSettings.fOptions[ TOPTION_SPEECH ] && !VoicesPlayElsewhere() )
 		pFace->uiSoundID = PlayJA2GapSample( zSoundFile, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN, &(pFace->GapList ) );
 	else
 		pFace->uiSoundID = SOUND_ERROR;
@@ -3274,7 +3278,7 @@ BOOLEAN SetFaceTalking( INT32 iFaceIndex, CHAR8 *zSoundFile, STR16 zTextString,
 		// Set delay based on sound...
 		pFace->uiTalkingTimer = pFace->uiTalkingFromVeryBeginningTimer = GetJA2Clock( );
 
-		pFace->uiTalkingDuration = FindDelayForString( zTextString );
+		pFace->uiTalkingDuration = uiElsewhere ? uiElsewhere : FindDelayForString( zTextString );
 	}
 
 	return( TRUE );
@@ -3312,7 +3316,12 @@ BOOLEAN SetFaceTalkingMultipleSounds( INT32 iFaceIndex, CHAR8 zSoundFiles[][64],
 	}
 
 	// Play sample
-	if( gGameSettings.fOptions[ TOPTION_SPEECH ] )
+	UINT32 uiElsewhere = VoicesPlayElsewhere() ? NoteVoiceElsewhere( NULL, TRUE ) : 0;
+	for( UINT8 i = 0; i < ubSoundsCount && VoicesPlayElsewhere(); i++ )
+	{
+		uiElsewhere = NoteVoiceElsewhere( zExistingSoundFiles[i], FALSE );
+	}
+	if( gGameSettings.fOptions[ TOPTION_SPEECH ] && !VoicesPlayElsewhere() )
 		pFace->uiSoundID = PlayJA2MultipleGapSample( zExistingSoundFiles, ubSoundsCount, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN, &(pFace->GapList ) );
 	else
 		pFace->uiSoundID = SOUND_ERROR;
@@ -3330,7 +3339,7 @@ BOOLEAN SetFaceTalkingMultipleSounds( INT32 iFaceIndex, CHAR8 zSoundFiles[][64],
 		// Set delay based on sound...
 		pFace->uiTalkingTimer = pFace->uiTalkingFromVeryBeginningTimer = GetJA2Clock( );
 
-		pFace->uiTalkingDuration = FindDelayForString( zTextString );
+		pFace->uiTalkingDuration = uiElsewhere ? uiElsewhere : FindDelayForString( zTextString );
 	}
 
 	return( TRUE );
@@ -3400,6 +3409,7 @@ void InternalShutupaYoFace( INT32 iFaceIndex, BOOLEAN fForce )
 		pFace->fTalking = FALSE;
 
 		// Call dialogue handler function
+		SpokenLineEnded( iFaceIndex, fForce );
 		HandleDialogueEnd( pFace );
 
 		pFace->fTalking = FALSE;
@@ -3450,7 +3460,7 @@ void SetupFinalTalkingDelay( FACETYPE *pFace )
 	}
 
 	// Setup flag to wait for advance ( because we have no text! )
-	if ( gGameSettings.fOptions[ TOPTION_KEY_ADVANCE_SPEECH ] && ( pFace->uiFlags & FACE_POTENTIAL_KEYWAIT ) )
+	if ( gGameSettings.fOptions[ TOPTION_KEY_ADVANCE_SPEECH ] && ( pFace->uiFlags & FACE_POTENTIAL_KEYWAIT ) && !VoicesPlayElsewhere() )
 	{
 
 		// Check if we have had valid speech!

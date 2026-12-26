@@ -27,12 +27,11 @@
 #include "ai.h"
 #include "AIInternals.h"
 #include "opplist.h"
+#include "SoldierTooltips.h"
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
 class TacticalActor;
-
-#define TOOLTIP_TEXT_SIZE 4096
 
 struct MOUSETT
 {
@@ -80,39 +79,22 @@ void DrawMouseTooltip(void);
 
 #define MAX(a, b) (a > b ? a : b)
 
-void SoldierTooltip( TacticalActor* pSoldier )
+BOOLEAN WriteSoldierTooltip( TacticalActor* pSoldier, TacticalActor* selectedSoldier, TacticalActor* targetSoldier,
+	INT32 usSoldierGridNo, BOOLEAN fAiInfo, CHAR16 (&pStrInfo)[ TOOLTIP_WORK_SIZE ] )
 {
-	if(!pSoldier)
-		return;
+	if ( !pSoldier || !selectedSoldier || !targetSoldier )
+		return FALSE;
 
 	// WANNE: No tooltips on bloodcats, bugs, tanks, robots
 	// sevenfm: allow tooltip in debug mode
 	if (gGameExternalOptions.ubSoldierTooltipDetailLevel < 4 &&
 		(CREATURE_OR_BLOODCAT( pSoldier ) || ARMED_VEHICLE( pSoldier ) || AM_A_ROBOT( pSoldier) || ENEMYROBOT( pSoldier )))
 	{
-		return;
+		return FALSE;
 	}
 
-	SGPRect		aRect;
-	extern void GetSoldierScreenRect(TacticalActor*,SGPRect*);
-	GetSoldierScreenRect( pSoldier,	&aRect );
-	INT16		a1,a2;
-	BOOLEAN		fDrawTooltip = FALSE;
-
-	// sevenfm: do not show tooltip if ALT is pressed for adding autofire bullets
-	// EDIT: commented this out because with default autofire bullets> 1 it will confuse players
-	//TacticalActor *pShooter;
-	//GetSoldier( &pShooter, gusSelectedSoldier );
-	//if(gfUICtHBar && pShooter && pShooter->fireControl().autofireShots() > 1)
-	//	return;
-
-	if ( gfKeyState[ALT] && pSoldier &&
-		IsPointInScreenRectWithRelative( gusMouseXPos, gusMouseYPos, &aRect, &a1, &a2 ) )
 	{
-		MOUSETT		*pRegion = &mouseTT;
-		CHAR16		pStrInfo[ sizeof( pRegion->FastHelpText ) ];
 		int			iNVG = 0;
-		INT32		usSoldierGridNo;
 		BOOLEAN		fDisplayBigSlotItem	= FALSE;
 		BOOLEAN		fMercIsUsingScope	= FALSE;
 		UINT16		iCarriedRL = 0;
@@ -120,38 +102,17 @@ void SoldierTooltip( TacticalActor* pSoldier )
 		UINT8		ubTooltipDetailLevel = gGameExternalOptions.ubSoldierTooltipDetailLevel;
 		UINT32		uiMaxTooltipDistance = gGameExternalOptions.ubStraightSightRange;
 
-		fDrawTooltip = TRUE;
-
-		// get the gridno the cursor is at
-		GetMouseMapPos( &usSoldierGridNo );
-
 		// get the distance to enemy's tile from the selected merc
-		if ( gusSelectedSoldier != NOBODY && gusUIFullTargetID != NOBODY )
-		{
-			TacticalActor* selectedSoldier =
-				GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
-			TacticalActor* targetSoldier =
-				GetJa2SoldierRepository().resolve(gusUIFullTargetID.i);
-			//CHRISL: Changed the second parameter to use the same information as the 'F' hotkey uses.
-			//iRangeToTarget = GetRangeInCellCoordsFromGridNoDiff( gusSelectedSoldier->sGridNo, sSoldierGridNo ) / 10;
-			iRangeToTarget = GetRangeInCellCoordsFromGridNoDiff(
-				selectedSoldier->position().gridNo(),
-				targetSoldier->position().gridNo()) / 10;
-		}
-		// WANNE: If we want to show the tooltip of milita and no merc is present in the sector
-		else
-		{
-			return;
-		}
+		//CHRISL: Changed the second parameter to use the same information as the 'F' hotkey uses.
+		//iRangeToTarget = GetRangeInCellCoordsFromGridNoDiff( gusSelectedSoldier->sGridNo, sSoldierGridNo ) / 10;
+		iRangeToTarget = GetRangeInCellCoordsFromGridNoDiff(
+			selectedSoldier->position().gridNo(),
+			targetSoldier->position().gridNo()) / 10;
 
 		//SCORE: If UDT range, we work it out as half actual LOS
 		// SANDRO - don't use this if detail set to debug!
 		if ( gGameExternalOptions.gfAllowUDTRange && gGameExternalOptions.ubSoldierTooltipDetailLevel != DL_Debug && !(gTacticalStatus.uiFlags & SHOW_ALL_MERCS) )
 		{
-			TacticalActor* selectedSoldier =
-				GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
-			TacticalActor* targetSoldier =
-				GetJa2SoldierRepository().resolve(gusUIFullTargetID.i);
 			uiMaxTooltipDistance = (UINT32)( TacticalActorVisibility::maximumDistance(*selectedSoldier, targetSoldier->position().gridNo(), 0, CALC_FROM_WANTED_DIR) * (gGameExternalOptions.ubUDTModifier));
 			uiMaxTooltipDistance /= 100;
 		}
@@ -159,8 +120,6 @@ void SoldierTooltip( TacticalActor* pSoldier )
 		// SANDRO - don't use this if detail set to debug!
 		else if ( gGameExternalOptions.fEnableDynamicSoldierTooltips && gGameExternalOptions.ubSoldierTooltipDetailLevel != DL_Debug && !(gTacticalStatus.uiFlags & SHOW_ALL_MERCS) )
 		{
-			TacticalActor* selectedSoldier =
-				GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
 			OBJECTTYPE* pObject = &(selectedSoldier->inventory()[HANDPOS]);
 			for (attachmentList::iterator iter = (*pObject)[0]->attachments.begin(); iter != (*pObject)[0]->attachments.end(); ++iter) {
 				if ( Item[iter->usItem].visionrangebonus > 0 && iter->exists())
@@ -182,8 +141,6 @@ void SoldierTooltip( TacticalActor* pSoldier )
 		//If we're using original settings and no scope, we do this
 		if (gGameExternalOptions.fEnableDynamicSoldierTooltips && fMercIsUsingScope == 0 && !gGameExternalOptions.gfAllowUDTRange)
 		{
-			TacticalActor* selectedSoldier =
-				GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
 			// add 10% to max tooltip viewing distance per level of the merc
 			// sevenfm: fixed incorrect integer calculation
 			uiMaxTooltipDistance = (INT32)( uiMaxTooltipDistance * ( 1 + ( (FLOAT)( EffectiveExpLevel( selectedSoldier ) ) / 10.0 ) ) ); // SANDRO - changed to effective level calc
@@ -219,7 +176,7 @@ void SoldierTooltip( TacticalActor* pSoldier )
 			}
 			else
 			{
-				return;
+				return FALSE;
 			}
 
 		}
@@ -239,14 +196,14 @@ void SoldierTooltip( TacticalActor* pSoldier )
 				{
 					// beyond visual range, do not display tooltip if player has not chosen full or debug details
 					if ( ubTooltipDetailLevel < DL_Full )
-						return;
+						return FALSE;
 				}
 		}
 		
 		swprintf(pStrInfo, L"");
 
 		// sevenfm: AI tooltip
-		if (gGameExternalOptions.fEnableSoldierTooltipDebugAI)
+		if (fAiInfo && gGameExternalOptions.fEnableSoldierTooltipDebugAI)
 		{
 			swprintf(pStrInfo, L"%s|[ |A|I |Info |]\n", pStrInfo);
 			swprintf(pStrInfo, L"%s|Alert |Status: %s\n", pStrInfo, gStrAlertStatus[pSoldier->aiBehavior().alertStatus()]);
@@ -338,14 +295,10 @@ void SoldierTooltip( TacticalActor* pSoldier )
 		// WANNE: Check if enemy soldier is in line of sight but only if player has not chosen debug details
 		if ( ubTooltipDetailLevel < DL_Full)
 		{
-			// Get the current selected merc
-			TacticalActor* pMerc =
-				GetJa2SoldierRepository().resolve(gusSelectedSoldier.i);
-
-			if ( pMerc->awareness().opponentKnowledge()[pSoldier->identity().id()] != SEEN_CURRENTLY )
+			if ( selectedSoldier->awareness().opponentKnowledge()[pSoldier->identity().id()] != SEEN_CURRENTLY )
 			{
 				// We do not see the enemy. Return and do not display the tooltip.
-				return;
+				return FALSE;
 			}
 		}
 		
@@ -648,22 +601,62 @@ void SoldierTooltip( TacticalActor* pSoldier )
 			}
 		}
 		// large objects in big inventory slots info code block end
+	}
+	return TRUE;
+} // WriteSoldierTooltip
 
-		pRegion->iX = gusMouseXPos;
-		pRegion->iY = gusMouseYPos;
+
+void SoldierTooltip( TacticalActor* pSoldier )
+{
+	if(!pSoldier)
+		return;
+
+	SGPRect		aRect;
+	extern void GetSoldierScreenRect(TacticalActor*,SGPRect*);
+	GetSoldierScreenRect( pSoldier,	&aRect );
+	INT16		a1,a2;
+
+	// sevenfm: do not show tooltip if ALT is pressed for adding autofire bullets
+	// EDIT: commented this out because with default autofire bullets> 1 it will confuse players
+	//TacticalActor *pShooter;
+	//GetSoldier( &pShooter, gusSelectedSoldier );
+	//if(gfUICtHBar && pShooter && pShooter->fireControl().autofireShots() > 1)
+	//	return;
+
+	if ( gfKeyState[ALT] &&
+		IsPointInScreenRectWithRelative( gusMouseXPos, gusMouseYPos, &aRect, &a1, &a2 ) )
+	{
+		CHAR16		pStrInfo[ TOOLTIP_WORK_SIZE ];
+		INT32		usSoldierGridNo;
+
+		// get the gridno the cursor is at
+		GetMouseMapPos( &usSoldierGridNo );
+
+		// WANNE: If we want to show the tooltip of milita and no merc is present in the sector
+		if ( gusSelectedSoldier == NOBODY || gusUIFullTargetID == NOBODY )
+			return;
+
+		if ( WriteSoldierTooltip( pSoldier, GetJa2SoldierRepository().resolve(gusSelectedSoldier.i),
+				GetJa2SoldierRepository().resolve(gusUIFullTargetID.i), usSoldierGridNo, TRUE, pStrInfo ) )
+		{
+			DrawSoldierTooltip( pStrInfo );
+			SetRenderFlags( RENDER_FLAG_FULL );
+		}
+	}
+} // SoldierTooltip(TacticalActor* pSoldier)
+
+
+void DrawSoldierTooltip( const CHAR16* pStrInfo )
+{
+	mouseTT.iX = gusMouseXPos;
+	mouseTT.iY = gusMouseYPos;
 
 //		if ( gGameExternalOptions.ubSoldierTooltipDetailLevel == DL_Debug )
 //			swprintf( pRegion->FastHelpText, L"%s\n|String |Length|: %d", pStrInfo, wcslen(pStrInfo) );
 //		else
-			wcsncpy( pRegion->FastHelpText, pStrInfo, TOOLTIP_TEXT_SIZE - 1 ); pRegion->FastHelpText[TOOLTIP_TEXT_SIZE - 1] = L'\0';
-	}
-
-	if ( gfKeyState[ ALT ] && fDrawTooltip )
-	{
-		DrawMouseTooltip();
-		SetRenderFlags( RENDER_FLAG_FULL );
-	}
-} // SoldierTooltip(TacticalActor* pSoldier)
+		wcsncpy( mouseTT.FastHelpText, pStrInfo, TOOLTIP_TEXT_SIZE - 1 ); mouseTT.FastHelpText[TOOLTIP_TEXT_SIZE - 1] = L'\0';
+	DrawMouseTooltip();
+}
 
 
 void DisplayWeaponInfo( TacticalActor* pSoldier, CHAR16* pStrInfo, UINT8 ubSlot, UINT8 ubTooltipDetailLevel )
@@ -674,7 +667,7 @@ void DisplayWeaponInfo( TacticalActor* pSoldier, CHAR16* pStrInfo, UINT8 ubSlot,
 	if ( ubTooltipDetailLevel >= DL_Full )
 	{
 		// display exact weapon model
-		sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo,
+		sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo,
 			WeaponInHand( pSoldier ) ? ItemNames[ pSoldier->inventory()[ubSlot].usItem ] : gzTooltipStrings[STR_TT_NO_WEAPON] );
 
 #ifdef ENCYCLOPEDIA_WORKS
@@ -691,32 +684,32 @@ void DisplayWeaponInfo( TacticalActor* pSoldier, CHAR16* pStrInfo, UINT8 ubSlot,
 			switch( Weapon[pSoldier->inventory()[ubSlot].usItem].ubWeaponClass )
 			{
 				case HANDGUNCLASS:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_HANDGUN] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_HANDGUN] );
 					break;
 				case SMGCLASS:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_SMG] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_SMG] );
 					break;
 				case RIFLECLASS:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_RIFLE] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_RIFLE] );
 					break;
 				case MGCLASS:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_MG] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_MG] );
 					break;
 				case SHOTGUNCLASS:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_SHOTGUN] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_SHOTGUN] );
 					break;
 				case KNIFECLASS:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_KNIFE] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_KNIFE] );
 					break;
 				default:
-					sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_HEAVY_WEAPON] );
+					sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo, gzTooltipStrings[STR_TT_HEAVY_WEAPON] );
 					break;
 			}
 		}
 		else
 		{
 			// display general weapon type
-			sgp_swprintf( pStrInfo, 256, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo,
+			sgp_swprintf( pStrInfo, TOOLTIP_WORK_SIZE, gzTooltipStrings[STR_TT_CAT_WEAPON], pStrInfo,
 				WeaponInHand( pSoldier) ? WeaponType[Weapon[pSoldier->inventory()[ubSlot].usItem].ubWeaponType] : gzTooltipStrings[STR_TT_NO_WEAPON] );
 		}
 	}

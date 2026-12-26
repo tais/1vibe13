@@ -37,6 +37,16 @@ enum class FullEngineCoopReconnectCredentialLoadResult : std::uint8_t
 	StorageFailure
 };
 
+enum class FullEngineCoopPlayerKeyResult : std::uint8_t
+{
+	Ready,
+	InvalidState,
+	CorruptRecord,
+	UnsafeStorage,
+	RandomSourceFailure,
+	StorageFailure
+};
+
 // Owns the passive client's private checkpoint workspace and its exclusive
 // process lease. prepare() runs before VFS discovery. After exact outer
 // campaign-identity validation it atomically quarantines any nonempty prior
@@ -79,6 +89,13 @@ public:
 	// Only a verified server-epoch rollover may restore the first-admission
 	// Missing state. Retirement itself never uses this operation.
 	bool eraseStaleReconnectCredential() noexcept;
+
+	// This player's key for this campaign, made with `random` the first time and
+	// kept next to the credential, which it outlives: a server restart ends
+	// every credential, but the key brings a player their own mercs again. A
+	// damaged key is refused rather than replaced, for a new one is a new player.
+	FullEngineCoopPlayerKeyResult loadOrCreatePlayerKey(PlayerKey& key,
+		bool (*random)(std::uint8_t* bytes, std::size_t size) noexcept) noexcept;
 
 	FullEngineCoopCampaignScratchBeginResult begin(
 		const CoopCampaignSyncMetadata& metadata) noexcept override;

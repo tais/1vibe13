@@ -589,12 +589,29 @@ void DrawExplosionWarning( INT32 sGridno, INT8 sLevel, INT8 sDelay )
 	if ( sDelay <= 0 )
 		return;
 
+	static INT32			uiTimeOfLastUpdate = 0;	
+	static INT32			updatecounter = 0;
+
+	if ( (GetJA2Clock( ) - uiTimeOfLastUpdate) > 30 )
+	{
+		uiTimeOfLastUpdate = GetJA2Clock( );
+
+		if ( ++updatecounter >= 120 )
+			updatecounter = 0;
+	}
+
+	DrawExplosionWarningPhase( sGridno, sLevel, sDelay, updatecounter );
+}
+
+void DrawExplosionWarningPhase( INT32 sGridno, INT8 sLevel, INT8 sDelay, INT32 updatecounter )
+{
+	if ( TileIsOutOfBounds( sGridno ) || sDelay <= 0 || sDelay > 120 )
+		return;
+
 	UINT32					uiDestPitchBYTES;
 	UINT8*					pDestBuf;
 	INT32					iBack = -1;
 	INT16					periods = 120 / sDelay;
-	static INT32			uiTimeOfLastUpdate = 0;	
-	static INT32			updatecounter = 0;
 	INT16					sScreenX, sScreenY;
 		
 	// Get screen pos of gridno......
@@ -603,14 +620,6 @@ void DrawExplosionWarning( INT32 sGridno, INT8 sLevel, INT8 sDelay )
 	// ATE: If we are on a higher interface level, substract....
 	if ( sLevel == 1 )
 		sScreenY -= 50;
-		
-	if ( (GetJA2Clock( ) - uiTimeOfLastUpdate) > 30 )
-	{
-		uiTimeOfLastUpdate = GetJA2Clock( );
-
-		if ( ++updatecounter >= 120 )
-			updatecounter = 0;
-	}
 
 	pDestBuf = LockVideoSurface( FRAME_BUFFER, &uiDestPitchBYTES );
 
