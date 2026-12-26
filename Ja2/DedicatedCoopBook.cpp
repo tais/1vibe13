@@ -5,6 +5,13 @@
 
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopOptions.h"
+#include "DedicatedCoopPlayers.h"
+#include "DedicatedCoopSaves.h"
+
+#include <Multiplayer/CoopOptions.h>
+#include <Multiplayer/CoopPlayers.h>
+#include <Multiplayer/CoopSaves.h>
 #include "DedicatedCoopBattleEvents.h"
 #include "DedicatedCoopSquadOrders.h"
 
@@ -39,6 +46,10 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
+		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
+		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},
+		{CoopSession::CoopBookChapter::Players, 500, &WriteDedicatedCoopPlayers},
+		{CoopSession::CoopBookChapter::Options, 200, &WriteDedicatedCoopOptions},
 		{CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere},
 		{CoopSession::CoopBookChapter::Assignments, 250, WriteDedicatedCoopAssignments},
 		{CoopSession::CoopBookChapter::Skills, 0, &WriteDedicatedCoopSkills},
@@ -57,6 +68,12 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 {
 	static const std::vector<CoopSession::CoopBookOrderRow> rows{
 		{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder},
+		{CoopSession::CoopSaveOrder, &RunDedicatedCoopSave},
+		{CoopSession::CoopLoadOrder, &RunDedicatedCoopLoad},
+		{CoopSession::CoopLoadAnswerOrder, &RunDedicatedCoopLoadAnswer},
+		{CoopSession::CoopChatSayOrder, &RunDedicatedCoopChatSay},
+		{CoopSession::CoopPlayerNameOrder, &RunDedicatedCoopPlayerName},
+		{CoopSession::CoopSharedOptionOrder, &RunDedicatedCoopSharedOption},
 		{CoopSession::CoopSquadOrder::Group, &RunDedicatedCoopGroupOrder},
 		{CoopSession::CoopSquadOrder::Exchange, &RunDedicatedCoopExchange},
 		{CoopSession::CoopSquadOrder::MilitiaAsk, &AskDedicatedCoopMilitia},
