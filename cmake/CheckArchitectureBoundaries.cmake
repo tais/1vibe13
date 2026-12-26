@@ -6916,9 +6916,11 @@ require_ordered_fragments(coop_client_radar_people_source
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientRadar.cpp" coop_client_radar_source)
 require_ordered_fragments(coop_client_radar_source
   "The client's radar must be stock's, with the server's night, and move only the view"
+  "CoopClientMercPanelShown() ? RADAR_WINDOW_SM_X : RADAR_WINDOW_TM_X;"
+  "CoopClientMercPanelShown() ? RADAR_WINDOW_SM_Y : RADAR_WINDOW_TM_Y;"
   "LoadRadarScreenBitmap(key.c_str())"
   "CenterFullEngineCoopClientPresentationCameraAtPoint(view.state.worldGeneration, worldX, worldY)"
-  "RenderRadarScreenForStaticPresentation(RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y,"
+  "RenderRadarScreenForStaticPresentation(static_cast<INT16>(Left()), static_cast<INT16>(Top()),"
   "CoopClientRadarNight(CoopClientNight(), snapshot.sector().z)"
   "night = CoopClientNightAt(status.worldSeconds);"
   "if (!open && (blocked || view.snapshot == nullptr)) return false;"
@@ -6954,7 +6956,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_client_radar_
 require_ordered_fragments(coop_client_radar_screen_source
   "The radar and the overhead map take their input before the tactical view, the map screen beeps, and the arrow stands over the map"
   "if (HandleCoopClientRadarInput(event, presentation, Controller.selectingDoor() || BattleMenuOpen()))"
-  "if (CoopClientOverheadMapOpen() && Controller.inventoryOpen()) Controller.closeInventory();"
+  "if (CoopClientOverheadMapOpen() && Controller.inventoryShown()) Controller.closeInventory();"
   "BeepForCoopClientMapMessages(mapShown);"
   "if (CoopClientOverheadMapOpen()) return input;"
   "RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown() || CoopClientMilitiaMenuUp();")
@@ -7887,7 +7889,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "// Stock's exit arrows on an exit tile (HandleCheckForExitArrowsInput):"
   "(void)TakeFromPile(view, loot);"
   "// Stock's door click: a door the merc stands at opens or closes; a"
-  "input.handOverItems = HandCursorUp() || (Controller.itemsNearby(doorView, loot) &&"
+  "input.handOverItems = Controller.itemsNearby(doorView, loot) &&"
+  "(input.handCursor || ItemHover.handOver(doorPresentation.state.worldGeneration, loot));"
   "RefreshItemWalk(presentation, view);"
   "RefreshItemHover(presentation, view);")
 extract_brace_bounded_slice(coop_stock_talk_screen_source
