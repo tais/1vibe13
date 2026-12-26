@@ -812,6 +812,16 @@ int main()
 		door.turnBasedCombat = false;
 		Check(priced.number && priced.value == 21 && priced.invalid && !walk.compose(door, 1000).number,
 			"another action shows its own price, in a turn only");
+		// The look round over the tile the merc faces: stock flashes whatever it costs.
+		Decorator looks;
+		Input look = move(Cursor::Look, 16, 40);
+		look.movePriced = false;
+		look.pointerPriced = true;
+		look.pointerCost = 0;
+		look.pointerPoints = 20;
+		Check(!looks.compose(look, 1000).invalid, "a price the merc can pay stands still");
+		look.pointerPossible = false;
+		Check(looks.compose(look, 1000).number && looks.compose(look, 1000).invalid, "one that buys nothing flashes");
 
 		Decorator realTime;
 		Input realWalk = move(Cursor::Walk, 16, 40);

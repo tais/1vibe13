@@ -1385,6 +1385,27 @@ int main(int argc, char** argv)
 					}
 				CHECK(!filled.empty() && !ready(account, 100) && !ready(from, 100) && LaptopSaveInfo.iCurrentBalance == 71020,
 					"without a free place there is nowhere to put it");
+				// Money from the ground still joins money: stock adds the amounts up.
+				{
+					const auto third = cash(100, 450);
+					const auto pile = [&](AuthoritativePickupPileCommand& output) {
+						return PrepareAuthoritativePickupPileCommand(actorId, &third, 1, output);
+					};
+					stand(beside(NORTH));
+					AuthoritativePickupPileCommand take;
+					OBJECTTYPE& money = actor.inventory()[purse];
+					const OBJECTTYPE saved(money);
+					MakeObject(money, COMBAT_KNIFE, 1, 90);
+					CHECK(!CoopMercHasRoomFor(actorId, third) && pile(take) == DedicatedCoopItemAnswer::NoRoom,
+						"full pockets without money take none");
+					money = saved;
+					CHECK(CoopMercHasRoomFor(actorId, third) && pile(take) == DedicatedCoopItemAnswer::Ready,
+						"full pockets with money take more of it");
+					BeginSimulationCommandFrameBudget(++frame, 1);
+					CHECK(TryDispatchSimulationCommandNow(SimulationCommand{take}).status == SimulationCommandDispatchStatus::Applied &&
+						gone(third) && holds(purse, 1450), "and it is all there");
+					money = saved;
+				}
 				for (const INT32 slot : filled) actor.inventory()[slot].initialize();
 				MakeObject(actor.inventory()[BIGPOCK1POS + 1], COMBAT_KNIFE, 1, 90);
 				CHECK(!ready(BIGPOCK1POS + 1, 10), "a knife has no change");
@@ -1840,6 +1861,43 @@ int main(int argc, char** argv)
 				robotGun[0]->data.gun.ubGunShotsLeft == 6 && magazines.usItem == CLIP38_6 && magazines.ubNumberOfObjects == 1 &&
 				magazines[0]->data.ubShotsLeft == 4 && rounds() == 10, "the magazine that comes out goes to the merc, once");
 			CHECK(ready(AnyStackObject) == Answer::NoRoom && rounds() == 10, "a full gun takes no more");
+			// A bigger magazine of another kind: stock leaves the old one with the robot,
+			// where no player gets it back.
+			{
+				const UINT8 end = Magazine[0].ubCalibre;
+				Magazine[0].ubCalibre = 3;
+				Magazine[2].ubCalibre = 1;
+				Magazine[2].ubMagSize = 30;
+				Magazine[2].ubAmmoType = 1;
+				rested();
+				robotGun[0]->data.gun.ubGunShotsLeft = 5;
+				MakeObject(magazines, CLIP9_15, 1, 6);
+				magazines[0]->data.ubShotsLeft = 20;
+				const auto carried = [&](TacticalActor& merc, UINT16 kind) {
+					unsigned found = 0;
+					for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+					{
+						OBJECTTYPE& object = merc.inventory()[slot];
+						for (UINT8 index = 0; object.exists() && object.usItem == kind && index < object.ubNumberOfObjects; ++index)
+							found += object[index]->data.ubShotsLeft;
+					}
+					return found;
+				};
+				const unsigned already = carried(actor, CLIP38_6);
+				CHECK(ready(AnyStackObject) == Answer::Ready && send(feed) == Status::Applied &&
+					robotGun[0]->data.gun.ubGunShotsLeft == 6 && robotGun[0]->data.gun.ubGunAmmoType == 1 &&
+					carried(actor, CLIP9_15) == 14 && carried(actor, CLIP38_6) == already + 5 &&
+					carried(competitor, CLIP38_6) == 0 && carried(competitor, CLIP9_15) == 0,
+					"the old magazine of another size goes to the merc and not to the robot");
+				CHECK(send(feed) == Status::Discarded && carried(actor, CLIP38_6) == already + 5, "once");
+				for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+					if (&actor.inventory()[slot] != &magazines && actor.inventory()[slot].usItem == CLIP38_6)
+						actor.inventory()[slot].initialize();
+				Magazine[0].ubCalibre = end;
+				Magazine[2].ubCalibre = 2;
+				Magazine[2].ubMagSize = 6;
+				Magazine[2].ubAmmoType = 0;
+			}
 			robotGun[0]->data.gun.ubGunShotsLeft = 1;
 			MakeObject(magazines, CLIP9_15, 1, 6);
 			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition && magazines.exists(), "the wrong calibre is told");

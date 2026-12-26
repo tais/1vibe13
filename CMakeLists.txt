@@ -1064,6 +1064,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
       SDL3::SDL3 JA2::RuntimeAdapter)
     add_executable(full_engine_coop_installed_client EXCLUDE_FROM_ALL
       tests/full_engine_coop_installed_client.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_client PRIVATE
       ${debugFlags})
@@ -1090,6 +1091,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     # loader. Scenario setup is confined to this executable, never the apps.
     add_executable(full_engine_coop_installed_entry EXCLUDE_FROM_ALL
       tests/full_engine_coop_installed_entry.cpp
+      tests/installed_gallery_stage.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_entry PRIVATE ${debugFlags})
     get_target_property(coop_installed_driver_libraries full_engine_coop_installed_client LINK_LIBRARIES)
@@ -1098,6 +1101,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     # wrapper around the real loop (tests/installed_single_player.py).
     add_executable(installed_single_player EXCLUDE_FROM_ALL
       tests/installed_single_player.cpp
+      tests/installed_gallery_stage.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(installed_single_player PRIVATE ${debugFlags})
     target_link_libraries(installed_single_player PRIVATE ${coop_installed_driver_libraries})

@@ -55,6 +55,7 @@
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include "full_engine_coop_installed_shades.h"
+#include "installed_gallery.h"
 
 #include <array>
 #include <cerrno>
@@ -2333,7 +2334,7 @@ void AnswerMapBoxes() noexcept
 		QueueEvent(KEY_UP, ESC, 0);
 		return;
 	}
-	if (drawn.kind == Kind::Gear && drawn.buttons == 2)
+	if (drawn.kind == Kind::Gear && drawn.buttons > 1)
 	{
 		const auto& button = drawn.button[0];
 		const UINT32 position = (static_cast<UINT32>(button.y + button.height / 2) << 16) |
@@ -4808,6 +4809,7 @@ private:
 			ReplyError(0, "malformed command header");
 			return;
 		}
+		if (InstalledGallery::View(operation, request, {cursor.remaining})) return;
 		if (operation == "STATE")
 		{
 			if (!cursor.exhausted())
@@ -6033,4 +6035,5 @@ void FullEngineCoopInstalledTestGameLoop()
 	GameLoop();
 	static InstalledClientDriver driver;
 	driver.pump();
+	InstalledGallery::ViewFrame();
 }
