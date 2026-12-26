@@ -151,6 +151,7 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::PickupPile: return 16;
 		case TacticalIntentKind::DetachItem: return 16;
 		case TacticalIntentKind::ReloadRobot: return 17;
+		case TacticalIntentKind::ItemBox: return ItemBoxOrderBytes + 8;
 		case TacticalIntentKind::Stop:
 		case TacticalIntentKind::EndTurn:
 		case TacticalIntentKind::Reload: return 0;
@@ -198,6 +199,7 @@ bool IsKnownTacticalIntentKind(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::PickupPile:
 		case TacticalIntentKind::DetachItem:
 		case TacticalIntentKind::ReloadRobot:
+		case TacticalIntentKind::ItemBox:
 			return true;
 	}
 	return false;
@@ -291,6 +293,8 @@ TacticalIntentKind KindOf(const TacticalIntentPayload& payload) noexcept
 			return TacticalIntentKind::DetachItem;
 		if constexpr (std::is_same<Payload, ReloadRobotTacticalIntent>::value)
 			return TacticalIntentKind::ReloadRobot;
+		if constexpr (std::is_same<Payload, ItemBoxTacticalIntent>::value)
+			return TacticalIntentKind::ItemBox;
 		return TacticalIntentKind::PassInterrupt;
 	}, payload);
 }
@@ -379,6 +383,8 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 		if constexpr (std::is_same<Payload, ReloadRobotTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor && payload.sourceSlot < 256 &&
 				payload.expectedInventoryRevision != 0;
+		if constexpr (std::is_same<Payload, ItemBoxTacticalIntent>::value)
+			return IsStructurallyValidItemBoxOrder(payload.order) && payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, TrapAnswerTacticalIntent>::value)
 			return payload.grid >= 0 && (payload.item == TacticalWorldItemId{}
 				? payload.answer >= TrapAnswerDisarm && payload.answer <= TrapAnswerBlowUp
@@ -534,6 +540,12 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU32(encoded, payload.target.incarnation);
 				WriteU16(encoded, payload.sourceSlot);
 				encoded.push_back(payload.object);
+				WriteU64(encoded, payload.expectedInventoryRevision);
+			}
+			else if constexpr (std::is_same<Payload, ItemBoxTacticalIntent>::value)
+			{
+				const auto order = EncodeItemBoxOrder(payload.order);
+				encoded.insert(encoded.end(), order.begin(), order.end());
 				WriteU64(encoded, payload.expectedInventoryRevision);
 			}
 			else if constexpr (std::is_same<Payload, FireAtTileTacticalIntent>::value)
@@ -899,6 +911,18 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 				return TacticalIntentCodecResult::Invalid;
 			payload.object = *input++;
 			if (!ReadU64(input, end, payload.expectedInventoryRevision))
+				return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::ItemBox:
+		{
+			ItemBoxTacticalIntent payload;
+			std::array<std::uint8_t, ItemBoxOrderBytes> order{};
+			std::copy(input, input + order.size(), order.begin());
+			input += order.size();
+			if (!DecodeItemBoxOrder(order, payload.order) ||
+				!ReadU64(input, end, payload.expectedInventoryRevision))
 				return TacticalIntentCodecResult::Invalid;
 			decoded.payload = payload;
 			break;

@@ -566,6 +566,15 @@ public:
 		command.gunStateFingerprint = 13; command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
 		return itemAnswer;
 	}
+	DedicatedCoopItemAnswer prepareItemBox(TacticalEntityId actor, const ItemBoxTacticalIntent& order,
+		AuthoritativeItemBoxCommand& command) const noexcept override
+	{
+		if (itemAnswer != DedicatedCoopItemAnswer::Ready) return itemAnswer;
+		command = AuthoritativeItemBoxCommand{};
+		command.soldier = actor; command.order = order.order; command.expectedActionPointCost = 5;
+		command.carriedStateFingerprint = 12; command.expectedWorldGeneration = 7; command.expectedTurnSerial = 3;
+		return itemAnswer;
+	}
 	bool hasRoomFor(TacticalEntityId, TacticalWorldItemId) const noexcept override { return room; }
 	bool hasRoomFor(TacticalEntityId, TacticalEntityId, std::uint16_t) const noexcept override { return room; }
 	DedicatedCoopItemAnswer itemAnswer = DedicatedCoopItemAnswer::Ready;
@@ -1794,13 +1803,14 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		"stale, locked, trapped, non-adjacent, or unaffordable door is terminal");
 	// Stacks, piles, attachments and the robot: one order each, and a refusal with
 	// its reason.
-	const std::array<TacticalIntentPayload, 6> itemOrders{{
+	const std::array<TacticalIntentPayload, 7> itemOrders{{
 		SwapInventorySlotsTacticalIntent{14, 31, 9, {1}},
 		TransferInventoryItemTacticalIntent{ActorTwo, 14, 255, 9, 8, {2}},
 		DropInventoryItemTacticalIntent{14, 9, {1, 1}},
 		PickupPileTacticalIntent{5, 9},
 		DetachItemTacticalIntent{5, 0, 2, 207, DetachItemFreePlace, 9},
-		ReloadRobotTacticalIntent{ActorTwo, 31, 1, 9}}};
+		ReloadRobotTacticalIntent{ActorTwo, 31, 1, 9},
+		ItemBoxTacticalIntent{{ItemBoxAct::Detach, 5, 0, NoItemBoxPlace, 2, NoItemBoxSlot, AnyItemBoxObject, 0, 7, 207}, 9}}};
 	for (std::size_t order = 0; order < itemOrders.size(); ++order)
 	{
 		FakeLiveState live; FakeCommandService queue; RecordingReceiptSink sink;
@@ -1825,11 +1835,16 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		else if (const auto* robot = std::get_if<AuthoritativeReloadRobotCommand>(&command))
 			CHECK(order == 5 && robot->robot == ActorTwo && robot->sourceSlot == 31 && robot->object == 1,
 				"the robot gets the magazine the player held");
+		else if (const auto* box = std::get_if<AuthoritativeItemBoxCommand>(&command))
+			CHECK(order == 6 && box->order == std::get<ItemBoxTacticalIntent>(itemOrders[6]).order,
+				"a click in the item box is the one the player made");
 		else CHECK(false, "an item order became some other command");
 		for (const auto [answer, named] : {
 			std::pair(DedicatedCoopItemAnswer::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
 			std::pair(DedicatedCoopItemAnswer::NoRoom, CoopTacticalIntentReceiptReason::NoRoom),
 			std::pair(DedicatedCoopItemAnswer::WrongAmmunition, CoopTacticalIntentReceiptReason::WrongAmmunition),
+			std::pair(DedicatedCoopItemAnswer::DoesNotFit, CoopTacticalIntentReceiptReason::ItemDoesNotFit),
+			std::pair(DedicatedCoopItemAnswer::NotInBattle, CoopTacticalIntentReceiptReason::ItemNotInBattle),
 			std::pair(DedicatedCoopItemAnswer::NotNow, CoopTacticalIntentReceiptReason::GameplayRejected)})
 		{
 			FakeLiveState refusing;

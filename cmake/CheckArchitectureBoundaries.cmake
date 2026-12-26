@@ -5731,9 +5731,11 @@ require_ordered_fragments(coop_unload_server_source
   "std::get_if<PickupPileTacticalIntent>(&intent.payload);"
   "std::get_if<DetachItemTacticalIntent>(&intent.payload);"
   "std::get_if<ReloadRobotTacticalIntent>(&intent.payload);"
+  "std::get_if<ItemBoxTacticalIntent>(&intent.payload);"
   "(pilePickup && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
   "(attachmentTaken && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
-  "(robotReload && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
+  "(robotReload && !replication_.hasInventoryRevision(peer->identity, intent.actor,"
+  "(itemBox && !replication_.hasInventoryRevision(peer->identity, intent.actor,")
 
 # 4.2 (second slice): the hand gun fired at a tile through the stock fire
 # sequence, with the aimed shot's weapon/ammunition/aim/AP gates and the attack
@@ -9566,7 +9568,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the twenty actionable refusals only (every reason listed, no default), from
+# the twenty-two actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9582,6 +9584,7 @@ require_ordered_fragments(coop_receipt_lane_refusal_slice
   "case ReceiptReason::NoRoomToFire:"
   "case ReceiptReason::HandItemNothingThere:" "case ReceiptReason::HandItemRefused:"
   "case ReceiptReason::HandItemNoDetonator:" "case ReceiptReason::HandItemNoBuilding:"
+  "case ReceiptReason::ItemDoesNotFit:" "case ReceiptReason::ItemNotInBattle:"
   "return receipt.status == ReceiptStatus::Rejected;"
   "case ReceiptReason::NativeAttackInterrupted:" "return receipt.status == ReceiptStatus::Cancelled;"
   "case ReceiptReason::DoorLocked:"
@@ -9645,7 +9648,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the twenty actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the twenty-two actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -12757,7 +12760,7 @@ require_ordered_fragments(coop_stock_panel_callbacks
   "void TMClickFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
   "void TMClickSecondHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
   "void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
-  "void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() || ItemBoxHosted( ) )"
   "void SMInvMoneyButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )")
 require_ordered_fragments(coop_stock_panel_callbacks
   "Every button of stock's panels must be handed to the host that shows them"
@@ -20429,7 +20432,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 44> payloads"
+    "const std::array<PayloadCase, 46> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 9"
@@ -20845,7 +20848,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 34)
+if(NOT dedicated_live_authority_write_call_count EQUAL 35)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -20859,7 +20862,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 34)
+if(NOT dedicated_live_authority_read_call_count EQUAL 35)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -22202,7 +22205,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 44> payloads"
+    "const std::array<PayloadCase, 46> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -52637,7 +52640,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33," "CycleScopeModeTacticalIntent," "PickupPile = 34," "PickupPileTacticalIntent," "DetachItem = 35," "DetachItemTacticalIntent," "ReloadRobot = 36" "ReloadRobotTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33," "CycleScopeModeTacticalIntent," "PickupPile = 34," "PickupPileTacticalIntent," "DetachItem = 35," "DetachItemTacticalIntent," "ReloadRobot = 36," "ReloadRobotTacticalIntent," "ItemBox = 70" "ItemBoxTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")

@@ -2832,6 +2832,11 @@ BOOLEAN EvaluateValidMerge( UINT16 usMerge, UINT16 usItem, UINT16 * pusResult, U
 	// "usItem" is the item being merged "onto" (e.g. kevlar vest)
 	INT32 iLoop = 0;
 
+	// The two merges just below name neither: stock then took whatever points the caller's
+	// uninitialized variable held.
+	*pusResult2 = NOTHING;
+	*pubAPCost = 0;
+
 	//CHRISL: Update this so we can also merge IC_MONEY like wallets and nuggets.
 	if (usMerge == usItem )
 	{

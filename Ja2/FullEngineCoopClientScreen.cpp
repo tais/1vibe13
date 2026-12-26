@@ -2737,6 +2737,10 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 		return ScreenFeedback(L"That is broken.", nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::HandItemNoBuilding)
 		return ScreenFeedback(New113Message[MSG113_CANNOT_BUILD], nullptr);
+	if (line.stock == FullEngineCoopClientReceiptStockLine::ItemDoesNotFit)
+		return ScreenFeedback(L"These do not go together.", nullptr);
+	if (line.stock == FullEngineCoopClientReceiptStockLine::ItemNotInBattle)
+		return ScreenFeedback(L"There is no time for that in a battle.", nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::HandItemNoDetonator)
 		return SayInNoticeBox(TacticalStr[ARM_MESSAGE_NO_DETONATOR]);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::HandItemAlreadyArmed)

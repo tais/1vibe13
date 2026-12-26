@@ -283,6 +283,9 @@ public:
 	virtual DedicatedCoopItemAnswer prepareReloadRobot(
 		TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
 		AuthoritativeReloadRobotCommand& command) const noexcept = 0;
+	virtual DedicatedCoopItemAnswer prepareItemBox(
+		TacticalEntityId actor, const CoopSession::ItemBoxTacticalIntent& order,
+		AuthoritativeItemBoxCommand& command) const noexcept = 0;
 	// Whether stock would find a place for a thing on the ground, or for what a
 	// teammate carries. Stock says so when there is none.
 	virtual bool hasRoomFor(TacticalEntityId taker, TacticalWorldItemId item) const noexcept = 0;
@@ -389,6 +392,9 @@ public:
 	DedicatedCoopItemAnswer prepareReloadRobot(
 		TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
 		AuthoritativeReloadRobotCommand& command) const noexcept override;
+	DedicatedCoopItemAnswer prepareItemBox(
+		TacticalEntityId actor, const CoopSession::ItemBoxTacticalIntent& order,
+		AuthoritativeItemBoxCommand& command) const noexcept override;
 	bool hasRoomFor(TacticalEntityId taker, TacticalWorldItemId item) const noexcept override;
 	bool hasRoomFor(
 		TacticalEntityId taker, TacticalEntityId giver, std::uint16_t sourceSlot) const noexcept override;

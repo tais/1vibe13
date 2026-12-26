@@ -68,6 +68,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMercRecords.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientPanelOrders.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMercPicks.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientItemBox.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientStockPanels.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMessages.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientRadar.cpp"

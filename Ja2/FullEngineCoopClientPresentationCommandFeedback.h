@@ -178,7 +178,9 @@ enum class FullEngineCoopClientReceiptStockLine : std::uint8_t
 	HandItemBroken,
 	HandItemNoDetonator,   // TacticalStr[ARM_MESSAGE_NO_DETONATOR], in stock's OK box
 	HandItemAlreadyArmed,  // TacticalStr[ARM_MESSAGE_ALREADY_ARMED], in stock's OK box
-	HandItemNoBuilding     // New113Message[MSG113_CANNOT_BUILD]
+	HandItemNoBuilding,    // New113Message[MSG113_CANNOT_BUILD]
+	ItemDoesNotFit,        // stock keeps silent, or says which place it is; the player gets a sentence
+	ItemNotInBattle        // stock leaves the entry out of its menu
 };
 
 // What the client knows about the refused order, for the reasons that mean
