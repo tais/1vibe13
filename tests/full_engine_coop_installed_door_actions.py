@@ -425,7 +425,14 @@ def main(argv=None):
         for _ in range(20):
             previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
             click(probe, guard, deadline, *point, "LEFT")
-            opened = wait_receipt(probes, guard, deadline, owner, previous)
+            try:
+                opened = wait_receipt(probes, guard, deadline, owner, previous, within=4)
+            except SmokeFailure:
+                # As in stock a click while the merc talks only ends their line.
+                if _states(probes, deadline, guard)[owner].get("outstanding"):
+                    raise
+                refused.append("no order")
+                continue
             if opened.get("status") == 3:
                 break
             if opened.get("status") != 2 or opened.get("reason") not in (12, *TRANSIENT_REASONS):
