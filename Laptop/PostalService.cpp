@@ -885,9 +885,7 @@ BOOLEAN CPostalService::LoadShipmentListFromSaveGameFile(HWFILE hFile)
 		shs.usID			= sfs.usID;
 		shs.uiOrderDate		= sfs.uiOrderDate;
 				
-		// A later parcel may have a lower number, which an earlier one gave back.
-		if (loadedShipmentIDs.size() <= sfs.usID)
-			loadedShipmentIDs.resize(sfs.usID + 1, FALSE);
+		loadedShipmentIDs.resize(sfs.usID + 1, FALSE);
 		loadedShipmentIDs[sfs.usID] = TRUE;
 
 		for (UINT32 j = 0; j < sfs.uiNumberOfPackages; ++j)

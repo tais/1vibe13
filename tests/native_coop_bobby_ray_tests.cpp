@@ -350,8 +350,9 @@ void Restart(Fixture& fixture)
 	CHECK(Buy(cart).outcome == CoopBookOutcome::Applied && Buy(cart).outcome == CoopBookOutcome::Applied, "two orders");
 	const UINT16 first = gPostalService.LookupShipmentList().front().usID, second = gPostalService.LookupShipmentList().back().usID;
 	CHECK(gPostalService.DeliverShipment(first), "one parcel arrives");
-	CHECK(Buy(cart).outcome == CoopBookOutcome::Applied && gPostalService.LookupShipmentList().back().usID == first,
-		"another one gets its number");
+	// The list stands in the order of the numbers, which its loader needs.
+	CHECK(Buy(cart).outcome == CoopBookOutcome::Applied && gPostalService.LookupShipmentList().front().usID == first &&
+		gPostalService.LookupShipmentList().back().usID == second, "another one gets its number");
 	// The same records are in a saved campaign.
 	Bytes records;
 	CHECK(CaptureCoopCampaignSection(CoopCampaignSection::Shipments, records), "the campaign is saved");
