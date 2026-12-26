@@ -231,7 +231,7 @@ bool Build(const View& view, std::size_t sector, std::int32_t buttonsWidth)
 	size.iRight = (std::max<std::int32_t>)(size.iRight, buttonsWidth + 30);
 	// Room for the buttons, and stock's extra line for a SAM site.
 	size.iBottom += ButtonRoomHeight;
-	if (Knowledge::samAt(*view.knowledge, sector) != nullptr) size.iBottom += ButtonRoomHeight;
+	if (!view.level && Knowledge::samAt(*view.knowledge, sector) != nullptr) size.iBottom += ButtonRoomHeight;
 	SetBoxSize(box, size);
 	ShowBox(box);
 	return true;
@@ -306,7 +306,8 @@ void RenderFullEngineCoopClientMapSectorBox(const View& view) noexcept
 		const std::size_t sector = CoopSession::CoopCampaignMapSector(view.sector.x, view.sector.y);
 		// The box follows the record while it is open; it is built again only
 		// when a line changes, or another screen removed the popup boxes.
-		auto lines = Builder::build(*view.knowledge, view.campaignMap, sector, view.mines, PlaceOf(view, sector), view.texts);
+		auto lines = view.level ? Builder::below(view.level, view.items, ShortName(sector), view.texts)
+			: Builder::build(*view.knowledge, view.campaignMap, sector, view.mines, PlaceOf(view, sector), view.texts);
 		if (Box == -1 || !IsBoxShown(static_cast<UINT32>(Box)) || !(lines == Lines) || Drawn.sectorX != view.sector.x ||
 			Drawn.sectorY != view.sector.y)
 		{

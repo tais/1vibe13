@@ -3,6 +3,7 @@
 // moves the landing zone of hired mercs, by the rules of stock's click.
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopUnderground.h"
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "GameContext.h"
@@ -203,6 +204,42 @@ void Page()
 	CHECK(DecodeCoopBookPage(sent.data(), sent.size(), page) && page.bytes.empty(), "a campaign that cannot be read takes the page away");
 }
 
+// The mines and cellars: only those the team has been in, whatever stock's list has.
+void BelowTheGround()
+{
+	std::vector<UNDERGROUND_SECTORINFO> places(4);
+	const auto put = [&](std::size_t at, UINT8 x, UINT8 y, UINT8 z) {
+		places[at] = UNDERGROUND_SECTORINFO();
+		places[at].ubSectorX = x; places[at].ubSectorY = y; places[at].ubSectorZ = z;
+		places[at].next = at + 1 < places.size() ? &places[at + 1] : nullptr;
+	};
+	put(0, 13, 4, 1); put(1, 10, 9, 2); put(2, 10, 9, 1); put(3, 40, 9, 1);
+	UNDERGROUND_SECTORINFO* const before = gpUndergroundSectorInfoHead;
+	gpUndergroundSectorInfoHead = places.data();
+	CHECK(CaptureDedicatedCoopUnderground().empty(), "nobody has been below the ground");
+	places[0].fVisited = TRUE; places[0].uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 12;
+	places[1].uiFlags = SF_ALREADY_VISITED; places[1].ubNumCreatures = 3;
+	places[2].uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 5;
+	places[3].fVisited = TRUE;
+	const auto known = CaptureDedicatedCoopUnderground();
+	CHECK(known.size() == 2 && known[0].level == 1 && known[0].sector == D13 && known[0].items == 12 && !known[0].lair &&
+		known[1].level == 2 && known[1].sector == CoopCampaignMapSector(10, 9) && known[1].lair,
+		"two places, their items and the creatures; the third and one off the map are not told");
+	CoopBookView view;
+	CoopBookPublisher book;
+	WriteDedicatedCoopUnderground(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopUndergroundPage) == 0, "while the campaign may not be read there is no page");
+	view.strategic = true;
+	WriteDedicatedCoopUnderground(view, book);
+	WriteDedicatedCoopUnderground(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopUndergroundPage) == 1, "one page, and nothing new is nothing sent");
+	places[2].fVisited = TRUE;
+	WriteDedicatedCoopUnderground(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopUndergroundPage) == 2 && book.revision(CoopBookChapter::Country, 0) == 0,
+		"somebody goes down there, and the page of the surface is another one");
+	gpUndergroundSectorInfoHead = before;
+}
+
 CoopBookAnswer Order(const CoopBookView& view, std::vector<std::uint8_t> bytes)
 {
 	CoopBookOrder order;
@@ -263,6 +300,7 @@ int main()
 	EnemiesAndSectors();
 	TownsAndSites();
 	Page();
+	BelowTheGround();
 	LandingZone(*repository.resolve(1));
 	CHECK(GetWorldTotalSeconds() == clock, "nobody touched the clock");
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); ResetJa2TacticalEntityDirectory();

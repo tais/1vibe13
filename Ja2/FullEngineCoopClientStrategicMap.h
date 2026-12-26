@@ -1,6 +1,7 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_STRATEGIC_MAP_H
 
+#include "CoopClientMapLevels.h"
 #include "FullEngineCoopClientMapEta.h"
 #include "FullEngineCoopClientMapKnowledgeLayers.h"
 #include "FullEngineCoopClientMapPlot.h"
@@ -51,6 +52,9 @@ struct FullEngineCoopClientMapLayers
 	const CoopSession::CoopRoutesOnMap* routes = nullptr;
 	// A sector whose squad boxes are left out, as stock does under its retreat arrows.
 	FullEngineCoopClientMapPlot::Sector emptied;
+	// The level shown and what the team knows of it. Below the ground there are no towns,
+	// militia, enemies, sites, helicopter and routes, as in stock's DrawMap.
+	CoopClientMapLevelsView levels;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`

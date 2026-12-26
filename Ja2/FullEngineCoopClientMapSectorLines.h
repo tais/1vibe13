@@ -76,6 +76,15 @@ public:
 		return lines;
 	}
 
+	// Below the ground stock names no more than the sector and what lies there
+	// (CreateDestroyTownInfoBox: AddSectorToBox, AddItemsInSectorToBox).
+	static Lines below(std::uint8_t level, unsigned items, const std::wstring& name, const Texts& texts)
+	{
+		if (!texts.complete()) return {};
+		return {{label(texts.sector[1]), name + L"-" + std::to_wstring(static_cast<unsigned>(level))},
+			{label(texts.sector[2]), std::to_wstring(items)}};
+	}
+
 private:
 	static std::wstring label(const wchar_t* text) { return std::wstring(text) + L":"; }
 	static std::wstring percent(unsigned value) { return std::to_wstring(value) + L"%"; }

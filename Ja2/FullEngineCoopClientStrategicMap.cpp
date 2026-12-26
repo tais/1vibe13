@@ -447,7 +447,11 @@ bool FullEngineCoopClientStrategicMapReady() noexcept
 		}
 		else MilitiaSheet = true;
 		// So do the pictures and palettes of what the team knows.
-		if (MapLoad == Load::Ready) LoadFullEngineCoopClientMapKnowledgePictures(LargeMap(), MediumMap());
+		if (MapLoad == Load::Ready)
+		{
+			LoadFullEngineCoopClientMapKnowledgePictures(LargeMap(), MediumMap());
+			LoadCoopClientMapLevels();
+		}
 	}
 	return MapLoad == Load::Ready;
 }
@@ -728,10 +732,13 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	SetMapScreenRect();
 	DrawMapPicture();
 	// What the team knows of the country colours the picture itself (DrawMap).
-	DrawFullEngineCoopClientMapShades(layers.country);
+	const bool below = layers.levels.level != 0;
+	if (below) DrawCoopClientMapLevel(layers.levels);
+	else DrawFullEngineCoopClientMapShades(layers.country);
 	HVOBJECT border = nullptr, icons = nullptr, moving = nullptr;
 	if (GetVideoObject(&border, guiMapBorder) && border != nullptr)
 		BltVideoObject(FRAME_BUFFER, border, 0, UI_MAP.BorderRegion.x, UI_MAP.BorderRegion.y, VO_BLT_SRCTRANSPARENCY, nullptr);
+	DrawCoopClientMapLevelMark(layers.levels.level);
 	// Stock's sector labels, the hovered sector's lit (DrawMapIndexBigMap),
 	// the selected sector's in its box's colour; while a route is plotted
 	// stock shows no selected sector (RenderMapCursorsIndexesAnims).
@@ -743,14 +750,14 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	DrawMapIndexBigMap(selectedYellow ? TRUE : FALSE);
 	// The filters' layers (S6a), in DrawMap's order: sites and mines before
 	// towns, towns before teams.
-	DrawFullEngineCoopClientMapSites(layers.country);
+	if (!below) DrawFullEngineCoopClientMapSites(layers.country);
 	Drawn.loyaltyLabels = 0;
-	Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;
+	Drawn.townLabels = layers.towns && !below ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;
 	Drawn.militiaBoxes = 0;
 	Drawn.militiaKinds = {};
 	Drawn.militiaPlaces = {};
 	// Stock's militia boxes with Militia on (M1b), after the towns as DrawMap draws them.
-	if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap);
+	if (layers.militia && !below && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap);
 	DrawFullEngineCoopClientMapLanding(layers.country);
 	Drawn.boxes = Drawn.arrows = Drawn.routes = 0;
 	Drawn.boxKinds = {};
@@ -761,11 +768,11 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&
 		icons != nullptr)
 	{
-		Boxes::count(*layers.team, 0, SquadBoxes);
+		Boxes::count(*layers.team, layers.levels.level, SquadBoxes);
 		for (std::uint8_t x = 1; x <= 16; ++x)
 			for (std::uint8_t y = 1; y <= 16; ++y)
 			{
-				if (layers.emptied == Sector{x, y}) continue;
+				if (!below && layers.emptied == Sector{x, y}) continue;
 				Boxes::Frames frames{};
 				const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);
 				Places[CoopSession::CoopCampaignMapSector(x, y)] = static_cast<std::uint8_t>(count);
@@ -778,7 +785,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 			}
 	}
 	// Stock's ShowPeopleInMotion: the arrows of squads between sectors.
-	if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
+	if (layers.teams && !below && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))
 		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
 		{
 			const auto& group = groups->groups[index];
@@ -788,7 +795,8 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 		}
 	// The enemies' boxes follow the team's in their sector, or with Teams off
 	// the militia's (HandleShowingOfEnemiesWithMilitiaOn).
-	DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces);
+	if (!below) DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces);
+	else DrawCoopClientMapLevelTexts(layers.levels);
 	if (hovered.valid()) RenderMapHighlight(hovered.x, hovered.y, Get16BPPColor(FROMRGB(255, 255, 255)), FALSE);
 	// The selected sector's box over the hovered one's, as stock draws them.
 	if (drawSelected)
@@ -801,7 +809,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	// Stock's arrows: the travelling squads' routes (with Teams on, as their
 	// boxes), then the plot.
 	ClipBlitsToMapViewRegion();
-	if (layers.teams && groups != nullptr && groups->available)
+	if (layers.teams && !below && groups != nullptr && groups->available)
 		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
 		{
 			const auto& group = groups->groups[index];
@@ -864,7 +872,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	if (preview.count > 1) DrawRoute(preview.indices.data(), preview.count);
 	else preview.count = 0;
 	RestoreClipRegionToFullScreen();
-	DrawFullEngineCoopClientMapHelicopters(layers.country);
+	if (!below) DrawFullEngineCoopClientMapHelicopters(layers.country);
 	// Stock's ETA box after the paths, as MapScreenHandle draws them.
 	if (etaPlotting) DrawEta(eta->minutes());
 	else Drawn.etaShown = false;

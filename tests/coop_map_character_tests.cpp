@@ -150,6 +150,7 @@ void TheKeys()
 	CHECK(is(F1, false, Does::Sort, 0) && is(F6, false, Does::Sort, 5) && is(F1, true, Does::Sort, 0) && is(F7, false, Does::Nothing), "F1 to F6 sort");
 	CHECK(is('a', true, Does::Assign) && is('a', false, Does::Nothing), "Alt+A is the assignment menu, A alone the airspace");
 	CHECK(is('c', false, Does::Contract), "C is the contract menu");
+	CHECK(is(INSERT, false, Does::Up) && is(DEL, false, Does::Down), "Insert and Delete go up and down below the ground");
 	CHECK(is('1', false, Does::Squad, 0) && is('9', false, Does::Squad, 8) && is('0', false, Does::Squad, 9), "1 to 0 are the first ten squads");
 	CHECK(is('!', false, Does::Squad, 10) && is('(', false, Does::Squad, 18) && is(')', false, Does::Squad, 19), "with Shift the next ten");
 	CHECK(is('q', false, Does::Nothing) && is(ESC, false, Does::Nothing) && is(0, false, Does::Nothing), "other keys are somebody else's");

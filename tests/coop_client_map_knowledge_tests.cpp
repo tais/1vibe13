@@ -1,10 +1,12 @@
 #include <Ja2/FullEngineCoopClientMapKnowledge.h>
 #include <Ja2/FullEngineCoopClientMapLanding.h>
 #include <Ja2/FullEngineCoopClientMapSectorLines.h>
+#include <Multiplayer/CoopUnderground.h>
 
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace CoopSession;
@@ -173,6 +175,43 @@ void InformationBox()
 	lines = Box::build(*record, nullptr, 9, false, place, words.texts);
 	CHECK(Value(lines, L"s7") == L"80 / 0", "a SAM site's condition");
 	CHECK(Box::build(*record, nullptr, 256, false, place, words.texts).empty(), "no box off the map");
+
+	lines = Box::below(2, 3, L"H3", words.texts);
+	CHECK(lines.size() == 2 && lines[0].label == L"s1:" && lines[0].value == L"H3-2" && Value(lines, L"s2:") == L"3",
+		"below the ground: the sector with its level, and the items");
+	CHECK(Box::below(1, 0, L"H3", {}).empty(), "and nothing without stock's words");
+}
+
+// The levels below the ground: only where the team has been, once each, in one order.
+void BelowTheGround()
+{
+	const auto bytes = [](std::vector<CoopUndergroundSector> sectors) {
+		CoopBookWriter page;
+		WriteCoopUnderground(page, std::move(sectors));
+		return page.bytes();
+	};
+	std::vector<CoopUndergroundSector> read(1);
+	CHECK(ReadCoopUnderground(bytes({}), read) && read.empty(), "nobody has been anywhere yet");
+	const auto page = bytes({{3, 7, 0, true}, {1, 200, 41, false}, {1, 9, 65535, false}, {1, 200, 2, false}});
+	CHECK(ReadCoopUnderground(page, read) && read.size() == 3 && read[0].sector == 9 && read[0].items == 65535 &&
+		read[1].sector == 200 && read[1].items == 41 && read[2].level == 3 && read[2].lair, "the page is the record, each place once");
+	CHECK(FindCoopUnderground(read, 1, 200) == &read[1] && !FindCoopUnderground(read, 2, 200) && !FindCoopUnderground(read, 1, 8),
+		"a place is known on its own level only");
+	const auto kept = read;
+	const auto refused = [&](std::vector<std::uint8_t> wrong) {
+		return !ReadCoopUnderground(wrong, read) && read.size() == kept.size();
+	};
+	auto wrong = page;
+	wrong.pop_back();
+	CHECK(refused(wrong), "a page cut short is no page");
+	wrong = page; wrong.push_back(0);
+	CHECK(refused(wrong), "nor one with something behind it");
+	wrong = page; wrong[2] = 0;
+	CHECK(refused(wrong), "the surface is not on it");
+	wrong[2] = 4;
+	CHECK(refused(wrong), "nor a level stock does not have");
+	wrong = page; wrong[3] = 201;
+	CHECK(refused(wrong), "nor places out of order");
 }
 
 void LandingZone()
@@ -250,6 +289,6 @@ void Sites()
 }
 int main()
 {
-	Shades(); EnemyBoxes(); Arrows(); InformationBox(); LandingZone(); Sites();
+	Shades(); EnemyBoxes(); Arrows(); InformationBox(); BelowTheGround(); LandingZone(); Sites();
 	return failures ? 1 : 0;
 }

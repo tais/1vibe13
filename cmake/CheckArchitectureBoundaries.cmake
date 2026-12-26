@@ -11239,6 +11239,38 @@ require_ordered_fragments(coop_map_character_stock_source
   "Stock's character panel asks a bound host for the arrival only when no squad of its own is on the way"
   "ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );"
   "else if ( ( uiArrivalTime = MapCharacterHostArrival( *pSoldier ) ) != 0 )")
+# The levels below the ground: a sector nobody has been in stays the server's secret, and the
+# map shows below only what is there in stock.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopUnderground.cpp" coop_underground_server_source)
+strip_cxx_comments(coop_underground_server_source coop_underground_server_code)
+require_ordered_fragments(coop_underground_server_code
+  "The server must tell only of the sectors below the ground the team has been in, and only while the campaign may be read"
+  "if (!place->fVisited && !(place->uiFlags & SF_ALREADY_VISITED)) continue;"
+  "sectors.push_back(sector);"
+  "if (!view.strategic && !view.tactical) return;"
+  "book.write(CoopBookChapter::Country, CoopUndergroundPage, page.bytes())")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapLevels.cpp" coop_map_levels_source)
+strip_cxx_comments(coop_map_levels_source coop_map_levels_code)
+require_ordered_fragments(coop_map_levels_code
+  "The client must blacken every sector below the ground the server does not tell of"
+  "if (view.known && CoopSession::FindCoopUnderground(*view.known, view.level, sector)) continue;"
+  "ColorFillVideoSurfaceArea(FRAME_BUFFER,")
+foreach(coop_map_levels_forbidden IN ITEMS "guiSAVEBUFFER" "gpUndergroundSectorInfoHead" "FindUnderGroundSector"
+    "GetSectorFlagStatus" "#include \"Text.h\"")
+  string(FIND "${coop_map_levels_code}" "${coop_map_levels_forbidden}" coop_map_levels_position)
+  if(NOT coop_map_levels_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/CoopClientMapLevels.cpp must ask the server's page, not a campaign of its own (${coop_map_levels_forbidden})")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_team_screen_source
+  "Nobody plots a way, moves the landing zone or sees the sky while the map shows a level below the ground"
+  "if (MapTeam.selectedSector().z && MapFilters.on(FullEngineCoopClientMapFilter::Airspace))"
+  "if (!chosen.z) RenderCoopClientMapMarks(marks);"
+  "void ShowMapLevel(std::int32_t level) noexcept"
+  "if (!MapShown || MapBattleShown) return;"
+  "CancelMapPlot();"
+  "if (!MapPlot.plotting() && before.z)"
+  "if (wasSelected && MapHasMovers(sector, before.z)) TellCoopClientMapBox(pMapErrorString[1]);")
 # The skills menu: the client draws what the server says a merc may do, and the server asks
 # stock's own functions again when the order comes. Nothing on the way may open a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source)

@@ -3,7 +3,9 @@
 // `orders`: one order for several mercs, and what the server says of each of them.
 // `640`, `1024` or `1280`: stock draws every merc of a campaign, then the client draws the
 // same merc from the server's pages alone, and the two pictures are the same, dot by dot.
+// So are the levels below the ground.
 #include "CoopClientMapCharacter.h"
+#include "CoopClientMapLevels.h"
 #include "CoopClientMapPeople.h"
 #include "CoopClientMercRecords.h"
 #include "DedicatedCoopAssignment.h"
@@ -113,6 +115,8 @@ void initMapViewAndBorderCoordinates(void);
 void RenderCharacterInfoBackground(void);
 void DrawFace(INT16 sCharNumber);
 void HandleCharBarRender(void);
+void HandleLowerLevelMapBlit(void);
+extern UILayout_Map UI_MAP;
 
 namespace
 {
@@ -123,7 +127,7 @@ int failures = 0;
 	std::printf("FAIL %d: %s\n", __LINE__, message); ++failures; } } while (false)
 
 constexpr UINT32 FaceColour = FROMRGB(200, 40, 40), GunColour = FROMRGB(40, 200, 40), CarColour = FROMRGB(40, 40, 200),
-	PanelColour = FROMRGB(90, 90, 90), OtherColour = FROMRGB(120, 70, 20);
+	PanelColour = FROMRGB(90, 90, 90), MineColour = FROMRGB(160, 130, 20), OtherColour = FROMRGB(120, 70, 20);
 
 constexpr std::size_t People = 12;
 constexpr unsigned FirstProfile = 12;
@@ -237,6 +241,9 @@ void DrawFiles(const std::filesystem::path& root)
 	for (const char* const name : {"mdp1items", "mdp2items", "mdp3items"})
 		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, 20, 12, OtherColour);
 	Picture(root / "INTERFACE" / "charinfo.sti", 1, 262, 106, PanelColour);
+	for (const char* const name : {"Mine_1", "Mine_2", "Mine_3"})
+		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 3, 260, 200, MineColour, true, 260);
+	small("GreenArr");
 	Picture(root / "INTERFACE" / "top_left_corner_icons.sti", 4, 8, 8, OtherColour);
 	Picture(root / "INTERFACE" / "testcar.sti", 1, 48, 43, CarColour);
 	for (unsigned face = FirstProfile; face < FirstProfile + People; ++face)
@@ -575,6 +582,80 @@ void Publish(const CoopBookView& view, std::vector<CoopMapCharacter>& characters
 	CHECK(page && ReadCoopMapCharacters(page->bytes, characters) && characters.size() == People, "a row for everybody on the team");
 }
 
+// The three levels below the ground: stock from its campaign, the client from the page.
+void Levels()
+{
+	std::puts("below the ground");
+	std::vector<UNDERGROUND_SECTORINFO> places;
+	places.reserve(256 * CoopUndergroundLevels);
+	std::vector<CoopUndergroundSector> known;
+	for (unsigned place = 0; place < 256 * CoopUndergroundLevels; ++place)
+	{
+		UNDERGROUND_SECTORINFO sector = UNDERGROUND_SECTORINFO();
+		sector.ubSectorX = static_cast<UINT8>(place % 16 + 1);
+		sector.ubSectorY = static_cast<UINT8>(place / 16 % 16 + 1);
+		sector.ubSectorZ = static_cast<UINT8>(place / 256 + 1);
+		sector.fVisited = place % 7 == 0;
+		if (sector.fVisited) known.push_back({sector.ubSectorZ, static_cast<std::uint8_t>(place % 256), 3, false});
+		places.push_back(sector);
+		if (place) places[place - 1].next = &places[place];
+	}
+	UNDERGROUND_SECTORINFO* const before = gpUndergroundSectorInfoHead;
+	gpUndergroundSectorInfoHead = places.data();
+	UINT32* const pictures[] = {&guiSubLevel1, &guiSubLevel2, &guiSubLevel3};
+	for (unsigned level = 1; level <= 3; ++level)
+	{
+		VOBJECT_DESC picture{};
+		picture.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+		std::snprintf(picture.ImageFile, sizeof(picture.ImageFile), "INTERFACE\\Mine_%u.sti", level);
+		CHECK(AddVideoObject(&picture, pictures[level - 1]), "stock's picture of the level");
+	}
+	LoadCoopClientMapLevels();
+	// Stock draws it into the buffer it keeps, which here is the frame.
+	const UINT32 kept = guiSAVEBUFFER;
+	const SGPRectangle map{UI_MAP.ViewRegion.x, UI_MAP.ViewRegion.y, UI_MAP.ViewRegion.width, UI_MAP.ViewRegion.height};
+	const auto clear = [&] { ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Get16BPPColor(PanelColour)); };
+	Seen last;
+	for (std::uint8_t level = 1; level <= 3; ++level)
+	{
+		clear();
+		guiSAVEBUFFER = FRAME_BUFFER;
+		iCurrentMapSectorZ = level;
+		HandleLowerLevelMapBlit();
+		guiSAVEBUFFER = kept;
+		const Seen stock = Look(map);
+		clear();
+		CoopClientMapLevelsView view;
+		view.level = level;
+		view.known = &known;
+		DrawCoopClientMapLevel(view);
+		CHECK(Shows(stock, MineColour) && stock.dots == Look(map).dots, "the client shows what stock shows, and hides the rest");
+		CHECK(stock.dots != last.dots, "every level is another one");
+		last = stock;
+		clear();
+		view.known = nullptr;
+		DrawCoopClientMapLevel(view);
+		CHECK(last.dots != Look(map).dots, "and before the page came nothing of it");
+	}
+	iCurrentMapSectorZ = 0;
+	gpUndergroundSectorInfoHead = before;
+
+	for (std::int32_t level = 0; level <= 3; ++level)
+	{
+		std::int32_t left = 0, top = 0;
+		CHECK(CoopClientMapLevelPlace(level, left, top) && CoopClientMapLevelAt(left + 5, top + 3) == level &&
+			top == UI_MAP.LevelMarkerArea.y + level * UI_MAP.LevelMarkerArea.height, "the four places beside the filters");
+		clear();
+		const SGPRectangle row{left, top, UI_MAP.LevelMarkerArea.width, UI_MAP.LevelMarkerArea.height};
+		DrawCoopClientMapLevelMark(static_cast<std::uint8_t>(level));
+		CHECK(Shows(Look(row), OtherColour), "the mark is on its level");
+	}
+	std::int32_t left = 0, top = 0;
+	CHECK(!CoopClientMapLevelPlace(4, left, top) && !CoopClientMapLevelPlace(-1, left, top) && CoopClientMapLevelAt(1, 1) == -1 &&
+		CoopClientMapLevelAt(UI_MAP.LevelMarkerArea.x + 5, UI_MAP.LevelMarkerArea.y + 4 * UI_MAP.LevelMarkerArea.height + 1) == -1,
+		"and there are no others");
+}
+
 TacticalEntityId ToggledFor{};
 
 int Pictures(int width)
@@ -731,6 +812,7 @@ int Pictures(int width)
 		!gCharactersList[0].fValid && !Soldier(Healthy).roster().active() && !pVehicleList && !ubNumberOfVehicles &&
 		GetWorldTotalMin() == 1440 && MapCharacterHostArrival(Soldier(OnTheRoad)) == 0, "at the end all is as before");
 	GetCoopClientMercRecords().clear();
+	Levels();
 	CHECK(GetGameContext().commands().empty() && GetGameContext().commandJournal().size() == 0, "nothing of all this is an order");
 	return failures ? 1 : 0;
 }

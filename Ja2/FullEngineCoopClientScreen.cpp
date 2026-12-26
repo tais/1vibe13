@@ -79,6 +79,7 @@
 #include "CoopClientMapCharacter.h"
 #include "CoopClientMapGroup.h"
 #include "CoopClientMapKeys.h"
+#include "CoopClientMapLevels.h"
 #include "CoopClientMapNotes.h"
 #include "CoopClientMapPeople.h"
 #include "CoopClientMapTips.h"
@@ -7150,6 +7151,14 @@ void SynchronizeMapKnowledge() noexcept
 	ShowMapLandingNote(moved.note, moved.from, moved.to);
 }
 
+// What the team knows of a sector below the ground, or null: they have not been there.
+const CoopSession::CoopUndergroundSector* MapUndergroundAt(std::uint8_t x, std::uint8_t y, std::uint8_t level) noexcept
+{
+	const auto* const known = CoopClientUnderground();
+	return known == nullptr ? nullptr :
+		CoopSession::FindCoopUnderground(*known, level, CoopSession::CoopCampaignMapSector(x, y));
+}
+
 // Stock's sector information box over the map (DisplayTownInfo).
 void RenderMapSectorBox() noexcept
 {
@@ -7158,6 +7167,14 @@ void RenderMapSectorBox() noexcept
 	FullEngineCoopClientMapSectorBoxView view;
 	if (MapShown && MapKnowledge != nullptr) view.sector = MapSectorBox;
 	view.knowledge = MapKnowledge;
+	// Below the ground stock opens it only where the team has been.
+	view.level = MapTeam.selectedSector().z;
+	if (view.level && view.sector.valid())
+	{
+		const CoopSession::CoopUndergroundSector* const below = MapUndergroundAt(view.sector.x, view.sector.y, view.level);
+		if (below != nullptr) view.items = below->items;
+		else view.sector = {};
+	}
 	view.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr;
 	view.mines = MapFilters.on(FullEngineCoopClientMapFilter::Mines);
 	view.exitPressed = MapSectorBoxExitPressed;
@@ -7301,6 +7318,8 @@ void OpenEndedMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 		(void)MapContract.openFor(*member, list.x + list.width, MapContractRowY);
 }
 
+void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept;
+
 // The stock strategic map for the map phase (S1): drawn from the replicated
 // groups, with the plot's route under the mouse.
 bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign,
@@ -7320,6 +7339,9 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	if (HoldCoopClientMapBattle(MapBattleShown ? campaign->arrival.decision : 0, MapBattleShown ? MapBloodcatWords(*campaign) : nullptr))
 		MapBattleShown = false;
 	if (MapBattleShown && !battleWasShown) MapFilters.battleShown();
+	// And the battle's sector is selected, the level below the ground too (InitPreBattleInterface).
+	if (MapBattleShown && !battleWasShown)
+		MapTeam.selectSector({campaign->arrival.x, campaign->arrival.y, campaign->arrival.z}, false);
 	if (!MapBattleShown) MapBattlePressed = FullEngineCoopClientMapBattle::Buttons;
 	// Stock's reinforcement question (S4b) asks in a box over the map before
 	// the battle is prepared. It is the only box while it stands: the
@@ -7428,6 +7450,10 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	}
 	FullEngineCoopClientMapPlot::Sector hovered;
 	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
+	// Whoever goes below the ground with Airspace on presses it once more, whatever sent
+	// them there (ChangeSelectedMapSector).
+	if (MapTeam.selectedSector().z && MapFilters.on(FullEngineCoopClientMapFilter::Airspace))
+		PressMapFilter(FullEngineCoopClientMapFilter::Airspace);
 	// The list's selected sector, flashing under the mouse (S2a).
 	const FullEngineCoopClientMapTeam::Sector chosen = MapTeam.selectedSector();
 	const FullEngineCoopClientMapPlot::Sector selected{chosen.x, chosen.y};
@@ -7464,12 +7490,13 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	layers.country.texts.mineRunningOut = pwMineStrings[7];
 	layers.country.texts.money = &FormatMoney;
 	layers.routes = FullEngineCoopClientRoutesOnMap();
+	layers.levels = {chosen.z, CoopClientUnderground(), layers.country.items, sMapLevelString[0]};
 	RefreshMapEta(*campaign, haveGroups ? &groups : nullptr, hovered);
 	const CoopClientMapMarks marks = MapMarks(runtime, *campaign, haveGroups ? &groups : nullptr);
 	if (marks.retreat) layers.emptied = {marks.battle.x, marks.battle.y};
 	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,
 		&MapEta);
-	RenderCoopClientMapMarks(marks);
+	if (!chosen.z) RenderCoopClientMapMarks(marks);
 	return true;
 }
 
@@ -7483,6 +7510,22 @@ bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 {
 	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||
 		(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter));
+}
+
+void SelectMapLevel(std::int32_t level) noexcept
+{
+	const FullEngineCoopClientMapTeam::Sector at = MapTeam.selectedSector();
+	level = std::clamp<std::int32_t>(level, 0, CoopSession::CoopUndergroundLevels);
+	MapTeam.selectSector({at.x, at.y, static_cast<std::uint8_t>(level)}, false);
+}
+
+// JumpToLevel: Insert and Delete, and the four places beside the filters. A route being
+// plotted ends with it, and over the pre-battle panel the battle's level stays.
+void ShowMapLevel(std::int32_t level) noexcept
+{
+	if (!MapShown || MapBattleShown) return;
+	CancelMapPlot();
+	SelectMapLevel(level);
 }
 
 // A press on a filter's button or key, with stock's rules; a filter stock
@@ -7501,6 +7544,8 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 	// (ToggleAirspaceMode, TurnOnAirSpaceMode, TurnOnItemFilterMode).
 	if (filter == FullEngineCoopClientMapFilter::Airspace ||
 		(filter == FullEngineCoopClientMapFilter::Items && MapFilters.on(filter))) MapLanding.drop();
+	// Airspace on shows the surface (TurnOnAirSpaceMode).
+	if (filter == FullEngineCoopClientMapFilter::Airspace && MapFilters.on(filter)) SelectMapLevel(0);
 	if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return;
 	using Note = FullEngineCoopClientMapMilitiaBoxes::Note;
 	const Note note = FullEngineCoopClientMapMilitiaBoxes::note(MapMilitiaKnown ? &MapMilitiaReplica : nullptr);
@@ -7543,7 +7588,9 @@ void OpenMapSectorBox(FullEngineCoopClientMapPlot::Sector sector) noexcept
 	if (MapKnowledge == nullptr || MapKnowledge->justStarted || MapBattleShown ||
 		MapFilters.on(FullEngineCoopClientMapFilter::Militia) ||
 		!IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y)) return;
-	MapTeam.selectSector({sector.x, sector.y, 0}, false);
+	const std::uint8_t level = MapTeam.selectedSector().z;
+	MapTeam.selectSector({sector.x, sector.y, level}, false);
+	if (level && MapUndergroundAt(sector.x, sector.y, level) == nullptr) return;
 	MapSectorBox = sector;
 }
 
@@ -7602,6 +7649,21 @@ void HandleMapPlotRightClick(FullEngineCoopClientMapPlot::Sector sector) noexcep
 	EndMapPlotWith(pMapPlotStrings[click.answer == Answer::Cleared ? 3 : click.answer == Answer::Shortened ? 4 : 2]);
 }
 
+// AnyMovableCharsInOrBetweenThisSector, for a sector below the ground: who sleeps or lies
+// unconscious there counts too.
+bool MapHasMovers(FullEngineCoopClientMapPlot::Sector sector, std::uint8_t level) noexcept
+{
+	if (!MapTeamKnown) return false;
+	for (std::size_t row = 0; row < MapTeam.count(); ++row)
+	{
+		const CoopSession::CoopCampaignTeamMember* const member = MapTeam.member(MapTeamReplica, row);
+		if (member != nullptr && member->x == sector.x && member->y == sector.y && member->z == level && member->life &&
+			!member->vehicleActor && member->assignment != IN_TRANSIT && member->assignment != ASSIGNMENT_POW &&
+			member->assignment != ASSIGNMENT_MINIEVENT && member->assignment != ASSIGNMENT_REBELCOMMAND) return true;
+	}
+	return false;
+}
+
 // Stock's map clicks (S1): the first left click on a sector selects it, the next opens
 // the move box there; while a route is plotted a left click adds to it and confirms, a
 // right click shortens or cancels. The confirming click sends one squad that stood there
@@ -7636,9 +7698,9 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 		groups->sessionEpoch == campaign->sessionEpoch;
 	// Stock's click on a sector selects it (its yellow box), unless a route is being plotted (S2a).
 	const FullEngineCoopClientMapTeam::Sector before = MapTeam.selectedSector();
-	const bool wasSelected = before.x == sector.x && before.y == sector.y && before.z == 0;
+	const bool wasSelected = before.x == sector.x && before.y == sector.y;
 	if (!MapPlot.plotting() && IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y))
-		MapTeam.selectSector({sector.x, sector.y, 0}, false);
+		MapTeam.selectSector({sector.x, sector.y, before.z}, false);
 	// A plot that can no longer go ends through the Screen's helper, not inside the click.
 	SynchronizeMapPlot(sameSession ? groups : nullptr, MapPlotEnabled(runtime, *campaign));
 	if (event.usEvent == RIGHT_BUTTON_UP)
@@ -7646,6 +7708,7 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 		// Without a route stock's right click opens the militia of the town with Militia on,
 		// and else what the team knows of the sector.
 		if (MapPlot.plotting()) HandleMapPlotRightClick(sector);
+		else if (before.z && MapFilters.on(FullEngineCoopClientMapFilter::Militia)) return;
 		else if (MapFilters.on(FullEngineCoopClientMapFilter::Militia)) (void)OpenFullEngineCoopClientMilitiaBox(sector);
 		else OpenMapSectorBox(sector);
 		return;
@@ -7653,6 +7716,12 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	// With Items or Militia on, or in airspace, stock's click on the map does
 	// something else than start a merc's route (S6a).
 	if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;
+	if (!MapPlot.plotting() && before.z)
+	{
+		// Nobody travels from under the ground.
+		if (wasSelected && MapHasMovers(sector, before.z)) TellCoopClientMapBox(pMapErrorString[1]);
+		return;
+	}
 	if (!MapPlot.plotting())
 	{
 		if (wasSelected && MapPlotEnabled(runtime, *campaign) && OpenFullEngineCoopClientMoveBox(sector,
@@ -8813,6 +8882,8 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 			// Stock's MakeMapModesSuitableForDestPlotting: Teams on, airspace off.
 			MapFilters.plotStartedFromList();
 			MapTeam.plotStarted(at);
+			// And the surface, where they walk (stock's JumpToLevel there).
+			SelectMapLevel(0);
 		}
 		return true;
 	}
@@ -8979,6 +9050,12 @@ bool HandleMapTeamKey(const FullEngineCoopClientRuntime& runtime, const InputAto
 		case Does::Squad:
 			if (MapTeamKnown && MapTeam.chooseSquad(MapTeamReplica, static_cast<std::int8_t>(key.which), &CoopClientMapMine,
 				MapPlot.plotting())) SelectMapTeamSquad(groups);
+			break;
+		case Does::Up:
+			ShowMapLevel(MapTeam.selectedSector().z - 1);
+			break;
+		case Does::Down:
+			ShowMapLevel(MapTeam.selectedSector().z + 1);
 			break;
 	}
 	return true;
@@ -9168,6 +9245,30 @@ bool HandleMapMessageMouse(const InputAtom& event) noexcept
 // The panel's balance text for this frame (stock's FormatMoney).
 std::wstring MapPanelBalance;
 
+// The selected sector for its name and its radar picture under the map.
+CoopClientMapPlace MapPlace() noexcept
+{
+	const FullEngineCoopClientMapTeam::Sector at = MapTeam.selectedSector();
+	CoopClientMapPlace place;
+	if (!CoopSession::ValidCoopCampaignSector(at.x, at.y)) return place;
+	place.x = at.x;
+	place.y = at.y;
+	place.z = at.z;
+	place.night = CoopClientNight();
+	const std::size_t sector = CoopSession::CoopCampaignMapSector(at.x, at.y);
+	if (const auto* const below = at.z ? MapUndergroundAt(at.x, at.y, at.z) : nullptr)
+	{
+		place.visited = true;
+		place.lair = below->lair;
+	}
+	else if (!at.z && MapKnowledge != nullptr)
+	{
+		place.visited = MapKnowledge->sectors[sector].visited;
+		place.samFound = FullEngineCoopClientMapKnowledge::samAt(*MapKnowledge, sector) != nullptr;
+	}
+	return place;
+}
+
 FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime& runtime,
 	const CoopSession::CoopCampaignStatus& campaign, bool localLeader) noexcept
 {
@@ -9350,6 +9451,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	if (MapPanelShown)
 	{
 		RenderFullEngineCoopClientMapPanel(MapPanelView(runtime, campaign, localLeader));
+		DrawCoopClientMapPlace(MapPlace());
 		if (FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit::Panel, panel)) columnBottom = panel.y - 2;
 	}
 	// Stock's team list beside the map (S2a).
@@ -10892,6 +10994,18 @@ void HandleFullEngineCoopClientInput() noexcept
 				{
 					// Stock's button checks end the map's message on the press (M1b).
 					if (event.usEvent == RIGHT_BUTTON_DOWN) (void)EndMapNote();
+					continue;
+				}
+			}
+			// Stock's four level places beside the filters act on the release.
+			if (MapPanelShown && (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == LEFT_BUTTON_UP))
+			{
+				const std::int32_t level = CoopClientMapLevelAt(static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)));
+				if (level >= 0)
+				{
+					MapPanelPressed = FullEngineCoopClientMapPanelHit::None;
+					if (event.usEvent == LEFT_BUTTON_UP) ShowMapLevel(level);
 					continue;
 				}
 			}
