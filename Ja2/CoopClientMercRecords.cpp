@@ -102,6 +102,8 @@ void PutProfile(const CoopMercSheet& sheet) noexcept
 	if (profile.uiBlinkFrequency < 2000) profile.uiBlinkFrequency = 3000;
 	if (profile.uiExpressionFrequency == 0) profile.uiExpressionFrequency = 2000;
 	if (!sheet.full) return;
+	// Stock divides by it to draw how far the next level is.
+	profile.bExpLevel = (std::max<std::int8_t>)(sheet.stats[CoopMercSheet::Level], 1);
 	profile.sExpLevelGain = sheet.gains[CoopMercSheet::Level];
 	profile.sLifeGain = sheet.gains[CoopMercSheet::Health];
 	profile.sStrengthGain = sheet.gains[CoopMercSheet::Strength];

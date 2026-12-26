@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 class TacticalActor;
 
@@ -21,6 +22,8 @@ struct CoopClientMapPeopleView
 	const CoopSession::CoopCampaignTeam* team = nullptr;
 	const FullEngineCoopClientMapTeam* list = nullptr;
 	std::uint32_t worldSeconds = 0;
+	// What the chapter MapCharacter says, for a test without a session; else null.
+	const std::vector<CoopSession::CoopMapCharacter>* characters = nullptr;
 };
 
 // Once a frame while the map shows. True when anything stock could draw changed: somebody's

@@ -119,8 +119,13 @@ void LayOut()
 	else InitializeInvPanelCoordsOld();
 }
 
-bool TakeCharacters(People& people)
+bool TakeCharacters(People& people, const std::vector<CoopMapCharacter>* given)
 {
+	if (given)
+	{
+		people.more = *given;
+		return true;
+	}
 	const std::uint64_t changes = CoopClientBookChanges(CoopBookChapter::MapCharacter);
 	if (changes == people.characters) return false;
 	people.characters = changes;
@@ -396,7 +401,7 @@ bool Show(People& people, const CoopClientMapPeopleView& view)
 	// Whoever served the records last, this is about what is on these soldiers.
 	const std::uint64_t sheets = CoopClientBookChanges(CoopBookChapter::MercSheets) +
 		CoopClientBookChanges(CoopBookChapter::MercItems);
-	const bool newRows = TakeCharacters(people);
+	const bool newRows = TakeCharacters(people, view.characters);
 	if (opened || newRows || sheets != people.sheets || view.team->revision != people.teamRevision ||
 		view.team->sessionEpoch != people.teamSession || !StillThere(people))
 	{

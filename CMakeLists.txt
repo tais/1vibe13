@@ -654,6 +654,19 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   endforeach()
   add_dependencies(ja2_headless_tests native_coop_stock_panels_tests)
 
+  # Stock's character panel on the map: the server's orders for several mercs, and the same
+  # picture on the client as stock draws of the campaign itself.
+  add_executable(native_coop_map_character_tests tests/native_coop_map_character_tests.cpp)
+  target_compile_definitions(native_coop_map_character_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_map_character_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  foreach(coop_map_character_part orders 640 1024 1280)
+    add_test(NAME native_coop_map_character_${coop_map_character_part}
+      COMMAND native_coop_map_character_tests ${coop_map_character_part})
+    set_tests_properties(native_coop_map_character_${coop_map_character_part} PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+  endforeach()
+  add_dependencies(ja2_headless_tests native_coop_map_character_tests)
+
   add_executable(native_campaign_aim_arrival_tests tests/native_campaign_aim_arrival_tests.cpp)
   target_compile_definitions(native_campaign_aim_arrival_tests PRIVATE ${debugFlags})
   target_link_libraries(native_campaign_aim_arrival_tests PRIVATE ${campaign_aim_hire_native_libraries})
