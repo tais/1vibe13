@@ -256,13 +256,18 @@ class Side:
         self.map_before = self.still()
         self.opens("screen=laptop", lambda: self.press(self.spot("map_laptop")), 15, 1.5)
 
+    def laptop_shut(self):
+        """The map again; a co-op laptop may be drawn over the map, so there the picture must be the map's too."""
+        return self.look()["screen"] == "map" and (self.kind == "single" or
+                                                   changed_cells(self.map_before, self.cells()) < 200)
+
     def leave_laptop(self):
-        for act in (lambda: self.press(self.spot("laptop_button", 6)), lambda: self.key("ESC"), lambda: self.key("ESC")):
+        for act in (lambda: self.press(self.spot("laptop_button", 6)), *[lambda: self.key("ESC")] * 3):
+            if self.laptop_shut():
+                break
             act()
             time.sleep(1.5)
-            if self.look()["screen"] == "map" and (self.kind == "single" or changed_cells(self.map_before, self.cells()) < 200):
-                break
-        else:
+        if not self.laptop_shut():
             raise SceneFailure("the laptop does not close")
         self.at = "map"
 
@@ -277,9 +282,11 @@ class Side:
         self.settled()
 
     def recover(self):
-        """After a scene that failed: whatever is still open closes with Escape or a right click."""
+        """After a scene that failed: Escape closes what is still open. It may close the laptop as well."""
         self.key("ESC")
-        time.sleep(0.5)
+        time.sleep(1.5 if self.at == "laptop" else 0.5)
+        if self.at == "laptop" and self.laptop_shut():
+            self.to_laptop()
 
     # What the two sides do differently.
     def camera(self, grid):
@@ -659,9 +666,15 @@ AIM, BOBBY_RAY, MERC = 0, 1, 3                  # laptop.h's bookmarks
 
 
 def web_page(side, bookmark, page):
-    """The web button, the bookmark, and stock's wait for the page."""
-    side.press(side.spot("laptop_button", 1))
-    time.sleep(1)
+    """The web button, the bookmark, and stock's wait for the page. The first press may only bring the last page."""
+    for _ in range(3):
+        try:
+            side.opens("bookmarks", lambda: side.press(side.spot("laptop_button", 1)), 4)
+            break
+        except SceneFailure:
+            continue
+    else:
+        raise SceneFailure("the bookmarks never came")
     side.opens(f"laptop={page}", lambda: side.press(side.spot("bookmark", bookmark)), 30, 5)
 
 

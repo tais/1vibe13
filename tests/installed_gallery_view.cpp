@@ -244,6 +244,7 @@ void Look(std::uint64_t request)
 	flag("contract_menu", fShowContractMenu != FALSE);
 	flag("plotting", GetSelectedDestChar() != -1);
 	body += std::string(",\"laptop\":\"") + PageName() + "\"";
+	flag("bookmarks", gfShowBookmarks != FALSE);
 	say("minute", GetWorldTotalMin());
 	body += ",\"mouse\":[" + std::to_string(gusMouseXPos) + "," + std::to_string(gusMouseYPos) + "]";
 	Answer(request, "look", body);
