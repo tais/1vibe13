@@ -176,6 +176,7 @@ struct FullEngineCoopClientPresentationView
 	CoopSession::CoopTacticalIntentReceipt lastReceipt{};
 	bool hasLastReceipt = false;
 	bool lastOrderEndsTurn = false;
+	const CoopSession::TacticalIntentPayload* lastOrder = nullptr;
 	bool resynchronizing = false;
 	// True only after the exact authority-published basename resolved through
 	// the already manifest-matched VFS and its map dimensions matched this

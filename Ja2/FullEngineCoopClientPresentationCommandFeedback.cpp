@@ -433,6 +433,23 @@ bool ActionableRefusal(
 	return false;
 }
 
+// The refusals that stock has no words for, as a player reads them.
+const char* PlainRefusal(ReceiptReason reason, const char* order) noexcept
+{
+	switch (reason)
+	{
+		case ReceiptReason::GameplayRejected: return order != nullptr ? order : "The merc cannot do that now.";
+		case ReceiptReason::TurnMismatch: return "The turn changed meanwhile. Try again.";
+		case ReceiptReason::WrongTeam: return "It is not your turn.";
+		case ReceiptReason::ActorNotOwned: return "That merc is your teammate's.";
+		case ReceiptReason::ActorUnavailable: return "That merc is not here any more.";
+		case ReceiptReason::NotBaselineReady: return "The picture was behind the game. Try again.";
+		case ReceiptReason::RevisionMismatch: return "The items there changed meanwhile. Try again.";
+		case ReceiptReason::NativeAttackInterrupted: return "The attack was broken off.";
+		default: return nullptr;
+	}
+}
+
 // Stock's own line for a refusal, where there is one.
 FullEngineCoopClientReceiptStockLine StockLine(ReceiptReason reason) noexcept
 {
@@ -480,8 +497,7 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 	const char* const plain =
 		receipt.reason == ReceiptReason::NotBaselineReady && order.endsTurn ?
 			"Somebody is still moving. Press D again when nobody moves." :
-		duringShot ? "Wait until the shot is over." :
-		receipt.reason == ReceiptReason::RevisionMismatch ? "The items there changed meanwhile. Try again." : nullptr;
+		duringShot ? "Wait until the shot is over." : PlainRefusal(receipt.reason, order.words);
 	if (plain != nullptr ? !writer.append(plain) : (!writer.append("Command") ||
 		!writer.append(StateText(StateForTerminal(receipt.status))) ||
 		!writer.append(": ") || !writer.append(ReasonText(receipt.reason))))

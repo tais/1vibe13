@@ -327,6 +327,8 @@ public:
 		return std::holds_alternative<EndTurnTacticalIntent>(lastIntentPayload_) ||
 			std::holds_alternative<PassInterruptTacticalIntent>(lastIntentPayload_);
 	}
+	// The last order given, whatever became of it.
+	const TacticalIntentPayload& lastOrder() const noexcept { return lastIntentPayload_; }
 	std::size_t assignedActorCount() const noexcept
 	{
 		return assignedActorCount_;

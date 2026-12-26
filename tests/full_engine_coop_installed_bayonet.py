@@ -24,8 +24,8 @@ applied and spend ammunition on both clients: the refusal was the bayonet's,
 not the enemy's or the turn's.
 
 Each refusal also reaches the player once (slice 8, part 5): the sender's
-message lane gains one line in stock's feedback colour and priority, "Command
-rejected: gameplay rejected", stock's UI message shows it centred, no second
+message lane gains one line in stock's feedback colour and priority, "The merc
+cannot shoot at that now.", stock's UI message shows it centred, no second
 line follows for the same command, and the other client shows none. The
 applied control shot adds no such line.
 
@@ -69,7 +69,7 @@ UNTOUCHED_SECONDS = 1.5
 MAX_STALE_RETRIES = 5
 # Slice 8, part 5 (D2 c): the line a refusal by the game shows, in the
 # strip's old words (ReasonText), and how long no second line may follow.
-REFUSAL_LINE = "Command rejected: gameplay rejected"
+REFUSAL_LINE = "The merc cannot shoot at that now."
 LANE_WATCH_SECONDS = 1.5
 
 

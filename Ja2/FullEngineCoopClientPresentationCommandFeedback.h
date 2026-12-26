@@ -189,6 +189,7 @@ struct FullEngineCoopClientReceiptLaneOrder
 	bool endsTurn = false;      // the last order was the end of the turn
 	bool shotRunning = false;   // the server still carries out a shot (commandsBlocked)
 	bool mercDown = false;      // the selected merc lies unconscious, or is dead
+	const char* words = nullptr; // for this order, when the game refused it without a reason
 };
 
 struct FullEngineCoopClientReceiptLaneLine
@@ -214,9 +215,9 @@ struct FullEngineCoopClientReceiptLaneLine
 // Discarded receipts, sync and server-internal reasons, DoorLocked (stock's
 // door menu answers it), the questions about the item in hand (stock's boxes
 // answer them), an ended session, and a refusal already shown. The
-// words are plain ones where the order says what went wrong (an end of turn
+// words are plain ones: what went wrong where the order says it (an end of turn
 // while somebody moves, any order during a shot, items that changed meanwhile),
-// else the strip's (ReasonText). An order the game itself refused to a merc who is
+// else what kind of order it was (FullEngineCoopClientRefusalWords.h) or the reason. An order the game itself refused to a merc who is
 // down says that the merc is unavailable; a walk to loot, that nobody can stand
 // where it is taken from.
 bool BuildFullEngineCoopClientReceiptLaneLine(

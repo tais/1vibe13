@@ -1,4 +1,5 @@
 #include "Ja2/FullEngineCoopClientPresentationCommandFeedback.h"
+#include "Ja2/FullEngineCoopClientRefusalWords.h"
 
 #include <cstdio>
 #include <cstring>
@@ -381,16 +382,16 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 		switch (reason)
 		{
 			case ReceiptReason::GameplayRejected:
-				return "Command rejected: gameplay rejected";
+				return "The merc cannot do that now.";
 			case ReceiptReason::TurnMismatch:
-				return "Command rejected: turn mismatch";
-			case ReceiptReason::WrongTeam: return "Command rejected: wrong team";
+				return "The turn changed meanwhile. Try again.";
+			case ReceiptReason::WrongTeam: return "It is not your turn.";
 			case ReceiptReason::ActorNotOwned:
-				return "Command rejected: actor not owned";
+				return "That merc is your teammate's.";
 			case ReceiptReason::ActorUnavailable:
-				return "Command rejected: actor unavailable";
+				return "That merc is not here any more.";
 			case ReceiptReason::NotBaselineReady:
-				return "Command rejected: state catching up; retry";
+				return "The picture was behind the game. Try again.";
 			case ReceiptReason::RevisionMismatch:
 				return "The items there changed meanwhile. Try again.";
 			case ReceiptReason::NotEnoughPoints:
@@ -417,7 +418,7 @@ const char* ExpectedLane(ReceiptStatus status, ReceiptReason reason)
 		}
 	if (status == ReceiptStatus::Cancelled &&
 		reason == ReceiptReason::NativeAttackInterrupted)
-		return "Command cancelled: attack interrupted";
+		return "The attack was broken off.";
 	return nullptr;
 }
 
@@ -508,11 +509,13 @@ void TestReceiptLaneShowsOnlyActionableRefusals()
 	};
 	CHECK(words(ReceiptReason::NotBaselineReady, {0, true, false}) ==
 			"Somebody is still moving. Press D again when nobody moves." &&
-		words(ReceiptReason::NotBaselineReady, {}) == "Command rejected: state catching up; retry",
+		words(ReceiptReason::NotBaselineReady, {}) == "The picture was behind the game. Try again.",
 		"an end of turn while somebody moves says what to do");
 	CHECK(words(ReceiptReason::GameplayRejected, {9, false, true}) == "Wait until the shot is over." &&
-		words(ReceiptReason::GameplayRejected, {0, true, false}) == "Command rejected: gameplay rejected" &&
-		words(ReceiptReason::TurnMismatch, {9, true, true}) == "Command rejected: turn mismatch",
+		words(ReceiptReason::GameplayRejected, {0, true, false}) == "The merc cannot do that now." &&
+		words(ReceiptReason::GameplayRejected, {0, false, false, false,
+			FullEngineCoopClientRefusalWords(CoopSession::CycleScopeModeTacticalIntent{})}) == "This weapon has no other sight." &&
+		words(ReceiptReason::TurnMismatch, {9, true, true, false, "not this"}) == "The turn changed meanwhile. Try again.",
 		"an order during a shot says to wait, a walk to loot too");
 	const auto stockFor = [&](ReceiptReason reason, const LaneOrder& order) {
 		LaneLine answer = sentinel;
@@ -552,7 +555,7 @@ void TestReceiptLaneShowsARefusalOnce()
 	LaneLine first;
 	CHECK(BuildFullEngineCoopClientReceiptLaneLine(
 			Current(71, 12), true, refused, LaneMark{}, LaneOrder{}, first) &&
-		LaneEquals(first, "Command rejected: turn mismatch"),
+		LaneEquals(first, "The turn changed meanwhile. Try again."),
 		"a fresh refusal gives its line");
 	LaneLine again = first;
 	again.text[0] = 'y';

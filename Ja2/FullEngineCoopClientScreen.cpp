@@ -63,6 +63,7 @@
 #include "FullEngineCoopClientPresentationMapPlan.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
+#include "FullEngineCoopClientRefusalWords.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientMoneyBoxPanel.h"
 #include "FullEngineCoopClientItemListsPanel.h"
@@ -2672,6 +2673,7 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 	FullEngineCoopClientReceiptLaneOrder order;
 	order.lootWalk = LootWalkCommand;
 	order.endsTurn = presentation.lastOrderEndsTurn;
+	if (presentation.lastOrder != nullptr) order.words = FullEngineCoopClientRefusalWords(*presentation.lastOrder);
 	order.shotRunning = presentation.snapshot != nullptr && presentation.snapshot->turn().commandsBlocked;
 	const TacticalActorSnapshot* const selected = presentation.snapshot != nullptr
 		? presentation.snapshot->find(Controller.selectedActor()) : nullptr;

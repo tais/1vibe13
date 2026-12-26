@@ -9606,6 +9606,7 @@ require_ordered_fragments(coop_receipt_lane_line_slice
   "receipt.state.worldGeneration != current.worldGeneration"
   "!ActionableRefusal(receipt)"
   "if (candidate.mark == shown) return false;"
+  "PlainRefusal(receipt.reason, order.words)"
   "ReasonText(receipt.reason)"
   "output = candidate;")
 extract_brace_bounded_slice(dedicated_live_client_screen_source
@@ -9615,6 +9616,7 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "The Screen must show a refusal only through the pure line, once, by ScreenFeedback"
   "order.lootWalk = LootWalkCommand;"
   "order.endsTurn = presentation.lastOrderEndsTurn;"
+  "order.words = FullEngineCoopClientRefusalWords(*presentation.lastOrder);"
   "order.shotRunning = presentation.snapshot != nullptr && presentation.snapshot->turn().commandsBlocked;"
   "order.mercDown = selected != nullptr && selected->life < OKLIFE;"
   "BuildFullEngineCoopClientReceiptLaneLine(presentation.state, presentation.hasLastReceipt,"
@@ -9663,7 +9665,7 @@ endforeach()
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_installed_bayonet.py" coop_receipt_lane_probe_source)
 require_ordered_fragments(coop_receipt_lane_probe_source
   "The bayonet probe must see each refusal once in the sender's lane and UI message, and none elsewhere"
-  "REFUSAL_LINE = \"Command rejected: gameplay rejected\""
+  "REFUSAL_LINE = \"The merc cannot shoot at that now.\""
   "def refusal_shown("
   "if count > before + 1:"
   "ui_message_centred(reply.get(\"ui_message\"), REFUSAL_LINE, screen_width)"
