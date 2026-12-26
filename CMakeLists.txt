@@ -641,6 +641,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_merc_records COMMAND native_coop_merc_records_tests)
   set_tests_properties(native_coop_merc_records PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_merc_records_tests)
+  add_executable(native_coop_item_gestures_tests tests/native_coop_item_gestures_tests.cpp)
+  target_compile_definitions(native_coop_item_gestures_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_item_gestures_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  add_test(NAME native_coop_item_gestures COMMAND native_coop_item_gestures_tests)
+  set_tests_properties(native_coop_item_gestures PROPERTIES TIMEOUT 120)
+  add_dependencies(ja2_headless_tests native_coop_item_gestures_tests)
 
   # Stock's own team and merc panel on the client, drawn over pictures made by the test.
   add_executable(native_coop_stock_panels_tests tests/native_coop_stock_panels_tests.cpp)

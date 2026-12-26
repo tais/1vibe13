@@ -11109,6 +11109,25 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# The gestures with a held item: whole or not at all on the server. It compares both pockets
+# with what the player saw, asks for a place before anything is lifted, and never puts
+# something on stock's cursor, which nobody on a server could take off again.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopItemGestures.cpp" coop_items_server_source)
+strip_cxx_comments(coop_items_server_source coop_items_server_code)
+require_ordered_fragments(coop_items_server_code
+  "The server must check a held item's picture, reach and room before it lifts it"
+  "TacticalActor* const merc = view.controls(id) ? OfTheTeam(id) : nullptr;"
+  "~Lifted()"
+  "try { (void)putBack(); }"
+  "CoopBookAnswer Put(const CoopBookView& view, const CoopItemPut& put)"
+  "if (!Seen(source, put.held.mark) || !Seen(target, put.mark) || put.held.count > source.ubNumberOfObjects) return Stale();"
+  "if (!Reaches(*giver, *taker)) return"
+  "ExchangedFor(*taker, part, to)"
+  "if (!held.lift()) return Stale();"
+  "(void)PlaceObject(taker, static_cast<INT8>(to), &held.object);")
+if(coop_items_server_code MATCHES "DoMessageBox|gpItemPointer|BeginItemPointer|InternalBeginItemPointer")
+  message(FATAL_ERROR "The server's item gestures must not open a box or use stock's item cursor")
+endif()
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)

@@ -102,6 +102,7 @@ constexpr std::size_t DoneWord = 11;                                            
 
 constexpr const wchar_t* PackIsClosed = L"The backpack is closed.";
 constexpr const wchar_t* DoesNotFit = L"That does not fit there.";
+constexpr const wchar_t* SinksThere = L"It would sink there.";
 constexpr const wchar_t* EnemiesHere = L"Not while there are enemies in the sector.";
 
 // The first words for each %s in turn.
@@ -282,6 +283,15 @@ int FreePlace(TacticalActor& merc, OBJECTTYPE& object, int notThere, bool hands 
 	if (slot == NO_SLOT && hands) slot = among(HANDPOS, SECONDHANDPOS);
 	return slot;
 }
+// Down on a tile. What sinks in water there stays with the merc, where stock loses it.
+bool ToGround(const TacticalActor& merc, OBJECTTYPE& object, INT32 tile)
+{
+	const UINT16 item = object.usItem;
+	// A body becomes a body again, and stock then gives nothing back.
+	if (!AddItemToPool(tile, &object, VISIBLE, static_cast<UINT8>(merc.position().level()), 0, -1) && !HasItemFlag(item, CORPSE)) return false;
+	object.initialize();
+	return true;
+}
 // Into a free slot; a pack or a vest is put on, with what it holds.
 void Lay(TacticalActor& merc, OBJECTTYPE& object, int slot)
 {
@@ -363,10 +373,7 @@ private:
 			Lay(owner, object, slot);
 			if (!object.exists()) return {true, other, static_cast<std::uint8_t>(slot), count};
 		}
-		onGround = true;
-		if (!AutoPlaceObjectToWorld(&owner, &object, TRUE) && object.exists())
-			(void)AddItemToPool(owner.position().gridNo(), &object, VISIBLE, static_cast<UINT8>(owner.position().level()), 0, -1);
-		object.initialize();
+		onGround = ToGround(owner, object, owner.position().gridNo());
 		return {};
 	}
 
@@ -725,8 +732,7 @@ CoopBookAnswer LayDown(TacticalActor& giver, const CoopHeldItem& part, INT32 til
 	{
 		Lifted held(giver, part);
 		if (!held.lift()) return Stale();
-		if (!AddItemToPool(tile, &held.object, VISIBLE, static_cast<UINT8>(level), 0, -1)) return Refused(TacticalStr[PathBlocked]);
-		held.gone();
+		if (!ToGround(giver, held.object, tile)) return Refused(SinksThere);
 	}
 	NotifySoldiersToLookforItems();
 	DeductPoints(&giver, cost, 0);
@@ -895,15 +901,12 @@ CoopBookAnswer DropHand(TacticalActor& merc)
 	OBJECTTYPE& hand = merc.inventory()[HANDPOS];
 	if (!hand.exists()) return Refused();
 	if (Busy(merc)) return NotNow();
-	if (UsingInventoryCostsAPSystem())
-	{
-		const INT16 cost = static_cast<INT16>(GetInvMovementCost(&hand, HANDPOS, HANDPOS) + GetBasicAPsToPickupItem(&merc));
-		if (!EnoughPoints(&merc, cost, 0, FALSE)) return Refused(TacticalStr[NotEnoughPoints]);
-		DeductPoints(&merc, cost, 0);
-	}
+	const INT16 cost = UsingInventoryCostsAPSystem()
+		? static_cast<INT16>(GetInvMovementCost(&hand, HANDPOS, HANDPOS) + GetBasicAPsToPickupItem(&merc)) : INT16(0);
+	if (cost && !EnoughPoints(&merc, cost, 0, FALSE)) return Refused(TacticalStr[NotEnoughPoints]);
 	Worn worn(merc);
-	if (!AddItemToPool(merc.position().gridNo(), &hand, VISIBLE, static_cast<UINT8>(merc.position().level()), 0, -1)) return Refused();
-	DeleteObj(&hand);
+	if (!ToGround(merc, hand, merc.position().gridNo())) return Refused(SinksThere);
+	if (cost) DeductPoints(&merc, cost, 0);
 	NotifySoldiersToLookforItems();
 	worn.complete();
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
@@ -918,8 +921,7 @@ CoopBookAnswer DropAll(TacticalActor& merc)
 	{
 		OBJECTTYPE& object = merc.inventory()[slot];
 		if (!object.exists()) continue;
-		if (!AddItemToPool(merc.position().gridNo(), &object, VISIBLE, static_cast<UINT8>(merc.position().level()), 0, -1)) break;
-		DeleteObj(&object);
+		(void)ToGround(merc, object, merc.position().gridNo());
 	}
 	NotifySoldiersToLookforItems();
 	worn.complete();
