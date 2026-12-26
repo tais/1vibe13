@@ -12668,9 +12668,10 @@ require_ordered_fragments(coop_camera_scroll_source
 # 10.3: stock's own button ends the turn, or passes an interrupt, as stock's D key does.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_end_turn_screen)
 require_ordered_fragments(coop_end_turn_screen
-  "Stock's end-turn button must submit the same EndTurn as stock's D key"
+  "Stock's end-turn button must submit the same EndTurn as stock's D key, and put stock's merc panel away as stock does"
+  "if (gGameExternalOptions.fAutoCollapseInventoryOnTurnEnd) Controller.closeInventory();"
   "void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept"
-  "(void)Submit(Controller.endTurn(view), view);"
+  "if (Submit(Controller.endTurn(view), view)) TurnGivenAway();"
   "case Order::EndTurn: EndTurnOrInterrupt(view); break;"
   "case 'd':"
   "EndTurnOrInterrupt(view);")

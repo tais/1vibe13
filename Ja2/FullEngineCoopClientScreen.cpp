@@ -69,6 +69,7 @@
 #include "FullEngineCoopClientTalkPanel.h"
 #include "CoopClientMercPicks.h"
 #include "CoopClientPanelOrders.h"
+#include "CoopClientMercRecords.h"
 #include "CoopClientStockPanels.h"
 #include "CoopClientBattleView.h"
 #include "CoopClientMapBoxes.h"
@@ -1928,6 +1929,8 @@ struct ShotPreviewKey
 	}
 };
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
+ShotPreviewKey MovePreviewKeyTo(const FullEngineCoopClientPresentationView& presentation,
+	const TacticalActorSnapshot* merc, std::int32_t grid) noexcept;
 ShotPreviewKey CurrentFirstAidPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
 ShotPreviewKey CurrentHandItemPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept;
 bool TurnBasedCombat(const FullEngineCoopClientPresentationView& presentation) noexcept;
@@ -2209,7 +2212,7 @@ bool TalkCursorUp() noexcept
 }
 
 // Stock's merc panel stays up while the player plays on beside it: it takes the mouse over
-// itself, and an item on the cursor takes it everywhere. The hand-made panel does so always.
+// itself, and an item on the cursor takes it everywhere.
 void PutMercPanelAside(bool mouseOnPanel) noexcept
 {
 	Controller.setInventoryAside(CoopClientMercPanelShown() && NothingOnTheCursor() && !mouseOnPanel);
@@ -2599,6 +2602,13 @@ void AnnounceSilentServer() noexcept
 		: L"The server is back.", nullptr);
 }
 
+// The turn or the interrupt is over for this player: stock goes back to the team panel
+// (UIHandleEndTurn).
+void TurnGivenAway() noexcept
+{
+	if (gGameExternalOptions.fAutoCollapseInventoryOnTurnEnd) Controller.closeInventory();
+}
+
 // Stock's D and its End Turn button: the players' turn, this player's
 // interrupt or, after that minute, the teammate's.
 void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
@@ -2607,7 +2617,7 @@ void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept
 	const std::uint64_t serial = IdleTeammatesInterrupt(view);
 	if (serial == 0 || CampaignRequestPending(runtime))
 	{
-		(void)Submit(Controller.endTurn(view), view);
+		if (Submit(Controller.endTurn(view), view)) TurnGivenAway();
 		return;
 	}
 	CoopSession::CoopCampaignActionRequest request;
@@ -2860,13 +2870,18 @@ bool MercUnderWay(const FullEngineCoopClientPresentationView& presentation, cons
 // the merc walks (stock erases the path then).
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
-	ShotPreviewKey key;
 	if (presentation.snapshot == nullptr ||
 		Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||
 		Controller.enteringDestination() || Controller.selectingDoor() || Controller.selectingFirstAid())
-		return key;
-	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+		return {};
 	const std::int32_t grid = ViewOnMercLevel(presentation.snapshot) ? GridUnderMouse() : -1;
+	return MovePreviewKeyTo(presentation, presentation.snapshot->find(Controller.selectedActor()), grid);
+}
+
+ShotPreviewKey MovePreviewKeyTo(const FullEngineCoopClientPresentationView& presentation,
+	const TacticalActorSnapshot* merc, std::int32_t grid) noexcept
+{
+	ShotPreviewKey key;
 	bool validMode = false;
 	const std::uint16_t mode = merc != nullptr ? MovementModeFor(*merc, validMode) : 0;
 	if (merc == nullptr || !validMode || grid < 0 || grid == merc->grid ||
@@ -2881,6 +2896,39 @@ ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView&
 	key.targetState = merc->grid;
 	key.kind = CoopSession::CoopTacticalPreviewKind::Move;
 	return key;
+}
+
+// Stock's 'cont' (CheckForMercContMove): in a fight the face of the selected merc who
+// stopped on the way goes on with it. The question about that way while the mouse is on
+// the face there, and whose face says so in the last picture.
+TacticalEntityId GoesOnShown{};
+ShotPreviewKey GoesOnKey(const FullEngineCoopClientPresentationView& presentation, std::int32_t x, std::int32_t y) noexcept
+{
+	CoopClientPanelPart part{};
+	const TacticalEntityId merc = CoopClientStockPanelMercAt(x, y, part);
+	if (!merc.valid() || part != CoopClientPanelPart::Face || merc != Controller.selectedActor() ||
+		presentation.snapshot == nullptr || !TurnBasedCombat(presentation) || !NothingOnTheCursor() ||
+		CoopClientOverheadMapOpen() || !Controller.actionsEnabled(ControllerView(presentation)))
+		return {};
+	const CoopSession::CoopMercSheet* const sheet = GetCoopClientMercRecords().sheet(merc);
+	return sheet != nullptr && presentation.snapshot->dimensions().contains(sheet->wayOn)
+		? MovePreviewKeyTo(presentation, presentation.snapshot->find(merc), sheet->wayOn) : ShotPreviewKey{};
+}
+
+// The way there lies in the world for as long as the mouse is on the face.
+void PointAtGoesOn(const FullEngineCoopClientPresentationView& presentation, CoopClientBattlePointer& pointer) noexcept
+{
+	const ShotPreviewKey key = GoesOnKey(presentation, static_cast<std::int32_t>(gusMouseXPos), static_cast<std::int32_t>(gusMouseYPos));
+	if (!key.valid()) return;
+	PointerPreviewWanted = key;
+	const auto& answer = StandingPointerAnswer(key);
+	if (!answer.said || !CoopClientMayGoOn(answer.view)) return;
+	try { pointer.answer = answer.view; }
+	catch (...) { return; }
+	pointer.worldGeneration = presentation.snapshot->epoch();
+	pointer.selected = key.shooter;
+	pointer.path = true;
+	GoesOnShown = key.shooter;
 }
 
 // The answered move preview for exactly the move under the mouse now.
@@ -4738,6 +4786,13 @@ bool HandleStockPanelClick(const FullEngineCoopClientPresentationView& presentat
 	CoopClientPanelPart part{};
 	const TacticalEntityId merc = CoopClientStockPanelMercAt(x, y, part);
 	if (!merc.valid() || !NothingOnTheCursor()) return false;
+	if (!right && part == CoopClientPanelPart::Face && merc == GoesOnShown)
+		if (const ShotPreviewKey way = GoesOnKey(presentation, x, y); way.valid())
+		{
+			GoesOnShown = {};
+			(void)Submit(GoOnCoopClientMerc(Controller, view, way.targetGrid, way.aim), view);
+			return true;
+		}
 	if (CoopClientMercPanelShown())
 	{
 		// Stock's SelectedMercButtonCallback: back to the team panel, or where the merc is.
@@ -4821,6 +4876,7 @@ void AttachSquadOrders() noexcept
 	};
 	hands.toggleRunning = [] { Controller.toggleRunning(); };
 	hands.putCursorAway = [] { LookCursor = TalkCursor = false; };
+	hands.turnGivenAway = &TurnGivenAway;
 	hands.tell = [](const wchar_t* text) { ScreenFeedback(text, nullptr); };
 	AttachCoopClientSquadOrders(words, hands);
 }
@@ -9611,6 +9667,7 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	using Cursor = FullEngineCoopClientCursor;
 	BattleCursorShown = CoopClientOwnCursor;
 	PointerPreviewWanted = {};
+	GoesOnShown = {};
 	CoopClientBattlePointer pointer;
 	FullEngineCoopClientPresentationView presentation;
 	const TacticalActorSnapshot* const merc = choice != Cursor::Normal && choice != Cursor::Waiting &&
@@ -9619,6 +9676,10 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 		!presentation.resynchronizing ? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
 	if (merc == nullptr)
 	{
+		if (choice == Cursor::Normal && !TacticalBoxShown() && !CampaignBoxDrawn && !BattleMenuOpen() && !CoopClientGamePaused() &&
+			GetFullEngineCoopClientPresentationReadiness().ready() &&
+			GetFullEngineCoopClientRuntime().presentationView(presentation) && !presentation.resynchronizing)
+			PointAtGoesOn(presentation, pointer);
 		(void)ShowCoopClientBattlePointer(pointer);
 		return false;
 	}
@@ -10819,6 +10880,8 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	output.cursor = TalkCursorUp() ? TacticalPanelAction::Talk : LookCursorUp() ? TacticalPanelAction::Look :
 		HandCursorUp() ? TacticalPanelAction::HandCursor : TacticalPanelAction::None;
 	output.turnWords = StockTurnWords;
+	output.goesOn = GoesOnShown;
+	output.goesOnWord = TacticalStr[CONTINUE_OVER_FACE_STR];
 	if (const auto* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar))
 		(void)ReadCoopTurnProgress(page->bytes, output.progress);
 	output.paused = CoopClientGamePaused();

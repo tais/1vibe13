@@ -1,6 +1,7 @@
 // The team's records between the campaign and stock's own soldiers on a client: what the
 // server reads changes nothing, what the client builds is the same thing again, and it
 // stays where it is while the client's soldiers are exchanged. No installed game.
+#include "Animation Control.h"
 #include "CoopClientMercRecords.h"
 #include "CoopItemRecords.h"
 #include "DedicatedCoopMercRecords.h"
@@ -160,6 +161,35 @@ void Items(TacticalActor& merc)
 	CHECK(BuildCoopItem(CaptureCoopItem(money), built, SoldierID{5}) && built[0]->data.money.uiMoneyAmount == 45000, "money is the amount");
 }
 
+// Where the merc stopped on the way to, as stock's CheckForMercContMove finds it.
+void WayOn(TacticalActor& merc)
+{
+	const auto way = [&](bool full = true) { return CaptureCoopMercSheet(merc, full, true).wayOn; };
+	const INT32 grid = merc.position().gridNo(), wanted = merc.pathing().finalDestinationGrid();
+	const UINT16 animation = merc.animationPlayback().state();
+	merc.animationPlayback().state() = STANDING;
+	merc.position().gridNo() = merc.pathing().finalDestinationGrid() = 5000;
+	CHECK(way() == -1, "a merc who arrived wants nothing more");
+	merc.pathing().finalDestinationGrid() = 5003;
+	CHECK(way() == 5003 && way(false) == -1, "one who stopped on the way does, and only the own player hears of it");
+	merc.movement().setContinuedPath(5007);
+	CHECK(way() == 5007, "stock's kept way comes first");
+	merc.movement().clearContinuedPath();
+	merc.animationPlayback().state() = WALKING;
+	CHECK(way() == -1, "who walks needs no word");
+	merc.animationPlayback().state() = STANDING;
+	const INT8 life = merc.vitals().health();
+	merc.vitals().health() = OKLIFE - 1;
+	CHECK(way() == -1, "nor does the unconscious");
+	merc.vitals().health() = life;
+	SetJa2TacticalCombatMode(false);
+	CHECK(way() == -1, "and without a fight nobody runs out of points");
+	SetJa2TacticalCombatMode(true);
+	merc.position().gridNo() = grid;
+	merc.pathing().finalDestinationGrid() = wanted;
+	merc.animationPlayback().state() = animation;
+}
+
 void Publish(TacticalActor& merc, bool full, unsigned place)
 {
 	Put(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, full, true)));
@@ -218,6 +248,7 @@ int main()
 	gMercProfiles[12].sStrengthGain = 19;
 	Equip(merc);
 	Items(merc);
+	WayOn(merc);
 
 	// Reading the merc for a page is only reading.
 	const std::vector<std::uint8_t> before = WriteCoopMercSheet(CaptureCoopMercSheet(merc, true, true));
