@@ -485,6 +485,11 @@ foreach(app IN LISTS ApplicationTargets)
 	if(${lib} STREQUAL "Utils")
 	  target_link_libraries(${game_library} PRIVATE SDL3::SDL3 libsmacker)
 	endif()
+	# The co-op start (its window while waiting, its folder for saved games) asks
+	# SDL3 directly.
+	if(${lib} STREQUAL "Ja2")
+	  target_link_libraries(${game_library} PRIVATE SDL3::SDL3)
+	endif()
 
     # Precompile a deliberately-STABLE core header set for the highest fan-in
     # libraries. These headers are pulled (directly or transitively) by nearly
