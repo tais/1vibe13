@@ -234,7 +234,8 @@ message containing:
 - server session epoch;
 - runtime compatibility fingerprint, with the release label folded in;
 - installed-content manifest digest;
-- optional server-issued peer identity and reconnect token.
+- optional server-issued peer identity and reconnect token;
+- optional 32-byte player key, which outlives a server session (see "Lasting players" below).
 
 The fingerprint both sides compare is the runtime's with the game's release
 label folded in (`Ja2/CoopAdmissionFingerprint.h`; the release workflow stamps
@@ -245,13 +246,13 @@ Unstamped builds share the placeholder label. Campaign saves keep the plain
 runtime fingerprint, so a campaign resumes on an upgraded server.
 
 The live listener sends a fixed 72-byte server hello before processing the
-current 116-byte request. Neither has a separate application or campaign-name
+current 148-byte request. Neither has a separate application or campaign-name
 field: the session is derived from the server endpoint and the exact runtime
 and installed-content identities opened by that worker, never from
 client-provided prose.
 
-An all-zero identity/token requests a new seat. A successful response returns a
-unique identity and opaque reconnect token, but that seat remains pending and
+An all-zero identity/token requests a new seat, or, with a player key, that
+player's own. A successful response returns a unique identity and opaque reconnect token, but that seat remains pending and
 non-authorizing until the same transport returns the exact fixed 64-byte ACK.
 Pending seats are reclaimed on disconnect, timeout, rejection-budget
 exhaustion, or listener shutdown. A reconnect presents the pair, atomically
@@ -260,7 +261,49 @@ it can authorize gameplay. The registry binds identity to the
 transport-derived opaque connection ID; gameplay payloads never select their
 own sender identity.
 
-Reconnect tokens travel over the current plaintext transport. They are bearer
+### Lasting players
+
+A session epoch, and with it every credential, ends with the server process. So
+that a player gets their own mercs back on another evening, the client keeps a
+random 32-byte key next to its credential and sends it with every admission
+request and credential abandonment. The key belongs to one campaign: the server
+of another campaign never sees it.
+
+- `client-player-key.bin` is a private 104-byte record outside the mounted
+  profile: `J2PK`, a version, the campaign identity, the key and their SHA-256.
+  It is made once (staged, flushed, atomically published), survives new epochs
+  and the end of the credential, and is refused rather than replaced when it is
+  damaged, unsafe or of another campaign: a new key is a new player.
+- The registry derives the public peer identity as the first 16 bytes of
+  SHA-256("JA2 co-op player 1" || key) and forgets the key. Neither side prints
+  it. The derivation is pinned by a test, for saves rely on it.
+- A key gives nobody a connected player's place: that request is refused with
+  `PlayerAlreadyConnected` and moves nothing. A pending seat, whose client never
+  confirmed it, is replaced. An acknowledged seat whose player is away is given
+  back under a new token, which ends the one before it. So of two people with
+  copies of one key the one who sits there stays, and the other cannot put them
+  out with a credential from earlier. A client whose token has ended gets in by
+  key again when the seat is empty. A retired identity stays retired for the
+  epoch.
+- The reconnect credential of the running session does move the connection. A
+  folder copied during that session holds it too. The client that loses its seat
+  hears `PlaysFromElsewhere` before the connection ends and does not come back:
+  otherwise two computers would put each other out without end.
+- Without a key (all zero) a player is new, as before.
+
+The campaign save carries `OWNR`, an optional section
+(`Ja2/DedicatedCoopMercOwnerSaveState.h`): the public identities of everybody who
+had a merc of their own, and per merc profile whose it is. A player who only led
+mercs on loan is not in it and joins as a new player on another evening. Every
+client receives the save, so it holds identities and never keys. A resume gives
+the mercs back to the ownership ledger before the first checkpoint and before
+anybody is admitted.
+A save without the section deals the mercs as before; a damaged section refuses
+the save. A release from before the section refuses a save that has it, and a
+client from before the key refuses a folder that has one.
+
+Reconnect tokens travel over the current plaintext transport, and so does the
+player key: who can listen in can be that player while they are away. They are bearer
 identity continuity, not encryption, Internet authentication, or protection
 from an on-path attacker. Public Internet hosting requires a separately scoped
 secure transport or authenticated tunnel.
@@ -1011,7 +1054,7 @@ and a separate private revision, but not full object graphs. Complete stack
 tails, attachments/LBE, cross-owner transfers and other inventory actions remain future work.
 General structures, door lock/key/trap state and asynchronous door work,
 complete per-peer
-visibility/opponent knowledge, bombs/smoke, projectiles/explosions,
+visibility/opponent knowledge, bombs, projectiles/explosions,
 interactions, broader attacks, interrupt detail, and pending asynchronous
 actions are not yet complete replica domains. Friendly-only plot markers are a
 presentation choice: the table exposes every record that passed the shared
@@ -1198,7 +1241,11 @@ The full-engine process now has an explicit startup contract:
   Campaign identifiers are lowercase-canonical. Creating a campaign also
   requires an explicit decimal `--campaign-seed` (zero is valid); resume
   forbids an operator seed and discovers the immutable value from the two
-  bounded manifests instead. Before SDL/VFS startup the worker acquires the
+  bounded manifests instead. A new campaign also takes the new-game screen's
+  choices as `--campaign-...` options and begins in the laptop stage, where the
+  players hire their first team, unless `--campaign-start=starters` asks for the
+  four automatic starters described below; resume forbids those choices, since a
+  campaign keeps what it started with. Before SDL/VFS startup the worker acquires the
   campaign lease, prepares its isolated writable profile and fixed empty
   logical save-scratch entries, and installs the manifest-bound simulation RNG.
   After data packages mount, a separate rollback-safe `co-op installed content
@@ -1325,10 +1372,10 @@ This vertical slice recognizes three cold campaign shapes:
   checkpoint resumed cold) with no player mercenaries, no tactical world/
   sector, initial world time, no delayed hire, a valid configured arrival
   sector, and at least one hostile there;
-- on `--campaign-action=resume`, the exact durable prepared-initial shape: four
-  validated seven-day A.I.M. mercenaries still in transit, with their profile
-  equipment already purchased and exactly one matching ordinary delayed-hire
-  event apiece, while all other initial-state predicates still hold; or
+- on `--campaign-action=resume`, the durable prepared-initial shape: any
+  non-empty team of validated mercenaries still in transit, with exactly one
+  matching ordinary delayed-hire event apiece, while all other initial-state
+  predicates still hold; or
 - on resume, a cold non-initial strategic checkpoint with no loaded world/
   sector and at least one valid live on-foot squad mercenary. It is classified
   as established, byte-preserved at entry, and starts admission/campaign sync
@@ -1337,8 +1384,12 @@ This vertical slice recognizes three cold campaign shapes:
 
 Any ambiguous/partial initial roster/event set, loaded tactical state, invalid
 starter environment, or prepared/established shape presented as a new campaign
-is rejected; this path does not repair or silently reinterpret it. For an
-untouched state the server scans the hireable healthy A.I.M. profiles, computes
+is rejected; this path does not repair or silently reinterpret it. An untouched
+or prepared initial campaign waits in the laptop stage: a worldless
+`StrategicIdle` with the clock paused, in which the ordinary quote and hire
+transactions work and the players say when they are ready to land. The launch
+below then takes whatever first team they hired. With `--campaign-start=starters`
+an untouched state gets four mercenaries instead: the server scans the hireable healthy A.I.M. profiles, computes
 their campaign-specific seven-day hire/equipment/deposit charge, and selects
 the cheapest four by charge then profile ID. It requires the whole roster to
 fit team capacity and available funds before the first mutation, then uses the
@@ -1353,8 +1404,8 @@ listener starts or campaign bytes can reach a client. An exact prepared resume
 is observed and left unchanged rather than hiring twice. Once the strategic map
 is ready, the server launches immediately if four campaign-ready peers have
 arrived, or after a ten-second gather grace if at least one remains ready. It
-then uses JA2's ordinary first-arrival/time-compression path and requires all
-four actors to become controllable within two minutes. For an established cold
+then uses JA2's ordinary first-arrival/time-compression path and requires the
+whole first team to become controllable within two minutes. For an established cold
 campaign, the first campaign-ready peer triggers selection of the canonical
 surface/depth, row, then column hostile sector occupied by an eligible on-foot
 squad actor. A peaceful-only established campaign remains connected and
@@ -1457,7 +1508,7 @@ occurrence, then omits `CVirtualLocation::getIsExclusive()` directory ancestors
 such as `ShadeTables`, `Temp`, and save sidecars. A separate exact-path rule
 omits only the root-level `Strategic Decisions.txt` and `DebugMessage.txt`
 runtime logs, and a rule on the last path part omits the files an operating
-system adds to folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`,
+system adds to folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`,
 `._*`; any case); any remaining writable shadow
 still fails closed. Native opt-in diagnostic sinks outside
 bfVFS still need an explicit campaign-local log policy.
@@ -1731,11 +1782,13 @@ The existing tactical observer is only a starting point. The current guarded
 and committed public-visibility-filtered actor proxies; the worldless INIT
 diamond and table remain the waiting/diagnostic fallback. This renderer does
 not calculate local visibility or run live tactical panels; its `I` inventory
-panel is presentation-only. The five-slot public combat-equipment projection
+panel is presentation-only. What became of the sector since its map file (blown
+walls, craters, blood, clouds, corpses, items in sight) arrives as pages of the
+shared book (`Multiplayer/CoopSectorPicture.h`), only to look at. The five-slot public combat-equipment projection
 and separate owner-only slot summaries are not complete inventory objects.
 A full combat baseline additionally needs bounded remaining equipment-stack objects,
 attachments/LBE, other items, general structures, door lock/key/trap and
-asynchronous interaction state, bombs, smoke,
+asynchronous interaction state, bombs,
 projectiles/explosions, statuses, per-peer visibility/opponent knowledge,
 interrupts, broader attacks/interactions, and pending asynchronous actions.
 

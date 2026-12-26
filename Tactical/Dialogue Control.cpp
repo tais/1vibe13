@@ -10,6 +10,7 @@
 	#include "Sound Control.h"
 #include "Dialogue Control.h"
 #include "Dialogue Effect.h"
+#include "SpokenLineObserver.h"
 	#include "message.h"
 	#include "Render Dirty.h"
 	#include "Soldier Profile.h"
@@ -390,6 +391,25 @@ void KeepDialogueQueueHead( UINT32 kept )
 		ghDialogueQ.pop();
 	}
 	ghDialogueQ.swap( head );
+}
+
+
+void KeepDialogueQueueWords( UINT32 kept )
+{
+	std::queue<DIALOGUE_Q_STRUCT> words;
+	for ( UINT32 item = 0; !ghDialogueQ.empty(); ++item )
+	{
+		DIALOGUE_Q_STRUCT line = ghDialogueQ.front();
+		ghDialogueQ.pop();
+		if ( item >= kept )
+		{
+			if ( LegacyFlagsForDialogueEffect( line.specialEvent ) != 0 )
+				continue;
+			line.fPauseTime = FALSE;
+		}
+		words.push( line );
+	}
+	ghDialogueQ.swap( words );
 }
 
 
@@ -2393,6 +2413,9 @@ void SpecialDialogue( TacticalActor* pSoldier, STR8 azSoundString, STR16 azTextS
 
 void CreateTalkingUI( INT8 bUIHandlerID, INT32 iFaceIndex, UINT8 ubCharacterNum, TacticalActor *pSoldier, STR16 zQuoteStr )
 {
+	// With stock's 300 ms at the end (SetupFinalTalkingDelay).
+	SpokenLineStarted( bUIHandlerID, iFaceIndex, ubCharacterNum, pSoldier, zQuoteStr, gFacesData[ iFaceIndex ].uiTalkingDuration + 300 );
+
 	// Show text, if on
 	if ( gGameSettings.fOptions[ TOPTION_SUBTITLES ] || !gFacesData[ iFaceIndex ].fValidSpeech )
 	{

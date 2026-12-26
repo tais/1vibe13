@@ -1483,7 +1483,19 @@ BOOLEAN RemoveStructFromTailCommon( INT32 iMapIndex, BOOLEAN fRemoveStructDBInfo
 
 
 
+static BOOLEAN InternalRemoveStruct( INT32 iMapIndex, UINT16 usIndex, BOOLEAN fForPresentation );
+
 BOOLEAN RemoveStruct( INT32 iMapIndex, UINT16 usIndex )
+{
+	return( InternalRemoveStruct( iMapIndex, usIndex, FALSE ) );
+}
+
+BOOLEAN RemoveStructForStaticPresentation( INT32 iMapIndex, UINT16 usIndex )
+{
+	return( InternalRemoveStruct( iMapIndex, usIndex, TRUE ) );
+}
+
+static BOOLEAN InternalRemoveStruct( INT32 iMapIndex, UINT16 usIndex, BOOLEAN fForPresentation )
 {
 	LEVELNODE	*pStruct		= NULL;
 	LEVELNODE	*pOldStruct	= NULL;
@@ -1520,10 +1532,18 @@ BOOLEAN RemoveStruct( INT32 iMapIndex, UINT16 usIndex )
 			}
 
 			// Delete memory assosiated with item
-			DeleteStructureFromWorld( pStruct->pStructureData );
+			if ( fForPresentation )
+			{
+				// A passive presentation owns only transient renderer nodes.
+				DeleteStructureFromWorldForStaticPresentation( pStruct->pStructureData );
+			}
+			else
+			{
+				DeleteStructureFromWorld( pStruct->pStructureData );
 
-			//If we have to, make sure to remove this node when we reload the map from a saved game
-			RemoveStructFromMapTempFile( iMapIndex, usIndex );
+				//If we have to, make sure to remove this node when we reload the map from a saved game
+				RemoveStructFromMapTempFile( iMapIndex, usIndex );
+			}
 
 			if ( usIndex < giNumberOfTiles )
 			{
@@ -1823,6 +1843,40 @@ BOOLEAN RemoveStructFromLevelNode( INT32 iMapIndex, LEVELNODE *pNode )
 
 	return( FALSE );
 
+}
+
+
+BOOLEAN RemoveLevelNodeForStaticPresentation( INT32 iMapIndex, UINT8 ubLayer, LEVELNODE *pNode )
+{
+	// 0 and 1 are the land list and its start, which is linked both ways.
+	if ( pNode == NULL || ubLayer < 2 || ubLayer > 8 || TileIsOutOfBounds( iMapIndex ) ||
+		!IsWorldPreparedForStaticPresentation() )
+	{
+		return( FALSE );
+	}
+
+	LEVELNODE **ppLink = &GetMapElement( iMapIndex ).pLevelNodes[ ubLayer ];
+	while ( *ppLink != NULL && *ppLink != pNode )
+	{
+		ppLink = &( *ppLink )->pNext;
+	}
+	if ( *ppLink == NULL )
+	{
+		return( FALSE );
+	}
+
+	// Only these three layers can have one; the field is shared in the others.
+	if ( ( ubLayer == 3 || ubLayer == 6 || ubLayer == 7 ) && pNode->pStructureData != NULL &&
+		!DeleteStructureFromWorldForStaticPresentation( pNode->pStructureData ) )
+	{
+		return( FALSE );
+	}
+
+	*ppLink = pNode->pNext;
+	FreeLevelNode( pNode );
+	guiLevelNodes--;
+
+	return( TRUE );
 }
 
 

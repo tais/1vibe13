@@ -15,23 +15,34 @@ namespace CoopSession
 // feedback popups). Replicated to every campaign-ready peer as the newest
 // lines with consecutive sequence numbers. Like the other observations it is a
 // full replacement that coalesces under backpressure: a peer merges windows by
-// sequence, so a burst larger than the window loses the oldest lines (counted
-// as missed), never reorders or repeats them.
+// sequence, so only a burst larger than the window loses its oldest lines
+// (counted as missed), and none is reordered or repeated. The window is larger
+// than what a volley, a grenade in a crowd or a whole enemy turn writes at once.
+// On the wire a line takes only as much room as its text.
 inline constexpr const char* CoopMessageLogMessageName = "coop.message.log";
-inline constexpr std::size_t CoopMessageLogLines = 8;
+inline constexpr std::size_t CoopMessageLogLines = 48;
 inline constexpr std::size_t CoopMessageLogLineUnits = 240;
 inline constexpr std::size_t CoopMessageLogHeaderSize = 32;
-inline constexpr std::size_t CoopMessageLogLineWireSize = 4 + CoopMessageLogLineUnits * 2;
-inline constexpr std::size_t CoopMessageLogWireSize =
-	CoopMessageLogHeaderSize + CoopMessageLogLines * CoopMessageLogLineWireSize;
+// Colour, priority, route and the number of text units before each text.
+inline constexpr std::size_t CoopMessageLogLineHeaderSize = 4;
+inline constexpr std::size_t MaximumCoopMessageLogWireSize =
+	CoopMessageLogHeaderSize + CoopMessageLogLines * (CoopMessageLogLineHeaderSize + CoopMessageLogLineUnits * 2);
 // Stock priorities run from MSG_INTERFACE (0) to MSG_CHAT (12).
 inline constexpr std::uint8_t MaximumCoopMessagePriority = 12;
+
+// How stock got the line. ScreenMsg writes it to the map screen's list with a
+// beep and, unless time is compressed, to the tactical lines. MapScreenMessage
+// alone writes it to the list only, in silence: what a person says, which
+// tactical shows in a box of its own.
+enum class CoopMessageRoute : std::uint8_t { MapList = 0, MapListWithBeep = 1, TacticalAndMapList = 2 };
+inline constexpr std::uint8_t MaximumCoopMessageRoute = 2;
 
 struct CoopMessageLine
 {
 	// Stock font colour index (FONT_MCOLOR_*), after stock's own adjustment.
 	std::uint8_t color = 0;
 	std::uint8_t priority = 0;
+	CoopMessageRoute route = CoopMessageRoute::TacticalAndMapList;
 	std::uint16_t length = 0;
 	std::array<std::uint16_t, CoopMessageLogLineUnits> text{};
 };
@@ -46,16 +57,18 @@ struct CoopMessageLog
 	std::uint8_t count = 0;
 	std::array<CoopMessageLine, CoopMessageLogLines> lines{};
 };
-using CoopMessageLogBytes = std::array<std::uint8_t, CoopMessageLogWireSize>;
+using CoopMessageLogBytes = std::array<std::uint8_t, MaximumCoopMessageLogWireSize>;
 
 inline bool SameCoopMessageLine(const CoopMessageLine& a, const CoopMessageLine& b) noexcept
 {
-	return a.color == b.color && a.priority == b.priority && a.length == b.length && a.text == b.text;
+	return a.color == b.color && a.priority == b.priority && a.route == b.route && a.length == b.length &&
+		a.text == b.text;
 }
 
 inline bool ValidCoopMessageLine(const CoopMessageLine& line) noexcept
 {
-	if (!line.length || line.length > CoopMessageLogLineUnits || line.priority > MaximumCoopMessagePriority)
+	if (!line.length || line.length > CoopMessageLogLineUnits || line.priority > MaximumCoopMessagePriority ||
+		static_cast<std::uint8_t>(line.route) > MaximumCoopMessageRoute)
 		return false;
 	for (std::size_t i = 0; i < line.length; ++i) if (!line.text[i]) return false;
 	for (std::size_t i = line.length; i < line.text.size(); ++i) if (line.text[i]) return false;
@@ -83,33 +96,41 @@ inline bool SameCoopMessageLogContent(const CoopMessageLog& a, const CoopMessage
 	return true;
 }
 
-inline bool EncodeCoopMessageLog(const CoopMessageLog& value, CoopMessageLogBytes& output) noexcept
+// Writes the first size bytes of output; nothing changes for a log that cannot
+// be sent.
+inline bool EncodeCoopMessageLog(const CoopMessageLog& value, CoopMessageLogBytes& output, std::size_t& size) noexcept
 {
 	if (!ValidCoopMessageLog(value)) return false;
-	CoopMessageLogBytes bytes{};
 	const auto put = [&](std::size_t at, std::uint64_t number, unsigned count) {
-		for (unsigned i = 0; i < count; ++i) bytes[at + i] = static_cast<std::uint8_t>(number >> (8 * i));
+		for (unsigned i = 0; i < count; ++i) output[at + i] = static_cast<std::uint8_t>(number >> (8 * i));
 	};
-	bytes[0] = 'J'; bytes[1] = '2'; bytes[2] = 'M'; bytes[3] = 'L';
+	output[0] = 'J'; output[1] = '2'; output[2] = 'M'; output[3] = 'L';
 	put(4, CurrentProtocolVersion, 2);
-	bytes[6] = 1; bytes[7] = value.count;
+	output[6] = 2; output[7] = value.count;
 	put(8, value.sessionEpoch, 8); put(16, value.revision, 8); put(24, value.firstSequence, 8);
+	std::size_t at = CoopMessageLogHeaderSize;
 	for (std::size_t line = 0; line < value.count; ++line)
 	{
-		const std::size_t at = CoopMessageLogHeaderSize + line * CoopMessageLogLineWireSize;
 		const CoopMessageLine& source = value.lines[line];
-		bytes[at] = source.color; bytes[at + 1] = source.priority;
-		put(at + 2, source.length, 2);
-		for (std::size_t i = 0; i < source.length; ++i) put(at + 4 + 2 * i, source.text[i], 2);
+		output[at] = source.color; output[at + 1] = source.priority;
+		output[at + 2] = static_cast<std::uint8_t>(source.route);
+		output[at + 3] = static_cast<std::uint8_t>(source.length);
+		at += CoopMessageLogLineHeaderSize;
+		for (std::size_t i = 0; i < source.length; ++i, at += 2) put(at, source.text[i], 2);
 	}
-	output = bytes;
+	size = at;
 	return true;
+}
+
+inline bool ValidCoopMessageLogWireSize(std::size_t size) noexcept
+{
+	return size >= CoopMessageLogHeaderSize && size <= MaximumCoopMessageLogWireSize;
 }
 
 inline bool DecodeCoopMessageLog(const std::uint8_t* bytes, std::size_t size, CoopMessageLog& output) noexcept
 {
-	if (!bytes || size != CoopMessageLogWireSize || bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'M' ||
-		bytes[3] != 'L' || bytes[6] != 1 || bytes[7] > CoopMessageLogLines) return false;
+	if (!bytes || !ValidCoopMessageLogWireSize(size) || bytes[0] != 'J' || bytes[1] != '2' || bytes[2] != 'M' ||
+		bytes[3] != 'L' || bytes[6] != 2 || bytes[7] > CoopMessageLogLines) return false;
 	const auto get = [&](std::size_t at, unsigned count) {
 		std::uint64_t number = 0;
 		for (unsigned i = 0; i < count; ++i) number |= static_cast<std::uint64_t>(bytes[at + i]) << (8 * i);
@@ -119,26 +140,21 @@ inline bool DecodeCoopMessageLog(const std::uint8_t* bytes, std::size_t size, Co
 	CoopMessageLog value;
 	value.count = bytes[7];
 	value.sessionEpoch = get(8, 8); value.revision = get(16, 8); value.firstSequence = get(24, 8);
-	for (std::size_t line = 0; line < CoopMessageLogLines; ++line)
+	std::size_t at = CoopMessageLogHeaderSize;
+	for (std::size_t line = 0; line < value.count; ++line)
 	{
-		const std::size_t at = CoopMessageLogHeaderSize + line * CoopMessageLogLineWireSize;
-		if (line >= value.count)
-		{
-			for (std::size_t i = at; i < at + CoopMessageLogLineWireSize; ++i) if (bytes[i]) return false;
-			continue;
-		}
+		if (size - at < CoopMessageLogLineHeaderSize) return false;
 		CoopMessageLine& target = value.lines[line];
 		target.color = bytes[at]; target.priority = bytes[at + 1];
-		target.length = static_cast<std::uint16_t>(get(at + 2, 2));
-		if (target.length > CoopMessageLogLineUnits) return false;
-		for (std::size_t i = 0; i < CoopMessageLogLineUnits; ++i)
-		{
-			const auto unit = static_cast<std::uint16_t>(get(at + 4 + 2 * i, 2));
-			if (i < target.length) target.text[i] = unit;
-			else if (unit) return false;
-		}
+		if (bytes[at + 2] > MaximumCoopMessageRoute) return false;
+		target.route = static_cast<CoopMessageRoute>(bytes[at + 2]);
+		target.length = bytes[at + 3];
+		at += CoopMessageLogLineHeaderSize;
+		if (target.length > CoopMessageLogLineUnits || (size - at) / 2 < target.length) return false;
+		for (std::size_t i = 0; i < target.length; ++i, at += 2)
+			target.text[i] = static_cast<std::uint16_t>(get(at, 2));
 	}
-	if (!ValidCoopMessageLog(value)) return false;
+	if (at != size || !ValidCoopMessageLog(value)) return false;
 	output = value;
 	return true;
 }
@@ -182,8 +198,10 @@ private:
 };
 
 // A peer's own record of the lines it received, oldest first, each with the
-// time it arrived on the caller's clock (for fading, as stock ages its lines).
-inline constexpr std::size_t CoopMessageHistoryLines = 32;
+// time it arrived on the caller's clock (for fading, as stock ages its lines). Enough
+// that V (the campaign's settings, some 30 lines), pressed twice, leaves the server's
+// last lines standing; stock's own list has 256.
+inline constexpr std::size_t CoopMessageHistoryLines = 128;
 
 struct CoopMessageHistoryEntry
 {
@@ -196,9 +214,13 @@ class CoopMessageHistory
 {
 public:
 	void clear() noexcept { *this = CoopMessageHistory{}; }
+	// The connection is gone: what the next window brings was written without us.
+	void disconnected() noexcept { joined_ = false; }
 	// Appends the window's lines newer than the newest held and returns how
 	// many. A new session epoch starts a new history. Lines a window skipped
-	// count as missed; the first window of a late joiner misses nothing.
+	// count as missed; the first window of a late joiner misses nothing. The
+	// server sends a window, also an empty one, as soon as a peer is ready, so
+	// the first window of a connection holds only old lines.
 	std::size_t merge(const CoopMessageLog& log, std::uint64_t now) noexcept
 	{
 		if (!ValidCoopMessageLog(log)) return 0;
@@ -209,13 +231,20 @@ public:
 			const std::uint64_t sequence = log.firstSequence + i;
 			if (sequence <= lastSequence_) continue;
 			if (lastSequence_ && sequence > lastSequence_ + 1) missed_ += sequence - lastSequence_ - 1;
-			if (size_ == CoopMessageHistoryLines) { start_ = (start_ + 1) % CoopMessageHistoryLines; --size_; }
-			entries_[(start_ + size_) % CoopMessageHistoryLines] = {sequence, now, log.lines[i]};
-			++size_;
+			keep({sequence, now, log.lines[i]});
 			lastSequence_ = sequence;
 			++added;
 		}
+		if (!joined_) { joined_ = true; oldNumber_ = changes_; }
 		return added;
+	}
+	// A line stock prints for one player's own key (V: the campaign's settings). It
+	// stands among the server's lines where it was printed, without a number of theirs.
+	bool addOwn(const CoopMessageLine& line, std::uint64_t now) noexcept
+	{
+		if (!ValidCoopMessageLine(line)) return false;
+		keep({0, now, line});
+		return true;
 	}
 	std::size_t size() const noexcept { return size_; }
 	// 0 is the oldest held line; index must be below size().
@@ -226,13 +255,30 @@ public:
 	std::uint64_t sessionEpoch() const noexcept { return epoch_; }
 	std::uint64_t lastSequence() const noexcept { return lastSequence_; }
 	std::uint64_t missed() const noexcept { return missed_; }
+	// Goes up with every line kept, the player's own included. So every held line
+	// has a number of its own here, from 1 in a new history.
+	std::uint64_t changes() const noexcept { return changes_; }
+	std::uint64_t number(std::size_t index) const noexcept { return changes_ - size_ + index + 1; }
+	// The number of the newest line written before this connection. It and all before it
+	// stand in the map screen's list and are never shown or heard as new.
+	std::uint64_t oldNumber() const noexcept { return oldNumber_; }
 private:
+	void keep(const CoopMessageHistoryEntry& entry) noexcept
+	{
+		if (size_ == CoopMessageHistoryLines) { start_ = (start_ + 1) % CoopMessageHistoryLines; --size_; }
+		entries_[(start_ + size_) % CoopMessageHistoryLines] = entry;
+		++size_;
+		++changes_;
+	}
 	std::array<CoopMessageHistoryEntry, CoopMessageHistoryLines> entries_{};
 	std::size_t start_ = 0;
 	std::size_t size_ = 0;
 	std::uint64_t epoch_ = 0;
 	std::uint64_t lastSequence_ = 0;
 	std::uint64_t missed_ = 0;
+	std::uint64_t changes_ = 0;
+	std::uint64_t oldNumber_ = 0;
+	bool joined_ = false;
 };
 }
 #endif

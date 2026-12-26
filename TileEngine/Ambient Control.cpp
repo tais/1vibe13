@@ -438,10 +438,17 @@ void StartFireAmbient(void)
 #define MAX_SSA_SOUNDS 10
 extern BOOLEAN AreInMeanwhile();
 
-void SetSSA(void)
+void StopSSA(void)
 {
-	BOOLEAN	fNight = FALSE;
-	BOOLEAN fCombat = FALSE;
+	if (guiCurrentSteadyStateSoundHandle != NO_SAMPLE)
+	{
+		SoundStop(guiCurrentSteadyStateSoundHandle);
+		guiCurrentSteadyStateSoundHandle = NO_SAMPLE;
+	}
+}
+
+void StartSSA(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, BOOLEAN fNight, UINT32 uiHour)
+{
 	UINT8	ubNumSounds = 0;
 	UINT8	ubChosenSound;
 	CHAR8	filename[1024];
@@ -466,45 +473,17 @@ void SetSSA(void)
 	memset(name16, 0, 1024 * sizeof(wchar_t));
 
 	// Stop all ambients...
-	if (guiCurrentSteadyStateSoundHandle != NO_SAMPLE)
-	{
-		SoundStop(guiCurrentSteadyStateSoundHandle);
-		guiCurrentSteadyStateSoundHandle = NO_SAMPLE;
-	}
+	StopSSA();
 
 	if (!gGameExternalOptions.fEnableSSA)
 	{
 		return;
 	}
 
-	// no ambients in the rain
-	if (GetWeatherInCurrentSector() != WEATHER_FORECAST_NORMAL)
-	{
-		return;
-	}
-
-	// no ambients in cutscenes
-	if(AreInMeanwhile())
-	{
-		return;
-	}
-
-	// Determine what time of day we are in ( day/night)
-	if (gubEnvLightValue >= LIGHT_DUSK_CUTOFF)
-	{
-		fNight = TRUE;
-	}
-
-	// determine combat state
-	if( IsJa2TacticalCombatActive())// || NumCapableEnemyInSector( ) || HostileZombiesPresent() )
-	{
-		fCombat = TRUE;
-	}
-
 	// determine sector name
-	UINT8 ubTownID = GetTownIdForSector(gWorldSectorX, gWorldSectorY);
+	UINT8 ubTownID = GetTownIdForSector(sSectorX, sSectorY);
 
-	if (ubTownID != BLANK_SECTOR && gbWorldSectorZ == 0)
+	if (ubTownID != BLANK_SECTOR && bSectorZ == 0)
 	{
 		//wcstombs(TownName, pTownNames[ubTownID], wcslen(pTownNames[ubTownID])+1);
 		wcstombs(TownName, pTownNames[ubTownID], 1024 - 1);
@@ -512,10 +491,10 @@ void SetSSA(void)
 	}
 
 	// check sector file
-	snprintf(SectorName, sizeof(SectorName), "%s%s", pVertStrings[gWorldSectorY], pHortStrings[gWorldSectorX]);
+	snprintf(SectorName, sizeof(SectorName), "%s%s", pVertStrings[sSectorY], pHortStrings[sSectorX]);
 
 	// determine underground
-	if (gbWorldSectorZ > 0)
+	if (bSectorZ > 0)
 	{
 		fUnderground = TRUE;
 	}
@@ -529,7 +508,7 @@ void SetSSA(void)
 	// prepare name
 	if (fUnderground)
 	{
-		snprintf(filename, sizeof(filename), "Ambient\\SSA\\%su%d_", SectorName, gbWorldSectorZ + 1);
+		snprintf(filename, sizeof(filename), "Ambient\\SSA\\%su%d_", SectorName, bSectorZ + 1);
 	}
 	else
 	{
@@ -570,7 +549,7 @@ void SetSSA(void)
 	// check generic name
 	if (ubNumSounds == 0)
 	{
-		ubSectorID = SECTOR(gWorldSectorX, gWorldSectorY);
+		ubSectorID = SECTOR(sSectorX, sSectorY);
 
 		// underground sectors
 		if (fUnderground)
@@ -580,7 +559,7 @@ void SetSSA(void)
 			for (ubMineIndex = 0; ubMineIndex < MAX_NUMBER_OF_MINES; ubMineIndex++)
 			{
 				//					pMineStatus = &(gMineStatus[ ubMineIndex ]);
-				if (gMineStatus[ubMineIndex].sSectorX == gWorldSectorX && gMineStatus[ubMineIndex].sSectorY == gWorldSectorY)
+				if (gMineStatus[ubMineIndex].sSectorX == sSectorX && gMineStatus[ubMineIndex].sSectorY == sSectorY)
 				{
 					if (gMineStatus[ubMineIndex].fEmpty)
 					{
@@ -601,7 +580,7 @@ void SetSSA(void)
 		}
 		else
 		{
-			usTownSectorIndex = SECTOR(gWorldSectorX, gWorldSectorY);
+			usTownSectorIndex = SECTOR(sSectorX, sSectorY);
 
 			// Test for known SAM Site at this location
 			for (UINT16 x = 0; x < MAX_NUMBER_OF_SAMS; x++)
@@ -697,7 +676,7 @@ void SetSSA(void)
 	}
 
 	// pick random file	
-	ubChosenSound = (GetWorldHour() % ubNumSounds) + 1;
+	ubChosenSound = (uiHour % ubNumSounds) + 1;
 	//ubChosenSound = Random(ubNumSounds) + 1;
 
 	// make a file name
@@ -712,4 +691,25 @@ void SetSSA(void)
 
 	//guiCurrentSteadyStateSoundHandle = SoundPlay( zFileName, &spParms );
 	guiCurrentSteadyStateSoundHandle = SoundPlayStreamedFile(zFileName, &spParms);
+}
+
+void SetSSA(void)
+{
+	// Stop all ambients...
+	StopSSA();
+
+	// no ambients in the rain
+	if (GetWeatherInCurrentSector() != WEATHER_FORECAST_NORMAL)
+	{
+		return;
+	}
+
+	// no ambients in cutscenes
+	if(AreInMeanwhile())
+	{
+		return;
+	}
+
+	// The time of day we are in ( day/night)
+	StartSSA(gWorldSectorX, gWorldSectorY, gbWorldSectorZ, gubEnvLightValue >= LIGHT_DUSK_CUTOFF, GetWorldHour());
 }

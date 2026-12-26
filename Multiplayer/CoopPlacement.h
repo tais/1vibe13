@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Stock's placement screen before a battle (Tactical Placement GUI.cpp) for every player,
@@ -42,7 +43,11 @@ struct CoopPlacementMerc
 	bool mine = false;
 	std::uint8_t life = 0, lifeMax = 0, bleeding = 0, breathMax = 0, morale = 0;
 	std::wstring name;
-	bool operator==(const CoopPlacementMerc&) const = default;
+	bool operator==(const CoopPlacementMerc& other) const
+	{
+		return std::tie(slot, incarnation, side, group, face, imp, mine, life, lifeMax, bleeding, breathMax, morale, name) ==
+			std::tie(other.slot, other.incarnation, other.side, other.group, other.face, other.imp, other.mine, other.life, other.lifeMax, other.bleeding, other.breathMax, other.morale, other.name);
+	}
 };
 struct CoopPlacementSquad
 {
@@ -59,7 +64,11 @@ struct CoopPlacementSquad
 	// How much deeper than stock's strip they may be placed, for each side.
 	std::array<std::uint16_t, 4> deeper{};
 	std::vector<CoopPlacementMerc> mercs;
-	bool operator==(const CoopPlacementSquad&) const = default;
+	bool operator==(const CoopPlacementSquad& other) const
+	{
+		return std::tie(battle, x, y, map, light, night, center, radius, deeper, mercs) ==
+			std::tie(other.battle, other.x, other.y, other.map, other.light, other.night, other.center, other.radius, other.deeper, other.mercs);
+	}
 };
 struct CoopPlacementPlaces
 {
@@ -70,7 +79,11 @@ struct CoopPlacementPlaces
 	std::uint16_t seconds = 0;
 	// Each merc's tile, in the order of the squad; NoCoopPlacement = not placed.
 	std::vector<std::int32_t> tiles;
-	bool operator==(const CoopPlacementPlaces&) const = default;
+	bool operator==(const CoopPlacementPlaces& other) const
+	{
+		return std::tie(battle, done, waiting, seconds, tiles) ==
+			std::tie(other.battle, other.done, other.waiting, other.seconds, other.tiles);
+	}
 };
 
 // The orders: the pre-battle panel's Go to Sector, a click on the map, stock's buttons.
@@ -86,7 +99,11 @@ struct CoopPlacementRequest
 	std::uint16_t slot = 0;
 	std::uint32_t incarnation = 0;
 	std::int32_t tile = NoCoopPlacement;
-	bool operator==(const CoopPlacementRequest&) const = default;
+	bool operator==(const CoopPlacementRequest& other) const
+	{
+		return std::tie(battle, slot, incarnation, tile) ==
+			std::tie(other.battle, other.slot, other.incarnation, other.tile);
+	}
 };
 constexpr bool CoopPlacementOrderNamesTile(CoopPlacementOrder order) noexcept
 {
@@ -194,7 +211,7 @@ inline bool ReadCoopPlacementRequest(CoopBookReader& from, CoopPlacementOrder or
 struct CoopPlacementPoint
 {
 	std::int32_t x = 0, y = 0;
-	bool operator==(const CoopPlacementPoint&) const = default;
+	constexpr bool operator==(const CoopPlacementPoint& other) const noexcept { return x == other.x && y == other.y; }
 };
 struct CoopPlacementWorld
 {

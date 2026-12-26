@@ -243,26 +243,41 @@ def watch_battle(probes, guard, server, timeout, evidence, outcome):
     return leader, resolution
 
 
+# Stock's sentences about a sector the army took (the town, any sector, the SAM site, the
+# mine) and about one it has reached.
+LOSS_WORDS = ("Enemy forces have just taken over ", "The enemy has taken over sector ", "The SAM site in ", "The mine in ")
+INVASION_WORDS = ("Enemy forces have just invaded ", "Enemy forces have just been spotted in ")
+
+
 def notice_text(view):
-    """What stock's OK box says: a battle the militia fought, or a sector the army took while nobody was there."""
-    sector = f"{chr(ord('A') + view['y'] - 1)}{view['x']}"
+    """How stock's OK box begins: a battle the militia fought, or a sector the army took while nobody was there."""
     if view["outcome"] == SECTOR_LOST:
-        return f"Enemy forces have taken {sector}."
+        return LOSS_WORDS
     if view["outcome"] in (MERCS_KILLED, MERCS_CAPTURED):
+        sector = f"{chr(ord('A') + view['y'] - 1)}{view['x']}"
         return f"Enemies attack your mercs in sector {sector}" # stock adds the sector's kind ("B9: Forest")
-    held = "held" if view["outcome"] == MILITIA_HELD else "were defeated"
-    return (f"Enemy forces attacked the militia at {sector}. The militia {held}: "
-            f"{view['militia_lost']} militia lost, {view['enemies_killed']} enemies killed."
-            f"{' Enemy forces have taken control of this sector.' if view['sector_control_lost'] else ''}")
+    return INVASION_WORDS
 
 
-def notice_end(view):
-    """How the box ends when unconscious mercs were attacked: with their fate."""
-    if view["outcome"] not in (MERCS_KILLED, MERCS_CAPTURED):
+def notice_fate(view):
+    """The sentence that tells how it ended for the militia, or for unconscious mercs."""
+    if view["outcome"] == SECTOR_LOST:
         return ""
-    return ("None of your mercs are able to fight! "
-            f"{'They were killed.' if view['outcome'] == MERCS_KILLED else 'They were captured.'}"
-            f"{' Enemy forces have taken control of this sector.' if view['sector_control_lost'] else ''}")
+    if view["outcome"] in (MERCS_KILLED, MERCS_CAPTURED):
+        return ("None of your mercs are able to fight! "
+                f"{'They were killed.' if view['outcome'] == MERCS_KILLED else 'They were captured.'}")
+    held = "held" if view["outcome"] == MILITIA_HELD else "were defeated"
+    return f"The militia {held}: {view['militia_lost']} militia lost, {view['enemies_killed']} enemies killed."
+
+
+def told_in_full(view, text):
+    """Whether the box tells how it ended, and last that the sector is lost when it is."""
+    fate = notice_fate(view)
+    if not fate:
+        return True
+    _, found, after = text.partition(fate)
+    return bool(found) and (after.startswith(tuple(f" {words}" for words in LOSS_WORDS)) if view["sector_control_lost"]
+                            else not after)
 
 
 def acknowledge(probes, guard, views, sender, timeout, evidence):
@@ -278,7 +293,7 @@ def acknowledge(probes, guard, views, sender, timeout, evidence):
     shown = wait_campaign_box(lambda: query(probes[sender], "BATTLE_NOTICE_UI", "battle_notice_ui", deadline, guard),
                               "battle_notice_ui", validate_notice, scope, scope(view), deadline, text, (OK_LABEL,))
     record["box"] = deepcopy(shown["box"])
-    if not shown["box"]["text"].endswith(notice_end(view)):
+    if not told_in_full(view, shown["box"]["text"]):
         raise SmokeFailure(f"the box does not tell how it ended: {shown['box']['text']}")
     send_key(probes[sender], view, KEY_ENTER, deadline, guard, record)
     while time.monotonic() < deadline:

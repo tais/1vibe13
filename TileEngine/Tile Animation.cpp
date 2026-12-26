@@ -14,6 +14,7 @@
 #include "Bullets.h"
 #include "LightEffects.h"
 #include "SmokeEffects.h"
+#include "BattleEventObserver.h"
 
 #include <climits>
 #include <cstring>
@@ -397,6 +398,8 @@ ANITILE *CreateAnimationTile( ANITILE_PARAMS *pAniParams )
 
 	ResetAnimationLayerOptimizing( pAniParams->ubLevelID );
 	pAniTileHead = pNewAniNode;
+	if ( gpBattleEventObserver != NULL )
+		gpBattleEventObserver->animationStarted( *pAniParams, *pNewAniNode );
 	return pNewAniNode;
 }
 
@@ -595,6 +598,53 @@ void DeleteAniTile( ANITILE *pAniTile )
 }
 
 
+
+BOOLEAN UpdateAniTilesForStaticPresentation( )
+{
+	const UINT32 uiClock = GetJA2NoPauseClock( );
+	BOOLEAN fChanged = FALSE;
+
+	for ( ANITILE *pNode = pAniTileHead; pNode != NULL; pNode = pNode->pNext )
+	{
+		constexpr UINT32 LoopingPicture = ANITILE_CACHEDTILE | ANITILE_FORWARD | ANITILE_LOOPING;
+		if ( ( pNode->uiFlags & LoopingPicture ) != LoopingPicture ||
+			( pNode->uiFlags & ( ANITILE_PAUSED | ANITILE_EXPLOSION | ANITILE_EXISTINGTILE ) ) != 0 ||
+			pNode->pLevelNode == NULL || uiClock - pNode->uiTimeLastUpdate <= static_cast<UINT32>( pNode->sDelay ) )
+		{
+			continue;
+		}
+		pNode->uiTimeLastUpdate = uiClock;
+
+		if ( ( pNode->uiFlags & ANITILE_OPTIMIZEFORSLOWMOVING ) && !( pNode->pLevelNode->uiFlags & LEVELNODE_DYNAMIC ) )
+		{
+			// A burning wreck begins as a still picture. As in stock it is drawn every
+			// frame from its first step on, and the still one must go from the screen.
+			pNode->pLevelNode->uiFlags |= LEVELNODE_DYNAMIC;
+			pNode->pLevelNode->uiFlags &= ( ~LEVELNODE_LASTDYNAMIC );
+			SetRenderFlags( RENDER_FLAG_FULL );
+		}
+
+		// A direction has its own run of pictures.
+		UINT32 uiFirst = 0;
+		if ( ( pNode->uiFlags & ANITILE_USE_DIRECTION_FOR_START_FRAME ) && pNode->uiUserData3 < NUM_WORLD_DIRECTIONS )
+			uiFirst = pNode->usNumFrames * gOneCDirection[ pNode->uiUserData3 ];
+		else if ( ( pNode->uiFlags & ANITILE_USE_4DIRECTION_FOR_START_FRAME ) && pNode->uiUserData3 < NUM_WORLD_DIRECTIONS )
+			uiFirst = pNode->usNumFrames * gb4DirectionsFrom8[ pNode->uiUserData3 ];
+		const UINT32 uiNext = static_cast<UINT32>( pNode->sCurrentFrame ) + 1;
+		const INT16 sFrame = static_cast<INT16>( uiNext < uiFirst + pNode->usNumFrames ? uiNext :
+			uiFirst != 0 ? uiFirst : static_cast<UINT32>( pNode->sStartFrame ) );
+		if ( sFrame == pNode->sCurrentFrame )
+		{
+			continue;
+		}
+		pNode->sCurrentFrame = sFrame;
+		pNode->pLevelNode->sCurrentFrame = sFrame;
+		ResetAnimationLayerOptimizing( pNode->ubLevelID );
+		fChanged = TRUE;
+	}
+
+	return( fChanged );
+}
 
 void UpdateAniTiles( )
 {

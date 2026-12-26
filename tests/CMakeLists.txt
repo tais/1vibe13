@@ -127,12 +127,25 @@ target_include_directories(coop_conversation_tests PRIVATE
 target_compile_features(coop_conversation_tests PRIVATE cxx_std_17)
 add_test(NAME coop_conversation COMMAND coop_conversation_tests)
 
-add_executable(coop_message_log_tests coop_message_log_tests.cpp)
+add_executable(coop_message_log_tests coop_message_log_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
 target_include_directories(coop_message_log_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/Multiplayer)
 target_compile_features(coop_message_log_tests PRIVATE cxx_std_17)
 add_test(NAME coop_message_log COMMAND coop_message_log_tests)
+
+# The client's radar and overhead map: night, blink, what the mouse and the keys
+# do, and which items on the ground the team knows of.
+add_executable(coop_client_radar_tests
+  coop_client_radar_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_client_radar_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_client_radar_tests PRIVATE cxx_std_17)
+add_test(NAME coop_client_radar COMMAND coop_client_radar_tests)
 
 add_executable(coop_exit_grids_tests coop_exit_grids_tests.cpp)
 target_include_directories(coop_exit_grids_tests PRIVATE
@@ -155,6 +168,13 @@ target_include_directories(coop_lamps_tests PRIVATE
 target_compile_features(coop_lamps_tests PRIVATE cxx_std_17)
 add_test(NAME coop_lamps COMMAND coop_lamps_tests)
 
+add_executable(coop_sector_picture_tests coop_sector_picture_tests.cpp)
+target_include_directories(coop_sector_picture_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_sector_picture_tests PRIVATE cxx_std_17)
+add_test(NAME coop_sector_picture COMMAND coop_sector_picture_tests)
+
 add_executable(coop_book_tests coop_book_tests.cpp)
 target_include_directories(coop_book_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -166,15 +186,97 @@ add_executable(coop_auto_resolve_tests coop_auto_resolve_tests.cpp)
 target_include_directories(coop_auto_resolve_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/Multiplayer)
-target_compile_features(coop_auto_resolve_tests PRIVATE cxx_std_20)
+target_compile_features(coop_auto_resolve_tests PRIVATE cxx_std_17)
 add_test(NAME coop_auto_resolve COMMAND coop_auto_resolve_tests)
 
 add_executable(coop_placement_tests coop_placement_tests.cpp)
 target_include_directories(coop_placement_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/Multiplayer)
-target_compile_features(coop_placement_tests PRIVATE cxx_std_20)
+target_compile_features(coop_placement_tests PRIVATE cxx_std_17)
 add_test(NAME coop_placement COMMAND coop_placement_tests)
+
+add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
+target_include_directories(coop_battle_events_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_battle_events_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_events COMMAND coop_battle_events_tests)
+
+add_executable(coop_squad_orders_tests coop_squad_orders_tests.cpp)
+target_include_directories(coop_squad_orders_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_squad_orders_tests PRIVATE cxx_std_17)
+add_test(NAME coop_squad_orders COMMAND coop_squad_orders_tests)
+
+add_executable(coop_campaign_start_tests coop_campaign_start_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_campaign_start_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_start_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_start COMMAND coop_campaign_start_tests)
+
+add_executable(coop_atmosphere_tests coop_atmosphere_tests.cpp)
+target_include_directories(coop_atmosphere_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_atmosphere_tests PRIVATE cxx_std_17)
+add_test(NAME coop_atmosphere COMMAND coop_atmosphere_tests)
+
+add_executable(coop_skills_tests coop_skills_tests.cpp)
+target_include_directories(coop_skills_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_skills_tests PRIVATE cxx_std_17)
+add_test(NAME coop_skills COMMAND coop_skills_tests)
+
+# The battle view's rules are pure; stock's list of cursors only wants the engine's types.
+add_executable(coop_battle_view_tests coop_battle_view_tests.cpp)
+target_include_directories(coop_battle_view_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Tactical
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_link_libraries(coop_battle_view_tests PRIVATE bfVFS JA2::RuntimeAdapter)
+target_compile_features(coop_battle_view_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_view COMMAND coop_battle_view_tests)
+
+add_executable(coop_routes_tests coop_routes_tests.cpp)
+target_include_directories(coop_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_routes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_routes COMMAND coop_routes_tests)
+add_executable(full_engine_coop_client_map_routes_tests full_engine_coop_client_map_routes_tests.cpp)
+target_include_directories(full_engine_coop_client_map_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_map_routes_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_map_routes COMMAND full_engine_coop_client_map_routes_tests)
+
+add_executable(coop_speech_tests coop_speech_tests.cpp)
+target_include_directories(coop_speech_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_speech_tests PRIVATE cxx_std_17)
+add_test(NAME coop_speech COMMAND coop_speech_tests)
+
+add_executable(coop_battle_menus_tests coop_battle_menus_tests.cpp)
+target_include_directories(coop_battle_menus_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_battle_menus_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_menus COMMAND coop_battle_menus_tests)
+
+add_executable(coop_map_boxes_tests coop_map_boxes_tests.cpp)
+target_include_directories(coop_map_boxes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_map_boxes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_boxes COMMAND coop_map_boxes_tests)
 
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
@@ -210,6 +312,20 @@ target_include_directories(coop_campaign_map_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/Multiplayer)
 target_compile_features(coop_campaign_map_tests PRIVATE cxx_std_17)
 add_test(NAME coop_campaign_map COMMAND coop_campaign_map_tests)
+
+add_executable(coop_campaign_knowledge_tests coop_campaign_knowledge_tests.cpp)
+target_include_directories(coop_campaign_knowledge_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_knowledge_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_knowledge COMMAND coop_campaign_knowledge_tests)
+
+add_executable(coop_client_map_knowledge_tests coop_client_map_knowledge_tests.cpp)
+target_include_directories(coop_client_map_knowledge_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_client_map_knowledge_tests PRIVATE cxx_std_17)
+add_test(NAME coop_client_map_knowledge COMMAND coop_client_map_knowledge_tests)
 
 add_executable(coop_offline_interrupt_guard_tests
   coop_offline_interrupt_guard_tests.cpp)
@@ -455,20 +571,6 @@ target_compile_features(full_engine_coop_client_controller_tests PRIVATE
 add_test(NAME full_engine_coop_client_controller
   COMMAND full_engine_coop_client_controller_tests)
 
-# The passive client projects authority-published world dimensions and actor
-# grids into a bounded, worldless tactical view without loading or simulating a
-# local JA2 sector.
-add_executable(full_engine_coop_client_tactical_presentation_tests
-  full_engine_coop_client_tactical_presentation_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientTacticalPresentation.cpp)
-target_include_directories(
-  full_engine_coop_client_tactical_presentation_tests PRIVATE
-  ${CMAKE_SOURCE_DIR})
-target_compile_features(
-  full_engine_coop_client_tactical_presentation_tests PRIVATE cxx_std_17)
-add_test(NAME full_engine_coop_client_tactical_presentation
-  COMMAND full_engine_coop_client_tactical_presentation_tests)
-
 # The normal GAME_SCREEN is reusable by the passive client only through an
 # explicit phase policy: ordinary/legacy multiplayer keeps local simulation,
 # while full-engine co-op may render the tactical UI without becoming a second
@@ -665,20 +767,17 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_actor_directory
   COMMAND full_engine_coop_client_presentation_actor_directory_tests)
 
-# The passive GAME_SCREEN chrome/radar projection owns its native resources and
-# consumes a bounded copy of one committed snapshot.  A narrow fake render seam
-# pins exact paths, rollback, clipping, colors, ordering, and stale-pin removal
-# without loading installed JA2 artwork or touching tactical globals.
+# The passive GAME_SCREEN chrome owns its native resources and consumes a
+# bounded copy of one committed snapshot.  A narrow fake render seam pins exact
+# paths, ordering, failure and stale-pin removal without loading installed JA2
+# artwork or touching tactical globals.
 add_executable(full_engine_coop_client_presentation_passive_ui_tests
   full_engine_coop_client_presentation_passive_ui_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPortraits.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiNativeShade.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRaster.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp
-  ${CMAKE_SOURCE_DIR}/sgp/line.cpp)
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_passive_ui_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -715,23 +814,6 @@ target_compile_features(
   cxx_std_17)
 add_test(NAME full_engine_coop_client_presentation_passive_ui_roster_text_plan
   COMMAND full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests)
-
-# The INIT-screen renderer consumes only the immutable worldless projection.
-# A fake padded video surface pins its bounds and pixel behavior without
-# importing the full JA2 application into this focused test.
-add_executable(full_engine_coop_client_tactical_plot_renderer_tests
-  full_engine_coop_client_tactical_plot_renderer_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientTacticalPlotRenderer.cpp)
-target_include_directories(
-  full_engine_coop_client_tactical_plot_renderer_tests PRIVATE
-  ${CMAKE_SOURCE_DIR}
-  ${CMAKE_SOURCE_DIR}/Ja2
-  ${CMAKE_SOURCE_DIR}/sgp
-  ${CMAKE_SOURCE_DIR}/ext/VFS/include)
-target_compile_features(
-  full_engine_coop_client_tactical_plot_renderer_tests PRIVATE cxx_std_17)
-add_test(NAME full_engine_coop_client_tactical_plot_renderer
-  COMMAND full_engine_coop_client_tactical_plot_renderer_tests)
 
 # The passive client applies the closed tactical delta vocabulary into a
 # transactional shadow snapshot. Previous-value mismatches and generation
@@ -2413,6 +2495,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_map_travel.py)
+  add_test(
+    NAME full_engine_coop_installed_map_routes_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_routes.py)
   add_test(
     NAME full_engine_coop_installed_map_time_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

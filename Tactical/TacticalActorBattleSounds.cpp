@@ -1,4 +1,5 @@
 #include "TacticalActorBattleSounds.h"
+#include "BattleEventObserver.h"
 
 #include "TacticalActorStateFlags.h"
 
@@ -609,6 +610,15 @@ bool TacticalActorBattleSounds::playWithCode(TacticalActor& subject, UINT8 ubBat
 	spParms.uiLoop = 1;
 	spParms.uiPan = SoundDir( pSoldier->position().gridNo() );
 	spParms.uiPriority = GROUP_PLAYER;
+
+	if ( gpBattleEventObserver != NULL )
+	{
+		// The loudness before this machine's own settings.
+		const bool own = pSoldier->roster().team() == gbPlayerNum;
+		gpBattleEventObserver->voiceStarted( *pSoldier, zFilename_Used,
+			bSpecialCode == BATTLE_SND_LOWER_VOLUME || ( !own && ubBattleSoundID == BATTLE_SOUND_CURSE1 ) ? MIDVOLUME : HIGHVOLUME,
+			!own && ubBattleSoundID != BATTLE_SOUND_CURSE1, gBattleSndsData[ubBattleSoundID].fStopDialogue == 1 );
+	}
 
 	if ( (uiSoundID = SoundPlay( zFilename_Used, &spParms )) == SOUND_ERROR )
 	{

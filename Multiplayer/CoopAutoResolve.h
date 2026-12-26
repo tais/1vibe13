@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Stock's autoresolve window for every player, over the shared book (CoopBook.h). The
@@ -62,7 +63,11 @@ struct CoopAutoResolveMerc
 	// The reader's own merc, or one they lead while its player is away.
 	bool mine = false;
 	std::wstring name;
-	bool operator==(const CoopAutoResolveMerc&) const = default;
+	bool operator==(const CoopAutoResolveMerc& other) const
+	{
+		return std::tie(slot, incarnation, kind, profile, face, imp, body, voice, mine, name) ==
+			std::tie(other.slot, other.incarnation, other.kind, other.profile, other.face, other.imp, other.body, other.voice, other.mine, other.name);
+	}
 };
 struct CoopAutoResolveOther
 {
@@ -71,7 +76,11 @@ struct CoopAutoResolveOther
 	CoopAutoResolveKind cell = CoopAutoResolveKind::Troop, soldier = CoopAutoResolveKind::Troop;
 	// The picture in stock's file of small faces, the body and the voice.
 	std::uint8_t face = 0, body = 0, voice = 0;
-	bool operator==(const CoopAutoResolveOther&) const = default;
+	bool operator==(const CoopAutoResolveOther& other) const
+	{
+		return std::tie(cell, soldier, face, body, voice) ==
+			std::tie(other.cell, other.soldier, other.face, other.body, other.voice);
+	}
 };
 struct CoopAutoResolveFight
 {
@@ -84,7 +93,11 @@ struct CoopAutoResolveFight
 	std::uint16_t militiaCount = 0, enemyCount = 0;
 	std::vector<CoopAutoResolveMerc> mercs;
 	std::vector<CoopAutoResolveOther> militia, enemies;
-	bool operator==(const CoopAutoResolveFight&) const = default;
+	bool operator==(const CoopAutoResolveFight& other) const
+	{
+		return std::tie(fight, x, y, encounterCode, retreat, militiaCount, enemyCount, mercs, militia, enemies) ==
+			std::tie(other.fight, other.x, other.y, other.encounterCode, other.retreat, other.militiaCount, other.enemyCount, other.mercs, other.militia, other.enemies);
+	}
 };
 
 struct CoopAutoResolveCell
@@ -93,13 +106,21 @@ struct CoopAutoResolveCell
 	std::uint8_t life = 0, lifeMax = 0, flags = 0;
 	// Counts the hits: the face flashes when it changes.
 	std::uint8_t hits = 0;
-	bool operator==(const CoopAutoResolveCell&) const = default;
+	bool operator==(const CoopAutoResolveCell& other) const
+	{
+		return std::tie(life, lifeMax, flags, hits) ==
+			std::tie(other.life, other.lifeMax, other.flags, other.hits);
+	}
 };
 struct CoopAutoResolveMercState
 {
 	CoopAutoResolveCell cell;
 	std::uint8_t bleeding = 0, breathMax = 0, morale = 0;
-	bool operator==(const CoopAutoResolveMercState&) const = default;
+	bool operator==(const CoopAutoResolveMercState& other) const
+	{
+		return std::tie(cell, bleeding, breathMax, morale) ==
+			std::tie(other.cell, other.bleeding, other.breathMax, other.morale);
+	}
 };
 struct CoopAutoResolveState
 {
@@ -115,7 +136,11 @@ struct CoopAutoResolveState
 	std::uint32_t elapsedMilliseconds = 0;
 	std::vector<CoopAutoResolveMercState> mercs;
 	std::vector<CoopAutoResolveCell> militia, enemies;
-	bool operator==(const CoopAutoResolveState&) const = default;
+	bool operator==(const CoopAutoResolveState& other) const
+	{
+		return std::tie(fight, status, speed, paused, surrenderOffered, surrenderAsked, bandage, aliveMercs, aliveMilitia, aliveEnemies, elapsedMilliseconds, mercs, militia, enemies) ==
+			std::tie(other.fight, other.status, other.speed, other.paused, other.surrenderOffered, other.surrenderAsked, other.bandage, other.aliveMercs, other.aliveMilitia, other.aliveEnemies, other.elapsedMilliseconds, other.mercs, other.militia, other.enemies);
+	}
 };
 
 // One sound. A sample is one of the game's effects; a voice is a battle cry of the merc,
@@ -127,7 +152,11 @@ struct CoopAutoResolveSound
 	CoopAutoResolveSoundKind kind = CoopAutoResolveSoundKind::Sample;
 	std::uint16_t sound = 0;
 	std::uint8_t cell = 0, volume = 0;
-	bool operator==(const CoopAutoResolveSound&) const = default;
+	bool operator==(const CoopAutoResolveSound& other) const
+	{
+		return std::tie(number, kind, sound, cell, volume) ==
+			std::tie(other.number, other.kind, other.sound, other.cell, other.volume);
+	}
 };
 struct CoopAutoResolveSounds
 {
@@ -135,7 +164,11 @@ struct CoopAutoResolveSounds
 	// The number of the last sound there was; 0 = none yet.
 	std::uint32_t newest = 0;
 	std::vector<CoopAutoResolveSound> sounds;
-	bool operator==(const CoopAutoResolveSounds&) const = default;
+	bool operator==(const CoopAutoResolveSounds& other) const
+	{
+		return std::tie(fight, newest, sounds) ==
+			std::tie(other.fight, other.newest, other.sounds);
+	}
 };
 
 // The orders: the click on each of stock's buttons.
@@ -157,7 +190,11 @@ struct CoopAutoResolveRequest
 	std::uint32_t incarnation = 0;
 	// Surrender only: they lay down their arms.
 	bool yes = false;
-	bool operator==(const CoopAutoResolveRequest&) const = default;
+	bool operator==(const CoopAutoResolveRequest& other) const
+	{
+		return std::tie(fight, slot, incarnation, yes) ==
+			std::tie(other.fight, other.slot, other.incarnation, other.yes);
+	}
 };
 
 namespace CoopAutoResolveDetail

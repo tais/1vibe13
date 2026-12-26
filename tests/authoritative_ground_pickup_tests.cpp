@@ -4,6 +4,7 @@
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "CoopInventoryAuthority.h"
+#include "Explosion Control.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Game Clock.h"
@@ -24,14 +25,19 @@
 #include "Squads.h"
 #include "TacticalActor.h"
 #include "TacticalActorPendingActionTypes.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActorVisibility.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
 #include "TacticalWorldItemHost.h"
 #include "Timer Control.h"
+#include "Weapons.h"
 #include "World Items.h"
 #include "structure.h"
+#include "TacticalActorStateFlags.h"
+#include "TileDat.h"
+#include "worldman.h"
 #include "MemMan.h"
 #include "FileMan.h"
 #include "World Tile Map.h"
@@ -50,6 +56,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <new>
 #include <string>
@@ -72,6 +79,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 // Who becomes hostile or says something once the dialogue queue is empty (opplist.cpp).
 extern SoldierID gubShouldBecomeHostileOrSayQuote[];
 extern UINT8 gubNumShouldBecomeHostileOrSayQuote;
+// Stock's messages; the one line this test needs is no reason to read Text.h.
+extern CHAR16 Message[][255];
+constexpr std::size_t PlayerReloadsLine = 12; // STR_PLAYER_RELOADS
 
 namespace
 {
@@ -676,8 +686,14 @@ int main(int argc, char** argv)
 	rejected("marked mine tile cannot bypass the native disarm branch");
 	gpWorldLevelData[origin].uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
 	worldObject()[0]->data.bTrap = 1;
-	inspectNearby(actorId, itemId, false, "trapped ordinary-looking object is not exposed as nearby loot");
-	rejected("trapped ordinary-looking object rejects");
+	{
+		// Stock shows it like anything else, and nobody hears of the trap yet.
+		TacticalCoopGroundItemCandidate nearby, atFeet;
+		CHECK(CaptureCoopNearbyLootItem(actorId, itemId, nearby) && CaptureCoopPickupGroundItem(actorId, itemId, atFeet) &&
+			nearby.item == itemId && atFeet.item == itemId && !nearby.knownTrapped && !atFeet.knownTrapped,
+			"an item with a trap nobody has noticed shows like any other");
+	}
+	rejected("a pickup does not take a trapped object");
 	worldObject()[0]->data.bTrap = 0;
 	worldObject().fFlags |= OBJECT_ARMED_BOMB;
 	inspectNearby(actorId, itemId, false, "armed object payload is not exposed as nearby loot");
@@ -1098,8 +1114,11 @@ int main(int argc, char** argv)
 			const auto holds = [&] { return CaptureCoopContainerContents(table); };
 			CHECK(holds() == Contents::Takeable, "everybody hears that something in it can be taken");
 			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 1;
-			CHECK(holds() == Contents::NotForCoop, "or that nothing can be");
+			CHECK(holds() == Contents::Takeable, "a trap on it is nobody's news");
 			ResolveJa2TacticalWorldItem(item)->object[0]->data.bTrap = 0;
+			ResolveJa2TacticalWorldItem(item)->object.fFlags |= OBJECT_ARMED_BOMB;
+			CHECK(holds() == Contents::NotForCoop, "or that nothing can be");
+			ResolveJa2TacticalWorldItem(item)->object.fFlags &= ~OBJECT_ARMED_BOMB;
 			ResolveJa2TacticalWorldItem(item)->bVisible = HIDDEN_IN_OBJECT;
 			CHECK(holds() == Contents::None, "nobody hears of what the team has not seen");
 			ResolveJa2TacticalWorldItem(item)->bVisible = VISIBLE;
@@ -1107,6 +1126,22 @@ int main(int argc, char** argv)
 			CHECK(holds() == Contents::None, "nor of anything in a closed one");
 			furnish(Table);
 			CHECK(holds() == Contents::None, "and a table is no crate");
+			// Neither picture of a few crates has the open flag: the second is the open one.
+			{
+				DB_STRUCTURE pictures[] = {*shapeRef.pDBStructure, *shapeRef.pDBStructure};
+				DB_STRUCTURE_REF pair[] = {shapeRef, shapeRef};
+				for (int open = 0; open < 2; ++open)
+				{
+					pictures[open].fFlags = STRUCTURE_GENERIC | STRUCTURE_OPENABLE;
+					pictures[open].bPartnerDelta = open ? -1 : 1;
+					pair[open].pDBStructure = &pictures[open];
+				}
+				furnish(Crate);
+				furniture.pDBStructureRef = &pair[0];
+				CHECK(!prepared(item) && holds() == Contents::None, "a closed one of those keeps its secret too");
+				furniture.pDBStructureRef = &pair[1];
+				CHECK(prepared(item) && holds() == Contents::Takeable, "and shows it once it stands open");
+			}
 			furnish(Crate | STRUCTURE_OPEN);
 			CHECK(prepared(item) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(item),
 				"and gives it");
@@ -1356,10 +1391,472 @@ int main(int argc, char** argv)
 				actor.inventory()[BIGPOCK1POS + 1].initialize();
 				actor.inventory()[purse].initialize();
 			}
+			// A booby trap on an item, and a mine: the merc who reaches for the item sees
+			// the trap or sets it off, and what is known is asked about on the client; the
+			// order brings the answer, and stock does the rest.
+			{
+				const auto flags = actor.status().flags();
+				const auto face = actor.renderBindings().faceIndex();
+				const auto skills = actor.statistics();
+				const auto disarm = APBPConstants[AP_DISARM_MINE];
+				const auto morale = actor.morale().morale();
+				// Nobody to practise or to speak here, and skills that leave stock's roll no way to fail.
+				actor.identity().profile() = NO_PROFILE;
+				actor.morale().morale() = 100;
+				actor.status().flags() |= SOLDIER_MUTE;
+				actor.renderBindings().faceIndex() = -1;
+				actor.statistics().explosives() = actor.statistics().wisdom() = actor.statistics().dexterity() = 100;
+				actor.statistics().experienceLevel() = 9;
+				APBPConstants[AP_DISARM_MINE] = 6;
+				AuthoritativeTrapAnswerCommand order;
+				using Ready = DedicatedCoopApproach;
+				const auto ready = [&](INT32 grid, TacticalWorldItemId id, std::uint8_t answer) {
+					return PrepareAuthoritativeTrapAnswerCommand(actorId, grid, id, answer, order);
+				};
+				const auto dispatchAnswer = [&] {
+					BeginSimulationCommandFrameBudget(++frame, 1);
+					return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+				};
+				using Status = SimulationCommandDispatchStatus;
+				furnish(Table);
+				stand(beside(NORTH));
+				const auto kit = lay(FIRSTAIDKIT, 25, 0, 81);
+				const auto onTable = [&]() -> OBJECTTYPE& { return ResolveJa2TacticalWorldItem(kit)->object; };
+				onTable()[0]->data.bTrap = 1;
+				CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == kit &&
+					!seen.groundItems[0].knownTrapped && seen.disarmPoints == 6 && seen.minesInReach == 0 && !prepared(kit),
+					"the client learns the price of a disarm, and nothing of a trap nobody has noticed");
+				CHECK(ready(-1, kit, AuthoritativeTrapDisarm) == Ready::Refused, "nor can the client find out by asking");
+				CHECK(ready(-1, kit, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					(onTable().fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0 && actor.actionPoints().current() == 20 &&
+					IsJa2TacticalWorldIntegrityValid(), "a merc who knows about traps sees it in time, for no points");
+				CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].knownTrapped && !prepared(kit),
+					"now the client can ask");
+				CHECK(dispatchAnswer() == Status::Discarded && ready(-1, kit, AuthoritativeTrapTouch) == Ready::Refused,
+					"and nobody reaches for it without the question");
+				APBPConstants[AP_DISARM_MINE] = 21;
+				CHECK(ready(-1, kit, AuthoritativeTrapDisarm) == Ready::TooFewPoints, "a disarm takes stock's points");
+				APBPConstants[AP_DISARM_MINE] = 6;
+				stand(beside(NORTH) + 1);
+				CHECK(ready(-1, kit, AuthoritativeTrapDisarm) == Ready::Refused, "and a merc who stands at it");
+				stand(beside(NORTH));
+				CHECK(ready(-1, kit, AuthoritativeTrapDisarm) == Ready::Ready, "the answer is yes");
+				onTable()[0]->data.bTrap = 2;
+				CHECK(dispatchAnswer() == Status::Discarded && (onTable().fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) != 0,
+					"about this very trap");
+				onTable()[0]->data.bTrap = 1;
+				const unsigned kits = kitsCarried();
+				CHECK(ready(-1, kit, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied && gone(kit) &&
+					kitsCarried() == kits + 1 && actor.actionPoints().current() == 14 && gpItemPointer == nullptr,
+					"the trap is off, and the merc has the item");
+
+				const auto flat = [&] {
+					std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+				};
+				const auto flagged = [&] {
+					for (const LEVELNODE* node = GetMapElement(table).pStructHead; node != nullptr; node = node->pNext)
+						if (node->usIndex == BLUEFLAG_GRAPHIC) return true;
+					return false;
+				};
+				const auto flag = [&] {
+					GetMapElement(table).uiFlags |= MAPELEMENT_PLAYER_MINE_PRESENT;
+					CHECK(AddStructToTailForStaticPresentation(table, BLUEFLAG_GRAPHIC) != nullptr, "the flag stands");
+				};
+				const auto bury = [&] {
+					const auto id = lay(COMBAT_KNIFE, 0, WORLD_ITEM_ARMED_BOMB, 100);
+					WORLDITEM& mine = *ResolveJa2TacticalWorldItem(id);
+					mine.bVisible = BURIED;
+					mine.object.fFlags |= OBJECT_ARMED_BOMB;
+					mine.object[0]->data.misc.usBombItem = COMBAT_KNIFE;
+					mine.object[0]->data.misc.bBombStatus = 100;
+					return id;
+				};
+				furnish(Table);
+				stand(beside(NORTH));
+				const auto mine = bury();
+				MoveToGridCommand walk{};
+				stand(table - 4);
+				CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == Ready::Refused,
+					"nobody walks up to a mine nobody has found");
+				stand(beside(NORTH));
+				CHECK(FindWorldItemForBombInGridNo(table, FIRST_LEVEL) == static_cast<INT32>(mine.slot) &&
+					ready(table, {}, AuthoritativeTrapDisarm) == Ready::Refused && look() && seen.minesInReach == 0 &&
+					seen.nearbyLoot.empty(), "a mine nobody has found is on no client and cannot be asked for");
+				GetMapElement(table).uiFlags |= MAPELEMENT_PLAYER_MINE_PRESENT;
+				CHECK(look() && seen.minesInReach == 0 && ready(table, {}, AuthoritativeTrapDisarm) == Ready::Refused,
+					"stock's mark without its flag says nothing either");
+				flag();
+				CHECK(look() && seen.minesInReach == (1u << static_cast<unsigned>(CoopSession::CoopGroundReach::South)),
+					"the flag does, and the merc north of it can work on it");
+				stand(table - 4);
+				CHECK(PrepareDedicatedCoopLootApproach(actorId, table, WALKING, walk) == Ready::Ready &&
+					walk.destinationGrid == beside(WEST) && ready(table, {}, AuthoritativeTrapDisarm) == Ready::Refused,
+					"from farther away they walk up beside it first");
+				stand(beside(NORTH));
+				CHECK(ready(table, mine, AuthoritativeTrapDisarm) == Ready::Refused, "a mine is no item that lies there");
+				CHECK(ready(table, {}, AuthoritativeTrapInspect) == Ready::Ready && order.item == mine && order.mine &&
+					ready(table, {}, AuthoritativeTrapBlowUp) == Ready::Ready, "stock's other answers are there too");
+				CHECK(ready(table, {}, AuthoritativeTrapRemoveFlag) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					!flagged() && (GetMapElement(table).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0 &&
+					ResolveJa2TacticalWorldItem(mine) != nullptr && actor.actionPoints().current() == 17,
+					"without its flag the mine is still there and still marked, for half the points of a disarm");
+				flat();
+				CHECK(look() && seen.minesInReach == 0 && dispatchAnswer() == Status::Discarded, "for nobody to see");
+				flag();
+				stand(beside(NORTH));
+				INT32 room = -1;
+				for (INT32 at = BIGPOCK1POS; room < 0 && at < static_cast<INT32>(actor.inventory().size()); ++at)
+					if (!actor.inventory()[at].exists()) room = at;
+				CHECK(room >= 0 && ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready &&
+					dispatchAnswer() == Status::Applied && gone(mine) && !flagged() &&
+					FindWorldItemForBombInGridNo(table, FIRST_LEVEL) < 0 && gpItemPointer == nullptr,
+					"a disarmed mine is gone, its flag with it");
+				flat();
+				// The palace basement: a mine in a doorway, on the same tile a device that
+				// only the lever works, and the lever switches the mine off.
+				{
+					const auto off = bury(), device = bury();
+					ResolveJa2TacticalWorldItem(off)->object[0]->data.misc.bDetonatorType = BOMB_PRESSURE;
+					ResolveJa2TacticalWorldItem(device)->object.usItem = ACTION_ITEM;
+					ResolveJa2TacticalWorldItem(device)->object[0]->data.misc.bDetonatorType = BOMB_REMOTE;
+					const auto marked = [&] { return (GetMapElement(table).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0; };
+					flag();
+					CheckForBuriedBombsAndRemoveFlags(table, FIRST_LEVEL);
+					CHECK(flagged() && marked(), "a mine that still goes off keeps its flag");
+					TogglePressureActionItemsInGridNo(table);
+					flat();
+					CHECK(!flagged() && !marked() && (ResolveJa2TacticalWorldItem(off)->object.fFlags & OBJECT_DISABLED_BOMB) != 0,
+						"one that is switched off loses it, and its tile is free");
+					flag();
+					TogglePressureActionItemsInGridNo(table);
+					CHECK(flagged() && marked(), "switched on again it keeps the flag it gets");
+					remove(off);
+					CheckForBuriedBombsAndRemoveFlags(table, FIRST_LEVEL);
+					flat();
+					CHECK(!flagged() && !marked(), "and what only the lever works needs none");
+					remove(device);
+				}
+				GetMapElement(table).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
+
+				// A mine that was set off blows up a moment later, once. Until then nobody
+				// takes it away or sets it off again.
+				const auto tactical = gTacticalStatus.uiFlags;
+				const auto calm = [&] {
+					gubElementsOnExplosionQueue = 0; gfExplosionQueueActive = FALSE;
+					gTacticalStatus.uiFlags = tactical;
+				};
+				const auto goesOff = [&](TacticalWorldItemId id) {
+					return gfExplosionQueueActive && gubElementsOnExplosionQueue == 1 && flagged() &&
+						ResolveJa2TacticalWorldItem(id) != nullptr && IsJa2TacticalWorldIntegrityValid();
+				};
+				furnish(Table);
+				const auto doomed = bury();
+				flag();
+				stand(beside(NORTH));
+				CHECK(!gfExplosionQueueActive && ready(table, {}, AuthoritativeTrapBlowUp) == Ready::Ready &&
+					dispatchAnswer() == Status::Applied && goesOff(doomed) && actor.actionPoints().current() == 19,
+					"the merc sets the mine off, for a quarter of the points of a disarm");
+				CHECK(dispatchAnswer() == Status::Discarded && goesOff(doomed), "the same order sets nothing off twice");
+				for (const std::uint8_t answer : {AuthoritativeTrapDisarm, AuthoritativeTrapInspect,
+					AuthoritativeTrapRemoveFlag, AuthoritativeTrapBlowUp})
+					CHECK(ready(table, {}, answer) == Ready::Refused, "nobody touches a mine that is about to blow up");
+				calm();
+				actor.statistics().explosives() = 0;
+				CHECK(ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					goesOff(doomed) && gpItemPointer == nullptr && actor.actionPoints().current() == 13,
+					"a merc who knows nothing of explosives sets it off while they try to disarm it");
+				calm();
+				RemoveStructForStaticPresentation(table, BLUEFLAG_GRAPHIC);
+				GetMapElement(table).uiFlags &= ~MAPELEMENT_PLAYER_MINE_PRESENT;
+				remove(doomed);
+				flat();
+				CHECK(!flagged(), "the flag is gone, too");
+
+				// Nor do they see a trap that is too good for them.
+				const auto trapped = [&](TacticalWorldItemId id, INT8 level, bool noticed) {
+					OBJECTTYPE& object = ResolveJa2TacticalWorldItem(id)->object;
+					object[0]->data.bTrap = level;
+					if (noticed) object.fFlags |= OBJECT_KNOWN_TO_BE_TRAPPED;
+					return id;
+				};
+				furnish(Table);
+				actor.statistics().experienceLevel() = 1;
+				const unsigned before = kitsCarried();
+				const auto bait = trapped(lay(FIRSTAIDKIT, 25, 0, 82), 9, false);
+				stand(beside(NORTH));
+				CHECK(ready(-1, bait, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					gone(bait) && kitsCarried() == before && actor.actionPoints().current() == 20,
+					"a trap the merc does not see goes off, and the item with it");
+				actor.statistics().explosives() = 100;
+				actor.statistics().experienceLevel() = 9;
+
+				// A disarm changes nothing else about the thing: the bytes of a bomb's
+				// detonator are part of an amount of money.
+				const auto rigged = trapped(cash(100, 70300), 1, true);
+				stand(beside(NORTH));
+				CHECK(wallet() < 0 && ready(-1, rigged, AuthoritativeTrapDisarm) == Ready::Ready &&
+					dispatchAnswer() == Status::Applied && gone(rigged), "money with a trap can be disarmed");
+				const INT32 found = wallet();
+				CHECK(found >= 0 && found < NUM_INV_SLOTS, "the merc has it");
+				if (found >= 0 && found < NUM_INV_SLOTS)
+				{
+					CHECK(actor.inventory()[found][0]->data.money.uiMoneyAmount == 70300 &&
+						actor.inventory()[found][0]->data.bTrap == 0, "all of it");
+					actor.inventory()[found].initialize();
+				}
+
+				// Hands and pockets full: it lies at the merc's feet, without its trap.
+				std::vector<INT32> stuffed;
+				for (INT32 at = HANDPOS; at < static_cast<INT32>(actor.inventory().size()); ++at)
+					if (!actor.inventory()[at].exists() || actor.inventory()[at].usItem == FIRSTAIDKIT)
+					{
+						MakeObject(actor.inventory()[at], COMBAT_KNIFE, 1, 90);
+						stuffed.push_back(at);
+					}
+				const auto spare = trapped(lay(FIRSTAIDKIT, 25, 0, 83), 1, true);
+				stand(beside(NORTH));
+				CHECK(ready(-1, spare, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					gone(spare) && kitsCarried() == 0 && gpItemPointer == nullptr, "no room for what was disarmed");
+				ITEM_POOL* feet = nullptr;
+				CHECK(GetItemPool(beside(NORTH), &feet, FIRST_LEVEL) && feet, "it is still there");
+				if (feet)
+				{
+					OBJECTTYPE& object = gWorldItems[feet->iItemIndex].object;
+					CHECK(feet->pNext == nullptr && object.usItem == FIRSTAIDKIT && object[0]->data.objectStatus == 83 &&
+						object[0]->data.bTrap == 0 && (object.fFlags & OBJECT_KNOWN_TO_BE_TRAPPED) == 0,
+						"at the merc's feet, and harmless");
+					CHECK(RemoveItemFromPool(beside(NORTH), feet->iItemIndex, FIRST_LEVEL), "the floor is clear again");
+				}
+				for (const INT32 at : stuffed) actor.inventory()[at].initialize();
+
+				// Whose it is minds, as with any other item: when the merc reaches for it
+				// and when they take it.
+				const auto minded = [&] {
+					if (gpCustomizableTimerCallback == nullptr) return false;
+					std::exchange(gpCustomizableTimerCallback, nullptr)();
+					return true;
+				};
+				const auto mark = lay(OWNERSHIP, 25, 0, 100);
+				ResolveJa2TacticalWorldItem(mark)->bVisible = HIDDEN_ITEM;
+				ResolveJa2TacticalWorldItem(mark)->object[0]->data.owner.ubOwnerProfile = NO_PROFILE;
+				ResolveJa2TacticalWorldItem(mark)->object[0]->data.owner.ubOwnerCivGroup = NON_CIV_GROUP;
+				const auto theirs = trapped(lay(FIRSTAIDKIT, 25, 0, 84), 1, false);
+				const CUSTOMIZABLE_TIMER_CALLBACK other = [] {};
+				gpCustomizableTimerCallback = other;
+				CHECK(ready(-1, theirs, AuthoritativeTrapTouch) == Ready::Refused && gpCustomizableTimerCallback == other,
+					"not while something else waits on the timer");
+				gpCustomizableTimerCallback = nullptr;
+				CHECK(ready(-1, theirs, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied && minded(),
+					"the owner may see the merc reach for it");
+				CHECK(ready(-1, theirs, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+					gone(theirs) && minded(), "and take it");
+				remove(mark);
+
+				actor.status().flags() = flags;
+				actor.renderBindings().faceIndex() = face;
+				actor.statistics() = skills;
+				actor.morale().morale() = morale;
+				APBPConstants[AP_DISARM_MINE] = disarm;
+				for (INT32 at = BIGPOCK1POS; at < static_cast<INT32>(actor.inventory().size()); ++at) actor.inventory()[at].initialize();
+			}
 			actor.identity().profile() = merc;
 			vfs::CVirtualFileSystem::shutdownVFS();
 			std::error_code ignored;
 			std::filesystem::remove_all(books, ignored);
+		}
+		// Stock's pickup list with some of it chosen, part of a stack put down, and a
+		// magazine for a gun or a robot. Whatever is repeated, stale or refused, the
+		// same things are there afterwards.
+		{
+			using Answer = DedicatedCoopItemAnswer;
+			using Status = SimulationCommandDispatchStatus;
+			std::vector<OBJECTTYPE> kept;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			{
+				kept.push_back(actor.inventory()[slot]);
+				if (slot != HANDPOS && slot != SECONDHANDPOS) actor.inventory()[slot].initialize();
+			}
+			const auto send = [&](const auto& order) {
+				BeginSimulationCommandFrameBudget(++frame, 1);
+				return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+			};
+			const auto lying = [&](UINT16 kind) {
+				unsigned found = 0;
+				for (const WORLDITEM& item : gWorldItems)
+					if (item.fExists && item.object.usItem == kind) found += item.object.ubNumberOfObjects;
+				return found;
+			};
+			const unsigned elsewhere = lying(FIRSTAIDKIT);
+			const auto kits = [&] { return kitsCarried() + lying(FIRSTAIDKIT) - elsewhere; };
+			AuthoritativePickupPileCommand take;
+			const auto choose = [&](const std::vector<TacticalWorldItemId>& chosen) {
+				return PrepareAuthoritativePickupPileCommand(actorId, chosen.data(), chosen.size(), take);
+			};
+			furnish(Table);
+			stand(beside(NORTH));
+			const auto one = lay(FIRSTAIDKIT, 25, 0, 81), two = lay(COMBAT_KNIFE, 25, 0, 82), three = lay(FIRSTAIDKIT, 25, 0, 83);
+			CHECK(kits() == 2 && choose({one, three}) == Answer::Ready && take.expectedActionPointCost == 4 &&
+				send(take) == Status::Applied && gone(one) && gone(three) && ResolveJa2TacticalWorldItem(two) != nullptr &&
+				kitsCarried() == 2 && kits() == 2 && actor.actionPoints().current() == 16,
+				"two of the three things come up for the points of one pickup, and the third stays");
+			CHECK(send(take) == Status::Discarded && kits() == 2 && actor.actionPoints().current() == 16 &&
+				choose({one}) == Answer::NotNow && choose({two, three}) == Answer::NotNow,
+				"the same order takes nothing more, nor is there a second time for what is gone");
+			CHECK(choose({two}) == Answer::Ready, "the knife can be taken");
+			const auto four = lay(FIRSTAIDKIT, 25, 0, 84);
+			CHECK(send(take) == Status::Discarded && ResolveJa2TacticalWorldItem(two) != nullptr,
+				"not once the pile is another one than the player saw");
+			stand(beside(NORTH));
+			actor.actionPoints().current() = 3;
+			CHECK(choose({two, four}) == Answer::TooFewPoints, "nor without the points");
+			stand(beside(NORTH) + 1);
+			CHECK(choose({two, four}) == Answer::NotNow, "nor out of reach");
+			stand(beside(NORTH));
+			// Room for one kit, and then for none.
+			const auto five = lay(FIRSTAIDKIT, 25, 0, 85);
+			std::vector<std::size_t> filled;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+				if (!actor.inventory()[slot].exists())
+				{
+					MakeObject(actor.inventory()[slot], KEY_1, 1, 100);
+					filled.push_back(slot);
+				}
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+				if (actor.inventory()[slot].usItem == FIRSTAIDKIT) { MakeObject(actor.inventory()[slot], KEY_1, 1, 100); filled.push_back(slot); }
+			MakeObject(actor.inventory()[BIGPOCK2POS], FIRSTAIDKIT, 3, 70);
+			const unsigned before = kits();
+			CHECK(choose({four, five}) == Answer::Ready && send(take) == Status::Applied && kitsCarried() == 4 &&
+				kits() == before && lying(FIRSTAIDKIT) - elsewhere == 1, "what finds no place stays on the table");
+			CHECK((choose({four}) == Answer::NoRoom || choose({five}) == Answer::NoRoom) && kits() == before,
+				"and with no place at all nothing is ordered");
+			for (const std::size_t slot : filled) actor.inventory()[slot].initialize();
+			for (const auto id : {two, four, five})
+				if (ResolveJa2TacticalWorldItem(id) != nullptr) remove(id);
+			furnish(0);
+
+			// Two of three kits go down where the merc stands.
+			stand(beside(EAST) + 3);
+			MakeObject(actor.inventory()[BIGPOCK2POS], FIRSTAIDKIT, 3, 70);
+			AuthoritativeMoveStackCommand down;
+			CHECK(PrepareAuthoritativeMoveStackCommand(actorId, actorId, BIGPOCK2POS, AuthoritativeStackGround, 2,
+					AnyStackObject, down) == Answer::Ready && down.expectedActionPointCost == 4 && send(down) == Status::Applied &&
+				kitsCarried() == 1 && kits() == 3 && actor.actionPoints().current() == 16, "part of a stack lies on the ground");
+			CHECK(send(down) == Status::Discarded && kits() == 3 && kitsCarried() == 1, "and the order works once");
+			for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+				if (gWorldItems[slot].fExists && gWorldItems[slot].sGridNo == actor.position().gridNo())
+					CHECK(gWorldItems[slot].object.ubNumberOfObjects == 2 &&
+						RemoveItemFromPool(gWorldItems[slot].sGridNo, static_cast<INT32>(slot), FIRST_LEVEL), "in one heap");
+
+			// Magazines: one of a stack onto the merc's own gun, then the robot's.
+			const auto pistol = Item[SW38], clip = Item[CLIP38_6], other = Item[CLIP9_15];
+			const auto pistolData = Weapon[SW38];
+			const auto smallMagazine = Magazine[1], otherMagazine = Magazine[2];
+			Item[SW38].usItemClass = IC_GUN;
+			Item[SW38].ubPerPocket = 1;
+			Weapon[SW38].ubCalibre = 1;
+			Weapon[SW38].ubMagSize = 6;
+			Weapon[SW38].swapClips = 1;
+			Item[CLIP38_6].usItemClass = Item[CLIP9_15].usItemClass = IC_AMMO;
+			Item[CLIP38_6].ubPerPocket = Item[CLIP9_15].ubPerPocket = 4;
+			Item[CLIP38_6].ubClassIndex = 1;
+			Item[CLIP9_15].ubClassIndex = 2;
+			Magazine[1].ubCalibre = 1;
+			Magazine[2].ubCalibre = 2;
+			Magazine[1].ubMagSize = Magazine[2].ubMagSize = 6;
+			Magazine[1].ubAmmoType = Magazine[2].ubAmmoType = 0;
+			Magazine[1].ubMagType = Magazine[2].ubMagType = 0;
+			// Stock's line about the reload needs fonts: too long a text is not shown.
+			CHAR16 reloads[255];
+			CHECK(std::wcsstr(Message[PlayerReloadsLine], L"reloads") != nullptr, "this is stock's line");
+			std::copy(std::begin(Message[PlayerReloadsLine]), std::end(Message[PlayerReloadsLine]), reloads);
+			constexpr CHAR16 tooLong[] = L"%600ls";
+			std::copy(std::begin(tooLong), std::end(tooLong), Message[PlayerReloadsLine]);
+			OBJECTTYPE& magazines = actor.inventory()[BIGPOCK1POS];
+			OBJECTTYPE& ownGun = actor.inventory()[BIGPOCK3POS];
+			actor.inventory()[BIGPOCK2POS].initialize();
+			MakeObject(magazines, CLIP38_6, 2, 6);
+			magazines[1]->data.ubShotsLeft = 3;
+			MakeObject(ownGun, SW38, 1, 94);
+			ownGun[0]->data.gun.ubGunShotsLeft = 2;
+			ownGun[0]->data.gun.usGunAmmoItem = CLIP38_6;
+			ownGun[0]->data.gun.bGunAmmoStatus = 100;
+			const auto rounds = [&] {
+				unsigned found = 0;
+				for (TacticalActor* merc : {&actor, &competitor})
+					for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+					{
+						OBJECTTYPE& object = merc->inventory()[slot];
+						for (UINT8 index = 0; object.exists() && index < object.ubNumberOfObjects; ++index)
+							found += object.usItem == SW38 ? object[index]->data.gun.ubGunShotsLeft :
+								object.usItem == CLIP38_6 ? object[index]->data.ubShotsLeft : 0;
+					}
+				return found;
+			};
+			const auto rested = [&] { actor.actionPoints().current() = competitor.actionPoints().current() = 100; };
+			rested();
+			AuthoritativeAttachItemCommand load;
+			CHECK(rounds() == 11 && PrepareAuthoritativeAttachItemCommand(actorId, BIGPOCK1POS, BIGPOCK3POS, load, 1) &&
+				send(load) == Status::Applied && ownGun[0]->data.gun.ubGunShotsLeft == 3 && rounds() == 11 &&
+				magazines.ubNumberOfObjects == 2 && magazines[0]->data.ubShotsLeft + magazines[1]->data.ubShotsLeft == 8,
+				"the magazine the player chose goes in, and the old one comes back to the stack");
+			CHECK(send(load) == Status::Discarded && rounds() == 11, "once");
+			ownGun.initialize();
+
+			std::vector<OBJECTTYPE> robotKept;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			{
+				robotKept.push_back(competitor.inventory()[slot]);
+				competitor.inventory()[slot].initialize();
+			}
+			const INT32 robotGrid = competitor.position().gridNo();
+			const INT32 post = beside(EAST) + 3;
+			competitor.position().gridNo() = post;
+			stand(post - 1);
+			rested();
+			MakeObject(magazines, CLIP38_6, 2, 6);
+			magazines[1]->data.ubShotsLeft = 4;
+			OBJECTTYPE& robotGun = competitor.inventory()[HANDPOS];
+			MakeObject(robotGun, SW38, 1, 94);
+			AuthoritativeReloadRobotCommand feed;
+			const auto ready = [&](std::uint8_t object) {
+				return PrepareAuthoritativeReloadRobotCommand(actorId, competitorId, BIGPOCK1POS, object, feed);
+			};
+			CHECK(ready(1) == Answer::NotNow, "a merc is no robot");
+			competitor.status().flags() |= SOLDIER_ROBOT;
+			stand(post - 2);
+			CHECK(ready(1) == Answer::NotNow, "the merc has to stand beside it");
+			stand(post - 1);
+			rested();
+			CHECK(rounds() == 10 && ready(1) == Answer::Ready, "beside it they can load it");
+			robotGun[0]->data.gun.bGunStatus = 93;
+			CHECK(send(feed) == Status::Discarded && rounds() == 10 && magazines.ubNumberOfObjects == 2,
+				"not once its gun is another one than they saw");
+			CHECK(ready(1) == Answer::Ready && send(feed) == Status::Applied && robotGun[0]->data.gun.ubGunShotsLeft == 4 &&
+				magazines.ubNumberOfObjects == 1 && magazines[0]->data.ubShotsLeft == 6 && rounds() == 10,
+				"the magazine the player held goes in and leaves the stack");
+			CHECK(send(feed) == Status::Discarded && rounds() == 10, "the order works once");
+			rested();
+			CHECK(ready(AnyStackObject) == Answer::Ready && send(feed) == Status::Applied &&
+				robotGun[0]->data.gun.ubGunShotsLeft == 6 && magazines.usItem == CLIP38_6 && magazines.ubNumberOfObjects == 1 &&
+				magazines[0]->data.ubShotsLeft == 4 && rounds() == 10, "the magazine that comes out goes to the merc, once");
+			CHECK(ready(AnyStackObject) == Answer::NoRoom && rounds() == 10, "a full gun takes no more");
+			robotGun[0]->data.gun.ubGunShotsLeft = 1;
+			MakeObject(magazines, CLIP9_15, 1, 6);
+			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition && magazines.exists(), "the wrong calibre is told");
+			MakeObject(magazines, FIRSTAIDKIT, 1, 6);
+			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition && IsJa2TacticalWorldIntegrityValid(), "and so is a first aid kit");
+
+			competitor.status().flags() &= ~SOLDIER_ROBOT;
+			competitor.position().gridNo() = robotGrid;
+			std::copy(std::begin(reloads), std::end(reloads), Message[PlayerReloadsLine]);
+			Item[SW38] = pistol; Item[CLIP38_6] = clip; Item[CLIP9_15] = other;
+			Weapon[SW38] = pistolData;
+			Magazine[1] = smallMagazine; Magazine[2] = otherMagazine;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			{
+				actor.inventory()[slot] = kept[slot];
+				competitor.inventory()[slot] = robotKept[slot];
+			}
 		}
 		// Items on top of a table and under it: stock gives the raised ones first,
 		// at the first raised height in the pile (GetLargestZLevelOfItemPool).
@@ -1375,11 +1872,11 @@ int main(int argc, char** argv)
 			CHECK(prepared(top) && dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied && gone(top) &&
 				look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == other &&
 				seen.nearbyLoot[0].height == 1, "then the next height");
-			ResolveJa2TacticalWorldItem(other)->object[0]->data.bTrap = 1;
+			ResolveJa2TacticalWorldItem(other)->object.fFlags |= OBJECT_ARMED_BOMB;
 			CHECK(look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == below &&
 				seen.nearbyLoot[0].height == 0 && prepared(below),
 				"something on top that nobody can take does not block what lies under it");
-			ResolveJa2TacticalWorldItem(other)->object[0]->data.bTrap = 0;
+			ResolveJa2TacticalWorldItem(other)->object.fFlags &= ~OBJECT_ARMED_BOMB;
 			remove(other);
 			remove(below);
 		}

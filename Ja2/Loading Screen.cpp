@@ -108,8 +108,13 @@ static STR8 LoadScreenNames[LOADINGSCREEN_NIGHTBALIME+1] =
 // Otherwise and for underground sectors this is the actual loadsceen ID.
 UINT8 GetLoadScreenID(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ)
 {
+	return GetLoadScreenIDAt( sSectorX, sSectorY, bSectorZ, NightTime(), DidGameJustStart() );
+}
+
+// fNight: before 5AM or after 9PM
+UINT8 GetLoadScreenIDAt(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, BOOLEAN fNight, BOOLEAN fGameJustStarted)
+{
 	const UINT8 ubSectorID = SECTOR( sSectorX, sSectorY );
-	const BOOLEAN fNight = NightTime(); //before 5AM or after 9PM
 	const CampaignApplicationPolicy campaignPolicy(
 		GetGameContext().capabilities());
 
@@ -119,8 +124,8 @@ UINT8 GetLoadScreenID(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ)
 	if (gGameExternalOptions.gfUseExternalLoadscreens)
 	{
 		szSector = szSectorMap [sSectorY][sSectorX];
-		if (DidGameJustStart())
-			return DidGameJustStart() ? HELI : (fNight ? NIGHT : DAY);
+		if (fGameJustStarted)
+			return HELI;
 
 		else if (bSectorZ != 0)
 			return UNDERGROUND;
@@ -145,7 +150,7 @@ UINT8 GetLoadScreenID(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ)
 					case SEC_B2:
 						return fNight ? LOADINGSCREEN_NIGHTCHITZENA : LOADINGSCREEN_DAYCHITZENA;
 					case SEC_A9:
-							return DidGameJustStart() ? LOADINGSCREEN_HELI :
+							return fGameJustStarted ? LOADINGSCREEN_HELI :
 								(fNight ? LOADINGSCREEN_NIGHTOMERTA : LOADINGSCREEN_DAYOMERTA);
 					case SEC_A10:
 						return fNight ? LOADINGSCREEN_NIGHTOMERTA : LOADINGSCREEN_DAYOMERTA;
@@ -377,13 +382,22 @@ static std::string FindBestFittingLoadscreenFilename(const std::string& baseName
 //and refreshing the screen with it.
 void DisplayLoadScreenWithID( UINT8 ubLoadScreenID )
 {
+	DrawLoadScreenWithID( ubLoadScreenID, gWorldSectorX, gWorldSectorY );
+	InvalidateScreen( );
+	ExecuteBaseDirtyRectQueue();
+	EndFrameBufferRender();
+	RefreshScreen( NULL );
+}
+
+void DrawLoadScreenWithID( UINT8 ubLoadScreenID, INT16 sSectorX, INT16 sSectorY )
+{
 	VSURFACE_DESC		vs_desc = {};
 	HVSURFACE			hVSurface;
 	UINT32				uiLoadScreen;
 
 	vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE | VSURFACE_CREATE_FROMPNG_FALLBACK;
 
-	szSector = szSectorMap [gWorldSectorY][gWorldSectorX];
+	szSector = szSectorMap [sSectorY][sSectorX];
 	const BOOLEAN fExternalLS = (szSector != NULL && strcmp(szSector, "N") != 0) && ((DAY <= ubLoadScreenID && ubLoadScreenID <= NIGHT_ALT) || (ubLoadScreenID == UNDERGROUND));
 	
 	if (fExternalLS)
@@ -537,8 +551,4 @@ void DisplayLoadScreenWithID( UINT8 ubLoadScreenID )
 	}
 
 	gubLastLoadingScreenID = ubLoadScreenID;
-	InvalidateScreen( );
-	ExecuteBaseDirtyRectQueue();
-	EndFrameBufferRender();
-	RefreshScreen( NULL );
 }

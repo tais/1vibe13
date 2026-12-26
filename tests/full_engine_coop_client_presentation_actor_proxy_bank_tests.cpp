@@ -8,6 +8,7 @@
 #include "Ja2/TacticalWorldAdapter.h"
 #include "Animation Data.h"
 #include "MemMan.h"
+#include "Overhead Types.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "World Tile Map.h"
@@ -296,6 +297,44 @@ void TestAttachProjectionAndRepositoryRestore()
 	bank.teardown();
 	CHECK(&GetJa2SoldierRepository() == &previous && services.resources.empty(),
 		"teardown is idempotent");
+	BindJa2SoldierRepository(original);
+}
+
+// Stock's radar and overhead map ask the soldier for the side, for neutrality
+// and for death.
+void TestSidesAndDeathForTheRadar()
+{
+	Ja2SoldierRepository& original = GetJa2SoldierRepository();
+	FakeServices services;
+	FullEngineCoopClientPresentationActorProxyBank bank(services);
+	TacticalActorSnapshot merc = Actor(3, 1, 22), enemy = Actor(30, 1, 23), dead = Actor(31, 1, 24),
+		civilian = Actor(200, 1, 25), angry = Actor(201, 1, 26);
+	enemy.team = dead.team = 1;
+	enemy.hostileToPlayerTeam = dead.hostileToPlayerTeam = true;
+	dead.life = 0;
+	civilian.team = angry.team = 4;
+	angry.hostileToPlayerTeam = true;
+	CHECK(bank.materialize(Snapshot(9, {merc, enemy, dead, civilian, angry})) ==
+		FullEngineCoopClientPresentationActorProxyResult::Success,
+		"people of every side commit");
+	const auto is = [&bank](std::uint16_t slot, UINT8 side, bool neutral, bool gone) {
+		const TacticalActor* const proxy = bank.proxy(slot);
+		return proxy != nullptr && proxy->roster().side() == side &&
+			(proxy->aiBehavior().neutral() != FALSE) == neutral &&
+			((proxy->status().flags() & SOLDIER_DEAD) != 0) == gone;
+	};
+	CHECK(is(3, 0, false, false), "a merc is on the player's side");
+	CHECK(is(30, 1, false, false), "an enemy is on the other side");
+	CHECK(is(31, 1, false, true), "a dead enemy is marked dead");
+	CHECK(is(200, 0, true, false), "a civilian is neutral");
+	CHECK(is(201, 1, false, false), "a hostile civilian is not");
+	// The renderer draws a hostile person whom the selected merc does not see as
+	// a ghost, and the client selects one of its mercs all the time.
+	const TacticalActor* const selected = bank.proxy(3);
+	CHECK(selected != nullptr && selected->awareness().opponentKnowledge()[30] == SEEN_CURRENTLY &&
+		selected->awareness().opponentKnowledge()[201] == SEEN_CURRENTLY,
+		"nobody the server shows is drawn as a ghost");
+	bank.teardown();
 	BindJa2SoldierRepository(original);
 }
 
@@ -777,6 +816,7 @@ void TestLegacyDetachProvesNoNodeRemainsAcrossTheRendererWorld()
 int main()
 {
 	TestAttachProjectionAndRepositoryRestore();
+	TestSidesAndDeathForTheRadar();
 	TestRefreshMoveIncarnationAndRemoval();
 	TestFailuresLeaveCommittedBankUnchanged();
 	TestNativeDeathRemovesProxyWithoutInventingCorpse();

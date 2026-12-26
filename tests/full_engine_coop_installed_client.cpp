@@ -1,6 +1,10 @@
+#include <Ja2/CoopClientOverheadMap.h>
+#include <Ja2/CoopClientRadar.h>
+#include <Ja2/CoopClientCountry.h>
 #include <Ja2/CoopClientAutoResolve.h>
 #include <Ja2/CoopClientPlacement.h>
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientMessageLogPolicy.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
 #include <Ja2/FullEngineCoopClientCursorPolicy.h>
 #include <Ja2/FullEngineCoopClientOptions.h>
@@ -17,20 +21,28 @@
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
+#include <Ja2/FullEngineCoopClientMapSectorBox.h>
+#include <Ja2/FullEngineCoopClientMapRoutes.h>
+#include <Ja2/FullEngineCoopClientMilitiaBoxPanel.h>
 #include <Ja2/FullEngineCoopClientMapMessages.h>
 #include <Ja2/FullEngineCoopClientMapContract.h>
 #include <Ja2/FullEngineCoopClientMapContractPanel.h>
 #include <Ja2/FullEngineCoopClientMapAssign.h>
 #include <Ja2/FullEngineCoopClientMapAssignPanel.h>
+#include <Ja2/CoopClientAskBox.h>
+#include <Ja2/CoopClientAssignments.h>
 #include <Ja2/FullEngineCoopClientMapBattlePanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
-#include <Ja2/ScreenIDs.h>
+#include <Ja2/CoopClientMapBoxes.h>
+#include <Ja2/screenids.h>
 #include <Ja2/gameloop.h>
 
 #include <Tactical/Interface.h>
 #include <Tactical/Animation Control.h>
+#include <sgp/mousesystem.h>
+#include <TileEngine/Radar Screen.h>
 #include <TileEngine/Render Fun.h>
 #include <TileEngine/Isometric Utils.h>
 #include <TileEngine/renderworld.h>
@@ -54,6 +66,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -66,6 +79,7 @@
 extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are stamped with
 extern UINT16 gfShiftState; // sgp/input.cpp: likewise for Shift (stock's Shift+right-click unload)
 extern UINT16 gfAltState; // sgp/input.cpp: likewise for Alt (stock's Alt+A auto-bandage)
+extern UINT16 gfCtrlState; // sgp/input.cpp: likewise for Ctrl (stock's Ctrl+F12)
 extern UINT32 guiExternVo; // sgp/Cursor Control.cpp: the picture of stock's item cursor (11.19)
 extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
@@ -399,13 +413,15 @@ void ReplyState(std::uint64_t request) noexcept
 				? "true" : "false");
 	}
 	// The replicated doors: base grid, structure, open, a container instead of a
-	// door, and what the team sees in it (TacticalContainerContents).
+	// door, what the team sees in it (TacticalContainerContents), and a switch
+	// instead of either.
 	std::fputs("],\"doors\":[", stdout);
 	bool firstDoor = true;
 	for (const TacticalDoorSnapshot& door : snapshot.doors())
 	{
-		std::printf("%s[%d,%u,%s,%s,%u]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
-			door.open ? "true" : "false", door.container ? "true" : "false", static_cast<unsigned>(door.contents));
+		std::printf("%s[%d,%u,%s,%s,%u,%s]", firstDoor ? "" : ",", door.baseGrid, static_cast<unsigned>(door.structureId),
+			door.open ? "true" : "false", door.container ? "true" : "false", static_cast<unsigned>(door.contents),
+			door.wallSwitch ? "true" : "false");
 		firstDoor = false;
 	}
 	std::fputs("]}", stdout);
@@ -677,6 +693,30 @@ void PrintMoneyBox() noexcept
 	std::printf("],\"pixels\":\"%llx\"}", static_cast<unsigned long long>(pixels));
 }
 
+// Stock's pickup menu (the things in the pile, a page of lines with item, count,
+// chosen and middle, and the buttons OK, up, all, down and cancel) and its stack
+// popup (the slot, and the middle of the first cells).
+void PrintItemLists() noexcept
+{
+	const FullEngineCoopClientItemListControls lists = CaptureFullEngineCoopClientItemListControls();
+	std::printf(",\"item_lists\":{\"pile\":%u,\"lines\":[", unsigned(lists.pile));
+	bool first = true;
+	for (const auto& line : lists.lines)
+	{
+		if (line.item == 0) continue;
+		std::printf("%s[%u,%u,%s,%d,%d]", first ? "" : ",", unsigned(line.item), unsigned(line.count),
+			line.chosen ? "true" : "false", int(line.at[0]), int(line.at[1]));
+		first = false;
+	}
+	std::fputs("],\"buttons\":[", stdout);
+	for (std::size_t index = 0; lists.pile != 0 && index < lists.buttons.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(lists.buttons[index][0]), int(lists.buttons[index][1]));
+	std::printf("],\"popup\":%d,\"cells\":[", lists.cells != 0 ? int(lists.popupSlot) : -1);
+	for (std::size_t index = 0; index < lists.cells && index < lists.cellAt.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(lists.cellAt[index][0]), int(lists.cellAt[index][1]));
+	std::fputs("]}", stdout);
+}
+
 // One bounded native keyboard pair through the shipping screen input owner.
 // The test cannot nominate a request ID/revision for the wire or invoke native
 // gameplay. Every parameter identifies the exact currently displayed choice.
@@ -817,6 +857,7 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 		std::printf("\"}");
 		PrintTacticalBox();
 		PrintMoneyBox();
+		PrintItemLists();
 		PrintExitMenu(c);
 	}
 	std::fputs("}", stdout); FlushReply();
@@ -1927,6 +1968,20 @@ void ReplyCamera(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// RADAR: where stock's radar is on the screen, whether it has its picture, and
+// whether it is night and the overhead map is open.
+void ReplyRadar(std::uint64_t request) noexcept
+{
+	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
+		GetFullEngineCoopClientPresentationReadiness().ready();
+	std::printf("%s{\"request\":%llu,\"kind\":\"radar\",\"ready\":%s,\"box\":[%d,%d,%d,%d],\"picture\":%s,"
+		"\"night\":%s,\"overhead\":%s}", ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
+		int(RADAR_WINDOW_TM_X), int(RADAR_WINDOW_TM_Y), int(RADAR_WINDOW_WIDTH), int(RADAR_WINDOW_HEIGHT),
+		GetRadarScreenBitmap() != 0 ? "true" : "false", CoopClientNight() ? "true" : "false",
+		CoopClientOverheadMapOpen() ? "true" : "false");
+	FlushReply();
+}
+
 // TACTICAL_KEY UP|DOWN|LEFT|RIGHT|HOME: one key press queued for the tactical
 // Screen, as a player's keyboard would.
 void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
@@ -1944,15 +1999,17 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	else if (name == "TAB") key = TAB;
 	else if (name == "PGUP") key = PGUP;
 	else if (name == "PGDN") key = PGDN;
+	else if (name == "INSERT") key = INSERT;
+	else if (name == "F12" || name == "CTRL_F12") key = F12;
 	else if (name == "ALT_A") key = 'a';
 	// Y and N: stock's message-box letters (11.24).
 	else if (name.size() == 1 && std::string_view("RZSCPDWJBLYN").find(name[0]) != std::string_view::npos)
 		key = static_cast<UINT32>(name[0] - 'A' + 'a');
 	if (key == 0 || GetCurrentScreen() != GAME_SCREEN)
 	{
-		char message[200];
+		char message[260];
 		std::snprintf(message, sizeof(message),
-			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, TAB, PGUP, PGDN, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
+			"TACTICAL_KEY needs UP, DOWN, LEFT, RIGHT, SLASH, ESC, ENTER, SPACE, TAB, PGUP, PGDN, INSERT, F12, CTRL_F12, ALT_A, R, Z, S, C, P, D, W, J, B, L, Y or N "
 			"on the tactical screen (key %u, screen %u)",
 			static_cast<unsigned>(key), static_cast<unsigned>(GetCurrentScreen()));
 		ReplyError(request, message);
@@ -1960,10 +2017,12 @@ void ReplyTacticalKey(std::uint64_t request, std::string_view name) noexcept
 	}
 	std::uint64_t accepted = 0;
 	// ALT_A: the pair is queued with Alt held, as a player's Alt+A.
-	const UINT16 alt = gfAltState;
+	const UINT16 alt = gfAltState, control = gfCtrlState;
 	if (name == "ALT_A") gfAltState = ALT_DOWN;
+	if (name == "CTRL_F12") gfCtrlState = CTRL_DOWN;
 	const bool queued = QueueInventoryUiPair(false, key, accepted);
 	gfAltState = alt;
+	gfCtrlState = control;
 	std::printf("%s{\"request\":%llu,\"kind\":\"tactical_key\",\"queued\":%s}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false");
 	FlushReply();
@@ -1992,6 +2051,62 @@ void PrintTeamRect(const FullEngineCoopClientMapTeamRect& rect) noexcept
 {
 	std::printf("[%d,%d,%d,%d]", static_cast<int>(rect.x), static_cast<int>(rect.y), static_cast<int>(rect.width),
 		static_cast<int>(rect.height));
+}
+
+// The MAP reply's country (Multiplayer/CoopCampaignKnowledge.h): whether the
+// server's page is here and how much it tells, what it says of sector (x, y),
+// what the map last drew of it, and stock's sector information box, open or
+// not, with its lines (a yellow label and a white value).
+void PrintMapCountry(std::size_t sector, bool inMap) noexcept
+{
+	const CoopSession::CoopCampaignKnowledge* const country = CoopClientCountry();
+	unsigned visited = 0, somebody = 0, counted = 0, towns = 0;
+	if (country != nullptr)
+	{
+		for (const auto& entry : country->sectors)
+		{
+			visited += entry.visited ? 1u : 0u;
+			somebody += entry.enemies == CoopSession::CoopCampaignEnemyKnowledge::Somebody ? 1u : 0u;
+			counted += entry.enemies == CoopSession::CoopCampaignEnemyKnowledge::Counted ? 1u : 0u;
+		}
+		for (const auto& entry : country->towns) towns += entry.known ? 1u : 0u;
+	}
+	const auto yes = [](bool value) { return value ? "true" : "false"; };
+	std::printf(",\"country\":{\"known\":%s,\"landing\":[%u,%u],\"just_started\":%s,\"visited\":%u,\"somebody\":%u,"
+		"\"counted\":%u,\"towns\":%u,\"mines\":%u,\"sams\":%u", yes(country != nullptr),
+		country != nullptr ? unsigned(country->landingX) : 0u, country != nullptr ? unsigned(country->landingY) : 0u,
+		yes(country != nullptr && country->justStarted), visited, somebody, counted, towns,
+		country != nullptr ? unsigned(country->mineCount) : 0u, country != nullptr ? unsigned(country->samCount) : 0u);
+	const CoopSession::CoopCampaignKnowledgeSector here =
+		country != nullptr && inMap ? country->sectors[sector] : CoopSession::CoopCampaignKnowledgeSector{};
+	std::printf(",\"sector\":{\"visited\":%s,\"air_ours\":%s,\"air_theirs\":%s,\"enemies\":%u,\"enemy_count\":%u,"
+		"\"items\":%u,\"landform\":%u}", yes(here.visited), yes(here.airOurs), yes(here.airTheirs),
+		static_cast<unsigned>(here.enemies), unsigned(here.enemyCount), unsigned(here.items), unsigned(here.landform));
+	const FullEngineCoopClientMapKnowledgeDrawn& drawn = GetFullEngineCoopClientMapKnowledgeDrawn();
+	unsigned shaded = 0;
+	for (std::size_t shade = 1; shade < drawn.shades.size(); ++shade) shaded += drawn.shades[shade];
+	std::printf(",\"drawn\":{\"shaded\":%u,\"town_icons\":%u,\"site_names\":%u,\"mine_icons\":%u,\"mine_texts\":%u,"
+		"\"enemy_boxes\":%u,\"enemy_tanks\":%u,\"unknown_enemies\":%u,\"arrows\":%u,\"items\":%u,\"landing\":[%u,%u],"
+		"\"helicopter\":%s}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
+		unsigned(drawn.mineTexts), unsigned(drawn.enemyBoxes), unsigned(drawn.enemyTanks), unsigned(drawn.unknownEnemies),
+		unsigned(drawn.arrows), unsigned(drawn.items), drawn.landing ? unsigned(drawn.landingX) : 0u,
+		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter));
+	const FullEngineCoopClientMapSectorBoxDrawn& box = GetFullEngineCoopClientMapSectorBoxDrawn();
+	std::printf(",\"box\":{\"shown\":%s,\"sector\":[%u,%u],\"rect\":[%d,%d,%d,%d],\"exit\":[%d,%d,%d,%d],\"lines\":[",
+		yes(box.shown), unsigned(box.sectorX), unsigned(box.sectorY), static_cast<int>(box.x), static_cast<int>(box.y),
+		static_cast<int>(box.width), static_cast<int>(box.height), static_cast<int>(box.exitX), static_cast<int>(box.exitY),
+		static_cast<int>(box.exitWidth), static_cast<int>(box.exitHeight));
+	bool first = true;
+	if (box.shown)
+		for (const auto& line : GetFullEngineCoopClientMapSectorBoxLines())
+		{
+			std::printf("%s{\"kind\":\"line\"", first ? "" : ",");
+			PrintAsciiField("label", line.label.c_str());
+			PrintAsciiField("value", line.value.c_str());
+			std::printf("}");
+			first = false;
+		}
+	std::printf("]}}");
 }
 
 // The MAP reply's team list (S2a): the list's order and selection, the
@@ -2143,7 +2258,9 @@ void PrintMapBattle() noexcept
 {
 	namespace Battle = FullEngineCoopClientMapBattle;
 	const FullEngineCoopClientMapBattleDrawn& drawn = GetFullEngineCoopClientMapBattleDrawn();
-	std::printf(",\"battle\":{\"shown\":%s,\"frames\":%llu,\"header_colour\":%u", drawn.shown ? "true" : "false",
+	// While the panel grows out of its sector it takes no input yet.
+	std::printf(",\"battle\":{\"shown\":%s,\"frames\":%llu,\"header_colour\":%u",
+		drawn.shown && !CoopClientMapBattleGrowing() ? "true" : "false",
 		static_cast<unsigned long long>(drawn.frames), unsigned(drawn.headerColour));
 	PrintMapBattleText(",\"header\":", drawn.header.data());
 	PrintMapBattleText(",\"sector\":", drawn.sector.data());
@@ -2197,6 +2314,71 @@ void PrintBattleWindows() noexcept
 	std::printf("]}");
 }
 
+// MAP_BOXES [HOLD|ANSWER]: the boxes of the shared book (Ja2/CoopClientMapBoxes.h) as the
+// last frame drew them, and how many this client has answered. A probe that is not about
+// them would stand still behind one, so the test client answers by itself: OK, the gear
+// stays where the merc is, time stays stopped, and a contract menu that opened by itself
+// closes. HOLD leaves them to the probe.
+bool MapBoxesHeld = false;
+std::uint64_t MapBoxesAnswered = 0;
+std::wstring LastMapBoxText;
+TacticalEntityId ClosedContractEnd;
+
+void ReplyMapBoxes(std::uint64_t request) noexcept
+{
+	const CoopClientMapBoxesDrawn& drawn = GetCoopClientMapBoxesDrawn();
+	std::printf("%s{\"request\":%llu,\"kind\":\"map_boxes\",\"held\":%s,\"box\":%u,\"number\":%u,\"mercs\":%u", ReplyPrefix,
+		static_cast<unsigned long long>(request), MapBoxesHeld ? "true" : "false", unsigned(drawn.kind), unsigned(drawn.number),
+		unsigned(drawn.mercs));
+	PrintMapBattleText(",\"text\":", drawn.text.c_str());
+	std::printf(",\"buttons\":[");
+	for (std::size_t index = 0; index < drawn.buttons && index < drawn.button.size(); ++index)
+		std::printf("%s[%d,%d,%d,%d]", index ? "," : "", static_cast<int>(drawn.button[index].x), static_cast<int>(drawn.button[index].y),
+			static_cast<int>(drawn.button[index].width), static_cast<int>(drawn.button[index].height));
+	std::printf("],\"flashing\":[%u,%u],\"retreat\":[%u,%u,%u,%u]", unsigned(drawn.flashing.x), unsigned(drawn.flashing.y),
+		unsigned(drawn.retreat[0]), unsigned(drawn.retreat[1]), unsigned(drawn.retreat[2]), unsigned(drawn.retreat[3]));
+	PrintMapBattleText(",\"help\":", drawn.help.c_str());
+	std::printf(",\"contract_end\":[%u,%u],\"answered\":%llu", unsigned(drawn.contractEnd.slot),
+		unsigned(drawn.contractEnd.incarnation), static_cast<unsigned long long>(MapBoxesAnswered));
+	PrintMapBattleText(",\"last_text\":", LastMapBoxText.c_str());
+	std::printf("}");
+	FlushReply();
+}
+
+// After the frame's commands, and only on an idle input queue: no command's own click or key is disturbed.
+void AnswerMapBoxes() noexcept
+{
+	using Kind = CoopClientMapBoxesDrawn::Kind;
+	if (MapBoxesHeld || GetInputQueueStatistics().queued) return;
+	const CoopClientMapBoxesDrawn& drawn = GetCoopClientMapBoxesDrawn();
+	if (drawn.kind == Kind::None)
+	{
+		const FullEngineCoopClientMapContract* const contract = GetFullEngineCoopClientMapContract();
+		if (contract == nullptr || contract->state() != FullEngineCoopClientMapContract::State::Menu || !drawn.contractEnd.valid() ||
+			contract->merc() != drawn.contractEnd || ClosedContractEnd == drawn.contractEnd) return;
+		ClosedContractEnd = drawn.contractEnd;
+		QueueEvent(KEY_DOWN, ESC, 0);
+		QueueEvent(KEY_UP, ESC, 0);
+		return;
+	}
+	if (drawn.kind == Kind::Gear && drawn.buttons == 2)
+	{
+		const auto& button = drawn.button[0];
+		const UINT32 position = (static_cast<UINT32>(button.y + button.height / 2) << 16) |
+			static_cast<UINT32>(button.x + button.width / 2);
+		QueueEvent(LEFT_BUTTON_DOWN, 0, position);
+		QueueEvent(LEFT_BUTTON_UP, 0, position);
+	}
+	else
+	{
+		const UINT32 key = drawn.kind == Kind::Update ? ESC : ENTER;
+		QueueEvent(KEY_DOWN, key, 0);
+		QueueEvent(KEY_UP, key, 0);
+	}
+	++MapBoxesAnswered;
+	LastMapBoxText = drawn.text;
+}
+
 // The MAP reply's contract menu (S2b): the model's state and merc, and what
 // the menu and its "Are you sure?" drew last (where their lines and buttons are).
 void PrintMapContract() noexcept
@@ -2229,18 +2411,22 @@ void PrintMapContract() noexcept
 
 // The MAP reply's assignment menu (S2c): the model's boxes, merc and
 // message, and what the boxes and the OK box drew last (where their lines
-// and the button are, each line's text and shading).
+// and the button are, each line's text and shading). A box the server's menu
+// opened (CoopClientAssignments.h) is known by what is drawn in its column.
 void PrintMapAssign() noexcept
 {
 	using Assign = FullEngineCoopClientMapAssign;
 	const Assign* assign = GetFullEngineCoopClientMapAssign();
 	const FullEngineCoopClientMapAssignDrawn& drawn = GetFullEngineCoopClientMapAssignDrawn();
 	const TacticalEntityId merc = assign != nullptr ? assign->merc() : TacticalEntityId{};
+	const Assign::Box second = assign == nullptr || assign->first() == Assign::Box::None ? Assign::Box::None :
+		assign->second() != Assign::Box::None ? assign->second() : drawn.boxes[1].kind;
+	const bool attribute = assign != nullptr && (assign->attribute() || (assign->first() != Assign::Box::None &&
+		drawn.boxes[2].kind == Assign::Box::Attribute));
 	std::printf(",\"assign\":{\"first\":%u,\"second\":%u,\"attribute\":%s,\"message\":%u,\"message_squad\":%u,"
 		"\"message_value\":%u,\"message_fee\":%u,\"merc\":[%u,%u],\"frames\":%llu,\"boxes\":[",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->first()) : 0u),
-		unsigned(assign != nullptr ? static_cast<unsigned>(assign->second()) : 0u),
-		assign != nullptr && assign->attribute() ? "true" : "false",
+		static_cast<unsigned>(second), attribute ? "true" : "false",
 		unsigned(assign != nullptr ? static_cast<unsigned>(assign->message()) : 0u),
 		unsigned(assign != nullptr ? assign->messageSquad() : 0u),
 		unsigned(assign != nullptr ? assign->messageValue() : 0u),
@@ -2276,7 +2462,97 @@ void PrintMapAssign() noexcept
 	// The buttons' words as drawn (S4c: OK, or Continue and Stop).
 	PrintAsciiField("label", drawn.labels[0].data());
 	PrintAsciiField("label_no", drawn.labels[1].data());
-	std::printf("}");
+	// A question of stock's about assignments (CoopClientAssignments.h), over the map or the sector.
+	const CoopClientAskDrawn& ask = GetCoopClientAssignmentAskDrawn();
+	std::printf(",\"ask\":{\"shown\":%s,\"rect\":[%d,%d,%d,%d],\"buttons\":[", ask.shown ? "true" : "false",
+		static_cast<int>(ask.x), static_cast<int>(ask.y), static_cast<int>(ask.width), static_cast<int>(ask.height));
+	for (std::size_t button = 0; button < ask.buttons && button < ask.buttonX.size(); ++button)
+		std::printf("%s[%d,%d,%d,%d]", button ? "," : "", static_cast<int>(ask.buttonX[button]), static_cast<int>(ask.buttonY),
+			static_cast<int>(ask.buttonWidth), static_cast<int>(ask.buttonHeight));
+	std::printf("],\"list\":[%d,%d,%d,%d]}}", static_cast<int>(ask.listX), static_cast<int>(ask.listY),
+		static_cast<int>(ask.listWidth), static_cast<int>(ask.rows));
+}
+
+// Stock's move box and militia box on the map (slice 20) as last drawn: every line, the
+// squad and the merc behind it, the militia of the open town, and the box over them. With
+// them who the server lets this player send, and the ways of the squads.
+void PrintRouteBoxes() noexcept
+{
+	try
+	{
+		using Kind = FullEngineCoopClientMoveBox::LineKind;
+		const auto drawn = GetFullEngineCoopClientMapRoutesDrawn();
+		const FullEngineCoopClientMoveBox& move = GetFullEngineCoopClientMoveBox();
+		std::printf(",\"route_box\":{\"move\":%s,\"militia\":%s,\"busy\":%s,\"waiting\":%s,\"lines\":[",
+			drawn.move ? "true" : "false", drawn.militia ? "true" : "false", FullEngineCoopClientMapRoutesBusy() ? "true" : "false",
+			FullEngineCoopClientMapRoutesWaiting() ? "true" : "false");
+		for (std::size_t index = 0; index < drawn.lines.size(); ++index)
+		{
+			const auto& line = drawn.lines[index];
+			const char* const kinds[] = {"title", "blank", "all", "squad", "merc", "others", "other", "plot", "cancel"};
+			const FullEngineCoopClientMoveBox::Person* person = nullptr;
+			if ((line.kind == Kind::Merc || line.kind == Kind::OtherMerc) && line.index < move.people().size())
+				person = &move.people()[line.index];
+			for (const auto& candidate : move.people())
+				if (line.kind == Kind::Squad && !person && line.index < move.squads().size() &&
+					candidate.squad == move.squads()[line.index].number) person = &candidate;
+			std::printf("%s{\"kind\":\"%s\",\"at\":[%d,%d],\"marked\":%s,\"group\":[%u,%u],\"actor\":[%u,%u]}", index ? "," : "",
+				kinds[static_cast<std::size_t>(line.kind)], static_cast<int>(line.x), static_cast<int>(line.y),
+				line.marked ? "true" : "false", person ? unsigned(person->group.slot) : 0u,
+				person ? unsigned(person->group.incarnation) : 0u, person ? unsigned(person->actor.slot) : 0u,
+				person ? unsigned(person->actor.incarnation) : 0u);
+		}
+		std::printf("],\"buttons\":[");
+		for (std::size_t index = 0; index < drawn.buttons && index < 2; ++index)
+			std::printf("%s[%d,%d]", index ? "," : "", static_cast<int>(drawn.buttonX[index]), static_cast<int>(drawn.buttonY[index]));
+		std::printf("]");
+		PrintAsciiField("message", drawn.message ? drawn.message : L"");
+		const FullEngineCoopClientMilitiaBox& box = GetFullEngineCoopClientMilitiaBox();
+		if (box.isOpen())
+		{
+			using Part = FullEngineCoopClientMilitiaBoxHit::Part;
+			std::printf(",\"town\":%u,\"selected\":%d,\"cursor\":[%u,%u,%u],\"sectors\":[", unsigned(box.town()),
+				static_cast<int>(box.selected()), box.cursor()[0], box.cursor()[1], box.cursor()[2]);
+			bool first = true;
+			for (std::int32_t region = 0; region < FullEngineCoopClientMilitiaBox::Regions; ++region)
+			{
+				const std::int32_t index = box.indexAt(region);
+				std::int32_t x = -1, y = -1;
+				if (index < 0) continue;
+				const auto& sector = box.sector(static_cast<std::size_t>(index));
+				const auto& count = box.counts(static_cast<std::size_t>(index));
+				(void)FullEngineCoopClientMilitiaBoxPlace(box, {Part::Region, region}, x, y);
+				std::printf("%s{\"sector\":[%u,%u],\"region\":%d,\"at\":[%d,%d],\"count\":[%u,%u,%u]}", first ? "" : ",",
+					unsigned(sector.sector.x), unsigned(sector.sector.y), static_cast<int>(region), static_cast<int>(x),
+					static_cast<int>(y), count[0], count[1], count[2]);
+				first = false;
+			}
+			std::printf("]");
+			const struct { const char* name; FullEngineCoopClientMilitiaBoxHit part; } parts[] = {
+				{"green", {Part::Rank, 0}}, {"regular", {Part::Rank, 1}}, {"elite", {Part::Rank, 2}},
+				{"unassign", {Part::UnassignAll, -1}}, {"auto", {Part::Auto, -1}}, {"done", {Part::Done, -1}}};
+			for (const auto& part : parts)
+			{
+				std::int32_t x = -1, y = -1;
+				(void)FullEngineCoopClientMilitiaBoxPlace(box, part.part, x, y);
+				std::printf(",\"%s\":[%d,%d]", part.name, static_cast<int>(x), static_cast<int>(y));
+			}
+		}
+		std::printf(",\"squads\":[");
+		if (const auto* const routes = FullEngineCoopClientRoutesOnMap())
+			for (std::size_t index = 0; index < routes->squads.size(); ++index)
+			{
+				const auto& squad = routes->squads[index];
+				std::printf("%s{\"group\":[%u,%u],\"may_order\":%s,\"way\":[", index ? "," : "", unsigned(squad.group.slot),
+					unsigned(squad.group.incarnation), squad.mayOrder ? "true" : "false");
+				for (std::size_t leg = 0; leg < squad.way.size(); ++leg)
+					std::printf("%s[%u,%u,%u]", leg ? "," : "", unsigned(squad.way[leg].sector.x), unsigned(squad.way[leg].sector.y),
+						unsigned(squad.way[leg].minutes));
+				std::printf("]}");
+			}
+		std::printf("]}");
+	}
+	catch (...) {}
 }
 
 void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
@@ -2290,8 +2566,14 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	Sector hovered;
 	(void)FullEngineCoopClientMapSectorAt(gusMouseXPos, gusMouseYPos, hovered);
 	const Sector end = plot != nullptr ? plot->routeEnd(hovered) : Sector{};
-	FullEngineCoopClientMapRoute route;
-	if (plot == nullptr || !end.valid() || !FullEngineCoopClientMapRouteBetween(plot->from(), end, route)) route.count = 0;
+	// The whole route: the way the plot has, then the client's estimate to where it ends.
+	FullEngineCoopClientMapRoute route, further;
+	for (std::size_t index = 0; plot != nullptr && index < plot->wayCount(); ++index)
+		route.indices[route.count++] = plot->way()[index].sector.x + 18u * plot->way()[index].sector.y;
+	if (plot != nullptr && end.valid() && FullEngineCoopClientMapRouteBetween(plot->end(), end, further))
+		for (std::size_t index = 1; index < further.count && route.count < route.indices.size(); ++index)
+			route.indices[route.count++] = further.indices[index];
+	if (route.count < 2) route.count = 0;
 	const Sector from = plot != nullptr ? plot->from() : Sector{};
 	const Sector destination = plot != nullptr ? plot->destination() : Sector{};
 	const StrategicGroupId group = plot != nullptr ? plot->group() : StrategicGroupId{};
@@ -2305,6 +2587,11 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		static_cast<int>(centreX), static_cast<int>(centreY), static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()));
 	for (std::size_t index = 0; index < route.count; ++index)
 		std::printf("%s[%u,%u]", index ? "," : "", unsigned(route.indices[index] % 18), unsigned(route.indices[index] / 18));
+	// The part of it the server has planned, with the minutes of every step.
+	std::printf("],\"way\":[");
+	for (std::size_t index = 0; plot != nullptr && index < plot->wayCount(); ++index)
+		std::printf("%s[%u,%u,%u]", index ? "," : "", unsigned(plot->way()[index].sector.x), unsigned(plot->way()[index].sector.y),
+			unsigned(plot->way()[index].minutes));
 	const FullEngineCoopClientMapDrawn& drawn = GetFullEngineCoopClientMapDrawn();
 	std::printf("],\"drawn_frames\":%llu,\"drawn_route\":[", static_cast<unsigned long long>(drawn.frames));
 	for (std::size_t index = 0; index < drawn.plotRoute.count; ++index)
@@ -2368,6 +2655,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		: drawn.noteEnd == NoteEnd::Hidden ? "hidden" : "none");
 	PrintAsciiField("text", drawn.note ? drawn.noteText.data() : L"");
 	std::printf("}}");
+	PrintMapCountry(querySector, inMap);
+	PrintRouteBoxes();
 	// Stock's ETA box (map E1): as last drawn while plotting (the minutes it
 	// read, its picture's frame and rectangle), whose route the map drew, and
 	// the model behind it: the server's answer for the route's end.
@@ -2477,11 +2766,13 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 // route plot), and stock's merc and line keys (S5b): LEFT, RIGHT (the
 // previous and next merc), UP, DOWN (the message list by a line), PGUP and
 // PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A
-// and I (queued lower case, as stock binds them).
+// and I (queued lower case, as stock binds them), and ENTER for a box's OK.
+// Over the pre-battle panel A, E and R are its buttons.
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
 	const std::pair<std::string_view, UINT32> keys[] = {{"SPACE", SPACE}, {"PLUS", '+'}, {"EQUALS", '='},
 		{"MINUS", '-'}, {"UNDERSCORE", '_'}, {"PAUSE", PAUSE}, {"HOME", HOME}, {"END", END}, {"ESC", ESC},
+		{"ENTER", ENTER}, {"E", 'e'}, {"R", 'r'},
 		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
 		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}, {"T", 't'}, {"W", 'w'},
 		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}};
@@ -2546,6 +2837,11 @@ void ReplyCursor(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(composed.flashMs), unsigned(composed.color),
 		composed.centred ? "true" : "false", int(composed.x), int(composed.y),
 		decoration.numberDrawn ? "true" : "false", int(decoration.numberX), int(decoration.numberY));
+	std::printf(",\"rounds\":{\"shown\":%s,\"value\":%u,\"last\":%s,\"drawn\":%s},"
+		"\"body_part\":{\"shown\":%s,\"drawn\":%s}",
+		composed.rounds ? "true" : "false", unsigned(composed.roundsValue), composed.roundsLast ? "true" : "false",
+		decoration.roundsDrawn ? "true" : "false", composed.bodyPart ? "true" : "false",
+		decoration.bodyPartDrawn ? "true" : "false");
 	std::printf(",\"bar\":{\"shown\":%s,\"option\":%s,\"chance\":%u,\"value\":%u,\"drawn\":%s,"
 		"\"left\":%d,\"top\":%d,\"interior\":%u,\"fill\":%u}}}",
 		composed.bar ? "true" : "false", decoration.option ? "true" : "false", unsigned(composed.chance),
@@ -2828,12 +3124,17 @@ void ReplyAimPreview(std::uint64_t request) noexcept
 	{
 		const FullEngineCoopClientPresentationShotPreview& preview = feedback.shotPreview;
 		std::printf(",\"shooter\":[%u,%u],\"target\":[%u,%u],\"aim\":%u,\"preview\":{\"ready\":%s,"
-			"\"possible\":%s,\"chance\":%u,\"max_aim\":%u,\"ap\":%d,\"available\":%d}",
+			"\"possible\":%s,\"chance\":%u,\"max_aim\":%u,\"ap\":%d,\"available\":%d,"
+			"\"rounds\":%u,\"more\":%u,\"last\":%s,\"fewer\":%u,\"loaded\":%u,\"chances\":[",
 			unsigned(feedback.selectedActor.slot), unsigned(feedback.selectedActor.incarnation),
 			unsigned(feedback.attackTarget.slot), unsigned(feedback.attackTarget.incarnation),
 			unsigned(feedback.attackAimTime), preview.ready ? "true" : "false", preview.possible ? "true" : "false",
 			unsigned(preview.chance), unsigned(preview.maximumAim), int(preview.actionPoints),
-			int(preview.availablePoints));
+			int(preview.availablePoints), unsigned(preview.rounds), unsigned(preview.moreRounds),
+			preview.moreIsLast ? "true" : "false", unsigned(preview.fewerRounds), unsigned(preview.loadedRounds));
+		for (std::size_t bar = 0; bar < preview.chanceCount && bar < preview.chances.size(); ++bar)
+			std::printf("%s%u", bar == 0 ? "" : ",", unsigned(preview.chances[bar]));
+		std::printf("]}");
 	}
 	std::printf("}");
 	FlushReply();
@@ -3288,8 +3589,12 @@ bool QueueInventoryUiPair(bool mouseClick, UINT32 value, std::uint64_t& accepted
 	const auto before = GetInputQueueStatistics();
 	if (mouseClick)
 	{
+		// With Shift the click takes the whole stack, as in stock.
+		const UINT16 shift = gfShiftState;
+		gfShiftState = SHIFT_DOWN;
 		QueueEvent(LEFT_BUTTON_DOWN, 0, value);
 		QueueEvent(LEFT_BUTTON_UP, 0, value);
+		gfShiftState = shift;
 	}
 	else
 	{
@@ -3608,8 +3913,12 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	const auto before = GetInputQueueStatistics();
 	if (click || mapClick || feetClick)
 	{
+		// With Shift a click on a pocket takes the whole stack, as in stock.
+		const UINT16 shift = gfShiftState;
+		if (click) gfShiftState = SHIFT_DOWN;
 		QueueEvent(LEFT_BUTTON_DOWN, 0, position);
 		QueueEvent(LEFT_BUTTON_UP, 0, position);
+		gfShiftState = shift;
 	}
 	else
 	{
@@ -4401,9 +4710,12 @@ public:
 
 		unsigned commands = 0;
 		processLines(commands);
-		if (commands >= MaximumCommandsPerFrame || disabled_) return;
-		readInput();
-		processLines(commands);
+		if (commands < MaximumCommandsPerFrame && !disabled_)
+		{
+			readInput();
+			processLines(commands);
+		}
+		if (!disabled_) AnswerMapBoxes();
 	}
 
 private:
@@ -5071,6 +5383,18 @@ private:
 			else ReplyMapHold(request, values[0], values[1], button == "RIGHT", values[2]);
 			return;
 		}
+		if (operation == "MAP_BOXES")
+		{
+			std::string_view token;
+			const bool word = cursor.next(token);
+			if (word && token != "HOLD" && token != "ANSWER") ReplyError(request, "MAP_BOXES takes HOLD, ANSWER or nothing");
+			else
+			{
+				if (word) MapBoxesHeld = token == "HOLD";
+				ReplyMapBoxes(request);
+			}
+			return;
+		}
 		if (operation == "MAP_KEY")
 		{
 			std::string_view token;
@@ -5092,6 +5416,12 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "CAMERA takes only a request id");
 			else ReplyCamera(request);
+			return;
+		}
+		if (operation == "RADAR")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "RADAR takes only a request id");
+			else ReplyRadar(request);
 			return;
 		}
 		if (operation == "TACTICAL_KEY")

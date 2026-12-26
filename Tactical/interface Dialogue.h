@@ -454,10 +454,12 @@ bool TakeDedicatedCoopLeaveHideoutRequest() noexcept;
 // The stock fade-out's surface edits (crate moved, trapdoor added) on the
 // unloaded surface map; worldless, after the squad left it.
 void ApplyDedicatedCoopHideoutSurfaceChanges() noexcept;
+// In A10: Fatima has gone down and opened the way, but stock's crate still stands on it.
+bool DedicatedCoopHideoutSurfaceUnfinished() noexcept;
 // The rebels' scene in the basement, on every quiet entry while the letter is
 // not handed over: Carlos starts his record 1 (stock's fade-in), or Fatima gives
-// Miguel the letter if a stop cut the scene short after that. Returns the part
-// that started, or null.
+// Miguel the letter if a stop cut the scene short after that, or the talk goes on
+// behind the letter. Returns the part that started, or null.
 const char* StartDedicatedCoopHideoutScene() noexcept;
 // A talk that has not opened its panel yet: it waits for a line or a script's timer.
 bool DedicatedCoopConversationStarting() noexcept;

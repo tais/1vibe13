@@ -16,10 +16,16 @@
 #include "ai.h"
 #include "AIList.h"
 #include "GameSettings.h"
+#include "DedicatedServerOptions.h"
+#include "Handle Items.h"
 #include "Font.h"
 #include "Font Control.h"
 #include "MemMan.h"
 #include "message.h"
+#include "environment.h"
+#include "strategicmap.h"
+#include "strategic.h"
+#include "Campaign Types.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -36,6 +42,8 @@ void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "%s\n", message ? message : ""); std::exit(1); }
 extern time_t gtTimeSinceMercAIStart;
 extern BOOLEAN gfUIInDeadlock;
+extern UINT32 guiChanceToDoLightningBetweenTurns;
+extern BOOLEAN LightningEndOfTurn(UINT8 ubTeam); // environment.cpp
 extern HVOBJECT FontObjs[MAX_FONTS];
 
 int main(int argc, char** argv)
@@ -227,6 +235,73 @@ int main(int argc, char** argv)
             (stuck.status().flags() & SOLDIER_UNDERAICONTROL) && !stuck.turnState().moved(),
             "an interrupt that nobody uses is over, and the interrupted goes on");
         ReleaseJa2TacticalEntity(civilian);
+    }
+    {
+        // A gift that a shot interrupts: the walk is gone, both stayed engaged, and the AI does nothing for them.
+        const DedicatedServerOptions before = GetDedicatedServerOptions();
+        DedicatedServerOptions coop = before;
+        coop.enabled = true; coop.mode = DedicatedServerMode::Coop;
+        const auto engaged = [&] { return (stuck.status().flags() & SOLDIER_ENGAGEDINACTION) != 0 && (next.status().flags() & SOLDIER_ENGAGEDINACTION) != 0; };
+        stuck.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        next.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        stuck.animationPlayback().state() = next.animationPlayback().state() = STANDING;
+        stuck.animationIntent().clearPendingAnimation();
+        next.animationIntent().clearPendingAnimation();
+        next.pendingAction().clearAction();
+        InstallDedicatedServerOptions(coop);
+        stuck.pendingAction().begin(MERC_GIVEITEM);
+        check(!EndInterruptedDedicatedCoopGifts() && engaged(), "a gift on its way goes on");
+        stuck.pendingAction().clearAction();
+        stuck.animationPlayback().state() = GIVE_ITEM;
+        check(!EndInterruptedDedicatedCoopGifts() && engaged(), "a gift being handed over goes on");
+        stuck.animationPlayback().state() = STANDING;
+        coop.enabled = false; InstallDedicatedServerOptions(coop);
+        check(!EndInterruptedDedicatedCoopGifts() && engaged(), "single player keeps stock's rule");
+        coop.enabled = true; InstallDedicatedServerOptions(coop);
+        check(EndInterruptedDedicatedCoopGifts() && !(stuck.status().flags() & SOLDIER_ENGAGEDINACTION) &&
+            !(next.status().flags() & SOLDIER_ENGAGEDINACTION), "a gift cut short lets both of them act again");
+        check(!EndInterruptedDedicatedCoopGifts(), "and that is done once");
+        // Somebody of the script gives to another of the script (Fatima the letter to Miguel).
+        const auto turn = CaptureJa2TacticalTurn();
+        RestoreJa2TacticalTurnState(0, turn.currentTeam, turn.pendingCombatActions);
+        OBJECTTYPE gift;
+        gift.initialize();
+        gift.usItem = 1; gift.ubNumberOfObjects = 1; gift.objectStack.resize(1); gift[0]->data.objectStatus = 100;
+        stuck.identity().profile() = 101;
+        stuck.position().gridNo() = 1000;
+        stuck.inventory()[HANDPOS] = gift;
+        stuck.pendingItem().copyObject(gift);
+        stuck.pendingAction().quaternaryData() = 11;
+        stuck.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        check(EndInterruptedDedicatedCoopGifts() && !stuck.pendingItem().hasObject() && stuck.inventory()[HANDPOS].exists(),
+            "a gift between two of the script stays with the giver, so the scene can start again");
+        // Whoever was to get something may be throwing by now.
+        stuck.pendingItem().copyObject(gift);
+        stuck.pendingItem().setThrowParameters(THROW_PARAMS{});
+        stuck.status().flags() |= SOLDIER_ENGAGEDINACTION;
+        check(EndInterruptedDedicatedCoopGifts() && stuck.pendingItem().readyToThrow(), "a throw is not taken back");
+        stuck.pendingItem().reset();
+        stuck.inventory()[HANDPOS].initialize();
+        stuck.identity().profile() = NO_PROFILE;
+        RestoreJa2TacticalTurnState(turn.turnBased || turn.inCombat ? (TURNBASED | INCOMBAT) : 0, turn.currentTeam, turn.pendingCombatActions);
+        InstallDedicatedServerOptions(before);
+    }
+    {
+        // Lightning between two turns begins the next one when it ends. Below ground
+        // nothing would ever end it, whatever storm rages above.
+        guiChanceToDoLightningBetweenTurns = 100;
+        SectorInfo[SECTOR(9, 1)].usWeather = WEATHER_FORECAST_THUNDERSHOWERS;
+        SetJa2TacticalWorldSector(9, 1, 1);
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "a turn in a mine goes on at once under a storm");
+        SetJa2TacticalWorldSector(9, 1, 0);
+        gfBasement = TRUE;
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "so it does in a cellar on the surface map");
+        gfBasement = FALSE; gfCaves = TRUE;
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "and in a cave");
+        gfCaves = FALSE;
+        check(LightningEndOfTurn(ENEMY_TEAM) == FALSE, "in the open the turn waits for the lightning");
+        SectorInfo[SECTOR(9, 1)].usWeather = WEATHER_FORECAST_NORMAL;
+        check(LightningEndOfTurn(ENEMY_TEAM) == TRUE, "without a storm there is none");
     }
     check(stuck.vitals().health() == 80 && next.vitals().health() == 80,
         "watchdog recovery does not damage either actor");

@@ -61,12 +61,17 @@ class MilitiaBattleProbeTests(unittest.TestCase):
     def test_the_box_tells_a_militia_battle_or_a_lost_sector(self):
         view = {"x": 9, "y": 1, "outcome": militia.SECTOR_LOST, "militia_lost": 0, "enemies_killed": 0,
                 "sector_control_lost": True}
-        self.assertEqual(militia.notice_text(view), "Enemy forces have taken A9.")
-        fought = {**view, "y": 2, "militia_lost": 3, "enemies_killed": 4}
-        self.assertEqual(militia.notice_text({**fought, "outcome": militia.MILITIA_HELD, "sector_control_lost": False}),
-                         "Enemy forces attacked the militia at B9. The militia held: 3 militia lost, 4 enemies killed.")
-        self.assertTrue(militia.notice_text({**fought, "outcome": militia.MILITIA_DEFEATED}).endswith(
-            "were defeated: 3 militia lost, 4 enemies killed. Enemy forces have taken control of this sector."))
+        town = "Enemy forces have just taken over Omerta."
+        self.assertTrue(town.startswith(militia.notice_text(view)) and militia.told_in_full(view, town))
+        held = {**view, "y": 2, "militia_lost": 3, "enemies_killed": 4, "outcome": militia.MILITIA_HELD,
+                "sector_control_lost": False}
+        text = "Enemy forces have just been spotted in B9. The militia held: 3 militia lost, 4 enemies killed."
+        self.assertTrue(text.startswith(militia.notice_text(held)) and militia.told_in_full(held, text))
+        self.assertFalse(militia.told_in_full(held, f"{text} {town}"))
+        lost = {**held, "outcome": militia.MILITIA_DEFEATED, "sector_control_lost": True}
+        text = "Enemy forces have just invaded Drassen. The militia were defeated: 3 militia lost, 4 enemies killed."
+        self.assertTrue(text.startswith(militia.notice_text(lost)) and militia.told_in_full(lost, f"{text} {town}"))
+        self.assertFalse(militia.told_in_full(lost, text))
 
     def test_unconscious_mercs_die_are_taken_or_stay(self):
         line = LINE.replace("outcome=held", "outcome=captured").replace("mercs=0", "mercs=2")
@@ -92,10 +97,11 @@ class MilitiaBattleProbeTests(unittest.TestCase):
     def test_the_box_tells_the_fate_of_unconscious_mercs(self):
         view = {"x": 9, "y": 2, "outcome": militia.MERCS_KILLED, "militia_lost": 0, "enemies_killed": 0, "sector_control_lost": False}
         self.assertEqual(militia.notice_text(view), "Enemies attack your mercs in sector B9")
-        self.assertTrue(militia.notice_end(view).endswith("able to fight! They were killed."))
-        self.assertIn("They were captured. Enemy forces", militia.notice_end(
-            dict(view, outcome=militia.MERCS_CAPTURED, sector_control_lost=True)))
-        self.assertEqual(militia.notice_end(dict(view, outcome=militia.MILITIA_HELD)), "")
+        attack = "Enemies attack your mercs in sector B9: Forest! None of your mercs are able to fight!"
+        self.assertTrue(militia.told_in_full(view, f"{attack} They were killed."))
+        taken = dict(view, outcome=militia.MERCS_CAPTURED, sector_control_lost=True)
+        self.assertTrue(militia.told_in_full(taken, f"{attack} They were captured. The mine in Drassen has been taken over."))
+        self.assertFalse(militia.told_in_full(taken, f"{attack} They were captured."))
 
 
 if __name__ == "__main__":

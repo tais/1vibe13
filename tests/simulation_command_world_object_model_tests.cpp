@@ -536,7 +536,7 @@ int main()
 		"a door-menu journal round trips every field under its append-only tag");
 	std::array<AuthoritativeDoorActionCommand, 6> invalidPicks;
 	invalidPicks.fill(pick);
-	invalidPicks[0].handleCode = 1;  // open is the open/close command
+	invalidPicks[0].handleCode = 10; // no such choice
 	invalidPicks[1].handleCode = 5;  // locking is not a menu choice
 	invalidPicks[2].expectedActorLevel = 1;
 	invalidPicks[3].expectedObjectFingerprint = TacticalWorldObjectNoExpectedFingerprint;
@@ -571,6 +571,32 @@ int main()
 	for (const auto& invalid : invalidModes)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
 			"a weapon-mode cycle needs a hand item, a stock mode and a co-op peer");
+
+	AuthoritativeScopeModeCommand sight;
+	sight.soldier = {2, 0x11223344}; sight.expectedWorldGeneration = 9; sight.expectedTurnSerial = 11;
+	sight.expectedHandItem = 4; sight.expectedScopeMode = TacticalMinimumScopeMode;
+	const std::vector<RecordedSimulationCommand> sightRecords{
+		{17, 21, CommandJournalStatus::Applied, SimulationCommand{sight}}};
+	std::vector<std::uint8_t> sightWire, sightReencoded;
+	std::vector<RecordedSimulationCommand> decodedSight;
+	std::uint64_t sightDropped = 0;
+	Require(IsStructurallyValidSimulationCommand(SimulationCommand{sight}) &&
+		EncodeSimulationCommandJournal(sightRecords, 0, sightWire) &&
+		DecodeSimulationCommandJournal(sightWire, decodedSight, sightDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedSight.size() == 1 &&
+		std::holds_alternative<AuthoritativeScopeModeCommand>(decodedSight[0].command) &&
+		std::get<AuthoritativeScopeModeCommand>(decodedSight[0].command).expectedScopeMode == TacticalMinimumScopeMode &&
+		EncodeSimulationCommandJournal(decodedSight, sightDropped, sightReencoded) && sightReencoded == sightWire,
+		"a scope-mode journal round trips the gun and the sight, the one below zero too, under its append-only tag");
+	std::array<AuthoritativeScopeModeCommand, 4> invalidSights;
+	invalidSights.fill(sight);
+	invalidSights[0].expectedHandItem = 0;
+	invalidSights[1].expectedScopeMode = TacticalScopeModeCount;
+	invalidSights[2].expectedScopeMode = TacticalMinimumScopeMode - 1;
+	invalidSights[3].source = SimulationCommandSource::LocalPlayer;
+	for (const auto& invalid : invalidSights)
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
+			"a scope-mode step needs a gun, a stock scope mode and a co-op peer");
 
 	AuthoritativeThrowCommand toss;
 	toss.soldier = {2, 0x11223344}; toss.targetGrid = 5510; toss.targetLevel = 0; toss.expectedHandItem = 39;
@@ -665,6 +691,7 @@ int main()
 	stab.soldier = {4, 0x01020304}; stab.target = {9, 0x0a0b0c0d};
 	stab.expectedActorGrid = 12345; stab.expectedTargetGrid = 12346; stab.expectedTargetLevel = 1;
 	stab.expectedHandItem = 0; stab.expectedWorldGeneration = 9; stab.expectedTurnSerial = 11;
+	stab.aimed = true; stab.bodyPart = 2;
 	const std::vector<RecordedSimulationCommand> stabRecords{
 		{22, 26, CommandJournalStatus::Applied, SimulationCommand{stab}}};
 	std::vector<std::uint8_t> stabWire, stabReencoded;
@@ -678,15 +705,18 @@ int main()
 		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).target == stab.target &&
 		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).expectedTargetGrid == 12346 &&
 		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).expectedTargetLevel == 1 &&
+		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).aimed &&
+		std::get<AuthoritativeMeleeAttackCommand>(decodedStab[0].command).bodyPart == 2 &&
 		EncodeSimulationCommandJournal(decodedStab, stabDropped, stabReencoded) && stabReencoded == stabWire,
 		"a co-op stab or punch (an empty hand: item 0) journal round trips its proofs under its append-only tag");
-	std::array<AuthoritativeMeleeAttackCommand, 5> invalidStabs;
+	std::array<AuthoritativeMeleeAttackCommand, 6> invalidStabs;
 	invalidStabs.fill(stab);
 	invalidStabs[0].target = stab.soldier;
 	invalidStabs[1].expectedTargetGrid = stab.expectedActorGrid;
 	invalidStabs[2].expectedTargetLevel = 2;
 	invalidStabs[3].source = SimulationCommandSource::LocalPlayer;
 	invalidStabs[4].expectedWorldGeneration = 0;
+	invalidStabs[5].bodyPart = TacticalMaximumAimedBodyPart + 1;
 	for (const auto& invalid : invalidStabs)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
 			"a stab or punch needs another actor on another tile, a level, a world and a co-op peer");
@@ -715,6 +745,7 @@ int main()
 	AuthoritativeFireAtTileCommand volley;
 	volley.soldier = {4, 0x01020304}; volley.targetGrid = 6611; volley.targetLevel = 1; volley.aimTime = 3;
 	volley.expectedHandItem = 4; volley.expectedWorldGeneration = 9; volley.expectedTurnSerial = 11;
+	volley.rounds = 14; volley.spreadCount = 3; volley.spread = {6600, 6605, 6611};
 	const std::vector<RecordedSimulationCommand> volleyRecords{
 		{24, 28, CommandJournalStatus::Applied, SimulationCommand{volley}}};
 	std::vector<std::uint8_t> volleyWire, volleyReencoded;
@@ -727,17 +758,56 @@ int main()
 		std::holds_alternative<AuthoritativeFireAtTileCommand>(decodedVolley[0].command) &&
 		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).targetGrid == 6611 &&
 		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).aimTime == 3 &&
+		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).rounds == 14 &&
+		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).spreadCount == 3 &&
+		std::get<AuthoritativeFireAtTileCommand>(decodedVolley[0].command).spread == volley.spread &&
 		EncodeSimulationCommandJournal(decodedVolley, volleyDropped, volleyReencoded) && volleyReencoded == volleyWire,
 		"a co-op shot at a tile journal round trips its tile, aim and weapon under its append-only tag");
-	std::array<AuthoritativeFireAtTileCommand, 4> invalidVolleys;
+	std::array<AuthoritativeFireAtTileCommand, 8> invalidVolleys;
 	invalidVolleys.fill(volley);
 	invalidVolleys[0].targetGrid = -1;
 	invalidVolleys[1].aimTime = 9;
 	invalidVolleys[2].expectedHandItem = 0;
 	invalidVolleys[3].source = SimulationCommandSource::LocalPlayer;
+	invalidVolleys[4].rounds = TacticalMaximumAutofireRounds + 1;
+	invalidVolleys[5].spreadCount = 1;
+	invalidVolleys[6].spreadCount = 4;
+	invalidVolleys[7].spread[4] = 6612;
 	for (const auto& invalid : invalidVolleys)
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
-			"a shot at a tile needs a tile, a bounded aim, a hand weapon and a co-op peer");
+			"a shot at a tile needs a tile, a bounded aim, a hand weapon, a co-op peer and a spread as it counts it");
+	AuthoritativeUseHandItemCommand plant;
+	plant.soldier = {4, 0x01020304}; plant.expectedWorldGeneration = 9; plant.expectedTurnSerial = 11;
+	plant.expectedActorGrid = 6610; plant.targetGrid = 6611; plant.targetLevel = 1; plant.expectedHandItem = 260;
+	plant.question = HandItemQuestion::TimerAndDefuse; plant.answer = 16;
+	const std::vector<RecordedSimulationCommand> plantRecords{
+		{25, 29, CommandJournalStatus::Applied, SimulationCommand{plant}}};
+	std::vector<std::uint8_t> plantWire, plantReencoded;
+	std::vector<RecordedSimulationCommand> decodedPlant;
+	std::uint64_t plantDropped = 0;
+	Require(IsStructurallyValidSimulationCommand(SimulationCommand{plant}) &&
+		EncodeSimulationCommandJournal(plantRecords, 0, plantWire) &&
+		DecodeSimulationCommandJournal(plantWire, decodedPlant, plantDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedPlant.size() == 1 &&
+		std::holds_alternative<AuthoritativeUseHandItemCommand>(decodedPlant[0].command) &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).targetGrid == 6611 &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).targetLevel == 1 &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).expectedHandItem == 260 &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).question == HandItemQuestion::TimerAndDefuse &&
+		std::get<AuthoritativeUseHandItemCommand>(decodedPlant[0].command).answer == 16 &&
+		EncodeSimulationCommandJournal(decodedPlant, plantDropped, plantReencoded) && plantReencoded == plantWire,
+		"a co-op use of the item in hand journal round trips its tile, item and answer under its append-only tag");
+	std::array<AuthoritativeUseHandItemCommand, 6> invalidPlants;
+	invalidPlants.fill(plant);
+	invalidPlants[0].targetGrid = -1;
+	invalidPlants[1].targetLevel = 2;
+	invalidPlants[2].expectedHandItem = 0;
+	invalidPlants[3].answer = 17;
+	invalidPlants[4].question = HandItemQuestion::None;
+	invalidPlants[5].source = SimulationCommandSource::LocalPlayer;
+	for (const auto& invalid : invalidPlants)
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
+			"the item in hand needs a tile, a level, an item, a button stock has and a co-op peer");
 	AuthoritativeUnloadGunCommand eject;
 	eject.soldier = {4, 0x01020304}; eject.slot = 5; eject.objectStateFingerprint = 0x2233445566778899ull;
 	eject.expectedWorldGeneration = 9; eject.expectedTurnSerial = 11;
@@ -797,6 +867,34 @@ int main()
 		std::get<AuthoritativeTakeMoneyCommand>(decodedTaken[1].command).amount == 1230 &&
 		EncodeSimulationCommandJournal(decodedTaken, takenDropped, takenReencoded) && takenReencoded == takenWire,
 		"money taken from the account or from a slot round trips under its append-only tag");
+	AuthoritativeTrapAnswerCommand mine;
+	mine.soldier = {4, 0x01020304}; mine.item = {17, 0x02030405}; mine.grid = 6611; mine.mine = true;
+	mine.answer = AuthoritativeTrapBlowUp; mine.itemStateFingerprint = 0x2233445566778899ull;
+	mine.expectedWorldGeneration = 9; mine.expectedTurnSerial = 11;
+	auto trapped = mine; trapped.mine = false; trapped.answer = AuthoritativeTrapTouch;
+	const std::vector<RecordedSimulationCommand> trapRecords{
+		{26, 30, CommandJournalStatus::Applied, SimulationCommand{mine}},
+		{27, 31, CommandJournalStatus::Applied, SimulationCommand{trapped}}};
+	std::vector<std::uint8_t> trapWire, trapReencoded;
+	std::vector<RecordedSimulationCommand> decodedTrap;
+	std::uint64_t trapDropped = 0;
+	Require(EncodeSimulationCommandJournal(trapRecords, 0, trapWire) &&
+		DecodeSimulationCommandJournal(trapWire, decodedTrap, trapDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedTrap.size() == 2 &&
+		std::holds_alternative<AuthoritativeTrapAnswerCommand>(decodedTrap[0].command) &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[0].command).mine &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[0].command).answer == AuthoritativeTrapBlowUp &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[1].command).item == trapped.item &&
+		std::get<AuthoritativeTrapAnswerCommand>(decodedTrap[1].command).itemStateFingerprint == trapped.itemStateFingerprint &&
+		EncodeSimulationCommandJournal(decodedTrap, trapDropped, trapReencoded) && trapReencoded == trapWire,
+		"an answer to a mine and a reach for a trapped item round trip under their append-only tag");
+	auto blownItem = mine; blownItem.mine = false;
+	auto touchedMine = trapped; touchedMine.mine = true;
+	auto unprovenMine = mine; unprovenMine.itemStateFingerprint = 0;
+	auto localMine = mine; localMine.source = SimulationCommandSource::LocalPlayer;
+	for (const auto& invalid : {blownItem, touchedMine, unprovenMine, localMine})
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{invalid}),
+			"a mine takes stock's four answers, an item a touch or a disarm, both with an exact object and a co-op peer");
 	auto unprovenChange = change; unprovenChange.sourceStateFingerprint = 0;
 	auto provenAccount = taken; provenAccount.sourceStateFingerprint = 1;
 	auto nothingTaken = taken; nothingTaken.amount = 0;
@@ -807,6 +905,78 @@ int main()
 	for (const auto& refused : {unprovenChange, provenAccount, nothingTaken, tooMuchTaken, intoItself, intoTheAccount, localTake})
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
 			"money moves by an exact amount from an exact place to another, for a co-op peer");
+	// Stacks, piles, attachments and the robot, under their append-only tags.
+	AuthoritativeMoveStackCommand stack;
+	stack.soldier = stack.target = {4, 0x01020304}; stack.sourceSlot = 30; stack.destinationSlot = 5; stack.count = 1;
+	stack.object = 3; stack.displacedSlot = 31; stack.expectedActionPointCost = 6; stack.sourceStateFingerprint = 77;
+	stack.destinationStateFingerprint = 88; stack.expectedWorldGeneration = 9; stack.expectedTurnSerial = 11;
+	AuthoritativePickupPileCommand pile;
+	pile.soldier = stack.soldier; pile.grid = 1234; pile.level = 1; pile.chosen = 0x8000000000000005ull;
+	pile.expectedActionPointCost = 3; pile.pileStateFingerprint = 77; pile.inventoryStateFingerprint = 88;
+	pile.expectedWorldGeneration = 9; pile.expectedTurnSerial = 11;
+	AuthoritativeDetachItemCommand detach;
+	detach.soldier = stack.soldier; detach.slot = 5; detach.object = 1; detach.attachment = 2; detach.destinationSlot = 31;
+	detach.item = 207; detach.expectedActionPointCost = 5; detach.objectStateFingerprint = 77;
+	detach.expectedWorldGeneration = 9; detach.expectedTurnSerial = 11;
+	AuthoritativeReloadRobotCommand robot;
+	robot.soldier = stack.soldier; robot.robot = {7, 12}; robot.sourceSlot = 30; robot.object = 1;
+	robot.expectedActorGrid = 1234; robot.expectedRobotGrid = 1235; robot.sourceStateFingerprint = 77;
+	robot.gunStateFingerprint = 88; robot.expectedWorldGeneration = 9; robot.expectedTurnSerial = 11;
+	const std::vector<RecordedSimulationCommand> itemRecords{
+		{28, 32, CommandJournalStatus::Applied, SimulationCommand{stack}},
+		{29, 33, CommandJournalStatus::Applied, SimulationCommand{pile}},
+		{30, 34, CommandJournalStatus::Applied, SimulationCommand{detach}},
+		{31, 35, CommandJournalStatus::Applied, SimulationCommand{robot}}};
+	std::vector<std::uint8_t> itemWire, itemReencoded;
+	std::vector<RecordedSimulationCommand> decodedItems;
+	std::uint64_t itemsDropped = 0;
+	Require(EncodeSimulationCommandJournal(itemRecords, 0, itemWire) &&
+		DecodeSimulationCommandJournal(itemWire, decodedItems, itemsDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedItems.size() == 4 &&
+		std::holds_alternative<AuthoritativeMoveStackCommand>(decodedItems[0].command) &&
+		std::holds_alternative<AuthoritativePickupPileCommand>(decodedItems[1].command) &&
+		std::holds_alternative<AuthoritativeDetachItemCommand>(decodedItems[2].command) &&
+		std::holds_alternative<AuthoritativeReloadRobotCommand>(decodedItems[3].command),
+		"the four item orders decode as themselves");
+	const auto& stackBack = std::get<AuthoritativeMoveStackCommand>(decodedItems[0].command);
+	const auto& pileBack = std::get<AuthoritativePickupPileCommand>(decodedItems[1].command);
+	const auto& detachBack = std::get<AuthoritativeDetachItemCommand>(decodedItems[2].command);
+	const auto& robotBack = std::get<AuthoritativeReloadRobotCommand>(decodedItems[3].command);
+	Require(stackBack.count == 1 && stackBack.object == 3 && stackBack.displacedSlot == 31 && stackBack.target == stack.target &&
+		stackBack.destinationStateFingerprint == 88 && pileBack.chosen == pile.chosen && pileBack.grid == 1234 &&
+		pileBack.level == 1 && detachBack.attachment == 2 && detachBack.item == 207 && detachBack.object == 1 &&
+		detachBack.destinationSlot == 31 && robotBack.robot == robot.robot && robotBack.expectedRobotGrid == 1235 &&
+		robotBack.object == 1 && EncodeSimulationCommandJournal(decodedItems, itemsDropped, itemReencoded) &&
+		itemReencoded == itemWire, "and keep every value");
+	{
+		auto none = stack; none.count = 0;
+		auto severalByNumber = stack; severalByNumber.count = 2;
+		auto ontoItself = stack; ontoItself.destinationSlot = 30;
+		auto freePlaceAtHome = stack; freePlaceAtHome.destinationSlot = AuthoritativeStackFreePlace;
+		auto displacedAtATeammate = stack; displacedAtATeammate.target = {5, 2};
+		auto unproven = stack; unproven.sourceStateFingerprint = 1;
+		auto local = stack; local.source = SimulationCommandSource::LocalPlayer;
+		for (const auto& refused : {none, severalByNumber, ontoItself, freePlaceAtHome, displacedAtATeammate, unproven, local})
+			Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
+				"part of a stack goes from an exact place to another, for a co-op peer");
+		auto ground = stack; ground.displacedSlot = NoDisplacedSlot; ground.destinationSlot = AuthoritativeStackGround;
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{ground}), "the ground has no state of its own");
+		ground.destinationStateFingerprint = 0;
+		Require(IsStructurallyValidSimulationCommand(SimulationCommand{ground}), "part of a stack goes to the ground");
+		auto nothingChosen = pile; nothingChosen.chosen = 0;
+		auto unseenPile = pile; unseenPile.pileStateFingerprint = 0;
+		auto nameless = detach; nameless.item = 0;
+		auto intoItself = detach; intoItself.destinationSlot = 5;
+		auto ownRobot = robot; ownRobot.robot = robot.soldier;
+		auto emptyGun = robot; emptyGun.gunStateFingerprint = 1;
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{nothingChosen}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{unseenPile}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{nameless}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{intoItself}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{ownRobot}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{emptyGun}),
+			"an empty choice, a nameless attachment and a robot without a gun are no orders");
+	}
 	auto localSneak = sneak; localSneak.source = SimulationCommandSource::LocalPlayer;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{localSneak}),
 		"a co-op stealth toggle comes from a co-op peer");

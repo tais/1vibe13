@@ -216,5 +216,26 @@ inline std::int32_t UninvolvedStart(std::size_t involved, std::size_t uninvolved
 	const auto rest = UninvolvedRelevantHeight + static_cast<std::int32_t>(uninvolved ? uninvolved : 1) * RowHeight;
 	return participants + rest >= allowed ? participants : allowed - rest;
 }
+// The height the two lists need (InitPreBattleInterface's ubDesiredListHeight): more than
+// the room there is, and Page Up and Page Down scroll them.
+inline std::int32_t WantedListHeight(std::size_t involved, std::size_t uninvolved) noexcept
+{
+	return static_cast<std::int32_t>(involved) * RowHeight + UninvolvedRelevantHeight +
+		static_cast<std::int32_t>(uninvolved ? uninvolved : 1) * RowHeight;
+}
+
+// The words stock's Autoresolve button has for the mouse: why it can never work for this
+// encounter, that it cannot yet, or what it does (InitPreBattleInterface).
+enum class AutoResolveHelp : std::uint8_t { Disabled, NotInAmbush, Works };
+inline AutoResolveHelp AutoResolveHelpOf(std::uint8_t code) noexcept
+{
+	switch (code)
+	{
+		case Code::EnteringEnemySector: case Code::EnteringBloodcatLair: case Code::ConcealInsertion:
+			return AutoResolveHelp::Disabled;
+		case Code::Ambush: case Code::BloodcatAmbush: case Code::AmbushDeployment: return AutoResolveHelp::NotInAmbush;
+		default: return AutoResolveHelp::Works;
+	}
+}
 }
 #endif

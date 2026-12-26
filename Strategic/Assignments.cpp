@@ -94,6 +94,7 @@
 #include "TacticalWorldItemHost.h"
 #include "CampaignMercenaryPolicy.h"
 #include "GameContext.h"
+#include "DedicatedServerOptions.h"
 
 //forward declarations of common classes to eliminate includes
 extern int POP_UP_BOX_X;
@@ -799,7 +800,7 @@ void ChangeSoldiersAssignment( TacticalActor *pSoldier, INT8 bAssignment )
 	fMapPanelDirty = TRUE;
 }
 
-static BOOLEAN BasicCanCharacterAssignment( TacticalActor * pSoldier, BOOLEAN fNotInCombat )
+BOOLEAN BasicCanCharacterAssignment( TacticalActor * pSoldier, BOOLEAN fNotInCombat )
 {
 	AssertNotNIL(pSoldier);
 	// global conditions restricting all assignment changes
@@ -2485,7 +2486,7 @@ BOOLEAN CanCharacterTrainTeammates( TacticalActor *pSoldier )
 	return( TRUE );
 }
 
-static BOOLEAN CanCharacterBeTrainedByOther( TacticalActor *pSoldier )
+BOOLEAN CanCharacterBeTrainedByOther( TacticalActor *pSoldier )
 {
 	AssertNotNIL(pSoldier);
 
@@ -2876,7 +2877,7 @@ BOOLEAN CanCharacterSnitch( TacticalActor *pSoldier )
 	return( FALSE );
 }
 
-static BOOLEAN CanCharacterSpreadPropaganda( TacticalActor *pSoldier )
+BOOLEAN CanCharacterSpreadPropaganda( TacticalActor *pSoldier )
 {
 	AssertNotNIL(pSoldier);
 
@@ -2907,7 +2908,7 @@ static BOOLEAN CanCharacterSpreadPropaganda( TacticalActor *pSoldier )
 	return( TRUE );
 }
 
-static BOOLEAN CanCharacterGatherInformation( TacticalActor *pSoldier )
+BOOLEAN CanCharacterGatherInformation( TacticalActor *pSoldier )
 {
 	AssertNotNIL(pSoldier);
 
@@ -6902,7 +6903,7 @@ struct admintmpstruct
 	FLOAT percentage;
 };
 
-static UINT16 GetNumberofAdministratableMercs( INT16 sX, INT16 sY )
+UINT16 GetNumberofAdministratableMercs( INT16 sX, INT16 sY )
 {
 	UINT16 num = 0;
 	UINT8 townid_origin = GetTownIdForSector( sX, sY );
@@ -13863,12 +13864,18 @@ static void CheckForSurgery(TacticalActor *pSoldier)
 		INT8 bSlot;
 
 		// Find the best doctor
+		const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+		const bool fNoSectorLoaded = dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;
 		SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID;
 		const SoldierID lastid = gTacticalStatus.Team[OUR_TEAM].bLastID;
 		for ( ; id <= lastid; ++id )
 		{
 			TacticalActor *pMedic = GetJa2SoldierRepository().resolve(id);
-			if ( !(pMedic->roster().active()) || !(pMedic->roster().inSector()) || (pMedic->status().flags() & SOLDIER_VEHICLE) || (pMedic->assignment().current() == VEHICLE) )
+			// the co-op server's map has no sector loaded: there it is the patient's own sector
+			const bool fHere = fNoSectorLoaded ? ( !pMedic->deployment().isBetweenSectors() &&
+				pMedic->deployment().sectorX() == pSoldier->deployment().sectorX() && pMedic->deployment().sectorY() == pSoldier->deployment().sectorY() &&
+				pMedic->deployment().sectorZ() == pSoldier->deployment().sectorZ() ) : pMedic->roster().inSector() != FALSE;
+			if ( !(pMedic->roster().active()) || !fHere || (pMedic->status().flags() & SOLDIER_VEHICLE) || (pMedic->assignment().current() == VEHICLE) )
 				continue; // is nowhere around!
 
 			if ( (pSoldier->identity().id() == pMedic->identity().id()) || !IS_DOCTOR( pMedic->assignment().current() ) )
@@ -13924,6 +13931,87 @@ static void CheckForSurgery(TacticalActor *pSoldier)
 			}
 		}
 	}
+}
+
+// The same for a merc who starts doctoring: everybody the merc could operate on.
+static void CheckForSurgeryByDoctor( TacticalActor *pSoldier )
+{
+	if( gGameOptions.fNewTraitSystem &&
+		( NUM_SKILL_TRAITS( pSoldier, DOCTOR_NT ) >= gSkillTraitValues.ubDONumberTraitsNeededForSurgery ) )
+	{
+		CHAR16	zStr[200];
+
+		UINT8 numsurgerytargets = GetNumberThatCanBeDoctored( pSoldier, HEALABLE_EVER, FALSE, FALSE, TRUE );
+
+		if ( numsurgerytargets )
+		{
+			BOOLEAN offerbloodbagoption = FALSE;
+			TacticalActor* pSurgeryPatient = NULL;
+
+			if ( numsurgerytargets == 1 && gSkillTraitValues.ubDOSurgeryHealPercentBloodbag > 0 && TacticalActorEquipment::objectWithFlag(*pSoldier, BLOOD_BAG ) != NULL )
+			{
+				TacticalActor* pPatient = GetPatientThatCanBeDoctored( pSoldier, HEALABLE_EVER, FALSE, FALSE, TRUE );
+
+				if ( pPatient )
+				{
+					pSurgeryPatient = pPatient;
+
+					INT32 healwithout_bloodbag = pSurgeryPatient->vitals().healableInjury() * ( gSkillTraitValues.ubDOSurgeryHealPercentBase + gSkillTraitValues.ubDOSurgeryHealPercentOnTop * NUM_SKILL_TRAITS( pSoldier, DOCTOR_NT ) ) / 10000;
+					INT32 healwith_bloodbag    = pSurgeryPatient->vitals().healableInjury() * ( gSkillTraitValues.ubDOSurgeryHealPercentBase + gSkillTraitValues.ubDOSurgeryHealPercentBloodbag + gSkillTraitValues.ubDOSurgeryHealPercentOnTop * NUM_SKILL_TRAITS( pSoldier, DOCTOR_NT ) ) / 10000;
+
+					if ( healwith_bloodbag > healwithout_bloodbag )
+					{
+						swprintf( zStr, New113Message[MSG113_SURGERY_BEFORE_DOCTOR_ASSIGNMENT_BLOODBAG], pSurgeryPatient->GetName(), healwithout_bloodbag, healwith_bloodbag );
+
+						offerbloodbagoption = TRUE;
+					}
+				}
+			}
+
+			if (!gSurgeryConfirmation.capture(
+					GetJa2TacticalEntityId(*pSoldier),
+					pSurgeryPatient
+						? GetJa2TacticalEntityId(
+							*pSurgeryPatient)
+						: TacticalEntityId{}))
+			{
+				return;
+			}
+			else if ( offerbloodbagoption )
+			{
+				wcscpy( gzUserDefinedButton[0], New113Message[MSG113_BLOODBAGOPTIONS_YESSTAR] );
+				wcscpy( gzUserDefinedButton[1], New113Message[MSG113_BLOODBAGOPTIONS_YES] );
+				wcscpy( gzUserDefinedButton[2], New113Message[MSG113_BLOODBAGOPTIONS_NO] );
+				wcscpy( gzUserDefinedButton[3], New113Message[MSG113_BLOODBAGOPTIONS_NO] );
+				DoMapMessageBox( MSG_BOX_BASIC_STYLE, zStr, MAP_SCREEN, ( MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS | MSG_BOX_BUTTONS_HORIZONTAL_ORIENTATION ), SurgeryBeforeDoctoringRequesterCallback );
+			}
+			else
+			{
+				swprintf( zStr, New113Message[MSG113_SURGERY_BEFORE_DOCTOR_ASSIGNMENT], numsurgerytargets );
+				DoMapMessageBox( MSG_BOX_BASIC_STYLE, zStr, MAP_SCREEN, MSG_BOX_FLAG_YESNO, SurgeryBeforeDoctoringRequesterCallback );
+			}
+		}
+	}
+}
+
+// Stock's surgery questions for the co-op server (Ja2/DedicatedCoopAssignments.cpp): no
+// player can click a box there, so it takes the words of the box to the player who gave
+// the order, and asks once more to answer it.
+void AskAboutSurgery( TacticalActor *pSoldier, BOOLEAN fAsPatient )
+{
+	gSurgeryConfirmation.reset();
+	if ( fAsPatient )
+		CheckForSurgery( pSoldier );
+	else
+		CheckForSurgeryByDoctor( pSoldier );
+}
+
+void AnswerAboutSurgery( UINT8 ubExitValue, BOOLEAN fAsPatient )
+{
+	if ( fAsPatient )
+		SurgeryBeforePatientingRequesterCallback( ubExitValue );
+	else
+		SurgeryBeforeDoctoringRequesterCallback( ubExitValue );
 }
 
 void AssignmentMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
@@ -14098,62 +14186,7 @@ void AssignmentMenuBtnCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 						///////////////////////////////////////////////////////////////////////////////////////////////////////
 						// SANDRO - added check for surgery
-						if( gGameOptions.fNewTraitSystem &&
-							( NUM_SKILL_TRAITS( pSoldier, DOCTOR_NT ) >= gSkillTraitValues.ubDONumberTraitsNeededForSurgery ) )
-						{
-							CHAR16	zStr[200];
-
-							UINT8 numsurgerytargets = GetNumberThatCanBeDoctored( pSoldier, HEALABLE_EVER, FALSE, FALSE, TRUE );
-
-							if ( numsurgerytargets )
-							{
-								BOOLEAN offerbloodbagoption = FALSE;
-								TacticalActor* pSurgeryPatient = NULL;
-
-								if ( numsurgerytargets == 1 && gSkillTraitValues.ubDOSurgeryHealPercentBloodbag > 0 && TacticalActorEquipment::objectWithFlag(*pSoldier, BLOOD_BAG ) != NULL )
-								{
-									TacticalActor* pPatient = GetPatientThatCanBeDoctored( pSoldier, HEALABLE_EVER, FALSE, FALSE, TRUE );
-
-									if ( pPatient )
-									{
-										pSurgeryPatient = pPatient;
-
-										INT32 healwithout_bloodbag = pSurgeryPatient->vitals().healableInjury() * ( gSkillTraitValues.ubDOSurgeryHealPercentBase + gSkillTraitValues.ubDOSurgeryHealPercentOnTop * NUM_SKILL_TRAITS( pSoldier, DOCTOR_NT ) ) / 10000;
-										INT32 healwith_bloodbag    = pSurgeryPatient->vitals().healableInjury() * ( gSkillTraitValues.ubDOSurgeryHealPercentBase + gSkillTraitValues.ubDOSurgeryHealPercentBloodbag + gSkillTraitValues.ubDOSurgeryHealPercentOnTop * NUM_SKILL_TRAITS( pSoldier, DOCTOR_NT ) ) / 10000;
-
-										if ( healwith_bloodbag > healwithout_bloodbag )
-										{
-											swprintf( zStr, New113Message[MSG113_SURGERY_BEFORE_DOCTOR_ASSIGNMENT_BLOODBAG], pSurgeryPatient->GetName(), healwithout_bloodbag, healwith_bloodbag );
-
-											offerbloodbagoption = TRUE;
-										}
-									}
-								}
-
-								if (!gSurgeryConfirmation.capture(
-										GetJa2TacticalEntityId(*pSoldier),
-										pSurgeryPatient
-											? GetJa2TacticalEntityId(
-												*pSurgeryPatient)
-											: TacticalEntityId{}))
-								{
-									break;
-								}
-								else if ( offerbloodbagoption )
-								{
-									wcscpy( gzUserDefinedButton[0], New113Message[MSG113_BLOODBAGOPTIONS_YESSTAR] );
-									wcscpy( gzUserDefinedButton[1], New113Message[MSG113_BLOODBAGOPTIONS_YES] );
-									wcscpy( gzUserDefinedButton[2], New113Message[MSG113_BLOODBAGOPTIONS_NO] );
-									wcscpy( gzUserDefinedButton[3], New113Message[MSG113_BLOODBAGOPTIONS_NO] );
-									DoMapMessageBox( MSG_BOX_BASIC_STYLE, zStr, MAP_SCREEN, ( MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS | MSG_BOX_BUTTONS_HORIZONTAL_ORIENTATION ), SurgeryBeforeDoctoringRequesterCallback );
-								}
-								else
-								{
-									swprintf( zStr, New113Message[MSG113_SURGERY_BEFORE_DOCTOR_ASSIGNMENT], numsurgerytargets );
-									DoMapMessageBox( MSG_BOX_BASIC_STYLE, zStr, MAP_SCREEN, MSG_BOX_FLAG_YESNO, SurgeryBeforeDoctoringRequesterCallback );
-								}
-							}
-						}
+						CheckForSurgeryByDoctor( pSoldier );
 						///////////////////////////////////////////////////////////////////////////////////////////////////////
 					}
 					else if( CanCharacterDoctorButDoesntHaveMedKit( pSoldier ) )

@@ -555,6 +555,10 @@ struct TacticalActorSnapshot
 	std::uint8_t weaponMode = 0;
 	// The stock stealth (sneaking) flag. Public: co-op shares one team view.
 	bool stealth = false;
+	// What a player's merc fires the gun in hand over (stock's scope mode): 0 its
+	// own iron sights, 1 from the hip or with one hand, 2 a scope, 3 improved
+	// iron sights, 4 another sight. Public: co-op shares one team view.
+	std::uint8_t sight = 0;
 
 	bool medicalStateValid() const noexcept
 	{
@@ -578,7 +582,7 @@ struct TacticalActorSnapshot
 			loadout == other.loadout && presentation == other.presentation &&
 			bleeding == other.bleeding && handMedicalKitPoints == other.handMedicalKitPoints &&
 			medicalService == other.medicalService && weaponMode == other.weaponMode &&
-			stealth == other.stealth;
+			stealth == other.stealth && sight == other.sight;
 	}
 
 	bool operator!=(const TacticalActorSnapshot& other) const noexcept
@@ -587,15 +591,22 @@ struct TacticalActorSnapshot
 	}
 };
 
-// The wire's mode byte carries the fire mode (0-9) and the stealth flag in its
-// top bit. Unpacks a decoded byte in place; false for an unknown fire mode or
-// any other set bit.
+// The wire's mode byte carries the fire mode (0-9) in its low four bits, the
+// sight (0-4) in the next three and the stealth flag in its top bit.
+inline std::uint8_t PackTacticalActorModeByte(const TacticalActorSnapshot& actor) noexcept
+{
+	return static_cast<std::uint8_t>((actor.weaponMode & 0x0fu) | ((actor.sight & 0x07u) << 4) |
+		(actor.stealth ? 0x80u : 0u));
+}
+
+// Unpacks a decoded byte in place; false for an unknown fire mode or sight.
 inline bool UnpackTacticalActorModeByte(TacticalActorSnapshot& actor) noexcept
 {
 	const std::uint8_t packed = actor.weaponMode;
 	actor.stealth = (packed & 0x80u) != 0;
-	actor.weaponMode = static_cast<std::uint8_t>(packed & 0x7fu);
-	return actor.weaponMode < 10;
+	actor.sight = static_cast<std::uint8_t>((packed >> 4) & 0x07u);
+	actor.weaponMode = static_cast<std::uint8_t>(packed & 0x0fu);
+	return actor.weaponMode < 10 && actor.sight <= 4;
 }
 
 inline bool IsValidTacticalActorPresentation(
@@ -679,18 +690,23 @@ struct TacticalDoorSnapshot
 	// A crate, locker or cupboard, not a door.
 	bool container = false;
 	TacticalContainerContents contents = TacticalContainerContents::None;
+	// A switch or lever on a wall. What it does is the authority's to know.
+	bool wallSwitch = false;
+
+	// What stock's mouse finds by its picture, not by its tile.
+	bool furniture() const noexcept { return container || wallSwitch; }
 
 	bool valid() const noexcept
 	{
-		return contents == TacticalContainerContents::None ||
-			(container && open && contents <= TacticalContainerContents::NotForCoop);
+		return !(container && wallSwitch) && (contents == TacticalContainerContents::None ||
+			(container && open && contents <= TacticalContainerContents::NotForCoop));
 	}
 };
 
 inline bool operator==(const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept
 {
 	return left.baseGrid == right.baseGrid && left.structureId == right.structureId && left.open == right.open &&
-		left.container == right.container && left.contents == right.contents;
+		left.container == right.container && left.contents == right.contents && left.wallSwitch == right.wallSwitch;
 }
 
 inline bool operator!=(const TacticalDoorSnapshot& left, const TacticalDoorSnapshot& right) noexcept
@@ -699,19 +715,20 @@ inline bool operator!=(const TacticalDoorSnapshot& left, const TacticalDoorSnaps
 }
 
 // The door's state in one byte: bit 0 open, bit 1 a container, bits 2 and 3 its
-// contents. Other bits, and a state that cannot be, are refused.
+// contents, bit 4 a switch. Other bits, and a state that cannot be, are refused.
 inline std::uint8_t PackTacticalDoorState(const TacticalDoorSnapshot& door) noexcept
 {
 	return static_cast<std::uint8_t>((door.open ? 1u : 0u) | (door.container ? 2u : 0u) |
-		(static_cast<unsigned>(door.contents) << 2));
+		(static_cast<unsigned>(door.contents) << 2) | (door.wallSwitch ? 16u : 0u));
 }
 
 inline bool UnpackTacticalDoorState(std::uint8_t state, TacticalDoorSnapshot& door) noexcept
 {
-	if (state > 15u) return false;
+	if (state > 31u) return false;
 	door.open = (state & 1u) != 0;
 	door.container = (state & 2u) != 0;
-	door.contents = static_cast<TacticalContainerContents>(state >> 2);
+	door.contents = static_cast<TacticalContainerContents>((state >> 2) & 3u);
+	door.wallSwitch = (state & 16u) != 0;
 	return door.valid();
 }
 
