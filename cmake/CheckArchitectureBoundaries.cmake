@@ -10916,6 +10916,12 @@ require_ordered_fragments(coop_atmosphere_client_code
   "if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
   "ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);"
   "MusicPoll(FALSE);")
+require_ordered_fragments(coop_atmosphere_client_code
+  "A merc must answer with the voice and in the spirits the server says, and a sector that follows at once must fade in"
+  "state.team.find(profile);"
+  "CoopClientWordFor(attention, told && told->low);"
+  "void BeginCoopClientSectorLoad("
+  "state.sectorSeen = state.sectorFades = false;")
 foreach(coop_atmosphere_forbidden IN ITEMS
     "NightTime()" "GetWorldHour(" "GetJA2Clock(" "PumpJA2Clock(" "GetWeatherInCurrentSector(" "Text.h"
     " Random(" "PreRandom(" "DidGameJustStart(")
@@ -10933,6 +10939,27 @@ require_ordered_fragments(coop_atmosphere_runtime_code
   "EndCoopClientSectorLoad();"
   "CoopClientSceneHoldsSectorLoad())"
   "composition.host.reset(composition.adapter);")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAtmosphere.cpp" coop_atmosphere_server_source)
+strip_cxx_comments(coop_atmosphere_server_source coop_atmosphere_server_code)
+require_ordered_fragments(coop_atmosphere_server_code
+  "The server must send every merc's voice and spirits by stock's threshold"
+  "constexpr INT8 LowSpiritsMorale = 35;"
+  "gMercProfiles[profile].usVoiceIndex"
+  "morale().morale() < LowSpiritsMorale;"
+  "CoopSession::CoopVoicesPageNumber"
+  "WriteVoices(book);")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorBattleSounds.cpp" coop_atmosphere_battle_sounds_source)
+require_ordered_fragments(coop_atmosphere_battle_sounds_source
+  "Stock's threshold for low spirits must stay the server's, and only a player's own game says who is selected"
+  "#define LOW_MORALE_BATTLE_SND_THREASHOLD 35"
+  "bool TacticalActorBattleSounds::playWithCode("
+  "if ( gfDedicatedServer && ubBattleSoundID == BATTLE_SOUND_ATTN1 )")
+file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_atmosphere_title_source)
+extract_brace_bounded_slice(coop_atmosphere_title_source "BOOLEAN DrawMainMenuPictures( )"
+  coop_atmosphere_title "Cannot bound the menu's pictures")
+require_ordered_fragments(coop_atmosphere_title
+  "The menu's pictures must start from black and be kept with their words"
+  "ClearMainMenu( );" "RenderMainMenu( );" "BlitBufferToBuffer( FRAME_BUFFER, guiSAVEBUFFER,")
 # A song that fades away for another mode reports no end of its own: the one after it
 # must be started all the same.
 file(READ "${SOURCE_ROOT}/Utils/Music Control.cpp" music_after_fade_source)
