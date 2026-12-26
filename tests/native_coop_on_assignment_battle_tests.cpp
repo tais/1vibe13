@@ -5,6 +5,7 @@
 // replaced. Each case runs in its own process.
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopMapOrders.h"
 #include "Dialogue Control.h"
 #include "Isometric Utils.h"
 #include "Soldier Profile Constants.h"
@@ -196,6 +197,50 @@ int InALoadedSector()
 	merc.roster().inSector() = FALSE;
 	CHECK(order(Kind::Patient, 0, true) == Code::MercUnavailable, "only for a merc who stands in the sector");
 	merc.roster().inSector() = TRUE;
+
+	// The map over the sector (DedicatedCoopMapOrders.h): only whoever stands elsewhere is
+	// given other work during the battle, and only their own player gives it here.
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{2};
+	SectorInfo[SECTOR(5, 5)].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
+	auto& away = OnSquad(2, Nowhere, static_cast<INT8>(FIRST_SQUAD + 1));
+	GROUP* const elsewhere = GetGroup(away.deployment().groupId());
+	CHECK(elsewhere, "a squad of its own");
+	if (failures) return 1;
+	elsewhere->ubSectorX = elsewhere->ubSectorY = 5;
+	away.deployment().setSector(5, 5, 0);
+	away.vitals().health() = 60;
+	CoopSession::CoopBookView view;
+	view.tactical = true;
+	const auto sent = [&](const TacticalActor& who, CoopSession::CoopCampaignAction action) {
+		const TacticalEntityId id = GetJa2TacticalEntityId(who);
+		CoopSession::CoopCampaignActionRequest wish;
+		wish.action = action;
+		wish.decision = static_cast<std::uint64_t>(id.slot) | (static_cast<std::uint64_t>(id.incarnation) << 16);
+		if (action == CoopSession::CoopCampaignAction::SetAssignment) wish.destinationX = static_cast<std::uint8_t>(Kind::Patient);
+		return RunDedicatedCoopMapActionOverSector(view, wish);
+	};
+	using Action = CoopSession::CoopCampaignAction;
+	using Outcome = CoopSession::CoopCampaignActionOutcome;
+	const auto refusedFor = [](const CoopSession::CoopCampaignActionNativeResult& result, Code why) {
+		return result.outcome == Outcome::NativeRejected && result.nativeDetail == static_cast<std::uint16_t>(why);
+	};
+	CHECK(DedicatedCoopMapMercNow(view, merc) == DedicatedCoopMapMerc::Fighting &&
+		refusedFor(sent(merc, Action::SetAssignment), Code::WorldLoaded) && merc.assignment().current() == FIRST_SQUAD,
+		"nobody is taken out of a fight");
+	CHECK(DedicatedCoopMapMercNow(view, away) == DedicatedCoopMapMerc::Elsewhere && sent(away, Action::SetAssignment).outcome == Outcome::Applied &&
+		away.assignment().current() == PATIENT, "a merc in another sector lies down during it");
+	view.securedSector = 4;
+	CHECK(DedicatedCoopMapMercNow(view, merc) == DedicatedCoopMapMerc::Others && refusedFor(sent(merc, Action::SetAssignment), Code::OthersMerc),
+		"in a won sector another player's merc keeps their work");
+	view.mercs = {GetJa2TacticalEntityId(merc)};
+	CHECK(DedicatedCoopMapMercNow(view, merc) == DedicatedCoopMapMerc::Here, "their own player may give it");
+	CHECK(sent(merc, Action::DismissMerc).outcome == Outcome::NativeRejected && sent(away, Action::DismissMerc).outcome == Outcome::NativeRejected &&
+		merc.roster().active() && away.roster().active(), "the living are asked about their gear first");
+	CHECK(sent(merc, Action::Travel).outcome == Outcome::NativeRejected, "a squad is sent off with the book's route");
+	merc.deployment().setSector(5, 5, 0);
+	CHECK(DedicatedCoopMapMercNow(view, merc) == DedicatedCoopMapMerc::Elsewhere, "the sector is where the merc stands, not the squad's name");
+	merc.deployment().setSector(9, 1, 0);
+
 	NotifyJa2TacticalWorldUnloaded();
 	CHECK(order(Kind::Patient, 0, true) == Code::WorldLoaded && merc.assignment().current() == FIRST_SQUAD, "and only while one is loaded");
 	RemoveAllGroups(); GetJa2CampaignEventQueue().clear(); gpWorldLevelData = nullptr;

@@ -14321,15 +14321,27 @@ battle. "Every player goes" is still the old way: the world is put away, saved a
 **M shows the map to one player.** `FullEngineCoopClientMapView` lets the map's own rules read the campaign as if no sector
 were loaded, on this client's screen alone; the server knows nothing of it and judges every order as before. The team list,
 the filters, the messages and the sleep, contract and assignment menus are the map's own. A click on the battle or on the
-time controls shows stock's small "BATTLE IN PROGRESS" panel, whose Go to Sector goes back. An order the server only takes
-with no sector loaded waits as a wish: in a won sector the client asks "Go back to the map?" and sends it once everybody is
-out; in a battle it says that it has to wait. The view closes by itself when a question, a conversation of the player's merc
-or their interrupt needs them.
+time controls shows stock's small "BATTLE IN PROGRESS" panel, whose Go to Sector goes back. The view closes by itself when a
+question, a conversation of the player's merc or their interrupt needs them.
 
-Not done: during a battle nobody can order the mercs elsewhere, although stock can; the travel box shows no time over a won
-sector, because the server plans travel only without one; and the creature lair's warp question does not come up.
+**The map's orders work over a loaded sector.** `DedicatedCoopMapMercNow` (`Ja2/DedicatedCoopMapOrders.h`) says where a merc
+stands: elsewhere, here in a won sector, here in a fight, or here and led by the other player.
+- Elsewhere everything works at once, also during a battle: routes with their travel box, assignments, sleep, dismissals and
+  the militia of other sectors.
+- Out of a won sector a route or a dismissal is accepted and waits until nothing the team does is half done
+  (`runMapDeparture`); then only those people go and the sector stays loaded for the others. When nobody would be left to
+  hold it, the client asks "Go back to the map? Every player leaves this sector." and sends the order once everybody is
+  out. The time controls and the Laptop button ask the same.
+- Nobody is taken out of a fight, and nobody commands the other player's mercs in a won sector: the server says so in words.
+  A contract is extended anywhere, as in stock.
+- A sector that becomes contested again forgets a departure that was still waiting.
 
-Tests: `coop_sector_exit`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
+Differences from stock that stay: stock also dismisses a merc in the middle of a battle and lets the computer finish some
+running battles; stock's laptop opens over a loaded sector; and M, which on stock's map switches the mines on, goes back to
+the sector here (the Mines button still does it). The creature lair's warp question does not come up.
+
+Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
+`native_coop_routes`, `native_coop_map_boxes`, `native_coop_map_boxes_dismiss`, `native_coop_on_assignment_battle_in-sector`,
 `full_engine_coop_client_campaign_action_input`, and the Python tests of the peaceful-sector and retreat probes.
 
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no

@@ -34,7 +34,8 @@ enum class DedicatedCoopAssignmentCode : std::uint8_t
 	Unchanged,        // already on that assignment / in that state
 	UnsupportedKind,
 	InsufficientFunds, // the stock militia training fee exceeds the balance
-	FeeNotAgreed      // militia training in an unpaid sector without the player's yes to its fee
+	FeeNotAgreed,     // militia training in an unpaid sector without the player's yes to its fee
+	OthersMerc        // in the loaded sector only their own player gives a merc other work
 };
 
 // `inSector` is for a merc who stands in the loaded sector: stock's menu there

@@ -1,13 +1,17 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_MAP_VIEW_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_MAP_VIEW_H
 
+#include "FullEngineCoopClientMapPlot.h"
 #include "FullEngineCoopClientMapTime.h"
 
 #include <Multiplayer/CoopCampaignAction.h>
 #include <Multiplayer/CoopCampaignMap.h>
 #include <Multiplayer/CoopCampaignStatus.h>
 #include <Multiplayer/CoopCampaignTeam.h>
+#include <Multiplayer/CoopRoutes.h>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -16,18 +20,23 @@
 // that sector.
 struct FullEngineCoopClientMapWish
 {
-	enum class Kind : std::uint8_t { Order, Time, Laptop };
+	enum class Kind : std::uint8_t { Order, Route, Time, Laptop };
 	Kind kind = Kind::Laptop;
 	CoopSession::CoopCampaignActionRequest order{};
 	FullEngineCoopClientMapTime::Control control = FullEngineCoopClientMapTime::Control::Toggle;
+	// A confirmed route and the squads who take it.
+	FullEngineCoopClientMapPlot::Click route{};
+	std::array<StrategicGroupId, CoopSession::MaximumCoopRouteOrderSquads> squads{};
+	std::size_t squadCount = 0;
 };
 
 // Stock's map screen while a sector stays loaded (m, the Map button): one player looks
 // at the map, the sector and the other players go on. The map's records come with a
-// sector loaded too, so opening it asks nobody. What the campaign can only do with no
-// sector loaded is asked first in a sector that is won, since everybody then leaves it,
-// and has to wait during a battle. Where the player clicks on a battle, or on the time
-// controls during one, stock shows its small battle panel ("BATTLE IN PROGRESS").
+// sector loaded too, so opening it asks nobody, and orders go out from it as they do with
+// no sector loaded; the server says what cannot be. Only what empties the sector, or needs
+// time to run, asks first whether everybody goes back to the map. Where the player clicks
+// on a battle, or on the time controls during one, stock shows its small battle panel
+// ("BATTLE IN PROGRESS").
 class FullEngineCoopClientMapView
 {
 public:
@@ -78,7 +87,28 @@ public:
 	// The loaded sector is not won.
 	bool battle() const noexcept { return open_ && battle_; }
 	Sector sector() const noexcept { return sector_; }
-	bool here(std::uint8_t x, std::uint8_t y) const noexcept { return open_ && sector_.x == x && sector_.y == y; }
+	bool here(std::uint8_t x, std::uint8_t y, std::uint8_t z) const noexcept
+	{
+		return open_ && sector_ == Sector{x, y, z};
+	}
+
+	// Whether nobody stays in the won sector when these squads go. The server knows who
+	// can hold a sector; the question is only asked for what the player sees.
+	bool emptiedBy(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignTeam& team,
+		const StrategicGroupId* squads, std::size_t count) const noexcept
+	{
+		if (!open_ || battle_) return false;
+		bool goes = false;
+		for (std::size_t index = 0; index < team.memberCount && index < team.members.size(); ++index)
+		{
+			const auto& member = team.members[index];
+			if (!member.life || member.vehicleActor || member.epc || !fights(member)) continue;
+			const bool leaves = std::any_of(squads, squads + count, [&](StrategicGroupId squad) { return In(groups, squad, member.actor); });
+			if (!leaves) return false;
+			goes = true;
+		}
+		return goes;
+	}
 
 	// Stock's small battle panel (InitPreBattleInterface(NULL, FALSE)).
 	bool panel() const noexcept { return open_ && panel_; }
@@ -158,6 +188,18 @@ public:
 
 private:
 	static constexpr std::uint64_t PanelDecision = 1;
+	static bool In(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId squad, TacticalEntityId actor) noexcept
+	{
+		for (std::size_t index = 0; index < groups.groupCount && index < groups.groups.size(); ++index)
+		{
+			const auto& group = groups.groups[index];
+			if (!(group.id == squad)) continue;
+			for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
+				member < groups.memberCount && member < groups.members.size(); ++member)
+				if (groups.members[member].actor == actor) return true;
+		}
+		return false;
+	}
 	bool fights(const CoopSession::CoopCampaignTeamMember& member) const noexcept
 	{
 		return !member.betweenSectors && member.x == sector_.x && member.y == sector_.y && member.z == sector_.z;

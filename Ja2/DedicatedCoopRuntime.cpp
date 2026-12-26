@@ -5423,6 +5423,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		{
 			impl_->exitGridPending = false;
 			impl_->hideoutTraversal = false;
+			// The story's way out came first; an order given on the map before it is over.
+			DropDedicatedCoopMapDeparture();
 			if (std::exchange(impl_->exitGridArrived, false))
 			{
 				// The last ones out of a battle, through an exit grid or right next door.

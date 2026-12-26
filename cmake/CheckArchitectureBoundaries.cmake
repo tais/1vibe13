@@ -10708,8 +10708,8 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};")
 
 # The map over a loaded sector is one player's view: it opens and closes on this
-# client alone, ends when the sector needs the player, and what the campaign only
-# does with no sector loaded waits for the shared return (or for the battle).
+# client alone, ends when the sector needs the player, sends the map's orders as they
+# are, and asks for the shared return only for what empties the sector or needs time.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_view_screen_raw)
 strip_cxx_comments(coop_map_view_screen_raw coop_map_view_screen_source)
 require_ordered_fragments(coop_map_view_screen_source
@@ -10724,13 +10724,34 @@ require_ordered_fragments(coop_map_view_screen_source
   "MapView.asMap(campaign,"
   "void AskToLeaveForMap("
   "HandleReturnToMapInput(Key::Arm, KEY_DOWN);"
+  "MapView.emptiedBy(*groups, MapTeamReplica, MapPlotGroups.data(), MapPlotGroups.size())"
+  "AskToLeaveForMapRoute(click);"
+  "if (MapView.open() || !click.simple || MapPlotGroups.size() > 1)"
+  "void PressMapBattle("
+  "if (MapView.panel())"
+  "if (pressed == static_cast<std::size_t>(Battle::Button::GoToSector)) CloseMapView();"
+  "return;"
   "void ServeMapWish("
-  "bool SendMapTeamAction("
-  "if (MapView.battle())"
-  "OpenMapViewNotice(MapWaitsForBattle);"
-  "AskToLeaveForMapOrder(request);"
+  "SendMapWishRoute(runtime, *wish);"
   "bool RenderFullEngineCoopClientMapView() noexcept"
-  "RenderWaiting(runtime);")
+  "RenderWaiting(runtime);"
+  "RenderCoopClientPauseBox();")
+# The server judges those orders with the sector as it is: nobody is taken out of a fight,
+# nobody leaves before the sector is quiet, and nobody is left behind in an empty one.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapOrders.cpp" coop_map_orders_raw)
+strip_cxx_comments(coop_map_orders_raw coop_map_orders_source)
+require_ordered_fragments(coop_map_orders_source
+  "The server must judge the map's orders by where the merc stands"
+  "DedicatedCoopMapMerc DedicatedCoopMapMercNow("
+  "if (!view.securedSector) return DedicatedCoopMapMerc::Fighting;"
+  "RunDedicatedCoopMapActionOverSector("
+  "case CoopCampaignAction::SetAssignment:"
+  "if (where == DedicatedCoopMapMerc::Others) return assigned(DedicatedCoopAssignmentCode::OthersMerc);"
+  "if (where == DedicatedCoopMapMerc::Fighting ||"
+  "const char* RunDedicatedCoopMapDeparture() noexcept"
+  "if (DedicatedCoopArrivalDecisionPending()) return"
+  "if (IsJa2TacticalWorldLoaded() && !DedicatedCoopSectorHeldWithout(Leaving(who))) return"
+  "return SetOut(who);")
 extract_brace_bounded_slice(coop_map_view_screen_source "bool OpenMapView() noexcept"
   coop_map_view_open "Cannot bound the way to the map view")
 foreach(coop_map_view_forbidden IN ITEMS "requestCampaign" "HandleReturnToMapInput(" "SendCoopClientBookOrder(")

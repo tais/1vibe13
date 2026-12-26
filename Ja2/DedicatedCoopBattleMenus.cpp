@@ -247,6 +247,7 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::BetweenSectors:
 		case Code::MercUnavailable: return Refuse(L"%s can't take an assignment now.", merc);
 		case Code::WorldLoaded:
+		case Code::OthersMerc:
 		case Code::Refused: break;
 	}
 	return Refuse(L"%s can't do that now.", merc);

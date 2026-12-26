@@ -391,6 +391,12 @@ void LeavingByTheMenu(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 	CHECK(refusal(AskDedicatedCoopSectorExit(view, order(false))) == Refusal::NotNow, "nobody walks out in the enemies' turn");
 	view.securedSector = 4; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
 
+	CHECK(DedicatedCoopLoadedSectorHeldWithout(view.mercs.data(), 2), "the other squad would hold the sector");
+	other.assignment().current() = ASSIGNMENT_POW;
+	CHECK(!DedicatedCoopLoadedSectorHeldWithout(view.mercs.data(), 2) && DedicatedCoopLoadedSectorHeldWithout(view.mercs.data(), 1),
+		"a prisoner does not, a squad mate does");
+	other.assignment().current() = static_cast<INT8>(FIRST_SQUAD + 1);
+
 	DedicatedCoopSectorLeave leave;
 	leave.merc = view.mercs[0]; leave.way = EAST_STRATEGIC_MOVE; leave.whole = leave.load = false;
 	DedicatedCoopExitGridPlan plan;

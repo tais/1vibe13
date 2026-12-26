@@ -3,6 +3,7 @@
 #include <Ja2/FullEngineCoopClientMapView.h>
 #include <Ja2/FullEngineCoopClientSectorExit.h>
 
+#include <array>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -265,7 +266,7 @@ void MapOverTheSector()
 	asked.surrenderOffer = 3; asked.gamePaused = true;
 	CHECK(!view.show(asked, 5, {9, 1, 0}), "a question in the sector is answered there");
 
-	CHECK(view.show(battle, 5, {9, 1, 0}) && view.open() && view.battle() && view.here(9, 1) && !view.here(9, 2) && !view.panel(),
+	CHECK(view.show(battle, 5, {9, 1, 0}) && view.open() && view.battle() && view.here(9, 1, 0) && !view.here(9, 2, 0) && !view.here(9, 1, 1) && !view.panel(),
 		"m shows the map during a battle");
 	const auto team = std::make_unique<CoopCampaignTeam>();
 	team->sessionEpoch = 7; team->available = true; team->memberCount = 4;
@@ -326,6 +327,45 @@ void MapOverTheSector()
 	CHECK(seen.phase == CoopCampaignPhase::Tactical, "a closed view changes nothing");
 }
 
+// Who asks "Go back to the map?" before a route goes out.
+void LastOnesOut()
+{
+	using View = FullEngineCoopClientMapView;
+	const StrategicGroupId first{1, 1}, second{2, 1}, away{3, 1};
+	const auto team = std::make_unique<CoopCampaignTeam>();
+	const auto groups = std::make_unique<CoopCampaignGroups>();
+	team->sessionEpoch = groups->sessionEpoch = 7;
+	team->available = groups->available = true;
+	team->memberCount = 4; groups->memberCount = 4; groups->groupCount = 3;
+	for (std::uint8_t index = 0; index < 4; ++index)
+	{
+		team->members[index].actor = groups->members[index].actor = {index, 1};
+		team->members[index].life = 80;
+		team->members[index].x = 9; team->members[index].y = 1;
+	}
+	team->members[3].x = 4;
+	groups->groups[0].id = first; groups->groups[0].firstMember = 0; groups->groups[0].memberCount = 2;
+	groups->groups[1].id = second; groups->groups[1].firstMember = 2; groups->groups[1].memberCount = 1;
+	groups->groups[2].id = away; groups->groups[2].firstMember = 3; groups->groups[2].memberCount = 1;
+	const std::array<StrategicGroupId, 2> both{first, second};
+	const auto empties = [&](const View& view, const StrategicGroupId* squads, std::size_t count) {
+		return view.emptiedBy(*groups, *team, squads, count);
+	};
+	View view;
+	CHECK(!empties(view, both.data(), 2), "with no sector loaded nobody is asked");
+	CHECK(view.show(Loaded(4), 5, {9, 1, 0}) && !empties(view, both.data(), 1) && empties(view, both.data(), 2),
+		"the last squads of a won sector take everybody back to the map");
+	CHECK(!empties(view, &away, 1) && !empties(view, nullptr, 0), "a squad elsewhere empties nothing");
+	team->members[2].life = 0;
+	CHECK(empties(view, both.data(), 1), "the dead hold no sector");
+	team->members[2].life = 80; team->members[2].epc = true;
+	CHECK(empties(view, both.data(), 1), "nor does somebody the team escorts");
+	team->members[2].epc = false; team->members[2].z = 1;
+	CHECK(empties(view, both.data(), 1), "nor somebody under it");
+	(void)view.show(Loaded(0), 5, {9, 1, 0});
+	CHECK(!empties(view, both.data(), 2), "out of a battle the server refuses, in its own words");
+}
+
 void Wishes()
 {
 	using View = FullEngineCoopClientMapView;
@@ -342,6 +382,15 @@ void Wishes()
 	CHECK(view.going() && !view.take(false, 20) && view.going(), "it waits for the map");
 	const auto taken = view.take(true, 30);
 	CHECK(taken && taken->kind == View::Wish::Kind::Time && !view.take(true, 31), "and goes out once");
+	View::Wish route;
+	route.kind = View::Wish::Kind::Route;
+	route.route.answer = FullEngineCoopClientMapPlot::Answer::Send;
+	route.route.from = {9, 1}; route.route.stops[0] = {9, 2}; route.route.stopCount = 1;
+	route.squads[0] = {1, 1}; route.squadCount = 1;
+	view.want(route); view.go(10);
+	const auto sent = view.take(true, 20);
+	CHECK(sent && sent->kind == View::Wish::Kind::Route && sent->squadCount == 1 && sent->squads[0] == route.squads[0] &&
+		sent->route.stopCount == 1 && sent->route.stops[0] == route.route.stops[0], "a route goes with its squads");
 	view.want(wish); view.go(10);
 	CHECK(!view.take(false, 11 + View::WishMs) && !view.going() && !view.take(true, 12 + View::WishMs), "but not for ever");
 }
@@ -354,6 +403,7 @@ int main()
 	Menu();
 	OneWayOut();
 	MapOverTheSector();
+	LastOnesOut();
 	Wishes();
 	if (!failures) std::printf("coop sector exit: all checks passed\n");
 	return failures ? 1 : 0;

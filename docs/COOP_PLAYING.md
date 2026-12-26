@@ -223,9 +223,10 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Retreat from a battle | The same, in your turn. Whoever stays fights on |
 | Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
 
-Time does not run and nobody travels while a sector is open. In a sector you have won, such an order on the map first
-asks "Go back to the map? Every player leaves this sector."; after a yes it is carried out. During a battle it has to
-wait.
+The map takes your orders while a sector is open. Mercs elsewhere set out, change their work, sleep or go home at once, also
+during a battle. Mercs in a sector you have won can be sent off or dismissed too; the others stay there. Time does not run
+while a sector is open. If you start it, or send away the last mercs in the sector, the game first asks "Go back to the map?
+Every player leaves this sector."; after a yes it is carried out. Mercs in a battle stay until it is over.
 
 | On the map | |
 |---|---|

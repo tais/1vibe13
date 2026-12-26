@@ -30,6 +30,10 @@ using CoopSession::MakeCoopBookAnswer;
 
 namespace
 {
+// The client tells these two in words (TellMapWorkRefusal).
+static_assert(static_cast<int>(DedicatedCoopAssignmentCode::WorldLoaded) == 2 &&
+	static_cast<int>(DedicatedCoopAssignmentCode::OthersMerc) == 11);
+
 struct Departure
 {
 	std::vector<StrategicGroupId> squads;
@@ -144,8 +148,9 @@ CoopCampaignActionNativeResult RunDedicatedCoopMapActionOverSector(const CoopBoo
 			if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM)
 				return assigned(DedicatedCoopAssignmentCode::MercUnavailable);
 			const DedicatedCoopMapMerc where = DedicatedCoopMapMercNow(view, *merc);
+			if (where == DedicatedCoopMapMerc::Others) return assigned(DedicatedCoopAssignmentCode::OthersMerc);
 			// Nor while everybody is on the way out, or stock bandages the team.
-			if (where == DedicatedCoopMapMerc::Fighting || where == DedicatedCoopMapMerc::Others ||
+			if (where == DedicatedCoopMapMerc::Fighting ||
 				(where == DedicatedCoopMapMerc::Here && DedicatedCoopSectorExitBusy()))
 				return assigned(DedicatedCoopAssignmentCode::WorldLoaded);
 			const bool here = where == DedicatedCoopMapMerc::Here && merc->roster().inSector();
