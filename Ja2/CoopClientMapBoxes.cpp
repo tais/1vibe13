@@ -108,8 +108,9 @@ Standing Now() noexcept
 {
 	if (Place == CoopClientBoxPlace::None) return {};
 	if (Told.box()) return {Kind::Told, Told.box()->number};
-	if (Place != CoopClientBoxPlace::Map) return {};
+	if (Place == CoopClientBoxPlace::MapInBattle) return {};
 	if (HaveGear && !GearAnswered.down(Gear.question)) return {Kind::Gear, Gear.question};
+	if (Place != CoopClientBoxPlace::Map) return {};
 	if (HaveUpdate && !UpdateAnswered.down(Update.number)) return {Kind::Update, Update.number};
 	return {};
 }

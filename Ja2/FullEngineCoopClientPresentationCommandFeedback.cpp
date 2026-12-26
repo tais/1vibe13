@@ -77,6 +77,7 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::HandItemNoBuilding:
 		case ReceiptReason::NoRoom:
 		case ReceiptReason::WrongAmmunition:
+		case ReceiptReason::NoSightToTalk:
 			return true;
 	}
 	return false;
@@ -276,6 +277,7 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::HandItemNoBuilding: return "no building with enemies around";
 		case ReceiptReason::NoRoom: return "no room for it";
 		case ReceiptReason::WrongAmmunition: return "wrong ammunition";
+		case ReceiptReason::NoSightToTalk: return "out of sight";
 	}
 	return nullptr;
 }
@@ -400,6 +402,7 @@ bool ActionableRefusal(
 		case ReceiptReason::HandItemNoBuilding:
 		case ReceiptReason::NoRoom:
 		case ReceiptReason::WrongAmmunition:
+		case ReceiptReason::NoSightToTalk:
 			return receipt.status == ReceiptStatus::Rejected;
 		case ReceiptReason::NativeAttackInterrupted:
 			return receipt.status == ReceiptStatus::Cancelled;
@@ -462,6 +465,7 @@ FullEngineCoopClientReceiptStockLine StockLine(ReceiptReason reason) noexcept
 		case ReceiptReason::NoRoomToFire: return Line::NoRoomToFire;
 		case ReceiptReason::NoRoom: return Line::NoRoom;
 		case ReceiptReason::WrongAmmunition: return Line::WrongAmmunition;
+		case ReceiptReason::NoSightToTalk: return Line::NoSightToTalk;
 		case ReceiptReason::HandItemNothingThere: return Line::HandItemNothingThere;
 		case ReceiptReason::HandItemRefused: return Line::HandItemRefused;
 		case ReceiptReason::HandItemBroken: return Line::HandItemBroken;

@@ -425,7 +425,14 @@ def main(argv=None):
         for _ in range(20):
             previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
             click(probe, guard, deadline, *point, "LEFT")
-            opened = wait_receipt(probes, guard, deadline, owner, previous)
+            try:
+                opened = wait_receipt(probes, guard, deadline, owner, previous, within=4)
+            except SmokeFailure:
+                # As in stock a click while the merc talks only ends their line.
+                if _states(probes, deadline, guard)[owner].get("outstanding"):
+                    raise
+                refused.append("no order")
+                continue
             if opened.get("status") == 3:
                 break
             if opened.get("status") != 2 or opened.get("reason") not in (12, *TRANSIENT_REASONS):
@@ -437,8 +444,12 @@ def main(argv=None):
             raise SmokeFailure(f"the open door never closed: {refused}")
         evidence["refused_while_busy"] = len(refused)
         wait_door(probes, guard, deadline, seed["door"], False)
-        if door_images(probes, guard, deadline, seed["door"], False) != closed_images:
-            raise SmokeFailure(f"the closed door does not have its first picture again: {evidence['images']}")
+        # It swings shut, picture by picture.
+        until = min(deadline, time.monotonic() + 5)
+        while (now := door_images(probes, guard, deadline, seed["door"], False)) != closed_images:
+            if time.monotonic() > until:
+                raise SmokeFailure(f"the closed door shows {now}, not its first picture again: {evidence['images']}")
+            time.sleep(0.2)
         evidence["closed"] = opened
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)

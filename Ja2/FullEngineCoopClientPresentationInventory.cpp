@@ -192,8 +192,8 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 		(model.inspectedSlot < model.slotCount && model.slots[model.inspectedSlot].item != 0 &&
 		 (model.newInventory || OldSlotVisible(model.inspectedSlot)));
 }
-// The merc's own panel has stock's Talk button; the client's give and pickup
-// modes use its place for their hints.
+// The merc's own panel has stock's Talk and Mute buttons; the client's give and pickup
+// modes use their place for their hints.
 bool OffersTalk(const FullEngineCoopClientPresentationInventoryModel& model) noexcept
 {
 	return !model.pickupOpen && !model.transferSource.valid();
@@ -206,7 +206,8 @@ bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) 
 		!SameRect(expected.panel, layout.panel) || !SameRect(expected.covered, layout.covered) ||
 		!SameRect(expected.title, layout.title) || !SameRect(expected.instructions, layout.instructions) ||
 		!SameRect(expected.detail, layout.detail) || !SameRect(expected.body, layout.body) ||
-		!SameRect(expected.money, layout.money) || !SameRect(expected.talk, layout.talk)) return false;
+		!SameRect(expected.money, layout.money) || !SameRect(expected.talk, layout.talk) ||
+		!SameRect(expected.mute, layout.mute)) return false;
 	for (std::size_t i = 0; i < layout.slots.size(); ++i)
 		if (!SameRect(expected.slots[i], layout.slots[i])) return false;
 	return true;
@@ -252,6 +253,7 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	candidate.pickupOpen = controls.pickupOpen;
 	candidate.groundItem = controls.groundItem;
 	candidate.talkCursor = controls.talkCursor;
+	candidate.muted = controls.muted;
 	candidate.heldCount = controls.heldCount;
 	if (controls.pickupOpen)
 	{
@@ -329,6 +331,13 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 		result.talk = {x + talkX, y + talkY, x + talkX + 21, y + talkY + 21};
 		if (!Contains(result.panel, result.talk)) return false;
 	}
+	// Stock's Mute button (SM_MUTEB_X/Y): NIV 8, 98; OIV 91, 108.
+	{
+		const std::int32_t muteX = newInventory ? 8 : 91;
+		const std::int32_t muteY = newInventory ? 98 : 108;
+		result.mute = {x + muteX, y + muteY, x + muteX + 21, y + muteY + 21};
+		if (!Contains(result.panel, result.mute)) return false;
+	}
 	const auto& positions = nativePanelWidth == 640 ? New640 :
 		nativePanelWidth == 800 ? New800 : New1024;
 	for (std::size_t slot = 0; slot < result.slots.size(); ++slot)
@@ -393,8 +402,9 @@ HitTestFullEngineCoopClientPresentationInventory(
 	result.body = Contains(layout.body, x, y);
 	result.money = Contains(layout.money, x, y);
 	// Stock's panel buttons are off while an item hangs on the cursor.
-	result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&
-		Contains(layout.talk, x, y);
+	const bool buttons = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot;
+	result.talk = buttons && Contains(layout.talk, x, y);
+	result.mute = buttons && Contains(layout.mute, x, y);
 	return result;
 }
 
@@ -589,13 +599,14 @@ bool FullEngineCoopClientPresentationInventory::render(
 		(!detail(transferring ? transferSummary : "Click: inspect", Paint::Text) ||
 		!detail(transferring ? "Empty or same" : "!: inspect only", Paint::Unsupported) ||
 		!detail(transferring ? "Esc: cancel" : "Feet: pick up", Paint::Muted))) return false;
-	// Stock's Talk button, frame 6, and 16 while its cursor is up (TALK_IMAGES).
-	if (OffersTalk(model) && !(buttonsLoaded_ &&
-		services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)))
-	{
-		const Paint paint = model.talkCursor ? Paint::Selected : Paint::Border;
-		if (!services_.border(layout.talk, paint, services_.context) || !label("Talk", layout.talk, Paint::Text)) return false;
-	}
+	// Stock's panel buttons, up or pressed, or their word where the picture is missing.
+	const auto button = [&](const Rect& at, bool pressed, std::uint16_t up, std::uint16_t down, const char* word) {
+		if (buttonsLoaded_ && services_.blitPanel(buttonsHandle_, pressed ? down : up, at, services_.context)) return true;
+		return services_.border(at, pressed ? Paint::Selected : Paint::Border, services_.context) && label(word, at, Paint::Text);
+	};
+	// Mute while the merc keeps quiet (MUTE_IMAGES), Talk while its cursor is up (TALK_IMAGES).
+	if (OffersTalk(model) && (!button(layout.mute, model.muted, 5, 15, "Mute") ||
+		!button(layout.talk, model.talkCursor, 6, 16, "Talk"))) return false;
 	for (std::size_t index = 0; index < model.slotCount; ++index)
 	{
 		const Rect& rect = layout.slots[index];

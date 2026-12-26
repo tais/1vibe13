@@ -19,12 +19,13 @@ constexpr std::size_t DedicatedCoopQuestionSaveMaximumAsked = 8;
 constexpr std::size_t DedicatedCoopQuestionSaveMaximumKinds = 32;
 constexpr std::size_t DedicatedCoopQuestionSaveMaximumText = 1024;
 
-// Where the gear of a merc who goes home unasked is to go. A profile outlives the
-// process; a slot and its incarnation do not.
+// Where the gear of a merc who goes home is to go: still asked, or settled while a battle
+// kept them. A profile outlives the process; a slot and its incarnation do not.
 struct DedicatedCoopSavedLeavingMerc
 {
 	std::uint16_t profile = 0;
 	bool rehire = false;
+	std::uint8_t settled = 0; // 0 = not yet, else a DedicatedCoopLeavingGear and 1
 };
 
 struct DedicatedCoopSavedPrisonerPlace
@@ -60,6 +61,7 @@ inline bool ValidDedicatedCoopQuestionSaveState(const DedicatedCoopQuestionSaveS
 	const auto onMap = [](unsigned x, unsigned y) { return x >= 1 && x <= 16 && y >= 1 && y <= 16; };
 	if (state.empty() || state.leaving.size() > DedicatedCoopQuestionSaveMaximumLeaving ||
 		state.prisoners.size() + state.trainings.size() > DedicatedCoopQuestionSaveMaximumAsked) return false;
+	for (const auto& row : state.leaving) if (row.settled > 3) return false;
 	for (const auto& row : state.prisoners)
 	{
 		if (!onMap(row.x, row.y) || row.kept < -1 || row.kept > 255 || row.prisoners.empty() ||
@@ -79,7 +81,7 @@ inline bool EncodeDedicatedCoopQuestionSaveState(const DedicatedCoopQuestionSave
 	CoopSession::CoopBookWriter write;
 	write.u16(DedicatedCoopQuestionSaveVersion);
 	write.u16(static_cast<std::uint16_t>(state.leaving.size()));
-	for (const auto& row : state.leaving) { write.u16(row.profile); write.flag(row.rehire); }
+	for (const auto& row : state.leaving) { write.u16(row.profile); write.flag(row.rehire); write.u8(row.settled); }
 	write.u16(static_cast<std::uint16_t>(state.prisoners.size()));
 	for (const auto& row : state.prisoners)
 	{
@@ -110,8 +112,8 @@ inline bool DecodeDedicatedCoopQuestionSaveState(const std::vector<std::uint8_t>
 	CoopSession::CoopBookReader read(bytes);
 	if (read.u16() != DedicatedCoopQuestionSaveVersion) return false;
 	DedicatedCoopQuestionSaveState state;
-	state.leaving.resize(read.count(3));
-	for (auto& row : state.leaving) { row.profile = read.u16(); row.rehire = read.flag(); }
+	state.leaving.resize(read.count(4));
+	for (auto& row : state.leaving) { row.profile = read.u16(); row.rehire = read.flag(); row.settled = read.u8(); }
 	state.prisoners.resize(read.count(10));
 	for (auto& row : state.prisoners)
 	{

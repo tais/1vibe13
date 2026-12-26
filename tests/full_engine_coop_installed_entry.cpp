@@ -110,6 +110,7 @@
 #include "LightEffects.h"
 #include "lighting.h"
 #include "full_engine_coop_installed_shades.h"
+#include "installed_gallery.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
 #include <array>
@@ -4606,6 +4607,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollAttachSeed();
 	PollBattleSaveDiagnostic();
 	PollAimLandingSeed();
+	if (std::getenv("JA2_INSTALLED_GALLERY")) InstalledGallery::StageFrame(false);
 	if (cohortSeeded && gfProgramIsRunning)
 	{
 		if (!DialogueActive() && DialogueQueueIsEmpty())
