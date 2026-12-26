@@ -391,10 +391,17 @@ void TestNativeAttackInterruptionReceipt()
 		CHECK(EncodeCoopTacticalIntentReceipt(stance, stanceBytes) == CoopTacticalCodecResult::Invalid,
 			"such a refusal never accompanies an applied command");
 	}
+	// A number nobody has: as a rejection, which every known reason but the
+	// interruption may be, so that only the number is wrong.
 	auto invalid = value; invalid.reason = static_cast<CoopTacticalIntentReceiptReason>(29);
+	invalid.status = CoopTacticalIntentReceiptStatus::Rejected; invalid.authoritativeSequence = 0;
 	CHECK(EncodeCoopTacticalIntentReceipt(invalid, bytes) == CoopTacticalCodecResult::Invalid && bytes == canonical,
 		"next unknown receipt reason remains invalid without replacing encoded bytes");
-	auto malformed = canonical; malformed[9] = 29;
+	invalid.reason = CoopTacticalIntentReceiptReason::WrongAmmunition;
+	CoopTacticalIntentReceiptBytes malformed{};
+	CHECK(EncodeCoopTacticalIntentReceipt(invalid, malformed) == CoopTacticalCodecResult::Success && malformed[9] == 28,
+		"the last known reason beside it is valid");
+	malformed[9] = 29;
 	rejectsUnchanged(malformed);
 }
 

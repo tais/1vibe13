@@ -175,6 +175,24 @@ void MarksStandForOnePicture()
 	CHECK(!gpWorldLevelData[EnemyGrid].pObjectHead, "no ring in the enemy's turn");
 	EndCoopClientBattleWorld();
 
+	// Stock's other set of marks, for whoever likes them raised.
+	gGameSettings.fOptions[TOPTION_3D_CURSOR] = TRUE;
+	(void)ShowCoopClientBattlePointer(Walk(7));
+	BeginCoopClientBattleWorld(ours, Merc, false);
+	CHECK(Find(gpWorldLevelData[StepGrid].pTopmostHead, FIRSTPOINTERS13) &&
+		!Find(gpWorldLevelData[StepGrid].pTopmostHead, FIRSTPOINTERS2), "the player's option chooses the marks");
+	EndCoopClientBattleWorld();
+	CoopClientBattlePointer nowhere = Walk(7);
+	nowhere.cursor = CANNOT_MOVE_UICURSOR;
+	nowhere.path = false;
+	(void)ShowCoopClientBattlePointer(nowhere);
+	BeginCoopClientBattleWorld(ours, Merc, false);
+	CHECK(Find(gpWorldLevelData[EndGrid].pTopmostHead, BADMARKER1) &&
+		Find(gpWorldLevelData[EndGrid].pTopmostHead, FIRSTPOINTERS13), "the cross stands in its raised frame");
+	EndCoopClientBattleWorld();
+	CHECK(Marks() == 0, "and those go as well");
+	gGameSettings.fOptions[TOPTION_3D_CURSOR] = FALSE;
+
 	(void)ShowCoopClientBattlePointer(Walk(6));
 	BeginCoopClientBattleWorld(ours, Merc, false);
 	CHECK(Marks() == 0, "the mouse of another world marks nothing");
@@ -277,6 +295,13 @@ void OnlyWhomTheSideSees()
 	RememberDedicatedCoopPointer(player, asked);
 	CHECK(ReadCoopBattlePointer(ServerPage(CoopBattlePointerPage, true), answer) && answer.requestId == 13 &&
 		answer.flags == 0, "nor does the question about the other player's merc");
+
+	// Off the battlefield the answer is over, also for the next battle.
+	CoopBookView away;
+	away.player = player;
+	CoopBookPublisher book;
+	WriteDedicatedCoopBattlePointer(away, book);
+	CHECK(!ReadCoopBattlePointer(ServerPage(CoopBattlePointerPage, true), answer), "an old answer does not come back");
 }
 }
 
