@@ -72,6 +72,7 @@
 
 
 #include "Intro.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedServerOptions.h"
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
@@ -374,6 +375,18 @@ void EmptyDialogueQueue( )
 UINT32 DialogueQueueLength( )
 {
 	return static_cast<UINT32>( ghDialogueQ.size() );
+}
+
+UINT32 DialogueQueueLines( )
+{
+	std::queue<DIALOGUE_Q_STRUCT> rest = ghDialogueQ;
+	UINT32 lines = 0;
+	for ( ; !rest.empty(); rest.pop() )
+	{
+		if ( LegacyFlagsForDialogueEffect( rest.front().specialEvent ) == 0 )
+			++lines;
+	}
+	return lines;
 }
 
 
@@ -1420,7 +1433,7 @@ void HandleDialogue( )
 			pSoldier = FindSoldierByProfileID( QItem.ubCharacterNum, FALSE );
 
 			// if soldier valid...
-			if( pSoldier != NULL )
+			if( pSoldier != NULL && !HoldDedicatedCoopDeparture( pSoldier ) )
 			{
 				// .. remove the fired soldier again
 				StrategicRemoveMerc( pSoldier );

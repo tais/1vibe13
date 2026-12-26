@@ -17,5 +17,7 @@ void WriteDedicatedCoopSpeech(const CoopSession::CoopBookView& view, CoopSession
 CoopSession::CoopBookAnswer RunDedicatedCoopEndLine(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 // Stock's mute button, for a merc this player controls.
 CoopSession::CoopBookAnswer RunDedicatedCoopMuteMerc(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+// The Talk button's cursor on one of the team: they answer with stock's quote about it.
+CoopSession::CoopBookAnswer RunDedicatedCoopTalkToTeammate(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 
 #endif

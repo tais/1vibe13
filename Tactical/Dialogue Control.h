@@ -313,6 +313,8 @@ void EmptyDialogueQueue( );
 // How much is queued, and a cut back to the first `kept` of it: for what one
 // operation queued on top of what somebody else still has to say.
 UINT32 DialogueQueueLength( );
+// Only what somebody will say: every line has an event beside it for each teammate who may react.
+UINT32 DialogueQueueLines( );
 void KeepDialogueQueueHead( UINT32 kept );
 // Forgets every waiting line and event of one place where people talk (DIALOGUE_..._UI):
 // that place is gone, and with it the face that would have said them.

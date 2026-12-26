@@ -63,7 +63,7 @@ UINT32 NoteVoiceElsewhere( const CHAR8* zSoundFile, BOOLEAN fFirst )
 		memcpy( gzVoices[ gubVoices ], zSoundFile, strlen( zSoundFile ) + 1 );
 		++gubVoices;
 		const UINT32 uiDuration = VoiceMilliseconds( zSoundFile );
-		if ( uiDuration ) guiVoicesDuration += uiDuration;
+		if ( uiDuration && guiVoicesDuration + uiDuration <= LongestVoiceMilliseconds ) guiVoicesDuration += uiDuration;
 		else gfVoiceLengthUnknown = TRUE;
 	}
 	return( gfVoiceLengthUnknown ? 0 : guiVoicesDuration );

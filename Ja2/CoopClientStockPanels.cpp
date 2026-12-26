@@ -3,6 +3,7 @@
 #include "CoopClientBook.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientOverheadMap.h"
+#include "CoopClientSpeech.h"
 
 #include "Animation Data.h"
 #include "Assignments.h"
@@ -471,7 +472,12 @@ CoopClientPanelTurn PutTurn(const CoopClientStockPanelsView& view)
 	for (const TacticalActorSnapshot& actor : view.snapshot->actors())
 		if (actor.team == gbPlayerNum)
 			if (TacticalActor* const soldier = SoldierOf(actor.id))
+			{
 				soldier->turnState().moved() = turn.interrupted && !actor.interruptActionEligible ? TRUE : FALSE;
+				// The Mute button stays pressed for who keeps quiet.
+				if (CoopClientMercMuted(actor.id)) soldier->status().flags() |= SOLDIER_MUTE;
+				else soldier->status().flags() &= ~SOLDIER_MUTE;
+			}
 	return turn;
 }
 

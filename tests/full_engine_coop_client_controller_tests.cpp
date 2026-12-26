@@ -3113,6 +3113,20 @@ void TestAttachmentComesOffAndTheRobotIsReloaded()
 	view = fixture.view();
 	controller.synchronize(view);
 	CHECK(controller.inventorySourceSlot() == 17 && controller.inventoryHeldCount() == 2, "the other two stay on the cursor");
+
+	// From afar the merc walks beside the robot first, and the order goes once more there.
+	const auto pocket = fixture.first.slots[17];
+	const auto again = controller.reloadRobotAgain(view, *robot, pocket);
+	const auto* const second = std::get_if<CoopSession::ReloadRobotTacticalIntent>(&again.payload);
+	CHECK(again && again.actor == load.actor && second && second->target == robot->target && second->sourceSlot == 17 &&
+		second->object == robot->object && second->expectedInventoryRevision == 53,
+		"the same magazine, for the inventory as it is by now");
+	auto loaded = pocket;
+	++loaded.count;
+	CHECK(!controller.reloadRobotAgain(view, *robot, loaded) && !controller.reloadRobotAgain(view, *robot, {}),
+		"but no second one when the first has left the pocket");
+	view.outstandingCommandId = 77;
+	CHECK(!controller.reloadRobotAgain(view, *robot, pocket), "nor while another order waits for its answer");
 }
 
 // Stock's pickup menu: what is where, what is chosen, and the pile told again.

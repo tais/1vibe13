@@ -37,6 +37,7 @@
 #include "DedicatedCoopMissionBootstrap.h"
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopAssignments.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
@@ -1474,7 +1475,7 @@ struct DedicatedCoopRuntime::Impl
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
 		view.playerPaused = playerPaused;
-		if (view.strategic)
+		if (view.strategic || view.tactical)
 		{
 			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 			const auto last = ready.begin() + tactical->server.campaignReadyPeers(ready);
@@ -2993,6 +2994,7 @@ struct DedicatedCoopRuntime::Impl
 			lastLampsDiagnostic = nullptr;
 			book.clear();
 			ClearDedicatedCoopMapBoxes();
+			ForgetDedicatedCoopAssignQuestions();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -5008,6 +5010,10 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		if (impl_->campaignStatusLedger.value().phase == CoopSession::CoopCampaignPhase::Tactical) return;
 		impl_->declineNpcQuestion("no sector is played");
 	}
+	// Somebody goes home, as their owner has said what becomes of the gear.
+	if (impl_->worldlessStrategicTimeControl() || (!impl_->worldDraining && (impl_->starterMission == StarterMissionState::Playable ||
+		impl_->starterMission == StarterMissionState::PeacefulTactical)))
+		SettleDedicatedCoopDepartures();
 	// A won sector runs the campaign clock, so a campaign decision that only the
 	// map can make (an arrival or an attack elsewhere, an ended contract) can
 	// come due while it is loaded. It holds the clock and takes everyone back to
@@ -5015,7 +5021,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	// A battle arriving elsewhere is postponed until then (it waits for the map).
 	if (impl_->starterMission == StarterMissionState::PeacefulTactical &&
 		(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0 ||
-		 DedicatedCoopArrivalWaitsForMap()))
+		 DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap()))
 	{
 		StopTimeCompression();
 		PauseGame();
@@ -5297,7 +5303,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// the campaign, while an accepted return to the map waits for quiet, and
 		// during stock auto-bandage (stock pauses it and warps at the end).
 		const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||
-			DedicatedCoopArrivalWaitsForMap() ||
+			DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap() ||
 			DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
 			CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0) ||
 			gTacticalStatus.fAutoBandageMode;
