@@ -204,6 +204,62 @@ void Orders()
 	CHECK(ReadCoopItemUseOrder(WriteCoopItemUseOrder(use).bytes(), useRead) && useRead.from == use.from && useRead.item == 90 &&
 		OnlyWhole<CoopItemUseOrder>(WriteCoopItemUseOrder(use).bytes(), ReadCoopItemUseOrder), "unload or apply");
 
+	CoopItemBoxMapOrder box, boxRead;
+	box.sector = {9, 1, 0};
+	box.merc = wolf;
+	box.from = CoopItemPlace::InSector(71);
+	box.held = CoopItemPlace::InSlot(wolf, 0);
+	box.heldItem = 33;
+	box.change.act = ItemBoxAct::Attach;
+	box.change.place = 2;
+	box.change.item = 90;
+	const auto named = [&](CoopItemBoxMapOrder order) {
+		NameCoopBoxSlots(order.from, order.held, order.heldItem != 0, order.change);
+		return WriteCoopItemBoxMapOrder(order).bytes();
+	};
+	CHECK(ReadCoopItemBoxMapOrder(named(box), boxRead) && boxRead.from == box.from && boxRead.held == box.held && boxRead.heldItem == 33 &&
+		boxRead.change.slot == 1 && boxRead.change.heldSlot == 0 && boxRead.change.place == 2 &&
+		OnlyWhole<CoopItemBoxMapOrder>(named(box), ReadCoopItemBoxMapOrder), "the item box on something in the sector");
+	{
+		CoopItemBoxMapOrder other = box;
+		other.held = CoopItemPlace::InSector(72);
+		CHECK(ReadCoopItemBoxMapOrder(named(other), boxRead) && boxRead.change.slot == 0 && boxRead.change.heldSlot == 1, "with something from there");
+		other.held = other.from;
+		CHECK(!ReadCoopItemBoxMapOrder(named(other), boxRead), "nothing goes into itself");
+		other = box;
+		other.held = CoopItemPlace::InSlot(fox, 0);
+		CHECK(!ReadCoopItemBoxMapOrder(named(other), boxRead), "another merc's pocket is not on this cursor");
+		other = box;
+		other.sector = {};
+		CHECK(!ReadCoopItemBoxMapOrder(named(other), boxRead), "a pile lies in a sector");
+		other = box;
+		NameCoopBoxSlots(other.from, other.held, true, other.change);
+		other.change.slot = 5;
+		CHECK(!ReadCoopItemBoxMapOrder(WriteCoopItemBoxMapOrder(other).bytes(), boxRead), "no slot that is not meant");
+		other = {};
+		other.merc = wolf;
+		other.from = CoopItemPlace::OnMerc(wolf);
+		other.change.act = ItemBoxAct::KeysOff;
+		other.change.place = 3;
+		other.change.item = 8;
+		other.change.choice = 1;
+		CHECK(ReadCoopItemBoxMapOrder(named(other), boxRead) && boxRead.change.slot == NoItemBoxSlot, "a key off the ring");
+		other.from = CoopItemPlace::InSlot(wolf, 2);
+		CHECK(!ReadCoopItemBoxMapOrder(named(other), boxRead), "which is in no pocket");
+	}
+
+	CoopMoneyOrder money, moneyRead;
+	money.merc = wolf;
+	money.from = CoopItemPlace::InSlot(wolf, 12);
+	money.amount = 1500;
+	CHECK(ReadCoopMoneyOrder(WriteCoopMoneyOrder(money).bytes(), moneyRead) && moneyRead.from == money.from && moneyRead.amount == 1500 &&
+		OnlyWhole<CoopMoneyOrder>(WriteCoopMoneyOrder(money).bytes(), ReadCoopMoneyOrder), "some of the money");
+	money.amount = 0;
+	CHECK(!ReadCoopMoneyOrder(WriteCoopMoneyOrder(money).bytes(), moneyRead), "nothing is no amount");
+	money.amount = 5;
+	money.from = CoopItemPlace::InSector(8);
+	CHECK(!ReadCoopMoneyOrder(WriteCoopMoneyOrder(money).bytes(), moneyRead), "a pile lies in a sector here, too");
+
 	CoopAllItemsOrder many, manyRead;
 	many.sector = {9, 1, 0};
 	many.merc = fox;

@@ -40,6 +40,7 @@
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -140,6 +141,7 @@ void MakeItemTable()
 	item(COMBAT_KNIFE, IC_BLADE, 2, L"Knife");
 	item(SILENCER, IC_MISC, 4, L"Silencer");
 	item(DEFAULT_BPACK, IC_LBEGEAR, 0, L"Backpack");
+	item(MONEY, IC_MONEY, 1, L"Money");
 	Item[SW38].ubClassIndex = 1;
 	Item[SW38].usPrice = 300;
 	Item[FIRSTAIDKIT].usPrice = 100;
@@ -631,6 +633,75 @@ void TestHandsAndGun(Player& one, TacticalActor& fox)
 	one.view.strategic = true;
 }
 
+// Stock's item box, open on something in the sector.
+void TestBox(Player& one, Player& two, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	Strip(fox);
+	WORLDITEM gun = Lying(SW38, 1, 70);
+	gun.object[0]->data.gun.ubGunShotsLeft = 4;
+	gun.object[0]->data.gun.usGunAmmoItem = CLIP38_6;
+	WORLDITEM loaders = Lying(CLIP38_6, 1, 100);
+	loaders.object[0]->data.ubShotsLeft = 6;
+	WORLDITEM purse = Lying(MONEY, 1, 100);
+	purse.object[0]->data.money.uiMoneyAmount = 5000;
+	Fill({gun, loaders, purse});
+	Open(one, Drassen);
+	Open(two, Drassen);
+	MakeObject(fox.inventory()[HANDPOS], COMBAT_KNIFE, 1, 60);
+
+	CoopItemBoxMapOrder box;
+	box.sector = Drassen;
+	box.merc = id;
+	box.from = CoopItemPlace::InSector(one.handle(SW38));
+	box.change.act = ItemBoxAct::Ammunition;
+	box.change.item = SW38;
+	box.change.there = 4;
+	const auto send = [&](Player& player) {
+		CoopItemBoxMapOrder order = box;
+		NameCoopBoxSlots(order.from, order.held, order.heldItem != 0, order.change);
+		return ChangeDedicatedCoopMapItem(player.view, Wire(CoopMapInventoryOrder::Box, WriteCoopItemBoxMapOrder(order)));
+	};
+	CHECK(send(two).outcome == Outcome::Refused, "a team mate has nothing to say to this merc");
+	const std::uint32_t before = one.handle(SW38);
+	CoopBookAnswer answer = send(one);
+	CoopHeldItem held;
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Slot &&
+		held.place.slot != HANDPOS && fox.inventory()[held.place.slot].usItem == CLIP38_6 &&
+		fox.inventory()[held.place.slot][0]->data.ubShotsLeft == 4, "the rounds of a gun on the ground come onto the cursor");
+	CHECK(fox.inventory()[HANDPOS].usItem == COMBAT_KNIFE && one.handle(SW38) == before && one.find(SW38)->item.units.front().rounds == 0,
+		"the gun is where it was, and so is what the merc had in hand");
+	CHECK(send(one).outcome == Outcome::Stale, "they are out once");
+
+	// A full speed loader from beside it.
+	box.change.there = 0;
+	box.held = CoopItemPlace::InSector(one.handle(CLIP38_6));
+	box.heldItem = CLIP38_6;
+	answer = send(one);
+	CHECK(answer.outcome == Outcome::Applied && one.find(SW38) && one.find(SW38)->item.units.front().rounds == 6 && one.number(CLIP38_6) == 0 &&
+		!answer.detail, "and that goes in; nothing is left on the cursor");
+	CHECK(fox.inventory()[HANDPOS].usItem == COMBAT_KNIFE && !fox.inventory()[SECONDHANDPOS].exists() && !fox.inventory()[HEAD1POS].exists(),
+		"the merc's own things stay out of it");
+	CHECK(send(one).outcome == Outcome::Stale, "the loader is gone");
+
+	CoopMoneyOrder money;
+	money.sector = Drassen;
+	money.merc = id;
+	money.from = CoopItemPlace::InSector(one.handle(MONEY));
+	money.amount = 1500;
+	const auto take = [&] { return SplitDedicatedCoopMapMoney(one.view, Wire(CoopMapInventoryOrder::Money, WriteCoopMoneyOrder(money))); };
+	answer = take();
+	one.look();
+	std::vector<std::uint32_t> purses;
+	for (const CoopPoolItem& place : one.items) if (place.item.item == MONEY) purses.push_back(place.item.units.front().amount);
+	std::sort(purses.begin(), purses.end());
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Sector &&
+		purses == std::vector<std::uint32_t>{1500, 3500}, "some of the money is on the cursor, none is lost");
+	money.amount = 3500;
+	CHECK(take().outcome == Outcome::Stale, "all of it is an ordinary click");
+	Strip(fox);
+}
+
 void TestManyPages(Player& one, Player& two, TacticalActor& fox)
 {
 	Strip(fox);
@@ -708,6 +779,7 @@ int main()
 		TestRoad(*one, fox, raven);
 		raven.deployment().setSector(10, 1, 0);
 		TestHandsAndGun(*one, fox);
+		TestBox(*one, *two, fox);
 		TestManyPages(*one, *two, fox);
 		Fill({});
 

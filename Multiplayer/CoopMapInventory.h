@@ -4,9 +4,11 @@
 #include "CoopBook.h"
 #include "CoopItemRecord.h"
 
+#include <Engine/Adapters/JA2/ItemBoxOrder.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -35,6 +37,8 @@ inline constexpr std::uint16_t Hands = CoopBookOrderKind(CoopBookChapter::MapInv
 inline constexpr std::uint16_t Unload = CoopBookOrderKind(CoopBookChapter::MapInventory, 8);
 inline constexpr std::uint16_t All = CoopBookOrderKind(CoopBookChapter::MapInventory, 9);
 inline constexpr std::uint16_t Apply = CoopBookOrderKind(CoopBookChapter::MapInventory, 10);
+inline constexpr std::uint16_t Box = CoopBookOrderKind(CoopBookChapter::MapInventory, 11);
+inline constexpr std::uint16_t Money = CoopBookOrderKind(CoopBookChapter::MapInventory, 12);
 }
 
 inline constexpr std::uint8_t CoopPoolHeadPage = 0;
@@ -365,6 +369,37 @@ struct CoopItemUseOrder
 	std::uint8_t count = 0;      // of a consumable: how many the cursor holds
 };
 
+// What a player does in stock's item box or on the key ring (ItemBoxOrder.h), which may be
+// open on something in the sector as well, with something from there on the cursor. The
+// slots in `change` then only stand for it; the server lends it one of the merc's.
+struct CoopItemBoxMapOrder
+{
+	CoopPoolSector sector;
+	TacticalEntityId merc;       // whose skills count, and whose slots the places name
+	CoopItemPlace from;          // the item in the box; the merc for the key ring
+	CoopItemPlace held;          // the cursor's, when it goes in
+	std::uint16_t heldItem = 0;  // 0: nothing is held
+	ItemBoxOrder change;
+};
+constexpr std::uint8_t CoopBoxStandIn(std::uint8_t other) noexcept { return other == 0 ? std::uint8_t{1} : std::uint8_t{0}; }
+// The slots as `change` has to name them.
+constexpr void NameCoopBoxSlots(const CoopItemPlace& from, const CoopItemPlace& held, bool holds, ItemBoxOrder& change) noexcept
+{
+	const bool heldSlot = holds && held.kind == CoopItemPlaceKind::Slot;
+	const std::uint8_t slot = from.kind == CoopItemPlaceKind::Slot ? from.slot : CoopBoxStandIn(heldSlot ? held.slot : NoItemBoxSlot);
+	change.slot = IsItemBoxKeyAct(change.act) ? NoItemBoxSlot : slot;
+	change.heldSlot = !holds ? NoItemBoxSlot : heldSlot ? held.slot : CoopBoxStandIn(slot);
+}
+
+// Some of the money in one place, by stock's money box.
+struct CoopMoneyOrder
+{
+	CoopPoolSector sector;
+	TacticalEntityId merc;
+	CoopItemPlace from;
+	std::uint32_t amount = 0;
+};
+
 // Stock's E, Alt+E, W and Ctrl+E.
 enum class CoopAllItems : std::uint8_t { DropPockets = 0, DropPack, DropAll, TakeAll, Last = TakeAll };
 struct CoopAllItemsOrder
@@ -543,6 +578,70 @@ inline bool ReadCoopItemUseOrder(const std::vector<std::uint8_t>& bytes, CoopIte
 	order.count = from.u8();
 	if (!from.done() || !order.item || !order.merc.valid() || order.from.kind == CoopItemPlaceKind::Merc ||
 		(order.from.kind == CoopItemPlaceKind::Sector && !order.from.handle) ||
+		(order.sector != CoopPoolSector{} && !ValidCoopPoolSector(order.sector))) return false;
+	output = order;
+	return true;
+}
+
+inline CoopBookWriter WriteCoopItemBoxMapOrder(const CoopItemBoxMapOrder& order)
+{
+	CoopBookWriter to;
+	WriteCoopPoolSector(to, order.sector);
+	WriteCoopInventoryMerc(to, order.merc);
+	WriteCoopItemPlace(to, order.from);
+	to.u16(order.heldItem);
+	if (order.heldItem) WriteCoopItemPlace(to, order.held);
+	for (const std::uint8_t byte : EncodeItemBoxOrder(order.change)) to.u8(byte);
+	return to;
+}
+inline bool ReadCoopItemBoxMapOrder(const std::vector<std::uint8_t>& bytes, CoopItemBoxMapOrder& output)
+{
+	CoopBookReader from(bytes);
+	CoopItemBoxMapOrder order;
+	order.sector = ReadCoopPoolSector(from);
+	order.merc = ReadCoopInventoryMerc(from);
+	if (!ReadCoopItemPlace(from, order.from)) return false;
+	order.heldItem = from.u16();
+	const bool holds = order.heldItem != 0;
+	if (holds && !ReadCoopItemPlace(from, order.held)) return false;
+	std::array<std::uint8_t, ItemBoxOrderBytes> change{};
+	for (std::uint8_t& byte : change) byte = from.u8();
+	if (!from.done() || !DecodeItemBoxOrder(change, order.change) || !order.merc.valid() ||
+		(order.sector != CoopPoolSector{} && !ValidCoopPoolSector(order.sector))) return false;
+	const auto placed = [&](const CoopItemPlace& place) {
+		return place.kind == CoopItemPlaceKind::Sector ? place.handle != 0 && order.sector.any()
+			: place.kind == CoopItemPlaceKind::Slot && place.merc == order.merc;
+	};
+	const bool ring = IsItemBoxKeyAct(order.change.act);
+	if (ring ? order.from != CoopItemPlace::OnMerc(order.merc) : !placed(order.from)) return false;
+	if (holds && (!placed(order.held) || order.held == order.from)) return false;
+	ItemBoxOrder named = order.change;
+	NameCoopBoxSlots(order.from, order.held, holds, named);
+	if (named != order.change) return false;
+	output = order;
+	return true;
+}
+
+inline CoopBookWriter WriteCoopMoneyOrder(const CoopMoneyOrder& order)
+{
+	CoopBookWriter to;
+	WriteCoopPoolSector(to, order.sector);
+	WriteCoopInventoryMerc(to, order.merc);
+	WriteCoopItemPlace(to, order.from);
+	to.u32(order.amount);
+	return to;
+}
+inline bool ReadCoopMoneyOrder(const std::vector<std::uint8_t>& bytes, CoopMoneyOrder& output)
+{
+	CoopBookReader from(bytes);
+	CoopMoneyOrder order;
+	order.sector = ReadCoopPoolSector(from);
+	order.merc = ReadCoopInventoryMerc(from);
+	if (!ReadCoopItemPlace(from, order.from)) return false;
+	order.amount = from.u32();
+	if (!from.done() || !order.merc.valid() || !order.amount || order.from.kind == CoopItemPlaceKind::Merc ||
+		(order.from.kind == CoopItemPlaceKind::Slot && order.from.merc != order.merc) ||
+		(order.from.kind == CoopItemPlaceKind::Sector && (!order.from.handle || !order.sector.any())) ||
 		(order.sector != CoopPoolSector{} && !ValidCoopPoolSector(order.sector))) return false;
 	output = order;
 	return true;

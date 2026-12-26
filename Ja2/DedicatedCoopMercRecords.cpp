@@ -355,7 +355,7 @@ void WriteDedicatedCoopMercSheets(const CoopSession::CoopBookView& view, CoopSes
 {
 	if (!view.tactical && !view.strategic) return;
 	ForTeam(view, [&](TacticalActor& merc, std::uint8_t place, bool full, bool here) {
-		// The map's character panel shows everybody of the team, as in stock; the packs stay the owner's.
+		// The map's character panel shows everybody of the team, as in stock.
 		(void)book.write(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, full || view.strategic, here)));
 	}, [&](std::uint8_t place) { (void)book.write(CoopBookChapter::MercSheets, place, {}); });
 }
@@ -367,7 +367,8 @@ void WriteDedicatedCoopMercItems(const CoopSession::CoopBookView& view, CoopSess
 		return static_cast<std::uint8_t>(place * CoopSession::CoopItemPagesPerMerc + part);
 	};
 	ForTeam(view, [&](TacticalActor& merc, std::uint8_t place, bool full, bool) {
-		const auto pages = WriteCoopMercItems(CaptureCoopMercItems(merc, full), BIGPOCK1POS);
+		// And so does its inventory there; only the owner may take anything out of it.
+		const auto pages = WriteCoopMercItems(CaptureCoopMercItems(merc, full || view.strategic), BIGPOCK1POS);
 		for (unsigned part = 0; part < pages.size(); ++part) (void)book.write(CoopBookChapter::MercItems, page(place, part), pages[part]);
 	}, [&](std::uint8_t place) {
 		for (unsigned part = 0; part < CoopSession::CoopItemPagesPerMerc; ++part)

@@ -12,6 +12,7 @@
 #include "GameSettings.h"
 #include "Handle Items.h"
 #include "Interface Panels.h"
+#include "ItemBoxActions.h"
 #include "Item Types.h"
 #include "Items.h"
 #include "Map Screen Interface.h"
@@ -1408,6 +1409,142 @@ CoopBookAnswer ApplyDedicatedCoopMapItem(const CoopBookView& view, const CoopBoo
 			return NoRoom(wanted.item, *merc);
 		bench.keep();
 		if (pile != Bench::Nowhere && !detail && bench.handles[pile]) detail = CoopHeldAtHandle(bench.handles[pile]);
+		pockets.keep();
+		return Done(detail);
+	});
+}
+
+CoopBookAnswer ChangeDedicatedCoopMapItem(const CoopBookView& view, const CoopBookOrder& order)
+{
+	return Guarded("item box", [&]() -> CoopBookAnswer {
+		CoopItemBoxMapOrder wanted;
+		if (!ReadCoopItemBoxMapOrder(order.bytes, wanted) || wanted.heldItem >= MAXITEMS || wanted.change.item >= MAXITEMS)
+			return Say(CoopBookOutcome::Invalid);
+		if (!MayWork(view)) return Say(CoopBookOutcome::NotNow);
+		const bool holds = wanted.heldItem != 0;
+		const bool boxedThere = wanted.from.kind == CoopItemPlaceKind::Sector, heldThere = holds && wanted.held.kind == CoopItemPlaceKind::Sector;
+		CoopBookAnswer answer;
+		TacticalActor* merc = Merc(wanted.merc);
+		if (boxedThere || heldThere)
+		{
+			if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);
+			if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;
+		}
+		else if (!merc || !Obeys(view, wanted.merc)) return No(pMapInventoryErrorString[Words::PoolNotThatMerc]);
+		if (!Accessible(*merc)) return No(pMapInventoryErrorString[Words::PoolNotThatMerc]);
+		if (!CanPlayerUseSectorInventory(merc)) return No(pMapInventoryErrorString[Words::PoolBattleTake]);
+		SoldierInventory& slots = merc->inventory();
+		if (slots.size() != NUM_INV_SLOTS) return Say(CoopBookOutcome::NotNow);
+		if (holds && !heldThere && (!slots[wanted.held.slot].exists() || slots[wanted.held.slot].usItem != wanted.heldItem))
+			return Say(CoopBookOutcome::Stale);
+
+		const DedicatedCoopBoxCapture box;
+		const CoopPoolSector place = boxedThere || heldThere ? wanted.sector : SectorOf(*merc);
+		Pockets pockets;
+		Bench bench(place, merc);
+		pockets.remember(*merc);
+
+		// Stock's functions work on what a merc carries. What lies in the sector is in one of
+		// the merc's hands meanwhile, and what they had there lies in its place.
+		ItemBoxOrder change = wanted.change;
+		std::size_t boxedPile = Bench::Nowhere, heldPile = Bench::Nowhere;
+		const auto lend = [&](const CoopItemPlace& there, std::size_t& pile, std::uint8_t& slot) {
+			pile = bench.find(there.handle);
+			const std::uint16_t item = pile == Bench::Nowhere ? wanted.change.item : bench.list()[pile].object.usItem;
+			pile = PileOf(bench, there.handle, item, true, answer);
+			if (pile == Bench::Nowhere) return false;
+			for (const int hand : {static_cast<int>(HANDPOS), static_cast<int>(SECONDHANDPOS), static_cast<int>(HEAD1POS)})
+				if (hand != change.slot && hand != change.heldSlot) { slot = static_cast<std::uint8_t>(hand); break; }
+			std::swap(slots[slot], bench.list()[pile].object);
+			return true;
+		};
+		if (boxedThere) change.slot = NoItemBoxSlot;
+		if (heldThere) change.heldSlot = NoItemBoxSlot;
+		if (boxedThere && !lend(wanted.from, boxedPile, change.slot)) return answer;
+		if (heldThere)
+		{
+			if (!lend(wanted.held, heldPile, change.heldSlot)) return answer;
+			if (slots[change.heldSlot].usItem != wanted.heldItem) return Say(CoopBookOutcome::Stale);
+		}
+
+		const SoldierInventory before = slots;
+		switch (DoItemBoxOrderOnMap(*merc, change))
+		{
+		case DedicatedCoopItemAnswer::Ready: break;
+		case DedicatedCoopItemAnswer::NotNow: return Told(box, Say(CoopBookOutcome::Stale));
+		case DedicatedCoopItemAnswer::NoRoom: return Told(box, NoRoom(holds ? wanted.heldItem : wanted.change.item, *merc));
+		default: return Told(box, No(TacticalStr[Words::TacticalNotPossible]));
+		}
+
+		// What hangs on stock's cursor now: what is left of the held things or came off for
+		// them, else what the merc has in a pocket since.
+		std::uint32_t detail = 0;
+		bool heldStays = false;
+		if (holds)
+		{
+			const OBJECTTYPE& rest = slots[change.heldSlot];
+			heldStays = rest.exists() && (change.heldObject == AnyItemBoxObject || rest.usItem != wanted.heldItem);
+			if (heldStays && !heldThere) detail = CoopHeldAtSlot(change.heldSlot);
+		}
+		if (!heldStays && (change.act == ItemBoxAct::Attach || change.act == ItemBoxAct::Detach ||
+			change.act == ItemBoxAct::Ammunition || change.act == ItemBoxAct::KeysOff))
+			for (std::size_t slot = 0; slot < slots.size() && !detail; ++slot)
+				if (slot != change.slot && slot != change.heldSlot && slots[slot].exists() && !before[slot].exists())
+					detail = CoopHeldAtSlot(static_cast<std::uint8_t>(slot));
+		const bool sameHeld = heldThere && slots[change.heldSlot].usItem == wanted.heldItem;
+		if (heldThere) std::swap(slots[change.heldSlot], bench.list()[heldPile].object);
+		if (boxedThere) std::swap(slots[change.slot], bench.list()[boxedPile].object);
+		if (heldThere && !sameHeld) bench.handles[heldPile] = 0;
+		if (boxedThere || heldThere) ApplyEquipmentBonuses(merc);
+		if (bench.overflowed()) return NoRoom(holds ? wanted.heldItem : wanted.change.item, *merc);
+		bench.keep();
+		if (heldThere && heldStays && bench.handles[heldPile]) detail = CoopHeldAtHandle(bench.handles[heldPile]);
+		pockets.keep();
+		return Done(detail);
+	});
+}
+
+CoopBookAnswer SplitDedicatedCoopMapMoney(const CoopBookView& view, const CoopBookOrder& order)
+{
+	return Guarded("money", [&]() -> CoopBookAnswer {
+		CoopMoneyOrder wanted;
+		if (!ReadCoopMoneyOrder(order.bytes, wanted)) return Say(CoopBookOutcome::Invalid);
+		if (!MayWork(view)) return Say(CoopBookOutcome::NotNow);
+		const bool fromSector = wanted.from.kind == CoopItemPlaceKind::Sector;
+		CoopBookAnswer answer;
+		TacticalActor* merc = Merc(wanted.merc);
+		if (fromSector)
+		{
+			if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);
+			if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;
+		}
+		else if (!merc || !Obeys(view, wanted.merc) || !Accessible(*merc)) return No(pMapInventoryErrorString[Words::PoolNotThatMerc]);
+		if (!fromSector && wanted.from.slot >= merc->inventory().size()) return Say(CoopBookOutcome::Invalid);
+		const CoopPoolSector place = fromSector ? wanted.sector : SectorOf(*merc);
+		Pockets pockets;
+		Bench bench(place, merc);
+		pockets.remember(*merc);
+		const std::size_t at = fromSector ? PileOf(bench, wanted.from.handle, MONEY, true, answer) : Bench::Nowhere;
+		if (fromSector && at == Bench::Nowhere) return answer;
+		OBJECTTYPE& money = fromSector ? bench.list()[at].object : merc->inventory()[wanted.from.slot];
+		// All of it is an ordinary click.
+		if (!money.exists() || money.usItem != MONEY || money.ubNumberOfObjects != 1 ||
+			money[0]->data.money.uiMoneyAmount <= wanted.amount) return Say(CoopBookOutcome::Stale);
+		OBJECTTYPE some;
+		if (!CreateMoney(wanted.amount, &some)) return No();
+		money[0]->data.money.uiMoneyAmount -= wanted.amount;
+		std::size_t pile = Bench::Nowhere;
+		std::uint32_t detail = 0;
+		const int slot = fromSector ? -1 : PocketFor(*merc, some);
+		if (slot >= 0)
+		{
+			std::swap(merc->inventory()[slot], some);
+			detail = CoopHeldAtSlot(static_cast<std::uint8_t>(slot));
+		}
+		else if (bench.any() && LooksInto(view, place)) pile = bench.putDown(some);
+		else return NoRoom(MONEY, *merc);
+		bench.keep();
+		if (pile != Bench::Nowhere && bench.handles[pile]) detail = CoopHeldAtHandle(bench.handles[pile]);
 		pockets.keep();
 		return Done(detail);
 	});
