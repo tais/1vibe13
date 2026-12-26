@@ -86,6 +86,12 @@ void RenderCoopClientRadar(const TacticalWorldSnapshot& snapshot) noexcept
 {
 	try
 	{
+		// Stock's squad list takes the place of the radar until a squad is chosen.
+		if (CoopClientSquadListShown())
+		{
+			RenderCoopClientSquadList();
+			return;
+		}
 		LoadPicture(snapshot.sector().mapAssetKey);
 		(void)RenderRadarScreenForStaticPresentation(static_cast<INT16>(Left()), static_cast<INT16>(Top()),
 			CoopClientRadarNight(CoopClientNight(), snapshot.sector().z) ? TRUE : FALSE,
@@ -96,7 +102,7 @@ void RenderCoopClientRadar(const TacticalWorldSnapshot& snapshot) noexcept
 
 bool CoopClientRadarAt(std::int32_t x, std::int32_t y) noexcept
 {
-	return x >= Left() && x < Left() + RADAR_WINDOW_WIDTH && y >= Top() && y < Top() + RADAR_WINDOW_HEIGHT;
+	return !CoopClientSquadListShown() && x >= Left() && x < Left() + RADAR_WINDOW_WIDTH && y >= Top() && y < Top() + RADAR_WINDOW_HEIGHT;
 }
 
 bool CoopClientNight() noexcept

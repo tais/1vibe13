@@ -644,8 +644,7 @@ bool Input(const InputAtom& event, const CoopClientSquadView& view)
 				event.usParam == RIGHTARROW)) return true;
 			if (event.usParam == PAUSE)
 			{
-				pauseWanted = true;
-				pauseWantedAt = FullEngineCoopClientMessageClock();
+				AskCoopClientPause();
 				return true;
 			}
 			return view.keys && view.snapshot && Keys(event, view);
@@ -763,6 +762,12 @@ bool CoopClientGamePaused() noexcept
 		return PausePage(pause) && pause.paused;
 	}
 	catch (...) { return false; }
+}
+
+void AskCoopClientPause() noexcept
+{
+	pauseWanted = true;
+	pauseWantedAt = FullEngineCoopClientMessageClock();
 }
 
 void HandleCoopClientPausedInput() noexcept

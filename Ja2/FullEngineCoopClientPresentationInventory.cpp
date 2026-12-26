@@ -2,14 +2,10 @@
 
 #include <Multiplayer/CoopInventoryProtocol.h>
 
-#include <algorithm>
-#include <cstdio>
-#include <cstring>
 
 namespace
 {
 using Rect = FullEngineCoopClientPassiveUiRect;
-using Paint = FullEngineCoopClientInventoryPaint;
 using Kind = FullEngineCoopClientInventorySlotKind;
 using StatusKind = FullEngineCoopClientInventoryStatusKind;
 struct Point { std::int16_t x, y; };
@@ -81,10 +77,6 @@ bool SwapSlot(std::size_t slot) noexcept
 	// Everything a merc wears, holds or carries.
 	return slot < 55;
 }
-bool TransferSlot(std::size_t slot) noexcept
-{
-	return slot == 5 || slot == 6 || (slot >= 14 && slot < 55);
-}
 bool ValidStatus(const FullEngineCoopClientInventorySlotModel& slot) noexcept
 {
 	if (slot.kind != Kind::Ordinary && slot.statusKind != StatusKind::Unknown)
@@ -137,17 +129,14 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 {
 	if (!model.actor.valid() || model.worldGeneration == 0 ||
 		model.inventoryRevision == 0 || model.slotCount <= 6 ||
-		model.slotCount > model.slots.size() ||
-		!IsCanonicalTacticalDisplayName(model.actorName) ||
-		!IsCanonicalTacticalDisplayName(model.transferSourceName) || model.notice.back() != 0) return false;
+		model.slotCount > model.slots.size()) return false;
 	if (model.transferSource.valid())
 	{
 		if (model.transferSource == model.actor || !model.transferItem || !model.transferCount ||
 			model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
 			model.inspectedSlot != FullEngineCoopClientInventoryNoSlot) return false;
 	}
-	else if (model.transferSource != TacticalEntityId{} || model.transferItem || model.transferCount ||
-		model.transferSourceName != decltype(model.transferSourceName){}) return false;
+	else if (model.transferSource != TacticalEntityId{} || model.transferItem || model.transferCount) return false;
 	if (!ValidStatus(model.groundItemSummary)) return false;
 	if (model.pickupOpen)
 	{
@@ -192,31 +181,16 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 		(model.inspectedSlot < model.slotCount && model.slots[model.inspectedSlot].item != 0 &&
 		 (model.newInventory || OldSlotVisible(model.inspectedSlot)));
 }
-// The merc's own panel has stock's Talk button; the client's give and pickup
-// modes use its place for their hints.
-bool OffersTalk(const FullEngineCoopClientPresentationInventoryModel& model) noexcept
-{
-	return !model.pickupOpen && !model.transferSource.valid();
-}
 bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept
 {
 	FullEngineCoopClientPresentationInventoryLayout expected;
 	if (!BuildFullEngineCoopClientPresentationInventoryLayout(layout.covered.right,
 		layout.covered.bottom, layout.panelWidth, layout.newInventory, expected) ||
 		!SameRect(expected.panel, layout.panel) || !SameRect(expected.covered, layout.covered) ||
-		!SameRect(expected.title, layout.title) || !SameRect(expected.instructions, layout.instructions) ||
-		!SameRect(expected.detail, layout.detail) || !SameRect(expected.body, layout.body) ||
-		!SameRect(expected.money, layout.money) || !SameRect(expected.talk, layout.talk)) return false;
+		!SameRect(expected.body, layout.body) || !SameRect(expected.money, layout.money)) return false;
 	for (std::size_t i = 0; i < layout.slots.size(); ++i)
 		if (!SameRect(expected.slots[i], layout.slots[i])) return false;
 	return true;
-}
-std::array<std::uint16_t, 160> Ascii(const char* value) noexcept
-{
-	std::array<std::uint16_t, 160> result{};
-	for (std::size_t i = 0; i + 1 < result.size() && value[i]; ++i)
-		result[i] = static_cast<unsigned char>(value[i]);
-	return result;
 }
 }
 
@@ -239,7 +213,6 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	candidate.actor = owner.actor;
 	candidate.worldGeneration = owner.worldGeneration;
 	candidate.inventoryRevision = owner.inventoryRevision;
-	candidate.actorName = actor->presentation.displayNameUtf16;
 	candidate.slotCount = owner.slots.size();
 	candidate.selectedSourceSlot = controls.selectedSourceSlot;
 	candidate.inspectedSlot = controls.inspectedSlot;
@@ -248,10 +221,8 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	candidate.transferSource = controls.transferSource;
 	candidate.transferItem = controls.transferItem;
 	candidate.transferCount = controls.transferCount;
-	candidate.notice = controls.notice;
 	candidate.pickupOpen = controls.pickupOpen;
 	candidate.groundItem = controls.groundItem;
-	candidate.talkCursor = controls.talkCursor;
 	candidate.heldCount = controls.heldCount;
 	if (controls.pickupOpen)
 	{
@@ -278,7 +249,6 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	{
 		const auto* source = world.find(controls.transferSource);
 		if (!source || !source->active || !source->inSector || source->team != actor->team) return false;
-		candidate.transferSourceName = source->presentation.displayNameUtf16;
 	}
 	for (std::size_t index = 0; index < owner.slots.size(); ++index)
 	{
@@ -303,10 +273,7 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 	const std::int32_t x = (screenWidth - nativePanelWidth) / 2;
 	const std::int32_t y = screenHeight - (newInventory ? 200 : 140);
 	result.panel = {x, y, x + nativePanelWidth, screenHeight};
-	result.covered = {0, y - 32, screenWidth, screenHeight};
-	result.title = {x + 4, y - 30, x + nativePanelWidth - 4, y - 16};
-	result.instructions = {x + 4, y - 15, x + nativePanelWidth - 4, y - 1};
-	result.detail = {x + 4, y + 4, x + 115, screenHeight - 4};
+	result.covered = {0, y, screenWidth, screenHeight};
 	// Stock's body region (Interface Panels.cpp: SM_BODYINV_X/Y; Interface
 	// Items.cpp: CAMO_REGION_WIDTH/HEIGHT): NIV 141 (640) or 151, 68; OIV 244, 6.
 	{
@@ -321,13 +288,6 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 		const std::int32_t moneyY = newInventory ? 5 : 105;
 		result.money = {x + moneyX, y + moneyY, x + moneyX + 30, y + moneyY + 22};
 		if (!Contains(result.panel, result.money)) return false;
-	}
-	// Stock's Talk button (Interface Panels.cpp: SM_TALKB_X/Y): NIV 58, 98; OIV 155, 108.
-	{
-		const std::int32_t talkX = newInventory ? 58 : 155;
-		const std::int32_t talkY = newInventory ? 98 : 108;
-		result.talk = {x + talkX, y + talkY, x + talkX + 21, y + talkY + 21};
-		if (!Contains(result.panel, result.talk)) return false;
 	}
 	const auto& positions = nativePanelWidth == 640 ? New640 :
 		nativePanelWidth == 800 ? New800 : New1024;
@@ -365,15 +325,6 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 	return true;
 }
 
-const char* FullEngineCoopClientPresentationInventoryPanelAsset(
-	const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept
-{
-	if (layout.panelWidth == 640) return "INTERFACE\\inventory_bottom_panel.STI";
-	if (layout.panelWidth == 800) return "INTERFACE\\inventory_bottom_panel_800x600.STI";
-	if (layout.panelWidth == 1024) return "INTERFACE\\inventory_bottom_panel_1024x768.STI";
-	return nullptr;
-}
-
 FullEngineCoopClientPresentationInventoryClick
 HitTestFullEngineCoopClientPresentationInventory(
 	const FullEngineCoopClientPresentationInventoryModel& model,
@@ -392,272 +343,5 @@ HitTestFullEngineCoopClientPresentationInventory(
 		}
 	result.body = Contains(layout.body, x, y);
 	result.money = Contains(layout.money, x, y);
-	// Stock's panel buttons are off while an item hangs on the cursor.
-	result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&
-		Contains(layout.talk, x, y);
 	return result;
-}
-
-bool CopyFullEngineCoopClientInventoryDisplayName(
-	const std::uint16_t* source, std::size_t sourceCapacity,
-	std::uint16_t* output, std::size_t outputCapacity) noexcept
-{
-	if (!source || !output || !sourceCapacity || !outputCapacity ||
-		sourceCapacity > 160 || outputCapacity > 160) return false;
-	std::array<std::uint16_t, 160> copy{};
-	std::size_t size = 0;
-	bool terminated = false;
-	for (std::size_t index = 0; index < sourceCapacity; ++index)
-	{
-		const auto unit = source[index];
-		if (unit == 0) { terminated = true; break; }
-		if (unit < 32 || unit == 127 || (unit >= 0xd800 && unit <= 0xdfff)) return false;
-		if (size + 1 < outputCapacity) copy[size++] = unit;
-	}
-	if (!terminated) return false;
-	std::copy_n(copy.data(), outputCapacity, output);
-	return true;
-}
-
-FullEngineCoopClientPresentationInventory::FullEngineCoopClientPresentationInventory(
-	FullEngineCoopClientPresentationInventoryServices services) noexcept : services_(services) {}
-FullEngineCoopClientPresentationInventory::~FullEngineCoopClientPresentationInventory()
-{
-	teardown();
-}
-void FullEngineCoopClientPresentationInventory::teardown() noexcept
-{
-	if (panelLoaded_ && services_.releasePanel)
-		services_.releasePanel(panelHandle_, services_.context);
-	if (buttonsLoaded_ && services_.releasePanel)
-		services_.releasePanel(buttonsHandle_, services_.context);
-	panelLoaded_ = buttonsLoaded_ = false;
-	panelHandle_ = buttonsHandle_ = 0;
-	panelWidth_ = 0;
-}
-
-bool FullEngineCoopClientPresentationInventory::render(
-	const FullEngineCoopClientPresentationInventoryModel& model,
-	const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept
-{
-	if (!ValidModel(model) || !ValidLayout(layout) || model.newInventory != layout.newInventory ||
-		!services_.loadPanel || !services_.releasePanel || !services_.blitPanel ||
-		!services_.fill || !services_.border || !services_.text || !services_.item || !services_.itemName)
-	{ teardown(); return false; }
-	if (panelWidth_ != layout.panelWidth)
-	{
-		teardown();
-		panelWidth_ = layout.panelWidth;
-		panelLoaded_ = services_.loadPanel(
-			FullEngineCoopClientPresentationInventoryPanelAsset(layout), panelHandle_, services_.context);
-		buttonsLoaded_ = services_.loadPanel("INTERFACE\\inventory_buttons.sti", buttonsHandle_, services_.context);
-	}
-	if (!services_.fill(layout.covered, Paint::Background, services_.context)) return false;
-	// If chrome cannot load/blit, retain the same checked native geometry and
-	// draw a plain bounded panel. Item contents never fall back to local state.
-	if (panelLoaded_ && !services_.blitPanel(panelHandle_, model.newInventory ? 1 : 0,
-		layout.panel, services_.context)) { teardown(); }
-	if (!services_.fill(layout.detail, Paint::Background, services_.context)) return false;
-	const auto label = [&](const char* text, const Rect& rectangle, Paint paint) noexcept {
-		const auto value = Ascii(text);
-		return services_.text(value.data(), rectangle, paint, services_.context);
-	};
-	std::array<std::uint16_t, 160> heading{};
-	const bool transferring = model.transferSource.valid();
-	const bool pickup = model.pickupOpen;
-	std::size_t cursor = 0;
-	const auto append = [&](const auto& text) noexcept {
-		for (auto unit : text) { if (!unit || cursor + 1 >= heading.size()) break; heading[cursor++] = unit; }
-	};
-	append(Ascii(transferring ? "Give: " : pickup ? "Pickup: " : "Inventory: "));
-	if (transferring)
-	{
-		append(model.transferSourceName);
-		append(Ascii(" -> "));
-	}
-	append(model.actorName);
-	if (transferring || (pickup && model.groundItem.valid()))
-	{
-		append(Ascii(" | "));
-		const auto item = transferring ? model.transferItem : model.groundItemSummary.item;
-		std::array<std::uint16_t, FullEngineCoopClientInventoryNameCapacity> name{};
-		if (services_.itemName(item, name.data(), name.size(), services_.context)) append(name);
-		else
-		{
-			char fallback[32];
-			std::snprintf(fallback, sizeof(fallback), "Item %u", unsigned(item));
-			append(Ascii(fallback));
-		}
-		char count[16];
-		std::snprintf(count, sizeof(count), " x%u", unsigned(transferring ? model.transferCount
-			: model.groundItemSummary.count));
-		append(Ascii(count));
-	}
-	else if (pickup) append(Ascii(" | No supported items on this tile"));
-	if (!services_.text(heading.data(), layout.title, Paint::Text, services_.context)) return false;
-	const auto feedbackState = model.commandFeedback.feedback.state;
-	if (model.notice[0])
-	{
-		if (!services_.text(model.notice.data(), layout.instructions, Paint::Destination, services_.context)) return false;
-	}
-	else if (pickup)
-	{
-		if (!label(model.actionsEnabled
-			? "Click EMPTY pocket to pick up | Tab/[ / ] item | Esc/P cancel | This tile only"
-			: "Ground inspection only | Tab/[ / ] item | Esc/P cancel | This tile only",
-			layout.instructions, model.actionsEnabled ? Paint::Text : Paint::Muted)) return false;
-	}
-	else if (transferring)
-	{
-		if (!label("Click an empty pocket, or the same item, to give | Space next merc | Esc cancel", layout.instructions, Paint::Text)) return false;
-	}
-	else if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
-	{
-		if (!label("Pocket: place/fit | body: use | by merc: drop | NPC: give | Space: pass | again: back",
-			layout.instructions, Paint::Text)) return false;
-	}
-	else if (model.commandFeedback.textLength &&
-		model.commandFeedback.textLength < model.commandFeedback.utf16.size() &&
-		model.commandFeedback.utf16[model.commandFeedback.textLength] == 0 &&
-		feedbackState != FullEngineCoopClientPresentationCommandFeedbackState::None)
-	{
-		if (!services_.text(model.commandFeedback.utf16.data(), layout.instructions,
-			Paint::Destination, services_.context)) return false;
-	}
-	else if (!label(model.actionsEnabled
-		? "`/Esc close | Click: hold one, Shift: all | Right-click: open, Shift on a gun: unload"
-		: "`/Esc close | Click items to inspect | Server busy",
-		layout.instructions, model.actionsEnabled ? Paint::Text : Paint::Muted)) return false;
-	std::int32_t detailY = layout.detail.top;
-	const auto detail = [&](const char* text, Paint paint) noexcept {
-		const Rect line{layout.detail.left, detailY, layout.detail.right, detailY + 14};
-		detailY += 15;
-		return Contains(layout.detail, line) && label(text, line, paint);
-	};
-	const auto metrics = [&](const FullEngineCoopClientInventorySlotModel& slot) noexcept {
-		const char* statusLabel = "Reported status";
-		switch (slot.statusKind)
-		{
-			case StatusKind::Unknown: break;
-			case StatusKind::Condition: statusLabel = "Condition"; break;
-			case StatusKind::AmmoRounds: statusLabel = "Ammo rounds"; break;
-			case StatusKind::MedicalKitPoints: statusLabel = "Medical points"; break;
-			case StatusKind::ToolKitPoints: statusLabel = "Tool points"; break;
-			case StatusKind::Money: statusLabel = "Money"; break;
-		}
-		if (!detail(statusLabel, Paint::Text)) return false;
-		char info[48];
-		if (slot.statusKind == StatusKind::Money)
-		{
-			std::snprintf(info, sizeof(info), "$%u", unsigned(slot.resourceTotal));
-			return detail(info, Paint::Text);
-		}
-		if (slot.statusKind == StatusKind::AmmoRounds)
-			std::snprintf(info, sizeof(info), "First %u", unsigned(static_cast<std::uint16_t>(slot.firstCondition)));
-		else std::snprintf(info, sizeof(info), "First %d%s", int(slot.firstCondition),
-			slot.statusKind == StatusKind::Condition ? "%" : "");
-		if (!detail(info, Paint::Text)) return false;
-		if (slot.statusKind == StatusKind::AmmoRounds || slot.statusKind == StatusKind::MedicalKitPoints ||
-			slot.statusKind == StatusKind::ToolKitPoints)
-		{
-			std::snprintf(info, sizeof(info), "Total %u", unsigned(slot.resourceTotal));
-			if (!detail(info, Paint::Text)) return false;
-		}
-		return true;
-	};
-	// Keep the sidebar short enough for the old 140px native panel too. The
-	// top instruction strip carries close/select/destination controls.
-	char transferSummary[24];
-	std::snprintf(transferSummary, sizeof(transferSummary), "Held x%u", unsigned(model.transferCount));
-	if (pickup)
-	{
-		char groundSummary[32];
-		std::snprintf(groundSummary, sizeof(groundSummary), "Ground %u/%u%s",
-			unsigned(model.groundItem.valid() ? model.groundItemIndex + 1 : 0), unsigned(model.groundItemCount),
-			model.groundItemsTruncated ? "+" : "");
-		if (!detail(groundSummary, Paint::Text) || !detail("Esc/P: cancel", Paint::Text) ||
-			!detail("Visible, neutral", Paint::Muted)) return false;
-		if (model.groundItem.valid())
-		{
-			std::snprintf(groundSummary, sizeof(groundSummary), "Whole stack x%u", unsigned(model.groundItemSummary.count));
-			if (!detail(groundSummary, Paint::Text) || !metrics(model.groundItemSummary)) return false;
-		}
-		if (model.groundItemsTruncated && !detail("+ List capped: 64", Paint::Muted)) return false;
-	}
-	// An inspected item takes the hints' lines: below them stands the Talk button.
-	else if (model.inspectedSlot == FullEngineCoopClientInventoryNoSlot &&
-		(!detail(transferring ? transferSummary : "Click: inspect", Paint::Text) ||
-		!detail(transferring ? "Empty or same" : "!: inspect only", Paint::Unsupported) ||
-		!detail(transferring ? "Esc: cancel" : "Feet: pick up", Paint::Muted))) return false;
-	// Stock's Talk button, frame 6, and 16 while its cursor is up (TALK_IMAGES).
-	if (OffersTalk(model) && !(buttonsLoaded_ &&
-		services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)))
-	{
-		const Paint paint = model.talkCursor ? Paint::Selected : Paint::Border;
-		if (!services_.border(layout.talk, paint, services_.context) || !label("Talk", layout.talk, Paint::Text)) return false;
-	}
-	for (std::size_t index = 0; index < model.slotCount; ++index)
-	{
-		const Rect& rect = layout.slots[index];
-		if (!rect.valid()) continue;
-		const auto& slot = model.slots[index];
-		const bool selected = model.selectedSourceSlot == index;
-		const bool inspected = model.inspectedSlot == index;
-		const bool supportedSlot = transferring ? TransferSlot(index) : pickup ? index >= 14 && index < 55 : SwapSlot(index);
-		const bool unsupported = slot.kind == Kind::Unsupported || !supportedSlot;
-		const bool destination = model.actionsEnabled && supportedSlot &&
-			(pickup ? model.groundItem.valid() && index >= 14 && slot.kind == Kind::Empty :
-			 transferring ? slot.kind == Kind::Empty || (slot.kind == Kind::Ordinary && slot.item == model.transferItem) :
-			 (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&
-			  model.selectedSourceSlot != index && slot.kind != Kind::Unsupported));
-		const Paint edge = selected ? Paint::Selected : inspected ? Paint::Inspected :
-			unsupported ? Paint::Unsupported : destination ? Paint::Destination : Paint::Border;
-		if (!services_.fill(rect, Paint::SlotBackground, services_.context) ||
-			!services_.border(rect, edge, services_.context)) return false;
-		const Rect inside{rect.left + 1, rect.top + 1, rect.right - 1, rect.bottom - 1};
-		if (slot.item && !services_.item(slot.item, inside, services_.context))
-		{
-			char fallback[24];
-			std::snprintf(fallback, sizeof(fallback), "#%u", unsigned(slot.item));
-			if (!label(fallback, inside, Paint::Text)) return false;
-		}
-		// Stock's number on a stack; what hangs on the item cursor is not in it.
-		const unsigned left = !selected ? slot.count : model.heldCount == 0 ? 0u : unsigned(slot.count) - model.heldCount;
-		if (left > 1 || (selected && left == 1))
-		{
-			char number[8];
-			std::snprintf(number, sizeof(number), "%u", left);
-			const std::int32_t width = left > 99 ? 17 : left > 9 ? 12 : 7;
-			const Rect corner{(std::max)(inside.left, inside.right - width), (std::max)(inside.top, inside.bottom - 9),
-				inside.right, inside.bottom};
-			if (!label(number, corner, Paint::Text)) return false;
-		}
-		if (unsupported)
-		{
-			if (!label("!", {rect.left + 1, rect.top + 1, rect.left + 10, rect.bottom - 1},
-				Paint::Unsupported)) return false;
-		}
-		if (!slot.item && (index == 5 || index == 6) &&
-			!label(index == 5 ? "Primary" : "Off-hand", inside, Paint::Muted)) return false;
-		if (inspected)
-		{
-			std::array<std::uint16_t, FullEngineCoopClientInventoryNameCapacity> name{};
-			if (!services_.itemName(slot.item, name.data(), name.size(), services_.context))
-			{
-				char fallback[24];
-				std::snprintf(fallback, sizeof(fallback), "Item %u", unsigned(slot.item));
-				const auto ascii = Ascii(fallback);
-				std::copy_n(ascii.begin(), name.size(), name.begin());
-			}
-			if (!services_.text(name.data(), {layout.title.left + 160, layout.title.top,
-				layout.title.right, layout.title.bottom}, Paint::Inspected, services_.context)) return false;
-			char info[48];
-			std::snprintf(info, sizeof(info), "Slot %u  x%u", unsigned(index), unsigned(slot.count));
-			if (!detail(info, Paint::Inspected)) return false;
-			if (!metrics(slot)) return false;
-			// Keep the warning legible in the narrow native detail column.
-			if (unsupported && !detail("Inspect only", Paint::Unsupported)) return false;
-		}
-	}
-	return true;
 }

@@ -16,10 +16,7 @@ enum class FullEngineCoopClientPresentationClickKind : std::uint8_t
 	None,
 	RosterActor,
 	RadarGrid,
-	WorldGrid,
-	// The turn banner's end-turn button: ends the players' turn or passes
-	// this player's interrupt, as D does.
-	EndTurn
+	WorldGrid
 };
 
 struct FullEngineCoopClientPresentationClick

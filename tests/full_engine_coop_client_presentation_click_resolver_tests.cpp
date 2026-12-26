@@ -37,13 +37,6 @@ FullEngineCoopClientPassiveUiModel Model()
 	FullEngineCoopClientPassiveUiModel model;
 	model.worldGeneration = 7;
 	model.dimensions = {160, 160};
-	for (std::uint16_t index = 0; index < 8; ++index)
-	{
-		FullEngineCoopClientPassiveRosterEntry entry;
-		entry.actor = {static_cast<std::uint16_t>(index + 1),
-			static_cast<std::uint32_t>(101 + index)};
-		model.roster.push_back(entry);
-	}
 	return model;
 }
 
@@ -74,10 +67,6 @@ void TestLootOverlayPreservesSurfacePriorityAndElevatedIdentity()
 		320,180,click,&loot) && click.kind == ClickKind::WorldGrid && click.hasLoot &&
 		click.grid == 80*160+80 && click.loot.grid == 1234 && click.loot.level == 1,
 		"exact marker identity and raw terrain inverse remain separate semantic fields");
-	loot.markers[0].x = loot.markers[0].y = 10;
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model,Layout(),Radar(),viewport,
-		10,10,click,&loot) && click.kind == ClickKind::RosterActor && !click.hasLoot,
-		"roster wins over a simultaneously hittable loot marker");
 	viewport.viewportRight = 800; loot.markers[0].x = 720; loot.markers[0].y = 60;
 	CHECK(ResolveFullEngineCoopClientPresentationClick(model,Layout(),Radar(),viewport,
 		720,60,click,&loot) && click.kind == ClickKind::RadarGrid && !click.hasLoot,
@@ -96,56 +85,6 @@ void TestLootOverlayPreservesSurfacePriorityAndElevatedIdentity()
 		"elevated valid marker remains clickable where ground-plane inverse lies outside world");
 }
 
-void TestRosterWinsOverSimultaneouslyValidTerrain()
-{
-	const auto model = Model();
-	const auto layout = Layout();
-	const auto viewport = Viewport();
-	std::int32_t underlyingGrid = -1;
-	CHECK(ResolveFullEngineCoopClientPresentationGrid(
-		viewport, model.dimensions, 10, 10, underlyingGrid) ==
-			FullEngineCoopClientPresentationGridHitResult::Success,
-		"overlap fixture is also a valid terrain coordinate");
-
-	FullEngineCoopClientPresentationClick click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(
-			model, layout, Radar(), viewport, 10, 10, click) &&
-		click.kind == ClickKind::RosterActor &&
-		click.actor == model.roster[0].actor && click.grid == -1,
-		"TEAM roster identity wins when roster and tactical viewport overlap");
-
-	// Stock's own panel finds its faces itself, and has no button in the bar at the top.
-	auto stock = model;
-	stock.stockPanels = true;
-	stock.turn.endTurnAvailable = true;
-	click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(
-			stock, layout, Radar(), viewport, 10, 10, click) &&
-		click.kind == ClickKind::WorldGrid && click.grid == underlyingGrid,
-		"with stock's own panel no hand-made roster takes a click");
-	FullEngineCoopClientPassiveTurnBannerGeometry banner;
-	if (BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner))
-	{
-		click = RetainedClick();
-		(void)ResolveFullEngineCoopClientPresentationClick(stock, layout, Radar(), viewport,
-			banner.endTurn.left + 1, banner.endTurn.top + 1, click);
-		CHECK(click.kind != ClickKind::EndTurn, "nor does the hand-made banner");
-	}
-}
-
-void TestRosterPageRetainsExactAuthorityIdentity()
-{
-	auto model = Model();
-	model.rosterFirstVisible = 6;
-	FullEngineCoopClientPresentationClick click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(
-			model, Layout(), Radar(), Viewport(), 10, 10, click) &&
-		click.kind == ClickKind::RosterActor &&
-		click.actor == model.roster[6].actor && click.actor.slot == 7 &&
-		click.actor.incarnation == 107 && click.grid == -1,
-		"visible slot zero resolves the exact second-page actor incarnation");
-}
-
 void TestTerrainClickReturnsAuthorityGrid()
 {
 	const auto model = Model();
@@ -154,7 +93,7 @@ void TestTerrainClickReturnsAuthorityGrid()
 			model, Layout(), Radar(), Viewport(), 320, 180, click) &&
 		click.kind == ClickKind::WorldGrid && !click.actor.valid() &&
 		click.grid == 80 * model.dimensions.columns + 80,
-		"a viewport point outside TEAM chrome returns the authority row-major grid");
+		"a point of the view returns the authority row-major grid");
 }
 
 void TestTerrainClickKnowsTheGroundAndTheLevelInView()
@@ -185,7 +124,7 @@ void TestOutsideCoordinatesPreserveOutput()
 	CHECK(!ResolveFullEngineCoopClientPresentationClick(
 			Model(), Layout(), Radar(), Viewport(), 700, 400, click) &&
 		SameClick(click, retained),
-		"a point outside roster and viewport fails without changing output");
+		"a point outside the view fails without changing output");
 
 	auto outsideWorld = Viewport();
 	outsideWorld.renderCenterWorldX = 0;
@@ -218,28 +157,15 @@ void TestMalformedInputsFailBeforeEitherHitPath()
 	malformedModel.dimensions = {};
 	rejected(malformedModel, Layout(), Viewport(),
 		"invalid authority dimensions are rejected transactionally");
-	malformedModel = Model();
-	malformedModel.rosterFirstVisible = 1;
-	rejected(malformedModel, Layout(), Viewport(),
-		"a non-page-aligned roster model cannot fall through to terrain");
-	malformedModel = Model();
-	malformedModel.roster[0].actor = {};
-	rejected(malformedModel, Layout(), Viewport(),
-		"an invalid roster identity cannot fall through to terrain");
-	malformedModel = Model();
-	malformedModel.roster[1].actor = malformedModel.roster[0].actor;
-	rejected(malformedModel, Layout(), Viewport(),
-		"a duplicate roster identity cannot fall through to terrain");
-
 	auto malformedLayout = Layout();
 	malformedLayout.panel.right =
-		FullEngineCoopClientPassiveUiRosterMinimumPanelWidth - 1;
+		FullEngineCoopClientPassiveUiMinimumPanelWidth - 1;
 	rejected(Model(), malformedLayout, Viewport(),
-		"undersized TEAM layout is rejected before roster lookup");
+		"a panel smaller than stock's smallest is rejected");
 	auto malformedViewport = Viewport();
 	malformedViewport.viewportRight = malformedViewport.viewportLeft;
 	rejected(Model(), Layout(), malformedViewport,
-		"invalid viewport is rejected even when the roster point would hit");
+		"an invalid view is rejected");
 
 	auto malformedRadar = Radar();
 	malformedRadar.scaleX = 0.0;
@@ -247,7 +173,7 @@ void TestMalformedInputsFailBeforeEitherHitPath()
 	CHECK(!ResolveFullEngineCoopClientPresentationClick(
 			Model(), Layout(), malformedRadar, Viewport(), 10, 10, click) &&
 		SameClick(click, retained),
-		"invalid radar state is rejected before a roster hit");
+		"invalid radar state is rejected");
 	malformedRadar = Radar();
 	malformedRadar.radarLeft += 1;
 	click = retained;
@@ -268,22 +194,8 @@ void TestRadarPrecedenceAndExactGrid()
 		click.grid == 80 * 160 + 80,
 		"passive radar wins over overlapping terrain and returns an authority grid");
 
-	auto layout = Layout();
-	layout.radar = {0, 0, 160, 120};
+	const auto layout = Layout();
 	auto radar = Radar();
-	radar.radarLeft = layout.radar.left;
-	radar.radarTop = layout.radar.top;
-	radar.radarRight = layout.radar.right;
-	radar.radarBottom = layout.radar.bottom;
-	click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(
-			Model(), layout, radar, viewport, 10, 10, click) &&
-		click.kind == ClickKind::RosterActor &&
-		click.actor == Model().roster[0].actor,
-		"an exact visible roster slot wins over overlapping radar and terrain");
-
-	layout = Layout();
-	radar = Radar();
 	radar.markerOriginX = 100000;
 	radar.markerOriginY = 100000;
 	click = RetainedClick();
@@ -294,49 +206,8 @@ void TestRadarPrecedenceAndExactGrid()
 }
 }
 
-void TestEndTurnButtonTakesTheClickOnlyWhileOffered()
-{
-	// A realistic layout: TEAM chrome and radar along the bottom.
-	const FullEngineCoopClientPassiveUiLayout layout{800, 480, {0, 360, 640, 480}, {640, 360, 800, 480}};
-	const FullEngineCoopClientPresentationRadarTransform radar{640, 360, 800, 480, 0.1, 0.1, 800, -1000};
-	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
-	CHECK(BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, geometry) &&
-		geometry.banner.left == (800 - FullEngineCoopClientPassiveTurnBannerWidth) / 2 &&
-		geometry.banner.right - geometry.banner.left == FullEngineCoopClientPassiveTurnBannerWidth &&
-		geometry.endTurn.right == geometry.banner.right &&
-		geometry.endTurn.right - geometry.endTurn.left == FullEngineCoopClientPassiveTurnBannerButtonWidth &&
-		geometry.endTurn.top == geometry.banner.top && geometry.endTurn.bottom == geometry.banner.bottom,
-		"the banner is centred at the top and its button is its right part");
-	FullEngineCoopClientPassiveTurnBannerGeometry unchanged = geometry;
-	CHECK(!BuildFullEngineCoopClientPassiveTurnBannerGeometry(Layout(), unchanged) &&
-		unchanged.banner.left == geometry.banner.left,
-		"a layout with chrome at the top has no banner and leaves the output alone");
-	auto model = Model();
-	model.turn.state = FullEngineCoopClientPassiveTurnState::PlayerTurn;
-	model.turn.endTurnAvailable = true;
-	const std::int32_t x = (geometry.endTurn.left + geometry.endTurn.right) / 2;
-	const std::int32_t y = (geometry.endTurn.top + geometry.endTurn.bottom) / 2;
-	auto click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model, layout, radar, Viewport(), x, y, click) &&
-		click.kind == ClickKind::EndTurn && !click.actor.valid() && click.grid == -1,
-		"the offered end-turn button takes a click over the viewport");
-	model.turn.endTurnAvailable = false;
-	click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model, layout, radar, Viewport(), x, y, click) &&
-		click.kind == ClickKind::WorldGrid,
-		"without the button the same point is ordinary terrain");
-	model.turn.endTurnAvailable = true;
-	click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model, layout, radar, Viewport(),
-			geometry.endTurn.left - 1, y, click) && click.kind == ClickKind::WorldGrid,
-		"the banner's label part is not the button");
-}
-
 int main()
 {
-	TestEndTurnButtonTakesTheClickOnlyWhileOffered();
-	TestRosterWinsOverSimultaneouslyValidTerrain();
-	TestRosterPageRetainsExactAuthorityIdentity();
 	TestTerrainClickReturnsAuthorityGrid();
 	TestRadarPrecedenceAndExactGrid();
 	TestTerrainClickKnowsTheGroundAndTheLevelInView();
