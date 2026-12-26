@@ -910,11 +910,17 @@ int main(int argc, char** argv)
 		ResolveJa2TacticalWorldItem(autoItem) != nullptr && actor.actionPoints().current() == 20,
 		"an inventory that changed after preparation refuses the auto placement");
 	actor.inventory()[SMALLPOCK8POS].initialize();
+	// Something lies hidden beside it.
+	const auto besideIt = insert(COMBAT_KNIFE, 1, 64);
+	ResolveJa2TacticalWorldItem(besideIt)->bVisible = HIDDEN_ITEM;
 	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, autoItem, AuthoritativePickupAutoPlaceSlot, autoPick) &&
 		dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied &&
 		ResolveJa2TacticalWorldItem(autoItem) == nullptr && !ItemExistsAtLocation(origin, autoItem.slot, FIRST_LEVEL) &&
 		kitsCarried() == carriedBefore + 1 && actor.actionPoints().current() == 16 && gpItemPointer == nullptr,
 		"stock's auto placement takes the whole object, retires the ground item and charges stock's 4 AP once");
+	CHECK(ResolveJa2TacticalWorldItem(besideIt) != nullptr && ResolveJa2TacticalWorldItem(besideIt)->bVisible == VISIBLE,
+		"and the merc finds what lay hidden beside it, as after stock's own pickup");
+	CHECK(RemoveItemFromPool(origin, static_cast<INT32>(besideIt.slot), FIRST_LEVEL), "the found thing is out of the way again");
 	CHECK(dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded && kitsCarried() == carriedBefore + 1 &&
 		actor.actionPoints().current() == 16, "a replayed auto placement cannot pick the object up twice");
 	// No room: every slot holds a knife a kit cannot stack with.

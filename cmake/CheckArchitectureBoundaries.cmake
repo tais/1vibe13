@@ -53273,7 +53273,7 @@ require_ordered_fragments(ground_pickup_native_execute
   "Ground pickup must revalidate, move exact storage, retire native identity, charge AP and contain failure"
   "ResolveAuthoritativeGroundPickup(value, actor, item)"
   "const INT32 itemGrid = item->sGridNo;" "const UINT8 itemLevel = item->ubLevel;"
-  "const bool owned = BelongsToSomebody(*item);"
+  "const bool owned = BelongsToSomebody(*item), cool = ItemIsCool(&item->object) != FALSE;"
   "try"
   "std::swap(item->object, actor->inventory()[value.destinationSlot])"
   "RemoveItemFromPool(itemGrid"
@@ -53290,8 +53290,10 @@ require_ordered_fragments(dedicated_live_simulation_command_code
   "return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;"
   "if (BelongsToSomebody(*selected) && !OwnerReactionCanWait()) return false;"
   "CommandDisposition ExecuteAutoPlacedGroundPickup("
-  "const bool owned = BelongsToSomebody(*item);"
+  "const bool owned = BelongsToSomebody(*item), cool = ItemIsCool(&item->object) != FALSE;"
+  "SayWhatWasPickedUp(*actor, itemGrid, cool);"
   "if (owned) AwaitOwnerReaction(*actor, itemGrid);"
+  "SayWhatWasPickedUp(*actor, itemGrid, cool);"
   "if (owned) AwaitOwnerReaction(*actor, itemGrid);")
 require_ordered_fragments(dedicated_live_simulation_command_code
   "A merc must take only what stock lets it take from where it stands, never out of a closed container"

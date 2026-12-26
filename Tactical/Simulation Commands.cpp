@@ -1967,6 +1967,14 @@ namespace
 		return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;
 	}
 
+	// The merc's words with something new in hand, and what lies hidden beside it, as
+	// after stock's own pickup. The items have moved already: no words are worth the game.
+	void SayWhatWasPickedUp(TacticalActor& merc, INT32 grid, bool cool) noexcept
+	{
+		try { SpeakAboutPickup(&merc, 0, grid, cool ? TRUE : FALSE, FALSE); }
+		catch (...) {}
+	}
+
 	// Stock picks up from where this merc stands now, for `cost` points.
 	bool PickupFromHere(TacticalActor& actor, INT32 poolGrid, UINT16& cost) noexcept
 	{
@@ -2128,7 +2136,7 @@ namespace
 		// crate. Read before the mutation empties the world item.
 		const INT32 itemGrid = item->sGridNo;
 		const UINT8 itemLevel = item->ubLevel;
-		const bool owned = BelongsToSomebody(*item);
+		const bool owned = BelongsToSomebody(*item), cool = ItemIsCool(&item->object) != FALSE;
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
@@ -2160,12 +2168,14 @@ namespace
 				if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 					actor->actionPoints().current() != beforeAP - chargedAP)
 					throw std::runtime_error("authoritative auto-placed pickup accounting failed after mutation");
+				SayWhatWasPickedUp(*actor, itemGrid, cool);
 				if (owned) AwaitOwnerReaction(*actor, itemGrid);
 				return CommandDisposition::Applied;
 			}
 			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 				ResolveJa2TacticalWorldItem(value.item) != item || actor->actionPoints().current() != beforeAP)
 				throw std::runtime_error("authoritative partial pickup failed after mutation");
+			SayWhatWasPickedUp(*actor, itemGrid, cool);
 			if (owned) AwaitOwnerReaction(*actor, itemGrid);
 			return CommandDisposition::Applied;
 		}
@@ -3647,14 +3657,14 @@ namespace
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
-			bool changed = false, whole = false, owned = false;
+			bool changed = false, whole = false, owned = false, cool = false;
 			for (std::size_t entry = 0; entry < pile.count; ++entry)
 			{
 				if (!PileEntryChosen(value.chosen, entry)) continue;
 				const TacticalWorldItemId id = pile.items[entry];
 				WORLDITEM* item = ResolveJa2TacticalWorldItem(id);
 				if (!item) throw std::runtime_error("a pile lost an item");
-				const bool somebodys = BelongsToSomebody(*item);
+				const bool somebodys = BelongsToSomebody(*item), nice = ItemIsCool(&item->object) != FALSE;
 				// Gear the merc puts on at once may push something to the ground, which
 				// can move the world's items: stock works on a copy meanwhile.
 				OBJECTTYPE held(item->object);
@@ -3666,6 +3676,7 @@ namespace
 				if (item->object.exists() && CaptureOrdinaryInventoryObject(item->object) == before) continue;
 				changed = true;
 				owned = owned || somebodys;
+				cool = cool || nice;
 				if (item->object.exists()) continue;
 				whole = true;
 				if (!RemoveItemFromPool(value.grid, static_cast<INT32>(id.slot), static_cast<UINT8>(value.level)) ||
@@ -3683,6 +3694,7 @@ namespace
 			if (!ItemOrderSettled(value.soldier, actor) ||
 				actor->actionPoints().current() != beforeAP - (whole ? chargedAP : 0))
 				throw std::runtime_error("a pile pickup failed after mutation");
+			SayWhatWasPickedUp(*actor, value.grid, cool);
 			if (owned) AwaitOwnerReaction(*actor, value.grid);
 			return CommandDisposition::Applied;
 		}
@@ -5075,7 +5087,7 @@ namespace
 					return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);
 				const INT32 itemGrid = item->sGridNo;
 				const UINT8 itemLevel = item->ubLevel;
-				const bool owned = BelongsToSomebody(*item);
+				const bool owned = BelongsToSomebody(*item), cool = ItemIsCool(&item->object) != FALSE;
 				try
 				{
 					// The only object mutation exchanges native list storage with an
@@ -5098,6 +5110,7 @@ namespace
 						actor->actionPoints().current() != beforeAP - chargedAP ||
 						CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)
 						throw std::runtime_error("authoritative ground pickup accounting failed after mutation");
+					SayWhatWasPickedUp(*actor, itemGrid, cool);
 					if (owned) AwaitOwnerReaction(*actor, itemGrid);
 					return CommandDisposition::Applied;
 				}

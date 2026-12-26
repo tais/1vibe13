@@ -2928,6 +2928,57 @@ void HandleAutoPlaceFail( TacticalActor *pSoldier, INT32 iItemIndex, INT32 sGrid
 	}
 }
 
+// What a merc says with something new in hand, and what they find hidden beside it.
+void SpeakAboutPickup( TacticalActor *pSoldier, INT32 iItemIndex, INT32 sGridNo, BOOLEAN fShouldSayCoolQuote, BOOLEAN fSaidBoobyTrapQuote )
+{
+	BOOLEAN fDidSayCoolQuote = FALSE;
+
+	// OK, check if potentially a good candidate for cool quote
+	if ( fShouldSayCoolQuote && pSoldier->roster().team() == gbPlayerNum )
+	{
+		// Do we have this quote..?
+		if ( QuoteExp[ pSoldier->identity().profile() ].QuoteExpGotGunOrUsedGun == QUOTE_FOUND_SOMETHING_SPECIAL )
+		{
+			// Have we not said it today?
+			if ( !pSoldier->dialogue().hasSaid(SOLDIER_QUOTE_SAID_FOUND_SOMETHING_NICE) )
+			{
+				// set flag
+				pSoldier->dialogue().markSaid(SOLDIER_QUOTE_SAID_FOUND_SOMETHING_NICE);
+
+				// Say it....
+				// We've found something!
+				TacticalCharacterDialogue( pSoldier, QUOTE_FOUND_SOMETHING_SPECIAL );
+
+				fDidSayCoolQuote = TRUE;
+			}
+		}
+	}
+	const CampaignGunCommentPolicy gunCommentPolicy(
+		GetGameContext().capabilities());
+	if (gunCommentPolicy.usesUnfinishedBusinessGunComments() &&
+		iItemIndex != 0)
+	{
+		// Preserve JA25's raw world-item-index input and ground flag.
+		HandleNewGunComment( pSoldier, iItemIndex, TRUE );
+	}
+	// Aknowledge....
+	if( pSoldier->roster().team() == OUR_TEAM && !fDidSayCoolQuote && !fSaidBoobyTrapQuote )
+	{
+		TacticalActorBattleSounds::play(*pSoldier,  BATTLE_SOUND_GOTIT );
+	}
+
+
+	// OK partner......look for any hidden items!
+	if ( pSoldier->roster().team() == gbPlayerNum && LookForHiddenItems( sGridNo, pSoldier->position().level(), TRUE, 0 ) )
+	{
+		// WISDOM GAIN (5):	Found a hidden object
+		StatChange( pSoldier, WISDOMAMT, 5, FALSE );
+
+		// We've found something!
+		TacticalCharacterDialogue( pSoldier, (UINT16)( QUOTE_SPOTTED_SOMETHING_ONE + Random( 2 ) ) );
+	}
+}
+
 void SoldierGetItemFromWorld( TacticalActor *pSoldier, INT32 iItemIndex, INT32 sGridNo, INT8 bZLevel, BOOLEAN *pfSelectionList )
 {
 	ITEM_POOL		*		pItemPool;
@@ -2937,7 +2988,6 @@ void SoldierGetItemFromWorld( TacticalActor *pSoldier, INT32 iItemIndex, INT32 s
 	BOOLEAN					fFailedAutoPlace = FALSE;
 	INT32						iItemIndexToDelete;
 	BOOLEAN					fShouldSayCoolQuote = FALSE;
-	BOOLEAN					fDidSayCoolQuote = FALSE;
 	BOOLEAN					fSaidBoobyTrapQuote = FALSE;
 	UINT16					sAPCost;//Moa: added for deduct points
 	BOOLEAN					fItemTaken = FALSE;//Moa: added for deduct points
@@ -3226,50 +3276,7 @@ void SoldierGetItemFromWorld( TacticalActor *pSoldier, INT32 iItemIndex, INT32 s
 		DeductPoints( pSoldier, sAPCost, 0 );
 	}
 
-	// OK, check if potentially a good candidate for cool quote
-	if ( fShouldSayCoolQuote && pSoldier->roster().team() == gbPlayerNum )
-	{
-		// Do we have this quote..?
-		if ( QuoteExp[ pSoldier->identity().profile() ].QuoteExpGotGunOrUsedGun == QUOTE_FOUND_SOMETHING_SPECIAL )
-		{
-			// Have we not said it today?
-			if ( !pSoldier->dialogue().hasSaid(SOLDIER_QUOTE_SAID_FOUND_SOMETHING_NICE) )
-			{
-				// set flag
-				pSoldier->dialogue().markSaid(SOLDIER_QUOTE_SAID_FOUND_SOMETHING_NICE);
-
-				// Say it....
-				// We've found something!
-				TacticalCharacterDialogue( pSoldier, QUOTE_FOUND_SOMETHING_SPECIAL );
-
-				fDidSayCoolQuote = TRUE;
-			}
-		}
-	}
-	const CampaignGunCommentPolicy gunCommentPolicy(
-		GetGameContext().capabilities());
-	if (gunCommentPolicy.usesUnfinishedBusinessGunComments() &&
-		iItemIndex != 0)
-	{
-		// Preserve JA25's raw world-item-index input and ground flag.
-		HandleNewGunComment( pSoldier, iItemIndex, TRUE );
-	}
-	// Aknowledge....
-	if( pSoldier->roster().team() == OUR_TEAM && !fDidSayCoolQuote && !fSaidBoobyTrapQuote )
-	{
-		TacticalActorBattleSounds::play(*pSoldier,  BATTLE_SOUND_GOTIT );
-	}
-
-
-	// OK partner......look for any hidden items!
-	if ( pSoldier->roster().team() == gbPlayerNum && LookForHiddenItems( sGridNo, pSoldier->position().level(), TRUE, 0 ) )
-	{
-		// WISDOM GAIN (5):	Found a hidden object
-		StatChange( pSoldier, WISDOMAMT, 5, FALSE );
-
-		// We've found something!
-		TacticalCharacterDialogue( pSoldier, (UINT16)( QUOTE_SPOTTED_SOMETHING_ONE + Random( 2 ) ) );
-	}
+	SpeakAboutPickup( pSoldier, iItemIndex, sGridNo, fShouldSayCoolQuote, fSaidBoobyTrapQuote );
 
 	AwaitOwnerReaction( *pSoldier, sGridNo );
 }
