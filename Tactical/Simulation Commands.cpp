@@ -1249,8 +1249,10 @@ namespace
 		// handles a raised weapon.
 		if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
-		// What is left of a halted walk stays the merc's, as in stock.
-		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
+		// What is left of a halted walk stays the merc's, as in stock, and so does the
+		// way of one who waits for the next tile.
+		const bool waits = TacticalActorRouteExecution::waitsForTile(actor);
+		const bool halted = waits || TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
 		const auto& movement = actor.movement();
@@ -1273,7 +1275,7 @@ namespace
 			// to finish a move after a sighting or interrupt); stock treats it
 			// as idle and clears the flag when the next animation starts. A
 			// pause left from a finished route is stale the same way.
-			!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
+			(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.pathSize() <= MAX_PATH_LIST_SIZE && (halted || (path.pathIndex() == path.pathSize() &&
@@ -2423,7 +2425,8 @@ namespace
 			actor.roster().team() == gbPlayerNum && AM_AN_EPC(person);
 		if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
-		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
+		const bool waits = TacticalActorRouteExecution::waitsForTile(actor);
+		const bool halted = waits || TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
 		const auto& movement = actor.movement();
@@ -2446,7 +2449,7 @@ namespace
 			// to finish a move after a sighting or interrupt); stock treats it
 			// as idle and clears the flag when the next animation starts. A
 			// pause left from a finished route is stale the same way.
-			!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
+			(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.desiredDirection() == actor.position().direction() &&
@@ -5159,6 +5162,9 @@ namespace
 					// The aid begins at the middle of the medic's tile, and what was
 					// left of a halted walk does not go on after it.
 					(void)TacticalActorRouteExecution::endHaltedRoute(*medic);
+					(void)TacticalActorRouteExecution::endTileWait(*medic);
+					// Nor does the patient walk away from the aid.
+					if (patient != medic) (void)TacticalActorRouteExecution::endTileWait(*patient);
 					if (!TacticalActorMedicalSession::beginFirstAid(
 							*medic, patient->position().gridNo(), value.direction))
 						return CommandDisposition::Discard;

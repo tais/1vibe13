@@ -509,7 +509,10 @@ int main(int argc, char** argv)
 			"the route of a merc who walks is preserved") ||
 		!rejectsBusyState([&] { actor.animationPlayback().state() = WALKING; actor.pathing().pathSize() = actor.pathing().pathIndex() = 1;
 			actor.pathing().finalDestinationGrid() = actor.position().gridNo()+1; }, "a walk between two parts of its route is preserved") ||
-		!rejectsBusyState([&] { actor.movement().waitForGrid(actor.position().gridNo()+1, 1); }, "delayed tile wait is preserved") ||
+		!rejectsBusyState([&] { actor.movement().waitForGrid(actor.position().gridNo()+1, 1); actor.animationIntent().queueAnimation(WALKING); },
+			"a merc who walks on after a wait is not held") ||
+		!rejectsBusyState([&] { actor.movement().waitForGrid(actor.position().gridNo()+1, 1); actor.animationPlayback().state() = WALKING; },
+			"nor one who waits in a stride") ||
 		!rejectsBusyState([&] { actor.movement().setContinuedPath(actor.position().gridNo()+1); }, "continued route is preserved") ||
 		!rejectsBusyState([&] { actor.animationPlayback().state() = WALKING; actor.movement().paused() = TRUE; actor.pathing().pathSize() = 1; actor.pathing().pathIndex() = 0; },
 			"paused movement with route left is preserved") ||
@@ -528,6 +531,18 @@ int main(int argc, char** argv)
 		CHECK(PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, stale),
 			"a stale movement pause from a finished route does not hold the swap");
 		actor.movement() = idleMovement;
+	}
+
+	// So does one who stands and waits until the next tile of their way is free, and the
+	// way stays theirs.
+	{
+		actor.movement().waitForGrid(actor.position().gridNo()+1, 1);
+		actor.pathing().pathSize() = 3; actor.pathing().pathIndex() = 1;
+		actor.pathing().finalDestinationGrid() = actor.position().gridNo()+2;
+		SwapInventorySlotsCommand waiting;
+		CHECK(PrepareSwapInventorySlotsCommand(id, BIGPOCK1POS, HANDPOS, waiting) && actor.movement().delayed() &&
+			actor.pathing().pathSize() == 3, "a wait for the next tile does not hold the swap");
+		actor.movement() = idleMovement; actor.pathing() = idlePath;
 	}
 
 	const auto original = CaptureInventorySwapObjectState(id, BIGPOCK1POS);

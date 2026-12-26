@@ -650,6 +650,17 @@ int main()
 				accepted(newDestination, "a merc at rest on the way takes a new route in real time");
 			}
 			const TacticalActor rested = actor;
+			CHECK(!TacticalActorRouteExecution::waitsForTile(actor) && !TacticalActorRouteExecution::endTileWait(actor),
+				"at rest is no wait");
+			actor.movement().waitForGrid(origin + 1, 1);
+			CHECK(TacticalActorRouteExecution::waitsForTile(actor) && !TacticalActorRouteExecution::haltedEnRoute(actor),
+				"a merc who stands until the next tile is free");
+			actor.movement().delayedFlags() |= DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE;
+			CHECK(TacticalActorRouteExecution::endTileWait(actor) && !actor.movement().delayed() &&
+				(actor.movement().delayedFlags() & DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE) == 0 &&
+				actor.pathing().pathSize() == 0 && actor.pathing().finalDestinationGrid() == origin,
+				"another order ends the wait and the way");
+			actor = rested;
 			actor.movement().waitForGrid(origin + 1, 1); actor.movement().pauseMovement();
 			rejected(TacticalMoveFailure::MovementPaused, "not while they wait for a tile or a pause to end");
 			actor = rested; actor.animationPlayback().state() = KNEEL_UP;

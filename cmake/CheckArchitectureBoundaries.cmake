@@ -5794,9 +5794,10 @@ require_ordered_fragments(coop_traverse_command_source
   "Settled-pose gates must accept the stock halted flag and self-aid must keep the medic's facing"
   "bool InventorySwapPoseReady(const TacticalActor& actor) noexcept"
   "if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))"
-  "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);"
+  "const bool waits = TacticalActorRouteExecution::waitsForTile(actor);"
+  "const bool halted = waits || TacticalActorRouteExecution::haltedEnRoute(actor);"
   "// as idle and clears the flag when the next animation starts."
-  "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
+  "(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
   "bool FirstAidStartPoseReady(const TacticalActor& actor) noexcept"
   "// as idle and clears the flag when the next animation starts."
   "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
@@ -21920,7 +21921,7 @@ extract_brace_bounded_slice(dedicated_live_simulation_command_code
 require_ordered_fragments(native_first_aid_pose_slice
   "Native medical startup must exclude active traversal and pending native work"
   "if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))"
-  "return false" "const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
+  "return false" "const bool halted = waits || TacticalActorRouteExecution::haltedEnRoute(actor);" "!intent.hasPendingAnimation()" "!intent.hasPendingStance()"
   "!activity.turningToShoot()" "!actor.pendingAction().active()"
   "!actor.schedule().assigned()" "!movement.continuedPathValid()"
   "path.desiredDirection() == actor.position().direction()"
@@ -54394,6 +54395,7 @@ require_ordered_fragments(coop_halted_order_source
   "First aid must end what is left of the medic's halted walk before it begins"
   "if (!ResolveBeginFirstAid(value, medic, patient))"
   "(void)TacticalActorRouteExecution::endHaltedRoute(*medic);"
+  "(void)TacticalActorRouteExecution::endTileWait(*medic);"
   "if (!TacticalActorMedicalSession::beginFirstAid(")
 # The pose check of drops, pickups and hand-overs takes a merc who rests in a
 # stride, never one who walks.
