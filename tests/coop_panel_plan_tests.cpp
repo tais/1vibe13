@@ -233,8 +233,8 @@ void ButtonsBecomeOrders()
 		press(Action::ViewLevel).order == Order::ViewLevel, "what the screen does as for the key");
 	CHECK(press(Action::Look).order == Order::Look && press(Action::Talk).order == Order::Talk &&
 		press(Action::HandCursor).order == Order::Hand, "the three cursors");
-	CHECK(press(Action::DropPack).order == Order::NotYet && press(Action::Zipper).order == Order::NotYet,
-		"what co-op has no order for is said, not swallowed");
+	CHECK(press(Action::DropPack).order == Order::Pack && press(Action::Zipper).order == Order::Zipper &&
+		press(Action::DropPack, Id(2)).order == Order::None, "the two buttons of the backpack of this merc");
 	CHECK(press(Action::Mute).order == Order::Mute && press(Action::Mute, Id(2)).order == Order::None, "the merc of the panel is muted");
 	CHECK(press(Action::None).order == Order::None, "no button, nothing");
 	CHECK(press(Action::Climb, Id(2)).order == Order::None && press(Action::Climb, {1, 2}).order == Order::None,

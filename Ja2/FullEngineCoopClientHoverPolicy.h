@@ -118,7 +118,8 @@ inline bool ProjectFullEngineCoopClientActorBody(
 // a person's before a tank's.
 // `terrainHeight(grid, height)` reads the static map's height at a grid;
 // `picture(actor, box)` puts the box of the actor's drawn picture in place of
-// the body box, when there is one.
+// the body box, when there is one. `further` goes to those behind the frontmost, and round
+// to it again (stock's n key, CycleSoldierFindStack).
 struct FullEngineCoopClientNoPictureBox
 {
 	void operator()(const TacticalActorSnapshot&, FullEngineCoopClientActorScreenBox&) const noexcept {}
@@ -127,7 +128,7 @@ template <class TerrainHeight, class PictureBox = FullEngineCoopClientNoPictureB
 bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 	const FullEngineCoopClientPresentationViewportTransform& transform,
 	std::int32_t mouseX, std::int32_t mouseY, TerrainHeight terrainHeight,
-	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}) noexcept
+	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}, std::size_t further = 0) noexcept
 {
 	FullEngineCoopClientHoverLabel candidate;
 	if (!transform.valid() || mouseX < transform.viewportLeft || mouseX >= transform.viewportRight ||
@@ -136,9 +137,15 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 		output = candidate;
 		return true;
 	}
-	const TacticalActorSnapshot* best = nullptr;
-	FullEngineCoopClientActorScreenBox bestBody;
-	bool bestBig = false;
+	// All of them under the mouse, the frontmost first.
+	struct Under
+	{
+		const TacticalActorSnapshot* actor = nullptr;
+		FullEngineCoopClientActorScreenBox body;
+		bool big = false;
+	};
+	std::array<Under, 16> under{};
+	std::size_t count = 0;
 	for (const TacticalActorSnapshot& actor : snapshot.actors())
 	{
 		std::uint16_t height = 0;
@@ -149,15 +156,17 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 			!ProjectFullEngineCoopClientActorBody(transform, actor, height, body))
 			continue;
 		picture(actor, body);
-		if (!body.contains(mouseX, mouseY) ||
-			(best && (big != bestBig ? big : body.footY <= bestBody.footY)))
-			continue;
-		best = &actor;
-		bestBody = body;
-		bestBig = big;
+		if (!body.contains(mouseX, mouseY)) continue;
+		std::size_t place = 0;
+		while (place < count && (big != under[place].big ? big : body.footY <= under[place].body.footY)) ++place;
+		if (place == under.size()) continue;
+		if (count < under.size()) ++count;
+		for (std::size_t index = count - 1; index > place; --index) under[index] = under[index - 1];
+		under[place] = {&actor, body, big};
 	}
-	if (best)
+	if (count)
 	{
+		const TacticalActorSnapshot* const best = under[further % count].actor;
 		candidate.actor = best->id;
 		candidate.hostile = best->hostileToPlayerTeam;
 		candidate.life = best->life;
@@ -165,7 +174,7 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 		candidate.name = best->presentation.displayNameUtf16;
 		while (candidate.nameLength < candidate.name.size() && candidate.name[candidate.nameLength])
 			++candidate.nameLength;
-		candidate.body = bestBody;
+		candidate.body = under[further % count].body;
 	}
 	output = candidate;
 	return true;

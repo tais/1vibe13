@@ -1,5 +1,8 @@
 // The orders about carried items: there and back, and nothing at all from broken bytes.
+// And what a click, a key or the item cursor asks for (CoopClientItemGesturePlan.h).
 #include "CoopItemGestures.h"
+
+#include <Ja2/CoopClientItemGesturePlan.h>
 
 #include <cstdio>
 #include <random>
@@ -174,6 +177,149 @@ void Answers()
 	CHECK(!ReadCoopItemHolds(CoopItemHolds({true, false, 200, 1})).holds && !ReadCoopItemHolds(CoopItemHolds({true, false, 5, 0})).holds,
 		"never something that cannot be");
 }
+
+using namespace CoopClientItemPlan;
+
+void ClicksWithNothingHeld()
+{
+	PocketClick click;
+	click.slot = 12;
+	CHECK(ChoosePocketAct(click) == PocketAct::Nothing, "an empty pocket gives nothing");
+	click.there = 45;
+	CHECK(ChoosePocketAct(click) == PocketAct::TakeOne, "a click takes one of the stack");
+	click.shift = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::TakeAll, "Shift all of it");
+	click.ctrl = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Tidy, "Ctrl cleans up");
+	click = {};
+	click.slot = 12;
+	click.there = 45;
+	click.reach = false;
+	CHECK(ChoosePocketAct(click) == PocketAct::TakeOne, "reach is about giving, not about taking");
+	click.closed = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Nothing, "nothing comes out of a pack whose zipper is shut");
+}
+
+void ClicksWithSomethingHeld()
+{
+	PocketClick click;
+	click.holding = true;
+	click.heldSlot = 14;
+	click.held = 45;
+	click.slot = 14;
+	click.there = 45;
+	CHECK(ChoosePocketAct(click) == PocketAct::LetGo, "the pocket it came from takes it back");
+	click.ctrl = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::LetGo, "with Ctrl as well");
+	click.own = false;
+	click.ctrl = false;
+	CHECK(ChoosePocketAct(click) == PocketAct::Place, "the same pocket of somebody else is another pocket");
+	click.reach = false;
+	CHECK(ChoosePocketAct(click) == PocketAct::Nothing, "a panel that is hatched all over takes nothing");
+	click = {};
+	click.holding = true;
+	click.heldSlot = 14;
+	click.held = 45;
+	click.slot = 20;
+	CHECK(ChoosePocketAct(click) == PocketAct::Place, "into an empty pocket");
+	click.ctrl = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Nothing, "Ctrl needs something to work on");
+	click.there = 45;
+	CHECK(ChoosePocketAct(click) == PocketAct::Join, "Ctrl on the same item puts the two together");
+	click.there = 46;
+	CHECK(ChoosePocketAct(click) == PocketAct::AttachEach, "Ctrl on another puts one on each");
+	click.ctrl = false;
+	CHECK(ChoosePocketAct(click) == PocketAct::Place, "two strangers change places");
+	click.fits = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::FitOnto, "a scope goes onto the gun");
+	click.alt = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Place, "with Alt they change places all the same");
+	click.alt = false;
+	click.ammunition = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Place, "a magazine loads the gun by being put down on it");
+	click.ammunition = click.fits = false;
+	click.merges = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Place, "in a pocket stock asks nothing about a merge");
+	for (const std::uint8_t slot : {0, 1, 2, 5, 6})
+	{
+		click.slot = slot;
+		CHECK(ChoosePocketAct(click) == PocketAct::AskMerge, "in the hands and on the body it asks");
+	}
+	for (const std::uint8_t slot : {3, 4, 7, 11, 54}) CHECK(!AsksAboutMerges(slot), "and nowhere else");
+	click.slot = 5;
+	click.closed = true;
+	CHECK(ChoosePocketAct(click) == PocketAct::Nothing, "a shut pocket takes nothing");
+}
+
+void OverTheWorld()
+{
+	Aim aim;
+	CHECK(ChooseAimAct(aim) == AimAct::Drop, "on the own tile it is put down");
+	aim.away = 1;
+	CHECK(ChooseAimAct(aim) == AimAct::Drop && OfferOf(AimAct::Drop, aim) == Offer::None, "beside the merc as well");
+	aim.sameLevel = false;
+	CHECK(ChooseAimAct(aim) == AimAct::Throw, "up on a roof it is thrown");
+	aim.sameLevel = true;
+	aim.away = 2;
+	CHECK(ChooseAimAct(aim) == AimAct::Throw && OfferOf(AimAct::Throw, aim) == Offer::None, "farther away it is thrown");
+	aim.person = aim.ours = true;
+	aim.away = 3;
+	CHECK(ChooseAimAct(aim) == AimAct::Pass && OfferOf(AimAct::Pass, aim) == Offer::Pass, "a teammate within three tiles is handed it");
+	aim.away = 4;
+	CHECK(ChooseAimAct(aim) == AimAct::Throw && OfferOf(AimAct::Throw, aim) == Offer::Catch, "one farther away catches it");
+	aim.ours = false;
+	aim.away = 1;
+	CHECK(ChooseAimAct(aim) == AimAct::Throw && OfferOf(AimAct::Throw, aim) == Offer::None, "an enemy gets it thrown at");
+	aim.talkable = true;
+	aim.away = 30;
+	CHECK(ChooseAimAct(aim) == AimAct::Give && OfferOf(AimAct::Give, aim) == Offer::Give, "the merc walks to somebody to talk to");
+	aim.robot = true;
+	CHECK(ChooseAimAct(aim) == AimAct::Reload && OfferOf(AimAct::Reload, aim) == Offer::Reload, "the robot is loaded");
+	aim = {};
+	aim.person = aim.self = aim.ours = true;
+	CHECK(ChooseAimAct(aim) == AimAct::Drop, "nobody hands himself something");
+	CHECK(TilesAway(1000, 1000, 160) == 0 && TilesAway(1000, 1161, 160) == 1 && TilesAway(1000, 1003 + 4 * 160, 160) == 5 &&
+		TilesAway(1003 + 4 * 160, 1000, 160) == 5 && TilesAway(5, 9, 0) == 0, "tiles as stock counts them");
+}
+
+void Keys()
+{
+	const auto item = [](std::uint32_t key, bool ctrl, bool alt, CoopItemKey what) {
+		const KeyChoice choice = ChooseKey(key, ctrl, alt);
+		return choice.does == KeyDoes::Item && choice.key == what;
+	};
+	const auto sector = [](std::uint32_t key, bool ctrl, CoopSectorItemsAct what) {
+		const KeyChoice choice = ChooseKey(key, ctrl, false);
+		return choice.does == KeyDoes::Sector && choice.sector == what;
+	};
+	const auto nothing = [](std::uint32_t key, bool ctrl, bool alt) { return ChooseKey(key, ctrl, alt).does == KeyDoes::Nothing; };
+	CHECK(item('H', false, false, CoopItemKey::Hands) && item('Q', false, false, CoopItemKey::DropHand) &&
+		item('E', false, false, CoopItemKey::DropAll), "the hands");
+	CHECK(item('K', false, false, CoopItemKey::Sling) && item('K', true, false, CoopItemKey::Sidearm) &&
+		item('K', false, true, CoopItemKey::Knife) && item('q', false, true, CoopItemKey::Sling), "the other weapon");
+	CHECK(item('N', false, false, CoopItemKey::Goggles) && item('N', true, false, CoopItemKey::DayNight) &&
+		item('N', false, true, CoopItemKey::GasMasks), "what is on the face");
+	CHECK(item('`', false, true, CoopItemKey::Stow) && nothing('`', false, false), "Alt+` empties the hand");
+	for (std::uint32_t digit = 0; digit < 10; ++digit)
+	{
+		const KeyChoice choice = ChooseKey('0' + digit, false, true);
+		CHECK(choice.does == KeyDoes::Item && choice.key == CoopItemKey::Draw && choice.quick == digit, "Alt and a digit draws");
+		CHECK(nothing('0' + digit, false, false) && nothing('0' + digit, true, true), "a digit alone picks a merc, and cheats stay out");
+	}
+	CHECK(sector('A', false, CoopSectorItemsAct::Boxes) && sector('A', true, CoopSectorItemsAct::Crates) && nothing('A', false, true) &&
+		sector('M', false, CoopSectorItemsAct::Gather) && sector('M', true, CoopSectorItemsAct::Merge) &&
+		sector('F', false, CoopSectorItemsAct::Separate) && sector('F', true, CoopSectorItemsAct::SeparateSort) &&
+		sector('S', false, CoopSectorItemsAct::SortAmmo), "what lies about, and Alt+A stays first aid");
+	CHECK(ChooseKey('B', false, false).does == KeyDoes::Pack && ChooseKey('B', false, false).pack == CoopPackAct::Everyone, "everybody's pack");
+	CHECK(ChooseKey('v', true, false).does == KeyDoes::Menu && nothing('v', false, false), "Ctrl+v is the menu");
+	CHECK(ChooseKey('n', false, false).does == KeyDoes::NextUnderMouse && nothing('n', true, false), "n goes through who stands there");
+	CHECK(nothing('s', false, false) && nothing('b', false, false) && nothing('k', false, false) && nothing('a', false, true),
+		"small letters belong to others");
+	CHECK(ChooseMenuButton(0).key == CoopItemKey::Goggles && ChooseMenuButton(1).does == KeyDoes::ReloadSquad &&
+		ChooseMenuButton(3).does == KeyDoes::Nothing && ChooseMenuButton(7).sector == CoopSectorItemsAct::Organize &&
+		ChooseMenuButton(10).pack == CoopPackAct::AllDrop && ChooseMenuButton(11).pack == CoopPackAct::AllTake &&
+		ChooseMenuButton(MenuButtons).does == KeyDoes::Nothing, "the menu's buttons");
+}
 }
 
 int main()
@@ -181,6 +327,10 @@ int main()
 	Orders();
 	Marks();
 	Answers();
+	ClicksWithNothingHeld();
+	ClicksWithSomethingHeld();
+	OverTheWorld();
+	Keys();
 	if (failures) return 1;
 	std::puts("coop item gestures: all good");
 	return 0;

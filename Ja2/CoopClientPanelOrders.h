@@ -27,7 +27,8 @@ enum class CoopClientPanelOrder : std::uint8_t
 	SquadList,  // it comes in the radar's place, or goes
 	Selected,   // another merc is selected now: the camera goes there, as with stock's Space
 	Picked,     // the same, but the camera stays
-	NotYet      // co-op has no such order; the player is told
+	Pack,       // the backpack down or up, with Shift everybody's
+	Zipper      // its zipper open or shut
 };
 
 struct CoopClientPanelAnswer

@@ -2646,6 +2646,54 @@ void TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded()
 	}
 }
 
+// Stock's item cursor for the gestures: anything hangs on it, for as long as it lies in its
+// pocket as it did, and the panel behind it may be anybody's.
+void TestAnyItemHangsOnTheCursorWhileItLiesThere()
+{
+	InventoryFixture fixture;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(!controller.holdItem(view, 14, 1), "not without the panel");
+	CHECK(controller.openInventory(view) && !controller.selectInventorySource(view, 15) && controller.holdItem(view, 15, 1),
+		"an item the plain moves do not know can be held");
+	CHECK(controller.inventorySourceSlot() == 15 && controller.inventoryHeldCount() == 1 && !controller.heldItemOrdinary(view),
+		"and is told apart from the plain ones");
+	CHECK(!controller.holdItem(view, 16, 1) && !controller.holdItem(view, 14, 3) && !controller.holdItem(view, 14, 2, 1) &&
+		!controller.holdItem(view, 14, 1, 2) && !controller.holdItem(view, 14, 1, CoopSession::AnyObjectOfStack, 46) &&
+		!controller.holdItem(view, 55, 1) && controller.inventorySourceSlot() == 15,
+		"never what is not there, and what is held stays");
+	CHECK(controller.holdItem(view, 14, 1, 1, 45) && controller.inventoryHeldObject() == 1 && controller.heldItemOrdinary(view),
+		"one exact object of a stack");
+	// News about something else: the item stays on the cursor.
+	++fixture.first.inventoryRevision;
+	fixture.first.slots[16] = {16, 30, 1, 90, CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 1 && controller.heldItemOrdinary(view),
+		"news about another pocket does not take it away");
+	// Any other merc of this player may stand behind the cursor.
+	CHECK(controller.selectInventoryRecipient(view, {2,1}) && controller.transferringInventory() &&
+		(controller.inventoryDisplayActor() == TacticalEntityId{2, 1}) && !controller.heldItemOrdinary(view), "with the panel of a teammate");
+	++fixture.second.inventoryRevision;
+	++fixture.first.inventoryRevision;
+	controller.synchronize(view);
+	CHECK(controller.transferringInventory() && controller.inventorySourceSlot() == 14, "news about either does not close it");
+	CHECK(controller.cycleInventoryPanel(view) && !controller.transferringInventory() && controller.inventorySourceSlot() == 14 &&
+		(controller.inventoryDisplayActor() == TacticalEntityId{1, 1}), "Space goes round to the holder again");
+	CHECK(controller.selectInventoryRecipient(view, {2,1}), "once more to the other");
+	controller.letGoOfHeldItem();
+	CHECK(controller.inventorySourceSlot() == 65535 && controller.inventoryHeldCount() == 0 && !controller.transferringInventory() &&
+		controller.inventoryShown() && (controller.inventoryDisplayActor() == TacticalEntityId{1, 1}), "let go: back in its pocket, the holder's panel up");
+	// Somebody else took it or used it: the cursor is empty.
+	CHECK(controller.holdItem(view, 14, 2), "all of the stack");
+	++fixture.first.inventoryRevision;
+	fixture.first.slots[14].count = 1;
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 65535 && controller.inventoryShown(), "what changed is not on the cursor any more");
+	const auto pending = fixture.view(77);
+	CHECK(!controller.holdItem(pending, 14, 1), "nothing is lifted while an order is under way");
+}
+
 void TestInventoryModalControlsAndBusyInspection()
 {
 	InventoryFixture fixture;
@@ -3668,6 +3716,7 @@ int main()
 	TestThrowCarriesTheTargetLevel();
 	TestHandItemCarriesTheItemAndTheAnswer();
 	TestInventoryOrdinarySwapsArePureAndSlotBounded();
+	TestAnyItemHangsOnTheCursorWhileItLiesThere();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();
@@ -3735,6 +3784,7 @@ int main()
 	TestTrappedThingsOfAPileAreAskedAbout();
 	TestFlaggedMinesTakeStocksFourAnswers();
 	TestItemsNearbyAreThePoolsTheMercsViewMarks();
+	TestAnyItemHangsOnTheCursorWhileItLiesThere();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();

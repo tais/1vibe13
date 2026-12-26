@@ -113,6 +113,16 @@ CapturePresentationRadarTransform() noexcept
 		projection.markerOriginY};
 }
 
+// How far stock's n key went through those under the mouse, and where the mouse was.
+struct { std::int32_t x = 0, y = 0; std::size_t further = 0; } HoverSteps;
+std::size_t HoverFurther(std::int32_t x, std::int32_t y) noexcept
+{
+	constexpr std::int32_t Still = 4;
+	if (x < HoverSteps.x - Still || x > HoverSteps.x + Still || y < HoverSteps.y - Still || y > HoverSteps.y + Still)
+		HoverSteps.further = 0;
+	return HoverSteps.further;
+}
+
 bool LootMapHeight(std::int32_t grid, std::uint16_t& height, void* context) noexcept
 {
 	const auto* plan = static_cast<const FullEngineCoopClientPresentationMapPlan*>(context);
@@ -688,7 +698,7 @@ public:
 				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
 				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
 					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
-				}, hover, &CoopClientBattlePictureBox))
+				}, hover, &CoopClientBattlePictureBox, HoverFurther(mouse.iX, mouse.iY)))
 		{
 			hover = {};
 			return false;
@@ -1412,6 +1422,14 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.captureHover(output);
+}
+
+void StepFullEngineCoopClientPresentationHover() noexcept
+{
+	SGPPoint mouse{};
+	GetMousePos(&mouse);
+	const std::size_t further = HoverFurther(mouse.iX, mouse.iY);
+	HoverSteps = {mouse.iX, mouse.iY, further + 1};
 }
 
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept

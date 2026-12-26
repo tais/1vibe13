@@ -66,6 +66,8 @@ void ServeCoopClientSquadOrders(const CoopClientSquadView* view) noexcept;
 // all. The second: a click on a face or into the sector. The third: a click on the ground
 // where the selected merc would walk now.
 bool HandleCoopClientSquadInput(const InputAtom& event, const CoopClientSquadView& view) noexcept;
+// Stock's Shift+R, for its other places: every gun of the squad is loaded.
+void ReloadCoopClientSquad(const CoopClientSquadView& view) noexcept;
 bool HandleCoopClientSquadClick(const InputAtom& event, const FullEngineCoopClientPresentationClick& click,
 	const CoopClientSquadView& view) noexcept;
 bool HandleCoopClientSquadMove(const InputAtom& event, const FullEngineCoopClientPresentationClick& click,

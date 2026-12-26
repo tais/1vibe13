@@ -205,6 +205,9 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 struct FullEngineCoopClientHoverLabel;
 struct FullEngineCoopClientActorScreenBox;
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
+// Stock's n key: the next of those who stand behind each other under the mouse. The mouse
+// goes back to the frontmost as soon as it moves away.
+void StepFullEngineCoopClientPresentationHover() noexcept;
 // The actor under the mouse now, for input (11.1): false when the view cannot
 // tell (not ready or resynchronizing); an empty label when there is none.
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;

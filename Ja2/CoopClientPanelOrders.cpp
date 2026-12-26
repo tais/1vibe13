@@ -68,8 +68,8 @@ CoopClientPanelAnswer Dispatch(FullEngineCoopClientController& controller, const
 		case Action::Talk: return only(Order::Talk);
 		case Action::HandCursor: return only(Order::Hand);
 		case Action::Mute: return only(Order::Mute);
-		case Action::DropPack:
-		case Action::Zipper: return only(Order::NotYet);
+		case Action::DropPack: return only(Order::Pack);
+		case Action::Zipper: return only(Order::Zipper);
 		default: return {};
 	}
 }

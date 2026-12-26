@@ -707,6 +707,12 @@ void ServeCoopClientSquadOrders(const CoopClientSquadView* view) noexcept
 	catch (...) {}
 }
 
+void ReloadCoopClientSquad(const CoopClientSquadView& view) noexcept
+{
+	try { SendGroup(CoopGroupAction::Reload, 0, OwnSquad(view)); }
+	catch (...) {}
+}
+
 bool HandleCoopClientSquadInput(const InputAtom& event, const CoopClientSquadView& view) noexcept
 {
 	try { return Input(event, view); }

@@ -921,6 +921,12 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, label) &&
 		label.actor == Id(40, 9) && label.hostile,
 		"where two bodies overlap the frontmost (lowest) one wins");
+	for (const std::size_t further : {0, 1, 2, 3})
+		CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, label, {}, further) &&
+			label.actor == (further % 2 ? Id(1, 2) : Id(40, 9)) && label.body.footY == (further % 2 ? 240 : 260),
+			"stock's n key goes to the one behind, and round again");
+	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 470, 200, heights, label, {}, 5) && !label.actor.valid(),
+		"where nobody stands it finds nobody");
 	const auto lying = [](const TacticalActorSnapshot& actor, FullEngineCoopClientActorScreenBox& box) noexcept {
 		if (actor.id != Id(1, 2)) return;
 		box.left = 340; box.right = 460; box.top = 225; box.bottom = 241;

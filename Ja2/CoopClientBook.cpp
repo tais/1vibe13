@@ -2,6 +2,7 @@
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientItemGestures.h"
 #include "CoopClientMapBoxes.h"
 
 #include "CoopClientCountry.h"
@@ -29,6 +30,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
 		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},
 		{CoopSession::CoopBookChapter::MapBoxes, &TakeCoopClientMapBoxAnswer},
+		{CoopSession::CoopBookChapter::MercItems, &TakeCoopClientItemAnswer},
 	};
 	return rows;
 }

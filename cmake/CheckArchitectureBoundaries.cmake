@@ -6964,8 +6964,9 @@ require_ordered_fragments(coop_hover_policy_source
   "(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;"
   "terrainHeight - actor.presentation.heightAdjustment + transform.renderHeight;"
   "if (!IsFullEngineCoopClientDrawnActor(actor, snapshot.dimensions()) ||"
-  "!body.contains(mouseX, mouseY) ||"
-  "(best && (big != bestBig ? big : body.footY <= bestBody.footY)))"
+  "if (!body.contains(mouseX, mouseY)) continue;"
+  "(big != under[place].big ? big : body.footY <= under[place].body.footY)"
+  "= under[further % count].actor;"
   "candidate.name = best->presentation.displayNameUtf16;")
 foreach(coop_hover_policy_forbidden IN ITEMS
     "FindSoldier" "MercPtrs" "GetSoldier(" "gusSelectedSoldier" "DrawSelectedUIAboveGuy(")
@@ -7529,16 +7530,14 @@ foreach(coop_stock_panel_forbidden IN ITEMS "key == 'i'" "key == 'I'")
 endforeach()
 
 # 11.11: stock's item cursor drops (Interface Items.cpp, HandleItemPointerClick).
-# With an object held (the selected source pocket) a click on the merc's own
-# tile or one beside him drops it in one command; the client's X drop key, its
-# arm/confirm gate and the drop modal are gone.
+# With an object held (the selected source pocket) a click into the world is one
+# order: laid down on the merc's own tile or one beside him, thrown farther away;
+# the client's X drop key, its arm/confirm gate and the drop modal are gone.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must drop a held object the stock way"
-  "bool TileBesideSelected(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
-  "return rows >= -1 && rows <= 1 && cols >= -1 && cols <= 1;"
   "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
-  "TileBesideSelected(presentation, click.grid))"
-  "(void)Submit(Controller.dropHeldItem(view), view);")
+  "&& !SayWhyNoOrder(view, true))"
+  "HandCoopClientHeldItem(ItemView(presentation, view), hovered, under != nullptr ? under->grid : click.grid);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_drop_controller_source)
 require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must drop as one command from the selected source pocket"
@@ -7569,14 +7568,15 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
   "const TacticalActorSnapshot* const under = HoveredActor(hovered) && presentation.snapshot != nullptr"
   "!under->hostileToPlayerTeam && under->team == 0;"
-  "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
-  "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
+  "const bool teammate = under != nullptr && plain && Controller.passTarget(view, hovered) &&"
+  "WithinReach(presentation, *under);"
+  "const TacticalEntityId npc = teammate || !plain ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
   "if (robot && Controller.heldAmmunition(view))"
   "(void)Submit(Controller.reloadRobot(view, hovered), view);"
   "else if (GiveRobotHeldItem(presentation, view, hovered)) {}"
   "PassHeldItem(view, hovered);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
-  "(void)Submit(Controller.dropHeldItem(view), view);")
+  "HandCoopClientHeldItem(ItemView(presentation, view), hovered, under != nullptr ? under->grid : click.grid);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must be given as one command to the clicked NPC"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
@@ -7596,11 +7596,12 @@ endforeach()
 # native attachment and launcher tables; the client's A key is gone.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must fit a held item by a click on the item it fits onto"
-  "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot,"
-  "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))"
-  "return Controller.attachInventoryItem(view, held, slot);"
-  "return Controller.clickInventorySlot(view, slot, wholeStack);"
-  "(void)Submit(InventorySlotClick(view, inventoryClick.slot, (event.usKeyState & SHIFT_DOWN) != 0), view);")
+  "void InventorySlotClick(const FullEngineCoopClientPresentationView& presentation, FullEngineCoopClientControllerView& view,"
+  "switch (ClickCoopClientPocket(item, slot, (keys & CTRL_DOWN) != 0, (keys & ALT_DOWN) != 0, shift))"
+  "case CoopClientPocketClick::FitOnto:"
+  "Controller.heldItemOrdinary(view) ? Controller.attachInventoryItem(view, held, slot)"
+  "else AttachCoopClientHeldItem(item, slot);"
+  "InventorySlotClick(presentation, view, inventoryClick.slot, event.usKeyState);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "A held item fitted onto another must leave the cursor"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventoryItem("
@@ -7665,8 +7666,9 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must switch mercs with stock's Space and keep the panel up"
   "if (key == SPACE)"
   "(void)Controller.cycleInventoryPanel(view);"
-  "if (Controller.transferringInventory())"
-  "if (key == ESC) Controller.cancelInventoryTransfer();")
+  "if (key == ESC)"
+  "if (!NothingOnTheCursor() && !Controller.pickingUpInventory()) Controller.letGoOfHeldItem();"
+  "else Controller.closeInventory();")
 require_ordered_fragments(coop_stock_drop_controller_source
   "Stock's Space with the panel up must keep it up on the next merc or teammate in reach"
   "bool FullEngineCoopClientController::cycleInventoryPanel("
@@ -7748,7 +7750,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (!GetFullEngineCoopClientItemListsDrawn().popup) StackPopup.close();"
   "Controller.pickUpPile(view, PickupMenu.grid(), PickupMenu.revision(), PickupMenu.choice())"
   "(void)Submit(Controller.detachAttachment(view, StackPopup.slot(), 0, number), view);"
-  "else (void)Controller.selectInventorySource(view, StackPopup.slot(), 1, number);")
+  "else (void)Controller.holdItem(view, StackPopup.slot(), 1, number);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemListsPanel.cpp" coop_item_lists_panel_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemLists.h" coop_item_lists_source)
 foreach(coop_item_lists_forbidden "\"Text.h\"" "MSYS_DefineRegion" "gpItemPointer" "gpItemPopupObject" "gItemPickupMenu"
@@ -10492,7 +10494,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Merge, Pickup, Stack };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10731,7 +10733,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Merge, Pickup, Stack };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
@@ -11118,6 +11120,25 @@ require_ordered_fragments(coop_items_server_code
   "(void)PlaceObject(taker, static_cast<INT8>(to), &held.object);")
 if(coop_items_server_code MATCHES "DoMessageBox|gpItemPointer|BeginItemPointer|InternalBeginItemPointer")
   message(FATAL_ERROR "The server's item gestures must not open a box or use stock's item cursor")
+endif()
+# The same gestures on the client: a click is stock's (CoopClientItemGesturePlan.h), and what
+# comes of it is one order. The item stays in its pocket and on the cursor until the answer,
+# and nothing in here changes what a merc carries.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientItemGestures.cpp" coop_items_client_source)
+strip_cxx_comments(coop_items_client_source coop_items_client_code)
+require_ordered_fragments(coop_items_client_code
+  "The client must order a gesture once, and let go of the item only when the server did it"
+  "bool Busy() noexcept { return asked.waiting || asked.sent || next.set; }"
+  "asked.sent = SendCoopClientBookOrder(kind, order);"
+  "if (Busy() || slot >= MaximumCoopItemPlaces || !view.shown.valid()) return CoopClientPocketClick::Nothing;"
+  "const PocketAct act = ChoosePocketAct(click);"
+  "if (!view.mayAct) return CoopClientPocketClick::NoOrder;"
+  "bool TakeAnswer(const CoopBookAnswer& answer)"
+  "if (answer.kind < CoopItemOrder::Put || answer.kind > CoopItemOrder::Sector) return false;"
+  "was.cursor && answer.outcome == CoopBookOutcome::Applied)"
+  "if (hands.letGo) hands.letGo();")
+if(coop_items_client_code MATCHES "gpItemPointer|PlaceObject|AttachObject|MoveThisObjectTo|DeductPoints|DoMessageBox|sendIntent|Text[.]h")
+  message(FATAL_ERROR "The client's item gestures must only show and order, never move an item themselves")
 endif()
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
@@ -12842,7 +12863,7 @@ require_ordered_fragments(coop_stock_panels_screen
   "if (HandleTacticalBoxInput(event, presentation, view))"
   "if (HandleTalkPanelInput(event, view))"
   "HandleCoopClientStockPanelsInput(event, press);"
-  "HandleStockPanelPress(presentation, view, press);"
+  "HandleStockPanelPress(presentation, view, press, (event.usKeyState & SHIFT_DOWN) != 0);"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(")
 extract_bounded_slice(coop_stock_panels_screen
   "void RenderFullEngineCoopClientCampaignStatus() noexcept"
@@ -54634,7 +54655,6 @@ require_ordered_fragments(coop_view_level_screen_source
   "(tile != Controller.attackTileGrid() || level != Controller.attackTileLevel())))"
   "!ViewOnMercLevel(view.snapshot)) return -1;"
   "if (!ViewOnMercLevel(view.snapshot)) return -1;"
-  "ViewOnMercLevel(presentation.snapshot) && TileBesideSelected(presentation, click.grid))"
   "if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&"
   "ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
   "if (key == TAB)"
