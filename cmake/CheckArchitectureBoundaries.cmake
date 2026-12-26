@@ -8258,7 +8258,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "MapTeam.enterMap(MapTeamTacticalSector,"
   "{gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0},"
   "MapTeamPlotStarted(start.leader);"
-  "MapTeam.selectSector({sector.x, sector.y, 0}, false);"
+  "MapTeam.selectSector({sector.x, sector.y, before.z}, false);"
   "MapTeamOpen = MapTeamShown = false;"
   "MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,"
   "FullEngineCoopClientMayTravel(group) &&"
@@ -11274,6 +11274,27 @@ require_ordered_fragments(coop_map_character_stock_source
   "Stock's character panel asks a bound host for the arrival only when no squad of its own is on the way"
   "ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );"
   "else if ( ( uiArrivalTime = MapCharacterHostArrival( *pSoldier ) ) != 0 )")
+# Stock's Disease, Weather and Intel maps: the server works them out with stock's own code, tells
+# of a sick sector only when the team knows of it, and the client asks nothing but the page.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapColours.cpp" coop_map_colours_server_source)
+strip_cxx_comments(coop_map_colours_server_source coop_map_colours_server_code)
+require_ordered_fragments(coop_map_colours_server_code
+  "The server must take the three maps from stock, keep an unknown disease to itself, and run stock's script only over the map"
+  "try { DetermineMapIntelData(0); }"
+  "gfAllowRain || gGameExternalOptions.gfAllowSandStorms || gGameExternalOptions.gfAllowSnow;"
+  "gGameExternalOptions.fDisease && gGameExternalOptions.fDiseaseStrategic;"
+  "(info.usInfectionFlag & SECTORDISEASE_DIAGNOSED_PLAYER) || gubFact[FACT_DISEASE_WHODATA_ACCESS]"
+  "if (!view.strategic) return;"
+  "book.write(CoopBookChapter::Country, CoopMapColoursPage, page.bytes())")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapColours.cpp" coop_map_colours_client_source)
+strip_cxx_comments(coop_map_colours_client_source coop_map_colours_client_code)
+foreach(coop_map_colours_forbidden IN ITEMS "guiSAVEBUFFER" "gMapIntelData" "DetermineMapIntelData" "SectorInfo["
+    "gubFact" "gGameExternalOptions" "#include \"Text.h\"")
+  string(FIND "${coop_map_colours_client_code}" "${coop_map_colours_forbidden}" coop_map_colours_position)
+  if(NOT coop_map_colours_position EQUAL -1)
+    message(FATAL_ERROR "Ja2/CoopClientMapColours.cpp must ask the server's page, not a campaign of its own (${coop_map_colours_forbidden})")
+  endif()
+endforeach()
 # The levels below the ground: a sector nobody has been in stays the server's secret, and the
 # map shows below only what is there in stock.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopUnderground.cpp" coop_underground_server_source)
@@ -11989,7 +12010,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapFilters.h" coop_map_filters
 strip_cxx_comments(coop_map_filters_raw coop_map_filters_source)
 require_ordered_fragments(coop_map_filters_source
   "The client's map filters must follow stock's toggles, defaults, keys and button pictures, and end a plot where stock does"
-  "enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Count };"
+  "enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Disease, Weather, Intel, Count };"
   "if (haveEpoch_ && sessionEpoch == epoch_) return;"
   "set(Filter::Towns, true);"
   "set(Filter::Teams, true);"
@@ -12010,7 +12031,7 @@ require_ordered_fragments(coop_map_filters_source
   "return true;"
   "void plotStartedOnMap() noexcept { turnOnTeams(); }"
   "void battleShown() noexcept { turnOnTeams(); }"
-  "return colour_ == Colour::Normal && !on(Filter::Militia) && !on(Filter::Items);"
+  "return !on(Filter::Airspace) && !on(Filter::Militia) && !on(Filter::Items);"
   "case 't': filter = Filter::Teams; return true;"
   "case 'm': filter = Filter::Mines; return true;"
   "case 'i': filter = Filter::Items; return true;"
@@ -12037,7 +12058,7 @@ require_ordered_fragments(coop_map_panel_source
   "case FullEngineCoopClientMapFilter::Militia: return UI_MAP.Button.Militia;"
   "case FullEngineCoopClientMapFilter::Airspace: return UI_MAP.Button.Airspace;"
   "default: return UI_MAP.Button.Inventory;"
-  "filterFrames[index] = FullEngineCoopClientMapFilters::frame(filter, view.filterOn[index]);"
+  "filterFrames[index] = FilterFrame(borders, filter, view.filterOn[index]);"
   "if (!view.filterEnabled[index] && FilterRegion(filter, region))")
 require_ordered_fragments(coop_strategic_map_source
   "The client's map must draw the towns' names and lines only with Towns on, and the squads only with Teams on"
@@ -12143,7 +12164,7 @@ require_ordered_fragments(coop_squad_boxes_map_source
   "constexpr unsigned perLine = 6, rows = 5;"
   "if (position >= perLine * rows) return;"
   "BltVideoObject(FRAME_BUFFER, icons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);"
-  "Boxes::count(*layers.team, 0, SquadBoxes);"
+  "Boxes::count(*layers.team, layers.levels.level, SquadBoxes);"
   "const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);"
   "DrawSquadBox(icons, frames[place], {x, y}, static_cast<unsigned>(place));")
 foreach(coop_squad_boxes_forbidden IN ITEMS "group.memberCount" "ShowTeamAndVehicles(" "ShowOnDutyTeam("

@@ -78,6 +78,7 @@
 #include "CoopClientBattleView.h"
 #include "CoopClientMapBoxes.h"
 #include "CoopClientMapCharacter.h"
+#include "CoopClientMapColours.h"
 #include "CoopClientMapGroup.h"
 #include "CoopClientMapKeys.h"
 #include "CoopClientMapLevels.h"
@@ -7230,6 +7231,8 @@ void RenderMapSectorBox() noexcept
 	}
 	view.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr;
 	view.mines = MapFilters.on(FullEngineCoopClientMapFilter::Mines);
+	if (view.sector.valid() && !view.level)
+		try { view.intel = CoopClientMapIntelLines(CoopSession::CoopCampaignMapSector(view.sector.x, view.sector.y)); } catch (...) {}
 	view.exitPressed = MapSectorBoxExitPressed;
 	view.texts.towns = towns.data();
 	view.texts.townCount = towns.size();
@@ -7561,6 +7564,8 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 // turned off, as it keeps a squad from being sent.
 bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 {
+	if (FullEngineCoopClientMapFilters::coloursTheMap(filter))
+		return CoopClientMapFilterOffered(filter) && (CoopClientMapColours() != nullptr || MapFilters.on(filter));
 	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||
 		(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter));
 }
@@ -7599,6 +7604,14 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 		(filter == FullEngineCoopClientMapFilter::Items && MapFilters.on(filter))) MapLanding.drop();
 	// Airspace on shows the surface (TurnOnAirSpaceMode).
 	if (filter == FullEngineCoopClientMapFilter::Airspace && MapFilters.on(filter)) SelectMapLevel(0);
+	// What the colours mean stock says the first time.
+	if (FullEngineCoopClientMapFilters::coloursTheMap(filter) && MapFilters.on(filter))
+	{
+		static std::array<bool, FullEngineCoopClientMapFilterCount> said{};
+		if (!std::exchange(said[static_cast<std::size_t>(filter)], true))
+			BeginFullEngineCoopClientMapNote(zMarksMapScreenText[filter == FullEngineCoopClientMapFilter::Disease ? 25
+				: filter == FullEngineCoopClientMapFilter::Weather ? 26 : 27], FullEngineCoopClientMessageClock());
+	}
 	if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return;
 	using Note = FullEngineCoopClientMapMilitiaBoxes::Note;
 	const Note note = FullEngineCoopClientMapMilitiaBoxes::note(MapMilitiaKnown ? &MapMilitiaReplica : nullptr);

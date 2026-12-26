@@ -63,6 +63,9 @@ const wchar_t* PanelTip(Hit hit, bool paused) noexcept
 		case Hit::Militia: return pMapScreenBorderButtonHelpText[MAP_BORDER_MILITIA_BTN];
 		case Hit::Airspace: return pMapScreenBorderButtonHelpText[MAP_BORDER_AIRSPACE_BTN];
 		case Hit::Items: return pMapScreenBorderButtonHelpText[MAP_BORDER_ITEM_BTN];
+		case Hit::Disease: return pMapScreenBorderButtonHelpText[MAP_BORDER_DISEASE_BTN];
+		case Hit::Weather: return pMapScreenBorderButtonHelpText[MAP_BORDER_WEATHER_BTN];
+		case Hit::Intel: return pMapScreenBorderButtonHelpText[MAP_BORDER_INTEL_BTN];
 		default: return nullptr;
 	}
 }

@@ -308,6 +308,7 @@ void RenderFullEngineCoopClientMapSectorBox(const View& view) noexcept
 		// when a line changes, or another screen removed the popup boxes.
 		auto lines = view.level ? Builder::below(view.level, view.items, ShortName(sector), view.texts)
 			: Builder::build(*view.knowledge, view.campaignMap, sector, view.mines, PlaceOf(view, sector), view.texts);
+		Builder::addIntel(lines, view.intel, view.texts);
 		if (Box == -1 || !IsBoxShown(static_cast<UINT32>(Box)) || !(lines == Lines) || Drawn.sectorX != view.sector.x ||
 			Drawn.sectorY != view.sector.y)
 		{

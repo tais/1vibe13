@@ -85,6 +85,14 @@ public:
 			{label(texts.sector[2]), std::to_wstring(items)}};
 	}
 
+	// AddIntelAndQuestTextToBox: under all the others.
+	static void addIntel(Lines& lines, const std::vector<std::wstring>& known, const Texts& texts)
+	{
+		if (lines.empty()) return;
+		for (std::size_t at = 0; at < known.size(); ++at)
+			lines.push_back({at ? std::wstring() : label(texts.sector[8]), known[at]});
+	}
+
 private:
 	static std::wstring label(const wchar_t* text) { return std::wstring(text) + L":"; }
 	static std::wstring percent(unsigned value) { return std::to_wstring(value) + L"%"; }

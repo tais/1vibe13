@@ -17,7 +17,7 @@ def panel(frames, hatched=probe.HATCHED):
 
 
 def drawn(states, frames, boxes=4, labels=10, shown=True):
-    filters = {name: states[name] for name in probe.FILTERS}
+    filters = {name: states.get(name, False) for name in probe.FILTERS}
     return {"shown": shown, "panel": panel(frames), "filters": filters, "drawn_boxes": boxes, "town_labels": labels}
 
 
@@ -29,7 +29,12 @@ class MapFiltersProbeTests(unittest.TestCase):
 
     def test_the_frames_are_the_clients(self):
         text = source("Ja2/FullEngineCoopClientMapFilters.h")
-        for index, name in enumerate(("Towns", "Mines", "Teams", "Militia", "Airspace", "Items")):
+        for index, name in enumerate(("Towns", "Mines", "Teams", "Militia", "Airspace", "Items", "Disease", "Weather",
+                                      "Intel")):
+            if name == "Disease":
+                # The installed options have none, and then the button is not there.
+                self.assertEqual((probe.ON_FRAMES[index], probe.OFF_FRAMES[index]), (0, 0))
+                continue
             match = re.search(rf"case Filter::{name}: return on \? (\d+) : (\d+);", text)
             self.assertEqual((int(match.group(1)), int(match.group(2))),
                              (probe.ON_FRAMES[index], probe.OFF_FRAMES[index]), name)
@@ -40,7 +45,9 @@ class MapFiltersProbeTests(unittest.TestCase):
                       "filter == FullEngineCoopClientMapFilter::Teams ||\n"
                       "\t\t(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : "
                       "MapKnowledge != nullptr || MapFilters.on(filter));", text)
-        self.assertEqual(probe.HATCHED, [False] * 6)
+        self.assertIn("return CoopClientMapFilterOffered(filter) && (CoopClientMapColours() != nullptr || "
+                      "MapFilters.on(filter));", text)
+        self.assertEqual(probe.HATCHED, [False] * 9)
 
     def test_militia_boxes_follow_stocks_order_and_places(self):
         self.assertEqual(probe.militia_boxes([0, 0, 0]), [0, 0, 0])
@@ -100,9 +107,9 @@ class MapFiltersProbeTests(unittest.TestCase):
         self.assertFalse(probe.note_left_to_the_map(value(note=True)))
 
     def test_stocks_defaults_draw_the_on_pictures_of_towns_and_teams(self):
-        self.assertEqual(probe.frames(probe.state()), [14, 4, 12, 8, 2, 1])
-        self.assertEqual(probe.frames(probe.state(teams=False)), [14, 4, 3, 8, 2, 1])
-        self.assertEqual(probe.frames(probe.state(towns=False, airspace=1)), [5, 4, 12, 8, 11, 1])
+        self.assertEqual(probe.frames(probe.state()), [14, 4, 12, 8, 2, 1, 0, 37, 39])
+        self.assertEqual(probe.frames(probe.state(teams=False)), [14, 4, 3, 8, 2, 1, 0, 37, 39])
+        self.assertEqual(probe.frames(probe.state(towns=False, airspace=1)), [5, 4, 12, 8, 11, 1, 0, 37, 39])
 
     def test_the_predicate_checks_state_pictures_hatch_and_layers(self):
         defaults = probe.state()
@@ -114,7 +121,7 @@ class MapFiltersProbeTests(unittest.TestCase):
         self.assertFalse(probe.shows(probe.state(teams=False))(drawn(defaults, frames)))
         self.assertFalse(probe.shows(defaults)(drawn(defaults, probe.frames(probe.state(teams=False)))))
         hatched = drawn(defaults, frames)
-        hatched["panel"]["filter_hatched"] = [False, True, False, False, True, True]
+        hatched["panel"]["filter_hatched"] = [False, True, False, False, True, True, False, False, False]
         self.assertFalse(probe.shows(defaults)(hatched))
 
     def test_the_negative_control_only_moves_the_teams_press(self):

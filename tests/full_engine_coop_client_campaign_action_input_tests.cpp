@@ -2259,6 +2259,25 @@ void MapFilters()
 	CHECK(!filters.press(Filter::Airspace) && filters.colour() == Colour::Normal && !filters.on(Filter::Airspace) &&
 		shows(filters, false, false, true, false, false), "the third press: normal again, nothing else changes");
 
+	// Disease, Weather and Intel colour the whole map: everything else goes off and a plot
+	// ends; the others may go on again, one colour takes the place of another.
+	for (const Filter filter : {Filter::Disease, Filter::Weather, Filter::Intel})
+	{
+		filters.reset();
+		CHECK(filters.press(filter) && filters.on(filter) && !filters.on(Filter::Airspace) &&
+			Filters::coloursTheMap(filters.colour()) && shows(filters, false, false, false, false, false),
+			"a map of its own, with every filter off");
+		(void)filters.press(Filter::Towns);
+		filters.plotStartedFromList();
+		CHECK(filters.on(filter) && filters.mapClickMayPlot() && shows(filters, true, false, true, false, false),
+			"Towns goes over it, and so does a plot");
+		CHECK(!filters.press(filter) && !filters.on(filter) && filters.colour() == Colour::Normal &&
+			shows(filters, true, false, true, false, false), "the second press takes only the colours away");
+		(void)filters.press(filter);
+		CHECK(filters.press(Filter::Airspace) && filters.on(Filter::Airspace) && !filters.on(filter), "Airspace takes its place");
+		CHECK(filters.press(filter) && filters.on(filter) && !filters.on(Filter::Airspace), "and it takes the airspace's");
+	}
+
 	// Plot starts, the battle panel and the map click.
 	filters.reset();
 	(void)filters.press(Filter::Militia);
@@ -2284,7 +2303,10 @@ void MapFilters()
 		Filters::frame(Filter::Teams, false) == 3 && Filters::frame(Filter::Teams, true) == 12 &&
 		Filters::frame(Filter::Militia, false) == 8 && Filters::frame(Filter::Militia, true) == 17 &&
 		Filters::frame(Filter::Airspace, false) == 2 && Filters::frame(Filter::Airspace, true) == 11 &&
-		Filters::frame(Filter::Items, false) == 1 && Filters::frame(Filter::Items, true) == 10,
+		Filters::frame(Filter::Items, false) == 1 && Filters::frame(Filter::Items, true) == 10 &&
+		Filters::frame(Filter::Disease, false) == 31 && Filters::frame(Filter::Disease, true) == 32 &&
+		Filters::frame(Filter::Weather, false) == 37 && Filters::frame(Filter::Weather, true) == 38 &&
+		Filters::frame(Filter::Intel, false) == 39 && Filters::frame(Filter::Intel, true) == 40,
 		"stock's button frames");
 
 	// Stock's keys: lower case only, with its modifier rules.
@@ -2299,6 +2321,9 @@ void MapFilters()
 	CHECK(Filters::key('a', false, false, false, key) && key == Filter::Airspace &&
 		!Filters::key('a', true, false, false, key) && !Filters::key('a', false, true, false, key) &&
 		!Filters::key('a', false, false, true, key), "a only without Alt and Ctrl, and not over the pre-battle panel");
+	CHECK(Filters::key('d', true, false, true, key) && key == Filter::Disease && Filters::key('q', false, true, true, key) &&
+		key == Filter::Intel && Filters::key('r', false, false, false, key) && key == Filter::Weather &&
+		!Filters::key('r', false, false, true, key), "d and q with any modifier, r not over the pre-battle panel");
 	CHECK(!Filters::key('T', false, false, false, key) && !Filters::key('W', false, false, false, key) &&
 		!Filters::key('x', false, false, false, key), "upper case and other letters are no filter keys");
 

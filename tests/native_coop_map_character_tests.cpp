@@ -820,7 +820,6 @@ int Pictures(int width)
 // One order for several mercs, as the server carries it out.
 int Orders()
 {
-	CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the game's own chance");
 	CHECK(InitializeMemoryManager(), "memory");
 	GetJa2SoldierRepository().initializeSlots();
 	ResetJa2TacticalActorRosters();
@@ -959,6 +958,9 @@ int Orders()
 
 int Run(int argc, char** argv)
 {
+	const bool orders = argc < 2 || std::strcmp(argv[1], "orders") == 0;
+	// Once and before anybody asks for a number.
+	if (orders) CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the game's own chance");
 	GameContext& game = GetGameContext();
 	const bool running = game.beginInitialization() &&
 		game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning();
@@ -974,7 +976,15 @@ int Run(int argc, char** argv)
 		gGameExternalOptions.usMechanicalSubpointsToImprove = gGameExternalOptions.usLeadershipSubpointsToImprove =
 		gGameExternalOptions.usExplosivesSubpointsToImprove = 25;
 	gGameExternalOptions.usLevelSubpointsToImprove = 350;
-	const bool orders = argc < 2 || std::strcmp(argv[1], "orders") == 0;
+	// A face shows what its owner gets done in an hour; stock divides by these, and no game has a 0 there.
+	gGameExternalOptions.ubAssignmentUnitsPerDay = 24;
+	gGameExternalOptions.ubTrainingSkillMax = 100;
+	gGameExternalOptions.ubSelfTrainingDivisor = 1000;
+	gGameExternalOptions.ubInstructedTrainingDivisor = 3000;
+	gGameExternalOptions.ubDoctoringRateDivisor = 2400;
+	gGameExternalOptions.ubRepairRateDivisor = 2500;
+	gGameExternalOptions.ubCleaningRateDivisor = 500;
+	APBPConstants[AP_MAXIMUM] = APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
 	const int result = orders ? Orders() : Pictures(std::atoi(argv[1]));
 	std::printf("co-op character panel on the map, %s: %s\n", orders ? "orders" : argv[1], result ? "FAIL" : "PASS");
 	return result;

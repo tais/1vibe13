@@ -283,9 +283,13 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire a merc | The Laptop button (A.I.M. only) |
 | The campaign's difficulty and settings | V, here and in a sector |
-| Contracts, assignments, sleep | Click the merc's column in the list |
+| Contracts, assignments, sleep | Click the merc's column in the list. For the merc in the panel: C, or the panel's button; Alt+A for the assignment |
+| Give several mercs the same order | Ctrl+click the names (Shift+click: all up to there), or 1 to 0 for a whole squad. Then choose for one of them |
+| The next merc, or the list in another order | Left and Right, or the wheel; F1 to F6 |
+| Mines and cellars | Insert goes up a level and Delete down, or click the four levels beside the filters |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| Weather, and what you heard of places | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
@@ -298,7 +302,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **In the panels:** the mute, backpack and zip buttons, and the options screen during a sector, say that they cannot
   be used yet. You can go to the map only from a secured sector. The bar at the top does not show how many enemies are done.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
-- **Map:** only the surface, and no list of the items lying in a sector.
+- **Map:** no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.

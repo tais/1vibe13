@@ -5,6 +5,8 @@
 #include "FullEngineCoopClientMapSectorLines.h"
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 // Stock's sector information box (DisplayTownInfo, Map Screen Interface
 // TownMine Info.cpp): a right click on a sector opens it at that sector, over
@@ -16,6 +18,7 @@ struct FullEngineCoopClientMapSectorBoxView
 	FullEngineCoopClientMapPlot::Sector sector;   // none: no box
 	std::uint8_t level = 0;     // below the ground, and the seen items lying there
 	std::uint16_t items = 0;
+	std::vector<std::wstring> intel;   // what the team was told of the sector, line by line
 	const CoopSession::CoopCampaignKnowledge* knowledge = nullptr;
 	const CoopSession::CoopCampaignMap* campaignMap = nullptr;
 	bool mines = false;         // the Mines filter: a mine's box in place of its town's

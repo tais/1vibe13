@@ -2616,9 +2616,10 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	using Filter = FullEngineCoopClientMapFilter;
 	const auto filterOn = [filters](Filter filter) { return filters != nullptr && filters->on(filter) ? "true" : "false"; };
 	std::printf(",\"filters\":{\"towns\":%s,\"mines\":%s,\"teams\":%s,\"militia\":%s,\"items\":%s,"
-		"\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
+		"\"disease\":%s,\"weather\":%s,\"intel\":%s,\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
 		filterOn(Filter::Towns), filterOn(Filter::Mines), filterOn(Filter::Teams), filterOn(Filter::Militia),
-		filterOn(Filter::Items), filters != nullptr ? static_cast<unsigned>(filters->colour()) : 0u,
+		filterOn(Filter::Items), filterOn(Filter::Disease), filterOn(Filter::Weather), filterOn(Filter::Intel),
+		filters != nullptr && filters->on(Filter::Airspace) ? static_cast<unsigned>(filters->colour()) : 0u,
 		unsigned(drawn.boxes), unsigned(drawn.arrows), unsigned(drawn.routes), unsigned(drawn.townLabels));
 	// Stock's three box colours (F2): on duty, assigned, vehicles.
 	std::printf(",\"drawn_box_kinds\":[%u,%u,%u]", unsigned(drawn.boxKinds[0]), unsigned(drawn.boxKinds[1]),
@@ -2695,7 +2696,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	std::printf(",\"exit_frames\":[%u,%u,%u],\"exit_hatched\":[%s,%s,%s]", unsigned(panel.exitFrames[0]),
 		unsigned(panel.exitFrames[1]), unsigned(panel.exitFrames[2]), panel.exitHatched[0] ? "true" : "false",
 		panel.exitHatched[1] ? "true" : "false", panel.exitHatched[2] ? "true" : "false");
-	// The filter buttons (S6a), Towns, Mines, Teams, Militia, Airspace, Items:
+	// The filter buttons (S6a), Towns, Mines, Teams, Militia, Airspace, Items,
+	// Disease, Weather, Intel (one that is not there in this campaign has frame 0):
 	// the frames drawn and whether each was hatched.
 	std::printf(",\"filter_frames\":[");
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
