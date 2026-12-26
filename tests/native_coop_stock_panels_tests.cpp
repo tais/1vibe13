@@ -672,6 +672,8 @@ int Run(int argc, char** argv)
 	{
 		TacticalActor& soldier = *repository.resolve(merc);
 		Dress(soldier, merc, grid + static_cast<INT32>(merc));
+		// Without it the merc has no identity, and the page would name nobody.
+		CHECK(AdoptJa2TacticalEntity(soldier), "a merc of the campaign");
 		gMercProfiles[12 + merc].ubFaceIndex = static_cast<UINT8>(12 + merc);
 		OBJECTTYPE& gun = soldier.inventory()[HANDPOS];
 		MakeObject(gun, SW38, 1, 77);
