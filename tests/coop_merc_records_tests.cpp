@@ -1,6 +1,7 @@
 // The merc sheet, the complete items and the campaign's options as book pages: there and
 // back, bounded, and never half a merc from broken bytes.
 #include "CoopCampaignRules.h"
+#include "CoopTurnProgress.h"
 #include "CoopMercSheet.h"
 
 #include <algorithm>
@@ -274,10 +275,20 @@ void Rules()
 		CHECK(!ValidCoopCampaignRules(bad) && !ReadCoopCampaignRules(WriteCoopCampaignRules(bad), back), "no client plays by these");
 	}
 }
+
+void TurnBar()
+{
+	CoopTurnProgress back{9, 9};
+	CHECK(ReadCoopTurnProgress(WriteCoopTurnProgress({12, 5}), back) && back == CoopTurnProgress{12, 5}, "how far the others are");
+	CHECK(!ReadCoopTurnProgress(WriteCoopTurnProgress({0, 0}), back) && !ReadCoopTurnProgress(WriteCoopTurnProgress({3, 4}), back) &&
+		!ReadCoopTurnProgress({}, back) && !ReadCoopTurnProgress({1, 0, 1, 0, 0}, back) && back == CoopTurnProgress{12, 5},
+		"nobody, or more than all of them, is no bar");
+}
 }
 
 int main()
 {
+	TurnBar();
 	Items();
 	Sheets();
 	MercItems();

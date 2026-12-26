@@ -15,8 +15,11 @@
 #include "TacticalActorMobility.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
+#include "TacticalWorldAdapter.h"
 #include "Weapons.h"
 #include "World Items.h"
+
+#include <Multiplayer/CoopTurnProgress.h>
 
 #include <algorithm>
 #include <array>
@@ -24,6 +27,10 @@
 #include <iterator>
 #include <limits>
 #include <utility>
+
+// Stock's count of the ones on the list of the team that moves (Interface.cpp).
+extern UINT16 gubProgNumEnemies;
+extern UINT16 gubProgCurEnemy;
 
 using CoopSession::CoopBookChapter;
 using CoopSession::CoopMercItems;
@@ -344,4 +351,13 @@ void WriteDedicatedCoopMercItems(const CoopSession::CoopBookView& view, CoopSess
 		for (unsigned part = 0; part < CoopSession::CoopItemPagesPerMerc; ++part)
 			(void)book.write(CoopBookChapter::MercItems, page(place, part), {});
 	});
+}
+
+void WriteDedicatedCoopTurnBar(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
+{
+	CoopSession::CoopTurnProgress progress;
+	if (view.tactical && IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != OUR_TEAM)
+		progress = {gubProgNumEnemies, (std::min)(gubProgCurEnemy, gubProgNumEnemies)};
+	(void)book.write(CoopBookChapter::TurnBar, 0,
+		progress.valid() ? WriteCoopTurnProgress(progress) : std::vector<std::uint8_t>{});
 }

@@ -14338,8 +14338,11 @@ The panel made by hand is gone: its roster, its portraits, its turn banner with 
 When a picture of stock's panels is missing nothing stands in for them; the client says so in the terminal and plays on
 with the keys.
 
+While the others have the turn, the bar at the top says how far they are, as in single player: the server tells how many
+of them are on its list and how many have begun (`CoopTurnProgress.h`), and stock lets its bar creep there.
+
 Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
-buttons, how far the enemies are in the bar at the top, and the stealing the hand cursor does in single player.
+buttons, and the stealing the hand cursor does in single player.
 
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`

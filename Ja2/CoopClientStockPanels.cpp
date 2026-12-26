@@ -42,6 +42,8 @@
 #include "Timer Control.h"
 #include "vsurface.h"
 
+#include <Multiplayer/CoopTurnProgress.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -66,6 +68,7 @@ extern MOUSE_REGION gTEAM_LeftBarsRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
 extern MOUSE_REGION gTEAM_SecondHandInv[];
 extern BOOLEAN gfDisableTacticalPanelButtons;
+extern void UpdateEnemyUIBar( );
 extern BOOLEAN InternalHandleCompatibleAmmoUI( TacticalActor *pSoldier, OBJECTTYPE *pTestObject, BOOLEAN fOn );
 
 namespace
@@ -112,6 +115,7 @@ struct Host
 	std::uint32_t stance = 0;
 	CoopClientTurnBar bar = CoopClientTurnBar::None;
 	std::uint8_t barTeam = 0;
+	CoopSession::CoopTurnProgress progress;
 	bool leftDown = false, rightDown = false;
 	std::vector<CoopClientPanelPress> presses;
 	UINT32 clock = 0;
@@ -564,8 +568,9 @@ void ShowBar(Host& host, const CoopClientPanelTurn& turn, const CoopClientStockP
 	if (host.bar == CoopClientTurnBar::None) SetRenderFlags(RENDER_FLAG_FULL);
 	host.bar = turn.bar;
 	host.barTeam = turn.team;
-	// How many of them are done the server does not tell; the bar of the others stands still.
+	// The bar of the others stands still until the server tells how far they are.
 	InitEnemyUIBar(1, 0);
+	host.progress = {};
 	// Nobody ends a co-op turn by the clock.
 	const BOOLEAN limit = gGameOptions.fTurnTimeLimit;
 	gGameOptions.fTurnTimeLimit = FALSE;
@@ -573,6 +578,19 @@ void ShowBar(Host& host, const CoopClientPanelTurn& turn, const CoopClientStockP
 		turn.bar == CoopClientTurnBar::Interrupt ? PLAYER_INTERRUPT_MESSAGE :
 		turn.bar == CoopClientTurnBar::TeamInterrupt ? MILITIA_INTERRUPT_MESSAGE : COMPUTER_TURN_MESSAGE, text.data());
 	gGameOptions.fTurnTimeLimit = limit;
+}
+
+// Stock moves the bar on when the next of them begins, and lets it creep there by itself.
+void MoveBar(Host& host)
+{
+	if (host.bar != CoopClientTurnBar::Others) return;
+	const CoopSession::CoopBookPage* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar);
+	CoopSession::CoopTurnProgress progress;
+	if (!page || !ReadCoopTurnProgress(page->bytes, progress) || progress == host.progress) return;
+	host.progress = progress;
+	const UINT16 done = progress.begun != 0 ? static_cast<UINT16>(progress.begun - 1) : UINT16{0};
+	InitEnemyUIBar(static_cast<UINT16>(progress.all - done), done);
+	if (progress.begun != 0) UpdateEnemyUIBar();
 }
 
 void DrawBar()
@@ -655,6 +673,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	if (records || picture != host.picture) host.dirty = true;
 	host.picture = std::move(picture);
 	ShowBar(host, turn, view);
+	MoveBar(host);
 
 	host.shown = true;
 	if (MouseWelcome(host))

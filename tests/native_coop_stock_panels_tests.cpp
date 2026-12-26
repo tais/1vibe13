@@ -62,6 +62,8 @@
 #include "worldman.h"
 #include "connect.h"
 
+#include <Multiplayer/CoopTurnProgress.h>
+
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 
@@ -100,6 +102,7 @@ extern MOUSE_REGION gTEAM_FaceRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
 extern MOUSE_REGION gTEAM_EnemyIndicator[];
 extern MOUSE_REGION gSMInvCamoRegion, gSM_SELMERCMoneyRegion;
+extern INT32 PROG_BAR_START_Y;
 extern BOOLEAN gfPauseDueToPlayerGamePause;
 extern BOOLEAN gfRenderFullThisFrame;
 
@@ -234,11 +237,16 @@ void DrawFiles(const std::filesystem::path& root)
 		"inventory_figure_female_H", "inventory_figure_Vehicle", "inventory_figure_Vehicle_h", "gold_key_button",
 		"ItemInfoAdvancedIcons"})
 		small(name);
-	for (const char* const name : {"inventory_bottom_panel", "inventory_bottom_panel_800x600", "inventory_bottom_panel_1024x768"})
-		small(name, PanelColour);
-	for (const char* const name : {"bottom_bar", "bottom_bar_8_800x600", "bottom_bar_800x600", "bottom_bar_10_1024x768",
-		"bottom_bar_8_1024x768", "bottom_bar_1024x768"})
-		small(name, PanelColour);
+	// These two lie under everything of theirs, as large as stock's: what is no longer there must be gone.
+	const auto ground = [&](const char* name, int width, int height) {
+		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, width, height, PanelColour);
+	};
+	ground("inventory_bottom_panel", 640, 200);
+	ground("inventory_bottom_panel_800x600", 800, 200);
+	ground("inventory_bottom_panel_1024x768", 1024, 200);
+	ground("bottom_bar", 640, 120);
+	for (const char* const name : {"bottom_bar_8_800x600", "bottom_bar_800x600"}) ground(name, 800, 120);
+	for (const char* const name : {"bottom_bar_10_1024x768", "bottom_bar_8_1024x768", "bottom_bar_1024x768"}) ground(name, 1024, 120);
 	for (const char* const size : {"", "_800x600", "_1024x768"})
 	{
 		small((std::string("rect") + size).c_str(), OthersColour);
@@ -301,9 +309,13 @@ PIXEL At(int x, int y)
 	if (bytes) UnLockVideoSurface(FRAME_BUFFER);
 	return pixel;
 }
+// Stock's shade tables darken a face by one step in 256, also in full light.
 bool Shows(int x, int y, UINT32 colour)
 {
-	const bool same = At(x, y) == Get16BPPColor(colour);
+	const auto there = static_cast<UINT32>(At(x, y)), wanted = static_cast<UINT32>(Get16BPPColor(colour));
+	bool same = true;
+	for (unsigned part = 0; part < 32; part += 8)
+		same = same && std::abs(static_cast<int>(there >> part & 255) - static_cast<int>(wanted >> part & 255)) <= 1;
 	if (!same) std::printf("     at %d,%d: %08x, not %08x\n", x, y, static_cast<unsigned>(At(x, y)),
 		static_cast<unsigned>(Get16BPPColor(colour)));
 	return same;
@@ -532,6 +544,16 @@ void TeamPanel(INT32 grid)
 	View.snapshot = &theirs;
 	++View.revision;
 	CHECK(Frame() && Shows(xResOffset + 2, 2, OthersColour), "the enemy's turn has another bar");
+	const auto reaches = [](int percent) {
+		return At((SCREEN_WIDTH - xResSize) / 2 + 5 + (xResSize - 13) * percent / 100, PROG_BAR_START_Y + 4) == Get16BPPColor(OthersColour);
+	};
+	CHECK(!reaches(30), "nobody of them has begun, as far as this player knows");
+	Put(CoopBookChapter::TurnBar, 0, WriteCoopTurnProgress({4, 3}));
+	CHECK(Frame() && reaches(30) && !reaches(90), "the third of four is at it: the bar goes past the half");
+	Put(CoopBookChapter::TurnBar, 0, WriteCoopTurnProgress({4, 4}));
+	CHECK(Frame() && reaches(70), "and on with the next");
+	Book.erase({static_cast<unsigned>(CoopBookChapter::TurnBar), 0});
+	CHECK(Frame() && reaches(70), "without a word it stays");
 	CoopClientPanelButton button;
 	CHECK(CoopClientStockPanelButton(Action::EndTurn, button) && !button.enabled &&
 		Click((button.left + button.right) / 2, (button.top + button.bottom) / 2).action == Action::None, "and nobody can end it");
