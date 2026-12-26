@@ -250,6 +250,11 @@ std::vector<TacticalEntityId> MutedMercs()
 }
 }
 
+CoopSpokenFace DedicatedCoopFaceOf(std::uint8_t profile, const TacticalActor* soldier) noexcept
+{
+	return FaceOf(profile, soldier);
+}
+
 void BindDedicatedCoopSpeech() noexcept
 {
 	SetSpokenLineObserver(&Observer);

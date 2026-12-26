@@ -1043,6 +1043,17 @@ void TestSecuredSectorStaysLoadedUntilExplicitReturn()
 			Check(EvaluateDedicatedCoopPeacefulTacticalStep(contested, requested) == Step::ResumeEncounter,
 				"hostiles in a secured sector reopen the encounter, even after a return request");
 		}
+	{
+		// Darren's ring: turns, and a fighter who is nobody's friend.
+		DedicatedCoopPostCombatReturnEvidence match = ready;
+		match.boxingActive = match.combatActive = match.enemiesRemaining = true;
+		Check(EvaluateDedicatedCoopPeacefulTacticalStep(match, false) == Step::Stay &&
+			EvaluateDedicatedCoopPeacefulTacticalStep(match, true) == Step::Stay,
+			"a boxing match is no encounter, and nobody leaves before it is over");
+		match.boxingActive = false;
+		Check(EvaluateDedicatedCoopPeacefulTacticalStep(match, false) == Step::ResumeEncounter,
+			"a match that became a real fight is one");
+	}
 	for (bool DedicatedCoopPostCombatReturnEvidence::* busy :
 		{&DedicatedCoopPostCombatReturnEvidence::dialogueActive,
 		 &DedicatedCoopPostCombatReturnEvidence::dialogueQueued,

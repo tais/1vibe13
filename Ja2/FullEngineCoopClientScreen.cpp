@@ -6,6 +6,7 @@
 #include "CoopClientAutoResolve.h"
 #include "CoopClientPlacement.h"
 #include "CoopClientBook.h"
+#include "CoopClientScenes.h"
 #include "CoopClientMessages.h"
 #include "CoopClientOverheadMap.h"
 #include "CoopClientPages.h"
@@ -6083,7 +6084,9 @@ void RenderCampaignBox(bool wholeScreen) noexcept
 	KeepCampaignBoxPress(box, decision);
 	CoopSession::CoopCampaignStatus status;
 	bool leader = false;
-	if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&
+	const CoopClientSceneBox scene = box == CampaignBox::Meanwhile ? CoopClientSceneBoxFor(decision) : CoopClientSceneBox::Text;
+	if (box != CampaignBox::None && scene != CoopClientSceneBox::Wait && !pending &&
+		GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&
 		FullEngineCoopClientMapAssignReady())
 	{
 		FullEngineCoopClientMapAssignMessageView message;
@@ -6091,6 +6094,16 @@ void RenderCampaignBox(bool wholeScreen) noexcept
 		const bool question = box == CampaignBox::Surrender || box == CampaignBox::NpcQuestion;
 		message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : question ? MSG_YES : MSG_OK];
 		message.no = question ? pMessageStrings[MSG_NO] : nullptr;
+		static std::array<wchar_t, 64> meanwhile{};
+		if (scene == CoopClientSceneBox::Ask)
+		{
+			// BeginMeanwhile's box.
+			if ((std::swprintf)(meanwhile.data(), meanwhile.size(), L"%ls.....", pMessageStrings[MSG_MEANWHILE]) < 0) meanwhile.back() = L'\0';
+			message.text = meanwhile.data();
+			message.ok = pMessageStrings[MSG_OK];
+			message.no = pMessageStrings[MSG_SKIP];
+		}
+		else if (scene == CoopClientSceneBox::OthersWatch) message.text = L"The other player is still watching.";
 		message.pressed = CampaignBoxPressed;
 		message.wholeScreen = wholeScreen;
 		RenderFullEngineCoopClientCampaignMessage(&message);
@@ -9818,6 +9831,7 @@ std::uint16_t HeldItemShown() noexcept
 FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
+	if (CoopClientSceneShown()) return input;
 	// The stack popup belongs to the merc's panel: what it gave hangs on the cursor.
 	if (CurrentTacticalBox() == TacticalBox::Stack && !CampaignBoxDrawn)
 	{
@@ -10211,10 +10225,11 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 		// Stock's own page has set the cursor for what is under the mouse.
 		if (CoopClientPageOpen()) return true;
 		const std::int32_t placing = CoopClientPlacementCursor();
-		// Stock has no pointer while the map zooms; a box over it needs one, and so does the
-		// placement screen, which has its own.
-		if (placing >= 0 ? SetPresentationCursorFromDatabase(static_cast<UINT32>(placing))
-			: !CampaignBoxDrawn && HideCoopClientPointer())
+		// Stock has no pointer over its films and credits, nor while the map zooms; a box over
+		// the map needs one, and so does the placement screen, which has its own.
+		if ((CoopClientSceneHidesCursor() && SetCurrentCursorFromDatabase(VIDEO_NO_CURSOR)) ||
+			(placing >= 0 ? SetPresentationCursorFromDatabase(static_cast<UINT32>(placing))
+				: !CampaignBoxDrawn && HideCoopClientPointer()))
 		{
 			LastCursorChoice = FullEngineCoopClientCursor::Normal;
 			LastCursorDecoration = {};
@@ -10531,6 +10546,19 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	RenderCoopClientSquadOrders();
 }
 
+// Stock's words for the scenes, which do not look into Text.h themselves.
+CoopClientSceneWords SceneWords() noexcept
+{
+	CoopClientSceneWords words;
+	for (std::size_t row = 0; row < words.talk.size(); ++row) words.talk[row] = zTalkMenuStrings[row];
+	words.done = zDialogActions[0];
+	words.question = TacticalStr[YESNOLIE_STR];
+	words.yes = pMessageStrings[MSG_YES];
+	words.no = pMessageStrings[MSG_NO];
+	words.lie = pMessageStrings[MSG_LIE];
+	return words;
+}
+
 void HandleFullEngineCoopClientInput() noexcept
 {
 	const bool medicalAtFrameStart = Controller.selectingFirstAid();
@@ -10567,6 +10595,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AttachSkills();
 	SetCoopClientAutoResolve({CoopAutoResolveOffered, BeginCoopAutoResolve});
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
+	WatchCoopClientScenes(SceneWords());
 	ServeCoopClientSpeech();
 	FollowCoopClientMapBoxes();
 	SynchronizeMapView(presentationReady ? &presentation : nullptr);
@@ -10615,7 +10644,20 @@ void HandleFullEngineCoopClientInput() noexcept
 			(void)CaptureFullEngineCoopClientMeanwhileControls(sceneControls);
 			if (HandleCoopClientSpeechInput(event, false)) continue;
 			KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);
-			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, false);
+			const CoopClientSceneBox scene = CoopClientSceneBoxFor(sceneControls.notice);
+			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, scene == CoopClientSceneBox::Ask);
+			if (scene == CoopClientSceneBox::Wait) continue;
+			// OK looks at the scene; SKIP is the campaign's shared answer, as on the text alone.
+			if (scene == CoopClientSceneBox::Ask && read.answer && read.yes)
+			{
+				if (read.down) (void)PlayCoopClientScene();
+				continue;
+			}
+			if (scene == CoopClientSceneBox::Broken)
+			{
+				if (read.answer && read.down) LeaveCoopClientScene();
+				continue;
+			}
 			const auto answer = FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,
 				observed ? &status : nullptr, observed ? &groups : nullptr, sceneControls.enabled, sceneControls.pending);
 			if (answer)

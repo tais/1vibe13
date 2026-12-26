@@ -230,6 +230,12 @@ target_include_directories(coop_sector_exit_tests PRIVATE
 target_compile_features(coop_sector_exit_tests PRIVATE cxx_std_17)
 add_test(NAME coop_sector_exit COMMAND coop_sector_exit_tests)
 
+add_executable(coop_scenes_tests coop_scenes_tests.cpp)
+target_include_directories(coop_scenes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_scenes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_scenes COMMAND coop_scenes_tests)
 add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
 target_include_directories(coop_battle_events_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

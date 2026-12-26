@@ -14853,6 +14853,49 @@ options over two evenings), `native_coop_saves` (the server's answers, and whose
 Known limits: a new campaign's settings other than the difficulty come from the last new game of the host's own; the names of the
 players are not kept over a restart of the server, their games send them again; the host's computer must stay awake.
 
+### Scenes, the ending, the helicopter and the ring are shown
+
+**Meanwhile.** The server does not load the palace and does not wait for a screen. It reads the scene from stock's own
+scripts (`NPCData\NNN.npc`) with stock's own rules, `NPCConsiderQuote` included, and writes who stands where and what each
+of them does and says, one step after the other (`Ja2/DedicatedCoopScenes.*`, `Multiplayer/CoopSceneScript.h`). Every
+client draws the room from its own map file, walks the people about and lets them speak with its own voices and words
+(`Ja2/CoopClientScenes.*`, `Ja2/CoopClientSceneStage.*`, `Multiplayer/CoopScenePlayer.h`). The box is stock's: OK plays the
+scene for both, Skip ends it for both. When every player who is there has seen it, the server gives the answer it always
+gave, and the campaign goes on; after fifteen minutes it does so anyway. A player who joins in the middle sees the scene
+from its beginning. In the interrogation either player answers the queen; after five minutes without an answer she takes
+silence for a no. What cannot be shown falls back to the text. The room has the lamps its map has at that hour, faces move
+their eyes and lips as everywhere else, Elliot's face shows the shot, Joe runs where stock lets him run, and whoever
+punches walks up first. A scene waits up to ten seconds for a merc who is still speaking, and has its own song and fade.
+
+**The interrogation** is asked like every other scene, but nobody leaves it once it plays. Without a prisoner in the cell
+(they died, or were fired) it is left out, as in stock. Stock then opens the prison's sector, so that the prisoners can
+fight their way out; co-op always takes stock's other way, Skip: they stay prisoners and can be freed.
+
+**The ending** plays once the queen is dead and her last words are over: the square, every merc's goodbye, the film and
+the credits, on each screen by itself. A campaign that was won before the server started does not end again. **While the
+creatures still have their queen, Deidranna's death does not end the campaign**, as in stock: once the sector is quiet the
+people cheer and ask the squad to go on, the clock waits for the scene, and the campaign is won when the creatures' queen
+is dead, too (`DedicatedCoopCampaignWon`). Before, co-op stopped the campaign there.
+
+**The helicopter.** The mercs are on the ground at once, as before. The clients play stock's script over it: the shadow,
+the noise, three mercs at a time down the ropes and a few steps aside (`Ja2/CoopClientLanding.*`,
+`Multiplayer/CoopLandingShow.h`). An order for a merc, a fight or Esc ends it.
+
+**Boxing and Daryl.** Darren's questions and Daryl's proposal go to the players like every other question; before, the
+server said no. The match runs on the server as in single player, and the bell rings on both screens.
+A match uses combat mode, which made the server take the ring for a new battle that nobody could win any more: the squad
+could never have left San Mona. The sector now stays secured during a match (`EvaluateDedicatedCoopPeacefulTacticalStep`),
+and the victory that combat mode forgets is put back after it (`keepVictoryThroughBoxing`).
+
+**Not shown.** The mercs' weapons in the last scene. An air raid cannot happen in this version of the game, in single
+player neither: nothing schedules one.
+
+Tests: `coop_scenes_tests` (pages, scripts, the player of a scene, the helicopter's timetable), `native_coop_scenes_tests`
+(the server's side on stock's own rules: a scene seen by both, somebody who joins in the middle, a scene without files, the
+queen's question, the people who cheer and the last scene, a landing, the bell, the smile), `native_coop_meanwhile_tests` (the
+interrogation without a prisoner), `native_coop_surrender_tests` (who is asked), `dedicated_coop_mission_bootstrap_tests`
+(a match is no encounter). Not yet tried on the installed game.
+
 ## Stock's battle menus in a sector
 
 - **The right button held** on the ground for a quarter of a second opens stock's menu of ways to move and act, with its

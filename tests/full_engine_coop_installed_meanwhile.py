@@ -37,15 +37,15 @@ def require_first_battle(views):
         raise MovementFailure("explicit scene qualifier requires the same idle first-battle notice on both clients")
 
 
-# Stock's "Meanwhile....." box (11.25); its one button skips the scene.
-SCENE_TEXT = "Meanwhile..... The Queen learns of your first battle."
-SKIP_LABEL = "Skip"
-KEY_ENTER = 1
+# Stock's "Meanwhile....." box: OK plays the scene for both players, Skip ends it.
+SCENE_TEXT = "Meanwhile....."
+LABELS = ("OK", "Skip")
+KEY_N = 4
 
 
 def wait_box(probe, value, deadline, guard):
     return wait_campaign_box(lambda: query(probe, "MEANWHILE_UI", "meanwhile_ui", deadline, guard), "meanwhile_ui",
-                             validate, scope, scope(value), deadline, SCENE_TEXT, (SKIP_LABEL,))
+                             validate, scope, scope(value), deadline, SCENE_TEXT, LABELS)
 
 
 def send_key(probe, value, key, deadline, guard, record):
@@ -99,7 +99,7 @@ def skip_first_battle(probes, guard, deadline, evidence):
               "campaign": deepcopy(campaigns), "inputs": [], "applied": False}
     evidence.setdefault("meanwhile_skips", []).append(record)
     record["box"] = deepcopy(wait_box(probes[sender], views[sender], deadline, guard)["box"])
-    send_key(probes[sender], views[sender], KEY_ENTER, deadline, guard, record)
+    send_key(probes[sender], views[sender], KEY_N, deadline, guard, record)
     while time.monotonic() < deadline:
         ui = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
         validate_ui(ui)

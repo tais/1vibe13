@@ -498,6 +498,8 @@ inline constexpr bool DedicatedCoopPostCombatReturnReady(
 // the encounter; otherwise an accepted shared return waits for the same full
 // quiescence proof as the original post-combat return (no pending dialogue,
 // effects, actions, timers or schedules beyond the native-owned exception).
+// Darren's boxing match is a fight, but no battle: the sector stays secured, and
+// nobody leaves before it is over, as in stock.
 enum class DedicatedCoopPeacefulTacticalStep : std::uint8_t
 {
 	Stay,
@@ -508,6 +510,7 @@ enum class DedicatedCoopPeacefulTacticalStep : std::uint8_t
 inline constexpr DedicatedCoopPeacefulTacticalStep EvaluateDedicatedCoopPeacefulTacticalStep(
 	const DedicatedCoopPostCombatReturnEvidence& evidence, bool returnRequested) noexcept
 {
+	if (evidence.boxingActive) return DedicatedCoopPeacefulTacticalStep::Stay;
 	if (evidence.combatActive || evidence.enemyInSector || evidence.enemiesRemaining)
 		return DedicatedCoopPeacefulTacticalStep::ResumeEncounter;
 	return returnRequested && DedicatedCoopPostCombatReturnReady(evidence)

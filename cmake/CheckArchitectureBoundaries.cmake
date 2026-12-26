@@ -5129,7 +5129,7 @@ require_ordered_fragments(coop_conversation_runtime_source
   "The server must stop the clock at an ended contract and publish the count"
   "captured.contractsDue = CountDedicatedCoopExpiredContracts();"
   "void pauseStrategicTimeWithoutLeader() noexcept"
-  "if (CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0))"
+  "if (CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon())"
   "(void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);")
 # Phase 7: mercs keep their owner for the server run; only an unowned merc is
 # dealt (to the participant with the fewest present), and an absent owner's
@@ -5999,7 +5999,17 @@ require_ordered_fragments(coop_end_game_source
   "SpecialCharacterDialogueEvent( DIALOGUE_SPECIAL_EVENT_MULTIPURPOSE, JA2_MULTIPURPOSE_EVENT_DONE_KILLING_DEIDRANNA")
 require_ordered_fragments(coop_conversation_runtime_source
   "The shared status must report the won campaign from the stock fact"
-  "captured.campaignComplete = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;")
+  "captured.campaignComplete = DedicatedCoopCampaignWon();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopScenes.cpp" coop_scenes_server_source)
+require_ordered_fragments(coop_scenes_server_source
+  "The campaign is won by stock's own fact and quest: Deidranna dead, and no creature queen still to find"
+  "bool DedicatedCoopCampaignWon() noexcept"
+  "return CheckFact(FACT_QUEEN_DEAD, 0) != FALSE && gubQuest[QUEST_CREATURES] != QUESTINPROGRESS;")
+require_ordered_fragments(coop_end_game_source
+  "The creatures' queen must not start the end cinematic on a co-op server"
+  "void HandleQueenBitchDeath( TacticalActor *pKillerSoldier, INT32 sGridNo, INT8 bLevel )"
+  "if ( CheckFact( FACT_QUEEN_DEAD, 0 ) && !DedicatedCoopEndsCampaignAtQueenDeath() )"
+  "EndQueenDeathEndgameBeginEndCimenatic( );")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_complete_action_source)
 require_ordered_fragments(coop_complete_action_source
   "A won campaign must refuse further map actions"
@@ -10679,8 +10689,9 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "std::string_view(\"RZSCPDWJBLYN\")")
 
 # 11.25: the campaign's shared decisions ask in stock's message box: the
-# Meanwhile scene in its "Meanwhile....." box (one Skip button: co-op cannot
-# play the scene), a battle's notice in an OK box, the enemy's surrender offer
+# Meanwhile scene in its "Meanwhile....." box (OK plays it on every client,
+# Skip ends it for both; one Skip button with the scene's text where it cannot
+# be shown), a battle's notice in an OK box, the enemy's surrender offer
 # in stock's "Surrender?" YES/NO box. The box answers on stock's keys or a
 # click, at once: no more choose-then-Enter text lines. It is its own box, so
 # the tactical frame's release of the shared one cannot take it down.
@@ -10698,10 +10709,14 @@ require_ordered_fragments(coop_campaign_box_source
   "if (GetFullEngineCoopClientRuntime().conversation(asked) && asked.question)"
   "pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));"
   "Message[STR_SURRENDER]);"
-  "if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
+  "const CoopClientSceneBox scene = box == CampaignBox::Meanwhile ? CoopClientSceneBoxFor(decision) : CoopClientSceneBox::Text;"
+  "if (box != CampaignBox::None && scene != CoopClientSceneBox::Wait && !pending &&"
+  "GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
   "const bool question = box == CampaignBox::Surrender || box == CampaignBox::NpcQuestion;"
   "message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : question ? MSG_YES : MSG_OK];"
   "message.no = question ? pMessageStrings[MSG_NO] : nullptr;"
+  "message.ok = pMessageStrings[MSG_OK];"
+  "message.no = pMessageStrings[MSG_SKIP];"
   "RenderFullEngineCoopClientCampaignMessage(&message);"
   "RenderFullEngineCoopClientCampaignMessage(nullptr);"
   "if (CampaignBoxWholeScreen) SetRenderFlags(RENDER_FLAG_FULL);"
@@ -10715,6 +10730,9 @@ require_ordered_fragments(coop_campaign_box_source
   "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
   "RenderCampaignBox(true);"
   "KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);"
+  "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, scene == CoopClientSceneBox::Ask);"
+  "if (scene == CoopClientSceneBox::Ask && read.answer && read.yes)"
+  "if (read.down) (void)PlayCoopClientScene();"
   "FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,"
   "KeepCampaignBoxPress(CampaignBox::Notice, notice.notice);"
   "FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,"
@@ -11118,10 +11136,15 @@ strip_cxx_comments(coop_atmosphere_client_source coop_atmosphere_client_code)
 require_ordered_fragments(coop_atmosphere_client_code
   "The co-op client must serve stock's songs by the server's page and its own time"
   "UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));"
-  "if (page && page->creatures != state.creatures)"
-  "if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
+  "if (!scene && page && page->creatures != state.creatures)"
+  "if (!scene && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
   "ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);"
   "MusicPoll(FALSE);")
+require_ordered_fragments(coop_atmosphere_client_code
+  "A Meanwhile or the ending keeps its own fade and song while it has the screen"
+  "const bool scene = CoopClientSceneShown();"
+  "if (!scene) SetFrameFadeAlpha(fade);"
+  "ServiceMusic(state, sector, scene, now);")
 require_ordered_fragments(coop_atmosphere_client_code
   "A merc must answer with the voice and in the spirits the server says, and a sector that follows at once must fade in"
   "state.team.find(profile);"
@@ -12979,9 +13002,11 @@ require_ordered_fragments(coop_native_prompt_table_source
   "The co-op native prompt table must ask, answer or decline every stock box in words"
   "bool AskedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_KROTT_REQUESTOR:"
+  "case NPC_ACTION_DARREN_REQUESTOR:"
+  "case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:"
+  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "return true;"
   "bool DeclinedNpcRequestor(UINT16 type) noexcept"
-  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "case NPC_ACTION_PROMPT_PLAYER_TO_LIE:"
   "return true;"
   "void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept"
@@ -13348,7 +13373,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "impl_->starterMission = StarterMissionState::PeacefulTactical"
   "impl_->starterMission == StarterMissionState::PeacefulTactical"
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
-  "CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0);"
+  "CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon() || DedicatedCoopSceneHoldsClock();"
   "PauseGame()"
   "RunDedicatedCoopTacticalClock()"
   "EvaluateDedicatedCoopPeacefulTacticalStep(evidence,"

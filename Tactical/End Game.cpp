@@ -265,6 +265,17 @@ void HandleDeidrannaDeath( TacticalActor *pKillerSoldier, INT32 sGridNo, INT8 bL
 	{
 		gTacticalStatus.uiFlags &= ~ENGAGED_IN_CONV;
 		giNPCReferenceCount = 0;
+		if ( gubQuest[ QUEST_CREATURES ] == QUESTINPROGRESS )
+		{
+			// Stock plays on from here too, until the creatures have lost their queen: what
+			// DoneFadeOutKilledQueen tells the mercs and the towns, without its journey.
+			EndQueenDeathEndgame( );
+			HandleMoraleEvent( NULL, MORALE_QUEEN_BATTLE_WON, VICTORY_X, VICTORY_Y, 0 );
+			HandleGlobalLoyaltyEvent( GLOBAL_LOYALTY_QUEEN_BATTLE_WON, VICTORY_X, VICTORY_Y, 0 );
+			std::printf( "[dedicated] Deidranna is dead; the campaign goes on until the creatures' queen is\n" );
+			std::fflush( stdout );
+			return;
+		}
 		std::printf( "[dedicated] campaign complete: Deidranna is dead\n" );
 		std::fflush( stdout );
 		return;
@@ -777,7 +788,8 @@ void HandleQueenBitchDeath( TacticalActor *pKillerSoldier, INT32 sGridNo, INT8 b
 
 
 	// Set fact that she is dead!
-	if ( CheckFact( FACT_QUEEN_DEAD, 0 ) )
+	// Dedicated co-op: the players see the end on their own screens (Ja2/DedicatedCoopScenes.h).
+	if ( CheckFact( FACT_QUEEN_DEAD, 0 ) && !DedicatedCoopEndsCampaignAtQueenDeath() )
 	{
 	 EndQueenDeathEndgameBeginEndCimenatic( );
 	}

@@ -29,10 +29,10 @@
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
 
+#include "DedicatedCoopScenes.h"
+#include <Multiplayer/CoopScenes.h>
 #include "DedicatedCoopRoutes.h"
-
 #include "DedicatedCoopSpeech.h"
-
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
 #include <Multiplayer/CoopMapBoxes.h>
@@ -61,6 +61,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
 		{CoopBookChapter::AutoResolve, 0, WriteDedicatedCoopAutoResolve},
 		{CoopBookChapter::Placement, 0, WriteDedicatedCoopPlacement},
+		{CoopSession::CoopBookChapter::Scenes, 250, &WriteDedicatedCoopScenes},
 		{CoopSession::CoopBookChapter::CampaignStart, 0, WriteDedicatedCoopCampaignStart},
 		{CoopSession::CoopBookChapter::CampaignStart, 5000, WriteDedicatedCoopCampaignSettings},
 		{CoopSession::CoopBookChapter::SquadOrders, 0, &WriteDedicatedCoopSquadOrders},
@@ -107,6 +108,9 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopPlacementOrderKind(CoopPlacementOrder::Done), OrderDedicatedCoopPlacement},
 		{CoopSession::CoopSectorExitAskOrder, &AskDedicatedCoopSectorExit},
 		{CoopSession::CoopSectorExitLeaveOrder, &LeaveDedicatedCoopSector},
+		{CoopSession::CoopScenePlayOrder, &PlayDedicatedCoopScene},
+		{CoopSession::CoopSceneSeenOrder, &SeenDedicatedCoopScene},
+		{CoopSession::CoopSceneAnswerOrder, &AnswerDedicatedCoopScene},
 		{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder},
 		{CoopSession::CoopSaveOrder, &RunDedicatedCoopSave},
 		{CoopSession::CoopLoadOrder, &RunDedicatedCoopLoad},
