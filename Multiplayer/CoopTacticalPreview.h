@@ -74,9 +74,10 @@ enum class CoopPointerAsk : std::uint8_t
 	Talk = 3,        // the person standing there: whether they hear the merc
 	ShotGround = 4,  // a shot nobody is locked for: whether it gets there
 	ShotRoof = 5,
-	Strike = 6       // the walk to the person standing there and a blow
+	Strike = 6,      // the walk to the person standing there and a blow
+	Look = 7         // the turn to the tile, or raising the weapon where the merc faces it
 };
-constexpr bool ValidCoopPointerAsk(std::uint8_t ask) noexcept { return ask >= 1 && ask <= 6; }
+constexpr bool ValidCoopPointerAsk(std::uint8_t ask) noexcept { return ask >= 1 && ask <= 7; }
 inline constexpr std::uint8_t CoopTacticalDoorMenuFirstCode = 2; // HANDLE_DOOR_EXAMINE
 
 // Stock's first-aid click refusals, in stock's order: first the UI's

@@ -10,6 +10,7 @@
 #include "Ambient Control.h"
 #include "Animated ProgressBar.h"
 #include "Animation Data.h"
+#include "Cursor Control.h"
 #include "FileMan.h"
 #include "Font.h"
 #include "GameSettings.h"
@@ -79,8 +80,9 @@ struct MercVoice
 	bool attention = false;
 	std::uint64_t at = 0;
 	std::uint32_t sound = NO_SAMPLE;
-	// How many files there are for "ok" and for "attn"; 0 = not counted yet.
-	std::array<std::uint8_t, 2> files{};
+	// How many files this voice has for each of the words; 0 = not counted yet.
+	unsigned set = 0;
+	std::array<std::uint8_t, CoopClientWords> files{};
 };
 
 struct AtmosphereState
@@ -99,6 +101,7 @@ struct AtmosphereState
 	std::uint64_t pageChanges = 0;
 	bool havePage = false;
 	CoopSession::CoopAtmosphere page;
+	CoopSession::CoopMercVoices team;
 	unsigned minuteOfDay = 12 * 60;
 
 	CoopClientSongChoice song;
@@ -137,6 +140,12 @@ void ReadPage(AtmosphereState& state) noexcept
 	{
 		CoopSession::CoopBookReader reader(page->bytes);
 		state.havePage = CoopSession::ReadCoopAtmosphere(reader, state.page);
+	}
+	state.team.count = 0;
+	if (const auto* page = CoopClientBookPage(chapter, CoopSession::CoopVoicesPageNumber))
+	{
+		CoopSession::CoopBookReader reader(page->bytes);
+		(void)CoopSession::ReadCoopMercVoices(reader, state.team);
 	}
 }
 
@@ -343,10 +352,18 @@ void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool a
 	if (!attention && (gGameSettings.fOptions[TOPTION_MUTE_CONFIRMATIONS] ||
 		static_cast<INT32>(SoundRandomRange(100)) >= gGameExternalOptions.iChanceSayAnnoyingPhrase)) return;
 
-	const char* const word = attention ? "attn" : "ok";
-	const unsigned set = gMercProfiles[profile].usVoiceIndex ? gMercProfiles[profile].usVoiceIndex : profile;
+	// The voice of a merc the players made, and everybody's spirits, are the server's.
+	const CoopSession::CoopMercVoice* const told = state.team.find(profile);
+	const unsigned set = told ? told->voice : gMercProfiles[profile].usVoiceIndex ? gMercProfiles[profile].usVoiceIndex : profile;
+	if (voice.set != set)
+	{
+		voice.set = set;
+		voice.files = {};
+	}
+	const CoopClientWord spoken = CoopClientWordFor(attention, told && told->low);
+	const char* const word = spoken.name;
 	char name[SGPFILENAME_LEN], found[SGPFILENAME_LEN];
-	std::uint8_t& files = voice.files[attention ? 1 : 0];
+	std::uint8_t& files = voice.files[spoken.index];
 	if (!files)
 		for (files = 1; files < 99; ++files)
 		{
@@ -475,6 +492,17 @@ void AdvanceCoopClientScene(const CoopClientSceneInput& input) noexcept
 	}
 }
 
+namespace
+{
+bool HidePointer() noexcept
+{
+	try { return SetCurrentCursorFromDatabase(VIDEO_NO_CURSOR) != FALSE; }
+	catch (...) { return false; }
+}
+}
+
+bool HideCoopClientPointer() noexcept { return State().scene.hidesPointer() && HidePointer(); }
+
 void CoopClientMapShown() noexcept { State().scene.mapShown(); }
 
 bool DrawCoopClientScene() noexcept
@@ -551,6 +579,10 @@ void BeginCoopClientSectorLoad(std::int16_t x, std::int16_t y, std::int8_t z) no
 	if (state.saved == SavedPicture::Loading && state.loading.sameSector(key)) key = state.loading;
 	DrawLoading(state, key);
 	SetFrameFadeAlpha(0);
+	// Another sector may follow at once: its first picture comes up out of the black, too.
+	state.sectorSeen = state.sectorFades = false;
+	// Until the next frame, which draws the pointer again.
+	(void)HidePointer();
 	CreateLoadingScreenProgressBar(FALSE);
 	InvalidateScreen();
 	state.bar = true;
@@ -594,9 +626,20 @@ void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t 
 
 void SayCoopClientOkOnMap(const std::uint16_t* profiles, std::size_t count) noexcept
 {
-	if (!count) return;
-	const std::uint16_t profile = profiles[SoundRandomRange(static_cast<UINT32>(count))];
-	if (profile < NUM_PROFILES) Say(profile, gMercProfiles[profile].ubBodyType, -1, false);
+	// The robot is no one to ask (stock's AM_A_ROBOT).
+	const auto answers = [](std::uint16_t profile) noexcept {
+		return profile < NUM_PROFILES && profile != NO_PROFILE && gMercProfiles[profile].ubBodyType != ROBOTNOWEAPON;
+	};
+	UINT32 able = 0;
+	for (std::size_t index = 0; index < count; ++index) able += answers(profiles[index]) ? 1 : 0;
+	if (!able) return;
+	UINT32 chosen = SoundRandomRange(able);
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		if (!answers(profiles[index]) || chosen-- > 0) continue;
+		Say(profiles[index], gMercProfiles[profiles[index]].ubBodyType, -1, false);
+		return;
+	}
 }
 
 void ServiceCoopClientAtmosphere() noexcept

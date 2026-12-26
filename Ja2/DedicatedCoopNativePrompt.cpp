@@ -61,8 +61,8 @@ bool AskedNpcRequestor(UINT16 type) noexcept
 		// Darren's ring in San Mona: the match runs on the server like any other fight.
 		case NPC_ACTION_DARREN_REQUESTOR:
 		case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:
-		// The box names the merc whom Daryl wants to marry; "yes" takes her off the
-		// team, which either player may do on the map as well.
+		// Daryl asks the merc who talks to him; "yes" takes them off the team, which either
+		// player may do on the map as well.
 		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
 			return true;
 		default:
