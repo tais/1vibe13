@@ -11,6 +11,7 @@
 #include "GameSettings.h"
 #include "Handle UI.h"
 #include "Interface Control.h"
+#include "Interface Cursors.h"
 #include "Interface.h"
 #include "Isometric Utils.h"
 #include "Item Types.h"
@@ -356,9 +357,10 @@ LEVELNODE* PutElement(INT32 grid, UINT16 index, INT8 x, INT8 y)
 	return node;
 }
 
-constexpr UINT16 PointerPicture(std::uint8_t number) noexcept
+// The mark in the player's own style, flat or raised (TOPTION_3D_CURSOR).
+UINT16 PointerPicture(std::uint8_t number) noexcept
 {
-	return static_cast<UINT16>(FIRSTPOINTERS1 + number - 1);
+	return GetSnapCursorIndex(static_cast<UINT16>(FIRSTPOINTERS1 + number - 1));
 }
 
 // DrawUICursor and DrawSnappingCursor.
@@ -370,7 +372,8 @@ void PutCursor(const CoopClientBattlePointer& pointer)
 		? static_cast<std::uint8_t>(row.usAdditionalData - FIRSTPOINTERS1 + 1) : 2;
 	const CoopClientTileMark mark = ChooseCoopClientTileMark(row.uiFlags, additional, pointer.roofView,
 		pointer.stealth, pointer.noPoints);
-	if (mark.ground) Put(pointer.grid, PointerPicture(mark.ground), Layer::Topmost);
+	if (mark.ground)
+		Put(pointer.grid, mark.below ? static_cast<UINT16>(FIRSTPOINTERS14) : PointerPicture(mark.ground), Layer::Topmost);
 	if (mark.roof) Put(pointer.grid, PointerPicture(mark.roof), Layer::OnRoof);
 	if (!(row.uiFlags & UICURSOR_SNAPPING)) return;
 	const INT8 up = pointer.roofView ? static_cast<INT8>(-WALL_HEIGHT - 8) : static_cast<INT8>(0);
@@ -384,9 +387,10 @@ void PutCursor(const CoopClientBattlePointer& pointer)
 		case CONFIRM_MOVE_PRONE_UICURSOR: (void)PutElement(pointer.grid, GOODPRONE1, 0, static_cast<INT8>(up - 6)); break;
 		case CONFIRM_MOVE_VEHICLE_UICURSOR: (void)PutElement(pointer.grid, VEHICLEMOVE1, 0, up); break;
 		case CANNOT_MOVE_UICURSOR:
-			if (!pointer.roofView) { Put(pointer.grid, BADMARKER1, Layer::Topmost, true); return; }
-			(void)PutElement(pointer.grid, BADMARKER1, 0, up);
-			Put(pointer.grid, FIRSTPOINTERS14, Layer::OnRoof);
+			if (pointer.roofView) (void)PutElement(pointer.grid, BADMARKER1, 0, up);
+			else Put(pointer.grid, BADMARKER1, Layer::Topmost, true);
+			if (gGameSettings.fOptions[TOPTION_3D_CURSOR]) Put(pointer.grid, FIRSTPOINTERS13, Layer::Topmost, true);
+			if (pointer.roofView) Put(pointer.grid, FIRSTPOINTERS14, Layer::OnRoof);
 			return;
 		default: return;
 	}
@@ -578,9 +582,10 @@ bool ShowCoopClientBattlePointer(const CoopClientBattlePointer& pointer) noexcep
 		? row.usFreeCursorName : static_cast<UINT32>(VIDEO_NO_CURSOR);
 	if (picture == VIDEO_NO_CURSOR)
 	{
-		// Something in the world stands for the mouse, or the picture stays.
+		// Something in the world stands for the mouse (a tile's mark, or the person's name
+		// and mostly a ring), or the picture stays.
 		state.picture = VIDEO_NO_CURSOR;
-		return (pointer.cursor == NO_UICURSOR ? pointer.ring != CoopClientRing::None && Persons().active
+		return (pointer.cursor == NO_UICURSOR ? Persons().active && StandIn(pointer.hovered) != nullptr
 			: Persons().active && !TileIsOutOfBounds(pointer.grid)) && HidePresentationCursor();
 	}
 	if (pointer.aimed)
@@ -785,7 +790,10 @@ bool DrawCoopClientBattleLabels(const TacticalWorldSnapshot& snapshot, TacticalE
 void CoopClientBattlePictureBox(const TacticalActorSnapshot& actor, FullEngineCoopClientActorScreenBox& box) noexcept
 {
 	TacticalActor* const merc = StandIn(actor.id);
-	if (!merc || Persons().changed || merc->renderState().boundingBoxWidth() <= 0 || merc->renderState().boundingBoxHeight() <= 0) return;
+	if (!merc) return;
+	// A stand-in made anew this frame has no box yet: the mouse must not lose who is there.
+	if (Persons().changed) (void)TacticalActorAnimationGeometry::refreshBoundingBox(*merc);
+	if (merc->renderState().boundingBoxWidth() <= 0 || merc->renderState().boundingBoxHeight() <= 0) return;
 	SGPRect picture{};
 	GetSoldierScreenRect(merc, &picture);
 	if (picture.iRight <= picture.iLeft || picture.iBottom <= picture.iTop) return;
