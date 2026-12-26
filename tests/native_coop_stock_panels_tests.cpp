@@ -35,6 +35,7 @@
 #include "mousesystem.h"
 #include "Overhead.h"
 #include "Points.h"
+#include "Radar Screen.h"
 #include "Render Dirty.h"
 #include "renderworld.h"
 #include "Simulation Commands.h"
@@ -53,6 +54,7 @@
 #include "timer.h"
 #include "video.h"
 #include "vobject.h"
+#include "vobject_blitters.h"
 #include "vsurface.h"
 #include "Weapons.h"
 #include "worlddef.h"
@@ -96,6 +98,8 @@ extern CHAR16 ItemNames[MAXITEMS][80];
 extern MOUSE_REGION gSMInvRegion[];
 extern MOUSE_REGION gTEAM_FaceRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
+extern MOUSE_REGION gTEAM_EnemyIndicator[];
+extern BOOLEAN gfPauseDueToPlayerGamePause;
 extern BOOLEAN gfRenderFullThisFrame;
 
 namespace
@@ -213,7 +217,7 @@ void DrawFiles(const std::filesystem::path& root)
 	};
 	// What stock loads when it starts (InitializeTacticalInterface).
 	for (const char* const name : {"newicons3", "door_op2", "hatch", "Silhouettes", "button_frame", "aimcubes", "aimbars", "inventor",
-		"burst1", "fish", "RoleIcons", "portraiticons", "AssignmentIcons", "radio", "radio2", "communicationpopup",
+		"burst1", "fish", "RoleIcons", "squadpanel", "portraiticons", "AssignmentIcons", "radio", "radio2", "communicationpopup",
 		"communicationpopup_2", "itemgrid"})
 		small(name);
 	Picture(root / "INTERFACE" / "IN_TEXT.STI", 1, 16, 16, OtherColour, false);
@@ -279,6 +283,9 @@ bool Start()
 	NEED(InitializeBackgroundRects());
 	NEED(InitializeGameVideoObjects());
 	NEED(InitializeTacticalInterface());
+	// The game sets it with the z-buffer of the battle; without it every clipped picture falls away.
+	SGPRect whole{0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+	SetClippingRect(&whole);
 	return true;
 #undef NEED
 }
@@ -328,6 +335,7 @@ void MakeItems()
 	Weapon[SW38].ubMagSize = 6;
 	Weapon[SW38].usRange = 150;
 	Weapon[SW38].ubImpact = 20;
+	Weapon[SW38].ubShotsPerBurst = 3;
 	APBPConstants[DEFAULT_APS] = 100;
 	APBPConstants[DEFAULT_AIMSKILL] = 80;
 	APBPConstants[AP_MAXIMUM] = 100;
@@ -509,7 +517,7 @@ void TeamPanel(INT32 grid)
 	CHECK(gTEAM_FirstHandInv[0].FastHelpText && std::wcsstr(gTEAM_FirstHandInv[0].FastHelpText, L"Revolver"), "and stock's tooltip what the gun is");
 
 	CHECK(Works(Action::EndTurn, {}) && Works(Action::Map, {}) && Works(Action::Squads, {}), "every button of the team panel tells its own");
-	CHECK(CoopClientStockPanelsNextSquad() == Id(3), "the next squad is the one of my fourth merc");
+	CHECK(!CoopClientSquadListShown() && CoopClientStockPanelsNextSquad() == Id(3), "the next squad is the one of my fourth merc");
 	CHECK(CoopClientStockPanelMercPoint(Id(0), x, y) && Click(x, y).action == Action::None && Click(x, y, true).action == Action::None,
 		"a face is no button: the client finds who it is itself");
 
@@ -530,6 +538,67 @@ void TeamPanel(INT32 grid)
 	++View.revision;
 	CHECK(Frame(), "our turn again");
 	CHECK(Campaign() == before, "all this changed nobody and nothing");
+}
+
+void SquadList(INT32 grid)
+{
+	std::puts("the squad list");
+	const TacticalWorldSnapshot battle = Battle(grid, OUR_TEAM);
+	View.snapshot = &battle;
+	View.merc = {};
+	View.selected = Id(0);
+	++View.revision;
+	const std::vector<std::uint8_t> before = Campaign();
+	const int x = RADAR_WINDOW_TM_X + 4, first = RADAR_WINDOW_TM_Y + 3;
+	CHECK(Frame() && !CoopClientSquadListShown() && !CoopClientStockPanelsAt(x, first), "the radar's place is the radar's");
+	ToggleCoopClientSquadList();
+	CHECK(Frame() && CoopClientSquadListShown() && CoopClientStockPanelsAt(x, first) && fRenderRadarScreen == TRUE,
+		"the squads stand there instead, and stock's own flag stays");
+	RenderCoopClientSquadList();
+	int second = first;
+	while (second < SCREEN_HEIGHT && SquadListRowForStaticPresentation(2, static_cast<INT16>(x), static_cast<INT16>(second)) != 1) ++second;
+	CHECK(second < SCREEN_HEIGHT, "a row for each of the two squads here");
+	CoopClientPanelPress press = Click(x, second + 2);
+	CHECK(press.action == Action::Squads && press.target == Id(3) && !CoopClientSquadListShown(),
+		"a click on one leads to its first merc, and the list goes");
+	ToggleCoopClientSquadList();
+	CHECK(Frame() && CoopClientSquadListShown(), "once more");
+	ToggleCoopClientSquadList();
+	CHECK(!CoopClientSquadListShown(), "the button sends it away too");
+
+	CHECK(CoopClientStockPanelsStep(Id(0), true, true) == Id(1) && CoopClientStockPanelsStep(Id(1), true, true) == Id(3) &&
+		CoopClientStockPanelsStep(Id(0), false, true) == Id(1), "Space leads past the teammate's merc, the wheel back round the squad");
+	CHECK(CoopClientStockPanelsSquadByKey(1) == Id(3) && !CoopClientStockPanelsSquadByKey(2).valid() &&
+		CoopClientStockPanelsSquadOf(Id(3)) == 1 && CoopClientStockPanelsFace(2) == Id(2), "the keys for squads and faces");
+	std::int32_t faceX = 0, faceY = 0, otherX = 0, otherY = 0;
+	MoveCoopClientStockPanelsFace(Id(0), true);
+	CHECK(Frame() && CoopClientStockPanelMercPoint(Id(0), faceX, faceY) && CoopClientStockPanelMercPoint(Id(1), otherX, otherY) &&
+		otherX < faceX && CoopClientStockPanelsFace(0) == Id(1), "Ctrl and an arrow: the two have changed places");
+	MoveCoopClientStockPanelsFace(Id(1), false);
+	CHECK(CoopClientStockPanelsFace(0) == Id(1), "at the end of the row there is nowhere to go");
+	SortCoopClientStockPanelsFaces(0);
+	CHECK(Frame() && CoopClientStockPanelsFace(0) == Id(0), "and back in stock's order");
+
+	// Stock's number of the enemies a merc sees.
+	const MOUSE_REGION& number = gTEAM_EnemyIndicator[0];
+	const int numberX = (number.RegionTopLeftX + number.RegionBottomRightX) / 2,
+		numberY = (number.RegionTopLeftY + number.RegionBottomRightY) / 2;
+	CoopClientPanelPart part{};
+	CHECK(CoopClientStockPanelMercAt(numberX, numberY, part) == Id(0) && part == CoopClientPanelPart::Face, "nobody in sight: a part of the face");
+	GetJa2SoldierRepository().resolve(0)->awareness().opponentCount() = 2;
+	CHECK(CoopClientStockPanelMercAt(numberX, numberY, part) == Id(0) && part == CoopClientPanelPart::Enemies, "two in sight: their number");
+	GetJa2SoldierRepository().resolve(0)->awareness().opponentCount() = 0;
+
+	// Under the overhead map, and in a pause.
+	const BOOLEAN pause = gfPauseDueToPlayerGamePause;
+	View.covered = View.paused = true;
+	CoopClientPanelButton button;
+	CHECK(Frame() && CoopClientStockPanelButton(Action::EndTurn, button) && !button.enabled &&
+		CoopClientStockPanelButton(Action::Squads, button) && !button.enabled, "with something over the battle the buttons are off");
+	CHECK(gfPauseDueToPlayerGamePause == pause, "only stock's clock is told of the pause");
+	View.covered = View.paused = false;
+	CHECK(Frame() && CoopClientStockPanelButton(Action::EndTurn, button) && button.enabled, "and on again");
+	CHECK(Campaign() == before, "nothing of the campaign has changed");
 }
 
 void MercPanel(INT32 grid)
@@ -571,8 +640,17 @@ void MercPanel(INT32 grid)
 		Action::FireMode, Action::Look, Action::HandCursor, Action::Talk, Action::Mute, Action::ViewLevel, Action::PreviousMerc,
 		Action::NextMerc})
 		CHECK(Works(action, Id(0)), "every button of the merc panel tells its own, and of whom");
+	CoopClientPanelButton arrow;
+	CHECK(CoopClientStockPanelButton(Action::NextMerc, arrow) &&
+		Click((arrow.left + arrow.right) / 2, (arrow.top + arrow.bottom) / 2).target == Id(1), "and an arrow where it leads");
 	CoopClientPanelButton button;
 	CHECK(CoopClientStockPanelButton(Action::StanceUp, button) && !button.enabled, "nobody stands up who stands");
+	Weapon[SW38].ubShotsPerBurst = 0;
+	++View.revision;
+	CHECK(Frame() && CoopClientStockPanelButton(Action::FireMode, button) && !button.enabled, "a revolver has one way to fire");
+	Weapon[SW38].ubShotsPerBurst = 3;
+	++View.revision;
+	CHECK(Frame() && CoopClientStockPanelButton(Action::FireMode, button) && button.enabled, "a gun with a burst has more");
 	const MOUSE_REGION& hand = gSMInvRegion[HANDPOS];
 	CHECK(Click((hand.RegionTopLeftX + hand.RegionBottomRightX) / 2, (hand.RegionTopLeftY + hand.RegionBottomRightY) / 2).action == Action::None &&
 		GetJa2SoldierRepository().resolve(0)->inventory()[HANDPOS].exists() && !gpItemPointer, "stock takes nothing out of a slot");
@@ -582,6 +660,7 @@ void MercPanel(INT32 grid)
 	CHECK(Frame() && !(At((hand.RegionTopLeftX + hand.RegionBottomRightX) / 2, (hand.RegionTopLeftY + hand.RegionBottomRightY) / 2) ==
 		Get16BPPColor(GunColour)) && GetJa2SoldierRepository().resolve(0)->inventory()[HANDPOS].exists(),
 		"what hangs on the cursor is gone from the picture, not from the merc");
+	CHECK(!gpItemPointer, "and stock's own cursor item was only lent");
 	View.heldSlot = 65535;
 	CHECK(Frame() && Shows(gSMInvRegion[HANDPOS], GunColour), "and back");
 
@@ -702,6 +781,7 @@ int Run(int argc, char** argv)
 	View.turnWords = TurnWords;
 	gusSelectedSoldier = SoldierID{0};
 	TeamPanel(grid);
+	SquadList(grid);
 	MercPanel(grid);
 	Death(grid);
 

@@ -59,6 +59,10 @@ struct CoopClientStockPanelsView
 	TacticalPanelAction cursor = TacticalPanelAction::None;
 	// Stock's words for the bar at the top, for what the bar has to say.
 	const wchar_t* (*turnWords)(CoopClientTurnBar bar, std::uint8_t team) = nullptr;
+	// The game stands still for both players: stock's clock says so.
+	bool paused = false;
+	// Something lies over the battle, and stock shuts the panel's buttons off.
+	bool covered = false;
 };
 
 struct CoopClientPanelPress
@@ -66,6 +70,8 @@ struct CoopClientPanelPress
 	TacticalPanelAction action = TacticalPanelAction::None;
 	// Whose panel it is; invalid for a button of the whole team.
 	TacticalEntityId merc{};
+	// Whom it leads to: the arrows of the merc panel, and a row of the squad list.
+	TacticalEntityId target{};
 };
 
 // Not switched off. That the pictures are there only shows once a panel was asked for.
@@ -87,16 +93,34 @@ bool CoopClientMercPanelShown() noexcept;
 bool CoopClientMercPanelRefused(TacticalEntityId merc) noexcept;
 // Below the world, but not on the radar: its clicks and drags are the client's own.
 bool CoopClientStockPanelsAt(std::int32_t x, std::int32_t y) noexcept;
-// The merc whose picture is there: a face (and its bars) or a hand of the team panel, or the
-// face of the merc panel.
-enum class CoopClientPanelPart : std::uint8_t { Face, FirstHand, SecondHand };
+// The merc whose picture is there: a face (and its bars), the number of enemies the merc
+// sees or a hand of the team panel, or the face of the merc panel.
+enum class CoopClientPanelPart : std::uint8_t { Face, FirstHand, SecondHand, Enemies };
 TacticalEntityId CoopClientStockPanelMercAt(std::int32_t x, std::int32_t y, CoopClientPanelPart& part) noexcept;
 // The middle of that merc's face, and the End Turn button. For probes and the installed test.
 bool CoopClientStockPanelMercPoint(TacticalEntityId merc, std::int32_t& x, std::int32_t& y) noexcept;
 struct CoopClientPanelButton { std::int32_t left = 0, top = 0, right = 0, bottom = 0; bool enabled = false; };
 bool CoopClientStockPanelButton(TacticalPanelAction action, CoopClientPanelButton& button) noexcept;
-// The squad button: this player's first merc of the next squad here.
-TacticalEntityId CoopClientStockPanelsNextSquad() noexcept;
 CoopClientPanelTurn CoopClientStockPanelsTurn() noexcept;
+
+// Stock's squad list, which stands in the radar's place (Radar Screen.cpp): the squad button
+// calls it up and sends it away; a click on a row comes back as a press of that button with
+// the merc it leads to. The radar's drawing calls the second one instead of its own.
+void ToggleCoopClientSquadList() noexcept;
+void RenderCoopClientSquadList() noexcept;
+bool CoopClientSquadListShown() noexcept;
+
+// Where stock's keys lead (CoopClientPanelPlan.h); invalid when nowhere.
+TacticalEntityId CoopClientStockPanelsNextSquad() noexcept;
+TacticalEntityId CoopClientStockPanelsStep(TacticalEntityId from, bool forward, bool nextSquad) noexcept;
+// The merc in a place of the team panel, counted from 0, also a teammate's.
+TacticalEntityId CoopClientStockPanelsFace(std::size_t place) noexcept;
+TacticalEntityId CoopClientStockPanelsSquadByKey(std::size_t key) noexcept;
+// Stock's number of the merc's squad; negative for none.
+std::int16_t CoopClientStockPanelsSquadOf(TacticalEntityId merc) noexcept;
+// Ctrl with an arrow key: the merc and the one beside them exchange their places in this
+// player's panel, and nowhere else. The second one puts a squad back in stock's order.
+void MoveCoopClientStockPanelsFace(TacticalEntityId merc, bool right) noexcept;
+void SortCoopClientStockPanelsFaces(std::int16_t squad) noexcept;
 
 #endif

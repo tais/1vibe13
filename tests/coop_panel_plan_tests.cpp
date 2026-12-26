@@ -66,6 +66,70 @@ void SquadButton()
 	CHECK(!NextCoopClientPanelSquadMerc({{Id(1), 0, true}, {Id(2), 1, false}}, Id(1)).valid(), "nowhere to go");
 }
 
+// Space, the wheel and the arrows of the merc panel.
+void FromMercToMerc()
+{
+	std::vector<CoopClientPanelMember> team{{Id(1), 0, true}, {Id(2), 0, false}, {Id(3), 0, true}, {Id(4), 0, true},
+		{Id(7), 2, true}, {Id(8), -1, true}};
+	CHECK(NextCoopClientPanelMerc(team, Id(1), true) == Id(3), "the next of the squad; a teammate's merc is passed over");
+	CHECK(NextCoopClientPanelMerc(team, Id(4), true) == Id(7), "after the last one the next squad");
+	CHECK(NextCoopClientPanelMerc(team, Id(4), false) == Id(1), "or without stock's option for it the first again");
+	CHECK(NextCoopClientPanelMerc(team, Id(7), true) == Id(8) && NextCoopClientPanelMerc(team, Id(8), true) == Id(1),
+		"whoever is in no squad comes after the squads");
+	CHECK(NextCoopClientPanelMerc(team, {}, true) == Id(1), "with nobody selected the first");
+	CHECK(StepCoopClientPanelMerc(team, Id(1), true) == Id(3) && StepCoopClientPanelMerc(team, Id(4), true) == Id(1) &&
+		StepCoopClientPanelMerc(team, Id(1), false) == Id(4), "the arrows go round the squad and stay in it");
+	CHECK(!StepCoopClientPanelMerc(team, Id(7), true).valid() && !StepCoopClientPanelMerc(team, Id(9), true).valid(),
+		"alone in a squad there is nowhere to go");
+	team[2].ready = false;
+	CHECK(NextCoopClientPanelMerc(team, Id(1), true) == Id(4) && StepCoopClientPanelMerc(team, Id(1), true) == Id(3),
+		"Space passes over the unconscious, the arrows show them");
+	team[2].alive = false;
+	team[3].regular = false;
+	CHECK(!StepCoopClientPanelMerc(team, Id(1), true).valid(), "no arrow leads to the dead, nor to who has no panel");
+	team[0].place = 9;
+	CHECK(NextCoopClientPanelMerc(team, Id(4), false) == Id(1) && NextCoopClientPanelMerc(team, Id(1), false) == Id(4) &&
+		Same(ChooseCoopClientPanelSquad(team, Id(4), 6).mercs, {2, 3, 4, 1}), "the places the player gave them count");
+	CHECK(!NextCoopClientPanelMerc({{Id(1), 0, true}}, Id(1), true).valid(), "nobody else");
+}
+
+void SquadsByNumber()
+{
+	std::vector<CoopClientPanelMember> team{{Id(1), 4, true}, {Id(2), 0, false}, {Id(3), 2, true}, {Id(5), 4, true}, {Id(6), -1, true}};
+	const auto rows = CoopClientPanelSquadsHere(team);
+	CHECK(rows.size() == 2 && rows[0] == 2 && rows[1] == 4, "the list has the squads here with a merc of mine, each once");
+	CHECK(CoopClientPanelSquadByKey(team, 0) == Id(3) && CoopClientPanelSquadByKey(team, 1) == Id(1) &&
+		!CoopClientPanelSquadByKey(team, 2).valid(), "1, 2 and 3");
+	team[0].ready = team[2].ready = false;
+	CHECK(CoopClientPanelSquadByKey(team, 0) == Id(5) && CoopClientPanelSquadsHere(team).size() == 2,
+		"a key counts only squads with somebody on their feet");
+}
+
+void ClickOnAFace()
+{
+	using Pick = CoopClientMercPick;
+	CoopClientMercPickAsked asked;
+	CHECK(PickCoopClientMerc(asked) == Pick::Select, "a click selects");
+	asked.selected = true;
+	CHECK(PickCoopClientMerc(asked) == Pick::Glide, "whoever is selected is shown");
+	asked.alt = true;
+	CHECK(PickCoopClientMerc(asked) == Pick::Point, "with Alt only pointed at");
+	asked = {};
+	asked.standing = false;
+	CHECK(PickCoopClientMerc(asked) == Pick::Point, "nobody selects the unconscious");
+	asked = {};
+	asked.oldWay = true;
+	CHECK(PickCoopClientMerc(asked) == Pick::Point, "the old way the first click points");
+	asked.rings = true;
+	CHECK(PickCoopClientMerc(asked) == Pick::Select, "and the second selects");
+	asked.rings = false;
+	asked.always = true;
+	CHECK(PickCoopClientMerc(asked) == Pick::Select, "F1 selects at once");
+	const std::vector<TacticalEntityId> seen{Id(9), Id(4), Id(6)};
+	CHECK(NextCoopClientSeenPerson(seen, {}) == Id(4) && NextCoopClientSeenPerson(seen, Id(4)) == Id(6) &&
+		NextCoopClientSeenPerson(seen, Id(9)) == Id(4) && !NextCoopClientSeenPerson({}, Id(4)).valid(), "one enemy after the other");
+}
+
 void BarAtTheTop()
 {
 	using Bar = CoopClientTurnBar;
@@ -152,8 +216,8 @@ void ButtonsBecomeOrders()
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
 	const auto before = battle.snapshot.actors();
-	const auto press = [&](Action action, TacticalEntityId merc = Id(1)) {
-		return DispatchCoopClientPanelPress(controller, view, {action, merc}, Id(2));
+	const auto press = [&](Action action, TacticalEntityId merc = Id(1), TacticalEntityId target = {}) {
+		return DispatchCoopClientPanelPress(controller, view, {action, merc, target});
 	};
 	CHECK(controller.openInventory(view) && !controller.endTurn(view), "the merc panel is up, and under the mouse it holds back the world");
 
@@ -169,27 +233,30 @@ void ButtonsBecomeOrders()
 		press(Action::ViewLevel).order == Order::ViewLevel, "what the screen does as for the key");
 	CHECK(press(Action::Look).order == Order::Look && press(Action::Talk).order == Order::Talk &&
 		press(Action::HandCursor).order == Order::Hand, "the three cursors");
-	CHECK(press(Action::DropPack).order == Order::NotYet && press(Action::Zipper).order == Order::NotYet &&
-		press(Action::Mute).order == Order::NotYet, "what co-op has no order for is said, not swallowed");
+	CHECK(press(Action::DropPack).order == Order::NotYet && press(Action::Zipper).order == Order::NotYet,
+		"what co-op has no order for is said, not swallowed");
+	CHECK(press(Action::Mute).order == Order::Mute && press(Action::Mute, Id(2)).order == Order::None, "the merc of the panel is muted");
 	CHECK(press(Action::None).order == Order::None, "no button, nothing");
 	CHECK(press(Action::Climb, Id(2)).order == Order::None && press(Action::Climb, {1, 2}).order == Order::None,
 		"a button of a merc who is not selected any more, or of somebody new in his place, does nothing");
 	CHECK(controller.inventoryShown() && !controller.inventoryAside() && controller.selectedActor() == Id(1),
 		"the panel stays as it was after each of them");
 
-	CHECK(press(Action::NextMerc).order == Order::Selected && controller.selectedActor() == Id(2) &&
+	CHECK(press(Action::NextMerc).order == Order::None && controller.selectedActor() == Id(1), "an arrow that leads nowhere");
+	CHECK(press(Action::NextMerc, Id(1), Id(2)).order == Order::Selected && controller.selectedActor() == Id(2) &&
 		controller.inventoryShown() && controller.inventoryDisplayActor() == Id(2), "the arrow goes to the next merc, his panel up");
-	CHECK(press(Action::PreviousMerc, Id(2)).order == Order::Selected && controller.selectedActor() == Id(1) &&
+	CHECK(press(Action::PreviousMerc, Id(2), Id(1)).order == Order::Selected && controller.selectedActor() == Id(1) &&
 		controller.inventoryShown(), "and back");
-	CHECK(press(Action::Squads, {}).order == Order::Selected && controller.selectedActor() == Id(2), "the squad button");
-	CHECK(DispatchCoopClientPanelPress(controller, view, {Action::Squads, {}}, {}).order == Order::None, "with one squad it goes nowhere");
+	CHECK(press(Action::Squads, {}).order == Order::SquadList && controller.selectedActor() == Id(1), "the squad button calls the list up");
+	CHECK(press(Action::Squads, {}, Id(2)).order == Order::Picked && controller.selectedActor() == Id(2), "a row of it selects");
+	CHECK(press(Action::Squads, {}, Id(7)).order == Order::None && controller.selectedActor() == Id(2), "but nobody this player does not lead");
 	CHECK(battle.snapshot.actors() == before, "no button changed anything here");
 
 	Battle lying(TacticalStance::Prone);
 	FullEngineCoopClientController other;
 	other.synchronize(lying.view());
-	CHECK(DispatchCoopClientPanelPress(other, lying.view(), {Action::StanceDown, Id(1)}, {}).order == Order::None &&
-		DispatchCoopClientPanelPress(other, lying.view(), {Action::StanceUp, Id(1)}, {}).order == Order::Request,
+	CHECK(DispatchCoopClientPanelPress(other, lying.view(), {Action::StanceDown, Id(1), {}}).order == Order::None &&
+		DispatchCoopClientPanelPress(other, lying.view(), {Action::StanceUp, Id(1), {}}).order == Order::Request,
 		"nobody goes lower than prone");
 }
 
@@ -201,9 +268,9 @@ void ItemOnTheCursor()
 	controller.synchronize(view);
 	CHECK(controller.openInventory(view) && controller.selectInventorySource(view, 14), "an item hangs on the cursor");
 	for (const Action action : {Action::EndTurn, Action::Map, Action::Climb, Action::Stealth, Action::Look, Action::Squads})
-		CHECK(DispatchCoopClientPanelPress(controller, view, {action, Id(1)}, Id(2)).order == Order::None,
+		CHECK(DispatchCoopClientPanelPress(controller, view, {action, Id(1), Id(2)}).order == Order::None,
 			"with an item on the cursor stock's other buttons are dead");
-	CHECK(DispatchCoopClientPanelPress(controller, view, {Action::NextMerc, Id(1)}, {}).order == Order::None &&
+	CHECK(DispatchCoopClientPanelPress(controller, view, {Action::NextMerc, Id(1), Id(2)}).order == Order::None &&
 		controller.selectedActor() == Id(1) && controller.inventorySourceSlot() == 14 &&
 		controller.inventoryDisplayActor() == Id(2), "the arrow shows who may take it; the merc who holds it stays selected");
 }
@@ -228,6 +295,9 @@ int main()
 {
 	SquadInThePanel();
 	SquadButton();
+	FromMercToMerc();
+	SquadsByNumber();
+	ClickOnAFace();
 	BarAtTheTop();
 	ButtonsBecomeOrders();
 	ItemOnTheCursor();

@@ -28,6 +28,8 @@ void MoveCoopClientDoor(std::int32_t grid, std::uint16_t picture, std::uint16_t 
 
 // The circles that say "this one", round the merc this player leads when their turn begins.
 void PointCoopClientBattleAt(TacticalEntityId actor) noexcept;
+// They still turn there.
+bool CoopClientBattlePointsAt(TacticalEntityId actor) noexcept;
 
 // Where stock moves the camera now; false when nowhere.
 struct CoopClientBattleCamera
