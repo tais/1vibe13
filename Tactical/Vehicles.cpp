@@ -988,6 +988,11 @@ BOOLEAN RemoveSoldierFromVehicle( TacticalActor *pSoldier, INT32 iId )
 				{
 					AddPlayerToGroup( pVehicleList[ iId ].ubMovementGroup, pVehicleSoldier	);
 				}
+				else
+				{
+					// Still a member of it, as in AddSoldierToVehicle: leaving the squad took only the number away.
+					pVehicleSoldier->deployment().groupId() = pVehicleList[ iId ].ubMovementGroup;
+				}
 				ChangeSoldiersAssignment( pVehicleSoldier, ASSIGNMENT_EMPTY );
 
 

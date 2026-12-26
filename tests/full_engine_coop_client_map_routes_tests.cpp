@@ -200,7 +200,7 @@ void MoveBoxCars()
 	(void)box.open(A9, people, hurt);
 	CHECK(box.click(Car, 1000) == Move::Answer::Refused && box.whom().actor.slot == 9 && box.goes(1) && box.lines()[Car].marked,
 		"somebody unconscious aboard: stock says so, and the car can go");
-	CHECK(box.open(A9, {}, hurt) && box.lines().size() == 7 && box.click(2, 1000) == Move::Answer::Refused && !box.any(),
+	CHECK(box.open(A9, {}, hurt) && box.lines().size() == 6 && box.click(2, 1000) == Move::Answer::Refused && !box.any(),
 		"a car with nobody but them has its line");
 
 	// The others are neither in a squad nor in a car.

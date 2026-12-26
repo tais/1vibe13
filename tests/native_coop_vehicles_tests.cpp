@@ -221,6 +221,11 @@ void CarOnTheMap(INT32 hummer, TacticalActor& body, TacticalActor& first, Tactic
 	answer = Send(viewOf(1), split);
 	CHECK(answer.outcome == CoopBookOutcome::Applied && first.assignment().current() < ON_DUTY && first.assignment().current() != AnotherSquad &&
 		!GetNumberInVehicle(hummer), "who goes on foot leaves the car standing");
+	// Without this the server knew no squad at all any more, and nobody could go anywhere.
+	const char* const unknown = CaptureDedicatedCoopCampaignGroups(*groups);
+	CHECK(!unknown && body.deployment().groupId() == car.slot && DedicatedCoopSquadMembers(*groups, car).empty(),
+		"the empty car is still where its group is");
+	if (unknown) std::printf("%s\n", unknown);
 	if (failures) return;
 
 	// An empty car, then one without fuel.

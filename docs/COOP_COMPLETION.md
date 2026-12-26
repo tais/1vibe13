@@ -14925,8 +14925,9 @@ both players; the first answer counts, and after five game minutes, or when noth
 What Skyrider and Waldo say to everybody comes with the chapter Speech; what he answers to the player who plots, only that one
 hears.
 
-Faults of the game itself, repaired: a dead passenger saved everybody behind them when the vehicle was destroyed, whoever got out
-stood where the seat had been, and asking for the helicopter before there is one read outside the list. Left alone: Waldo's
+Faults of the game itself, repaired: once everybody had got out, a car no longer knew its own group, and the server showed no
+squad at all on the map; a dead passenger saved everybody behind them when the vehicle was destroyed; whoever got out stood
+where the seat had been; and asking for the helicopter before there is one read outside the list. Left alone: Waldo's
 repair can push the account below zero, and stock's retreat over the map leaves an empty vehicle behind.
 
 Not done: the trunk, which needs the inventory on the map; ramming (Shift); stairs and exit tiles by car. Not tried on the
