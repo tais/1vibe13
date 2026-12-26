@@ -1,6 +1,7 @@
 // The shared book's chapter Routes on the real engine: stock's squads, movement groups
 // and town militia, no command of a client and no installed campaign.
 #include "DedicatedCoopRoutes.h"
+#include "DedicatedCoopMapOrders.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "CampaignClockAdapter.h"
@@ -27,6 +28,9 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Overhead.h"
+#include "World Tile Map.h"
+#include "worlddef.h"
+#include "renderworld.h"
 #include "screenids.h"
 #include "gameloop.h"
 #include "MemMan.h"
@@ -45,6 +49,7 @@ CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
 extern BOOLEAN fInMapMode;
+extern BOOLEAN gfStrategicMilitiaChangesMade;
 
 using namespace CoopSession;
 namespace
@@ -242,6 +247,94 @@ void SquadsAndRoutes()
 	CHECK(PageOf(away, CoopRoutesPage).empty() && PageOf(away, CoopTownMilitiaPage).empty(), "and no pages either");
 }
 
+// The same orders from the map one player opened over a loaded sector (DedicatedCoopMapOrders.h):
+// squads elsewhere leave at once, nobody leaves a battle, and whoever stands in a won sector
+// goes when the sector lets them, but never the last of them before it is put away.
+void OverALoadedSector()
+{
+	auto& barry = *GetJa2SoldierRepository().resolve(0);
+	auto& vicki = *GetJa2SoldierRepository().resolve(1);
+	auto& igor = *GetJa2SoldierRepository().resolve(3);
+	const TacticalEntityId barryId = GetJa2TacticalEntityId(barry);
+	CHECK(barry.assignment().current() == vicki.assignment().current() && igor.assignment().current() == 1 &&
+		!barry.deployment().isBetweenSectors() && !igor.deployment().isBetweenSectors(), "two squads stand in one sector");
+	CHECK(AllocateWorldTileMap(static_cast<std::uint32_t>(WORLD_MAX)), "a map");
+	if (failures) return;
+	InitRenderParams(0);
+	gTacticalStatus.Team[MILITIA_TEAM].bFirstID = gTacticalStatus.Team[MILITIA_TEAM].bLastID = SoldierID{5};
+	CoopBookView view = ViewOf(Player(1), {});
+	view.strategic = false; view.tactical = true; view.worldGeneration = 5;
+	CoopRouteOrder go;
+	go.from = {9, 1}; go.stops = {{10, 1}, {11, 1}};
+	{
+		[[maybe_unused]] auto screen = OverrideCurrentScreen(GAME_SCREEN);
+		NotifyJa2TacticalWorldLoaded(1);
+		SetJa2TacticalWorldSector(5, 5, 0);
+		CoopRoutesOnMap map;
+		CHECK(ReadCoopRoutes(PageOf(view, CoopRoutesPage), map) && map.squads.size() == 2, "the map's page comes in a battle too");
+		go.groups = {GroupOf(igor)};
+		const CoopBookAnswer sent = Send(view, go);
+		CHECK(sent.outcome == CoopBookOutcome::Applied && igor.deployment().isBetweenSectors() && !DedicatedCoopMapDepartureWaits(),
+			"a squad elsewhere sets out during it");
+
+		// Two of Drassen's sectors, neither of them loaded, then one that is.
+		CoopTownMilitiaOrder militia;
+		militia.town = 2;
+		militia.rows = {{{13, 2}, {0, 0, 0}, {1, 0, 0}}, {{13, 3}, {3, 5, 1}, {2, 5, 1}}};
+		gfStrategicMilitiaChangesMade = FALSE;
+		CHECK(Send(view, militia).outcome == CoopBookOutcome::Applied && MilitiaInSectorOfRankStationary(13, 2, GREEN_MILITIA) == 1 &&
+			!gfStrategicMilitiaChangesMade, "militia elsewhere are spread, and nothing is said to have changed on the field");
+		SetJa2TacticalWorldSector(13, 2, 0);
+		militia.rows = {{{13, 2}, {1, 0, 0}, {2, 0, 0}}, {{13, 3}, {2, 5, 1}, {1, 5, 1}}};
+		const CoopBookAnswer held = Send(view, militia);
+		CHECK(held.outcome == CoopBookOutcome::Refused && !held.text.empty() && MilitiaInSectorOfRankStationary(13, 2, GREEN_MILITIA) == 1,
+			"but not into the battle");
+
+		SetJa2TacticalWorldSector(9, 1, 0);
+		INT32 tile = 12010;
+		for (TacticalActor* const merc : {&barry, &vicki})
+		{
+			merc->roster().inSector() = TRUE; merc->roster().side() = gbPlayerNum;
+			merc->position().gridNo() = tile++; merc->position().level() = 0;
+		}
+		go.groups = {GroupOf(barry)};
+		CoopBookAnswer answer = Send(view, go);
+		CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && !DedicatedCoopMapDepartureWaits(), "nobody walks out of a battle by the map");
+		CoopSquadSplitOrder split;
+		split.sector = {9, 1}; split.going = {barryId};
+		CHECK(Send(view, split).outcome == CoopBookOutcome::Refused && GroupOf(barry) == GroupOf(vicki), "nor leaves the squad in it");
+
+		view.securedSector = 4;
+		answer = Send(view, go);
+		CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == CoopRouteSet && DedicatedCoopMapDepartureWaits() &&
+			barry.roster().inSector() && !barry.deployment().isBetweenSectors(), "out of a won one they go when it lets them");
+		CHECK(Send(view, go).outcome == CoopBookOutcome::NotNow, "one way out at a time");
+		CHECK(DedicatedCoopMapDepartureNeedsMap(), "nobody would hold the sector");
+		CHECK(RunDedicatedCoopMapDeparture() != nullptr && !DedicatedCoopMapDepartureWaits() && barry.roster().inSector(),
+			"so nobody leaves while it is loaded");
+
+		answer = Send(view, split);
+		CHECK(answer.outcome == CoopBookOutcome::Applied && GroupOf(barry) != GroupOf(vicki), "whoever goes alone gets a squad");
+		if (failures) return;
+		go.groups = {GroupOf(barry)};
+		CHECK(Send(view, go).outcome == CoopBookOutcome::Applied && !DedicatedCoopMapDepartureNeedsMap(), "with somebody left the sector stays");
+		CHECK(RunDedicatedCoopMapDeparture() == nullptr && !barry.roster().inSector() && barry.deployment().isBetweenSectors() &&
+			vicki.roster().inSector() && !vicki.deployment().isBetweenSectors() && IsJa2TacticalWorldLoaded(), "and only the one goes");
+		CHECK(RunDedicatedCoopMapDeparture() != nullptr, "nobody goes twice");
+
+		go.groups = {GroupOf(vicki)};
+		CHECK(Send(view, go).outcome == CoopBookOutcome::Applied && DedicatedCoopMapDepartureNeedsMap(), "the last one waits for the map");
+		vicki.roster().inSector() = FALSE;
+		NotifyJa2TacticalWorldUnloaded();
+		SetJa2TacticalWorldSector(0, 0, -1);
+	}
+	CHECK(RunDedicatedCoopMapDeparture() == nullptr && vicki.deployment().isBetweenSectors(), "and sets out from there");
+	CHECK(AcceptDedicatedCoopMapDeparture({GroupOf(vicki)}, {{12, 1, 0}}) && DedicatedCoopMapDepartureWaits(), "another one is accepted");
+	DropDedicatedCoopMapDeparture();
+	CHECK(!DedicatedCoopMapDepartureWaits(), "and forgotten with a sector that is contested again");
+	ReleaseWorldTileMap();
+}
+
 void MilitiaOfATown()
 {
 	constexpr UINT8 Town = 2;
@@ -328,6 +421,8 @@ int main()
 	InitSquads();
 	MilitiaOfATown();
 	SquadsAndRoutes();
+	if (failures) return 1;
+	OverALoadedSector();
 	if (failures) return 1;
 	std::printf("native coop routes: ok\n");
 	return 0;

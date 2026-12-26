@@ -12,14 +12,27 @@
 #include "Assignments.h"
 #include "Game Clock.h"
 #include "Overhead.h"
+#include "TacticalWorldAdapter.h"
+#include "screenids.h"
+#include "gameloop.h"
 #include <algorithm>
+
+namespace
+{
+// Stock's map plots a way with a sector loaded as well.
+bool CampaignTakesRoutes() noexcept
+{
+	return !gTacticalStatus.fDidGameJustStart && (IsDedicatedCoopStarterMissionMapReady() ||
+		(IsJa2TacticalWorldLoaded() && GetCurrentScreen() == GAME_SCREEN));
+}
+}
 
 DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId identity,
 	std::uint8_t destinationX, std::uint8_t destinationY, DedicatedCoopTravelPlan& output,
 	const DedicatedCoopTravelSector* later) noexcept
 {
 	using Code = DedicatedCoopTravelPlanCode;
-	if (!IsDedicatedCoopStarterMissionMapReady() || gTacticalStatus.fDidGameJustStart) return {Code::HostUnavailable};
+	if (!CampaignTakesRoutes()) return {Code::HostUnavailable};
 	if (!CoopSession::ValidCoopCampaignSector(destinationX, destinationY)) return {Code::InvalidDestination};
 	// Bound and validate the native graph before any legacy group traversal.
 	CoopSession::CoopCampaignGroups groups;
@@ -111,7 +124,7 @@ DedicatedCoopTravelPlanningResult PlanDedicatedCoopRoute(StrategicGroupId identi
 	const DedicatedCoopTravelSector* steps, std::size_t count, DedicatedCoopTravelPlan& output) noexcept
 {
 	using Code = DedicatedCoopTravelPlanCode;
-	if (!IsDedicatedCoopStarterMissionMapReady() || gTacticalStatus.fDidGameJustStart) return {Code::HostUnavailable};
+	if (!CampaignTakesRoutes()) return {Code::HostUnavailable};
 	if (count && !steps) return {Code::InvalidRoute};
 	CoopSession::CoopCampaignGroups groups;
 	if (!identity.valid() || CaptureDedicatedCoopCampaignGroups(groups)) return {Code::GroupUnavailable};

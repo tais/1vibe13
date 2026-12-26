@@ -79,6 +79,8 @@ bool CoopClientGamePaused() noexcept;
 // As with the Pause key: a click on stock's clock.
 void AskCoopClientPause() noexcept;
 void HandleCoopClientPausedInput() noexcept;
+// Its box alone, over the map of a loaded sector.
+void RenderCoopClientPauseBox() noexcept;
 
 // The rubber band is drawn: the view stays where it is.
 bool CoopClientBandUp() noexcept;

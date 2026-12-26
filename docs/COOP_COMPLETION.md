@@ -14350,6 +14350,46 @@ soldier, item or command changed); `architecture_boundaries` keeps the gate in e
 `tests/full_engine_coop_installed_stock_panels.py` puts the client's two panels beside single player's for the same save;
 it has not been run yet.
 
+## Leaving a sector as stock does, and the map as one player's view
+
+**The exit menu is stock's.** A click on an exit arrow or an exit tile asks the server (chapter `SectorExit` of the shared
+book, layouts in `Multiplayer/CoopSectorExit.h`). `CaptureDedicatedCoopSectorExit` lets stock's own `OKForSectorExitOf`
+judge it and answers with the facts stock's menu is built from, or with the reason, which the client says in stock's words.
+`CoopSectorExitMenu` is `InternalInitSectorExitMenu`, `SingleMoveAction` and `AllMoveAction`: the selected merc or the whole
+squad, the check box for the next sector, and the help text of each line. The server plays the same menu again before it
+accepts the OK. A merc who goes alone gets a squad of their own and remembers the old one (stock's merge allowance), the
+unconscious stay, and the frame loop lets them go once nothing they do is still under way (`runSectorLeave`). While others
+stay, the sector stays loaded and whoever left travels on the map; that also works on stairs, underground and out of a
+battle. "Every player goes" is still the old way: the world is put away, saved and the next sector opened.
+
+**M shows the map to one player.** `FullEngineCoopClientMapView` lets the map's own rules read the campaign as if no sector
+were loaded, on this client's screen alone; the server knows nothing of it and judges every order as before. The team list,
+the filters, the messages and the sleep, contract and assignment menus are the map's own. A click on the battle or on the
+time controls shows stock's small "BATTLE IN PROGRESS" panel, whose Go to Sector goes back. The view closes by itself when a
+question, a conversation of the player's merc, their interrupt or the enemy's offer to surrender needs them. Options, help,
+saves and chat open over it as over the campaign's own map.
+
+**The map's orders work over a loaded sector.** `DedicatedCoopMapMercNow` (`Ja2/DedicatedCoopMapOrders.h`) says where a merc
+stands: elsewhere, here in a won sector, here in a fight, or here and led by the other player.
+- Elsewhere everything works at once, also during a battle: routes with their travel box, assignments, sleep, dismissals and
+  the militia of other sectors.
+- Out of a won sector a route or a dismissal is accepted and waits until nothing the team does is half done
+  (`runMapDeparture`); then only those people go and the sector stays loaded for the others. When nobody would be left to
+  hold it, the client asks "Go back to the map? Every player leaves this sector." and sends the order once everybody is
+  out. The time controls and the Laptop button ask the same.
+- Nobody is taken out of a fight, and nobody commands the other player's mercs in a won sector: the server says so in words.
+  Work is judged by the same function as the menu beside a merc in the sector (`MayAssignInDedicatedCoopSector`), so whoever
+  was at work when the enemy came can be called back to a squad from the map too. A contract is extended anywhere, as in stock.
+- A sector that becomes contested again forgets a departure that was still waiting.
+
+Differences from stock that stay: stock also dismisses a merc in the middle of a battle and lets the computer finish some
+running battles; stock's laptop opens over a loaded sector; and M, which on stock's map switches the mines on, goes back to
+the sector here (the Mines button still does it). The creature lair's warp question does not come up.
+
+Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
+`native_coop_routes`, `native_coop_map_boxes`, `native_coop_map_boxes_dismiss`, `native_coop_on_assignment_battle_in-sector`,
+`full_engine_coop_client_campaign_action_input`, and the Python tests of the peaceful-sector and retreat probes.
+
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
 player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3
 are the same. Of such a pair the second picture now counts as the open one, on the server and on every client
@@ -14913,7 +14953,8 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
 - **The same question over a loaded sector**, for a merc who can't stand a colleague any longer. They leave between two
   orders, never in the middle of a shot or in the enemy's turn (`SettleDedicatedCoopDepartures`). Stock unloads a sector with
   its last merc, and here both players still look at it: so that one leaves, paid or not, once everybody is back on the map,
-  where the server takes the players then (`DedicatedCoopDepartureWaitsForMap`). Dismissing somebody stays on the map.
+  where the server takes the players then (`DedicatedCoopDepartureWaitsForMap`). Whoever a player dismisses from the map over
+  that sector leaves once nothing there is half done (`AcceptDedicatedCoopMapDeparture`), never out of a battle.
   While a battle stands on the map (its panel, the autoresolve or placement window, its news) nobody leaves at all.
 - **Fired too soon.** Whoever is dismissed within three hours of signing stays away for some days, and an A.I.M. merc tells
   A.I.M. and their friends, as in stock. It counts when they leave, not when somebody only opens the box.
@@ -14924,8 +14965,7 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
   site), an invasion, and the enemy's offer. The sector flashes red on the map, as does the mine of a head miner who warns.
 - **The pre-battle panel** grows out of the battle's sector with stock's sound, its sector blinks, E and R press its buttons,
   Page Up and Page Down scroll the lists, the buttons have their help text, and the orange arrows show the ways back while
-  the mouse is on Retreat. Stock's box about bloodcats comes before it. The Autoresolve button keeps its place and its key A;
-  it stays grey until something gives `SetCoopClientAutoResolve` its two functions.
+  the mouse is on Retreat. Stock's box about bloodcats comes before it. The Autoresolve button has its place and its key A.
 
 Boxes are not in the save. After a restart of the server nothing old opens, and a merc who was about to leave stays until
 stock lets them go again.
@@ -14999,8 +15039,9 @@ the server checks it again and carries it out as stock's menu does (`Ja2/Dedicat
 - **Questions that come later.** Where the prisoners go, and whether to train more militia, stand for both players and the
   first answer counts. They hold nothing up. Prisoners wait in the first prison meanwhile; trainers go back to the same work.
 - **In a won sector** the same menu works on whoever stands there. The other player's mercs stay theirs, except those who are
-  at work already: nobody commands them, and any player may send them elsewhere. Militia are trained again from there too when
-  the question is about that sector; about another one it waits for the map, and it also waits while auto-bandage runs.
+  at work already: nobody commands them, and any player may send them elsewhere. The map opened over the sector has the menu
+  for the mercs elsewhere too, also during a battle; whoever stands in that battle has none. Militia are trained again from a
+  won sector, there or elsewhere; in a battle, and while auto-bandage runs, that question waits.
 - The menus of all mercs are kept up to date a few at a time, so a page is at most some seconds old; after an order the
   sector's menus follow at once.
 
