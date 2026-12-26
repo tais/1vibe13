@@ -6719,6 +6719,91 @@ BOOLEAN IsValidTalkableNPC( SoldierID ubSoldierID, BOOLEAN fGive, BOOLEAN fAllow
 }
 
 
+// What one of our own answers when somebody talks to them.
+static void SayTeammatesQuote( TacticalActor *pTSoldier )
+{
+	UINT8							ubQuoteNum;
+	UINT8							ubDiceRoll;
+
+	const CampaignMercenaryPolicy mercenaryPolicy(
+		GetGameContext().capabilities());
+	if ( mercenaryPolicy.isProfile(
+			pTSoldier->identity().profile(),
+			CampaignProfileCode::Role::Dimitri) )
+	{
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, gzLateLocalizedString[ 32 ], pTSoldier->GetName() );
+		return;
+	}
+
+	// Randomize quote to use....
+
+	// If buddy had a social trait...
+	if ( gMercProfiles[ pTSoldier->identity().profile() ].bAttitude != ATT_NORMAL )
+	{
+		ubDiceRoll = (UINT8)Random( 3 );
+	}
+	else
+	{
+		ubDiceRoll = (UINT8)Random( 2 );
+	}
+
+	// If we are a PC, only use 0
+	if ( pTSoldier->employment().mercenaryType() == MERC_TYPE__PLAYER_CHARACTER )
+	{
+		ubDiceRoll = 0;
+	}
+
+	switch( ubDiceRoll )
+	{
+	case 0:
+
+		ubQuoteNum = QUOTE_NEGATIVE_COMPANY;
+		break;
+
+	case 1:
+
+		if ( QuoteExp[ pTSoldier->identity().profile() ].QuoteExpPassingDislike )
+		{
+			ubQuoteNum = QUOTE_PASSING_DISLIKE;
+		}
+		else
+		{
+			ubQuoteNum = QUOTE_NEGATIVE_COMPANY;
+		}
+		break;
+
+	case 2:
+
+		ubQuoteNum = QUOTE_SOCIAL_TRAIT;
+		break;
+
+	default:
+
+		ubQuoteNum = QUOTE_NEGATIVE_COMPANY;
+		break;
+	}
+	if ( !mercenaryPolicy.usesUnfinishedBusinessRules() &&
+		mercenaryPolicy.isProfile(
+			pTSoldier->identity().profile(),
+			CampaignProfileCode::Role::Ira) )
+	{
+		ubQuoteNum = QUOTE_PASSING_DISLIKE;
+	}
+	TacticalCharacterDialogue( pTSoldier, ubQuoteNum );
+}
+
+std::wstring TalkToTeammate( TacticalActor &merc, TacticalActor &teammate )
+{
+	CHAR16 words[ 256 ] = {};
+	if ( &merc != &teammate && !SoldierToSoldierLineOfSightTest( &merc, &teammate, TRUE, CALC_FROM_ALL_DIRS ) )
+		swprintf( words, TacticalStr[ NO_LOS_TO_TALK_TARGET ], merc.GetName(), teammate.GetName() );
+	else if ( teammate.collapseState().tactical() )
+		swprintf( words, gzLateLocalizedString[ 21 ], teammate.GetName() );
+	else
+		SayTeammatesQuote( &teammate );
+	return words;
+}
+
 BOOLEAN HandleTalkInit(	)
 {
 	INT16						sAPCost;
@@ -6727,8 +6812,6 @@ BOOLEAN HandleTalkInit(	)
 	INT32 usMapPos;
 	INT32							sGoodGridNo;
 	UINT8							ubNewDirection;
-	UINT8							ubQuoteNum;
-	UINT8							ubDiceRoll;
 	INT32 sActionGridNo;
 	UINT8							ubDirection;
 	UINT32							commandRange; //lal
@@ -6791,71 +6874,7 @@ BOOLEAN HandleTalkInit(	)
 			// ATE: if our own guy...
 			if ( pTSoldier->roster().team() == gbPlayerNum && !AM_AN_EPC( pTSoldier ) )
 			{
-				const CampaignMercenaryPolicy mercenaryPolicy(
-					GetGameContext().capabilities());
-				if ( mercenaryPolicy.isProfile(
-						pTSoldier->identity().profile(),
-						CampaignProfileCode::Role::Dimitri) )
-				{
-					ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, gzLateLocalizedString[ 32 ], pTSoldier->GetName() );
-					return( FALSE );
-				}
-
-				// Randomize quote to use....
-
-				// If buddy had a social trait...
-				if ( gMercProfiles[ pTSoldier->identity().profile() ].bAttitude != ATT_NORMAL )
-				{
-					ubDiceRoll = (UINT8)Random( 3 );
-				}
-				else
-				{
-					ubDiceRoll = (UINT8)Random( 2 );
-				}
-
-				// If we are a PC, only use 0
-				if ( pTSoldier->employment().mercenaryType() == MERC_TYPE__PLAYER_CHARACTER )
-				{
-					ubDiceRoll = 0;
-				}
-
-				switch( ubDiceRoll )
-				{
-				case 0:
-
-					ubQuoteNum = QUOTE_NEGATIVE_COMPANY;
-					break;
-
-				case 1:
-
-					if ( QuoteExp[ pTSoldier->identity().profile() ].QuoteExpPassingDislike )
-					{
-						ubQuoteNum = QUOTE_PASSING_DISLIKE;
-					}
-					else
-					{
-						ubQuoteNum = QUOTE_NEGATIVE_COMPANY;
-					}
-					break;
-
-				case 2:
-
-					ubQuoteNum = QUOTE_SOCIAL_TRAIT;
-					break;
-
-				default:
-
-					ubQuoteNum = QUOTE_NEGATIVE_COMPANY;
-					break;
-				}
-				if ( !mercenaryPolicy.usesUnfinishedBusinessRules() &&
-					mercenaryPolicy.isProfile(
-						pTSoldier->identity().profile(),
-						CampaignProfileCode::Role::Ira) )
-				{
-					ubQuoteNum = QUOTE_PASSING_DISLIKE;
-				}
-				TacticalCharacterDialogue( pTSoldier, ubQuoteNum );
+				SayTeammatesQuote( pTSoldier );
 
 				return( FALSE );
 			}

@@ -14864,13 +14864,14 @@ players are not kept over a restart of the server, their games send them again; 
   icons, help texts and grey entries. Walk, Run, Sneak and Crawl set the stance and pace; Look, Talk, the hand and the item's
   own action bring up their cursor. Let go sooner it is the click it always was. Cancel leaves the cursor as it was; a click
   beside the buttons and Esc go back to moving, and the right button does nothing to the open menu (stock's rules).
-- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there; so does a left click on a
-  merc who is at work, as in stock. It also opens for a player whose mercs are all at work, who commands nobody then and could
-  not call one back otherwise. The server changes the assignment in the loaded sector, but not while auto-bandage runs. When
-  enemies come while a merc is at work, calling them back to a squad is all that is left, in the players' own turn. Over any
-  other merc the ways-to-move menu opens during a fight, or while enemies may be about: stock shows a mostly grey assignment
-  menu then. Rest and Wake stay on the map, and doctors, patients and repairers start where they stand (stock moves them to
-  the place they entered the sector).
+- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there, whole, with its boxes
+  and questions (see [Every assignment](#every-assignment-of-stocks-menu)); so does a left click on a merc who is at work, as
+  in stock. It also opens for a player whose mercs are all at work, who commands nobody then and could not call one back
+  otherwise. The server changes the assignment in the loaded sector, but not while auto-bandage runs. When enemies come while
+  a merc is at work, calling them back to a squad is all that is left, in the players' own turn. Over any other merc the
+  ways-to-move menu opens during a fight, or while enemies may be about: stock shows a mostly grey assignment menu then. Rest
+  and Wake stay on the map, and doctors, patients and repairers start where they stand (stock moves them to the place they
+  entered the sector).
 - **A locked door** shows stock's panel of nine buttons over the merc instead of a list of words, with the points of each
   choice in a turn. Open is a choice too, as in stock.
 - **The left button held on the selected merc** and drawn up or down shows stock's arrows, without a mouse cursor; letting go
@@ -14908,8 +14909,13 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
   merc who goes unasked on the map stays on the team until their owner has answered; when that owner is away, whoever is
   here is asked. The two places are worked out when the box is shown and checked again with the answer, because the army may
   take the airfield in between, or the merc may walk on. An A.I.M. merc who has not signed elsewhere has stock's Rehire
-  button beside them: they stay, and their contract menu opens again. In a loaded sector the gear stays at their feet, as
-  before. Unlike stock, a merc too weak to talk and the robot are asked about too, where stock lets their gear vanish.
+  button beside them: they stay, and their contract menu opens again. Unlike stock, a merc too weak to talk and the robot are
+  asked about too, where stock lets their gear vanish.
+- **The same question over a loaded sector**, for a merc who can't stand a colleague any longer. They leave between two
+  orders, never in the middle of a shot or in the enemy's turn (`SettleDedicatedCoopDepartures`). Stock unloads a sector with
+  its last merc, and here both players still look at it: so that one leaves, paid or not, once everybody is back on the map,
+  where the server takes the players then (`DedicatedCoopDepartureWaitsForMap`). Dismissing somebody stays on the map.
+  While a battle stands on the map (its panel, the autoresolve or placement window, its news) nobody leaves at all.
 - **Fired too soon.** Whoever is dismissed within three hours of signing stays away for some days, and an A.I.M. merc tells
   A.I.M. and their friends, as in stock. It counts when they leave, not when somebody only opens the box.
 - **Contracts.** The contract menu opens by itself, once, for each merc whose time is up.
@@ -14977,6 +14983,54 @@ Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach)
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
 `coop_tactical_authority`, `coop_inventory_protocol`, `simulation_command_world_object_model` and the client's controller and
 inventory tests. The installed probes `containers` and `gear` were adapted to the menu and to Shift, and not yet run.
+
+## Every assignment of stock's menu
+
+The menu on the assignment column has all of stock's lines and boxes now: training others and being trained, the workers,
+diagnosis, treatment and burial (in a campaign with diseases), repairing a vehicle, the SAM site, the robot or items, the
+snitch, the radio, the spies, moving items, fortifying, administration, exploring, and the work and prices of each facility.
+The server works out every line of every merc with
+stock's own checks and writes it into the chapter `Assignments` of the shared book (`Multiplayer/CoopAssignments.h`): which
+line is green, yellow or grey, and what it opens or orders. The client draws them in stock's boxes and sends one order back;
+the server checks it again and carries it out as stock's menu does (`Ja2/DedicatedCoopAssignments.cpp`,
+`Ja2/CoopClientAssignments.cpp`, the chain of boxes in `Ja2/CoopClientAssignMenu.h`).
+
+- **Questions before an order.** The price of a facility, its debt, and surgery with or without a blood bag come up as stock's
+  boxes for the player who gave the order. The YES names the sum it agrees to: another sum by then is asked again.
+- **Questions that come later.** Where the prisoners go, and whether to train more militia, stand for both players and the
+  first answer counts. They hold nothing up. Prisoners wait in the first prison meanwhile; trainers go back to the same work.
+- **In a won sector** the same menu works on whoever stands there. The other player's mercs stay theirs, except those who are
+  at work already: nobody commands them, and any player may send them elsewhere. Militia are trained again from there too when
+  the question is about that sector; about another one it waits for the map, and it also waits while auto-bandage runs.
+- The menus of all mercs are kept up to date a few at a time, so a page is at most some seconds old; after an order the
+  sector's menus follow at once.
+
+The Vehicle line stays grey: co-op has no vehicles. As in stock, the spy's box works on somebody who is in hiding already.
+
+Tests: `coop_book` (pages and orders), `full_engine_coop_client_campaign_action_input` (the chain of boxes),
+`native_coop_assignments` (lines against stock's rules, prices and debts, both questions, a stranger's order, a won sector and
+one that is not won). The installed probe `assign_menu` clicks through the boxes on the map; it has not been run with this
+menu yet, and nobody has tried the menu in a sector on the installed game.
+
+## Who says what: faces, words and voices
+
+Every line somebody says on the server reaches both players, in the chapter `Speech` (`Multiplayer/CoopSpeech.h`): who, the
+words, the voice files, the face with its eyes and mouth, and the bars. The client plays each line once with stock's face box
+in the corner, stock's text box, the lips, the blinking, and the boxes over people who have no face
+(`Ja2/CoopClientSpeech.cpp`). Skyrider, a mine's foreman and the talk panel's person have their own places, as in stock.
+`Tactical/SpokenLineObserver.h` is the one hook in stock's code.
+
+- The server never waits for a client: a line lasts as long as its voice file says there, a minute at most, and a player who
+  clicks it away ends it for themselves. It stops for everybody once every player has done so.
+- Who joins or comes back hears nothing old.
+- **Talking asks for stock's line of sight**, and the refusal is in stock's words. Over a radio nobody has to walk.
+- **The Talk button's cursor on one of the team** makes them say what they think, as in stock. While two lines wait to be
+  said the order is refused: everybody hears them, and clicking on would talk over the others.
+- **The Mute button** beside it works. The merc keeps quiet for both players, and stock's line says so.
+- "Surrender?" follows the enemy's sentence in stock's words.
+
+Tests: `coop_speech` (the pages, a voice's name, what each player hears once, cut lines), `native_coop_speech` (stock's lines
+into the book, bars, boxes, muting, talking to strangers, militia and teammates). Not heard on the installed game yet.
 
 ## Songs, sounds, fades and loading pictures
 

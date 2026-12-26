@@ -2,6 +2,7 @@
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopRuntime.h"
 #include "Facilities.h"
 #include "Font Control.h"
@@ -57,7 +58,8 @@ using namespace CoopSession;
 namespace
 {
 constexpr std::size_t CostPerHourWords = 13;       // New113HAMMessage: "This facility costs %d per hour..."
-constexpr std::size_t CancelWords = 17;            // szDiseaseText: the cancel line of the newer boxes
+constexpr std::size_t DiagnosisWords = 14;         // szDiseaseText: the first of the disease box's three lines
+constexpr std::size_t CancelWords = 17;            // and the cancel line of the newer boxes
 constexpr unsigned MostMoveItemSectors = 31;       // twice, and the cancel line: a box takes 64
 // Two mercs a turn: a whole team is rebuilt in a few seconds, and a merc just worked on at once.
 constexpr unsigned MenusPerTurn = 2;
@@ -95,6 +97,19 @@ bool MayWork(const TacticalActor& merc) noexcept
 		merc.identity().profile() != NO_PROFILE && merc.vitals().health() > 0 &&
 		!IsCharacterInTransit(const_cast<TacticalActor*>(&merc)) && merc.assignment().current() != ASSIGNMENT_POW &&
 		merc.assignment().current() != ASSIGNMENT_DEAD && !merc.deployment().isBetweenSectors();
+}
+
+// Stock opens this menu on its map screen, and in a sector that is won over somebody who
+// stands in it.
+enum class MenuPlace : std::uint8_t { None, Map, Sector };
+MenuPlace PlaceOf(const CoopBookView& view) noexcept
+{
+	if (!IsJa2TacticalWorldLoaded()) return view.strategic ? MenuPlace::Map : MenuPlace::None;
+	return view.tactical && view.securedSector ? MenuPlace::Sector : MenuPlace::None;
+}
+bool MayWorkAt(const TacticalActor& merc, MenuPlace place) noexcept
+{
+	return MayWork(merc) && (place == MenuPlace::Map || (place == MenuPlace::Sector && merc.roster().inSector()));
 }
 
 // Stock asks about surgery when somebody starts to doctor or to lie down. Only then the
@@ -305,19 +320,19 @@ std::uint8_t SnitchBox(MenuWriter& menu, TacticalActor& merc)
 		menu.cancel(toggle, pSnitchToggleMenuStrings[CancelToggle]);
 	}
 	const std::uint8_t sector = menu.open(Box::SnitchSector);
+	const bool propaganda = CanCharacterSpreadPropaganda(&merc) != FALSE, rumours = CanCharacterGatherInformation(&merc) != FALSE;
 	if (sector)
 	{
 		enum { Propaganda, Rumours, CancelSector };
-		if (CanCharacterSpreadPropaganda(&merc))
-			menu.order(sector, pSnitchSectorMenuStrings[Propaganda], Shade::Green, Work::Propaganda);
+		if (propaganda) menu.order(sector, pSnitchSectorMenuStrings[Propaganda], Shade::Green, Work::Propaganda);
 		else menu.dead(sector, pSnitchSectorMenuStrings[Propaganda], Shade::Gray);
-		if (CanCharacterGatherInformation(&merc))
-			menu.order(sector, pSnitchSectorMenuStrings[Rumours], Shade::Green, Work::Rumours);
+		if (rumours) menu.order(sector, pSnitchSectorMenuStrings[Rumours], Shade::Green, Work::Rumours);
 		else menu.dead(sector, pSnitchSectorMenuStrings[Rumours], Shade::Gray);
 		menu.cancel(sector, pSnitchSectorMenuStrings[CancelSector]);
 	}
 	menu.opens(box, pSnitchMenuStrings[Toggle], Shade::Green, toggle);
-	menu.opens(box, pSnitchMenuStrings[Sector], Shade::Green, sector);
+	// Gray when the merc can do neither here; stock opens the box all the same.
+	menu.opens(box, pSnitchMenuStrings[Sector], propaganda || rumours ? Shade::Green : Shade::Gray, sector);
 	menu.cancel(box, pSnitchMenuStrings[Cancel]);
 	return box;
 }
@@ -397,11 +412,10 @@ void PrisonersBox(MenuWriter& menu, const TacticalActor& merc)
 {
 	const std::uint8_t box = menu.open(Box::Prisoners);
 	if (!box) return;
+	// Stock grays the chosen kind and still takes a click on it, which keeps it and closes the menu.
 	for (unsigned kind = 0; kind < std::size(InterrogationFlags); ++kind)
-	{
-		if (merc.featureFlags().secondaryFlags() & InterrogationFlags[kind]) menu.dead(box, pPrisonerMenuStrings[kind], Shade::Gray);
-		else menu.order(box, pPrisonerMenuStrings[kind], Shade::Green, Work::Interrogate, kind);
-	}
+		menu.order(box, pPrisonerMenuStrings[kind],
+			merc.featureFlags().secondaryFlags() & InterrogationFlags[kind] ? Shade::Gray : Shade::Green, Work::Interrogate, kind);
 	menu.cancel(box, pPrisonerMenuStrings[PRISONER_MENU_CANCEL]);
 }
 
@@ -444,6 +458,19 @@ CoopAssignMenu MenuOf(TacticalActor& merc)
 	if (escorted) return std::move(menu.menu);
 	const bool ground = merc.deployment().sectorZ() == 0;
 	if (DoctorMayOperate(merc)) order(ASSIGN_MENU_DOCTOR, Work::Doctor);
+	if (CanCharacterDiagnoseDisease(&merc))
+	{
+		// HandleShadingOfLinesForDiseaseMenu leaves all three green, whether there is anything to do or not.
+		const std::uint8_t box = menu.open(Box::Disease);
+		if (box)
+		{
+			menu.order(box, szDiseaseText[DiagnosisWords], Shade::Green, Work::Diagnose);
+			menu.order(box, szDiseaseText[DiagnosisWords + 1], Shade::Green, Work::TreatSector);
+			menu.order(box, szDiseaseText[DiagnosisWords + 2], Shade::Green, Work::Bury);
+			menu.cancel(box, szDiseaseText[CancelWords]);
+		}
+		opens(ASSIGN_MENU_DOCTOR_DIAGNOSIS, box);
+	}
 	if (ground && CanCharacterRepair(&merc)) opens(ASSIGN_MENU_REPAIR, RepairBox(menu, merc));
 	if (BasicCanCharacterAssignment(&merc, TRUE) && TacticalActorRadio::canUse(merc)) order(ASSIGN_MENU_RADIO_SCAN, Work::RadioScan);
 	if (CanCharacterSnitch(&merc)) opens(ASSIGN_MENU_SNITCH, SnitchBox(menu, merc));
@@ -477,7 +504,9 @@ CoopAssignMenu MenuOf(TacticalActor& merc)
 	return std::move(menu.menu);
 }
 
-// The menus as both players see them, a few mercs brought up to date a turn.
+// The menus as both players see them, a few mercs brought up to date a turn. An entry is a
+// page: a merc keeps theirs while others come and go, or every squad that starts to walk
+// would send the menus of everybody behind it again. An entry of nobody is an empty page.
 struct MenuShelf
 {
 	struct Entry { TacticalEntityId merc{}; std::vector<std::uint8_t> bytes; };
@@ -491,40 +520,48 @@ struct MenuShelf
 		WriteCoopAssignMenu(page, MenuOf(merc));
 		return page.size() <= MaximumCoopBookPageBytes ? page.bytes() : std::vector<std::uint8_t>{};
 	}
-	void refresh()
+	void refresh(MenuPlace place)
 	{
-		std::vector<TacticalActor*> mercs;
-		ForEachMerc([&](TacticalActor& merc) {
-			if (MayWork(merc) && mercs.size() < 0xFFu - CoopAssignFirstMenuPage) mercs.push_back(&merc);
-		});
-		// Everybody keeps their page: whoever joins gets a menu at once, one who left has none.
-		std::vector<Entry> now(mercs.size());
-		std::vector<char> fresh(mercs.size(), 0);
-		for (std::size_t i = 0; i < mercs.size(); ++i)
+		for (Entry& entry : entries)
 		{
-			now[i].merc = GetJa2TacticalEntityId(*mercs[i]);
-			const auto had = std::find_if(entries.begin(), entries.end(), [&](const Entry& entry) { return entry.merc == now[i].merc; });
-			if (had != entries.end()) now[i].bytes = std::move(had->bytes);
-			else { now[i].bytes = Bytes(*mercs[i]); fresh[i] = 1; }
+			const TacticalActor* const merc = entry.merc.valid() ? ResolveJa2TacticalEntity(entry.merc) : nullptr;
+			if (!merc || !MayWorkAt(*merc, place)) entry = {};
 		}
-		entries = std::move(now);
+		// Whoever joins gets a menu at once, on the first free page.
+		ForEachMerc([&](TacticalActor& merc) {
+			const TacticalEntityId id = GetJa2TacticalEntityId(merc);
+			if (!MayWorkAt(merc, place) || std::any_of(entries.begin(), entries.end(), [&](const Entry& entry) { return entry.merc == id; })) return;
+			auto page = std::find_if(entries.begin(), entries.end(), [](const Entry& entry) { return !entry.merc.valid(); });
+			if (page == entries.end())
+			{
+				if (entries.size() >= 0xFFu - CoopAssignFirstMenuPage) return;
+				page = entries.insert(entries.end(), Entry{});
+			}
+			page->bytes = Bytes(merc);
+			page->merc = id;
+		});
+		while (!entries.empty() && !entries.back().merc.valid()) entries.pop_back();
 		const auto at = std::chrono::steady_clock::now();
 		// Two players ask one after the other: the work is done once.
 		if (entries.empty() || at - turn < std::chrono::milliseconds(200)) return;
 		turn = at;
-		for (unsigned i = 0; i < MenusPerTurn && i < entries.size(); ++i)
+		unsigned done = 0;
+		for (std::size_t looked = 0; looked < entries.size() && done < MenusPerTurn; ++looked)
 		{
 			next = (next + 1) % entries.size();
-			if (!fresh[next]) entries[next].bytes = Bytes(*mercs[next]);
+			TacticalActor* const merc = entries[next].merc.valid() ? ResolveJa2TacticalEntity(entries[next].merc) : nullptr;
+			if (!merc) continue;
+			entries[next].bytes = Bytes(*merc);
+			++done;
 		}
 	}
 	// An order may have changed anybody in the sector: the shown menus follow at once.
-	void refreshSector(INT16 x, INT16 y)
+	void refreshSector(INT16 x, INT16 y, MenuPlace place)
 	{
 		for (Entry& entry : entries)
 		{
-			TacticalActor* const merc = ResolveJa2TacticalEntity(entry.merc);
-			if (merc && MayWork(*merc) && merc->deployment().sectorX() == x && merc->deployment().sectorY() == y) entry.bytes = Bytes(*merc);
+			TacticalActor* const merc = entry.merc.valid() ? ResolveJa2TacticalEntity(entry.merc) : nullptr;
+			if (merc && MayWorkAt(*merc, place) && merc->deployment().sectorX() == x && merc->deployment().sectorY() == y) entry.bytes = Bytes(*merc);
 		}
 	}
 };
@@ -600,11 +637,50 @@ bool WordMilitiaQuestion(OpenQuestion& question)
 	return true;
 }
 
-void SettleQuestions(bool strategic)
+// The prisoners who still wait in the prison that keeps them.
+std::array<INT16, PRISONER_MAX> StillKept(const OpenQuestion& question) noexcept
 {
-	if (!strategic) return;
-	questions.erase(std::remove_if(questions.begin(), questions.end(), [](OpenQuestion& question) {
-		return question.about == OpenQuestion::About::Militia && !WordMilitiaQuestion(question);
+	std::array<INT16, PRISONER_MAX> here = question.prisoners;
+	if (question.kept > 0)
+		for (std::size_t kind = 0; kind < here.size(); ++kind)
+			here[kind] = static_cast<INT16>((std::min)(INT32{here[kind]}, INT32{SectorInfo[question.kept].uiNumberOfPrisonersOfWar[kind]}));
+	return here;
+}
+
+bool PrisonLost(INT16 sector) noexcept { return sector > 0 && StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(sector)].fEnemyControlled; }
+
+// The campaign goes on while the question stands. False when it is settled: the army took
+// the prison that keeps them (stock tells the players that it freed them), or nobody is left.
+bool SettlePrisonerQuestion(OpenQuestion& question)
+{
+	const auto here = StillKept(question);
+	if (PrisonLost(question.kept) || std::all_of(here.begin(), here.end(), [](INT16 count) { return count <= 0; })) return false;
+	for (std::size_t at = question.places.size(); at-- > 0;)
+	{
+		if (!PrisonLost(question.places[at])) continue;
+		question.places.erase(question.places.begin() + static_cast<std::ptrdiff_t>(at));
+		question.shown.choices.erase(question.shown.choices.begin() + static_cast<std::ptrdiff_t>(at));
+		// Another list, so an answer to the old one no longer counts.
+		question.shown.number = NextQuestion();
+	}
+	return true;
+}
+
+// Whether a YES could be carried out now. The militia's trainers go back to work where the
+// menu opens: with another sector loaded, in a battle, or while the squad gives first aid
+// by itself (DedicatedCoopSectorAssignRefusal), that question waits.
+bool CanAnswerNow(const OpenQuestion& question, MenuPlace place) noexcept
+{
+	return question.about == OpenQuestion::About::Prisoners || place == MenuPlace::Map ||
+		(place == MenuPlace::Sector && question.x == gWorldSectorX && question.y == gWorldSectorY && gbWorldSectorZ == 0 &&
+			!gTacticalStatus.fAutoBandageMode && !gTacticalStatus.fAutoBandagePending);
+}
+
+void SettleQuestions(MenuPlace place)
+{
+	questions.erase(std::remove_if(questions.begin(), questions.end(), [&](OpenQuestion& question) {
+		return question.about == OpenQuestion::About::Militia ? CanAnswerNow(question, place) && !WordMilitiaQuestion(question) :
+			!SettlePrisonerQuestion(question);
 	}), questions.end());
 }
 
@@ -620,15 +696,11 @@ void SendPrisoners(OpenQuestion& question, INT16 place)
 {
 	// Out of the prison that kept them, as far as they are still there: some may have been
 	// questioned, or have got out, in the meantime.
-	std::array<INT16, PRISONER_MAX> here = question.prisoners;
+	std::array<INT16, PRISONER_MAX> here = StillKept(question);
 	if (question.kept > 0)
 	{
 		std::array<INT16, PRISONER_MAX> away{};
-		for (std::size_t kind = 0; kind < here.size(); ++kind)
-		{
-			here[kind] = (std::min)(here[kind], static_cast<INT16>(SectorInfo[question.kept].uiNumberOfPrisonersOfWar[kind]));
-			away[kind] = static_cast<INT16>(-here[kind]);
-		}
+		for (std::size_t kind = 0; kind < here.size(); ++kind) away[kind] = static_cast<INT16>(-here[kind]);
 		(void)PlaceInPrison(question.kept, away);
 	}
 	SendCapturedEnemies(place, question.x, question.y, here.data());
@@ -734,7 +806,8 @@ CoopBookAnswer HealOrLieDown(TacticalActor& merc, bool patient)
 {
 	using Code = DedicatedCoopAssignmentCode;
 	const Code code = ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(merc),
-		static_cast<std::uint8_t>(patient ? DedicatedCoopAssignmentKind::Patient : DedicatedCoopAssignmentKind::Doctor), 0);
+		static_cast<std::uint8_t>(patient ? DedicatedCoopAssignmentKind::Patient : DedicatedCoopAssignmentKind::Doctor), 0,
+		IsJa2TacticalWorldLoaded());
 	if (code == Code::WorldLoaded) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	if (code != Code::Applied && code != Code::Unchanged) return No();
 	DedicatedCoopBoxCapture box;
@@ -840,6 +913,14 @@ CoopBookAnswer CarryOut(TacticalActor& merc, const CoopAssignOrder& order)
 		case Work::Fortify: return CanCharacterFortify(&merc) ? set(FORTIFICATION) : No();
 		case Work::Administration: return CanCharacterAdministration(&merc) ? set(ADMINISTRATION) : No();
 		case Work::Exploration: return CanCharacterExplore(&merc) ? set(EXPLORATION) : No();
+		case Work::Diagnose:
+		case Work::TreatSector:
+		case Work::Bury:
+			// DiseaseMenuBtnCallback asks no more than that the box could open.
+			if (!CanCharacterDiagnoseDisease(&merc)) return No();
+			ChangeAssignment(merc, order.work == Work::Diagnose ? DISEASE_DIAGNOSE :
+				order.work == Work::TreatSector ? DISEASE_DOCTOR_SECTOR : BURIAL);
+			return Ok();
 		case Work::Facility: return WorkAtFacility(merc, order);
 		case Work::Interrogate:
 			if (order.a >= std::size(InterrogationFlags)) break;
@@ -937,7 +1018,7 @@ void AskDedicatedCoopNextMilitiaTraining(INT16 sectorX, INT16 sectorY)
 		if (merc.assignment().current() == TRAIN_TOWN && SameSector(merc, sectorX, sectorY, 0) && !merc.deployment().isBetweenSectors())
 			question.trainers.push_back(GetJa2TacticalEntityId(merc));
 	});
-	// The words follow on the map (WordMilitiaQuestion), when the price can be told.
+	// The words follow where it can be answered (WordMilitiaQuestion), when the price can be told.
 	if (!question.trainers.empty()) questions.push_back(std::move(question));
 }
 
@@ -945,19 +1026,19 @@ void ForgetDedicatedCoopAssignQuestions() noexcept { questions.clear(); }
 
 void WriteDedicatedCoopAssignments(const CoopBookView& view, CoopBookPublisher& book)
 {
+	const MenuPlace place = PlaceOf(view);
 	KeepDedicatedCoopCharactersList();
-	SettleQuestions(view.strategic);
+	SettleQuestions(place);
 	std::vector<CoopAssignQuestion> asked;
 	for (const OpenQuestion& question : questions)
-		if (question.shown.number) asked.push_back(question.shown);
+		if (question.shown.number && CanAnswerNow(question, place)) asked.push_back(question.shown);
 	CoopBookWriter page;
 	if (!asked.empty()) WriteCoopAssignQuestions(page, asked);
 	(void)book.write(CoopBookChapter::Assignments, CoopAssignQuestionPage, page.bytes());
-	// Stock's map screen has the menu; in a loaded sector its own is another subject.
 	std::size_t number = CoopAssignFirstMenuPage;
-	if (view.strategic && !IsJa2TacticalWorldLoaded())
+	if (place != MenuPlace::None)
 	{
-		menus.refresh();
+		menus.refresh(place);
 		for (const MenuShelf::Entry& entry : menus.entries)
 			(void)book.write(CoopBookChapter::Assignments, static_cast<std::uint8_t>(number++), entry.bytes);
 	}
@@ -970,21 +1051,26 @@ CoopBookAnswer RunDedicatedCoopAssignOrder(const CoopBookView& view, const CoopB
 	{
 		CoopAssignOrder order;
 		if (!ReadCoopAssignOrder(bytes.bytes, order)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-		if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		const MenuPlace place = PlaceOf(view);
+		if (place == MenuPlace::None) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		TacticalActor* const merc = ResolveJa2TacticalEntity(order.merc);
-		if (!merc || !MayWork(*merc) ||
+		if (!merc || !MayWorkAt(*merc, place) ||
 			!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+		CoopBookAnswer refusal;
+		if (place == MenuPlace::Sector && !MayAssignInDedicatedCoopSector(view, *merc, 0, refusal)) return refusal;
 		// Stock lets an unconscious merc only become a patient.
 		if (merc->vitals().health() < OKLIFE && order.work != Work::Patient &&
 			!(order.work == Work::Operate && order.a == 1)) return No();
 		KeepDedicatedCoopCharactersList();
 		const INT16 x = merc->deployment().sectorX(), y = merc->deployment().sectorY();
+		const INT8 before = merc->assignment().current();
 		CoopBookAnswer answer = CarryOut(*merc, order);
 		if (answer.outcome == CoopBookOutcome::Applied)
 		{
+			if (place == MenuPlace::Sector && merc->assignment().current() != before) ShowDedicatedCoopSectorAssignment(*merc);
 			// The map screen loop would re-evaluate idle mercs; the server has none.
 			ReEvaluateEveryonesNothingToDo();
-			menus.refreshSector(x, y);
+			menus.refreshSector(x, y, place);
 			std::printf("[dedicated] assignment order %u (%u,%u,%u): %ls now has assignment %d\n", static_cast<unsigned>(order.work),
 				order.a, order.b, order.c, merc->GetName(), static_cast<int>(merc->assignment().current()));
 			std::fflush(stdout);
@@ -1016,7 +1102,9 @@ CoopBookAnswer RunDedicatedCoopAssignReply(const CoopBookView& view, const CoopB
 			return Ok();
 		}
 		if (reply.choice > 1) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-		if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		// A NO changes nothing and is good at any time.
+		const MenuPlace place = PlaceOf(view);
+		if (reply.choice && !CanAnswerNow(*found, place)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		const OpenQuestion question = std::move(*found);
 		questions.erase(found);
 		if (!reply.choice) return Ok();
@@ -1029,7 +1117,9 @@ CoopBookAnswer RunDedicatedCoopAssignReply(const CoopBookView& view, const CoopB
 			// Never at another price than the one agreed to.
 			const INT32 cost = DedicatedCoopMilitiaTrainingCost(merc);
 			if (cost > 0 && cost != question.cost) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-			last = ApplyDedicatedCoopAssignment(id, static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia), 1);
+			last = ApplyDedicatedCoopAssignment(id, static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia), 1,
+				place == MenuPlace::Sector);
+			if (place == MenuPlace::Sector && last == DedicatedCoopAssignmentCode::Applied) ShowDedicatedCoopSectorAssignment(*merc);
 			back += last == DedicatedCoopAssignmentCode::Applied || last == DedicatedCoopAssignmentCode::Unchanged;
 		}
 		if (back) return Ok();
