@@ -45,6 +45,11 @@
 #include <random>
 #include <string>
 #include <vector>
+#if defined(__linux__)
+#include <csignal>
+#include <execinfo.h>
+#include <unistd.h>
+#endif
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -560,6 +565,14 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
+#if defined(__linux__)
+	// Temporary: names the place of the division by zero that GitHub's machine found.
+	std::signal(SIGFPE, [](int) {
+		void* frames[40];
+		backtrace_symbols_fd(frames, backtrace(frames, 40), STDOUT_FILENO);
+		_exit(3);
+	});
+#endif
 	CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the fixture has its random numbers");
 	GameContext& game = GetGameContext();
 	if (!game.beginInitialization() || !game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) || !game.markRunning())

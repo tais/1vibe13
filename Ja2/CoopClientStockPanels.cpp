@@ -68,6 +68,8 @@ extern MOUSE_REGION gTEAM_LeftBarsRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
 extern MOUSE_REGION gTEAM_SecondHandInv[];
 extern BOOLEAN gfDisableTacticalPanelButtons;
+extern BOOLEAN gfSMDisableForItems;
+extern INT32 iLastHandPos;
 extern void UpdateEnemyUIBar( );
 extern BOOLEAN InternalHandleCompatibleAmmoUI( TacticalActor *pSoldier, OBJECTTYPE *pTestObject, BOOLEAN fOn );
 
@@ -99,6 +101,9 @@ struct Host
 	Panel panel = Panel::None;
 	CoopClientPanelPicture picture;
 	std::uint16_t heldSlot = 65535;
+	TacticalEntityId holder{};
+	std::uint8_t heldCount = 0, heldObject = 255;
+	bool outOfReach = false;
 	std::vector<CoopClientPanelMember> team;
 	std::vector<TacticalEntityId> faces;
 	// The places this player gave to mercs, and the squads of the list in the radar's place.
@@ -599,6 +604,23 @@ void DrawBar()
 	gGameOptions.fTurnTimeLimit = limit;
 }
 
+// Stock's own answer (CheckForDisabledForGiveItem), asked for this one moment.
+bool OutOfReach(const Host& host)
+{
+	if (host.heldSlot == 65535 || !host.holder.valid() || host.holder == host.merc) return false;
+	TacticalActor* const holder = SoldierOf(host.holder);
+	if (!holder || host.heldSlot >= holder->inventory().size() || !SetItemPointerSoldier(host.holder)) return true;
+	OBJECTTYPE* const pointer = gpItemPointer;
+	const BOOLEAN disabled = gfSMDisableForItems;
+	gpItemPointer = &holder->inventory()[host.heldSlot];
+	CheckForDisabledForGiveItem();
+	const bool tooDistant = gfSMDisableForItems != FALSE;
+	gpItemPointer = pointer;
+	gfSMDisableForItems = disabled;
+	ClearItemPointerSoldier();
+	return tooDistant;
+}
+
 bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 {
 	const bool rules = TakeRules(host);
@@ -653,6 +675,10 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 		host.stance = stance;
 	}
 	host.heldSlot = merc ? view.heldSlot : 65535;
+	host.holder = view.holder.valid() ? view.holder : view.merc;
+	host.heldCount = view.heldCount;
+	host.heldObject = view.heldObject;
+	host.outOfReach = OutOfReach(host);
 	CoopClientPanelPicture picture;
 	picture.world = view.world;
 	picture.selected = view.selected;
@@ -662,6 +688,13 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 		if (const TacticalActorSnapshot* const actor = view.snapshot->find(face))
 			picture.faces.push_back(ReadCoopClientPanelFace(*actor));
 	picture.heldSlot = host.heldSlot;
+	if (host.heldSlot != 65535)
+	{
+		picture.holder = host.holder;
+		picture.heldCount = host.heldCount;
+		picture.heldObject = host.heldObject;
+		picture.outOfReach = host.outOfReach;
+	}
 	picture.cursor = static_cast<std::uint8_t>(view.cursor);
 	picture.level = static_cast<std::int8_t>(gsInterfaceLevel);
 	picture.paused = host.paused;
@@ -689,23 +722,49 @@ struct KeepHelpText
 	KeepHelpText& operator=(const KeepHelpText&) = delete;
 };
 
-// The item that hangs on the cursor is out of its slot while stock draws the merc. Stock
-// hatches the pockets it does not fit into and lights up what goes with it.
+// The item that hangs on the cursor is out of its slot, and is stock's item pointer, while
+// stock draws the merc. Stock hatches the pockets it does not fit into, writes into the
+// others how many go in, lights up what goes with it, and hatches everything when the merc
+// is too far from who holds it.
 class LiftedItem
 {
 public:
-	LiftedItem(TacticalActor* soldier, std::uint16_t slot, bool whole)
-		: soldier_(soldier && slot < soldier->inventory().size() ? soldier : nullptr), slot_(slot), marks_(whole)
+	LiftedItem(const Host& host, bool whole) : shown_(SoldierOf(host.merc)), slot_(host.heldSlot), marks_(whole)
 	{
-		if (!soldier_) return;
-		std::swap(held_, soldier_->inventory()[slot_]);
-		if (marks_ && held_.exists()) mark(true);
+		TacticalActor* const holder = slot_ != 65535 ? SoldierOf(host.holder) : nullptr;
+		if (!shown_ || !holder || slot_ >= holder->inventory().size() || !holder->inventory()[slot_].exists() ||
+			!SetItemPointerSoldier(host.holder)) return;
+		holder_ = holder;
+		OBJECTTYPE& there = holder_->inventory()[slot_];
+		const bool part = host.heldCount && host.heldCount < there.ubNumberOfObjects;
+		// The copy first: a list that cannot grow must leave the slot as it is.
+		if (part) rest_ = there;
+		std::swap(whole_, there);
+		if (part)
+		{
+			if (host.heldObject < rest_.ubNumberOfObjects)
+				rest_.objectStack.splice(rest_.objectStack.begin(), rest_.objectStack,
+					std::next(rest_.objectStack.begin(), host.heldObject));
+			(void)rest_.MoveThisObjectTo(held_, host.heldCount, nullptr, STACK_SIZE_LIMIT, MAX_OBJECTS_PER_SLOT);
+			std::swap(rest_, there);
+		}
+		pointer_ = gpItemPointer;
+		last_ = iLastHandPos;
+		disabled_ = gfSMDisableForItems;
+		gpItemPointer = held_.exists() ? &held_ : &whole_;
+		iLastHandPos = slot_;
+		gfSMDisableForItems = host.outOfReach ? TRUE : FALSE;
+		if (marks_ && !host.outOfReach) mark(true);
 	}
 	~LiftedItem()
 	{
-		if (!soldier_) return;
-		if (marks_ && held_.exists()) mark(false);
-		std::swap(held_, soldier_->inventory()[slot_]);
+		if (!holder_) return;
+		if (marks_) mark(false);
+		gpItemPointer = pointer_;
+		iLastHandPos = last_;
+		gfSMDisableForItems = disabled_;
+		ClearItemPointerSoldier();
+		std::swap(whole_, holder_->inventory()[slot_]);
 	}
 	LiftedItem(const LiftedItem&) = delete;
 	LiftedItem& operator=(const LiftedItem&) = delete;
@@ -715,23 +774,24 @@ private:
 	{
 		// Stock asks for a whole new panel with it; whoever draws knows that already.
 		const auto dirty = fInterfacePanelDirty;
-		OBJECTTYPE* const pointer = gpItemPointer;
-		gpItemPointer = &held_;
-		ReevaluateItemHatches(soldier_, on ? FALSE : TRUE);
-		(void)InternalHandleCompatibleAmmoUI(soldier_, &held_, on ? TRUE : FALSE);
-		gpItemPointer = pointer;
+		ReevaluateItemHatches(shown_, on ? FALSE : TRUE);
+		(void)InternalHandleCompatibleAmmoUI(shown_, gpItemPointer, on ? TRUE : FALSE);
 		fInterfacePanelDirty = dirty;
 	}
 
-	TacticalActor* soldier_;
+	TacticalActor* shown_;
+	TacticalActor* holder_ = nullptr;
 	std::uint16_t slot_;
 	bool marks_;
-	OBJECTTYPE held_;
+	OBJECTTYPE whole_, rest_, held_;
+	OBJECTTYPE* pointer_ = nullptr;
+	INT32 last_ = -1;
+	BOOLEAN disabled_ = FALSE;
 };
 
 void DrawMercPanel(const Host& host, bool whole)
 {
-	const LiftedItem lifted(SoldierOf(host.merc), host.heldSlot, whole);
+	const LiftedItem lifted(host, whole);
 	RenderSMPanel(&fInterfacePanelDirty);
 	if (host.covered)
 		for (const int button : {SM_DONE_BUTTON, OPTIONS_BUTTON, SM_MAP_SCREEN_BUTTON}) DisableButton(iSMPanelButtons[button]);
@@ -890,6 +950,8 @@ bool HandleCoopClientStockPanelsInput(const InputAtom& event, CoopClientPanelPre
 
 bool CoopClientStockPanelsShown() noexcept { return Panels().shown; }
 bool CoopClientMercPanelShown() noexcept { return Panels().shown && Panels().panel == Panel::Merc; }
+
+bool CoopClientMercPanelInReach() noexcept { return !Panels().outOfReach; }
 
 bool CoopClientMercPanelRefused(TacticalEntityId merc) noexcept
 {

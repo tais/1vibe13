@@ -307,6 +307,10 @@ struct CoopClientPanelPicture
 	CoopClientPanelTurn turn{};
 	std::vector<CoopClientPanelFace> faces;
 	std::uint16_t heldSlot = 65535;
+	// Of whom, how many, and whether the merc of the panel is too far away for it.
+	TacticalEntityId holder{};
+	std::uint8_t heldCount = 0, heldObject = 255;
+	bool outOfReach = false;
 	std::uint8_t cursor = 0;
 	std::int8_t level = 0;
 	// The game is paused, the buttons are shut off, the squad list stands for the radar.
@@ -315,7 +319,8 @@ struct CoopClientPanelPicture
 	bool operator==(const CoopClientPanelPicture& other) const noexcept
 	{
 		return world == other.world && selected == other.selected && merc == other.merc && turn == other.turn &&
-			faces == other.faces && heldSlot == other.heldSlot && cursor == other.cursor && level == other.level &&
+			faces == other.faces && heldSlot == other.heldSlot && holder == other.holder && heldCount == other.heldCount &&
+			heldObject == other.heldObject && outOfReach == other.outOfReach && cursor == other.cursor && level == other.level &&
 			paused == other.paused && covered == other.covered && squadList == other.squadList;
 	}
 	bool operator!=(const CoopClientPanelPicture& other) const noexcept { return !(*this == other); }

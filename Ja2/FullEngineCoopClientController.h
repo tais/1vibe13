@@ -259,6 +259,17 @@ public:
 	bool selectInventorySource(const FullEngineCoopClientControllerView& view,
 		std::uint16_t slot, std::uint8_t count = 0,
 		std::uint8_t object = CoopSession::AnyObjectOfStack) noexcept;
+	// Stock's item cursor for the gestures (CoopClientItemGestures.h): any item, also one the
+	// plain moves of this file know nothing of. It stays there through news about other
+	// things, and stock's panel of any other merc of this player may come up behind it. False
+	// while `item`, unless it is 0, does not lie in that slot (yet).
+	bool holdItem(const FullEngineCoopClientControllerView& view, std::uint16_t slot,
+		std::uint8_t count, std::uint8_t object = CoopSession::AnyObjectOfStack, std::uint16_t item = 0) noexcept;
+	// Back in its pocket, and the panel of the merc who has it is up again.
+	void letGoOfHeldItem() noexcept;
+	// The held item is one of those the plain moves of this file know.
+	bool heldItemOrdinary(const FullEngineCoopClientControllerView& view) const noexcept
+	{ return !transferringInventory() && inventorySourceCurrent(view); }
 	std::uint8_t inventoryHeldCount() const noexcept
 	{ return inventorySourceSlot_ == 0xffff ? std::uint8_t{0} : inventoryHeldCount_; }
 	std::uint8_t inventoryHeldObject() const noexcept
@@ -531,6 +542,8 @@ private:
 	// stack, which the orders for whole slots move.
 	CoopSession::HeldStackPart heldPart(const CoopSession::CoopInventorySlotSummary& source) const noexcept;
 	void letGoOfInventorySource() noexcept;
+	bool heldSourceCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
+	void keepHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
 	bool inventoryRecipientCandidate(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) const noexcept;
 	bool inventoryTransferCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
@@ -618,6 +631,9 @@ private:
 	std::uint16_t inventorySourceSlot_ = 0xffff;
 	std::uint8_t inventoryHeldCount_ = 0;
 	std::uint8_t inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
+	// Held by holdItem, and what lay in the slot then.
+	bool inventoryHeldStays_ = false;
+	CoopSession::CoopInventorySlotSummary inventoryHeldSeen_{};
 	std::uint64_t inventoryInspectedRevision_ = 0;
 	std::uint16_t inventoryInspectedSlot_ = 0xffff;
 	// The money asked for with takeMoney: its amount, the inventory it was asked

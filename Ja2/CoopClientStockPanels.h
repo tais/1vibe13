@@ -51,8 +51,13 @@ struct CoopClientStockPanelsView
 	TacticalEntityId selected{};
 	// Whose panel is open; invalid shows the team panel.
 	TacticalEntityId merc{};
-	// The slot whose item hangs on the cursor: stock shows it empty.
+	// What hangs on the cursor lies in this slot of this merc (invalid: of the panel's): stock
+	// shows it empty, or the rest of the stack in it. So many of them, 0 for all; or one
+	// certain one.
 	std::uint16_t heldSlot = 65535;
+	TacticalEntityId holder{};
+	std::uint8_t heldCount = 0;
+	std::uint8_t heldObject = 255;
 	std::uint32_t worldSeconds = 0;
 	// The cursor one of the panel's buttons called up: that button stays down.
 	TacticalPanelAction cursor = TacticalPanelAction::None;
@@ -87,6 +92,9 @@ bool HandleCoopClientStockPanelsInput(const InputAtom& event, CoopClientPanelPre
 // A stock panel is up now, and whether it is the merc panel.
 bool CoopClientStockPanelsShown() noexcept;
 bool CoopClientMercPanelShown() noexcept;
+// The item on the cursor gets to the merc of the panel from where its holder stands. While
+// it does not, stock hatches the whole panel and no pocket takes a click.
+bool CoopClientMercPanelInReach() noexcept;
 // Stock has no merc panel for this one: an escorted person, a vehicle, a robot without hands.
 bool CoopClientMercPanelRefused(TacticalEntityId merc) noexcept;
 // A merc's panel was asked for and is not on the screen: the inventory must not stay open.
