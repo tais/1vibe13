@@ -444,8 +444,12 @@ def main(argv=None):
             raise SmokeFailure(f"the open door never closed: {refused}")
         evidence["refused_while_busy"] = len(refused)
         wait_door(probes, guard, deadline, seed["door"], False)
-        if door_images(probes, guard, deadline, seed["door"], False) != closed_images:
-            raise SmokeFailure(f"the closed door does not have its first picture again: {evidence['images']}")
+        # It swings shut, picture by picture.
+        until = min(deadline, time.monotonic() + 5)
+        while (now := door_images(probes, guard, deadline, seed["door"], False)) != closed_images:
+            if time.monotonic() > until:
+                raise SmokeFailure(f"the closed door shows {now}, not its first picture again: {evidence['images']}")
+            time.sleep(0.2)
         evidence["closed"] = opened
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)

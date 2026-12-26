@@ -30,7 +30,7 @@ from full_engine_coop_installed_containers import choose_first
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _actor, _states
-from full_engine_coop_installed_npc_dialogue import inventory_ui, wait_inventory_ui
+from full_engine_coop_installed_npc_dialogue import inventory_ui, wait_inventory_ui, walk_onto
 from full_engine_coop_installed_peaceful_sector import _secured_marker_sectors
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
@@ -270,6 +270,13 @@ def main(argv=None):
         owner, merc, worn = found[0]
         evidence["owner"] = owner
         select_merc(probes[owner], guard, merc, len(states[owner]["assigned"]), timeout)
+        # Away from the others, whose bodies hide the tile the things will lie on.
+        start, columns = _actor(states[owner], merc)["grid"], states[owner]["columns"]
+        evidence["alone"] = walk_onto(probes, guard, owner, _actor(states[owner], merc),
+                                      [start + rows * columns + cols for rows, cols in
+                                       ((5, 0), (5, 2), (4, 4), (5, -2), (0, 5), (2, 5), (0, -5), (-5, 0))],
+                                      timeout, "the merc could not walk away from the others")
+        states = _states(probes, time.monotonic() + timeout, guard)
         hands = Hands(probes, guard, owner, merc, timeout)
         centred = probes[owner].receive(probes[owner].send("CENTER", _actor(states[owner], merc)["grid"]),
                                         ("center", "error"), hands.deadline, guard)
