@@ -1,6 +1,7 @@
 #include "DedicatedCoopSpeech.h"
 
 #include "DedicatedCoopConversation.h"
+#include "DedicatedCoopShop.h"
 #include "TacticalEntityHost.h"
 
 #include "Dialogue Control.h"
@@ -172,7 +173,8 @@ void LineStarted(const SpokenLine& said)
 			case DIALOGUE_TACTICAL_UI: line.kind = CoopLineKind::Merc; break;
 			case DIALOGUE_NPC_UI: line.kind = CoopLineKind::Panel; break;
 			case DIALOGUE_EXTERNAL_NPC_UI: line.kind = CoopLineKind::Outside; break;
-			// The laptop's video calls and the shop have pages of their own.
+			case DIALOGUE_SHOPKEEPER_UI: line.kind = CoopLineKind::Shop; break;
+			// The laptop's video calls have pages of their own.
 			default: return;
 		}
 		line.profile = said.ubProfile;
@@ -288,8 +290,9 @@ CoopBookAnswer RunDedicatedCoopEndLine(const CoopBookView& view, const CoopBookO
 	const bool usesPanel = panel.conversation && CoopSession::CoopConversationUseFor(panel.initiator, panel.npcSource,
 		view.player, view.controls(panel.merc), panel.unanswered) != CoopSession::CoopConversationUse::None;
 	SpeechState& state = State();
+	const bool usesIt = state.ledger.talkingKind() == CoopLineKind::Shop ? DedicatedCoopShopIsFor(view.player) : usesPanel;
 	// Stock keeps a line for half a second at least, so this may leave it running.
-	if (state.ledger.skip(number, view.player, usesPanel, CurrentListeners(Clock::now())) && DialogueActive())
+	if (state.ledger.skip(number, view.player, usesIt, CurrentListeners(Clock::now())) && DialogueActive())
 		DialogueAdvanceSpeech();
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }

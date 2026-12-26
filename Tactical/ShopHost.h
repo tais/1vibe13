@@ -3,6 +3,9 @@
 
 #include "types.h"
 
+class OBJECTTYPE;
+class TacticalActor;
+
 // Stock's trade screen (ShopKeeper Interface.cpp) in the two programs of a co-op game,
 // where the shop itself and what is seen of it are apart.
 //
@@ -39,6 +42,8 @@ struct ShopTableHost
 	// without a profile or NOBODY.
 	void (*opens)( INT8 bArmsDealer, UINT16 usTrader ) = nullptr;
 	void (*asks)( ShopTableQuestion question, UINT32 uiAmount ) = nullptr;
+	// Somebody hands the dealer something: it goes onto the table, or stays as it is.
+	void (*gets)( TacticalActor& giver, TacticalActor& dealer, OBJECTTYPE& gift ) = nullptr;
 };
 
 inline const ShopTableHost* gpShopTableHost = nullptr;
@@ -60,6 +65,14 @@ inline BOOLEAN ShopTableHostAsks( ShopTableQuestion question, UINT32 uiAmount )
 {
 	if ( !gpShopTableHost ) return FALSE;
 	if ( gpShopTableHost->asks ) gpShopTableHost->asks( question, uiAmount );
+	return TRUE;
+}
+
+// TRUE when stock must not open the screen for a gift. What is left of it is still the giver's.
+inline BOOLEAN ShopTableHostGets( TacticalActor& giver, TacticalActor& dealer, OBJECTTYPE& gift )
+{
+	if ( !gpShopTableHost ) return FALSE;
+	if ( gpShopTableHost->gets ) gpShopTableHost->gets( giver, dealer, gift );
 	return TRUE;
 }
 

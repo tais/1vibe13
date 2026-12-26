@@ -310,13 +310,11 @@ bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept
 	if (!options.enabled || options.mode != DedicatedServerMode::Coop) return false;
 	switch (screen)
 	{
-		case SHOPKEEPER_SCREEN:
-			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Trading is not possible in co-op yet.");
-			break;
 		case SEX_SCREEN:
 			// The scene itself is only a picture; its time passes as in stock.
 			WarpGameTime((5 + Random(20)) * NUM_SEC_IN_MIN, WARPTIME_NO_PROCESSING_OF_EVENTS);
 			break;
+		case SHOPKEEPER_SCREEN: // the server keeps its shops without one (DedicatedCoopShop)
 		case MINIGAME_SCREEN: // a script's picture or game
 		case OPTIONS_SCREEN:
 		case SAVE_LOAD_SCREEN:

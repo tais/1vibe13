@@ -18,6 +18,21 @@ class TacticalActor;
 //
 // One table at a time. The merc who trades may change; each call says who it is now.
 
+// Why nobody trades, in stock's words for merchants (szNonProfileMerchantText).
+enum class ShopTableRefusal : UINT8
+{
+	Hostile,
+	NoState,
+	Combat,
+	Unwilling,
+};
+void SayShopTableRefusal( ShopTableRefusal why );
+
+// The dealer in person, or NULL when they are not in the sector.
+TacticalActor* FindShopTableTrader( INT8 bArmsDealer, SoldierID usTrader );
+// Stock's test whether somebody stands where they can trade with this dealer.
+bool CanTradeAtShopTable( TacticalActor& merc, INT8 bArmsDealer, SoldierID usTrader );
+
 // The two offers never hold more: stock counts their slots in a signed byte.
 constexpr int MAXIMUM_SHOP_TABLE_BOXES = 120;
 
@@ -62,6 +77,8 @@ bool ServeShopTable( TacticalActor& customer );
 // TRUE once when stock had no room left for something.
 bool TakeShopTableNoRoom( );
 bool ShopTableLeaving( ) noexcept;
+// A question of the deal stands (ShopTableHost::asks).
+bool ShopTableWaitsForAnswer( ) noexcept;
 
 // Everything of the players' goes back: to its pocket, its owner, the customer, or the
 // ground at the customer's feet (sFallbackGridNo when there is no customer any more).

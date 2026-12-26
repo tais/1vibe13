@@ -2320,8 +2320,8 @@ namespace
 
 	// Peaceful stock give-to-NPC: every proof of the prepared command, no open
 	// talk panel (merc chatter may be playing; stock gives start or queue their
-	// conversation behind it), and an exact adjacent profiled non-player NPC who is neither a
-	// shopkeeper (their give opens the shop GUI) nor a recruited RPC.
+	// conversation behind it), and an exact adjacent profiled non-player NPC who is no
+	// recruited RPC. A dealer puts it on the table of their shop (Tactical/ShopHost.h).
 	bool ResolveAuthoritativeGiveItem(const AuthoritativeGiveItemCommand& command,
 		TacticalActor*& actor, TacticalActor*& npc)
 	{
@@ -2383,7 +2383,7 @@ namespace
 		if (!target || target == live || !target->roster().active() || !target->roster().inSector() ||
 			target->roster().team() == OUR_TEAM || target->identity().profile() == NO_PROFILE ||
 			target->identity().profile() >= NUM_PROFILES || target->vitals().health() < OKLIFE ||
-			IsMercADealer(target->identity().profile()) || RPC_RECRUITED(target)) return fail("give-npc");
+			RPC_RECRUITED(target)) return fail("give-npc");
 		observed = target;
 		if ((target->status().flags() & SOLDIER_ENGAGEDINACTION) != 0 ||
 			target->position().level() != live->position().level() ||

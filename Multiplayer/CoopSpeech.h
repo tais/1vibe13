@@ -52,7 +52,8 @@ enum class CoopLineKind : std::uint8_t
 	Panel = 1,   // the person of the open talk panel
 	Outside = 2, // somebody who is not here: Skyrider, a mine's foreman, Waldo
 	Box = 3,     // words in a box over somebody without a face of their own
-	Last = Box
+	Shop = 4,    // the dealer whose shop is open: only for whoever trades there
+	Last = Shop
 };
 
 // Where the eyes and the mouth are painted on a face, from its corner.
@@ -332,12 +333,12 @@ public:
 		box_ = 0;
 	}
 	// One player ended the line for themselves. True when it is over for everybody: it was
-	// the panel's and this player may use the panel, or nobody listens any more.
-	bool skip(std::uint32_t number, const PeerIdentity& player, bool usesPanel, const std::vector<PeerIdentity>& listeners)
+	// the panel's or the shop's and this player is who uses it, or nobody listens any more.
+	bool skip(std::uint32_t number, const PeerIdentity& player, bool usesIt, const std::vector<PeerIdentity>& listeners)
 	{
 		if (!talking_ || number != talking_) return false;
 		if (std::find(skipped_.begin(), skipped_.end(), player) == skipped_.end()) skipped_.push_back(player);
-		if (talkingKind_ == CoopLineKind::Panel && usesPanel) return true;
+		if ((talkingKind_ == CoopLineKind::Panel || talkingKind_ == CoopLineKind::Shop) && usesIt) return true;
 		return std::all_of(listeners.begin(), listeners.end(), [&](const PeerIdentity& listener) {
 			return std::find(skipped_.begin(), skipped_.end(), listener) != skipped_.end();
 		});
@@ -392,12 +393,14 @@ public:
 			[&](const CoopSpokenLine& line) { return head_.cut(line.number); }), waiting_.end());
 		if (box_.number && head_.cut(box_.number)) box_ = {};
 	}
-	// A page with a line. True when it is one to play.
-	bool take(const CoopSpokenLine& line)
+	// A page with a line. True when it is one to play. `trades`: this player's shop is open;
+	// nobody else hears its dealer.
+	bool take(const CoopSpokenLine& line, bool trades = false)
 	{
 		std::uint32_t& last = last_[line.number % CoopSpeechLinePages];
 		if (!heard_ || line.number <= start_ || line.number <= last || head_.cut(line.number)) return false;
 		last = line.number;
+		if (line.kind == CoopLineKind::Shop && !trades) return false;
 		if (line.kind == CoopLineKind::Box)
 		{
 			if (line.number < box_.number) return false;

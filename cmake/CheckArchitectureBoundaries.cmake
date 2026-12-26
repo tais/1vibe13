@@ -4888,7 +4888,7 @@ require_ordered_fragments(coop_conversation_command_source
 
 # Giving an item to an NPC: the authority has no item cursor, so the source slot
 # is emptied before the stock SoldierGiveItem and restored if no give pends;
-# shopkeepers (their give opens the shop GUI) and recruited RPCs are refused;
+# a dealer puts the item on the table of their shop and recruited RPCs are refused;
 # and the two native fallbacks that would hand an item back to a cursor place
 # it on the giver or their tile instead in dedicated co-op.
 extract_brace_bounded_slice(coop_conversation_command_source
@@ -4900,7 +4900,7 @@ require_ordered_fragments(coop_give_resolve_slice
   "if (actorState != command.expectedActorStateFingerprint)"
   "objectState != command.sourceStateFingerprint"
   "target->roster().team() == OUR_TEAM"
-  "IsMercADealer(target->identity().profile()) || RPC_RECRUITED(target)"
+  "RPC_RECRUITED(target)) return fail(\"give-npc\");"
   "target->position().gridNo() != command.expectedTargetGrid"
   "FindAdjacentGridEx(live, target->position().gridNo(), &direction, &adjusted, TRUE, FALSE) !=\n\t\t\tlive->position().gridNo()")
 require_ordered_fragments(coop_conversation_command_source
@@ -4924,6 +4924,11 @@ require_ordered_fragments(coop_give_handle_items_source
   "pSoldier->pendingItem().clearObject();"
   "pSoldier->pendingAction().action() == MERC_GIVEITEM"
   "pSoldier->pendingAction().clearAction();"
+  "EndDedicatedCoopDealerGift( *pSoldier, *pTSoldier );"
+  "if ( ShopTableOnly() )"
+  "OBJECTTYPE gift( gTempObject );"
+  "ShopTableHostGets( *pSoldier, *pTSoldier, gift );"
+  "EndDedicatedCoopDealerGift( *pSoldier, *pTSoldier );"
   "InitiateConversation( pTSoldier, pSoldier, APPROACH_GIVINGITEM"
   "DedicatedCoopGiveReturnsToGiver() && pSoldier->pendingAction().action() == MERC_GIVEITEM"
   "pSoldier->pendingAction().clearAction();")
@@ -12897,9 +12902,8 @@ require_ordered_fragments(coop_native_prompt_table_source
   "keeps coming back"
   "bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept"
   "if (!options.enabled || options.mode != DedicatedServerMode::Coop) return false;"
-  "case SHOPKEEPER_SCREEN:"
-  "Trading is not possible in co-op yet."
-  "case SEX_SCREEN:")
+  "case SEX_SCREEN:"
+  "case SHOPKEEPER_SCREEN:")
 # A stock screen only a person could leave must not open on the co-op server.
 file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_refused_screen_loop_source)
 require_ordered_fragments(coop_refused_screen_loop_source

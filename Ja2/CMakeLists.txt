@@ -68,6 +68,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientCampaignStart.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopAtmosphere.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientAtmosphere.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopShop.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSkills.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSkills.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSpeech.cpp"

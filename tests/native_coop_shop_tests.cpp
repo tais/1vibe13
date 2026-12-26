@@ -1,0 +1,768 @@
+// The co-op server's shop, with stock's own dealers, prices and deals in a data-free
+// loaded world: buying, selling, paying, change, a gift, a repair, and a customer who
+// drops out in the middle. Whatever happens, no item and no coin is lost or made.
+#include "DedicatedCoopShop.h"
+
+#include "Animation Control.h"
+#include "Animation Data.h"
+#include "Arms Dealer Init.h"
+#include "CampaignClockAdapter.h"
+#include "DedicatedCoopConversation.h"
+#include "DedicatedServerOptions.h"
+#include "Dialogue Control.h"
+#include "FileMan.h"
+#include "Game Clock.h"
+#include "GameContext.h"
+#include "GameSettings.h"
+#include "Handle Items.h"
+#include "Item Types.h"
+#include "Items.h"
+#include "LaptopSave.h"
+#include "MemMan.h"
+#include "Overhead.h"
+#include "Points.h"
+#include "ShopHost.h"
+#include "ShopKeeper Interface.h"
+#include "ShopTable.h"
+#include "Soldier Profile Constants.h"
+#include "Soldier Profile.h"
+#include "SoldierRepository.h"
+#include "Squads.h"
+#include "TacticalActor.h"
+#include "TacticalActorVisibility.h"
+#include "TacticalEntityHost.h"
+#include "TacticalInterruptHost.h"
+#include "TacticalWorldAdapter.h"
+#include "TacticalWorldItemHost.h"
+#include "World Items.h"
+#include "World Tile Map.h"
+#include "connect.h"
+#include "random.h"
+#include "renderworld.h"
+#include "tiledef.h"
+#include "worlddef.h"
+
+#include <Engine/Core/SimulationRandom.h>
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/vfs_init.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <random>
+#include <string>
+#include <system_error>
+#include <vector>
+
+int iWindowedMode = 1;
+BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
+BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
+bool g_bUseXML_Structures = false;
+CHAR8 gzCommandLine[100] = {};
+void ShutdownWithErrorBox(const CHAR8* message)
+{
+	std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : "");
+	std::exit(1);
+}
+
+using namespace CoopSession;
+namespace
+{
+int failures = 0;
+#define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+constexpr UINT16 Rag = 900, Lamp = 901, Knife = 902;
+constexpr UINT8 Pocket = 1;
+constexpr UINT8 FranzId = 124, ArnieId = 128, IvanId = 7, FoxId = 8, GuestId = 9;
+constexpr INT8 FranzShop = ARMS_DEALER_FRANZ, ArnieShop = 14;
+constexpr INT32 Balance = 10000, Cash = 5000;
+
+INT32 Middle() { return (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2; }
+
+TacticalActor& Person(std::uint16_t slot, UINT8 profile, INT32 grid, INT8 team)
+{
+	TacticalActor& actor = *GetJa2SoldierRepository().resolve(slot);
+	actor.identity().id() = SoldierID{slot};
+	actor.identity().incarnation() = 101u + slot;
+	actor.identity().profile() = profile;
+	actor.identity().bodyType() = REGMALE;
+	actor.roster().active() = actor.roster().inSector() = TRUE;
+	actor.roster().team() = team;
+	actor.roster().side() = 0;
+	actor.aiBehavior().neutral() = team == CIV_TEAM;
+	actor.assignment().current() = FIRST_SQUAD;
+	// Underground no weather is asked for.
+	actor.deployment().sectorX() = 9;
+	actor.deployment().sectorY() = 9;
+	actor.deployment().sectorZ() = 1;
+	actor.deployment().vehicleId() = -1;
+	actor.position().gridNo() = grid;
+	actor.position().level() = FIRST_LEVEL;
+	actor.position().direction() = SOUTH;
+	actor.pathing().desiredDirection() = SOUTH;
+	actor.animationPlayback().state() = STANDING;
+	actor.animationPlayback().surface() = 0;
+	actor.vitals().health() = actor.vitals().maximumHealth() = 100;
+	actor.vitals().breath() = actor.vitals().maximumBreath() = 100;
+	actor.actionPoints().current() = actor.actionPoints().initial() = 100;
+	actor.renderBindings().faceIndex() = -1;
+	gMercProfiles[profile].bLife = gMercProfiles[profile].bLifeMax = 100;
+	CHECK(AdoptJa2TacticalEntity(actor), "a person of the fixture is known");
+	return actor;
+}
+
+void Give(OBJECTTYPE& object, UINT16 item, std::vector<INT16> states)
+{
+	object.initialize();
+	object.usItem = item;
+	object.ubNumberOfObjects = static_cast<UINT8>(states.size());
+	object.objectStack.resize(states.size());
+	for (std::size_t index = 0; index < states.size(); ++index) object[index]->data.objectStatus = states[index];
+}
+
+void MakeItems()
+{
+	gMAXITEMS_READ = Knife + 1;
+	const auto item = [](UINT16 number, UINT32 itemClass, UINT16 price) {
+		Item[number].usItemClass = itemClass;
+		Item[number].ubPerPocket = 4;
+		Item[number].ItemSize = 0;
+		Item[number].usPrice = price;
+	};
+	item(Rag, IC_MISC, 400);
+	item(Lamp, IC_MISC, 700);
+	item(Knife, IC_MISC, 500);
+	Item[Knife].usItemFlag |= ITEM_repairable;
+	Item[MONEY].usItemClass = IC_MONEY;
+	Item[MONEY].ubPerPocket = 1;
+	Item[MONEY].ItemSize = 0;
+	gGameExternalOptions.guiMaxItemSize = 1;
+	LoadBearingEquipment.resize(1);
+	LoadBearingEquipment[0].lbePocketIndex.assign(12, Pocket);
+	LBEPocketType.resize(VEHICLE_POCKET_TYPE + 1);
+	for (POCKETTYPE& pocket : LBEPocketType)
+	{
+		pocket.pType = 1;
+		pocket.ItemCapacityPerSize.assign(2, 4);
+	}
+	for (const UINT16 gear : {UINT16(DEFAULT_CPACK), UINT16(DEFAULT_BPACK), UINT16(DEFAULT_VEST), UINT16(DEFAULT_THIGH)})
+	{
+		Item[gear].usItemClass = IC_LBEGEAR;
+		Item[gear].ubClassIndex = 0;
+	}
+}
+
+// Everything there is, wherever it lies: things by number, and money.
+using Totals = std::map<unsigned, std::int64_t>;
+constexpr unsigned Money = 100000;
+void Add(Totals& totals, const OBJECTTYPE& object)
+{
+	if (!object.exists()) return;
+	if (object.usItem == MONEY) totals[Money] += const_cast<OBJECTTYPE&>(object)[0]->data.money.uiMoneyAmount;
+	else totals[object.usItem] += object.ubNumberOfObjects;
+}
+Totals Count()
+{
+	Totals totals;
+	totals[Money] = LaptopSaveInfo.iCurrentBalance;
+	for (std::uint16_t slot = 0; slot < 3; ++slot)
+	{
+		TacticalActor& merc = *GetJa2SoldierRepository().resolve(slot);
+		if (merc.roster().active())
+			for (int place = 0; place < NUM_INV_SLOTS; ++place) Add(totals, merc.inventory()[place]);
+	}
+	for (std::size_t index = 0; index < gWorldItems.size(); ++index)
+		if (gWorldItems[index].fExists) Add(totals, gWorldItems[index].object);
+	for (const INT8 dealer : {FranzShop, ArnieShop})
+	{
+		totals[Money] += gArmsDealerStatus[dealer].uiArmsDealersCash;
+		for (DEALER_SPECIAL_ITEM& item : gArmsDealersInventory[dealer])
+			if (item.ItemIsInInventory()) Add(totals, item.object);
+	}
+	if (!ShopTableIsOpen()) return totals;
+	// What is still in its pocket was counted there, and what a seller offers in their list.
+	extern INT8 gbSelectedArmsDealerID;
+	int boxes = 0;
+	const INVENTORY_IN_SLOT* area = ShopTablePlayersOffer(boxes);
+	for (int slot = 0; slot < boxes; ++slot)
+		if (area[slot].fActive && area[slot].bSlotIdInOtherLocation < 0) Add(totals, area[slot].ItemObject);
+	area = ShopTableDealersOffer(boxes);
+	for (int slot = 0; slot < boxes && gbSelectedArmsDealerID == ArnieShop; ++slot)
+		if (area[slot].fActive && area[slot].bSlotIdInOtherLocation < 0) Add(totals, area[slot].ItemObject);
+	if (const INVENTORY_IN_SLOT* const held = ShopTableHand()) Add(totals, held->ItemObject);
+	return totals;
+}
+
+// One player: what the server shows them, and what they order.
+struct Player
+{
+	explicit Player(std::uint8_t number)
+	{
+		view.player[0] = number;
+		view.tactical = true;
+		view.worldGeneration = 1;
+	}
+	void look()
+	{
+		WriteDedicatedCoopShop(view, book);
+		TransportPeer line;
+		line.value = 1;
+		book.flush(line, 1, [this](const std::uint8_t* bytes, std::size_t size) {
+			CoopBookPage page;
+			if (DecodeCoopBookPage(bytes, size, page)) pages[page.number] = page.bytes;
+			return true;
+		});
+		state = {};
+		if (const auto found = pages.find(CoopShopStatePage); found != pages.end() && !found->second.empty())
+			CHECK(ReadCoopShopState(found->second, state), "the state can be read");
+	}
+	std::vector<CoopShopSlot> slots(std::uint8_t first, std::size_t count)
+	{
+		std::vector<CoopShopSlot> all;
+		for (std::size_t number = 0; number < count; ++number)
+			if (const auto found = pages.find(static_cast<std::uint8_t>(first + number)); found != pages.end() && !found->second.empty())
+			{
+				CoopShopPage page;
+				CHECK(ReadCoopShopPage(found->second, page) && page.shop == state.shop, "a page of slots can be read");
+				for (CoopShopSlot& slot : page.slots)
+				{
+					// `place` counts within its page, and these tests need no second one.
+					CHECK(number == 0, "one page is enough here");
+					all.push_back(slot);
+				}
+			}
+		return all;
+	}
+	std::vector<CoopShopSlot> goods() { return slots(CoopShopGoodsPages, 64); }
+	std::vector<CoopShopSlot> dealersOffer() { return slots(CoopShopDealersOfferPages, 4); }
+	std::vector<CoopShopSlot> playersOffer() { return slots(CoopShopPlayersOfferPages, 4); }
+
+	using Run = CoopBookAnswer (*)(const CoopBookView&, const CoopBookOrder&);
+	CoopBookOutcome send(Run run, const CoopBookWriter& bytes)
+	{
+		// As CoopBookServer does: the chapter is written afresh before the order and after it.
+		WriteDedicatedCoopShop(view, book);
+		CoopBookOrder order;
+		order.bytes = bytes.bytes();
+		const CoopBookOutcome outcome = run(view, order).outcome;
+		look();
+		return outcome;
+	}
+	CoopBookOutcome plain(Run run)
+	{
+		CoopBookWriter bytes;
+		bytes.u32(state.shop);
+		return send(run, bytes);
+	}
+	CoopBookOutcome click(CoopShopPlace place, std::uint16_t slot, std::uint16_t item, bool right = false, bool all = false)
+	{
+		CoopBookWriter bytes;
+		WriteCoopShopClick(bytes, {state.shop, place, slot, right, all, item});
+		return send(&ClickDedicatedCoopShop, bytes);
+	}
+	CoopBookOutcome pocket(Run run, int place, std::uint16_t item, bool all, bool offer)
+	{
+		CoopBookWriter bytes;
+		WriteCoopShopPocket(bytes, {state.shop, static_cast<std::uint8_t>(place), all, offer, item});
+		return send(run, bytes);
+	}
+	CoopBookOutcome deal(std::uint32_t table)
+	{
+		CoopBookWriter bytes;
+		bytes.u32(state.shop);
+		bytes.u32(table);
+		return send(&DealAtDedicatedCoopShop, bytes);
+	}
+	CoopBookOutcome answer(std::uint32_t question, bool yes)
+	{
+		CoopBookWriter bytes;
+		bytes.u32(state.shop);
+		bytes.u32(question);
+		bytes.flag(yes);
+		return send(&AnswerDedicatedCoopShop, bytes);
+	}
+	CoopBookOutcome customer(const TacticalActor& merc)
+	{
+		CoopBookWriter bytes;
+		const TacticalEntityId id = GetJa2TacticalEntityId(merc);
+		bytes.u32(state.shop);
+		bytes.u16(id.slot);
+		bytes.u32(id.incarnation);
+		return send(&ChangeDedicatedCoopShopCustomer, bytes);
+	}
+
+	CoopBookView view;
+	CoopBookPublisher book;
+	std::map<std::uint8_t, std::vector<std::uint8_t>> pages;
+	CoopShopState state;
+};
+
+const CoopShopSlot* Find(const std::vector<CoopShopSlot>& slots, std::uint16_t item)
+{
+	const auto found = std::find_if(slots.begin(), slots.end(), [&](const CoopShopSlot& slot) { return slot.item == item; });
+	return found == slots.end() ? nullptr : &*found;
+}
+
+void Serve(Player& one, Player& two, bool stays = true)
+{
+	ServeDedicatedCoopShop({one.view, two.view}, stays);
+	one.look();
+	two.look();
+}
+
+void Strip(TacticalActor& merc)
+{
+	for (int place = 0; place < NUM_INV_SLOTS; ++place) merc.inventory()[place].initialize();
+}
+void ClearGround()
+{
+	for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+		if (gWorldItems[slot].fExists) (void)RemoveItemFromPool(gWorldItems[slot].sGridNo, static_cast<INT32>(slot), gWorldItems[slot].ubLevel);
+}
+
+void Restock()
+{
+	for (const INT8 dealer : {FranzShop, ArnieShop})
+	{
+		gArmsDealersInventory[dealer].clear();
+		gArmsDealerStatus[dealer].initialize();
+		gArmsDealerStatus[dealer].uiArmsDealersCash = Cash;
+	}
+	OBJECTTYPE object;
+	Give(object, Rag, {100, 100, 100});
+	AddObjectToArmsDealerInventory(FranzShop, &object);
+	Give(object, Lamp, {60});
+	AddObjectToArmsDealerInventory(FranzShop, &object);
+}
+
+void Talk(const Player& player, const TacticalActor& merc, UINT8 dealer)
+{
+	DedicatedCoopConversationState talk;
+	talk.conversation = 1;
+	talk.initiator = player.view.player;
+	talk.merc = GetJa2TacticalEntityId(merc);
+	talk.npcProfile = dealer;
+	talk.mercProfile = merc.identity().profile();
+	SetDedicatedCoopConversationState(talk);
+	EnterShopKeeperInterfaceScreen(dealer);
+	SetDedicatedCoopConversationState({});
+}
+
+void BuyAndSell(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox)
+{
+	Restock();
+	Strip(ivan);
+	const Totals before = Count();
+	Talk(one, ivan, FranzId);
+	CHECK(DedicatedCoopShopOpen() && GetCurrentScreen() != SHOPKEEPER_SCREEN, "stock's way in opens the shop without a screen");
+	Serve(one, two);
+	CHECK(one.state.shop && one.state.mine && one.state.dealer == FranzShop && one.state.customer == GetJa2TacticalEntityId(ivan) &&
+		one.state.money == Balance && one.state.dealersCash == Cash, "whoever talked to the dealer trades");
+	CHECK(two.state.shop == one.state.shop && !two.state.mine && two.goods().empty(), "the other player sees only that the dealer is busy");
+	const auto goods = one.goods();
+	const CoopShopSlot* const rags = Find(goods, Rag);
+	const CoopShopSlot* const lamp = Find(goods, Lamp);
+	CHECK(goods.size() == 2 && rags && lamp && rags->count == 3 && rags->price > 0 && lamp->price > 0, "the goods lie there with their prices");
+	if (!rags || !lamp) return;
+
+	const std::uint16_t place = rags->place;
+	CHECK(two.click(CoopShopPlace::Goods, place, Rag) == CoopBookOutcome::Stale && one.dealersOffer().empty(),
+		"nobody else takes anything off the shelf");
+	CHECK(one.click(CoopShopPlace::Goods, place, Lamp) == CoopBookOutcome::Stale, "a click on something else than the player saw does nothing");
+	CHECK(one.click(CoopShopPlace::Goods, place, Rag) == CoopBookOutcome::Applied, "one rag is chosen");
+	auto offer = one.dealersOffer();
+	CHECK(offer.size() == 1 && offer[0].item == Rag && offer[0].count == 1 && offer[0].price == rags->price && Count() == before,
+		"it lies in the dealer's offer with its price");
+	const std::uint32_t old = one.state.table;
+	CHECK(one.click(CoopShopPlace::Goods, place, Rag) == CoopBookOutcome::Applied && one.state.table != old, "and another one");
+	CHECK(one.deal(old) == CoopBookOutcome::Stale && !one.state.question, "a deal about what lay there before is none");
+	const std::uint32_t price = one.dealersOffer().empty() ? 0 : one.dealersOffer()[0].price;
+
+	// Nothing of the player's lies there: the account pays, if they say so.
+	CHECK(one.deal(one.state.table) == CoopBookOutcome::Applied && one.state.question &&
+		one.state.asks == static_cast<std::uint8_t>(ShopTableQuestion::PayFromAccount) && one.state.amount == price && Count() == before,
+		"the player is asked before their account pays");
+	const std::uint32_t question = one.state.question;
+	CHECK(one.answer(question + 1, true) == CoopBookOutcome::Stale && one.state.question == question, "another question's answer is none");
+	CHECK(one.answer(question, false) == CoopBookOutcome::Applied && !one.state.question && LaptopSaveInfo.iCurrentBalance == Balance &&
+		one.dealersOffer().size() == 1, "no is no");
+	CHECK(one.deal(one.state.table) == CoopBookOutcome::Applied && one.state.question > question, "and the button asks again");
+	CHECK(one.answer(one.state.question, true) == CoopBookOutcome::Applied && one.state.deals == 1 && one.dealersOffer().empty() &&
+		LaptopSaveInfo.iCurrentBalance == Balance - static_cast<INT32>(price), "yes pays from the account");
+	offer = one.playersOffer();
+	CHECK(offer.size() == 1 && offer[0].item == Rag && offer[0].count == 2 && Count() == before, "what was bought lies on the player's side");
+	if (offer.empty()) return;
+	CHECK(one.click(CoopShopPlace::PlayersOffer, offer[0].place, Rag) == CoopBookOutcome::Applied && ShopTableHand(), "it comes into the hand");
+	CHECK(!one.slots(CoopShopHandPage, 1).empty(), "where the player sees it");
+	CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK1POS, Rag, false, false) == CoopBookOutcome::Applied &&
+		ivan.inventory()[SMALLPOCK1POS].usItem == Rag && ivan.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 2 && Count() == before,
+		"and into a pocket");
+
+	// The lamp for a knife and what is left in money.
+	Give(ivan.inventory()[SMALLPOCK2POS], Knife, {100});
+	const Totals withKnife = Count();
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK2POS, Knife, false, true) == CoopBookOutcome::Applied, "the knife is offered");
+	offer = one.playersOffer();
+	CHECK(offer.size() == 1 && offer[0].item == Knife && offer[0].price > 0 && offer[0].pocket == SMALLPOCK2POS &&
+		offer[0].owner == IvanId && ivan.inventory()[SMALLPOCK2POS].exists() && Count() == withKnife,
+		"the dealer names a price, and until the deal it stays in its pocket");
+	const std::uint32_t worth = offer.empty() ? 0 : offer[0].price;
+	CHECK(one.deal(one.state.table) == CoopBookOutcome::Applied && !one.state.question && one.state.deals == 2 &&
+		!ivan.inventory()[SMALLPOCK2POS].exists() && Count() == withKnife, "the knife is sold");
+	offer = one.playersOffer();
+	CHECK(offer.size() == 1 && offer[0].item == MONEY && offer[0].price == worth && one.state.dealersCash == Cash + price - worth,
+		"for the price that was named, out of the dealer's cash");
+	if (offer.empty()) return;
+	CHECK(one.click(CoopShopPlace::PlayersOffer, offer[0].place, MONEY) == CoopBookOutcome::Applied &&
+		one.plain(&DepositAtDedicatedCoopShop) == CoopBookOutcome::Applied && !ShopTableHand() &&
+		LaptopSaveInfo.iCurrentBalance == Balance - static_cast<INT32>(price) + static_cast<INT32>(worth) && Count() == withKnife,
+		"and the money goes to the account");
+
+	// Another merc of the same player, one who stands too far away, and the other player's.
+	CHECK(one.customer(fox) == CoopBookOutcome::Applied && one.state.customer == GetJa2TacticalEntityId(fox), "another merc trades");
+	CHECK(one.customer(*GetJa2SoldierRepository().resolve(2)) == CoopBookOutcome::Refused &&
+		one.state.customer == GetJa2TacticalEntityId(fox), "but nobody else's");
+	const INT32 stood = fox.position().gridNo();
+	Serve(one, two);
+	fox.position().gridNo() = Middle() + 40;
+	CHECK(one.customer(ivan) == CoopBookOutcome::Applied && one.customer(fox) == CoopBookOutcome::Applied, "a merc far off may be looked at");
+	Serve(one, two);
+	CHECK(DedicatedCoopShopOpen() && one.click(CoopShopPlace::Goods, place, one.goods()[0].item) != CoopBookOutcome::Applied,
+		"but does not trade from there");
+	fox.position().gridNo() = stood;
+	EndDedicatedCoopShop("done");
+	Serve(one, two);
+	CHECK(!one.state.shop && !two.state.shop && one.goods().empty() && Count() == withKnife, "a closed shop leaves nothing behind");
+	Strip(ivan);
+}
+
+void DropOut(Player& one, Player& two, TacticalActor& ivan)
+{
+	Restock();
+	Strip(ivan);
+	Give(ivan.inventory()[SMALLPOCK1POS], Knife, {80, 70});
+	Give(ivan.inventory()[SMALLPOCK2POS], Rag, {90});
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	const Totals before = Count();
+	const auto goods = one.goods();
+	const CoopShopSlot* const lamp = Find(goods, Lamp);
+	CHECK(lamp && one.click(CoopShopPlace::Goods, lamp->place, Lamp) == CoopBookOutcome::Applied, "a lamp in the dealer's offer");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK2POS, Rag, false, true) == CoopBookOutcome::Applied, "a rag in the player's");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK1POS, Knife, false, false) == CoopBookOutcome::Applied && ShopTableHand() &&
+		ivan.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 1 && Count() == before, "and one of two knives in hand");
+	// The other player's game alone: the line of the customer's is gone.
+	ServeDedicatedCoopShop({two.view}, true);
+	two.look();
+	int knives = 0;
+	for (int place = 0; place < NUM_INV_SLOTS; ++place)
+		if (ivan.inventory()[place].exists() && ivan.inventory()[place].usItem == Knife) knives += ivan.inventory()[place].ubNumberOfObjects;
+	CHECK(!DedicatedCoopShopOpen() && !two.state.shop && knives == 2 && ivan.inventory()[SMALLPOCK2POS].usItem == Rag && Count() == before,
+		"a customer who loses the line has everything back");
+
+	// Somebody else used the rag while it was on offer: there is no second one.
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK2POS, Rag, false, true) == CoopBookOutcome::Applied, "the rag is offered again");
+	ivan.inventory()[SMALLPOCK2POS].initialize();
+	const Totals used = Count();
+	Serve(one, two);
+	CHECK(one.playersOffer().empty() && Count() == used, "what left its pocket is no longer offered");
+
+	// A shot falls, the merc falls.
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK1POS, Knife, true, false) == CoopBookOutcome::Applied, "the knives are in hand");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	Serve(one, two);
+	CHECK(!DedicatedCoopShopOpen() && Count() == used, "a fight ends the trade");
+	Talk(one, ivan, FranzId);
+	CHECK(!DedicatedCoopShopOpen(), "and none begins in a fight");
+	RestoreJa2TacticalTurnState(ACTIVE | REALTIME, OUR_TEAM, 0);
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	const auto knife = [&] {
+		for (int place = 0; place < NUM_INV_SLOTS; ++place)
+			if (ivan.inventory()[place].exists() && ivan.inventory()[place].usItem == Knife) return place;
+		return -1;
+	}();
+	CHECK(knife >= 0 && one.pocket(&TakeForDedicatedCoopShop, knife, Knife, false, false) == CoopBookOutcome::Applied, "a knife in hand");
+	ivan.vitals().health() = 0;
+	Serve(one, two);
+	CHECK(!DedicatedCoopShopOpen() && Count() == used, "what a merc held who died lies at their feet");
+	ivan.vitals().health() = 100;
+	ClearGround();
+}
+
+void Gifts(Player& one, Player& two, TacticalActor& ivan, TacticalActor& guest, TacticalActor& franz)
+{
+	Restock();
+	Strip(ivan);
+	Strip(guest);
+	OBJECTTYPE gift;
+	Give(gift, Knife, {100});
+	Totals before = Count();
+	CHECK(ShopTableHostGets(ivan, franz, gift) && !gift.exists() && DedicatedCoopShopOpen(), "a gift opens the shop");
+	Serve(one, two);
+	CHECK(one.state.mine && one.playersOffer().size() == 1 && one.playersOffer()[0].item == Knife, "and lies on the giver's side");
+	++before[Knife];
+	CHECK(Count() == before, "once");
+	OBJECTTYPE other;
+	Give(other, Rag, {100});
+	CHECK(ShopTableHostGets(guest, franz, other) && other.exists() && two.playersOffer().empty(), "the other player keeps theirs: the dealer is busy");
+	CHECK(DedicatedCoopShopKeeps(GetJa2TacticalEntityId(franz)), "nobody else gets a word with the dealer");
+	EndDedicatedCoopShop("done");
+	CHECK(Count() == before && !DedicatedCoopShopKeeps(GetJa2TacticalEntityId(franz)), "the gift goes back to its giver");
+	Strip(ivan);
+}
+
+void Repair(Player& one, Player& two, TacticalActor& ivan)
+{
+	Restock();
+	Strip(ivan);
+	Give(ivan.inventory()[SMALLPOCK1POS], Knife, {40});
+	Give(ivan.inventory()[SMALLPOCK2POS], Rag, {40});
+	const Totals before = Count();
+	Talk(one, ivan, ArnieId);
+	Serve(one, two);
+	CHECK(one.state.mine && one.state.dealer == ArnieShop && one.goods().empty(), "the repairman's shop is open");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK1POS, Knife, false, true) == CoopBookOutcome::Applied, "a broken knife for him");
+	const auto offer = one.dealersOffer();
+	CHECK(offer.size() == 1 && offer[0].item == Knife && offer[0].price > 0 && Count() == before, "he says what it costs");
+	if (offer.empty()) return;
+	const std::uint32_t price = offer[0].price;
+	CHECK(one.deal(one.state.table) == CoopBookOutcome::Applied && one.state.question && one.state.amount == price &&
+		one.answer(one.state.question, true) == CoopBookOutcome::Applied, "paid from the account");
+	CHECK(!ivan.inventory()[SMALLPOCK1POS].exists() && Count() == before && one.goods().size() == 1 &&
+		(one.goods()[0].flags & ARMS_INV_ITEM_NOT_REPAIRED_YET) && one.goods()[0].repairDone > GetWorldTotalMin() &&
+		one.goods()[0].owner == IvanId, "he keeps the knife and says until when");
+	EndDedicatedCoopShop("later");
+	CHECK(Count() == before, "it stays there when the shop closes");
+	RestoreJa2CampaignClock(40 * 86400, 1 * 86400);
+	Talk(one, ivan, ArnieId);
+	Serve(one, two);
+	const auto done = one.playersOffer();
+	CHECK(done.size() == 1 && done[0].item == Knife && done[0].object.units.size() == 1 && done[0].object.units[0].status == 100,
+		"the knife is ready");
+	EndDedicatedCoopShop("done");
+	CHECK(Count() == before, "and back with its owner");
+	Strip(ivan);
+}
+
+void Goodbye(Player& one, Player& two, TacticalActor& ivan)
+{
+	Restock();
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	CHECK(one.plain(&LeaveDedicatedCoopShop) == CoopBookOutcome::Applied, "the player leaves");
+	for (int frame = 0; frame < 300 && DedicatedCoopShopOpen(); ++frame)
+	{
+		HandleDialogue();
+		Serve(one, two);
+	}
+	CHECK(!DedicatedCoopShopOpen() && !one.state.shop, "and the dealer lets them go");
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	CHECK(one.state.shop, "a new shop");
+	Serve(one, two, false);
+	CHECK(!DedicatedCoopShopOpen(), "closes with the sector");
+}
+
+// Whatever two players order, from old pictures too, and wherever it ends.
+void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox, unsigned seed)
+{
+	Restock();
+	Strip(ivan);
+	Strip(fox);
+	Give(ivan.inventory()[SMALLPOCK1POS], Knife, {80, 70, 60});
+	Give(ivan.inventory()[SMALLPOCK2POS], Rag, {90, 100});
+	Give(fox.inventory()[SMALLPOCK1POS], Knife, {30});
+	CreateMoney(900, &fox.inventory()[SMALLPOCK3POS]);
+	const Totals before = Count();
+	std::mt19937 dice(seed);
+	const auto roll = [&](unsigned below) { return static_cast<unsigned>(dice() % below); };
+	int applied = 0, others = 0;
+	bool whole = true;
+	for (int step = 0; step < 900 && whole; ++step)
+	{
+		if (!DedicatedCoopShopOpen()) Talk(one, ivan, roll(3) ? FranzId : ArnieId);
+		if (!roll(4)) Serve(one, two);
+		if (IsZero(one.view.player) || !one.state.shop) Serve(one, two);
+		CoopBookOutcome outcome = CoopBookOutcome::None;
+		const auto any = [&](CoopShopPlace place, const std::vector<CoopShopSlot>& slots) {
+			const std::uint16_t slot = !slots.empty() && roll(5) ? slots[roll(static_cast<unsigned>(slots.size()))].place : static_cast<std::uint16_t>(roll(12));
+			std::uint16_t item = 0;
+			for (const CoopShopSlot& candidate : slots) if (candidate.place == slot) item = candidate.item;
+			return one.click(place, slot, item, roll(4) == 0, roll(3) == 0);
+		};
+		TacticalActor& customer = one.state.customer == GetJa2TacticalEntityId(fox) ? fox : ivan;
+		switch (roll(12))
+		{
+			case 0: case 1: outcome = any(CoopShopPlace::Goods, one.goods()); break;
+			case 2: outcome = any(CoopShopPlace::DealersOffer, one.dealersOffer()); break;
+			case 3: case 4: outcome = any(CoopShopPlace::PlayersOffer, one.playersOffer()); break;
+			case 5: case 6:
+			{
+				const int place = roll(2) ? SMALLPOCK1POS + static_cast<int>(roll(4)) : static_cast<int>(roll(NUM_INV_SLOTS));
+				const std::uint16_t item = customer.inventory()[place].exists() ? customer.inventory()[place].usItem : 0;
+				const INVENTORY_IN_SLOT* const held = ShopTableHand();
+				outcome = held ? one.pocket(&PutFromDedicatedCoopShop, place, static_cast<std::uint16_t>(held->sItemIndex), false, false) :
+					one.pocket(&TakeForDedicatedCoopShop, place, item, roll(2) != 0, roll(3) != 0);
+				break;
+			}
+			case 7: case 8: outcome = one.deal(one.state.table); break;
+			case 9:
+				if (one.state.question) outcome = one.answer(one.state.question, roll(4) != 0);
+				else outcome = one.plain(&DepositAtDedicatedCoopShop);
+				break;
+			case 10: outcome = one.customer(roll(2) ? ivan : fox); break;
+			default:
+				if (!roll(6)) EndDedicatedCoopShop("the dice say so");
+				else outcome = one.plain(&QuietDedicatedCoopShop);
+				break;
+		}
+		++(outcome == CoopBookOutcome::Applied ? applied : others);
+		const Totals now = Count();
+		if (now == before) continue;
+		whole = false;
+		for (const auto& [what, count] : before)
+			std::printf("step %d of seed %u: %u was %lld, is %lld\n", step, seed, what, static_cast<long long>(count),
+				static_cast<long long>(now.count(what) ? now.at(what) : 0));
+	}
+	EndDedicatedCoopShop("done");
+	CHECK(whole && Count() == before, "no order loses or makes anything");
+	CHECK(applied > 100 && others > 20, "and all kinds of answers came");
+	std::printf("at random %u: %d done, %d not\n", seed, applied, others);
+	ClearGround();
+	Strip(ivan);
+	Strip(fox);
+}
+}
+
+int main()
+{
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the fixture has its random numbers");
+	GameContext& game = GetGameContext();
+	CHECK(game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning(), "the runtime starts");
+	CHECK(InitializeMemoryManager(), "native allocator starts");
+	// The books are real files: stock reads the balance from them.
+	const std::filesystem::path books = std::filesystem::temp_directory_path() /
+		("ja2-native-coop-shop-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(books / "TEMP");
+	{
+		std::ofstream file(books / "TEMP" / "finances.dat", std::ios::binary);
+		file.write(reinterpret_cast<const char*>(&Balance), sizeof(Balance));
+	}
+	vfs_init::VfsConfig config;
+	auto* profile = new vfs_init::Profile();
+	profile->m_name = L"native-coop-shop-books";
+	profile->m_root = vfs::Path(books.generic_u8string());
+	profile->m_writable = true;
+	auto* location = new vfs_init::Location();
+	location->m_type = L"DIRECTORY";
+	profile->addLocation(location, true);
+	config.addProfile(profile, true);
+	CHECK(vfs_init::initVirtualFileSystem(config, false) && InitializeFileManager(nullptr), "the books are there");
+	if (failures) return 1;
+	DedicatedServerOptions options;
+	options.enabled = true;
+	options.mode = DedicatedServerMode::Coop;
+	InstallDedicatedServerOptions(options);
+
+	GetJa2SoldierRepository().initializeSlots();
+	ResetJa2TacticalActorRosters();
+	ResetJa2TacticalInterruptForNewWorld();
+	ResetJa2TacticalWorldItemDirectory();
+	CHECK(AllocateWorldTileMap(static_cast<std::uint32_t>(WORLD_MAX)), "the map exists");
+	InitRenderParams(0);
+	NotifyJa2TacticalWorldLoaded(1);
+	RestoreJa2TacticalTurnState(ACTIVE | REALTIME, OUR_TEAM, 0);
+	RestoreJa2CampaignClock(3 * 86400, 1 * 86400);
+	gbPlayerNum = OUR_TEAM;
+	is_networked = is_client = is_server = false;
+	gusSelectedSoldier = NOBODY;
+	gGameOptions.ubInventorySystem = INVENTORY_NEW;
+	gGameOptions.fNewTraitSystem = FALSE;
+	gGameExternalOptions.ubStraightSightRange = 14;
+	for (auto& level : gGameExternalOptions.ubBrightnessVisionMod) level = 100;
+	TacticalActorVisibility::initializeRanges();
+	for (int tile = -4; tile <= 4; ++tile)
+		for (int row = -4; row <= 4; ++row) GetMapElement(Middle() + tile + row * WORLD_COLS).ubTerrainID = FLAT_GROUND;
+	for (auto& team : gTacticalStatus.Team) { team.bFirstID = SoldierID{1}; team.bLastID = SoldierID{0}; }
+	gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0};
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{2};
+	gTacticalStatus.Team[CIV_TEAM].bFirstID = SoldierID{200};
+	gTacticalStatus.Team[CIV_TEAM].bLastID = SoldierID{201};
+	MakeItems();
+	gNumTilesPerType[GUNS] = 1;
+	gTileTypeStartIndex[GUNS] = 0;
+	gTileDatabase[0].fType = GUNS;
+	giNumberOfTiles = 1;
+	giNumberOfTileTypes = NUMBEROFTILETYPES;
+	ETRLEObject frames[8]{};
+	SGPVObject video{};
+	video.usNumberOfObjects = 8;
+	video.pETRLEObject = frames;
+	const auto surface = gAnimSurfaceDatabase[0];
+	gAnimSurfaceDatabase[0].hVideoObject = &video;
+	gAnimSurfaceDatabase[0].uiNumDirections = 8;
+	gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
+	gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT;
+	gAnimSurfaceDatabase[0].bProfile = -1;
+
+	gArmsDealersInventory.resize(NUM_ARMS_DEALERS);
+	for (ARMS_DEALER_INFO& dealer : armsDealerInfo) dealer.ubShopKeeperID = NO_PROFILE;
+	armsDealerInfo[FranzShop].ubShopKeeperID = FranzId;
+	armsDealerInfo[FranzShop].ubTypeOfArmsDealer = ARMS_DEALER_BUYS_SELLS;
+	armsDealerInfo[FranzShop].dBuyModifier = 0.7f;
+	armsDealerInfo[FranzShop].dSellModifier = 1.1f;
+	armsDealerInfo[FranzShop].uiFlags = ARMS_DEALER_GIVES_CHANGE | ARMS_DEALER_ACCEPTS_GIFTS;
+	armsDealerInfo[ArnieShop].ubShopKeeperID = ArnieId;
+	armsDealerInfo[ArnieShop].ubTypeOfArmsDealer = ARMS_DEALER_REPAIRS;
+	armsDealerInfo[ArnieShop].dRepairSpeed = 1.0f;
+	armsDealerInfo[ArnieShop].dRepairCost = 0.8f;
+	armsDealerInfo[ArnieShop].uiFlags = ARMS_DEALER_GIVES_CHANGE | ARMS_DEALER_HAS_NO_INVENTORY;
+	LaptopSaveInfo.iCurrentBalance = Balance;
+
+	TacticalActor& ivan = Person(0, IvanId, Middle(), OUR_TEAM);
+	TacticalActor& fox = Person(1, FoxId, Middle() + 2, OUR_TEAM);
+	TacticalActor& guest = Person(2, GuestId, Middle() + 2 * WORLD_COLS, OUR_TEAM);
+	TacticalActor& franz = Person(200, FranzId, Middle() - 2, CIV_TEAM);
+	(void)Person(201, ArnieId, Middle() - 2 * WORLD_COLS, CIV_TEAM);
+	Player one{1}, two{2};
+	one.view.mercs = {GetJa2TacticalEntityId(ivan), GetJa2TacticalEntityId(fox)};
+	two.view.mercs = {GetJa2TacticalEntityId(guest)};
+	HostDedicatedCoopShops();
+	CHECK(CanTradeAtShopTable(ivan, FranzShop, NOBODY) && CanTradeAtShopTable(ivan, ArnieShop, NOBODY), "the merc stands at the counter");
+	if (failures) return 1;
+
+	std::puts("buying and selling");
+	BuyAndSell(one, two, ivan, fox);
+	// The first deals changed the account; the later ones only compare.
+	std::puts("dropping out");
+	DropOut(one, two, ivan);
+	std::puts("gifts");
+	Gifts(one, two, ivan, guest, franz);
+	std::puts("repair");
+	Repair(one, two, ivan);
+	std::puts("goodbye");
+	Goodbye(one, two, ivan);
+	std::puts("at random");
+	for (const unsigned seed : {3u, 5u, 8u}) AtRandom(one, two, ivan, fox, seed);
+	UnhostDedicatedCoopShops();
+	CHECK(!ShopTableOnly(), "without the server stock has its screen again");
+
+	for (TacticalActor* merc : {&ivan, &fox, &guest}) Strip(*merc);
+	ClearGround();
+	gAnimSurfaceDatabase[0] = surface;
+	ReleaseWorldTileMap();
+	vfs::CVirtualFileSystem::shutdownVFS();
+	std::error_code ignored;
+	std::filesystem::remove_all(books, ignored);
+	std::puts(failures ? "native co-op shop: FAIL" : "native co-op shop: PASS");
+	return failures ? 1 : 0;
+}

@@ -14,6 +14,7 @@
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopRoutes.h"
+#include "DedicatedCoopShop.h"
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
@@ -41,6 +42,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopRoutes},
 		{CoopSession::CoopBookChapter::Routes, 100, &WriteDedicatedCoopTownsMilitia},
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
+		{CoopSession::CoopBookChapter::Shop, 0, &WriteDedicatedCoopShop},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
 	};
@@ -77,6 +79,16 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Boxes), &SizeDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Click), &ClickDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Take), &TakeForDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Put), &PutFromDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Deal), &DealAtDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Answer), &AnswerDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Quiet), &QuietDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Leave), &LeaveDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Customer), &ChangeDedicatedCoopShopCustomer},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Deposit), &DepositAtDedicatedCoopShop},
 	};
 	return rows;
 }

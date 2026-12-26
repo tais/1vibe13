@@ -73,6 +73,7 @@
 	#include "Interactive Tiles.h"
 	#include "SaveLoadMap.h"
 	#include "ShopKeeper Interface.h"
+	#include "ShopHost.h"
 	#include "Arms Dealer Init.h"
 	#include "Soldier Add.h"
 	#include "Sound Control.h"
@@ -5745,6 +5746,21 @@ bool DedicatedCoopGiveReturnsToGiver() noexcept
 	return options.enabled && options.mode == DedicatedServerMode::Coop;
 }
 
+// A gift to a dealer that led to their shop or to a talk. What is left of it has no item
+// cursor to go to in co-op: it is the giver's again, and both are free for something else.
+static void EndDedicatedCoopDealerGift( TacticalActor& giver, TacticalActor& dealer )
+{
+	if ( !DedicatedCoopGiveReturnsToGiver() )
+		return;
+	if ( gTempObject.exists() && !AutoPlaceObject( &giver, &gTempObject, FALSE ) )
+		AddItemToPool( giver.position().gridNo(), &gTempObject, 1, giver.position().level(), 0, -1 );
+	gTempObject.initialize();
+	giver.status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+	dealer.status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+	if ( giver.pendingAction().action() == MERC_GIVEITEM )
+		giver.pendingAction().clearAction();
+}
+
 void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 {
 	if (!pSoldier)
@@ -5830,6 +5846,7 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 
 			if ( NPCHasUnusedRecordWithGivenApproach( pTSoldier->identity().profile(), APPROACH_BUYSELL ) )
 			{
+				EndDedicatedCoopDealerGift( *pSoldier, *pTSoldier );
 				TriggerNPCWithGivenApproach( pTSoldier->identity().profile(), APPROACH_BUYSELL, TRUE );
 				return;
 			}
@@ -5843,9 +5860,16 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 			else if ( !NPCWillingToAcceptItem( pTSoldier->identity().profile(), pSoldier->identity().profile(), &gTempObject ) )
 			{
 
-				// No shop on a co-op server: the merc keeps the item.
-				if ( RefuseDedicatedCoopScreen( SHOPKEEPER_SCREEN ) )
+				// A co-op server opens no screen: the item goes onto the dealer's table there.
+				// Not gTempObject itself: laying out the goods makes use of that.
+				if ( ShopTableOnly() )
+				{
+					OBJECTTYPE gift( gTempObject );
+					(void)ShopTableHostGets( *pSoldier, *pTSoldier, gift );
+					gTempObject = gift;
+					EndDedicatedCoopDealerGift( *pSoldier, *pTSoldier );
 					return;
+				}
 
 				//Enter the shopkeeper interface
 				EnterShopKeeperInterfaceScreen( pTSoldier->identity().profile() );

@@ -21,8 +21,12 @@
 // others hold 32 slots each at fixed numbers, so that a click sends again only what it
 // changed. A slot left out is empty.
 //
-// Every order begins with the number of the shop it was given in, and names the item the
-// player saw: a click on something that is gone by now does nothing.
+// Every order begins with the number of the shop it was given in (u32), and names what the
+// player saw: a click on something that is gone by now does nothing. After it come
+//   Boxes: the boxes of the dealer's and of the player's offer (u8, u8);
+//   Click: CoopShopClick;  Take, Put: CoopShopPocket;
+//   Deal: CoopShopState::table (u32);  Answer: the question (u32) and yes or no (flag);
+//   Customer: the merc (u16, u32);  Quiet, Leave, Deposit: nothing.
 namespace CoopSession
 {
 inline constexpr std::uint8_t CoopShopStatePage = 0;
@@ -66,6 +70,7 @@ struct CoopShopState
 	TacticalEntityId trader{}, customer{};
 	// This player's own shop. Else only the fields above are filled.
 	bool mine = false;
+	std::uint32_t table = 0; // goes up with every change of what lies there; a deal names it
 	bool leaving = false;    // the dealer says goodbye
 	bool handFromDealer = false;
 	std::uint32_t dealersCash = 0;
@@ -124,6 +129,7 @@ inline void WriteCoopShopState(CoopBookWriter& page, const CoopShopState& state)
 	page.u16(state.customer.slot); page.u32(state.customer.incarnation);
 	page.flag(state.mine);
 	if (!state.mine) return;
+	page.u32(state.table);
 	page.flag(state.leaving);
 	page.flag(state.handFromDealer);
 	page.u32(state.dealersCash);
@@ -155,6 +161,7 @@ inline bool ReadCoopShopState(const std::vector<std::uint8_t>& bytes, CoopShopSt
 	}
 	if (state.mine)
 	{
+		state.table = read.u32();
 		state.leaving = read.flag();
 		state.handFromDealer = read.flag();
 		state.dealersCash = read.u32();

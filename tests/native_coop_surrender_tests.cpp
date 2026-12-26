@@ -639,8 +639,7 @@ int TestNativePrompts()
 		"single player opens every screen");
 	DedicatedServerOptions coop; coop.enabled = true; coop.mode = DedicatedServerMode::Coop;
 	InstallDedicatedServerOptions(coop);
-	CHECK(RefuseDedicatedCoopScreen(SHOPKEEPER_SCREEN) && toldOnce(L"Trading is not possible in co-op yet."),
-		"a dealer's shop stays closed and both players read why");
+	CHECK(RefuseDedicatedCoopScreen(SHOPKEEPER_SCREEN) && told.empty(), "the server has no trade screen of its own");
 	const UINT32 before = GetWorldTotalSeconds();
 	CHECK(RefuseDedicatedCoopScreen(SEX_SCREEN) && GetWorldTotalSeconds() >= before + 5 * 60 && GetWorldTotalSeconds() < before + 25 * 60,
 		"the scene is skipped and its time passes");
@@ -799,15 +798,18 @@ int TestSpeech()
 	SpokenLineStarted(DIALOGUE_SHOPKEEPER_UI, 4, 57, nullptr, L"What do you want?", 900);
 	SpokenLineStarted(DIALOGUE_CONTACTPAGE_UI, 4, 22, nullptr, L"This is me.", 900);
 	one.look();
-	CHECK(one.head().newest == 1, "the shop and the laptop have pages of their own");
+	CHECK(one.head().newest == 2 && one.line(2).kind == CoopSession::CoopLineKind::Shop && one.line(2).text == L"\"What do you want?\"",
+		"a dealer's words go to whoever trades; the laptop has pages of its own");
+	CHECK(one.end(2) == CoopSession::CoopBookOutcome::Applied, "nobody trades here, so nobody hurries the dealer");
+	SpokenLineEnded(4, FALSE);
 	SpokenBoxShown(&person, L"\"Good day.\"", 2000, 30);
 	one.look();
-	line = one.line(2);
+	line = one.line(3);
 	CHECK(line.kind == CoopSession::CoopLineKind::Box && line.speaker == personId && line.text == L"\"Good day.\"" &&
 		line.grid == person.position().gridNo() && line.raise == 30, "a box stands over whoever says it");
 	SpokenBoxEnded(FALSE);
 	one.look();
-	CHECK(!one.head().cut(2), "a box that ran out was not broken off");
+	CHECK(!one.head().cut(3), "a box that ran out was not broken off");
 
 	// Stock's mute button.
 	CHECK(one.mute(mercId, true) == CoopSession::CoopBookOutcome::Refused && !(merc.status().flags() & SOLDIER_MUTE),

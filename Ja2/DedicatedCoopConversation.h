@@ -40,6 +40,9 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 void NoteDedicatedCoopConversationRequest(const CoopSession::PeerIdentity& peer,
 	TacticalEntityId merc, TacticalEntityId npc) noexcept;
 CoopSession::PeerIdentity TakeDedicatedCoopConversationRequest(TacticalEntityId merc, TacticalEntityId npc) noexcept;
+// The merc who last asked for this person and got no panel: a merchant without a name
+// opens the shop at once. Nobody when it was somebody else they asked for.
+TacticalEntityId DedicatedCoopTalkRequester(TacticalEntityId npc) noexcept;
 
 // The conversation the runtime last published, for validating answers.
 struct DedicatedCoopConversationState

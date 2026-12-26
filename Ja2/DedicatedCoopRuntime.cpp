@@ -49,6 +49,7 @@
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopShop.h"
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -1523,6 +1524,30 @@ struct DedicatedCoopRuntime::Impl
 		}
 	}
 
+	// The dealer talks, and the shop closes when its customer, their player or the sector goes.
+	bool serveShop() noexcept
+	{
+		if (nativeFramesHeld() || tactical == nullptr) return true;
+		try
+		{
+			const DedicatedCoopSquadHostLease lease(tactical->host);
+			std::vector<CoopSession::CoopBookView> players;
+			if (DedicatedCoopShopOpen())
+			{
+				std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+				const std::size_t count = tactical->server.campaignReadyPeers(ready);
+				for (std::size_t i = 0; i < count; ++i) players.push_back(bookView(ready[i]));
+			}
+			ServeDedicatedCoopShop(players, IsJa2TacticalWorldLoaded() && !returnToMapRequested);
+			return true;
+		}
+		catch (...)
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "shop", "the open shop could not go on");
+			return false;
+		}
+	}
+
 	bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept
 	{
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
@@ -2867,6 +2892,7 @@ struct DedicatedCoopRuntime::Impl
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			BindDedicatedCoopBattleEvents();
 			BindDedicatedCoopSpeech();
+			HostDedicatedCoopShops();
 			admissionConfigured = true;
 		}
 
@@ -3279,6 +3305,7 @@ struct DedicatedCoopRuntime::Impl
 
 	bool beginWorldDrain() noexcept
 	{
+		EndDedicatedCoopShop("the sector is left");
 		if (tactical == nullptr || !tactical->server.worldActive()) return true;
 		if (worldDraining) return true;
 		const bool tacticalMissionActive =
@@ -3310,6 +3337,7 @@ struct DedicatedCoopRuntime::Impl
 
 	bool stopAdmissionForPostCombatReturn() noexcept
 	{
+		EndDedicatedCoopShop("the sector is left");
 		if (tactical == nullptr || !tactical->server.worldActive())
 		{
 			fail(DedicatedCoopRuntimeError::MissionReturnFailed,
@@ -4622,6 +4650,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		std::printf("[dedicated] a gift ended halfway\n");
 		std::fflush(stdout);
 	}
+	if (!impl_->serveShop()) return;
 	if (const char* failure = impl_->nativeAttack.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "tactical.attack", failure);
@@ -5403,6 +5432,8 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 		return false;
 	}
 	if (!impl_ || !impl_->campaignEntered || impl_->fatal) return !failed();
+	// What lies on a dealer's table is in nobody's pocket and in no save.
+	EndDedicatedCoopShop("the server stops");
 	if (!impl_->stopAdmissionAndReconcile(100)) return false;
 	const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();
 	if (impl_->tactical != nullptr && impl_->tactical->server.active())
@@ -5481,6 +5512,7 @@ void DedicatedCoopRuntime::close() noexcept
 	BindDedicatedCoopMercOwners(nullptr);
 	UnbindDedicatedCoopBattleEvents();
 	UnbindDedicatedCoopSpeech();
+	UnhostDedicatedCoopShops();
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);

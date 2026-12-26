@@ -4955,10 +4955,9 @@ Installed evidence:
   campaign's clock stands still fails the run by name (`campaign.native-prompt
   ... keeps coming back`). A box dropped because another is open is also named.
 - Stock screens only a person could leave do not open on the server
-  (`RefuseDedicatedCoopScreen`): a dealer's shop ("Trading is not possible in
-  co-op yet."), the brothel's scene (its time passes), a script's picture, the
-  options and the save screen. Before, a talk that ended in the shop left the
-  server there for good.
+  (`RefuseDedicatedCoopScreen`): the brothel's scene (its time passes), a
+  script's picture, the options and the save screen. A dealer's shop needs no
+  screen on the server either: it keeps the table itself (see "Shops").
 - Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
   text", so a playtest log shows every decision the server took.
 

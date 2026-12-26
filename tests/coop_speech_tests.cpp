@@ -189,6 +189,11 @@ void WhoEndsALine()
 	CHECK(ledger.skip(panel, one, true, {one, two}), "whoever talks there does");
 	ledger.over(false);
 
+	const std::uint32_t dealer = ledger.say(Line(CoopLineKind::Shop));
+	CHECK(dealer && !ledger.skip(dealer, two, false, {one, two}), "nobody hurries a dealer from outside their shop");
+	CHECK(ledger.skip(dealer, one, true, {one, two}), "the customer does");
+	ledger.over(false);
+
 	const std::uint32_t last = ledger.say(Line());
 	CHECK(ledger.skip(last, two, false, {two}), "a player alone needs nobody else");
 	// The speaker falls in the middle of the line.
@@ -305,6 +310,31 @@ void BoxesAndCrowds()
 	CHECK(client.ear.talking().number == 9, "the oldest are left out");
 }
 
+void DealersTalk()
+{
+	CoopSpeechLedger server;
+	CoopSpeechEar customer, other;
+	const auto look = [&](CoopSpeechEar& ear, bool trades) {
+		const CoopSpeechHead head = server.head();
+		ear.head(&head);
+		for (const auto& page : server.pages())
+		{
+			CoopSpokenLine line;
+			if (!page.empty() && ReadCoopSpokenLine(page, line)) (void)ear.take(line, trades);
+		}
+	};
+	look(customer, true);
+	look(other, false);
+	(void)server.say(Line(CoopLineKind::Shop));
+	(void)server.say(Line());
+	look(customer, true);
+	look(other, false);
+	CHECK(customer.waiting() == 2, "the customer hears the dealer");
+	CHECK(other.waiting() == 1 && other.next() && other.talking().kind == CoopLineKind::Merc, "nobody outside the shop does");
+	look(other, true);
+	CHECK(!other.waiting(), "nor later, when they trade themselves");
+}
+
 void FacesMove()
 {
 	std::minstd_rand dice{7};
@@ -385,6 +415,7 @@ int main()
 	WhoEndsALine();
 	WhatAClientPlays();
 	BoxesAndCrowds();
+	DealersTalk();
 	FacesMove();
 	VoicesHaveALength();
 	if (!failures) std::printf("co-op speech: all checks passed\n");

@@ -79,14 +79,14 @@ void State()
 {
 	CoopShopState state;
 	state.shop = 7; state.dealer = 12; state.trader = {40, 3}; state.customer = {2, 11};
-	state.mine = true; state.leaving = true; state.handFromDealer = true;
+	state.mine = true; state.table = 41; state.leaving = true; state.handFromDealer = true;
 	state.dealersCash = 15000; state.money = -250; state.intel = 12; state.deals = 3; state.noRoom = 4;
 	state.question = 5; state.asks = 8; state.amount = 900; state.goods = 77; state.dealersBoxes = 12; state.playersBoxes = 120;
 	CoopBookWriter page;
 	WriteCoopShopState(page, state);
 	CoopShopState read;
 	CHECK(ReadCoopShopState(page.bytes(), read) && read.shop == 7 && read.dealer == 12 && read.trader == state.trader &&
-		read.customer == state.customer && read.mine && read.leaving && read.handFromDealer && read.dealersCash == 15000 &&
+		read.customer == state.customer && read.mine && read.table == 41 && read.leaving && read.handFromDealer && read.dealersCash == 15000 &&
 		read.money == -250 && read.intel == 12 && read.deals == 3 && read.noRoom == 4 && read.question == 5 && read.asks == 8 &&
 		read.amount == 900 && read.goods == 77 && read.dealersBoxes == 12 && read.playersBoxes == 120,
 		"the state of a shop comes out as it went in");

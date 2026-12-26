@@ -33,6 +33,11 @@
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInventoryUiLegacy.h"
+#include "TacticalWorldAdapter.h"
+#include "Font Control.h"
+#include "message.h"
+#include "Overhead.h"
+#include "Text.h"
 #include "Town Militia.h"
 #include "Weapons.h"
 #include "World Items.h"
@@ -162,7 +167,7 @@ namespace
 		~HandsBefore( )
 		{
 			for ( UINT8 slot = 0; slot <= SECONDHANDPOS; ++slot )
-				if ( ItemIn( slot ) != items_[ slot ] )
+				if ( IsJa2TacticalWorldLoaded( ) && ItemIn( slot ) != items_[ slot ] )
 					HandleTacticalEffectsOfEquipmentChange( &merc_, slot, items_[ slot ], ItemIn( slot ) );
 		}
 
@@ -372,9 +377,10 @@ namespace
 
 	bool CanTakeBack( TacticalActor* merc )
 	{
-		return merc && merc->roster( ).active( ) && merc->roster( ).inSector( ) && merc->vitals( ).health( ) > 0 &&
+		// Once the sector is gone everybody still has their pockets.
+		return merc && merc->roster( ).active( ) && merc->vitals( ).health( ) > 0 &&
 			!( merc->status( ).flags( ) & SOLDIER_VEHICLE ) && !AM_A_ROBOT( merc ) &&
-			!TileIsOutOfBounds( merc->position( ).gridNo( ) );
+			( !IsJa2TacticalWorldLoaded( ) || ( merc->roster( ).inSector( ) && !TileIsOutOfBounds( merc->position( ).gridNo( ) ) ) );
 	}
 
 	void GiveTo( INVENTORY_IN_SLOT& slot, TacticalActor* merc )
@@ -409,7 +415,7 @@ namespace
 		}
 		GiveTo( slot, OwnerOf( slot ) );
 		GiveTo( slot, customer );
-		if ( slot.ItemObject.exists( ) && !TileIsOutOfBounds( sGridNo ) )
+		if ( slot.ItemObject.exists( ) && IsJa2TacticalWorldLoaded( ) && !TileIsOutOfBounds( sGridNo ) )
 			ShopkeeperAddItemToPool( sGridNo, &slot.ItemObject, VISIBLE, bLevel, 0, 0 );
 		slot.initialize( );
 	}
@@ -419,6 +425,34 @@ bool ShopTableIsOpen( ) noexcept { return gfTableOpen; }
 UINT32 ShopTableRevision( ) noexcept { return guiTableRevision; }
 bool ShopTableLeaving( ) noexcept { return gfTableOpen && gfUserHasRequestedToLeave; }
 bool ShopTableHandFromDealer( ) noexcept { return gfHandFromDealer; }
+bool ShopTableWaitsForAnswer( ) noexcept { return gfTableOpen && gfPerformTransactionInProgress; }
+
+void SayShopTableRefusal( ShopTableRefusal why )
+{
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, szNonProfileMerchantText[ (int)why ] );
+}
+
+TacticalActor* FindShopTableTrader( INT8 bArmsDealer, SoldierID usTrader )
+{
+	if ( bArmsDealer < 0 || bArmsDealer >= NUM_ARMS_DEALERS ) return NULL;
+	const UINT8 profile = armsDealerInfo[ bArmsDealer ].ubShopKeeperID;
+	TacticalActor* const trader = usTrader != NOBODY ? GetJa2SoldierRepository( ).resolve( usTrader.i ) :
+		profile < NUM_PROFILES ? FindSoldierByProfileID( profile, FALSE ) : NULL;
+	return trader && trader->roster( ).active( ) && trader->roster( ).inSector( ) ? trader : NULL;
+}
+
+bool CanTradeAtShopTable( TacticalActor& merc, INT8 bArmsDealer, SoldierID usTrader )
+{
+	if ( !FindShopTableTrader( bArmsDealer, usTrader ) ) return false;
+	const INT8 dealer = gbSelectedArmsDealerID;
+	const SoldierID trader = gusIDOfCivTrader;
+	gbSelectedArmsDealerID = bArmsDealer;
+	gusIDOfCivTrader = usTrader;
+	const bool can = CanMercInteractWithSelectedShopkeeper( &merc ) != FALSE;
+	gbSelectedArmsDealerID = dealer;
+	gusIDOfCivTrader = trader;
+	return can;
+}
 
 bool OpenShopTable( INT8 bArmsDealer, SoldierID usTrader, TacticalActor& customer )
 {
