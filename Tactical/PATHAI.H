@@ -216,6 +216,22 @@ INT32 PlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 b
 // Stock's move cursor cost for a preview: PlotPath inside a probe scope that
 // restores every path global it borrows. False when there is no path.
 bool PreviewPlotPathCost(TacticalActor& actor, INT32 destination, UINT16 movementMode, INT16& apCost) noexcept;
+// One tile of the path stock's move cursor plots: the FOOTPRINTS pictures of the foot
+// that enters it (1 to 8) and the one that leaves it (9 to 16), and which of the five
+// colours: 0 crawl, 1 swat, 2 walk, 3 run, 4 too far, and always 4 outside a turn.
+struct PlottedFootstep
+{
+	INT32 grid = -1;
+	UINT8 entering = 1;
+	UINT8 leaving = 9;
+	UINT8 colour = 0;
+};
+// Puts one plotted step into the world, and takes all steps of a tile out again.
+void DrawPlottedFootstep(const PlottedFootstep& step, INT8 bLevel);
+void ErasePlottedFootsteps(INT32 sGridNo);
+// Those footprints for a preview: the world and the path the UI shows stay as they are.
+bool PreviewPlotPathSteps(TacticalActor& actor, INT32 destination, UINT16 movementMode,
+	std::vector<PlottedFootstep>& steps) noexcept;
 // Stock's talk walk-up spot (HandleTalkInit): the sweet spot within `radius` of
 // the NPC the merc walks to before talking, found inside a probe scope (no
 // campaign random, every path global restored). NOWHERE when he can't get there.
@@ -233,7 +249,7 @@ bool FindItemPickupAction(TacticalActor& merc, INT32 poolGrid, INT32& actionGrid
 // inside a probe scope: the tile the merc strikes from, the tile and direction
 // it strikes. NOWHERE when there is no such tile or no path to it.
 INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UINT8& direction,
-	INT32& strikeGrid, INT16& apCost) noexcept;
+	INT32& strikeGrid, INT16& apCost, INT16 aimTime = 0) noexcept;
 // Stock's first-aid walk-up (HandleItem's medkit branch): the tile the medic
 // treats from (FindAdjacentGridEx forced to the person: the four straight
 // neighbours), the direction it then faces and the tile it treats, and the
@@ -242,6 +258,16 @@ INT32 FindMeleeActionGrid(TacticalActor& merc, INT32 targetGrid, bool blade, UIN
 // the turn stock's first-aid cursor adds there (CalculateActionTurningCost).
 INT32 FindFirstAidActionGrid(TacticalActor& medic, INT32 patientGrid, UINT8& direction, INT32& treatedGrid,
 	INT16& walkCost, INT16* turnCost = nullptr) noexcept;
+// How stock's HandleItem looks for the tile an item in hand is used from: on
+// the tile itself (a bomb), beside it (building), beside the person or the thing
+// there (most items), or at a door. A blade has FindMeleeActionGrid.
+enum class HandItemReach : UINT8 { OntoTile, Beside, BesidePerson, Door };
+// That tile, the direction the merc then faces, the tile the item is used on
+// (the person's own) and the walk's cost, found inside a probe scope. A vehicle
+// is served from any tile that touches it, else from stock's sweet spot beside
+// it. NOWHERE when there is no such tile or no path to it.
+INT32 FindHandItemActionGrid(TacticalActor& merc, INT32 targetGrid, HandItemReach reach, TacticalActor* vehicle,
+	UINT8& direction, INT32& usedGrid, INT16& walkCost) noexcept;
 INT32 UIPlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 INT32 EstimatePlotPath( TacticalActor *pSold, INT32 sDestGridNo, INT8 bCopyRoute, INT8 bPlot, INT8 bStayOn, UINT16 usMovementMode, INT8 bStealth, INT8 bReverse , INT16 sAPBudget);
 

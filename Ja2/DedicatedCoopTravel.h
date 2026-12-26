@@ -4,6 +4,7 @@
 #include <Engine/Adapters/JA2/StrategicGroup.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 struct GROUP;
@@ -39,6 +40,9 @@ struct DedicatedCoopTravelPlan
 	// The squad is on the road already: it goes on to sectors[1], and the way from
 	// there on is new.
 	bool onTheRoad = false;
+	// A route only: the squad walks back first. sectors[0] is where it was going,
+	// sectors[1] the sector it left.
+	bool turnsBack = false;
 };
 
 // The vehicle whose group this is, when it drives on the ground; -1 for a squad on foot,
@@ -51,8 +55,18 @@ std::int32_t DedicatedCoopRoadVehicleOf(const GROUP& group) noexcept;
 // Native terrain/weight/trait/quest/fatigue rules remain authoritative. Does not
 // grant peer authority, reserve a route, create events or initiate movement.
 // Every failure leaves output unchanged; callers must revalidate before commit.
+// `later` plans the squad's way from another sector on, for the next part of a route:
+// only the squad's going there is not looked at, so its present way does not matter.
 DedicatedCoopTravelPlanningResult PlanDedicatedCoopTravel(StrategicGroupId group,
-	std::uint8_t destinationX, std::uint8_t destinationY, DedicatedCoopTravelPlan& output) noexcept;
+	std::uint8_t destinationX, std::uint8_t destinationY, DedicatedCoopTravelPlan& output,
+	const DedicatedCoopTravelSector* later = nullptr) noexcept;
+
+// The same for a whole route, sector by sector from the one the squad stands in or
+// left last (each next to the one before). None = no route any more. As stock's
+// RebuildWayPointsForGroupPath: a squad on the road that does not go on to its next
+// sector walks back to the one it left first, and nobody can be refused that.
+DedicatedCoopTravelPlanningResult PlanDedicatedCoopRoute(StrategicGroupId group,
+	const DedicatedCoopTravelSector* steps, std::size_t count, DedicatedCoopTravelPlan& output) noexcept;
 
 // Longest route a single travel order may name (origin included).
 inline constexpr std::uint16_t MaximumDedicatedCoopTravelSectors = 64;
@@ -80,4 +94,8 @@ struct DedicatedCoopTravelStartResult
 // Success schedules the normal native arrival callback, without advancing time.
 DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId group,
 	std::uint8_t destinationX, std::uint8_t destinationY) noexcept;
+// The same for a whole route (PlanDedicatedCoopRoute). A squad that turns back in the
+// minute it left stands in its sector again at once, as in stock.
+DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId group,
+	const DedicatedCoopTravelSector* steps, std::size_t count) noexcept;
 #endif

@@ -171,7 +171,9 @@ int OnTheRoad()
 	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::MercUnavailable, "nor who works for the rebels");
 	first.assignment().current() = ASSIGNMENT_MINIEVENT; first.assignment().miniEventHoursRemaining() = 3;
 	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::MercUnavailable, "or is off on their own");
+	CHECK(DedicatedCoopMayRide(first) == CoopVehicleRefusal::MercUnavailable, "their menu has no such line then");
 	first.assignment().miniEventHoursRemaining() = 0; first.assignment().current() = FIRST_SQUAD;
+	CHECK(DedicatedCoopMayRide(first) == CoopVehicleRefusal::None, "now it has");
 	first.deployment().setSector(10, 1, 0);
 	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::OutOfReach, "nor from the next sector");
 	first.deployment().setSector(9, 1, 0);
@@ -549,8 +551,7 @@ int Questions()
 	auto& merc = Merc(0, FIRST_SQUAD, 14, 2);
 	const auto id = GetJa2TacticalEntityId(merc);
 	CHECK(!AskDedicatedCoopAboutPassengers() && !AskDedicatedCoopAboutHelicopterRepair(), "a single player gets stock's boxes");
-	NoteDedicatedCoopExternalSpeech(SKYRIDER, 1);
-	CHECK(DedicatedCoopVehicleSayings().empty() && !DedicatedCoopVehicleQuestion().number, "and nothing is written down");
+	CHECK(!DedicatedCoopVehicleQuestion().number, "and nobody else is asked");
 	DedicatedServerOptions options;
 	options.enabled = true; options.mode = DedicatedServerMode::Coop;
 	InstallDedicatedServerOptions(options);
@@ -593,16 +594,6 @@ int Questions()
 	gubHelicopterHitsTaken = 0;
 	ServeDedicatedCoopVehicles();
 	CHECK(!DedicatedCoopVehicleQuestion().number && !gubHelicopterHoursToRepair, "nothing is broken any more");
-
-	NoteDedicatedCoopExternalSpeech(SKYRIDER, 27);
-	NoteDedicatedCoopExternalSpeech(WALDO, 22);
-	const auto said = DedicatedCoopVehicleSayings();
-	CHECK(said.size() == 2 && said[0].profile == SKYRIDER && said[0].quote == 27 && said[1].profile == WALDO && said[1].number == said[0].number + 1 &&
-		said[0].name == gMercProfiles[SKYRIDER].zNickname && said[1].voice == gMercProfiles[WALDO].usVoiceIndex,
-		"what they say is kept for the players");
-	for (unsigned line = 0; line < 20; ++line) NoteDedicatedCoopExternalSpeech(SKYRIDER, line);
-	CHECK(DedicatedCoopVehicleSayings().size() == CoopSession::MaximumCoopVehicleSayings &&
-		CoopSession::ValidCoopVehicleSayings(DedicatedCoopVehicleSayings()), "a long talk keeps its newest lines");
 	return 0;
 }
 }

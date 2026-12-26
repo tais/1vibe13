@@ -1,5 +1,8 @@
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 
+#include "CoopClientAtmosphere.h"
+#include "CoopClientBattleEvents.h"
+#include "CoopSectorTiles.h"
 #include "Render Fun.h"
 #include "TileDat.h"
 #include "environment.h"
@@ -18,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <iterator>
 #include <limits>
 
 namespace
@@ -402,6 +404,8 @@ Result ReplayGeometry(const FullEngineCoopClientPresentationMapPlan& plan,
 		}
 		if (cursor != entries.offset + entries.size)
 			return Result::InvalidPlan;
+		// Stock's bar has the tile pictures up to 35 percent.
+		CoopClientSectorLoadStep(35, 44 + 9 * static_cast<unsigned>(layer));
 	}
 
 	const Span& rooms = plan.section(Section::Rooms);
@@ -499,6 +503,8 @@ void FullEngineCoopClientPresentationStaticGeometry::rollback() noexcept
 	loaded_ = false;
 	structuresLeftOut_ = 0;
 	lamps_ = {};
+	mineFlags_.clear();
+	sectorPicture_.forget();
 }
 
 void FullEngineCoopClientPresentationStaticGeometry::teardown() noexcept
@@ -600,6 +606,7 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 	}
 
 	loaded_ = true;
+	CoopClientSectorLoadStep(35, 100);
 	return Result::Success;
 }
 
@@ -633,6 +640,50 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLamps(
 	return drawLamps() ? Result::Success : Result::RendererInitializationFailure;
 }
 
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeMineFlags(
+	const CoopSession::CoopMineFlags& flags) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	const auto columns = static_cast<std::uint16_t>(WORLD_COLS);
+	bool changed = false;
+	try
+	{
+		mineFlags_.reserve(mineFlags_.size() + flags.count);
+		for (std::size_t index = 0; index < mineFlags_.size();)
+		{
+			if (CoopSession::CoopMineFlagAt(flags, mineFlags_[index], columns))
+			{
+				++index;
+				continue;
+			}
+			RemoveStructForStaticPresentation(mineFlags_[index], BLUEFLAG_GRAPHIC);
+			mineFlags_[index] = mineFlags_.back();
+			mineFlags_.pop_back();
+			changed = true;
+		}
+		for (std::size_t index = 0; index < flags.count; ++index)
+		{
+			const CoopSession::CoopMineFlag& flag = flags.flags[index];
+			const std::int32_t grid = static_cast<std::int32_t>(flag.row) * WORLD_COLS + flag.column;
+			if (flag.column >= WORLD_COLS || flag.row >= WORLD_ROWS || TileIsOutOfBounds(grid) ||
+				std::find(mineFlags_.begin(), mineFlags_.end(), grid) != mineFlags_.end()) continue;
+			// Stock's AddBlueFlag. Where something else stands in the way the
+			// authority's own flag did not come up either.
+			LEVELNODE* const node = AddStructToTailForStaticPresentation(grid, BLUEFLAG_GRAPHIC);
+			if (node == nullptr) continue;
+			node->uiFlags |= LEVELNODE_SHOW_THROUGH;
+			mineFlags_.push_back(grid);
+			changed = true;
+		}
+	}
+	catch (...) { return Result::LayerInsertionFailure; }
+	if (changed) SetRenderFlags(RENDER_FLAG_FULL);
+	return Result::Success;
+}
+
 bool FullEngineCoopClientPresentationStaticGeometry::drawLamps() const noexcept
 {
 	// Only the game's own thread draws, and this is too much for a small stack.
@@ -647,19 +698,22 @@ bool FullEngineCoopClientPresentationStaticGeometry::drawLamps() const noexcept
 	return LightDrawAllForStaticPresentation(lights.data(), static_cast<UINT32>(count)) != FALSE;
 }
 
-namespace
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeSectorPicture(
+	const CoopSession::CoopSectorPicture& picture,
+	const std::vector<TacticalDoorSnapshot>& doors) noexcept
 {
-// Stock keeps a door's two pictures in two lists. gOpenDoorList has the closed
-// doors, the ones to open, and gClosedDoorList the open ones. A picture that is
-// in neither list has no other.
-UINT16 DoorPicture(UINT16 picture, bool open) noexcept
-{
-	const auto& from = open ? gOpenDoorList : gClosedDoorList;
-	const auto& to = open ? gClosedDoorList : gOpenDoorList;
-	for (std::size_t index = 0; index < std::size(from) && from[index] != -1; ++index)
-		if (picture == static_cast<UINT16>(from[index])) return static_cast<UINT16>(to[index]);
-	return picture;
-}
+	using Changed = FullEngineCoopClientPresentationSectorPicture::Changed;
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	if (sectorPicture_.draw(picture) != Changed::Walls) return Result::Success;
+	// Doors and crates that were put back stand shut, and light falls through
+	// where a wall stood.
+	const Result shown = synchronizeDoors(doors);
+	if (shown != Result::Success) return shown;
+	return LightSetBaseLevelForStaticPresentation(ubAmbientLightLevel) && drawLamps() ?
+		Result::Success : Result::RendererInitializationFailure;
 }
 
 FullEngineCoopClientPresentationStaticGeometryResult
@@ -672,21 +726,35 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors(
 	for (const TacticalDoorSnapshot& door : doors)
 	{
 		if (TileIsOutOfBounds(door.baseGrid)) continue;
-		STRUCTURE* piece = FindStructure(door.baseGrid, door.container ? STRUCTURE_OPENABLE : STRUCTURE_ANYDOOR);
-		if (door.container ? !IsWorkingContainer(piece) :
+		STRUCTURE* piece = FindStructure(door.baseGrid, door.furniture() ? STRUCTURE_OPENABLE : STRUCTURE_ANYDOOR);
+		if (door.container ? !IsWorkingContainer(piece) : door.wallSwitch ? !IsWorkingSwitch(piece) :
 			piece == nullptr || FindBaseStructure(piece) != piece || piece->pDBStructureRef == nullptr ||
 			piece->pDBStructureRef->pDBStructure == nullptr) continue;
-		if (((piece->fFlags & STRUCTURE_OPEN) != 0) != door.open)
+		if ((StructureStandsOpen(piece) != FALSE) != door.open)
 		{
-			if (!door.container && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			if (!door.furniture() && piece->pDBStructureRef->pDBStructure->bPartnerDelta == NO_PARTNER_STRUCTURE) continue;
+			DB_STRUCTURE_REF* const was = piece->pDBStructureRef;
+			const INT8 level = static_cast<INT8>(piece->sCubeOffset / PROFILE_Z_SIZE);
+			LEVELNODE* const drawn = FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+			if (drawn == nullptr) continue;
 			piece = SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece);
-			if (piece == nullptr) return Result::LayerInsertionFailure;
+			if (piece == nullptr)
+			{
+				// Something this map still has stands in its way. That is no reason to
+				// lose the whole sector: it stays as it was, and the next snapshot tries
+				// again. The change has thrown its structure away already.
+				if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;
+				continue;
+			}
 			SetRenderFlags(RENDER_FLAG_FULL);
 		}
-		// The change above gives a crate its other picture, but not a door.
-		LEVELNODE* const node = door.container ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
-		if (node == nullptr || DoorPicture(node->usIndex, door.open) == node->usIndex) continue;
-		node->usIndex = DoorPicture(node->usIndex, door.open);
+		// The change above gives a crate or switch its other picture, but not a door.
+		LEVELNODE* const node = door.furniture() ? nullptr : FindLevelNodeBasedOnStructure(door.baseGrid, piece);
+		if (node == nullptr || CoopSectorDoorPicture(node->usIndex, door.open) == node->usIndex) continue;
+		const UINT16 before = node->usIndex;
+		node->usIndex = CoopSectorDoorPicture(before, door.open);
+		// Players who look on see it swing.
+		MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 	return Result::Success;

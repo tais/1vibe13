@@ -8,6 +8,9 @@
 #include "Campaign Types.h"
 #include "environment.h"
 
+#include <string>
+#include <vector>
+
 #define				GAME_INI_FILE					"Ja2.ini"
 
 //If you add any options, MAKE sure you add the corresponding string to the Options Screen string array.
@@ -323,9 +326,14 @@ typedef struct
 	UINT8	ubFiller6;					// Flugente: used to be BOOLEAN fFoodSystem;				// ubFiler:		From 496 to 495
 
 	UINT8	ubIronManMode;				// ubFiler:		From 495 to 494
+
+	// The 1.13 features a co-op campaign started with (CampaignFeatures.h): how many are
+	// kept, 0 for none, and a bit for each.
+	UINT8	ubCampaignFeatureCount;		// ubFiller:	From 494 to 493
+	UINT8	ubCampaignFeatures[8];		// ubFiller:	From 493 to 485
 	
 	// WANNE: Decrease this filler by 1, for each new UINT8 / BOOLEAN variable, so we can maintain savegame compatibility!!
-	UINT8	ubFiller[494];		
+	UINT8	ubFiller[485];		
 
 } GAME_OPTIONS;
 
@@ -2813,10 +2821,12 @@ void InitGameSettings();
 void InitFeatureFlags();
 BOOLEAN SaveFeatureFlags();
 BOOLEAN LoadFeatureFlags();
+void UpdateFeatureFlags();
 
 BOOLEAN GetCDLocation( );
 
 void DisplayGameSettings( );
+std::vector<std::wstring> DescribeCampaignSettings( );
 
 BOOLEAN MeanwhileSceneSeen( UINT8 ubMeanwhile );
 

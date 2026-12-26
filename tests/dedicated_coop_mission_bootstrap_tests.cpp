@@ -156,6 +156,32 @@ void TestColdStarterCampaignClassification()
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
 		DedicatedCoopStarterCampaignState::Ineligible,
 		"a prepared roster with a missing or duplicate arrival event must fail");
+	// The players' own first team: any size, as long as each of them is on the way.
+	for (const std::size_t hired : {std::size_t{1}, std::size_t{2}, std::size_t{18}, std::size_t{256}})
+	{
+		evidence = InitialEvidence();
+		evidence.activePlayerMercs = evidence.validPreparedMercs = hired;
+		evidence.delayedHiringEvents = evidence.matchedPreparedEvents = hired;
+		Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
+			DedicatedCoopStarterCampaignState::PreparedInitial,
+			"a first team of any size that is on its way can start");
+		for (auto part : {&DedicatedCoopStarterCampaignEvidence::validPreparedMercs,
+				&DedicatedCoopStarterCampaignEvidence::delayedHiringEvents,
+				&DedicatedCoopStarterCampaignEvidence::matchedPreparedEvents})
+		{
+			auto broken = evidence;
+			--(broken.*part);
+			Check(ClassifyDedicatedCoopStarterCampaign(broken) ==
+				DedicatedCoopStarterCampaignState::Ineligible,
+				"a first team with somebody who is not on the way cannot");
+		}
+	}
+	evidence = InitialEvidence();
+	evidence.activePlayerMercs = evidence.validPreparedMercs = 257;
+	evidence.delayedHiringEvents = evidence.matchedPreparedEvents = 257;
+	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==
+		DedicatedCoopStarterCampaignState::Ineligible,
+		"more mercs than the game has room for are no team");
 	evidence = InitialEvidence();
 	evidence.delayedHiringEvents = 1;
 	Check(ClassifyDedicatedCoopStarterCampaign(evidence) ==

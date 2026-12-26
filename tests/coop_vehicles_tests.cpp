@@ -1,5 +1,4 @@
 #include <Multiplayer/CoopVehicles.h>
-#include <Ja2/CoopClientSayings.h>
 #include <Ja2/FullEngineCoopClientMapHelicopter.h>
 
 #include <cstdio>
@@ -38,7 +37,8 @@ CoopVehiclesPage Example()
 	heli.refuel = {{{13, 2}, true}, {{6, 9}, false}};
 	heli.pointed = {{4, 15}};
 	heli.setUnsafe({12, 3}); heli.setUnsafe({16, 16}); heli.setUnsafe({1, 1});
-	heli.pilotVoice = 97; heli.pilotFace = 98; heli.pilotName = L"Skyrider";
+	heli.pilotVoice = 97; heli.pilotFace.index = 98; heli.pilotFace.blinkEvery = 3000; heli.pilotFace.bigSpots = {40, 30, 41, 50};
+	heli.pilotName = L"Skyrider";
 	page.question = {9, CoopVehicleQuestionKind::WaldoRepair, 1500, 12, L"Waldo"};
 	return page;
 }
@@ -63,7 +63,7 @@ void Page()
 		"the airspace, sector by sector");
 	CHECK(heli.price(heli.way) == 1100 && heli.price({{13, 2}}) == 0 && heli.price({}) == 0,
 		"a way costs what stock charges for each sector it enters");
-	CHECK(heli.pilotVoice == 97 && heli.pilotFace == 98 && heli.pilotName == L"Skyrider", "his voice and face");
+	CHECK(heli.pilotVoice == 97 && heli.pilotFace == Example().helicopter.pilotFace && heli.pilotName == L"Skyrider", "his voice and face");
 	CHECK(read->question.number == 9 && read->question.price == 1500 && read->question.hours == 12 && read->question.who == L"Waldo", "and Waldo's offer");
 
 	// Cut off anywhere, or with something behind it, it is no page and changes nothing.
@@ -106,22 +106,16 @@ void Rules()
 	CHECK(wrong([](CoopVehiclesPage& p) { p.vehicles[0].health = 101; }), "better than new");
 	CHECK(wrong([](CoopVehiclesPage& p) { p.helicopter.way[2] = {13, 3}; }), "a diagonal step");
 	CHECK(wrong([](CoopVehiclesPage& p) { p.helicopter.sectorMinutes = 0; }), "no time at all");
+	CHECK(wrong([](CoopVehiclesPage& p) { p.helicopter.pilotFace.family = 3; }), "a face from nowhere");
 	CHECK(wrong([](CoopVehiclesPage& p) { p.question.kind = CoopVehicleQuestionKind::None; }), "a question about nothing");
 	CHECK(wrong([](CoopVehiclesPage& p) { p.question.number = 0; }), "a question without a number");
 }
 
 void Orders()
 {
-	CHECK(CoopBookOrderChapter(CoopVehicleBoardOrder) == CoopBookChapter::Vehicles && CoopVehicleBoardOrder != CoopHelicopterFlyOrder &&
+	CHECK(CoopBookOrderChapter(CoopHelicopterFlyOrder) == CoopBookChapter::Vehicles &&
+		CoopBookOrderChapter(CoopVehicleAnswerOrder) == CoopBookChapter::Vehicles &&
 		CoopHelicopterFlyOrder != CoopVehicleAnswerOrder, "orders of the chapter Vehicles");
-	CoopBookWriter board;
-	CoopVehicleBoarding boarding;
-	CHECK(WriteCoopVehicleBoarding({Merc(4), 3}, board) && ReadCoopVehicleBoarding(board.bytes(), boarding) &&
-		boarding.merc == Merc(4) && boarding.vehicle == 3, "who gets into which vehicle");
-	CoopBookWriter nobody;
-	CHECK(!WriteCoopVehicleBoarding({{}, 3}, nobody) && !ReadCoopVehicleBoarding({}, boarding) &&
-		!ReadCoopVehicleBoarding(std::vector<std::uint8_t>(7, 0xFF), boarding) && boarding.vehicle == 3, "nobody gets in nowhere");
-
 	std::vector<CoopVehicleSector> way{{13, 2}, {13, 3}, {12, 3}}, read;
 	CoopBookWriter flight;
 	CHECK(WriteCoopHelicopterFlight(way, flight) && ReadCoopHelicopterFlight(flight.bytes(), read) && read == way, "a way");
@@ -147,56 +141,6 @@ void Orders()
 	CoopBookWriter noQuestion;
 	CHECK(!WriteCoopVehicleAnswer(0, true, noQuestion) && !ReadCoopVehicleAnswer({0, 0, 0, 0, 1}, question, yes) &&
 		!ReadCoopVehicleAnswer({5, 0, 0, 0, 2}, question, yes) && question == 12, "to a question");
-}
-
-void Sayings()
-{
-	std::vector<CoopVehicleSaying> said(3);
-	said[0].number = 4; said[0].profile = 97; said[0].quote = 12;
-	said[1].number = 5; said[1].profile = 97; said[1].quote = 13;
-	said[2].number = 9; said[2].profile = 185; said[2].quote = 1; said[2].voice = 186; said[2].face = 187;
-	said[2].name = L"Waldo"; said[2].text = L"She's fixed."; said[2].x = 335; said[2].y = 117;
-	std::vector<CoopVehicleSaying> read;
-	CoopBookWriter out;
-	CHECK(WriteCoopVehicleSayings(said, out) && ReadCoopVehicleSayings(out.bytes(), read) && read.size() == 3 &&
-		read[2].number == 9 && read[2].profile == 185 && read[1].quote == 13 && read[2].voice == 186 && read[2].face == 187 &&
-		read[2].name == L"Waldo" && read[2].text == L"She's fixed." && read[0].text.empty(), "what was said, by whom and in which voice");
-	CHECK(read[0].x == 320 && read[0].y == 40 && read[2].x == 335 && read[2].y == 117, "and where on the map their face appears");
-	auto twice = said, unnumbered = said, outside = said;
-	twice[2].number = 5; unnumbered[0].number = 0; outside[1].x = 641;
-	CoopBookWriter wrong;
-	CHECK(!WriteCoopVehicleSayings(twice, wrong) && !WriteCoopVehicleSayings(unnumbered, wrong), "every line once");
-	CHECK(!WriteCoopVehicleSayings(outside, wrong), "no face beside the map");
-	CHECK(!ReadCoopVehicleSayings({}, read) && !ReadCoopVehicleSayings({9, 0, 1}, read) && read.size() == 3, "wrong bytes say nothing");
-	CoopBookWriter silence;
-	CHECK(WriteCoopVehicleSayings({}, silence) && ReadCoopVehicleSayings(silence.bytes(), read) && read.empty(), "silence");
-}
-
-// Which of those lines a client plays.
-void Hearing()
-{
-	const auto line = [](std::uint32_t number) { CoopVehicleSaying one; one.number = number; one.quote = static_cast<std::uint16_t>(number); return one; };
-	std::vector<CoopVehicleSaying> page{line(4), line(5)};
-	CoopClientSayings heard;
-	CoopVehicleSaying next;
-	heard.follow(&page);
-	CHECK(!heard.take(next), "what was said before it came is over");
-	page.push_back(line(6)); page.push_back(line(8));
-	heard.follow(&page);
-	heard.follow(&page);
-	CHECK(heard.take(next) && next.number == 6 && heard.take(next) && next.number == 8 && !heard.take(next), "each new line once, in order");
-	page.erase(page.begin(), page.begin() + 3);
-	heard.follow(&page);
-	CHECK(!heard.take(next), "an old line that stays is not new");
-	page = {line(9)};
-	heard.follow(&page);
-	heard.follow(nullptr);
-	CHECK(!heard.take(next), "a lost connection takes away what still waited");
-	page = {line(2)};
-	heard.follow(&page);
-	page.push_back(line(3));
-	heard.follow(&page);
-	CHECK(heard.take(next) && next.number == 3 && !heard.take(next), "another server counts from the start again");
 }
 
 // Skyrider's way, clicked together as on stock's airspace map.
@@ -292,8 +236,6 @@ int main()
 	Page();
 	Rules();
 	Orders();
-	Sayings();
-	Hearing();
 	Plot();
 	if (!failures) std::printf("coop vehicles: all checks passed\n");
 	return failures ? 1 : 0;

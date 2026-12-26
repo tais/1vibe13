@@ -4,6 +4,7 @@
 #include <Multiplayer/CoopTacticalIntent.h>
 #include <Multiplayer/CoopTacticalProtocol.h>
 #include <Multiplayer/CoopInventoryProtocol.h>
+#include <Utils/FireControlModel.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -93,6 +94,14 @@ public:
 	// launcher at a grid on a level (UIHandleMercAttack: a soldier's own level).
 	FullEngineCoopClientIntentRequest throwAt(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid, std::int8_t level) const noexcept;
+	// Stock's click with the item in hand on a tile or on whoever stands there
+	// (HandleItem); `question` and `answer` once stock's box was answered.
+	FullEngineCoopClientIntentRequest useHandItem(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid, std::int8_t level, HandItemQuestion question = HandItemQuestion::None,
+		std::uint8_t answer = 0) const noexcept;
+	// The selected merc stands settled: an idle or aim pose, or stock's last
+	// stride kept at the tile's centre. Then the authority takes the next order.
+	bool mercSettled(const FullEngineCoopClientControllerView& view) const noexcept;
 	const char* destinationText() const noexcept { return destination_; }
 	bool reverse() const noexcept { return reverse_; }
 
@@ -125,7 +134,8 @@ public:
 	// button toggles the move and action cursors, and what the action cursor
 	// does follows the hand item. Fire and melee start with nothing locked (a
 	// hovered or clicked target locks); throw and aid act on one left-click.
-	enum class ActionCursor : std::uint8_t { None, Fire, Melee, Throw, Aid };
+	// Use: the item in hand on a tile or a person (cutters, a tool kit, a bomb...).
+	enum class ActionCursor : std::uint8_t { None, Fire, Melee, Throw, Aid, Use };
 	// byHover: stock's mouse-over switch (the move cursor became the action
 	// cursor because it points at an enemy; it goes back when it leaves).
 	bool beginActionCursor(const FullEngineCoopClientControllerView& view, ActionCursor kind,
@@ -140,13 +150,60 @@ public:
 	void clearAttackLock() noexcept;
 	bool attackLocked() const noexcept { return targetingAttack_ && (attackTarget_.valid() || attackTileGrid_ >= 0); }
 	// Stock's right-click on a locked target: one more aim level up to
-	// `maximum` (the shot's allowed aiming levels), then back to the first.
+	// `maximum` (the shot's allowed aiming levels), then back to the first. A
+	// blade and a fist have one level.
 	bool cycleAttackAim(std::uint8_t maximum) noexcept;
 	// Stock's mouse wheel on a locked shot (HandleWheelAdjustCursorWOAB): one
 	// aim level more or less, stopping at 0 and `maximum` (no wrap).
 	bool stepAttackAim(int delta, std::uint8_t maximum) noexcept;
+	// The rounds of full auto on a locked shot; 0 until the player changes the
+	// count the authority proposes. Only the authority knows what the next count
+	// of stock's cursor is, so a step takes it from its last answer.
+	struct AttackRoundsSteps
+	{
+		std::uint8_t more = 0;     // 0: no steps, not full auto
+		bool moreIsLast = false;   // stock shows that count in orange
+		std::uint8_t fewer = 0;
+	};
+	std::uint8_t attackRounds() const noexcept { return attackRounds_; }
+	bool attackRoundsLast() const noexcept { return attackRoundsLast_; }
+	// The count the cursor shows, which the authority lowers to what the merc can
+	// pay: an order says what the player saw.
+	void takeAttackRounds(std::uint8_t rounds) noexcept
+	{
+		if (attackLocked() && rounds <= CoopSession::MaximumTacticalAutofireRounds) attackRounds_ = rounds;
+	}
+	// Stock's right-click: more rounds, and after the last step one again.
+	bool cycleAttackRounds(const AttackRoundsSteps& steps) noexcept;
+	// Stock's wheel: one step more (+1) or fewer (-1), no wrap.
+	bool stepAttackRounds(int delta, const AttackRoundsSteps& steps) noexcept;
+	// Stock's L on a locked shot: the wheel counts rounds instead of aim, until
+	// the lock ends.
+	void toggleWheelRounds() noexcept { if (attackLocked()) wheelRounds_ = !wheelRounds_; }
+	bool wheelRounds() const noexcept { return wheelRounds_; }
+	// The part of the locked target the mouse is on (stock's AIM_SHOT codes:
+	// 0 anywhere, 1 head, 2 torso, 3 legs). A tile has none.
+	void aimAtBodyPart(std::uint8_t part) noexcept;
+	std::uint8_t attackBodyPart() const noexcept { return attackBodyPart_; }
+	// Stock's spread: the left button goes down on a burst or full auto and is
+	// dragged over other tiles before it comes up. Every tile on the way is
+	// gathered, or, as in stock, whoever stands within two tiles of it.
+	bool beginSpread(const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept;
+	void dragSpread(const FullEngineCoopClientControllerView& view, std::int32_t grid) noexcept;
+	bool spreadHeld() const noexcept { return spreadHeld_; }
+	// The mouse has left the first tile: letting go now fires a spread.
+	bool spreading() const noexcept { return spreadHeld_ && spreadCount_ != 0 && spreadGrid_ != spreadStart_; }
+	std::size_t spreadCount() const noexcept { return spreadCount_; }
+	std::int32_t spreadGrid() const noexcept { return spreadGrid_; }
+	std::int8_t spreadLevel() const noexcept { return spreadLevel_; }
+	void cancelSpread() noexcept;
+	// `rounds` as the authority priced them for this drag, 0 when it has not
+	// answered: the tiles are spread over that many rounds.
+	FullEngineCoopClientIntentRequest submitSpread(const FullEngineCoopClientControllerView& view,
+		std::uint8_t rounds) noexcept;
 	bool throwTargeting() const noexcept { return throwTargeting_; }
 	bool aidTargeting() const noexcept { return aidTargeting_; }
+	bool useTargeting() const noexcept { return useTargeting_; }
 
 	// Stock's door click (11.2; Handle Doors.cpp): a door the selected merc
 	// stands at opens, or closes when open; the authority answers a locked one
@@ -189,8 +246,16 @@ public:
 	// This retains no object and never changes an already selected swap source.
 	bool inspectInventorySlot(const FullEngineCoopClientControllerView& view,
 		std::uint16_t slot) noexcept;
+	// `count` of the stack hang on stock's item cursor, 0 for all of them; or one
+	// exact `object` of it, out of stock's stack popup. The same slot again puts
+	// them back.
 	bool selectInventorySource(const FullEngineCoopClientControllerView& view,
-		std::uint16_t slot) noexcept;
+		std::uint16_t slot, std::uint8_t count = 0,
+		std::uint8_t object = CoopSession::AnyObjectOfStack) noexcept;
+	std::uint8_t inventoryHeldCount() const noexcept
+	{ return inventorySourceSlot_ == 0xffff ? std::uint8_t{0} : inventoryHeldCount_; }
+	std::uint8_t inventoryHeldObject() const noexcept
+	{ return inventorySourceSlot_ == 0xffff ? CoopSession::AnyObjectOfStack : inventoryHeldObject_; }
 	FullEngineCoopClientIntentRequest inventorySwap(
 		const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept;
 	bool beginInventoryTransfer(const FullEngineCoopClientControllerView& view) noexcept;
@@ -239,6 +304,32 @@ public:
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
+	// Stock's question before a merc touches an item with a booby trap somebody has
+	// noticed (ContinuePastBoobyTrap): up once such an item is the one the click
+	// asks for, or once the merc who reached for one noticed its trap. It stands
+	// while the item lies there for that merc, and waits while they cannot act.
+	bool trapQuestion(const FullEngineCoopClientControllerView& view) noexcept;
+	// YES has the merc disarm the trap, NO leaves the item; the question is gone.
+	FullEngineCoopClientIntentRequest answerTrapQuestion(const FullEngineCoopClientControllerView& view,
+		bool yes) noexcept;
+	void dropTrapQuestion() noexcept { trappedItem_ = {}; }
+	// The server refused an order: nobody reaches for an item any more, and a trap
+	// somebody else finds on it later is no question to this player.
+	void orderRefused() noexcept { reachedItem_ = {}; }
+	// A mine under its blue flag that the selected merc can work on from where they
+	// stand, and stock's answer to it (ExtendedDisarmMessageBox: disarm, inspect,
+	// remove the flag, blow up).
+	bool flaggedMineInReach(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
+	FullEngineCoopClientIntentRequest answerMine(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid, std::uint8_t answer) noexcept;
+	// Stock's pickup menu (Interface Items.cpp, InitItemPickupMenu): the things
+	// that one click could take there, by their number in the merc's ground list,
+	// and the order for those the player chose from it. The choice only counts for
+	// the list the player saw.
+	std::size_t pileAt(const FullEngineCoopClientControllerView& view, std::int32_t grid,
+		std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems>& entries) const noexcept;
+	FullEngineCoopClientIntentRequest pickUpPile(const FullEngineCoopClientControllerView& view,
+		std::int32_t grid, std::uint64_t revision, std::uint64_t chosen) noexcept;
 	// Stock's hand over items farther away (11.23; Turn Based Input.cpp,
 	// HandleMoveModeInteractiveClick): a pool the selected merc's private view
 	// marks nearby, on his level, with nothing in it he could take from where he
@@ -284,6 +375,17 @@ public:
 	// both slots must hold an ordinary object of the selected owned merc.
 	FullEngineCoopClientIntentRequest attachInventoryItem(const FullEngineCoopClientControllerView& view,
 		std::uint16_t sourceSlot, std::uint16_t targetSlot) noexcept;
+	// Stock's click on an attachment in the item box: it comes off the object of
+	// the selected merc and hangs on the item cursor (the authority gives it a
+	// free place, which is held as soon as the panel shows it there).
+	FullEngineCoopClientIntentRequest detachAttachment(const FullEngineCoopClientControllerView& view,
+		std::uint16_t slot, std::uint8_t object, std::uint8_t attachment) noexcept;
+	// Stock's click with ammunition on the item cursor on the robot (Interface
+	// Items.cpp, HandleItemPointerClick): one magazine for its gun. Whether the
+	// merc stands beside it and the calibre fits is the authority's to say.
+	bool heldAmmunition(const FullEngineCoopClientControllerView& view) const noexcept;
+	FullEngineCoopClientIntentRequest reloadRobot(const FullEngineCoopClientControllerView& view,
+		TacticalEntityId robot) noexcept;
 	// Use the object in `slot` on the selected merc itself (the stock portrait
 	// drop: canteen, camouflage, drug, food). A public preflight only: the slot
 	// must hold an ordinary object of the selected owned merc.
@@ -294,9 +396,11 @@ public:
 	FullEngineCoopClientIntentRequest unloadInventoryGun(const FullEngineCoopClientControllerView& view,
 		std::uint16_t slot) noexcept;
 	// One modal slot click: inspect/select, swap, or exact recipient placement.
-	// A failed placement never becomes movement or changes an authority object.
+	// With nothing held it takes one of the stack there, or all of them (stock:
+	// BeginItemPointer, with Shift). A failed placement never becomes movement or
+	// changes an authority object.
 	FullEngineCoopClientIntentRequest clickInventorySlot(
-		const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept;
+		const FullEngineCoopClientControllerView& view, std::uint16_t slot, bool wholeStack = false) noexcept;
 
 	FullEngineCoopClientIntentRequest submitMove(
 		const FullEngineCoopClientControllerView& view,
@@ -340,6 +444,9 @@ public:
 	FullEngineCoopClientIntentRequest traverse(const FullEngineCoopClientControllerView& view, bool window) const noexcept;
 	// The stock stealth toggle for the selected merc, from the flag both see.
 	FullEngineCoopClientIntentRequest toggleStealth(const FullEngineCoopClientControllerView& view) const noexcept;
+	// Stock's scope mode key: the next sight of the gun in the merc's hand.
+	FullEngineCoopClientIntentRequest cycleScopeMode(
+		const FullEngineCoopClientControllerView& view) const noexcept;
 	FullEngineCoopClientIntentRequest cycleWeaponMode(
 		const FullEngineCoopClientControllerView& view) const noexcept;
 	// Stock's first-aid click (Handle UI.cpp; HandleItem's medkit branch): the
@@ -410,6 +517,10 @@ private:
 		const CoopSession::TacticalIntentPayload& payload) const noexcept;
 	void cancelModalWorldMismatches(std::uint64_t worldEpoch) noexcept;
 	bool inventorySourceCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
+	// What an order says about the held part of `source`: nothing for the whole
+	// stack, which the orders for whole slots move.
+	CoopSession::HeldStackPart heldPart(const CoopSession::CoopInventorySlotSummary& source) const noexcept;
+	void letGoOfInventorySource() noexcept;
 	bool inventoryRecipientCandidate(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) const noexcept;
 	bool inventoryTransferCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
@@ -433,6 +544,7 @@ private:
 	// Stock action cursor for a grenade or a medical kit (one left-click).
 	bool throwTargeting_ = false;
 	bool aidTargeting_ = false;
+	bool useTargeting_ = false;
 	std::uint64_t actionWorldEpoch_ = 0;
 	bool actionByHover_ = false;
 	bool reverse_ = false;
@@ -444,10 +556,23 @@ private:
 	TacticalEntityId attackTarget_{};
 	std::uint64_t attackWorldEpoch_ = 0;
 	std::uint8_t attackAimTime_ = 1;
+	std::uint8_t attackRounds_ = 0;
+	bool attackRoundsLast_ = false;
+	std::uint8_t attackBodyPart_ = 0;
+	bool wheelRounds_ = false;
+	bool spreadHeld_ = false;
+	std::int32_t spreadStart_ = -1;
+	std::int32_t spreadGrid_ = -1;
+	std::int8_t spreadLevel_ = 0;
+	std::array<std::int32_t, FireControlModel::MaximumSpreadLocations> spreadTiles_{};
+	std::size_t spreadCount_ = 0;
 	bool targetingAttack_ = false;
 	bool meleeTargeting_ = false;
 	std::int32_t attackTileGrid_ = -1;
 	std::int8_t attackTileLevel_ = 0;
+	void resetFireControl() noexcept;
+	std::uint8_t orderedRounds(const FullEngineCoopClientControllerView& view) const noexcept;
+	void gatherSpreadTile(std::int32_t grid) noexcept;
 	TacticalEntityId doorActor_{};
 	std::uint64_t doorWorldEpoch_ = 0;
 	std::int32_t selectedDoorBaseGrid_ = -1;
@@ -473,6 +598,8 @@ private:
 	std::uint64_t inventoryWorldEpoch_ = 0;
 	std::uint64_t inventorySourceRevision_ = 0;
 	std::uint16_t inventorySourceSlot_ = 0xffff;
+	std::uint8_t inventoryHeldCount_ = 0;
+	std::uint8_t inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
 	std::uint64_t inventoryInspectedRevision_ = 0;
 	std::uint16_t inventoryInspectedSlot_ = 0xffff;
 	// The money asked for with takeMoney: its amount, the inventory it was asked
@@ -481,6 +608,25 @@ private:
 	std::uint64_t moneyTakenRevision_ = 0;
 	std::uint64_t moneyTakenFree_ = 0;
 	void holdTakenMoney(const FullEngineCoopClientControllerView& view,
+		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
+	// What hangs on stock's item cursor once an order is done: the rest of the
+	// held stack that found no room, or what came off or made room, which the
+	// authority puts in a slot that was empty.
+	struct HeldAfter
+	{
+		std::uint64_t revision = 0;             // the inventory it was asked for; 0: nothing
+		std::uint64_t free = 0;                 // the slots that were empty then
+		std::uint16_t arrives = 0;
+		std::uint8_t arriving = 0;
+		std::uint16_t slot = 0xffff, item = 0;  // the held stack
+		std::uint8_t held = 0, stack = 0;       // how many were held, of how many
+		bool asked = false;                     // the order is under way
+	};
+	HeldAfter heldAfter_{};
+	void expectHeldRest(const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
+	void expectArrival(const CoopSession::CoopOwnerInventorySnapshot& inventory,
+		std::uint16_t item, std::uint8_t count) noexcept;
+	void holdAfterOrder(const FullEngineCoopClientControllerView& view,
 		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
 	TacticalEntityId inventoryRecipient_{};
 	std::uint64_t inventoryRecipientRevision_ = 0;
@@ -499,6 +645,12 @@ private:
 		TacticalWorldItemId item;
 	};
 	AskedItem askedItem_{};
+	// The item a merc reaches for right now, and the one whose trap stock asks about.
+	AskedItem reachedItem_{};
+	AskedItem trappedItem_{};
+	// Everything chosen from the same pile: a trap found on one of them asks too.
+	std::array<TacticalWorldItemId, CoopSession::MaximumCoopGroundItems> reachedPile_{};
+	std::size_t reachedPileCount_ = 0;
 	std::uint64_t inventoryPickupRevision_ = 0;
 	CoopSession::PeerIdentity inventoryPickupOwner_{};
 	std::int32_t inventoryPickupGrid_ = -1;

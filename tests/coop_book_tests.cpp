@@ -1,3 +1,4 @@
+#include "CoopAssignments.h"
 #include "CoopBookServer.h"
 
 #include <cstdio>
@@ -389,10 +390,122 @@ void Pages()
 	std::vector<std::uint8_t> wire;
 	CHECK(EncodeCoopBookPage(page, wire) && !store.receive(wire.data(), wire.size(), Epoch), "a broken order page is refused");
 }
+
+// The assignment menu's page: it comes back whole, and bytes that lie are no menu.
+CoopAssignMenu SomeMenu()
+{
+	CoopAssignMenu menu;
+	menu.merc = {3, 41};
+	menu.x = 9; menu.y = 1;
+	menu.boxes.resize(3);
+	menu.boxes[0].kind = CoopAssignBox::Main;
+	menu.boxes[0].lines = {{8, CoopAssignShade::Green, CoopAssignAct::Open, 1, CoopAssignWork::None, 0, 0, 0, L""},
+		{13, CoopAssignShade::Yellow, CoopAssignAct::Order, 0, CoopAssignWork::Administration, 0, 0, 0, L""}};
+	menu.boxes[1].kind = CoopAssignBox::Training;
+	menu.boxes[1].lines = {{0, CoopAssignShade::Green, CoopAssignAct::Open, 2, CoopAssignWork::None, 0, 0, 0, L"Practise"},
+		{1, CoopAssignShade::Gray, CoopAssignAct::Nothing, 0, CoopAssignWork::None, 0, 0, 0, L"Workers"},
+		{2, CoopAssignShade::Green, CoopAssignAct::Close, 0, CoopAssignWork::None, 0, 0, 0, L"Cancel"}};
+	menu.boxes[2].kind = CoopAssignBox::Attribute;
+	menu.boxes[2].key = 1;
+	menu.boxes[2].lines = {{0, CoopAssignShade::Green, CoopAssignAct::Order, 0, CoopAssignWork::TrainSelf, 4, 0, 0, L"Marksmanship"}};
+	return menu;
+}
+
+std::vector<std::uint8_t> Bytes(const CoopAssignMenu& menu)
+{
+	CoopBookWriter page;
+	WriteCoopAssignMenu(page, menu);
+	return page.bytes();
+}
+
+void AssignmentPages()
+{
+	const CoopAssignMenu menu = SomeMenu();
+	const std::vector<std::uint8_t> good = Bytes(menu);
+	CoopAssignMenu back;
+	CHECK(ReadCoopAssignMenu(good, back) && back == menu, "a merc's assignment menu comes back");
+	for (std::size_t size = 0; size < good.size(); ++size)
+		CHECK(!ReadCoopAssignMenu({good.begin(), good.begin() + static_cast<std::ptrdiff_t>(size)}, back), "a cut menu is none");
+	std::vector<std::uint8_t> longer = good;
+	longer.push_back(0);
+	CHECK(!ReadCoopAssignMenu(longer, back) && back == menu, "nor one with more behind it, and the last good one stays");
+	const auto wrong = [&](auto change) {
+		CoopAssignMenu other = SomeMenu();
+		change(other);
+		return !ReadCoopAssignMenu(Bytes(other), back);
+	};
+	CHECK(wrong([](CoopAssignMenu& m) { m.merc = {}; }), "a menu of nobody");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes.clear(); }), "a menu without a box");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[0].kind = CoopAssignBox::Spy; }), "the first box is the merc's own");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[2].kind = CoopAssignBox::Epc; }), "and no other is");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[2].kind = CoopAssignBox::Training; m.boxes[2].key = 0; }), "two boxes of one name");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[0].lines[0].opens = 3; }), "a line that opens no box");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[1].lines[0].opens = 1; }), "a box that opens itself");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[1].lines[1].opens = 2; }), "a dead line that opens a box");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[2].lines[0].work = CoopAssignWork::None; }), "an order for nothing");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[1].lines[2].work = CoopAssignWork::Fortify; }), "work on a line that gives no order");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[1].lines[2].place = 64; }), "a line past stock's longest box");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[1].lines[2].shade = static_cast<CoopAssignShade>(3); }), "a colour stock does not have");
+	CHECK(wrong([](CoopAssignMenu& m) { m.boxes[1].lines.resize(65, m.boxes[1].lines[1]); }), "more lines than a box takes");
+	// Every byte wrong in turn: read or refused, never past the end or outside the tables.
+	for (std::size_t at = 0; at < good.size(); ++at)
+		for (const std::uint8_t value : {std::uint8_t{0xFF}, std::uint8_t{0}, static_cast<std::uint8_t>(good[at] + 1)})
+		{
+			std::vector<std::uint8_t> bent = good;
+			bent[at] = value;
+			CoopAssignMenu read;
+			if (!ReadCoopAssignMenu(bent, read)) continue;
+			for (std::size_t box = 0; box < read.boxes.size(); ++box)
+				for (const CoopAssignLine& line : read.boxes[box].lines)
+					CHECK(line.act != CoopAssignAct::Open || (line.opens > box && line.opens < read.boxes.size()), "every line leads somewhere");
+		}
+
+	CoopAssignOrder order;
+	order.merc = {3, 41}; order.x = 9; order.y = 1; order.work = CoopAssignWork::Facility;
+	order.a = 2; order.b = 7; order.c = 1; order.agreed = 51;
+	CoopBookWriter sent;
+	WriteCoopAssignOrder(sent, order);
+	CoopAssignOrder got;
+	CHECK(ReadCoopAssignOrder(sent.bytes(), got) && got.merc == order.merc && got.x == 9 && got.y == 1 && got.z == 0 &&
+		got.work == order.work && got.a == 2 && got.b == 7 && got.c == 1 && got.agreed == 51, "an assignment order comes back");
+	std::vector<std::uint8_t> bad = sent.bytes();
+	bad.pop_back();
+	CHECK(!ReadCoopAssignOrder(bad, got), "a cut order is none");
+	for (const std::uint8_t work : {std::uint8_t{0}, static_cast<std::uint8_t>(static_cast<unsigned>(CoopAssignWork::Last) + 1)})
+	{
+		bad = sent.bytes();
+		bad[9] = work;
+		CHECK(!ReadCoopAssignOrder(bad, got), "work nobody knows");
+	}
+
+	const std::vector<CoopAssignQuestion> asked{{5, L"Where to?", {L"Tixa", L"Alma"}}, {9, L"Train more militia?", {}}};
+	CoopBookWriter page;
+	WriteCoopAssignQuestions(page, asked);
+	std::vector<CoopAssignQuestion> questions;
+	CHECK(ReadCoopAssignQuestions(page.bytes(), questions) && questions == asked, "stock's questions come back");
+	for (std::size_t size = 0; size < page.size(); ++size)
+		CHECK(!ReadCoopAssignQuestions({page.bytes().begin(), page.bytes().begin() + static_cast<std::ptrdiff_t>(size)}, questions),
+			"cut questions are none");
+	CoopBookWriter nameless;
+	WriteCoopAssignQuestions(nameless, {{0, L"Where to?", {}}});
+	CHECK(!ReadCoopAssignQuestions(nameless.bytes(), questions) && questions == asked, "a question without a number can't be answered");
+	CoopBookWriter answer;
+	WriteCoopAssignReply(answer, {5, 1});
+	CoopAssignReply reply;
+	CHECK(ReadCoopAssignReply(answer.bytes(), reply) && reply.question == 5 && reply.choice == 1, "the answer comes back");
+	CHECK(!ReadCoopAssignReply({0, 0, 0, 0, 1}, reply) && !ReadCoopAssignReply({5, 0, 0, 0}, reply), "an answer to nothing");
+
+	constexpr std::uint32_t cost = PackCoopAssignAsk(CoopAssignAsk::FacilityCost, 250);
+	CHECK(CoopAssignAskOf(cost) == CoopAssignAsk::FacilityCost && CoopAssignAskSum(cost) == 250 &&
+		CoopAssignAskOf(0) == CoopAssignAsk::None && CoopAssignAskOf(0xFF) == CoopAssignAsk::None, "the question and its sum in one number");
+	const std::vector<std::wstring> words = SplitCoopAssignWords(L"Operate?\x1F" L"With\x1F" L"Without\x1F" L"No\x1F");
+	CHECK(words.size() == 5 && words[0] == L"Operate?" && words[2] == L"Without" && words[4].empty(), "a box with its own button words");
+}
 }
 
 int main()
 {
+	AssignmentPages();
 	Fields();
 	Codec();
 	Session();

@@ -4,7 +4,9 @@
 #include "types.h"
 #include "GameVersion.h"
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopTravel.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
@@ -37,9 +39,17 @@
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
+#include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopSquadOrders.h"
+#include "DedicatedCoopCampaignStart.h"
+#include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
+#include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
 #include "DedicatedCoopTacticalPreview.h"
@@ -117,6 +127,7 @@
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "interface Dialogue.h"
+#include "Handle Items.h"
 
 extern BOOLEAN gfDedicatedServerProcessFailed;
 extern BOOLEAN gfProgramIsRunning;
@@ -128,7 +139,14 @@ extern BOOLEAN fShowUpdateBox;
 
 namespace
 {
-using Clock = std::chrono::steady_clock;
+// The time this server measures its deadlines and its patience on: it stands still
+// while a player has paused the game, so nobody runs out of it meanwhile.
+struct Clock
+{
+	using duration = std::chrono::steady_clock::duration;
+	using time_point = std::chrono::steady_clock::time_point;
+	static time_point now() noexcept { return DedicatedCoopGameNow(); }
+};
 
 constexpr auto IneligibleRetryDelay = std::chrono::seconds(5);
 constexpr auto StarterPeerGatherGrace = std::chrono::seconds(10);
@@ -1451,6 +1469,7 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		view.playerPaused = playerPaused;
 		if (view.strategic)
 		{
 			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
@@ -1481,7 +1500,8 @@ struct DedicatedCoopRuntime::Impl
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
 		const auto now = static_cast<std::uint64_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count());
+			std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		const DedicatedCoopSquadHostLease lease(tactical->host);
 		try
 		{
 			for (std::size_t i = 0; i < count; ++i)
@@ -1511,6 +1531,7 @@ struct DedicatedCoopRuntime::Impl
 		// Answered even when nothing may run now: the player's next order waits for it.
 		const bool mayRun = !selfRetirementActive &&
 			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count;
+		const DedicatedCoopSquadHostLease lease(tactical->host);
 		try
 		{
 			if (!book.receive(bookView(message.peerIdentity), message.bytes.data(), message.size, sessionEpoch,
@@ -1533,7 +1554,7 @@ struct DedicatedCoopRuntime::Impl
 		const auto& log = messageLogLedger.value();
 		if (messageLogEncodedRevision != log.revision)
 		{
-			if (!CoopSession::EncodeCoopMessageLog(log, messageLogBytes))
+			if (!CoopSession::EncodeCoopMessageLog(log, messageLogBytes, messageLogSize))
 			{
 				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "message.log", "message log encoding failed");
 				return false;
@@ -1541,7 +1562,7 @@ struct DedicatedCoopRuntime::Impl
 			messageLogEncodedRevision = log.revision;
 		}
 		return queueCampaignEconomicObservation(CoopSession::CoopMessageLogMessageName, messageLogBytes.data(),
-			messageLogBytes.size(), log.revision, messageLogDeliveries);
+			messageLogSize, log.revision, messageLogDeliveries);
 	}
 
 	bool campaignEconomicObservationsDelivered(const CoopSession::PeerIdentity& peer,
@@ -1569,6 +1590,40 @@ struct DedicatedCoopRuntime::Impl
 		const auto currentCount = tactical->campaignSync->readyPeers(current);
 		return std::find(gated.begin(), gated.begin() + gatedCount, peer) != gated.begin() + gatedCount &&
 			std::find(current.begin(), current.begin() + currentCount, peer) != current.begin() + currentCount;
+	}
+
+	// Who chooses the first team together: also a teammate whose game is still loading the
+	// campaign, or the other player would land without them. A game that cannot join this
+	// campaign is not waited for.
+	std::vector<CoopSession::PeerIdentity> playersAtTheTable() const
+	{
+		using Phase = CoopSession::FullEngineCoopCampaignSyncPeerPhase;
+		std::array<CoopSession::FullEngineCoopAuthenticatedPeer, CoopSession::MaximumAuthorityPeers> here{};
+		const std::size_t count = tactical->listener.authenticatedPeers(here);
+		std::vector<CoopSession::PeerIdentity> players;
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			CoopSession::FullEngineCoopCampaignSyncPeerDiagnostics sync;
+			if (tactical->campaignSync && tactical->campaignSync->peerDiagnostics(here[i].peerIdentity, sync) &&
+				(sync.phase == Phase::RejectPending || sync.phase == Phase::Rejected || sync.phase == Phase::Failed)) continue;
+			players.push_back(here[i].peerIdentity);
+		}
+		return players;
+	}
+
+	// The first team is still being chosen. True once everybody who is here wants
+	// to land; the launch itself is the one the four starters always had.
+	bool firstTeamLands(Clock::time_point now)
+	{
+		if (starterMission != StarterMissionState::StrategicIdle || !DedicatedCoopChoosesFirstTeam())
+		{
+			EndDedicatedCoopCampaignStart();
+			return false;
+		}
+		ObserveDedicatedCoopCampaignStart(playersAtTheTable(), CountDedicatedCoopFirstTeam(),
+			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()));
+		return campaignReadyPeerCount() != 0 && worldlessStrategicTimeControl() && !selfRetirementActive &&
+			DedicatedCoopFirstTeamLands();
 	}
 
 	void pauseStrategicTimeWithoutLeader() noexcept
@@ -2133,6 +2188,7 @@ struct DedicatedCoopRuntime::Impl
 			!SameDedicatedCoopExitGridPlan(fresh, retreat))
 			return drop("the squad moved before leaving", L"Nobody retreated: somebody in the squad moved first.");
 		retreatPending = false;
+		rememberHideoutSurface();
 		const auto left = ObserveDedicatedCoopRetreatRemainder(retreat);
 		// The last ones out take the sector with them: close the connection's
 		// ingress at this boundary first, as every return to the map does.
@@ -2209,6 +2265,18 @@ struct DedicatedCoopRuntime::Impl
 		return {Outcome::Applied, 0};
 	}
 
+	// A squad of another player's mercs alone waits for that player.
+	bool squadObeys(const CoopSession::PeerIdentity& player, StrategicGroupId squad) const
+	{
+		const auto& groups = campaignGroupsLedger.value();
+		std::vector<TacticalEntityId> members;
+		for (std::size_t i = 0; i < groups.groupCount; ++i)
+			if (groups.groups[i].id == squad)
+				for (std::size_t j = 0; j < groups.groups[i].memberCount; ++j)
+					members.push_back(groups.members[groups.groups[i].firstMember + j].actor);
+		return DedicatedCoopSquadObeys(bookView(player), members);
+	}
+
 	bool handleCampaignActionRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
 		DedicatedCoopRuntime& runtime) noexcept
 	{
@@ -2228,6 +2296,8 @@ struct DedicatedCoopRuntime::Impl
 					return handOverMerc(message.peerIdentity, accepted.decision);
 				if (accepted.action == CoopSession::CoopCampaignAction::PassIdleInterrupt)
 					return passIdleInterrupt(message.peerIdentity, accepted.decision);
+				if (accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group))
+					return CoopSession::CoopCampaignActionNativeResult{CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;
@@ -2302,6 +2372,9 @@ struct DedicatedCoopRuntime::Impl
 				if (hired.code == DedicatedCoopAimHireCode::Applied)
 				{
 					result.outcome = Outcome::Applied; result.actor = hired.actor; result.chargedTotal = hired.chargedTotal;
+					// Your own hire is your merc, and whoever still hires is not ready to land.
+					(void)actorOwnership.claim(hired.actor, message.peerIdentity);
+					DedicatedCoopFirstTeamHired(message.peerIdentity);
 				}
 				else
 				{
@@ -2378,6 +2451,7 @@ struct DedicatedCoopRuntime::Impl
 			}
 		const CoopSession::CoopTacticalPreviewResult result =
 			AnswerDedicatedCoopTacticalPreview(request, shooterOwned);
+		RememberDedicatedCoopPointer(message.peerIdentity, result);
 		CoopSession::CoopTacticalPreviewResultBytes bytes;
 		if (CoopSession::EncodeCoopTacticalPreviewResult(result, bytes))
 			(void)tactical->listener.sendToPeer(message.peerIdentity,
@@ -2580,6 +2654,9 @@ struct DedicatedCoopRuntime::Impl
 			worldParticipants[index] = CoopSession::PeerIdentity{};
 		worldParticipantCount = output;
 		worldParticipantsSelected = output != 0;
+		// They left for good, so their mercs wait for nobody: not in this world,
+		// and not in the next save.
+		actorOwnership.forget(identity);
 
 		// The replication layer has already removed the retired peer's assignments.
 		// Force the next committed publication to deterministically redistribute the
@@ -2780,6 +2857,7 @@ struct DedicatedCoopRuntime::Impl
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
 			book.clear();
+			ClearDedicatedCoopMapBoxes();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -2789,6 +2867,8 @@ struct DedicatedCoopRuntime::Impl
 			if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
+			BindDedicatedCoopBattleEvents();
+			BindDedicatedCoopSpeech();
 			admissionConfigured = true;
 		}
 
@@ -3453,7 +3533,18 @@ struct DedicatedCoopRuntime::Impl
 	static bool nativeFramesHeld() noexcept
 	{
 		return DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
-			DedicatedCoopNpcQuestionPending();
+			DedicatedCoopNpcQuestionPending() || DedicatedCoopPlayersPaused();
+	}
+
+	// A player's pause ends with whoever goes on, and by itself with the sector it
+	// was in, or when only the running game can bring somebody back or let them go.
+	bool pauseKeepsSomebodyOut = false;
+	void servePlayerPause() noexcept
+	{
+		if (!DedicatedCoopPlayersPaused()) return;
+		if (worldDraining || !IsJa2TacticalWorldLoaded() || (starterMission != StarterMissionState::Playable &&
+			starterMission != StarterMissionState::PeacefulTactical)) EndDedicatedCoopPlayerPause("the sector is left");
+		else DedicatedCoopPlayerPauseHoldsUp(pauseKeepsSomebodyOut || (selfRetirementActive && !tacticalCommandsDrained()));
 	}
 
 	// Then, and while a player thinks about an interrupt, what an order started
@@ -3549,9 +3640,11 @@ struct DedicatedCoopRuntime::Impl
 		if (publication && tactical->server.worldActive() &&
 			!stageCurrentWorld(*publication.snapshot, assignmentsDeferred))
 			return false;
-		if (tactical->server.worldActive() && !assignmentsDeferred) passInterruptsForOfflineOwners();
-		if (tactical->server.worldActive() && !assignmentsDeferred) watchInterruptPlayer();
-		if (tactical->server.worldActive()) endTurnWhenNobodyCanAct();
+		pauseKeepsSomebodyOut = assignmentsDeferred;
+		const bool played = tactical->server.worldActive() && !DedicatedCoopPlayersPaused();
+		if (played && !assignmentsDeferred) passInterruptsForOfflineOwners();
+		if (played && !assignmentsDeferred) watchInterruptPlayer();
+		if (played) endTurnWhenNobodyCanAct();
 		if (assignmentsDeferred)
 		{
 			// An old assignment may name an actor that has just left the world.
@@ -3723,6 +3816,7 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::CoopMessageLogLedger messageLogLedger;
 	std::array<CampaignStatusDelivery, CoopSession::MaximumAuthorityPeers> messageLogDeliveries{};
 	CoopSession::CoopMessageLogBytes messageLogBytes{};
+	std::size_t messageLogSize = 0;
 	std::uint64_t messageLogEncodedRevision = 0;
 	// The live exit-grid table (about 48 KB each: members, never stack locals).
 	CoopSession::CoopExitGridsLedger exitGridsLedger;
@@ -3880,6 +3974,16 @@ struct DedicatedCoopRuntime::Impl
 	bool autoBandageStopRequested = false;
 	Clock::time_point autoBandageStarted{};
 
+	// A stopped server forgets the debt; the map itself still shows it.
+	void rememberHideoutSurface() noexcept
+	{
+		if (hideoutSurfaceOwed || !DedicatedCoopHideoutSurfaceUnfinished()) return;
+		hideoutSurfaceOwed = true;
+		std::printf("[dedicated] the way down to the hideout is still covered; it opens when the sector is left\n");
+		std::fflush(stdout);
+		tellHideoutOpen();
+	}
+
 	// Stock's fade-out down to the hideout edits A10 once it is unloaded.
 	void settleHideoutSurface() noexcept
 	{
@@ -4017,6 +4121,14 @@ bool DedicatedCoopRuntime::prepareEarly() noexcept
 			"campaign.prepare",
 			DedicatedCampaignBootErrorName(impl_->campaignResult.error),
 			CampaignBootDetail(impl_->campaignResult));
+		try
+		{
+			const std::string advice = DedicatedCampaignBootAdvice(
+				impl_->campaignResult, impl_->options);
+			if (!advice.empty())
+				std::fprintf(stderr, "[dedicated] %s\n", advice.c_str());
+		}
+		catch (...) {}
 		return false;
 	}
 	const GameSimulationRandomInstallError randomInstalled =
@@ -4094,6 +4206,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 			"campaign.open", "campaign simulation is disabled");
 		return false;
 	}
+	// Before the first sector of the campaign is loaded.
+	WatchDedicatedCoopSectorMaps();
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(
@@ -4124,8 +4238,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 		impl_->contentManifest)
 	{
 		std::printf("[dedicated] this campaign was started in an older release that counted the computer's own "
-			"hidden files (.DS_Store, Thumbs.db, desktop.ini, ._*) as game files: leave the ones in Data and "
-			"Data-1.13 as they are\n");
+			"hidden files (.DS_Store, Thumbs.db, desktop.ini, .directory, ._*) as game files: leave the ones in "
+			"Data and Data-1.13 as they are\n");
 		std::fflush(stdout);
 	}
 	impl_->admissionFingerprint = AdmissionFingerprint(fingerprint);
@@ -4261,6 +4375,10 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				SetPendingNewScreen(MAP_SCREEN);
 			}
 		}
+		// Every save from here on, also the one just below, knows whose merc is
+		// whose; a resumed campaign's save gives them back first (7.3).
+		impl_->actorOwnership.clear();
+		BindDedicatedCoopMercOwners(&impl_->actorOwnership);
 		// A battle checkpoint is an established campaign by construction (it was
 		// saved from a running co-op battle); the classifier's worldless rule is
 		// the strategic resume's.
@@ -4269,12 +4387,19 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			? DedicatedCoopStarterCampaignState::EstablishedCold
 			: InspectDedicatedCoopStarterCampaign(&starterEvidence);
 		bool rosterCheckpointRequired = false;
+		// As stock starts: nobody is hired and nobody has landed. The players choose
+		// their first team at the laptop, on the paused map (DedicatedCoopCampaignStart).
+		// The test programs' campaign hires its four mercs by itself and lands.
+		const bool starters = impl_->options.campaignOpening == DedicatedCoopCampaignOpening::Starters;
+		const bool choosesFirstTeam = !starters &&
+			(starterState == DedicatedCoopStarterCampaignState::UntouchedInitial ||
+			 starterState == DedicatedCoopStarterCampaignState::PreparedInitial);
 		if (starterState ==
 			DedicatedCoopStarterCampaignState::UntouchedInitial)
 		{
-			const DedicatedCoopMissionPreparationResult mission =
-				PrepareDedicatedCoopStarterMission();
-			if (!mission)
+			const DedicatedCoopMissionPreparationResult mission = starters ?
+				PrepareDedicatedCoopStarterMission() : DedicatedCoopMissionPreparationResult{};
+			if (starters && !mission)
 			{
 				std::fprintf(stderr,
 					"[dedicated] starter mission preparation failed: %s\n",
@@ -4343,7 +4468,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		{
 			return;
 		}
-		if (DedicatedCoopResumesPausedOnMap(starterState))
+		if (DedicatedCoopResumesPausedOnMap(starterState) || choosesFirstTeam)
 		{
 			// A loaded checkpoint can retain an active compression rate. A
 			// traveling or wounded roster awaits an explicit time-leader request;
@@ -4352,7 +4477,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			PauseGame();
 		}
 		impl_->starterMission = restoredBattle ? StarterMissionState::WaitingForRestoredBattlePeer :
-			DedicatedCoopResumesPausedOnMap(starterState)
+			DedicatedCoopResumesPausedOnMap(starterState) || choosesFirstTeam
 			? StarterMissionState::StrategicIdle
 			: (starterState == DedicatedCoopStarterCampaignState::EstablishedCold
 				? StarterMissionState::WaitingForEstablishedCampaignReadyPeer
@@ -4400,6 +4525,14 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	}
 
 	if (!impl_->campaignEntered) return;
+	// While a player has paused the game only the network goes on: nothing below is
+	// stuck, it stands still.
+	if (DedicatedCoopPlayersPaused())
+	{
+		impl_->pauseKeepsSomebodyOut = false;
+		if (impl_->pumpTactical(context, *this)) impl_->servePlayerPause();
+		return;
+	}
 	// A postponed arrival or AIM landing (10.7, wall 4) wants the map only until
 	// the map is up. Settle it here every frame, whatever the state: the return
 	// passes states that never ask, and a flag left set would send the players
@@ -4486,6 +4619,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				std::printf("[dedicated] door action ended halfway: merc=%u\n", unsigned(id.i));
 				std::fflush(stdout);
 			}
+	if (IsJa2TacticalWorldLoaded() && EndInterruptedDedicatedCoopGifts())
+	{
+		std::printf("[dedicated] a gift ended halfway\n");
+		std::fflush(stdout);
+	}
 	if (const char* failure = impl_->nativeAttack.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "tactical.attack", failure);
@@ -4649,7 +4787,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		!(impl_->starterMission == StarterMissionState::PeacefulTactical && impl_->returnToMapRequested))
 		return;
 	const Clock::time_point now = Clock::now();
-	if (impl_->starterMission ==
+	const bool firstTeamLands = impl_->firstTeamLands(now);
+	if (firstTeamLands || impl_->starterMission ==
 		StarterMissionState::WaitingForCampaignReadyPeer)
 	{
 		const std::size_t readyPeers = impl_->campaignReadyPeerCount();
@@ -4661,7 +4800,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		}
 		if (impl_->starterPeerGatherDeadline == Clock::time_point{})
 			impl_->starterPeerGatherDeadline = now + StarterPeerGatherGrace;
-		const bool graceElapsed =
+		// The players themselves said when, so nobody is waited for.
+		const bool graceElapsed = firstTeamLands ||
 			now >= impl_->starterPeerGatherDeadline;
 		if (DedicatedCoopStarterLaunchReady(readyPeers, graceElapsed,
 				IsDedicatedCoopStarterMissionMapReady()))
@@ -4685,6 +4825,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				beforeLaunch.inTransitActors,
 				beforeLaunch.queuedHelicopterActors);
 			std::fflush(stdout);
+			const std::size_t firstTeam = CountDedicatedCoopFirstTeam();
 			const DedicatedCoopMissionBootstrapError launched =
 				LaunchDedicatedCoopStarterMission();
 			if (launched != DedicatedCoopMissionBootstrapError::None)
@@ -4722,8 +4863,8 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			std::fflush(stdout);
 			impl_->starterMission =
 				StarterMissionState::WaitingForControllableActor;
-			impl_->minimumControllableActors =
-				DedicatedCoopStarterRosterSize;
+			EndDedicatedCoopCampaignStart();
+			impl_->minimumControllableActors = firstTeam;
 			impl_->postCombatReturnArmed = true;
 			impl_->starterActorArrivalDeadline =
 				now + StarterActorArrivalTimeout;
@@ -4871,6 +5012,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			std::printf("[dedicated] co-op sector secured; peaceful tactical play (%u)\n",
 				impl_->securedSector);
 			std::fflush(stdout);
+			impl_->rememberHideoutSurface();
 			if (const char* const scene = StartDedicatedCoopHideoutScene())
 			{
 				std::printf("[dedicated] hideout scene started: %s\n", scene);
@@ -5339,6 +5481,9 @@ void DedicatedCoopRuntime::close() noexcept
 {
 	if (!impl_) return;
 	UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);
+	BindDedicatedCoopMercOwners(nullptr);
+	UnbindDedicatedCoopBattleEvents();
+	UnbindDedicatedCoopSpeech();
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);
@@ -5401,6 +5546,7 @@ bool DedicatedCoopRuntime::campaignEntered() const noexcept
 bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 {
 	if (!impl_) return false;
+	EndDedicatedCoopPlayerPause("the server stops");
 	const bool answering = !forced && impl_->campaignEntered && !impl_->fatal && impl_->answerSingleButtonBoxes();
 	// A battle (Phase 8.5): keep playing until the native policy reports a quiet
 	// player turn and every retained command has its receipt, then stop; the

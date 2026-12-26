@@ -1253,6 +1253,24 @@ void TestExplicitCredentialAbandonRetry()
 
 	{
 		Harness harness;
+		ReachBaseline(harness, configuration, 425, oldPeer, oldToken);
+		const auto other = ResponseBytes(425, Identity(0x70), oldToken, AdmissionRejectReason::PlaysFromElsewhere);
+		const auto old = ResponseBytes(424, oldPeer, oldToken, AdmissionRejectReason::PlaysFromElsewhere);
+		const auto wrong = ResponseBytes(425, oldPeer, oldToken, AdmissionRejectReason::PlayerAlreadyConnected);
+		for (const auto* bytes : {&other, &old, &wrong})
+			CHECK(harness.client.receiveAdmissionResponse(bytes->data(), bytes->size()) ==
+				FullEngineCoopClientResult::InvalidState && harness.client.seated(),
+				"only the exact words about this player's own seat end a game that is on");
+		const auto elsewhere = ResponseBytes(425, oldPeer, oldToken, AdmissionRejectReason::PlaysFromElsewhere);
+		CHECK(harness.client.receiveAdmissionResponse(elsewhere.data(), elsewhere.size()) ==
+				FullEngineCoopClientResult::AdmissionRejected &&
+			harness.client.state() == FullEngineCoopClientState::Failed &&
+			harness.client.lastAdmissionRejectReason() == AdmissionRejectReason::PlaysFromElsewhere,
+			"a player whose seat went to another computer stays away and can say why");
+	}
+
+	{
+		Harness harness;
 		ReachBaseline(harness, configuration, 426, oldPeer, oldToken);
 		harness.client.transportDisconnected();
 		harness.wire.messages.clear();
@@ -1323,6 +1341,62 @@ void TestExplicitCredentialAbandonRetry()
 				FullEngineCoopClientResult::InvalidMessage &&
 			harness.client.state() == FullEngineCoopClientState::Failed,
 			"replacement response must contain independently fresh bearer values");
+	}
+
+	{
+		// 7.3: with a key the player stays themselves, the bearer must be new.
+		FullEngineCoopClientConfiguration keyed = configuration;
+		for (std::size_t index = 0; index < keyed.playerKey.size(); ++index)
+			keyed.playerKey[index] = static_cast<std::uint8_t>(0xc0u + index);
+		for (const bool freshBearer : {true, false})
+		{
+			Harness harness;
+			ReachAdmission(harness, keyed, 430);
+			AdmissionRequest join;
+			CHECK(DecodeAdmissionRequest(harness.wire.messages.back().bytes.data(),
+				harness.wire.messages.back().bytes.size(), join) == DecodeResult::Ok &&
+				join.playerKey == keyed.playerKey && IsZero(join.peerIdentity),
+				"a first join says which player this is");
+			const AdmissionResponseBytes accepted = ResponseBytes(430, oldPeer, oldToken);
+			CHECK(harness.client.receiveAdmissionResponse(accepted.data(), accepted.size()) ==
+				FullEngineCoopClientResult::Success, "the keyed player is admitted");
+			harness.client.transportDisconnected();
+			harness.wire.messages.clear();
+			ReachAdmission(harness, keyed, 430, false);
+			CHECK(DecodeAdmissionRequest(harness.wire.messages.back().bytes.data(),
+				harness.wire.messages.back().bytes.size(), join) == DecodeResult::Ok &&
+				join.playerKey == keyed.playerKey && join.peerIdentity == oldPeer,
+				"a reconnect says so too");
+			const AdmissionResponseBytes unknown = ResponseBytes(
+				430, oldPeer, oldToken, AdmissionRejectReason::UnknownPeer);
+			CHECK(harness.client.receiveAdmissionResponse(unknown.data(), unknown.size()) ==
+				FullEngineCoopClientResult::Success, "the unknown credential is given up");
+			AdmissionCredentialAbandon abandonment;
+			CHECK(DecodeAdmissionCredentialAbandon(harness.wire.messages.back().bytes.data(),
+				harness.wire.messages.back().bytes.size(), abandonment) == DecodeResult::Ok &&
+				abandonment.playerKey == keyed.playerKey, "but not the player");
+			const AdmissionResponseBytes again = ResponseBytes(430, oldPeer, freshBearer ? newToken : oldToken);
+			CHECK(harness.client.receiveAdmissionResponse(again.data(), again.size()) ==
+				(freshBearer ? FullEngineCoopClientResult::Success : FullEngineCoopClientResult::InvalidMessage) &&
+				(!freshBearer || harness.client.peerIdentity() == oldPeer),
+				"the same player under a new bearer is accepted, the old bearer never");
+		}
+		for (const bool withKey : {true, false})
+		{
+			Harness harness;
+			const FullEngineCoopClientConfiguration& used = withKey ? keyed : configuration;
+			ReachBaseline(harness, used, 431, oldPeer, oldToken);
+			harness.client.transportDisconnected();
+			ReachAdmission(harness, used, 431, false);
+			const AdmissionResponseBytes renewed = ResponseBytes(431, oldPeer, newToken);
+			CHECK(harness.client.receiveAdmissionResponse(renewed.data(), renewed.size()) ==
+				(withKey ? FullEngineCoopClientResult::Success : FullEngineCoopClientResult::InvalidMessage),
+				"only a player with a key can come back under a new bearer");
+			AdmissionAck acknowledgement;
+			CHECK(!withKey || (DecodeAdmissionAck(harness.wire.messages.back().bytes.data(),
+				harness.wire.messages.back().bytes.size(), acknowledgement) == DecodeResult::Ok &&
+				acknowledgement.reconnectToken == newToken), "and confirms the new one");
+		}
 	}
 }
 

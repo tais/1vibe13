@@ -2598,12 +2598,7 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Autoresolve2");
 					StrategicHandlePlayerTeamMercDeath( gpMercs[ i ].pSoldier );
 
 					// now remove character from a squad
-					if( !RemoveCharacterFromSquads( gpMercs[ i ].pSoldier ) && gpMercs[ i ].pSoldier->deployment().groupId() )
-					{
-						// on no squad: a patient, say, has a group of their own
-						RemovePlayerFromGroup( gpMercs[ i ].pSoldier->deployment().groupId(), gpMercs[ i ].pSoldier );
-						gpMercs[ i ].pSoldier->deployment().groupId() = 0;
-					}
+					RemoveCharacterFromSquadOrOwnGroup( gpMercs[ i ].pSoldier );
 					ChangeSoldiersAssignment( gpMercs[ i ].pSoldier, ASSIGNMENT_DEAD );
 
 					AddDeadSoldierToUnLoadedSector( gpAR->ubSectorX, gpAR->ubSectorY, 0, gpMercs[ i ].pSoldier, AutoResolveCorpseGridNo(), ADD_DEAD_SOLDIER_TO_SWEETSPOT );

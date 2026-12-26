@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <vector>
 
+class TacticalActor;
+
 // The server's side of the chapter Vehicles (Multiplayer/CoopVehicles.h).
 
 // What stands in stock's vehicle list now. A vehicle the team may not use yet is left out:
@@ -16,6 +18,11 @@
 bool CaptureDedicatedCoopVehicles(CoopSession::CoopVehiclesPage& output);
 void WriteDedicatedCoopVehicles(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 
+// CanCharacterVehicle, except for the map screen no server has and for the vehicles in
+// reach: whether the merc may get into one or change it. None: they may.
+CoopSession::CoopVehicleRefusal DedicatedCoopMayRide(TacticalActor& merc) noexcept;
+// Why not, for the player.
+const wchar_t* DedicatedCoopVehicleWords(CoopSession::CoopVehicleRefusal refusal) noexcept;
 // Stock's vehicle box on the map (VehicleMenuBtnCallback) for one merc.
 CoopSession::CoopVehicleRefusal BoardDedicatedCoopVehicle(TacticalEntityId merc, std::uint8_t vehicle) noexcept;
 // Stock's plotted route for Skyrider, confirmed (CheckIfClickOnLastSectorInPath): the whole
@@ -25,7 +32,6 @@ CoopSession::CoopVehicleRefusal FlyDedicatedCoopHelicopter(const std::vector<Coo
 // Why he takes no orders now, in the order stock explains it.
 CoopSession::CoopHelicopterGrounded DedicatedCoopHelicopterGrounded() noexcept;
 
-CoopSession::CoopBookAnswer RunDedicatedCoopVehicleBoarding(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 CoopSession::CoopBookAnswer RunDedicatedCoopHelicopterFlight(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 CoopSession::CoopBookAnswer RunDedicatedCoopVehicleAnswer(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 
@@ -37,8 +43,5 @@ bool AnswerDedicatedCoopVehicleQuestion(std::uint32_t question, bool yes) noexce
 void DeclineDedicatedCoopVehicleQuestion(const char* reason) noexcept;
 // Once a frame.
 void ServeDedicatedCoopVehicles() noexcept;
-
-// The lines of the last seconds, oldest first.
-std::vector<CoopSession::CoopVehicleSaying> DedicatedCoopVehicleSayings();
 
 #endif

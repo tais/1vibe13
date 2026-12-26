@@ -3,8 +3,7 @@
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "DedicatedCoopRuntime.h"
-#include "Dialogue Control.h"
-#include "Encrypted File.h"
+#include "DedicatedCoopSpeech.h"
 #include "Game Clock.h"
 #include "GameSettings.h"
 #include "Facilities.h"
@@ -32,7 +31,6 @@
 #include "strategicmap.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <utility>
@@ -40,8 +38,6 @@
 // Stock's words after a new destination (mapscreen.cpp).
 void HandleNewDestConfirmation(INT16 sMapX, INT16 sMapY);
 extern BOOLEAN fPlotForHelicopter;
-// Where stock's map would put the face of whoever speaks (Dialogue Control.cpp).
-extern INT16 gsExternPanelXPosition, gsExternPanelYPosition;
 
 using CoopSession::CoopBookAnswer;
 using CoopSession::CoopBookOutcome;
@@ -52,16 +48,12 @@ using CoopSession::CoopVehicleSector;
 
 namespace
 {
-using Clock = std::chrono::steady_clock;
 constexpr UINT32 NoWay = 0xffffffff;
 constexpr UINT32 QuestionMinutes = 5;
-constexpr auto SayingStays = std::chrono::seconds(30);
 
 CoopSession::CoopVehicleQuestion Question;
-std::uint32_t LastQuestion = 0, LastSaying = 0;
+std::uint32_t LastQuestion = 0;
 UINT32 AskedAt = 0;
-struct Said { CoopSession::CoopVehicleSaying saying; Clock::time_point until; };
-std::vector<Said> Sayings;
 
 GROUP* HelicopterGroup() noexcept
 {
@@ -160,7 +152,7 @@ void CaptureHelicopter(CoopSession::CoopHelicopter& heli)
 	heli.bill = static_cast<std::uint32_t>((std::max)(0, int(iTotalAccumulatedCostByPlayer)));
 	heli.owed = static_cast<std::uint32_t>((std::max)(0, -int(gMercProfiles[SKYRIDER].iBalance)));
 	heli.pilotVoice = static_cast<std::uint16_t>(gMercProfiles[SKYRIDER].usVoiceIndex);
-	heli.pilotFace = gMercProfiles[SKYRIDER].ubFaceIndex;
+	heli.pilotFace = DedicatedCoopFaceOf(SKYRIDER);
 	heli.pilotName = gMercProfiles[SKYRIDER].zNickname;
 	std::size_t nodes = 0;
 	for (PathStPtr node = MoveToBeginningOfPathList(pVehicleList[iHelicopterVehicleId].pMercPath); node; node = node->pNext)
@@ -276,11 +268,25 @@ bool CaptureDedicatedCoopVehicles(CoopSession::CoopVehiclesPage& output)
 void WriteDedicatedCoopVehicles(const CoopSession::CoopBookView&, CoopSession::CoopBookPublisher& book)
 {
 	const auto page = std::make_unique<CoopSession::CoopVehiclesPage>();
-	CoopSession::CoopBookWriter vehicles, sayings;
+	CoopSession::CoopBookWriter vehicles;
 	if (CaptureDedicatedCoopVehicles(*page) && CoopSession::WriteCoopVehiclesPage(*page, vehicles))
 		(void)book.write(CoopSession::CoopBookChapter::Vehicles, 0, vehicles.bytes());
-	if (CoopSession::WriteCoopVehicleSayings(DedicatedCoopVehicleSayings(), sayings))
-		(void)book.write(CoopSession::CoopBookChapter::Vehicles, 1, sayings.bytes());
+}
+
+CoopVehicleRefusal DedicatedCoopMayRide(TacticalActor& merc) noexcept
+{
+	using Refusal = CoopVehicleRefusal;
+	const INT8 assignment = merc.assignment().current();
+	if (!merc.roster().active() || merc.roster().team() != OUR_TEAM || merc.identity().profile() == NO_PROFILE ||
+		(merc.status().flags() & SOLDIER_VEHICLE) || merc.vitals().health() < OKLIFE || IsCharacterInTransit(&merc) ||
+		assignment == ASSIGNMENT_POW || SPY_LOCATION(assignment) || assignment == ASSIGNMENT_REBELCOMMAND ||
+		(assignment == ASSIGNMENT_MINIEVENT && merc.assignment().miniEventHoursRemaining() > 0) ||
+		merc.deployment().isBetweenSectors() || merc.deployment().sectorZ() != 0) return Refusal::MercUnavailable;
+	// Nobody climbs out of the helicopter over enemies.
+	if (assignment == VEHICLE && VehicleIdIsValid(iHelicopterVehicleId) && merc.deployment().vehicleId() == iHelicopterVehicleId &&
+		NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0)
+		return Refusal::EnemiesBelow;
+	return Refusal::None;
 }
 
 CoopVehicleRefusal BoardDedicatedCoopVehicle(TacticalEntityId identity, std::uint8_t vehicle) noexcept
@@ -288,20 +294,14 @@ CoopVehicleRefusal BoardDedicatedCoopVehicle(TacticalEntityId identity, std::uin
 	using Refusal = CoopVehicleRefusal;
 	if (IsJa2TacticalWorldLoaded()) return Refusal::MercUnavailable;
 	TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
-	if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM || merc->identity().profile() == NO_PROFILE ||
-		(merc->status().flags() & SOLDIER_VEHICLE) || merc->vitals().health() < OKLIFE || IsCharacterInTransit(merc) ||
-		merc->assignment().current() == ASSIGNMENT_POW || SPY_LOCATION(merc->assignment().current()) ||
-		merc->assignment().current() == ASSIGNMENT_REBELCOMMAND ||
-		(merc->assignment().current() == ASSIGNMENT_MINIEVENT && merc->assignment().miniEventHoursRemaining() > 0) ||
-		merc->deployment().isBetweenSectors() || merc->deployment().sectorZ() != 0) return Refusal::MercUnavailable;
+	if (!merc) return Refusal::MercUnavailable;
+	const Refusal rides = DedicatedCoopMayRide(*merc);
+	if (rides == Refusal::MercUnavailable) return rides;
 	const INT8 before = merc->assignment().current();
 	// A merc keeps the number of a vehicle that is gone until somebody gives them other work.
 	if (before == VEHICLE && merc->deployment().vehicleId() == vehicle)
 		return VehicleIdIsValid(vehicle) ? Refusal::None : Refusal::OutOfReach;
-	// CanCharacterVehicle: nobody climbs out of the helicopter over enemies.
-	if (before == VEHICLE && merc->deployment().vehicleId() == iHelicopterVehicleId &&
-		NumNonPlayerTeamMembersInSector(merc->deployment().sectorX(), merc->deployment().sectorY(), ENEMY_TEAM) > 0)
-		return Refusal::EnemiesBelow;
+	if (rides != Refusal::None) return rides;
 	if (!IsThisVehicleAccessibleToSoldier(merc, vehicle)) return Refusal::OutOfReach;
 	if (!IsEnoughSpaceInVehicle(vehicle)) return Refusal::Full;
 	// A car needs its own body on the road; one no player ever saw has none yet.
@@ -366,38 +366,31 @@ CoopVehicleRefusal FlyDedicatedCoopHelicopter(const std::vector<CoopVehicleSecto
 	}
 }
 
+const wchar_t* DedicatedCoopVehicleWords(CoopVehicleRefusal refusal) noexcept
+{
+	switch (refusal)
+	{
+		case CoopVehicleRefusal::MercUnavailable: return L"This merc can't get into a vehicle now.";
+		case CoopVehicleRefusal::OutOfReach: return L"This vehicle is not within reach.";
+		case CoopVehicleRefusal::Full: return L"This vehicle is full.";
+		case CoopVehicleRefusal::NeverManned: return L"Somebody has to get into this vehicle in its sector first.";
+		case CoopVehicleRefusal::EnemiesBelow: return L"Nobody can leave the helicopter over enemies.";
+		case CoopVehicleRefusal::Grounded: return L"The helicopter takes no orders now.";
+		case CoopVehicleRefusal::TooFar: return L"That is too far for the helicopter.";
+		case CoopVehicleRefusal::NoWay: return L"The helicopter can't fly there.";
+		case CoopVehicleRefusal::None: break;
+	}
+	return L"";
+}
+
 namespace
 {
 // The client has stock's own words for some of these, by the detail.
 CoopBookAnswer Answer(CoopVehicleRefusal refusal)
 {
-	const wchar_t* words = nullptr;
-	switch (refusal)
-	{
-		case CoopVehicleRefusal::None: return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Applied);
-		case CoopVehicleRefusal::MercUnavailable: words = L"This merc can't get into a vehicle now."; break;
-		case CoopVehicleRefusal::OutOfReach: words = L"This vehicle is not within reach."; break;
-		case CoopVehicleRefusal::Full: words = L"This vehicle is full."; break;
-		case CoopVehicleRefusal::NeverManned: words = L"Somebody has to get into this vehicle in its sector first."; break;
-		case CoopVehicleRefusal::EnemiesBelow: words = L"Nobody can leave the helicopter over enemies."; break;
-		case CoopVehicleRefusal::Grounded: words = L"The helicopter takes no orders now."; break;
-		case CoopVehicleRefusal::TooFar: words = L"That is too far for the helicopter."; break;
-		case CoopVehicleRefusal::NoWay: words = L"The helicopter can't fly there."; break;
-	}
-	return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, words, static_cast<std::uint32_t>(refusal));
+	return refusal == CoopVehicleRefusal::None ? CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Applied)
+		: CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, DedicatedCoopVehicleWords(refusal), static_cast<std::uint32_t>(refusal));
 }
-}
-
-CoopBookAnswer RunDedicatedCoopVehicleBoarding(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order)
-{
-	CoopSession::CoopVehicleBoarding boarding;
-	if (!CoopSession::ReadCoopVehicleBoarding(order.bytes, boarding)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-	if (!view.strategic) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::NotNow);
-	const CoopVehicleRefusal refusal = BoardDedicatedCoopVehicle(boarding.merc, boarding.vehicle);
-	std::printf("[dedicated] board vehicle %u: merc slot %u; result=%u\n", unsigned(boarding.vehicle), unsigned(boarding.merc.slot),
-		unsigned(refusal));
-	std::fflush(stdout);
-	return Answer(refusal);
 }
 
 CoopBookAnswer RunDedicatedCoopHelicopterFlight(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order)
@@ -483,39 +476,4 @@ bool AskDedicatedCoopAboutHelicopterRepair() noexcept
 	const BOOLEAN serious = CheckFact(FACT_HELI_DAMAGED_CAN_START_REPAIR, 0) != TRUE;
 	return Ask(CoopVehicleQuestionKind::WaldoRepair, CalculateHelicopterRepairCost(serious),
 		serious ? gHelicopterSettings.ubHelicopterSeriousRepairTime : gHelicopterSettings.ubHelicopterBasicRepairTime);
-}
-
-void NoteDedicatedCoopExternalSpeech(unsigned profile, unsigned quote) noexcept
-{
-	if (!IsDedicatedCoopProcess() || LastSaying == UINT32_MAX || profile >= NUM_PROFILES) return;
-	try
-	{
-		CoopSession::CoopVehicleSaying saying;
-		saying.profile = static_cast<std::uint16_t>(profile);
-		saying.quote = static_cast<std::uint16_t>(quote);
-		saying.voice = static_cast<std::uint16_t>(gMercProfiles[profile].usVoiceIndex);
-		saying.face = gMercProfiles[profile].ubFaceIndex;
-		saying.name = gMercProfiles[profile].zNickname;
-		saying.x = static_cast<std::uint16_t>((std::clamp)(int(gsExternPanelXPosition), 0, 640));
-		saying.y = static_cast<std::uint16_t>((std::clamp)(int(gsExternPanelYPosition), 0, 480));
-		// A record of the quote file holds two bytes a character, whatever the size of a CHAR16 here.
-		constexpr UINT32 Record = 480;
-		CHAR16 words[Record / 2 + 1] = {};
-		STR8 file = nullptr;
-		if (DialogueDataFileExistsForProfile(static_cast<UINT8>(profile), 0, FALSE, &file) &&
-			LoadEncryptedDataFromFile(file, words, quote * Record, Record)) saying.text = words;
-		saying.number = ++LastSaying;
-		if (Sayings.size() == CoopSession::MaximumCoopVehicleSayings) Sayings.erase(Sayings.begin());
-		Sayings.push_back({std::move(saying), Clock::now() + SayingStays});
-	}
-	catch (...) {}
-}
-
-std::vector<CoopSession::CoopVehicleSaying> DedicatedCoopVehicleSayings()
-{
-	const auto now = Clock::now();
-	Sayings.erase(std::remove_if(Sayings.begin(), Sayings.end(), [&](const Said& one) { return one.until <= now; }), Sayings.end());
-	std::vector<CoopSession::CoopVehicleSaying> sayings;
-	for (const Said& one : Sayings) sayings.push_back(one.saying);
-	return sayings;
 }

@@ -248,6 +248,7 @@ bool TacticalActorLifecycle::create(TacticalActor& subject, UINT8 ubBodyType, So
 			if (preserveSavedIdle &&
 				(usState == STANDING || usState == CROUCHING || usState == PRONE ||
 				 TacticalActorConditions::cowersOrLiesStill(subject) ||
+				 TacticalActorConditions::loopsInPlace(usState) ||
 				 TacticalActorRouteExecution::haltedMidStride(subject)))
 			{
 				if (!TacticalActorAnimationTransitions::restoreSavedIdlePresentation(subject))

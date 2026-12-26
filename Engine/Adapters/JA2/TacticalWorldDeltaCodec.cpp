@@ -282,8 +282,8 @@ bool WriteActor(BinaryWriter& writer, const TacticalActorSnapshot& actor)
 	writer.writeU16(actor.medicalService.patient.slot);
 	writer.writeU32(actor.medicalService.patient.incarnation);
 	writer.writeU8(actor.medicalService.receivingCount);
-	// The fire mode (0-9) and, in the top bit, the stealth flag: one byte.
-	writer.writeU8(static_cast<std::uint8_t>(actor.weaponMode | (actor.stealth ? 0x80u : 0u)));
+	// The fire mode, the sight and the stealth flag: one byte.
+	writer.writeU8(PackTacticalActorModeByte(actor));
 	return true;
 }
 

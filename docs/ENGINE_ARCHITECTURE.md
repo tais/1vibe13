@@ -1532,7 +1532,7 @@ the engine must not contain SDL types in its public domain model.
   runtime directories, the separately allowlisted exact root-level
   `Strategic Decisions.txt` and `DebugMessage.txt` logger outputs, and the
   files an operating system adds to folders by itself
-  (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`), accepts
+  (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`, `._*`), accepts
   case-only spellings across different read-only layers as normalized overlays
   selected by the smallest layer, and rejects
   same-layer ambiguity/duplicates or any remaining writable shadow. Late open

@@ -186,6 +186,13 @@ that holds `Ja2.ini`:
   --coop-state-dir=$HOME/ja2-coop-client
 ```
 
+On Windows a player uses the Command Prompt, each command on one line:
+
+```bat
+mkdir "%USERPROFILE%\ja2-coop-client"
+JA2_ENGLISH.exe --coop-client --coop-server=192.168.1.50 "--coop-state-dir=%USERPROFILE%\ja2-coop-client"
+```
+
 Everybody needs the same release and the same game files. Use a home network or
 a VPN only: the connection is not encrypted and has no password. The
 [co-op guide](docs/COOP_PLAYING.md) has the rest: stopping and resuming, the

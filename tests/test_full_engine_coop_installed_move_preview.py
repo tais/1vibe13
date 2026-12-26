@@ -11,8 +11,9 @@ from full_engine_coop_installed_process_smoke import SmokeFailure
 DECORATION = Path(__file__).resolve().parents[1] / "Ja2" / "FullEngineCoopClientCursorDecoration.h"
 
 
-def cursor(kind=WALK, value=16, invalid=False, flash_ms=0, color=208, centred=False, point=(16, 14), drawn=True,
+def cursor(kind=WALK, value=16, invalid=False, flash_ms=0, color=208, centred=None, point=(16, 14), drawn=True,
            box=(17, 20, 35, 35), bar=False):
+    centred = kind == WALK if centred is None else centred
     return {"kind": "cursor", "cursor": kind, "decoration": {
         "box": list(box) if box else None,
         "number": {"shown": True, "value": value, "invalid": invalid, "flash_ms": flash_ms, "color": color,
@@ -55,14 +56,17 @@ class MovePreviewProbeTests(unittest.TestCase):
         affordable = {"ap": 16, "available": 22}
         self.assertEqual(move_preview.check_move_number(cursor(), affordable)["value"], 16)
         self.assertEqual(move_preview.check_move_number(cursor(kind=RUN), affordable)["value"], 16)
+        armed = dict(affordable, armed=True)
+        self.assertEqual(move_preview.check_move_number(cursor(box=None, centred=False), armed)["value"], 16)
         unaffordable = {"ap": 30, "available": 22}
         self.assertTrue(move_preview.check_move_number(
             cursor(value=30, invalid=True, flash_ms=700, color=208), unaffordable)["invalid"])
         self.assertTrue(move_preview.check_move_number(
             cursor(value=30, invalid=True, flash_ms=200, color=141), unaffordable)["invalid"])
         for broken, preview in ((cursor(kind=TARGET), affordable), (cursor(value=15), affordable),
-                                (cursor(invalid=True), affordable), (cursor(centred=True), affordable),
-                                (cursor(point=(17, 17)), affordable), (cursor(box=(17, 17, 35, 35)), affordable),
+                                (cursor(invalid=True), affordable), (cursor(centred=False), affordable),
+                                (cursor(kind=RUN, centred=True), affordable),
+                                (cursor(kind=RUN, point=(17, 17)), affordable), (cursor(box=(17, 17, 35, 35)), affordable),
                                 (cursor(box=None), affordable), (cursor(color=141), affordable),
                                 (cursor(bar=True), affordable),
                                 (cursor(value=30, invalid=True, flash_ms=200, color=208), unaffordable),

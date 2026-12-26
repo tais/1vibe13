@@ -3,10 +3,10 @@
 
 Two clients win the starter battle (seeded) and return to the map, where the
 fixture leaves the squad's last merc unconscious, as after a battle that went
-badly. A player orders the squad away with stock's mouse plot. Stock refuses,
-and that player's map shows stock's sentence with the merc's name ("... is too
-injured to travel!") in stock's OK box; the other player sees no box, the squad
-has not moved, OK closes the box and sends nothing. The player then does what
+badly. A player picks the squad in stock's move box. Stock refuses at that
+click, and that player's map shows stock's sentence with the merc's name ("...
+is too injured to travel!") in stock's OK box; the other player sees no box, no
+order went out, and OK closes the box. The player then does what
 stock players do: the wounded merc becomes a patient (stock's assignment menu),
 which takes the merc off the squad, and the same order is accepted. Seeded
 victory and wound only; queued Screen input, not physical OS input or painted
@@ -21,7 +21,8 @@ import time
 
 import full_engine_coop_installed_assign_menu as assign
 from full_engine_coop_installed_campaign import (
-    group_with_id, paired_query, qualification_guard, query, require_applied, send_travel, wait_shared, wait_ui,
+    MoveRefused, close_move_box, group_with_id, map_view, paired_query, qualification_guard, query, require_applied,
+    send_travel, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
@@ -42,7 +43,7 @@ TRAVEL, NATIVE_REJECTED = 1, 6
 # member it is about, and stock's sentence (pMapErrorString).
 REFUSAL_BIT, TOO_INJURED, TOO_TIRED = 0x8000, 33, 43
 SQUADS = 40                             # assignments below this are stock's squads
-INJURED_TEXT = "{} is too injured to travel!"
+INJURED_TEXT, TIRED_TEXT = "{} is too injured to travel!", "{} is too tired to travel."
 A9, A10 = [9, 1], [10, 1]
 
 
@@ -101,6 +102,16 @@ def answer_refusal(probe, guard, deadline):
     return shown["assign"]["text"]
 
 
+def refused_at_the_click(probe, guard, deadline, text):
+    """(stock's sentence, the merc's [slot, incarnation]) behind the words of the move box's refusal, or None."""
+    listed = map_assign(probe, guard, deadline, lambda v: v["shown"] and v["team"]["shown"], "the team list")
+    for sentence, words in ((TOO_INJURED, INJURED_TEXT), (TOO_TIRED, TIRED_TEXT)):
+        for member in listed["team"]["members"]:
+            if text == words.format(member["name"]):
+                return sentence, list(member["actor"])
+    return None
+
+
 def make_patient(probes, guard, timeout, index, actor):
     """Player `index` makes the merc a patient through stock's assignment menu, which takes them off the squad."""
     probe, deadline = probes[index], time.monotonic() + timeout
@@ -136,7 +147,19 @@ def travel_without_the_wounded(probes, guard, timeout, index, squad, target, lef
         ui = wait_ui(probes[index], deadline, guard, lambda value: value["ready"] and value["enabled"] and
                      value["selected"] != [0, 0] and not value["action_pending"] and value["decision"] == 0)
         identity = squad_in(paired_query(probes, "GROUPS", "groups", deadline, guard)[index], squad)
-        _, before, done = send_travel(probes[index], ui, squad, target, deadline, guard, identity)
+        try:
+            _, before, done = send_travel(probes[index], ui, squad, target, deadline, guard, identity)
+        except MoveRefused as refused:
+            found = refused_at_the_click(probes[index], guard, deadline, refused.text)
+            close_move_box(probes[index], squad, deadline, guard)
+            if found is None or len(left_behind) >= 18:
+                raise
+            if found[0] == TOO_TIRED:
+                raise SquadTooTired(refused.text, identity) from None
+            print(f"Stock: {refused.text} The merc stays behind as a patient.", flush=True)
+            make_patient(probes, guard, timeout, index, found[1])
+            left_behind.append({"actor": found[1], "sector": list(squad), "text": refused.text})
+            continue
         receipt = done["action_result"]
         refusal = refusal_of(receipt)
         if refusal is not None and refusal[0] == TOO_TIRED:
@@ -165,28 +188,27 @@ def refused_then_sent(probes, guard, server, timeout, evidence):
     ui = wait_ui(probes[0], deadline, guard, lambda value: value["ready"] and value["enabled"] and
                  value["selected"] != [0, 0] and not value["action_pending"] and value["decision"] == 0)
     identity = ui["selected"]
-    _, _, done = send_travel(probes[0], ui, A9, A10, deadline, guard)
-    receipt = done["action_result"]
-    refusal = refusal_of(receipt)
-    if refusal is None or refusal[0] != TOO_INJURED or refused_merc(probes, guard, deadline, identity, refusal[1]) != hurt:
-        raise SmokeFailure(f"the refusal does not say that merc {hurt} is too injured: {refusal} {receipt}")
-    shown = map_assign(probes[0], guard, deadline, lambda v: v["assign"]["message_shown"],
-                       "stock's box on the refused order")["assign"]
-    if shown["text"] != INJURED_TEXT.format(name) or shown["button_count"] != 1:
-        raise SmokeFailure(f"the box is not stock's about {name}: {shown['text']!r}, {shown['button_count']} button(s)")
-    other = map_assign(probes[1], guard, deadline, lambda v: v["shown"], "the other player's map")["assign"]
-    if other["message_shown"]:
-        raise SmokeFailure(f"the other player got a box too: {other['text']!r}")
+    try:
+        _, _, done = send_travel(probes[0], ui, A9, A10, deadline, guard)
+        raise SmokeFailure(f"stock's move box let the squad go with merc {hurt}: {done['action_result']}")
+    except MoveRefused as refused:
+        text = refused.text
+    shown = map_view(probes[0], guard, deadline, A9, lambda v: v["route_box"]["message"], "stock's box")["route_box"]
+    if text != INJURED_TEXT.format(name) or len(shown["buttons"]) != 1:
+        raise SmokeFailure(f"the box is not stock's about {name}: {text!r}, {len(shown['buttons'])} button(s)")
+    other = map_assign(probes[1], guard, deadline, lambda v: v["shown"], "the other player's map")
+    if other["assign"]["message_shown"] or other["route_box"]["message"]:
+        raise SmokeFailure(f"the other player got a box too: {other['assign']['text']!r}")
     squad = group_with_id({"groups": paired_query(probes, "GROUPS", "groups", deadline, guard)}, identity)
     if [squad["x"], squad["y"]] != A9 or squad["between"]:
         raise SmokeFailure(f"the refused squad moved: {squad}")
-    text = answer_refusal(probes[0], guard, deadline)
+    close_move_box(probes[0], A9, deadline, guard)
     time.sleep(1)
     after = query(probes[0], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
-    again = map_assign(probes[0], guard, deadline, lambda v: v["shown"], "the map after OK")["assign"]
-    if after["action_result"] != receipt or after["action_pending"] or again["message_shown"]:
-        raise SmokeFailure(f"OK sent something or the box came back: {after} {again}")
-    evidence["refused"] = {"actor": hurt, "name": name, "text": text, "receipt": receipt, "squad": squad}
+    again = map_view(probes[0], guard, deadline, A9, lambda v: v["shown"], "the map after OK")["route_box"]
+    if after["action_result"] != ui["action_result"] or after["action_pending"] or again["busy"]:
+        raise SmokeFailure(f"the refused click sent something or the box came back: {after} {again}")
+    evidence["refused"] = {"actor": hurt, "name": name, "text": text, "squad": squad}
 
     make_patient(probes, guard, timeout, 0, hurt)
     left_behind = []

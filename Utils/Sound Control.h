@@ -418,6 +418,8 @@ extern UINT8 AmbientVols[NUM_AMBIENTS];
 BOOLEAN InitJA2Sound( );
 BOOLEAN ShutdownJA2Sound( );
 UINT32 PlayJA2Sample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan );
+// Ends what one of these started, here and for whoever listens to the battle.
+BOOLEAN StopJA2Sample( UINT32 uiSoundID );
 UINT32 PlayJA2StreamingSample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan );
 
 UINT32 PlayJA2SampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan );

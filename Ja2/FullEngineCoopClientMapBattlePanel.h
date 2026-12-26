@@ -54,6 +54,8 @@ struct FullEngineCoopClientMapBattleView
 	std::array<FullEngineCoopClientMapBattleInvolvedRow, FullEngineCoopClientMapBattleMostRows> involved{};
 	std::array<FullEngineCoopClientMapBattleUninvolvedRow, FullEngineCoopClientMapBattleMostRows> uninvolved{};
 	std::array<bool, FullEngineCoopClientMapBattle::Buttons> enabled{}, pressed{};
+	// How far the lists are scrolled down, in pixels.
+	std::int32_t scroll = 0;
 };
 
 struct FullEngineCoopClientMapBattleRect
@@ -71,6 +73,7 @@ struct FullEngineCoopClientMapBattleDrawn
 	std::size_t involvedCount = 0, uninvolvedCount = 0;
 	std::array<std::array<std::array<wchar_t, 32>, 5>, FullEngineCoopClientMapBattleMostRows> involved{}, uninvolved{};
 	bool none = false;  // the uninvolved list's "None" was drawn
+	std::int32_t scroll = 0;
 	std::array<std::uint16_t, FullEngineCoopClientMapBattle::Buttons> buttonFrames{};
 	std::array<bool, FullEngineCoopClientMapBattle::Buttons> buttonShaded{}, buttonHilited{};
 };
@@ -83,6 +86,8 @@ bool FullEngineCoopClientMapBattleReady() noexcept;
 bool FullEngineCoopClientMapBattlePanelRect(FullEngineCoopClientMapBattleRect& rect) noexcept;
 bool FullEngineCoopClientMapBattleButtonRect(FullEngineCoopClientMapBattle::Button button,
 	FullEngineCoopClientMapBattleRect& rect) noexcept;
+// The room the two lists have on the panel (stock's ubAllowedListHeight).
+std::int32_t FullEngineCoopClientMapBattleListRoom() noexcept;
 // The button under a point, or Buttons when none.
 std::size_t FullEngineCoopClientMapBattleButtonAt(std::int32_t x, std::int32_t y) noexcept;
 bool FullEngineCoopClientMapBattleOver(std::int32_t x, std::int32_t y) noexcept;

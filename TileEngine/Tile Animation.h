@@ -132,6 +132,10 @@ ANITILE *CreateAnimationTile( ANITILE_PARAMS *pAniParams );
 
 void DeleteAniTile( ANITILE *pAniTile );
 void UpdateAniTiles( );
+// Only the next picture of looping tiles with a cached picture: no damage, sound,
+// explosion or removal, which UpdateAniTiles can all start, and no paused clock.
+// Returns whether a picture changed.
+BOOLEAN UpdateAniTilesForStaticPresentation( );
 void SetAniTileFrame( ANITILE *pAniTile, INT16 sFrame );
 void DeleteAniTiles( );
 

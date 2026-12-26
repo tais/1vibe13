@@ -1,5 +1,6 @@
 #include "Map Screen Interface.h"
 #include "DedicatedCoopBattleNotice.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedServerOptions.h"
 #include "CampaignLaptopCommunicationsPolicy.h"
 #include "CampaignMapScreenPolicy.h"
@@ -2878,6 +2879,8 @@ void HandleMinerEvent( UINT8 ubHeadMinerIndex, INT16 sSectorX, INT16 sSectorY, I
 {
 	BOOLEAN fFromMapscreen = FALSE;
 
+	// Dedicated co-op: his mine flashes on the players' own maps.
+	PointDedicatedCoopMapAt( sSectorX, sSectorY );
 
 	if ( GetCurrentScreen() == MAP_SCREEN )
 	{
@@ -5543,7 +5546,8 @@ void AddDisplayBoxToWaitingQueue( void )
 // Dedicated co-op has no map-screen panel to click: the stock update box
 // pause-locks the campaign (the clock and every time request) until a click
 // that never comes. The server reports the update instead and keeps stock's
-// interruption of time compression; the players run time again themselves.
+// interruption of time compression; the players see the box on their own maps
+// and let time run again with it, or by themselves.
 static bool DedicatedCoopSkipsUpdateBox()
 {
 	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
@@ -5558,6 +5562,7 @@ static void SkipUpdateBoxForDedicatedCoop()
 	{
 		const TacticalActor* const merc = entry.actor.resolve();
 		if (!merc) continue;
+		AddDedicatedCoopUpdateMerc(*merc);
 		const int written = std::snprintf(names + used, sizeof(names) - used, "%s%ls",
 			used ? ", " : "", gMercProfiles[merc->identity().profile()].zNickname);
 		if (written < 0 || static_cast<size_t>(written) >= sizeof(names) - used) break;
@@ -5566,6 +5571,7 @@ static void SkipUpdateBoxForDedicatedCoop()
 	std::printf("[dedicated] assignment update (reason %d): %s; time compression stopped, no pause lock\n",
 		static_cast<int>(iReasonForSoldierUpDate), used ? names : "nobody");
 	std::fflush(stdout);
+	ShowDedicatedCoopUpdateBox(iReasonForSoldierUpDate);
 	ResetSoldierUpdateBox();
 	StopTimeCompression();
 }
@@ -6556,6 +6562,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 	if( IsThisSectorASAMSector( sSectorX, sSectorY, bSectorZ ) )
 	{
 		swprintf( sStringB, pMapErrorString[ 15 ], sString );
+		NoteDedicatedCoopSectorLossWords( sSectorX, sSectorY, sStringB );
 
 		// put up the message informing the player of the event
 		if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
@@ -6578,6 +6585,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 			swprintf( sStringC, L"%s", FormatMoney(iValue).data());
 
 			swprintf( sStringB, pMapErrorString[ 16 ], sString, sStringC );
+			NoteDedicatedCoopSectorLossWords( sSectorX, sSectorY, sStringB );
 
 			// put up the message informing the player of the event
 			if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sStringB, MSG_BOX_FLAG_OK, MapScreenDefaultOkBoxCallback );
@@ -6594,6 +6602,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 			return( TRUE );
 		}
 		swprintf( sStringB, pMapErrorString[ 25 ], sString );
+		NoteDedicatedCoopSectorLossWords( sSectorX, sSectorY, sStringB );
 
 		if ( campaignPolicy.usesUnfinishedBusinessLossDialogue() )
 		{
@@ -6618,6 +6627,7 @@ BOOLEAN NotifyPlayerWhenEnemyTakesControlOfImportantSector( INT16 sSectorX, INT1
 
 	// now build the string
 	swprintf( sString, pMapErrorString[ 17 ], sStringA );
+	NoteDedicatedCoopSectorLossWords( sSectorX, sSectorY, sString );
 
 	// put up the message box
 	if (!DeferDedicatedCoopWorldlessSectorLoss(sSectorX, sSectorY, bSectorZ)) DoScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, NULL );
@@ -6727,6 +6737,7 @@ BOOLEAN RefuseToLeaveMuseumWithChalice()
 			MuseumHoldsCharacter( pSoldier ) )
 		{
 			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", pMapErrorString[ 34 ] );
+			TellDedicatedCoopMapBox( pMapErrorString[ 34 ] );
 			return( TRUE );
 		}
 	}

@@ -51,6 +51,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
 extern BOOLEAN fInMapMode;
 extern BOOLEAN gfTacticalDoHeliRun;
@@ -584,10 +585,8 @@ InspectDedicatedCoopStarterCampaign(
 				gGameExternalOptions.ubDefaultArrivalSectorX,
 				gGameExternalOptions.ubDefaultArrivalSectorY, 0) != 0;
 
-		std::array<std::uint16_t, DedicatedCoopStarterRosterSize> actorIds{};
-		std::array<std::uint8_t, DedicatedCoopStarterRosterSize> profiles{};
-		std::array<std::size_t, DedicatedCoopStarterRosterSize> eventMatches{};
-		std::size_t inspectedActors = 0;
+		std::vector<std::uint16_t> actorIds;
+		std::vector<std::uint8_t> profiles;
 		for (SoldierID id = gTacticalStatus.Team[gbPlayerNum].bFirstID;
 			id <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++id)
 		{
@@ -611,33 +610,22 @@ InspectDedicatedCoopStarterCampaign(
 			{
 				++evidence.validEstablishedRosterMercs;
 			}
-			if (inspectedActors == DedicatedCoopStarterRosterSize) continue;
 			const std::uint8_t profileId = actor->identity().profile();
-			bool duplicateProfile = false;
-			for (std::size_t index = 0; index < inspectedActors; ++index)
-				duplicateProfile = duplicateProfile ||
-					profiles[index] == profileId;
+			// The first team: the four starters, or whom the players hired at the
+			// laptop. Their contract, their gear and where they come from are the
+			// players' choice; that they are booked on the opening flight is not.
 			const bool validProfile = profileId < NUM_PROFILES &&
-				!duplicateProfile &&
-				gMercProfiles[profileId].Type == PROFILETYPE_AIM &&
+				std::find(profiles.begin(), profiles.end(), profileId) == profiles.end() &&
 				gMercProfiles[profileId].bMercStatus ==
-					MERC_HIRED_BUT_NOT_ARRIVED_YET &&
-				(gMercProfiles[profileId].ubMiscFlags &
-					PROFILE_MISC_FLAG_ALREADY_USED_ITEMS) != 0 &&
-				gMercProfiles[profileId].usOptionalGearCost == 0;
+					MERC_HIRED_BUT_NOT_ARRIVED_YET;
 			const bool validActor = evidence.starterEnvironmentValid &&
 				validProfile &&
 				actor->roster().inSector() == FALSE &&
 				actor->vitals().health() >= OKLIFE &&
 				actor->assignment().current() == IN_TRANSIT &&
-				actor->employment().totalLength() == StarterContractDays &&
-				actor->employment().mercenaryType() == MERC_TYPE__AIM_MERC &&
-				actor->employment().lastContractType() ==
-					CONTRACT_EXTEND_1_WEEK &&
 				actor->deployment().sectorX() == gsMercArriveSectorX &&
 				actor->deployment().sectorY() == gsMercArriveSectorY &&
 				actor->deployment().sectorZ() == 0 &&
-				actor->deployment().arrivalTime() == expectedArrivalMinute &&
 				actor->deployment().usesLandingZoneForArrival() &&
 				(actor->deployment().strategicInsertionCode() ==
 						INSERTION_CODE_CHOPPER ||
@@ -645,18 +633,18 @@ InspectDedicatedCoopStarterCampaign(
 						INSERTION_CODE_GRIDNO ||
 					actor->deployment().strategicInsertionCode() ==
 						INSERTION_CODE_ARRIVING_GAME);
-			actorIds[inspectedActors] = actor->identity().id().i;
-			profiles[inspectedActors] = profileId;
-			++inspectedActors;
+			actorIds.push_back(actor->identity().id().i);
+			profiles.push_back(profileId);
 			if (validActor) ++evidence.validPreparedMercs;
 		}
 
+		std::vector<std::size_t> eventMatches(actorIds.size(), 0);
 		for (const STRATEGICEVENT* event = GetStrategicEventListHead();
 			event != nullptr; event = event->next)
 		{
 			if (event->ubCallbackID != EVENT_DELAYED_HIRING_OF_MERC) continue;
 			++evidence.delayedHiringEvents;
-			for (std::size_t index = 0; index < inspectedActors; ++index)
+			for (std::size_t index = 0; index < actorIds.size(); ++index)
 			{
 				if (event->uiParam == actorIds[index] &&
 					event->uiTimeStamp == expectedArrivalMinute * NUM_SEC_IN_MIN &&
@@ -667,9 +655,8 @@ InspectDedicatedCoopStarterCampaign(
 				}
 			}
 		}
-		for (std::size_t index = 0; index < inspectedActors; ++index)
-			if (eventMatches[index] == 1)
-				++evidence.matchedPreparedEvents;
+		for (const std::size_t matches : eventMatches)
+			if (matches == 1) ++evidence.matchedPreparedEvents;
 		if (!evidence.gameJustStarted && !evidence.initialWorldTime)
 			InspectEstablishedPendingAimHires(evidence);
 		if (observed != nullptr) *observed = evidence;
@@ -830,6 +817,16 @@ bool IsDedicatedCoopStarterMissionMapReady() noexcept
 		!IsJa2TacticalWorldLoaded();
 }
 
+bool DedicatedCoopChoosesFirstTeam() noexcept
+{
+	return gTacticalStatus.fDidGameJustStart != FALSE;
+}
+
+std::size_t CountDedicatedCoopFirstTeam() noexcept
+{
+	return DedicatedCoopChoosesFirstTeam() ? NumberOfMercsOnPlayerTeam() : 0;
+}
+
 DedicatedCoopMissionBootstrapError
 LaunchDedicatedCoopStarterMission() noexcept
 {
@@ -838,7 +835,7 @@ LaunchDedicatedCoopStarterMission() noexcept
 		if (!IsDedicatedCoopStarterMissionMapReady())
 			return DedicatedCoopMissionBootstrapError::MapScreenNotReady;
 		if (!gTacticalStatus.fDidGameJustStart ||
-			NumberOfMercsOnPlayerTeam() != DedicatedCoopStarterRosterSize)
+			CountDedicatedCoopFirstTeam() == 0)
 		{
 			return DedicatedCoopMissionBootstrapError::InvalidInitialCampaign;
 		}

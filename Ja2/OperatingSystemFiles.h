@@ -4,9 +4,10 @@
 #include <cstddef>
 #include <string>
 
-// Finder and Explorer write these by themselves into a folder somebody opens.
-// They are no part of the game or of a campaign. Other names with a leading
-// dot (".45 ACP") are. Any case; `name` is the last part of the path.
+// Finder, Explorer and KDE's Dolphin write these by themselves into a folder
+// somebody opens. They are no part of the game or of a campaign. Other names
+// with a leading dot (".45 ACP") are. Any case; `name` is the last part of the
+// path.
 inline bool IsOperatingSystemFileName(const std::string& name) noexcept
 {
 	const auto same = [&name](const char* expected) noexcept
@@ -22,6 +23,7 @@ inline bool IsOperatingSystemFileName(const std::string& name) noexcept
 		return index == name.size() && !expected[index];
 	};
 	return same(".ds_store") || same("thumbs.db") || same("desktop.ini") ||
+		same(".directory") ||
 		(name.size() >= 2 && name[0] == '.' && name[1] == '_');
 }
 

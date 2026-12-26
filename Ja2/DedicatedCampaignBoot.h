@@ -136,4 +136,10 @@ private:
 const char* DedicatedCampaignBootErrorName(
 	DedicatedCampaignBootError error) noexcept;
 
+// What the host can do about a start that prepare() refused, in sentences.
+// Empty where the name of the error is all there is to say.
+std::string DedicatedCampaignBootAdvice(
+	const DedicatedCampaignBootResult& result,
+	const DedicatedServerOptions& options);
+
 #endif

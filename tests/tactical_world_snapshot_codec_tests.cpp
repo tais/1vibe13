@@ -363,6 +363,20 @@ void TestMedicalServiceSnapshots()
 		bytes.back() = static_cast<std::uint8_t>(0x80 | 10);
 		Check(DecodeTacticalWorldSnapshot(bytes, decoded) != TacticalWorldSnapshotDecodeResult::Success,
 			"stealth does not hide an unknown fire mode");
+		for (std::uint8_t sight = 1; sight <= 4; ++sight)
+		{
+			armed.sight = sight;
+			Check(TacticalWorldSnapshot::create(71, {320, 240}, {}, {}, {armed}, snapshot) == TacticalSnapshotCreateError::None &&
+				EncodeTacticalWorldSnapshot(snapshot, bytes) == TacticalWorldSnapshotEncodeResult::Success &&
+				bytes.back() == (mode | (sight << 4) | 0x80) &&
+				DecodeTacticalWorldSnapshot(bytes, decoded) == TacticalWorldSnapshotDecodeResult::Success &&
+				SameSnapshot(snapshot, decoded) && decoded.actors()[0].sight == sight && decoded.actors()[0].stealth &&
+				decoded.actors()[0].weaponMode == mode,
+				"the sight of the gun rides between the fire mode and the stealth bit");
+		}
+		bytes.back() = static_cast<std::uint8_t>(mode | (5 << 4));
+		Check(DecodeTacticalWorldSnapshot(bytes, decoded) != TacticalWorldSnapshotDecodeResult::Success,
+			"a sight the game does not know is rejected");
 	}
 	auto actor = initial;
 	actor.medicalService = {true, {0x1234, 0x12345678}, 3};
@@ -843,8 +857,9 @@ int main()
 	changed[622] = changed[615];
 	RejectsInvalid(changed, "duplicate door base grid is rejected");
 	changed = encoded;
-	// The state byte: open, a container, and what the team sees in it.
-	for (const std::uint8_t state : {4, 5, 6, 10, 15, 16, 128, 255})
+	// The state byte: open, a container, what the team sees in it, and a switch,
+	// which is no container and holds nothing.
+	for (const std::uint8_t state : {4, 5, 6, 10, 15, 18, 20, 32, 128, 255})
 	{
 		changed[618] = state;
 		RejectsInvalid(changed, "a door state that cannot be is rejected");
@@ -860,6 +875,17 @@ int main()
 			static_cast<unsigned>(crate.doors()[0].contents) == state >> 2 &&
 			EncodeTacticalWorldSnapshot(crate, again) == TacticalWorldSnapshotEncodeResult::Success && again == changed,
 			"a crate, closed or open, empty or not, is carried as it is");
+	}
+	for (const std::uint8_t state : {16, 17})
+	{
+		changed[618] = state;
+		TacticalWorldSnapshot lever;
+		std::vector<std::uint8_t> again;
+		Check(DecodeTacticalWorldSnapshot(changed, lever) ==
+				TacticalWorldSnapshotDecodeResult::Success && lever.doors()[0].wallSwitch &&
+			lever.doors()[0].furniture() && !lever.doors()[0].container && lever.doors()[0].open == (state == 17) &&
+			EncodeTacticalWorldSnapshot(lever, again) == TacticalWorldSnapshotEncodeResult::Success && again == changed,
+			"so is a switch on a wall, up or down");
 	}
 	changed = encoded;
 	changed[450] = changed[451] = 0xff;

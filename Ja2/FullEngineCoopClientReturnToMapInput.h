@@ -42,6 +42,15 @@ public:
 	{
 		return battle && inASector(status, groups) && !status->securedSector;
 	}
+	// M or Alt+A pressed (not held) in a sector that is not won: handle() does
+	// nothing with it, so the player has to be told. Ask before handle().
+	bool refusedBeforeWon(Key key, const CoopSession::CoopCampaignStatus& status) const noexcept
+	{
+		return (key == Key::Arm || key == Key::ArmBandage) && !held_[static_cast<unsigned>(key)] &&
+			CoopSession::ValidCoopCampaignStatus(status) &&
+			status.phase == CoopSession::CoopCampaignPhase::Tactical && !status.securedSector &&
+			!status.surrenderOffer && !status.battleNotice.id && !status.meanwhile.id && !status.npcQuestion;
+	}
 	void synchronize(const CoopSession::CoopCampaignStatus* status,
 		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending, std::uint64_t battle = 0) noexcept
 	{

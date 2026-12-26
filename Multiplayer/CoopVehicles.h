@@ -3,6 +3,7 @@
 
 #include "CoopBook.h"
 #include "CoopCampaignGroups.h"
+#include "CoopSpeech.h"
 
 #include <Engine/Adapters/JA2/StrategicGroup.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
@@ -17,15 +18,16 @@
 // The team's vehicles and Skyrider's helicopter: the chapter Vehicles of the shared
 // book (CoopBook.h).
 //
-// Page 0 is what every player may know, the same for all: each vehicle with who sits
+// Its one page is what every player may know, the same for all: each vehicle with who sits
 // where and how it is, the helicopter's flight, fuel, prices, refuelling places and the
 // airspace it pays for, and the question somebody still has to answer (stock's box about
-// the passengers, or Waldo's offer). Page 1 are the lines Skyrider, Waldo and the mines'
-// foremen spoke a moment ago: a client plays each once.
+// the passengers, or Waldo's offer). What Skyrider and Waldo say to everybody comes with
+// the chapter Speech.
 //
-// Orders of a player on the map: get into a vehicle, send Skyrider along a way the
-// player clicked together sector by sector, and answer the question. Leaving a vehicle on
-// the map is stock's squad box, and everything in a loaded sector is a tactical order.
+// Orders of a player on the map: send Skyrider along a way the player clicked together
+// sector by sector, and answer the question. Getting into a vehicle there is a line of
+// stock's assignment menu (CoopAssignments.h), leaving it stock's squad box, a car's way a
+// route (CoopRoutes.h), and everything in a loaded sector is a tactical order.
 namespace CoopSession
 {
 inline constexpr std::size_t CoopVehicleSeats = 10;             // stock's MAXPASSENGERS
@@ -33,12 +35,9 @@ inline constexpr std::size_t MaximumCoopVehicles = 64;
 inline constexpr std::size_t MaximumCoopHelicopterWay = 200;    // sectors, the first included
 inline constexpr std::size_t MaximumCoopRefuelSites = 30;       // stock's MAX_NUMBER_OF_REFUEL_SITES
 inline constexpr std::size_t MaximumCoopPointedSectors = 4;
-inline constexpr std::size_t MaximumCoopVehicleSayings = 8;
-inline constexpr std::size_t MaximumCoopSayingName = 32, MaximumCoopSayingText = 240;
 
-inline constexpr std::uint16_t CoopVehicleBoardOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 0);
-inline constexpr std::uint16_t CoopHelicopterFlyOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 1);
-inline constexpr std::uint16_t CoopVehicleAnswerOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 2);
+inline constexpr std::uint16_t CoopHelicopterFlyOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 0);
+inline constexpr std::uint16_t CoopVehicleAnswerOrder = CoopBookOrderKind(CoopBookChapter::Vehicles, 1);
 
 struct CoopVehicleSector
 {
@@ -121,7 +120,8 @@ struct CoopHelicopter
 	std::vector<CoopVehicleSector> pointed;        // sectors he is talking about (stock's red locator)
 	std::array<std::uint8_t, 32> enemyAir{};       // a bit for every sector the enemy's SAM sites watch
 	// Skyrider himself, for what he answers to the player who plots for him.
-	std::uint16_t pilotVoice = 0, pilotFace = 0;   // the numbers of his sounds and his picture
+	std::uint16_t pilotVoice = 0;   // the number of his sounds and his words
+	CoopSpokenFace pilotFace;
 	std::wstring pilotName;
 
 	static constexpr std::size_t bit(CoopVehicleSector sector) noexcept
@@ -247,7 +247,7 @@ inline bool ValidCoopVehiclesPage(const CoopVehiclesPage& page) noexcept
 	const CoopHelicopter& heli = page.helicopter;
 	if (heli.owned && (!ValidCoopCampaignSector(heli.x, heli.y) || !heli.sectorMinutes ||
 		heli.grounded > CoopHelicopterGrounded::Last || heli.refuel.size() > MaximumCoopRefuelSites ||
-		heli.pointed.size() > MaximumCoopPointedSectors || (heli.next != CoopVehicleSector{} && !heli.next.valid()) ||
+		!ValidCoopSpokenFace(heli.pilotFace) || heli.pointed.size() > MaximumCoopPointedSectors || (heli.next != CoopVehicleSector{} && !heli.next.valid()) ||
 		(heli.overNext && !heli.next.valid()) || (!heli.way.empty() && !ValidCoopHelicopterWay(heli.way)))) return false;
 	for (const auto& site : heli.refuel) if (!site.sector.valid()) return false;
 	for (const CoopVehicleSector sector : heli.pointed) if (!sector.valid()) return false;
@@ -284,10 +284,10 @@ inline bool WriteCoopVehiclesPage(const CoopVehiclesPage& page, CoopBookWriter& 
 		for (const auto& site : heli.refuel) { Put(out, site.sector); out.flag(site.available); }
 		Put(out, heli.pointed);
 		out.raw(heli.enemyAir.data(), heli.enemyAir.size());
-		out.u16(heli.pilotVoice); out.u16(heli.pilotFace); out.text(heli.pilotName.c_str(), MaximumCoopSayingName);
+		out.u16(heli.pilotVoice); WriteCoopSpokenFace(heli.pilotFace, out); out.text(heli.pilotName.c_str(), MaximumCoopSpokenName);
 	}
 	out.u32(page.question.number); out.u8(static_cast<std::uint8_t>(page.question.kind));
-	out.u32(page.question.price); out.u8(page.question.hours); out.text(page.question.who.c_str(), MaximumCoopSayingName);
+	out.u32(page.question.price); out.u8(page.question.hours); out.text(page.question.who.c_str(), MaximumCoopSpokenName);
 	return true;
 }
 
@@ -332,81 +332,12 @@ inline bool ReadCoopVehiclesPage(const std::vector<std::uint8_t>& bytes, CoopVeh
 		}
 		if (!Sectors(in, MaximumCoopPointedSectors, heli.pointed)) return false;
 		(void)in.raw(heli.enemyAir.data(), heli.enemyAir.size());
-		heli.pilotVoice = in.u16(); heli.pilotFace = in.u16(); heli.pilotName = in.text(MaximumCoopSayingName);
+		heli.pilotVoice = in.u16(); heli.pilotFace = ReadCoopSpokenFace(in); heli.pilotName = in.text(MaximumCoopSpokenName);
 	}
 	page.question.number = in.u32(); page.question.kind = static_cast<CoopVehicleQuestionKind>(in.u8());
-	page.question.price = in.u32(); page.question.hours = in.u8(); page.question.who = in.text(MaximumCoopSayingName);
+	page.question.price = in.u32(); page.question.hours = in.u8(); page.question.who = in.text(MaximumCoopSpokenName);
 	if (!in.done() || !ValidCoopVehiclesPage(page)) return false;
 	output = std::move(page);
-	return true;
-}
-
-// A line somebody outside the team spoke on the map: Skyrider, Waldo, a foreman. The
-// numbers rise, so a client that was away does not play an old one again.
-struct CoopVehicleSaying
-{
-	std::uint32_t number = 0;
-	std::uint16_t profile = 0, quote = 0;
-	std::uint16_t voice = 0, face = 0;   // the numbers of the sound and the picture
-	std::uint16_t x = 320, y = 40;       // where stock puts the panel, on its 640 by 480 map
-	std::wstring name, text;
-};
-inline bool ValidCoopVehicleSayings(const std::vector<CoopVehicleSaying>& sayings) noexcept
-{
-	if (sayings.size() > MaximumCoopVehicleSayings) return false;
-	for (std::size_t i = 0; i < sayings.size(); ++i)
-		if (!sayings[i].number || (i && sayings[i - 1].number >= sayings[i].number) || sayings[i].x > 640 || sayings[i].y > 480) return false;
-	return true;
-}
-inline bool WriteCoopVehicleSayings(const std::vector<CoopVehicleSaying>& sayings, CoopBookWriter& out)
-{
-	if (!ValidCoopVehicleSayings(sayings)) return false;
-	out.u16(static_cast<std::uint16_t>(sayings.size()));
-	for (const CoopVehicleSaying& one : sayings)
-	{
-		out.u32(one.number); out.u16(one.profile); out.u16(one.quote); out.u16(one.voice); out.u16(one.face);
-		out.u16(one.x); out.u16(one.y);
-		out.text(one.name.c_str(), MaximumCoopSayingName); out.text(one.text.c_str(), MaximumCoopSayingText);
-	}
-	return true;
-}
-inline bool ReadCoopVehicleSayings(const std::vector<std::uint8_t>& bytes, std::vector<CoopVehicleSaying>& output)
-{
-	CoopBookReader in(bytes);
-	std::vector<CoopVehicleSaying> sayings;
-	for (std::size_t left = in.count(20); left; --left)
-	{
-		CoopVehicleSaying one;
-		one.number = in.u32(); one.profile = in.u16(); one.quote = in.u16(); one.voice = in.u16(); one.face = in.u16();
-		one.x = in.u16(); one.y = in.u16();
-		one.name = in.text(MaximumCoopSayingName); one.text = in.text(MaximumCoopSayingText);
-		sayings.push_back(one);
-	}
-	if (!in.done() || !ValidCoopVehicleSayings(sayings)) return false;
-	output = std::move(sayings);
-	return true;
-}
-
-struct CoopVehicleBoarding
-{
-	TacticalEntityId merc{};
-	std::uint8_t vehicle = 0;
-};
-inline bool WriteCoopVehicleBoarding(const CoopVehicleBoarding& order, CoopBookWriter& out)
-{
-	if (!order.merc.valid()) return false;
-	CoopVehicleWire::Put(out, order.merc);
-	out.u8(order.vehicle);
-	return true;
-}
-inline bool ReadCoopVehicleBoarding(const std::vector<std::uint8_t>& bytes, CoopVehicleBoarding& output)
-{
-	CoopBookReader in(bytes);
-	CoopVehicleBoarding order;
-	order.merc = CoopVehicleWire::Entity(in);
-	order.vehicle = in.u8();
-	if (!in.done() || !order.merc.valid()) return false;
-	output = order;
 	return true;
 }
 

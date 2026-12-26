@@ -44,6 +44,7 @@
 #include "FullEngineCoopClientGameScreenPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
+#include "CoopClientOverheadMap.h"
 #include "SoldierRepository.h"
 
 //DEF: Test Code
@@ -448,8 +449,9 @@ UINT32 HandleFullEngineCoopClientGameScreenPresentationFrame(
 		return GAME_SCREEN;
 
 	// This normal view is the ordinary map/actor renderer plus adapter-owned
-	// camera, TEAM chrome, and read-only radar state. It does not run legacy
-	// TEAM/SM panels, RenderRadarScreen, HandleTacticalUI, SetUpInterface,
+	// camera, TEAM chrome, stock's radar and, in place of the world, stock's
+	// overhead map. It does not run legacy TEAM/SM panels, RenderRadarScreen,
+	// HandleOverheadMap, HandleTacticalUI, SetUpInterface,
 	// cursor animation, clocks, AI, physics, bullets, events, dialogue, fades,
 	// sector transitions, or any other local gameplay/UI producer.
 	StartFrameBufferRender();
@@ -457,7 +459,7 @@ UINT32 HandleFullEngineCoopClientGameScreenPresentationFrame(
 	// movement and invokes tactical-interface clear/restore hooks. Authority
 	// selection changes instead drive the presentation-owned camera directly.
 	PrepareFullEngineCoopClientPassiveWorldFrame();
-	if (!RenderWorldForStaticPresentation())
+	if (!RenderCoopClientOverheadMap() && !RenderWorldForStaticPresentation())
 	{
 		// Readiness and renderer ownership are required to agree. Returning to
 		// INIT makes the client loop revoke this presentation transaction before
