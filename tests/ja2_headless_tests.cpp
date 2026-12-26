@@ -31529,7 +31529,32 @@ int main( int argc, char** argv )
 			CHECK(!missingCursorFiles[0].fLoaded,
 				"cursor database replacement retires the previous cache lifetime");
 		}
-		if ( InitializeVideoSurfaceManager() ) std::printf( "ok    InitializeVideoSurfaceManager()\n" );
+		if ( InitializeVideoSurfaceManager() )
+		{
+			std::printf( "ok    InitializeVideoSurfaceManager()\n" );
+			// Snow falls over the frame that is shown, not in the frame the next one is drawn upon.
+			extern UINT32 guiRainRenderSurface;
+			const PIXEL ground = Get16BPPColor( FROMRGB( 10, 20, 30 ) ), through = Get16BPPColor( FROMRGB( 0, 0, 0 ) );
+			PIXEL* const frame = (PIXEL*)LockFrameBuffer( &framePitch );
+			std::fill( frame, frame + (size_t)SCREEN_WIDTH * SCREEN_HEIGHT, ground );
+			RenderRainFor( WEATHER_FORECAST_SNOW, 3, 1000 );
+			RenderRainFor( WEATHER_FORECAST_SNOW, 3, 1100 );
+			UINT32 dropPitch = 0;
+			const PIXEL* const drops = (const PIXEL*)LockVideoSurface( guiRainRenderSurface, &dropPitch );
+			size_t flakes = 0, onPanel = 0;
+			for ( size_t place = 0; drops && place < (size_t)SCREEN_WIDTH * SCREEN_HEIGHT; ++place )
+			{
+				if ( drops[ place ] == through || drops[ place ] == 0 ) continue;
+				( place < (size_t)SCREEN_WIDTH * ( SCREEN_HEIGHT - 120 ) ? flakes : onPanel )++;
+			}
+			UnLockVideoSurface( guiRainRenderSurface );
+			RefreshScreen( NULL );
+			RenderRainFor( WEATHER_FORECAST_NORMAL, 3, 1200 );
+			RefreshScreen( NULL );
+			CHECK( drops && dropPitch == SCREEN_WIDTH * sizeof( PIXEL ) && flakes > 0 && onPanel == 0 &&
+				std::all_of( frame, frame + (size_t)SCREEN_WIDTH * SCREEN_HEIGHT, [&]( PIXEL pixel ) { return pixel == ground; } ),
+				"falling snow is drawn above the panel and never into the frame buffer" );
+		}
 		ShutdownVideoManager();
 		CHECK( LockFrameBuffer( NULL ) == NULL && LockBackBuffer( NULL ) == NULL,
 		       "video shutdown clears legacy buffer views" );

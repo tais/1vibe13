@@ -2,6 +2,7 @@
 
 #include "CoopClientAtmospherePolicy.h"
 #include "CoopClientBook.h"
+#include "CoopClientOverheadMap.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -17,6 +18,7 @@
 #include "Map Screen Interface.h"
 #include "Music Control.h"
 #include "Overhead Types.h"
+#include "Rain.h"
 #include "Render Dirty.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
@@ -113,6 +115,8 @@ struct AtmosphereState
 	CoopSession::CoopWeather weather = CoopSession::CoopWeather::Normal;
 	std::uint32_t weatherSound = NO_SAMPLE;
 	CoopClientThunder thunder;
+	CoopClientLightning lightning;
+	std::uint8_t flash = 0;
 
 	CoopClientButtonSound buttons;
 	CoopClientTurnSound turn;
@@ -274,6 +278,8 @@ void StopAmbience(AtmosphereState& state) noexcept
 	StopWeatherSound(state);
 	state.weather = CoopSession::CoopWeather::Normal;
 	state.thunder.forget();
+	state.lightning.forget();
+	state.flash = 0;
 }
 
 void StartRandomSounds(const AmbienceKey& key) noexcept
@@ -323,6 +329,37 @@ void ServiceAmbience(AtmosphereState& state, bool sector, std::uint64_t now) noe
 	state.weather = weather;
 	if (state.thunder.observe(page.lightning, now, 1000 + SoundRandomRange(4000)) && page.weather == Weather::Thunderstorm)
 		(void)PlayJA2Ambient(LIGHTNING_1 + SoundRandomRange(2), HIGHVOLUME, 1);
+	const std::uint8_t flash = state.lightning.observe(page.lightning, now, SoundRandomRange(3));
+	state.flash = page.weather == Weather::Thunderstorm ? flash : 0;
+}
+
+UINT8 StockWeather(CoopSession::CoopWeather weather) noexcept
+{
+	switch (weather)
+	{
+		case CoopSession::CoopWeather::Rain: return WEATHER_FORECAST_RAIN;
+		case CoopSession::CoopWeather::Thunderstorm: return WEATHER_FORECAST_THUNDERSHOWERS;
+		case CoopSession::CoopWeather::Sandstorm: return WEATHER_FORECAST_SANDSTORM;
+		case CoopSession::CoopWeather::Snow: return WEATHER_FORECAST_SNOW;
+		default: return WEATHER_FORECAST_NORMAL;
+	}
+}
+
+// Stock's drops, flakes and sand. It draws them over the tactical screen alone: not behind
+// its message boxes, which are a screen of their own, and not over the overhead map.
+void ServiceRain(const AtmosphereState& state, bool sector, std::uint64_t now) noexcept
+{
+	UINT8 weather = WEATHER_FORECAST_NORMAL, light = 0;
+	FullEngineCoopClientPresentationView view;
+	if (sector && state.havePage && state.page.inSector() && !FullEngineCoopClientBattleCovered() &&
+		!CoopClientOverheadMapOpen() && GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr)
+	{
+		weather = StockWeather(state.page.weather);
+		light = view.snapshot->lighting().ambientLightLevel;
+	}
+	// Not enough memory for the drops: the sector is there without them.
+	try { RenderRainFor(weather, light, static_cast<UINT32>(now)); }
+	catch (...) { }
 }
 
 // ---- The mercs ----------------------------------------------------------------------
@@ -674,6 +711,9 @@ void ServiceCoopClientAtmosphere() noexcept
 
 	ServiceMusic(state, sector, now);
 	ServiceAmbience(state, sector, now);
+	ServiceRain(state, sector, now);
 	ServiceSectorSounds(state, sector);
 	ServiceButtons(state);
 }
+
+std::uint8_t CoopClientLightningNow() noexcept { return State().flash; }

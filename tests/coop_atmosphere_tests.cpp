@@ -222,6 +222,27 @@ void ThunderAfterLightning()
 	CHECK(!thunder.observe(3, 902005, 10) && !thunder.observe(3, 999999, 10), "another connection starts quietly");
 }
 
+void TheFlash()
+{
+	CoopClientLightning lightning;
+	CHECK(!lightning.observe(7, 1000, 0) && !lightning.observe(7, 5000, 0), "what was there before is not seen");
+	// Stock's three strikes, step by step.
+	const std::uint8_t strikes[3][11] = {{15, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0}, {15, 0, 0, 6, 0, 15, 0, 6, 0, 0, 0},
+		{15, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0}};
+	std::uint16_t count = 7;
+	std::uint64_t at = 10000;
+	for (unsigned strike = 0; strike < 3; ++strike, at += 1000)
+	{
+		++count;
+		for (unsigned step = 0; step < 11; ++step)
+			CHECK(lightning.observe(count, at + (step * 1000 + 59) / 60, step ? 9 : strike) == strikes[strike][step],
+				"every step is as bright as stock's");
+	}
+	CHECK(lightning.observe(0, at, 1) == 15 && !lightning.observe(0, at + 600, 1), "a flash whose steps were missed is over");
+	lightning.forget();
+	CHECK(!lightning.observe(3, at + 700, 1) && lightning.observe(4, at + 701, 1) == 15, "another sector starts dark");
+}
+
 void TheZoom()
 {
 	const auto first = CoopClientZoomAt(0, 1024, 768);
@@ -362,6 +383,7 @@ int main()
 	TheRightSong();
 	TheHour();
 	ThunderAfterLightning();
+	TheFlash();
 	TheZoom();
 	FromTheMapToASector();
 	FromASectorOn();

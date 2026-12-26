@@ -58,6 +58,10 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLighting(
 		const TacticalWorldLightingSnapshot& authorityLighting) noexcept;
 
+	// A flash of lightning makes the world this many shades brighter than the
+	// authority's ambient, but never brighter than the brightest; 0 without one.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLightning(std::uint8_t brighter) noexcept;
+
 	// Shows every door, crate, locker and cupboard as open or closed as the
 	// authority has it. One this map does not have is left alone.
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeDoors(
@@ -99,8 +103,11 @@ public:
 private:
 	void rollback() noexcept;
 	bool drawLamps() const noexcept;
+	bool showAmbient() const noexcept;
 
 	std::uint8_t previousAmbientLightLevel_ = 0;
+	std::uint8_t ambientLightLevel_ = 0;
+	std::uint8_t lightning_ = 0;
 	std::uint8_t previousLightColorCount_ = 0;
 	std::array<std::uint32_t, 2> previousLightColors_{};
 	std::uint32_t previousRenderFlags_ = 0;

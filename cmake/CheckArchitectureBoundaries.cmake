@@ -10938,6 +10938,27 @@ require_ordered_fragments(coop_atmosphere_client_code
   "CoopClientWordFor(attention, told && told->low);"
   "void BeginCoopClientSectorLoad("
   "state.sectorSeen = state.sectorFades = false;")
+# Stock's rain, snow and sand fall over the frame that is shown, in single player and for
+# a co-op client, and never into the frame buffer, which the next frame is drawn upon.
+require_ordered_fragments(coop_atmosphere_client_code
+  "The co-op client must draw the server's weather and its lightning"
+  "state.lightning.observe(page.lightning"
+  "!CoopClientOverheadMapOpen()"
+  "RenderRainFor(weather, light, static_cast<UINT32>(now));"
+  "ServiceRain(state, sector, now);")
+file(READ "${SOURCE_ROOT}/Tactical/Rain.cpp" stock_rain_source)
+strip_cxx_comments(stock_rain_source stock_rain_code)
+require_ordered_fragments(stock_rain_code
+  "The drops must reach the picture, in the single player's game as well"
+  "SetFrameOverlay( uiPitchBYTES == SCREEN_WIDTH * sizeof( PIXEL ) ? pDrops : NULL"
+  "void RenderRain()" "ShowRain( MoveRain( IsItAllowedToRenderRain()"
+  "void RenderRainFor(" "ShowRain( MoveRain( ubWeather, ubLightLevel, uiClock ) );")
+file(READ "${SOURCE_ROOT}/sgp/sdl_video.cpp" frame_overlay_source)
+strip_cxx_comments(frame_overlay_source frame_overlay_code)
+require_ordered_fragments(frame_overlay_code
+  "The weather lies over the pointer and leaves the frame buffer as it was"
+  "CompositeCursorOntoFramebuffer();" "gFrameOverlay.put(gFrameBuffer" "ExpandDirtyRect(overlaid.left"
+  "SaveRequestedScreenshot();" "gFrameOverlay.takeOut(gFrameBuffer);" "RestoreCursorPixels();")
 foreach(coop_atmosphere_forbidden IN ITEMS
     "NightTime()" "GetWorldHour(" "GetJA2Clock(" "PumpJA2Clock(" "GetWeatherInCurrentSector(" "Text.h"
     " Random(" "PreRandom(" "DidGameJustStart(")
@@ -50455,7 +50476,7 @@ file(READ "${SOURCE_ROOT}/Ja2/TacticalWorldAdapter.cpp" native_render_world_cont
 foreach(native_light_contract IN ITEMS
     "SHADE_MAX == TacticalWorldLightingSnapshot::Brightest"
     "SHADE_MIN == TacticalWorldLightingSnapshot::Darkest"
-    "TacticalWorldLightingSnapshot{LightGetAmbient()}")
+    "TacticalWorldLightingSnapshot{GetAmbientLightLevelWithoutLightning()}")
   string(FIND "${native_render_world_contents}" "${native_light_contract}"
     native_light_contract_position)
   if(native_light_contract_position EQUAL -1)

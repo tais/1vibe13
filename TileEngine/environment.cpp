@@ -836,6 +836,12 @@ void EnvDoLightning(void)
 	}
 }
 
+UINT8 GetAmbientLightLevelWithoutLightning( void )
+{
+	return gfLightningInProgress && GetWeatherInCurrentSector() == WEATHER_FORECAST_THUNDERSHOWERS ?
+		ubRealAmbientLightLevel : LightGetAmbient();
+}
+
 BOOLEAN LightningEndOfTurn( UINT8 ubTeam )
 {
 	// Below ground no storm shows, and nothing there would carry the lightning on

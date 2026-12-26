@@ -9,6 +9,7 @@
 #include "himage.h"
 #include "input.h"   // gusMouseXPos / gusMouseYPos for cursor composite
 #include "sysutil.h" // guiSAVEBUFFER
+#include "FrameOverlay.h"
 #include "DEBUG.H"
 
 // RenderStaticWorldRect: tile-engine entry point we use to paint the
@@ -801,6 +802,14 @@ static void RestoreCursorPixels()
 	}
 }
 
+// The rain and snow over the frame (FrameOverlay.h).
+static FrameOverlay gFrameOverlay;
+
+void SetFrameOverlay(const PIXEL* pixels, PIXEL transparent, INT32 left, INT32 top, INT32 right, INT32 bottom)
+{
+	gFrameOverlay.set(pixels, transparent, { left, top, right, bottom });
+}
+
 static bool SaveFrameBufferPng(const char* path)
 {
 	if (!path || !path[0] || !gFrameBuffer ||
@@ -922,16 +931,21 @@ static void RefreshScreenInternal(bool throttle)
 
 	if (gRefreshOverride) gRefreshOverride();
 
-	// Snapshot the game-drawn dirty rect BEFORE the cursor stamp expands
-	// the framebuffer -- the stamp writes outside the engine's invalidated
-	// region and must be folded in explicitly (below), not via the dirty
-	// rect (which is the engine's source of truth for changed game pixels).
-	INT32 upL = gDirtyL, upT = gDirtyT, upR = gDirtyR, upB = gDirtyB;
-
 	// Stamp -> upload -> un-stamp. The texture sees the cursor; the
 	// framebuffer ends up unchanged so non-tactical screens don't get
-	// a cursor trail across frames.
+	// a cursor trail across frames. Rain falls in front of the pointer.
 	CompositeCursorOntoFramebuffer();
+	// Only the frames of the running game have it: a progress bar's own frames
+	// (which are not paced) belong to a picture without weather.
+	const FrameOverlay::Area overlaid = gFrameOverlay.put(gFrameBuffer, SCREEN_WIDTH, SCREEN_HEIGHT, throttle);
+	if (!overlaid.empty()) ExpandDirtyRect(overlaid.left, overlaid.top, overlaid.right, overlaid.bottom);
+
+	// The game-drawn dirty rect, and the overlay's. The cursor stamp writes
+	// outside the engine's invalidated region and must be folded in explicitly
+	// (below), not via the dirty rect (which is the engine's source of truth
+	// for changed game pixels).
+	INT32 upL = gDirtyL, upT = gDirtyT, upR = gDirtyR, upB = gDirtyB;
+
 	SaveRequestedScreenshot();
 
 	// ---- Idle-frame instrumentation (perf v3 #7) ------------------------------
@@ -1095,6 +1109,7 @@ static void RefreshScreenInternal(bool throttle)
 	// Remember this frame's cursor box for next frame's partial upload.
 	CurrentCursorBox(&gPrevCursorL, &gPrevCursorT, &gPrevCursorR, &gPrevCursorB);
 
+	gFrameOverlay.takeOut(gFrameBuffer);
 	RestoreCursorPixels();
 
 	SDL_SetRenderDrawColor(gRenderer.get(), 0, 0, 0, 255);

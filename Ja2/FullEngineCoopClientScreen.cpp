@@ -9836,6 +9836,14 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	RenderCoopClientSquadOrders();
 }
 
+bool FullEngineCoopClientBattleCovered() noexcept
+{
+	CoopSession::CoopConversation conversation;
+	const TacticalBox box = CurrentTacticalBox();
+	return (box != TacticalBox::None && !DrawsItself(box)) || CampaignBoxDrawn || OtherBoxOverBattle() ||
+		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
+}
+
 void HandleFullEngineCoopClientInput() noexcept
 {
 	const bool medicalAtFrameStart = Controller.selectingFirstAid();

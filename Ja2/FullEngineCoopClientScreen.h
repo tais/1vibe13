@@ -107,6 +107,10 @@ private:
 // intent and never executes against the client's cold campaign.
 void HandleFullEngineCoopClientInput() noexcept;
 
+// A box, a conversation or a map stands before the battle, which stock shows as a screen of
+// its own or keeps free of the rain.
+bool FullEngineCoopClientBattleCovered() noexcept;
+
 // Re-establish the ordinary game pointer after either passive screen renders.
 // This touches only cursor presentation, never legacy tactical hover/aim hooks.
 // Failure is reported and must stop the client rather than leave blind input.

@@ -38,6 +38,7 @@
 
 #include "FileMan.h"
 #include "Font.h"
+#include "FrameOverlay.h"
 #include "Cinematics Bink.h"
 #include "Cinematics.h"
 #include "Cursor Control.h"
@@ -1309,6 +1310,35 @@ int main()
 	const int shortLength = swprintf(shortAppended, L"%s%s", shortAppended, L"789");
 	Check(shortLength == 10 && std::wstring_view(shortAppended) == L"0123456789",
 		"a short text formatted into itself keeps what it held");
+	{
+		// Rain over a frame of four by three pixels: its own black lets the frame through.
+		FrameOverlay overlay;
+		std::array<PIXEL, 12> frame{}, rain{};
+		for (std::size_t place = 0; place < frame.size(); ++place) frame[place] = static_cast<PIXEL>(100 + place);
+		rain.fill(9);
+		rain[1] = rain[6] = rain[11] = 7;
+		const auto before = frame;
+		const auto area = [](const FrameOverlay::Area& sent, int left, int top, int right, int bottom) {
+			return sent.left == left && sent.top == top && sent.right == right && sent.bottom == bottom;
+		};
+		Check(overlay.put(frame.data(), 4, 3, true).empty() && frame == before, "no weather, no picture over the frame");
+		overlay.set(rain.data(), 9, {-3, 0, 90, 2});
+		Check(area(overlay.put(frame.data(), 4, 3, true), 0, 0, 4, 2) && frame[1] == 7 && frame[6] == 7 && frame[0] == 100 &&
+			frame[11] == 111, "the drops of its area lie over the frame");
+		overlay.takeOut(frame.data());
+		Check(frame == before, "and leave it as it was");
+		Check(area(overlay.put(frame.data(), 4, 3, false), 0, 0, 4, 2) && frame == before,
+			"a frame without it is sent once more where the drops were");
+		Check(overlay.put(frame.data(), 4, 3, false).empty(), "and then no more");
+		overlay.set(rain.data(), 9, {2, 1, 4, 3});
+		(void)overlay.put(frame.data(), 4, 3, true);
+		overlay.takeOut(frame.data());
+		overlay.set(rain.data(), 9, {0, 0, 1, 1});
+		Check(area(overlay.put(frame.data(), 4, 3, true), 0, 0, 4, 3), "what it left is sent with where it is now");
+		overlay.takeOut(frame.data());
+		overlay.set(nullptr, 0, {});
+		Check(area(overlay.put(frame.data(), 4, 3, true), 0, 0, 1, 1) && frame == before, "the rain is over");
+	}
 	Check(SDL_Init(SDL_INIT_EVENTS), "SDL event subsystem initializes");
 
 	RecordingFramePresenter recordedFrames;

@@ -12,6 +12,10 @@
 // Once a frame, on every screen: after the picture was drawn and before it is shown.
 void ServiceCoopClientAtmosphere() noexcept;
 
+// How many of stock's shades a flash of lightning makes the sector brighter now, for its
+// picture (the server's light is the one without it). 0 without one.
+std::uint8_t CoopClientLightningNow() noexcept;
+
 // ---- Between the map and a sector (called by the co-op screen, which draws both) ------
 
 struct CoopClientSceneInput

@@ -129,6 +129,47 @@ private:
 	std::uint64_t due_ = 0;
 };
 
+// ---- Lightning ----------------------------------------------------------------------
+
+// Stock's flash (ubLightningTable): ten steps of a sixtieth of a second, and how much
+// brighter each of the three strikes makes them. The server sends the light without it.
+// The counter that stands there when the client first looks is nothing new.
+class CoopClientLightning
+{
+public:
+	void forget() noexcept { known_ = flashing_ = false; }
+
+	// How many of stock's shades it is brighter now. `strike` is used by a new flash only.
+	std::uint8_t observe(std::uint16_t lightning, std::uint64_t nowMilliseconds, unsigned strike) noexcept
+	{
+		if (known_ && lightning != last_)
+		{
+			flashing_ = true;
+			since_ = nowMilliseconds;
+			strike_ = strike % 3;
+		}
+		known_ = true;
+		last_ = lightning;
+		if (!flashing_) return 0;
+		const std::uint64_t step = nowMilliseconds < since_ ? Steps : (nowMilliseconds - since_) * 60 / 1000;
+		if (step >= Steps)
+		{
+			flashing_ = false;
+			return 0;
+		}
+		static constexpr std::uint8_t Brighter[3][Steps] = {
+			{15, 0, 0, 6, 0, 0, 0, 0, 0, 0}, {15, 0, 0, 6, 0, 15, 0, 6, 0, 0}, {15, 0, 15, 0, 0, 0, 0, 0, 0, 0}};
+		return Brighter[strike_][step];
+	}
+
+private:
+	static constexpr std::size_t Steps = 10;
+	bool known_ = false, flashing_ = false;
+	std::uint16_t last_ = 0;
+	std::uint64_t since_ = 0;
+	unsigned strike_ = 0;
+};
+
 // ---- The way from the map to a sector ------------------------------------------------
 
 // Stock's zoom into the map screen's laptop (BeginLoadScreen): two seconds with its

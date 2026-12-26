@@ -96,7 +96,13 @@ FLOAT fpMinDropLength = 0;
 FLOAT fpMinDropSpeed = 0;
 
 
+// The weather the drops belong to, and the light they fall in: in single player those of
+// the loaded sector, on a co-op client what its server says (RenderRainFor).
+static UINT8 gubShownWeather = 0;
+static UINT8 gubShownLight = 0;
+
 extern UINT32 GetCurrentScreen();
+extern BOOLEAN gfDedicatedServer;
 
 extern INT16 gsVIEWPORT_WINDOW_END_Y;
 extern INT16 gsVIEWPORT_WINDOW_START_Y;
@@ -373,7 +379,7 @@ void BlankRainRenderSurface()
 
 PIXEL GetDropColor()
 {
-	UINT32 uiRGBPart = 32 + ( 15 - GetTimeOfDayAmbientLightLevel() ) * 8;
+	UINT32 uiRGBPart = 32 + ( 15 - min( (UINT8)15, gubShownLight ) ) * 8;
 
 	uiRGBPart = max( 0, uiRGBPart );
 	uiRGBPart = min( 255, uiRGBPart );
@@ -383,13 +389,13 @@ PIXEL GetDropColor()
 	UINT32 blue	 = uiRGBPart;
 
 	// in a sandstorm, the 'raindrops' are tiny sand particles
-	if ( GetWeatherInCurrentSector( ) == WEATHER_FORECAST_SANDSTORM )
+	if ( gubShownWeather == WEATHER_FORECAST_SANDSTORM )
 	{
 		red		= 252;
 		green	= 141;
 		blue	= 41;
 	}
-	else if ( GetWeatherInCurrentSector() == WEATHER_FORECAST_SNOW )
+	else if ( gubShownWeather == WEATHER_FORECAST_SNOW )
 	{
 		red		= 255;
 		green	= 255;
@@ -427,17 +433,17 @@ extern UINT32 guiRainLoop;
 
 void GenerateRainMaximums()
 {
-	if ( GetWeatherInCurrentSector( ) == WEATHER_FORECAST_THUNDERSHOWERS )
+	if ( gubShownWeather == WEATHER_FORECAST_THUNDERSHOWERS )
 	{
 		fpMinDropAngleOfFalling = 45;
 		fpMaxDropAngleOfFalling = 135;
 	}
-	else if ( GetWeatherInCurrentSector( ) == WEATHER_FORECAST_SANDSTORM )
+	else if ( gubShownWeather == WEATHER_FORECAST_SANDSTORM )
 	{
 		fpMinDropAngleOfFalling = 5;
 		fpMaxDropAngleOfFalling = 15;
 	}
-	else if ( GetWeatherInCurrentSector() == WEATHER_FORECAST_SNOW )
+	else if ( gubShownWeather == WEATHER_FORECAST_SNOW )
 	{
 		fpMinDropAngleOfFalling = 80;
 		fpMaxDropAngleOfFalling = 100;
@@ -459,9 +465,9 @@ void GenerateRainMaximums()
 	fpCurrDropAngleOfFalling = fpMinDropAngleOfFalling + Random( (UINT32)(fpMaxDropAngleOfFalling - fpMinDropAngleOfFalling) );
 
 	fpMinDropLength = MIN_DROP_LENGTH;
-	if ( GetWeatherInCurrentSector( ) == WEATHER_FORECAST_THUNDERSHOWERS )
+	if ( gubShownWeather == WEATHER_FORECAST_THUNDERSHOWERS )
 		fpMinDropLength += ADD_DROP_LENGTH_IF_STORM;
-	else if ( GetWeatherInCurrentSector( ) == WEATHER_FORECAST_SANDSTORM || GetWeatherInCurrentSector( ) == WEATHER_FORECAST_SNOW )
+	else if ( gubShownWeather == WEATHER_FORECAST_SANDSTORM || gubShownWeather == WEATHER_FORECAST_SNOW )
 		fpMinDropLength = 1.0f;
 
 	fpMaxDropLength = fpMinDropLength + DROP_LENGTH_RANGE;
@@ -594,28 +600,47 @@ void RainClipVideoOverlay()
 	}
 }
 
+// The old video.cpp laid the drops over every frame it showed, as long as they may fall.
+static void ShowRain( BOOLEAN fShown )
+{
+	if ( !fShown )
+	{
+		SetFrameOverlay( NULL, 0, 0, 0, 0, 0 );
+		return;
+	}
+
+	UINT32 uiPitchBYTES;
+	const PIXEL * const pDrops = (const PIXEL *)LockVideoSurface( guiRainRenderSurface, &uiPitchBYTES );
+	SetFrameOverlay( uiPitchBYTES == SCREEN_WIDTH * sizeof( PIXEL ) ? pDrops : NULL, Get16BPPColor( FROMRGB( 0, 0, 0 ) ),
+		gRainRegion.left, gsVIEWPORT_WINDOW_START_Y, gRainRegion.right, min( gRainRegion.bottom, (LONG)gsVIEWPORT_WINDOW_END_Y ) );
+	UnLockVideoSurface( guiRainRenderSurface );
+}
+
+static BOOLEAN MoveRain( UINT8 ubWeather, UINT8 ubLightLevel, UINT32 uiClock );
+
 void RenderRain()
 {
-	if ( !GetWeatherInCurrentSector( ) && gbCurrentWeather )
-	{
-		gbCurrentWeather = GetWeatherInCurrentSector( );
-		ResetRain();
-	}
-
-	if( !IsItAllowedToRenderRain() )
+	// Nobody looks at the screen of a server.
+	if ( gfDedicatedServer )
 		return;
 
-	if( GetCurrentScreen() == SHOPKEEPER_SCREEN )
-	{
-		ColorFillVideoSurfaceArea( guiRainRenderSurface, SKI_X_OFFSET, SKI_Y_OFFSET, 535, 340, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
-		return;
-	}
+	ShowRain( MoveRain( IsItAllowedToRenderRain() ? GetWeatherInCurrentSector() : (UINT8)WEATHER_FORECAST_NORMAL,
+		GetTimeOfDayAmbientLightLevel(), GetJA2Clock() ) );
+}
 
-	if( InOverheadMap() )
-	{
-		ColorFillVideoSurfaceArea( guiRainRenderSurface, OM_X_OFFSET, OM_Y_OFFSET, SCREEN_WIDTH, SCREEN_HEIGHT - 120, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
-		return;
-	}
+void RenderRainFor( UINT8 ubWeather, UINT8 ubLightLevel, UINT32 uiClock )
+{
+	ShowRain( MoveRain( ubWeather, ubLightLevel, uiClock ) );
+}
+
+// The drops of this moment; FALSE when none may be seen.
+static BOOLEAN MoveRain( UINT8 ubWeather, UINT8 ubLightLevel, UINT32 uiClock )
+{
+	if ( ubWeather == WEATHER_FORECAST_NORMAL || ubWeather >= WEATHER_FORECAST_MAX )
+		return FALSE;
+
+	gubShownWeather = ubWeather;
+	gubShownLight = ubLightLevel;
 
 	if( fFirstTime )
 	{
@@ -623,17 +648,29 @@ void RenderRain()
 		fFirstTime = FALSE;
 	}
 
-	if( GetJA2Clock() < guiLastRainUpdate )
-		guiLastRainUpdate = GetJA2Clock();
-
-	if( GetJA2Clock() < guiLastRainUpdate + 1000 / RAIN_UPDATE_RATE )
-		return;
-	else
-		guiLastRainUpdate = GetJA2Clock();
-
-	if ( gbCurrentWeather != GetWeatherInCurrentSector( ) )
+	if( GetCurrentScreen() == SHOPKEEPER_SCREEN )
 	{
-		gbCurrentWeather = GetWeatherInCurrentSector( );
+		ColorFillVideoSurfaceArea( guiRainRenderSurface, SKI_X_OFFSET, SKI_Y_OFFSET, SKI_X_OFFSET + 536, SKI_Y_OFFSET + 340, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
+		return TRUE;
+	}
+
+	if( InOverheadMap() )
+	{
+		ColorFillVideoSurfaceArea( guiRainRenderSurface, OM_X_OFFSET, OM_Y_OFFSET, SCREEN_WIDTH, SCREEN_HEIGHT - 120, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
+		return FALSE;
+	}
+
+	if( uiClock < guiLastRainUpdate )
+		guiLastRainUpdate = uiClock;
+
+	if( gbCurrentWeather == ubWeather && uiClock < guiLastRainUpdate + 1000 / RAIN_UPDATE_RATE )
+		return TRUE;
+	else
+		guiLastRainUpdate = uiClock;
+
+	if ( gbCurrentWeather != ubWeather )
+	{
+		gbCurrentWeather = ubWeather;
 		ResetRain();
 		GenerateRainDropsList();
 		GenerateRainMaximums();
@@ -665,4 +702,5 @@ void RenderRain()
 				ColorFillVideoSurfaceArea( guiRainRenderSurface, gTalkPanel.sPopupX, gTalkPanel.sPopupY, (INT16)( gTalkPanel.sPopupX + gPopUpTextBox->sWidth ), (INT16)( gTalkPanel.sPopupY + gPopUpTextBox->sHeight ), Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
 		}
 	}
+	return TRUE;
 }

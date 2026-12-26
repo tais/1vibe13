@@ -625,6 +625,7 @@ public:
 			if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
 				(void)geometry_.synchronizeSectorPicture(*picture, view.snapshot->doors());
 		geometry_.animateSectorPicture();
+		(void)geometry_.synchronizeLightning(CoopClientLightningNow());
 		// Stock's rings, footsteps and tile marks stand in the world for this one picture;
 		// the overhead map has none.
 		if (interfaceReady_ && !CoopClientOverheadMapOpen() && GetFullEngineCoopClientRuntime().presentationView(view) &&

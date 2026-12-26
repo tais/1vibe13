@@ -491,6 +491,7 @@ void FullEngineCoopClientPresentationStaticGeometry::rollback() noexcept
 		TrashStaticPresentationWorld();
 
 	previousAmbientLightLevel_ = 0;
+	ambientLightLevel_ = lightning_ = 0;
 	previousLightColorCount_ = 0;
 	previousLightColors_.fill(0);
 	previousRenderFlags_ = 0;
@@ -605,6 +606,7 @@ FullEngineCoopClientPresentationStaticGeometry::load(
 		return Result::RendererInitializationFailure;
 	}
 
+	ambientLightLevel_ = authorityLighting.ambientLightLevel;
 	loaded_ = true;
 	CoopClientSectorLoadStep(35, 100);
 	return Result::Success;
@@ -618,13 +620,32 @@ FullEngineCoopClientPresentationStaticGeometry::synchronizeLighting(
 		!IsWorldPreparedForStaticPresentation())
 		return Result::NotLoaded;
 	if (!authorityLighting.valid()) return Result::InvalidAuthorityLighting;
-	if (authorityLighting.ambientLightLevel != ubAmbientLightLevel)
-	{
-		// This takes the lamps' light away, too.
-		if (!LightSetBaseLevelForStaticPresentation(
-				authorityLighting.ambientLightLevel) || !drawLamps())
-			return Result::RendererInitializationFailure;
-	}
+	ambientLightLevel_ = authorityLighting.ambientLightLevel;
+	if (!showAmbient()) return Result::RendererInitializationFailure;
+	SetRenderFlags(RENDER_FLAG_FULL);
+	return Result::Success;
+}
+
+bool FullEngineCoopClientPresentationStaticGeometry::showAmbient() const noexcept
+{
+	// As in stock's EnvDoLightning.
+	const int brighter = (std::min)(static_cast<int>(lightning_),
+		ambientLightLevel_ - static_cast<int>(TacticalWorldLightingSnapshot::Brightest));
+	const UINT8 level = static_cast<UINT8>(ambientLightLevel_ - brighter);
+	if (level == ubAmbientLightLevel) return true;
+	// This takes the lamps' light away, too.
+	return LightSetBaseLevelForStaticPresentation(level) && drawLamps();
+}
+
+FullEngineCoopClientPresentationStaticGeometryResult
+FullEngineCoopClientPresentationStaticGeometry::synchronizeLightning(std::uint8_t brighter) noexcept
+{
+	if (!loaded_ || !worldPrepared_ ||
+		!IsWorldPreparedForStaticPresentation())
+		return Result::NotLoaded;
+	if (brighter == lightning_) return Result::Success;
+	lightning_ = brighter;
+	if (!showAmbient()) return Result::RendererInitializationFailure;
 	SetRenderFlags(RENDER_FLAG_FULL);
 	return Result::Success;
 }
