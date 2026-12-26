@@ -16,7 +16,8 @@ namespace
 {
 // How often a section is read, in milliseconds: on the map, and while a sector is loaded.
 // Zero = not then. In a battle nobody has the laptop open and the mercs change with
-// every step; the shop reads the rest.
+// every step; the shop reads the rest. While time runs the mercs change all the time too,
+// and they are the largest: an order reads them at once, so they can wait here.
 struct Pace { std::uint16_t map; std::uint16_t sector; };
 constexpr std::array<Pace, CoopCampaignSectionCount> Paces{{
 	{5000, 5000}, // Options
@@ -29,7 +30,7 @@ constexpr std::array<Pace, CoopCampaignSectionCount> Paces{{
 	{1000, 2000}, // Finances
 	{2000, 5000}, // History
 	{2000, 5000}, // Files
-	{2000, 0}     // Mercs
+	{5000, 0}     // Mercs
 }};
 
 struct Stream

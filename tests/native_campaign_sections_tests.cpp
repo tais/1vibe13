@@ -23,6 +23,7 @@
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Strategic Status.h"
+#include "strategic.h"
 #include "TacticalActor.h"
 #include "TacticalWorldAdapter.h"
 #include <vfs/Core/vfs.h>
@@ -118,6 +119,8 @@ void Campaign()
 	gubQuest[3] = 1; gubFact[117] = 1; gubFact[NUM_FACTS - 1] = 1;
 	gStrategicStatus.ubHighestProgress = 37; gStrategicStatus.usPlayerKills = 321; gStrategicStatus.usVIPsTotal = 2;
 	gsMercArriveSectorX = 9; gsMercArriveSectorY = 1;
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(13, 2)].fEnemyControlled = TRUE;
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(16, 16)].fEnemyControlled = TRUE;
 	MAX_NUMBER_MERCS = 2; AimMercArray[0] = 7; AimMercArray[1] = 12;
 	NUMBER_OF_MERCS = 1; LAST_MERC_ID = 0; NUMBER_OF_BAD_MERCS = 3; gubMercArray[0] = 40;
 	gConditionsForMercAvailability[0].ProfilId = 40; gConditionsForMercAvailability[0].usMoneyPaid = 5000;
@@ -132,6 +135,7 @@ void Campaign()
 		profile.bLifeMax = static_cast<INT8>(i % 90); profile.bLife = profile.bLifeMax;
 		profile.sSalary = static_cast<INT16>(i * 11); profile.bMercStatus = i % 3 ? 0 : MERC_ANNOYED_BUT_CAN_STILL_CONTACT;
 		profile.Type = i < 40 ? PROFILETYPE_AIM : PROFILETYPE_NPC;
+		profile.sSectorX = 5; profile.sSectorY = 6; profile.bSectorZ = 1; profile.sGridNo = 7777;
 	}
 	std::wstring subject = L"Bestellung \u2014 Gr\u00FC\u00DFe";
 	AddEmailMessage(10, 2, subject.data(), 700, 5, FALSE, 1, 2, 3, 4, 5, 6, 51, 7, 0, 3);
@@ -162,6 +166,8 @@ void Forget()
 	std::fill(std::begin(gubFact), std::end(gubFact), UINT8{0});
 	gStrategicStatus = {};
 	gsMercArriveSectorX = gsMercArriveSectorY = 0;
+	for (INT16 y = 1; y <= 16; ++y)
+		for (INT16 x = 1; x <= 16; ++x) StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled = x == 1;
 	MAX_NUMBER_MERCS = NUMBER_OF_MERCS = LAST_MERC_ID = NUMBER_OF_BAD_MERCS = 0;
 	std::fill(AimMercArray, AimMercArray + NUM_PROFILES, UINT8{0});
 	std::fill(gubMercArray, gubMercArray + NUM_PROFILES, UINT8{0});
@@ -189,6 +195,10 @@ void OutAndIn()
 		CHECK(CaptureCoopCampaignSection(section, again) && again == server[i], "reading it changes nothing");
 		std::printf("section %u: %u bytes\n", static_cast<unsigned>(i), static_cast<unsigned>(server[i].size()));
 	}
+	const auto placed = [](const MERCPROFILESTRUCT& profile, int x, int y, int z, int grid) {
+		return profile.sSectorX == x && profile.sSectorY == y && profile.bSectorZ == z && profile.sGridNo == grid;
+	};
+	CHECK(placed(gMercProfiles[60], 5, 6, 1, 7777), "reading the campaign moves nobody");
 	Forget();
 	gLaptopGate.mirror = true;
 	Bytes present;
@@ -206,7 +216,9 @@ void OutAndIn()
 		CHECK(same, "the copy is the server's, byte for byte");
 	}
 	CHECK(gMercProfiles[12].Type == PROFILETYPE_AIM && !std::wcscmp(gMercProfiles[12].zNickname, L"Merc12") &&
-		gMercProfiles[9].bMercStatus == MERC_ANNOYED_BUT_CAN_STILL_CONTACT, "a profile is whole");
+		gMercProfiles[9].bMercStatus == MERC_ANNOYED_BUT_CAN_STILL_CONTACT && placed(gMercProfiles[12], 5, 6, 1, 7777),
+		"a profile is whole");
+	CHECK(placed(gMercProfiles[60], 0, 0, 0, 0), "but nobody is told where a stranger is");
 	CHECK(pEmailList && pEmailList->Next && !pEmailList->Next->Next &&
 		!std::wcscmp(pEmailList->pSubject, L"Bestellung \u2014 Gr\u00FC\u00DFe") && pEmailList->EmailType == 3 &&
 		!pEmailList->fRead && pEmailList->Next->fRead && gEmailT[pEmailList->iId].EmailType == 3, "the mail is whole");
@@ -214,6 +226,11 @@ void OutAndIn()
 	CHECK(actor.roster().active() && actor.identity().profile() == 10 && actor.vitals().health() == 53 &&
 		actor.employment().endTime() == 9003 && !GetJa2SoldierRepository().record(1).roster().active(), "the team is whole");
 	CHECK(LaptopSaveInfo.iCurrentBalance == 34567 && gubFact[117] == 1, "the laptop's records are whole");
+	unsigned held = 0;
+	for (INT16 y = 1; y <= 16; ++y)
+		for (INT16 x = 1; x <= 16; ++x) held += StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled ? 1 : 0;
+	CHECK(held == 2 && StrategicMap[CALCULATE_STRATEGIC_INDEX(13, 2)].fEnemyControlled &&
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(16, 16)].fEnemyControlled, "Bobby Ray's form knows where the army is");
 
 	// Half a section, or one with something behind it, is not taken and nothing changes.
 	for (std::size_t i = 0; i < CoopCampaignSectionCount; ++i)

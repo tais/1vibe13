@@ -22,9 +22,12 @@
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Strategic Status.h"
+#include "strategic.h"
+#include "strategicmap.h"
 #include "TacticalActor.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <memory>
 #include <type_traits>
@@ -95,6 +98,14 @@ bool LoadLedger(const char* name, const Bytes& bytes)
 	return written;
 }
 
+// Which sectors the enemy holds, as stock's map colours them too: Bobby Ray's form warns
+// before a parcel goes to one of them.
+template <class Row>
+void EverySectorRow(Row&& row)
+{
+	for (INT16 y = 1; y <= 16; ++y) row(&StrategicMap[CALCULATE_STRATEGIC_INDEX(1, y)]);
+}
+
 void CaptureWorld(CoopBookWriter& write)
 {
 	write.raw(gubQuest, sizeof(gubQuest));
@@ -103,6 +114,11 @@ void CaptureWorld(CoopBookWriter& write)
 	write.i16(gsMercArriveSectorX);
 	write.i16(gsMercArriveSectorY);
 	write.u8(gTacticalStatus.fDidGameJustStart ? 1 : 0);
+	EverySectorRow([&](const StrategicMapElement* sectors) {
+		unsigned held = 0;
+		for (unsigned x = 0; x < 16; ++x) held |= sectors[x].fEnemyControlled ? 1u << x : 0u;
+		write.u16(static_cast<std::uint16_t>(held));
+	});
 	// Worked out from sectors, towns and mines that a client does not have.
 	write.i32(GetProjectedTotalDailyIncome());
 	write.i32(GetProjectedExpenses());
@@ -118,6 +134,8 @@ bool LoadWorld(const Bytes& bytes)
 	(void)read.raw(reinterpret_cast<std::uint8_t*>(status.get()), sizeof(*status));
 	const INT16 arriveX = read.i16(), arriveY = read.i16();
 	const bool justStarted = read.flag();
+	std::array<std::uint16_t, 16> held{};
+	for (std::uint16_t& row : held) row = read.u16();
 	const INT32 income = read.i32(), expenses = read.i32();
 	if (!read.done()) return false;
 	std::copy(quests.begin(), quests.end(), gubQuest);
@@ -126,6 +144,11 @@ bool LoadWorld(const Bytes& bytes)
 	gsMercArriveSectorX = arriveX;
 	gsMercArriveSectorY = arriveY;
 	gTacticalStatus.fDidGameJustStart = justStarted ? TRUE : FALSE;
+	auto row = held.begin();
+	EverySectorRow([&](StrategicMapElement* sectors) {
+		for (unsigned x = 0; x < 16; ++x) sectors[x].fEnemyControlled = (*row >> x) & 1 ? TRUE : FALSE;
+		++row;
+	});
 	gLaptopGate.projectedIncome = income;
 	gLaptopGate.projectedExpenses = expenses;
 	return true;
@@ -171,6 +194,34 @@ bool LoadAvailability(const Bytes& bytes)
 	std::copy(rows.begin(), rows.end(), gConditionsForMercAvailability);
 	return true;
 }
+
+// Where somebody is who never worked for the players, is for the players to find out: no
+// page of the laptop shows it.
+class HiddenPlace
+{
+public:
+	explicit HiddenPlace(MERCPROFILESTRUCT& profile) : profile_(profile), x_(profile.sSectorX), y_(profile.sSectorY),
+		grid_(profile.sGridNo), z_(profile.bSectorZ)
+	{
+		if (profile.Type == PROFILETYPE_AIM || profile.Type == PROFILETYPE_MERC || profile.Type == PROFILETYPE_IMP) return;
+		profile.sSectorX = profile.sSectorY = 0;
+		profile.sGridNo = 0;
+		profile.bSectorZ = 0;
+	}
+	~HiddenPlace()
+	{
+		profile_.sSectorX = x_; profile_.sSectorY = y_;
+		profile_.sGridNo = grid_; profile_.bSectorZ = z_;
+	}
+	HiddenPlace(const HiddenPlace&) = delete;
+	HiddenPlace& operator=(const HiddenPlace&) = delete;
+
+private:
+	MERCPROFILESTRUCT& profile_;
+	const decltype(MERCPROFILESTRUCT::sSectorX) x_, y_;
+	const decltype(MERCPROFILESTRUCT::sGridNo) grid_;
+	const decltype(MERCPROFILESTRUCT::bSectorZ) z_;
+};
 
 bool LoadProfiles(const Bytes& bytes)
 {
@@ -384,7 +435,10 @@ bool CaptureCoopCampaignSection(CoopCampaignSection section, std::vector<std::ui
 		case CoopCampaignSection::Profiles:
 			return CaptureFile(bytes, [](HWFILE file) {
 				return std::all_of(gMercProfiles, gMercProfiles + NUM_PROFILES,
-					[&](MERCPROFILESTRUCT& profile) { return profile.Save(file) != FALSE; });
+					[&](MERCPROFILESTRUCT& profile) {
+						const HiddenPlace hidden(profile);
+						return profile.Save(file) != FALSE;
+					});
 			});
 		case CoopCampaignSection::Mail: CaptureMail(write); break;
 		case CoopCampaignSection::Finances: return CaptureLedger(FINANCES_DATA_FILE, bytes);

@@ -8,6 +8,8 @@
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignAimQuotes.h"
 #include "DedicatedCoopCampaignEconomy.h"
+#include "DedicatedCoopCampaignStart.h"
+#include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopSections.h"
 #include "email.h"
 #include "files.h"
@@ -32,12 +34,12 @@
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "TacticalActor.h"
+#include "TacticalEntityHost.h"
 
 #include <Multiplayer/CoopLaptopOrders.h>
 
 #include <algorithm>
 #include <cstring>
-#include <iterator>
 #include <memory>
 #include <stdexcept>
 
@@ -88,8 +90,26 @@ CoopBookAnswer CarryOnTheMap(const CoopBookView& view, const CoopBookOrder& orde
 	return Carry(view, order, run);
 }
 
-// A merc lands by the checked way only (ArriveAimMercChecked), which is not there before the
-// campaign's first landing: someone hired then would stop the server when they arrive.
+// A hire: the run says whom. Whoever hires a merc owns them, and whoever still hires is not
+// ready to land.
+template <class Order>
+CoopBookAnswer CarryHire(const CoopBookView& view, const CoopBookOrder& order,
+	CoopBookAnswer (*run)(const Order& asked, std::uint8_t& hired))
+{
+	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, OnlyOnTheMap);
+	Order asked;
+	if (!ReadCoopLaptopOrder(order.bytes, asked)) return Invalid();
+	std::uint8_t hired = NO_PROFILE;
+	const CoopBookAnswer answer = run(asked, hired);
+	if (answer.outcome != CoopBookOutcome::Applied) return answer;
+	DedicatedCoopSectionsChanged(view, order);
+	DedicatedCoopFirstTeamHired(view.player);
+	if (const TacticalActor* const merc = FindSoldierByProfileID(hired, TRUE))
+		(void)ClaimDedicatedCoopHire(GetJa2TacticalEntityId(*merc), view.player);
+	return answer;
+}
+
+// The way in is open: the common landing before the campaign has begun, the next flight after.
 bool SomeoneCanBeHired()
 {
 	CampaignAimHireArrival arrival;
@@ -138,12 +158,21 @@ CoopBookAnswer FileWasRead(const CoopFileOrder& asked)
 	return Applied();
 }
 
-CoopBookAnswer HireAim(const CoopAimHireOrder& asked)
+CoopBookAnswer HireAim(const CoopAimHireOrder& asked, std::uint8_t& hiredProfile)
 {
 	if (!IsProfile(asked.profile, PROFILETYPE_AIM) || asked.kit < -1 || asked.kit >= NUM_MERCSTARTINGGEAR_KITS) return Invalid();
 	KitOnTrial kit(asked.profile);
-	if (asked.gear && asked.kit >= 0 && KitMayBeChosen(asked.profile))
-		GiveMercGearKit(asked.profile, static_cast<UINT8>(asked.kit));
+	if (asked.gear)
+	{
+		// Somebody bought it before this order came.
+		if (!KitMayBeChosen(asked.profile)) return Changed();
+		if (asked.kit >= 0)
+		{
+			GiveMercGearKit(asked.profile, static_cast<UINT8>(asked.kit));
+			// A setting sells a new kit to who had one before; the offer below knows only the first.
+			gMercProfiles[asked.profile].ubMiscFlags &= ~PROFILE_MISC_FLAG_ALREADY_USED_ITEMS;
+		}
+	}
 
 	const auto economy = std::make_unique<CoopCampaignEconomy>();
 	const auto quotes = std::make_unique<CoopCampaignAimQuotes>();
@@ -164,8 +193,11 @@ CoopBookAnswer HireAim(const CoopAimHireOrder& asked)
 	request.sessionEpoch = request.controlRevision = request.economyRevision = request.quoteRevision = request.requestId = 1;
 	request.profile = asked.profile;
 	request.days = asked.days;
-	// Equipment they were paid for once is not for sale again.
-	request.buyGear = asked.gear && quote->gearAvailable;
+	request.buyGear = asked.gear;
+	// Said now, or the player would only see it when the merc comes with empty hands.
+	if (asked.gear && !quote->gearAvailable)
+		return (gMercProfiles[asked.profile].ubMiscFlags & PROFILE_MISC_FLAG_ALREADY_USED_ITEMS) ? Changed() :
+			Refused(CoopLaptopRefusal::Other, L"This equipment cannot be delivered. Choose another kit, or none.");
 	if (!ValidCoopCampaignHireRequest(request)) return Invalid();
 	const std::int32_t total = quote->total[CoopCampaignHireChoiceIndex(request.days, request.buyGear)];
 	if (total > asked.price) return Changed();
@@ -177,6 +209,7 @@ CoopBookAnswer HireAim(const CoopAimHireOrder& asked)
 		return Refused();
 	}
 	kit.keep();
+	hiredProfile = asked.profile;
 	return Applied(static_cast<std::uint32_t>(quotes->arrivalMinutes));
 }
 
@@ -256,19 +289,20 @@ bool OnTheMercSite(std::uint8_t profile)
 	return false;
 }
 
-CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked)
+CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked, std::uint8_t& hired)
 {
 	// Mister Kulba's flight has its own story, which this hire does not tell.
 	if (!IsProfile(asked.profile, PROFILETYPE_MERC) || asked.profile == JOHN_MERC || asked.kit >= NUM_MERCSTARTINGGEAR_KITS)
 		return Invalid();
 	const UINT8 account = LaptopSaveInfo.gubPlayersMercAccountStatus;
 	if (account != MERC_ACCOUNT_VALID && account != MERC_ACCOUNT_VALID_FIRST_WARNING) return Refused();
-	if (!OnTheMercSite(asked.profile) || !IsMercHireable(asked.profile) || gMercProfiles[asked.profile].iMercMercContractLength)
+	if (!OnTheMercSite(asked.profile) || !IsMercHireable(asked.profile) || gMercProfiles[asked.profile].iMercMercContractLength ||
+		(asked.gear && !KitMayBeChosen(asked.profile)))
 		return Changed();
 	if (!SomeoneCanBeHired()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	const MercPages pages;
 	KitOnTrial kit(asked.profile);
-	if (asked.gear && KitMayBeChosen(asked.profile)) GiveMercGearKit(asked.profile, asked.kit);
+	if (asked.gear) GiveMercGearKit(asked.profile, asked.kit);
 	fMercBuyEquipment = asked.gear ? TRUE : FALSE;
 	gSelectedMercKit = asked.kit;
 	fMercHireOverPlayerLimitMerc = FALSE;
@@ -278,16 +312,19 @@ CoopBookAnswer HireMercFromMerc(const CoopMercHireOrder& asked)
 		return Refused(fMercHireOverPlayerLimitMerc ? CoopLaptopRefusal::TeamFull : CoopLaptopRefusal::Other);
 	}
 	kit.keep();
+	hired = asked.profile;
 	return Applied(LaptopSaveInfo.sLastHiredMerc.uiArrivalTime);
 }
 
-CoopBookAnswer HireImp(const CoopImpOrder& asked)
+CoopBookAnswer HireImp(const CoopImpOrder& asked, std::uint8_t& hired)
 {
 	if (!SomeoneCanBeHired()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	INT32 profile = -1;
 	switch (HireFinishedImp(asked.character, asked.price, profile))
 	{
-		case ImpHire::Done: return Applied(static_cast<std::uint32_t>(profile));
+		case ImpHire::Done:
+			hired = static_cast<std::uint8_t>(profile);
+			return Applied(static_cast<std::uint32_t>(profile));
 		case ImpHire::Invalid: return Invalid();
 		case ImpHire::NoSlot: return Refused();
 		case ImpHire::NoMoney: return Refused(CoopLaptopRefusal::NoMoney);
@@ -312,7 +349,9 @@ CoopBookAnswer Insure(const CoopInsuranceOrder& asked)
 
 CoopBookAnswer BuyFromBobbyRay(const CoopBobbyRayOrder& asked)
 {
-	if (!LaptopSaveInfo.fBobbyRSiteCanBeAccessed || asked.items.size() > std::size(BobbyRayPurchases)) return Invalid();
+	// Of a longer cart than the pages allow only the first items would leave the shop.
+	if (!LaptopSaveInfo.fBobbyRSiteCanBeAccessed ||
+		asked.items.size() > BobbyRayCommerceModel::PurchaseLimit(gGameExternalOptions.ubBobbyRayMaxPurchaseAmount)) return Invalid();
 	std::memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
 	for (std::size_t i = 0; i < asked.items.size(); ++i)
 	{
@@ -351,7 +390,7 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 	using Order = const CoopBookOrder&;
 	static const std::vector<CoopBookOrderRow> rows{
 		{CoopLaptopOrderKind(CoopLaptopOrder::Mail), [](View view, Order order) { return Carry(view, order, &Mail); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::HireAim), [](View view, Order order) { return CarryOnTheMap(view, order, &HireAim); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HireAim), [](View view, Order order) { return CarryHire(view, order, &HireAim); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::AimTalk), [](View view, Order order) { return Carry(view, order, &AimTalk); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::Seen), [](View view, Order order) { return Carry(view, order, &SeenPages); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::OpenMercAccount), [](View view, Order order) {
@@ -365,8 +404,8 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 			DedicatedCoopSectionsChanged(view, order);
 			return PayMercs();
 		}},
-		{CoopLaptopOrderKind(CoopLaptopOrder::HireMerc), [](View view, Order order) { return CarryOnTheMap(view, order, &HireMercFromMerc); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::HireImp), [](View view, Order order) { return CarryOnTheMap(view, order, &HireImp); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HireMerc), [](View view, Order order) { return CarryHire(view, order, &HireMercFromMerc); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HireImp), [](View view, Order order) { return CarryHire(view, order, &HireImp); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::Insure), [](View view, Order order) { return CarryOnTheMap(view, order, &Insure); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryOnTheMap(view, order, &BuyFromBobbyRay); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryOnTheMap(view, order, &SendFlowers); }},

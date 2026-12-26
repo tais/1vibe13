@@ -12,7 +12,10 @@
 #include "CoopCampaignSectionData.h"
 #include "CoopImpOrder.h"
 #include "CoopLaptopSeen.h"
+#include "DedicatedCoopCampaignStart.h"
 #include "DedicatedCoopLaptopOrders.h"
+#include "DedicatedCoopMercOwners.h"
+#include "DedicatedCoopMissionBootstrap.h"
 #include "Dialogue Control.h"
 #include "email.h"
 #include "FileMan.h"
@@ -41,11 +44,13 @@
 #include "mercs Account.h"
 #include "MessageBoxScreen.h"
 #include "Overhead.h"
+#include "Queen Command.h"
 #include "Quests.h"
 #include "SaveLoadGame.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
+#include "strategic.h"
 #include "TacticalActor.h"
 #include "TacticalActorLifecycle.h"
 #include "TacticalEntityHost.h"
@@ -54,6 +59,7 @@
 #include "World Tile Map.h"
 #include "worlddef.h"
 
+#include <Multiplayer/CoopCampaignStart.h>
 #include <Multiplayer/CoopLaptopOrders.h>
 
 #include "coop_laptop_watch.h"
@@ -71,6 +77,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -243,9 +250,19 @@ unsigned Landings(std::uint8_t profile)
 	return count;
 }
 
+PeerIdentity Player(std::uint8_t number)
+{
+	PeerIdentity player{};
+	player[0] = number;
+	return player;
+}
+// Who sits at the laptop.
+PeerIdentity Someone = Player(1);
+
 CoopBookAnswer Run(CoopLaptopOrder kind, Bytes bytes, bool onTheMap = true)
 {
 	CoopBookView view;
+	view.player = Someone;
 	view.strategic = onTheMap; view.tactical = !onTheMap;
 	CoopBookOrder order;
 	order.sessionEpoch = order.number = 1;
@@ -334,6 +351,37 @@ void Aim(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Stale && LaptopSaveInfo.iCurrentBalance == Money - 600,
 		"nobody is hired twice");
 
+	// Equipment: sold once, or a new kit every time where the settings say so.
+	fixture.campaign();
+	MERCPROFILESTRUCT& profile = gMercProfiles[AimMerc];
+	constexpr UINT16 Torch = 6;
+	const UINT32 items = gMAXITEMS_READ;
+	gMAXITEMS_READ = 10;
+	Item[Torch].usItemClass = IC_MISC; Item[Torch].ubPerPocket = 1;
+	profile.inv[HANDPOS] = Torch; profile.bInvStatus[HANDPOS] = 100; profile.bInvNumber[HANDPOS] = 1;
+	gMercProfileGear[AimMerc][1].AbsolutePrice = 250;
+	profile.ubMiscFlags |= PROFILE_MISC_FLAG_ALREADY_USED_ITEMS;
+	order.gear = true; order.kit = 1; order.price = 850;
+	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Stale && !Hired(AimMerc) &&
+		LaptopSaveInfo.iCurrentBalance == Money, "nobody comes without the equipment the player asked for");
+	gGameExternalOptions.fGearKitsAlwaysAvailable = TRUE;
+	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Applied && Hired(AimMerc) &&
+		LaptopSaveInfo.iCurrentBalance == Money - 850 && !profile.usOptionalGearCost &&
+		(profile.ubMiscFlags & PROFILE_MISC_FLAG_ALREADY_USED_ITEMS) && Hired(AimMerc)->inventory()[HANDPOS].usItem == Torch,
+		"who had equipment before can be given another kit");
+	gGameExternalOptions.fGearKitsAlwaysAvailable = FALSE;
+	gMercProfileGear[AimMerc][1].AbsolutePrice = 0;
+	// Something that cannot be made: refused, with words.
+	fixture.campaign();
+	profile.inv[HANDPOS] = Torch; profile.bInvStatus[HANDPOS] = 101; profile.bInvNumber[HANDPOS] = 1;
+	profile.usOptionalGearCost = 250;
+	order.kit = -1;
+	const CoopBookAnswer undeliverable = Send(CoopLaptopOrder::HireAim, order);
+	CHECK(Says(undeliverable, CoopLaptopRefusal::Other) && !undeliverable.text.empty() && !Hired(AimMerc) &&
+		LaptopSaveInfo.iCurrentBalance == Money, "and the player hears why");
+	profile.inv[HANDPOS] = NOTHING; profile.bInvStatus[HANDPOS] = profile.bInvNumber[HANDPOS] = 0;
+	gMAXITEMS_READ = items;
+
 	fixture.campaign();
 	CoopAimTalkOrder talk;
 	talk.profile = AimMerc;
@@ -359,10 +407,16 @@ void Merc(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Stale && !Hired(MercMerc),
 		"who is not on the site cannot be hired");
 	gConditionsForMercAvailability[0].StartMercsAvailable = TRUE;
-	gTacticalStatus.fDidGameJustStart = TRUE;
+	gsMercArriveSectorX = 0;
 	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::NotNow && !Hired(MercMerc) &&
-		GetJa2CampaignEventQueue().empty(), "nobody is hired before the first landing: they could not land");
-	gTacticalStatus.fDidGameJustStart = FALSE;
+		GetJa2CampaignEventQueue().empty(), "nobody is hired who has nowhere to land");
+	gsMercArriveSectorX = 9;
+	gMercProfiles[MercMerc].ubMiscFlags |= PROFILE_MISC_FLAG_ALREADY_USED_ITEMS;
+	order.gear = true;
+	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Stale && !Hired(MercMerc),
+		"nor with equipment that was sold before");
+	gMercProfiles[MercMerc].ubMiscFlags &= ~PROFILE_MISC_FLAG_ALREADY_USED_ITEMS;
+	order.gear = false;
 	const CoopBookAnswer answer = Send(CoopLaptopOrder::HireMerc, order);
 	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail > GetWorldTotalMin() && Hired(MercMerc) &&
 		Landings(MercMerc) == 1 && LaptopSaveInfo.iCurrentBalance == Money, "a M.E.R.C. merc is hired on credit");
@@ -414,9 +468,9 @@ void Imp(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor such a past");
 	order = NewImp(); order.character.character = NUM_CHAR_TRAITS;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor such a character");
-	order = NewImp(); gTacticalStatus.fDidGameJustStart = TRUE;
-	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::NotNow, "nobody can land yet");
-	gTacticalStatus.fDidGameJustStart = FALSE;
+	order = NewImp(); gsMercArriveSectorX = 0;
+	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::NotNow, "there has to be a place to land");
+	gsMercArriveSectorX = 9;
 	order = NewImp(); order.price = 2999;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Stale, "a character has its price");
 	order = NewImp(); LaptopSaveInfo.iCurrentBalance = 100;
@@ -462,6 +516,78 @@ void Imp(Fixture& fixture)
 	}
 	choice = {};
 	gMAXITEMS_READ = items;
+}
+
+// The new game's laptop. Whoever is hired there, on any of the three sites, comes with the
+// helicopter that opens the campaign and belongs to the player who hired them.
+void FirstTeam(Fixture& fixture)
+{
+	fixture.campaign();
+	const PeerIdentity ann = Player(1), bob = Player(2);
+	const auto owners = std::make_unique<CoopActorOwnershipLedger>();
+	BindDedicatedCoopMercOwners(owners.get());
+	gTacticalStatus.fDidGameJustStart = TRUE;
+	gGameExternalOptions.iGameStartingTime = GetWorldTotalMin() * 60;
+	gGameExternalOptions.iFirstArrivalDelay = 6 * 3600;
+	gGameExternalOptions.ubDefaultArrivalSectorX = 9; gGameExternalOptions.ubDefaultArrivalSectorY = 1;
+	SectorInfo[SECTOR(9, 1)].ubNumAdmins = 4;
+	LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_ACCOUNT_VALID;
+	CHECK(InspectDedicatedCoopStarterCampaign() == DedicatedCoopStarterCampaignState::UntouchedInitial, "nobody is hired yet");
+
+	const auto says = [](const PeerIdentity& player) {
+		CoopBookView view;
+		view.player = player; view.strategic = true;
+		CoopBookWriter ready;
+		ready.flag(true);
+		CoopBookOrder order;
+		order.kind = CoopCampaignStartReadyOrder; order.bytes = ready.bytes();
+		return RunDedicatedCoopReadyToLand(view, order).outcome == CoopBookOutcome::Applied;
+	};
+	const auto theirs = [&](std::uint8_t profile, const PeerIdentity& player) {
+		const TacticalActor* const merc = Hired(profile);
+		const PeerIdentity* const owner = merc ? owners->ownerOf(GetJa2TacticalEntityId(*merc)) : nullptr;
+		return owner && *owner == player && merc->deployment().strategicInsertionCode() == INSERTION_CODE_CHOPPER;
+	};
+	std::size_t team = 0;
+	const auto hires = [&](const PeerIdentity& player, std::uint8_t profile, const std::function<CoopBookAnswer()>& hire) {
+		ObserveDedicatedCoopCampaignStart({ann, bob}, (std::max)(team, std::size_t{1}), 1000 + team);
+		CHECK(says(ann) && says(bob) && DedicatedCoopFirstTeamLands(), "both want to land");
+		Someone = player;
+		CHECK(hire().outcome == CoopBookOutcome::Applied && theirs(profile, player), "who hires a merc owns them");
+		CHECK(!DedicatedCoopFirstTeamLands(), "and who still hires is not ready to land");
+		++team;
+		CHECK(InspectDedicatedCoopStarterCampaign() == DedicatedCoopStarterCampaignState::PreparedInitial,
+			"the first team can wait for another evening");
+	};
+	hires(ann, AimMerc, [] {
+		CoopAimHireOrder order;
+		order.profile = AimMerc; order.days = 7; order.price = 600;
+		return Send(CoopLaptopOrder::HireAim, order);
+	});
+	hires(bob, MercMerc, [] {
+		CoopMercHireOrder order;
+		order.profile = MercMerc;
+		return Send(CoopLaptopOrder::HireMerc, order);
+	});
+	const auto letters = [] {
+		unsigned count = 0;
+		for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+			if (event->ubCallbackID == EVENT_HAVENT_MADE_IMP_CHARACTER_EMAIL && event->uiTimeStamp >= 2 * 86400 + 8 * 3600 &&
+				event->uiTimeStamp < 2 * 86400 + 12 * 3600) ++count;
+		return count;
+	};
+	LeaveDedicatedCoopFirstLaptop();
+	CHECK(letters() == 1, "I.M.P. writes the next morning to who has no character of their own");
+	hires(bob, ImpSlot, [] { return Send(CoopLaptopOrder::HireImp, NewImp()); });
+	LeaveDedicatedCoopFirstLaptop();
+	CHECK(letters() == 1, "and to nobody else");
+	CHECK(theirs(AimMerc, ann) && theirs(MercMerc, bob), "everybody keeps their own");
+
+	EndDedicatedCoopCampaignStart();
+	BindDedicatedCoopMercOwners(nullptr);
+	Someone = Player(1);
+	SectorInfo[SECTOR(9, 1)].ubNumAdmins = 0;
+	gTacticalStatus.fDidGameJustStart = FALSE;
 }
 
 void ShopAndFlowers(Fixture& fixture)
@@ -641,6 +767,7 @@ int main()
 	Aim(fixture);
 	Merc(fixture);
 	Imp(fixture);
+	FirstTeam(fixture);
 	ShopAndFlowers(fixture);
 	Seen(fixture);
 	NothingHappensOnACopy(fixture);

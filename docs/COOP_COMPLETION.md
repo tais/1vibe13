@@ -14328,7 +14328,8 @@ stock's own code. It replaces the co-op text panel, which only the older install
 - **Nothing else can change the copy.** Money, history, mail, facts, events, hiring, saving and starting a campaign do nothing
   on a client, in stock's own functions. What a page writes down itself (words of the M.E.R.C. site that were spoken,
   bookmarks) is noticed after the frame and sent (`Ja2/CoopLaptopSeen.*`). Whatever a page tried out, such as a weapon kit in
-  a merc's profile, is gone when the page is left.
+  a merc's profile, is gone when the page is left. Which sectors the army holds travels too, so Bobby Ray's form asks before
+  a parcel goes to one of them.
 - **Answers.** The book sends an answer before the campaign's pages. The campaign's last page says which order is in it, and
   the page of the laptop hears the answer only then. A refusal that finds the laptop closed is told in the usual line.
 - **On the map** stock's letter blinks on the Laptop button when a mail comes, until the laptop was opened or somebody read
@@ -14336,17 +14337,21 @@ stock's own code. It replaces the co-op text panel, which only the older install
 
 Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
 company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
-in the main campaign's M.E.R.C. A merc of A.I.M. who comes back with used equipment comes without it. Bobby Ray's form
-does not know which destination the army holds; the server refuses it.
+in the main campaign's M.E.R.C. Where people are who never worked for the players does not travel at all: no page shows it.
+
+**The first team.** The new game's laptop is this one too. Whoever is hired there, at A.I.M., at M.E.R.C. or as an I.M.P.
+character, lands with the helicopter that opens the campaign. A merc belongs to the player who hired them, on every site and
+at any time, and who still hires is not ready to land (`CarryHire`). Whoever lands without a character of their own gets
+stock's reminder of I.M.P. the next morning. Equipment that cannot be had any more is never left out in silence: the order is
+out of date, or refused with a reason.
 
 Found on the way: the laptop's picture that grows and shrinks waited in a loop for a clock that only moves once a frame, so
 single player hung there unless the animation was switched off in the options; it uses the running clock now. The landing of a merc
-who was not hired at A.I.M., or who was insured on the way, stopped the server. Nobody can be hired before the campaign's
-first landing: they could not land.
+who was not hired at A.I.M., or who was insured on the way, stopped the server.
 
 Tests: `coop_campaign_sections` and `coop_laptop_orders` (bytes there and back, broken ones, a line that breaks),
 `native_campaign_sections` (stock's data out and in again, byte for byte), `native_coop_laptop_orders` (every order on the
-server, what is refused, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
+server, what is refused, the first team of two players, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
 site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
 server's after every press, and hires through stock's video call; it has not run on the installed game yet.
 

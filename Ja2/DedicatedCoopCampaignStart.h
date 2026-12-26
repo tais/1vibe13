@@ -27,6 +27,9 @@ void ObserveDedicatedCoopCampaignStart(const std::vector<CoopSession::PeerIdenti
 bool DedicatedCoopFirstTeamLands() noexcept;
 // Somebody still shops: hiring takes their "ready" back.
 void DedicatedCoopFirstTeamHired(const CoopSession::PeerIdentity& player) noexcept;
+// They leave the new game's laptop to land. Stock's I.M.P. then writes to who has no
+// character of their own, on the morning of the second day (HandleExit in laptop.cpp).
+void LeaveDedicatedCoopFirstLaptop();
 // The campaign has begun, or was begun long ago.
 void EndDedicatedCoopCampaignStart() noexcept;
 
