@@ -43,6 +43,7 @@
 #include "GameContext.h"
 #include "DedicatedCoopRuntime.h"
 #include "DedicatedServerOptions.h"
+#include "FullEngineCoopClientEndNotice.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -120,6 +121,39 @@ static void CloseClientAfterStoppedPlatform() noexcept
 	runtime.closeAfterVfs();
 }
 
+// On Windows the game is a windowed program: what it writes to the terminal
+// reaches nobody unless the player sent it to a file. Without a box a co-op
+// client that cannot start, or cannot go on, closes without a word.
+static void ShowClientNotice(const std::string& text) noexcept
+{
+#ifdef _WIN32
+	const DWORD output = GetFileType(GetStdHandle(STD_ERROR_HANDLE));
+	if (text.empty() || output == FILE_TYPE_DISK || output == FILE_TYPE_PIPE) return;
+	(void)SDL_ShowSimpleMessageBox(
+		SDL_MESSAGEBOX_ERROR, "Jagged Alliance 2", text.c_str(), nullptr);
+#else
+	(void)text;
+#endif
+}
+
+// `otherwise` is said when the game ended for a reason that is not co-op's own,
+// such as game files that are not there.
+static void ShowClientEndNotice(const char* otherwise = nullptr) noexcept
+{
+	if (!IsFullEngineCoopClientProcess()) return;
+	try
+	{
+		const FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
+		std::string text = FullEngineCoopClientEndNotice(runtime.error(),
+			runtime.failureDiagnostic(), runtime.serverHost(), runtime.serverPort());
+		if (text.empty() && otherwise != nullptr && otherwise[0] != '\0')
+			text = FullEngineCoopClientNoticeText(
+				std::string("The game had to end:\n\n") + otherwise);
+		ShowClientNotice(text);
+	}
+	catch (...) {}
+}
+
 static void ShutdownClientForFatalExit() noexcept
 {
 	if (!IsFullEngineCoopClientProcess()) return;
@@ -161,26 +195,31 @@ static void SHOWEXCEPTION(vfs::Exception& ex)
 	catch(sgp::Exception &ex){ \
 		SGP_ERROR(ex.what()); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(ex.what()); \
 		FatalError((const STR8)ex.what()); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(vfs::Exception &ex){ \
 		SGP_ERROR(ex.what()); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(ex.what()); \
 		FatalError((const STR8)ex.getExceptionString().utf8().c_str()); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(std::exception &ex){ \
 		SGP_ERROR(ex.what()); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(ex.what()); \
 		FatalError((const STR8)ex.what()); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(const char* msg){ \
 		SGP_ERROR(msg); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice(msg); \
 		FatalError((const STR8)msg); \
 		exit(ProcessFailureExitStatus()); } \
 	catch(...){ \
 		SGP_ERROR("Caught undefined exception"); \
 		ShutdownClientForFatalExit(); \
+		ShowClientEndNotice("Caught undefined exception"); \
 		FatalError("Caught undefined exception"); \
 		exit(ProcessFailureExitStatus()); }
 
@@ -970,6 +1009,7 @@ void SGPExit(void)
 		// wiring up for a fatal-error popup; print to stderr and let
 		// stdout/stderr capture do the rest.
 		std::fprintf(stderr, "ERROR: %s\n", gzErrorMsg);
+		ShowClientEndNotice(gzErrorMsg);
 	}
 }
 
@@ -1532,6 +1572,9 @@ int main(int argc, char** argv)
 			FullEngineCoopClientOptionErrorName(coopClient.error),
 			coopClient.argument.empty() ? "" : " near ",
 			coopClient.argument.c_str());
+		ShowClientNotice(std::string("The co-op game cannot start with this command: ") +
+			FullEngineCoopClientOptionErrorName(coopClient.error) +
+			(coopClient.argument.empty() ? "" : "\n\n") + coopClient.argument);
 		return 2;
 	}
 	InstallFullEngineCoopClientOptions(coopClient.options);
@@ -1629,6 +1672,7 @@ int main(int argc, char** argv)
 
 	if (!SDL_Init(SDL_INIT_VIDEO)) {
 		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+		ShowClientEndNotice(SDL_GetError());
 		if (IsDedicatedCoopProcess()) GetDedicatedCoopRuntime().close();
 		return 1;
 	}
@@ -1651,6 +1695,7 @@ int main(int argc, char** argv)
 			static_cast<unsigned>(runtime.serverPort()));
 		GetFullEngineCoopClientRuntime().closeAfterVfs();
 		SDL_Quit();
+		ShowClientEndNotice();
 		return 2;
 	}
 
@@ -1672,6 +1717,7 @@ int main(int argc, char** argv)
 		if (!InitializeStandardGamingPlatform())
 		{
 			CloseClientAfterStoppedPlatform();
+			ShowClientEndNotice("Its graphics, sound or files could not be started.");
 			return ProcessFailureExitStatus();
 		}
 	}
@@ -1798,5 +1844,6 @@ int main(int argc, char** argv)
 	// static is still alive. The registered atexit fallback is exact-once and
 	// remains for fatal exit() paths.
 	SGPExit();
+	ShowClientEndNotice();
 	return exitStatus;
 }

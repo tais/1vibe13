@@ -6,14 +6,21 @@ stock's six filter buttons (Towns, Mines, Teams, Militia, Airspace, Items) at
 stock's places: on the map's frame, or in the bottom panel in the 1280x720
 layout. The filters are each player's own view:
 1. both clients start at stock's new-game defaults: Towns and Teams on (their
-   "on" pictures), the rest off; Mines, Airspace and Items hatched (what they
-   show is not replicated yet), Militia working once the server's map record
-   (M1b) is known; four squad boxes at A9 and the town names drawn;
+   "on" pictures), the rest off, none hatched: Militia works once the
+   server's map record (M1b) is known, Mines, Airspace and Items once its page
+   about the country is; four squad boxes at A9, the town names and the
+   shading of the unvisited country drawn;
 2. client A's left press on the Teams button turns Teams off: its off
    picture, no squad boxes; client B's map is unchanged;
 3. a second press turns it on again, with the four boxes;
 4. stock's W key turns Towns off (no town names) and on again;
-5. stock's M key and a press on the hatched Items button change nothing;
+5. stock's M key turns Mines on and Towns off, and draws the mines; a press on
+   the Items button turns every other filter off; stock's A key goes through
+   airspace and the coloured SAM sites back to normal; a right click on A9
+   opens stock's sector information box, and a click on its Exit closes it;
+   then, in airspace, a click on the bullseye and one on a free sector next to
+   it move the landing zone, both players read stock's line about it, and a
+   second pair of clicks moves it back;
 6. with Teams off (stock's T key), a click on A9 starts the squad's route and
    turns Teams on, as stock's map click does; a right click cancels the plot;
 7. (M1b) in the fresh campaign nobody has militia: client A's press on the
@@ -64,9 +71,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # frames in map_border_buttons.sti (CreateButtonsForMapBorder): off, on.
 FILTERS = ("towns", "mines", "teams", "militia", "airspace", "items")
 OFF_FRAMES, ON_FRAMES = (5, 4, 3, 8, 2, 1), (14, 13, 12, 17, 11, 10)
-# Towns, Teams and (M1b, with the server's map record) Militia work; the
-# others are hatched until their data is replicated.
-HATCHED = [False, True, False, False, True, True]
+# None is hatched once the server's map record (M1b, Militia) and its page about
+# the country (Mines, Airspace, Items) are known.
+HATCHED = [False] * len(FILTERS)
 SQUAD_BOXES = 4
 # Stock's notes when Militia turns on without militia (ToggleShowMilitiaMode):
 # pMapErrorString[28] while someone trains town militia, zMarksMapScreenText[1]
@@ -77,6 +84,11 @@ NO_MILITIA_LINE = "You have no militia.  You need to train town residents in ord
 NO_MILITIA_SECONDS = (1000 + 50 * len(NO_MILITIA_LINE)) / 1000
 # A sector next to the squad's for a plot's destination (as the map travel probe's detour).
 PLOT_TO = [10, 2]
+# Stock's words for the landing zone (pBullseyeStrings[0] and the start of [1]), and the sectors around A9 it may
+# go to: the first one whose airspace is not the enemy's.
+LANDING_CHOOSE = "Click on the sector where you would like the mercs to arrive instead."
+LANDING_MOVED = "OK.  Arriving mercs will be dropped off in "
+LANDING_TO = ([10, 1], [8, 1], [9, 2], [10, 2])
 
 
 def parse_arguments(argv=None):
@@ -153,6 +165,17 @@ def no_militia(value):
     """The map record is known with no militia anywhere and nobody training, and no militia box was drawn."""
     militia = value["militia"]
     return militia["known"] and not militia["any"] and not militia["training"] and militia["drawn"] == 0
+
+
+def landing_at(sector, note, drawn):
+    """A MAP predicate: the server's page has the zone in `sector`, the note starts so, and the map with airspace on
+    draws the bullseye there (`drawn`; any other map draws none)."""
+    def check(value):
+        country, shown = value["country"], value["militia"]["note"]
+        return (country["known"] and country["landing"] == sector and
+                country["drawn"]["landing"] == (sector if drawn else [0, 0]) and
+                shown["shown"] and shown["text"].startswith(note))
+    return check
 
 
 def plot_and_note_ended(value):
@@ -250,12 +273,66 @@ def main(argv=None):
                  "W again: the town names back")
         evidence["towns_key"] = True
 
-        # 5. A hatched filter's key and button change nothing.
+        # 5. What the team knows of the country: Mines, Items and airspace,
+        # the sector information box and the landing zone.
+        country = defaults[0]["country"]
+        if not (country["known"] and not country["just_started"] and country["landing"] == A9 and
+                country["sector"]["visited"] and country["drawn"]["shaded"] > 0 and country["drawn"]["landing"] == [0, 0]):
+            raise SmokeFailure(f"the country is not on the map: {country}")
         map_key(a, guard, deadline, "M")
+        mines = wait_map(a, guard, deadline, A9,
+                         lambda value: shows(state(towns=False, mines=True), SQUAD_BOXES)(value) and
+                         value["country"]["drawn"]["mine_texts"] > 0, "M: the mines' names, and Towns off")
         click(a, guard, deadline, *middle(defaults[0]["panel"]["items_rect"]), "LEFT")
-        time.sleep(1.0)
-        wait_map(a, guard, deadline, A9, shows(state(), SQUAD_BOXES), "M and the hatched Items button: no change")
-        evidence["hatched_inert"] = True
+        items = wait_map(a, guard, deadline, A9, shows(state(towns=False, teams=False, items=True), 0),
+                         "the Items button: every other filter off")
+        for colour, what in ((1, "airspace"), (2, "the coloured SAM sites"), (0, "the normal map again")):
+            map_key(a, guard, deadline, "A")
+            wait_map(a, guard, deadline, A9,
+                     lambda value: value["filters"]["airspace"] == colour and
+                     shows(state(towns=False, teams=False, airspace=colour), 0)(value), f"A: {what}")
+        map_key(a, guard, deadline, "W")
+        map_key(a, guard, deadline, "T")
+        wait_map(a, guard, deadline, A9, shows(state(), SQUAD_BOXES), "W and T: stock's defaults again")
+        a9 = centre(a, guard, deadline, A9)
+        click(a, guard, deadline, *a9, "RIGHT")
+        box = wait_map(a, guard, deadline, A9,
+                       lambda value: value["country"]["box"]["shown"] and value["country"]["box"]["sector"] == A9 and
+                       len(value["country"]["box"]["lines"]) > 3, "the sector information box of A9")["country"]["box"]
+        click(a, guard, deadline, *middle(box["exit"]), "LEFT")
+        wait_map(a, guard, deadline, A9, lambda value: not value["country"]["box"]["shown"], "Exit closing the box")
+        landing = next((sector for sector in LANDING_TO
+                        if not wait_map(a, guard, deadline, sector, lambda value: value["country"]["known"],
+                                        "the country")["country"]["sector"]["air_theirs"]), None)
+        if landing is None:
+            raise SmokeFailure(f"the enemy holds the sky over all of {LANDING_TO}")
+        map_key(a, guard, deadline, "A")
+        wait_map(a, guard, deadline, A9,
+                 lambda value: value["filters"]["airspace"] == 1 and value["country"]["drawn"]["landing"] == A9,
+                 "A: airspace with the bullseye")
+        for start, end in ((A9, landing), (landing, A9)):
+            click(a, guard, deadline, *centre(a, guard, deadline, start), "LEFT")
+            wait_map(a, guard, deadline, A9, lambda value: militia_note(value, LANDING_CHOOSE),
+                     f"stock's question after a click on the bullseye in {start}", within=3)
+            click(a, guard, deadline, *centre(a, guard, deadline, end), "LEFT")
+            for probe, name in ((a, "client A"), (b, "client B")):
+                wait_map(probe, guard, deadline, A9, landing_at(end, LANDING_MOVED, probe is a),
+                         f"the landing zone in {end} with stock's line on {name}", within=4)
+            # A click while the line is up would only end it.
+            map_key(a, guard, deadline, "ESC")
+            wait_map(a, guard, deadline, A9, lambda value: militia_note(value, None), "Esc ending the line", within=3)
+        for _ in range(2):
+            map_key(a, guard, deadline, "A")
+        map_key(a, guard, deadline, "W")
+        # Client B's last line goes by itself.
+        for probe, name in ((a, "client A"), (b, "client B")):
+            wait_map(probe, guard, deadline, A9,
+                     lambda value: shows(state(), SQUAD_BOXES)(value) and militia_note(value, None),
+                     f"stock's defaults and no note on {name}")
+        evidence["country"] = {"visited": country["visited"], "towns": country["towns"], "mines": country["mines"],
+                               "sams": country["sams"], "shaded": country["drawn"]["shaded"],
+                               "mine_texts": mines["country"]["drawn"]["mine_texts"],
+                               "items_drawn": items["country"]["drawn"]["items"], "box": box, "landing_moved_to": landing}
 
         # 6. With Teams off, a click on A9 starts the squad's route and turns
         # Teams on (stock's map click); a right click cancels the plot.
@@ -424,10 +501,11 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        print(f"PASS: both clients showed stock's filter buttons at their defaults (Towns and Teams on, three "
+        print(f"PASS: both clients showed stock's filter buttons at their defaults (Towns and Teams on, none "
               f"hatched, {SQUAD_BOXES} boxes, {labels} town names); client A's Teams button and T key hid the "
-              f"squad boxes while client B's stayed; W hid and showed the town names; M and the hatched Items "
-              f"button changed nothing; a click on A9 with Teams off plotted and turned Teams on; the Militia "
+              f"squad boxes while client B's stayed; W hid and showed the town names; M, Items and A "
+              f"showed the mines, the items and the airspace; a right click opened A9's information box; the landing "
+              f"zone went to {landing} and back, with stock's line for both players; a click on A9 with Teams off plotted and turned Teams on; the Militia "
               f"button put up stock's no-militia note (Esc ended it, client B showed none), Z brought it back "
               f"and it went after {hidden_after} s (stock: {NO_MILITIA_SECONDS} s); Militia on ended a plot, "
               f"plotting and confirming, with no note and no travel order; Space and a right click off the map "

@@ -2,9 +2,11 @@
 #define JA2_FULL_ENGINE_COOP_CLIENT_PRESENTATION_STATIC_GEOMETRY_H
 
 #include "FullEngineCoopClientPresentationMapPlan.h"
+#include "FullEngineCoopClientPresentationSectorPicture.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 #include <Multiplayer/CoopLamps.h>
+#include <Multiplayer/CoopMineFlags.h>
 #include <Multiplayer/CoopRevealedRooms.h>
 
 #include <array>
@@ -70,6 +72,21 @@ public:
 	FullEngineCoopClientPresentationStaticGeometryResult synchronizeLamps(
 		const CoopSession::CoopLamps& lamps) noexcept;
 
+	// Puts stock's blue flag on exactly these tiles, the ones the authority says
+	// carry one, and takes every other one of its flags away.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeMineFlags(
+		const CoopSession::CoopMineFlags& flags) noexcept;
+	// Draws the sector as the authority says it looks now: what was blown up or
+	// built, clouds, corpses with their blood, and the items in sight. The doors
+	// come from the same snapshot as in synchronizeDoors.
+	FullEngineCoopClientPresentationStaticGeometryResult synchronizeSectorPicture(
+		const CoopSession::CoopSectorPicture& picture,
+		const std::vector<TacticalDoorSnapshot>& doors) noexcept;
+	bool sectorPictureOptionsChanged() const noexcept { return loaded_ && sectorPicture_.optionsChanged(); }
+	// Before a frame: smoke and fire move on.
+	void animateSectorPicture() noexcept { if (loaded_) sectorPicture_.animate(); }
+	std::uint32_t sectorPictureLeftOut() const noexcept { return sectorPicture_.leftOut(); }
+
 	// Safe after success, after any failed load, and when already empty.
 	void teardown() noexcept;
 
@@ -96,6 +113,9 @@ private:
 	bool loaded_ = false;
 	std::uint32_t structuresLeftOut_ = 0;
 	CoopSession::CoopLamps lamps_;
+	// The tiles whose flag this class put up.
+	std::vector<std::int32_t> mineFlags_;
+	FullEngineCoopClientPresentationSectorPicture sectorPicture_;
 };
 
 // The picture of the furniture standing on this ground tile lies under the

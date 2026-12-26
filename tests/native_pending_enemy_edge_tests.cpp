@@ -10,6 +10,7 @@
 #include "strategic.h"
 #include "Strategic Movement.h"
 #include "Queen Command.h"
+#include "TacticalWorldAdapter.h"
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -86,6 +87,13 @@ int main()
         }
         CHECK(seen.size() > 1, "the edge is random");
     }
+
+    // Whoever waits for a place in a battle waits no more once its sector is gone: a
+    // flag that stayed set began the next sector's battle with nobody in it.
+    NotifyJa2TacticalWorldLoaded(1); SetJa2TacticalWorldSector(10, 1, 0);
+    gfPendingNonPlayerTeam[ENEMY_TEAM] = gfPendingNonPlayerTeam[MILITIA_TEAM] = TRUE;
+    NotifyJa2TacticalWorldUnloaded();
+    CHECK(!gfPendingNonPlayerTeam[ENEMY_TEAM] && !gfPendingNonPlayerTeam[MILITIA_TEAM], "nobody waits for a sector that is gone");
 
     std::printf("Pending enemy edge tests: %d failure(s)\n", failures);
     return failures ? 1 : 0;

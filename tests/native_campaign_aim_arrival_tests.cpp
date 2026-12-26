@@ -634,6 +634,51 @@ void TestNativeDispatchLoadedWorld(const CampaignAimHireResult& hire, std::uint3
 	CHECK(!DedicatedCoopArrivalWaitsForMap(), "once the map is up the runtime's settle clears the map wait");
 }
 
+// The landing zone can move under a merc on the way without a word to them:
+// stock moves it when the enemy takes its airspace (UpdateAirspaceControl), and
+// the campaign's scripts may. The real dispatcher then lands them where the
+// zone is now, as MercArrivesCallback has it; bound for the old place, the
+// checked landing would refuse them and end the campaign server.
+void TestNativeDispatchMovedZone(const CampaignAimHireResult& hire)
+{
+	[[maybe_unused]] auto screen = OverrideCurrentScreen(MAP_SCREEN);
+	auto& queue = GetJa2CampaignEventQueue();
+	auto* actor = ResolveJa2TacticalEntity(hire.actor);
+	CHECK(actor && actor->deployment().sectorX() == 9 && actor->deployment().sectorY() == 1 && queue.size() == 1,
+		"a merc on the way to the first landing zone");
+	if (!actor) return;
+	auto& game = GetGameContext();
+	auto& host = game.campaignSimulation();
+	const auto dispatchAt = [&](std::uint32_t minute) {
+		InitializeJa2CampaignClock(minute * NUM_SEC_IN_MIN - 1u);
+		game.runtime().campaignClockScheduler().reset();
+		UnLockPauseState(); UnPauseGame(); SetGameSecondsPerSecond(1);
+		bool threw = false;
+		try { host.simulate({host.diagnostics().ticks + 1, 1000000, 1000000}); }
+		catch (...) { threw = true; }
+		PauseGame();
+		return !threw && !host.failed() && GetWorldTotalSeconds() == minute * NUM_SEC_IN_MIN;
+	};
+	// Moved into the loaded sector: the landing waits for the map there.
+	gsMercArriveSectorX = 13; gsMercArriveSectorY = 2;
+	SetJa2TacticalWorldSector(13, 2, 0); NotifyJa2TacticalWorldLoaded(1);
+	CHECK(dispatchAt(hire.arrivalMinute) && queue.size() == 1 && actor->assignment().current() == IN_TRANSIT &&
+		actor->deployment().arrivalTime() == hire.arrivalMinute + 1 && DedicatedCoopArrivalWaitsForMap(),
+		"a landing whose zone moved into the loaded sector waits for the map instead of ending the server");
+	NotifyJa2TacticalWorldUnloaded(); ClearJa2TacticalWorldSector();
+	fInMapMode = TRUE;
+	SettleDedicatedCoopArrivalMapWait();
+	fInMapMode = FALSE;
+	// Moved again while it waited: they land in the last place.
+	gsMercArriveSectorX = 8; gsMercArriveSectorY = 3;
+	CHECK(dispatchAt(hire.arrivalMinute + 1) && queue.size() == 0 && !DedicatedCoopArrivalWaitsForMap(),
+		"the moved landing happens once and leaves no event");
+	const auto* group = ResolveJa2StrategicGroup(GetJa2StrategicGroupId(actor->deployment().groupId()));
+	CHECK(group && group->ubSectorX == 8 && group->ubSectorY == 3 && !group->fBetweenSectors && group->ubGroupSize == 1 &&
+		actor->assignment().current() < ON_DUTY && actor->deployment().sectorX() == 8 && actor->deployment().sectorY() == 3 &&
+		actor->deployment().sectorZ() == 0, "the merc and their squad stand where the landing zone is now");
+}
+
 void TestNativeArrival(bool dispatch)
 {
 	// ctest starts both modes together, and their clocks can read the same
@@ -703,6 +748,7 @@ void TestNativeArrival(bool dispatch)
 		{
 			if (mode == 8) TestPostponedLanding(hire, days);
 			else if (mode == 2) TestNativeDispatchLoadedWorld(hire, days);
+			else if (mode == 9) TestNativeDispatchMovedZone(hire);
 			else TestNativeDispatch(hire, days, mode != 0);
 			if (actor->assignment().current() < ON_DUTY)
 				CHECK(RemoveCharacterFromSquads(actor), "remove dispatched actor from its real squad during teardown");
@@ -932,6 +978,7 @@ void TestNativeArrival(bool dispatch)
 	if (dispatch)
 	{
 		for (auto days : {7u, 14u}) run(days, 2); // Wall 4 through the real dispatcher.
+		run(7, 9); // The landing zone moved while they were on the way.
 		run(7, 1); // Terminal malformed dispatch is deliberately last.
 	}
 	else

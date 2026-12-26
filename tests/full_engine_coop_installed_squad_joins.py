@@ -20,7 +20,7 @@ import time
 
 from full_engine_coop_installed_aim_landing import ENTERED_MARKER, enter_a9
 from full_engine_coop_installed_campaign import (
-    apply_time, checkpoint_record, group_with_id, order_travel, qualification_guard, wait_shared, wait_ui,
+    apply_time, checkpoint_record, group_with_id, may_order, order_travel, qualification_guard, wait_shared, wait_ui,
 )
 from full_engine_coop_installed_contracts import skip_scene
 from full_engine_coop_installed_coordination import choose_squad, leader_of, on_the_road, records, wait_quiet
@@ -79,9 +79,9 @@ def owner_of(states, member):
 
 
 def walk_there(probes, guard, identity, source, target, timeout, evidence):
-    """The non-leader orders squad `identity` from `source` to `target`."""
-    follower = 1 - leader_of(probes, guard, timeout)
+    """The non-leader orders squad `identity` from `source` to `target`, or the leader when all its mercs are theirs."""
     deadline = time.monotonic() + timeout
+    follower = may_order(probes, identity, 1 - leader_of(probes, guard, timeout), deadline, guard)
     chosen = choose_squad(probes[follower], identity, deadline, guard)
     ui = wait_ui(probes[follower], deadline, guard, lambda value: value["ready"] and value["enabled"] and
                  value["selected"] == identity and not value["action_pending"] and not value["time_pending"] and

@@ -65,6 +65,7 @@
 #include "Soldier Profile Constants.h"
 #include "CampaignMercenaryPolicy.h"
 #include "GameContext.h"
+#include "BattleEventObserver.h"
 
 
 #ifdef JA2UB
@@ -243,6 +244,12 @@ void StartPlayerTeamTurn( BOOLEAN fDoBattleSnd, BOOLEAN fEnteringCombatMode )
 		// Are we in combat already?
 		if ( IsJa2TacticalCombatActive() )
 		{
+			// Every player of a co-op game leads another merc, whoever is selected here.
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->cameraToSelected();
+			}
+
 			if ( gusSelectedSoldier != NOBODY )
 			{
 				TacticalActor* selectedSoldier =
@@ -1602,6 +1609,11 @@ void EndInterrupt(
 					guiPendingOverrideEvent = LA_ENDUIOUTURNLOCK;
 				
 				HandleTacticalUI( );
+
+				if ( gpBattleEventObserver != NULL )
+				{
+					gpBattleEventObserver->cameraToSelected();
+				}
 
 				if ( gusSelectedSoldier != NOBODY )
 				{

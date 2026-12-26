@@ -28,7 +28,9 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import group_with_id, paired_query, query, require_applied, wait_shared, wait_ui
+from full_engine_coop_installed_campaign import (
+    group_with_id, paired_query, query, require_applied, start_plot, wait_shared, wait_ui,
+)
 from full_engine_coop_installed_cursor import MAP_CONFIRM, MAP_FOOT, NORMAL, click
 from full_engine_coop_installed_drassen_leg import A9, D13, STRATEGIC, TRAVEL, Leg
 from full_engine_coop_installed_process_smoke import (
@@ -92,11 +94,21 @@ def set_resolution(ini, resolution):
     ini.write_text(patched, encoding="utf-8", errors="surrogateescape")
 
 
+def with_way(reply):
+    """Once the server has answered for a clicked sector, its way belongs to the plot's route and the ETA box counts it
+    there: the reply then reads as the answer for that sector."""
+    way = reply["way"]
+    if reply["confirming"] and len(way) > 1 and way[-1][:2] == reply["destination"]:
+        reply["eta"].update(answered=True, outcome=PLANNED, end=way[-1][:2], route=[leg[:2] for leg in way],
+                            legs=[leg[2] for leg in way[1:]])
+    return reply
+
+
 def map_state(probe, guard, deadline, sector):
     reply = probe.receive(probe.send("MAP", *sector), ("map", "error"), deadline, guard)
     if reply.get("kind") != "map":
         raise SmokeFailure(f"the client refused MAP {sector}: {reply}")
-    return reply
+    return with_way(reply)
 
 
 def wait_map(probe, guard, deadline, sector, predicate, what, within=20):
@@ -205,8 +217,8 @@ def plot_travel(probe, guard, timeout, squad, target, confirm, evidence, resolut
     evidence["screen"] = {"squad": start, "detour": detour, "destination": goal}
     middle_y = (centre(probe, guard, deadline, [1, 1])[1] + centre(probe, guard, deadline, [16, 16])[1]) // 2
 
-    # 1. The squad's sector starts the plot; the route follows the mouse.
-    click(probe, guard, deadline, *start, "LEFT")
+    # 1. The move box of the squad's sector starts the plot; the route follows the mouse.
+    _, evidence["move_box_clicks"] = start_plot(probe, squad, None, deadline, guard)
     plotting = wait_map(probe, guard, deadline, target,
                         lambda value: value["plotting"] and not value["confirming"] and value["from"] == squad and
                         not value["prompt"]["shown"],
@@ -227,7 +239,7 @@ def plot_travel(probe, guard, timeout, squad, target, confirm, evidence, resolut
 
     # 3. Again from the squad; a click on the destination plots and asks again.
     earlier = (ui["action_result"] or {}).get("request_id", 0)
-    click(probe, guard, deadline, *start, "LEFT")
+    start_plot(probe, squad, group, deadline, guard)
     wait_map(probe, guard, deadline, target, lambda value: value["plotting"] and value["group"] == group,
              "the plot started again")
     click(probe, guard, deadline, *goal, "LEFT")
@@ -359,7 +371,7 @@ def main(argv=None):
         supervisor.stop(server, expected_exit=0, timeout_seconds=120)
         evidence["clean_stop"] = True
         evidence["passed"] = True
-        print(f"PASS: both clients drew the stock strategic map; a click on A9 started the plot, the route arrows "
+        print(f"PASS: both clients drew the stock strategic map; stock's move box in A9 started the plot, the route arrows "
               f"followed the mouse, a right click cancelled, a click on D13 plotted {route} with stock's checkmark, "
               f"and the second click sent the travel order; the server applied it and the squad left for "
               f"{first_step}. Stock's ETA box (frame {eta['frame']} at {eta['rect'][:2]}) read the server's "

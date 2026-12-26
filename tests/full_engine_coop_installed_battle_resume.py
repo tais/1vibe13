@@ -10,6 +10,10 @@ is; both clients come back (same identities) and see every actor where it was,
 with the same life, and a player's move is applied in the restored battle.
 --pending-hire: the test host first hires an AIM merc during the battle who
 lands a day later, so the battle is saved with a merc still on the way.
+--own-mercs: first one player gives a merc to the other with Alt+J, which makes
+a split of one to three that no fresh deal ever makes. The resumed server must
+give every player exactly the mercs they had (7.3), and neither its log nor its
+save may hold a player's key.
 Queued controller input, not physical OS input or painted pixels.
 """
 import argparse
@@ -26,6 +30,7 @@ from full_engine_coop_installed_process_smoke import (
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
 from full_engine_coop_installed_secured_stop import halt
+from full_engine_coop_installed_stable_ownership import wait_ownership
 
 ROOT = Path(__file__).resolve().parents[1]
 STOP_MARKERS = ("[dedicated] stop requested in a battle; waiting for a quiet player turn to save it",
@@ -33,6 +38,8 @@ STOP_MARKERS = ("[dedicated] stop requested in a battle; waiting for a quiet pla
                 "[dedicated] battle checkpoint committed in sector")
 RESUME_MARKERS = ("[dedicated] resumed a saved battle in sector", "[dedicated] restored battle adopted",
                   "[dedicated] co-op tactical encounter playable")
+OWNERS_MARKER = "[dedicated] the save knows 2 player(s); 4 of 4 merc(s) wait for the player who led them"
+KEY_FILE, KEY_RECORD_SIZE, KEY_OFFSET, KEY_SIZE = "client-player-key.bin", 104, 40, 32
 PENDING_HIRE_MARKER = "[co-op entry test] aim landing hired: path=battle-pending;"
 FAILED = ("[dedicated] final co-op checkpoint failed:", "[dedicated] co-op runtime failed:",
           "[dedicated] battle stop: no quiet player turn in time")
@@ -46,6 +53,8 @@ def parse_arguments(argv=None):
     parser.add_argument("--timeout-seconds", type=float, default=600)
     parser.add_argument("--pending-hire", action="store_true",
                         help="stop the battle with a hired merc still on the way")
+    parser.add_argument("--own-mercs", action="store_true",
+                        help="hand a merc over first; everybody must get their own mercs back")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout_seconds <= 1800:
         parser.error("timeout must be 1..1800 seconds")
@@ -56,6 +65,49 @@ def battle_view(state):
     """{slot: (grid, life)} for the in-sector actors a client sees."""
     return {actor["slot"]: (actor["grid"], actor["life"]) for actor in state["actors"]
             if actor["active"] and actor["in_sector"]}
+
+
+def owners_by_slot(owners):
+    """{slot: client index}: a resumed server gives the same merc a new incarnation."""
+    return {actor[0]: owner for actor, owner in owners.items()}
+
+
+def player_key(state_folder):
+    """The secret key in a client's own folder."""
+    records = sorted(state_folder.rglob(KEY_FILE))
+    if len(records) != 1:
+        raise SmokeFailure(f"{state_folder} holds {len(records)} player keys, not one")
+    record = records[0].read_bytes()
+    if len(record) != KEY_RECORD_SIZE or record[:4] != b"J2PK":
+        raise SmokeFailure(f"{records[0]} is not a player key record")
+    return record[KEY_OFFSET:KEY_OFFSET + KEY_SIZE]
+
+
+def files_with_key(folder, key):
+    """The files below `folder` that give the key away, as bytes or as hex."""
+    return sorted(str(path) for path in folder.rglob("*") if path.is_file() and not path.is_symlink() and
+                  (key in (data := path.read_bytes()) or key.hex().encode() in data.lower()))
+
+
+def hand_one_over(server, clients, timeout):
+    """Client A gives one of their two mercs to client B; whose merc is whose then, by slot."""
+    # Those probes build on this module.
+    from full_engine_coop_installed_cursor import click
+    from full_engine_coop_installed_hand_over import HANDED_MARKER, KEY_ARM, press, wait_ui
+    from full_engine_coop_installed_map_time import middle
+    guard = qualification_guard(server, clients)
+    probes = [_Probe(client) for client in clients]
+    deadline = time.monotonic() + timeout
+    before = wait_ownership(probes, guard, deadline, lambda owners: sorted(owners.values()) == [0, 0, 1, 1])
+    ui = wait_ui(probes[0], deadline, guard,
+                 lambda value: value["enabled"] and before.get(tuple(value["selected"])) == 0)
+    merc = tuple(ui["selected"])
+    press(probes[0], ui, KEY_ARM, deadline, guard)
+    box = wait_ui(probes[0], deadline, guard,
+                  lambda value: tuple(value["armed"]) == merc and value["box"]["shown"])["box"]
+    click(probes[0], guard, deadline, *middle(box["button"]), "LEFT")
+    wait_for_marker(server, HANDED_MARKER.format(*merc), timeout)
+    return owners_by_slot(wait_ownership(probes, guard, deadline, lambda owners: owners.get(merc) == 1))
 
 
 def ordered(text, markers):
@@ -208,12 +260,30 @@ def main(argv=None):
             evidence["pending_hire"] = next(line for line in log_text(server).splitlines()
                                             if PENDING_HIRE_MARKER in line)
             print(f"Pending hire: {evidence['pending_hire']}", flush=True)
+        if args.own_mercs:
+            evidence["owners"] = hand_one_over(server, clients, timeout)
+            print(f"Handed over: {evidence['owners']}", flush=True)
         saved = battle_view(states[0])
         evidence["checkpoint"] = stop_and_save_battle(supervisor, server, clients, run)
         server, clients, probes, guard, states, restored = resume_battle(
             supervisor, fixture, client_exe, run, environment, timeout, "server-resumed", saved)
         evidence["saved_view"] = saved
         evidence["restored_view"] = restored
+        if args.own_mercs:
+            wait_for_marker(server, OWNERS_MARKER, timeout)
+            wait_ownership(probes, guard, time.monotonic() + timeout, lambda owners: len(owners) == 4)
+            time.sleep(3)  # A deal that still moves shows itself.
+            evidence["owners_after"] = owners_by_slot(
+                wait_ownership(probes, guard, time.monotonic() + timeout, lambda owners: len(owners) == 4))
+            if evidence["owners_after"] != evidence["owners"]:
+                raise SmokeFailure(f"the mercs changed hands over the resume: {evidence['owners']} -> "
+                                   f"{evidence['owners_after']}")
+            keys = [player_key(run / f"{name}-state") for name in ("client-a", "client-b")]
+            leaks = [path for key in keys for folder in ("server", "server-resumed", "server-state")
+                     for path in files_with_key(run / folder, key)]
+            leaks += [managed.name for key in keys for managed in (server, *clients) if key.hex() in log_text(managed).lower()]
+            if keys[0] == keys[1] or leaks:
+                raise SmokeFailure(f"the players' keys are not their own secret: {leaks}")
         moved = apply_one_move(probes, guard, states, timeout)
         evidence["moved"] = moved
         if not moved:
@@ -222,7 +292,8 @@ def main(argv=None):
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: the battle was saved at a quiet player turn and resumed as is; both clients see every actor "
-              f"where it was, and a move was applied ({moved}).", flush=True)
+              f"where it was, and a move was applied ({moved})."
+              f"{' Everybody got their own mercs back.' if args.own_mercs else ''}", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)

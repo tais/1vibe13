@@ -1,6 +1,7 @@
 // Real native event arrivals with no renderer, dialogs, installed campaign or
 // alternate movement/encounter rules. Each scenario has isolated process state.
 #include "DedicatedCoopArrival.h"
+#include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopTravel.h"
 #include "GameContext.h"
 #include "CampaignClockAdapter.h"
@@ -177,6 +178,34 @@ int main(int argc, char** argv)
 	using ObservationStage = CoopSession::CoopCampaignArrivalStage;
 	CHECK(state.captureObservation(observation) && !observation.decision, "new runtime observes an explicit empty arrival queue");
 	CHECK(!DedicatedCoopArrivalDecisionPending() && !DeferDedicatedCoopArrival(Kind::WildernessNpc, &group), "unbound legacy UI is not intercepted");
+	if (battle)
+	{
+		// 7.3: a save knows whose merc is whose, by the native team's profiles.
+		const CoopSession::PeerIdentity anna{{1}}, bert{{2}};
+		CoopSession::CoopActorOwnershipLedger evening, next;
+		std::optional<DedicatedCoopMercOwnerSaveState> owners, without;
+		CHECK(CaptureDedicatedCoopMercOwners(owners) && !owners, "a campaign without co-op players saves no owners");
+		BindDedicatedCoopMercOwners(&evening);
+		CHECK(CaptureDedicatedCoopMercOwners(owners) && !owners, "nor one in which nobody was dealt a merc yet");
+		CHECK(evening.restoreOwner(members[0].actor, bert) && evening.restoreOwner(members[1].actor, anna), "two mercs, two players");
+		CHECK(CaptureDedicatedCoopMercOwners(owners) && owners && owners->players.size() == 2 && owners->mercs.size() == 2 &&
+			owners->mercs[0].profile == 21 && owners->players[owners->mercs[0].player] == bert &&
+			owners->mercs[1].profile == 22 && owners->players[owners->mercs[1].player] == anna, "the save names both");
+		repository.resolve(1)->status().flags() |= SOLDIER_VEHICLE;
+		CHECK(CaptureDedicatedCoopMercOwners(without) && without && without->mercs.size() == 1 && without->mercs[0].profile == 21,
+			"a vehicle belongs to nobody");
+		repository.resolve(1)->status().flags() &= ~SOLDIER_VEHICLE;
+		BindDedicatedCoopMercOwners(nullptr);
+		StageDedicatedCoopMercOwners(std::optional<DedicatedCoopMercOwnerSaveState>(owners));
+		BindDedicatedCoopMercOwners(&next);
+		CHECK(next.ownerOf(members[0].actor) && *next.ownerOf(members[0].actor) == bert &&
+			next.ownerOf(members[1].actor) && *next.ownerOf(members[1].actor) == anna && next.seatedCount() == 2,
+			"a resumed campaign has them back before anybody is dealt a merc");
+		CoopSession::CoopActorOwnershipLedger later;
+		BindDedicatedCoopMercOwners(&later);
+		CHECK(later.ownerCount() == 0 && later.seatedCount() == 0, "one load gives them back once");
+		BindDedicatedCoopMercOwners(nullptr);
+	}
 	CHECK(BindDedicatedCoopArrivalState(state) && !BindDedicatedCoopArrivalState(other), "exclusive runtime binding cannot be stolen");
 	UnbindDedicatedCoopArrivalState(other);
 	CHECK(ReplyToDedicatedCoopArrival(1, Reply::Acknowledge) == Result::NotPending, "empty replies do nothing");

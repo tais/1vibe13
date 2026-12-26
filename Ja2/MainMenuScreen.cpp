@@ -902,6 +902,39 @@ void RenderMainMenu()
 	InvalidateRegion( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
 }
 
+BOOLEAN DrawMainMenuPictures( )
+{
+	UINT32 uiLoaded = 1;
+	BOOLEAN fLoaded = TRUE;
+
+	for( ; uiLoaded < MAX_ELEMENT; uiLoaded++ )
+	{
+		VSURFACE_DESC		vs_desc = {};
+
+		if (gMainMenulayout[uiLoaded].Visible != 1)
+			continue;
+
+		vs_desc.fCreateFlags = VSURFACE_CREATE_FROMFILE | VSURFACE_SYSTEM_MEM_USAGE | VSURFACE_CREATE_FROMPNG_FALLBACK;
+		snprintf( vs_desc.ImageFile, sizeof( vs_desc.ImageFile ), "%s", gMainMenulayout[uiLoaded].FileName );
+		if( !AddVideoSurface( &vs_desc, &gMainMenulayout[uiLoaded].uiIndex ) )
+		{
+			fLoaded = FALSE;
+			break;
+		}
+	}
+
+	if( fLoaded )
+		RenderMainMenu( );
+
+	while( --uiLoaded > 0 )
+	{
+		if (gMainMenulayout[uiLoaded].Visible == 1)
+			DeleteVideoSurfaceFromIndex( gMainMenulayout[uiLoaded].uiIndex );
+	}
+
+	return( fLoaded );
+}
+
 void RestoreButtonBackGrounds()
 {
 	UINT8	cnt;

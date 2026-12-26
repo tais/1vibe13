@@ -20,7 +20,6 @@
 #include "message.h"
 #include "MessageBoxScreen.h"
 #include "mousesystem.h"
-#include "Music Control.h"
 #include "Render Dirty.h"
 #include "screenids.h"
 #include "Screens.h"
@@ -257,7 +256,6 @@ void Frame(StockScreens& screens)
 		const auto shown = OverrideCurrentScreen(screens.screen);
 		PumpJA2Clock();
 		FeedMouse();
-		MusicPoll(FALSE);
 		const UINT32 wanted = gfInMsgBox ? MSG_BOX_SCREEN : GetPendingNewScreen();
 		SetPendingNewScreen(NO_PENDING_SCREEN);
 		if (wanted != NO_PENDING_SCREEN && wanted != screens.screen)

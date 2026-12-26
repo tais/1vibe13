@@ -1,7 +1,17 @@
 #include "CoopClientBook.h"
 #include "CoopClientLaptopOrders.h"
 #include "CoopClientMirror.h"
+#include "CoopClientBattleEvents.h"
+#include "CoopClientSquadOrders.h"
+#include "CoopClientSkills.h"
+#include "CoopClientMapBoxes.h"
 
+#include "CoopClientCountry.h"
+#include "CoopClientCampaignStart.h"
+#include "CoopClientAssignments.h"
+#include "FullEngineCoopClientMapRoutes.h"
+#include "CoopClientSpeech.h"
+#include "CoopClientBattleMenus.h"
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -15,6 +25,15 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		// What the client still has of the campaign: nobody asked, nobody needs to hear.
 		{CoopSession::CoopBookChapter::Campaign, [](const CoopBookAnswer&) { return true; }},
 		{CoopSession::CoopBookChapter::Laptop, &TakeCoopClientLaptopAnswer},
+		{CoopSession::CoopBookChapter::Country, TakeCoopClientCountryAnswer},
+		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
+		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
+		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
+		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
+		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
+		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
+		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},
+		{CoopSession::CoopBookChapter::MapBoxes, &TakeCoopClientMapBoxAnswer},
 	};
 	return rows;
 }
@@ -62,6 +81,7 @@ const wchar_t* CoopClientBookAnswerText(const CoopBookAnswer& answer) noexcept
 void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 {
 	ServeCoopClientMirror();
+	ServeCoopClientBattleEvents(GetFullEngineCoopClientRuntime().book());
 	try
 	{
 		ServeCoopClientLaptopOrders();

@@ -57,6 +57,10 @@ void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8
 
 void RemoveSmokeEffectFromTile( INT32 sGridNo, INT8 bLevel );
 
+// Only the picture of a cloud over one tile of a static presentation world: no
+// effect, no flag in the world and none of the game's random numbers.
+BOOLEAN AddSmokeTileForStaticPresentation( INT8 bType, INT32 sGridNo, INT8 bLevel, BOOLEAN fDissipating );
+
 INT32 NewSmokeEffect(INT32 sGridNo, UINT16 usItem, INT8 bLevel, SoldierID ubOwner, BOOLEAN fFromRemoteClient = 0, UINT8 ubDuration = 0, UINT8 ubRadius = 0, UINT8 ubGeneration = 0);
 
 BOOLEAN SaveSmokeEffectsToSaveGameFile( HWFILE hFile );

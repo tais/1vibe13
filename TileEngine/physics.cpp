@@ -28,6 +28,7 @@
 	#include "Dialogue Control.h"	// added by Flugente
 	#include "Map Information.h"	// added by Shadooow
 #include "connect.h"
+#include "BattleEventObserver.h"
 #include "PATHAI.H"
 #include "SoldierRepository.h"
 
@@ -537,7 +538,7 @@ BOOLEAN	PhysicsUpdateLife( REAL_OBJECT *pObject, real DeltaTime )
 		{
 			if ( pObject->iSoundID != NO_SAMPLE )
 			{
-				SoundStop( pObject->iSoundID );
+				StopJA2Sample( pObject->iSoundID );
 			}
 
 			if ( pObject->ubActionCode == THROW_ARM_ITEM && !pObject->fInWater )
@@ -787,6 +788,11 @@ void PhysicsDeleteObject( REAL_OBJECT *pObject )
 {
 	if ( pObject->fAllocated )
 	{
+		if ( gpBattleEventObserver != NULL && !pObject->fTestObject )
+		{
+			gpBattleEventObserver->objectEnds( *pObject );
+		}
+
 		if ( pObject->pNode != NULL )
 		{
 			RemoveStructFromLevelNode( pObject->sLevelNodeGridNo, pObject->pNode );
@@ -1478,6 +1484,11 @@ BOOLEAN PhysicsMoveObject( REAL_OBJECT *pObject )
 				pObject->pShadow->sRelativeZ	= (INT16)gpWorldLevelData[ pObject->sGridNo ].sHeight;
 			}
 		}
+	}
+
+	if ( gpBattleEventObserver != NULL && !pObject->fTestObject )
+	{
+		gpBattleEventObserver->objectFlies( *pObject );
 	}
 
 	return( TRUE );

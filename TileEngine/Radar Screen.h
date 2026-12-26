@@ -23,6 +23,17 @@ BOOLEAN InitRadarScreen( );
 void RenderRadarScreen( );
 void MoveRadarScreen( );
 
+// The co-op client draws the same radar over a panel of its own: at the place
+// it says, with night and blink taken from the server's time and its own clock,
+// and with every person in the soldier slots. FALSE when there is no picture;
+// the view and the people are drawn all the same.
+BOOLEAN RenderRadarScreenForStaticPresentation( INT16 sRadarX, INT16 sRadarY, BOOLEAN fNight, BOOLEAN fFlash );
+// The picture LoadRadarScreenBitmap loaded last, or 0.
+UINT32 GetRadarScreenBitmap( void );
+// Where a press on the radar puts the middle of the view; FALSE when the whole
+// map is in view. For the radar as it was last drawn.
+BOOLEAN WorldCenterFromRadarPointForStaticPresentation( INT16 sMouseX, INT16 sMouseY, INT16 *psWorldX, INT16 *psWorldY );
+
 // disable rendering of radar screen
 void DisableRadarScreenRender( void );
 

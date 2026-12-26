@@ -5613,8 +5613,6 @@ void RandomizePatrolGroupLocation( GROUP *pGroup )
 	gfRandomizingPatrolGroup = FALSE;
 }
 
-//Whenever a player group arrives in a sector, and if bloodcats exist in the sector,
-//roll the dice to see if this will become an ambush random encounter.
 // Whether stock may ask the players something when the squad reaches its next
 // sector though no army stands there: about somebody nobody has spoken to yet, or
 // about bloodcats. Draws no random number and changes nothing.
@@ -5638,6 +5636,8 @@ static bool ArrivalMayMeetSomebody( const GROUP& group )
 		( GetWorldTotalMin() - SectorInfo[ sector ].uiTimeCurrentSectorWasLastLoaded ) / 60 > 0;
 }
 
+//Whenever a player group arrives in a sector, and if bloodcats exist in the sector,
+//roll the dice to see if this will become an ambush random encounter.
 BOOLEAN TestForBloodcatAmbush( GROUP *pGroup )
 {
 	if ( GetGameContext().capabilities().isUnfinishedBusiness() )

@@ -14,10 +14,10 @@
 // under the mouse (10.5b), as stock labels the soldier under the cursor
 // (DrawSelectedUIAboveGuy): its name centred above it and, like stock's
 // health bars on heads, how much life it has left. Stock picks the soldier
-// whose sprite is under the cursor; the client keeps no sprite boxes, so it
-// uses a stance-sized body box over each drawn actor's feet and takes the
-// frontmost one (the lowest on screen). Tanks, vehicles and the creature queen
-// have a box as big as their picture, and people beside one go before it. Pure,
+// whose sprite is under the cursor; the caller gives that box where it has the
+// picture, else a stance-sized body box over the actor's feet stands in. The
+// frontmost one (the lowest on screen) wins. Tanks, vehicles and the creature queen
+// have a body box as big as their picture, and people beside one go before it. Pure,
 // so it is unit-tested without the renderer.
 
 struct FullEngineCoopClientActorScreenBox
@@ -44,6 +44,8 @@ struct FullEngineCoopClientHoverLabel
 	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
 	std::size_t nameLength = 0;
 	FullEngineCoopClientActorScreenBox body;
+	// Stock's own label stands there already, so the overlay draws none.
+	bool labelled = false;
 };
 
 // The actors the client draws: the passive UI's own pose rule.
@@ -114,12 +116,18 @@ inline bool ProjectFullEngineCoopClientActorBody(
 // The label for the drawn actor under (mouseX, mouseY), or none: only over
 // the viewport, the frontmost body box wins (its feet lowest on screen), and
 // a person's before a tank's.
-// `terrainHeight(grid, height)` reads the static map's height at a grid.
-template <class TerrainHeight>
+// `terrainHeight(grid, height)` reads the static map's height at a grid;
+// `picture(actor, box)` puts the box of the actor's drawn picture in place of
+// the body box, when there is one.
+struct FullEngineCoopClientNoPictureBox
+{
+	void operator()(const TacticalActorSnapshot&, FullEngineCoopClientActorScreenBox&) const noexcept {}
+};
+template <class TerrainHeight, class PictureBox = FullEngineCoopClientNoPictureBox>
 bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 	const FullEngineCoopClientPresentationViewportTransform& transform,
 	std::int32_t mouseX, std::int32_t mouseY, TerrainHeight terrainHeight,
-	FullEngineCoopClientHoverLabel& output) noexcept
+	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}) noexcept
 {
 	FullEngineCoopClientHoverLabel candidate;
 	if (!transform.valid() || mouseX < transform.viewportLeft || mouseX >= transform.viewportRight ||
@@ -138,8 +146,10 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 		const bool big = FullEngineCoopClientBigBodyBox(actor.presentation.bodyType, body);
 		if (!IsFullEngineCoopClientDrawnActor(actor, snapshot.dimensions()) ||
 			!terrainHeight(actor.grid, height) ||
-			!ProjectFullEngineCoopClientActorBody(transform, actor, height, body) ||
-			!body.contains(mouseX, mouseY) ||
+			!ProjectFullEngineCoopClientActorBody(transform, actor, height, body))
+			continue;
+		picture(actor, body);
+		if (!body.contains(mouseX, mouseY) ||
 			(best && (big != bestBig ? big : body.footY <= bestBody.footY)))
 			continue;
 		best = &actor;

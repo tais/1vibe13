@@ -681,6 +681,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_move_preflight COMMAND native_coop_move_preflight_tests)
   set_tests_properties(native_coop_move_preflight PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_move_preflight_tests)
+  add_executable(native_coop_squad_orders_tests tests/native_coop_squad_orders_tests.cpp)
+  target_compile_definitions(native_coop_squad_orders_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_squad_orders_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_squad_orders COMMAND native_coop_squad_orders_tests)
+  set_tests_properties(native_coop_squad_orders PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_squad_orders_tests)
   add_executable(native_battle_resolution_tests tests/native_battle_resolution_tests.cpp)
   target_compile_definitions(native_battle_resolution_tests PRIVATE ${debugFlags})
   target_link_libraries(native_battle_resolution_tests PRIVATE ${campaign_aim_native_libraries})
@@ -735,6 +741,13 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   target_link_libraries(native_campaign_economy_tests PRIVATE ${campaign_aim_native_libraries})
   add_test(NAME native_campaign_economy COMMAND native_campaign_economy_tests)
   add_dependencies(ja2_headless_tests native_campaign_economy_tests)
+  # A new co-op campaign's options over the real game settings and features.
+  add_executable(native_campaign_features_tests tests/native_campaign_features_tests.cpp)
+  target_compile_definitions(native_campaign_features_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_campaign_features_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_campaign_features COMMAND native_campaign_features_tests)
+  set_tests_properties(native_campaign_features PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_campaign_features_tests)
 
   # The co-op campaign stream: stock's own records out, and in again.
   add_executable(native_campaign_sections_tests tests/native_campaign_sections_tests.cpp)
@@ -853,7 +866,10 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_surrender_stale COMMAND native_coop_surrender_tests --stale)
   add_test(NAME native_coop_native_prompts COMMAND native_coop_surrender_tests --native-prompts)
   add_test(NAME native_coop_creature_attack COMMAND native_coop_surrender_tests --creatures)
-  set_tests_properties(native_coop_surrender native_coop_surrender_stale native_coop_native_prompts native_coop_creature_attack
+  add_test(NAME native_coop_assignments COMMAND native_coop_surrender_tests --assignments)
+  add_test(NAME native_coop_speech COMMAND native_coop_surrender_tests --speech)
+  set_tests_properties(native_coop_surrender native_coop_surrender_stale native_coop_native_prompts native_coop_creature_attack native_coop_assignments
+    native_coop_speech
     PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_surrender_tests)
   add_executable(native_coop_battle_notice_tests tests/native_coop_battle_notice_tests.cpp)
@@ -869,6 +885,20 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_militia_notice COMMAND native_coop_battle_notice_tests --militia)
   set_tests_properties(native_coop_militia_notice native_coop_battle_notice native_coop_battle_notice_stale native_coop_battle_notice_stale_after_ack native_coop_battle_notice_capture native_coop_battle_notice_creatures native_coop_battle_notice_late_sector_loss native_coop_head_miner PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_battle_notice_tests)
+  add_executable(native_coop_battle_events_tests tests/native_coop_battle_events_tests.cpp)
+  target_compile_definitions(native_coop_battle_events_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_battle_events_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_battle_events COMMAND native_coop_battle_events_tests)
+  set_tests_properties(native_coop_battle_events PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_battle_events_tests)
+  add_executable(native_coop_map_boxes_tests tests/native_coop_map_boxes_tests.cpp)
+  target_compile_definitions(native_coop_map_boxes_tests PRIVATE ${debugFlags}
+    NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  target_link_libraries(native_coop_map_boxes_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_map_boxes COMMAND native_coop_map_boxes_tests)
+  add_test(NAME native_coop_map_boxes_dismiss COMMAND native_coop_map_boxes_tests --dismiss)
+  set_tests_properties(native_coop_map_boxes native_coop_map_boxes_dismiss PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_map_boxes_tests)
   add_executable(native_load_idle_animation_tests tests/native_load_idle_animation_tests.cpp)
   target_compile_definitions(native_load_idle_animation_tests PRIVATE ${debugFlags})
   target_link_libraries(native_load_idle_animation_tests PRIVATE ${campaign_aim_native_libraries})
@@ -901,12 +931,20 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   set_tests_properties(native_coop_medical_input PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_medical_input_tests)
 
+  # What the co-op battle view puts into the world stands there for one picture only.
+  add_executable(native_coop_battle_view_tests tests/native_coop_battle_view_tests.cpp)
+  target_compile_definitions(native_coop_battle_view_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_battle_view_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_battle_view COMMAND native_coop_battle_view_tests)
+  set_tests_properties(native_coop_battle_view PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_battle_view_tests)
+
   # Isolated ROOT integration checks for the reviewed medical command graft.
   add_executable(native_integrated_first_aid_tests tests/native_integrated_first_aid_tests.cpp)
   target_compile_definitions(native_integrated_first_aid_tests PRIVATE ${debugFlags})
   target_link_libraries(native_integrated_first_aid_tests PRIVATE ${campaign_aim_native_libraries})
   add_test(NAME native_integrated_first_aid_allocation_failure COMMAND native_integrated_first_aid_tests)
-  foreach(integrated_aid_case IN ITEMS missing-animation missing-mapping missing-prone-mapping standing-missing-mapping standing-start prone-start native-success prone-recipient prone-pair auto-bandage lying-patient)
+  foreach(integrated_aid_case IN ITEMS missing-animation missing-mapping missing-prone-mapping standing-missing-mapping standing-start prone-start native-success prone-recipient prone-pair auto-bandage lying-patient cowering water)
     string(REPLACE "-" "_" integrated_aid_name ${integrated_aid_case})
     add_test(NAME native_integrated_first_aid_${integrated_aid_name}
       COMMAND native_integrated_first_aid_tests --${integrated_aid_case})
@@ -937,8 +975,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   # These native regressions need isolated process state. In particular, the
   # first-aid fixture injects allocation failures without shipping test hooks.
   foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)
     add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)
     target_compile_definitions(${native_dispatch_test}_tests PRIVATE ${debugFlags})
     target_link_libraries(${native_dispatch_test}_tests PRIVATE SDL3::SDL3)
@@ -961,13 +999,15 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   endforeach()
   target_compile_definitions(native_coop_travel_commit_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  target_compile_definitions(native_coop_routes_tests PRIVATE
+    NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_arrival_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_defensive_arrival_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_on_assignment_battle_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort)
+  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})
   endforeach()
@@ -994,7 +1034,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     set_tests_properties(native_coop_arrival_saved_${arrival_case} PROPERTIES TIMEOUT 30)
   endforeach()
   # A self-linked group must fail the map capture, not hang it.
-  set_tests_properties(native_campaign_map PROPERTIES TIMEOUT 30)
+  set_tests_properties(native_campaign_map native_campaign_knowledge PROPERTIES TIMEOUT 30)
   add_test(NAME authoritative_inventory_swap_copy_failure COMMAND authoritative_inventory_swap_tests --copy-failure)
   add_test(NAME authoritative_inventory_swap_missing_light COMMAND authoritative_inventory_swap_tests --missing-light)
   add_test(NAME authoritative_inventory_swap_missing_animation COMMAND authoritative_inventory_swap_tests --missing-animation)
@@ -1022,9 +1062,9 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_dependencies(ja2_headless_tests tactical_actor_header_tests)
   add_dependencies(ja2_headless_tests tactical_actor_api_headers_tests)
   add_dependencies(ja2_headless_tests tactical_actor_service_api_headers_tests)
-  add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_time_controls_tests equipment_change_dispatch_tests
+  add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests
     authoritative_first_aid_failure_tests authoritative_inventory_swap_tests
-    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)
+    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)
 
   # Opt-in installed-data gameplay driver. Only this entry-point object renames
   # its GameLoop call: the test wrapper runs the unchanged game loop, then reads

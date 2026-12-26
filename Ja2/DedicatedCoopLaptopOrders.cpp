@@ -2,6 +2,7 @@
 #include "DedicatedCoopLaptopOrders.h"
 
 #include "BobbyRayCart.h"
+#include "CampaignAimHire.h"
 #include "CoopImpOrder.h"
 #include "CoopLaptopSeen.h"
 #include "DedicatedCoopAimHire.h"

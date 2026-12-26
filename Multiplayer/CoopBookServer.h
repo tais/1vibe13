@@ -46,6 +46,8 @@ struct CoopBookView
 	std::vector<CoopBookOwner> owners;
 	// Only for an order: this player's pages, its own chapter written afresh.
 	const CoopBookPublisher* book = nullptr;
+	// The time leader's own pause stands (stock's Pause key).
+	bool playerPaused = false;
 
 	bool controls(const TacticalEntityId& merc) const noexcept
 	{

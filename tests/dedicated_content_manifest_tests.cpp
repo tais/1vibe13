@@ -645,6 +645,25 @@ void TestRealVfsOperatingSystemFilesAreNotContent()
 	const DedicatedContentManifestSha256 clean = FreshlyMountedDigest(
 		base, writable, "an install without system files computes");
 
+	// Alpha6 left the other names out but still counted this one.
+	WriteNative(base / "Sounds" / ".directory", "dolphin");
+	DedicatedContentManifestSha256 alpha6{};
+	Check(FreshlyMountedDigest(base, writable,
+			"an install with Dolphin's file computes", &alpha6) == clean,
+		"what Dolphin writes into a folder is not game content");
+	MemoryReader options(Bytes("options"));
+	MemoryReader sector(Bytes("sector"));
+	MemoryReader shot(Bytes("shot"));
+	MemoryReader dolphin(Bytes("dolphin"));
+	DedicatedContentManifestSha256 counted{};
+	Check(ComputeDedicatedContentManifest({
+			Occurrence(0, "ja2_options.ini", options),
+			Occurrence(0, "maps/a9.dat", sector),
+			Occurrence(0, "sounds/.45 acp", shot),
+			Occurrence(0, "sounds/.directory", dolphin)}, counted) ==
+			DedicatedContentManifestError::None && alpha6 == counted,
+		"a campaign started in alpha6 beside that file is recognized");
+
 	WriteNative(base / ".DS_Store", "finder");
 	WriteNative(base / "Maps" / ".ds_store", "finder in a folder");
 	WriteNative(base / "Maps" / "Thumbs.db", "explorer");

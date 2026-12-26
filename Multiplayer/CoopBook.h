@@ -40,11 +40,14 @@ inline constexpr std::size_t CoopBookBytesPerFlush = 48u * 1024u;
 
 enum class CoopBookChapter : std::uint8_t
 {
-	None = 0,
+	None = 0, Country = 1,
 	BattleEvents = 2, Atmosphere = 3, BattleView = 4, Messages = 5, SquadOrders = 6,
 	Routes = 7, MapBoxes = 8, Assignments = 9, Vehicles = 10, AutoResolve = 11,
 	Placement = 12, Scenes = 13, Saves = 14, Chat = 15, Shop = 16, Speech = 17,
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
+	MineFlags = 26,
+	CampaignStart = 30,
+	BattleMenus = 35,
 	// The campaign's records for stock's own laptop, shop and map screens
 	// (CoopCampaignSections.h; the last page says which orders are in them), and what a
 	// player orders on the laptop (CoopLaptopOrders.h).
@@ -54,6 +57,8 @@ enum class CoopBookChapter : std::uint8_t
 	// reads the answer already has what the order changed.
 	Orders = 39,
 	// From 40 on: large pictures nobody waits for. They must not hold up an answer.
+	// What a sector looks like now (CoopSectorPicture.h).
+	SectorTerrain = 40, SectorClouds = 41, SectorCorpses = 42, SectorItems = 43,
 	Last = 63
 };
 

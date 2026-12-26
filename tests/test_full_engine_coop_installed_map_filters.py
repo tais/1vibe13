@@ -34,12 +34,13 @@ class MapFiltersProbeTests(unittest.TestCase):
             self.assertEqual((int(match.group(1)), int(match.group(2))),
                              (probe.ON_FRAMES[index], probe.OFF_FRAMES[index]), name)
 
-    def test_towns_teams_and_militia_with_its_record_work(self):
+    def test_every_filter_works_once_its_record_is_known(self):
         text = source("Ja2/FullEngineCoopClientScreen.cpp")
         self.assertIn("return filter == FullEngineCoopClientMapFilter::Towns || "
                       "filter == FullEngineCoopClientMapFilter::Teams ||\n"
-                      "\t\t(filter == FullEngineCoopClientMapFilter::Militia && MapMilitiaKnown);", text)
-        self.assertEqual(probe.HATCHED, [name not in ("towns", "teams", "militia") for name in probe.FILTERS])
+                      "\t\t(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : "
+                      "MapKnowledge != nullptr || MapFilters.on(filter));", text)
+        self.assertEqual(probe.HATCHED, [False] * 6)
 
     def test_militia_boxes_follow_stocks_order_and_places(self):
         self.assertEqual(probe.militia_boxes([0, 0, 0]), [0, 0, 0])
@@ -47,6 +48,23 @@ class MapFiltersProbeTests(unittest.TestCase):
         self.assertEqual(probe.militia_boxes([3, 12, 25]), [3, 3, 7])
         self.assertEqual(probe.militia_boxes([0, 0, 299]), [0, 0, 30])
         self.assertEqual(probe.militia_boxes([29, 19, 19]), [10, 10, 10])
+
+    def test_the_landing_lines_are_stocks_english_text(self):
+        text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8-sig")
+        self.assertIn(f'L"{probe.LANDING_CHOOSE}",', text)
+        self.assertIn(f'L"{probe.LANDING_MOVED}%s",', text)
+
+    def test_the_landing_zone_must_be_in_the_page_and_on_the_map(self):
+        def value(landing, drawn, text=""):
+            return {"country": {"known": True, "landing": landing, "drawn": {"landing": drawn}},
+                    "militia": {"note": {"shown": bool(text), "text": text}}}
+        moved = probe.LANDING_MOVED + "A10: Farms"
+        self.assertTrue(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([10, 1], [10, 1], moved)))
+        self.assertTrue(probe.landing_at([10, 1], probe.LANDING_MOVED, False)(value([10, 1], [0, 0], moved)))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, False)(value([10, 1], [10, 1], moved)))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([10, 1], [10, 1])))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([10, 1], [9, 1], moved)))
+        self.assertFalse(probe.landing_at([10, 1], probe.LANDING_MOVED, True)(value([9, 1], [10, 1], moved)))
 
     def test_the_note_lines_are_stocks_english_text(self):
         text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8-sig")
@@ -96,9 +114,9 @@ class MapFiltersProbeTests(unittest.TestCase):
         self.assertFalse(probe.shows(defaults, 4, lambda count: count == 0)(drawn(defaults, frames)))
         self.assertFalse(probe.shows(probe.state(teams=False))(drawn(defaults, frames)))
         self.assertFalse(probe.shows(defaults)(drawn(defaults, probe.frames(probe.state(teams=False)))))
-        unhatched = drawn(defaults, frames)
-        unhatched["panel"]["filter_hatched"] = [False] * 6
-        self.assertFalse(probe.shows(defaults)(unhatched))
+        hatched = drawn(defaults, frames)
+        hatched["panel"]["filter_hatched"] = [False, True, False, False, True, True]
+        self.assertFalse(probe.shows(defaults)(hatched))
 
     def test_the_negative_control_only_moves_the_teams_press(self):
         self.assertTrue(probe.parse_arguments(["--miss-button"]).miss_button)

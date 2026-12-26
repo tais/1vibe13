@@ -1451,6 +1451,55 @@ int main( int, char** )
 		DestroySdlNetPeer(invalidReservation);
 	}
 
+	// "Every address" means one socket for IPv4 and one for IPv6. Where the
+	// second cannot be had, 0.0.0.0 still has to serve IPv4: a Linux with IPv6
+	// switched off refuses the socket. Here another program holds the port on
+	// IPv6, which fails at the same place on every computer that has ::1.
+	{
+		CHECK(NET_Init(), "SDL_net starts for the IPv6 fixture");
+		NET_Address* const loopback6 = NET_ResolveHostname("::1");
+		const bool resolved6 = loopback6 &&
+			NET_WaitUntilResolved(loopback6, 5000) == NET_SUCCESS;
+		NET_Server* taken6 = nullptr;
+		SdlNetPeer* everywhere = CreateSdlNetPeer();
+		bool started = false;
+		unsigned short port = 0;
+		for (unsigned int attempt = 0; attempt < 128 && !started; ++attempt)
+		{
+			port = ListenerTestPort(seed, 1024, attempt);
+			taken6 = resolved6 ? NET_CreateServer(loopback6, port, 0) : nullptr;
+			if (resolved6 && !taken6 && attempt < 16) continue;
+			SdlNetEndpoint endpoint(port, "0.0.0.0");
+			endpoint.reuseAddress = false;
+			started = everywhere->Start(1, endpoint);
+			if (!started && taken6)
+			{
+				NET_DestroyServer(taken6);
+				taken6 = nullptr;
+			}
+		}
+		if (!taken6)
+			printf("no IPv6 loopback here; only the plain listener was tried\n");
+		CHECK(started, "0.0.0.0 listens although IPv6 cannot be had" );
+		SdlNetPeer* visitor = CreateSdlNetPeer();
+		CHECK(visitor->Start(1, SdlNetEndpoint()) &&
+			visitor->Connect("127.0.0.1", port),
+			"a player starts to join over IPv4" );
+		PeerLog everywhereLog{ everywhere };
+		PeerLog visitorLog{ visitor };
+		CHECK(PumpUntil({ &everywhereLog, &visitorLog }, [&] {
+			return everywhereLog.Got(SDLNET_NEW_INCOMING_CONNECTION) &&
+				visitorLog.Got(SDLNET_CONNECTION_ACCEPTED);
+		}), "and gets in" );
+		visitor->Shutdown(0);
+		DestroySdlNetPeer(visitor);
+		everywhere->Shutdown(0);
+		DestroySdlNetPeer(everywhere);
+		if (taken6) NET_DestroyServer(taken6);
+		if (loopback6) NET_UnrefAddress(loopback6);
+		NET_Quit();
+	}
+
 	// Campaign-sized streams opt in explicitly, before startup, and remain
 	// bounded by transport-wide ceilings. This real socket sends well over the
 	// strict generic 1 MiB burst without weakening the default flood regression.
