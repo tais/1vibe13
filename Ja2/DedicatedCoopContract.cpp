@@ -7,6 +7,7 @@
 #include "Merc Contract.h"
 #include "Map Screen Interface.h"
 #include "Dialogue Control.h"
+#include "Morale.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "Game Clock.h"
@@ -15,7 +16,10 @@
 #include "history.h"
 #include "Overhead.h"
 #include "Isometric Utils.h"
+#include "random.h"
+#include "Soldier macros.h"
 #include "SoldierRepository.h"
+#include "Strategic Status.h"
 #include "Map Screen Helicopter.h"
 #include "strategic.h"
 #include "strategicmap.h"
@@ -31,6 +35,18 @@ bool ContractMercReady(const TacticalActor* merc) noexcept
 		merc->identity().profile() != NO_PROFILE && merc->vitals().health() >= OKLIFE &&
 		merc->assignment().current() != IN_TRANSIT && merc->assignment().current() != ASSIGNMENT_POW &&
 		merc->assignment().current() != ASSIGNMENT_DEAD;
+}
+
+// Whoever is fired within three hours of signing holds it against the player for some days,
+// and AIM and their friends hear of it (BeginRemoveMercFromContract).
+void ResentEarlyFiring(TacticalActor* merc)
+{
+	if (merc->vitals().health() <= CONSCIOUSNESS || AM_A_ROBOT(merc) ||
+		GetWorldTotalMin() - merc->employment().lastContractUpdateTime() >= 60 * 3) return;
+	gMercProfiles[merc->identity().profile()].ubDaysOfMoraleHangover = static_cast<UINT8>(3 + Random(4));
+	if (merc->employment().mercenaryType() != MERC_TYPE__AIM_MERC) return;
+	ModifyPlayerReputation(REPUTATION_EARLY_FIRING);
+	HandleBuddiesReactionToFiringMerc(merc, MORALE_BUDDY_FIRED_EARLY);
 }
 }
 
@@ -133,7 +149,11 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity, De
 		// A merc on the road may go as well, as in stock; the gear stays in the sector
 		// the squad left. An ended contract holds the clock, so a squad that had to
 		// arrive first would never arrive.
-		if (!unasked) merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;
+		if (!unasked)
+		{
+			merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;
+			ResentEarlyFiring(merc);
+		}
 		// The unloaded-sector item drop needs an exact grid: without one it
 		// picks a random tile from render bounds that only a loaded world sets.
 		// Whoever landed in a quiet sector has not stood on any tile yet: their gear

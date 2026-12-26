@@ -261,11 +261,12 @@ int main()
 	CHECK(plan({ivanId, Middle(), 0, true, STRUCTURE_CONSTRUCT_MAX, 1}) == CoopBookOutcome::Invalid, "no structure beyond the table");
 
 	// The robot takes what the player saw, from somebody who stands beside it.
-	const auto give = [&](const CoopRobotOrder& gift) {
+	const auto given = [&](const CoopRobotOrder& gift) {
 		CoopBookWriter writer;
 		WriteCoopRobotOrder(writer, gift);
-		return EquipDedicatedCoopRobot(view, Written(CoopSkillOrder::Robot, writer)).outcome;
+		return EquipDedicatedCoopRobot(view, Written(CoopSkillOrder::Robot, writer));
 	};
+	const auto give = [&](const CoopRobotOrder& gift) { return given(gift).outcome; };
 	gGameExternalOptions.fRobotUpgradeable = TRUE;
 	Put(ivan.inventory()[BIGPOCK2POS], PartItem);
 	CHECK(give({ivanId, foxId, BIGPOCK2POS, PartItem}) == CoopBookOutcome::Refused, "a merc is no robot");
@@ -273,6 +274,8 @@ int main()
 	CHECK(give({ivanId, robotId, BIGPOCK2POS, PartItem}) == CoopBookOutcome::Refused, "thirty tiles are too far");
 	robot.position().gridNo() = Middle() + 1;
 	CHECK(give({ivanId, robotId, BIGPOCK2POS, PartItem}) == CoopBookOutcome::Refused, "what does nothing for the robot stays with the merc");
+	CHECK(given({ivanId, robotId, BIGPOCK2POS, PartItem}).detail == CoopSkillRobotNeedsAmmunition,
+		"the player hears which ammunition the robot takes");
 	CHECK(ivan.inventory()[BIGPOCK2POS].exists() && ivan.inventory()[BIGPOCK2POS].usItem == PartItem && ivan.actionPoints().current() == 60,
 		"nothing was lost and nothing paid");
 

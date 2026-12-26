@@ -54,7 +54,8 @@ void ServeCoopClientVehicles(const CoopClientVehicleWords& words) noexcept;
 // airspace shown a left click on his helicopter starts it.
 bool CoopClientHelicopterPlotting() noexcept;
 bool CoopClientHelicopterConfirming() noexcept;
-void CancelCoopClientHelicopterPlot() noexcept;
+// AbortMovementPlottingMode: the way he has stays, and the map says so while it shows.
+void CancelCoopClientHelicopterPlot(bool tell = true) noexcept;
 bool ClickCoopClientHelicopter(FullEngineCoopClientMapPlot::Sector sector, bool right, bool airspace) noexcept;
 // A click on the landing zone's bullseye. True when his helicopter hangs over it too: then
 // stock's box asks which of the two was meant.

@@ -67,7 +67,8 @@ public:
 		bool onTheRoad = false;
 		// A squad that stood there without a route goes straight to one place.
 		bool simple = false;
-		// With Cleared: it had a route, so the server must hear of it.
+		// With Cleared: it had a route, so the server must hear of it. A squad that only
+		// walks back to its sector has none any more.
 		bool hadRoute = false;
 		// The sectors after `from`; two that do not touch leave the way between them to the server.
 		std::array<Sector, MostSectors> stops{};
@@ -113,13 +114,16 @@ public:
 		way_[0] = {{squad->x, squad->y}, 0};
 		count_ = 1;
 		if (onTheRoad_) next_ = {squad->nextX, squad->nextY};
+		hadRoute_ = squad->destinationX != 0;
 		if (present != nullptr && present->group == group_ && present->onTheRoad == onTheRoad_ && present->way.size() > 1 &&
 			present->way.size() <= way_.size() && At(present->way[0].sector) == way_[0].sector &&
 			(!onTheRoad_ || At(present->way[1].sector) == next_))
+		{
 			for (std::size_t index = 1; index < present->way.size(); ++index)
 				way_[count_++] = {At(present->way[index].sector), present->way[index].minutes};
+			hadRoute_ = true;
+		}
 		else if (onTheRoad_) way_[count_++] = {next_, squad->traverseMinutes};
-		hadRoute_ = count_ > 1 || squad->destinationX != 0;
 		return Answer::Started;
 	}
 
@@ -132,7 +136,7 @@ public:
 			if (!confirms(sector)) return {};
 			Click order = click(Answer::Send);
 			order.destination = sector;
-			order.simple = !hadRoute_ && clicks_ == 1;
+			order.simple = !hadRoute_ && !onTheRoad_ && clicks_ == 1;
 			for (std::size_t index = 1; index < count_; ++index) order.stops[order.stopCount++] = way_[index].sector;
 			for (const Sector later : {pending_ ? destination_ : Sector{}, queued_})
 				if (later.valid() && order.stopCount + 1 < order.stops.size()) order.stops[order.stopCount++] = later;
@@ -141,8 +145,8 @@ public:
 		}
 		if (count_ + 1 >= way_.size()) return {};
 		// The way to the sector before is not known yet: this one follows it. A third
-		// click takes the second one's place.
-		if (pending_) queued_ = sector;
+		// click takes the second one's place; back on the first one it only drops that.
+		if (pending_) queued_ = sector == destination_ ? Sector{} : sector;
 		else { destination_ = sector; pending_ = true; }
 		plotted_ = true;
 		shortened_ = false;
@@ -177,7 +181,10 @@ public:
 		if (!plotting()) return {};
 		if (sector == from())
 		{
-			const Click answer = click(Answer::Cleared);
+			// Without a route to take away stock says that it stays as it was.
+			Click answer;
+			answer.answer = Answer::Cancelled;
+			if (hadRoute_ || plotted_) answer = click(Answer::Cleared);
 			cancel();
 			return answer;
 		}

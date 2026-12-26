@@ -130,6 +130,15 @@ void ReadPages()
 	MilitiaKnown = militia && CoopSession::ReadCoopTownsMilitia(militia->bytes, TownsMilitia);
 }
 
+// Whether the move box can list this merc at all (SetUpMovingListsForSector). A car is a
+// member of its own group, and stands in the way of nobody.
+bool CanStand(TacticalEntityId actor) noexcept
+{
+	for (std::size_t i = 0; Frame.team && i < Frame.team->memberCount; ++i)
+		if (Frame.team->members[i].actor == actor) return !Frame.team->members[i].vehicleActor && Frame.team->members[i].life >= OKLIFE;
+	return true;
+}
+
 StrategicGroupId SquadOf(TacticalEntityId actor) noexcept
 {
 	if (!Frame.groups || !Frame.groups->available) return {};
@@ -247,34 +256,10 @@ void AwaitParting()
 	if (!Parts) return;
 	if (Frame.groups && Frame.groups->available && Parts->done)
 	{
-		FullEngineCoopClientMapRoutesStart start;
-		start.leader = Parts->leader;
-		bool apart = true;
-		for (const TacticalEntityId actor : Parts->going)
+		std::vector<StrategicGroupId> squads = FullEngineCoopClientSquadsApart(*Frame.groups, Parts->going, Parts->leader, CanStand);
+		if (!squads.empty())
 		{
-			const StrategicGroupId group = SquadOf(actor);
-			apart = apart && group.valid();
-			if (std::find(start.groups.begin(), start.groups.end(), group) != start.groups.end()) continue;
-			if (actor == start.leader) start.groups.insert(start.groups.begin(), group);
-			else start.groups.push_back(group);
-		}
-		std::size_t members = 0;
-		for (std::size_t i = 0; i < Frame.groups->groupCount; ++i)
-		{
-			const auto& group = Frame.groups->groups[i];
-			if (std::find(start.groups.begin(), start.groups.end(), group.id) == start.groups.end()) continue;
-			for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
-				member < Frame.groups->memberCount; ++member)
-			{
-				// A car is a member of its own group.
-				const TacticalEntityId actor = Frame.groups->members[member].actor;
-				const auto* const car = CarOf(actor);
-				if (!car || car->body != actor) ++members;
-			}
-		}
-		if (apart && members == Parts->going.size())
-		{
-			Start = std::move(start);
+			Start = FullEngineCoopClientMapRoutesStart{std::move(squads), Parts->leader};
 			Parts.reset();
 			return;
 		}

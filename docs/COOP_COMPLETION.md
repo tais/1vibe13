@@ -14731,8 +14731,9 @@ building plan. The client puts them on its map. Nobody learns about a mine their
 **The plan.** Ctrl+Alt+A chooses what is built (stock's box with two lists and the picture), Ctrl+A puts it on the plan under
 the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own, so both players work on the same one.
 
-**The robot and `\`.** A click on the robot with ammunition in the cursor sends the merc over to load it; another part goes
-into the first free place of the robot it is made for. A robot nobody holds the remote for is no longer offered as a merc to
+**The robot and `\`.** A click on the robot with ammunition in the cursor loads it (see "Stacks, piles, attachments and the
+robot"); another part goes into the first free place of the robot it is made for. Anything else is answered with stock's line
+about the ammunition the robot needs. A robot nobody holds the remote for is no longer offered as a merc to
 command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
 hold of what can be dragged.
 
@@ -14793,7 +14794,11 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
 - **A leaving merc's gear.** Dismissing somebody brings up stock's question about the equipment for the player who asked. A
   merc who goes unasked on the map stays on the team until their owner has answered; when that owner is away, whoever is
   here is asked. The two places are worked out when the box is shown and checked again with the answer, because the army may
-  take the airfield in between. In a loaded sector the gear stays at their feet, as before.
+  take the airfield in between, or the merc may walk on. An A.I.M. merc who has not signed elsewhere has stock's Rehire
+  button beside them: they stay, and their contract menu opens again. In a loaded sector the gear stays at their feet, as
+  before. Unlike stock, a merc too weak to talk and the robot are asked about too, where stock lets their gear vanish.
+- **Fired too soon.** Whoever is dismissed within three hours of signing stays away for some days, and an A.I.M. merc tells
+  A.I.M. and their friends, as in stock. It counts when they leave, not when somebody only opens the box.
 - **Contracts.** The contract menu opens by itself, once, for each merc whose time is up.
 - **Refusals on the map:** nobody can sleep just now, and why; a squad under the ground; time that cannot run before the
   first merc is hired.
@@ -14809,10 +14814,10 @@ stock lets them go again.
 
 Tests: `coop_map_boxes` (the pages, bytes that are none, and what the client remembers), `native_coop_map_boxes` (both
 players answer the update box in the same moment, a box that stands when a player comes back, who is asked about the gear and
-in which words, nobody leaves while a battle waits) and `native_coop_map_boxes_dismiss` (the real departure behind an
-answer). The test client answers the boxes by itself, so that the other probes go on: OK, the gear stays, time stays
-stopped. `MAP_BOXES` tells what stands there, and `MAP_BOXES HOLD` leaves the boxes to the probe. Not run on the installed
-game yet.
+in which words, Rehire, a click on a button that has changed since, nobody leaves while a battle waits) and
+`native_coop_map_boxes_dismiss` (the real departure behind an answer, and what firing somebody too soon costs). The test
+client answers the boxes by itself, so that the other probes go on: OK, the gear stays, time stays stopped. `MAP_BOXES`
+tells what stands there, and `MAP_BOXES HOLD` leaves the boxes to the probe. Not run on the installed game yet.
 
 ## Stacks, piles, attachments and the robot
 
@@ -14824,25 +14829,29 @@ pass, drop, give and attach orders now say how many, and which object of the sta
 pocket and keeps its old journal record; anything else becomes `AuthoritativeMoveStackCommand` (tag 84). What does not fit
 stays in the pocket it came from. Another item in the way goes to a free pocket: stock's cursor would hold it, and the server
 has no cursor. Without a free pocket the order is refused. Two single things of a kind of which a pocket holds one change
-places. The pockets show how many are in them, and what is left while the player holds some. A right-click on a pocket opens
+places, and so does a worn vest or pack with another of its kind. Money joins money, also when every pocket is full. A
+teammate without room is told in stock's words, "No room to pass ... to ...". The pockets show how many are in them, and what is left while the player holds some. A right-click on a pocket opens
 stock's stack popup; there every object can be taken, and one can be put back.
 
 **A pile.** A click on a pile opens stock's pickup menu (`Interface Items.cpp`, `InitItemPickupMenu`) with pictures, names,
 numbers, a page of six lines, All, OK and Cancel. OK sends one order, `PickupPile` (kind 34, tag 85), with a bit for every
 chosen thing. It costs the points of one pickup, as in stock, and what finds no place stays where it lies. The list
 belongs to the inventory revision the player saw; when the pile changes the choice is dropped and the player chooses again.
+A teammate's shot stops every order for a moment: the menu stays, and only its OK waits.
 A single thing is taken at once, without a menu.
 
 **An attachment.** The popup of a single item shows what is attached. A click takes that attachment off: `DetachItem`
-(kind 35, tag 86), into a free place, from where it hangs on the cursor. The order names the object in the stack, the number
+(kind 35, tag 86), into a free pocket or hand, from where it hangs on the cursor. The order names the object in the stack, the number
 of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
 
 **The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87), for a merc who
 stands beside it. One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
-robot the whole stack and keeps it on the cursor as well; that is not copied. The wrong calibre and a full gun are told.
+robot the whole stack and keeps it on the cursor as well; that is not copied. Nor is the pocket of the robot in which
+stock puts an old magazine of another size and kind: no player could take it out again, so the merc gets that one too. The
+wrong calibre, a full gun and anything that is neither ammunition nor a part for the robot are told in stock's words.
 
 The owner's inventory record is version 2: for every pocket with a stack or attachments it now has the condition of each
-object and the list of what is attached, in order. New receipt reasons: `NoRoom` (26) and `WrongAmmunition` (27). Reading an
+object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
 Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, the walk to
@@ -14852,3 +14861,42 @@ Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach)
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
 `coop_tactical_authority`, `coop_inventory_protocol`, `simulation_command_world_object_model` and the client's controller and
 inventory tests. The installed probes `containers` and `gear` were adapted to the menu and to Shift, and not yet run.
+
+## Songs, sounds, fades and loading pictures
+
+The chapter Atmosphere of the shared book (`Multiplayer/CoopAtmosphere.h`) has two pages. The first says which song stock
+would play now, the loaded sector, its weather and a counter of its lightning; the second says for every merc of the team
+which voice it has (a merc the players made speaks with the voice they chose) and whether it is in low spirits. The client
+does the rest with stock's functions and its own clock (`Ja2/CoopClientAtmosphere.cpp`, its rules in
+`CoopClientAtmospherePolicy.h`): stock's title picture while there is no campaign, the zoom into the map, the loading
+picture with its bar and hint, the fades, the songs, the steady and the random sounds of the place, rain and thunder, the
+buttons, the gong of a new turn, and the mercs' "OK" and "attention". The home-made pages the client had for this are gone.
+
+The dedicated server says no "attention" itself: it selects a merc only because the turns need one, and each player hears
+the one they selected. Not there yet: the light of a flash of lightning, and stock's extra waiting time on the loading
+picture for reading the hint.
+
+Test: `coop_atmosphere`, and the songs in `platform_legacy`.
+
+### People, rings, the way there and the mouse in a battle
+
+What stands around people and under the mouse is stock's own drawing now, on the client's stand-ins: names, bars, role
+pictures and squads, the rings, the footprints of the way there, the marks on the tile, and every cursor of the battlefield
+with its number. The client asks the server one question at a time about the tile or person under the mouse
+(`CoopTacticalPreviewKind::Pointer` beside the move, the shot and first aid); the price comes back in the preview, and the
+way there with what is in it in the book's chapter `BattleView`. The same chapter tells what the snapshot leaves out of
+people: assignment, disguise, drink, gear a body shows, roles, and which merc sees whom.
+
+The rules are in `CoopClientBattleCursor.h` (which cursor, which mark, where the number stands, what a right-click on a
+locked shot does) and read by `coop_battle_view_tests`; `CoopClientBattleView.cpp` puts the marks into the world for one
+picture and takes them out again. While a question is asked again, or its answer is slow, the last answer to that same
+question stands; stock's hourglass shows only for a price nobody has yet.
+
+The server answers about what the side sees and nothing else. A price would tell how far away somebody is: an aimed shot
+or a locked blow at an enemy who was lost, a blow at a tile where nobody visible stands and a hand over a tile without
+visible items get no number (`PreviewAimedFirearmAttack`, `PreviewMeleeAttack`, `AnswerDedicatedCoopPointer`).
+
+Not done: a passenger's name shows the squad instead of the vehicle, the marks of a move for the whole squad, exchanging
+places, and the mouse picks people by the box of their picture instead of its pixels.
+
+Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.

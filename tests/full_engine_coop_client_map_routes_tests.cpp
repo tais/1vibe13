@@ -2,6 +2,7 @@
 #include <Ja2/FullEngineCoopClientMoveBox.h>
 
 #include <cstdio>
+#include <memory>
 
 using namespace CoopSession;
 namespace
@@ -243,6 +244,48 @@ void MoveBoxFollowsTheSector()
 	CHECK(!box.isOpen(), "nobody left: it closes");
 }
 
+void MoveBoxAllOfThisPlayers()
+{
+	auto people = People();
+	people[2].maySend = people[2].mayTake = false;
+	Move box;
+	(void)box.open(A9, people);
+	CHECK(box.click(All, 1000) == Move::Answer::Changed && box.goes(0) && box.goes(1) && !box.goes(2) && box.lines()[First].marked,
+		"Select all takes the squads this player may send, without a word about the other's");
+	CHECK(box.click(All, 2000) == Move::Answer::Changed && !box.any(), "and once more none of them");
+	people[1].reason = 5;
+	(void)box.open(A9, people);
+	CHECK(box.click(All, 1000) == Move::Answer::Refused && box.why() == Move::Why::Stock && box.whom().actor.slot == 2 && box.goes(0),
+		"but it says who of them cannot travel");
+	for (Move::Person& person : people) person.maySend = person.mayTake = false;
+	(void)box.open(A9, people);
+	CHECK(box.click(All, 1000) == Move::Answer::Refused && box.why() == Move::Why::NotYourSquad && !box.any(), "with only the other's it says so");
+}
+
+void SquadsApart()
+{
+	const auto groups = std::make_unique<CoopCampaignGroups>();
+	groups->available = true;
+	const auto squad = [&](std::uint8_t number, std::initializer_list<std::uint16_t> slots) {
+		auto& group = groups->groups[groups->groupCount++];
+		group.id = {number, 1};
+		group.firstMember = groups->memberCount;
+		for (const std::uint16_t slot : slots) { groups->members[groups->memberCount++].actor = {slot, 1}; ++group.memberCount; }
+	};
+	const auto stands = [](TacticalEntityId) { return true; };
+	const std::vector<TacticalEntityId> going{{2, 1}, {4, 1}, {5, 1}};
+	squad(10, {1, 2}); squad(11, {4}); squad(12, {5});
+	CHECK(FullEngineCoopClientSquadsApart(*groups, going, {4, 1}, stands).empty(), "one stands beside somebody who stays: not apart yet");
+	CHECK(FullEngineCoopClientSquadsApart(*groups, going, {4, 1}, [](TacticalEntityId actor) { return actor.slot != 1; }) ==
+		(std::vector<StrategicGroupId>{{11, 1}, {10, 1}, {12, 1}}), "whoever lies there does not count, and the leader's squad comes first");
+	*groups = {};
+	groups->available = true;
+	squad(10, {1}); squad(11, {2, 4});
+	CHECK(FullEngineCoopClientSquadsApart(*groups, going, {4, 1}, stands).empty(), "somebody is in no squad yet");
+	squad(12, {5});
+	CHECK(FullEngineCoopClientSquadsApart(*groups, going, {4, 1}, stands) == (std::vector<StrategicGroupId>{{11, 1}, {12, 1}}), "all apart");
+}
+
 // A town in the upper left corner: three sectors, the third full.
 CoopTownsMilitia Drassen()
 {
@@ -389,7 +432,7 @@ void MilitiaBoxFollowsTheTown()
 
 int main()
 {
-	MoveBoxLines(); MoveBoxChoices(); MoveBoxRefusals(); MoveBoxCars(); MoveBoxFollowsTheSector();
+	MoveBoxLines(); MoveBoxChoices(); MoveBoxRefusals(); MoveBoxCars(); MoveBoxFollowsTheSector(); MoveBoxAllOfThisPlayers(); SquadsApart();
 	MilitiaBoxOpens(); MilitiaBoxMoves(); MilitiaBoxAuto(); MilitiaBoxFollowsTheTown();
 	if (!failures) std::puts("Co-op map route box tests passed");
 	return failures ? 1 : 0;

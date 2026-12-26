@@ -3,6 +3,7 @@
 #include "CoopMapBoxes.h"
 #include <Ja2/CoopClientMapBoxState.h>
 #include <Ja2/FullEngineCoopClientMapBattle.h>
+#include <Ja2/FullEngineCoopClientMapBoxes.h>
 
 #include <cstdio>
 #include <string>
@@ -127,7 +128,10 @@ void GearPage()
 	gear.question = 7;
 	gear.merc = TacticalEntityId{3, 44};
 	gear.text = L"Where should the equipment go?";
-	CHECK(readable() && !read.choice() && read.merc == gear.merc && read.text == gear.text, "a question with only an OK button");
+	CHECK(readable() && !read.choice() && !read.rehire && read.merc == gear.merc && read.text == gear.text,
+		"a question with only an OK button");
+	gear.rehire = true;
+	CHECK(readable() && read.rehire, "somebody who may stay");
 	gear.here = L"C5"; gear.dropOff = L"Drassen";
 	CHECK(readable() && read.choice() && read.here == L"C5" && read.dropOff == L"Drassen", "two places to choose from");
 	CHECK(OnlyWhole<CoopMapGearQuestion>(Page(gear, &WriteCoopMapGearQuestion), &ReadCoopMapGearQuestion), "part of a question is none");
@@ -139,6 +143,45 @@ void GearPage()
 	CHECK(!readable(), "it has a number");
 	gear.question = 7; gear.text.clear();
 	CHECK(!readable(), "it asks something");
+}
+
+// Each button of the gear box says its own place, and the answer cannot say anything else.
+void GearAnswers()
+{
+	using Choice = CoopMapGearChoice;
+	CoopMapGearQuestion gear;
+	gear.question = 7;
+	gear.merc = TacticalEntityId{3, 44};
+	gear.text = L"Where should the equipment go?";
+	CoopMapGearAnswer read;
+	const auto sent = [&](std::size_t button) {
+		CoopBookWriter order;
+		WriteCoopMapGearAnswer(order, GearAnswerOf(gear, button));
+		return ReadCoopMapGearAnswer(order.bytes(), read) && read.question == 7;
+	};
+	CHECK(GearButtonsOf(gear).count == 1 && sent(0) && read.choice == Choice::Here && read.place.empty(), "OK alone names no place");
+	gear.rehire = true;
+	CHECK(GearButtonsOf(gear).count == 2 && sent(0) && read.choice == Choice::Here && sent(1) && read.choice == Choice::Rehire && read.place.empty(),
+		"OK and Rehire");
+	gear.here = L"C5"; gear.dropOff = L"B13";
+	CHECK(GearButtonsOf(gear).count == 3 && sent(0) && read.choice == Choice::Here && read.place == L"C5" && sent(1) &&
+		read.choice == Choice::DropOff && read.place == L"B13" && sent(2) && read.choice == Choice::Rehire && read.place.empty(),
+		"two places and Rehire");
+	gear.rehire = false;
+	CHECK(GearButtonsOf(gear).count == 2 && sent(1) && read.choice == Choice::DropOff, "two places");
+
+	const auto readable = [&](std::uint32_t question, std::uint8_t choice, const wchar_t* place) {
+		CoopBookWriter order;
+		order.u32(question); order.u8(choice); order.text(place);
+		return ReadCoopMapGearAnswer(order.bytes(), read);
+	};
+	CHECK(readable(7, 0, L"C5") && !readable(0, 0, L"C5") && !readable(7, 3, L"C5") && !readable(7, 1, L"") && !readable(7, 2, L"C5"),
+		"an answer that means nothing is none");
+
+	// Stock's places in a box 380 wide.
+	const auto x = &FullEngineCoopClientMapMessageButtonX;
+	CHECK(x(380, 1, 0) == 159 && x(380, 2, 0) == 121 && x(380, 2, 1) == 197, "one or two buttons in the middle");
+	CHECK(x(380, 3, 0) == 81 && x(380, 3, 1) == 157 && x(380, 3, 2) == 233, "three as stock's MSG_BOX_FLAG_GENERICCONTRACT");
 }
 
 void MapPages()
@@ -194,6 +237,12 @@ void ToldBoxes()
 	notices.tell(L"");
 	notices.close();
 	CHECK(!notices.box(), "a second click gives no second box");
+	notices.tell(L"one");
+	const std::uint32_t one = notices.box() ? notices.box()->number : 0;
+	for (int i = 0; i < 16; ++i) notices.tell(L"more " + std::to_wstring(i));
+	const std::uint32_t pushed = notices.box() ? notices.box()->number : 0;
+	CHECK(one && pushed > one, "a box that was pushed out is not taken for the next one");
+	while (notices.box()) notices.close();
 
 	notices.follow(1, {Told(5, L"while here")}, 30);
 	notices.lost();
@@ -206,7 +255,7 @@ void ToldBoxes()
 	notices.follow(2, {Told(1, L"other campaign")}, 60);
 	CHECK(!notices.box(), "another campaign starts afresh");
 	notices.follow(2, {Told(1, L"other campaign"), Told(2, L"its first")}, 70);
-	CHECK(Words(notices) == L"its first", "with its own numbers");
+	CHECK(Words(notices) == L"its first" && notices.box()->number > pushed, "with its own numbers, and no box looks like an old one");
 	notices.close();
 
 	// The numbers go on when the server loads a save, and the page is empty for a while.
@@ -240,6 +289,8 @@ void Bloodcats()
 	notices.battle(10, L"a lair");
 	notices.battle(0, L"");
 	CHECK(!notices.holdsBattle() && Words(notices) == L"something else", "the box goes with its battle");
+	notices.battle(11, L"something else");
+	CHECK(notices.holdsBattle(), "the same words may be about a battle now");
 }
 
 void Answers()
@@ -253,16 +304,35 @@ void Answers()
 
 	const TacticalEntityId ivan{1, 7}, ice{2, 8}, again{1, 9};
 	ContractEnds ends;
-	CHECK(!ends.next({}).valid() && ends.next({ivan, ice}) == ivan, "the first merc whose time is up");
+	TacticalEntityId unknown{};
+	const auto next = [&](const std::vector<TacticalEntityId>& ended) {
+		return ends.next(ended, [&](const TacticalEntityId& merc) { return merc != unknown; });
+	};
+	CHECK(!next({}).valid() && next({ivan, ice}) == ivan, "the first merc whose time is up");
+	unknown = ivan;
+	CHECK(next({ivan, ice}) == ice, "whoever is not on the list yet does not hold up the others");
+	unknown = {};
+	CHECK(next({ivan, ice}) == ivan, "and has their turn later");
 	ends.opened(ivan);
-	CHECK(ends.next({ivan, ice}) == ice, "then the second");
+	CHECK(next({ivan, ice}) == ice, "then the second");
 	ends.opened(ice);
-	CHECK(!ends.next({ivan, ice}).valid(), "each once");
-	CHECK(ends.next({ice, again}) == again, "somebody else in the same place counts");
-	CHECK(ends.next({ivan}) == ivan, "and a contract that ends again");
+	CHECK(!next({ivan, ice}).valid(), "each once");
+	CHECK(next({ice, again}) == again, "somebody else in the same place counts");
+	CHECK(next({ivan}) == ivan, "and a contract that ends again");
 	ends.opened(ivan);
 	ends.reset();
-	CHECK(ends.next({ivan}) == ivan, "whoever comes back sees the menu again");
+	CHECK(next({ivan}) == ivan, "whoever comes back sees the menu again");
+
+	// Rehire opens the menu again, also for somebody whose contract runs on.
+	ends.opened(ivan);
+	ends.want(ivan);
+	CHECK(next({ivan}) == ivan, "a merc who stays after all");
+	ends.opened(ivan);
+	CHECK(!next({ivan}).valid(), "once");
+	ends.want(ice);
+	CHECK(next({}) == ice, "with a contract that has not ended");
+	ends.reset();
+	CHECK(!next({}).valid(), "but not after a new start");
 }
 
 void Panel()
@@ -340,6 +410,7 @@ int main()
 	NoticePage();
 	UpdatePage();
 	GearPage();
+	GearAnswers();
 	MapPages();
 	ToldBoxes();
 	Bloodcats();

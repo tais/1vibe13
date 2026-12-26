@@ -28,6 +28,7 @@
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "Squads.h"
+#include "Strategic Status.h"
 #include "Strategic Movement.h"
 #include "TacticalActor.h"
 #include "TacticalActorEmploymentTypes.h"
@@ -192,9 +193,11 @@ Outcome Dismiss(const CoopBookView& view, TacticalEntityId merc)
 {
 	return AskDedicatedCoopDismissal(view, Order(CoopMapBoxesAskToDismiss, [&](CoopBookWriter& write) { WriteCoopMapMerc(write, merc); })).outcome;
 }
-Outcome AnswerGear(const CoopBookView& view, std::uint32_t question, const wchar_t* place)
+using Choice = CoopMapGearChoice;
+Outcome AnswerGear(const CoopBookView& view, std::uint32_t question, Choice choice, const wchar_t* place)
 {
-	return AnswerDedicatedCoopLeavingGear(view, Order(CoopMapBoxesAnswerGear, [&](CoopBookWriter& write) { write.u32(question); write.text(place); })).outcome;
+	return AnswerDedicatedCoopLeavingGear(view, Order(CoopMapBoxesAnswerGear,
+		[&](CoopBookWriter& write) { WriteCoopMapGearAnswer(write, {question, choice, place}); })).outcome;
 }
 
 bool Running(UINT32 mode) { return IsTimeBeingCompressed() && giTimeCompressMode == static_cast<INT32>(mode) && !GamePaused(); }
@@ -347,25 +350,36 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	stranger.owners = owner.owners = {{ivanId, owner.player}};
 
 	LockPauseState(12); PauseGame();
-	CHECK(AskDedicatedCoopLeavingGear(&ivan) && !PauseStateLocked() && !IsTimeBeingCompressed() && ivan.roster().active(),
+	CHECK(AskDedicatedCoopLeavingGear(&ivan, false) && !PauseStateLocked() && !IsTimeBeingCompressed() && ivan.roster().active(),
 		"stock waits for nothing: the merc stays and the clock is free");
-	CHECK(AskDedicatedCoopLeavingGear(&ivan), "asked again, it is one question");
+	CHECK(AskDedicatedCoopLeavingGear(&ivan, false), "asked again, it is one question");
 	const CoopMapGearQuestion asked = PagesFor(owner).gear();
-	CHECK(asked.question && asked.merc == ivanId && asked.choice() && asked.here == here && asked.dropOff == drassen &&
+	CHECK(asked.question && asked.merc == ivanId && asked.choice() && asked.here == here && asked.dropOff == drassen && !asked.rehire &&
 		asked.text.find(L"Ivan") != std::wstring::npos, "stock's words and its two places");
-	CHECK(!PagesFor(stranger).has(CoopMapBoxesPage::Gear) && AnswerGear(stranger, asked.question, L"") == Outcome::Stale && ivan.roster().active(),
-		"not the other player's business");
+	CHECK(!PagesFor(stranger).has(CoopMapBoxesPage::Gear) && AnswerGear(stranger, asked.question, Choice::Here, here) == Outcome::Stale &&
+		ivan.roster().active(), "not the other player's business");
 	CHECK(PagesFor(Player(1)).gear().question == asked.question, "unless the owner is away: then whoever is here answers");
-	CHECK(AnswerGear(owner, asked.question + 1, L"") == Outcome::Stale && AnswerGear(owner, asked.question, omerta) == Outcome::Stale &&
-		ivan.roster().active(), "another question, or a place that is not on the button");
+	CHECK(AnswerGear(owner, asked.question + 1, Choice::Here, here) == Outcome::Stale &&
+		AnswerGear(owner, asked.question, Choice::DropOff, omerta) == Outcome::Stale &&
+		AnswerGear(owner, asked.question, Choice::Rehire, L"") == Outcome::Stale && ivan.roster().active(),
+		"another question, or a place or a button that is not there");
 	airport.fEnemyControlled = TRUE;
-	CHECK(PagesFor(owner).gear().dropOff == omerta && AnswerGear(owner, asked.question, drassen) == Outcome::Stale && ivan.roster().active(),
-		"the army took the airfield meanwhile: the button now says Omerta, and the old click does not count");
+	CHECK(PagesFor(owner).gear().dropOff == omerta && AnswerGear(owner, asked.question, Choice::DropOff, drassen) == Outcome::Stale &&
+		ivan.roster().active(), "the army took the airfield meanwhile: the button now says Omerta, and the old click does not count");
 	airport.fEnemyControlled = FALSE;
+	ivan.deployment().setSector(5, 4, 0);
+	CHECK(PagesFor(owner).gear().here != here && AnswerGear(owner, asked.question, Choice::Here, here) == Outcome::Stale && ivan.roster().active(),
+		"the merc walked on meanwhile: the gear does not land in a sector the button did not name");
+	ivan.deployment().setSector(5, 3, 0);
+	ivan.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+	CHECK(AskDedicatedCoopLeavingGear(&ivan, true) && PagesFor(owner).gear().rehire, "stock would offer to keep them");
+	ivan.employment().markSignedAnotherContract();
+	CHECK(!PagesFor(owner).gear().rehire, "but not somebody who has signed elsewhere");
+	ivan.employment().clearSignedAnotherContract();
 	CHECK(Dismiss(stranger, ivanId) == Outcome::Refused && Dismiss(owner, ivanId) == Outcome::Applied, "leaving already");
 	CoopBookView battlefield = owner;
 	battlefield.strategic = false;
-	CHECK(AnswerGear(battlefield, asked.question, L"") == Outcome::NotNow && !PagesFor(battlefield).has(CoopMapBoxesPage::Gear), "only on the map");
+	CHECK(AnswerGear(battlefield, asked.question, Choice::Here, here) == Outcome::NotNow && !PagesFor(battlefield).has(CoopMapBoxesPage::Gear), "only on the map");
 
 	// A dismissal: whoever asked last gets the box.
 	const CoopBookView first = Player(1), second = Player(2);
@@ -376,6 +390,17 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	CHECK(Dismiss(second, iceId) == Outcome::Applied && !PagesFor(first).has(CoopMapBoxesPage::Gear) && PagesFor(second).gear().merc == iceId,
 		"the other player asks for the same merc");
 	CHECK(Dismiss(first, TacticalEntityId{40, 3}) == Outcome::Stale, "nobody there");
+	const auto type = ice.employment().mercenaryType();
+	ice.employment().mercenaryType() = MERC_TYPE__MERC;
+	CHECK(!PagesFor(second).gear().rehire, "stock's Rehire is for A.I.M.");
+	ice.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+	const std::uint32_t keep = PagesFor(second).gear().question;
+	CHECK(PagesFor(second).gear().rehire && AnswerGear(first, keep, Choice::Rehire, L"") == Outcome::Stale &&
+		AnswerGear(second, keep, Choice::Rehire, L"") == Outcome::Applied && ice.roster().active() &&
+		!PagesFor(second).has(CoopMapBoxesPage::Gear), "Rehire: they stay, and nothing is asked any more");
+	CHECK(AnswerGear(second, keep, Choice::Here, here) == Outcome::Stale && ice.roster().active(), "a late click sends nobody home");
+	CHECK(Dismiss(second, iceId) == Outcome::Applied && PagesFor(second).gear().question > keep, "and they can still be dismissed");
+	ice.employment().mercenaryType() = type;
 
 	// A battle's news stands: nobody goes home in the middle of it.
 	{
@@ -383,7 +408,7 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 		CHECK(BindDedicatedCoopBattleNoticeState(notice) &&
 			PublishDedicatedCoopMilitiaBattleNotice(8, 9, DedicatedCoopBattleNoticeKind::MilitiaHeld, 1, 2) && DedicatedCoopBattleNoticePending(),
 			"the militia fought");
-		CHECK(Dismiss(second, ivanId) == Outcome::NotNow && AnswerGear(second, PagesFor(second).gear().question, L"") == Outcome::NotNow &&
+		CHECK(Dismiss(second, ivanId) == Outcome::NotNow && AnswerGear(second, PagesFor(second).gear().question, Choice::Here, here) == Outcome::NotNow &&
 			ice.roster().active(), "wait for it");
 		UnbindDedicatedCoopBattleNoticeState(notice);
 	}
@@ -395,7 +420,7 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	CHECK(!PagesFor(second).has(CoopMapBoxesPage::Gear), "and does not come back");
 
 	NotifyJa2TacticalWorldLoaded(41);
-	CHECK(!AskDedicatedCoopLeavingGear(&ivan), "in a sector stock's own box is answered as before");
+	CHECK(!AskDedicatedCoopLeavingGear(&ivan, false), "in a sector stock's own box is answered as before");
 	NotifyJa2TacticalWorldUnloaded();
 	ClearDedicatedCoopMapBoxes();
 	UnPauseGame();
@@ -407,8 +432,9 @@ void TestDepartures(TacticalActor& ivan, TacticalActor& ice)
 	const TacticalEntityId ivanId = GetJa2TacticalEntityId(ivan), iceId = GetJa2TacticalEntityId(ice);
 	auto& queue = GetJa2CampaignEventQueue();
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(AIRPORT_X, AIRPORT_Y)].fEnemyControlled = FALSE;
-	CHAR16 drassen[50] = {};
+	CHAR16 drassen[50] = {}, here[50] = {};
 	GetShortSectorString(AIRPORT_X, AIRPORT_Y, drassen);
+	GetShortSectorString(5, 3, here);
 	const CoopBookView first = Player(1), second = Player(2);
 	const auto drops = [&] {
 		unsigned count = 0;
@@ -416,17 +442,32 @@ void TestDepartures(TacticalActor& ivan, TacticalActor& ice)
 			if (event->callbackId == EVENT_MERC_LEAVE_EQUIP_IN_DRASSEN) ++count;
 		return count;
 	};
+	// Hired an hour ago: he holds it against the player, and A.I.M. hears of it.
+	ivan.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+	ivan.employment().lastContractUpdateTime() = GetWorldTotalMin() - 60;
+	gReputationSettings.bValues[REPUTATION_EARLY_FIRING] = -3;
+	gStrategicStatus.ubBadReputation = 10;
+	gMercProfiles[21].ubDaysOfMoraleHangover = gMercProfiles[22].ubDaysOfMoraleHangover = 0;
+	// Neither of them leaves for bad morale, which stock counts as well.
+	gMercProfiles[21].bReputationTolerance = gMercProfiles[22].bReputationTolerance = 101;
 	CHECK(Dismiss(first, ivanId) == Outcome::Applied, "the player dismisses Ivan");
 	const std::uint32_t question = PagesFor(first).gear().question;
-	CHECK(question && ivan.roster().active() && AnswerGear(first, question, drassen) == Outcome::Applied, "his gear goes to the airfield");
+	CHECK(question && ivan.roster().active() && gStrategicStatus.ubBadReputation == 10 &&
+		AnswerGear(first, question, Choice::DropOff, drassen) == Outcome::Applied, "his gear goes to the airfield");
+	CHECK(gMercProfiles[21].ubDaysOfMoraleHangover >= 3 && gMercProfiles[21].ubDaysOfMoraleHangover <= 6 && gStrategicStatus.ubBadReputation == 13,
+		"fired so soon, he does not come back for a while");
 	CHECK(!ResolveJa2TacticalEntity(ivanId) && gMercProfiles[21].bMercStatus == MERC_RETURNING_HOME && drops() == 1,
 		"he is gone, and the gear arrives there later");
-	CHECK(AnswerGear(first, question, drassen) == Outcome::Stale && Dismiss(second, ivanId) == Outcome::Stale && drops() == 1, "once");
+	CHECK(AnswerGear(first, question, Choice::DropOff, drassen) == Outcome::Stale && Dismiss(second, ivanId) == Outcome::Stale && drops() == 1, "once");
 	CHECK(!PagesFor(first).has(CoopMapBoxesPage::Gear), "nothing more to ask");
 
 	ice.deployment().leaveHistoryCode() = 0;
-	CHECK(AskDedicatedCoopLeavingGear(&ice) && AnswerGear(second, PagesFor(second).gear().question, L"") == Outcome::Applied &&
+	ice.employment().mercenaryType() = MERC_TYPE__AIM_MERC;
+	ice.employment().lastContractUpdateTime() = GetWorldTotalMin() - 60;
+	CHECK(AskDedicatedCoopLeavingGear(&ice, false) &&
+		AnswerGear(second, PagesFor(second).gear().question, Choice::Here, here) == Outcome::Applied &&
 		!ResolveJa2TacticalEntity(iceId) && drops() == 1, "Ice goes unasked, and the gear stays where he was");
+	CHECK(gStrategicStatus.ubBadReputation == 13 && gMercProfiles[22].ubDaysOfMoraleHangover == 0, "nobody blames the player for that");
 	CHECK(DialogueQueueIsEmpty() && !PauseStateLocked(), "nothing waits for a screen the server does not run");
 }
 }

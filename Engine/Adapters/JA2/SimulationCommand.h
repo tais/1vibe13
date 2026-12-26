@@ -1353,11 +1353,12 @@ struct AuthoritativeConverseCommand
 		TacticalCommandAuthorityPolicy::DedicatedCoop;
 };
 
-// Stock give-to-NPC on the co-op authority: the whole object in one hand or
-// pocket slot goes to an exact adjacent NPC through SoldierGiveItem. Peaceful
-// realtime only, with every pose, slot and NPC proof re-checked at execution.
 // Any object of a stack: the first ones go. Otherwise its number in the stack.
 inline constexpr std::uint8_t AnyStackObject = UINT8_MAX;
+
+// Stock give-to-NPC on the co-op authority: the chosen objects of one hand or
+// pocket slot go to an exact adjacent NPC through SoldierGiveItem. Peaceful
+// realtime only, with every pose, slot and NPC proof re-checked at execution.
 struct AuthoritativeGiveItemCommand
 {
 	TacticalEntityId soldier;

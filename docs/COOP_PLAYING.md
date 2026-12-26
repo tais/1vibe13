@@ -164,7 +164,7 @@ the game.
   account first.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
   first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
-  or whose merc it is, says where the equipment goes.
+  or whose merc it is, says where the equipment goes. Rehire keeps an A.I.M. merc and opens their contract again.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.

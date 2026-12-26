@@ -428,11 +428,12 @@ MapSector CoopClientHelicopterEnd() noexcept
 	return {end.x, end.y};
 }
 
-void CancelCoopClientHelicopterPlot() noexcept
+void CancelCoopClientHelicopterPlot(bool tell) noexcept
 {
 	if (!Plot.plotting()) return;
 	Plot.cancel();
 	EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+	if (tell) Note(Words.unchanged);
 }
 
 bool ClickCoopClientHelicopter(MapSector sector, bool right, bool airspace) noexcept
