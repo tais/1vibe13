@@ -14378,7 +14378,8 @@ server reads again right after every order and every second on the map.
 Tests: `native_coop_bobby_ray` (the last item for two players, one entry in the finances per order, refusals, an arrival with
 nobody there, theft, a lost plane, the enemy's airport, abroad, the pages, an answer after the form was left). Not seen on
 the installed game yet:
-`full_engine_coop_installed_laptop.py --shop` opens the shop, sends a parcel and presses everything on all eight pages.
+`full_engine_coop_installed_laptop.py --shop` opens the shop, sends a parcel, presses everything on all eight pages, and
+orders through the form with the mouse, to a place abroad.
 
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
 player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3

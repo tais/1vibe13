@@ -43,7 +43,7 @@ class LaptopProbeTests(unittest.TestCase):
 
     def test_the_buttons_are_named_as_in_the_english_game(self):
         text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8", errors="replace")
-        for name in ("Contact", "HIRE", "One Week", "No Equipment", "TRANSFER FUNDS", "OK", "NO"):
+        for name in ("Contact", "HIRE", "One Week", "No Equipment", "TRANSFER FUNDS", "OK", "NO", "YES", "Accept Order"):
             self.assertIn(f'L"{name}"', text)
 
     def test_only_a_visits_marks_and_an_open_kit_are_allowed(self):
@@ -69,6 +69,16 @@ class LaptopProbeTests(unittest.TestCase):
         self.assertEqual(probe.best_offer([quote(3, 900), quote(4, 700), quote(5, 10, 4), quote(6, 0)], 1000), (4, 700))
         with self.assertRaises(probe.SmokeFailure):
             probe.best_offer([quote(3, 900)], 100)
+
+    def test_the_order_form_is_stocks(self):
+        layout = re.sub(r"\s+", " ", (ROOT / "Laptop/BobbyRayLayout.h").read_text(encoding="utf-8"))
+        width = lambda name: re.search(rf"result\.{name} = \{{ [^,]*, [^,]*, (\d+), (\d+)\}};", layout).groups()
+        self.assertEqual([int(size) for size in width("selectedDestination")], probe.PLACE_BOX)
+        self.assertIn("destinationList.width - 8, fontHeight + 3", layout)
+        self.assertEqual(int(width("destinationList")[0]) - 8, probe.PLACE_WIDTH)
+        low, high = spot("", button=False, rect=(9, 40, 174, 12)), spot("", button=False, rect=(9, 28, 174, 12))
+        other = spot("", button=False, rect=(9, 10, 197, 18))
+        self.assertEqual(probe.places_to_send({"spots": [other, low, spot("Accept Order"), high]}), [high, low])
 
     def test_every_page_is_once_in_the_list(self):
         self.assertEqual(len(set(probe.PAGES)), len(probe.PAGES))

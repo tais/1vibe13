@@ -12,6 +12,8 @@ Laptop button under the map.
    bookmarks, mail read, words of the M.E.R.C. site heard (the list stands in
    tests/coop_laptop_watch.h), and a kit tried on while its page is open.
    With --shop Bobby Ray's site is open, and all of his pages have to be.
+   Then a cart goes through his order form to a place abroad: stock asks first,
+   the stamp lies over the form, and both players see that it was paid.
 3. A merc is hired at A.I.M. through stock's video call, and lands on both
    clients' rosters, paid once.
 Queued input, not physical input or pixels. --miss-transfer is the negative
@@ -62,6 +64,8 @@ SOMETIMES = {MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES, BOBBY_R, BOBBY_R_G
              BOBBY_R_MISC, BOBBY_R_USED, BOBBY_R_MAILORDER, BOBBY_R_SHIPMENTS}
 SHOP = {page for page in SOMETIMES if page not in (MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES)}
 SHOP_MARKER = "[co-op entry test] shop seeded: "
+# On Bobby Ray's form (BobbyRayLayout.h): the box that opens the list of places, and how wide a place in it is.
+PLACE_BOX, PLACE_WIDTH = [197, 18], 174
 # CoopCampaignSection::Profiles: a kit is tried on in the merc's profile while the page is open.
 PROFILES = 5
 KIT_PAGES = {AIM_MEMBERS, MERC_FILES}
@@ -222,6 +226,53 @@ def press_everything(laptop, page):
     return pressed + [{"left_by_visits": left["copy"]}]
 
 
+def places_to_send(state):
+    """The open list of places on the order form, from the top."""
+    return sorted((spot for spot in state["spots"] if not spot["button"] and spot["rect"][2] == PLACE_WIDTH),
+                  key=lambda spot: spot["rect"][1])
+
+
+def buy(laptop, probes, evidence):
+    """Bobby Ray's order form: something of two shelves, the first place of the list, Accept Order."""
+    laptop.deadline = time.monotonic() + laptop.timeout
+    before = laptop.ask("ECONOMY", kind="economy")["balance"]
+    for shelf in (BOBBY_R_AMMO, BOBBY_R_MISC):
+        state = laptop.go((SITE_BOBBY_R, shelf, 0))
+        if not state:
+            raise SmokeFailure(f"the shelf {shelf} did not open")
+        if not state["box"]:  # Stock's note that a shelf is empty.
+            laptop.ask("LAPTOP_KEY", ord("1"), kind="laptop_key")  # Stock's key: the first thing on the page.
+            time.sleep(0.5)
+            state = laptop.state()
+        if state["box"]:
+            laptop.press(refusal(state))
+            laptop.wait(lambda state: not state["box"], "the shelf again")
+    form = laptop.go((None, BOBBY_R_MAILORDER, 0))
+    box = next((spot for spot in form["spots"] if not spot["button"] and spot["rect"][2:] == PLACE_BOX), None) if form else None
+    if not box:
+        raise SmokeFailure("the order form shows no place to send to")
+    laptop.press(box)
+    laptop.press(places_to_send(laptop.wait(places_to_send, "the list of places"))[0])
+    accept = named(laptop.wait(lambda state: named(state, "Accept Order"), "a form that can be sent"), "Accept Order")
+    laptop.press(accept)
+    # The list begins with the places abroad: stock asks whether that is meant.
+    laptop.press(named(laptop.wait(lambda state: named(state, "YES"), "the question about a place abroad"), "YES"))
+    # The stamp takes every click on the page: nothing can press the button under it.
+    laptop.wait(lambda state: not state["box"] and state["mode"] == BOBBY_R_MAILORDER and not named(state, "Accept Order"),
+                "the stamp of an accepted order")
+    laptop.same("the order")
+    laptop.press(accept)
+    laptop.wait(lambda state: state["mode"] == state["shown_mode"] == BOBBY_R and not state["loading"], "the shop after the stamp")
+    until, seen = min(laptop.deadline, time.monotonic() + 20), []
+    while time.monotonic() < until:
+        seen = [query(probe, "ECONOMY", "economy", laptop.deadline, laptop.guard)["balance"] for probe in probes]
+        if len(set(seen)) == 1 and seen[0] < before:
+            evidence.update(balance=before, paid=before - seen[0])
+            return
+        time.sleep(0.2)
+    raise SmokeFailure(f"the order was not paid for both players: {seen} after {before}")
+
+
 def hire(laptop, probes, evidence, miss):
     """Stock's video call: Contact, HIRE, One Week, No Equipment, TRANSFER FUNDS."""
     laptop.deadline = time.monotonic() + laptop.timeout
@@ -323,6 +374,8 @@ def main(argv=None):
                 laptop.deadline = time.monotonic() + timeout
                 pressed[str(page)] = press_everything(laptop, page)
 
+        if args.shop:
+            buy(laptop, leg.probes, evidence.setdefault("shop", {}))
         hire(laptop, leg.probes, evidence.setdefault("hire", {}), args.miss_transfer)
         laptop.close()
 
