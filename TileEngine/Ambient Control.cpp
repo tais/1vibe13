@@ -333,20 +333,20 @@ BOOLEAN SetSteadyStateAmbience(UINT8 ubAmbience)
 
 void UpdateFireAmbient(void)
 {
+	if (gGameExternalOptions.fEnableTA && GetCurrentScreen() == GAME_SCREEN)
+	{
+		UpdateFireAmbientFor(FindVisibleSmokeEffect(BURNABLEGAS_SMOKE_EFFECT), GetJA2Clock());
+	}
+}
+
+void UpdateFireAmbientFor(BOOLEAN fFireInView, UINT32 uiClock)
+{
 	INT32	iVolume;
-	UINT32	uiClock;
 
 	if (!gGameExternalOptions.fEnableTA)
 	{
 		return;
 	}
-
-	if (GetCurrentScreen() != GAME_SCREEN)
-	{
-		return;
-	}
-
-	uiClock = GetJA2Clock();
 
 	if (uiClock - guiFireAmbientLastUpdate < 50)
 	{
@@ -355,7 +355,7 @@ void UpdateFireAmbient(void)
 
 	guiFireAmbientLastUpdate = uiClock;
 
-	if (FindVisibleSmokeEffect(BURNABLEGAS_SMOKE_EFFECT))
+	if (fFireInView)
 	{
 		gubAmbientFutureFireVolume = CalculateSoundEffectsVolume(gGameExternalOptions.ubVolumeTA);
 

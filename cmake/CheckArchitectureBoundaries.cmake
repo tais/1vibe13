@@ -10985,7 +10985,12 @@ require_ordered_fragments(coop_atmosphere_server_code
   "gMercProfiles[profile].usVoiceIndex"
   "morale().morale() < LowSpiritsMorale;"
   "CoopSession::CoopVoicesPageNumber"
-  "WriteVoices(book);")
+  "body->awareness().visibility() == -1"
+  "(std::min)(row.volume, UnseenVolume)"
+  "CoopSession::CoopBattleHeardPlace(row.grid, WORLD_COLS, WORLD_ROWS)"
+  "CoopSession::CoopLastingSoundsPageNumber"
+  "WriteVoices(book);"
+  "WriteLastingSounds(book);")
 file(READ "${SOURCE_ROOT}/Tactical/TacticalActorBattleSounds.cpp" coop_atmosphere_battle_sounds_source)
 require_ordered_fragments(coop_atmosphere_battle_sounds_source
   "Stock's threshold for low spirits must stay the server's, and only a player's own game says who is selected"

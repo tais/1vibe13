@@ -140,6 +140,44 @@ void TheTeamsVoices()
 	CHECK(!team->add(Voice(400, 1, false)), "and no more");
 }
 
+void TheLastingSounds()
+{
+	CoopLastingSounds sounds, back;
+	CoopBookWriter none;
+	WriteCoopLastingSounds(none, sounds);
+	CHECK(!none.size(), "no sounds, no page");
+	CoopLastingSound queen, fan;
+	queen.slot = 2; queen.grid = 12345; queen.sound = 500; queen.volume = 15;
+	fan.slot = 9; fan.grid = 0; fan.sound = 5001; fan.volume = 127; fan.always = true;
+	CHECK(sounds.add(queen) && sounds.add(fan) && !sounds.add(queen), "each once and in order");
+	CoopLastingSound wrong = queen;
+	CoopLastingSounds other;
+	wrong.grid = -1;
+	CHECK(!other.add(wrong), "a sound is somewhere");
+	wrong = queen; wrong.volume = 128;
+	CHECK(!other.add(wrong), "no louder than stock can");
+	wrong = queen; wrong.slot = 10;
+	CHECK(!other.add(wrong) && !other.count, "stock keeps ten of them");
+	CoopBookWriter writer;
+	WriteCoopLastingSounds(writer, sounds);
+	CHECK(writer.size() == 2 + 2 * CoopLastingSoundWireSize, "the page is written");
+	const std::vector<std::uint8_t> good = writer.bytes();
+	const auto read = [&back](const std::vector<std::uint8_t>& bytes) {
+		CoopBookReader reader(bytes);
+		return ReadCoopLastingSounds(reader, back);
+	};
+	CHECK(read(good) && back.count == 2 && back.rows[0] == queen && back.rows[1] == fan, "and read back");
+	for (std::size_t length = 0; length < good.size(); ++length)
+		CHECK(!read({good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length)}) && !back.count, "a short page is refused");
+	std::vector<std::uint8_t> bytes = good;
+	bytes.push_back(0);
+	CHECK(!read(bytes) && !back.count, "a longer page is refused");
+	bytes = good;
+	bytes[2 + CoopLastingSoundWireSize] = 2;
+	CHECK(!read(bytes) && !back.count, "no slot twice");
+	CHECK(!read({0, 0}), "a page without any is none");
+}
+
 void ATriumphIsNewsForAWhile()
 {
 	CoopMusicNews news;
@@ -378,6 +416,7 @@ int main()
 	ThePageThereAndBack();
 	ABrokenPage();
 	TheTeamsVoices();
+	TheLastingSounds();
 	ATriumphIsNewsForAWhile();
 	LightningIsCounted();
 	TheRightSong();

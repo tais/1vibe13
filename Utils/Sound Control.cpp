@@ -1032,6 +1032,20 @@ void SetPositionSndGridNo( INT32 iPositionSndIndex, INT32 sGridNo )
 	}
 }
 
+UINT32 GetPositionSnds( POSITION_SOUND_STATE *pStates, UINT32 uiMost )
+{
+	UINT32 uiFound = 0;
+	for ( UINT32 cnt = 0; cnt < guiNumPositionSnds && uiFound < uiMost; cnt++ )
+	{
+		const POSITIONSND & sound = gPositionSndData[cnt];
+		if ( sound.fAllocated )
+		{
+			pStates[uiFound++] = { (INT32)cnt, sound.sGridNo, sound.uiFlags, sound.uiData, sound.iSoundToPlay, sound.volume };
+		}
+	}
+	return( uiFound );
+}
+
 void SetPositionSndsActive()
 {
 	UINT32 cnt;

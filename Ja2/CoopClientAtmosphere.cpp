@@ -3,6 +3,7 @@
 #include "CoopClientAtmospherePolicy.h"
 #include "CoopClientBook.h"
 #include "CoopClientOverheadMap.h"
+#include "CoopClientSectorPicture.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -22,8 +23,11 @@
 #include "Render Dirty.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
+#include "SmokeEffects.h"
 #include "Sound Control.h"
 #include "Timer Control.h"
+#include "renderworld.h"
+#include "Isometric Utils.h"
 #include "WorldDat.h"
 #include "environment.h"
 #include "gameloop.h"
@@ -117,6 +121,12 @@ struct AtmosphereState
 	CoopClientThunder thunder;
 	CoopClientLightning lightning;
 	std::uint8_t flash = 0;
+	// The sounds that stand at a place, and stock's number for each of them here.
+	CoopSession::CoopLastingSounds told;
+	std::array<CoopSession::CoopLastingSound, CoopSession::MaximumCoopLastingSounds> lasting{};
+	std::array<std::int32_t, CoopSession::MaximumCoopLastingSounds> lastingSound{};
+	bool lastingKept = false;
+	std::uint64_t lastingAt = 0;
 
 	CoopClientButtonSound buttons;
 	CoopClientTurnSound turn;
@@ -149,6 +159,12 @@ void ReadPage(AtmosphereState& state) noexcept
 	{
 		CoopSession::CoopBookReader reader(page->bytes);
 		(void)CoopSession::ReadCoopMercVoices(reader, state.team);
+	}
+	state.told.count = 0;
+	if (const auto* page = CoopClientBookPage(chapter, CoopSession::CoopLastingSoundsPageNumber))
+	{
+		CoopSession::CoopBookReader reader(page->bytes);
+		(void)CoopSession::ReadCoopLastingSounds(reader, state.told);
 	}
 }
 
@@ -269,12 +285,73 @@ void StopWeatherSound(AtmosphereState& state) noexcept
 	state.weatherSound = NO_SAMPLE;
 }
 
+void StopLastingSounds(AtmosphereState& state) noexcept
+{
+	if (!state.lastingKept) return;
+	state.lastingKept = false;
+	for (const std::int32_t sound : state.lastingSound) DeletePositionSnd(sound);
+	SetPositionSndsInActive();
+}
+
+// Stock's positional sounds, which follow the view (SetPositionSndsVolumeAndPanning).
+void ServiceLastingSounds(AtmosphereState& state, std::uint64_t now) noexcept
+{
+	if (!state.lastingKept)
+	{
+		if (!state.told.count) return;
+		state.lastingKept = true;
+		state.lasting = {};
+		state.lastingSound.fill(-1);
+		SetPositionSndsActive();
+	}
+	for (std::size_t slot = 0; slot < state.lasting.size(); ++slot)
+	{
+		const CoopSession::CoopLastingSound* wanted = nullptr;
+		for (std::size_t index = 0; index < state.told.count; ++index)
+			if (state.told.rows[index].slot == slot) wanted = &state.told.rows[index];
+		if (wanted && TileIsOutOfBounds(wanted->grid)) wanted = nullptr;
+		CoopSession::CoopLastingSound& kept = state.lasting[slot];
+		std::int32_t& sound = state.lastingSound[slot];
+		if (wanted && *wanted == kept) continue;
+		if (sound != -1 && wanted && wanted->sound == kept.sound && wanted->volume == kept.volume && wanted->always == kept.always)
+			SetPositionSndGridNo(sound, wanted->grid);
+		else
+		{
+			DeletePositionSnd(sound);
+			sound = wanted ? NewPositionSnd(wanted->grid, wanted->always ? POSITION_SOUND_STATIONATY_OBJECT : 0, 0,
+				wanted->sound, wanted->volume) : -1;
+		}
+		kept = wanted ? *wanted : CoopSession::CoopLastingSound{};
+	}
+	if (now < state.lastingAt + 100) return;
+	state.lastingAt = now;
+	SetPositionSndsVolumeAndPanning();
+}
+
+// Stock's sound of fires in the view (UpdateFireAmbient).
+void ServiceFire(std::uint64_t now) noexcept
+{
+	bool burning = false;
+	FullEngineCoopClientPresentationView view;
+	if (gGameExternalOptions.fEnableTA && GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr)
+		if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
+			for (const auto& entry : picture->pages())
+				for (const CoopSession::CoopSectorCloud& cloud : entry.second.clouds)
+				{
+					const std::int32_t grid = static_cast<std::int32_t>(cloud.row) * WORLD_COLS + cloud.column;
+					burning = burning || (cloud.type == BURNABLEGAS_SMOKE_EFFECT && !TileIsOutOfBounds(grid) && GridNoOnScreen(grid));
+				}
+	UpdateFireAmbientFor(burning ? TRUE : FALSE, static_cast<UINT32>(now));
+}
+
 void StopAmbience(AtmosphereState& state) noexcept
 {
 	if (!state.ambience) return;
 	state.ambience = state.steady = false;
 	SoundStopAllRandom();
 	StopSSA();
+	StopFireAmbient();
+	StopLastingSounds(state);
 	StopWeatherSound(state);
 	state.weather = CoopSession::CoopWeather::Normal;
 	state.thunder.forget();
@@ -329,6 +406,8 @@ void ServiceAmbience(AtmosphereState& state, bool sector, std::uint64_t now) noe
 	state.weather = weather;
 	if (state.thunder.observe(page.lightning, now, 1000 + SoundRandomRange(4000)) && page.weather == Weather::Thunderstorm)
 		(void)PlayJA2Ambient(LIGHTNING_1 + SoundRandomRange(2), HIGHVOLUME, 1);
+	ServiceLastingSounds(state, now);
+	ServiceFire(now);
 	const std::uint8_t flash = state.lightning.observe(page.lightning, now, SoundRandomRange(3));
 	state.flash = page.weather == Weather::Thunderstorm ? flash : 0;
 }

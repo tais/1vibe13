@@ -160,6 +160,82 @@ inline bool ReadCoopMercVoices(CoopBookReader& input, CoopMercVoices& output) no
 	return false;
 }
 
+// A sound that stands at a place for as long as the sector lives, or that somebody carries
+// about: the creatures' queen (stock's positional sounds). The client makes it louder and
+// quieter as its view moves. What an unseen body makes comes from about there and is low,
+// as in stock.
+struct CoopLastingSound
+{
+	std::uint8_t slot = 0;
+	std::int32_t grid = -1;
+	std::uint16_t sound = 0;
+	std::uint8_t volume = 0;
+	// Stock never lets one of these fall silent, however far away it is.
+	bool always = false;
+
+	bool operator==(const CoopLastingSound& other) const noexcept
+	{
+		return slot == other.slot && grid == other.grid && sound == other.sound && volume == other.volume &&
+			always == other.always;
+	}
+};
+
+inline constexpr std::uint8_t CoopLastingSoundsPageNumber = 2;
+inline constexpr std::size_t CoopLastingSoundWireSize = 9;
+inline constexpr std::size_t MaximumCoopLastingSounds = 10; // stock's MAX_POSITION_SOUND_EFFECT_SLOTS
+
+struct CoopLastingSounds
+{
+	std::array<CoopLastingSound, MaximumCoopLastingSounds> rows{};
+	std::size_t count = 0;
+
+	// Ordered by their slots, each of them once.
+	bool add(const CoopLastingSound& row) noexcept
+	{
+		if (count >= rows.size() || row.slot >= MaximumCoopLastingSounds || row.grid < 0 || row.volume > 127 ||
+			(count && row.slot <= rows[count - 1].slot)) return false;
+		rows[count++] = row;
+		return true;
+	}
+};
+
+// Nothing is written for no sounds: an empty page is no page.
+inline void WriteCoopLastingSounds(CoopBookWriter& output, const CoopLastingSounds& sounds)
+{
+	if (!sounds.count) return;
+	output.u16(static_cast<std::uint16_t>(sounds.count));
+	for (std::size_t index = 0; index < sounds.count; ++index)
+	{
+		const CoopLastingSound& row = sounds.rows[index];
+		output.u8(row.slot);
+		output.i32(row.grid);
+		output.u16(row.sound);
+		output.u8(row.volume);
+		output.flag(row.always);
+	}
+}
+
+// False, and `output` empty, for a page that is not exactly one of these.
+inline bool ReadCoopLastingSounds(CoopBookReader& input, CoopLastingSounds& output) noexcept
+{
+	output.count = 0;
+	const std::size_t rows = input.count(CoopLastingSoundWireSize);
+	bool right = rows != 0 && rows <= MaximumCoopLastingSounds;
+	for (std::size_t index = 0; index < rows && right; ++index)
+	{
+		CoopLastingSound row;
+		row.slot = input.u8();
+		row.grid = input.i32();
+		row.sound = input.u16();
+		row.volume = input.u8();
+		row.always = input.flag();
+		right = input.ok() && output.add(row);
+	}
+	if (right && input.done()) return true;
+	output.count = 0;
+	return false;
+}
+
 // Stock plays its victory and death songs once, when it happens. The server has no
 // sound, so its music mode stays there until the next thing happens; after this long it
 // is no news any more, and somebody who joins or reconnects hears no triumph.
