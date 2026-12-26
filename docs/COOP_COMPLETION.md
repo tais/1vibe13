@@ -14872,7 +14872,8 @@ promotions and the loss of the sector are stock's.
 - Done and Bandage are for either player. A battle of the militia alone opens the window too if somebody is there to see
   it; otherwise it is settled at once with the notice there was before.
 - With nobody connected the battle stands still. The mercs of a player who has been gone for 45 seconds obey the others.
-- No save is made while the window is open, as in stock. A server that stops then starts again before the battle.
+- No save is made while the window is open, as in stock. A server that is told to stop then fights the battle to its end at
+  once and saves after it. One that is killed starts again from its last save, before the battle.
 
 **Placement.** Go to Sector opens stock's placement screen when the battle has one: the overhead map with its hatched edge,
 and the panel with the faces. Every player places their own mercs. The clients draw it from their own map files; the server
