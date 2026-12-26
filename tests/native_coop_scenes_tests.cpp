@@ -238,15 +238,19 @@ void Prepare(const std::filesystem::path& root)
 	std::filesystem::create_directories(maps);
 	std::filesystem::create_directories(root / "TEMP");
 	{
-		// She speaks, he comes and answers, she slaps him; then it is over.
+		// Like stock's: she walks up to him first and says her first line there; he answers
+		// and comes, she slaps him; what he says where he arrived, and her last word, end it.
 		Script queen, elliot;
-		NPCQuoteInfo& first = queen.line(0, 4);
+		queen.records[0].usGoToGridNo = 12240;
+		NPCQuoteInfo& first = queen.line(4, 4);
+		first.sRequiredGridNo = 12240;
 		first.ubTriggerNPC = ELLIOT;
 		first.ubTriggerNPCRec = 0;
 		NPCQuoteInfo& comes = elliot.line(0, 2);
 		comes.usGoToGridNo = 12250;
 		comes.ubTriggerNPC = QUEEN;
 		comes.ubTriggerNPCRec = 1;
+		elliot.line(1, 3).sRequiredGridNo = 12250;
 		queen.line(1, 5).sActionData = -NPC_ACTION_SLAP;
 		// Stock takes the first record that fits: this one waits for something else.
 		NPCQuoteInfo& notNow = queen.line(2, 9);
@@ -310,8 +314,9 @@ void Meanwhiles(DedicatedCoopMeanwhileState& state)
 		asked.scene == FLOWERS && asked.map == "p3_m.dat" && asked.people.size() == 2 && asked.people[0].grid == 12239 &&
 		asked.people[0].direction == 3 && asked.people[1].grid == 12249 && asked.people[1].shotVariant == 'e',
 		"the room, who is in it and where");
-	CHECK(Told(asked) == std::to_string(QUEEN) + ":4 " + std::to_string(ELLIOT) + ":2 " + std::to_string(ELLIOT) + ">12250 " +
-		std::to_string(QUEEN) + ":5 " + std::to_string(QUEEN) + "! " + std::to_string(QUEEN) + ":6",
+	CHECK(Told(asked) == std::to_string(QUEEN) + ">12240 " + std::to_string(QUEEN) + ":4 " + std::to_string(ELLIOT) + ":2 " +
+		std::to_string(ELLIOT) + ">12250 " +
+		std::to_string(QUEEN) + ":5 " + std::to_string(QUEEN) + "! " + std::to_string(ELLIOT) + ":3 " + std::to_string(QUEEN) + ":6",
 		"what they do and say, by stock's own rules");
 	CHECK(asked.lamps.size() == 1 && asked.lampShapes.size() == 1 && asked.lamps[0].column == 70 && asked.lamps[0].row == 76 &&
 		std::strcmp(asked.lampShapes[0].data(), "L-R03.LHT") == 0, "by day only the lamp that always burns");
@@ -402,7 +407,7 @@ void Ending()
 	GetJa2SoldierRepository().resolve(0)->assignment().current() = 0;
 	gubQuest[QUEST_CREATURES] = QUESTINPROGRESS;
 	CHECK(!SceneOf(one).number && !DedicatedCoopCampaignWon(), "the queen lives");
-	SetFactTrue(FACT_QUEEN_DEAD);
+	gMercProfiles[QUEEN].bMercStatus = MERC_IS_DEAD;
 	CHECK(!DedicatedCoopCampaignWon() && !SceneOf(one).number && !DedicatedCoopSceneHoldsClock(),
 		"the creatures still have theirs, and her last words come first");
 	Wait(2100);

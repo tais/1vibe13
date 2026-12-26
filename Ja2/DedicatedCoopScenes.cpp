@@ -141,6 +141,9 @@ class SceneHost final : public CoopSceneHost
 public:
 	bool add(UINT8 profile, unsigned file)
 	{
+		// The scenes' maps are stock's; nothing (NOWHERE) is below zero, and in a file that
+		// was made by hand it may be anything.
+		constexpr INT32 grids = CoopSceneMapSide * CoopSceneMapSide;
 		Script script;
 		script.stock = LoadScript(file);
 		if (!script.stock) return false;
@@ -152,8 +155,8 @@ public:
 			to.triggers = from.ubTriggerNPC;
 			to.triggerRecord = from.ubTriggerNPCRec;
 			to.setsFact = from.usSetFactTrue == NoFact ? 0xFFFF : from.usSetFactTrue;
-			to.neededGrid = from.sRequiredGridNo > 0 && from.sRequiredGridNo < NOWHERE ? from.sRequiredGridNo : -1;
-			to.walksTo = from.usGoToGridNo >= 0 && from.usGoToGridNo < NOWHERE ? from.usGoToGridNo : -1;
+			to.neededGrid = from.sRequiredGridNo > 0 && from.sRequiredGridNo < grids ? from.sRequiredGridNo : -1;
+			to.walksTo = from.usGoToGridNo >= 0 && from.usGoToGridNo < grids ? from.usGoToGridNo : -1;
 			to.action = from.sActionData;
 			to.once = (from.fFlags & (QUOTE_FLAG_ERASE_ONCE_SAID | QUOTE_FLAG_SAY_ONCE_PER_CONVO)) != 0;
 			script.records.push_back(to);
