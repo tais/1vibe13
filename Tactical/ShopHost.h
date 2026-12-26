@@ -95,6 +95,8 @@ struct ShopScreenHost
 	INT32 (*money)( BOOLEAN fIntel ) = nullptr;
 	// Whether this merc stands where they can trade; stock shuts the pockets of one who does not.
 	BOOLEAN (*reaches)( const TacticalActor& merc ) = nullptr;
+	// The campaign's clock in minutes: when a repair is done is told by it.
+	UINT32 (*minute)( ) = nullptr;
 };
 
 inline const ShopScreenHost* gpShopScreenHost = nullptr;

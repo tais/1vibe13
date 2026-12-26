@@ -7391,7 +7391,8 @@ void BuildDoneWhenTimeString( CHAR16 sString[], UINT8 ubArmsDealer, INVENTORY_IN
 
 	//if the item has already been repaired
 	uiDoneTime = pSpecial ? pSpecial->uiRepairDoneTime : pObject->uiRepairDoneTime;
-	if( uiDoneTime <= GetWorldTotalMin() )
+	const UINT32 uiNow = ( ShopScreenHosted( ) && gpShopScreenHost->minute ) ? gpShopScreenHost->minute( ) : GetWorldTotalMin();
+	if( uiDoneTime <= uiNow )
 	{
 		wcscpy( sString, L"" );
 		return;
@@ -7409,7 +7410,7 @@ void BuildDoneWhenTimeString( CHAR16 sString[], UINT8 ubArmsDealer, INVENTORY_IN
 	uiMin	 = uiDoneTime - ( ( uiDay * NUM_MIN_IN_DAY ) + ( uiHour * NUM_MIN_IN_HOUR ) );
 
 	// only show day if it's gonna take overnight
-	if ( GetWorldDay() != uiDay )
+	if ( uiNow / NUM_MIN_IN_DAY != uiDay )
 	{
 		sgp_swprintf( sString, 64, L"%s %d %02d:%02d",
 			i18n::GetCompiledTextPack().text(

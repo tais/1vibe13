@@ -1,6 +1,7 @@
 #include "CoopClientSpeech.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientShop.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientPresentationPortraits.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
@@ -328,7 +329,8 @@ void ReadPages()
 		const auto* const page = CoopClientBookPage(CoopBookChapter::Speech,
 			static_cast<std::uint8_t>(CoopSession::CoopSpeechFirstLinePage + i));
 		CoopSpokenLine line;
-		if (page && !page->bytes.empty() && CoopSession::ReadCoopSpokenLine(page->bytes, line)) (void)speech.ear.take(line);
+		if (page && !page->bytes.empty() && CoopSession::ReadCoopSpokenLine(page->bytes, line))
+			(void)speech.ear.take(line, CoopClientTrades());
 	}
 	const auto* const muted = CoopClientBookPage(CoopBookChapter::Speech, CoopSession::CoopSpeechMutedPage);
 	if (!muted || !CoopSession::ReadCoopMutedMercs(muted->bytes, speech.muted)) speech.muted.clear();
@@ -464,7 +466,8 @@ void Render(bool map, TacticalEntityId acting)
 	speech.faceAt = speech.wordsAt = speech.boxAt = {};
 	const CoopSpokenLine& line = speech.ear.talking();
 	const std::uint64_t now = Now();
-	const bool ownBoxes = line.number && line.kind != CoopLineKind::Panel;
+	// The talk panel and the shop have the speaker's face and words themselves.
+	const bool ownBoxes = line.number && line.kind != CoopLineKind::Panel && line.kind != CoopLineKind::Shop;
 	if (ownBoxes)
 	{
 		// On the map a person who is not here stands where the server's story puts them;
@@ -633,6 +636,19 @@ CoopClientPanelSpeech CoopClientPanelLine() noexcept
 	}
 	catch (...) {}
 	return panel;
+}
+
+CoopClientShopSpeech CoopClientShopLine() noexcept
+{
+	const Speech& speech = State();
+	const CoopSpokenLine& line = speech.ear.talking();
+	CoopClientShopSpeech shop;
+	shop.talking = line.number && line.kind == CoopLineKind::Shop;
+	if (!shop.talking) return shop;
+	shop.talks = !speech.quiet;
+	shop.pauses = speech.gaps.audio_gap_active != FALSE;
+	if (gGameSettings.fOptions[TOPTION_SUBTITLES] || !speech.voiced) shop.text = line.text.c_str();
+	return shop;
 }
 
 bool CoopClientMercMuted(TacticalEntityId merc) noexcept

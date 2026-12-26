@@ -46,6 +46,17 @@ struct CoopClientPanelSpeech
 CoopClientPanelSpeech CoopClientPanelLine() noexcept;
 bool CoopClientPanelTalks() noexcept;
 
+// The shop's share (CoopClientShop.h): the dealer's line that is said here now.
+struct CoopClientShopSpeech
+{
+	bool talking = false; // there is one
+	bool talks = false;   // it is still being said, and
+	bool pauses = false;  // the voice is silent for a moment
+	// The words to show, in stock's quote marks; null = none.
+	const wchar_t* text = nullptr;
+};
+CoopClientShopSpeech CoopClientShopLine() noexcept;
+
 // Stock's mute button on a merc's panel: whether it is pressed, and the order for it.
 bool CoopClientMercMuted(TacticalEntityId merc) noexcept;
 bool SendCoopClientMercMute(TacticalEntityId merc, bool mute) noexcept;

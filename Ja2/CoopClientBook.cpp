@@ -10,6 +10,7 @@
 #include "CoopClientCampaignStart.h"
 #include "CoopClientAssignments.h"
 #include "FullEngineCoopClientMapRoutes.h"
+#include "CoopClientShop.h"
 #include "CoopClientSpeech.h"
 #include "CoopClientBattleMenus.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -31,6 +32,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
 		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
 		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
+		{CoopSession::CoopBookChapter::Shop, &TakeCoopClientShopAnswer},
 		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},
 		{CoopSession::CoopBookChapter::MapBoxes, &TakeCoopClientMapBoxAnswer},
 	};
