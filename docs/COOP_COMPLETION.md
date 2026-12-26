@@ -13533,7 +13533,7 @@ the way was won by the test host, as in the driver's other runs.
 ### A player who started before the server was turned away
 
 The server hashes the installed data before it listens, about 40 seconds on the test Mac. A client started in that
-time got "connection attempt failed" and ended. It now says "no server at ... yet" and tries again every second, for
+time got "connection attempt failed" and ended. It now says "no server there yet" and tries again every second, for
 at most three minutes (`Ja2/FullEngineCoopClientServerWait.h`); Ctrl+C still ends it. Only a refused connection is
 tried again: a server that answers wrongly ends the start at once, as before.
 
@@ -14311,14 +14311,16 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 The Laptop button (and stock's L) opens stock's laptop on a client: the same pages, pictures, sounds, mouse and keys, run by
 stock's own code. It replaces the co-op text panel, which only the older installed probes still open.
 
-- **A copy of the campaign.** The server reads eleven parts of the running campaign with stock's own savers (options, quests
-  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team) and the clients
+- **A copy of the campaign.** The server reads fifteen parts of the running campaign with stock's own savers (options, quests
+  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team, the private
+  military company, the intel market, the history of the battles, the militia one by one) and the clients
   put them into stock's own data (`Multiplayer/CoopCampaignSections.*`, `Ja2/DedicatedCoopSections.*`,
   `Ja2/CoopCampaignSectionData.*`, `Ja2/CoopClientMirror.*`; chapter `Campaign` of the shared book). Only blocks that changed
   travel. After a break in the connection the client says what it still has.
 - **The screen.** `Ja2/CoopClientStockScreens.*` does for the laptop and stock's message boxes what the game loop does in
   single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
-  player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player.
+  player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player, also the
+  question whether to go back to an older save, which then lies over the map.
 - **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
   A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, reading a file, a M.E.R.C. account, its bill and its mercs, a
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
@@ -14335,8 +14337,8 @@ stock's own code. It replaces the co-op text panel, which only the older install
 - **On the map** stock's letter blinks on the Laptop button when a mail comes, until the laptop was opened or somebody read
   it. A battle that starts closes the laptop before the sector is shown: both use stock's soldier table, one after the other.
 
-Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
-company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
+Left out on purpose: the sites whose records do not travel are hidden (rebel command, briefing room, encyclopedia; all three
+are switched off in the installed game's settings). Mister Kulba cannot be hired
 in the main campaign's M.E.R.C. Where people are who never worked for the players does not travel at all: no page shows it.
 
 **The first team.** The new game's laptop is this one too. Whoever is hired there, at A.I.M., at M.E.R.C. or as an I.M.P.
@@ -14354,6 +14356,69 @@ Tests: `coop_campaign_sections` and `coop_laptop_orders` (bytes there and back, 
 server, what is refused, the first team of two players, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
 site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
 server's after every press, and hires through stock's video call; it has not run on the installed game yet.
+
+### Every page of the laptop, and what it changes
+
+All sites, mails, files and buttons were gone through on 26 December. "Order" means that the server does it with stock's own
+function and checks it first; everything else on the pages only looks at the copy.
+
+| Page | What a player can change there | In co-op |
+|---|---|---|
+| Finances, history | nothing (paging) | works |
+| Personnel | nothing: its buttons, the inventory and the lists of the dead and departed only show | works |
+| Files | "read" | order |
+| E-mail | "read", delete; a bookmark that a mail brings (I.M.P., M.E.R.C., the company, the roster, the market) | orders |
+| A.I.M. | hiring, a message, a merc who hangs up; the members' lists, archives, policies, links change nothing | orders |
+| M.E.R.C. | opening the account, paying it, hiring, what its owner said already | orders |
+| Bobby Ray | the cart and its parcel | order; its own chapter follows with the shop's branch |
+| I.M.P. | the finished character | order |
+| Florist | flowers with a card: price, day, destination, and what the queen answers in Meduna | order |
+| Funeral service | nothing: a link to the florist and words of sympathy | works |
+| Insurance | contracts; info and comments change nothing | order |
+| Merc comparison | nothing | works |
+| Campaign history | nothing | works, the battles are a part of the copy |
+| Private military company | militia for money | order |
+| Intel market | a look at a part of the map, a line of the list, a photo handed in | orders |
+| W.H.O. | the subscription (needs the setting for strategic disease, off in the installed game) | order |
+| Production | the switches of the factories, sent when the page is left (setting for factories, off) | order |
+| Militia roster | dismissing one of them (setting for individual militia, off) | order |
+| Rebel command | the whole site (setting, off) | hidden |
+| Briefing room, encyclopedia | nothing in the campaign (settings, off) | hidden |
+
+No mail of this campaign asks for a decision: stock's only question about mail is whether to delete it. The mail in which
+Enrico waits for an answer belongs to Unfinished Business.
+
+- **The company (`Laptop/PMC.cpp`).** The server says where its people can land, because a client does not know which
+  sectors are quiet. A team that another player hired first, a sector that was lost or a higher price is "out of date", and
+  nobody pays.
+- **The intel market (`Laptop/Intelmarket.cpp`).** The two lines of the hour are the server's. A line is bought by its number
+  and its text together, since the numbers shift when a helicopter is lost. Nobody pays twice for the same look at the map
+  or the same line. Points, not money, so it also works while a squad is in a sector, as in stock. In single player a part of
+  the map that was bought stays in the list until the page is opened again; here it goes at once.
+- **The florist.** The price is worked out by the server from the bouquet, the extras and the delivery; the page's own sum is
+  only the most the player agreed to.
+- **Once.** A lost answer does not matter: the order comes again with its number and the server gives the old answer. What
+  two players ask for at the same time is paid by one of them.
+- **Orders.** `Multiplayer/CoopLaptopOrders.h`: the chapter Laptop has fifteen kinds in use; the last three
+  (`SubscribeWho`, `SwitchFactories`, `DismissMilitia`) are in the chapter LaptopOrders2.
+
+**What the market tells, on the map.** Stock's two last buttons beside the filters are there: Weather (R) and Intel (Q), with
+stock's pictures, colours, symbols, words and the note that comes with the first look. The server works both maps out with
+stock's own `DetermineMapIntelData` and sends them as pages 0 and 1 of the chapter Intel (`Multiplayer/CoopIntelMap.h`,
+`Ja2/DedicatedCoopIntelMap.*`, `Ja2/CoopClientIntelMap.*`): generals and terrorists the team knows of, raids, transports,
+turncoats, factories and the places the quests' script marks. Once the intel map was looked at, a sector's box says the same
+in words, as in stock. The Weather button is only there when the settings allow rain, storms or snow. The button of the
+disease map is missing (the setting is off); its place stays free.
+
+Found on the way: a second line of text for the same sector on the intel map was built with the text as an argument of its
+own `swprintf`, which on some systems loses the first line, in single player too. A client whose own setting keeps only a
+few reports of battles in its saves would also have cut the server's history.
+
+Tests: `coop_laptop_orders`, `native_coop_laptop_orders` (the company, the market, photos, the subscription, the factories,
+the roster, flowers and the queen, the two maps, and that the pages change nothing on a client), `native_campaign_sections`,
+`coop_client_map_knowledge`, `full_engine_coop_client_campaign_action_input` (buttons and keys). The probes
+`full_engine_coop_installed_laptop.py` (thirteen pages more) and `full_engine_coop_installed_map_filters.py` (weather, intel)
+have not run on the installed game yet.
 
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
 player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3
@@ -14643,8 +14708,8 @@ mercs on the way about that move; it lands them where the zone is when they arri
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
 
-Left: weather, intel and disease on the map, the levels below the ground, the items' list, militia orders with a right
-click, and flying the helicopter.
+Weather and intel came later with the laptop's sites ("Every page of the laptop"). Left: disease on the map, the levels below
+the ground, the items' list, militia orders with a right click, and flying the helicopter.
 
 Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
 `native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
@@ -14714,9 +14779,9 @@ while sneaking up on one, Ctrl+Shift+X and Ctrl+T switch as in stock, and Ctrl+D
 switch is one for the whole team in stock, so it holds for both players until their next turn.
 
 **The pause.** Stock's Pause key stops a loaded sector for both players, and both see stock's "Game Paused" box with who
-pressed it (their own I.M.P. merc's name). Any key or click of either goes on. Native frames stop as for a box both players
-share; the server's own clock for deadlines and watchdogs stands still too (`DedicatedCoopGameNow`). Whoever leaves meanwhile
-holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
+pressed it (the name that player goes by in the chat). Any key or click of either goes on. Native frames stop as for a box
+both players share; the server's own clock for deadlines and watchdogs stands still too (`DedicatedCoopGameNow`). Whoever
+leaves meanwhile holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
 three seconds.
 
 Tests: `coop_squad_orders`, `native_coop_squad_orders`, `dedicated_coop_tactical_host`, `full_engine_coop_client_cursor_policy`.
@@ -14797,6 +14862,59 @@ Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves th
 the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on
 a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
 is nothing to rebuild. None of this has been tried on the installed game yet.
+
+## Hosting and joining from the menu, options, help, saves, names and chat
+
+The chapters `Saves`, `Chat`, `Players` and `Options` of the shared book (`Multiplayer/CoopSaves.h`, `CoopPlayers.h`,
+`CoopOptions.h`; `Ja2/DedicatedCoopSaves.cpp`, `DedicatedCoopPlayers.cpp`, `DedicatedCoopOptions.cpp`; the client's side is
+`Ja2/CoopClientPages.cpp`).
+
+**The lobby.** Multiplayer in the main menu (or M) asks "Co-op" or "Versus". Versus is the old way, untouched. Co-op opens
+`Ja2/CoopLobbyScreen.cpp`, stock's join screen with other fields. Its host starts this same program again as the server,
+with the options the manual gives, its output in `coop-server.log`, and reads that log until it says that admission
+listens. Then this program goes on as a client by starting itself in its own place (`sgp/ProcessRelaunch.h`), so a client
+from the menu is exactly the client of the command line. When it ends it goes back to the menu, or to the lobby with the
+reason in words. The server is not an SDL "background" process: on macOS SDL never learns the number of one, and stopping
+number 0 stops the game's own process group. The host's game asks the server to stop with a file in the server's folder,
+because Windows has no signal for it; Quit asks about that, and so does closing the window, after which no menu follows. A
+second click on the window's corner ends the game without an answer. The waiting window (`Ja2/CoopWaitingWindow.cpp`) needs no game data, so it is there
+while the game files are still being compared.
+
+**Stock's screens.** `CoopClientPages` runs `OptionsScreenHandle`, `SaveLoadScreenHandle`, `HelpScreenHandler`, the message box
+and the old multiplayer's chat box over the map or the battle, one at a time, with stock's own frame order. While one is
+open, everything behind it is out of the mouse's reach and the client draws nothing else; afterwards all of stock's state
+that the page touched is as before. The two screens ask small hosts (`OptionsScreenHost`, `SaveLoadScreenHost`) where they
+would read or write a file; without a host, in single player, nothing has changed. A question of the server's closes a page,
+except the chat.
+
+**Saves.** Saving is an order. It is carried out at the first moment the campaign can be saved, by the ways that were there
+already, and the bytes are copied to a place of the list (`Ja2/CoopSaveArchive.cpp`), each with a small file that has its
+size and checksum: a copy that was cut off is no saved game. The server's own checkpoints go round through places 1 to 5.
+Loading needs a yes of every other player who is there (`CoopLoadVote`: two minutes, no answer means no, somebody who is
+gone for twelve seconds ends the question). Then the server saves where it is, makes the older save the campaign's newest one
+with a checked copy (`DedicatedCampaignBoot::publishOlderSave`), ends without waiting for anything the players still sent, and
+starts itself again with `--campaign-action=resume`. The clients were told
+to expect it, and start themselves again as well: nobody's memory has anything of the campaign that is gone.
+
+**Names and chat.** A client sends its name once per connection. Names are kept for one run of the server, never written to a
+log, and never the same for two players. The box of a paused game says it too. Joined and left notes wait for the name and pass
+over a short break. Chat lines go to everybody's message lines and into the log of stock's box; five lines in four seconds is
+the most.
+
+**Options.** A player's own are in stock's file, which now is copied beside the client's folder for that player's next start
+(`CoopClientSettings`); from the menu, the first start takes those of the player's own games. Thirteen switches that change the
+campaign are the server's, and any player may change them. Two of them, real-time sneaking and the forced turn mode, have
+stock's keys as well (Ctrl+Shift+X and Ctrl+T, see "Squad orders"); keys and options show and switch the same thing. Stock's own
+auto save, the automatic fast mode and the shipments cheat stay as the server has them, and a box says so. The 1.13 features
+button is off, because a campaign keeps the features it started with.
+
+Tests: `coop_saves` (every page and order there and back, cut and wrong bytes, the vote, names, chat, the archive with real
+files), `coop_lobby` (addresses, the commands against the programs' own parsers, the server's log, the stop file, a player's
+options over two evenings), `native_coop_saves` (the server's answers, and whose each option is), `dedicated_campaign_boot` (an older save becomes the newest one, and is resumed),
+`full_engine_coop_client_options`, `state_registry` through `ja2_headless`. Not yet tried on the installed game.
+
+Known limits: a new campaign's settings other than the difficulty come from the last new game of the host's own; the names of the
+players are not kept over a restart of the server, their games send them again; the host's computer must stay awake.
 
 ## Stock's battle menus in a sector
 

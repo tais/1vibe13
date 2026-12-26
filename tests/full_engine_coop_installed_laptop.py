@@ -4,7 +4,8 @@
 After the starter victory at A9 one player opens stock's laptop with the
 Laptop button under the map.
 1. Every page is opened: finances, personnel, history, files, mail and the
-   sites A.I.M., M.E.R.C., Bobby Ray, I.M.P., florist, funeral, insurance.
+   sites A.I.M., M.E.R.C., Bobby Ray, I.M.P., florist, funeral, insurance,
+   campaign history, merc comparison, military company and intel market.
 2. On every page everything that a click presses is pressed once, each time
    from the freshly opened page. A question box is answered with No. After
    every press the client's copy of the campaign must be the server's, byte
@@ -42,7 +43,12 @@ BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR, BOBBY_R_MISC, BOBBY_R_USED, 
 CHAR_PROFILE = 31
 FLORIST, FLORIST_GALLERY, FLORIST_ORDERFORM, FLORIST_CARDS = 33, 34, 35, 36
 INSURANCE, INSURANCE_INFO, INSURANCE_CONTRACT, INSURANCE_COMMENTS, FUNERAL, SIRTECH, BROKEN_LINK = range(37, 44)
+HISTORY_SUMMARY, HISTORY_IMPORTANT, HISTORY_NEWS, HISTORY_ABOUT = range(44, 48)
+COMPARE, COMPARE_MATRIX, COMPARE_ANALYZE, COMPARE_CUSTOMERS = range(48, 52)
+COMPANY, COMPANY_CONTRACT = 55, 56
+INTEL_BUY, INTEL_SELL, INTEL_ABOUT = 59, 60, 61
 SITE_AIM, SITE_BOBBY_R, SITE_IMP, SITE_MERC, SITE_FUNERAL, SITE_FLORIST, SITE_INSURANCE = range(7)
+SITE_HISTORY, SITE_COMPARE, SITE_WHO, SITE_COMPANY, SITE_ROSTER, SITE_INTEL = range(10, 16)
 # The pages: how to get there (a site's bookmark, or none for the laptop's own programs), the page, its index.
 PAGES = (
     [(None, mode, 0) for mode in (FINANCES, PERSONNEL, HISTORY, FILES, EMAIL)] +
@@ -53,7 +59,11 @@ PAGES = (
     [(SITE_IMP, CHAR_PROFILE, page) for page in (0, 1, 12)] +
     [(SITE_FLORIST, mode, 0) for mode in (FLORIST, FLORIST_GALLERY, FLORIST_ORDERFORM, FLORIST_CARDS)] +
     [(SITE_INSURANCE, mode, 0) for mode in (INSURANCE, INSURANCE_INFO, INSURANCE_CONTRACT, INSURANCE_COMMENTS)] +
-    [(SITE_FUNERAL, FUNERAL, 0)])
+    [(SITE_FUNERAL, FUNERAL, 0)] +
+    [(SITE_HISTORY, mode, 0) for mode in (HISTORY_SUMMARY, HISTORY_IMPORTANT, HISTORY_NEWS, HISTORY_ABOUT)] +
+    [(SITE_COMPARE, mode, 0) for mode in (COMPARE, COMPARE_MATRIX, COMPARE_ANALYZE, COMPARE_CUSTOMERS)] +
+    [(SITE_COMPANY, mode, 0) for mode in (COMPANY, COMPANY_CONTRACT)] +
+    [(SITE_INTEL, mode, 0) for mode in (INTEL_BUY, INTEL_SELL, INTEL_ABOUT)])
 # Pages stock itself shows only sometimes: M.E.R.C. and Bobby Ray open their
 # sites after some days, and M.E.R.C.'s files need an account.
 SOMETIMES = {MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES, BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR,

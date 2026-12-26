@@ -708,7 +708,7 @@ def run_smoke(arguments: argparse.Namespace, temporary_root: Path,
         run_roots["client-first"],
         environment,
     )
-    wait_for_marker(first_client, "[co-op client] no server at 127.0.0.1:",
+    wait_for_marker(first_client, "[co-op client] no server there yet",
                     arguments.phase_timeout_seconds)
     server = supervisor.start(
         "server-create",

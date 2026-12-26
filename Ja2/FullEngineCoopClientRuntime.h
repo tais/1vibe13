@@ -536,6 +536,8 @@ public:
 	std::uint64_t serverSilentMilliseconds() const noexcept;
 	bool retired() const noexcept;
 	bool selfRetirementPending() const noexcept;
+	// The player's own options, for the next evening (CoopClientSettings.h).
+	bool keepPlayerSettings() const noexcept;
 	bool failed() const noexcept;
 	FullEngineCoopClientRuntimeError error() const noexcept;
 	const CoopRuntimeFailureDiagnostic& failureDiagnostic() const noexcept;

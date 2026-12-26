@@ -32,13 +32,21 @@ class LaptopProbeTests(unittest.TestCase):
                             "MERC_FILES": probe.MERC_FILES, "BOBBY_R": probe.BOBBY_R, "BOBBY_R_MAILORDER": probe.BOBBY_R_MAILORDER,
                             "CHAR_PROFILE": probe.CHAR_PROFILE, "FLORIST": probe.FLORIST, "FLORIST_CARD_GALLERY": probe.FLORIST_CARDS,
                             "INSURANCE": probe.INSURANCE, "INSURANCE_COMMENTS": probe.INSURANCE_COMMENTS,
-                            "FUNERAL": probe.FUNERAL, "BROKEN_LINK": probe.BROKEN_LINK}.items():
+                            "FUNERAL": probe.FUNERAL, "BROKEN_LINK": probe.BROKEN_LINK,
+                            "CAMPAIGNHISTORY_SUMMARY": probe.HISTORY_SUMMARY, "CAMPAIGNHISTORY_ABOUTTUS": probe.HISTORY_ABOUT,
+                            "MERCCOMPARE_MAIN": probe.COMPARE, "MERCCOMPARE_CUSTOMERS": probe.COMPARE_CUSTOMERS,
+                            "PMC_MAIN": probe.COMPANY, "PMC_CONTRACT_MILITIA": probe.COMPANY_CONTRACT,
+                            "INTELMARKET_BUYINFO": probe.INTEL_BUY, "INTELMARKET_SELLINFO": probe.INTEL_SELL,
+                            "INTELMARKET_ABOUT": probe.INTEL_ABOUT}.items():
             self.assertEqual(modes.index(f"LAPTOP_MODE_{name}"), value, name)
 
     def test_the_sites_are_stocks_bookmarks(self):
         self.assertEqual(enumeration("Laptop/laptop.h", "AIM_BOOKMARK")[:7],
                          [f"{name}_BOOKMARK" for name in ("AIM", "BOBBYR", "IMP", "MERC", "FUNERAL", "FLORIST", "INSURANCE")])
         self.assertEqual(probe.SITE_INSURANCE, 6)
+        self.assertEqual(enumeration("Laptop/laptop.h", "AIM_BOOKMARK")[probe.SITE_HISTORY:probe.SITE_INTEL + 1],
+                         [f"{name}_BOOKMARK" for name in ("CAMPAIGNHISTORY", "MERCCOMPARE", "WHO", "PMC", "MILITIAROSTER",
+                                                          "INTELMARKET")])
 
     def test_the_buttons_are_named_as_in_the_english_game(self):
         text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8", errors="replace")

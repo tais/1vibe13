@@ -736,10 +736,19 @@ static void UnHideMessagesAt( UINT32 uiNow )
 	return;
 }
 
+static BOOLEAN gfPrivateScreenMsg = FALSE;
+
+void PrivateScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pString )
+{
+	gfPrivateScreenMsg = TRUE;
+	ScreenMsg( usColor, ubPriority, L"%s", pString );
+	gfPrivateScreenMsg = FALSE;
+}
+
 void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 {
 	extern BOOLEAN gfDedicatedServer;
-	if ( gfDedicatedServer )
+	if ( gfDedicatedServer && !gfPrivateScreenMsg )
 	{
 		va_list apTee;
 			va_start( apTee, pStringA );

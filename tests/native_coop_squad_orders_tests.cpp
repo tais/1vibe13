@@ -4,6 +4,7 @@
 #include "Animation Control.h"
 #include "CampaignPackage.h"
 #include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopPlayers.h"
 #include "DedicatedCoopSquadOrders.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedServerOptions.h"
@@ -41,6 +42,7 @@
 #include <Engine/Core/SimulationRandom.h>
 #include <Engine/Core/TimeSource.h>
 #include <Multiplayer/CoopBook.h>
+#include <Multiplayer/CoopPlayers.h>
 #include <Multiplayer/CoopSquadOrders.h>
 
 #include <algorithm>
@@ -409,7 +411,13 @@ int main()
 		order.bytes = bytes.bytes();
 		return RunDedicatedCoopPlayerPause(view, order).outcome;
 	};
+	CoopBookWriter name;
+	name.text(L"Anna", MaximumCoopPlayerNameUnits);
+	CoopBookOrder called;
+	called.bytes = name.bytes();
+	CHECK(RunDedicatedCoopPlayerName(view, called).outcome == CoopBookOutcome::Applied, "a player has a name");
 	CHECK(pause(true, 0) == CoopBookOutcome::Applied && DedicatedCoopPlayersPaused(), "a player pauses");
+	CHECK(DedicatedCoopPlayerPause().name() == L"Anna", "and the box has the name the others know them by");
 	const std::uint32_t serial = DedicatedCoopPlayerPause().serial();
 	CHECK(send() == CoopBookOutcome::Applied && sentTo(0) == target, "the order under way is not lost");
 	group.action = CoopGroupAction::Reload;
