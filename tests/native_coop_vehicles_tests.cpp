@@ -3,6 +3,7 @@
 // Real vehicles, squads, groups and routes; no rule of the vehicles is replaced. One case
 // is the car in a loaded sector. Each case runs in its own process.
 #include "DedicatedCoopVehicles.h"
+#include "DedicatedCoopCampaignGroups.h"
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopTravel.h"
@@ -63,6 +64,7 @@
 #include <vfs/Core/Location/vfs_directory_tree.h>
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -185,6 +187,11 @@ void CarOnTheMap(INT32 hummer, TacticalActor& body, TacticalActor& first, Tactic
 	CHECK(map.merc(itself) && !map.merc(itself)->mayTake && map.merc(one)->mayTake && !map.merc(two)->mayTake, "and who may take whom out of it");
 	map = Routes(viewOf(3));
 	CHECK(map.squad(car) && !map.squad(car)->mayOrder, "the car itself is nobody's: a player with nobody in it does not send it");
+	const auto groups = std::make_unique<CoopSession::CoopCampaignGroups>();
+	CHECK(!CaptureDedicatedCoopCampaignGroups(*groups), "the groups are known");
+	const auto people = DedicatedCoopSquadMembers(*groups, car);
+	CHECK(people.size() == 2 && std::count(people.begin(), people.end(), one) == 1 && std::count(people.begin(), people.end(), two) == 1 &&
+		DedicatedCoopSquadMembers(*groups, {}).empty(), "whoever asks for its people hears nothing of the car");
 	CoopSession::CoopRouteOrder route;
 	route.groups = {car}; route.from = {9, 1}; route.onTheRoad = true;
 	auto answer = Send(viewOf(3), route);

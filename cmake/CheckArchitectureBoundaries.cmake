@@ -23725,6 +23725,21 @@ foreach(group_mutation IN ITEMS "AddWaypoint" "RebuildWayPoints" "GroupArrivedAt
   endforeach()
 endforeach()
 
+# Every way to send a squad asks its people: a car is a member of its own group and nobody's
+# merc, and would let every player drive the other one's away.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRoutes.cpp" coop_squad_members_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_squad_obeys_source)
+require_ordered_fragments(coop_squad_members_source
+  "The people who say who may send a car lost the car's own body as an exception"
+  "std::vector<TacticalEntityId> DedicatedCoopSquadMembers("
+  "if (!member || !(member->status().flags() & SOLDIER_VEHICLE)) members.push_back(actor);"
+  "squad.mayOrder = DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, group.id));"
+  "if (!DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, id)))")
+require_ordered_fragments(coop_squad_obeys_source
+  "The travel order of the campaign actions lost the question whose squad it is"
+  "return DedicatedCoopSquadObeys(bookView(player), DedicatedCoopSquadMembers(campaignGroupsLedger.value(), squad));"
+  "accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group)")
+
 # Native travel preflight is separate from observation, authority and commit.
 # It may inspect native rules/costs but must not inherit GUI intent or start a
 # movement event while validating a candidate route.

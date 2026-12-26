@@ -415,7 +415,11 @@ void ServeCoopClientVehicles(const CoopClientVehicleWords& words) noexcept
 		const CoopHelicopter* const heli = Helicopter();
 		if (heli) TakeAirspace(*heli);
 		else OwnWords.clear();
-		if (Plot.follow(heli)) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+		if (Plot.follow(heli))
+		{
+			EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input);
+			Note(Words.unchanged);
+		}
 	}
 	catch (...) {}
 }

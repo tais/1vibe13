@@ -13961,8 +13961,8 @@ When somebody asks for pay, an escort or treatment, stock closes the talk panel 
 server said no for the players (10.2). Now both players see stock's box with stock's words, and the first answer counts.
 - **Asked:** recruits who want to be paid (both kinds), Conrad's lower salary, an escort, the hospital (paid and free),
   Angel's vest, and whether to spare Sergeant Krott, which the server used to answer with yes.
-- **Still declined by the server, with a line in the messages:** boxing, Dave's vehicle, Waldo's repairs and Daryl's
-  proposal. The lie to the queen still stops the run: her interrogation is a scene that co-op skips.
+- **Still declined by the server, with a line in the messages:** boxing and Daryl's proposal (Dave's vehicle and Waldo's
+  repairs are asked since "Vehicles and Skyrider"). The lie to the queen still stops the run: her interrogation is a scene that co-op skips.
 - **On the server** the native box stays open. Native frames, orders and saves wait, and the clock is paused, as for a
   surrender offer. An answer is the value stock's own button gives (`gMsgBox.bHandled`), so stock's callback does the
   rest in the next frame. The clock runs again only if it ran before.
@@ -14900,3 +14900,37 @@ Not done: a passenger's name shows the squad instead of the vehicle, the marks o
 places, and the mouse picks people by the box of their picture instead of its pixels.
 
 Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.
+
+## Vehicles and Skyrider
+
+The Hummer and the ice cream truck can be bought, boarded, driven, refuelled and sent over the map, and Skyrider flies. The
+chapter Vehicles of the shared book (`Multiplayer/CoopVehicles.h`) has one page, the same for all: every vehicle with who sits
+where, its fuel and state, the helicopter's flight, prices, refuelling places and dangerous airspace, and the question somebody
+has to answer. Its orders are the flight and the answer.
+
+**In a sector.** One tactical intent, `UseVehicle` (kind 45), gets a merc in, out, or to another seat; the server finds the way to
+the door and keeps the seat for the arrival. A driver's move and its price are those of the vehicle (`TacticalMoverFor`); a
+passenger goes nowhere. The client shows stock's wheel, its menu of seats, the exit in the rider's second hand and stock's
+cursors (`Ja2/CoopClientVehicleSeats.cpp`). A vehicle leaves over the edge with everybody in it and always by the road on the
+map; stairs are for people on foot. Riders get out when a battle is entered and drive off in the vehicle when it is left.
+
+**On the map.** Getting in is the Vehicle line of the assignment menu. A car is a group with a way of its own: it takes the orders
+of `CoopRoutes.h`, stands in the move box with its riders, and turns back on the road. The car itself is nobody's merc, so only
+a player with somebody in it sends it, and no player puts the other one's merc out. Skyrider has a plot of his own
+(`FullEngineCoopClientMapHelicopter.h`) with stock's box of figures; the server checks the whole way, the range to a refuelling
+place and why he does not fly. Where the landing zone lies under him, stock's box asks which was meant.
+
+**Questions.** Nothing on the server waits for a click. Whether passengers get out before he flies home, and Waldo's offer, go to
+both players; the first answer counts, and after five game minutes, or when nothing is left to decide, it is stock's "No".
+What Skyrider and Waldo say to everybody comes with the chapter Speech; what he answers to the player who plots, only that one
+hears.
+
+Faults of the game itself, repaired: a dead passenger saved everybody behind them when the vehicle was destroyed, whoever got out
+stood where the seat had been, and asking for the helicopter before there is one read outside the list. Left alone: Waldo's
+repair can push the account below zero, and stock's retreat over the map leaves an empty vehicle behind.
+
+Not done: the trunk, which needs the inventory on the map; ramming (Shift); stairs and exit tiles by car. Not tried on the
+installed game yet.
+
+Tests: `coop_vehicles`, `native_coop_vehicles` (six cases), `full_engine_coop_client_map_routes`, `coop_routes`,
+`native_coop_surrender` (the assignment menu), `dedicated_coop_tactical_host`.

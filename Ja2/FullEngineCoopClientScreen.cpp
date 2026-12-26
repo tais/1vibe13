@@ -9233,7 +9233,9 @@ UINT32 HandItemCursorIndex(bool useful) noexcept
 UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 {
 	using Cursor = FullEngineCoopClientCursor;
-	if (cursor == Cursor::MapFoot && CoopClientHelicopterPlotting()) return CURSOR_STRATEGIC_VEHICLE;
+	// SetUpCursorForStrategicMap.
+	if (cursor == Cursor::MapFoot && CoopClientHelicopterPlotting()) return CURSOR_CHOPPER;
+	if (cursor == Cursor::MapFoot && MapPlot.drives()) return CURSOR_STRATEGIC_VEHICLE;
 	if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Door || cursor == Cursor::Pickup ||
 		cursor == Cursor::PickupCombat || cursor == Cursor::ExitGrid)
 	{

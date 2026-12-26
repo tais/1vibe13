@@ -109,6 +109,7 @@ public:
 		if (squad == nullptr || !Routable(*groups, *squad)) return Answer::None;
 		cancel();
 		group_ = squad->id;
+		vehicle_ = squad->vehicle;
 		onTheRoad_ = squad->betweenSectors;
 		arrival_ = squad->arrivalMinutes;
 		way_[0] = {{squad->x, squad->y}, 0};
@@ -216,6 +217,8 @@ public:
 		return plotting() && sector.valid() && sector == lastClicked() && (pending_ || queued_.valid() || count_ > 1);
 	}
 	StrategicGroupId group() const noexcept { return group_; }
+	// The way is a car's: stock shows its own cursor for it.
+	bool drives() const noexcept { return plotting() && vehicle_; }
 	bool onTheRoad() const noexcept { return onTheRoad_; }
 	// The squad's own sector.
 	Sector from() const noexcept { return count_ ? way_[0].sector : Sector{}; }
@@ -274,7 +277,7 @@ private:
 	}
 
 	StrategicGroupId group_{};
-	bool onTheRoad_ = false, hadRoute_ = false, plotted_ = false, pending_ = false, shortened_ = false;
+	bool onTheRoad_ = false, vehicle_ = false, hadRoute_ = false, plotted_ = false, pending_ = false, shortened_ = false;
 	std::uint8_t clicks_ = 0;
 	std::uint32_t arrival_ = 0;
 	Sector next_{}, destination_{}, queued_{};

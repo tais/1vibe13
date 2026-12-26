@@ -1722,9 +1722,11 @@ void MapPlot()
 		car.members[car.groups[0].firstMember].assignment = 43;
 		CHECK(plot.start(&car, squad, true) == Answer::Started && plot.group() == squad,
 			"a vehicle with somebody in it takes a route as a squad does");
+		CHECK(plot.drives(), "under stock's cursor for a car");
 		car.members[car.groups[0].firstMember].assignment = 0;
 		plot.synchronize(&car, true);
-		CHECK(!plot.plotting(), "and the plot ends when everybody got out");
+		CHECK(!plot.plotting() && !plot.drives(), "and the plot ends when everybody got out");
+		CHECK(plot.start(&f.groups, squad, true) == Answer::Started && !plot.drives(), "a squad walks");
 		car.members[car.groups[0].firstMember].assignment = 43;
 		car.groups[0].transportationMask = 0x10;
 		CHECK(plot.start(&car, squad, true) == Answer::None, "Skyrider's helicopter is plotted apart");

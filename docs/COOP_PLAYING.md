@@ -220,12 +220,16 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |
+| Get into a vehicle | Click it: the merc walks there. A right-click asks for the seat, also later to change it |
+| Drive, get out | With the driver selected, click where to go. Click the picture in their second hand to get out |
 | Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
 | Back to the map, once the sector is won | M |
 
 | On the map | |
 |---|---|
 | Travel | Click the squad's sector, then the destination twice |
+| Get into a vehicle or the helicopter | The merc's assignment, then Vehicle; a squad gets them out again. In the sector's move box a car takes along who is in it |
+| Send Skyrider | Airspace on (A), click his helicopter, then the sectors one after the other, the last one twice. Either player may; the money is shared |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
 | Before a battle | The panel's buttons, or E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
@@ -241,11 +245,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
-- **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Travel:** A squad leaves a sector as a whole, and a vehicle with everybody in it.
+- **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
-- **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
-  Daryl's proposal, and a line in the messages says so.
+- **What people ask you:** the server says no for you to boxing and Daryl's proposal, and a line in the messages
+  says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

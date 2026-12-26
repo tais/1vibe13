@@ -2268,13 +2268,7 @@ struct DedicatedCoopRuntime::Impl
 	// A squad of another player's mercs alone waits for that player.
 	bool squadObeys(const CoopSession::PeerIdentity& player, StrategicGroupId squad) const
 	{
-		const auto& groups = campaignGroupsLedger.value();
-		std::vector<TacticalEntityId> members;
-		for (std::size_t i = 0; i < groups.groupCount; ++i)
-			if (groups.groups[i].id == squad)
-				for (std::size_t j = 0; j < groups.groups[i].memberCount; ++j)
-					members.push_back(groups.members[groups.groups[i].firstMember + j].actor);
-		return DedicatedCoopSquadObeys(bookView(player), members);
+		return DedicatedCoopSquadObeys(bookView(player), DedicatedCoopSquadMembers(campaignGroupsLedger.value(), squad));
 	}
 
 	bool handleCampaignActionRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message,

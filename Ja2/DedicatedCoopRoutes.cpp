@@ -35,18 +35,6 @@ using CoopSession::MakeCoopBookAnswer;
 namespace
 {
 // The people of a group. A car is a member of its own group too, but nobody's merc.
-std::vector<TacticalEntityId> MembersOf(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignGroup& group)
-{
-	std::vector<TacticalEntityId> members;
-	for (std::size_t i = 0; i < group.memberCount; ++i)
-	{
-		const TacticalEntityId actor = groups.members[group.firstMember + i].actor;
-		const TacticalActor* const member = ResolveJa2TacticalEntity(actor);
-		if (!member || !(member->status().flags() & SOLDIER_VEHICLE)) members.push_back(actor);
-	}
-	return members;
-}
-
 const CoopSession::CoopCampaignGroup* Find(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId id) noexcept
 {
 	for (std::size_t i = 0; i < groups.groupCount; ++i)
@@ -143,6 +131,19 @@ bool WalkedOut(const CoopSession::CoopRouteOrder& route, std::vector<DedicatedCo
 }
 }
 
+std::vector<TacticalEntityId> DedicatedCoopSquadMembers(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId squad)
+{
+	std::vector<TacticalEntityId> members;
+	const auto* const group = Find(groups, squad);
+	for (std::size_t i = 0; group && i < group->memberCount; ++i)
+	{
+		const TacticalEntityId actor = groups.members[group->firstMember + i].actor;
+		const TacticalActor* const member = ResolveJa2TacticalEntity(actor);
+		if (!member || !(member->status().flags() & SOLDIER_VEHICLE)) members.push_back(actor);
+	}
+	return members;
+}
+
 void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
 {
 	CoopSession::CoopCampaignGroups groups;
@@ -162,7 +163,7 @@ void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession
 			if (vehicle < 0 && (group.vehicle || group.transportationMask != FOOT)) continue;
 			CoopSession::CoopRouteSquad squad;
 			squad.group = group.id;
-			squad.mayOrder = DedicatedCoopSquadObeys(view, MembersOf(groups, group));
+			squad.mayOrder = DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, group.id));
 			squad.onTheRoad = group.betweenSectors;
 			ReadWay(*native, vehicle < 0 ? first->strategicPath().head() : pVehicleList[vehicle].pMercPath, squad);
 			value.squads.push_back(std::move(squad));
@@ -189,7 +190,7 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 		const auto* const group = Find(groups, id);
 		if (!group || group->z || group->x != route.from.x || group->y != route.from.y || group->betweenSectors != route.onTheRoad)
 			return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-		if (!DedicatedCoopSquadObeys(view, MembersOf(groups, *group)))
+		if (!DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, id)))
 			return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersSquad);
 	}
 	if (route.stops.empty() && !route.onTheRoad)
