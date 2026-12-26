@@ -7924,14 +7924,15 @@ require_ordered_fragments(coop_map_plot_source
   "if (sector == lastClicked())"
   "if (!confirms(sector)) return {};"
   "Click order = click(Answer::Send);"
-  "order.simple = !hadRoute_ && clicks_ == 1;"
-  "if (pending_) queued_ = sector;"
+  "order.simple = !hadRoute_ && !onTheRoad_ && clicks_ == 1;"
+  "if (pending_) queued_ = sector == destination_ ? Sector{} : sector;"
   "return {Answer::Plotted};")
 require_ordered_fragments(coop_map_plot_source
   "The map plot's right click must end the route on the squad's own sector, cut it off on a sector of it, and else only end the plot"
   "Click rightClick(Sector sector) noexcept"
   "if (sector == from())"
-  "const Click answer = click(Answer::Cleared);"
+  "answer.answer = Answer::Cancelled;"
+  "if (hadRoute_ || plotted_) answer = click(Answer::Cleared);"
   "if (way_[index].sector == sector)"
   "return click(Answer::Shortened);"
   "return {Answer::Cancelled};")
@@ -12064,24 +12065,28 @@ foreach(coop_militia_boxes_define IN ITEMS "SMALL_GREEN_BOX[ \t]+5" "SMALL_CYAN_
   endif()
 endforeach()
 # The Screen: Militia works only with the session's record; Militia on ends
-# a route plot and then puts up no note (stock's
+# a route plot and then puts up none of its own (stock's
 # CheckIfPlottingForCharacterWhileAirCraft); the note's words come from
-# stock's tables; every end of a plot ends it (AbortMovementPlottingMode):
-# the cancels, the right click's included, and a plot that can no longer go;
+# stock's tables; every end of a plot replaces it with stock's "destination
+# unchanged" (AbortMovementPlottingMode): the cancels, and a plot that can no
+# longer go;
 # Esc (before stock's menus take it), a release over the map and a filter
 # button's press end it too, unless a route waits for its confirming click;
 # without a plot, leaving the map ends it only as the map goes.
 require_ordered_fragments(coop_map_filters_screen_source
   "The Screen must enable Militia only with the session's record, take the note's words from stock's tables, and end it as stock does"
   "bool MapMilitiaKnown = false"
+  "void EndMapPlotWith(const wchar_t* note) noexcept"
+  "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "BeginFullEngineCoopClientMapNote(note, FullEngineCoopClientMessageClock())"
   "void CancelMapPlot() noexcept"
   "const bool plotting = MapPlot.plotting()"
   "MapPlot.cancel()"
-  "if (plotting) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "if (plotting) EndMapPlotWith(pMapPlotStrings[2])"
   "void SynchronizeMapPlot(const CoopSession::CoopCampaignGroups* groups, bool enabled) noexcept"
   "const bool plotting = MapPlot.plotting()"
   "MapPlot.synchronize(groups, enabled)"
-  "if (plotting && !MapPlot.plotting() && MapShown) EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Input)"
+  "if (plotting && !MapPlot.plotting() && MapShown) EndMapPlotWith(pMapPlotStrings[2])"
   "SynchronizeMapPlot(haveGroups ? &groups : nullptr, MapShown && MapPlotEnabled(runtime, *campaign))"
   "MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&"
   "layers.militia = MapFilters.on(FullEngineCoopClientMapFilter::Militia)"
@@ -12141,9 +12146,11 @@ require_ordered_fragments(coop_map_filters_screen_source
   "BeginFullEngineCoopClientMapNote(note, FullEngineCoopClientMessageClock())"
   "void HandleMapPlotRightClick(FullEngineCoopClientMapPlot::Sector sector) noexcept"
   "const auto click = MapPlot.rightClick(sector)"
+  "!SendFullEngineCoopClientMapRoute(click, MapPlotGroups))"
+  "EndMapPlotWith(pMapPlotStrings[2])"
   "EndMapPlotWith(pMapPlotStrings[click.answer == Answer::Cleared ? 3 : click.answer == Answer::Shortened ? 4 : 2])"
   "const auto click = MapPlot.rightClick(MapPlot.from())"
-  "EndMapPlotWith(pMapPlotStrings[3])")
+  "EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2])")
 string(REGEX MATCHALL "MapPlot\\.rightClick\\(" coop_campaign_map_plot_right_clicks "${coop_map_filters_screen_source}")
 list(LENGTH coop_campaign_map_plot_right_clicks coop_campaign_map_plot_right_click_count)
 if(NOT coop_campaign_map_plot_right_click_count EQUAL 2)
@@ -12171,6 +12178,7 @@ require_ordered_fragments(coop_map_filters_screen_source
   "The co-op Screen must give the map's boxes the records it knows, draw them, and let them take the events before the map does"
   "SynchronizeFullEngineCoopClientMapRoutes(boxes)"
   "if (TakeFullEngineCoopClientMapRoutesStart(start) &&"
+  "return FullEngineCoopClientMayTravel(squad);"
   "layers.routes = FullEngineCoopClientRoutesOnMap()"
   "!MapTravelRefusal.shown() && !FullEngineCoopClientMapRoutesBusy() &&"
   "SynchronizeFullEngineCoopClientMapRoutes({})"
@@ -12218,7 +12226,7 @@ foreach(coop_campaign_map_test_contract IN ITEMS
     "coop_campaign_map_filters_probe_source|def militia_boxes("
     "coop_campaign_map_filters_probe_source|if args.miss_militia"
     "coop_campaign_map_filters_probe_source|raise SmokeFailure(f\"the Militia button did not turn the filter on: {error}\")"
-    "coop_campaign_map_filters_probe_source|def plot_and_note_ended("
+    "coop_campaign_map_filters_probe_source|def plot_ended_unchanged("
     "coop_campaign_map_filters_probe_source|\"Esc ending the note first, the assignment menu still open\""
     "coop_campaign_map_filters_probe_source|def note_left_to_the_map("
     "coop_campaign_map_drassen_probe_source|line = map_lines(log_text(server)).get(militia[\"revision\"])"

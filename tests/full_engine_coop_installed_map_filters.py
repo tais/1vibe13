@@ -21,19 +21,19 @@ layout. The filters are each player's own view:
    then, in airspace, a click on the bullseye and one on a free sector next to
    it move the landing zone, both players read stock's line about it, and a
    second pair of clicks moves it back;
-6. with Teams off (stock's T key), a click on A9 starts the squad's route and
-   turns Teams on, as stock's map click does; a right click cancels the plot;
+6. with Teams off (stock's T key), the move box of A9 starts the squad's route
+   and turns Teams on, as stock's map click does; a right click cancels the plot;
 7. (M1b) in the fresh campaign nobody has militia: client A's press on the
    Militia button turns Militia on and Teams off, draws no militia box and
    puts up stock's no-militia note in the middle of the map; Esc ends it
    (Militia stays on) and client B shows neither; Z turns Militia off and on
    again, the note comes back and goes after stock's 5,350 ms; T turns Teams
    on and Militia off;
-8. (M1b) Militia on during a route plot ends the plot and puts up no note
-   (stock's CheckIfPlottingForCharacterWhileAirCraft), plotting or waiting
-   for the confirming click; the click that would have confirmed sends no
-   travel order;
-9. (M1b) every end of a plot ends the note, as stock's
+8. (M1b) Militia on during a route plot ends the plot: stock's "Destination
+   unchanged." stands there and no note about militia (stock's
+   CheckIfPlottingForCharacterWhileAirCraft), plotting or waiting for the
+   confirming click; the click that would have confirmed sends no travel order;
+9. (M1b) every end of a plot puts that message in the note's place, as stock's
    AbortMovementPlottingMode does: with the note up, a merc's destination in
    the team list starts the squad's plot and leaves the note (stock's
    TeamListDestinationRegionBtnCallBack), then Space (a time key, stock's
@@ -53,7 +53,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import query, wait_shared
+from full_engine_coop_installed_campaign import query, start_plot, wait_shared
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_assign_menu import NONE as NO_BOX
 from full_engine_coop_installed_drassen_leg import A9, STRATEGIC, Leg
@@ -80,6 +80,8 @@ SQUAD_BOXES = 4
 # otherwise (i18n/_EnglishText.cpp:4758 and 6313; two spaces after "militia.").
 TRAINING_LINE = "Militia will not appear until they have finished training."
 NO_MILITIA_LINE = "You have no militia.  You need to train town residents in order to have a town militia."
+# Stock's words when a plot ends without a new route (pMapPlotStrings[2]).
+UNCHANGED_LINE = "Destination unchanged."
 # Stock's time for a map message: 1000 ms and 50 ms per character (CalcUIMessageDuration).
 NO_MILITIA_SECONDS = (1000 + 50 * len(NO_MILITIA_LINE)) / 1000
 # A sector next to the squad's for a plot's destination (as the map travel probe's detour).
@@ -178,9 +180,9 @@ def landing_at(sector, note, drawn):
     return check
 
 
-def plot_and_note_ended(value):
-    """No plot, and the note gone through an input (stock's abort cancelling the message)."""
-    return not value["plotting"] and militia_note(value, None) and value["militia"]["note"]["ended"] == "input"
+def plot_ended_unchanged(value):
+    """No plot, and stock's word on it in the place of any other note (stock's abort)."""
+    return not value["plotting"] and militia_note(value, UNCHANGED_LINE)
 
 
 def note_left_to_the_map(value):
@@ -334,19 +336,19 @@ def main(argv=None):
                                "mine_texts": mines["country"]["drawn"]["mine_texts"],
                                "items_drawn": items["country"]["drawn"]["items"], "box": box, "landing_moved_to": landing}
 
-        # 6. With Teams off, a click on A9 starts the squad's route and turns
+        # 6. With Teams off, the move box of A9 starts the squad's route and turns
         # Teams on (stock's map click); a right click cancels the plot.
         map_key(a, guard, deadline, "T")
         wait_map(a, guard, deadline, A9, shows(state(teams=False), 0), "T: Teams off")
         squad = centre(a, guard, deadline, A9)
-        click(a, guard, deadline, *squad, "LEFT")
+        start_plot(a, A9, None, deadline, guard)
         plotting = wait_map(a, guard, deadline, A9,
                             lambda value: value["plotting"] and value["from"] == A9 and
                             shows(state(), SQUAD_BOXES)(value),
-                            "a click on A9 plots the squad's route and turns Teams on")
+                            "A9's move box plots the squad's route and turns Teams on")
         evidence["plot_turned_teams_on"] = {"group": plotting["group"], "boxes": plotting["drawn_boxes"]}
         click(a, guard, deadline, *squad, "RIGHT")
-        wait_map(a, guard, deadline, A9, lambda value: not value["plotting"], "the plot cancelled")
+        wait_map(a, guard, deadline, A9, plot_ended_unchanged, "the plot cancelled")
 
         # 7. (M1b) Militia in a campaign without militia. No pauses: the note
         # lasts 5,350 ms. Client A's press on the Militia button: Militia on,
@@ -398,36 +400,32 @@ def main(argv=None):
         map_key(a, guard, deadline, "T")
         wait_map(a, guard, deadline, A9, shows(state(), SQUAD_BOXES), "T: Teams on, Militia off")
 
-        # 8. (M1b) Militia on ends a route plot and puts up no note, plotting
+        # 8. (M1b) Militia on ends a route plot and says only that, plotting
         # or confirming; the would-be confirming click sends nothing.
         before = query(a, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
         earlier = (before["action_result"] or {}).get("request_id", 0)
         target = centre(a, guard, deadline, PLOT_TO)
         aborted = {}
         for confirming in (False, True):
-            click(a, guard, deadline, *squad, "LEFT")
-            wait_map(a, guard, deadline, A9, lambda value: value["plotting"] and value["from"] == A9,
-                     "the squad's route plot started")
+            start_plot(a, A9, None, deadline, guard)
             if confirming:
                 click(a, guard, deadline, *target, "LEFT")
                 wait_map(a, guard, deadline, A9, lambda value: value["confirming"] and value["destination"] == PLOT_TO,
                          "the route waiting for its confirming click")
             map_key(a, guard, deadline, "Z")
-            # No note began: the last one's end stays the timeout above.
             ended = wait_map(a, guard, deadline, A9,
-                             lambda value: not value["plotting"] and not value["confirming"] and
+                             lambda value: plot_ended_unchanged(value) and not value["confirming"] and
                              not value["drawn_route"] and not value["prompt"]["shown"] and
-                             shows(state(teams=False, militia=True), 0)(value) and militia_note(value, None) and
-                             value["militia"]["note"]["ended"] == "timeout",
-                             f"Militia on ending the plot{' while confirming' if confirming else ''} with no note",
-                             within=3)
+                             shows(state(teams=False, militia=True), 0)(value),
+                             f"Militia on ending the plot{' while confirming' if confirming else ''}, the destination "
+                             f"unchanged", within=3)
             if confirming:
                 click(a, guard, deadline, *target, "LEFT")
                 time.sleep(1.5)
                 wait_map(a, guard, deadline, A9, lambda value: not value["plotting"] and militia_note(value, None),
                          "the would-be confirming click starting nothing")
             aborted["confirming" if confirming else "plotting"] = {"plotting": ended["plotting"],
-                                                                   "note": ended["militia"]["note"]["shown"]}
+                                                                   "note": ended["militia"]["note"]["text"]}
             map_key(a, guard, deadline, "T")
             wait_map(a, guard, deadline, A9, shows(state(), SQUAD_BOXES), "T: Teams on, Militia off")
         after = query(a, "CAMPAIGN_UI", "campaign_ui", deadline, guard)
@@ -435,7 +433,7 @@ def main(argv=None):
             raise SmokeFailure(f"a travel order was sent after Militia ended the plot: {after['action_result']}")
         evidence["plot_ended_by_militia"] = aborted
 
-        # 9. (M1b) Every end of a plot ends the note (AbortMovementPlottingMode).
+        # 9. (M1b) Every end of a plot takes the note's place (AbortMovementPlottingMode).
         # With the note up, the team list's destination starts the squad's plot
         # and leaves the note (TeamListDestinationRegionBtnCallBack; Teams on,
         # Militia off). The note lasts 5,350 ms: each round takes well under it.
@@ -464,15 +462,15 @@ def main(argv=None):
         note_up("before Space")
         plot_from_list("before Space")
         map_key(a, guard, deadline, "SPACE")
-        endings["space"] = wait_map(a, guard, deadline, A9, plot_and_note_ended,
-                                    "Space ending the plot and the note", within=3)["militia"]["note"]["ended"]
+        endings["space"] = wait_map(a, guard, deadline, A9, plot_ended_unchanged,
+                                    "Space ending the plot and the note", within=3)["militia"]["note"]["text"]
         # A right click off the map ends the plot, and with it the note.
         note_up("before the right click")
         plot_from_list("before the right click")
         click(a, guard, deadline, *off_map, "RIGHT")
-        endings["right_click"] = wait_map(a, guard, deadline, A9, plot_and_note_ended,
+        endings["right_click"] = wait_map(a, guard, deadline, A9, plot_ended_unchanged,
                                           "a right click off the map ending the plot and the note",
-                                          within=3)["militia"]["note"]["ended"]
+                                          within=3)["militia"]["note"]["text"]
         # Stock's Esc chain takes the message before the assignment menu.
         note_up("before the assignment menu")
         click(a, guard, deadline, *assignment, "LEFT")
@@ -505,12 +503,13 @@ def main(argv=None):
               f"hatched, {SQUAD_BOXES} boxes, {labels} town names); client A's Teams button and T key hid the "
               f"squad boxes while client B's stayed; W hid and showed the town names; M, Items and A "
               f"showed the mines, the items and the airspace; a right click opened A9's information box; the landing "
-              f"zone went to {landing} and back, with stock's line for both players; a click on A9 with Teams off plotted and turned Teams on; the Militia "
+              f"zone went to {landing} and back, with stock's line for both players; "
+              f"A9's move box with Teams off plotted and turned Teams on; the Militia "
               f"button put up stock's no-militia note (Esc ended it, client B showed none), Z brought it back "
               f"and it went after {hidden_after} s (stock: {NO_MILITIA_SECONDS} s); Militia on ended a plot, "
-              f"plotting and confirming, with no note and no travel order; Space and a right click off the map "
-              f"each ended a plot and the note, Esc ended the note before the assignment menu, and the Tactical "
-              f"button left the note to the map's going ({endings['tactical']}).", flush=True)
+              f"plotting and confirming, with stock's 'Destination unchanged.' and no travel order; Space and a "
+              f"right click off the map each ended a plot with the same words, Esc ended the note before the "
+              f"assignment menu, and the Tactical button left the note to the map's going ({endings['tactical']}).", flush=True)
         return 0
     except Exception as error:
         evidence["failure"] = str(error)
