@@ -1,5 +1,6 @@
 #include "CoopClientSquadOrders.h"
 
+#include "CoopClientAtmosphere.h"
 #include "CoopClientBook.h"
 #include "CoopClientSquadGroup.h"
 #include "FullEngineCoopClientHoverPolicy.h"
@@ -286,6 +287,9 @@ void PickBand(const CoopClientSquadView& view, bool keep)
 	}
 	if (found.empty()) return;
 	const TacticalEntityId first = found.front();
+	for (const TacticalEntityId& merc : found)
+		if (const TacticalActorSnapshot* const picked = view.snapshot->find(merc); picked && picked->life >= StandingLife)
+			SayCoopClientHere(picked->profile, picked->presentation.bodyType, picked->grid);
 	if (keep && OwnMerc(view, view.selected)) found.push_back(view.selected);
 	group.pick(found, keep);
 	if (std::find(found.begin(), found.end(), view.selected) == found.end() && hands.select) (void)hands.select(first);

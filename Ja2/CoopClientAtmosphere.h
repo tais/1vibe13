@@ -64,6 +64,8 @@ void PlayCoopClientClick() noexcept;
 void CoopClientMapGlow(std::int32_t cell) noexcept;
 // The merc's "OK" to an order in the sector.
 void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept;
+// "Here" of a merc picked with the rubber band, a little quieter than one picked alone.
+void SayCoopClientHere(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept;
 // On the map one of the squad answers.
 void SayCoopClientOkOnMap(const std::uint16_t* profiles, std::size_t count) noexcept;
 

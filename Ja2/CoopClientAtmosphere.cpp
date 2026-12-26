@@ -445,7 +445,7 @@ void ServiceRain(const AtmosphereState& state, bool sector, std::uint64_t now) n
 
 // Stock's battle sound (TacticalActorBattleSounds) for the two words that answer the
 // player. The client's mercs are pictures of the server's: who spoke last is kept here.
-void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool attention) noexcept
+void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool attention, UINT32 loud = HIGHVOLUME) noexcept
 {
 	AtmosphereState& state = State();
 	if (bodyType == ROBOTNOWEAPON)
@@ -506,7 +506,7 @@ void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool a
 	SOUNDPARMS parameters;
 	std::memset(&parameters, 0xff, sizeof(parameters));
 	parameters.uiSpeed = RATE_11025;
-	parameters.uiVolume = CalculateSpeechVolume(HIGHVOLUME);
+	parameters.uiVolume = CalculateSpeechVolume(loud);
 	parameters.uiLoop = 1;
 	parameters.uiPan = grid < 0 ? MIDDLEPAN : SoundDir(grid);
 	parameters.uiPriority = GROUP_PLAYER;
@@ -738,6 +738,11 @@ void CoopClientMapGlow(std::int32_t cell) noexcept
 void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept
 {
 	Say(profile, bodyType, grid, false);
+}
+
+void SayCoopClientHere(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept
+{
+	if (!gGameSettings.fOptions[TOPTION_MUTE_CONFIRMATIONS]) Say(profile, bodyType, grid, true, MIDVOLUME);
 }
 
 void SayCoopClientOkOnMap(const std::uint16_t* profiles, std::size_t count) noexcept
