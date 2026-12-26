@@ -12,6 +12,7 @@
 #include "DedicatedCoopAssignments.h"
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopSkills.h"
+#include "DedicatedCoopItemGestures.h"
 #include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopSpeech.h"
@@ -76,6 +77,13 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopItemOrder::Put, &PutDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Tidy, &TidyDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Hand, &HandDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Use, &UseDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Key, &PressDedicatedCoopItemKey},
+		{CoopSession::CoopItemOrder::Pack, &HandleDedicatedCoopPacks},
+		{CoopSession::CoopItemOrder::Sector, &ArrangeDedicatedCoopSectorItems},
 	};
 	return rows;
 }
