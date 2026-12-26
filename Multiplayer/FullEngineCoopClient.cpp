@@ -262,6 +262,7 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveServerHello(
 		configuration_.contentManifestSha256;
 	request.peerIdentity = peerIdentity_;
 	request.reconnectToken = reconnectToken_;
+	request.playerKey = configuration_.playerKey;
 	AdmissionRequestBytes encoded{};
 	if (!EncodeAdmissionRequest(request, encoded))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
@@ -279,6 +280,19 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 {
 	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_)
 		return FullEngineCoopClientResult::InvalidState;
+	if (seated())
+	{
+		// Another computer with this folder took the seat. Coming back would only
+		// take it from them again, so this is final.
+		AdmissionResponse words;
+		if (bytes == nullptr || DecodeAdmissionResponse(bytes, size, words) != DecodeResult::Ok ||
+			words.rejectReason != AdmissionRejectReason::PlaysFromElsewhere ||
+			words.sessionEpoch != sessionEpoch_ || words.peerIdentity != peerIdentity_)
+			return FullEngineCoopClientResult::InvalidState;
+		const auto result = fail(FullEngineCoopClientResult::AdmissionRejected);
+		lastAdmissionRejectReason_ = words.rejectReason;
+		return result;
+	}
 	if (state_ != FullEngineCoopClientState::Admission)
 		return FullEngineCoopClientResult::InvalidState;
 	if (bytes == nullptr || size > configuration_.maximumInboundWireBytes)
@@ -325,6 +339,7 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 				configuration_.contentManifestSha256;
 			abandonment.peerIdentity = peerIdentity_;
 			abandonment.reconnectToken = reconnectToken_;
+			abandonment.playerKey = configuration_.playerKey;
 			AdmissionCredentialAbandonBytes encoded{};
 			if (!EncodeAdmissionCredentialAbandon(abandonment, encoded))
 				return fail(FullEngineCoopClientResult::InvalidMessage);
@@ -340,13 +355,18 @@ FullEngineCoopClientResult FullEngineCoopClient::receiveAdmissionResponse(
 
 	if (credentialAbandonPending_)
 	{
+		// Without a key a fresh seat is a new identity; with one it is still
+		// this player, under a new credential.
 		if (!hasReconnectCredential() ||
-			response.peerIdentity == peerIdentity_ ||
+			(response.peerIdentity == peerIdentity_ &&
+				IsZero(configuration_.playerKey)) ||
 			response.reconnectToken == reconnectToken_)
 			return fail(FullEngineCoopClientResult::InvalidMessage);
 	}
 	else if (reconnect && (response.peerIdentity != peerIdentity_ ||
-		response.reconnectToken != reconnectToken_))
+		// The key may have brought this player in under a new credential.
+		(response.reconnectToken != reconnectToken_ &&
+			IsZero(configuration_.playerKey))))
 		return fail(FullEngineCoopClientResult::InvalidMessage);
 
 	AdmissionAck acknowledgement;

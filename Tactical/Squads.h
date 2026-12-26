@@ -82,6 +82,10 @@ BOOLEAN AddCharacterToAnySquad( TacticalActor *pCharacter );
 // remove character from squads
 BOOLEAN RemoveCharacterFromSquads( TacticalActor *pCharacter );
 
+// the same for somebody who may be on no squad: a patient, say, has a group of
+// their own, which would stay behind in the sector with them in it
+void RemoveCharacterFromSquadOrOwnGroup( TacticalActor *pCharacter );
+
 // remove character from a squad
 BOOLEAN RemoveCharacterFromASquad( TacticalActor *pCharacter, INT8 bSquadValue );
 

@@ -5,6 +5,7 @@
 #include "TacticalActorMobility.h"
 	#include "sgp.h"
 	#include "SoldierRepository.h"
+	#include "BattleEventObserver.h"
 	#include "TacticalActor.h"
 	#include "TacticalActorQuoteFlags.h"
 	#include "TacticalActorStateFlags.h"
@@ -1604,7 +1605,11 @@ void AddSoldierToSectorGridNo( TacticalActor *pSoldier, INT32 sGridNo, UINT8 ubD
 			gfIgnoreScrolling = FALSE;
 			INT16 sNewCenterWorldX, sNewCenterWorldY;
 			ConvertGridNoToCenterCellXY( sGridNo, &sNewCenterWorldX, &sNewCenterWorldY );
-		
+
+			if ( gpBattleEventObserver != NULL )
+			{
+				gpBattleEventObserver->cameraToPlace( sGridNo, FALSE );
+			}
 			SetRenderCenter( sNewCenterWorldX, sNewCenterWorldY );
 			gfIgnoreScrolling = TRUE;
 			

@@ -4,6 +4,7 @@
 #include "Handle Items.h"
 #include "Items.h"
 #include "Overhead.h"
+#include "Points.h"
 #include "Simulation Commands.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
@@ -78,6 +79,44 @@ bool CaptureOrdinarySlotMetrics(const OBJECTTYPE& object,
 	if (total > (std::numeric_limits<std::uint32_t>::max)()) return false;
 	slot.resourceTotal = static_cast<std::uint32_t>(total);
 	return true;
+}
+
+std::uint16_t StatusOf(const OBJECTTYPE& object, const StackedObjectData& one) noexcept
+{
+	return Item[object.usItem].usItemClass == IC_AMMO ? one.data.ubShotsLeft :
+		static_cast<std::uint16_t>(one.data.objectStatus);
+}
+
+// Every object of a stack, and what is attached to each, for stock's stack popup
+// and item box. The object's own fingerprint covers both, so they need no other
+// revision. What a vest or pack holds is not told; its pouches do not come off.
+void CaptureSlotDetails(const OBJECTTYPE& object, std::uint8_t slot,
+	CoopSession::CoopOwnerInventorySnapshot& candidate)
+{
+	using namespace CoopSession;
+	const std::size_t count = object.ubNumberOfObjects;
+	if (count > 1 && candidate.stackObjects.size() + count <= MaximumCoopStackObjects)
+	{
+		std::uint8_t number = 0;
+		for (const StackedObjectData& one : object.objectStack)
+			candidate.stackObjects.push_back({slot, number++, StatusOf(object, one)});
+	}
+	if (Item[object.usItem].usItemClass == IC_LBEGEAR) return;
+	std::uint8_t number = 0;
+	for (const StackedObjectData& one : object.objectStack)
+	{
+		std::size_t place = 0;
+		for (const OBJECTTYPE& attached : one.attachments)
+		{
+			if (place > UINT8_MAX) break;
+			if (attached.exists() && attached.usItem != NOTHING && attached.usItem < MAXITEMS &&
+				!attached.objectStack.empty() && candidate.attachments.size() < MaximumCoopAttachments)
+				candidate.attachments.push_back({slot, number, static_cast<std::uint8_t>(place), attached.usItem,
+					StatusOf(attached, attached.objectStack.front())});
+			++place;
+		}
+		++number;
+	}
 }
 
 // Stock's height of an item pool in pixels, as the nearest quarter of a wall
@@ -171,6 +210,7 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 					CoopGroundItemSummary ground;
 					ground.id = id;
 					ground.reach = reach;
+					ground.knownTrapped = proof.knownTrapped;
 					ground.summary.item = item->object.usItem;
 					ground.summary.count = item->object.ubNumberOfObjects;
 					ground.summary.firstCondition = item->object.objectStack.front().data.objectStatus;
@@ -193,6 +233,7 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 			Mix(fingerprint, item.first.id.incarnation);
 			Mix(fingerprint, item.second);
 			Mix(fingerprint, static_cast<std::uint8_t>(item.first.reach));
+			Mix(fingerprint, item.first.knownTrapped);
 			candidate.groundItems.push_back(item.first);
 		}
 	}
@@ -201,6 +242,25 @@ bool CaptureGroundItems(TacticalEntityId actor, const TacticalActor& native,
 	Mix(fingerprint, candidate.groundItemsTruncated);
 	Mix(fingerprint, candidate.groundItems.size());
 	return true;
+}
+
+// The flagged mines the merc can work on without a step: a flag stands on
+// something nobody walks onto, so from beside it. One that nobody has found, or
+// whose flag the players took away, is none.
+void CaptureMinesInReach(const TacticalActor& native, CoopSession::CoopOwnerInventorySnapshot& candidate) noexcept
+{
+	using namespace CoopSession;
+	if (candidate.groundGrid < 0 || candidate.groundLevel != 0) return;
+	for (const CoopGroundReach reach : {CoopGroundReach::OwnTile, CoopGroundReach::North, CoopGroundReach::East,
+		CoopGroundReach::South, CoopGroundReach::West})
+	{
+		const auto tile = CoopGroundReachGrid(candidate.groundGrid, reach, static_cast<std::uint16_t>(WORLD_COLS),
+			static_cast<std::uint16_t>(WORLD_ROWS));
+		if (tile >= 0 && BlueFlagStandsOn(tile) &&
+			FindWorldItemForBombInGridNo(tile, static_cast<INT8>(candidate.groundLevel)) >= 0 &&
+			ItemPoolWithinReach(const_cast<TacticalActor*>(&native), tile))
+			candidate.minesInReach = static_cast<std::uint8_t>(candidate.minesInReach | (1u << static_cast<unsigned>(reach)));
+	}
 }
 
 // What the map shows around the merc. It is no part of the revision: an order
@@ -359,6 +419,7 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 					: CoopInventorySlotSupport::UnsupportedComplex;
 				if (objectState != 0 && !CaptureOrdinarySlotMetrics(object, slot))
 					return refuse("pocket status");
+				if (objectState != 0) CaptureSlotDetails(object, static_cast<std::uint8_t>(index), candidate);
 			}
 			else if (objectState == 0) return refuse("empty pocket"); // Never advertise malformed native storage as an empty slot.
 			Mix(fingerprint, index);
@@ -371,9 +432,14 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			Mix(fingerprint, objectState);
 			candidate.slots.push_back(slot);
 		}
-		if (!IsValidCoopInventorySlots(candidate.slots)) return refuse("pockets");
+		if (!IsValidCoopInventorySlots(candidate.slots) || !IsValidCoopInventoryDetails(candidate)) return refuse("pockets");
 		if (!CaptureGroundItems(actor, *native, candidate, fingerprint)) return refuse("items on the tile");
 		if (!CaptureNearbyLoot(actor, candidate)) return refuse("items nearby");
+		candidate.disarmPoints = static_cast<std::uint8_t>(std::clamp<int>(
+			GetAPsToDisarmMine(const_cast<TacticalActor*>(native)), 0, UINT8_MAX));
+		CaptureMinesInReach(*native, candidate);
+		Mix(fingerprint, candidate.disarmPoints);
+		Mix(fingerprint, candidate.minesInReach);
 		if (!IsValidCoopGroundItems(candidate)) return refuse("ground list");
 		if (worldGeneration_ != worldGeneration)
 		{
@@ -386,7 +452,8 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 			entry.usesNewInventory == candidate.usesNewInventory && entry.slots == candidate.slots &&
 			entry.groundGrid == candidate.groundGrid && entry.groundLevel == candidate.groundLevel &&
 			entry.groundItemsTruncated == candidate.groundItemsTruncated &&
-			entry.groundItems == candidate.groundItems;
+			entry.groundItems == candidate.groundItems &&
+			entry.disarmPoints == candidate.disarmPoints && entry.minesInReach == candidate.minesInReach;
 		if (!unchanged && sameIdentity && entry.revision ==
 			(std::numeric_limits<std::uint64_t>::max)()) return refuse("revision");
 		candidate.inventoryRevision = !sameIdentity ? 1 :
@@ -403,6 +470,8 @@ bool Ja2CoopInventoryAuthority::capture(TacticalEntityId actor,
 		entry.groundLevel = candidate.groundLevel;
 		entry.groundItemsTruncated = candidate.groundItemsTruncated;
 		entry.groundItems = std::move(candidate.groundItems);
+		entry.disarmPoints = candidate.disarmPoints;
+		entry.minesInReach = candidate.minesInReach;
 		output = std::move(copied);
 		return true;
 	}

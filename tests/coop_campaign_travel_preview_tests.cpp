@@ -143,6 +143,25 @@ void RouteRules()
 	}
 	back.sectorCount = 10;
 	CHECK(!ValidCoopCampaignTravelPreviewResult(back), "never twice through a sector");
+	// A squad on the road from A9 to A10 is sent back: it turns round in A10.
+	auto turned = Planned();
+	turned.request.destinationX = 9; turned.request.destinationY = 1;
+	turned.sectors = {}; turned.sectorCount = 3;
+	turned.sectors[0] = {9, 1, 0}; turned.sectors[1] = {10, 1, 25}; turned.sectors[2] = {9, 1, 90};
+	turned.totalMinutes = 115;
+	CoopCampaignTravelPreviewResultBytes turnedBytes{};
+	CoopCampaignTravelPreviewResult turnedDecoded;
+	CHECK(ValidCoopCampaignTravelPreviewResult(turned) && EncodeCoopCampaignTravelPreviewResult(turned, turnedBytes) &&
+		DecodeCoopCampaignTravelPreviewResult(turnedBytes.data(), turnedBytes.size(), turnedDecoded) &&
+		SameResult(turnedDecoded, turned), "a squad on the road may turn round and go home");
+	auto through = turned;
+	through.request.destinationX = 8; through.sectorCount = 4;
+	through.sectors[3] = {8, 1, 90}; through.totalMinutes = 205;
+	CHECK(ValidCoopCampaignTravelPreviewResult(through), "or back through the sector it left");
+	auto circle = turned;
+	circle.sectorCount = 5;
+	circle.sectors[3] = {8, 1, 90}; circle.sectors[4] = {9, 1, 90}; circle.totalMinutes = 295;
+	CHECK(!ValidCoopCampaignTravelPreviewResult(circle), "but not through it a third time");
 	auto instant = Planned(); instant.totalMinutes -= instant.sectors[4].minutesFromPrevious;
 	instant.sectors[4].minutesFromPrevious = 0;
 	CHECK(!ValidCoopCampaignTravelPreviewResult(instant), "every leg takes time");
@@ -162,6 +181,32 @@ void RouteRules()
 	CHECK(!ValidCoopCampaignTravelPreviewResult(unrevised), "a planned route names the groups record");
 	auto padded = Planned(); padded.sectors[20] = {1, 1, 0};
 	CHECK(!ValidCoopCampaignTravelPreviewResult(padded), "unused sector slots stay zero");
+}
+
+// The next part of a route with waypoints is asked from the end of the part before.
+void FromAWaypoint()
+{
+	auto request = Request();
+	request.fromX = 9; request.fromY = 1;
+	CoopCampaignTravelPreviewRequestBytes bytes{};
+	CoopCampaignTravelPreviewRequest decoded;
+	CHECK(EncodeCoopCampaignTravelPreviewRequest(request, bytes) && bytes[6] == 9 && bytes[7] == 1 &&
+		DecodeCoopCampaignTravelPreviewRequest(bytes.data(), bytes.size(), decoded) && decoded.fromX == 9 && decoded.fromY == 1 &&
+		SameCoopCampaignTravelPreviewRequest(decoded, request), "the sector it starts in goes along");
+	CHECK(!SameCoopCampaignTravelPreviewRequest(request, Request()), "and makes it another question");
+	for (const std::size_t at : {std::size_t(6), std::size_t(7)})
+		for (const std::uint8_t value : {std::uint8_t(0), std::uint8_t(17), std::uint8_t(255)})
+		{
+			auto bad = bytes; bad[at] = value;
+			CHECK(!DecodeCoopCampaignTravelPreviewRequest(bad.data(), bad.size(), decoded), "half a sector or one off the map is none");
+		}
+	auto answer = Planned();
+	answer.request = request;
+	CHECK(ValidCoopCampaignTravelPreviewResult(answer), "the answer starts there");
+	answer.request.fromX = 10;
+	CHECK(!ValidCoopCampaignTravelPreviewResult(answer), "and nowhere else");
+	answer.request.fromX = answer.request.fromY = 0;
+	CHECK(ValidCoopCampaignTravelPreviewResult(answer), "without one it starts where the squad is");
 }
 
 // Snakes through rows A-D: the longest route one order may name.
@@ -240,6 +285,7 @@ int main()
 	RequestCodec();
 	PlannedCodec();
 	RouteRules();
+	FromAWaypoint();
 	LongestRoute();
 	OtherOutcomes();
 	if (failures) return 1;

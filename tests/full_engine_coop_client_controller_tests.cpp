@@ -1,6 +1,8 @@
 #include <Ja2/FullEngineCoopClientController.h>
+#include <Ja2/FullEngineCoopClientItemLists.h>
 #include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientCommandTranslator.h>
+#include <Ja2/FullEngineCoopClientOrderRefusal.h>
 #include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
@@ -1049,6 +1051,227 @@ void TestRemainingTypedActions()
 		"targeting never speculates damage into the passive replica");
 }
 
+// D ends the turn for everybody, so it needs a merc who stands to send it, not
+// the selected one: that merc may be the one who was just shot down.
+void TestEndTurnWithTheSelectedMercDown()
+{
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{3, 1}};
+	// The third is another merc of the players' here, not an enemy.
+	const auto people = [](std::int16_t first, std::int16_t second, bool secondHere, std::int16_t third,
+		std::uint8_t activeTeam = 0, bool blocked = false) {
+		std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1002), Actor(3, 1003)};
+		actors[0].life = first;
+		actors[1].life = second;
+		actors[1].inSector = secondHere;
+		actors[2].life = third;
+		actors[2].team = 0;
+		actors[2].hostileToPlayerTeam = false;
+		TacticalWorldSnapshot snapshot;
+		CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160},
+			TacticalSectorSnapshot{9, 2, 0, true}, Turn(activeTeam, blocked), std::move(actors), snapshot) ==
+			TacticalSnapshotCreateError::None, "the wounded fixture is canonical");
+		return snapshot;
+	};
+	const auto ends = [&](const TacticalWorldSnapshot& snapshot, std::uint64_t outstanding = 0) {
+		const FullEngineCoopClientControllerView view = View(snapshot, assigned, outstanding);
+		FullEngineCoopClientController controller;
+		controller.synchronize(view);
+		CHECK(controller.selectActor(view, TacticalEntityId{1, 1}), "the wounded merc is selected");
+		const FullEngineCoopClientIntentRequest end = controller.endTurn(view);
+		CHECK(!end || std::holds_alternative<CoopSession::EndTurnTacticalIntent>(end.payload), "it is an end of turn");
+		CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}), "the selection stays");
+		return end ? end.actor : TacticalEntityId{};
+	};
+	const TacticalEntityId first{1, 1}, second{2, 1}, third{3, 1};
+	CHECK(ends(people(80, 80, true, 80)) == first, "a selected merc who stands ends the turn themselves");
+	CHECK(ends(people(15, 80, true, 80)) == first, "just standing is standing");
+	CHECK(ends(people(14, 80, true, 80)) == second && ends(people(0, 80, true, 80)) == second,
+		"with the selected merc down the next one who stands ends it");
+	CHECK(ends(people(14, 14, true, 80)) == third && ends(people(14, 80, false, 80)) == third,
+		"one who is down too, or not here, is passed over");
+	CHECK(ends(people(14, 14, true, 14)) == first, "with nobody standing the selected merc still ends it");
+	CHECK(!ends(people(0, 14, true, 14)).valid(), "a dead merc alone ends nothing");
+	CHECK(!ends(people(14, 80, true, 80, 1)).valid() && !ends(people(14, 80, true, 80, 0, true)).valid() &&
+		!ends(people(14, 80, true, 80), 9).valid(),
+		"not on the enemy's turn, during a shot or with an order under way");
+}
+
+void TestWhyNoOrderGoes()
+{
+	using Refusal = FullEngineCoopClientOrderRefusal;
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{5, 1}};
+	const TacticalEntityId first{1, 1}, second{2, 1};
+	// Every reason belongs to an order the controller drops.
+	const auto why = [&](const FullEngineCoopClientControllerView& view, TacticalEntityId merc, bool needsPoints = false) {
+		const Refusal refusal = FullEngineCoopClientWhyNoOrder(view, merc, needsPoints);
+		FullEngineCoopClientController controller;
+		controller.synchronize(view);
+		CHECK(controller.selectActor(view, merc), "the merc is selected");
+		CHECK(refusal == Refusal::None || !(needsPoints ? controller.moveToGrid(view, 1100, 0) : controller.stop(view)),
+			"an order that goes is not refused in words");
+		return refusal;
+	};
+	const TacticalWorldSnapshot ours = Snapshot(), enemys = Snapshot(true, 1),
+		shot = Snapshot(true, 0, {}, 11, true), enemyShot = Snapshot(true, 1, {}, 11, true),
+		resolving = Snapshot(true, 0, {}, 11, true, TacticalInterruptPhase::Resolving, 44),
+		interrupt = Snapshot(true, 0, {}, 11, false, TacticalInterruptPhase::Active, 44, false, true);
+	CHECK(why(View(ours, assigned), first) == Refusal::None && why(View(ours, assigned), first, true) == Refusal::None,
+		"on the players' turn an order goes");
+	CHECK(why(View(enemys, assigned), first) == Refusal::None && why(View(enemyShot, assigned), first) == Refusal::None &&
+		why(View(ours, assigned, 9), first) == Refusal::None && why(View(shot, assigned, 9), first) == Refusal::None,
+		"the banner and the wait cursor already say it");
+	CHECK(why(View(shot, assigned), first) == Refusal::ShotRunning, "a shot is still under way");
+	CHECK(why(View(resolving, assigned), first) == Refusal::CatchingUp &&
+		why(View(ours, assigned, 0, true), first) == Refusal::CatchingUp &&
+		why(View(ours, assigned, 9, true), first) == Refusal::CatchingUp, "nobody knows yet who may act");
+	CHECK(why(View(interrupt, assigned), first) == Refusal::Unavailable &&
+		why(View(interrupt, assigned), second) == Refusal::None, "only who is in the interrupt may act");
+	auto tired = Actor(1, 1001);
+	tired.actionPoints = 0;
+	const TacticalWorldSnapshot combat = RelativeMoveSnapshot(tired, TacticalWorldDimensions{160, 160});
+	const TacticalWorldSnapshot peace = RelativeMoveSnapshot(tired, TacticalWorldDimensions{160, 160}, 0, true, false, false);
+	CHECK(why(View(combat, assigned), first, true) == Refusal::NoPoints &&
+		why(View(combat, assigned), first) == Refusal::None && why(View(peace, assigned), first, true) == Refusal::None,
+		"a step in combat needs a point; the server counts the rest");
+	tired.life = 0;
+	CHECK(why(View(RelativeMoveSnapshot(tired, TacticalWorldDimensions{160, 160}), assigned), first) == Refusal::Unavailable,
+		"the dead take no orders");
+	CHECK(FullEngineCoopClientWhyNoOrder(View(ours, assigned), {}) == Refusal::None &&
+		FullEngineCoopClientWhyNoOrder({}, first) == Refusal::None, "with nobody selected there is nothing to say");
+	CHECK(FullEngineCoopClientOrderRefusalWords(Refusal::ShotRunning) != nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::CatchingUp) != nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::NoPoints) == nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::Unavailable) == nullptr &&
+		FullEngineCoopClientOrderRefusalWords(Refusal::None) == nullptr, "stock's lines are the Screen's");
+}
+
+// Stock's keys that open something with any cursor up, and no other.
+void TestKeysThatWorkOverACursor()
+{
+	for (std::uint32_t key = 0; key < 512; ++key)
+	{
+		const bool letter = key == 'a' || key == 'A' || key == 'j' || key == 'J' || key == 'x' || key == 'X';
+		CHECK(FullEngineCoopClientKeyWorksOverCursor(key, true) == (letter || key == 'm') &&
+			FullEngineCoopClientKeyWorksOverCursor(key, false) == (key == 'm'),
+			"M goes to the map, and Alt with A, J or X bandages, hands over or leaves");
+	}
+	// What the Screen does with such a key: the cursor goes, chosen or hovered.
+	const std::array<TacticalEntityId, 3> assigned{
+		TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{5, 1}};
+	const TacticalWorldSnapshot snapshot = Snapshot();
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	for (const bool hovered : {true, false})
+	{
+		CHECK(controller.beginActionCursor(view, Cursor::Fire, hovered) && controller.targetingAttack() &&
+			controller.actionCursorByHover() == hovered, "only the mouse's own cursor counts as hovered");
+		controller.cancelActionCursor();
+		CHECK(!controller.targetingAttack() && !controller.actionCursorByHover() &&
+			controller.actionCursor() == Cursor::None, "nothing of the cursor is left");
+	}
+}
+
+// The gun cursor on somebody who is no enemy: the queen is neutral to the game.
+void TestAttackClickOnOtherPeople()
+{
+	using Click = FullEngineCoopClientAttackClick;
+	using Kind = Click::Kind;
+	auto queen = Actor(6, 1300), militia = Actor(7, 1301), roof = Actor(8, 1302);
+	queen.team = roof.team = 4;
+	militia.team = 3;
+	queen.hostileToPlayerTeam = militia.hostileToPlayerTeam = roof.hostileToPlayerTeam = false;
+	roof.level = 1;
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1002), queen, militia, roof};
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160}, TacticalSectorSnapshot{9, 2, 0, true},
+		Turn(0), std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "the crowd is canonical");
+	const TacticalEntityId shooter{1, 1}, nobody{};
+	const auto click = [&](TacticalEntityId hovered, std::int32_t grid, std::int8_t level = 0, bool melee = false) {
+		return ChooseFullEngineCoopClientAttackClick(FullEngineCoopClientPersonMeant(snapshot, hovered, grid, level),
+			shooter, melee, grid, level);
+	};
+	const auto shot = [](const Click& made, std::int32_t grid, std::int8_t level) {
+		return made.kind == Kind::Tile && made.grid == grid && made.level == level;
+	};
+	CHECK(shot(click(queen.id, 1140), 1300, 0), "a shot at a body drawn over another tile goes to where they stand");
+	CHECK(shot(click(nobody, 1300), 1300, 0), "a neutral person on the clicked tile is shot at");
+	CHECK(shot(click(roof.id, 1142), 1302, 1) && shot(click(nobody, 1302), 1302, 0) && shot(click(nobody, 1302, 1), 1302, 1),
+		"somebody on a roof is shot at up there, and is not on the ground below");
+	CHECK(shot(click(nobody, 1400), 1400, 0), "an empty tile is a tile");
+	const auto asked = [](const Click& made, std::int32_t grid) {
+		return made.kind == Kind::OwnPeople && made.grid == grid && made.level == 0;
+	};
+	CHECK(asked(click({2, 1}, 1140), 1002) && asked(click(nobody, 1002), 1002) && asked(click(militia.id, 1301), 1301),
+		"a shot at the players' own people, militia included, asks first and then goes to where they stand");
+	CHECK(click(shooter, 1001).kind == Kind::Nothing && click(nobody, 1001).kind == Kind::Nothing,
+		"nobody aims at themselves");
+	CHECK(click(queen.id, 1300, 0, true).kind == Kind::OnlyEnemies && click({2, 1}, 1002, 0, true).kind == Kind::OnlyEnemies &&
+		click(nobody, 1400, 0, true).kind == Kind::Nothing, "a fist or a blade needs an enemy");
+	// What it chooses the controller takes: aim it, then shoot.
+	const std::array<TacticalEntityId, 3> assigned{shooter, TacticalEntityId{2, 1}, TacticalEntityId{9, 1}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	const Click atRoof = click(roof.id, 1142);
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.lockAttackTile(view, atRoof.grid, atRoof.level), "the tile is locked");
+	const FullEngineCoopClientIntentRequest fired = controller.submitFireAtTile(view);
+	const auto* const fire = std::get_if<CoopSession::FireAtTileTacticalIntent>(&fired.payload);
+	CHECK(fired && fire != nullptr && fire->grid == 1302 && fire->level == 1, "and shot at on their level");
+}
+
+void TestWhyNoAidStarts()
+{
+	using Refusal = FullEngineCoopClientAidRefusal;
+	TacticalActorSnapshot medic = Actor(1, 1001), patient = Actor(2, 1002);
+	medic.handMedicalKitPoints = 100;
+	patient.bleeding = 5;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, patient) == Refusal::None &&
+		FullEngineCoopClientWhyNoAid(medic, medic) == Refusal::None, "a free medic with bandages treats");
+	auto other = medic;
+	other.life = 14;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::Unavailable, "a medic who is down does not");
+	other = medic;
+	other.handMedicalKitPoints = 0;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::NoBandages, "nor one without bandages");
+	other = medic;
+	other.medicalService.providing = true;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::MedicBusy, "nor one who treats somebody");
+	other = medic;
+	other.medicalService.receivingCount = 1;
+	CHECK(FullEngineCoopClientWhyNoAid(other, patient) == Refusal::MedicBusy, "or is treated");
+	other = patient;
+	other.medicalService.receivingCount = 1;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::PatientBusy, "one medic at a time");
+	other = patient;
+	other.level = 1;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::NoWay, "a patient on the roof is out of reach");
+	other = patient;
+	other.team = 3;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::NotOurs, "militia is not treated");
+	other = patient;
+	other.hostileToPlayerTeam = true;
+	CHECK(FullEngineCoopClientWhyNoAid(medic, other) == Refusal::NotOurs, "nor an enemy");
+}
+
+void TestItemsThatStay()
+{
+	using Support = CoopSession::CoopInventorySlotSupport;
+	CoopSession::CoopOwnerInventorySnapshot inventory;
+	inventory.slots.resize(3);
+	for (std::uint16_t slot = 0; slot < 3; ++slot) inventory.slots[slot].slot = slot;
+	inventory.slots[1].item = inventory.slots[2].item = 7;
+	inventory.slots[1].support = Support::OrdinarySwappable;
+	inventory.slots[2].support = Support::UnsupportedComplex;
+	CHECK(FullEngineCoopClientItemStays(&inventory, 2) && !FullEngineCoopClientItemStays(&inventory, 0) &&
+		!FullEngineCoopClientItemStays(&inventory, 1) && !FullEngineCoopClientItemStays(&inventory, 3) &&
+		!FullEngineCoopClientItemStays(nullptr, 2), "only an item the server takes no orders for stays");
+}
+
 void TestExactAttackTargetSelectionFailsClosed()
 {
 	const TacticalWorldSnapshot snapshot = Snapshot();
@@ -1147,15 +1370,21 @@ void TestStockActionCursorLocksAimsAndCancels()
 	CHECK(controller.actionCursor() == Cursor::None && !controller.targetingAttack(),
 		"Esc or a right-click ends the cursor");
 	CHECK(controller.beginActionCursor(view, Cursor::Melee) && controller.actionCursor() == Cursor::Melee &&
-		controller.lockAttackTarget(view, TacticalEntityId{3, 1}) == controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
-		!controller.cycleAttackAim(4), "a blade's cursor takes no aim");
+		!controller.cycleAttackAim(4) && controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+		controller.attackAimTime() == 0, "a blade's cursor locks unaimed");
+	CHECK(controller.cycleAttackAim(4) && controller.attackAimTime() == 1 &&
+		controller.cycleAttackAim(4) && controller.attackAimTime() == 0,
+		"a right-click aims a blade by stock's one level, and the next one takes it back");
 	CHECK(controller.beginActionCursor(view, Cursor::Throw) && controller.actionCursor() == Cursor::Throw &&
 		controller.throwTargeting() && !controller.targetingAttack(), "a grenade's cursor replaces the blade's");
 	CHECK(controller.beginActionCursor(view, Cursor::Aid) && controller.actionCursor() == Cursor::Aid &&
 		controller.aidTargeting() && !controller.throwTargeting(), "a medical kit's cursor replaces the grenade's");
+	CHECK(controller.beginActionCursor(view, Cursor::Use) && controller.actionCursor() == Cursor::Use &&
+		controller.useTargeting() && !controller.aidTargeting() && !controller.targetingAttack(),
+		"the cursor of another item replaces the medical kit's");
 	controller.cancelAttackTargeting();
-	CHECK(controller.actionCursor() == Cursor::None && !controller.aidTargeting(),
-		"every cancel ends the throw and aid cursors too");
+	CHECK(controller.actionCursor() == Cursor::None && !controller.aidTargeting() && !controller.useTargeting(),
+		"every cancel ends the throw, aid and item cursors too");
 }
 
 void TestAttackTargetingUsesCanonicalHostility()
@@ -1184,6 +1413,39 @@ void TestAttackTargetingUsesCanonicalHostility()
 	CHECK(controller.selectNextTarget(view) &&
 		controller.attackTarget() == (TacticalEntityId{5, 1}),
 		"targeting skips neutral militia and trusts hostility over team number");
+}
+
+// Stock's click with the item in hand: the tile and the item it was made with,
+// the merc's own tile too (a bomb underfoot), and only an answer stock's box has.
+void TestHandItemCarriesTheItemAndTheAnswer()
+{
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1003)};
+	actors[0].loadout.primaryHand.item = 260;
+	actors[0].loadout.primaryHand.quantity = 1;
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(12, TacticalWorldDimensions{160, 160},
+		TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}},
+		Turn(0), std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "hand-item fixture is valid");
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.selectActor(view, TacticalEntityId{1, 1}), "the merc with the bomb is selected");
+	const FullEngineCoopClientIntentRequest asked = controller.useHandItem(view, 1001, 0);
+	const auto* const plain = asked ? std::get_if<CoopSession::UseHandItemTacticalIntent>(&asked.payload) : nullptr;
+	CHECK(plain != nullptr && plain->grid == 1001 && plain->level == 0 && plain->expectedHandItem == 260 &&
+		plain->question == HandItemQuestion::None && plain->answer == 0, "a click carries the tile and the item in the hand");
+	const FullEngineCoopClientIntentRequest told = controller.useHandItem(view, 1050, 1, HandItemQuestion::Timer, 4);
+	const auto* const timed = told ? std::get_if<CoopSession::UseHandItemTacticalIntent>(&told.payload) : nullptr;
+	CHECK(timed != nullptr && timed->level == 1 && timed->question == HandItemQuestion::Timer && timed->answer == 4,
+		"the box's answer goes with it");
+	CHECK(!controller.useHandItem(view, 1050, 0, HandItemQuestion::Timer, 5) &&
+		!controller.useHandItem(view, 1050, 0, HandItemQuestion::Timer, 0) &&
+		!controller.useHandItem(view, 1050, 0, HandItemQuestion::None, 1), "only a button the box has");
+	CHECK(!controller.useHandItem(view, 1050, 2) && !controller.useHandItem(view, -1, 0) &&
+		!controller.useHandItem(view, 160 * 160, 0), "a tile of the map, on the ground or a roof");
+	CHECK(controller.selectActor(view, TacticalEntityId{2, 1}) && !controller.useHandItem(view, 1050, 0),
+		"an empty hand uses nothing");
 }
 
 // Stock's throw click (UIHandleMercAttack): a soldier under the cursor is the
@@ -1308,11 +1570,15 @@ void TestMeleeTargetingOffersHostilesOnTheMercsLevel()
 		!controller.lockAttackTarget(view, TacticalEntityId{5, 1}) &&
 		controller.attackTarget() == (TacticalEntityId{3, 1}),
 		"the melee cursor locks a hostile two tiles away, never one on the roof");
+	CHECK(controller.stepAttackAim(1, 8) && !controller.stepAttackAim(1, 8) && controller.attackAimTime() == 1,
+		"the wheel aims a blow by its one level");
+	controller.aimAtBodyPart(2);
 	CHECK(!controller.submitAimedFirearmAttack(view) && controller.targetingAttack(),
 		"melee targeting never submits an aimed shot");
 	const FullEngineCoopClientIntentRequest strike = controller.submitMeleeAttack(view);
 	const auto* melee = std::get_if<CoopSession::MeleeAttackTacticalIntent>(&strike.payload);
 	CHECK(strike && melee != nullptr && melee->target == (TacticalEntityId{3, 1}) &&
+		melee->aimed && melee->bodyPart == 2 &&
 		!controller.targetingAttack() && !controller.meleeTargeting(),
 		"Enter sends the stab or punch at the exact distant hostile and ends targeting");
 	CHECK(controller.beginAttackTargeting(view) && !controller.meleeTargeting() &&
@@ -1355,8 +1621,8 @@ void TestDoorSelectionProducesExactInverseIntent()
 	CHECK(!snapshot.findDoor(1000)->open,
 		"door selection never speculates into the passive replica");
 	CHECK(controller.beginDoorSelection(view) && controller.selectedDoorBaseGrid() == 1000 &&
-		!controller.submitDoorAction(view, 1) && controller.selectingDoor(),
-		"open is not a locked-door menu choice");
+		!controller.submitDoorAction(view, 5) && controller.selectingDoor(),
+		"locking is not a locked-door menu choice");
 	const FullEngineCoopClientIntentRequest pick = controller.submitDoorAction(view, 3);
 	const auto* action = std::get_if<CoopSession::DoorActionTacticalIntent>(&pick.payload);
 	CHECK(pick && pick.actor == (TacticalEntityId{1, 1}) && action && action->baseGrid == 1000 &&
@@ -1387,12 +1653,193 @@ void TestWheelStepsAimWithinTheShot()
 	CHECK(controller.stepAttackAim(-1, 2) && controller.attackAimTime() == 1 && !controller.stepAttackAim(2, 2) &&
 		controller.attackAimTime() == 1, "wheel up takes one level a step");
 	CHECK(controller.beginActionCursor(view, Cursor::Melee) && !controller.stepAttackAim(1, 2),
-		"a blade's cursor takes no aim");
+		"a blade's cursor takes no aim without a lock");
+}
+
+// A merc with a gun in the given fire mode, a teammate and two enemies who stand
+// next to each other: grid 1200 is column 80 of row 7.
+TacticalWorldSnapshot FireControlSnapshot(std::uint8_t weaponMode, std::uint8_t sight = 0)
+{
+	std::vector<TacticalActorSnapshot> actors{Actor(1, 1001), Actor(2, 1006), Actor(3, 1200), Actor(4, 1206)};
+	actors[0].weaponMode = weaponMode;
+	actors[0].sight = sight;
+	actors[0].loadout.primaryHand.item = 17;
+	actors[0].loadout.primaryHand.quantity = 1;
+	TacticalWorldSnapshot snapshot;
+	CHECK(TacticalWorldSnapshot::create(11, TacticalWorldDimensions{160, 160},
+		TacticalSectorSnapshot{9, 2, 0, true, TacticalMapAssetKey{{"A9.dat"}}}, Turn(0),
+		std::move(actors), snapshot) == TacticalSnapshotCreateError::None, "fire-control fixture is valid");
+	return snapshot;
+}
+
+// Stock's count of full auto (HandleRightClickAdjustCursor, the wheel): the steps
+// are the authority's, the client only keeps where it is.
+void TestFullAutoCountsRounds()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	using Steps = FullEngineCoopClientController::AttackRoundsSteps;
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const TacticalWorldSnapshot snapshot = FireControlSnapshot(2);
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && !controller.cycleAttackRounds(Steps{4, false, 1}),
+		"nothing counts without a lock");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{3, 1}) && controller.attackRounds() == 0 &&
+		!controller.cycleAttackRounds(Steps{}) && !controller.stepAttackRounds(1, Steps{}),
+		"a shot starts with the rounds the authority proposes, and counts only where it names steps");
+	CHECK(controller.cycleAttackRounds(Steps{4, false, 1}) && controller.attackRounds() == 4 &&
+		!controller.attackRoundsLast() && controller.cycleAttackRounds(Steps{6, true, 1}) &&
+		controller.attackRounds() == 6 && controller.attackRoundsLast() &&
+		controller.cycleAttackRounds(Steps{6, true, 4}) && controller.attackRounds() == 1 && !controller.attackRoundsLast(),
+		"a right-click takes the next step and starts over after the last");
+	CHECK(controller.stepAttackRounds(1, Steps{4, true, 1}) && controller.attackRounds() == 4 &&
+		controller.attackRoundsLast() && controller.stepAttackRounds(1, Steps{4, true, 1}) &&
+		controller.attackRounds() == 4 && controller.stepAttackRounds(-1, Steps{4, true, 1}) &&
+		controller.attackRounds() == 1 && !controller.attackRoundsLast() && !controller.stepAttackRounds(2, Steps{4, true, 1}),
+		"the wheel steps up and down and stops at the ends");
+	CHECK(!controller.wheelRounds(), "the wheel starts on the aim");
+	controller.toggleWheelRounds();
+	CHECK(controller.wheelRounds() && controller.lockAttackTarget(view, TacticalEntityId{4, 1}) &&
+		!controller.wheelRounds() && controller.attackRounds() == 0, "another target starts over");
+	controller.takeAttackRounds(5);
+	controller.aimAtBodyPart(3);
+	CHECK(controller.attackRounds() == 5 && controller.attackBodyPart() == 3, "the shot is what the cursor shows");
+	controller.takeAttackRounds(CoopSession::MaximumTacticalAutofireRounds + 1);
+	controller.aimAtBodyPart(4);
+	CHECK(controller.attackRounds() == 5 && controller.attackBodyPart() == 0,
+		"no more rounds than an order can name, and only stock's body parts");
+	controller.aimAtBodyPart(1);
+	const FullEngineCoopClientIntentRequest shot = controller.submitAimedFirearmAttack(view);
+	const auto* attack = std::get_if<CoopSession::AimedFirearmAttackTacticalIntent>(&shot.payload);
+	CHECK(shot && attack && attack->target == (TacticalEntityId{4, 1}) && attack->rounds == 5 && attack->bodyPart == 1 &&
+		attack->aimTime == 0, "the order names the rounds and the body part");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.lockAttackTile(view, 50, 0),
+		"a tile locks too");
+	controller.takeAttackRounds(7);
+	controller.aimAtBodyPart(1);
+	const FullEngineCoopClientIntentRequest tiled = controller.submitFireAtTile(view);
+	const auto* tile = std::get_if<CoopSession::FireAtTileTacticalIntent>(&tiled.payload);
+	CHECK(tiled && tile && tile->grid == 50 && tile->rounds == 7 && tile->spreadCount == 0,
+		"a shot at a tile carries its rounds and spreads over nothing");
+	const TacticalWorldSnapshot burst = FireControlSnapshot(1);
+	const FullEngineCoopClientControllerView burstView = View(burst, assigned);
+	controller.synchronize(burstView);
+	CHECK(controller.beginActionCursor(burstView, Cursor::Fire) &&
+		controller.lockAttackTarget(burstView, TacticalEntityId{3, 1}), "a burst locks");
+	controller.takeAttackRounds(7);
+	const FullEngineCoopClientIntentRequest three = controller.submitAimedFirearmAttack(burstView);
+	const auto* fixed = std::get_if<CoopSession::AimedFirearmAttackTacticalIntent>(&three.payload);
+	CHECK(three && fixed && fixed->rounds == 0, "a burst has the rounds of its gun, never a count");
+}
+
+// Stock's spread (AccumulateBurstLocation, PickBurstLocations): drag the left
+// button from one tile over others.
+void TestSpreadGathersTheTilesOfTheDrag()
+{
+	using Cursor = FullEngineCoopClientController::ActionCursor;
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const TacticalWorldSnapshot single = FireControlSnapshot(0);
+	const FullEngineCoopClientControllerView singleView = View(single, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(singleView);
+	CHECK(controller.beginActionCursor(singleView, Cursor::Fire) && !controller.beginSpread(singleView, 1200, 0) &&
+		!controller.spreadHeld(), "single shots do not spread");
+	const TacticalWorldSnapshot snapshot = FireControlSnapshot(2);
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	controller.synchronize(view);
+	CHECK(!controller.beginSpread(view, -1, 0) && !controller.beginSpread(view, 1200, 2) &&
+		controller.beginSpread(view, 1200, 0) && controller.spreadHeld() && !controller.spreading(),
+		"the button goes down on a tile of the map");
+	controller.dragSpread(view, 1200);
+	CHECK(!controller.spreading() && controller.spreadCount() == 0 && !controller.submitSpread(view, 6),
+		"a button that stays on its tile is a click");
+	controller.dragSpread(view, 1201);
+	CHECK(controller.spreading() && controller.spreadCount() == 1 && controller.spreadGrid() == 1201,
+		"beside the first enemy the drag takes them");
+	controller.dragSpread(view, 1203);
+	CHECK(controller.spreadCount() == 2, "between two enemies, out of reach of both, it takes the tile");
+	controller.dragSpread(view, 1205);
+	controller.dragSpread(view, 1206);
+	CHECK(controller.spreadCount() == 3, "and then the second enemy, once");
+	const FullEngineCoopClientIntentRequest spread = controller.submitSpread(view, 5);
+	const auto* tiles = std::get_if<CoopSession::FireAtTileTacticalIntent>(&spread.payload);
+	CHECK(spread && tiles && tiles->grid == 1206 && tiles->level == 0 && tiles->rounds == 5 && tiles->spreadCount == 5 &&
+		tiles->spread == (std::array<std::int32_t, 6>{1200, 1200, 1203, 1203, 1206, 0}) &&
+		!controller.spreadHeld() && !controller.targetingAttack(),
+		"the rounds go evenly over the gathered tiles, the last one at the last tile");
+	CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.beginSpread(view, 60, 0),
+		"another drag begins");
+	controller.dragSpread(view, 1007);
+	CHECK(controller.spreadCount() == 1, "a teammate beside the way is no target; the tile is");
+	controller.dragSpread(view, 1006);
+	controller.dragSpread(view, 1001);
+	CHECK(controller.spreadCount() == 1, "a drag across a teammate, or the merc, fires at neither");
+	controller.dragSpread(view, 60);
+	CHECK(!controller.spreading(), "back on the first tile there is nothing to spread");
+	controller.cancelSpread();
+	CHECK(!controller.spreadHeld() && controller.spreadCount() == 0 && controller.actionCursor() == Cursor::Fire,
+		"giving the drag up keeps the cursor");
+	CHECK(controller.beginSpread(view, 60, 1), "a drag on the roofs");
+	controller.dragSpread(view, 70);
+	const FullEngineCoopClientIntentRequest one = controller.submitSpread(view, 0);
+	const auto* alone = std::get_if<CoopSession::FireAtTileTacticalIntent>(&one.payload);
+	CHECK(one && alone && alone->grid == 70 && alone->level == 1 && alone->spreadCount == 0,
+		"one gathered tile takes every round");
+	// Let go before the authority has priced the drag.
+	const auto unpriced = [&](std::uint8_t counted) {
+		CHECK(controller.beginActionCursor(view, Cursor::Fire) && controller.lockAttackTarget(view, TacticalEntityId{3, 1}),
+			"a shot is locked");
+		controller.takeAttackRounds(counted);
+		CHECK(controller.attackRounds() == counted && controller.beginSpread(view, 60, 0), "and a quick drag begins from it");
+		for (const std::int32_t tile : {1201, 1203, 1206}) controller.dragSpread(view, tile);
+		const FullEngineCoopClientIntentRequest sent = controller.submitSpread(view, 0);
+		const auto* shot = std::get_if<CoopSession::FireAtTileTacticalIntent>(&sent.payload);
+		CHECK(sent && shot, "and is ordered");
+		return shot ? *shot : CoopSession::FireAtTileTacticalIntent{};
+	};
+	const CoopSession::FireAtTileTacticalIntent few = unpriced(2);
+	CHECK(few.rounds == 0 && few.spreadCount == 3 && few.spread == (std::array<std::int32_t, 6>{1200, 1203, 1206, 0, 0, 0}),
+		"with fewer rounds counted than tiles the authority counts them, and no tile of the drag is lost");
+	const CoopSession::FireAtTileTacticalIntent enough = unpriced(4);
+	CHECK(enough.rounds == 4 && enough.spreadCount == 4, "with enough of them the count stands");
+}
+
+// Stock's scope key: the gun and the sight the player sees go with the order.
+void TestScopeModeNamesTheSeenSight()
+{
+	const std::array<TacticalEntityId, 3> assigned{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{}};
+	const TacticalWorldSnapshot snapshot = FireControlSnapshot(0, 2);
+	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	const FullEngineCoopClientIntentRequest next = controller.cycleScopeMode(view);
+	const auto* scope = std::get_if<CoopSession::CycleScopeModeTacticalIntent>(&next.payload);
+	CHECK(next && scope && scope->expectedHandItem == 17 && scope->expectedSight == 2,
+		"the scope key asks for the next sight of the gun in the hand");
+	CHECK(controller.selectActor(view, TacticalEntityId{2, 1}) && !controller.cycleScopeMode(view),
+		"an empty hand has no sight");
 }
 
 void TestStockDoorClickAndMenu()
 {
 	using Cursor = FullEngineCoopClientController::ActionCursor;
+	{
+		// A switch on a wall is clicked like a door, and no door selection names it.
+		TacticalDoorSnapshot lever{1000, 41, true};
+		lever.wallSwitch = true;
+		const TacticalWorldSnapshot world = Snapshot(true, 0, {lever, TacticalDoorSnapshot{1001, 42, true}});
+		const std::array<TacticalEntityId, 3> team{TacticalEntityId{1, 1}, TacticalEntityId{2, 1}, TacticalEntityId{3, 1}};
+		const FullEngineCoopClientControllerView seen = View(world, team);
+		FullEngineCoopClientController hand;
+		hand.synchronize(seen);
+		const FullEngineCoopClientIntentRequest thrown = hand.clickDoor(seen, 1000);
+		const auto* const order = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&thrown.payload);
+		CHECK(hand.doorUsable(seen, 1000) && thrown && order && order->baseGrid == 1000 && order->structureId == 41 &&
+			!order->desiredOpen, "a click on a thrown switch asks to throw it back");
+		CHECK(hand.beginDoorSelection(seen) && hand.selectedDoorBaseGrid() == 1001 && hand.selectNextDoor(seen) &&
+			hand.selectedDoorBaseGrid() == 1001, "and no key steps to a switch");
+	}
 	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, {
 		TacticalDoorSnapshot{1000, 41, false},
 		TacticalDoorSnapshot{1001, 42, true},
@@ -2380,10 +2827,10 @@ void TestInventoryTransferUsesBothPrivateRevisionsWithoutMutation()
 	const auto second = fixture.second;
 	CHECK(!controller.selectInventorySource(view,5) && !controller.inspectInventorySlot(view,5) &&
 		!controller.inventorySwap(view,6), "recipient view cannot select or swap a source merc's slots");
-	for (std::uint16_t slot : {0,5,7,14,15,55,65535})
+	for (std::uint16_t slot : {0,5,7,15,55,65535})
 		CHECK(!controller.clickInventorySlot(view,slot) && controller.transferringInventory() &&
 			controller.inventorySourceSlot() == 14,
-			"occupied, complex and unsupported destinations leave the same whole-stack transfer selected");
+			"other items, complex and unsupported destinations leave the same whole-stack transfer selected");
 	CHECK(controller.selectNextInventoryRecipient(view) && controller.selectNextInventoryRecipient(view,false) &&
 		controller.inventoryRecipient() == (TacticalEntityId{2,1}), "recipient cycling skips source and unavailable actors");
 	const auto result = controller.clickInventorySlot(view,6);
@@ -2524,6 +2971,221 @@ void TestInventoryTransferRecipientsAreOwnedReadyHumans()
 	}
 }
 
+// Stock's item cursor takes one of a stack with a click and all of it with
+// Shift, puts it down as often as there is something left, and joins what lies
+// there of the same kind. What finds no room, and what made room, is held next.
+void TestStackIsSplitMergedAndPutDown()
+{
+	const auto stack = [](std::uint16_t slot, std::uint16_t item, std::uint8_t count) {
+		return CoopSession::CoopInventorySlotSummary{slot,item,count,99,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
+	};
+	const auto swapOf = [](const FullEngineCoopClientIntentRequest& request) {
+		const auto* swap = std::get_if<CoopSession::SwapInventorySlotsTacticalIntent>(&request.payload);
+		return request && swap ? *swap : CoopSession::SwapInventorySlotsTacticalIntent{};
+	};
+	InventoryFixture fixture;
+	fixture.first.slots[14] = stack(14, 45, 5);
+	fixture.first.slots[16] = stack(16, 45, 3);
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	const auto changed = [&] { ++fixture.first.inventoryRevision; view = fixture.view(); controller.synchronize(view); };
+	CHECK(controller.openInventory(view) && !controller.clickInventorySlot(view, 14) &&
+		controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 1, "a click takes one");
+	CHECK(!controller.clickInventorySlot(view, 14) && controller.inventorySourceSlot() == 65535 &&
+		controller.inventoryHeldCount() == 0, "the same pocket again puts it back");
+	CHECK(!controller.clickInventorySlot(view, 14, true) && controller.inventoryHeldCount() == 5, "with Shift it takes all");
+	CHECK(swapOf(controller.clickInventorySlot(view, 17)).part == CoopSession::HeldStackPart{},
+		"the whole stack goes by the order for whole slots");
+	CHECK(!controller.selectInventorySource(view, 14, 6) && !controller.selectInventorySource(view, 14, 2, 1) &&
+		!controller.selectInventorySource(view, 14, 1, 5) && controller.inventorySourceSlot() == 65535,
+		"nobody holds more than there is, or an object that is not there");
+
+	(void)controller.clickInventorySlot(view, 14);
+	auto swap = swapOf(controller.clickInventorySlot(view, 17));
+	CHECK(swap.sourceSlot == 14 && swap.destinationSlot == 17 &&
+		swap.part == (CoopSession::HeldStackPart{1}) && swap.expectedInventoryRevision == 51,
+		"one goes into an empty pocket");
+	fixture.first.slots[14] = stack(14, 45, 4);
+	fixture.first.slots[17] = stack(17, 45, 1);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 65535, "then nothing is held");
+
+	(void)controller.clickInventorySlot(view, 14, true);
+	swap = swapOf(controller.clickInventorySlot(view, 16));
+	CHECK(swap.part == (CoopSession::HeldStackPart{4}), "onto the same item the held ones join it");
+	fixture.first.slots[14] = stack(14, 45, 2);
+	fixture.first.slots[16] = stack(16, 45, 5);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 2,
+		"those that found no room stay on the cursor");
+	(void)controller.clickInventorySlot(view, 14);
+
+	(void)controller.clickInventorySlot(view, 14);
+	swap = swapOf(controller.clickInventorySlot(view, 5));
+	CHECK(swap.part == (CoopSession::HeldStackPart{1}) && swap.destinationSlot == 5, "one changes places with another item");
+	fixture.first.slots[14] = stack(14, 45, 1);
+	fixture.first.slots[5] = stack(5, 45, 1);
+	fixture.first.slots[18] = stack(18, 24, 1);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 18 && controller.inventoryHeldCount() == 1, "which then hangs on the cursor");
+	(void)controller.clickInventorySlot(view, 18);
+
+	fixture.first.slots[14] = stack(14, 45, 5);
+	changed();
+	(void)controller.clickInventorySlot(view, 14, true);
+	(void)controller.clickInventorySlot(view, 16);
+	view = fixture.view(77);
+	controller.synchronize(view);
+	view = fixture.view();
+	controller.synchronize(view);
+	fixture.first.slots[14] = stack(14, 45, 3);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 65535, "a refused order leaves nothing to wait for");
+
+	CHECK(controller.selectInventorySource(view, 14, 1, 2) && controller.inventoryHeldObject() == 2, "the popup gives the one clicked");
+	const auto off = controller.dropHeldItem(view);
+	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&off.payload);
+	CHECK(off && drop && drop->part == (CoopSession::HeldStackPart{1, 2}), "exactly that one drops");
+	(void)controller.clickInventorySlot(view, 14);
+	const auto gift = controller.giveHeldItem(view, {7,700});
+	const auto* give = std::get_if<CoopSession::GiveItemTacticalIntent>(&gift.payload);
+	CHECK(gift && give && give->part == (CoopSession::HeldStackPart{1}), "one is given");
+	(void)controller.clickInventorySlot(view, 14);
+	const auto thrown = controller.passHeldItem(view, {2,1});
+	const auto* pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&thrown.payload);
+	CHECK(thrown && pass && pass->part == (CoopSession::HeldStackPart{1}), "one is passed");
+	CHECK(!controller.clickInventorySlot(view, 14) && controller.selectInventoryRecipient(view, {2,1}),
+		"one is held over a teammate's panel");
+	const auto across = controller.clickInventorySlot(view, 14);
+	pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&across.payload);
+	CHECK(across && pass && pass->destinationSlot == 14 && pass->part == (CoopSession::HeldStackPart{1}),
+		"and joins the same item there");
+	(void)controller.clickInventorySlot(view, 14, true);
+	const auto fitted = controller.attachInventoryItem(view, 14, 7);
+	const auto* attach = std::get_if<CoopSession::AttachItemTacticalIntent>(&fitted.payload);
+	CHECK(fitted && attach && attach->object == CoopSession::AnyObjectOfStack, "one of the held ones is fitted");
+	fixture.first.slots[14] = stack(14, 45, 2);
+	changed();
+	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 2, "the others stay on the cursor");
+}
+
+// Stock's click on an attachment, and on the robot with ammunition held.
+void TestAttachmentComesOffAndTheRobotIsReloaded()
+{
+	InventoryFixture fixture;
+	fixture.first.attachments = {{5, 0, 1, 210, 80}, {5, 0, 3, 211, 90}};
+	fixture.first.slots[17] = {17,72,3,30,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+		CoopSession::CoopInventoryStatusKind::AmmoRounds,90};
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.detachAttachment(view, 5, 0, 1) && controller.openInventory(view), "not without the merc's panel");
+	CHECK(!controller.detachAttachment(view, 5, 0, 0) && !controller.detachAttachment(view, 5, 1, 1) &&
+		!controller.detachAttachment(view, 14, 0, 1), "only what the server told is there");
+	CHECK(controller.selectInventorySource(view, 14) && !controller.detachAttachment(view, 5, 0, 1) &&
+		controller.selectInventorySource(view, 14), "not with something on the cursor");
+	const auto off = controller.detachAttachment(view, 5, 0, 3);
+	const auto* detach = std::get_if<CoopSession::DetachItemTacticalIntent>(&off.payload);
+	CHECK(off && off.actor == (TacticalEntityId{1,1}) && detach && detach->slot == 5 && detach->object == 0 &&
+		detach->attachment == 3 && detach->item == 211 && detach->destinationSlot == CoopSession::DetachItemFreePlace &&
+		detach->expectedInventoryRevision == 51, "exactly the attachment the player saw comes off");
+	fixture.first.attachments.pop_back();
+	fixture.first.slots[20] = {20,211,1,90,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 20, "and hangs on the cursor");
+	(void)controller.clickInventorySlot(view, 20);
+
+	CHECK(!controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
+		controller.selectInventorySource(view, 14) && !controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
+		controller.selectInventorySource(view, 14), "only with ammunition held");
+	CHECK(!controller.clickInventorySlot(view, 17, true) && controller.heldAmmunition(view) &&
+		!controller.reloadRobot(view, {1,1}) && !controller.reloadRobot(view, {7,700}) && !controller.reloadRobot(view, {}) &&
+		controller.inventorySourceSlot() == 17, "nobody else is a robot of ours");
+	const auto load = controller.reloadRobot(view, {2,1});
+	const auto* robot = std::get_if<CoopSession::ReloadRobotTacticalIntent>(&load.payload);
+	CHECK(load && load.actor == (TacticalEntityId{1,1}) && robot && robot->target == (TacticalEntityId{2,1}) &&
+		robot->sourceSlot == 17 && robot->object == CoopSession::AnyObjectOfStack && robot->expectedInventoryRevision == 52 &&
+		controller.inventorySourceSlot() == 65535, "one magazine for its gun");
+	fixture.first.slots[17] = {17,72,2,30,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
+		CoopSession::CoopInventoryStatusKind::AmmoRounds,60};
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 17 && controller.inventoryHeldCount() == 2, "the other two stay on the cursor");
+}
+
+// Stock's pickup menu: what is where, what is chosen, and the pile told again.
+void TestPickupMenuChoosesFromThePile()
+{
+	using Menu = FullEngineCoopClientPickupMenu;
+	using Button = FullEngineCoopClientPickupButton;
+	using Layout = FullEngineCoopClientPickupLayout;
+	Menu::Items items{};
+	for (std::uint8_t index = 0; index < 8; ++index)
+	{
+		items[index].item = static_cast<std::uint16_t>(100 + index);
+		items[index].number = static_cast<std::uint8_t>(index * 2);
+		items[index].thing = index + 1;
+	}
+	Menu menu;
+	menu.open({}, 11, 51, 1001, items, 8, 0, 0);
+	CHECK(!menu.isOpen(), "no menu without a merc");
+	menu.open({1,1}, 11, 51, 1001, items, 0, 0, 0);
+	CHECK(!menu.isOpen(), "no menu without a pile");
+	menu.open({1,1}, 11, 51, 1001, items, 8, 300, 200);
+	CHECK(menu.isOpen() && menu.size() == 8 && !menu.canTake() && menu.choice() == 0 && !menu.canPageUp() &&
+		menu.canPageDown() && menu.line(5) && menu.line(5)->item == 105 && !menu.line(6), "six lines, nothing chosen");
+	menu.toggle(1); menu.toggle(2); menu.toggle(2); menu.toggle(9);
+	CHECK(menu.canTake() && menu.chosen(1) && !menu.chosen(2) && menu.choice() == UINT64_C(4),
+		"a click chooses, another one does not; the choice names the things of the pile");
+	menu.page(true);
+	CHECK(menu.canPageUp() && !menu.canPageDown() && menu.line(0)->item == 106 && menu.line(1) && !menu.line(2) &&
+		!menu.chosen(1), "the next page");
+	menu.toggle(1); menu.toggle(2);
+	menu.page(true);
+	CHECK(menu.line(0)->item == 106 && menu.choice() == (UINT64_C(4) | UINT64_C(1) << 14), "chosen on both pages");
+	menu.page(false); menu.page(false);
+	CHECK(menu.line(0)->item == 100 && menu.chosen(1), "back again");
+	menu.refresh(52, items, 8);
+	CHECK(menu.revision() == 52 && menu.chosen(1), "the same pile keeps the choice");
+	auto fewer = items;
+	for (std::uint8_t index = 1; index < 7; ++index) fewer[index] = items[index + 1];
+	menu.refresh(53, fewer, 7);
+	CHECK(menu.isOpen() && menu.size() == 7 && menu.revision() == 53 && !menu.canTake() && menu.mouseX() == 300,
+		"another pile is chosen from again");
+	menu.toggleAll();
+	CHECK(menu.choice() == (UINT64_C(1) | UINT64_C(4) << 2 | UINT64_C(4) << 4 | UINT64_C(4) << 6 | UINT64_C(4) << 8 |
+		UINT64_C(4) << 10 | UINT64_C(4) << 12), "all of them");
+	menu.toggleAll();
+	CHECK(!menu.canTake(), "and none");
+	menu.refresh(54, fewer, 0);
+	CHECK(!menu.isOpen(), "nothing left, no menu");
+
+	FullEngineCoopClientPickupFrames frames{36, 26, 40, 170, {{{29, 23}, {22, 14}, {29, 23}, {22, 14}, {29, 23}}}};
+	auto place = Layout::At(300, 200, 8, frames, 640, 0, 340);
+	CHECK(place.scrolls && place.lines == 6 && place.height == 36 + 5 * 26 + 40 && place.left == 310 && place.top == 97,
+		"beside the mouse");
+	CHECK(place.lineAt(320, place.top + 13) == 0 && place.lineAt(320, place.top + 12) == -1 &&
+		place.lineAt(320, place.top + 12 + 26 * 6 - 1) == 5 && place.lineAt(320, place.top + 12 + 26 * 6) == -1 &&
+		place.lineAt(309, place.top + 20) == -1, "the lines");
+	for (const Button button : {Button::Ok, Button::Up, Button::All, Button::Down, Button::Cancel})
+		CHECK(place.buttonAt(place.button(button).x, place.button(button).y) == button, "every button answers where it stands");
+	CHECK(place.buttonAt(place.left, place.top) == Button::None, "and nowhere else");
+	place = Layout::At(600, 330, 2, frames, 640, 0, 340);
+	CHECK(!place.scrolls && place.lines == 2 && place.left == 640 - 170 - 10 && place.top == 340 - place.height &&
+		place.buttonAt(place.button(Button::Up).x, place.button(Button::Up).y) == Button::None,
+		"whole on the screen; a short pile does not scroll");
+	CHECK(Layout::At(10, 5, 8, frames, 640, 0, 340).top == 0, "nor over the top");
+
+	using Popup = FullEngineCoopClientStackPopupLayout;
+	const auto small = Popup::At(100, 400, true, 30, 40, 30), medium = Popup::At(100, 400, true, 21, 40, 30),
+		big = Popup::At(100, 400, true, 14, 40, 30), old = Popup::At(100, 400, false, 14, 40, 30);
+	CHECK(small.perRow == 7 && medium.perRow == 6 && big.perRow == 5 && old.perRow == 7 && old.left == 313 &&
+		big.at(6).x == 348 + 75 && big.at(6).y == 430 && small.cellAt(348 + 40, 400, 2) == 1 &&
+		small.cellAt(348 + 40, 400, 1) == -1 && small.cellAt(347, 400, 2) == -1, "a cell for every object");
+}
+
 struct PickupFixture : InventoryFixture
 {
 	PickupFixture()
@@ -2564,6 +3226,58 @@ void TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement()
 	CHECK(!controller.itemsAtFeet(busy, feet), "an outstanding command shows no hand");
 	fixture.first.groundItems.clear();
 	CHECK(!controller.itemsAtFeet(fixture.view(), feet), "no items, no hand");
+}
+
+// Everything chosen from a pile is one order, and only for the pile the player saw.
+void TestChosenThingsAreTakenAtOnce()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	auto more = fixture.first.groundItems[1];
+	more.id = {32,9}; more.summary.slot = 2;
+	fixture.first.groundItems.push_back(more);
+	fixture.first.groundItems[1].reach = CoopSession::CoopGroundReach::East;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems> entries{};
+	CHECK(controller.pileAt(view, feet, entries) == 2 && entries[0] == 0 && entries[1] == 2 &&
+		controller.pileAt(view, feet + 1, entries) == 1 && entries[0] == 1 && controller.pileAt(view, feet + 9, entries) == 0,
+		"each tile is its own pile");
+	const auto both = controller.pickUpPile(view, feet, 51, 5);
+	const auto* pile = std::get_if<CoopSession::PickupPileTacticalIntent>(&both.payload);
+	CHECK(both && both.actor == (TacticalEntityId{1,1}) && pile && pile->chosen == 5 && pile->expectedInventoryRevision == 51,
+		"both go in one order");
+	CHECK(!controller.pickUpPile(view, feet, 51, 0) && !controller.pickUpPile(view, feet, 51, 7) &&
+		!controller.pickUpPile(view, feet, 50, 5) && !controller.pickUpPile(view, feet + 9, 51, 1) &&
+		!controller.pickUpPile(fixture.view(77), feet, 51, 5),
+		"nothing, a thing of another pile, an older pile, and an order under way are refused");
+}
+
+// What has a known trap stays out of the order for the rest of the pile, and
+// its question comes; so does the one for a trap found while taking them.
+void TestTrappedThingsOfAPileAreAskedAbout()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	const auto both = controller.pickUpPile(view, feet, 51, 3);
+	const auto* pile = std::get_if<CoopSession::PickupPileTacticalIntent>(&both.payload);
+	CHECK(both && pile && pile->chosen == 3 && !controller.trapQuestion(view), "two things without a known trap go in one order");
+	fixture.first.groundItems[1].knownTrapped = true;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(controller.trapQuestion(view), "a trap found on the second of them is asked about");
+	controller.dropTrapQuestion();
+	const auto rest = controller.pickUpPile(view, feet, 52, 3);
+	pile = std::get_if<CoopSession::PickupPileTacticalIntent>(&rest.payload);
+	CHECK(rest && pile && pile->chosen == 1 && !controller.trapQuestion(view), "the trapped one stays out of the order");
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(controller.trapQuestion(view), "and is asked about once the rest is taken");
+	controller.dropTrapQuestion();
+	CHECK(!controller.pickUpPile(view, feet, 53, 2) && controller.trapQuestion(view),
+		"only a trapped thing chosen: its question comes and nothing is sent");
 }
 
 // Loot on a table or in an open container beside the merc: each tile is its
@@ -2615,6 +3329,89 @@ void TestItemsBesideTheMercAreTakenPerTile()
 	view = fixture.view();
 	CHECK(!controller.itemsAtFeet(view, table) && controller.itemsNearby(view, table),
 		"a table on the other side of a wall is one to walk to");
+}
+
+// Stock's question before a merc touches an item with a booby trap somebody has
+// noticed: asked here, answered to the authority. A trap nobody has noticed never
+// shows; a merc who finds it while reaching for the item gets the question then.
+void TestTrappedItemsAskBeforeTheyAreTouched()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	auto view = fixture.view();
+	FullEngineCoopClientController controller; controller.synchronize(view);
+	CHECK(!controller.trapQuestion(view) && !controller.answerTrapQuestion(view, true), "nothing is asked without a trap");
+	CHECK(controller.pickUpAtFeet(view, feet) && !controller.trapQuestion(view), "the merc reaches for the item");
+	CHECK(!controller.trapQuestion(fixture.view(1)), "and nothing is known before the answer");
+	fixture.first.groundItems[0].knownTrapped = true;
+	++fixture.first.inventoryRevision;
+	CHECK(!controller.trapQuestion(fixture.view(1)), "a merc who is still at it is not asked yet");
+	view = fixture.view();
+	CHECK(controller.trapQuestion(view) && controller.trapQuestion(view), "they noticed a trap: the question stands");
+	const auto yes = controller.answerTrapQuestion(view, true);
+	const auto* answer = std::get_if<CoopSession::TrapAnswerTacticalIntent>(&yes.payload);
+	CHECK(yes && yes.actor == (TacticalEntityId{1,1}) && answer && answer->grid == feet &&
+		answer->item == (TacticalWorldItemId{30,7}) && answer->answer == CoopSession::TrapAnswerDisarm &&
+		!controller.trapQuestion(view), "YES has the merc disarm that item, once");
+	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view),
+		"a click on an item with a known trap asks and sends nothing");
+	CHECK(!controller.answerTrapQuestion(view, false) && !controller.trapQuestion(view), "NO leaves it where it lies");
+	const auto below = controller.pickUpAtFeet(view, feet);
+	const auto* under = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&below.payload);
+	CHECK(below && under && under->item == (TacticalWorldItemId{31,8}) && !controller.trapQuestion(view),
+		"and the next click is for what lies under it");
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view), "it can be asked again");
+	controller.dropTrapQuestion();
+	CHECK(!controller.trapQuestion(view), "a box that cannot be drawn takes its question along");
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view), "and again");
+	fixture.first.groundItems.erase(fixture.first.groundItems.begin());
+	fixture.first.groundItems[0].summary.slot = 0;
+	CHECK(!controller.trapQuestion(fixture.view()), "somebody else took the item, or it went off");
+	// A refused order ends the reach: what others find out later is not asked here.
+	fixture.first.groundItems[0].knownTrapped = false;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(controller.pickUpAtFeet(view, feet), "the merc reaches for the other item");
+	controller.orderRefused();
+	fixture.first.groundItems[0].knownTrapped = true;
+	++fixture.first.inventoryRevision;
+	view = fixture.view();
+	CHECK(!controller.trapQuestion(view) && !controller.pickUpAtFeet(view, feet) && controller.trapQuestion(view),
+		"somebody else notices its trap: only a new click asks");
+}
+
+// A mine under its blue flag: only where the authority says this merc can work on
+// it, with one of stock's four answers.
+void TestFlaggedMinesTakeStocksFourAnswers()
+{
+	using Reach = CoopSession::CoopGroundReach;
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	const std::int32_t columns = fixture.snapshot.dimensions().columns;
+	FullEngineCoopClientController controller;
+	auto view = fixture.view(); controller.synchronize(view);
+	CHECK(!controller.flaggedMineInReach(view, feet + 1) && !controller.answerMine(view, feet + 1, CoopSession::TrapAnswerDisarm),
+		"no mine, no answer");
+	fixture.first.minesInReach = static_cast<std::uint8_t>((1u << static_cast<unsigned>(Reach::East)) |
+		(1u << static_cast<unsigned>(Reach::North)));
+	view = fixture.view();
+	CHECK(controller.flaggedMineInReach(view, feet + 1) && controller.flaggedMineInReach(view, feet - columns) &&
+		!controller.flaggedMineInReach(view, feet) && !controller.flaggedMineInReach(view, feet - 1) &&
+		!controller.flaggedMineInReach(view, feet + columns) && !controller.flaggedMineInReach(view, -1),
+		"the mines beside the merc, by their own tiles");
+	for (std::uint8_t choice = CoopSession::TrapAnswerDisarm; choice <= CoopSession::TrapAnswerBlowUp; ++choice)
+	{
+		const auto request = controller.answerMine(view, feet + 1, choice);
+		const auto* answer = std::get_if<CoopSession::TrapAnswerTacticalIntent>(&request.payload);
+		CHECK(request && request.actor == (TacticalEntityId{1,1}) && answer && answer->grid == feet + 1 &&
+			!answer->item.valid() && answer->answer == choice, "each answer names the tile");
+	}
+	CHECK(!controller.answerMine(view, feet + 1, 0) && !controller.answerMine(view, feet + 1, 5), "and there are four");
+	CHECK(!controller.flaggedMineInReach(fixture.view(1), feet + 1), "not while the merc is busy");
 }
 
 // 11.23: stock's hand over items farther away. Only a pool the merc's private
@@ -2845,6 +3642,7 @@ void TestInventoryOrdinaryEquipmentRemainsAuthorityValidated()
 int main()
 {
 	TestThrowCarriesTheTargetLevel();
+	TestHandItemCarriesTheItemAndTheAnswer();
 	TestInventoryOrdinarySwapsArePureAndSlotBounded();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();
@@ -2868,10 +3666,19 @@ int main()
 	TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc();
 	TestInterruptSelectsTheMercsOfThisPlayerInTurn();
 	TestRemainingTypedActions();
+	TestEndTurnWithTheSelectedMercDown();
+	TestWhyNoOrderGoes();
+	TestKeysThatWorkOverACursor();
+	TestAttackClickOnOtherPeople();
+	TestWhyNoAidStarts();
+	TestItemsThatStay();
 	TestExactAttackTargetSelectionFailsClosed();
 	TestStockActionCursorLocksAimsAndCancels();
 	TestStockDoorClickAndMenu();
 	TestWheelStepsAimWithinTheShot();
+	TestFullAutoCountsRounds();
+	TestSpreadGathersTheTilesOfTheDrag();
+	TestScopeModeNamesTheSeenSight();
 	TestAttackTargetingUsesCanonicalHostility();
 	TestMeleeTargetingOffersHostilesOnTheMercsLevel();
 	TestFirstAidOffersSelfAid();
@@ -2892,9 +3699,16 @@ int main()
 	TestHeldMoneyIsPaidIn();
 	TestMoneyIsTakenAndHeld();
 	TestMoneyBoxCounts();
+	TestStackIsSplitMergedAndPutDown();
+	TestAttachmentComesOffAndTheRobotIsReloaded();
+	TestPickupMenuChoosesFromThePile();
+	TestChosenThingsAreTakenAtOnce();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestItemsBesideTheMercAreTakenPerTile();
+	TestTrappedItemsAskBeforeTheyAreTouched();
+	TestTrappedThingsOfAPileAreAskedAbout();
+	TestFlaggedMinesTakeStocksFourAnswers();
 	TestItemsNearbyAreThePoolsTheMercsViewMarks();
 	TestInventoryModalControlsAndBusyInspection();
 	TestInventoryInspectionNeverBecomesASwapCursor();

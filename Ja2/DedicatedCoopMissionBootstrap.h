@@ -40,8 +40,9 @@ struct DedicatedCoopMissionPreparationResult
 };
 
 // Observational classification used when opening a cold checkpoint. Prepared
-// means the complete seven-day A.I.M. roster is still in transit and every
-// actor has exactly one matching normal delayed-hiring event; established
+// means the complete first team (the four starters, or whom the players hired at
+// the laptop) is still in transit and every actor has exactly one matching
+// normal delayed-hiring event; established
 // means a non-initial, world-free campaign retains its existing launchable
 // stationary merc. Mixed stationary rosters keep that historical support.
 // EstablishedStrategicCold separately permits a completely validated living
@@ -80,6 +81,11 @@ PrepareDedicatedCoopStarterMission() noexcept;
 // True only after the normal map screen has completed its initialization and
 // the cold campaign still has no tactical world.
 bool IsDedicatedCoopStarterMissionMapReady() noexcept;
+
+// The campaign has begun, but nobody has landed yet (stock's fDidGameJustStart).
+bool DedicatedCoopChoosesFirstTeam() noexcept;
+// How many are hired for that landing, from any source the players hire from.
+std::size_t CountDedicatedCoopFirstTeam() noexcept;
 
 // Uses the ordinary first-arrival strategic/tactical path. The hired actors
 // arrive through the existing strategic-event and helicopter machinery.

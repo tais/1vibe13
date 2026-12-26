@@ -232,6 +232,9 @@ BOOLEAN DrawMilitiaPopUpBox( void );
 //Returns false for all other cases.
 UINT32 WhatPlayerKnowsAboutEnemiesInSector( INT16 sSectorX, INT16 sSectorY );
 
+//The same knowledge, changing nothing (the one above forgets what Skyrider saw once he has left the sector).
+UINT32 QueryPlayerKnowledgeOfEnemiesInSector( INT16 sSectorX, INT16 sSectorY );
+
 //There is a special case flag used when players encounter enemies in a sector, then retreat.	The number of enemies
 //will display on mapscreen until time is compressed.	When time is compressed, the flag is cleared, and
 //a question mark is displayed to reflect that the player no longer knows.	This is the function that clears that

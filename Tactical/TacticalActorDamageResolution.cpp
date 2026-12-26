@@ -167,6 +167,7 @@
 #include "Ja25_Tactical.h"
 #include "Ja25 Strategic Ai.h"
 #include "GameContext.h"
+#include "BattleEventObserver.h"
 #include "Meanwhile.h"
 
 extern BOOLEAN fReDrawFace;
@@ -1332,6 +1333,11 @@ std::uint8_t TacticalActorDamageResolution::takeDamage(TacticalActor& subject, I
 	if ( fShowDamage )
 	{
 		subject.combatResult().accumulatedDamage() += sLifeDeduct;
+		// Stock shows no number for the dead, nor one for a blow that nobody survives.
+		if ( gpBattleEventObserver != NULL && bOldLife != 0 && sLifeDeduct < 1000 )
+		{
+			gpBattleEventObserver->lifeShown( subject, sLifeDeduct );
+		}
 	}
 
 	// Truncate life

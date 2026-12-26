@@ -85,6 +85,7 @@
 #include "SoldierRepository.h"
 #include <language.hpp>
 #include "CampaignMercenaryPolicy.h"
+#include "BattleEventObserver.h"
 #include "GameContext.h"
 
 //forward declarations of common classes to eliminate includes
@@ -4958,6 +4959,20 @@ void BtnTalkCallback(GUI_BUTTON *btn,INT32 reason)
 
 }
 
+void MuteMerc( TacticalActor *pSoldier, BOOLEAN fMute )
+{
+	if ( fMute )
+	{
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_ON_STR ], pSoldier->identity().name() );
+		pSoldier->status().flags() |= ( SOLDIER_MUTE );
+	}
+	else
+	{
+		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_OFF_STR ], pSoldier->identity().name() );
+		pSoldier->status().flags() &= ( ~SOLDIER_MUTE );
+	}
+}
+
 void BtnMuteCallback(GUI_BUTTON *btn,INT32 reason)
 {
 	if (!(btn->uiFlags & BUTTON_ENABLED))
@@ -4967,16 +4982,7 @@ void BtnMuteCallback(GUI_BUTTON *btn,INT32 reason)
 	{
 		if ( TacticalPanelHostTakes( TacticalPanelAction::Mute, GetSMCurrentMerc() ) )
 			return;
-		if ( GetSMCurrentMerc()->status().flags() & SOLDIER_MUTE )
-		{
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_OFF_STR ], GetSMCurrentMerc()->identity().name() );
-			GetSMCurrentMerc()->status().flags() &= ( ~SOLDIER_MUTE );
-		}
-		else
-		{
-			ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ MUTE_ON_STR ], GetSMCurrentMerc()->identity().name() );
-			GetSMCurrentMerc()->status().flags() |= ( SOLDIER_MUTE );
-		}
+		MuteMerc( GetSMCurrentMerc(), !( GetSMCurrentMerc()->status().flags() & SOLDIER_MUTE ) );
 	}
 
 }
@@ -6662,6 +6668,10 @@ void ShowRadioLocator( SoldierID ubID, UINT8 ubLocatorSpeed )
 	const UINT8 locateCycles =
 		ubLocatorSpeed == SHOW_LOCATOR_NORMAL ? 5 : 3;
 	soldier->uiPresentation().startLocator(locateCycles);
+	if (gpBattleEventObserver != NULL)
+	{
+		gpBattleEventObserver->personMarked(*soldier, ubLocatorSpeed != SHOW_LOCATOR_NORMAL);
+	}
 }
 
 void EndRadioLocator( SoldierID ubID )

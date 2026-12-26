@@ -221,7 +221,59 @@ int main()
 		"a refused new way leaves the old one");
 	CHECK(StartDedicatedCoopTravel(identity, 10, 1).code == Code::Started && sameLeg() && waypoints() == std::vector<int>{28} &&
 		sectorsOf(second) == std::vector<UINT32>{27, 28}, "and it can always be told to stop at the next sector");
+	// A whole route, sector by sector: it may come back through a sector.
+	using PlanCode = DedicatedCoopTravelPlanCode;
+	DedicatedCoopTravelPlan route;
+	CHECK(PlanDedicatedCoopRoute(identity, nullptr, 0, route).code == PlanCode::Planned && route.turnsBack && route.sectorCount == 2,
+		"nobody is too hurt to walk back");
 	second.vitals().health() = 100;
+	const DedicatedCoopTravelSector thereAndBack[] = {{10, 1}, {11, 1}, {10, 1}};
+	CHECK(StartDedicatedCoopRoute(identity, thereAndBack, 3).code == Code::Started && sameLeg() &&
+		waypoints() == std::vector<int>{28, 29, 28} && sectorsOf(second) == std::vector<UINT32>{27, 28, 29, 28},
+		"a squad on the road takes a route with a turn in it");
+	const DedicatedCoopTravelSector jump[] = {{10, 1}, {12, 1}}, blocked[] = {{10, 1}, {10, 2}};
+	CHECK(StartDedicatedCoopRoute(identity, jump, 2).preflight.code == PlanCode::InvalidRoute &&
+		StartDedicatedCoopRoute(identity, blocked, 2).preflight.code == PlanCode::NoRoute && sameLeg() &&
+		waypoints() == std::vector<int>{28, 29, 28}, "a route that jumps or meets a wall leaves the old one");
+	const auto eventsOf = [&queue](std::uint8_t callback) {
+		std::vector<UINT32> minutes;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->parameter == 20 && event->callbackId == callback) minutes.push_back(event->scheduledSeconds / 60);
+		return minutes;
+	};
+	const auto standsAt = [&](int x) {
+		return !group.fBetweenSectors && group.ubSectorX == x && !group.pWaypoints && first.strategicPath().empty() && second.strategicPath().empty() &&
+			!first.deployment().isBetweenSectors() && second.deployment().sectorX() == x && eventsOf(EVENT_GROUP_ARRIVAL).empty() &&
+			eventsOf(EVENT_GROUP_ABOUT_TO_ARRIVE).empty() && queue.validate();
+	};
+	CHECK(StartDedicatedCoopRoute(identity, nullptr, 0).code == Code::Started && standsAt(9) && GetWorldTotalSeconds() == 111600,
+		"a route cancelled in the minute it was given leaves the squad where it was");
+	CHECK(StartDedicatedCoopRoute(identity, nullptr, 0).preflight.code == PlanCode::InvalidDestination && standsAt(9), "who stands has nothing to cancel");
+	const DedicatedCoopTravelSector out[] = {{10, 1}, {11, 1}};
+	const auto away = StartDedicatedCoopRoute(identity, out, 2);
+	CHECK(away.code == Code::Started && away.arrivalMinutes == 1949 && group.fBetweenSectors && waypoints() == std::vector<int>{28, 29} &&
+		sectorsOf(first) == std::vector<UINT32>{27, 28, 29} && eventsOf(EVENT_GROUP_ARRIVAL) == std::vector<UINT32>{1949},
+		"a standing squad sets out on a route");
+	// Twenty minutes on the way.
+	RestoreJa2CampaignClock(112800, 112800);
+	CHECK(PlanDedicatedCoopRoute(identity, nullptr, 0, route).code == PlanCode::Planned && route.turnsBack && route.totalMinutes == 20 &&
+		route.sectors[0].x == 10 && route.sectors[1].x == 9, "the way back is as long as they have walked");
+	const auto home = StartDedicatedCoopRoute(identity, nullptr, 0);
+	CHECK(home.code == Code::Started && home.arrivalMinutes == 1900 && group.fBetweenSectors && group.ubSectorX == 10 && group.ubNextX == 9 &&
+		!group.pWaypoints && first.strategicPath().empty() && first.deployment().sectorX() == 10 &&
+		eventsOf(EVENT_GROUP_ARRIVAL) == std::vector<UINT32>{1900} && eventsOf(EVENT_GROUP_ABOUT_TO_ARRIVE).empty(),
+		"a cancelled squad walks back, with one arrival and no old warning");
+	const DedicatedCoopTravelSector homeAndOut[] = {{9, 1}, {10, 1}};
+	CHECK(StartDedicatedCoopRoute(identity, homeAndOut, 2).code == Code::Started && group.uiArrivalTime == 1900 &&
+		waypoints() == std::vector<int>{27, 28} && sectorsOf(first) == std::vector<UINT32>{28, 27, 28}, "on the way back it can be sent on too");
+	const DedicatedCoopTravelSector onAgain[] = {{11, 1}};
+	const auto turned = StartDedicatedCoopRoute(identity, onAgain, 1);
+	CHECK(turned.code == Code::Started && turned.arrivalMinutes == 1949 && group.ubSectorX == 9 && group.ubNextX == 10 &&
+		waypoints() == std::vector<int>{28, 29} && sectorsOf(second) == std::vector<UINT32>{27, 28, 29} &&
+		eventsOf(EVENT_GROUP_ARRIVAL) == std::vector<UINT32>{1949} && eventsOf(EVENT_GROUP_ABOUT_TO_ARRIVE) == std::vector<UINT32>{1919},
+		"or turn round once more, and then it has the rest of the way before it");
+	CHECK(StartDedicatedCoopRoute(identity, out, 1).code == Code::Started && waypoints() == std::vector<int>{28} && group.uiArrivalTime == 1949,
+		"a shortened route ends at the next sector");
 	if (failures) return 1;
 	// Use the production fixed-step clock and event callback, not direct arrival
 	// state changes. This test-owned-content case contains no NPC/hostile encounter.

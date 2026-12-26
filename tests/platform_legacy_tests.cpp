@@ -47,6 +47,7 @@
 #include "LogicalBodyTypes/AbstractXMLLoader.h"
 #include "MemMan.h"
 #include "Music Control.h"
+#include "Timer Control.h"
 #include "Map Screen Helicopter.h"
 #include "Render Dirty.h"
 #include "SaveSerializer.h"
@@ -457,13 +458,16 @@ void TestPresentationCursorDecoration()
 
 	// A malformed decoration draws nothing.
 	PresentationCursorDecoration tooManyBars{};
-	tooManyBars.barCount = 3;
+	tooManyBars.barCount = static_cast<UINT8>(std::size(tooManyBars.bars) + 1);
 	PresentationCursorDecoration unterminated{};
 	unterminated.text.font = fontSlot;
 	std::fill(std::begin(unterminated.text.text), std::end(unterminated.text.text), L'A');
+	PresentationCursorDecoration unterminatedNote{};
+	std::fill(std::begin(unterminatedNote.notes[2].text), std::end(unterminatedNote.notes[2].text), L'A');
 	const bool malformedRefused = selected &&
 		!DecoratePresentationCursor(tooManyBars, &drawn) &&
 		!DecoratePresentationCursor(unterminated, &drawn) &&
+		!DecoratePresentationCursor(unterminatedNote, &drawn) &&
 		readCursor(after) && after == plain;
 
 	// Text in a font that is not loaded is skipped, not an error.
@@ -535,6 +539,29 @@ void TestPresentationCursorDecoration()
 		DecoratePresentationCursor(cornerText, &drawn) && drawn.text &&
 		drawn.textX == 34 && drawn.textY == 34 && readCursor(after) &&
 		after == expected && fontStateKept();
+
+	// Stock's other lines around the number: centred and then moved down or up,
+	// the count beside two bars on its own column. An empty one prints nothing.
+	PresentationCursorDecoration notes = centredText;
+	notes.notes[0] = centredText.text;
+	notes.notes[0].shiftY = 12;
+	notes.notes[2] = centredText.text;
+	notes.notes[2].shiftY = -10;
+	notes.notes[2].column = 30;
+	expected = plain;
+	for (int y = 16; y < 18; ++y)
+	{
+		for (int x = 16; x < 19; ++x)
+		{
+			expected[at(x, y)] = glyphColour;
+			expected[at(x, y + 12)] = glyphColour;
+		}
+		for (int x = 30; x < 33; ++x) expected[at(x, y - 10)] = glyphColour;
+	}
+	drawn = {};
+	const bool notesPrinted = selected && SetPresentationCursorFromDatabase(0) &&
+		DecoratePresentationCursor(notes, &drawn) && drawn.text && drawn.textX == 16 && drawn.textY == 16 &&
+		drawn.notes == 5 && readCursor(after) && after == expected && fontStateKept() && callerStateKept();
 
 	// Two bars in stock's pattern; the second is cut by the box at x 35, y 35.
 	const UINT32 borderTop = FROMRGB(155, 155, 155);
@@ -640,6 +667,8 @@ void TestPresentationCursorDecoration()
 		"a malformed decoration draws nothing and text in an unloaded font is skipped");
 	Check(centredPrinted && cornerClipped,
 		"cursor text lands where stock's centring puts it, clipped to the box, with the font settings restored");
+	Check(notesPrinted,
+		"the lines around the number stand where stock's shift and column put them");
 	Check(barsDrawn && emptyBarSkipped,
 		"chance bars follow stock's pattern, keep the corners, and stay inside the cursor's box");
 	Check(itemNotDecorated && failedSelectionClears && blankClears && overlayUnused &&
@@ -2845,7 +2874,8 @@ int main()
 		"audio lifecycle fixture is written through VFS");
 	Check(InitializeSoundManager(), "sound manager initializes transactionally");
 	std::filesystem::create_directories(root / "MUSIC", error);
-	Check(storage.writeAll("MUSIC/menumix1.wav", MakeSilentWav()),
+	Check(storage.writeAll("MUSIC/menumix1.wav", MakeSilentWav()) &&
+		storage.writeAll("MUSIC/Tactical_00.wav", MakeSilentWav()),
 		"music lifecycle fixture is written through VFS");
 	InitializeMusicLists();
 	std::size_t musicEntries = 0;
@@ -2961,6 +2991,17 @@ int main()
 		firstMusicHandle != replacementMusicHandle && IsMusicPlaying() &&
 		GetMusicHandle() == replacementMusicHandle,
 		"stale music completion callbacks cannot retire replacement playback");
+	// Another mode while a song plays: the old song fades away and reports no end, and
+	// the new mode's song must follow all the same.
+	const bool modeChanged = SetMusicMode(MUSIC_TACTICAL_NOTHING);
+	for (int step = 0; step < 300 && GetMusicHandle() == replacementMusicHandle; ++step)
+	{
+		ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);
+		MusicPoll(FALSE);
+	}
+	Check(modeChanged && IsMusicPlaying() && GetMusicHandle() != NO_SAMPLE &&
+		GetMusicHandle() != replacementMusicHandle,
+		"a new music mode's song follows the old one's fade");
 	ShutdownMusicLists();
 	SoundServiceStreams();
 	Check(!IsMusicPlaying() && GetMusicHandle() == NO_SAMPLE,

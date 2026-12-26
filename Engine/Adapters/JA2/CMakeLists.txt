@@ -9,6 +9,7 @@ set(ja2_runtime_adapter_public_headers
   CampaignEventSnapshot.h
   CommandReplay.h
   EngineRuntime.h
+  HandItemQuestion.h
   MemoryTacticalSimulation.h
   SimulationCommand.h
   SimulationCommandCodec.h

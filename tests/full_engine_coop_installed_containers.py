@@ -252,6 +252,8 @@ def closed_crate(probes, guard, timeout, owner, seed, evidence, server):
         point = picture_point(probe, guard, deadline, states[owner], tile)
         evidence["hand_after"].append(hand_at(probe, guard, deadline, point))
         click(probe, guard, deadline, *point, "LEFT")
+        if taken == 1:
+            choose_first(probe, guard, deadline, 2)
         states, now = wait_taken(probes, guard, deadline, owner, seed, before, taken)
     if [after - old for after, old in zip(now, before)] != [1, 1]:
         raise SmokeFailure(f"the merc carries {now} of {seed['items']}, {before} before: not one more of each")
@@ -267,6 +269,20 @@ def closed_crate(probes, guard, timeout, owner, seed, evidence, server):
     evidence["closed_again"] = {"carried": now, "images": images}
     return (f"one click on the {seed['mode']} crate on tile {tile} walked the merc from {seed['near']} to {beside} and "
             f"{opened}; two more took both items and a last one closed it again")
+
+
+def choose_first(probe, guard, deadline, pile):
+    """Of a pile of `pile` things stock's pickup menu asks which: takes the first one."""
+    def lists(predicate, what, within=20):
+        return wait_ui(probe, guard, deadline, lambda value: predicate(value["item_lists"]), what, within)["item_lists"]
+    # It comes up once the merc has walked there.
+    menu = lists(lambda now: now["pile"] == pile and now["lines"], f"stock's pickup menu for {pile} things", 60)
+    if len(menu["lines"]) != min(pile, 6) or any(line[2] for line in menu["lines"]):
+        raise SmokeFailure(f"the pickup menu does not show the pile with nothing chosen: {menu}")
+    click(probe, guard, deadline, *menu["lines"][0][3:], "LEFT")
+    menu = lists(lambda now: now["lines"] and now["lines"][0][2], "the first line chosen")
+    click(probe, guard, deadline, *menu["buttons"][0], "LEFT")
+    lists(lambda now: now["pile"] == 0, "the pickup menu closed after OK")
 
 
 def wait_taken(probes, guard, deadline, owner, seed, before, taken):
@@ -578,6 +594,7 @@ def main(argv=None):
         if args.mode == "money":
             had = sum(entry[1] for entry in purse(inventory_of(states[owner], seed["actor"])))
             click(probe, guard, deadline, marker["x"], marker["y"], "LEFT")
+            choose_first(probe, guard, deadline, len(AMOUNTS))
             until, now = min(deadline, time.monotonic() + 60), None
             while now not in [[had + amount] for amount in AMOUNTS] or states[owner]["outstanding"]:
                 if time.monotonic() > until:
@@ -604,6 +621,7 @@ def main(argv=None):
 
         # 2. One click: the walk and the first item.
         click(probe, guard, deadline, marker["x"], marker["y"], "LEFT")
+        choose_first(probe, guard, deadline, len(seed["items"]))
         states, now = wait_taken(probes, guard, deadline, owner, seed, before, 1)
         merc = _actor(states[owner], seed["actor"])
         if merc["grid"] == start or steps(columns, merc["grid"], seed["tile"]) not in ((0, 1), (1, 0)):

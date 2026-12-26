@@ -832,7 +832,7 @@ RuntimeSaveCommitResult CommitRuntimeSave(GameContext& context,
 		std::vector<RuntimeSaveSection> sections;
 		sections.reserve((strict ? 3 : 2) + (prepared.reinforcementState ? 1 : 0) +
 			(prepared.scheduleState ? 1 : 0) + (prepared.passiveView ? 1 : 0) +
-			(prepared.arrivalState ? 1 : 0));
+			(prepared.arrivalState ? 1 : 0) + (prepared.mercOwnerState ? 1 : 0));
 		sections.push_back(
 			RuntimeSaveSection{RuntimeCheckpointSection, std::move(checkpointBytes)});
 		sections.push_back(
@@ -875,6 +875,16 @@ RuntimeSaveCommitResult CommitRuntimeSave(GameContext& context,
 				return rollbackResult();
 			}
 			sections.push_back(RuntimeSaveSection{DedicatedCoopArrivalSaveSection, std::move(bytes)});
+		}
+		if (prepared.mercOwnerState)
+		{
+			std::vector<std::uint8_t> bytes;
+			if (!EncodeDedicatedCoopMercOwnerSaveState(*prepared.mercOwnerState, bytes))
+			{
+				result.containerError = RuntimeSaveContainerSaveError::InvalidRequest;
+				return rollbackResult();
+			}
+			sections.push_back(RuntimeSaveSection{DedicatedCoopMercOwnerSaveSection, std::move(bytes)});
 		}
 		result.containerError =
 			context.runtimeSaveContainers().seal(savePath, sections);
@@ -998,9 +1008,20 @@ PreparedRuntimeLoad PrepareRuntimeLoad(const GameContext& context,
 			}
 			prepared.arrivalState = std::move(state);
 		}
+		const RuntimeSaveSection* mercOwners = container.find(DedicatedCoopMercOwnerSaveSection);
+		if (mercOwners)
+		{
+			DedicatedCoopMercOwnerSaveState state;
+			if (!DecodeDedicatedCoopMercOwnerSaveState(mercOwners->payload, state))
+			{
+				prepared.containerError = RuntimeSaveContainerLoadError::MalformedContainer;
+				return rollbackPrepared();
+			}
+			prepared.mercOwnerState = std::move(state);
+		}
 		if (policy == RuntimeSavePolicy::DedicatedDeterministic &&
 			container.sections.size() != 3u + (reinforcement ? 1u : 0u) + (schedules ? 1u : 0u) + (passive ? 1u : 0u) +
-				(arrivals ? 1u : 0u))
+				(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u))
 		{
 			prepared.containerError =
 				RuntimeSaveContainerLoadError::MalformedContainer;

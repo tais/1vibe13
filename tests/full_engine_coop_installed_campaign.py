@@ -481,6 +481,84 @@ def map_view(probe, guard, deadline, sector, predicate, what, within=20):
     raise SmokeFailure(f"the strategic map never showed {what}: {seen}")
 
 
+class MoveRefused(SmokeFailure):
+    """Stock's map says at the click why somebody may not travel; the text of its box."""
+
+    def __init__(self, text):
+        super().__init__(f"the map refused the click: {text!r}")
+        self.text = text
+
+
+def map_click(probe, point, deadline, guard, button="LEFT"):
+    reply = probe.receive(probe.send("CLICK", *point, button), ("click", "error"), deadline, guard)
+    if reply.get("kind") != "click" or not reply.get("queued"):
+        raise SmokeFailure(f"the map click at {point} was not queued: {reply}")
+
+
+def may_order(probes, identity, preferred, deadline, guard):
+    """The player who may send squad `identity`: `preferred`, or the other one when all its mercs are theirs."""
+    for index in (preferred, 1 - preferred):
+        shown = map_view(probes[index], guard, deadline, [9, 1], lambda value: any(
+            squad["group"] == list(identity) for squad in value["route_box"]["squads"]), f"the way of squad {identity}")
+        if any(squad["group"] == list(identity) and squad["may_order"] for squad in shown["route_box"]["squads"]):
+            return index
+    raise SmokeFailure(f"neither player may send squad {identity}")
+
+
+def close_move_box(probe, squad, deadline, guard):
+    """OK on the box that refused, then the move box's Cancel line."""
+    shown = map_view(probe, guard, deadline, squad, lambda value: value["route_box"]["message"], "the refusal's box")
+    map_click(probe, shown["route_box"]["buttons"][0], deadline, guard)
+    shown = map_view(probe, guard, deadline, squad, lambda value: not value["route_box"]["message"], "OK closing the box")
+    for line in shown["route_box"]["lines"]:
+        if line["kind"] == "cancel":
+            map_click(probe, line["at"], deadline, guard)
+    map_view(probe, guard, deadline, squad, lambda value: not value["route_box"]["busy"], "the move box closed")
+
+
+def start_plot(probe, squad, identity, deadline, guard):
+    """Stock's move box, the way a player sends a squad: a click selects its sector, the next opens the box, then the
+    squad's line and "Plot Travel Route". Without `identity` the first squad goes. Returns (the plot, the clicks).
+    Raises MoveRefused with the box still up when stock says why not."""
+    squad = list(squad)
+    shown = map_view(probe, guard, deadline, squad, lambda value: value["shown"] and value["centre"][0] >= 0 and
+                     not value["route_box"]["busy"], f"sector {squad} on the screen")
+    start, clicks = shown["centre"], []
+
+    def press(point):
+        map_click(probe, point, deadline, guard)
+        clicks.append(point)
+
+    def selected(value):
+        return value["selected"]["shown"] and [value["selected"]["x"], value["selected"]["y"]] == squad
+
+    def line_of(value, kind):
+        for line in value["route_box"]["lines"]:
+            if line["kind"] == kind and (kind != "squad" or not identity or line["group"] == list(identity)):
+                return line
+        return None
+
+    if not selected(shown):
+        press(start)
+        map_view(probe, guard, deadline, squad, selected, f"sector {squad} selected")
+    press(start)
+    opened = map_view(probe, guard, deadline, squad, lambda value: value["route_box"]["move"] and
+                      value["route_box"]["lines"], "stock's move box")
+    line = line_of(opened, "squad")
+    if line is None:
+        raise SmokeFailure(f"the move box in {squad} has no squad {identity}: {opened['route_box']['lines']}")
+    if not line["marked"]:
+        press(line["at"])
+        opened = map_view(probe, guard, deadline, squad, lambda value: value["route_box"]["message"] or
+                          (line_of(value, "squad") or {}).get("marked"), "the squad marked to go")
+        if opened["route_box"]["message"]:
+            raise MoveRefused(opened["route_box"]["message"])
+    press(line_of(opened, "plot")["at"])
+    plotting = map_view(probe, guard, deadline, squad, lambda value: value["plotting"] and value["from"] == squad,
+                        "a route plot from the squad's sector")
+    return plotting, clicks
+
+
 def order_travel(probe, ui, squad, target, deadline, guard):
     """send_travel's order, which the server must apply. Returns (the plot's
     evidence, the Screen view with the server's Applied receipt)."""
@@ -491,8 +569,8 @@ def order_travel(probe, ui, squad, target, deadline, guard):
 
 def send_travel(probe, ui, squad, target, deadline, guard, identity=None):
     """Stock's map order with the mouse (S1), the way a player sends a squad
-    since the travel keys retired (S5b): a left click on the squad's sector
-    starts the plot, one on `target` plots the route there and a second one
+    since the travel keys retired (S5b): the move box of the squad's sector
+    starts the plot, a click on `target` plots the route there and a second one
     sends the order. `ui` is the Screen view the order goes out from; its
     selected squad is the one the plot must take, or `identity`. Returns (the plot's
     evidence, the Screen view the order left from, the one with the server's
@@ -505,20 +583,12 @@ def send_travel(probe, ui, squad, target, deadline, guard, identity=None):
     def on_screen(value):
         return value["shown"] and value["centre"][0] >= 0
 
-    def left_click(point):
-        reply = probe.receive(probe.send("CLICK", *point, "LEFT"), ("click", "error"), deadline, guard)
-        if reply.get("kind") != "click" or not reply.get("queued"):
-            raise SmokeFailure(f"the map click at {point} was not queued: {reply}")
-
-    start = map_view(probe, guard, deadline, squad, on_screen, f"sector {squad} on the screen")["centre"]
     goal = map_view(probe, guard, deadline, target, on_screen, f"sector {target} on the screen")["centre"]
-    left_click(start)
-    plotting = map_view(probe, guard, deadline, target, lambda value: value["plotting"] and value["from"] == squad,
-                        "a route plot from the squad's sector")
     identity = identity or ui["selected"]
+    plotting, clicks = start_plot(probe, squad, identity, deadline, guard)
     if plotting["group"] != identity:
         raise SmokeFailure(f"the plot took squad {plotting['group']}, not {identity}")
-    left_click(goal)
+    map_click(probe, goal, deadline, guard)
     plotted = map_view(probe, guard, deadline, target,
                        lambda value: (value["plotting"] and value["confirming"] and value["destination"] == target and
                                       len(value["route"]) > 1 and value["route"][0] == squad and
@@ -529,10 +599,10 @@ def send_travel(probe, ui, squad, target, deadline, guard, identity=None):
             before["session"] != ui["session"] or before["selected"] != identity):
         raise SmokeFailure("the strategic Screen changed while the route was plotted")
     earlier = (before["action_result"] or {}).get("request_id", 0)
-    left_click(goal)
+    map_click(probe, goal, deadline, guard)
     done = wait_ui(probe, deadline, guard, lambda value: not value["action_pending"] and
                    value["action_result"] is not None and value["action_result"]["request_id"] > earlier)
-    return {"squad": squad, "target": target, "clicks": [start, goal, goal], "route": plotted["route"]}, before, done
+    return {"squad": squad, "target": target, "clicks": clicks + [goal, goal], "route": plotted["route"]}, before, done
 
 
 def require_applied(receipt, before, action, group=None, destination=None, decision=0, clock_running=False):

@@ -37,6 +37,16 @@ static INT8 gbFadeSpeed = 1;
 
 static BOOLEAN gfDontRestartSong = FALSE;
 
+// A co-op client plays the songs of a game that runs on its server: it has no clock and
+// no loaded sector of its own to ask.
+static BOOLEAN gfMusicOfRemoteGame = FALSE;
+static BOOLEAN gfRemoteGameNight = FALSE;
+
+static BOOLEAN IsNightForMusic(void)
+{
+	return gfMusicOfRemoteGame ? gfRemoteGameNight : NightTime();
+}
+
 static MediaLifecycleModel::PlaybackEpoch gMusicPlayback;
 
 
@@ -377,6 +387,9 @@ static BOOLEAN MusicStop(void)
 	fMusicFadingOut = FALSE;
 	fMusicFadingIn = FALSE;
 	gfMusicEnded = FALSE;
+	// Nothing reports the end of a song stopped here: it must not leave its order behind
+	// for the next one.
+	gfDontRestartSong = FALSE;
 	uiMusicHandle = NO_SAMPLE;
 	if(handle != NO_SAMPLE)
 	{
@@ -489,6 +502,9 @@ BOOLEAN MusicPoll(BOOLEAN /*fForce*/)
 					MusicStop();
 					fMusicFadingOut = FALSE;
 					gbFadeSpeed = 1;
+					// The song that faded away makes room for the new mode's, which starts
+					// below. A song stopped by MusicStop() no longer reports its end.
+					gfMusicEnded = TRUE;
 				}
 			}
 		}
@@ -502,7 +518,12 @@ BOOLEAN MusicPoll(BOOLEAN /*fForce*/)
 			// If we were in victory mode, change!
 			if (gbVictorySongCount == 1 || gbDeathSongCount == 1)
 			{
-				if (gbDeathSongCount == 1 && GetCurrentScreen() == GAME_SCREEN)
+				if (gbDeathSongCount == 1 && gfMusicOfRemoteGame)
+				{
+					// The world is the server's to unload.
+					SetMusicMode(MUSIC_TACTICAL_NOTHING);
+				}
+				else if (gbDeathSongCount == 1 && GetCurrentScreen() == GAME_SCREEN)
 				{
 					CheckAndHandleUnloadingOfCurrentWorld();
 				}
@@ -613,7 +634,7 @@ BOOLEAN StartMusicBasedOnMode(void)
 			{
 				MusicPlay(PickRandomSongFromList(MUSICLIST_TACTICAL_CREEPY));
 			}
-			else if (NightTime() && MusicListSize(MUSICLIST_TACTICAL_ENEMYPRESENT_NIGHT) > 0)
+			else if (IsNightForMusic() && MusicListSize(MUSICLIST_TACTICAL_ENEMYPRESENT_NIGHT) > 0)
 			{
 				MusicPlay(PickRandomSongFromList(MUSICLIST_TACTICAL_ENEMYPRESENT_NIGHT));
 			}
@@ -630,7 +651,7 @@ BOOLEAN StartMusicBasedOnMode(void)
 			{
 				MusicPlay(PickRandomSongFromList(MUSICLIST_TACTICAL_CREEPY_BATTLE));
 			}
-			else if (NightTime() && MusicListSize(MUSICLIST_TACTICAL_BATTLE_NIGHT) > 0)
+			else if (IsNightForMusic() && MusicListSize(MUSICLIST_TACTICAL_BATTLE_NIGHT) > 0)
 			{
 				MusicPlay(PickRandomSongFromList(MUSICLIST_TACTICAL_BATTLE_NIGHT));
 			}
@@ -718,6 +739,12 @@ void UseCreatureMusic(BOOLEAN fUseCreatureMusic)
 		gfUseCreatureMusic = fUseCreatureMusic;
 		SetMusicMode(gubMusicMode, TRUE);	// same as before
 	}
+}
+
+void UseMusicForRemoteGame(BOOLEAN fNight)
+{
+	gfMusicOfRemoteGame = TRUE;
+	gfRemoteGameNight = fNight;
 }
 
 BOOLEAN IsMusicPlaying(void)

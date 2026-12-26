@@ -2375,7 +2375,7 @@ BOOLEAN ValidAttachment( UINT16 usAttachment, OBJECTTYPE * pObj, UINT8 * pubAPCo
 
 UINT8 AttachmentAPCost( UINT16 usAttachment, UINT16 usItem, TacticalActor * pSoldier ) // SANDRO - added argument
 {
-	UINT8 ubAPCost;
+	UINT8 ubAPCost = (UINT8)APBPConstants[AP_RELOAD_GUN]; // ValidAttachment's own default; it may leave this alone
 
 	ValidAttachment( usAttachment, usItem, &ubAPCost);
 
@@ -2394,7 +2394,7 @@ UINT8 AttachmentAPCost( UINT16 usAttachment, UINT16 usItem, TacticalActor * pSol
 //Also need one with pObj, for the one with usItem is not always correct.
 UINT8 AttachmentAPCost( UINT16 usAttachment, OBJECTTYPE * pObj, TacticalActor * pSoldier, UINT8 subObject, const std::vector<UINT16>& usAttachmentSlotIndexVector )
 {
-	UINT8 ubAPCost;
+	UINT8 ubAPCost = (UINT8)APBPConstants[AP_RELOAD_GUN]; // ValidAttachment's own default; it may leave this alone
 
 	ValidAttachment(usAttachment, pObj, &ubAPCost, subObject, usAttachmentSlotIndexVector);
 

@@ -186,6 +186,8 @@ bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noe
 		!(model.selectedSourceSlot < model.slotCount &&
 		 SwapSlot(model.selectedSourceSlot) &&
 		 model.slots[model.selectedSourceSlot].kind == Kind::Ordinary)) return false;
+	if (model.heldCount != 0 && (model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot ||
+		model.heldCount > model.slots[model.selectedSourceSlot].count)) return false;
 	return model.inspectedSlot == FullEngineCoopClientInventoryNoSlot ||
 		(model.inspectedSlot < model.slotCount && model.slots[model.inspectedSlot].item != 0 &&
 		 (model.newInventory || OldSlotVisible(model.inspectedSlot)));
@@ -250,6 +252,7 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	candidate.pickupOpen = controls.pickupOpen;
 	candidate.groundItem = controls.groundItem;
 	candidate.talkCursor = controls.talkCursor;
+	candidate.heldCount = controls.heldCount;
 	if (controls.pickupOpen)
 	{
 		if (actor->grid != owner.groundGrid || actor->level != owner.groundLevel ||
@@ -506,7 +509,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	}
 	else if (transferring)
 	{
-		if (!label("Click EMPTY hand/pocket to give | Space next merc | Esc cancel", layout.instructions, Paint::Text)) return false;
+		if (!label("Click an empty pocket, or the same item, to give | Space next merc | Esc cancel", layout.instructions, Paint::Text)) return false;
 	}
 	else if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot)
 	{
@@ -522,7 +525,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 			Paint::Destination, services_.context)) return false;
 	}
 	else if (!label(model.actionsEnabled
-		? "`/Esc close | Click: hold an item | Shift+right-click a gun: unload"
+		? "`/Esc close | Click: hold one, Shift: all | Right-click: open, Shift on a gun: unload"
 		: "`/Esc close | Click items to inspect | Server busy",
 		layout.instructions, model.actionsEnabled ? Paint::Text : Paint::Muted)) return false;
 	std::int32_t detailY = layout.detail.top;
@@ -565,7 +568,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	// Keep the sidebar short enough for the old 140px native panel too. The
 	// top instruction strip carries close/select/destination controls.
 	char transferSummary[24];
-	std::snprintf(transferSummary, sizeof(transferSummary), "Whole stack x%u", unsigned(model.transferCount));
+	std::snprintf(transferSummary, sizeof(transferSummary), "Held x%u", unsigned(model.transferCount));
 	if (pickup)
 	{
 		char groundSummary[32];
@@ -584,7 +587,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 	// An inspected item takes the hints' lines: below them stands the Talk button.
 	else if (model.inspectedSlot == FullEngineCoopClientInventoryNoSlot &&
 		(!detail(transferring ? transferSummary : "Click: inspect", Paint::Text) ||
-		!detail(transferring ? "Empty slots only" : "!: inspect only", Paint::Unsupported) ||
+		!detail(transferring ? "Empty or same" : "!: inspect only", Paint::Unsupported) ||
 		!detail(transferring ? "Esc: cancel" : "Feet: pick up", Paint::Muted))) return false;
 	// Stock's Talk button, frame 6, and 16 while its cursor is up (TALK_IMAGES).
 	if (OffersTalk(model) && !(buttonsLoaded_ &&
@@ -604,7 +607,7 @@ bool FullEngineCoopClientPresentationInventory::render(
 		const bool unsupported = slot.kind == Kind::Unsupported || !supportedSlot;
 		const bool destination = model.actionsEnabled && supportedSlot &&
 			(pickup ? model.groundItem.valid() && index >= 14 && slot.kind == Kind::Empty :
-			 transferring ? slot.kind == Kind::Empty :
+			 transferring ? slot.kind == Kind::Empty || (slot.kind == Kind::Ordinary && slot.item == model.transferItem) :
 			 (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&
 			  model.selectedSourceSlot != index && slot.kind != Kind::Unsupported));
 		const Paint edge = selected ? Paint::Selected : inspected ? Paint::Inspected :
@@ -617,6 +620,17 @@ bool FullEngineCoopClientPresentationInventory::render(
 			char fallback[24];
 			std::snprintf(fallback, sizeof(fallback), "#%u", unsigned(slot.item));
 			if (!label(fallback, inside, Paint::Text)) return false;
+		}
+		// Stock's number on a stack; what hangs on the item cursor is not in it.
+		const unsigned left = !selected ? slot.count : model.heldCount == 0 ? 0u : unsigned(slot.count) - model.heldCount;
+		if (left > 1 || (selected && left == 1))
+		{
+			char number[8];
+			std::snprintf(number, sizeof(number), "%u", left);
+			const std::int32_t width = left > 99 ? 17 : left > 9 ? 12 : 7;
+			const Rect corner{(std::max)(inside.left, inside.right - width), (std::max)(inside.top, inside.bottom - 9),
+				inside.right, inside.bottom};
+			if (!label(number, corner, Paint::Text)) return false;
 		}
 		if (unsupported)
 		{

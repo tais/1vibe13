@@ -13,26 +13,55 @@ CENTRES = {(9, 1): [700, 90], (11, 4): [760, 180], (13, 4): [820, 180]}
 
 class MapProbe:
     """Answers MAP and CLICK as the test client does through one route plot:
-    the first click starts it from the squad's sector, the second plots the
-    route to the target and waits for the third."""
+    a click selects the squad's sector, the next opens stock's move box, the
+    squad's line marks it and the plot line starts the plot; then a click plots
+    the route to the target and waits for the next. With `refusal` the squad's
+    line brings a box with these words instead."""
+    LINES = {"squad": [500, 50], "plot": [500, 70], "cancel": [500, 80]}
+    OK = [600, 300]
 
-    def __init__(self, squad, target, group):
+    def __init__(self, squad, target, group, refusal=""):
         self.squad, self.target, self.group = list(squad), list(target), list(group)
         self.clicks, self.replies, self.sent = [], {}, 0
+        self.refusal, self.stage, self.message = refusal, "map", ""
+
+    def clicked(self, point):
+        steps = {("map", tuple(CENTRES[tuple(self.squad)])): "selected",
+                 ("selected", tuple(CENTRES[tuple(self.squad)])): "box",
+                 ("box", tuple(self.LINES["squad"])): "marked",
+                 ("marked", tuple(self.LINES["plot"])): "plotting",
+                 ("plotting", tuple(CENTRES[tuple(self.target)])): "confirming",
+                 ("confirming", tuple(CENTRES[tuple(self.target)])): "sent"}
+        if self.message:
+            self.message = "" if point == self.OK else self.message
+        elif self.stage == "box" and point == self.LINES["squad"] and self.refusal:
+            self.message = self.refusal
+        elif self.stage in ("box", "marked") and point == self.LINES["cancel"]:
+            self.stage = "selected"
+        else:
+            self.stage = steps[(self.stage, tuple(point))]
 
     def send(self, verb, *args):
         self.sent += 1
         if verb == "CLICK":
             self.clicks.append(list(args))
+            self.clicked(list(args[:2]))
             self.replies[self.sent] = {"kind": "click", "queued": True}
         elif verb == "MAP":
-            plotting = len(self.clicks) in (1, 2)
-            confirming = len(self.clicks) == 2
+            plotting = self.stage in ("plotting", "confirming")
+            confirming = self.stage == "confirming"
+            box = self.stage in ("box", "marked")
+            lines = [{"kind": kind, "at": at, "marked": kind == "squad" and self.stage == "marked", "group": self.group}
+                     for kind, at in self.LINES.items() if box and (kind != "plot" or self.stage == "marked")]
             self.replies[self.sent] = {
                 "kind": "map", "shown": True, "centre": CENTRES[tuple(args)], "plotting": plotting,
                 "from": self.squad if plotting else [0, 0], "group": self.group if plotting else [0, 0],
                 "confirming": confirming, "destination": self.target if confirming else [0, 0],
-                "route": [self.squad, self.target] if confirming else []}
+                "route": [self.squad, self.target] if confirming else [],
+                "selected": {"shown": self.stage in ("selected", "box", "marked"), "x": self.squad[0], "y": self.squad[1]},
+                "route_box": {"move": box, "busy": box or bool(self.message), "lines": lines, "message": self.message,
+                              "buttons": [self.OK] if self.message else [],
+                              "squads": [{"group": self.group, "may_order": True}]}}
         else:
             raise AssertionError(f"unexpected {verb}")
         return self.sent
@@ -75,8 +104,9 @@ class DrassenLegProbeTests(unittest.TestCase):
                 patch.object(travel_refusal, "wait_ui", return_value=screen()):
             identity, receipt = travel_refusal.travel_without_the_wounded(
                 [None, probe], None, 5, 1, [11, 4], leg.D13, [])
-        # The squad's sector, then the destination twice: plot, then confirm.
-        self.assertEqual(probe.clicks, [[760, 180, "LEFT"], [820, 180, "LEFT"], [820, 180, "LEFT"]])
+        # The squad's sector twice, its line and the plot line of the move box, then the destination twice.
+        self.assertEqual(probe.clicks, [[760, 180, "LEFT"], [760, 180, "LEFT"], [500, 50, "LEFT"], [500, 70, "LEFT"],
+                                        [820, 180, "LEFT"], [820, 180, "LEFT"]])
         self.assertEqual((identity, receipt), ([3, 4], {"request_id": 1}))
         applied.assert_called_once_with({"request_id": 1}, screen(), campaign.TRAVEL_ACTION, [3, 4], leg.D13,
                                         clock_running=True)
@@ -130,8 +160,30 @@ class DrassenLegProbeTests(unittest.TestCase):
                 patch.object(campaign, "require_applied") as applied:
             with self.assertRaises(campaign.SmokeFailure):
                 campaign.order_travel(probe, screen(), [9, 1], leg.D13, time.monotonic() + 5, None)
-        self.assertEqual(len(probe.clicks), 1)
+        self.assertEqual(probe.stage, "box", "the move box has no line for the squad")
         applied.assert_not_called()
+
+    def test_the_move_box_says_who_is_too_injured(self):
+        probe = MapProbe([9, 1], leg.D13, [3, 4], "Bull is too injured to travel!")
+        listed = {"shown": True, "team": {"shown": True, "members": [{"name": "Fox", "actor": [2, 3]},
+                                                                      {"name": "Bull", "actor": [5, 6]}]}}
+        left_behind = []
+
+        def healed(*_):
+            probe.refusal = ""
+        with patch.object(campaign, "validate_ui", return_value=True), \
+                patch.object(campaign, "query", return_value=screen()), \
+                patch.object(campaign, "wait_ui", return_value=screen(action_result={"request_id": 1})), \
+                patch.object(travel_refusal, "wait_ui", return_value=screen()), \
+                patch.object(travel_refusal, "map_assign", return_value=listed), \
+                patch.object(travel_refusal, "refusal_of", return_value=None), \
+                patch.object(travel_refusal, "require_applied"), \
+                patch.object(travel_refusal, "make_patient", side_effect=healed) as patient:
+            identity, _ = travel_refusal.travel_without_the_wounded(
+                [None, probe], None, 5, 1, [9, 1], leg.D13, left_behind)
+        patient.assert_called_once_with([None, probe], None, 5, 1, [5, 6])
+        self.assertEqual((identity, probe.stage), ([3, 4], "sent"))
+        self.assertEqual(left_behind, [{"actor": [5, 6], "sector": [9, 1], "text": "Bull is too injured to travel!"}])
 
     def test_no_order_while_a_decision_waits(self):
         probe = MapProbe([9, 1], leg.D13, [3, 4])

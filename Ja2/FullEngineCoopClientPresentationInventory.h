@@ -35,6 +35,8 @@ struct FullEngineCoopClientPresentationInventoryControls
 	bool talkCursor = false;
 	// Stock's merc panel is up and the mouse is off it: the world takes the clicks.
 	bool aside = false;
+	// How many of the selected stack hang on stock's item cursor; 0: all of it.
+	std::uint8_t heldCount = 0;
 };
 
 struct FullEngineCoopClientPresentationInventoryClick
@@ -108,6 +110,7 @@ struct FullEngineCoopClientPresentationInventoryModel
 	std::size_t groundItemCount = 0;
 	bool groundItemsTruncated = false;
 	bool talkCursor = false;
+	std::uint8_t heldCount = 0;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 };
 
@@ -240,8 +243,13 @@ bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept;
 // (GetActionModeCursor: the mode, then Item[].ubCursor), as far as a co-op
 // action takes it: 1 the target cursor of a gun, a throwing knife or a rocket
 // launcher, 2 a blade's or a fist's, 3 a toss or a trajectory launcher, 4 first
-// aid, 0 none (a bayonet, special items).
+// aid, 5 the item is used on a tile or a person (UseHandItem: cutters, a tool
+// kit, a bomb, handcuffs and so on), 0 none (a bayonet, a miner's X-ray set).
 std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept;
+// Stock's cursor picture (Cursors.h) for an item of kind 5: `useful` when there
+// is something to use it on, `overSomebody` with a person under the mouse (a
+// bomb is then handed to them, and shows it).
+std::uint32_t FullEngineCoopClientHandItemCursor(std::uint16_t item, bool useful, bool overSomebody) noexcept;
 
 // Implemented by the passive screen, which owns/synchronizes the controller.
 bool CaptureFullEngineCoopClientPresentationInventoryControls(

@@ -349,3 +349,44 @@ const char* DedicatedCampaignBootErrorName(
 	}
 	return "unknown";
 }
+
+std::string DedicatedCampaignBootAdvice(
+	const DedicatedCampaignBootResult& result,
+	const DedicatedServerOptions& options)
+{
+	const std::string campaign = "\"" + options.campaignId + "\"";
+	// The campaign is saved before the first player can join, so every start
+	// after the first finds it, also when nobody ever played.
+	if (result.error == DedicatedCampaignBootError::CreateProfileNotEmpty)
+		return "The campaign " + campaign + " already exists. To go on with it, "
+			"start the server with --campaign-action=resume and without "
+			"--campaign-seed. For a new campaign, choose another name for "
+			"--campaign.";
+	if (result.error == DedicatedCampaignBootError::ResumeSeedInspectionFailed &&
+		result.storeError == DedicatedCampaignStoreError::NotFound)
+		return "There is no saved campaign " + campaign + " in this folder. "
+			"Compare --campaign and --dedicated-state-dir with the ones it was "
+			"started with; a new campaign needs --campaign-action=new and a "
+			"--campaign-seed.";
+	if (result.error != DedicatedCampaignBootError::FilesystemOpenFailed)
+		return {};
+	switch (result.filesystemError)
+	{
+		case DedicatedCampaignFilesystemError::LockHeld:
+			return "Another server, or a player's game, is using the folder given "
+				"with --dedicated-state-dir. Stop it first.";
+		case DedicatedCampaignFilesystemError::InvalidStateRoot:
+			return "The folder given with --dedicated-state-dir is not there, or is "
+				"only a link to one. Make it first.";
+		case DedicatedCampaignFilesystemError::UnsafeManagedPath:
+#ifdef _WIN32
+			return "The folder given with --dedicated-state-dir, or one in it, is "
+				"in use or is only a link to another folder.";
+#else
+			return "The folder given with --dedicated-state-dir must belong to you "
+				"and be closed to others (chmod 700).";
+#endif
+		default:
+			return {};
+	}
+}

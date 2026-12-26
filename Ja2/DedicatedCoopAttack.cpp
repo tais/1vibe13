@@ -47,6 +47,43 @@ bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
 	ammunition = hand[0]->data.gun.ubGunShotsLeft;
 	return true;
 }
+
+// The launcher or the gun under the barrel fires its own rounds, which stock's
+// EnoughAmmo has counted: the magazine of the rifle that holds it may be empty.
+bool FiresFromUnderTheBarrel(const TacticalActor& actor) noexcept
+{
+	switch (actor.attackSelection().weaponMode())
+	{
+		case WM_ATTACHED_GL:
+		case WM_ATTACHED_GL_BURST:
+		case WM_ATTACHED_GL_AUTO:
+		case WM_ATTACHED_UB:
+		case WM_ATTACHED_UB_BURST:
+		case WM_ATTACHED_UB_AUTO:
+			return true;
+		default:
+			return false;
+	}
+}
+
+// What a launch of this attack may leave from: the weapon in the hand, or the
+// launcher under its barrel, by which stock names such a shot.
+bool LaunchesFrom(const TacticalActor& actor, std::uint16_t item, std::uint16_t handItem) noexcept
+{
+	return item == handItem || (FiresFromUnderTheBarrel(actor) && item < MAXITEMS && Item[item].usItemClass == IC_LAUNCHER);
+}
+
+// Stock clears the rounds of full auto and the spread once the gun has fired.
+// An attack that did not come leaves the order's on the merc, where the next
+// attack of another kind would find them.
+void ForgetUnfiredOrder(TacticalActor& actor) noexcept
+{
+	auto& fire = actor.fireControl();
+	if (fire.autofiring()) fire.autofireShots() = 1;
+	fire.autofireLastStep() = FALSE;
+	fire.spreadIndex() = FALSE;
+	actor.attackSelection().shotLocation() = AIM_SHOT_RANDOM;
+}
 }
 
 bool IsDedicatedCoopAimedWeapon(std::uint16_t item) noexcept
@@ -95,7 +132,7 @@ bool BeginDedicatedCoopAttack(std::uint64_t sequence, TacticalActor& actor) noex
 	if (!world.loaded || !world.worldGeneration || world.turn.pendingCombatActions != 0 || !id.valid() ||
 		ResolveJa2TacticalEntity(id) != &actor || !actor.roster().active() ||
 		!actor.roster().inSector() || !NativeWeapon(actor, item, ammunition, melee) ||
-		(!melee && !ammunition)) return false;
+		(!melee && !ammunition && !FiresFromUnderTheBarrel(actor))) return false;
 	bound->occupied_ = true; bound->sequence_ = sequence;
 	bound->world_ = world.worldGeneration; bound->actor_ = id;
 	bound->handItem_ = item; bound->ammunition_ = ammunition; bound->melee_ = melee;
@@ -273,6 +310,7 @@ void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 	{
 		bound->outcome_ = bound->roundCommitted_
 			? DedicatedCoopAttackOutcome::Completed : DedicatedCoopAttackOutcome::Interrupted;
+		if (!bound->roundCommitted_) ForgetUnfiredOrder(actor);
 		return;
 	}
 	if (ammunition > bound->ammunition_ ||
@@ -280,6 +318,7 @@ void CompleteDedicatedCoopAttack(TacticalActor& actor) noexcept
 	{ bound->failure_ = "native attack weapon changed before completion"; return; }
 	bound->outcome_ = bound->roundCommitted_
 		? DedicatedCoopAttackOutcome::Completed : DedicatedCoopAttackOutcome::Interrupted;
+	if (!bound->roundCommitted_) ForgetUnfiredOrder(actor);
 }
 
 bool DedicatedCoopAttackAwaitsStance(const TacticalActor& actor) noexcept
@@ -354,7 +393,8 @@ void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) n
 	if (!bound || !bound->occupied_ || bound->outcome_ != DedicatedCoopAttackOutcome::Pending ||
 		GetJa2TacticalEntityId(actor) != bound->actor_) return;
 	TacticalActor* exact = nullptr;
-	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || bound->melee_ || item != bound->handItem_)
+	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || bound->melee_ ||
+		!LaunchesFrom(actor, item, bound->handItem_))
 	{ bound->failure_ = "native attack launched a different weapon or actor"; return; }
 	bound->roundCommitted_ = true;
 }

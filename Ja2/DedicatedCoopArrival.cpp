@@ -357,6 +357,12 @@ DedicatedCoopAimLandingWait PostponeDedicatedCoopAimLanding(const CampaignAimArr
 {
 	using Wait = DedicatedCoopAimLandingWait;
 	if (!bound) return Wait::Arrive;
+	// Stock lands a merc where the landing zone is now, not where it was at the
+	// hire (MercArrivesCallback). The zone can have moved without them: by stock
+	// when the enemy takes its airspace (UpdateAirspaceControl), or by a script.
+	// The checked landing refuses a merc bound for the old place, and that
+	// refusal ends the campaign server.
+	UpdateAnyInTransitMercsWithGlobalArrivalSector();
 	const auto path = ClassifyCampaignAimLanding(CaptureCampaignAimLandingState());
 	if (path != CampaignAimLandingPath::WaitForMap && path != CampaignAimLandingPath::WaitForBattle &&
 		!CampaignAimArrivalOverdue(request)) return Wait::Arrive;
