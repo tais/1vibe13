@@ -57,6 +57,7 @@
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include "full_engine_coop_installed_shades.h"
+#include "installed_gallery.h"
 
 #include <array>
 #include <cerrno>
@@ -4841,6 +4842,7 @@ private:
 			ReplyError(0, "malformed command header");
 			return;
 		}
+		if (InstalledGallery::View(operation, request, {cursor.remaining})) return;
 		if (operation == "STATE")
 		{
 			if (!cursor.exhausted())
@@ -6066,4 +6068,5 @@ void FullEngineCoopInstalledTestGameLoop()
 	GameLoop();
 	static InstalledClientDriver driver;
 	driver.pump();
+	InstalledGallery::ViewFrame();
 }
