@@ -52,18 +52,6 @@
 #include <string>
 #include <vector>
 
-#if !defined(_WIN32) // TEMPORARY
-#include <csignal>
-#include <execinfo.h>
-#include <unistd.h>
-static void Died(int signal)
-{
-	void* frames[64];
-	backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
-	std::_Exit(128 + signal);
-}
-#endif
-
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
 BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
@@ -201,6 +189,12 @@ struct Table
 
 using Outcome = CoopBookOutcome;
 
+void Calm()
+{
+	for (INT32 i = 0; i < gpAR->ubEnemies; ++i) gpEnemies[i].usAttack = 0;
+	for (INT32 i = 0; i < gpAR->ubMercs; ++i) gpMercs[i].usAttack = 0;
+}
+
 // The enemies fall at the first hit, and neither side is lucky: who wins is no question.
 void Uneven()
 {
@@ -260,12 +254,18 @@ void Mercs(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalAct
 	CHECK(gpAR->uiTotalElapsedBattleTimeInMilliseconds == elapsed, "the battle waits for a player who can see it");
 	table.here = {Ann, Bob};
 
+	// Nobody shoots until Bob's merc is away.
+	Calm();
+	for (int i = 0; i < 1000 && !(gpMercs[bobAt].uiFlags & CELL_RETREATED); ++i) CHECK(table.frame(200), "a frame");
+	CHECK(table.state(0, now) && now.status == Status::Fighting && now.mercs[bobAt].cell.flags & CoopAutoResolveCell::Retreated &&
+		!(now.mercs[annAt].cell.flags & (CoopAutoResolveCell::Retreating | CoopAutoResolveCell::Retreated)), "one gets away, the other fights on");
+	CHECK(table.order(1, Order::RetreatMerc, decision, bobId).outcome == Outcome::Refused, "nobody leaves twice");
+
 	Uneven();
 	CHECK(table.fightOn(decision), "the battle comes to an end");
 	if (failures) return;
-	CHECK(table.state(0, now) && now.status == Status::Victory && now.aliveMercs == 1 && !now.aliveEnemies && now.elapsedMilliseconds,
-		"the merc who stayed wins it");
-	CHECK(now.mercs[bobAt].cell.flags & CoopAutoResolveCell::Retreated, "the other one is away");
+	CHECK(table.state(0, now) && now.status == Status::Victory && now.aliveMercs == 2 && !now.aliveEnemies && now.elapsedMilliseconds,
+		"the merc who stayed wins it, and stock counts the living");
 	CHECK(now.bandage != CoopAutoResolveBandage::None, "and the bandage button says whether it works");
 	const auto* sounds = table.pages[0]->page(CoopBookChapter::AutoResolve, CoopAutoResolveSoundPage);
 	CHECK(sounds, "a battle makes noise");
@@ -281,8 +281,13 @@ void Mercs(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalAct
 	CHECK(!DedicatedCoopAutoResolveActive() && !gpAR && !IsPacedBattleActive() && !state.size() && !state.failure() && !IsHeadlessPreBattleActive(),
 		"the campaign goes on");
 	CHECK(!GetGroup(army) && !NumNonPlayerTeamMembersInSector(9, 1, ENEMY_TEAM), "the army is gone from the map");
-	CHECK(ann.vitals().health() > 0 && !ann.deployment().isBetweenSectors() && bob.vitals().health() > 0 && bob.deployment().isBetweenSectors(),
-		"one holds the sector, the other is on the way back");
+	// Stock sends nobody away from a battle that was won, but it is no victory for who ran.
+	const auto& won = gMercProfiles[ann.identity().profile()].records;
+	const auto& ran = gMercProfiles[bob.identity().profile()].records;
+	CHECK(ann.vitals().health() > 0 && !ann.deployment().isBetweenSectors() && bob.vitals().health() > 0 && !bob.deployment().isBetweenSectors(),
+		"both hold the sector");
+	CHECK(won.usBattlesAutoresolve == 1 && !won.usBattlesRetreated && !ran.usBattlesAutoresolve && ran.usBattlesRetreated == 1,
+		"and their records tell who fought it");
 	CHECK(!table.fight(0, one) && !table.fight(1, two), "and the window closes");
 }
 
@@ -320,9 +325,6 @@ int main(int argc, char** argv)
 	const bool militia = argc == 2 && std::strcmp(argv[1], "--militia") == 0, atOnce = argc == 2 && std::strcmp(argv[1], "--server-stops") == 0;
 	if (argc > 2 || (argc == 2 && !militia && !atOnce)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
-#if !defined(_WIN32) // TEMPORARY
-	std::signal(SIGFPE, Died); std::signal(SIGSEGV, Died); std::signal(SIGABRT, Died);
-#endif
 	// As on a server: a failed assertion ends the step with its own words.
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
 	InstallDedicatedServerOptions(options);
