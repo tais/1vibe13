@@ -275,9 +275,12 @@ std::uint16_t PriceDivisor() noexcept
 {
 	if (!gGameExternalOptions.fSellAll) return 0;
 	const int modifier = gGameExternalOptions.iPriceModifier;
-	const float progress = static_cast<float>(CurrentPlayerProgressPercentage());
-	const int divisor = modifier == 0 ? static_cast<int>(progress / 5.0f + 0.5f) :
-		modifier == -1 ? static_cast<int>((100.0f - progress) / 5.0f + 0.5f) : modifier;
+	int divisor = modifier;
+	if (modifier == 0 || modifier == -1)
+	{
+		const float progress = static_cast<float>(CurrentPlayerProgressPercentage());
+		divisor = static_cast<int>((modifier == 0 ? progress : 100.0f - progress) / 5.0f + 0.5f);
+	}
 	return static_cast<std::uint16_t>((std::max)(1, divisor));
 }
 

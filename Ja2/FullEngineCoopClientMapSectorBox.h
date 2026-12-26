@@ -9,8 +9,8 @@
 // Stock's sector information box (DisplayTownInfo, Map Screen Interface
 // TownMine Info.cpp): a right click on a sector opens it at that sector, over
 // the map, with the lines of FullEngineCoopClientMapSectorLines and stock's
-// two buttons. Exit closes it. Inventory is drawn but greyed: the co-op client
-// has no sector inventory screen yet.
+// two buttons. Exit closes it, Inventory opens what lies in the sector
+// (CoopClientMapInventory.h).
 struct FullEngineCoopClientMapSectorBoxView
 {
 	FullEngineCoopClientMapPlot::Sector sector;   // none: no box
@@ -18,6 +18,7 @@ struct FullEngineCoopClientMapSectorBoxView
 	const CoopSession::CoopCampaignMap* campaignMap = nullptr;
 	bool mines = false;         // the Mines filter: a mine's box in place of its town's
 	bool exitPressed = false;
+	bool inventoryPressed = false;
 	FullEngineCoopClientMapSectorTexts texts;
 };
 
@@ -28,6 +29,7 @@ struct FullEngineCoopClientMapSectorBoxDrawn
 	std::uint8_t sectorX = 0, sectorY = 0;
 	std::int32_t x = 0, y = 0, width = 0, height = 0;
 	std::int32_t exitX = 0, exitY = 0, exitWidth = 0, exitHeight = 0;
+	std::int32_t inventoryX = 0, inventoryY = 0, inventoryWidth = 0, inventoryHeight = 0;
 	bool contains(std::int32_t atX, std::int32_t atY) const noexcept
 	{
 		return shown && atX >= x && atX < x + width && atY >= y && atY < y + height;
@@ -35,6 +37,10 @@ struct FullEngineCoopClientMapSectorBoxDrawn
 	bool onExit(std::int32_t atX, std::int32_t atY) const noexcept
 	{
 		return shown && atX >= exitX && atX < exitX + exitWidth && atY >= exitY && atY < exitY + exitHeight;
+	}
+	bool onInventory(std::int32_t atX, std::int32_t atY) const noexcept
+	{
+		return shown && atX >= inventoryX && atX < inventoryX + inventoryWidth && atY >= inventoryY && atY < inventoryY + inventoryHeight;
 	}
 };
 

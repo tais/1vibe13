@@ -123,6 +123,8 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (!input.ready && input.mapLanding) return Cursor::MapBullseye;
 	// An order of the map without an answer: a click there does nothing either.
 	if (!input.ready && input.waiting) return Cursor::Waiting;
+	// An item of stock's inventories on the map hangs on the cursor wherever it goes.
+	if (!input.ready && input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;

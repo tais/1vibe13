@@ -252,7 +252,7 @@ SGPPoint PlaceBox(const View& view, const SGPRect& size) noexcept
 
 // One of the box's two buttons, its word centred as DrawTextOnButton centres it.
 void DrawButton(UINT16 frame, const wchar_t* text, std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height,
-	bool pressed, bool enabled) noexcept
+	bool pressed) noexcept
 {
 	BltVideoObjectFromIndex(FRAME_BUFFER, Buttons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
 	CHAR16 label[64];
@@ -267,19 +267,6 @@ void DrawButton(UINT16 frame, const wchar_t* text, std::int32_t x, std::int32_t 
 	mprintf(x + 3 + ((width - 6) - StringPixLength(label, BLOCKFONT2)) / 2 + down,
 		y + 1 + (height - GetFontHeight(BLOCKFONT2)) / 2 + down, L"%s", label);
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
-	if (enabled) return;
-	// DrawHatchOnButton.
-	UINT32 pitch = 0;
-	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
-	if (buffer == nullptr) return;
-	SetClippingRegionAndImageWidth(pitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-	SGPRect clip;
-	clip.iLeft = x;
-	clip.iTop = y;
-	clip.iRight = x + width - 1;
-	clip.iBottom = y + height - 1;
-	Blt16BPPBufferHatchRect(reinterpret_cast<PIXEL*>(buffer), pitch, &clip);
-	UnLockVideoSurface(FRAME_BUFFER);
 }
 }
 
@@ -335,12 +322,17 @@ void RenderFullEngineCoopClientMapSectorBox(const View& view) noexcept
 		Drawn.height = size.iBottom;
 		const std::int32_t gap = (size.iRight - (inventoryWidth + exitWidth)) / 3;
 		const std::int32_t top = placed.iY + size.iBottom - (ButtonRoomHeight + 5);
-		DrawButton(0, view.texts.inventory, placed.iX + gap, top, inventoryWidth, inventoryHeight, false, false);
+		Drawn.inventoryX = placed.iX + gap;
+		Drawn.inventoryY = top;
+		Drawn.inventoryWidth = inventoryWidth;
+		Drawn.inventoryHeight = inventoryHeight;
+		DrawButton(view.inventoryPressed ? 2 : 0, view.texts.inventory, Drawn.inventoryX, top, inventoryWidth, inventoryHeight,
+			view.inventoryPressed);
 		Drawn.exitX = placed.iX + gap + inventoryWidth + gap;
 		Drawn.exitY = top;
 		Drawn.exitWidth = exitWidth;
 		Drawn.exitHeight = exitHeight;
-		DrawButton(view.exitPressed ? 3 : 1, view.texts.exit, Drawn.exitX, top, exitWidth, exitHeight, view.exitPressed, true);
+		DrawButton(view.exitPressed ? 3 : 1, view.texts.exit, Drawn.exitX, top, exitWidth, exitHeight, view.exitPressed);
 	}
 	catch (...)
 	{

@@ -694,7 +694,9 @@ void Toggle(Host& host)
 void Toggled(TacticalEntityId merc)
 {
 	Host& host = Inventory();
-	if (merc == host.view.merc) Toggle(host);
+	// The merc may have been selected by the same click.
+	if (host.view.shown) host.view.merc = merc;
+	Toggle(host);
 }
 
 void Cool(const Host& host, Pile& pile)
@@ -1889,6 +1891,11 @@ CoopPoolSector CoopClientMapInventoryHeldFrom() noexcept
 
 bool CoopClientSectorInventoryShown() noexcept { return Inventory().pool; }
 bool CoopClientMercInventoryShown() noexcept { return Inventory().merc; }
+bool CoopClientMapInventoryAsks() noexcept
+{
+	const Host& host = Inventory();
+	return host.view.shown && (host.asks != Asks::Nothing || CoopClientItemBoxAsks());
+}
 
 bool CoopClientMapInventoryCovers(std::int32_t x, std::int32_t y) noexcept
 {

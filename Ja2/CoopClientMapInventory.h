@@ -78,6 +78,8 @@ bool OpenCoopClientSectorInventory(const CoopSession::CoopPoolSector& sector) no
 CoopSession::CoopPoolSector CoopClientMapInventoryHeldFrom() noexcept;
 bool CoopClientSectorInventoryShown() noexcept;
 bool CoopClientMercInventoryShown() noexcept;
+// One of their questions, or of the item's box there, waits for its answer.
+bool CoopClientMapInventoryAsks() noexcept;
 // The place is under one of the two: nothing below it lights up or tells its name.
 bool CoopClientMapInventoryCovers(std::int32_t x, std::int32_t y) noexcept;
 // What hangs on the cursor, 0 for nothing.
