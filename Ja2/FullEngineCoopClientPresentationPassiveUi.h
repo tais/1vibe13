@@ -3,7 +3,6 @@
 
 #include "FullEngineCoopClientPresentationCommandFeedback.h"
 #include "FullEngineCoopClientPresentationControlFeedback.h"
-#include "FullEngineCoopClientPresentationPortraits.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientDamagePolicy.h"
 
@@ -28,6 +27,7 @@ struct FullEngineCoopClientPassiveMarker
 	TacticalEntityId actor;
 	std::int32_t grid = -1;
 	std::int8_t level = 0;
+	std::uint8_t team = 0;
 	bool hostile = false;
 	FullEngineCoopClientPassiveMarkerKind kind =
 		FullEngineCoopClientPassiveMarkerKind::Friendly;
@@ -37,7 +37,8 @@ struct FullEngineCoopClientPassiveMarker
 	bool operator==(const FullEngineCoopClientPassiveMarker& other) const noexcept
 	{
 		return actor == other.actor && grid == other.grid &&
-			level == other.level && hostile == other.hostile && kind == other.kind &&
+			level == other.level && team == other.team &&
+			hostile == other.hostile && kind == other.kind &&
 			selected == other.selected && targeted == other.targeted;
 	}
 };
@@ -61,99 +62,10 @@ struct FullEngineCoopClientPassiveDoorMarker
 	}
 };
 
-// The stock TEAM chrome has six tactical slots.  Co-op ownership can be wider,
-// so the complete authority-provided roster is retained and rendering selects
-// one deterministic six-entry window containing the current selection.
-inline constexpr std::size_t
-	FullEngineCoopClientPassiveUiRosterVisibleSlots = 6;
-// Smallest stock TEAM-panel extent that contains all six slot rectangles.
-inline constexpr std::int32_t
-	FullEngineCoopClientPassiveUiRosterMinimumPanelWidth = 503;
-inline constexpr std::int32_t
-	FullEngineCoopClientPassiveUiRosterMinimumPanelHeight = 116;
-
-struct FullEngineCoopClientPassiveRosterEntry
-{
-	TacticalEntityId actor;
-	std::uint8_t team = 0;
-	std::uint16_t profile = 0;
-	std::uint8_t bodyType = 0;
-	TacticalPortraitSnapshot portrait;
-	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits>
-		displayNameUtf16{};
-	TacticalStance stance = TacticalStance::Unknown;
-	std::int16_t actionPoints = 0;
-	std::int16_t life = 0;
-	std::int16_t maximumLife = 0;
-	std::int16_t breath = 0;
-	std::int16_t maximumBreath = 0;
-	TacticalHandItemSnapshot primaryHand;
-	TacticalHandItemSnapshot secondaryHand;
-	bool interruptActionEligible = false;
-	bool selected = false;
-
-	bool operator==(
-		const FullEngineCoopClientPassiveRosterEntry& other) const noexcept
-	{
-		return actor == other.actor && team == other.team &&
-			profile == other.profile && bodyType == other.bodyType &&
-			portrait == other.portrait &&
-			displayNameUtf16 == other.displayNameUtf16 &&
-			stance == other.stance && actionPoints == other.actionPoints &&
-			life == other.life && maximumLife == other.maximumLife &&
-			breath == other.breath &&
-			maximumBreath == other.maximumBreath &&
-			primaryHand == other.primaryHand &&
-			secondaryHand == other.secondaryHand &&
-			interruptActionEligible == other.interruptActionEligible &&
-			selected == other.selected;
-	}
-
-	bool operator!=(
-		const FullEngineCoopClientPassiveRosterEntry& other) const noexcept
-	{
-		return !(*this == other);
-	}
-};
-
-// The turn banner across the top of the tactical view (stock shows a turn bar
-// there). None in real time; otherwise whose turn it is, from the replicated
-// turn snapshot and this player's own mercs.
-enum class FullEngineCoopClientPassiveTurnState : std::uint8_t
-{
-	None,           // real time, or not in combat: no banner
-	PlayerTurn,     // the players' team acts; the turn can be ended (D)
-	OtherTeamTurn,  // enemies, creatures, militia or civilians act
-	InterruptMine,  // an interrupt one of this player's mercs may use or pass (D)
-	InterruptOther, // an interrupt another player's merc acts in
-	Resolving       // the server is resolving an action or an interrupt
-};
-
-struct FullEngineCoopClientPassiveTurnBanner
-{
-	FullEngineCoopClientPassiveTurnState state =
-		FullEngineCoopClientPassiveTurnState::None;
-	std::uint8_t activeTeam = 0;
-	// The end-turn button: ends the players' turn, or passes this player's
-	// interrupt, exactly as D does.
-	bool endTurnAvailable = false;
-
-	bool operator==(const FullEngineCoopClientPassiveTurnBanner& other) const noexcept
-	{
-		return state == other.state && activeTeam == other.activeTeam &&
-			endTurnAvailable == other.endTurnAvailable;
-	}
-	bool operator!=(const FullEngineCoopClientPassiveTurnBanner& other) const noexcept
-	{
-		return !(*this == other);
-	}
-};
-
-// Pure: whose turn the banner shows, given the replicated turn and the
-// player's own roster (their interrupt eligibility).
-FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner(
-	const TacticalTurnSnapshot& turn,
-	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster) noexcept;
+// The smallest panel stock has below the world (the team panel of 640x480, up to its last
+// face): a layout with less is one from before the game's own start.
+inline constexpr std::int32_t FullEngineCoopClientPassiveUiMinimumPanelWidth = 503;
+inline constexpr std::int32_t FullEngineCoopClientPassiveUiMinimumPanelHeight = 116;
 
 // A damage number placed on screen (10.6b): where its text starts and how
 // much life the actor lost while it shows (below zero: won back).
@@ -180,22 +92,13 @@ struct FullEngineCoopClientPassiveUiModel
 	TacticalEntityId selectedActor;
 	std::vector<FullEngineCoopClientPassiveMarker> markers;
 	std::vector<FullEngineCoopClientPassiveDoorMarker> doors;
-	// availableActors is an owned, pointer-free status catalog used to rebuild
-	// the peer-specific roster when admission changes without a world revision.
-	std::vector<FullEngineCoopClientPassiveRosterEntry> availableActors;
-	std::vector<FullEngineCoopClientPassiveRosterEntry> roster;
-	std::size_t rosterFirstVisible = 0;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 	FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback;
-	FullEngineCoopClientPassiveTurnBanner turn;
 	// The drawn actor under the mouse and its label (10.5b); none when the
 	// actor id is invalid.
 	FullEngineCoopClientHoverLabel hover;
 	// The damage numbers floating over hurt actors (10.6b).
 	FullEngineCoopClientPassiveDamageNumbers damage;
-	// Stock's own panel is on the screen (CoopClientStockPanels.h): no plain panel, no
-	// roster and no turn banner here.
-	bool stockPanels = false;
 };
 
 enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
@@ -208,8 +111,8 @@ enum class FullEngineCoopClientPassiveUiModelResult : std::uint8_t
 };
 
 // Strongly transactional and bounded by the co-op wire ceilings. Only active,
-// in-sector actors with a renderer pose become pins or owned roster entries;
-// every assignment must resolve to one exact same-team actor.
+// in-sector actors with a renderer pose become pins; every assignment must
+// resolve to one exact same-team actor.
 FullEngineCoopClientPassiveUiModelResult
 BuildFullEngineCoopClientPassiveUiModel(
 	const TacticalWorldSnapshot& snapshot,
@@ -241,41 +144,6 @@ struct FullEngineCoopClientPassiveUiLayout
 	bool valid() const noexcept;
 };
 
-// Fixed geometry, independent of font metrics, so drawing, click resolution
-// and diagnostics agree: a banner centred at the top of the screen, its end
-// turn button the banner's right part.
-inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerWidth = 340;
-inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerHeight = 16;
-inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerButtonWidth = 96;
-
-struct FullEngineCoopClientPassiveTurnBannerGeometry
-{
-	FullEngineCoopClientPassiveUiRect banner;
-	FullEngineCoopClientPassiveUiRect endTurn;
-};
-
-// Header-only so the click resolver needs no renderer code. Fails (output
-// unchanged) unless the screen is wide enough and the TEAM chrome lies below
-// the banner.
-inline bool BuildFullEngineCoopClientPassiveTurnBannerGeometry(
-	const FullEngineCoopClientPassiveUiLayout& layout,
-	FullEngineCoopClientPassiveTurnBannerGeometry& output) noexcept
-{
-	if (layout.screenWidth < FullEngineCoopClientPassiveTurnBannerWidth + 4 ||
-		layout.screenHeight <= 0 || !layout.panel.valid() ||
-		layout.panel.top < FullEngineCoopClientPassiveTurnBannerHeight + 4)
-		return false;
-	FullEngineCoopClientPassiveTurnBannerGeometry candidate;
-	candidate.banner.left = (layout.screenWidth - FullEngineCoopClientPassiveTurnBannerWidth) / 2;
-	candidate.banner.top = 2;
-	candidate.banner.right = candidate.banner.left + FullEngineCoopClientPassiveTurnBannerWidth;
-	candidate.banner.bottom = candidate.banner.top + FullEngineCoopClientPassiveTurnBannerHeight;
-	candidate.endTurn = {candidate.banner.right - FullEngineCoopClientPassiveTurnBannerButtonWidth,
-		candidate.banner.top, candidate.banner.right, candidate.banner.bottom};
-	output = candidate;
-	return true;
-}
-
 struct FullEngineCoopClientPassiveUiProjection
 {
 	FullEngineCoopClientPassiveUiRect radar;
@@ -299,46 +167,31 @@ struct FullEngineCoopClientPassiveUiPoint
 	std::int32_t y = 0;
 };
 
-// Returns the stock TEAM chrome selected solely from initialized native layout.
-const char* FullEngineCoopClientPassiveTeamPanelAsset(
-	const FullEngineCoopClientPassiveUiLayout& layout) noexcept;
-
+// The panels themselves are stock's own (CoopClientStockPanels.h); only what floats over
+// the battle is drawn here: the label of who is under the mouse and the damage numbers.
 struct FullEngineCoopClientPassiveUiServices
 {
-	using LoadResource = bool (*)(const char* path,
-		std::uint32_t& handle, void* context) noexcept;
-	using ReleaseResource = void (*)(std::uint32_t handle,
-		void* context) noexcept;
-	using BlitResource = bool (*)(std::uint32_t handle,
-		std::int32_t x, std::int32_t y, void* context) noexcept;
 	using RenderOverlay = bool (*)(
 		const FullEngineCoopClientPassiveUiModel& model,
 		const FullEngineCoopClientPassiveUiLayout& layout,
 		const FullEngineCoopClientPassiveUiProjection& projection,
 		void* context) noexcept;
 
-	LoadResource loadPanel = nullptr;
-	ReleaseResource release = nullptr;
-	BlitResource blit = nullptr;
 	RenderOverlay renderOverlay = nullptr;
 	void* context = nullptr;
-	// Optional cosmetic services; older test/service aggregates remain valid.
-	FullEngineCoopClientPortraitServices portraits;
 };
 
 enum class FullEngineCoopClientPassiveUiResult : std::uint8_t
 {
 	Success,
 	InvalidInput,
-	ModelFailure,
-	PanelAssetFailure
+	ModelFailure
 };
 
 enum class FullEngineCoopClientPassiveUiRenderResult : std::uint8_t
 {
 	NotReady,
 	Success,
-	PanelBlitFailure,
 	OverlayFailure
 };
 
@@ -353,7 +206,6 @@ public:
 	FullEngineCoopClientPresentationPassiveUi() noexcept;
 	explicit FullEngineCoopClientPresentationPassiveUi(
 		FullEngineCoopClientPassiveUiServices services) noexcept;
-	~FullEngineCoopClientPresentationPassiveUi();
 
 	FullEngineCoopClientPresentationPassiveUi(
 		const FullEngineCoopClientPresentationPassiveUi&) = delete;
@@ -389,7 +241,7 @@ public:
 		noexcept;
 	// Which panel is below the world now, and where: stock's merc panel is higher than its
 	// team panel. It changes without any tactical revision.
-	bool updatePanel(const FullEngineCoopClientPassiveUiLayout& layout, bool stockPanels) noexcept;
+	bool updatePanel(const FullEngineCoopClientPassiveUiLayout& layout) noexcept;
 	// The actor label under the mouse, refreshed at the render boundary (the
 	// mouse and the camera move without any tactical revision).
 	void updateHover(const FullEngineCoopClientHoverLabel& hover) noexcept;
@@ -416,19 +268,11 @@ public:
 	}
 
 private:
-	bool servicesValid() const noexcept;
-	void releaseHandles() noexcept;
-	void synchronizePortraits() noexcept;
-
 	FullEngineCoopClientPassiveUiServices services_;
-	FullEngineCoopClientPresentationPortraits portraits_;
 	FullEngineCoopClientPassiveUiModel model_;
 	FullEngineCoopClientPassiveUiLayout layout_;
-	std::uint32_t panelHandle_ = 0;
-	const char* panelAsset_ = nullptr;
 	FullEngineCoopClientPassiveUiRenderResult renderResult_ =
 		FullEngineCoopClientPassiveUiRenderResult::NotReady;
-	bool panelLoaded_ = false;
 	bool ready_ = false;
 };
 

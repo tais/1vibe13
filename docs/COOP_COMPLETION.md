@@ -4989,7 +4989,8 @@ handling" and the run fails with `campaign.native-prompt`.
   team's turn is named even while the server resolves its moves. While a
   player action resolves it stays "Your team's turn" with the button hidden,
   so the banner does not flicker.
-- The banner geometry is fixed (340×16, button 96 wide), header-only and
+- (The banner made way for stock's own bar and button, see "stock's own team panel, merc panel and turn bar" of 2026-12-25.)
+  The banner geometry was fixed (340×16, button 96 wide), header-only and
   shared by drawing, click resolution and diagnostics. A click on the offered
   button resolves before the roster, radar and terrain to a new click kind,
   `EndTurn`. The Screen submits the same `Controller.endTurn` as the T key:
@@ -14333,9 +14334,12 @@ somewhere, so the panel is drawn with that slot empty while the soldier keeps th
 right-click costs what the server asks for a swap. The panel of a merc stays open while the player gives orders beside it;
 with an item on the cursor it takes every click, as before.
 
-Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the mute, backpack and zip
-buttons, the squad list in the place of the radar, how far the enemies are in the bar at the top, and the stealing the
-hand cursor does in single player. `JA2_COOP_OLD_PANELS=1`, or a missing picture, brings the plain panel back.
+The panel made by hand is gone: its roster, its portraits, its turn banner with the button, and the switch back to it.
+When a picture of stock's panels is missing nothing stands in for them; the client says so in the terminal and plays on
+with the keys.
+
+Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
+buttons, how far the enemies are in the bar at the top, and the stealing the hand cursor does in single player.
 
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`

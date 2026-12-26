@@ -99,6 +99,7 @@ extern MOUSE_REGION gSMInvRegion[];
 extern MOUSE_REGION gTEAM_FaceRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
 extern MOUSE_REGION gTEAM_EnemyIndicator[];
+extern MOUSE_REGION gSMInvCamoRegion, gSM_SELMERCMoneyRegion;
 extern BOOLEAN gfPauseDueToPlayerGamePause;
 extern BOOLEAN gfRenderFullThisFrame;
 
@@ -633,6 +634,12 @@ void MercPanel(INT32 grid)
 		}
 	}
 	CHECK(compared >= 19, "all of them");
+	const auto same = [](const MOUSE_REGION& stock, const FullEngineCoopClientPassiveUiRect& mine) {
+		return stock.RegionTopLeftX == mine.left && stock.RegionTopLeftY == mine.top &&
+			stock.RegionBottomRightX == mine.right && stock.RegionBottomRightY == mine.bottom;
+	};
+	CHECK(same(gSMInvCamoRegion, layout.body) && same(gSM_SELMERCMoneyRegion, layout.money), "and the body and the money button");
+	CHECK(layout.covered.top == gsVIEWPORT_WINDOW_END_Y, "the panel takes the clicks where stock's panel is, and none above it");
 	CHECK(Shows(gSMInvRegion[HANDPOS], GunColour) && Shows(gSMInvRegion[SMALLPOCK1POS], KitColour), "what the merc carries is in its place");
 	CHECK(gSMInvRegion[HANDPOS].FastHelpText && std::wcsstr(gSMInvRegion[HANDPOS].FastHelpText, L"Revolver"), "with stock's tooltip");
 
@@ -677,8 +684,12 @@ void MercPanel(INT32 grid)
 	CHECK(Frame() && CoopClientStockPanelMercPoint(Id(1), x, y) && Shows(x, y, FaceColour) && Shows(gSMInvRegion[HANDPOS], GunColour),
 		"new soldiers, the same panel");
 	CHECK(Campaign() == before, "and nothing of the campaign has changed");
+	View.merc = {99, 1};
+	CHECK(Frame() && !CoopClientMercPanelShown() && CoopClientMercPanelMissing(),
+		"for somebody without a panel stock's team panel stays, and the client knows that nothing is open");
 	View.merc = {};
-	CHECK(Frame() && !CoopClientMercPanelShown() && gsVIEWPORT_WINDOW_END_Y == SCREEN_HEIGHT - 120, "back to the team");
+	CHECK(Frame() && !CoopClientMercPanelShown() && !CoopClientMercPanelMissing() &&
+		gsVIEWPORT_WINDOW_END_Y == SCREEN_HEIGHT - 120, "back to the team");
 }
 
 // Stock's skull hangs in the place of a merc who dies, and then the place is free.

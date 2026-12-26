@@ -45,7 +45,6 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
-#include <cstdlib>
 #include <cwchar>
 #include <iterator>
 #include <string>
@@ -88,8 +87,10 @@ struct Host
 {
 	bool bound = false;
 	bool shown = false;
-	// A picture is missing here: the hand-made panel, for good.
+	// A picture is missing here: no panel, for good.
 	bool broken = false;
+	// A merc's panel was asked for, and stock has none.
+	bool missing = false;
 	bool dirty = true;
 	bool laidOut = false;
 	Panel panel = Panel::None;
@@ -514,7 +515,7 @@ bool ShowPanel(Host& host, Panel panel, TacticalEntityId merc, bool layOut)
 		if (!PicturesExist())
 		{
 			host.broken = true;
-			std::fprintf(stderr, "[co-op client] a picture of stock's panels is missing; the plain panel stays\n");
+			std::fprintf(stderr, "[co-op client] a picture of stock's panels is missing: the battle has no panel\n");
 			return false;
 		}
 		SetCurrentInterfacePanel(panel == Panel::Merc ? SM_PANEL : TEAM_PANEL);
@@ -617,6 +618,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	host.team = TeamHere(host, view, turn, newWorld);
 	const TacticalActor* const open = SoldierOf(view.merc);
 	const bool merc = open && !Refused(*open) && open->renderBindings().faceIndex() >= 0 && ResolveJa2TacticalEntity(view.merc);
+	host.missing = view.merc.valid() && !merc;
 	if (!ShowPanel(host, merc ? Panel::Merc : Panel::Team, merc ? view.merc : TacticalEntityId{}, rules)) return false;
 	ShowSquad(host, ChooseCoopClientPanelSquad(host.team, view.selected,
 		(std::min<std::size_t>)(gGameOptions.ubSquadSize, std::size(gTeamPanel))).mercs);
@@ -782,21 +784,12 @@ bool Draw(Host& host)
 }
 }
 
-bool CoopClientStockPanelsWanted() noexcept
-{
-	static const bool old = [] {
-		const char* const value = std::getenv("JA2_COOP_OLD_PANELS");
-		return value && *value && *value != '0';
-	}();
-	return !old && !Panels().broken;
-}
-
 void PrepareCoopClientStockPanels(const CoopClientStockPanelsView& view) noexcept
 {
 	Host& host = Panels();
 	try
 	{
-		if (CoopClientStockPanelsWanted() && view.snapshot && Prepare(host, view)) return;
+		if (!host.broken && view.snapshot && Prepare(host, view)) return;
 	}
 	catch (...) {}
 	CloseCoopClientStockPanels();
@@ -886,6 +879,12 @@ bool CoopClientMercPanelRefused(TacticalEntityId merc) noexcept
 {
 	const TacticalActor* const soldier = SoldierOf(merc);
 	return soldier && Refused(*soldier);
+}
+
+bool CoopClientMercPanelMissing() noexcept
+{
+	const Host& host = Panels();
+	return host.broken || (host.shown && host.missing);
 }
 
 bool CoopClientStockPanelsAt(std::int32_t x, std::int32_t y) noexcept
