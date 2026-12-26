@@ -131,6 +131,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopTownMilitiaOrderKind, &RunDedicatedCoopTownMilitiaOrder},
 		{CoopSession::CoopEndLineOrder, &RunDedicatedCoopEndLine},
 		{CoopSession::CoopMuteMercOrder, &RunDedicatedCoopMuteMerc},
+		{CoopSession::CoopTalkToTeammateOrder, &RunDedicatedCoopTalkToTeammate},
 		{CoopSession::CoopPersonLookOrder, RunDedicatedCoopPersonLook},
 		{CoopSession::CoopSectorAssignOrder, RunDedicatedCoopSectorAssign},
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},

@@ -3520,11 +3520,14 @@ namespace
 	}
 
 	// Stock's click with ammunition on the robot (HandleItemPointerClick and the
-	// RELOAD_ROBOT animation's end), for a merc who stands beside it already. The
-	// points for the loading itself are the robot's, as in stock.
+	// RELOAD_ROBOT animation's end). The points for the loading itself are the
+	// robot's, as in stock. Only a caller with room for the walk hears that the
+	// merc does not stand beside it yet.
 	DedicatedCoopItemAnswer PlanRobotReload(const AuthoritativeReloadRobotCommand& command,
-		TacticalActor*& merc, TacticalActor*& robot)
+		TacticalActor*& merc, TacticalActor*& robot, MoveToGridCommand* walk = nullptr)
 	{
+		// GetAPsToReloadRobot: these and the way there.
+		constexpr INT32 reloadPoints = 4;
 		using Answer = DedicatedCoopItemAnswer;
 		merc = robot = nullptr;
 		if (!IsStructurallyValidAuthoritativeReloadRobotCommand(command)) return Answer::NotNow;
@@ -3547,16 +3550,28 @@ namespace
 		if ((Item[ammunition.usItem].usItemClass & IC_AMMO) == 0 || Item[ammunition.usItem].ubClassIndex >= MAXITEMS ||
 			Weapon[gun.usItem].ubCalibre != Magazine[Item[ammunition.usItem].ubClassIndex].ubCalibre)
 			return Answer::WrongAmmunition;
+		// Stock takes the same tile beside the robot as for first aid beside a person.
 		UINT8 direction = 0;
-		INT32 adjusted = 0;
-		if (FindAdjacentGridEx(live, target->position().gridNo(), &direction, &adjusted, TRUE, FALSE) !=
-			live->position().gridNo()) return Answer::NotNow;
+		INT32 stands = NOWHERE;
+		INT16 way = 0;
+		const INT32 actionGrid = FindFirstAidActionGrid(*live, target->position().gridNo(), direction, stands, way);
+		const bool beside = actionGrid == live->position().gridNo();
+		if (!beside && !walk) return Answer::NotNow;
+		if (TileIsOutOfBounds(actionGrid)) return Answer::NoPath;
 		// A full magazine of the same kind: nothing would go in.
 		if (gun[0]->data.gun.ubGunShotsLeft >= GetMagSize(&gun) &&
 			gun[0]->data.gun.ubGunAmmoType == Magazine[Item[ammunition.usItem].ubClassIndex].ubAmmoType) return Answer::NoRoom;
-		if (!EnoughPoints(live, GetAPsToReloadRobot(live, target), 0, FALSE) ||
+		const INT32 points = way + reloadPoints;
+		if (points > INT16_MAX || !EnoughPoints(live, static_cast<INT16>(points), 0, FALSE) ||
 			(IsJa2TacticalTurnBasedCombat() &&
 			 !EnoughPoints(target, GetAPsToReloadGunWithAmmo(target, &gun, &ammunition), 0, FALSE))) return Answer::TooFewPoints;
+		if (!beside)
+		{
+			*walk = MoveToGridCommand{command.soldier, actionGrid, static_cast<std::uint16_t>(live->movement().mode()),
+				false, false, SimulationCommandSource::NetworkPeer, TacticalMoveOrigin::TeamAwareUi,
+				TacticalPendingActionPolicy::Clear, TacticalCommandAuthorityPolicy::DedicatedCoop};
+			return Answer::Walk;
+		}
 		merc = live;
 		robot = target;
 		return Answer::Ready;
@@ -7679,7 +7694,8 @@ DedicatedCoopItemAnswer PrepareAuthoritativeItemBoxCommand(TacticalEntityId acto
 }
 
 DedicatedCoopItemAnswer PrepareAuthoritativeReloadRobotCommand(TacticalEntityId actor, TacticalEntityId robot,
-	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output) noexcept
+	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output,
+	MoveToGridCommand& walk) noexcept
 {
 	using Answer = DedicatedCoopItemAnswer;
 	try
@@ -7702,7 +7718,7 @@ DedicatedCoopItemAnswer PrepareAuthoritativeReloadRobotCommand(TacticalEntityId 
 		prepared.expectedTurnSerial = identity.serial;
 		TacticalActor* checkedMerc = nullptr;
 		TacticalActor* checkedRobot = nullptr;
-		const Answer answer = PlanRobotReload(prepared, checkedMerc, checkedRobot);
+		const Answer answer = PlanRobotReload(prepared, checkedMerc, checkedRobot, &walk);
 		if (answer == Answer::Ready) output = prepared;
 		return answer;
 	}

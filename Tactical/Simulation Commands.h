@@ -351,9 +351,12 @@ DedicatedCoopItemAnswer PrepareAuthoritativeDetachItemCommand(TacticalEntityId a
 // A click in stock's item description box or on the key ring, as the player saw the item.
 DedicatedCoopItemAnswer PrepareAuthoritativeItemBoxCommand(TacticalEntityId actor, const ItemBoxOrder& order,
 	AuthoritativeItemBoxCommand& output) noexcept;
-// One magazine of the merc's into the gun of the robot beside them.
+// One magazine of the merc's into the gun of the robot beside them. From afar the
+// answer is Walk and `walk` the way to stock's tile beside the robot, when the
+// points do for the walk and the loading together; the client asks once more there.
 DedicatedCoopItemAnswer PrepareAuthoritativeReloadRobotCommand(TacticalEntityId actor, TacticalEntityId robot,
-	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output) noexcept;
+	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output,
+	MoveToGridCommand& walk) noexcept;
 // Whether the merc has a place for a thing on the ground, or for what a teammate
 // carries in a slot. True when that cannot be told: the order itself decides.
 bool CoopMercHasRoomFor(TacticalEntityId actor, TacticalWorldItemId item) noexcept;

@@ -1839,13 +1839,42 @@ int main(int argc, char** argv)
 			OBJECTTYPE& robotGun = competitor.inventory()[HANDPOS];
 			MakeObject(robotGun, SW38, 1, 94);
 			AuthoritativeReloadRobotCommand feed;
+			MoveToGridCommand walk{};
 			const auto ready = [&](std::uint8_t object) {
-				return PrepareAuthoritativeReloadRobotCommand(actorId, competitorId, BIGPOCK1POS, object, feed);
+				return PrepareAuthoritativeReloadRobotCommand(actorId, competitorId, BIGPOCK1POS, object, feed, walk);
 			};
 			CHECK(ready(1) == Answer::NotNow, "a merc is no robot");
 			competitor.status().flags() |= SOLDIER_ROBOT;
-			stand(post - 2);
-			CHECK(ready(1) == Answer::NotNow, "the merc has to stand beside it");
+			// From afar stock walks the merc beside it, for the points of both together.
+			stand(post - 3);
+			CHECK(ready(1) == Answer::Walk && walk.soldier == actorId && walk.destinationGrid == post - 1 &&
+				walk.movementMode == WALKING && !walk.reverse &&
+				walk.authority == TacticalCommandAuthorityPolicy::DedicatedCoop && rounds() == 10,
+				"the merc walks to the nearest tile beside it");
+			const UINT16 points = GetAPsToReloadRobot(&actor, &competitor);
+			CHECK(points > 4, "stock counts the walk");
+			actor.actionPoints().current() = static_cast<INT16>(points - 1);
+			CHECK(ready(1) == Answer::TooFewPoints, "one point short of the walk and the loading is too few");
+			actor.actionPoints().current() = static_cast<INT16>(points);
+			CHECK(ready(1) == Answer::Walk, "and exactly enough is enough");
+			// Its body, without which its own tile is free to stand on.
+			STRUCTURE robotBody{};
+			robotBody.pDBStructureRef = &shapeRef;
+			robotBody.fFlags = STRUCTURE_PERSON | STRUCTURE_BASE_TILE;
+			robotBody.usStructureID = competitor.identity().id();
+			robotBody.sGridNo = post;
+			GetMapElement(post).pStructureHead = GetMapElement(post).pStructureTail = &robotBody;
+			CHECK(ready(1) == Answer::Walk && walk.destinationGrid == post - 1, "nor does anybody stand on it");
+			for (const UINT8 side : Sides)
+				gubWorldMovementCosts[NewGridNo(post, DirectionInc(side))][side][FIRST_LEVEL] = TRAVELCOST_WALL;
+			CHECK(ready(1) == Answer::NoPath, "nobody gets to a robot walled in on every side");
+			for (const UINT8 side : Sides)
+				gubWorldMovementCosts[NewGridNo(post, DirectionInc(side))][side][FIRST_LEVEL] = TRAVELCOST_FLAT;
+			GetMapElement(post).pStructureHead = GetMapElement(post).pStructureTail = nullptr;
+			MakeObject(magazines, CLIP9_15, 1, 6);
+			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition, "nor does anybody walk with the wrong calibre");
+			MakeObject(magazines, CLIP38_6, 2, 6);
+			magazines[1]->data.ubShotsLeft = 4;
 			stand(post - 1);
 			rested();
 			CHECK(rounds() == 10 && ready(1) == Answer::Ready, "beside it they can load it");

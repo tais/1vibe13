@@ -283,6 +283,7 @@ CoopSession::CoopTacticalIntentReceiptReason DedicatedCoopTacticalJa2LiveState::
 	{
 		case DedicatedCoopTalkCode::TooFewPoints: return Reason::NotEnoughPoints;
 		case DedicatedCoopTalkCode::NoPath: return Reason::NoPath;
+		case DedicatedCoopTalkCode::NoSight: return Reason::NoSightToTalk;
 		default: return Reason::GameplayRejected;
 	}
 }
@@ -659,13 +660,13 @@ DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareDetachItem(
 
 DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareReloadRobot(
 	TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
-	AuthoritativeReloadRobotCommand& command) const noexcept
+	AuthoritativeReloadRobotCommand& command, MoveToGridCommand& walk) const noexcept
 {
 	CoopSession::CoopOwnerInventorySnapshot current;
 	if (order.sourceSlot >= 55 || !inventoryAsSeen(actor, order.expectedInventoryRevision, current))
 		return DedicatedCoopItemAnswer::NotNow;
 	return PrepareAuthoritativeReloadRobotCommand(actor, order.target,
-		static_cast<std::uint8_t>(order.sourceSlot), order.object, command);
+		static_cast<std::uint8_t>(order.sourceSlot), order.object, command, walk);
 }
 
 DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareItemBox(

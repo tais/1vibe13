@@ -280,9 +280,10 @@ public:
 	virtual DedicatedCoopItemAnswer prepareDetachItem(
 		TacticalEntityId actor, const CoopSession::DetachItemTacticalIntent& order,
 		AuthoritativeDetachItemCommand& command) const noexcept = 0;
+	// Walk: stock's click from afar, and `walk` the way beside the robot.
 	virtual DedicatedCoopItemAnswer prepareReloadRobot(
 		TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
-		AuthoritativeReloadRobotCommand& command) const noexcept = 0;
+		AuthoritativeReloadRobotCommand& command, MoveToGridCommand& walk) const noexcept = 0;
 	virtual DedicatedCoopItemAnswer prepareItemBox(
 		TacticalEntityId actor, const CoopSession::ItemBoxTacticalIntent& order,
 		AuthoritativeItemBoxCommand& command) const noexcept = 0;
@@ -391,7 +392,7 @@ public:
 		AuthoritativeDetachItemCommand& command) const noexcept override;
 	DedicatedCoopItemAnswer prepareReloadRobot(
 		TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
-		AuthoritativeReloadRobotCommand& command) const noexcept override;
+		AuthoritativeReloadRobotCommand& command, MoveToGridCommand& walk) const noexcept override;
 	DedicatedCoopItemAnswer prepareItemBox(
 		TacticalEntityId actor, const CoopSession::ItemBoxTacticalIntent& order,
 		AuthoritativeItemBoxCommand& command) const noexcept override;

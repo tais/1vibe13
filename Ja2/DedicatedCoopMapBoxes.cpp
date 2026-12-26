@@ -1,5 +1,6 @@
 #include "DedicatedCoopMapBoxes.h"
 
+#include "Animation Data.h"
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "DedicatedCoopArrival.h"
@@ -17,6 +18,7 @@
 #include "Queen Command.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
+#include "Soldier macros.h"
 #include "SoldierRepository.h"
 #include "Strategic Movement.h"
 #include "TacticalActor.h"
@@ -42,6 +44,13 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement(TacticalActor* pSold
 
 namespace
 {
+// Something bigger waits for the players on the map: a battle that is about to begin
+// counts its mercs already, and time stands still for it.
+bool Busy() noexcept
+{
+	return DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();
+}
+
 struct UpdateBox { CoopMapUpdateBox box; UINT32 resume = TIME_COMPRESS_X0; };
 struct GearQuestion
 {
@@ -49,6 +58,9 @@ struct GearQuestion
 	TacticalEntityId merc{};
 	// Who asked for the dismissal; nobody for a merc who goes unasked.
 	PeerIdentity asker{};
+	// Settled: they go as soon as nothing is in the way (SettleDedicatedCoopDepartures).
+	bool settled = false;
+	DedicatedCoopLeavingGear gear = DedicatedCoopLeavingGear::Here;
 	// Whether stock offers its Rehire button, for whoever it is for.
 	bool rehire = false;
 	bool dismissal() const noexcept { return asker != PeerIdentity{}; }
@@ -124,16 +136,48 @@ bool GearWords(const GearQuestion& row, CoopMapGearQuestion& output)
 	return !output.text.empty();
 }
 
-bool AskedOf(const GearQuestion& row, const CoopBookView& view) noexcept
+// Stock unloads a sector as soon as the last merc in it is off the team
+// (CheckAndHandleUnloadingOfCurrentWorld), and here both players still look at it. Such a
+// merc goes once everybody is back on the map.
+bool SectorNeeds(const TacticalActor& leaver) noexcept
 {
-	return row.dismissal() ? row.asker == view.player : !view.ownedByOther(row.merc);
+	if (!IsJa2TacticalWorldLoaded()) return false;
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+	{
+		TacticalActor* const merc = GetJa2SoldierRepository().resolve(id);
+		if (merc && merc != &leaver && merc->roster().active() && merc->roster().inSector() && merc->vitals().health() > 0 &&
+			!merc->deployment().isBetweenSectors() && !(merc->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT(merc) &&
+			merc->employment().mercenaryType() != MERC_TYPE__EPC && merc->assignment().current() != ASSIGNMENT_POW) return false;
+	}
+	return true;
 }
 
-// Something bigger waits for the players on the map: a battle that is about to begin
-// counts its mercs already, and time stands still for it.
-bool Busy() noexcept
+bool AskedOf(const GearQuestion& row, const CoopBookView& view) noexcept
 {
-	return DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();
+	return !row.settled && (row.dismissal() ? row.asker == view.player : !view.ownedByOther(row.merc));
+}
+
+// On the map every question; in a sector stock asks only about somebody who goes unasked,
+// as the contract menu is on the map.
+bool AskedHere(const GearQuestion& row, const CoopBookView& view) noexcept
+{
+	if (view.strategic || row.dismissal()) return view.strategic;
+	const TacticalActor* const merc = LeavingMerc(row.merc);
+	return view.tactical && merc && !SectorNeeds(*merc);
+}
+
+// Somebody unpaid stopped the clock for their last words (HandleMercLeavingUnpaid and its
+// like), and stock lets go of it with the merc. The players see the box with time stopped on
+// the map, and may let it run before they answer.
+void LetGoOfTime() noexcept
+{
+	StopTimeCompression();
+	if (!Busy())
+	{
+		UnLockPauseState();
+		UnPauseGame();
+	}
+	if (!IsJa2TacticalWorldLoaded()) (void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);
 }
 
 void DropGoneQuestions()
@@ -264,7 +308,7 @@ void ShowDedicatedCoopUpdateBox(std::int32_t reason) noexcept
 
 bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept
 {
-	if (!Serving() || IsJa2TacticalWorldLoaded() || !merc) return false;
+	if (!Serving() || !merc) return false;
 	try
 	{
 		const TacticalEntityId identity = GetJa2TacticalEntityId(*merc);
@@ -287,19 +331,66 @@ bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept
 				unsigned(identity.slot), unsigned(identity.incarnation), unsigned(row.question));
 			std::fflush(stdout);
 		}
-		// Somebody unpaid stopped the clock for their last words (HandleMercLeavingUnpaid
-		// and its like), and stock lets go of it with the merc. The players see the box with
-		// time stopped, and may let it run before they answer.
-		StopTimeCompression();
-		if (!Busy())
-		{
-			UnLockPauseState();
-			UnPauseGame();
-		}
-		(void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);
+		LetGoOfTime();
 		return true;
 	}
 	catch (...) { return false; }
+}
+
+bool HoldDedicatedCoopDeparture(TacticalActor* merc) noexcept
+{
+	if (!Serving() || !merc || (!SectorNeeds(*merc) && !Busy())) return false;
+	try
+	{
+		const TacticalEntityId identity = GetJa2TacticalEntityId(*merc);
+		if (!LeavingMerc(identity) || state.question == UINT32_MAX) return false;
+		auto row = std::find_if(state.gear.begin(), state.gear.end(), [&](const GearQuestion& known) { return known.merc == identity; });
+		if (row == state.gear.end())
+		{
+			if (state.gear.size() >= MostGearQuestions) return false;
+			row = state.gear.insert(state.gear.end(), GearQuestion{});
+			row->question = ++state.question;
+			row->merc = identity;
+		}
+		row->asker = {};
+		row->settled = true;
+		row->gear = DedicatedCoopLeavingGear::WithMerc;
+		LetGoOfTime();
+		return true;
+	}
+	catch (...) { return false; }
+}
+
+bool DedicatedCoopDepartureWaitsForMap() noexcept
+{
+	return IsJa2TacticalWorldLoaded() && std::any_of(state.gear.begin(), state.gear.end(), [](const GearQuestion& row) {
+		const TacticalActor* const merc = row.dismissal() ? nullptr : LeavingMerc(row.merc);
+		return merc && SectorNeeds(*merc);
+	});
+}
+
+void SettleDedicatedCoopDepartures() noexcept
+{
+	if (std::none_of(state.gear.begin(), state.gear.end(), [](const GearQuestion& row) { return row.settled; }) || Busy()) return;
+	// Never in the middle of a shot, nor in the other side's turn.
+	if (IsJa2TacticalWorldLoaded() && (GetJa2PendingTacticalCombatActions() != 0 ||
+		(IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != gbPlayerNum))) return;
+	try
+	{
+		DropGoneQuestions();
+		const auto next = std::find_if(state.gear.begin(), state.gear.end(), [](const GearQuestion& row) {
+			const TacticalActor* const merc = row.settled ? LeavingMerc(row.merc) : nullptr;
+			return merc && !SectorNeeds(*merc);
+		});
+		if (next == state.gear.end()) return;
+		const GearQuestion row = *next;
+		state.gear.erase(next);
+		const DedicatedCoopContractCode code = DismissDedicatedCoopMerc(row.merc, row.gear, true);
+		std::printf("[dedicated] question %u is settled and the merc leaves: gear=%u; result=%u\n", unsigned(row.question),
+			unsigned(row.gear), unsigned(code));
+		std::fflush(stdout);
+	}
+	catch (...) {}
 }
 
 bool TakeDedicatedCoopLeavingGearWords(const wchar_t* text, const wchar_t* here, const wchar_t* dropOff, bool rehire) noexcept
@@ -324,14 +415,14 @@ void WriteDedicatedCoopMapBoxes(const CoopBookView& view, CoopBookPublisher& boo
 {
 	// Always there, also without a notice: whoever joins sees from it where they come in.
 	WritePage(book, CoopMapBoxesPage::Notices, state.notices, &WriteCoopMapNotices);
-	if (!view.strategic)
+	if (!view.strategic && !view.tactical)
 	{
 		book.truncate(CoopBookChapter::MapBoxes, CoopMapBoxesPageNumber(CoopMapBoxesPage::Update));
 		return;
 	}
 	// Whoever leads the time has let it run again: that answers the box too.
-	if (!state.updates.empty() && IsTimeBeingCompressed()) state.updates.clear();
-	if (state.updates.empty()) NoPage(book, CoopMapBoxesPage::Update);
+	if (view.strategic && !state.updates.empty() && IsTimeBeingCompressed()) state.updates.clear();
+	if (state.updates.empty() || !view.strategic) NoPage(book, CoopMapBoxesPage::Update);
 	else WritePage(book, CoopMapBoxesPage::Update, state.updates.front().box, &WriteCoopMapUpdateBox);
 
 	DropGoneQuestions();
@@ -339,12 +430,17 @@ void WriteDedicatedCoopMapBoxes(const CoopBookView& view, CoopBookPublisher& boo
 	for (const GearQuestion& row : state.gear)
 	{
 		CoopMapGearQuestion gear;
-		if (!AskedOf(row, view) || !GearWords(row, gear)) continue;
+		if (!AskedOf(row, view) || !AskedHere(row, view) || !GearWords(row, gear)) continue;
 		WritePage(book, CoopMapBoxesPage::Gear, gear, &WriteCoopMapGearQuestion);
 		asked = true;
 		break;
 	}
 	if (!asked) NoPage(book, CoopMapBoxesPage::Gear);
+	if (!view.strategic)
+	{
+		book.truncate(CoopBookChapter::MapBoxes, CoopMapBoxesPageNumber(CoopMapBoxesPage::Map));
+		return;
+	}
 	WritePage(book, CoopMapBoxesPage::Map, CaptureMap(view), &WriteCoopMapState);
 	WritePage(book, CoopMapBoxesPage::Battle, CaptureRetreats(), &WriteCoopMapRetreats);
 }
@@ -409,12 +505,13 @@ CoopBookAnswer AnswerDedicatedCoopLeavingGear(const CoopBookView& view, const Co
 {
 	CoopMapGearAnswer answer;
 	if (!ReadCoopMapGearAnswer(order.bytes, answer)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	if (!view.strategic && !view.tactical) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	if (Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	DropGoneQuestions();
 	const auto found = std::find_if(state.gear.begin(), state.gear.end(),
 		[&](const GearQuestion& row) { return row.question == answer.question; });
 	if (found == state.gear.end() || !AskedOf(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	if (!AskedHere(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	const GearQuestion row = *found;
 	CoopMapGearQuestion now;
 	if (!GearWords(row, now)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
@@ -431,6 +528,14 @@ CoopBookAnswer AnswerDedicatedCoopLeavingGear(const CoopBookView& view, const Co
 	// The army took or lost the airfield meanwhile, or the merc walked on: the button would
 	// mean another place now. The page brings the new words.
 	if (answer.place != (dropOff ? now.dropOff : now.here)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	if (!view.strategic)
+	{
+		// Somebody may be shooting just now, and the players' own snapshot of the sector is
+		// under way: they go between two frames.
+		found->settled = true;
+		found->gear = dropOff ? DedicatedCoopLeavingGear::DropOff : DedicatedCoopLeavingGear::Here;
+		return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+	}
 	state.gear.erase(found);
 	const DedicatedCoopContractCode code = DismissDedicatedCoopMerc(row.merc,
 		dropOff ? DedicatedCoopLeavingGear::DropOff : DedicatedCoopLeavingGear::Here, !row.dismissal());

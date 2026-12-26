@@ -69,9 +69,20 @@ class SurrenderTests(unittest.TestCase):
         with self.assertRaisesRegex(surrender.MovementFailure, "explicit --surrender-choice"):
             self.scenario(choice=None)
 
+    def test_the_question_waits_for_the_enemys_words(self):
+        campaigns = snapshot()["campaign"]
+        for index, value in enumerate(campaigns):
+            value.update(session=2, phase=3, time_control_revision=4, paused=True, compression_active=False,
+                         local_leader=index == 0)
+        probes, evidence = [Probe(), Probe()], {}
+        with patch.object(surrender, "paired_query", side_effect=[[view(enabled=False), view()], campaigns]):
+            self.assertFalse(surrender.answer_if_offered(probes, lambda: None, float("inf"), "continue-fighting", evidence))
+        self.assertEqual([probe.commands for probe in probes], [[], []])
+        self.assertNotIn("surrender_answers", evidence)
+
     def test_changed_or_foreign_box_gets_no_answer(self):
         for changed in (drawn(offer=9), drawn(control_revision=5), drawn(enabled=False),
-                        view(box=box("Surrender?", ("YES", "NO"))), view(box=box(surrender.OFFER_TEXT, ("OK",)))):
+                        view(box=box("Fight on?", ("YES", "NO"))), view(box=box(surrender.OFFER_TEXT, ("OK",)))):
             with self.subTest(changed=changed), self.assertRaises(surrender.MovementFailure):
                 self.scenario(shown=changed)
 

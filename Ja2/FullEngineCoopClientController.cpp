@@ -2455,6 +2455,18 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::reloadRobot(
 	return result;
 }
 
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::reloadRobotAgain(
+	const FullEngineCoopClientControllerView& view, const CoopSession::ReloadRobotTacticalIntent& order,
+	const CoopSession::CoopInventorySlotSummary& pocket) const noexcept
+{
+	const auto* const inventory = view.inventoryFor(selectedActor_);
+	if (!inventory || !actionsEnabled(view) || pocket.item == 0 || order.sourceSlot >= inventory->slots.size() ||
+		inventory->slots[order.sourceSlot] != pocket) return {};
+	CoopSession::ReloadRobotTacticalIntent again = order;
+	again.expectedInventoryRevision = inventory->inventoryRevision;
+	return {selectedActor_, again, true};
+}
+
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::useInventoryItem(
 	const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
 {
