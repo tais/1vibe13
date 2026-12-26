@@ -20,5 +20,7 @@ std::wstring DedicatedCoopPersonText(TacticalActor& merc, TacticalActor& person)
 // An assignment of the map (DedicatedCoopAssignmentKind) for a merc in the loaded sector,
 // with the pose stock gives them for it.
 CoopSession::CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint8_t kind, std::uint8_t parameter);
+// Whoever got other work in the loaded sector stops there and takes that pose.
+void ShowDedicatedCoopSectorWork(TacticalActor& merc);
 
 #endif

@@ -2,7 +2,10 @@
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopBattleMenus.h"
+#include "DedicatedCoopMapOrders.h"
 #include "DedicatedCoopRuntime.h"
+#include "DedicatedCoopSectorExit.h"
 #include "Facilities.h"
 #include "Font Control.h"
 #include "GameSettings.h"
@@ -734,7 +737,8 @@ CoopBookAnswer HealOrLieDown(TacticalActor& merc, bool patient)
 {
 	using Code = DedicatedCoopAssignmentCode;
 	const Code code = ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(merc),
-		static_cast<std::uint8_t>(patient ? DedicatedCoopAssignmentKind::Patient : DedicatedCoopAssignmentKind::Doctor), 0);
+		static_cast<std::uint8_t>(patient ? DedicatedCoopAssignmentKind::Patient : DedicatedCoopAssignmentKind::Doctor), 0,
+		IsJa2TacticalWorldLoaded() && merc.roster().inSector());
 	if (code == Code::WorldLoaded) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	if (code != Code::Applied && code != Code::Unchanged) return No();
 	DedicatedCoopBoxCapture box;
@@ -953,9 +957,9 @@ void WriteDedicatedCoopAssignments(const CoopBookView& view, CoopBookPublisher& 
 	CoopBookWriter page;
 	if (!asked.empty()) WriteCoopAssignQuestions(page, asked);
 	(void)book.write(CoopBookChapter::Assignments, CoopAssignQuestionPage, page.bytes());
-	// Stock's map screen has the menu; in a loaded sector its own is another subject.
+	// Stock's menu over the map, which shows over a loaded sector too, and beside a merc in it.
 	std::size_t number = CoopAssignFirstMenuPage;
-	if (view.strategic && !IsJa2TacticalWorldLoaded())
+	if (view.map())
 	{
 		menus.refresh();
 		for (const MenuShelf::Entry& entry : menus.entries)
@@ -970,18 +974,24 @@ CoopBookAnswer RunDedicatedCoopAssignOrder(const CoopBookView& view, const CoopB
 	{
 		CoopAssignOrder order;
 		if (!ReadCoopAssignOrder(bytes.bytes, order)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-		if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		TacticalActor* const merc = ResolveJa2TacticalEntity(order.merc);
 		if (!merc || !MayWork(*merc) ||
 			!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+		const DedicatedCoopMapMerc where = DedicatedCoopMapMercNow(view, *merc);
+		if (where == DedicatedCoopMapMerc::Fighting || where == DedicatedCoopMapMerc::Others)
+			return DedicatedCoopMapMercRefusal(where, *merc);
+		if (where == DedicatedCoopMapMerc::Here && DedicatedCoopSectorExitBusy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		// Stock lets an unconscious merc only become a patient.
 		if (merc->vitals().health() < OKLIFE && order.work != Work::Patient &&
 			!(order.work == Work::Operate && order.a == 1)) return No();
 		KeepDedicatedCoopCharactersList();
 		const INT16 x = merc->deployment().sectorX(), y = merc->deployment().sectorY();
+		const INT8 before = merc->assignment().current();
 		CoopBookAnswer answer = CarryOut(*merc, order);
 		if (answer.outcome == CoopBookOutcome::Applied)
 		{
+			if (where == DedicatedCoopMapMerc::Here && merc->assignment().current() != before) ShowDedicatedCoopSectorWork(*merc);
 			// The map screen loop would re-evaluate idle mercs; the server has none.
 			ReEvaluateEveryonesNothingToDo();
 			menus.refreshSector(x, y);
@@ -1016,7 +1026,7 @@ CoopBookAnswer RunDedicatedCoopAssignReply(const CoopBookView& view, const CoopB
 			return Ok();
 		}
 		if (reply.choice > 1) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-		if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		const OpenQuestion question = std::move(*found);
 		questions.erase(found);
 		if (!reply.choice) return Ok();
@@ -1029,7 +1039,11 @@ CoopBookAnswer RunDedicatedCoopAssignReply(const CoopBookView& view, const CoopB
 			// Never at another price than the one agreed to.
 			const INT32 cost = DedicatedCoopMilitiaTrainingCost(merc);
 			if (cost > 0 && cost != question.cost) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-			last = ApplyDedicatedCoopAssignment(id, static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia), 1);
+			const DedicatedCoopMapMerc where = DedicatedCoopMapMercNow(view, *merc);
+			if (where != DedicatedCoopMapMerc::Elsewhere && (where != DedicatedCoopMapMerc::Here || DedicatedCoopSectorExitBusy())) continue;
+			last = ApplyDedicatedCoopAssignment(id, static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::TrainMilitia), 1,
+				where == DedicatedCoopMapMerc::Here && merc->roster().inSector());
+			if (last == DedicatedCoopAssignmentCode::Applied && where == DedicatedCoopMapMerc::Here) ShowDedicatedCoopSectorWork(*merc);
 			back += last == DedicatedCoopAssignmentCode::Applied || last == DedicatedCoopAssignmentCode::Unchanged;
 		}
 		if (back) return Ok();

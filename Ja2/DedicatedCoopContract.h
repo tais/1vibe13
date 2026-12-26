@@ -29,8 +29,8 @@ bool DedicatedCoopContractEnded(const TacticalActor& merc) noexcept;
 // AIM mercs on the player team whose contract end lies at or before now.
 std::uint8_t CountDedicatedCoopExpiredContracts() noexcept;
 
-// Stock MercContractHandling for 1 day / 1 week / 2 weeks, paid from the shared
-// balance, without its insurance prompt (life insurance is not extended) and
+// Stock MercContractHandling for 1 day / 1 week / 2 weeks, on the map or in a sector, paid
+// from the shared balance, without its insurance prompt (life insurance is not extended) and
 // without leaving its renewal quotes queued on the headless server.
 DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId merc, std::uint8_t length) noexcept;
 
@@ -40,8 +40,10 @@ enum class DedicatedCoopLeavingGear : std::uint8_t { Here, DropOff };
 
 // Dismiss (fire) one merc: the stock StrategicRemoveMerc removes them from the team, with no
 // departure prompt; the players have answered it (DedicatedCoopMapBoxes). `unasked`: they go
-// of their own will, and the history keeps the reason stock gave. Only on the strategic map.
+// of their own will, and the history keeps the reason stock gave. While a sector is loaded
+// somebody must stay in it, for stock unloads it when nobody does; whoever stands in it goes
+// only with `outOfSector` (DedicatedCoopMapOrders.h, once nothing there is half done).
 DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId merc,
-	DedicatedCoopLeavingGear gear = DedicatedCoopLeavingGear::Here, bool unasked = false) noexcept;
+	DedicatedCoopLeavingGear gear = DedicatedCoopLeavingGear::Here, bool unasked = false, bool outOfSector = false) noexcept;
 
 #endif

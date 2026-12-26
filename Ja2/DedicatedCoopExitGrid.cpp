@@ -141,9 +141,13 @@ DedicatedCoopExitGridCode PlanEdge(StrategicGroupId identity, std::uint8_t x, st
 	return Code::Planned;
 }
 
-// Whether a merc who does not leave holds the loaded sector, as
-// CheckAndHandleUnloadingOfCurrentWorld counts them.
 bool SectorStaysHeld(const DedicatedCoopExitGridPlan& plan)
+{
+	return DedicatedCoopLoadedSectorHeldWithout(plan.members.data(), plan.memberCount);
+}
+}
+
+bool DedicatedCoopLoadedSectorHeldWithout(const TacticalEntityId* leaving, std::size_t count)
 {
 	auto& soldiers = GetJa2SoldierRepository();
 	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
@@ -153,13 +157,9 @@ bool SectorStaysHeld(const DedicatedCoopExitGridPlan& plan)
 			!merc->roster().inSector() || (merc->status().flags() & SOLDIER_VEHICLE) || AM_A_ROBOT(merc) || AM_AN_EPC(merc) ||
 			merc->assignment().current() == ASSIGNMENT_POW || merc->deployment().sectorX() != gWorldSectorX ||
 			merc->deployment().sectorY() != gWorldSectorY || merc->deployment().sectorZ() != gbWorldSectorZ) continue;
-		const TacticalEntityId entity = GetJa2TacticalEntityId(*merc);
-		bool leaves = false;
-		for (std::size_t i = 0; i < plan.memberCount; ++i) leaves = leaves || plan.members[i] == entity;
-		if (!leaves) return true;
+		if (std::find(leaving, leaving + count, GetJa2TacticalEntityId(*merc)) == leaving + count) return true;
 	}
 	return false;
-}
 }
 
 DedicatedCoopExitGridCode PlanDedicatedCoopSectorLeave(const DedicatedCoopSectorLeave& wish,

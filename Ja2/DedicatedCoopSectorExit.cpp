@@ -185,7 +185,7 @@ CoopBookAnswer AskDedicatedCoopSectorExit(const CoopSession::CoopBookView& view,
 	CoopSectorExitOrder wish;
 	if (!CoopSession::ReadCoopSectorExitOrder(order.bytes, false, wish)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 	if (!Current(view, wish)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Stale);
-	if (somebodyLeaves || leaveAccepted) return Refuse(CoopSectorExitRefusal::Leaving);
+	if (DedicatedCoopSectorExitBusy()) return Refuse(CoopSectorExitRefusal::Leaving);
 	CoopSectorExitFacts facts;
 	std::wstring escorted;
 	const CoopSectorExitRefusal refusal = CaptureDedicatedCoopSectorExit(wish, !view.securedSector, facts, escorted);
@@ -198,7 +198,7 @@ CoopBookAnswer LeaveDedicatedCoopSector(const CoopSession::CoopBookView& view, c
 	CoopSectorExitOrder wish;
 	if (!CoopSession::ReadCoopSectorExitOrder(order.bytes, true, wish)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 	if (!Current(view, wish)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Stale);
-	if (somebodyLeaves || leaveAccepted) return Refuse(CoopSectorExitRefusal::Leaving);
+	if (DedicatedCoopSectorExitBusy()) return Refuse(CoopSectorExitRefusal::Leaving);
 	const bool battle = !view.securedSector;
 	CoopSectorExitFacts facts;
 	std::wstring escorted;
@@ -221,6 +221,8 @@ void SetDedicatedCoopSectorExitBusy(bool busy) noexcept
 {
 	somebodyLeaves = busy;
 }
+
+bool DedicatedCoopSectorExitBusy() noexcept { return somebodyLeaves || leaveAccepted; }
 
 bool TakeDedicatedCoopSectorLeave(DedicatedCoopExitGridPlan& plan) noexcept
 {

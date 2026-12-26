@@ -1,6 +1,8 @@
 #include "DedicatedCoopRoutes.h"
 
 #include "DedicatedCoopCampaignGroups.h"
+#include "DedicatedCoopMapOrders.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopTravel.h"
 #include "StrategicGroupHost.h"
 #include "TacticalEntityHost.h"
@@ -141,8 +143,8 @@ void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession
 	CoopSession::CoopCampaignGroups groups;
 	CoopSession::CoopRoutesOnMap value;
 	CoopSession::CoopBookWriter page;
-	// In a sector there is no map to plot on; between two captures the last one stays.
-	if (view.strategic)
+	// While a sector loads there is no map to plot on; between two captures the last one stays.
+	if (view.map())
 	{
 		if (CaptureDedicatedCoopCampaignGroups(groups)) return;
 		for (std::size_t i = 0; i < groups.groupCount; ++i)
@@ -173,7 +175,9 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 	if (!CoopSession::ReadCoopRouteOrder(order.bytes, route) || (route.onTheRoad && route.groups.size() > 1))
 		return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 	CoopSession::CoopCampaignGroups groups;
-	if (!view.strategic || CaptureDedicatedCoopCampaignGroups(groups)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	if (!view.map() || CaptureDedicatedCoopCampaignGroups(groups)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	// All of them stand in one place, so they are all in the loaded sector or none is.
+	const TacticalActor* standsHere = nullptr;
 	for (const StrategicGroupId id : route.groups)
 	{
 		const auto* const group = Find(groups, id);
@@ -181,6 +185,9 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 			return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 		if (!DedicatedCoopSquadObeys(view, MembersOf(groups, *group)))
 			return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersSquad);
+		for (const TacticalEntityId member : MembersOf(groups, *group))
+			if (const TacticalActor* const merc = ResolveJa2TacticalEntity(member);
+				merc && DedicatedCoopMapMercNow(view, *merc) != DedicatedCoopMapMerc::Elsewhere) standsHere = merc;
 	}
 	std::vector<DedicatedCoopTravelSector> steps;
 	CoopBookAnswer answer;
@@ -191,6 +198,17 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 		DedicatedCoopTravelPlan plan;
 		const auto planned = PlanDedicatedCoopRoute(id, steps.data(), steps.size(), plan);
 		if (planned.code != DedicatedCoopTravelPlanCode::Planned) return Refusal(planned);
+	}
+	if (standsHere)
+	{
+		// Enemies nobody has seen yet: stock's own sentence knows only the ones it counts.
+		if (!view.securedSector) return DedicatedCoopMapMercRefusal(DedicatedCoopMapMerc::Fighting, *standsHere);
+		if (DedicatedCoopSectorExitBusy() || !AcceptDedicatedCoopMapDeparture(route.groups, steps))
+			return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		std::printf("[dedicated] route accepted out of the loaded sector: squads=%zu; from=%u,%u; sectors=%zu\n", route.groups.size(),
+			unsigned(route.from.x), unsigned(route.from.y), steps.size());
+		std::fflush(stdout);
+		return MakeCoopBookAnswer(CoopBookOutcome::Applied, nullptr, CoopSession::CoopRouteSet);
 	}
 	for (const StrategicGroupId id : route.groups)
 	{
@@ -213,7 +231,7 @@ CoopBookAnswer RunDedicatedCoopSquadSplitOrder(const CoopSession::CoopBookView& 
 {
 	CoopSession::CoopSquadSplitOrder split;
 	if (!CoopSession::ReadCoopSquadSplitOrder(order.bytes, split)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	std::array<bool, NUMBER_OF_SQUADS> goes{};
 	for (const std::uint8_t squad : split.squads)
 	{
@@ -237,6 +255,9 @@ CoopBookAnswer RunDedicatedCoopSquadSplitOrder(const CoopSession::CoopBookView& 
 		people.push_back(person);
 	});
 	if (found != split.going.size()) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	for (const Person& person : people)
+		if (person.parts && DedicatedCoopMapMercNow(view, *person.merc) == DedicatedCoopMapMerc::Fighting)
+			return DedicatedCoopMapMercRefusal(DedicatedCoopMapMerc::Fighting, *person.merc);
 	const auto squadMembers = [](INT8 squad) {
 		std::vector<TacticalEntityId> members;
 		for (INT32 slot = 0; slot < NUMBER_OF_SOLDIERS_PER_SQUAD; ++slot)

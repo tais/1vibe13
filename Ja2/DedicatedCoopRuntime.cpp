@@ -7,6 +7,7 @@
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopTravel.h"
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopMapOrders.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
@@ -1472,7 +1473,7 @@ struct DedicatedCoopRuntime::Impl
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
 		view.playerPaused = playerPaused;
-		if (view.strategic)
+		if (view.map())
 		{
 			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 			const auto last = ready.begin() + tactical->server.campaignReadyPeers(ready);
@@ -1526,11 +1527,19 @@ struct DedicatedCoopRuntime::Impl
 		}
 	}
 
+	// One way out of the sector at a time (DedicatedCoopSectorExit.h): looked at again before
+	// every order.
+	void noteSectorExits() const noexcept
+	{
+		SetDedicatedCoopSectorExitBusy(returnToMapRequested || retreatPending || sectorLeavePending || autoBandageRunning ||
+			DedicatedCoopMapDepartureWaits());
+	}
+
 	bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept
 	{
 		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
 		const std::size_t count = tactical->server.campaignReadyPeers(ready);
-		SetDedicatedCoopSectorExitBusy(returnToMapRequested || retreatPending || sectorLeavePending || autoBandageRunning);
+		noteSectorExits();
 		// Answered even when nothing may run now: the player's next order waits for it.
 		const bool mayRun = !selfRetirementActive &&
 			std::find(ready.begin(), ready.begin() + count, message.peerIdentity) != ready.begin() + count;
@@ -2152,7 +2161,7 @@ struct DedicatedCoopRuntime::Impl
 	{
 		DedicatedCoopExitGridPlan plan;
 		if (!TakeDedicatedCoopSectorLeave(plan)) return;
-		if (returnToMapRequested || retreatPending || sectorLeavePending ||
+		if (returnToMapRequested || retreatPending || sectorLeavePending || DedicatedCoopMapDepartureWaits() ||
 			plan.retreat != (starterMission == StarterMissionState::Playable))
 		{
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", L"Nobody left the sector: something changed first.");
@@ -2186,6 +2195,56 @@ struct DedicatedCoopRuntime::Impl
 		std::fflush(stdout);
 	}
 
+	// Nothing in the won sector is half done: somebody may leave it now.
+	bool sectorIsQuiet(const DedicatedCoopPostCombatReturnEvidence& field) noexcept
+	{
+		return !(field.tacticalActionsPending || field.interruptPending || field.bulletsPending || field.explosionsPending ||
+			field.dialogueActive || field.dialogueQueued || field.autoBandageActive || field.boxingActive ||
+			field.meanwhileActive || field.meanwhilePending || field.uiTransitionPending) && campaignAnswersSent() && ordersSettled();
+	}
+
+	// Whoever the map sends out of the loaded sector (DedicatedCoopMapOrders.h): a squad on
+	// its way, or a merc who leaves the team. Like runSectorLeave; when nobody would stay,
+	// everybody goes back to the map first and it happens there.
+	void runMapDeparture() noexcept
+	{
+		if (!DedicatedCoopMapDepartureWaits())
+		{
+			mapDepartureSince = {};
+			return;
+		}
+		const auto told = [this](const char* reason, const CHAR16* words) noexcept {
+			mapDepartureSince = {};
+			std::printf("[dedicated] map departure abandoned: %s\n", reason);
+			std::fflush(stdout);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", words);
+		};
+		if (starterMission == StarterMissionState::PeacefulTactical)
+		{
+			if (returnToMapRequested) return;
+			const auto now = Clock::now();
+			if (mapDepartureSince == Clock::time_point{}) mapDepartureSince = now;
+			if (DedicatedCoopMapDepartureNeedsMap())
+			{
+				if (RefuseToLeaveMuseumWithChalice()) return DropDedicatedCoopMapDeparture();
+				returnToMapRequested = true;
+				returnWaitLogged = false;
+				std::printf("[dedicated] map departure: nobody stays in the sector; everybody goes back to the map\n");
+				std::fflush(stdout);
+				return;
+			}
+			if (!sectorIsQuiet(captureSecuredSectorEvidence()))
+			{
+				if (now - mapDepartureSince < SectorLeavePatience) return;
+				DropDedicatedCoopMapDeparture();
+				return told("somebody was busy for too long", L"Nobody left the sector: somebody is still busy. Try again.");
+			}
+		}
+		if (const char* const reason = RunDedicatedCoopMapDeparture())
+			return told(reason, L"Nobody left the sector: something changed first.");
+		mapDepartureSince = {};
+	}
+
 	// Somebody leaves a quiet sector the others stay in. The sector and its clock go on;
 	// only no order may be half done when they go.
 	void runSectorLeave() noexcept
@@ -2201,9 +2260,7 @@ struct DedicatedCoopRuntime::Impl
 		const auto field = captureSecuredSectorEvidence();
 		if (field.combatActive || field.enemyInSector || field.enemiesRemaining)
 			return drop("enemies are here", L"Nobody left the sector: enemies are here.");
-		if (field.tacticalActionsPending || field.interruptPending || field.bulletsPending || field.explosionsPending ||
-			field.dialogueActive || field.dialogueQueued || field.autoBandageActive || field.boxingActive ||
-			field.meanwhileActive || field.meanwhilePending || field.uiTransitionPending || !campaignAnswersSent() || !ordersSettled())
+		if (!sectorIsQuiet(field))
 		{
 			if (Clock::now() - sectorLeaveSince >= SectorLeavePatience)
 				drop("somebody was busy for too long", L"Nobody left the sector: somebody is still busy. Try again.");
@@ -2376,6 +2433,14 @@ struct DedicatedCoopRuntime::Impl
 					return passIdleInterrupt(message.peerIdentity, accepted.decision);
 				if (accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group))
 					return CoopSession::CoopCampaignActionNativeResult{CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
+				if (CoopSession::CoopCampaignActionWorksOverASector(accepted.action) && !worldlessStrategicTimeControl())
+				{
+					const CoopSession::CoopBookView view = bookView(message.peerIdentity);
+					if (!view.tactical || selfRetirementActive)
+						return CoopSession::CoopCampaignActionNativeResult{CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
+					noteSectorExits();
+					return RunDedicatedCoopMapActionOverSector(view, accepted);
+				}
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;
@@ -2936,6 +3001,7 @@ struct DedicatedCoopRuntime::Impl
 			lastLampsDiagnostic = nullptr;
 			book.clear();
 			ClearDedicatedCoopMapBoxes();
+			DropDedicatedCoopMapDeparture();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -4052,6 +4118,8 @@ struct DedicatedCoopRuntime::Impl
 	DedicatedCoopExitGridPlan sectorLeave{};
 	bool sectorLeavePending = false;
 	Clock::time_point sectorLeaveSince{};
+	// Since when a departure over the map waits for a quiet sector (runMapDeparture).
+	Clock::time_point mapDepartureSince{};
 	// Stock auto-bandage (5.6) started by a player's AutoBandage action: ended
 	// at stock's completion, by StopAutoBandage, or after AutoBandageStallLimit.
 	bool autoBandageRunning = false;
@@ -5198,6 +5266,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		}
 		impl_->adoptSectorLeave();
 		if (impl_->sectorLeavePending) impl_->runSectorLeave();
+		impl_->runMapDeparture();
 		const DedicatedCoopPostCombatReturnEvidence evidence =
 			impl_->captureSecuredSectorEvidence();
 		const DedicatedCoopPeacefulTacticalStep step =
@@ -5211,6 +5280,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			impl_->returnToMapRequested = false;
 			impl_->sectorSecuredByEntry = false;
 			impl_->reopenedWithoutCombat = true;
+			DropDedicatedCoopMapDeparture();
 			if (impl_->hideoutTraversal) impl_->tellHideoutOpen();
 			impl_->exitGridPending = false;
 			impl_->hideoutTraversal = false;
@@ -5408,6 +5478,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				std::fflush(stdout);
 			}
 		}
+		else impl_->runMapDeparture();
 		return;
 	}
 	if (impl_->pauseAutosaveRequested)

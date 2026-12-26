@@ -217,6 +217,13 @@ CoopBookAnswer RunDedicatedCoopPersonLook(const CoopSession::CoopBookView& view,
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 
+void ShowDedicatedCoopSectorWork(TacticalActor& merc)
+{
+	if (!merc.roster().inSector()) return;
+	(void)TacticalActorRouteExecution::stop(merc);
+	ShowAssignment(merc);
+}
+
 CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint8_t kind, std::uint8_t parameter)
 {
 	using Code = DedicatedCoopAssignmentCode;
@@ -230,10 +237,7 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::Applied:
 			// Whoever is no longer on the team (Unescort) keeps the pose they had.
 			if (kind != static_cast<std::uint8_t>(Kind::Unescort) && ResolveJa2TacticalEntity(id) == &merc)
-			{
-				(void)TacticalActorRouteExecution::stop(merc);
-				ShowAssignment(merc);
-			}
+				ShowDedicatedCoopSectorWork(merc);
 			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::Unchanged: return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::InvalidParameter:

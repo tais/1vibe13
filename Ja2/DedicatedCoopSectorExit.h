@@ -24,6 +24,8 @@ CoopSession::CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSess
 
 // The frame loop says when somebody is on the way out already, and takes the accepted OK.
 void SetDedicatedCoopSectorExitBusy(bool busy) noexcept;
+// Also while an accepted OK waits for the frame loop: nobody else may leave then.
+bool DedicatedCoopSectorExitBusy() noexcept;
 bool TakeDedicatedCoopSectorLeave(DedicatedCoopExitGridPlan& plan) noexcept;
 
 // Whoever goes alone gets a squad of their own, which remembers the old one; whoever lies

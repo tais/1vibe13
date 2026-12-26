@@ -91,6 +91,10 @@ struct DedicatedCoopRetreatRemainder
 	bool lost() const noexcept { return !standing && !militia; }
 };
 
+// Whether a merc who does not leave holds the loaded sector, as stock counts them before
+// it unloads one (CheckAndHandleUnloadingOfCurrentWorld).
+bool DedicatedCoopLoadedSectorHeldWithout(const TacticalEntityId* leaving, std::size_t count);
+
 bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const DedicatedCoopExitGridPlan& b) noexcept;
 
 // Read-only: the group must be in the loaded sector, every member conscious,

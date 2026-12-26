@@ -1,4 +1,5 @@
 #include "DedicatedCoopContract.h"
+#include "DedicatedCoopExitGrid.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActor.h"
 #include "TacticalActorEmploymentTypes.h"
@@ -32,6 +33,27 @@ bool ContractMercReady(const TacticalActor* merc) noexcept
 		merc->assignment().current() != IN_TRANSIT && merc->assignment().current() != ASSIGNMENT_POW &&
 		merc->assignment().current() != ASSIGNMENT_DEAD;
 }
+
+// Stock lets the time go when somebody leaves the team. In a loaded sector a battle or
+// a pause goes on instead.
+class KeepsSectorClock
+{
+public:
+	KeepsSectorClock() noexcept : loaded_(IsJa2TacticalWorldLoaded()), locked_(PauseStateLocked() != FALSE),
+		paused_(GamePaused() != FALSE), reason_(guiLockPauseStateLastReasonId) {}
+	~KeepsSectorClock()
+	{
+		if (!loaded_) return;
+		if (paused_) PauseGame();
+		else if (GamePaused()) UnPauseGame();
+		if (locked_) LockPauseState(reason_);
+	}
+	KeepsSectorClock(const KeepsSectorClock&) = delete;
+	KeepsSectorClock& operator=(const KeepsSectorClock&) = delete;
+private:
+	bool loaded_, locked_, paused_;
+	UINT32 reason_;
+};
 }
 
 bool DedicatedCoopContractEnded(const TacticalActor& merc) noexcept
@@ -65,7 +87,6 @@ DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId identity,
 	using Code = DedicatedCoopContractCode;
 	try
 	{
-		if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;
 		if (length < 1 || length > 3) return Code::InvalidLength;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
 		if (!ContractMercReady(merc)) return Code::MercUnavailable;
@@ -108,18 +129,20 @@ DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId identity,
 }
 
 DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity, DedicatedCoopLeavingGear gear,
-	bool unasked) noexcept
+	bool unasked, bool outOfSector) noexcept
 {
 	using Code = DedicatedCoopContractCode;
 	try
 	{
-		if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->assignment().current() == IN_TRANSIT ||
 			merc->assignment().current() == ASSIGNMENT_POW ||
 			merc->employment().mercenaryType() == MERC_TYPE__EPC || merc->employment().mercenaryType() == MERC_TYPE__VEHICLE)
 			return Code::MercUnavailable;
+		if (IsJa2TacticalWorldLoaded() && ((merc->roster().inSector() && !outOfSector) ||
+			!DedicatedCoopLoadedSectorHeldWithout(&identity, 1))) return Code::WorldLoaded;
+		const KeepsSectorClock clock;
 		const UINT32 queued = DialogueQueueLength();
 		// Stock's "Remove Merc" for the dead: their gear lies with the body already,
 		// and until then a recruit's wages go on.

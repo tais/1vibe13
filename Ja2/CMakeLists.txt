@@ -48,6 +48,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopRoutes.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopTownMilitia.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMapBoxes.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMapOrders.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapBoxes.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMessages.cpp"
