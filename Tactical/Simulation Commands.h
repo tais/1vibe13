@@ -352,9 +352,12 @@ DedicatedCoopItemAnswer PrepareAuthoritativePickupPileCommand(TacticalEntityId a
 DedicatedCoopItemAnswer PrepareAuthoritativeDetachItemCommand(TacticalEntityId actor, std::uint8_t slot,
 	std::uint8_t object, std::uint8_t attachment, std::uint16_t item, std::uint8_t destinationSlot,
 	AuthoritativeDetachItemCommand& output) noexcept;
-// One magazine of the merc's into the gun of the robot beside them.
+// One magazine of the merc's into the gun of the robot beside them. From afar the
+// answer is Walk and `walk` the way to stock's tile beside the robot, when the
+// points do for the walk and the loading together; the client asks once more there.
 DedicatedCoopItemAnswer PrepareAuthoritativeReloadRobotCommand(TacticalEntityId actor, TacticalEntityId robot,
-	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output) noexcept;
+	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output,
+	MoveToGridCommand& walk) noexcept;
 // Whether the merc has a place for a thing on the ground, or for what a teammate
 // carries in a slot. True when that cannot be told: the order itself decides.
 bool CoopMercHasRoomFor(TacticalEntityId actor, TacticalWorldItemId item) noexcept;

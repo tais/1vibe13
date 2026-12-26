@@ -20,6 +20,10 @@ struct CoopClientSkillView
 	TacticalEntityId selected;
 	bool mayAct = false;     // the selected merc takes an order now
 	bool keys = false;       // no panel, menu or question is open: stock's tactical keys work
+	std::uint8_t aim = 0;    // how long the shot being chosen is aimed
+	// Where a grenade is about to be thrown or a bomb laid (-1: nowhere), and how far it reaches.
+	std::int32_t blastTile = -1;
+	std::uint32_t explosion = 0, splinters = 0;
 };
 // What this file asks the screen to do.
 struct CoopClientSkillHands
@@ -43,6 +47,8 @@ bool GiveCoopClientRobot(const CoopClientSkillView& view, TacticalEntityId perso
 void AskCoopClientRecruit(TacticalEntityId merc, std::int32_t tile, std::uint8_t level) noexcept;
 // Over everything else of the tactical view.
 void RenderCoopClientSkills() noexcept;
+// Something both players have to answer came up: it takes the mouse and the keys.
+void CloseCoopClientSkillBoxes() noexcept;
 // The mouse belongs to one of the boxes, or to one of CoopClientWorldUse.h's: stock's plain arrow.
 bool CoopClientSkillBoxUp() noexcept;
 

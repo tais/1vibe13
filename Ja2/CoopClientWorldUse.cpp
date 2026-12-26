@@ -115,6 +115,7 @@ void ServeOrder()
 
 // Whom the last orders were about: the answers name nobody.
 CoopUsePerson aided;
+TacticalEntityId meant;
 std::int32_t rangeTile = -1;
 // Questions this player has answered; the page still shows them for a moment.
 std::uint32_t answeredSteal = 0, answeredParley = 0;
@@ -133,6 +134,7 @@ bool SendTo(std::uint16_t kind, Write write, const Value& value)
 bool SendTile(const CoopClientUseView& view, std::uint16_t kind, std::int32_t tile, std::uint8_t level, bool held)
 {
 	if (!view.mayAct || !view.selected.valid() || tile < 0) return false;
+	meant = view.selected;
 	return SendTo(kind, WriteCoopUseTile, CoopUseTile{view.selected, tile, level, held});
 }
 
@@ -141,6 +143,7 @@ bool SendPerson(const CoopClientUseView& view, std::uint16_t kind, const Tactica
 	if (!view.mayAct || !view.selected.valid() || !person.valid() || person == view.selected) return false;
 	const CoopUsePerson order{view.selected, person, choice};
 	if (kind == CoopWorldUseOrder::Aid) aided = order;
+	meant = person;
 	return SendTo(kind, WriteCoopUsePerson, order);
 }
 
@@ -230,6 +233,7 @@ void Press(std::uint8_t button)
 	const Kind kind = box.kind;
 	const TacticalEntityId merc = box.merc;
 	const CoopUsePerson aid = box.aid;
+	meant = kind == Kind::Surgery || kind == Kind::SurgeryWithBlood ? aid.person : merc;
 	switch (kind)
 	{
 		case Kind::None: return;
@@ -424,7 +428,7 @@ std::wstring ReasonWords(CoopUseReason why, std::uint16_t kind)
 		case CoopUseReason::TooFewPoints: return Words(words.tooFewPoints);
 		case CoopUseReason::NoPath: return Words(words.noPath);
 		case CoopUseReason::NothingThere: return L"There is nothing to use there.";
-		case CoopUseReason::Unavailable: return Words(words.unavailable);
+		case CoopUseReason::Unavailable: return Fill(words.unavailable, NameOf(meant));
 		case CoopUseReason::EnemyNear: return L"Not while there are enemies here.";
 		case CoopUseReason::Theirs: return L"That merc is the other player's.";
 		case CoopUseReason::Escorted: return Words(words.escorted);
@@ -506,6 +510,7 @@ void RenderCoopClientWorldUse() noexcept
 }
 
 bool CoopClientWorldUseBoxUp() noexcept { return box.kind != Kind::None; }
+void CloseCoopClientWorldUseBox() noexcept { if (box.kind != Kind::None) Close(); }
 
 std::uint8_t CoopClientPlaceAt(std::int32_t tile) noexcept { return places.actionAt(tile); }
 bool CoopClientKnowsPlace(TacticalEntityId merc, std::uint8_t action) noexcept { return places.knows(merc, action); }
@@ -553,6 +558,7 @@ void AnswerCoopClientSteal(const CoopStealQuestion& question, const std::vector<
 	try
 	{
 		answeredSteal = question.number;
+		meant = question.thief;
 		(void)SendTo(CoopWorldUseOrder::TakeStolen, WriteCoopTakeStolen, CoopTakeStolen{question.thief, question.number, slots});
 	}
 	catch (...) {}

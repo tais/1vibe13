@@ -83,6 +83,8 @@ bool HandleCoopClientWorldUseInput(const InputAtom& event, const CoopClientUseVi
 void RenderCoopClientWorldUse() noexcept;
 // The mouse belongs to one of the boxes: stock's plain arrow.
 bool CoopClientWorldUseBoxUp() noexcept;
+// Something else takes the mouse and the keys; a question that still stands comes back.
+void CloseCoopClientWorldUseBox() noexcept;
 
 // What there is to use on a tile of the ground (stock's INTERACTIVE_STRUCTURE_...), 0:
 // nothing, and whether the merc knows how.

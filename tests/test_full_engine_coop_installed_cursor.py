@@ -29,6 +29,7 @@ class CursorProbeTests(unittest.TestCase):
                     "MapConfirm": cursor.MAP_CONFIRM, "AidActive": cursor.AID_ACTIVE, "TalkNobody": cursor.TALK_NOBODY,
                     "Waiting": cursor.WAITING, "HandItem": cursor.HAND_ITEM, "HandItemIdle": cursor.HAND_ITEM_IDLE,
                     "MapBullseye": cursor.MAP_BULLSEYE, "MilitiaTile": cursor.MILITIA_TILE,
+                    "Hidden": cursor.HIDDEN,
                     "Place": cursor.PLACE, "Jump": cursor.JUMP, "NoUse": cursor.NO_USE, "Exchange": cursor.EXCHANGE}
         self.assertEqual({name: index for index, name in enumerate(names)}, expected)
 

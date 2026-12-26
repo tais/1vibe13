@@ -181,6 +181,15 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "and over a door");
 	input.edge = FullEngineCoopClientEdge::South;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "no exit arrows while the hand is up");
+	// Between stock's arrows the merc is drawn up or down with no cursor at all.
+	input = OverTheMap();
+	input.changingStance = true;
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Hidden, "no cursor while the merc is drawn up or down");
+	input.waiting = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Hidden, "whatever else it would be");
+	input.changingStance = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "and it comes back when the button is let go");
 	// An order without an answer: stock's wait cursor, for clicks do nothing now.
 	input = OverTheMap();
 	input.waiting = true;

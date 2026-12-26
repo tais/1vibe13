@@ -31,6 +31,7 @@
 #include "Tactical/Grid Direction.h"
 #include "TacticalActorSkills.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 
@@ -1956,7 +1957,8 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 	for ( ; i < tiles.size() && fGoOn(); ++i )
 	{
 		OVERLAY_TILE& tile = tiles[i];
-		tile.bOverlayType = INVALID_COVER;
+		// CalculateCoverFromEnemies starts from cover everywhere, CalculateCover from nothing
+		tile.bOverlayType = ubMode == COVER_DRAW_ENEMY_VIEW ? MAX_COVER : INVALID_COVER;
 		if ( !CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) )
 			continue;
 		tile.bOverlayType = MAX_COVER;
@@ -1973,6 +1975,86 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 	return i;
 }
 
+static BOOLEAN ShowsShots( TacticalActor* pSoldier )
+{
+	return WeaponInHand( pSoldier ) && (Item[pSoldier->inventory()[HANDPOS].usItem].usItemClass & IC_WEAPON);
+}
+
+void CollectShotTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles )
+{
+	// as in CalculateWeapondata
+	tiles.clear();
+	OBJECTTYPE* const pHand = &pSoldier->inventory()[HANDPOS];
+	if ( !ShowsShots( pSoldier ) )
+		return;
+	OBJECTTYPE* pUsed = TacticalActorEquipment::usedWeapon( *pSoldier, pHand );
+	const auto mode = pSoldier->attackSelection().weaponMode();
+	if ( mode == WM_ATTACHED_GL || mode == WM_ATTACHED_GL_BURST || mode == WM_ATTACHED_GL_AUTO )
+	{
+		if ( OBJECTTYPE* const pLauncher = FindAttachment_GrenadeLauncher( pHand ) )
+			pUsed = pLauncher;
+	}
+	if ( !pUsed )
+		return;
+
+	const INT32 sFrom = pSoldier->position().gridNo();
+	CollectCoverTiles( pSoldier, min( sRange, (INT16)(GunRange( pUsed, pSoldier ) / CELL_X_SIZE) ), tiles );
+	tiles.erase( std::remove_if( tiles.begin(), tiles.end(), [&]( const OVERLAY_TILE& tile ) {
+		return GetDirectionToGridNoFromGridNo( sFrom, tile.sGridNo ) != pSoldier->position().direction();
+	} ), tiles.end() );
+}
+
+INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof )
+{
+	const INT32 sFrom = pSoldier->position().gridNo();
+	// the next one towards the merc, until nobody unseen is there
+	INT32 sTile = sGridNo;
+	for ( INT32 i = 0; i < WORLD_COLS && !TileIsOutOfBounds( sTile ) && sTile != sFrom; ++i,
+		sTile = NewGridNo( sTile, DirectionInc( GetDirectionToGridNoFromGridNo( sTile, sFrom ) ) ) )
+	{
+		const SoldierID ubThere = WhoIsThere2( sTile, (INT8)fRoof );
+		const TacticalActor* pThere = ubThere == NOBODY ? NULL : GetJa2SoldierRepository().resolve( ubThere.i );
+		if ( !pThere || pThere->roster().team() == pSoldier->roster().team() ||
+			pSoldier->awareness().opponentKnowledge()[ubThere] == SEEN_CURRENTLY ||
+			gbPublicOpplist[pSoldier->roster().team()][ubThere] == SEEN_CURRENTLY )
+			return sTile;
+	}
+	return sFrom;
+}
+
+size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() )
+{
+	// the weapon was put away while this went on
+	OBJECTTYPE* const pUsed = ShowsShots( pSoldier ) ? TacticalActorEquipment::usedWeapon( *pSoldier, &pSoldier->inventory()[HANDPOS] ) : NULL;
+	if ( !pUsed )
+	{
+		tiles.clear();
+		return 0;
+	}
+
+	const INT8 bLevel = pSoldier->targeting().level();
+	const UINT16 usWeapon = pSoldier->attackSelection().weapon();
+	// a merc with two guns may be at their second one just now
+	const UINT8 ubHand = pSoldier->attackSelection().hand();
+	pSoldier->attackSelection().selectWeapon( HANDPOS, pUsed->usItem );
+	size_t i = uiFirst;
+	for ( ; i < tiles.size() && fGoOn(); ++i )
+	{
+		OVERLAY_TILE& tile = tiles[i];
+		tile.bOverlayType = INVALID_COVER;
+		if ( !CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) )
+			continue;
+		pSoldier->targeting().level() = (INT8)tile.fRoof;
+		const UINT32 uiHitChance = CalcChanceToHitGun( pSoldier, ShotTileToAsk( pSoldier, tile.sGridNo, tile.fRoof ), sAimTime,
+			pSoldier->attackSelection().shotLocation() );
+		tile.bOverlayType = uiHitChance > 75 ? MAX_COVER : uiHitChance > 50 ? MED_COVER : uiHitChance > 25 ? MIN_COVER :
+			uiHitChance > 0 ? NO_COVER : INVALID_COVER;
+	}
+	pSoldier->targeting().level() = bLevel;
+	pSoldier->attackSelection().selectWeapon( ubHand, usWeapon );
+	return i;
+}
+
 void PutOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
 {
 	if ( ubColour >= 1 && ubColour <= 5 && !TileIsOutOfBounds( sGridNo ) )
@@ -1983,4 +2065,17 @@ void TakeOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
 {
 	if ( ubColour >= 1 && ubColour <= 5 && !TileIsOutOfBounds( sGridNo ) )
 		RemoveCoverObjectFromWorld( sGridNo, (UINT16)(SPECIALTILE_COVER_1 + ubColour - 1), fRoof );
+}
+
+BOOLEAN OverlayTileLies( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof )
+{
+	if ( ubColour < 1 || ubColour > 5 || TileIsOutOfBounds( sGridNo ) )
+		return FALSE;
+	const MAP_ELEMENT& element = GetMapElement( sGridNo );
+	for ( const LEVELNODE* pNode = fRoof ? element.pOnRoofHead : element.pObjectHead; pNode != NULL; pNode = pNode->pNext )
+	{
+		if ( pNode->usIndex == SPECIALTILE_COVER_1 + ubColour - 1 )
+			return TRUE;
+	}
+	return FALSE;
 }
