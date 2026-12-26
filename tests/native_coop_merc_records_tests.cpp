@@ -273,11 +273,24 @@ int main()
 	CHECK(records->take(&PageOf) && merc.statistics().strength() == 72 &&
 		merc.statProgress().changedAt(SoldierStatProgressComponent::Stat::Strength) != 0, "a new gain shines, by this client's clock");
 
+	// The server starts again: its pages count from the start, also up to a number this client has seen.
+	better.stats[CoopMercSheet::Strength] = 73;
+	better.changed[CoopMercSheet::Strength] = 9000;
+	for (CoopItemPocket& slot : after.slots) if (slot.place == HANDPOS) slot.item.units[0].rounds = 3;
+	pages = WriteCoopMercItems(after, BIGPOCK1POS);
+	for (auto& [key, page] : Book) ++page.sessionEpoch;
+	Book[{static_cast<unsigned>(CoopBookChapter::MercSheets), 0}].bytes = WriteCoopMercSheet(better);
+	Book[{static_cast<unsigned>(CoopBookChapter::MercItems), 0}].bytes = pages[0];
+	CHECK(records->take(&PageOf) && merc.statistics().strength() == 73 && merc.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == 3,
+		"another session's page is news with the same number");
+	CHECK(!merc.statProgress().changedAt(SoldierStatProgressComponent::Stat::Strength), "but its gains are old ones");
+	better.stats[CoopMercSheet::Strength] = 72;
+
 	// Broken pages, a broken line, another merc in the place, and nobody.
 	Put(CoopBookChapter::MercSheets, 0, {1, 2, 3});
 	Put(CoopBookChapter::MercItems, 0, {9, 9, 9});
 	(void)records->take(&PageOf);
-	CHECK(records->sheet(id) && merc.statistics().strength() == 72 && merc.inventory()[HANDPOS].exists(), "broken pages change nothing");
+	CHECK(records->sheet(id) && merc.statistics().strength() == 73 && merc.inventory()[HANDPOS].exists(), "broken pages change nothing");
 	const auto kept = Book;
 	Book.clear();
 	CHECK(!records->take(&PageOf) && records->sheet(id) && merc.inventory()[HANDPOS].exists(), "a broken line leaves the panel as it was");

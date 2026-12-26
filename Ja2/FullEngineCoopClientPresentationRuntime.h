@@ -190,18 +190,11 @@ bool ResolveFullEngineCoopClientPresentationInventoryClick(
 	std::int32_t screenX, std::int32_t screenY,
 	FullEngineCoopClientPresentationInventoryClick& output) noexcept;
 
-// Paints adapter-owned native TEAM chrome and a passive radar projection after
-// the static world. It reads no legacy roster, regions, clocks, or simulation.
+// Paints stock's panel (CoopClientStockPanels.h) and what floats over the battle
+// after the static world.
 // A false result revokes GAME_SCREEN for the current presentation attempt.
 bool RenderFullEngineCoopClientPassiveInterface() noexcept;
 
-// The turn banner the last synchronized model shows and its fixed geometry,
-// for read-only diagnostics.
-struct FullEngineCoopClientPassiveTurnBanner;
-struct FullEngineCoopClientPassiveTurnBannerGeometry;
-bool CaptureFullEngineCoopClientPresentationTurnBanner(
-	FullEngineCoopClientPassiveTurnBanner& banner,
-	FullEngineCoopClientPassiveTurnBannerGeometry& geometry) noexcept;
 // The server's stock message lines the tactical view showed last (10.6),
 // for read-only diagnostics.
 struct FullEngineCoopClientMessageView;
@@ -212,10 +205,6 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 struct FullEngineCoopClientHoverLabel;
 struct FullEngineCoopClientActorScreenBox;
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
-// The centre of one actor's face in the TEAM panel's current page, for
-// read-only diagnostics; false when it is not shown.
-bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor, std::int32_t& x,
-	std::int32_t& y) noexcept;
 // The actor under the mouse now, for input (11.1): false when the view cannot
 // tell (not ready or resynchronizing); an empty label when there is none.
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;

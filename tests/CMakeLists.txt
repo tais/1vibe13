@@ -633,16 +633,15 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_input
   COMMAND full_engine_coop_client_presentation_input_tests)
 
-# Roster, passive radar, and world geometry compose through one pure resolver;
-# exact TEAM slots win first and radar navigation cannot become a move click.
+# The radar and the world compose through one pure resolver; a click on the
+# radar cannot become a move.
 add_executable(full_engine_coop_client_presentation_click_resolver_tests
   full_engine_coop_client_presentation_click_resolver_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_click_resolver_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -788,17 +787,14 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_actor_directory
   COMMAND full_engine_coop_client_presentation_actor_directory_tests)
 
-# The passive GAME_SCREEN chrome owns its native resources and consumes a
-# bounded copy of one committed snapshot.  A narrow fake render seam pins exact
-# paths, ordering, failure and stale-pin removal without loading installed JA2
-# artwork or touching tactical globals.
+# What floats over the battle consumes a bounded copy of one committed
+# snapshot. A narrow fake render seam pins failure and stale-pin removal
+# without loading installed JA2 artwork or touching tactical globals.
 add_executable(full_engine_coop_client_presentation_passive_ui_tests
   full_engine_coop_client_presentation_passive_ui_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPortraits.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_passive_ui_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -818,23 +814,6 @@ target_include_directories(full_engine_coop_client_presentation_portraits_tests 
 target_compile_features(full_engine_coop_client_presentation_portraits_tests PRIVATE cxx_std_17)
 add_test(NAME full_engine_coop_client_presentation_portraits
   COMMAND full_engine_coop_client_presentation_portraits_tests)
-
-# Native roster strings are decoded, formatted, and assigned stock TEAM-panel
-# alignment/clip rectangles without loading fonts or touching render globals.
-add_executable(
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
-target_include_directories(
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests PRIVATE
-  ${CMAKE_SOURCE_DIR}
-  ${CMAKE_SOURCE_DIR}/sgp)
-target_compile_features(
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests PRIVATE
-  cxx_std_17)
-add_test(NAME full_engine_coop_client_presentation_passive_ui_roster_text_plan
-  COMMAND full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests)
 
 # The passive client applies the closed tactical delta vocabulary into a
 # transactional shadow snapshot. Previous-value mismatches and generation

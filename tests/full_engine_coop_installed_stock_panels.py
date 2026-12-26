@@ -219,8 +219,7 @@ def main(argv=None):
                 "physical_input_verified": False, "paint_verified": True, "passed": False}
     supervisor = ProcessSupervisor()
     environment = process_environment()
-    for name in ("JA2_COOP_ENTRY_TEST_MODE", "JA2_COOP_OLD_PANELS"):
-        environment.pop(name, None)
+    environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
     timeout = args.timeout_seconds
     try:
         if args.resolution is not None:

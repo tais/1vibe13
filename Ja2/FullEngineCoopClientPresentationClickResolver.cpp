@@ -1,50 +1,10 @@
 #include "FullEngineCoopClientPresentationClickResolver.h"
 
 #include "FullEngineCoopClientPresentationInput.h"
-#include "FullEngineCoopClientPresentationPassiveUiRosterRaster.h"
-
-#include <Multiplayer/CoopTacticalProtocol.h>
+#include "FullEngineCoopClientPresentationPassiveUi.h"
 
 namespace
 {
-bool KnownStance(TacticalStance stance) noexcept
-{
-	switch (stance)
-	{
-		case TacticalStance::Unknown:
-		case TacticalStance::Standing:
-		case TacticalStance::Crouched:
-		case TacticalStance::Prone:
-			return true;
-	}
-	return false;
-}
-
-bool ValidOwnedModel(
-	const FullEngineCoopClientPassiveUiModel& model) noexcept
-{
-	if (model.worldGeneration == 0 || !model.dimensions.valid() ||
-		model.roster.size() >
-			CoopSession::MaximumCoopTacticalAssignedActors ||
-		model.rosterFirstVisible > model.roster.size() ||
-		model.rosterFirstVisible %
-			FullEngineCoopClientPassiveUiRosterVisibleSlots != 0)
-		return false;
-	for (std::size_t index = 0; index < model.roster.size(); ++index)
-	{
-		const FullEngineCoopClientPassiveRosterEntry& entry =
-			model.roster[index];
-		if (!entry.actor.valid() ||
-			entry.bodyType >= TacticalActorBodyTypeCount ||
-			!KnownStance(entry.stance) || !entry.primaryHand.valid() ||
-			!entry.secondaryHand.valid() ||
-			(index != 0 &&
-			 !(model.roster[index - 1].actor < entry.actor)))
-			return false;
-	}
-	return true;
-}
-
 bool ValidLayout(const FullEngineCoopClientPassiveUiLayout& layout) noexcept
 {
 	return layout.screenWidth > 0 && layout.screenHeight > 0 &&
@@ -54,9 +14,9 @@ bool ValidLayout(const FullEngineCoopClientPassiveUiLayout& layout) noexcept
 		layout.radar.right <= layout.screenWidth &&
 		layout.radar.bottom <= layout.screenHeight &&
 		layout.panel.right - layout.panel.left >=
-			FullEngineCoopClientPassiveUiRosterMinimumPanelWidth &&
+			FullEngineCoopClientPassiveUiMinimumPanelWidth &&
 		layout.panel.bottom - layout.panel.top >=
-			FullEngineCoopClientPassiveUiRosterMinimumPanelHeight;
+			FullEngineCoopClientPassiveUiMinimumPanelHeight;
 }
 }
 
@@ -71,7 +31,7 @@ bool ResolveFullEngineCoopClientPresentationClick(
 	const FullEngineCoopClientPresentationLootModel* loot,
 	const FullEngineCoopClientPresentationGround* ground) noexcept
 {
-	if (!ValidOwnedModel(model) || !ValidLayout(layout) || !viewport.valid())
+	if (model.worldGeneration == 0 || !model.dimensions.valid() || !ValidLayout(layout) || !viewport.valid())
 		return false;
 	if (!radar.valid() || radar.radarLeft != layout.radar.left ||
 		radar.radarTop != layout.radar.top ||
@@ -80,30 +40,6 @@ bool ResolveFullEngineCoopClientPresentationClick(
 		return false;
 
 	FullEngineCoopClientPresentationClick candidate;
-	// The turn banner sits over the top of the viewport: its end-turn button
-	// takes the click first, and only while the banner offers it.
-	// With stock's own panel there is none, and its faces are found by stock's regions.
-	FullEngineCoopClientPassiveTurnBannerGeometry banner;
-	if (!model.stockPanels && model.turn.endTurnAvailable &&
-		BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner) &&
-		screenX >= banner.endTurn.left && screenX < banner.endTurn.right &&
-		screenY >= banner.endTurn.top && screenY < banner.endTurn.bottom)
-	{
-		candidate.kind = FullEngineCoopClientPresentationClickKind::EndTurn;
-		output = candidate;
-		return true;
-	}
-	TacticalEntityId actor;
-	if (!model.stockPanels && HitTestFullEngineCoopClientPassiveRoster(
-			model, layout.panel, screenX, screenY, actor))
-	{
-		candidate.kind =
-			FullEngineCoopClientPresentationClickKind::RosterActor;
-		candidate.actor = actor;
-		output = candidate;
-		return true;
-	}
-
 	std::int32_t grid = -1;
 	const auto radarResult = ResolveFullEngineCoopClientPresentationRadarGrid(
 		radar, model.dimensions, screenX, screenY, grid);

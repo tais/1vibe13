@@ -5,6 +5,7 @@
 #include "PanelHost.h"
 
 #include <Engine/Adapters/JA2/TacticalEntity.h>
+#include <Multiplayer/CoopTurnProgress.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -39,8 +40,6 @@ struct InputAtom;
 // the one line PanelHost.h describes, open it with stock's own function between Prepare and
 // Render, and call CoopClientStockPanelsDirty() when it opens and when it goes. The regions
 // and buttons of the box get their mouse from this host.
-//
-// JA2_COOP_OLD_PANELS=1 brings the hand-made panel back; so does a missing picture.
 struct CoopClientStockPanelsView
 {
 	const TacticalWorldSnapshot* snapshot = nullptr;
@@ -59,6 +58,8 @@ struct CoopClientStockPanelsView
 	TacticalPanelAction cursor = TacticalPanelAction::None;
 	// Stock's words for the bar at the top, for what the bar has to say.
 	const wchar_t* (*turnWords)(CoopClientTurnBar bar, std::uint8_t team) = nullptr;
+	// How far the others are with their turn; not valid: nothing was told yet.
+	CoopSession::CoopTurnProgress progress{};
 	// The game stands still for both players: stock's clock says so.
 	bool paused = false;
 	// Something lies over the battle, and stock shuts the panel's buttons off.
@@ -74,9 +75,6 @@ struct CoopClientPanelPress
 	TacticalEntityId target{};
 };
 
-// Not switched off. That the pictures are there only shows once a panel was asked for.
-bool CoopClientStockPanelsWanted() noexcept;
-
 void PrepareCoopClientStockPanels(const CoopClientStockPanelsView& view) noexcept;
 bool CoopClientStockPanelsStay() noexcept;
 bool RenderCoopClientStockPanels() noexcept;
@@ -91,6 +89,8 @@ bool CoopClientStockPanelsShown() noexcept;
 bool CoopClientMercPanelShown() noexcept;
 // Stock has no merc panel for this one: an escorted person, a vehicle, a robot without hands.
 bool CoopClientMercPanelRefused(TacticalEntityId merc) noexcept;
+// A merc's panel was asked for and is not on the screen: the inventory must not stay open.
+bool CoopClientMercPanelMissing() noexcept;
 // Below the world, but not on the radar: its clicks and drags are the client's own.
 bool CoopClientStockPanelsAt(std::int32_t x, std::int32_t y) noexcept;
 // The merc whose picture is there: a face (and its bars), the number of enemies the merc
