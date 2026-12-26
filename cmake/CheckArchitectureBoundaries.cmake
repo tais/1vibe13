@@ -12750,7 +12750,7 @@ require_ordered_fragments(coop_stock_panel_callbacks
   "void TMClickFirstHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
   "void TMClickSecondHandInvCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
   "void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
-  "void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )"
+  "void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() || ItemBoxHosted( ) )"
   "void SMInvMoneyButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )\n{\n\tif ( TacticalPanelHosted() )")
 require_ordered_fragments(coop_stock_panel_callbacks
   "Every button of stock's panels must be handed to the host that shows them"

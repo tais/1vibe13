@@ -11,6 +11,7 @@
 #include "GameSettings.h"
 #include "Handle Items.h"
 #include "Interface Items.h"
+#include "Isometric Utils.h"
 #include "Items.h"
 #include "Keys.h"
 #include "MessageBoxScreen.h"
@@ -203,10 +204,11 @@ void Join(TacticalActor& merc, const ItemBoxOrder& order, const Boxed& boxed, IN
 void BlowUp(TacticalActor& merc, OBJECTTYPE& bomb, bool inSector)
 {
 	const INT32 owner = bomb[0]->data.misc.ubBombOwner;
-	if (inSector)
+	const INT32 grid = merc.position().gridNo();
+	if (inSector && !TileIsOutOfBounds(grid))
 		IgniteExplosion(owner > 1 ? SoldierID(static_cast<UINT16>(owner - 2)) : merc.identity().id(),
 			merc.position().worldXInt(), merc.position().worldYInt(),
-			static_cast<INT16>(gpWorldLevelData[merc.position().gridNo()].sHeight), merc.position().gridNo(),
+			GetMapElement(grid).sHeight, grid,
 			bomb.usItem, merc.position().level(), merc.position().direction(), &bomb);
 	else TacticalActorExplosives::applyInventoryExplosion(merc);
 	DeleteObj(&bomb);

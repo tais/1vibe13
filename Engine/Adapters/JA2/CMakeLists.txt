@@ -10,6 +10,7 @@ set(ja2_runtime_adapter_public_headers
   CommandReplay.h
   EngineRuntime.h
   HandItemQuestion.h
+  ItemBoxOrder.h
   MemoryTacticalSimulation.h
   SimulationCommand.h
   SimulationCommandCodec.h

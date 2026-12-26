@@ -81,6 +81,7 @@
 	#include "Map Screen Interface Map.h"
 	#include "Interface Enhanced.h"
 	#include "InterfaceItemImages.h"
+	#include "ItemBoxHost.h"
 	#include "popup_callback.h"
 	// BOB : quick attachment popup
 	#include "popup_class.h"
@@ -6136,6 +6137,12 @@ void ItemDescAmmoCallback(GUI_BUTTON *btn,INT32 reason)
 		fRightDown = FALSE;
 		gfItemAmmoDown = FALSE;
 
+		if ( ItemBoxHostTakes( ItemBoxPress::Ammunition, ubStatusIndex ) )
+		{
+			btn->uiFlags &= (~BUTTON_CLICKED_ON );
+			return;
+		}
+
 		//CHRISL: We dont' want to be able to reload guns using the ammo crate from this function
 		if((gpItemPointer != NULL && Magazine[Item[gpItemPointer->usItem].ubClassIndex].ubMagType >= AMMO_BOX) || !EnoughPoints(GetItemDescSoldier(), APBPConstants[AP_RELOAD_GUN], 0, TRUE))//dnl ch65 040913
 		{
@@ -6362,6 +6369,9 @@ void ItemDescAttachmentsCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 	if (iReason & MSYS_CALLBACK_REASON_LBUTTON_UP)
 	{
+		if ( ItemBoxHostTakes( ItemBoxPress::Attachment, uiItemPos ) )
+			return;
+
 		// if the item being described belongs to a shopkeeper, ignore attempts to pick it up / replace it
 		if( ( guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE ) && ( pShopKeeperItemDescObject != NULL ) )
 		{
@@ -6648,6 +6658,8 @@ void ItemDescAttachmentsCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			}
 
 			OBJECTTYPE *pTemp = gpItemDescObject;
+			// The box forgets whose it is when it goes.
+			TacticalActor* const pOwner = GetItemDescSoldier();
 			DeleteItemDescriptionBox( );
 			gpItemDescPrevObject = pTemp;
 
@@ -6656,7 +6668,8 @@ void ItemDescAttachmentsCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			Object2 = *pAttachment;
 			gfItemDescObjectIsAttachment = TRUE;
 			//InternalInitItemDescriptionBox( &Object2, gsInvDescX, gsInvDescY, 0, GetItemDescSoldier() );
-			InternalInitItemDescriptionBox( pAttachment, gsInvDescX, gsInvDescY, 0, GetItemDescSoldier() );
+			if ( pOwner )
+				InternalInitItemDescriptionBox( pAttachment, gsInvDescX, gsInvDescY, 0, pOwner );
 
 			if ( fShopkeeperItem )
 			{				pShopKeeperItemDescObject = &Object2;
@@ -8195,6 +8208,13 @@ void RenderLBENODEItems( OBJECTTYPE *pObj, int subObject )
 	bool		activeNode = pObj->IsActiveLBE(subObject);
 	bool		wornItem = false;
 	int			usX, usY;
+
+	// A box that shows a copy finds the pockets of worn gear by the gear itself.
+	if ( OBJECTTYPE* pOriginal = ItemBoxHostOriginal( pObj ) )
+	{
+		pObj = pOriginal;
+		activeNode = pObj->IsActiveLBE(subObject);
+	}
 
 	// Start by verifying that this item is an LBENODE
 	if(Item[pObj->usItem].usItemClass != IC_LBEGEAR || (iResolution >= _640x480 && iResolution < _800x600))
@@ -10667,10 +10687,11 @@ void ItemDescCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			if( gpItemDescObject->usItem != MONEY )
 			{
 				OBJECTTYPE *pTemp = gpItemDescPrevObject;
+				TacticalActor* const pOwner = GetItemDescSoldier();
 				DeleteItemDescriptionBox( );
-				if (pTemp != NULL)
+				if (pTemp != NULL && pOwner)
 				{
-					InternalInitItemDescriptionBox( pTemp, gsInvDescX, gsInvDescY, 0, GetItemDescSoldier() );
+					InternalInitItemDescriptionBox( pTemp, gsInvDescX, gsInvDescY, 0, pOwner );
 				}	
 
 			}
@@ -10690,10 +10711,11 @@ void ItemDescCallback( MOUSE_REGION * pRegion, INT32 iReason )
 //			if( gpItemDescObject->usItem != MONEY )
 			{
 				OBJECTTYPE *pTemp = gpItemDescPrevObject;
+				TacticalActor* const pOwner = GetItemDescSoldier();
 				DeleteItemDescriptionBox( );
-				if (pTemp != NULL)
+				if (pTemp != NULL && pOwner)
 				{
-					InternalInitItemDescriptionBox( pTemp, gsInvDescX, gsInvDescY, 0, GetItemDescSoldier() );
+					InternalInitItemDescriptionBox( pTemp, gsInvDescX, gsInvDescY, 0, pOwner );
 				}	
 			}
 		}
@@ -10760,6 +10782,15 @@ void ItemPopupRegionCallback( MOUSE_REGION * pRegion, INT32 iReason )
 	// TO ALLOW ME TO DELETE REGIONS IN CALLBACKS!
 	if ( gfItemPopupRegionCallbackEndFix )
 	{
+		return;
+	}
+
+	if ( ItemBoxHosted( ) )
+	{
+		if ( iReason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
+			ItemBoxHostTakes( ItemBoxPress::StackCell, uiItemPos );
+		else if ( iReason & MSYS_CALLBACK_REASON_RBUTTON_UP )
+			ItemBoxHostTakes( ItemBoxPress::StackCellBox, uiItemPos );
 		return;
 	}
 
@@ -10930,9 +10961,11 @@ void ItemPopupRegionCallback( MOUSE_REGION * pRegion, INT32 iReason )
 			DeleteItemDescriptionBox( );
 		}
 
+		// The popup forgets whose it is when it goes.
+		TacticalActor* const pOwner = GetItemPopupSoldier();
 		DeleteItemStackPopup( );
 
-		if ( gpItemPopupObject->ubNumberOfObjects <= uiItemPos )
+		if ( gpItemPopupObject->ubNumberOfObjects <= uiItemPos || !pOwner )
 			fTeamPanelDirty = TRUE;
 		else if ( !InItemDescriptionBox( ) )
 		{
@@ -10952,10 +10985,10 @@ void ItemPopupRegionCallback( MOUSE_REGION * pRegion, INT32 iReason )
 					if ( _KeyDown(SHIFT) && gpItemPointer == NULL && Item[gpItemPopupObject->usItem].usItemClass == IC_GUN && (*gpItemPopupObject)[uiItemPos]->data.gun.ubGunShotsLeft > 0 && !ItemIsSingleShotRocketLauncher(gpItemPopupObject->usItem) )
 					{
 						EmptyWeaponMagazine( gpItemPopupObject, &gItemPointer, uiItemPos );
-						InternalMAPBeginItemPointer( GetItemPopupSoldier() );
+						InternalMAPBeginItemPointer( pOwner );
 					}
 					else
-						MAPInternalInitItemDescriptionBox( gpItemPopupObject, (UINT8)uiItemPos, GetItemPopupSoldier() );
+						MAPInternalInitItemDescriptionBox( gpItemPopupObject, (UINT8)uiItemPos, pOwner );
 				}
 			}
 			else
@@ -10964,12 +10997,10 @@ void ItemPopupRegionCallback( MOUSE_REGION * pRegion, INT32 iReason )
 				{
 					EmptyWeaponMagazine( gpItemPopupObject, &gItemPointer, uiItemPos );
 					gpItemPointer = &gItemPointer;
-					(void)CopyJa2TacticalInventoryActor(
-						TacticalInventoryActorRole::ItemPopupOwner,
-						TacticalInventoryActorRole::ItemCursorOwner);
+					(void)SetItemPointerSoldier( GetJa2TacticalEntityId( *pOwner ) );
 				}
 				else
-					InternalInitItemDescriptionBox( gpItemPopupObject, (INT16) ITEMDESC_START_X, (INT16) ITEMDESC_START_Y, (UINT8)uiItemPos, GetItemPopupSoldier() );
+					InternalInitItemDescriptionBox( gpItemPopupObject, (INT16) ITEMDESC_START_X, (INT16) ITEMDESC_START_Y, (UINT8)uiItemPos, pOwner );
 			}
 		}
 	}
@@ -12185,6 +12216,8 @@ void BtnMoneyButtonCallback(GUI_BUTTON *btn,INT32 reason)
 					//if the player is removing money from their account, and they are removing more then $20,000
 					if( gfAddingMoneyToMercFromPlayersAccount &&  ( gRemoveMoney.uiMoneyRemoving + 1000 ) > MAX_MONEY_PER_SLOT )
 					{
+						if ( ItemBoxHostTakes( ItemBoxPress::TooMuchMoney ) )
+							return;
 						if( GetCurrentScreen() == SHOPKEEPER_SCREEN )
 							DoMessageBox( MSG_BOX_BASIC_STYLE, gzMoneyWithdrawMessageText[ MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM ], SHOPKEEPER_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
 						else
@@ -12202,6 +12235,8 @@ void BtnMoneyButtonCallback(GUI_BUTTON *btn,INT32 reason)
 					//if the player is removing money from their account, and they are removing more then $20,000
 					if( gfAddingMoneyToMercFromPlayersAccount &&  ( gRemoveMoney.uiMoneyRemoving + 100 ) > MAX_MONEY_PER_SLOT )
 					{
+						if ( ItemBoxHostTakes( ItemBoxPress::TooMuchMoney ) )
+							return;
 						DoMessageBox( MSG_BOX_BASIC_STYLE, gzMoneyWithdrawMessageText[ MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
 						return;
 					}
@@ -12216,6 +12251,8 @@ void BtnMoneyButtonCallback(GUI_BUTTON *btn,INT32 reason)
 					//if the player is removing money from their account, and they are removing more then $20,000
 					if( gfAddingMoneyToMercFromPlayersAccount &&  ( gRemoveMoney.uiMoneyRemoving + 10 ) > MAX_MONEY_PER_SLOT )
 					{
+						if ( ItemBoxHostTakes( ItemBoxPress::TooMuchMoney ) )
+							return;
 						DoMessageBox( MSG_BOX_BASIC_STYLE, gzMoneyWithdrawMessageText[ MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM ], GAME_SCREEN, ( UINT8 )MSG_BOX_FLAG_OK, NULL, NULL );
 						return;
 					}
@@ -12305,6 +12342,9 @@ void RemoveMoney()
 {
 	if( gRemoveMoney.uiMoneyRemoving != 0 )
 	{
+		if ( ItemBoxHostTakes( ItemBoxPress::TakeMoney, gRemoveMoney.uiMoneyRemoving ) )
+			return;
+
 		//CHRISL: If what we have in the cursor is more money, just add to what we have in the cursor.
 		if (gpItemPointer != NULL && gpItemPointer->exists() == true && gpItemPointer->usItem != MONEY) {
 			//ADB oops, let's not overwrite what's on the cursor!
@@ -13987,10 +14027,11 @@ void ItemDescTransformRegionCallback( MOUSE_REGION *pRegion, INT32 reason )
 		{
 			fShopkeeperItem = TRUE;
 		}
+		TacticalActor* const pOwner = GetItemDescSoldier();
 		DeleteItemDescriptionBox( );
-		if (pTemp != NULL)
+		if (pTemp != NULL && pOwner)
 		{
-			InternalInitItemDescriptionBox( pTemp, gsInvDescX, gsInvDescY, 0, GetItemDescSoldier() );
+			InternalInitItemDescriptionBox( pTemp, gsInvDescX, gsInvDescY, 0, pOwner );
 			if (fShopkeeperItem)
 			{
 				pShopKeeperItemDescObject = pTemp;
@@ -14018,11 +14059,26 @@ void TransformationMenuPopup_Hide(void)
 	fMapPanelDirty = TRUE;
 }
 
+// A choice in the menu that the host of the box does its own way: the menu goes, and that is all.
+static BOOLEAN TransformationMenuHosted( ItemBoxPress press, UINT32 which = 0 )
+{
+	if ( !ItemBoxHosted( ) )
+		return FALSE;
+
+	if ( gItemDescTransformPopup != NULL && gfItemDescTransformPopupInitialized == TRUE )
+		gItemDescTransformPopup->hide( );
+
+	return ItemBoxHostTakes( press, which );
+}
+
 // This function handles callback when one of the options on the Transformation menu is clicked.
 // This function takes care of all activity that is not directly related to the transformation data, the transformed
 // object, or the soldier performing the transformation.
 void TransformationMenuPopup_Transform( TransformInfoStruct * Transform)
 {
+	if ( TransformationMenuHosted( ItemBoxPress::Transform, Transform ? (UINT32)( Transform - ::Transform ) : MAXITEMS ) )
+		return;
+
 	// If the item is in a stack, ask for confirmation.
 	if (gpItemDescObject->ubNumberOfObjects > 1)
 	{
@@ -14073,6 +14129,9 @@ BOOLEAN TransformationMenuPopup_TestValid(TransformInfoStruct * Transform)
 // Flugente: This function handles callback when the 'ARM' option in the item transformation menu is clicked
 void TransformationMenuPopup_Arm( OBJECTTYPE* pObj )
 {
+	if ( TransformationMenuHosted( ItemBoxPress::Arm ) )
+		return;
+
 	// sevenfm: hide transformation menu
 	if (gItemDescTransformPopup != NULL && gfItemDescTransformPopupInitialized == TRUE)
 	{
@@ -14600,6 +14659,9 @@ void TransformationMenuPopup_SplitCrate( UINT16 usMagazineItem )
 
 void TransformationMenuPopup_SplitCrateInInventory( )
 {
+	if ( TransformationMenuHosted( ItemBoxPress::SplitCrate ) )
+		return;
+
 	if (gItemDescTransformPopup != NULL && gfItemDescTransformPopupInitialized == TRUE)
 	{
 		gItemDescTransformPopup->hide();
@@ -14828,6 +14890,7 @@ void TransformFromItemDescBox( TransformInfoStruct * Transform)
 	// This flag tells the deletion function not to destroy the Transform Popup Menu - we need it to stay alive through
 	// this.
 	gfSkipDestroyTransformPopup = TRUE;
+	TacticalActor* const pOwner = GetItemDescSoldier();
 
 	// DELETE THE BOX!
 	DeleteItemDescriptionBox( );
@@ -14842,7 +14905,7 @@ void TransformFromItemDescBox( TransformInfoStruct * Transform)
 	// Unflag. Next closure of the DescBox will destroy the menu as normal.
 	gfSkipDestroyTransformPopup = FALSE;
 
-	if (pTemp->usItem > 0 && // Open only if the item is still valid.
+	if (pTemp->usItem > 0 && pOwner && // Open only if the item is still valid.
 		!(fWasAttachment && !fTempIsAttachment)) // Do not reopen the box if the item was an attachment and has been removed from its gun.
 	{
 		// Restore previous settings
@@ -14852,7 +14915,7 @@ void TransformFromItemDescBox( TransformInfoStruct * Transform)
 		gpItemDescOrigAttachmentObject = pTempAttachment;
 
 		// RESTART THE BOX!
-		InternalInitItemDescriptionBox( gpItemDescObject, gsInvDescX, gsInvDescY, 0, GetItemDescSoldier() );
+		InternalInitItemDescriptionBox( gpItemDescObject, gsInvDescX, gsInvDescY, 0, pOwner );
 	}
 }
 
@@ -15032,6 +15095,9 @@ BOOLEAN TransformationMenuPopup_DelayedGrenadeExplosion_TestValid(OBJECTTYPE* pO
 // sevenfm: change status of delayed grenade explosion
 void TransformationMenuPopup_DelayedGrenadeExplosion()
 {
+	if ( TransformationMenuHosted( ItemBoxPress::GrenadeMode ) )
+		return;
+
 	UINT16 usAPCost = APBPConstants[AP_GRENADE_MODE];
 	INT32 iBPCost = 0;
 
