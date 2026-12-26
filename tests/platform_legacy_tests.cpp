@@ -647,6 +647,7 @@ void TestPresentationCursorDecoration()
 		!SetPresentationCursorFromDatabase(1) && refused();
 	const bool blankClears = SetPresentationCursorFromDatabase(0) &&
 		SetCurrentCursorFromDatabase(VIDEO_NO_CURSOR) && refused();
+	const bool hidingClears = SetPresentationCursorFromDatabase(0) && HidePresentationCursor() && refused();
 	const bool overlayUnused = presentationCursorOverlayCalls == 0 && callerStateKept();
 	const bool legacyClears = SetPresentationCursorFromDatabase(0) &&
 		SetCurrentCursorFromDatabase(0) && presentationCursorOverlayCalls == 1 && refused();
@@ -672,7 +673,7 @@ void TestPresentationCursorDecoration()
 		"the lines around the number stand where stock's shift and column put them");
 	Check(barsDrawn && emptyBarSkipped,
 		"chance bars follow stock's pattern, keep the corners, and stay inside the cursor's box");
-	Check(itemNotDecorated && failedSelectionClears && blankClears && overlayUnused &&
+	Check(itemNotDecorated && failedSelectionClears && blankClears && hidingClears && overlayUnused &&
 			legacyClears,
 		"only the presentation database cursor is decorated, and never through the legacy overlay hook");
 }

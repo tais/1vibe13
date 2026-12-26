@@ -252,6 +252,8 @@ public:
 		last_ = Picture::Sector;
 		part_ = CoopClientScenePart::None;
 	}
+	// Another screen lies over it: no picture to zoom into or to keep.
+	void covered() noexcept { last_ = Picture::None; }
 	CoopClientScenePart part() const noexcept { return part_; }
 	// Stock takes the mouse pointer away while the map zooms or a sector fades.
 	bool hidesPointer() const noexcept { return part_ == CoopClientScenePart::Zoom || part_ == CoopClientScenePart::FadeOut; }

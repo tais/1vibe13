@@ -336,6 +336,15 @@ void FromTheMapToASector()
 	(void)plain.advance(At(1000, true, false), capture);
 	plain.mapShown();
 	CHECK(plain.advance(quick, capture) == Part::Loading, "stock's option leaves the zoom out");
+
+	CoopClientScene hidden;
+	(void)hidden.advance(At(1000, true, false), capture);
+	hidden.mapShown();
+	hidden.covered();
+	CHECK(hidden.advance(At(1016, true, false), capture) == Part::None && !capture, "a page over the map changes nothing there");
+	hidden.covered();
+	CHECK(hidden.advance(At(2000, false, true), capture) == Part::Loading && !capture && !hidden.holdsLoading(2000, true),
+		"a sector that comes then has no picture of that page to zoom into");
 }
 
 void FromASectorOn()

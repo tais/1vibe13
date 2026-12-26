@@ -157,6 +157,11 @@ public:
 	// 3 west): underground that is what makes the edge passable (stock's
 	// UndergroundTacticalTraversalTime).
 	bool entryPointOn(std::uint8_t side) const noexcept;
+	// The tile of that entry point (4: the one in the middle), or -1.
+	std::int32_t entryTile(std::uint8_t entry) const noexcept;
+	// The tiles at that side's edge where a squad can come in (stock's primary
+	// edgepoints). False for an old map: stock works them out while it loads.
+	bool edgeTiles(std::uint8_t side, std::vector<std::int32_t>& tiles) const;
 
 private:
 	friend FullEngineCoopClientPresentationMapPlanResult

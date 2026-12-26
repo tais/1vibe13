@@ -619,6 +619,8 @@ bool HideCoopClientPointer() noexcept { return State().scene.hidesPointer() && H
 
 void CoopClientMapShown() noexcept { State().scene.mapShown(); }
 
+void CoopClientSceneCovered() noexcept { State().scene.covered(); }
+
 bool DrawCoopClientScene() noexcept
 {
 	AtmosphereState& state = State();
