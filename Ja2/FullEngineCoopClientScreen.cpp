@@ -6811,7 +6811,9 @@ void ShowMapLandingNote(FullEngineCoopClientMapLanding::Note note, FullEngineCoo
 // neither outlives the map, its airspace colours or another box on it.
 void SynchronizeMapKnowledge() noexcept
 {
-	MapKnowledge = MapShown ? CoopClientCountry() : nullptr;
+	// Read in a sector too: stock names places by what the team knows.
+	const CoopSession::CoopCampaignKnowledge* const country = CoopClientCountry();
+	MapKnowledge = MapShown ? country : nullptr;
 	const bool boxed = MapBattleShown || MapReinforcementShown || MapCoordinationShown || MapNoticeShown ||
 		MapTimeLead.shown() || MapTravelRefusal.shown() ||
 		CoopClientMapStart().box() != FullEngineCoopClientMapStart::Box::None;
@@ -7590,9 +7592,7 @@ void RenderMapBattle(const FullEngineCoopClientRuntime& runtime, const CoopSessi
 	view.none = gpStrategicString[STR_PB_NONE];
 	view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],
 		gpStrategicString[STR_PB_RETREATMERCS_BTN]};
-	// "Sector" and stock's detailed sector name. A prepared battle is on the
-	// surface; the client has stock's name tables but not the campaign's
-	// visited flags.
+	// "Sector" and stock's detailed sector name. A prepared battle is on the surface.
 	static wchar_t sector[160];
 	CHAR16 name[128] = {};
 	if (!arrival.z) GetSectorIDString(arrival.x, arrival.y, 0, name, 128, TRUE);

@@ -12471,7 +12471,8 @@ foreach(coop_country_client_path IN ITEMS "Ja2/FullEngineCoopClientMapKnowledgeL
 endforeach()
 require_ordered_fragments(coop_map_filters_screen_source
   "The Screen must take the landing zone's two clicks before a click selects a sector, and open the information box only without a route"
-  "MapKnowledge = MapShown ? CoopClientCountry() : nullptr"
+  "country = CoopClientCountry()"
+  "MapKnowledge = MapShown ? country : nullptr"
   "layers.country.knowledge = MapKnowledge"
   "if (answer.send && !OrderCoopClientLandingZone({answer.from.x, answer.from.y, answer.to.x, answer.to.y}))"
   "if (overMap && event.usEvent == RIGHT_BUTTON_UP && MapLanding.choosing())"
@@ -12480,6 +12481,12 @@ require_ordered_fragments(coop_map_filters_screen_source
   "else OpenMapSectorBox(sector)"
   "if (event.usEvent == KEY_DOWN && event.usParam == ESC && MapLanding.choosing())"
   "if (HandleMapSectorBoxInput(event)) continue")
+# Stock names places by its own tables: only the server's record fills them here.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientCountry.cpp" coop_country_client_page_source)
+require_ordered_fragments(coop_country_client_page_source
+  "What the team knows must reach stock's place names with every page the client reads"
+  "if (CoopSession::ReadCoopCampaignKnowledge(page->bytes, Country))"
+  "TellStockWhatTheTeamKnows(Country)")
 foreach(coop_country_define IN ITEMS "SMALL_RED_BOX[ \t]+6" "SMALL_RED_10X_BOX[ \t]+15" "SMALL_QUESTION_MARK[ \t]+8")
   string(REGEX MATCH "#define[ \t]+${coop_country_define}[^0-9]" coop_country_match "${coop_squad_boxes_stock_source}")
   if(coop_country_match STREQUAL "")
