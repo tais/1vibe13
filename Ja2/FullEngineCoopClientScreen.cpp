@@ -598,6 +598,7 @@ bool MoneyPressedRight = false;
 // Stock's pickup menu over a pile, and its stack popup over the merc's panel.
 FullEngineCoopClientPickupMenu PickupMenu;
 FullEngineCoopClientPickupButton PickupPressed = FullEngineCoopClientPickupButton::None;
+bool PickupMayTake = false;               // no shot or order under way
 std::int32_t PickupHelpOver = -1;         // a line, or six and up for a button
 std::uint64_t PickupHelpSince = 0;
 FullEngineCoopClientStackPopup StackPopup;
@@ -856,20 +857,23 @@ bool TakeFromPile(FullEngineCoopClientControllerView& view, std::int32_t grid, b
 	PickupMenu.open(Controller.selectedActor(), view.snapshot->epoch(),
 		view.inventoryFor(Controller.selectedActor())->inventoryRevision, grid, items, count,
 		static_cast<std::int32_t>(gusMouseXPos), static_cast<std::int32_t>(gusMouseYPos));
+	PickupMayTake = Controller.itemsAtFeet(view, grid);
 	return PickupMenu.isOpen();
 }
 
-// The menu stands while the merc who opened it can take something there.
+// The menu stands while what lies there is in reach of the merc who opened it. A
+// teammate's shot does not close it: OK waits, grey, until the shot is over.
 void SynchronizePickupMenu(const FullEngineCoopClientControllerView& view) noexcept
 {
 	if (!PickupMenu.isOpen()) return;
 	const auto* const owner = view.inventoryFor(PickupMenu.merc());
 	if (owner == nullptr || Controller.selectedActor() != PickupMenu.merc() || view.snapshot == nullptr ||
-		view.snapshot->epoch() != PickupMenu.world() || !Controller.itemsAtFeet(view, PickupMenu.grid()))
+		view.snapshot->epoch() != PickupMenu.world() || !Controller.pileInReach(view, PickupMenu.grid()))
 	{
 		ClosePickupMenu();
 		return;
 	}
+	PickupMayTake = Controller.itemsAtFeet(view, PickupMenu.grid());
 	if (owner->inventoryRevision == PickupMenu.revision()) return;
 	FullEngineCoopClientPickupMenu::Items items{};
 	const std::size_t count = PileThere(view, PickupMenu.grid(), items);
@@ -889,7 +893,7 @@ bool PickupButtonWorks(FullEngineCoopClientPickupButton button) noexcept
 {
 	switch (button)
 	{
-	case FullEngineCoopClientPickupButton::Ok: return PickupMenu.canTake();
+	case FullEngineCoopClientPickupButton::Ok: return PickupMayTake && PickupMenu.canTake();
 	case FullEngineCoopClientPickupButton::Up: return PickupMenu.canPageUp();
 	case FullEngineCoopClientPickupButton::Down: return PickupMenu.canPageDown();
 	case FullEngineCoopClientPickupButton::All:
@@ -2612,6 +2616,45 @@ void SayInNoticeBox(const wchar_t* text) noexcept
 // stock's words, and the walk itself forgets the number with the refusal.
 std::uint64_t LootWalkCommand = 0;
 
+// The last thing passed to a teammate, for stock's words when they have no room.
+struct PassedItem
+{
+	std::uint64_t command = 0;
+	std::uint16_t item = 0;
+	TacticalEntityId teammate{};
+} LastPass;
+
+void PassHeldItem(FullEngineCoopClientControllerView& view, TacticalEntityId teammate) noexcept
+{
+	const auto* const owner = view.inventoryFor(Controller.selectedActor());
+	const std::uint16_t slot = Controller.inventorySourceSlot();
+	const std::uint16_t item = owner != nullptr && slot < owner->slots.size() ? owner->slots[slot].item : 0;
+	if (Submit(Controller.passHeldItem(view, teammate), view)) LastPass = {view.outstandingCommandId, item, teammate};
+}
+
+// Stock's line for it, "No room to pass %s to %s." False: it was no pass.
+bool NoRoomToPass(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	const TacticalActorSnapshot* const teammate = presentation.snapshot != nullptr
+		? presentation.snapshot->find(LastPass.teammate) : nullptr;
+	if (LastPass.command == 0 || presentation.lastReceipt.commandId != LastPass.command || teammate == nullptr ||
+		LastPass.item == 0 || LastPass.item >= gMAXITEMS_READ) return false;
+	std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> name{};
+	for (std::size_t index = 0; index < TacticalActorDisplayNameCodeUnits; ++index)
+		name[index] = static_cast<wchar_t>(teammate->presentation.displayNameUtf16[index]);
+	try
+	{
+		// The item first; ScreenFeedback puts the name in the other place.
+		std::wstring line = pMessageStrings[MSG_NO_ROOM_TO_PASS_ITEM];
+		const std::size_t at = line.find(L"%s");
+		if (at == std::wstring::npos) return false;
+		line.replace(at, 2, ShortItemNames[LastPass.item]);
+		ScreenFeedback(line.c_str(), name.data());
+		return true;
+	}
+	catch (...) { return false; }
+}
+
 // Stock IsValidAmmoToReloadRobot's line, with the calibre of the robot's gun.
 void RobotNeedsOtherAmmunition(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
@@ -2669,7 +2712,10 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 	if (line.stock == FullEngineCoopClientReceiptStockLine::HandItemAlreadyArmed)
 		return SayInNoticeBox(TacticalStr[ARM_MESSAGE_ALREADY_ARMED]);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoom)
-		return ScreenFeedback(L"There is no room for it.", nullptr);
+	{
+		if (!NoRoomToPass(presentation)) ScreenFeedback(L"There is no room for it.", nullptr);
+		return;
+	}
 	if (line.stock == FullEngineCoopClientReceiptStockLine::WrongAmmunition)
 		return RobotNeedsOtherAmmunition(presentation);
 	std::array<wchar_t, FullEngineCoopClientPresentationCommandFeedbackTextCapacity> text{};
@@ -4619,6 +4665,10 @@ void AttachSkills() noexcept
 		HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_DOWN);
 		HandleReturnToMapInput(ReturnKey::ArmBandage, KEY_UP);
 	};
+	hands.robotAmmunition = [] {
+		FullEngineCoopClientPresentationView presentation;
+		if (GetFullEngineCoopClientRuntime().presentationView(presentation)) RobotNeedsOtherAmmunition(presentation);
+	};
 	hands.ok = pMessageStrings[MSG_OK];
 	AttachCoopClientSkills(hands);
 }
@@ -4928,17 +4978,17 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					const TacticalActorSnapshot* const under = HoveredActor(hovered) && presentation.snapshot != nullptr
 						? presentation.snapshot->find(hovered) : nullptr;
 					const bool robot = under != nullptr && under->presentation.bodyType == ROBOTNOWEAPON &&
-						!under->hostileToPlayerTeam && Controller.heldAmmunition(view);
+						!under->hostileToPlayerTeam && under->team == 0;
 					const bool teammate = under != nullptr && Controller.passTarget(view, hovered);
 					const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);
 					FullEngineCoopClientPresentationClick click;
-					if (robot)
+					if (robot && Controller.heldAmmunition(view))
 						(void)Submit(Controller.reloadRobot(view, hovered), view);
-					// Anything else is built in; it leaves the cursor when the server says
-					// that it left the pocket.
+					// Anything else is built in, or refused in stock's words; it leaves the
+					// cursor when the server says that it left the pocket.
 					else if (GiveRobotHeldItem(presentation, view, hovered)) {}
 					else if (teammate)
-						(void)Submit(Controller.passHeldItem(view, hovered), view);
+						PassHeldItem(view, hovered);
 					else if (const auto* const person = npc.valid() ? view.snapshot->find(npc) : nullptr;
 						person != nullptr && person->profile)
 						(void)Submit(Controller.giveHeldItem(view, npc), view);

@@ -14731,8 +14731,9 @@ building plan. The client puts them on its map. Nobody learns about a mine their
 **The plan.** Ctrl+Alt+A chooses what is built (stock's box with two lists and the picture), Ctrl+A puts it on the plan under
 the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own, so both players work on the same one.
 
-**The robot and `\`.** A click on the robot with ammunition in the cursor sends the merc over to load it; another part goes
-into the first free place of the robot it is made for. A robot nobody holds the remote for is no longer offered as a merc to
+**The robot and `\`.** A click on the robot with ammunition in the cursor loads it (see "Stacks, piles, attachments and the
+robot"); another part goes into the first free place of the robot it is made for. Anything else is answered with stock's line
+about the ammunition the robot needs. A robot nobody holds the remote for is no longer offered as a merc to
 command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
 hold of what can be dragged.
 
@@ -14828,25 +14829,29 @@ pass, drop, give and attach orders now say how many, and which object of the sta
 pocket and keeps its old journal record; anything else becomes `AuthoritativeMoveStackCommand` (tag 84). What does not fit
 stays in the pocket it came from. Another item in the way goes to a free pocket: stock's cursor would hold it, and the server
 has no cursor. Without a free pocket the order is refused. Two single things of a kind of which a pocket holds one change
-places. The pockets show how many are in them, and what is left while the player holds some. A right-click on a pocket opens
+places, and so does a worn vest or pack with another of its kind. Money joins money, also when every pocket is full. A
+teammate without room is told in stock's words, "No room to pass ... to ...". The pockets show how many are in them, and what is left while the player holds some. A right-click on a pocket opens
 stock's stack popup; there every object can be taken, and one can be put back.
 
 **A pile.** A click on a pile opens stock's pickup menu (`Interface Items.cpp`, `InitItemPickupMenu`) with pictures, names,
 numbers, a page of six lines, All, OK and Cancel. OK sends one order, `PickupPile` (kind 34, tag 85), with a bit for every
 chosen thing. It costs the points of one pickup, as in stock, and what finds no place stays where it lies. The list
 belongs to the inventory revision the player saw; when the pile changes the choice is dropped and the player chooses again.
+A teammate's shot stops every order for a moment: the menu stays, and only its OK waits.
 A single thing is taken at once, without a menu.
 
 **An attachment.** The popup of a single item shows what is attached. A click takes that attachment off: `DetachItem`
-(kind 35, tag 86), into a free place, from where it hangs on the cursor. The order names the object in the stack, the number
+(kind 35, tag 86), into a free pocket or hand, from where it hangs on the cursor. The order names the object in the stack, the number
 of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
 
 **The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87), for a merc who
 stands beside it. One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
-robot the whole stack and keeps it on the cursor as well; that is not copied. The wrong calibre and a full gun are told.
+robot the whole stack and keeps it on the cursor as well; that is not copied. Nor is the pocket of the robot in which
+stock puts an old magazine of another size and kind: no player could take it out again, so the merc gets that one too. The
+wrong calibre, a full gun and anything that is neither ammunition nor a part for the robot are told in stock's words.
 
 The owner's inventory record is version 2: for every pocket with a stack or attachments it now has the condition of each
-object and the list of what is attached, in order. New receipt reasons: `NoRoom` (26) and `WrongAmmunition` (27). Reading an
+object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
 Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, the walk to

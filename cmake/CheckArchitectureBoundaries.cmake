@@ -7564,17 +7564,25 @@ foreach(coop_stock_drop_forbidden IN ITEMS "InventoryDropKeyGate" "beginInventor
   endforeach()
 endforeach()
 
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A pass must go out as one order, and be remembered for stock's words when there is no room"
+  "void PassHeldItem(FullEngineCoopClientControllerView& view, TacticalEntityId teammate) noexcept"
+  "if (Submit(Controller.passHeldItem(view, teammate), view)) LastPass = {view.outstandingCommandId, item, teammate};"
+  "std::wstring line = pMessageStrings[MSG_NO_ROOM_TO_PASS_ITEM];")
+
 # 11.12: stock's item cursor over an NPC gives him the held object
 # (giveHeldItem); the client's K key for giving is gone.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must give a held object by a click on the NPC"
   "else if (!onPanel && Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot)"
   "const TacticalActorSnapshot* const under = HoveredActor(hovered) && presentation.snapshot != nullptr"
-  "!under->hostileToPlayerTeam && Controller.heldAmmunition(view);"
+  "!under->hostileToPlayerTeam && under->team == 0;"
   "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
   "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
+  "if (robot && Controller.heldAmmunition(view))"
   "(void)Submit(Controller.reloadRobot(view, hovered), view);"
-  "(void)Submit(Controller.passHeldItem(view, hovered), view);"
+  "else if (GiveRobotHeldItem(presentation, view, hovered)) {}"
+  "PassHeldItem(view, hovered);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
@@ -9621,6 +9629,7 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)"
   "return ScreenFeedback(pMessageStrings[MSG_CANT_FIRE_HERE], nullptr);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoom)"
+  "if (!NoRoomToPass(presentation)) ScreenFeedback("
   "if (line.stock == FullEngineCoopClientReceiptStockLine::WrongAmmunition)"
   "return RobotNeedsOtherAmmunition(presentation);"
   "ScreenFeedback(text.data(), nullptr);")
