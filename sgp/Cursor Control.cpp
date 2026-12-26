@@ -864,20 +864,6 @@ BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexc
 	return FALSE;
 }
 
-BOOLEAN HidePresentationCursor() noexcept
-{
-	gfPresentationCursorDrawn = false;
-	if (!gfCursorDatabaseInit) return FALSE;
-	try
-	{
-		return SelectCursorFromDatabase(VIDEO_NO_CURSOR, false);
-	}
-	catch (...)
-	{
-		return FALSE;
-	}
-}
-
 BOOLEAN GetPresentationCursorBox(PresentationCursorBox& box) noexcept
 {
 	if (!gfCursorDatabaseInit || !gfPresentationCursorDrawn) return FALSE;
