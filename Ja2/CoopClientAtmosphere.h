@@ -32,6 +32,9 @@ void CoopClientMapShown() noexcept;
 // Stock's title picture, the zoom into the map, the picture that goes away or the
 // sector's loading picture. False when the screen draws itself.
 bool DrawCoopClientScene() noexcept;
+// Takes the mouse pointer away while the map zooms or a sector fades, as stock does.
+// False when it belongs on the screen.
+bool HideCoopClientPointer() noexcept;
 // A picture on the way to a sector is up: status texts would only spoil it.
 bool CoopClientSceneOnItsWay() noexcept;
 // Loading a sector must wait until the zoom or the fade to it is over.
