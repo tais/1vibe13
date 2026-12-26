@@ -441,6 +441,40 @@ void TestInspectedDetailsAreIndependentFromSource()
 			}
 }
 
+// Stock's number on a stack, without what hangs on the item cursor.
+void TestStackNumbers()
+{
+	auto owner = Owner();
+	owner.slots[14] = {14,45,9,99,CoopInventorySlotSupport::OrdinarySwappable};
+	owner.slots[15] = {15,45,12,99,CoopInventorySlotSupport::OrdinarySwappable};
+	auto controls = Controls();
+	controls.inspectedSlot = NoSlot;
+	Layout layout;
+	CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1024,768,1024,true,layout),"stock panel for stack numbers");
+	Fake fake;
+	FullEngineCoopClientPresentationInventory renderer(fake.services());
+	Model model;
+	controls.heldCount = 1;
+	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) && model.heldCount == 1 &&
+		renderer.render(model,layout) && fake.saw("8") && fake.saw("12") && !fake.saw("9"),
+		"the pocket shows how many are left in it while one is held");
+	for (const std::uint8_t whole : {std::uint8_t(0),std::uint8_t(9)})
+	{
+		controls.heldCount = whole;
+		fake.texts.clear();
+		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) &&
+			renderer.render(model,layout) && !fake.saw("9") && !fake.saw("0") && fake.saw("12"),
+			"a stack held whole leaves no number behind");
+	}
+	controls.heldCount = 10;
+	CHECK(!BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),
+		"more than the stack cannot be held");
+	controls.selectedSourceSlot = NoSlot;
+	controls.heldCount = 1;
+	CHECK(!BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),
+		"nothing held has no number");
+}
+
 void TestTypedMetricDetails()
 {
 	struct Metric
@@ -601,16 +635,17 @@ void TestTransferRecipientModelAndRendering()
 		Fake fake;
 		FullEngineCoopClientPresentationInventory renderer(fake.services());
 		CHECK(renderer.render(model,layout) && fake.saw("Give: Vinny -> Bull | First Aid Kit x2") &&
-			fake.saw("Click EMPTY hand/pocket to give | Space next merc | Esc cancel") &&
-			fake.saw("Whole stack x2") && fake.saw("Empty slots only") && fake.saw("Esc: cancel") &&
+			fake.saw("Click an empty pocket, or the same item, to give | Space next merc | Esc cancel") &&
+			fake.saw("Held x2") && fake.saw("Empty or same") && fake.saw("Esc: cancel") &&
 			fake.selected == 0 && fake.inspected == 0,
-			"native panel clearly labels both mercs, whole source stack, recipient controls and cancellation");
+			"native panel clearly labels both mercs, how many are held, recipient controls and cancellation");
 		unsigned expectedDestinations = 0;
 		for (std::size_t i = 0; i < model.slotCount; ++i)
-			if (layout.slots[i].valid() && (i == 5 || i == 6 || i >= 14) && model.slots[i].kind == Kind::Empty)
+			if (layout.slots[i].valid() && (i == 5 || i == 6 || i >= 14) && (model.slots[i].kind == Kind::Empty ||
+					(model.slots[i].kind == Kind::Ordinary && model.slots[i].item == controls.transferItem)))
 				++expectedDestinations;
 		CHECK(fake.destinations == expectedDestinations,
-			"only canonical-empty visible hand/pocket destinations are highlighted, never an occupied exchange target");
+			"only empty visible hands and pockets and stacks of the same item are highlighted, never an exchange target");
 		for (const auto& rectangle : fake.textRects)
 			CHECK(rectangle.left >= layout.covered.left && rectangle.right <= layout.covered.right &&
 				rectangle.top >= layout.covered.top && rectangle.bottom <= layout.covered.bottom,
@@ -678,7 +713,7 @@ void TestHeldItemInstructionsFollowStocksItemCursor()
 		controls.selectedSourceSlot = NoSlot;
 		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),"nothing is held");
 		Fake idle; FullEngineCoopClientPresentationInventory idleRenderer(idle.services());
-		CHECK(idleRenderer.render(model,layout) && idle.saw("`/Esc close | Click: hold an item | Shift+right-click a gun: unload"),
+		CHECK(idleRenderer.render(model,layout) && idle.saw("`/Esc close | Click: hold one, Shift: all | Right-click: open, Shift on a gun: unload"),
 			"with nothing held the panel says how stock's item cursor starts");
 	}
 }
@@ -799,6 +834,7 @@ int main()
 	TestGeometryAndHits();
 	TestRenderingAndResources();
 	TestInspectedDetailsAreIndependentFromSource();
+	TestStackNumbers();
 	TestTypedMetricDetails();
 	TestInvalidTypedMetricModels();
 	TestBoundedNames();

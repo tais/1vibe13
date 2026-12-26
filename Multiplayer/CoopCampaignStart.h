@@ -162,6 +162,7 @@ public:
 		seat->ready = ready;
 		return true;
 	}
+	bool anybodyHired() const noexcept { return hired_ != 0; }
 	bool ready(const PeerIdentity& player) const noexcept
 	{
 		const Seat* const seat = find(player);

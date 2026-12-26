@@ -143,8 +143,9 @@ Squads of 8 or 10 need room on the server's screen setting, as in the normal gam
 
 As in the normal game, the campaign begins at the laptop, with the money of its difficulty and no mercs. Both players
 hire their own first team there; whoever hires a merc owns them. Close the laptop and let time run (Space, + or the
-arrow under the map) to say that you are ready to land. Once both of you are ready, everybody lands in Omerta together. A
-player who is alone just goes, and - or Space takes your word back while the other one is not ready. Whoever comes later,
+arrow under the map) to say that you are ready to land. Once both of you are ready, everybody lands in Omerta together,
+also when one of you is still loading the campaign: the other one waits. A player who is alone just goes, and - or Space
+takes your word back while the other one is not ready. Whoever comes later,
 even on another evening, gets a fair share of the mercs if they have none.
 
 You can stop the server before the landing and go on another day: the mercs you hired are still there.
@@ -192,17 +193,22 @@ options, or just close the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
+- **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
+  other player hears it out. In a talk you started, it goes on for both of you.
 - **Talk to each other** with Y: the message box of the old multiplayer. What is said stands in everybody's message lines.
 - **Your options are your own:** sound, subtitles, tree tops and the like stay on your computer, also for the next
   evening. A few change the campaign for all: zombies, crows, enemy taunts, a silent Skyrider, quiet training, repairing and
   doctoring, high grenade angles and the alternative path search. Any of you may switch them, and the messages say who did.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
+- **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
+  first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
+  or whose merc it is, says where the equipment goes.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
-  To leave them behind, choose Unescort in the menu on their assignment on the map.
+  To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
@@ -226,6 +232,10 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| The menu of ways to move and act | Hold the right button on the ground for a moment |
+| Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
+| Give a merc other work | Hold the right button on them, in a sector you won |
+| What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Move the view on the radar | Click it, or drag with the left button down |
 | See the whole sector | Insert, or a right-click on the radar. Click a place to go there |
@@ -233,6 +243,10 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Open a door or a crate, throw a switch, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Disarm a mine | Click its blue flag. The merc walks up to it and the game's menu asks what to do |
 | Inventory | \` or a right-click on the merc's portrait |
+| Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
+| Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
+| Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
+| Reload Madlab's robot | Stand beside it, click ammunition in the inventory, then the robot |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
@@ -254,6 +268,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 |---|---|
 | Travel | Click the squad's sector, then the destination twice |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
+| Before a battle | The panel's buttons, or E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire a merc | The Laptop button (A.I.M. only) |
 | The campaign's difficulty and settings | V, here and in a sector |
@@ -278,7 +293,6 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
   sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
-- **Voices:** what mercs say appears as text, without face or voice.
 - **Language:** English only.
 
 ## When something goes wrong

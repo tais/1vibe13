@@ -33,6 +33,12 @@ void WriteI32(std::vector<std::uint8_t>& bytes, std::int32_t value)
 	WriteU32(bytes, static_cast<std::uint32_t>(value));
 }
 
+void WritePart(std::vector<std::uint8_t>& bytes, const HeldStackPart& part)
+{
+	bytes.push_back(part.count);
+	bytes.push_back(part.object);
+}
+
 bool ReadU16(
 	const std::uint8_t*& input,
 	const std::uint8_t* end,
@@ -98,6 +104,17 @@ bool ReadI32(
 	return true;
 }
 
+bool ReadPart(
+	const std::uint8_t*& input,
+	const std::uint8_t* end,
+	HeldStackPart& part) noexcept
+{
+	if (end - input < 2) return false;
+	part.count = *input++;
+	part.object = *input++;
+	return true;
+}
+
 std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 {
 	switch (kind)
@@ -109,17 +126,17 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::DoorOpenClose: return 7;
 		case TacticalIntentKind::PassInterrupt: return 8;
 		case TacticalIntentKind::BeginFirstAid: return 6;
-		case TacticalIntentKind::SwapInventorySlots: return 12;
-		case TacticalIntentKind::TransferInventoryItem: return 26;
+		case TacticalIntentKind::SwapInventorySlots: return 14;
+		case TacticalIntentKind::TransferInventoryItem: return 28;
 		case TacticalIntentKind::PickupWorldItem: return 18;
-		case TacticalIntentKind::DropInventoryItem: return 10;
+		case TacticalIntentKind::DropInventoryItem: return 12;
 		case TacticalIntentKind::Talk: return 6;
 		case TacticalIntentKind::Converse: return 5;
-		case TacticalIntentKind::GiveItem: return 16;
+		case TacticalIntentKind::GiveItem: return 18;
 		case TacticalIntentKind::DoorAction: return 7;
 		case TacticalIntentKind::CycleWeaponMode: return 1;
 		case TacticalIntentKind::ThrowItem: return 5;
-		case TacticalIntentKind::AttachItem: return 12;
+		case TacticalIntentKind::AttachItem: return 13;
 		case TacticalIntentKind::ToggleStealth: return 1;
 		case TacticalIntentKind::Traverse: return 1;
 		case TacticalIntentKind::MeleeAttack: return 8;
@@ -131,6 +148,9 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::TrapAnswer: return 13;
 		case TacticalIntentKind::UseHandItem: return 9;
 		case TacticalIntentKind::CycleScopeMode: return 3;
+		case TacticalIntentKind::PickupPile: return 16;
+		case TacticalIntentKind::DetachItem: return 16;
+		case TacticalIntentKind::ReloadRobot: return 17;
 		case TacticalIntentKind::Stop:
 		case TacticalIntentKind::EndTurn:
 		case TacticalIntentKind::Reload: return 0;
@@ -175,6 +195,9 @@ bool IsKnownTacticalIntentKind(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::TrapAnswer:
 		case TacticalIntentKind::UseHandItem:
 		case TacticalIntentKind::CycleScopeMode:
+		case TacticalIntentKind::PickupPile:
+		case TacticalIntentKind::DetachItem:
+		case TacticalIntentKind::ReloadRobot:
 			return true;
 	}
 	return false;
@@ -262,6 +285,12 @@ TacticalIntentKind KindOf(const TacticalIntentPayload& payload) noexcept
 			return TacticalIntentKind::UseHandItem;
 		if constexpr (std::is_same<Payload, CycleScopeModeTacticalIntent>::value)
 			return TacticalIntentKind::CycleScopeMode;
+		if constexpr (std::is_same<Payload, PickupPileTacticalIntent>::value)
+			return TacticalIntentKind::PickupPile;
+		if constexpr (std::is_same<Payload, DetachItemTacticalIntent>::value)
+			return TacticalIntentKind::DetachItem;
+		if constexpr (std::is_same<Payload, ReloadRobotTacticalIntent>::value)
+			return TacticalIntentKind::ReloadRobot;
 		return TacticalIntentKind::PassInterrupt;
 	}, payload);
 }
@@ -300,29 +329,30 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 		if constexpr (std::is_same<Payload, SwapInventorySlotsTacticalIntent>::value)
 			return payload.sourceSlot < 256 && payload.destinationSlot < 256 &&
 				payload.sourceSlot != payload.destinationSlot &&
-				payload.expectedInventoryRevision != 0;
+				payload.expectedInventoryRevision != 0 && IsStructurallyValidHeldStackPart(payload.part);
 		if constexpr (std::is_same<Payload, TransferInventoryItemTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor &&
 				payload.sourceSlot < 256 && payload.destinationSlot < 256 &&
 				payload.expectedInventoryRevision != 0 &&
-				payload.expectedTargetInventoryRevision != 0;
+				payload.expectedTargetInventoryRevision != 0 && IsStructurallyValidHeldStackPart(payload.part);
 		if constexpr (std::is_same<Payload, PickupWorldItemTacticalIntent>::value)
 			return payload.item.valid() && payload.destinationSlot < 256 &&
 				payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, DropInventoryItemTacticalIntent>::value)
-			return payload.sourceSlot < 55 && payload.expectedInventoryRevision != 0;
+			return payload.sourceSlot < 55 && payload.expectedInventoryRevision != 0 &&
+				IsStructurallyValidHeldStackPart(payload.part);
 		if constexpr (std::is_same<Payload, TalkTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor;
 		if constexpr (std::is_same<Payload, MeleeAttackTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor &&
 				payload.bodyPart <= MaximumTacticalAimedBodyPart;
 		if constexpr (std::is_same<Payload, ConverseTacticalIntent>::value)
-			return payload.conversation != 0 && payload.approach <= MaximumTacticalConverseApproach;
+			return payload.conversation != 0 && ValidTacticalConverseApproach(payload.approach);
 		if constexpr (std::is_same<Payload, GiveItemTacticalIntent>::value)
 			return payload.target.valid() && payload.target != intent.actor &&
 				(payload.sourceSlot == 5 || payload.sourceSlot == 6 ||
 				 (payload.sourceSlot >= 14 && payload.sourceSlot < 55)) &&
-				payload.expectedInventoryRevision != 0;
+				payload.expectedInventoryRevision != 0 && IsStructurallyValidHeldStackPart(payload.part);
 		if constexpr (std::is_same<Payload, DoorActionTacticalIntent>::value)
 			return payload.baseGrid >= 0 && payload.structureId != 0 && IsSupportedTacticalDoorAction(payload.action);
 		if constexpr (std::is_same<Payload, CycleWeaponModeTacticalIntent>::value)
@@ -341,6 +371,14 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 		if constexpr (std::is_same<Payload, TakeMoneyTacticalIntent>::value)
 			return payload.amount != 0 && payload.amount % 10 == 0 && payload.expectedInventoryRevision != 0 &&
 				(payload.slot == TakeMoneyFromAccount ? payload.amount <= MaximumTakenFromAccount : payload.slot < 256);
+		if constexpr (std::is_same<Payload, PickupPileTacticalIntent>::value)
+			return payload.chosen != 0 && payload.expectedInventoryRevision != 0;
+		if constexpr (std::is_same<Payload, DetachItemTacticalIntent>::value)
+			return payload.slot < 256 && payload.item != 0 && payload.expectedInventoryRevision != 0 &&
+				payload.destinationSlot < 256 && payload.destinationSlot != payload.slot;
+		if constexpr (std::is_same<Payload, ReloadRobotTacticalIntent>::value)
+			return payload.target.valid() && payload.target != intent.actor && payload.sourceSlot < 256 &&
+				payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, TrapAnswerTacticalIntent>::value)
 			return payload.grid >= 0 && (payload.item == TacticalWorldItemId{}
 				? payload.answer >= TrapAnswerDisarm && payload.answer <= TrapAnswerBlowUp
@@ -446,6 +484,7 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU16(encoded, payload.sourceSlot);
 				WriteU16(encoded, payload.targetSlot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
+				encoded.push_back(payload.object);
 			}
 			else if constexpr (std::is_same<Payload, UseItemTacticalIntent>::value ||
 				std::is_same<Payload, UnloadGunTacticalIntent>::value ||
@@ -474,6 +513,28 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU16(encoded, payload.expectedHandItem);
 				encoded.push_back(static_cast<std::uint8_t>(payload.question));
 				encoded.push_back(payload.answer);
+			}
+			else if constexpr (std::is_same<Payload, PickupPileTacticalIntent>::value)
+			{
+				WriteU64(encoded, payload.chosen);
+				WriteU64(encoded, payload.expectedInventoryRevision);
+			}
+			else if constexpr (std::is_same<Payload, DetachItemTacticalIntent>::value)
+			{
+				WriteU16(encoded, payload.slot);
+				encoded.push_back(payload.object);
+				encoded.push_back(payload.attachment);
+				WriteU16(encoded, payload.item);
+				WriteU16(encoded, payload.destinationSlot);
+				WriteU64(encoded, payload.expectedInventoryRevision);
+			}
+			else if constexpr (std::is_same<Payload, ReloadRobotTacticalIntent>::value)
+			{
+				WriteU16(encoded, payload.target.slot);
+				WriteU32(encoded, payload.target.incarnation);
+				WriteU16(encoded, payload.sourceSlot);
+				encoded.push_back(payload.object);
+				WriteU64(encoded, payload.expectedInventoryRevision);
 			}
 			else if constexpr (std::is_same<Payload, FireAtTileTacticalIntent>::value)
 			{
@@ -517,12 +578,14 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU32(encoded, payload.target.incarnation);
 				WriteU16(encoded, payload.sourceSlot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
+				WritePart(encoded, payload.part);
 			}
 			else if constexpr (std::is_same<Payload, SwapInventorySlotsTacticalIntent>::value)
 			{
 				WriteU16(encoded, payload.sourceSlot);
 				WriteU16(encoded, payload.destinationSlot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
+				WritePart(encoded, payload.part);
 			}
 			else if constexpr (std::is_same<Payload, TransferInventoryItemTacticalIntent>::value)
 			{
@@ -532,6 +595,7 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 				WriteU16(encoded, payload.destinationSlot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
 				WriteU64(encoded, payload.expectedTargetInventoryRevision);
+				WritePart(encoded, payload.part);
 			}
 			else if constexpr (std::is_same<Payload, PickupWorldItemTacticalIntent>::value)
 			{
@@ -544,6 +608,7 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 			{
 				WriteU16(encoded, payload.sourceSlot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
+				WritePart(encoded, payload.part);
 			}
 		}, intent.payload);
 
@@ -667,7 +732,8 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			if (!ReadU16(input, end, payload.target.slot) ||
 				!ReadU32(input, end, payload.target.incarnation) ||
 				!ReadU16(input, end, payload.sourceSlot) ||
-				!ReadU64(input, end, payload.expectedInventoryRevision))
+				!ReadU64(input, end, payload.expectedInventoryRevision) ||
+				!ReadPart(input, end, payload.part))
 				return TacticalIntentCodecResult::Invalid;
 			decoded.payload = payload;
 			break;
@@ -795,7 +861,44 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			AttachItemTacticalIntent payload;
 			if (!ReadU16(input, end, payload.sourceSlot) ||
 				!ReadU16(input, end, payload.targetSlot) ||
+				!ReadU64(input, end, payload.expectedInventoryRevision) || input == end)
+				return TacticalIntentCodecResult::Invalid;
+			payload.object = *input++;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::PickupPile:
+		{
+			PickupPileTacticalIntent payload;
+			if (!ReadU64(input, end, payload.chosen) ||
 				!ReadU64(input, end, payload.expectedInventoryRevision))
+				return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::DetachItem:
+		{
+			DetachItemTacticalIntent payload;
+			if (!ReadU16(input, end, payload.slot) || end - input < 2)
+				return TacticalIntentCodecResult::Invalid;
+			payload.object = *input++;
+			payload.attachment = *input++;
+			if (!ReadU16(input, end, payload.item) ||
+				!ReadU16(input, end, payload.destinationSlot) ||
+				!ReadU64(input, end, payload.expectedInventoryRevision))
+				return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::ReloadRobot:
+		{
+			ReloadRobotTacticalIntent payload;
+			if (!ReadU16(input, end, payload.target.slot) ||
+				!ReadU32(input, end, payload.target.incarnation) ||
+				!ReadU16(input, end, payload.sourceSlot) || input == end)
+				return TacticalIntentCodecResult::Invalid;
+			payload.object = *input++;
+			if (!ReadU64(input, end, payload.expectedInventoryRevision))
 				return TacticalIntentCodecResult::Invalid;
 			decoded.payload = payload;
 			break;
@@ -844,7 +947,8 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			SwapInventorySlotsTacticalIntent payload;
 			if (!ReadU16(input, end, payload.sourceSlot) ||
 				!ReadU16(input, end, payload.destinationSlot) ||
-				!ReadU64(input, end, payload.expectedInventoryRevision))
+				!ReadU64(input, end, payload.expectedInventoryRevision) ||
+				!ReadPart(input, end, payload.part))
 				return TacticalIntentCodecResult::Invalid;
 			decoded.payload = payload;
 			break;
@@ -865,7 +969,8 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 				!ReadU16(input, end, payload.sourceSlot) ||
 				!ReadU16(input, end, payload.destinationSlot) ||
 				!ReadU64(input, end, payload.expectedInventoryRevision) ||
-				!ReadU64(input, end, payload.expectedTargetInventoryRevision))
+				!ReadU64(input, end, payload.expectedTargetInventoryRevision) ||
+				!ReadPart(input, end, payload.part))
 				return TacticalIntentCodecResult::Invalid;
 			decoded.payload = payload;
 			break;
@@ -885,7 +990,8 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 		{
 			DropInventoryItemTacticalIntent payload;
 			if (!ReadU16(input, end, payload.sourceSlot) ||
-				!ReadU64(input, end, payload.expectedInventoryRevision))
+				!ReadU64(input, end, payload.expectedInventoryRevision) ||
+				!ReadPart(input, end, payload.part))
 				return TacticalIntentCodecResult::Invalid;
 			decoded.payload = payload;
 			break;

@@ -245,14 +245,14 @@ void RemoveBullet( INT32 iBullet )
 void LocateBullet( INT32 iBulletIndex )
 {
 	// HEADROCK HAM 5: Do not track fragments. There are too many of them.
-	if ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] && gBullets[ iBulletIndex ].fFragment == false)
+	if ( ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] || gpBattleEventObserver != NULL ) && gBullets[ iBulletIndex ].fFragment == false)
 	{
 	// Check if a bad guy fired!
 	if ( gBullets[ iBulletIndex ].ubFirerID != NOBODY )
 	{
-		if ( GetJa2SoldierRepository()
-				.resolve(gBullets[iBulletIndex].ubFirerID.i)->roster().side() ==
-			gbPlayerNum )
+		const TacticalActor& firer = *GetJa2SoldierRepository()
+				.resolve(gBullets[iBulletIndex].ubFirerID.i);
+		if ( firer.roster().side() == gbPlayerNum )
 		{
 			if ( !gBullets[ iBulletIndex ].fLocated )
 			{
@@ -261,7 +261,7 @@ void LocateBullet( INT32 iBulletIndex )
 				//Only if we are in turnbased and noncombat
 				if ( IsJa2TacticalTurnBasedCombat() )
 				{
-					  LocateGridNo( gBullets[ iBulletIndex ].sGridNo );
+					  LocateMiss( firer, gBullets[ iBulletIndex ].sGridNo );
 				}
 			}
 		}

@@ -25,6 +25,7 @@
 #include "Simulation Commands.h"
 #include "Soldier Add.h"
 #include "soldier tile.h"
+#include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorEvents.h"
@@ -54,6 +55,7 @@ void MilitiaControlMenuBtnCallBack(MOUSE_REGION* region, INT32 reason);
 void ToggleTurnMode();
 void HandleTBEnterTurnbased(void);
 void HandleTBToggleSneak(void);
+void ReloadWeaponsLikeReloadAll(TacticalActor* const* soldiers, std::size_t soldierCount);
 
 static_assert(static_cast<int>(CoopMilitiaLine::Attack) == MILCON_MENU_ATTACK &&
 	static_cast<int>(CoopMilitiaLine::MoveTo) == MILCON_MENU_MOVE_TO &&
@@ -126,12 +128,18 @@ CoopSquadReason ReasonFor(Reason reason) noexcept
 }
 
 // The players' time to give orders: real time, or their turn with nothing under way.
-bool PlayersMayAct(const CoopBookView& view) noexcept
+bool PlayersMayOrder(const CoopBookView& view) noexcept
 {
-	return view.tactical && host != nullptr && !DedicatedCoopPlayersPaused() && IsJa2TacticalWorldLoaded() &&
+	return view.tactical && host != nullptr && IsJa2TacticalWorldLoaded() &&
 		(!IsJa2TacticalTurnBasedCombat() || GetJa2TacticalCurrentTeam() == gbPlayerNum) &&
 		GetJa2PendingTacticalCombatActions() == 0 &&
 		CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving;
+}
+
+// The same for what happens at once. During a pause the world stands still.
+bool PlayersMayAct(const CoopBookView& view) noexcept
+{
+	return !DedicatedCoopPlayersPaused() && PlayersMayOrder(view);
 }
 
 TacticalActor* OwnMerc(const CoopBookView& view, const TacticalEntityId& id) noexcept
@@ -209,9 +217,13 @@ std::size_t MoveGroup(const CoopBookView& view, const CoopGroupOrder& group, con
 		// it. One they don't know of is not hinted at.
 		if (tile != group.tile && (GetMapElement(tile).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT)) return false;
 		const SoldierID there = WhoIsThere2(tile, level);
-		return there == NOBODY || std::any_of(members.begin(), members.end(), [&](const Member& member) {
-			return member.merc->identity().id() == there;
-		});
+		if (there == NOBODY) return true;
+		// Nor does it give away somebody the squad doesn't see (NewOKDestination).
+		const TacticalActor* const person = GetJa2SoldierRepository().resolve(there.i);
+		return (person && person->awareness().visibility() < 0) ||
+			std::any_of(members.begin(), members.end(), [&](const Member& member) {
+				return member.merc->identity().id() == there;
+			});
 	};
 
 	std::vector<std::int32_t> given, spare;
@@ -280,7 +292,9 @@ void ServeWaiting(const CoopBookView& view)
 		// Another order, turns that began, or somebody moved them: this one is over, and
 		// nobody needs to hear it.
 		if (!merc || IsJa2TacticalTurnBasedCombat() || host->ownOrders(one.merc) != one.ownOrders || merc->position().gridNo() != one.stood) continue;
-		if (now < one.next) { kept.push_back(one); continue; }
+		const CoopSquadWait step = CoopSquadWaitStep(now, one.next, WaitingLimit);
+		if (step == CoopSquadWait::Forget) continue;
+		if (step == CoopSquadWait::Wait) { kept.push_back(one); continue; }
 		const Reason reason = mayAct ? host->orderOneOfMany(one.player, one.merc,
 			MoveTacticalIntent{one.tile, one.movement, false, false}) : Reason::NoPath;
 		if (reason == Reason::None) continue;
@@ -339,15 +353,17 @@ CoopSquadReason MilitiaHears(const CoopBookView& view, const TacticalEntityId& m
 	merc = OwnMerc(view, mercId);
 	militia = ResolveJa2TacticalEntity(militiaId);
 	if (!merc || !militia || !militia->roster().active() || !militia->roster().inSector() ||
-		militia->roster().team() != MILITIA_TEAM || militia->roster().side() != merc->roster().side() ||
-		militia->vitals().health() < OKLIFE || militia->collapseState().tactical()) return CoopSquadReason::Unavailable;
+		militia->roster().team() != MILITIA_TEAM || militia->roster().side() != merc->roster().side())
+		return CoopSquadReason::Unavailable;
 	if (!gGameExternalOptions.fAllowTacticalMilitiaCommand) return CoopSquadReason::NotPossible;
 	if (!MayActNow(mercId)) return CoopSquadReason::NotNow;
 	SelectedMerc selected(*merc);
 	const bool radio = CheckIfRadioIsEquipped() != FALSE;
 	const bool sees = SoldierToSoldierLineOfSightTest(merc, militia, TRUE, CALC_FROM_ALL_DIRS) != 0;
-	if (!radio && (!sees || PythSpacesAway(merc->position().gridNo(), militia->position().gridNo()) > TACTICAL_RANGE))
-		return CoopSquadReason::NoAnswer;
+	if (!radio && !sees) return CoopSquadReason::NoAnswer;
+	if (militia->vitals().health() < OKLIFE || militia->collapseState().tactical()) return CoopSquadReason::Speechless;
+	if (!radio && PythSpacesAway(merc->position().gridNo(), militia->position().gridNo()) > TACTICAL_RANGE)
+		return CoopSquadReason::TooFar;
 	if (!EnoughPoints(merc, APBPConstants[AP_TALK], 0, FALSE)) return CoopSquadReason::TooFewPoints;
 	may = (sees || TacticalActorRadio::canUse(*merc) ? CoopMilitiaMay::Hear : 0) | (radio ? CoopMilitiaMay::Radio : 0) |
 		(IsJa2TacticalTurnBasedCombat() ? 0 : CoopMilitiaMay::MoveTo);
@@ -374,12 +390,17 @@ CoopBookAnswer RunDedicatedCoopGroupOrder(const CoopBookView& view, const CoopBo
 {
 	CoopGroupOrder group;
 	if (!ReadCoopGroupOrder(order.bytes, group)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-	if (!PlayersMayAct(view)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	// An order that a pause overtook waits in the queue, as a single merc's order does, and
+	// runs when the game goes on. Shift+R loads at once, so it can't wait there.
+	if (!PlayersMayOrder(view) || (group.action == CoopGroupAction::Reload && DedicatedCoopPlayersPaused()))
+		return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	if ((group.action == CoopGroupAction::Move || group.action == CoopGroupAction::Look) && TileIsOutOfBounds(group.tile))
 		return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 	// Stock's group exists in real time only, but for the two keys of the whole squad. Turns
 	// began while this order was on its way, and nobody meant to spend everybody's points.
-	if (IsJa2TacticalTurnBasedCombat() && group.action != CoopGroupAction::Stealth && group.action != CoopGroupAction::Reload)
+	// One merc alone lies down in turns too (X).
+	if (IsJa2TacticalTurnBasedCombat() && group.action != CoopGroupAction::Stealth && group.action != CoopGroupAction::Reload &&
+		(group.action != CoopGroupAction::Stance || group.mercs.size() != 1))
 		return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 
 	std::vector<CoopSquadRefusal> refused;
@@ -445,6 +466,17 @@ CoopBookAnswer RunDedicatedCoopGroupOrder(const CoopBookView& view, const CoopBo
 			for (const Member& member : members) give(member, StopTacticalIntent{});
 			break;
 		case CoopGroupAction::Reload:
+			if (!IsJa2TacticalTurnBasedCombat())
+			{
+				// Out of turns stock loads every gun they carry, without points; in a sector
+				// without enemies also from what lies around, and the magazines with it.
+				std::vector<TacticalActor*> loaders;
+				for (const Member& member : members)
+					if (!(member.merc->status().flags() & (SOLDIER_ROBOT | SOLDIER_VEHICLE))) loaders.push_back(member.merc);
+				ReloadWeaponsLikeReloadAll(loaders.data(), loaders.size());
+				done = members.size();
+				break;
+			}
 			for (const Member& member : members) give(member, ReloadTacticalIntent{});
 			// A full gun is no news as long as somebody loads theirs, as in stock.
 			for (CoopSquadRefusal& row : refused)
@@ -473,7 +505,9 @@ CoopBookAnswer RunDedicatedCoopExchange(const CoopBookView& view, const CoopBook
 	if (!other->aiBehavior().neutral() && other->roster().side() != gbPlayerNum) return Refuse(CoopSquadReason::NotPossible);
 	// In turns both pay for it, and only their own player spends a merc's points.
 	if (IsJa2TacticalTurnBasedCombat() && other->roster().team() == gbPlayerNum && !view.controls(exchange.other))
-		return Refuse(CoopSquadReason::NotNow);
+		return Refuse(CoopSquadReason::Theirs);
+	// Stock changes nobody who walks, and says nothing about it.
+	if (Moves(*other) || (Moves(*merc) && !IsJa2TacticalCombatActive())) return Refuse(CoopSquadReason::NotNow);
 	if (merc->position().level() != other->position().level() ||
 		!CanSoldierReachGridNoInGivenTileLimit(merc, other->position().gridNo(), 1, merc->position().level()))
 		return Refuse(CoopSquadReason::NoPath);
@@ -493,8 +527,16 @@ CoopBookAnswer AskDedicatedCoopMilitia(const CoopBookView& view, const CoopBookO
 	TacticalActor* merc = nullptr;
 	TacticalActor* militia = nullptr;
 	std::uint32_t may = 0;
-	if (const CoopSquadReason reason = MilitiaHears(view, ask.merc, ask.other, merc, militia, may);
-		reason != CoopSquadReason::None) return Refuse(reason);
+	const CoopSquadReason reason = MilitiaHears(view, ask.merc, ask.other, merc, militia, may);
+	if (reason == CoopSquadReason::TooFar && !IsJa2TacticalTurnBasedCombat())
+	{
+		UINT8 direction = 0;
+		const INT32 beside = FindAdjacentGridEx(merc, militia->position().gridNo(), &direction, NULL, FALSE, TRUE);
+		if (TileIsOutOfBounds(beside) || host->orderOneOfMany(view.player, ask.merc,
+			MoveTacticalIntent{beside, WayOfWalking(*merc, false), false, false}) != Reason::None)
+			return Refuse(CoopSquadReason::NoPath);
+	}
+	if (reason != CoopSquadReason::None) return Refuse(reason);
 	if (!IsJa2TacticalTurnBasedCombat())
 	{
 		// Stock turns the two towards each other as they begin to talk.

@@ -536,7 +536,7 @@ int main()
 		"a door-menu journal round trips every field under its append-only tag");
 	std::array<AuthoritativeDoorActionCommand, 6> invalidPicks;
 	invalidPicks.fill(pick);
-	invalidPicks[0].handleCode = 1;  // open is the open/close command
+	invalidPicks[0].handleCode = 10; // no such choice
 	invalidPicks[1].handleCode = 5;  // locking is not a menu choice
 	invalidPicks[2].expectedActorLevel = 1;
 	invalidPicks[3].expectedObjectFingerprint = TacticalWorldObjectNoExpectedFingerprint;
@@ -905,6 +905,78 @@ int main()
 	for (const auto& refused : {unprovenChange, provenAccount, nothingTaken, tooMuchTaken, intoItself, intoTheAccount, localTake})
 		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
 			"money moves by an exact amount from an exact place to another, for a co-op peer");
+	// Stacks, piles, attachments and the robot, under their append-only tags.
+	AuthoritativeMoveStackCommand stack;
+	stack.soldier = stack.target = {4, 0x01020304}; stack.sourceSlot = 30; stack.destinationSlot = 5; stack.count = 1;
+	stack.object = 3; stack.displacedSlot = 31; stack.expectedActionPointCost = 6; stack.sourceStateFingerprint = 77;
+	stack.destinationStateFingerprint = 88; stack.expectedWorldGeneration = 9; stack.expectedTurnSerial = 11;
+	AuthoritativePickupPileCommand pile;
+	pile.soldier = stack.soldier; pile.grid = 1234; pile.level = 1; pile.chosen = 0x8000000000000005ull;
+	pile.expectedActionPointCost = 3; pile.pileStateFingerprint = 77; pile.inventoryStateFingerprint = 88;
+	pile.expectedWorldGeneration = 9; pile.expectedTurnSerial = 11;
+	AuthoritativeDetachItemCommand detach;
+	detach.soldier = stack.soldier; detach.slot = 5; detach.object = 1; detach.attachment = 2; detach.destinationSlot = 31;
+	detach.item = 207; detach.expectedActionPointCost = 5; detach.objectStateFingerprint = 77;
+	detach.expectedWorldGeneration = 9; detach.expectedTurnSerial = 11;
+	AuthoritativeReloadRobotCommand robot;
+	robot.soldier = stack.soldier; robot.robot = {7, 12}; robot.sourceSlot = 30; robot.object = 1;
+	robot.expectedActorGrid = 1234; robot.expectedRobotGrid = 1235; robot.sourceStateFingerprint = 77;
+	robot.gunStateFingerprint = 88; robot.expectedWorldGeneration = 9; robot.expectedTurnSerial = 11;
+	const std::vector<RecordedSimulationCommand> itemRecords{
+		{28, 32, CommandJournalStatus::Applied, SimulationCommand{stack}},
+		{29, 33, CommandJournalStatus::Applied, SimulationCommand{pile}},
+		{30, 34, CommandJournalStatus::Applied, SimulationCommand{detach}},
+		{31, 35, CommandJournalStatus::Applied, SimulationCommand{robot}}};
+	std::vector<std::uint8_t> itemWire, itemReencoded;
+	std::vector<RecordedSimulationCommand> decodedItems;
+	std::uint64_t itemsDropped = 0;
+	Require(EncodeSimulationCommandJournal(itemRecords, 0, itemWire) &&
+		DecodeSimulationCommandJournal(itemWire, decodedItems, itemsDropped) ==
+			SimulationCommandJournalDecodeResult::Success && decodedItems.size() == 4 &&
+		std::holds_alternative<AuthoritativeMoveStackCommand>(decodedItems[0].command) &&
+		std::holds_alternative<AuthoritativePickupPileCommand>(decodedItems[1].command) &&
+		std::holds_alternative<AuthoritativeDetachItemCommand>(decodedItems[2].command) &&
+		std::holds_alternative<AuthoritativeReloadRobotCommand>(decodedItems[3].command),
+		"the four item orders decode as themselves");
+	const auto& stackBack = std::get<AuthoritativeMoveStackCommand>(decodedItems[0].command);
+	const auto& pileBack = std::get<AuthoritativePickupPileCommand>(decodedItems[1].command);
+	const auto& detachBack = std::get<AuthoritativeDetachItemCommand>(decodedItems[2].command);
+	const auto& robotBack = std::get<AuthoritativeReloadRobotCommand>(decodedItems[3].command);
+	Require(stackBack.count == 1 && stackBack.object == 3 && stackBack.displacedSlot == 31 && stackBack.target == stack.target &&
+		stackBack.destinationStateFingerprint == 88 && pileBack.chosen == pile.chosen && pileBack.grid == 1234 &&
+		pileBack.level == 1 && detachBack.attachment == 2 && detachBack.item == 207 && detachBack.object == 1 &&
+		detachBack.destinationSlot == 31 && robotBack.robot == robot.robot && robotBack.expectedRobotGrid == 1235 &&
+		robotBack.object == 1 && EncodeSimulationCommandJournal(decodedItems, itemsDropped, itemReencoded) &&
+		itemReencoded == itemWire, "and keep every value");
+	{
+		auto none = stack; none.count = 0;
+		auto severalByNumber = stack; severalByNumber.count = 2;
+		auto ontoItself = stack; ontoItself.destinationSlot = 30;
+		auto freePlaceAtHome = stack; freePlaceAtHome.destinationSlot = AuthoritativeStackFreePlace;
+		auto displacedAtATeammate = stack; displacedAtATeammate.target = {5, 2};
+		auto unproven = stack; unproven.sourceStateFingerprint = 1;
+		auto local = stack; local.source = SimulationCommandSource::LocalPlayer;
+		for (const auto& refused : {none, severalByNumber, ontoItself, freePlaceAtHome, displacedAtATeammate, unproven, local})
+			Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
+				"part of a stack goes from an exact place to another, for a co-op peer");
+		auto ground = stack; ground.displacedSlot = NoDisplacedSlot; ground.destinationSlot = AuthoritativeStackGround;
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{ground}), "the ground has no state of its own");
+		ground.destinationStateFingerprint = 0;
+		Require(IsStructurallyValidSimulationCommand(SimulationCommand{ground}), "part of a stack goes to the ground");
+		auto nothingChosen = pile; nothingChosen.chosen = 0;
+		auto unseenPile = pile; unseenPile.pileStateFingerprint = 0;
+		auto nameless = detach; nameless.item = 0;
+		auto intoItself = detach; intoItself.destinationSlot = 5;
+		auto ownRobot = robot; ownRobot.robot = robot.soldier;
+		auto emptyGun = robot; emptyGun.gunStateFingerprint = 1;
+		Require(!IsStructurallyValidSimulationCommand(SimulationCommand{nothingChosen}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{unseenPile}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{nameless}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{intoItself}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{ownRobot}) &&
+			!IsStructurallyValidSimulationCommand(SimulationCommand{emptyGun}),
+			"an empty choice, a nameless attachment and a robot without a gun are no orders");
+	}
 	auto localSneak = sneak; localSneak.source = SimulationCommandSource::LocalPlayer;
 	Require(!IsStructurallyValidSimulationCommand(SimulationCommand{localSneak}),
 		"a co-op stealth toggle comes from a co-op peer");

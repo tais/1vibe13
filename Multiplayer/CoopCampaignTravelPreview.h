@@ -53,6 +53,9 @@ struct CoopCampaignTravelPreviewRequest
 	std::uint64_t requestId = 0;
 	StrategicGroupId group{};
 	std::uint8_t destinationX = 0, destinationY = 0;
+	// Where the asked part of a route begins, when it is not the squad's own place
+	// (a route with more than one stop); 0, 0 = there.
+	std::uint8_t fromX = 0, fromY = 0;
 };
 
 struct CoopCampaignTravelPreviewSector
@@ -105,14 +108,16 @@ inline bool Adjacent(const CoopCampaignTravelPreviewSector& a, const CoopCampaig
 inline bool ValidCoopCampaignTravelPreviewRequest(const CoopCampaignTravelPreviewRequest& value) noexcept
 {
 	return value.sessionEpoch && value.groupsRevision && value.requestId && value.group.valid() &&
-		ValidCoopCampaignSector(value.destinationX, value.destinationY);
+		ValidCoopCampaignSector(value.destinationX, value.destinationY) &&
+		((!value.fromX && !value.fromY) || ValidCoopCampaignSector(value.fromX, value.fromY));
 }
 
 inline bool SameCoopCampaignTravelPreviewRequest(const CoopCampaignTravelPreviewRequest& a,
 	const CoopCampaignTravelPreviewRequest& b) noexcept
 {
 	return a.sessionEpoch == b.sessionEpoch && a.groupsRevision == b.groupsRevision && a.requestId == b.requestId &&
-		a.group == b.group && a.destinationX == b.destinationX && a.destinationY == b.destinationY;
+		a.group == b.group && a.destinationX == b.destinationX && a.destinationY == b.destinationY &&
+		a.fromX == b.fromX && a.fromY == b.fromY;
 }
 
 inline bool EncodeCoopCampaignTravelPreviewRequest(const CoopCampaignTravelPreviewRequest& value,
@@ -122,6 +127,8 @@ inline bool EncodeCoopCampaignTravelPreviewRequest(const CoopCampaignTravelPrevi
 	using namespace TravelPreviewWire;
 	CoopCampaignTravelPreviewRequestBytes bytes{{'J', '2', 'E', 'Q'}};
 	Put(bytes.data() + 4, CurrentProtocolVersion, 2);
+	bytes[6] = value.fromX;
+	bytes[7] = value.fromY;
 	Put(bytes.data() + 8, value.sessionEpoch, 8);
 	Put(bytes.data() + 16, value.groupsRevision, 8);
 	Put(bytes.data() + 24, value.requestId, 8);
@@ -137,9 +144,11 @@ inline bool DecodeCoopCampaignTravelPreviewRequestBody(const std::uint8_t* bytes
 	CoopCampaignTravelPreviewRequest& output) noexcept
 {
 	using namespace TravelPreviewWire;
-	// Bytes 6, 7 and 39 are reserved and stay zero.
-	if (Get(bytes + 4, 2) != CurrentProtocolVersion || bytes[6] || bytes[7] || bytes[39]) return false;
+	// Byte 39 is reserved and stays zero.
+	if (Get(bytes + 4, 2) != CurrentProtocolVersion || bytes[39]) return false;
 	CoopCampaignTravelPreviewRequest value;
+	value.fromX = bytes[6];
+	value.fromY = bytes[7];
 	value.sessionEpoch = Get(bytes + 8, 8);
 	value.groupsRevision = Get(bytes + 16, 8);
 	value.requestId = Get(bytes + 24, 8);
@@ -176,7 +185,8 @@ inline bool ValidCoopCampaignTravelPreviewResult(const CoopCampaignTravelPreview
 	// never twice through a sector (the planner's own rule), ending at the
 	// destination; the total is the legs' sum. Only the origin may come once
 	// more: a squad on the road reaches the next sector before it can turn round.
-	if (value.sectorCount < 2 || value.planCode || value.nativeError || value.sectors[0].minutesFromPrevious)
+	if (value.sectorCount < 2 || value.planCode || value.nativeError || value.sectors[0].minutesFromPrevious ||
+		(value.request.fromX && (value.sectors[0].x != value.request.fromX || value.sectors[0].y != value.request.fromY)))
 		return false;
 	std::array<bool, 256> visited{};
 	std::uint64_t total = 0;

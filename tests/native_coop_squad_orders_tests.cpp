@@ -10,6 +10,7 @@
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Isometric Utils.h"
+#include "Items.h"
 #include "MemMan.h"
 #include "Overhead.h"
 #include "PATHAI.H"
@@ -19,10 +20,13 @@
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
+#include "TacticalActorVisibility.h"
 #include "TacticalActorWorldPlacement.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Weapons.h"
+#include "World Items.h"
 #include "World Tile Map.h"
 #include "connect.h"
 #include "random.h"
@@ -40,11 +44,14 @@
 #include <Multiplayer/CoopSquadOrders.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -271,6 +278,53 @@ int main()
 	CHECK(send() == CoopBookOutcome::Applied && sentTo(1) == went[1] && sentTo(2) == went[2], "an unknown one changes nothing");
 	GetMapElement(went[1]).uiFlags &= ~MAPELEMENT_ENEMY_MINE_PRESENT;
 
+	// Somebody stands there: seen, the place is theirs; unseen, nothing gives them away.
+	TacticalActor& stranger = *repository.resolve(40);
+	stranger.identity().id() = SoldierID{40};
+	stranger.roster().team() = CIV_TEAM; stranger.roster().side() = 1;
+	stranger.aiBehavior().neutral() = TRUE;
+	stranger.position().gridNo() = went[1];
+	STRUCTURE body{};
+	body.fFlags = STRUCTURE_PERSON;
+	body.usStructureID = 40;
+	GetMapElement(went[1]).pStructureHead = &body;
+	stranger.awareness().visibility() = TRUE;
+	CHECK(send() == CoopBookOutcome::Applied && sentTo(1) >= 0 && sentTo(2) >= 0 && sentTo(1) != went[1] && sentTo(2) != went[1],
+		"nobody is sent onto somebody");
+	stranger.awareness().visibility() = -1;
+	CHECK(send() == CoopBookOutcome::Applied && sentTo(1) == went[1] && sentTo(2) == went[2], "nor told where a hidden one stands");
+	GetMapElement(went[1]).pStructureHead = nullptr;
+
+	// One of the group stands in a doorway behind somebody: no refusal yet, and they go as
+	// soon as the way is clear.
+	const INT32 door = stands[3] + 1;
+	std::memset(gubWorldMovementCosts[door], TRAVELCOST_FLAT, MAXDIR * 2);
+	stranger.position().gridNo() = door;
+	stranger.awareness().visibility() = TRUE;
+	GetMapElement(door).pStructureHead = &body;
+	group.mercs = {ids[0], ids[3]};
+	const auto aMoment = [] { std::this_thread::sleep_for(std::chrono::milliseconds(550)); };
+	const std::uint32_t before = Told(view).serial;
+	CHECK(send() == CoopBookOutcome::Applied && sentTo(0) == target && sentTo(3) == -1 && Told(view).serial == before,
+		"who is behind somebody waits");
+	aMoment();
+	CHECK(Told(view).serial == before && sentTo(3) == -1, "and still waits");
+	GetMapElement(door).pStructureHead = nullptr;
+	aMoment();
+	CHECK(Told(view).serial == before && sentTo(3) >= 0, "and goes when the way is clear");
+	commands.given.clear();
+	aMoment();
+	CHECK(Told(view).serial == before && commands.given.empty(), "once");
+	GetMapElement(door).pStructureHead = &body;
+	CHECK(send() == CoopBookOutcome::Applied && sentTo(3) == -1, "they wait again");
+	GetMapElement(door).pStructureHead = nullptr;
+	view.worldGeneration = 2;
+	aMoment();
+	CHECK(Told(view).serial == before && sentTo(3) == -1, "not in the next sector");
+	view.worldGeneration = 1;
+	std::memset(gubWorldMovementCosts[door], TRAVELCOST_BLOCKED, MAXDIR * 2);
+	group.mercs = {ids[0], ids[1], ids[2]};
+
 	// The places to each other, the whole squad without its sleepers, and running.
 	group.mode = CoopGroupMode::Formation;
 	CHECK(send() == CoopBookOutcome::Applied && sentTo(0) == target - 2 && sentTo(1) == target && sentTo(2) == target + 2,
@@ -288,9 +342,66 @@ int main()
 	// Turns that began while the order was on its way.
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 	CHECK(send() == CoopBookOutcome::NotNow && commands.given.empty(), "nobody spends their points on an old click");
+	group.action = CoopGroupAction::Stance;
+	group.mode = CoopGroupMode::Prone;
+	CHECK(send() == CoopBookOutcome::NotNow && commands.given.empty(), "nor does the whole group lie down");
+	group.mercs = {ids[0]};
+	CHECK(send() == CoopBookOutcome::Applied && commands.given.size() == 1 &&
+		std::holds_alternative<ChangeStanceCommand>(commands.given.front()) &&
+		std::get<ChangeStanceCommand>(commands.given.front()).stance == ANIM_PRONE, "one alone does, in turns too");
+	const auto exchange = [&] {
+		CoopBookWriter bytes;
+		WriteCoopExchangeOrder(bytes, {ids[0], ids[1]});
+		CoopBookOrder order;
+		order.bytes = bytes.bytes();
+		return RunDedicatedCoopExchange(view, order);
+	};
+	const auto refusedFor = [&](CoopSquadReason reason) {
+		const CoopBookAnswer answer = exchange();
+		return answer.outcome == CoopBookOutcome::Refused && answer.detail == static_cast<std::uint32_t>(reason);
+	};
+	view.mercs = {ids[0]};
+	CHECK(refusedFor(CoopSquadReason::Theirs), "in turns nobody spends the points of a teammate's merc");
 	RestoreJa2TacticalTurnState(ACTIVE, OUR_TEAM, 0);
+	mercs[1]->animationPlayback().state() = WALKING;
+	CHECK(refusedFor(CoopSquadReason::NotNow), "nobody changes places with one who walks");
+	mercs[1]->animationPlayback().state() = STANDING;
 
-	// A pause: no order runs in it, both read whose it is, and afterwards all is as before.
+	// Shift+R between two fights: stock's own way, from the ground too and the magazines
+	// with it, but only for this player's mercs. Nobody here carries a gun.
+	gGameOptions.ubInventorySystem = INVENTORY_OLD;
+	gGameOptions.ubAttachmentSystem = ATTACHMENT_OLD;
+	gTacticalStatus.fEnemyInSector = FALSE;
+	Item[1] = {};
+	Item[1].usItemClass = IC_AMMO;
+	Item[1].ubClassIndex = 1;
+	Item[1].ubPerPocket = 2;
+	Magazine[1] = {};
+	Magazine[1].ubMagSize = 30;
+	Magazine[1].ubCalibre = Magazine[1].ubAmmoType = 1;
+	gWorldItems.resize(1);
+	guiNumWorldItems = 1;
+	gWorldItems[0].initialize();
+	gWorldItems[0].fExists = TRUE;
+	gWorldItems[0].bVisible = TRUE;
+	gWorldItems[0].usFlags = WORLD_ITEM_REACHABLE;
+	gWorldItems[0].sGridNo = corner + 1;
+	(void)CreateAmmo(1, &gWorldItems[0].object, 50);
+	(void)CreateAmmo(1, &mercs[0]->inventory()[BIGPOCK1POS], 10);
+	(void)CreateAmmo(1, &mercs[2]->inventory()[BIGPOCK1POS], 10);
+	const auto rounds = [](OBJECTTYPE& object) { return static_cast<int>(object[0]->data.ubShotsLeft); };
+	view.mercs = {ids[0], ids[1]};
+	group.action = CoopGroupAction::Reload;
+	group.mode = 0;
+	group.mercs = {ids[0], ids[1], ids[2]};
+	CHECK(send() == CoopBookOutcome::Applied && commands.given.empty() && rounds(mercs[0]->inventory()[BIGPOCK1POS]) == 30 &&
+		rounds(gWorldItems[0].object) == 30, "the magazines are filled from what lies there");
+	CHECK(rounds(mercs[2]->inventory()[BIGPOCK1POS]) == 10, "not a teammate's");
+	view.mercs = {ids[0], ids[1], ids[2], ids[3]};
+	group.action = CoopGroupAction::Move;
+
+	// A pause: both read whose it is. An order it overtook waits in the queue; what would
+	// happen at once is refused.
 	const auto pause = [&](bool on, std::uint32_t serial) {
 		CoopBookWriter bytes;
 		WriteCoopPauseOrder(bytes, CoopPauseOrder{on, serial});
@@ -300,7 +411,11 @@ int main()
 	};
 	CHECK(pause(true, 0) == CoopBookOutcome::Applied && DedicatedCoopPlayersPaused(), "a player pauses");
 	const std::uint32_t serial = DedicatedCoopPlayerPause().serial();
-	CHECK(send() == CoopBookOutcome::NotNow && commands.given.empty(), "nobody is sent anywhere meanwhile");
+	CHECK(send() == CoopBookOutcome::Applied && sentTo(0) == target, "the order under way is not lost");
+	group.action = CoopGroupAction::Reload;
+	CHECK(send() == CoopBookOutcome::NotNow && rounds(mercs[2]->inventory()[BIGPOCK1POS]) == 10 &&
+		exchange().outcome == CoopBookOutcome::NotNow, "nothing changes while the world stands still");
+	group.action = CoopGroupAction::Move;
 	view.player = Player(2);
 	CHECK(pause(true, 0) == CoopBookOutcome::Applied && DedicatedCoopPlayerPause().by() == Player(1), "the first pause stands");
 	CHECK(pause(false, serial + 1) == CoopBookOutcome::Applied && DedicatedCoopPlayersPaused(), "a key for another pause ends none");
@@ -308,6 +423,54 @@ int main()
 	view.player = Player(1);
 	CHECK(send() == CoopBookOutcome::Applied && sentTo(0) == target, "and orders run again");
 
+	// A click on a militia, in stock's order: who sees nobody, who only has to come closer,
+	// and who can't answer.
+	TacticalActor& militia = *repository.resolve(41);
+	militia.identity().id() = SoldierID{41}; militia.identity().incarnation() = 20;
+	militia.identity().profile() = NO_PROFILE; militia.identity().bodyType() = REGMALE;
+	militia.roster().active() = militia.roster().inSector() = TRUE;
+	militia.roster().team() = MILITIA_TEAM;
+	militia.vitals().health() = militia.vitals().maximumHealth() = 80;
+	militia.vitals().breath() = militia.vitals().maximumBreath() = 76;
+	militia.position().gridNo() = target; militia.position().level() = FIRST_LEVEL;
+	militia.position().direction() = NORTH; militia.pathing().desiredDirection() = NORTH;
+	militia.animationPlayback().state() = STANDING;
+	militia.awareness().visibility() = TRUE;
+	CHECK(AdoptJa2TacticalEntity(militia), "a militia in the sector");
+	body.fFlags = STRUCTURE_PERSON | STRUCTURE_TRANSPARENT;
+	body.usStructureID = 41;
+	GetMapElement(target).pStructureHead = &body;
+	GetMapElement(target).ubTerrainID = FLAT_GROUND; // sight asks what they stand on
+	gGameExternalOptions.fAllowTacticalMilitiaCommand = TRUE;
+	// The merc sees far, but a voice does not carry that far.
+	gGameExternalOptions.ubStraightSightRange = 13;
+	TacticalActorVisibility::initializeRanges();
+	gGameExternalOptions.ubStraightSightRange = 2;
+	const auto light = [](INT8 percent) {
+		std::fill(std::begin(gGameExternalOptions.ubBrightnessVisionMod), std::end(gGameExternalOptions.ubBrightnessVisionMod), percent);
+	};
+	const auto asked = [&](CoopSquadReason reason) {
+		commands.given.clear();
+		CoopBookWriter bytes;
+		WriteCoopExchangeOrder(bytes, {ids[0], GetJa2TacticalEntityId(militia)});
+		CoopBookOrder order;
+		order.bytes = bytes.bytes();
+		const CoopBookAnswer answer = AskDedicatedCoopMilitia(view, order);
+		return answer.outcome == CoopBookOutcome::Refused && answer.detail == static_cast<std::uint32_t>(reason);
+	};
+	light(0);
+	CHECK(asked(CoopSquadReason::NoAnswer) && commands.given.empty(), "in the dark nobody hears them");
+	light(100);
+	CHECK(asked(CoopSquadReason::TooFar) && sentTo(0) >= 0 && PythSpacesAway(sentTo(0), target) == 1, "too far away: the merc walks up first");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	CHECK(asked(CoopSquadReason::TooFar) && commands.given.empty(), "but not in turns");
+	RestoreJa2TacticalTurnState(ACTIVE, OUR_TEAM, 0);
+	militia.vitals().health() = OKLIFE - 1;
+	CHECK(asked(CoopSquadReason::Speechless) && commands.given.empty(), "one on the ground says nothing");
+	GetMapElement(target).pStructureHead = nullptr;
+
+	gWorldItems.clear();
+	guiNumWorldItems = 0;
 	ShutDownPathAI();
 	MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr;
 	ReleaseWorldTileMap();

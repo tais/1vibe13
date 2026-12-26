@@ -554,7 +554,15 @@ public:
 		{
 			if (camera.to == CoopClientBattleCamera::To::Selected)
 			{
-				(void)recenterCameraOnSelectedActor(worldGeneration);
+				// The player's turn: to the merc they lead, unless they are in view.
+				const TacticalActor* const own = battleActor(focusedActor_);
+				if (own == nullptr) continue;
+				PointCoopClientBattleAt(focusedActor_);
+				const std::int32_t home = own->position().gridNo();
+				if (TileIsOutOfBounds(home) || GridNoOnScreen(home)) continue;
+				slideGrid_ = home;
+				slideHome_ = true;
+				slidAt_ = now;
 				continue;
 			}
 			std::int32_t grid = camera.grid;
@@ -565,6 +573,7 @@ public:
 			else if (cameraPolicy_.worldGeneration() == worldGeneration && cameraPolicy_.detach(worldGeneration, focusedActor_))
 			{
 				slideGrid_ = grid;
+				slideHome_ = false;
 				slidAt_ = now;
 			}
 		}
@@ -581,9 +590,13 @@ public:
 		const bool last = distance <= step;
 		const INT16 nextX = last ? toX : static_cast<INT16>(beforeX + std::lround(x * step / distance));
 		const INT16 nextY = last ? toY : static_cast<INT16>(beforeY + std::lround(y * step / distance));
-		if (!ApplyScrollingForStaticPresentation(nextX, nextY, TRUE, FALSE) || last || GridNoOnScreen(slideGrid_) ||
+		if (!ApplyScrollingForStaticPresentation(nextX, nextY, TRUE, FALSE) || last || (!slideHome_ && GridNoOnScreen(slideGrid_)) ||
 			(gsRenderCenterX == beforeX && gsRenderCenterY == beforeY))
+		{
 			slideGrid_ = -1;
+			// Home again it follows them, as before the battle took it away.
+			if (slideHome_) (void)cameraPolicy_.attach(worldGeneration, focusedActor_);
+		}
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 
@@ -793,10 +806,6 @@ public:
 		if (!talking) (void)chooseHover(view, hover);
 		hover.labelled = !overheadMap && DrawCoopClientBattleLabels(*view.snapshot, hover.actor);
 		passiveUi_.updateHover(hover);
-		// Stock's door menu while it is open (11.2).
-		FullEngineCoopClientDoorMenuView doorMenu;
-		(void)CaptureFullEngineCoopClientPresentationDoorMenu(doorMenu);
-		passiveUi_.updateDoorMenu(doorMenu);
 		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
 		// Life lost since the previous snapshot floats as stock's damage
 		// numbers (10.6b), placed beside the body and drifting up and right.
@@ -846,7 +855,7 @@ public:
 		// Stock's message lines, the server's and the client's own, stand over
 		// the world and its panels, and under every box.
 		if (const auto* const owner = view.inventoryFor(focusedActor_)) newInventory_ = owner->usesNewInventory;
-		RenderCoopClientMessages(talking, overheadMap, newInventory_);
+		RenderCoopClientMessages(view.state.worldGeneration, talking, overheadMap, newInventory_);
 		if (!overheadMap) RenderFullEngineCoopClientCampaignStatus();
 		FullEngineCoopClientPresentationInventoryControls controls;
 		FullEngineCoopClientPresentationInventoryModel inventory;
@@ -1084,6 +1093,8 @@ private:
 			cameraPolicy_.synchronize(worldGeneration, resolved);
 		const bool shouldCenter = forceCamera || !cameraInitialized_ ||
 			cameraWorldChanged || focusChanged || (replicaRefresh && following);
+		// Whoever puts it somewhere ends a glide.
+		if (shouldCenter) slideGrid_ = -1;
 		if (actor == nullptr)
 		{
 			gusSelectedSoldier = NOBODY;
@@ -1132,8 +1143,9 @@ private:
 	FullEngineCoopClientPresentationPassiveUi passiveUi_;
 	FullEngineCoopClientDamageTracker damageTracker_;
 	FullEngineCoopClientWalkPolicy walk_;
-	// Where the camera glides to, or -1.
+	// Where the camera glides to, or -1; and whether that is the merc it follows.
 	std::int32_t slideGrid_ = -1;
+	bool slideHome_ = false;
 	std::uint64_t slidAt_ = 0;
 	FullEngineCoopClientPresentationInventory inventoryUi_{
 		MakeFullEngineCoopClientPresentationInventoryNativeServices()};

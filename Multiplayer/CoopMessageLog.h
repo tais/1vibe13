@@ -198,7 +198,9 @@ private:
 };
 
 // A peer's own record of the lines it received, oldest first, each with the
-// time it arrived on the caller's clock (for fading, as stock ages its lines).
+// time it arrived on the caller's clock (for fading, as stock ages its lines). Enough
+// that V (the campaign's settings, some 30 lines), pressed twice, leaves the server's
+// last lines standing; stock's own list has 256.
 inline constexpr std::size_t CoopMessageHistoryLines = 128;
 
 struct CoopMessageHistoryEntry
@@ -212,9 +214,13 @@ class CoopMessageHistory
 {
 public:
 	void clear() noexcept { *this = CoopMessageHistory{}; }
+	// The connection is gone: what the next window brings was written without us.
+	void disconnected() noexcept { joined_ = false; }
 	// Appends the window's lines newer than the newest held and returns how
 	// many. A new session epoch starts a new history. Lines a window skipped
-	// count as missed; the first window of a late joiner misses nothing.
+	// count as missed; the first window of a late joiner misses nothing. The
+	// server sends a window, also an empty one, as soon as a peer is ready, so
+	// the first window of a connection holds only old lines.
 	std::size_t merge(const CoopMessageLog& log, std::uint64_t now) noexcept
 	{
 		if (!ValidCoopMessageLog(log)) return 0;
@@ -229,6 +235,7 @@ public:
 			lastSequence_ = sequence;
 			++added;
 		}
+		if (!joined_) { joined_ = true; oldNumber_ = changes_; }
 		return added;
 	}
 	// A line stock prints for one player's own key (V: the campaign's settings). It
@@ -252,6 +259,9 @@ public:
 	// has a number of its own here, from 1 in a new history.
 	std::uint64_t changes() const noexcept { return changes_; }
 	std::uint64_t number(std::size_t index) const noexcept { return changes_ - size_ + index + 1; }
+	// The number of the newest line written before this connection. It and all before it
+	// stand in the map screen's list and are never shown or heard as new.
+	std::uint64_t oldNumber() const noexcept { return oldNumber_; }
 private:
 	void keep(const CoopMessageHistoryEntry& entry) noexcept
 	{
@@ -267,6 +277,8 @@ private:
 	std::uint64_t lastSequence_ = 0;
 	std::uint64_t missed_ = 0;
 	std::uint64_t changes_ = 0;
+	std::uint64_t oldNumber_ = 0;
+	bool joined_ = false;
 };
 }
 #endif

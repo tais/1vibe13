@@ -1333,7 +1333,8 @@ std::uint8_t TacticalActorDamageResolution::takeDamage(TacticalActor& subject, I
 	if ( fShowDamage )
 	{
 		subject.combatResult().accumulatedDamage() += sLifeDeduct;
-		if ( gpBattleEventObserver != NULL )
+		// Stock shows no number for the dead, nor one for a blow that nobody survives.
+		if ( gpBattleEventObserver != NULL && bOldLife != 0 && sLifeDeduct < 1000 )
 		{
 			gpBattleEventObserver->lifeShown( subject, sLifeDeduct );
 		}

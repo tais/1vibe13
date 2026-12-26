@@ -29,13 +29,18 @@
 #include "worlddef.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <Multiplayer/CoopBattleEvents.h>
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/Location/vfs_directory_tree.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -46,6 +51,8 @@ bool g_bUseXML_Structures = false;
 CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "%s\n", message ? message : ""); std::exit(1); }
+
+extern BOOLEAN fTracer;
 
 namespace
 {
@@ -175,6 +182,38 @@ int main()
 	std::this_thread::sleep_for(std::chrono::milliseconds(80));
 	CHECK(Only(owner->news(), Kind::Sound), "and then it is");
 
+	// Stock asks whether a sound plays, and ends it later by its number. This machine has no
+	// sound: it is what the players hear that counts.
+	{
+		const std::filesystem::path data = std::filesystem::temp_directory_path() /
+			("ja2-sounds-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		std::filesystem::create_directories(data / "SOUNDS");
+		std::ofstream(data / "SOUNDS" / "BURST3.WAV") << "RIFF";
+		auto* const profile = new vfs::CVirtualProfile(L"_SOUND_TEST", vfs::Path(data.c_str()), true);
+		getVFS()->getProfileStack()->pushProfile(profile);
+		auto* const tree = new vfs::CDirectoryTree(vfs::Path(""), vfs::Path(data.c_str()));
+		CHECK(tree->init(), "the sounds have a folder");
+		profile->addLocation(tree);
+		CHECK(getVFS()->addLocation(tree, profile), "the game finds them");
+		CHECK(PlayJA2SampleFromFile("SOUNDS\\BURST7.WAV", RATE_11025, 65, 1, SoundDir(here)) == NO_SAMPLE,
+			"without the file stock takes the sound of single shots");
+		(void)owner->news();
+		const UINT32 burst = PlayJA2SampleFromFile("SOUNDS\\BURST3.WAV", RATE_11025, 65, 1, SoundDir(here));
+		const UINT32 turret = PlayJA2SampleFromFile("SOUNDS\\BURST3.WAV", RATE_11025, 65, 100, SoundDir(here));
+		CHECK(burst != NO_SAMPLE && turret != NO_SAMPLE && turret != burst, "with it a burst has its own sound, and no other on top");
+		CHECK(PlayJA2SampleFromFile("SOUNDS\\BURST3.WAV", RATE_11025, 65, 0, SoundDir(here)) == NO_SAMPLE, "what the players do not hear does not play");
+		(void)StopJA2Sample(turret);
+		news = owner->news();
+		CHECK(news.size() == 3 && news[1].kind == Kind::Sound && news[1].loops == 100 && news[2].kind == Kind::SoundEnd &&
+			news[2].mover == static_cast<std::uint32_t>(news[1].number), "a turret is heard until it stands still");
+		(void)StopJA2Sample(NO_SAMPLE);
+		(void)StopJA2Sample(turret + 1);
+		CHECK(owner->news().empty(), "the end of a sound nobody heard is not told");
+		vfs::CVirtualFileSystem::shutdownVFS();
+		std::error_code ignored;
+		std::filesystem::remove_all(data, ignored);
+	}
+
 	// Voices: whose it is only of somebody in view.
 	gpBattleEventObserver->voiceStarted(enemy, "BATTLESNDS\\BAD1_ENEM.WAV", 60, TRUE, FALSE);
 	news = owner->news();
@@ -215,6 +254,20 @@ int main()
 	CHECK(news.size() == 2 && news[0].kind == Kind::CameraToPerson && news[1].kind == Kind::Life && news[1].amount == -5,
 		"a player's own merc moves their camera");
 	CHECK(Only(other->news(), Kind::Life), "and nobody else's");
+	LocateMiss(merc, there);
+	news = owner->news();
+	CHECK(Only(news, Kind::CameraToPlace) && (news[0].flags & CoopBattleFlag::Own) && news[0].grid == there &&
+		news[0].actorIncarnation == mercId.incarnation && other->news().empty(), "where a shot missed is told to who leads the shooter");
+	// The turn begins: stock turns to its own merc of the moment, the players each to theirs.
+	gusSelectedSoldier = SoldierID{3};
+	gpBattleEventObserver->cameraToSelected();
+	SlideTo(SoldierID{3}, SETLOCATOR);
+	for (Reader* const player : {owner.get(), other.get()})
+	{
+		news = player->news();
+		CHECK(Only(news, Kind::CameraToSelected) && (news[0].flags & CoopBattleFlag::Slide), "at the start of a turn nobody is taken to another player's merc");
+	}
+	gusSelectedSoldier = SoldierID{0};
 
 	// Pictures, through stock's own function.
 	const auto picture = [](INT32 grid, UINT32 flags) {
@@ -268,6 +321,42 @@ int main()
 			"the shot of an enemy in view is seen from the muzzle on");
 		bullet->fReal = FALSE; bullet->fAllocated = FALSE;
 	}
+	known(false);
+
+	// A merc's own shot into the dark: everybody sees it go, so everybody sees it hit.
+	const auto shot = [&](BOOLEAN piece) {
+		const INT32 index = CreateBullet(merc.identity().id(), TRUE, 0, 0);
+		BULLET* const flying = index >= 0 ? GetBulletPtr(index) : NULL;
+		CHECK(flying != NULL, "stock makes another bullet");
+		if (!flying) return;
+		flying->fReal = TRUE; flying->fFragment = piece;
+		flying->sGridNo = there;
+		flying->qCurrX = static_cast<FIXEDPT>(1315) * FIXEDPT_FRACTIONAL_RESOLUTION;
+		flying->qCurrY = static_cast<FIXEDPT>(1305) * FIXEDPT_FRACTIONAL_RESOLUTION;
+		gpBattleEventObserver->bulletFlies(index);
+		gpBattleEventObserver->bulletEnds(index);
+		flying->fReal = FALSE; flying->fAllocated = FALSE;
+	};
+	gGameExternalOptions.ubRealisticTracers = 0;
+	fTracer = TRUE;
+	shot(FALSE);
+	fTracer = FALSE;
+	gpBattleEventObserver->soundStarted(DROPEN_1, NULL, 65, 1, there + 1, 0);
+	gpBattleEventObserver->voiceStarted(enemy, "BATTLESNDS\\BAD1_ENEM.WAV", 60, TRUE, FALSE);
+	ANITILE* const splash = picture(there, 0);
+	news = owner->news();
+	CHECK(news.size() == 5 && news[0].kind == Kind::MoverStart && news[0].flags == CoopBattleFlag::Tracer && news[1].kind == Kind::MoverEnd &&
+		news[2].kind == Kind::Sound && news[2].grid == there + 1 && news[4].kind == Kind::Tile && news[4].grid == there,
+		"it glows as stock's tracers do, and its hit is heard and seen where it ends");
+	CHECK(news.size() == 5 && news[3].kind == Kind::Sound && news[3].grid != there && !(news[3].flags & CoopBattleFlag::Voice),
+		"but not who cries out there");
+	if (splash) DeleteAniTile(splash);
+	gpBattleEventObserver->soundStarted(DROPEN_1, NULL, 65, 1, there, 0);
+	news = owner->news();
+	CHECK(Only(news, Kind::Sound) && news[0].grid != there, "and the next thing there is as unknown as before");
+	shot(TRUE);
+	news = owner->news();
+	CHECK(news.size() == 2 && news[0].flags == CoopBattleFlag::Fragment, "a piece of a burst is told as one");
 
 	// Nothing of one sector is told in the next.
 	gpBattleEventObserver->placeMarked(here, 0);

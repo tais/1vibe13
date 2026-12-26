@@ -18,9 +18,12 @@ class BattleEventObserver
 {
 public:
 	// One sound, by its number or, with a number of NO_SAMPLE, by its file. `uiVolume` is
-	// what it has close by, `sPlace` its tile or -1 when it comes from nowhere.
-	virtual void soundStarted( UINT32 uiNumber, const CHAR8 *pFile, UINT32 uiVolume, UINT32 uiLoops,
+	// what it has close by, `sPlace` its tile or -1 when it comes from nowhere. Answers with a
+	// number to end it by, or with NO_SAMPLE.
+	virtual UINT32 soundStarted( UINT32 uiNumber, const CHAR8 *pFile, UINT32 uiVolume, UINT32 uiLoops,
 		INT32 sPlace, UINT32 uiDelay ) = 0;
+	// Stock cuts short what soundStarted gave this number.
+	virtual void soundEnded( UINT32 uiSound ) = 0;
 	// A shout or cry of somebody. `fCuts` ends their previous one.
 	virtual void voiceStarted( const TacticalActor& actor, const CHAR8 *pFile, UINT32 uiVolume,
 		BOOLEAN fSofterFarAway, BOOLEAN fCuts ) = 0;
@@ -40,6 +43,10 @@ public:
 	// Where stock moves the camera when that place is not in view.
 	virtual void cameraToPerson( const TacticalActor& actor, BOOLEAN fSlide ) = 0;
 	virtual void cameraToPlace( INT32 sGridNo, BOOLEAN fSlide ) = 0;
+	// It is the player's turn: the camera glides to the merc they lead, with the circles.
+	virtual void cameraToSelected() = 0;
+	// Where a merc's shot missed. Every player has their own setting for whether they see it.
+	virtual void cameraToMiss( const TacticalActor& shooter, INT32 sGridNo ) = 0;
 	// The number that floats beside somebody: life lost, or given back below zero.
 	virtual void lifeShown( const TacticalActor& actor, INT32 iLost ) = 0;
 

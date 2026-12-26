@@ -7,6 +7,7 @@
 #include "TacticalActorRouteExecution.h"
 
 #include "Animation Control.h"
+#include "BattleEventObserver.h"
 #include "Grid Direction.h"
 #include "GameSettings.h"
 #include "Handle UI.h"
@@ -425,16 +426,22 @@ bool TacticalActorRangedActions::beginFire(
 					actor.identity().id(),
 					DONTSETLOCATOR);
 			}
-			else if (!GridNoOnScreen(targetGridNo))
+			else
 			{
-				INT16 centerX;
-				INT16 centerY;
-				ConvertGridNoToCenterCellXY(
-					targetGridNo,
-					&centerX,
-					&centerY);
-				SetRenderCenter(centerX, centerY);
-				gfPlotNewMovement = TRUE;
+				if (gpBattleEventObserver != NULL)
+					gpBattleEventObserver->cameraToPlace(
+						targetGridNo, FALSE);
+				if (!GridNoOnScreen(targetGridNo))
+				{
+					INT16 centerX;
+					INT16 centerY;
+					ConvertGridNoToCenterCellXY(
+						targetGridNo,
+						&centerX,
+						&centerY);
+					SetRenderCenter(centerX, centerY);
+					gfPlotNewMovement = TRUE;
+				}
 			}
 		}
 	}

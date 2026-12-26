@@ -284,7 +284,10 @@ enum class CoopSquadReason : std::uint8_t
 	NothingToLoad = 6,
 	NoAnswer = 7,     // asked of one who cannot hear: no line of sight and no radio
 	NotPossible = 8,
-	Last = NotPossible
+	Theirs = 9,       // a teammate's merc, whom only the teammate moves in a battle
+	Speechless = 10,  // on the ground: stock says they can't speak
+	TooFar = 11,      // seen, but too far to talk: the merc walks up to them, as in stock
+	Last = TooFar
 };
 struct CoopSquadRefusal
 {

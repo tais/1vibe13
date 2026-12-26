@@ -6,8 +6,8 @@ import full_engine_coop_installed_battle_notice as battle_notice
 from test_full_engine_coop_installed_hiring_restore import snapshot
 from test_full_engine_coop_installed_meanwhile import box
 
-DEFEAT = "Your squad was defeated at A9 (level 0)."
-CAPTURE = "Your unconscious mercs were captured at A9 (level 0). Enemy forces have taken control of this sector."
+DEFEAT = "You have been defeated in this sector!"
+CAPTURE = "Your unconscious team members have been captured! Enemy forces have just taken over Omerta."
 
 
 def view(**changes):

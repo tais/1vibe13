@@ -686,7 +686,7 @@ bool TacticalActorOrientation::advanceTurn(TacticalActor& actor)
 		if (ARMED_VEHICLE(&actor) &&
 			actor.audio().hasTurningSound())
 		{
-			SoundStop(actor.audio().turningSoundId());
+			StopJA2Sample(actor.audio().turningSoundId());
 			actor.audio().clearTurningSound();
 			PlaySoldierJA2Sample(
 				actor.identity().id(),

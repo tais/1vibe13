@@ -3,6 +3,7 @@
 
 #include <Multiplayer/CoopMessageLog.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -88,50 +89,50 @@ inline CoopSession::CoopMessageLine FullEngineCoopClientLocalLine(
 	return line;
 }
 
-// Stock's MSG_DIALOG: what a person says.
-inline constexpr std::uint8_t FullEngineCoopClientDialoguePriority = 1;
-
 // Stock shows in tactical what ScreenMsg wrote while time was not compressed.
 // What a person says stands only in the map screen's list, and in tactical in
-// a box beside the face. The co-op client has no such box yet, so the words
-// still stand among the lines, but not while the talk panel shows them.
-inline bool FullEngineCoopClientLineInTactical(const CoopSession::CoopMessageLine& line, bool talking) noexcept
+// a box beside the face (CoopClientSpeech.h).
+inline bool FullEngineCoopClientLineInTactical(const CoopSession::CoopMessageLine& line) noexcept
 {
-	if (line.route == CoopSession::CoopMessageRoute::TacticalAndMapList) return true;
-	return line.route == CoopSession::CoopMessageRoute::MapList &&
-		line.priority == FullEngineCoopClientDialoguePriority && !talking;
+	return line.route == CoopSession::CoopMessageRoute::TacticalAndMapList;
 }
 
 // Gives every line to stock's queue once, in order of arrival.
 class FullEngineCoopClientMessageFeed
 {
 public:
-	// The tactical view opened: stock starts with empty lines
+	// The tactical view of a loaded sector opened: stock starts with empty lines
 	// (EnterTacticalScreen). What arrived while the view was being made is
-	// still new to the player; anything older is only in the map's list.
-	void open(const CoopSession::CoopMessageHistory& history, const FullEngineCoopClientLocalMessages& local,
-		std::uint64_t now) noexcept
+	// still new to the player; anything older is only in the map's list, and a
+	// line given once is never given again. True when the same sector was only
+	// away for a moment (the client asked the server for its state anew): the
+	// lines still stand then, as if nothing had happened.
+	bool open(const CoopSession::CoopMessageHistory& history, const FullEngineCoopClientLocalMessages& local,
+		std::uint64_t world, std::uint64_t now) noexcept
 	{
 		const auto old = [now](std::uint64_t at) noexcept {
 			return now > at && now - at >= FullEngineCoopClientMessageLifetimeMs;
 		};
-		session_ = history.sessionEpoch();
-		given_ = history.changes() - history.size();
+		const bool stands = world_ == world && session_ == history.sessionEpoch() && !old(closedAt_);
+		world_ = world;
+		// A client that began anew numbers its own lines from 1 again.
+		if (number_ > local.lastNumber()) number_ = 0;
+		follow(history);
 		for (std::size_t index = 0; index < history.size() && old(history.at(index).receivedAt); ++index)
-			given_ = history.number(index);
-		number_ = local.lastNumber() - local.size();
+			given_ = (std::max)(given_, history.number(index));
 		for (std::size_t index = 0; index < local.size() && old(local.at(index)); ++index)
-			number_ = local.number(index);
+			number_ = (std::max)(number_, local.number(index));
+		return stands;
 	}
+	void close(std::uint64_t now) noexcept { closedAt_ = now; }
 
 	// Calls show(line, sequence) for every line not given yet. On a tie the
 	// client's own line is the newer. Returns how many were shown.
 	template <typename Show>
 	std::size_t feed(const CoopSession::CoopMessageHistory& history,
-		const FullEngineCoopClientLocalMessages& local, bool talking, Show show) noexcept
+		const FullEngineCoopClientLocalMessages& local, Show show) noexcept
 	{
-		// A new server session starts a new history.
-		if (history.sessionEpoch() != session_) { session_ = history.sessionEpoch(); given_ = 0; }
+		follow(history);
 		std::size_t server = 0, mine = 0, shown = 0;
 		while (server < history.size() && history.number(server) <= given_) ++server;
 		while (mine < local.size() && local.number(mine) <= number_) ++mine;
@@ -147,7 +148,7 @@ public:
 			}
 			given_ = history.number(server);
 			const CoopSession::CoopMessageHistoryEntry& entry = history.at(server++);
-			if (!FullEngineCoopClientLineInTactical(entry.line, talking)) continue;
+			if (!FullEngineCoopClientLineInTactical(entry.line)) continue;
 			show(entry.line, entry.sequence);
 			++shown;
 		}
@@ -155,18 +156,30 @@ public:
 	}
 
 private:
+	void follow(const CoopSession::CoopMessageHistory& history) noexcept
+	{
+		// A new server session starts a new history, and so does a client that begins anew.
+		if (history.sessionEpoch() != session_ || given_ > history.changes())
+		{
+			session_ = history.sessionEpoch();
+			given_ = 0;
+		}
+		given_ = (std::max)(given_, history.oldNumber());
+	}
+
 	std::uint64_t session_ = 0, given_ = 0, number_ = 0;
+	std::uint64_t world_ = 0, closedAt_ = 0;
 };
 
 // Stock's beep on the map screen, for each line ScreenMsg writes there. Lines
-// that came before the map was open do not beep.
+// that came before the map was open, or before this connection, do not beep.
 class FullEngineCoopClientMapBeep
 {
 public:
 	void close() noexcept { open_ = false; }
 	bool observe(const CoopSession::CoopMessageHistory& history) noexcept
 	{
-		const std::uint64_t before = known_;
+		const std::uint64_t before = (std::max)(known_, history.oldNumber());
 		const bool followed = open_ && history.sessionEpoch() == session_;
 		open_ = true;
 		session_ = history.sessionEpoch();

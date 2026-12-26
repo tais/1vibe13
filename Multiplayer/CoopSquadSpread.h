@@ -96,6 +96,15 @@ inline std::vector<std::int32_t> CoopFormationTiles(const std::vector<std::int32
 	}
 	return given;
 }
+
+// A merc who waits until the others have made room. Whoever nobody looked at for longer
+// than the whole wait belongs to a player who was away: they don't walk off minutes later.
+enum class CoopSquadWait : std::uint8_t { Wait, Try, Forget };
+template <class Time, class Duration>
+constexpr CoopSquadWait CoopSquadWaitStep(Time now, Time next, Duration limit)
+{
+	return now < next ? CoopSquadWait::Wait : now - next > limit ? CoopSquadWait::Forget : CoopSquadWait::Try;
+}
 }
 
 #endif

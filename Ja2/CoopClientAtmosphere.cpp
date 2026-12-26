@@ -585,12 +585,6 @@ void CoopClientMapGlow(std::int32_t cell) noexcept
 	last = cell;
 }
 
-void PlayCoopClientBattlePanel() noexcept
-{
-	static char powerUp[] = "SOUNDS\\Laptop power up (8-11).wav";
-	PlayJA2SampleFromFile(powerUp, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN);
-}
-
 void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept
 {
 	Say(profile, bodyType, grid, false);

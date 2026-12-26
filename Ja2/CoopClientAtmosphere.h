@@ -53,8 +53,6 @@ void PlayCoopClientClick() noexcept;
 // Once a frame with the map's team list: the cell that glows under the mouse, -1 for
 // none. Coming to another one clicks.
 void CoopClientMapGlow(std::int32_t cell) noexcept;
-// Stock's pre-battle panel comes up.
-void PlayCoopClientBattlePanel() noexcept;
 // The merc's "OK" to an order in the sector.
 void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept;
 // On the map one of the squad answers.

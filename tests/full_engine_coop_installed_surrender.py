@@ -31,7 +31,7 @@ def scope(value):
 
 
 # Stock's "Surrender?" YES/NO box (11.25): N or Esc answers NO (fight on).
-OFFER_TEXT = "The enemy offers to take your squad prisoner. Surrender?"
+OFFER_TEXT = "The enemy offers you the chance to surrender. Surrender?"
 KEY_NO = 1
 
 

@@ -47,6 +47,7 @@ enum class CoopBookChapter : std::uint8_t
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
 	MineFlags = 26,
 	CampaignStart = 30,
+	BattleMenus = 35,
 	// Page 0: the number of this player's next order and the answer to the last one.
 	// Behind every chapter an order changes, because pages go out by number: whoever
 	// reads the answer already has what the order changed.

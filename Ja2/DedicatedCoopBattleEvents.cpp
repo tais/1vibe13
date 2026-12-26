@@ -27,10 +27,14 @@
 #include <array>
 #include <chrono>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+// Tactical/bullets.cpp: with stock's old way of tracers one switch is for all shots.
+extern BOOLEAN fTracer;
 
 namespace
 {
@@ -53,6 +57,11 @@ constexpr std::uint64_t BulletStepMs = 50;
 constexpr std::uint64_t ObjectStepMs = 60;
 constexpr std::uint64_t LookedAtMs = 250;
 constexpr std::int16_t MuzzleLightMs = 150;
+// The numbers stock gets for sounds that only the players hear. The gateway of real ones
+// counts up from 1 and has none here.
+constexpr UINT32 FirstTellingSound = 0x40000000u;
+constexpr UINT32 LastTellingSound = 0x7FFFFFFEu;
+constexpr std::size_t MaximumTellingSounds = 1024;
 
 std::uint64_t Now() noexcept
 {
@@ -71,6 +80,13 @@ bool PersonSeen(const TacticalActor& actor) noexcept
 	const UINT16 slot = actor.identity().id().i;
 	return slot < TOTAL_SOLDIERS && gbPlayerNum < MAXTEAMS &&
 		(actor.roster().team() == gbPlayerNum || gbPublicOpplist[gbPlayerNum][slot] == SEEN_CURRENTLY);
+}
+
+// As AddMissileTrail asks it.
+bool LightsUp(const BULLET& bullet) noexcept
+{
+	return gGameExternalOptions.ubRealisticTracers == 0 ? fTracer != FALSE :
+		gGameExternalOptions.ubNumBulletsPerTracer > 0 && bullet.fTracer != FALSE;
 }
 
 // Who may know of it.
@@ -94,6 +110,8 @@ struct Note
 	INT32 explosionSlot = -1;
 	// A bullet of somebody unseen: only the part of its way that is in view.
 	bool partly = false;
+	// Stock's number for the sound that starts or ends.
+	UINT32 sound = NO_SAMPLE;
 };
 
 struct Mover
@@ -114,16 +132,16 @@ class Recorder final : public BattleEventObserver
 public:
 	Recorder() { notes_.reserve(256); }
 
-	void soundStarted(UINT32 number, const CHAR8* file, UINT32 volume, UINT32 loops, INT32 place, UINT32 delay) override
+	UINT32 soundStarted(UINT32 number, const CHAR8* file, UINT32 volume, UINT32 loops, INT32 place, UINT32 delay) override
 	{
 		// Whatever has no end is the weather's or the helicopter's, not the battle's.
-		if (loops < 1 || loops > 10 || !volume) return;
+		if (loops < 1 || loops > CoopSession::MaximumCoopBattleSoundLoops || !volume) return NO_SAMPLE;
 		CoopBattleEvent event;
 		event.kind = Kind::Sound;
 		if (number == NO_SAMPLE)
 		{
 			// Every computer says for itself that there is a new message.
-			if (!file || strstr(file, "newbeep") != nullptr) return;
+			if (!file || strstr(file, "newbeep") != nullptr) return NO_SAMPLE;
 			event.flags |= Flag::Named;
 			event.name = file;
 		}
@@ -135,7 +153,18 @@ public:
 			event.flags |= Flag::Placed | Flag::Fades;
 			event.grid = place;
 		}
-		note(std::move(event), place >= 0 ? Audience::Heard : Audience::Everyone, delay);
+		Note* const made = note(std::move(event), place >= 0 ? Audience::Heard : Audience::Everyone, delay);
+		if (!made || delay) return NO_SAMPLE;
+		made->sound = nextSound_;
+		nextSound_ = nextSound_ < LastTellingSound ? nextSound_ + 1 : FirstTellingSound;
+		return made->sound;
+	}
+	void soundEnded(UINT32 sound) override
+	{
+		if (sound < FirstTellingSound || sound > LastTellingSound) return;
+		CoopBattleEvent event;
+		event.kind = Kind::SoundEnd;
+		if (Note* const made = note(std::move(event), Audience::Everyone)) made->sound = sound;
 	}
 
 	void voiceStarted(const TacticalActor& actor, const CHAR8* file, UINT32 volume, BOOLEAN softer, BOOLEAN cuts) override
@@ -203,8 +232,8 @@ public:
 				BULLET_FLAG_TANK_CANNON | BULLET_FLAG_FLAME | BULLET_FLAG_WHITESMOKE)) return;
 			if (bullet->fFragment && fragments_ >= MaximumFragments) return;
 			mover.look = bullet->usFlags & BULLET_FLAG_KNIFE ? Look::Knife : Look::Bullet;
-			mover.flags = bullet->fTracer || (bullet->usFlags & BULLET_FLAG_TRACER) ? Flag::Tracer : 0;
 			mover.fragment = bullet->fFragment != FALSE;
+			mover.flags = static_cast<std::uint8_t>((LightsUp(*bullet) ? Flag::Tracer : 0) | (mover.fragment ? Flag::Fragment : 0));
 			const TacticalActor* const shooter = bullet->ubFirerID != NOBODY ?
 				GetJa2SoldierRepository().resolve(bullet->ubFirerID.i) : nullptr;
 			mover.direction = static_cast<std::uint8_t>(atan8(0, 0,
@@ -257,19 +286,7 @@ public:
 		}
 		catch (...) {}
 	}
-	void objectEnds(const REAL_OBJECT& object) override
-	{
-		// The whistle of a mortar shell stops with it.
-		if (object.iID >= 0 && object.Obj.usItem < MAXITEMS && Item[object.Obj.usItem].usItemClass == IC_BOMB &&
-			object.ubActionCode == THROW_ARM_ITEM)
-		{
-			CoopBattleEvent event;
-			event.kind = Kind::SoundEnd;
-			event.what = MORTAR_WHISTLE;
-			note(std::move(event), Audience::Everyone);
-		}
-		landed(object);
-	}
+	void objectEnds(const REAL_OBJECT& object) override { landed(object); }
 
 	void muzzleLit(const TacticalActor& actor, INT32 grid) override
 	{
@@ -296,14 +313,16 @@ public:
 	{
 		CoopBattleEvent event;
 		event.flags = slide ? Flag::Slide : 0;
-		// Stock's own merc of the moment is nobody's here: every player has another one.
+		const bool known = person(actor, event);
+		// Stock's own merc of the moment is nobody's here: every player has another one, and
+		// goes to that (cameraToSelected). The circles it drew just now do not count either.
 		if (slide && actor.identity().id() == gusSelectedSoldier)
 		{
-			event.kind = Kind::CameraToSelected;
-			note(std::move(event), Audience::Everyone);
+			if (known && !notes_.empty() && notes_.back().event.kind == Kind::PersonMark &&
+				notes_.back().event.actorSlot == event.actorSlot) notes_.pop_back();
 			return;
 		}
-		if (!PersonSeen(actor) || !person(actor, event)) return;
+		if (!known || !PersonSeen(actor)) return;
 		event.kind = Kind::CameraToPerson;
 		event.grid = actor.position().gridNo();
 		if (actor.roster().team() == gbPlayerNum) event.flags |= Flag::Own;
@@ -316,6 +335,21 @@ public:
 		event.flags = slide ? Flag::Slide : 0;
 		event.grid = grid;
 		note(std::move(event), Audience::Everyone);
+	}
+	void cameraToSelected() override
+	{
+		CoopBattleEvent event;
+		event.kind = Kind::CameraToSelected;
+		event.flags = Flag::Slide;
+		note(std::move(event), Audience::Everyone);
+	}
+	void cameraToMiss(const TacticalActor& shooter, INT32 grid) override
+	{
+		CoopBattleEvent event;
+		event.kind = Kind::CameraToPlace;
+		event.flags = Flag::Own;
+		event.grid = grid;
+		if (person(shooter, event)) note(std::move(event), Audience::Everyone);
 	}
 
 	void lifeShown(const TacticalActor& actor, INT32 lost) override
@@ -341,7 +375,7 @@ public:
 		settle();
 		// One player's own merc moves only that player's camera.
 		(void)log_.write(book, [&](const CoopBattleEvent& event) {
-			return event.kind != Kind::CameraToPerson || !(event.flags & Flag::Own) ||
+			return !CoopSession::IsCoopBattleCamera(event.kind) || !(event.flags & Flag::Own) ||
 				view.controls({event.actorSlot, event.actorIncarnation});
 		});
 		CoopSession::CoopBookWriter bombs;
@@ -467,6 +501,19 @@ private:
 		return false;
 	}
 
+	// Everybody is told where this bullet ends and where this bursts, so its splash and its
+	// bang there need no merc who looks. Whose voice it is stays a matter of sight.
+	bool struck(const CoopBattleEvent& event) const noexcept
+	{
+		if ((event.kind != Kind::Tile && event.kind != Kind::Sound) || TileIsOutOfBounds(event.grid) ||
+			(event.kind == Kind::Sound && (event.flags & Flag::Named))) return false;
+		const INT32 row = event.grid / WORLD_COLS, column = event.grid % WORLD_COLS;
+		return std::any_of(struck_.begin(), struck_.end(), [&](INT32 grid) {
+			const INT32 rows = grid / WORLD_COLS - row, columns = grid % WORLD_COLS - column;
+			return rows >= -1 && rows <= 1 && columns >= -1 && columns <= 1;
+		});
+	}
+
 	static bool StillThere(const Note& note) noexcept
 	{
 		for (const ANITILE* animation = pAniTileHead; animation; animation = animation->pNext)
@@ -542,10 +589,15 @@ private:
 			objects_.clear();
 			parts_.clear();
 			looked_.clear();
+			sounds_.clear();
 			countdowns_.clear();
 			fragments_ = 0;
 			counted_ = 0;
 		}
+		struck_.clear();
+		for (const Note& note : notes_)
+			if (note.world == world && note.event.at <= now && !TileIsOutOfBounds(note.event.grid) &&
+				(note.explosion || (note.event.kind == Kind::MoverEnd && !note.partly))) struck_.push_back(note.event.grid);
 		std::size_t kept = 0;
 		for (std::size_t i = 0; i < notes_.size(); ++i)
 		{
@@ -567,14 +619,26 @@ private:
 				log_.add(std::move(event));
 				continue;
 			}
+			if (event.kind == Kind::SoundEnd)
+			{
+				const auto told = std::find_if(sounds_.rbegin(), sounds_.rend(),
+					[&](const std::pair<UINT32, std::uint64_t>& sound) { return sound.first == note.sound; });
+				if (told == sounds_.rend()) continue;
+				event.mover = static_cast<std::uint32_t>(told->second);
+				log_.add(std::move(event));
+				continue;
+			}
 			if (note.animation) placeAnimation(note);
-			if (note.audience != Audience::Everyone && !seen(event.grid, RoofOf(event)))
+			if (note.audience != Audience::Everyone && !struck(event) && !seen(event.grid, RoofOf(event)))
 			{
 				if (note.audience == Audience::Seen) continue;
 				event.grid = CoopSession::CoopBattleHeardPlace(event.grid, WORLD_COLS, WORLD_ROWS);
 				if (event.grid < 0) continue;
 			}
-			log_.add(std::move(event));
+			const std::uint64_t number = log_.add(std::move(event));
+			if (!number || note.sound == NO_SAMPLE) continue;
+			if (sounds_.size() >= MaximumTellingSounds) sounds_.pop_front();
+			sounds_.emplace_back(note.sound, number);
 		}
 		notes_.erase(notes_.begin() + static_cast<std::ptrdiff_t>(kept), notes_.end());
 		log_.forget(now);
@@ -606,6 +670,10 @@ private:
 	// Unseen shooters' bullets in view: their number here and the one the players have.
 	std::unordered_map<std::uint32_t, std::uint32_t> parts_;
 	std::unordered_map<INT32, std::pair<std::uint64_t, bool>> looked_;
+	std::vector<INT32> struck_;
+	// Stock's numbers of the last sounds and those of their events.
+	std::deque<std::pair<UINT32, std::uint64_t>> sounds_;
+	UINT32 nextSound_ = FirstTellingSound;
 	std::vector<CoopSession::CoopBattleCountdown> countdowns_;
 	std::uint32_t nextMover_ = 1;
 	unsigned fragments_ = 0;
