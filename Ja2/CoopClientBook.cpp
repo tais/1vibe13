@@ -6,6 +6,8 @@
 #include "CoopClientSkills.h"
 #include "CoopClientMapBoxes.h"
 
+#include "CoopClientAutoResolve.h"
+#include "CoopClientPlacement.h"
 #include "CoopClientCountry.h"
 #include "CoopClientCampaignStart.h"
 #include "CoopClientAssignments.h"
@@ -25,6 +27,8 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		// What the client still has of the campaign: nobody asked, nobody needs to hear.
 		{CoopSession::CoopBookChapter::Campaign, [](const CoopBookAnswer&) { return true; }},
 		{CoopSession::CoopBookChapter::Laptop, &TakeCoopClientLaptopAnswer},
+		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
+		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
 		{CoopSession::CoopBookChapter::Country, TakeCoopClientCountryAnswer},
 		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
