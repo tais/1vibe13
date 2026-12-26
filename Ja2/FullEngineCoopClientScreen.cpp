@@ -10819,6 +10819,8 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	output.cursor = TalkCursorUp() ? TacticalPanelAction::Talk : LookCursorUp() ? TacticalPanelAction::Look :
 		HandCursorUp() ? TacticalPanelAction::HandCursor : TacticalPanelAction::None;
 	output.turnWords = StockTurnWords;
+	if (const auto* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar))
+		(void)ReadCoopTurnProgress(page->bytes, output.progress);
 	output.paused = CoopClientGamePaused();
 	// Stock shuts the panel's buttons off under these two (DisableTacticalTeamPanelButtons).
 	output.covered = CoopClientOverheadMapOpen() || PickupMenu.isOpen();

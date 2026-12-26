@@ -131,14 +131,13 @@ void Put32(std::vector<UINT8>& bytes, std::size_t value)
 	Put16(bytes, static_cast<unsigned>(value >> 16 & 0xffff));
 }
 
-// An .STI file: the first picture as large as asked, the others small.
-void Picture(const std::filesystem::path& file, int count, int width, int height, UINT32 colour, bool packed = true)
+// An .STI file: the first picture as large as asked, the others small unless told otherwise.
+void Picture(const std::filesystem::path& file, int count, int width, int height, UINT32 colour, bool packed = true, int others = 8)
 {
-	constexpr int Small = 8;
 	std::vector<UINT8> places, pixels;
 	for (int frame = 0; packed && frame < count; ++frame)
 	{
-		const int wide = frame == 0 ? width : (std::min)(width, Small), high = frame == 0 ? height : (std::min)(height, Small);
+		const int wide = frame == 0 ? width : (std::min)(width, others), high = frame == 0 ? height : (std::min)(height, others);
 		const std::size_t start = pixels.size();
 		for (int row = 0; row < high; ++row)
 		{
@@ -238,8 +237,9 @@ void DrawFiles(const std::filesystem::path& root)
 		"ItemInfoAdvancedIcons"})
 		small(name);
 	// These two lie under everything of theirs, as large as stock's: what is no longer there must be gone.
+	// Each way to carry things has a picture of its own in there.
 	const auto ground = [&](const char* name, int width, int height) {
-		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, width, height, PanelColour);
+		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, width, height, PanelColour, true, width);
 	};
 	ground("inventory_bottom_panel", 640, 200);
 	ground("inventory_bottom_panel_800x600", 800, 200);
@@ -548,11 +548,11 @@ void TeamPanel(INT32 grid)
 		return At((SCREEN_WIDTH - xResSize) / 2 + 5 + (xResSize - 13) * percent / 100, PROG_BAR_START_Y + 4) == Get16BPPColor(OthersColour);
 	};
 	CHECK(!reaches(30), "nobody of them has begun, as far as this player knows");
-	Put(CoopBookChapter::TurnBar, 0, WriteCoopTurnProgress({4, 3}));
+	View.progress = {4, 3};
 	CHECK(Frame() && reaches(30) && !reaches(90), "the third of four is at it: the bar goes past the half");
-	Put(CoopBookChapter::TurnBar, 0, WriteCoopTurnProgress({4, 4}));
+	View.progress = {4, 4};
 	CHECK(Frame() && reaches(70), "and on with the next");
-	Book.erase({static_cast<unsigned>(CoopBookChapter::TurnBar), 0});
+	View.progress = {};
 	CHECK(Frame() && reaches(70), "without a word it stays");
 	CoopClientPanelButton button;
 	CHECK(CoopClientStockPanelButton(Action::EndTurn, button) && !button.enabled &&

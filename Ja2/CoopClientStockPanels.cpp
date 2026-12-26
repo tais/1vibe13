@@ -581,12 +581,9 @@ void ShowBar(Host& host, const CoopClientPanelTurn& turn, const CoopClientStockP
 }
 
 // Stock moves the bar on when the next of them begins, and lets it creep there by itself.
-void MoveBar(Host& host)
+void MoveBar(Host& host, const CoopSession::CoopTurnProgress& progress)
 {
-	if (host.bar != CoopClientTurnBar::Others) return;
-	const CoopSession::CoopBookPage* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar);
-	CoopSession::CoopTurnProgress progress;
-	if (!page || !ReadCoopTurnProgress(page->bytes, progress) || progress == host.progress) return;
+	if (host.bar != CoopClientTurnBar::Others || !progress.valid() || progress == host.progress) return;
 	host.progress = progress;
 	const UINT16 done = progress.begun != 0 ? static_cast<UINT16>(progress.begun - 1) : UINT16{0};
 	InitEnemyUIBar(static_cast<UINT16>(progress.all - done), done);
@@ -673,7 +670,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	if (records || picture != host.picture) host.dirty = true;
 	host.picture = std::move(picture);
 	ShowBar(host, turn, view);
-	MoveBar(host);
+	MoveBar(host, view.progress);
 
 	host.shown = true;
 	if (MouseWelcome(host))
