@@ -15036,7 +15036,7 @@ are slices of their own that were not joined when this was written.
 | `` ` `` | the merc's panel | works |
 | Alt+`` ` ``, Alt+1 to 0 | gear templates and quick items | gestures |
 | `=` | group of all mercs | works |
-| `-`, `+` | time in a won sector | time stands or runs for both players on the map screen |
+| Alt+`-` | music softer (louder only in test builds) | works |
 | `,` `.` `q` | locked shot, sights | works |
 | Ctrl+`.` | function menu | works |
 | `\` | break the window ahead, or drag | works |
@@ -15063,14 +15063,16 @@ are slices of their own that were not joined when this was written.
 | N | cycle the target under the mouse | no: the client picks who is in front |
 | O, H, Y | options, help, chat | works |
 | P, S, C, Alt+S | stances; save | works |
-| R, Alt+R, Shift+R, U | run, reload, reload all, unjam | works |
+| R, Alt+R, Shift+R | run, reload, reload all | works |
+| U | the action cursor | works |
 | T | tree tops | works |
 | Ctrl+T | forced turns | works |
 | Shift+V, Alt+V, V | sight, traps, difficulty and settings (co-op's own) | works |
 | Ctrl+V, Ctrl+Shift menus of gear | gear menus | gestures |
 | W, Ctrl+Alt+W | turn; wire frames | works |
-| X, Ctrl+X, Alt+X | change places, sneak into turns, leave | works |
+| X, Ctrl+X, Alt+X | change places, or lie down with nobody there; sneak into turns; leave | works |
 | Z, Alt+Z | stealth | works |
+| Ctrl+Alt+S | takes the merc out of every squad | no: the assignment menu gives them another squad or other work |
 | Ctrl+Z | locks the mouse into the window | no: the system's own window |
 | Keys that ask for a cheat level or a test build | | never |
 

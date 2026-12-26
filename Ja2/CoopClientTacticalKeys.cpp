@@ -7,6 +7,7 @@
 
 #include "Font Control.h"
 #include "GameSettings.h"
+#include "Music Control.h"
 #include "Overhead.h"
 #include "Overhead Types.h"
 #include "english.h"
@@ -147,6 +148,11 @@ bool Key(const InputAtom& event, const CoopClientUseView& view, bool ourTurn) no
 			if (!ctrl || !alt) return false;
 			(void)Switch(TOPTION_TOGGLE_WIREFRAME, words.wireFrames);
 			SetRenderFlags(RENDER_FLAG_FULL);
+			return true;
+		// Stock has the other direction in its test builds only.
+		case '-':
+			if (ctrl || !alt) return false;
+			(void)MusicSetVolume(MusicGetVolume() > 20 ? MusicGetVolume() - 20 : 0);
 			return true;
 		case HOME:
 			(void)Switch(TOPTION_3D_CURSOR, words.raisedCursor);
