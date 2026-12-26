@@ -40,6 +40,7 @@
 #include "worldman.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <map>
@@ -647,12 +648,17 @@ CoopBookAnswer EquipDedicatedCoopRobot(const CoopBookView& view, const CoopBookO
 			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		}
 
+		// Its plain pocket is left out: no player can take anything out of the robot yet.
+		constexpr std::array<INT8, 3> places{ROBOT_TARGETING_SLOT, ROBOT_CHASSIS_SLOT, ROBOT_UTILITY_SLOT};
+		// What is no part of it is taken for the wrong ammunition, as by stock's item cursor.
+		if (!gGameExternalOptions.fRobotUpgradeable || std::none_of(places.begin(), places.end(),
+				[&](INT8 slot) { return CanItemFitInRobot(robot, &held, slot, TRUE) != FALSE; }))
+			return MakeCoopBookAnswer(CoopBookOutcome::Refused, nullptr, CoopSkillRobotNeedsAmmunition);
 		// The panel's own rule for something from another merc's hand.
-		if (!gGameExternalOptions.fRobotUpgradeable || PythSpacesAway(merc->position().gridNo(), robot->position().gridNo()) >
+		if (PythSpacesAway(merc->position().gridNo(), robot->position().gridNo()) >
 				PASSING_ITEM_DISTANCE_OKLIFE || merc->position().level() != robot->position().level()) return Refused();
 		if (!EnoughPoints(merc, APBPConstants[AP_PICKUP_ITEM], 0, TRUE)) return Said(false);
-		// Its plain pocket is left out: no player can take anything out of the robot yet.
-		for (const INT8 slot : {INT8(ROBOT_TARGETING_SLOT), INT8(ROBOT_CHASSIS_SLOT), INT8(ROBOT_UTILITY_SLOT)})
+		for (const INT8 slot : places)
 		{
 			// An occupied slot stays: stock would put the old part on the item cursor.
 			if (robot->inventory()[slot].exists() || !CanItemFitInRobot(robot, &held, slot, TRUE)) continue;

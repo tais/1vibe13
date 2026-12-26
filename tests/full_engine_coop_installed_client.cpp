@@ -2334,7 +2334,7 @@ void AnswerMapBoxes() noexcept
 		QueueEvent(KEY_UP, ESC, 0);
 		return;
 	}
-	if (drawn.kind == Kind::Gear && drawn.buttons == 2)
+	if (drawn.kind == Kind::Gear && drawn.buttons > 1)
 	{
 		const auto& button = drawn.button[0];
 		const UINT32 position = (static_cast<UINT32>(button.y + button.height / 2) << 16) |
