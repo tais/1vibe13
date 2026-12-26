@@ -41,6 +41,7 @@
 #include "Cinematics Bink.h"
 #include "Cinematics.h"
 #include "Cursor Control.h"
+#include "DedicatedCoopMapInventory.h"
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientPresentationPassiveUi.h"
 #include "FullEngineCoopClientPresentationPortraits.h"
@@ -100,6 +101,14 @@ extern HVOBJECT FontObjs[MAX_FONTS];
 extern PIXEL FontForeground16;
 extern PIXEL FontBackground16;
 extern PIXEL FontShadow16;
+
+// The co-op server names stock's lines by their numbers (Ja2/DedicatedCoopMapInventory.h).
+namespace PoolWords = DedicatedCoopPoolWords;
+static_assert(PoolWords::TacticalNotPossible == CANNOT_DO_INV_STUFF_STR && PoolWords::TacticalPickedUp == IMPROVEGEARPICKUPMAG_STR &&
+	PoolWords::MessagePassed == MSG_ITEM_PASSED_TO_MERC && PoolWords::MessageNoRoom == MSG_NO_ROOM_TO_PASS_ITEM &&
+	PoolWords::MessageDeleted == MSG113_DELETED && PoolWords::MessageDeletedAll == MSG113_DELETE_ALL && PoolWords::MessageSold == MSG113_SOLD &&
+	PoolWords::MessageSoldAll == MSG113_SOLD_ALL && PoolWords::RobotWeaponStays == ROBOT_TEXT_CANNOT_CHANGE_INSTALLED_WEAPON &&
+	PoolWords::RobotWeaponStays + 1 == ROBOT_TEXT_CANNOT_ADD_ATTACHMENTS, "the server says stock's own lines");
 
 namespace RenderDirtyTestHooks
 {

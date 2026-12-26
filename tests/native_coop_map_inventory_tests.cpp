@@ -29,7 +29,6 @@
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
-#include "Text.h"
 #include "Weapons.h"
 #include "World Items.h"
 #include "World Tile Map.h"
@@ -59,14 +58,15 @@ CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
 extern WorldItems gAllWorldItems;
+extern CHAR16 TacticalStr[][80];
+extern CHAR16 ItemNames[MAXITEMS][80];
+extern CHAR16 ShortItemNames[MAXITEMS][80];
+extern STR16 pMessageStrings[];
+extern STR16 gzLateLocalizedString[];
+extern STR16 pMapInventoryErrorString[];
 void RefreshItemPools(std::vector<WORLDITEM>& items, INT32 count);
 
 namespace Words = DedicatedCoopPoolWords;
-static_assert(Words::TacticalNotPossible == CANNOT_DO_INV_STUFF_STR && Words::TacticalPickedUp == IMPROVEGEARPICKUPMAG_STR &&
-	Words::MessagePassed == MSG_ITEM_PASSED_TO_MERC && Words::MessageNoRoom == MSG_NO_ROOM_TO_PASS_ITEM &&
-	Words::MessageDeleted == MSG113_DELETED && Words::MessageDeletedAll == MSG113_DELETE_ALL && Words::MessageSold == MSG113_SOLD &&
-	Words::MessageSoldAll == MSG113_SOLD_ALL && Words::RobotWeaponStays == ROBOT_TEXT_CANNOT_CHANGE_INSTALLED_WEAPON &&
-	Words::RobotWeaponStays + 1 == ROBOT_TEXT_CANNOT_ADD_ATTACHMENTS, "the server says stock's own lines");
 
 using namespace CoopSession;
 namespace
@@ -578,7 +578,7 @@ void TestRoad(Player& one, TacticalActor& fox, TacticalActor& raven)
 	fox.deployment().betweenSectors() = raven.deployment().betweenSectors() = TRUE;
 	const Totals all = Everything();
 	const CoopBookAnswer answer = Move(one, id, CoopItemPlace::InSlot(id, HANDPOS), SW38, CoopItemPlace::InSlot(other, HANDPOS), COMBAT_KNIFE);
-	CHECK(answer.outcome == Outcome::Refused && answer.text == Line(pMessageStrings[MSG_NO_ROOM_TO_PASS_ITEM], L"Knife", L"Raven"),
+	CHECK(answer.outcome == Outcome::Refused && answer.text == Line(pMessageStrings[Words::MessageNoRoom], L"Knife", L"Raven"),
 		"the knife would have nowhere to go");
 	CHECK(fox.inventory()[HANDPOS].usItem == SW38 && raven.inventory()[HANDPOS].usItem == COMBAT_KNIFE && Everything() == all, "so all is as it was");
 	raven.inventory()[SMALLPOCK3POS].initialize();
