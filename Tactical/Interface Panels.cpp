@@ -7633,6 +7633,8 @@ void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
 	if ( TacticalPanelHosted() )
 	{
+		if ( iReason & MSYS_CALLBACK_REASON_LBUTTON_UP )
+			ItemBoxHostTakes( ItemBoxPress::KeyRing );
 		return;
 	}
 

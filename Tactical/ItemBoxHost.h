@@ -28,6 +28,7 @@ enum class ItemBoxPress : UINT8
 	StackCellBox,      // ... with the right button
 	KeyCell,           // a left click on place `which` of the key ring
 	KeyCellBox,        // ... with the right button
+	KeyRing,           // the ring of keys in the merc's panel
 };
 
 struct ItemBoxHost

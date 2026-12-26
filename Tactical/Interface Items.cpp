@@ -8402,7 +8402,7 @@ void DeleteItemDescriptionBox( )
 			TacticalInventoryActorRole::ItemDescriptionOwner) &&
 		!GetItemDescSoldier();
 	const bool descriptionObjectSafe =
-		gpItemDescObject && (!descriptionOwnerStale || keyRingObject);
+		gpItemDescObject && (!descriptionOwnerStale || keyRingObject || ItemBoxHosted( ));
 
 	if( gfInItemDescBox == FALSE )
 	{
