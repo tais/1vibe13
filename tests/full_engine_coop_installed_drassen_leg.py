@@ -29,6 +29,7 @@ import tempfile
 import time
 
 from full_engine_coop_installed_battle_notice import scope as notice_scope, validate as validate_notice
+from full_engine_coop_installed_battle_windows import finish_autoresolve, place_squads
 from full_engine_coop_installed_campaign import (
     answer_notice, group_with_id, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
@@ -234,6 +235,8 @@ class Leg:
         entry = wait_ui(self.probes[follower], deadline, self.guard, lambda value: value["ready"] and
                         value["enabled"] and value["decision"] == arrival["decision"])
         press_battle(self.probes[follower], entry, "go_to_sector", deadline, self.guard)
+        if arrival["native_placement"]:
+            self.evidence.setdefault("placements", []).append(place_squads(self.probes, self.guard, self.timeout))
         wait_tactical(self.server, self.clients, counts, self.timeout)
         self.probes = [_Probe(client) for client in self.clients]
 
@@ -400,7 +403,11 @@ def soak_leg(leg, budget, days):
 
 
 def acknowledge_notice(leg):
-    """Both clients show the same battle notice: a player clicks it away. True when there was one."""
+    """Both clients show the same battle notice: a player clicks it away. The autoresolve window of a battle the
+    militia fight alone is run to its end instead. True when there was one."""
+    if finish_autoresolve(leg.probes, leg.guard, leg.timeout):
+        leg.evidence["autoresolves"] = leg.evidence.get("autoresolves", 0) + 1
+        return True
     views = paired_query(leg.probes, "BATTLE_NOTICE_UI", "battle_notice_ui", time.monotonic() + 60, leg.guard)
     if not all(validate_notice(view) for view in views) or notice_scope(views[0]) != notice_scope(views[1]):
         return False

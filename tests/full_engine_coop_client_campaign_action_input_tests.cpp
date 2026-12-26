@@ -1085,8 +1085,12 @@ void MapBattle()
 		Fixture f; f.battle(placement);
 		CHECK(Battle::Shown(&f.status), "a prepared battle on the map shows the panel");
 		const auto enabled = Battle::Enabled(&f.status, true, false);
-		CHECK(!enabled[0] && enabled[1] && enabled[2], "Go to Sector and Retreat work; co-op has no autoresolve");
-		CHECK(!Battle::Press(Button::AutoResolve, &f.status, true, false), "Autoresolve sends nothing");
+		CHECK(!enabled[0] && enabled[1] && enabled[2], "Go to Sector and Retreat work; Autoresolve only when stock offers it");
+		f.status.arrival.nativeAutoResolve = true;
+		CHECK(Battle::Enabled(&f.status, true, false)[0] && !Battle::Enabled(&f.status, false, false)[0] &&
+			!Battle::Enabled(&f.status, true, true)[0], "stock's offer enables Autoresolve for a player who may act");
+		CHECK(!Battle::Press(Button::AutoResolve, &f.status, true, false),
+			"Autoresolve is no campaign action: it goes over the shared book");
 		auto request = Battle::Press(Button::GoToSector, &f.status, true, false);
 		CHECK(request && request->decision == 3 && request->action == (placement ? CoopCampaignAction::EnterArrivalSpread
 			: CoopCampaignAction::EnterArrivalForced) && !request->group.valid() && !request->sessionEpoch &&

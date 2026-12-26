@@ -7,6 +7,7 @@
 #include "types.h"
 	#include "ShopKeeper Interface.h"
 	#include "ShopHost.h"
+	#include "ShopTable.h"
 	#include "Utilities.h"
 	#include "Game Clock.h"
 	#include "Render Dirty.h"
@@ -2505,6 +2506,11 @@ void EnterShopKeeperInterfaceScreen( UINT8	ubArmsDealer )
 	}
 
 	LeaveTacticalScreen( SHOPKEEPER_SCREEN );
+}
+
+void SayShopTableRefusal( ShopTableRefusal why )
+{
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, szNonProfileMerchantText[ (int)why ] );
 }
 
 // Flugente: set up shopkeeper with a non-NPC

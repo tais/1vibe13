@@ -34,10 +34,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalInventoryUiLegacy.h"
 #include "TacticalWorldAdapter.h"
-#include "Font Control.h"
-#include "message.h"
 #include "Overhead.h"
-#include "Text.h"
 #include "Town Militia.h"
 #include "Weapons.h"
 #include "World Items.h"
@@ -426,11 +423,6 @@ UINT32 ShopTableRevision( ) noexcept { return guiTableRevision; }
 bool ShopTableLeaving( ) noexcept { return gfTableOpen && gfUserHasRequestedToLeave; }
 bool ShopTableHandFromDealer( ) noexcept { return gfHandFromDealer; }
 bool ShopTableWaitsForAnswer( ) noexcept { return gfTableOpen && gfPerformTransactionInProgress; }
-
-void SayShopTableRefusal( ShopTableRefusal why )
-{
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, szNonProfileMerchantText[ (int)why ] );
-}
 
 TacticalActor* FindShopTableTrader( INT8 bArmsDealer, SoldierID usTrader )
 {
