@@ -14762,7 +14762,8 @@ listens. Then this program goes on as a client by starting itself in its own pla
 from the menu is exactly the client of the command line. When it ends it goes back to the menu, or to the lobby with the
 reason in words. The server is not an SDL "background" process: on macOS SDL never learns the number of one, and stopping
 number 0 stops the game's own process group. The host's game asks the server to stop with a file in the server's folder,
-because Windows has no signal for it. The waiting window (`Ja2/CoopWaitingWindow.cpp`) needs no game data, so it is there
+because Windows has no signal for it; Quit asks about that, and so does closing the window, after which no menu follows. A
+second click on the window's corner ends the game without an answer. The waiting window (`Ja2/CoopWaitingWindow.cpp`) needs no game data, so it is there
 while the game files are still being compared.
 
 **Stock's screens.** `CoopClientPages` runs `OptionsScreenHandle`, `SaveLoadScreenHandle`, `HelpScreenHandler`, the message box
@@ -14775,9 +14776,10 @@ except the chat.
 **Saves.** Saving is an order. It is carried out at the first moment the campaign can be saved, by the ways that were there
 already, and the bytes are copied to a place of the list (`Ja2/CoopSaveArchive.cpp`), each with a small file that has its
 size and checksum: a copy that was cut off is no saved game. The server's own checkpoints go round through places 1 to 5.
-Loading needs a yes of every other player who is there (`CoopLoadVote`: two minutes, no answer means no, somebody who left
-does not count as a yes). Then the server saves where it is, makes the older save the campaign's newest one with a checked
-copy (`DedicatedCampaignBoot::publishOlderSave`) and starts itself again with `--campaign-action=resume`. The clients were told
+Loading needs a yes of every other player who is there (`CoopLoadVote`: two minutes, no answer means no, somebody who is
+gone for twelve seconds ends the question). Then the server saves where it is, makes the older save the campaign's newest one
+with a checked copy (`DedicatedCampaignBoot::publishOlderSave`), ends without waiting for anything the players still sent, and
+starts itself again with `--campaign-action=resume`. The clients were told
 to expect it, and start themselves again as well: nobody's memory has anything of the campaign that is gone.
 
 **Names and chat.** A client sends its name once per connection. Names are kept for one run of the server, never written to a
@@ -14785,7 +14787,7 @@ log, and never the same for two players. Joined and left notes wait for the name
 everybody's message lines and into the log of stock's box; five lines in four seconds is the most.
 
 **Options.** A player's own are in stock's file, which now is copied beside the client's folder for that player's next start
-(`CoopClientSettings`). Nine switches that change the campaign are the server's, and any player may change them. Real-time sneaking,
+(`CoopClientSettings`); from the menu, the first start takes those of the player's own games. Eleven switches that change the campaign are the server's, and any player may change them. Real-time sneaking,
 stock's own auto save, the forced turn mode, the automatic fast mode and the shipments cheat stay as the server has them, and a
 box says so. The 1.13 features button is off, because a campaign keeps the features it started with.
 
