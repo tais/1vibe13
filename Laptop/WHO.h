@@ -12,6 +12,9 @@ void ExitWHOMain( );
 void HandleWHOMain( );
 void RenderWHOMain( );
 
+// The first subscription is paid; the money is booked here.
+void SubscribeToWHO( BOOLEAN aSubscribe );
+
 // on this site you can conclude a contract with the WHO to get strategic data on diseases
 BOOLEAN EnterWHOContract( );
 void ExitWHOContract( );

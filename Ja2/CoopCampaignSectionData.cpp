@@ -17,6 +17,7 @@
 #include "MemMan.h"
 #include "Merc Hiring.h"
 #include "mercs.h"
+#include "MilitiaInterface.h"
 #include "Overhead.h"
 #include "PMC.h"
 #include "PostalService.h"
@@ -25,12 +26,14 @@
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Strategic Status.h"
+#include "Strategic Town Loyalty.h"
 #include "strategic.h"
 #include "strategicmap.h"
 #include "TacticalActor.h"
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstring>
 #include <memory>
 #include <type_traits>
@@ -386,6 +389,8 @@ void CaptureIntel(CoopBookWriter& write)
 		write.i16(offer.number); write.u8(offer.text); write.i32(offer.price);
 	}
 	for (const INT32 value : gubModderLuaData) write.i32(value);
+	// The page of the factories asks the script, and the people of the town.
+	for (const TOWN_LOYALTY& town : gTownLoyalty) write.u8(town.ubRating);
 }
 
 bool LoadIntel(const Bytes& bytes)
@@ -402,9 +407,12 @@ bool LoadIntel(const Bytes& bytes)
 	}
 	std::vector<INT32> values(MODDER_LUA_DATA_MAX);
 	for (INT32& value : values) value = read.i32();
+	std::array<UINT8, MAX_TOWNS> loyalty{};
+	for (UINT8& rating : loyalty) rating = read.u8();
 	if (!read.done()) return false;
 	gLaptopGate.intelOffers = offers;
 	std::copy(values.begin(), values.end(), gubModderLuaData);
+	for (std::size_t town = 0; town < loyalty.size(); ++town) gTownLoyalty[town].ubRating = loyalty[town];
 	return true;
 }
 
@@ -418,6 +426,50 @@ bool LoadBattles(const Bytes& bytes)
 	gGameExternalOptions.usReportsToLoad = limit;
 	if (!loaded) return false;
 	gCampaignStats = std::move(stats);
+	return true;
+}
+
+// The militia one by one, as stock saves them, and where they may be dismissed: a client
+// does not know which sectors are quiet.
+bool CaptureMilitia(CoopBookWriter& write)
+{
+	for (unsigned sector = 0; sector < 256; sector += 8)
+	{
+		unsigned mayLeave = 0;
+		for (unsigned bit = 0; bit < 8 && gGameExternalOptions.fIndividualMilitia; ++bit)
+			mayLeave |= MilitiaMayLeaveSector(static_cast<UINT8>(sector + bit)) ? 1u << bit : 0u;
+		write.u8(static_cast<std::uint8_t>(mayLeave));
+	}
+	Bytes roster;
+	if (!CaptureFile(roster, [](HWFILE file) { return SaveIndividualMilitiaData(file) != FALSE; })) return false;
+	write.raw(roster.data(), roster.size());
+	return true;
+}
+
+bool LoadMilitia(const Bytes& bytes)
+{
+	constexpr std::size_t SectorBytes = 32;
+	if (bytes.size() < SectorBytes) return false;
+	std::vector<MILITIA> before;
+	before.swap(gIndividualMilitiaVector);
+	bool good = LoadFile(bytes.data() + SectorBytes, bytes.size() - SectorBytes,
+		[](HWFILE file) { return LoadIndividualMilitiaData(file) != FALSE; });
+	// Stock finds one by the place in the list, and their name by where they come from.
+	for (std::size_t i = 0; good && i < gIndividualMilitiaVector.size(); ++i)
+	{
+		const MILITIA& militia = gIndividualMilitiaVector[i];
+		good = militia.id == i + 1 && militia.origin < MO_MAX && militia.militiarank < MAX_MILITIA_LEVELS;
+	}
+	if (!good)
+	{
+		before.swap(gIndividualMilitiaVector);
+		return false;
+	}
+	std::bitset<256> mayLeave;
+	for (std::size_t sector = 0; sector < mayLeave.size(); ++sector)
+		mayLeave[sector] = ((bytes[sector / 8] >> (sector % 8)) & 1u) != 0;
+	gLaptopGate.militiaMayLeave = mayLeave;
+	++gLaptopGate.roster;
 	return true;
 }
 
@@ -529,6 +581,7 @@ bool CaptureCoopCampaignSection(CoopCampaignSection section, std::vector<std::ui
 		case CoopCampaignSection::Intel: CaptureIntel(write); break;
 		case CoopCampaignSection::Battles:
 			return CaptureFile(bytes, [](HWFILE file) { return gCampaignStats.Save(file) != FALSE; });
+		case CoopCampaignSection::Militia: if (!CaptureMilitia(write)) return false; break;
 		case CoopCampaignSection::Count: return false;
 	}
 	bytes = write.bytes();
@@ -560,6 +613,7 @@ bool LoadCoopCampaignSection(CoopCampaignSection section, const std::vector<std:
 		case CoopCampaignSection::Company: return LoadCompany(bytes);
 		case CoopCampaignSection::Intel: return LoadIntel(bytes);
 		case CoopCampaignSection::Battles: return LoadBattles(bytes);
+		case CoopCampaignSection::Militia: return LoadMilitia(bytes);
 		case CoopCampaignSection::Count: break;
 	}
 	return false;

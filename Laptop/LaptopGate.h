@@ -4,6 +4,7 @@
 #include "types.h"
 
 #include <array>
+#include <bitset>
 #include <vector>
 
 struct ImpCharacter;
@@ -57,6 +58,13 @@ struct LaptopIntelOffer
 };
 inline constexpr std::size_t LaptopIntelOffers = 2;
 
+// A line of a factory, switched on or off.
+struct LaptopFactorySwitch
+{
+	UINT8 sector = 0, facility = 0, line = 0;
+	bool on = false;
+};
+
 // What stock's pages ask of the server instead of doing it. An order that wants a reply is
 // refused quietly (false) while another one is under way, as a click on a busy page.
 class LaptopOrders
@@ -85,6 +93,11 @@ public:
 	virtual bool buyIntelScan(UINT8 region, bool advanced, INT32 price, LaptopReply reply) = 0;
 	virtual bool buyIntelOffer(const LaptopIntelOffer& offer, LaptopReply reply) = 0;
 	virtual bool handInPhoto(UINT8 photo, LaptopReply reply) = 0;
+	// The World Health Organization's data, or no longer.
+	virtual bool subscribeWho(bool subscribe, INT32 price, LaptopReply reply) = 0;
+	// As stock: when the player leaves the page, so nobody waits for the answer there.
+	virtual void switchFactories(const std::vector<LaptopFactorySwitch>& lines) = 0;
+	virtual bool dismissMilitia(UINT32 militia, LaptopReply reply) = 0;
 	// The words for an answer the page has none for, in stock's box.
 	virtual void explain(LaptopAnswer answer) = 0;
 };
@@ -105,6 +118,10 @@ struct LaptopGate
 	// offers this hour.
 	std::vector<UINT8> pmcSectors;
 	std::array<LaptopIntelOffer, LaptopIntelOffers> intelOffers;
+	// The sectors where militia may be dismissed.
+	std::bitset<256> militiaMayLeave;
+	// Goes up with every new copy of the militia's roster.
+	UINT32 roster = 0;
 	// Goes up when the copy changed: a page that keeps a list of its own fills it again.
 	UINT32 records = 0;
 };

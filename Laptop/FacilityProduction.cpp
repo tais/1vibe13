@@ -19,8 +19,12 @@
 #include "BaseTable.h"
 #include "Campaign Types.h"
 #include "GameSettings.h"
+#include "LaptopGate.h"
 #include "LaptopPageResourceOwner.h"
 #include "LaptopUiStateModel.h"
+
+#include <algorithm>
+#include <vector>
 
 // Forward-declare the TestTableTemplate<4> specializations defined
 // later in this file so clang doesn't error out on
@@ -65,12 +69,46 @@ struct PRODUCTIONLINE_DATA
 	bool active;
 	bool old_state;
 	bool can_turnon;
+	INT32 progress;
 };
 
 std::vector<PRODUCTIONLINE_DATA> gProductionVector;
 
 extern INT32 GetFactoryLeftoverProgress( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, UINT16 usFacilityType, UINT16 usProductionNumber );
 extern void SetFacilityProductionState( INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, UINT16 usFacilityType, UINT16 usProductionNumber, BOOLEAN aOn );
+
+bool HasFactoryLine( UINT8 sector, UINT16 facilitytype, UINT16 productionline )
+{
+	return facilitytype < NUM_FACILITY_TYPES && facilitytype < MAX_NUM_FACILITY_TYPES &&
+		gFacilityLocations[sector][facilitytype].fFacilityHere &&
+		productionline < gFacilityTypes[facilitytype].ProductionData.size();
+}
+
+FactoryLineState ReadFactoryLine( UINT8 sector, UINT16 facilitytype, UINT16 productionline )
+{
+	const UINT8 ubTownID = GetTownIdForSector( SECTORX( sector ), SECTORY( sector ) );
+	const INT32 progress = GetFactoryLeftoverProgress( SECTORX( sector ), SECTORY( sector ), 0, facilitytype, productionline );
+
+	FactoryLineState state;
+	state.progress = progress;
+
+	// despite what is set, several other things can turn a factory off, like loyalty or lua-defined quest checks
+	if ( progress < -10
+		|| (ubTownID != BLANK_SECTOR &&
+			ubTownID < NUM_TOWNS
+		&& gTownLoyalty[ubTownID].ubRating < gFacilityTypes[facilitytype].ProductionData[productionline].usOptional_LoyaltyRequired ) )
+		return state;
+
+	state.active = ( progress > -1 );
+	state.can_turnon = true;
+
+	return state;
+}
+
+void SwitchFactoryLine( UINT8 sector, UINT16 facilitytype, UINT16 productionline, bool on )
+{
+	SetFacilityProductionState( SECTORX( sector ), SECTORY( sector ), 0, facilitytype, productionline, on );
+}
 
 void FilterProductionData()
 {
@@ -80,8 +118,6 @@ void FilterProductionData()
 	{
 		if ( !StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX( sector )].fEnemyControlled )
 		{
-			UINT8 ubTownID = GetTownIdForSector( SECTORX( sector ), SECTORY( sector ) );
-
 			for ( UINT16 cnt = 0; cnt < NUM_FACILITY_TYPES; ++cnt )
 			{
 				// Is this facility here?
@@ -97,23 +133,10 @@ void FilterProductionData()
 						data.productionline = productioncnt;
 						data.xmldata = ( *prodit );
 
-						INT32 progress = GetFactoryLeftoverProgress( SECTORX( sector ), SECTORY( sector ), 0, cnt, productioncnt );
-						
-						// despite what is set, several other things can turn a factory off, like loyalty or lua-defined quest checks
-						if ( progress < -10
-							|| (ubTownID != BLANK_SECTOR &&
-								ubTownID < NUM_TOWNS
-							&& gTownLoyalty[ubTownID].ubRating < prodit->usOptional_LoyaltyRequired ) )
-						{
-							data.active = false;
-							data.can_turnon = false;
-						}
-						else
-						{
-							data.active = ( progress > -1 );
-							data.can_turnon = true;
-						}
-
+						const FactoryLineState state = ReadFactoryLine( static_cast<UINT8>( sector ), cnt, productioncnt );
+						data.active = state.active;
+						data.can_turnon = state.can_turnon;
+						data.progress = state.progress;
 						data.old_state = data.active;
 
 						gProductionVector.push_back( data );
@@ -126,16 +149,71 @@ void FilterProductionData()
 
 void WriteAlteredProductionData()
 {
+	// Co-op: the server switches them, all at once.
+	if ( gLaptopGate.mirror )
+	{
+		std::vector<LaptopFactorySwitch> lines;
+		for ( const PRODUCTIONLINE_DATA& line : gProductionVector )
+		{
+			if ( line.active != line.old_state )
+				lines.push_back( { static_cast<UINT8>( line.sector ), static_cast<UINT8>( line.facilitytype ),
+					static_cast<UINT8>( line.productionline ), line.active } );
+		}
+
+		if ( !lines.empty() && gLaptopGate.orders )
+			gLaptopGate.orders->switchFactories( lines );
+
+		return;
+	}
+
 	for ( std::vector<PRODUCTIONLINE_DATA>::iterator it = gProductionVector.begin(), itend = gProductionVector.end(); it != itend; ++it )
 	{
 		if ( (*it).active != ( *it ).old_state )
 		{
-			SetFacilityProductionState( SECTORX( ( *it ).sector ), SECTORY( ( *it ).sector ), 0, ( *it ).facilitytype, ( *it ).productionline, ( *it ).active );
+			SwitchFactoryLine( static_cast<UINT8>( ( *it ).sector ), ( *it ).facilitytype, ( *it ).productionline, ( *it ).active );
 		}
 	}
 }
 
 BOOLEAN gfFacilityProductionRedraw = FALSE;
+
+static UINT32 guiProductionRecords = 0;
+
+// Co-op: time went on, or another player switched something. What this player switched and
+// did not leave the page with yet stays.
+static void TakeNewProductionRecords()
+{
+	if ( guiProductionRecords == gLaptopGate.records )
+		return;
+
+	guiProductionRecords = gLaptopGate.records;
+
+	const std::vector<PRODUCTIONLINE_DATA> shown = gProductionVector;
+	FilterProductionData();
+
+	bool changed = shown.size() != gProductionVector.size();
+	for ( PRODUCTIONLINE_DATA& line : gProductionVector )
+	{
+		const auto before = std::find_if( shown.begin(), shown.end(), [&]( const PRODUCTIONLINE_DATA& old )
+		{
+			return old.sector == line.sector && old.facilitytype == line.facilitytype && old.productionline == line.productionline;
+		} );
+		if ( before == shown.end() )
+		{
+			changed = true;
+			continue;
+		}
+
+		changed = changed || before->old_state != line.old_state || before->can_turnon != line.can_turnon ||
+			before->progress != line.progress;
+
+		if ( line.can_turnon && before->active != before->old_state )
+			line.active = before->active;
+	}
+
+	if ( changed )
+		gfFacilityProductionRedraw = TRUE;
+}
 
 BOOLEAN EnterFacilityProduction()
 {
@@ -143,6 +221,7 @@ BOOLEAN EnterFacilityProduction()
 	CHECKF(LoadDefaults_Production(stagedResources));
 
 	FilterProductionData();
+	guiProductionRecords = gLaptopGate.records;
 
 	gTestPanel3.Create( LAPTOP_SCREEN_UL_X, MCA_START_CONTENT_Y, LAPTOP_SCREEN_LR_X, LAPTOP_SCREEN_WEB_LR_Y );
 	gTestPanel3.SetColorLine( Get16BPPColor( FROMRGB( 128, 128, 128 ) ) );
@@ -173,6 +252,9 @@ void ExitFacilityProduction()
 
 void HandleFacilityProduction()
 {
+	if ( gLaptopGate.mirror )
+		TakeNewProductionRecords();
+
 	if ( gfFacilityProductionRedraw )
 	{
 		TestTableTemplate<4>::getInstance().Create( TestTableTemplate<4>::getInstance().GetX(), TestTableTemplate<4>::getInstance().GetY(),

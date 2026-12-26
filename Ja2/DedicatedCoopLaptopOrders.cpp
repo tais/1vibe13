@@ -12,6 +12,7 @@
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopSections.h"
 #include "email.h"
+#include "FacilityProduction.h"
 #include "files.h"
 #include "finances.h"
 #include "florist Order Form.h"
@@ -30,15 +31,20 @@
 #include "MercGearKit.h"
 #include "mercs.h"
 #include "mercs Account.h"
+#include "MilitiaInterface.h"
 #include "Overhead.h"
 #include "PMC.h"
 #include "PostalService.h"
+#include "Quests.h"
 #include "random.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
+#include "strategic.h"
+#include "strategicmap.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
 #include "Town Militia.h"
+#include "WHO.h"
 
 #include <Multiplayer/CoopLaptopOrders.h>
 
@@ -429,6 +435,43 @@ CoopBookAnswer BuyIntel(const CoopIntelOrder& asked)
 	return BuyIntelMapScan(asked.number, advanced) ? Applied() : Refused(CoopLaptopRefusal::Other, NotEnough);
 }
 
+CoopBookAnswer SubscribeWho(const CoopWhoOrder& asked)
+{
+	if (!gGameExternalOptions.fDisease || !gGameExternalOptions.fDiseaseStrategic) return Invalid();
+	// Another player was faster: it is as it was asked, and nobody pays twice.
+	if ((gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] != FALSE) == asked.subscribe) return Applied();
+	if (asked.subscribe && !gubFact[FACT_DISEASE_WHODATA_ACCESS] && gGameExternalOptions.sDiseaseWHOSubscriptionCost > asked.price)
+		return Changed();
+	SubscribeToWHO(asked.subscribe ? TRUE : FALSE);
+	return Applied();
+}
+
+CoopBookAnswer SwitchFactories(const CoopFactoriesOrder& asked)
+{
+	if (!gGameExternalOptions.fFactories || asked.lines.empty()) return Invalid();
+	for (const CoopFactoriesOrder::Line& line : asked.lines)
+	{
+		if (!HasFactoryLine(line.sector, line.facility, line.line)) return Invalid();
+		if (StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(line.sector)].fEnemyControlled ||
+			!ReadFactoryLine(line.sector, line.facility, line.line).can_turnon) return Changed();
+	}
+	// A line that runs already goes on with what it has made so far.
+	for (const CoopFactoriesOrder::Line& line : asked.lines)
+		if (ReadFactoryLine(line.sector, line.facility, line.line).active != line.on)
+			SwitchFactoryLine(line.sector, line.facility, line.line, line.on);
+	return Applied();
+}
+
+CoopBookAnswer LetMilitiaGo(const CoopMilitiaDismissOrder& asked)
+{
+	MILITIA militia;
+	if (!GetMilitia(asked.militia, &militia)) return Invalid();
+	if (militia.flagmask & (MILITIAFLAG_DEAD | MILITIAFLAG_FIRED | MILITIAFLAG_DESERTION)) return Changed();
+	if (!MilitiaMayLeaveSector(militia.sector))
+		return Refused(CoopLaptopRefusal::Other, L"They can only be dismissed where the sector is ours and quiet.");
+	return DismissMilitia(asked.militia) ? Applied() : Changed();
+}
+
 CoopBookAnswer HandInPhoto(const CoopPhotoOrder& asked)
 {
 	if (!gGameExternalOptions.fIntelResource) return Invalid();
@@ -465,6 +508,9 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 		{CoopLaptopOrderKind(CoopLaptopOrder::HirePmcTeam), [](View view, Order order) { return CarryOnTheMap(view, order, &HirePmc); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyIntel), [](View view, Order order) { return Carry(view, order, &BuyIntel); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HandInPhoto), [](View view, Order order) { return Carry(view, order, &HandInPhoto); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SubscribeWho), [](View view, Order order) { return CarryOnTheMap(view, order, &SubscribeWho); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SwitchFactories), [](View view, Order order) { return Carry(view, order, &SwitchFactories); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::DismissMilitia), [](View view, Order order) { return CarryOnTheMap(view, order, &LetMilitiaGo); }},
 	};
 	return rows;
 }

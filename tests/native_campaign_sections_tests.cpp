@@ -21,6 +21,7 @@
 #include "LaptopSave.h"
 #include "Merc Hiring.h"
 #include "mercs.h"
+#include "MilitiaInterface.h"
 #include "Overhead.h"
 #include "PMC.h"
 #include "Quests.h"
@@ -28,6 +29,7 @@
 #include "SoldierRepository.h"
 #include "Strategic Status.h"
 #include "strategic.h"
+#include "Strategic Town Loyalty.h"
 #include "TacticalActor.h"
 #include "TacticalWorldAdapter.h"
 #include "Town Militia.h"
@@ -163,6 +165,22 @@ void Campaign()
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(4, 4)].usFlags = ENEMY_VIP_PRESENT;
 	LaptopSaveInfo.sIntelInfoForThisHour[0] = 0; LaptopSaveInfo.sIntelInfoForThisHour[1] = -2;
 	gubModderLuaData[203] = 1; gubModderLuaData[MODDER_LUA_DATA_MAX - 1] = -9;
+	gTownLoyalty[2].ubRating = 63; gTownLoyalty[MAX_TOWNS - 1].ubRating = 7;
+	gGameExternalOptions.fIndividualMilitia = TRUE;
+	gIndividualMilitiaVector.clear();
+	for (UINT32 id = 1; id <= 2; ++id)
+	{
+		MILITIA militia;
+		militia.id = id; militia.flagmask = id == 2 ? MILITIAFLAG_DEAD : 0;
+		militia.origin = MO_ARULCO; militia.originsector = SECTOR(9, 1); militia.sector = SECTOR(9, 1); militia.age = 30;
+		militia.militiarank = REGULAR_MILITIA; militia.bodytype = REGMALE; militia.skin = militia.hair = 1;
+		militia.forename = 3; militia.surname = 4; militia.callsign = 0;
+		militia.healthratio = 87.5f; militia.kills = 5; militia.assists = 2; militia.promotionpoints = 12.0f;
+		MILITIA_BATTLEREPORT report;
+		report.id = 1500; report.flagmask = MILITIA_BATTLEREPORT_FLAG_PROMOTED;
+		militia.history.assign(id + 3, report);
+		gIndividualMilitiaVector.push_back(militia);
+	}
 	gCampaignStats.clear();
 	Incident_Stats battle;
 	battle.usID = 1; battle.usTime = 1500; battle.usSector = SECTOR(9, 1); battle.usIncidentFlags = INCIDENT_WIN;
@@ -208,6 +226,8 @@ void Forget()
 	gPMCHiringEvents.clear();
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(4, 4)].usFlags = 0;
 	std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+	for (TOWN_LOYALTY& town : gTownLoyalty) town.ubRating = 0;
+	gIndividualMilitiaVector.clear();
 	gCampaignStats.clear();
 	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
 	for (std::size_t slot = 0; slot < soldiers.capacity(); ++slot) soldiers.record(slot).initialize();
@@ -267,6 +287,12 @@ void OutAndIn()
 		gCampaignStats.mIncidentVector[0].usKills[CAMPAIGNHISTORY_SD_ENEMY_ARMY] == 11 && gCampaignStats.usShots[CAMPAIGNHISTORY_SD_MERC] == 97,
 		"and the history of the battles");
 	CHECK(gGameExternalOptions.usReportsToLoad == 0, "of which this machine's own saves would keep none");
+	CHECK(gTownLoyalty[2].ubRating == 63, "the factories' page knows what the towns think");
+	MILITIA militia;
+	CHECK(TotalNumberIndividualMilitia() == 2 && GetMilitia(1, &militia) && militia.kills == 5 && militia.healthratio == 87.5f &&
+		militia.history.size() == 4 && militia.history[3].id == 1500 && GetMilitia(2, &militia) && (militia.flagmask & MILITIAFLAG_DEAD) &&
+		gLaptopGate.roster == 1, "the militia are whole, one by one");
+	CHECK(MilitiaMayLeaveSector(SECTOR(9, 1)) && !MilitiaMayLeaveSector(SECTOR(13, 2)), "and the page knows where they may go home");
 	unsigned held = 0;
 	for (INT16 y = 1; y <= 16; ++y)
 		for (INT16 x = 1; x <= 16; ++x) held += StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled ? 1 : 0;

@@ -18,11 +18,15 @@ enum class CoopLaptopOrder : std::uint8_t
 {
 	Mail = 0, HireAim = 1, AimTalk = 2, Seen = 3, OpenMercAccount = 4, PayMercs = 5,
 	HireMerc = 6, HireImp = 7, Insure = 8, BuyFromBobbyRay = 9, SendFlowers = 10,
-	ReadFile = 11, HirePmcTeam = 12, BuyIntel = 13, HandInPhoto = 14
+	ReadFile = 11, HirePmcTeam = 12, BuyIntel = 13, HandInPhoto = 14,
+	// A chapter has sixteen kinds of orders: from here on they are of LaptopOrders2.
+	SubscribeWho = 16, SwitchFactories = 17, DismissMilitia = 18
 };
 constexpr std::uint16_t CoopLaptopOrderKind(CoopLaptopOrder order) noexcept
 {
-	return CoopBookOrderKind(CoopBookChapter::Laptop, static_cast<unsigned>(order));
+	const unsigned number = static_cast<unsigned>(order);
+	return number < 16 ? CoopBookOrderKind(CoopBookChapter::Laptop, number) :
+		CoopBookOrderKind(CoopBookChapter::LaptopOrders2, number - 16);
 }
 enum class CoopLaptopRefusal : std::uint32_t { Other = 0, NoMoney = 1, TeamFull = 2 };
 
@@ -189,6 +193,32 @@ struct CoopPhotoOrder
 {
 	std::uint8_t photo = 0;
 	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.photo); }
+};
+// The data of the World Health Organization, or no longer.
+struct CoopWhoOrder
+{
+	bool subscribe = false;
+	std::int32_t price = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.subscribe); f(self.price); }
+};
+// What a player switched on the page of the factories.
+struct CoopFactoriesOrder
+{
+	struct Line { std::uint8_t sector = 0, facility = 0, line = 0; bool on = false; };
+	std::vector<Line> lines;
+	static constexpr std::size_t MaximumLines = 256;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f)
+	{
+		f.rows(self.lines, 4, MaximumLines, [](auto& row, auto& line) {
+			row(line.sector); row(line.facility); row(line.line); row(line.on);
+		});
+	}
+};
+// One of the militia is let go, by the number of the roster.
+struct CoopMilitiaDismissOrder
+{
+	std::uint32_t militia = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.militia); }
 };
 struct CoopFlowerOrder
 {

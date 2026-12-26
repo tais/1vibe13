@@ -25,6 +25,7 @@
 #include "Interface Items.h"
 #include "Interface.h"		// for DIRTYLEVEL2
 #include "TacticalActor.h"
+#include "LaptopGate.h"
 #include "LaptopUiStateModel.h"
 
 extern BOOLEAN gfMilitiaWebsiteMainRedraw;
@@ -131,28 +132,55 @@ MilitiaPersonalDataTable::Init( UINT16 sX, UINT16 sY, UINT16 sX_End, UINT16 sY_E
 	TestPanel::Init( sX, sY, sX_End, sY_End );
 }
 
+BOOLEAN MilitiaMayLeaveSector( UINT8 aSector )
+{
+	// A co-op client does not know which sectors are quiet.
+	if ( gLaptopGate.mirror )
+		return gLaptopGate.militiaMayLeave[aSector];
+
+	// we can only fire someone in sectors we control that are not in combat
+	// if we've managed to misplace a militia into an impassable sector (HOW???), we can at least fire them, too
+	return SectorOursAndPeaceful( SECTORX( aSector ), SECTORY( aSector ), 0 )
+		|| SectorIsImpassable( aSector );
+}
+
+BOOLEAN DismissMilitia( UINT32 aMilitiaId )
+{
+	MILITIA militia;
+	if ( !GetMilitia( aMilitiaId, &militia ) || (militia.flagmask & (MILITIAFLAG_DEAD | MILITIAFLAG_FIRED | MILITIAFLAG_DESERTION )) )
+		return FALSE;
+
+	militia.Fire();
+
+	UpdateMilitia( militia );
+
+	StrategicRemoveMilitiaFromSector( SECTORX( militia.sector ), SECTORY( militia.sector ), militia.militiarank, 1 );
+
+	ResetMilitia();
+
+	return TRUE;
+}
+
+// Co-op: the roster shows who left, an answer only has something to say when nobody did.
+static void MilitiaDismissAnswered( LaptopAnswer answer, INT32 )
+{
+	if ( answer != LaptopAnswer::Done && gLaptopGate.orders )
+		gLaptopGate.orders->explain( answer );
+}
+
 ////// callback for buttons ////////
 void
 MilitiaPersonalDataTableFireConfirmationCallback( UINT8 val )
 {
 	if ( val == MSG_BOX_RETURN_YES )
 	{
-		MILITIA militia;
-		if ( GetMilitia( gusCurrentMilitia, &militia ) )
+		if ( gLaptopGate.mirror )
 		{
-			if ( !(militia.flagmask & (MILITIAFLAG_DEAD | MILITIAFLAG_FIRED | MILITIAFLAG_DESERTION )) )
-			{
-				militia.Fire();
-
-				UpdateMilitia( militia );
-								
-				StrategicRemoveMilitiaFromSector( SECTORX( militia.sector ), SECTORY( militia.sector ), militia.militiarank, 1 );
-				
-				ResetMilitia();
-
-				militiaindividualmainwidget.SetRefresh();
-			}
+			if ( gLaptopGate.orders )
+				gLaptopGate.orders->dismissMilitia( gusCurrentMilitia, MilitiaDismissAnswered );
 		}
+		else if ( DismissMilitia( gusCurrentMilitia ) )
+			militiaindividualmainwidget.SetRefresh();
 	}
 }
 
@@ -335,10 +363,7 @@ MilitiaPersonalDataTable::Display( )
 		// if we can still fire this guy, set up the button
 		if ( !(militia.flagmask & (MILITIAFLAG_DEAD | MILITIAFLAG_FIRED | MILITIAFLAG_DESERTION )) )
 		{
-			// we can only fire someone in sectors we control that are not in combat
-			// if we've managed to misplace a militia into an impassable sector (HOW???), we can at least fire them, too
-			if ( SectorOursAndPeaceful( SECTORX( militia.sector ), SECTORY( militia.sector ), 0 )
-				|| SectorIsImpassable( militia.sector ) )
+			if ( MilitiaMayLeaveSector( militia.sector ) )
 			{
 				const INT32 fireButton = CreateTextButton( szIdividualMilitiaWebsiteText[8], FONT12ARIAL, FONT_YELLOW, FONT_BLACK, BUTTON_USE_DEFAULT,
 											usPosX, usPosY, 120, 20, BUTTON_TOGGLE, MSYS_PRIORITY_HIGH, DEFAULT_MOVE_CALLBACK, MilitiaPersonalDataTableFireCallback );

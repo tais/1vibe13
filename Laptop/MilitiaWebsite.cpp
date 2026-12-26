@@ -45,6 +45,7 @@
 #include "Interface Items.h"
 #include "InterfaceItemImages.h"
 #include "CampaignStats.h"
+#include "LaptopGate.h"
 #include "LaptopPageResourceOwner.h"
 #include "LaptopUiStateModel.h"
 
@@ -164,6 +165,11 @@ BOOLEAN gfMilitiaDetailsOpen = FALSE;
 // filter data
 BOOLEAN gfMilitiaWebsiteRedoFilters = FALSE;
 
+// Co-op: which copy of the server's roster the page was drawn from, and whether its list is
+// still the one of an older copy.
+static UINT32 guiShownRoster = 0;
+static BOOLEAN gfOldRosterList = FALSE;
+
 enum InidivualMilitiaLifeState
 {
 	IMLS_ALL,
@@ -270,6 +276,9 @@ BOOLEAN EnterMilitiaWebsiteMain( )
 	LaptopPageResourceOwner stagedResources;
 	CHECKF(LoadDefaults_MilitiaWebsite(stagedResources));
 	gMilitiaWebsiteResources = std::move(stagedResources);
+
+	guiShownRoster = gLaptopGate.roster;
+	gfOldRosterList = FALSE;
 
 	if ( !gGameExternalOptions.fIndividualMilitia )
 		return TRUE;
@@ -398,6 +407,21 @@ void ExitMilitiaWebsiteMain( )
 
 void HandleMilitiaWebsiteMain( )
 {
+	// Co-op: somebody joined, died, was promoted or was dismissed. The list behind a militia's
+	// own window waits until that is closed.
+	if ( guiShownRoster != gLaptopGate.roster )
+	{
+		guiShownRoster = gLaptopGate.roster;
+		gfOldRosterList = TRUE;
+		gfMilitiaWebsiteMainRedraw = TRUE;
+	}
+	if ( gfOldRosterList && !gfMilitiaDetailsOpen )
+	{
+		gfOldRosterList = FALSE;
+		gfMilitiaWebsiteMainRedraw = TRUE;
+		gfMilitiaWebsiteRedoFilters = TRUE;
+	}
+
 	if ( gfMilitiaWebsiteMainRedraw )
 	{
 		if ( gGameExternalOptions.fIndividualMilitia )

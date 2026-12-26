@@ -49,6 +49,8 @@ struct Waiting
 	std::uint16_t kind = 0;
 	CoopBookWriter bytes;
 	std::optional<CoopLaptopSeenOrder> seen;
+	// No page waits for it, but the player hears when nothing came of it.
+	bool told = false;
 };
 
 class ClientOrders final : public LaptopOrders
@@ -148,6 +150,26 @@ public:
 		CoopPhotoOrder order;
 		order.photo = photo;
 		return ask(CoopLaptopOrder::HandInPhoto, WriteCoopLaptopOrder(order), then);
+	}
+	bool subscribeWho(bool subscribe, INT32 price, LaptopReply then) override
+	{
+		CoopWhoOrder order;
+		order.subscribe = subscribe; order.price = price;
+		return ask(CoopLaptopOrder::SubscribeWho, WriteCoopLaptopOrder(order), then);
+	}
+	void switchFactories(const std::vector<LaptopFactorySwitch>& lines) override
+	{
+		CoopFactoriesOrder order;
+		for (const LaptopFactorySwitch& line : lines)
+			if (order.lines.size() < CoopFactoriesOrder::MaximumLines)
+				order.lines.push_back({line.sector, line.facility, line.line, line.on});
+		quiet.push_back({CoopLaptopOrderKind(CoopLaptopOrder::SwitchFactories), WriteCoopLaptopOrder(order), {}, true});
+	}
+	bool dismissMilitia(UINT32 militia, LaptopReply then) override
+	{
+		CoopMilitiaDismissOrder order;
+		order.militia = militia;
+		return ask(CoopLaptopOrder::DismissMilitia, WriteCoopLaptopOrder(order), then);
 	}
 	void explain(LaptopAnswer) override
 	{
@@ -291,7 +313,9 @@ bool TakeCoopClientLaptopAnswer(const CoopBookAnswer& answer)
 		if (answer.outcome == CoopBookOutcome::Lost || orders.quiet.empty()) return true;
 		if (answer.outcome == CoopBookOutcome::Applied && orders.quiet.front().seen)
 			orders.settling.push_back({{answer.number, Now()}, std::move(*orders.quiet.front().seen)});
+		const bool told = orders.quiet.front().told && answer.outcome != CoopBookOutcome::Applied;
 		orders.quiet.pop_front();
+		if (told) return false;
 	}
 	return true;
 }

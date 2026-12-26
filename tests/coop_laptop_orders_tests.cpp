@@ -99,6 +99,25 @@ void Orders()
 	photo.photo = 209;
 	CHECK(Trip(photo, "a photo").size() == 1, "a photo is its number");
 
+	CoopWhoOrder who;
+	who.subscribe = true; who.price = 2000;
+	CHECK(Trip(who, "a subscription").size() == 5, "a subscription is yes or no and a price");
+	CoopMilitiaDismissOrder leaves;
+	leaves.militia = 70000;
+	CHECK(Trip(leaves, "one of the militia").size() == 4, "the militia are a long list");
+	CoopFactoriesOrder factories;
+	factories.lines = {{28, 23, 0, true}, {255, 254, 9, false}};
+	(void)Trip(factories, "two switches");
+	CoopFactoriesOrder readFactories;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(factories).bytes(), readFactories) && readFactories.lines.size() == 2 &&
+		readFactories.lines[0].on && readFactories.lines[1].sector == 255 && readFactories.lines[1].facility == 254 &&
+		readFactories.lines[1].line == 9 && !readFactories.lines[1].on, "every switch stays with its line");
+	factories.lines.resize(CoopFactoriesOrder::MaximumLines);
+	CHECK(WriteCoopLaptopOrder(factories).size() <= MaximumCoopBookOrderBytes, "every factory of a large campaign is one order");
+	factories.lines.resize(CoopFactoriesOrder::MaximumLines + 1);
+	CHECK(!ReadCoopLaptopOrder(WriteCoopLaptopOrder(factories).bytes(), readFactories) && readFactories.lines.size() == 2,
+		"more are none");
+
 	CoopBobbyRayOrder cart;
 	cart.destination = 9; cart.service = 2; cart.price = 20000;
 	cart.items.push_back({500, 3, 2, false});
@@ -136,6 +155,13 @@ void Kinds()
 		kinds.insert(kind);
 	}
 	CHECK(kinds.size() == 15, "every order has its own number");
+	for (const CoopLaptopOrder order : {CoopLaptopOrder::SubscribeWho, CoopLaptopOrder::SwitchFactories, CoopLaptopOrder::DismissMilitia})
+	{
+		const std::uint16_t kind = CoopLaptopOrderKind(order);
+		CHECK(CoopBookOrderChapter(kind) == CoopBookChapter::LaptopOrders2, "and what does not fit the chapter has a second one");
+		kinds.insert(kind);
+	}
+	CHECK(kinds.size() == 18, "with numbers of its own too");
 }
 
 // Palette names travel as short plain strings.

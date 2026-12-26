@@ -8714,6 +8714,9 @@ foreach(coop_laptop_guard IN ITEMS
     "Laptop/Intelmarket.cpp|gLaptopGate.orders->buyIntelScan( "
     "Laptop/Intelmarket.cpp|gLaptopGate.orders->handInPhoto( "
     "Laptop/florist Order Form.cpp|gLaptopGate.orders->sendFlowers( "
+    "Laptop/WHO.cpp|gLaptopGate.orders->subscribeWho( "
+    "Laptop/FacilityProduction.cpp|gLaptopGate.orders->switchFactories( "
+    "Laptop/MilitiaInterface.cpp|gLaptopGate.orders->dismissMilitia( "
     "Strategic/Game Events.cpp|if( gLaptopGate.mirror )"
     "Strategic/Game Init.cpp|if( gLaptopGate.mirror )"
     "Strategic/Quests.cpp|usFact >= NUM_FACTS || gLaptopGate.mirror"
@@ -9033,7 +9036,7 @@ require_ordered_fragments(coop_map_battle_driver_source
   "constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,"
   "{\"LEFT\", LEFTARROW}, {\"RIGHT\", RIGHTARROW},"
   "{\"UP\", UPARROW}, {\"DOWN\", DNARROW}, {\"PGUP\", PGUP}, {\"PGDN\", PGDN}, {\"T\", 't'}, {\"W\", 'w'},"
-  "{\"M\", 'm'}, {\"Z\", 'z'}, {\"A\", 'a'}, {\"I\", 'i'}};")
+  "{\"M\", 'm'}, {\"Z\", 'z'}, {\"A\", 'a'}, {\"I\", 'i'}, {\"Q\", 'q'}};")
 
 # S4c: stock's notice when a squad comes upon someone nobody has spoken to in
 # the wilderness (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote). The

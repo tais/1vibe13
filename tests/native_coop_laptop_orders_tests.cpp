@@ -50,6 +50,7 @@
 #include "Map Screen Interface Map.h"
 #include "mercs.h"
 #include "mercs Account.h"
+#include "MilitiaInterface.h"
 #include "MessageBoxScreen.h"
 #include "Overhead.h"
 #include "PMC.h"
@@ -109,6 +110,11 @@ void ShutdownWithErrorBox(const CHAR8* message)
 // The pages' own functions, called as their buttons and boxes call them.
 void MercAuthorizePaymentMessageBoxCallBack(UINT8 bExitValue);
 BOOLEAN MercFilesHireMerc(UINT8 ubMercID);
+void SelectLinkRegionCallBack_WHO_Contract(MOUSE_REGION* pRegion, INT32 iReason);
+void FilterProductionData();
+void callbacktoggle(INT32 usId);
+void WriteAlteredProductionData();
+void MilitiaPersonalDataTableFireConfirmationCallback(UINT8 val);
 // Quests.cpp: what the scripts of the campaign remember.
 extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
 extern CPostalService gPostalService;
@@ -202,7 +208,12 @@ struct Fixture
 				"if level == 0 then\n"
 				"SetIntelAndQuestMapDataForSector(13, 3, -1, 8, 'Find somebody', '')\n"
 				"SetIntelAndQuestMapDataForSector(13, 3, -1, 9, 'Gr\\195\\188\\195\\159e', 'W')\n"
-				"end end\n";
+				"end end\n"
+				// A factory with two lines, and a third that some quest still closes.
+				"function GetFactoryLeftoverProgress(x, y, z, facility, line)\n"
+				"if x == 13 and y == 2 and facility == 1 and line < 2 then return GetModderLUAFact(300 + line) - 1 end\n"
+				"return -20 end\n"
+				"function SetFactoryLeftoverProgress(x, y, z, facility, line, left) SetModderLUAFact(300 + line, 1 + left) end\n";
 			CHECK(map.good(), "and the map's");
 			// The third bouquet costs 45. Stock's texts are written one letter up.
 			std::filesystem::create_directories(root / "BINARYDATA");
@@ -375,6 +386,8 @@ void Nonsense(Fixture& fixture)
 	fixture.campaign();
 	for (unsigned kind = 0; kind <= static_cast<unsigned>(CoopLaptopOrder::HandInPhoto); ++kind)
 		CHECK(Run(static_cast<CoopLaptopOrder>(kind), Bytes(700, 0xFF)).outcome == CoopBookOutcome::Invalid, "noise is no order");
+	for (const CoopLaptopOrder kind : {CoopLaptopOrder::SubscribeWho, CoopLaptopOrder::SwitchFactories, CoopLaptopOrder::DismissMilitia})
+		CHECK(Run(kind, Bytes(700, 0xFF)).outcome == CoopBookOutcome::Invalid, "nor in the second chapter");
 	CHECK(LaptopSaveInfo.iCurrentBalance == Money && !Hired(AimMerc) && !Hired(MercMerc) &&
 		GetJa2CampaignEventQueue().empty(), "and changes nothing");
 }
@@ -857,7 +870,8 @@ void WeatherMap()
 void Intel(Fixture& fixture)
 {
 	constexpr std::uint8_t Photo = 203;
-	constexpr UINT16 Hill = 5 * MAP_WORLD_X + 5;
+	// Stock keeps the generals under the sector's number, not under the strategic map's.
+	constexpr UINT16 Hill = SECTOR(5, 5);
 	const auto start = [&](FLOAT intel) {
 		fixture.campaign();
 		gGameExternalOptions.fIntelResource = TRUE;
@@ -937,6 +951,138 @@ void Intel(Fixture& fixture)
 	gubModderLuaData[Photo] = PHOTOFACT_NONE;
 }
 
+// The World Health Organization: its data is paid once, whoever of the players asks.
+void Subscription(Fixture& fixture)
+{
+	fixture.campaign();
+	gGameExternalOptions.fDisease = gGameExternalOptions.fDiseaseStrategic = TRUE;
+	gGameExternalOptions.sDiseaseWHOSubscriptionCost = 2000;
+	const auto now = [](bool subscribed, bool access, std::int32_t money) {
+		return (gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] != FALSE) == subscribed &&
+			(gubFact[FACT_DISEASE_WHODATA_ACCESS] != FALSE) == access && LaptopSaveInfo.iCurrentBalance == money;
+	};
+	CoopWhoOrder order;
+	order.subscribe = true; order.price = 1999;
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Stale && now(false, false, Money),
+		"nobody subscribes for more than they saw");
+	order.price = 2000;
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order, false).outcome == CoopBookOutcome::NotNow && now(false, false, Money),
+		"money waits until the squads are out of the sector");
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Applied && now(true, true, Money - 2000),
+		"the first subscription is paid");
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Applied && now(true, true, Money - 2000),
+		"the other player's wish is fulfilled already");
+	order.subscribe = false;
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Applied && now(false, true, Money - 2000),
+		"and ends when somebody ends it");
+	order.subscribe = true; order.price = 0;
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Applied && now(true, true, Money - 2000),
+		"what was paid is not paid again");
+	gGameExternalOptions.fDiseaseStrategic = FALSE;
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Invalid, "the settings can close the site");
+	gGameExternalOptions.fDisease = FALSE;
+}
+
+constexpr UINT8 FactorySector = SECTOR(13, 2);
+void OpenFactory()
+{
+	gGameExternalOptions.fFactories = TRUE;
+	NUM_FACILITY_TYPES = 2;
+	gFacilityTypes[1].usFacilityFlags = 0;
+	gFacilityTypes[1].ProductionData.assign(3, PRODUCTION_LINE{});
+	gFacilityLocations[FactorySector][1].fFacilityHere = TRUE;
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = FALSE;
+	std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+}
+void CloseFactory()
+{
+	gGameExternalOptions.fFactories = FALSE;
+	gFacilityTypes[1].ProductionData.clear();
+	gFacilityLocations[FactorySector][1].fFacilityHere = FALSE;
+	NUM_FACILITY_TYPES = 0;
+	std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+}
+
+void Factories(Fixture& fixture)
+{
+	fixture.campaign();
+	OpenFactory();
+	// The second line runs and has worked for forty minutes.
+	gubModderLuaData[301] = 41;
+	CoopFactoriesOrder order;
+	order.lines = {{FactorySector, 1, 0, true}, {FactorySector, 1, 1, true}};
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order, false).outcome == CoopBookOutcome::Applied && gubModderLuaData[300] == 1 &&
+		gubModderLuaData[301] == 41, "a line starts, and one that runs keeps what it has made");
+	order.lines = {{FactorySector, 1, 1, false}, {FactorySector, 1, 2, true}};
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Stale && gubModderLuaData[301] == 41,
+		"what the campaign's script does not allow stays off, and nothing else changes");
+	order.lines.pop_back();
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Applied && gubModderLuaData[300] == 1 &&
+		gubModderLuaData[301] == 0, "a line stops");
+	order.lines = {{FactorySector, 1, 3, true}};
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Invalid, "a line that is not there is none");
+	order.lines = {{SECTOR(5, 5), 1, 0, true}};
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Invalid, "nor is a factory");
+	order.lines = {{FactorySector, 1, 0, false}};
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = TRUE;
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Stale && gubModderLuaData[300] == 1,
+		"nobody works for the players in a lost sector");
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = FALSE;
+	gGameExternalOptions.fFactories = FALSE;
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Invalid, "the settings can close them all");
+	CloseFactory();
+}
+
+void OpenRoster()
+{
+	gGameExternalOptions.fIndividualMilitia = TRUE;
+	gIndividualMilitiaVector.clear();
+	for (UINT32 id = 1; id <= 2; ++id)
+	{
+		MILITIA militia;
+		militia.id = id; militia.flagmask = 0;
+		militia.origin = MO_ARULCO; militia.originsector = militia.sector = FactorySector; militia.age = 30;
+		militia.militiarank = GREEN_MILITIA; militia.bodytype = REGMALE; militia.skin = militia.hair = 0;
+		militia.forename = militia.surname = militia.callsign = 0;
+		militia.healthratio = 100.0f; militia.kills = militia.assists = 0; militia.promotionpoints = 0.0f;
+		gIndividualMilitiaVector.push_back(militia);
+	}
+	SectorInfo[FactorySector].ubNumberOfCivsAtLevel[GREEN_MILITIA] = 2;
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = FALSE;
+}
+void CloseRoster()
+{
+	gGameExternalOptions.fIndividualMilitia = FALSE;
+	gIndividualMilitiaVector.clear();
+	SectorInfo[FactorySector].ubNumberOfCivsAtLevel[GREEN_MILITIA] = 0;
+}
+
+void Roster(Fixture& fixture)
+{
+	fixture.campaign();
+	OpenRoster();
+	const auto there = [] { return SectorInfo[FactorySector].ubNumberOfCivsAtLevel[GREEN_MILITIA]; };
+	CoopMilitiaDismissOrder order;
+	order.militia = 2;
+	CHECK(Send(CoopLaptopOrder::DismissMilitia, order, false).outcome == CoopBookOutcome::NotNow && there() == 2,
+		"nobody goes home while a sector is loaded");
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = TRUE;
+	const CoopBookAnswer held = Send(CoopLaptopOrder::DismissMilitia, order);
+	CHECK(Says(held, CoopLaptopRefusal::Other) && !held.text.empty() && there() == 2, "nor through the army");
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = FALSE;
+	CHECK(Send(CoopLaptopOrder::DismissMilitia, order).outcome == CoopBookOutcome::Applied && there() == 1 &&
+		(gIndividualMilitiaVector[1].flagmask & MILITIAFLAG_FIRED) && gIndividualMilitiaVector[1].history.size() == 1 &&
+		!gIndividualMilitiaVector[0].flagmask, "one of them is dismissed, and it is written down");
+	CHECK(Send(CoopLaptopOrder::DismissMilitia, order).outcome == CoopBookOutcome::Stale && there() == 1, "once");
+	order.militia = 3;
+	CHECK(Send(CoopLaptopOrder::DismissMilitia, order).outcome == CoopBookOutcome::Invalid && there() == 1, "nobody has that number");
+	gGameExternalOptions.fIndividualMilitia = FALSE;
+	order.militia = 1;
+	CHECK(Send(CoopLaptopOrder::DismissMilitia, order).outcome == CoopBookOutcome::Invalid && there() == 1,
+		"without the setting the militia have no names");
+	CloseRoster();
+}
+
 void Seen(Fixture& fixture)
 {
 	fixture.campaign();
@@ -980,6 +1126,13 @@ public:
 	bool buyIntelScan(UINT8, bool, INT32, LaptopReply then) override { return ask("scan", then); }
 	bool buyIntelOffer(const LaptopIntelOffer&, LaptopReply then) override { return ask("intel", then); }
 	bool handInPhoto(UINT8, LaptopReply then) override { return ask("photo", then); }
+	bool subscribeWho(bool, INT32, LaptopReply then) override { return ask("subscribe", then); }
+	void switchFactories(const std::vector<LaptopFactorySwitch>& lines) override
+	{
+		orders.push_back(lines.size() == 1 && lines[0].sector == FactorySector && lines[0].facility == 1 && !lines[0].line &&
+			lines[0].on ? "factory" : "other factories");
+	}
+	bool dismissMilitia(UINT32 militia, LaptopReply then) override { return ask(militia == 1 ? "dismiss" : "another", then); }
 	void explain(LaptopAnswer) override { orders.push_back("explain"); }
 
 private:
@@ -1015,6 +1168,8 @@ void NothingHappensOnACopy(Fixture& fixture)
 	CoopAimHireOrder hire;
 	hire.profile = AimMerc; hire.days = 7; hire.price = 600;
 	CHECK(Send(CoopLaptopOrder::HireAim, hire).outcome == CoopBookOutcome::Applied, "someone is on the team");
+	OpenFactory();
+	OpenRoster();
 	Asked asked;
 	gLaptopGate.mirror = true;
 	gLaptopGate.orders = &asked;
@@ -1058,6 +1213,16 @@ void NothingHappensOnACopy(Fixture& fixture)
 	CHECK(guiCurrentLaptopMode == LAPTOP_MODE_MERC && LaptopSaveInfo.sLastHiredMerc.iIdOfMerc == MercMerc &&
 		LaptopSaveInfo.sLastHiredMerc.uiArrivalTime == 5000, "with which stock's pages go on");
 
+	quiet("a subscription", [] { SelectLinkRegionCallBack_WHO_Contract(nullptr, MSYS_CALLBACK_REASON_LBUTTON_UP); }, "subscribe");
+	quiet("a switch of a factory", [] { FilterProductionData(); callbacktoggle(0); }, nullptr);
+	quiet("the page of the factories left", [] { WriteAlteredProductionData(); }, "factory");
+	quiet("a switch turned back", [] { callbacktoggle(0); WriteAlteredProductionData(); }, nullptr);
+	quiet("a dismissal", [] {
+		gusCurrentMilitia = 1;
+		MilitiaPersonalDataTableFireConfirmationCallback(MSG_BOX_RETURN_YES);
+	}, "dismiss");
+	quiet("a dismissal thought over", [] { MilitiaPersonalDataTableFireConfirmationCallback(MSG_BOX_RETURN_NO); }, nullptr);
+
 	// The same comparison watches the installed game's client (full_engine_coop_installed_laptop.py).
 	const auto compare = [&](CoopCampaignSection section) {
 		return CompareLaptopCopy(section, before.sections[static_cast<std::size_t>(section)]);
@@ -1071,6 +1236,8 @@ void NothingHappensOnACopy(Fixture& fixture)
 	++gMercProfiles[MercMerc].bMercStatus;
 	CHECK(compare(CoopCampaignSection::Laptop).campaign && compare(CoopCampaignSection::Profiles).campaign, "and more is seen");
 	gLaptopGate = {};
+	CloseRoster();
+	CloseFactory();
 }
 }
 
@@ -1099,6 +1266,9 @@ int main()
 	Company(fixture);
 	Intel(fixture);
 	WeatherMap();
+	Subscription(fixture);
+	Factories(fixture);
+	Roster(fixture);
 	Seen(fixture);
 	NothingHappensOnACopy(fixture);
 	if (!failures) std::puts("native co-op laptop orders: all right");
