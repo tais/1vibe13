@@ -1101,6 +1101,12 @@ void BeginDeleteAllCallBack( UINT8 bExitValue )
 }
 
 
+MapCharacterPlaces GetMapCharacterPlaces()
+{
+	return { UI_CHARPANEL.Region, UI_CHARPANEL.FacePicture, UI_CHARPANEL.HandItem,
+		UI_CHARPANEL.Button.Up, UI_CHARPANEL.Button.Down, UI_CHARPANEL.Button.Contract };
+}
+
 void InitializeInvPanelCoords()
 {
 	{

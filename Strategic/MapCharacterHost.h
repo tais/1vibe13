@@ -22,4 +22,12 @@ inline UINT32 MapCharacterHostArrival( const TacticalActor& soldier )
 	return gpMapCharacterArrivalHost ? gpMapCharacterArrivalHost( soldier ) : 0;
 }
 
+// Where the panel has its parts, as it was laid out last; only mapscreen.cpp knows (UI_CHARPANEL).
+struct MapCharacterPlaces
+{
+	SGPRectangle Region, Face, HandItem;
+	SGPPoint Previous, Next, Contract;
+};
+MapCharacterPlaces GetMapCharacterPlaces();
+
 #endif

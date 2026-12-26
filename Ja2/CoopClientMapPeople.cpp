@@ -2,6 +2,7 @@
 
 #include "CampaignClockAdapter.h"
 #include "CoopClientBook.h"
+#include "CoopClientMapCharacter.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientStockPanels.h"
 
@@ -57,6 +58,8 @@ struct People
 {
 	bool shown = false;
 	bool laidOut = false;
+	// Whose places the soldiers took: a sector's world brings its own.
+	Ja2SoldierRepository* repository = nullptr;
 	std::vector<TacticalEntityId> placed;
 	std::vector<TacticalEntityId> rows;
 	std::vector<bool> chosen;
@@ -89,9 +92,9 @@ const CoopMapCharacter* More(const People& people, TacticalEntityId merc) noexce
 
 TacticalActor* SoldierOf(TacticalEntityId merc) noexcept
 {
-	auto& repository = GetJa2SoldierRepository();
-	if (!merc.valid() || merc.slot >= repository.capacity()) return nullptr;
-	TacticalActor* const soldier = repository.resolve(merc.slot);
+	Ja2SoldierRepository* const repository = Map().repository;
+	if (!repository || !merc.valid() || merc.slot >= repository->capacity()) return nullptr;
+	TacticalActor* const soldier = repository->resolve(merc.slot);
 	return soldier && soldier->roster().active() && soldier->identity().incarnation() == merc.incarnation ? soldier : nullptr;
 }
 
@@ -254,7 +257,7 @@ void TakeAway(People& people) noexcept
 void PutTeam(People& people, const CoopCampaignTeam& team)
 {
 	TakeAway(people);
-	auto& repository = GetJa2SoldierRepository();
+	Ja2SoldierRepository& repository = *people.repository;
 	for (VEHICLETYPE& vehicle : *people.vehicles)
 	{
 		vehicle = VEHICLETYPE{};
@@ -336,6 +339,7 @@ void Open(People& people)
 	if (people.shown) return;
 	people.vehicles = std::make_unique<std::array<VEHICLETYPE, VehiclePlaces>>();
 	people.shown = true;
+	people.repository = &GetJa2SoldierRepository();
 	people.clock = CaptureJa2CampaignClock();
 	people.vehicleList = std::exchange(pVehicleList, people.vehicles->data());
 	people.vehicleCount = std::exchange(ubNumberOfVehicles, VehiclesTold);
@@ -348,6 +352,8 @@ void Open(People& people)
 void Close(People& people) noexcept
 {
 	if (!people.shown) return;
+	// The panel shows these soldiers and one of their faces.
+	CloseCoopClientMapCharacter();
 	people.shown = false;
 	TakeAway(people);
 	for (std::size_t at = 0; at < MostRows; ++at)
@@ -363,12 +369,14 @@ void Close(People& people) noexcept
 	people.rows.clear();
 	people.chosen.clear();
 	people.row = -1;
+	people.repository = nullptr;
 	BindMapCharacterArrivalHost(nullptr);
 	RestoreJa2CampaignClockSession(people.clock);
 }
 
 bool Show(People& people, const CoopClientMapPeopleView& view)
 {
+	if (people.shown && people.repository != &GetJa2SoldierRepository()) Close(people);
 	const bool opened = !people.shown;
 	Open(people);
 	bool changed = TakeRules(people) || opened;
