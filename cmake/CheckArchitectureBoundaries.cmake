@@ -11110,6 +11110,42 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# The sector inventory on the strategic map (Multiplayer/CoopMapInventory.h). Only what
+# stock's map would show is told, an item is known by the handle it was shown with, and an
+# order that cannot be carried out to the end changes neither the sector nor a merc.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapInventory.cpp" coop_map_inventory_server_source)
+strip_cxx_comments(coop_map_inventory_server_source coop_map_inventory_server_code)
+require_ordered_fragments(coop_map_inventory_server_code
+  "The server must show a sector's items as stock's map does and move them all or not at all"
+  "return IsMapScreenWorldItemVisibleInMapInventory(const_cast<WORLDITEM*>(&item)) != FALSE;"
+  "if (SeenByPlayers((*items)[i])) seen.push_back(&(*items)[i]);"
+  "~Bench() { leave(); }"
+  "for (auto& [merc, before] : mercs_) merc->inventory() = before;"
+  "LBEArray = packs_;"
+  "return view.strategic ? !view.ownedByOther(merc) : view.controls(merc);"
+  "if (!merc || !Obeys(view, id))"
+  "if (!CanPlayerUseSectorInventory(merc))"
+  "if (at == Bench::Nowhere || bench.list()[at].object.usItem != item)"
+  "answer = Gone(handle, item);"
+  "CoopBookAnswer MoveDedicatedCoopMapItem("
+  "if ((fromSector || toSector) && !looking) return Say(CoopBookOutcome::Stale);"
+  "if (!giver || !Obeys(view, wanted.from.merc) || !Accessible(*giver))"
+  "if (!Obeys(view, wanted.to.merc) && there.exists() && (wanted.merge || there.usItem != wanted.item))"
+  "Pockets pockets;"
+  "Bench bench(place, beside);"
+  "if (bench.overflowed()) return NoRoom(item, *beside);"
+  "bench.keep();"
+  "pockets.keep();")
+if(coop_map_inventory_server_code MATCHES "DoMessageBox|DoMapMessageBox|DoScreenIndependantMessageBox")
+  message(FATAL_ERROR "The server's sector inventory must not open one of stock's boxes")
+endif()
+# What stock puts beside a merc goes to the server's own order while one is under way, and
+# is stock's business at any other time.
+file(READ "${SOURCE_ROOT}/Tactical/SectorInventoryHost.h" sector_inventory_host_source)
+require_ordered_fragments(sector_inventory_host_source
+  "Stock's own way of putting things down must stay as it is when nobody hosts it"
+  "inline SectorInventoryHost gSectorInventoryHost = nullptr;"
+  "return gSectorInventoryHost && gSectorInventoryHost(object);")
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)

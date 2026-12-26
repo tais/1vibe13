@@ -121,6 +121,7 @@
 #include "DedicatedServerOptions.h"
 #include "HandItemUse.h"
 #include "BattleEventObserver.h"
+#include "SectorInventoryHost.h"
 
 #include <algorithm>
 #include <cstring>
@@ -3802,6 +3803,9 @@ OBJECTTYPE* InternalAddItemToPool( INT32 *psGridNo, OBJECTTYPE *pObject, INT8 bV
 	BOOLEAN			fForceOnGround = FALSE;
 	BOOLEAN			fObjectInOpenable = FALSE;
 	INT8		bTerrainID;
+
+	if (pObject->exists() && TakenForSectorInventory(*pObject))
+		return( pObject );
 
 	// ATE: Check if the gridno is OK	
 	if (TileIsOutOfBounds((*psGridNo)))

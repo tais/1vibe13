@@ -67,6 +67,7 @@
 #include "CampaignGunCommentPolicy.h"
 #include "GameContext.h"
 #include "Ja25_Tactical.h"
+#include "SectorInventoryHost.h"
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
@@ -7360,6 +7361,9 @@ BOOLEAN AutoPlaceObjectToWorld(TacticalActor * pSoldier, OBJECTTYPE * pObj, INT8
 {
 	if(pObj->exists() == false)
 		return FALSE;
+
+	if (TakenForSectorInventory(*pObj))
+		return TRUE;
 
 	// silversurfer: Bad idea. Our pSoldier always has sGridNo set but it could be from a previous sector so the tile is completely irrelevant if the sector isn't the current merc sector.
 	// The same applies to bLevel. So before we assign anything we need to check if the merc sector is loaded.

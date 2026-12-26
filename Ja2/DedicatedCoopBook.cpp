@@ -18,6 +18,8 @@
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
 #include <Multiplayer/CoopMapBoxes.h>
+#include "DedicatedCoopMapInventory.h"
+#include <Multiplayer/CoopMapInventory.h>
 
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
@@ -42,6 +44,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
+		{CoopSession::CoopBookChapter::MapInventory, 250, &WriteDedicatedCoopMapInventory},
 	};
 	return rows;
 }
@@ -76,6 +79,17 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopMapInventoryOrder::Open, &OpenDedicatedCoopSectorPool},
+		{CoopSession::CoopMapInventoryOrder::Move, &MoveDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Discard, &DiscardDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Sell, &SellDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Convert, &ConvertDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Tidy, &TidyDedicatedCoopSectorPool},
+		{CoopSession::CoopMapInventoryOrder::Mark, &MarkDedicatedCoopPoolItem},
+		{CoopSession::CoopMapInventoryOrder::Hands, &UseDedicatedCoopHandsKey},
+		{CoopSession::CoopMapInventoryOrder::Unload, &UnloadDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::All, &MoveAllDedicatedCoopMapItems},
+		{CoopSession::CoopMapInventoryOrder::Apply, &ApplyDedicatedCoopMapItem},
 	};
 	return rows;
 }
