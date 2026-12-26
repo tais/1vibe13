@@ -7468,8 +7468,7 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "const bool leaveKey = (key == 'x' || key == 'X') &&"
   "const bool returnKey = key == 'm';"
   "if (key == StockCentreKey)"
-  "case SPACE:"
-  "(void)Controller.selectNext(view);"
+  "if (HandleCoopClientMercKey(event, MercPickView(presentation))) continue;"
   "case ESC:"
   "(void)Submit(Controller.stop(view), view);"
   "if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, GridUnderMouse(), direction))"
@@ -12514,7 +12513,7 @@ require_ordered_fragments(coop_stock_wheel_screen_source
   "if (event.usEvent == MOUSE_WHEEL_UP || event.usEvent == MOUSE_WHEEL_DOWN)"
   "WheelOnLockedShot(presentation, up, (event.usKeyState & ALT_DOWN) != 0);"
   "if (actor != nullptr && CoopClientSteppedStance(actor->stance, !up, stance))"
-  "if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))")
+  "StepCoopClientMerc(MercPickView(presentation), !up);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_wheel_controller_source)
 require_ordered_fragments(coop_stock_wheel_controller_source
   "The wheel must step aim one level within the shot, without wrapping"
@@ -12809,6 +12808,14 @@ foreach(coop_stock_panels_forbidden IN ITEMS
 endforeach()
 # From merc to merc only this player's selection, the circles and the camera move.
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMercPicks.cpp" coop_merc_picks_source)
+require_ordered_fragments(coop_merc_picks_source
+  "Stock's keys from merc to merc must select, and leave the view where it is"
+  "if (!hands.select || !hands.select(merc)) return false;"
+  "HoldFullEngineCoopClientPresentationCamera(merc);"
+  "if (key == SPACE)"
+  "if (key >= F1 && key <= F10 && !alt && !ctrl)"
+  "if (key >= '0' && key <= '9' && !alt && !ctrl)"
+  "TOPTION_SPACE_SELECTS_NEXT_SQUAD")
 foreach(coop_merc_picks_forbidden IN ITEMS
     "GetFullEngineCoopClientRuntime(" "sendIntent(" "SendCoopClientBookOrder(" "GetJa2SoldierRepository(" "gusSelectedSoldier"
     "InternalSelectSoldier(" "gTacticalStatus" "DequeueEvent(" "#include \"Text.h\"")
@@ -14770,15 +14777,13 @@ foreach(dedicated_live_client_relative_move_allocation IN ITEMS
 endforeach()
 foreach(dedicated_live_client_direct_input_contract IN ITEMS
     "case ']'"
-    "Controller.selectNext(view)"
     "case '['"
-    "Controller.selectPrevious(view)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, -1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, 1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, 1)"
-    "case SPACE:"
-    "(void)Controller.selectNext(view);")
+    "HandleCoopClientMercKey(event, MercPickView(presentation))"
+    "StepCoopClientMerc(MercPickView(presentation), !up)")
   string(FIND "${dedicated_live_client_screen_source}"
     "${dedicated_live_client_direct_input_contract}"
     dedicated_live_client_direct_input_contract_position)

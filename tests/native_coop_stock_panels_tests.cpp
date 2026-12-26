@@ -54,6 +54,7 @@
 #include "timer.h"
 #include "video.h"
 #include "vobject.h"
+#include "vobject_blitters.h"
 #include "vsurface.h"
 #include "Weapons.h"
 #include "worlddef.h"
@@ -282,6 +283,9 @@ bool Start()
 	NEED(InitializeBackgroundRects());
 	NEED(InitializeGameVideoObjects());
 	NEED(InitializeTacticalInterface());
+	// The game sets it with the z-buffer of the battle; without it every clipped picture falls away.
+	SGPRect whole{0, 0, SCREEN_WIDTH, SCREEN_HEIGHT};
+	SetClippingRect(&whole);
 	return true;
 #undef NEED
 }
@@ -331,6 +335,7 @@ void MakeItems()
 	Weapon[SW38].ubMagSize = 6;
 	Weapon[SW38].usRange = 150;
 	Weapon[SW38].ubImpact = 20;
+	Weapon[SW38].ubShotsPerBurst = 3;
 	APBPConstants[DEFAULT_APS] = 100;
 	APBPConstants[DEFAULT_AIMSKILL] = 80;
 	APBPConstants[AP_MAXIMUM] = 100;
@@ -640,6 +645,12 @@ void MercPanel(INT32 grid)
 		Click((arrow.left + arrow.right) / 2, (arrow.top + arrow.bottom) / 2).target == Id(1), "and an arrow where it leads");
 	CoopClientPanelButton button;
 	CHECK(CoopClientStockPanelButton(Action::StanceUp, button) && !button.enabled, "nobody stands up who stands");
+	Weapon[SW38].ubShotsPerBurst = 0;
+	++View.revision;
+	CHECK(Frame() && CoopClientStockPanelButton(Action::FireMode, button) && !button.enabled, "a revolver has one way to fire");
+	Weapon[SW38].ubShotsPerBurst = 3;
+	++View.revision;
+	CHECK(Frame() && CoopClientStockPanelButton(Action::FireMode, button) && button.enabled, "a gun with a burst has more");
 	const MOUSE_REGION& hand = gSMInvRegion[HANDPOS];
 	CHECK(Click((hand.RegionTopLeftX + hand.RegionBottomRightX) / 2, (hand.RegionTopLeftY + hand.RegionBottomRightY) / 2).action == Action::None &&
 		GetJa2SoldierRepository().resolve(0)->inventory()[HANDPOS].exists() && !gpItemPointer, "stock takes nothing out of a slot");
