@@ -264,6 +264,13 @@ target_include_directories(coop_battle_menus_tests PRIVATE
 target_compile_features(coop_battle_menus_tests PRIVATE cxx_std_17)
 add_test(NAME coop_battle_menus COMMAND coop_battle_menus_tests)
 
+add_executable(coop_shop_tests coop_shop_tests.cpp)
+target_include_directories(coop_shop_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_shop_tests PRIVATE cxx_std_17)
+add_test(NAME coop_shop COMMAND coop_shop_tests)
+
 add_executable(coop_map_boxes_tests coop_map_boxes_tests.cpp)
 target_include_directories(coop_map_boxes_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

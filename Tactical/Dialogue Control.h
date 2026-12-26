@@ -314,6 +314,9 @@ void EmptyDialogueQueue( );
 // operation queued on top of what somebody else still has to say.
 UINT32 DialogueQueueLength( );
 void KeepDialogueQueueHead( UINT32 kept );
+// Forgets every waiting line and event of one place where people talk (DIALOGUE_..._UI):
+// that place is gone, and with it the face that would have said them.
+void DropDialogueForUI( UINT8 ubUIHandlerID );
 // The same, but of the rest the words stay: orders to the screen go, and no line holds the clock.
 void KeepDialogueQueueWords( UINT32 kept );
 void HandleDialogue( );

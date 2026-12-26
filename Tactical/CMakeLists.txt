@@ -74,6 +74,7 @@ set(TacticalSrc
 "${CMAKE_CURRENT_SOURCE_DIR}/Render Palette Effects.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Rotting Corpses.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/ShopKeeper Interface.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/ShopTable.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Simulation Commands.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/SkillCheck.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/SkillMenu.cpp"

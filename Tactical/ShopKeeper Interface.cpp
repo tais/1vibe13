@@ -6,6 +6,7 @@
 #include "TacticalWorldAdapter.h"
 #include "types.h"
 	#include "ShopKeeper Interface.h"
+	#include "ShopHost.h"
 	#include "Utilities.h"
 	#include "Game Clock.h"
 	#include "Render Dirty.h"
@@ -659,11 +660,15 @@ UINT32	ShopKeeperScreenHandle()
 
 	if( gfSKIScreenEntry )
 	{
-		PauseGame();
+		// The co-op client only looks at the shop: its game goes on.
+		if( !ShopScreenHosted( ) )
+			PauseGame();
 
 		if( !EnterShopKeeperInterface() )
 		{
 			gfSKIScreenExit = TRUE;
+			if( ShopScreenHosted( ) )
+				return( SHOPKEEPER_SCREEN );
 			EnterTacticalScreen( );
 			//ADB if we fail, unpause the game
 			UnPauseGame();
@@ -686,10 +691,12 @@ UINT32	ShopKeeperScreenHandle()
 
 	RestoreBackgroundRects();
 
-	GetShopKeeperInterfaceUserInput();
+	// The co-op client reads the keys and watches the pockets itself.
+	if ( !ShopScreenHosted( ) )
+		GetShopKeeperInterfaceUserInput();
 	
 	// Check for any newly added items...
-	if ( GetSMCurrentMerc()->inventory().checkForNewItems() )
+	if ( !ShopScreenHosted( ) && GetSMCurrentMerc()->inventory().checkForNewItems() )
 	{
 		// Startup any newly added items....
 		CheckForAnyNewlyAddedItems( GetSMCurrentMerc() );
@@ -733,6 +740,8 @@ UINT32	ShopKeeperScreenHandle()
 		ExitShopKeeperInterface();
 		gfSKIScreenExit = FALSE;
 		gfSKIScreenEntry = TRUE;
+		if( ShopScreenHosted( ) )
+			return( SHOPKEEPER_SCREEN );
 		EnterTacticalScreen( );
 		UnPauseGame();
 	}
@@ -775,7 +784,8 @@ BOOLEAN EnterShopKeeperInterface()
 	else
 		pShopkeeper = FindSoldierByProfileID( armsDealerInfo[gbSelectedArmsDealerID].ubShopKeeperID, FALSE );
 
-	if (PythSpacesAway( pSoldier->position().gridNo(), pShopkeeper->position().gridNo() ) > NPC_TALK_RADIUS )
+	// On a co-op client the server has seen to who stands where.
+	if ( !ShopScreenHosted( ) && PythSpacesAway( pSoldier->position().gridNo(), pShopkeeper->position().gridNo() ) > NPC_TALK_RADIUS )
 	{
 		//so now we know we are too far away to trade, so instead of just quitting,
 		//either post a message or run to the guy like HandleTalkInit does
@@ -826,7 +836,7 @@ BOOLEAN EnterShopKeeperInterface()
 	}
 
 	// make sure current merc is close enough and eligible to talk to the shopkeeper.
-	AssertMsg(
+	AssertMsg( ShopScreenHosted( ) ||
 		CanMercInteractWithSelectedShopkeeper(
 			GetJa2SoldierRepository().resolve(gusSelectedSoldier.i)),
 		"Selected merc can't interact with shopkeeper.  Send save AM-1");
@@ -871,9 +881,13 @@ BOOLEAN EnterShopKeeperInterface()
 	Assert( gpTempDealersInventory.empty() == true );
 
 	//Reinitialize the team panel to be the SM panel
+	// (the co-op client looks after its panels itself)
+	if ( !ShopScreenHosted( ) )
+	{
 	SetCurrentInterfacePanel( SM_PANEL );
 	SetCurrentTacticalPanelCurrentMerc( gusSelectedSoldier );
 	SetSMPanelCurrentMerc( gusSelectedSoldier );
+	}
 	
 	// load the Main trade screen background image
 	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
@@ -893,7 +907,9 @@ BOOLEAN EnterShopKeeperInterface()
 	{
 		pSoldier = GetJa2SoldierRepository().resolve(ubCnt.i);
 
-		if( pSoldier->roster().active() && ( pSoldier->identity().profile() != NO_PROFILE ) &&
+		// not everybody is known to a co-op client
+		if( pSoldier && pSoldier->roster().active() && ( pSoldier->identity().profile() != NO_PROFILE ) &&
+			gubNumberMercsInArray < CODE_MAXIMUM_NUMBER_OF_PLAYER_SLOTS &&
 			!(pSoldier->status().flags() & SOLDIER_VEHICLE ) && !AM_A_ROBOT( pSoldier ) )
 		{
 			// remember whose face is in this slot
@@ -969,7 +985,7 @@ BOOLEAN EnterShopKeeperInterface()
 		PlayersOfferArea[x].initialize();
 	}
 
-	if( armsDealerInfo[ gbSelectedArmsDealerID ].ubTypeOfArmsDealer == ARMS_DEALER_REPAIRS )
+	if( armsDealerInfo[ gbSelectedArmsDealerID ].ubTypeOfArmsDealer == ARMS_DEALER_REPAIRS && !ShopScreenHosted( ) )
 	{
 		HandlePossibleRepairDelays();
 	}
@@ -1173,7 +1189,7 @@ BOOLEAN ExitShopKeeperInterface()
 	//CheckForValidQuotesWhenLeavingDealer( gTalkPanel.ubCharNum );
 
 	//if the laptop was just fixed
-	if( UsesUnfinishedBusinessDealerRoster() &&
+	if( !ShopScreenHosted( ) && UsesUnfinishedBusinessDealerRoster() &&
 		gubQuest[ QUEST_FIX_LAPTOP ] == QUESTDONE &&
 		!( gJa25SaveStruct.uiJa25GeneralFlags & JA_GF__PLAYER_SAID_LAPTOP_FIXED_QUOTE ) )
 	{		
@@ -1226,6 +1242,9 @@ void HandleShopKeeperInterface()
 		fInterfacePanelDirty = DIRTYLEVEL2;
 	}
 
+	// The co-op client draws the merc's panel itself, and the server counts the money.
+	if ( !ShopScreenHosted( ) )
+	{
 	RenderTacticalInterface( );
 
 	if ( InItemStackPopup( ) )
@@ -1239,6 +1258,7 @@ void HandleShopKeeperInterface()
 	// Render view window
 	fInterfacePanelDirty = DIRTYLEVEL2;
 	RenderRadarScreen( );
+	}
 
 	if( fInterfacePanelDirty == DIRTYLEVEL2 )
 	{
@@ -1479,7 +1499,11 @@ BOOLEAN RenderShopKeeperInterface()
 		TacticalActor* pSoldier =
 			GetJa2SoldierRepository().resolve(gusIDOfCivTrader.i);
 
-		if ( pSoldier )
+		// The picture of the pose may not be in memory for somebody this program only looks at.
+		const UINT16 usAnimSurface = pSoldier ? GetSoldierAnimationSurface( pSoldier, pSoldier->animationPlayback().state() ) : INVALID_ANIMATION_SURFACE;
+		HVOBJECT hVObject = usAnimSurface < NUMANIMATIONSURFACETYPES ? gAnimSurfaceDatabase[usAnimSurface].hVideoObject : NULL;
+
+		if ( hVObject != NULL && pSoldier->animationPlayback().frame() < hVObject->usNumberOfObjects )
 		{
 			UINT32								uiPitch;
 
@@ -1488,9 +1512,6 @@ BOOLEAN RenderShopKeeperInterface()
 
 			if ( pBuffer != NULL )
 			{
-				UINT16 usAnimSurface = GetSoldierAnimationSurface( pSoldier, pSoldier->animationPlayback().state() );
-
-				HVOBJECT hVObject = gAnimSurfaceDatabase[usAnimSurface].hVideoObject;
 
 				ETRLEObject* pTrav = &(hVObject->pETRLEObject[pSoldier->animationPlayback().frame()]);
 
@@ -1556,14 +1577,17 @@ BOOLEAN RenderShopKeeperInterface()
 	DisplayWrappedString( SKI_PLAYERS_CURRENT_BALANCE_X, SKI_PLAYERS_CURRENT_BALANCE_Y, SKI_PLAYERS_CURRENT_BALANCE_WIDTH, 2, SKI_LABEL_FONT, SKI_TITLE_COLOR, SkiMessageBoxText[ SKI_PLAYERS_CURRENT_BALANCE ], FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED );
 
 	//Display the players current balance value
-	if ( armsDealerInfo[gbSelectedArmsDealerID].uiFlags & ARMS_DEALER_DEALWITHINTEL )
+	const BOOLEAN fPaysWithIntel = ( armsDealerInfo[gbSelectedArmsDealerID].uiFlags & ARMS_DEALER_DEALWITHINTEL ) ? TRUE : FALSE;
+	const INT32 iPlayersMoney = ( ShopScreenHosted( ) && gpShopScreenHost->money ) ? gpShopScreenHost->money( fPaysWithIntel ) :
+		fPaysWithIntel ? (INT32)(GetIntel()) : LaptopSaveInfo.iCurrentBalance;
+	if ( fPaysWithIntel )
 	{
-		swprintf( zMoney, L"%s", FormatMoney((int)(GetIntel()) ).data());
+		swprintf( zMoney, L"%s", FormatMoney( iPlayersMoney ).data());
 		swprintf( zTemp2, L"%s Intel", zMoney );
 	}
 	else
 	{
-		swprintf( zMoney, L"%s", FormatMoney(LaptopSaveInfo.iCurrentBalance ).data());
+		swprintf( zMoney, L"%s", FormatMoney( iPlayersMoney ).data());
 		swprintf( zTemp2, L"%s", zMoney );
 	}
 
@@ -1804,6 +1828,9 @@ void BtnSKI_TransactionButtonCallback(GUI_BUTTON *btn,INT32 reason)
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
 		InvalidateRegion(btn->Area.RegionTopLeftX, btn->Area.RegionTopLeftY, btn->Area.RegionBottomRightX, btn->Area.RegionBottomRightY);
 
+		if ( ShopScreenHostTakes( ShopScreenPart::Transaction ) )
+			return;
+
 		// if not already doing it (multiple clicks can be queued up while shopkeeper is still talking)
 		if ( !gfPerformTransactionInProgress )
 		{
@@ -1826,7 +1853,8 @@ void BtnSKI_DoneButtonCallback(GUI_BUTTON *btn,INT32 reason)
 	if(reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
-		ExitSKIRequested();
+		if ( !ShopScreenHostTakes( ShopScreenPart::Leave ) )
+			ExitSKIRequested();
 	}
 
 	InvalidateRegion(btn->Area.RegionTopLeftX, btn->Area.RegionTopLeftY, btn->Area.RegionBottomRightX, btn->Area.RegionBottomRightY);
@@ -1993,6 +2021,9 @@ void SelectDealersInventoryRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason 
 		//if there are any items still there
 		if( gpTempDealersInventory[ ubSelectedInvSlot ].ItemObject.exists() == true )
 		{
+			if ( ShopScreenHostTakes( ShopScreenPart::Goods, ubSelectedInvSlot ) )
+				return;
+
 			//If the item type has not already been placed
 			if( !( gpTempDealersInventory[ ubSelectedInvSlot ].uiFlags & ARMS_INV_ITEM_SELECTED ) )
 			{
@@ -2080,6 +2111,9 @@ void SelectDealersInventoryRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason 
 		//if the item has been seleceted
 		if( gpTempDealersInventory[ ubSelectedInvSlot ].uiFlags & ARMS_INV_ITEM_SELECTED )
 		{
+			if ( ShopScreenHostTakes( ShopScreenPart::Goods, ubSelectedInvSlot, TRUE ) )
+				return;
+
 			//Check to see it there is more then 1 item in the location
 			if( ArmsDealerOfferArea[ gpTempDealersInventory[ ubSelectedInvSlot ].bSlotIdInOtherLocation ].ItemObject.exists() == true )
 			{
@@ -2210,6 +2244,9 @@ void SelectDealersOfferSlotsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 			//if the dealer repairs
 			if( armsDealerInfo[ gbSelectedArmsDealerID ].ubTypeOfArmsDealer == ARMS_DEALER_REPAIRS )
 			{
+				if ( ShopScreenHostTakes( ShopScreenPart::DealersOffer, ubSelectedInvSlot, TRUE ) )
+					return;
+
 				// return item to player
 				RemoveRepairItemFromDealersOfferArea( ubSelectedInvSlot );
 			}
@@ -2235,6 +2272,10 @@ void SelectDealersOfferSlotsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 			// the
 			return;
 */
+		if ( ( ArmsDealerOfferArea[ ubSelectedInvSlot ].fActive || gMoveingItem.sItemIndex > 0 ) &&
+			ShopScreenHostTakes( ShopScreenPart::DealersOffer, ubSelectedInvSlot ) )
+			return;
+
 		//if there is something here
 		if( ArmsDealerOfferArea[ ubSelectedInvSlot ].fActive )
 		{
@@ -2327,6 +2368,10 @@ void SelectPlayersOfferSlotsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 	}
 	else if( iReason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
+		if ( ( PlayersOfferArea[ ubSelectedInvSlot ].fActive || gMoveingItem.sItemIndex > 0 ) &&
+			ShopScreenHostTakes( ShopScreenPart::PlayersOffer, ubSelectedInvSlot ) )
+			return;
+
 		//if the cursor has no item in it
 		if( gMoveingItem.sItemIndex == 0 )
 		{
@@ -2406,6 +2451,9 @@ void SelectPlayersOfferSlotsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 		//if the box is active
 		if( PlayersOfferArea[ ubSelectedInvSlot ].fActive )
 		{
+			if ( ShopScreenHostTakes( ShopScreenPart::PlayersOffer, ubSelectedInvSlot, TRUE ) )
+				return;
+
 			RemoveItemFromPlayersOfferArea( ubSelectedInvSlot );
 /*
 item description
@@ -2439,6 +2487,10 @@ void SelectSkiInventoryMovementAreaRegionCallBack(MOUSE_REGION * pRegion, INT32 
 
 void EnterShopKeeperInterfaceScreen( UINT8	ubArmsDealer )
 {
+	// The co-op server keeps the shop without a screen.
+	if ( ShopTableHostOpens( GetArmsDealerIDFromMercID( ubArmsDealer ), NOBODY.i ) )
+		return;
+
 	gusIDOfCivTrader = NOBODY;
 
 	//Get Dealer ID from from merc Id
@@ -2458,6 +2510,9 @@ void EnterShopKeeperInterfaceScreen( UINT8	ubArmsDealer )
 // Flugente: set up shopkeeper with a non-NPC
 void EnterShopKeeperInterfaceScreen_NonNPC( INT8 ubArmsDealerID, SoldierID aMercID )
 {
+	if ( ShopTableHostOpens( ubArmsDealerID, aMercID.i ) )
+		return;
+
 	gusIDOfCivTrader = aMercID;
 
 	//Get Dealer ID from from merc Id
@@ -2483,6 +2538,15 @@ void EnterShopKeeperInterfaceScreen_NonNPC( INT8 ubArmsDealerID, SoldierID aMerc
 
 void InitializeShopKeeper( BOOLEAN fResetPage )
 {
+	if ( ShopScreenHosted( ) )
+	{
+		// what the server has for this customer
+		gpTempDealersInventory.clear();
+		if ( gpShopScreenHost->fill )
+			gpShopScreenHost->fill( );
+	}
+	else
+	{
 	// update time player last dealt with him
 	gArmsDealerStatus[ gbSelectedArmsDealerID ].uiTimePlayerLastInSKI = GetWorldTotalMin();
 	
@@ -2493,6 +2557,15 @@ void InitializeShopKeeper( BOOLEAN fResetPage )
 	//Get the number of distinct items in the inventory
 	//Create the shopkeeper's temp inventory
 	DetermineArmsDealersSellingInventory( );
+	}
+
+	if ( ShopTableOnly( ) )
+	{
+		// Pages are the client's: the server counts the slots from the first one on.
+		gSelectArmsDealerInfo.ubCurrentPage = 1;
+		gSelectArmsDealerInfo.ubFirstItemIndexOnPage = 0;
+		return;
+	}
 
 	gSelectArmsDealerInfo.ubNumberOfPages = (UINT8)(gpTempDealersInventory.size( ) / (SKI_TRADER_INVENTORY_BOXES_PER_ROW * SKI_TRADER_INVENTORY_BOXES_PER_COL));
 	if( gpTempDealersInventory.size() % 15 != 0 )
@@ -2754,6 +2827,9 @@ UINT32 DisplayInvSlot( UINT16 ubSlotNum, UINT16 usItemIndex, UINT16 usPosX, UINT
 			else
 			{
 				// show the UNIT price, not the total value of all if stacked
+				if ( ShopScreenHosted( ) )
+					uiItemCost = gpTempDealersInventory[ ubSlotNum ].uiItemPrice;
+				else
 				uiItemCost = CalcShopKeeperItemPrice( DEALER_SELLING, TRUE, usItemIndex, armsDealerInfo[ gbSelectedArmsDealerID ].dSellModifier, pItemObject );
 			}
 		}
@@ -2783,8 +2859,10 @@ UINT32 DisplayInvSlot( UINT16 ubSlotNum, UINT16 usItemIndex, UINT16 usPosX, UINT
 			fDisplayMercFace = TRUE;
 			ubMercID = ArmsDealerOfferArea[ ubSlotNum ].ubIdOfMercWhoOwnsTheItem;
 
-			uiItemCost = CalculateObjectItemRepairCost( gbSelectedArmsDealerID, pItemObject );
+			uiItemCost = ShopScreenHosted( ) ? ArmsDealerOfferArea[ ubSlotNum ].uiItemPrice : CalculateObjectItemRepairCost( gbSelectedArmsDealerID, pItemObject );
 		}
+		else if ( ShopScreenHosted( ) )
+			uiItemCost = ArmsDealerOfferArea[ ubSlotNum ].uiItemPrice;
 		else
 			uiItemCost = CalcShopKeeperItemPrice( DEALER_SELLING, FALSE, usItemIndex, armsDealerInfo[ gbSelectedArmsDealerID ].dSellModifier, pItemObject );
 	}
@@ -3534,6 +3612,10 @@ void SetSkiRegionHelpText( INVENTORY_IN_SLOT *pInv, MOUSE_REGION *pRegion, UINT8
 
 	Assert( pRegion );
 
+	// nobody points at anything there
+	if ( ShopTableOnly( ) )
+		return;
+
 	BuildItemHelpTextString( zHelpText, pInv, ubScreenArea );
 
 	SetRegionFastHelpText( pRegion, zHelpText );
@@ -3546,6 +3628,9 @@ void SetSkiFaceRegionHelpText( INVENTORY_IN_SLOT *pInv, MOUSE_REGION *pRegion, U
 	CHAR16 zHelpText[ 512 ];
 
 	Assert( pRegion );
+
+	if ( ShopTableOnly( ) )
+		return;
 
 	//if the item isn't NULL, and is owned by a merc
 	if( ( pInv != NULL ) && ( pInv->ubIdOfMercWhoOwnsTheItem != NO_PROFILE ) )
@@ -3655,8 +3740,12 @@ void DisplayPlayersOfferArea()
 	{
 		if( PlayersOfferArea[ sCnt ].fActive )
 		{
+			if( ShopScreenHosted( ) )
+			{
+				// amounts and prices come from the server
+			}
 			//if the item is money
-			if( Item[ PlayersOfferArea[ sCnt ].sItemIndex ].usItemClass == IC_MONEY )
+			else if( Item[ PlayersOfferArea[ sCnt ].sItemIndex ].usItemClass == IC_MONEY )
 			{
 				//get an updated status from the amount in the pocket
 				if( PlayersOfferArea[ sCnt ].bSlotIdInOtherLocation != -1 && PlayersOfferArea[ sCnt ].ubIdOfMercWhoOwnsTheItem != NO_PROFILE )
@@ -3790,8 +3879,10 @@ UINT32 CalculateTotalArmsDealerCost()
 	{
 		if( ArmsDealerOfferArea[ uiCnt ].fActive )
 		{
+			if( ShopScreenHosted( ) )
+				uiTotal += ArmsDealerOfferArea[ uiCnt ].uiItemPrice;
 			//if the dealer repairs
-			if( armsDealerInfo[ gbSelectedArmsDealerID ].ubTypeOfArmsDealer == ARMS_DEALER_REPAIRS )
+			else if( armsDealerInfo[ gbSelectedArmsDealerID ].ubTypeOfArmsDealer == ARMS_DEALER_REPAIRS )
 				uiTotal += CalculateObjectItemRepairCost( gbSelectedArmsDealerID, &( ArmsDealerOfferArea[ uiCnt ].ItemObject ) );
 			else
 				uiTotal += CalcShopKeeperItemPrice( DEALER_SELLING, FALSE, ArmsDealerOfferArea[ uiCnt ].sItemIndex, armsDealerInfo[ gbSelectedArmsDealerID ].dSellModifier, &ArmsDealerOfferArea[uiCnt].ItemObject );
@@ -3867,6 +3958,13 @@ void PerformTransaction( UINT32 uiMoneyFromPlayersAccount )
 			//if there is NOT enough room in the players offer area
 			if( CountNumberOfItemsInTheArmsDealersOfferArea( ) > iAvailablePlayerOfferSlots )
 			{
+				if ( ShopTableOnly( ) )
+				{
+					// the co-op server passes the notice on
+					gfDisplayNoRoomMsg = TRUE;
+					return;
+				}
+
 				// tell player there's not enough room in the player's offer area
 				DoSkiMessageBox( MSG_BOX_BASIC_STYLE, SKI_Text[ SKI_TEXT_NO_MORE_ROOM_IN_PLAYER_OFFER_AREA ], SHOPKEEPER_SCREEN, MSG_BOX_FLAG_OK, NULL );
 
@@ -3880,6 +3978,25 @@ void PerformTransaction( UINT32 uiMoneyFromPlayersAccount )
 			INT32 balance = LaptopSaveInfo.iCurrentBalance;
 			if ( armsDealerInfo[gbSelectedArmsDealerID].uiFlags & ARMS_DEALER_DEALWITHINTEL )
 				balance = (INT32)GetIntel();
+
+			if ( ShopTableOnly( ) )
+			{
+				// The co-op server puts the same question to the player, without a box of its own.
+				const BOOLEAN fIntel = ( armsDealerInfo[gbSelectedArmsDealerID].uiFlags & ARMS_DEALER_DEALWITHINTEL ) ? TRUE : FALSE;
+				const INT64 iMissing = (INT64)uiArmsDealersItemsCost - uiPlayersTotalMoneyValue;
+
+				gfResetShopKeepIdleQuote = TRUE;
+				// until the answer calls us again or frees this flag
+				gfPerformTransactionInProgress = TRUE;
+
+				if ( iMissing > balance )
+					ShopTableHostAsks( ShopTableQuestion::TooPoor, (UINT32)( iMissing - balance ) );
+				else if ( fIntel )
+					ShopTableHostAsks( uiPlayersTotalMoneyValue ? ShopTableQuestion::TopUpIntel : ShopTableQuestion::PayIntel, (UINT32)iMissing );
+				else
+					ShopTableHostAsks( uiPlayersTotalMoneyValue ? ShopTableQuestion::TopUpDifference : ShopTableQuestion::PayFromAccount, (UINT32)iMissing );
+				return;
+			}
 
 			//if the player doesn't have enough money in his account to pay the rest
 			if( uiArmsDealersItemsCost > uiPlayersTotalMoneyValue + balance )
@@ -4479,6 +4596,13 @@ void BeginSkiItemPointer( UINT8 ubSource, INT16 bSlotNum, BOOLEAN fOfferToDealer
 			break;
 	}
 
+	// The co-op server has no cursor: what is in hand is in gMoveingItem.
+	if ( ShopTableOnly( ) )
+	{
+		gfResetShopKeepIdleQuote = TRUE;
+		return;
+	}
+
 	// if we have something in hand
 	if ( gpItemPointer != NULL )
 	{
@@ -4521,6 +4645,18 @@ void RestrictSkiMouseCursor()
 void SetSkiCursor( UINT16	usCursor )
 {
 	int	ubCnt;
+
+	// The co-op server has no cursor, only what is in hand.
+	if ( ShopTableOnly( ) )
+	{
+		if( usCursor != EXTERN_CURSOR )
+		{
+			gMoveingItem.initialize();
+			gpItemPointer = NULL;
+			ClearItemPointerSoldier();
+		}
+		return;
+	}
 
 	//if we are setting up an item as a cursor
 	if( usCursor == EXTERN_CURSOR )
@@ -4734,6 +4870,10 @@ void DisplayTalkingArmsDealer()
 	if ( giShopKeeperFaceIndex > -1 )
 		gFacesData[ giShopKeeperFaceIndex ].fDisabled = FALSE;
 
+	// The co-op client plays what the server says, and says itself whether they talk.
+	if ( ShopScreenHosted( ) )
+		return;
+
 	HandleDialogue();
 
 	//Gets handled when we render the tactical interface
@@ -4772,6 +4912,10 @@ void HandleShopKeeperDialog( UINT8 ubInit )
 	static	UINT32	uiLastTimeSpoke = 0;
 	static	INT8		bSpeech = -1;
 	
+	// On a co-op client the server speaks for the dealer.
+	if ( ShopScreenHosted( ) )
+		return;
+
 	if( ubInit >= 1 )
 	{
 		uiLastTime = GetJA2Clock();
@@ -4822,8 +4966,8 @@ void HandleShopKeeperDialog( UINT8 ubInit )
 	//if the player has requested to leave
 	else if( gfUserHasRequestedToLeave && ( giShopKeepDialogueEventinProgress == -1 ) )
 	{
-		// to see if the player has finished talking
-		if( !gFacesData[ giShopKeeperFaceIndex ].fTalking )
+		// to see if the player has finished talking (who has no name has no face)
+		if( giShopKeeperFaceIndex < 0 || !gFacesData[ giShopKeeperFaceIndex ].fTalking )
 		{
 			SpecialCharacterDialogueEvent( DIALOGUE_SPECIAL_EVENT_SHOPKEEPER, 5, 0, 0, giShopKeeperFaceIndex, DIALOGUE_SHOPKEEPER_UI );
 		}
@@ -4995,6 +5139,10 @@ BOOLEAN IsGunOrAmmoOfSameTypeSelected( OBJECTTYPE	*pItemObject )
 
 void			InitShopKeeperSubTitledText( STR16 pString )
 {
+	// The co-op server's words go to the players (DedicatedCoopSpeech.cpp).
+	if ( ShopTableOnly( ) )
+		return;
+
 	//Clear the contents of the subtitle text
 	memset(gsShopKeeperTalkingText, 0, sizeof(CHAR16)* SKI_SUBTITLE_TEXT_SIZE);
 
@@ -5103,6 +5251,16 @@ void ShutUpShopKeeper()
 {
 //	RemoveShopKeeperSubTitledText();
 
+	if ( ShopScreenHostTakes( ShopScreenPart::Quiet ) )
+		return;
+
+	// The co-op server's voices sound elsewhere: there the line ends now or not at all.
+	if ( ShopTableOnly( ) )
+	{
+		if ( giShopKeeperFaceIndex > -1 && gFacesData[ giShopKeeperFaceIndex ].fTalking )
+			InternalShutupaYoFace( giShopKeeperFaceIndex, TRUE );
+	}
+	else
 	ShutupaYoFace( giShopKeeperFaceIndex );
 	gfIsTheShopKeeperTalking = FALSE;
 
@@ -5357,6 +5515,8 @@ void EnableDisableEvaluateAndTransactionButtons()
 	INT32 balance = LaptopSaveInfo.iCurrentBalance;
 	if ( armsDealerInfo[gbSelectedArmsDealerID].uiFlags & ARMS_DEALER_DEALWITHINTEL )
 		balance = (INT32)GetIntel();
+	if ( ShopScreenHosted( ) && gpShopScreenHost->money )
+		balance = gpShopScreenHost->money( ( armsDealerInfo[gbSelectedArmsDealerID].uiFlags & ARMS_DEALER_DEALWITHINTEL ) ? TRUE : FALSE );
 
 	if( uiArmsDealerTotalCost > uiPlayersOfferAreaTotalCost + balance )
 	{
@@ -5833,6 +5993,10 @@ BOOLEAN DoSkiMessageBox( UINT8 ubStyle, STR16 zString, UINT32 uiExitScreen, UINT
 {
 	SGPRect pCenteringRect= {0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - INV_INTERFACE_HEIGHT };
 
+	// nobody would ever close it on the co-op server
+	if ( ShopTableOnly( ) )
+		return( FALSE );
+
 	// reset exit mode
 	gfExitSKIDueToMessageBox = TRUE;
 
@@ -6259,7 +6423,9 @@ BOOLEAN OfferObjectToDealer( OBJECTTYPE *pComplexObject, UINT8 ubOwnerProfileId,
 		}
 */
 
-		if ( (ubPlayerOfferAreaSlotsNeeded + CountNumberOfItemsInThePlayersOfferArea( )) > (SKI_PLAYER_OFFER_BOXES_PER_ROW * SKI_PLAYER_OFFER_BOXES_PER_COL) )
+		// on the co-op server the boxes are those of the customer's screen
+		if ( (ubPlayerOfferAreaSlotsNeeded + CountNumberOfItemsInThePlayersOfferArea( )) >
+			( ShopTableOnly( ) ? gPlayersOfferActiveRegions : (SKI_PLAYER_OFFER_BOXES_PER_ROW * SKI_PLAYER_OFFER_BOXES_PER_COL) ) )
 		{
 			gfDisplayNoRoomMsg = TRUE;
 			return(FALSE);	// no room
@@ -6617,6 +6783,10 @@ BOOLEAN CanMercInteractWithSelectedShopkeeper( TacticalActor *pSoldier )
 	else
 		pShopkeeper = FindSoldierByProfileID( armsDealerInfo[gbSelectedArmsDealerID].ubShopKeeperID, FALSE );
 
+	// In co-op the game goes on around the table: the dealer or the owner of an item can go at any time.
+	if ( ShopTableOnly( ) && ( pSoldier == NULL || pShopkeeper == NULL || !pShopkeeper->roster().active() || !pShopkeeper->roster().inSector() ) )
+		return( FALSE );
+
 	Assert( pShopkeeper != NULL );
 	Assert( pShopkeeper->roster().active() );
 	Assert( pShopkeeper->roster().inSector() );
@@ -6626,7 +6796,8 @@ BOOLEAN CanMercInteractWithSelectedShopkeeper( TacticalActor *pSoldier )
 		return( FALSE );
 	}
 
-	if ( pSoldier->roster().active() && pSoldier->roster().inSector() && IsMercOnCurrentSquad( pSoldier ) && ( pSoldier->vitals().health() >= OKLIFE ) &&
+	// The co-op server has no current squad: whose mercs they are is asked before anything reaches the table.
+	if ( pSoldier->roster().active() && pSoldier->roster().inSector() && ( ShopTableOnly( ) || IsMercOnCurrentSquad( pSoldier ) ) && ( pSoldier->vitals().health() >= OKLIFE ) &&
 		!( pSoldier->status().flags() & SOLDIER_VEHICLE ) && !AM_A_ROBOT( pSoldier ) )
 	{
 		sDestGridNo = pShopkeeper->position().gridNo();
@@ -6750,6 +6921,10 @@ void DealWithItemsStillOnTheTable()
 {
 	TacticalActor *pDropSoldier;
 	
+	// The co-op server clears its table itself (ShopTable.cpp): there everybody may be gone by now.
+	if ( ShopTableOnly( ) )
+		return;
+
 	// in case we have have to drop stuff off at someone's feet, figure out where it's all gonna go
 
 	// use the current merc, unless he's ineligible, then use the selected merc instead.
@@ -7172,6 +7347,8 @@ void BuildDoneWhenTimeString( CHAR16 sString[], UINT8 ubArmsDealer, INVENTORY_IN
 	Assert( DoesDealerDoRepairs( ubArmsDealer ) );
 
 	DEALER_SPECIAL_ITEM* pSpecial = 0;
+	// a co-op client has no dealer's list, only what lies in this slot
+	if ( !ShopScreenHosted( ) )
 	for (DealerItemList::iterator iter = gArmsDealersInventory[ubArmsDealer].begin();
 		iter != gArmsDealersInventory[ubArmsDealer].end(); ++iter) {
 		if (iter->ItemIsInInventory() == true &&  iter->IsUnderRepair() == true) {
@@ -7182,12 +7359,12 @@ void BuildDoneWhenTimeString( CHAR16 sString[], UINT8 ubArmsDealer, INVENTORY_IN
 		}
 	}
 
-	Assert(pSpecial);
+	Assert(pSpecial || ShopScreenHosted( ));
 	// that item must be in repair
-	Assert( pSpecial->IsUnderRepair() == true );
+	Assert( ShopScreenHosted( ) || pSpecial->IsUnderRepair() == true );
 
 	//if the item has already been repaired
-	uiDoneTime = pSpecial->uiRepairDoneTime;
+	uiDoneTime = pSpecial ? pSpecial->uiRepairDoneTime : pObject->uiRepairDoneTime;
 	if( uiDoneTime <= GetWorldTotalMin() )
 	{
 		wcscpy( sString, L"" );

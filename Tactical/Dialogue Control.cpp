@@ -413,6 +413,18 @@ void KeepDialogueQueueWords( UINT32 kept )
 }
 
 
+void DropDialogueForUI( UINT8 ubUIHandlerID )
+{
+	std::queue<DIALOGUE_Q_STRUCT> others;
+	for ( ; !ghDialogueQ.empty(); ghDialogueQ.pop() )
+	{
+		if ( ghDialogueQ.front().bUIHandlerID != ubUIHandlerID )
+			others.push( ghDialogueQ.front() );
+	}
+	ghDialogueQ.swap( others );
+}
+
+
 BOOLEAN SummarizeDialogueQueue( DialogueQueueSummary* summary )
 {
 	if ( summary == NULL || ghDialogueQ.empty() )
