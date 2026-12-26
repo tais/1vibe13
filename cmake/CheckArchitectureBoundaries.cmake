@@ -22004,6 +22004,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
+      authoritative_item_box
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -22014,6 +22015,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
   "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
+  "authoritative_item_box_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)")
 
 extract_brace_bounded_slice(dedicated_live_tactical_command_host_code
