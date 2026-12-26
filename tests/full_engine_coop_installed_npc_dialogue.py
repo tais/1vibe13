@@ -181,6 +181,18 @@ def last_command(record):
     return (record.get("receipt") or {}).get("command", 0)
 
 
+def order_sent(probe, guard, previous, within=6):
+    """Whether the click made an order. As in stock a click while somebody talks can end their line, or land on the
+    box with their words, and nothing else."""
+    until = time.monotonic() + within
+    while time.monotonic() < until:
+        record = conversations([probe], guard, until + 30)[0]
+        if record.get("outstanding") or last_command(record) > previous:
+            return True
+        time.sleep(0.1)
+    return False
+
+
 def command_outcome(probe, guard, previous, done, timeout):
     """After one submitting key: 'done' once done() holds, 'stale' when the
     authority refused the newer command before executing it; raise otherwise."""
@@ -611,11 +623,16 @@ def give_letter(probes, guard, timeout, evidence):
         if fatima:
             probes[0].receive(probes[0].send("CENTER", fatima["grid"]), ("center", "error"),
                               time.monotonic() + timeout, guard)
-        request = probes[0].send("GIVE_INPUT", slot_id, incarnation, source, closed["inventory_revision"])
-        reply = probes[0].receive(request, "give_input", time.monotonic() + timeout, guard)
-        if not reply.get("queued"):
-            raise SmokeFailure(f"the give key was not queued: {reply}")
-        evidence["give_target"] = reply["target"]
+        for _ in range(MAXIMUM_STALE_RETRIES):
+            request = probes[0].send("GIVE_INPUT", slot_id, incarnation, source, closed["inventory_revision"])
+            reply = probes[0].receive(request, "give_input", time.monotonic() + timeout, guard)
+            if not reply.get("queued"):
+                raise SmokeFailure(f"the give key was not queued: {reply}")
+            evidence["give_target"] = reply["target"]
+            if order_sent(probes[0], guard, previous):
+                break
+            evidence["clicks_without_an_order"] = evidence.get("clicks_without_an_order", 0) + 1
+            probes[0].receive(probes[0].send("SCREENSHOT"), ("screenshot", "error"), time.monotonic() + timeout, guard)
         if command_outcome(probes[0], guard, previous, letter_gone, timeout) == "done":
             break
         evidence["stale_give_retries"] = attempt + 1
