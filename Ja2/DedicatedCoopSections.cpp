@@ -30,7 +30,10 @@ constexpr std::array<Pace, CoopCampaignSectionCount> Paces{{
 	{1000, 2000}, // Finances
 	{2000, 5000}, // History
 	{2000, 5000}, // Files
-	{5000, 0}     // Mercs
+	{5000, 0},    // Mercs
+	{2000, 5000}, // Company
+	{2000, 5000}, // Intel
+	{3000, 5000}  // Battles
 }};
 
 struct Stream

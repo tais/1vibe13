@@ -366,6 +366,8 @@ void BuildIntelInfoArray();
 void CalcIntelInfoOfferings();
 void GetIntelInfoOfferings( int aInfo[] );
 void GetIntelInfoTextAndPrice( int aInfoNumber, CHAR16 *aString, int& arIntelCost );
+// The number of its text in szIntelText.
+UINT8 GetIntelInfoTextNumberAndPrice( int aInfoNumber, int& arIntelCost );
 void BuyIntelInfo( int aInfoNumber );
 
 // get bonus tarining pts due to an instructor for this student

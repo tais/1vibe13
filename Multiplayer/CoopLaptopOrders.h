@@ -18,7 +18,7 @@ enum class CoopLaptopOrder : std::uint8_t
 {
 	Mail = 0, HireAim = 1, AimTalk = 2, Seen = 3, OpenMercAccount = 4, PayMercs = 5,
 	HireMerc = 6, HireImp = 7, Insure = 8, BuyFromBobbyRay = 9, SendFlowers = 10,
-	ReadFile = 11
+	ReadFile = 11, HirePmcTeam = 12, BuyIntel = 13, HandInPhoto = 14
 };
 constexpr std::uint16_t CoopLaptopOrderKind(CoopLaptopOrder order) noexcept
 {
@@ -161,6 +161,34 @@ struct CoopBobbyRayOrder
 			row(item.item); row(item.place); row(item.count); row(item.used);
 		});
 	}
+};
+// People of the private military company, to a sector they can be landed in.
+struct CoopPmcOrder
+{
+	std::uint8_t regulars = 0, veterans = 0, sector = 0;
+	std::int32_t price = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f)
+	{
+		f(self.regulars); f(self.veterans); f(self.sector); f(self.price);
+	}
+};
+// The intel market sells looks at a part of the map (`number` = which of the sixteen), and
+// the lines of its list, which also say what they are: their numbers shift.
+struct CoopIntelOrder
+{
+	enum : std::uint8_t { Scan = 0, AdvancedScan = 1, Line = 2 };
+	std::uint8_t what = Scan;
+	std::uint8_t number = 0, text = 0;
+	std::int32_t price = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f)
+	{
+		f(self.what); f(self.number); f(self.text); f(self.price);
+	}
+};
+struct CoopPhotoOrder
+{
+	std::uint8_t photo = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.photo); }
 };
 struct CoopFlowerOrder
 {

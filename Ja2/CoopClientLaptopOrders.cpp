@@ -122,6 +122,32 @@ public:
 		order.destination = destination; order.price = price; order.signedCard = signedCard;
 		return ask(CoopLaptopOrder::SendFlowers, WriteCoopLaptopOrder(order), then);
 	}
+	bool hirePmcTeam(UINT8 regulars, UINT8 veterans, UINT8 sector, INT32 price, LaptopReply then) override
+	{
+		CoopPmcOrder order;
+		order.regulars = regulars; order.veterans = veterans; order.sector = sector; order.price = price;
+		return ask(CoopLaptopOrder::HirePmcTeam, WriteCoopLaptopOrder(order), then);
+	}
+	bool buyIntelScan(UINT8 region, bool advanced, INT32 price, LaptopReply then) override
+	{
+		CoopIntelOrder order;
+		order.what = advanced ? CoopIntelOrder::AdvancedScan : CoopIntelOrder::Scan;
+		order.number = region; order.price = price;
+		return ask(CoopLaptopOrder::BuyIntel, WriteCoopLaptopOrder(order), then);
+	}
+	bool buyIntelOffer(const LaptopIntelOffer& offer, LaptopReply then) override
+	{
+		CoopIntelOrder order;
+		order.what = CoopIntelOrder::Line;
+		order.number = static_cast<std::uint8_t>(offer.number); order.text = offer.text; order.price = offer.price;
+		return ask(CoopLaptopOrder::BuyIntel, WriteCoopLaptopOrder(order), then);
+	}
+	bool handInPhoto(UINT8 photo, LaptopReply then) override
+	{
+		CoopPhotoOrder order;
+		order.photo = photo;
+		return ask(CoopLaptopOrder::HandInPhoto, WriteCoopLaptopOrder(order), then);
+	}
 	void explain(LaptopAnswer) override
 	{
 		const wchar_t* const text = CoopClientBookAnswerText(last);

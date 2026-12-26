@@ -33,6 +33,9 @@
 #include "LaptopPageResourceOwner.h"
 #include "LaptopUiStateModel.h"
 
+#include <algorithm>
+#include <iterator>
+
 #define		MERCOMP_FONT_COLOR								2
 #define		CAMPHIS_FONT_COLOR_RED							FONT_MCOLOR_RED
 #define		CAMPHIS_FONT_BIG								FONT14ARIAL
@@ -189,7 +192,8 @@ void DisplayDefaults_IM()
 // It thus follows that we first need a huge array for numbering the info.
 // We then select INTELINFO_MAXNUMBER out of that array, depending on the hour and some number-crunching.
 // As a result, the player can only change the info selection by progressing time.
-int sIntelInfo[INTELINFO_MAXNUMBER];
+static_assert( LaptopIntelOffers == INTELINFO_MAXNUMBER );
+LaptopIntelOffer sIntelInfo[INTELINFO_MAXNUMBER];
 
 MOUSE_REGION	gIntelmarketbuyLinkRegion[INTELINFO_MAXNUMBER];
 BOOLEAN			gIntelmarketbuyLinkRegion_Exists[INTELINFO_MAXNUMBER];
@@ -203,6 +207,87 @@ CHAR16 gIntelBuyMapPartNamesStr[16][64];
 INT32 gIntelBuyButton[2] = { -1, -1 };
 BOOLEAN gIntelBuyButtonCreated[2] = { FALSE, FALSE };
 
+// The records and the bought parts of the map that the page on the screen was filled from.
+static UINT32 guiIntelRecords = 0;
+static UINT32 guiIntelShownFlags = 0;
+
+// The lines as the list has them; ReadIntelOffers makes the list anew before.
+static void LookUpIntelOffers( LaptopIntelOffer (&offers)[LaptopIntelOffers] )
+{
+	int numbers[INTELINFO_MAXNUMBER] = {};
+	GetIntelInfoOfferings( numbers );
+
+	for ( int i = 0; i < INTELINFO_MAXNUMBER; ++i )
+	{
+		int price = 0;
+		offers[i].number = static_cast<INT16>( numbers[i] );
+		offers[i].text = GetIntelInfoTextNumberAndPrice( numbers[i], price );
+		offers[i].price = price;
+	}
+}
+
+void ReadIntelOffers( LaptopIntelOffer (&offers)[LaptopIntelOffers] )
+{
+	// A co-op client does not know what there is to find out.
+	if ( gLaptopGate.mirror )
+	{
+		std::copy( gLaptopGate.intelOffers.begin(), gLaptopGate.intelOffers.end(), offers );
+		return;
+	}
+
+	BuildIntelInfoArray();
+	LookUpIntelOffers( offers );
+}
+
+BOOLEAN BuyIntelOffer( const LaptopIntelOffer& offer )
+{
+	LaptopIntelOffer now[LaptopIntelOffers];
+	LookUpIntelOffers( now );
+
+	// The numbers shift when a helicopter is lost, so the text has to be the same too.
+	const bool sold = std::none_of( std::begin( now ), std::end( now ), [&]( const LaptopIntelOffer& line )
+	{
+		return line.number > -1 && line.number == offer.number && line.text == offer.text && line.price <= offer.price;
+	} );
+	if ( sold || GetIntel() < offer.price )
+		return FALSE;
+
+	BuyIntelInfo( offer.number );
+	AddIntel( -static_cast<FLOAT>( offer.price ), TRUE );
+
+	return TRUE;
+}
+
+INT32 IntelMapScanPrice( BOOLEAN advanced )
+{
+	return advanced ? 70 : 50;
+}
+
+BOOLEAN BuyIntelMapScan( UINT8 region, BOOLEAN advanced )
+{
+	if ( !IsValidIntelMapRegion( region ) || GetIntel() < IntelMapScanPrice( advanced ) )
+		return FALSE;
+
+	AddIntel( -static_cast<FLOAT>( IntelMapScanPrice( advanced ) ), TRUE );
+
+	LaptopSaveInfo.usMapIntelFlags |= UINT32{1} << region;
+
+	// if we buy an advanced scan, also add second flag
+	if ( advanced )
+		LaptopSaveInfo.usMapIntelFlags |= UINT32{1} << ( 16 + region );
+
+	return TRUE;
+}
+
+// Co-op: the records show what was bought, an answer only has something to say when it was not.
+static void IntelAnswered( LaptopAnswer answer, INT32 )
+{
+	fIntelRedraw = TRUE;
+
+	if ( answer != LaptopAnswer::Done && gLaptopGate.orders )
+		gLaptopGate.orders->explain( answer );
+}
+
 void BuyLinkRegionCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 {
 	if ( iReason & MSYS_CALLBACK_REASON_INIT )
@@ -210,15 +295,21 @@ void BuyLinkRegionCallBack( MOUSE_REGION * pRegion, INT32 iReason )
 	}
 	else if ( iReason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
-		INT32 intelinfo = MSYS_GetRegionUserData( pRegion, 0 );
-		INT32 intelcost = MSYS_GetRegionUserData( pRegion, 1 );
+		const INT32 line = MSYS_GetRegionUserData( pRegion, 0 );
+		if ( line < 0 || line >= INTELINFO_MAXNUMBER )
+			return;
 
-		if ( intelinfo > -1 && GetIntel() >= intelcost )
+		const LaptopIntelOffer offer = sIntelInfo[line];
+		if ( offer.number > -1 && GetIntel() >= offer.price )
 		{
-			BuyIntelInfo( intelinfo );
-			AddIntel( -intelcost, TRUE );
+			if ( gLaptopGate.mirror )
+			{
+				if ( gLaptopGate.orders ) gLaptopGate.orders->buyIntelOffer( offer, IntelAnswered );
+				return;
+			}
 
-			GetIntelInfoOfferings( sIntelInfo );
+			BuyIntelOffer( offer );
+			LookUpIntelOffers( sIntelInfo );
 
 			fIntelRedraw = TRUE;
 		}
@@ -247,30 +338,25 @@ void IntelBuyButtonCallback( GUI_BUTTON *btn, INT32 reason )
 				return;
 			}
 
-			int intelcost = 50;
-			if ( btn->IDNum == gIntelBuyButton[1] )
-				intelcost = 70;
+			const BOOLEAN advanced = btn->IDNum == gIntelBuyButton[1];
 
-			if ( GetIntel() >= intelcost )
+			if ( gLaptopGate.mirror )
 			{
-				AddIntel( -intelcost, TRUE );
-
-				LaptopSaveInfo.usMapIntelFlags |= UINT32{1} << mapregion;
-
-				// if we buy an advanced scan, also add seond flag
-				if ( btn->IDNum == gIntelBuyButton[1] )
-					LaptopSaveInfo.usMapIntelFlags |= UINT32{1} << (16 + mapregion);
-
-				fIntelRedraw = TRUE;
+				if ( GetIntel() >= IntelMapScanPrice( advanced ) && gLaptopGate.orders )
+					gLaptopGate.orders->buyIntelScan( static_cast<UINT8>( mapregion ), advanced != FALSE,
+						IntelMapScanPrice( advanced ), IntelAnswered );
+				return;
 			}
+
+			if ( BuyIntelMapScan( static_cast<UINT8>( mapregion ), advanced ) )
+				fIntelRedraw = TRUE;
 		}
 	}
 }
 
-void EnterIntelmarket()
+// The parts of the map nobody bought a look at yet.
+static void FillIntelMapRegions()
 {
-	LaptopPageResourceOwner stagedResources;
-	if (!LoadDefaults_IM(stagedResources)) return;
 	std::vector<std::pair<INT16, STR16> > dropdownvector;
 
 	for ( INT16 i = 0; i < 16; ++i )
@@ -297,10 +383,42 @@ void EnterIntelmarket()
 		DropDownTemplate<DROPDOWN_INTEL_BUY>::getInstance().ClearEntries();
 	}
 
+	guiIntelShownFlags = LaptopSaveInfo.usMapIntelFlags;
+}
+
+// Co-op: somebody bought something, or the hour changed.
+static void TakeNewIntelRecords()
+{
+	if ( guiIntelRecords == gLaptopGate.records )
+		return;
+
+	guiIntelRecords = gLaptopGate.records;
+	ReadIntelOffers( sIntelInfo );
+
+	if ( guiIntelShownFlags != LaptopSaveInfo.usMapIntelFlags )
+	{
+		DropDownTemplate<DROPDOWN_INTEL_BUY>& list = DropDownTemplate<DROPDOWN_INTEL_BUY>::getInstance();
+		const INT16 chosen = list.GetSelectedEntryKey();
+		list.Destroy();
+		FillIntelMapRegions();
+		list.SetNthEntry( 0 );
+		list.SetSelectedEntryKey( chosen );
+	}
+
+	fIntelRedraw = TRUE;
+}
+
+void EnterIntelmarket()
+{
+	LaptopPageResourceOwner stagedResources;
+	if (!LoadDefaults_IM(stagedResources)) return;
+
+	FillIntelMapRegions();
+
 	gIntelMarketPageResources = std::move(stagedResources);
-	
-	BuildIntelInfoArray();
-	GetIntelInfoOfferings( sIntelInfo );
+
+	guiIntelRecords = gLaptopGate.records;
+	ReadIntelOffers( sIntelInfo );
 
 	fIntelRedraw = TRUE;
 
@@ -321,6 +439,8 @@ void ExitIntelmarket()
 
 void HandleIntelmarket()
 {
+	TakeNewIntelRecords();
+
 	if ( fIntelRedraw )
 	{
 		RenderIntelmarket();
@@ -395,12 +515,10 @@ void RenderIntelmarket()
 
 	for ( int cnt = 0; cnt < INTELINFO_MAXNUMBER; ++cnt )
 	{
-		CHAR16 sIntelText[800];
-		int intelcost;
+		const LaptopIntelOffer& offer = sIntelInfo[cnt];
+		const int intelcost = offer.price;
 
-		GetIntelInfoTextAndPrice( sIntelInfo[cnt], sIntelText, intelcost );
-
-		if ( sIntelInfo[cnt] > -2 )
+		if ( offer.number > -2 )
 		{
 			if ( !anyfound )
 			{
@@ -416,18 +534,17 @@ void RenderIntelmarket()
 			BltVideoObject( FRAME_BUFFER, hPixHandle, 0, usPosX, usPosY, VO_BLT_SRCTRANSPARENCY, NULL );
 
 			sgp_swprintf(sText, 800,
-				szIntelWebsiteText[TEXT_INTEL_OFFER_1], intelcost, sIntelText);
+				szIntelWebsiteText[TEXT_INTEL_OFFER_1], intelcost, szIntelText[offer.text]);
 			UINT16 yoffset = DisplayWrappedString( usPosX + 25, usPosY, LAPTOP_SCREEN_LR_X - LAPTOP_SCREEN_UL_X - 25, 2,
-				CAMPHIS_FONT_MED, ( sIntelInfo[cnt] > -1 ) ? ( intelcost <= budget ? FONT_BLACK : FONT_RED ) : FONT_GRAY4, sText, FONT_MCOLOR_BLACK, FALSE, 0 );
+				CAMPHIS_FONT_MED, ( offer.number > -1 ) ? ( intelcost <= budget ? FONT_BLACK : FONT_RED ) : FONT_GRAY4, sText, FONT_MCOLOR_BLACK, FALSE, 0 );
 
-			if ( sIntelInfo[cnt] > -1 )
+			if ( offer.number > -1 )
 			{
 				MSYS_DefineRegion( &gIntelmarketbuyLinkRegion[cnt], usPosX + 25, usPosY, (UINT16)( usPosX + 25 + StringPixLength( sText, CAMPHIS_FONT_MED ) ), usPosY + yoffset,
 					MSYS_PRIORITY_HIGH, CURSOR_WWW, MSYS_NO_CALLBACK, BuyLinkRegionCallBack );
 				if (!stagedResources.addRegion(
 					gIntelmarketbuyLinkRegion[cnt])) return;
-				MSYS_SetRegionUserData( &gIntelmarketbuyLinkRegion[cnt], 0, sIntelInfo[cnt] );
-				MSYS_SetRegionUserData( &gIntelmarketbuyLinkRegion[cnt], 1, intelcost );
+				MSYS_SetRegionUserData( &gIntelmarketbuyLinkRegion[cnt], 0, cnt );
 				gIntelmarketbuyLinkRegion_Exists[cnt] = TRUE;
 			}
 
@@ -520,6 +637,21 @@ INT16 gPhotoFactsCurrentVerified = -1;
 INT32 gIntelSellButton[5] = { -1, -1, -1, -1, -1 };
 BOOLEAN gIntelSellButtonCreated[5] = { FALSE, FALSE, FALSE, FALSE, FALSE };
 
+BOOLEAN HandInIntelPhoto( INT16 photo )
+{
+	gPhotoFactsTakenVector.clear();
+	LuaGetPhotoData( PHOTOFACT_TAKEN );
+	if ( std::none_of( gPhotoFactsTakenVector.begin(), gPhotoFactsTakenVector.end(),
+		[&]( const std::pair<INT16, STR16>& taken ) { return taken.first == photo; } ) )
+		return FALSE;
+
+	LuaSetPhotoState( photo, PHOTOFACT_UPLOADED );
+
+	AddStrategicEvent( EVENT_INTEL_PHOTOFACT_VERIFY, GetWorldTotalMin() + ( ( 2 + Random( 3 ) ) * 60 ), (UINT32)photo );
+
+	return TRUE;
+}
+
 void IntelSellButtonCallback( GUI_BUTTON *btn, INT32 reason )
 {
 	if ( reason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
@@ -559,11 +691,14 @@ void IntelSellButtonCallback( GUI_BUTTON *btn, INT32 reason )
 					return;
 				INT16 factid = gPhotoFactsTakenVector[gPhotoFactsCurrentTaken].first;
 
-				if ( factid >= 0 )
+				if ( factid >= 0 && gLaptopGate.mirror )
 				{
-					LuaSetPhotoState( factid, PHOTOFACT_UPLOADED );
-
-					AddStrategicEvent( EVENT_INTEL_PHOTOFACT_VERIFY, GetWorldTotalMin() + ( ( 2 + Random( 3 ) ) * 60 ), (UINT32)factid );
+					if ( gLaptopGate.orders )
+						gLaptopGate.orders->handInPhoto( static_cast<UINT8>( factid ), IntelAnswered );
+				}
+				else if ( factid >= 0 )
+				{
+					HandInIntelPhoto( factid );
 				}
 			}
 			else if ( btn->IDNum == gIntelSellButton[3] )
@@ -642,6 +777,12 @@ void ExitIntelmarket_Sell()
 
 void HandleIntelmarket_Sell()
 {
+	if ( guiIntelRecords != gLaptopGate.records )
+	{
+		guiIntelRecords = gLaptopGate.records;
+		fIntelRedraw = TRUE;
+	}
+
 	if ( fIntelRedraw )
 	{
 		// fill dropdowns

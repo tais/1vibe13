@@ -2,6 +2,7 @@
 #include "CoopCampaignSectionData.h"
 
 #include "aim.h"
+#include "CampaignStats.h"
 #include "email.h"
 #include "FileMan.h"
 #include "files.h"
@@ -9,6 +10,7 @@
 #include "GameSettings.h"
 #include "GameVersion.h"
 #include "history.h"
+#include "Intelmarket.h"
 #include "Item Types.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
@@ -16,6 +18,7 @@
 #include "Merc Hiring.h"
 #include "mercs.h"
 #include "Overhead.h"
+#include "PMC.h"
 #include "PostalService.h"
 #include "Quests.h"
 #include "SaveLoadGame.h"
@@ -34,6 +37,8 @@
 #include <utility>
 
 extern CPostalService gPostalService;
+// Quests.cpp: what the scripts of the campaign remember, such as the photos for the intel market.
+extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
 
 using CoopSession::CoopBookReader;
 using CoopSession::CoopBookWriter;
@@ -341,6 +346,77 @@ bool LoadMail(const Bytes& bytes)
 	return true;
 }
 
+// The private military company, as stock saves it, and where its people can land: a client
+// does not know which sectors are quiet.
+bool CaptureCompany(CoopBookWriter& write)
+{
+	const std::vector<UINT8> sectors = PMCLandingSectors();
+	write.u8(static_cast<std::uint8_t>(sectors.size()));
+	write.raw(sectors.data(), sectors.size());
+	Bytes company;
+	if (!CaptureFile(company, [](HWFILE file) { return SavePMC(file) != FALSE; })) return false;
+	write.raw(company.data(), company.size());
+	return true;
+}
+
+bool LoadCompany(const Bytes& bytes)
+{
+	const std::size_t count = bytes.empty() ? 0 : bytes[0];
+	if (bytes.size() < 1 + count) return false;
+	const PMCGlobalData company = gPMCData;
+	const std::vector<PMCReinforcesHireEvent> teams = gPMCHiringEvents;
+	if (!LoadFile(bytes.data() + 1 + count, bytes.size() - 1 - count,
+		[](HWFILE file) { return LoadPMC(file) != FALSE; }))
+	{
+		gPMCData = company;
+		gPMCHiringEvents = teams;
+		return false;
+	}
+	gLaptopGate.pmcSectors.assign(bytes.begin() + 1, bytes.begin() + 1 + static_cast<std::ptrdiff_t>(count));
+	return true;
+}
+
+// What the intel market offers this hour, and the state of the photos to hand in.
+void CaptureIntel(CoopBookWriter& write)
+{
+	LaptopIntelOffer offers[LaptopIntelOffers];
+	ReadIntelOffers(offers);
+	for (const LaptopIntelOffer& offer : offers)
+	{
+		write.i16(offer.number); write.u8(offer.text); write.i32(offer.price);
+	}
+	for (const INT32 value : gubModderLuaData) write.i32(value);
+}
+
+bool LoadIntel(const Bytes& bytes)
+{
+	// Stock's list has room for 128 things to find out, and words for these.
+	constexpr std::int16_t MostIntel = 128;
+	constexpr std::uint8_t LastIntelText = 14;
+	CoopBookReader read(bytes);
+	std::array<LaptopIntelOffer, LaptopIntelOffers> offers;
+	for (LaptopIntelOffer& offer : offers)
+	{
+		offer.number = read.i16(); offer.text = read.u8(); offer.price = read.i32();
+		if (offer.number < -2 || offer.number >= MostIntel || offer.text > LastIntelText) return false;
+	}
+	std::vector<INT32> values(MODDER_LUA_DATA_MAX);
+	for (INT32& value : values) value = read.i32();
+	if (!read.done()) return false;
+	gLaptopGate.intelOffers = offers;
+	std::copy(values.begin(), values.end(), gubModderLuaData);
+	return true;
+}
+
+// What stock's campaign history tells of the battles.
+bool LoadBattles(const Bytes& bytes)
+{
+	Campaign_Stats stats;
+	if (!LoadFile(bytes.data(), bytes.size(), [&](HWFILE file) { return stats.Load(file) != FALSE; })) return false;
+	gCampaignStats = std::move(stats);
+	return true;
+}
+
 // The soldier table the mercs of the section were put into. A battle's view binds a table
 // of its own (FullEngineCoopClientPresentationActorProxyBank.cpp), which is not theirs.
 Ja2SoldierRepository* loadedInto = nullptr;
@@ -445,6 +521,10 @@ bool CaptureCoopCampaignSection(CoopCampaignSection section, std::vector<std::ui
 		case CoopCampaignSection::History: return CaptureLedger(HISTORY_DATA_FILE, bytes);
 		case CoopCampaignSection::Files: return CaptureLedger(FILES_DAT_FILE, bytes);
 		case CoopCampaignSection::Mercs: if (!CaptureMercs(write)) return false; break;
+		case CoopCampaignSection::Company: if (!CaptureCompany(write)) return false; break;
+		case CoopCampaignSection::Intel: CaptureIntel(write); break;
+		case CoopCampaignSection::Battles:
+			return CaptureFile(bytes, [](HWFILE file) { return gCampaignStats.Save(file) != FALSE; });
 		case CoopCampaignSection::Count: return false;
 	}
 	bytes = write.bytes();
@@ -473,6 +553,9 @@ bool LoadCoopCampaignSection(CoopCampaignSection section, const std::vector<std:
 		case CoopCampaignSection::History: return LoadLedger(HISTORY_DATA_FILE, bytes);
 		case CoopCampaignSection::Files: return LoadLedger(FILES_DAT_FILE, bytes);
 		case CoopCampaignSection::Mercs: return LoadMercs(bytes);
+		case CoopCampaignSection::Company: return LoadCompany(bytes);
+		case CoopCampaignSection::Intel: return LoadIntel(bytes);
+		case CoopCampaignSection::Battles: return LoadBattles(bytes);
 		case CoopCampaignSection::Count: break;
 	}
 	return false;

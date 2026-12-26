@@ -36,8 +36,11 @@
 #include "Town Militia.h"
 #include "Strategic Town Loyalty.h"
 #include "MilitiaIndividual.h"
+#include "LaptopGate.h"
 #include "LaptopPageResourceOwner.h"
 #include "LaptopUiStateModel.h"
+
+#include <algorithm>
 
 std::vector<PMCReinforcesHireEvent> gPMCHiringEvents;
 PMCGlobalData gPMCData;
@@ -333,16 +336,13 @@ void InitPMCData( )
 
 CHAR16 gPMCSectorNamesstr[10][64];
 
-BOOLEAN EnterPMCContract( )
+std::vector<UINT8> PMCLandingSectors()
 {
-	LaptopPageResourceOwner stagedResources;
-	CHECKF(LoadDefaults_PMC(stagedResources));
-	gPMCPageResources = std::move(stagedResources);
+	// A co-op client does not know which sectors are quiet.
+	if ( gLaptopGate.mirror )
+		return gLaptopGate.pmcSectors;
 
-	InitPMCData();
-		
-	UINT8 count = 0;
-	std::vector<std::pair<INT16, STR16> > dropdownvector;
+	std::vector<UINT8> sectors;
 
 	for ( INT16 sX = 1; sX < MAP_WORLD_X - 1; ++sX )
 	{
@@ -359,12 +359,7 @@ BOOLEAN EnterPMCContract( )
 						// we determine wether this is a prison by checking for usPrisonBaseLimit
 						if ( gFacilityTypes[cnt].usFacilityFlags & FACILITYTYPE_PMCENTRYPOINT )
 						{
-							GetSectorIDString( sX, sY, 0, gPMCSectorNamesstr[count], TRUE );
-								gPMCSectorNamesstr[count][63] = L'\0';
-						
-							dropdownvector.push_back( std::make_pair( SECTOR( sX, sY ), gPMCSectorNamesstr[count] ) );
-
-							++count;
+							sectors.push_back( SECTOR( sX, sY ) );
 
 							break;
 						}
@@ -372,12 +367,25 @@ BOOLEAN EnterPMCContract( )
 				}
 			}
 
-			if ( count >= 10 )
-				break;
+			if ( sectors.size() >= std::size( gPMCSectorNamesstr ) )
+				return sectors;
 		}
+	}
 
-		if ( count >= 10 )
-			break;
+	return sectors;
+}
+
+static void FillPMCLandingSectors( )
+{
+	const std::vector<UINT8> sectors = PMCLandingSectors( );
+	std::vector<std::pair<INT16, STR16> > dropdownvector;
+
+	for ( std::size_t i = 0; i < sectors.size( ) && i < std::size( gPMCSectorNamesstr ); ++i )
+	{
+		GetSectorIDString( SECTORX( sectors[i] ), SECTORY( sectors[i] ), 0, gPMCSectorNamesstr[i], TRUE );
+		gPMCSectorNamesstr[i][63] = L'\0';
+
+		dropdownvector.push_back( std::make_pair( static_cast<INT16>( sectors[i] ), gPMCSectorNamesstr[i] ) );
 	}
 
 	if ( !dropdownvector.empty( ) )
@@ -390,6 +398,45 @@ BOOLEAN EnterPMCContract( )
 	{
 		DropDownTemplate<DROPDOWNNR_PMC_LOCATION>::getInstance( ).ClearEntries( );
 	}
+}
+
+// The records and the places the page on the screen was filled from.
+static UINT32 guiPMCRecords = 0;
+static std::vector<UINT8> gPMCShownSectors;
+
+// Co-op: another player hired from the same company, or a sector was lost.
+static void TakeNewPMCRecords( )
+{
+	if ( guiPMCRecords == gLaptopGate.records )
+		return;
+
+	guiPMCRecords = gLaptopGate.records;
+	pmcdata[0].usToHire = (std::min)( pmcdata[0].usToHire, gPMCData.usRegularsAvailable );
+	pmcdata[1].usToHire = (std::min)( pmcdata[1].usToHire, gPMCData.usVeteransAvailable );
+
+	if ( gPMCShownSectors != gLaptopGate.pmcSectors )
+	{
+		DropDownTemplate<DROPDOWNNR_PMC_LOCATION>& list = DropDownTemplate<DROPDOWNNR_PMC_LOCATION>::getInstance( );
+		const INT16 chosen = list.GetSelectedEntryKey( );
+		list.Destroy( );
+		FillPMCLandingSectors( );
+		list.SetSelectedEntryKey( chosen );
+		gPMCShownSectors = gLaptopGate.pmcSectors;
+	}
+
+	fPMCContractRedraw = TRUE;
+}
+
+BOOLEAN EnterPMCContract( )
+{
+	LaptopPageResourceOwner stagedResources;
+	CHECKF(LoadDefaults_PMC(stagedResources));
+	gPMCPageResources = std::move(stagedResources);
+
+	InitPMCData();
+	FillPMCLandingSectors( );
+	guiPMCRecords = gLaptopGate.records;
+	gPMCShownSectors = gLaptopGate.pmcSectors;
 
 	return(TRUE);
 }
@@ -410,6 +457,8 @@ void ExitPMCContract( )
 
 void HandlePMCContract( )
 {
+	TakeNewPMCRecords( );
+
 	if ( fPMCContractRedraw )
 	{
 		RenderPMCContract( );
@@ -535,6 +584,113 @@ void PMCConfirmationCallback( UINT8 val )
 	fPMCContractRedraw = TRUE;
 }
 
+INT32 PMCTeamCost( UINT8 usRegulars, UINT8 usVeterans )
+{
+	const UINT64 totalCostWide =
+		static_cast<UINT64>(usRegulars) * GetMilitiaCostPMC(REGULAR_MILITIA) +
+		static_cast<UINT64>(usVeterans) * GetMilitiaCostPMC(ELITE_MILITIA);
+	return static_cast<INT32>(std::min<UINT64>(totalCostWide,
+		static_cast<UINT64>(std::numeric_limits<INT32>::max())));
+}
+
+BOOLEAN HirePMCTeam( UINT8 usRegulars, UINT8 usVeterans, UINT8 usSector )
+{
+	PMCReinforcesHireEvent hiringevent{};
+
+	// look for a free ID
+	UINT8 id = 0;
+	BOOLEAN found = FALSE;
+	for ( UINT8 i = 0; i < 255; ++i )
+	{
+		found = TRUE;
+
+		std::vector<PMCReinforcesHireEvent>::iterator itend = gPMCHiringEvents.end();
+		for ( std::vector<PMCReinforcesHireEvent>::iterator it = gPMCHiringEvents.begin( ); it != itend; ++it )
+		{
+			if ( (*it).usId == id )
+			{
+				++id;
+				found = FALSE;
+				break;
+			}
+		}
+
+		if ( found == TRUE )
+			break;
+	}
+	if (!found) return FALSE;
+
+	if (usRegulars > gPMCData.usRegularsAvailable ||
+		usVeterans > gPMCData.usVeteransAvailable)
+		return FALSE;
+
+	const INT32 cost = PMCTeamCost(usRegulars, usVeterans);
+	if (cost > std::max<INT32>(LaptopSaveInfo.iCurrentBalance, 0)) return FALSE;
+	const UINT32 totalCost = static_cast<UINT32>(cost);
+
+	hiringevent.usId = id;
+	hiringevent.usRegulars = usRegulars;
+	hiringevent.usVeterans = usVeterans;
+	hiringevent.usSectorToArrive = usSector;
+	hiringevent.usTimeToArrive = GetWorldTotalMin() + 1440;
+
+	// The ETA is, well, just an ETA - randomise it a bit
+	UINT32 realarrivaltime = hiringevent.usTimeToArrive - 60 + Random(180);
+	gPMCHiringEvents.push_back(hiringevent);
+	if (!AddStrategicEvent(EVENT_PMC_REINFORCEMENT_ARRIVAL,
+		realarrivaltime, hiringevent.usId))
+	{
+		gPMCHiringEvents.pop_back();
+		return FALSE;
+	}
+
+	AddTransactionToPlayersBook(PMC_CONTRACT, 0,
+		GetWorldTotalMin(), -static_cast<INT32>(totalCost));
+	gPMCData.usRegularsHired = static_cast<UINT16>(
+		std::min<UINT32>(std::numeric_limits<UINT16>::max(),
+			static_cast<UINT32>(gPMCData.usRegularsHired) +
+				hiringevent.usRegulars));
+	gPMCData.usVeteransHired = static_cast<UINT16>(
+		std::min<UINT32>(std::numeric_limits<UINT16>::max(),
+			static_cast<UINT32>(gPMCData.usVeteransHired) +
+				hiringevent.usVeterans));
+	gPMCData.usTotalMoneyEarned =
+		std::numeric_limits<UINT32>::max() -
+			gPMCData.usTotalMoneyEarned < totalCost
+			? std::numeric_limits<UINT32>::max()
+			: gPMCData.usTotalMoneyEarned + totalCost;
+		
+	gPMCData.usRegularsAvailable -= usRegulars;
+	gPMCData.usVeteransAvailable -= usVeterans;
+
+	return TRUE;
+}
+
+// The team is on its way.
+static void ShowPMCTeamHired( )
+{
+	pmcdata[0].usToHire = 0;
+	pmcdata[1].usToHire = 0;
+
+	CHAR16 sString[256];
+		sgp_swprintf(sString, std::size(sString),
+			szPMCWebSite[TEXT_PMC_CONFIRMATION],
+			((GetWorldTotalMin() + 1440) % 1440) / 60,
+			((GetWorldTotalMin() + 1440) % 1440) % 60);
+
+	DoLowerScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, PMCConfirmationCallback );
+}
+
+static void PMCTeamHireAnswered( LaptopAnswer answer, INT32 )
+{
+	fPMCContractRedraw = TRUE;
+
+	if ( answer == LaptopAnswer::Done )
+		ShowPMCTeamHired( );
+	else if ( gLaptopGate.orders )
+		gLaptopGate.orders->explain( answer );
+}
+
 void PMCTeamHireCallback( GUI_BUTTON *btn, INT32 reason )
 {
 	if ( reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
@@ -542,95 +698,22 @@ void PMCTeamHireCallback( GUI_BUTTON *btn, INT32 reason )
 		// only proceed if we selected people
 		if ( pmcdata[0].usToHire || pmcdata[1].usToHire )
 		{
-			PMCReinforcesHireEvent hiringevent{};
-
-			// look for a free ID
-			UINT8 id = 0;
-			BOOLEAN found = FALSE;
-			for ( UINT8 i = 0; i < 255; ++i )
-			{
-				found = TRUE;
-
-				std::vector<PMCReinforcesHireEvent>::iterator itend = gPMCHiringEvents.end();
-				for ( std::vector<PMCReinforcesHireEvent>::iterator it = gPMCHiringEvents.begin( ); it != itend; ++it )
-				{
-					if ( (*it).usId == id )
-					{
-						++id;
-						found = FALSE;
-						break;
-					}
-				}
-
-				if ( found == TRUE )
-					break;
-			}
-			if (!found) return;
-
 			const INT16 selectedSector =
 				DropDownTemplate<DROPDOWNNR_PMC_LOCATION>::getInstance( )
 					.GetSelectedEntryKey();
-			if (selectedSector < 0 || selectedSector > 255 ||
-				pmcdata[0].usToHire > gPMCData.usRegularsAvailable ||
-				pmcdata[1].usToHire > gPMCData.usVeteransAvailable)
-				return;
+			if (selectedSector < 0 || selectedSector > 255) return;
 
-			const UINT64 totalCostWide =
-				static_cast<UINT64>(pmcdata[0].usToHire) *
-					GetMilitiaCostPMC(REGULAR_MILITIA) +
-				static_cast<UINT64>(pmcdata[1].usToHire) *
-					GetMilitiaCostPMC(ELITE_MILITIA);
-			if (totalCostWide > static_cast<UINT64>(
-					std::numeric_limits<INT32>::max()) ||
-				totalCostWide > static_cast<UINT64>(
-				std::max<INT32>(LaptopSaveInfo.iCurrentBalance, 0))) return;
-			const UINT32 totalCost = static_cast<UINT32>(totalCostWide);
-
-			hiringevent.usId = id;
-			hiringevent.usRegulars = pmcdata[0].usToHire;
-			hiringevent.usVeterans = pmcdata[1].usToHire;
-			hiringevent.usSectorToArrive = static_cast<UINT8>(selectedSector);
-			hiringevent.usTimeToArrive = GetWorldTotalMin() + 1440;
-
-			// The ETA is, well, just an ETA - randomise it a bit
-			UINT32 realarrivaltime = hiringevent.usTimeToArrive - 60 + Random(180);
-			gPMCHiringEvents.push_back(hiringevent);
-			if (!AddStrategicEvent(EVENT_PMC_REINFORCEMENT_ARRIVAL,
-				realarrivaltime, hiringevent.usId))
+			if ( gLaptopGate.mirror )
 			{
-				gPMCHiringEvents.pop_back();
+				const INT32 cost = PMCTeamCost( pmcdata[0].usToHire, pmcdata[1].usToHire );
+				if ( cost > LaptopSaveInfo.iCurrentBalance || !gLaptopGate.orders ) return;
+				gLaptopGate.orders->hirePmcTeam( pmcdata[0].usToHire, pmcdata[1].usToHire,
+					static_cast<UINT8>(selectedSector), cost, PMCTeamHireAnswered );
 				return;
 			}
 
-			AddTransactionToPlayersBook(PMC_CONTRACT, 0,
-				GetWorldTotalMin(), -static_cast<INT32>(totalCost));
-			gPMCData.usRegularsHired = static_cast<UINT16>(
-				std::min<UINT32>(std::numeric_limits<UINT16>::max(),
-					static_cast<UINT32>(gPMCData.usRegularsHired) +
-						hiringevent.usRegulars));
-			gPMCData.usVeteransHired = static_cast<UINT16>(
-				std::min<UINT32>(std::numeric_limits<UINT16>::max(),
-					static_cast<UINT32>(gPMCData.usVeteransHired) +
-						hiringevent.usVeterans));
-			gPMCData.usTotalMoneyEarned =
-				std::numeric_limits<UINT32>::max() -
-					gPMCData.usTotalMoneyEarned < totalCost
-					? std::numeric_limits<UINT32>::max()
-					: gPMCData.usTotalMoneyEarned + totalCost;
-		
-			gPMCData.usRegularsAvailable -= pmcdata[0].usToHire;
-			pmcdata[0].usToHire = 0;
-
-			gPMCData.usVeteransAvailable -= pmcdata[1].usToHire;
-			pmcdata[1].usToHire = 0;		
-				
-			CHAR16 sString[256];
-				sgp_swprintf(sString, std::size(sString),
-					szPMCWebSite[TEXT_PMC_CONFIRMATION],
-					((GetWorldTotalMin() + 1440) % 1440) / 60,
-					((GetWorldTotalMin() + 1440) % 1440) % 60);
-
-			DoLowerScreenIndependantMessageBox( sString, MSG_BOX_FLAG_OK, PMCConfirmationCallback );
+			if ( HirePMCTeam( pmcdata[0].usToHire, pmcdata[1].usToHire, static_cast<UINT8>(selectedSector) ) )
+				ShowPMCTeamHired( );
 		}
 	}
 }

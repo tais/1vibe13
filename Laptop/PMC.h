@@ -50,6 +50,12 @@ void GameInitPMC();
 void HourlyUpdatePMC();
 void HandlePMCArrival( UINT8 usId );
 
+// The sectors a team can be sent to now, at most as many as the page can name.
+std::vector<UINT8> PMCLandingSectors();
+INT32 PMCTeamCost( UINT8 usRegulars, UINT8 usVeterans );
+// Pays for a team and sends it on its way. All of it is done or nothing.
+BOOLEAN HirePMCTeam( UINT8 usRegulars, UINT8 usVeterans, UINT8 usSector );
+
 BOOLEAN SavePMC( HWFILE hwFile );
 BOOLEAN LoadPMC( HWFILE hwFile );
 

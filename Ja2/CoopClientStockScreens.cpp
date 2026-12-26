@@ -16,6 +16,7 @@
 #include "Interface Control.h"
 #include "Interface Panels.h"
 #include "laptop.h"
+#include "LaptopGate.h"
 #include "LaptopSave.h"
 #include "message.h"
 #include "MessageBoxScreen.h"
@@ -165,6 +166,7 @@ void TakeRecords(StockScreens& screens)
 	visit.bringBack();
 	LookForUnreadFiles();
 	CoopClientLaptopLoaded();
+	++gLaptopGate.records;
 	fPausedReDrawScreenFlag = TRUE;
 }
 

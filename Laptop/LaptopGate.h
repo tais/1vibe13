@@ -3,6 +3,9 @@
 
 #include "types.h"
 
+#include <array>
+#include <vector>
+
 struct ImpCharacter;
 
 // How the server answered what a page asked for.
@@ -31,6 +34,17 @@ struct LaptopAimHire
 	INT32 price = 0;
 };
 
+// One line of the intel market's list of things to buy.
+struct LaptopIntelOffer
+{
+	// As GetIntelInfoOfferings counts them: -2 = no such line, -1 = bought already.
+	INT16 number = -2;
+	// Which of stock's texts tells what it is (szIntelText).
+	UINT8 text = 0;
+	INT32 price = 0;
+};
+inline constexpr std::size_t LaptopIntelOffers = 2;
+
 // What stock's pages ask of the server instead of doing it. An order that wants a reply is
 // refused quietly (false) while another one is under way, as a click on a busy page.
 class LaptopOrders
@@ -53,6 +67,12 @@ public:
 	// The cart is BobbyRayPurchases.
 	virtual bool orderFromBobbyRay(UINT16 destination, UINT8 service, INT32 price, LaptopReply reply) = 0;
 	virtual bool sendFlowers(UINT16 destination, INT32 price, bool signedCard, LaptopReply reply) = 0;
+	virtual bool hirePmcTeam(UINT8 regulars, UINT8 veterans, UINT8 sector, INT32 price, LaptopReply reply) = 0;
+	// The intel market: a look at a part of the map from above, a line of the list, and a
+	// photo handed in.
+	virtual bool buyIntelScan(UINT8 region, bool advanced, INT32 price, LaptopReply reply) = 0;
+	virtual bool buyIntelOffer(const LaptopIntelOffer& offer, LaptopReply reply) = 0;
+	virtual bool handInPhoto(UINT8 photo, LaptopReply reply) = 0;
 	// The words for an answer the page has none for, in stock's box.
 	virtual void explain(LaptopAnswer answer) = 0;
 };
@@ -69,6 +89,12 @@ struct LaptopGate
 	// does not have: the server's numbers.
 	INT32 projectedIncome = 0;
 	INT32 projectedExpenses = 0;
+	// Where the private military company can land its people, and what the intel market
+	// offers this hour.
+	std::vector<UINT8> pmcSectors;
+	std::array<LaptopIntelOffer, LaptopIntelOffers> intelOffers;
+	// Goes up when the copy changed: a page that keeps a list of its own fills it again.
+	UINT32 records = 0;
 };
 extern LaptopGate gLaptopGate;
 

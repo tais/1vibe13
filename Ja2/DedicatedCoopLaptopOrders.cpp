@@ -20,6 +20,7 @@
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "insurance Contract.h"
+#include "Intelmarket.h"
 #include "laptop.h"
 #include "LaptopSave.h"
 #include "Meanwhile.h"
@@ -29,17 +30,20 @@
 #include "mercs.h"
 #include "mercs Account.h"
 #include "Overhead.h"
+#include "PMC.h"
 #include "PostalService.h"
 #include "random.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
+#include "Town Militia.h"
 
 #include <Multiplayer/CoopLaptopOrders.h>
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 
@@ -382,6 +386,51 @@ CoopBookAnswer SendFlowers(const CoopFlowerOrder& asked)
 	LaptopSaveInfo.uiFlowerOrderNumber += 1 + Random(2);
 	return Applied();
 }
+
+CoopBookAnswer HirePmc(const CoopPmcOrder& asked)
+{
+	if (!gGameExternalOptions.fPMC || (!asked.regulars && !asked.veterans)) return Invalid();
+	const std::vector<UINT8> sectors = PMCLandingSectors();
+	// Another player hired some of them, or the sector is no longer quiet.
+	if (asked.regulars > gPMCData.usRegularsAvailable || asked.veterans > gPMCData.usVeteransAvailable ||
+		std::find(sectors.begin(), sectors.end(), asked.sector) == sectors.end()) return Changed();
+	const INT32 cost = PMCTeamCost(asked.regulars, asked.veterans);
+	if (cost > asked.price) return Changed();
+	if (cost > LaptopSaveInfo.iCurrentBalance) return Refused(CoopLaptopRefusal::NoMoney);
+	return HirePMCTeam(asked.regulars, asked.veterans, asked.sector) ? Applied() :
+		Refused(CoopLaptopRefusal::Other, L"The company cannot send more teams now.");
+}
+
+CoopBookAnswer BuyIntel(const CoopIntelOrder& asked)
+{
+	constexpr const wchar_t* NotEnough = L"You do not have enough intel for that.";
+	if (!gGameExternalOptions.fIntelResource || asked.price <= 0 || asked.what > CoopIntelOrder::Line) return Invalid();
+	if (asked.what == CoopIntelOrder::Line)
+	{
+		LaptopIntelOffer offers[LaptopIntelOffers];
+		ReadIntelOffers(offers);
+		LaptopIntelOffer wanted;
+		wanted.number = asked.number; wanted.text = asked.text; wanted.price = asked.price;
+		const auto offer = std::find_if(std::begin(offers), std::end(offers), [&](const LaptopIntelOffer& line) {
+			return line.number == wanted.number && line.text == wanted.text && line.price <= wanted.price;
+		});
+		// Another player bought it, or the hour changed.
+		if (offer == std::end(offers)) return Changed();
+		if (GetIntel() < offer->price) return Refused(CoopLaptopRefusal::Other, NotEnough);
+		return BuyIntelOffer(*offer) ? Applied() : Changed();
+	}
+	if (asked.number >= 16) return Invalid();
+	const bool advanced = asked.what == CoopIntelOrder::AdvancedScan;
+	// Nobody pays twice for the same look.
+	if ((LaptopSaveInfo.usMapIntelFlags & (UINT32{1} << asked.number)) || IntelMapScanPrice(advanced) > asked.price) return Changed();
+	return BuyIntelMapScan(asked.number, advanced) ? Applied() : Refused(CoopLaptopRefusal::Other, NotEnough);
+}
+
+CoopBookAnswer HandInPhoto(const CoopPhotoOrder& asked)
+{
+	if (!gGameExternalOptions.fIntelResource) return Invalid();
+	return HandInIntelPhoto(asked.photo) ? Applied() : Changed();
+}
 }
 
 const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
@@ -410,6 +459,9 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryOnTheMap(view, order, &BuyFromBobbyRay); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryOnTheMap(view, order, &SendFlowers); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::ReadFile), [](View view, Order order) { return Carry(view, order, &FileWasRead); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HirePmcTeam), [](View view, Order order) { return CarryOnTheMap(view, order, &HirePmc); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::BuyIntel), [](View view, Order order) { return Carry(view, order, &BuyIntel); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HandInPhoto), [](View view, Order order) { return Carry(view, order, &HandInPhoto); }},
 	};
 	return rows;
 }

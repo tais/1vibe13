@@ -28,7 +28,8 @@ enum class CoopCampaignSection : std::uint8_t
 {
 	Options = 0, World = 1, Availability = 2, Shipments = 3, Laptop = 4, Profiles = 5,
 	Mail = 6, Finances = 7, History = 8, Files = 9, Mercs = 10,
-	Count = 11
+	Company = 11, Intel = 12, Battles = 13,
+	Count = 14
 };
 inline constexpr std::size_t CoopCampaignSectionCount = static_cast<std::size_t>(CoopCampaignSection::Count);
 
@@ -38,9 +39,10 @@ static_assert(CoopCampaignBlockBytes + 1 <= MaximumCoopBookPageBytes);
 
 struct CoopCampaignPageRange { std::uint8_t first; std::uint8_t count; };
 inline constexpr std::array<CoopCampaignPageRange, CoopCampaignSectionCount> CoopCampaignPageRanges{{
-	{0, 1}, {1, 2}, {3, 1}, {4, 4}, {8, 16}, {24, 80}, {104, 20}, {124, 24}, {148, 16}, {164, 4}, {168, 48}
+	{0, 1}, {1, 2}, {3, 1}, {4, 4}, {8, 16}, {24, 80}, {104, 20}, {124, 24}, {148, 16}, {164, 4}, {168, 48},
+	{216, 1}, {217, 2}, {219, 8}
 }};
-// Pages 216 to 249 are free for the sections of later screens.
+// Pages 227 to 249 are free for the sections of later screens.
 inline constexpr std::size_t MaximumCoopCampaignBlocks = 250;
 inline constexpr std::uint8_t CoopCampaignIndexPage = 255;
 constexpr bool CoopCampaignPageRangesFit() noexcept
