@@ -17,6 +17,7 @@
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientViewLevel.h"
+#include "CoopClientMapPeople.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientWalkPolicy.h"
@@ -249,6 +250,8 @@ public:
 					doorResult);
 			return false;
 		}
+		// The strategic map's people go before the sector's come.
+		CloseCoopClientMapPeople();
 		// What the mercs carry and their loaded faces go from the old soldiers to the new.
 		GetCoopClientMercRecords().undress();
 		// Somebody who just went out of sight stays while they fade, as in stock.

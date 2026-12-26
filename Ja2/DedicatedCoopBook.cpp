@@ -17,6 +17,7 @@
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopMapCharacter.h"
 #include <Multiplayer/CoopMapBoxes.h>
 #include "DedicatedCoopMapInventory.h"
 #include <Multiplayer/CoopMapInventory.h>
@@ -46,6 +47,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
 		{CoopSession::CoopBookChapter::MapInventory, 250, &WriteDedicatedCoopMapInventory},
+		{CoopSession::CoopBookChapter::MapCharacter, 250, &WriteDedicatedCoopMapCharacter},
 	};
 	return rows;
 }
@@ -91,6 +93,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapInventoryOrder::Unload, &UnloadDedicatedCoopMapItem},
 		{CoopSession::CoopMapInventoryOrder::All, &MoveAllDedicatedCoopMapItems},
 		{CoopSession::CoopMapInventoryOrder::Apply, &ApplyDedicatedCoopMapItem},
+		{CoopSession::CoopMapGroupOrderKind, &RunDedicatedCoopMapGroup},
 	};
 	return rows;
 }

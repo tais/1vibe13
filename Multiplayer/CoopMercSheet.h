@@ -22,7 +22,8 @@
 //
 // A player's own mercs are complete (`full`). Of a team mate's merc come the parts the
 // team panel shows: the face and its signs, the bars, the assignment, and what is on the
-// head and in the hands.
+// head and in the hands. On the map every sheet is complete, for stock's character panel
+// there shows the whole team; the items stay the owner's.
 //
 // The number of a page is the merc's place in the team; the merc's identity is on it.
 // On the client nobody reads these pages directly: Ja2/CoopClientMercRecords.h keeps them

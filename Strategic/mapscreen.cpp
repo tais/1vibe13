@@ -129,6 +129,7 @@
 
 #include "Ja25 Strategic Ai.h"
 #include "MapScreen Quotes.h"
+#include "MapCharacterHost.h"
 #include "ub_config.h"
 #include "LuaInitNPCs.h"
 
@@ -1099,6 +1100,12 @@ void BeginDeleteAllCallBack( UINT8 bExitValue )
 #endif
 }
 
+
+MapCharacterPlaces GetMapCharacterPlaces()
+{
+	return { UI_CHARPANEL.Region, UI_CHARPANEL.FacePicture, UI_CHARPANEL.HandItem,
+		UI_CHARPANEL.Button.Up, UI_CHARPANEL.Button.Down, UI_CHARPANEL.Button.Contract };
+}
 
 void InitializeInvPanelCoords()
 {
@@ -3079,6 +3086,11 @@ void DrawCharacterInfo(INT16 sCharNumber)
 	{
 		// show ETA
 		uiArrivalTime = GetWorldTotalMin( ) + CalculateTravelTimeOfGroupId( GetSoldierGroupId( pSoldier ) );
+		ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );
+	}
+	else if ( ( uiArrivalTime = MapCharacterHostArrival( *pSoldier ) ) != 0 )
+	{
+		// the same, from whoever knows it
 		ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );
 	}
 	else
