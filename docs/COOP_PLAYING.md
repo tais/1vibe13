@@ -236,7 +236,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | The menu of ways to move and act | Hold the right button on the ground for a moment |
 | Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
-| Give a merc other work | Hold the right button on them, in a sector you won |
+| Give a merc other work | Hold the right button on them, in a sector you won. One who is at work already: a click does it too |
 | What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Move the view on the radar | Click it, or drag with the left button down |
@@ -250,16 +250,15 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
 | Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
-| Reload Madlab's robot | Stand beside it, click ammunition in the inventory, then the robot |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
 | Bandage everyone, once the sector is won | Alt+A |
 | Skills: radio, spying, disguise, spotter, focus, drag, water | A, or Alt+right-click on the tile it is about |
-| Show cover, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+C and Alt+V for traps |
+| Show cover, the chance to hit, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+Shift+C and Alt+Shift+V for traps |
 | Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
 | Break the window just ahead with a crowbar, or drag what is there | \\ |
-| Load the robot, or give it a part | In the inventory, take the item and click the robot |
+| Load Madlab's robot, or give it a part | In the inventory, take the ammunition or the part and click the robot. For ammunition the merc walks up to it |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |

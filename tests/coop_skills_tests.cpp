@@ -122,6 +122,11 @@ void Orders()
 	CHECK(ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {}), display), "off needs no merc");
 	CHECK(!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::NetA, {}}), display), "the rest does");
 	CHECK(!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Count, Ivan}), display), "a display there is not");
+	CHECK(ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Shots, Ivan, MaximumCoopDisplayAim}), display) &&
+		display.display == CoopDisplay::Shots && display.aim == MaximumCoopDisplayAim, "a shot is shown with the aim the player chose");
+	CHECK(!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Shots, Ivan, MaximumCoopDisplayAim + 1}), display) &&
+		!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Tracker, Ivan, 1}), display),
+		"but never aimed longer than a shot can be, nor anything else aimed");
 
 	CoopPlanOrder plan{Ivan, 500, 0, true, 3, 9}, planOut;
 	const Bytes planBytes = Written<CoopPlanOrder>(&WriteCoopPlanOrder, plan);
@@ -204,7 +209,7 @@ void DisplayPage()
 	page.shown = {CoopDisplay::Plan, Ivan};
 	page.tiles = {{12, 3, false}, {10, 3, false}, {11, 3, false}, {13, 2, false}, {11, 3, true}};
 	const Bytes bytes = Written<CoopDisplayPage>(&WriteCoopDisplayPage, page);
-	CHECK(bytes.size() == 9u + 3u * 6u, "neighbours of one colour share a row");
+	CHECK(bytes.size() == 10u + 3u * 6u, "neighbours of one colour share a row");
 	CoopDisplayPage out;
 	const std::vector<CoopDisplayTile> sorted{{10, 3, false}, {11, 3, false}, {12, 3, false}, {13, 2, false}, {11, 3, true}};
 	CHECK(ReadCoopDisplayPage(bytes, out) && out.shown.display == CoopDisplay::Plan && out.tiles == sorted, "the tiles come back");
@@ -332,10 +337,31 @@ void Displays()
 		CoopDisplay::NetC, CoopDisplay::NetD, CoopDisplay::Off};
 	bool right = true;
 	for (const CoopDisplay next : order) right = right && (shown = NextTrapDisplay(shown)) == next;
-	CHECK(right && NextTrapDisplay(CoopDisplay::Tracker) == CoopDisplay::Detector, "Alt+V goes round as in stock");
+	CHECK(right && NextTrapDisplay(CoopDisplay::Tracker) == CoopDisplay::Detector, "one key goes round them as in stock");
+	// Shift is in the letter; Ctrl and Alt count where stock asks for them.
+	CHECK(KeyMeans('a', false, false) == KeyAct::Menu && KeyMeans('$', false, false) == KeyAct::Menu, "A and $ open the menu");
+	CHECK(KeyMeans('a', false, true) == KeyAct::None, "Alt+A stays first aid for all");
+	CHECK(KeyMeans('a', true, false) == KeyAct::PlanBuild && KeyMeans('b', true, false) == KeyAct::PlanTearDown &&
+		KeyMeans('a', true, true) == KeyAct::PlanBox && KeyMeans('b', false, false) == KeyAct::None && KeyMeans('b', true, true) == KeyAct::None,
+		"the plan's keys");
+	CHECK(KeyMeans('A', false, false) == KeyAct::None && KeyMeans('A', true, false) == KeyAct::None && KeyMeans('B', true, false) == KeyAct::None,
+		"with Shift they are other keys of stock's");
+	CHECK(KeyMeans('c', true, false) == KeyAct::CoverBox && KeyMeans('c', false, false) == KeyAct::None && KeyMeans('c', false, true) == KeyAct::None,
+		"Ctrl+C opens the cover menu, C alone crouches");
+	CHECK(KeyMeans('C', false, false) == KeyAct::EnemyView && KeyMeans('V', false, false) == KeyAct::MercView, "Shift+C and Shift+V");
+	CHECK(KeyMeans('C', false, true) == KeyAct::EnemyTraps && KeyMeans('V', false, true) == KeyAct::TrapNetwork && KeyMeans('v', false, true) == KeyAct::None,
+		"the traps take Alt and Shift");
+	CHECK(KeyMeans('\\', false, false) == KeyAct::Ahead && KeyMeans('x', false, false) == KeyAct::None, "and the one for what is ahead");
 	CHECK(CoverButtonPressed(5, CoopDisplay::Off) == CoopDisplay::Plan && CoverButtonPressed(5, CoopDisplay::Plan) == CoopDisplay::Off,
 		"the plan's button is a switch");
+	CHECK(CoverButtonPressed(7, CoopDisplay::MercView) == CoopDisplay::Shots && CoverButtonPressed(7, CoopDisplay::Shots) == CoopDisplay::Off,
+		"and so is the one for the chance to hit");
 	CHECK(CoverButtonPressed(1, CoopDisplay::EnemyView) == CoopDisplay::EnemyView, "the danger zones' is not");
+	CHECK(BlastReaches(0, 2, 5) == BlastReach::Explosion && BlastReaches(2, 2, 5) == BlastReach::Explosion &&
+		BlastReaches(3, 2, 5) == BlastReach::Splinters && BlastReaches(5, 2, 5) == BlastReach::Splinters &&
+		BlastReaches(6, 2, 5) == BlastReach::None, "the blast first, its splinters beyond it, then nothing");
+	CHECK(BlastReaches(0, 0, 0) == BlastReach::None && BlastReaches(0, 0, 3) == BlastReach::Splinters && BlastReaches(-1, 2, 5) == BlastReach::None,
+		"and nothing from what does not explode");
 	CHECK(CoverButtonPressed(3, CoopDisplay::NetA) == CoopDisplay::Count && CoverButtonPressed(16, CoopDisplay::Off) == CoopDisplay::Count &&
 		CoverButtonPressed(-1, CoopDisplay::Off) == CoopDisplay::Count, "an empty button shows nothing");
 }
