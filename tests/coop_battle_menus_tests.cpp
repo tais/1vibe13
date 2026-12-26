@@ -140,6 +140,37 @@ void ActionMenu()
 		"the server's row greys the rest, never Cancel");
 }
 
+// What the mouse and Esc do to the open menu.
+void ActionMenuAnswers()
+{
+	const CoopBattleMenuMerc row = Row(1); // Run and Crawl are grey
+	std::int32_t pressed = -1;
+	const auto answer = [&](MenuEvent event, std::int32_t button) { return AnswerActionMenu(event, button, pressed, HandUse::Gun, &row); };
+	const auto click = [&](std::int32_t down, std::int32_t up) {
+		const MenuAnswer first = answer(MenuEvent::LeftDown, down);
+		CHECK(!first.closes && !first.moves, "a press alone chooses nothing");
+		return answer(MenuEvent::LeftUp, up);
+	};
+	MenuAnswer given = click(2, 2);
+	CHECK(given.closes && !given.moves && given.entry == Entry::Walk && pressed < 0, "a button acts when it is let go where it was pressed");
+	given = click(2, 5);
+	CHECK(!given.closes, "let go on another button it does nothing");
+	given = click(1, 1);
+	CHECK(!given.closes, "nor does a grey one, and the menu stays");
+	given = click(4, 4);
+	CHECK(given.closes && !given.moves && given.entry == CancelEntry, "Cancel closes the menu and leaves the cursor that was up");
+	given = click(-1, -1);
+	CHECK(given.closes && given.moves && given.entry == CancelEntry, "a click beside the buttons goes back to moving");
+	given = answer(MenuEvent::Escape, 2);
+	CHECK(given.closes && given.moves && given.entry == CancelEntry, "and so does Esc");
+	bool ignored = true;
+	for (const MenuEvent event : {MenuEvent::RightDown, MenuEvent::RightUp, MenuEvent::Other})
+		for (const std::int32_t button : {-1, 2, 4}) ignored = ignored && !answer(event, button).closes;
+	CHECK(ignored, "the right button and the rest do nothing to it");
+	pressed = -1;
+	CHECK(!answer(MenuEvent::LeftUp, 2).closes, "nor does a release whose press the menu never saw");
+}
+
 void DoorMenu()
 {
 	FullEngineCoopClientDoorMenuGeometry geometry;
@@ -275,6 +306,7 @@ int main()
 	Wire();
 	Panels();
 	ActionMenu();
+	ActionMenuAnswers();
 	DoorMenu();
 	RightClick();
 	Arrows3();

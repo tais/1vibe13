@@ -36,10 +36,6 @@ extern		BOOLEAN BltVSurfaceUsingDD( HVSURFACE hDestVSurface, HVSURFACE hSrcVSurf
 
 
 
-#define			HELP_SCREEN_ACTIVE			0x00000001
-
-
-
 //The defualt size and placement of the screen
 //#define			HELP_SCREEN_DEFUALT_LOC_X							155
 //#define			HELP_SCREEN_DEFUALT_LOC_Y							105

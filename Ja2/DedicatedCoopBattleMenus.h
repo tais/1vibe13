@@ -17,6 +17,9 @@ CoopSession::CoopBattleMenuMerc CaptureDedicatedCoopBattleMenus(TacticalActor& m
 // Stock's words with Alt over a person, as this merc makes them out; empty when stock
 // shows none. Never of somebody the team does not see.
 std::wstring DedicatedCoopPersonText(TacticalActor& merc, TacticalActor& person);
+// Why this player may not give a merc of the loaded sector other work now; nullptr when
+// they may. The assignment's own rules come after it.
+const wchar_t* DedicatedCoopSectorAssignRefusal(const CoopSession::CoopBookView& view, TacticalActor& merc, std::uint8_t kind) noexcept;
 // An assignment of the map (DedicatedCoopAssignmentKind) for a merc in the loaded sector,
 // with the pose stock gives them for it.
 CoopSession::CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint8_t kind, std::uint8_t parameter);

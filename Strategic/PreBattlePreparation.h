@@ -97,6 +97,11 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle();
 // soldiers/AI are populated. False aborts the load; no GUI is opened.
 bool ApplyHeadlessPreBattleDeployment();
 bool IsHeadlessPreBattleEntryInProgress() noexcept;
+// The prepared battle's Autoresolve button works.
+bool HeadlessPreBattleOffersAutoResolve() noexcept;
+// Whether every squad in the current battle has a sector to retreat to: stock's autoresolve
+// lets the mercs leave without asking.
+bool NativeBattleMercsCanRetreat();
 // Campaign teardown only, not a player cancellation or rollback of preparation.
 void ResetHeadlessPreBattle() noexcept;
 
