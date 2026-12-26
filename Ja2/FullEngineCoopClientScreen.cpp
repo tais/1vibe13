@@ -9667,6 +9667,8 @@ void AdvanceScene(const FullEngineCoopClientRuntime& runtime) noexcept
 	scene.map = !sector && (CampaignHireInput.open() || MapExpected(runtime, known ? &campaign : nullptr));
 	scene.entering = sector || (known && (campaign.phase == Phase::Starting || campaign.phase == Phase::Tactical));
 	scene.laptop = !sector && CampaignHireInput.open();
+	// The map does not zoom out of the options.
+	if (CoopClientPageOpen()) CoopClientSceneCovered();
 	AdvanceCoopClientScene(scene);
 }
 }
