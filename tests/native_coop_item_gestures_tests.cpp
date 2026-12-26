@@ -243,6 +243,14 @@ void MakeItems()
 	Magazine[1] = {1, PistolRounds, 0, AMMO_MAGAZINE, Clip};
 	Magazine[2] = {1, BoxRounds, 0, AMMO_BOX, Box};
 	Magazine[3] = {1, PistolRounds, 1, AMMO_MAGAZINE, Tracer};
+	// What is worn changes a merc's morale, and that asks how far the campaign is, which
+	// divides by these; x86 traps on a missing divisor where ARM gives zero.
+	gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
+	zDiffSetting[DIF_LEVEL_EASY].iNumKillsPerProgressPoint = 10;
+	NUMBER_OF_SAMS = 1;
+	gpSamSectorX[0] = 2;
+	gpSamSectorY[0] = 4;
+	SectorInfo[SECTOR(2, 4)].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
 	// Every pocket takes four small things or one big one, and none the biggest.
 	gGameExternalOptions.guiMaxItemSize = 2;
 	LoadBearingEquipment.resize(2);
