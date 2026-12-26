@@ -33,7 +33,8 @@ public:
 	// How long a sector somebody talks about flashes.
 	static constexpr std::uint64_t PointingMs = 6000;
 	static constexpr std::size_t MostBoxes = 16;
-	struct Box { std::wstring text; Sector sector; bool battle = false; };
+	// `number` tells one box from the next, also when one goes that nobody closed.
+	struct Box { std::wstring text; Sector sector; bool battle = false; std::uint32_t number = 0; };
 
 	// The connection broke, or there is no campaign: no page.
 	void lost() noexcept { known_ = false; }
@@ -42,7 +43,9 @@ public:
 		using Kind = CoopSession::CoopMapNoticeKind;
 		if (session != session_)
 		{
+			const std::uint32_t given = given_;
 			*this = {};
+			given_ = given;
 			session_ = session;
 		}
 		const std::uint32_t newest = page.empty() ? 0 : page.back().number;
@@ -51,7 +54,7 @@ public:
 		{
 			if (notice.kind == Kind::SectorLost) losses_.push_back(notice);
 			if (!known_ || notice.number <= seen_) continue;
-			if (notice.kind == Kind::Box) add({notice.text, {notice.x, notice.y}, false});
+			if (notice.kind == Kind::Box) add(notice.text, {notice.x, notice.y}, false);
 			else if (notice.kind == Kind::Locator)
 			{
 				pointed_ = {notice.x, notice.y};
@@ -64,7 +67,7 @@ public:
 	// The client's own word about what the player just tried.
 	void tell(std::wstring text)
 	{
-		if (!text.empty()) add({std::move(text), {}, false});
+		if (!text.empty()) add(std::move(text), {}, false);
 	}
 
 	// Stock tells about a bloodcat ambush before the pre-battle panel comes up. The battle
@@ -74,7 +77,7 @@ public:
 		if (id == battle_) return;
 		battle_ = id;
 		boxes_.erase(std::remove_if(boxes_.begin(), boxes_.end(), [](const Box& box) { return box.battle; }), boxes_.end());
-		if (id && !words.empty()) add({std::move(words), {}, true});
+		if (id && !words.empty()) add(std::move(words), {}, true);
 	}
 	bool holdsBattle() const noexcept
 	{
@@ -94,17 +97,27 @@ public:
 	Sector pointed(std::uint64_t nowMs) const noexcept { return nowMs < pointedUntil_ ? pointed_ : Sector{}; }
 
 private:
-	void add(Box box)
+	void add(std::wstring text, Sector sector, bool battle)
 	{
 		// The same words twice in a row are one box: the player has not read the first yet.
-		if (!boxes_.empty() && boxes_.back().text == box.text) return;
-		if (boxes_.size() >= MostBoxes) boxes_.pop_front();
+		if (!boxes_.empty() && boxes_.back().text == text)
+		{
+			boxes_.back().battle = boxes_.back().battle || battle;
+			return;
+		}
+		Box box;
+		box.text = std::move(text);
+		box.sector = sector;
+		box.battle = battle;
+		box.number = given_ + 1;
 		boxes_.push_back(std::move(box));
+		++given_;
+		if (boxes_.size() > MostBoxes) boxes_.pop_front();
 	}
 
 	std::uint64_t session_ = 0, battle_ = 0;
 	bool known_ = false;
-	std::uint32_t seen_ = 0;
+	std::uint32_t seen_ = 0, given_ = 0;
 	std::deque<Box> boxes_;
 	std::vector<CoopSession::CoopMapNotice> losses_;
 	Sector pointed_;
@@ -123,24 +136,65 @@ private:
 	std::uint32_t number_ = 0;
 };
 
-// Stock opens the contract menu by itself for a merc whose time is up, once for each.
+// The buttons of the gear box from left to right, as stock's box has them: the sector the
+// merc is in and the drop-off, or OK alone, and Rehire behind them.
+struct GearButtons
+{
+	std::array<CoopSession::CoopMapGearChoice, 3> choice{};
+	std::size_t count = 0;
+};
+inline GearButtons GearButtonsOf(const CoopSession::CoopMapGearQuestion& gear) noexcept
+{
+	using Choice = CoopSession::CoopMapGearChoice;
+	GearButtons buttons;
+	buttons.choice[buttons.count++] = Choice::Here;
+	if (gear.choice()) buttons.choice[buttons.count++] = Choice::DropOff;
+	if (gear.rehire) buttons.choice[buttons.count++] = Choice::Rehire;
+	return buttons;
+}
+// What a pressed button tells the server: the place it named, and not only which it was.
+inline CoopSession::CoopMapGearAnswer GearAnswerOf(const CoopSession::CoopMapGearQuestion& gear, std::size_t button)
+{
+	using Choice = CoopSession::CoopMapGearChoice;
+	const GearButtons buttons = GearButtonsOf(gear);
+	CoopSession::CoopMapGearAnswer answer;
+	answer.question = gear.question;
+	answer.choice = button < buttons.count ? buttons.choice[button] : Choice::Here;
+	if (answer.choice != Choice::Rehire) answer.place = answer.choice == Choice::DropOff ? gear.dropOff : gear.here;
+	return answer;
+}
+
+// Stock opens the contract menu by itself for a merc whose time is up, once for each, and
+// again for one the player chose to keep after all (the gear box's Rehire).
 class ContractEnds
 {
 public:
-	// The next merc whose menu has not been opened yet.
-	TacticalEntityId next(const std::vector<TacticalEntityId>& ended)
+	// The next merc whose menu has not been opened yet, of those this client's list knows.
+	template <class Known>
+	TacticalEntityId next(const std::vector<TacticalEntityId>& ended, Known known)
 	{
+		if (wanted_.valid() && known(wanted_)) return wanted_;
 		opened_.erase(std::remove_if(opened_.begin(), opened_.end(), [&](const TacticalEntityId& merc) {
 			return std::find(ended.begin(), ended.end(), merc) == ended.end();
 		}), opened_.end());
 		for (const TacticalEntityId& merc : ended)
-			if (std::find(opened_.begin(), opened_.end(), merc) == opened_.end()) return merc;
+			if (std::find(opened_.begin(), opened_.end(), merc) == opened_.end() && known(merc)) return merc;
 		return {};
 	}
-	void opened(const TacticalEntityId& merc) { opened_.push_back(merc); }
-	void reset() noexcept { opened_.clear(); }
+	void want(const TacticalEntityId& merc) noexcept { wanted_ = merc; }
+	void opened(const TacticalEntityId& merc)
+	{
+		if (wanted_ == merc) wanted_ = {};
+		opened_.push_back(merc);
+	}
+	void reset() noexcept
+	{
+		opened_.clear();
+		wanted_ = {};
+	}
 private:
 	std::vector<TacticalEntityId> opened_;
+	TacticalEntityId wanted_{};
 };
 
 // The pre-battle panel's list: Page Up and Page Down go one list height at a time, as
