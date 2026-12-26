@@ -3,6 +3,7 @@
 
 #include "CoopBook.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -14,6 +15,9 @@
 //
 // Nothing here says more than stock's own music and weather do: the song tells that an
 // enemy is about, not where or how many.
+//
+// Its second page says how each merc of the team answers the player: with which voice,
+// and in what spirits. The client's own campaign is cold and knows neither.
 namespace CoopSession
 {
 enum class CoopMusicSituation : std::uint8_t
@@ -89,6 +93,71 @@ inline bool ReadCoopAtmosphere(CoopBookReader& input, CoopAtmosphere& output) no
 	if (!input.done() || !ValidCoopAtmosphere(value)) return false;
 	output = value;
 	return true;
+}
+
+// How one merc answers. `voice` is the number in its sound files' names: for the mercs
+// that come with the game their own, for one the players made the voice they chose.
+struct CoopMercVoice
+{
+	std::uint16_t profile = 0, voice = 0;
+	// In low spirits (stock: morale under 35) the same words sound another way.
+	bool low = false;
+};
+
+inline constexpr std::uint8_t CoopVoicesPageNumber = 1;
+inline constexpr std::size_t CoopMercVoiceWireSize = 5;
+inline constexpr std::size_t MaximumCoopMercVoices = 255;
+
+// The team's voices, ordered by profile, each of them once.
+struct CoopMercVoices
+{
+	std::array<CoopMercVoice, MaximumCoopMercVoices> rows{};
+	std::size_t count = 0;
+
+	bool add(const CoopMercVoice& row) noexcept
+	{
+		if (count >= rows.size() || (count && row.profile <= rows[count - 1].profile)) return false;
+		rows[count++] = row;
+		return true;
+	}
+	const CoopMercVoice* find(std::uint16_t profile) const noexcept
+	{
+		for (std::size_t index = 0; index < count && rows[index].profile <= profile; ++index)
+			if (rows[index].profile == profile) return &rows[index];
+		return nullptr;
+	}
+};
+
+// Nothing is written for no mercs: an empty page is no page.
+inline void WriteCoopMercVoices(CoopBookWriter& output, const CoopMercVoices& voices)
+{
+	if (!voices.count) return;
+	output.u16(static_cast<std::uint16_t>(voices.count));
+	for (std::size_t index = 0; index < voices.count; ++index)
+	{
+		output.u16(voices.rows[index].profile);
+		output.u16(voices.rows[index].voice);
+		output.flag(voices.rows[index].low);
+	}
+}
+
+// False, and `output` empty, for a page that is not exactly one of these.
+inline bool ReadCoopMercVoices(CoopBookReader& input, CoopMercVoices& output) noexcept
+{
+	output.count = 0;
+	const std::size_t rows = input.count(CoopMercVoiceWireSize);
+	bool right = rows != 0 && rows <= MaximumCoopMercVoices;
+	for (std::size_t index = 0; index < rows && right; ++index)
+	{
+		CoopMercVoice row;
+		row.profile = input.u16();
+		row.voice = input.u16();
+		row.low = input.flag();
+		right = input.ok() && output.add(row);
+	}
+	if (right && input.done()) return true;
+	output.count = 0;
+	return false;
 }
 
 // Stock plays its victory and death songs once, when it happens. The server has no

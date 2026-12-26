@@ -1609,6 +1609,11 @@ void MapPlot()
 	const auto fast = click(a11);
 	CHECK(fast.answer == Answer::Send && !fast.simple && fast.stopCount == 3 && fast.stops[2] == a11,
 		"a sector whose way is not known yet is left to the server");
+	(void)plot.start(&f.groups, squad, true);
+	(void)click(b10); (void)click(a11);
+	CHECK(click(b10).answer == Answer::Plotted && plot.lastClicked() == b10 && plot.routeEnd({}) == b10, "back on the first sector: the second is dropped");
+	const auto once = click(b10);
+	CHECK(once.answer == Answer::Send && once.stopCount == 1 && once.stops[0] == b10, "and the order names it once");
 
 	// No way leads there.
 	(void)plot.start(&f.groups, squad, true);
@@ -1637,6 +1642,8 @@ void MapPlot()
 	(void)click(a10);
 	const auto unmade = plot.rightClick(a9);
 	CHECK(unmade.answer == Answer::Cleared && !unmade.hadRoute && !plot.plotting(), "on the squad's own sector the plot ends");
+	(void)plot.start(&f.groups, squad, true);
+	CHECK(plot.rightClick(a9).answer == Answer::Cancelled && !plot.plotting(), "without any route there is nothing to take away");
 
 	// A squad with a route: the plot takes it up.
 	CoopRouteSquad present;
@@ -1674,6 +1681,23 @@ void MapPlot()
 	answer({a10, a9}, 80);
 	const auto round = click(a9);
 	CHECK(round.answer == Answer::Send && round.stopCount == 2 && round.stops[1] == a9, "by way of the next sector");
+	{
+		// Walking back to the sector it left, without a route of its own.
+		CoopRouteSquad back;
+		back.group = squad; back.onTheRoad = true;
+		back.way = {{{9, 1}, 0}};
+		road.destinationX = road.destinationY = 0;
+		CHECK(plot.start(&f.groups, squad, true, &back) == Answer::Started && plot.wayCount() == 2 && plot.end() == a10,
+			"a squad that only walks to the next sector may be plotted");
+		const auto stays = plot.rightClick(a9);
+		CHECK(stays.answer == Answer::Cancelled && !stays.hadRoute, "but it has no route a right click could take away");
+		(void)plot.start(&f.groups, squad, true, &back);
+		(void)click(a11);
+		const auto onward = click(a11);
+		CHECK(onward.answer == Answer::Send && !onward.simple && onward.onTheRoad && onward.stopCount == 2 && onward.stops[0] == a10 &&
+			onward.stops[1] == a11, "and a new one goes on from there");
+		road.destinationX = 13; road.destinationY = 4;
+	}
 	(void)plot.start(&f.groups, squad, true);
 	road.arrivalMinutes = 1010;
 	plot.synchronize(&f.groups, true);
