@@ -150,6 +150,12 @@ bool CenterFullEngineCoopClientPresentationCameraAtPoint(
 	std::uint64_t worldGeneration, std::int32_t worldX, std::int32_t worldY) noexcept;
 bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 	std::uint64_t worldGeneration) noexcept;
+// Stock's LocateSoldier and SlideTo: its circles round somebody in the sector, and unless
+// they are in view the camera goes there, at once or gliding.
+bool ShowFullEngineCoopClientPresentationPerson(
+	std::uint64_t worldGeneration, TacticalEntityId person, bool glide) noexcept;
+// This merc was selected, and the camera stays where it is: stock's selecting never moves it.
+void HoldFullEngineCoopClientPresentationCamera(TacticalEntityId next) noexcept;
 // Stock arrow-key scrolling: a few tiles in the screen direction of
 // (deltaRow, deltaColumn), each -1, 0 or 1; the camera stops following the
 // selected merc until Home recentres it.

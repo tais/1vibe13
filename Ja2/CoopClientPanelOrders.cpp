@@ -17,11 +17,14 @@ bool CoopClientSteppedStance(TacticalStance current, bool up, CoopSession::Tacti
 namespace
 {
 CoopClientPanelAnswer Dispatch(FullEngineCoopClientController& controller, const FullEngineCoopClientControllerView& view,
-	const CoopClientPanelPress& press, TacticalEntityId nextSquad, bool holding) noexcept
+	const CoopClientPanelPress& press, bool holding) noexcept
 {
 	using Action = TacticalPanelAction;
 	using Order = CoopClientPanelOrder;
 	const auto only = [](Order order) { return CoopClientPanelAnswer{order, {}}; };
+	const auto select = [&](Order order) {
+		return only(press.target.valid() && controller.selectActor(view, press.target) ? order : Order::None);
+	};
 	const auto send = [](const FullEngineCoopClientIntentRequest& request) {
 		return CoopClientPanelAnswer{request ? Order::Request : Order::None, request};
 	};
@@ -39,10 +42,10 @@ CoopClientPanelAnswer Dispatch(FullEngineCoopClientController& controller, const
 		case Action::Options: return only(Order::Options);
 		case Action::Pause: return only(Order::Pause);
 		case Action::ViewLevel: return only(Order::ViewLevel);
-		case Action::Squads:
-			return only(nextSquad.valid() && controller.selectActor(view, nextSquad) ? Order::Selected : Order::None);
-		case Action::PreviousMerc: return only(controller.selectPrevious(view) ? Order::Selected : Order::None);
-		case Action::NextMerc: return only(controller.selectNext(view) ? Order::Selected : Order::None);
+		// The button, or a row of the list it calls up.
+		case Action::Squads: return press.target.valid() ? select(Order::Picked) : only(Order::SquadList);
+		case Action::PreviousMerc:
+		case Action::NextMerc: return select(Order::Selected);
 		default: break;
 	}
 	// The other buttons are orders to the merc of the panel.
@@ -64,7 +67,7 @@ CoopClientPanelAnswer Dispatch(FullEngineCoopClientController& controller, const
 		case Action::Look: return only(controller.actionsEnabled(view) ? Order::Look : Order::None);
 		case Action::Talk: return only(Order::Talk);
 		case Action::HandCursor: return only(Order::Hand);
-		case Action::Mute:
+		case Action::Mute: return only(Order::Mute);
 		case Action::DropPack:
 		case Action::Zipper: return only(Order::NotYet);
 		default: return {};
@@ -73,14 +76,14 @@ CoopClientPanelAnswer Dispatch(FullEngineCoopClientController& controller, const
 }
 
 CoopClientPanelAnswer DispatchCoopClientPanelPress(FullEngineCoopClientController& controller,
-	const FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press, TacticalEntityId nextSquad) noexcept
+	const FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press) noexcept
 {
 	const bool holding = controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot ||
 		controller.transferringInventory() || controller.pickingUpInventory();
 	// The panel with the button on it is up, and still does not hold back its own button.
 	const bool aside = controller.inventoryAside();
 	if (!holding) controller.setInventoryAside(true);
-	const CoopClientPanelAnswer answer = Dispatch(controller, view, press, nextSquad, holding);
+	const CoopClientPanelAnswer answer = Dispatch(controller, view, press, holding);
 	controller.setInventoryAside(aside);
 	return answer;
 }

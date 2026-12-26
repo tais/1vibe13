@@ -89,6 +89,8 @@ void BeginCoopClientBattleWorld(const TacticalWorldSnapshot& snapshot, TacticalE
 void EndCoopClientBattleWorld() noexcept;
 // Stock's names, bars and role pictures; true when the hovered person has theirs.
 bool DrawCoopClientBattleLabels(const TacticalWorldSnapshot& snapshot, TacticalEntityId hovered) noexcept;
+// This merc of the team sees that enemy now, as the server says.
+bool CoopClientBattleSees(TacticalEntityId merc, TacticalEntityId enemy) noexcept;
 // The box of the actor's picture, if their stand-in has one.
 void CoopClientBattlePictureBox(const TacticalActorSnapshot& actor, FullEngineCoopClientActorScreenBox& box) noexcept;
 void ResetCoopClientBattleView() noexcept;
