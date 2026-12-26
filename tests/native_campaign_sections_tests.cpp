@@ -266,6 +266,7 @@ void OutAndIn()
 	CHECK(gCampaignStats.usNumIncidents == 1 && gCampaignStats.mIncidentVector.size() == 1 &&
 		gCampaignStats.mIncidentVector[0].usKills[CAMPAIGNHISTORY_SD_ENEMY_ARMY] == 11 && gCampaignStats.usShots[CAMPAIGNHISTORY_SD_MERC] == 97,
 		"and the history of the battles");
+	CHECK(gGameExternalOptions.usReportsToLoad == 0, "of which this machine's own saves would keep none");
 	unsigned held = 0;
 	for (INT16 y = 1; y <= 16; ++y)
 		for (INT16 x = 1; x <= 16; ++x) held += StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled ? 1 : 0;

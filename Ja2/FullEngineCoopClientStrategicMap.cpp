@@ -865,6 +865,7 @@ void RenderFullEngineCoopClientStrategicMap(const CoopSession::CoopCampaignGroup
 	else preview.count = 0;
 	RestoreClipRegionToFullScreen();
 	DrawFullEngineCoopClientMapHelicopters(layers.country);
+	DrawFullEngineCoopClientMapIntel(layers.country);
 	// Stock's ETA box after the paths, as MapScreenHandle draws them.
 	if (etaPlotting) DrawEta(eta->minutes());
 	else Drawn.etaShown = false;

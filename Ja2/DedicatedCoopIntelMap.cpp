@@ -1,0 +1,60 @@
+#include "DedicatedCoopIntelMap.h"
+
+#include "Campaign Types.h"
+#include "GameSettings.h"
+#include "Map Screen Interface Map.h"
+
+#include <Multiplayer/CoopIntelMap.h>
+
+#include <cwchar>
+
+// Stock works its intel map out each time it draws it (DrawMap); not in a header.
+extern void DetermineMapIntelData(INT32 asSectorZ);
+
+namespace
+{
+using namespace CoopSession;
+
+template <std::size_t Size>
+std::wstring TextOf(const CHAR16 (&text)[Size])
+{
+	return std::wstring(text, wcsnlen(text, Size));
+}
+}
+
+void WriteDedicatedCoopIntelMap(const CoopBookView& view, CoopBookPublisher& book)
+{
+	if (!view.strategic) return;
+	DetermineMapIntelData(0);
+	CoopIntelMap map;
+	map.available = true;
+	for (std::size_t sector = 0; sector < CoopIntelSectors; ++sector)
+	{
+		const InqMapInfo& info = gMapIntelData[sector];
+		CoopIntelSector known;
+		known.sector = static_cast<std::uint8_t>(sector);
+		known.colour = info.mapcolour < MAP_SHADE_MAX ? info.mapcolour : UINT8(MAP_SHADE_BLACK);
+		for (const int symbol : info.symbols)
+			if (symbol >= 0 && symbol < 256) known.symbols.push_back(static_cast<std::uint8_t>(symbol));
+		known.lines = TextOf(info.text);
+		known.word = TextOf(info.shorttext);
+		if (!known.empty()) map.sectors.push_back(std::move(known));
+	}
+	CoopBookWriter page;
+	WriteCoopIntelMap(map, page);
+	(void)book.write(CoopBookChapter::Intel, CoopIntelPage, page.bytes());
+}
+
+void WriteDedicatedCoopWeatherMap(const CoopBookView& view, CoopBookPublisher& book)
+{
+	if (!view.strategic) return;
+	CoopWeatherMap map;
+	map.changes = gGameExternalOptions.gfAllowRain || gGameExternalOptions.gfAllowSandStorms ||
+		gGameExternalOptions.gfAllowSnow;
+	for (std::size_t sector = 0; sector < CoopIntelSectors; ++sector)
+		if (SectorInfo[sector].usWeather < CoopWeatherKinds)
+			map.kinds[sector] = static_cast<std::uint8_t>(SectorInfo[sector].usWeather);
+	CoopBookWriter page;
+	WriteCoopWeatherMap(map, page);
+	(void)book.write(CoopBookChapter::Intel, CoopWeatherPage, page.bytes());
+}

@@ -2163,6 +2163,31 @@ void MapFilters()
 	filters.plotStartedFromList();
 	CHECK(filters.colour() == Colour::Normal && filters.on(Filter::Teams) && filters.mapClickMayPlot(),
 		"a plot from the team list turns airspace off");
+
+	// The weather and the intel: colours of the map, one at a time, which turn every plain
+	// filter off and end a plot; nothing comes back when they go.
+	filters.reset();
+	CHECK(!filters.intelSeen() && !filters.firstLook(Filter::Intel) && !filters.firstLook(Filter::Teams),
+		"nobody looked at the intel yet");
+	CHECK(filters.press(Filter::Weather) && filters.colour() == Colour::Weather && filters.on(Filter::Weather) &&
+		!filters.on(Filter::Intel) && !filters.on(Filter::Airspace) && !filters.airspace() &&
+		shows(filters, false, false, false, false, false), "the weather turns every other filter off and ends a plot");
+	CHECK(filters.firstLook(Filter::Weather) && !filters.firstLook(Filter::Weather), "stock explains it once");
+	CHECK(filters.mapClickMayPlot() && !filters.press(Filter::Teams) && filters.on(Filter::Weather),
+		"a route may start over it, and the teams may stand on it");
+	filters.plotStartedFromList();
+	CHECK(filters.on(Filter::Weather), "a plot from the team list leaves it");
+	CHECK(filters.press(Filter::Intel) && filters.on(Filter::Intel) && !filters.on(Filter::Weather) &&
+		shows(filters, false, false, false, false, false) && filters.intelSeen() && filters.firstLook(Filter::Intel),
+		"the intel takes its place");
+	CHECK(!filters.press(Filter::Items) || filters.on(Filter::Intel), "the items may stand on it");
+	CHECK(filters.press(Filter::Airspace) && filters.colour() == Colour::Airspace && !filters.on(Filter::Intel),
+		"airspace takes theirs");
+	CHECK(filters.press(Filter::Intel) && !filters.firstLook(Filter::Intel) && !filters.press(Filter::Intel) &&
+		filters.colour() == Colour::Normal && shows(filters, false, false, false, false, false) && filters.intelSeen(),
+		"a second press is the normal map again");
+	filters.reset();
+	CHECK(!filters.intelSeen(), "another campaign's intel is not this one's");
 	(void)filters.press(Filter::Items);
 	CHECK(!filters.mapClickMayPlot(), "with Items on a map click opens the sector's items");
 	filters.battleShown();
@@ -2174,7 +2199,9 @@ void MapFilters()
 		Filters::frame(Filter::Teams, false) == 3 && Filters::frame(Filter::Teams, true) == 12 &&
 		Filters::frame(Filter::Militia, false) == 8 && Filters::frame(Filter::Militia, true) == 17 &&
 		Filters::frame(Filter::Airspace, false) == 2 && Filters::frame(Filter::Airspace, true) == 11 &&
-		Filters::frame(Filter::Items, false) == 1 && Filters::frame(Filter::Items, true) == 10,
+		Filters::frame(Filter::Items, false) == 1 && Filters::frame(Filter::Items, true) == 10 &&
+		Filters::frame(Filter::Weather, false) == 37 && Filters::frame(Filter::Weather, true) == 38 &&
+		Filters::frame(Filter::Intel, false) == 39 && Filters::frame(Filter::Intel, true) == 40,
 		"stock's button frames");
 
 	// Stock's keys: lower case only, with its modifier rules.
@@ -2189,6 +2216,9 @@ void MapFilters()
 	CHECK(Filters::key('a', false, false, false, key) && key == Filter::Airspace &&
 		!Filters::key('a', true, false, false, key) && !Filters::key('a', false, true, false, key) &&
 		!Filters::key('a', false, false, true, key), "a only without Alt and Ctrl, and not over the pre-battle panel");
+	CHECK(Filters::key('q', true, true, true, key) && key == Filter::Intel, "q with any modifier");
+	CHECK(Filters::key('r', true, true, false, key) && key == Filter::Weather && !Filters::key('r', false, false, true, key),
+		"r with any modifier, and not over the pre-battle panel");
 	CHECK(!Filters::key('T', false, false, false, key) && !Filters::key('W', false, false, false, key) &&
 		!Filters::key('x', false, false, false, key), "upper case and other letters are no filter keys");
 

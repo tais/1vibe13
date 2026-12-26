@@ -408,11 +408,15 @@ bool LoadIntel(const Bytes& bytes)
 	return true;
 }
 
-// What stock's campaign history tells of the battles.
+// What stock's campaign history tells of the battles. This machine's own limit of reports
+// is for its saved games; how many the campaign keeps is the server's to say.
 bool LoadBattles(const Bytes& bytes)
 {
 	Campaign_Stats stats;
-	if (!LoadFile(bytes.data(), bytes.size(), [&](HWFILE file) { return stats.Load(file) != FALSE; })) return false;
+	const INT16 limit = std::exchange(gGameExternalOptions.usReportsToLoad, INT16(-1));
+	const bool loaded = LoadFile(bytes.data(), bytes.size(), [&](HWFILE file) { return stats.Load(file) != FALSE; });
+	gGameExternalOptions.usReportsToLoad = limit;
+	if (!loaded) return false;
 	gCampaignStats = std::move(stats);
 	return true;
 }

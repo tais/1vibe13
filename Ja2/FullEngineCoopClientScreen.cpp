@@ -10,6 +10,7 @@
 #include "CoopClientOverheadMap.h"
 #include "CoopClientRadar.h"
 #include "CoopClientCountry.h"
+#include "CoopClientIntelMap.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
 #include "CoopClientSpeech.h"
@@ -6712,6 +6713,7 @@ void RenderMapSectorBox() noexcept
 	view.knowledge = MapKnowledge;
 	view.campaignMap = MapMilitiaKnown ? &MapMilitiaReplica : nullptr;
 	view.mines = MapFilters.on(FullEngineCoopClientMapFilter::Mines);
+	view.intel = MapFilters.intelSeen() ? CoopClientIntelMap() : nullptr;
 	view.exitPressed = MapSectorBoxExitPressed;
 	view.texts.towns = towns.data();
 	view.texts.townCount = towns.size();
@@ -7000,6 +7002,8 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	// And what the team knows of the country, once that record is here.
 	layers.country.knowledge = MapKnowledge;
 	layers.country.colour = MapFilters.colour();
+	layers.country.intel = CoopClientIntelMap();
+	layers.country.weather = CoopClientWeatherMap();
 	layers.country.teams = layers.teams;
 	layers.country.militia = layers.militia;
 	layers.country.mines = MapFilters.on(FullEngineCoopClientMapFilter::Mines);
@@ -7024,14 +7028,27 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	return true;
 }
 
+// Stock has a button for the weather only in a game whose weather changes. The
+// server's page says so; before it is here this machine's own settings do.
+bool MapWeatherButton() noexcept
+{
+	const CoopSession::CoopWeatherMap* const weather = CoopClientWeatherMap();
+	return weather != nullptr ? weather->changes : gGameExternalOptions.gfAllowRain ||
+		gGameExternalOptions.gfAllowSandStorms || gGameExternalOptions.gfAllowSnow;
+}
+
 // The filter buttons that work (S6a): Towns and Teams, Militia once the
-// server's map record is known for the session (M1b), and Mines, Airspace and
-// Items once its record of what the team knows is. Until then they are
-// hatched and their keys do nothing. A lost record hatches them again and
-// keeps the filter as the player left it; one of the last three can always be
-// turned off, as it keeps a squad from being sent.
+// server's map record is known for the session (M1b), the weather and intel
+// once their pages are, and Mines, Airspace and Items once its record of what
+// the team knows is. Until then they are hatched and their keys do nothing. A
+// lost record hatches them again and keeps the filter as the player left it;
+// all but Militia can always be turned off, as some keep a squad from being
+// sent.
 bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 {
+	if (filter == FullEngineCoopClientMapFilter::Weather)
+		return MapWeatherButton() && (CoopClientWeatherMap() != nullptr || MapFilters.on(filter));
+	if (filter == FullEngineCoopClientMapFilter::Intel) return CoopClientIntelMap() != nullptr || MapFilters.on(filter);
 	return filter == FullEngineCoopClientMapFilter::Towns || filter == FullEngineCoopClientMapFilter::Teams ||
 		(filter == FullEngineCoopClientMapFilter::Militia ? MapMilitiaKnown : MapKnowledge != nullptr || MapFilters.on(filter));
 }
@@ -7048,10 +7065,19 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 	if (!MapFilterEnabled(filter)) return;
 	const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting();
 	if (endedPlot) CancelMapPlot();
-	// Airspace on or off and Items on also put the landing zone back
-	// (ToggleAirspaceMode, TurnOnAirSpaceMode, TurnOnItemFilterMode).
+	// Airspace on or off, and Items, the weather or intel on, also put the
+	// landing zone back (ToggleAirspaceMode, TurnOnAirSpaceMode,
+	// TurnOnItemFilterMode, TurnOnWeatherFilterMode, TurnOnIntelFilterMode).
 	if (filter == FullEngineCoopClientMapFilter::Airspace ||
-		(filter == FullEngineCoopClientMapFilter::Items && MapFilters.on(filter))) MapLanding.drop();
+		((filter == FullEngineCoopClientMapFilter::Items || filter == FullEngineCoopClientMapFilter::Weather ||
+			filter == FullEngineCoopClientMapFilter::Intel) && MapFilters.on(filter))) MapLanding.drop();
+	// What the two maps show, said once and in the place of any other message.
+	if (MapFilters.firstLook(filter))
+	{
+		BeginFullEngineCoopClientMapNote(
+			zMarksMapScreenText[filter == FullEngineCoopClientMapFilter::Weather ? 26 : 27], FullEngineCoopClientMessageClock());
+		return;
+	}
 	if (endedPlot || filter != FullEngineCoopClientMapFilter::Militia || !MapFilters.on(filter)) return;
 	using Note = FullEngineCoopClientMapMilitiaBoxes::Note;
 	const Note note = FullEngineCoopClientMapMilitiaBoxes::note(MapMilitiaKnown ? &MapMilitiaReplica : nullptr);
@@ -8566,6 +8592,8 @@ FullEngineCoopClientMapPanelView MapPanelView(const FullEngineCoopClientRuntime&
 	// Two thirds of every second, as stock.
 	view.newMail = CoopClientNewMail() && FullEngineCoopClientMessageClock() % 1000 < 667;
 	// Stock's filter buttons (S6a): each filter's state, the unusable ones hatched.
+	view.weatherButton = MapWeatherButton();
+	view.diseaseButton = gGameExternalOptions.fDisease && gGameExternalOptions.fDiseaseStrategic;
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
 	{
 		const auto filter = static_cast<FullEngineCoopClientMapFilter>(index);
@@ -10268,7 +10296,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				}
 				continue;
 			}
-			// Stock's filter keys (S6a): lower-case t, w, m, z, a and i on the
+			// Stock's filter keys (S6a): lower-case t, w, m, z, a, i, q and r on the
 			// press, with stock's modifier rules; a hatched filter's key does nothing.
 			FullEngineCoopClientMapFilter filterKey = FullEngineCoopClientMapFilter::Count;
 			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&

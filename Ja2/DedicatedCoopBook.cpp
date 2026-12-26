@@ -29,6 +29,7 @@
 #include "DedicatedCoopMapBoxes.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
+#include "DedicatedCoopIntelMap.h"
 #include "DedicatedCoopLaptopOrders.h"
 #include "DedicatedCoopSections.h"
 #include <Multiplayer/CoopCampaignSections.h>
@@ -54,6 +55,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
 		{CoopSession::CoopBookChapter::Campaign, 0, &WriteDedicatedCoopSections},
+		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopIntelMap},
+		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopWeatherMap},
 	};
 	return rows;
 }

@@ -16,6 +16,7 @@ struct FullEngineCoopClientMapSectorBoxView
 	FullEngineCoopClientMapPlot::Sector sector;   // none: no box
 	const CoopSession::CoopCampaignKnowledge* knowledge = nullptr;
 	const CoopSession::CoopCampaignMap* campaignMap = nullptr;
+	const CoopSession::CoopIntelMap* intel = nullptr;   // null: nothing learned, or not looked at yet
 	bool mines = false;         // the Mines filter: a mine's box in place of its town's
 	bool exitPressed = false;
 	FullEngineCoopClientMapSectorTexts texts;

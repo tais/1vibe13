@@ -52,6 +52,8 @@ enum class CoopBookChapter : std::uint8_t
 	// (CoopCampaignSections.h; the last page says which orders are in them), and what a
 	// player orders on the laptop (CoopLaptopOrders.h).
 	Campaign = 44, Laptop = 45,
+	// Stock's intel map and weather map (CoopIntelMap.h).
+	Intel = 48,
 	// Page 0: the number of this player's next order and the answer to the last one.
 	// Behind every chapter an order changes, because pages go out by number: whoever
 	// reads the answer already has what the order changed.

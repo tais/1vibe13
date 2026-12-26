@@ -1,10 +1,12 @@
 #include <Ja2/FullEngineCoopClientMapKnowledge.h>
 #include <Ja2/FullEngineCoopClientMapLanding.h>
 #include <Ja2/FullEngineCoopClientMapSectorLines.h>
+#include <Multiplayer/CoopIntelMap.h>
 
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace CoopSession;
@@ -172,6 +174,13 @@ void InformationBox()
 	record->samCount = 1; record->sams[0] = {9, 80, 0};
 	lines = Box::build(*record, nullptr, 9, false, place, words.texts);
 	CHECK(Value(lines, L"s7") == L"80 / 0", "a SAM site's condition");
+	const std::size_t plain = lines.size();
+	CoopIntelSector intel;
+	CHECK(Box::build(*record, nullptr, 9, false, place, words.texts, &intel).size() == plain, "nothing learned, nothing said");
+	intel.lines = L"A general\n\nTurncoats: 3\n";
+	lines = Box::build(*record, nullptr, 9, false, place, words.texts, &intel);
+	CHECK(lines.size() == plain + 2 && Value(lines, L"s8:") == L"A general" && lines.back().label.empty() &&
+		lines.back().value == L"Turncoats: 3", "what the team learned stands last, a line each");
 	CHECK(Box::build(*record, nullptr, 256, false, place, words.texts).empty(), "no box off the map");
 }
 
@@ -231,6 +240,66 @@ void LandingZone()
 	CHECK(Landing::answered(refused) == Note::None, "a move that was made speaks through the record");
 }
 
+// The pages of stock's intel map and weather map.
+void IntelAndWeather()
+{
+	CoopIntelMap map;
+	CoopBookWriter none;
+	WriteCoopIntelMap(map, none);
+	CoopIntelMap read;
+	CHECK(!read.available && ReadCoopIntelMap(none.bytes(), read) && read.available && read.sectors.empty(),
+		"a team that knows nothing has an empty map, not none");
+	CoopIntelSector sector;
+	sector.sector = 3; sector.colour = 5; sector.symbols = {5, 23}; sector.lines = L"One\nTwo\n"; sector.word = L"W";
+	map.sectors.push_back(sector);
+	sector = {}; sector.sector = 4;
+	map.sectors.push_back(sector);
+	sector.sector = 255; sector.symbols = {0};
+	map.sectors.push_back(sector);
+	CoopBookWriter page;
+	WriteCoopIntelMap(map, page);
+	CHECK(ReadCoopIntelMap(page.bytes(), read) && read.sectors.size() == 2 && read.at(3) && read.at(3)->colour == 5 &&
+		read.at(3)->symbols == std::vector<std::uint8_t>({5, 23}) && read.at(3)->lines == L"One\nTwo\n" && read.at(3)->word == L"W" &&
+		read.at(255) && read.at(255)->symbols.size() == 1 && !read.at(4), "there and back, without the empty sectors");
+	// Any part of it, or one with something behind it, is no such page.
+	for (std::size_t size = 0; size < page.size(); ++size)
+		CHECK(!ReadCoopIntelMap({page.bytes().begin(), page.bytes().begin() + static_cast<std::ptrdiff_t>(size)}, read) &&
+			!read.available && read.sectors.empty(), "half a page is no page");
+	std::vector<std::uint8_t> bytes = page.bytes();
+	bytes.push_back(0);
+	CHECK(!ReadCoopIntelMap(bytes, read), "nor is a longer one");
+	// Sector, colour and the number of symbols of the first row.
+	for (const auto& [at, value] : {std::pair<std::size_t, std::uint8_t>{2, 255}, {3, CoopIntelColours}, {4, 25}})
+	{
+		bytes = page.bytes();
+		bytes[at] = value;
+		CHECK(!ReadCoopIntelMap(bytes, read), "nor one out of order, with a colour or symbols nobody has");
+	}
+	// More words than a page holds: they are cut, and the map still comes.
+	map.sectors.clear();
+	for (unsigned i = 0; i < CoopIntelSectors; ++i)
+	{
+		sector = {}; sector.sector = static_cast<std::uint8_t>(i); sector.colour = 7;
+		sector.lines.assign(i < 40 ? 1023 : 0, L'x'); sector.word.assign(127, L'y');
+		map.sectors.push_back(sector);
+	}
+	CoopBookWriter large;
+	WriteCoopIntelMap(map, large);
+	CHECK(large.size() <= MaximumCoopBookPageBytes && ReadCoopIntelMap(large.bytes(), read) && read.sectors.size() == 256 &&
+		read.sectors[200].colour == 7, "colours come before words");
+
+	CoopWeatherMap weather, back;
+	weather.changes = true; weather.kinds[7] = 4; weather.kinds[8] = 200;
+	CoopBookWriter sky;
+	WriteCoopWeatherMap(weather, sky);
+	CHECK(ReadCoopWeatherMap(sky.bytes(), back) && back.available && back.changes && back.kinds[7] == 4 && !back.kinds[8],
+		"the weather of every sector");
+	bytes = sky.bytes(); bytes[1] = CoopWeatherKinds;
+	CHECK(!ReadCoopWeatherMap(bytes, back) && !back.available, "no weather stock has no colour for");
+	bytes = sky.bytes(); bytes.pop_back();
+	CHECK(!ReadCoopWeatherMap(bytes, back) && !ReadCoopWeatherMap({}, back), "and no half sky");
+}
+
 void Sites()
 {
 	auto record = std::make_unique<CoopCampaignKnowledge>();
@@ -250,6 +319,6 @@ void Sites()
 }
 int main()
 {
-	Shades(); EnemyBoxes(); Arrows(); InformationBox(); LandingZone(); Sites();
+	Shades(); EnemyBoxes(); Arrows(); InformationBox(); LandingZone(); IntelAndWeather(); Sites();
 	return failures ? 1 : 0;
 }

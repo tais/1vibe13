@@ -4,7 +4,9 @@
 #include "FullEngineCoopClientMapKnowledge.h"
 
 #include <Multiplayer/CoopCampaignMap.h>
+#include <Multiplayer/CoopIntelMap.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
@@ -62,7 +64,8 @@ public:
 	using Place = FullEngineCoopClientMapSectorPlace;
 
 	static Lines build(const CoopSession::CoopCampaignKnowledge& record, const CoopSession::CoopCampaignMap* map,
-		std::size_t sector, bool mines, const Place& place, const Texts& texts)
+		std::size_t sector, bool mines, const Place& place, const Texts& texts,
+		const CoopSession::CoopIntelSector* intel = nullptr)
 	{
 		Lines lines;
 		if (!record.available || sector >= record.sectors.size() || !texts.complete()) return lines;
@@ -73,6 +76,7 @@ public:
 		else addCountry(lines, place, texts);
 		addCommon(lines, record, map, sector, place, texts);
 		lines.push_back({label(texts.sector[2]), std::to_wstring(known.items)});
+		if (intel != nullptr) addIntel(lines, intel->lines, texts);
 		return lines;
 	}
 
@@ -152,6 +156,22 @@ private:
 		if (place.facilities.empty() && town) lines.push_back({label(texts.town[8]), texts.noFacilities});
 		for (std::size_t facility = 0; facility < place.facilities.size(); ++facility)
 			lines.push_back({facility ? std::wstring() : label(texts.town[8]), place.facilities[facility]});
+	}
+
+	// AddIntelAndQuestTextToBox: one value for each line, the first beside its label.
+	static void addIntel(Lines& lines, const std::wstring& text, const Texts& texts)
+	{
+		bool first = true;
+		for (std::size_t start = 0; start < text.size();)
+		{
+			const std::size_t end = (std::min)(text.find(L'\n', start), text.size());
+			if (end > start)
+			{
+				lines.push_back({first ? label(texts.sector[8]) : std::wstring(), text.substr(start, end - start)});
+				first = false;
+			}
+			start = end + 1;
+		}
 	}
 
 	// AddCommonInfoToBox.

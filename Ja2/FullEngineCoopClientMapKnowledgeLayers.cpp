@@ -43,7 +43,7 @@ struct Picture
 		return loaded && GetVideoObject(&found, handle) ? found : nullptr;
 	}
 };
-Picture Arrows, Sam, Mine, Bullseye, Helicopter, EnemyHelicopter;
+Picture Arrows, Sam, Mine, Bullseye, Helicopter, EnemyHelicopter, IntelSymbols;
 std::array<Picture, MAX_TOWNS> TownIcons;
 bool Palettes = false, Large = false, Medium = false;
 FullEngineCoopClientMapKnowledgeDrawn Drawn;
@@ -109,6 +109,43 @@ INT32 MapShade(std::uint8_t shade) noexcept
 		MAP_SHADE_MIX_BLUE_YELLOW, MAP_SHADE_MIX_RED_BLUE_YELLOW, MAP_SHADE_MIX_GREEN_BLUE_YELLOW,
 		MAP_SHADE_MIX_RED_GREEN_BLUE_YELLOW};
 	return mixed[shade - Knowledge::Sams];
+}
+
+// GetMapColourForWeather: the sun is stock's dark shade, as is what nobody knows.
+INT32 WeatherShade(const CoopSession::CoopWeatherMap* weather, std::size_t sector) noexcept
+{
+	constexpr INT32 shades[CoopSession::CoopWeatherKinds] = {MAP_SHADE_BLACK, MAP_SHADE_LT_CYAN, MAP_SHADE_LT_BLUE,
+		MAP_SHADE_ORANGE, MAP_SHADE_LT_GREY};
+	return weather == nullptr ? INT32(MAP_SHADE_BLACK) : shades[weather->kinds[sector]];
+}
+
+// The shades of the whole map in this frame's colours.
+void MapShades(const View& view, std::array<INT32, CoopCampaignMapSectors>& shades) noexcept
+{
+	using Colour = FullEngineCoopClientMapFilters::Colour;
+	shades.fill(MAP_SHADE_BLACK);
+	if (view.colour == Colour::Intel)
+	{
+		if (view.intel == nullptr) return;
+		for (const auto& known : view.intel->sectors)
+		{
+			shades[known.sector] = known.colour;
+			if (known.colour != MAP_SHADE_BLACK) ++Drawn.intelColours;
+		}
+		return;
+	}
+	for (std::size_t sector = 0; sector < shades.size(); ++sector)
+	{
+		if (view.colour == Colour::Weather)
+		{
+			shades[sector] = WeatherShade(view.weather, sector);
+			if (shades[sector] != MAP_SHADE_BLACK) ++Drawn.weather;
+			continue;
+		}
+		const std::uint8_t shade = Knowledge::shade(view.knowledge->sectors[sector], view.colour);
+		++Drawn.shades[shade];
+		shades[sector] = MapShade(shade);
+	}
 }
 
 INT32 LabelFont() noexcept { return iResolution <= _800x600 ? MAP_FONT : FONT14ARIAL; }
@@ -292,6 +329,7 @@ void LoadFullEngineCoopClientMapKnowledgePictures(bool large, bool medium) noexc
 	LoadPicture("INTERFACE\\SAM.sti", Sam);
 	LoadPicture("INTERFACE\\mine.sti", Mine);
 	LoadPicture("INTERFACE\\BullsEye.sti", Bullseye);
+	LoadPicture("INTERFACE\\IntelMapSymbols.sti", IntelSymbols);
 	LoadPicture(large ? "INTERFACE\\Helicopter_Map_Icon_1024.sti" : medium ? "INTERFACE\\Helicopter_Map_Icon_800.sti"
 		: "INTERFACE\\Helicopter_Map_Icon_640.sti", Helicopter);
 	LoadPicture(large ? "INTERFACE\\Helicopter_Map_Icon_Enemy_1024.sti"
@@ -309,7 +347,10 @@ void LoadFullEngineCoopClientMapKnowledgePictures(bool large, bool medium) noexc
 void DrawFullEngineCoopClientMapShades(const View& view) noexcept
 {
 	Drawn = {};
-	if (!view.known() || !Palettes) return;
+	using Colour = FullEngineCoopClientMapFilters::Colour;
+	if ((!view.known() && view.colour != Colour::Weather && view.colour != Colour::Intel) || !Palettes) return;
+	std::array<INT32, CoopCampaignMapSectors> shades;
+	MapShades(view, shades);
 	HVSURFACE source = nullptr;
 	if (!GetVideoSurface(&source, guiBIGMAP) || source == nullptr) return;
 	PIXEL* const original = source->p16BPPPalette;
@@ -319,9 +360,7 @@ void DrawFullEngineCoopClientMapShades(const View& view) noexcept
 	if (destination != nullptr && pixels != nullptr)
 		for (std::size_t sector = 0; sector < CoopCampaignMapSectors; ++sector)
 		{
-			const std::uint8_t shade = Knowledge::shade(view.knowledge->sectors[sector], view.colour);
-			++Drawn.shades[shade];
-			const INT32 colour = MapShade(shade);
+			const INT32 colour = shades[sector];
 			int x = 0, y = 0;
 			Corner(sector, x, y);
 			// The map picture stands one pixel right of the view region (DrawMap).
@@ -516,4 +555,41 @@ void DrawFullEngineCoopClientMapHelicopters(const View& view) noexcept
 		++Drawn.enemyHelicopters;
 	}
 	RestoreClipRegionToFullScreen();
+}
+
+void DrawFullEngineCoopClientMapIntel(const View& view) noexcept
+{
+	if (view.colour != FullEngineCoopClientMapFilters::Colour::Intel || view.intel == nullptr) return;
+	HVOBJECT symbols = IntelSymbols.object();
+	const INT32 font = iResolution <= _800x600 ? MAP_FONT : FONT12ARIAL;
+	const MapText text(font, FONT_MCOLOR_WHITE, FONT_MCOLOR_BLACK);
+	// Stock writes these words over the whole screen, not only inside the map.
+	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
+	for (const auto& known : view.intel->sectors)
+	{
+		int left = 0, top = 0;
+		Corner(known.sector, left, top);
+		int x = left, y = top;
+		ClipBlitsToMapViewRegion();
+		for (const std::uint8_t symbol : known.symbols)
+		{
+			if (!Has(symbols, symbol)) continue;
+			Blit(symbols, symbol, x, y);
+			++Drawn.intelSymbols;
+			// Several stand a little over each other.
+			UINT16 width = 0, height = 0;
+			GetVideoObjectDimensions(symbols, symbol, width, height);
+			x += static_cast<int>(width * 0.6);
+			y += static_cast<int>(height * 0.6);
+		}
+		RestoreClipRegionToFullScreen();
+		if (known.word.empty()) continue;
+		CHAR16 word[CoopSession::MaximumCoopIntelWord + 1] = {};
+		known.word.copy(word, CoopSession::MaximumCoopIntelWord);
+		INT16 wordX = 0, wordY = 0;
+		FindFontCenterCoordinates(static_cast<INT16>(left), static_cast<INT16>(top), static_cast<INT16>(UI_MAP.GridSize.iX),
+			static_cast<INT16>(UI_MAP.GridSize.iY), word, font, &wordX, &wordY);
+		mprintf(wordX, wordY, L"%s", word);
+		++Drawn.intelWords;
+	}
 }

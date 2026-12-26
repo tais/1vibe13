@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Installed strategic-map filters probe (S6a): stock's six filter buttons.
+"""Installed strategic-map filters probe (S6a): stock's filter buttons.
 
 After the starter victory at A9 both clients show the stock strategic map with
-stock's six filter buttons (Towns, Mines, Teams, Militia, Airspace, Items) at
-stock's places: on the map's frame, or in the bottom panel in the 1280x720
+stock's six filter buttons (Towns, Mines, Teams, Militia, Airspace, Items) and
+beside them its weather and intel at stock's places: on the map's frame, or in the bottom panel in the 1280x720
 layout. The filters are each player's own view:
 1. both clients start at stock's new-game defaults: Towns and Teams on (their
    "on" pictures), the rest off, none hatched: Militia works once the
@@ -16,7 +16,11 @@ layout. The filters are each player's own view:
 4. stock's W key turns Towns off (no town names) and on again;
 5. stock's M key turns Mines on and Towns off, and draws the mines; a press on
    the Items button turns every other filter off; stock's A key goes through
-   airspace and the coloured SAM sites back to normal; a right click on A9
+   airspace and the coloured SAM sites back to normal; the weather button and
+   stock's Q key show the weather and the intel map in turn, each with stock's
+   words about it the first time, no other filter on, and the letter for the
+   rebels marked on the intel map; the information box of its sector then says
+   so; a right click on A9
    opens stock's sector information box, and a click on its Exit closes it;
    then, in airspace, a click on the bullseye and one on a free sector next to
    it move the landing zone, both players read stock's line about it, and a
@@ -69,10 +73,10 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 # Stock's filter buttons in FullEngineCoopClientMapFilter's order, and their
 # frames in map_border_buttons.sti (CreateButtonsForMapBorder): off, on.
-FILTERS = ("towns", "mines", "teams", "militia", "airspace", "items")
-OFF_FRAMES, ON_FRAMES = (5, 4, 3, 8, 2, 1), (14, 13, 12, 17, 11, 10)
+FILTERS = ("towns", "mines", "teams", "militia", "airspace", "items", "weather", "intel")
+OFF_FRAMES, ON_FRAMES = (5, 4, 3, 8, 2, 1, 37, 39), (14, 13, 12, 17, 11, 10, 38, 40)
 # None is hatched once the server's map record (M1b, Militia) and its page about
-# the country (Mines, Airspace, Items) are known.
+# the country (Mines, Airspace, Items) are known, and those of the weather and intel.
 HATCHED = [False] * len(FILTERS)
 SQUAD_BOXES = 4
 # Stock's notes when Militia turns on without militia (ToggleShowMilitiaMode):
@@ -91,6 +95,15 @@ PLOT_TO = [10, 2]
 LANDING_CHOOSE = "Click on the sector where you would like the mercs to arrive instead."
 LANDING_MOVED = "OK.  Arriving mercs will be dropped off in "
 LANDING_TO = ([10, 1], [8, 1], [9, 2], [10, 2])
+# Stock's words when the weather and the intel map show for the first time
+# (zMarksMapScreenText[26] and [27]), and its label in the information box
+# (pwMiscSectorStrings[8]). Who takes the letter for the rebels lives in A10.
+WEATHER_LINE = ("This view shows current weather. No colour=Sunny. CYAN=Rain. BLUE=Thunderstorm. "
+                "ORANGE=Sandstorm. WHITE=Snow.")
+INTEL_LINE = ("This view shows which sectors relevant what ongoing quests. Some data bought with intel "
+              "is also shown here.")
+INTEL_LABEL = "Additional Intel:"
+A10 = [10, 1]
 
 
 def parse_arguments(argv=None):
@@ -141,7 +154,8 @@ def shows(states, boxes=None, labels=None):
 
 
 def state(**changes):
-    base = {"towns": True, "mines": False, "teams": True, "militia": False, "airspace": 0, "items": False}
+    base = {"towns": True, "mines": False, "teams": True, "militia": False, "airspace": 0, "items": False,
+            "weather": False, "intel": False}
     base.update(changes)
     return base
 
@@ -293,6 +307,31 @@ def main(argv=None):
             wait_map(a, guard, deadline, A9,
                      lambda value: value["filters"]["airspace"] == colour and
                      shows(state(towns=False, teams=False, airspace=colour), 0)(value), f"A: {what}")
+        click(a, guard, deadline, *middle(defaults[0]["panel"]["weather_rect"]), "LEFT")
+        wait_map(a, guard, deadline, A9,
+                 lambda value: shows(state(towns=False, teams=False, weather=True), 0)(value) and
+                 militia_note(value, WEATHER_LINE), "the weather button: its map and stock's words about it", within=6)
+        map_key(a, guard, deadline, "Q")
+        intel = wait_map(a, guard, deadline, A9,
+                         lambda value: shows(state(towns=False, teams=False, intel=True), 0)(value) and
+                         militia_note(value, INTEL_LINE) and value["country"]["drawn"]["intel_symbols"] > 0,
+                         "Q: the intel map with the letter for the rebels, and stock's words", within=6)
+        evidence["intel"] = intel["country"]["drawn"]
+        map_key(a, guard, deadline, "ESC")
+        wait_map(a, guard, deadline, A9, lambda value: militia_note(value, None), "Esc ending the words", within=3)
+        map_key(a, guard, deadline, "R")
+        wait_map(a, guard, deadline, A9,
+                 lambda value: shows(state(towns=False, teams=False, weather=True), 0)(value) and militia_note(value, None),
+                 "R: the weather again, without words")
+        map_key(a, guard, deadline, "R")
+        wait_map(a, guard, deadline, A9, shows(state(towns=False, teams=False), 0), "R again: the normal map")
+        click(a, guard, deadline, *centre(a, guard, deadline, A10), "RIGHT")
+        box = wait_map(a, guard, deadline, A10,
+                       lambda value: value["country"]["box"]["shown"] and value["country"]["box"]["sector"] == A10 and
+                       INTEL_LABEL in [line["label"] for line in value["country"]["box"]["lines"]],
+                       "the information box of A10 with what the team learned")["country"]["box"]
+        click(a, guard, deadline, *middle(box["exit"]), "LEFT")
+        wait_map(a, guard, deadline, A9, lambda value: not value["country"]["box"]["shown"], "Exit closing that box")
         map_key(a, guard, deadline, "W")
         map_key(a, guard, deadline, "T")
         wait_map(a, guard, deadline, A9, shows(state(), SQUAD_BOXES), "W and T: stock's defaults again")
