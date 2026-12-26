@@ -993,12 +993,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_auto_resolve_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(auto_resolve_case IN ITEMS militia server-stops)
+  foreach(auto_resolve_case IN ITEMS militia server-stops retreat surrender one-surrenders)
     add_test(NAME native_coop_auto_resolve_${auto_resolve_case}
       COMMAND native_coop_auto_resolve_tests --${auto_resolve_case})
   endforeach()
   set_tests_properties(native_coop_auto_resolve native_coop_auto_resolve_militia native_coop_auto_resolve_server-stops
-    PROPERTIES TIMEOUT 60)
+    native_coop_auto_resolve_retreat native_coop_auto_resolve_surrender native_coop_auto_resolve_one-surrenders PROPERTIES TIMEOUT 60)
   foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})

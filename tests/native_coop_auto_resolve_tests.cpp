@@ -37,6 +37,8 @@
 #include "World Tile Map.h"
 #include "worlddef.h"
 #include "MemMan.h"
+#include "Music Control.h"
+#include "Quests.h"
 #include "FileMan.h"
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
@@ -48,6 +50,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -60,6 +63,7 @@ CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
 { std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : ""); std::exit(1); }
 extern BOOLEAN fInMapMode;
+void SetupSurrenderInterface(); // Auto Resolve.cpp
 
 using namespace CoopSession;
 
@@ -291,6 +295,81 @@ void Mercs(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalAct
 	CHECK(!table.fight(0, one) && !table.fight(1, two), "and the window closes");
 }
 
+// Both players call their mercs back: nobody of ours is left in the sector.
+void EverybodyLeaves(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalActor& ann, TacticalActor& bob, UINT8 army)
+{
+	Table table;
+	CHECK(table.order(0, Order::Start, decision).outcome == Outcome::Applied && table.frame() && gpAR, "it begins");
+	if (!gpAR) return;
+	CHECK(GetMusicMode() == MUSIC_TACTICAL_ENEMYPRESENT, "to the song of the enemy");
+	for (int player : {0, 1}) CHECK(table.order(player, Order::RetreatAll, decision).outcome == Outcome::Applied, "both call their mercs back");
+	Calm();
+	CHECK(table.fightOn(decision), "until nobody is left");
+	CoopAutoResolveState now;
+	CHECK(table.state(0, now) && now.status == Status::Retreat && now.bandage == CoopAutoResolveBandage::None && now.aliveMercs == 2 && now.aliveEnemies == 3,
+		"which is no defeat");
+	CHECK(table.order(0, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() && !state.size(),
+		"the campaign goes on");
+	CHECK(ann.deployment().isBetweenSectors() && bob.deployment().isBetweenSectors(), "with both on their way out");
+	CHECK(GetGroup(army) && NumNonPlayerTeamMembersInSector(9, 1, ENEMY_TEAM) == 3 && StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled,
+		"and the army in the sector");
+	for (const TacticalActor* merc : {&ann, &bob})
+	{
+		const auto& records = gMercProfiles[merc->identity().profile()].records;
+		CHECK(records.usBattlesRetreated == 1 && !records.usBattlesAutoresolve, "their records tell that they ran");
+	}
+}
+
+// Stock's prison, and the script that begins its quest.
+bool InPrison(const TacticalActor& merc)
+{
+	return merc.assignment().current() == ASSIGNMENT_POW && merc.deployment().sectorX() == 13 && merc.deployment().sectorY() == 9 &&
+		merc.vitals().health() > 0 && !merc.deployment().groupId();
+}
+
+// The enemy offers to take prisoners: every player answers for their own mercs.
+void Offer(DedicatedCoopArrivalState& state, std::uint64_t decision, TacticalActor& ann, TacticalActor& bob, bool both)
+{
+	Table table;
+	const auto annId = GetJa2TacticalEntityId(ann);
+	CHECK(table.order(0, Order::Start, decision).outcome == Outcome::Applied && table.frame() && gpAR, "it begins");
+	if (!gpAR) return;
+	Calm();
+	SetupSurrenderInterface(); // stock rolls for it, and seldom
+	CHECK(table.frame() && gpAR->fPendingSurrender, "the enemy waits for an answer");
+	CoopAutoResolveState one, two;
+	CHECK(table.state(0, one) && table.state(1, two) && one.surrenderOffered && one.surrenderAsked && two.surrenderOffered && two.surrenderAsked,
+		"which both players have to give");
+	CHECK(table.order(0, Order::Fast, decision).outcome == Outcome::NotNow && table.order(1, Order::RetreatAll, decision).outcome == Outcome::NotNow,
+		"before anything else");
+	CHECK(table.order(0, Order::Surrender, decision, {}, true).outcome == Outcome::Applied && table.frame(), "one gives up");
+	CHECK(table.state(0, one) && table.state(1, two) && one.surrenderOffered && !one.surrenderAsked && two.surrenderAsked && gpAR->fPendingSurrender,
+		"and the other is still asked");
+	CHECK(table.order(0, Order::Surrender, decision, {}, false).outcome == Outcome::Stale, "an answer stands");
+	if (both)
+	{
+		CHECK(table.order(1, Order::Surrender, decision, {}, true).outcome == Outcome::Applied, "so does the other");
+		CHECK(table.fightOn(decision) && table.state(1, two) && two.status == Status::Surrendered, "then it is over");
+	}
+	else
+	{
+		CHECK(table.frame(60000) && gpAR->fPendingSurrender, "a minute is not too long");
+		CHECK(table.frame(61000) && !gpAR->fPendingSurrender, "who says nothing fights on");
+		CHECK(table.state(0, one) && one.status == Status::Fighting && !one.surrenderOffered, "alone");
+		const std::size_t annAt = gpMercs[0].pSoldier == &ann ? 0 : 1;
+		CHECK(one.mercs[annAt].cell.flags & CoopAutoResolveCell::LaidDownArms && !(one.mercs[1 - annAt].cell.flags & CoopAutoResolveCell::LaidDownArms),
+			"without the merc who gave up");
+		CHECK(table.order(0, Order::RetreatMerc, decision, annId).outcome == Outcome::Refused, "who does not get away any more");
+		CHECK(table.order(1, Order::RetreatAll, decision).outcome == Outcome::Applied && table.fightOn(decision) && table.state(1, two) &&
+			two.status == Status::Retreat, "the other one does");
+	}
+	CHECK(table.order(1, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() && !state.size(),
+		"the campaign goes on");
+	CHECK(InPrison(ann) && (both ? InPrison(bob) : bob.deployment().isBetweenSectors() && bob.assignment().current() != ASSIGNMENT_POW),
+		"with those who gave up in prison, and nobody else");
+	CHECK(gubQuest[QUEST_HELD_IN_ALMA] == QUESTINPROGRESS && gStrategicStatus.ubNumCapturedForRescue == (both ? 2 : 1), "from where they can be freed");
+}
+
 // Nobody of the players can fight: the militia do, and the window opens by itself.
 void Militia(DedicatedCoopArrivalState& state, std::uint64_t decision, UINT8 army)
 {
@@ -322,8 +401,10 @@ void Militia(DedicatedCoopArrivalState& state, std::uint64_t decision, UINT8 arm
 int main(int argc, char** argv)
 {
 	using Prepared = DedicatedCoopArrivalPrepareResult;
-	const bool militia = argc == 2 && std::strcmp(argv[1], "--militia") == 0, atOnce = argc == 2 && std::strcmp(argv[1], "--server-stops") == 0;
-	if (argc > 2 || (argc == 2 && !militia && !atOnce)) return 2;
+	const auto wanted = [&](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
+	const bool militia = wanted("--militia"), atOnce = wanted("--server-stops"), leave = wanted("--retreat"),
+		captured = wanted("--surrender"), prisoner = wanted("--one-surrenders");
+	if (argc > 2 || (argc == 2 && !militia && !atOnce && !leave && !captured && !prisoner)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	// As on a server: a failed assertion ends the step with its own words.
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
@@ -342,10 +423,17 @@ int main(int argc, char** argv)
 	const auto root = std::filesystem::temp_directory_path() /
 		("ja2-coop-auto-resolve-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 	std::filesystem::create_directories(root / "TEMP");
+	std::filesystem::create_directories(root / "scripts");
+	{
+		std::ofstream script(root / "scripts" / "Quests.lua");
+		script << "function InternalStartQuest(q, x, y, history) SetQuest(q, 1) end\n";
+		CHECK(script.good(), "the quest script is written");
+	}
 	auto* files = new vfs_init::Profile();
 	files->m_name = L"native-coop-auto-resolve-files";
 	files->m_root = vfs::Path(root.generic_u8string()); files->m_writable = true;
-	config.addProfile(files, true);
+	auto* all = new vfs_init::Location(); all->m_type = L"DIRECTORY";
+	files->addLocation(all, true); config.addProfile(files, true);
 	CHECK(vfs_init::initVirtualFileSystem(config, false) && InitializeFileManager(nullptr), "test-owned Lua mounted without installed assets");
 	CHECK(AllocateWorldTileMap(WORLD_MAX), "world storage without a sector");
 	if (failures) return 1;
@@ -384,6 +472,12 @@ int main(int argc, char** argv)
 	for (const auto sector : {SECTOR(2, 4), SECTOR(8, 1), SECTOR(9, 1), SECTOR(10, 1)})
 		SectorInfo[sector].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
 	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bNameId = BLANK_SECTOR;
+	gModSettings.ubInitialPOWSectorX = 13; gModSettings.ubInitialPOWSectorY = 9;
+	for (int place : {0, 1, 2})
+	{
+		gModSettings.iInitialPOWGridNo[place] = 1000 + place;
+		gModSettings.iInitialPOWItemGridNo[place] = 2000 + place;
+	}
 	InitSquads();
 	TacticalActor& ann = Merc(0, militia ? 1 : 100);
 	TacticalActor& bob = Merc(1, militia ? 1 : 100);
@@ -410,6 +504,8 @@ int main(int argc, char** argv)
 	if (!failures)
 	{
 		if (militia) Militia(state, decision, army);
+		else if (leave) EverybodyLeaves(state, decision, ann, bob, army);
+		else if (captured || prisoner) Offer(state, decision, ann, bob, captured);
 		else if (!atOnce) Mercs(state, decision, ann, bob, army);
 		else
 		{

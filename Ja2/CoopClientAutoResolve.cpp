@@ -12,7 +12,6 @@
 #include "local.h"
 #include "MemMan.h"
 #include "mousesystem.h"
-#include "Music Control.h"
 #include "Overhead Types.h"
 #include "PreBattle Interface.h"
 #include "Render Dirty.h"
@@ -71,7 +70,6 @@ struct Window
 	INT32 pressedMerc = -1;
 	std::size_t helpButton = Buttons;
 	std::uint64_t helpSince = 0;
-	bool endPlayed = false;
 	UINT8 encounterBefore = 0;
 };
 Window window;
@@ -282,14 +280,7 @@ void Update(const CoopAutoResolveState& state)
 	gpAR->uiTotalElapsedBattleTimeInMilliseconds = state.elapsedMilliseconds;
 	gpAR->fPendingSurrender = state.surrenderAsked;
 	gpAR->fPaused = state.paused;
-	window.state = state;
-	// HandleAutoResolveBattleEnd's music.
-	if (state.status == CoopAutoResolveStatus::Fighting || window.endPlayed) return;
-	window.endPlayed = true;
-	if (state.status == CoopAutoResolveStatus::Retreat) return;
-	SetMusicMode(state.status == CoopAutoResolveStatus::Victory ? MUSIC_TACTICAL_VICTORY : MUSIC_TACTICAL_DEATH);
-	// It begins silent, and stock's fading in needs the game clock, which stands still here.
-	MusicSetVolume(MusicGetVolume());
+	window.state = state; // the music is the server's, as everywhere (CoopClientAtmosphere)
 }
 
 void Cry(const SOLDIERCELL* cells, std::size_t count, const CoopAutoResolveSound& sound)

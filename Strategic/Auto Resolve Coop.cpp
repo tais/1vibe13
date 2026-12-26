@@ -7,8 +7,10 @@
 #include "gameloop.h"
 #include "MessageBoxScreen.h"
 #include "Morale.h"
+#include "Music Control.h"
 #include "Overhead Types.h"
 #include "PreBattle Interface.h"
+#include "PreBattlePreparation.h"
 #include "Queen Command.h"
 #include "screenids.h"
 #include "Sound Control.h"
@@ -35,7 +37,7 @@ UINT32 guiPacedClock = 0;
 UINT64 guiLastStep = 0;
 // The window opens first, as stock's grows over the map for a second.
 UINT32 guiPacedOpening = 0;
-// Nobody can win: once the players get another look, then the battle is given up.
+// Nobody can win: once the players get another look, and again while they can leave.
 unsigned gStalls = 0;
 
 constexpr UINT32 OPENING_MS = 1200;
@@ -96,6 +98,7 @@ void Start( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN fWakeUp )
 	const PacedBattleScope scope;
 	gfPacedBattle = true;
 	SetUpHeadlessAutoResolve( ubSectorX, ubSectorY, fWakeUp );
+	SetMusicMode( MUSIC_TACTICAL_ENEMYPRESENT ); // as the pre-battle interface does, which opens this one
 }
 
 void HandleBattleEnd()
@@ -110,6 +113,15 @@ void RejectSurrender()
 {
 	gpAR->fPlayerRejectedSurrenderOffer = TRUE;
 	gpAR->fPendingSurrender = FALSE;
+}
+
+// The players can still end a battle that nobody wins.
+bool SomebodyCanLeave()
+{
+	for( INT32 i = 0; i < gpAR->ubMercs; ++i )
+		if( gpMercs[ i ].pSoldier->vitals().health() && !( gpMercs[ i ].uiFlags & CELL_RETREATED ) )
+			return NativeBattleMercsCanRetreat();
+	return false;
 }
 }
 
@@ -198,7 +210,7 @@ void StepPacedBattle( UINT64 uiNowMilliseconds )
 	CountHits( gpMercs, gpAR->ubMercs, gubHits[ 0 ] );
 	CountHits( gpCivs, gpAR->ubCivs, gubHits[ 1 ] );
 	CountHits( gpEnemies, gpAR->ubEnemies, gubHits[ 2 ] );
-	if( gfHeadlessAutoResolveStalled && ++gStalls == 1 )
+	if( gfHeadlessAutoResolveStalled && ( ++gStalls == 1 || SomebodyCanLeave() ) )
 	{
 		// Stock's Finish button would go on for ever. The players may still call their
 		// mercs back.

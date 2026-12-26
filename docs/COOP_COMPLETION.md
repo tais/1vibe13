@@ -14864,6 +14864,11 @@ promotions and the loss of the sector are stock's.
 - Pause, play, fast and finish are for either player. Retreat and surrender concern only one's own mercs: "Retreat All" takes
   everybody of the player who presses it, and a click on a face takes that merc. The robot goes with who controls it.
 - The enemy's offer of surrender is shown to both; the battle waits for an answer, and after two minutes it is No.
+- Who retreats while the others win keeps the sector with them, as in stock. Only when nobody of ours is left does
+  everybody walk away.
+- A battle that neither side can win pauses after six hours of its time, so that the players can call their mercs back.
+- The song of the enemy starts with the pre-battle panel, as in stock, and the victory or the defeat follows the server's
+  music as everywhere (`CoopClientAtmosphere`).
 - Done and Bandage are for either player. A battle of the militia alone opens the window too if somebody is there to see
   it; otherwise it is settled at once with the notice there was before.
 - With nobody connected the battle stands still. The mercs of a player who has been gone for 45 seconds obey the others.
@@ -14880,7 +14885,11 @@ stops then starts again at the pre-battle panel.
 - The request `EnterArrivalSpread` still enters at once with everybody spread; only the panel's button opens the screen.
 - Not placed by hand: mercs who land by helicopter. If the map file cannot be read, everybody is spread.
 
+**Different from stock.** When the squad walks out of a sector and militia stay behind, stock ends that battle in the
+autoresolve window. In co-op they fight on in the loaded sector (see "A squad can walk out of a battle").
+
 Not seen on the installed game yet: both windows were built and tested without it.
 
-Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages), `coop_placement`,
+Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
+`--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
