@@ -27,7 +27,7 @@
 #include "popup_class.h"
 #include "Quests.h"
 #include "renderworld.h"
-#include "ScreenIDs.h"
+#include "screenids.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
@@ -45,12 +45,18 @@
 extern BOOLEAN gfAddingMoneyToMercFromPlayersAccount;
 extern BOOLEAN gfItemDescObjectIsAttachment;
 extern BOOLEAN gfItemDescTransformPopupVisible;
+extern INT32 giInvDescTabButton[3];
+extern INT32 giItemDescAmmoButton;
+extern UINT32 guiMoneyButtonBtn[];
 extern INT16 ITEMDESC_HEIGHT;
 extern INT16 ITEMDESC_START_X;
 extern INT16 ITEMDESC_START_Y;
 extern INT16 ITEMDESC_WIDTH;
 extern MOUSE_REGION gInvDesc;
+extern MOUSE_REGION gItemDescAttachmentRegions[];
 extern MOUSE_REGION gItemPopupRegions[];
+extern MOUSE_REGION gKeyRingRegions[];
+constexpr int KeyRingCells = 28; // NUMBER_KEYS_ON_KEYRING there
 extern OBJECTTYPE* gpItemDescObject;
 extern OBJECTTYPE* gpItemDescOrigAttachmentObject;
 extern OBJECTTYPE* gpItemDescPrevObject;
@@ -1255,4 +1261,91 @@ void RenderCoopClientItemBoxQuestion(bool wholeScreen) noexcept
 		ReleaseQuestion(state);
 	}
 	catch (...) { DropQuestion(state); }
+}
+
+std::int32_t CoopClientItemBoxPressed() noexcept { return Box().asks == Asks::Nothing ? -1 : Box().pressed; }
+
+bool CoopClientPocketGunLoaded(TacticalEntityId merc, std::uint8_t slot) noexcept
+{
+	const TacticalActor* const soldier = ResolveJa2TacticalEntity(merc);
+	if (!soldier || slot >= NUM_INV_SLOTS) return false;
+	const OBJECTTYPE& gun = soldier->inventory()[slot];
+	return gun.exists() && gun.ubNumberOfObjects == 1 && Item[gun.usItem].usItemClass == IC_GUN &&
+		gun[0]->data.gun.ubGunShotsLeft > 0 && !ItemIsSingleShotRocketLauncher(gun.usItem);
+}
+
+CoopClientItemBoxControls CaptureCoopClientItemBoxControls()
+{
+	using Controls = CoopClientItemBoxControls;
+	using Point = Controls::Point;
+	State& state = Box();
+	Controls controls;
+	const auto middle = [](const MOUSE_REGION& region) {
+		return Point{(region.RegionTopLeftX + region.RegionBottomRightX) / 2, (region.RegionTopLeftY + region.RegionBottomRightY) / 2};
+	};
+	const auto button = [&](INT32 which) {
+		return which >= 0 && which < MAX_BUTTONS && ButtonList[which] ? middle(ButtonList[which]->Area) : Point{};
+	};
+	if (state.asks != Asks::Nothing && (state.boxDrawn || state.bombDrawn))
+	{
+		std::array<CHAR16, 500> text{};
+		controls.asks = true;
+		if (state.asks == Asks::Bomb)
+		{
+			if (state.words.bomb) controls.question = state.words.bomb(state.bomb);
+			const FullEngineCoopClientHandItemBoxDrawn& drawn = GetFullEngineCoopClientHandItemBoxDrawn();
+			for (std::size_t at = 0; at < drawn.buttonCount; ++at)
+				controls.answers.push_back({drawn.buttons[at].x + drawn.buttonWidth / 2, drawn.buttons[at].y + drawn.buttonHeight / 2});
+		}
+		else
+		{
+			if (const wchar_t* const words = Words(state, text)) controls.question = words;
+			const CoopClientAskDrawn& drawn = state.box.drawn();
+			for (std::size_t at = 0; at < drawn.buttons; ++at)
+				controls.answers.push_back({drawn.buttonX[at] + drawn.buttonWidth / 2, drawn.buttonY + drawn.buttonHeight / 2});
+		}
+	}
+	if (state.shows == Shows::Nothing) return controls;
+	controls.merc = state.thing.merc;
+	controls.slot = state.thing.slot;
+	controls.object = state.thing.object;
+	if (InItemDescriptionBox() && gpItemDescObject)
+	{
+		controls.kind = Controls::Kind::Box;
+		controls.item = gpItemDescObject->usItem;
+		if (const int inside = Inside(state); inside >= 0) controls.inside = static_cast<std::uint8_t>(inside);
+		controls.tab = static_cast<std::uint8_t>(gubDescBoxPage);
+		controls.menu = gfItemDescTransformPopupVisible != FALSE;
+		controls.left = gsInvDescX;
+		controls.top = gsInvDescY;
+		controls.width = ITEMDESC_WIDTH;
+		controls.height = ITEMDESC_HEIGHT;
+		if (gpItemDescObject->usItem == MONEY)
+		{
+			controls.money = true;
+			controls.remaining = gRemoveMoney.uiMoneyRemaining;
+			controls.removing = gRemoveMoney.uiMoneyRemoving;
+			for (int at = 0; at < 4; ++at) controls.moneyButtons.push_back(button(static_cast<INT32>(guiMoneyButtonBtn[at])));
+			return controls;
+		}
+		if (state.shows == Shows::Box && controls.inside == NoItemBoxPlace)
+			for (std::size_t at = 0; at < state.copy[state.thing.object]->attachments.size() && at < MAX_ATTACHMENTS; ++at)
+				controls.places.push_back(gItemDescAttachmentRegions[at].IDNumber != 0 ? middle(gItemDescAttachmentRegions[at]) : Point{});
+		if ((Item[gpItemDescObject->usItem].usItemClass & IC_GUN) != 0) controls.ammunition = button(giItemDescAmmoButton);
+		for (const INT32 tab : giInvDescTabButton)
+			if (tab >= 0) controls.tabs.push_back(button(tab));
+		return controls;
+	}
+	if (InItemStackPopup())
+	{
+		controls.kind = Controls::Kind::Stack;
+		controls.item = state.copy.usItem;
+		for (int at = 0; at < state.copy.ubNumberOfObjects; ++at) controls.cells.push_back(middle(gItemPopupRegions[at]));
+	}
+	else if (InKeyRingPopup())
+	{
+		controls.kind = Controls::Kind::Ring;
+		for (int at = 0; at < KeyRingCells; ++at) controls.cells.push_back(middle(gKeyRingRegions[at]));
+	}
+	return controls;
 }

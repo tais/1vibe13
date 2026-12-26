@@ -219,18 +219,7 @@ struct FullEngineCoopClientNpcQuestionControls
 };
 bool CaptureFullEngineCoopClientNpcQuestionControls(FullEngineCoopClientNpcQuestionControls& output) noexcept;
 
-// Stock's money box as the last frame drew it, with the middle of each button.
-struct FullEngineCoopClientMoneyBoxControls
-{
-	bool shown = false;
-	std::uint16_t source = 0xffff;  // the slot being split, 0xffff for the account
-	std::uint32_t remaining = 0, removing = 0;
-	std::int32_t left = 0, top = 0;
-	std::array<std::array<std::int32_t, 2>, 4> buttons{};
-};
-FullEngineCoopClientMoneyBoxControls CaptureFullEngineCoopClientMoneyBoxControls() noexcept;
-
-// Stock's pickup menu and stack popup as the last frame drew them.
+// Stock's pickup menu as the last frame drew it.
 struct FullEngineCoopClientItemListControls
 {
 	struct Line
@@ -243,9 +232,6 @@ struct FullEngineCoopClientItemListControls
 	std::uint32_t pile = 0;         // the things in the menu, 0 without it
 	std::array<Line, 6> lines{};
 	std::array<std::array<std::int32_t, 2>, 5> buttons{};  // OK, up, all, down, cancel
-	std::uint16_t popupSlot = 0xffff;
-	std::uint32_t cells = 0;        // of the popup, 0 without it
-	std::array<std::array<std::int32_t, 2>, 8> cellAt{};
 };
 FullEngineCoopClientItemListControls CaptureFullEngineCoopClientItemListControls() noexcept;
 

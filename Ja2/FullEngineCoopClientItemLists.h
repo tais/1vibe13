@@ -8,12 +8,10 @@
 #include <cstddef>
 #include <cstdint>
 
-// Stock's two item lists in tactical (Interface Items.cpp), without drawing: the
-// pickup menu for a pile and the stack popup over the merc's panel. What the merc
-// can take or carries stays the server's; these only remember what the player
-// looks at and chose.
+// Stock's pickup menu for a pile (Interface Items.cpp), without drawing. What the merc
+// can take stays the server's; this only remembers what the player looks at and chose.
 
-// One thing in either list, as the server told it.
+// One thing in the list, as the server told it.
 struct FullEngineCoopClientListedItem
 {
 	std::uint16_t item = 0;
@@ -23,7 +21,7 @@ struct FullEngineCoopClientListedItem
 	// ammunition and keys.
 	std::uint8_t condition = 0;
 	bool hasCondition = false;
-	std::uint8_t number = 0;      // its bit in the pile, or its number in the stack
+	std::uint8_t number = 0;      // its bit in the pile
 	std::uint64_t thing = 0;      // which thing on the ground it is
 };
 
@@ -177,69 +175,6 @@ private:
 	std::int32_t grid_ = -1, mouseX_ = 0, mouseY_ = 0;
 	std::size_t count_ = 0, first_ = 0;
 	Items items_{};
-};
-
-// Stock's stack popup: a cell for every object. For a single item it shows what is
-// attached to it instead, until stock's item box is here: a click takes one off.
-struct FullEngineCoopClientStackPopupLayout
-{
-	// The pocket's size picks the picture in INTERFACE\extra_inventory.STI.
-	enum class Cell : std::uint8_t { Small, Medium, Big };
-	std::int32_t left = 0, top = 0, height = 0, cellWidth = 29, perRow = 7;
-	Cell cell = Cell::Small;
-
-	// The merc's panel's top left corner on the screen; heights and the small
-	// cell's width are the picture's.
-	static FullEngineCoopClientStackPopupLayout At(std::int32_t panelLeft, std::int32_t panelTop, bool newInventory,
-		std::uint16_t slot, std::int32_t smallWidth, std::int32_t height) noexcept
-	{
-		FullEngineCoopClientStackPopupLayout layout;
-		layout.left = panelLeft + (newInventory ? 248 : 213);
-		layout.top = panelTop;
-		layout.height = height;
-		layout.cellWidth = smallWidth;
-		// Stock's BIGPOCKSTART to BIGPOCKFINAL and MEDPOCKSTART to MEDPOCKFINAL.
-		if (newInventory && slot >= 14 && slot < 21) { layout.cell = Cell::Big; layout.cellWidth = 75; layout.perRow = 5; }
-		else if (newInventory && slot >= 21 && slot < 25) { layout.cell = Cell::Medium; layout.cellWidth = 58; layout.perRow = 6; }
-		return layout;
-	}
-	std::int32_t itemWidth() const noexcept { return cell == Cell::Big ? 60 : cell == Cell::Medium ? 43 : 29; }
-	FullEngineCoopClientListPoint at(std::size_t index) const noexcept
-	{
-		const auto cellIndex = static_cast<std::int32_t>(index);
-		return {left + cellIndex % perRow * cellWidth, top + cellIndex / perRow * height};
-	}
-	std::int32_t cellAt(std::int32_t x, std::int32_t y, std::size_t cells) const noexcept
-	{
-		for (std::size_t index = 0; index < cells; ++index)
-		{
-			const auto corner = at(index);
-			if (x >= corner.x && x < corner.x + cellWidth && y >= corner.y && y < corner.y + height)
-				return static_cast<std::int32_t>(index);
-		}
-		return -1;
-	}
-};
-
-class FullEngineCoopClientStackPopup
-{
-public:
-	void open(TacticalEntityId merc, std::uint16_t slot, std::uint16_t item, bool attachments) noexcept
-	{
-		open_ = merc.valid() && item != 0;
-		merc_ = merc; slot_ = slot; item_ = item; attachments_ = attachments;
-	}
-	void close() noexcept { *this = {}; }
-	bool isOpen() const noexcept { return open_; }
-	TacticalEntityId merc() const noexcept { return merc_; }
-	std::uint16_t slot() const noexcept { return slot_; }
-	std::uint16_t item() const noexcept { return item_; }
-	bool showsAttachments() const noexcept { return attachments_; }
-
-private:
-	bool open_ = false, attachments_ = false;
-	TacticalEntityId merc_{};
-	std::uint16_t slot_ = 0xffff, item_ = 0;
 };
 
 #endif

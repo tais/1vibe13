@@ -1729,6 +1729,7 @@ void FullEngineCoopClientController::expectHeldRest(
 	heldAfter_.item = source.item;
 	heldAfter_.held = inventoryHeldCount_;
 	heldAfter_.stack = source.count;
+	heldAfter_.object = inventoryHeldObject_;
 }
 
 void FullEngineCoopClientController::expectArrival(
@@ -1752,14 +1753,12 @@ void FullEngineCoopClientController::holdAfterOrder(const FullEngineCoopClientCo
 		heldAfter_.asked = true;
 		return;
 	}
-	if (inventory.inventoryRevision == heldAfter_.revision)
-	{
-		// Answered, and nothing moved: it was refused.
-		if (heldAfter_.asked) heldAfter_ = {};
-		return;
-	}
+	const bool same = inventory.inventoryRevision == heldAfter_.revision;
+	if (same && !heldAfter_.asked) return;
 	const HeldAfter after = heldAfter_;
 	heldAfter_ = {};
+	// Answered, and nothing moved: it was refused.
+	if (same && !after.again) return;
 	if (inventorySourceSlot_ != 0xffff || transferringInventory() || pickingUpInventory()) return;
 	const auto hold = [&](std::uint16_t slot, std::uint8_t count) noexcept {
 		inventorySourceSlot_ = inventoryInspectedSlot_ = slot;
@@ -1771,12 +1770,20 @@ void FullEngineCoopClientController::holdAfterOrder(const FullEngineCoopClientCo
 		return SupportedInventorySwapSlot(static_cast<std::uint16_t>(slot)) &&
 			inventory.slots[slot].support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable;
 	};
-	for (std::size_t slot = 0; after.arrives != 0 && slot < inventory.slots.size() && slot < 64; ++slot)
+	for (std::size_t slot = 0; !same && after.arrives != 0 && slot < inventory.slots.size() && slot < 64; ++slot)
 		if ((after.free >> slot & 1) != 0 && ordinary(slot) && inventory.slots[slot].item == after.arrives &&
 			inventory.slots[slot].count == after.arriving) return hold(static_cast<std::uint16_t>(slot), after.arriving);
 	if (after.slot >= inventory.slots.size() || !ordinary(after.slot)) return;
 	const auto& rest = inventory.slots[after.slot];
-	if (rest.item != after.item || rest.count >= after.stack) return;
+	if (rest.item != after.item) return;
+	if (after.stays || same)
+	{
+		if (rest.count != after.stack) return;
+		hold(after.slot, after.held);
+		inventoryHeldObject_ = after.object;
+		return;
+	}
+	if (rest.count >= after.stack) return;
 	const unsigned moved = after.stack - rest.count;
 	if (moved < after.held) hold(after.slot, static_cast<std::uint8_t>(after.held - moved));
 }
@@ -2397,24 +2404,33 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::attachInventor
 		sourceSlot, targetSlot, inventory->inventoryRevision, object}, true};
 }
 
-FullEngineCoopClientIntentRequest FullEngineCoopClientController::detachAttachment(
-	const FullEngineCoopClientControllerView& view, std::uint16_t slot, std::uint8_t object,
-	std::uint8_t attachment) noexcept
+FullEngineCoopClientIntentRequest FullEngineCoopClientController::itemBoxOrder(
+	const FullEngineCoopClientControllerView& view, const ItemBoxOrder& order, std::uint16_t arrives,
+	std::uint8_t arriving) noexcept
 {
 	synchronize(view);
 	const auto* inventory = view.inventoryFor(selectedActor_);
-	if (!inventoryOpen_ || transferringInventory() || pickingUpInventory() || !inventory || !actionsEnabled(view) ||
-		inventorySourceSlot_ != 0xffff) return {};
-	for (const auto& entry : inventory->attachments)
-		if (entry.slot == slot && entry.object == object && entry.attachment == attachment)
-		{
-			heldAfter_ = {};
-			expectArrival(*inventory, entry.item, 1);
-			inventoryNotice_ = "";
-			return {selectedActor_, CoopSession::DetachItemTacticalIntent{slot, object, attachment, entry.item,
-				CoopSession::DetachItemFreePlace, inventory->inventoryRevision}, true};
-		}
-	return {};
+	if (transferringInventory() || pickingUpInventory() || !inventory || !actionsEnabled(view) ||
+		!IsStructurallyValidItemBoxOrder(order)) return {};
+	const bool uses = order.heldSlot != NoItemBoxSlot;
+	if (uses && (order.heldSlot != inventorySourceSlot_ || order.heldObject != inventoryHeldObject_ ||
+			!inventorySourceCurrent(view))) return {};
+	const FullEngineCoopClientIntentRequest result{selectedActor_,
+		CoopSession::ItemBoxTacticalIntent{order, inventory->inventoryRevision}, true};
+	heldAfter_ = {};
+	const std::uint16_t source = inventorySourceSlot_;
+	if (source != 0xffff) expectHeldRest(*inventory);
+	heldAfter_.stays = source != 0xffff && !uses;
+	heldAfter_.again = source != 0xffff;
+	if (uses) letGoOfInventorySource();
+	if (arrives != 0 && !heldAfter_.stays)
+	{
+		expectArrival(*inventory, arrives, arriving);
+		// It may take the place of the held one, which all went into the other.
+		if (uses && source < 64 && heldAfter_.held >= heldAfter_.stack) heldAfter_.free |= std::uint64_t{1} << source;
+	}
+	inventoryNotice_ = "";
+	return result;
 }
 
 bool FullEngineCoopClientController::heldAmmunition(const FullEngineCoopClientControllerView& view) const noexcept

@@ -64,9 +64,9 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "FullEngineCoopClientRuntime.h"
-#include "FullEngineCoopClientMoneyBoxPanel.h"
 #include "FullEngineCoopClientItemListsPanel.h"
 #include "FullEngineCoopClientTalkPanel.h"
+#include "CoopClientItemBox.h"
 #include "CoopClientMercPicks.h"
 #include "CoopClientPanelOrders.h"
 #include "CoopClientStockPanels.h"
@@ -585,7 +585,7 @@ void HandleHandOverKey(UINT32 key, UINT32 eventKind) noexcept
 // merc touches them, as stock's boxes do; the answer goes with the order.
 // Stock's questions about the item in hand (a bomb's delay, what to do with a
 // body) have boxes of their own with more buttons (FullEngineCoopClientHandItemBox).
-enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };
+enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Mine, Trap, HandItem, AttackOwn, Pickup };
 const wchar_t* TacticalNotice = nullptr;  // stock's refusal, in an OK box
 std::uint64_t TacticalNoticeSession = 0, TacticalNoticeSector = 0;
 // Stock's question at the money button: the amount asked about, 0 without one.
@@ -595,17 +595,12 @@ wchar_t DepositQuestion[512] = {};
 // one the player said yes about, whom it asks about no more (ubLastRequesterTargetID).
 TacticalEntityId AttackOwnAsked{}, AttackOwnAgreed{};
 wchar_t AttackOwnQuestion[200] = {};
-// Stock's money box: the amount to take out of the account or off a pile.
-FullEngineCoopClientMoneyBox MoneyBox;
-FullEngineCoopClientMoneyButton MoneyPressed = FullEngineCoopClientMoneyButton::None;
-bool MoneyPressedRight = false;
-// Stock's pickup menu over a pile, and its stack popup over the merc's panel.
+// Stock's pickup menu over a pile.
 FullEngineCoopClientPickupMenu PickupMenu;
 FullEngineCoopClientPickupButton PickupPressed = FullEngineCoopClientPickupButton::None;
 bool PickupMayTake = false;               // no shot or order under way
 std::int32_t PickupHelpOver = -1;         // a line, or six and up for a button
 std::uint64_t PickupHelpSince = 0;
-FullEngineCoopClientStackPopup StackPopup;
 std::int32_t TacticalBoxPressed = -1;
 bool TacticalBoxDrawn = false;
 // Stock's box with what a merc can do with a mine (ExtendedDisarmMessageBox):
@@ -645,20 +640,18 @@ TacticalBox CurrentTacticalBox() noexcept
 	if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;
 	if (HandOverInput.armed()) return TacticalBox::HandOver;
 	if (DepositAsked != 0) return TacticalBox::Deposit;
-	if (MoneyBox.isOpen()) return TacticalBox::Money;
 	if (MineAsked >= 0) return TacticalBox::Mine;
 	if (TrapAsked) return TacticalBox::Trap;
 	if (HandItemOrder.question() != HandItemQuestion::None) return TacticalBox::HandItem;
 	if (AttackOwnAsked.valid()) return TacticalBox::AttackOwn;
 	if (PickupMenu.isOpen()) return TacticalBox::Pickup;
-	if (StackPopup.isOpen()) return TacticalBox::Stack;
 	return TacticalBox::None;
 }
 
 // Stock's own pictures instead of the message box.
 bool DrawsItself(TacticalBox box) noexcept
 {
-	return box == TacticalBox::Money || box == TacticalBox::HandItem || box == TacticalBox::Pickup || box == TacticalBox::Stack;
+	return box == TacticalBox::HandItem || box == TacticalBox::Pickup;
 }
 
 bool TacticalBoxShown() noexcept
@@ -715,96 +708,12 @@ void SynchronizeDeposit(const FullEngineCoopClientControllerView& view) noexcept
 	if (DepositAsked != 0 && (!Controller.heldMoney(view, amount) || amount != DepositAsked)) DepositAsked = 0;
 }
 
-void CloseMoneyBox() noexcept
-{
-	MoneyBox.close();
-	MoneyPressed = FullEngineCoopClientMoneyButton::None;
-	MoneyPressedRight = false;
-}
-
 // The account both players share, 0 while it is not known or overdrawn.
 std::uint32_t AccountMoney() noexcept
 {
 	CoopSession::CoopCampaignEconomy economy;
 	return GetFullEngineCoopClientRuntime().campaignEconomy(economy) && economy.available && economy.balance > 0
 		? static_cast<std::uint32_t>(economy.balance) : 0;
-}
-
-// Stock's money button with nothing held (SMInvMoneyButtonCallback), or a
-// right-click on money the merc carries (InitItemDescriptionBox).
-void OpenMoneyBox(const FullEngineCoopClientControllerView& view, std::uint16_t source) noexcept
-{
-	if (!Controller.moneyBoxAllowed(view) || !FullEngineCoopClientMoneyBoxReady()) return;
-	const bool account = source == FullEngineCoopClientMoneyBox::Account;
-	const std::uint32_t total = account ? AccountMoney() : Controller.moneyIn(view, source);
-	if (!account && total == 0) return;
-	CloseMoneyBox();
-	MoneyBox.open(Controller.selectedActor(), source, total);
-}
-
-// The box stands while the merc may act and its money is what it was. The
-// other player may use the account meanwhile: then only the amounts change.
-void SynchronizeMoneyBox(const FullEngineCoopClientControllerView& view) noexcept
-{
-	if (!MoneyBox.isOpen()) return;
-	if (Controller.selectedActor() != MoneyBox.merc() || !Controller.moneyBoxAllowed(view)) CloseMoneyBox();
-	else if (MoneyBox.fromAccount()) MoneyBox.setTotal(AccountMoney());
-	else if (Controller.moneyIn(view, MoneyBox.source()) != MoneyBox.total()) CloseMoneyBox();
-}
-
-// Where that merc's panel stands; false while it has no layout.
-bool InventoryPanelPlace(TacticalEntityId merc, FullEngineCoopClientPresentationInventoryLayout& panel) noexcept
-{
-	FullEngineCoopClientPresentationView presentation;
-	if (!GetFullEngineCoopClientRuntime().presentationView(presentation)) return false;
-	const auto* owner = presentation.inventoryFor(merc);
-	return owner != nullptr && INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
-		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner->usesNewInventory, panel);
-}
-
-bool MoneyBoxPlace(FullEngineCoopClientMoneyBoxLayout& place) noexcept
-{
-	FullEngineCoopClientPresentationInventoryLayout panel;
-	if (!InventoryPanelPlace(MoneyBox.merc(), panel)) return false;
-	place = FullEngineCoopClientMoneyBoxLayout::At(panel.panel.left, panel.panel.top, panel.newInventory);
-	return true;
-}
-
-// Drawn under a message box: stock's own warning about too much money stands
-// over the money box.
-void RenderMoneyBox() noexcept
-{
-	FullEngineCoopClientMoneyBoxLayout place;
-	if (!MoneyBox.isOpen() || !MoneyBoxPlace(place))
-	{
-		CloseMoneyBox();
-		RenderFullEngineCoopClientMoneyBox(nullptr);
-		return;
-	}
-	try
-	{
-		const bool account = MoneyBox.fromAccount();
-		const std::wstring remaining = FormatMoney(static_cast<INT32>(MoneyBox.remaining()));
-		const std::wstring removing = FormatMoney(static_cast<INT32>(MoneyBox.removing()));
-		CHAR16 name[80] = {}, description[400] = {};
-		(void)LoadItemInfo(account ? MONEY_FOR_PLAYERS_ACCOUNT : MONEY, name, description);
-		FullEngineCoopClientMoneyBoxView box;
-		box.layout = place;
-		box.name = name;
-		box.description = description;
-		for (std::size_t index = 0; index < box.buttons.size(); ++index) box.buttons[index] = gzMoneyAmounts[index];
-		box.label = gzMoneyAmounts[account ? 5 : 4];
-		const std::size_t first = account ? MONEY_DESC_PLAYERS : MONEY_DESC_AMOUNT;
-		for (std::size_t index = 0; index < box.words.size(); ++index) box.words[index] = gMoneyStatsDesc[first + index];
-		box.remaining = remaining.c_str();
-		box.removing = removing.c_str();
-		box.pressed = static_cast<std::int32_t>(MoneyPressed);
-		RenderFullEngineCoopClientMoneyBox(&box);
-	}
-	catch (...) { RenderFullEngineCoopClientMoneyBox(nullptr); }
-	// A box that cannot be drawn may not take the clicks.
-	if (!GetFullEngineCoopClientMoneyBoxDrawn().shown) CloseMoneyBox();
 }
 
 bool TurnBasedCombat(const FullEngineCoopClientPresentationView& presentation) noexcept;
@@ -979,76 +888,6 @@ void RenderPickupMenu() noexcept
 	if (!GetFullEngineCoopClientItemListsDrawn().menu) ClosePickupMenu();
 }
 
-// The stack's objects, or what is attached to a single one, without what hangs
-// on the item cursor.
-bool StackPopupCells(const CoopSession::CoopOwnerInventorySnapshot& owner,
-	FullEngineCoopClientStackPopupView& popup) noexcept
-{
-	FullEngineCoopClientPresentationInventoryLayout panel;
-	std::int32_t width = 0, height = 0;
-	if (!StackPopup.isOpen() || !InventoryPanelPlace(StackPopup.merc(), panel) ||
-		!FullEngineCoopClientStackPopupReady(width, height)) return false;
-	popup.layout = FullEngineCoopClientStackPopupLayout::At(panel.panel.left, panel.panel.top, panel.newInventory,
-		StackPopup.slot(), width, height);
-	popup.count = 0;
-	const auto add = [&](std::uint16_t item, std::uint16_t status, std::uint8_t number) noexcept {
-		if (popup.count >= popup.cells.size()) return;
-		auto& cell = popup.cells[popup.count++];
-		cell.item = item;
-		cell.condition = FullEngineCoopClientItemBar(item, status);
-		cell.hasCondition = true;
-		cell.number = number;
-	};
-	if (StackPopup.showsAttachments())
-	{
-		for (const auto& attached : owner.attachments)
-			if (attached.slot == StackPopup.slot() && attached.object == 0)
-				add(attached.item, attached.status, attached.attachment);
-	}
-	else
-		for (const auto& object : owner.stackObjects)
-			if (object.slot == StackPopup.slot() && (Controller.inventorySourceSlot() != StackPopup.slot() ||
-					Controller.inventoryHeldObject() != object.object))
-				add(StackPopup.item(), object.status, object.object);
-	return popup.count != 0;
-}
-
-// The popup stands while that merc's panel shows the same thing in the slot.
-void SynchronizeStackPopup(const FullEngineCoopClientControllerView& view) noexcept
-{
-	if (!StackPopup.isOpen()) return;
-	const auto* const owner = view.inventoryFor(StackPopup.merc());
-	if (owner == nullptr || Controller.selectedActor() != StackPopup.merc() || !Controller.inventoryShown() ||
-		Controller.transferringInventory() || StackPopup.slot() >= owner->slots.size() ||
-		owner->slots[StackPopup.slot()].item != StackPopup.item() ||
-		(owner->slots[StackPopup.slot()].count == 1) != StackPopup.showsAttachments()) StackPopup.close();
-}
-
-// Stock's right-click on a pocket with nothing held: a stack opens its popup
-// (InitItemStackPopup). A single thing opens one with what is attached to it.
-bool OpenStackPopup(const FullEngineCoopClientControllerView& view, std::uint16_t slot) noexcept
-{
-	const auto* const owner = view.inventoryFor(Controller.selectedActor());
-	if (owner == nullptr || slot >= owner->slots.size() || owner->slots[slot].item == 0 ||
-		Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot || Controller.transferringInventory() ||
-		Controller.pickingUpInventory()) return false;
-	StackPopup.open(Controller.selectedActor(), slot, owner->slots[slot].item, owner->slots[slot].count == 1);
-	const auto popup = std::make_unique<FullEngineCoopClientStackPopupView>();
-	if (!StackPopupCells(*owner, *popup)) StackPopup.close();
-	return StackPopup.isOpen();
-}
-
-void RenderStackPopup() noexcept
-{
-	FullEngineCoopClientPresentationView presentation;
-	const auto* const owner = StackPopup.isOpen() && GetFullEngineCoopClientRuntime().presentationView(presentation)
-		? presentation.inventoryFor(StackPopup.merc()) : nullptr;
-	static FullEngineCoopClientStackPopupView popup;
-	const bool shown = owner != nullptr && StackPopupCells(*owner, popup);
-	RenderFullEngineCoopClientStackPopup(shown ? &popup : nullptr);
-	if (!GetFullEngineCoopClientItemListsDrawn().popup) StackPopup.close();
-}
-
 // Closes a box whose question went stale: the inputs disarm themselves
 // (another session, sector, group or control revision, a request in flight,
 // a battle notice, a surrender offer, a Meanwhile scene), and an open
@@ -1069,8 +908,7 @@ void SynchronizeTacticalBox() noexcept
 	if (talking || !Controller.inventoryShown())
 	{
 		DepositAsked = 0;
-		CloseMoneyBox();
-		StackPopup.close();
+		if (CoopClientItemBoxOpen()) CloseCoopClientItemBox();
 	}
 	if (talking && HandItemOrder.question() != HandItemQuestion::None) HandItemOrder.disarm();
 	if (AttackOwnAsked.valid() && (talking || !Controller.attackTileSelected())) AttackOwnAsked = {};
@@ -1226,8 +1064,6 @@ void ReleaseHandItemBox() noexcept
 void RenderTacticalBox() noexcept
 {
 	SynchronizeTacticalBox();
-	RenderMoneyBox();
-	RenderStackPopup();
 	RenderPickupMenu();
 	const TacticalBox box = CurrentTacticalBox();
 	if (box != TacticalBox::ExitMenu) ReleaseExitMenu();
@@ -1384,68 +1220,6 @@ void HandleMineBoxInput(const InputAtom& event, FullEngineCoopClientControllerVi
 FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot,
 	bool wholeStack) noexcept;
 
-// Done with an amount: the authority pays it out or splits it off, and the
-// panel then holds it. All of a pile is simply held.
-void TakeMoneyInBox(FullEngineCoopClientControllerView& view) noexcept
-{
-	const std::uint32_t amount = MoneyBox.removing();
-	const std::uint16_t source = MoneyBox.source();
-	const bool everything = !MoneyBox.fromAccount() && MoneyBox.remaining() == 0;
-	CloseMoneyBox();
-	if (amount == 0) return;
-	if (everything) (void)Submit(Controller.clickInventorySlot(view, source), view);
-	else (void)Submit(Controller.takeMoney(view, source, amount), view);
-}
-
-// Stock's buttons count up with the left button and down with the right one; a
-// right-click beside them, or Esc, closes the box and takes nothing.
-void HandleMoneyBoxInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
-{
-	SynchronizeMoneyBox(view);
-	if (!MoneyBox.isOpen()) return;
-	if (event.usEvent == KEY_DOWN)
-	{
-		if (event.usParam == ESC) CloseMoneyBox();
-		return;
-	}
-	FullEngineCoopClientMoneyBoxLayout place;
-	if (!MoneyBoxPlace(place)) return;
-	const auto button = place.buttonAt(static_cast<std::int32_t>(_EvMouseX(&event)),
-		static_cast<std::int32_t>(_EvMouseY(&event)));
-	const bool right = event.usEvent == RIGHT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_UP;
-	if (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_DOWN)
-	{
-		MoneyPressed = button;
-		MoneyPressedRight = right;
-		return;
-	}
-	if (event.usEvent != LEFT_BUTTON_UP && event.usEvent != RIGHT_BUTTON_UP) return;
-	const bool same = button == MoneyPressed && right == MoneyPressedRight;
-	MoneyPressed = FullEngineCoopClientMoneyButton::None;
-	MoneyPressedRight = false;
-	if (!same) return;
-	if (button == FullEngineCoopClientMoneyButton::None)
-	{
-		if (right) CloseMoneyBox();
-		return;
-	}
-	switch (MoneyBox.press(button, right))
-	{
-	case FullEngineCoopClientMoneyPress::Done:
-		TakeMoneyInBox(view);
-		break;
-	case FullEngineCoopClientMoneyPress::TooMuch:
-	{
-		CoopSession::CoopCampaignStatus status; bool leader = false;
-		if (GetFullEngineCoopClientRuntime().campaignStatus(status, leader))
-			OpenTacticalNotice(gzMoneyWithdrawMessageText[MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM], status);
-		break;
-	}
-	default:
-		break;
-	}
-}
-
 // The box about the item in hand: a button answers when released where it was
 // pressed, and so does the number or the letter on it. Esc leaves everything as
 // it is, for nothing has happened yet.
@@ -1534,37 +1308,6 @@ void HandlePickupMenuInput(const InputAtom& event, FullEngineCoopClientControlle
 	}
 }
 
-// Stock's stack popup: a click takes the one under it on the item cursor, or puts
-// what is held back; beside it the popup closes and what is held stays held. A
-// right-click or Esc closes it.
-void HandleStackPopupInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
-{
-	SynchronizeStackPopup(view);
-	if (!StackPopup.isOpen()) return;
-	if ((event.usEvent == KEY_DOWN && event.usParam == ESC) || event.usEvent == RIGHT_BUTTON_UP)
-	{
-		StackPopup.close();
-		return;
-	}
-	if (event.usEvent != LEFT_BUTTON_UP) return;
-	static FullEngineCoopClientStackPopupView popup;
-	const auto* const owner = view.inventoryFor(StackPopup.merc());
-	if (owner == nullptr || !StackPopupCells(*owner, popup)) return;
-	const std::int32_t cell = popup.layout.cellAt(static_cast<std::int32_t>(_EvMouseX(&event)),
-		static_cast<std::int32_t>(_EvMouseY(&event)), popup.count);
-	const bool holding = Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot;
-	if (cell < 0)
-	{
-		if (holding) StackPopup.close();
-		return;
-	}
-	const std::uint8_t number = popup.cells[static_cast<std::size_t>(cell)].number;
-	if (holding) (void)Submit(InventorySlotClick(view, StackPopup.slot(), false), view);
-	else if (StackPopup.showsAttachments())
-		(void)Submit(Controller.detachAttachment(view, StackPopup.slot(), 0, number), view);
-	else (void)Controller.selectInventorySource(view, StackPopup.slot(), 1, number);
-}
-
 // The standing box takes the event (true), as MSG_BOX_SCREEN takes them all.
 bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view) noexcept
@@ -1585,11 +1328,6 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 		ReleaseTacticalBoxKey(key);
 		return true;
 	}
-	if (box == TacticalBox::Money)
-	{
-		HandleMoneyBoxInput(event, view);
-		return true;
-	}
 	if (box == TacticalBox::Mine)
 	{
 		HandleMineBoxInput(event, view);
@@ -1603,11 +1341,6 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	if (box == TacticalBox::Pickup)
 	{
 		HandlePickupMenuInput(event, view);
-		return true;
-	}
-	if (box == TacticalBox::Stack)
-	{
-		HandleStackPopupInput(event, view);
 		return true;
 	}
 	if (box == TacticalBox::ExitMenu)
@@ -4646,11 +4379,64 @@ void TellPanelNotice(bool again) noexcept
 	ScreenFeedback(text.data(), nullptr);
 }
 
+// What the player asked for in stock's item box and what opens from it (CoopClientItemBox.h).
+void ServeItemBox(FullEngineCoopClientControllerView& view) noexcept
+{
+	using Wish = CoopClientItemBoxWish::Kind;
+	CoopClientItemBoxWish wish;
+	while (TakeCoopClientItemBoxWish(wish))
+	{
+		if (wish.merc != Controller.selectedActor()) continue;
+		switch (wish.kind)
+		{
+			case Wish::None: break;
+			case Wish::Order:
+				if (Submit(Controller.itemBoxOrder(view, wish.order, wish.arrives, wish.arriving), view) && !wish.words.empty())
+					ScreenFeedback(wish.words.c_str(), nullptr);
+				break;
+			case Wish::TakeMoney:
+				(void)Submit(Controller.takeMoney(view, wish.slot == NoItemBoxSlot ? CoopSession::TakeMoneyFromAccount
+					: std::uint16_t{wish.slot}, wish.amount), view);
+				break;
+			case Wish::Lift:
+				if (!SayWhyNoOrder(view) && !SayItemStays(view, wish.slot))
+					(void)Controller.selectInventorySource(view, wish.slot, wish.object == AnyItemBoxObject ? 0 : 1, wish.object);
+				break;
+			case Wish::Place: (void)Submit(InventorySlotClick(view, wish.slot, false), view); break;
+			case Wish::Tell: ScreenFeedback(wish.words.c_str(), nullptr); break;
+		}
+	}
+}
+
+// Stock's keys for the thing in the merc's hand, and k for the key ring.
+bool HandleItemBoxKey(const InputAtom& event, const FullEngineCoopClientControllerView& view) noexcept
+{
+	if (event.usEvent != KEY_DOWN || (event.usKeyState & (ALT_DOWN | CTRL_DOWN)) != 0 || TacticalBoxShown() || BattleMenuOpen() ||
+		OtherBoxOverBattle() || Controller.enteringDestination() || Controller.selectingDoor()) return false;
+	CoopClientHandChange change;
+	switch (event.usParam)
+	{
+		case 'O': change = CoopClientHandChange::Scope; break;
+		case 'P': change = CoopClientHandChange::Stock; break;
+		case 'L': change = CoopClientHandChange::Light; break;
+		case 'Y': change = CoopClientHandChange::Laser; break;
+		case 'T': change = CoopClientHandChange::Item; break;
+		case 'k':
+			if (!CoopClientMercPanelShown()) return false;
+			if (!CoopClientItemBoxOpen()) (void)OpenCoopClientKeyRing(Controller.inventoryDisplayActor());
+			return true;
+		default: return false;
+	}
+	if (!SayWhyNoOrder(view)) ChangeCoopClientHandItem(Controller.selectedActor(), change);
+	return true;
+}
+
 // A button of stock's panel does what the key for it does.
 void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press) noexcept
 {
 	using Order = CoopClientPanelOrder;
+	ServeItemBox(view);
 	if (press.action == TacticalPanelAction::None) return;
 	const TacticalEntityId merc = Controller.selectedActor();
 	const auto answer = DispatchCoopClientPanelPress(Controller, view, press);
@@ -4875,6 +4661,23 @@ void AttachSkills() noexcept
 	AttachCoopClientSkills(hands);
 }
 
+// Stock's words for the questions of its item box.
+void AttachItemBox() noexcept
+{
+	CoopClientItemBoxWords words;
+	words.permanent = Message[STR_PERMANENT_ATTACHMENT];
+	words.merge = Message[STR_MERGE_ITEMS];
+	words.wholeStack = gzTransformationMessage[5];
+	words.disarm = TacticalStr[DISARM_BOOBYTRAP_PROMPT];
+	words.tooMuchMoney = gzMoneyWithdrawMessageText[MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM];
+	words.moneyWithHeld = New113Message[MSG113_UNABLETOSPLITMONEY];
+	words.yes = pMessageStrings[MSG_YES];
+	words.no = pMessageStrings[MSG_NO];
+	words.ok = pMessageStrings[MSG_OK];
+	words.bomb = HandItemQuestionText;
+	AttachCoopClientItemBox(words);
+}
+
 // Esc ends a spoken line when it has nothing else to end; Backspace always does,
 // as in stock (Turn Based Input.cpp).
 bool EscapeEndsALine() noexcept
@@ -4894,9 +4697,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	bool retirementEligible, bool medicalModal) noexcept
 {
 	SynchronizeDeposit(view);
-	SynchronizeMoneyBox(view);
+	ServeItemBox(view);
 	SynchronizePickupMenu(view);
-	SynchronizeStackPopup(view);
 	InputAtom event;
 	// This screen is the complete passive input consumer. Drain every queued
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
@@ -4916,6 +4718,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			RetirementConfirmation.cancel();
 			// A button of the panel that was down when the question came is not down any more.
 			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
+			continue;
+		}
+		if (HandleCoopClientItemBoxInput(event))
+		{
+			RetirementConfirmation.cancel();
+			if (event.usEvent == KEY_UP) ReleaseTacticalBoxKey(event.usParam);
+			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
+			ServeItemBox(view);
 			continue;
 		}
 		if (HandleCoopClientSpeechInput(event, EscapeEndsALine()))
@@ -4961,6 +4771,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		{
 			RetirementConfirmation.cancel();
 			if (medical.request) (void)Submit(medical.request, view);
+			continue;
+		}
+		if (HandleItemBoxKey(event, view))
+		{
+			RetirementConfirmation.cancel();
+			ServeItemBox(view);
 			continue;
 		}
 		// Stock's Shift+C is a display, so the skills come before the group's stances.
@@ -5082,27 +4898,30 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				std::uint16_t item = 0;
 				for (const auto& summary : owner->slots)
 					if (summary.slot == gunClick.slot) item = summary.item;
-				if (FullEngineCoopClientItemIsGun(item) && !SayItemStays(view, gunClick.slot))
-					(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);
+				if (CoopClientPocketGunLoaded(Controller.selectedActor(), static_cast<std::uint8_t>(gunClick.slot)))
+				{
+					if (FullEngineCoopClientItemIsGun(item) && !SayItemStays(view, gunClick.slot))
+						(void)Submit(Controller.unloadInventoryGun(view, gunClick.slot), view);
+					continue;
+				}
 			}
-			continue;
 		}
 		if (event.usEvent == RIGHT_BUTTON_UP)
 		{
 			RetirementConfirmation.cancel();
-			// Stock's right-click on money in the merc's panel opens its money box,
-			// where part of it can be split off.
-			FullEngineCoopClientPresentationInventoryClick moneyClick;
+			// Stock's right-click on a pocket: a stack opens its popup, anything else (and with
+			// Ctrl a stack too) stock's item box.
+			FullEngineCoopClientPresentationInventoryClick pocket;
 			if (Controller.inventoryOpen() &&
 				ResolveFullEngineCoopClientPresentationInventoryClick(static_cast<std::int32_t>(_EvMouseX(&event)),
-					static_cast<std::int32_t>(_EvMouseY(&event)), moneyClick) &&
-				moneyClick.consumed && Controller.moneyBoxAllowed(view) && Controller.moneyIn(view, moneyClick.slot) != 0)
+					static_cast<std::int32_t>(_EvMouseY(&event)), pocket) &&
+				pocket.consumed && pocket.slot < NoItemBoxSlot &&
+				OpenCoopClientItemPocket(Controller.selectedActor(), static_cast<std::uint8_t>(pocket.slot),
+					(event.usKeyState & CTRL_DOWN) != 0))
 			{
-				OpenMoneyBox(view, moneyClick.slot);
+				ServeItemBox(view);
 				continue;
 			}
-			// On a stack it opens stock's popup to take one out of it.
-			if (Controller.inventoryOpen() && moneyClick.consumed && OpenStackPopup(view, moneyClick.slot)) continue;
 			// Stock: a right-click on a merc's face in the TEAM panel opens that
 			// merc's panel (Interface Panels.cpp, gbNewPanel = SM_PANEL).
 			FullEngineCoopClientPresentationClick portrait;
@@ -5170,7 +4989,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				const std::int32_t y = static_cast<std::int32_t>(_EvMouseY(&event));
 				const bool onPanel = ResolveFullEngineCoopClientPresentationInventoryClick(x, y, inventoryClick) &&
 					inventoryClick.consumed;
-				if (onPanel && inventoryClick.slot != FullEngineCoopClientInventoryNoSlot)
+				// Stock's item cursor over what the held thing can be attached to or merged with.
+				if (onPanel && inventoryClick.slot < NoItemBoxSlot && (event.usKeyState & (CTRL_DOWN | ALT_DOWN)) == 0 &&
+					Controller.actionsEnabled(view) &&
+					OfferCoopClientItemBox(Controller.selectedActor(), static_cast<std::uint8_t>(inventoryClick.slot)))
+					ServeItemBox(view);
+				else if (onPanel && inventoryClick.slot != FullEngineCoopClientInventoryNoSlot)
 				{
 					(void)Submit(InventorySlotClick(view, inventoryClick.slot, (event.usKeyState & SHIFT_DOWN) != 0), view);
 					TellPanelNotice(true);
@@ -5195,7 +5019,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				else if (std::uint32_t amount = 0; onPanel && inventoryClick.money)
 				{
 					if (Controller.heldMoney(view, amount)) AskForDeposit(amount);
-					else OpenMoneyBox(view, FullEngineCoopClientMoneyBox::Account);
+					else if (Controller.moneyBoxAllowed(view)) (void)OpenCoopClientMoneyBox(Controller.selectedActor(), AccountMoney);
 				}
 				// Stock's item cursor (Interface Items.cpp, HandleItemPointerClick):
 				// with an object held, a click on an NPC gives it to him (11.12) and
@@ -9431,17 +9255,9 @@ std::uint16_t HeldItemShown() noexcept
 FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 {
 	FullEngineCoopClientCursorInput input;
-	// The stack popup belongs to the merc's panel: what it gave hangs on the cursor.
-	if (CurrentTacticalBox() == TacticalBox::Stack && !CampaignBoxDrawn)
-	{
-		input.ready = GetFullEngineCoopClientPresentationReadiness().ready();
-		input.inventoryOpen = true;
-		input.heldItem = HeldItemShown();
-		return input;
-	}
 	// Stock's plain arrow over a message box (11.24, 11.25).
 	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
-	if (CoopClientGamePaused() || CoopClientMilitiaMenuUp() || CoopClientSkillBoxUp() || CoopClientMapBoxShown()) return input;
+	if (CoopClientItemBoxAsks() || CoopClientGamePaused() || CoopClientMilitiaMenuUp() || CoopClientSkillBoxUp() || CoopClientMapBoxShown()) return input;
 	// And under its menus.
 	if (BattleMenuOpen()) return input;
 	// And everywhere while the talk panel is up (11.27a).
@@ -10015,6 +9831,7 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	RenderCampaignBox(true);
 	RenderCoopClientSkills();
 	RenderTacticalBox();
+	RenderCoopClientItemBoxQuestion(true);
 	RenderMapBoxes(TacticalBoxShown() ? CoopClientBoxPlace::None : CoopClientBoxPlace::Tactical);
 	RenderCoopClientSquadOrders();
 }
@@ -10053,6 +9870,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AnnounceSilentServer();
 	AttachSquadOrders();
 	AttachSkills();
+	AttachItemBox();
 	AttachMercPicks();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	ServeCoopClientSpeech();
@@ -10817,7 +10635,12 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	if (Controller.inventoryShown() && Controller.activeModalWorldMatches(presentation.state.worldGeneration))
 	{
 		output.merc = Controller.inventoryDisplayActor();
-		if (!Controller.transferringInventory()) output.heldSlot = Controller.inventorySourceSlot();
+		if (!Controller.transferringInventory())
+		{
+			output.heldSlot = Controller.inventorySourceSlot();
+			output.heldObject = Controller.inventoryHeldObject();
+			output.heldCount = Controller.inventoryHeldCount();
+		}
 	}
 	if (runtime.campaignStatus(status, leader)) output.worldSeconds = status.worldSeconds;
 	output.cursor = TalkCursorUp() ? TacticalPanelAction::Talk : LookCursorUp() ? TacticalPanelAction::Look :
@@ -10868,25 +10691,6 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 	return true;
 }
 
-FullEngineCoopClientMoneyBoxControls CaptureFullEngineCoopClientMoneyBoxControls() noexcept
-{
-	FullEngineCoopClientMoneyBoxControls controls;
-	const auto& drawn = GetFullEngineCoopClientMoneyBoxDrawn();
-	controls.shown = drawn.shown && MoneyBox.isOpen();
-	if (!controls.shown) return controls;
-	controls.source = MoneyBox.source();
-	controls.remaining = MoneyBox.remaining();
-	controls.removing = MoneyBox.removing();
-	controls.left = drawn.layout.left;
-	controls.top = drawn.layout.top;
-	for (std::size_t index = 0; index < controls.buttons.size(); ++index)
-	{
-		const auto at = drawn.layout.button(index);
-		controls.buttons[index] = {at.x + drawn.layout.ButtonWidth / 2, at.y + drawn.layout.ButtonHeight / 2};
-	}
-	return controls;
-}
-
 FullEngineCoopClientItemListControls CaptureFullEngineCoopClientItemListControls() noexcept
 {
 	FullEngineCoopClientItemListControls controls;
@@ -10904,16 +10708,6 @@ FullEngineCoopClientItemListControls CaptureFullEngineCoopClientItemListControls
 		{
 			const auto at = place.button(static_cast<FullEngineCoopClientPickupButton>(index));
 			controls.buttons[index] = {at.x + place.frames.buttons[index].x / 2, at.y + place.frames.buttons[index].y / 2};
-		}
-	}
-	if (drawn.popup && StackPopup.isOpen())
-	{
-		controls.popupSlot = StackPopup.slot();
-		controls.cells = static_cast<std::uint32_t>(drawn.cells);
-		for (std::size_t index = 0; index < controls.cellAt.size() && index < drawn.cells; ++index)
-		{
-			const auto at = drawn.popupLayout.at(index);
-			controls.cellAt[index] = {at.x + drawn.popupLayout.cellWidth / 2, at.y + drawn.popupLayout.height / 2};
 		}
 	}
 	return controls;
@@ -11013,7 +10807,7 @@ std::uint32_t GetFullEngineCoopClientHeldControl() noexcept
 	const std::int32_t buttons[] = {
 		panel ? static_cast<std::int32_t>(MapPanelPressed) : -1,
 		MapBattlePressed < FullEngineCoopClientMapBattle::Buttons ? static_cast<std::int32_t>(MapBattlePressed) : -1,
-		static_cast<std::int32_t>(MoneyPressed), TalkPanelDonePressed ? 0 : -1,
+		CoopClientItemBoxPressed(), TalkPanelDonePressed ? 0 : -1,
 		MapTeamPressed, MapContractPressed, MapAssignPressed, MapReinforcementPressed, MapCoordinationPressed,
 		MapNoticePressed, MapTimeLeadPressed, MapTravelRefusalPressed, TacticalBoxPressed, CampaignBoxPressed};
 	for (std::size_t box = 0; box < std::size(buttons); ++box)

@@ -34,8 +34,10 @@ struct InputAtom;
 // gTeamPanel, whose turn it is, the sector, the clock's text, and a running JA2 clock.
 // No callback of a panel changes anything: Tactical/PanelHost.h is asked first.
 //
-// For a slice that opens more of stock over the merc panel (the item box, the stack popup,
-// the key ring): it needs nothing from the server to draw. Give the callbacks of the box
+// Stock's item box, stack popup and key ring lie over the merc panel and have their own host
+// (CoopClientItemBox.h), which this one feeds and draws.
+//
+// For a slice that opens more of stock over the merc panel: it needs nothing from the server to draw. Give the callbacks of the box
 // the one line PanelHost.h describes, open it with stock's own function between Prepare and
 // Render, and call CoopClientStockPanelsDirty() when it opens and when it goes. The regions
 // and buttons of the box get their mouse from this host.
@@ -52,6 +54,8 @@ struct CoopClientStockPanelsView
 	TacticalEntityId merc{};
 	// The slot whose item hangs on the cursor: stock shows it empty.
 	std::uint16_t heldSlot = 65535;
+	// Which one of its stack, 255 for no single one, and how many of it; 0 for all.
+	std::uint8_t heldObject = 255, heldCount = 0;
 	std::uint32_t worldSeconds = 0;
 	// The cursor one of the panel's buttons called up: that button stays down.
 	TacticalPanelAction cursor = TacticalPanelAction::None;

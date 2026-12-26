@@ -7707,20 +7707,43 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "gzMoneyWithdrawMessageText[CONFIRMATION_TO_DEPOSIT_MONEY_TO_ACCOUNT]"
   "if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);"
   "if (Controller.heldMoney(view, amount)) AskForDeposit(amount);")
-# Stock's money box: the money button with nothing held, or a right-click on
-# money. Its buttons only count; Done alone sends the amount.
+# Stock's own item box, stack popup, money box and key ring stand over the merc's panel. What
+# they ask for comes to the Screen as wishes, and every order goes through the controller.
 require_ordered_fragments(coop_stock_talk_screen_source
-  "Money must be taken with stock's box and buttons, and only Done may send it"
-  "void OpenMoneyBox(const FullEngineCoopClientControllerView& view, std::uint16_t source) noexcept"
-  "if (!Controller.moneyBoxAllowed(view) || !FullEngineCoopClientMoneyBoxReady()) return;"
-  "void TakeMoneyInBox(FullEngineCoopClientControllerView& view) noexcept"
-  "if (amount == 0) return;"
-  "else (void)Submit(Controller.takeMoney(view, source, amount), view);"
-  "case FullEngineCoopClientMoneyPress::Done:"
-  "TakeMoneyInBox(view);"
-  "gzMoneyWithdrawMessageText[MONEY_TEXT_WITHDRAW_MORE_THEN_MAXIMUM]"
-  "OpenMoneyBox(view, moneyClick.slot);"
-  "else OpenMoneyBox(view, FullEngineCoopClientMoneyBox::Account);")
+  "Stock's item box must give its orders through the controller, with the held item it saw"
+  "void ServeItemBox(FullEngineCoopClientControllerView& view) noexcept"
+  "if (wish.merc != Controller.selectedActor()) continue;"
+  "if (Submit(Controller.itemBoxOrder(view, wish.order, wish.arrives, wish.arriving), view) && !wish.words.empty())"
+  "(void)Submit(Controller.takeMoney(view, wish.slot == NoItemBoxSlot ? CoopSession::TakeMoneyFromAccount"
+  "if (HandleCoopClientItemBoxInput(event))"
+  "OpenCoopClientItemPocket(Controller.selectedActor(), static_cast<std::uint8_t>(pocket.slot),"
+  "OfferCoopClientItemBox(Controller.selectedActor(), static_cast<std::uint8_t>(inventoryClick.slot)))"
+  "else if (Controller.moneyBoxAllowed(view)) (void)OpenCoopClientMoneyBox(Controller.selectedActor(), AccountMoney);"
+  "RenderCoopClientItemBoxQuestion(true);")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientItemBox.cpp" coop_item_box_raw)
+strip_cxx_comments(coop_item_box_raw coop_item_box_source)
+require_ordered_fragments(coop_item_box_source
+  "The co-op item box must be stock's own box on a copy of the server's record, and only ask"
+  "const CoopItem* const now = Newest(state);"
+  "if (!lifted && SameCoopItem(*now, state.record)) return;"
+  "if (now->item != state.record.item && !state.asked) return Close(state);"
+  "CoopClientItemBoxHands::CoopClientItemBoxHands() noexcept : pointer_(gpItemPointer)"
+  "CoopClientItemBoxHands::~CoopClientItemBoxHands() { gpItemPointer = pointer_; }"
+  "BindItemBoxHost(&StockHost);")
+foreach(coop_item_box_required "InternalInitItemDescriptionBox(" "InitItemStackPopup(" "InitKeyRingPopup(" "InitKeyItemDescriptionBox("
+    "BuildCoopItem(")
+  string(FIND "${coop_item_box_source}" "${coop_item_box_required}" coop_item_box_position)
+  if(coop_item_box_position EQUAL -1)
+    message(FATAL_ERROR "The co-op item box must open stock's own '${coop_item_box_required}'")
+  endif()
+endforeach()
+foreach(coop_item_box_forbidden "Text.h" "sendIntent" "LaptopSaveInfo" "AttachObject(" "RemoveAttachment(" "AutoPlaceObject("
+    "PlaceObject(" "DeductPoints(")
+  string(FIND "${coop_item_box_source}" "${coop_item_box_forbidden}" coop_item_box_position)
+  if(NOT coop_item_box_position EQUAL -1)
+    message(FATAL_ERROR "The co-op item box only shows and asks; it must not use '${coop_item_box_forbidden}'")
+  endif()
+endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_box_order_source)
 require_ordered_fragments(coop_box_order_source
   "Boxes that ask for an answer must be painted after the merc's panel, not under it"
@@ -7729,15 +7752,8 @@ require_ordered_fragments(coop_box_order_source
   "RenderCoopClientStockPanelTips();"
   "RenderFullEngineCoopClientBoxes();"
   "return true;")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMoneyBoxPanel.cpp" coop_money_box_panel_source)
-foreach(coop_money_box_forbidden "Text.h" "MSYS_DefineRegion" "gpItemPointer" "InitItemDescriptionBox" "LaptopSaveInfo")
-  string(FIND "${coop_money_box_panel_source}" "${coop_money_box_forbidden}" coop_money_box_forbidden_position)
-  if(NOT coop_money_box_forbidden_position EQUAL -1)
-    message(FATAL_ERROR "The co-op money box only draws; it must not use '${coop_money_box_forbidden}'")
-  endif()
-endforeach()
-# Stock's pickup menu for a pile and its stack popup: they show and choose, one
-# order takes what was chosen, and they only draw.
+# Stock's pickup menu for a pile: it shows and chooses, one order takes what was
+# chosen, and it only draws.
 require_ordered_fragments(coop_stock_talk_screen_source
   "A click on a pile must ask with stock's pickup menu, and one order must take what was chosen"
   "bool TakeFromPile(FullEngineCoopClientControllerView& view, std::int32_t grid, bool arrived = false) noexcept"
@@ -7747,10 +7763,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "PickupMenu.open(Controller.selectedActor(), view.snapshot->epoch(),"
   "PickupMenu.refresh(owner->inventoryRevision, items, count);"
   "if (!GetFullEngineCoopClientItemListsDrawn().menu) ClosePickupMenu();"
-  "if (!GetFullEngineCoopClientItemListsDrawn().popup) StackPopup.close();"
-  "Controller.pickUpPile(view, PickupMenu.grid(), PickupMenu.revision(), PickupMenu.choice())"
-  "(void)Submit(Controller.detachAttachment(view, StackPopup.slot(), 0, number), view);"
-  "else (void)Controller.selectInventorySource(view, StackPopup.slot(), 1, number);")
+  "Controller.pickUpPile(view, PickupMenu.grid(), PickupMenu.revision(), PickupMenu.choice())")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemListsPanel.cpp" coop_item_lists_panel_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientItemLists.h" coop_item_lists_source)
 foreach(coop_item_lists_forbidden "\"Text.h\"" "MSYS_DefineRegion" "gpItemPointer" "gpItemPopupObject" "gItemPickupMenu"
@@ -10495,7 +10508,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 # still confirm with a second click until stock's exit menu replaces them.
 require_ordered_fragments(coop_auto_bandage_screen_source
   "The tactical confirmations must be stock's message boxes centred on the screen, closing when stale (11.24)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Mine, Trap, HandItem, AttackOwn, Pickup };"
   "if (TacticalNotice != nullptr) return TacticalBox::Notice;"
   "if (ReturnToMapInput.bandageArmed()) return TacticalBox::Bandage;"
   "if (ReturnToMapInput.armed()) return TacticalBox::ReturnToMap;"
@@ -10734,7 +10747,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_exit_menu_scr
 strip_cxx_comments(coop_exit_menu_screen_raw coop_exit_menu_screen_source)
 require_ordered_fragments(coop_exit_menu_screen_source
   "The client must ask the sector exit in stock's Exiting Sector menu, opened by the exit's click, answered by OK, Cancel, Enter and Esc, with the walk on an exit tile's OK (11.26)"
-  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Money, Mine, Trap, HandItem, AttackOwn, Pickup, Stack };"
+  "enum class TacticalBox : std::uint8_t { None, Notice, Bandage, ReturnToMap, ExitMenu, HandOver, Deposit, Mine, Trap, HandItem, AttackOwn, Pickup };"
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
