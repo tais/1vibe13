@@ -47,6 +47,7 @@
 #include "Queen Command.h"
 #include "Quests.h"
 #include "SaveLoadGame.h"
+#include "Soldier Palette.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
@@ -134,6 +135,30 @@ void WriteImage(const std::filesystem::path& path, std::uint16_t frames)
 	CHECK(file.good(), "a picture is written");
 }
 
+// Four colours, one for hair, skin, trousers and shirt each.
+void WriteColours(const std::filesystem::path& path)
+{
+	std::filesystem::create_directories(path.parent_path());
+	std::ofstream file(path, std::ios::binary);
+	const auto number = [&](UINT32 value) { file.write(reinterpret_cast<const char*>(&value), sizeof(value)); };
+	const auto byte = [&](unsigned value) { file.put(static_cast<char>(value)); };
+	number(4);
+	for (unsigned range = 0; range < 4; ++range) byte(1);
+	for (unsigned range = 0; range < 4; ++range) { byte(range); byte(range); }
+	number(4);
+	unsigned range = 0;
+	for (const char* const name : {"BROWNHEAD", "PINKSKIN", "BLUEPANTS", "WHITEVEST"})
+	{
+		PaletteRepID id{};
+		std::copy(name, name + std::strlen(name), id);
+		byte(range++);
+		file.write(id, sizeof(id));
+		byte(1);
+		for (unsigned part = 0; part < 3; ++part) byte(100);
+	}
+	CHECK(file.good(), "the colours are written");
+}
+
 struct Fixture
 {
 	std::filesystem::path root = std::filesystem::temp_directory_path() /
@@ -142,6 +167,7 @@ struct Fixture
 	{
 		WriteImage(root / "FACES/01.sti", 1); WriteImage(root / "FACES/02.sti", 1); WriteImage(root / "IMPFACES/03.sti", 1);
 		WriteImage(root / "ANIMS/S_MERC/S_WALK.STI", 8);
+		WriteColours(root / "BINARYDATA/ja2pal.dat");
 		std::filesystem::create_directories(root / "TEMP");
 		ledgers();
 		CHECK(InitializeMemoryManager(), "memory starts");
@@ -152,12 +178,14 @@ struct Fixture
 		profile->addLocation(tree);
 		CHECK(getVFS()->addLocation(tree, profile), "and mounted");
 		CHECK(InitializeFileManager(nullptr) && InitializeVideoObjectManager(), "the readers start");
+		CHECK(LoadPaletteData() && guiNumReplacements == 4, "the colours are known");
 		CHECK(AllocateWorldTileMap(WORLD_MAX), "a world without a map");
 		LoadGameAPBPConstants();
 	}
 	~Fixture()
 	{
 		clear();
+		DeletePaletteData(); guiNumReplacements = 0;
 		ReleaseWorldTileMap(); ShutdownVideoObjectManager(); ShutdownFileManager();
 		vfs::CVirtualFileSystem::shutdownVFS(); ShutdownMemoryManager();
 		std::error_code ignored; std::filesystem::remove_all(root, ignored);
@@ -468,6 +496,13 @@ void Imp(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor such a past");
 	order = NewImp(); order.character.character = NUM_CHAR_TRAITS;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "nor such a character");
+	for (std::string ImpCharacter::* const colour : {&ImpCharacter::hair, &ImpCharacter::skin, &ImpCharacter::pants, &ImpCharacter::vest})
+		for (const char* const name : {"REDBEARD", ""})
+		{
+			order = NewImp(); order.character.*colour = name;
+			CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid,
+				"a colour nobody knows would stop the server in the next sector");
+		}
 	order = NewImp(); gsMercArriveSectorX = 0;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::NotNow, "there has to be a place to land");
 	gsMercArriveSectorX = 9;
@@ -483,6 +518,7 @@ void Imp(Fixture& fixture)
 	const MERCPROFILESTRUCT& profile = gMercProfiles[ImpSlot];
 	CHECK(!std::wcscmp(profile.zName, L"Test Person") && !std::wcscmp(profile.zNickname, L"Tester") && profile.bLifeMax == 60 &&
 		profile.bMarksmanship == 60 && profile.ubFaceIndex == 3 && !std::strcmp(profile.VEST, "WHITEVEST"), "as the player made it");
+	CHECK(Hired(ImpSlot) && GetJa2TacticalEntityId(*Hired(ImpSlot)).valid(), "and can be shown to the players");
 	CHECK(Hired(ImpSlot) && Landings(ImpSlot) == 1 && Hired(ImpSlot)->employment().totalLength() == -1 &&
 		LaptopSaveInfo.iCurrentBalance == Money - 3000 && LaptopSaveInfo.fIMPCompletedFlag, "and joins for good");
 	CHECK(Mails() == 3, "I.M.P. writes about the results");

@@ -18,6 +18,7 @@
 #include "Items.h"
 #include "LaptopSave.h"
 #include "Merc Hiring.h"
+#include "Soldier Palette.h"
 #include "Soldier Profile.h"
 #include "email.h"
 #include "Overhead.h"
@@ -64,12 +65,13 @@ std::string Palette(const PaletteRepID& name)
 	return std::string(name, std::find(std::begin(name), std::end(name), '\0'));
 }
 
+// Only a colour the campaign knows: nobody could be shown to the players with another one,
+// and the server stops over a person in a sector whom it cannot show.
 bool SetPalette(PaletteRepID& name, const std::string& value)
 {
-	const auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
-	if (value.empty() || value.size() >= std::size(name) || !std::all_of(value.begin(), value.end(), letter)) return false;
-	std::fill(std::begin(name), std::end(name), '\0');
-	std::copy(value.begin(), value.end(), name);
+	UINT8 known = 0;
+	if (value.empty() || value.size() >= std::size(name) || !GetPaletteRepIndexFromID(value.c_str(), &known)) return false;
+	std::copy(std::begin(gpPalRep[known].ID), std::end(gpPalRep[known].ID), name);
 	return true;
 }
 
