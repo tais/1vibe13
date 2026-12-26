@@ -67,20 +67,25 @@ std::string Palette(const PaletteRepID& name)
 
 // Only a colour the campaign knows: nobody could be shown to the players with another one,
 // and the server stops over a person in a sector whom it cannot show.
-bool SetPalette(PaletteRepID& name, const std::string& value)
+bool KnownPalette(const std::string& value)
 {
-	UINT8 known = 0;
-	if (value.empty() || value.size() >= std::size(name) || !GetPaletteRepIndexFromID(value.c_str(), &known)) return false;
-	std::copy(std::begin(gpPalRep[known].ID), std::end(gpPalRep[known].ID), name);
-	return true;
+	UINT8 index = 0;
+	return !value.empty() && GetPaletteRepIndexFromID(value.c_str(), &index);
 }
 
-bool SetName(CHAR16* name, std::size_t room, const std::wstring& value)
+void SetPalette(PaletteRepID& name, const std::string& value)
 {
-	if (value.empty() || value.size() >= room) return false;
+	UINT8 index = 0;
+	if (GetPaletteRepIndexFromID(value.c_str(), &index))
+		std::copy(std::begin(gpPalRep[index].ID), std::end(gpPalRep[index].ID), name);
+}
+
+bool NameFits(const std::wstring& value, std::size_t room) { return !value.empty() && value.size() < room; }
+
+void SetName(CHAR16* name, std::size_t room, const std::wstring& value)
+{
 	std::fill_n(name, room, L'\0');
-	std::copy(value.begin(), value.end(), name);
-	return true;
+	std::copy_n(value.begin(), (std::min)(value.size(), room - 1), name);
 }
 
 INT32 GearPrice(const std::vector<ImpCharacter::Gear>& gear)
@@ -96,8 +101,13 @@ INT32 Price(const ImpCharacter& character)
 	return GetProfileCost(FALSE, FALSE) + (std::max)(0, gear);
 }
 
+// All of it is asked before the profile is touched: a profile that is put back does not get
+// everything back (its type is left out), and the place would be lost for the campaign.
 bool Possible(const ImpCharacter& character)
 {
+	if (!NameFits(character.fullName, NAME_LENGTH) || !NameFits(character.nickname, NICKNAME_LENGTH) ||
+		!KnownPalette(character.hair) || !KnownPalette(character.skin) ||
+		!KnownPalette(character.pants) || !KnownPalette(character.vest)) return false;
 	if (std::any_of(character.stats.begin(), character.stats.end(), [](UINT8 stat) { return stat > 100; }) ||
 		character.stats[HealthStat] < OKLIFE || character.level < 1 || character.level > 10 ||
 		!IsSelectableIMPPortraitForGender(character.portrait, character.male) ||
@@ -113,13 +123,15 @@ bool Possible(const ImpCharacter& character)
 	});
 }
 
-bool WriteProfile(const ImpCharacter& character, MERCPROFILESTRUCT& profile)
+void WriteProfile(const ImpCharacter& character, MERCPROFILESTRUCT& profile)
 {
 	profile.initialize();
-	if (!SetName(profile.zName, NAME_LENGTH, character.fullName) ||
-		!SetName(profile.zNickname, NICKNAME_LENGTH, character.nickname) ||
-		!SetPalette(profile.HAIR, character.hair) || !SetPalette(profile.SKIN, character.skin) ||
-		!SetPalette(profile.PANTS, character.pants) || !SetPalette(profile.VEST, character.vest)) return false;
+	SetName(profile.zName, NAME_LENGTH, character.fullName);
+	SetName(profile.zNickname, NICKNAME_LENGTH, character.nickname);
+	SetPalette(profile.HAIR, character.hair);
+	SetPalette(profile.SKIN, character.skin);
+	SetPalette(profile.PANTS, character.pants);
+	SetPalette(profile.VEST, character.vest);
 	profile.bSex = character.male ? MALE : FEMALE;
 	for (std::size_t i = 0; i < character.stats.size(); ++i)
 		profile.*StatFields()[i] = static_cast<INT8>(character.stats[i]);
@@ -150,7 +162,6 @@ bool WriteProfile(const ImpCharacter& character, MERCPROFILESTRUCT& profile)
 	std::fill(std::begin(profile.bHated), std::end(profile.bHated), 255);
 	profile.bLearnToLike = 255;
 	profile.bLearnToHate = 255;
-	return true;
 }
 }
 
@@ -223,7 +234,7 @@ ImpHire HireFinishedImp(const ImpCharacter& character, INT32 price, INT32& profi
 	LaptopImpModel::ScopedRollback<MERCPROFILESTRUCT> profileBefore(gMercProfiles[slot]);
 	LaptopImpModel::ScopedRollback<INT32> indexBefore(LaptopSaveInfo.iIMPIndex);
 	MERCPROFILESTRUCT& profile = gMercProfiles[slot];
-	if (!WriteProfile(character, profile)) return ImpHire::Invalid;
+	WriteProfile(character, profile);
 	LaptopSaveInfo.iIMPIndex = slot;
 	const UINT8 id = static_cast<UINT8>(slot);
 	if (character.choseGear)

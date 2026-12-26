@@ -503,6 +503,12 @@ void Imp(Fixture& fixture)
 			CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid,
 				"a colour nobody knows would stop the server in the next sector");
 		}
+	for (std::wstring ImpCharacter::* const name : {&ImpCharacter::fullName, &ImpCharacter::nickname})
+	{
+		order = NewImp(); (order.character.*name).clear();
+		CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::Invalid, "a character has a name");
+	}
+	CHECK(gMercProfiles[ImpSlot].Type == PROFILETYPE_IMP, "whoever is refused does not take the place away");
 	order = NewImp(); gsMercArriveSectorX = 0;
 	CHECK(Send(CoopLaptopOrder::HireImp, order).outcome == CoopBookOutcome::NotNow, "there has to be a place to land");
 	gsMercArriveSectorX = 9;
