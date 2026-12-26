@@ -57,6 +57,9 @@ extern BOOLEAN fDisableJustForIan;
 extern BOOLEAN fOkToBeepNewMessage;
 
 void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
+// The same for a finished line that has a player's name or words in it: a dedicated
+// server does not print it, because its output is a log that people pass on.
+void PrivateScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pString );
 
 // same as screen message, but only display to mapscreen message system, not tactical
 void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
