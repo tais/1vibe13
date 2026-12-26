@@ -1,6 +1,7 @@
 #include "CoopClientMapBoxes.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientWindowParts.h"
 #include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientRuntime.h"
 
@@ -13,7 +14,6 @@
 #include "WordWrap.h"
 #include "english.h"
 #include "himage.h"
-#include "line.h"
 #include "local.h"
 #include "renderworld.h"
 #include "sysutil.h"
@@ -39,11 +39,6 @@ extern UILayout_Map UI_MAP;
 
 // Stock's help text (sgp/mousesystem.cpp), for buttons the engine does not own.
 extern INT16 gsFastHelpDelay;
-bool isTooltipScalingEnabled();
-UINT16 GetScaledFontHeight();
-INT16 GetWidthOfString(const STR16 text);
-INT16 GetNumberOfLinesInHeight(const STR16 text);
-void DisplayHelpTokenizedString(const STR16 text, INT16 x, INT16 y);
 
 namespace
 {
@@ -672,26 +667,7 @@ void RenderCoopClientHelp() noexcept
 	}
 	Help.wanted = false;
 	if (FullEngineCoopClientMessageClock() - Help.since < static_cast<std::uint64_t>((std::max)(gsFastHelpDelay, INT16(0)))) return;
-	// DisplayFastHelp.
-	const bool scaled = isTooltipScalingEnabled();
-	const std::int32_t width = static_cast<std::int32_t>(GetWidthOfString(Help.text.data()) + 10 * fTooltipScaleFactor);
-	const std::int32_t height = static_cast<std::int32_t>(GetNumberOfLinesInHeight(Help.text.data()) * (GetScaledFontHeight() + 1) +
-		8 * fTooltipScaleFactor);
-	std::int32_t x = (std::max)(0, static_cast<std::int32_t>(Help.x + 10 * fTooltipScaleFactor)), y = (std::max)(0, Help.y - height);
-	if (x + width >= SCREEN_WIDTH) x = SCREEN_WIDTH - width - 4;
-	if (y + height >= SCREEN_HEIGHT) y = SCREEN_HEIGHT - height - 10;
-	UINT32 pitch = 0;
-	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
-	if (!buffer) return;
-	SetClippingRegionAndImageWidth(pitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
-	RectangleDraw(TRUE, x + 1, y + 1, x + width - 1, y + height - 1, Get16BPPColor(FROMRGB(65, 57, 15)), buffer);
-	RectangleDraw(TRUE, x, y, x + width - 2, y + height - 2, Get16BPPColor(FROMRGB(227, 198, 88)), buffer);
-	UnLockVideoSurface(FRAME_BUFFER);
-	ShadowVideoSurfaceRect(FRAME_BUFFER, x + 2, y + 2, x + width - 3, y + height - 3);
-	ShadowVideoSurfaceRect(FRAME_BUFFER, x + 2, y + 2, x + width - 3, y + height - 3);
-	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
-	DisplayHelpTokenizedString(Help.text.data(), static_cast<INT16>(x + (scaled ? 5 * fTooltipScaleFactor : 5)),
-		static_cast<INT16>(y + (scaled ? 4 * fTooltipScaleFactor : 5)));
+	DrawCoopClientHelp({Help.x, Help.y, 1, 1}, Help.text.c_str());
 	try
 	{
 		Drawn.help = Help.text;

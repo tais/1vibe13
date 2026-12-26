@@ -2,6 +2,7 @@
 
 #include "CoopClientBook.h"
 #include "CoopClientSkillMenu.h"
+#include "CoopClientWindowParts.h"
 #include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -25,7 +26,6 @@
 #include "english.h"
 #include "himage.h"
 #include "input.h"
-#include "line.h"
 #include "local.h"
 #include "message.h"
 #include "renderworld.h"
@@ -61,11 +61,6 @@ extern STR16 FaceDirs[8];
 extern BOOLEAN gDisplayEnemyRoles;
 // Stock's help text (sgp/mousesystem.cpp), for lines the engine does not own.
 extern INT16 gsFastHelpDelay;
-bool isTooltipScalingEnabled();
-UINT16 GetScaledFontHeight();
-INT16 GetWidthOfString(const STR16 text);
-INT16 GetNumberOfLinesInHeight(const STR16 text);
-void DisplayHelpTokenizedString(const STR16 text, INT16 x, INT16 y);
 
 namespace
 {
@@ -294,24 +289,7 @@ void DrawHelp(const wchar_t* text, std::int32_t lineX, std::int32_t lineY)
 		help.since = now;
 	}
 	if (now - help.since < static_cast<std::uint64_t>((std::max)(gsFastHelpDelay, INT16(0)))) return;
-	const float scale = isTooltipScalingEnabled() ? fTooltipScaleFactor : 1.0f;
-	const std::int32_t width = GetWidthOfString(help.text.data()) + static_cast<std::int32_t>(10 * scale);
-	const std::int32_t height = GetNumberOfLinesInHeight(help.text.data()) * (GetScaledFontHeight() + 1) + static_cast<std::int32_t>(8 * scale);
-	const std::int32_t screenWidth = SCREEN_WIDTH, screenHeight = SCREEN_HEIGHT;
-	std::int32_t x = (std::max)(0, lineX + 10), y = (std::max)(0, lineY - height);
-	if (x + width >= screenWidth) x = (std::max)(0, screenWidth - width - 4);
-	if (y + height >= screenHeight) y = (std::max)(0, screenHeight - height - 15);
-	UINT32 pitch = 0;
-	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
-	if (!buffer) return;
-	SetClippingRegionAndImageWidth(pitch, 0, 0, screenWidth, screenHeight);
-	RectangleDraw(TRUE, x + 1, y + 1, x + width - 1, y + height - 1, Get16BPPColor(FROMRGB(65, 57, 15)), buffer);
-	RectangleDraw(TRUE, x, y, x + width - 2, y + height - 2, Get16BPPColor(FROMRGB(227, 198, 88)), buffer);
-	UnLockVideoSurface(FRAME_BUFFER);
-	ShadowVideoSurfaceRect(FRAME_BUFFER, x + 2, y + 2, x + width - 3, y + height - 3);
-	ShadowVideoSurfaceRect(FRAME_BUFFER, x + 2, y + 2, x + width - 3, y + height - 3);
-	SetFontDestBuffer(FRAME_BUFFER, 0, 0, screenWidth, screenHeight, FALSE);
-	DisplayHelpTokenizedString(help.text.data(), static_cast<INT16>(x + 5 * scale), static_cast<INT16>(y + 5 * scale));
+	DrawCoopClientHelp({lineX, lineY, 1, 1}, help.text.c_str());
 }
 
 // ---- the skills menu ----
