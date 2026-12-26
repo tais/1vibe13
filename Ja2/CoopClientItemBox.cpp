@@ -161,7 +161,7 @@ bool PicturesExist(Place place)
 		(place == Place::Map && !all({"itemdescdonebutton.sti"}))) return false;
 	if (UsingEDBSystem() > 0 &&
 		(!all({"ItemInfoWeaponIcons.STI", "ItemInfoAmmoIcons.STI", "ItemInfoExplosiveIcons.STI", "ItemInfoArmorIcons.STI",
-			"ItemInfoSecondaryIcons.STI", "ItemInfoAdvancedIcons.STI", "iteminfoadvancedbutton.sti"}) ||
+			"ItemInfoSecondaryIcons.STI", "ItemInfoAdvancedIcons.STI", "ItemInfoWH40KIcons.STI", "iteminfoadvancedbutton.sti"}) ||
 		!all({place == Place::Map ? "iteminfotabbutton.sti" : "iteminfotacticaltabbutton.sti"}))) return false;
 	here = 1;
 	return true;
@@ -1034,7 +1034,8 @@ bool Offer(State& state, TacticalEntityId merc, std::uint8_t slot)
 	TacticalActor* const soldier = ResolveJa2TacticalEntity(merc);
 	if (!soldier || merc != state.panel || !state.heldCopy.exists() || slot >= NUM_INV_SLOTS || slot == state.held.slot) return false;
 	OBJECTTYPE& target = soldier->inventory()[slot];
-	if (!target.exists()) return false;
+	// Where the thing could not lie stock does not ask either: no plates into a worn vest.
+	if (!target.exists() || !CanItemFitInPosition(soldier, &state.heldCopy, static_cast<INT8>(slot), FALSE)) return false;
 	const UINT16 held = state.heldCopy.usItem;
 	if (ValidAttachment(held, &target))
 	{
@@ -1068,6 +1069,8 @@ bool OpenPocket(State& state, TacticalEntityId merc, std::uint8_t slot, bool box
 	const std::size_t count = item->count() - (lifted ? state.heldRecord.count() : 0);
 	if (count == 0 || count > item->count()) return false;
 	if (!box && count > 1 && ItemSlotLimit(&soldier->inventory()[slot], slot, soldier) > 0) return OpenStack(state, merc, slot);
+	// Stock's box stays with its item until it is closed.
+	if (InItemDescriptionBox()) return true;
 	CoopClientItemBoxThing thing;
 	thing.merc = merc;
 	thing.slot = slot;
@@ -1337,8 +1340,12 @@ CoopClientItemBoxControls CaptureCoopClientItemBoxControls()
 			return controls;
 		}
 		if (state.shows == Shows::Box && controls.inside == NoItemBoxPlace)
-			for (std::size_t at = 0; at < state.copy[state.thing.object]->attachments.size() && at < MAX_ATTACHMENTS; ++at)
+		{
+			// Stock's old attachments have four places on every item.
+			const std::size_t places = UsingNewAttachmentSystem() ? state.copy[state.thing.object]->attachments.size() : OLD_MAX_ATTACHMENTS_101;
+			for (std::size_t at = 0; at < places && at < MAX_ATTACHMENTS; ++at)
 				controls.places.push_back(gItemDescAttachmentRegions[at].IDNumber != 0 ? middle(gItemDescAttachmentRegions[at]) : Point{});
+		}
 		if ((Item[gpItemDescObject->usItem].usItemClass & IC_GUN) != 0) controls.ammunition = button(giItemDescAmmoButton);
 		for (const INT32 tab : giInvDescTabButton)
 			if (tab >= 0) controls.tabs.push_back(button(tab));
