@@ -6,18 +6,22 @@
 #include "Dialogue Control.h"
 #include "faces.h"
 #include "GameSettings.h"
+#include "Handle UI.h"
 #include "Interface Panels.h"
 #include "Overhead.h"
 #include "SkillCheck.h"
+#include "Soldier macros.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
 #include "SpokenLineObserver.h"
+#include "ScreenMessageObserver.h"
 #include "strategicmap.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <exception>
@@ -182,7 +186,7 @@ void LineStarted(const SpokenLine& said)
 		// Stock's box asks for anybody with this profile, also the dead and the others' people.
 		const TacticalActor* const soldier = said.pSoldier || said.ubProfile == NO_PROFILE ? said.pSoldier :
 			FindSoldierByProfileID(said.ubProfile, FALSE);
-		if (soldier && line.kind != CoopLineKind::Outside) DescribeSoldier(*soldier, line);
+		if (soldier) DescribeSoldier(*soldier, line);
 		line.face = FaceOf(said.ubProfile, soldier);
 		line.text = std::wstring(L"\"") + said.pText + L"\"";
 		for (const CHAR8* const voice : said.pVoices)
@@ -306,4 +310,51 @@ CoopBookAnswer RunDedicatedCoopMuteMerc(const CoopBookView& view, const CoopBook
 	// The words go into the message history, where stock puts them.
 	if (((merc->status().flags() & SOLDIER_MUTE) != 0) != mute) MuteMerc(merc, mute);
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+}
+
+namespace
+{
+// Dmitri has no quote for this: stock writes a line in a box on the screen of whoever
+// clicked, and here that is the player who gave the order.
+class ShortAnswer
+{
+public:
+	ShortAnswer() noexcept { Words()[0] = L'\0'; SetScreenFeedbackObserver(&Take); }
+	~ShortAnswer() { SetScreenFeedbackObserver(nullptr); }
+	ShortAnswer(const ShortAnswer&) = delete;
+	ShortAnswer& operator=(const ShortAnswer&) = delete;
+	const wchar_t* text() const noexcept { return Words()[0] ? Words().data() : nullptr; }
+private:
+	static std::array<wchar_t, 256>& Words() noexcept
+	{
+		static std::array<wchar_t, 256> words{};
+		return words;
+	}
+	static void Take(const CHAR16* text)
+	{
+		std::array<wchar_t, 256>& words = Words();
+		std::size_t length = 0;
+		for (; text && text[length] && length + 1 < words.size(); ++length) words[length] = text[length];
+		words[length] = L'\0';
+	}
+};
+}
+
+CoopBookAnswer RunDedicatedCoopTalkToTeammate(const CoopBookView& view, const CoopBookOrder& order)
+{
+	TacticalEntityId who, whom;
+	if (!CoopSession::ReadCoopTalkToTeammate(order.bytes, who, whom)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	if (!view.tactical) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	TacticalActor* const merc = view.controls(who) ? ResolveJa2TacticalEntity(who) : nullptr;
+	TacticalActor* const teammate = ResolveJa2TacticalEntity(whom);
+	if (!merc || !teammate) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	if (!OK_CONTROLLABLE_MERC(merc) || AM_A_ROBOT(merc) || teammate->roster().team() != OUR_TEAM || !teammate->roster().inSector() ||
+		AM_AN_EPC(teammate) || !IsValidTalkableNPC(teammate->identity().id(), FALSE, TRUE, FALSE))
+		return MakeCoopBookAnswer(CoopBookOutcome::Refused);
+	// Everybody hears it: the answers of a hundred clicks would hold up what others have to say.
+	if (DialogueQueueLines() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	const ShortAnswer said;
+	const std::wstring whyNot = TalkToTeammate(*merc, *teammate);
+	if (!whyNot.empty()) return MakeCoopBookAnswer(CoopBookOutcome::Refused, whyNot.c_str());
+	return MakeCoopBookAnswer(CoopBookOutcome::Applied, said.text());
 }

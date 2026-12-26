@@ -4,6 +4,8 @@
 #include "CoopClientSkills.h"
 #include "CoopClientMapBoxes.h"
 
+#include "CoopClientAutoResolve.h"
+#include "CoopClientPlacement.h"
 #include "CoopClientCountry.h"
 #include "CoopClientCampaignStart.h"
 #include "CoopClientAssignments.h"
@@ -20,6 +22,8 @@ using CoopSession::CoopBookOutcome;
 const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
+		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
+		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
 		{CoopSession::CoopBookChapter::Country, TakeCoopClientCountryAnswer},
 		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},

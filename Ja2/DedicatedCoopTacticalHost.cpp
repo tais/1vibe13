@@ -75,6 +75,7 @@ CoopTacticalIntentReceiptReason ItemRefusal(DedicatedCoopItemAnswer answer) noex
 		case DedicatedCoopItemAnswer::TooFewPoints: return CoopTacticalIntentReceiptReason::NotEnoughPoints;
 		case DedicatedCoopItemAnswer::NoRoom: return CoopTacticalIntentReceiptReason::NoRoom;
 		case DedicatedCoopItemAnswer::WrongAmmunition: return CoopTacticalIntentReceiptReason::WrongAmmunition;
+		case DedicatedCoopItemAnswer::NoPath: return CoopTacticalIntentReceiptReason::NoPath;
 		case DedicatedCoopItemAnswer::DoesNotFit: return CoopTacticalIntentReceiptReason::ItemDoesNotFit;
 		case DedicatedCoopItemAnswer::NotInBattle: return CoopTacticalIntentReceiptReason::ItemNotInBattle;
 		default: return CoopTacticalIntentReceiptReason::GameplayRejected;
@@ -1003,7 +1004,17 @@ bool DedicatedCoopTacticalHost::translate(
 				return;
 			}
 			AuthoritativeReloadRobotCommand prepared{};
-			answerItemOrder(liveState_->prepareReloadRobot(intent.actor, payload, prepared), prepared);
+			MoveToGridCommand walk{};
+			const DedicatedCoopItemAnswer answer = liveState_->prepareReloadRobot(intent.actor, payload, prepared, walk);
+			// Stock's click from afar (HandleItemPointerClick) walks the merc beside the
+			// robot first, here as an ordinary move; the client asks again there.
+			if (answer == DedicatedCoopItemAnswer::Walk && walk.soldier == intent.actor &&
+				liveState_->canBeginMoveToGrid(intent.actor, walk.destinationGrid, walk.movementMode, false, false))
+			{
+				command = walk;
+				return;
+			}
+			answerItemOrder(answer, prepared);
 			return;
 		}
 		else if constexpr (std::is_same<Payload,

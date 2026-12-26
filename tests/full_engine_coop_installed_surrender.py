@@ -31,7 +31,7 @@ def scope(value):
 
 
 # Stock's "Surrender?" YES/NO box (11.25): N or Esc answers NO (fight on).
-OFFER_TEXT = "The enemy offers you the chance to surrender. Surrender?"
+OFFER_TEXT = "Surrender?"
 KEY_NO = 1
 
 
@@ -68,8 +68,10 @@ def answer_if_offered(probes, guard, deadline, choice, evidence):
             sum(value["local_leader"] for value in campaigns) != 1):
         raise MovementFailure("surrender offer lacks a shared paused tactical campaign")
     sender = next(index for index, value in enumerate(campaigns) if not value["local_leader"])
-    if any(not value["enabled"] or value["pending"] for value in views):
+    if any(value["pending"] for value in views):
         raise MovementFailure("surrender input is already busy")
+    if any(not value["enabled"] for value in views):
+        return False  # The enemy's words still stand on a screen; the question comes after them.
     before = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
     validate_ui(before)
     previous = before["action_result"]["request_id"] if before["action_result"] else 0

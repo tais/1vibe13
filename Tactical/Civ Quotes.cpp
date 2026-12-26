@@ -245,7 +245,9 @@ void ShutDownQuoteBox( BOOLEAN fForce )
 		const CampaignCivilianQuotePolicy campaignPolicy(
 			GetGameContext().capabilities());
 		// do we need to do anything at the end of the civ quote?
+		// Not after a taunt of somebody whose offer the players have on their screens already.
 		if ( campaignPolicy.completesSurrenderOfferAfterQuote() &&
+			!DedicatedCoopSurrenderPending() &&
 			gCivQuoteData.pCiv &&
 			gCivQuoteData.pCiv->aiPlanning().action() ==
 				AI_ACTION_OFFER_SURRENDER )

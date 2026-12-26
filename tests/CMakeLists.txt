@@ -215,6 +215,20 @@ target_include_directories(coop_lobby_tests PRIVATE
 target_compile_features(coop_lobby_tests PRIVATE cxx_std_17)
 add_test(NAME coop_lobby COMMAND coop_lobby_tests)
 
+add_executable(coop_auto_resolve_tests coop_auto_resolve_tests.cpp)
+target_include_directories(coop_auto_resolve_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_auto_resolve_tests PRIVATE cxx_std_17)
+add_test(NAME coop_auto_resolve COMMAND coop_auto_resolve_tests)
+
+add_executable(coop_placement_tests coop_placement_tests.cpp)
+target_include_directories(coop_placement_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_placement_tests PRIVATE cxx_std_17)
+add_test(NAME coop_placement COMMAND coop_placement_tests)
+
 add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
 target_include_directories(coop_battle_events_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -2325,6 +2339,10 @@ if(Python3_Interpreter_FOUND)
     NAME full_engine_coop_installed_campaign_status_probe
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_campaign_status.py)
+  add_test(
+    NAME full_engine_coop_installed_battle_windows_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_battle_windows.py)
   add_test(
     NAME full_engine_coop_installed_movement_probe
     COMMAND ${Python3_EXECUTABLE}

@@ -341,39 +341,18 @@ CoopClientActionPick HandleCoopClientActionMenuInput(const InputAtom& event, Han
 {
 	CoopClientActionPick pick;
 	if (!CoopClientActionMenuOpen()) return pick;
-	const std::int32_t button = ButtonAt(MenuPlace, static_cast<std::int32_t>(_EvMouseX(&event)),
-		static_cast<std::int32_t>(_EvMouseY(&event)));
-	switch (event.usEvent)
-	{
-		case KEY_DOWN:
-			if (event.usParam == ESC) CloseCoopClientActionMenu();
-			break;
-		case LEFT_BUTTON_DOWN:
-			MenuPressed = button;
-			break;
-		case LEFT_BUTTON_UP:
-		{
-			const std::int32_t pressed = MenuPressed;
-			MenuPressed = -1;
-			// Beside the buttons the menu closes; a grey button does nothing.
-			if (button < 0) CloseCoopClientActionMenu();
-			else if (button == pressed)
-			{
-				const Entry entry = ActionButtons[static_cast<std::size_t>(button)];
-				if (ActionGreyed(entry, hand, CoopClientBattleMenuMerc(MenuMerc))) break;
-				CloseCoopClientActionMenu();
-				pick.picked = entry != CancelEntry;
-				pick.entry = entry;
-			}
-			break;
-		}
-		case RIGHT_BUTTON_DOWN:
-			// The right button that held the menu open is let go first; a new press closes it.
-			CloseCoopClientActionMenu();
-			break;
-		default:
-			break;
-	}
+	using CoopBattleMenu::MenuEvent;
+	const MenuEvent kind = event.usEvent == LEFT_BUTTON_DOWN ? MenuEvent::LeftDown : event.usEvent == LEFT_BUTTON_UP
+		? MenuEvent::LeftUp : event.usEvent == RIGHT_BUTTON_DOWN ? MenuEvent::RightDown : event.usEvent == RIGHT_BUTTON_UP
+		? MenuEvent::RightUp : event.usEvent == KEY_DOWN && event.usParam == ESC ? MenuEvent::Escape : MenuEvent::Other;
+	const CoopBattleMenu::MenuAnswer answer = AnswerActionMenu(kind, ButtonAt(MenuPlace,
+		static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event))), MenuPressed, hand,
+		CoopClientBattleMenuMerc(MenuMerc));
+	if (!answer.closes) return pick;
+	CloseCoopClientActionMenu();
+	pick.picked = answer.entry != CancelEntry;
+	pick.entry = answer.entry;
+	pick.moves = answer.moves;
 	return pick;
 }
 
