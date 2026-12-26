@@ -851,7 +851,9 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_native_prompts COMMAND native_coop_surrender_tests --native-prompts)
   add_test(NAME native_coop_creature_attack COMMAND native_coop_surrender_tests --creatures)
   add_test(NAME native_coop_assignments COMMAND native_coop_surrender_tests --assignments)
+  add_test(NAME native_coop_speech COMMAND native_coop_surrender_tests --speech)
   set_tests_properties(native_coop_surrender native_coop_surrender_stale native_coop_native_prompts native_coop_creature_attack native_coop_assignments
+    native_coop_speech
     PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_surrender_tests)
   add_executable(native_coop_battle_notice_tests tests/native_coop_battle_notice_tests.cpp)
@@ -873,6 +875,14 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_battle_events COMMAND native_coop_battle_events_tests)
   set_tests_properties(native_coop_battle_events PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_battle_events_tests)
+  add_executable(native_coop_map_boxes_tests tests/native_coop_map_boxes_tests.cpp)
+  target_compile_definitions(native_coop_map_boxes_tests PRIVATE ${debugFlags}
+    NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  target_link_libraries(native_coop_map_boxes_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_map_boxes COMMAND native_coop_map_boxes_tests)
+  add_test(NAME native_coop_map_boxes_dismiss COMMAND native_coop_map_boxes_tests --dismiss)
+  set_tests_properties(native_coop_map_boxes native_coop_map_boxes_dismiss PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_map_boxes_tests)
   add_executable(native_load_idle_animation_tests tests/native_load_idle_animation_tests.cpp)
   target_compile_definitions(native_load_idle_animation_tests PRIVATE ${debugFlags})
   target_link_libraries(native_load_idle_animation_tests PRIVATE ${campaign_aim_native_libraries})
@@ -950,7 +960,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   # first-aid fixture injects allocation failures without shipping test hooks.
   foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle)
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)
     add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)
     target_compile_definitions(${native_dispatch_test}_tests PRIVATE ${debugFlags})
     target_link_libraries(${native_dispatch_test}_tests PRIVATE SDL3::SDL3)
@@ -973,13 +983,15 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   endforeach()
   target_compile_definitions(native_coop_travel_commit_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  target_compile_definitions(native_coop_routes_tests PRIVATE
+    NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_arrival_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_defensive_arrival_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_on_assignment_battle_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot)
+  foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})
   endforeach()
@@ -1036,7 +1048,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_dependencies(ja2_headless_tests tactical_actor_service_api_headers_tests)
   add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests
     authoritative_first_aid_failure_tests authoritative_inventory_swap_tests
-    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests)
+    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)
 
   # Opt-in installed-data gameplay driver. Only this entry-point object renames
   # its GameLoop call: the test wrapper runs the unchanged game loop, then reads

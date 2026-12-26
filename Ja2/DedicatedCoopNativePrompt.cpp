@@ -1,4 +1,5 @@
 #include "DedicatedCoopNativePrompt.h"
+#include "DedicatedCoopMapBoxes.h"
 
 #include "Font Control.h"
 #include "Game Clock.h"
@@ -21,6 +22,7 @@ void MapScreenDefaultOkBoxCallback(UINT8 bExitValue);
 void MineSpottedMessageBoxCallBack(UINT8 ubExitValue);
 void DialogueMessageBoxCallBack(UINT8 ubExitValue);
 void MercDepartEquipmentBoxCallBack(UINT8 bExitValue);
+void RetreatBandageCallback(UINT8 ubResult);
 extern UINT16 gusDialogueMessageBoxType;
 extern BOOLEAN gfInMsgBox;
 
@@ -104,10 +106,13 @@ void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept
 }
 
 // Boxes that only tell something: militia who left for want of pay, a promotion,
-// a town the creatures ate from. The players read the box's own words.
+// a town the creatures ate from. The players get the box on their own screens, and
+// its words in the message history for who was away.
 void TellPlayersNotice(const CHAR16* text) noexcept
 {
-	if (text && *text) ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", text);
+	if (!text || !*text) return;
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", text);
+	TellDedicatedCoopMapBox(text);
 }
 
 // The answer that agrees to nothing, for a box this table does not know: what
@@ -230,6 +235,13 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 		answer = MSG_BOX_RETURN_OK;
 		TellPlayersNotice(text);
 	}
+	else if (callback == &RetreatBandageCallback)
+	{
+		// Somebody bleeds on the way: they bandage themselves as soon as the box closes.
+		name = "bandage while travelling";
+		answer = MSG_BOX_RETURN_OK;
+		TellPlayersNotice(text);
+	}
 	else if (callback == &MineSpottedMessageBoxCallBack)
 	{
 		// "Place a blue flag?": what the stock automatic-flag option does.
@@ -238,8 +250,9 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 	}
 	else if (callback == &MercDepartEquipmentBoxCallBack)
 	{
-		// A merc goes home unasked, over a colleague they can't stand: the gear stays
-		// where they are, as when the players dismiss someone. That is the box's only
+		// A merc goes home unasked, over a colleague they can't stand, while a sector is
+		// loaded (on the map their owner is asked, AskDedicatedCoopLeavingGear): the gear
+		// stays where they are. That is the box's only
 		// button there, or the first of two (the other sends it to Drassen or Omerta).
 		name = "gear of a leaving merc";
 		answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;

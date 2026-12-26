@@ -12,6 +12,7 @@
 		#include "MediaLifecycleModel.h"
 		#include "SoldierRepository.h"
 		#include "BattleEventObserver.h"
+		#include "FileMan.h"
 
 #include <algorithm>
 #include <cmath>
@@ -437,11 +438,20 @@ namespace
 	}
 
 	// After the checks that stop a wrong sound, before those that depend on this machine.
-	void TellSoundStarted(UINT32 number, const CHAR8* file, UINT32 volume,
+	UINT32 TellSoundStarted(UINT32 number, const CHAR8* file, UINT32 volume,
 		UINT32 loops, UINT32 pan, UINT32 delay = 0)
 	{
-		if (gpBattleEventObserver != NULL)
-			gpBattleEventObserver->soundStarted(number, file, volume, loops, PlaceOfSoundPan(pan), delay);
+		if (gpBattleEventObserver == NULL) return NO_SAMPLE;
+		const UINT32 told = gpBattleEventObserver->soundStarted(number, file, volume, loops, PlaceOfSoundPan(pan), delay);
+		// Without the file it is silent everywhere, and stock takes another sound.
+		return FileExists(file ? file : szSoundEffects[number]) ? told : NO_SAMPLE;
+	}
+
+	// Stock asks whether a sound plays, to choose the next one and to end it later. A
+	// machine without sound answers with what its listener makes of it.
+	UINT32 Sounding(UINT32 played, UINT32 told) noexcept
+	{
+		return played != SOUND_ERROR ? played : told;
 	}
 
 	bool IsWeaponFilename(STR8 filename) noexcept
@@ -521,7 +531,7 @@ UINT32 PlayJA2Sample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoo
 	//SoundLog((CHAR8 *)String(" Play sound %s on volume %d", szSoundEffects[usNum], ubVolume));
 
 	if (!IsValidSoundEffect(usNum) || !szSoundEffects[usNum][0]) return NO_SAMPLE;
-	TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan);
+	const UINT32 told = TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -544,14 +554,20 @@ UINT32 PlayJA2Sample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoo
 
 	//SoundLog((CHAR8 *)String(" Play sound %s on volume %d", szSoundEffects[usNum], spParms.uiVolume));
 
-	return(SoundPlay(szSoundEffects[usNum], &spParms));
+	return(Sounding(SoundPlay(szSoundEffects[usNum], &spParms), told));
+}
+
+BOOLEAN StopJA2Sample( UINT32 uiSoundID )
+{
+	if (gpBattleEventObserver != NULL) gpBattleEventObserver->soundEnded(uiSoundID);
+	return(SoundStop(uiSoundID));
 }
 
 
 UINT32 PlayJA2StreamingSample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan )
 {
 	if (!IsValidSoundEffect(usNum) || !szSoundEffects[usNum][0]) return NO_SAMPLE;
-	TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan);
+	const UINT32 told = TellSoundStarted(usNum, NULL, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -564,13 +580,13 @@ UINT32 PlayJA2StreamingSample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UIN
 	spParms.uiPan = std::min<UINT32>(uiPan, 127);
 	spParms.uiPriority=GROUP_PLAYER;
 
-	return(SoundPlayStreamedFile(szSoundEffects[usNum], &spParms));
+	return(Sounding(SoundPlayStreamedFile(szSoundEffects[usNum], &spParms), told));
 }
 
 UINT32 PlayWeaponSound(STR8 szFileName, UINT32 ubVolume, UINT32 uiPan)
 {
 	if (!HasSoundFilename(szFileName)) return NO_SAMPLE;
-	TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, 1, uiPan);
+	const UINT32 told = TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, 1, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -581,7 +597,7 @@ UINT32 PlayWeaponSound(STR8 szFileName, UINT32 ubVolume, UINT32 uiPan)
 	spParms.uiPan = std::min<UINT32>(uiPan, 127);
 	spParms.uiPriority = GROUP_PLAYER;
 
-	return(SoundPlay((STR)szFileName, &spParms));
+	return(Sounding(SoundPlay((STR)szFileName, &spParms), told));
 }
 
 UINT32 PlayJA2SampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan )
@@ -590,7 +606,7 @@ UINT32 PlayJA2SampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, U
 	// does the same thing as PlayJA2Sound, but one only has to pass the filename, not the index of the sound array
 
 	if (!HasSoundFilename(szFileName)) return NO_SAMPLE;
-	TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, ubLoops, uiPan);
+	const UINT32 told = TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -613,7 +629,7 @@ UINT32 PlayJA2SampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, U
 
 	//SoundLog((CHAR8 *)String(" Play sound %s on volume %d", szFileName, spParms.uiVolume));
 
-	return(SoundPlay((STR) szFileName, &spParms));
+	return(Sounding(SoundPlay((STR) szFileName, &spParms), told));
 }
 
 UINT32 PlayJA2StreamingSampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan, SOUND_STOP_CALLBACK EndsCallback )
@@ -622,7 +638,7 @@ UINT32 PlayJA2StreamingSampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ub
 	// does the same thing as PlayJA2Sound, but one only has to pass the filename, not the index of the sound array
 
 	if (!HasSoundFilename(szFileName)) return NO_SAMPLE;
-	TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, ubLoops, uiPan);
+	const UINT32 told = TellSoundStarted(NO_SAMPLE, szFileName, ubVolume, ubLoops, uiPan);
 
 	SOUNDPARMS spParms;
 
@@ -636,7 +652,7 @@ UINT32 PlayJA2StreamingSampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ub
 	spParms.EOSCallback=EndsCallback;
 	spParms.pCallbackData=nullptr;
 
-	return( SoundPlayStreamedFile(szFileName, &spParms) );
+	return( Sounding(SoundPlayStreamedFile(szFileName, &spParms), told) );
 }
 
 

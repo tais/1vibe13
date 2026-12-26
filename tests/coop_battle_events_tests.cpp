@@ -30,7 +30,7 @@ CoopBattleEvent Event(Kind kind, std::uint64_t at = Start)
 	switch (kind)
 	{
 		case Kind::Sound: e.what = 12; e.flags = CoopBattleFlag::Placed | CoopBattleFlag::Fades; e.grid = 1234; e.volume = 65; e.loops = 1; break;
-		case Kind::SoundEnd: e.what = 12; break;
+		case Kind::SoundEnd: e.mover = 12; break;
 		case Kind::Tile:
 			e.what = 77; e.grid = 1234; e.level = 4; e.x = -5; e.y = 1605; e.z = 40; e.tileFlags = CoopBattleTileForward | CoopBattleTileExactPlace;
 			e.delay = 80; e.frame = 2; e.clearFrame = 5; e.direction = 3; e.light = CoopBattleLight::Large;
@@ -62,6 +62,12 @@ std::vector<CoopBattleEvent> OneOfEach()
 	file.flags = CoopBattleFlag::Named; file.what = 0; file.name = "TILECACHE\\WAT_EXP.STI";
 	file.tileFlags = CoopBattleTileBackward | CoopBattleTileFromFile; file.at = Start + 21;
 	all.push_back(file);
+	auto miss = Event(Kind::CameraToPlace, Start + 22);
+	miss.flags = CoopBattleFlag::Own; miss.actorSlot = 21; miss.actorIncarnation = 4;
+	all.push_back(miss);
+	auto piece = Event(Kind::MoverStart, Start + 23);
+	piece.flags = CoopBattleFlag::Tracer | CoopBattleFlag::Fragment;
+	all.push_back(piece);
 	for (std::size_t i = 0; i < all.size(); ++i) all[i].number = 640 + i;
 	return all;
 }
@@ -74,7 +80,7 @@ void EveryKindComesBack()
 	CoopBookWriter bytes;
 	CoopBattleEventPage back;
 	CHECK(WriteCoopBattleEventPage(bytes, page) && ReadCoopBattleEventPage(bytes.bytes(), back) && back.world == World &&
-		back.time == Start + 21 && back.events == page.events, "every kind of event comes back as it was");
+		back.time == Start + 23 && back.events == page.events, "every kind of event comes back as it was");
 	for (std::size_t size = 0; size < bytes.size(); ++size)
 	{
 		const std::vector<std::uint8_t> cut(bytes.bytes().begin(), bytes.bytes().begin() + static_cast<std::ptrdiff_t>(size));
@@ -142,6 +148,16 @@ void WhatMayNotTravel()
 	auto loops = Event(Kind::Sound);
 	loops.loops = 0;
 	CHECK(!valid(loops), "a sound without an end stays on the server");
+	loops.loops = MaximumCoopBattleSoundLoops;
+	CHECK(valid(loops), "a turret may turn for long");
+	++loops.loops;
+	CHECK(!valid(loops), "but not longer than stock's");
+	auto end = Event(Kind::SoundEnd);
+	end.mover = 0;
+	CHECK(!valid(end), "what ends is a sound that began");
+	auto miss = Event(Kind::CameraToPlace);
+	miss.flags = CoopBattleFlag::Own;
+	CHECK(!valid(miss), "a missed shot is somebody's");
 	auto off = Event(Kind::Light);
 	off.grid = -1;
 	CHECK(!valid(off), "no light off the map");
@@ -269,12 +285,13 @@ void OnceAndInOrder()
 		{
 			auto e = Event(Kind::Sound, now);
 			e.what = static_cast<std::uint32_t>(added % 300);
-			table->log.add(e);
+			CHECK(table->log.add(e) == added + 1, "each event gets the next number");
 		}
 		table->log.forget(now);
 		CHECK(table->send(), "every page is written and arrives");
 		table->play(now);
 	}
+	CHECK(table->log.add(Event(Kind::None, now)) == 0, "what may not travel gets none");
 	table->play(now + 1000);
 	bool order = table->played.size() == added;
 	for (std::size_t i = 0; order && i < added; ++i)
@@ -436,6 +453,9 @@ void TheRhythm()
 	foreign.world = World + 1;
 	player->page(foreign, 41000 + Lag);
 	CHECK(plays(42000 + Lag) == 0, "nothing of another world");
+	player->page(page(5, 42000, Kind::SoundEnd), 42000 + Lag);
+	CHECK(plays(42000 + Lag + CoopBattleEventPlayer::DelayMs + CoopBattleEventPlayer::TooLateMs + 1) == 1,
+		"but what still turns is told to stop, however late");
 	player->clear();
 	player->page(page(6, 43000), 43000 + Lag);
 	CHECK(!player->started() && plays(44000 + Lag) == 0, "nothing without a connection");

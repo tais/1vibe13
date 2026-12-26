@@ -30,6 +30,7 @@ struct CoopClientSquadView
 	bool talk = false;      // the Talk button's cursor is up
 	bool running = false;
 	bool turnBased = false; // a battle in turns
+	bool formation = false; // stock's option to move in formation
 };
 // What this file asks the screen to do.
 struct CoopClientSquadHands
@@ -48,7 +49,9 @@ struct CoopClientSquadWords
 	const wchar_t* cannotMoveThere = nullptr;
 	const wchar_t* refusesToMove = nullptr;   // one %s
 	const wchar_t* personRefuses = nullptr;
-	const wchar_t* doesNotSee = nullptr;      // two %s
+	const wchar_t* noPath = nullptr;
+	const wchar_t* doesNotSee = nullptr;      // one %s
+	const wchar_t* cannotSpeak = nullptr;     // one %s
 	const wchar_t* squadSneaks = nullptr;
 	const wchar_t* squadWalks = nullptr;
 	const wchar_t* noEnemies = nullptr;
@@ -73,6 +76,11 @@ void RenderCoopClientSquadOrders() noexcept;
 // Stock's "Game Paused" stands for both players; any key or click of either goes on.
 bool CoopClientGamePaused() noexcept;
 void HandleCoopClientPausedInput() noexcept;
+
+// The rubber band is drawn: the view stays where it is.
+bool CoopClientBandUp() noexcept;
+// Both buttons are held, and the second right click made it a run.
+bool CoopClientWholeSquadRuns() noexcept;
 
 // The mouse belongs to the militia menu, or picks the tile its "Move to" goes to.
 bool CoopClientMilitiaMenuUp() noexcept;

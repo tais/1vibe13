@@ -2,10 +2,14 @@
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientMapBoxes.h"
 
 #include "CoopClientCountry.h"
 #include "CoopClientCampaignStart.h"
 #include "CoopClientAssignments.h"
+#include "FullEngineCoopClientMapRoutes.h"
+#include "CoopClientSpeech.h"
+#include "CoopClientBattleMenus.h"
 #include "FullEngineCoopClientRuntime.h"
 
 #include <algorithm>
@@ -21,6 +25,10 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
 		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
+		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
+		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
+		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},
+		{CoopSession::CoopBookChapter::MapBoxes, &TakeCoopClientMapBoxAnswer},
 	};
 	return rows;
 }

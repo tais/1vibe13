@@ -79,7 +79,8 @@ public:
 		{
 			output = std::move(waiting_.front());
 			waiting_.pop_front();
-			if (shown - output.at <= TooLateMs) return true;
+			// The end of a sound is never too late: a turret would turn on and on.
+			if (shown - output.at <= TooLateMs || output.kind == CoopBattleEventKind::SoundEnd) return true;
 		}
 		return false;
 	}

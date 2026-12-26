@@ -11,6 +11,7 @@
 #include "Font Control.h"
 #include "Font.h"
 #include "MercTextBox.h"
+#include "Soldier Profile Constants.h"
 #include "TextCatalog.h"
 #include "english.h"
 #include "himage.h"
@@ -28,6 +29,7 @@
 #include <array>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace CoopSession;
@@ -48,7 +50,9 @@ CoopGroupAction askedAction = CoopGroupAction::Stop;
 std::uint8_t askedMode = 0;
 bool asked = false;
 std::uint32_t resultTold = 0;
-TacticalEntityId exchangeWith;
+TacticalEntityId exchangeMerc, exchangeWith;
+bool exchangeNamed = false; // stock calls only people with a profile by their name
+bool lieDown = false;       // X, and nobody within reach after all
 CoopTurnModeOrder askedTurnMode = CoopTurnModeOrder::Start;
 
 enum class MilitiaStep : std::uint8_t { None, Asked, Menu, Tile };
@@ -171,6 +175,13 @@ void SendGroup(CoopGroupAction action, std::uint8_t mode, const std::vector<Tact
 	askedAction = action;
 	askedMode = mode;
 	asked = true;
+}
+
+// Stock's X with nobody to change places with.
+void LieDown(const CoopClientSquadView& view)
+{
+	SendGroup(CoopGroupAction::Stance, CoopGroupMode::Prone,
+		Grouped(view) ? group.ordered(view.selected) : std::vector<TacticalEntityId>{view.selected});
 }
 
 bool SendTurnMode(CoopTurnModeOrder mode)
@@ -314,6 +325,8 @@ void ServeResult()
 {
 	const CoopBookPage* const bytes = CoopClientBookPage(CoopBookChapter::SquadOrders, CoopSquadPage::Result);
 	CoopSquadResultPage page;
+	// A server that started again counts from the beginning.
+	if (!bytes) resultTold = 0;
 	if (!bytes || !ReadCoopSquadResultPage(bytes->bytes, page) || page.serial == resultTold) return;
 	resultTold = page.serial;
 	// Not what the server still knew from before this player came back.
@@ -466,6 +479,7 @@ void Serve(const CoopClientSquadView* view)
 	else if (view->moveMode && !view->turnBased && _LeftButtonDown) mouse.move(gusMouseXPos, gusMouseYPos);
 	const bool gone = !OwnMerc(*view, menu.merc) || !view->snapshot->find(menu.militia) || menu.merc != view->selected;
 	if (menu.step != MilitiaStep::None && gone) CloseMilitiaMenu();
+	if (std::exchange(lieDown, false) && exchangeMerc == view->selected) LieDown(*view);
 }
 
 bool Keys(const InputAtom& event, const CoopClientSquadView& view)
@@ -545,13 +559,17 @@ bool Keys(const InputAtom& event, const CoopClientSquadView& view)
 				{
 					CoopBookWriter write;
 					WriteCoopExchangeOrder(write, {view.selected, other});
-					if (view.mayAct && SendCoopClientBookOrder(CoopSquadOrder::Exchange, write)) exchangeWith = other;
+					if (view.mayAct && SendCoopClientBookOrder(CoopSquadOrder::Exchange, write))
+					{
+						exchangeMerc = view.selected;
+						exchangeWith = other;
+						exchangeNamed = there->profile != NO_PROFILE;
+					}
 					return true;
 				}
 			}
 			// Nobody to change with: stock's other meaning of the key.
-			SendGroup(CoopGroupAction::Stance, CoopGroupMode::Prone,
-				Grouped(view) ? group.ordered(view.selected) : std::vector<TacticalEntityId>{view.selected});
+			LieDown(view);
 			return true;
 		}
 		case 't':
@@ -559,10 +577,11 @@ bool Keys(const InputAtom& event, const CoopClientSquadView& view)
 			return ctrl && !alt && (SendTurnMode(CoopTurnModeOrder::ToggleForced), true);
 		case 'd':
 		case 'D':
-			if (alt) return false;
-			if (ctrl)
+			// Stock's Shift+D is another key: it never begins or ends a turn.
+			if (alt || shift) return false;
+			if (ctrl && view.turnBased)
 			{
-				if (view.turnBased && view.mayAct && view.snapshot->turn().interruptPhase == TacticalInterruptPhase::None)
+				if (view.mayAct && view.snapshot->turn().interruptPhase == TacticalInterruptPhase::None)
 					(void)SendCoopClientBookOrder(CoopSquadOrder::EndTurnQuietly, CoopBookWriter{});
 				return true;
 			}
@@ -621,6 +640,8 @@ bool Input(const InputAtom& event, const CoopClientSquadView& view)
 			return true;
 		}
 		case KEY_DOWN:
+			if (mouse.band() && (event.usParam == UPARROW || event.usParam == DNARROW || event.usParam == LEFTARROW ||
+				event.usParam == RIGHTARROW)) return true;
 			if (event.usParam == PAUSE)
 			{
 				pauseWanted = true;
@@ -707,9 +728,10 @@ bool HandleCoopClientSquadMove(const InputAtom& event, const FullEngineCoopClien
 	{
 		if (!Grouped(view) || !view.keys || !view.moveMode || Hovered().valid() ||
 			click.kind != FullEngineCoopClientPresentationClickKind::WorldGrid) return false;
-		// Stock's Shift+click keeps the places of the picked mercs to each other.
+		// Stock's Shift+click, or its option, keeps the places of the picked mercs to each other.
 		SendGroup(CoopGroupAction::Move, static_cast<std::uint8_t>((view.running ? CoopGroupMode::Run : 0) |
-			((event.usKeyState & SHIFT_DOWN) != 0 ? CoopGroupMode::Formation : 0)), group.ordered(view.selected), click.grid, click.level);
+			((event.usKeyState & SHIFT_DOWN) != 0 || view.formation ? CoopGroupMode::Formation : 0)),
+			group.ordered(view.selected), click.grid, click.level);
 		return true;
 	}
 	catch (...) { return false; }
@@ -756,6 +778,8 @@ void HandleCoopClientPausedInput() noexcept
 	}
 }
 
+bool CoopClientBandUp() noexcept { return mouse.band(); }
+bool CoopClientWholeSquadRuns() noexcept { return mouse.wholeSquad() && mouse.run(); }
 bool CoopClientMilitiaMenuUp() noexcept { return menu.step == MilitiaStep::Menu; }
 bool CoopClientMilitiaPicksTile() noexcept { return menu.step == MilitiaStep::Tile; }
 
@@ -775,8 +799,10 @@ bool TakeCoopClientSquadAnswer(const CoopBookAnswer& answer)
 			if (!refused) return false;
 			const std::wstring name = NameOf(exchangeWith);
 			if (reason == CoopSquadReason::TooFewPoints) Tell(words.tooFewPoints);
-			else if (reason == CoopSquadReason::NotNow) Tell(L"In a battle only your teammate moves this merc.");
-			else if (name.empty()) Tell(words.personRefuses);
+			else if (reason == CoopSquadReason::Theirs) Tell(L"In a battle only your teammate moves this merc.");
+			else if (reason == CoopSquadReason::NoPath) lieDown = true;
+			else if (reason == CoopSquadReason::NotNow) return true; // somebody walks: stock is silent
+			else if (name.empty() || !exchangeNamed) Tell(words.personRefuses);
 			else Tell(Fill(words.refusesToMove, {name}).c_str());
 			return true;
 		}
@@ -791,17 +817,21 @@ bool TakeCoopClientSquadAnswer(const CoopBookAnswer& answer)
 				menu.step = MilitiaStep::Menu;
 				return true;
 			}
-			if (refused && reason == CoopSquadReason::NoAnswer)
-				Tell(Fill(words.doesNotSee, {NameOf(menu.merc), NameOf(menu.militia)}).c_str());
-			else if (refused && reason == CoopSquadReason::TooFewPoints) Tell(words.tooFewPoints);
-			else return false;
+			if (!refused) return false;
+			if (reason == CoopSquadReason::NoAnswer) Tell(Fill(words.doesNotSee, {NameOf(menu.merc)}).c_str());
+			else if (reason == CoopSquadReason::Speechless) Tell(Fill(words.cannotSpeak, {NameOf(menu.militia)}).c_str());
+			else if (reason == CoopSquadReason::TooFewPoints) Tell(words.tooFewPoints);
+			else if (reason == CoopSquadReason::NoPath) Tell(words.noPath);
+			else return reason == CoopSquadReason::TooFar; // the merc walks up to them
 			return true;
 		}
 		case CoopSquadOrder::Militia:
 			if (!refused || reason == CoopSquadReason::NotPossible) return false;
 			if (reason == CoopSquadReason::NoPath) Tell(words.cannotMoveThere);
 			else if (reason == CoopSquadReason::TooFewPoints) Tell(words.tooFewPoints);
-			else if (reason == CoopSquadReason::NoAnswer) Tell(L"They can't hear your merc any more.");
+			else if (reason == CoopSquadReason::Speechless) Tell(Fill(words.cannotSpeak, {NameOf(menu.militia)}).c_str());
+			else if (reason == CoopSquadReason::NoAnswer || reason == CoopSquadReason::TooFar)
+				Tell(L"They can't hear your merc any more.");
 			else return false;
 			return true;
 		case CoopSquadOrder::TurnMode:

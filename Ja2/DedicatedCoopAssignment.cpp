@@ -25,13 +25,15 @@
 
 namespace
 {
-// Stock's UnEscortEPC for one person, on the map with no sector loaded. Stock
-// queues what they say and the event that takes them off the team for a map
-// screen the server does not run, so both happen here at once.
+// Stock's UnEscortEPC for one person. On the map stock queues what they say and
+// the event that takes them off the team, for a map screen the server does not
+// run, so both happen here at once. In a sector stock starts their talk about it
+// instead; here they stop following at once too.
 bool LeaveEscortBehind(UINT8 profile)
 {
 	TacticalActor* const person = FindSoldierByProfileID(profile, TRUE);
 	if (!person || person->employment().mercenaryType() != MERC_TYPE__EPC) return false;
+	const bool here = IsJa2TacticalWorldLoaded() && person->roster().inSector();
 	SetupProfileInsertionDataForSoldier(person);
 	UINT16 quote = 0, fact = 0;
 	if (GetInfoForAbandoningEPC(profile, &quote, &fact))
@@ -50,8 +52,10 @@ bool LeaveEscortBehind(UINT8 profile)
 	left.bLife = health; left.bLifeMax = maximum;
 	if (TileIsOutOfBounds(static_cast<INT32>(left.usStrategicInsertionData)))
 		left.usStrategicInsertionData = TileIsOutOfBounds(stood) ? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : stood;
-	// Stock's civilian would now stand in a sector nobody has loaded until the
-	// next one is unloaded. The profile has all that entering the sector needs.
+	// In a loaded sector stock's civilian stays where they are.
+	if (here) return true;
+	// Else they would now stand in a sector nobody has loaded until the next one
+	// is unloaded. The profile has all that entering the sector needs.
 	if (TacticalActor* const civilian = FindSoldierByProfileID(profile, FALSE); civilian && civilian->roster().team() == CIV_TEAM)
 		(void)TacticalRemoveSoldier(civilian->identity().id());
 	return true;
@@ -66,15 +70,16 @@ bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept
 }
 
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identity, std::uint8_t kind,
-	std::uint8_t parameter) noexcept
+	std::uint8_t parameter, bool inSector) noexcept
 {
 	using Code = DedicatedCoopAssignmentCode;
 	using Kind = DedicatedCoopAssignmentKind;
 	try
 	{
-		// Stock assignment changes rebuild squads and movement groups; co-op
-		// allows them only on the strategic map, never under a live world.
-		if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;
+		// Stock assignment changes rebuild squads and movement groups. The map's
+		// orders never do that under a live world; the sector's own menu does, for
+		// a merc who stands in it.
+		if (IsJa2TacticalWorldLoaded() != inSector) return Code::WorldLoaded;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->vitals().health() <= 0 ||
@@ -82,7 +87,8 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			// treat nobody else. Somebody escorted can be left behind like that too.
 			(merc->vitals().health() < OKLIFE && static_cast<Kind>(kind) != Kind::Patient &&
 				static_cast<Kind>(kind) != Kind::Unescort) ||
-			IsCharacterInTransit(merc) || merc->assignment().current() == ASSIGNMENT_POW)
+			IsCharacterInTransit(merc) || merc->assignment().current() == ASSIGNMENT_POW ||
+			(inSector && !merc->roster().inSector()))
 			return Code::MercUnavailable;
 		if (merc->deployment().isBetweenSectors()) return Code::BetweenSectors;
 		const INT8 before = merc->assignment().current();

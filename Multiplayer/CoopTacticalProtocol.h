@@ -164,6 +164,10 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	// no room to fire from here" (Handle Items.cpp, ITEM_HANDLE_NOROOM). Only ever
 	// a rejection.
 	NoRoomToFire = 26,
+	// An item the merc, the teammate or the slot has no place for, and ammunition
+	// that is not for the robot's gun. Only ever rejections.
+	NoRoom = 27,
+	WrongAmmunition = 28,
 	// Stock's use of the item in hand (UseHandItem) asks the player something
 	// first: the numbers follow HandItemQuestion, whose box the client puts up
 	// before it sends the order again with the answer. Only ever rejections.

@@ -183,6 +183,32 @@ void RouteRules()
 	CHECK(!ValidCoopCampaignTravelPreviewResult(padded), "unused sector slots stay zero");
 }
 
+// The next part of a route with waypoints is asked from the end of the part before.
+void FromAWaypoint()
+{
+	auto request = Request();
+	request.fromX = 9; request.fromY = 1;
+	CoopCampaignTravelPreviewRequestBytes bytes{};
+	CoopCampaignTravelPreviewRequest decoded;
+	CHECK(EncodeCoopCampaignTravelPreviewRequest(request, bytes) && bytes[6] == 9 && bytes[7] == 1 &&
+		DecodeCoopCampaignTravelPreviewRequest(bytes.data(), bytes.size(), decoded) && decoded.fromX == 9 && decoded.fromY == 1 &&
+		SameCoopCampaignTravelPreviewRequest(decoded, request), "the sector it starts in goes along");
+	CHECK(!SameCoopCampaignTravelPreviewRequest(request, Request()), "and makes it another question");
+	for (const std::size_t at : {std::size_t(6), std::size_t(7)})
+		for (const std::uint8_t value : {std::uint8_t(0), std::uint8_t(17), std::uint8_t(255)})
+		{
+			auto bad = bytes; bad[at] = value;
+			CHECK(!DecodeCoopCampaignTravelPreviewRequest(bad.data(), bad.size(), decoded), "half a sector or one off the map is none");
+		}
+	auto answer = Planned();
+	answer.request = request;
+	CHECK(ValidCoopCampaignTravelPreviewResult(answer), "the answer starts there");
+	answer.request.fromX = 10;
+	CHECK(!ValidCoopCampaignTravelPreviewResult(answer), "and nowhere else");
+	answer.request.fromX = answer.request.fromY = 0;
+	CHECK(ValidCoopCampaignTravelPreviewResult(answer), "without one it starts where the squad is");
+}
+
 // Snakes through rows A-D: the longest route one order may name.
 void LongestRoute()
 {
@@ -259,6 +285,7 @@ int main()
 	RequestCodec();
 	PlannedCodec();
 	RouteRules();
+	FromAWaypoint();
 	LongestRoute();
 	OtherOutcomes();
 	if (failures) return 1;

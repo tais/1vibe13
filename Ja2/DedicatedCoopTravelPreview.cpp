@@ -26,8 +26,10 @@ CoopSession::CoopCampaignTravelPreviewResult AnswerDedicatedCoopTravelPreview(
 		return result;
 	}
 	DedicatedCoopTravelPlan plan;
+	const DedicatedCoopTravelSector from{request.fromX, request.fromY};
 	const DedicatedCoopTravelPlanningResult planned =
-		PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan);
+		PlanDedicatedCoopTravel(request.group, request.destinationX, request.destinationY, plan,
+			request.fromX ? &from : nullptr);
 	result.planCode = static_cast<std::uint8_t>(planned.code);
 	result.nativeError = planned.nativeError;
 	// No campaign map to plan on (a sector is loaded, say).

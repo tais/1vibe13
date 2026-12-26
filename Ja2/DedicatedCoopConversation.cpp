@@ -12,9 +12,26 @@
 #include "Overhead.h"
 #include "NPC.h"
 #include "PATHAI.H"
+#include "ai.h"
+#include "Civ Quotes.h"
+#include "GameSettings.h"
+#include "Handle UI.h"
+#include "Points.h"
+#include "TacticalActorConditions.h"
 
 namespace
 {
+// Somebody without a name says one line and no panel opens (StartCivQuote). Stock puts a
+// question or a shop on the screen for some of them; those orders are not a talk.
+bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept
+{
+	if (!IsValidTalkableNPC(person.identity().id(), FALSE, FALSE, TRUE) || GetCivType(&person) == CIV_TYPE_NA ||
+		(!person.aiBehavior().neutral() && person.roster().side() != merc.roster().side()) ||
+		person.interaction().isNonNpcTrader()) return false;
+	return !((gSkillTraitValues.fCOTurncoats || gGameExternalOptions.fEnemyCanSurrender ||
+		gGameExternalOptions.fPlayerCanAsktoSurrender) && TacticalActorConditions::canBeCaptured(person));
+}
+
 struct PendingRequest
 {
 	CoopSession::PeerIdentity peer{};
@@ -78,7 +95,6 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 {
 	using Code = DedicatedCoopTalkCode;
 	if (!IsJa2TacticalWorldLoaded()) return Code::WorldUnavailable;
-	if (IsJa2TacticalCombatActive()) return Code::CombatActive;
 	if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;
 	TacticalActor* const merc = ResolveJa2TacticalEntity(actor);
 	if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->roster().team() != OUR_TEAM ||
@@ -87,17 +103,22 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 	// Of the players' own people only somebody they escort (IsValidTalkableNPC).
 	if (!npc || npc == merc || !npc->roster().active() || !npc->roster().inSector() ||
 		(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||
-		npc->identity().profile() == NO_PROFILE ||
-		npc->vitals().health() < OKLIFE) return Code::TargetUnavailable;
+		npc->vitals().health() < OKLIFE ||
+		(npc->identity().profile() == NO_PROFILE && !SaysALine(*merc, *npc))) return Code::TargetUnavailable;
 	if (npc->position().level() != merc->position().level()) return Code::OutOfRange;
-	if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= NPC_TALK_RADIUS)
+	// A battle is fought in points; outside one, talking costs nothing.
+	if (!EnoughPoints(merc, APBPConstants[AP_TALK], 0, FALSE)) return Code::TooFewPoints;
+	// The militia hear a merc from farther away.
+	const INT32 radius = npc->roster().team() == MILITIA_TEAM ? TACTICAL_RANGE : NPC_TALK_RADIUS;
+	if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)
 	{
 		output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
 		return Code::Prepared;
 	}
-	// Beyond the radius stock walks up first (HandleTalkInit; real time only,
-	// and talk in combat is refused above): to its talk spot in the merc's
-	// movement mode, with the talk pending (MERC_TALK) until he arrives.
+	// Beyond the radius stock walks up first (HandleTalkInit; real time only):
+	// to its talk spot in the merc's movement mode, with the talk pending
+	// (MERC_TALK) until the merc arrives.
+	if (IsJa2TacticalTurnBasedCombat()) return Code::OutOfRange;
 	const UINT16 mode = merc->movement().mode();
 	const INT32 spot = FindTalkApproachGrid(*merc, npc->position().gridNo(), mode, NPC_TALK_RADIUS - 1);
 	if (TileIsOutOfBounds(spot)) return Code::NoPath;

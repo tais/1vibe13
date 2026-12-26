@@ -127,7 +127,8 @@ target_include_directories(coop_conversation_tests PRIVATE
 target_compile_features(coop_conversation_tests PRIVATE cxx_std_17)
 add_test(NAME coop_conversation COMMAND coop_conversation_tests)
 
-add_executable(coop_message_log_tests coop_message_log_tests.cpp)
+add_executable(coop_message_log_tests coop_message_log_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
 target_include_directories(coop_message_log_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
   ${CMAKE_SOURCE_DIR}/Multiplayer)
@@ -234,6 +235,40 @@ target_include_directories(coop_battle_view_tests PRIVATE
 target_link_libraries(coop_battle_view_tests PRIVATE bfVFS JA2::RuntimeAdapter)
 target_compile_features(coop_battle_view_tests PRIVATE cxx_std_17)
 add_test(NAME coop_battle_view COMMAND coop_battle_view_tests)
+
+add_executable(coop_routes_tests coop_routes_tests.cpp)
+target_include_directories(coop_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_routes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_routes COMMAND coop_routes_tests)
+add_executable(full_engine_coop_client_map_routes_tests full_engine_coop_client_map_routes_tests.cpp)
+target_include_directories(full_engine_coop_client_map_routes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(full_engine_coop_client_map_routes_tests PRIVATE cxx_std_17)
+add_test(NAME full_engine_coop_client_map_routes COMMAND full_engine_coop_client_map_routes_tests)
+
+add_executable(coop_speech_tests coop_speech_tests.cpp)
+target_include_directories(coop_speech_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_speech_tests PRIVATE cxx_std_17)
+add_test(NAME coop_speech COMMAND coop_speech_tests)
+
+add_executable(coop_battle_menus_tests coop_battle_menus_tests.cpp)
+target_include_directories(coop_battle_menus_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_battle_menus_tests PRIVATE cxx_std_17)
+add_test(NAME coop_battle_menus COMMAND coop_battle_menus_tests)
+
+add_executable(coop_map_boxes_tests coop_map_boxes_tests.cpp)
+target_include_directories(coop_map_boxes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_map_boxes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_boxes COMMAND coop_map_boxes_tests)
 
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE
@@ -2448,6 +2483,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_map_travel.py)
+  add_test(
+    NAME full_engine_coop_installed_map_routes_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_map_routes.py)
   add_test(
     NAME full_engine_coop_installed_map_time_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

@@ -25,12 +25,14 @@
 #include "Squads.h"
 #include "TacticalActor.h"
 #include "TacticalActorPendingActionTypes.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActorVisibility.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
 #include "TacticalWorldItemHost.h"
 #include "Timer Control.h"
+#include "Weapons.h"
 #include "World Items.h"
 #include "structure.h"
 #include "TacticalActorStateFlags.h"
@@ -54,6 +56,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <new>
 #include <string>
@@ -76,6 +79,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 // Who becomes hostile or says something once the dialogue queue is empty (opplist.cpp).
 extern SoldierID gubShouldBecomeHostileOrSayQuote[];
 extern UINT8 gubNumShouldBecomeHostileOrSayQuote;
+// Stock's messages; the one line this test needs is no reason to read Text.h.
+extern CHAR16 Message[][255];
+constexpr std::size_t PlayerReloadsLine = 12; // STR_PLAYER_RELOADS
 
 namespace
 {
@@ -1657,6 +1663,200 @@ int main(int argc, char** argv)
 			vfs::CVirtualFileSystem::shutdownVFS();
 			std::error_code ignored;
 			std::filesystem::remove_all(books, ignored);
+		}
+		// Stock's pickup list with some of it chosen, part of a stack put down, and a
+		// magazine for a gun or a robot. Whatever is repeated, stale or refused, the
+		// same things are there afterwards.
+		{
+			using Answer = DedicatedCoopItemAnswer;
+			using Status = SimulationCommandDispatchStatus;
+			std::vector<OBJECTTYPE> kept;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			{
+				kept.push_back(actor.inventory()[slot]);
+				if (slot != HANDPOS && slot != SECONDHANDPOS) actor.inventory()[slot].initialize();
+			}
+			const auto send = [&](const auto& order) {
+				BeginSimulationCommandFrameBudget(++frame, 1);
+				return TryDispatchSimulationCommandNow(SimulationCommand{order}).status;
+			};
+			const auto lying = [&](UINT16 kind) {
+				unsigned found = 0;
+				for (const WORLDITEM& item : gWorldItems)
+					if (item.fExists && item.object.usItem == kind) found += item.object.ubNumberOfObjects;
+				return found;
+			};
+			const unsigned elsewhere = lying(FIRSTAIDKIT);
+			const auto kits = [&] { return kitsCarried() + lying(FIRSTAIDKIT) - elsewhere; };
+			AuthoritativePickupPileCommand take;
+			const auto choose = [&](const std::vector<TacticalWorldItemId>& chosen) {
+				return PrepareAuthoritativePickupPileCommand(actorId, chosen.data(), chosen.size(), take);
+			};
+			furnish(Table);
+			stand(beside(NORTH));
+			const auto one = lay(FIRSTAIDKIT, 25, 0, 81), two = lay(COMBAT_KNIFE, 25, 0, 82), three = lay(FIRSTAIDKIT, 25, 0, 83);
+			CHECK(kits() == 2 && choose({one, three}) == Answer::Ready && take.expectedActionPointCost == 4 &&
+				send(take) == Status::Applied && gone(one) && gone(three) && ResolveJa2TacticalWorldItem(two) != nullptr &&
+				kitsCarried() == 2 && kits() == 2 && actor.actionPoints().current() == 16,
+				"two of the three things come up for the points of one pickup, and the third stays");
+			CHECK(send(take) == Status::Discarded && kits() == 2 && actor.actionPoints().current() == 16 &&
+				choose({one}) == Answer::NotNow && choose({two, three}) == Answer::NotNow,
+				"the same order takes nothing more, nor is there a second time for what is gone");
+			CHECK(choose({two}) == Answer::Ready, "the knife can be taken");
+			const auto four = lay(FIRSTAIDKIT, 25, 0, 84);
+			CHECK(send(take) == Status::Discarded && ResolveJa2TacticalWorldItem(two) != nullptr,
+				"not once the pile is another one than the player saw");
+			stand(beside(NORTH));
+			actor.actionPoints().current() = 3;
+			CHECK(choose({two, four}) == Answer::TooFewPoints, "nor without the points");
+			stand(beside(NORTH) + 1);
+			CHECK(choose({two, four}) == Answer::NotNow, "nor out of reach");
+			stand(beside(NORTH));
+			// Room for one kit, and then for none.
+			const auto five = lay(FIRSTAIDKIT, 25, 0, 85);
+			std::vector<std::size_t> filled;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+				if (!actor.inventory()[slot].exists())
+				{
+					MakeObject(actor.inventory()[slot], KEY_1, 1, 100);
+					filled.push_back(slot);
+				}
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+				if (actor.inventory()[slot].usItem == FIRSTAIDKIT) { MakeObject(actor.inventory()[slot], KEY_1, 1, 100); filled.push_back(slot); }
+			MakeObject(actor.inventory()[BIGPOCK2POS], FIRSTAIDKIT, 3, 70);
+			const unsigned before = kits();
+			CHECK(choose({four, five}) == Answer::Ready && send(take) == Status::Applied && kitsCarried() == 4 &&
+				kits() == before && lying(FIRSTAIDKIT) - elsewhere == 1, "what finds no place stays on the table");
+			CHECK((choose({four}) == Answer::NoRoom || choose({five}) == Answer::NoRoom) && kits() == before,
+				"and with no place at all nothing is ordered");
+			for (const std::size_t slot : filled) actor.inventory()[slot].initialize();
+			for (const auto id : {two, four, five})
+				if (ResolveJa2TacticalWorldItem(id) != nullptr) remove(id);
+			furnish(0);
+
+			// Two of three kits go down where the merc stands.
+			stand(beside(EAST) + 3);
+			MakeObject(actor.inventory()[BIGPOCK2POS], FIRSTAIDKIT, 3, 70);
+			AuthoritativeMoveStackCommand down;
+			CHECK(PrepareAuthoritativeMoveStackCommand(actorId, actorId, BIGPOCK2POS, AuthoritativeStackGround, 2,
+					AnyStackObject, down) == Answer::Ready && down.expectedActionPointCost == 4 && send(down) == Status::Applied &&
+				kitsCarried() == 1 && kits() == 3 && actor.actionPoints().current() == 16, "part of a stack lies on the ground");
+			CHECK(send(down) == Status::Discarded && kits() == 3 && kitsCarried() == 1, "and the order works once");
+			for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+				if (gWorldItems[slot].fExists && gWorldItems[slot].sGridNo == actor.position().gridNo())
+					CHECK(gWorldItems[slot].object.ubNumberOfObjects == 2 &&
+						RemoveItemFromPool(gWorldItems[slot].sGridNo, static_cast<INT32>(slot), FIRST_LEVEL), "in one heap");
+
+			// Magazines: one of a stack onto the merc's own gun, then the robot's.
+			const auto pistol = Item[SW38], clip = Item[CLIP38_6], other = Item[CLIP9_15];
+			const auto pistolData = Weapon[SW38];
+			const auto smallMagazine = Magazine[1], otherMagazine = Magazine[2];
+			Item[SW38].usItemClass = IC_GUN;
+			Item[SW38].ubPerPocket = 1;
+			Weapon[SW38].ubCalibre = 1;
+			Weapon[SW38].ubMagSize = 6;
+			Weapon[SW38].swapClips = 1;
+			Item[CLIP38_6].usItemClass = Item[CLIP9_15].usItemClass = IC_AMMO;
+			Item[CLIP38_6].ubPerPocket = Item[CLIP9_15].ubPerPocket = 4;
+			Item[CLIP38_6].ubClassIndex = 1;
+			Item[CLIP9_15].ubClassIndex = 2;
+			Magazine[1].ubCalibre = 1;
+			Magazine[2].ubCalibre = 2;
+			Magazine[1].ubMagSize = Magazine[2].ubMagSize = 6;
+			Magazine[1].ubAmmoType = Magazine[2].ubAmmoType = 0;
+			Magazine[1].ubMagType = Magazine[2].ubMagType = 0;
+			// Stock's line about the reload needs fonts: too long a text is not shown.
+			CHAR16 reloads[255];
+			CHECK(std::wcsstr(Message[PlayerReloadsLine], L"reloads") != nullptr, "this is stock's line");
+			std::copy(std::begin(Message[PlayerReloadsLine]), std::end(Message[PlayerReloadsLine]), reloads);
+			constexpr CHAR16 tooLong[] = L"%600ls";
+			std::copy(std::begin(tooLong), std::end(tooLong), Message[PlayerReloadsLine]);
+			OBJECTTYPE& magazines = actor.inventory()[BIGPOCK1POS];
+			OBJECTTYPE& ownGun = actor.inventory()[BIGPOCK3POS];
+			actor.inventory()[BIGPOCK2POS].initialize();
+			MakeObject(magazines, CLIP38_6, 2, 6);
+			magazines[1]->data.ubShotsLeft = 3;
+			MakeObject(ownGun, SW38, 1, 94);
+			ownGun[0]->data.gun.ubGunShotsLeft = 2;
+			ownGun[0]->data.gun.usGunAmmoItem = CLIP38_6;
+			ownGun[0]->data.gun.bGunAmmoStatus = 100;
+			const auto rounds = [&] {
+				unsigned found = 0;
+				for (TacticalActor* merc : {&actor, &competitor})
+					for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+					{
+						OBJECTTYPE& object = merc->inventory()[slot];
+						for (UINT8 index = 0; object.exists() && index < object.ubNumberOfObjects; ++index)
+							found += object.usItem == SW38 ? object[index]->data.gun.ubGunShotsLeft :
+								object.usItem == CLIP38_6 ? object[index]->data.ubShotsLeft : 0;
+					}
+				return found;
+			};
+			const auto rested = [&] { actor.actionPoints().current() = competitor.actionPoints().current() = 100; };
+			rested();
+			AuthoritativeAttachItemCommand load;
+			CHECK(rounds() == 11 && PrepareAuthoritativeAttachItemCommand(actorId, BIGPOCK1POS, BIGPOCK3POS, load, 1) &&
+				send(load) == Status::Applied && ownGun[0]->data.gun.ubGunShotsLeft == 3 && rounds() == 11 &&
+				magazines.ubNumberOfObjects == 2 && magazines[0]->data.ubShotsLeft + magazines[1]->data.ubShotsLeft == 8,
+				"the magazine the player chose goes in, and the old one comes back to the stack");
+			CHECK(send(load) == Status::Discarded && rounds() == 11, "once");
+			ownGun.initialize();
+
+			std::vector<OBJECTTYPE> robotKept;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			{
+				robotKept.push_back(competitor.inventory()[slot]);
+				competitor.inventory()[slot].initialize();
+			}
+			const INT32 robotGrid = competitor.position().gridNo();
+			const INT32 post = beside(EAST) + 3;
+			competitor.position().gridNo() = post;
+			stand(post - 1);
+			rested();
+			MakeObject(magazines, CLIP38_6, 2, 6);
+			magazines[1]->data.ubShotsLeft = 4;
+			OBJECTTYPE& robotGun = competitor.inventory()[HANDPOS];
+			MakeObject(robotGun, SW38, 1, 94);
+			AuthoritativeReloadRobotCommand feed;
+			const auto ready = [&](std::uint8_t object) {
+				return PrepareAuthoritativeReloadRobotCommand(actorId, competitorId, BIGPOCK1POS, object, feed);
+			};
+			CHECK(ready(1) == Answer::NotNow, "a merc is no robot");
+			competitor.status().flags() |= SOLDIER_ROBOT;
+			stand(post - 2);
+			CHECK(ready(1) == Answer::NotNow, "the merc has to stand beside it");
+			stand(post - 1);
+			rested();
+			CHECK(rounds() == 10 && ready(1) == Answer::Ready, "beside it they can load it");
+			robotGun[0]->data.gun.bGunStatus = 93;
+			CHECK(send(feed) == Status::Discarded && rounds() == 10 && magazines.ubNumberOfObjects == 2,
+				"not once its gun is another one than they saw");
+			CHECK(ready(1) == Answer::Ready && send(feed) == Status::Applied && robotGun[0]->data.gun.ubGunShotsLeft == 4 &&
+				magazines.ubNumberOfObjects == 1 && magazines[0]->data.ubShotsLeft == 6 && rounds() == 10,
+				"the magazine the player held goes in and leaves the stack");
+			CHECK(send(feed) == Status::Discarded && rounds() == 10, "the order works once");
+			rested();
+			CHECK(ready(AnyStackObject) == Answer::Ready && send(feed) == Status::Applied &&
+				robotGun[0]->data.gun.ubGunShotsLeft == 6 && magazines.usItem == CLIP38_6 && magazines.ubNumberOfObjects == 1 &&
+				magazines[0]->data.ubShotsLeft == 4 && rounds() == 10, "the magazine that comes out goes to the merc, once");
+			CHECK(ready(AnyStackObject) == Answer::NoRoom && rounds() == 10, "a full gun takes no more");
+			robotGun[0]->data.gun.ubGunShotsLeft = 1;
+			MakeObject(magazines, CLIP9_15, 1, 6);
+			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition && magazines.exists(), "the wrong calibre is told");
+			MakeObject(magazines, FIRSTAIDKIT, 1, 6);
+			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition && IsJa2TacticalWorldIntegrityValid(), "and so is a first aid kit");
+
+			competitor.status().flags() &= ~SOLDIER_ROBOT;
+			competitor.position().gridNo() = robotGrid;
+			std::copy(std::begin(reloads), std::end(reloads), Message[PlayerReloadsLine]);
+			Item[SW38] = pistol; Item[CLIP38_6] = clip; Item[CLIP9_15] = other;
+			Weapon[SW38] = pistolData;
+			Magazine[1] = smallMagazine; Magazine[2] = otherMagazine;
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
+			{
+				actor.inventory()[slot] = kept[slot];
+				competitor.inventory()[slot] = robotKept[slot];
+			}
 		}
 		// Items on top of a table and under it: stock gives the raised ones first,
 		// at the first raised height in the pile (GetLargestZLevelOfItemPool).

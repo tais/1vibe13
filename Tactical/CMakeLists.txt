@@ -12,6 +12,7 @@ set(TacticalSrc
 "${CMAKE_CURRENT_SOURCE_DIR}/Campaign.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Civ Quotes.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Dialogue Control.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/SpokenLineObserver.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Disease.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DisplayCover.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Drugs And Alcohol.cpp"

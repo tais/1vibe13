@@ -95,6 +95,8 @@ void CheckForAndAddMercToTeamPanel( TacticalActor *pSoldier );
 void CleanUpStack( OBJECTTYPE * pObj, OBJECTTYPE * pCursorObj );
 
 void DisableTacticalTeamPanelButtons( BOOLEAN fDisable );
+// The mute button: this merc makes no battle sounds, or makes them again.
+void MuteMerc( TacticalActor *pSoldier, BOOLEAN fMute );
 // CHRISL: Add X,Y coords as parameters so we can control the placement of TownID string on the team and inventory panels seperately
 void RenderTownIDString( INT16 sX, INT16 sY );
 void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason );

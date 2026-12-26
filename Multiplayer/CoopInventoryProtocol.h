@@ -13,19 +13,25 @@
 namespace CoopSession
 {
 inline constexpr char CoopOwnerInventoryMessageName[] = "coop.inventory.owner";
-inline constexpr std::uint16_t CoopInventoryWireVersion = 1;
+inline constexpr std::uint16_t CoopInventoryWireVersion = 2;
 inline constexpr std::size_t MaximumCoopInventorySlots = 256;
-inline constexpr std::size_t CoopOwnerInventoryHeaderWireSize = 80;
+inline constexpr std::size_t CoopOwnerInventoryHeaderWireSize = 82;
 inline constexpr std::size_t CoopInventorySlotWireSize = 16;
 inline constexpr std::size_t MaximumCoopGroundItems = 64;
 inline constexpr std::size_t CoopGroundItemWireSize = 8 + CoopInventorySlotWireSize;
 inline constexpr std::size_t MaximumCoopNearbyLootMarkers = 128;
 inline constexpr std::int32_t CoopNearbyLootRadius = 12;
 inline constexpr std::size_t CoopNearbyLootMarkerWireSize = 6;
+// Far more than 55 slots of a merc hold; what is beyond them is left out whole.
+inline constexpr std::size_t MaximumCoopStackObjects = 2048;
+inline constexpr std::size_t CoopStackObjectWireSize = 4;
+inline constexpr std::size_t MaximumCoopAttachments = 1024;
+inline constexpr std::size_t CoopAttachmentWireSize = 7;
 inline constexpr std::size_t MaximumCoopOwnerInventoryWireSize =
 	CoopOwnerInventoryHeaderWireSize + MaximumCoopInventorySlots * CoopInventorySlotWireSize +
 	MaximumCoopGroundItems * CoopGroundItemWireSize +
-	MaximumCoopNearbyLootMarkers * CoopNearbyLootMarkerWireSize;
+	MaximumCoopNearbyLootMarkers * CoopNearbyLootMarkerWireSize +
+	MaximumCoopStackObjects * CoopStackObjectWireSize + MaximumCoopAttachments * CoopAttachmentWireSize;
 static_assert(MaximumCoopOwnerInventoryWireSize < 64u * 1024u,
 	"owner inventory summaries fit one bounded reliable frame");
 
@@ -47,7 +53,8 @@ enum class CoopInventoryStatusKind : std::uint8_t
 };
 
 // A display summary, not serialized OBJECTTYPE or complete inventory contents.
-// Attachments, subobject states and LBE contents remain private on the host.
+// The objects of a stack and the attachments follow in lists of their own; LBE
+// contents remain private on the host.
 struct CoopInventorySlotSummary
 {
 	std::uint16_t slot = 0;
@@ -67,6 +74,33 @@ bool operator==(const CoopInventorySlotSummary& left,
 	const CoopInventorySlotSummary& right) noexcept;
 inline bool operator!=(const CoopInventorySlotSummary& left,
 	const CoopInventorySlotSummary& right) noexcept { return !(left == right); }
+
+// One object of a stack of several, for stock's stack popup: its condition, or the
+// rounds left in it. A slot's objects are all here, or none.
+struct CoopStackObjectSummary
+{
+	std::uint8_t slot = 0;
+	std::uint8_t object = 0;
+	std::uint16_t status = 0;
+};
+constexpr bool operator==(const CoopStackObjectSummary& left, const CoopStackObjectSummary& right) noexcept
+{ return left.slot == right.slot && left.object == right.object && left.status == right.status; }
+
+// What is attached to an object of a slot. `attachment` is its number in the
+// object's own list, whose empty places are left out here.
+struct CoopAttachmentSummary
+{
+	std::uint8_t slot = 0;
+	std::uint8_t object = 0;
+	std::uint8_t attachment = 0;
+	std::uint16_t item = 0;
+	std::uint16_t status = 0;
+};
+constexpr bool operator==(const CoopAttachmentSummary& left, const CoopAttachmentSummary& right) noexcept
+{
+	return left.slot == right.slot && left.object == right.object && left.attachment == right.attachment &&
+		left.item == right.item && left.status == right.status;
+}
 
 // Where a ground item lies: on the merc's own tile, or beside it on something
 // nobody can stand on (a table, an open crate).
@@ -116,6 +150,9 @@ struct CoopOwnerInventorySnapshot
 	bool usesNewInventory = false;
 	// Complete dense slot-summary replacement, including canonical empty slots.
 	std::vector<CoopInventorySlotSummary> slots;
+	// By slot, object and attachment. The revision covers them.
+	std::vector<CoopStackObjectSummary> stackObjects;
+	std::vector<CoopAttachmentSummary> attachments;
 	// Visible, neutral, supported whole stacks this actor can take without a
 	// step: on its own tile, or beside it on a table or in an open container.
 	// Native item incarnations prevent selecting a replacement at a reused slot.
@@ -143,6 +180,8 @@ inline bool operator!=(const CoopOwnerInventorySnapshot& left,
 	const CoopOwnerInventorySnapshot& right) noexcept { return !(left == right); }
 bool IsValidCoopInventorySlots(
 	const std::vector<CoopInventorySlotSummary>& slots) noexcept;
+// The two lists against the slots they belong to.
+bool IsValidCoopInventoryDetails(const CoopOwnerInventorySnapshot& snapshot) noexcept;
 bool IsValidCoopGroundItems(const CoopOwnerInventorySnapshot& snapshot) noexcept;
 bool IsValidCoopNearbyLoot(const CoopOwnerInventorySnapshot& snapshot) noexcept;
 bool IsValidCoopNearbyLootGeometry(const CoopOwnerInventorySnapshot& snapshot,

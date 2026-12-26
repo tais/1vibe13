@@ -177,7 +177,7 @@ void PagesOfTheChapter()
 
 	CoopSquadResultPage result;
 	result.serial = 9; result.action = CoopGroupAction::Move;
-	result.refused = {{Ivan, CoopSquadReason::NoPath}, {Fox, CoopSquadReason::TooFewPoints}};
+	result.refused = {{Ivan, CoopSquadReason::Last}, {Fox, CoopSquadReason::TooFewPoints}};
 	write.clear();
 	WriteCoopSquadResultPage(write, result);
 	CoopSquadResultPage told;
@@ -187,7 +187,7 @@ void PagesOfTheChapter()
 	Broken(write.bytes(), [](const std::vector<std::uint8_t>& bytes) { CoopSquadResultPage out; return ReadCoopSquadResultPage(bytes, out); },
 		"a broken result page");
 	std::vector<std::uint8_t> wrong = write.bytes();
-	wrong.back() = 200;
+	wrong.back() = static_cast<std::uint8_t>(CoopSquadReason::Last) + 1;
 	CHECK(!ReadCoopSquadResultPage(wrong, told), "a reason nobody knows");
 	wrong = write.bytes();
 	wrong[5] = 0xFF; wrong[6] = 0xFF;
@@ -226,6 +226,11 @@ void Spread()
 	CHECK(kept.size() == 2 && kept[0] == 54 && kept[1] == 56, "they keep their places to each other");
 	const auto off = CoopFormationTiles({11, 19}, 50, Columns, Rows);
 	CHECK(off[0] == -1 && off[1] == 54, "a place off the map is none");
+
+	// Whoever waits for the others to make room is asked again, but not after their player was away.
+	CHECK(CoopSquadWaitStep(10, 11, 6) == CoopSquadWait::Wait && CoopSquadWaitStep(11, 11, 6) == CoopSquadWait::Try &&
+		CoopSquadWaitStep(17, 11, 6) == CoopSquadWait::Try && CoopSquadWaitStep(18, 11, 6) == CoopSquadWait::Forget,
+		"an old order sends nobody off");
 }
 
 void Pause()

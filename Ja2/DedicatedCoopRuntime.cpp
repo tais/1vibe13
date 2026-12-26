@@ -6,6 +6,7 @@
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopTravel.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
@@ -43,10 +44,12 @@
 #include "DedicatedCoopPlayerPause.h"
 #include "DedicatedCoopSquadOrders.h"
 #include "DedicatedCoopCampaignStart.h"
+#include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopLamps.h"
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
 #include "DedicatedCoopTacticalPreview.h"
@@ -1465,6 +1468,7 @@ struct DedicatedCoopRuntime::Impl
 		view.strategic = worldlessStrategicTimeControl();
 		view.tactical = !worldDraining && tactical->server.worldActive() &&
 			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		view.playerPaused = playerPaused;
 		if (view.strategic)
 		{
 			std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
@@ -1587,6 +1591,25 @@ struct DedicatedCoopRuntime::Impl
 			std::find(current.begin(), current.begin() + currentCount, peer) != current.begin() + currentCount;
 	}
 
+	// Who chooses the first team together: also a teammate whose game is still loading the
+	// campaign, or the other player would land without them. A game that cannot join this
+	// campaign is not waited for.
+	std::vector<CoopSession::PeerIdentity> playersAtTheTable() const
+	{
+		using Phase = CoopSession::FullEngineCoopCampaignSyncPeerPhase;
+		std::array<CoopSession::FullEngineCoopAuthenticatedPeer, CoopSession::MaximumAuthorityPeers> here{};
+		const std::size_t count = tactical->listener.authenticatedPeers(here);
+		std::vector<CoopSession::PeerIdentity> players;
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			CoopSession::FullEngineCoopCampaignSyncPeerDiagnostics sync;
+			if (tactical->campaignSync && tactical->campaignSync->peerDiagnostics(here[i].peerIdentity, sync) &&
+				(sync.phase == Phase::RejectPending || sync.phase == Phase::Rejected || sync.phase == Phase::Failed)) continue;
+			players.push_back(here[i].peerIdentity);
+		}
+		return players;
+	}
+
 	// The first team is still being chosen. True once everybody who is here wants
 	// to land; the launch itself is the one the four starters always had.
 	bool firstTeamLands(Clock::time_point now)
@@ -1596,11 +1619,10 @@ struct DedicatedCoopRuntime::Impl
 			EndDedicatedCoopCampaignStart();
 			return false;
 		}
-		std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
-		const std::size_t count = tactical->server.campaignReadyPeers(ready);
-		ObserveDedicatedCoopCampaignStart(std::vector<CoopSession::PeerIdentity>(ready.begin(), ready.begin() + count), CountDedicatedCoopFirstTeam(),
+		ObserveDedicatedCoopCampaignStart(playersAtTheTable(), CountDedicatedCoopFirstTeam(),
 			static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()));
-		return count != 0 && worldlessStrategicTimeControl() && !selfRetirementActive && DedicatedCoopFirstTeamLands();
+		return campaignReadyPeerCount() != 0 && worldlessStrategicTimeControl() && !selfRetirementActive &&
+			DedicatedCoopFirstTeamLands();
 	}
 
 	void pauseStrategicTimeWithoutLeader() noexcept
@@ -2241,6 +2263,18 @@ struct DedicatedCoopRuntime::Impl
 		return {Outcome::Applied, 0};
 	}
 
+	// A squad of another player's mercs alone waits for that player.
+	bool squadObeys(const CoopSession::PeerIdentity& player, StrategicGroupId squad) const
+	{
+		const auto& groups = campaignGroupsLedger.value();
+		std::vector<TacticalEntityId> members;
+		for (std::size_t i = 0; i < groups.groupCount; ++i)
+			if (groups.groups[i].id == squad)
+				for (std::size_t j = 0; j < groups.groups[i].memberCount; ++j)
+					members.push_back(groups.members[groups.groups[i].firstMember + j].actor);
+		return DedicatedCoopSquadObeys(bookView(player), members);
+	}
+
 	bool handleCampaignActionRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
 		DedicatedCoopRuntime& runtime) noexcept
 	{
@@ -2260,6 +2294,8 @@ struct DedicatedCoopRuntime::Impl
 					return handOverMerc(message.peerIdentity, accepted.decision);
 				if (accepted.action == CoopSession::CoopCampaignAction::PassIdleInterrupt)
 					return passIdleInterrupt(message.peerIdentity, accepted.decision);
+				if (accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group))
+					return CoopSession::CoopCampaignActionNativeResult{CoopSession::CoopCampaignActionOutcome::NativeRejected, 0};
 				return applyCampaignAction(accepted, runtime);
 			});
 		if (fatal) return false;
@@ -2819,6 +2855,7 @@ struct DedicatedCoopRuntime::Impl
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
 			book.clear();
+			ClearDedicatedCoopMapBoxes();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
@@ -2829,6 +2866,7 @@ struct DedicatedCoopRuntime::Impl
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			BindDedicatedCoopBattleEvents();
+			BindDedicatedCoopSpeech();
 			admissionConfigured = true;
 		}
 
@@ -5456,6 +5494,7 @@ void DedicatedCoopRuntime::close() noexcept
 	UnbindDedicatedCoopMessageLog(impl_->messageLogLedger);
 	BindDedicatedCoopMercOwners(nullptr);
 	UnbindDedicatedCoopBattleEvents();
+	UnbindDedicatedCoopSpeech();
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);

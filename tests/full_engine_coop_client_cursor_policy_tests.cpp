@@ -137,6 +137,19 @@ int main()
 	input.overViewport = false;
 	input.edge = FullEngineCoopClientEdge::None;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panels stock's arrow");
+	// The hand of the right-button menu: plain over nothing to use, the OK hand over
+	// items and doors; no exit cursors.
+	input = OverTheMap();
+	input.handCursor = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Pickup, "the hand cursor over nothing to use");
+	input.handOverItems = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "over items the OK hand");
+	input.handOverItems = false;
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "and over a door");
+	input.edge = FullEngineCoopClientEdge::South;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "no exit arrows while the hand is up");
 	// An order without an answer: stock's wait cursor, for clicks do nothing now.
 	input = OverTheMap();
 	input.waiting = true;
@@ -149,7 +162,9 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "but a held item stays on the mouse");
 	input = {};
 	input.waiting = true;
-	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the map screen has no such order");
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "so does the map while a route is on its way");
+	input.mapPlotting = input.overPlotEnd = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "where a click does nothing either");
 	// 11.16: stock's hand over the items at the merc's feet; the OK hand in
 	// turn-based combat. Stock looks for items before interactive tiles.
 	input = OverTheMap();

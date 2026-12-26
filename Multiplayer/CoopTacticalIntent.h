@@ -17,7 +17,7 @@ namespace CoopSession
 {
 inline constexpr std::uint16_t TacticalIntentWireVersion = 1;
 inline constexpr std::size_t TacticalIntentHeaderWireSize = 72;
-inline constexpr std::size_t MaximumTacticalIntentPayloadWireSize = 26;
+inline constexpr std::size_t MaximumTacticalIntentPayloadWireSize = 28;
 inline constexpr std::size_t MaximumTacticalIntentWireSize =
 	TacticalIntentHeaderWireSize + MaximumTacticalIntentPayloadWireSize;
 
@@ -54,7 +54,10 @@ enum class TacticalIntentKind : std::uint8_t
 	TakeMoney = 29,
 	UseHandItem = 30,
 	TrapAnswer = 32,
-	CycleScopeMode = 33
+	CycleScopeMode = 33,
+	PickupPile = 34,
+	DetachItem = 35,
+	ReloadRobot = 36
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -98,6 +101,20 @@ struct BeginFirstAidTacticalIntent
 	TacticalEntityId target;
 };
 
+// How much of the stack in the source slot goes along: what stock's item cursor
+// holds. A count of 0 is the whole stack. `object` names one exact object of
+// the stack, as taken out of stock's stack popup; otherwise the first ones go.
+inline constexpr std::uint8_t AnyObjectOfStack = 255;
+struct HeldStackPart
+{
+	std::uint8_t count = 0;
+	std::uint8_t object = AnyObjectOfStack;
+};
+constexpr bool operator==(const HeldStackPart& left, const HeldStackPart& right) noexcept
+{ return left.count == right.count && left.object == right.object; }
+constexpr bool IsStructurallyValidHeldStackPart(const HeldStackPart& part) noexcept
+{ return part.object == AnyObjectOfStack || part.count == 1; }
+
 // Whole-stack, same-actor swap. The private revision belongs to the owning
 // peer's inventory stream, not the public tactical snapshot. Native authority
 // still prepares and revalidates both actual objects, slot rules and AP cost.
@@ -106,6 +123,9 @@ struct SwapInventorySlotsTacticalIntent
 	std::uint16_t sourceSlot = 0;
 	std::uint16_t destinationSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
+	// With a count: that many go into an empty slot or onto the same item there;
+	// a different item makes room and lies in a free place afterwards.
+	HeldStackPart part;
 };
 
 // A whole ordinary stack between two actors owned by the submitting peer.
@@ -117,6 +137,7 @@ struct TransferInventoryItemTacticalIntent
 	std::uint16_t destinationSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 	std::uint64_t expectedTargetInventoryRevision = 0;
+	HeldStackPart part;
 };
 // The destination of stock's pass by a click on a teammate (Interface
 // Items.cpp, HandleItemPointerClick; 11.21): the authority places the object as
@@ -142,6 +163,7 @@ struct DropInventoryItemTacticalIntent
 {
 	std::uint16_t sourceSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
+	HeldStackPart part;
 };
 
 // Start (walking if needed) a native conversation between the actor and an
@@ -152,10 +174,18 @@ struct TalkTacticalIntent
 };
 
 // Answer the open conversation: a stock approach (1 friendly, 2 direct,
-// 3 threaten, 4 recruit, 5 repeat) or 0 to leave it. Bound to the exact
-// replicated conversation identity; CoopConversationUseFor says who may.
+// 3 threaten, 4 recruit, 5 repeat, 9 who are you: a click on the name), 28 to
+// leave it and give the waiting person something, or 0 to leave it. Bound to the
+// exact replicated conversation identity; CoopConversationUseFor says who may.
 inline constexpr std::uint8_t TacticalConverseLeave = 0;
 inline constexpr std::uint8_t MaximumTacticalConverseApproach = 5;
+inline constexpr std::uint8_t TacticalConverseWhoAreYou = 9;
+inline constexpr std::uint8_t TacticalConverseGive = 28;
+constexpr bool ValidTacticalConverseApproach(std::uint8_t approach) noexcept
+{
+	return approach <= MaximumTacticalConverseApproach || approach == TacticalConverseWhoAreYou ||
+		approach == TacticalConverseGive;
+}
 struct ConverseTacticalIntent
 {
 	std::uint32_t conversation = 0;
@@ -169,6 +199,7 @@ struct GiveItemTacticalIntent
 	TacticalEntityId target;
 	std::uint16_t sourceSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
+	HeldStackPart part;
 };
 
 struct PassInterruptTacticalIntent
@@ -207,6 +238,8 @@ struct AttachItemTacticalIntent
 	std::uint16_t sourceSlot = 0;
 	std::uint16_t targetSlot = 0;
 	std::uint64_t expectedInventoryRevision = 0;
+	// One exact object of the stack in the source slot; stock attaches one.
+	std::uint8_t object = AnyObjectOfStack;
 };
 // The stock unload of the gun in `slot` (the item box's ammo button): the
 // magazine goes into the merc's inventory, or to its feet without room.
@@ -234,6 +267,39 @@ struct TakeMoneyTacticalIntent
 	std::uint32_t amount = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// The things chosen in stock's pickup list for one tile (Interface Items.cpp,
+// InitItemPickupMenu): bit n is entry n of the ground items the player saw. All
+// of them lie on the same tile. The merc takes them one after the other, as
+// stock does, for the points of one pickup; what finds no place stays there.
+struct PickupPileTacticalIntent
+{
+	std::uint64_t chosen = 0;
+	std::uint64_t expectedInventoryRevision = 0;
+};
+// An attachment taken off the object in `slot` (stock's item description box):
+// number `attachment` in the list of object `object` of the stack, which was
+// `item` when the player saw it. It goes into an exact empty hand or pocket, or
+// into a free place the server picks, as stock puts it on the item cursor.
+inline constexpr std::uint16_t DetachItemFreePlace = 255;
+struct DetachItemTacticalIntent
+{
+	std::uint16_t slot = 0;
+	std::uint8_t object = 0;
+	std::uint8_t attachment = 0;
+	std::uint16_t item = 0;
+	std::uint16_t destinationSlot = DetachItemFreePlace;
+	std::uint64_t expectedInventoryRevision = 0;
+};
+// One magazine out of a slot into the gun of the robot beside the merc (stock's
+// click on the robot with ammunition held).
+struct ReloadRobotTacticalIntent
+{
+	TacticalEntityId target;
+	std::uint16_t sourceSlot = 0;
+	std::uint8_t object = AnyObjectOfStack;
+	std::uint64_t expectedInventoryRevision = 0;
+};
+
 // What a merc does with a mine the team has found (stock's box of four
 // answers), or with a booby trap it has noticed on an item within reach (its
 // YES). Without an item, `grid` is the flagged tile, and the authority picks the
@@ -327,7 +393,7 @@ struct CycleScopeModeTacticalIntent
 };
 constexpr bool IsSupportedTacticalDoorAction(std::uint8_t action) noexcept
 {
-	return action == 2 || action == 3 || action == 4 || action == 6 || action == 7 || action == 8 || action == 9;
+	return action == 1 || action == 2 || action == 3 || action == 4 || action == 6 || action == 7 || action == 8 || action == 9;
 }
 
 inline constexpr std::uint8_t MaximumTacticalFirearmAimTime = 8;
@@ -375,7 +441,10 @@ using TacticalIntentPayload = std::variant<
 	TakeMoneyTacticalIntent,
 	UseHandItemTacticalIntent,
 	TrapAnswerTacticalIntent,
-	CycleScopeModeTacticalIntent>;
+	CycleScopeModeTacticalIntent,
+	PickupPileTacticalIntent,
+	DetachItemTacticalIntent,
+	ReloadRobotTacticalIntent>;
 
 struct TacticalIntent
 {

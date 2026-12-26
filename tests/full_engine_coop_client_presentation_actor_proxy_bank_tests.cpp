@@ -8,6 +8,7 @@
 #include "Ja2/TacticalWorldAdapter.h"
 #include "Animation Data.h"
 #include "MemMan.h"
+#include "Overhead Types.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "World Tile Map.h"
@@ -327,6 +328,12 @@ void TestSidesAndDeathForTheRadar()
 	CHECK(is(31, 1, false, true), "a dead enemy is marked dead");
 	CHECK(is(200, 0, true, false), "a civilian is neutral");
 	CHECK(is(201, 1, false, false), "a hostile civilian is not");
+	// The renderer draws a hostile person whom the selected merc does not see as
+	// a ghost, and the client selects one of its mercs all the time.
+	const TacticalActor* const selected = bank.proxy(3);
+	CHECK(selected != nullptr && selected->awareness().opponentKnowledge()[30] == SEEN_CURRENTLY &&
+		selected->awareness().opponentKnowledge()[201] == SEEN_CURRENTLY,
+		"nobody the server shows is drawn as a ghost");
 	bank.teardown();
 	BindJa2SoldierRepository(original);
 }
