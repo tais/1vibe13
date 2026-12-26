@@ -1957,6 +1957,24 @@ constexpr std::uint64_t ShotPreviewOverdueMs = 1000;
 constexpr std::uint64_t ShotPreviewUnansweredMs = 5000;
 constexpr std::uint64_t ShotPreviewSpacingMs = 100;
 
+// What the server last said about the question the mouse asks now: the price from the
+// preview, the way there and what is in it from the book.
+const CoopClientStandingAnswer<ShotPreviewKey>& StandingPointerAnswer(const ShotPreviewKey& question) noexcept
+{
+	static CoopClientStandingAnswer<ShotPreviewKey> standing;
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	const bool asked = question.valid() && question == ShotPreviewAsked;
+	const bool answer = asked && GetFullEngineCoopClientRuntime().tacticalPreview(answered, pending);
+	try
+	{
+		standing.refresh(question, asked ? ShotPreviewAskedId : 0, answer ? &answered : nullptr,
+			asked ? CoopClientBattlePointerAnswer() : nullptr);
+	}
+	catch (...) {} // no room for a path: `said` is off, the price stands
+	return standing;
+}
+
 // The shot aimed now: the controller's live state, never a copy taken earlier
 // in the frame (a key handled since then may have changed the aim).
 ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
@@ -3134,7 +3152,8 @@ const TacticalActorSnapshot* SelectedShooter(const FullEngineCoopClientPresentat
 	return presentation.snapshot != nullptr ? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
 }
 
-// Stock's yellow ring: one right-click more at the highest aim, before the aim starts over.
+// Stock's yellow ring: one right-click more at the highest aim, or the highest the merc can
+// pay, before the aim starts over.
 struct AimRing
 {
 	TacticalEntityId target;
@@ -3157,6 +3176,28 @@ bool AimRingFull() noexcept
 		AimRingShown.tile == now.tile && AimRingShown.aim == now.aim;
 }
 
+// Whether the merc cannot pay one aim more, as the server said about the locked shot or blow.
+bool NextAimTooDear(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	const ShotPreviewKey shot = CurrentShotPreviewKey(presentation);
+	if (!shot.valid()) return false;
+	const auto& answer = StandingPointerAnswer(shot);
+	return answer.said && answer.view.has(CoopSession::CoopPointerNextAimTooDear);
+}
+
+// Whether the ring takes this right-click, or the aim starts over with it; else there is
+// one aim more to take.
+bool AimRingTookClick(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	const CoopClientAimClick click = CoopClientAimClickAt(Controller.attackAimTime(), ShotAimLimit(),
+		NextAimTooDear(presentation), AimRingFull());
+	AimRingShown = click == CoopClientAimClick::Ring ? AimRingNow(true) : AimRing{};
+	// At its own limit the aim goes back to none (a blow without one has none to lose).
+	if (click == CoopClientAimClick::Again && Controller.attackAimTime() != 0)
+		(void)Controller.cycleAttackAim(Controller.attackAimTime());
+	return click != CoopClientAimClick::More;
+}
+
 // Stock's right-click on a locked shot (HandleRightClickAdjustCursor): more
 // rounds in full auto, more aim for anything else; a burst can be aimed only
 // with USE_AIMED_BURST. The comma aims full auto too.
@@ -3174,12 +3215,7 @@ void AdjustLockedShot(const FullEngineCoopClientPresentationView& presentation, 
 			return;
 		}
 	}
-	if (Controller.attackAimTime() >= ShotAimLimit() && !AimRingFull())
-	{
-		AimRingShown = AimRingNow(true);
-		return;
-	}
-	AimRingShown = {};
+	if (AimRingTookClick(presentation)) return;
 	(void)Controller.cycleAttackAim(ShotAimLimit());
 }
 
@@ -3200,6 +3236,8 @@ void WheelOnLockedShot(const FullEngineCoopClientPresentationView& presentation,
 			return;
 		}
 	}
+	// No aim the merc cannot pay.
+	if (!up && NextAimTooDear(presentation)) return;
 	(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());
 }
 
@@ -8892,6 +8930,7 @@ void DecorateCursor(FullEngineCoopClientCursor choice) noexcept
 	input.pointerPriced = other.ready && Controller.attackAimTime() == 0 && BattleCursorShown != BAD_RELOAD_UICURSOR;
 	input.pointerCost = other.actionPoints;
 	input.pointerPoints = other.availablePoints;
+	input.pointerPossible = other.possible;
 	const CoopClientNumberPlace place = CoopClientCursorNumberPlace(BattleCursorShown);
 	if (BattleCursorShown != CoopClientOwnCursor)
 	{
@@ -9216,6 +9255,20 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 
 namespace
 {
+// What an action's price hangs on beside the merc's points: where they stand, how, and what
+// they hold (in real time loading a gun costs no points). A turn also: where they look.
+std::int32_t ActingState(const TacticalActorSnapshot& merc, bool facing) noexcept
+{
+	const TacticalHandItemSnapshot& hand = merc.loadout.primaryHand;
+	std::uint32_t state = static_cast<std::uint32_t>(merc.grid);
+	for (const std::uint32_t part : {static_cast<std::uint32_t>(hand.item), static_cast<std::uint32_t>(hand.ammunitionCount),
+			static_cast<std::uint32_t>(hand.chambered ? 1 : 0), static_cast<std::uint32_t>(merc.loadout.secondaryHand.item),
+			static_cast<std::uint32_t>(merc.weaponMode), static_cast<std::uint32_t>(merc.stance),
+			static_cast<std::uint32_t>(facing ? merc.direction + 1 : 0)})
+		state = (state ^ part) * 16777619u;
+	return static_cast<std::int32_t>(state);
+}
+
 // What the cursor asks the server about, beside a locked shot, a patient and a move.
 ShotPreviewKey PointerPreviewKeyFor(FullEngineCoopClientCursor choice,
 	const FullEngineCoopClientPresentationView& presentation, const TacticalActorSnapshot& merc,
@@ -9229,7 +9282,9 @@ ShotPreviewKey PointerPreviewKeyFor(FullEngineCoopClientCursor choice,
 	{
 		case Cursor::Pickup: case Cursor::PickupCombat: ask = Ask::Pickup; break;
 		case Cursor::Door: ask = Ask::Door; break;
-		case Cursor::Talk: ask = Ask::Talk; break;
+		// Stock shows what talking costs with nobody there too.
+		case Cursor::Talk: case Cursor::TalkNobody: ask = Ask::Talk; break;
+		case Cursor::Look: ask = Ask::Look; break;
 		case Cursor::Punch: case Cursor::Knife: ask = Ask::Strike; break;
 		case Cursor::Target:
 			// A locked shot and a drag have a price of their own.
@@ -9244,7 +9299,7 @@ ShotPreviewKey PointerPreviewKeyFor(FullEngineCoopClientCursor choice,
 	key.aim = static_cast<std::uint8_t>(ask);
 	key.shooterPoints = merc.actionPoints;
 	key.targetGrid = grid;
-	key.targetState = merc.grid;
+	key.targetState = ActingState(merc, ask == Ask::Look);
 	key.kind = CoopSession::CoopTacticalPreviewKind::Pointer;
 	return key;
 }
@@ -9310,7 +9365,8 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	else if (const TacticalActorSnapshot* const struck = melee && Controller.attackTarget().valid()
 		? world.find(Controller.attackTarget()) : nullptr) grid = struck->grid;
 	pointer.grid = grid;
-	if (!melee || under != nullptr || Controller.attackTarget().valid())
+	const bool otherLevel = !ViewOnMercLevel(presentation.snapshot);
+	if (!melee || (!otherLevel && under != merc && (under != nullptr || Controller.attackTarget().valid())))
 		PointerPreviewWanted = PointerPreviewKeyFor(choice, presentation, *merc, grid, choice == Cursor::Target &&
 			(Controller.attackTileSelected() ? Controller.attackTileLevel() : under != nullptr ? under->level
 				: FullEngineCoopClientPresentationViewLevel()) > 0);
@@ -9325,13 +9381,10 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	if (!asked.valid()) asked = CurrentFirstAidPreviewKey(presentation);
 	if (!asked.valid()) asked = CurrentPointerPreviewKey(presentation);
 	if (!asked.valid() && moves) asked = CurrentMovePreviewKey(presentation);
-	CoopSession::CoopTacticalPreviewResult answered;
-	CoopSession::CoopTacticalPreviewRequest pending;
-	const bool known = asked.valid() && asked == ShotPreviewAsked && ShotPreviewAskedId != 0;
-	const bool priced = known && GetFullEngineCoopClientRuntime().tacticalPreview(answered, pending) &&
-		answered.request.requestId == ShotPreviewAskedId;
-	const CoopSession::CoopBattlePointer* const said = known ? CoopClientBattlePointerAnswer() : nullptr;
-	const bool here = said != nullptr && said->requestId == ShotPreviewAskedId;
+	const auto& answer = StandingPointerAnswer(asked);
+	const bool priced = answer.priced, here = answer.said;
+	const CoopSession::CoopTacticalPreviewResult& answered = answer.price;
+	const CoopSession::CoopBattlePointer& said = answer.view;
 	// A price that lets itself be waited for shows as stock's hourglass, never as a number
 	// that may be wrong.
 	static ShotPreviewKey waitingFor;
@@ -9361,18 +9414,20 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	if (here && asked.kind == CoopSession::CoopTacticalPreviewKind::AimedFire)
 	{
 		aimedAt = anyAim;
-		aimedFlags = static_cast<std::uint8_t>(said->flags & (CoopSession::CoopPointerBlocked |
+		aimedFlags = static_cast<std::uint8_t>(said.flags & (CoopSession::CoopPointerBlocked |
 			CoopSession::CoopPointerOutOfRange | CoopSession::CoopPointerEmpty | CoopSession::CoopPointerReload));
 	}
 	const bool steady = !here && asked.valid() && aimedAt == anyAim;
 	input.answered = here || steady;
-	input.flags = here ? said->flags : steady ? aimedFlags : 0;
+	input.flags = here ? said.flags : steady ? aimedFlags : 0;
 	input.gait = GaitOf(*merc);
 	// In real time a click walks at once, and stock shows it while the button is down.
 	input.armed = choice == Cursor::ExitGrid ? ReturnToMapInput.exitArmed() && ExitMenuTile >= 0
 		: turnBased && moves ? Controller.moveArmed(view) : gfLeftButtonState != FALSE;
 	input.overPerson = under != nullptr;
 	input.overFriend = under != nullptr && !under->hostileToPlayerTeam;
+	input.overSelf = under == merc;
+	input.otherLevel = otherLevel;
 	input.otherHeight = moves && under == nullptr && CoopClientBattleHeightsDiffer(merc->grid, grid);
 	input.locked = turnBased && Controller.attackLocked();
 	input.aim = Controller.attackAimTime();
@@ -9389,14 +9444,17 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 		const auto* const first = presentation.assignedActors.data();
 		const bool own = std::find(first, first + presentation.assignedActorCount, under->id) !=
 			first + presentation.assignedActorCount;
-		pointer.ring = own && under != merc ? CoopClientRing::Other : CoopClientRing::Chosen;
+		// A merc of the side who lies unconscious has a name and no ring (UIHandleOnMerc).
+		pointer.ring = under->team == merc->team && under->life < OKLIFE ? CoopClientRing::None
+			: own && under != merc ? CoopClientRing::Other : CoopClientRing::Chosen;
 	}
-	const bool otherLevel = !ViewOnMercLevel(presentation.snapshot);
 	pointer.noPoints = moves && (otherLevel || (turnBased && priced && (!answered.computed ||
 		answered.actionPoints <= 0 || answered.actionPoints > answered.availablePoints)));
-	pointer.path = here && !otherLevel && pointer.ring == CoopClientRing::None &&
-		(turnBased || (gGameSettings.fOptions[TOPTION_ALWAYS_SHOW_MOVEMENT_PATH] && !MercUnderWay(presentation, *merc)));
-	try { if (here) pointer.answer = *said; }
+	// Looking marks the tile the merc faces already (UIHandleLCOnTerrain).
+	pointer.path = here && (choice == Cursor::Look || (!otherLevel && !(moves && input.overFriend) &&
+		(turnBased || ((gGameSettings.fOptions[TOPTION_ALWAYS_SHOW_MOVEMENT_PATH] || _KeyDown(SHIFT)) &&
+			!MercUnderWay(presentation, *merc)))));
+	try { if (here) pointer.answer = said; }
 	catch (...) { pointer.path = false; }
 	pointer.actionLocked = melee && input.locked;
 	pointer.aimed = choice == Cursor::Target && input.locked && !(input.aim == 0 && input.has(CoopSession::CoopPointerTooDear));

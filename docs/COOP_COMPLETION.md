@@ -14872,3 +14872,26 @@ the one they selected. Not there yet: the light of a flash of lightning, and sto
 picture for reading the hint.
 
 Test: `coop_atmosphere`, and the songs in `platform_legacy`.
+
+### People, rings, the way there and the mouse in a battle
+
+What stands around people and under the mouse is stock's own drawing now, on the client's stand-ins: names, bars, role
+pictures and squads, the rings, the footprints of the way there, the marks on the tile, and every cursor of the battlefield
+with its number. The client asks the server one question at a time about the tile or person under the mouse
+(`CoopTacticalPreviewKind::Pointer` beside the move, the shot and first aid); the price comes back in the preview, and the
+way there with what is in it in the book's chapter `BattleView`. The same chapter tells what the snapshot leaves out of
+people: assignment, disguise, drink, gear a body shows, roles, and which merc sees whom.
+
+The rules are in `CoopClientBattleCursor.h` (which cursor, which mark, where the number stands, what a right-click on a
+locked shot does) and read by `coop_battle_view_tests`; `CoopClientBattleView.cpp` puts the marks into the world for one
+picture and takes them out again. While a question is asked again, or its answer is slow, the last answer to that same
+question stands; stock's hourglass shows only for a price nobody has yet.
+
+The server answers about what the side sees and nothing else. A price would tell how far away somebody is: an aimed shot
+or a locked blow at an enemy who was lost, a blow at a tile where nobody visible stands and a hand over a tile without
+visible items get no number (`PreviewAimedFirearmAttack`, `PreviewMeleeAttack`, `AnswerDedicatedCoopPointer`).
+
+Not done: a passenger's name shows the squad instead of the vehicle, the marks of a move for the whole squad, exchanging
+places, and the mouse picks people by the box of their picture instead of its pixels.
+
+Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.

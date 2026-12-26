@@ -461,6 +461,16 @@ namespace
 		return static_cast<INT16>(!aimed ? 0 : (blade ? REFINE_KNIFE_2 : REFINE_PUNCH_2) / 2);
 	}
 
+	// Somebody the attacker's side has lost, as the attacks themselves see it: no preview
+	// says anything about them, as even the price would tell how far away they are.
+	bool LostFromSight(const TacticalActor& attacker, const TacticalActor& person) noexcept
+	{
+		const SoldierID id = person.identity().id();
+		return person.roster().team() != attacker.roster().team() &&
+			attacker.awareness().opponentKnowledge()[id] != SEEN_CURRENTLY &&
+			gbPublicOpplist[attacker.roster().team()][id] != SEEN_CURRENTLY;
+	}
+
 	// Where no weapon can be raised or struck with, the attack would never end:
 	// someone who collapsed (out of breath, hurt) or swims in deep water, which
 	// stock's cursor refuses, and someone in an animation that may not be cut off.
@@ -6662,6 +6672,7 @@ bool PreviewAimedFirearmAttack(
 	TacticalActor* const aimed = atTile ? nullptr : ResolveLiveCommandActor(target);
 	if (!shooter || (!atTile && !aimed) || shooter->inventory().size() <= HANDPOS ||
 		shooter->attackSelection().hand() != HANDPOS) return true;
+	if (aimed && LostFromSight(*shooter, *aimed)) return true;
 	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
 	const INT32 grid = atTile ? details.tile : aimed->position().gridNo();
 	const INT8 level = atTile ? details.level : aimed->position().level();
@@ -6778,7 +6789,7 @@ bool PreviewMeleeAttack(
 	if (!privateRandom.active()) return false;
 	TacticalActor* const attacker = ResolveLiveCommandActor(actor);
 	TacticalActor* const victim = ResolveLiveCommandActor(target);
-	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS) return true;
+	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS || LostFromSight(*attacker, *victim)) return true;
 	const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
 	const UINT16 item = hand.exists() ? hand.usItem : NOTHING;
 	if (item >= MAXITEMS || (Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH)) return true;

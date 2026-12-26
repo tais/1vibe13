@@ -7030,6 +7030,8 @@ require_ordered_fragments(coop_battle_pages_source
   "pages.back().people.push_back(ReadPerson(*actor, id));"
   "ScopedReconstructionRandom privateRandom;"
   "switch (static_cast<CoopPointerAsk>(request.aim))"
+  "if (!PileInSight(*merc, grid) || !FindItemPickupAction(*merc, grid, from, points)) return;"
+  "if (!SomebodyInSight(*merc, grid) || TileIsOutOfBounds(StrikeGrid(*merc, grid, points))) return;"
   "ScopedReconstructionRandom privateRandom;"
   "if (privateRandom.active()) BuildPointer(answered, *merc, pointer);")
 
@@ -7106,6 +7108,7 @@ require_ordered_fragments(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "ScopedReconstructionRandom privateRandom;"
   "if (!privateRandom.active()) return false;"
+  "if (aimed && LostFromSight(*shooter, *aimed)) return true;"
   "OrderedFireControl control(*shooter, wanted, details.bodyPart);"
   "const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));"
   "shooter->targeting().level() = level;"
@@ -7114,7 +7117,9 @@ require_ordered_fragments(coop_preview_command_source
   "shooter->targeting().level() = previousLevel;"
   "shooter->attackSelection().weapon() = previousWeapon;"
   "PrepareAuthoritativeFireAtTileCommand(actor, grid, level, aimTime, prepared, ordered);"
-  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared, ordered, details.bodyPart);")
+  "preview.possible = PrepareAimedFirearmAttackCommand(actor, target, aimTime, prepared, ordered, details.bodyPart);"
+  "bool PreviewMeleeAttack("
+  "|| LostFromSight(*attacker, *victim)) return true;")
 extract_bounded_slice(coop_preview_command_source
   "bool PreviewAimedFirearmAttack("
   "std::uint64_t CaptureInventorySwapObjectState("
