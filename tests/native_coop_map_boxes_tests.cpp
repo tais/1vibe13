@@ -445,12 +445,12 @@ void TestGearOverASector(TacticalActor& ivan, TacticalActor& ice)
 	SetJa2TacticalWorldSector(9, 1, 0);
 	CHECK(Dismiss(over(2, 0), ivanId) == Outcome::Applied && PagesFor(over(2, 0)).gear().merc == ivanId, "somebody elsewhere is asked about in a battle too");
 	SetJa2TacticalWorldSector(5, 3, 0);
+	ivan.roster().inSector() = ice.roster().inSector() = TRUE;
+	ivan.roster().side() = ice.roster().side() = gbPlayerNum;
 	const std::uint32_t question = PagesFor(over(2, 4)).gear().question;
 	CHECK(question && !PagesFor(over(2, 0)).has(CoopMapBoxesPage::Gear) && Dismiss(over(2, 0), ivanId) == Outcome::Refused &&
 		AnswerGear(over(2, 0), question, Choice::Here, here) == Outcome::Refused && !DedicatedCoopMapDepartureWaits(), "nobody goes home out of a battle");
 	CHECK(Dismiss(over(1, 4), ivanId) == Outcome::Refused, "nor by another player's word");
-	ivan.roster().inSector() = ice.roster().inSector() = TRUE;
-	ivan.roster().side() = ice.roster().side() = gbPlayerNum;
 	SetDedicatedCoopSectorExitBusy(true);
 	CHECK(AnswerGear(over(2, 4), question, Choice::Here, here) == Outcome::NotNow, "nor while others are on the way out");
 	SetDedicatedCoopSectorExitBusy(false);
