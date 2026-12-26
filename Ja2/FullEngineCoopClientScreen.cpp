@@ -4702,7 +4702,6 @@ void AttachSquadOrders() noexcept
 	AttachCoopClientSquadOrders(words, hands);
 }
 
-// What the skills menu and the displays need to know of this screen (CoopClientSkills.h).
 // The grenade or bomb the mouse is about to place, for stock's display of the chance to
 // hit (CalculateWeapondata): the one in the merc's hand, or the one in their launcher.
 std::uint16_t ExplosiveAtMouse(const FullEngineCoopClientControllerView& view, const TacticalActorSnapshot& merc) noexcept
@@ -4729,6 +4728,7 @@ std::uint16_t ExplosiveAtMouse(const FullEngineCoopClientControllerView& view, c
 	});
 }
 
+// What the skills menu and the displays need to know of this screen (CoopClientSkills.h).
 CoopClientSkillView SkillView(const FullEngineCoopClientPresentationView& presentation,
 	const FullEngineCoopClientControllerView& view) noexcept
 {

@@ -2001,6 +2001,24 @@ void CollectShotTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLA
 	} ), tiles.end() );
 }
 
+INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof )
+{
+	const INT32 sFrom = pSoldier->position().gridNo();
+	// the next one towards the merc, until nobody unseen is there
+	INT32 sTile = sGridNo;
+	for ( INT32 i = 0; i < WORLD_COLS && !TileIsOutOfBounds( sTile ) && sTile != sFrom; ++i,
+		sTile = NewGridNo( sTile, DirectionInc( GetDirectionToGridNoFromGridNo( sTile, sFrom ) ) ) )
+	{
+		const SoldierID ubThere = WhoIsThere2( sTile, (INT8)fRoof );
+		const TacticalActor* pThere = ubThere == NOBODY ? NULL : GetJa2SoldierRepository().resolve( ubThere.i );
+		if ( !pThere || pThere->roster().team() == pSoldier->roster().team() ||
+			pSoldier->awareness().opponentKnowledge()[ubThere] == SEEN_CURRENTLY ||
+			gbPublicOpplist[pSoldier->roster().team()][ubThere] == SEEN_CURRENTLY )
+			return sTile;
+	}
+	return sFrom;
+}
+
 size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() )
 {
 	// the weapon was put away while this went on
@@ -2022,7 +2040,8 @@ size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vect
 		if ( !CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) )
 			continue;
 		pSoldier->targeting().level() = (INT8)tile.fRoof;
-		const UINT32 uiHitChance = CalcChanceToHitGun( pSoldier, tile.sGridNo, sAimTime, pSoldier->attackSelection().shotLocation() );
+		const UINT32 uiHitChance = CalcChanceToHitGun( pSoldier, ShotTileToAsk( pSoldier, tile.sGridNo, tile.fRoof ), sAimTime,
+			pSoldier->attackSelection().shotLocation() );
 		tile.bOverlayType = uiHitChance > 75 ? MAX_COVER : uiHitChance > 50 ? MED_COVER : uiHitChance > 25 ? MIN_COVER :
 			uiHitChance > 0 ? NO_COVER : INVALID_COVER;
 	}

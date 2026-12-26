@@ -7586,12 +7586,19 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "!under->hostileToPlayerTeam && under->team == 0;"
   "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
   "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
-  "if (robot && Controller.heldAmmunition(view))"
-  "(void)Submit(Controller.reloadRobot(view, hovered), view);"
+  "if (robot && Controller.heldAmmunition(view)) LoadRobot(presentation, view, hovered);"
   "else if (GiveRobotHeldItem(presentation, view, hovered)) {}"
   "PassHeldItem(view, hovered);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A magazine for the robot must go out once at the click, and once more only when the merc has come there on foot"
+  "void LoadRobot(const FullEngineCoopClientPresentationView& presentation,"
+  "Controller.reloadRobot(view, robot);"
+  "if (!Submit(order, view) || beside || target == nullptr) return;"
+  "RobotWalk.arm("
+  "if (!RobotWalk.update(seen, now)) return;"
+  "SubmitOnArrival(Controller.reloadRobotAgain(view, RobotLoading.order, RobotLoading.pocket), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must be given as one command to the clicked NPC"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
@@ -11116,6 +11123,15 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# The colours of the chance to hit go to a player: they must not point at somebody unseen.
+file(READ "${SOURCE_ROOT}/Tactical/DisplayCover.cpp" coop_shot_display_source)
+string(REPLACE "\r\n" "\n" coop_shot_display_source "${coop_shot_display_source}")
+require_ordered_fragments(coop_shot_display_source
+  "The co-op display of the chance to hit must ask another tile where somebody unseen stands"
+  "INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof )"
+  "pSoldier->awareness().opponentKnowledge()[ubThere] == SEEN_CURRENTLY ||"
+  "size_t CalculateShotsAtTiles("
+  "CalcChanceToHitGun( pSoldier, ShotTileToAsk( pSoldier, tile.sGridNo, tile.fRoof ), sAimTime,")
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)

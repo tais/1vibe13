@@ -126,6 +126,9 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 // The tiles and roofs the weapon in the merc's hand reaches in the direction they look, no
 // farther than sRange, and the chance to hit there with this much aiming (DRAW_MODE_WEAPONDATA).
 void CollectShotTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles );
+// The tile whose chance is shown at a tile: another one where somebody unseen stands, as
+// the chance would differ there and give them away.
+INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof );
 size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() );
 
 // One coloured tile on this machine's own map, and off again.

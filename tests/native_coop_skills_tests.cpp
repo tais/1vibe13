@@ -36,6 +36,7 @@
 #include "strategic.h"
 #include "strategicmap.h"
 #include "worlddef.h"
+#include "worldman.h"
 
 #include <Engine/Core/SimulationRandom.h>
 
@@ -343,6 +344,27 @@ int main()
 	ivan.inventory()[HANDPOS].initialize();
 	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "nor has one with empty hands");
 	ivan.targeting().level() = 0;
+	// Somebody the team does not see must not be found by a colour that is not like the
+	// others around it.
+	{
+		const INT32 before = Middle() + WORLD_COLS, there = before + WORLD_COLS, behind = there + WORLD_COLS;
+		STRUCTURE body{}, legs{};
+		body.fFlags = legs.fFlags = STRUCTURE_PERSON;
+		body.usStructureID = legs.usStructureID = fox.identity().id();
+		gpWorldLevelData[there].pStructureHead = &body;
+		gpWorldLevelData[behind].pStructureHead = &legs;
+		CHECK(WhoIsThere2(there, 0) == fox.identity().id() && ShotTileToAsk(&ivan, there, FALSE) == there, "a teammate is no secret");
+		fox.roster().team() = ENEMY_TEAM;
+		CHECK(ShotTileToAsk(&ivan, there, FALSE) == before && ShotTileToAsk(&ivan, behind, FALSE) == before,
+			"over an enemy nobody sees stands the chance before them");
+		CHECK(ShotTileToAsk(&ivan, there, TRUE) == there && ShotTileToAsk(&ivan, behind + WORLD_COLS, FALSE) == behind + WORLD_COLS,
+			"not on the roof above, nor beyond");
+		ivan.awareness().opponentKnowledge()[fox.identity().id()] = SEEN_CURRENTLY;
+		CHECK(ShotTileToAsk(&ivan, there, FALSE) == there, "over one the merc sees their own");
+		ivan.awareness().opponentKnowledge()[fox.identity().id()] = NOT_HEARD_OR_SEEN;
+		fox.roster().team() = OUR_TEAM;
+		gpWorldLevelData[there].pStructureHead = gpWorldLevelData[behind].pStructureHead = nullptr;
+	}
 	CHECK(show({}) == CoopBookOutcome::Applied, "off again");
 	pages.write(view);
 
