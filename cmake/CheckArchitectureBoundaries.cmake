@@ -6015,7 +6015,8 @@ require_ordered_fragments(coop_contract_source
   "merc->employment().lifeInsurance() = insurance;"
   "KeepDialogueQueueWords(queued);"
   "DedicatedCoopContractCode DismissDedicatedCoopMerc("
-  "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
+  "const bool inPlay = IsJa2TacticalWorldLoaded();"
+  "if (inPlay && !unasked) return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
   "merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;"
   "? WORLD_ROWS / 2 * WORLD_COLS + WORLD_COLS / 2 : last;"
@@ -6792,10 +6793,10 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_postponed_arrival_r
 require_ordered_fragments(coop_postponed_arrival_runtime
   "A postponed arrival must take both players back to the map and hold the clock"
   "(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0 ||"
-  "DedicatedCoopArrivalWaitsForMap()))"
+  "DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap()))"
   "[dedicated] a campaign decision needs the map; returning to the strategic map"
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
-  "DedicatedCoopArrivalWaitsForMap() ||")
+  "DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap() ||")
 extract_bounded_slice(coop_postponed_arrival_runtime "if (!impl_->campaignEntered) return;"
   "DialogueQueueSummary dialogue{};" coop_map_wait_settle_slice
   "Cannot bound the runtime's per-frame start after campaign entry")
@@ -11061,9 +11062,15 @@ require_ordered_fragments(coop_assignments_source
   "if (order.agreed != static_cast<std::uint32_t>(perHour) + 1)"
   "(void)RemoveCharacterFromSquads(&merc);"
   "CoopBookAnswer RunDedicatedCoopAssignOrder("
-  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (place == MenuPlace::None) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (place == MenuPlace::Sector && !MayAssignInDedicatedCoopSector(view, *merc, theirs)) return theirs;"
   "CarryOut(*merc, order);")
+require_ordered_fragments(coop_assignments_source
+  "Stock's assignment menu opens on the map and in a won sector, never in a battle or while a sector loads"
+  "MenuPlace PlaceOf(const CoopBookView& view) noexcept"
+  "if (!IsJa2TacticalWorldLoaded()) return view.strategic ? MenuPlace::Map : MenuPlace::None;"
+  "return view.tactical && view.securedSector ? MenuPlace::Sector : MenuPlace::None;")
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_box_capture_source)
 require_ordered_fragments(coop_box_capture_source
   "A box whose words belong to a player's order must not open on the server"
@@ -11100,7 +11107,13 @@ require_ordered_fragments(coop_map_boxes_server_code
   "The server must take one answer to a map box, from whoever may give it, and never let time run under a battle"
   "return DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();"
   "bool AskDedicatedCoopLeavingGear(TacticalActor* merc) noexcept"
-  "if (!Serving() || IsJa2TacticalWorldLoaded() || !merc) return false;"
+  "bool HoldDedicatedCoopDeparture(TacticalActor* merc) noexcept"
+  "if (!Serving() || !merc || !SectorNeeds(*merc)) return false;"
+  "void SettleDedicatedCoopDepartures() noexcept"
+  "|| Busy()) return;"
+  "if (IsJa2TacticalWorldLoaded() && (GetJa2PendingTacticalCombatActions() != 0 ||"
+  "return merc && !SectorNeeds(*merc);"
+  "DismissDedicatedCoopMerc(row.merc, row.gear, true);"
   "CoopBookAnswer AnswerDedicatedCoopUpdateBox("
   "if (state.updates.empty() || state.updates.front().box.number != number) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
   "if (!goOn || !state.updates.empty() || view.playerPaused || Busy()) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
@@ -11108,12 +11121,15 @@ require_ordered_fragments(coop_map_boxes_server_code
   "CoopBookAnswer AnswerDedicatedCoopLeavingGear("
   "if (Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "if (found == state.gear.end() || !AskedOf(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (!AskedHere(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "if (dropOff && place != now.dropOff) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (!view.strategic)"
+  "found->settled = true;"
   "state.gear.erase(found);"
   "DismissDedicatedCoopMerc(row.merc,")
 file(READ "${SOURCE_ROOT}/Strategic/Merc Contract.cpp" coop_map_boxes_contract_source)
 require_ordered_fragments(coop_map_boxes_contract_source
-  "A merc who leaves on the map must have their owner asked about the gear, in stock's own words"
+  "A merc who leaves must have their owner asked about the gear, in stock's own words"
   "if (AskDedicatedCoopLeavingGear(pSoldier))"
   "if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2 ) )")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_boxes_screen_source)

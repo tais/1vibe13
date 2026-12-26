@@ -86,9 +86,7 @@ bool RoomFor(TacticalActor& merc, UINT16 pose, INT32 grid)
 		!TileIsOutOfBounds(FindGridNoFromSweetSpotWithStructData(&merc, pose, grid, 5, &direction, FALSE));
 }
 
-// MakeSoldiersTacticalAnimationReflectAssignment for a merc who stands in the sector.
-// Stock works from the tile the merc arrived at and so moves them back to it; here they
-// begin where they are.
+// MakeSoldiersTacticalAnimationReflectAssignment, from where the merc is.
 void ShowAssignment(TacticalActor& merc)
 {
 	if (!merc.roster().inSector() || merc.vitals().health() < OKLIFE) return;
@@ -217,6 +215,19 @@ CoopBookAnswer RunDedicatedCoopPersonLook(const CoopSession::CoopBookView& view,
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 
+bool MayAssignInDedicatedCoopSector(const CoopSession::CoopBookView& view, TacticalActor& merc, CoopBookAnswer& refusal)
+{
+	if (view.controls(GetJa2TacticalEntityId(merc)) || !OK_CONTROLLABLE_MERC((&merc))) return true;
+	refusal = Refuse(L"%s belongs to another player.", merc);
+	return false;
+}
+
+void ShowDedicatedCoopSectorAssignment(TacticalActor& merc)
+{
+	(void)TacticalActorRouteExecution::stop(merc);
+	ShowAssignment(merc);
+}
+
 CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint8_t kind, std::uint8_t parameter)
 {
 	using Code = DedicatedCoopAssignmentCode;
@@ -230,10 +241,7 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::Applied:
 			// Whoever is no longer on the team (Unescort) keeps the pose they had.
 			if (kind != static_cast<std::uint8_t>(Kind::Unescort) && ResolveJa2TacticalEntity(id) == &merc)
-			{
-				(void)TacticalActorRouteExecution::stop(merc);
-				ShowAssignment(merc);
-			}
+				ShowDedicatedCoopSectorAssignment(merc);
 			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::Unchanged: return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::InvalidParameter:
@@ -259,7 +267,7 @@ CoopBookAnswer RunDedicatedCoopSectorAssign(const CoopSession::CoopBookView& vie
 	// Stock leaves the squads alone while a battle is on: the menu's own checks refuse
 	// nearly all of it then. In co-op the other player's fight goes on too.
 	if (!view.securedSector) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"Not while there may be enemies in this sector.");
-	// Whoever works on something is nobody's to command; any player may call them back.
-	if (!view.controls(assign.merc) && OK_CONTROLLABLE_MERC(merc)) return Refuse(L"%s belongs to another player.", *merc);
+	CoopBookAnswer theirs;
+	if (!MayAssignInDedicatedCoopSector(view, *merc, theirs)) return theirs;
 	return ApplyDedicatedCoopSectorAssignment(*merc, assign.kind, assign.parameter);
 }

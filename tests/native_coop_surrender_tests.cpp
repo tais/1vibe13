@@ -634,6 +634,64 @@ int TestAssignments()
 	CHECK(!question().number && told.size() == 1 && told[0].priority == MSG_INTERFACE, "a town that no longer trusts them: the players read why, once");
 	(void)question();
 	CHECK(told.size() == 1, "and it is not asked again");
+	ForgetDedicatedCoopAssignQuestions();
+	gTownLoyalty[OMERTA].ubRating = 50;
+
+	// In a won sector stock opens the same menu over whoever stands there.
+	const auto enlist = [&]
+	{
+		for (TacticalActor* const merc : {&teacher, &pupil})
+		{
+			(void)RemoveCharacterFromSquads(merc);
+			CHECK(AddCharacterToSquad(merc, FIRST_SQUAD) && merc->assignment().current() == FIRST_SQUAD, "back in the squad");
+		}
+	};
+	for (TacticalActor* const merc : {&teacher, &pupil})
+	{
+		merc->roster().inSector() = TRUE;
+		merc->position().gridNo() = NOWHERE;
+		merc->assignment().current() = NO_ASSIGNMENT;
+	}
+	enlist();
+	SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(41);
+	map.strategic = false; map.tactical = true; map.securedSector = 1;
+	map.mercs = {GetJa2TacticalEntityId(teacher)};
+	const auto here = menuOf(teacher);
+	CHECK(listed(here, ASSIGN_MENU_TRAIN) && listed(here, ASSIGN_MENU_FACILITY) && listed(here, ASSIGN_MENU_EXPLORATION) &&
+		boxOf(here, Box::Facility).lines.size() == 3, "stock's whole menu in the sector");
+	CHECK(order(teacher, Work::Exploration).outcome == Outcome::Applied && now(teacher) == EXPLORATION, "and it is obeyed");
+	enlist();
+	CHECK(order(teacher, Work::Doctor).outcome == Outcome::Applied && now(teacher) == DOCTOR, "a doctor at work where they stand");
+	const Answer notYours = order(pupil, Work::Exploration);
+	CHECK(notYours.outcome == Outcome::Refused && notYours.text.find(L"belongs to another player.") != std::wstring::npos &&
+		now(pupil) == FIRST_SQUAD, "the other player's merc stays with them");
+	pupil.assignment().current() = FORTIFICATION;
+	pupil.animationPlayback().state() = WKAEUP_FROM_SLEEP; // this fixture has no animations to change
+	CHECK(order(pupil, Work::Exploration).outcome == Outcome::Applied && now(pupil) == EXPLORATION, "whoever is at work anybody may send elsewhere");
+	pupil.roster().inSector() = FALSE;
+	CHECK(order(pupil, Work::Administration).outcome == Outcome::Stale && menuOf(pupil).boxes.empty() && !menuOf(teacher).boxes.empty(),
+		"only for somebody who stands in the sector");
+	pupil.roster().inSector() = TRUE;
+	enlist();
+	map.securedSector = 0;
+	CHECK(menuOf(teacher).boxes.empty() && order(teacher, Work::Exploration).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD,
+		"not while enemies may be about");
+	map.securedSector = 1;
+	finished();
+	enlist();
+	SetJa2TacticalWorldSector(10, 1, 0);
+	CHECK(!question().number, "militia elsewhere wait for the map");
+	SetJa2TacticalWorldSector(9, 1, 0);
+	asked = question();
+	SetJa2TacticalWorldSector(10, 1, 0);
+	CHECK(asked.number && reply(asked.number, 1).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD, "and so does a late YES");
+	SetJa2TacticalWorldSector(9, 1, 0);
+	sector.fMilitiaTrainingPaid = TRUE;
+	CHECK(reply(asked.number, 1).outcome == Outcome::Applied && now(teacher) == TRAIN_TOWN && now(pupil) == TRAIN_TOWN,
+		"in their own sector the trainers go on at once");
+	for (TacticalActor* const merc : {&teacher, &pupil}) merc->roster().inSector() = FALSE;
+	map.tactical = false; map.strategic = true; map.securedSector = 0; map.mercs.clear();
+	NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1);
 
 	ForgetDedicatedCoopAssignQuestions();
 	history.stop();

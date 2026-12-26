@@ -957,8 +957,8 @@ BOOLEAN BeginStrategicRemoveMerc( TacticalActor *pSoldier, BOOLEAN fAddRehireBut
 	if (gLeavingSoldier.valid())
 		return FALSE;
 
-	// Dedicated co-op, on the map: the merc's owner says where the gear goes, and the
-	// merc stays until then. Nothing waits for that.
+	// Dedicated co-op: the merc's owner says where the gear goes, and the merc stays
+	// until then. Nothing waits for that.
 	if (AskDedicatedCoopLeavingGear(pSoldier))
 		return TRUE;
 

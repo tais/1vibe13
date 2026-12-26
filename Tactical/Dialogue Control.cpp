@@ -72,6 +72,7 @@
 
 
 #include "Intro.h"
+#include "DedicatedCoopMapBoxes.h"
 #include "DedicatedServerOptions.h"
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
@@ -1408,7 +1409,7 @@ void HandleDialogue( )
 			pSoldier = FindSoldierByProfileID( QItem.ubCharacterNum, FALSE );
 
 			// if soldier valid...
-			if( pSoldier != NULL )
+			if( pSoldier != NULL && !HoldDedicatedCoopDeparture( pSoldier ) )
 			{
 				// .. remove the fired soldier again
 				StrategicRemoveMerc( pSoldier );

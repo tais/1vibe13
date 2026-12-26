@@ -28,7 +28,7 @@ enum class CoopClientBoxPlace : std::uint8_t
 	None,          // no box may show: they wait
 	Map,           // every box, over the map
 	MapInBattle,   // the map while an arrival waits: only the boxes that tell something
-	Tactical       // only the boxes that tell something, over the battlefield
+	Tactical       // the boxes that tell something and a leaving merc's gear, over the battlefield
 };
 struct CoopClientMapBoxTexts
 {
