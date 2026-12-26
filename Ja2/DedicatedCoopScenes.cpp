@@ -283,7 +283,6 @@ struct State
 	CoopLanding landing;
 	CoopPicture picture;
 	CoopBoxing boxing;
-	std::uint64_t boxingChanged = 0;
 };
 State& Stage()
 {
@@ -366,11 +365,12 @@ std::unique_ptr<FullEngineCoopClientPresentationMapPlan> ReadMap(const std::stri
 	return plan;
 }
 
-// The lamps LoadMapLights would switch on at this hour.
+// The daylight of this hour (not that of the desert the players may be in, which stock
+// makes brighter), and the lamps LoadMapLights would switch on.
 void LightScene(const FullEngineCoopClientPresentationMapPlan& plan, CoopScene& scene)
 {
 	static_assert(sizeof(LIGHT_SPRITE) == 24 && sizeof(SGPPaletteEntry) == 4, "a map's lamps are written as they were in 1999");
-	scene.light = (std::max<UINT8>)((std::min<UINT8>)(GetTimeOfDayAmbientLightLevel(), TacticalWorldLightingSnapshot::Darkest),
+	scene.light = (std::max<UINT8>)((std::min<UINT8>)(gubEnvLightValue, TacticalWorldLightingSnapshot::Darkest),
 		TacticalWorldLightingSnapshot::Brightest);
 	const auto& section = plan.section(FullEngineCoopClientPresentationMapSection::WorldLights);
 	if (!section.present || !section.validFor(plan.bytes().size())) return;
@@ -808,7 +808,9 @@ void NoteDedicatedCoopLanding(INT32 grid, UINT8 direction, const SoldierID* merc
 		for (INT32 i = 0; i < count && landing.mercs.size() < MaximumCoopLandingMercs; ++i)
 		{
 			const TacticalActor* const actor = GetJa2SoldierRepository().resolve(mercs[i].i);
-			if (actor && actor->roster().active()) landing.mercs.push_back(GetJa2TacticalEntityId(*actor));
+			if (!actor || !actor->roster().active()) continue;
+			// Without a number nobody could find them; the others still land.
+			if (const TacticalEntityId id = GetJa2TacticalEntityId(*actor); id.valid()) landing.mercs.push_back(id);
 		}
 		// The world they land in has just been loaded; the first page that shows it knows its number.
 		if (!landing.mercs.empty()) Stage().landing = std::move(landing);

@@ -14786,8 +14786,10 @@ and the victory that combat mode forgets is put back after it (`keepVictoryThrou
 **Not shown.** The mercs' weapons in the last scene. An air raid cannot happen in this version of the game, in single
 player neither: nothing schedules one.
 
-Tests: `coop_scenes_tests` (pages, scripts, the player of a scene, the helicopter's timetable), `native_coop_meanwhile_tests`
-(the interrogation without a prisoner), `native_coop_surrender_tests` (who is asked), `dedicated_coop_mission_bootstrap_tests`
+Tests: `coop_scenes_tests` (pages, scripts, the player of a scene, the helicopter's timetable), `native_coop_scenes_tests`
+(the server's side on stock's own rules: a scene seen by both, somebody who joins in the middle, a scene without files, the
+queen's question, the people who cheer and the last scene, a landing, the bell, the smile), `native_coop_meanwhile_tests` (the
+interrogation without a prisoner), `native_coop_surrender_tests` (who is asked), `dedicated_coop_mission_bootstrap_tests`
 (a match is no encounter). Not yet tried on the installed game.
 
 ## Stock's battle menus in a sector
