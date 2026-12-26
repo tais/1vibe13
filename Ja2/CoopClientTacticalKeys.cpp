@@ -13,7 +13,7 @@
 #include "english.h"
 #include "input.h"
 #include "message.h"
-#include "render dirty.h"
+#include "Render Dirty.h"
 #include "renderworld.h"
 #include "worldman.h"
 
