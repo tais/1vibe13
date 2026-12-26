@@ -27,13 +27,25 @@ using CoopSession::CoopItemPocket;
 using CoopSession::CoopMercItems;
 using CoopSession::CoopMercSheet;
 
+namespace
+{
+// Which page this was: another session of the server counts its pages from the start again.
+struct Seen
+{
+	std::uint64_t session = 0, revision = 0;
+	Seen() = default;
+	explicit Seen(const CoopBookPage* page) noexcept : session(page ? page->sessionEpoch : 0), revision(page ? page->revision : 0) {}
+	bool operator!=(const Seen& other) const noexcept { return session != other.session || revision != other.revision; }
+};
+}
+
 struct CoopClientMercRecords::Entry
 {
 	bool known = false;
 	CoopMercSheet sheet;
 	CoopMercItems items;
-	std::uint64_t sheetRevision = 0;
-	std::array<std::uint64_t, CoopSession::CoopItemPagesPerMerc> itemRevisions{};
+	Seen sheetSeen;
+	std::array<Seen, CoopSession::CoopItemPagesPerMerc> itemsSeen{};
 
 	// What is on the soldier now, or waits here for the next one.
 	bool dressed = false;
@@ -338,7 +350,7 @@ bool CoopClientMercRecords::take(Page page)
 		Entry& entry = state_->entries[place];
 		const CoopBookPage* const sheetPage = page(CoopBookChapter::MercSheets, static_cast<std::uint8_t>(place));
 		CoopMercSheet sheet;
-		if (sheetPage && (!entry.known || entry.sheetRevision != sheetPage->revision))
+		if (sheetPage && (!entry.known || entry.sheetSeen != Seen(sheetPage)))
 		{
 			// Bytes this client cannot read leave the merc as they were.
 			if (!ReadCoopMercSheet(sheetPage->bytes, sheet)) continue;
@@ -347,7 +359,7 @@ bool CoopClientMercRecords::take(Page page)
 				TakeOff(entry);
 				Forget(entry);
 			}
-			const bool first = !entry.known;
+			const bool first = !entry.known || entry.sheetSeen.session != sheetPage->sessionEpoch;
 			for (std::size_t i = 0; i < sheet.changed.size(); ++i)
 				if (entry.changedThere[i] != sheet.changed[i])
 				{
@@ -356,7 +368,7 @@ bool CoopClientMercRecords::take(Page page)
 					entry.changedHere[i] = first || !sheet.changed[i] ? 0 : (std::max)(GetJA2Clock(), static_cast<UINT32>(1));
 				}
 			entry.known = true;
-			entry.sheetRevision = sheetPage->revision;
+			entry.sheetSeen = Seen(sheetPage);
 			entry.sheet = std::move(sheet);
 			PutProfile(entry.sheet);
 			if (entry.dressed)
@@ -381,7 +393,7 @@ bool CoopClientMercRecords::take(Page page)
 		{
 			pages[part] = page(CoopBookChapter::MercItems,
 				static_cast<std::uint8_t>(place * CoopSession::CoopItemPagesPerMerc + part));
-			differs = differs || (pages[part] ? pages[part]->revision : 0) != entry.itemRevisions[part];
+			differs = differs || entry.itemsSeen[part] != Seen(pages[part]);
 		}
 		// The first page is always there; while it is under way the merc keeps the old things.
 		if (!differs || !pages[0]) continue;
@@ -389,7 +401,7 @@ bool CoopClientMercRecords::take(Page page)
 		bool good = true;
 		for (const CoopBookPage* const part : pages) good = good && (!part || ReadCoopMercItems(part->bytes, items));
 		if (!good || items.merc != entry.sheet.merc) continue;
-		for (unsigned part = 0; part < pages.size(); ++part) entry.itemRevisions[part] = pages[part] ? pages[part]->revision : 0;
+		for (unsigned part = 0; part < pages.size(); ++part) entry.itemsSeen[part] = Seen(pages[part]);
 		entry.items = std::move(items);
 		MakeItems(entry);
 		changed = true;

@@ -287,9 +287,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).
-- **The panel at the bottom looks wrong:** start the game with `JA2_COOP_OLD_PANELS=1` in front of the command to get
-  the plain panel of the earlier alphas, and please report it. The game also takes that one by itself when a picture of
-  the original panels is missing from the game files.
+- **There is no panel at the bottom:** a picture of the original panels is missing from the game files; the terminal says
+  so. Check that the game's own single player shows its panels with the same files.
 - **"This player is already in the game":** another game is running with the same co-op folder, or with a copy of it.
   Give every player a folder of their own.
 - **"Player key unavailable":** the file `client-player-key.bin` in your co-op folder is damaged or readable by others.

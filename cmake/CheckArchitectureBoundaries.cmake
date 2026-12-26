@@ -3527,14 +3527,8 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.h"
   dedicated_live_client_passive_ui_header_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
   dedicated_live_client_passive_ui_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp"
-  dedicated_live_client_passive_ui_roster_raster_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp"
-  dedicated_live_client_passive_ui_roster_text_plan_source)
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_presentation_passive_ui_tests.cpp"
   dedicated_live_client_passive_ui_test_source)
-file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests.cpp"
-  dedicated_live_client_passive_ui_roster_text_plan_test_source)
 file(READ "${SOURCE_ROOT}/Ja2/gamescreen.cpp"
   dedicated_live_gamescreen_source)
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_controller_tests.cpp"
@@ -3657,9 +3651,6 @@ strip_cxx_comments_and_literals(
 strip_cxx_comments_and_literals(
   dedicated_live_client_passive_ui_header_source
   dedicated_live_client_passive_ui_header_code)
-strip_cxx_comments_and_literals(
-  dedicated_live_client_passive_ui_roster_raster_source
-  dedicated_live_client_passive_ui_roster_raster_code)
 strip_cxx_comments_and_literals(dedicated_live_client_controller_test_source
   dedicated_live_client_controller_test_code)
 strip_cxx_comments_and_literals(dedicated_live_client_runtime_test_source
@@ -7731,9 +7722,9 @@ require_ordered_fragments(coop_stock_talk_screen_source
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_box_order_source)
 require_ordered_fragments(coop_box_order_source
   "Boxes that ask for an answer must be painted after the merc's panel, not under it"
+  "if (CoopClientStockPanelsShown() && !RenderCoopClientStockPanels())"
   "RenderFullEngineCoopClientCampaignStatus();"
-  "if (!inventoryUi_.render(inventory, inventoryLayout))"
-  "inventoryWasOpen_ = true;"
+  "RenderCoopClientStockPanelTips();"
   "RenderFullEngineCoopClientBoxes();"
   "return true;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMoneyBoxPanel.cpp" coop_money_box_panel_source)
@@ -12610,23 +12601,13 @@ require_ordered_fragments(coop_stock_look_screen_source
   "bool TalkCursorUp() noexcept"
   "TalkCursorActor != Controller.selectedActor() ||"
   "return member != nullptr && member->epc;"
+  "TalkCursor = answer.order == Order::Talk && !talk;"
   "if (event.usEvent == RIGHT_BUTTON_UP && TalkCursorUp())"
-  "else if (onPanel && inventoryClick.talk)"
-  "TalkCursor = !TalkCursorUp();"
   "else if (!onPanel && TalkCursorUp())"
   "if (!SayWhyNoOrder(view)) (void)TalkToTargetUnderMouse(view);"
   "if (TalkToTargetUnderMouse(view) || talkCursor) continue;"
   "if (key == ESC && TalkCursorUp())"
   "input.talkCursor = TalkCursorUp();")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventory.cpp" coop_talk_button_source)
-require_ordered_fragments(coop_talk_button_source
-  "The merc's panel must draw and answer stock's Talk button at stock's place"
-  "return !model.pickupOpen && !model.transferSource.valid();"
-  "const std::int32_t talkX = newInventory ? 58 : 155;"
-  "const std::int32_t talkY = newInventory ? 98 : 108;"
-  "result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&"
-  "INTERFACE\\\\inventory_buttons.sti"
-  "services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)")
 file(READ "${SOURCE_ROOT}/Tactical/Handle UI.cpp" coop_talk_native_source)
 require_ordered_fragments(coop_talk_native_source
   "A dedicated server has no talk cursor: an order to talk to somebody escorted must count as one"
@@ -12684,50 +12665,39 @@ require_ordered_fragments(coop_camera_scroll_source
   "bool ScrollFullEngineCoopClientPresentationCamera("
   "return Composition().adapter.scrollCamera(worldGeneration, deltaRow, deltaColumn);")
 
-# 10.3: the client's tactical view shows whose turn it is (from the
-# replicated turn and the player's own interrupt eligibility) and an end-turn
-# button that resolves, before roster or terrain, to the same EndTurn T sends.
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_turn_banner_source)
-require_ordered_fragments(coop_turn_banner_source
-  "The turn banner must be drawn, and name an interrupt, then another team, then a resolving phase, then the players' turn"
-  "const bool own = !model.stockPanels;"
-  "(own && !PrepareTurnBanner(model, layout, preparedBanner)) ||"
-  "RenderTurnBanner(preparedBanner,"
-  "FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner("
-  "if (!turn.turnBased) return banner;"
-  "if (turn.interruptPhase == TacticalInterruptPhase::Active)"
-  "banner.endTurnAvailable = mine && !turn.commandsBlocked;"
-  "if (turn.activeTeam != PlayerTeam)"
-  "banner.state = State::OtherTeamTurn;"
-  "if (turn.interruptPhase == TacticalInterruptPhase::Resolving)"
-  "banner.state = State::PlayerTurn;"
-  "banner.endTurnAvailable = !turn.commandsBlocked;"
-  "candidate.turn = BuildFullEngineCoopClientPassiveTurnBanner(")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.h" coop_turn_banner_header)
-require_ordered_fragments(coop_turn_banner_header
-  "The turn banner geometry must stay fixed and header-only, shared by drawing and clicks"
-  "inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerWidth = 340;"
-  "inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerHeight = 16;"
-  "inline constexpr std::int32_t FullEngineCoopClientPassiveTurnBannerButtonWidth = 96;"
-  "inline bool BuildFullEngineCoopClientPassiveTurnBannerGeometry("
-  "candidate.endTurn = {candidate.banner.right - FullEngineCoopClientPassiveTurnBannerButtonWidth,")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp" coop_turn_banner_resolver)
-require_ordered_fragments(coop_turn_banner_resolver
-  "The offered end-turn button must take a click before the roster, radar and terrain"
-  "if (!model.stockPanels && model.turn.endTurnAvailable &&"
-  "BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, banner)"
-  "candidate.kind = FullEngineCoopClientPresentationClickKind::EndTurn;"
-  "if (!model.stockPanels && HitTestFullEngineCoopClientPassiveRoster(")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_turn_banner_screen)
-require_ordered_fragments(coop_turn_banner_screen
-  "The end-turn button must submit the same EndTurn as stock's D key"
+# 10.3: stock's own button ends the turn, or passes an interrupt, as stock's D key does.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_end_turn_screen)
+require_ordered_fragments(coop_end_turn_screen
+  "Stock's end-turn button must submit the same EndTurn as stock's D key"
   "void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept"
   "(void)Submit(Controller.endTurn(view), view);"
   "case Order::EndTurn: EndTurnOrInterrupt(view); break;"
-  "if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)"
-  "EndTurnOrInterrupt(view);"
   "case 'd':"
   "EndTurnOrInterrupt(view);")
+
+# The hand-made panel, its roster, its turn banner and the switch back to them are gone:
+# stock's panels are the only ones. Nothing may bring them back.
+foreach(coop_handmade_panel_file IN ITEMS
+    "Ja2/CMakeLists.txt" "Ja2/CoopClientStockPanels.cpp"
+    "Ja2/FullEngineCoopClientScreen.cpp" "Ja2/FullEngineCoopClientPresentationRuntime.cpp"
+    "Ja2/FullEngineCoopClientPresentationPassiveUi.h" "Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
+    "Ja2/FullEngineCoopClientPresentationClickResolver.cpp" "Ja2/FullEngineCoopClientPresentationInput.h"
+    "Ja2/FullEngineCoopClientPresentationInventory.h" "Ja2/FullEngineCoopClientPresentationInventory.cpp"
+    "Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" "tests/full_engine_coop_installed_client.cpp")
+  file(READ "${SOURCE_ROOT}/${coop_handmade_panel_file}" coop_handmade_panel_source)
+  set(coop_handmade_panel_words "PassiveUiRoster" "PassiveRoster" "TurnBanner" "PanelAsset" "rosterFirstVisible"
+    "JA2_COOP_OLD_PANELS")
+  # Only the host names the pictures of stock's panels.
+  if(NOT coop_handmade_panel_file STREQUAL "Ja2/CoopClientStockPanels.cpp")
+    list(APPEND coop_handmade_panel_words "gold_front" "inventory_bottom_panel" "inventory_buttons" "bottom_bar")
+  endif()
+  foreach(coop_handmade_panel_word IN LISTS coop_handmade_panel_words)
+    string(FIND "${coop_handmade_panel_source}" "${coop_handmade_panel_word}" coop_handmade_panel_position)
+    if(NOT coop_handmade_panel_position EQUAL -1)
+      message(FATAL_ERROR "The hand-made co-op panel came back in ${coop_handmade_panel_file}: '${coop_handmade_panel_word}'")
+    endif()
+  endforeach()
+endforeach()
 
 # Stock's own team and merc panel, and stock's bar at the top, on the co-op client. One file
 # hosts them: it may draw them, pump their mouse and keep the clocks of their pictures, and
@@ -12794,7 +12764,6 @@ require_ordered_fragments(coop_stock_panels_source
   "else RenderTEAMPanel(fInterfacePanelDirty);"
   "HandleAutoFaces();"
   "SaveBackgroundRects();"
-  "std::getenv(\"JA2_COOP_OLD_PANELS\")"
   "try { RenderButtonsFastHelp(); }")
 foreach(coop_stock_panels_forbidden IN ITEMS
     "GetFullEngineCoopClientRuntime(" "sendIntent(" "requestCampaign" "SendCoopClientBookOrder(" "DequeueEvent("
@@ -16096,18 +16065,12 @@ extract_brace_bounded_slice(
   dedicated_live_client_presentation_click_resolver_slice
   "Cannot bound pure passive presentation click resolver")
 require_ordered_fragments(dedicated_live_client_presentation_click_resolver_slice
-  "Passive presentation click resolver lost roster/radar/world precedence or transactional publication"
-  "!ValidOwnedModel(model) || !ValidLayout(layout) || !viewport.valid()"
+  "Passive presentation click resolver lost radar/world precedence or transactional publication"
+  "model.worldGeneration == 0 || !model.dimensions.valid() || !ValidLayout(layout) || !viewport.valid()"
   "!radar.valid()"
   "radar.radarLeft != layout.radar.left"
   "radar.radarBottom != layout.radar.bottom"
   "FullEngineCoopClientPresentationClick candidate"
-  "HitTestFullEngineCoopClientPassiveRoster("
-  "model, layout.panel, screenX, screenY, actor"
-  "FullEngineCoopClientPresentationClickKind::RosterActor"
-  "candidate.actor = actor"
-  "output = candidate"
-  "return true"
   "std::int32_t grid = -1"
   "ResolveFullEngineCoopClientPresentationRadarGrid("
   "radar, model.dimensions, screenX, screenY, grid"
@@ -16152,17 +16115,12 @@ foreach(dedicated_live_client_presentation_click_resolver_forbidden IN ITEMS
   endif()
 endforeach()
 foreach(dedicated_live_client_presentation_click_resolver_test_contract IN ITEMS
-    "TestRosterWinsOverSimultaneouslyValidTerrain()"
-    "TestRosterPageRetainsExactAuthorityIdentity()"
     "TestTerrainClickReturnsAuthorityGrid()"
+    "TestTerrainClickKnowsTheGroundAndTheLevelInView()"
     "TestRadarPrecedenceAndExactGrid()"
     "TestOutsideCoordinatesPreserveOutput()"
     "TestMalformedInputsFailBeforeEitherHitPath()"
-    "TEAM roster identity wins when roster and tactical viewport overlap"
-    "visible slot zero resolves the exact second-page actor incarnation"
-    "a duplicate roster identity cannot fall through to terrain"
     "passive radar wins over overlapping terrain and returns an authority grid"
-    "an exact visible roster slot wins over overlapping radar and terrain"
     "an in-radar point outside the authority map is consumed instead of falling through to movement"
     "radar transform must match the exact drawn passive layout")
   string(FIND "${dedicated_live_client_presentation_click_resolver_test_source}"
@@ -17040,7 +16998,6 @@ require_ordered_fragments(
   dedicated_live_client_control_feedback_selection_refresh_slice
   "Passive UI selection refresh lost resulting selection and stale-control reset"
   "model_.selectedActor = found ? selectedActor : TacticalEntityId{}"
-  "model_.rosterFirstVisible = found"
   "ResetControlFeedback(model_)")
 extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
   "bool FullEngineCoopClientPresentationPassiveUi::updateAssignments(\n\tconst TacticalEntityId* assignedActors, std::size_t assignedActorCount,\n\tTacticalEntityId selectedActor) noexcept"
@@ -17049,9 +17006,9 @@ extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
 require_ordered_fragments(
   dedicated_live_client_control_feedback_assignment_refresh_slice
   "Passive UI assignment refresh lost transactional publication and stale-control reset"
-  "model_.roster = std::move(roster)"
+  "(haveTeam && marker->team != team))"
+  "for (auto& marker : model_.markers)"
   "model_.selectedActor = selectedActor"
-  "RosterWindowStart(model_.roster, selectedActor)"
   "ResetControlFeedback(model_)"
   "return true")
 extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
@@ -17074,7 +17031,7 @@ require_ordered_fragments(dedicated_live_client_control_feedback_render_slice
 foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
     "TestOwnedDoorMarkerRefreshAndRemoval()"
     "the passive model owns every exact authority door identity and state"
-    "same-world refresh replaces a swapped door token/state and removes absent doors without reloading assets"
+    "same-world refresh replaces a swapped door token/state and removes absent doors"
     "exact adjacent door mode selects the matching authority marker and the door state"
     "a stale open-state identity cannot move or clear the selected door marker")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
@@ -17155,16 +17112,13 @@ foreach(dedicated_live_client_gamescreen_renderer_forbidden IN ITEMS
 endforeach()
 
 require_ordered_fragments(dedicated_live_client_passive_ui_source
-  "Passive native co-op UI lost exact snapshot/resource/render transaction"
+  "Passive native co-op UI lost exact snapshot/render transaction"
   "BuildFullEngineCoopClientPassiveUiModel("
+  "ValidAssignmentList(snapshot, assignedActors"
   "snapshot.actors()"
-  "candidate.availableActors.push_back(CopyRosterEntry(actor))"
-  "candidate.roster.push_back(*available)"
-  "candidate.rosterFirstVisible"
-  "services_.loadPanel("
-  "releaseHandles()"
+  "candidate.markers.push_back("
+  "return Result::ModelFailure"
   "model_ = std::move(candidate)"
-  "services_.blit(panelHandle_"
   "services_.renderOverlay(model_")
 # Slice 8, parts 4 and 5 (E3, E5): the control line and then the whole
 # status strip above the panel are gone. Stock has no such strip: the cursor
@@ -17180,58 +17134,18 @@ foreach(dedicated_live_client_status_strip_forbidden IN ITEMS
     message(FATAL_ERROR "The retired status strip came back: '${dedicated_live_client_status_strip_forbidden}'")
   endif()
 endforeach()
-foreach(dedicated_live_client_passive_ui_roster_contract IN ITEMS
-    "entry.displayNameUtf16 = actor.presentation.displayNameUtf16"
-    "entry.actionPoints = actor.actionPoints"
-    "entry.life = actor.life"
-    "entry.maximumLife = actor.maximumLife"
-    "entry.breath = actor.breath"
-    "entry.maximumBreath = actor.maximumBreath"
-    "entry.primaryHand = actor.loadout.primaryHand"
-    "entry.secondaryHand = actor.loadout.secondaryHand"
-    "CoopSession::MaximumCoopTacticalSnapshotActors"
-    "CoopSession::MaximumCoopTacticalAssignedActors"
-    "FullEngineCoopClientPassiveUiRosterMinimumPanelWidth"
-    "FullEngineCoopClientPassiveUiRosterMinimumPanelHeight"
-    "ResolveRosterGlyph("
-    "TryGetIndex("
-    "model_.roster = std::move(roster)"
-    "RosterWindowStart(model_.roster, selectedActor)")
-  string(FIND "${dedicated_live_client_passive_ui_source}"
-    "${dedicated_live_client_passive_ui_roster_contract}"
-    dedicated_live_client_passive_ui_roster_contract_position)
-  if(dedicated_live_client_passive_ui_roster_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive co-op roster lost owned authority field/window contract '${dedicated_live_client_passive_ui_roster_contract}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_passive_ui_layout_contract IN ITEMS
-    "layout.panel.right - layout.panel.left >= 1024"
-    "layout.radar.right > layout.panel.right")
-  string(FIND "${dedicated_live_client_passive_ui_source}"
-    "${dedicated_live_client_passive_ui_layout_contract}"
-    dedicated_live_client_passive_ui_layout_contract_position)
-  if(dedicated_live_client_passive_ui_layout_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive TEAM chrome lost native-layout selector '${dedicated_live_client_passive_ui_layout_contract}'")
-  endif()
-endforeach()
 foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
     "hostile pin eligibility is limited to authority-published snapshot membership"
-    "custom physical 1280x720 with an unshifted radar stays on 800-family chrome"
-    "window-adjusted 1280-family layout retains shifted 1024-family chrome"
-    "name, identity, stance, vitals, AP, and both hand records outlive the source snapshot by value"
-    "selection chooses the deterministic second six-slot roster window"
+    "every assigned merc has a marker, with the team, and one of them is selected"
     "a stale assigned incarnation is rejected transactionally"
-    "authority status and hand changes refresh without reloading stable panel assets"
-    "same-revision stale assignment refresh fails without partially changing roster or marker ownership"
+    "one player's mercs cannot be of two teams"
+    "same-revision stale assignment refresh fails without partially changing marker ownership"
     "a generic snapshot above the co-op 256-actor wire ceiling is rejected transactionally"
-    "local selection crossing actor one to seven exposes the deterministic second roster page"
-    "rejected assignment changes preserve selection and the visible roster page transactionally"
-    "a valid roster shrink returns selection to the first TEAM page without stale entries"
-    "undersized TEAM geometry is rejected before loading or committing resources"
-    "roster raster preserves the full exterior, row padding, and tail sentinels"
-    "invalid hand state fails during preflight before writing a pixel")
+    "over the merc panel"
+    "and only with the radar where that panel has it"
+    "a place off the screen is refused"
+    "a panel smaller than stock's smallest is rejected"
+    "what could not be drawn is told")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
     "${dedicated_live_client_passive_ui_test_contract}"
     dedicated_live_client_passive_ui_test_contract_position)
@@ -17240,66 +17154,19 @@ foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
       "Passive native UI regression lost '${dedicated_live_client_passive_ui_test_contract}'")
   endif()
 endforeach()
-require_ordered_fragments(dedicated_live_client_passive_ui_roster_raster_source
-  "Passive TEAM roster lost exact bounded six-slot raster"
-  "std::int32_t RatioExtent("
-  "void DrawVerticalMeter("
-  "void DrawPortrait("
-  "void DrawHand("
-  "BuildFullEngineCoopClientPassiveRosterSlotGeometry("
-  "RasterFullEngineCoopClientPassiveUiRoster("
-  "model.rosterFirstVisible"
-  "DrawPortrait(surface"
-  "DrawVerticalMeter(surface"
-  "DrawHand(surface"
-  "surface.border(geometry[slot].highlight")
-require_ordered_fragments(
-  dedicated_live_client_passive_ui_roster_text_plan_source
-  "Passive TEAM text plan lost bounded decode/format/layout transaction"
-  "bool DecodeName("
-  "bool FormatActionPoints("
-  "PositionFullEngineCoopClientPassiveRosterTextRun("
-  "BuildFullEngineCoopClientPassiveRosterTextPlan("
-  "model.roster.size() >"
-  "CoopSession::MaximumCoopTacticalAssignedActors"
-  "model.rosterFirstVisible %"
-  "BuildFullEngineCoopClientPassiveRosterSlotGeometry("
-  "FullEngineCoopClientPassiveRosterTextPlan candidate"
-  "planned.visibleSlot = slot"
-  "!DecodeName(entry.displayNameUtf16"
-  "!FormatActionPoints(entry.actionPoints"
-  "geometry[slot].name, 2, 2"
-  "geometry[slot].actionPoints, -2, 2"
-  "output = candidate")
-foreach(dedicated_live_client_passive_ui_roster_text_test_contract IN ITEMS
-    "the plan retains exact visible-slot and source-roster identities"
-    "AP centers in the stock 15-pixel box but has a 19-pixel three-digit clip"
-    "canonical surrogate pairs fall back once and every int16 AP formats safely"
-    "name origin retains legacy plus-one centering and bitmap-font height"
-    "three-digit AP starts one pixel left and remains stock top-aligned"
-    "a malformed surrogate pair fails without publishing a partial plan"
-    "a non-page-aligned roster window cannot publish ambiguous slot text")
-  string(FIND
-    "${dedicated_live_client_passive_ui_roster_text_plan_test_source}"
-    "${dedicated_live_client_passive_ui_roster_text_test_contract}"
-    dedicated_live_client_passive_ui_roster_text_test_contract_position)
-  if(dedicated_live_client_passive_ui_roster_text_test_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive TEAM text-plan regression lost '${dedicated_live_client_passive_ui_roster_text_test_contract}'")
-  endif()
-endforeach()
 extract_bounded_slice(dedicated_live_client_passive_ui_source
   "bool RenderOverlay("
   "FullEngineCoopClientPassiveUiServices DefaultServices() noexcept"
   dedicated_live_client_passive_ui_overlay_slice
-  "Cannot bound passive TEAM overlay preflight")
+  "Cannot bound passive overlay preflight")
 require_ordered_fragments(dedicated_live_client_passive_ui_overlay_slice
-  "Passive TEAM overlay lost font/text preflight before framebuffer mutation"
-  "PreparedRosterText preparedText"
-  "PrepareRosterText(model, layout.panel, preparedText)"
+  "Passive overlay lost font/text preflight before framebuffer mutation"
+  "!PrepareHoverLabel(model, layout, preparedHover)"
+  "!PrepareDamageNumbers(model, layout, preparedDamage)"
   "LockVideoSurface(FRAME_BUFFER"
-  "RasterFullEngineCoopClientPassiveUiRoster("
-  "RenderRosterText(preparedText")
+  "RenderHoverLabel(preparedHover"
+  "RenderDamageNumbers(preparedDamage"
+  "UnLockVideoSurface(FRAME_BUFFER)")
 foreach(dedicated_live_client_passive_ui_forbidden IN ITEMS
     "InitializeTEAMPanel("
     "RenderTEAMPanel("
@@ -17329,51 +17196,6 @@ foreach(dedicated_live_client_passive_ui_forbidden IN ITEMS
   if(NOT dedicated_live_client_passive_ui_forbidden_position EQUAL -1)
     message(FATAL_ERROR
       "Passive native co-op UI gained forbidden legacy dependency '${dedicated_live_client_passive_ui_forbidden}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_passive_ui_roster_forbidden IN ITEMS
-    "InitializeTEAMPanel("
-    "RenderTEAMPanel("
-    "RenderSoldierFace("
-    "InitFace("
-    "INVRenderItem("
-    "OBJECTTYPE"
-    "gTeamPanel"
-    "gMercProfiles"
-    "GetJa2SoldierRepository("
-    "SetFont("
-    "mprintf("
-    "Random("
-    "MSYS_")
-  string(FIND "${dedicated_live_client_passive_ui_roster_raster_source}"
-    "${dedicated_live_client_passive_ui_roster_forbidden}"
-    dedicated_live_client_passive_ui_roster_forbidden_position)
-  if(NOT dedicated_live_client_passive_ui_roster_forbidden_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive roster raster gained forbidden legacy dependency '${dedicated_live_client_passive_ui_roster_forbidden}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_passive_ui_roster_text_forbidden IN ITEMS
-    "InitializeTEAMPanel("
-    "RenderTEAMPanel("
-    "RenderSoldierFace("
-    "InitFace("
-    "INVRenderItem("
-    "OBJECTTYPE"
-    "gTeamPanel"
-    "gMercProfiles"
-    "GetJa2SoldierRepository("
-    "SetFont("
-    "mprintf("
-    "GetIndex("
-    "Random("
-    "MSYS_")
-  string(FIND "${dedicated_live_client_passive_ui_roster_text_plan_source}"
-    "${dedicated_live_client_passive_ui_roster_text_forbidden}"
-    dedicated_live_client_passive_ui_roster_text_forbidden_position)
-  if(NOT dedicated_live_client_passive_ui_roster_text_forbidden_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive roster text plan gained forbidden legacy dependency '${dedicated_live_client_passive_ui_roster_text_forbidden}'")
   endif()
 endforeach()
 extract_bounded_slice(dedicated_live_gamescreen_source
@@ -19142,7 +18964,7 @@ foreach(dedicated_live_portrait_owner IN ITEMS
   endif()
 endforeach()
 require_ordered_fragments(dedicated_live_portrait_header_code
-  "Portrait ownership must remain bounded to one visible roster page"
+  "Portrait ownership must remain bounded to a handful of faces"
   "FullEngineCoopClientPortraitVisibleSlots = 6"
   "FullEngineCoopClientPortraitPathBytes = 40"
   "std::array<Entry, FullEngineCoopClientPortraitVisibleSlots> entries_{}"
@@ -19259,26 +19081,6 @@ require_ordered_fragments(dedicated_live_portrait_native_blit_slice
   "const ClipScope scopedClip(clip)"
   "BltVideoObjectEffectToSurface(FRAME_BUFFER, object, 0,"
   "- frame.sOffsetX" "- frame.sOffsetY" "VOBJECT_DRAW_SOURCE_TRANSPARENCY, &clip)")
-require_ordered_fragments(dedicated_live_client_passive_ui_code
-  "Passive roster lost snapshot-owned portrait identity"
-  "entry.portrait = actor.presentation.portrait"
-  "visible[slot] = {entry.actor, entry.portrait}"
-  "portraits_.synchronize(model_.worldGeneration, visible.data(), count)")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_code
-  "FullEngineCoopClientPresentationPassiveUi::render(\n\tconst FullEngineCoopClientPassiveUiProjection& projection) noexcept"
-  dedicated_live_portrait_ui_render_slice "Cannot bound passive roster portrait integration")
-require_ordered_fragments(dedicated_live_portrait_ui_render_slice
-  "Optional portraits must overlay an already painted neutral roster without failing tactical presentation"
-  "services_.renderOverlay(model_, layout_, projection,"
-  "slot < FullEngineCoopClientPassiveUiRosterVisibleSlots"
-  "BuildFullEngineCoopClientPassiveRosterSlotGeometry(layout_.panel, slot, geometry)"
-  "(void)portraits_.render(slot, geometry.face)" "Result::Success")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_code
-  "void FullEngineCoopClientPresentationPassiveUi::teardown() noexcept"
-  dedicated_live_portrait_ui_teardown_slice "Cannot bound passive roster portrait revocation")
-require_ordered_fragments(dedicated_live_portrait_ui_teardown_slice
-  "Passive UI teardown must revoke portrait handles and identities"
-  "portraits_.teardown()" "releaseHandles()" "model_ = {}")
 foreach(dedicated_live_portrait_test_contract IN ITEMS
     "TestPaths()" "TestFrames()" "TestOwnershipAndRevocation()"
     "TestFailuresAndSameActorFallback()"

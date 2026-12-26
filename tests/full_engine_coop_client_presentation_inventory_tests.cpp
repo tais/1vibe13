@@ -2,13 +2,8 @@
 
 #include <Multiplayer/CoopInventoryProtocol.h>
 
-#include <algorithm>
 #include <array>
 #include <cstdio>
-#include <cstring>
-#include <limits>
-#include <string>
-#include <vector>
 
 namespace
 {
@@ -16,7 +11,6 @@ using namespace CoopSession;
 using Model = FullEngineCoopClientPresentationInventoryModel;
 using Layout = FullEngineCoopClientPresentationInventoryLayout;
 using Rect = FullEngineCoopClientPassiveUiRect;
-using Paint = FullEngineCoopClientInventoryPaint;
 using Kind = FullEngineCoopClientInventorySlotKind;
 using StatusKind = FullEngineCoopClientInventoryStatusKind;
 constexpr auto NoSlot = FullEngineCoopClientInventoryNoSlot;
@@ -86,7 +80,7 @@ void TestModel()
 	Model model;
 	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(), owner, controls, model) &&
 		model.actor == owner.actor && model.inventoryRevision == 14 && model.worldGeneration == 12 &&
-		model.actorName[0] == 'B' && model.slotCount == 55 && model.selectedSourceSlot == 14 &&
+		model.slotCount == 55 && model.selectedSourceSlot == 14 &&
 		model.inspectedSlot == 14 &&
 		model.slots[6].kind == Kind::Empty && model.slots[14].kind == Kind::Ordinary &&
 		model.slots[25].kind == Kind::Unsupported && model.slots[25].firstCondition == -14,
@@ -196,8 +190,9 @@ void TestGeometryAndHits()
 				CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(screen, 768, width, newInventory, layout),
 					"native geometry covers each inventory and resolution family");
 				CHECK(layout.panel.left == (screen-width)/2 && layout.panel.bottom == 768 &&
-					layout.panel.top == (newInventory ? 568 : 628) && layout.covered.top == layout.panel.top-32,
-					"native chrome is bottom anchored with a fully consumed status strip");
+					layout.panel.top == (newInventory ? 568 : 628) && layout.covered.top == layout.panel.top &&
+					layout.covered.left == 0 && layout.covered.right == screen,
+					"stock's panel is at the bottom, and takes the clicks of its whole band and nothing above it");
 				const Model model = GoodModel(newInventory);
 				for (std::size_t index = 0; index < layout.slots.size(); ++index)
 				{
@@ -258,27 +253,6 @@ void TestGeometryAndHits()
 				CHECK(money.consumed && money.money && !money.body && money.slot == NoSlot && !body.money &&
 					!HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.money.right,layout.money.top).money,
 					"a click there is the button's and nothing else's");
-				// Stock's Talk button (SM_TALKB_X/Y, 21 by 21): the button's own click,
-				// off while an item hangs on the cursor and in the give and pickup modes.
-				const std::int32_t talkX = newInventory ? 58 : 155, talkY = newInventory ? 98 : 108;
-				CHECK(layout.talk.left == layout.panel.left + talkX && layout.talk.top == layout.panel.top + talkY &&
-					layout.talk.right == layout.talk.left + 21 && layout.talk.bottom == layout.talk.top + 21,
-					"the Talk button is stock's");
-				Model free = model;
-				free.selectedSourceSlot = NoSlot;
-				const auto talk = HitTestFullEngineCoopClientPresentationInventory(free,layout,layout.talk.left,layout.talk.top);
-				CHECK(talk.consumed && talk.talk && !talk.money && !talk.body && talk.slot == NoSlot && !money.talk && !body.talk &&
-					!HitTestFullEngineCoopClientPresentationInventory(free,layout,layout.talk.right,layout.talk.top).talk,
-					"a click there is the Talk button's and nothing else's");
-				Model holding = free;
-				holding.selectedSourceSlot = 14;
-				CHECK(!HitTestFullEngineCoopClientPresentationInventory(holding,layout,layout.talk.left,layout.talk.top).talk,
-					"stock's panel buttons are off while an item is held");
-				Model picking = free;
-				picking.pickupOpen = true;
-				picking.inspectedSlot = NoSlot;
-				CHECK(!HitTestFullEngineCoopClientPresentationInventory(picking,layout,layout.talk.left,layout.talk.top).talk,
-					"the pickup list has no Talk button");
 				Model invalid = model;
 				invalid.inventoryRevision = 0;
 				const auto inert = HitTestFullEngineCoopClientPresentationInventory(invalid,layout,
@@ -290,181 +264,26 @@ void TestGeometryAndHits()
 	Layout layout;
 	CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,true,layout) &&
 		SameRect(layout.slots[5], {124,426,185,448}) &&
-		SameRect(layout.slots[14], {433,396,481,416}) &&
-		std::strcmp(FullEngineCoopClientPresentationInventoryPanelAsset(layout),
-			"INTERFACE\\inventory_bottom_panel.STI") == 0, "640 hand/pocket match exact native chrome coordinates");
+		SameRect(layout.slots[14], {433,396,481,416}), "640 hand/pocket match exact native chrome coordinates");
 	const auto saved = layout.panel;
 	for (auto args : {std::array<int,3>{639,480,640}, {640,239,640}, {640,480,641}, {32768,480,640}})
 		CHECK(!BuildFullEngineCoopClientPresentationInventoryLayout(args[0],args[1],args[2],true,layout) &&
 			SameRect(layout.panel,saved), "bad screen/layout family preserves prior geometry");
-	CHECK(FullEngineCoopClientPresentationInventoryPanelAsset(Layout{}) == nullptr,
-		"unknown native layout never invents an asset path");
 }
 
-struct Fake
-{
-	unsigned buttonLoads=0, buttonReleases=0, buttons=0;
-	std::uint16_t buttonFrame=99;
-	Rect buttonAt{};
-	unsigned loads=0, releases=0, blits=0, items=0, unsupported=0, selected=0, inspected=0, destinations=0;
-	bool loadSucceeds=true, blitSucceeds=true, itemSucceeds=true, textSucceeds=true;
-	std::uint16_t lastFrame=99;
-	std::string path;
-	std::vector<std::string> texts;
-	std::vector<Rect> textRects;
-	static Fake& get(void* p) { return *static_cast<Fake*>(p); }
-	static bool load(const char* path,std::uint32_t& handle,void* p) noexcept
-	{
-		auto& f=get(p);
-		if (std::strcmp(path,"INTERFACE\\inventory_buttons.sti")==0) { ++f.buttonLoads; handle=43; return f.loadSucceeds; }
-		++f.loads; f.path=path; handle=42; return f.loadSucceeds;
-	}
-	static void release(std::uint32_t handle,void* p) noexcept
-	{
-		CHECK(handle==42 || handle==43,"only renderer-owned panel handle is released");
-		++(handle==43 ? get(p).buttonReleases : get(p).releases);
-	}
-	static bool blit(std::uint32_t handle,std::uint16_t frame,const Rect& at,void* p) noexcept
-	{ auto& f=get(p); if (handle==43) { ++f.buttons; f.buttonFrame=frame; f.buttonAt=at; return f.blitSucceeds; } CHECK(handle==42,"own panel used for blit"); ++f.blits; f.lastFrame=frame; return f.blitSucceeds; }
-	static bool fill(const Rect& rect,Paint,void*) noexcept { return rect.valid(); }
-	static bool border(const Rect& rect,Paint paint,void* p) noexcept
-	{ auto& f=get(p); if(paint==Paint::Unsupported)++f.unsupported; if(paint==Paint::Selected)++f.selected;
-		if(paint==Paint::Inspected)++f.inspected;
-		if(paint==Paint::Destination)++f.destinations; return rect.valid(); }
-	static bool text(const std::uint16_t* value,const Rect& rect,Paint,void* p) noexcept
-	{ auto& f=get(p); std::string s; for(std::size_t i=0;i<160 && value[i];++i)s+=char(value[i]);
-		f.texts.push_back(s); f.textRects.push_back(rect); return rect.valid() && f.textSucceeds; }
-	static bool item(std::uint16_t,const Rect& rect,void* p) noexcept
-	{ ++get(p).items; return rect.valid() && get(p).itemSucceeds; }
-	static bool name(std::uint16_t item,std::uint16_t* out,std::size_t size,void*) noexcept
-	{ const std::uint16_t name[]={'F','i','r','s','t',' ','A','i','d',' ','K','i','t',0};
-		const std::uint16_t complex[]={'C','o','m','p','l','e','x',' ','s','t','a','c','k',0};
-		const std::uint16_t armor[]={'A','r','m','o','r',0};
-		const std::uint16_t locksmith[]={'L','o','c','k','s','m','i','t','h',' ','K','i','t',0};
-		if(item==67)return CopyFullEngineCoopClientInventoryDisplayName(complex,std::size(complex),out,size);
-		if(item==77)return CopyFullEngineCoopClientInventoryDisplayName(armor,std::size(armor),out,size);
-		if(item==204)return CopyFullEngineCoopClientInventoryDisplayName(locksmith,std::size(locksmith),out,size);
-		return item==45 && CopyFullEngineCoopClientInventoryDisplayName(name,std::size(name),out,size); }
-	auto services() { return FullEngineCoopClientPresentationInventoryServices{
-		load,release,blit,fill,border,text,item,name,this}; }
-	bool saw(const char* text) const { return std::find(texts.begin(),texts.end(),text)!=texts.end(); }
-};
-void TestRenderingAndResources()
-{
-	Fake fake;
-	Layout layout;
-	CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1280,720,800,true,layout),"render layout");
-	{
-		FullEngineCoopClientPresentationInventory renderer(fake.services());
-		auto model=GoodModel();
-		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.blits==1 && fake.lastFrame==1 &&
-			fake.items==3 && fake.unsupported==1 && fake.selected==1 && fake.destinations==53 &&
-			fake.saw("First Aid Kit") && fake.saw("Slot 14  x1") && fake.saw("Off-hand"),
-			"stock chrome, item art, bounded name, unsupported markers and ordinary equipment/pocket swap targets are visible");
-		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.releases==0,
-			"same-family refresh borrows item art and reuses its owned chrome");
-		CHECK(fake.buttonLoads==1 && fake.buttons==2 && fake.buttonFrame==6 && SameRect(fake.buttonAt,layout.talk),
-			"stock's Talk button is drawn up, from stock's own picture");
-		model.talkCursor=true;
-		CHECK(renderer.render(model,layout) && fake.buttonFrame==16, "with its cursor up the button is pressed");
-		model=GoodModel(false);
-		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1280,720,800,false,layout) &&
-			renderer.render(model,layout) && fake.lastFrame==0 && fake.loads==1,
-			"authority old-inventory mode selects stock subimage without reading local game options");
-		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1280,720,1024,false,layout) &&
-			renderer.render(model,layout) && fake.loads==2 && fake.releases==1 &&
-			fake.path=="INTERFACE\\inventory_bottom_panel_1024x768.STI",
-			"native resolution-family change releases and reacquires exact chrome");
-		fake.itemSucceeds=false;
-		CHECK(renderer.render(model,layout) && fake.saw("#45"),
-			"missing native artwork uses a bounded item-number fallback, not cold campaign inventory");
-		model.actor={};
-		CHECK(!renderer.render(model,layout) && fake.releases==2,
-			"invalidated actor model releases panel resources and cannot render stale ownership");
-		renderer.teardown();
-		CHECK(fake.releases==2,"explicit teardown is idempotent");
-	}
-	CHECK(fake.releases==2,"destructor does not double-release revoked resources");
-	CHECK(fake.buttonLoads==2 && fake.buttonReleases==2,"the Talk button's picture goes with the panel's");
-	Fake unavailable;
-	unavailable.loadSucceeds=false;
-	{
-		FullEngineCoopClientPresentationInventory renderer(unavailable.services());
-		CHECK(renderer.render(GoodModel(false),layout) && unavailable.loads==1 && unavailable.blits==0 &&
-			unavailable.items==3 && unavailable.buttons==0 && unavailable.saw("Talk"), "missing chrome preserves usable native geometry with a plain bounded background");
-		CHECK(renderer.render(GoodModel(false),layout) && unavailable.loads==1,
-			"missing resource is not repeatedly loaded every frame");
-	}
-	CHECK(unavailable.releases==0,"unsuccessful loads never transfer a handle to renderer ownership");
-	Fake brokenBlit;
-	brokenBlit.blitSucceeds=false;
-	{
-		FullEngineCoopClientPresentationInventory renderer(brokenBlit.services());
-		CHECK(renderer.render(GoodModel(false),layout) && brokenBlit.releases==1,
-			"unusable chrome is released while copied contents still render without click-through");
-	}
-}
-
-void TestInspectedDetailsAreIndependentFromSource()
-{
-	for (const bool newInventory : {false,true})
-		for (const bool actions : {false,true})
-			for (const std::uint16_t slot : {std::uint16_t(0),std::uint16_t(25)})
-			{
-				Fake fake;
-				Layout layout;
-				CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,newInventory,layout),
-					"inspection uses bounded native old/new inventory geometry");
-				auto owner=Owner(newInventory);
-				owner.slots[0]={0,77,1,73,CoopInventorySlotSupport::OrdinarySwappable};
-				auto controls=Controls();
-				controls.inspectedSlot=slot;
-				controls.actionsEnabled=actions;
-				if(!actions)controls.selectedSourceSlot=NoSlot;
-				Model model;
-				CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),
-					"complex contents and ordinary equipment can be inspected independently of the live source");
-				FullEngineCoopClientPresentationInventory renderer(fake.services());
-				CHECK(renderer.render(model,layout) && fake.inspected==1 && fake.selected==unsigned(actions) &&
-					fake.saw(slot==0 ? "Armor" : "Complex stack") &&
-					fake.saw(slot==0 ? "Slot 0  x1" : "Slot 25  x3") &&
-					fake.saw("Reported status") && fake.saw(slot==0 ? "First 73" : "First -14") &&
-					fake.saw("Inspect only")==bool(slot==25) && !fake.saw("First Aid Kit"),
-					"inspected equipment is usable while complex items retain their explicit warning and separate source highlight");
-				if(!actions)CHECK(fake.destinations==0,
-					"read-only inspection cannot suggest enabled swap destinations");
-				fake.texts.clear();
-				model.inspectedSlot=NoSlot;
-				CHECK(renderer.render(model,layout) && !fake.saw("Armor") && !fake.saw("Complex stack") &&
-					!fake.saw("Inspect only"),
-					"cleared inspection redraws without retaining old item details");
-			}
-}
-
-// Stock's number on a stack, without what hangs on the item cursor.
-void TestStackNumbers()
+// How many of the selected stack hang on the item cursor.
+void TestHeldCount()
 {
 	auto owner = Owner();
 	owner.slots[14] = {14,45,9,99,CoopInventorySlotSupport::OrdinarySwappable};
-	owner.slots[15] = {15,45,12,99,CoopInventorySlotSupport::OrdinarySwappable};
 	auto controls = Controls();
 	controls.inspectedSlot = NoSlot;
-	Layout layout;
-	CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1024,768,1024,true,layout),"stock panel for stack numbers");
-	Fake fake;
-	FullEngineCoopClientPresentationInventory renderer(fake.services());
 	Model model;
-	controls.heldCount = 1;
-	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) && model.heldCount == 1 &&
-		renderer.render(model,layout) && fake.saw("8") && fake.saw("12") && !fake.saw("9"),
-		"the pocket shows how many are left in it while one is held");
-	for (const std::uint8_t whole : {std::uint8_t(0),std::uint8_t(9)})
+	for (const std::uint8_t held : {std::uint8_t(0),std::uint8_t(1),std::uint8_t(9)})
 	{
-		controls.heldCount = whole;
-		fake.texts.clear();
-		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) &&
-			renderer.render(model,layout) && !fake.saw("9") && !fake.saw("0") && fake.saw("12"),
-			"a stack held whole leaves no number behind");
+		controls.heldCount = held;
+		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) && model.heldCount == held,
+			"up to the whole stack can be held");
 	}
 	controls.heldCount = 10;
 	CHECK(!BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),
@@ -473,68 +292,6 @@ void TestStackNumbers()
 	controls.heldCount = 1;
 	CHECK(!BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),
 		"nothing held has no number");
-}
-
-void TestTypedMetricDetails()
-{
-	struct Metric
-	{
-		StatusKind kind;
-		std::int16_t first;
-		std::uint32_t total;
-		const char* label;
-		const char* firstLabel;
-		const char* totalLabel;
-	};
-	for (const bool newInventory : {false, true})
-		for (const std::uint16_t width : {640, 800, 1024})
-			for (const Metric metric : {
-				Metric{StatusKind::Unknown, -32768, 0, "Reported status", "First -32768", nullptr},
-				Metric{StatusKind::Condition, 100, 0, "Condition", "First 100%", nullptr},
-				Metric{StatusKind::AmmoRounds, -1, 16711425, "Ammo rounds", "First 65535", "Total 16711425"},
-				Metric{StatusKind::MedicalKitPoints, 100, 25500, "Medical points", "First 100", "Total 25500"},
-				Metric{StatusKind::ToolKitPoints, 100, 25500, "Tool points", "First 100", "Total 25500"},
-				Metric{StatusKind::Money, 100, 1234567, "Money", "$1234567", nullptr}})
-			{
-				Fake fake;
-				Layout layout;
-				CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1366,768,width,newInventory,layout),
-					"metric details use every supported stock inventory panel family");
-				auto model = GoodModel(newInventory);
-				model.inspectedSlot = newInventory ? 7 : 0;
-				// Exercise exact typed units on armour and on a worn vest.
-				model.slots[model.inspectedSlot] = {204,std::uint8_t(metric.kind == StatusKind::Money ? 1 : 255),metric.first,
-					Kind::Ordinary,metric.kind,metric.total};
-				FullEngineCoopClientPresentationInventory renderer(fake.services());
-				CHECK(renderer.render(model,layout) && fake.saw("Locksmith Kit") &&
-					fake.saw(metric.label) && fake.saw(metric.firstLabel) && !fake.saw("Inspect only") &&
-					(!metric.totalLabel || fake.saw(metric.totalLabel)),
-					"first-object values and exact stack totals keep their authority-declared units at numeric bounds");
-				for (const char* typedLabel : {"Reported status", "Condition", "Ammo rounds", "Medical points", "Tool points"})
-					CHECK(fake.saw(typedLabel) == (std::strcmp(metric.label,typedLabel) == 0),
-						"an item name never changes its authority-reported status kind or adds a medical claim");
-				std::size_t detailLines = 0;
-				for (std::size_t index = 0; index < fake.textRects.size(); ++index)
-				{
-					const auto& rect = fake.textRects[index];
-					if (rect.left != layout.detail.left || rect.right != layout.detail.right) continue;
-					++detailLines;
-					CHECK(rect.top >= layout.detail.top && rect.bottom <= layout.detail.bottom &&
-						fake.texts[index].size() <= 16,
-						"compact metric rows stay inside the narrow old/new detail column");
-					CHECK(rect.bottom <= layout.talk.top || rect.left >= layout.talk.right || rect.right <= layout.talk.left,
-						"no row runs through stock's Talk button");
-				}
-				CHECK(detailLines == (metric.totalLabel ? 4u : 3u) && !fake.saw("Click: inspect"),
-					"an inspected item takes the hints' rows, and its totals all show");
-				model.inspectedSlot = NoSlot;
-				fake.texts.clear();
-				CHECK(renderer.render(model,layout) && fake.saw("Click: inspect") && fake.saw("!: inspect only") &&
-					fake.saw("Feet: pick up"), "with nothing inspected the hints are back");
-				if (!metric.totalLabel)
-					for (const auto& text : fake.texts)
-						CHECK(text.rfind("Total ",0) != 0, "unknown and condition-only summaries invent no resource total");
-			}
 }
 
 void TestInvalidTypedMetricModels()
@@ -575,43 +332,19 @@ void TestInvalidTypedMetricModels()
 		// slot's metrics, not an invalid choice of an empty/complex source.
 		model.selectedSourceSlot = NoSlot;
 		model.inspectedSlot = NoSlot;
-		Fake fake;
-		FullEngineCoopClientPresentationInventory renderer(fake.services());
 		const auto hit = HitTestFullEngineCoopClientPresentationInventory(model,layout,
 			layout.slots[14].left,layout.slots[14].top);
-		CHECK(!renderer.render(model,layout) && fake.loads == 0 && fake.texts.empty() &&
-			hit.consumed && hit.slot == NoSlot,
-			"malformed copied metrics cannot draw misleading resource values or expose inventory operations");
+		CHECK(hit.consumed && hit.slot == NoSlot, "malformed copied metrics expose no inventory operations");
 	}
 }
 
-void TestBoundedNames()
-{
-	std::array<std::uint16_t,80> result{};
-	const std::uint16_t name[]={'K','i','t',0};
-	CHECK(CopyFullEngineCoopClientInventoryDisplayName(name,4,result.data(),result.size()) && result[0]=='K',
-		"bounded item metadata name copies without native inventory or formatting interpretation");
-	const auto saved=result;
-	for (const auto malformed : {std::array<std::uint16_t,4>{'a',10,0,0},
-		std::array<std::uint16_t,4>{0xd800,'a',0,0}, std::array<std::uint16_t,4>{'a','b','c','d'}})
-		CHECK(!CopyFullEngineCoopClientInventoryDisplayName(malformed.data(),malformed.size(),result.data(),result.size()) &&
-			result==saved,"controls, unrenderable surrogate and unterminated names preserve previous output");
-	std::array<std::uint16_t,3> shortName{};
-	CHECK(CopyFullEngineCoopClientInventoryDisplayName(name,4,shortName.data(),shortName.size()) &&
-		shortName[0]=='K' && shortName[1]=='i' && shortName[2]==0,"display truncation reserves the terminator");
-	CHECK(!CopyFullEngineCoopClientInventoryDisplayName(nullptr,4,result.data(),result.size()) &&
-		!CopyFullEngineCoopClientInventoryDisplayName(name,4,nullptr,80) &&
-		!CopyFullEngineCoopClientInventoryDisplayName(name,4,result.data(),0),"invalid text buffers fail closed");
-}
-
-void TestTransferRecipientModelAndRendering()
+void TestTransferRecipientModel()
 {
 	const auto initial = World();
 	auto source = initial.actors()[0];
 	source.id = {6,8};
 	source.grid = 99;
 	source.presentation.worldXQ8 = 99 * TacticalWorldCellSize * TacticalWorldCoordinateScale;
-	source.presentation.displayNameUtf16 = {'V','i','n','n','y',0};
 	TacticalWorldSnapshot world;
 	CHECK(TacticalWorldSnapshot::create(initial.epoch(),initial.dimensions(),initial.sector(),initial.turn(),
 		{source,initial.actors()[0]},world) == TacticalSnapshotCreateError::None,"two owned mercs for recipient presentation");
@@ -623,34 +356,9 @@ void TestTransferRecipientModelAndRendering()
 	Model model;
 	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(world,Owner(),controls,model) &&
 		model.actor == (TacticalEntityId{7,9}) && model.transferSource == source.id &&
-		model.transferSourceName == source.presentation.displayNameUtf16 && model.transferItem == 45 &&
+		model.transferItem == 45 &&
 		model.transferCount == 2 && model.selectedSourceSlot == NoSlot,
 		"recipient model shows recipient slots with separately copied source identity/item, not a fabricated cursor");
-	for (const bool newInventory : {false,true})
-	{
-		auto owner = Owner(newInventory);
-		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(world,owner,controls,model),"recipient inventory layout is authority selected");
-		Layout layout;
-		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,newInventory,layout),"small native recipient layout");
-		Fake fake;
-		FullEngineCoopClientPresentationInventory renderer(fake.services());
-		CHECK(renderer.render(model,layout) && fake.saw("Give: Vinny -> Bull | First Aid Kit x2") &&
-			fake.saw("Click an empty pocket, or the same item, to give | Space next merc | Esc cancel") &&
-			fake.saw("Held x2") && fake.saw("Empty or same") && fake.saw("Esc: cancel") &&
-			fake.selected == 0 && fake.inspected == 0,
-			"native panel clearly labels both mercs, how many are held, recipient controls and cancellation");
-		unsigned expectedDestinations = 0;
-		for (std::size_t i = 0; i < model.slotCount; ++i)
-			if (layout.slots[i].valid() && (i == 5 || i == 6 || i >= 14) && (model.slots[i].kind == Kind::Empty ||
-					(model.slots[i].kind == Kind::Ordinary && model.slots[i].item == controls.transferItem)))
-				++expectedDestinations;
-		CHECK(fake.destinations == expectedDestinations,
-			"only empty visible hands and pockets and stacks of the same item are highlighted, never an exchange target");
-		for (const auto& rectangle : fake.textRects)
-			CHECK(rectangle.left >= layout.covered.left && rectangle.right <= layout.covered.right &&
-				rectangle.top >= layout.covered.top && rectangle.bottom <= layout.covered.bottom,
-				"recipient text rectangles stay in native panel bounds even at 640 width and old inventory height");
-	}
 	for (unsigned invalid = 0; invalid < 6; ++invalid)
 	{
 		auto bad = controls;
@@ -688,36 +396,6 @@ FullEngineCoopClientPresentationInventoryControls GroundControls()
 	return controls;
 }
 
-// 11.11: stock's item cursor. A held pocket stack goes into a pocket by a
-// click or drops by a click beside the merc; the panel says so, every
-// supported pocket is a destination, and nothing asks for a confirmation.
-void TestHeldItemInstructionsFollowStocksItemCursor()
-{
-	for (const bool newInventory : {false,true})
-	{
-		auto owner = Owner(newInventory);
-		owner.slots[14] = {14,45,2,91,CoopInventorySlotSupport::OrdinarySwappable,
-			CoopInventoryStatusKind::MedicalKitPoints,146};
-		auto controls = Controls(); controls.inspectedSlot = NoSlot;
-		Model model;
-		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) &&
-			model.selectedSourceSlot == 14,"the held pocket stack is the selected source");
-		Layout layout;
-		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,newInventory,layout),
-			"minimum old/new native panel geometry");
-		Fake fake; FullEngineCoopClientPresentationInventory renderer(fake.services());
-		CHECK(renderer.render(model,layout) && fake.destinations > 0 &&
-			fake.saw("Pocket: place/fit | body: use | by merc: drop | NPC: give | Space: pass | again: back") &&
-			!fake.saw("Drop whole stack here? X confirm / Esc cancel"),
-			"a held object offers stock's placements and no drop confirmation");
-		controls.selectedSourceSlot = NoSlot;
-		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),"nothing is held");
-		Fake idle; FullEngineCoopClientPresentationInventory idleRenderer(idle.services());
-		CHECK(idleRenderer.render(model,layout) && idle.saw("`/Esc close | Click: hold one, Shift: all | Right-click: open, Shift on a gun: unload"),
-			"with nothing held the panel says how stock's item cursor starts");
-	}
-}
-
 void TestGroundPickupModelAndNativeGeometry()
 {
 	for (const bool newInventory : {false,true})
@@ -733,33 +411,12 @@ void TestGroundPickupModelAndNativeGeometry()
 			"pickup model copies exact native world-item ID, full-stack typed points and same-tile list position");
 		Layout layout;
 		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,newInventory,layout),"stock pickup panel geometry");
-		Fake fake;
-		FullEngineCoopClientPresentationInventory renderer(fake.services());
-		CHECK(renderer.render(model,layout) && fake.saw("Pickup: Bull | First Aid Kit x2") &&
-			fake.saw("Ground 1/2") && fake.saw("Whole stack x2") && fake.saw("Medical points") &&
-			fake.saw("First 99") && fake.saw("Total 180") && fake.saw("Visible, neutral") && fake.saw("Esc/P: cancel") &&
-			fake.saw("Click EMPTY pocket to pick up | Tab/[ / ] item | Esc/P cancel | This tile only"),
-			"native inventory panel identifies source ground stack, typed quantities, scope, browsing and cancellation");
-		unsigned expected = 0;
-		for (std::size_t slot = 14; slot < model.slotCount; ++slot)
-			if (layout.slots[slot].valid() && model.slots[slot].kind == Kind::Empty) ++expected;
-		CHECK(fake.destinations == expected && fake.selected == 0 && fake.inspected == 0,
-			"ground mode highlights only empty visible pockets, never hands, armor, or occupied items");
-		for (const auto& rect : fake.textRects)
-			CHECK(rect.left >= layout.covered.left && rect.right <= layout.covered.right &&
-				rect.top >= layout.covered.top && rect.bottom <= layout.covered.bottom,
-				"all pickup detail/control rectangles fit even the old140px panel at640width");
 		const auto hit = HitTestFullEngineCoopClientPresentationInventory(model,layout,layout.slots[16].left,layout.slots[16].top);
 		CHECK(hit.consumed && hit.slot == 16,"pickup preserves exact native destination hit geometry");
 		owner.groundItems[0].summary.resourceTotal = 150;
-		CHECK(model.groundItemSummary.resourceTotal == 180,"rendered ground summary holds no borrowed mutable item pointer");
+		CHECK(model.groundItemSummary.resourceTotal == 180,"the copied ground summary holds no borrowed mutable item pointer");
 		controls.actionsEnabled = false;
 		CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model),"busy ground state remains inspectable");
-		Fake busy;
-		FullEngineCoopClientPresentationInventory busyRenderer(busy.services());
-		CHECK(busyRenderer.render(model,layout) && busy.destinations == 0 && busy.saw("Total 150") &&
-			busy.saw("Ground inspection only | Tab/[ / ] item | Esc/P cancel | This tile only"),
-			"read-only pickup still shows actual items and metrics instead of claiming an empty tile");
 	}
 }
 
@@ -785,12 +442,6 @@ void TestGroundPickupEmptyTruncatedAndInvalidViews()
 	Model model;
 	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) && model.pickupOpen &&
 		!model.groundItem.valid() && model.groundItemCount == 0,"known same-tile empty list is an explicit inspectable model");
-	Layout layout;
-	CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(640,480,640,false,layout),"empty and capped pickup geometry");
-	Fake empty;
-	FullEngineCoopClientPresentationInventory emptyRenderer(empty.services());
-	CHECK(emptyRenderer.render(model,layout) && empty.destinations == 0 && empty.saw("Ground 0/0") &&
-		empty.saw("Pickup: Bull | No supported items on this tile"),"empty filtered list does not claim no nearby world loot");
 	for (std::uint16_t index = 0; index < 64; ++index)
 		owner.groundItems.push_back({{static_cast<std::uint32_t>(70000 + index),9},
 			{index,45,2,99,CoopInventorySlotSupport::OrdinarySwappable,CoopInventoryStatusKind::MedicalKitPoints,180}});
@@ -799,11 +450,6 @@ void TestGroundPickupEmptyTruncatedAndInvalidViews()
 	CHECK(BuildFullEngineCoopClientPresentationInventoryModel(World(),owner,controls,model) &&
 		model.groundItemIndex == 63 && model.groundItemCount == 64 && model.groundItemsTruncated,
 		"last item of a capped list remains selectable by exact authority ID");
-	Fake capped;
-	FullEngineCoopClientPresentationInventory cappedRenderer(capped.services());
-	CHECK(cappedRenderer.render(model,layout) && capped.saw("Ground 64/64+") && capped.saw("+ List capped: 64") &&
-		capped.saw("Total 180") && capped.saw("Esc/P: cancel"),
-		"capped pickup list explicitly marks undisplayed entries while typed details and cancel fit old panel bounds");
 	for (unsigned invalid = 0; invalid < 10; ++invalid)
 	{
 		auto badOwner = GroundOwner();
@@ -832,15 +478,10 @@ int main()
 	TestModel();
 	TestTypedMetricsAreCopied();
 	TestGeometryAndHits();
-	TestRenderingAndResources();
-	TestInspectedDetailsAreIndependentFromSource();
-	TestStackNumbers();
-	TestTypedMetricDetails();
+	TestHeldCount();
 	TestInvalidTypedMetricModels();
-	TestBoundedNames();
-	TestTransferRecipientModelAndRendering();
+	TestTransferRecipientModel();
 	TestGroundPickupModelAndNativeGeometry();
-	TestHeldItemInstructionsFollowStocksItemCursor();
 	TestGroundPickupShowsAPlainMiscItem();
 	TestGroundPickupEmptyTruncatedAndInvalidViews();
 	std::printf("passive inventory presentation: %s (%d failures)\n", failures ? "FAIL" : "PASS", failures);
