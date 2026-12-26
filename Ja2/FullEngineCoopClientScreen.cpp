@@ -11,6 +11,7 @@
 #include "CoopClientCountry.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientTacticalKeys.h"
 #include "CoopClientWorldUse.h"
 #include "CoopClientWorldUsePolicy.h"
 #include "CoopClientSpeech.h"
@@ -2984,6 +2985,12 @@ bool MercUnderWay(const FullEngineCoopClientPresentationView& presentation, cons
 // move of the selected merc to the tile under the mouse in the mode a click
 // would use. In real time there is no cost, only the way there, and none while
 // the merc walks (stock erases the path then).
+// Stock's Alt with the move cursor (GetPolledKeyboardInput): the merc goes backwards.
+bool WalksBackwards() noexcept
+{
+	return _KeyDown(ALT) != FALSE;
+}
+
 ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
 	ShotPreviewKey key;
@@ -2996,12 +3003,12 @@ ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView&
 	bool validMode = false;
 	const std::uint16_t mode = merc != nullptr ? MovementModeFor(*merc, validMode) : 0;
 	if (merc == nullptr || !validMode || grid < 0 || grid == merc->grid ||
-		mode > CoopSession::MaximumCoopTacticalPreviewAim ||
+		mode >= CoopSession::CoopMoveBackwards ||
 		(!TurnBasedCombat(presentation) && MercUnderWay(presentation, *merc)))
 		return key;
 	key.worldGeneration = presentation.state.worldGeneration;
 	key.shooter = merc->id;
-	key.aim = static_cast<std::uint8_t>(mode);
+	key.aim = static_cast<std::uint8_t>(mode | (WalksBackwards() ? CoopSession::CoopMoveBackwards : 0));
 	key.shooterPoints = merc->actionPoints;
 	key.targetGrid = grid;
 	key.targetState = merc->grid;
@@ -4985,6 +4992,26 @@ void AttachWorldUse() noexcept
 	AttachCoopClientWorldUse(words, hands);
 }
 
+// The keys that only change the picture (CoopClientTacticalKeys.h): the lines for off and on.
+void AttachTacticalKeys() noexcept
+{
+	CoopClientKeyWords words;
+	words.noEnemies = TacticalStr[NO_ENEMIES_IN_SIGHT_STR];
+	words.treeTops[0] = TacticalStr[REMOVING_TREETOPS_STR];
+	words.treeTops[1] = TacticalStr[SHOWING_TREETOPS_STR];
+	words.tooltips[0] = pMessageStrings[MSG_SOLDIER_TOOLTIPS_OFF];
+	words.tooltips[1] = pMessageStrings[MSG_SOLDIER_TOOLTIPS_ON];
+	words.tracking[0] = pMessageStrings[MSG_TRACKING_MODE_OFF];
+	words.tracking[1] = pMessageStrings[MSG_TRACKING_MODE_ON];
+	words.formation[0] = pMessageStrings[MSG_FORMATIONS_OFF];
+	words.formation[1] = pMessageStrings[MSG_FORMATIONS_ON];
+	words.wireFrames[0] = pMessageStrings[MSG_WIREFRAMES_REMOVED];
+	words.wireFrames[1] = pMessageStrings[MSG_WIREFRAMES_ADDED];
+	words.raisedCursor[0] = pMessageStrings[MSG_3DCURSOR_OFF];
+	words.raisedCursor[1] = pMessageStrings[MSG_3DCURSOR_ON];
+	AttachCoopClientTacticalKeys(words, [](const wchar_t* text) { ScreenFeedback(text, nullptr); });
+}
+
 // Esc ends a spoken line when it has nothing else to end; Backspace always does,
 // as in stock (Turn Based Input.cpp).
 bool EscapeEndsALine() noexcept
@@ -4997,6 +5024,25 @@ bool EscapeEndsALine() noexcept
 		!LookCursorUp() && !TalkCursorUp() && !HandCursorUp() && !BattleMenuOpen() && !AutoBandageRunning() && !HandOverInput.armed() &&
 		!CoopClientOverheadMapOpen() && !CoopClientSkillBoxUp() && !CoopClientMilitiaMenuUp() &&
 		!RetirementConfirmation.pending();
+}
+
+// Stock's other mouse buttons over the map mean keys of the same screen
+// (HandleMouseTBMButton, HandleMouseTBX1Button, HandleMouseTBX2Button).
+void ReadOtherMouseButtons(InputAtom& event, const FullEngineCoopClientPresentationView& presentation,
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	if ((event.usEvent != MIDDLE_BUTTON_UP && event.usEvent != X1_BUTTON_UP && event.usEvent != X2_BUTTON_UP) ||
+		!OverViewport(static_cast<std::int32_t>(gusMouseXPos), static_cast<std::int32_t>(gusMouseYPos)) ||
+		!SkillView(presentation, view).keys) return;
+	const bool alt = _KeyDown(ALT) != FALSE, shift = _KeyDown(SHIFT) != FALSE;
+	const auto means = [&event](UINT32 key, UINT16 state) {
+		event.usEvent = KEY_DOWN;
+		event.usParam = key;
+		event.usKeyState = state;
+	};
+	if (event.usEvent == MIDDLE_BUTTON_UP) means(alt ? 'b' : 'l', 0);
+	else if (event.usEvent == X1_BUTTON_UP) means(shift ? 'J' : alt ? 'j' : TAB, shift ? SHIFT_DOWN : 0);
+	else means(alt ? 'r' : 'z', ALT_DOWN);
 }
 
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
@@ -5012,6 +5058,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	// atom so an ignored mouse event can never pin keyboard commands behind it.
 	while (DequeueEvent(&event))
 	{
+		ReadOtherMouseButtons(event, presentation, view);
 		if (HandleCoopClientMapBoxInput(event))
 		{
 			RetirementConfirmation.cancel();
@@ -5050,7 +5097,10 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			continue;
 		}
 		// Stock's Shift+C is a display, so the skills come before the group's stances.
-		if (HandleCoopClientWorldUseInput(event, UseView(presentation, view)) || HandleCoopClientSkillInput(event, SkillView(presentation, view)) ||
+		if (HandleCoopClientWorldUseInput(event, UseView(presentation, view)) ||
+			HandleCoopClientTacticalKey(event, UseView(presentation, view), TurnBasedCombat(presentation) &&
+				presentation.snapshot->turn().activeTeam == OUR_TEAM) ||
+			HandleCoopClientSkillInput(event, SkillView(presentation, view)) ||
 			HandleCoopClientSquadInput(event, SquadView(presentation, view)) || HandleCoopClientSettingsKey(event))
 		{
 			RetirementConfirmation.cancel();
@@ -5548,9 +5598,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				continue;
 			}
 			if (HandleCoopClientSquadMove(event, click, SquadView(presentation, view))) continue;
-			const auto interaction =
+			auto interaction =
 				DispatchFullEngineCoopClientPresentationClick(
 					Controller, view, click);
+			if (auto* const walk = std::get_if<CoopSession::MoveTacticalIntent>(&interaction.intent.payload))
+				walk->reverse = WalksBackwards();
 			if (interaction.kind == FullEngineCoopClientPresentationInteractionKind::OtherLevel)
 				ScreenFeedback(TacticalStr[NO_PATH], nullptr);
 			// The click gave nothing: no order can go, no point is left for a step,
@@ -9637,7 +9689,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 			ExitConfirmArrows = false;
 		input.edgeArmed = edge.allowed && ExitConfirmArrows;
 	}
-	input.running = Controller.running() || CoopClientWholeSquadRuns();
+	input.running = (Controller.running() || CoopClientWholeSquadRuns()) && !WalksBackwards();
 	FullEngineCoopClientPresentationView presentation;
 	const bool shown = GetFullEngineCoopClientRuntime().presentationView(presentation);
 	// On a good line the answer is here before anybody could notice.
@@ -9720,7 +9772,7 @@ CoopClientGait GaitOf(const TacticalActorSnapshot& merc) noexcept
 	bool valid = false;
 	switch (MovementModeFor(merc, valid))
 	{
-		case Ja2RunningMovementMode: return CoopClientGait::Run;
+		case Ja2RunningMovementMode: return WalksBackwards() ? CoopClientGait::Walk : CoopClientGait::Run;
 		case Ja2CrouchedMovementMode: return CoopClientGait::Swat;
 		case Ja2ProneMovementMode: return CoopClientGait::Prone;
 		default: return CoopClientGait::Walk;
@@ -10258,6 +10310,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AttachSquadOrders();
 	AttachSkills();
 	AttachWorldUse();
+	AttachTacticalKeys();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	ServeCoopClientSpeech();
 	FollowCoopClientMapBoxes();
@@ -10725,6 +10778,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	ServeCoopClientSkills(&skill);
 	const CoopClientUseView use = UseView(presentation, view);
 	ServeCoopClientWorldUse(&use);
+	FollowCoopClientWalk(use);
 	OpenStealList(view);
 	const CoopClientSquadView squad = SquadView(presentation, view);
 	ServeCoopClientSquadOrders(&squad);

@@ -425,7 +425,7 @@ CoopBookAnswer Aid(TacticalActor& medic, TacticalActor& patient, std::uint8_t ch
 			return BeginAid(medic, patient);
 	}
 	bool asks = false;
-	switch (TacticalFirstAidClickRefusal(medic, patient, asks))
+	switch (TacticalFirstAidClickRefusal(medicId, patientId, asks))
 	{
 		case TacticalFirstAidRefusal::CannotTreat: return Refused(CoopUseReason::CannotTreat);
 		case TacticalFirstAidRefusal::NoMedicalSkill: return Refused(CoopUseReason::NoMedicalSkill);

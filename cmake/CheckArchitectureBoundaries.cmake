@@ -7246,7 +7246,7 @@ require_ordered_fragments(coop_move_preview_answer_source
   "if (identity.worldGeneration != request.worldGeneration)"
   "if (!shooterOwned)"
   "if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)"
-  "PreviewTacticalMove(request.shooter, request.destination, request.aim, move)")
+  "PreviewTacticalMove(request.shooter, request.destination, CoopSession::CoopMoveGait(request.aim), move)")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_move_preview_protocol_source)
 require_ordered_fragments(coop_move_preview_protocol_source
   "A move preview must name a tile and the empty target, a shot a target or a tile, never both"
@@ -7389,8 +7389,9 @@ require_ordered_fragments(coop_stock_door_screen_source
   "RefreshDoorArrival(presentation, view);"
   "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
+  "const bool person = !hand && ActorUnderMouse();"
   "const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);"
-  "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
+  "!person && Controller.doorReachable(view, doorTile))"
   "const bool walks = !atDoor || door.wallSwitch;"
   "PendingDoor.approach = walks;")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
@@ -7510,7 +7511,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (!Talkable(snapshot, merc, actor)) return false;"
   "return distance <= 16;"
   "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
-  "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};"
+  "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered), TalkCursorUp()) ? hovered : TacticalEntityId{};"
   "bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept"
   "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
   "TalkCursor = false;"
@@ -11110,6 +11111,43 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# Using the world (Multiplayer/CoopWorldUse.h): machines, pockets, jumps, the talk with an
+# enemy and a surgery. Each order is checked again, a question stands only while what it is
+# about holds, and stock's functions leave it on the page instead of opening their box.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopWorldUse.cpp" coop_world_use_server_source)
+strip_cxx_comments(coop_world_use_server_source coop_world_use_server_code)
+require_ordered_fragments(coop_world_use_server_code
+  "The server must check who uses the world, ask stock again, and drop a question once it is about nothing"
+  "bool PlayersMayAct(const CoopBookView& view) noexcept"
+  "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "bool Holds(const StealOffer& offer)"
+  "bool Holds(const ParleyOffer& offer)"
+  "void DropOldQuestions()"
+  "bool MayRob(TacticalActor& thief, const TacticalActor& victim)"
+  "if (&thief == &victim || !InSight(victim) || victim.position().level() != thief.position().level()) return false;"
+  "for (const StealOffer& offer : steals) if (view.controls(offer.question.thief)) questions.steals.push_back(offer.question);"
+  "for (const ParleyOffer& offer : parleys) if (view.controls(offer.question.merc)) questions.parleys.push_back(offer.question);"
+  "if (victim->roster().team() == gbPlayerNum && !view.controls(steal.person)) return Refused(CoopUseReason::Theirs);"
+  "if (found == steals.end() || !Holds(*found)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (found == parleys.end() || !Holds(*found)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);")
+if(coop_world_use_server_code MATCHES "DoMessageBox|HandleSurrenderOffer[(]|InitializeStealItemPickupMenu|SetPendingNewScreen")
+  message(FATAL_ERROR "Using the world must not open one of stock's boxes on the server")
+endif()
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorInteractions.cpp" coop_parley_stock_source)
+require_ordered_fragments(coop_parley_stock_source
+  "On the co-op server the talk with an enemy must leave its question to the player's own screen"
+  "if (HandItemAnswersComeWithTheOrder())"
+  "OfferDedicatedCoopParley(actor, target);"
+  "Message[STR_ABANDON_FIGHT],"
+  "HandleSurrenderOffer(&target);")
+file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_steal_stock_source)
+require_ordered_fragments(coop_steal_stock_source
+  "On the co-op server the thief's list must go to the player's own screen before stock freezes the game for it"
+  "UINT8 StealItems(TacticalActor* pSoldier,TacticalActor* pOpponent, UINT8* ubIndexRet)"
+  "if ( HandItemAnswersComeWithTheOrder() )"
+  "OfferDedicatedCoopStolenItems( *pSoldier, *pOpponent, pItemPool );"
+  "// Freeze guy!"
+  "InitializeStealItemPickupMenu(")
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)
@@ -22047,7 +22085,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_world_use native_coop_saves
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -22056,7 +22094,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_world_use_tests native_coop_saves_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)")
 
@@ -22613,7 +22651,7 @@ require_ordered_fragments(dedicated_live_door_controller_submit_slice
 foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.selectingDoor()"
     "Controller.cancelDoorSelection()"
-    "!ActorUnderMouse() && Controller.doorReachable(view, doorTile)"
+    "!person && Controller.doorReachable(view, doorTile)"
     "Controller.clickDoor(view, doorTile)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
     "Controller.submitDoorAction(view, action)")

@@ -7,6 +7,7 @@
 #include "GameSettings.h"
 #include "Grid Direction.h"
 #include "Handle Items.h"
+#include "Handle UI.h"
 #include "Interface.h"
 #include "Isometric Utils.h"
 #include "Item Types.h"
@@ -310,7 +311,11 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 					(merc.status().hasAny(SOLDIER_ROBOT) && !TacticalActorRobotics::canBeControlled(merc))))
 				AddFlag(pointer, true, CoopPointerCannotMove);
 			// No price means no way: do not look for it a second time.
-			else if (answered.computed) AddPath(pointer, merc, request.destination, request.aim);
+			else if (answered.computed)
+			{
+				const WalkBackwardsScope way((request.aim & CoopMoveBackwards) != 0);
+				AddPath(pointer, merc, request.destination, CoopMoveGait(request.aim));
+			}
 			return;
 		}
 		case CoopTacticalPreviewKind::FirstAid:

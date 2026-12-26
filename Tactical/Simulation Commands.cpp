@@ -6587,10 +6587,14 @@ bool PreviewTacticalDoorMenu(TacticalEntityId actor, std::int32_t doorGrid,
 	return true;
 }
 
-TacticalFirstAidRefusal TacticalFirstAidClickRefusal(TacticalActor& medic, const TacticalActor& patient,
+TacticalFirstAidRefusal TacticalFirstAidClickRefusal(TacticalEntityId medic, TacticalEntityId patient,
 	bool& surgery) noexcept
 {
-	return StockFirstAidClickRefusal(medic, patient, surgery);
+	surgery = false;
+	TacticalActor* const liveMedic = ResolveLiveCommandActor(medic);
+	const TacticalActor* const livePatient = ResolveLiveCommandActor(patient);
+	return liveMedic && livePatient ? StockFirstAidClickRefusal(*liveMedic, *livePatient, surgery)
+		: TacticalFirstAidRefusal::CannotTreat;
 }
 
 bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,

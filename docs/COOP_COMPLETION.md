@@ -14953,3 +14953,112 @@ Not done: a passenger's name shows the squad instead of the vehicle, the marks o
 places, and the mouse picks people by the box of their picture instead of its pixels.
 
 Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.
+
+## Using the world, and every key and click of a sector (2026-12-26)
+
+The chapter WorldUse of the shared book (`Multiplayer/CoopWorldUse.h`; server `Ja2/DedicatedCoopWorldUse.cpp`, client
+`Ja2/CoopClientWorldUse.cpp`) is what a merc does with the world that had no order yet. Page 0 has the places in the sector
+that can be used and what each merc knows of them, page 1 the questions open for this player's mercs, page 2 the people the
+X-ray device shows. The mouse asks for the price in the pointer preview (`CoopPointerAsk` 8 to 14), stock's functions do
+the work, and a refusal carries its reason as a number, which the client says in stock's words.
+
+No question holds the server up. Stock's functions `StealItems` and `startConversation` leave theirs on page 1 instead of
+opening a box; it stands until it is answered or until what it is about is over (somebody walked away, is down, the turn
+ended, another sector). When a player leaves, whoever gets the merc sees the open question. The first answer counts, and a
+late one is told as too late.
+
+| Stock | In co-op |
+|---|---|
+| Computers, file cabinets, taps, soda machines, games, wheels (`HandleHackCursor`) | the action cursor over it, grey for a merc who knows how, red otherwise; the walk there and the action |
+| Hand cursor with Ctrl: rob an enemy, or a merc of your own with "access other mercs' inventories" | the price, the walk, the struggle, and stock's list of what was found. Another player's merc is refused |
+| Hand cursor on an empty tile: feel for something hidden | yes; not on a tile with your own mine flag, which has its own question |
+| Jump over somebody who lies in the way, or with Shift+Alt over a gap or something low | the jump cursor, only where the server says it is possible |
+| Function menu (Ctrl+.) | canteens, clothes and disguise off, its test, better gear (your own mercs only), the militia's gear |
+| Talk with an enemy who can be captured | stock's four buttons: demand, give up, distract, recruit; in the ring "Abandon fight?" |
+| Prisoners | an enemy side that gives up is captured as in stock; handcuffs and fists on a prisoner were there already |
+| Surgery question on first aid, with or without a blood bag | asked before the medic goes; the bag is used up only once the medic can go |
+| First aid for militia, civilians and others | yes |
+| X-ray device | in the hand, used like stock's; the people show on the radar |
+| Range key (F) | stock's lines, only for the player who asks, and the tile's number, room and height |
+| Changing places by mouse with a bystander | stock's cursor in turn with the talk cursor, a second each |
+| Walking backwards | Alt with the move cursor, also in the price |
+| Esc with nobody walking | puts down what the merc drags, then the raised weapon |
+
+Already there before: switches with their question, booby traps, blue flags, bombs, timers and remotes, wire cutters, repair
+kit, jar, can, refuelling, camera, blood bag, splint, handcuffs, applying an item, the corpse box
+(`Tactical/HandItemUse.cpp`), breaking a window, dragging, turncoats (`Ja2/DedicatedCoopSkills.cpp`), J and Shift+J.
+
+### Every key and click
+
+From `Turn Based Input.cpp`, `Real Time Input.cpp` and `Handle UI.cpp`. "Panels", "gestures", "item box", "vehicles" and "exit"
+are slices of their own that were not joined when this was written.
+
+| Key or click | Stock | Co-op |
+|---|---|---|
+| Left click, double click, both buttons, rubber band | walk, run, act, squad walks, pick several | works |
+| Right click, held right button, Alt+right click | action cursor, movement menu, skills menu | works |
+| Ctrl+right click | vehicle menu | vehicles |
+| Alt or Ctrl held | walk backwards; hand cursor | works |
+| Shift held on a bystander | walk there instead of talking | no: click the tile beside them |
+| Wheel, Alt+wheel | previous or next merc; stance | works |
+| Middle button, Alt+middle | look; fire mode | works |
+| Fourth button, with Alt, with Shift | level in view; climb; through a window | works |
+| Fifth button, with Alt | stealth for all; reload | works |
+| ALTERNATE_MOUSE_COMMANDS in the ini | another set for wheel and buttons | no: off by default, every one of them has a key |
+| Arrows, `/`, Tab, Insert, Backspace, F12 | scroll, centre, roofs, overhead map, radar, messages | works |
+| Page Up, Page Down | climb, or stance | works |
+| Home | raised cursor | works |
+| Delete, End | line of sight, cover | works |
+| Esc | stop, close, put away | works |
+| Enter | next known enemy, in your turn | works |
+| Ctrl+Enter | unlock a stuck screen | no: the client's screen is never locked |
+| Space, Shift+Space, 1 to 0, F1 to F10 | choose a merc or a squad | Space works, the rest: panels |
+| Ctrl+Left, Ctrl+Right, Alt+Shift+T | order of the portraits | panels |
+| Pause | pause | works, for both players |
+| `` ` `` | the merc's panel | works |
+| Alt+`` ` ``, Alt+1 to 0 | gear templates and quick items | gestures |
+| `=` | group of all mercs | works |
+| `-`, `+` | time in a won sector | time stands or runs for both players on the map screen |
+| `,` `.` `q` | locked shot, sights | works |
+| Ctrl+`.` | function menu | works |
+| `\` | break the window ahead, or drag | works |
+| `*` with Ctrl, `$` with Ctrl | red item glow, item list of the sector | no: display helpers of the ini |
+| `$`, A, Alt+A | skills menu; bandage all | works |
+| Ctrl+A, Ctrl+B, Ctrl+Alt+A | building plan | works |
+| B, Alt+B | fire mode | works |
+| C, Alt+C, Ctrl+C, Shift+C | crouch, traps, cover menu, danger | works |
+| D, Ctrl+D | end the turn, turns now | works |
+| Shift+D | tooltips on and off | works |
+| E | next enemy the merc sees | works |
+| Shift+E, H, K, N, Q, Shift+B, F, M, S and A with their Ctrl and Alt forms | moving gear between hands, slings, backpacks, floor and pockets | gestures |
+| F | range, tile | works |
+| Alt+F | camera goes along | works, with the selected merc |
+| Ctrl+F | pictures a second | no: a cheat |
+| G | the mercs' lights | no: the light of the sector is the server's, the same for everybody |
+| Shift+G, Ctrl+Q | grenade launcher cursor, high angle | a burst uses the gun's cursor; the angle is a shared option |
+| Ctrl+Alt+G | formation | works |
+| Ctrl+Alt+I | item glow | works |
+| J, Shift+J, Alt+J | climb, window; hand over a merc (co-op's own) | works |
+| L, Ctrl+L, Alt+L | look; load | works |
+| Shift+L, O and P on an item, T with Shift, Y, k | flashlight, item changes | item box |
+| M | map | works once the sector is won; exit |
+| N | cycle the target under the mouse | no: the client picks who is in front |
+| O, H, Y | options, help, chat | works |
+| P, S, C, Alt+S | stances; save | works |
+| R, Alt+R, Shift+R, U | run, reload, reload all, unjam | works |
+| T | tree tops | works |
+| Ctrl+T | forced turns | works |
+| Shift+V, Alt+V, V | sight, traps, difficulty and settings (co-op's own) | works |
+| Ctrl+V, Ctrl+Shift menus of gear | gear menus | gestures |
+| W, Ctrl+Alt+W | turn; wire frames | works |
+| X, Ctrl+X, Alt+X | change places, sneak into turns, leave | works |
+| Z, Alt+Z | stealth | works |
+| Ctrl+Z | locks the mouse into the window | no: the system's own window |
+| Keys that ask for a cheat level or a test build | | never |
+
+Not done: the chance to hit in the cover menu's display; the skills Hide and Get Intel; cutters on a tripwire under a
+fence; the bayonet; stock's tile set line of F; places on roofs; the excerpts of a distracting talk, which stock shows by
+where the two stand on the screen.
+
+Tests: `coop_world_use` (the messages, stock's cursors, what the mouse may mean), `native_coop_world_use` (applied, refused,
+too late, a player who drops out with a question open, no box on the server), `full_engine_coop_client_cursor_policy`.

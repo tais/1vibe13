@@ -76,6 +76,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSkills.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopWorldUse.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientWorldUse.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientTacticalKeys.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSpeech.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSpeech.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopBattleMenus.cpp"

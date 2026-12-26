@@ -210,6 +210,17 @@ extern BOOLEAN		gfUIInDeadlock;
 extern BOOLEAN		gfUIMouseOnValidCatcher;
 extern SoldierID		gubUIValidCatcherID;
 extern BOOLEAN		gUIUseReverse;
+// A route looked for as with stock's Alt held (backwards), or without it.
+class WalkBackwardsScope
+{
+public:
+	explicit WalkBackwardsScope(bool backwards) noexcept : before(gUIUseReverse) { gUIUseReverse = backwards ? TRUE : FALSE; }
+	~WalkBackwardsScope() { gUIUseReverse = before; }
+	WalkBackwardsScope(const WalkBackwardsScope&) = delete;
+	WalkBackwardsScope& operator=(const WalkBackwardsScope&) = delete;
+private:
+	const BOOLEAN before;
+};
 
 
 extern BOOLEAN		gfUIHandleShowMoveGrid;

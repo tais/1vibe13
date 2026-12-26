@@ -226,6 +226,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Move | Click a tile. In a turn-based battle, click twice. |
 | Shoot, hit, throw, first aid | Point at an enemy, or right-click for the action cursor of the item in hand, then click |
 | Use a tool, a bomb, a can, handcuffs... | Take it in the hand, right-click for its cursor, then click the tile or the person. The merc walks there; a bomb's delay or frequency is asked first |
+| Use a computer, a tap or a machine | Empty the hand, right-click for the action cursor, then click it. A grey cursor means that the merc knows how |
+| Rob somebody, or feel for something hidden | Hold Ctrl and click the person or the tile. What the merc finds comes in a list |
+| Ask an enemy to give up, or talk to one | The Talk button on the merc's panel, then click the enemy. The game's menu asks what you want |
 | Take a head or clothes off a body | A knife in the hand, right-click for its cursor, then click the body |
 | Aim longer | Right-click while the cursor is on the target (turn-based) |
 | Next merc | Space, or the mouse wheel |
@@ -234,6 +237,13 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| Jump over somebody who lies in the way | Click the tile behind them; over a gap, hold Shift and Alt |
+| Walk backwards | Hold Alt and click the tile |
+| Change places with a bystander | Stand beside them; when the mouse shows the two arrows, click. X does it for mercs |
+| Canteens, clothes, disguise, better gear | Ctrl+. opens the menu |
+| How far it is, and the chance to hit | F with the mouse on it |
+| Look at the next enemy | E for those the merc sees, Enter in your turn for all you know |
+| Tree tops, tooltips, camera that goes along | T, Shift+D, Alt+F |
 | The menu of ways to move and act | Hold the right button on the ground for a moment |
 | Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
 | Give a merc other work | Hold the right button on them, in a sector you won |
@@ -258,7 +268,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
 | Break the window just ahead with a crowbar, or drag what is there | \\ |
 | Load the robot, or give it a part | In the inventory, take the item and click the robot |
-| Stop a merc | Esc |
+| Stop a merc, or put the weapon down | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |
 | Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |

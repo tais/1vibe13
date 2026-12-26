@@ -67,6 +67,10 @@ constexpr bool CoopTacticalPreviewNamesTile(CoopTacticalPreviewKind kind) noexce
 	return kind == CoopTacticalPreviewKind::Move || kind == CoopTacticalPreviewKind::DoorMenu ||
 		kind == CoopTacticalPreviewKind::HandItem || kind == CoopTacticalPreviewKind::Pointer;
 }
+// A move's `aim` is the way to go (WALKING, RUNNING, SWATTING, CRAWLING), and this bit with
+// it for a walk backwards.
+inline constexpr std::uint8_t CoopMoveBackwards = 32;
+constexpr std::uint8_t CoopMoveGait(std::uint8_t aim) noexcept { return static_cast<std::uint8_t>(aim & (CoopMoveBackwards - 1)); }
 enum class CoopPointerAsk : std::uint8_t
 {
 	Pickup = 1,      // the walk to a pile and the pickup

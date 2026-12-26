@@ -1,5 +1,6 @@
 #include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopBattleView.h"
+#include "Handle UI.h"
 #include "Simulation Commands.h"
 #include "TacticalWorldAdapter.h"
 
@@ -57,7 +58,8 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 	if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)
 	{
 		TacticalMovePreview move;
-		if (!PreviewTacticalMove(request.shooter, request.destination, request.aim, move) || !move.computed)
+		const WalkBackwardsScope way((request.aim & CoopSession::CoopMoveBackwards) != 0);
+		if (!PreviewTacticalMove(request.shooter, request.destination, CoopSession::CoopMoveGait(request.aim), move) || !move.computed)
 			return result;
 		result.outcome = move.possible ? Outcome::Ready : Outcome::Refused;
 		result.computed = true;
