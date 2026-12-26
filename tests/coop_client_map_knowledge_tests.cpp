@@ -219,8 +219,11 @@ void LandingZone()
 	CHECK(answer.note == Note::MovedAway && answer.from == drassen && answer.to == zone && !landing.choosing(), "and the players are told why");
 	record->sessionEpoch = 6; record->landingX = 1; record->landingY = 2;
 	CHECK(landing.observe(record.get()).note == Note::None, "another campaign's zone did not move");
+	CHECK(Landing::movable(record.get(), {1, 2}) && !Landing::movable(record.get(), drassen) && !Landing::movable(nullptr, {1, 2}) &&
+		!landing.choosing(), "where the bullseye lies, Skyrider may hang over it: the map asks first");
 	record->justStarted = true;
 	CHECK(!landing.click(record.get(), {1, 2}, true, true).taken, "before the first landing it stays");
+	CHECK(!Landing::movable(record.get(), {1, 2}), "and nobody is asked about it");
 	CoopBookAnswer refused;
 	refused.kind = CoopCampaignLandingOrder; refused.outcome = CoopBookOutcome::Refused;
 	refused.detail = static_cast<std::uint32_t>(CoopCampaignLandingRefusal::EnemyAirspace);

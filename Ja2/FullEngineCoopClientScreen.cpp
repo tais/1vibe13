@@ -5859,6 +5859,9 @@ const CoopClientVehicleWords& VehicleWords() noexcept
 	words.unchanged = pMapPlotStrings[2];
 	words.canceled = pMapPlotStrings[3];
 	words.shortened = pMapPlotStrings[4];
+	words.which = pHelicopterEtaStrings[STR_HELI_ETA_SELECT_SKYRIDER_OR_ARRIVALS];
+	words.skyrider = pHelicopterEtaStrings[STR_HELI_ETA_SKYRIDER];
+	words.arrivals = pHelicopterEtaStrings[STR_HELI_ETA_ARRIVALS];
 	words.money = &FormatMoney;
 	return words;
 }
@@ -7154,6 +7157,10 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	// A release over the map ends stock's map message and does nothing else
 	// (M1b), unless it puts the landing zone down.
 	if (overMap && EndMapNote() && !MapLanding.choosing()) return;
+	// The landing zone right under Skyrider: stock asks which of the two was meant.
+	if (overMap && event.usEvent != RIGHT_BUTTON_UP && !MapLanding.choosing() && !MapPlot.plotting() && MapPlotEnabled(runtime, *campaign) &&
+		MapFilters.on(FullEngineCoopClientMapFilter::Airspace) && FullEngineCoopClientMapLanding::movable(MapKnowledge, clicked) &&
+		AskCoopClientHelicopterOrLanding(clicked)) return;
 	// While Skyrider is plotted for, the map's clicks are his; with the airspace
 	// shown a click on his helicopter starts that.
 	if (overMap && !MapLanding.choosing() && MapPlotEnabled(runtime, *campaign) && ClickCoopClientHelicopter(clicked,
@@ -9865,6 +9872,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	ServeCoopClientVehicles(VehicleWords());
 	if (TakeCoopClientAirspaceWish() && MapShown && !MapFilters.on(FullEngineCoopClientMapFilter::Airspace))
 		PressMapFilter(FullEngineCoopClientMapFilter::Airspace);
+	if (TakeCoopClientLandingWish() && MapShown && MapKnowledge != nullptr)
+		(void)HandleMapLandingClick({MapKnowledge->landingX, MapKnowledge->landingY});
 	SeatCoopClientRiders(presentationReady && GetFullEngineCoopClientPresentationReadiness().ready() ? presentation.snapshot : nullptr);
 	ServeCoopClientSpeech();
 	FollowCoopClientMapBoxes();

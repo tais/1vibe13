@@ -134,6 +134,96 @@ void MoveBoxRefusals()
 	CHECK(box.going().betweenSectors && box.going().groups.size() == 1 && box.going().groups[0].slot == 11 && !box.going().parts, "it goes alone");
 }
 
+// The first squad's Ira, Dimitri and Vicki in the Hummer, and Fox under "Other".
+void MoveBoxCars()
+{
+	using Kind = Move::LineKind;
+	constexpr std::int16_t Hummer = 3;
+	const auto rider = [](std::uint16_t slot) {
+		Move::Person person = Merc(slot, -1, 20);
+		person.vehicle = Hummer;
+		return person;
+	};
+	const std::vector<Move::Person> people{Merc(1, 0, 10), rider(2), rider(3), Merc(4, -1, 12)};
+	const std::vector<Move::Vehicle> cars{{Hummer, true, {}}};
+	enum Lines : std::size_t { Title, Space, First, Ira, Car, Dimitri, Vicki, Other, Fox, Space2, Plot, Cancel, LineCount };
+	const Kind kinds[] = {Kind::Title, Kind::Blank, Kind::Squad, Kind::Merc, Kind::Vehicle, Kind::Rider, Kind::Rider,
+		Kind::OtherHeader, Kind::OtherMerc, Kind::Blank, Kind::Blank, Kind::Cancel};
+	Move box;
+	CHECK(box.open(A9, people, cars), "people and a car");
+	auto lines = box.lines();
+	bool same = lines.size() == LineCount;
+	for (std::size_t i = 0; same && i < LineCount; ++i) same = lines[i].kind == kinds[i] && !lines[i].marked;
+	CHECK(same && lines[Car].index == 0 && lines[Vicki].index == 2, "the cars stand between the squads and the others, and nobody goes yet");
+
+	CHECK(box.click(Car, 1000) == Move::Answer::Changed && box.goes(1) && box.goes(2) && !box.goes(0) && box.lines()[Car].marked,
+		"a car goes with everybody in it");
+	auto going = box.going();
+	CHECK(!going.parts && going.groups.size() == 1 && going.groups[0].slot == 20 && going.together.size() == 2, "and needs no parting");
+	CHECK(box.click(Dimitri, 2000) == Move::Answer::Changed && !box.goes(1) && box.lines()[Car].marked, "one gets out");
+	going = box.going();
+	CHECK(going.parts && going.split.vehicles.size() == 1 && going.split.vehicles[0] == Hummer && going.split.squads.empty() &&
+		going.split.going.size() == 1 && going.together.size() == 1 && going.leader.slot == 3, "so the server lets them out first");
+	CHECK(box.click(Vicki, 3000) == Move::Answer::Changed && !box.any() && !box.lines()[Car].marked, "without anybody the car stays");
+	CHECK(box.click(Vicki, 4000) == Move::Answer::Changed && box.goes(2) && !box.lines()[Car].marked, "who goes alone leaves the car behind, as in stock");
+	going = box.going();
+	CHECK(going.parts && going.split.vehicles.empty() && going.split.going.size() == 1, "and walks");
+
+	// A squad and a car do not go together: the first in the list leads.
+	CHECK(box.click(Vicki, 5000) == Move::Answer::Changed && box.click(Car, 6000) == Move::Answer::Changed &&
+		box.click(First, 7000) == Move::Answer::Changed, "the squad and the car");
+	going = box.going();
+	CHECK(going.leader.slot == 1 && going.together.size() == 1 && going.groups.size() == 1 && going.groups[0].slot == 10 &&
+		!going.parts, "only the leader's go");
+	CHECK(box.click(Dimitri, 8000) == Move::Answer::Changed, "but one of the riders is to stay");
+	going = box.going();
+	CHECK(going.parts && going.together.size() == 1 && going.split.going.size() == 2 && going.split.vehicles.size() == 1,
+		"then they part from the car all the same, as stock does before it looks who leads");
+
+	// Who cannot go.
+	auto stuck = people;
+	stuck[1].reason = 43;
+	(void)box.open(A9, stuck, cars);
+	CHECK(box.click(Car, 1000) == Move::Answer::Refused && box.whom().actor.slot == 2 && !box.goes(1) && box.goes(2) &&
+		box.lines()[Car].marked, "one who cannot stays behind; the car goes with the other");
+	stuck[2].reason = 42;
+	(void)box.open(A9, stuck, cars);
+	CHECK(box.click(Car, 1000) == Move::Answer::Refused && !box.any() && !box.lines()[Car].marked, "with nobody who can the car stays");
+	stuck = people;
+	stuck[1].maySend = stuck[2].maySend = false;
+	(void)box.open(A9, stuck, cars);
+	CHECK(box.click(Car, 1000) == Move::Answer::Refused && box.why() == Move::Why::NotYourSquad && !box.any(), "the other player's car stays");
+	auto hurt = cars;
+	hurt[0].helpless = rider(9);
+	hurt[0].helpless.reason = 33;
+	(void)box.open(A9, people, hurt);
+	CHECK(box.click(Car, 1000) == Move::Answer::Refused && box.whom().actor.slot == 9 && box.goes(1) && box.lines()[Car].marked,
+		"somebody unconscious aboard: stock says so, and the car can go");
+	CHECK(box.open(A9, {}, hurt) && box.lines().size() == 7 && box.click(2, 1000) == Move::Answer::Refused && !box.any(),
+		"a car with nobody but them has its line");
+
+	// The others are neither in a squad nor in a car.
+	(void)box.open(A9, people, cars);
+	CHECK(box.click(Other, 1000) == Move::Answer::Changed && box.goes(3) && !box.goes(1) && !box.goes(2), "the others are not the riders");
+	(void)box.click(Car, 2000);
+	auto walks = people;
+	walks[2].vehicle = -1; walks[2].squad = 1;
+	box.synchronize(walks, cars);
+	CHECK(box.goes(1) && !box.goes(2) && box.vehicles()[0].goes, "who got out is asked anew, the car still goes");
+	walks[1].vehicle = -1;
+	box.synchronize(walks, {});
+	CHECK(box.vehicles().empty() && !box.goes(1), "without riders it has no line");
+
+	// On the road nobody gets in or out, but the car takes another way.
+	auto road = people;
+	road[1].betweenSectors = road[2].betweenSectors = true;
+	(void)box.open(A9, road, cars);
+	CHECK(box.click(Vicki, 1000) == Move::Answer::Refused && box.why() == Move::Why::OnTheMove && box.click(Car, 2000) == Move::Answer::Changed,
+		"a car on the road");
+	going = box.going();
+	CHECK(going.betweenSectors && !going.parts && going.groups.size() == 1 && going.groups[0].slot == 20, "takes a way of its own");
+}
+
 void MoveBoxFollowsTheSector()
 {
 	Move box;
@@ -299,7 +389,7 @@ void MilitiaBoxFollowsTheTown()
 
 int main()
 {
-	MoveBoxLines(); MoveBoxChoices(); MoveBoxRefusals(); MoveBoxFollowsTheSector();
+	MoveBoxLines(); MoveBoxChoices(); MoveBoxRefusals(); MoveBoxCars(); MoveBoxFollowsTheSector();
 	MilitiaBoxOpens(); MilitiaBoxMoves(); MilitiaBoxAuto(); MilitiaBoxFollowsTheTown();
 	if (!failures) std::puts("Co-op map route box tests passed");
 	return failures ? 1 : 0;

@@ -4,6 +4,7 @@
 // is the car in a loaded sector. Each case runs in its own process.
 #include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopExitGrid.h"
+#include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopTravel.h"
 #include "DedicatedServerOptions.h"
 #include "Animation Control.h"
@@ -132,6 +133,109 @@ std::unique_ptr<CoopSession::CoopVehiclesPage> Page()
 	return page;
 }
 
+// The same map for the players: who may send the car, its way, and who gets out of it.
+CoopSession::CoopRoutesOnMap Routes(const CoopSession::CoopBookView& view)
+{
+	CoopSession::CoopRoutesOnMap map;
+	CoopSession::CoopBookPublisher book;
+	WriteDedicatedCoopRoutes(view, book);
+	book.flush({}, 1, [&](const std::uint8_t* data, std::size_t size) {
+		CoopSession::CoopBookPage page;
+		CHECK(CoopSession::DecodeCoopBookPage(data, size, page) && CoopSession::ReadCoopRoutes(page.bytes, map), "the routes can be read");
+		return true;
+	});
+	return map;
+}
+CoopSession::CoopBookAnswer Send(const CoopSession::CoopBookView& view, const CoopSession::CoopRouteOrder& route)
+{
+	CoopSession::CoopBookWriter out;
+	CoopSession::WriteCoopRouteOrder(route, out);
+	CoopSession::CoopBookOrder order;
+	order.kind = CoopSession::CoopRouteOrderKind; order.bytes = out.bytes();
+	return RunDedicatedCoopRouteOrder(view, order);
+}
+CoopSession::CoopBookAnswer Send(const CoopSession::CoopBookView& view, const CoopSession::CoopSquadSplitOrder& split)
+{
+	CoopSession::CoopBookWriter out;
+	CoopSession::WriteCoopSquadSplitOrder(split, out);
+	CoopSession::CoopBookOrder order;
+	order.kind = CoopSession::CoopSquadSplitOrderKind; order.bytes = out.bytes();
+	return RunDedicatedCoopSquadSplitOrder(view, order);
+}
+void CarOnTheMap(INT32 hummer, TacticalActor& body, TacticalActor& first, TacticalActor& second, TacticalActor& third)
+{
+	using CoopSession::CoopBookOutcome;
+	const auto one = GetJa2TacticalEntityId(first), two = GetJa2TacticalEntityId(second), three = GetJa2TacticalEntityId(third),
+		itself = GetJa2TacticalEntityId(body);
+	const auto car = GetJa2StrategicGroupId(pVehicleList[hummer].ubMovementGroup);
+	const auto viewOf = [&](std::uint8_t number) {
+		CoopSession::CoopBookView view;
+		view.strategic = true;
+		view.player[0] = number;
+		CoopSession::PeerIdentity a{}, b{};
+		a[0] = 1; b[0] = 2;
+		view.owners = {{one, a}, {two, b}, {three, b}};
+		return view;
+	};
+	// It drives from A9 to A10 with a merc of each player.
+	auto map = Routes(viewOf(1));
+	CHECK(map.squad(car) && map.squad(car)->mayOrder && map.squad(car)->onTheRoad && map.squad(car)->way.size() == 2 &&
+		map.squad(car)->way[0].sector == CoopSession::CoopRouteSector{9, 1} && map.squad(car)->way[1].sector == CoopSession::CoopRouteSector{10, 1},
+		"the car's way is on the page");
+	CHECK(map.merc(itself) && !map.merc(itself)->mayTake && map.merc(one)->mayTake && !map.merc(two)->mayTake, "and who may take whom out of it");
+	map = Routes(viewOf(3));
+	CHECK(map.squad(car) && !map.squad(car)->mayOrder, "the car itself is nobody's: a player with nobody in it does not send it");
+	CoopSession::CoopRouteOrder route;
+	route.groups = {car}; route.from = {9, 1}; route.onTheRoad = true;
+	auto answer = Send(viewOf(3), route);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && pVehicleList[hummer].fBetweenSectors, "nor calls it back");
+	// The fixture's script knows a second arrival only in A10.
+	SectorInfo[SECTOR(9, 1)].fSurfaceWasEverPlayerControlled = FALSE;
+	answer = Send(viewOf(2), route);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == CoopSession::CoopRouteEnded && !pVehicleList[hummer].fBetweenSectors &&
+		!first.deployment().isBetweenSectors() && !body.deployment().isBetweenSectors() && pVehicleList[hummer].sSectorX == 9 &&
+		body.deployment().sectorX() == 9 && !pVehicleList[hummer].pMercPath, "in the minute it left it stands there again, with everybody in it");
+	if (failures) return;
+	map = Routes(viewOf(1));
+	CHECK(map.squad(car) && !map.squad(car)->onTheRoad && map.squad(car)->way.size() == 1, "without a way");
+
+	// The second player's merc is to walk, the car goes: nobody but them says so.
+	CoopSession::CoopSquadSplitOrder split;
+	split.sector = {9, 1}; split.vehicles = {static_cast<std::uint8_t>(hummer)}; split.going = {one};
+	answer = Send(viewOf(1), split);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && second.assignment().current() == VEHICLE, "nobody puts the other player's merc out");
+	split.going = {three};
+	CHECK(Send(viewOf(2), split).outcome == CoopBookOutcome::Stale && third.assignment().current() == AnotherSquad, "no car goes without anybody in it");
+	split.going = {one};
+	answer = Send(viewOf(2), split);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && first.assignment().current() == VEHICLE && second.assignment().current() == AnotherSquad &&
+		GetNumberInVehicle(hummer) == 1 && second.deployment().groupId() != car.slot, "their own gets out, to the squad that stays");
+	split.vehicles.clear();
+	answer = Send(viewOf(1), split);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && first.assignment().current() < ON_DUTY && first.assignment().current() != AnotherSquad &&
+		!GetNumberInVehicle(hummer), "who goes on foot leaves the car standing");
+	if (failures) return;
+
+	// An empty car, then one without fuel.
+	map = Routes(viewOf(1));
+	CHECK(map.squad(car) && map.merc(itself) && map.merc(itself)->reason == 32, "stock says why an empty car does not go");
+	route.onTheRoad = false; route.stops = {{10, 1}};
+	answer = Send(viewOf(1), route);
+	CoopSession::CoopRouteRefusalSaid said;
+	CHECK(answer.outcome == CoopBookOutcome::Refused && CoopSession::ReadCoopRouteRefusal(answer.detail, said) && said.sentence == 32 &&
+		!pVehicleList[hummer].fBetweenSectors, "nor when somebody asks it to");
+	CHECK(BoardDedicatedCoopVehicle(one, static_cast<std::uint8_t>(hummer)) == CoopVehicleRefusal::None, "in again");
+	const INT16 fuel = body.vitals().breathReduction();
+	body.vitals().breathReduction() = 0;
+	answer = Send(viewOf(1), route);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && CoopSession::ReadCoopRouteRefusal(answer.detail, said) && said.sentence == 42 &&
+		!pVehicleList[hummer].fBetweenSectors, "without fuel it stays");
+	body.vitals().breathReduction() = fuel;
+	answer = Send(viewOf(1), route);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == CoopSession::CoopRouteSet && pVehicleList[hummer].fBetweenSectors &&
+		first.deployment().isBetweenSectors() && body.deployment().isBetweenSectors() && !second.deployment().isBetweenSectors(), "with fuel it drives off again");
+}
+
 // The bought Hummer in A9, with its own body, and two squads beside it.
 int OnTheRoad()
 {
@@ -212,6 +316,7 @@ int OnTheRoad()
 	}
 	CHECK(BoardDedicatedCoopVehicle(three, vehicle) == CoopVehicleRefusal::OutOfReach, "nobody jumps onto a moving car");
 	CHECK(BoardDedicatedCoopVehicle(one, vehicle) == CoopVehicleRefusal::MercUnavailable, "nor does anything on the road");
+	if (!failures) CarOnTheMap(hummer, body, first, second, third);
 	return 0;
 }
 

@@ -15,8 +15,10 @@
 // The shared book's chapter Routes: who can be sent over the strategic map, the ways
 // they have, and the militia of the towns.
 //
-// Page 0: the player's squads on foot with their whole remaining way, and every merc
-// who can be asked to go, with stock's reason why not. Page 1: the towns' militia.
+// Page 0: the team's squads on foot and its cars with their whole remaining way, and
+// everybody who can be asked to go, with stock's reason why not (a car itself too, for
+// one with nobody in it). Page 1: the towns' militia. Skyrider flies on orders of his own
+// (CoopVehicles.h).
 //
 // Orders: a new way for squads (an empty one ends it), mercs who part from their squad
 // before they go, and the militia of one town spread anew.
@@ -36,6 +38,7 @@ inline constexpr std::size_t MaximumCoopRouteMercs = 260;
 inline constexpr std::size_t MaximumCoopRoutePageSectors = 4096;
 inline constexpr std::size_t MaximumCoopRouteOrderSquads = 40;
 inline constexpr std::size_t MaximumCoopSplitMercs = 140;
+inline constexpr std::size_t MaximumCoopSplitVehicles = 32;
 inline constexpr std::size_t MaximumCoopMilitiaTowns = 32;
 inline constexpr std::size_t MaximumCoopTownSectors = 36;
 inline constexpr std::size_t CoopTownMilitiaRanks = 3;
@@ -153,6 +156,7 @@ struct CoopSquadSplitOrder
 {
 	CoopRouteSector sector;
 	std::vector<std::uint8_t> squads;      // the squads marked to go
+	std::vector<std::uint8_t> vehicles;    // and the vehicles, by their number
 	std::vector<TacticalEntityId> going;   // the mercs marked to go
 };
 
@@ -366,6 +370,8 @@ inline void WriteCoopSquadSplitOrder(const CoopSquadSplitOrder& value, CoopBookW
 	Sector(out, value.sector);
 	out.u16(static_cast<std::uint16_t>(value.squads.size()));
 	for (const std::uint8_t squad : value.squads) out.u8(squad);
+	out.u16(static_cast<std::uint16_t>(value.vehicles.size()));
+	for (const std::uint8_t vehicle : value.vehicles) out.u8(vehicle);
 	out.u16(static_cast<std::uint16_t>(value.going.size()));
 	for (const TacticalEntityId actor : value.going) Actor(out, actor);
 }
@@ -379,6 +385,9 @@ inline bool ReadCoopSquadSplitOrder(const std::vector<std::uint8_t>& bytes, Coop
 	const std::size_t squads = in.count(1);
 	if (squads > MaximumCoopRouteOrderSquads) return false;
 	for (std::size_t i = 0; i < squads; ++i) value.squads.push_back(in.u8());
+	const std::size_t vehicles = in.count(1);
+	if (vehicles > MaximumCoopSplitVehicles) return false;
+	for (std::size_t i = 0; i < vehicles; ++i) value.vehicles.push_back(in.u8());
 	const std::size_t going = in.count(6);
 	if (!going || going > MaximumCoopSplitMercs) return false;
 	for (std::size_t i = 0; i < going; ++i)

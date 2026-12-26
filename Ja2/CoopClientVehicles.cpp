@@ -156,11 +156,15 @@ std::wstring OwnWords;                  // why the helicopter does not fly, with
 std::uint32_t Answered = 0, Shown = 0;  // the question just answered, and the one on screen
 std::int32_t Pressed = -1;
 bool BoxWholeScreen = false;
+// Stock's box with two buttons of its own (CreateBullsEyeOrChopperSelectionPopup): no key answers it.
+bool Which = false, LandingWish = false;
 
 const CoopVehicleQuestion* Question() noexcept
 {
 	return PageKnown && Page.question.number && Page.question.number != Answered ? &Page.question : nullptr;
 }
+
+void StartPlot();
 
 std::wstring QuestionWords(const CoopVehicleQuestion& question)
 {
@@ -175,9 +179,16 @@ std::wstring QuestionWords(const CoopVehicleQuestion& question)
 	return text;
 }
 
-void AnswerBox(bool yes) noexcept
+void AnswerBox(bool yes)
 {
 	Pressed = -1;
+	if (!Shown && Which)
+	{
+		Which = false;
+		if (yes) StartPlot();
+		else LandingWish = true;
+		return;
+	}
 	if (!Shown)
 	{
 		OwnWords.clear();
@@ -295,6 +306,12 @@ void Take(const FullEngineCoopClientMapHelicopter::Answer& answer)
 	// He confirms the way himself, once the server has let him fly it.
 	if (!WriteCoopHelicopterFlight(answer.order, order) || !SendCoopClientBookOrder(CoopHelicopterFlyOrder, order))
 		Note(Words.unchanged);
+}
+
+// RequestGiveSkyriderNewDestination.
+void StartPlot()
+{
+	if (const CoopHelicopter* const heli = Helicopter()) Take(Plot.start(heli, Aboard(*heli)));
 }
 
 // Stock's arrows (TracePathRoute).
@@ -432,7 +449,7 @@ bool ClickCoopClientHelicopter(MapSector sector, bool right, bool airspace) noex
 			const std::uint64_t now = FullEngineCoopClientMessageClock();
 			if (LastStart && now < LastStart + 400) return true;
 			LastStart = now;
-			Take(Plot.start(heli, Aboard(*heli)));
+			StartPlot();
 			return true;
 		}
 		if (!right && !IsTheCursorAllowedToHighLightThisSector(sector.x, sector.y)) return true;
@@ -447,6 +464,19 @@ bool ClickCoopClientHelicopter(MapSector sector, bool right, bool airspace) noex
 	}
 }
 
+bool AskCoopClientHelicopterOrLanding(MapSector sector) noexcept
+{
+	const CoopHelicopter* const heli = Helicopter();
+	if (!heli || Plot.plotting() || !Words.which || CoopVehicleSector{sector.x, sector.y} != FullEngineCoopClientMapHelicopter::Over(*heli)) return false;
+	Which = true;
+	return true;
+}
+
+bool TakeCoopClientLandingWish() noexcept
+{
+	return std::exchange(LandingWish, false);
+}
+
 bool CoopClientHelicopterCarries(TacticalEntityId merc) noexcept
 {
 	const CoopHelicopter* const heli = Helicopter();
@@ -459,9 +489,7 @@ bool StartCoopClientHelicopterPlot(TacticalEntityId merc) noexcept
 	try
 	{
 		if (!CoopClientHelicopterCarries(merc)) return false;
-		const CoopHelicopter* const heli = Helicopter();
-		const CoopVehicle* const aboard = Page.carrying(merc);
-		Take(Plot.start(heli, aboard->aboard()));
+		StartPlot();
 		return true;
 	}
 	catch (...)
@@ -505,7 +533,10 @@ void RenderCoopClientVehicleBox(bool wholeScreen) noexcept
 		// A new question needs a press of its own.
 		if (Shown != (question ? question->number : 0)) Pressed = -1;
 		Shown = question ? question->number : 0;
-		const std::wstring words = question ? QuestionWords(*question) : OwnWords;
+		// It is about the map, and gone with it or with the helicopter.
+		if (wholeScreen || !Helicopter()) Which = false;
+		const bool which = !question && Which;
+		const std::wstring words = question ? QuestionWords(*question) : which ? std::wstring(Words.which) : OwnWords;
 		if (words.empty())
 		{
 			if (!Box.drawn().shown) return;
@@ -516,8 +547,8 @@ void RenderCoopClientVehicleBox(bool wholeScreen) noexcept
 		}
 		FullEngineCoopClientMapMessageView view;
 		view.text = words.c_str();
-		view.buttons = {question ? Words.yes : Words.ok, question ? Words.no : nullptr};
-		view.buttonCount = question ? 2 : 1;
+		view.buttons = {question ? Words.yes : which ? Words.skyrider : Words.ok, question ? Words.no : which ? Words.arrivals : nullptr};
+		view.buttonCount = question || which ? 2 : 1;
 		view.pressed = Pressed;
 		view.wholeScreen = wholeScreen;
 		Box.render(&view);
@@ -532,10 +563,12 @@ bool CoopClientVehicleBoxShown() noexcept
 }
 
 void AnswerCoopClientVehicleBox(const InputAtom& event) noexcept
+try
 {
 	if (!Box.drawn().shown) return;
 	if (event.usEvent == KEY_DOWN)
 	{
+		if (!Shown && Which) return;
 		const UINT32 key = event.usParam;
 		if (key == ENTER || (Shown ? key == 'y' : key == 'o')) AnswerBox(true);
 		else if (key == ESC || key == 'n') AnswerBox(false);
@@ -550,6 +583,7 @@ void AnswerCoopClientVehicleBox(const InputAtom& event) noexcept
 		if (button >= 0 && button == pressed) AnswerBox(button == 0);
 	}
 }
+catch (...) {}
 
 bool TakeCoopClientVehicleAnswer(const CoopBookAnswer& answer)
 {

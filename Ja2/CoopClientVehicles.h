@@ -33,6 +33,9 @@ struct CoopClientVehicleWords
 	const wchar_t* unchanged = nullptr;
 	const wchar_t* canceled = nullptr;
 	const wchar_t* shortened = nullptr;
+	const wchar_t* which = nullptr;           // the helicopter or the landing zone under it?
+	const wchar_t* skyrider = nullptr;
+	const wchar_t* arrivals = nullptr;
 	std::wstring (*money)(std::int32_t) = nullptr;
 };
 
@@ -53,6 +56,11 @@ bool CoopClientHelicopterPlotting() noexcept;
 bool CoopClientHelicopterConfirming() noexcept;
 void CancelCoopClientHelicopterPlot() noexcept;
 bool ClickCoopClientHelicopter(FullEngineCoopClientMapPlot::Sector sector, bool right, bool airspace) noexcept;
+// A click on the landing zone's bullseye. True when his helicopter hangs over it too: then
+// stock's box asks which of the two was meant.
+bool AskCoopClientHelicopterOrLanding(FullEngineCoopClientMapPlot::Sector sector) noexcept;
+// It was the landing zone. True once each time.
+bool TakeCoopClientLandingWish() noexcept;
 // The destination column of somebody who sits in the helicopter.
 bool CoopClientHelicopterCarries(TacticalEntityId merc) noexcept;
 bool StartCoopClientHelicopterPlot(TacticalEntityId merc) noexcept;

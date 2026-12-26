@@ -11,10 +11,10 @@
 // Stock's box "Move mercs" on the strategic map (Map Screen Interface.cpp:
 // SetUpMovingListsForSector, AddStringsToMoveBox, MoveMenuBtnCallback,
 // HandleMoveoutOfSectorMovementTroops): who of a sector goes. The squads with their
-// mercs, then everybody else under "Other", each marked with stars when they go; a click
-// changes that, and "Plot Travel Route" (or a second click at once on any line) sends
-// them off. Nothing here moves anybody: the server parts the squads. Vehicles are not
-// listed: co-op drives them elsewhere. Pure, so it is unit-tested without the renderer.
+// mercs, the cars with whoever is in them, then everybody else under "Other", each marked
+// with stars when they go; a click changes that, and "Plot Travel Route" (or a second
+// click at once on any line) sends them off. Nothing here moves anybody: the server parts
+// the squads. Pure, so it is unit-tested without the renderer.
 class FullEngineCoopClientMoveBox
 {
 public:
@@ -25,33 +25,44 @@ public:
 	struct Person
 	{
 		TacticalEntityId actor{};
-		std::int8_t squad = -1;   // stock's squad, below 0: "Other"
+		std::int8_t squad = -1;   // stock's squad, below 0: in a car or "Other"
+		std::int16_t vehicle = -1; // the car they are in, by its number
 		StrategicGroupId group{};
 		bool betweenSectors = false;
 		// This player may send the whole squad, and take this merc out of it.
 		bool maySend = false, mayTake = false;
 		std::int8_t reason = CoopSession::CoopRouteMayTravel;
 	};
-	enum class LineKind : std::uint8_t { Title, Blank, All, Squad, Merc, OtherHeader, OtherMerc, Plot, Cancel };
+	enum class LineKind : std::uint8_t { Title, Blank, All, Squad, Merc, OtherHeader, OtherMerc, Plot, Cancel, Vehicle, Rider };
 	struct Line
 	{
 		LineKind kind = LineKind::Blank;
-		std::size_t index = 0;    // the squad in squads(), or the merc in people()
+		std::size_t index = 0;    // the squad in squads(), the car in vehicles(), or the merc in people()
 		std::uint8_t column = 0;
 		bool marked = false;      // between stars
 	};
 	enum class Answer : std::uint8_t { None, Changed, Refused, Go, Closed };
 	enum class Why : std::uint8_t { None, Stock, OnTheMove, SomeOthers, NotYourSquad, NotYourMerc };
 	struct Squad { std::int8_t number = 0; bool goes = false; };
+	// A car with somebody in it.
+	struct Vehicle
+	{
+		std::int16_t number = 0;
+		bool goes = false;
+		// Aboard, but too badly hurt to go or to have a line; stock says so when the car is sent.
+		Person helpless{};
+	};
 
-	// Opens for a sector's people, in the team list's order; nobody goes yet.
-	bool open(CoopSession::CoopRouteSector sector, std::vector<Person> people)
+	// Opens for a sector's people and cars, in the team list's order; nobody goes yet.
+	bool open(CoopSession::CoopRouteSector sector, std::vector<Person> people, std::vector<Vehicle> vehicles = {})
 	{
 		close();
-		if (people.empty()) return false;
+		if (people.empty() && vehicles.empty()) return false;
 		sector_ = sector;
 		people_ = std::move(people);
 		going_.assign(people_.size(), false);
+		vehicles_ = std::move(vehicles);
+		for (Vehicle& vehicle : vehicles_) vehicle.goes = false;
 		rebuildSquads({});
 		open_ = true;
 		return true;
@@ -60,25 +71,30 @@ public:
 	bool isOpen() const noexcept { return open_; }
 	// The sector's people changed (stock's ReBuildMoveBox): whoever was marked and is still
 	// where they were stays marked. Closes when nobody is left.
-	void synchronize(const std::vector<Person>& people)
+	void synchronize(const std::vector<Person>& people, std::vector<Vehicle> vehicles = {})
 	{
 		if (!open_) return;
 		std::vector<bool> going(people.size(), false);
 		for (std::size_t i = 0; i < people.size(); ++i)
 			for (std::size_t j = 0; j < people_.size(); ++j)
-				if (people_[j].actor == people[i].actor && people_[j].squad == people[i].squad)
+				if (people_[j].actor == people[i].actor && people_[j].squad == people[i].squad && people_[j].vehicle == people[i].vehicle)
 					going[i] = going_[j] && people[i].reason == CoopSession::CoopRouteMayTravel;
 		const std::vector<Squad> before = squads_;
 		people_ = people;
 		going_ = std::move(going);
 		rebuildSquads(before);
 		for (Squad& squad : squads_) squad.goes = squad.goes && count(squad.number, true) != 0;
-		if (people_.empty()) close();
+		for (Vehicle& vehicle : vehicles)
+			vehicle.goes = std::any_of(vehicles_.begin(), vehicles_.end(),
+				[&](const Vehicle& old) { return old.number == vehicle.number && old.goes; }) && riders(vehicle.number, true) != 0;
+		vehicles_ = std::move(vehicles);
+		if (people_.empty() && vehicles_.empty()) close();
 	}
 
 	CoopSession::CoopRouteSector sector() const noexcept { return sector_; }
 	const std::vector<Person>& people() const noexcept { return people_; }
 	const std::vector<Squad>& squads() const noexcept { return squads_; }
+	const std::vector<Vehicle>& vehicles() const noexcept { return vehicles_; }
 	bool goes(std::size_t person) const noexcept { return person < going_.size() && going_[person]; }
 	// IsAnythingSelectedForMoving.
 	bool any() const noexcept { return std::find(going_.begin(), going_.end(), true) != going_.end(); }
@@ -109,11 +125,18 @@ public:
 				if (people_[j].squad == squads_[i].number) add(LineKind::Merc, j, going_[j]);
 			next();
 		}
+		for (std::size_t i = 0; i < vehicles_.size(); ++i)
+		{
+			add(LineKind::Vehicle, i, vehicles_[i].goes);
+			for (std::size_t j = 0; j < people_.size(); ++j)
+				if (people_[j].vehicle == vehicles_[i].number) add(LineKind::Rider, j, going_[j]);
+			next();
+		}
 		if (count(-1, false))
 		{
 			add(LineKind::OtherHeader, 0, count(-1, true) == count(-1, false));
 			for (std::size_t j = 0; j < people_.size(); ++j)
-				if (people_[j].squad < 0)
+				if (other(people_[j]))
 				{
 					// Stock keeps these in the first column; a box holds no more than this.
 					next();
@@ -156,10 +179,15 @@ public:
 				if (squads_[at.index].goes) squadStays(squads_[at.index]);
 				else (void)squadGoes(squads_[at.index]);
 				break;
+			case LineKind::Vehicle:
+				if (vehicles_[at.index].goes) vehicleStays(vehicles_[at.index]);
+				else vehicleGoes(vehicles_[at.index]);
+				break;
 			case LineKind::OtherHeader:
 				othersClicked();
 				break;
 			case LineKind::Merc:
+			case LineKind::Rider:
 			case LineKind::OtherMerc:
 				mercClicked(at.index);
 				break;
@@ -173,11 +201,13 @@ public:
 	const Person& whom() const noexcept { return whom_; }
 
 	// Who goes after "Plot Travel Route": the first marked merc leads
-	// (HandleSettingTheSelectedListOfMercs), and whoever cannot walk with them is left out
-	// (DeselectSelectedListMercsWhoCantMoveWithThisGuy).
+	// (HandleSettingTheSelectedListOfMercs), and whoever cannot go with them is left out
+	// (DeselectSelectedListMercsWhoCantMoveWithThisGuy): a car goes alone, and nobody walks
+	// beside it. They part from their squads and cars all the same.
 	struct Going
 	{
 		CoopSession::CoopSquadSplitOrder split;
+		std::vector<TacticalEntityId> together; // the leader and whoever goes with them
 		std::vector<StrategicGroupId> groups; // when nobody parts
 		bool parts = false;
 		TacticalEntityId leader{};
@@ -195,6 +225,8 @@ public:
 			if (!leader) leader = &person;
 			if (leader->betweenSectors ? !(person.group == leader->group) : person.betweenSectors) continue;
 			result.split.going.push_back(person.actor);
+			if (carried(person) != carried(*leader)) continue;
+			result.together.push_back(person.actor);
 			if (std::find(result.groups.begin(), result.groups.end(), person.group) == result.groups.end())
 				result.groups.push_back(person.group);
 		}
@@ -208,8 +240,19 @@ public:
 			if (squad.goes && std::any_of(people_.begin(), people_.end(),
 				[&](const Person& person) { return person.squad == squad.number && leaves(person); }))
 				result.split.squads.push_back(static_cast<std::uint8_t>(squad.number));
+		for (const Vehicle& vehicle : vehicles_)
+			if (vehicle.goes && std::any_of(people_.begin(), people_.end(),
+				[&](const Person& person) { return person.vehicle == vehicle.number && leaves(person); }))
+				result.split.vehicles.push_back(static_cast<std::uint8_t>(vehicle.number));
 		for (const Person& person : people_)
 		{
+			if (person.vehicle >= 0)
+			{
+				const bool drives = std::find(result.split.vehicles.begin(), result.split.vehicles.end(),
+					static_cast<std::uint8_t>(person.vehicle)) != result.split.vehicles.end();
+				result.parts = result.parts || (!person.betweenSectors && leaves(person) != drives);
+				continue;
+			}
 			const bool marked = person.squad >= 0 && std::find(result.split.squads.begin(), result.split.squads.end(),
 				static_cast<std::uint8_t>(person.squad)) != result.split.squads.end();
 			if (person.betweenSectors) continue;
@@ -219,12 +262,45 @@ public:
 	}
 
 private:
+	// Neither in a squad nor in a car.
+	static bool other(const Person& person) noexcept { return person.squad < 0 && person.vehicle < 0; }
+	// The car that takes them along, or -1: a rider whose car stays gets out and walks.
+	std::int16_t carried(const Person& person) const noexcept
+	{
+		return person.vehicle >= 0 && std::any_of(vehicles_.begin(), vehicles_.end(),
+			[&](const Vehicle& vehicle) { return vehicle.number == person.vehicle && vehicle.goes; }) ? person.vehicle : std::int16_t{-1};
+	}
 	std::size_t count(std::int8_t squad, bool goingOnly) const noexcept
 	{
 		std::size_t number = 0;
 		for (std::size_t i = 0; i < people_.size(); ++i)
-			if ((squad < 0 ? people_[i].squad < 0 : people_[i].squad == squad) && (!goingOnly || going_[i])) ++number;
+			if ((squad < 0 ? other(people_[i]) : people_[i].squad == squad) && (!goingOnly || going_[i])) ++number;
 		return number;
+	}
+	std::size_t riders(std::int16_t vehicle, bool goingOnly) const noexcept
+	{
+		std::size_t number = 0;
+		for (std::size_t i = 0; i < people_.size(); ++i)
+			if (people_[i].vehicle == vehicle && (!goingOnly || going_[i])) ++number;
+		return number;
+	}
+	// SelectVehicleForMovement: everybody aboard who can, and the car once one of them goes.
+	void vehicleGoes(Vehicle& vehicle)
+	{
+		for (std::size_t i = 0; i < people_.size(); ++i)
+		{
+			if (people_[i].vehicle != vehicle.number) continue;
+			if (!people_[i].maySend) return refuse(Why::NotYourSquad, people_[i]);
+			if (people_[i].reason == CoopSession::CoopRouteMayTravel) going_[i] = vehicle.goes = true;
+			else refuse(Why::Stock, people_[i]);
+		}
+		if (vehicle.helpless.actor.valid()) refuse(Why::Stock, vehicle.helpless);
+	}
+	void vehicleStays(Vehicle& vehicle)
+	{
+		for (std::size_t i = 0; i < people_.size(); ++i)
+			if (people_[i].vehicle == vehicle.number) going_[i] = false;
+		vehicle.goes = false;
 	}
 	void rebuildSquads(const std::vector<Squad>& before)
 	{
@@ -272,7 +348,7 @@ private:
 		Person who;
 		for (std::size_t i = 0; i < people_.size(); ++i)
 		{
-			if (people_[i].squad >= 0) continue;
+			if (!other(people_[i])) continue;
 			const bool can = people_[i].reason == CoopSession::CoopRouteMayTravel && people_[i].mayTake;
 			if (!stay && !can)
 			{
@@ -291,8 +367,10 @@ private:
 		if (!person.mayTake) return refuse(Why::NotYourMerc, person);
 		if (going_[index])
 		{
-			// The last one of a squad: the whole squad stays.
+			// The last one of a squad or in a car: all of it stays.
+			const auto car = std::find_if(vehicles_.begin(), vehicles_.end(), [&](const Vehicle& candidate) { return candidate.number == person.vehicle; });
 			if (squad != squads_.end() && count(person.squad, true) == 1) squadStays(*squad);
+			else if (car != vehicles_.end() && riders(person.vehicle, true) == 1) vehicleStays(*car);
 			else going_[index] = false;
 			return;
 		}
@@ -306,6 +384,7 @@ private:
 	std::vector<Person> people_;
 	std::vector<bool> going_;
 	std::vector<Squad> squads_;
+	std::vector<Vehicle> vehicles_;
 	std::size_t clickedLine_ = 0;
 	std::uint64_t clickedAt_ = 0;
 	Why why_ = Why::None;

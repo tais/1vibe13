@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientMapRoutes.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientVehicles.h"
 #include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientMilitiaBoxPanel.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -15,6 +16,7 @@
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface.h"
 #include "Overhead Types.h"
+#include "Vehicles.h"
 #include "english.h"
 #include "input.h"
 #include "local.h"
@@ -76,10 +78,10 @@ std::wstring MessageText;
 FullEngineCoopClientMapMessage NoticeBox;
 std::int32_t MessagePressed = -1;
 
-// Mercs who part from their squads before they go.
+// Mercs who part from their squads and cars before they go.
 struct Parting
 {
-	std::vector<TacticalEntityId> going;
+	std::vector<TacticalEntityId> going;   // those who go together
 	TacticalEntityId leader{};
 	bool done = false;
 	std::uint64_t since = 0;
@@ -141,33 +143,71 @@ StrategicGroupId SquadOf(TacticalEntityId actor) noexcept
 	return {};
 }
 
-// SetUpMovingListsForSector. Who rides a vehicle goes where it goes.
-std::vector<MoveBox::Person> PeopleIn(CoopRouteSector sector)
+// The car somebody is in, or the car itself. Not Skyrider's: he takes his orders apart, and
+// stock leaves whoever is aboard out of the box.
+const CoopSession::CoopVehicle* CarOf(TacticalEntityId actor) noexcept
+{
+	const CoopSession::CoopVehiclesPage* const known = CoopClientVehicles();
+	const CoopSession::CoopVehicle* const car = known ? known->carrying(actor) : nullptr;
+	return car && !(known->helicopter.owned && known->helicopter.vehicle == car->id) ? car : nullptr;
+}
+
+// SetUpMovingListsForSector.
+struct Here
 {
 	std::vector<MoveBox::Person> people;
-	if (!Frame.team || !Frame.list || !RoutesKnown) return people;
+	std::vector<MoveBox::Vehicle> vehicles;
+};
+Here PeopleIn(CoopRouteSector sector)
+{
+	Here here;
+	if (!Frame.team || !Frame.list || !RoutesKnown) return here;
+	const auto carLine = [&](std::uint8_t number) -> MoveBox::Vehicle& {
+		for (MoveBox::Vehicle& car : here.vehicles)
+			if (car.number == number) return car;
+		here.vehicles.push_back({number, false, {}});
+		return here.vehicles.back();
+	};
 	for (std::size_t row = 0; row < Frame.list->count(); ++row)
 	{
 		const auto* const member = Frame.list->member(*Frame.team, row);
-		if (!member || member->vehicleActor || member->x != sector.x || member->y != sector.y || member->z || member->life < OKLIFE) continue;
+		if (!member || member->x != sector.x || member->y != sector.y || member->z) continue;
 		const int assignment = member->assignment;
-		if (assignment < 0 || assignment >= NUM_ASSIGNMENTS || assignment == IN_TRANSIT || assignment == ASSIGNMENT_POW ||
-			SPY_LOCATION(assignment) || assignment == ASSIGNMENT_MINIEVENT || assignment == ASSIGNMENT_REBELCOMMAND ||
-			assignment == VEHICLE) continue;
+		const bool rides = !member->vehicleActor && assignment == VEHICLE;
+		const CoopSession::CoopVehicle* const car = member->vehicleActor || rides ? CarOf(member->actor) : nullptr;
+		if (member->vehicleActor)
+		{
+			// An empty car goes nowhere.
+			if (car && car->aboard()) (void)carLine(car->id);
+			continue;
+		}
+		if ((rides && !car) || (!rides && member->life < OKLIFE) || assignment < 0 || assignment >= NUM_ASSIGNMENTS ||
+			assignment == IN_TRANSIT || assignment == ASSIGNMENT_POW || SPY_LOCATION(assignment) ||
+			assignment == ASSIGNMENT_MINIEVENT || assignment == ASSIGNMENT_REBELCOMMAND) continue;
 		const auto* const may = Routes.merc(member->actor);
 		if (!may) continue;
 		MoveBox::Person person;
 		person.actor = member->actor;
 		person.squad = assignment < ON_DUTY ? static_cast<std::int8_t>(assignment) : std::int8_t(-1);
+		person.vehicle = car ? static_cast<std::int16_t>(car->id) : std::int16_t(-1);
 		person.group = SquadOf(member->actor);
 		person.betweenSectors = member->betweenSectors;
 		const auto* const squad = Routes.squad(person.group);
 		person.mayTake = may->mayTake;
 		person.maySend = squad ? squad->mayOrder : may->mayTake;
 		person.reason = may->reason;
-		people.push_back(person);
+		if (car)
+		{
+			MoveBox::Vehicle& line = carLine(car->id);
+			if (member->life < OKLIFE)
+			{
+				if (!line.helpless.actor.valid()) line.helpless = person;
+				continue;
+			}
+		}
+		here.people.push_back(person);
 	}
-	return people;
+	return here;
 }
 
 // The box says why a click did nothing.
@@ -195,7 +235,7 @@ void MoveBoxGoes()
 		CoopSession::WriteCoopSquadSplitOrder(going.split, order);
 		// The box stays until the server can listen.
 		if (!SendCoopClientBookOrder(CoopSession::CoopSquadSplitOrderKind, order)) return;
-		Parts = Parting{going.split.going, going.leader, false, FullEngineCoopClientMessageClock()};
+		Parts = Parting{going.together, going.leader, false, FullEngineCoopClientMessageClock()};
 	}
 	else if (!going.groups.empty()) Start = FullEngineCoopClientMapRoutesStart{going.groups, going.leader};
 	Move.close();
@@ -220,8 +260,18 @@ void AwaitParting()
 		}
 		std::size_t members = 0;
 		for (std::size_t i = 0; i < Frame.groups->groupCount; ++i)
-			if (std::find(start.groups.begin(), start.groups.end(), Frame.groups->groups[i].id) != start.groups.end())
-				members += Frame.groups->groups[i].memberCount;
+		{
+			const auto& group = Frame.groups->groups[i];
+			if (std::find(start.groups.begin(), start.groups.end(), group.id) == start.groups.end()) continue;
+			for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
+				member < Frame.groups->memberCount; ++member)
+			{
+				// A car is a member of its own group.
+				const TacticalEntityId actor = Frame.groups->members[member].actor;
+				const auto* const car = CarOf(actor);
+				if (!car || car->body != actor) ++members;
+			}
+		}
 		if (apart && members == Parts->going.size())
 		{
 			Start = std::move(start);
@@ -336,7 +386,14 @@ std::wstring LineText(const MoveBox::Line& line)
 		}
 		case MoveBox::LineKind::All: return pMovementMenuStrings[4];
 		case MoveBox::LineKind::Squad: return starred(SquadName(Move.squads()[line.index].number));
-		case MoveBox::LineKind::Merc: return L"  " + starred(name());
+		case MoveBox::LineKind::Merc:
+		case MoveBox::LineKind::Rider: return L"  " + starred(name());
+		case MoveBox::LineKind::Vehicle:
+		{
+			const CoopSession::CoopVehiclesPage* const known = CoopClientVehicles();
+			const auto* const car = known ? known->find(static_cast<std::uint8_t>(Move.vehicles()[line.index].number)) : nullptr;
+			return starred(car ? gNewVehicle[car->type].NewVehicleStrings : L"");
+		}
 		case MoveBox::LineKind::OtherHeader: return starred(pMovementMenuStrings[3]);
 		case MoveBox::LineKind::OtherMerc:
 		{
@@ -362,7 +419,8 @@ void RenderMove()
 	{
 		const auto lines = Move.lines();
 		std::size_t header = 0;
-		while (header < lines.size() && lines[header].kind != MoveBox::LineKind::Squad && lines[header].kind != MoveBox::LineKind::OtherHeader)
+		while (header < lines.size() && lines[header].kind != MoveBox::LineKind::Squad && lines[header].kind != MoveBox::LineKind::Vehicle &&
+			lines[header].kind != MoveBox::LineKind::OtherHeader)
 			++header;
 		for (std::size_t i = 0; i < lines.size(); ++i)
 		{
@@ -516,7 +574,11 @@ void SynchronizeFullEngineCoopClientMapRoutes(const FullEngineCoopClientMapRoute
 			return;
 		}
 		AwaitParting();
-		if (Move.isOpen()) Move.synchronize(PeopleIn(Move.sector()));
+		if (Move.isOpen())
+		{
+			Here here = PeopleIn(Move.sector());
+			Move.synchronize(here.people, std::move(here.vehicles));
+		}
 		if (!Militia.isOpen()) return;
 		// ToggleShowMilitiaMode takes the box away too.
 		if (!frame.militia)
@@ -568,8 +630,9 @@ bool OpenFullEngineCoopClientMoveBox(FullEngineCoopClientMapPlot::Sector sector,
 {
 	try
 	{
-		if (!Frame.usable || FullEngineCoopClientMapRoutesBusy() || !FullEngineCoopClientMapBoxesReady() ||
-			!Move.open({sector.x, sector.y}, PeopleIn({sector.x, sector.y}))) return false;
+		if (!Frame.usable || FullEngineCoopClientMapRoutesBusy() || !FullEngineCoopClientMapBoxesReady()) return false;
+		Here here = PeopleIn({sector.x, sector.y});
+		if (!Move.open({sector.x, sector.y}, std::move(here.people), std::move(here.vehicles))) return false;
 		MoveX = mouseX;
 		MoveY = mouseY;
 		MoveIsPlaced = false;

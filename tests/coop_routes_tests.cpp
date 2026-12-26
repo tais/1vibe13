@@ -176,12 +176,13 @@ void Orders()
 	CoopSquadSplitOrder split;
 	split.sector = {9, 1};
 	split.squads = {0, 3};
+	split.vehicles = {2};
 	split.going = {{1, 11}, {2, 12}};
 	CoopBookWriter splitOut;
 	WriteCoopSquadSplitOrder(split, splitOut);
 	CoopSquadSplitOrder readSplit;
 	CHECK(ReadCoopSquadSplitOrder(splitOut.bytes(), readSplit) && readSplit.sector == split.sector && readSplit.squads == split.squads &&
-		readSplit.going == split.going, "a split goes there and back");
+		readSplit.going == split.going && readSplit.vehicles == split.vehicles, "a split goes there and back");
 	Hostile(splitOut.bytes(), "broken split", [](const Bytes& bytes) { CoopSquadSplitOrder ignored; return ReadCoopSquadSplitOrder(bytes, ignored); });
 	split.going = {{1, 11}, {1, 11}};
 	CoopBookWriter twice;
@@ -213,6 +214,7 @@ void Orders()
 	split.going.clear();
 	for (unsigned i = 0; i < MaximumCoopSplitMercs; ++i) split.going.push_back({static_cast<std::uint16_t>(i), 1});
 	split.squads.assign(MaximumCoopRouteOrderSquads, 1);
+	split.vehicles.assign(MaximumCoopSplitVehicles, 1);
 	WriteCoopSquadSplitOrder(split, sized);
 	CHECK(sized.size() <= MaximumCoopBookOrderBytes, "the largest split fits");
 	sized.clear();

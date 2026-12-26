@@ -39,6 +39,12 @@ public:
 	};
 
 	bool choosing() const noexcept { return choosing_; }
+	// The bullseye lies here and may be taken (CanMoveBullseyeAndClickedOnIt).
+	static bool movable(const Record* record, Sector at) noexcept
+	{
+		return record != nullptr && record->available && !record->justStarted && at.valid() &&
+			at == Sector{record->landingX, record->landingY};
+	}
 
 	// A left click on the map. `airspace`: the map shows airspace and no route
 	// is being plotted (CanMoveBullseyeAndClickedOnIt). `open`: a sector mercs
@@ -54,7 +60,7 @@ public:
 		const Sector zone{record->landingX, record->landingY};
 		if (!choosing_)
 		{
-			if (record->justStarted || at != zone) return answer;
+			if (!movable(record, at)) return answer;
 			choosing_ = answer.taken = true;
 			answer.note = Note::Choose;
 			return answer;
