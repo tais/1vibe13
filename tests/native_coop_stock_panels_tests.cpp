@@ -547,6 +547,7 @@ void TeamPanel(INT32 grid)
 	View.goesOnWord = L"Cont";
 	CHECK(Frame() && !Shows(x, y, FaceColour) && face.fDisplayTextOver == FACE_DRAW_TEXT_OVER && face.zDisplayText[3] == L't' &&
 		CoopClientStockPanelMercPoint(Id(0), x, y) && Shows(x, y, FaceColour), "says so, and no other");
+	++guiGameCycleCounter;
 	PrepareCoopClientStockPanels(View);
 	CHECK(CoopClientStockPanelsStay(), "once is enough");
 	View.goesOn = {};
