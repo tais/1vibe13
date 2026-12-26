@@ -47,4 +47,8 @@ CoopClientPanelAnswer DispatchCoopClientPanelPress(FullEngineCoopClientControlle
 FullEngineCoopClientIntentRequest SwapCoopClientHands(FullEngineCoopClientController& controller,
 	const FullEngineCoopClientControllerView& view) noexcept;
 
+// Stock's click on the face of a merc who stopped on the way: they go on to that tile.
+FullEngineCoopClientIntentRequest GoOnCoopClientMerc(FullEngineCoopClientController& controller,
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::uint16_t movementMode) noexcept;
+
 #endif

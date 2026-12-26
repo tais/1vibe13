@@ -152,7 +152,7 @@ CoopMercSheet Merc(bool full)
 	sheet.kills = 12; sheet.assists = 5; sheet.contractEnd = 1440 * 9; sheet.contractDays = 7; sheet.insuranceStart = 2;
 	sheet.insuranceDays = 5; sheet.deposit = 1200; sheet.trainingStat = 6; sheet.zipped = true; sheet.packLeft = true;
 	sheet.keyAccess = 1; sheet.keys = {{4, 1}, {9, 2}}; sheet.background = 31; sheet.sex = 1; sheet.disability = 5;
-	sheet.attitude = 6; sheet.character = 7; sheet.lastTarget = 12345;
+	sheet.attitude = 6; sheet.character = 7; sheet.lastTarget = 12345; sheet.wayOn = 54321;
 	return sheet;
 }
 
@@ -167,8 +167,9 @@ void Sheets()
 		CHECK(back.merc == sheet.merc && back.full == full && back.name == L"Ivan" && back.fullName == L"Ivan Dolvich" &&
 			back.face == 200 && back.morale == 55 && back.scopeMode == -1 && back.aidPartner == 8, "with who it is and how they are");
 		if (full) CHECK(back.stats[CoopMercSheet::Mechanical] == 60 && back.traits[29] == 5 && back.diseases[19] == 700 &&
-			back.alcohol == 1.75f && back.keys.size() == 2 && back.keys[1].first == 9 && back.lastTarget == 12345, "and what they can");
-		else CHECK(back.keys.empty() && !back.contractEnd && !back.stats[CoopMercSheet::Level], "a team mate's merc has no more");
+			back.alcohol == 1.75f && back.keys.size() == 2 && back.keys[1].first == 9 && back.lastTarget == 12345 && back.wayOn == 54321,
+			"and what they can");
+		else CHECK(back.wayOn == -1 && back.keys.empty() && !back.contractEnd && !back.stats[CoopMercSheet::Level], "a team mate's merc has no more");
 		CHECK(bytes.size() < 600, "and it is a small page");
 		CoopMercSheet kept = Merc(true);
 		kept.profile = 99;

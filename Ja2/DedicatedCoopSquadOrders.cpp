@@ -4,6 +4,7 @@
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
 #include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopPlayers.h"
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopTacticalHost.h"
 
@@ -27,7 +28,6 @@
 #include "soldier tile.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
-#include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorEvents.h"
 #include "TacticalActorMobility.h"
 #include "TacticalActorRadio.h"
@@ -308,17 +308,6 @@ void ServeWaiting(const CoopBookView& view)
 	}
 	waiting = std::move(kept);
 	Remember(view.player, CoopGroupAction::Move, std::move(refused));
-}
-
-// The person this player is in the campaign: their I.M.P. merc, when they lead one.
-std::wstring PlayerName(const CoopBookView& view)
-{
-	for (const TacticalEntityId& id : view.mercs)
-	{
-		const TacticalActor* const merc = ResolveJa2TacticalEntity(id);
-		if (merc && merc->employment().mercenaryType() == MERC_TYPE__PLAYER_CHARACTER) return merc->identity().name();
-	}
-	return {};
 }
 
 // Stock's functions about the selected merc, for one who is not selected on the server.
@@ -624,7 +613,7 @@ CoopBookAnswer RunDedicatedCoopPlayerPause(const CoopBookView& view, const CoopB
 	if (!view.tactical || gfInTalkPanel || (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) || DedicatedCoopSurrenderPending() ||
 		DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() || DedicatedCoopNpcQuestionPending())
 		return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
-	(void)BeginDedicatedCoopPlayerPause(view.player, PlayerName(view));
+	(void)BeginDedicatedCoopPlayerPause(view.player, DedicatedCoopPlayerName(view.player));
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 

@@ -3903,7 +3903,7 @@ require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
 require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
   "Installed-data process smoke lost create/reconnect/checkpoint/resume/two-client tactical order"
   "client_command(executable, client_state, first_port)"
-  "wait_for_marker(first_client, \"[co-op client] no server at"
+  "wait_for_marker(first_client, \"[co-op client] no server there yet"
   "server_command(executable, server_state, first_port, \"new\")"
   "co-op campaign created; admission listening"
   "wait_for_marker(first_client, READY_MARKER"
@@ -5333,7 +5333,10 @@ require_ordered_fragments(coop_battle_runtime_source
   "if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)"
   "EnterCombatMode(gbPlayerNum);")
 require_ordered_fragments(coop_battle_runtime_source
-  "A battle shutdown must end replication only and then save the still loaded battle"
+  "A server that goes back to an older save must end without saving over it; any other battle shutdown must end replication only and then save the still loaded battle"
+  "bool DedicatedCoopRuntime::shutdownAtCommittedBoundary("
+  "if (impl_->startsAgain)"
+  "return impl_->detachTacticalComposition();"
   "const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();"
   "const CoopSession::FullEngineCoopTacticalServerResult ended = impl_->tactical->server.endWorld();"
   "(void)impl_->tactical->server.takeTransportRestartRequired();"
@@ -12673,9 +12676,10 @@ require_ordered_fragments(coop_camera_scroll_source
 # 10.3: stock's own button ends the turn, or passes an interrupt, as stock's D key does.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_end_turn_screen)
 require_ordered_fragments(coop_end_turn_screen
-  "Stock's end-turn button must submit the same EndTurn as stock's D key"
+  "Stock's end-turn button must submit the same EndTurn as stock's D key, and put stock's merc panel away as stock does"
+  "if (gGameExternalOptions.fAutoCollapseInventoryOnTurnEnd) Controller.closeInventory();"
   "void EndTurnOrInterrupt(FullEngineCoopClientControllerView& view) noexcept"
-  "(void)Submit(Controller.endTurn(view), view);"
+  "if (Submit(Controller.endTurn(view), view)) TurnGivenAway();"
   "case Order::EndTurn: EndTurnOrInterrupt(view); break;"
   "case 'd':"
   "EndTurnOrInterrupt(view);")
@@ -15081,7 +15085,7 @@ require_ordered_fragments(dedicated_main_slice
   "return exitStatus")
 
 set(dedicated_live_client_early_failure_marker
-  "if (IsFullEngineCoopClientProcess() &&\n\t\t!GetFullEngineCoopClientRuntime().prepareEarly(\n\t\t\tProcessTerminationRequested))")
+  "if (IsFullEngineCoopClientProcess() &&\n\t\t!GetFullEngineCoopClientRuntime().prepareEarly(\n\t\t\tClientStartCancelled))")
 extract_brace_bounded_slice(dedicated_main_slice
   "${dedicated_live_client_early_failure_marker}"
   dedicated_live_client_early_failure_slice
@@ -21987,7 +21991,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
@@ -21996,7 +22000,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)")
 
@@ -54631,3 +54635,91 @@ extract_brace_bounded_slice(campaign_runtime_help_code
 require_ordered_fragments(campaign_runtime_help
   "Dedicated hosts must reject local help before forced or saved first-visit help"
   "if( gfDedicatedServer )" "return( FALSE );" "if( fForceHelpScreenToComeUp )")
+
+# Stock's own screens on the co-op client, and co-op from the main menu: the client only
+# asks the server, and whoever hosts can only stop the server they started.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientPages.cpp" coop_pages_source)
+foreach(coop_pages_forbidden IN ITEMS "SaveGame(" "LoadSavedGame(" "HandleRegisteredScreen(" "Text.h" "SDL_GetTicks")
+  string(FIND "${coop_pages_source}" "${coop_pages_forbidden}" coop_pages_at)
+  if(NOT coop_pages_at EQUAL -1)
+    message(FATAL_ERROR "The co-op client's stock screens may not save, load or run the game themselves: ${coop_pages_forbidden}")
+  endif()
+endforeach()
+require_ordered_fragments(coop_pages_source
+  "Saving, loading and the shared options must be orders to the server"
+  "Ask(CoopSession::CoopSaveOrder, std::move(order));"
+  "Ask(CoopSession::CoopLoadOrder, std::move(order));"
+  "constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &SavedAt, &CurrentHeader, &AskToSave, &LoadListed};"
+  "Ask(CoopSession::CoopSharedOptionOrder, std::move(order));"
+  "constexpr OptionsScreenHost OptionsHost{&MaySave, &MayToggle, &Quit};"
+  "Ask(CoopSession::CoopLoadAnswerOrder, std::move(order));"
+  "gOptionsScreenHost = &OptionsHost;" "gSaveLoadScreenHost = &SavesHost;"
+  "gOptionsScreenHost = nullptr;" "gSaveLoadScreenHost = nullptr;"
+  "UncoverRegions(pages);")
+require_ordered_fragments(coop_pages_source
+  "A stock screen that the player left is down already: the pages may not run its handler again, which would put it up once more"
+  "if (pages.running == OPTIONS_SCREEN && !gfOptionsScreenEntry)"
+  "else if (pages.running == SAVE_LOAD_SCREEN && !gfSaveLoadScreenEntry) SetSaveLoadExitScreen(MAP_SCREEN);")
+require_ordered_fragments(coop_pages_source
+  "Whoever hosts must be asked about the server before the game ends, and a closed window starts no other game"
+  "if (!pages.stopAsked && GetFullEngineCoopClientOptions().hosting)"
+  "Show(pages, Shown::StopServer, pages.battle);"
+  "if (pages.closing) EndCoopProcessForGood();"
+  "gfProgramIsRunning = FALSE;"
+  "if (pages.closing && !pages.stopAsked)"
+  "bool AskCoopHostBeforeClosing() noexcept")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_pages_screen_source)
+require_ordered_fragments(coop_pages_screen_source
+  "An open page takes the release of a held button, so no menu of the battle may wait for it"
+  "if (ServeCoopClientPages(presentationReady,"
+  "CloseBattleMenus();"
+  "if (panelOpen) (void)Controller.openInventory(behind);"
+  "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))")
+file(READ "${SOURCE_ROOT}/sgp/sgp.cpp" coop_pages_window_source)
+require_ordered_fragments(coop_pages_window_source
+  "Whoever hosts must be asked about the server before the window closes, and a closed or stopped program starts no other one"
+  "return !ProcessTerminationRequested() && GoOnInNewProcess(exitStatus, otherwise);"
+  "if (SgpHandleSDLEvent(&event) && !AskCoopHostBeforeClosing())"
+  "EndCoopProcessForGood();"
+  "if (GoOnUnlessStopped(exitStatus)) return 0;")
+foreach(coop_server_address_source IN ITEMS sgp/sgp.cpp Ja2/Init.cpp Ja2/gameloop.cpp)
+  file(READ "${SOURCE_ROOT}/${coop_server_address_source}" coop_server_address_text)
+  string(FIND "${coop_server_address_text}" "endpoint=" coop_server_address_at)
+  if(NOT coop_server_address_at EQUAL -1)
+    message(FATAL_ERROR "A failure may not write an address to a log: ${coop_server_address_source}")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/SaveLoadScreen.cpp" coop_pages_save_screen_source)
+require_ordered_fragments(coop_pages_save_screen_source
+  "The save screen must give the co-op client's games to its host, never to this computer's files"
+  "gSaveLoadScreenHost->load(" "gSaveLoadScreenHost->header(" "gSaveLoadScreenHost->savedAt(" "gSaveLoadScreenHost->save(")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_older_save_source)
+require_ordered_fragments(coop_older_save_source
+  "The server may go back to an older save only when the players agreed, and starts again only once that save is the campaign's newest; votes and wishes run on the real time, which no pause holds up"
+  "ObserveDedicatedCoopSaves(players, now);"
+  "void serveSavedGames(GameContext& context)"
+  "std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());"
+  "const CoopKeptGame* const agreed = AgreedDedicatedCoopLoad(now);"
+  "boot.publishOlderSave(file, game.size, game.sha256, game.worldMinutes);"
+  "startsAgain = true;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopLobbyScreen.cpp" coop_lobby_screen_source)
+string(FIND "${coop_lobby_screen_source}" "SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN" coop_lobby_background)
+if(NOT coop_lobby_background EQUAL -1)
+  message(FATAL_ERROR "The lobby's server may not be an SDL background process: on macOS stopping one stops this game's whole process group")
+endif()
+foreach(coop_lobby_private IN ITEMS "printf(\"[co-op lobby] %s" "settings.server.c_str()" "settings.name.c_str()" "host.c_str()")
+  string(FIND "${coop_lobby_screen_source}" "${coop_lobby_private}" coop_lobby_private_at)
+  if(NOT coop_lobby_private_at EQUAL -1)
+    message(FATAL_ERROR "The lobby may not write a name or an address to a log: ${coop_lobby_private}")
+  endif()
+endforeach()
+require_ordered_fragments(coop_lobby_screen_source
+  "The lobby must start the server with a log of its own and join it once it is ready"
+  "SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, output);"
+  "SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);"
+  "const CoopHostState state = ReadCoopServerLog(log, running, words);"
+  "PlayOn(lobby, \"127.0.0.1\",")
+file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_lobby_menu_source)
+require_ordered_fragments(coop_lobby_menu_source
+  "The main menu must ask which multiplayer game is meant, and offer co-op only where the program can start itself again"
+  "SetMainMenuExitScreen( COOP_LOBBY_SCREEN );" "if ( !CoopLobbyPossible() )" "MultiplayerGameChosen( MSG_BOX_RETURN_NO );")

@@ -2268,7 +2268,7 @@ void TestHeldItemFittedOntoAnotherLeavesTheCursor()
 
 // Stock's merc panel stays up while the player plays on beside it: put aside it holds
 // back no order and no cursor, and it follows whoever is selected. Under the mouse, or with
-// an item on the cursor, it takes everything, as the hand-made panel always does.
+// an item on the cursor, it takes everything.
 void TestMercPanelStandsAside()
 {
 	InventoryFixture fixture; auto view = fixture.view();
