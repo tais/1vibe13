@@ -49,11 +49,13 @@ struct CoopSavedGame
 	std::int8_t sectorZ = -1;
 	std::uint16_t mercs = 0;
 	std::int32_t balance = 0;
+	// In minutes since the beginning of 1970, UTC. 0: nobody knows.
+	std::uint32_t savedAt = 0;
 	// Whether this server can still open it: another version of the game wrote it if not.
 	bool fits = true;
 };
 
-inline constexpr std::size_t CoopSavedGameSmallestRow = 29;
+inline constexpr std::size_t CoopSavedGameSmallestRow = 33;
 
 inline void WriteCoopSavedGame(const CoopSavedGame& game, CoopBookWriter& output)
 {
@@ -68,6 +70,7 @@ inline void WriteCoopSavedGame(const CoopSavedGame& game, CoopBookWriter& output
 	output.i8(game.sectorZ);
 	output.u16(game.mercs);
 	output.i32(game.balance);
+	output.u32(game.savedAt);
 	output.flag(game.fits);
 }
 
@@ -85,6 +88,7 @@ inline bool ReadCoopSavedGame(CoopBookReader& input, CoopSavedGame& output)
 	game.sectorZ = input.i8();
 	game.mercs = input.u16();
 	game.balance = input.i32();
+	game.savedAt = input.u32();
 	game.fits = input.flag();
 	if (!input.ok() || game.slot > CoopLastSaveSlot || !game.stamp || game.hour > 23 || game.minute > 59) return false;
 	output = std::move(game);
@@ -165,6 +169,8 @@ class CoopLoadVote
 {
 public:
 	static constexpr std::uint64_t AnswerTime = 120000;
+	// A connection that breaks and comes back ends no question: at a save every one does.
+	static constexpr std::uint64_t LeaveGrace = 12000;
 
 	enum class State : std::uint8_t { Idle, Asking, Agreed };
 	enum class End : std::uint8_t { None, Refused, NoAnswer, Left };
@@ -188,6 +194,7 @@ public:
 		slot_ = slot;
 		stamp_ = stamp;
 		asked_ = now;
+		missing_ = false;
 		++question_;
 		state_ = waiting_.empty() ? State::Agreed : State::Asking;
 		return true;
@@ -224,20 +231,25 @@ public:
 			state_ = State::Idle;
 			return End::NoAnswer;
 		}
-		if (!here(proposer_) || !std::all_of(waiting_.begin(), waiting_.end(), here))
+		if (here(proposer_) && std::all_of(waiting_.begin(), waiting_.end(), here))
 		{
-			state_ = State::Idle;
-			return End::Left;
+			missing_ = false;
+			return End::None;
 		}
-		return End::None;
+		if (!missing_) missingSince_ = now;
+		missing_ = true;
+		if (now < missingSince_ || now - missingSince_ < LeaveGrace) return End::None;
+		state_ = State::Idle;
+		return End::Left;
 	}
 	void clear() noexcept { state_ = State::Idle; }
 
 private:
 	State state_ = State::Idle;
 	std::uint64_t question_ = 0;
-	std::uint64_t stamp_ = 0, asked_ = 0;
+	std::uint64_t stamp_ = 0, asked_ = 0, missingSince_ = 0;
 	std::uint8_t slot_ = 0;
+	bool missing_ = false;
 	PeerIdentity proposer_{};
 	std::vector<PeerIdentity> waiting_;
 };

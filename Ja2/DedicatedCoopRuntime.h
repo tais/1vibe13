@@ -124,8 +124,6 @@ public:
 	bool failed() const noexcept;
 	DedicatedCoopRuntimeError error() const noexcept;
 	const CoopRuntimeFailureDiagnostic& failureDiagnostic() const noexcept;
-	const char* bindAddress() const noexcept;
-	std::uint16_t bindPort() const noexcept;
 	DedicatedCoopCampaignEntry entry() const noexcept;
 	const std::filesystem::path& profileDirectory() const noexcept;
 	const DedicatedCampaignBootResult& campaignResult() const noexcept;

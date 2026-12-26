@@ -24,6 +24,9 @@ bool CoopClientPageAllowed(CoopClientPage page) noexcept;
 bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept;
 // Stock's keys for these pages; true when the key was one of them.
 bool TakeCoopClientPageKey(const InputAtom& event, bool battle) noexcept;
+// The window is being closed. True: this player runs the server and is asked first whether
+// it stops too; the game ends with the answer. Closing it once more ends it at once.
+bool AskCoopHostBeforeClosing() noexcept;
 // The client ends: nothing of stock's stays behind.
 void CloseCoopClientPages() noexcept;
 

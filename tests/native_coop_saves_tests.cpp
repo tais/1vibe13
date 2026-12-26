@@ -81,6 +81,8 @@ void TestOptions(const CoopBookView& view)
 	CoopSharedOption none{};
 	for (const UINT8 option : {TOPTION_SPEECH, TOPTION_SUBTITLES, TOPTION_TOGGLE_TREE_TOPS})
 		CHECK(OwnerOfCoopOption(option, none) == CoopOptionOwner::Player, "sound and pictures are each player's own");
+	for (const UINT8 option : {TOPTION_TRACERS_FOR_SINGLE_FIRE, TOPTION_SLEEPWAKE_NOTIFICATION, TOPTION_GL_HIGH_ANGLE})
+		CHECK(OwnerOfCoopOption(option, none) == CoopOptionOwner::Campaign, "what only the server reads is not a player's own");
 	for (const UINT8 option : {TOPTION_USE_AUTO_SAVE, TOPTION_TOGGLE_TURN_MODE, TOPTION_FORCE_BOBBY_RAY_SHIPMENTS})
 		CHECK(OwnerOfCoopOption(option, none) == CoopOptionOwner::Nobody, "what the server decides nobody switches");
 
@@ -138,8 +140,9 @@ void TestSaves(const CoopBookView& anna)
 	CHECK(pages.count(1) && ReadCoopLoadQuestion(pages.at(1), question) && question.maySave && !question.loading &&
 		!question.question, "nobody asks, and saving is allowed");
 
-	CHECK(RunDedicatedCoopSave(anna, Save(CoopFirstAutoSaveSlot, L"Mine")).outcome == CoopBookOutcome::Invalid,
-		"the server's own places are not for the players");
+	const CoopBookAnswer taken = RunDedicatedCoopSave(anna, Save(CoopFirstAutoSaveSlot, L"Mine"));
+	CHECK(taken.outcome == CoopBookOutcome::Refused && !taken.text.empty() && !WantedDedicatedCoopSave(),
+		"the server's own places are not for the players, and they are told so");
 	CHECK(RunDedicatedCoopSave(anna, Save(20, L"Before\nDrassen")).outcome == CoopBookOutcome::Applied, "a player saves");
 	const DedicatedCoopSaveWish* const wish = WantedDedicatedCoopSave();
 	CHECK(wish && wish->slot == 20 && wish->name == L"Before Drassen" && wish->asked == 1000, "the server knows where and by which name");

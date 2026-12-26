@@ -24,6 +24,8 @@ enum class CoopSharedOption : std::uint8_t
 	QuietDoctoring,
 	HighGrenadeAngle,
 	AlternativePaths,
+	SingleShotTracers,
+	SleepWakeNotes,
 	Count
 };
 inline constexpr std::uint8_t CoopSharedOptionCount = static_cast<std::uint8_t>(CoopSharedOption::Count);

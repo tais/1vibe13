@@ -823,12 +823,9 @@ void GameLoop(void)
 				runtime.failureDiagnostic();
 			std::fprintf(stderr,
 				"[dedicated] co-op runtime failed: %s; stage=%s; reason=%s; "
-				"detail=%s; endpoint=%s:%u\n",
+				"detail=%s\n",
 				DedicatedCoopRuntimeErrorName(runtime.error()),
-				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-				runtime.bindAddress()[0] != '\0' ? runtime.bindAddress() :
-					"<unavailable>",
-				static_cast<unsigned>(runtime.bindPort()));
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 		}
 	}
 }

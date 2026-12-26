@@ -10,6 +10,8 @@ struct SaveLoadScreenHost
 {
 	// Fills the header of the game in that place. FALSE: the place is empty.
 	BOOLEAN (*header)( INT32 iSlot, SAVED_GAME_HEADER *pSaveGameHeader );
+	// When that game was saved, in local time, for the note under the mouse.
+	void (*savedAt)( INT32 iSlot, SYSTEMTIME *pTime );
 	// The same for the game as it is now: the line the player is about to save.
 	void (*current)( SAVED_GAME_HEADER *pSaveGameHeader );
 	void (*save)( INT32 iSlot, const CHAR16 *pDescription );

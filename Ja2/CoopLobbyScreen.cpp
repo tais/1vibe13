@@ -1,5 +1,6 @@
 #include "CoopLobbyScreen.h"
 
+#include "CoopClientSettings.h"
 #include "CoopLobbyFolders.h"
 #include "CoopProcessFlow.h"
 #include "FullEngineCoopClientOptions.h"
@@ -29,6 +30,9 @@
 #include <Multiplayer/CoopPlayers.h>
 
 #include <SDL3/SDL.h>
+
+#include <vfs/Core/vfs.h>
+#include <vfs/Core/vfs_file_raii.h>
 
 #include <algorithm>
 #include <array>
@@ -144,6 +148,24 @@ void KeepSettings(const Lobby& lobby)
 		std::fputs("[co-op lobby] the answers could not be kept for next time\n", stderr);
 }
 
+// The player's game goes on as another program, whose folder begins without any options.
+void PlayOn(const Lobby& lobby, const std::string& host, std::uint16_t port, bool hosting)
+{
+	try
+	{
+		vfs::Path settings;
+		bool found = false;
+		{
+			vfs::COpenReadFile file("Ja2_Settings.ini");
+			found = file->_getRealPath(settings);
+		}
+		if (found)
+			(void)BeginCoopClientSettings(lobby.folders.player, std::filesystem::u8path(settings.to_string()).parent_path());
+	}
+	catch (...) {}
+	GoOnWithProcess(CoopJoinArguments(lobby.settings, host, port, lobby.folders.player.u8string(), hosting));
+}
+
 void Join(Lobby& lobby)
 {
 	if (lobby.server || !TakeName(lobby)) return;
@@ -157,7 +179,7 @@ void Join(Lobby& lobby)
 	}
 	lobby.settings.server = address;
 	KeepSettings(lobby);
-	GoOnWithProcess(CoopJoinArguments(lobby.settings, host, port, lobby.folders.player.u8string()));
+	PlayOn(lobby, host, port, false);
 }
 
 // The log of the server that is started now. Where an open file cannot be moved away
@@ -293,9 +315,7 @@ void WatchServer(Lobby& lobby)
 		// The server of last time still runs: that is the one to play on.
 		case CoopHostState::CampaignInUse:
 			NoServer(lobby, {});
-			GoOnWithProcess(CoopJoinArguments(lobby.settings, "127.0.0.1",
-				state == CoopHostState::Ready ? lobby.settings.hostPort : lobby.runningPort,
-				lobby.folders.player.u8string(), true));
+			PlayOn(lobby, "127.0.0.1", state == CoopHostState::Ready ? lobby.settings.hostPort : lobby.runningPort, true);
 			return;
 		case CoopHostState::PortInUse:
 			NoServer(lobby, {});
@@ -446,7 +466,12 @@ void ReadKeys(Lobby& lobby)
 	{
 		if (HandleTextInput(&event) || event.usEvent != KEY_DOWN) continue;
 		if (event.usParam == ESC) lobby.pressed = CancelButton;
-		else if (event.usParam == ENTER) lobby.pressed = JoinButton;
+		else if (event.usParam == ENTER)
+		{
+			// The half of the page in which the player types.
+			const INT16 field = GetActiveFieldID();
+			lobby.pressed = field == CampaignField || field == PortField ? HostButton : JoinButton;
+		}
 	}
 }
 }

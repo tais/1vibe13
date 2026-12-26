@@ -4670,8 +4670,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (modal) RetirementConfirmation.cancel();
 		if (modal) ReturnToMapInput.reset();
 		if (modal) HandOverInput.reset();
-		// Stock's keys for its options, help, saves and chat.
-		if (!modal && TakeCoopClientPageKey(event, true))
+		// Stock's keys for its options, help, saves and chat. A merc's open panel holds them
+		// back only while an item is in the hand.
+		const bool onlyPanel = Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
+			!Controller.selectingFirstAid() && !Controller.targetingAttack() && !Controller.transferringInventory() &&
+			Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot;
+		if ((!modal || onlyPanel) && TakeCoopClientPageKey(event, true))
 		{
 			RetirementConfirmation.cancel();
 			continue;
@@ -9777,7 +9781,11 @@ void HandleFullEngineCoopClientInput() noexcept
 	{
 		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		(void)ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
-		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
+		// The merc's panel is still there when the page is closed.
+		const bool panelOpen = Controller.inventoryOpen();
+		const FullEngineCoopClientControllerView behind = presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{};
+		Controller.hold(behind);
+		if (panelOpen) (void)Controller.openInventory(behind);
 		return;
 	}
 	FullEngineCoopClientMeanwhileControls sceneControls;

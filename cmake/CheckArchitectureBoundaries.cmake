@@ -5337,11 +5337,14 @@ require_ordered_fragments(coop_battle_runtime_source
   "if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)"
   "EnterCombatMode(gbPlayerNum);")
 require_ordered_fragments(coop_battle_runtime_source
-  "A battle shutdown must end replication only and then save the still loaded battle, unless it goes back to an older save"
+  "A server that goes back to an older save must end without saving over it; any other battle shutdown must end replication only and then save the still loaded battle"
+  "bool DedicatedCoopRuntime::shutdownAtCommittedBoundary("
+  "if (impl_->startsAgain)"
+  "return impl_->detachTacticalComposition();"
   "const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();"
   "const CoopSession::FullEngineCoopTacticalServerResult ended = impl_->tactical->server.endWorld();"
   "(void)impl_->tactical->server.takeTransportRestartRequired();"
-  "if (!impl_->startsAgain && !impl_->checkpointNow(context, true, battle)) return false;")
+  "if (!impl_->checkpointNow(context, true, battle)) return false;")
 require_ordered_fragments(coop_battle_runtime_source
   "A resumed battle must be validated by the native policy and adopted without sector entry"
   "if (IsJa2TacticalWorldLoaded())"
@@ -54643,17 +54646,43 @@ require_ordered_fragments(coop_pages_source
   "Saving, loading and the shared options must be orders to the server"
   "Ask(CoopSession::CoopSaveOrder, std::move(order));"
   "Ask(CoopSession::CoopLoadOrder, std::move(order));"
-  "constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &CurrentHeader, &AskToSave, &LoadListed};"
+  "constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &SavedAt, &CurrentHeader, &AskToSave, &LoadListed};"
   "Ask(CoopSession::CoopSharedOptionOrder, std::move(order));"
   "constexpr OptionsScreenHost OptionsHost{&MaySave, &MayToggle, &Quit};"
   "Ask(CoopSession::CoopLoadAnswerOrder, std::move(order));"
   "gOptionsScreenHost = &OptionsHost;" "gSaveLoadScreenHost = &SavesHost;"
   "gOptionsScreenHost = nullptr;" "gSaveLoadScreenHost = nullptr;"
   "UncoverRegions(pages);")
+require_ordered_fragments(coop_pages_source
+  "A stock screen that the player left is down already: the pages may not run its handler again, which would put it up once more"
+  "if (pages.running == OPTIONS_SCREEN && !gfOptionsScreenEntry)"
+  "else if (pages.running == SAVE_LOAD_SCREEN && !gfSaveLoadScreenEntry) SetSaveLoadExitScreen(MAP_SCREEN);")
+require_ordered_fragments(coop_pages_source
+  "Whoever hosts must be asked about the server before the game ends, and a closed window starts no other game"
+  "if (!pages.stopAsked && GetFullEngineCoopClientOptions().hosting)"
+  "Show(pages, Shown::StopServer, pages.battle);"
+  "if (pages.closing) EndCoopProcessForGood();"
+  "gfProgramIsRunning = FALSE;"
+  "if (pages.closing && !pages.stopAsked)"
+  "bool AskCoopHostBeforeClosing() noexcept")
+file(READ "${SOURCE_ROOT}/sgp/sgp.cpp" coop_pages_window_source)
+require_ordered_fragments(coop_pages_window_source
+  "Whoever hosts must be asked about the server before the window closes, and a closed or stopped program starts no other one"
+  "return !ProcessTerminationRequested() && GoOnInNewProcess(exitStatus, otherwise);"
+  "if (SgpHandleSDLEvent(&event) && !AskCoopHostBeforeClosing())"
+  "EndCoopProcessForGood();"
+  "if (GoOnUnlessStopped(exitStatus)) return 0;")
+foreach(coop_server_address_source IN ITEMS sgp/sgp.cpp Ja2/Init.cpp Ja2/gameloop.cpp)
+  file(READ "${SOURCE_ROOT}/${coop_server_address_source}" coop_server_address_text)
+  string(FIND "${coop_server_address_text}" "endpoint=" coop_server_address_at)
+  if(NOT coop_server_address_at EQUAL -1)
+    message(FATAL_ERROR "A failure may not write an address to a log: ${coop_server_address_source}")
+  endif()
+endforeach()
 file(READ "${SOURCE_ROOT}/Ja2/SaveLoadScreen.cpp" coop_pages_save_screen_source)
 require_ordered_fragments(coop_pages_save_screen_source
   "The save screen must give the co-op client's games to its host, never to this computer's files"
-  "gSaveLoadScreenHost->load(" "gSaveLoadScreenHost->header(" "gSaveLoadScreenHost->save(")
+  "gSaveLoadScreenHost->load(" "gSaveLoadScreenHost->header(" "gSaveLoadScreenHost->savedAt(" "gSaveLoadScreenHost->save(")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_older_save_source)
 require_ordered_fragments(coop_older_save_source
   "The server may go back to an older save only when the players agreed, and starts again only once that save is the campaign's newest"
@@ -54676,7 +54705,7 @@ require_ordered_fragments(coop_lobby_screen_source
   "SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, output);"
   "SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);"
   "const CoopHostState state = ReadCoopServerLog(log, running, words);"
-  "GoOnWithProcess(CoopJoinArguments(lobby.settings, \"127.0.0.1\",")
+  "PlayOn(lobby, \"127.0.0.1\",")
 file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_lobby_menu_source)
 require_ordered_fragments(coop_lobby_menu_source
   "The main menu must ask which multiplayer game is meant, and offer co-op only where the program can start itself again"

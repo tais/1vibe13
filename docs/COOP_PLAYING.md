@@ -34,8 +34,8 @@ Join. A small window shows that the game waits for the server; close it to give 
 the same screen and it says why.
 
 To stop, open the options (O) and choose Quit. Your place and your mercs stay yours. The one who hosts is asked
-whether the server shall stop too: it saves the campaign first. If you say no, or your game ends without asking, the
-server goes on, and Host with the same campaign brings you back to it.
+whether the server shall stop too: it saves the campaign first. Closing the window asks the same. If you say no, or your
+game ends without asking, the server goes on, and Host with the same campaign brings you back to it.
 
 What you typed, the campaigns, your player's key and the server's log (`coop-server.log`) are kept in a folder of your
 own: `~/Library/Application Support/JA2/Co-op` on a Mac, `~/.local/share/JA2/Co-op` on Linux and `%APPDATA%\JA2\Co-op` on
@@ -197,8 +197,10 @@ options, or just close the game.
   other player hears it out. In a talk you started, it goes on for both of you.
 - **Talk to each other** with Y: the message box of the old multiplayer. What is said stands in everybody's message lines.
 - **Your options are your own:** sound, subtitles, tree tops and the like stay on your computer, also for the next
-  evening. A few change the campaign for all: zombies, crows, enemy taunts, a silent Skyrider, quiet training, repairing and
-  doctoring, high grenade angles and the alternative path search. Any of you may switch them, and the messages say who did.
+  evening; from the main menu, the first one begins with those of your own games. A few change the campaign for all: zombies,
+  crows, enemy taunts, a silent Skyrider, quiet training, repairing and doctoring, high grenade angles, the alternative path
+  search, tracers for single shots, and notes when mercs go to sleep or wake up. Any of you may switch them, and the messages
+  say who did.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the

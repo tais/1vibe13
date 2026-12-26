@@ -141,7 +141,7 @@ void TestOwnSettings()
 	std::filesystem::create_directories(second, error);
 	CHECK(!RestoreCoopClientSettings(root, first) && !std::filesystem::exists(first / "Ja2_Settings.ini"),
 		"a player's first evening has stock's own options");
-	CHECK(!KeepCoopClientSettings(root, first), "and nothing to keep");
+	CHECK(!KeepCoopClientSettings(root, first) && !BeginCoopClientSettings(root, first), "and nothing to keep");
 	const std::string options = "[JA2 Game Settings]\r\nMUSIC_VOLUME = 40\r\n";
 	// The game's own file system may have written it in small letters.
 	std::ofstream(first / "ja2_settings.INI", std::ios::binary) << options;
@@ -150,6 +150,14 @@ void TestOwnSettings()
 		std::ifstream input(second / "Ja2_Settings.ini", std::ios::binary);
 		CHECK(std::string(std::istreambuf_iterator<char>(input), {}) == options, "as they were");
 	}
+	std::ofstream(first / "ja2_settings.INI", std::ios::binary | std::ios::trunc) << "[JA2 Game Settings]\r\nMUSIC_VOLUME = 90\r\n";
+	CHECK(!BeginCoopClientSettings(root, first) && RestoreCoopClientSettings(root, second), "the options of their own games come along once only");
+	{
+		std::ifstream input(second / "Ja2_Settings.ini", std::ios::binary);
+		CHECK(std::string(std::istreambuf_iterator<char>(input), {}) == options, "and replace none a player chose in co-op");
+	}
+	std::filesystem::remove(root / "player-options.ini", error);
+	CHECK(BeginCoopClientSettings(root, first) && std::filesystem::exists(root / "player-options.ini"), "the first evening begins with them");
 	std::ofstream(first / "ja2_settings.INI", std::ios::binary | std::ios::trunc) << "";
 	CHECK(!KeepCoopClientSettings(root, first) && RestoreCoopClientSettings(root, second), "an empty file does not replace them");
 	std::filesystem::remove_all(root, error);

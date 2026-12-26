@@ -65,6 +65,7 @@ CoopSavedGame Game(std::uint8_t slot, std::uint64_t stamp, const wchar_t* name)
 	game.sectorZ = 0;
 	game.mercs = 4;
 	game.balance = -1200;
+	game.savedAt = 29000000;
 	return game;
 }
 
@@ -76,7 +77,8 @@ void TestSavedGames()
 	std::vector<CoopSavedGame> back;
 	CHECK(ReadCoopSavedGames(page.bytes(), back) && back.size() == 3, "the list comes back");
 	CHECK(back.size() == 3 && back[2].name == L"Before Drassen" && back[2].slot == 200 && back[2].balance == -1200 &&
-		back[2].stamp == 9 && back[2].hour == 14 && back[2].sectorY == 1 && back[2].mercs == 4 && back[2].fits, "with everything in it");
+		back[2].stamp == 9 && back[2].hour == 14 && back[2].sectorY == 1 && back[2].mercs == 4 &&
+		back[2].savedAt == 29000000 && back[2].fits, "with everything in it");
 	Hostile(page.bytes(), [](const std::vector<std::uint8_t>& bytes) {
 		std::vector<CoopSavedGame> read;
 		return ReadCoopSavedGames(bytes, read);
@@ -189,7 +191,12 @@ void TestVote()
 	CHECK(vote.propose(Peer(2), 1, 7, both, 2, 100) && vote.question() != first, "another question has another number");
 	CHECK(vote.answer(Peer(1), vote.question(), false, end) && end == End::Refused && vote.state() == State::Idle && !vote.question(), "a no ends it");
 	CHECK(vote.propose(Peer(1), 1, 7, both, 2, 100) && vote.observe(both, 2, 101) == End::None &&
-		vote.observe(alone, 1, 102) == End::Left && vote.state() == State::Idle, "nobody agrees for one who left");
+		vote.observe(alone, 1, 102) == End::None && vote.observe(alone, 1, 101 + CoopLoadVote::LeaveGrace) == End::None &&
+		vote.state() == State::Asking && vote.mustAnswer(Peer(2)), "a connection that blinks ends no question");
+	CHECK(vote.observe(both, 2, 101 + CoopLoadVote::LeaveGrace) == End::None &&
+		vote.observe(alone, 1, 102 + CoopLoadVote::LeaveGrace) == End::None &&
+		vote.observe(alone, 1, 101 + 2 * CoopLoadVote::LeaveGrace) == End::None, "and the next one has as long");
+	CHECK(vote.observe(alone, 1, 102 + 2 * CoopLoadVote::LeaveGrace) == End::Left && vote.state() == State::Idle, "nobody agrees for one who left");
 	CHECK(vote.propose(Peer(1), 1, 7, both, 2, 100) && vote.observe(both, 2, 100 + CoopLoadVote::AnswerTime) == End::NoAnswer &&
 		vote.state() == State::Idle, "an unanswered question ends by itself");
 }

@@ -12,6 +12,7 @@
 #include <Multiplayer/CoopPlayers.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <optional>
 #include <utility>
@@ -68,6 +69,9 @@ bool Keep(DedicatedCampaignCheckpointReader& checkpoint, std::uint8_t slot, cons
 	GetBestPossibleSectorXYZValues(&game.shown.sectorX, &game.shown.sectorY, &game.shown.sectorZ);
 	game.shown.mercs = NumberOfMercsOnPlayerTeam();
 	game.shown.balance = LaptopSaveInfo.iCurrentBalance;
+	const auto sinceEpoch = std::chrono::system_clock::now().time_since_epoch();
+	const auto minutes = std::chrono::duration_cast<std::chrono::minutes>(sinceEpoch).count();
+	game.shown.savedAt = minutes > 0 ? static_cast<std::uint32_t>(minutes) : 0;
 	game.identity = state.identity;
 	game.worldMinutes = checkpoint.worldMinutes();
 	game.size = checkpoint.size();
@@ -197,7 +201,9 @@ CoopBookAnswer RunDedicatedCoopSave(const CoopSession::CoopBookView&, const Coop
 	const std::uint8_t slot = input.u8();
 	std::wstring name = CoopSession::CleanCoopLine(input.text(CoopSession::MaximumCoopSaveNameUnits),
 		CoopSession::MaximumCoopSaveNameUnits);
-	if (!input.done() || !CoopSession::CoopSlotForPlayers(slot)) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	if (!input.done()) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	if (!CoopSession::CoopSlotForPlayers(slot))
+		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The server keeps its own saves in that place. Choose another one.");
 	if (!state.open) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The server has no room for saved games.");
 	if (!CanGameBeSaved()) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The game cannot be saved now (iron man).");
 	if (state.vote.state() != CoopLoadVote::State::Idle)

@@ -5521,13 +5521,21 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 		return false;
 	}
 	if (!impl_ || !impl_->campaignEntered || impl_->fatal) return !failed();
+	if (impl_->startsAgain)
+	{
+		// The older game the players chose is the campaign's newest save. This one is over
+		// where it stands: nothing of it is saved or sent any more, and what a player sent
+		// last goes with their connection.
+		if (impl_->tactical != nullptr) impl_->tactical->listener.stop(100);
+		return impl_->detachTacticalComposition();
+	}
 	if (!impl_->stopAdmissionAndReconcile(100)) return false;
 	const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();
 	if (impl_->tactical != nullptr && impl_->tactical->server.active())
 	{
 		if (impl_->tactical->server.worldActive())
 		{
-			if (!battle && !impl_->startsAgain)
+			if (!battle)
 			{
 				impl_->fail(DedicatedCoopRuntimeError::CheckpointNotEligible,
 					"shutdown.checkpoint", "tactical world is still active");
@@ -5545,9 +5553,8 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 			(void)impl_->tactical->server.takeTransportRestartRequired();
 		}
 	}
-	// Not over the older game the players chose.
-	if (!impl_->startsAgain && !impl_->checkpointNow(context, true, battle)) return false;
-	if (battle && !impl_->startsAgain)
+	if (!impl_->checkpointNow(context, true, battle)) return false;
+	if (battle)
 	{
 		std::printf("[dedicated] battle checkpoint committed in sector (%d,%d,%d)\n", int(gWorldSectorX),
 			int(gWorldSectorY), int(gbWorldSectorZ));
@@ -5832,16 +5839,6 @@ DedicatedCoopRuntime::failureDiagnostic() const noexcept
 {
 	static const CoopRuntimeFailureDiagnostic unavailable;
 	return impl_ ? impl_->failureDiagnostic : unavailable;
-}
-
-const char* DedicatedCoopRuntime::bindAddress() const noexcept
-{
-	return impl_ ? impl_->options.coopBindAddress.c_str() : "";
-}
-
-std::uint16_t DedicatedCoopRuntime::bindPort() const noexcept
-{
-	return impl_ ? impl_->options.coopPort : 0;
 }
 
 DedicatedCoopCampaignEntry DedicatedCoopRuntime::entry() const noexcept

@@ -17,6 +17,9 @@ bool ComingBackToCoopServer() noexcept;
 // connection that fails now is no reason to end.
 void ExpectCoopServerAgain(bool expected) noexcept;
 
+// The player closed the window: neither the menu nor another game comes after this one.
+void EndCoopProcessForGood() noexcept;
+
 // Last thing in main, after everything is closed. True when another process took over
 // and this one just ends; where the system can do it, it does not come back at all.
 // `otherwise` is why it ended when that is not co-op's own reason.

@@ -67,6 +67,16 @@ bool RestoreCoopClientSettings(const std::filesystem::path& stateRoot, const std
 	catch (...) { return false; }
 }
 
+bool BeginCoopClientSettings(const std::filesystem::path& stateRoot, const std::filesystem::path& profile) noexcept
+{
+	try
+	{
+		std::error_code error;
+		return !std::filesystem::exists(stateRoot / Copy, error) && !error && KeepCoopClientSettings(stateRoot, profile);
+	}
+	catch (...) { return false; }
+}
+
 bool KeepCoopClientSettings(const std::filesystem::path& stateRoot, const std::filesystem::path& profile) noexcept
 {
 	try { return CopySettings(GameSettingsFile(profile), stateRoot / Copy); }

@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <cwchar>
 #include <exception>
 #include <iterator>
@@ -49,6 +50,8 @@
 #include <vector>
 
 extern BOOLEAN gfInMsgBox, gfGamePaused, gfExitOptionsDueToMessageBox;
+// Stock's two screens set these once they have taken themselves down.
+extern BOOLEAN gfOptionsScreenEntry, gfSaveLoadScreenEntry;
 void PrepareToExitHelpScreen();
 void SetSaveLoadExitScreen(UINT32 uiScreen);
 void HandleNewScreenChange(UINT32 uiNewScreen, UINT32 uiOldScreen);
@@ -113,6 +116,9 @@ struct Pages
 	UINT32 running = NO_PENDING_SCREEN;
 	// What the page's visit left to do once it is closed.
 	bool leaves = false, stopAsked = false;
+	// The window was closed; whoever hosts is asked about the server first.
+	bool closing = false;
+	Clock::time_point closedAt{};
 	std::uint64_t question = 0;
 
 	// As the rest of the client left them.
@@ -129,7 +135,7 @@ struct Pages
 	// The list as the save screen shows it; the server's own may go on.
 	std::vector<CoopSavedGame> listed;
 	std::uint64_t lastChat = 0, answered = 0;
-	bool named = false, startsAgain = false, boxesStale = false;
+	bool nameTold = false, startsAgain = false, boxesStale = false;
 	// The shared switch that was asked for last, until the server's page has it.
 	UINT8 asked = NUM_GAME_OPTIONS;
 	Clock::time_point askedAt{};
@@ -262,8 +268,34 @@ void CurrentHeader(SAVED_GAME_HEADER* header)
 	}
 }
 
+// Stock's note under the mouse: when the game was saved, by this computer's clock.
+void SavedAt(INT32 slot, SYSTEMTIME* output)
+{
+	*output = {};
+	const CoopSavedGame* const game = Listed(slot);
+	if (!game || !game->savedAt) return;
+	const std::time_t seconds = static_cast<std::time_t>(game->savedAt) * 60;
+	std::tm local{};
+#ifdef _WIN32
+	if (localtime_s(&local, &seconds)) return;
+#else
+	if (!localtime_r(&seconds, &local)) return;
+#endif
+	output->wYear = static_cast<UINT16>(local.tm_year + 1900);
+	output->wMonth = static_cast<UINT16>(local.tm_mon + 1);
+	output->wDay = static_cast<UINT16>(local.tm_mday);
+	output->wHour = static_cast<UINT16>(local.tm_hour);
+	output->wMinute = static_cast<UINT16>(local.tm_min);
+}
+
 void AskToSave(INT32 slot, const CHAR16* name)
 {
+	// The mouse does not reach these on stock's screen, but the arrow keys do.
+	if (slot < 0 || slot > CoopSession::CoopLastSaveSlot || !CoopSession::CoopSlotForPlayers(static_cast<std::uint8_t>(slot)))
+	{
+		Tell(L"The server keeps its own saves in that place. Choose another one.");
+		return;
+	}
 	CoopBookWriter order;
 	order.u8(static_cast<std::uint8_t>(slot));
 	order.text(name, CoopSession::MaximumCoopSaveNameUnits);
@@ -286,7 +318,7 @@ void LoadListed(INT32 slot)
 	if (const CoopSavedGame* const game = Listed(slot)) AskToLoad(*game);
 }
 
-constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &CurrentHeader, &AskToSave, &LoadListed};
+constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &SavedAt, &CurrentHeader, &AskToSave, &LoadListed};
 
 // ---- The options -----------------------------------------------------------------
 
@@ -344,16 +376,16 @@ void TakePlayers(Pages& pages)
 	(void)pages.players.refresh(CoopBookChapter::Players, 0, CoopSession::ReadCoopPlayers);
 	if (!pages.players.have)
 	{
-		pages.named = false;
+		// Another server may be behind the next page: it does not know the name yet.
+		pages.nameTold = false;
 		return;
 	}
-	if (pages.named) return;
-	pages.named = true;
+	if (pages.nameTold) return;
+	pages.nameTold = true;
 	const std::wstring name = CoopSession::CleanCoopLine(CoopTextFromUtf8(GetFullEngineCoopClientOptions().playerName),
 		CoopSession::MaximumCoopPlayerNameUnits);
-	const auto& rows = pages.players.value;
-	if (name.empty() || std::any_of(rows.begin(), rows.end(), [](const CoopSession::CoopPlayerRow& row) {
-		return row.self && row.named; })) return;
+	// Also when the server knows them from before: they may go by another one today.
+	if (name.empty()) return;
 	CoopBookWriter order;
 	order.text(name.c_str(), CoopSession::MaximumCoopPlayerNameUnits);
 	Ask(CoopSession::CoopPlayerNameOrder, std::move(order));
@@ -560,17 +592,14 @@ void Leave(Pages& pages)
 			gChatBox.bHandled = MSG_BOX_RETURN_NO;
 			for (int frame = 0; gfInChatBox && frame < 3; ++frame) (void)MPChatScreenHandle();
 		}
-		if (pages.running == OPTIONS_SCREEN)
+		// A screen that the player left is down already: its handler would put it up again.
+		gfExitOptionsDueToMessageBox = FALSE;
+		if (pages.running == OPTIONS_SCREEN && !gfOptionsScreenEntry)
 		{
-			gfExitOptionsDueToMessageBox = FALSE;
 			SetOptionsExitScreen(MAP_SCREEN);
 			(void)OptionsScreenHandle();
 		}
-		else if (pages.running == SAVE_LOAD_SCREEN)
-		{
-			SetSaveLoadExitScreen(MAP_SCREEN);
-			(void)SaveLoadScreenHandle();
-		}
+		else if (pages.running == SAVE_LOAD_SCREEN && !gfSaveLoadScreenEntry) SetSaveLoadExitScreen(MAP_SCREEN);
 	}
 	pages.running = NO_PENDING_SCREEN;
 	SetPendingNewScreen(NO_PENDING_SCREEN);
@@ -664,6 +693,7 @@ void LeaveGame(Pages& pages)
 		return;
 	}
 	pages.leaves = false;
+	if (pages.closing) EndCoopProcessForGood();
 	gfProgramIsRunning = FALSE;
 }
 
@@ -702,6 +732,13 @@ bool Serve(Pages& pages, bool battle)
 {
 	ServeRecords(pages);
 	if (pages.shown != Shown::None && pages.entered && !MayStay(pages)) Leave(pages);
+	if (pages.closing && !pages.stopAsked)
+	{
+		Leave(pages);
+		pages.leaves = pages.stopAsked = true;
+		Show(pages, Shown::StopServer, battle);
+		return false;
+	}
 	if (pages.shown == Shown::None && QuestionWaits(pages) && Playing())
 	{
 		CoopSession::CoopCampaignStatus status;
@@ -820,6 +857,20 @@ bool TakeCoopClientPageKey(const InputAtom& event, bool battle) noexcept
 	{
 		return false;
 	}
+}
+
+bool AskCoopHostBeforeClosing() noexcept
+{
+	Pages& pages = ThePages();
+	const Clock::time_point now = Clock::now();
+	// One click on the window's corner comes as two events.
+	if (pages.closing) return now - pages.closedAt < std::chrono::seconds(1);
+	CoopSession::CoopCampaignStatus status;
+	if (!IsFullEngineCoopClientProcess() || !GetFullEngineCoopClientOptions().hosting || pages.stopAsked || !Playing() ||
+		!CampaignNow(status)) return false;
+	pages.closing = true;
+	pages.closedAt = now;
+	return true;
 }
 
 void CloseCoopClientPages() noexcept

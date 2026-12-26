@@ -1335,6 +1335,7 @@ BOOLEAN InitSaveGameArray()
 		if( gSaveLoadScreenHost )
 		{
 			gbSaveGameArray[ cnt2 ] = gSaveLoadScreenHost->header( cnt2, &SaveGameHeader );
+			gSaveLoadScreenHost->savedAt( cnt2, &gstSaveGameCreationTimeArray[ cnt2 ] );
 			continue;
 		}
 		CreateSavedGameFileNameFromNumber( cnt2, zSaveGameName, sizeof( zSaveGameName ) );

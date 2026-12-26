@@ -28,6 +28,7 @@ struct Next
 	bool wanted = false;
 	bool comesBack = false;
 	bool expected = false;
+	bool over = false;
 	std::vector<std::string> arguments;
 };
 Next& Plan() noexcept
@@ -70,6 +71,8 @@ void ComeBackToCoopServer() noexcept
 
 void ExpectCoopServerAgain(bool expected) noexcept { Plan().expected = expected; }
 
+void EndCoopProcessForGood() noexcept { Plan().over = true; }
+
 bool ComingBackToCoopServer() noexcept
 {
 	if (Plan().comesBack || (Plan().expected && GetFullEngineCoopClientRuntime().failed())) return true;
@@ -84,7 +87,7 @@ bool GoOnInNewProcess(int exitStatus, const char* otherwise) noexcept
 {
 	try
 	{
-		if (!ProcessRelaunch::Possible()) return false;
+		if (Plan().over || !ProcessRelaunch::Possible()) return false;
 		if (IsDedicatedCoopProcess())
 			return !exitStatus && GetDedicatedCoopRuntime().startsAgainFromOlderSave() &&
 				ProcessRelaunch::Run(CoopServerArgumentsAgain(ProcessRelaunch::Arguments()));

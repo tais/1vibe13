@@ -26,6 +26,8 @@ inline constexpr std::array<CoopSharedOptionRow, CoopSession::CoopSharedOptionCo
 	{TOPTION_QUIET_DOCTORING, L"quiet doctoring"},
 	{TOPTION_GL_HIGH_ANGLE, L"high grenade launcher angles"},
 	{TOPTION_ALT_PATHFINDING, L"the alternative path search"},
+	{TOPTION_TRACERS_FOR_SINGLE_FIRE, L"tracers for single shots"},
+	{TOPTION_SLEEPWAKE_NOTIFICATION, L"notes when mercs go to sleep or wake up"},
 }};
 
 enum class CoopOptionOwner { Player, Campaign, Nobody };
