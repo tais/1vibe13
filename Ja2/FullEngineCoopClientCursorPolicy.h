@@ -64,7 +64,10 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
 	MapBullseye,
 	// The tile the militia menu's "Move to" goes to (stock's PLACE_REMOTE_GREY_UICURSOR).
-	MilitiaTile
+	MilitiaTile,
+	// None at all, while the merc is drawn up or down between stock's arrows
+	// (UIHandleMAdjustStanceMode, NO_UICURSOR).
+	Hidden
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -89,6 +92,7 @@ struct FullEngineCoopClientCursorInput
 	bool militiaTile = false;      // the militia menu waits for the tile of its "Move to"
 	bool talkCursor = false;       // stock's talk cursor (the panel's Talk button) is up
 	bool handCursor = false;       // stock's hand cursor (the hand of its right-button menu) is up
+	bool changingStance = false;   // the left button holds the selected merc between stock's arrows
 	bool overItemsAtFeet = false;  // items at the selected merc's own tile (11.16)
 	bool handOverItems = false;    // stock's hand over a pool farther away, once the mouse rested there (11.23)
 	std::uint16_t heldItem = 0;    // the item on stock's item cursor (11.19)
@@ -122,6 +126,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;
+	if (input.changingStance) return Cursor::Hidden;
 	if (input.waiting) return Cursor::Waiting;
 	// The Talk button's cursor, also with the panel up: red over somebody to talk to.
 	if (input.talkCursor && input.overViewport) return input.overTalkTarget ? Cursor::Talk : Cursor::TalkNobody;

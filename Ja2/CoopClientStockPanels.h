@@ -63,6 +63,9 @@ struct CoopClientStockPanelsView
 	TacticalPanelAction cursor = TacticalPanelAction::None;
 	// Stock's words for the bar at the top, for what the bar has to say.
 	const wchar_t* (*turnWords)(CoopClientTurnBar bar, std::uint8_t team) = nullptr;
+	// Whose face says that a click on it goes on with a move, and stock's word for it.
+	TacticalEntityId goesOn{};
+	const wchar_t* goesOnWord = nullptr;
 	// How far the others are with their turn; not valid: nothing was told yet.
 	CoopSession::CoopTurnProgress progress{};
 	// The game stands still for both players: stock's clock says so.

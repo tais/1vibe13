@@ -315,13 +315,15 @@ struct CoopClientPanelPicture
 	std::int8_t level = 0;
 	// The game is paused, the buttons are shut off, the squad list stands for the radar.
 	bool paused = false, covered = false, squadList = false;
+	// Whose face says that they can go on.
+	TacticalEntityId goesOn{};
 
 	bool operator==(const CoopClientPanelPicture& other) const noexcept
 	{
 		return world == other.world && selected == other.selected && merc == other.merc && turn == other.turn &&
 			faces == other.faces && heldSlot == other.heldSlot && holder == other.holder && heldCount == other.heldCount &&
 			heldObject == other.heldObject && outOfReach == other.outOfReach && cursor == other.cursor && level == other.level &&
-			paused == other.paused && covered == other.covered && squadList == other.squadList;
+			paused == other.paused && covered == other.covered && squadList == other.squadList && goesOn == other.goesOn;
 	}
 	bool operator!=(const CoopClientPanelPicture& other) const noexcept { return !(*this == other); }
 };

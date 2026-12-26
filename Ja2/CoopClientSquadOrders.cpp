@@ -581,8 +581,9 @@ bool Keys(const InputAtom& event, const CoopClientSquadView& view)
 			if (alt || shift) return false;
 			if (ctrl && view.turnBased)
 			{
-				if (view.mayAct && view.snapshot->turn().interruptPhase == TacticalInterruptPhase::None)
-					(void)SendCoopClientBookOrder(CoopSquadOrder::EndTurnQuietly, CoopBookWriter{});
+				if (view.mayAct && view.snapshot->turn().interruptPhase == TacticalInterruptPhase::None &&
+					SendCoopClientBookOrder(CoopSquadOrder::EndTurnQuietly, CoopBookWriter{}) && hands.turnGivenAway)
+					hands.turnGivenAway();
 				return true;
 			}
 			// In real time the key begins the turns while an enemy is about.

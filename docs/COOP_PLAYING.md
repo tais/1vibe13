@@ -19,7 +19,32 @@ Run the server on a Mac or on Linux, not on Windows: there it shows no messages,
 save. Co-op has been tested on Macs only; Linux and Windows players, or a mix, should work but are untried.
 A campaign made by a Windows server does not load on a Mac or on Linux.
 
-## Starting
+## Starting from the main menu
+
+Start the game as always, choose Multiplayer (or press M) and then "Co-op". One of you hosts, the others join.
+
+**To host,** type your name, a name for the campaign and a port (60005 is fine), and press Host. A new campaign asks how
+difficult it shall be; for everything else it takes the settings you last chose for a new game of your own. A name you
+hosted before goes on where that campaign was saved. The game starts the server beside itself, waits until it is
+ready, which can take a minute, and joins it. Give the others your computer's address in your network, and the port if it
+is not 60005.
+
+**To join,** type your name and the host's address, such as `192.0.2.7`, or with a port as in `192.0.2.7:60005`, and press
+Join. A small window shows that the game waits for the server; close it to give up. If it cannot join, you come back to
+the same screen and it says why.
+
+To stop, open the options (O) and choose Quit. Your place and your mercs stay yours. The one who hosts is asked
+whether the server shall stop too: it saves the campaign first. Closing the window asks the same. If you say no, or your
+game ends without asking, the server goes on, and Host with the same campaign brings you back to it.
+
+What you typed, the campaigns, your player's key and the server's log (`coop-server.log`) are kept in a folder of your
+own: `~/Library/Application Support/JA2/Co-op` on a Mac, `~/.local/share/JA2/Co-op` on Linux and `%APPDATA%\JA2\Co-op` on
+Windows. To go on with a campaign that you began with the commands below, or as the player you were there, write its
+folders into `coop-lobby.txt` there, as `server-folder=` and `player-folder=` with full paths.
+
+## Starting with commands
+
+You need this only for a server without a player on it, or for settings the menu does not ask about.
 
 The server and each player need a folder of their own for co-op's files. Make it once, readable only by you:
 
@@ -56,7 +81,7 @@ starts with the server's address:
   --coop-state-dir=$HOME/ja2-coop-client
 ```
 
-No window opens before the server has answered.
+A small window shows that it waits for the server. Close it to give up. `"--coop-name=Your name"` is the name the others see.
 
 ### A player on Windows
 
@@ -127,9 +152,12 @@ You can stop the server before the landing and go on another day: the mercs you 
 
 ## Stopping and going on another day
 
+If the server was started from the main menu, choose Quit in the options (O) and let it stop too; next time, host the same
+campaign again. For a server that you started with a command:
+
 1. Press **Ctrl+C once** in the server's terminal and wait until the server has ended. In a battle it waits for a
    quiet moment in your own turn, for at most two minutes, and saves the battle.
-2. The players close their game.
+2. The players close their game, or choose Quit in the options (O).
 3. Next time, start the server with `--campaign-action=resume` in place of `--campaign-action=new` and
    `--campaign-seed`, and without the options that chose the settings. The players use the same command as before,
    with the same folder, and everybody gets their own mercs back.
@@ -141,11 +169,18 @@ or puts one of the two out. Do not give yours to anybody, for whoever has it can
 In alpha5 and older, a server can refuse its own save the next time ("starter campaign state rejected: ineligible"),
 for example when one merc trains while the others travel. The save is not damaged: a newer release goes on with it.
 
+**Saved games.** Save and load as in the normal game: in the options (O), with Ctrl+S and Ctrl+L, or with Alt+S and Alt+L for a
+quick save. The list is the server's, so it is the same for everybody. The server saves as soon as it can: at once on the
+map, and in a battle at your own turn. Its own saves of now and then are in the list too. Loading an older game needs a yes
+of everybody who plays, because what happened since then is lost for all; where you are now is saved first, if that is
+possible. The server then starts again, and your games come back to it by themselves. A game that another version of the
+game saved cannot be loaded.
+
 The server also saves when a sector is left for the map, and when the player with the time controls pauses on the
 map (at most every ten minutes). Players are then disconnected for a moment and come back by themselves.
 
-**Do not press Alt+X to stop for the day.** It leaves the campaign for good, and you give up your place. Just close
-the game.
+**Do not press Alt+X to stop for the day.** It leaves the campaign for good, and you give up your place. Choose Quit in the
+options, or just close the game.
 
 ## Playing together
 
@@ -159,16 +194,30 @@ the game.
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
-  other player hears it out. In a talk you started, it goes on for both of you.
+  other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
+  Talk) keeps that merc quiet for both of you.
+- **Songs, sounds, weather and loading pictures** are the game's own, with the volumes and the subtitles of your own
+  options. Each player hears "OK" and "attention" only from the mercs they command.
+- **Talk to each other** with Y: the message box of the old multiplayer. What is said stands in everybody's message lines.
+- **Your options are your own:** sound, subtitles, tree tops and the like stay on your computer, also for the next
+  evening; from the main menu, the first one begins with those of your own games. A few change the campaign for all: zombies,
+  crows, enemy taunts, a silent Skyrider, quiet training, repairing and doctoring, high grenade angles, the alternative path
+  search, tracers for single shots, notes when mercs go to sleep or wake up, sneaking in real time and the forced turn mode.
+  Any of you may switch them, and the messages say who did.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
   first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
   or whose merc it is, says where the equipment goes. Rehire keeps an A.I.M. merc and opens their contract again.
+- **Work is chosen as in single player:** click the merc's assignment on the map, or hold the right button on them in a
+  sector you won. All kinds of work are there: training, the facilities with their prices, repairs, prisoners, moving items.
+  Where prisoners go and whether to train more militia is asked on both screens; the first answer counts, and the game goes
+  on meanwhile.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
+  The same button works on your own mercs: they say what they think.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
@@ -195,7 +244,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | The menu of ways to move and act | Hold the right button on the ground for a moment |
 | Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
-| Give a merc other work | Hold the right button on them, in a sector you won |
+| Give a merc other work | Hold the right button on them, in a sector you won. One who is at work already: a click does it too |
 | What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Move the view on the radar | Click it, or drag with the left button down |
@@ -205,24 +254,26 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Disarm a mine | Click its blue flag. The merc walks up to it and the game's menu asks what to do |
 | Inventory and the merc's own panel | \` or a right-click on the merc's portrait. The buttons of both panels work as they always did, and you can play on with the merc's panel open |
 | Swap what a merc has in both hands | Right-click on one of the hands beside the portrait |
+| Finish a move that ran out of action points | Click on the merc's portrait: it says so, and the way lies on the ground |
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
 | Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
-| Reload Madlab's robot | Stand beside it, click ammunition in the inventory, then the robot |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
 | Bandage everyone, once the sector is won | Alt+A |
 | Skills: radio, spying, disguise, spotter, focus, drag, water | A, or Alt+right-click on the tile it is about |
-| Show cover, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+C and Alt+V for traps |
+| Show cover, the chance to hit, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+Shift+C and Alt+Shift+V for traps |
 | Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
 | Break the window just ahead with a crowbar, or drag what is there | \\ |
-| Load the robot, or give it a part | In the inventory, take the item and click the robot |
+| Load Madlab's robot, or give it a part | In the inventory, take the ammunition or the part and click the robot. For ammunition the merc walks up to it |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |
 | Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
 | Back to the map, once the sector is won | M |
+| Options, help, chat | The Options button in a merc's panel, or O, H, Y |
+| Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 
 | On the map | |
 |---|---|
@@ -236,6 +287,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
 | What you know of a sector | Right-click it |
+| Options, help, chat | The Options button or O, H, Y |
+| Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 | Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
 
 ## What is not there yet
@@ -293,5 +346,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
   Give every player a folder of their own.
 - **"Player key unavailable":** the file `client-player-key.bin` in your co-op folder is damaged or readable by others.
   Put a copy of it back if you have one. Without it you can only join as a new player: delete the file and start again.
+- **Hosting from the menu does not work:** the screen says what the server said last. The rest is in its log, in the
+  folder named [above](#starting-from-the-main-menu).
 - **Something hangs or looks wrong:** note the time and what you did last, and copy the last 40 lines of the
-  server's terminal. Report it on [GitHub](https://github.com/tais/1vibe13/issues).
+  server's terminal or log. Report it on [GitHub](https://github.com/tais/1vibe13/issues).

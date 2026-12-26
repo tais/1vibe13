@@ -1,10 +1,13 @@
+#include "CoopClientTalkTarget.h"
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopAssignments.h"
+#include "DedicatedCoopAssignment.h"
 #include "Assignments.h"
 #include "Facilities.h"
 #include "GameSettings.h"
 #include "Interface Control.h"
 #include "Interface.h"
+#include "Items.h"
 #include "LaptopSave.h"
 #include "Map Screen Interface.h"
 #include "Squads.h"
@@ -14,6 +17,7 @@
 #include "mapscreen.h"
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopNativePrompt.h"
+#include "DedicatedCoopPlayers.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopSpeech.h"
 #include "Dialogue Control.h"
@@ -22,10 +26,14 @@
 #include "Animation Control.h"
 #include "DedicatedServerOptions.h"
 #include "GameContext.h"
+#include "CampaignProfileCodes.h"
 #include "GameSettings.h"
 #include "NPC.h"
 #include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorRouteExecution.h"
+#include "TacticalActorVisibility.h"
+#include "World Tile Map.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
@@ -222,6 +230,14 @@ int TestAssignments()
 	ini.ubAssignmentUnitsPerDay = 24; ini.ubSelfTrainingDivisor = ini.ubInstructedTrainingDivisor = 1000;
 	ini.ubDoctoringRateDivisor = ini.ubRepairRateDivisor = ini.ubCleaningRateDivisor = 2400; ini.iTrainingSquadSize = 5;
 	ini.iMinLoyaltyToTrain = 20; ini.iMilitiaTrainingCost = 750; ini.iMaxMilitiaPerSector = 20;
+	// Work costs breath and teaches: stock divides by these, and no game has a 0 there (the
+	// ini files' smallest is 1, and every person in MercProfiles.xml has a level).
+	APBPConstants[AP_MAXIMUM] = APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
+	ini.usHealthSubpointsToImprove = ini.usStrengthSubpointsToImprove = ini.usDexteritySubpointsToImprove =
+		ini.usAgilitySubpointsToImprove = ini.usWisdomSubpointsToImprove = 50;
+	ini.usMarksmanshipSubpointsToImprove = ini.usMedicalSubpointsToImprove = ini.usMechanicalSubpointsToImprove =
+		ini.usExplosivesSubpointsToImprove = ini.usLeadershipSubpointsToImprove = 25;
+	ini.usLevelSubpointsToImprove = 350;
 
 	// A town of two sectors, with a hospital and a prison in the first.
 	for (const INT16 x : {INT16{9}, INT16{10}}) StrategicMap[CALCULATE_STRATEGIC_INDEX(x, 1)].bNameId = OMERTA;
@@ -255,6 +271,10 @@ int TestAssignments()
 		stats.strength() = stats.dexterity() = stats.agility() = stats.wisdom() = stats.leadership() = skill;
 		stats.marksmanship() = stats.medical() = stats.mechanical() = stats.explosives() = skill;
 		stats.experienceLevel() = 4;
+		auto& person = gMercProfiles[merc.identity().profile()];
+		person.bLife = person.bLifeMax = 80; person.bExpLevel = 4;
+		person.bStrength = person.bDexterity = person.bAgility = person.bWisdom = person.bLeadership = skill;
+		person.bMarksmanship = person.bMedical = person.bMechanical = person.bExplosive = skill;
 		merc.assignment().current() = merc.assignment().previous() = NO_ASSIGNMENT;
 		CHECK(AdoptJa2TacticalEntity(merc) && AddCharacterToSquad(&merc, FIRST_SQUAD), "a merc in the first squad");
 		return merc;
@@ -385,8 +405,21 @@ int TestAssignments()
 		order(teacher, Work::MoveItems, SECTOR(5, 5)).outcome == Outcome::Stale && order(teacher, Work::MoveItems, SECTOR(10, 1), 1).outcome == Outcome::Invalid,
 		"items from a sector of the list only");
 	for (const Work work : {Work::RadioScan, Work::SpyConceal, Work::SpyIntel, Work::SnitchOff, Work::Propaganda, Work::Rumours, Work::RepairItems,
-		Work::RepairVehicle, Work::RepairSam, Work::RepairRobot, Work::TrainWorkers})
+		Work::RepairVehicle, Work::RepairSam, Work::RepairRobot, Work::TrainWorkers, Work::Diagnose, Work::TreatSector, Work::Bury})
 		CHECK(order(teacher, work).outcome == Outcome::Refused && now(teacher) == MOVE_EQUIPMENT, "a line stock keeps gray is refused");
+
+	// The disease box is there in a campaign with diseases only, with all its lines.
+	CHECK(!listed(menuOf(teacher), ASSIGN_MENU_DOCTOR_DIAGNOSIS) && boxOf(menuOf(teacher), Box::Disease).lines.empty(), "no diseases, no box");
+	gGameExternalOptions.fDisease = TRUE;
+	const auto disease = boxOf(menuOf(teacher), Box::Disease);
+	CHECK(listed(menuOf(teacher), ASSIGN_MENU_DOCTOR_DIAGNOSIS) && disease.lines.size() == 4 && disease.lines[0].work == Work::Diagnose &&
+		disease.lines[1].work == Work::TreatSector && disease.lines[2].work == Work::Bury && disease.lines[2].shade == Shade::Green &&
+		disease.lines[2].text == L"Burial" && disease.lines[3].act == Act::Close, "stock's box for diseases");
+	CHECK(order(teacher, Work::Bury).outcome == Outcome::Applied && now(teacher) == BURIAL &&
+		order(teacher, Work::TreatSector).outcome == Outcome::Applied && now(teacher) == DISEASE_DOCTOR_SECTOR &&
+		order(teacher, Work::Diagnose).outcome == Outcome::Applied && now(teacher) == DISEASE_DIAGNOSE, "and its three kinds of work");
+	gGameExternalOptions.fDisease = FALSE;
+	CHECK(order(teacher, Work::MoveItems, SECTOR(10, 1)).outcome == Outcome::Applied, "back to moving items");
 
 	// Facilities: stock's reasons, its price and its debt.
 	const Answer lacks = order(teacher, Work::Facility, Hospital, FAC_REST);
@@ -414,6 +447,8 @@ int TestAssignments()
 	CHECK(order(teacher, Work::Interrogate, PRISONER_MENU_ADMIN).outcome == Outcome::Applied &&
 		(teacher.featureFlags().secondaryFlags() & SOLDIER_INTERROGATE_ALL) == SOLDIER_INTERROGATE_ADMIN &&
 		boxOf(menuOf(teacher), Box::Prisoners).lines[PRISONER_MENU_ADMIN].shade == Shade::Gray, "the chosen ones are gray then");
+	CHECK(boxOf(menuOf(teacher), Box::Prisoners).lines[PRISONER_MENU_ADMIN].work == Work::Interrogate &&
+		order(teacher, Work::Interrogate, PRISONER_MENU_ADMIN).outcome == Outcome::Applied, "and as in stock a click on them keeps them");
 	CHECK(order(pupil, Work::Interrogate, PRISONER_MENU_ADMIN).outcome == Outcome::Stale, "only for somebody who questions them");
 	CHECK(order(teacher, Work::Facility, Hospital, FAC_DOCTOR).outcome == Outcome::Stale &&
 		order(teacher, Work::Facility, 0, FAC_STAFF).outcome == Outcome::Invalid, "work the facility does not have");
@@ -434,6 +469,108 @@ int TestAssignments()
 	CHECK(order(pupil, Work::Exploration).outcome == Outcome::Refused && now(pupil) == TRAIN_BY_OTHER, "an unconscious merc does no work");
 	pupil.vitals().health() = 80;
 
+	// Whoever walks has no menu, and everybody else keeps their page.
+	const auto whoseMenu = [&](unsigned page)
+	{
+		CoopSession::CoopAssignMenu read;
+		const auto* const written = client.page(Chapter, static_cast<std::uint8_t>(page));
+		return written && CoopSession::ReadCoopAssignMenu(written->bytes, read) ? read.merc : TacticalEntityId{};
+	};
+	constexpr unsigned FirstPage = CoopSession::CoopAssignFirstMenuPage;
+	teacher.deployment().beginStrategicTransit();
+	bring();
+	CHECK(!client.page(Chapter, FirstPage) && whoseMenu(FirstPage + 1) == GetJa2TacticalEntityId(pupil), "the others are not sent again");
+	teacher.deployment().completeStrategicTransit();
+	bring();
+	CHECK(whoseMenu(FirstPage) == GetJa2TacticalEntityId(teacher) && whoseMenu(FirstPage + 1) == GetJa2TacticalEntityId(pupil),
+		"and who arrives gets the free page");
+
+	// A SAM site to repair, and the two orders that went out before this menu came.
+	using Kind = DedicatedCoopAssignmentKind;
+	using Code = DedicatedCoopAssignmentCode;
+	constexpr UINT16 Tools = 10, Bandages = 11, RadioSet = 12;
+	for (const UINT16 item : {Tools, Bandages, RadioSet}) Item[item].ubPerPocket = 1;
+	Item[Tools].usItemClass = IC_KIT; Item[Tools].usItemFlag2 |= ITEM_toolkit;
+	Item[Bandages].usItemClass = IC_MEDKIT; Item[Bandages].usItemFlag2 |= ITEM_medicalkit;
+	Item[RadioSet].usItemClass = IC_MISC; Item[RadioSet].usItemFlag |= RADIO_SET;
+	const auto give = [](TacticalActor& merc, UINT16 item)
+	{
+		OBJECTTYPE& hand = merc.inventory()[HANDPOS];
+		hand.initialize();
+		hand.usItem = item; hand.ubNumberOfObjects = 1;
+		hand[0]->data.objectStatus = 100;
+	};
+	const auto plain = [](const TacticalActor& merc, Kind kind, unsigned parameter)
+	{
+		return ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(merc), static_cast<std::uint8_t>(kind), static_cast<std::uint8_t>(parameter));
+	};
+	give(teacher, Tools);
+	CHECK(!listed(menuOf(teacher), ASSIGN_MENU_REPAIR), "tools, and nothing that is broken");
+	NUMBER_OF_SAMS = 1; pSamList[0] = SECTOR(9, 1); gpSamSectorX[0] = 9; gpSamSectorY[0] = 1;
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].bSAMCondition = 50;
+	teacher.statistics().skillTrait(0) = ELECTRONICS_OT;
+	const auto broken = menuOf(teacher);
+	const auto repairs = boxOf(broken, Box::Repair);
+	CHECK(listed(broken, ASSIGN_MENU_REPAIR) && repairs.lines.size() == 3 && repairs.lines[0].work == Work::RepairSam &&
+		repairs.lines[0].shade == Shade::Green && repairs.lines[1].shade == Shade::Gray && repairs.lines[2].act == Act::Close,
+		"the SAM site above the items, of which none are broken");
+	CHECK(order(teacher, Work::RepairSam).outcome == Outcome::Applied && now(teacher) == REPAIR && teacher.assignment().fixingSamSiteState(),
+		"repairing the SAM site");
+	CHECK(plain(teacher, Kind::Repair, 0) == Code::Applied && now(teacher) == REPAIR && !teacher.assignment().fixingSamSiteState(),
+		"Items takes the same merc off the SAM site");
+	CHECK(plain(teacher, Kind::Repair, 0) == Code::Unchanged, "and once is enough");
+	NUMBER_OF_SAMS = 0;
+	(void)order(teacher, Work::Exploration);
+	teacher.assignment().current() = TRAIN_SELF; teacher.assignment().trainingStat() = STRENGTH; teacher.assignment().facilityType() = Hospital;
+	CHECK(plain(teacher, Kind::TrainSelf, STRENGTH + 1) == Code::Applied && now(teacher) == TRAIN_SELF &&
+		teacher.assignment().facilityType() == -1, "practising alone ends the same practice in a facility");
+	CHECK(plain(teacher, Kind::TrainSelf, STRENGTH + 1) == Code::Unchanged, "which is no change the second time");
+
+	// The snitch and the radio.
+	gMercProfiles[pupil.identity().profile()].bSkillTraits[0] = SNITCH_NT;
+	const auto snitch = menuOf(pupil);
+	CHECK(listed(snitch, ASSIGN_MENU_SNITCH) && boxOf(snitch, Box::Snitch).lines.size() == 3 &&
+		boxOf(snitch, Box::Snitch).lines[1].shade == Shade::Green && boxOf(snitch, Box::SnitchToggle).lines.size() == 5 &&
+		boxOf(snitch, Box::SnitchToggle).lines[0].act == Act::Nothing && boxOf(snitch, Box::SnitchToggle).lines[1].work == Work::SnitchOff,
+		"the snitch's boxes: they report, so only the other line can be chosen");
+	const int before = now(pupil);
+	CHECK(order(pupil, Work::SnitchOff).outcome == Outcome::Applied && now(pupil) == before &&
+		(pupil.featureFlags().secondaryFlags() & SOLDIER_SNITCHING_OFF) &&
+		boxOf(menuOf(pupil), Box::SnitchToggle).lines[0].work == Work::SnitchOn, "told to keep quiet, at the same work");
+	CHECK(order(pupil, Work::Propaganda).outcome == Outcome::Applied && now(pupil) == SNITCH_SPREAD_PROPAGANDA &&
+		order(pupil, Work::Rumours).outcome == Outcome::Applied && now(pupil) == SNITCH_GATHER_RUMOURS, "propaganda, then rumours");
+	gfTownUsesLoyalty[OMERTA] = FALSE;
+	const auto idle = boxOf(menuOf(pupil), Box::Snitch);
+	CHECK(idle.lines.size() == 3 && idle.lines[1].shade == Shade::Gray && idle.lines[1].act == Act::Open &&
+		order(pupil, Work::Rumours).outcome == Outcome::Refused, "where nobody listens the line is gray and still opens stock's box");
+	gfTownUsesLoyalty[OMERTA] = TRUE;
+	gMercProfiles[pupil.identity().profile()].bSkillTraits[0] = 0;
+	give(pupil, RadioSet);
+	pupil.statistics().skillTrait(0) = RADIO_OPERATOR_NT;
+	CHECK(listed(menuOf(pupil), ASSIGN_MENU_RADIO_SCAN) && order(pupil, Work::RadioScan).outcome == Outcome::Applied &&
+		now(pupil) == RADIO_SCAN, "listening to the army's radio");
+	pupil.statistics().skillTrait(0) = 0;
+
+	// An operation: stock asks before the doctor starts.
+	gGameOptions.fNewTraitSystem = TRUE;
+	gSkillTraitValues.ubMaxNumberOfTraits = gSkillTraitValues.ubNumberOfMajorTraitsAllowed = 2;
+	gSkillTraitValues.ubDONumberTraitsNeededForSurgery = 1; gSkillTraitValues.ubDOSurgeryHealPercentBase = 50;
+	give(teacher, Bandages);
+	teacher.statistics().skillTrait(0) = DOCTOR_NT;
+	pupil.vitals().health() = 50; pupil.vitals().healableInjury() = 2000;
+	const Answer lies = order(pupil, Work::Patient);
+	CHECK(lies.outcome == Outcome::Applied && !lies.detail && now(pupil) == PATIENT, "nobody doctors yet, so there is nothing to ask");
+	const Answer operation = order(teacher, Work::Doctor);
+	CHECK(operation.outcome == Outcome::Applied && CoopSession::CoopAssignAskOf(operation.detail) == Ask::Surgery && !operation.text.empty() &&
+		now(teacher) == DOCTOR && pupil.vitals().health() == 50, "a doctor, and stock's question whether to operate");
+	const Answer healed = order(teacher, Work::Operate);
+	CHECK(healed.outcome == Outcome::Applied && healed.text == L"Healed!" && pupil.vitals().health() > 50 && !pupil.vitals().healableInjury(),
+		"the YES operates and stock says how it went");
+	CHECK(order(teacher, Work::Operate).outcome == Outcome::Stale, "the other player's YES operates on nobody twice");
+	gGameOptions.fNewTraitSystem = FALSE;
+	teacher.statistics().skillTrait(0) = 0;
+	pupil.vitals().health() = 80;
+
 	// Where the prisoners go: they wait in the first prison until a player says so.
 	const INT16 first = SECTOR(13, 3), second = SECTOR(9, 9);
 	const std::vector<std::pair<INT16, STR16>> prisons{{first, L"First"}, {second, L"Second"}};
@@ -449,6 +586,25 @@ int TestAssignments()
 	CHECK(reply(asked.number, 1).outcome == Outcome::Applied && !held(first, PRISONER_REGULAR) && !held(first, PRISONER_ELITE) &&
 		held(second, PRISONER_REGULAR) == 2 && held(second, PRISONER_ELITE) == 1, "they go where the player said");
 	CHECK(reply(asked.number, 0).outcome == Outcome::Stale && !question().number, "the other player's answer comes too late");
+	// The army goes on while the question stands.
+	const auto lost = [](INT16 sector, BOOLEAN army) { StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(sector)].fEnemyControlled = army; };
+	CHECK(AskDedicatedCoopPrisonersWhereTo(L"Where to?", prisons, captured, 9, 1), "more prisoners");
+	asked = question();
+	lost(second, TRUE);
+	const auto shorter = question();
+	CHECK(asked.choices.size() == 2 && shorter.number && shorter.number != asked.number && shorter.choices.size() == 1 && shorter.choices[0] == L"First" &&
+		reply(asked.number, 1).outcome == Outcome::Stale && held(first, PRISONER_REGULAR) == 3, "nobody can be sent to a prison the army took");
+	lost(second, FALSE);
+	lost(first, TRUE);
+	CHECK(!question().number && reply(shorter.number, 0).outcome == Outcome::Stale, "the army has the prison that kept them: nothing is left to ask");
+	lost(first, FALSE);
+	SectorInfo[first].uiNumberOfPrisonersOfWar[PRISONER_REGULAR] = SectorInfo[first].uiNumberOfPrisonersOfWar[PRISONER_ELITE] = 0;
+	const std::vector<std::pair<INT16, STR16>> spot{{first, L"First"}, {-1, L"Here"}};
+	CHECK(AskDedicatedCoopPrisonersWhereTo(L"Where to?", spot, captured, 9, 1), "one prison, or on the spot");
+	asked = question();
+	told.clear();
+	CHECK(reply(asked.number, 1).outcome == Outcome::Applied && !held(first, PRISONER_REGULAR) && !held(first, PRISONER_ELITE) && !told.empty(),
+		"questioned on the spot: the players read what came of it");
 	InstallDedicatedServerOptions(DedicatedServerOptions{});
 	CHECK(!AskDedicatedCoopPrisonersWhereTo(L"Where to?", prisons, captured, 9, 1), "single player asks in its own box");
 	InstallDedicatedServerOptions(options);
@@ -468,6 +624,16 @@ int TestAssignments()
 	CHECK(reply(asked.number, 0).outcome == Outcome::Applied && !question().number && now(teacher) == NO_ASSIGNMENT, "a NO leaves it at that");
 	finished();
 	asked = question();
+	map.strategic = false;
+	CHECK(asked.number && !question().number && reply(asked.number, 1).outcome == Outcome::NotNow, "in a battle no box about militia is in the way");
+	map.strategic = true;
+	CHECK(question().number == asked.number, "it is back on the map");
+	map.strategic = false;
+	CHECK(reply(asked.number, 0).outcome == Outcome::Applied, "a NO is good at any time");
+	map.strategic = true;
+	CHECK(!question().number, "and it is the last word");
+	finished();
+	asked = question();
 	LaptopSaveInfo.iCurrentBalance = 100;
 	const Answer poor = reply(asked.number, 1);
 	CHECK(poor.outcome == Outcome::Refused && !poor.text.empty() && now(teacher) == NO_ASSIGNMENT && LaptopSaveInfo.iCurrentBalance == 100,
@@ -484,6 +650,79 @@ int TestAssignments()
 	CHECK(!question().number && told.size() == 1 && told[0].priority == MSG_INTERFACE, "a town that no longer trusts them: the players read why, once");
 	(void)question();
 	CHECK(told.size() == 1, "and it is not asked again");
+	ForgetDedicatedCoopAssignQuestions();
+	gTownLoyalty[OMERTA].ubRating = 50;
+
+	// In a won sector stock opens the same menu over whoever stands there.
+	const auto enlist = [&]
+	{
+		for (TacticalActor* const merc : {&teacher, &pupil})
+		{
+			(void)RemoveCharacterFromSquads(merc);
+			CHECK(AddCharacterToSquad(merc, FIRST_SQUAD) && merc->assignment().current() == FIRST_SQUAD, "back in the squad");
+		}
+	};
+	for (TacticalActor* const merc : {&teacher, &pupil})
+	{
+		merc->roster().inSector() = TRUE;
+		merc->position().gridNo() = NOWHERE;
+		merc->assignment().current() = NO_ASSIGNMENT;
+	}
+	enlist();
+	SetJa2TacticalWorldSector(9, 1, 0); NotifyJa2TacticalWorldLoaded(41);
+	map.strategic = false; map.tactical = true; map.securedSector = 1;
+	map.mercs = {GetJa2TacticalEntityId(teacher)};
+	const auto here = menuOf(teacher);
+	CHECK(listed(here, ASSIGN_MENU_TRAIN) && listed(here, ASSIGN_MENU_FACILITY) && listed(here, ASSIGN_MENU_EXPLORATION) &&
+		boxOf(here, Box::Facility).lines.size() == 3, "stock's whole menu in the sector");
+	CHECK(order(teacher, Work::Exploration).outcome == Outcome::Applied && now(teacher) == EXPLORATION, "and it is obeyed");
+	enlist();
+	CHECK(order(teacher, Work::Doctor).outcome == Outcome::Applied && now(teacher) == DOCTOR, "a doctor at work where they stand");
+	const Answer notYours = order(pupil, Work::Exploration);
+	CHECK(notYours.outcome == Outcome::Refused && notYours.text.find(L"belongs to another player.") != std::wstring::npos &&
+		now(pupil) == FIRST_SQUAD, "the other player's merc stays with them");
+	const CoopSession::PeerIdentity other{7};
+	map.owners = {{GetJa2TacticalEntityId(pupil), other}};
+	CHECK(order(pupil, Work::Exploration).text.find(L" belongs to " + DedicatedCoopPlayerName(other) + L".") != std::wstring::npos &&
+		!DedicatedCoopPlayerName(other).empty(), "and the refusal names them when the server knows who it is");
+	map.owners.clear();
+	gTacticalStatus.fAutoBandageMode = TRUE;
+	const Answer bandaging = order(teacher, Work::Exploration);
+	gTacticalStatus.fAutoBandageMode = FALSE;
+	CHECK(bandaging.outcome == Outcome::NotNow && !bandaging.text.empty() && now(teacher) == DOCTOR,
+		"nobody gets other work while the squad gives first aid by itself");
+	pupil.assignment().current() = FORTIFICATION;
+	pupil.animationPlayback().state() = WKAEUP_FROM_SLEEP; // this fixture has no animations to change
+	CHECK(order(pupil, Work::Exploration).outcome == Outcome::Applied && now(pupil) == EXPLORATION, "whoever is at work anybody may send elsewhere");
+	pupil.roster().inSector() = FALSE;
+	CHECK(order(pupil, Work::Administration).outcome == Outcome::Stale && menuOf(pupil).boxes.empty() && !menuOf(teacher).boxes.empty(),
+		"only for somebody who stands in the sector");
+	pupil.roster().inSector() = TRUE;
+	enlist();
+	map.securedSector = 0;
+	CHECK(menuOf(teacher).boxes.empty() && order(teacher, Work::Exploration).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD,
+		"not while enemies may be about");
+	map.securedSector = 1;
+	finished();
+	enlist();
+	SetJa2TacticalWorldSector(10, 1, 0);
+	CHECK(!question().number, "militia elsewhere wait for the map");
+	SetJa2TacticalWorldSector(9, 1, 0);
+	asked = question();
+	SetJa2TacticalWorldSector(10, 1, 0);
+	CHECK(asked.number && reply(asked.number, 1).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD, "and so does a late YES");
+	SetJa2TacticalWorldSector(9, 1, 0);
+	gTacticalStatus.fAutoBandageMode = TRUE;
+	CHECK(!question().number && reply(asked.number, 1).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD,
+		"nor do they start again while the squad gives first aid by itself");
+	gTacticalStatus.fAutoBandageMode = FALSE;
+	CHECK(question().number == asked.number, "the question is back when that is done");
+	sector.fMilitiaTrainingPaid = TRUE;
+	CHECK(reply(asked.number, 1).outcome == Outcome::Applied && now(teacher) == TRAIN_TOWN && now(pupil) == TRAIN_TOWN,
+		"in their own sector the trainers go on at once");
+	for (TacticalActor* const merc : {&teacher, &pupil}) merc->roster().inSector() = FALSE;
+	map.tactical = false; map.strategic = true; map.securedSector = 0; map.mercs.clear();
+	NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1);
 
 	ForgetDedicatedCoopAssignQuestions();
 	history.stop();
@@ -716,6 +955,13 @@ struct SpeechPages
 		order.kind = CoopSession::CoopEndLineOrder; order.bytes = bytes.bytes();
 		return RunDedicatedCoopEndLine(view, order).outcome;
 	}
+	CoopSession::CoopBookAnswer talk(TacticalEntityId merc, TacticalEntityId teammate) const
+	{
+		CoopSession::CoopBookOrder order; CoopSession::CoopBookWriter bytes;
+		CoopSession::WriteCoopTalkToTeammate(merc, teammate, bytes);
+		order.kind = CoopSession::CoopTalkToTeammateOrder; order.bytes = bytes.bytes();
+		return RunDedicatedCoopTalkToTeammate(view, order);
+	}
 	CoopSession::CoopBookOutcome mute(TacticalEntityId merc, bool quiet) const
 	{
 		CoopSession::CoopBookOrder order; CoopSession::CoopBookWriter bytes;
@@ -808,6 +1054,18 @@ int TestSpeech()
 	SpokenBoxEnded(FALSE);
 	one.look();
 	CHECK(!one.head().cut(2), "a box that ran out was not broken off");
+	SpokenLineStarted(DIALOGUE_EXTERNAL_NPC_UI, 3, 21, nullptr, L"I am at the airport.", 900);
+	one.look();
+	line = one.line(3);
+	CHECK(line.kind == CoopSession::CoopLineKind::Outside && line.here && line.speaker == mercId && line.life == 71 &&
+		line.name == L"Scully", "whoever speaks from elsewhere has bars too, when stock knows them");
+	SpokenLineEnded(3, FALSE);
+	SpokenLineStarted(DIALOGUE_EXTERNAL_NPC_UI, 3, 57, nullptr, L"I am nowhere.", 900);
+	one.look();
+	line = one.line(4);
+	CHECK(line.kind == CoopSession::CoopLineKind::Outside && !line.here && !line.speaker.valid() && line.profile == 57,
+		"and somebody who is nowhere has none");
+	SpokenLineEnded(3, FALSE);
 
 	// Stock's mute button.
 	CHECK(one.mute(mercId, true) == CoopSession::CoopBookOutcome::Refused && !(merc.status().flags() & SOLDIER_MUTE),
@@ -844,11 +1102,25 @@ int TestSpeech()
 	gSkillTraitValues.fCOTurncoats = FALSE;
 	gGameExternalOptions.fEnemyCanSurrender = gGameExternalOptions.fPlayerCanAsktoSurrender = FALSE;
 	using Code = DedicatedCoopTalkCode;
+	// An empty field in daylight, where a merc sees farther than the militia hear.
+	CHECK(AllocateWorldTileMap(static_cast<UINT32>(WORLD_MAX)), "there is a field");
+	if (failures) return 1;
+	// Sight asks what the person who is looked at stands on; without this it looks for a ground picture.
+	for (INT32 tile = 0; tile < WORLD_MAX; ++tile) GetMapElement(tile).ubTerrainID = FLAT_GROUND;
+	gGameExternalOptions.ubStraightSightRange = 13;
+	for (auto& modifier : gGameExternalOptions.ubBrightnessVisionMod) modifier = 120;
+	TacticalActorVisibility::initializeRanges();
+	if (failures) return 1;
 	SimulationCommand order = StopMovementCommand{mercId, SimulationCommandSource::NetworkPeer};
 	const auto talk = [&]() { return PrepareDedicatedCoopTalk(mercId, personId, order); };
 	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "a townsman without a name answers");
+	merc.perception().setBlindness(2);
+	CHECK(talk() == Code::NoSight, "a merc talks to nobody they cannot see");
+	merc.perception().setBlindness(0);
+	person.collapseState().tactical() = TRUE;
+	CHECK(talk() == Code::TargetUnavailable, "nor to somebody who lies collapsed");
+	person.collapseState().tactical() = FALSE;
 	APBPConstants[AP_TALK] = 6;
-	gGameExternalOptions.ubStraightSightRange = 13;
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 	CHECK(talk() == Code::Prepared, "in a battle too");
 	merc.actionPoints().current() = 5;
@@ -860,11 +1132,95 @@ int TestSpeech()
 	CHECK(talk() == Code::Prepared, "the militia hear a merc from farther away");
 	person.position().gridNo() += 1;
 	CHECK(talk() == Code::OutOfRange, "but not from anywhere");
+	// An extended ear counts as a radio (CheckIfRadioIsEquipped).
+	Item[EXTENDEDEAR].usItemClass = IC_FACE;
+	Item[EXTENDEDEAR].hearingrangebonus = 10;
+	OBJECTTYPE& ear = merc.inventory()[HEAD1POS];
+	ear.initialize(); ear.usItem = EXTENDEDEAR; ear.ubNumberOfObjects = 1; ear.objectStack.resize(1);
+	ear.objectStack.front().data.objectStatus = 100;
+	merc.perception().setBlindness(2);
+	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "over a radio the militia hear a merc from anywhere");
+	person.roster().team() = CIV_TEAM; person.identity().bodyType() = FATCIV;
+	CHECK(talk() == Code::NoSight, "a townsman has to be seen all the same");
+	merc.perception().setBlindness(0);
+	CHECK(talk() == Code::Prepared && std::get_if<StartConversationCommand>(&order), "and then needs nobody to walk up");
+	ear.initialize();
 	person.roster().team() = CIV_TEAM; person.position().gridNo() = 80 * WORLD_COLS + 84;
 	person.aiBehavior().neutral() = FALSE; person.roster().side() = 1;
 	CHECK(talk() == Code::TargetUnavailable, "an enemy is not talked to");
 	person.aiBehavior().neutral() = TRUE; person.roster().team() = CREATURE_TEAM;
 	CHECK(talk() == Code::TargetUnavailable, "nor is a creature");
+
+	// The Talk button's cursor on one of the team: they say what they think.
+	auto& mate = *repository.resolve(1);
+	mate.identity().id() = SoldierID{1}; mate.identity().incarnation() = 12; mate.identity().profile() = 22;
+	mate.identity().bodyType() = REGMALE; mate.roster().active() = mate.roster().inSector() = TRUE;
+	mate.roster().team() = OUR_TEAM; mate.roster().side() = 0; mate.animationPlayback().state() = STANDING;
+	mate.deployment().setSector(9, 1, 0); mate.position().gridNo() = 80 * WORLD_COLS + 82;
+	mate.vitals().health() = mate.vitals().maximumHealth() = 60;
+	mate.employment().mercenaryType() = MERC_TYPE__PLAYER_CHARACTER; // these have one answer only
+	mate.renderBindings().faceIndex() = 3;
+	SetProfileName(mate.identity().name(), L"Fox");
+	CHECK(AdoptJa2TacticalEntity(mate), "a teammate adopted");
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{1};
+	const TacticalEntityId mateId = GetJa2TacticalEntityId(mate);
+	using Outcome = CoopSession::CoopBookOutcome;
+	EmptyDialogueQueue();
+	one.view.tactical = true;
+	const auto silent = [&](Outcome outcome, TacticalEntityId from, TacticalEntityId to) {
+		return one.talk(from, to).outcome == outcome && DialogueQueueLength() == 0;
+	};
+	CHECK(silent(Outcome::Stale, mateId, mercId), "another player's merc says nothing for this one");
+	CHECK(silent(Outcome::Stale, mercId, {1, 13}), "somebody else has their place");
+	CHECK(silent(Outcome::Refused, mercId, personId), "a townsman is talked to in the other way");
+	one.view.tactical = false;
+	CHECK(silent(Outcome::NotNow, mercId, mateId), "only in a sector");
+	one.view.tactical = true;
+	merc.perception().setBlindness(2);
+	auto told2 = one.talk(mercId, mateId);
+	CHECK(told2.outcome == Outcome::Refused && told2.text.find(L"Fox") != std::wstring::npos && DialogueQueueLength() == 0,
+		"stock's words for a teammate out of sight");
+	merc.perception().setBlindness(0);
+	mate.collapseState().tactical() = TRUE;
+	told2 = one.talk(mercId, mateId);
+	CHECK(told2.outcome == Outcome::Refused && told2.text.find(L"Fox") != std::wstring::npos && DialogueQueueLength() == 0,
+		"and for one who lies collapsed");
+	mate.collapseState().tactical() = FALSE;
+	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && DialogueQueueLines() == 1 && SummarizeDialogueQueue(&queued) &&
+		queued.character == 22 && queued.quote == QUOTE_NEGATIVE_COMPANY, "they answer with stock's quote");
+	CHECK(DialogueQueueLength() == 2, "and stock asks whether the other merc reacts");
+	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && one.talk(mercId, mateId).outcome == Outcome::NotNow &&
+		DialogueQueueLines() == 2, "a hundred clicks do not talk over everybody else");
+	EmptyDialogueQueue();
+	mate.identity().profile() = CampaignProfileCode::profile(GameCampaign::Arulco, CampaignProfileCode::Role::Dimitri);
+	told2 = one.talk(mercId, mateId);
+	CHECK(told2.outcome == Outcome::Applied && told2.text.find(L"Fox") != std::wstring::npos && DialogueQueueLength() == 0,
+		"Dmitri has no quote: the player who clicked reads stock's line about him");
+	mate.identity().profile() = 22;
+
+	// Whom a client shows the talk cursor on.
+	TacticalActorSnapshot own, other;
+	own.team = other.team = OUR_TEAM; own.profile = 21; other.profile = 22; other.life = 60;
+	own.active = own.inSector = other.active = other.inSector = true; other.animation = STANDING;
+	CHECK(CoopClientTeammateTalks(own, other, false), "one of the team");
+	other.presentation.bodyType = ROBOTNOWEAPON;
+	CHECK(!CoopClientTeammateTalks(own, other, false) && !CoopClientTeammateTalks(other, own, false), "but not the robot");
+	other.presentation.bodyType = REGMALE; other.team = CIV_TEAM;
+	CHECK(!CoopClientTeammateTalks(own, other, false), "nor anybody else");
+	other.team = OUR_TEAM; other.animation = WALKING;
+	CHECK(!CoopClientTeammateTalks(own, other, false) && CoopClientTeammateTalks(own, other, true), "nor one who walks by");
+	TacticalActorSnapshot seen;
+	seen.team = CIV_TEAM; seen.profile = NO_PROFILE; seen.presentation.bodyType = FATCIV; seen.animation = STANDING;
+	CHECK(!CoopClientHasName(seen) && CoopClientSaysALine(seen) && !CoopClientWalksBy(seen, false),
+		"a townsman without a name who stands still says a line");
+	seen.animation = WALKING;
+	CHECK(CoopClientWalksBy(seen, false) && !CoopClientWalksBy(seen, true), "one who walks by is not stopped, except in a battle");
+	seen.presentation.bodyType = COW;
+	CHECK(!CoopClientSaysALine(seen), "a cow says nothing");
+	seen.presentation.bodyType = FATCIV; seen.profile = 57;
+	CHECK(CoopClientHasName(seen) && !CoopClientSaysALine(seen), "a person with a name has the talk panel");
+	seen.profile = 0;
+	CHECK(CoopClientHasName(seen), "the first profile is a person too");
 	history.stop();
 	if (failures) return 1;
 	std::puts("native co-op speech tests passed");

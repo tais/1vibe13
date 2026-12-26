@@ -289,6 +289,20 @@ void HandsAreSwapped()
 	CHECK(controller.selectActor(view, Id(2)) && !SwapCoopClientHands(controller, view) && !controller.inventoryShown(),
 		"empty hands swap nothing");
 }
+
+void AFaceGoesOn()
+{
+	const Battle battle;
+	const auto view = battle.view();
+	FullEngineCoopClientController controller;
+	controller.synchronize(view);
+	CHECK(controller.openInventory(view) && !controller.moveToGrid(view, 7, 0), "a panel under the mouse holds a move back");
+	const auto request = GoOnCoopClientMerc(controller, view, 7, 0);
+	const auto* move = std::get_if<CoopSession::MoveTacticalIntent>(&request.payload);
+	CHECK(request && request.actor == Id(1) && move && move->destinationGrid == 7 && !move->reverse && !move->exitGrid &&
+		controller.inventoryOpen(), "but not the click on its own face, and it stays up");
+	CHECK(!GoOnCoopClientMerc(controller, view, -1, 0), "nowhere is no way");
+}
 }
 
 int main()
@@ -302,6 +316,7 @@ int main()
 	ButtonsBecomeOrders();
 	ItemOnTheCursor();
 	HandsAreSwapped();
+	AFaceGoesOn();
 	if (Failures == 0) std::puts("co-op panel plan tests passed");
 	return Failures == 0 ? 0 : 1;
 }

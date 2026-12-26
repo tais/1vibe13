@@ -100,3 +100,14 @@ FullEngineCoopClientIntentRequest SwapCoopClientHands(FullEngineCoopClientContro
 	controller.closeInventory();
 	return request;
 }
+
+FullEngineCoopClientIntentRequest GoOnCoopClientMerc(FullEngineCoopClientController& controller,
+	const FullEngineCoopClientControllerView& view, std::int32_t grid, std::uint16_t movementMode) noexcept
+{
+	// The panel with the face on it does not hold back its own click.
+	const bool aside = controller.inventoryAside();
+	if (controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot) controller.setInventoryAside(true);
+	const FullEngineCoopClientIntentRequest request = controller.moveToGrid(view, grid, movementMode);
+	controller.setInventoryAside(aside);
+	return request;
+}

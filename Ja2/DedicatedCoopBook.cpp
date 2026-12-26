@@ -4,6 +4,13 @@
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopOptions.h"
+#include "DedicatedCoopPlayers.h"
+#include "DedicatedCoopSaves.h"
+
+#include <Multiplayer/CoopOptions.h>
+#include <Multiplayer/CoopPlayers.h>
+#include <Multiplayer/CoopSaves.h>
 #include "DedicatedCoopBattleEvents.h"
 #include "DedicatedCoopSquadOrders.h"
 #include "DedicatedCoopCampaignStart.h"
@@ -20,6 +27,25 @@
 #include "DedicatedCoopMapBoxes.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
+#include "DedicatedCoopAutoResolve.h"
+#include "DedicatedCoopPlacement.h"
+
+#include <Multiplayer/CoopAutoResolve.h>
+#include <Multiplayer/CoopPlacement.h>
+
+using CoopSession::CoopAutoResolveOrder;
+using CoopSession::CoopAutoResolveOrderKind;
+using CoopSession::CoopBookChapter;
+using CoopSession::CoopPlacementOrder;
+using CoopSession::CoopPlacementOrderKind;
+
+bool DedicatedCoopOrderGoesWith(CoopBookChapter window, std::uint16_t kind) noexcept
+{
+	const CoopBookChapter chapter = CoopSession::CoopBookOrderChapter(kind);
+	return chapter == window || chapter == CoopBookChapter::Chat || chapter == CoopBookChapter::Players ||
+		chapter == CoopBookChapter::Options || kind == CoopSession::CoopLoadAnswerOrder;
+}
+
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
@@ -27,6 +53,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::MercSheets, 100, &WriteDedicatedCoopMercSheets},
 		{CoopSession::CoopBookChapter::MercItems, 100, &WriteDedicatedCoopMercItems},
 		{CoopSession::CoopBookChapter::TurnBar, 100, &WriteDedicatedCoopTurnBar},
+		{CoopBookChapter::AutoResolve, 0, WriteDedicatedCoopAutoResolve},
+		{CoopBookChapter::Placement, 0, WriteDedicatedCoopPlacement},
 		{CoopSession::CoopBookChapter::CampaignStart, 0, WriteDedicatedCoopCampaignStart},
 		{CoopSession::CoopBookChapter::CampaignStart, 5000, WriteDedicatedCoopCampaignSettings},
 		{CoopSession::CoopBookChapter::SquadOrders, 0, &WriteDedicatedCoopSquadOrders},
@@ -34,6 +62,10 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
+		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
+		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},
+		{CoopSession::CoopBookChapter::Players, 500, &WriteDedicatedCoopPlayers},
+		{CoopSession::CoopBookChapter::Options, 200, &WriteDedicatedCoopOptions},
 		{CoopSession::CoopBookChapter::Atmosphere, 100, WriteDedicatedCoopAtmosphere},
 		{CoopSession::CoopBookChapter::Assignments, 250, WriteDedicatedCoopAssignments},
 		{CoopSession::CoopBookChapter::Skills, 0, &WriteDedicatedCoopSkills},
@@ -51,7 +83,29 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 {
 	static const std::vector<CoopSession::CoopBookOrderRow> rows{
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Start), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Pause), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Play), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Fast), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Finish), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::RetreatAll), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::RetreatMerc), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Surrender), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Bandage), OrderDedicatedCoopAutoResolve},
+		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Done), OrderDedicatedCoopAutoResolve},
+		{CoopPlacementOrderKind(CoopPlacementOrder::Begin), OrderDedicatedCoopPlacement},
+		{CoopPlacementOrderKind(CoopPlacementOrder::Place), OrderDedicatedCoopPlacement},
+		{CoopPlacementOrderKind(CoopPlacementOrder::PlaceGroup), OrderDedicatedCoopPlacement},
+		{CoopPlacementOrderKind(CoopPlacementOrder::Spread), OrderDedicatedCoopPlacement},
+		{CoopPlacementOrderKind(CoopPlacementOrder::Clear), OrderDedicatedCoopPlacement},
+		{CoopPlacementOrderKind(CoopPlacementOrder::Done), OrderDedicatedCoopPlacement},
 		{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder},
+		{CoopSession::CoopSaveOrder, &RunDedicatedCoopSave},
+		{CoopSession::CoopLoadOrder, &RunDedicatedCoopLoad},
+		{CoopSession::CoopLoadAnswerOrder, &RunDedicatedCoopLoadAnswer},
+		{CoopSession::CoopChatSayOrder, &RunDedicatedCoopChatSay},
+		{CoopSession::CoopPlayerNameOrder, &RunDedicatedCoopPlayerName},
+		{CoopSession::CoopSharedOptionOrder, &RunDedicatedCoopSharedOption},
 		{CoopSession::CoopSquadOrder::Group, &RunDedicatedCoopGroupOrder},
 		{CoopSession::CoopSquadOrder::Exchange, &RunDedicatedCoopExchange},
 		{CoopSession::CoopSquadOrder::MilitiaAsk, &AskDedicatedCoopMilitia},
@@ -73,6 +127,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopTownMilitiaOrderKind, &RunDedicatedCoopTownMilitiaOrder},
 		{CoopSession::CoopEndLineOrder, &RunDedicatedCoopEndLine},
 		{CoopSession::CoopMuteMercOrder, &RunDedicatedCoopMuteMerc},
+		{CoopSession::CoopTalkToTeammateOrder, &RunDedicatedCoopTalkToTeammate},
 		{CoopSession::CoopPersonLookOrder, RunDedicatedCoopPersonLook},
 		{CoopSession::CoopSectorAssignOrder, RunDedicatedCoopSectorAssign},
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},

@@ -39,6 +39,7 @@ struct CoopClientSquadHands
 	void (*toggleRunning)() = nullptr;
 	void (*putCursorAway)() = nullptr; // the look and the talk cursor
 	void (*tell)(const wchar_t* text) = nullptr;
+	void (*turnGivenAway)() = nullptr;
 };
 // Stock's words. The screen has them; this file must not add another user of the table.
 struct CoopClientSquadWords

@@ -8278,8 +8278,8 @@ What the buttons do:
   deployment when the battle has one, forced insertion otherwise.
 - **Retreat** retreats at once, as stock's button does. R then Enter asked
   for a confirmation stock does not ask.
-- **Autoresolve** stays disabled (shaded): co-op has no autoresolve for a
-  battle with mercs.
+- **Autoresolve** opens stock's autoresolve window for both players (see
+  "Autoresolve and placement" at the end). It was shaded until then.
 A button works only when stock allows that choice for this battle (the
 server's `nativeEnterSector` and `nativeRetreat`), for a player still in
 the campaign, with no campaign request in flight, and while this battle is
@@ -13534,7 +13534,7 @@ the way was won by the test host, as in the driver's other runs.
 ### A player who started before the server was turned away
 
 The server hashes the installed data before it listens, about 40 seconds on the test Mac. A client started in that
-time got "connection attempt failed" and ended. It now says "no server at ... yet" and tries again every second, for
+time got "connection attempt failed" and ended. It now says "no server there yet" and tries again every second, for
 at most three minutes (`Ja2/FullEngineCoopClientServerWait.h`); Ctrl+C still ends it. Only a refused connection is
 tried again: a server that answers wrongly ends the start at once, as before.
 
@@ -14710,9 +14710,9 @@ while sneaking up on one, Ctrl+Shift+X and Ctrl+T switch as in stock, and Ctrl+D
 switch is one for the whole team in stock, so it holds for both players until their next turn.
 
 **The pause.** Stock's Pause key stops a loaded sector for both players, and both see stock's "Game Paused" box with who
-pressed it (their own I.M.P. merc's name). Any key or click of either goes on. Native frames stop as for a box both players
-share; the server's own clock for deadlines and watchdogs stands still too (`DedicatedCoopGameNow`). Whoever leaves meanwhile
-holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
+pressed it (the name that player goes by in the chat). Any key or click of either goes on. Native frames stop as for a box
+both players share; the server's own clock for deadlines and watchdogs stands still too (`DedicatedCoopGameNow`). Whoever
+leaves meanwhile holds nobody up, and when a player comes back and their mercs can only be handed over by the running game, it goes on after
 three seconds.
 
 Tests: `coop_squad_orders`, `native_coop_squad_orders`, `dedicated_coop_tactical_host`, `full_engine_coop_client_cursor_policy`.
@@ -14764,49 +14764,118 @@ The chapter `Skills` of the shared book (`Multiplayer/CoopSkills.h`, `Ja2/Dedica
 page with what this merc may do there now, asked of stock's own `TacticalActorSkills::canUse`; the client draws stock's boxes
 from it, with stock's grey lines and hover texts and the rings of the spotter. A box that asks where from, how many or what to
 drag opens from the page too, so one order goes out at the end and nothing on the server waits for a click. The server asks
-stock again and runs stock's function. What stock writes about it goes to both players' message lines. The box to win an enemy
-over is stock's as well; its callback was split in two (`ResolveTurncoatAttempt`, `GetTurncoatApproaches`), so that a server can
-answer it. "Bandage" in the first box is the player's own Alt+A.
+stock again and runs stock's function. An order is taken at the moments and from the mercs every other tactical order is
+(`DedicatedCoopTacticalHost`): not during a question to both players or the team's first aid, and not from somebody on an
+assignment. The box to win an enemy over is stock's as well; its callback was split in two (`ResolveTurncoatAttempt`,
+`GetTurncoatApproaches`), so that a server can answer it. "Bandage" in the first box is the player's own Alt+A.
 
-**The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, Alt+C, Alt+V, Del and End work as in stock. The
+**What stock says.** Its lines go to both players' message lines. Its short answers ("not enough action points",
+`MSG_UI_FEEDBACK`) are a box on the screen of whoever clicked, so on the server they reached nobody: while an order of this
+chapter runs, `SetScreenFeedbackObserver` catches them and the player who gave the order gets them as its answer. Where stock
+says nothing at all, the server does.
+
+**The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, both with Alt for the traps, Del and End work as
+in stock (`KeyMeans`). The
 server sends the coloured tiles of the display each player has switched on: the two views of cover (24 tiles around the merc,
-worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, and the
-building plan. The client puts them on its map. Nobody learns about a mine their merc's detector does not find.
+worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, the
+building plan, and the chance to hit (stock's "CTH mode") as far as the gun reaches in the direction the merc looks, 60 tiles at
+the most, with the aim the player has chosen. The client puts them on its map, and with the last one also the blast and the
+splinters of the grenade or bomb at the mouse; stock draws them where the throw will really land, the client round the tile the
+mouse is on. Nobody learns about a mine their merc's detector does not find.
 
 **The plan.** Ctrl+Alt+A chooses what is built (stock's box with two lists and the picture), Ctrl+A puts it on the plan under
 the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own, so both players work on the same one.
 
 **The robot and `\`.** A click on the robot with ammunition in the cursor loads it (see "Stacks, piles, attachments and the
-robot"); another part goes into the first free place of the robot it is made for. Anything else is answered with stock's line
-about the ammunition the robot needs. A robot nobody holds the remote for is no longer offered as a merc to
-command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
-hold of what can be dragged.
+robot"; this order refuses it); another part goes into the first free place of the robot it is made for. Anything else is
+answered with stock's line about the ammunition the robot needs. A robot nobody holds the remote for is no longer offered as a
+merc to command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or
+takes hold of what can be dragged.
 
 A fault of stock's found on the way: `AddFortificationPlanNode` was meant to refuse a picture the structure does not have, and
 let every one through.
 
 Tests: `coop_skills` (every page and order, cut and wrong bytes, the menu's boxes, the lists, the cover menu's buttons, the
-order of Alt+V); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio operator with militia
-who have mortars next door, a skill used and refused, a display on and off, the plan, the robot, another sector).
+order of Alt+Shift+V, every key); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio
+operator with militia who have mortars next door, a skill used and refused and who says so, a display on and off, the coloured
+tiles, the plan, a part for the robot, another sector).
 
 Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
-the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on
+the robot's own inventory panel, so nothing can be taken out of it; the small signs on
 a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
 is nothing to rebuild. None of this has been tried on the installed game yet.
+
+## Hosting and joining from the menu, options, help, saves, names and chat
+
+The chapters `Saves`, `Chat`, `Players` and `Options` of the shared book (`Multiplayer/CoopSaves.h`, `CoopPlayers.h`,
+`CoopOptions.h`; `Ja2/DedicatedCoopSaves.cpp`, `DedicatedCoopPlayers.cpp`, `DedicatedCoopOptions.cpp`; the client's side is
+`Ja2/CoopClientPages.cpp`).
+
+**The lobby.** Multiplayer in the main menu (or M) asks "Co-op" or "Versus". Versus is the old way, untouched. Co-op opens
+`Ja2/CoopLobbyScreen.cpp`, stock's join screen with other fields. Its host starts this same program again as the server,
+with the options the manual gives, its output in `coop-server.log`, and reads that log until it says that admission
+listens. Then this program goes on as a client by starting itself in its own place (`sgp/ProcessRelaunch.h`), so a client
+from the menu is exactly the client of the command line. When it ends it goes back to the menu, or to the lobby with the
+reason in words. The server is not an SDL "background" process: on macOS SDL never learns the number of one, and stopping
+number 0 stops the game's own process group. The host's game asks the server to stop with a file in the server's folder,
+because Windows has no signal for it; Quit asks about that, and so does closing the window, after which no menu follows. A
+second click on the window's corner ends the game without an answer. The waiting window (`Ja2/CoopWaitingWindow.cpp`) needs no game data, so it is there
+while the game files are still being compared.
+
+**Stock's screens.** `CoopClientPages` runs `OptionsScreenHandle`, `SaveLoadScreenHandle`, `HelpScreenHandler`, the message box
+and the old multiplayer's chat box over the map or the battle, one at a time, with stock's own frame order. While one is
+open, everything behind it is out of the mouse's reach and the client draws nothing else; afterwards all of stock's state
+that the page touched is as before. The two screens ask small hosts (`OptionsScreenHost`, `SaveLoadScreenHost`) where they
+would read or write a file; without a host, in single player, nothing has changed. A question of the server's closes a page,
+except the chat.
+
+**Saves.** Saving is an order. It is carried out at the first moment the campaign can be saved, by the ways that were there
+already, and the bytes are copied to a place of the list (`Ja2/CoopSaveArchive.cpp`), each with a small file that has its
+size and checksum: a copy that was cut off is no saved game. The server's own checkpoints go round through places 1 to 5.
+Loading needs a yes of every other player who is there (`CoopLoadVote`: two minutes, no answer means no, somebody who is
+gone for twelve seconds ends the question). Then the server saves where it is, makes the older save the campaign's newest one
+with a checked copy (`DedicatedCampaignBoot::publishOlderSave`), ends without waiting for anything the players still sent, and
+starts itself again with `--campaign-action=resume`. The clients were told
+to expect it, and start themselves again as well: nobody's memory has anything of the campaign that is gone.
+
+**Names and chat.** A client sends its name once per connection. Names are kept for one run of the server, never written to a
+log, and never the same for two players. The box of a paused game says it too. Joined and left notes wait for the name and pass
+over a short break. Chat lines go to everybody's message lines and into the log of stock's box; five lines in four seconds is
+the most.
+
+**Options.** A player's own are in stock's file, which now is copied beside the client's folder for that player's next start
+(`CoopClientSettings`); from the menu, the first start takes those of the player's own games. Thirteen switches that change the
+campaign are the server's, and any player may change them. Two of them, real-time sneaking and the forced turn mode, have
+stock's keys as well (Ctrl+Shift+X and Ctrl+T, see "Squad orders"); keys and options show and switch the same thing. Stock's own
+auto save, the automatic fast mode and the shipments cheat stay as the server has them, and a box says so. The 1.13 features
+button is off, because a campaign keeps the features it started with.
+
+Tests: `coop_saves` (every page and order there and back, cut and wrong bytes, the vote, names, chat, the archive with real
+files), `coop_lobby` (addresses, the commands against the programs' own parsers, the server's log, the stop file, a player's
+options over two evenings), `native_coop_saves` (the server's answers, and whose each option is), `dedicated_campaign_boot` (an older save becomes the newest one, and is resumed),
+`full_engine_coop_client_options`, `state_registry` through `ja2_headless`. Not yet tried on the installed game.
+
+Known limits: a new campaign's settings other than the difficulty come from the last new game of the host's own; the names of the
+players are not kept over a restart of the server, their games send them again; the host's computer must stay awake.
 
 ## Stock's battle menus in a sector
 
 - **The right button held** on the ground for a quarter of a second opens stock's menu of ways to move and act, with its
   icons, help texts and grey entries. Walk, Run, Sneak and Crawl set the stance and pace; Look, Talk, the hand and the item's
-  own action bring up their cursor. Let go sooner it is the click it always was.
-- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there. The server changes the
-  assignment in the loaded sector. During a fight, or while enemies may be about, the ways-to-move menu opens instead: stock
-  shows a mostly grey assignment menu then. Rest and Wake stay on the map, and doctors, patients and repairers start where they
-  stand (stock moves them to the place they entered the sector).
+  own action bring up their cursor. Let go sooner it is the click it always was. Cancel leaves the cursor as it was; a click
+  beside the buttons and Esc go back to moving, and the right button does nothing to the open menu (stock's rules).
+- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there, whole, with its boxes
+  and questions (see [Every assignment](#every-assignment-of-stocks-menu)); so does a left click on a merc who is at work, as
+  in stock. It also opens for a player whose mercs are all at work, who commands nobody then and could not call one back
+  otherwise. The server changes the assignment in the loaded sector, but not while auto-bandage runs. When enemies come while
+  a merc is at work, calling them back to a squad is all that is left, in the players' own turn. Over any other merc the
+  ways-to-move menu opens during a fight, or while enemies may be about: stock shows a mostly grey assignment menu then. Rest
+  and Wake stay on the map, and doctors, patients and repairers start where they stand (stock moves them to the place they
+  entered the sector).
 - **A locked door** shows stock's panel of nine buttons over the merc instead of a list of words, with the points of each
   choice in a turn. Open is a choice too, as in stock.
-- **The left button held on the selected merc** and drawn up or down shows stock's arrows; letting go changes the stance or
-  climbs.
+- **The left button held on the selected merc** and drawn up or down shows stock's arrows, without a mouse cursor; letting go
+  changes the stance or climbs, and is never a click on what the mouse is over by then.
 - **Alt with the mouse on a person** shows stock's words about them. The server writes the words, for a person the asking merc
   sees; the client is never told what it may not know.
 - **An attack on one of your own** asks stock's question first, once for each person until the answer is Yes.
@@ -14820,7 +14889,7 @@ at the door menu (`DoorAction` code 1), the look and the assignment in a sector 
 
 One fault was in the port itself: stock's tooltip about a person was cut after 255 characters.
 
-Tests: `coop_battle_menus`, `full_engine_coop_client_cursor_policy`, `native_coop_move_preflight`,
+Tests: `coop_battle_menus`, `full_engine_coop_client_cursor_policy`, `native_coop_move_preflight`, `platform_legacy`,
 `native_coop_on_assignment_battle_in-sector`. Not yet seen on the installed game.
 
 ## Stock's boxes on the strategic map
@@ -14840,8 +14909,13 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
   merc who goes unasked on the map stays on the team until their owner has answered; when that owner is away, whoever is
   here is asked. The two places are worked out when the box is shown and checked again with the answer, because the army may
   take the airfield in between, or the merc may walk on. An A.I.M. merc who has not signed elsewhere has stock's Rehire
-  button beside them: they stay, and their contract menu opens again. In a loaded sector the gear stays at their feet, as
-  before. Unlike stock, a merc too weak to talk and the robot are asked about too, where stock lets their gear vanish.
+  button beside them: they stay, and their contract menu opens again. Unlike stock, a merc too weak to talk and the robot are
+  asked about too, where stock lets their gear vanish.
+- **The same question over a loaded sector**, for a merc who can't stand a colleague any longer. They leave between two
+  orders, never in the middle of a shot or in the enemy's turn (`SettleDedicatedCoopDepartures`). Stock unloads a sector with
+  its last merc, and here both players still look at it: so that one leaves, paid or not, once everybody is back on the map,
+  where the server takes the players then (`DedicatedCoopDepartureWaitsForMap`). Dismissing somebody stays on the map.
+  While a battle stands on the map (its panel, the autoresolve or placement window, its news) nobody leaves at all.
 - **Fired too soon.** Whoever is dismissed within three hours of signing stays away for some days, and an A.I.M. merc tells
   A.I.M. and their friends, as in stock. It counts when they leave, not when somebody only opens the box.
 - **Contracts.** The contract menu opens by itself, once, for each merc whose time is up.
@@ -14889,23 +14963,74 @@ A single thing is taken at once, without a menu.
 (kind 35, tag 86), into a free pocket or hand, from where it hangs on the cursor. The order names the object in the stack, the number
 of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
 
-**The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87), for a merc who
-stands beside it. One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
-robot the whole stack and keeps it on the cursor as well; that is not copied. Nor is the pocket of the robot in which
-stock puts an old magazine of another size and kind: no player could take it out again, so the merc gets that one too. The
-wrong calibre, a full gun and anything that is neither ammunition nor a part for the robot are told in stock's words.
+**The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87). A merc farther away
+walks beside it first, when the points do for the walk and the loading together: the server answers with an ordinary move to
+stock's tile, the magazine stays in its pocket, and the client sends the order once more when the merc stands there
+(`RobotWalk`). One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
+robot the whole stack and keeps it on the cursor as well; that is not copied, and nor is the animation: the merc loads at once.
+Nor is the pocket of the robot in which stock puts an old magazine of another size and kind: no player could take it out
+again, so the merc gets that one too. The wrong calibre, a full gun, a robot nobody can get to and anything that is neither
+ammunition nor a part for the robot are told in stock's words.
 
 The owner's inventory record is version 2: for every pocket with a stack or attachments it now has the condition of each
 object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
-Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, the walk to
-the robot, and holding the item that a whole-stack swap displaced.
+Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, and holding
+the item that a whole-stack swap displaced.
 
 Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
 `coop_tactical_authority`, `coop_inventory_protocol`, `simulation_command_world_object_model` and the client's controller and
 inventory tests. The installed probes `containers` and `gear` were adapted to the menu and to Shift, and not yet run.
+
+## Every assignment of stock's menu
+
+The menu on the assignment column has all of stock's lines and boxes now: training others and being trained, the workers,
+diagnosis, treatment and burial (in a campaign with diseases), repairing a vehicle, the SAM site, the robot or items, the
+snitch, the radio, the spies, moving items, fortifying, administration, exploring, and the work and prices of each facility.
+The server works out every line of every merc with
+stock's own checks and writes it into the chapter `Assignments` of the shared book (`Multiplayer/CoopAssignments.h`): which
+line is green, yellow or grey, and what it opens or orders. The client draws them in stock's boxes and sends one order back;
+the server checks it again and carries it out as stock's menu does (`Ja2/DedicatedCoopAssignments.cpp`,
+`Ja2/CoopClientAssignments.cpp`, the chain of boxes in `Ja2/CoopClientAssignMenu.h`).
+
+- **Questions before an order.** The price of a facility, its debt, and surgery with or without a blood bag come up as stock's
+  boxes for the player who gave the order. The YES names the sum it agrees to: another sum by then is asked again.
+- **Questions that come later.** Where the prisoners go, and whether to train more militia, stand for both players and the
+  first answer counts. They hold nothing up. Prisoners wait in the first prison meanwhile; trainers go back to the same work.
+- **In a won sector** the same menu works on whoever stands there. The other player's mercs stay theirs, except those who are
+  at work already: nobody commands them, and any player may send them elsewhere. Militia are trained again from there too when
+  the question is about that sector; about another one it waits for the map, and it also waits while auto-bandage runs.
+- The menus of all mercs are kept up to date a few at a time, so a page is at most some seconds old; after an order the
+  sector's menus follow at once.
+
+The Vehicle line stays grey: co-op has no vehicles. As in stock, the spy's box works on somebody who is in hiding already.
+
+Tests: `coop_book` (pages and orders), `full_engine_coop_client_campaign_action_input` (the chain of boxes),
+`native_coop_assignments` (lines against stock's rules, prices and debts, both questions, a stranger's order, a won sector and
+one that is not won). The installed probe `assign_menu` clicks through the boxes on the map; it has not been run with this
+menu yet, and nobody has tried the menu in a sector on the installed game.
+
+## Who says what: faces, words and voices
+
+Every line somebody says on the server reaches both players, in the chapter `Speech` (`Multiplayer/CoopSpeech.h`): who, the
+words, the voice files, the face with its eyes and mouth, and the bars. The client plays each line once with stock's face box
+in the corner, stock's text box, the lips, the blinking, and the boxes over people who have no face
+(`Ja2/CoopClientSpeech.cpp`). Skyrider, a mine's foreman and the talk panel's person have their own places, as in stock.
+`Tactical/SpokenLineObserver.h` is the one hook in stock's code.
+
+- The server never waits for a client: a line lasts as long as its voice file says there, a minute at most, and a player who
+  clicks it away ends it for themselves. It stops for everybody once every player has done so.
+- Who joins or comes back hears nothing old.
+- **Talking asks for stock's line of sight**, and the refusal is in stock's words. Over a radio nobody has to walk.
+- **The Talk button's cursor on one of the team** makes them say what they think, as in stock. While two lines wait to be
+  said the order is refused: everybody hears them, and clicking on would talk over the others.
+- **The Mute button** beside it works. The merc keeps quiet for both players, and stock's line says so.
+- "Surrender?" follows the enemy's sentence in stock's words.
+
+Tests: `coop_speech` (the pages, a voice's name, what each player hears once, cut lines), `native_coop_speech` (stock's lines
+into the book, bars, boxes, muting, talking to strangers, militia and teammates). Not heard on the installed game yet.
 
 ## Songs, sounds, fades and loading pictures
 
@@ -14945,3 +15070,49 @@ Not done: a passenger's name shows the squad instead of the vehicle, the marks o
 places, and the mouse picks people by the box of their picture instead of its pixels.
 
 Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.
+
+## Autoresolve and placement
+
+**Autoresolve.** The button of the pre-battle panel works where stock's works, for either player, and opens stock's window
+for both. The server runs stock's own `Auto Resolve.cpp` without a screen, one step per frame at stock's pace
+(`IsPacedBattleActive`); the clients draw the cells, faces, bars, hits, buttons and the end panel from the pages in
+`Multiplayer/CoopAutoResolve.h` and never call `ProcessBattleFrame`. Results, kills, loot, morale, the militia's
+promotions and the loss of the sector are stock's.
+
+- Pause, play, fast and finish are for either player. Retreat and surrender concern only one's own mercs: "Retreat All" takes
+  everybody of the player who presses it, and a click on a face takes that merc. The robot goes with who controls it.
+- The enemy's offer of surrender is shown to both; the battle waits for an answer, and after two minutes it is No.
+- Who retreats while the others win keeps the sector with them, as in stock. Only when nobody of ours is left does
+  everybody walk away.
+- A battle that neither side can win pauses after six hours of its time, so that the players can call their mercs back.
+- The song of the enemy starts with the pre-battle panel, as in stock, and the victory or the defeat follows the server's
+  music as everywhere (`CoopClientAtmosphere`).
+- Done and Bandage are for either player. A battle of the militia alone opens the window too if somebody is there to see
+  it; otherwise it is settled at once with the notice there was before.
+- With nobody connected the battle stands still. The mercs of a player who has been gone for 45 seconds obey the others.
+- No save is made while the window is open, as in stock. A server that is told to stop then fights the battle to its end at
+  once and saves after it. One that is killed starts again from its last save, before the battle.
+- Beside this window and the placement screen the server takes only the chat, the players' names, the shared options and the
+  answer to a question about an older save that was open already (`DedicatedCoopOrderGoesWith`). When everybody agreed to
+  that save, the battle ends unsaved with everything else. The options, the saves and the help close when a window opens;
+  the chat and the question lie over it, and the battle is heard behind them.
+
+**Placement.** Go to Sector opens stock's placement screen when the battle has one: the overhead map with its hatched edge,
+and the panel with the faces. Every player places their own mercs. The clients draw it from their own map files; the server
+keeps the places and checks each click against the edge the merc comes from (`Multiplayer/CoopPlacement.h`), and gives the
+nearest free entry point of the map file, as stock does. Everybody presses Done; two minutes after the first Done the battle
+begins without the others, whose mercs are spread. The time starts again when nobody is connected. A player who reconnects
+finds the screen as it was. The sector is only loaded when the screen closes, so nothing of it is in a save: a server that
+stops then starts again at the pre-battle panel.
+
+- The request `EnterArrivalSpread` still enters at once with everybody spread; only the panel's button opens the screen.
+- Not placed by hand: mercs who land by helicopter. If the map file cannot be read, everybody is spread.
+
+**Different from stock.** When the squad walks out of a sector and militia stay behind, stock ends that battle in the
+autoresolve window. In co-op they fight on in the loaded sector (see "A squad can walk out of a battle").
+
+Not seen on the installed game yet: both windows were built and tested without it.
+
+Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
+`--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
+`native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).

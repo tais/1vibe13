@@ -7,6 +7,7 @@
 #include "CoopClientRadar.h"
 #include "CoopClientSectorPicture.h"
 #include "CoopClientBattleView.h"
+#include "CoopClientPlacement.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -202,6 +203,7 @@ public:
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
 		lastFailureDetail_ = "none";
+		LeaveCoopClientPlacement(); // it may still have this map loaded for its picture
 		// Stock's loading picture and bar, while this takes the client's time.
 		const TacticalSectorSnapshot& sector = snapshot.sector();
 		BeginCoopClientSectorLoad(sector.x, sector.y, sector.z);
