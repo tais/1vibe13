@@ -865,6 +865,10 @@ def settle_basement(probes, guard, timeout, evidence, quiet=6.0):
         if not records[0]["speaking"] and answering and time.monotonic() - idle_since > 2:
             closer = answering[-1]
             panel = records[closer].get("panel") or {}
+            # Done comes once the player has heard the line, which can take longer than the server's own reckoning.
+            if panel.get("shown") and not panel["done"]["enabled"] and time.monotonic() - idle_since < 30:
+                time.sleep(0.3)
+                continue
             # An NPC-to-NPC scene offers only Done: the rows stay shaded.
             if records[0].get("npc_source") and panel.get("shown") and \
                     (not panel["shaded"] or any(row["enabled"] for row in panel["rows"]) or not panel["done"]["enabled"]):
