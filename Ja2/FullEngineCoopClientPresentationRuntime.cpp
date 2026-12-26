@@ -19,6 +19,7 @@
 #include "FullEngineCoopClientScreen.h"
 #include "FullEngineCoopClientViewLevel.h"
 #include "CoopClientMercRecords.h"
+#include "CoopClientShop.h"
 #include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientWalkPolicy.h"
 
@@ -361,7 +362,8 @@ public:
 	void teardown() noexcept override
 	{
 		interfaceReady_ = false;
-		// Stock's panels go first: they show the soldiers and faces that go below.
+		// Stock's shop and panels go first: they show the soldiers and faces that go below.
+		SuspendCoopClientShop();
 		CloseCoopClientStockPanels();
 		CloseCoopClientMessages();
 		// Its small tiles use the colours of the sector's own tile set.

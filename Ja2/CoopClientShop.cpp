@@ -790,6 +790,11 @@ bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text)) noexcept
 
 bool CoopClientShopOpen() noexcept { return TheShop().drew; }
 
+TacticalEntityId CoopClientShopCustomer() noexcept
+{
+	return TheShop().shown ? TheShop().state.customer : TacticalEntityId{};
+}
+
 bool RefreshCoopClientShopCursor() noexcept
 {
 	const Shop& shop = TheShop();

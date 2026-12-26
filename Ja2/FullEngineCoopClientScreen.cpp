@@ -13,6 +13,7 @@
 #include "CoopClientCountry.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientShop.h"
 #include "CoopClientSpeech.h"
 #include "CoopClientTalkTarget.h"
 
@@ -1902,8 +1903,8 @@ void AnswerTalkPanel(const CoopSession::CoopConversation& conversation, std::uin
 // region under the mouse, wherever the press was; the name asks who they are.
 // Done leaves when released where it was pressed, as stock's buttons do. Row 4
 // is stock's Give for an NPC who deals in nothing: the panel closes, the NPC
-// waits and the merc's inventory panel opens (dealers' buy and sell come with
-// 11.27b). While the panel talks, a click on it or on its words ends the line
+// waits and the merc's inventory panel opens. A dealer's row says Buy/Sell or
+// Repair there and opens the shop, which has that panel itself. While the panel talks, a click on it or on its words ends the line
 // (TalkPanelBaseRegionClickCallback, TextRegionClickCallback).
 bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientControllerView& view) noexcept
 {
@@ -1931,7 +1932,7 @@ bool HandleTalkPanelInput(const InputAtom& event, FullEngineCoopClientController
 		else if (state.rowsEnabled && row >= 0)
 		{
 			if (static_cast<std::size_t>(row) == TalkPanelGiveRow)
-				AnswerTalkPanel(conversation, CoopSession::TacticalConverseGive, view, true);
+				AnswerTalkPanel(conversation, CoopSession::TacticalConverseGive, view, CoopClientShopWord(conversation.npc) == nullptr);
 			else AnswerTalkPanel(conversation, TalkPanelRowApproaches[static_cast<std::size_t>(row)], view);
 		}
 		else if (state.rowsEnabled && TalkPanel.nameAt(x, y))
@@ -2338,6 +2339,12 @@ bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept
 	// (HandleTalkInit), and only the next one makes them talk.
 	const auto* const person = view.snapshot->find(npc);
 	if (person != nullptr && !CoopClientHasName(*person) && EndCoopClientBox(true)) return true;
+	if (person != nullptr && CoopClientDealerBusy(npc))
+	{
+		if (person->presentation.displayNameUtf16[0] != 0) ActorFeedback(L"%s is busy with another customer.", *person);
+		else ScreenFeedback(L"This dealer is busy with another customer.", nullptr);
+		return true;
+	}
 	FullEngineCoopClientIntentRequest request;
 	request.actor = TalkAskedMerc = Controller.selectedActor();
 	TalkAskedPerson = npc;
@@ -4519,7 +4526,7 @@ void SynchronizeMapView(const FullEngineCoopClientPresentationView* presentation
 	if (presentation != nullptr && runtime.conversation(conversation) && conversation.conversation)
 		for (std::size_t index = 0; index < presentation->assignedActorCount && index < presentation->assignedActors.size(); ++index)
 			wanted = wanted || presentation->assignedActors[index] == conversation.merc;
-	if (wanted || !MapView.open()) CloseMapView();
+	if (wanted || CoopClientTrades() || !MapView.open()) CloseMapView();
 }
 
 // Every frame in the loaded sector: the server's answer opens the menu or is told, and
@@ -10504,6 +10511,7 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 	{
 		// Stock's own page has set the cursor for what is under the mouse.
 		if (CoopClientPageOpen()) return true;
+		if (CoopClientShopOpen()) return RefreshCoopClientShopCursor();
 		const std::int32_t placing = CoopClientPlacementCursor();
 		// Stock has no pointer while the map zooms; a box over it needs one, and so does the
 		// placement screen, which has its own.
@@ -10699,6 +10707,7 @@ bool RenderTalkPanel() noexcept
 				TalkPanelName[i] = static_cast<wchar_t>(npc->presentation.displayNameUtf16[i]);
 	TalkPanelShown.name = TalkPanelName.data();
 	for (std::size_t row = 0; row < TalkPanelRows; ++row) TalkPanelShown.words[row] = zTalkMenuStrings[row];
+	if (const wchar_t* const trade = CoopClientShopWord(conversation.npc)) TalkPanelShown.words[TalkPanelGiveRow] = trade;
 	TalkPanelShown.done = zDialogActions[0];
 	// The line said here now: its words beside the panel, and the face that says it.
 	// The last words of a panel that closed may still be heard under the next one; they are
@@ -10770,6 +10779,7 @@ void RenderFullEngineCoopClientBoxes() noexcept
 
 void HandleFullEngineCoopClientInput() noexcept
 {
+	const CoopClientShopTurn shopTurn;
 	const bool medicalAtFrameStart = Controller.selectingFirstAid();
 	FullEngineCoopClientRuntime& runtime =
 		GetFullEngineCoopClientRuntime();
@@ -10979,6 +10989,26 @@ void HandleFullEngineCoopClientInput() noexcept
 		const CoopClientSquadView squad = SquadView(presentation, held);
 		ServeCoopClientSquadOrders(MapView.open() ? nullptr : &squad);
 		return;
+	}
+	// Stock's shop, while a merc of this player trades. Stock keeps the battle's last picture
+	// behind it: one without a talk panel, somebody's words or a box.
+	if (presentationReady && !MapView.open() && GetCurrentScreen() == GAME_SCREEN)
+	{
+		const CoopClientSpeechView spoken = CaptureCoopClientSpeech();
+		const bool clear = !TalkPanelDrawn && !TacticalBoxShown() && !spoken.faceShown && !spoken.textShown && !spoken.boxShown;
+		if (ServeCoopClientShop(clear, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }))
+		{
+			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign(); HandOverInput.reset();
+			CloseBattleMenus();
+			CloseCoopClientSkillBoxes();
+			(void)ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
+			// Stock leaves the panel of whoever traded last on the screen.
+			const FullEngineCoopClientControllerView behind = ControllerView(presentation);
+			Controller.hold(behind);
+			(void)Controller.selectActor(behind, CoopClientShopCustomer());
+			(void)Controller.openInventory(behind);
+			return;
+		}
 	}
 	if (!presentationReady || MapView.open())
 	{
