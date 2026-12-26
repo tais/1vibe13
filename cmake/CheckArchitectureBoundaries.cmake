@@ -5800,7 +5800,7 @@ require_ordered_fragments(coop_traverse_command_source
   "(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
   "bool FirstAidStartPoseReady(const TacticalActor& actor) noexcept"
   "// as idle and clears the flag when the next animation starts."
-  "!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
+  "(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&"
   "bool ResolveFirstAidActionTile(TacticalActor& medic, const TacticalActor& patient,"
   "if (&medic == &patient)"
   "direction = medic.position().direction();"
@@ -11246,8 +11246,9 @@ require_ordered_fragments(coop_exit_grids_view_source
   "output.lamps = lamps;")
 require_ordered_fragments(coop_revealed_rooms_geometry_source
   "The client must draw the server's lamps again when the sky changes, and nothing but them"
-  "authorityLighting.ambientLightLevel != ubAmbientLightLevel"
-  "authorityLighting.ambientLightLevel) || !drawLamps())"
+  "ambientLightLevel_ = authorityLighting.ambientLightLevel;"
+  "if (level == ubAmbientLightLevel) return true;"
+  "return LightSetBaseLevelForStaticPresentation(level) && drawLamps();"
   "FullEngineCoopClientPresentationStaticGeometry::synchronizeLamps("
   "lamps_ = lamps;"
   "LightDrawAllForStaticPresentation(lights.data(), static_cast<UINT32>(count))")
@@ -22497,11 +22498,14 @@ require_ordered_fragments(dedicated_live_immediate_container_slice
   "HandleStructChangeFromGridNo(&actor, baseGrid);"
   "if ((wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base)) &&"
   "return ImmediateDoorOpenCloseResult::Applied;"
+  "if (wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base))"
+  "return ImmediateDoorOpenCloseResult::Rejected;"
   "MarkJa2TacticalWorldIntegrityFailure()")
 file(READ "${SOURCE_ROOT}/TileEngine/structure.cpp" coop_container_structure_source)
 string(REPLACE "\r\n" "\n" coop_container_structure_source "${coop_container_structure_source}")
 require_ordered_fragments(coop_container_structure_source
   "A container must be one that stock opens and closes, and a client must change only its picture"
+  "pBaseStructure = InternalAddStructureToWorld( sGridNo, (INT8) (sCubeOffset / PROFILE_Z_SIZE), pOldDBStructure, pLevelNode );"
   "STRUCTURE * SwapStructureForPartnerForStaticPresentation( INT32 sGridNo, STRUCTURE * pStructure )"
   "return( InternalSwapStructureForPartner( sGridNo, pStructure, FALSE, FALSE, FALSE ) );"
   "( pStructure->fFlags & fOtherKinds ) != 0 ||"
@@ -22518,7 +22522,7 @@ require_ordered_fragments(coop_container_picture_source
   "FullEngineCoopClientPresentationStaticGeometry::synchronizeDoors("
   "if (TileIsOutOfBounds(door.baseGrid)) continue;"
   "SwapStructureForPartnerForStaticPresentation(door.baseGrid, piece)"
-  "if (!AddStructureToWorld(door.baseGrid, level, was, drawn)) drawn->pStructureData = nullptr;"
+  "if (piece == nullptr) continue;"
   "node->usIndex = CoopSectorDoorPicture(before, door.open);"
   "MoveCoopClientDoor(door.baseGrid, before, node->usIndex, door.open);")
 

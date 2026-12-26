@@ -1369,6 +1369,7 @@ static STRUCTURE * InternalSwapStructureForPartner( INT32 sGridNo, STRUCTURE * p
 	STRUCTURE *				pBaseStructure;
 	STRUCTURE *				pNewBaseStructure;
 	DB_STRUCTURE_REF *	pPartnerDBStructure;
+	DB_STRUCTURE_REF *	pOldDBStructure;
 	BOOLEAN						fDoor;
 
 	INT8							bDelta;
@@ -1395,7 +1396,8 @@ static STRUCTURE * InternalSwapStructureForPartner( INT32 sGridNo, STRUCTURE * p
 
 	// record values
 	bDelta = pBaseStructure->pDBStructureRef->pDBStructure->bPartnerDelta;
-	pPartnerDBStructure = pBaseStructure->pDBStructureRef + bDelta;
+	pOldDBStructure = pBaseStructure->pDBStructureRef;
+	pPartnerDBStructure = pOldDBStructure + bDelta;
 	sGridNo = pBaseStructure->sGridNo;
 	ubHitPoints = pBaseStructure->ubHitPoints;
 	sCubeOffset = pBaseStructure->sCubeOffset;
@@ -1407,6 +1409,14 @@ static STRUCTURE * InternalSwapStructureForPartner( INT32 sGridNo, STRUCTURE * p
 	pNewBaseStructure = InternalAddStructureToWorld( sGridNo, (INT8) (sCubeOffset / PROFILE_Z_SIZE), pPartnerDBStructure, pLevelNode );
 	if (pNewBaseStructure == NULL)
 	{
+		// Something stands where the other half needs room. The old one goes back, else
+		// its picture stays behind with nothing in it, pointing at freed memory.
+		pLevelNode->pStructureData = NULL;
+		pBaseStructure = InternalAddStructureToWorld( sGridNo, (INT8) (sCubeOffset / PROFILE_Z_SIZE), pOldDBStructure, pLevelNode );
+		if (pBaseStructure != NULL)
+		{
+			pBaseStructure->ubHitPoints = ubHitPoints;
+		}
 		return( NULL );
 	}
 	// set values in the new structure

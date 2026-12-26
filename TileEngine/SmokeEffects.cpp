@@ -612,7 +612,7 @@ void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8
 	MPDebugMsg(tmpMPDbgString);
 #endif
 
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 	ANITILE					*pAniTile;
 	SMOKEEFFECT	 *pSmoke;
 	BOOLEAN		 fDissipating = FALSE;
@@ -671,7 +671,7 @@ BOOLEAN AddSmokeTileForStaticPresentation( INT8 bType, INT32 sGridNo, INT8 bLeve
 		return( FALSE );
 	}
 
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 	SetSmokeTileParams( AniParams, bType, sGridNo, bLevel, fDissipating );
 
 	// Neighbours must not breathe in step, but this is no place for the game's random numbers.

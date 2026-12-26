@@ -1107,7 +1107,7 @@ void AddSnakeAmim( INT32 sGridno, UINT8 usDirection )
 {
 	if ( !TileIsOutOfBounds( sGridno ) )
 	{
-		ANITILE_PARAMS	AniParams;
+		ANITILE_PARAMS	AniParams = {};
 		memset( &AniParams, 0, sizeof(ANITILE_PARAMS) );
 		
 		AniParams.sGridNo = sGridno;

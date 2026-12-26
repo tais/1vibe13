@@ -113,7 +113,7 @@ INT32	CreateBullet( SoldierID ubFirerID, BOOLEAN fFake, UINT16 usFlags,UINT16 fr
 void HandleBulletSpecialFlags( INT32 iBulletIndex )
 {
 	BULLET		*pBullet;
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 	FLOAT		dX, dY;
 	UINT8		ubDirection;
 
@@ -478,7 +478,7 @@ BULLET *GetBulletPtr( INT32 iBullet )
 
 void AddMissileTrail( BULLET *pBullet, FIXEDPT qCurrX, FIXEDPT qCurrY, FIXEDPT qCurrZ )
 {
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 
 	// If we are a small missle, don't show
 	if ( pBullet->usFlags & ( BULLET_FLAG_SMALL_MISSILE | BULLET_FLAG_FLAME | BULLET_FLAG_CREATURE_SPIT | BULLET_FLAG_WHITESMOKE /*| BULLET_FLAG_TRACER*/ ) )

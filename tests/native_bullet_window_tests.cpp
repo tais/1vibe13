@@ -130,6 +130,40 @@ int main()
         CHECK(DeleteStructureFromWorld(node.pStructureData), "replacement window removed");
         gpWorldLevelData[grid].pStructHead = nullptr;
     }
+    // A door or crate whose other half finds no room stays as it was.
+    {
+        DB_STRUCTURE definitions[3]{};
+        DB_STRUCTURE_TILE tile{};
+        DB_STRUCTURE_TILE* tiles[] = {&tile};
+        DB_STRUCTURE_REF refs[3]{};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            definitions[i].ubNumberOfTiles = 1;
+            definitions[i].ubHitPoints = 100;
+            refs[i].pDBStructure = &definitions[i]; refs[i].ppTile = tiles;
+        }
+        definitions[0].fFlags = STRUCTURE_GENERIC; definitions[0].bPartnerDelta = 1;
+        definitions[1].fFlags = STRUCTURE_OBSTACLE; definitions[1].bPartnerDelta = -1;
+        definitions[2].fFlags = STRUCTURE_OBSTACLE;
+        LEVELNODE crate{}, inTheWay{}; crate.usIndex = 1; crate.pNext = &inTheWay;
+        gpWorldLevelData[grid].pStructHead = &crate;
+        CHECK(AddStructureToWorld(grid, 0, &refs[0], &crate) && AddStructureToWorld(grid, 0, &refs[2], &inTheWay),
+            "a crate and what stands in its way insert");
+        if (!crate.pStructureData || !inTheWay.pStructureData) return 1;
+        crate.pStructureData->ubHitPoints = 40;
+        CHECK(SwapStructureForPartner(grid, crate.pStructureData) == nullptr, "the other half finds no room");
+        CHECK(crate.pStructureData && crate.pStructureData->pDBStructureRef == &refs[0] &&
+            crate.pStructureData->ubHitPoints == 40 && crate.usIndex == 1 &&
+            FindStructureByID(grid, crate.pStructureData->usStructureID) == crate.pStructureData,
+            "the crate stands as before");
+        CHECK(DeleteStructureFromWorld(inTheWay.pStructureData), "the way is free");
+        inTheWay.pStructureData = nullptr;
+        CHECK(crate.pStructureData && SwapStructureForPartner(grid, crate.pStructureData) != nullptr &&
+            crate.pStructureData->pDBStructureRef == &refs[1] && crate.pStructureData->ubHitPoints == 40 && crate.usIndex == 2,
+            "and then it opens");
+        if (crate.pStructureData) CHECK(DeleteStructureFromWorld(crate.pStructureData), "the crate goes");
+        gpWorldLevelData[grid].pStructHead = nullptr;
+    }
     MemFree(gubWorldMovementCosts); gubWorldMovementCosts = nullptr;
     ReleaseWorldTileMap();
     std::printf("Native bullet window lifetime: %s\n", failures ? "FAIL" : "PASS");

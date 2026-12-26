@@ -492,7 +492,7 @@ void GenerateExplosionFromExplosionPointer( EXPLOSIONTYPE *pExplosion )
 	INT8			bLevel;
 	INT32		sSoundID;
 
-	ANITILE_PARAMS AniParams;
+	ANITILE_PARAMS AniParams = {};
 
 	// Assign param values
 	uiFlags	= pExplosion->Params.uiFlags;
