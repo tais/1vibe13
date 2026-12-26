@@ -192,12 +192,13 @@ struct CoopPhotoOrder
 };
 struct CoopFlowerOrder
 {
+	std::uint8_t bouquet = 0, extras = 0;
+	bool nextDay = false;
 	std::uint16_t destination = 0;
 	std::int32_t price = 0;
-	bool signedCard = false;
 	template <class Self, class Fields> static void fields(Self& self, Fields& f)
 	{
-		f(self.destination); f(self.price); f(self.signedCard);
+		f(self.bouquet); f(self.extras); f(self.nextDay); f(self.destination); f(self.price);
 	}
 };
 

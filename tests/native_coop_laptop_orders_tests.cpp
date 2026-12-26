@@ -3,10 +3,12 @@
 // page of a client changes nothing of its copy but asks the server.
 #include "types.h"
 #include "Animation Data.h"
+#include "Assignments.h"
 #include "BobbyRGuns.h"
 #include "BobbyRMailOrder.h"
 #include "CampaignClockAdapter.h"
 #include "CampaignEventAdapter.h"
+#include "Campaign Types.h"
 #include "CampaignStats.h"
 #include "CharProfile.h"
 #include "CoopCampaignSectionData.h"
@@ -21,6 +23,8 @@
 #include "FileMan.h"
 #include "files.h"
 #include "finances.h"
+#include "florist Gallery.h"
+#include "florist Order Form.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
 #include "Game Events.h"
@@ -33,28 +37,35 @@
 #include "IMP Confirm.h"
 #include "IMP Portraits.h"
 #include "insurance Contract.h"
+#include "Intelmarket.h"
 #include "Interface.h"
 #include "Item Types.h"
 #include "laptop.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
+#include "Meanwhile.h"
 #include "MemMan.h"
 #include "Merc Hiring.h"
 #include "mercs.h"
 #include "mercs Account.h"
 #include "MessageBoxScreen.h"
 #include "Overhead.h"
+#include "PMC.h"
+#include "PostalService.h"
 #include "Queen Command.h"
 #include "Quests.h"
 #include "SaveLoadGame.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
+#include "Strategic Status.h"
 #include "strategic.h"
+#include "strategicmap.h"
 #include "TacticalActor.h"
 #include "TacticalActorLifecycle.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Town Militia.h"
 #include "vobject.h"
 #include "World Tile Map.h"
 #include "worlddef.h"
@@ -94,6 +105,10 @@ void ShutdownWithErrorBox(const CHAR8* message)
 // The pages' own functions, called as their buttons and boxes call them.
 void MercAuthorizePaymentMessageBoxCallBack(UINT8 bExitValue);
 BOOLEAN MercFilesHireMerc(UINT8 ubMercID);
+// Quests.cpp: what the scripts of the campaign remember.
+extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
+extern CPostalService gPostalService;
+extern UINT32 uiMeanWhileFlags;
 extern INT32 giMercTotalContractCharge;
 
 namespace
@@ -144,6 +159,34 @@ struct Fixture
 		WriteImage(root / "ANIMS/S_MERC/S_WALK.STI", 8);
 		std::filesystem::create_directories(root / "TEMP");
 		ledgers();
+		{
+			// The photos of the campaign's own script, without their words.
+			std::filesystem::create_directories(root / "scripts");
+			std::ofstream script(root / "scripts" / "Overhead.lua");
+			script << "function GetPhotoData(state)\n"
+				"for i = 200, 209 do if GetModderLUAFact(i) == state then SetPhotoFactLaptopData(state, i, 'Someone') end end\n"
+				"end\n"
+				"function SetPhotoState(photo, state) SetModderLUAFact(photo, state) end\n";
+			CHECK(script.good(), "a script is written");
+			// The third bouquet costs 45. Stock's texts are written one letter up.
+			std::filesystem::create_directories(root / "BINARYDATA");
+			std::vector<std::uint16_t> gallery(10 * (FLOR_GALLERY_TEXT_TOTAL_SIZE) / 2, 0);
+			const std::size_t price = (2 * (FLOR_GALLERY_TEXT_TOTAL_SIZE) + FLOR_GALLERY_TEXT_TITLE_SIZE) / 2;
+			gallery[price] = L'4' + 1; gallery[price + 1] = L'5' + 1;
+			std::ofstream texts(root / "BINARYDATA" / "FlowerDesc.edt", std::ios::binary);
+			texts.write(reinterpret_cast<const char*>(gallery.data()), static_cast<std::streamsize>(gallery.size() * 2));
+			CHECK(texts.good(), "the florist's prices are written");
+		}
+		// The postal service: Meduna is the eighth place of stock's list. By the next day costs more.
+		std::wstring name = L"Somewhere";
+		(void)gPostalService.AddDeliveryMethod(name.data());
+		(void)gPostalService.AddDeliveryMethod(name.data());
+		for (UINT32 place = 0; place < 8; ++place)
+		{
+			(void)gPostalService.AddDestination(place, static_cast<UINT8>(place + 1), 1, 0, 0, name.data());
+			(void)gPostalService.SetDestinationDeliveryInfo(0, place, 30, 1);
+			(void)gPostalService.SetDestinationDeliveryInfo(1, place, 10, 3);
+		}
 		CHECK(InitializeMemoryManager(), "memory starts");
 		auto* profile = new vfs::CVirtualProfile(L"_COOP_LAPTOP", vfs::Path(root.c_str()), true);
 		getVFS()->getProfileStack()->pushProfile(profile);
@@ -222,6 +265,12 @@ struct Fixture
 		AddEmailMessage(10, 2, first.data(), 700, 5, FALSE, 1, 2, 3, 4, 5, 6, -1, -1, 0, 0);
 		AddEmailMessage(12, 3, second.data(), 800, 1, FALSE, 0, 0, 0, 0, 0, 0, -1, -1, 0, 0);
 	}
+	// She was not told of any flowers yet.
+	static void quietQueen()
+	{
+		uiMeanWhileFlags = 0;
+		gModSettings.AllMeanwhileCutscene = TRUE;
+	}
 	static void person(std::uint8_t id, UINT32 type, UINT8 face, const wchar_t* name)
 	{
 		MERCPROFILESTRUCT& profile = gMercProfiles[id];
@@ -286,7 +335,7 @@ bool Says(const CoopBookAnswer& answer, CoopLaptopRefusal why)
 void Nonsense(Fixture& fixture)
 {
 	fixture.campaign();
-	for (unsigned kind = 0; kind <= static_cast<unsigned>(CoopLaptopOrder::SendFlowers); ++kind)
+	for (unsigned kind = 0; kind <= static_cast<unsigned>(CoopLaptopOrder::HandInPhoto); ++kind)
 		CHECK(Run(static_cast<CoopLaptopOrder>(kind), Bytes(700, 0xFF)).outcome == CoopBookOutcome::Invalid, "noise is no order");
 	CHECK(LaptopSaveInfo.iCurrentBalance == Money && !Hired(AimMerc) && !Hired(MercMerc) &&
 		GetJa2CampaignEventQueue().empty(), "and changes nothing");
@@ -594,13 +643,23 @@ void ShopAndFlowers(Fixture& fixture)
 {
 	fixture.campaign();
 	CoopFlowerOrder flowers;
-	flowers.price = 100; flowers.destination = 1;
+	// Black roses and a fruit cake with the third bouquet, by the next day: 45 + 20 + 10 + 30 / 2.
+	flowers.bouquet = 2; flowers.extras = 2 | 8; flowers.nextDay = true; flowers.destination = 1; flowers.price = 89;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Stale &&
+		LaptopSaveInfo.iCurrentBalance == Money, "the florist knows the price");
+	flowers.price = 100;
 	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Applied &&
-		LaptopSaveInfo.iCurrentBalance == Money - 100 && LaptopSaveInfo.uiFlowerOrderNumber > 1000, "flowers are paid");
-	flowers.price = Money;
+		LaptopSaveInfo.iCurrentBalance == Money - 90 && LaptopSaveInfo.uiFlowerOrderNumber > 1000, "flowers are paid");
+	LaptopSaveInfo.iCurrentBalance = 89;
 	CHECK(Says(Send(CoopLaptopOrder::SendFlowers, flowers), CoopLaptopRefusal::NoMoney), "if there is money");
-	flowers.price = -1;
-	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Invalid, "nobody is paid for flowers");
+	LaptopSaveInfo.iCurrentBalance = Money;
+	flowers.destination = 8;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Invalid, "they need somewhere to go");
+	flowers.destination = 1; flowers.bouquet = 10;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Invalid, "and there are ten bouquets");
+	flowers.bouquet = 2; flowers.extras = 16;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Invalid &&
+		LaptopSaveInfo.iCurrentBalance == Money, "with four extras");
 
 	CoopBobbyRayOrder cart;
 	cart.items.push_back({1, 0, 1, false});
@@ -608,11 +667,182 @@ void ShopAndFlowers(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::BuyFromBobbyRay, cart).outcome == CoopBookOutcome::Invalid, "a closed shop sells nothing");
 	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = TRUE; cart.destination = 60000;
 	CHECK(Send(CoopLaptopOrder::BuyFromBobbyRay, cart).outcome == CoopBookOutcome::Invalid &&
-		LaptopSaveInfo.iCurrentBalance == Money - 100, "nor one that delivers nowhere");
+		LaptopSaveInfo.iCurrentBalance == Money, "nor one that delivers nowhere");
 
 	CoopInsuranceOrder insurance;
 	insurance.profile = AimMerc; insurance.days = 7; insurance.price = 1000;
 	CHECK(Send(CoopLaptopOrder::Insure, insurance).outcome == CoopBookOutcome::Stale, "who is not hired is not insured");
+}
+
+unsigned Events(UINT8 callback, UINT32 value)
+{
+	unsigned count = 0;
+	for (const STRATEGICEVENT* event = GetStrategicEventListHead(); event; event = event->next)
+		if (event->ubCallbackID == callback && event->uiParam == value) ++count;
+	return count;
+}
+
+// Queen Deidranna answers the first flowers she gets, some days later.
+void FlowersForTheQueen(Fixture& fixture)
+{
+	constexpr std::uint16_t Meduna = 7;
+	for (const bool nextDay : {true, false})
+	{
+		fixture.campaign();
+		fixture.quietQueen();
+		CoopFlowerOrder flowers;
+		flowers.price = 100; flowers.destination = Meduna; flowers.nextDay = nextDay;
+		CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Applied, "flowers go to Meduna");
+		const STRATEGICEVENT* event = GetStrategicEventListHead();
+		while (event && event->ubCallbackID != EVENT_MEANWHILE) event = event->next;
+		CHECK(event && event->uiParam == FLOWERS && event->uiTimeStamp >= GetWorldTotalSeconds() + (nextDay ? 20 : 24) * 3600 &&
+			event->uiTimeStamp <= GetWorldTotalSeconds() + (nextDay ? 24 : 72) * 3600, "and the queen gets them as soon as the player paid for");
+		CHECK(Send(CoopLaptopOrder::SendFlowers, flowers).outcome == CoopBookOutcome::Applied &&
+			Events(EVENT_MEANWHILE, FLOWERS) == 1, "she is told once");
+	}
+	fixture.quietQueen();
+}
+
+// The private military company sends militia for money.
+void Company(Fixture& fixture)
+{
+	constexpr UINT8 Airport = SECTOR(13, 2), Elsewhere = SECTOR(12, 2);
+	const auto start = [&] {
+		fixture.campaign();
+		gGameExternalOptions.fPMC = TRUE; gGameExternalOptions.fIndividualMilitia = FALSE;
+		gGameExternalOptions.iMilitiaTrainingCost = 750; gGameExternalOptions.iTrainingSquadSize = 10;
+		gGameExternalOptions.iRegularCostModifier = 1; gGameExternalOptions.iVeteranCostModifier = 2;
+		gPMCData = {};
+		gPMCData.usRegularsAvailable = 10; gPMCData.usVeteransAvailable = 4;
+		gPMCHiringEvents.clear();
+		NUM_FACILITY_TYPES = 2;
+		gFacilityTypes[1].usFacilityFlags = FACILITYTYPE_PMCENTRYPOINT;
+		gFacilityLocations[Airport][1].fFacilityHere = TRUE;
+		StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(Airport)].fEnemyControlled = FALSE;
+	};
+	start();
+	CHECK(PMCLandingSectors() == std::vector<UINT8>{Airport}, "there is one airport");
+	CoopPmcOrder order;
+	order.regulars = 6; order.veterans = 2; order.sector = Airport;
+	order.price = PMCTeamCost(order.regulars, order.veterans);
+	CHECK(order.price > 0 && order.price <= Money, "a team costs something");
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order, false).outcome == CoopBookOutcome::NotNow, "not while a sector is loaded");
+	const auto untouched = [] {
+		return LaptopSaveInfo.iCurrentBalance == Money && gPMCHiringEvents.empty() && gPMCData.usRegularsAvailable == 10 &&
+			gPMCData.usVeteransAvailable == 4 && GetJa2CampaignEventQueue().empty();
+	};
+	order.sector = Elsewhere;
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Stale && untouched(), "nobody lands without an airport");
+	order.sector = Airport; order.veterans = 5;
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Stale && untouched(), "who is not there cannot come");
+	order.veterans = 2; --order.price;
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Stale && untouched(), "nor for more than the player saw");
+	++order.price;
+	LaptopSaveInfo.iCurrentBalance = order.price - 1;
+	CHECK(Says(Send(CoopLaptopOrder::HirePmcTeam, order), CoopLaptopRefusal::NoMoney), "a team has to be paid");
+	LaptopSaveInfo.iCurrentBalance = Money;
+	CHECK(untouched(), "a refusal costs nothing");
+	CoopPmcOrder nobody = order;
+	nobody.regulars = nobody.veterans = 0;
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, nobody).outcome == CoopBookOutcome::Invalid, "nobody is no team");
+
+	const std::int32_t price = order.price;
+	order.price += 100;
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Applied &&
+		LaptopSaveInfo.iCurrentBalance == Money - price, "a team is hired for what it costs");
+	CHECK(gPMCData.usRegularsAvailable == 4 && gPMCData.usVeteransAvailable == 2 && gPMCHiringEvents.size() == 1 &&
+		gPMCHiringEvents[0].usRegulars == 6 && gPMCHiringEvents[0].usVeterans == 2 &&
+		gPMCHiringEvents[0].usSectorToArrive == Airport && Events(EVENT_PMC_REINFORCEMENT_ARRIVAL, gPMCHiringEvents[0].usId) == 1,
+		"and is on its way");
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Stale &&
+		LaptopSaveInfo.iCurrentBalance == Money - price && gPMCHiringEvents.size() == 1, "the other player has to look again");
+
+	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(Airport)].fEnemyControlled = TRUE;
+	order.regulars = 1; order.veterans = 0; order.price = PMCTeamCost(1, 0);
+	CHECK(PMCLandingSectors().empty() && Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Stale,
+		"a lost airport takes nobody");
+	start();
+	gGameExternalOptions.fPMC = FALSE;
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Invalid && untouched(), "the settings can close the company");
+	gFacilityLocations[Airport][1].fFacilityHere = FALSE;
+	NUM_FACILITY_TYPES = 0;
+	gPMCData = {};
+	gPMCHiringEvents.clear();
+}
+
+// The intel market, where nothing is paid with money.
+void Intel(Fixture& fixture)
+{
+	constexpr std::uint8_t Photo = 203;
+	constexpr UINT16 Hill = 5 * MAP_WORLD_X + 5;
+	const auto start = [&](FLOAT intel) {
+		fixture.campaign();
+		gGameExternalOptions.fIntelResource = TRUE;
+		LaptopSaveInfo.dIntelPool = intel;
+		LaptopSaveInfo.usMapIntelFlags = 0;
+		SetBookMark(INTELMARKET_BOOKMARK);
+		std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+	};
+	start(100);
+	CoopIntelOrder scan;
+	scan.number = 6; scan.price = 49;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Stale && GetIntel() == 100, "a look has its price");
+	scan.price = 50;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan, false).outcome == CoopBookOutcome::Applied && GetIntel() == 50 &&
+		LaptopSaveInfo.usMapIntelFlags == 1u << 6, "a part of the map is looked at, also during a battle");
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Stale && GetIntel() == 50, "nobody pays twice for it");
+	scan.number = 7; scan.what = CoopIntelOrder::AdvancedScan; scan.price = 70;
+	const CoopBookAnswer poor = Send(CoopLaptopOrder::BuyIntel, scan);
+	CHECK(Says(poor, CoopLaptopRefusal::Other) && !poor.text.empty() && GetIntel() == 50 && LaptopSaveInfo.usMapIntelFlags == 1u << 6,
+		"what is too expensive is refused in words");
+	LaptopSaveInfo.dIntelPool = 70;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Applied && GetIntel() == 0 &&
+		LaptopSaveInfo.usMapIntelFlags == ((1u << 6) | (1u << 7) | (1u << 23)), "a closer look tells more");
+	scan.number = 16;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Invalid, "there are sixteen parts");
+	scan.number = 1; scan.price = 0;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Invalid, "nothing is free");
+
+	// A general whom nobody found yet is on the list, whatever the hour.
+	start(120);
+	gStrategicStatus.usVIPsTotal = gStrategicStatus.usVIPsLeft = 1;
+	StrategicMap[Hill].usFlags = ENEMY_VIP_PRESENT;
+	const auto offered = [] {
+		LaptopIntelOffer offers[LaptopIntelOffers];
+		ReadIntelOffers(offers);
+		return std::find_if(std::begin(offers), std::end(offers), [](const LaptopIntelOffer& offer) { return offer.number == 0; }) !=
+			std::end(offers);
+	};
+	BuildIntelInfoArray();
+	LaptopSaveInfo.sIntelInfoForThisHour[0] = 0;
+	LaptopSaveInfo.sIntelInfoForThisHour[1] = -2;
+	CHECK(offered(), "a general is on offer");
+	CoopIntelOrder line;
+	line.what = CoopIntelOrder::Line; line.number = 0; line.text = 9; line.price = 50;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Stale && GetIntel() == 120,
+		"a number that means something else now is not bought");
+	line.text = 8;
+	CHECK(Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Applied && GetIntel() == 70 &&
+		(StrategicMap[Hill].usFlags & ENEMY_VIP_PRESENT_KNOWN), "the team knows where the general is");
+	CHECK(Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Stale && GetIntel() == 70, "and pays once");
+	StrategicMap[Hill].usFlags = 0;
+	gStrategicStatus.usVIPsTotal = gStrategicStatus.usVIPsLeft = 0;
+
+	start(0);
+	gubModderLuaData[Photo] = PHOTOFACT_TAKEN;
+	CoopPhotoOrder photo;
+	photo.photo = Photo + 1;
+	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo).outcome == CoopBookOutcome::Stale && GetJa2CampaignEventQueue().empty(),
+		"a photo nobody took is not handed in");
+	photo.photo = Photo;
+	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo, false).outcome == CoopBookOutcome::Applied &&
+		gubModderLuaData[Photo] == PHOTOFACT_UPLOADED && Events(EVENT_INTEL_PHOTOFACT_VERIFY, Photo) == 1, "one that was is judged later");
+	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo).outcome == CoopBookOutcome::Stale &&
+		Events(EVENT_INTEL_PHOTOFACT_VERIFY, Photo) == 1, "once");
+	gGameExternalOptions.fIntelResource = FALSE;
+	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo).outcome == CoopBookOutcome::Invalid &&
+		Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Invalid, "the settings can close the market");
+	gubModderLuaData[Photo] = PHOTOFACT_NONE;
 }
 
 void Seen(Fixture& fixture)
@@ -653,7 +883,11 @@ public:
 	bool hireImp(const ImpCharacter&, INT32, LaptopReply then) override { return ask("imp", then); }
 	bool insure(UINT8, INT32, INT32, LaptopReply then) override { return ask("insure", then); }
 	bool orderFromBobbyRay(UINT16, UINT8, INT32, LaptopReply then) override { return ask("bobby ray", then); }
-	bool sendFlowers(UINT16, INT32, bool, LaptopReply then) override { return ask("flowers", then); }
+	bool sendFlowers(const LaptopFlowers&, LaptopReply then) override { return ask("flowers", then); }
+	bool hirePmcTeam(UINT8, UINT8, UINT8, INT32, LaptopReply then) override { return ask("company", then); }
+	bool buyIntelScan(UINT8, bool, INT32, LaptopReply then) override { return ask("scan", then); }
+	bool buyIntelOffer(const LaptopIntelOffer&, LaptopReply then) override { return ask("intel", then); }
+	bool handInPhoto(UINT8, LaptopReply then) override { return ask("photo", then); }
 	void explain(LaptopAnswer) override { orders.push_back("explain"); }
 
 private:
@@ -769,6 +1003,9 @@ int main()
 	Imp(fixture);
 	FirstTeam(fixture);
 	ShopAndFlowers(fixture);
+	FlowersForTheQueen(fixture);
+	Company(fixture);
+	Intel(fixture);
 	Seen(fixture);
 	NothingHappensOnACopy(fixture);
 	if (!failures) std::puts("native co-op laptop orders: all right");

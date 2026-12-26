@@ -76,8 +76,28 @@ void Orders()
 	insurance.profile = 9; insurance.days = 14; insurance.price = 900;
 	(void)Trip(insurance, "an insurance");
 	CoopFlowerOrder flowers;
-	flowers.destination = 7; flowers.price = 40; flowers.signedCard = true;
+	flowers.bouquet = 9; flowers.extras = 5; flowers.nextDay = true; flowers.destination = 7; flowers.price = 40;
 	(void)Trip(flowers, "flowers");
+	CoopFlowerOrder readFlowers;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(flowers).bytes(), readFlowers) && readFlowers.bouquet == 9 &&
+		readFlowers.extras == 5 && readFlowers.nextDay && readFlowers.destination == 7 && readFlowers.price == 40,
+		"the whole form arrives");
+
+	CoopPmcOrder team;
+	team.regulars = 12; team.veterans = 3; team.sector = 255; team.price = 98765;
+	(void)Trip(team, "a team of the company");
+	CoopPmcOrder readTeam;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(team).bytes(), readTeam) && readTeam.regulars == 12 &&
+		readTeam.veterans == 3 && readTeam.sector == 255 && readTeam.price == 98765, "everyone of a team arrives");
+	CoopIntelOrder intel;
+	intel.what = CoopIntelOrder::Line; intel.number = 127; intel.text = 14; intel.price = 50;
+	(void)Trip(intel, "a line of the intel market");
+	CoopIntelOrder readIntel;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(intel).bytes(), readIntel) && readIntel.what == CoopIntelOrder::Line &&
+		readIntel.number == 127 && readIntel.text == 14 && readIntel.price == 50, "with all of what it said");
+	CoopPhotoOrder photo;
+	photo.photo = 209;
+	CHECK(Trip(photo, "a photo").size() == 1, "a photo is its number");
 
 	CoopBobbyRayOrder cart;
 	cart.destination = 9; cart.service = 2; cart.price = 20000;
@@ -109,13 +129,13 @@ void Orders()
 void Kinds()
 {
 	std::set<std::uint16_t> kinds;
-	for (unsigned number = 0; number <= static_cast<unsigned>(CoopLaptopOrder::ReadFile); ++number)
+	for (unsigned number = 0; number <= static_cast<unsigned>(CoopLaptopOrder::HandInPhoto); ++number)
 	{
 		const std::uint16_t kind = CoopLaptopOrderKind(static_cast<CoopLaptopOrder>(number));
 		CHECK(CoopBookOrderChapter(kind) == CoopBookChapter::Laptop, "an order of the laptop belongs to its chapter");
 		kinds.insert(kind);
 	}
-	CHECK(kinds.size() == 12, "every order has its own number");
+	CHECK(kinds.size() == 15, "every order has its own number");
 }
 
 // Palette names travel as short plain strings.

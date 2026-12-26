@@ -116,10 +116,11 @@ public:
 					purchase.fUsed != FALSE});
 		return ask(CoopLaptopOrder::BuyFromBobbyRay, WriteCoopLaptopOrder(order), then);
 	}
-	bool sendFlowers(UINT16 destination, INT32 price, bool signedCard, LaptopReply then) override
+	bool sendFlowers(const LaptopFlowers& flowers, LaptopReply then) override
 	{
 		CoopFlowerOrder order;
-		order.destination = destination; order.price = price; order.signedCard = signedCard;
+		order.bouquet = flowers.bouquet; order.extras = flowers.extras; order.nextDay = flowers.nextDay;
+		order.destination = flowers.destination; order.price = flowers.price;
 		return ask(CoopLaptopOrder::SendFlowers, WriteCoopLaptopOrder(order), then);
 	}
 	bool hirePmcTeam(UINT8 regulars, UINT8 veterans, UINT8 sector, INT32 price, LaptopReply then) override

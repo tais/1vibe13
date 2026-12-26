@@ -14,6 +14,7 @@
 #include "email.h"
 #include "files.h"
 #include "finances.h"
+#include "florist Order Form.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
 #include "Game Events.h"
@@ -22,8 +23,8 @@
 #include "insurance Contract.h"
 #include "Intelmarket.h"
 #include "laptop.h"
+#include "LaptopGate.h"
 #include "LaptopSave.h"
-#include "Meanwhile.h"
 #include "Merc Contract.h"
 #include "Merc Hiring.h"
 #include "MercGearKit.h"
@@ -376,14 +377,16 @@ CoopBookAnswer BuyFromBobbyRay(const CoopBobbyRayOrder& asked)
 	Broken("Bobby Ray's parcel was packed only partly");
 }
 
-CoopBookAnswer SendFlowers(const CoopFlowerOrder& asked)
+CoopBookAnswer OrderFlowers(const CoopFlowerOrder& asked)
 {
-	if (asked.price < 0) return Invalid();
-	if (asked.price > LaptopSaveInfo.iCurrentBalance) return Refused(CoopLaptopRefusal::NoMoney);
-	AddTransactionToPlayersBook(PURCHASED_FLOWERS, 0, GetWorldTotalMin(), -asked.price);
-	// Stock's own number for the capital in its list of towns.
-	if (asked.destination == 7) HandleFlowersMeanwhileScene(asked.signedCard ? 0 : 1);
-	LaptopSaveInfo.uiFlowerOrderNumber += 1 + Random(2);
+	LaptopFlowers flowers;
+	flowers.bouquet = asked.bouquet; flowers.extras = asked.extras; flowers.nextDay = asked.nextDay;
+	flowers.destination = asked.destination; flowers.price = asked.price;
+	const INT32 price = FlowersPrice(flowers);
+	if (price < 0 || flowers.extras > 15) return Invalid();
+	if (price > flowers.price) return Changed();
+	if (price > LaptopSaveInfo.iCurrentBalance) return Refused(CoopLaptopRefusal::NoMoney);
+	SendFlowers(flowers, price);
 	return Applied();
 }
 
@@ -457,7 +460,7 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 		{CoopLaptopOrderKind(CoopLaptopOrder::HireImp), [](View view, Order order) { return CarryHire(view, order, &HireImp); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::Insure), [](View view, Order order) { return CarryOnTheMap(view, order, &Insure); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryOnTheMap(view, order, &BuyFromBobbyRay); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryOnTheMap(view, order, &SendFlowers); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryOnTheMap(view, order, &OrderFlowers); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::ReadFile), [](View view, Order order) { return Carry(view, order, &FileWasRead); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HirePmcTeam), [](View view, Order order) { return CarryOnTheMap(view, order, &HirePmc); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyIntel), [](View view, Order order) { return Carry(view, order, &BuyIntel); }},

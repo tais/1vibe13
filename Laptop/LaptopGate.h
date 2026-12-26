@@ -34,6 +34,18 @@ struct LaptopAimHire
 	INT32 price = 0;
 };
 
+// The florist's form.
+struct LaptopFlowers
+{
+	UINT8 bouquet = 0;
+	// Crushed, black roses, wilted, fruit cake: a bit each, in the order of the form.
+	UINT8 extras = 0;
+	bool nextDay = false;
+	// The place in the postal service's list.
+	UINT16 destination = 0;
+	INT32 price = 0;
+};
+
 // One line of the intel market's list of things to buy.
 struct LaptopIntelOffer
 {
@@ -66,7 +78,7 @@ public:
 	virtual bool insure(UINT8 profile, INT32 days, INT32 price, LaptopReply reply) = 0;
 	// The cart is BobbyRayPurchases.
 	virtual bool orderFromBobbyRay(UINT16 destination, UINT8 service, INT32 price, LaptopReply reply) = 0;
-	virtual bool sendFlowers(UINT16 destination, INT32 price, bool signedCard, LaptopReply reply) = 0;
+	virtual bool sendFlowers(const LaptopFlowers& flowers, LaptopReply reply) = 0;
 	virtual bool hirePmcTeam(UINT8 regulars, UINT8 veterans, UINT8 sector, INT32 price, LaptopReply reply) = 0;
 	// The intel market: a look at a part of the map from above, a line of the list, and a
 	// photo handed in.
