@@ -247,10 +247,10 @@ INT8 AnswerDedicatedCoopNativePrompt(MSGBOX_CALLBACK callback, UINT32 flags, con
 	}
 	else if (callback == &MercDepartEquipmentBoxCallBack)
 	{
-		// A merc goes home unasked, over a colleague they can't stand, while a sector is
-		// loaded (on the map their owner is asked, AskDedicatedCoopLeavingGear): the gear
-		// stays where they are. That is the box's only
-		// button there, or the first of two (the other sends it to Drassen or Omerta).
+		// A merc goes home unasked, over a colleague they can't stand. Their owner is asked
+		// (AskDedicatedCoopLeavingGear); only when that is not possible stock's own box comes
+		// here, and the gear stays where they are. That is the box's only button there, or
+		// the first of two (the other sends it to Drassen or Omerta).
 		name = "gear of a leaving merc";
 		answer = (flags & (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_OKCONTRACT)) ? MSG_BOX_RETURN_OK : MSG_BOX_RETURN_YES;
 	}

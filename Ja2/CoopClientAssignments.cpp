@@ -114,6 +114,7 @@ Assign::Box Drawn(CoopAssignBox kind) noexcept
 		case CoopAssignBox::Facility: return Assign::Box::Facility;
 		case CoopAssignBox::FacilityWork: return Assign::Box::FacilityWork;
 		case CoopAssignBox::Prisoners: return Assign::Box::Prisoners;
+		case CoopAssignBox::Disease: return Assign::Box::Disease;
 		default: return Assign::Box::None;
 	}
 }

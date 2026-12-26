@@ -13,6 +13,7 @@
 #include "Interface.h"
 #include "Isometric Utils.h"
 #include "LOS.h"
+#include "Militia Control.h"
 #include "Item Types.h"
 #include "Items.h"
 #include "NPC.h"
@@ -288,16 +289,17 @@ bool Holds(const StealOffer& offer)
 		thief->position().level() == victim->position().level();
 }
 
-bool InEarshot(const TacticalActor& merc, const TacticalActor& target)
+// Over a radio stock talks at any distance (HandleTalkInit).
+bool InEarshot(TacticalActor& merc, const TacticalActor& target)
 {
-	return merc.position().level() == target.position().level() &&
-		PythSpacesAway(merc.position().gridNo(), target.position().gridNo()) <= NPC_TALK_RADIUS + 2;
+	return merc.position().level() == target.position().level() && (RadioIsEquipped(&merc) ||
+		PythSpacesAway(merc.position().gridNo(), target.position().gridNo()) <= NPC_TALK_RADIUS + 2);
 }
 
 bool Holds(const ParleyOffer& offer)
 {
 	if (!SameWorld(offer.world) || !PlayersTurn()) return false;
-	const TacticalActor* const merc = InSector(offer.question.merc);
+	TacticalActor* const merc = InSector(offer.question.merc);
 	const TacticalActor* const target = InSector(offer.question.target);
 	return merc && target && merc->vitals().health() >= OKLIFE && !merc->collapseState().tactical() &&
 		target->vitals().health() >= OKLIFE && InSight(*target) && TacticalActorConditions::canBeCaptured(*target) &&
