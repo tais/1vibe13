@@ -10,6 +10,8 @@
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 #include <Engine/Core/CommandProcessor.h>
 
+class TacticalActor;
+
 class GameContext;
 
 // Installs the application-owned completion observer used by every execution
@@ -166,6 +168,9 @@ struct TacticalFirstAidPreview
 };
 bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	TacticalFirstAidPreview& output) noexcept;
+// Stock's refusal of the click itself, for any patient; `surgery`: it asks about one instead.
+TacticalFirstAidRefusal TacticalFirstAidClickRefusal(TacticalActor& medic, const TacticalActor& patient,
+	bool& surgery) noexcept;
 
 // Stock's cursor for the item in hand over a tile (UseHandItem): whether there
 // is anything to use it on, and the points the walk and the use take.

@@ -58,6 +58,10 @@ struct CoopClientSquadWords
 	const wchar_t* sneakingOff = nullptr;
 	const wchar_t* const* militiaLines = nullptr;
 };
+// The order of stock's X, for the click that means it too: whether these two may change
+// places as far as this screen knows, and the order.
+bool CoopClientMayExchange(const CoopClientSquadView& view, TacticalEntityId other) noexcept;
+bool ExchangeCoopClientPlaces(const CoopClientSquadView& view, TacticalEntityId other) noexcept;
 void AttachCoopClientSquadOrders(const CoopClientSquadWords& words, const CoopClientSquadHands& hands) noexcept;
 
 // Once a frame, before the frame's input; null while no sector is shown.

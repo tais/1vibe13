@@ -31,6 +31,8 @@ namespace
 constexpr UINT16 DefaultWidth = 300, BottomMargin = 30;
 constexpr std::int32_t ButtonWidth = 61, ButtonHeight = 20, ButtonGap = 15;
 constexpr UINT16 FourButtonsMargin = 120, DropDownMargin = 130;
+// Of the box with eight buttons, whatever the question is.
+constexpr UINT16 GridWidth = ButtonWidth * 4;
 // DropDown.cpp's.
 constexpr std::int32_t HeadHeight = 24, ArrowWidth = 22, NameOffset = 6;
 constexpr UINT8 PlainEntry = 145;
@@ -76,9 +78,44 @@ std::vector<CHAR16> Copy(const wchar_t* text, std::size_t most)
 	return copy;
 }
 
-void DrawButton(Picture& picture, std::int32_t x, std::int32_t y, std::int32_t width, const std::wstring& words, bool pressed)
+std::size_t ButtonsOf(CoopClientAskShape shape, std::size_t buttons) noexcept
 {
-	(void)BltVideoObjectFromIndex(FRAME_BUFFER, picture.object, pressed ? 1 : 0, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+	switch (shape)
+	{
+		case CoopClientAskShape::Row: return buttons == 1 || buttons == 2 || buttons == 4 ? buttons : 0;
+		case CoopClientAskShape::SmallRow:
+		case CoopClientAskShape::Column: return 4;
+		case CoopClientAskShape::Eight: return 8;
+	}
+	return 0;
+}
+// DoMessageBox's place of a button inside the box.
+void PlaceOf(CoopClientAskShape shape, std::int32_t button, std::int32_t buttons, std::int32_t wide, std::int32_t width,
+	std::int32_t height, std::int32_t& x, std::int32_t& y) noexcept
+{
+	switch (shape)
+	{
+		case CoopClientAskShape::Column:
+			x = (width - 115) / 2;
+			y = height - 154 + 35 * button;
+			return;
+		case CoopClientAskShape::Eight:
+			x = (width - GridWidth + 8) / 2 + button % 2 * 2 * ButtonWidth;
+			y = height - 154 + 36 * (button / 2);
+			return;
+		default:
+			// Four: stock starts them 8 from the edge and 60 apart, 129 above the bottom.
+			x = buttons == 4 ? 8 + 60 * (button + 1) :
+				(width - (buttons * wide + (buttons - 1) * ButtonGap)) / 2 + button * (wide + ButtonGap);
+			y = height - (buttons == 4 ? 129 : ButtonHeight + 10);
+	}
+}
+
+void DrawButton(Picture& picture, std::int32_t x, std::int32_t y, std::int32_t width, const std::wstring& words, bool pressed,
+	UINT16 first = 0)
+{
+	(void)BltVideoObjectFromIndex(FRAME_BUFFER, picture.object, static_cast<UINT16>(first + (pressed ? 1 : 0)), x, y,
+		VO_BLT_SRCTRANSPARENCY, nullptr);
 	std::vector<CHAR16> label = Copy(words.c_str(), 63);
 	SetFontDestBuffer(FRAME_BUFFER, x + 3, y + 2, x + width - 3, y + ButtonHeight - 2, FALSE);
 	SetFont(FONT12ARIAL);
@@ -134,20 +171,24 @@ void CoopClientAskBox::render(const CoopClientAskView* view) noexcept
 	{
 		const std::size_t buttons = view ? view->buttons.size() : 0;
 		const bool list = view && !view->choices.empty();
-		Picture& picture = list ? MediumButtons : SmallButtons;
-		if (!view || !view->text || (buttons != 1 && buttons != 2 && buttons != 4) || (list && buttons != 1) || !picture.ready())
+		const CoopClientAskShape form = view ? view->shape : CoopClientAskShape::Row;
+		const bool medium = list || form == CoopClientAskShape::Column || form == CoopClientAskShape::Eight;
+		const bool grid = form == CoopClientAskShape::Eight;
+		Picture& picture = medium ? MediumButtons : SmallButtons;
+		if (!view || !view->text || !buttons || buttons != ButtonsOf(form, buttons) || (list && buttons != 1) || !picture.ready())
 		{
 			release();
 			return;
 		}
-		const std::size_t shape = list ? 9 : buttons;
+		const std::size_t shape = (list ? 20 : buttons) + 32 * static_cast<std::size_t>(form);
 		if (box_ == -1 || text_ != view->text || shape_ != shape)
 		{
 			release();
 			std::vector<CHAR16> message = Copy(view->text, MostText);
 			UINT16 width = 0, height = 0;
-			const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message.data(), DefaultWidth,
-				40, 10, static_cast<UINT16>(BottomMargin + (list ? DropDownMargin : buttons == 4 ? FourButtonsMargin : 0)), &width, &height);
+			const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message.data(),
+				grid ? GridWidth : DefaultWidth, 40, 10, static_cast<UINT16>(BottomMargin + (list ? DropDownMargin : buttons >= 4 ? FourButtonsMargin : 0)),
+				&width, &height, grid ? TRUE : FALSE);
 			if (box == -1) return;
 			box_ = box;
 			width_ = width;
@@ -173,19 +214,22 @@ void CoopClientAskBox::render(const CoopClientAskView* view) noexcept
 		drawn.buttons = buttons;
 		drawn.buttonWidth = ButtonWidth;
 		drawn.buttonHeight = ButtonHeight;
+		const UINT16 first = form == CoopClientAskShape::SmallRow ? 2 : 0;
 		UINT16 pictureWidth = 0, pictureHeight = 0;
-		if (list && GetVideoObjectETRLESubregionProperties(picture.object, 0, &pictureWidth, &pictureHeight) && pictureWidth)
+		if ((medium || first) && GetVideoObjectETRLESubregionProperties(picture.object, first, &pictureWidth, &pictureHeight) && pictureWidth)
 			drawn.buttonWidth = pictureWidth;
 		const auto count = static_cast<std::int32_t>(buttons);
-		// Four: stock starts them 8 from the edge and 60 apart, 129 above the bottom.
-		drawn.buttonY = y + height_ - (buttons == 4 ? 129 : ButtonHeight + 10);
 		for (std::int32_t button = 0; button < count; ++button)
 		{
-			drawn.buttonX[static_cast<std::size_t>(button)] = x + (buttons == 4 ? 8 + 60 * (button + 1) :
-				(width_ - (count * drawn.buttonWidth + (count - 1) * ButtonGap)) / 2 + button * (drawn.buttonWidth + ButtonGap));
-			DrawButton(picture, drawn.buttonX[static_cast<std::size_t>(button)], drawn.buttonY, drawn.buttonWidth,
-				view->buttons[static_cast<std::size_t>(button)], view->pressed == button);
+			const auto at = static_cast<std::size_t>(button);
+			std::int32_t inX = 0, inY = 0;
+			PlaceOf(form, button, count, drawn.buttonWidth, width_, height_, inX, inY);
+			drawn.buttonX[at] = x + inX;
+			drawn.buttonTop[at] = y + inY;
+			DrawButton(picture, drawn.buttonX[at], drawn.buttonTop[at], drawn.buttonWidth, view->buttons[at], view->pressed == button,
+				first);
 		}
+		drawn.buttonY = drawn.buttonTop[0];
 		if (list)
 		{
 			const PIXEL black = Get16BPPColor(FROMRGB(0, 0, 0)), marked = Get16BPPColor(FROMRGB(200, 169, 87));
@@ -242,9 +286,10 @@ void CoopClientAskBox::render(const CoopClientAskView* view) noexcept
 
 std::int32_t CoopClientAskBox::buttonAt(std::int32_t x, std::int32_t y) const noexcept
 {
-	if (!drawn_.shown || y < drawn_.buttonY || y >= drawn_.buttonY + drawn_.buttonHeight) return -1;
-	for (std::size_t button = 0; button < drawn_.buttons; ++button)
-		if (x >= drawn_.buttonX[button] && x < drawn_.buttonX[button] + drawn_.buttonWidth) return static_cast<std::int32_t>(button);
+	if (!drawn_.shown) return -1;
+	for (std::size_t button = 0; button < drawn_.buttons && button < drawn_.buttonX.size(); ++button)
+		if (x >= drawn_.buttonX[button] && x < drawn_.buttonX[button] + drawn_.buttonWidth && y >= drawn_.buttonTop[button] &&
+			y < drawn_.buttonTop[button] + drawn_.buttonHeight) return static_cast<std::int32_t>(button);
 	return -1;
 }
 

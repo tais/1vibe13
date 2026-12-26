@@ -29,7 +29,8 @@ enum class HandItemUseKind : UINT8
 	AttachCan,
 	Remote,
 	PlantBomb,
-	Corpse
+	Corpse,
+	XRay
 };
 
 enum class HandItemUseResult : UINT8

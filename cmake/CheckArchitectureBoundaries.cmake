@@ -4783,13 +4783,13 @@ extract_brace_bounded_slice(coop_conversation_source
 # 11.8: within stock's talk radius a talk now; beyond it stock's walk-up
 # (HandleTalkInit): to the talk spot found inside the path probe scope, with
 # the talk pending until the merc arrives. Somebody without a name says a line,
-# and whoever stock would answer with a question or a shop is no talk.
+# whoever can be captured gets stock's box on the player's screen, and a shop is no talk.
 require_ordered_fragments(coop_conversation_source
   "Somebody without a name may only be talked to for the line they say"
   "bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept"
-  "GetCivType(&person) == CIV_TYPE_NA ||"
-  "person.interaction().isNonNpcTrader()) return false;"
-  "TacticalActorConditions::canBeCaptured(person));")
+  "GetCivType(&person) == CIV_TYPE_NA) return false;"
+  "TacticalActorConditions::canBeCaptured(person)) return true;"
+  "!person.interaction().isNonNpcTrader();")
 require_ordered_fragments(coop_conversation_talk_slice
   "Talk preflight lost its idle-panel, exact-pair, stock-points, stock-radius or walk-up checks"
   "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"

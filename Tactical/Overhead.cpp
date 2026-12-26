@@ -11444,7 +11444,8 @@ void AttemptToCapturePlayerSoldiers()
     }
 }
 
-static void PrisonerSurrenderMessageBoxCallBack( UINT8 ubExitValue )
+// What comes of a button of the box below. fFromBox: the box is only closing now.
+static void AnswerPrisonerTalk( UINT8 ubExitValue, BOOLEAN fFromBox )
 {
     TacticalActor *pSoldier = NULL;
     TacticalActor *pSoldierToSurrender =
@@ -11470,7 +11471,7 @@ static void PrisonerSurrenderMessageBoxCallBack( UINT8 ubExitValue )
         }
 
         // we have to remove the region, as we are calling a message from within a messagebox
-        MSYS_RemoveRegion(&(gMsgBox.BackRegion) );
+        if ( fFromBox ) MSYS_RemoveRegion(&(gMsgBox.BackRegion) );
 
         // we determine the chance that enemy will surrender. This depends on the strength of our and their side
         UINT32 playersidestrength   = 0;
@@ -11666,7 +11667,7 @@ static void PrisonerSurrenderMessageBoxCallBack( UINT8 ubExitValue )
 			pSoldierToSurrender->aiBehavior().alertStatus() < STATUS_RED &&
 			!TacticalActorCovertOps::recognizesCombatant(*pSoldierToSurrender, gusSelectedSoldier) )
 		{
-			MSYS_RemoveRegion(&(gMsgBox.BackRegion));
+			if ( fFromBox ) MSYS_RemoveRegion(&(gMsgBox.BackRegion));
 			TacticalActorSkills::use(
 				*pSoldier,
 				SKILLS_CREATE_TURNCOAT,
@@ -11683,6 +11684,35 @@ static void PrisonerSurrenderMessageBoxCallBack( UINT8 ubExitValue )
     }
 
     ReduceAttackBusyCount( );
+}
+
+static void PrisonerSurrenderMessageBoxCallBack( UINT8 ubExitValue )
+{
+    AnswerPrisonerTalk( ubExitValue, TRUE );
+}
+
+// The same for a player who answered on another machine; the merc who asks is the
+// selected one.
+void AnswerSurrenderOffer( TacticalActor& target, UINT8 ubAnswer )
+{
+    prisonerdialoguetargetID = target.identity().id();
+    AnswerPrisonerTalk( ubAnswer, FALSE );
+}
+
+// Which buttons of that box do more than talk, a bit for each from the first.
+UINT8 SurrenderOfferButtons( TacticalActor& target, SoldierID ubAsker )
+{
+    UINT8 ubButtons = 0;
+    if ( gGameExternalOptions.fEnemyCanSurrender && TacticalActorConditions::canBeCaptured( target ) )
+        ubButtons |= 1;
+    if ( gGameExternalOptions.fPlayerCanAsktoSurrender && target.roster().team() != CREATURE_TEAM )
+        ubButtons |= 2;
+    if ( target.roster().team() == ENEMY_TEAM &&
+        target.identity().profile() == NO_PROFILE &&
+        target.aiBehavior().alertStatus() < STATUS_RED &&
+        !TacticalActorCovertOps::recognizesCombatant( target, ubAsker ) )
+        ubButtons |= gSkillTraitValues.fCOTurncoats == TRUE ? 4 | 8 : 4;
+    return ubButtons;
 }
 
 // Flugente: disguised mercs can distract enemies by talking to them. In order to display that, we sometimes display excerpts of their 'chats'
@@ -11744,34 +11774,12 @@ void HandleSurrenderOffer( TacticalActor* pSoldier )
     // remember the target's ID
     prisonerdialoguetargetID = pSoldier->identity().id();
 
-	if (gGameExternalOptions.fEnemyCanSurrender && TacticalActorConditions::canBeCaptured(*pSoldier))
-	{
-		// open a dialogue box and see whether we really want to offer this, or just talk
-		wcscpy(gzUserDefinedButton[0], TacticalStr[PRISONER_DEMAND_SURRENDER_STR]);
-	}
-	else
-	{
-		wcscpy(gzUserDefinedButton[0], TacticalStr[PRISONER_TALK_STR]);
-	}
-
-	if (gGameExternalOptions.fPlayerCanAsktoSurrender && pSoldier->roster().team() != CREATURE_TEAM)
-		wcscpy( gzUserDefinedButton[1], TacticalStr[ PRISONER_OFFER_SURRENDER_STR ] );
-	else
-		wcscpy( gzUserDefinedButton[1], TacticalStr[PRISONER_TALK_STR] );
-
-	if ( pSoldier->roster().team() == ENEMY_TEAM &&
-		pSoldier->identity().profile() == NO_PROFILE &&
-		pSoldier->aiBehavior().alertStatus() < STATUS_RED &&
-		!TacticalActorCovertOps::recognizesCombatant(*pSoldier, gusSelectedSoldier) )
-	{
-		wcscpy( gzUserDefinedButton[2], TacticalStr[PRISONER_DISTRACT_STR] );
-		wcscpy( gzUserDefinedButton[3], TacticalStr[gSkillTraitValues.fCOTurncoats == TRUE ? PRISONER_RECRUIT_TURNCOAT_STR : PRISONER_TALK_STR] );
-	}
-	else
-	{
-		wcscpy( gzUserDefinedButton[2], TacticalStr[PRISONER_TALK_STR] );
-		wcscpy( gzUserDefinedButton[3], TacticalStr[PRISONER_TALK_STR] );
-	}
+	// open a dialogue box and see whether we really want to offer this, or just talk
+	const UINT8 ubButtons = SurrenderOfferButtons( *pSoldier, gusSelectedSoldier );
+	wcscpy( gzUserDefinedButton[0], TacticalStr[ubButtons & 1 ? PRISONER_DEMAND_SURRENDER_STR : PRISONER_TALK_STR] );
+	wcscpy( gzUserDefinedButton[1], TacticalStr[ubButtons & 2 ? PRISONER_OFFER_SURRENDER_STR : PRISONER_TALK_STR] );
+	wcscpy( gzUserDefinedButton[2], TacticalStr[ubButtons & 4 ? PRISONER_DISTRACT_STR : PRISONER_TALK_STR] );
+	wcscpy( gzUserDefinedButton[3], TacticalStr[ubButtons & 8 ? PRISONER_RECRUIT_TURNCOAT_STR : PRISONER_TALK_STR] );
 
     DoMessageBox( MSG_BOX_BASIC_MEDIUM_BUTTONS, TacticalStr[ PRISONER_OFFER_SURRENDER ], GetCurrentScreen(), MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS, PrisonerSurrenderMessageBoxCallBack, NULL );
 }

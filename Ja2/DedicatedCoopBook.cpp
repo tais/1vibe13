@@ -27,6 +27,7 @@
 
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopWorldUse.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
@@ -49,6 +50,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
+		{CoopSession::CoopBookChapter::WorldUse, 100, &WriteDedicatedCoopWorldUse},
 	};
 	return rows;
 }
@@ -83,6 +85,16 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopWorldUseOrder::Place, &UseDedicatedCoopPlace},
+		{CoopSession::CoopWorldUseOrder::Steal, &RunDedicatedCoopSteal},
+		{CoopSession::CoopWorldUseOrder::TakeStolen, &TakeDedicatedCoopStolen},
+		{CoopSession::CoopWorldUseOrder::Search, &SearchDedicatedCoopTile},
+		{CoopSession::CoopWorldUseOrder::Jump, &RunDedicatedCoopJump},
+		{CoopSession::CoopWorldUseOrder::Function, &RunDedicatedCoopFunction},
+		{CoopSession::CoopWorldUseOrder::Parley, &AnswerDedicatedCoopParley},
+		{CoopSession::CoopWorldUseOrder::Aid, &RunDedicatedCoopAid},
+		{CoopSession::CoopWorldUseOrder::PutAway, &PutDedicatedCoopAway},
+		{CoopSession::CoopWorldUseOrder::Range, &AskDedicatedCoopRange},
 	};
 	return rows;
 }

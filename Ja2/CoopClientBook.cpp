@@ -2,6 +2,7 @@
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientWorldUse.h"
 #include "CoopClientMapBoxes.h"
 
 #include "CoopClientCountry.h"
@@ -25,6 +26,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
 		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
+		{CoopSession::CoopBookChapter::WorldUse, &TakeCoopClientWorldUseAnswer},
 		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
 		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
 		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},

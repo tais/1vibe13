@@ -28,6 +28,9 @@ void MoveRadarScreen( );
 // and with every person in the soldier slots. FALSE when there is no picture;
 // the view and the people are drawn all the same.
 BOOLEAN RenderRadarScreenForStaticPresentation( INT16 sRadarX, INT16 sRadarY, BOOLEAN fNight, BOOLEAN fFlash );
+// Somebody no soldier slot of this process has (the X-ray device's), on the radar as it was
+// last drawn, in stock's colours; fHostile: a civilian against us.
+void DrawRadarPersonForStaticPresentation( INT32 sGridNo, UINT8 ubTeam, BOOLEAN fHostile, BOOLEAN fHelpless );
 // The picture LoadRadarScreenBitmap loaded last, or 0.
 UINT32 GetRadarScreenBitmap( void );
 // Where a press on the radar puts the middle of the view; FALSE when the whole

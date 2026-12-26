@@ -789,6 +789,15 @@ BOOLEAN CanSoldierSeeFloor( TacticalActor* pSoldier, INT32 sGridNo, INT8 bLevel 
 
 void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 {
+	std::vector<std::wstring> lines;
+	DescribeRangeToTarget(pSoldier, sTargetGridNo,
+		gfUIFullTargetFound ? GetJa2SoldierRepository().resolve( gusUIFullTargetID ) : nullptr, lines);
+	for (const std::wstring& line : lines)
+		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", line.c_str());
+}
+
+void DescribeRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo, TacticalActor *pFullTarget, std::vector<std::wstring>& lines)
+{
 	UINT16 usRange = 0;
 	CHAR16	zOutputString[512];
 	UINT8	title = (UsingNewCTHSystem() == true ? DC_MSG__NCTH_GUN_RANGE_INFORMATION : DC_MSG__GUN_RANGE_INFORMATION);
@@ -827,15 +836,15 @@ void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 	{
 		if (!gGameExternalOptions.fCoverTooltipDetailedTileProperties)
 		{
-			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
-				gzDisplayCoverText[DC_MSG__COVER_INFORMATION],
+			swprintf(zOutputString, gzDisplayCoverText[DC_MSG__COVER_INFORMATION],
 				ubCover, GetDetailedTerrainName(zGivenTileProperties), ubBrightness);
+			lines.push_back(zOutputString);
 		}
 		else
 		{
-			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
-				gzDisplayCoverText[DC_MSG__COVER_INFORMATION_WITH_DETAILED_CAMO],
+			swprintf(zOutputString, gzDisplayCoverText[DC_MSG__COVER_INFORMATION_WITH_DETAILED_CAMO],
 				ubCover, ubBrightness);
+			lines.push_back(zOutputString);
 
 			UINT8 ubApplicableProperties = 0;
 			swprintf(zOutputString, L"");
@@ -903,14 +912,14 @@ void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 				ubApplicableProperties++;
 			}
 			if (wcslen(zOutputString) > 0)
-				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", zOutputString);
+				lines.push_back(zOutputString);
 		}
 	}
 	else
 	{
-		ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
-			gzDisplayCoverText[DC_MSG__COVER_INFORMATION],
+		swprintf(zOutputString, gzDisplayCoverText[DC_MSG__COVER_INFORMATION],
 			ubCover, GetTerrainName(ubTerrainType), ubBrightness);
+		lines.push_back(zOutputString);
 	}
 
 	//Get the range to the target location
@@ -920,9 +929,6 @@ void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 	UINT16 usGunRange = 0;
 	INT8 bTempTargetLevel = pSoldier->targeting().level();
 	UINT16 usTempAttackingWeapon = pSoldier->attackSelection().weapon();
-	TacticalActor* pFullTarget = gfUIFullTargetFound
-		? GetJa2SoldierRepository().resolve( gusUIFullTargetID )
-		: nullptr;
 
 	pSoldier->attackSelection().weapon() = 0;
 	//AXP 30.03.2007: Fix CtH calculation for first shot after changing aim level (roof/ground)
@@ -998,7 +1004,7 @@ void DisplayRangeToTarget(TacticalActor *pSoldier, INT32 sTargetGridNo)
 	pSoldier->attackSelection().weapon() = usTempAttackingWeapon;
 
 	//Display the msg
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%ls", zOutputString);
+	lines.push_back(zOutputString);
 
 	//increment the display gun range counter ( just seeing how many times people use it )
 	//gJa25SaveStruct.uiDisplayGunRangeCounter++;

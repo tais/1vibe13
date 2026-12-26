@@ -21,15 +21,16 @@
 
 namespace
 {
-// Somebody without a name says one line and no panel opens (StartCivQuote). Stock puts a
-// question or a shop on the screen for some of them; those orders are not a talk.
+// Somebody without a name says one line and no panel opens (StartCivQuote). Whoever can be
+// captured is asked what the merc wants of them, in a box on the player's own screen
+// (CoopWorldUse.h). Stock opens a shop for some; that order is not a talk.
 bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept
 {
-	if (!IsValidTalkableNPC(person.identity().id(), FALSE, FALSE, TRUE) || GetCivType(&person) == CIV_TYPE_NA ||
-		(!person.aiBehavior().neutral() && person.roster().side() != merc.roster().side()) ||
-		person.interaction().isNonNpcTrader()) return false;
-	return !((gSkillTraitValues.fCOTurncoats || gGameExternalOptions.fEnemyCanSurrender ||
-		gGameExternalOptions.fPlayerCanAsktoSurrender) && TacticalActorConditions::canBeCaptured(person));
+	if (!IsValidTalkableNPC(person.identity().id(), FALSE, FALSE, TRUE) || GetCivType(&person) == CIV_TYPE_NA) return false;
+	if ((gSkillTraitValues.fCOTurncoats || gGameExternalOptions.fEnemyCanSurrender ||
+		gGameExternalOptions.fPlayerCanAsktoSurrender) && TacticalActorConditions::canBeCaptured(person)) return true;
+	return (person.aiBehavior().neutral() || person.roster().side() == merc.roster().side()) &&
+		!person.interaction().isNonNpcTrader();
 }
 
 struct PendingRequest

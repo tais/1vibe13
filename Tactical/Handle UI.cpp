@@ -6486,7 +6486,6 @@ UINT32 UIHandleJumpOver( UI_EVENT *pUIEvent )
 {
 	TacticalActor *pSoldier;
 	INT32 usMapPos;
-	UINT8				ubDirection;
 
 	// Here, first get map screen
 	if ( !GetSoldier( &pSoldier, gusSelectedSoldier )	)
@@ -6505,6 +6504,15 @@ UINT32 UIHandleJumpOver( UI_EVENT *pUIEvent )
 	}
 
 	SetUIBusy( pSoldier->identity().id() );
+	BeginJumpTo( *pSoldier, usMapPos );
+
+	return( GAME_SCREEN );
+}
+
+void BeginJumpTo( TacticalActor& soldier, INT32 usMapPos )
+{
+	TacticalActor *const pSoldier = &soldier;
+	UINT8				ubDirection;
 
 	// OK, Start jumping!
 	// Remove any previous actions
@@ -6527,8 +6535,6 @@ UINT32 UIHandleJumpOver( UI_EVENT *pUIEvent )
 		pSoldier->animationIntent().pendingAnimation() = LONG_JUMP;
 	else
 		pSoldier->animationIntent().pendingAnimation() = JUMP_OVER_BLOCKING_PERSON;
-
-	return( GAME_SCREEN );
 }
 
 UINT32 UIHandleLABeginLockOurTurn( UI_EVENT *pUIEvent )
@@ -7540,6 +7546,14 @@ BOOLEAN ValidQuickExchangePosition( )
 // to jump over people.
 BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fCheckForPath )
 {
+	return MayJumpTo( pSoldier, sGridNo, (INT8)gsInterfaceLevel, gsCurrentActionPoints == 0 || !fCheckForPath,
+		_KeyDown( SHIFT ) && _KeyDown( ALT ) );
+}
+
+// The same without this machine's screen and keys. fOverPerson: somebody lying in between
+// is reason enough; fKeysHeld: the player holds the two keys that ask for a jump.
+BOOLEAN MayJumpTo( TacticalActor *pSoldier, INT32 sGridNo, INT8 bLevel, BOOLEAN fOverPerson, BOOLEAN fKeysHeld )
+{
 	// SANDRO: been here, did mess
 	INT32 sFourGrids[4], sDistance=0, sSpot, sInBetween, sInBetween2, iDoorGridNo;
 	static const UINT8 sDirs[4] = { NORTH, EAST, SOUTH, WEST };
@@ -7588,7 +7602,7 @@ BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fCh
 		if ( ubGuyThere == pSoldier->identity().id() )
 		{
 			// Double check OK destination......
-			if ( NewOKDestination( pSoldier, sGridNo, TRUE, (INT8)gsInterfaceLevel ) && IsLocationSittable( sGridNo, pSoldier->position().level() ) )
+			if ( NewOKDestination( pSoldier, sGridNo, TRUE, bLevel ) && IsLocationSittable( sGridNo, pSoldier->position().level() ) )
 			{
 				// If the soldier in the middle of doing stuff?
 				if ( !pSoldier->animationActivity().turningUntilDone() )
@@ -7657,7 +7671,7 @@ BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fCh
 						{
 							return( FALSE );
 						}
-						else if ( gsCurrentActionPoints == 0 || !fCheckForPath )
+						else if ( fOverPerson )
 						{
 							return( TRUE );
 						}
@@ -7678,7 +7692,7 @@ BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fCh
 						return( FALSE );
 					}
 					
-					if( !(_KeyDown( SHIFT ) && _KeyDown( ALT )) )
+					if( !fKeysHeld )
 					{
 						return( FALSE );
 					}
@@ -7702,7 +7716,7 @@ BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fCh
 			if ( ubGuyThere == pSoldier->identity().id() )
 			{
 				// Double check OK destination......
-				if ( NewOKDestination( pSoldier, sGridNo, TRUE, (INT8)gsInterfaceLevel ) && IsLocationSittable( sGridNo, pSoldier->position().level() ) )
+				if ( NewOKDestination( pSoldier, sGridNo, TRUE, bLevel ) && IsLocationSittable( sGridNo, pSoldier->position().level() ) )
 				{
 					// If the soldier in the middle of doing stuff?
 					if ( !pSoldier->animationActivity().turningUntilDone() )
@@ -7823,7 +7837,7 @@ BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo, BOOLEAN fCh
 							break;							
 						}
 						
-						if( !(_KeyDown( SHIFT ) && _KeyDown( ALT )) )
+						if( !fKeysHeld )
 						{
 							return( FALSE );
 						}						

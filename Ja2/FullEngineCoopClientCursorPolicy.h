@@ -64,7 +64,15 @@ enum class FullEngineCoopClientCursor : std::uint8_t
 	// The landing zone on the cursor over the airspace map (SetUpCursorForStrategicMap).
 	MapBullseye,
 	// The tile the militia menu's "Move to" goes to (stock's PLACE_REMOTE_GREY_UICURSOR).
-	MilitiaTile
+	MilitiaTile,
+	// A computer, a tap or a machine under the action cursor (HandleHackCursor).
+	Place,
+	// The jump over what lies in the way (UIHandleJumpOverOnTerrain).
+	Jump,
+	// The action cursor with an item that has no use of its own (INVALID_ACTION_UICURSOR).
+	NoUse,
+	// A bystander right beside the merc, to change places with (EXCHANGE_PLACES_UICURSOR).
+	Exchange
 };
 
 // A map edge under the mouse, in screen terms (stock's gfUIShowExit*).
@@ -81,6 +89,11 @@ struct FullEngineCoopClientCursorInput
 	bool throwTargeting = false;  // stock's throw cursor (a grenade or launcher in hand)
 	bool useTargeting = false;     // stock's cursor of an item used on a tile or a person
 	bool handItemUseful = false;   // ... with something under the mouse to use it on
+	bool noUse = false;            // ... and an item nothing can be done with
+	bool overPlace = false;        // a computer, tap or machine under the action cursor, and a hand free for it
+	bool overVictim = false;       // stock's hand cursor over somebody the merc may rob
+	bool overJump = false;         // the merc can jump to the tile under the mouse
+	bool overExchange = false;     // a bystander the click changes places with
 	bool selectingDoor = false;    // stock's door menu is open: the plain arrow
 	bool overUsableDoor = false;   // a door the selected merc stands at (11.2)
 	bool overTalkTarget = false;   // an NPC near enough to talk to (11.4)
@@ -137,9 +150,11 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 		return static_cast<Cursor>(static_cast<int>(first) + side);
 	}
 	if (input.inventoryOpen || !input.overViewport) return Cursor::Normal;
+	if (input.overPlace && (input.targetingAttack || input.useTargeting)) return Cursor::Place;
 	if (input.targetingAttack)
 		return input.meleeTargeting ? (input.emptyHand ? Cursor::Punch : Cursor::Knife) : Cursor::Target;
 	if (input.throwTargeting) return Cursor::Throw;
+	if (input.useTargeting && input.noUse) return Cursor::NoUse;
 	if (input.useTargeting) return input.handItemUseful ? Cursor::HandItem : Cursor::HandItemIdle;
 	if (input.militiaTile) return Cursor::MilitiaTile;
 	if (input.lookCursor) return Cursor::Look;
@@ -148,12 +163,16 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
 	// Stock's hand mode: the OK hand over what the merc can use, else the plain one.
 	if (input.handCursor)
-		return input.overItemsAtFeet || input.handOverItems || input.overUsableDoor ? Cursor::PickupCombat : Cursor::Pickup;
+		return input.overVictim || input.overItemsAtFeet || input.handOverItems || input.overUsableDoor
+			? Cursor::PickupCombat : Cursor::Pickup;
+	// Stock's move mode asks for a jump before anything else.
+	if (input.overJump) return Cursor::Jump;
 	// Stock looks for items before interactive tiles such as doors.
 	if (input.overItemsAtFeet) return input.turnBasedCombat ? Cursor::PickupCombat : Cursor::Pickup;
 	// The hand mode over a pool farther away shows stock's OK hand (UIHandleHCOnTerrain).
 	if (input.handOverItems) return Cursor::PickupCombat;
 	if (input.overUsableDoor) return Cursor::Door;
+	if (input.overExchange) return Cursor::Exchange;
 	if (input.overTalkTarget) return Cursor::Talk;
 	if (input.overExitGrid) return Cursor::ExitGrid;
 	return input.running ? Cursor::Run : Cursor::Walk;

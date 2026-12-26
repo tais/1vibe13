@@ -375,6 +375,9 @@ void GotoLowerStance( TacticalActor *pSoldier );
 void GotoHeigherStance( TacticalActor *pSoldier );
 
 BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo , BOOLEAN fCheckForPath);
+// The rule and the jump themselves, for a player whose mouse and keys are on another machine.
+BOOLEAN MayJumpTo( TacticalActor *pSoldier, INT32 sGridNo, INT8 bLevel, BOOLEAN fOverPerson, BOOLEAN fKeysHeld );
+void BeginJumpTo( TacticalActor& soldier, INT32 usMapPos );
 
 void PopupAssignmentMenuInTactical( TacticalActor *pSoldier );
 void PopupMilitiaControlMenu( TacticalEntityId actor ); //lal

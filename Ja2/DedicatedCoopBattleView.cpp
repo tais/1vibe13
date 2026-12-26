@@ -1,4 +1,5 @@
 #include "DedicatedCoopBattleView.h"
+#include "DedicatedCoopWorldUse.h"
 
 #include "Animation Control.h"
 #include "DEBUG.H"
@@ -378,6 +379,12 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			if (LookPrice(merc, grid, cost, facing) && facing) pointer.actionGrid = grid;
 			return;
 		}
+		default:
+		{
+			INT32 from = NOWHERE, cost = 0;
+			if (PriceDedicatedCoopWorldUse(merc, static_cast<CoopPointerAsk>(request.aim), grid, from, cost)) AddWalkUp(pointer, merc, from);
+			return;
+		}
 	}
 }
 }
@@ -481,6 +488,12 @@ void AnswerDedicatedCoopPointer(const CoopTacticalPreviewRequest& request, CoopT
 			case CoopPointerAsk::Look:
 				if (!LookPrice(*merc, grid, cost, refused)) return;
 				break;
+			default:
+			{
+				INT32 from = NOWHERE;
+				if (!PriceDedicatedCoopWorldUse(*merc, static_cast<CoopPointerAsk>(request.aim), grid, from, cost)) return;
+				break;
+			}
 		}
 		if (cost < 0 || cost > (std::numeric_limits<std::int16_t>::max)()) return;
 		result.computed = true;

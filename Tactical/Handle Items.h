@@ -349,6 +349,8 @@ BOOLEAN CanPlayerUseRocketRifle( TacticalActor *pSoldier, BOOLEAN fDisplay );
 
 void MakeNPCGrumpyForMinorOffense( TacticalActor * pSoldier, TacticalActor *pOffendingSoldier );
 
+// The function menu's "improve gear"; a co-op player improves only that of their own mercs.
+void UpdateGear( BOOLEAN (*pfMayTouch)( const TacticalActor& ) = nullptr );
 void SoldierStealItemFromSoldier( TacticalActor *pSoldier, TacticalActor *pOpponent,ITEM_POOL *pItemPool, INT32 iItemIndex, INT32 sGridNo, INT8 bZLevel, BOOLEAN *pfSelectionList );
 UINT8 StealItems(TacticalActor* pSoldier,TacticalActor* pOpponent, UINT8* ubIndexRet);
 

@@ -109,6 +109,37 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
 	input.militiaTile = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::MilitiaTile, "the militia's \"Move to\" waits for its tile");
+	// Stock's move mode: a jump before what lies there, changing places before talking.
+	input = OverTheMap();
+	input.overUsableDoor = true;
+	input.overJump = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Jump, "a jump comes before the door behind it");
+	input = OverTheMap();
+	input.overTalkTarget = true;
+	input.overExchange = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Exchange, "in its second the mouse changes places");
+	input.overExchange = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Talk, "in the next one it talks");
+	// The action cursor on a computer, a tap or a machine, with a free hand or an item
+	// that has no use of its own.
+	input = OverTheMap();
+	input.targetingAttack = true;
+	input.meleeTargeting = true;
+	input.overPlace = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Place, "the empty hand uses the machine under it");
+	input.overPlace = false;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Punch, "and punches anywhere else");
+	input = OverTheMap();
+	input.useTargeting = true;
+	input.noUse = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::NoUse, "an item without a use shows stock's crossed-out cursor");
+	input.overPlace = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Place, "but leaves the merc's hands to the machine");
+	input = OverTheMap();
+	input.handCursor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Pickup, "Ctrl's hand over nothing");
+	input.overVictim = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "and over somebody with pockets");
 	// The Talk button's cursor: over nobody plain, over somebody red, also with
 	// the merc's panel up; over the panel itself the arrow.
 	input = OverTheMap();

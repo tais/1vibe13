@@ -469,6 +469,36 @@ BOOLEAN RenderRadarScreenForStaticPresentation( INT16 sRadarX, INT16 sRadarY, BO
 	return( fImageLoaded );
 }
 
+void DrawRadarPersonForStaticPresentation( INT32 sGridNo, UINT8 ubTeam, BOOLEAN fHostile, BOOLEAN fHelpless )
+{
+	INT16 sXPos, sYPos, sXScreen, sYScreen;
+	UINT32 uiDestPitchBYTES;
+	PIXEL usLineColor;
+
+	if ( TileIsOutOfBounds( sGridNo ) || ubTeam >= MAXTEAMS )
+		return;
+
+	ConvertGridNoToXY( sGridNo, &sXPos, &sYPos );
+	GetWorldXYAbsoluteScreenXY( sXPos, sYPos, &sXScreen, &sYScreen );
+	const INT16 sX = (INT16)( sXScreen * gdScaleX ) + gsRadarX;
+	const INT16 sY = (INT16)( sYScreen * gdScaleY ) + gsRadarY;
+
+	usLineColor = Get16BPPColor( gTacticalStatus.Team[ ubTeam ].RadarColor );
+	if ( fHostile )
+		usLineColor = Get16BPPColor( FROMRGB( 255, 0, 0 ) );
+	if ( ubTeam == CREATURE_TEAM )
+		usLineColor = Get16BPPColor( FROMRGB( 247, 0, 247 ) );
+	if ( fHelpless )
+		usLineColor = Get16BPPColor( FROMRGB( 128, 128, 128 ) );
+
+	UINT8* pDestBuf = LockVideoSurface( FRAME_BUFFER, &uiDestPitchBYTES );
+	if ( !pDestBuf )
+		return;
+	SetClippingRegionAndImageWidth( uiDestPitchBYTES, gsRadarX, gsRadarY, gsRadarX + RADAR_WINDOW_WIDTH, gsRadarY + RADAR_WINDOW_HEIGHT );
+	RectangleDraw( TRUE, sX, sY, sX + 1, sY + 1, usLineColor, pDestBuf );
+	UnLockVideoSurface( FRAME_BUFFER );
+}
+
 UINT32 GetRadarScreenBitmap( void )
 {
 	return( fImageLoaded ? gusRadarImage : 0 );

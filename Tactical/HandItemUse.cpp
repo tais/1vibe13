@@ -25,6 +25,7 @@
 #include "Rotting Corpses.h"
 #include "SkillCheck.h"
 #include "SoldierRepository.h"
+#include "Sound Control.h"
 #include "Structure Wrap.h"
 #include "World Items.h"
 #include "soldier profile type.h"
@@ -190,7 +191,20 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 				? HandItemUseResult::Ready : HandItemUseResult::Refused;
 		return plan;
 	}
-	if (cursor == REMOTECURS && !ItemHasXRay(item))
+	if (cursor == REMOTECURS && ItemHasXRay(item))
+	{
+		plan.kind = HandItemUseKind::XRay;
+		if (HandItemWornOut(merc, hand)) return Stopped(plan, plan.kind, HandItemUseResult::Broken);
+		plan.cost = APBPConstants[AP_USE_REMOTE];
+		plan.actionGrid = plan.usedGrid = merc.position().gridNo();
+		// ActivateXRayDevice takes the points and does nothing without batteries;
+		// the player hears it instead.
+		plan.result = ItemNeedsBatteries(item) && !FindAttachedBatteries(&hand) ? HandItemUseResult::Refused :
+			!EnoughPoints(&merc, APBPConstants[AP_USE_REMOTE], 0, FALSE) ? HandItemUseResult::TooFewPoints :
+			HandItemUseResult::Ready;
+		return plan;
+	}
+	if (cursor == REMOTECURS)
 	{
 		plan.kind = HandItemUseKind::Remote;
 		if (HandItemWornOut(merc, hand)) return Stopped(plan, plan.kind, HandItemUseResult::Broken);
@@ -425,6 +439,13 @@ bool BeginHandItemUse(TacticalActor& merc, const HandItemUsePlan& plan, UINT8 an
 			break;
 		case HandItemUseKind::PlantBomb:
 			began = TacticalActorExplosives::beginBombPlacement(merc);
+			break;
+		case HandItemUseKind::XRay:
+			DeductPoints(&merc, APBPConstants[AP_USE_REMOTE], 0);
+			PlayJA2Sample(USE_X_RAY_MACHINE, RATE_11025, SoundVolume(HIGHVOLUME, merc.position().gridNo()), 1,
+				SoundDir(merc.position().gridNo()));
+			ActivateXRayDevice(&merc);
+			began = true;
 			break;
 		case HandItemUseKind::Corpse:
 			merc.aiPlanning().aimTime() = 0;

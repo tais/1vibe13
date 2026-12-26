@@ -38,9 +38,12 @@ bool HandleCoopClientSkillInput(const InputAtom& event, const CoopClientSkillVie
 // A click with an item in the cursor on this person: true when it is a robot, which takes
 // ammunition and parts and nothing else.
 bool GiveCoopClientRobot(const CoopClientSkillView& view, TacticalEntityId person, std::uint16_t pocket, std::uint16_t item) noexcept;
+// Stock's box with the ways to win somebody over, without the menu before it: the talk with
+// them led here (the chapter WorldUse).
+void AskCoopClientRecruit(TacticalEntityId merc, std::int32_t tile, std::uint8_t level) noexcept;
 // Over everything else of the tactical view.
 void RenderCoopClientSkills() noexcept;
-// The mouse belongs to one of the boxes: stock's plain arrow.
+// The mouse belongs to one of the boxes, or to one of CoopClientWorldUse.h's: stock's plain arrow.
 bool CoopClientSkillBoxUp() noexcept;
 
 // This chapter's answers (CoopClientBook.cpp).

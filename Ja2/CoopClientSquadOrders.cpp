@@ -52,6 +52,7 @@ bool asked = false;
 std::uint32_t resultTold = 0;
 TacticalEntityId exchangeMerc, exchangeWith;
 bool exchangeNamed = false; // stock calls only people with a profile by their name
+bool exchangeClicked = false; // the mouse asked, not X: that key has a second meaning
 bool lieDown = false;       // X, and nobody within reach after all
 CoopTurnModeOrder askedTurnMode = CoopTurnModeOrder::Start;
 
@@ -482,6 +483,30 @@ void Serve(const CoopClientSquadView* view)
 	if (std::exchange(lieDown, false) && exchangeMerc == view->selected) LieDown(*view);
 }
 
+// Somebody the selected merc could change places with: right beside them, up and no enemy.
+bool Beside(const CoopClientSquadView& view, const TacticalEntityId& other)
+{
+	const TacticalActorSnapshot* const merc = OwnMerc(view, view.selected);
+	const TacticalActorSnapshot* const there = merc && other.valid() && other != view.selected ? view.snapshot->find(other) : nullptr;
+	const std::int32_t columns = view.snapshot ? view.snapshot->dimensions().columns : 0;
+	if (!there || there->hostileToPlayerTeam || there->life < StandingLife || there->level != merc->level || columns <= 0) return false;
+	const std::int32_t across = there->grid % columns - merc->grid % columns, down = there->grid / columns - merc->grid / columns;
+	return across >= -1 && across <= 1 && down >= -1 && down <= 1;
+}
+
+bool Exchange(const CoopClientSquadView& view, const TacticalEntityId& other, bool clicked = false)
+{
+	const TacticalActorSnapshot* const there = view.snapshot->find(other);
+	CoopBookWriter write;
+	WriteCoopExchangeOrder(write, {view.selected, other});
+	if (!there || !view.mayAct || !SendCoopClientBookOrder(CoopSquadOrder::Exchange, write)) return false;
+	exchangeMerc = view.selected;
+	exchangeWith = other;
+	exchangeNamed = there->profile != NO_PROFILE;
+	exchangeClicked = clicked;
+	return true;
+}
+
 bool Keys(const InputAtom& event, const CoopClientSquadView& view)
 {
 	const UINT32 key = event.usParam;
@@ -549,25 +574,7 @@ bool Keys(const InputAtom& event, const CoopClientSquadView& view)
 			if (alt) return false;
 			if (ctrl) return SendTurnMode(shift || key == 'X' ? CoopTurnModeOrder::ToggleSneak : CoopTurnModeOrder::StartSneaking), true;
 			const TacticalEntityId other = Hovered();
-			const TacticalActorSnapshot* const merc = OwnMerc(view, view.selected);
-			const TacticalActorSnapshot* const there = other.valid() && other != view.selected ? view.snapshot->find(other) : nullptr;
-			const std::int32_t columns = view.snapshot->dimensions().columns;
-			if (merc && there && !there->hostileToPlayerTeam && there->life >= StandingLife && there->level == merc->level && columns > 0)
-			{
-				const std::int32_t across = there->grid % columns - merc->grid % columns, down = there->grid / columns - merc->grid / columns;
-				if (across >= -1 && across <= 1 && down >= -1 && down <= 1)
-				{
-					CoopBookWriter write;
-					WriteCoopExchangeOrder(write, {view.selected, other});
-					if (view.mayAct && SendCoopClientBookOrder(CoopSquadOrder::Exchange, write))
-					{
-						exchangeMerc = view.selected;
-						exchangeWith = other;
-						exchangeNamed = there->profile != NO_PROFILE;
-					}
-					return true;
-				}
-			}
+			if (Beside(view, other)) return (void)Exchange(view, other), true;
 			// Nobody to change with: stock's other meaning of the key.
 			LieDown(view);
 			return true;
@@ -781,6 +788,16 @@ void HandleCoopClientPausedInput() noexcept
 bool CoopClientBandUp() noexcept { return mouse.band(); }
 bool CoopClientWholeSquadRuns() noexcept { return mouse.wholeSquad() && mouse.run(); }
 bool CoopClientMilitiaMenuUp() noexcept { return menu.step == MilitiaStep::Menu; }
+bool CoopClientMayExchange(const CoopClientSquadView& view, TacticalEntityId other) noexcept
+{
+	return Beside(view, other);
+}
+bool ExchangeCoopClientPlaces(const CoopClientSquadView& view, TacticalEntityId other) noexcept
+{
+	try { return Beside(view, other) && Exchange(view, other, true); }
+	catch (...) { return false; }
+}
+
 bool CoopClientMilitiaPicksTile() noexcept { return menu.step == MilitiaStep::Tile; }
 
 bool TakeCoopClientSquadAnswer(const CoopBookAnswer& answer)
@@ -800,6 +817,7 @@ bool TakeCoopClientSquadAnswer(const CoopBookAnswer& answer)
 			const std::wstring name = NameOf(exchangeWith);
 			if (reason == CoopSquadReason::TooFewPoints) Tell(words.tooFewPoints);
 			else if (reason == CoopSquadReason::Theirs) Tell(L"In a battle only your teammate moves this merc.");
+			else if (reason == CoopSquadReason::NoPath && exchangeClicked) Tell(words.noPath);
 			else if (reason == CoopSquadReason::NoPath) lieDown = true;
 			else if (reason == CoopSquadReason::NotNow) return true; // somebody walks: stock is silent
 			else if (name.empty() || !exchangeNamed) Tell(words.personRefuses);

@@ -268,7 +268,8 @@ HandUse HandUseOf(std::uint16_t item) noexcept
 	switch (hand.ubCursor)
 	{
 		case BOMBCURS: return HandUse::Bomb;
-		case REMOTECURS: return ItemHasXRay(item) ? HandUse::None : HandUse::Remote;
+		// The X-ray device has the same cursor.
+		case REMOTECURS: return HandUse::Remote;
 		case WIRECUTCURS: return HandUse::Wirecutters;
 		case REPAIRCURS: return HandUse::Repair;
 		case JARCURS: return HandUse::Jar;

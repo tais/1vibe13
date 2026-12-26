@@ -14,6 +14,8 @@ namespace TacticalActorInteractions
 		TacticalActor& target,
 		bool validate);
 	[[nodiscard]] bool stopChatting(TacticalActor& actor);
+	// The player gives up the fight in the ring.
+	void abandonBoxing();
 	[[nodiscard]] bool beginItemTransfer(TacticalActor& actor);
 	[[nodiscard]] bool beginGivingItem(TacticalActor& actor);
 	void pickPickupAnimation(

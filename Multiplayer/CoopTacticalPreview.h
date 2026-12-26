@@ -75,9 +75,17 @@ enum class CoopPointerAsk : std::uint8_t
 	ShotGround = 4,  // a shot nobody is locked for: whether it gets there
 	ShotRoof = 5,
 	Strike = 6,      // the walk to the person standing there and a blow
-	Look = 7         // the turn to the tile, or raising the weapon where the merc faces it
+	Look = 7,        // the turn to the tile, or raising the weapon where the merc faces it
+	// Before an order of the book's chapter WorldUse (CoopWorldUse.h).
+	Place = 8,       // the walk to a computer, tap or machine and its use
+	Steal = 9,       // the walk to the person standing there and a hand in their pocket
+	Search = 10,     // the walk to the tile and feeling around there
+	Jump = 11,       // the jump over somebody lying in the way
+	JumpHeld = 12,   // the same with stock's two keys held: over anything low, or a gap
+	Aid = 13,        // first aid for whoever the preview of that has no answer about
+	Exchange = 14    // changing places with whoever stands there, beside the merc
 };
-constexpr bool ValidCoopPointerAsk(std::uint8_t ask) noexcept { return ask >= 1 && ask <= 7; }
+constexpr bool ValidCoopPointerAsk(std::uint8_t ask) noexcept { return ask >= 1 && ask <= 14; }
 inline constexpr std::uint8_t CoopTacticalDoorMenuFirstCode = 2; // HANDLE_DOOR_EXAMINE
 
 // Stock's first-aid click refusals, in stock's order: first the UI's
