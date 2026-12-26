@@ -110,8 +110,8 @@ void LampsThatBurn()
 }
 
 // The flags beside the mines the team found: not a mine nobody has seen, not one
-// that has only stock's mark (militia's, the team's own, a flag taken away), not a
-// roof, and nothing where the bomb is gone.
+// that has only stock's mark (militia's, the team's own, a flag taken away), and
+// nothing where the bomb is gone. A mine on a roof has its flag on the ground below.
 void MinesUnderAFlag(INT32 tile)
 {
 	const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
@@ -139,7 +139,8 @@ void MinesUnderAFlag(INT32 tile)
 	};
 	plant(0, true, true); plant(1, true, true); plant(2, true, false); plant(3, true, true); plant(4, false, false);
 	gWorldItems[3].ubLevel = 1;
-	CHECK(CaptureDedicatedCoopMineFlags(*flags) && flags->count == 2 &&
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) && flags->count == 3 &&
+		CoopSession::CoopMineFlagAt(*flags, tiles[3], static_cast<std::uint16_t>(WORLD_COLS)) &&
 		flags->worldGeneration == CaptureJa2TacticalWorld().worldGeneration && flags->sectorX == 10 &&
 		CoopSession::CoopMineFlagAt(*flags, tiles[1], static_cast<std::uint16_t>(WORLD_COLS)) &&
 		CoopSession::CoopMineFlagAt(*flags, tiles[0], static_cast<std::uint16_t>(WORLD_COLS)),
@@ -153,7 +154,7 @@ void MinesUnderAFlag(INT32 tile)
 	CHECK(CoopSession::ValidCoopMineFlags(*flags) && book.revision(Chapter::MineFlags, 0) == 1 &&
 		book.write(Chapter::MineFlags, 0, page.bytes()) && book.revision(Chapter::MineFlags, 0) == 1,
 		"the page says the same");
-	bombs[1].fExists = FALSE; gWorldItems[0].fExists = FALSE; bombs[5].iItemIndex = 6;
+	bombs[1].fExists = bombs[3].fExists = FALSE; gWorldItems[0].fExists = FALSE; bombs[5].iItemIndex = 6;
 	WriteDedicatedCoopMineFlags({}, book);
 	CHECK(CaptureDedicatedCoopMineFlags(*flags) && !flags->count && book.revision(Chapter::MineFlags, 0) == 2,
 		"a flag goes with its mine");

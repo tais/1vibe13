@@ -11277,7 +11277,7 @@ require_ordered_fragments(coop_mine_flags_capture_code
   "The flag capture must list only the mines under stock's blue flag, and only read"
   "bool CaptureDedicatedCoopMineFlags(CoopSession::CoopMineFlags& output) noexcept"
   "if (!IsJa2TacticalWorldLoaded()) return false;"
-  "if (!item.fExists || item.ubLevel != 0 || !BlueFlagStandsOn(item.sGridNo)) continue;"
+  "if (!item.fExists || !BlueFlagStandsOn(item.sGridNo)) continue;"
   "if (CaptureDedicatedCoopMineFlags(flags)) CoopSession::WriteCoopMineFlags(flags, page);"
   "book.write(CoopSession::CoopBookChapter::MineFlags, 0, page.bytes());")
 foreach(coop_mine_flags_mutator IN ITEMS
