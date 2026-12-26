@@ -267,17 +267,23 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Load Madlab's robot, or give it a part | In the inventory, take the ammunition or the part and click the robot. For ammunition the merc walks up to it |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
-| Leave for the next sector | Click at the map's edge, or on the stairs |
-| Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
-| Back to the map, once the sector is won | M |
+| Leave for the next sector | Click at the map's edge, or on the stairs. The game's menu asks: this merc alone or the whole squad, and whether to go there at once |
+| Retreat from a battle | The same, in your turn. Whoever stays fights on |
+| Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
 | Options, help, chat | O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
+
+The map takes your orders while a sector is open. Mercs elsewhere set out, change their work, sleep or go home at once, also
+during a battle. Mercs in a sector you have won can be sent off or dismissed too; the others stay there. Time does not run
+while a sector is open. If you start it, or send away the last mercs in the sector, the game first asks "Go back to the map?
+Every player leaves this sector."; after a yes it is carried out. Mercs in a battle stay until it is over; only one who was at
+work when the enemy came can be called back to a squad, in your own turn.
 
 | On the map | |
 |---|---|
 | Travel | Click the squad's sector, then the destination twice |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
-| Before a battle | The panel's buttons, or E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
+| Before a battle | The panel's buttons, or A for autoresolve, E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire a merc | The Laptop button (A.I.M. only) |
 | The campaign's difficulty and settings | V, here and in a sector |
@@ -291,9 +297,8 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 ## What is not there yet
 
-- **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
-  retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
-- **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Battles:** a retreat leaves the unconscious behind.
+- **Travel:** no vehicles and no helicopter.
 - **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and

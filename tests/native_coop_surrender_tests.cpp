@@ -18,6 +18,7 @@
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopNativePrompt.h"
 #include "DedicatedCoopPlayers.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopSpeech.h"
 #include "Dialogue Control.h"
@@ -694,24 +695,37 @@ int TestAssignments()
 	pupil.assignment().current() = FORTIFICATION;
 	pupil.animationPlayback().state() = WKAEUP_FROM_SLEEP; // this fixture has no animations to change
 	CHECK(order(pupil, Work::Exploration).outcome == Outcome::Applied && now(pupil) == EXPLORATION, "whoever is at work anybody may send elsewhere");
-	pupil.roster().inSector() = FALSE;
-	CHECK(order(pupil, Work::Administration).outcome == Outcome::Stale && menuOf(pupil).boxes.empty() && !menuOf(teacher).boxes.empty(),
-		"only for somebody who stands in the sector");
-	pupil.roster().inSector() = TRUE;
 	enlist();
 	map.securedSector = 0;
 	CHECK(menuOf(teacher).boxes.empty() && order(teacher, Work::Exploration).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD,
 		"not while enemies may be about");
+	// The map opened over the sector has the menu for whoever stands elsewhere, also then.
+	pupil.roster().inSector() = FALSE;
+	pupil.deployment().setSector(10, 1, 0);
+	CHECK(!menuOf(pupil).boxes.empty() && menuOf(teacher).boxes.empty(), "the battle is no matter to somebody elsewhere");
+	CHECK(order(pupil, Work::Exploration).outcome == Outcome::Stale && now(pupil) == FIRST_SQUAD, "a click from before they went there");
+	wanted.x = 10;
+	CHECK(send().outcome == Outcome::Applied && now(pupil) == EXPLORATION, "they do it there");
+	pupil.deployment().setSector(9, 1, 0);
+	pupil.roster().inSector() = TRUE;
 	map.securedSector = 1;
 	finished();
 	enlist();
+	map.securedSector = 0;
+	CHECK(!question().number, "militia wait until the battle is over");
 	SetJa2TacticalWorldSector(10, 1, 0);
-	CHECK(!question().number, "militia elsewhere wait for the map");
-	SetJa2TacticalWorldSector(9, 1, 0);
+	CHECK(!question().number, "also about another sector: no box is in the way");
+	map.securedSector = 1;
 	asked = question();
-	SetJa2TacticalWorldSector(10, 1, 0);
-	CHECK(asked.number && reply(asked.number, 1).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD, "and so does a late YES");
+	CHECK(asked.number != 0, "and are asked about there, too, once it is won");
+	map.securedSector = 0;
+	CHECK(reply(asked.number, 1).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD, "a late YES waits as well");
+	map.securedSector = 1;
 	SetJa2TacticalWorldSector(9, 1, 0);
+	SetDedicatedCoopSectorExitBusy(true);
+	CHECK(reply(asked.number, 1).outcome == Outcome::NotNow && order(teacher, Work::Exploration).outcome == Outcome::NotNow &&
+		now(teacher) == FIRST_SQUAD, "nor does anybody begin while others are on the way out");
+	SetDedicatedCoopSectorExitBusy(false);
 	gTacticalStatus.fAutoBandageMode = TRUE;
 	CHECK(!question().number && reply(asked.number, 1).outcome == Outcome::NotNow && now(teacher) == FIRST_SQUAD,
 		"nor do they start again while the squad gives first aid by itself");

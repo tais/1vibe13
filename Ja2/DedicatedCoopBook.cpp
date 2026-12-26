@@ -13,6 +13,7 @@
 #include <Multiplayer/CoopPlayers.h>
 #include <Multiplayer/CoopSaves.h>
 #include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopSquadOrders.h"
 
 #include "DedicatedCoopCampaignStart.h"
@@ -104,6 +105,8 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopPlacementOrderKind(CoopPlacementOrder::Spread), OrderDedicatedCoopPlacement},
 		{CoopPlacementOrderKind(CoopPlacementOrder::Clear), OrderDedicatedCoopPlacement},
 		{CoopPlacementOrderKind(CoopPlacementOrder::Done), OrderDedicatedCoopPlacement},
+		{CoopSession::CoopSectorExitAskOrder, &AskDedicatedCoopSectorExit},
+		{CoopSession::CoopSectorExitLeaveOrder, &LeaveDedicatedCoopSector},
 		{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder},
 		{CoopSession::CoopSaveOrder, &RunDedicatedCoopSave},
 		{CoopSession::CoopLoadOrder, &RunDedicatedCoopLoad},

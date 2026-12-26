@@ -100,8 +100,8 @@ def parse_numbers(pattern, text):
 
 
 def menu_options(everybody):
-    """The exit menu's options (word, on, enabled): the box says "Go to Map" only when nobody of the players stays."""
-    return [["Selected Merc", False, False], ["All Mercs in Squad", True, True], [GO_TO_MAP, everybody, False]]
+    """The exit menu's options (word, on, enabled): "Go to Map" is ticked only when nobody of the players who stands stays."""
+    return [["Selected Merc", False, True], ["All Mercs in Squad", True, True], [GO_TO_MAP, everybody, False]]
 
 
 def retreat_ui(probe, deadline, guard):
@@ -251,7 +251,7 @@ def main(argv=None):
             raise SmokeFailure("client A could not select its merc at the edge")
 
         # 2. Stock's exit arrow, menu, Cancel, and then OK.
-        leave(probes[0], guard, server, deadline, nobody_stays, evidence)
+        leave(probes[0], guard, server, deadline, not standing, evidence)
         accepted = parse_numbers(ACCEPTED, log_text(server))
         if len(accepted) != 1 or accepted[0][:3] != (*DESTINATION, EAST) or accepted[0][4:] != (leaving, down):
             raise SmokeFailure(f"the server accepted something else: {accepted}")

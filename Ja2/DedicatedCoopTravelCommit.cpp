@@ -83,7 +83,7 @@ void TurnBack(GROUP& group) noexcept
 
 // Carries out a plan of this moment, for one destination as for a whole route.
 DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,
-	const DedicatedCoopTravelPlanningResult& preflight) noexcept
+	const DedicatedCoopTravelPlanningResult& preflight, bool outOfSector = false) noexcept
 {
 	using Code = DedicatedCoopTravelStartCode;
 	// The first leg is committed here; native arrival processing continues each
@@ -99,7 +99,7 @@ DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identi
 	for (std::size_t i = 0; i < plan.memberCount; ++i)
 	{
 		members[i] = ResolveJa2TacticalEntity(plan.members[i]);
-		if (!members[i] || members[i]->roster().inSector()) return {Code::NativeInteractionRequired, preflight};
+		if (!members[i] || (members[i]->roster().inSector() && !outOfSector)) return {Code::NativeInteractionRequired, preflight};
 	}
 	const auto minutes = plan.sectors[1].minutesFromPrevious;
 	const auto arrival = plan.observedWorldSeconds / 60 + minutes;
@@ -145,8 +145,8 @@ DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identi
 		{minutes > 30 ? (arrival - 30) * 60 : 0, identity.slot, 0, ONETIME_EVENT, EVENT_GROUP_ABOUT_TO_ARRIVE, 0}}};
 	if (queue.scheduleBatch(events.data(), minutes > 30 ? 2 : 1) != CampaignEventQueueError::None)
 		return {Code::EventQueueFailure, preflight};
-	// No allocation or failing operation remains. This is the idle, worldless,
-	// on-foot subset of native departure; normal arrival processing owns the rest.
+	// No allocation or failing operation remains. This is the idle, on-foot
+	// subset of native departure; normal arrival processing owns the rest.
 	ClearMercPathsAndWaypointsForAllInGroup(group);
 	group->pWaypoints = prepared.waypoint; prepared.waypoint = nullptr;
 	group->ubNextWaypointID = 0;
@@ -160,7 +160,7 @@ DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identi
 		if (members[i]->assignment().isAsleep()) WakeMercForOrders(*members[i]);
 		members[i]->strategicPath().adopt(prepared.paths[i]); prepared.paths[i] = nullptr;
 		members[i]->deployment().beginStrategicTransit();
-		RemoveSoldierFromTacticalSector(members[i], FALSE);
+		RemoveSoldierFromTacticalSector(members[i], outOfSector ? TRUE : FALSE);
 		members[i]->deployment().strategicInsertionCode() = 0;
 	}
 	// As stock ends a departure: an enemy group coming the other way arrives just
@@ -181,16 +181,16 @@ DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identit
 }
 
 DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,
-	const DedicatedCoopTravelSector* steps, std::size_t count) noexcept
+	const DedicatedCoopTravelSector* steps, std::size_t count, bool outOfSector) noexcept
 {
 	using Code = DedicatedCoopTravelStartCode;
 	DedicatedCoopTravelPlan plan;
 	const auto preflight = PlanDedicatedCoopRoute(identity, steps, count, plan);
 	if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return {Code::PreflightRejected, preflight};
-	const auto started = CommitDedicatedCoopTravel(identity, plan, preflight);
+	const auto started = CommitDedicatedCoopTravel(identity, plan, preflight, outOfSector);
 	const GROUP* const group = ResolveJa2StrategicGroup(identity);
 	// Turned back in the minute they left: they stand in their sector and set out anew.
 	if (started.code == Code::Started && plan.turnsBack && count && group && !group->fBetweenSectors)
-		return StartDedicatedCoopRoute(identity, steps, count);
+		return StartDedicatedCoopRoute(identity, steps, count, outOfSector);
 	return started;
 }
