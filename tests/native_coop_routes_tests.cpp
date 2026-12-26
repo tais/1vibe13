@@ -7,6 +7,7 @@
 #include "CampaignEventAdapter.h"
 #include "Game Clock.h"
 #include "Strategic Movement.h"
+#include "Strategic Path Types.h"
 #include "StrategicGroupHost.h"
 #include "StrategicSquadHost.h"
 #include "Strategic Town Loyalty.h"
@@ -190,6 +191,28 @@ void SquadsAndRoutes()
 		CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == CoopRouteEnded, "the route is ended");
 	}
 	CHECK(!barry.deployment().isBetweenSectors() && !igor.deployment().isBetweenSectors(), "in the same minute they stand there again");
+	if (failures) return;
+
+	// Stock stopped a squad on its way: it stands there with the rest of its route.
+	GROUP* const stopped = ResolveJa2StrategicGroup(GroupOf(barry));
+	auto* const waypoint = static_cast<WAYPOINT*>(MemAlloc(sizeof(WAYPOINT)));
+	auto* const path = static_cast<PathSt*>(MemAlloc(sizeof(PathSt)));
+	CHECK(stopped && !stopped->pWaypoints && waypoint && path, "a squad that stands");
+	if (failures) return;
+	*waypoint = {10, 1, nullptr};
+	stopped->pWaypoints = waypoint;
+	*path = {};
+	path->uiSectorId = MAP_WORLD_X + 10;
+	barry.strategicPath().adopt(path);
+	CHECK(ReadCoopRoutes(PageOf(mixed, CoopRoutesPage), map) && !map.squad(GroupOf(barry))->onTheRoad &&
+		map.squad(GroupOf(barry))->way.size() == 2, "the players see it");
+	CoopRouteOrder none;
+	none.groups = {GroupOf(barry)}; none.from = {9, 1};
+	CHECK(Send(second, none).outcome == CoopBookOutcome::Refused && stopped->pWaypoints, "not the other player's to take away");
+	answer = Send(mixed, none);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == CoopRouteEnded && !stopped->pWaypoints &&
+		barry.strategicPath().empty() && !barry.deployment().isBetweenSectors(), "the player can take it away");
+	CHECK(ReadCoopRoutes(PageOf(mixed, CoopRoutesPage), map) && map.squad(GroupOf(barry))->way.size() == 1, "and nobody sees it any more");
 	if (failures) return;
 
 	// Barry goes alone: a squad of his own. Igor goes with him, Grizzly stays.

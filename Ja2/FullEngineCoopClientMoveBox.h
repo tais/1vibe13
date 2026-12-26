@@ -1,6 +1,7 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_MOVE_BOX_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_MOVE_BOX_H
 
+#include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopRoutes.h>
 
 #include <algorithm>
@@ -143,10 +144,14 @@ public:
 		{
 			case LineKind::All:
 			{
-				const bool everybody = std::all_of(squads_.begin(), squads_.end(),
-					[&](const Squad& squad) { return count(squad.number, true) == count(squad.number, false); });
+				// All this player may send; only when there are none it says why.
+				const bool some = std::any_of(squads_.begin(), squads_.end(), [&](const Squad& squad) { return maySend(squad); });
+				const auto left = [&](const Squad& squad) { return some && !maySend(squad); };
+				const bool everybody = std::all_of(squads_.begin(), squads_.end(), [&](const Squad& squad) {
+					return left(squad) || count(squad.number, true) == count(squad.number, false); });
 				for (Squad& squad : squads_)
 				{
+					if (left(squad)) continue;
 					if (everybody) squadStays(squad);
 					else (void)squadGoes(squad);
 				}
@@ -244,6 +249,11 @@ private:
 		why_ = why;
 		whom_ = person;
 	}
+	bool maySend(const Squad& squad) const noexcept
+	{
+		return std::all_of(people_.begin(), people_.end(),
+			[&](const Person& person) { return person.squad != squad.number || person.maySend; });
+	}
 	// SelectSquadForMovement: everybody who can; the squad only when all of them can.
 	bool squadGoes(Squad& squad)
 	{
@@ -311,5 +321,39 @@ private:
 	Why why_ = Why::None;
 	Person whom_{};
 };
+
+// The squads of those who go, the leader's first, once the map's record shows them parted:
+// nobody else is in them any more. None while it does not. Whoever cannot stand (`canStand`)
+// the box did not list: they are still in their squad, and stock's words about them follow.
+template <class CanStand>
+std::vector<StrategicGroupId> FullEngineCoopClientSquadsApart(const CoopSession::CoopCampaignGroups& groups,
+	const std::vector<TacticalEntityId>& going, TacticalEntityId leader, CanStand&& canStand)
+{
+	std::vector<StrategicGroupId> squads;
+	std::size_t found = 0;
+	for (std::size_t i = 0; i < groups.groupCount; ++i)
+	{
+		const auto& group = groups.groups[i];
+		bool leads = false, others = false;
+		std::size_t here = 0;
+		for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
+			member < groups.memberCount; ++member)
+		{
+			const TacticalEntityId actor = groups.members[member].actor;
+			if (std::find(going.begin(), going.end(), actor) != going.end())
+			{
+				++here;
+				leads = leads || actor == leader;
+			}
+			else others = others || canStand(actor);
+		}
+		if (!here) continue;
+		if (others) return {};
+		found += here;
+		squads.insert(leads ? squads.begin() : squads.end(), group.id);
+	}
+	if (found != going.size()) squads.clear();
+	return squads;
+}
 
 #endif
