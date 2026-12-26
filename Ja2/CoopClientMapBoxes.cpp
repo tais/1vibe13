@@ -24,10 +24,12 @@
 
 #include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopCampaignStatus.h>
+#include <Multiplayer/CoopCampaignTeam.h>
 
 #include <algorithm>
 #include <cstdio>
 #include <cwchar>
+#include <utility>
 #include <vector>
 
 using namespace CoopSession;
@@ -48,9 +50,10 @@ namespace
 using Kind = CoopClientMapBoxesDrawn::Kind;
 
 Notices Told;
-std::uint32_t ToldNumber = 1;
 Answered GearAnswered, UpdateAnswered;
 ContractEnds Ends;
+// Whom the gear answer under way keeps; invalid when it lets somebody go.
+TacticalEntityId Rehired{};
 ListScroll Scroll;
 Opening Panel;
 CoopClientAutoResolve AutoResolve;
@@ -109,29 +112,25 @@ struct Standing { Kind kind = Kind::None; std::uint32_t number = 0; };
 Standing Now() noexcept
 {
 	if (Place == CoopClientBoxPlace::None) return {};
-	if (Told.box()) return {Kind::Told, ToldNumber};
+	if (Told.box()) return {Kind::Told, Told.box()->number};
 	if (Place != CoopClientBoxPlace::Map) return {};
 	if (HaveGear && !GearAnswered.down(Gear.question)) return {Kind::Gear, Gear.question};
 	if (HaveUpdate && !UpdateAnswered.down(Update.number)) return {Kind::Update, Update.number};
 	return {};
 }
 
-void CloseTold() noexcept
-{
-	Told.close();
-	++ToldNumber;
-}
-
 // Where the gear goes, by the button's own words: the server puts the question to the
 // player who has to answer it, and takes the first answer.
-void AnswerGear(bool dropOff) noexcept
+void AnswerGear(std::int32_t button) noexcept
 {
 	try
 	{
+		const CoopMapGearAnswer answer = GearAnswerOf(Gear, static_cast<std::size_t>(button));
 		CoopBookWriter order;
-		order.u32(Gear.question);
-		order.text(dropOff ? Gear.dropOff.c_str() : L"", MaximumCoopMapGearButton);
-		if (SendCoopClientBookOrder(CoopMapBoxesAnswerGear, order)) GearAnswered.sent(Gear.question);
+		WriteCoopMapGearAnswer(order, answer);
+		if (!SendCoopClientBookOrder(CoopMapBoxesAnswerGear, order)) return;
+		GearAnswered.sent(Gear.question);
+		Rehired = answer.choice == CoopMapGearChoice::Rehire ? Gear.merc : TacticalEntityId{};
 	}
 	catch (...) {}
 }
@@ -296,13 +295,13 @@ bool DrawUpdate(const CoopClientMapBoxTexts& texts)
 	return true;
 }
 
-bool DrawMessage(const wchar_t* text, const wchar_t* first, const wchar_t* second)
+bool DrawMessage(const wchar_t* text, const std::array<const wchar_t*, 3>& labels, std::size_t buttons)
 {
 	if (!FullEngineCoopClientMapBoxesReady()) return false;
 	FullEngineCoopClientMapMessageView view;
 	view.text = text;
-	view.buttons = {first, second};
-	view.buttonCount = second ? 2 : 1;
+	view.buttons = labels;
+	view.buttonCount = buttons;
 	view.pressed = Pressed;
 	view.wholeScreen = Place == CoopClientBoxPlace::Tactical;
 	OkBox.render(&view);
@@ -313,6 +312,17 @@ bool DrawMessage(const wchar_t* text, const wchar_t* first, const wchar_t* secon
 	for (std::size_t button = 0; button < drawn.buttonCount && button < Drawn.button.size(); ++button)
 		Drawn.button[button] = {drawn.buttonX[button], drawn.buttonY[button], drawn.buttonWidth, drawn.buttonHeight};
 	return true;
+}
+
+bool DrawGear(const CoopClientMapBoxTexts& texts)
+{
+	const GearButtons buttons = GearButtonsOf(Gear);
+	std::array<const wchar_t*, 3> labels{};
+	for (std::size_t button = 0; button < buttons.count; ++button)
+		labels[button] = buttons.choice[button] == CoopMapGearChoice::Rehire ? texts.rehire
+			: buttons.choice[button] == CoopMapGearChoice::DropOff ? Gear.dropOff.c_str()
+			: Gear.choice() ? Gear.here.c_str() : texts.ok;
+	return DrawMessage(Gear.text.c_str(), labels, buttons.count);
 }
 
 // Stock's flashing sector (HandleBlitOfSectorLocatorIcon), in red.
@@ -407,6 +417,7 @@ void FollowCoopClientMapBoxes() noexcept
 			GearAnswered.again();
 			UpdateAnswered.again();
 			Ends.reset();
+			Rehired = {};
 			BeepedFor = 0;
 		}
 		if (page && ReadCoopMapNotices(page->bytes, notices))
@@ -443,11 +454,8 @@ void RenderCoopClientMapBoxes(CoopClientBoxPlace place, const CoopClientMapBoxTe
 		Drawn.contractEnd = ended;
 		switch (now.kind)
 		{
-			case Kind::Told: shown = DrawMessage(Told.box()->text.c_str(), texts.ok, nullptr); break;
-			case Kind::Gear:
-				shown = Gear.choice() ? DrawMessage(Gear.text.c_str(), Gear.here.c_str(), Gear.dropOff.c_str())
-					: DrawMessage(Gear.text.c_str(), texts.ok, nullptr);
-				break;
+			case Kind::Told: shown = DrawMessage(Told.box()->text.c_str(), {texts.ok}, 1); break;
+			case Kind::Gear: shown = DrawGear(texts); break;
 			case Kind::Update: shown = DrawUpdate(texts); break;
 			case Kind::None: break;
 		}
@@ -464,7 +472,7 @@ void RenderCoopClientMapBoxes(CoopClientBoxPlace place, const CoopClientMapBoxTe
 	}
 	Pressed = -1;
 	// A box that cannot be drawn takes no input, so nothing stands in anybody's way unseen.
-	if (now.kind == Kind::Told) CloseTold();
+	if (now.kind == Kind::Told) Told.close();
 	if (before && DrawnInTactical && place != CoopClientBoxPlace::Map) SetRenderFlags(RENDER_FLAG_FULL);
 	DrawnInTactical = false;
 }
@@ -478,7 +486,7 @@ bool HandleCoopClientMapBoxInput(const InputAtom& event) noexcept
 	if (event.usEvent == KEY_DOWN)
 	{
 		// Stock's update box leaves the map its other keys; its message boxes take them all,
-		// and one with two places on its buttons has none itself.
+		// and one with more than an OK button has none itself.
 		if (now.kind == Kind::Update)
 		{
 			if (key != SPACE && key != ESC) return false;
@@ -501,8 +509,8 @@ bool HandleCoopClientMapBoxInput(const InputAtom& event) noexcept
 	if (answer < 0) return true;
 	switch (now.kind)
 	{
-		case Kind::Told: CloseTold(); break;
-		case Kind::Gear: AnswerGear(Gear.choice() && answer == 1); break;
+		case Kind::Told: Told.close(); break;
+		case Kind::Gear: AnswerGear(answer); break;
 		case Kind::Update: AnswerUpdate(answer == 0); break;
 		case Kind::None: break;
 	}
@@ -513,7 +521,13 @@ bool CoopClientMapBoxShown() noexcept { return Drawn.kind != Kind::None; }
 
 bool TakeCoopClientMapBoxAnswer(const CoopBookAnswer& answer)
 {
-	if (answer.outcome == CoopBookOutcome::Applied) return true;
+	const TacticalEntityId rehired = answer.kind == CoopMapBoxesAnswerGear ? std::exchange(Rehired, {}) : TacticalEntityId{};
+	if (answer.outcome == CoopBookOutcome::Applied)
+	{
+		// HandleExtendMercsContract: they stay, and their contract menu is there again.
+		if (rehired.valid()) Ends.want(rehired);
+		return true;
+	}
 	// The box comes back while its page still stands, and the usual words say why.
 	if (answer.kind == CoopMapBoxesAnswerGear) GearAnswered.again();
 	else if (answer.kind == CoopMapBoxesAnswerUpdate) UpdateAnswered.again();
@@ -553,12 +567,13 @@ bool AskCoopClientDismissal(const TacticalEntityId& merc) noexcept
 	catch (...) { return false; }
 }
 
-TacticalEntityId NextCoopClientContractEnd() noexcept
+TacticalEntityId NextCoopClientContractEnd(const CoopCampaignTeam& team) noexcept
 {
 	try
 	{
 		static const std::vector<TacticalEntityId> nobody;
-		return Ends.next(HaveMap ? Map.ended : nobody);
+		return Ends.next(HaveMap ? Map.ended : nobody,
+			[&](const TacticalEntityId& merc) { return FindCoopCampaignTeamMember(team, merc) != nullptr; });
 	}
 	catch (...) { return {}; }
 }

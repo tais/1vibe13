@@ -15,6 +15,7 @@ namespace CoopSession
 struct CoopBookAnswer;
 struct CoopCampaignGroups;
 struct CoopCampaignStatus;
+struct CoopCampaignTeam;
 }
 
 // The co-op client's side of the chapter MapBoxes (Multiplayer/CoopMapBoxes.h): stock's OK
@@ -33,6 +34,7 @@ enum class CoopClientBoxPlace : std::uint8_t
 struct CoopClientMapBoxTexts
 {
 	const wchar_t* ok = nullptr;
+	const wchar_t* rehire = nullptr;
 	const wchar_t* const* updateReasons = nullptr;   // pUpdateMercStrings
 	const wchar_t* updateQuestion = nullptr;
 	std::array<const wchar_t*, 2> updateButtons{}, updateHelp{};
@@ -60,9 +62,9 @@ const CoopSession::CoopMapState* CoopClientMapState() noexcept;
 // "Are you sure?" was answered with yes for a living merc: the server asks about the gear
 // next. False when the order could not go out.
 bool AskCoopClientDismissal(const TacticalEntityId& merc) noexcept;
-// A merc whose time is up and whose contract menu has not opened by itself yet; invalid
-// when there is none.
-TacticalEntityId NextCoopClientContractEnd() noexcept;
+// A merc on this client's list whose time is up and whose contract menu has not opened by
+// itself yet, or whom the player just chose to keep; invalid when there is none.
+TacticalEntityId NextCoopClientContractEnd(const CoopSession::CoopCampaignTeam& team) noexcept;
 void OpenedCoopClientContractEnd(const TacticalEntityId& merc) noexcept;
 
 // On the map itself, right after it is drawn: the red flash on a sector and the arrows of
@@ -111,7 +113,7 @@ struct CoopClientMapBoxesDrawn
 	std::uint32_t number = 0;
 	std::wstring text;
 	std::size_t buttons = 0;
-	std::array<CoopClientMapBoxes::Rect, 2> button{};
+	std::array<CoopClientMapBoxes::Rect, 3> button{};
 	std::size_t mercs = 0;
 	CoopClientMapBoxes::Sector flashing;
 	std::array<bool, 4> retreat{};

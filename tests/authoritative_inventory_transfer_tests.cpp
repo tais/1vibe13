@@ -29,7 +29,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
+#include <iterator>
 
+// Stock's messages; the one line this test needs is no reason to read Text.h.
+extern CHAR16 Message[][255];
+constexpr std::size_t PlayerReloadsLine = 12; // STR_PLAYER_RELOADS
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 int iWindowedMode = 1;
@@ -577,10 +582,64 @@ int main(int argc, char** argv)
 		CHECK(send(detach) == Status::Discarded && silencers() == 1, "and only once");
 		MakeObject(second[0]->attachments.front(), SILENCER, 1, 67);
 		CHECK(off(0, 0, SILENCER, BIGPOCK1POS) == Answer::NoRoom && attached() == 1, "a pocket in use takes no attachment");
+		CHECK(off(0, 0, SILENCER, HEAD1POS) == Answer::NotNow && attached() == 1, "nor does it go straight onto the merc");
 		CHECK(off(0, 0, SILENCER, 255) == Answer::Ready && detach.destinationSlot != BIGPOCK1POS &&
 			send(detach) == Status::Applied && attached() == 0 && silencers() == 2 && IsJa2TacticalWorldIntegrityValid(),
 			"without a pocket named it goes into a free one");
 		Item[SILENCER] = silencer;
+
+		// One magazine of a stack goes into a gun, and the old one of another kind
+		// finds only the empty hand: what that means for the merc follows at once.
+		{
+			auto& line = Message[PlayerReloadsLine];
+			const auto pistol = Item[SW38], clip = Item[CLIP38_6], other = Item[CLIP9_15];
+			const auto pistolData = Weapon[SW38];
+			const auto firstMagazine = Magazine[1], otherMagazine = Magazine[2];
+			Item[SW38].usItemClass = IC_GUN;
+			Item[SW38].ubPerPocket = 1;
+			Weapon[SW38].ubCalibre = 1;
+			Weapon[SW38].ubMagSize = 6;
+			Weapon[SW38].swapClips = 1;
+			Item[CLIP38_6].usItemClass = Item[CLIP9_15].usItemClass = IC_AMMO;
+			Item[CLIP38_6].ubPerPocket = Item[CLIP9_15].ubPerPocket = 4;
+			Item[CLIP38_6].ubClassIndex = 1;
+			Item[CLIP9_15].ubClassIndex = 2;
+			Magazine[1].ubCalibre = Magazine[2].ubCalibre = 1;
+			Magazine[1].ubMagSize = Magazine[2].ubMagSize = 6;
+			Magazine[1].ubAmmoType = 0;
+			Magazine[2].ubAmmoType = 1;
+			Magazine[1].ubMagType = Magazine[2].ubMagType = 0;
+			// Stock's line about the reload needs fonts: too long a text is not shown.
+			CHAR16 reloads[255];
+			std::copy(std::begin(line), std::end(line), reloads);
+			constexpr CHAR16 tooLong[] = L"%600ls";
+			std::copy(std::begin(tooLong), std::end(tooLong), line);
+			for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot) MakeObject(sender.inventory()[slot], KEY_1, 1, 100);
+			OBJECTTYPE& hand = sender.inventory()[HANDPOS];
+			hand.initialize();
+			MakeObject(first, CLIP38_6, 2, 6);
+			MakeObject(second, SW38, 1, 94);
+			second[0]->data.gun.ubGunShotsLeft = 4;
+			second[0]->data.gun.ubGunAmmoType = 1;
+			second[0]->data.gun.usGunAmmoItem = CLIP9_15;
+			second[0]->data.gun.bGunAmmoStatus = 100;
+			sender.attackSelection().weaponMode() = WM_BURST;
+			rested();
+			AuthoritativeAttachItemCommand load;
+			CHECK(PrepareAuthoritativeAttachItemCommand(from, BIGPOCK1POS, BIGPOCK2POS, load, 0) && send(load) == Status::Applied &&
+				second[0]->data.gun.ubGunShotsLeft == 6 && second[0]->data.gun.ubGunAmmoType == 0 &&
+				first.usItem == CLIP38_6 && first.ubNumberOfObjects == 1 && first[0]->data.ubShotsLeft == 6 &&
+				hand.usItem == CLIP9_15 && hand.ubNumberOfObjects == 1 && hand[0]->data.ubShotsLeft == 4,
+				"the old magazine is in the only free place, the hand");
+			CHECK(sender.attackSelection().weaponMode() == WM_NORMAL && IsJa2TacticalWorldIntegrityValid(),
+				"and the merc no longer aims a burst with it");
+			CHECK(send(load) == Status::Discarded && first.ubNumberOfObjects == 1 && hand.ubNumberOfObjects == 1, "once");
+			sender.attackSelection().weaponMode() = WM_NORMAL;
+			std::copy(std::begin(reloads), std::end(reloads), line);
+			Item[SW38] = pistol; Item[CLIP38_6] = clip; Item[CLIP9_15] = other;
+			Weapon[SW38] = pistolData;
+			Magazine[1] = firstMagazine; Magazine[2] = otherMagazine;
+		}
 
 		for (std::size_t slot = 0; slot < NUM_INV_SLOTS; ++slot)
 		{
@@ -704,6 +763,26 @@ int main(int argc, char** argv)
 			!sender.inventory()[VESTPOCKPOS].IsActiveLBE(0) && CaptureInventorySwapObjectState(from, SMALLPOCK4POS) == held &&
 			LBEArray.size() == contentsAtRest && sender.actionPoints().current() == 97 && IsJa2TacticalWorldIntegrityValid(),
 			"with no room for it the vest stays on, with everything in its pockets");
+		// The worn vest held onto another of its kind: they change places, which is
+		// the order for whole slots. Nothing worn is parted or handed over like a stack.
+		{
+			using Answer = DedicatedCoopItemAnswer;
+			AuthoritativeMoveStackCommand move;
+			SwapInventorySlotsCommand change;
+			const auto held = [&](TacticalEntityId target, std::uint8_t slot) {
+				return PrepareAuthoritativeMoveStackCommand(from, target, VESTPOCKPOS, slot, 1, AnyStackObject, move);
+			};
+			CHECK(held(from, HANDPOS) == Answer::NotNow && held(from, AuthoritativeStackGround) == Answer::NotNow &&
+				held(to, AuthoritativeStackFreePlace) == Answer::NotNow, "worn gear is no stack");
+			MakeObject(sender.inventory()[HANDPOS], Vest, 1, 70);
+			CHECK(held(from, HANDPOS) == Answer::Exchange && held(to, HANDPOS) == Answer::NotNow &&
+				PrepareSwapInventorySlotsCommand(from, VESTPOCKPOS, HANDPOS, change), "two vests of a kind change places");
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			CHECK(TryDispatchSimulationCommandNow(SimulationCommand{change}).status == SimulationCommandDispatchStatus::Applied &&
+				sender.inventory()[VESTPOCKPOS][0]->data.objectStatus == 70 &&
+				sender.inventory()[HANDPOS][0]->data.objectStatus == 60 && IsJa2TacticalWorldIntegrityValid(),
+				"and both are still there");
+		}
 	}
 	cleanup();
 	std::printf("authoritative inventory transfer: %s\n", failures ? "FAIL" : "PASS");
