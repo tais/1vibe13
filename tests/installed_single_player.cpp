@@ -22,6 +22,8 @@
 #include "Animation Control.h"
 #include "Game Clock.h"
 #include "Handle Items.h"
+#include "Handle UI.h"
+#include "TeamTurns.h"
 #include "Isometric Utils.h"
 #include "Item Types.h"
 #include "Items.h"
@@ -49,6 +51,7 @@
 #include "Radar Screen.h"
 #include "renderworld.h"
 #include "video.h"
+#include "installed_gallery.h"
 
 extern INT32 iSMPanelButtons[NUM_SM_BUTTONS];
 extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
@@ -56,6 +59,12 @@ extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
 extern BOOLEAN gfProgramIsRunning;
 extern BOOLEAN gfLoadGameUponEntry;
 extern SoldierID gubNewPanelParam;
+
+extern BOOLEAN gfPauseDueToPlayerGamePause; // Strategic/Game Clock.cpp
+extern INT32 giUIMessageOverlay; // Tactical/Interface.cpp: stock's box in the middle of the battle
+extern BOOLEAN gfUIInterfaceSetBusy; // Tactical/Handle UI.cpp
+extern UIKEYBOARD_HOOK gUIKeyboardHook;
+BOOLEAN IsTheInterfaceFastHelpTextActive( void ); // Strategic/Map Screen Interface.cpp
 
 namespace
 {
@@ -138,7 +147,14 @@ public:
 				std::to_string(IsJa2TacticalTurnBasedCombat()) + " shots " + std::to_string(shots_) + " enemies " + std::to_string(Count(ENEMY_TEAM)) +
 				// What stock's D (end turn) needs: nothing held, panel buttons on, the Done button enabled.
 				" held " + std::to_string(gpItemPointer != nullptr) + " buttons off " + std::to_string(gfDisableTacticalPanelButtons != FALSE) +
-				" done " + std::to_string(DoneEnabled()) + " acted " + std::to_string(lastActed_));
+				" done " + std::to_string(DoneEnabled()) + " acted " + std::to_string(lastActed_) +
+				// What else can take the key or undo the end of the turn.
+				" mode " + std::to_string(gCurrentUIMode) + " event " + std::to_string(guiCurrentEvent) + " override " +
+				std::to_string(guiPendingOverrideEvent) + " locked " + std::to_string(gfUIInterfaceSetBusy != FALSE) + " speech key " +
+				std::to_string(gfUIWaitingForUserSpeechAdvance != FALSE) + " help " + std::to_string(IsTheInterfaceFastHelpTextActive() != FALSE) +
+				" message " + std::to_string(giUIMessageOverlay) + " hook " + std::to_string(gUIKeyboardHook != nullptr) + " paused " +
+				std::to_string(gfPauseDueToPlayerGamePause != FALSE) + " bandage " + std::to_string(gTacticalStatus.fAutoBandageMode != FALSE) +
+				" out of turn " + std::to_string(gubOutOfTurnPersons) + " interrupt " + std::to_string(gTacticalStatus.fInterruptOccurred != FALSE));
 			EachOf(OUR_TEAM, [](TacticalActor& merc) {
 				Say("  merc " + std::to_string(merc.identity().id().i) + " tile " + std::to_string(merc.position().gridNo()) + " life " +
 					std::to_string(merc.vitals().health()) + " breath " + std::to_string(merc.vitals().breath()) + " points " +
@@ -285,9 +301,12 @@ private:
 		if (GetJa2PendingTacticalCombatActions() != 0) return;
 		const bool turnBased = IsJa2TacticalTurnBasedCombat();
 		if (turnBased && GetJa2TacticalCurrentTeam() != gbPlayerNum) { myTurn_ = false; return; }
-		if (turnBased && !myTurn_)
+		// The turn of a last enemy can be over between two looks.
+		const std::uint64_t serial = GetJa2TacticalWorldAdapter().liveTurnIdentity().serial;
+		if (turnBased && (!myTurn_ || serial != turnSerial_))
 		{
-			myTurn_ = true; ++turns_;
+			myTurn_ = true; turnSerial_ = serial; ++turns_;
+			triedAt_.fill(-1); walkedAt_.fill(-1);
 			Fit();
 			Say("turn " + std::to_string(turns_) + ": mercs " + std::to_string(Count(OUR_TEAM)) + " enemies " + std::to_string(enemies));
 			if (turns_ == 3 && !loaded_)
@@ -384,6 +403,8 @@ private:
 				const int dx = there % WORLD_COLS - goal % WORLD_COLS, dy = there / WORLD_COLS - goal / WORLD_COLS;
 				const int longest = (std::max)(1, (std::max)(std::abs(dx), std::abs(dy)));
 				goal += dx * steps / longest + dy * steps / longest * WORLD_COLS;
+				// Another tile near it every turn: the straight one may be a wall.
+				if (turnBased) goal += (turns_ + who) % 5 - 2 + ((turns_ + who) / 5 % 5 - 2) * WORLD_COLS;
 				if (TryDispatchMoveToGridCommandNow(GetJa2TacticalEntityId(merc), goal, WALKING, false, false))
 				{ acted = true; Wait(700); }
 			}
@@ -399,6 +420,7 @@ private:
 	bool saving_ = false, loading_ = false, loaded_ = false;
 	int turns_ = 0, shots_ = 0;
 	std::array<int, 8> triedAt_{}, walkedAt_{};
+	std::uint64_t turnSerial_ = 0;
 	Picture saved_;
 };
 }
@@ -407,6 +429,13 @@ private:
 void FullEngineCoopInstalledTestGameLoop()
 {
 	GameLoop();
+	// The picture gallery plays by itself, line by line (tests/full_engine_coop_installed_gallery.py).
+	if (static const bool gallery = std::getenv("JA2_INSTALLED_GALLERY") != nullptr; gallery)
+	{
+		InstalledGallery::StageFrame(true);
+		InstalledGallery::ViewFrame();
+		return;
+	}
 	static Player player;
 	player.Poll();
 }
