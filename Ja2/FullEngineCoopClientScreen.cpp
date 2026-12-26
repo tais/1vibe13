@@ -7598,10 +7598,10 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 	if (!MapFilterEnabled(filter)) return;
 	const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting();
 	if (endedPlot) CancelMapPlot();
-	// Airspace on or off and Items on also put the landing zone back
-	// (ToggleAirspaceMode, TurnOnAirSpaceMode, TurnOnItemFilterMode).
-	if (filter == FullEngineCoopClientMapFilter::Airspace ||
-		(filter == FullEngineCoopClientMapFilter::Items && MapFilters.on(filter))) MapLanding.drop();
+	// Airspace on or off, Items and the three other maps on also put the landing zone back
+	// (ToggleAirspaceMode, TurnOnAirSpaceMode, TurnOnItemFilterMode, TurnOnWeatherFilterMode).
+	if (filter == FullEngineCoopClientMapFilter::Airspace || (MapFilters.on(filter) &&
+		(filter == FullEngineCoopClientMapFilter::Items || FullEngineCoopClientMapFilters::coloursTheMap(filter)))) MapLanding.drop();
 	// Airspace on shows the surface (TurnOnAirSpaceMode).
 	if (filter == FullEngineCoopClientMapFilter::Airspace && MapFilters.on(filter)) SelectMapLevel(0);
 	// What the colours mean stock says the first time.
