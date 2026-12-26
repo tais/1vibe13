@@ -142,9 +142,9 @@ int main()
             definitions[i].ubHitPoints = 100;
             refs[i].pDBStructure = &definitions[i]; refs[i].ppTile = tiles;
         }
-        definitions[0].fFlags = STRUCTURE_GENERIC; definitions[0].bPartnerDelta = 1;
-        definitions[1].fFlags = STRUCTURE_OBSTACLE; definitions[1].bPartnerDelta = -1;
-        definitions[2].fFlags = STRUCTURE_OBSTACLE;
+        definitions[0].fFlags = STRUCTURE_SWITCH; definitions[0].bPartnerDelta = 1;
+        definitions[1].fFlags = STRUCTURE_GENERIC; definitions[1].bPartnerDelta = -1;
+        definitions[2].fFlags = STRUCTURE_GENERIC;
         LEVELNODE crate{}, inTheWay{}; crate.usIndex = 1; crate.pNext = &inTheWay;
         gpWorldLevelData[grid].pStructHead = &crate;
         CHECK(AddStructureToWorld(grid, 0, &refs[0], &crate) && AddStructureToWorld(grid, 0, &refs[2], &inTheWay),

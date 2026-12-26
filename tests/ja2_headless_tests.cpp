@@ -14181,7 +14181,8 @@ int main( int argc, char** argv )
 			STRUCTURE* initialBase = installed ? node.pStructureData : nullptr;
 			const UINT16 structureId =
 				initialBase ? initialBase->usStructureID : 0;
-			if (breakPartner) references[1].ppTile = nullptr;
+			// What the swap brings is no open door.
+			if (breakPartner) definitions[1].fFlags &= ~STRUCTURE_OPEN;
 			commandHostActor.audio().recordDoorOpeningNoise(37);
 			const INT16 retainedActionPoints =
 				commandHostActor.actionPoints().current();
@@ -14211,8 +14212,8 @@ int main( int argc, char** argv )
 					node.usIndex == static_cast<UINT16>(gClosedDoorList[0]) &&
 					IsJa2TacticalWorldIntegrityValid() &&
 					commandHostActor.audio().doorOpeningNoise() == 37;
-			if (resultingBase)
-				(void)DeleteStructureFromWorld(resultingBase);
+			if (node.pStructureData)
+				(void)DeleteStructureFromWorld(node.pStructureData);
 			node.pStructureData = nullptr;
 			gpWorldLevelData[doorGrid].pStructHead = node.pNext;
 			gpWorldLevelData[doorGrid].ubExtFlags[0] = retainedExtFlags;
@@ -14262,7 +14263,14 @@ int main( int argc, char** argv )
 				return installed && structureId != 0;
 			}
 
+			// What the swap brings is no open door.
 			void breakOpenPartner() noexcept
+			{
+				definitions[1].fFlags &= ~STRUCTURE_OPEN;
+			}
+
+			// The open half has nowhere to go.
+			void leaveNoRoom() noexcept
 			{
 				references[1].ppTile = nullptr;
 			}
@@ -14277,12 +14285,8 @@ int main( int argc, char** argv )
 
 			void remove() noexcept
 			{
-				STRUCTURE* const current =
-					!TileIsOutOfBounds(grid) && structureId != 0
-						? FindStructureByID(grid, structureId)
-						: nullptr;
-				if (current && current == node.pStructureData)
-					(void)DeleteStructureFromWorld(current);
+				if (!TileIsOutOfBounds(grid) && node.pStructureData)
+					(void)DeleteStructureFromWorld(node.pStructureData);
 				if (!TileIsOutOfBounds(grid))
 				{
 					MAP_ELEMENT& mapElement = GetMapElement(grid);
@@ -14471,6 +14475,24 @@ int main( int argc, char** argv )
 		const bool queuedDoorServerRoleRejected =
 			queuedDoorClientRoleRejected &&
 			exerciseQueuedRoleFlip(immediateDoorGrid + 3, false);
+
+		// An open door that finds no room is no broken world: it stays shut.
+		{
+			QueuedAuthoritativeDoorFixture door;
+			const INT32 grid = immediateDoorGrid + 4;
+			const bool doorInstalled = door.install(grid);
+			door.leaveNoRoom();
+			STRUCTURE* opened = nullptr;
+			CHECK(doorInstalled &&
+				TryHandleDoorOpenCloseImmediately(
+					commandHostActor, grid, door.structureId, true, opened) ==
+					ImmediateDoorOpenCloseResult::Rejected &&
+				!opened && door.remainsClosed() &&
+				IsJa2TacticalWorldIntegrityValid(),
+				"a door whose open half finds no room stays shut and the game goes on");
+			door.remove();
+			TrashDoorStatusArray();
+		}
 
 		bool queuedDoorIntegrityFailStop = false;
 		if (queuedDoorServerRoleRejected)
@@ -31534,6 +31556,11 @@ int main( int argc, char** argv )
 			std::printf( "ok    InitializeVideoSurfaceManager()\n" );
 			// Snow falls over the frame that is shown, not in the frame the next one is drawn upon.
 			extern UINT32 guiRainRenderSurface;
+			extern INT16 gsVIEWPORT_WINDOW_START_Y, gsVIEWPORT_WINDOW_END_Y;
+			// The tactical screen sets these when it opens.
+			const INT16 keptStart = gsVIEWPORT_WINDOW_START_Y, keptEnd = gsVIEWPORT_WINDOW_END_Y;
+			gsVIEWPORT_WINDOW_START_Y = 0;
+			gsVIEWPORT_WINDOW_END_Y = (INT16)( SCREEN_HEIGHT - 120 );
 			const PIXEL ground = Get16BPPColor( FROMRGB( 10, 20, 30 ) ), through = Get16BPPColor( FROMRGB( 0, 0, 0 ) );
 			PIXEL* const frame = (PIXEL*)LockFrameBuffer( &framePitch );
 			std::fill( frame, frame + (size_t)SCREEN_WIDTH * SCREEN_HEIGHT, ground );
@@ -31554,6 +31581,8 @@ int main( int argc, char** argv )
 			CHECK( drops && dropPitch == SCREEN_WIDTH * sizeof( PIXEL ) && flakes > 0 && onPanel == 0 &&
 				std::all_of( frame, frame + (size_t)SCREEN_WIDTH * SCREEN_HEIGHT, [&]( PIXEL pixel ) { return pixel == ground; } ),
 				"falling snow is drawn above the panel and never into the frame buffer" );
+			gsVIEWPORT_WINDOW_START_Y = keptStart;
+			gsVIEWPORT_WINDOW_END_Y = keptEnd;
 		}
 		ShutdownVideoManager();
 		CHECK( LockFrameBuffer( NULL ) == NULL && LockBackBuffer( NULL ) == NULL,
