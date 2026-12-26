@@ -188,7 +188,11 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	HandItemBroken = 52,
 	HandItemNoDetonator = 53,
 	HandItemAlreadyArmed = 54,
-	HandItemNoBuilding = 55
+	HandItemNoBuilding = 55,
+	// Stock's item box: two things that do not go together, and a crate that is
+	// not opened in a battle. Only ever rejections.
+	ItemDoesNotFit = 70,
+	ItemNotInBattle = 71
 };
 
 // The question a refusal asks, or None.

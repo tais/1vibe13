@@ -275,8 +275,13 @@ CoopMercSheet CaptureCoopMercSheet(TacticalActor& merc, bool full, bool here)
 	sheet.packLeft = here && PackLeft(merc);
 	sheet.keyAccess = merc.inventory().keyAccess();
 	if (merc.keyRing().active())
-		for (std::size_t i = 0; i < std::size(merc.keyRing().slots()) && sheet.keys.size() < CoopSession::CoopMercKeys; ++i)
-			if (const KEY_ON_RING& key = merc.keyRing().slots()[i]; key.ubNumber) sheet.keys.emplace_back(key.ubKeyID, key.ubNumber);
+		// With the empty places between, so that every key keeps its place on the ring.
+		for (std::size_t i = 0; i < std::size(merc.keyRing().slots()) && i < CoopSession::CoopMercKeys; ++i)
+			if (const KEY_ON_RING& key = merc.keyRing().slots()[i]; key.ubNumber)
+			{
+				sheet.keys.resize(i, {std::uint8_t{INVALID_KEY_NUMBER}, std::uint8_t{0}});
+				sheet.keys.emplace_back(key.ubKeyID, key.ubNumber);
+			}
 	sheet.lastTarget = merc.targeting().lastGridNo();
 	if (profile)
 	{

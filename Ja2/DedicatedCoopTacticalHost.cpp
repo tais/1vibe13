@@ -75,6 +75,8 @@ CoopTacticalIntentReceiptReason ItemRefusal(DedicatedCoopItemAnswer answer) noex
 		case DedicatedCoopItemAnswer::TooFewPoints: return CoopTacticalIntentReceiptReason::NotEnoughPoints;
 		case DedicatedCoopItemAnswer::NoRoom: return CoopTacticalIntentReceiptReason::NoRoom;
 		case DedicatedCoopItemAnswer::WrongAmmunition: return CoopTacticalIntentReceiptReason::WrongAmmunition;
+		case DedicatedCoopItemAnswer::DoesNotFit: return CoopTacticalIntentReceiptReason::ItemDoesNotFit;
+		case DedicatedCoopItemAnswer::NotInBattle: return CoopTacticalIntentReceiptReason::ItemNotInBattle;
 		default: return CoopTacticalIntentReceiptReason::GameplayRejected;
 	}
 }
@@ -1002,6 +1004,19 @@ bool DedicatedCoopTacticalHost::translate(
 			}
 			AuthoritativeReloadRobotCommand prepared{};
 			answerItemOrder(liveState_->prepareReloadRobot(intent.actor, payload, prepared), prepared);
+			return;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::ItemBoxTacticalIntent>::value)
+		{
+			if (liveState_->legacyNetworkingActive())
+			{
+				reason = CoopTacticalIntentReceiptReason::UnavailableContext;
+				translated = false;
+				return;
+			}
+			AuthoritativeItemBoxCommand prepared{};
+			answerItemOrder(liveState_->prepareItemBox(intent.actor, payload, prepared), prepared);
 			return;
 		}
 		else if constexpr (std::is_same<Payload,

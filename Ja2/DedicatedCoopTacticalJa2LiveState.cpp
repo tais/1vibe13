@@ -668,6 +668,15 @@ DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareReloadRobot(
 		static_cast<std::uint8_t>(order.sourceSlot), order.object, command);
 }
 
+DedicatedCoopItemAnswer DedicatedCoopTacticalJa2LiveState::prepareItemBox(
+	TacticalEntityId actor, const CoopSession::ItemBoxTacticalIntent& order,
+	AuthoritativeItemBoxCommand& command) const noexcept
+{
+	CoopSession::CoopOwnerInventorySnapshot current;
+	return inventoryAsSeen(actor, order.expectedInventoryRevision, current)
+		? PrepareAuthoritativeItemBoxCommand(actor, order.order, command) : DedicatedCoopItemAnswer::NotNow;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::hasRoomFor(TacticalEntityId taker, TacticalWorldItemId item) const noexcept
 {
 	return !onMainThread() || CoopMercHasRoomFor(taker, item);

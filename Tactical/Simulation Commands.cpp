@@ -66,6 +66,7 @@
 #include "Isometric Utils.h"
 #include "Items.h"
 #include "HandItemUse.h"
+#include "ItemBoxActions.h"
 #include "message.h"
 #include "random.h"
 #include "TacticalActorEquipment.h"
@@ -3496,6 +3497,28 @@ namespace
 		return Answer::Ready;
 	}
 
+	// A click in stock's item description box or on the key ring: the merc's own gates
+	// here, what the box does with the things in ItemBoxActions. `cost` is what it takes
+	// now; the caller compares it with what the command says.
+	DedicatedCoopItemAnswer PlanItemBox(const AuthoritativeItemBoxCommand& command, TacticalActor*& merc, INT16& cost)
+	{
+		using Answer = DedicatedCoopItemAnswer;
+		merc = nullptr;
+		cost = 0;
+		if (!IsStructurallyValidItemBoxOrder(command.order)) return Answer::NotNow;
+		TacticalActor* const live = ResolveItemMerc(command, command.soldier);
+		const std::uint8_t slot = command.order.slot, held = command.order.heldSlot;
+		if (!live || !InventorySwapPoseReady(*live) ||
+			CaptureItemBoxCarriedState(*live) != command.carriedStateFingerprint ||
+			(slot != NoItemBoxSlot && (!IsSupportedInventorySwapSlot(slot) || (!IsWornGearSlot(slot) &&
+				!InventorySwapSlotAccessible(*live, slot, live->inventory()[slot])))) ||
+			(held != NoItemBoxSlot && (!IsSupportedInventorySwapSlot(held) || !SlotCanBeEmptied(*live, held))))
+			return Answer::NotNow;
+		const Answer answer = PlanItemBoxOrder(*live, command.order, true, cost);
+		if (answer == Answer::Ready) merc = live;
+		return answer;
+	}
+
 	// Stock's click with ammunition on the robot (HandleItemPointerClick and the
 	// RELOAD_ROBOT animation's end), for a merc who stands beside it already. The
 	// points for the loading itself are the robot's, as in stock.
@@ -3720,6 +3743,36 @@ namespace
 				ApplyWeaponConfigurationResult(*actor, aim);
 			if (!ApplyEquipmentBonusesChecked(*actor) || !ItemOrderSettled(value.soldier, actor))
 				throw std::runtime_error("an attachment came off and the merc did not settle");
+			if (aimedAnew) ManLooksForOtherTeams(actor);
+			return CommandDisposition::Applied;
+		}
+		catch (...)
+		{
+			MarkJa2TacticalWorldIntegrityFailure();
+			throw;
+		}
+	}
+
+	CommandDisposition ExecuteItemBox(const AuthoritativeItemBoxCommand& value)
+	{
+		TacticalActor* actor = nullptr;
+		INT16 cost = 0;
+		if (PlanItemBox(value, actor, cost) != DedicatedCoopItemAnswer::Ready || cost != value.expectedActionPointCost)
+			return CommandDisposition::Discard;
+		try
+		{
+			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
+			if (!CarryOutItemBoxOrder(*actor, value.order, true)) return CommandDisposition::Discard;
+			CompleteAutoPlacedHands(*actor, hands);
+			// A gun without its scope is aimed another way (stock's detach).
+			const OBJECTTYPE& weapon = actor->inventory()[HANDPOS];
+			TacticalWeaponConfigurationResult aim{};
+			const bool aimedAnew = value.order.act == ItemBoxAct::Detach && value.order.slot == HANDPOS &&
+				gGameExternalOptions.fScopeModes && weapon.exists() && Item[weapon.usItem].usItemClass == IC_GUN;
+			if (aimedAnew && ResolveNextTacticalScopeConfiguration(*actor, NOWHERE, aim))
+				ApplyWeaponConfigurationResult(*actor, aim);
+			if (!ApplyEquipmentBonusesChecked(*actor) || !ItemOrderSettled(value.soldier, actor))
+				throw std::runtime_error("an item box order was done and the merc did not settle");
 			if (aimedAnew) ManLooksForOtherTeams(actor);
 			return CommandDisposition::Applied;
 		}
@@ -5811,6 +5864,8 @@ namespace
 				return ExecuteDetach(value);
 			else if constexpr (std::is_same<Command, AuthoritativeReloadRobotCommand>::value)
 				return ExecuteRobotReload(value);
+			else if constexpr (std::is_same<Command, AuthoritativeItemBoxCommand>::value)
+				return ExecuteItemBox(value);
 			else if constexpr (
 				std::is_same<Command, AuthoritativeAttachItemCommand>::value)
 			{
@@ -7591,6 +7646,38 @@ DedicatedCoopItemAnswer PrepareAuthoritativeDetachItemCommand(TacticalEntityId a
 	catch (...) { return Answer::NotNow; }
 }
 
+std::uint8_t FreeCoopPlaceFor(TacticalActor& merc, OBJECTTYPE& object)
+{
+	return FreePlaceFor(merc, object, 255, 255, true);
+}
+
+DedicatedCoopItemAnswer PrepareAuthoritativeItemBoxCommand(TacticalEntityId actor, const ItemBoxOrder& order,
+	AuthoritativeItemBoxCommand& output) noexcept
+{
+	using Answer = DedicatedCoopItemAnswer;
+	try
+	{
+		TacticalActor* const live = ResolveLiveCommandActor(actor);
+		const Ja2TacticalTurnIdentity identity = GetJa2TacticalWorldAdapter().liveTurnIdentity();
+		if (!live || !identity || live->inventory().size() != NUM_INV_SLOTS) return Answer::NotNow;
+		AuthoritativeItemBoxCommand prepared;
+		prepared.soldier = actor;
+		prepared.order = order;
+		prepared.carriedStateFingerprint = CaptureItemBoxCarriedState(*live);
+		prepared.expectedWorldGeneration = identity.worldGeneration;
+		prepared.expectedTurnSerial = identity.serial;
+		TacticalActor* checked = nullptr;
+		INT16 cost = 0;
+		const Answer answer = PlanItemBox(prepared, checked, cost);
+		if (answer != Answer::Ready) return answer;
+		prepared.expectedActionPointCost = cost;
+		if (!IsStructurallyValidAuthoritativeItemBoxCommand(prepared)) return Answer::NotNow;
+		output = prepared;
+		return answer;
+	}
+	catch (...) { return Answer::NotNow; }
+}
+
 DedicatedCoopItemAnswer PrepareAuthoritativeReloadRobotCommand(TacticalEntityId actor, TacticalEntityId robot,
 	std::uint8_t sourceSlot, std::uint8_t object, AuthoritativeReloadRobotCommand& output) noexcept
 {
@@ -7953,7 +8040,8 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			std::is_same<Command, AuthoritativeMoveStackCommand>::value ||
 			std::is_same<Command, AuthoritativePickupPileCommand>::value ||
 			std::is_same<Command, AuthoritativeDetachItemCommand>::value ||
-			std::is_same<Command, AuthoritativeReloadRobotCommand>::value)
+			std::is_same<Command, AuthoritativeReloadRobotCommand>::value ||
+			std::is_same<Command, AuthoritativeItemBoxCommand>::value)
 		{
 			if (!IsValidTacticalCommandAuthorityPolicyForSource(
 					value.authority, value.source))
@@ -8173,6 +8261,12 @@ SimulationCommandDomainError ValidateSimulationCommandDomain(
 			{
 				return IsStructurallyValidAuthoritativeDetachItemCommand(value) && value.soldier.slot < TOTAL_SOLDIERS &&
 					value.item < MAXITEMS
+					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
+			}
+			else if constexpr (std::is_same<Command, AuthoritativeItemBoxCommand>::value)
+			{
+				return IsStructurallyValidAuthoritativeItemBoxCommand(value) && value.soldier.slot < TOTAL_SOLDIERS &&
+					value.order.item < MAXITEMS
 					? SimulationCommandDomainError::None : SimulationCommandDomainError::InvalidActor;
 			}
 			else if constexpr (std::is_same<Command, AuthoritativeReloadRobotCommand>::value)
