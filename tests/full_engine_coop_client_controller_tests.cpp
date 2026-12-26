@@ -3280,6 +3280,30 @@ void TestTrappedThingsOfAPileAreAskedAbout()
 		"only a trapped thing chosen: its question comes and nothing is sent");
 }
 
+// A teammate's shot stops every order for a moment. The pickup menu stands on
+// what is still in reach; only the order waits.
+void TestPileStaysInReachWhileOrdersWait()
+{
+	PickupFixture fixture;
+	const std::int32_t feet = fixture.snapshot.find({1,1})->grid;
+	FullEngineCoopClientController controller; controller.synchronize(fixture.view());
+	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems> entries{};
+	CHECK(controller.pileInReach(fixture.view(), feet) && !controller.pileInReach(fixture.view(), feet + 9), "what lies there is in reach");
+	CHECK(controller.pileInReach(fixture.view(77), feet) && controller.pileAt(fixture.view(77), feet, entries) == 2 &&
+		!controller.itemsAtFeet(fixture.view(77), feet), "also while an order is under way");
+	fixture.snapshot = Snapshot(true, 0, {}, 11, true);
+	auto view = fixture.view();
+	CHECK(controller.pileInReach(view, feet) && controller.pileAt(view, feet, entries) == 2 &&
+		!controller.itemsAtFeet(view, feet) && !controller.pickUpPile(view, feet, 51, 1),
+		"a teammate's shot leaves the pile and takes no order");
+	fixture.snapshot = Snapshot(true, 1);
+	view = fixture.view();
+	CHECK(!controller.pileInReach(view, feet) && controller.pileAt(view, feet, entries) == 0, "the enemy's turn ends it");
+	fixture.snapshot = Snapshot();
+	view = fixture.view();
+	CHECK(controller.pileInReach(view, feet) && controller.pickUpPile(view, feet, 51, 1), "and it is there again on the players' turn");
+}
+
 // Loot on a table or in an open container beside the merc: each tile is its
 // own pile, and an item that doesn't fit makes room for the next click.
 void TestItemsBesideTheMercAreTakenPerTile()
@@ -3703,6 +3727,7 @@ int main()
 	TestAttachmentComesOffAndTheRobotIsReloaded();
 	TestPickupMenuChoosesFromThePile();
 	TestChosenThingsAreTakenAtOnce();
+	TestPileStaysInReachWhileOrdersWait();
 	TestHeldItemIsPassedByAClickOnATeammate();
 	TestItemsAtFeetArePickedUpByAClickWithStocksAutoPlacement();
 	TestItemsBesideTheMercAreTakenPerTile();

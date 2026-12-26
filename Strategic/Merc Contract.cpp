@@ -959,7 +959,7 @@ BOOLEAN BeginStrategicRemoveMerc( TacticalActor *pSoldier, BOOLEAN fAddRehireBut
 
 	// Dedicated co-op, on the map: the merc's owner says where the gear goes, and the
 	// merc stays until then. Nothing waits for that.
-	if (AskDedicatedCoopLeavingGear(pSoldier))
+	if (AskDedicatedCoopLeavingGear(pSoldier, fAddRehireButton != FALSE))
 		return TRUE;
 
 	Ja2TacticalEntityReference departureSoldier;
@@ -1370,7 +1370,7 @@ void NotifyPlayerOfMercDepartureAndPromptEquipmentPlacement( TacticalActor *pSol
 	}
 
 	// Dedicated co-op: these words are for a player's own screen.
-	if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2 ) )
+	if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2, fAddRehireButton != FALSE ) )
 		return;
 
 	/// which screen are we in?

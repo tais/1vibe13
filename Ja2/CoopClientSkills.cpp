@@ -1054,5 +1054,10 @@ bool TakeCoopClientSkillAnswer(const CoopBookAnswer& answer)
 		display.asked = {};
 		return false;
 	}
+	if (answer.kind == CoopSkillOrder::Robot && answer.detail == CoopSkillRobotNeedsAmmunition && hands.robotAmmunition)
+	{
+		hands.robotAmmunition();
+		return true;
+	}
 	return answer.detail == CoopSkillSaidIt;
 }

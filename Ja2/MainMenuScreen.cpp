@@ -924,7 +924,13 @@ BOOLEAN DrawMainMenuPictures( )
 	}
 
 	if( fLoaded )
+	{
+		// What an earlier screen left would show through the pictures' holes.
+		ClearMainMenu( );
 		RenderMainMenu( );
+		// The version and the copyright are written on the frame only.
+		BlitBufferToBuffer( FRAME_BUFFER, guiSAVEBUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT );
+	}
 
 	while( --uiLoaded > 0 )
 	{

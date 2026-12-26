@@ -5565,8 +5565,10 @@ static void SkipUpdateBoxForDedicatedCoop()
 		AddDedicatedCoopUpdateMerc(*merc);
 		const int written = std::snprintf(names + used, sizeof(names) - used, "%s%ls",
 			used ? ", " : "", gMercProfiles[merc->identity().profile()].zNickname);
-		if (written < 0 || static_cast<size_t>(written) >= sizeof(names) - used) break;
-		used += static_cast<size_t>(written);
+		// A nickname this log cannot write leaves only itself out: the players' box still
+		// needs the mercs after it.
+		if (written < 0 || static_cast<size_t>(written) >= sizeof(names) - used) names[used] = '\0';
+		else used += static_cast<size_t>(written);
 	}
 	std::printf("[dedicated] assignment update (reason %d): %s; time compression stopped, no pause lock\n",
 		static_cast<int>(iReasonForSoldierUpDate), used ? names : "nobody");
