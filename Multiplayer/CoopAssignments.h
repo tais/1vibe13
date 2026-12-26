@@ -25,8 +25,8 @@ namespace CoopSession
 enum class CoopAssignBox : std::uint8_t
 {
 	None = 0, Main, Epc, Training, Attribute, Repair, Snitch, SnitchToggle, SnitchSector, Spy, MoveItems,
-	Facility, FacilityWork, Prisoners,
-	Last = Prisoners
+	Facility, FacilityWork, Prisoners, Disease,
+	Last = Disease
 };
 // Stock's line colours: usable, could but for something, can't.
 enum class CoopAssignShade : std::uint8_t { Green = 0, Yellow, Gray, Last = Gray };
@@ -61,6 +61,7 @@ enum class CoopAssignWork : std::uint8_t
 	Fortify, Administration, Exploration,
 	Facility,         // a: the facility, b: stock's FAC_ work, c: the vehicle + 1 to repair
 	Interrogate,      // a: stock's PRISONER_MENU_ line
+	Diagnose, TreatSector, Bury,
 	// Not on a menu: the YES to what the server asked.
 	PayFacilityDebt,
 	Operate,          // a: 1 = on this patient, 0 = by this doctor on everybody; b: 1 = with a blood bag

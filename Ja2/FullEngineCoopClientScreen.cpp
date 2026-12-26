@@ -14,6 +14,7 @@
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
 #include "CoopClientSpeech.h"
+#include "CoopClientTalkTarget.h"
 
 #include "FullEngineCoopClientController.h"
 #include "FullEngineCoopClientCursorDecoration.h"
@@ -1669,28 +1670,16 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	return true;
 }
 
-// Townspeople and militia without a name of their own say one line in a box
-// (GetCivType's grown-ups and children).
-bool SaysALine(const TacticalActorSnapshot& actor) noexcept
-{
-	if (actor.team != CIV_TEAM && actor.team != MILITIA_TEAM) return false;
-	switch (actor.presentation.bodyType)
-	{
-		case REGMALE: case BIGMALE: case STOCKYMALE: case REGFEMALE: case FATCIV: case MANCIV: case MINICIV:
-		case DRESSCIV: case CRIPPLECIV: case HATKIDCIV: case KIDCIV: return true;
-		default: return false;
-	}
-}
-
 // Somebody the merc can talk to (stock's IsValidTalkableNPC for the talk
 // cursor): a friendly, conscious actor of another team on the merc's level who
-// has a name or a line to say, at any distance. A click beyond the talk radius
-// has the authority walk the merc up first, as stock's does (11.8). A public
-// preflight only; the authority rechecks everything.
+// stands still and has a name or a line to say, at any distance. A click beyond
+// the talk radius has the authority walk the merc up first, as stock's does
+// (11.8). A public preflight only; the authority rechecks everything.
 bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,
 	const TacticalActorSnapshot& actor, bool escorted = false) noexcept
 {
-	return snapshot.dimensions().columns > 0 && actor.id != merc.id && (actor.team != merc.team || escorted) && (actor.profile || SaysALine(actor)) &&
+	return snapshot.dimensions().columns > 0 && actor.id != merc.id && (actor.team != merc.team || escorted) &&
+		(CoopClientHasName(actor) || CoopClientSaysALine(actor)) && !CoopClientWalksBy(actor, snapshot.turn().inCombat) &&
 		!actor.hostileToPlayerTeam && actor.active && actor.inSector && actor.life >= 15 && actor.level == merc.level;
 }
 
@@ -1700,7 +1689,7 @@ bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSna
 	const TacticalActorSnapshot& actor, std::int64_t& distance) noexcept
 {
 	if (!Talkable(snapshot, merc, actor)) return false;
-	if (!actor.profile) return false;
+	if (!CoopClientHasName(actor)) return false;
 	const std::int64_t columns = snapshot.dimensions().columns;
 	const std::int64_t dx = actor.grid % columns - merc.grid % columns;
 	const std::int64_t dy = actor.grid / columns - merc.grid / columns;
@@ -2171,6 +2160,8 @@ bool ActorUnderMouse() noexcept
 // and Esc put it away. It works with the merc's panel up, as in stock.
 bool TalkCursor = false;
 TacticalEntityId TalkCursorActor{};
+// Who was last told to talk, and to whom: a refusal may come when another merc is selected.
+TacticalEntityId TalkAskedMerc{}, TalkAskedPerson{};
 
 // Stock's hand cursor (the hand of the right-button menu, HANDCURSOR_MODE): a click uses
 // only what lies or stands there and never walks. A right-click and Esc put it away.
@@ -2223,19 +2214,38 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 		TalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};
 }
 
+// One of the team under the Talk button's cursor (HandleTalkInit's "if our own guy").
+TacticalEntityId TeammateToTalkTo(const FullEngineCoopClientControllerView& view) noexcept
+{
+	TacticalEntityId hovered;
+	if (!TalkCursorUp() || view.snapshot == nullptr || !Controller.actionsEnabled(view) || !HoveredActor(hovered) ||
+		!hovered.valid() || Escorted(hovered)) return {};
+	const TacticalActorSnapshot* const merc = view.snapshot->find(Controller.selectedActor());
+	const TacticalActorSnapshot* const other = view.snapshot->find(hovered);
+	return merc != nullptr && other != nullptr && CoopClientTeammateTalks(*merc, *other, view.snapshot->turn().inCombat)
+		? hovered : TacticalEntityId{};
+}
+
 // A click with a talk cursor: the merc talks to whom it points at, and the Talk
 // button's cursor goes. False, and it stays, when that is nobody.
 bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept
 {
+	if (const TacticalEntityId teammate = TeammateToTalkTo(view); teammate.valid())
+	{
+		TalkCursor = false;
+		(void)SendCoopClientTalkToTeammate(Controller.selectedActor(), teammate);
+		return true;
+	}
 	const TacticalEntityId npc = TalkTargetUnderMouse(view);
 	if (!npc.valid()) return false;
 	TalkCursor = false;
 	// Stock's click on somebody without a name takes the last box away first
 	// (HandleTalkInit), and only the next one makes them talk.
 	const auto* const person = view.snapshot->find(npc);
-	if (person != nullptr && !person->profile && EndCoopClientBox()) return true;
+	if (person != nullptr && !CoopClientHasName(*person) && EndCoopClientBox(true)) return true;
 	FullEngineCoopClientIntentRequest request;
-	request.actor = Controller.selectedActor();
+	request.actor = TalkAskedMerc = Controller.selectedActor();
+	TalkAskedPerson = npc;
 	request.payload = CoopSession::TalkTacticalIntent{npc};
 	request.valid = true;
 	(void)Submit(request, view);
@@ -2619,6 +2629,26 @@ void SayInNoticeBox(const wchar_t* text) noexcept
 // stock's words, and the walk itself forgets the number with the refusal.
 std::uint64_t LootWalkCommand = 0;
 
+// HandleTalkInit's words for a person the merc cannot see; one whose name nobody knows
+// yet stays "this person".
+void SayNoSightToTalk(const TacticalWorldSnapshot* snapshot) noexcept
+{
+	std::array<wchar_t, TacticalActorDisplayNameCodeUnits + 1> merc{}, person{};
+	const auto find = [&](TacticalEntityId who, auto& name) {
+		const TacticalActorSnapshot* const actor = snapshot != nullptr ? snapshot->find(who) : nullptr;
+		for (std::size_t index = 0; actor != nullptr && index < TacticalActorDisplayNameCodeUnits; ++index)
+			name[index] = static_cast<wchar_t>(actor->presentation.displayNameUtf16[index]);
+		return actor;
+	};
+	(void)find(TalkAskedMerc, merc);
+	const TacticalActorSnapshot* const other = find(TalkAskedPerson, person);
+	if (other == nullptr || !CoopClientHasName(*other) || zHiddenNames[other->profile].Hidden)
+		return ScreenFeedback(gzLateLocalizedString[45], merc.data());
+	CHAR16 text[CoopSession::CoopMessageLogLineUnits + 1] = {};
+	swprintf(text, TacticalStr[NO_LOS_TO_TALK_TARGET], merc.data(), person.data());
+	ScreenFeedback(text, nullptr);
+}
+
 // The last thing passed to a teammate, for stock's words when they have no room.
 struct PassedItem
 {
@@ -2700,6 +2730,8 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 		return ActorFeedback(TacticalStr[MERC_IS_UNAVAILABLE_STR], *selected);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)
 		return ScreenFeedback(TacticalStr[NO_PATH], nullptr);
+	if (line.stock == FullEngineCoopClientReceiptStockLine::NoSightToTalk)
+		return SayNoSightToTalk(presentation.snapshot);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)
 		return ScreenFeedback(pMessageStrings[MSG_CANT_FIRE_HERE], nullptr);
 	if (line.stock == FullEngineCoopClientReceiptStockLine::HandItemNothingThere)
@@ -5069,6 +5101,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					TalkCursor = !TalkCursorUp();
 					TalkCursorActor = Controller.selectedActor();
 				}
+				// Stock's Mute button beside it.
+				else if (onPanel && inventoryClick.mute)
+					(void)SendCoopClientMercMute(Controller.selectedActor(), !CoopClientMercMuted(Controller.selectedActor()));
 				else if (!onPanel && TalkCursorUp())
 				{
 					if (!SayWhyNoOrder(view)) (void)TalkToTargetUnderMouse(view);
@@ -5112,7 +5147,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					else if (teammate)
 						PassHeldItem(view, hovered);
 					else if (const auto* const person = npc.valid() ? view.snapshot->find(npc) : nullptr;
-						person != nullptr && person->profile)
+						person != nullptr && CoopClientHasName(*person))
 						(void)Submit(Controller.giveHeldItem(view, npc), view);
 					else if (ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
 						click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
@@ -5708,6 +5743,27 @@ void KeepCampaignBoxPress(CampaignBox box, std::uint64_t decision) noexcept
 	CampaignBoxPressed = -1;
 }
 
+// Stock shows what the enemy says first and asks when that box is gone
+// (ShutDownQuoteBox). The words come on another page than the offer, so the
+// question gives them a moment, but never more than LongestWait: the battle
+// stands still for the answer. Once it stands, nothing takes it away again.
+std::uint64_t SurrenderSeen = 0, SurrenderSeenAt = 0, SurrenderAsked = 0;
+bool SurrenderStillSpoken(std::uint64_t offer) noexcept
+{
+	constexpr std::uint64_t WordsMayCome = 400, LongestWait = 20000;
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (offer != SurrenderSeen)
+	{
+		SurrenderSeen = offer;
+		SurrenderSeenAt = now;
+	}
+	if (offer == SurrenderAsked) return false;
+	const std::uint64_t waited = now - SurrenderSeenAt;
+	if (waited < WordsMayCome || (waited < LongestWait && CoopClientBoxTalks())) return true;
+	SurrenderAsked = offer;
+	return false;
+}
+
 // The decision that stands, in the order the input takes them: the scene,
 // then a battle's notice, then the surrender offer, then somebody's question.
 CampaignBox StandingCampaignBox(std::uint64_t& decision, bool& pending) noexcept
@@ -5731,6 +5787,7 @@ CampaignBox StandingCampaignBox(std::uint64_t& decision, bool& pending) noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
+		if (SurrenderStillSpoken(surrender.offer)) return CampaignBox::None;
 		decision = surrender.offer;
 		pending = surrender.pending;
 		return CampaignBox::Surrender;
@@ -5806,8 +5863,7 @@ const wchar_t* CampaignBoxText(CampaignBox box, const CoopSession::CoopCampaignS
 		written = (std::swprintf)(text.data(), text.size(), L"%ls..... %ls. Co-op skips the scene; its effects still apply.",
 			pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));
 	else if (box == CampaignBox::Surrender)
-		written = (std::swprintf)(text.data(), text.size(), L"%ls %ls", gpStrategicString[STR_ENEMY_SURRENDER_OFFER],
-			Message[STR_SURRENDER]);
+		written = (std::swprintf)(text.data(), text.size(), L"%ls", Message[STR_SURRENDER]);
 	else if (notice.kind == Kind::SectorLost)
 		written = (std::swprintf)(text.data(), text.size(), L"%ls", lost);
 	else if (notice.kind == Kind::MercsKilled || notice.kind == Kind::MercsCaptured)
@@ -9402,7 +9458,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const std::int32_t loot = LootTileUnderMouse(doorView);
 		input.overUsableDoor = !ActorUnderMouse() &&
 			Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));
-		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
+		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid() || TeammateToTalkTo(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && loot >= 0 && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
 		input.handOverItems = Controller.itemsNearby(doorView, loot) &&
@@ -9799,6 +9855,18 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 	return false;
 }
 
+// Whose breath bar stock paints on gold: the selected merc's, while they may act
+// (DrawBreathUIBarEx).
+TacticalEntityId ActingMerc() noexcept
+{
+	FullEngineCoopClientPresentationView presentation;
+	if (!GetFullEngineCoopClientRuntime().presentationView(presentation) || presentation.snapshot == nullptr) return {};
+	const TacticalActorSnapshot* const merc = presentation.snapshot->find(Controller.selectedActor());
+	const auto& turn = presentation.snapshot->turn();
+	return merc != nullptr && turn.activeTeam == merc->team &&
+		(turn.interruptPhase != TacticalInterruptPhase::Active || merc->interruptActionEligible) ? merc->id : TacticalEntityId{};
+}
+
 namespace
 {
 // What the client's pictures between the map and the sectors go by.
@@ -9843,7 +9911,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	if (!presentationReady)
 	{
 		RenderWaiting(runtime);
-		RenderCoopClientSpeech(true);
+		RenderCoopClientSpeech(true, {});
 		RenderCoopClientAutoResolve();
 		RenderCoopClientPlacement();
 		(void)RenderCampaignComplete(runtime);
@@ -9857,7 +9925,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation);
-	RenderCoopClientSpeech(false);
+	RenderCoopClientSpeech(false, ActingMerc());
 	(void)RenderCampaignComplete(runtime);
 	RenderCampaignBox(true);
 	RenderMapBoxes(CoopClientBoxPlace::Tactical);
@@ -9894,9 +9962,12 @@ bool RenderTalkPanel() noexcept
 	for (std::size_t row = 0; row < TalkPanelRows; ++row) TalkPanelShown.words[row] = zTalkMenuStrings[row];
 	TalkPanelShown.done = zDialogActions[0];
 	// The line said here now: its words beside the panel, and the face that says it.
+	// The last words of a panel that closed may still be heard under the next one; they are
+	// not this person's.
 	const CoopClientPanelSpeech said = CoopClientPanelLine();
-	TalkPanelShown.quote = said.text;
-	TalkPanelShown.speaking = said.text != nullptr;
+	const bool theirs = !said.speaker.valid() || said.speaker == conversation.npc;
+	TalkPanelShown.quote = theirs ? said.text : nullptr;
+	TalkPanelShown.speaking = TalkPanelShown.quote != nullptr;
 	const auto use = runtime.conversationUse(conversation);
 	TalkPanelShown.state = TalkPanelStateFor(use != CoopSession::CoopConversationUse::None,
 		conversation.speaking, use == CoopSession::CoopConversationUse::Leave);
@@ -10006,7 +10077,7 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	// A shared decision's box takes every click.
 	if (CampaignBoxDrawn) CloseBattleMenus();
 	RenderBattleMenus();
-	RenderCoopClientSpeech(false);
+	RenderCoopClientSpeech(false, ActingMerc());
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderCoopClientSkills();
@@ -10055,11 +10126,14 @@ void HandleFullEngineCoopClientInput() noexcept
 	FollowCoopClientMapBoxes();
 	if (presentationReady) LeaveMapForTactical(presentation.snapshot);
 	else CloseBattleMenus();
-	// A shared question ends the skills menu and its boxes, behind an open page too.
+	// A shared question ends the skills menu and its boxes, behind an open page too. An offer
+	// to surrender ends them at once, though its question waits for the enemy's words.
 	{
 		std::uint64_t decision = 0;
 		bool pending = false;
-		if (StandingCampaignBox(decision, pending) != CampaignBox::None) CloseCoopClientSkillBoxes();
+		FullEngineCoopClientSurrenderControls offer;
+		if (StandingCampaignBox(decision, pending) != CampaignBox::None || CaptureFullEngineCoopClientSurrenderControls(offer))
+			CloseCoopClientSkillBoxes();
 	}
 	// Stock's options, help, saves and chat (CoopClientPages.h) have the screen
 	// and the input while one is open.
@@ -10138,6 +10212,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
 		NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		CloseBattleMenus();
 		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		if (medicalFrame) return;
@@ -10147,6 +10222,12 @@ void HandleFullEngineCoopClientInput() noexcept
 			CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups; bool leader = false;
 			const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
 			(void)CaptureFullEngineCoopClientSurrenderControls(surrender);
+			if (SurrenderStillSpoken(surrender.offer))
+			{
+				// A click on the enemy's words takes them away, and the question comes.
+				(void)HandleCoopClientSpeechInput(event, false);
+				continue;
+			}
 			KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);
 			const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);
 			using Key = FullEngineCoopClientSurrenderInput::Key;
@@ -10758,7 +10839,7 @@ bool CaptureFullEngineCoopClientSurrenderControls(FullEngineCoopClientSurrenderC
 	SurrenderInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.offer = status.surrenderOffer;
-	output.enabled = SurrenderInput.enabled();
+	output.enabled = SurrenderInput.enabled() && !SurrenderStillSpoken(output.offer);
 	return true;
 }
 
@@ -10847,6 +10928,7 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 		candidate.pickupOpen = Controller.pickingUpInventory();
 		candidate.groundItem = Controller.inventoryGroundItem();
 		candidate.talkCursor = TalkCursorUp();
+		candidate.muted = CoopClientMercMuted(Controller.inventoryDisplayActor());
 		if (candidate.pickupOpen) candidate.actionsEnabled = Controller.inventoryPickupActionsEnabled(view);
 		if (Controller.transferringInventory())
 		{
