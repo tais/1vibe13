@@ -1578,7 +1578,8 @@ static bool CheckForValidArrivalSectorImpl(bool presentNotice)
 
 			if( sSectorGridNo2 >=1 && sSectorGridNo2 < ( ( MAP_WORLD_X - 1 ) * ( MAP_WORLD_X - 1 ) ) && sSectorGridNo2 >= leftmost && sSectorGridNo2 < ( leftmost + MAP_WORLD_X ) )
 			{
-				if ( !StrategicMap[ sSectorGridNo2 ].fEnemyControlled && (StrategicMap[ sSectorGridNo2 ].usAirType & AIRSPACE_ENEMY_ACTIVE) )
+				// No enemies on the ground, and none of their missiles on the way there.
+				if ( !StrategicMap[ sSectorGridNo2 ].fEnemyControlled && !(StrategicMap[ sSectorGridNo2 ].usAirType & AIRSPACE_ENEMY_ACTIVE) )
 				{
 					uiRange = StrategicPythSpacesAway( sSectorGridNo2, sSectorGridNo );
 

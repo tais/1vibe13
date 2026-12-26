@@ -7283,7 +7283,7 @@ void BoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
 				gTempObject[0]->data.bDefuseFrequency = 0;
 				// Only explosives have these. In anything else the same bytes are a gun's
 				// ammunition, a key's number or part of an amount of money.
-				if ( !callbackContext.leftoverToGround || ( Item[ gTempObject.usItem ].usItemClass & IC_EXPLOSV ) )
+				if ( ( Item[ gTempObject.usItem ].usItemClass & IC_EXPLOSV ) || ItemIsTripwire( gTempObject.usItem ) )
 				{
 					gTempObject[0]->data.misc.bDetonatorType = 0;
 					gTempObject[0]->data.misc.bDelay = 0;

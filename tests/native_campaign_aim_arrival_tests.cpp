@@ -841,7 +841,10 @@ void TestNativeArrival(bool dispatch)
 			if (mode == 4)
 			{
 				auto& landing = StrategicMap[CALCULATE_STRATEGIC_INDEX(8, 1)];
-				landing.fEnemyControlled = FALSE; landing.usAirType = AIRSPACE_ENEMY_ACTIVE;
+				landing.fEnemyControlled = FALSE;
+				// One as near that their missiles reach is no place to fly to.
+				auto& covered = StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 2)];
+				covered.fEnemyControlled = FALSE; covered.usAirType = AIRSPACE_ENEMY_ACTIVE;
 			}
 		}
 		if (mode == 5 || mode == 6)

@@ -325,6 +325,7 @@ void FillMapColoursForTransportGroups(INT32(&colorMap)[MAXIMUM_VALID_Y_COORDINAT
 				if (wp == nullptr)
 				{
 					// ignore this group - it doesn't have a waypoint (?)
+					pGroup = pGroup->next;
 					continue;
 				}
 

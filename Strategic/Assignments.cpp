@@ -20614,7 +20614,7 @@ BOOLEAN DisplayFacilityAssignmentMenu( TacticalActor *pSoldier, UINT8 ubFacility
 	INT32 iCounterB = 0;
 	INT32 hStringHandle=0;
 	CHAR16 sTempString[128];
-	BOOLEAN fFoundVehicle;
+	BOOLEAN fFoundVehicle = FALSE;
 
 	// first, clear pop up box
 	RemoveBox(ghFacilityAssignmentBox);

@@ -4201,6 +4201,7 @@ void ShowNonPlayerGroupsInMotion( INT16 sX, INT16 sY, UINT8 usTeam )
 					if (sDeltaX != 0 && sDeltaY != 0)
 					{
 						// Group moving diagonally? Abort.
+						curr = curr->next;
 						continue;
 					}
 					
