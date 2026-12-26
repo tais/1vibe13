@@ -30,12 +30,13 @@ void AddDedicatedCoopUpdateMerc(const TacticalActor& merc) noexcept;
 void ShowDedicatedCoopUpdateBox(std::int32_t reason) noexcept;
 
 // A merc goes home unasked. On the map their owner is asked where the gear goes, and until
-// the answer they stay on the team. False (a sector is loaded, somebody who was only
-// escorted, no co-op server): stock goes on as ever.
-bool AskDedicatedCoopLeavingGear(TacticalActor* merc) noexcept;
+// the answer they stay on the team. `rehire`: stock would offer to keep them. False (a
+// sector is loaded, somebody who was only escorted, no co-op server): stock goes on as ever.
+bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept;
 // Stock has made the words and buttons for its box about a leaving merc's gear. True when
-// they were wanted for a page and no box is to open. No drop-off: only OK.
-bool TakeDedicatedCoopLeavingGearWords(const wchar_t* text, const wchar_t* here, const wchar_t* dropOff) noexcept;
+// they were wanted for a page and no box is to open. No drop-off: only OK; `rehire`: stock's
+// Rehire button as well.
+bool TakeDedicatedCoopLeavingGearWords(const wchar_t* text, const wchar_t* here, const wchar_t* dropOff, bool rehire) noexcept;
 
 // The chapter's pages and orders (Ja2/DedicatedCoopBook.cpp).
 void WriteDedicatedCoopMapBoxes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);

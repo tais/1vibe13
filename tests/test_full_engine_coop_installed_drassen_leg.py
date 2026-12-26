@@ -20,12 +20,16 @@ class MapProbe:
     LINES = {"squad": [500, 50], "plot": [500, 70], "cancel": [500, 80]}
     OK = [600, 300]
 
-    def __init__(self, squad, target, group, refusal=""):
+    def __init__(self, squad, target, group, refusal="", note=False):
         self.squad, self.target, self.group = list(squad), list(target), list(group)
         self.clicks, self.replies, self.sent = [], {}, 0
         self.refusal, self.stage, self.message = refusal, "map", ""
+        self.note = note  # stock's message in the middle of the map, which takes the next click there
 
     def clicked(self, point):
+        if self.note:
+            self.note = False
+            return
         steps = {("map", tuple(CENTRES[tuple(self.squad)])): "selected",
                  ("selected", tuple(CENTRES[tuple(self.squad)])): "box",
                  ("box", tuple(self.LINES["squad"])): "marked",
@@ -59,6 +63,7 @@ class MapProbe:
                 "confirming": confirming, "destination": self.target if confirming else [0, 0],
                 "route": [self.squad, self.target] if confirming else [],
                 "selected": {"shown": self.stage in ("selected", "box", "marked"), "x": self.squad[0], "y": self.squad[1]},
+                "militia": {"note": {"shown": self.note}},
                 "route_box": {"move": box, "busy": box or bool(self.message), "lines": lines, "message": self.message,
                               "buttons": [self.OK] if self.message else [],
                               "squads": [{"group": self.group, "may_order": True}]}}
@@ -162,6 +167,12 @@ class DrassenLegProbeTests(unittest.TestCase):
                 campaign.order_travel(probe, screen(), [9, 1], leg.D13, time.monotonic() + 5, None)
         self.assertEqual(probe.stage, "box", "the move box has no line for the squad")
         applied.assert_not_called()
+
+    def test_a_message_on_the_map_goes_first(self):
+        probe = MapProbe([9, 1], leg.D13, [3, 4], note=True)
+        campaign.start_plot(probe, [9, 1], [3, 4], time.monotonic() + 5, None)
+        self.assertEqual(probe.stage, "plotting")
+        self.assertEqual(probe.clicks[:3], [[700, 90, "RIGHT"], [700, 90, "LEFT"], [700, 90, "LEFT"]])
 
     def test_the_move_box_says_who_is_too_injured(self):
         probe = MapProbe([9, 1], leg.D13, [3, 4], "Bull is too injured to travel!")

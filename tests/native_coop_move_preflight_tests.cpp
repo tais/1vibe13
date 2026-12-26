@@ -4,6 +4,7 @@
 // Native pathfinding and MoveToGrid execution with inert animation pixels.
 // Reproduce the exhausted standing tile-wait seen in the closed co-op trace.
 #include "DedicatedCoopBattleMenus.h"
+#include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedServerOptions.h"
@@ -31,6 +32,7 @@
 #include "Handle Doors.h"
 #include "HandItemUse.h"
 #include "Rotting Corpses.h"
+#include "Handle Items.h"
 #include "Dialogue Control.h"
 #include "opplist.h"
 #include "Keys.h"
@@ -1153,6 +1155,16 @@ int main()
 		AuthoritativeFireAtTileCommand tile;
 		CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot) && shot.computed && shot.possible == canShoot,
 			"a merc who cannot raise the weapon is offered no shot at an enemy; one who lies down is");
+		// The price would tell how far away somebody is whom nobody sees any more.
+		auto& seenBySide = gbPublicOpplist[OUR_TEAM][enemy.identity().id()];
+		const auto seenBefore = seenBySide;
+		seenBySide = actor.awareness().opponentKnowledge()[enemy.identity().id()] = HEARD_THIS_TURN;
+		CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot) && !shot.computed && shot.actionPointCost == 0,
+			"nothing is said about an enemy the side has lost");
+		seenBySide = SEEN_CURRENTLY;
+		CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot) && shot.computed, "one a comrade sees has a price");
+		seenBySide = seenBefore;
+		actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
 		enemy.position().gridNo() = enemyGrid; enemy.position().level() = FIRST_LEVEL;
 		const bool canAct = canShoot || shooter == Shooter::Below;
 		CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, tile) == canAct, "nor at a tile");
@@ -2218,6 +2230,90 @@ int main()
 		CHECK(DeleteStructureFromWorld(node.pStructureData), "crate fixture cleanup");
 		GetMapElement(crate).pStructHead = nullptr;
 		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		EmptyDialogueQueue();
+	}
+
+	// The battle view's questions about the tile under the mouse: what a turn costs, and
+	// nothing about what the side does not see.
+	{
+		using namespace CoopSession;
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		const INT32 mercGrid = 16255, hisGrid = mercGrid + WORLD_COLS;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = mercGrid;
+		actor.animationPlayback().state() = STANDING;
+		actor.position().direction() = actor.pathing().desiredDirection() = NORTH;
+		actor.actionPoints().current() = 40;
+		APBPConstants[AP_LOOK_STANDING] = 3; APBPConstants[AP_PICKUP_ITEM] = 4;
+		const auto ask = [&](CoopPointerAsk what, INT32 grid) {
+			CoopTacticalPreviewRequest question;
+			question.requestId = 1; question.shooter = id; question.destination = grid;
+			question.kind = CoopTacticalPreviewKind::Pointer; question.aim = static_cast<std::uint8_t>(what);
+			CoopTacticalPreviewResult answer;
+			const auto before = state();
+			AnswerDedicatedCoopPointer(question, answer);
+			CHECK(state() == before, "a question about the mouse changes nothing");
+			return answer;
+		};
+		const auto south = ask(CoopPointerAsk::Look, hisGrid);
+		CHECK(south.computed && south.actionPoints == 3 && south.outcome == CoopTacticalPreviewOutcome::Ready &&
+			south.availablePoints == 40, "looking the other way costs stock's turn");
+		const auto ahead = ask(CoopPointerAsk::Look, mercGrid - 3 * WORLD_COLS);
+		CHECK(ahead.computed && ahead.actionPoints == 0 && ahead.outcome == CoopTacticalPreviewOutcome::Refused,
+			"where the merc looks already there is only the weapon to raise, and the number flashes as in stock");
+		actor.actionPoints().current() = 2;
+		CHECK(ask(CoopPointerAsk::Look, hisGrid).outcome == CoopTacticalPreviewOutcome::Refused, "a turn has to be paid for");
+		actor.actionPoints().current() = 40;
+
+		ITEM_POOL pile{}; LEVELNODE lying{};
+		lying.uiFlags = LEVELNODE_ITEM; lying.pItemPool = &pile;
+		pile.sGridNo = mercGrid; pile.bVisible = HIDDEN_ITEM;
+		LEVELNODE* const groundBefore = GetMapElement(mercGrid).pStructHead;
+		GetMapElement(mercGrid).pStructHead = &lying;
+		CHECK(!ask(CoopPointerAsk::Pickup, mercGrid).computed, "what lies hidden has no price that would give it away");
+		pile.bVisible = VISIBLE;
+		const auto taking = ask(CoopPointerAsk::Pickup, mercGrid);
+		CHECK(taking.computed && taking.actionPoints >= 4, "what is seen has one");
+		GetMapElement(mercGrid).pStructHead = groundBefore;
+
+		const INT32 enemyGrid = enemy.position().gridNo();
+		enemy.position().gridNo() = hisGrid;
+		STRUCTURE body{}; body.usStructureID = enemy.identity().id(); body.fFlags = STRUCTURE_PERSON;
+		STRUCTURE* const headBefore = GetMapElement(hisGrid).pStructureHead;
+		STRUCTURE* const tailBefore = GetMapElement(hisGrid).pStructureTail;
+		GetMapElement(hisGrid).pStructureHead = GetMapElement(hisGrid).pStructureTail = &body;
+		auto& seenBySide = gbPublicOpplist[OUR_TEAM][enemy.identity().id()];
+		const auto seenBefore = seenBySide;
+		seenBySide = HEARD_THIS_TURN;
+		CHECK(!ask(CoopPointerAsk::Strike, hisGrid).computed, "nobody learns by a blow's price where somebody hides");
+		seenBySide = SEEN_CURRENTLY;
+		CHECK(ask(CoopPointerAsk::Strike, hisGrid).computed, "a blow at somebody in sight has one");
+		CHECK(!ask(CoopPointerAsk::Strike, mercGrid).computed, "a blow at nobody has none");
+		{
+			// A locked blow has its price from the preview of the shot.
+			OBJECTTYPE& fist = actor.inventory()[HANDPOS];
+			auto& hand = Item[fist.exists() ? fist.usItem : NOTHING];
+			const auto handBefore = hand.usItemClass;
+			const auto punchBefore = APBPConstants[AP_PUNCH];
+			hand.usItemClass = IC_PUNCH;
+			APBPConstants[AP_PUNCH] = 5;
+			auto& seenByMerc = actor.awareness().opponentKnowledge()[enemy.identity().id()];
+			const auto mercBefore = seenByMerc;
+			AimedFirearmAttackPreview blow;
+			seenByMerc = HEARD_THIS_TURN;
+			CHECK(PreviewMeleeAttack(id, enemyId, false, AIM_SHOT_RANDOM, blow) && blow.computed, "a locked blow has a price");
+			seenBySide = HEARD_THIS_TURN;
+			CHECK(PreviewMeleeAttack(id, enemyId, false, AIM_SHOT_RANDOM, blow) && !blow.computed && blow.actionPointCost == 0,
+				"and none any more once the side has lost them");
+			seenByMerc = mercBefore;
+			hand.usItemClass = handBefore;
+			APBPConstants[AP_PUNCH] = punchBefore;
+		}
+		seenBySide = seenBefore;
+		GetMapElement(hisGrid).pStructureHead = headBefore; GetMapElement(hisGrid).pStructureTail = tailBefore;
+		enemy.position().gridNo() = enemyGrid;
 		EmptyDialogueQueue();
 	}
 

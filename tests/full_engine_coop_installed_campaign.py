@@ -495,6 +495,16 @@ def map_click(probe, point, deadline, guard, button="LEFT"):
         raise SmokeFailure(f"the map click at {point} was not queued: {reply}")
 
 
+def end_map_note(probe, sector, deadline, guard):
+    """A click over the map while stock's message stands there only ends the message. A right click: without a plot it
+    does nothing else, should the message have gone by itself."""
+    shown = map_view(probe, guard, deadline, sector, lambda value: value["shown"] and value["centre"][0] >= 0,
+                     f"sector {sector} on the screen")
+    if shown["militia"]["note"]["shown"]:
+        map_click(probe, shown["centre"], deadline, guard, "RIGHT")
+        map_view(probe, guard, deadline, sector, lambda value: not value["militia"]["note"]["shown"], "stock's message gone")
+
+
 def may_order(probes, identity, preferred, deadline, guard):
     """The player who may send squad `identity`: `preferred`, or the other one when all its mercs are theirs."""
     for index in (preferred, 1 - preferred):
@@ -523,6 +533,7 @@ def start_plot(probe, squad, identity, deadline, guard):
     squad = list(squad)
     shown = map_view(probe, guard, deadline, squad, lambda value: value["shown"] and value["centre"][0] >= 0 and
                      not value["route_box"]["busy"], f"sector {squad} on the screen")
+    end_map_note(probe, squad, deadline, guard)
     start, clicks = shown["centre"], []
 
     def press(point):

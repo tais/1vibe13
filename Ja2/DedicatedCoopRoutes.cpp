@@ -189,6 +189,17 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 			if (const TacticalActor* const merc = ResolveJa2TacticalEntity(member);
 				merc && DedicatedCoopMapMercNow(view, *merc) != DedicatedCoopMapMerc::Elsewhere) standsHere = merc;
 	}
+	if (route.stops.empty() && !route.onTheRoad)
+	{
+		// Where stock stopped a squad on its way it still has the rest of it, which the
+		// players see: that goes, and nobody has to walk back for it.
+		for (const StrategicGroupId id : route.groups)
+			if (GROUP* const group = ResolveJa2StrategicGroup(id)) ClearMercPathsAndWaypointsForAllInGroup(group);
+		std::printf("[dedicated] route ended where the squad stands: squads=%zu; at=%u,%u\n", route.groups.size(),
+			unsigned(route.from.x), unsigned(route.from.y));
+		std::fflush(stdout);
+		return MakeCoopBookAnswer(CoopBookOutcome::Applied, nullptr, CoopSession::CoopRouteEnded);
+	}
 	std::vector<DedicatedCoopTravelSector> steps;
 	CoopBookAnswer answer;
 	if (!WalkedOut(route, steps, answer)) return answer;

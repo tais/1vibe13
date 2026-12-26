@@ -6,6 +6,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <vector>
 
 using namespace CoopSession;
@@ -85,6 +87,57 @@ void ABrokenPage()
 	wrong = Storm();
 	wrong.music = CoopMusicSituation::Count;
 	CHECK(!WriteCoopAtmosphere(output, wrong) && !output.size(), "no song that is none");
+}
+
+CoopMercVoice Voice(std::uint16_t profile, std::uint16_t voice, bool low)
+{
+	CoopMercVoice row;
+	row.profile = profile;
+	row.voice = voice;
+	row.low = low;
+	return row;
+}
+
+void TheTeamsVoices()
+{
+	const auto team = std::make_unique<CoopMercVoices>(), back = std::make_unique<CoopMercVoices>();
+	CoopBookWriter none;
+	WriteCoopMercVoices(none, *team);
+	CHECK(!none.size() && team->find(0) == nullptr, "no mercs, no page");
+	// Barry has number 0; the player's own merc took the third voice.
+	CHECK(team->add(Voice(0, 0, false)) && team->add(Voice(51, 3, true)) && team->add(Voice(254, 254, false)), "three mercs");
+	CHECK(!team->add(Voice(254, 1, false)) && !team->add(Voice(9, 9, false)) && team->count == 3, "each once and in order");
+	CoopBookWriter writer;
+	WriteCoopMercVoices(writer, *team);
+	CHECK(writer.size() == 2 + 3 * CoopMercVoiceWireSize, "the page is written");
+	const std::vector<std::uint8_t> good = writer.bytes();
+	const auto read = [&back](const std::vector<std::uint8_t>& bytes) {
+		CoopBookReader reader(bytes);
+		return ReadCoopMercVoices(reader, *back);
+	};
+	CHECK(read(good) && back->count == 3, "and read back");
+	const CoopMercVoice* const own = back->find(51);
+	CHECK(own && own->voice == 3 && own->low, "the chosen voice, in low spirits");
+	CHECK(back->find(0) && !back->find(0)->low && back->find(254) && !back->find(50) && !back->find(255), "and only who is there");
+	for (std::size_t length = 0; length < good.size(); ++length)
+		CHECK(!read({good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length)}) && !back->count, "a short page is refused");
+	std::vector<std::uint8_t> bytes = good;
+	bytes.push_back(0);
+	CHECK(!read(bytes) && !back->count, "a longer page is refused");
+	bytes = good;
+	bytes[6] = 2;
+	CHECK(!read(bytes) && !back->count, "spirits are low or not");
+	bytes = good;
+	bytes[7] = 0;
+	CHECK(!read(bytes) && !back->count, "nobody twice");
+	CHECK(!read({0, 0}), "a page without anybody is none");
+	bytes.assign(2 + 256 * CoopMercVoiceWireSize, 0);
+	bytes[1] = 1;
+	for (std::size_t row = 0; row < 256; ++row) bytes[2 + row * CoopMercVoiceWireSize] = static_cast<std::uint8_t>(row);
+	CHECK(!read(bytes) && !back->count, "more than there can be are refused");
+	team->count = 0;
+	for (std::uint16_t profile = 0; profile < MaximumCoopMercVoices; ++profile) CHECK(team->add(Voice(profile, 1, false)), "a full team");
+	CHECK(!team->add(Voice(400, 1, false)), "and no more");
 }
 
 void ATriumphIsNewsForAWhile()
@@ -208,12 +261,13 @@ void FromTheMapToASector()
 	CHECK(scene.advance(At(1000, true, false), capture) == Part::None && !capture, "the map draws itself");
 	scene.mapShown();
 	CHECK(scene.holdsLoading(1500, true) && !scene.holdsLoading(1500, false), "a sector waits for the zoom, if there is one");
+	CHECK(!scene.hidesPointer(), "the map has its pointer");
 	CHECK(scene.advance(At(2000, false, true), capture) == Part::Zoom && capture, "the zoom starts with the map's picture");
 	CHECK(scene.advance(At(3999, false, true), capture) == Part::Zoom && !capture && scene.elapsed(3999) == 1999 &&
-		scene.holdsLoading(3999, true), "it goes on");
+		scene.holdsLoading(3999, true) && scene.hidesPointer(), "it goes on, without a pointer");
 	CHECK(!scene.holdsLoading(4000, true) && scene.advance(At(4000, false, true), capture) == Part::Loading && !capture,
 		"then the loading picture");
-	CHECK(scene.advance(At(90000, false, true), capture) == Part::Loading, "as long as it takes");
+	CHECK(scene.advance(At(90000, false, true), capture) == Part::Loading && !scene.hidesPointer(), "as long as it takes");
 	scene.sectorShown();
 	CHECK(scene.part() == Part::None && !scene.holdsLoading(90001, true), "the sector is there, and stays there");
 
@@ -280,6 +334,17 @@ void ButtonsAndAnswers()
 	const std::int32_t from = 50 * columns + 50;
 	CHECK(!CoopClientAnswersMove(from, from, columns) && !CoopClientAnswersMove(from, from + 5, columns) &&
 		!CoopClientAnswersMove(from, from - 5 * columns - 5, columns), "a short way is walked in silence");
+	CHECK(!std::strcmp(CoopClientWordFor(false, false).name, "ok") && !std::strcmp(CoopClientWordFor(true, false).name, "attn") &&
+		!std::strcmp(CoopClientWordFor(false, true).name, "lmok") && !std::strcmp(CoopClientWordFor(true, true).name, "lmattn"),
+		"stock's words, in low spirits, too");
+	bool counted[CoopClientWords] = {};
+	for (const bool attention : {false, true})
+		for (const bool low : {false, true})
+		{
+			const std::size_t index = CoopClientWordFor(attention, low).index;
+			CHECK(index < CoopClientWords && !counted[index], "each word has its own files");
+			if (index < CoopClientWords) counted[index] = true;
+		}
 	CHECK(CoopClientAnswersMove(from, from + 6, columns) && CoopClientAnswersMove(from, from - 6 * columns, columns),
 		"a longer one gets an answer");
 	CHECK(!CoopClientAnswersMove(-1, from, columns) && !CoopClientAnswersMove(from, -1, columns) &&
@@ -291,6 +356,7 @@ int main()
 {
 	ThePageThereAndBack();
 	ABrokenPage();
+	TheTeamsVoices();
 	ATriumphIsNewsForAWhile();
 	LightningIsCounted();
 	TheRightSong();

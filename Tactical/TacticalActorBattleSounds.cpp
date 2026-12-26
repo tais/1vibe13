@@ -204,6 +204,8 @@ BATTLESNDS_NPC_HELPER_STRUCT	 gBattleSndsNpcHelperData[] =
 
 extern BOOLEAN IsMercSayingDialogue( UINT8 ubProfileID );
 
+extern BOOLEAN gfDedicatedServer;
+
 // Flugente: store how many sounds we've found for each npc type
 #define BATTLESOUND_NPC_TYPES		3
 #define BATTLESOUND_NPC_SOUNDSETS	8
@@ -226,6 +228,13 @@ bool TacticalActorBattleSounds::playWithCode(TacticalActor& subject, UINT8 ubBat
 
 	// DOUBLECHECK RANGE
 	CHECKF( ubBattleSoundID < NUM_MERC_BATTLE_SOUNDS );
+
+	// Nobody at a dedicated server selects anybody; the turns do it, for want of a
+	// player. Every player's own game lets the merc speak whom that player selected.
+	if ( gfDedicatedServer && ubBattleSoundID == BATTLE_SOUND_ATTN1 )
+	{
+		return(FALSE);
+	}
 
 	if ( (subject.status().flags() & SOLDIER_VEHICLE) )
 	{
