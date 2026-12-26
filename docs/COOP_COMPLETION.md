@@ -14761,15 +14761,19 @@ is nothing to rebuild. None of this has been tried on the installed game yet.
 
 - **The right button held** on the ground for a quarter of a second opens stock's menu of ways to move and act, with its
   icons, help texts and grey entries. Walk, Run, Sneak and Crawl set the stance and pace; Look, Talk, the hand and the item's
-  own action bring up their cursor. Let go sooner it is the click it always was.
-- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there. The server changes the
-  assignment in the loaded sector. During a fight, or while enemies may be about, the ways-to-move menu opens instead: stock
-  shows a mostly grey assignment menu then. Rest and Wake stay on the map, and doctors, patients and repairers start where they
-  stand (stock moves them to the place they entered the sector).
+  own action bring up their cursor. Let go sooner it is the click it always was. Cancel leaves the cursor as it was; a click
+  beside the buttons and Esc go back to moving, and the right button does nothing to the open menu (stock's rules).
+- **Held on one of the team's mercs** in a won sector it opens the assignment menu of the map there; so does a left click on a
+  merc who is at work, as in stock. It also opens for a player whose mercs are all at work, who commands nobody then and could
+  not call one back otherwise. The server changes the assignment in the loaded sector, but not while auto-bandage runs. When
+  enemies come while a merc is at work, calling them back to a squad is all that is left, in the players' own turn. Over any
+  other merc the ways-to-move menu opens during a fight, or while enemies may be about: stock shows a mostly grey assignment
+  menu then. Rest and Wake stay on the map, and doctors, patients and repairers start where they stand (stock moves them to
+  the place they entered the sector).
 - **A locked door** shows stock's panel of nine buttons over the merc instead of a list of words, with the points of each
   choice in a turn. Open is a choice too, as in stock.
-- **The left button held on the selected merc** and drawn up or down shows stock's arrows; letting go changes the stance or
-  climbs.
+- **The left button held on the selected merc** and drawn up or down shows stock's arrows, without a mouse cursor; letting go
+  changes the stance or climbs, and is never a click on what the mouse is over by then.
 - **Alt with the mouse on a person** shows stock's words about them. The server writes the words, for a person the asking merc
   sees; the client is never told what it may not know.
 - **An attack on one of your own** asks stock's question first, once for each person until the answer is Yes.
@@ -14783,7 +14787,7 @@ at the door menu (`DoorAction` code 1), the look and the assignment in a sector 
 
 One fault was in the port itself: stock's tooltip about a person was cut after 255 characters.
 
-Tests: `coop_battle_menus`, `full_engine_coop_client_cursor_policy`, `native_coop_move_preflight`,
+Tests: `coop_battle_menus`, `full_engine_coop_client_cursor_policy`, `native_coop_move_preflight`, `platform_legacy`,
 `native_coop_on_assignment_battle_in-sector`. Not yet seen on the installed game.
 
 ## Stock's boxes on the strategic map

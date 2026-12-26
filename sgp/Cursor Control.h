@@ -30,6 +30,8 @@ BOOLEAN HidePresentationCursor() noexcept;
 // (guiExternVo/gusExternVoSubIndex through EXTERN_CURSOR), without the legacy
 // blit decorations. On failure the previous external picture is kept.
 BOOLEAN SetPresentationItemCursor(UINT32 uiVideoObject, UINT16 usSubIndex) noexcept;
+// No picture at the mouse, as the legacy selector's VIDEO_NO_CURSOR.
+BOOLEAN HidePresentationCursor() noexcept;
 
 #define ANIMATED_CURSOR							0x02
 #define	USE_EXTERN_VO_CURSOR				0x04

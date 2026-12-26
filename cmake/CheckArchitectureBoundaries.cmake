@@ -7355,7 +7355,8 @@ require_ordered_fragments(coop_stock_door_screen_source
   "receipt.reason == CoopSession::CoopTacticalIntentReceiptReason::DoorLocked &&"
   "Controller.openDoorMenu(view, PendingDoor.grid))"
   "void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept"
-  "if (!inside) Controller.cancelDoorSelection();"
+  "!HitTestFullEngineCoopClientDoorMenu(geometry, x, y, action, inside))"
+  "Controller.cancelDoorSelection();"
   "else (void)Submit(Controller.submitDoorAction(view, action), view);"
   "if (Submit(Controller.clickDoor(view, doorTile), view))"
   "const std::int32_t loot = LootTileUnderMouse(doorView);"
@@ -7423,7 +7424,7 @@ require_ordered_fragments(coop_battle_menus_client_source
   "The battle menus must be drawn with stock's pictures from the geometry the clicks use"
   "LoadPicture(\"INTERFACE\\\\newicons3.sti\", Icons) && LoadPicture(\"INTERFACE\\\\door_op2.sti\", DoorIcons) &&"
   "DrawSoldierTooltip(Person.text.c_str());"
-  "if (ActionGreyed(entry, hand, CoopClientBattleMenuMerc(MenuMerc))) break;"
+  "AnswerActionMenu(kind, ButtonAt(MenuPlace,"
   "BuildFullEngineCoopClientDoorMenuGeometry(view.door, geometry) && PicturesReady();")
 require_ordered_fragments(coop_stock_door_screen_source
   "The co-op tactical Screen must open stock's battle menus on a held right button and let them take their events first"
@@ -7433,9 +7434,13 @@ require_ordered_fragments(coop_stock_door_screen_source
   "OpenCoopClientActionMenu(Controller.selectedActor(),"
   "RightHold.refuse();"
   "if (event.usEvent == RIGHT_BUTTON_UP && !RightHold.release()) return true;"
+  "else if (pick.moves) BackToMoving();"
+  "else if (merc == nullptr)"
+  "CloseCoopClientActionMenu();"
   "if (HandleTalkPanelInput(event, view))"
   "if (HandleBattleMenuInput(event, presentation, view))"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);")
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (OpenWorkingMercAssign(view)) continue;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp" coop_stock_door_feedback_source)
 require_ordered_fragments(coop_stock_door_feedback_source
   "The client's command line must know every receipt reason the protocol can send"
