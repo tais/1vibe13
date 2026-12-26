@@ -1,0 +1,127 @@
+#include "CoopClientMapGroup.h"
+
+#include "CoopClientAssignments.h"
+#include "CoopClientBook.h"
+#include "CoopClientMapBoxes.h"
+#include "FullEngineCoopClientMapContract.h"
+#include "FullEngineCoopClientMapTeam.h"
+#include "FullEngineCoopClientMessageLogPolicy.h"
+#include "FullEngineCoopClientRuntime.h"
+#include "Font Control.h"
+#include "GameSettings.h"
+#include "message.h"
+
+#include <Multiplayer/CoopMapCharacter.h>
+
+#include <array>
+
+// Stock's words about the map.
+extern STR16 pMapErrorString[];
+
+using namespace CoopSession;
+
+namespace
+{
+// DedicatedCoopAssignmentKind's.
+constexpr std::uint8_t TrainMilitia = 6, Rest = 7, Wake = 8, Unescort = 9;
+
+const FullEngineCoopClientMapTeam* List = nullptr;
+// What the order on its way asks for: the answer names only whether it went well.
+CoopMapGroupOrder Sent;
+
+CoopClientMapGroupSent Send(CoopMapGroupOrder order, const CoopCampaignTeam* contracts = nullptr) noexcept
+{
+	try
+	{
+		std::array<TacticalEntityId, MaximumCoopMapGroup> others{};
+		const std::size_t count = List && List->several() ? List->othersThan(order.first, others.data(), others.size()) : 0;
+		for (std::size_t at = 0; at < count; ++at)
+		{
+			const CoopCampaignTeamMember* const member = contracts ? FindCoopCampaignTeamMember(*contracts, others[at]) : nullptr;
+			if (!contracts || (member && FullEngineCoopClientMapContract::Available(*member))) order.others.push_back(others[at]);
+		}
+		if (order.others.empty()) return CoopClientMapGroupSent::Alone;
+		CoopBookWriter bytes;
+		WriteCoopMapGroupOrder(bytes, order);
+		if (!SendCoopClientBookOrder(CoopMapGroupOrderKind, bytes)) return CoopClientMapGroupSent::NotNow;
+		Sent = std::move(order);
+		return CoopClientMapGroupSent::Sent;
+	}
+	catch (...) { return CoopClientMapGroupSent::NotNow; }
+}
+
+void TellMessage(const wchar_t* text) noexcept
+{
+	(void)GetFullEngineCoopClientRuntime().addLocalMessage(FullEngineCoopClientLocalLine(text, FONT_MCOLOR_LTYELLOW, MSG_INTERFACE));
+}
+
+// NotifyPlayerOfAssignmentAttemptFailure, and HandleSelectedMercsBeingPutAsleep's box, which
+// stock shows only to players who want to know.
+void TellSomeCannot() noexcept
+{
+	if (Sent.what == CoopMapGroupWork::Assignment && (Sent.kind == Rest || Sent.kind == Wake))
+	{
+		if (gGameExternalOptions.fSleepDisplayFailNotification) TellCoopClientMapBox(pMapErrorString[Sent.kind == Wake ? 27 : 26]);
+		return;
+	}
+	TellCoopClientMapBox(pMapErrorString[18]);
+	if (Sent.what == CoopMapGroupWork::Assignment && Sent.kind == TrainMilitia) TellMessage(pMapErrorString[48]);
+}
+}
+
+void FollowCoopClientMapGroup(const FullEngineCoopClientMapTeam* list) noexcept { List = list; }
+
+CoopClientMapGroupSent SendCoopClientMapGroupAssignment(TacticalEntityId merc, std::uint8_t kind, std::uint8_t parameter) noexcept
+{
+	if (kind == 0 || kind >= Unescort) return CoopClientMapGroupSent::Alone;
+	CoopMapGroupOrder order;
+	order.what = CoopMapGroupWork::Assignment;
+	order.first = merc;
+	order.kind = kind;
+	order.parameter = parameter;
+	return Send(std::move(order));
+}
+
+CoopClientMapGroupSent SendCoopClientMapGroupWork(const CoopAssignOrder& work) noexcept
+{
+	if (work.work == CoopAssignWork::PayFacilityDebt || work.work == CoopAssignWork::Operate) return CoopClientMapGroupSent::Alone;
+	CoopMapGroupOrder order;
+	order.what = CoopMapGroupWork::Work;
+	order.first = work.merc;
+	order.work = work;
+	return Send(std::move(order));
+}
+
+CoopClientMapGroupSent SendCoopClientMapGroupContract(TacticalEntityId merc, std::uint8_t length,
+	const CoopCampaignTeam& team) noexcept
+{
+	CoopMapGroupOrder order;
+	order.what = CoopMapGroupWork::Contract;
+	order.first = merc;
+	order.kind = length;
+	return Send(std::move(order), &team);
+}
+
+bool TakeCoopClientMapGroupAnswer(const CoopBookAnswer& given)
+{
+	if (given.kind != CoopMapGroupOrderKind) return false;
+	CoopBookAnswer answer = given;
+	const bool someCannot = SplitCoopMapGroupAnswer(answer.text);
+	if (Sent.what == CoopMapGroupWork::Contract)
+	{
+		if (answer.outcome != CoopBookOutcome::Applied && answer.outcome != CoopBookOutcome::Refused) return false;
+		// Who does not stay says so; the panel shows what the others now have.
+		const wchar_t* const why = CoopClientContractRefusal(answer.detail);
+		if (why) TellMessage(why);
+		return why != nullptr || answer.outcome == CoopBookOutcome::Applied;
+	}
+	if (someCannot) TellSomeCannot();
+	if (Sent.what == CoopMapGroupWork::Work)
+	{
+		// The first merc's own answer: the menu it came from waits for it, stock's
+		// questions included.
+		answer.kind = CoopAssignWorkOrder;
+		return TakeCoopClientAssignmentAnswer(answer);
+	}
+	return answer.outcome == CoopBookOutcome::Applied;
+}
