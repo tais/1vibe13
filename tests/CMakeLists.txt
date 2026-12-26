@@ -189,6 +189,14 @@ target_include_directories(coop_merc_records_tests PRIVATE
 target_compile_features(coop_merc_records_tests PRIVATE cxx_std_17)
 add_test(NAME coop_merc_records COMMAND coop_merc_records_tests)
 
+add_executable(coop_map_character_tests coop_map_character_tests.cpp)
+target_include_directories(coop_map_character_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_features(coop_map_character_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_character COMMAND coop_map_character_tests)
+
 # The kept games of a co-op campaign, the vote about loading one, the players'
 # names and the chat, with real files in a temporary folder.
 add_executable(coop_saves_tests
