@@ -327,7 +327,8 @@ void WriteDedicatedCoopMercSheets(const CoopSession::CoopBookView& view, CoopSes
 {
 	if (!view.tactical && !view.strategic) return;
 	ForTeam(view, [&](TacticalActor& merc, std::uint8_t place, bool full, bool here) {
-		(void)book.write(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, full, here)));
+		// The map's character panel shows everybody of the team, as in stock; the packs stay the owner's.
+		(void)book.write(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, full || view.strategic, here)));
 	}, [&](std::uint8_t place) { (void)book.write(CoopBookChapter::MercSheets, place, {}); });
 }
 

@@ -4,6 +4,7 @@
 #include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopCampaignTeam.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +26,9 @@
 //   whose ties depend on the order it starts from; it runs here as in stock;
 // - the selected merc (stock's info character; kept by identity, where stock
 //   keeps a list index) and the selected sector (the map's yellow sector);
+// - several mercs selected at once (stock's fSelectedListOfMercsForMapScreen): Ctrl, Shift,
+//   a right click on an assignment, a squad's number. One order then goes to all of them,
+//   so only this player's own mercs can be among them (`Mine`);
 // - each row's colour, its Departure column, the destination column's glow and
 //   the contract and assignment flashes.
 // The strings come from the Screen (stock's text tables); the panel draws.
@@ -85,11 +89,13 @@ public:
 		for (std::size_t index = 0; index < count_; ++index)
 			members_[index] = order_[index] = team->members[index].actor;
 		sort(*team, names, false);
+		dropTheGone();
 		// Stock re-selects after its sort (ChangeSelectedInfoChar), which keeps
 		// the selected row in the shown window; nobody selected, or the
 		// selected merc left: the first row.
 		const std::int32_t row = selectedRow();
-		choose(row >= 0 ? row : count_ ? 0 : -1);
+		if (row >= 0) select(row, false);
+		else choose(count_ ? 0 : -1);
 	}
 
 	// A sort button (ChangeCharacterListSortMethod): the same button again
@@ -105,7 +111,7 @@ public:
 		sort(*team, names, ascending_);
 		// SortListOfMercsInTeamPanel re-selects the selected merc (ChangeSelectedInfoChar).
 		const std::int32_t row = selectedRow();
-		if (row >= 0) choose(row);
+		if (row >= 0) select(row, false);
 	}
 
 	std::size_t count() const noexcept { return count_; }
@@ -174,15 +180,128 @@ public:
 		if (clicked->life > 0 && clicked->assignment == RebelCommand)
 			selectSector({clicked->x, clicked->y, clicked->z}, plotting);
 	}
-	// Selects a row without touching the sector (the destination column).
-	void choose(std::int32_t row) noexcept
+	// Selects a row without touching the sector (the destination column). Nobody else stays
+	// selected (ChangeSelectedInfoChar with fResetSelectedList).
+	void choose(std::int32_t row) noexcept { select(row, true); }
+
+	// Whether this player may give the merc an order together with others.
+	using Mine = bool (*)(TacticalEntityId merc) noexcept;
+	bool chosen(TacticalEntityId merc) const noexcept
 	{
-		selected_ = row >= 0 && static_cast<std::size_t>(row) < count_ ? order_[row] : TacticalEntityId{};
-		if (row < 0) return;
-		// ChangeSelectedInfoChar keeps the selected row in the shown window.
-		const auto at = static_cast<std::size_t>(row);
-		if (at < first_) first_ = at;
-		else if (visible_ && at > first_ + visible_ - 1) first_ = at - (visible_ - 1);
+		for (std::size_t at = 0; at < chosenCount_; ++at)
+			if (chosen_[at] == merc) return true;
+		return false;
+	}
+	std::size_t chosenCount() const noexcept { return chosenCount_; }
+	// MultipleCharacterListEntriesSelected.
+	bool several() const noexcept { return chosenCount_ > 1; }
+	// The others an order for this merc also goes to, in the list's order.
+	std::size_t othersThan(TacticalEntityId merc, TacticalEntityId* others, std::size_t capacity) const noexcept
+	{
+		std::size_t count = 0;
+		if (!chosen(merc)) return 0;
+		for (std::size_t row = 0; row < count_ && count < capacity; ++row)
+			if (order_[row] != merc && chosen(order_[row])) others[count++] = order_[row];
+		return count;
+	}
+	// A click on a cell that acts on all the selected (assignment, sleep, destination,
+	// contract): they stay selected when the clicked merc is one of them.
+	void chooseAmong(std::int32_t row) noexcept
+	{
+		select(row, row < 0 || static_cast<std::size_t>(row) >= count_ || !chosen(order_[row]));
+	}
+	// Ctrl (ToggleEntryInSelectedList).
+	void toggle(std::size_t row, Mine mine) noexcept
+	{
+		if (row >= count_) return;
+		if (chosen(order_[row])) drop(order_[row]);
+		else if (mine(order_[row])) add(order_[row]);
+	}
+	// Shift (BuildSelectedListFromAToB): from the selected merc to this one.
+	void chooseTo(std::size_t row, Mine mine) noexcept
+	{
+		if (row >= count_) return;
+		chooseAlone();
+		const std::int32_t from = selectedRow();
+		const std::size_t start = from < 0 ? row : (std::min)(static_cast<std::size_t>(from), row);
+		const std::size_t end = from < 0 ? row : (std::max)(static_cast<std::size_t>(from), row);
+		for (std::size_t at = start; at <= end; ++at)
+			if (mine(order_[at])) add(order_[at]);
+	}
+	// ResetSelectedListForMapScreen: only the merc whose panel shows.
+	void chooseAlone() noexcept
+	{
+		chosenCount_ = 0;
+		if (selected_.valid()) add(selected_);
+	}
+	// The right button on an assignment (TeamListAssignmentRegionBtnCallBack): the merc and
+	// everybody of the same squad or vehicle.
+	void chooseSquadOf(const Team& team, std::size_t row, Mine mine) noexcept
+	{
+		const Member* const clicked = member(team, row);
+		if (clicked == nullptr) return;
+		choose(static_cast<std::int32_t>(row));
+		for (std::size_t at = 0; at < count_; ++at)
+			if (const Member* const other = member(team, at))
+				if (other != clicked && other->assignment == clicked->assignment && mine(other->actor) &&
+					(clicked->assignment < OnDuty || (clicked->assignment == Vehicle && other->vehicle == clicked->vehicle)))
+					add(other->actor);
+	}
+	// The same with Ctrl or Shift (HandleCtrlOrShiftInTeamPanel): everybody who does the same
+	// in the same place joins the selected, or leaves them.
+	void toggleAlike(const Team& team, std::size_t row, Mine mine) noexcept
+	{
+		const Member* const clicked = member(team, row);
+		if (clicked == nullptr) return;
+		const bool leave = chosen(clicked->actor);
+		if (leave) drop(clicked->actor);
+		else if (mine(clicked->actor)) add(clicked->actor);
+		for (std::size_t at = 0; at < count_; ++at)
+		{
+			const Member* const other = member(team, at);
+			if (other == nullptr || other->assignment != clicked->assignment || (!leave && !mine(other->actor))) continue;
+			if (other->assignment == Vehicle ? other->vehicle != clicked->vehicle
+				: other->x != clicked->x || other->y != clicked->y || other->z != clicked->z) continue;
+			if (leave) drop(other->actor);
+			else add(other->actor);
+		}
+	}
+	// A squad's number (SelectAllCharactersInSquad): its first merc's panel and sector, and
+	// everybody in it. False, and nothing changes, for an empty squad.
+	bool chooseSquad(const Team& team, std::int8_t squad, Mine mine, bool plotting) noexcept
+	{
+		std::int32_t first = -1;
+		for (std::size_t at = 0; at < count_; ++at)
+		{
+			const Member* const other = member(team, at);
+			if (other == nullptr || other->assignment != squad) continue;
+			if (first < 0 || (!mine(order_[first]) && mine(other->actor))) first = static_cast<std::int32_t>(at);
+		}
+		if (first < 0) return false;
+		choose(first);
+		if (const Member* const leader = member(team, static_cast<std::size_t>(first)))
+			selectSector({leader->x, leader->y, leader->z}, plotting);
+		for (std::size_t at = 0; at < count_; ++at)
+			if (const Member* const other = member(team, at))
+				if (other->assignment == squad && mine(other->actor)) add(other->actor);
+		return true;
+	}
+	// Who of the selected cannot travel with this merc is no longer selected
+	// (DeselectSelectedListMercsWhoCantMoveWithThisGuy; who must come along the plot adds).
+	void keepWhoTravelsWith(const Team& team, std::size_t row) noexcept
+	{
+		const Member* const clicked = member(team, row);
+		if (clicked == nullptr) return;
+		for (std::size_t at = 0; at < count_; ++at)
+		{
+			const Member* const other = member(team, at);
+			if (other == nullptr || other == clicked || !chosen(other->actor)) continue;
+			const bool riding = clicked->vehicle != 0 || other->vehicle != 0 || clicked->vehicleActor || other->vehicleActor;
+			const bool together = riding ? clicked->vehicle != 0 && clicked->vehicle == other->vehicle
+				: other->assignment == clicked->assignment || (other->assignment < OnDuty && !other->betweenSectors &&
+					!clicked->betweenSectors && other->x == clicked->x && other->y == clicked->y && other->z == clicked->z);
+			if (!together) drop(other->actor);
+		}
 	}
 	// ChangeSelectedMapSector: no level while plotting, spies' levels less 10.
 	void selectSector(Sector sector, bool plotting) noexcept
@@ -345,11 +464,11 @@ public:
 		if (plot.valid()) return InGroup(groups, plot, order_[row]);
 		return destinationLine_ >= 0 && row == static_cast<std::size_t>(destinationLine_);
 	}
-	// HandleDisplayOfSelectedMercArrows: the selected merc, and while plotting his squad.
+	// HandleDisplayOfSelectedMercArrows: the selected mercs, and while plotting the squad that goes.
 	bool arrow(std::size_t row, const CoopSession::CoopCampaignGroups* groups, StrategicGroupId plot) const noexcept
 	{
 		if (row >= count_) return false;
-		return order_[row] == selected_ || (plot.valid() && InGroup(groups, plot, order_[row]));
+		return order_[row] == selected_ || chosen(order_[row]) || (plot.valid() && InGroup(groups, plot, order_[row]));
 	}
 
 	static Colour RowColour(const Member& member, bool hovered, bool plotted, Sector selected) noexcept
@@ -463,6 +582,40 @@ public:
 private:
 	static constexpr std::int32_t NoLine = 1 << 20;
 
+	// ChangeSelectedInfoChar.
+	void select(std::int32_t row, bool alone) noexcept
+	{
+		const TacticalEntityId before = selected_;
+		selected_ = row >= 0 && static_cast<std::size_t>(row) < count_ ? order_[row] : TacticalEntityId{};
+		if (alone) chooseAlone();
+		else if (selected_ != before && selected_.valid()) add(selected_);
+		if (row < 0) return;
+		// The selected row stays in the shown window.
+		const auto at = static_cast<std::size_t>(row);
+		if (at < first_) first_ = at;
+		else if (visible_ && at > first_ + visible_ - 1) first_ = at - (visible_ - 1);
+	}
+	void add(TacticalEntityId merc) noexcept
+	{
+		if (merc.valid() && !chosen(merc) && chosenCount_ < chosen_.size()) chosen_[chosenCount_++] = merc;
+	}
+	void drop(TacticalEntityId merc) noexcept
+	{
+		std::size_t kept = 0;
+		for (std::size_t at = 0; at < chosenCount_; ++at)
+			if (chosen_[at] != merc) chosen_[kept++] = chosen_[at];
+		chosenCount_ = kept;
+	}
+	// Whoever is no longer on the team is not selected either.
+	void dropTheGone() noexcept
+	{
+		std::size_t kept = 0;
+		for (std::size_t at = 0; at < chosenCount_; ++at)
+			if (std::find(members_.begin(), members_.begin() + static_cast<std::ptrdiff_t>(count_), chosen_[at]) !=
+				members_.begin() + static_cast<std::ptrdiff_t>(count_)) chosen_[kept++] = chosen_[at];
+		chosenCount_ = kept;
+	}
+
 	static bool InGroup(const CoopSession::CoopCampaignGroups* groups, StrategicGroupId group, TacticalEntityId actor) noexcept
 	{
 		if (groups == nullptr || !groups->available) return false;
@@ -492,7 +645,8 @@ private:
 		for (std::size_t row = 0; row < count_; ++row) order_[row] = team.members[list[row]].actor;
 	}
 
-	std::array<TacticalEntityId, Capacity> order_{}, members_{};
+	std::array<TacticalEntityId, Capacity> order_{}, members_{}, chosen_{};
+	std::size_t chosenCount_ = 0;
 	std::size_t count_ = 0, first_ = 0, visible_ = 0;
 	bool known_ = false;
 	Sort method_ = Sort::Name;

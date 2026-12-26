@@ -77,6 +77,8 @@ bool RenderCoopClientStockPanels() noexcept;
 void RenderCoopClientStockPanelTips() noexcept;
 void CloseCoopClientStockPanels() noexcept;
 void CoopClientStockPanelsDirty() noexcept;
+// The campaign's rules changed while no panel was up: the next one is laid out anew.
+void CoopClientStockPanelsLayOutAgain() noexcept;
 
 bool HandleCoopClientStockPanelsInput(const InputAtom& event, CoopClientPanelPress& press) noexcept;
 
