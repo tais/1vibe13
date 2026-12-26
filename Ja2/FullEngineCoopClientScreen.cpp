@@ -5115,7 +5115,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				portrait.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
 			{
 				// Stock has no panel for somebody the squad escorts, nor for a vehicle.
-				if (CoopClientStockPanelsShown() && CoopClientMercPanelRefused(portrait.actor)) continue;
+				if (CoopClientMercPanelRefused(portrait.actor)) continue;
 				if (Controller.selectedActor() == portrait.actor || Controller.selectActor(view, portrait.actor))
 				{
 					(void)Controller.openInventory(view);
@@ -5177,12 +5177,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					// Stock's item cursor takes the place of the one that was up.
 					if (!NothingOnTheCursor() && Controller.actionCursor() != ActionCursor::None)
 						Controller.cancelActionCursor();
-				}
-				// Stock's Talk button: its cursor comes up, or goes.
-				else if (onPanel && inventoryClick.talk)
-				{
-					TalkCursor = !TalkCursorUp();
-					TalkCursorActor = Controller.selectedActor();
 				}
 				else if (!onPanel && TalkCursorUp())
 				{
@@ -5291,11 +5285,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)), click))
 				continue;
-			if (click.kind == FullEngineCoopClientPresentationClickKind::EndTurn)
-			{
-				EndTurnOrInterrupt(view);
-				continue;
-			}
 			if (click.kind ==
 				FullEngineCoopClientPresentationClickKind::RadarGrid)
 				continue; // the press moved the view, as stock's radar does
@@ -5312,7 +5301,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				continue;
 			}
 			// A face selects the merc, or shows where the merc is; the cursor is for moving again.
-			if (CoopClientStockPanelsShown() && click.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
+			if (click.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
 			{
 				if (Controller.actionCursor() != ActionCursor::None) Controller.cancelActionCursor();
 				HandCursor = false;
@@ -5468,14 +5457,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					Controller, view, click);
 			if (interaction.kind == FullEngineCoopClientPresentationInteractionKind::OtherLevel)
 				ScreenFeedback(TacticalStr[NO_PATH], nullptr);
-			// The click gave nothing: no order can go, no point is left for a step,
-			// or it was the face of another player's merc.
+			// The click gave nothing: no order can go, or no point is left for a step.
 			if (interaction.kind == FullEngineCoopClientPresentationInteractionKind::Ignored)
-			{
-				if (click.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
-					SayAnotherPlayersMerc(view, click.actor);
-				else (void)SayWhyNoOrder(view, true);
-			}
+				(void)SayWhyNoOrder(view, true);
 			if (interaction.kind ==
 				FullEngineCoopClientPresentationInteractionKind::IntentReady)
 				(void)Submit(interaction.intent, view);
@@ -5519,7 +5503,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (key == '`')
 		{
 			if (Controller.inventoryShown()) Controller.closeInventory();
-			else if (!CoopClientStockPanelsShown() || !CoopClientMercPanelRefused(Controller.selectedActor()))
+			else if (!CoopClientMercPanelRefused(Controller.selectedActor()))
 			{
 				(void)Controller.openInventory(view);
 				SayWhyNoPanel(view);
@@ -10481,10 +10465,11 @@ void HandleFullEngineCoopClientInput() noexcept
 		RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 			presentation.state.worldGeneration))
 		Controller.interruptFocusDone();
-	// Stock's merc panel: gone when stock has none for the merc who is selected now, and out
-	// of the way while the mouse is off it.
-	if (Controller.inventoryShown() && CoopClientStockPanelsShown() &&
-		CoopClientMercPanelRefused(Controller.selectedActor()))
+	// Stock's merc panel: gone when stock has none for the merc who is selected now or none
+	// is on the screen (what is clicked there would do things nobody sees), and out of the
+	// way while the mouse is off it.
+	if (Controller.inventoryShown() &&
+		(CoopClientMercPanelMissing() || CoopClientMercPanelRefused(Controller.selectedActor())))
 		Controller.closeInventory();
 	TellPanelNotice(false);
 	const auto aside = []() noexcept {
@@ -10878,9 +10863,6 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 			candidate.selectedSourceSlot = FullEngineCoopClientInventoryNoSlot;
 			candidate.inspectedSlot = FullEngineCoopClientInventoryNoSlot;
 		}
-		const char* notice = Controller.inventoryNotice();
-		for (std::size_t i = 0; i + 1 < candidate.notice.size() && notice[i]; ++i)
-			candidate.notice[i] = static_cast<unsigned char>(notice[i]);
 	}
 	output = candidate;
 	return true;

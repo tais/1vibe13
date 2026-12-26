@@ -12,7 +12,6 @@ namespace CoopSession { struct CoopOwnerInventorySnapshot; }
 
 inline constexpr std::uint16_t FullEngineCoopClientInventoryNoSlot = 0xffff;
 inline constexpr std::size_t FullEngineCoopClientInventoryNativeSlots = 55;
-inline constexpr std::size_t FullEngineCoopClientInventoryNameCapacity = 80;
 
 // Controller-owned choices only; not a second inventory or item cursor.
 struct FullEngineCoopClientPresentationInventoryControls
@@ -24,11 +23,10 @@ struct FullEngineCoopClientPresentationInventoryControls
 	bool actionsEnabled = false;
 	std::uint16_t inspectedSlot = FullEngineCoopClientInventoryNoSlot;
 	// In give mode actor is the recipient; transferSource remains the focused
-	// merc. The source item is copied for display, never a native cursor object.
+	// merc. The source item is copied, never a native cursor object.
 	TacticalEntityId transferSource;
 	std::uint16_t transferItem = 0;
 	std::uint8_t transferCount = 0;
-	std::array<std::uint16_t, 96> notice{};
 	bool pickupOpen = false;
 	TacticalWorldItemId groundItem;
 	// Stock's talk cursor is up: the panel's Talk button is pressed.
@@ -41,7 +39,7 @@ struct FullEngineCoopClientPresentationInventoryControls
 
 struct FullEngineCoopClientPresentationInventoryClick
 {
-	// The whole covered strip consumes input, even between/around native slots.
+	// The whole panel takes the click, also between and around the slots.
 	bool consumed = false;
 	std::uint16_t slot = FullEngineCoopClientInventoryNoSlot;
 	// Stock's body picture in the merc panel (gSMInvCamoRegion, 11.15): an
@@ -50,8 +48,6 @@ struct FullEngineCoopClientPresentationInventoryClick
 	// Stock's money button (gSM_SELMERCMoneyRegion): money dropped there goes to
 	// the players' account.
 	bool money = false;
-	// Stock's Talk button (BtnTalkCallback): the talk cursor, up or away.
-	bool talk = false;
 };
 
 enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
@@ -61,7 +57,7 @@ enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
 	Unsupported
 };
 
-// Copied authority semantics only; item metadata is used for names/art, never
+// Copied authority semantics only; item metadata is never used
 // to infer the unit of a status value or estimate a stack's resources.
 enum class FullEngineCoopClientInventoryStatusKind : std::uint8_t
 {
@@ -90,7 +86,6 @@ struct FullEngineCoopClientPresentationInventoryModel
 	TacticalEntityId actor;
 	std::uint64_t worldGeneration = 0;
 	std::uint64_t inventoryRevision = 0;
-	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> actorName{};
 	std::array<FullEngineCoopClientInventorySlotModel,
 		FullEngineCoopClientInventoryNativeSlots> slots{};
 	std::size_t slotCount = 0;
@@ -99,24 +94,20 @@ struct FullEngineCoopClientPresentationInventoryModel
 	bool actionsEnabled = false;
 	bool newInventory = true;
 	TacticalEntityId transferSource;
-	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> transferSourceName{};
 	std::uint16_t transferItem = 0;
 	std::uint8_t transferCount = 0;
-	std::array<std::uint16_t, 96> notice{};
 	bool pickupOpen = false;
 	TacticalWorldItemId groundItem;
 	FullEngineCoopClientInventorySlotModel groundItemSummary;
 	std::size_t groundItemIndex = 0;
 	std::size_t groundItemCount = 0;
 	bool groundItemsTruncated = false;
-	bool talkCursor = false;
 	std::uint8_t heldCount = 0;
-	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 };
 
 // The owner view must already be admitted by the core's current-session,
 // current-baseline, current-assignment getter. This additional UI check binds
-// it to the exact selected public actor/world and copies all displayed fields.
+// it to the exact selected public actor/world and copies every field.
 // Unsupported native layouts (>55 slots) fail rather than hide carried items.
 bool BuildFullEngineCoopClientPresentationInventoryModel(
 	const TacticalWorldSnapshot& world,
@@ -124,19 +115,18 @@ bool BuildFullEngineCoopClientPresentationInventoryModel(
 	const FullEngineCoopClientPresentationInventoryControls& controls,
 	FullEngineCoopClientPresentationInventoryModel& output) noexcept;
 
+// Where stock's merc panel has things: the panel itself is stock's own drawing and stock's
+// own buttons (CoopClientStockPanels.h), and what is clicked in its pockets is an order of
+// the controller. native_coop_stock_panels_tests holds the places against stock's regions.
 struct FullEngineCoopClientPresentationInventoryLayout
 {
 	FullEngineCoopClientPassiveUiRect panel;
+	// The band of the panel over the whole width of the screen.
 	FullEngineCoopClientPassiveUiRect covered;
-	FullEngineCoopClientPassiveUiRect title;
-	FullEngineCoopClientPassiveUiRect instructions;
-	FullEngineCoopClientPassiveUiRect detail;
 	// Stock's body region (SM_BODYINV_X/Y, CAMO_REGION_WIDTH/HEIGHT 75).
 	FullEngineCoopClientPassiveUiRect body;
 	// Stock's money button (MONEY_X/Y, 30 by 22).
 	FullEngineCoopClientPassiveUiRect money;
-	// Stock's Talk button (SM_TALKB_X/Y; inventory_buttons.sti draws it 21 by 21).
-	FullEngineCoopClientPassiveUiRect talk;
 	std::array<FullEngineCoopClientPassiveUiRect,
 		FullEngineCoopClientInventoryNativeSlots> slots{};
 	std::uint16_t panelWidth = 0;
@@ -151,80 +141,15 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 	std::uint16_t nativePanelWidth, bool newInventory,
 	FullEngineCoopClientPresentationInventoryLayout& output) noexcept;
 
-const char* FullEngineCoopClientPresentationInventoryPanelAsset(
-	const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept;
-
 FullEngineCoopClientPresentationInventoryClick
 HitTestFullEngineCoopClientPresentationInventory(
 	const FullEngineCoopClientPresentationInventoryModel& model,
 	const FullEngineCoopClientPresentationInventoryLayout& layout,
 	std::int32_t x, std::int32_t y) noexcept;
 
-// Bounded display-name copy for manifest-matched native item metadata. Bad
-// controls/UTF-16 and unterminated source names cannot leak into font/layout
-// code. A valid prefix is copied and NUL-terminated; no native actor involved.
-bool CopyFullEngineCoopClientInventoryDisplayName(
-	const std::uint16_t* source, std::size_t sourceCapacity,
-	std::uint16_t* output, std::size_t outputCapacity) noexcept;
-
-enum class FullEngineCoopClientInventoryPaint : std::uint8_t
-{
-	Background,
-	SlotBackground,
-	Border,
-	Selected,
-	Inspected,
-	Destination,
-	Unsupported,
-	Text,
-	Muted
-};
-
-struct FullEngineCoopClientPresentationInventoryServices
-{
-	using Rect = FullEngineCoopClientPassiveUiRect;
-	bool (*loadPanel)(const char* path, std::uint32_t& handle, void*) noexcept = nullptr;
-	void (*releasePanel)(std::uint32_t handle, void*) noexcept = nullptr;
-	bool (*blitPanel)(std::uint32_t handle, std::uint16_t frame,
-		const Rect&, void*) noexcept = nullptr;
-	bool (*fill)(const Rect&, FullEngineCoopClientInventoryPaint, void*) noexcept = nullptr;
-	bool (*border)(const Rect&, FullEngineCoopClientInventoryPaint, void*) noexcept = nullptr;
-	bool (*text)(const std::uint16_t*, const Rect&,
-		FullEngineCoopClientInventoryPaint, void*) noexcept = nullptr;
-	bool (*item)(std::uint16_t item, const Rect&, void*) noexcept = nullptr;
-	bool (*itemName)(std::uint16_t item, std::uint16_t* output,
-		std::size_t capacity, void*) noexcept = nullptr;
-	void* context = nullptr;
-};
-
-// Resource-owning renderer, separate from the pure slot model. Missing item
-// art has a bounded item-number fallback; a missing panel asset does not retain
-// stale inventory pixels or invoke the live native inventory UI.
-class FullEngineCoopClientPresentationInventory final
-{
-public:
-	explicit FullEngineCoopClientPresentationInventory(
-		FullEngineCoopClientPresentationInventoryServices services) noexcept;
-	~FullEngineCoopClientPresentationInventory();
-	FullEngineCoopClientPresentationInventory(
-		const FullEngineCoopClientPresentationInventory&) = delete;
-	FullEngineCoopClientPresentationInventory& operator=(
-		const FullEngineCoopClientPresentationInventory&) = delete;
-	bool render(const FullEngineCoopClientPresentationInventoryModel& model,
-		const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept;
-	void teardown() noexcept;
-private:
-	FullEngineCoopClientPresentationInventoryServices services_;
-	std::uint32_t panelHandle_ = 0;
-	std::uint32_t buttonsHandle_ = 0;
-	std::uint16_t panelWidth_ = 0;
-	bool panelLoaded_ = false;
-	bool buttonsLoaded_ = false;
-};
-
-// Supplied by the native renderer translation unit, never by data-free tests.
-FullEngineCoopClientPresentationInventoryServices
-MakeFullEngineCoopClientPresentationInventoryNativeServices() noexcept;
+// The line of text over what lies on a tile, in the native renderer's translation unit.
+bool DrawFullEngineCoopClientLootCaption(const std::uint16_t* text,
+	const FullEngineCoopClientPassiveUiRect& place) noexcept;
 // From the static item table: the item stabs or punches (an empty hand, item
 // 0, punches), so the action cursor targets an adjacent hostile.
 bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept;
@@ -234,7 +159,7 @@ bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept;
 // full native check on the real objects.
 bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) noexcept;
 // Stock's item cursor shows the held item's interface picture (11.19): the
-// same video object and frame the panel draws for that item.
+// video object and its frame.
 bool FullEngineCoopClientItemCursorGraphic(std::uint16_t item, std::uint32_t& videoObject,
 	std::uint16_t& frame) noexcept;
 // Stock's IC_GUN test for a slot's item (the Shift+right-click unload).

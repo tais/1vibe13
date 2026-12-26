@@ -11,10 +11,12 @@ class TacticalActor;
 // is played (Multiplayer/CoopCampaignRules.h), read from the running game. Nothing here
 // changes anything.
 
-// The three chapters (rows in DedicatedCoopBook.cpp).
+// The chapters (rows in DedicatedCoopBook.cpp).
 void WriteDedicatedCoopCampaignRules(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 void WriteDedicatedCoopMercSheets(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 void WriteDedicatedCoopMercItems(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
+// How far the others are with their turn (Multiplayer/CoopTurnProgress.h).
+void WriteDedicatedCoopTurnBar(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 
 CoopSession::CoopCampaignRules CaptureCoopCampaignRules() noexcept;
 // `full`: the player's own merc. `here`: in the loaded sector, so the map around the merc

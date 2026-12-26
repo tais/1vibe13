@@ -42,10 +42,11 @@
 #include "Timer Control.h"
 #include "vsurface.h"
 
+#include <Multiplayer/CoopTurnProgress.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
-#include <cstdlib>
 #include <cwchar>
 #include <iterator>
 #include <string>
@@ -67,6 +68,7 @@ extern MOUSE_REGION gTEAM_LeftBarsRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
 extern MOUSE_REGION gTEAM_SecondHandInv[];
 extern BOOLEAN gfDisableTacticalPanelButtons;
+extern void UpdateEnemyUIBar( );
 extern BOOLEAN InternalHandleCompatibleAmmoUI( TacticalActor *pSoldier, OBJECTTYPE *pTestObject, BOOLEAN fOn );
 
 namespace
@@ -88,8 +90,10 @@ struct Host
 {
 	bool bound = false;
 	bool shown = false;
-	// A picture is missing here: the hand-made panel, for good.
+	// A picture is missing here: no panel, for good.
 	bool broken = false;
+	// A merc's panel was asked for, and stock has none.
+	bool missing = false;
 	bool dirty = true;
 	bool laidOut = false;
 	Panel panel = Panel::None;
@@ -111,6 +115,7 @@ struct Host
 	std::uint32_t stance = 0;
 	CoopClientTurnBar bar = CoopClientTurnBar::None;
 	std::uint8_t barTeam = 0;
+	CoopSession::CoopTurnProgress progress;
 	bool leftDown = false, rightDown = false;
 	std::vector<CoopClientPanelPress> presses;
 	UINT32 clock = 0;
@@ -514,7 +519,7 @@ bool ShowPanel(Host& host, Panel panel, TacticalEntityId merc, bool layOut)
 		if (!PicturesExist())
 		{
 			host.broken = true;
-			std::fprintf(stderr, "[co-op client] a picture of stock's panels is missing; the plain panel stays\n");
+			std::fprintf(stderr, "[co-op client] a picture of stock's panels is missing: the battle has no panel\n");
 			return false;
 		}
 		SetCurrentInterfacePanel(panel == Panel::Merc ? SM_PANEL : TEAM_PANEL);
@@ -563,8 +568,9 @@ void ShowBar(Host& host, const CoopClientPanelTurn& turn, const CoopClientStockP
 	if (host.bar == CoopClientTurnBar::None) SetRenderFlags(RENDER_FLAG_FULL);
 	host.bar = turn.bar;
 	host.barTeam = turn.team;
-	// How many of them are done the server does not tell; the bar of the others stands still.
+	// The bar of the others stands still until the server tells how far they are.
 	InitEnemyUIBar(1, 0);
+	host.progress = {};
 	// Nobody ends a co-op turn by the clock.
 	const BOOLEAN limit = gGameOptions.fTurnTimeLimit;
 	gGameOptions.fTurnTimeLimit = FALSE;
@@ -572,6 +578,19 @@ void ShowBar(Host& host, const CoopClientPanelTurn& turn, const CoopClientStockP
 		turn.bar == CoopClientTurnBar::Interrupt ? PLAYER_INTERRUPT_MESSAGE :
 		turn.bar == CoopClientTurnBar::TeamInterrupt ? MILITIA_INTERRUPT_MESSAGE : COMPUTER_TURN_MESSAGE, text.data());
 	gGameOptions.fTurnTimeLimit = limit;
+}
+
+// Stock moves the bar on when the next of them begins, and lets it creep there by itself.
+void MoveBar(Host& host)
+{
+	if (host.bar != CoopClientTurnBar::Others) return;
+	const CoopSession::CoopBookPage* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar);
+	CoopSession::CoopTurnProgress progress;
+	if (!page || !ReadCoopTurnProgress(page->bytes, progress) || progress == host.progress) return;
+	host.progress = progress;
+	const UINT16 done = progress.begun != 0 ? static_cast<UINT16>(progress.begun - 1) : UINT16{0};
+	InitEnemyUIBar(static_cast<UINT16>(progress.all - done), done);
+	if (progress.begun != 0) UpdateEnemyUIBar();
 }
 
 void DrawBar()
@@ -617,6 +636,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	host.team = TeamHere(host, view, turn, newWorld);
 	const TacticalActor* const open = SoldierOf(view.merc);
 	const bool merc = open && !Refused(*open) && open->renderBindings().faceIndex() >= 0 && ResolveJa2TacticalEntity(view.merc);
+	host.missing = view.merc.valid() && !merc;
 	if (!ShowPanel(host, merc ? Panel::Merc : Panel::Team, merc ? view.merc : TacticalEntityId{}, rules)) return false;
 	ShowSquad(host, ChooseCoopClientPanelSquad(host.team, view.selected,
 		(std::min<std::size_t>)(gGameOptions.ubSquadSize, std::size(gTeamPanel))).mercs);
@@ -653,6 +673,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	if (records || picture != host.picture) host.dirty = true;
 	host.picture = std::move(picture);
 	ShowBar(host, turn, view);
+	MoveBar(host);
 
 	host.shown = true;
 	if (MouseWelcome(host))
@@ -782,21 +803,12 @@ bool Draw(Host& host)
 }
 }
 
-bool CoopClientStockPanelsWanted() noexcept
-{
-	static const bool old = [] {
-		const char* const value = std::getenv("JA2_COOP_OLD_PANELS");
-		return value && *value && *value != '0';
-	}();
-	return !old && !Panels().broken;
-}
-
 void PrepareCoopClientStockPanels(const CoopClientStockPanelsView& view) noexcept
 {
 	Host& host = Panels();
 	try
 	{
-		if (CoopClientStockPanelsWanted() && view.snapshot && Prepare(host, view)) return;
+		if (!host.broken && view.snapshot && Prepare(host, view)) return;
 	}
 	catch (...) {}
 	CloseCoopClientStockPanels();
@@ -886,6 +898,12 @@ bool CoopClientMercPanelRefused(TacticalEntityId merc) noexcept
 {
 	const TacticalActor* const soldier = SoldierOf(merc);
 	return soldier && Refused(*soldier);
+}
+
+bool CoopClientMercPanelMissing() noexcept
+{
+	const Host& host = Panels();
+	return host.broken || (host.shown && host.missing);
 }
 
 bool CoopClientStockPanelsAt(std::int32_t x, std::int32_t y) noexcept

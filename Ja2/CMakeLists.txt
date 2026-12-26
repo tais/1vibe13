@@ -108,8 +108,6 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationMapPlan.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationMapPlanAsset.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationPassiveUi.cpp"
-"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp"
-"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationPortraits.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationPortraitsNative.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationRuntime.cpp"
