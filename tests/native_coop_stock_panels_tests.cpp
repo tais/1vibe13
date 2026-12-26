@@ -131,14 +131,13 @@ void Put32(std::vector<UINT8>& bytes, std::size_t value)
 	Put16(bytes, static_cast<unsigned>(value >> 16 & 0xffff));
 }
 
-// An .STI file: the first picture as large as asked, the others small.
-void Picture(const std::filesystem::path& file, int count, int width, int height, UINT32 colour, bool packed = true)
+// An .STI file: the first picture as large as asked, the others small unless told otherwise.
+void Picture(const std::filesystem::path& file, int count, int width, int height, UINT32 colour, bool packed = true, int others = 8)
 {
-	constexpr int Small = 8;
 	std::vector<UINT8> places, pixels;
 	for (int frame = 0; packed && frame < count; ++frame)
 	{
-		const int wide = frame == 0 ? width : (std::min)(width, Small), high = frame == 0 ? height : (std::min)(height, Small);
+		const int wide = frame == 0 ? width : (std::min)(width, others), high = frame == 0 ? height : (std::min)(height, others);
 		const std::size_t start = pixels.size();
 		for (int row = 0; row < high; ++row)
 		{
@@ -238,8 +237,9 @@ void DrawFiles(const std::filesystem::path& root)
 		"ItemInfoAdvancedIcons"})
 		small(name);
 	// These two lie under everything of theirs, as large as stock's: what is no longer there must be gone.
+	// Each way to carry things has a picture of its own in there.
 	const auto ground = [&](const char* name, int width, int height) {
-		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, width, height, PanelColour);
+		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, width, height, PanelColour, true, width);
 	};
 	ground("inventory_bottom_panel", 640, 200);
 	ground("inventory_bottom_panel_800x600", 800, 200);
@@ -540,6 +540,20 @@ void TeamPanel(INT32 grid)
 	CHECK(CoopClientStockPanelsStay(), "with nothing new the panel stays as it is");
 	CHECK(RenderCoopClientStockPanels() && Shows(gTEAM_FirstHandInv[0], GunColour), "and is still there");
 
+	// Stock's word over the face of a merc who can go on.
+	CHECK(CoopClientStockPanelMercPoint(Id(1), x, y) && Shows(x, y, FaceColour), "a face");
+	const FACETYPE& face = gFacesData[GetJa2SoldierRepository().resolve(1)->renderBindings().faceIndex()];
+	View.goesOn = Id(1);
+	View.goesOnWord = L"Cont";
+	CHECK(Frame() && !Shows(x, y, FaceColour) && face.fDisplayTextOver == FACE_DRAW_TEXT_OVER && face.zDisplayText[3] == L't' &&
+		CoopClientStockPanelMercPoint(Id(0), x, y) && Shows(x, y, FaceColour), "says so, and no other");
+	++guiGameCycleCounter;
+	PrepareCoopClientStockPanels(View);
+	CHECK(CoopClientStockPanelsStay(), "once is enough");
+	View.goesOn = {};
+	CHECK(Frame() && CoopClientStockPanelMercPoint(Id(1), x, y) && Shows(x, y, FaceColour) && face.fDisplayTextOver != FACE_DRAW_TEXT_OVER,
+		"and not when the mouse is gone");
+
 	TacticalWorldSnapshot theirs = Battle(grid, ENEMY_TEAM);
 	View.snapshot = &theirs;
 	++View.revision;
@@ -548,11 +562,11 @@ void TeamPanel(INT32 grid)
 		return At((SCREEN_WIDTH - xResSize) / 2 + 5 + (xResSize - 13) * percent / 100, PROG_BAR_START_Y + 4) == Get16BPPColor(OthersColour);
 	};
 	CHECK(!reaches(30), "nobody of them has begun, as far as this player knows");
-	Put(CoopBookChapter::TurnBar, 0, WriteCoopTurnProgress({4, 3}));
+	View.progress = {4, 3};
 	CHECK(Frame() && reaches(30) && !reaches(90), "the third of four is at it: the bar goes past the half");
-	Put(CoopBookChapter::TurnBar, 0, WriteCoopTurnProgress({4, 4}));
+	View.progress = {4, 4};
 	CHECK(Frame() && reaches(70), "and on with the next");
-	Book.erase({static_cast<unsigned>(CoopBookChapter::TurnBar), 0});
+	View.progress = {};
 	CHECK(Frame() && reaches(70), "without a word it stays");
 	CoopClientPanelButton button;
 	CHECK(CoopClientStockPanelButton(Action::EndTurn, button) && !button.enabled &&
@@ -787,6 +801,9 @@ int Run(int argc, char** argv)
 		// Without it the merc has no identity, and the page would name nobody.
 		CHECK(AdoptJa2TacticalEntity(soldier), "a merc of the campaign");
 		gMercProfiles[12 + merc].ubFaceIndex = static_cast<UINT8>(12 + merc);
+		// Stock writes over a face only when it has eyes and a mouth.
+		gMercProfiles[12 + merc].usEyesX = gMercProfiles[12 + merc].usEyesY = gMercProfiles[12 + merc].usMouthX = 8;
+		gMercProfiles[12 + merc].usMouthY = 24;
 		OBJECTTYPE& gun = soldier.inventory()[HANDPOS];
 		MakeObject(gun, SW38, 1, 77);
 		gun[0]->data.gun.ubGunShotsLeft = 5;

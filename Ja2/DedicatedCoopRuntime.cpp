@@ -46,6 +46,8 @@
 #include "DedicatedCoopCampaignStart.h"
 #include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopPlayers.h"
+#include "DedicatedCoopSaves.h"
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopBattleEvents.h"
@@ -1503,6 +1505,9 @@ struct DedicatedCoopRuntime::Impl
 		const DedicatedCoopSquadHostLease lease(tactical->host);
 		try
 		{
+			const std::vector<CoopSession::PeerIdentity> players(ready.begin(), ready.begin() + count);
+			ObserveDedicatedCoopPlayers(players, campaignStatusLedger.value().timeLeader, now);
+			ObserveDedicatedCoopSaves(players, now);
 			for (std::size_t i = 0; i < count; ++i)
 			{
 				CoopSession::TransportPeer transport;
@@ -3030,9 +3035,103 @@ struct DedicatedCoopRuntime::Impl
 		lastEligibility = DedicatedCheckpointEligibilityReason::None;
 		lastCheckpoint = Clock::now();
 		nextCheckpointAttempt = lastCheckpoint + checkpointInterval;
+		keepAutoSave();
 		if (restartListener && !startAdmission()) return false;
 		return true;
 	}
+
+	// Every checkpoint is also kept in the places of the server's own saves, for the
+	// players to go back to. The campaign does not need it, so nothing hangs on it.
+	void keepAutoSave() noexcept
+	{
+		try
+		{
+			DedicatedCampaignCheckpointReader checkpoint;
+			if (boot.openActiveCheckpointReader(checkpoint)) (void)KeepDedicatedCoopAutoSave(checkpoint);
+		}
+		catch (...) {}
+	}
+
+	// A save while everybody plays on. Nobody is reconnected for it: their screens show
+	// already what it holds, and who joins later still gets the last checkpoint that all
+	// were given (supersedeCampaignCheckpoint). By the same rules as any other save.
+	enum class InPlace : std::uint8_t { Saved, NotNow, Failed };
+	InPlace checkpointInPlace(GameContext& context) noexcept
+	{
+		const bool map = tactical != nullptr && worldlessStrategicTimeControl();
+		const bool battle = tactical != nullptr && !map && !worldDraining && IsJa2TacticalWorldLoaded() &&
+			starterMission == StarterMissionState::Playable;
+		if ((!map && !battle) || context.campaignSimulation().failed() || !ordersSettled()) return InPlace::NotNow;
+		const auto snapshot = CollectCheckpointEligibility(context, true, tacticalCommandsDrained(), true);
+		if ((battle ? BattleCheckpointEligibility(snapshot) : EvaluateDedicatedCheckpointEligibility(snapshot)) !=
+			DedicatedCheckpointEligibilityReason::None) return InPlace::NotNow;
+		const auto saved = boot.checkpoint(GetWorldTotalMin(), true);
+		if (saved)
+		{
+			lastCheckpoint = Clock::now();
+			return InPlace::Saved;
+		}
+		std::fprintf(stderr, "[dedicated] a save in play failed: %s: %s\n",
+			DedicatedCampaignBootErrorName(saved.error), CampaignBootDetail(saved));
+		if (boot.state() == DedicatedCampaignBootState::Poisoned)
+			fail(DedicatedCoopRuntimeError::CheckpointFailed, "checkpoint.in-play",
+				DedicatedCampaignBootErrorName(saved.error), CampaignBootDetail(saved));
+		return InPlace::Failed;
+	}
+
+	// What the players asked of the saved games (DedicatedCoopSaves), at the end of a frame.
+	void serveSavedGames(GameContext& context)
+	{
+		// The real time, as publishBook gives it to the wishes and the votes: Clock lags
+		// behind it by every pause of the evening, and so long the older game would wait.
+		const auto now = static_cast<std::uint64_t>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		if (DedicatedCoopSaveWish* const wish = WantedDedicatedCoopSave())
+		{
+			const InPlace saved = checkpointInPlace(context);
+			if (fatal) return;
+			if (saved == InPlace::NotNow)
+			{
+				if (!wish->told && now - wish->asked >= 1500)
+				{
+					wish->told = true;
+					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s",
+						L"The game is saved as soon as it can be: on the map, or at your own turn of a battle.");
+				}
+				return;
+			}
+			DedicatedCampaignCheckpointReader checkpoint;
+			FinishDedicatedCoopSave(saved == InPlace::Saved && boot.openActiveCheckpointReader(checkpoint) &&
+				KeepDedicatedCoopSave(checkpoint, wish->slot, wish->name));
+			return;
+		}
+		const CoopKeptGame* const agreed = AgreedDedicatedCoopLoad(now);
+		if (!agreed) return;
+		// Where they are now stays in the list, when it can be saved at this moment.
+		const CoopKeptGame game = *agreed;
+		const std::filesystem::path file = DedicatedCoopSaveFile(game);
+		if (checkpointInPlace(context) == InPlace::Saved) keepAutoSave();
+		if (fatal) return;
+		const auto published = boot.publishOlderSave(file, game.size, game.sha256, game.worldMinutes);
+		if (!published)
+		{
+			std::fprintf(stderr, "[dedicated] the older save was not taken: %s: %s\n",
+				DedicatedCampaignBootErrorName(published.error), CampaignBootDetail(published));
+			if (boot.state() == DedicatedCampaignBootState::Poisoned)
+				fail(DedicatedCoopRuntimeError::CheckpointFailed, "checkpoint.older-save",
+					DedicatedCampaignBootErrorName(published.error), CampaignBootDetail(published));
+			else CancelDedicatedCoopLoad(L"The older game could not be loaded: you play on.");
+			return;
+		}
+		// The campaign's newest save is the older game now. This process holds the other
+		// one: it ends without saving and starts again from there (sgp.cpp).
+		std::printf("[dedicated] older save taken from place %u at world minute %llu; the server starts again\n",
+			static_cast<unsigned>(game.shown.slot), static_cast<unsigned long long>(game.worldMinutes));
+		std::fflush(stdout);
+		startsAgain = true;
+		gfProgramIsRunning = FALSE;
+	}
+	bool startsAgain = false;
 
 	// Saving while players are connected (the user's choice, 2026-12-08): the
 	// time leader's pause on the map saves the campaign through the drain path a
@@ -4288,6 +4387,8 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 	impl_->tacticalContext = &context;
 	impl_->tacticalSinkRegistered = true;
 	impl_->campaignOpen = true;
+	if (openedCampaign)
+		(void)OpenDedicatedCoopSaves(impl_->boot.profileDirectory().parent_path(), openedCampaign->identity);
 	return true;
 }
 
@@ -5320,6 +5421,25 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		impl_->nextCheckpointAttempt = now + IneligibleRetryDelay;
 }
 
+void DedicatedCoopRuntime::serveSavedGames(GameContext& context) noexcept
+{
+	if (!impl_ || impl_->fatal || impl_->error != DedicatedCoopRuntimeError::None || !impl_->campaignEntered ||
+		impl_->startsAgain || impl_->selfRetirementActive || !gfProgramIsRunning) return;
+	try
+	{
+		impl_->serveSavedGames(context);
+	}
+	catch (...)
+	{
+		impl_->fail(DedicatedCoopRuntimeError::CheckpointFailed, "saved-games", "a saved game could not be handled");
+	}
+}
+
+bool DedicatedCoopRuntime::startsAgainFromOlderSave() const noexcept
+{
+	return impl_ && impl_->startsAgain && !impl_->fatal;
+}
+
 DedicatedCoopArrivalEnterResult DedicatedCoopRuntime::enterArrivalBattle(std::uint64_t decision,
 	NativePreBattleDeployment deployment) noexcept
 {
@@ -5403,6 +5523,14 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 		return false;
 	}
 	if (!impl_ || !impl_->campaignEntered || impl_->fatal) return !failed();
+	if (impl_->startsAgain)
+	{
+		// The older game the players chose is the campaign's newest save. This one is over
+		// where it stands: nothing of it is saved or sent any more, and what a player sent
+		// last goes with their connection.
+		if (impl_->tactical != nullptr) impl_->tactical->listener.stop(100);
+		return impl_->detachTacticalComposition();
+	}
 	if (!impl_->stopAdmissionAndReconcile(100)) return false;
 	const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();
 	if (impl_->tactical != nullptr && impl_->tactical->server.active())
@@ -5713,16 +5841,6 @@ DedicatedCoopRuntime::failureDiagnostic() const noexcept
 {
 	static const CoopRuntimeFailureDiagnostic unavailable;
 	return impl_ ? impl_->failureDiagnostic : unavailable;
-}
-
-const char* DedicatedCoopRuntime::bindAddress() const noexcept
-{
-	return impl_ ? impl_->options.coopBindAddress.c_str() : "";
-}
-
-std::uint16_t DedicatedCoopRuntime::bindPort() const noexcept
-{
-	return impl_ ? impl_->options.coopPort : 0;
 }
 
 DedicatedCoopCampaignEntry DedicatedCoopRuntime::entry() const noexcept

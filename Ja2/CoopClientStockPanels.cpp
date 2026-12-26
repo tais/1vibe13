@@ -585,16 +585,31 @@ void ShowBar(Host& host, const CoopClientPanelTurn& turn, const CoopClientStockP
 }
 
 // Stock moves the bar on when the next of them begins, and lets it creep there by itself.
-void MoveBar(Host& host)
+void MoveBar(Host& host, const CoopSession::CoopTurnProgress& progress)
 {
-	if (host.bar != CoopClientTurnBar::Others) return;
-	const CoopSession::CoopBookPage* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar);
-	CoopSession::CoopTurnProgress progress;
-	if (!page || !ReadCoopTurnProgress(page->bytes, progress) || progress == host.progress) return;
+	if (host.bar != CoopClientTurnBar::Others || !progress.valid() || progress == host.progress) return;
 	host.progress = progress;
 	const UINT16 done = progress.begun != 0 ? static_cast<UINT16>(progress.begun - 1) : UINT16{0};
 	InitEnemyUIBar(static_cast<UINT16>(progress.all - done), done);
 	if (progress.begun != 0) UpdateEnemyUIBar();
+}
+
+// Stock's word over the face (HandleMouseOverSoldierFaceForContMove).
+void ShowGoesOn(TacticalEntityId before, TacticalEntityId now, const wchar_t* word) noexcept
+{
+	const auto faceOf = [](TacticalEntityId merc) -> FACETYPE* {
+		TacticalActor* const soldier = SoldierOf(merc);
+		const INT32 face = soldier ? soldier->renderBindings().faceIndex() : -1;
+		return face >= 0 && face < NUM_FACE_SLOTS ? &gFacesData[face] : nullptr;
+	};
+	if (before != now)
+		if (FACETYPE* const face = faceOf(before)) face->fDisplayTextOver = FACE_ERASE_TEXT_OVER;
+	FACETYPE* const face = word ? faceOf(now) : nullptr;
+	if (!face) return;
+	std::size_t at = 0;
+	for (; at + 1 < std::size(face->zDisplayText) && word[at]; ++at) face->zDisplayText[at] = word[at];
+	face->zDisplayText[at] = 0;
+	face->fDisplayTextOver = FACE_DRAW_TEXT_OVER;
 }
 
 void DrawBar()
@@ -696,12 +711,14 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	picture.paused = host.paused;
 	picture.covered = host.covered;
 	picture.squadList = host.squadList;
+	picture.goesOn = std::find(host.faces.begin(), host.faces.end(), view.goesOn) != host.faces.end() ? view.goesOn : TacticalEntityId{};
+	ShowGoesOn(host.picture.goesOn, picture.goesOn, view.goesOnWord);
 	if (records || picture != host.picture) host.dirty = true;
 	host.picture = std::move(picture);
 	FollowCoopClientItemBox(merc ? view.merc : TacticalEntityId{}, HeldBy(host, view));
 	if (CoopClientItemBoxChanged()) host.dirty = true;
 	ShowBar(host, turn, view);
-	MoveBar(host);
+	MoveBar(host, view.progress);
 
 	host.shown = true;
 	if (MouseWelcome(host))
