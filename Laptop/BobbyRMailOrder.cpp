@@ -26,6 +26,7 @@
 	#include "Isometric Utils.h"
 	#include "PostalService.h"
 	#include "english.h"
+	#include <iterator>
 	#include <list>
 	#include <memory>
 	#include <vector>
@@ -688,6 +689,14 @@ void HandleBobbyRMailOrder()
 	HandleBobbyRMailOrderKeyBoardInput();
 }
 
+// The page of a co-op client is drawn again whenever records come from the server. The open list
+// of places lies over it, and stock only draws it when the mouse moves on it.
+void KeepBobbyRDropDownShown()
+{
+	if( gLaptopGate.mirror && gfBobbyRDropDownRegionsCreated && gubDropDownAction == BR_DROP_DOWN_NO_ACTION )
+		gubDropDownAction = BR_DROP_DOWN_DISPLAY;
+}
+
 void RenderBobbyRMailOrder()
 {
 	HVOBJECT hPixHandle;
@@ -799,6 +808,7 @@ void RenderBobbyRMailOrder()
 	// under it is drawn again.
 	if( !gfCanAcceptOrder )
 		gfDrawConfirmOrderGrpahic = TRUE;
+	KeepBobbyRDropDownShown();
 
 	MarkButtonsDirty( );
 	RenderWWWProgramTitleBar( );
@@ -2515,17 +2525,25 @@ static bool IsBobbyRayCartStillThere()
 	return false;
 }
 
+// On a co-op client: the cart as it was sent to the server.
+static std::vector<BobbyRayPurchaseStruct> gOrderedPurchases;
+
 // On a co-op client: the server packed the parcel, was paid and took it out of the shop.
 static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
 {
-	const bool onOrderForm = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER;
+	// A form that is still loading has no place for the stamp, and starts without one.
+	const bool onOrderForm = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER &&
+		guiPreviousLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER;
 	switch( answer )
 	{
 		case LaptopAnswer::Done:
 			if( onOrderForm )
 				ShowBobbyOrderAccepted();
 			else
-				memset( BobbyRayPurchases, 0, sizeof( BobbyRayPurchases ) );
+			{
+				TakeSoldCartOut( gOrderedPurchases );
+				fPausedReDrawScreenFlag = TRUE;
+			}
 			break;
 		case LaptopAnswer::NoMoney:
 			DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyROrderFormText[BOBBYR_CANT_AFFORD_PURCHASE], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
@@ -2552,9 +2570,10 @@ void PurchaseBobbyOrder()
 
 	if (gLaptopGate.mirror)
 	{
-		if (IsBobbyRayCartStillThere())
+		if (IsBobbyRayCartStillThere() &&
 			gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
-				gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered);
+				gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered))
+			gOrderedPurchases.assign(std::begin(BobbyRayPurchases), std::end(BobbyRayPurchases));
 		return;
 	}
 

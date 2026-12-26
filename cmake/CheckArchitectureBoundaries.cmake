@@ -8787,6 +8787,22 @@ foreach(coop_laptop_guard IN ITEMS
     message(FATAL_ERROR "A co-op client's laptop may not change the campaign: ${coop_laptop_guard_file} lost '${coop_laptop_guard_fragment}'")
   endif()
 endforeach()
+# Records come in while a page of Bobby Ray's is open, and the page is drawn again: it counts
+# its shelf, finds its parcels and draws the open list of places over it.
+foreach(coop_shop_page IN ITEMS
+    "Ja2/CoopClientStockScreens.cpp|RecountBobbyRayShelf();"
+    "Ja2/CoopClientStockScreens.cpp|RefreshBobbyRShipments();"
+    "Laptop/BobbyRMailOrder.cpp|KeepBobbyRDropDownShown();")
+  string(FIND "${coop_shop_page}" "|" coop_shop_page_bar)
+  string(SUBSTRING "${coop_shop_page}" 0 ${coop_shop_page_bar} coop_shop_page_file)
+  math(EXPR coop_shop_page_bar "${coop_shop_page_bar} + 1")
+  string(SUBSTRING "${coop_shop_page}" ${coop_shop_page_bar} -1 coop_shop_page_fragment)
+  file(READ "${SOURCE_ROOT}/${coop_shop_page_file}" coop_shop_page_source)
+  string(FIND "${coop_shop_page_source}" "${coop_shop_page_fragment}" coop_shop_page_position)
+  if(coop_shop_page_position EQUAL -1)
+    message(FATAL_ERROR "Bobby Ray's open pages follow the server's records: ${coop_shop_page_file} lost '${coop_shop_page_fragment}'")
+  endif()
+endforeach()
 file(GLOB coop_client_screen_files "${SOURCE_ROOT}/Ja2/CoopClient*.cpp" "${SOURCE_ROOT}/Ja2/FullEngineCoopClient*.cpp")
 foreach(coop_client_screen_file IN LISTS coop_client_screen_files)
   file(READ "${coop_client_screen_file}" coop_client_screen_text)

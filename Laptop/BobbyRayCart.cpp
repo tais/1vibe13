@@ -95,3 +95,16 @@ bool KeepWhatBobbyRayHas()
 	}
 	return allThere;
 }
+
+void TakeSoldCartOut(const std::vector<BobbyRayPurchaseStruct>& sold)
+{
+	for (const BobbyRayPurchaseStruct& gone : sold)
+		for (BobbyRayPurchaseStruct& purchase : BobbyRayPurchases)
+		{
+			if (!purchase.ubNumberPurchased || purchase.usItemIndex != gone.usItemIndex ||
+				purchase.usBobbyItemIndex != gone.usBobbyItemIndex || !purchase.fUsed != !gone.fUsed) continue;
+			if (purchase.ubNumberPurchased > gone.ubNumberPurchased) purchase.ubNumberPurchased -= gone.ubNumberPurchased;
+			else purchase = {};
+			break;
+		}
+}

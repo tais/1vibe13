@@ -147,32 +147,17 @@ UINT16 CPostalService::CreateNewShipment(UINT16 usDestinationID, UINT8  ubDelive
 		return 0;
 	}
 
-	UINT16 usNewID = 1;
+	// The first free ID, the last one of the list included: a saved game holds none above
+	// MAX_SHIPMENTS.
 	if(_UsedShipmentIDList.empty())
-	{
 		_UsedShipmentIDList.push_back(FALSE);
+	UINT16 usNewID = 1;
+	while(usNewID < _UsedShipmentIDList.size() && _UsedShipmentIDList[usNewID])
+		usNewID++;
+	if(usNewID == _UsedShipmentIDList.size())
 		_UsedShipmentIDList.push_back(TRUE);
-	}
 	else
-	{
-		while(1)
-		{
-			if(usNewID == _UsedShipmentIDList.size() - 1)	// All IDs assigned, add a new one
-			{
-				usNewID++;
-				_UsedShipmentIDList.push_back(TRUE);
-				break;
-			}
-
-			if(!_UsedShipmentIDList[usNewID])	// Found an ID that is not assigned
-			{
-				_UsedShipmentIDList[usNewID] = TRUE;
-				break;	
-			}
-
-			usNewID++;
-		}
-	}
+		_UsedShipmentIDList[usNewID] = TRUE;
 
 	ShipmentStruct shs{};
 	shs.usID			= usNewID;

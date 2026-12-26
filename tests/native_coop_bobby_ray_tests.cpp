@@ -60,10 +60,12 @@ extern CPostalService gPostalService;
 extern std::vector<PDestinationStruct> gDestinationTable;
 extern std::vector<PShipmentStruct> gShipmentTable;
 extern INT32 gbSelectedCity, giGrandTotal;
-extern UINT8 gubSelectedLight;
+extern UINT8 gubSelectedLight, gubDropDownAction;
+extern BOOLEAN gfCanAcceptOrder, gfBobbyRDropDownRegionsCreated;
 extern UINT32 guiPreviousLaptopMode;
 extern UINT16 gubCurPage, gubNumPages, gusFirstItemIndex;
 void PurchaseBobbyOrder();
+void KeepBobbyRDropDownShown();
 extern WorldItems gAllWorldItems;
 
 namespace
@@ -316,6 +318,10 @@ void Refusals(Fixture& fixture)
 	CHECK(Parcels() == MAX_SHIPMENTS, "the post has all the parcels it can carry");
 	CHECK(Buy(cart).outcome == CoopBookOutcome::NotNow && LaptopSaveInfo.iCurrentBalance == Money && Parcels() == MAX_SHIPMENTS &&
 		Fixture::stock(Rope).ubQtyOnHand == 5, "then the shop waits, and nobody pays");
+	CHECK(gPostalService.DeliverShipment(MAX_SHIPMENTS) && Buy(cart).outcome == CoopBookOutcome::Applied &&
+		gPostalService.LookupShipmentList().back().usID == MAX_SHIPMENTS, "until a parcel arrived, whose number is free again");
+	Bytes records;
+	CHECK(CaptureCoopCampaignSection(CoopCampaignSection::Shipments, records), "and the campaign can still be saved");
 }
 
 void NobodyIsThere(Fixture& fixture)
@@ -415,6 +421,7 @@ public:
 	unsigned orders = 0, others = 0;
 	UINT16 destination = 0;
 	INT32 price = 0;
+	LaptopReply reply = nullptr;
 	void readMail(INT32, UINT32) override { ++others; }
 	void deleteMail(INT32, UINT32) override { ++others; }
 	void readFile(UINT8, UINT32) override { ++others; }
@@ -426,9 +433,9 @@ public:
 	bool hireMerc(UINT8, bool, UINT8, LaptopReply) override { return other(); }
 	bool hireImp(const ImpCharacter&, INT32, LaptopReply) override { return other(); }
 	bool insure(UINT8, INT32, INT32, LaptopReply) override { return other(); }
-	bool orderFromBobbyRay(UINT16 to, UINT8, INT32 most, LaptopReply) override
+	bool orderFromBobbyRay(UINT16 to, UINT8, INT32 most, LaptopReply then) override
 	{
-		++orders; destination = to; price = most;
+		++orders; destination = to; price = most; reply = then;
 		return true;
 	}
 	bool sendFlowers(UINT16, INT32, bool, LaptopReply) override { return other(); }
@@ -438,19 +445,83 @@ private:
 	bool other() { ++others; return false; }
 };
 
+void PutInCart(std::size_t row, std::uint16_t item, std::uint16_t place, UINT8 count, bool used = false)
+{
+	BobbyRayPurchases[row] = {};
+	BobbyRayPurchases[row].usItemIndex = item;
+	BobbyRayPurchases[row].usBobbyItemIndex = place;
+	BobbyRayPurchases[row].ubNumberPurchased = count;
+	BobbyRayPurchases[row].fUsed = used;
+}
+
+// The server's answer finds the player on the form, or somewhere else.
+void OrderForm(Fixture& fixture)
+{
+	fixture.campaign();
+	Asked asked;
+	gLaptopGate.mirror = true;
+	gLaptopGate.orders = &asked;
+	const auto order = [&] {
+		std::memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
+		PutInCart(0, Rope, Fixture::place(Rope), 2);
+		PutInCart(1, Lamp, 0, 1, true);
+		RefreshBobbyRayDestinationSnapshot();
+		for (std::size_t i = 0; i < gDestinationTable.size(); ++i)
+			if (gDestinationTable[i] && gDestinationTable[i]->usID == fixture.drassen) gbSelectedCity = static_cast<INT32>(i);
+		gfCanAcceptOrder = TRUE;
+		asked.reply = nullptr;
+		PurchaseBobbyOrder();
+		CHECK(asked.reply, "the form waits for an answer");
+	};
+	const auto answer = [&](UINT32 shown, UINT32 wanted) {
+		guiPreviousLaptopMode = shown; guiCurrentLaptopMode = wanted;
+		if (asked.reply) asked.reply(LaptopAnswer::Done, 0);
+	};
+	order();
+	answer(LAPTOP_MODE_BOBBY_R_MAILORDER, LAPTOP_MODE_BOBBY_R_MAILORDER);
+	CHECK(!gfCanAcceptOrder && gbSelectedCity == -1 && BobbyRayPurchases[0].ubNumberPurchased == 2,
+		"the form gets its stamp, over what was ordered");
+	order();
+	answer(LAPTOP_MODE_BOBBY_R_GUNS, LAPTOP_MODE_BOBBY_R_MAILORDER);
+	CHECK(gfCanAcceptOrder && !BobbyRayPurchases[0].ubNumberPurchased && !BobbyRayPurchases[1].ubNumberPurchased,
+		"a form that still loads shows no stamp, and what was sold cannot be ordered again");
+	order();
+	BobbyRayPurchases[0].ubNumberPurchased = 3;
+	PutInCart(2, Kit, Fixture::place(Kit), 1);
+	PutInCart(3, Lamp, Fixture::place(Lamp), 1);
+	answer(LAPTOP_MODE_BOBBY_R_MISC, LAPTOP_MODE_BOBBY_R_MISC);
+	CHECK(gfCanAcceptOrder && BobbyRayPurchases[0].usItemIndex == Rope && BobbyRayPurchases[0].ubNumberPurchased == 1 &&
+		!BobbyRayPurchases[1].ubNumberPurchased && BobbyRayPurchases[2].usItemIndex == Kit &&
+		BobbyRayPurchases[2].ubNumberPurchased == 1 && BobbyRayPurchases[3].usItemIndex == Lamp &&
+		BobbyRayPurchases[3].ubNumberPurchased == 1, "what the player put in since the order stays in the cart");
+
+	// Records come in while the list of places is open.
+	constexpr UINT8 Nothing = 0, Close = 2, Draw = 3;
+	gubDropDownAction = Nothing;
+	KeepBobbyRDropDownShown();
+	CHECK(gubDropDownAction == Nothing, "a closed list stays closed");
+	gfBobbyRDropDownRegionsCreated = TRUE;
+	KeepBobbyRDropDownShown();
+	CHECK(gubDropDownAction == Draw, "an open one is drawn over the new page");
+	gubDropDownAction = Close;
+	KeepBobbyRDropDownShown();
+	CHECK(gubDropDownAction == Close, "and one that the player closes is closed");
+	gfBobbyRDropDownRegionsCreated = FALSE;
+	gubDropDownAction = Nothing;
+	gbSelectedCity = -1; gfCanAcceptOrder = TRUE;
+	guiPreviousLaptopMode = guiCurrentLaptopMode = LAPTOP_MODE_NONE;
+	std::memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
+	gLaptopGate = {};
+}
+
 void Pages(Fixture& fixture)
 {
 	fixture.campaign();
 	Asked asked;
 	gLaptopGate.mirror = true;
 	gLaptopGate.orders = &asked;
-	BobbyRayPurchases[0].usItemIndex = Rope;
-	BobbyRayPurchases[0].usBobbyItemIndex = Fixture::place(Rope);
-	BobbyRayPurchases[0].ubNumberPurchased = 4;
-	BobbyRayPurchases[1].usItemIndex = Lamp;
-	BobbyRayPurchases[1].usBobbyItemIndex = 0;
-	BobbyRayPurchases[1].ubNumberPurchased = 1;
-	BobbyRayPurchases[1].fUsed = TRUE;
+	PutInCart(0, Rope, Fixture::place(Rope), 4);
+	PutInCart(1, Lamp, 0, 1, true);
 	RefreshBobbyRayDestinationSnapshot();
 	for (std::size_t i = 0; i < gDestinationTable.size(); ++i)
 		if (gDestinationTable[i] && gDestinationTable[i]->usID == fixture.drassen) gbSelectedCity = static_cast<INT32>(i);
@@ -544,6 +615,7 @@ int main()
 	Restart(fixture);
 	Pablo(fixture);
 	LostParcels(fixture);
+	OrderForm(fixture);
 	Pages(fixture);
 	Records(fixture);
 	if (!failures) std::puts("native co-op Bobby Ray: all right");

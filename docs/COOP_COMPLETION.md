@@ -14364,16 +14364,20 @@ server reads again right after every order and every second on the map.
 - *The cart is the player's own,* and one order carries all of it. The server sells the whole cart at no more than the price
   of the form, or nothing. Of the last item the second player hears stock's "no more in stock"; the cart keeps what is left,
   and the next press on Accept orders that. An answer "out of date" now comes with the records that made it so.
-- *The post carries 255 parcels.* One more stopped the server; the shop now says "not now" and takes no money.
+  If the player left the form before the answer, only what was sold leaves the cart (`TakeSoldCartOut`); a form that is
+  still loading then counts as left, else it lost the stamp and offered the same goods once more.
+- *The post carries 255 parcels.* One more stopped the server; the shop now says "not now" and takes no money. A new parcel
+  takes the first free number. Stock never gave the last one again, so parcel 256 could follow, and no game could be saved.
 - *A parcel nobody waits for.* The list has fifteen places abroad. A parcel to one of them stopped the campaign when it
   arrived, in single player too; it stays there now, as in stock 1.13. The question before such an order is asked on a client
   as well: a new game gives "abroad" to the enemy, which only the server knew.
 - *Pablo takes what is in the parcel.* While nobody was in Drassen, he put some other thing aside in its place.
 - After a restart of the server the mail about a parcel had no place in it.
-- The stamp of an accepted order stays when the page is drawn again, and the site's signs work when the shop opens while a
-  player stands before it.
+- The stamp of an accepted order and the open list of places stay when the page is drawn again, and the site's signs work
+  when the shop opens while a player stands before it.
 Tests: `native_coop_bobby_ray` (the last item for two players, one entry in the finances per order, refusals, an arrival with
-nobody there, theft, a lost plane, the enemy's airport, abroad, the pages). Not seen on the installed game yet:
+nobody there, theft, a lost plane, the enemy's airport, abroad, the pages, an answer after the form was left). Not seen on
+the installed game yet:
 `full_engine_coop_installed_laptop.py --shop` opens the shop, sends a parcel and presses everything on all eight pages.
 
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
