@@ -3,6 +3,7 @@
 #include "Animation Control.h"
 #include "Assignments.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopPlayers.h"
 #include "Handle Doors.h"
 #include "Handle UI.h"
 #include "Isometric Utils.h"
@@ -87,9 +88,7 @@ bool RoomFor(TacticalActor& merc, UINT16 pose, INT32 grid)
 		!TileIsOutOfBounds(FindGridNoFromSweetSpotWithStructData(&merc, pose, grid, 5, &direction, FALSE));
 }
 
-// MakeSoldiersTacticalAnimationReflectAssignment for a merc who stands in the sector.
-// Stock works from the tile the merc arrived at and so moves them back to it; here they
-// begin where they are.
+// MakeSoldiersTacticalAnimationReflectAssignment, from where the merc is.
 void ShowAssignment(TacticalActor& merc)
 {
 	if (!merc.roster().inSector() || merc.vitals().health() < OKLIFE) return;
@@ -218,6 +217,12 @@ CoopBookAnswer RunDedicatedCoopPersonLook(const CoopSession::CoopBookView& view,
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 
+void ShowDedicatedCoopSectorAssignment(TacticalActor& merc)
+{
+	(void)TacticalActorRouteExecution::stop(merc);
+	ShowAssignment(merc);
+}
+
 CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint8_t kind, std::uint8_t parameter)
 {
 	using Code = DedicatedCoopAssignmentCode;
@@ -231,10 +236,7 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::Applied:
 			// Whoever is no longer on the team (Unescort) keeps the pose they had.
 			if (kind != static_cast<std::uint8_t>(Kind::Unescort) && ResolveJa2TacticalEntity(id) == &merc)
-			{
-				(void)TacticalActorRouteExecution::stop(merc);
-				ShowAssignment(merc);
-			}
+				ShowDedicatedCoopSectorAssignment(merc);
 			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::Unchanged: return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::InvalidParameter:
@@ -269,6 +271,21 @@ const wchar_t* DedicatedCoopSectorAssignRefusal(const CoopSession::CoopBookView&
 	return nullptr;
 }
 
+bool MayAssignInDedicatedCoopSector(const CoopSession::CoopBookView& view, TacticalActor& merc, std::uint8_t kind, CoopBookAnswer& refusal)
+{
+	if (const wchar_t* const notNow = DedicatedCoopSectorAssignRefusal(view, merc, kind))
+	{
+		refusal = MakeCoopBookAnswer(CoopBookOutcome::NotNow, notNow);
+		return false;
+	}
+	// Whoever works on something is nobody's to command; any player may call them back.
+	const TacticalEntityId id = GetJa2TacticalEntityId(merc);
+	if (view.controls(id) || !OK_CONTROLLABLE_MERC((&merc))) return true;
+	const CoopSession::PeerIdentity* const owner = view.ownerOf(id);
+	refusal = Refuse((L"%s belongs to " + (owner ? DedicatedCoopPlayerName(*owner) : std::wstring(L"another player")) + L".").c_str(), merc);
+	return false;
+}
+
 CoopBookAnswer RunDedicatedCoopSectorAssign(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order)
 {
 	CoopSession::CoopSectorAssign assign;
@@ -277,9 +294,7 @@ CoopBookAnswer RunDedicatedCoopSectorAssign(const CoopSession::CoopBookView& vie
 	TacticalActor* const merc = ResolveJa2TacticalEntity(assign.merc);
 	if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM || !merc->roster().inSector())
 		return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-	if (const wchar_t* const refusal = DedicatedCoopSectorAssignRefusal(view, *merc, assign.kind))
-		return MakeCoopBookAnswer(CoopBookOutcome::NotNow, refusal);
-	// Whoever works on something is nobody's to command; any player may call them back.
-	if (!view.controls(assign.merc) && OK_CONTROLLABLE_MERC(merc)) return Refuse(L"%s belongs to another player.", *merc);
+	CoopBookAnswer refusal;
+	if (!MayAssignInDedicatedCoopSector(view, *merc, assign.kind, refusal)) return refusal;
 	return ApplyDedicatedCoopSectorAssignment(*merc, assign.kind, assign.parameter);
 }
