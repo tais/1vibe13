@@ -229,6 +229,14 @@ target_include_directories(coop_placement_tests PRIVATE
 target_compile_features(coop_placement_tests PRIVATE cxx_std_17)
 add_test(NAME coop_placement COMMAND coop_placement_tests)
 
+add_executable(coop_sector_exit_tests coop_sector_exit_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_sector_exit_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_sector_exit_tests PRIVATE cxx_std_17)
+add_test(NAME coop_sector_exit COMMAND coop_sector_exit_tests)
+
 add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
 target_include_directories(coop_battle_events_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -2524,6 +2532,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_tour.py)
+  add_test(
+    NAME full_engine_coop_installed_gallery_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_gallery.py)
   add_test(
     NAME full_engine_coop_installed_map_travel_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

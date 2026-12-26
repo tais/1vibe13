@@ -183,6 +183,7 @@ BOOLEAN GridNoNearSectorExitEdge( INT32 sGridNo, INT8 bExitDirection );
 UINT8 SetInsertionDataFromAdjacentMoveDirection( TacticalActor *pSoldier, UINT8 ubTacticalDirection, INT32 sAdditionalData );
 BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, INT32 usAdditionalData );//dnl ch56 151009
 BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *puiTraverseTimeInMinutes );//dnl ch56 151009
+BOOLEAN OKForSectorExitOf( SoldierID usSelected, INT32 iSquad, INT8 bExitDirection, INT32 usAdditionalData, UINT32 *puiTraverseTimeInMinutes );
 void SetupNewStrategicGame( );
 
 BOOLEAN LoadStrategicInfoFromSavedFile( HWFILE hFile );

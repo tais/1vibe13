@@ -34,11 +34,13 @@ enum class DedicatedCoopAssignmentCode : std::uint8_t
 	Unchanged,        // already on that assignment / in that state
 	UnsupportedKind,
 	InsufficientFunds, // the stock militia training fee exceeds the balance
-	FeeNotAgreed      // militia training in an unpaid sector without the player's yes to its fee
+	FeeNotAgreed,     // militia training in an unpaid sector without the player's yes to its fee
+	OthersMerc        // in the loaded sector only their own player gives a merc other work
 };
 
-// The strategic map's orders come with no tactical world loaded; `inSector` is
-// stock's menu in a sector that is (DedicatedCoopBattleMenus).
+// `inSector` is for a merc who stands in the loaded sector: stock's menu there
+// (DedicatedCoopBattleMenus) and the map over it (DedicatedCoopMapOrders). Without it
+// the order is for somebody on the map, with or without a loaded sector elsewhere.
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId merc, std::uint8_t kind,
 	std::uint8_t parameter, bool inSector = false) noexcept;
 
