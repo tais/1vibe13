@@ -864,31 +864,41 @@ void ToggleRadarScreenRender( void )
 	return;
 }
 
+// the picture behind the squad list, over the radar's end of the panel
+BOOLEAN BlitSquadListPanel( void )
+{
+	VOBJECT_DESC	VObjectDesc;
+	HVOBJECT hHandle;
+	UINT32 uiHandle;
+
+	VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
+	FilenameForBPP("INTERFACE\\squadpanel.sti", VObjectDesc.ImageFile);
+	CHECKF(AddVideoObject(&VObjectDesc, &uiHandle));
+
+	GetVideoObject(&hHandle, uiHandle);
+	INT32 xCoord = (xResOffset + xResSize - 102 - 1);
+	if (isWidescreenUI())
+	{
+		xCoord += 224;
+	}
+	BltVideoObject( guiSAVEBUFFER, hHandle, 0, xCoord, gsVIEWPORT_END_Y, VO_BLT_SRCTRANSPARENCY,NULL );
+	RestoreExternBackgroundRect(xCoord, gsVIEWPORT_END_Y, 102,( INT16 ) ( SCREEN_HEIGHT - gsVIEWPORT_END_Y ) );
+
+	DeleteVideoObjectFromIndex( uiHandle );
+	return( TRUE );
+}
+
 BOOLEAN CreateDestroyMouseRegionsForSquadList( void )
 {
 	// will check the state of renderradarscreen flag and decide if we need to create mouse regions for
 	static BOOLEAN fCreated = FALSE;
 	INT16 sCounter = 0;
-	VOBJECT_DESC	VObjectDesc;
-	HVOBJECT hHandle;
-	UINT32 uiHandle;
 
 	if( ( fRenderRadarScreen == FALSE ) && ( fCreated == FALSE ) )
 	{
 		// create regions
 		// load graphics
-		VObjectDesc.fCreateFlags=VOBJECT_CREATE_FROMFILE;
-		FilenameForBPP("INTERFACE\\squadpanel.sti", VObjectDesc.ImageFile);
-		CHECKF(AddVideoObject(&VObjectDesc, &uiHandle));
-
-		GetVideoObject(&hHandle, uiHandle);
-		INT32 xCoord = (xResOffset + xResSize - 102 - 1);
-		if (isWidescreenUI())
-		{
-			xCoord += 224;
-		}
-		BltVideoObject( guiSAVEBUFFER, hHandle, 0, xCoord, gsVIEWPORT_END_Y, VO_BLT_SRCTRANSPARENCY,NULL );
-		RestoreExternBackgroundRect(xCoord, gsVIEWPORT_END_Y, 102,( INT16 ) ( SCREEN_HEIGHT - gsVIEWPORT_END_Y ) );
+		CHECKF(BlitSquadListPanel());
 
 		INT16 sVisible = 0;
 		for( sCounter = 0; sCounter < NUMBER_OF_SQUADS; sCounter++ )
@@ -909,8 +919,6 @@ BOOLEAN CreateDestroyMouseRegionsForSquadList( void )
 			sVisible++;
 		}
 		gsNumSquadListRegions = sVisible;
-
-		DeleteVideoObjectFromIndex( uiHandle );
 
 		// reset the highlighted line
 		sSelectedSquadLine = -1;
@@ -954,12 +962,42 @@ BOOLEAN CreateDestroyMouseRegionsForSquadList( void )
 }
 
 
+// One squad's name in the sVisible-th place of the list.
+static void RenderSquadListRow( INT16 sVisible, INT16 sSquad, BOOLEAN fHovered, BOOLEAN fCurrent )
+{
+	INT16 sX, sY;
+	CHAR16 sString[40];
+
+	// the name to display for this squad
+	const STR16 pName = ( gGameExternalOptions.fUseXMLSquadNames && sSquad < (INT16)gSquadNameVector.size() )
+							? ( swprintf( sString, L"%s", gSquadNameVector[sSquad].c_str() ), sString )
+							: pSquadMenuStrings[ sSquad ];
+
+	// position: same packed slot the mouse region uses, so text lines up with hover
+	INT16 sX0, sY0, sX1, sY1;
+	GetSquadListSlotRect( sVisible, &sX0, &sY0, &sX1, &sY1 );
+
+	// vertically center within the row, then left-align with a small inset
+	FindFontCenterCoordinates( sX0, sY0, RADAR_WINDOW_WIDTH / 2 - 1, (INT16)( sY1 - sY0 ), pName, SQUAD_FONT, &sX, &sY );
+	sX = (INT16)( sX0 + 2 );
+
+	// colour: hovered = white, current squad = light green, otherwise dark green
+	if( fHovered )
+		SetFontForeground( FONT_WHITE );
+	else if( fCurrent )
+		SetFontForeground( FONT_LTGREEN );
+	else
+		SetFontForeground( FONT_DKGREEN );
+
+	SetFontBackground( FONT_BLACK );
+
+	mprintf( sX, sY, pName );
+}
+
 void RenderSquadList( void )
 {
 	// show list of squads
 	INT16 sCounter = 0;
-	INT16 sX, sY;
-	CHAR16 sString[40];
 
 	// clear region
 	// CHRISL:
@@ -980,31 +1018,32 @@ void RenderSquadList( void )
 		if( IsSquadOnCurrentTacticalMap( sCounter ) == FALSE )
 			continue;
 
-		// the name to display for this squad
-		const STR16 pName = ( gGameExternalOptions.fUseXMLSquadNames && sCounter < (INT16)gSquadNameVector.size() )
-								? ( swprintf( sString, L"%s", gSquadNameVector[sCounter].c_str() ), sString )
-								: pSquadMenuStrings[ sCounter ];
-
-		// position: same packed slot the mouse region uses, so text lines up with hover
-		INT16 sX0, sY0, sX1, sY1;
-		GetSquadListSlotRect( sVisible, &sX0, &sY0, &sX1, &sY1 );
+		RenderSquadListRow( sVisible, sCounter, sSelectedSquadLine == sCounter, CurrentSquad( ) == ( INT32 ) sCounter );
 		sVisible++;
+	}
+}
 
-		// vertically center within the row, then left-align with a small inset
-		FindFontCenterCoordinates( sX0, sY0, RADAR_WINDOW_WIDTH / 2 - 1, (INT16)( sY1 - sY0 ), pName, SQUAD_FONT, &sX, &sY );
-		sX = (INT16)( sX0 + 2 );
+INT16 SquadListRowForStaticPresentation( INT16 sRows, INT16 sMouseX, INT16 sMouseY )
+{
+	for( INT16 sRow = 0; sRow < sRows; sRow++ )
+	{
+		INT16 sX0, sY0, sX1, sY1;
+		GetSquadListSlotRect( sRow, &sX0, &sY0, &sX1, &sY1 );
+		if( sMouseX >= sX0 && sMouseX <= sX1 && sMouseY >= sY0 && sMouseY < sY1 )
+			return( sRow );
+	}
+	return( -1 );
+}
 
-		// colour: hovered = white, current squad = light green, otherwise dark green
-		if( sSelectedSquadLine == sCounter )
-			SetFontForeground( FONT_WHITE );
-		else if( CurrentSquad( ) == ( INT32 ) sCounter )
-			SetFontForeground( FONT_LTGREEN );
-		else
-			SetFontForeground( FONT_DKGREEN );
-
-		SetFontBackground( FONT_BLACK );
-
-		mprintf( sX, sY, pName );
+void RenderSquadListForStaticPresentation( const INT16 *psSquads, INT16 sRows, INT16 sCurrentSquad, INT16 sHoveredRow )
+{
+	RestoreExternBackgroundRect( RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y, RADAR_WINDOW_WIDTH, SQUAD_REGION_HEIGHT );
+	ColorFillVideoSurfaceArea( FRAME_BUFFER, RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y, RADAR_WINDOW_TM_X + RADAR_WINDOW_WIDTH, RADAR_WINDOW_TM_Y + SQUAD_REGION_HEIGHT, Get16BPPColor( FROMRGB(0,0,0) ) );
+	SetFont( SQUAD_FONT );
+	for( INT16 sRow = 0; sRow < sRows; sRow++ )
+	{
+		if( psSquads[ sRow ] >= 0 && psSquads[ sRow ] < NUMBER_OF_SQUADS )
+			RenderSquadListRow( sRow, psSquads[ sRow ], sRow == sHoveredRow, psSquads[ sRow ] == sCurrentSquad );
 	}
 }
 
