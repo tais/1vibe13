@@ -68,7 +68,7 @@ class MapFiltersProbeTests(unittest.TestCase):
 
     def test_the_note_lines_are_stocks_english_text(self):
         text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8-sig")
-        for line in (probe.TRAINING_LINE, probe.NO_MILITIA_LINE):
+        for line in (probe.TRAINING_LINE, probe.NO_MILITIA_LINE, probe.UNCHANGED_LINE):
             self.assertIn(f'L"{line}",', text)
         self.assertEqual(probe.NO_MILITIA_SECONDS, 5.35)
 
@@ -81,14 +81,13 @@ class MapFiltersProbeTests(unittest.TestCase):
         self.assertTrue(probe.militia_note(value, None))
         self.assertFalse(probe.militia_note(value, probe.NO_MILITIA_LINE))
 
-    def test_a_plot_end_ends_the_note_through_an_input(self):
-        def value(plotting=False, shown=False, ended="input"):
-            return {"plotting": plotting, "militia": {"note": {"shown": shown, "text": "", "ended": ended}}}
-        self.assertTrue(probe.plot_and_note_ended(value()))
-        self.assertFalse(probe.plot_and_note_ended(value(plotting=True)))
-        self.assertFalse(probe.plot_and_note_ended(value(shown=True)))
-        for ended in ("timeout", "hidden", "none"):
-            self.assertFalse(probe.plot_and_note_ended(value(ended=ended)), ended)
+    def test_a_plots_end_says_that_the_destination_is_unchanged(self):
+        def value(plotting=False, shown=True, text=probe.UNCHANGED_LINE):
+            return {"plotting": plotting, "militia": {"note": {"shown": shown, "text": text, "ended": "none"}}}
+        self.assertTrue(probe.plot_ended_unchanged(value()))
+        self.assertFalse(probe.plot_ended_unchanged(value(plotting=True)))
+        self.assertFalse(probe.plot_ended_unchanged(value(shown=False)), "a plot that ends without a word")
+        self.assertFalse(probe.plot_ended_unchanged(value(text=probe.NO_MILITIA_LINE)), "the older note still there")
 
     def test_the_tactical_button_leaves_the_note_to_the_map(self):
         def value(shown=False, note=False, ended="hidden"):

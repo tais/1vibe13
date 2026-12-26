@@ -25,7 +25,9 @@ UINT32 Borders = 0, Buttons = 0, Texture = 0;
 
 // MessageBoxScreen.cpp: the default width, the buttons' size and gap.
 constexpr UINT16 MessageDefaultWidth = 300;
-constexpr std::int32_t ButtonWidth = 61, ButtonHeight = 20, ButtonGap = 15;
+constexpr std::int32_t ButtonWidth = FullEngineCoopClientMapMessageButtonWidth, ButtonHeight = FullEngineCoopClientMapMessageButtonHeight;
+// The longest text WordWrap.cpp can wrap even if it were one word.
+constexpr std::size_t MessageMostText = 639;
 // MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS: a column of buttons 35 apart, the first 154
 // above the box's bottom, as wide as DoMessageBox takes them to be.
 constexpr std::int32_t ChoiceColumn = 115, ChoiceFirst = 154, ChoiceStep = 35;
@@ -371,13 +373,10 @@ void FullEngineCoopClientMapMessage::render(const FullEngineCoopClientMapMessage
 		if (box_ == -1 || text_ != view->text)
 		{
 			release();
-			CHAR16 message[256];
-			const std::size_t length = (std::min)(std::wcslen(view->text), std::size_t(255));
-			std::copy(view->text, view->text + length, message);
-			message[length] = L'\0';
+			std::wstring message(view->text, (std::min)(std::wcslen(view->text), MessageMostText));
 			// DoMessageBox's basic style: no width increase, no fixed width.
 			UINT16 width = 0, height = 0;
-			const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message,
+			const INT32 box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message.data(),
 				MessageDefaultWidth, 40, 10, 30, &width, &height);
 			if (box == -1) return;
 			box_ = box;
@@ -402,15 +401,13 @@ void FullEngineCoopClientMapMessage::render(const FullEngineCoopClientMapMessage
 			drawn_ = {};
 			return;
 		}
-		// DoMessageBox: OK centred, or YES and NO side by side, above the box's bottom.
+		// DoMessageBox: the buttons side by side, above the box's bottom.
 		const auto count = static_cast<std::int32_t>(view->buttonCount);
-		const std::int32_t row = count * ButtonWidth + (count - 1) * ButtonGap;
-		const std::int32_t buttonX = (width_ - row) / 2;
 		const std::int32_t buttonY = height_ - ButtonHeight - 10;
 		drawn_.buttonCount = view->buttonCount;
 		for (std::int32_t button = 0; button < count; ++button)
 		{
-			drawn_.buttonX[button] = x + buttonX + button * (ButtonWidth + ButtonGap);
+			drawn_.buttonX[button] = x + FullEngineCoopClientMapMessageButtonX(width_, count, button);
 			drawn_.buttonY[button] = y + buttonY;
 			DrawButton(drawn_.buttonX[button], drawn_.buttonY[button], view->buttons[button], view->pressed == button);
 		}
