@@ -385,11 +385,11 @@ public:
 	// both slots must hold an ordinary object of the selected owned merc.
 	FullEngineCoopClientIntentRequest attachInventoryItem(const FullEngineCoopClientControllerView& view,
 		std::uint16_t sourceSlot, std::uint16_t targetSlot) noexcept;
-	// Stock's click on an attachment in the item box: it comes off the object of
-	// the selected merc and hangs on the item cursor (the authority gives it a
-	// free place, which is held as soon as the panel shows it there).
-	FullEngineCoopClientIntentRequest detachAttachment(const FullEngineCoopClientControllerView& view,
-		std::uint16_t slot, std::uint8_t object, std::uint8_t attachment) noexcept;
+	// An order of stock's item box or key ring for the selected merc (CoopClientItemBox.h).
+	// What it takes off (`arrives`, so many of it) hangs on the item cursor as soon as the
+	// panel shows it, and so does what is left of the held stack, or all of it after a refusal.
+	FullEngineCoopClientIntentRequest itemBoxOrder(const FullEngineCoopClientControllerView& view,
+		const ItemBoxOrder& order, std::uint16_t arrives, std::uint8_t arriving) noexcept;
 	// Stock's click with ammunition on the item cursor on the robot (Interface
 	// Items.cpp, HandleItemPointerClick): one magazine for its gun. Whether the
 	// merc stands beside it and the calibre fits is the authority's to say.
@@ -638,6 +638,9 @@ private:
 		std::uint8_t arriving = 0;
 		std::uint16_t slot = 0xffff, item = 0;  // the held stack
 		std::uint8_t held = 0, stack = 0;       // how many were held, of how many
+		std::uint8_t object = CoopSession::AnyObjectOfStack;
+		bool stays = false;                     // the order has nothing to do with what is held
+		bool again = false;                     // refused: it hangs there as before
 		bool asked = false;                     // the order is under way
 	};
 	HeldAfter heldAfter_{};

@@ -1,6 +1,5 @@
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientItemLists.h>
-#include <Ja2/FullEngineCoopClientMoneyBox.h>
 #include <Ja2/FullEngineCoopClientCommandTranslator.h>
 #include <Ja2/FullEngineCoopClientOrderRefusal.h>
 #include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
@@ -2441,42 +2440,6 @@ void TestMoneyIsTakenAndHeld()
 	CHECK(controller.inventorySourceSlot() == 65535, "and a later one is not taken for it");
 }
 
-void TestMoneyBoxCounts()
-{
-	using Box = FullEngineCoopClientMoneyBox;
-	using Button = FullEngineCoopClientMoneyButton;
-	using Press = FullEngineCoopClientMoneyPress;
-	Box box;
-	CHECK(!box.isOpen() && box.press(Button::Ten, false) == Press::Nothing, "a closed box does nothing");
-	box.open({1,1}, Box::Account, 45000);
-	CHECK(box.isOpen() && box.fromAccount() && box.press(Button::Hundred, true) == Press::Nothing && box.removing() == 0,
-		"nothing to take off yet");
-	for (int press = 0; press < 20; ++press) CHECK(box.press(Button::Thousand, false) == Press::Changed, "up to 20000");
-	CHECK(box.press(Button::Ten, false) == Press::TooMuch && box.removing() == 20000 && box.remaining() == 25000,
-		"stock's limit for the account");
-	CHECK(box.press(Button::Hundred, true) == Press::Changed && box.removing() == 19900 &&
-		box.press(Button::Ten, false) == Press::Changed && box.removing() == 19910, "down and up again");
-	box.setTotal(30000);
-	CHECK(box.removing() == 19910 && box.remaining() == 10090, "the amount stands while the account has it");
-	box.setTotal(500);
-	CHECK(box.removing() == 0 && box.remaining() == 500 && box.press(Button::Thousand, false) == Press::Nothing,
-		"and starts again when it does not");
-	CHECK(box.press(Button::Done, true) == Press::Nothing && box.press(Button::Done, false) == Press::Done, "Done is the left button");
-	box.open({1,1}, 16, 45000);
-	for (int press = 0; press < 45; ++press) (void)box.press(Button::Thousand, false);
-	CHECK(!box.fromAccount() && box.removing() == 45000 && box.remaining() == 0, "a pile has no limit of its own");
-	box.close();
-	CHECK(!box.isOpen() && box.removing() == 0, "closed and forgotten");
-
-	const auto place = FullEngineCoopClientMoneyBoxLayout::At(100, 400, true);
-	CHECK(place.left == 215 && place.top == 401 && FullEngineCoopClientMoneyBoxLayout::At(100, 400, false).left == 314,
-		"stock's two places over the panel");
-	CHECK(place.buttonAt(344, 411) == Button::Thousand && place.buttonAt(378, 411) == Button::Hundred &&
-		place.buttonAt(344, 443) == Button::Ten && place.buttonAt(411, 462) == Button::Done &&
-		place.buttonAt(412, 462) == Button::None && place.buttonAt(344, 431) == Button::None &&
-		place.buttonAt(343, 411) == Button::None, "the four buttons and nothing between them");
-}
-
 // 11.21: stock's item cursor over a teammate in the world passes the held
 // object to him; the authority places it as stock's AutoPlaceObject does.
 void TestHeldItemIsPassedByAClickOnATeammate()
@@ -3069,32 +3032,70 @@ void TestStackIsSplitMergedAndPutDown()
 	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 2, "the others stay on the cursor");
 }
 
-// Stock's click on an attachment, and on the robot with ammunition held.
-void TestAttachmentComesOffAndTheRobotIsReloaded()
+// An order of stock's item box, and stock's click on the robot with ammunition held.
+void TestItemBoxOrdersAndTheRobotIsReloaded()
 {
 	InventoryFixture fixture;
-	fixture.first.attachments = {{5, 0, 1, 210, 80}, {5, 0, 3, 211, 90}};
 	fixture.first.slots[17] = {17,72,3,30,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
 		CoopSession::CoopInventoryStatusKind::AmmoRounds,90};
 	auto view = fixture.view();
 	FullEngineCoopClientController controller; controller.synchronize(view);
-	CHECK(!controller.detachAttachment(view, 5, 0, 1) && controller.openInventory(view), "not without the merc's panel");
-	CHECK(!controller.detachAttachment(view, 5, 0, 0) && !controller.detachAttachment(view, 5, 1, 1) &&
-		!controller.detachAttachment(view, 14, 0, 1), "only what the server told is there");
-	CHECK(controller.selectInventorySource(view, 14) && !controller.detachAttachment(view, 5, 0, 1) &&
-		controller.selectInventorySource(view, 14), "not with something on the cursor");
-	const auto off = controller.detachAttachment(view, 5, 0, 3);
-	const auto* detach = std::get_if<CoopSession::DetachItemTacticalIntent>(&off.payload);
-	CHECK(off && off.actor == (TacticalEntityId{1,1}) && detach && detach->slot == 5 && detach->object == 0 &&
-		detach->attachment == 3 && detach->item == 211 && detach->destinationSlot == CoopSession::DetachItemFreePlace &&
-		detach->expectedInventoryRevision == 51, "exactly the attachment the player saw comes off");
-	fixture.first.attachments.pop_back();
+	const auto changed = [&] {
+		++fixture.first.inventoryRevision;
+		view = fixture.view();
+		controller.synchronize(view);
+	};
+	ItemBoxOrder off;
+	off.act = ItemBoxAct::Detach;
+	off.slot = 5;
+	off.place = 3;
+	off.item = 72;
+	off.there = 211;
+	const auto detach = controller.itemBoxOrder(view, off, 211, 1);
+	const auto* order = std::get_if<CoopSession::ItemBoxTacticalIntent>(&detach.payload);
+	CHECK(detach && detach.actor == (TacticalEntityId{1,1}) && order && order->order == off &&
+		order->expectedInventoryRevision == 51, "exactly what the box asked for, and the inventory the player saw");
+	ItemBoxOrder nonsense = off;
+	nonsense.there = 0;
+	CHECK(!controller.itemBoxOrder(view, nonsense, 0, 0), "an order without a meaning is not sent");
+	CHECK(controller.openInventory(view) && controller.itemBoxOrder(view, off, 211, 1), "the panel is open");
 	fixture.first.slots[20] = {20,211,1,90,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
-	++fixture.first.inventoryRevision;
-	view = fixture.view();
+	changed();
+	CHECK(controller.inventorySourceSlot() == 20, "what came off hangs on the cursor");
+
+	// The held one goes on, and what was there comes back into its pocket.
+	ItemBoxOrder on = off;
+	on.act = ItemBoxAct::Attach;
+	on.heldSlot = 14;
+	CHECK(!controller.itemBoxOrder(view, on, 211, 1) && controller.inventorySourceSlot() == 20, "only with what the player holds");
+	on.heldSlot = 20;
+	const auto attach = controller.itemBoxOrder(view, on, 212, 1);
+	CHECK(attach && controller.inventorySourceSlot() == 65535, "the held one leaves the cursor");
+	fixture.first.slots[20] = {20,212,1,70,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
+	changed();
+	CHECK(controller.inventorySourceSlot() == 20 && controller.inventoryHeldCount() == 1, "and the other one hangs there");
+
+	// An order that has nothing to do with what is held leaves it on the cursor.
+	ItemBoxOrder change;
+	change.act = ItemBoxAct::Transform;
+	change.slot = 5;
+	change.item = 72;
+	change.there = 73;
+	CHECK(controller.itemBoxOrder(view, change, 0, 0), "a transformation");
+	changed();
+	CHECK(controller.inventorySourceSlot() == 20, "the held one still hangs there");
+
+	// A refusal puts what was held back on the cursor.
+	CHECK(controller.itemBoxOrder(view, on, 0, 0) && controller.inventorySourceSlot() == 65535, "asked again");
+	view.outstandingCommandId = 9;
 	controller.synchronize(view);
-	CHECK(controller.inventorySourceSlot() == 20, "and hangs on the cursor");
+	view.outstandingCommandId = 0;
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 20 && controller.inventoryHeldCount() == 1, "refused: it still hangs there");
 	(void)controller.clickInventorySlot(view, 20);
+	fixture.first.slots[20] = {20};
+	fixture.first.inventoryRevision = 51;
+	changed();
 
 	CHECK(!controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
 		controller.selectInventorySource(view, 14) && !controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
@@ -3177,13 +3178,6 @@ void TestPickupMenuChoosesFromThePile()
 		place.buttonAt(place.button(Button::Up).x, place.button(Button::Up).y) == Button::None,
 		"whole on the screen; a short pile does not scroll");
 	CHECK(Layout::At(10, 5, 8, frames, 640, 0, 340).top == 0, "nor over the top");
-
-	using Popup = FullEngineCoopClientStackPopupLayout;
-	const auto small = Popup::At(100, 400, true, 30, 40, 30), medium = Popup::At(100, 400, true, 21, 40, 30),
-		big = Popup::At(100, 400, true, 14, 40, 30), old = Popup::At(100, 400, false, 14, 40, 30);
-	CHECK(small.perRow == 7 && medium.perRow == 6 && big.perRow == 5 && old.perRow == 7 && old.left == 313 &&
-		big.at(6).x == 348 + 75 && big.at(6).y == 430 && small.cellAt(348 + 40, 400, 2) == 1 &&
-		small.cellAt(348 + 40, 400, 1) == -1 && small.cellAt(347, 400, 2) == -1, "a cell for every object");
 }
 
 struct PickupFixture : InventoryFixture
@@ -3722,9 +3716,8 @@ int main()
 	TestHeldItemIsUsedByAClickOnTheBody();
 	TestHeldMoneyIsPaidIn();
 	TestMoneyIsTakenAndHeld();
-	TestMoneyBoxCounts();
 	TestStackIsSplitMergedAndPutDown();
-	TestAttachmentComesOffAndTheRobotIsReloaded();
+	TestItemBoxOrdersAndTheRobotIsReloaded();
 	TestPickupMenuChoosesFromThePile();
 	TestChosenThingsAreTakenAtOnce();
 	TestPileStaysInReachWhileOrdersWait();

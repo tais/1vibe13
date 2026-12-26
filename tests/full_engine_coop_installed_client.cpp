@@ -18,7 +18,7 @@
 #include <Ja2/FullEngineCoopClientPresentationStaticGeometry.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
-#include <Ja2/FullEngineCoopClientMoneyBox.h>
+#include <Ja2/CoopClientItemBox.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientMapSectorBox.h>
 #include <Ja2/FullEngineCoopClientMapRoutes.h>
@@ -659,42 +659,64 @@ void PrintBox(const FullEngineCoopClientMapAssignDrawn& drawn) noexcept
 void PrintTacticalBox() noexcept { PrintBox(GetFullEngineCoopClientMapAssignDrawn()); }
 void PrintCampaignBox() noexcept { PrintBox(GetFullEngineCoopClientCampaignMessageDrawn()); }
 
+// Stock's item box and what opens from it (CoopClientItemBox.h), with the middle of all
+// that can be clicked, and its question with the answers.
+void PrintItemBox(const CoopClientItemBoxControls& box) noexcept
+{
+	using Point = CoopClientItemBoxControls::Point;
+	const auto points = [](const char* name, const std::vector<Point>& list) {
+		std::printf(",\"%s\":[", name);
+		for (std::size_t index = 0; index < list.size(); ++index)
+			std::printf("%s[%d,%d]", index ? "," : "", int(list[index].x), int(list[index].y));
+		std::fputs("]", stdout);
+	};
+	static constexpr const char* Kinds[] = {"none", "box", "stack", "ring"};
+	std::printf(",\"item_box\":{\"kind\":\"%s\",\"slot\":%u,\"object\":%u,\"item\":%u,\"inside\":%u,\"tab\":%u,\"menu\":%s,"
+		"\"rect\":[%d,%d,%d,%d],\"ammunition\":[%d,%d]", Kinds[static_cast<std::size_t>(box.kind)], unsigned(box.slot),
+		unsigned(box.object), unsigned(box.item), unsigned(box.inside), unsigned(box.tab), box.menu ? "true" : "false", int(box.left),
+		int(box.top), int(box.width), int(box.height), int(box.ammunition.x), int(box.ammunition.y));
+	points("places", box.places);
+	points("tabs", box.tabs);
+	points("cells", box.cells);
+	points("answers", box.answers);
+	std::printf(",\"asks\":%s", box.asks ? "true" : "false");
+	PrintAsciiField("question", box.question.c_str());
+	std::fputs("}", stdout);
+}
+
 // Stock's money box over the merc's panel: the slot being split (65535 for the
 // account), the amounts, its corner and the middle of $1000, $100, $10 and Done.
 // "pixels" is a checksum of the finished frame where the box stands, or last
 // stood: a box that something else paints over reads like no box at all.
-void PrintMoneyBox() noexcept
+void PrintMoneyBox(const CoopClientItemBoxControls& box) noexcept
 {
-	static std::array<std::int32_t, 2> corner{{-1, -1}};
-	const FullEngineCoopClientMoneyBoxControls box = CaptureFullEngineCoopClientMoneyBoxControls();
-	if (box.shown) corner = {box.left, box.top};
+	static std::array<std::int32_t, 4> place{{-1, -1, 0, 0}};
+	if (box.money) place = {box.left, box.top, box.width, box.height};
 	std::uint64_t pixels = 0;
 	UINT32 pitch = 0;
-	if (corner[0] >= 0 && corner[1] >= 0 && corner[0] + FullEngineCoopClientMoneyBoxLayout::Width <= SCREEN_WIDTH &&
-		corner[1] + FullEngineCoopClientMoneyBoxLayout::Height <= SCREEN_HEIGHT)
+	if (place[0] >= 0 && place[1] >= 0 && place[0] + place[2] <= SCREEN_WIDTH && place[1] + place[3] <= SCREEN_HEIGHT)
 		if (const BYTE* const frame = LockVideoSurface(FRAME_BUFFER, &pitch))
 		{
 			pixels = 1469598103934665603ull;
-			for (std::int32_t y = 0; y < FullEngineCoopClientMoneyBoxLayout::Height; ++y)
+			for (std::int32_t y = 0; y < place[3]; ++y)
 			{
-				const BYTE* const row = frame + static_cast<std::size_t>(corner[1] + y) * pitch +
-					static_cast<std::size_t>(corner[0]) * sizeof(PIXEL);
-				for (std::size_t index = 0; index < FullEngineCoopClientMoneyBoxLayout::Width * sizeof(PIXEL); ++index)
+				const BYTE* const row = frame + static_cast<std::size_t>(place[1] + y) * pitch +
+					static_cast<std::size_t>(place[0]) * sizeof(PIXEL);
+				for (std::size_t index = 0; index < static_cast<std::size_t>(place[2]) * sizeof(PIXEL); ++index)
 					pixels = (pixels ^ row[index]) * 1099511628211ull;
 			}
 			UnLockVideoSurface(FRAME_BUFFER);
 		}
 	std::printf(",\"money_box\":{\"shown\":%s,\"source\":%u,\"remaining\":%u,\"removing\":%u,\"corner\":[%d,%d],\"buttons\":[",
-		box.shown ? "true" : "false", unsigned(box.source), unsigned(box.remaining), unsigned(box.removing), int(box.left),
-		int(box.top));
-	for (std::size_t index = 0; index < box.buttons.size(); ++index)
-		std::printf("%s[%d,%d]", index ? "," : "", int(box.buttons[index][0]), int(box.buttons[index][1]));
+		box.money ? "true" : "false", box.slot == NoItemBoxSlot ? 0xffffu : unsigned(box.slot), unsigned(box.remaining),
+		unsigned(box.removing), int(box.left), int(box.top));
+	for (std::size_t index = 0; index < box.moneyButtons.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(box.moneyButtons[index].x), int(box.moneyButtons[index].y));
 	std::printf("],\"pixels\":\"%llx\"}", static_cast<unsigned long long>(pixels));
 }
 
 // Stock's pickup menu (the things in the pile, a page of lines with item, count,
-// chosen and middle, and the buttons OK, up, all, down and cancel) and its stack
-// popup (the slot, and the middle of the first cells).
+// chosen and middle, and the buttons OK, up, all, down and cancel).
 void PrintItemLists() noexcept
 {
 	const FullEngineCoopClientItemListControls lists = CaptureFullEngineCoopClientItemListControls();
@@ -710,9 +732,6 @@ void PrintItemLists() noexcept
 	std::fputs("],\"buttons\":[", stdout);
 	for (std::size_t index = 0; lists.pile != 0 && index < lists.buttons.size(); ++index)
 		std::printf("%s[%d,%d]", index ? "," : "", int(lists.buttons[index][0]), int(lists.buttons[index][1]));
-	std::printf("],\"popup\":%d,\"cells\":[", lists.cells != 0 ? int(lists.popupSlot) : -1);
-	for (std::size_t index = 0; index < lists.cells && index < lists.cellAt.size(); ++index)
-		std::printf("%s[%d,%d]", index ? "," : "", int(lists.cellAt[index][0]), int(lists.cellAt[index][1]));
 	std::fputs("]}", stdout);
 }
 
@@ -855,7 +874,9 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 		}
 		std::printf("\"}");
 		PrintTacticalBox();
-		PrintMoneyBox();
+		const CoopClientItemBoxControls itemBox = CaptureCoopClientItemBoxControls();
+		PrintItemBox(itemBox);
+		PrintMoneyBox(itemBox);
 		PrintItemLists();
 		PrintExitMenu(c);
 	}

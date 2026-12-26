@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 struct InputAtom;
 class OBJECTTYPE;
@@ -111,6 +112,8 @@ bool OpenCoopClientItemBox(const CoopClientItemBoxThing& thing) noexcept;
 // Stock's right-click on a pocket in a battle: a stack opens its popup, anything else its
 // box, and a stack too with `box` (Ctrl).
 bool OpenCoopClientItemPocket(TacticalEntityId merc, std::uint8_t slot, bool box) noexcept;
+// Stock's Shift+right-click empties this one: a single gun with rounds in it.
+bool CoopClientPocketGunLoaded(TacticalEntityId merc, std::uint8_t slot) noexcept;
 // Stock's left click on a pocket with something held (without Ctrl and Alt): the box of a
 // thing it can be attached to, or stock's question whether the two shall become one. False:
 // it is an ordinary click.
@@ -158,5 +161,36 @@ void ChangeCoopClientHandItem(TacticalEntityId merc, CoopClientHandChange change
 bool CoopClientItemBoxAsks() noexcept;
 bool HandleCoopClientItemBoxInput(const InputAtom& event) noexcept;
 void RenderCoopClientItemBoxQuestion(bool wholeScreen) noexcept;
+// The button of the question that is held down, -1 for none.
+std::int32_t CoopClientItemBoxPressed() noexcept;
+
+// What is on the screen, with the middle of everything that takes a click. For probes and
+// the tests.
+struct CoopClientItemBoxControls
+{
+	enum class Kind : std::uint8_t { None, Box, Stack, Ring };
+	struct Point { std::int32_t x = -1, y = -1; };
+	Kind kind = Kind::None;
+	TacticalEntityId merc{};
+	std::uint8_t slot = NoItemBoxSlot, object = 0;
+	// The box: the item in it, and the place of the attachment it is about, 255 for none.
+	std::uint16_t item = 0;
+	std::uint8_t inside = NoItemBoxPlace, tab = 0;
+	bool menu = false;  // stock's menu of transformations is open
+	std::int32_t left = 0, top = 0, width = 0, height = 0;
+	std::vector<Point> places;  // of the attachments
+	Point ammunition{};
+	std::vector<Point> tabs;
+	// The money box: 1000, 100, 10 and done.
+	bool money = false;
+	std::uint32_t remaining = 0, removing = 0;
+	std::vector<Point> moneyButtons;
+	std::vector<Point> cells;   // of the stack popup or the ring
+	// The question over it.
+	bool asks = false;
+	std::vector<Point> answers;
+	std::wstring question;
+};
+CoopClientItemBoxControls CaptureCoopClientItemBoxControls();
 
 #endif

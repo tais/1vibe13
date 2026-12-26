@@ -22,6 +22,7 @@
 #include "Weapons.h"
 #include "World Items.h"
 #include "connect.h"
+#include "tiledef.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -167,6 +168,9 @@ void WayOn(TacticalActor& merc)
 	const auto way = [&](bool full = true) { return CaptureCoopMercSheet(merc, full, true).wayOn; };
 	const INT32 grid = merc.position().gridNo(), wanted = merc.pathing().finalDestinationGrid();
 	const UINT16 animation = merc.animationPlayback().state();
+	const auto terrain = merc.position().terrainType();
+	// Nobody crouches or climbs in the water, so no map is asked whether they could.
+	merc.position().terrainType() = DEEP_WATER;
 	merc.animationPlayback().state() = STANDING;
 	merc.position().gridNo() = merc.pathing().finalDestinationGrid() = 5000;
 	CHECK(way() == -1, "a merc who arrived wants nothing more");
@@ -182,10 +186,19 @@ void WayOn(TacticalActor& merc)
 	merc.vitals().health() = OKLIFE - 1;
 	CHECK(way() == -1, "nor does the unconscious");
 	merc.vitals().health() = life;
+	const INT8 breath = merc.vitals().breath();
+	merc.collapseState().tactical() = TRUE;
+	merc.vitals().breath() = OKBREATH - 1;
+	CHECK(way() == -1, "nor who lies there out of breath");
+	merc.vitals().breath() = OKBREATH;
+	CHECK(way() == 5003, "until they have it back");
+	merc.collapseState().tactical() = FALSE;
+	merc.vitals().breath() = breath;
 	SetJa2TacticalCombatMode(false);
 	CHECK(way() == -1, "and without a fight nobody runs out of points");
 	SetJa2TacticalCombatMode(true);
 	merc.position().gridNo() = grid;
+	merc.position().terrainType() = terrain;
 	merc.pathing().finalDestinationGrid() = wanted;
 	merc.animationPlayback().state() = animation;
 }

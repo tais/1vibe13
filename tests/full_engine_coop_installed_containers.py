@@ -447,17 +447,16 @@ def take_out(probes, guard, timeout, owner, seed, evidence):
         box = open_box("MONEY_INPUT", 0xFFFF)
         box = count_out(probe, guard, deadline, box, [(0, "LEFT")] * 20)
         click(probe, guard, deadline, *box["buttons"][0], "LEFT")
-        warning = wait_ui(probe, guard, deadline, lambda value: value["box"]["shown"], "stock's limit")["box"]
-        if warning["button_count"] != 1 or "20,000" not in warning["text"]:
+        warning = wait_ui(probe, guard, deadline, lambda value: value["item_box"]["asks"], "stock's limit")["item_box"]
+        if len(warning["answers"]) != 1 or "20,000" not in warning["question"]:
             raise SmokeFailure(f"more than 20000 at once does not bring stock's message: {warning}")
-        x, y, width, height = warning["button"]
         time.sleep(0.3)
-        click(probe, guard, deadline, x + width // 2, y + height // 2, "LEFT")
+        click(probe, guard, deadline, *warning["answers"][0], "LEFT")
         money_box(probe, guard, deadline, lambda now: now["shown"] and now["removing"] == 20000, "the box after the message")
         time.sleep(0.5)
         click(probe, guard, deadline, box["corner"][0] + 250, box["corner"][1] + 100, "RIGHT")
         money_box(probe, guard, deadline, lambda now: not now["shown"], "the money box closed again")
-        evidence["limit"] = warning["text"]
+        evidence["limit"] = warning["question"]
 
     # 3. $1000 + 2 x $100 - $100 + 3 x $10, and Done.
     box = open_box("MONEY_INPUT", 0xFFFF)
