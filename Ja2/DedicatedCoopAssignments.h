@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+struct DedicatedCoopQuestionSaveState;
+
 // Stock's assignment menu on the co-op server (Multiplayer/CoopAssignments.h): every
 // line stock would show for a merc, with stock's own checks behind it, and the order of
 // a player who clicked one, checked again and carried out as stock's menu does it.
@@ -59,6 +61,9 @@ bool AskDedicatedCoopPrisonersWhereTo(const CHAR16* text, const std::vector<std:
 // whether to pay for the next one. A YES puts the same trainers back to it.
 void AskDedicatedCoopNextMilitiaTraining(INT16 sectorX, INT16 sectorY);
 
+// The open questions, for a save and after it.
+void CaptureDedicatedCoopAssignQuestions(DedicatedCoopQuestionSaveState& output);
+void RestoreDedicatedCoopAssignQuestions(const DedicatedCoopQuestionSaveState& saved);
 // Another campaign, or the same one loaded again: no question is open.
 void ForgetDedicatedCoopAssignQuestions() noexcept;
 

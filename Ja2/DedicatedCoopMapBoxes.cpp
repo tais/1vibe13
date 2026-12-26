@@ -6,6 +6,7 @@
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "DedicatedCoopQuestions.h"
 #include "DedicatedServerOptions.h"
 #include "Game Clock.h"
 #include "GameSettings.h"
@@ -300,6 +301,30 @@ bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept
 		return true;
 	}
 	catch (...) { return false; }
+}
+
+void CaptureDedicatedCoopLeavingGear(DedicatedCoopQuestionSaveState& output)
+{
+	for (const GearQuestion& row : state.gear)
+	{
+		DedicatedCoopSavedLeavingMerc saved;
+		saved.rehire = row.rehire;
+		if (!row.dismissal() && LeavingMerc(row.merc) && DedicatedCoopProfileOfMerc(row.merc, saved.profile))
+			output.leaving.push_back(saved);
+	}
+}
+
+void RestoreDedicatedCoopLeavingGear(const DedicatedCoopQuestionSaveState& saved)
+{
+	for (const DedicatedCoopSavedLeavingMerc& leaving : saved.leaving)
+	{
+		GearQuestion row;
+		row.merc = DedicatedCoopMercOfProfile(leaving.profile);
+		row.rehire = leaving.rehire;
+		if (!LeavingMerc(row.merc) || state.question == UINT32_MAX || state.gear.size() >= MostGearQuestions) continue;
+		row.question = ++state.question;
+		state.gear.push_back(row);
+	}
 }
 
 bool TakeDedicatedCoopLeavingGearWords(const wchar_t* text, const wchar_t* here, const wchar_t* dropOff, bool rehire) noexcept

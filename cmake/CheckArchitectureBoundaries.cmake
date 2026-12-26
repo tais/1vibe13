@@ -54540,7 +54540,7 @@ require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carr
 file(READ "${SOURCE_ROOT}/Ja2/RuntimeSaveState.cpp" coop_saved_arrival_container)
 require_ordered_fragments(coop_saved_arrival_container "The pending decisions must be one optional, strictly decoded section"
   "EncodeDedicatedCoopArrivalSaveState(*prepared.arrivalState, bytes)" "container.find(DedicatedCoopArrivalSaveSection)"
-  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u))")
+  "DecodeDedicatedCoopArrivalSaveState(arrivals->payload, state)" "(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u) +")
 # 7.3: on another evening every player gets their own mercs back. The player's
 # computer keeps a key; the server works out a one-way identity from it, and the
 # save, which every client receives, holds that identity and never the key.
@@ -54579,7 +54579,15 @@ require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carr
   "StageDedicatedCoopMercOwners(std::move(preparedRuntimeLoad.mercOwnerState));")
 require_ordered_fragments(coop_saved_arrival_container "The merc owners must be one optional, strictly decoded section"
   "EncodeDedicatedCoopMercOwnerSaveState(*prepared.mercOwnerState, bytes)" "container.find(DedicatedCoopMercOwnerSaveSection)"
-  "DecodeDedicatedCoopMercOwnerSaveState(mercOwners->payload, state)" "(mercOwners ? 1u : 0u))")
+  "DecodeDedicatedCoopMercOwnerSaveState(mercOwners->payload, state)" "(mercOwners ? 1u : 0u) +")
+require_ordered_fragments(coop_saved_arrival_saver "The dedicated save must carry the questions nobody has answered yet, and they must be asked again"
+  "if (!CaptureDedicatedCoopQuestions(preparedRuntimeSave.questionState))"
+  "StageDedicatedCoopQuestions(std::move(preparedRuntimeLoad.questionState));")
+require_ordered_fragments(coop_saved_arrival_container "The open questions must be one optional, strictly decoded section"
+  "EncodeDedicatedCoopQuestionSaveState(*prepared.questionState, bytes)" "container.find(DedicatedCoopQuestionSaveSection)"
+  "DecodeDedicatedCoopQuestionSaveState(questions->payload, state)" "(questions ? 1u : 0u))")
+require_ordered_fragments(coop_saved_arrival_runtime "A new session must drop the old questions and ask those of the save"
+  "book.clear();" "BeginDedicatedCoopQuestions();")
 require_ordered_fragments(coop_saved_arrival_runtime
   "A player who left for good must give up their mercs, and a resume must know the owners before it saves or admits anybody"
   "actorOwnership.forget(identity);" "LoadDedicatedCampaignGame(state->activeSlot)"

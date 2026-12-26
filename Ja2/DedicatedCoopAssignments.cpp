@@ -2,6 +2,7 @@
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopQuestions.h"
 #include "DedicatedCoopRuntime.h"
 #include "Facilities.h"
 #include "Font Control.h"
@@ -939,6 +940,72 @@ void AskDedicatedCoopNextMilitiaTraining(INT16 sectorX, INT16 sectorY)
 	});
 	// The words follow on the map (WordMilitiaQuestion), when the price can be told.
 	if (!question.trainers.empty()) questions.push_back(std::move(question));
+}
+
+void CaptureDedicatedCoopAssignQuestions(DedicatedCoopQuestionSaveState& output)
+{
+	for (const OpenQuestion& question : questions)
+	{
+		if (question.about == OpenQuestion::About::Militia)
+		{
+			DedicatedCoopSavedTraining saved;
+			saved.x = static_cast<std::uint8_t>(question.x);
+			saved.y = static_cast<std::uint8_t>(question.y);
+			for (const TacticalEntityId& trainer : question.trainers)
+			{
+				std::uint16_t profile = 0;
+				if (DedicatedCoopProfileOfMerc(trainer, profile)) saved.trainers.push_back(profile);
+			}
+			if (!saved.trainers.empty()) output.trainings.push_back(std::move(saved));
+			continue;
+		}
+		DedicatedCoopSavedPrisoners saved;
+		saved.x = static_cast<std::uint8_t>(question.x);
+		saved.y = static_cast<std::uint8_t>(question.y);
+		saved.kept = question.kept;
+		for (const INT16 count : question.prisoners)
+			saved.prisoners.push_back(static_cast<std::uint16_t>((std::max)(count, INT16{0})));
+		saved.text = question.shown.text;
+		for (std::size_t i = 0; i < question.places.size() && i < question.shown.choices.size(); ++i)
+			saved.places.push_back({question.places[i], question.shown.choices[i]});
+		output.prisoners.push_back(std::move(saved));
+	}
+}
+
+void RestoreDedicatedCoopAssignQuestions(const DedicatedCoopQuestionSaveState& saved)
+{
+	for (const DedicatedCoopSavedPrisoners& row : saved.prisoners)
+	{
+		// Another build with other kinds of prisoners: they stay in the prison that has them.
+		if (questions.size() >= MaximumCoopAssignQuestions || row.prisoners.size() != PRISONER_MAX) continue;
+		OpenQuestion question;
+		question.about = OpenQuestion::About::Prisoners;
+		question.x = row.x;
+		question.y = row.y;
+		question.kept = row.kept;
+		std::copy(row.prisoners.begin(), row.prisoners.end(), question.prisoners.begin());
+		question.shown.text = row.text;
+		for (const DedicatedCoopSavedPrisonerPlace& place : row.places)
+		{
+			question.places.push_back(place.place);
+			question.shown.choices.push_back(place.name);
+		}
+		question.shown.number = NextQuestion();
+		questions.push_back(std::move(question));
+	}
+	for (const DedicatedCoopSavedTraining& row : saved.trainings)
+	{
+		OpenQuestion question;
+		question.about = OpenQuestion::About::Militia;
+		question.x = row.x;
+		question.y = row.y;
+		for (const std::uint16_t profile : row.trainers)
+		{
+			const TacticalEntityId trainer = DedicatedCoopMercOfProfile(profile);
+			if (trainer.valid()) question.trainers.push_back(trainer);
+		}
+		if (!question.trainers.empty() && questions.size() < MaximumCoopAssignQuestions) questions.push_back(std::move(question));
+	}
 }
 
 void ForgetDedicatedCoopAssignQuestions() noexcept { questions.clear(); }

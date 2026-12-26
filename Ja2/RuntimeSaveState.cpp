@@ -832,7 +832,8 @@ RuntimeSaveCommitResult CommitRuntimeSave(GameContext& context,
 		std::vector<RuntimeSaveSection> sections;
 		sections.reserve((strict ? 3 : 2) + (prepared.reinforcementState ? 1 : 0) +
 			(prepared.scheduleState ? 1 : 0) + (prepared.passiveView ? 1 : 0) +
-			(prepared.arrivalState ? 1 : 0) + (prepared.mercOwnerState ? 1 : 0));
+			(prepared.arrivalState ? 1 : 0) + (prepared.mercOwnerState ? 1 : 0) +
+			(prepared.questionState ? 1 : 0));
 		sections.push_back(
 			RuntimeSaveSection{RuntimeCheckpointSection, std::move(checkpointBytes)});
 		sections.push_back(
@@ -885,6 +886,16 @@ RuntimeSaveCommitResult CommitRuntimeSave(GameContext& context,
 				return rollbackResult();
 			}
 			sections.push_back(RuntimeSaveSection{DedicatedCoopMercOwnerSaveSection, std::move(bytes)});
+		}
+		if (prepared.questionState)
+		{
+			std::vector<std::uint8_t> bytes;
+			if (!EncodeDedicatedCoopQuestionSaveState(*prepared.questionState, bytes))
+			{
+				result.containerError = RuntimeSaveContainerSaveError::InvalidRequest;
+				return rollbackResult();
+			}
+			sections.push_back(RuntimeSaveSection{DedicatedCoopQuestionSaveSection, std::move(bytes)});
 		}
 		result.containerError =
 			context.runtimeSaveContainers().seal(savePath, sections);
@@ -1019,9 +1030,20 @@ PreparedRuntimeLoad PrepareRuntimeLoad(const GameContext& context,
 			}
 			prepared.mercOwnerState = std::move(state);
 		}
+		const RuntimeSaveSection* questions = container.find(DedicatedCoopQuestionSaveSection);
+		if (questions)
+		{
+			DedicatedCoopQuestionSaveState state;
+			if (!DecodeDedicatedCoopQuestionSaveState(questions->payload, state))
+			{
+				prepared.containerError = RuntimeSaveContainerLoadError::MalformedContainer;
+				return rollbackPrepared();
+			}
+			prepared.questionState = std::move(state);
+		}
 		if (policy == RuntimeSavePolicy::DedicatedDeterministic &&
 			container.sections.size() != 3u + (reinforcement ? 1u : 0u) + (schedules ? 1u : 0u) + (passive ? 1u : 0u) +
-				(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u))
+				(arrivals ? 1u : 0u) + (mercOwners ? 1u : 0u) + (questions ? 1u : 0u))
 		{
 			prepared.containerError =
 				RuntimeSaveContainerLoadError::MalformedContainer;

@@ -4,6 +4,7 @@
 #include <cstdint>
 
 class TacticalActor;
+struct DedicatedCoopQuestionSaveState;
 namespace CoopSession
 {
 struct CoopBookView;
@@ -15,7 +16,7 @@ class CoopBookPublisher;
 // The co-op server's side of the chapter MapBoxes (Multiplayer/CoopMapBoxes.h): stock's
 // boxes on the strategic map, as the players see and answer them. Stock's code calls the
 // hooks below where it would open a box; outside a co-op server they do nothing. Nothing
-// here holds time, a pause lock or a save: an unanswered box is only a page in the book.
+// here holds time or a pause lock: an unanswered box is only a page in the book.
 
 // An OK box with stock's words for every player; `x` and `y` name the sector it is about.
 void TellDedicatedCoopMapBox(const wchar_t* text, std::int32_t x = 0, std::int32_t y = 0) noexcept;
@@ -37,6 +38,11 @@ bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept;
 // they were wanted for a page and no box is to open. No drop-off: only OK; `rehire`: stock's
 // Rehire button as well.
 bool TakeDedicatedCoopLeavingGearWords(const wchar_t* text, const wchar_t* here, const wchar_t* dropOff, bool rehire) noexcept;
+
+// Whoever leaves unasked and still waits for the answer, for a save and after it. A player
+// asks for a dismissal again.
+void CaptureDedicatedCoopLeavingGear(DedicatedCoopQuestionSaveState& output);
+void RestoreDedicatedCoopLeavingGear(const DedicatedCoopQuestionSaveState& saved);
 
 // The chapter's pages and orders (Ja2/DedicatedCoopBook.cpp).
 void WriteDedicatedCoopMapBoxes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);

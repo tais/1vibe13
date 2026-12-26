@@ -47,6 +47,7 @@
 #include "RuntimeSaveState.h"
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopMercOwners.h"
+#include "DedicatedCoopQuestions.h"
 #include "SoldierRepository.h"
 #include "TacticalEntityHost.h"
 #include "Tactical Save.h"
@@ -2792,6 +2793,9 @@ static BOOLEAN SaveGameToPathImpl(int ubSaveGameID, CHAR16* pGameDesc,
 			goto FAILED_TO_SAVE;
 		// Whose merc is whose, for another evening (7.3).
 		if (!CaptureDedicatedCoopMercOwners(preparedRuntimeSave.mercOwnerState))
+			goto FAILED_TO_SAVE;
+		// What stock asks on the map, as long as nobody answered.
+		if (!CaptureDedicatedCoopQuestions(preparedRuntimeSave.questionState))
 			goto FAILED_TO_SAVE;
 	}
 
@@ -6175,6 +6179,7 @@ static BOOLEAN LoadSavedGameFromPathImpl(int ubSavedGameID,
 	{
 		StageDedicatedCoopArrivals(std::move(preparedRuntimeLoad.arrivalState));
 		StageDedicatedCoopMercOwners(std::move(preparedRuntimeLoad.mercOwnerState));
+		StageDedicatedCoopQuestions(std::move(preparedRuntimeLoad.questionState));
 	}
 
 	//now change the savegame format so that temp files are saved and loaded correctly

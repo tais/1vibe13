@@ -1,5 +1,6 @@
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopAssignments.h"
+#include "DedicatedCoopQuestions.h"
 #include "Assignments.h"
 #include "Facilities.h"
 #include "GameSettings.h"
@@ -445,6 +446,24 @@ int TestAssignments()
 	auto asked = question();
 	CHECK(asked.number && asked.text == L"Where to?" && asked.choices.size() == 2 && asked.choices[1] == L"Second", "stock's list for the players");
 	CHECK(reply(asked.number, 2).outcome == Outcome::Invalid && question().number == asked.number, "no such entry");
+	// The server stops and comes back: the save's own bytes, then the same question.
+	const auto restarted = [&]
+	{
+		std::optional<DedicatedCoopQuestionSaveState> open;
+		std::vector<std::uint8_t> section;
+		DedicatedCoopQuestionSaveState loaded;
+		CHECK(CaptureDedicatedCoopQuestions(open) && open && EncodeDedicatedCoopQuestionSaveState(*open, section) &&
+			DecodeDedicatedCoopQuestionSaveState(section, loaded), "the save carries the question");
+		BeginDedicatedCoopQuestions();
+		CHECK(!question().number, "a new session has no questions");
+		StageDedicatedCoopQuestions(std::optional<DedicatedCoopQuestionSaveState>(std::move(loaded)));
+		BeginDedicatedCoopQuestions();
+	};
+	restarted();
+	CHECK(question().number > asked.number && reply(asked.number, 1).outcome == Outcome::Stale && held(first, PRISONER_REGULAR) == 3,
+		"after the stop it stands again, under a number of its own");
+	asked = question();
+	CHECK(asked.text == L"Where to?" && asked.choices.size() == 2 && asked.choices[1] == L"Second", "with the same entries");
 	SectorInfo[first].uiNumberOfPrisonersOfWar[PRISONER_REGULAR] = 2; // one got away meanwhile
 	CHECK(reply(asked.number, 1).outcome == Outcome::Applied && !held(first, PRISONER_REGULAR) && !held(first, PRISONER_ELITE) &&
 		held(second, PRISONER_REGULAR) == 2 && held(second, PRISONER_ELITE) == 1, "they go where the player said");
@@ -474,6 +493,7 @@ int TestAssignments()
 		"a YES without the money says so and takes none");
 	LaptopSaveInfo.iCurrentBalance = 5000;
 	finished();
+	restarted();
 	asked = question();
 	sector.fMilitiaTrainingPaid = TRUE; // another player's order paid in the meantime
 	CHECK(asked.number && reply(asked.number, 1).outcome == Outcome::Applied && now(teacher) == TRAIN_TOWN && now(pupil) == TRAIN_TOWN &&
