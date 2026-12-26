@@ -5,7 +5,8 @@
 
 // The server's side of Bobby Ray's order form: what stock does when the player accepts it,
 // with the cart in BobbyRayPurchases and nothing of a page.
-enum class BobbyRaySale : UINT8 { Done, Invalid, Changed, NoMoney, Failed };
+// TooMany: the post carries no more parcels at a time.
+enum class BobbyRaySale : UINT8 { Done, Invalid, Changed, NoMoney, TooMany, Failed };
 
 // Sends the cart to the destination (its number, PostalService.h), takes it out of the
 // shop and pays, when all of it is still there and costs no more than the price. Only
@@ -13,6 +14,7 @@ enum class BobbyRaySale : UINT8 { Done, Invalid, Changed, NoMoney, Failed };
 BobbyRaySale SellBobbyRayCart(UINT16 destination, UINT8 service, INT32 price);
 
 // A client's page: takes out of BobbyRayPurchases what the shop does not have any more.
-void KeepWhatBobbyRayHas();
+// True when all of it is there.
+bool KeepWhatBobbyRayHas();
 
 #endif

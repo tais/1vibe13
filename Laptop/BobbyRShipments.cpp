@@ -47,6 +47,8 @@ LaptopPageResourceOwner gBobbyRPreviousShipmentRegionResources;
 BOOLEAN		gfBobbyRShipmentsDirty = FALSE;
 
 INT32			giBobbyRShipmentSelectedShipment = -1;
+// Its number, which it keeps when the list is replaced; 0 = none.
+static UINT16 gusBobbyRShipmentSelectedID = 0;
 
 //Back Button
 void BtnBobbyRShipmentBackCallback(GUI_BUTTON *btn,INT32 reason);
@@ -76,6 +78,7 @@ void DisplayShipmentTitles();
 void RemovePreviousShipmentsMouseRegions();
 BOOLEAN CreatePreviousShipmentsMouseRegions();
 INT32	CountNumberValidShipmentForTheShipmentsPage();
+static void SelectShipmentInSlot(std::size_t slot);
 //ppp
 extern CPostalService gPostalService;
 extern vector<PShipmentStruct> gShipmentTable;
@@ -149,21 +152,9 @@ BOOLEAN EnterBobbyRShipments()
 
 	if (!CreateBobbyRayOrderTitle(staged)) return FALSE;
 
-	giBobbyRShipmentSelectedShipment = -1;
 	gubPurchaseAtTopOfList = 0;
+	SelectShipmentInSlot(0);
 
-	const std::size_t firstShipment =
-		BobbyRayFulfilmentModel::IndexForMatchingSlot(
-			gShipmentTable.size(), 0, [](std::size_t index)
-			{
-				return gShipmentTable[index] &&
-					gShipmentTable[index]->ShipmentStatus ==
-						SHIPMENT_INTRANSIT;
-			});
-	giBobbyRShipmentSelectedShipment = firstShipment ==
-		BobbyRayFulfilmentModel::NoSelection
-		? -1 : static_cast<INT32>(firstShipment);
-	
 	ClearBobbyRayOrderGridMouseRegions();
 	if (!CreatePreviousShipmentsMouseRegions()) return FALSE;
 	gBobbyRShipmentResources = std::move(staged);
@@ -424,6 +415,21 @@ void DisplayPreviousShipments()
 	}
 }
 
+static UINT32 CountPreviousShipmentRows()
+{
+	UINT32 snapshotInTransit = 0;
+	for (const PShipmentStruct shipment : gShipmentTable)
+	{
+		if (shipment && shipment->ShipmentStatus == SHIPMENT_INTRANSIT)
+			++snapshotInTransit;
+	}
+	return static_cast<UINT32>(
+		BobbyRayCommerceModel::VisibleShipmentCount(
+			gPostalService.GetShipmentCount(SHIPMENT_INTRANSIT),
+			snapshotInTransit,
+			BobbyRayLayoutModel::ShipmentLayout::VisibleRowCount));
+}
+
 BOOLEAN CreatePreviousShipmentsMouseRegions()
 {
 	gBobbyRPreviousShipmentRegionResources.clear();
@@ -433,17 +439,7 @@ BOOLEAN CreatePreviousShipmentsMouseRegions()
 	UINT16	usHeight = GetFontHeight( BOBBYR_SHIPMENT_STATIC_TEXT_FONT );
 	const BobbyRayLayoutModel::ShipmentLayout layout =
 		BobbyRayShipmentLayout();
-	UINT32 snapshotInTransit = 0;
-	for (const PShipmentStruct shipment : gShipmentTable)
-	{
-		if (shipment && shipment->ShipmentStatus == SHIPMENT_INTRANSIT)
-			++snapshotInTransit;
-	}
-	const UINT32 max = static_cast<UINT32>(
-		BobbyRayCommerceModel::VisibleShipmentCount(
-			gPostalService.GetShipmentCount(SHIPMENT_INTRANSIT),
-			snapshotInTransit,
-			BobbyRayLayoutModel::ShipmentLayout::VisibleRowCount));
+	const UINT32 max = CountPreviousShipmentRows();
 	for( uiCnt=0; uiCnt<max; uiCnt++ )
 	{
 		LaptopLayoutModel::Rect row = layout.rows.at(uiCnt);
@@ -467,6 +463,49 @@ void RemovePreviousShipmentsMouseRegions()
 	gSelectedPreviousShipmentRegionCount = 0;
 }
 
+static BOOLEAN IsShipmentInTransit(std::size_t index)
+{
+	return gShipmentTable[index] &&
+		gShipmentTable[index]->ShipmentStatus == SHIPMENT_INTRANSIT;
+}
+
+// The slot counts the rows of the page: only parcels under way have one.
+static void SelectShipmentInSlot(std::size_t slot)
+{
+	const std::size_t index = BobbyRayFulfilmentModel::IndexForMatchingSlot(
+		gShipmentTable.size(), slot, IsShipmentInTransit);
+	const bool found = index != BobbyRayFulfilmentModel::NoSelection;
+	giBobbyRShipmentSelectedShipment = found ? static_cast<INT32>(index) : -1;
+	gusBobbyRShipmentSelectedID = found ? gShipmentTable[index]->usID : 0;
+}
+
+void RefreshBobbyRShipments()
+{
+	RefreshBobbyRayShipmentSnapshot();
+	if (guiCurrentLaptopMode != LAPTOP_MODE_BOBBYR_SHIPMENTS ||
+		guiPreviousLaptopMode != guiCurrentLaptopMode)
+		return;
+
+	std::size_t index = 0;
+	while (index < gShipmentTable.size() && (!IsShipmentInTransit(index) ||
+		gShipmentTable[index]->usID != gusBobbyRShipmentSelectedID))
+		++index;
+	if (index < gShipmentTable.size())
+	{
+		giBobbyRShipmentSelectedShipment = static_cast<INT32>(index);
+	}
+	else
+	{
+		// It arrived.
+		gubPurchaseAtTopOfList = 0;
+		SelectShipmentInSlot(0);
+	}
+	// Not for nothing: the player may be in the middle of a click.
+	if (CountPreviousShipmentRows() != gSelectedPreviousShipmentRegionCount)
+		CreatePreviousShipmentsMouseRegions();
+	gfBobbyRShipmentsDirty = TRUE;
+}
+
 void SelectPreviousShipmentsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 {
 	if (iReason & MSYS_CALLBACK_REASON_INIT)
@@ -482,19 +521,7 @@ void SelectPreviousShipmentsRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason
 		if (iSlotID >= 0 && static_cast<UINT32>(iSlotID) <
 			gSelectedPreviousShipmentRegionCount)
 		{
-			const std::size_t shipmentIndex =
-				BobbyRayFulfilmentModel::IndexForMatchingSlot(
-					gShipmentTable.size(),
-					static_cast<std::size_t>(iSlotID),
-					[](std::size_t index)
-					{
-						return gShipmentTable[index] &&
-							gShipmentTable[index]->ShipmentStatus ==
-								SHIPMENT_INTRANSIT;
-					});
-			giBobbyRShipmentSelectedShipment = shipmentIndex ==
-				BobbyRayFulfilmentModel::NoSelection
-				? -1 : static_cast<INT32>(shipmentIndex);
+			SelectShipmentInSlot(static_cast<std::size_t>(iSlotID));
 		}
 
 		gfBobbyRShipmentsDirty = TRUE;

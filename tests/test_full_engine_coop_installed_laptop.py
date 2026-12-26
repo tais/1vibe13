@@ -30,6 +30,7 @@ class LaptopProbeTests(unittest.TestCase):
                             "AIM_HISTORY": probe.AIM_HISTORY, "AIM_LINKS": probe.AIM_LINKS, "MERC": probe.MERC,
                             "MERC_ACCOUNT": probe.MERC_ACCOUNT, "MERC_NO_ACCOUNT": probe.MERC_NO_ACCOUNT,
                             "MERC_FILES": probe.MERC_FILES, "BOBBY_R": probe.BOBBY_R, "BOBBY_R_MAILORDER": probe.BOBBY_R_MAILORDER,
+                            "BOBBYR_SHIPMENTS": probe.BOBBY_R_SHIPMENTS,
                             "CHAR_PROFILE": probe.CHAR_PROFILE, "FLORIST": probe.FLORIST, "FLORIST_CARD_GALLERY": probe.FLORIST_CARDS,
                             "INSURANCE": probe.INSURANCE, "INSURANCE_COMMENTS": probe.INSURANCE_COMMENTS,
                             "FUNERAL": probe.FUNERAL, "BROKEN_LINK": probe.BROKEN_LINK}.items():

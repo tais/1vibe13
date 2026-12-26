@@ -327,6 +327,12 @@ void RenderBobbyR()
 			layout.pageBounds.x, layout.pageBounds.y,
 			layout.pageBounds.right(), layout.pageBounds.bottom());
 	}
+	else
+	{
+		// In a co-op campaign the shop may open while a player stands before it.
+		for (MOUSE_REGION& sign : gSelectedBobbiesSignMenuRegion)
+			MSYS_EnableRegion(&sign);
+	}
 
 	RenderWWWProgramTitleBar( );
 	InvalidateRegion(LAPTOP_SCREEN_UL_X,LAPTOP_SCREEN_WEB_UL_Y,LAPTOP_SCREEN_LR_X,LAPTOP_SCREEN_WEB_LR_Y);

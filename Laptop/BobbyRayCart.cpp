@@ -15,6 +15,7 @@ UINT32 CalculateTotalPurchasePrice();
 // BobbyRMailOrder.cpp
 extern std::vector<PDestinationStruct> gDestinationTable;
 extern INT32 gbSelectedCity;
+extern CPostalService gPostalService;
 UINT32 CalcCostFromWeightOfPackage(UINT8 ubTypeOfService);
 UINT32 CalcPackageTotalWeight();
 void RemovePurchasedItemsFromBobbyRayInventory();
@@ -59,6 +60,7 @@ BobbyRaySale Sell(UINT16 destination, UINT8 service, INT32 price)
 	const INT32 total = static_cast<INT32>(CalculateTotalPurchasePrice() + CalcCostFromWeightOfPackage(service));
 	if (total > price) return BobbyRaySale::Changed;
 	if (total > LaptopSaveInfo.iCurrentBalance) return BobbyRaySale::NoMoney;
+	if (gPostalService.LookupShipmentList().size() >= MAX_SHIPMENTS) return BobbyRaySale::TooMany;
 	if (!AddNewBobbyRShipment(BobbyRayPurchases, destination, service, TRUE, CalcPackageTotalWeight()))
 		return BobbyRaySale::Failed;
 	AddTransactionToPlayersBook(BOBBYR_PURCHASE, 0, GetWorldTotalMin(), -total);
@@ -75,8 +77,9 @@ BobbyRaySale SellBobbyRayCart(UINT16 destination, UINT8 service, INT32 price)
 	return sale;
 }
 
-void KeepWhatBobbyRayHas()
+bool KeepWhatBobbyRayHas()
 {
+	bool allThere = true;
 	for (BobbyRayPurchaseStruct& purchase : BobbyRayPurchases)
 	{
 		if (!purchase.ubNumberPurchased) continue;
@@ -85,7 +88,10 @@ void KeepWhatBobbyRayHas()
 			LaptopSaveInfo.usInventoryListLength[purchase.fUsed ? BOBBY_RAY_USED : BOBBY_RAY_NEW], MAXITEMS) &&
 			shop[purchase.usBobbyItemIndex].usItemIndex == purchase.usItemIndex;
 		const UINT8 left = sameItem ? shop[purchase.usBobbyItemIndex].ubQtyOnHand : 0;
-		if (!left) purchase = {};
-		else if (purchase.ubNumberPurchased > left) purchase.ubNumberPurchased = left;
+		if (purchase.ubNumberPurchased <= left) continue;
+		allThere = false;
+		if (left) purchase.ubNumberPurchased = left;
+		else purchase = {};
 	}
+	return allThere;
 }

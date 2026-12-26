@@ -329,17 +329,15 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 
 
 	RefToShipmentStruct shs = SHIPMENT(sli);
-	if (shs.pDestination->ubMapX == 0 ||
+	// The list has places abroad too, and the form lets the player order to them. Nobody there
+	// is waiting for the parcel.
+	const bool isAbroad = shs.pDestination->ubMapX == 0 ||
 		shs.pDestination->ubMapX >= MAP_WORLD_X - 1 ||
 		shs.pDestination->ubMapY == 0 ||
-		shs.pDestination->ubMapY >= MAP_WORLD_Y - 1)
-	{
-		Assert(0);
-		return FALSE;
-	}
+		shs.pDestination->ubMapY >= MAP_WORLD_Y - 1;
 
 	// Enemy-controlled destinations consume the shipment without placing items.
-	if( StrategicMap[ CALCULATE_STRATEGIC_INDEX( shs.pDestination->ubMapX, shs.pDestination->ubMapY ) ].fEnemyControlled )
+	if( isAbroad || StrategicMap[ CALCULATE_STRATEGIC_INDEX( shs.pDestination->ubMapX, shs.pDestination->ubMapY ) ].fEnemyControlled )
 	{
 		shs.ShipmentPackages.clear();
 		shs.pDestination = NULL;
@@ -500,7 +498,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 					// Pablo steals the item
 					if ( !fPablosStoleLastItem && uiChanceOfTheft > 0 && Random( 100 ) < (uiChanceOfTheft + cnt) )
 					{
-						stolenObjects[uiStolenCount] = gTempObject;
+						stolenObjects[uiStolenCount] = tempObject;
 						uiStolenCount++;
 						fPablosStoleSomething = TRUE;
 						fPablosStoleLastItem = TRUE;

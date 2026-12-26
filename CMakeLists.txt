@@ -765,6 +765,14 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   set_tests_properties(native_coop_laptop_orders PROPERTIES TIMEOUT 60)
   add_dependencies(ja2_headless_tests native_coop_laptop_orders_tests)
 
+  # Bobby Ray in a co-op campaign: one shelf for two players, the post and the airport.
+  add_executable(native_coop_bobby_ray_tests tests/native_coop_bobby_ray_tests.cpp)
+  target_compile_definitions(native_coop_bobby_ray_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_bobby_ray_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_bobby_ray COMMAND native_coop_bobby_ray_tests)
+  set_tests_properties(native_coop_bobby_ray PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_coop_bobby_ray_tests)
+
   # Compose checked actor/event creation with exact native payment and history.
   add_executable(native_coop_aim_hire_transaction_tests tests/native_coop_aim_hire_transaction_tests.cpp)
   target_compile_definitions(native_coop_aim_hire_transaction_tests PRIVATE ${debugFlags})

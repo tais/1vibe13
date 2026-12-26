@@ -42,6 +42,7 @@ BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR, BOBBY_R_MISC, BOBBY_R_USED, 
 CHAR_PROFILE = 31
 FLORIST, FLORIST_GALLERY, FLORIST_ORDERFORM, FLORIST_CARDS = 33, 34, 35, 36
 INSURANCE, INSURANCE_INFO, INSURANCE_CONTRACT, INSURANCE_COMMENTS, FUNERAL, SIRTECH, BROKEN_LINK = range(37, 44)
+BOBBY_R_SHIPMENTS = 63
 SITE_AIM, SITE_BOBBY_R, SITE_IMP, SITE_MERC, SITE_FUNERAL, SITE_FLORIST, SITE_INSURANCE = range(7)
 # The pages: how to get there (a site's bookmark, or none for the laptop's own programs), the page, its index.
 PAGES = (
@@ -49,7 +50,7 @@ PAGES = (
     [(SITE_AIM, mode, 0) for mode in (AIM, AIM_FACES, AIM_MEMBERS, AIM_SORT, AIM_ARCHIVES, AIM_POLICIES, AIM_HISTORY, AIM_LINKS)] +
     [(SITE_MERC, mode, 0) for mode in (MERC, MERC_NO_ACCOUNT, MERC_ACCOUNT, MERC_FILES)] +
     [(SITE_BOBBY_R, mode, 0) for mode in (BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR, BOBBY_R_MISC, BOBBY_R_USED,
-                                          BOBBY_R_MAILORDER)] +
+                                          BOBBY_R_MAILORDER, BOBBY_R_SHIPMENTS)] +
     [(SITE_IMP, CHAR_PROFILE, page) for page in (0, 1, 12)] +
     [(SITE_FLORIST, mode, 0) for mode in (FLORIST, FLORIST_GALLERY, FLORIST_ORDERFORM, FLORIST_CARDS)] +
     [(SITE_INSURANCE, mode, 0) for mode in (INSURANCE, INSURANCE_INFO, INSURANCE_CONTRACT, INSURANCE_COMMENTS)] +
@@ -57,7 +58,7 @@ PAGES = (
 # Pages stock itself shows only sometimes: M.E.R.C. and Bobby Ray open their
 # sites after some days, and M.E.R.C.'s files need an account.
 SOMETIMES = {MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES, BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR,
-             BOBBY_R_MISC, BOBBY_R_USED, BOBBY_R_MAILORDER}
+             BOBBY_R_MISC, BOBBY_R_USED, BOBBY_R_MAILORDER, BOBBY_R_SHIPMENTS}
 # CoopCampaignSection::Profiles: a kit is tried on in the merc's profile while the page is open.
 PROFILES = 5
 KIT_PAGES = {AIM_MEMBERS, MERC_FILES}

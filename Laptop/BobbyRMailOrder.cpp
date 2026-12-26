@@ -795,6 +795,11 @@ void RenderBobbyRMailOrder()
 	//Calculate and display the total package weight
 	DisplayPackageWeight( );
 
+	// The stamp of an accepted order stays until the player clicks it away, also when the page
+	// under it is drawn again.
+	if( !gfCanAcceptOrder )
+		gfDrawConfirmOrderGrpahic = TRUE;
+
 	MarkButtonsDirty( );
 	RenderWWWProgramTitleBar( );
 	InvalidateRegion(LAPTOP_SCREEN_UL_X,LAPTOP_SCREEN_WEB_UL_Y,LAPTOP_SCREEN_LR_X,LAPTOP_SCREEN_WEB_LR_Y);
@@ -2497,6 +2502,19 @@ static void ShowBobbyOrderAccepted()
 	gbSelectedCity = -1;
 }
 
+// On a co-op client the other player shops here too. False when something in the cart was sold
+// since: only what is left stays in it, and the player looks at the form again.
+static bool IsBobbyRayCartStillThere()
+{
+	if( KeepWhatBobbyRayHas() )
+		return true;
+	SortBobbyRayPurchases();
+	gubPurchaseAtTopOfList = 0;
+	gfReDrawBobbyOrder = TRUE;
+	DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyRText[ BOBBYR_MORE_NO_MORE_IN_STOCK ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+	return false;
+}
+
 // On a co-op client: the server packed the parcel, was paid and took it out of the shop.
 static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
 {
@@ -2513,10 +2531,9 @@ static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
 			DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyROrderFormText[BOBBYR_CANT_AFFORD_PURCHASE], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
 			break;
 		case LaptopAnswer::Changed:
-			// Someone else was here: only what is left stays in the cart.
-			KeepWhatBobbyRayHas();
-			SortBobbyRayPurchases();
 			gfReDrawBobbyOrder = TRUE;
+			if( !IsBobbyRayCartStillThere() )
+				break;
 			[[fallthrough]];
 		default:
 			gLaptopGate.orders->explain( answer );
@@ -2535,8 +2552,9 @@ void PurchaseBobbyOrder()
 
 	if (gLaptopGate.mirror)
 	{
-		gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
-			gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered);
+		if (IsBobbyRayCartStillThere())
+			gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
+				gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered);
 		return;
 	}
 

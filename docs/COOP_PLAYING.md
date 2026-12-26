@@ -160,6 +160,8 @@ the game.
   with the talk.
 - **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
   when something on the map needs you. Hiring and buying has to wait until the squads have left the sector.
+- **Bobby Ray sells to both of you from one shelf.** Each has their own cart; the last item goes to who orders first. If
+  something is gone, your cart keeps the rest, and you press Accept once more. The parcel is for the whole team.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
   other player hears it out. In a talk you started, it goes on for both of you.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the

@@ -149,6 +149,9 @@ bool LoadWorld(const Bytes& bytes)
 		for (unsigned x = 0; x < 16; ++x) sectors[x].fEnemyControlled = (*row >> x) & 1 ? TRUE : FALSE;
 		++row;
 	});
+	// The place of everything abroad. A new game gives it to the enemy, so that the form asks
+	// before a parcel goes to Austin.
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(0, 0)].fEnemyControlled = TRUE;
 	gLaptopGate.projectedIncome = income;
 	gLaptopGate.projectedExpenses = expenses;
 	return true;

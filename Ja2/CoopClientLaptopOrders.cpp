@@ -37,7 +37,8 @@ std::uint64_t Now()
 		std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-// An applied order, until the campaign's records have it.
+// An order that was carried out or came too late, until the campaign's records have what
+// changed.
 struct Applied
 {
 	std::uint64_t order = 0, since = 0;
@@ -200,8 +201,9 @@ void CloseCoopClientLaptopOrders() noexcept
 bool CoopClientLaptopAnswered() noexcept
 {
 	const ClientOrders& orders = TheOrders();
-	return orders.answer && (orders.answer->outcome != CoopBookOutcome::Applied ||
-		Applied{orders.answer->number, orders.answeredAt}.settled());
+	if (!orders.answer) return false;
+	const bool changed = orders.answer->outcome == CoopBookOutcome::Applied || orders.answer->outcome == CoopBookOutcome::Stale;
+	return !changed || Applied{orders.answer->number, orders.answeredAt}.settled();
 }
 
 void TellCoopClientLaptopAnswer()
