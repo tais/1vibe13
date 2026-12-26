@@ -5674,6 +5674,7 @@ void RenderMapBoxes(CoopClientBoxPlace place) noexcept
 	if (StandingCampaignBox(decision, pending) != CampaignBox::None) place = CoopClientBoxPlace::None;
 	CoopClientMapBoxTexts texts;
 	texts.ok = pMessageStrings[MSG_OK];
+	texts.rehire = pMessageStrings[MSG_REHIRE];
 	texts.updateReasons = pUpdateMercStrings;
 	texts.updateQuestion = gzLateLocalizedString[49];
 	texts.updateButtons = {pUpdatePanelButtons[0], pUpdatePanelButtons[1]};
@@ -6742,13 +6743,13 @@ CoopClientMapMarks MapMarks(const FullEngineCoopClientRuntime& runtime, const Co
 }
 
 // A merc whose contract is over: stock has them say so and opens their
-// contract menu by itself, once.
+// contract menu by itself, once. So it does after the gear box's Rehire.
 void OpenEndedMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	if (!MapTeamShown || !MapTeamKnown || CoopClientMapBoxShown() || MapPlot.plotting() || MapAssign.active() || MapPausedShown ||
 		MapTimeLead.shown() || MapTravelRefusal.shown() || MapContract.state() != FullEngineCoopClientMapContract::State::Closed ||
 		!MapContractAllowed(runtime) || !FullEngineCoopClientMapContractReady()) return;
-	const TacticalEntityId merc = NextCoopClientContractEnd();
+	const TacticalEntityId merc = NextCoopClientContractEnd(MapTeamReplica);
 	const CoopSession::CoopCampaignTeamMember* const member =
 		merc.valid() ? CoopSession::FindCoopCampaignTeamMember(MapTeamReplica, merc) : nullptr;
 	if (member == nullptr) return;
