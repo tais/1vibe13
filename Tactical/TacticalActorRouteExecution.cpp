@@ -305,7 +305,10 @@ bool requestPathUnchecked(
 		(actor.status().flags() & SOLDIER_COWERING))
 	{
 		(void)TacticalActorCombatReactions::setCowering(actor, false);
-		moveAnimationState = WALKING;
+		// They get up and walk, also on the rest of a way too long for one route:
+		// that part goes on in the movement mode.
+		moveAnimationState = movementAnimation = WALKING;
+		actor.movement().mode() = WALKING;
 	}
 
 	if (fromUi && actor.identity().bodyType() <= REGFEMALE &&

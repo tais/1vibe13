@@ -1590,6 +1590,28 @@ int main()
 			"a walk order ends the cowering and starts the route");
 		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "cowering fixture releases native world placement");
 	}
+	// So does somebody the squad escorts, who walks upright from there on.
+	{
+		constexpr UINT8 villager = 60;
+		const auto savedVillager = gMercProfiles[villager].ubMiscFlags;
+		gMercProfiles[villager].ubMiscFlags |= PROFILE_MISC_FLAG_EPCACTIVE;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 cowerX = 0, cowerY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &cowerX, &cowerY);
+		actor.position().setWorldCoordinates(cowerX, cowerY);
+		actor.pathing().destinationX() = cowerX; actor.pathing().destinationY() = cowerY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.identity().profile() = villager;
+		actor.animationPlayback().state() = COWERING; actor.status().flags() |= SOLDIER_COWERING;
+		CHECK(dispatchTo(15455, SWATTING).status == SimulationCommandDispatchStatus::Applied &&
+			(actor.status().flags() & SOLDIER_COWERING) == 0 && actor.pathing().finalDestinationGrid() == 15455 &&
+			actor.movement().mode() == WALKING, "an escorted person gets up and walks all the way");
+		CHECK(TacticalActorWorldPlacement::removeFromGrid(actor), "the escorted person releases native world placement");
+		gMercProfiles[villager].ubMiscFlags = savedVillager;
+	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
 
 	// The item in hand (UseHandItem): stock's answer to it, the walk there, and
