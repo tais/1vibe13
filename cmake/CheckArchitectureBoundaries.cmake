@@ -5019,15 +5019,16 @@ require_ordered_fragments(coop_presentation_runtime_source
   "view.state.revision != composition.host.materializedRevision());"
   "composition.result = composition.host.synchronize(")
 
-# Merc assignments: the map's only with no sector loaded (stock setters rebuild
-# squads and movement groups), a won sector's own menu only for a merc in it,
-# always through the stock gates and setters, and the server re-evaluates idle
-# mercs as the map screen would. The shared policy admits the map's action only
-# in the worldless strategic phase.
+# Merc assignments (stock setters rebuild squads and movement groups): the map's
+# orders reach only who does not stand in the loaded sector, a won sector's own
+# only a merc in it, always through the stock gates and setters, and the server
+# re-evaluates idle mercs as the map screen would. Who stands where, and that
+# nobody is taken out of a fight, is DedicatedCoopMapOrders' to say.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAssignment.cpp" coop_assignment_source)
 require_ordered_fragments(coop_assignment_source
-  "Assignments must run through the stock gates and setters: the map's worldless, a loaded sector's only for who stands in it"
-  "if (IsJa2TacticalWorldLoaded() != inSector) return Code::WorldLoaded;"
+  "Assignments must run through the stock gates and setters: whoever stands in the loaded sector takes only that sector's orders"
+  "if (inSector ? !IsJa2TacticalWorldLoaded() : IsJa2TacticalWorldLoaded() && merc && merc->roster().inSector())"
+  "return Code::WorldLoaded;"
   "(inSector && !merc->roster().inSector()))"
   "if (merc->deployment().isBetweenSectors()) return Code::BetweenSectors;"
   "ReEvaluateEveryonesNothingToDo();"
@@ -5999,9 +6000,9 @@ require_ordered_fragments(coop_complete_action_source
   "status.surrenderOffer || status.battleNotice.id ||" "status.campaignComplete)" "return Outcome::Unavailable;")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopContract.cpp" coop_contract_source)
 require_ordered_fragments(coop_contract_source
-  "Contract decisions must run worldless through the stock renewal and removal"
+  "Contract decisions must run through the stock renewal and removal, and nobody may leave the loaded sector unasked or empty"
   "DedicatedCoopContractCode ExtendDedicatedCoopContract("
-  "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
+  "if (!ContractMercReady(merc)) return Code::MercUnavailable;"
   "LaptopSaveInfo.iCurrentBalance < price"
   "const UINT32 queued = DialogueQueueLength();"
   "if (!WillMercRenew(merc, FALSE))"
@@ -6012,7 +6013,8 @@ require_ordered_fragments(coop_contract_source
   "merc->employment().lifeInsurance() = insurance;"
   "KeepDialogueQueueWords(queued);"
   "DedicatedCoopContractCode DismissDedicatedCoopMerc("
-  "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
+  "if (IsJa2TacticalWorldLoaded() && ((merc->roster().inSector() && !outOfSector) ||"
+  "!DedicatedCoopLoadedSectorHeldWithout(&identity, 1))) return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
   "ResentEarlyFiring(merc);"
   "merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;"
@@ -7974,7 +7976,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (MapPlot.confirms(sector) && FullEngineCoopClientMapRoutesWaiting()) return;"
   "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
-  "if (!click.simple || MapPlotGroups.size() > 1)"
+  "if (MapView.open() || !click.simple || MapPlotGroups.size() > 1)"
   "SendFullEngineCoopClientMapRoute(click, MapPlotGroups)"
   "request.action = CoopSession::CoopCampaignAction::Travel;"
   "LastSendResult = runtime.requestCampaignAction(request);"
@@ -8781,12 +8783,17 @@ require_ordered_fragments(coop_map_battle_screen_source
   "case Header::Invasion: return gpStrategicString[STR_PB_ENEMYINVASION_HEADER];"
   "view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],"
   "pConditionStrings[member.condition]"
-  "view.enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);"
+  "view.enabled = MapBattleEnabled(campaign, inputs);"
   "const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);"
   "LastSendResult = runtime.requestCampaignAction(*request);"
   "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
   "if (HandleMapContractInput(runtime, event)) continue;")
+require_ordered_fragments(coop_map_battle_screen_source
+  "Only the small panel over a running battle may have buttons of its own; a battle that waits keeps the shared rule's"
+  "MapBattleEnabled(const CoopSession::CoopCampaignStatus* campaign,"
+  "if (MapView.panel()) return {false, true, false};"
+  "auto enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);")
 require_ordered_fragments(coop_map_battle_team_source
   "The server's team must carry stock's pre-battle condition, breath and place in the battle for each merc"
   "member.breath = static_cast<std::uint8_t>(std::clamp<INT8>(soldier->vitals().breath(), 0, 100));"
@@ -11145,8 +11152,10 @@ require_ordered_fragments(coop_assignments_source
   "if (order.agreed != static_cast<std::uint32_t>(perHour) + 1)"
   "(void)RemoveCharacterFromSquads(&merc);"
   "CoopBookAnswer RunDedicatedCoopAssignOrder("
-  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (where == DedicatedCoopMapMerc::Fighting || where == DedicatedCoopMapMerc::Others)"
+  "return DedicatedCoopMapMercRefusal(where, *merc);"
   "CarryOut(*merc, order);")
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_box_capture_source)
 require_ordered_fragments(coop_box_capture_source
@@ -11190,10 +11199,12 @@ require_ordered_fragments(coop_map_boxes_server_code
   "if (!goOn || !state.updates.empty() || view.playerPaused || Busy()) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
   "if (TrySetWorldlessStrategicTimeCompression(resume) == FALSE)"
   "CoopBookAnswer AnswerDedicatedCoopLeavingGear("
-  "if (Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (!view.map() || Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "if (found == state.gear.end() || !AskedOf(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
   "if (!now.rehire) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
   "if (answer.place != (dropOff ? now.dropOff : now.here)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (where != DedicatedCoopMapMerc::Here) return DedicatedCoopMapMercRefusal(where, *merc);"
+  "if (DedicatedCoopSectorExitBusy() || !AcceptDedicatedCoopMapDeparture(row.merc, gear, !row.dismissal()))"
   "state.gear.erase(found);"
   "DismissDedicatedCoopMerc(row.merc,")
 file(READ "${SOURCE_ROOT}/Strategic/Merc Contract.cpp" coop_map_boxes_contract_source)
@@ -23868,7 +23879,7 @@ extract_brace_bounded_slice(coop_travel_commit_source
   "DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identity,\n\tstd::uint8_t destinationX, std::uint8_t destinationY) noexcept"
   coop_travel_start_slice "Cannot bound native travel to one destination")
 extract_brace_bounded_slice(coop_travel_commit_source
-  "DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,\n\tconst DedicatedCoopTravelSector* steps, std::size_t count) noexcept"
+  "DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,\n\tconst DedicatedCoopTravelSector* steps, std::size_t count, bool outOfSector) noexcept"
   coop_route_start_slice "Cannot bound native travel along a whole route")
 require_ordered_fragments(coop_travel_start_slice
   "Native departure must commit only a plan made from current state"
@@ -23879,10 +23890,10 @@ require_ordered_fragments(coop_route_start_slice
   "A whole route must commit only a plan made from current state, and set out anew only from its own sector"
   "PlanDedicatedCoopRoute(identity, steps, count, plan)"
   "if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return"
-  "CommitDedicatedCoopTravel(identity, plan, preflight)"
+  "CommitDedicatedCoopTravel(identity, plan, preflight, outOfSector)"
   "plan.turnsBack && count && group && !group->fBetweenSectors)")
 extract_brace_bounded_slice(coop_travel_commit_source
-  "DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,\n\tconst DedicatedCoopTravelPlanningResult& preflight) noexcept"
+  "DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,\n\tconst DedicatedCoopTravelPlanningResult& preflight, bool outOfSector = false) noexcept"
   coop_travel_commit_slice "Cannot bound native travel commit")
 extract_brace_bounded_slice(coop_travel_commit_source "void TurnBack(GROUP& group) noexcept"
   coop_travel_turn_slice "Cannot bound a squad's turning back")
@@ -23895,13 +23906,13 @@ require_ordered_fragments(coop_travel_commit_slice
   "Native departure lost bounded interaction gates / prepared resources / event-first atomic commit ordering"
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
-  "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "members[i]->roster().inSector()"
+  "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "(members[i]->roster().inSector() && !outOfSector)"
   "queue.validate()" "Code::EventConflict" "prepared.allocate(plan)"
   "EVENT_GROUP_ARRIVAL" "EVENT_GROUP_ABOUT_TO_ARRIVE" "queue.scheduleBatch("
   "group->pWaypoints = prepared.waypoint" "group->ubNextX = plan.sectors[1].x; group->ubNextY = plan.sectors[1].y;"
   "SetGroupArrivalTime(group, arrival)"
   "group->fBetweenSectors = TRUE" "strategicPath().adopt(prepared.paths[i])"
-  "deployment().beginStrategicTransit()" "RemoveSoldierFromTacticalSector(members[i], FALSE)"
+  "deployment().beginStrategicTransit()" "RemoveSoldierFromTacticalSector(members[i], outOfSector ? TRUE : FALSE)"
   "DelayEnemyGroupsIfPathsCross(group)" "gfReEvaluateEveryonesNothingToDo = TRUE" "Code::Started")
 foreach(travel_shortcut IN ITEMS "AddWaypointToPGroup(" "RebuildWayPointsForGroupPath(" "DeleteStrategicEvent("
     "GroupArrivedAtSector(" "ExecuteStrategicEvent(" "queue.erase(" "queue.replace(" "WarpGameTime("
