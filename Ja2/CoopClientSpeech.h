@@ -49,6 +49,8 @@ bool CoopClientPanelTalks() noexcept;
 // Stock's mute button on a merc's panel: whether it is pressed, and the order for it.
 bool CoopClientMercMuted(TacticalEntityId merc) noexcept;
 bool SendCoopClientMercMute(TacticalEntityId merc, bool mute) noexcept;
+// The merc talks to one of the team.
+bool SendCoopClientTalkToTeammate(TacticalEntityId merc, TacticalEntityId teammate) noexcept;
 
 // CoopClientBook.cpp: ending a line needs no answer in words.
 bool TakeCoopClientSpeechAnswer(const CoopSession::CoopBookAnswer& answer);

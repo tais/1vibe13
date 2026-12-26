@@ -652,6 +652,17 @@ bool SendCoopClientMercMute(TacticalEntityId merc, bool mute) noexcept
 	catch (...) { return false; }
 }
 
+bool SendCoopClientTalkToTeammate(TacticalEntityId merc, TacticalEntityId teammate) noexcept
+{
+	try
+	{
+		CoopSession::CoopBookWriter order;
+		CoopSession::WriteCoopTalkToTeammate(merc, teammate, order);
+		return SendCoopClientBookOrder(CoopSession::CoopTalkToTeammateOrder, order);
+	}
+	catch (...) { return false; }
+}
+
 bool TakeCoopClientSpeechAnswer(const CoopSession::CoopBookAnswer& answer)
 {
 	return answer.kind == CoopSession::CoopEndLineOrder;

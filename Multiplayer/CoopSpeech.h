@@ -40,6 +40,7 @@ inline constexpr std::uint32_t MaximumCoopSpokenMilliseconds = 60000;
 
 inline constexpr std::uint16_t CoopEndLineOrder = CoopBookOrderKind(CoopBookChapter::Speech, 0);
 inline constexpr std::uint16_t CoopMuteMercOrder = CoopBookOrderKind(CoopBookChapter::Speech, 1);
+inline constexpr std::uint16_t CoopTalkToTeammateOrder = CoopBookOrderKind(CoopBookChapter::Speech, 2);
 
 constexpr std::uint8_t CoopSpeechPageOf(std::uint32_t number) noexcept
 {
@@ -274,7 +275,8 @@ inline bool ReadCoopMutedMercs(const std::vector<std::uint8_t>& bytes, std::vect
 	return true;
 }
 
-// Order 0: this player ended the line. Order 1: this merc keeps quiet, or no longer.
+// Order 0: this player ended the line. Order 1: this merc keeps quiet, or no longer. Order 2:
+// this merc talks to one of the team, who says what they think.
 inline void WriteCoopEndLine(std::uint32_t number, CoopBookWriter& order) { order.u32(number); }
 inline bool ReadCoopEndLine(const std::vector<std::uint8_t>& bytes, std::uint32_t& number)
 {
@@ -291,6 +293,19 @@ inline bool ReadCoopMuteMerc(const std::vector<std::uint8_t>& bytes, TacticalEnt
 	CoopBookReader read(bytes);
 	merc.slot = read.u16(); merc.incarnation = read.u32(); mute = read.flag();
 	return read.done() && merc.valid();
+}
+
+inline void WriteCoopTalkToTeammate(const TacticalEntityId& merc, const TacticalEntityId& teammate, CoopBookWriter& order)
+{
+	order.u16(merc.slot); order.u32(merc.incarnation);
+	order.u16(teammate.slot); order.u32(teammate.incarnation);
+}
+inline bool ReadCoopTalkToTeammate(const std::vector<std::uint8_t>& bytes, TacticalEntityId& merc, TacticalEntityId& teammate)
+{
+	CoopBookReader read(bytes);
+	merc.slot = read.u16(); merc.incarnation = read.u32();
+	teammate.slot = read.u16(); teammate.incarnation = read.u32();
+	return read.done() && merc.valid() && teammate.valid();
 }
 
 // Server: the lines said, their numbers, and who has heard enough of the last one.

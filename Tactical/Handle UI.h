@@ -2,6 +2,7 @@
 #define _HANDLE_UI_
 
 #include <cstddef>
+#include <string>
 
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 
@@ -339,7 +340,10 @@ BOOLEAN UIOkForItemPickup( TacticalActor *pSoldier, INT32 sGridNo );
 BOOLEAN IsValidTalkableNPCFromMouse( SoldierID *pubSoldierID, BOOLEAN fGive, BOOLEAN fAllowMercs, BOOLEAN fCheckCollapsed );
 BOOLEAN IsValidTalkableNPC( SoldierID ubSoldierID, BOOLEAN fGive, BOOLEAN fAllowMercs, BOOLEAN fCheckCollapsed );
 
-BOOLEAN HandleTalkInit(	);
+BOOLEAN HandleTalkInit(	);
+// Dedicated co-op: HandleTalkInit on one of our own, as an order instead of a click. The
+// words say why nobody answers; empty when somebody does.
+std::wstring TalkToTeammate( TacticalActor &merc, TacticalActor &teammate );
 
 BOOLEAN HandleCheckForExitArrowsInput( BOOLEAN fAdjustForConfirm );
 

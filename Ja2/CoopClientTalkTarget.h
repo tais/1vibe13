@@ -38,4 +38,13 @@ inline bool CoopClientWalksBy(const TacticalActorSnapshot& actor, bool inCombat)
 		(gAnimControl[actor.animation].uiFlags & ANIM_MOVING) != 0;
 }
 
+// The Talk button's cursor works on one of the team as well, the merc themselves included:
+// they say what they think. The robot neither talks nor listens.
+inline bool CoopClientTeammateTalks(const TacticalActorSnapshot& merc, const TacticalActorSnapshot& other, bool inCombat) noexcept
+{
+	return merc.presentation.bodyType != ROBOTNOWEAPON && other.presentation.bodyType != ROBOTNOWEAPON &&
+		other.team == merc.team && other.active && other.inSector && other.life > 0 && CoopClientHasName(other) &&
+		!CoopClientWalksBy(other, inCombat);
+}
+
 #endif

@@ -159,16 +159,24 @@ the game.
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
-  other player hears it out. In a talk you started, it goes on for both of you.
+  other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
+  Talk) keeps that merc quiet for both of you.
+- **Songs, sounds, weather and loading pictures** are the game's own, with the volumes and the subtitles of your own
+  options. Each player hears "OK" and "attention" only from the mercs they command.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
   first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
   or whose merc it is, says where the equipment goes. Rehire keeps an A.I.M. merc and opens their contract again.
+- **Work is chosen as in single player:** click the merc's assignment on the map, or hold the right button on them in a
+  sector you won. All kinds of work are there: training, the facilities with their prices, repairs, prisoners, moving items.
+  Where prisoners go and whether to train more militia is asked on both screens; the first answer counts, and the game goes
+  on meanwhile.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
+  The same button works on your own mercs: they say what they think.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.

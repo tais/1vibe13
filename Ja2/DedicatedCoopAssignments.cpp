@@ -58,7 +58,8 @@ using namespace CoopSession;
 namespace
 {
 constexpr std::size_t CostPerHourWords = 13;       // New113HAMMessage: "This facility costs %d per hour..."
-constexpr std::size_t CancelWords = 17;            // szDiseaseText: the cancel line of the newer boxes
+constexpr std::size_t DiagnosisWords = 14;         // szDiseaseText: the first of the disease box's three lines
+constexpr std::size_t CancelWords = 17;            // and the cancel line of the newer boxes
 constexpr unsigned MostMoveItemSectors = 31;       // twice, and the cancel line: a box takes 64
 // Two mercs a turn: a whole team is rebuilt in a few seconds, and a merc just worked on at once.
 constexpr unsigned MenusPerTurn = 2;
@@ -457,6 +458,19 @@ CoopAssignMenu MenuOf(TacticalActor& merc)
 	if (escorted) return std::move(menu.menu);
 	const bool ground = merc.deployment().sectorZ() == 0;
 	if (DoctorMayOperate(merc)) order(ASSIGN_MENU_DOCTOR, Work::Doctor);
+	if (CanCharacterDiagnoseDisease(&merc))
+	{
+		// HandleShadingOfLinesForDiseaseMenu leaves all three green, whether there is anything to do or not.
+		const std::uint8_t box = menu.open(Box::Disease);
+		if (box)
+		{
+			menu.order(box, szDiseaseText[DiagnosisWords], Shade::Green, Work::Diagnose);
+			menu.order(box, szDiseaseText[DiagnosisWords + 1], Shade::Green, Work::TreatSector);
+			menu.order(box, szDiseaseText[DiagnosisWords + 2], Shade::Green, Work::Bury);
+			menu.cancel(box, szDiseaseText[CancelWords]);
+		}
+		opens(ASSIGN_MENU_DOCTOR_DIAGNOSIS, box);
+	}
 	if (ground && CanCharacterRepair(&merc)) opens(ASSIGN_MENU_REPAIR, RepairBox(menu, merc));
 	if (BasicCanCharacterAssignment(&merc, TRUE) && TacticalActorRadio::canUse(merc)) order(ASSIGN_MENU_RADIO_SCAN, Work::RadioScan);
 	if (CanCharacterSnitch(&merc)) opens(ASSIGN_MENU_SNITCH, SnitchBox(menu, merc));
@@ -629,7 +643,7 @@ std::array<INT16, PRISONER_MAX> StillKept(const OpenQuestion& question) noexcept
 	std::array<INT16, PRISONER_MAX> here = question.prisoners;
 	if (question.kept > 0)
 		for (std::size_t kind = 0; kind < here.size(); ++kind)
-			here[kind] = (std::min)(here[kind], static_cast<INT16>(SectorInfo[question.kept].uiNumberOfPrisonersOfWar[kind]));
+			here[kind] = static_cast<INT16>((std::min)(INT32{here[kind]}, INT32{SectorInfo[question.kept].uiNumberOfPrisonersOfWar[kind]}));
 	return here;
 }
 
@@ -897,6 +911,14 @@ CoopBookAnswer CarryOut(TacticalActor& merc, const CoopAssignOrder& order)
 		case Work::Fortify: return CanCharacterFortify(&merc) ? set(FORTIFICATION) : No();
 		case Work::Administration: return CanCharacterAdministration(&merc) ? set(ADMINISTRATION) : No();
 		case Work::Exploration: return CanCharacterExplore(&merc) ? set(EXPLORATION) : No();
+		case Work::Diagnose:
+		case Work::TreatSector:
+		case Work::Bury:
+			// DiseaseMenuBtnCallback asks no more than that the box could open.
+			if (!CanCharacterDiagnoseDisease(&merc)) return No();
+			ChangeAssignment(merc, order.work == Work::Diagnose ? DISEASE_DIAGNOSE :
+				order.work == Work::TreatSector ? DISEASE_DOCTOR_SECTOR : BURIAL);
+			return Ok();
 		case Work::Facility: return WorkAtFacility(merc, order);
 		case Work::Interrogate:
 			if (order.a >= std::size(InterrogationFlags)) break;

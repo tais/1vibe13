@@ -12662,13 +12662,27 @@ require_ordered_fragments(coop_stock_look_screen_source
   "input.talkCursor = TalkCursorUp();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventory.cpp" coop_talk_button_source)
 require_ordered_fragments(coop_talk_button_source
-  "The merc's panel must draw and answer stock's Talk button at stock's place"
+  "The merc's panel must draw and answer stock's Talk and Mute buttons at stock's place"
   "return !model.pickupOpen && !model.transferSource.valid();"
   "const std::int32_t talkX = newInventory ? 58 : 155;"
   "const std::int32_t talkY = newInventory ? 98 : 108;"
-  "result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&"
+  "const std::int32_t muteX = newInventory ? 8 : 91;"
+  "const std::int32_t muteY = newInventory ? 98 : 108;"
+  "const bool buttons = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot;"
+  "result.talk = buttons && Contains(layout.talk, x, y);"
+  "result.mute = buttons && Contains(layout.mute, x, y);"
   "INTERFACE\\\\inventory_buttons.sti"
-  "services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)")
+  "services_.blitPanel(buttonsHandle_, pressed ? down : up, at, services_.context)"
+  "!button(layout.mute, model.muted, 5, 15, \"Mute\")"
+  "!button(layout.talk, model.talkCursor, 6, 16, \"Talk\")")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSpeech.cpp" coop_talk_teammate_source)
+require_ordered_fragments(coop_talk_teammate_source
+  "A talk to one of the team must be this player's merc's, about somebody who can answer, and never pile up"
+  "CoopBookAnswer RunDedicatedCoopTalkToTeammate("
+  "TacticalActor* const merc = view.controls(who) ? ResolveJa2TacticalEntity(who) : nullptr;"
+  "!IsValidTalkableNPC(teammate->identity().id(), FALSE, TRUE, FALSE))"
+  "if (DialogueQueueLength() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "TalkToTeammate(*merc, *teammate);")
 file(READ "${SOURCE_ROOT}/Tactical/Handle UI.cpp" coop_talk_native_source)
 require_ordered_fragments(coop_talk_native_source
   "A dedicated server has no talk cursor: an order to talk to somebody escorted must count as one"

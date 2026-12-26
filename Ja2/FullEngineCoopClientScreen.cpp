@@ -2211,10 +2211,28 @@ TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& 
 		TalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};
 }
 
+// One of the team under the Talk button's cursor (HandleTalkInit's "if our own guy").
+TacticalEntityId TeammateToTalkTo(const FullEngineCoopClientControllerView& view) noexcept
+{
+	TacticalEntityId hovered;
+	if (!TalkCursorUp() || view.snapshot == nullptr || !Controller.actionsEnabled(view) || !HoveredActor(hovered) ||
+		!hovered.valid() || Escorted(hovered)) return {};
+	const TacticalActorSnapshot* const merc = view.snapshot->find(Controller.selectedActor());
+	const TacticalActorSnapshot* const other = view.snapshot->find(hovered);
+	return merc != nullptr && other != nullptr && CoopClientTeammateTalks(*merc, *other, view.snapshot->turn().inCombat)
+		? hovered : TacticalEntityId{};
+}
+
 // A click with a talk cursor: the merc talks to whom it points at, and the Talk
 // button's cursor goes. False, and it stays, when that is nobody.
 bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept
 {
+	if (const TacticalEntityId teammate = TeammateToTalkTo(view); teammate.valid())
+	{
+		TalkCursor = false;
+		(void)SendCoopClientTalkToTeammate(Controller.selectedActor(), teammate);
+		return true;
+	}
 	const TacticalEntityId npc = TalkTargetUnderMouse(view);
 	if (!npc.valid()) return false;
 	TalkCursor = false;
@@ -4960,6 +4978,9 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					TalkCursor = !TalkCursorUp();
 					TalkCursorActor = Controller.selectedActor();
 				}
+				// Stock's Mute button beside it.
+				else if (onPanel && inventoryClick.mute)
+					(void)SendCoopClientMercMute(Controller.selectedActor(), !CoopClientMercMuted(Controller.selectedActor()));
 				else if (!onPanel && TalkCursorUp())
 				{
 					if (!SayWhyNoOrder(view)) (void)TalkToTargetUnderMouse(view);
@@ -9283,7 +9304,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const std::int32_t loot = LootTileUnderMouse(doorView);
 		input.overUsableDoor = !ActorUnderMouse() &&
 			Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));
-		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();
+		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid() || TeammateToTalkTo(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && loot >= 0 && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
 		input.handOverItems = Controller.itemsNearby(doorView, loot) &&
@@ -10678,6 +10699,7 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 		candidate.pickupOpen = Controller.pickingUpInventory();
 		candidate.groundItem = Controller.inventoryGroundItem();
 		candidate.talkCursor = TalkCursorUp();
+		candidate.muted = CoopClientMercMuted(Controller.inventoryDisplayActor());
 		if (candidate.pickupOpen) candidate.actionsEnabled = Controller.inventoryPickupActionsEnabled(view);
 		if (Controller.transferringInventory())
 		{

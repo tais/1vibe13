@@ -28,6 +28,7 @@
 #include "GameSettings.h"
 #include "NPC.h"
 #include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorRouteExecution.h"
 #include "TacticalActorVisibility.h"
 #include "World Tile Map.h"
@@ -402,8 +403,21 @@ int TestAssignments()
 		order(teacher, Work::MoveItems, SECTOR(5, 5)).outcome == Outcome::Stale && order(teacher, Work::MoveItems, SECTOR(10, 1), 1).outcome == Outcome::Invalid,
 		"items from a sector of the list only");
 	for (const Work work : {Work::RadioScan, Work::SpyConceal, Work::SpyIntel, Work::SnitchOff, Work::Propaganda, Work::Rumours, Work::RepairItems,
-		Work::RepairVehicle, Work::RepairSam, Work::RepairRobot, Work::TrainWorkers})
+		Work::RepairVehicle, Work::RepairSam, Work::RepairRobot, Work::TrainWorkers, Work::Diagnose, Work::TreatSector, Work::Bury})
 		CHECK(order(teacher, work).outcome == Outcome::Refused && now(teacher) == MOVE_EQUIPMENT, "a line stock keeps gray is refused");
+
+	// The disease box is there in a campaign with diseases only, with all its lines.
+	CHECK(!listed(menuOf(teacher), ASSIGN_MENU_DOCTOR_DIAGNOSIS) && boxOf(menuOf(teacher), Box::Disease).lines.empty(), "no diseases, no box");
+	gGameExternalOptions.fDisease = TRUE;
+	const auto disease = boxOf(menuOf(teacher), Box::Disease);
+	CHECK(listed(menuOf(teacher), ASSIGN_MENU_DOCTOR_DIAGNOSIS) && disease.lines.size() == 4 && disease.lines[0].work == Work::Diagnose &&
+		disease.lines[1].work == Work::TreatSector && disease.lines[2].work == Work::Bury && disease.lines[2].shade == Shade::Green &&
+		disease.lines[2].text == L"Burial" && disease.lines[3].act == Act::Close, "stock's box for diseases");
+	CHECK(order(teacher, Work::Bury).outcome == Outcome::Applied && now(teacher) == BURIAL &&
+		order(teacher, Work::TreatSector).outcome == Outcome::Applied && now(teacher) == DISEASE_DOCTOR_SECTOR &&
+		order(teacher, Work::Diagnose).outcome == Outcome::Applied && now(teacher) == DISEASE_DIAGNOSE, "and its three kinds of work");
+	gGameExternalOptions.fDisease = FALSE;
+	CHECK(order(teacher, Work::MoveItems, SECTOR(10, 1)).outcome == Outcome::Applied, "back to moving items");
 
 	// Facilities: stock's reasons, its price and its debt.
 	const Answer lacks = order(teacher, Work::Facility, Hospital, FAC_REST);
@@ -924,6 +938,13 @@ struct SpeechPages
 		order.kind = CoopSession::CoopEndLineOrder; order.bytes = bytes.bytes();
 		return RunDedicatedCoopEndLine(view, order).outcome;
 	}
+	CoopSession::CoopBookAnswer talk(TacticalEntityId merc, TacticalEntityId teammate) const
+	{
+		CoopSession::CoopBookOrder order; CoopSession::CoopBookWriter bytes;
+		CoopSession::WriteCoopTalkToTeammate(merc, teammate, bytes);
+		order.kind = CoopSession::CoopTalkToTeammateOrder; order.bytes = bytes.bytes();
+		return RunDedicatedCoopTalkToTeammate(view, order);
+	}
 	CoopSession::CoopBookOutcome mute(TacticalEntityId merc, bool quiet) const
 	{
 		CoopSession::CoopBookOrder order; CoopSession::CoopBookWriter bytes;
@@ -1110,7 +1131,58 @@ int TestSpeech()
 	person.aiBehavior().neutral() = TRUE; person.roster().team() = CREATURE_TEAM;
 	CHECK(talk() == Code::TargetUnavailable, "nor is a creature");
 
+	// The Talk button's cursor on one of the team: they say what they think.
+	auto& mate = *repository.resolve(1);
+	mate.identity().id() = SoldierID{1}; mate.identity().incarnation() = 12; mate.identity().profile() = 22;
+	mate.identity().bodyType() = REGMALE; mate.roster().active() = mate.roster().inSector() = TRUE;
+	mate.roster().team() = OUR_TEAM; mate.roster().side() = 0; mate.animationPlayback().state() = STANDING;
+	mate.deployment().setSector(9, 1, 0); mate.position().gridNo() = 80 * WORLD_COLS + 82;
+	mate.vitals().health() = mate.vitals().maximumHealth() = 60;
+	mate.employment().mercenaryType() = MERC_TYPE__PLAYER_CHARACTER; // these have one answer only
+	mate.renderBindings().faceIndex() = 3;
+	SetProfileName(mate.identity().name(), L"Fox");
+	CHECK(AdoptJa2TacticalEntity(mate), "a teammate adopted");
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{1};
+	const TacticalEntityId mateId = GetJa2TacticalEntityId(mate);
+	using Outcome = CoopSession::CoopBookOutcome;
+	EmptyDialogueQueue();
+	one.view.tactical = true;
+	const auto silent = [&](Outcome outcome, TacticalEntityId from, TacticalEntityId to) {
+		return one.talk(from, to).outcome == outcome && DialogueQueueLength() == 0;
+	};
+	CHECK(silent(Outcome::Stale, mateId, mercId), "another player's merc says nothing for this one");
+	CHECK(silent(Outcome::Stale, mercId, {1, 13}), "somebody else has their place");
+	CHECK(silent(Outcome::Refused, mercId, personId), "a townsman is talked to in the other way");
+	one.view.tactical = false;
+	CHECK(silent(Outcome::NotNow, mercId, mateId), "only in a sector");
+	one.view.tactical = true;
+	merc.perception().setBlindness(2);
+	auto told2 = one.talk(mercId, mateId);
+	CHECK(told2.outcome == Outcome::Refused && told2.text.find(L"Fox") != std::wstring::npos && DialogueQueueLength() == 0,
+		"stock's words for a teammate out of sight");
+	merc.perception().setBlindness(0);
+	mate.collapseState().tactical() = TRUE;
+	told2 = one.talk(mercId, mateId);
+	CHECK(told2.outcome == Outcome::Refused && told2.text.find(L"Fox") != std::wstring::npos && DialogueQueueLength() == 0,
+		"and for one who lies collapsed");
+	mate.collapseState().tactical() = FALSE;
+	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && DialogueQueueLength() == 1 && SummarizeDialogueQueue(&queued) &&
+		queued.character == 22 && queued.quote == QUOTE_NEGATIVE_COMPANY, "they answer with stock's quote");
+	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && one.talk(mercId, mateId).outcome == Outcome::NotNow &&
+		DialogueQueueLength() == 2, "a hundred clicks do not talk over everybody else");
+	EmptyDialogueQueue();
+
 	// Whom a client shows the talk cursor on.
+	TacticalActorSnapshot own, other;
+	own.team = other.team = OUR_TEAM; own.profile = 21; other.profile = 22; other.life = 60;
+	own.active = own.inSector = other.active = other.inSector = true; other.animation = STANDING;
+	CHECK(CoopClientTeammateTalks(own, other, false), "one of the team");
+	other.presentation.bodyType = ROBOTNOWEAPON;
+	CHECK(!CoopClientTeammateTalks(own, other, false) && !CoopClientTeammateTalks(other, own, false), "but not the robot");
+	other.presentation.bodyType = REGMALE; other.team = CIV_TEAM;
+	CHECK(!CoopClientTeammateTalks(own, other, false), "nor anybody else");
+	other.team = OUR_TEAM; other.animation = WALKING;
+	CHECK(!CoopClientTeammateTalks(own, other, false) && CoopClientTeammateTalks(own, other, true), "nor one who walks by");
 	TacticalActorSnapshot seen;
 	seen.team = CIV_TEAM; seen.profile = NO_PROFILE; seen.presentation.bodyType = FATCIV; seen.animation = STANDING;
 	CHECK(!CoopClientHasName(seen) && CoopClientSaysALine(seen) && !CoopClientWalksBy(seen, false),

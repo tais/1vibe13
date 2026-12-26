@@ -6,9 +6,11 @@
 #include "Dialogue Control.h"
 #include "faces.h"
 #include "GameSettings.h"
+#include "Handle UI.h"
 #include "Interface Panels.h"
 #include "Overhead.h"
 #include "SkillCheck.h"
+#include "Soldier macros.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
@@ -306,4 +308,22 @@ CoopBookAnswer RunDedicatedCoopMuteMerc(const CoopBookView& view, const CoopBook
 	// The words go into the message history, where stock puts them.
 	if (((merc->status().flags() & SOLDIER_MUTE) != 0) != mute) MuteMerc(merc, mute);
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+}
+
+CoopBookAnswer RunDedicatedCoopTalkToTeammate(const CoopBookView& view, const CoopBookOrder& order)
+{
+	TacticalEntityId who, whom;
+	if (!CoopSession::ReadCoopTalkToTeammate(order.bytes, who, whom)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	if (!view.tactical) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	TacticalActor* const merc = view.controls(who) ? ResolveJa2TacticalEntity(who) : nullptr;
+	TacticalActor* const teammate = ResolveJa2TacticalEntity(whom);
+	if (!merc || !teammate) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	if (!OK_CONTROLLABLE_MERC(merc) || AM_A_ROBOT(merc) || teammate->roster().team() != OUR_TEAM || !teammate->roster().inSector() ||
+		AM_AN_EPC(teammate) || !IsValidTalkableNPC(teammate->identity().id(), FALSE, TRUE, FALSE))
+		return MakeCoopBookAnswer(CoopBookOutcome::Refused);
+	// Everybody hears it: the answers of a hundred clicks would hold up what others have to say.
+	if (DialogueQueueLength() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	const std::wstring whyNot = TalkToTeammate(*merc, *teammate);
+	return whyNot.empty() ? MakeCoopBookAnswer(CoopBookOutcome::Applied)
+		: MakeCoopBookAnswer(CoopBookOutcome::Refused, whyNot.c_str());
 }

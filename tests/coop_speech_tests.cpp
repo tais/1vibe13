@@ -134,6 +134,17 @@ void OrdersAndMutedMercs()
 	CHECK(ReadCoopMuteMerc(mute.bytes(), merc, quiet) && merc == TacticalEntityId{3, 8} && quiet, "the merc to keep quiet");
 	CHECK(!ReadCoopMuteMerc({3, 0, 8, 0, 0, 0}, merc, quiet), "whole or not at all");
 
+	CoopBookWriter talk;
+	WriteCoopTalkToTeammate({3, 8}, {5, 1}, talk);
+	TacticalEntityId teammate;
+	CHECK(ReadCoopTalkToTeammate(talk.bytes(), merc, teammate) && merc == TacticalEntityId{3, 8} && teammate == TacticalEntityId{5, 1},
+		"who talks to whom");
+	auto cut = talk.bytes();
+	cut.pop_back();
+	CHECK(!ReadCoopTalkToTeammate(cut, merc, teammate) && !ReadCoopTalkToTeammate(mute.bytes(), merc, teammate), "both of them");
+	CHECK(CoopTalkToTeammateOrder != CoopMuteMercOrder && CoopTalkToTeammateOrder != CoopEndLineOrder &&
+		CoopBookOrderChapter(CoopTalkToTeammateOrder) == CoopBookChapter::Speech, "an order of its own");
+
 	CoopBookWriter page;
 	WriteCoopMutedMercs({{3, 8}, {5, 1}}, page);
 	std::vector<TacticalEntityId> muted;
