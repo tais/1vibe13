@@ -83,6 +83,8 @@ struct FullEngineCoopClientConfiguration
 	std::size_t maximumAssignedActors =
 		MaximumCoopTacticalAssignedActors;
 	bool durableReconnectCredentialRequired = false;
+	// This player's key for this campaign (CoopSessionProtocol.h); zero: none.
+	PlayerKey playerKey{};
 };
 
 // send() must copy or enqueue all bytes before returning and return false on
@@ -270,6 +272,13 @@ public:
 	FullEngineCoopClientResult lastResult() const noexcept
 	{
 		return lastResult_;
+	}
+	// The server let this player in; an admission answer now can only end the game here.
+	bool seated() const noexcept
+	{
+		return state_ == FullEngineCoopClientState::AwaitingBaseline ||
+			state_ == FullEngineCoopClientState::Active ||
+			state_ == FullEngineCoopClientState::ResyncRequired;
 	}
 	AdmissionRejectReason lastAdmissionRejectReason() const noexcept
 	{

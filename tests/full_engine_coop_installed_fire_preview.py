@@ -36,7 +36,7 @@ import time
 
 from full_engine_coop_installed_battle_resume import prepare_run, start_new_battle, wait_for_player_turn
 from full_engine_coop_installed_cursor import TARGET, WALK, click, cursor_reply, mouse_at, wait_cursor, wheel
-from full_engine_coop_installed_move_preview import MOVE_NUMBER_POINT, flash_color, shown_number
+from full_engine_coop_installed_move_preview import flash_color, shown_number
 from full_engine_coop_installed_hover import actor_screen, centre, hover
 from full_engine_coop_installed_inventory import HAND, _inventories
 from full_engine_coop_installed_movement import _actor, _states
@@ -153,13 +153,13 @@ def wait_answered(probe, guard, deadline, aim=None, within=20, settle=1.0):
 
 def check_walk_off_target(probe, guard, deadline):
     """Off the enemy: the walk cursor without a bar; a number, when the move is
-    priced, sits on the walk point, not centred."""
+    priced, stands centred in it."""
     cursor = cursor_reply(probe, guard, deadline)
     number = shown_number(cursor)
     if cursor.get("cursor") != WALK or (cursor.get("decoration") or {}).get("bar", {}).get("shown"):
         raise SmokeFailure(f"off the enemy the cursor is not the walk cursor without a bar: {cursor}")
-    if number is not None and (number["centred"] or number["point"] != MOVE_NUMBER_POINT):
-        raise SmokeFailure(f"off the enemy the walk cursor's number is not on stock's walk point: {number}")
+    if number is not None and not number["centred"]:
+        raise SmokeFailure(f"off the enemy the walk cursor's number is not centred: {number}")
     return cursor
 
 

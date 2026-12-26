@@ -3,19 +3,22 @@
 
 #include <Multiplayer/CoopMessageLog.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 
-// The server's stock message lines the co-op client's tactical view shows
-// (10.6), the way stock's tactical scroll shows its own: the lines received in
-// the last ten seconds (stock's MAX_AGE), at most six (stock's default
-// MAXIMUM_MESSAGES_IN_TACTICAL), oldest first so the newest is drawn lowest.
+// Which of the server's stock message lines, and of the client's own, go into
+// stock's tactical message queue (Utils/message.cpp), and in what order. The
+// queue itself does the rest: rows, gaps, one line a frame, age and place.
 // Pure, so it is unit-tested without the renderer.
-inline constexpr std::size_t FullEngineCoopClientMessageViewLines = 6;
-inline constexpr std::uint64_t FullEngineCoopClientMessageLifetimeMs = 10000;
 
+// Stock's MAX_AGE: an older line is not worth showing when the view opens.
+inline constexpr std::uint64_t FullEngineCoopClientMessageLifetimeMs = 10000;
+// The most rows stock's MAXIMUM_MESSAGES_IN_TACTICAL allows.
+inline constexpr std::size_t FullEngineCoopClientMessageViewLines = 36;
+
+// What stock's tactical lines show now, oldest first, for read-only diagnostics.
 struct FullEngineCoopClientMessageView
 {
 	std::size_t count = 0;
@@ -26,15 +29,17 @@ struct FullEngineCoopClientMessageView
 // The client's own stock lines: what stock's tactical code writes with
 // ScreenMsg for a click the client answers by itself, such as a refused
 // map-edge exit (HandleCheckForExitArrowsInput's MSG_UI_FEEDBACK lines). They
-// share the server's lane, age and limit, ordered with its lines by this
-// client's clock. A local line has no server sequence (those start at 1).
+// go into the same queue, in order of arrival with the server's lines. A local
+// line has no server sequence (those start at 1).
 inline constexpr std::uint64_t FullEngineCoopClientLocalMessageSequence = 0;
 
 class FullEngineCoopClientLocalMessages
 {
 public:
+	static constexpr std::size_t Capacity = 16;
+
 	// Keeps the newest lines, oldest first; a full list drops its oldest. An
-	// empty line is not kept: the lane draws none.
+	// empty line is not kept: stock's queue shows none.
 	bool add(const CoopSession::CoopMessageLine& line, std::uint64_t now) noexcept
 	{
 		if (line.length == 0 || line.length > CoopSession::CoopMessageLogLineUnits) return false;
@@ -46,11 +51,15 @@ public:
 		entries_[count_].at = now;
 		entries_[count_].line = line;
 		++count_;
+		++added_;
 		return true;
 	}
 	std::size_t size() const noexcept { return count_; }
 	std::uint64_t at(std::size_t index) const noexcept { return entries_[index].at; }
 	const CoopSession::CoopMessageLine& line(std::size_t index) const noexcept { return entries_[index].line; }
+	// Lines are numbered from 1 in the order they were added.
+	std::uint64_t number(std::size_t index) const noexcept { return added_ - count_ + index + 1; }
+	std::uint64_t lastNumber() const noexcept { return added_; }
 
 private:
 	struct Entry
@@ -58,8 +67,9 @@ private:
 		std::uint64_t at = 0;
 		CoopSession::CoopMessageLine line{};
 	};
-	std::array<Entry, FullEngineCoopClientMessageViewLines> entries_{};
+	std::array<Entry, Capacity> entries_{};
 	std::size_t count_ = 0;
+	std::uint64_t added_ = 0;
 };
 
 // Stock's wide text as one line in a stock colour and priority; a line break
@@ -79,46 +89,110 @@ inline CoopSession::CoopMessageLine FullEngineCoopClientLocalLine(
 	return line;
 }
 
-inline FullEngineCoopClientMessageView SelectFullEngineCoopClientMessageView(
-	const CoopSession::CoopMessageHistory& history, const FullEngineCoopClientLocalMessages& local,
-	std::uint64_t now) noexcept
+// Stock shows in tactical what ScreenMsg wrote while time was not compressed.
+// What a person says stands only in the map screen's list, and in tactical in
+// a box beside the face (CoopClientSpeech.h).
+inline bool FullEngineCoopClientLineInTactical(const CoopSession::CoopMessageLine& line) noexcept
 {
-	const auto fresh = [now](std::uint64_t at) noexcept {
-		return !(now > at && now - at >= FullEngineCoopClientMessageLifetimeMs);
-	};
-	// The newest lines of both lists, newest first: the later arrival first
-	// (the client's own on a tie), until six or the next one is too old. Each
-	// list arrives in order, so its first line too old ends it.
-	std::array<std::pair<bool, std::size_t>, FullEngineCoopClientMessageViewLines> picked{};
-	std::size_t count = 0;
-	std::size_t server = history.size();
-	std::size_t mine = local.size();
-	while (count < picked.size())
-	{
-		const bool serverFresh = server > 0 && fresh(history.at(server - 1).receivedAt);
-		const bool mineFresh = mine > 0 && fresh(local.at(mine - 1));
-		if (!serverFresh && !mineFresh) break;
-		if (mineFresh && (!serverFresh || local.at(mine - 1) >= history.at(server - 1).receivedAt))
-			picked[count++] = {true, --mine};
-		else
-			picked[count++] = {false, --server};
-	}
-	FullEngineCoopClientMessageView view;
-	for (std::size_t index = count; index-- > 0;)
-	{
-		const bool isLocal = picked[index].first;
-		const std::size_t at = picked[index].second;
-		view.sequences[view.count] = isLocal ? FullEngineCoopClientLocalMessageSequence : history.at(at).sequence;
-		view.lines[view.count] = isLocal ? local.line(at) : history.at(at).line;
-		++view.count;
-	}
-	return view;
+	return line.route == CoopSession::CoopMessageRoute::TacticalAndMapList;
 }
 
-inline FullEngineCoopClientMessageView SelectFullEngineCoopClientMessageView(
-	const CoopSession::CoopMessageHistory& history, std::uint64_t now) noexcept
+// Gives every line to stock's queue once, in order of arrival.
+class FullEngineCoopClientMessageFeed
 {
-	return SelectFullEngineCoopClientMessageView(history, FullEngineCoopClientLocalMessages{}, now);
-}
+public:
+	// The tactical view of a loaded sector opened: stock starts with empty lines
+	// (EnterTacticalScreen). What arrived while the view was being made is
+	// still new to the player; anything older is only in the map's list, and a
+	// line given once is never given again. True when the same sector was only
+	// away for a moment (the client asked the server for its state anew): the
+	// lines still stand then, as if nothing had happened.
+	bool open(const CoopSession::CoopMessageHistory& history, const FullEngineCoopClientLocalMessages& local,
+		std::uint64_t world, std::uint64_t now) noexcept
+	{
+		const auto old = [now](std::uint64_t at) noexcept {
+			return now > at && now - at >= FullEngineCoopClientMessageLifetimeMs;
+		};
+		const bool stands = world_ == world && session_ == history.sessionEpoch() && !old(closedAt_);
+		world_ = world;
+		// A client that began anew numbers its own lines from 1 again.
+		if (number_ > local.lastNumber()) number_ = 0;
+		follow(history);
+		for (std::size_t index = 0; index < history.size() && old(history.at(index).receivedAt); ++index)
+			given_ = (std::max)(given_, history.number(index));
+		for (std::size_t index = 0; index < local.size() && old(local.at(index)); ++index)
+			number_ = (std::max)(number_, local.number(index));
+		return stands;
+	}
+	void close(std::uint64_t now) noexcept { closedAt_ = now; }
+
+	// Calls show(line, sequence) for every line not given yet. On a tie the
+	// client's own line is the newer. Returns how many were shown.
+	template <typename Show>
+	std::size_t feed(const CoopSession::CoopMessageHistory& history,
+		const FullEngineCoopClientLocalMessages& local, Show show) noexcept
+	{
+		follow(history);
+		std::size_t server = 0, mine = 0, shown = 0;
+		while (server < history.size() && history.number(server) <= given_) ++server;
+		while (mine < local.size() && local.number(mine) <= number_) ++mine;
+		while (server < history.size() || mine < local.size())
+		{
+			if (mine < local.size() &&
+				(server == history.size() || local.at(mine) < history.at(server).receivedAt))
+			{
+				show(local.line(mine), FullEngineCoopClientLocalMessageSequence);
+				number_ = local.number(mine++);
+				++shown;
+				continue;
+			}
+			given_ = history.number(server);
+			const CoopSession::CoopMessageHistoryEntry& entry = history.at(server++);
+			if (!FullEngineCoopClientLineInTactical(entry.line)) continue;
+			show(entry.line, entry.sequence);
+			++shown;
+		}
+		return shown;
+	}
+
+private:
+	void follow(const CoopSession::CoopMessageHistory& history) noexcept
+	{
+		// A new server session starts a new history, and so does a client that begins anew.
+		if (history.sessionEpoch() != session_ || given_ > history.changes())
+		{
+			session_ = history.sessionEpoch();
+			given_ = 0;
+		}
+		given_ = (std::max)(given_, history.oldNumber());
+	}
+
+	std::uint64_t session_ = 0, given_ = 0, number_ = 0;
+	std::uint64_t world_ = 0, closedAt_ = 0;
+};
+
+// Stock's beep on the map screen, for each line ScreenMsg writes there. Lines
+// that came before the map was open, or before this connection, do not beep.
+class FullEngineCoopClientMapBeep
+{
+public:
+	void close() noexcept { open_ = false; }
+	bool observe(const CoopSession::CoopMessageHistory& history) noexcept
+	{
+		const std::uint64_t before = (std::max)(known_, history.oldNumber());
+		const bool followed = open_ && history.sessionEpoch() == session_;
+		open_ = true;
+		session_ = history.sessionEpoch();
+		known_ = history.changes();
+		if (!followed) return false;
+		for (std::size_t index = history.size(); index-- > 0 && history.number(index) > before;)
+			if (history.at(index).line.route != CoopSession::CoopMessageRoute::MapList) return true;
+		return false;
+	}
+
+private:
+	bool open_ = false;
+	std::uint64_t session_ = 0, known_ = 0;
+};
 
 #endif

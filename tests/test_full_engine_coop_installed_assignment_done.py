@@ -16,6 +16,13 @@ class AssignmentDoneProbeTests(unittest.TestCase):
                                    "stopped, no pause lock\n")
         self.assertEqual(update, {"reason": 2, "names": "Kaboom, Fox"})
 
+    def test_both_players_must_see_one_and_the_same_box(self):
+        box = {"box": done.UPDATE_BOX, "number": 3, "mercs": 1, "text": "Mercs finished their assignment.",
+               "buttons": [[1, 2, 3, 4], [5, 6, 7, 8]]}
+        self.assertTrue(done.same_update([box, dict(box)]))
+        for wrong in ({"box": done.NO_BOX}, {"number": 4}, {"mercs": 0}, {"text": ""}, {"buttons": []}):
+            self.assertFalse(done.same_update([box, dict(box, **wrong)]), wrong)
+
 
 if __name__ == "__main__":
     unittest.main()

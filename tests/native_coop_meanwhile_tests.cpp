@@ -147,6 +147,24 @@ int main(int argc, char** argv)
 		std::printf("native co-op meanwhile: %d failures\n", failures);
 		return failures ? 1 : 0;
 	}
+	const auto turn = CaptureJa2TacticalTurn();
+	RestoreJa2TacticalTurnState(0, turn.currentTeam, 1);
+	CheckForMeanwhileOKStart();
+	CHECK(!state.pending() && !state.failure() && gfMeanwhileTryingToStart,
+		"a scene waits for the shot that is in the air: its box would hold the frames that end it");
+	if (!afterLine)
+	{
+		// The shot began a fight: the scene comes later, and the clock is the fight's again.
+		RestoreJa2TacticalTurnState(TURNBASED | INCOMBAT, turn.currentTeam, 0);
+		CheckForMeanwhileOKStart();
+		CHECK(!state.pending() && !state.failure() && !gfMeanwhileTryingToStart && !GamePaused() && !PauseStateLocked() &&
+			!DedicatedCoopMeanwhileComesFirst() && !GetJa2CampaignEventQueue().empty(),
+			"a fight that begins meanwhile puts the scene off and stops nobody");
+		CHECK(DeleteStrategicEvent(EVENT_MEANWHILE, scene) && GetJa2CampaignEventQueue().empty(), "the same scene comes back later");
+		RestoreJa2TacticalTurnState(0, turn.currentTeam, 0);
+		CHECK(BeginMeanwhile(scene), "after the fight it begins again");
+	}
+	RestoreJa2TacticalTurnState(0, turn.currentTeam, 0);
 	CheckForMeanwhileOKStart();
 	CHECK(GamePaused() && PauseStateLocked() && guiLockPauseStateLastReasonId == 6,
 		"a held scene owns the pause lock, also after a merc's line");

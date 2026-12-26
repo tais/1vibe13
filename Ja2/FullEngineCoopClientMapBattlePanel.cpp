@@ -262,6 +262,11 @@ bool FullEngineCoopClientMapBattleButtonRect(FullEngineCoopClientMapBattle::Butt
 	return FullEngineCoopClientMapBattleReady() && ButtonRegion(static_cast<std::size_t>(button), rect);
 }
 
+std::int32_t FullEngineCoopClientMapBattleListRoom() noexcept
+{
+	return AllowedListHeight(PanelLayout());
+}
+
 std::size_t FullEngineCoopClientMapBattleButtonAt(std::int32_t x, std::int32_t y) noexcept
 {
 	for (std::size_t button = 0; button < Battle::Buttons; ++button)
@@ -328,13 +333,13 @@ void RenderFullEngineCoopClientMapBattle(const FullEngineCoopClientMapBattleView
 	clip.iRight = x0 + Battle::Width;
 	clip.iBottom = y0 + Battle::TopY + allowed;
 	SetClippingRect(&clip);
-	for (std::int32_t y = Battle::TopY; y < Battle::TopY + start; y += Battle::RowHeight)
+	const std::int32_t top = Battle::TopY - view->scroll;
+	for (std::int32_t y = top; y < top + start; y += Battle::RowHeight)
 		BltVideoObject(FRAME_BUFFER, panel, TopColumn, 186 + x0, y + y0, VO_BLT_CLIP | VO_BLT_SRCTRANSPARENCY, nullptr);
-	for (std::int32_t y = Battle::TopY + start + Battle::RowHeight; y < Battle::TopY + start + uninvolvedHeight;
-		y += Battle::RowHeight)
+	for (std::int32_t y = top + start + Battle::RowHeight; y < top + start + uninvolvedHeight; y += Battle::RowHeight)
 		BltVideoObject(FRAME_BUFFER, panel, BottomColumn, 161 + x0, y + y0, VO_BLT_CLIP | VO_BLT_SRCTRANSPARENCY, nullptr);
 	BltVideoObject(FRAME_BUFFER, panel, UninvolvedHeader, 8 + x0,
-		y0 + Battle::TopY + start - Battle::UninvolvedOffsetHeight, VO_BLT_CLIP | VO_BLT_SRCTRANSPARENCY, nullptr);
+		y0 + top + start - Battle::UninvolvedOffsetHeight, VO_BLT_CLIP | VO_BLT_SRCTRANSPARENCY, nullptr);
 	SetClippingRect(&saved);
 
 	// The sector line and the three counts.
@@ -361,7 +366,7 @@ void RenderFullEngineCoopClientMapBattle(const FullEngineCoopClientMapBattleView
 	SetFontDestBuffer(FRAME_BUFFER, x0, y0 + Battle::TopY, x0 + Battle::Width, y0 + Battle::TopY + allowed, FALSE);
 	Drawn.involvedCount = involved;
 	Drawn.uninvolvedCount = uninvolved;
-	std::int32_t y = Battle::TopY + Battle::TopTextBuffer + y0;
+	std::int32_t y = top + Battle::TopTextBuffer + y0;
 	for (std::size_t index = 0; index < involved; ++index, y += Battle::RowHeight)
 	{
 		const auto& row = view->involved[index];
@@ -375,7 +380,8 @@ void RenderFullEngineCoopClientMapBattle(const FullEngineCoopClientMapBattleView
 		Centred(health, BLOCKFONT2, 189 + x0, 25, y, &drawn[3]);
 		Centred(breath, BLOCKFONT2, 217 + x0, 25, y, &drawn[4]);
 	}
-	const std::int32_t uninvolvedTop = y0 + Battle::TopY + Battle::TopTextBuffer + start + Battle::UninvolvedRelevantHeight;
+	const std::int32_t uninvolvedTop = y0 + top + Battle::TopTextBuffer + start + Battle::UninvolvedRelevantHeight;
+	Drawn.scroll = view->scroll;
 	Drawn.none = view->listsKnown && !uninvolved;
 	if (Drawn.none) Centred(view->none, BLOCKFONT2, 17 + x0, 52, uninvolvedTop);
 	y = uninvolvedTop;

@@ -84,6 +84,7 @@
 #include "SoldierRepository.h"
 #include <language.hpp>
 #include "CampaignMercenaryPolicy.h"
+#include "BattleEventObserver.h"
 #include "GameContext.h"
 
 //forward declarations of common classes to eliminate includes
@@ -6573,6 +6574,10 @@ void ShowRadioLocator( SoldierID ubID, UINT8 ubLocatorSpeed )
 	const UINT8 locateCycles =
 		ubLocatorSpeed == SHOW_LOCATOR_NORMAL ? 5 : 3;
 	soldier->uiPresentation().startLocator(locateCycles);
+	if (gpBattleEventObserver != NULL)
+	{
+		gpBattleEventObserver->personMarked(*soldier, ubLocatorSpeed != SHOW_LOCATOR_NORMAL);
+	}
 }
 
 void EndRadioLocator( SoldierID ubID )

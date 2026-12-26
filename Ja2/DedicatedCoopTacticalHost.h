@@ -96,6 +96,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept = 0;
 	virtual DedicatedCoopAttackOutcome captureAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept = 0;
@@ -167,15 +169,22 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t expectedWeaponMode,
 		AuthoritativeWeaponModeCommand& command) const noexcept = 0;
+	virtual bool prepareScopeMode(
+		TacticalEntityId actor,
+		std::uint16_t expectedHandItem,
+		std::uint8_t expectedSight,
+		AuthoritativeScopeModeCommand& command) const noexcept = 0;
 	virtual bool prepareThrow(
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
 		std::int8_t targetLevel,
-		AuthoritativeThrowCommand& command) const noexcept = 0;
+		AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal& refusal) const noexcept = 0;
 	virtual bool prepareAttachItem(
 		TacticalEntityId actor,
 		std::uint8_t sourceSlot,
 		std::uint8_t targetSlot,
+		std::uint8_t object,
 		AuthoritativeAttachItemCommand& command) const noexcept = 0;
 	virtual DedicatedCoopStanceAnswer answerStance(
 		TacticalEntityId actor,
@@ -191,7 +200,21 @@ public:
 	virtual bool prepareMeleeAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
+		bool aimed,
+		std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept = 0;
+	// Stock's click with the item in hand: the use itself, the walk to stock's
+	// action tile, the question the player has to answer first, or a refusal.
+	virtual DedicatedCoopHandItemAnswer prepareUseHandItem(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		std::int8_t level,
+		std::uint16_t expectedHandItem,
+		HandItemQuestion question,
+		std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use,
+		MoveToGridCommand& walk,
+		HandItemQuestion& asked) const noexcept = 0;
 	virtual bool prepareUseItem(
 		TacticalEntityId actor,
 		std::uint8_t slot,
@@ -209,11 +232,22 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept = 0;
+	// An answer to a flagged mine (`grid`, no item) or to the booby trap on an item
+	// within reach; AuthoritativeTrapTouch reaches for one nobody has noticed.
+	virtual DedicatedCoopApproach prepareTrapAnswer(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		TacticalWorldItemId item,
+		std::uint8_t answer,
+		AuthoritativeTrapAnswerCommand& command) const noexcept = 0;
 	virtual bool prepareFireAtTile(
 		TacticalEntityId actor,
 		std::int32_t grid,
 		std::int8_t level,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+		std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept = 0;
 	virtual bool preparePickupWorldItem(
 		TacticalEntityId actor, TacticalWorldItemId item, std::uint16_t destinationSlot,
@@ -225,8 +259,35 @@ public:
 		AuthoritativeDropInventoryItemCommand& command) const noexcept = 0;
 	virtual bool prepareGiveItem(
 		TacticalEntityId actor, TacticalEntityId target, std::uint16_t sourceSlot,
-		std::uint64_t expectedInventoryRevision,
+		CoopSession::HeldStackPart part, std::uint64_t expectedInventoryRevision,
 		AuthoritativeGiveItemCommand& command) const noexcept = 0;
+	// Part of a stack, or a stack onto the same item: into a slot of `target`, a
+	// free place there (255) or onto the ground (254). A stack the merc puts into
+	// an own slot or on the ground has no revision of a target.
+	virtual DedicatedCoopItemAnswer prepareMoveStack(
+		TacticalEntityId actor, TacticalEntityId target,
+		std::uint16_t sourceSlot, std::uint16_t destinationSlot, CoopSession::HeldStackPart part,
+		std::uint64_t expectedInventoryRevision, std::uint64_t expectedTargetInventoryRevision,
+		AuthoritativeMoveStackCommand& command) const noexcept = 0;
+	// The ground items the merc's inventory record lists under these bits.
+	virtual DedicatedCoopItemAnswer preparePickupPile(
+		TacticalEntityId actor, std::uint64_t chosen, std::uint64_t expectedInventoryRevision,
+		AuthoritativePickupPileCommand& command) const noexcept = 0;
+	// The first of them with a booby trap that nobody has noticed, for the merc to reach for.
+	virtual DedicatedCoopApproach prepareTrapInPile(
+		TacticalEntityId actor, std::uint64_t chosen, std::uint64_t expectedInventoryRevision,
+		AuthoritativeTrapAnswerCommand& command) const noexcept = 0;
+	virtual DedicatedCoopItemAnswer prepareDetachItem(
+		TacticalEntityId actor, const CoopSession::DetachItemTacticalIntent& order,
+		AuthoritativeDetachItemCommand& command) const noexcept = 0;
+	virtual DedicatedCoopItemAnswer prepareReloadRobot(
+		TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
+		AuthoritativeReloadRobotCommand& command) const noexcept = 0;
+	// Whether stock would find a place for a thing on the ground, or for what a
+	// teammate carries. Stock says so when there is none.
+	virtual bool hasRoomFor(TacticalEntityId taker, TacticalWorldItemId item) const noexcept = 0;
+	virtual bool hasRoomFor(
+		TacticalEntityId taker, TacticalEntityId giver, std::uint16_t sourceSlot) const noexcept = 0;
 	virtual bool collectControllableActors(
 		DedicatedCoopTacticalActorList& actors,
 		std::size_t& count) const noexcept = 0;
@@ -261,6 +322,8 @@ public:
 		TacticalEntityId actor,
 		TacticalEntityId target,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		std::uint8_t bodyPart,
 		AimedFirearmAttackCommand& command) const noexcept override;
 	DedicatedCoopAttackOutcome captureAttackOutcome(
 		std::uint64_t sequence, std::uint64_t world, TacticalEntityId actor) const noexcept override;
@@ -307,8 +370,28 @@ public:
 		AuthoritativeDropInventoryItemCommand& command) const noexcept override;
 	bool prepareGiveItem(
 		TacticalEntityId actor, TacticalEntityId target, std::uint16_t sourceSlot,
-		std::uint64_t expectedInventoryRevision,
+		CoopSession::HeldStackPart part, std::uint64_t expectedInventoryRevision,
 		AuthoritativeGiveItemCommand& command) const noexcept override;
+	DedicatedCoopItemAnswer prepareMoveStack(
+		TacticalEntityId actor, TacticalEntityId target,
+		std::uint16_t sourceSlot, std::uint16_t destinationSlot, CoopSession::HeldStackPart part,
+		std::uint64_t expectedInventoryRevision, std::uint64_t expectedTargetInventoryRevision,
+		AuthoritativeMoveStackCommand& command) const noexcept override;
+	DedicatedCoopItemAnswer preparePickupPile(
+		TacticalEntityId actor, std::uint64_t chosen, std::uint64_t expectedInventoryRevision,
+		AuthoritativePickupPileCommand& command) const noexcept override;
+	DedicatedCoopApproach prepareTrapInPile(
+		TacticalEntityId actor, std::uint64_t chosen, std::uint64_t expectedInventoryRevision,
+		AuthoritativeTrapAnswerCommand& command) const noexcept override;
+	DedicatedCoopItemAnswer prepareDetachItem(
+		TacticalEntityId actor, const CoopSession::DetachItemTacticalIntent& order,
+		AuthoritativeDetachItemCommand& command) const noexcept override;
+	DedicatedCoopItemAnswer prepareReloadRobot(
+		TacticalEntityId actor, const CoopSession::ReloadRobotTacticalIntent& order,
+		AuthoritativeReloadRobotCommand& command) const noexcept override;
+	bool hasRoomFor(TacticalEntityId taker, TacticalWorldItemId item) const noexcept override;
+	bool hasRoomFor(
+		TacticalEntityId taker, TacticalEntityId giver, std::uint16_t sourceSlot) const noexcept override;
 	bool prepareDoorOpenClose(
 		TacticalEntityId actor,
 		TacticalWorldObjectId object,
@@ -328,15 +411,22 @@ public:
 		TacticalEntityId actor,
 		std::uint8_t expectedWeaponMode,
 		AuthoritativeWeaponModeCommand& command) const noexcept override;
+	bool prepareScopeMode(
+		TacticalEntityId actor,
+		std::uint16_t expectedHandItem,
+		std::uint8_t expectedSight,
+		AuthoritativeScopeModeCommand& command) const noexcept override;
 	bool prepareThrow(
 		TacticalEntityId actor,
 		std::int32_t targetGrid,
 		std::int8_t targetLevel,
-		AuthoritativeThrowCommand& command) const noexcept override;
+		AuthoritativeThrowCommand& command,
+		DedicatedCoopThrowRefusal& refusal) const noexcept override;
 	bool prepareAttachItem(
 		TacticalEntityId actor,
 		std::uint8_t sourceSlot,
 		std::uint8_t targetSlot,
+		std::uint8_t object,
 		AuthoritativeAttachItemCommand& command) const noexcept override;
 	DedicatedCoopStanceAnswer answerStance(
 		TacticalEntityId actor,
@@ -352,7 +442,19 @@ public:
 	bool prepareMeleeAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
+		bool aimed,
+		std::uint8_t bodyPart,
 		AuthoritativeMeleeAttackCommand& command) const noexcept override;
+	DedicatedCoopHandItemAnswer prepareUseHandItem(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		std::int8_t level,
+		std::uint16_t expectedHandItem,
+		HandItemQuestion question,
+		std::uint8_t answer,
+		AuthoritativeUseHandItemCommand& use,
+		MoveToGridCommand& walk,
+		HandItemQuestion& asked) const noexcept override;
 	bool prepareUseItem(
 		TacticalEntityId actor,
 		std::uint8_t slot,
@@ -362,6 +464,9 @@ public:
 		std::int32_t grid,
 		std::int8_t level,
 		std::uint8_t aimTime,
+		std::uint8_t rounds,
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles>& spread,
+		std::uint8_t spreadCount,
 		AuthoritativeFireAtTileCommand& command) const noexcept override;
 	bool prepareUnloadGun(
 		TacticalEntityId actor,
@@ -376,6 +481,12 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept override;
+	DedicatedCoopApproach prepareTrapAnswer(
+		TacticalEntityId actor,
+		std::int32_t grid,
+		TacticalWorldItemId item,
+		std::uint8_t answer,
+		AuthoritativeTrapAnswerCommand& command) const noexcept override;
 	bool collectControllableActors(
 		DedicatedCoopTacticalActorList& actors,
 		std::size_t& count) const noexcept override;
@@ -386,6 +497,8 @@ public:
 		CoopSession::CoopOwnerInventorySnapshot& inventory) const noexcept;
 
 private:
+	bool inventoryAsSeen(TacticalEntityId actor, std::uint64_t expectedRevision,
+		CoopSession::CoopOwnerInventorySnapshot& current) const noexcept;
 	mutable Ja2CoopInventoryAuthority inventoryAuthority_;
 	GameContext* game_ = nullptr;
 	std::thread::id mainThread_;
@@ -440,6 +553,18 @@ public:
 	// player can act: every order names a merc who can, End Turn too. False when
 	// it is not a players' turn that could be ended now.
 	bool endTurnForNobody() noexcept;
+
+	// One merc of a group order (Ja2/DedicatedCoopSquadOrders.cpp): the checks and
+	// the command of the merc's own order, without a receipt, because the group's
+	// one answer names whoever does not go. None = the merc does it.
+	CoopSession::CoopTacticalIntentReceiptReason orderOneOfMany(const CoopSession::PeerIdentity& player,
+		TacticalEntityId actor, const CoopSession::TacticalIntentPayload& payload) noexcept;
+
+	// Goes up with every order a player gives that merc alone.
+	std::uint32_t ownOrders(TacticalEntityId actor) const noexcept
+	{
+		return ownOrders_[actor.slot % ownOrders_.size()];
+	}
 
 	// Deterministic assignment input for the server coordinator. Failure leaves
 	// both caller outputs unchanged.
@@ -533,6 +658,7 @@ private:
 	std::size_t obligationCount_ = 0;
 	std::size_t correlationCount_ = 0;
 	std::size_t immediateReceiptCount_ = 0;
+	std::array<std::uint32_t, MaximumDedicatedCoopTacticalCorrelations> ownOrders_{};
 	bool operationActive_ = false;
 };
 

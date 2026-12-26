@@ -104,6 +104,8 @@ void GenerateExplosion( EXPLOSION_PARAMS *pExpParams );
 
 // Flugente: show warnings around armed timebombs both in map and inventories
 void HandleExplosionWarningAnimations( );
+// The armed timebombs those warnings are about: tile, level and turns to go.
+void VisitExplosionWarnings( void (*pVisit)( INT32 sGridNo, INT8 sLevel, INT8 sDelay ) );
 
 void DecayBombTimers( void );
 void SetOffBombsByFrequency( SoldierID ubID, INT8 bFrequency );

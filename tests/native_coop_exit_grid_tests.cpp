@@ -5,6 +5,9 @@
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopMineFlags.h"
+#include "World Items.h"
+#include "TileDat.h"
 #include "lighting.h"
 #include "Render Fun.h"
 #include "GameContext.h"
@@ -39,6 +42,7 @@
 #include "MemMan.h"
 #include "Soldier Profile.h"
 #include "Squads.h"
+#include "Map Information.h"
 #include <algorithm>
 #include <cstring>
 #include <memory>
@@ -105,6 +109,63 @@ void LampsThatBurn()
 	for (INT32 i = 0; i < 3; ++i) pLightNames[First + i] = nullptr;
 }
 
+// The flags beside the mines the team found: not a mine nobody has seen, not one
+// that has only stock's mark (militia's, the team's own, a flag taken away), not a
+// roof, and nothing where the bomb is gone.
+void MinesUnderAFlag(INT32 tile)
+{
+	const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
+	auto savedItems = std::move(gWorldItems);
+	const UINT32 savedCount = guiNumWorldItems, savedBombs = guiNumWorldBombs;
+	WORLDBOMB* const savedBombList = gWorldBombs;
+	const INT32 tiles[] = {tile + 7, tile + 2, tile + 3, tile + 4, tile + 5, tile + 7};
+	gWorldItems.clear(); gWorldItems.resize(6); guiNumWorldItems = 6;
+	std::vector<WORLDBOMB> bombs(6);
+	gWorldBombs = bombs.data(); guiNumWorldBombs = 6;
+	std::vector<LEVELNODE> flag(6);
+	LEVELNODE* saved[6];
+	UINT32 savedFlags[6];
+	for (int at = 0; at < 6; ++at)
+	{
+		gWorldItems[at].fExists = TRUE; gWorldItems[at].sGridNo = tiles[at]; gWorldItems[at].ubLevel = 0;
+		bombs[at].fExists = TRUE; bombs[at].iItemIndex = at;
+		saved[at] = GetMapElement(tiles[at]).pStructHead;
+		savedFlags[at] = GetMapElement(tiles[at]).uiFlags;
+		flag[at] = {}; flag[at].usIndex = BLUEFLAG_GRAPHIC;
+	}
+	const auto plant = [&](int at, bool mark, bool graphic) {
+		if (mark) GetMapElement(tiles[at]).uiFlags |= MAPELEMENT_PLAYER_MINE_PRESENT;
+		if (graphic) GetMapElement(tiles[at]).pStructHead = &flag[at];
+	};
+	plant(0, true, true); plant(1, true, true); plant(2, true, false); plant(3, true, true); plant(4, false, false);
+	gWorldItems[3].ubLevel = 1;
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) && flags->count == 2 &&
+		flags->worldGeneration == CaptureJa2TacticalWorld().worldGeneration && flags->sectorX == 10 &&
+		CoopSession::CoopMineFlagAt(*flags, tiles[1], static_cast<std::uint16_t>(WORLD_COLS)) &&
+		CoopSession::CoopMineFlagAt(*flags, tiles[0], static_cast<std::uint16_t>(WORLD_COLS)),
+		"only the found mines, each once, by row and column");
+	// The page of the book carries exactly that, for every player.
+	using Chapter = CoopSession::CoopBookChapter;
+	CoopSession::CoopBookPublisher book;
+	CoopSession::CoopBookWriter page;
+	CoopSession::WriteCoopMineFlags(*flags, page);
+	WriteDedicatedCoopMineFlags({}, book);
+	CHECK(CoopSession::ValidCoopMineFlags(*flags) && book.revision(Chapter::MineFlags, 0) == 1 &&
+		book.write(Chapter::MineFlags, 0, page.bytes()) && book.revision(Chapter::MineFlags, 0) == 1,
+		"the page says the same");
+	bombs[1].fExists = FALSE; gWorldItems[0].fExists = FALSE; bombs[5].iItemIndex = 6;
+	WriteDedicatedCoopMineFlags({}, book);
+	CHECK(CaptureDedicatedCoopMineFlags(*flags) && !flags->count && book.revision(Chapter::MineFlags, 0) == 2,
+		"a flag goes with its mine");
+	for (int at = 5; at >= 0; --at)
+	{
+		GetMapElement(tiles[at]).pStructHead = saved[at];
+		GetMapElement(tiles[at]).uiFlags = savedFlags[at];
+	}
+	gWorldItems = std::move(savedItems); guiNumWorldItems = savedCount;
+	gWorldBombs = savedBombList; guiNumWorldBombs = savedBombs;
+}
+
 // Stock's exit arrows with enemies in the sector: the squad's conscious mercs
 // walk off the edge into stock's own retreat, the rest stay and fight on.
 void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
@@ -146,6 +207,15 @@ void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 	gTacticalStatus.fEnemyInSector = FALSE; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
 	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::WorldUnavailable && SameDedicatedCoopExitGridPlan(plan, untouched),
 		"without enemies there is no battle to walk out of, and no output");
+	auto& townsman = *repository.resolve(6);
+	townsman.identity().id() = SoldierID{6}; townsman.roster().active() = townsman.roster().inSector() = TRUE;
+	townsman.roster().team() = CIV_TEAM; townsman.roster().side() = 1; townsman.vitals().health() = 60;
+	townsman.aiBehavior().neutral() = TRUE;
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::WorldUnavailable, "nor among peaceful townspeople");
+	townsman.aiBehavior().neutral() = FALSE;
+	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::Planned && plan.retreat,
+		"a hostile one nobody has met keeps the sector from being won, so the squad may walk out");
+	townsman.roster().active() = townsman.roster().inSector() = FALSE;
 	gTacticalStatus.fEnemyInSector = TRUE;
 	CHECK(PlanDedicatedCoopBattleRetreat(squad, 11, 1, plan) == Code::Planned && plan.memberCount == 2 && !plan.downCount,
 		"with enemies about, also before anybody took turns");
@@ -181,6 +251,10 @@ void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 	fallen.roster().inSector() = FALSE; militia.vitals().health() = 10;
 	left = ObserveDedicatedCoopRetreatRemainder(plan);
 	CHECK(left.nobody(), "nobody is left who could keep the battle");
+	fighter.roster().inSector() = TRUE; fighter.assignment().current() = ASSIGNMENT_POW;
+	left = ObserveDedicatedCoopRetreatRemainder(plan);
+	CHECK(left.nobody(), "nor does a prisoner in a cell");
+	fighter.assignment().current() = FIRST_SQUAD + 1;
 	fallen.roster().inSector() = fighter.roster().inSector() = TRUE;
 	militia.roster().active() = militia.roster().inSector() = FALSE;
 
@@ -203,8 +277,21 @@ void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 	CHECK(fighter.roster().inSector() && IsJa2TacticalWorldLoaded() && IsJa2TacticalCombatActive() && gTacticalStatus.fEnemyInSector,
 		"the battle goes on for the others");
 	CHECK(ApplyDedicatedCoopBattleRetreat(plan) != Code::Planned && gMercProfiles[21].records.usBattlesRetreated == 1, "nobody leaves twice");
-	NotifyJa2TacticalWorldUnloaded();
+
+	// A scene takes the squad away later on: whoever lies there stays, in a squad of their own.
 	SectorInfo[SECTOR(10, 1)].ubNumTroops = 0; gTacticalStatus.fEnemyInSector = FALSE; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+	CHECK(AddCharacterToSquad(&fallen, FIRST_SQUAD + 1) && fallen.deployment().groupId() == fighters.slot, "the fallen one joins the other squad");
+	const std::int32_t landing[] = {inside};
+	DedicatedCoopExitGridPlan scene;
+	CHECK(PlanDedicatedCoopScriptedTraversal(fighters, 10, 1, 1, landing, 1, scene) == Code::Planned && scene.memberCount == 1 &&
+		scene.downCount == 1 && scene.down[0] == GetJa2TacticalEntityId(fallen), "the scene goes on without them");
+	NotifyJa2TacticalWorldUnloaded();
+	fallen.roster().inSector() = fighter.roster().inSector() = FALSE;
+	StrategicGroupId movedOn{};
+	CHECK(ApplyDedicatedCoopExitGridRelocation(scene, movedOn) == Code::Planned && movedOn == fighters &&
+		fighter.deployment().sectorZ() == 1 && fighter.deployment().strategicInsertionData() == inside, "the squad is where the scene takes it");
+	CHECK(fallen.deployment().sectorX() == 10 && fallen.deployment().sectorY() == 1 && fallen.deployment().sectorZ() == 0 &&
+		fallen.deployment().groupId() && fallen.deployment().groupId() != fighter.deployment().groupId(), "the fallen one is not");
 }
 }
 
@@ -384,6 +471,33 @@ int main()
 	group.ubSectorZ = 1;
 	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::GroupUnavailable,
 		"a group outside the loaded sector cannot cross its edges");
+	// In a mine or a cellar the next sector lies right beside this one, wherever
+	// the map has an entry point on that side (stock's UndergroundTacticalTraversalTime).
+	SetJa2TacticalWorldSector(10, 1, 1);
+	first.position().gridNo() = east[0]; second.position().gridNo() = east[1];
+	gMapInformation.sNorthGridNo = gMapInformation.sEastGridNo = gMapInformation.sSouthGridNo = gMapInformation.sWestGridNo = -1;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::ImpassableEdge, "a tunnel without an opening on that side ends there");
+	gMapInformation.sEastGridNo = east[0];
+	DedicatedCoopExitGridPlan tunnelEdge;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, tunnelEdge) == Code::Planned && tunnelEdge.edge == EAST && tunnelEdge.z == 1 &&
+		tunnelEdge.originZ == 1 && !tunnelEdge.edgeTravel && tunnelEdge.edgeMinutes == 0 && tunnelEdge.memberCount == 2,
+		"with one the squad walks on under the ground");
+	below.ubSectorX = 11; gpUndergroundSectorInfoHead = &below;
+	CHECK(NumHostilesInSector(11, 1, 1) == 3 && PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::Planned &&
+		SameDedicatedCoopExitGridPlan(refused, tunnelEdge), "into enemies too: nobody travels down there");
+	below.ubSectorX = 10; gpUndergroundSectorInfoHead = nullptr;
+	second.position().gridNo() = otherGrid;
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 11, 1, refused) == Code::NotAtEdge, "but everybody has to stand at that side");
+	first.position().gridNo() = west[0]; second.position().gridNo() = west[1];
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 9, 1, refused) == Code::ImpassableEdge, "no opening to the west");
+	gMapInformation.sWestGridNo = west[0];
+	CHECK(PlanDedicatedCoopEdgeTraversal(identity, 9, 1, refused) == Code::Planned, "the barrier on the surface does not reach down here");
+	gTacticalStatus.fEnemyInSector = TRUE;
+	CHECK(PlanDedicatedCoopBattleRetreat(identity, 9, 1, refused) == Code::UnsupportedGroup, "a battle down there is left by the stairs only");
+	gTacticalStatus.fEnemyInSector = FALSE;
+	gMapInformation.sEastGridNo = gMapInformation.sWestGridNo = -1;
+	SetJa2TacticalWorldSector(10, 1, 0);
+	first.position().gridNo() = stairs;
 	group.ubSectorZ = 0;
 	second.position().gridNo() = otherGrid;
 
@@ -437,6 +551,13 @@ int main()
 	CHECK(ApplyDedicatedCoopExitGridRelocation(hostile, moved) == Code::HostileDestination && group.ubSectorX == 11,
 		"a destination that turned hostile is not entered");
 	SectorInfo[SECTOR(12, 1)].ubNumTroops = 0;
+	// Under the ground it is, as down a flight of stairs.
+	below.ubSectorX = 12; gpUndergroundSectorInfoHead = &below;
+	auto onward = tunnelEdge; onward.originX = 11; onward.originZ = 0; onward.x = 12;
+	CHECK(NumHostilesInSector(12, 1, 1) == 3 && ApplyDedicatedCoopExitGridRelocation(onward, moved) == Code::Planned &&
+		group.ubSectorX == 12 && group.ubSectorZ == 1 && first.deployment().sectorZ() == 1 &&
+		first.deployment().strategicInsertionCode() == INSERTION_CODE_WEST, "the squad walks on into whatever waits");
+	gpUndergroundSectorInfoHead = nullptr;
 
 	// Runtime exit grids: the capture reads the live table, by ascending grid,
 	// skipping RemoveExitGridFromWorld's NOWHERE holes. About 48 KB: static.
@@ -498,11 +619,17 @@ int main()
 		!seen.rooms[0], "more rooms than the record carries: marked unavailable");
 	std::fill(gubWorldRoomHidden, gubWorldRoomHidden + MAX_ROOMS, static_cast<UINT8>(TRUE));
 	LampsThatBurn();
+	MinesUnderAFlag(stairs);
 	NotifyJa2TacticalWorldUnloaded();
 	CHECK(CaptureDedicatedCoopRevealedRooms(seen) == nullptr && !seen.loaded && !seen.worldGeneration,
 		"no world loaded: no rooms");
 	const auto dark = std::make_unique<CoopSession::CoopLamps>();
 	CHECK(CaptureDedicatedCoopLamps(*dark) == nullptr && !dark->loaded && !dark->worldGeneration, "and no lamps");
+	const auto bare = std::make_unique<CoopSession::CoopMineFlags>();
+	CoopSession::CoopBookPublisher shut;
+	WriteDedicatedCoopMineFlags({}, shut);
+	CHECK(!CaptureDedicatedCoopMineFlags(*bare) && !bare->worldGeneration &&
+		!shut.revision(CoopSession::CoopBookChapter::MineFlags, 0), "and no flags");
 	gusWorldRoomInfo = savedRooms;
 
 	RetreatOutOfABattle(east[0], east[1], stairs);

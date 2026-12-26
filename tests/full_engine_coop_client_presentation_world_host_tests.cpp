@@ -104,6 +104,17 @@ public:
 		calls.emplace_back("lamps " + std::to_string(lamps.count));
 		return lampsSucceed;
 	}
+	bool synchronizeMineFlags(const CoopSession::CoopMineFlags& flags) noexcept override
+	{
+		calls.emplace_back("flags " + std::to_string(flags.count));
+		return flagsSucceed;
+	}
+	bool synchronizeSectorPicture(const CoopSession::CoopSectorPicture& picture,
+		const TacticalWorldSnapshot&) noexcept override
+	{
+		calls.emplace_back("picture " + std::to_string(picture.pages().size()));
+		return pictureSucceeds;
+	}
 	void teardown() noexcept override { calls.emplace_back("teardown"); }
 
 	std::vector<std::string> calls;
@@ -112,6 +123,8 @@ public:
 	bool interfaceSucceeds = true;
 	bool roomsSucceed = true;
 	bool lampsSucceed = true;
+	bool flagsSucceed = true;
+	bool pictureSucceeds = true;
 };
 
 // The rooms the team has seen come in their own message: the roofs must go
@@ -181,6 +194,94 @@ void TestLampsLightTheWorld()
 	adapter.lampsSucceed = false;
 	lamps->revision = 4;
 	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
+		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
+}
+
+// And the flags beside the mines the team found: one appears the moment a merc
+// sees it, and goes with its mine.
+void TestFoundMinesCarryTheirFlags()
+{
+	const TacticalWorldSnapshot first = Snapshot(7, 11, "A9.dat");
+	const TacticalWorldSnapshot next = Snapshot(8, 12, "A9_a.dat");
+	const FullEngineCoopClientPresentationMapPlan firstPlan = MapPlan(first);
+	const FullEngineCoopClientPresentationMapPlan nextPlan = MapPlan(next);
+	const auto flags = std::make_unique<CoopSession::CoopMineFlags>();
+	flags->revision = 2; flags->count = 1;
+	FullEngineCoopClientPresentationWorldHost host;
+	FakeAdapter adapter;
+	auto commit = Commit(first, &firstPlan, 3);
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 3, "a world is shown before anybody knows of a mine");
+	commit.mineFlags = flags.get();
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4 && adapter.calls.back() == "flags 1", "a flag goes up between two snapshots");
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 4, "the same flags are not put up again");
+	flags->revision = 3; flags->count = 0;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "flags 0" && host.readiness().ready(), "the flag goes with its mine");
+	auto replaced = Commit(next, &nextPlan, 1);
+	replaced.mineFlags = flags.get();
+	adapter.calls.clear();
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "flags 0", "the next world gets its flags again");
+	adapter.flagsSucceed = false;
+	flags->revision = 4;
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
+		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
+}
+
+// And what became of the sector: a wall is blown up while nobody walks. The
+// light falls through the hole, so the lamps come after the picture.
+void TestSectorPictureFollowsTheServer()
+{
+	const TacticalWorldSnapshot first = Snapshot(7, 11, "A9.dat");
+	const TacticalWorldSnapshot next = Snapshot(8, 12, "A9_a.dat");
+	const FullEngineCoopClientPresentationMapPlan firstPlan = MapPlan(first);
+	const FullEngineCoopClientPresentationMapPlan nextPlan = MapPlan(next);
+	const auto lamps = std::make_unique<CoopSession::CoopLamps>();
+	lamps->revision = 2; lamps->count = 3;
+	CoopSession::CoopRevealedRooms rooms;
+	rooms.revision = 2; rooms.count = 1; rooms.rooms[0] = 5;
+	CoopSession::CoopSectorWorld world;
+	world.generation = 4; world.x = 9; world.y = 1; world.columns = world.rows = 160;
+	CoopSession::CoopSectorPictureBytes server;
+	CoopSession::CoopBookPublisher book;
+	CoopSession::CoopBookStore copy;
+	CoopSession::CoopSectorPicture picture;
+	CoopSession::TransportPeer line;
+	line.value = 3;
+	// Two clouds in two blocks, the first of this kind, as the book brings them.
+	const auto clouds = [&](std::uint8_t first) {
+		CoopSession::CoopSectorPageBuilder pages(world);
+		pages.add(CoopSession::CoopSectorCloud{0, 0, first, false, false});
+		pages.add(CoopSession::CoopSectorCloud{40, 0, 1, false, false});
+		if (!server.set(world, pages.finish())) return false;
+		server.write(book);
+		book.flush(line, 1, [&](const std::uint8_t* bytes, std::size_t size) { return copy.receive(bytes, size, 1); });
+		return picture.read(copy, world);
+	};
+	CHECK(clouds(1) && picture.pages().size() == 2, "two pages of clouds");
+	FullEngineCoopClientPresentationWorldHost host;
+	FakeAdapter adapter;
+	auto commit = Commit(first, &firstPlan, 3);
+	commit.lamps = lamps.get(); commit.revealedRooms = &rooms; commit.sectorPicture = &picture;
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls == std::vector<std::string>({"geometry", "replica", "interface", "rooms 1", "picture 2", "lamps 3"}),
+		"a new world gets its picture between its rooms and its light");
+	CHECK(host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 6, "the same pages are not drawn again");
+	CHECK(clouds(2) && host.synchronize(commit, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.size() == 7 && adapter.calls.back() == "picture 2" && host.readiness().ready(),
+		"a changed page is drawn between two snapshots");
+	auto replaced = Commit(next, &nextPlan, 1);
+	replaced.sectorPicture = &picture;
+	adapter.calls.clear();
+	CHECK(host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::Ready &&
+		adapter.calls.back() == "picture 2", "a world that is loaded again gets the whole picture again");
+	adapter.pictureSucceeds = false;
+	CHECK(clouds(3) &&
+		host.synchronize(replaced, adapter) == FullEngineCoopClientPresentationWorldResult::StaticGeometryFailure &&
 		adapter.calls.back() == "teardown" && !host.readiness().ready(), "a failure takes the world down");
 }
 
@@ -314,6 +415,8 @@ int main()
 	TestStaleRevisionRevokesReadyState();
 	TestSeenRoomsLoseTheirRoofs();
 	TestLampsLightTheWorld();
+	TestFoundMinesCarryTheirFlags();
+	TestSectorPictureFollowsTheServer();
 	if (failures != 0)
 	{
 		std::printf("%d co-op presentation-world host test(s) failed\n",

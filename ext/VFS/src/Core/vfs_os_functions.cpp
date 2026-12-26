@@ -38,6 +38,8 @@
 
 #ifndef WIN32
 #	include "errno.h"
+#	include <filesystem>
+#	include <system_error>
 #	include <fcntl.h>
 #	include <limits.h>
 #	include "sys/stat.h"
@@ -78,6 +80,19 @@ namespace
 	{
 		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 	}
+#else
+	// Bytes, not wide characters: any name on the disk can be compared, and only
+	// the letters of game file names count.
+	bool SameNameInAnyCase(const std::string& left, const std::string& right)
+	{
+		const auto lower = [](char value)
+		{
+			return value >= 'A' && value <= 'Z'
+				? static_cast<char>(value - 'A' + 'a') : value;
+		};
+		return left.size() == right.size() && std::equal(left.begin(), left.end(),
+			right.begin(), [&](char a, char b) { return lower(a) == lower(b); });
+	}
 #endif
 }
 
@@ -100,7 +115,8 @@ vfs::OS::CIterateDirectory::CIterateDirectory(vfs::Path const& sPath, vfs::Strin
 		VFS_THROW(_BS(L"Error accessing path [") << (sPath+searchPattern) << L"],  error code : " << error << _BS::wget);
 	}
 #else
-	count = scandir(vfs::String::as_utf8(sPath()).c_str(),&files,NULL,NULL);
+	folder = vfs::String::as_utf8(sPath());
+	count = scandir(folder.c_str(),&files,NULL,NULL);
 	if(count == -1)
 	{
 		vfs::String err = strerror(errno);
@@ -116,6 +132,11 @@ vfs::OS::CIterateDirectory::~CIterateDirectory()
 #ifdef WIN32
 	FindClose(fSearchHandle);
 #else
+	for(int entry = 0; entry < count; ++entry)
+	{
+		free(files[entry]);
+	}
+	free(files);
 #endif
 }
 
@@ -154,7 +175,15 @@ bool vfs::OS::CIterateDirectory::nextFile(vfs::String &fileName, CIterateDirecto
 	{
 		struct dirent* entry = files[current_pos];
 		fileName = vfs::String(entry->d_name);
-		attrib = (entry->d_type == DT_DIR) ? CIterateDirectory::FA_DIRECTORY : CIterateDirectory::FA_FILE;
+		bool isDirectory = entry->d_type == DT_DIR;
+		if(entry->d_type == DT_UNKNOWN)
+		{
+			// Some file systems leave the type out. Then the entry itself is asked.
+			struct stat status;
+			isDirectory = ::lstat((folder + "/" + entry->d_name).c_str(), &status) == 0 &&
+				S_ISDIR(status.st_mode);
+		}
+		attrib = isDirectory ? CIterateDirectory::FA_DIRECTORY : CIterateDirectory::FA_FILE;
 		current_pos++;
 		return true;
 	}
@@ -326,6 +355,54 @@ bool vfs::OS::deleteRealFile(vfs::Path const& sDir)
 	return (del != FALSE);
 #else
 	return (remove( vfs::String::as_utf8(sDir()).c_str() ) == 0);
+#endif
+}
+
+vfs::Path vfs::OS::spelledAsOnDisk(vfs::Path const& path)
+{
+#ifndef WIN32
+	std::error_code error;
+	const std::filesystem::path wanted(path.to_string());
+	if(path.empty() || std::filesystem::exists(wanted, error))
+	{
+		return path;
+	}
+	std::filesystem::path found = wanted.root_path();
+	const std::filesystem::path parts = wanted.relative_path();
+	for(std::filesystem::path const& part : parts)
+	{
+		if(std::filesystem::exists(found / part, error))
+		{
+			found /= part;
+			continue;
+		}
+		const std::string name = part.string();
+		std::string fitting;
+		std::filesystem::directory_iterator entry(
+			found.empty() ? std::filesystem::path(".") : found, error);
+		for(; !error && entry != std::filesystem::directory_iterator(); entry.increment(error))
+		{
+			const std::string candidate = entry->path().filename().string();
+			if(!SameNameInAnyCase(candidate, name))
+			{
+				continue;
+			}
+			// Two spellings, and neither is the wanted one: nobody can say which is meant.
+			if(!fitting.empty())
+			{
+				return path;
+			}
+			fitting = candidate;
+		}
+		if(error || fitting.empty())
+		{
+			return path;
+		}
+		found /= fitting;
+	}
+	return vfs::Path(found.string());
+#else
+	return path;
 #endif
 }
 

@@ -19,12 +19,15 @@
 	#include "Tactical Save.h"
 	#include "Interface.h"
 	#include "GameSettings.h"
+	#include "CampaignFeatures.h"
 	#include "GameContext.h"
 	#include "DedicatedCoopRuntime.h"
 	#include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
+#include "DedicatedCoopPlayerPause.h"
+	#include "CoopClientAtmosphere.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
 	#include "FullEngineCoopClientRuntime.h"
 	#include "FullEngineCoopClientScreen.h"
@@ -377,6 +380,7 @@ void ShutdownGame(void)
 	}
 
 	//Save the general save game settings to disk
+	ReturnPlayersOwnFeatures();	// a co-op campaign's zombies are not the player's
 	SaveGameSettings();
 	SaveFeatureFlags();
 
@@ -415,6 +419,8 @@ static FramePlan PrepareGameFrame()
 	// observer and dedicated transport pump still run, including reconnects.
 	if (DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
 		DedicatedCoopNpcQuestionPending()) return FramePlan{};
+	// Nor while a player has paused the game: any player's key goes on.
+	if (DedicatedCoopPlayersPaused()) return FramePlan{};
 	//	DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"GameLoop");
 
 	InputAtom	InputEvent;
@@ -764,6 +770,8 @@ void GameLoop(void)
 			gfProgramIsRunning = FALSE;
 			return;
 		}
+		// Songs, sounds and stock's fades, once a frame on every screen.
+		ServiceCoopClientAtmosphere();
 		if (plan.present)
 			GetGameContext().services().frames.present(
 				plan.presentationMode);

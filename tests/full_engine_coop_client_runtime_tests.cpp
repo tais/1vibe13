@@ -1,3 +1,4 @@
+#include <Ja2/FullEngineCoopClientEndNotice.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
 #include <Ja2/DedicatedCoopRuntime.h>
@@ -236,6 +237,48 @@ void TestFailureDiagnosticIsBoundedAndSingleLine()
 		"diagnostic fields truncate at their documented NUL-terminated bounds");
 }
 
+void TestAWindowsPlayerReadsWhyTheGameEnded()
+{
+	const auto notice = [](FullEngineCoopClientRuntimeError error,
+		const char* reason, const char* detail = "none")
+	{
+		CoopRuntimeFailureDiagnostic diagnostic;
+		diagnostic.capture("any.stage", reason, detail);
+		return FullEngineCoopClientEndNotice(
+			error, diagnostic, "192.168.1.50", 60005);
+	};
+	const auto says = [](const std::string& text, const char* part)
+	{
+		return text.find(part) != std::string::npos;
+	};
+	using Error = FullEngineCoopClientRuntimeError;
+	CHECK(FullEngineCoopClientEndNotice(Error::None, {}, "host", 1).empty() &&
+		notice(Error::BootstrapCancelled, "cancelled").empty(),
+		"a player who stops the game themselves is told nothing");
+	const std::string nobody =
+		notice(Error::BootstrapFailed, "connection attempt failed");
+	CHECK(says(nobody, "192.168.1.50:60005") &&
+		says(nobody, "connection attempt failed") &&
+		says(nobody, "Is it running") && says(nobody, "client.log 2>&1"),
+		"an unanswered start names the server, the reason and what to check");
+	CHECK(says(notice(Error::CompatibilityMismatch,
+			"installed content differs from server"), "same game files"),
+		"other game files are called that");
+	CHECK(says(notice(Error::ScratchPrepareFailed,
+			"private profile lease held"), "--coop-state-dir"),
+		"a folder that cannot be used names the option it came from");
+	CHECK(says(notice(Error::CampaignSyncFailed, "wire failure"),
+			"(wire failure)"),
+		"any other end still gives its reason, and no empty detail");
+	CHECK(says(notice(Error::TacticalClientFailed, "admission rejected",
+			"server peer capacity reached"),
+			"(admission rejected: server peer capacity reached)"),
+		"a player whom a full server turns away reads that it is full");
+	CHECK(says(FullEngineCoopClientNoticeText("no game files"), "no game files") &&
+		says(FullEngineCoopClientNoticeText("no game files"), "client.log 2>&1"),
+		"an end that is not co-op's own also says where to read more");
+}
+
 void TestTacticalReadyMarkerIsOneShotPerWorld()
 {
 	FullEngineCoopClientTacticalReadyMarker marker;
@@ -455,6 +498,7 @@ int main()
 	TestOrderedLifecycleAndSnapshotGate();
 	TestFailureIsFirstWinsAndFailClosed();
 	TestFailureDiagnosticIsBoundedAndSingleLine();
+	TestAWindowsPlayerReadsWhyTheGameEnded();
 	TestTacticalReadyMarkerIsOneShotPerWorld();
 	TestReconnectSafetyGate();
 	TestRetiredLifecycleStopsWithoutFailureOrReconnect();

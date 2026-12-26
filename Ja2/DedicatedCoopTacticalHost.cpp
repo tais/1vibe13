@@ -34,7 +34,7 @@ bool DoorMenuOffered(const DedicatedCoopTacticalLiveState& liveState, TacticalEn
 	TacticalWorldObjectId door) noexcept
 {
 	for (const std::uint8_t action : {std::uint8_t{6}, std::uint8_t{9}, std::uint8_t{3}, std::uint8_t{7},
-			std::uint8_t{2}, std::uint8_t{4}, std::uint8_t{8}})
+			std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{4}, std::uint8_t{8}})
 	{
 		AuthoritativeDoorActionCommand command{};
 		if (CoopSession::IsSupportedTacticalDoorAction(action) &&
@@ -43,6 +43,45 @@ bool DoorMenuOffered(const DedicatedCoopTacticalLiveState& liveState, TacticalEn
 	}
 	return false;
 }
+
+// Why the item in hand is not used, or what the player is asked first.
+CoopTacticalIntentReceiptReason HandItemReason(DedicatedCoopHandItemAnswer answer, HandItemQuestion asked) noexcept
+{
+	switch (answer)
+	{
+		case DedicatedCoopHandItemAnswer::Asks:
+			return asked == HandItemQuestion::None ? CoopTacticalIntentReceiptReason::GameplayRejected
+				: CoopSession::HandItemQuestionReason(asked);
+		case DedicatedCoopHandItemAnswer::NothingThere: return CoopTacticalIntentReceiptReason::HandItemNothingThere;
+		case DedicatedCoopHandItemAnswer::Refused: return CoopTacticalIntentReceiptReason::HandItemRefused;
+		case DedicatedCoopHandItemAnswer::Broken: return CoopTacticalIntentReceiptReason::HandItemBroken;
+		case DedicatedCoopHandItemAnswer::NoDetonator: return CoopTacticalIntentReceiptReason::HandItemNoDetonator;
+		case DedicatedCoopHandItemAnswer::AlreadyArmed: return CoopTacticalIntentReceiptReason::HandItemAlreadyArmed;
+		case DedicatedCoopHandItemAnswer::NoBuilding: return CoopTacticalIntentReceiptReason::HandItemNoBuilding;
+		case DedicatedCoopHandItemAnswer::TooFewPoints: return CoopTacticalIntentReceiptReason::NotEnoughPoints;
+		case DedicatedCoopHandItemAnswer::NoPath: return CoopTacticalIntentReceiptReason::NoPath;
+		case DedicatedCoopHandItemAnswer::Use:
+		case DedicatedCoopHandItemAnswer::Walk:
+		case DedicatedCoopHandItemAnswer::NotNow: break;
+	}
+	return CoopTacticalIntentReceiptReason::GameplayRejected;
+}
+
+// Why an item order cannot be done, for the player's receipt.
+CoopTacticalIntentReceiptReason ItemRefusal(DedicatedCoopItemAnswer answer) noexcept
+{
+	switch (answer)
+	{
+		case DedicatedCoopItemAnswer::TooFewPoints: return CoopTacticalIntentReceiptReason::NotEnoughPoints;
+		case DedicatedCoopItemAnswer::NoRoom: return CoopTacticalIntentReceiptReason::NoRoom;
+		case DedicatedCoopItemAnswer::WrongAmmunition: return CoopTacticalIntentReceiptReason::WrongAmmunition;
+		default: return CoopTacticalIntentReceiptReason::GameplayRejected;
+	}
+}
+
+static_assert(CoopSession::AnyObjectOfStack == AnyStackObject &&
+	CoopSession::TransferInventoryItemAutoPlaceSlot == AuthoritativeStackFreePlace,
+	"the wire's stack vocabulary is the native command's");
 
 static_assert(CoopSession::MaximumTacticalFirearmAimTime ==
 	TacticalMaximumAimedFirearmAimTime,
@@ -322,6 +361,15 @@ bool DedicatedCoopTacticalHost::translate(
 	}
 
 	bool translated = true;
+	const auto answerItemOrder = [&](DedicatedCoopItemAnswer answer, const auto& prepared) noexcept {
+		if (answer == DedicatedCoopItemAnswer::Ready)
+		{
+			command = prepared;
+			return;
+		}
+		reason = ItemRefusal(answer);
+		translated = false;
+	};
 	std::visit([&](const auto& payload) noexcept {
 		using Payload = typename std::decay<decltype(payload)>::type;
 		if constexpr (std::is_same<Payload,
@@ -434,7 +482,7 @@ bool DedicatedCoopTacticalHost::translate(
 			}
 			AimedFirearmAttackCommand prepared{};
 			if (!liveState_->prepareAimedFirearmAttack(
-					intent.actor, payload.target, payload.aimTime, prepared))
+					intent.actor, payload.target, payload.aimTime, payload.rounds, payload.bodyPart, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -537,6 +585,18 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
+			if (payload.part.count != 0)
+			{
+				AuthoritativeMoveStackCommand moved{};
+				const DedicatedCoopItemAnswer answer = liveState_->prepareMoveStack(intent.actor, intent.actor,
+					payload.sourceSlot, payload.destinationSlot, payload.part, payload.expectedInventoryRevision,
+					payload.expectedInventoryRevision, moved);
+				if (answer != DedicatedCoopItemAnswer::Exchange)
+				{
+					answerItemOrder(answer, moved);
+					return;
+				}
+			}
 			SwapInventorySlotsCommand prepared{};
 			if (!liveState_->prepareSwapInventorySlots(intent.actor, payload.sourceSlot,
 					payload.destinationSlot, payload.expectedInventoryRevision, prepared))
@@ -556,12 +616,27 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
+			if (payload.part.count != 0)
+			{
+				AuthoritativeMoveStackCommand moved{};
+				answerItemOrder(liveState_->prepareMoveStack(intent.actor, payload.target,
+					payload.sourceSlot, payload.destinationSlot, payload.part, payload.expectedInventoryRevision,
+					payload.expectedTargetInventoryRevision, moved), moved);
+				return;
+			}
 			TransferInventoryItemCommand prepared{};
 			if (!liveState_->prepareTransferInventoryItem(intent.actor, payload.target,
 					payload.sourceSlot, payload.destinationSlot, payload.expectedInventoryRevision,
 					payload.expectedTargetInventoryRevision, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			if (payload.destinationSlot == CoopSession::TransferInventoryItemAutoPlaceSlot &&
+				!liveState_->hasRoomFor(payload.target, intent.actor, payload.sourceSlot))
+			{
+				reason = CoopTacticalIntentReceiptReason::NoRoom;
 				translated = false;
 				return;
 			}
@@ -577,9 +652,13 @@ bool DedicatedCoopTacticalHost::translate(
 				return;
 			}
 			AuthoritativeThrowCommand prepared{};
-			if (!liveState_->prepareThrow(intent.actor, payload.targetGrid, payload.targetLevel, prepared))
+			DedicatedCoopThrowRefusal refusal = DedicatedCoopThrowRefusal::NotNow;
+			if (!liveState_->prepareThrow(intent.actor, payload.targetGrid, payload.targetLevel, prepared, refusal))
 			{
-				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				// Stock says so when the points do not reach, or a mortar has no room.
+				reason = refusal == DedicatedCoopThrowRefusal::TooFewPoints ? CoopTacticalIntentReceiptReason::NotEnoughPoints :
+					refusal == DedicatedCoopThrowRefusal::NoRoom ? CoopTacticalIntentReceiptReason::NoRoomToFire :
+					CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}
@@ -627,17 +706,62 @@ bool DedicatedCoopTacticalHost::translate(
 			command = prepared;
 		}
 		else if constexpr (std::is_same<Payload,
+			CoopSession::TrapAnswerTacticalIntent>::value)
+		{
+			AuthoritativeTrapAnswerCommand prepared{};
+			const DedicatedCoopApproach answer = liveState_->legacyNetworkingActive() ? DedicatedCoopApproach::Refused :
+				liveState_->prepareTrapAnswer(intent.actor, payload.grid, payload.item, payload.answer, prepared);
+			if (answer != DedicatedCoopApproach::Ready)
+			{
+				reason = answer == DedicatedCoopApproach::TooFewPoints ?
+					CoopTacticalIntentReceiptReason::NotEnoughPoints : CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
 			CoopSession::FireAtTileTacticalIntent>::value)
 		{
 			AuthoritativeFireAtTileCommand prepared{};
 			if (liveState_->legacyNetworkingActive() ||
-				!liveState_->prepareFireAtTile(intent.actor, payload.grid, payload.level, payload.aimTime, prepared))
+				!liveState_->prepareFireAtTile(intent.actor, payload.grid, payload.level, payload.aimTime,
+					payload.rounds, payload.spread, payload.spreadCount, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}
 			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::UseHandItemTacticalIntent>::value)
+		{
+			AuthoritativeUseHandItemCommand use{};
+			MoveToGridCommand walk{};
+			HandItemQuestion asked = HandItemQuestion::None;
+			const DedicatedCoopHandItemAnswer answer = liveState_->legacyNetworkingActive()
+				? DedicatedCoopHandItemAnswer::NotNow
+				: liveState_->prepareUseHandItem(intent.actor, payload.grid, payload.level, payload.expectedHandItem,
+					payload.question, payload.answer, use, walk, asked);
+			if (answer == DedicatedCoopHandItemAnswer::Use)
+			{
+				command = use;
+				return;
+			}
+			TacticalMoveFailure refusal = TacticalMoveFailure::None;
+			if (answer == DedicatedCoopHandItemAnswer::Walk && walk.soldier == intent.actor &&
+				liveState_->canBeginMoveToGrid(intent.actor, walk.destinationGrid, walk.movementMode, false, false, &refusal))
+			{
+				// Stock walks the merc to where the item is used; the client
+				// asks for the use again once they stand there.
+				command = walk;
+				return;
+			}
+			reason = refusal == TacticalMoveFailure::InsufficientPoints ? CoopTacticalIntentReceiptReason::NotEnoughPoints :
+				refusal == TacticalMoveFailure::NoPath ? CoopTacticalIntentReceiptReason::NoPath :
+				HandItemReason(answer, asked);
+			translated = false;
 		}
 		else if constexpr (std::is_same<Payload,
 			CoopSession::UseItemTacticalIntent>::value)
@@ -657,7 +781,7 @@ bool DedicatedCoopTacticalHost::translate(
 		{
 			AuthoritativeMeleeAttackCommand prepared{};
 			if (liveState_->legacyNetworkingActive() ||
-				!liveState_->prepareMeleeAttack(intent.actor, payload.target, prepared))
+				!liveState_->prepareMeleeAttack(intent.actor, payload.target, payload.aimed, payload.bodyPart, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -697,7 +821,7 @@ bool DedicatedCoopTacticalHost::translate(
 			AuthoritativeAttachItemCommand prepared{};
 			if (liveState_->legacyNetworkingActive() || payload.sourceSlot > UINT8_MAX || payload.targetSlot > UINT8_MAX ||
 				!liveState_->prepareAttachItem(intent.actor, static_cast<std::uint8_t>(payload.sourceSlot),
-					static_cast<std::uint8_t>(payload.targetSlot), prepared))
+					static_cast<std::uint8_t>(payload.targetSlot), payload.object, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -710,6 +834,18 @@ bool DedicatedCoopTacticalHost::translate(
 		{
 			AuthoritativeWeaponModeCommand prepared{};
 			if (!liveState_->prepareWeaponMode(intent.actor, payload.expectedWeaponMode, prepared))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
+			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::CycleScopeModeTacticalIntent>::value)
+		{
+			AuthoritativeScopeModeCommand prepared{};
+			if (!liveState_->prepareScopeMode(intent.actor, payload.expectedHandItem, payload.expectedSight, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -795,11 +931,78 @@ bool DedicatedCoopTacticalHost::translate(
 			if (!liveState_->preparePickupWorldItem(intent.actor, payload.item,
 					payload.destinationSlot, payload.expectedInventoryRevision, prepared))
 			{
+				// Something is on it that nobody has noticed: the merc reaches for it
+				// as in stock, and sees the trap or sets it off. When even that cannot be,
+				// the answer is the one for any other item: another would tell of the trap.
+				AuthoritativeTrapAnswerCommand trap{};
+				if (liveState_->prepareTrapAnswer(intent.actor, -1, payload.item,
+						AuthoritativeTrapTouch, trap) == DedicatedCoopApproach::Ready)
+				{
+					command = trap;
+					return;
+				}
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
 				return;
 			}
+			if (payload.destinationSlot == CoopSession::PickupWorldItemAutoPlaceSlot &&
+				!liveState_->hasRoomFor(intent.actor, payload.item))
+			{
+				reason = CoopTacticalIntentReceiptReason::NoRoom;
+				translated = false;
+				return;
+			}
 			command = prepared;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::PickupPileTacticalIntent>::value)
+		{
+			if (liveState_->legacyNetworkingActive())
+			{
+				reason = CoopTacticalIntentReceiptReason::UnavailableContext;
+				translated = false;
+				return;
+			}
+			AuthoritativePickupPileCommand prepared{};
+			const DedicatedCoopItemAnswer answer = liveState_->preparePickupPile(intent.actor, payload.chosen,
+				payload.expectedInventoryRevision, prepared);
+			// One of them has a trap nobody has noticed: the merc reaches for that one
+			// first, as for a single thing, and the others wait for the next click.
+			AuthoritativeTrapAnswerCommand trap{};
+			if (answer == DedicatedCoopItemAnswer::NotNow && liveState_->prepareTrapInPile(intent.actor, payload.chosen,
+					payload.expectedInventoryRevision, trap) == DedicatedCoopApproach::Ready)
+			{
+				command = trap;
+				return;
+			}
+			answerItemOrder(answer, prepared);
+			return;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::DetachItemTacticalIntent>::value)
+		{
+			if (liveState_->legacyNetworkingActive())
+			{
+				reason = CoopTacticalIntentReceiptReason::UnavailableContext;
+				translated = false;
+				return;
+			}
+			AuthoritativeDetachItemCommand prepared{};
+			answerItemOrder(liveState_->prepareDetachItem(intent.actor, payload, prepared), prepared);
+			return;
+		}
+		else if constexpr (std::is_same<Payload,
+			CoopSession::ReloadRobotTacticalIntent>::value)
+		{
+			if (liveState_->legacyNetworkingActive())
+			{
+				reason = CoopTacticalIntentReceiptReason::UnavailableContext;
+				translated = false;
+				return;
+			}
+			AuthoritativeReloadRobotCommand prepared{};
+			answerItemOrder(liveState_->prepareReloadRobot(intent.actor, payload, prepared), prepared);
+			return;
 		}
 		else if constexpr (std::is_same<Payload,
 			CoopSession::DropInventoryItemTacticalIntent>::value)
@@ -808,6 +1011,14 @@ bool DedicatedCoopTacticalHost::translate(
 			{
 				reason = CoopTacticalIntentReceiptReason::UnavailableContext;
 				translated = false;
+				return;
+			}
+			if (payload.part.count != 0)
+			{
+				AuthoritativeMoveStackCommand moved{};
+				answerItemOrder(liveState_->prepareMoveStack(intent.actor, intent.actor,
+					payload.sourceSlot, AuthoritativeStackGround, payload.part, payload.expectedInventoryRevision,
+					payload.expectedInventoryRevision, moved), moved);
 				return;
 			}
 			AuthoritativeDropInventoryItemCommand prepared{};
@@ -831,7 +1042,7 @@ bool DedicatedCoopTacticalHost::translate(
 			}
 			AuthoritativeGiveItemCommand prepared{};
 			if (!liveState_->prepareGiveItem(intent.actor, payload.target, payload.sourceSlot,
-					payload.expectedInventoryRevision, prepared))
+					payload.part, payload.expectedInventoryRevision, prepared))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;
@@ -938,6 +1149,31 @@ bool DedicatedCoopTacticalHost::endTurnForNobody() noexcept
 	return static_cast<bool>(commands_->submit(campaignPackageId_, command));
 }
 
+CoopTacticalIntentReceiptReason DedicatedCoopTacticalHost::orderOneOfMany(const CoopSession::PeerIdentity& player,
+	TacticalEntityId actor, const CoopSession::TacticalIntentPayload& payload) noexcept
+{
+	if (liveState_ == nullptr || commands_ == nullptr || !liveState_->onMainThread() || operationActive_ ||
+		campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||
+		!liveState_->campaignPackageActive(campaignPackageId_))
+		return CoopTacticalIntentReceiptReason::UnavailableContext;
+	OperationGuard operation(operationActive_);
+	DedicatedCoopTacticalTurnState turn;
+	if (!liveState_->captureTurn(turn)) return CoopTacticalIntentReceiptReason::UnavailableContext;
+	AuthorizedTacticalIntent intent;
+	intent.peerIdentity = player;
+	intent.context.worldGeneration = turn.worldGeneration;
+	intent.context.turnSerial = turn.turnSerial;
+	intent.actor = actor;
+	intent.payload = payload;
+	CoopTacticalIntentReceiptReason reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+	if (!validateContextAndActor(intent, turn, reason)) return reason;
+	if (!std::holds_alternative<CoopSession::EndTurnTacticalIntent>(payload)) liveState_->wakeForOrder(actor);
+	SimulationCommand command = StopMovementCommand{actor, SimulationCommandSource::NetworkPeer};
+	if (!translate(intent, turn, command, reason)) return reason;
+	const TacticalCommandSubmissionResult submitted = commands_->submit(campaignPackageId_, command);
+	return submitted ? CoopTacticalIntentReceiptReason::None : SubmissionReason(submitted.error);
+}
+
 TacticalIntentExecutionDisposition DedicatedCoopTacticalHost::execute(
 	const AuthorizedTacticalIntent& intent) noexcept
 {
@@ -957,6 +1193,7 @@ TacticalIntentExecutionDisposition DedicatedCoopTacticalHost::execute(
 		releaseCorrelation(*obligation);
 		return TacticalIntentExecutionDisposition::Rejected;
 	}
+	++ownOrders_[intent.actor.slot % ownOrders_.size()];
 	if (campaignPackageId_.empty() || !liveState_->dedicatedCoopActive() ||
 		!liveState_->campaignPackageActive(campaignPackageId_))
 		return reject(intent,

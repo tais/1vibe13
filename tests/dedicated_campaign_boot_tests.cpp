@@ -603,6 +603,43 @@ void TestProfileAndLinkedScratchRejections()
 			ReadBytes(profile / "runtime.log") ==
 				std::vector<std::uint8_t>({'x'}),
 			"new never rotates a profile when any committed manifest exists");
+		const std::string advice = DedicatedCampaignBootAdvice(prepared,
+			Options(root, "committed-new", DedicatedCampaignAction::Create));
+		Check(advice.find("\"committed-new\" already exists") !=
+				std::string::npos &&
+			advice.find("--campaign-action=resume") != std::string::npos,
+			"a host who repeats the first command reads how to go on");
+	}
+	{
+		TemporaryRoot root;
+		const DedicatedServerOptions options = Options(
+			root, "mistyped", DedicatedCampaignAction::Resume);
+		DedicatedCampaignBoot boot;
+		const DedicatedCampaignBootResult prepared = boot.prepare(options);
+		Check(!prepared && DedicatedCampaignBootAdvice(prepared, options).find(
+				"no saved campaign \"mistyped\"") != std::string::npos,
+			"a host who resumes another name reads that it is not there");
+		DedicatedServerOptions elsewhere = options;
+		elsewhere.stateDirectory += "-missing";
+		DedicatedCampaignBoot nowhere;
+		const DedicatedCampaignBootResult refused = nowhere.prepare(elsewhere);
+		Check(!refused && DedicatedCampaignBootAdvice(refused, elsewhere).find(
+				"is not there") != std::string::npos,
+			"a host without the folder reads that it has to be made");
+	}
+	{
+		TemporaryRoot root;
+		const DedicatedServerOptions options = Options(
+			root, "twice", DedicatedCampaignAction::Create);
+		DedicatedCampaignBoot running;
+		Check(static_cast<bool>(running.prepare(options)),
+			"the first server takes the folder");
+		DedicatedCampaignBoot second;
+		const DedicatedCampaignBootResult refused = second.prepare(options);
+		Check(!refused && DedicatedCampaignBootAdvice(refused, options).find(
+				"Another server") != std::string::npos &&
+			DedicatedCampaignBootAdvice({}, options).empty(),
+			"a second server reads that the first one has the folder");
 	}
 	for (unsigned corruptKind = 0; corruptKind < 2; ++corruptKind)
 	{

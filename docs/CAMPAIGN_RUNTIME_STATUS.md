@@ -424,7 +424,7 @@ legacy content and game initialization. That boundary validates and counts all
 encountered occurrences, omits exclusive VFS runtime directories, the
 separately allowlisted exact root-level `Strategic Decisions.txt` and
 `DebugMessage.txt` logger outputs, and the files an operating system adds to
-folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`),
+folders by itself (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `.directory`, `._*`),
 selects the smallest-layer normalized read-only overlay (including case-only
 spellings across layers), rejects same-layer ambiguity/duplicates and remaining
 writable shadows, and caches the digest. A capture failure rolls back the

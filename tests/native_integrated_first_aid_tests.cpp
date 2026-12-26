@@ -19,6 +19,7 @@
 #include "renderworld.h"
 #include "Simulation Commands.h"
 #include "Soldier Profile Constants.h"
+#include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Soldier Ani.h"
 #include "Squads.h"
@@ -118,6 +119,8 @@ int main(int argc, char** argv)
 	const bool standingStart = argc == 2 && std::strcmp(argv[1], "--standing-start") == 0;
 	const bool autoBandageCase = argc == 2 && std::strcmp(argv[1], "--auto-bandage") == 0;
 	const bool lyingPatient = argc == 2 && std::strcmp(argv[1], "--lying-patient") == 0;
+	const bool cowering = argc == 2 && std::strcmp(argv[1], "--cowering") == 0;
+	const bool water = argc == 2 && std::strcmp(argv[1], "--water") == 0;
 	CHECK(InstallGameSimulationRandom(20260928) == GameSimulationRandomInstallError::None,
 		"first-aid fixture installs the authoritative random stream");
 	GameContext& game = GetGameContext();
@@ -240,7 +243,7 @@ int main(int argc, char** argv)
 			IsAnimationValidForBodyType(&medic, START_AID),
 			"START_AID passes body validation before its native surface acquisition fails");
 	}
-	else if (!standingStart && !proneStart && !normalAid && !lyingPatient)
+	else if (!standingStart && !proneStart && !normalAid && !lyingPatient && !cowering && !water)
 	{
 		// Both profiles are NO_PROFILE, so dialogue allocates nothing. The first
 		// one-element DRUG_EFFECT copy occurs only after AP and services changed.
@@ -294,6 +297,148 @@ int main(int argc, char** argv)
 		std::printf("authoritative first-aid auto-bandage: %s\n", failures == 0 ? "PASS" : "FAIL");
 		return failures == 0 ? 0 : 1;
 	}
+	STRUCTURE medicStructure = patientStructure;
+	medicStructure.usStructureID = medic.identity().id().i;
+	medicStructure.sGridNo = medicGrid;
+	// Nobody kneels in water. Stock starts the aid all the same, and the server
+	// took the medic who stayed on their feet for a fault and stopped.
+	if (water)
+	{
+		patient.animationPlayback().state() = PRONE;
+		gpWorldLevelData[medicGrid].pStructureHead = &medicStructure;
+		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+		medic.awareness().visibility() = patient.awareness().visibility() = 1;
+		CHECK(AddJa2ActiveTacticalActor(medicId) >= 0 && AddJa2ActiveTacticalActor(patientId) >= 0, "stock's search sees both mercs");
+		medic.vitals().health() = 60; medic.vitals().bleeding() = 20; // so they may treat their own wound too
+		std::uint64_t frame = 0;
+		for (const bool battle : {true, false})
+			for (const UINT16 pose : {UINT16(STANDING), UINT16(AIM_RIFLE_STAND)})
+			{
+				RestoreJa2TacticalTurnState(battle ? ACTIVE | TURNBASED | INCOMBAT : ACTIVE, OUR_TEAM, 0);
+				medic.animationPlayback().state() = pose;
+				medic.position().terrainType() = FLAT_GROUND;
+				TacticalFirstAidPreview price;
+				BeginFirstAidCommand aid;
+				CHECK(PrepareBeginFirstAidCommand(medicId, medicId, aid) && PrepareBeginFirstAidCommand(medicId, patientId, aid) &&
+					PreviewTacticalFirstAid(medicId, patientId, price) && price.priced && price.refusal == TacticalFirstAidRefusal::None,
+					"on dry ground the medic kneels to the patient, or to their own wound");
+				medic.position().terrainType() = LOW_WATER;
+				BeginSimulationCommandFrameBudget(++frame, 32);
+				CHECK(TryDispatchSimulationCommandNow(SimulationCommand{aid}).status != SimulationCommandDispatchStatus::Applied &&
+					IsJa2TacticalWorldIntegrityValid() && medic.animationPlayback().state() == pose &&
+					medic.service().partner() == NOBODY && !patient.service().hasProviders() && medic.actionPoints().current() == 20,
+					"in water the aid is refused before anything happens, and the server goes on");
+				CHECK(!PrepareBeginFirstAidCommand(medicId, patientId, aid), "nor can it be prepared");
+				CHECK(!PrepareBeginFirstAidCommand(medicId, medicId, aid), "nor can the medic treat their own wound there");
+				CHECK(PreviewTacticalFirstAid(medicId, patientId, price) && price.computed && !price.priced &&
+					price.refusal == TacticalFirstAidRefusal::CannotTreat, "and the player hears that nobody can be treated there");
+			}
+		gpWorldLevelData[medicGrid].pStructureHead = nullptr;
+		// A medic on the bank is not walked into the water to a patient there.
+		APBPConstants[AP_MAXIMUM] = 100; APBPConstants[AP_MOVEMENT_FLAT] = 4; APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
+		APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		medic.animationPlayback().state() = STANDING;
+		medic.position().terrainType() = FLAT_GROUND;
+		medic.position().gridNo() = medicGrid - 3 * WORLD_COLS;
+		medic.actionPoints().current() = 100;
+		MoveToGridCommand walk{};
+		CHECK(PrepareDedicatedCoopFirstAidApproach(medicId, patientId, walk), "over dry ground the medic is walked there");
+		for (int row = -2; row <= 2; ++row)
+			for (int column = -2; column <= 2; ++column)
+				gpWorldLevelData[patientGrid + row * WORLD_COLS + column].ubTerrainID = LOW_WATER;
+		TacticalFirstAidPreview price;
+		CHECK(!PrepareDedicatedCoopFirstAidApproach(medicId, patientId, walk) &&
+			PreviewTacticalFirstAid(medicId, patientId, price) && price.computed && price.refusal == TacticalFirstAidRefusal::CannotTreat,
+			"a patient in the water cannot be treated there, and nobody walks in for it");
+		cleanup();
+		std::printf("authoritative first-aid in water: %s\n", failures == 0 ? "PASS" : "FAIL");
+		return failures == 0 ? 0 : 1;
+	}
+	// A merc who cowers helps and is helped, as in stock: they get out of it first.
+	if (cowering)
+	{
+		constexpr UINT16 scripts[] = {END_COWER_CROUCHED, END_COWER_PRONE, PRONE_UP, PRONE_DOWN};
+		for (const UINT16 animation : {COWERING, COWERING_PRONE, END_COWER_CROUCHED, END_COWER_PRONE, PRONE_DOWN})
+		{
+			gubAnimSurfaceIndex[REGMALE][animation] = 0;
+			gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+		}
+		gpWorldLevelData[medicGrid].pStructureHead = &medicStructure;
+		UINT16 kept[4][2];
+		for (unsigned index = 0; index < 4; ++index)
+		{
+			auto* const script = gusAnimInst[scripts[index]];
+			kept[index][0] = script[0]; kept[index][1] = script[1];
+			script[0] = 1; script[1] = 499; // stock's scripts: frames, then their end
+		}
+		patient.collapseState().tactical() = FALSE;
+		medic.vitals().health() = 60; medic.vitals().bleeding() = 20; // so they may treat their own wound too
+		const TacticalActor readyMedic = medic, readyPatient = patient;
+		std::uint64_t frame = 0;
+		for (const bool battle : {true, false})
+			for (const UINT16 medicPose : {UINT16(COWERING), UINT16(COWERING_PRONE), UINT16(CROUCHING)})
+				for (const UINT16 pose : {UINT16(CROUCHING), UINT16(PRONE), UINT16(COWERING), UINT16(COWERING_PRONE)})
+					for (const UINT8 facing : {UINT8(SOUTH), UINT8(WEST)})
+						for (const bool ownWound : {false, true})
+						{
+							if (ownWound && (pose != CROUCHING || facing != SOUTH)) continue;
+							RestoreJa2TacticalTurnState(battle ? ACTIVE | TURNBASED | INCOMBAT : ACTIVE, OUR_TEAM, 0);
+							medic.animationCache().reset(); patient.animationCache().reset();
+							medic = readyMedic; patient = readyPatient;
+							medic.animationPlayback().state() = medicPose; patient.animationPlayback().state() = pose;
+							medic.position().direction() = medic.pathing().desiredDirection() = facing;
+							// Who went down to cower from their feet still has the old height asked for.
+							if (medicPose != CROUCHING) medic.animationIntent().desiredHeight() = ANIM_STAND;
+							if (pose == COWERING || pose == COWERING_PRONE) patient.animationIntent().desiredHeight() = ANIM_STAND;
+							TacticalActor& treated = ownWound ? medic : patient;
+							BeginFirstAidCommand aid;
+							CHECK(PrepareBeginFirstAidCommand(medicId, ownWound ? medicId : patientId, aid), "cowering stops neither the medic nor the patient");
+							BeginSimulationCommandFrameBudget(++frame, 32);
+							CHECK(TryDispatchSimulationCommandNow(SimulationCommand{aid}).status == SimulationCommandDispatchStatus::Applied &&
+								IsJa2TacticalWorldIntegrityValid() && medic.service().partner() == treated.identity().id() &&
+								treated.service().providerCount() == 1, "the aid begins");
+							if (!IsJa2TacticalWorldIntegrityValid()) { gpWorldLevelData[medicGrid].pStructureHead = nullptr; cleanup(); return 1; }
+							const bool lying = medicPose == COWERING_PRONE && (ownWound || pose == PRONE || pose == COWERING_PRONE);
+							const UINT16 wanted = lying ? START_AID_PRN : START_AID;
+							// Who lies and has to turn rises for the turn, whatever comes after it.
+							const UINT16 first = medicPose == CROUCHING ? START_AID : medicPose == COWERING ? END_COWER_CROUCHED :
+								facing == SOUTH ? (lying ? END_COWER_PRONE : PRONE_UP) : lying ? PRONE_DOWN : START_AID;
+							CHECK(medic.animationPlayback().state() == first, "the medic gets out of it the way stock has it");
+							if (first != wanted)
+								CHECK(medic.animationIntent().pendingAnimation() == wanted && AdjustToNextAnimationFrame(&medic) &&
+									medic.animationPlayback().state() == wanted, "and the aid follows");
+						}
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		// Somebody the squad escorts crouches low for good. They can be helped too, and
+		// go on as they were: nothing is left waiting for them that ends no more.
+		medic.animationCache().reset(); patient.animationCache().reset();
+		medic = readyMedic; patient = readyPatient;
+		gubAnimSurfaceIndex[FATCIV][COWERING] = 0;
+		gubAnimSurfaceItemSubIndex[FATCIV][COWERING] = INVALID_ANIMATION;
+		patient.identity().bodyType() = FATCIV; patient.identity().profile() = JOHN;
+		gMercProfiles[JOHN].Type = PROFILETYPE_NPC;
+		patient.animationPlayback().state() = COWERING;
+		patient.status().flags() |= SOLDIER_COWERING;
+		BeginFirstAidCommand aid;
+		CHECK(!PrepareBeginFirstAidCommand(medicId, patientId, aid), "the fixture's civilian is escorted by nobody yet");
+		gMercProfiles[JOHN].ubMiscFlags |= PROFILE_MISC_FLAG_EPCACTIVE;
+		CHECK(PrepareBeginFirstAidCommand(medicId, patientId, aid), "a cowering person the squad escorts can be treated");
+		BeginSimulationCommandFrameBudget(++frame, 32);
+		CHECK(TryDispatchSimulationCommandNow(SimulationCommand{aid}).status == SimulationCommandDispatchStatus::Applied &&
+			IsJa2TacticalWorldIntegrityValid() && patient.service().providerCount() == 1 &&
+			patient.animationPlayback().state() == COWERING && !patient.animationIntent().hasPendingAnimation(),
+			"and stays down for it, with nothing else to come");
+		gMercProfiles[JOHN].ubMiscFlags = 0;
+		for (unsigned index = 0; index < 4; ++index)
+		{
+			gusAnimInst[scripts[index]][0] = kept[index][0]; gusAnimInst[scripts[index]][1] = kept[index][1];
+		}
+		gpWorldLevelData[medicGrid].pStructureHead = nullptr;
+		cleanup();
+		std::printf("authoritative first-aid cowering: %s\n", failures == 0 ? "PASS" : "FAIL");
+		return failures == 0 ? 0 : 1;
+	}
 	if (lyingPatient)
 	{
 		// Every medic beside someone who lies there, also one who still has to turn
@@ -310,12 +455,16 @@ int main(int argc, char** argv)
 		const auto proneDownFrame = gusAnimInst[PRONE_DOWN][0], proneDownEnd = gusAnimInst[PRONE_DOWN][1];
 		gusAnimInst[PRONE_DOWN][0] = 1; gusAnimInst[PRONE_DOWN][1] = 499; // stock's script: frames, then its end
 		std::uint64_t frame = 0;
+		// In a battle and outside one: there a prone medic who had to turn rose and
+		// never lay down again.
+		for (const bool battle : {true, false})
 		for (const UINT16 pose : {UINT16(CROUCHING), UINT16(PRONE), UINT16(FLYBACKHIT_STOP), UINT16(FALLBACKHIT_STOP),
 			UINT16(FALLOFF_STOP), UINT16(FALLOFF_FORWARD_STOP), UINT16(STAND_FALLFORWARD_STOP), UINT16(PRONE_LAYFROMHIT_STOP)})
 			for (const UINT16 medicPose : {UINT16(STANDING), UINT16(CROUCHING), UINT16(PRONE), UINT16(AIM_ALTERNATIVE_STAND),
 				UINT16(PUNCH_BREATH), UINT16(NINJA_BREATH), UINT16(KNIFE_BREATH)})
 				for (const UINT8 facing : {UINT8(SOUTH), UINT8(WEST)})
 				{
+					RestoreJa2TacticalTurnState(battle ? ACTIVE | TURNBASED | INCOMBAT : ACTIVE, OUR_TEAM, 0);
 					medic.animationCache().reset(); patient.animationCache().reset();
 					medic = readyMedic; patient = readyPatient;
 					patient.animationPlayback().state() = pose;
@@ -344,6 +493,7 @@ int main(int argc, char** argv)
 						CHECK(medic.animationPlayback().state() == PRONE_DOWN && AdjustToNextAnimationFrame(&medic) && medic.animationPlayback().state() == START_AID_PRN,
 							"lying down again ends in the prone aid");
 				}
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
 		// Who got up again is no fallen patient, and one who is still falling or being
 		// hit waits for the end of it. The medic is never one who lies there.
 		const auto refused = [&](auto change, const char* why) {

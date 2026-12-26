@@ -24,6 +24,7 @@ set(TacticalSrc
 "${CMAKE_CURRENT_SOURCE_DIR}/Food.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/fov.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/GAP.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/HandItemUse.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Handle Doors.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Handle Items.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Handle UI Plan.cpp"

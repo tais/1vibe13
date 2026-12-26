@@ -55,6 +55,9 @@ namespace vfs
 
 			bool nextFile(vfs::String &fileName, CIterateDirectory::EFileAttribute &attrib);
 		private:
+			CIterateDirectory(CIterateDirectory const&);
+			void operator=(CIterateDirectory const&);
+
 		#ifdef WIN32
 			HANDLE fSearchHandle;
 			union
@@ -65,6 +68,7 @@ namespace vfs
 		#else
 			struct direct **files;
 			int count, current_pos;
+			std::string folder;
 		#endif
 			bool fFirstRequest;
 		};
@@ -93,6 +97,14 @@ namespace vfs
 		VFS_API bool createRealDirectory(vfs::Path const& sDir);
 
 		VFS_API bool deleteRealFile(vfs::Path const& sDir);
+
+		/**
+		 * A configured name can differ in case from the file or folder on the disk.
+		 * Windows and most Macs forgive that, Linux does not. Returns the path as the
+		 * disk spells it if one entry fits, else (or if the exact name is there) the
+		 * path as it was given.
+		 */
+		VFS_API vfs::Path spelledAsOnDisk(vfs::Path const& path);
 
 		/**
 		 * Owns a same-directory replacement file from exclusive creation through

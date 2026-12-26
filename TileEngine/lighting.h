@@ -132,6 +132,12 @@ typedef struct {
 // closed doors stop them as in a loaded world. A light whose file is missing is
 // left out. Keeps no light sprite.
 BOOLEAN		LightDrawAllForStaticPresentation(const STATIC_PRESENTATION_LIGHT *pLights, UINT32 uiLights);
+// The lights of the moment over those: a shot, an explosion. Shows exactly these and
+// takes the earlier ones away, which gives every tile the shade it had. Does nothing
+// when they are the same ones still.
+BOOLEAN		LightShowFlashesForStaticPresentation(const STATIC_PRESENTATION_LIGHT *pLights, UINT32 uiLights);
+// For the end of the world they shine on.
+void			LightForgetFlashesForStaticPresentation(void);
 // Adds a light value to all tiles
 BOOLEAN		LightAddBaseLevel(UINT32 uiLightType, UINT8 iIntensity);
 // Subtracts a light value from all tiles

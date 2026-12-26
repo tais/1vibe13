@@ -22,6 +22,7 @@
 #include "TacticalActorCovertOps.h"
 #include "TacticalWorldAdapter.h"
 #include "Grid Direction.h"
+#include <deque>
 #include "DedicatedCoopNativePrompt.h"
 #include "screenids.h"
 	#include "Disease.h"
@@ -51,6 +52,7 @@
 	#include "Interface Items.h"
 	#include "Soldier Profile.h"
 	#include "interface Dialogue.h"
+	#include "NPC.h"
 	#include "Quests.h"
 	#include "message.h"
 	#include "Isometric Utils.h"
@@ -117,6 +119,8 @@
 #include "lighting.h"
 #include "MemMan.h"
 #include "DedicatedServerOptions.h"
+#include "HandItemUse.h"
+#include "BattleEventObserver.h"
 
 #include <algorithm>
 #include <cstring>
@@ -320,6 +324,8 @@ struct BoobyTrapCallbackContext
 	INT8 difficulty = 0;
 	bool disarmingBuriedBomb = false;
 	bool justFound = false;
+	// Nobody holds an item cursor: what does not fit goes to the merc's feet.
+	bool leftoverToGround = false;
 	std::uint64_t worldGeneration = 0;
 
 	bool captureTactical(
@@ -428,6 +434,7 @@ struct BoobyTrapCallbackContext
 		difficulty = 0;
 		disarmingBuriedBomb = false;
 		justFound = false;
+		leftoverToGround = false;
 		worldGeneration = 0;
 	}
 };
@@ -5351,6 +5358,10 @@ void SetItemPoolLocator( ITEM_POOL *pItemPool )
 	pItemPool->bFlashColor = 59;
 
 	pItemPool->uiTimerID		= AddFlashItemSlot( pItemPool, NULL, 0 );
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->itemsMarked( pItemPool->sGridNo, pItemPool->ubLevel );
+	}
 
 }
 
@@ -5359,6 +5370,10 @@ void SetItemPoolLocatorWithCallback( ITEM_POOL *pItemPool, ITEM_POOL_LOCATOR_HOO
 	pItemPool->bFlashColor = 59;
 
 	pItemPool->uiTimerID		= AddFlashItemSlot( pItemPool, Callback, 0 );
+	if ( gpBattleEventObserver != NULL )
+	{
+		gpBattleEventObserver->itemsMarked( pItemPool->sGridNo, pItemPool->ubLevel );
+	}
 
 }
 
@@ -5958,6 +5973,68 @@ void SoldierGiveItemFromAnimation( TacticalActor *pSoldier )
 
 }
 
+// Stock ends a gift in its animation only. A new situation (a shot, somebody seen)
+// wipes the giver's walk there, and a fight that starts then finds no gift left to
+// end: both stay engaged for good. The AI does nothing for somebody engaged, so the
+// civilians' turn never ended.
+bool EndInterruptedDedicatedCoopGifts() noexcept
+{
+	if (!DedicatedCoopGiveReturnsToGiver()) return false;
+	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
+	const auto here = [](const TacticalActor& actor) { return actor.roster().active() && actor.roster().inSector(); };
+	bool engaged = false;
+	for (std::size_t cnt = 0; cnt < soldiers.capacity(); ++cnt)
+	{
+		const TacticalActor& actor = soldiers.record(cnt);
+		if (!here(actor)) continue;
+		if (actor.pendingAction().action() == MERC_GIVEITEM || actor.animationPlayback().state() == GIVE_ITEM ||
+			actor.animationIntent().pendingAnimation() == GIVE_ITEM) return false;
+		engaged = engaged || (actor.status().flags() & SOLDIER_ENGAGEDINACTION) != 0;
+	}
+	if (!engaged) return false;
+	for (std::size_t cnt = 0; cnt < soldiers.capacity(); ++cnt)
+	{
+		TacticalActor& actor = soldiers.record(cnt);
+		if (!here(actor) || (actor.status().flags() & SOLDIER_ENGAGEDINACTION) == 0) continue;
+		actor.status().flags() &= ~SOLDIER_ENGAGEDINACTION;
+		if (actor.pendingItem().hasThrowParameters()) continue; // about to throw, no gift
+		OBJECTTYPE* const gift = actor.pendingItem().object();
+		// The walk was wiped, but not whom it led to.
+		const UINT32 taker = actor.pendingAction().quaternaryData();
+		const TacticalActor* const to = taker < TOTAL_SOLDIERS ? soldiers.resolve(taker) : nullptr;
+		if (!gift || !gift->exists() || gift->usItem >= MAXITEMS || TileIsOutOfBounds(actor.position().gridNo()))
+		{
+			actor.pendingItem().clearObject();
+			continue;
+		}
+		if (actor.roster().team() == gbPlayerNum)
+		{
+			// A player's gift is out of the pocket already: it goes back.
+			if (!AutoPlaceObject(&actor, gift, FALSE))
+				AddItemToPool(actor.position().gridNo(), gift, 1, actor.position().level(), 0, -1);
+			actor.pendingItem().clearObject();
+		}
+		else if (actor.identity().profile() != NO_PROFILE && !IsJa2TacticalCombatActive() &&
+			to && to->roster().active() && to->roster().team() == gbPlayerNum)
+		{
+			// As when stock finds nobody where the merc stood: it lies at the giver's
+			// feet, and the scene goes on as if it was given. In the pocket is the
+			// thing itself, in hand a copy.
+			const UINT16 item = gift->usItem;
+			AddItemToPool(actor.position().gridNo(), gift, 1, actor.position().level(), 0, -1);
+			actor.pendingItem().clearObject();
+			const INT8 pocket = FindObj(&actor, item);
+			if (pocket != NO_SLOT) DeleteObj(&actor.inventory()[pocket]);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[ITEM_HAS_BEEN_PLACED_ON_GROUND_STR], ShortItemNames[item]);
+			TriggerNPCWithGivenApproach(actor.identity().profile(), APPROACH_DONE_GIVING_ITEM, TRUE);
+		}
+		// In a fight they keep it. So does Fatima the letter: only a talk with Miguel
+		// hands it over, and the next entry starts that scene again.
+		else actor.pendingItem().clearObject();
+	}
+	return true;
+}
+
 
 
 // Stock does not stand on this tile to pick up what lies there: something
@@ -6052,6 +6129,17 @@ void StartCorpseMessageBox( TacticalActor * pSoldier, INT32 sGridNo,  INT8 bLeve
 		return;
 	}
 
+	// Co-op: nobody clicks here; the choice came with the order.
+	if ( HandItemAnswersComeWithTheOrder() )
+	{
+		UINT8 ubAnswer = 0;
+		if ( TakeHandItemAnswer( *pSoldier, HandItemQuestion::CorpseUse, ubAnswer ) )
+			CorpseMessageBoxCallBack( ubAnswer );
+		else
+			gCorpseCallbackContext.reset();
+		return;
+	}
+
 	wcscpy( gzUserDefinedButton[0], TacticalStr[ DECAPITATE_STR ] );
 	wcscpy( gzUserDefinedButton[1], TacticalStr[ GUT_STR ] );
 	wcscpy( gzUserDefinedButton[2], TacticalStr[ TAKE_CLOTHES_STR ] );
@@ -6063,6 +6151,26 @@ void StartBombMessageBox( TacticalActor * pSoldier, INT32 sGridNo )
 {
 	//DBrot: More Rooms
 	UINT16 usRoom;
+
+	// Co-op: nobody clicks here; the choice came with the order, and a bomb that
+	// is armed already or has no detonator was refused before the merc began. Only
+	// the statue's remote goes on below, which asks nothing.
+	if ( HandItemAnswersComeWithTheOrder() )
+	{
+		const HandItemQuestion question = BombBoxQuestion( pSoldier->inventory()[HANDPOS] );
+		if ( question != HandItemQuestion::None )
+		{
+			UINT8 ubAnswer = 0;
+			if ( TakeHandItemAnswer( *pSoldier, question, ubAnswer ) &&
+				gBombCallbackContext.capture( GetJa2TacticalEntityId(*pSoldier),
+					sGridNo, pSoldier->position().level(), true ) )
+				BombMessageBoxCallBack( ubAnswer );
+			return;
+		}
+		if ( pSoldier->inventory()[HANDPOS].usItem != REMOTETRIGGER ||
+			( pSoldier->inventory()[HANDPOS].fFlags & OBJECT_ARMED_BOMB ) )
+			return;
+	}
 
 	// sevenfm: cannot arm already armed bomb (for example, in inventory)
 	if( pSoldier->inventory()[HANDPOS].fFlags & OBJECT_ARMED_BOMB )
@@ -6609,6 +6717,8 @@ void BombMessageBoxCallBack( UINT8 ubExitValue )
 			OBJECTTYPE* pObj = &(gpTempSoldier->inventory()[HANDPOS]);
 			if ( HasItemFlag( gpTempSoldier->inventory()[HANDPOS].usItem, TRIPWIREROLL ) && Item[ gpTempSoldier->inventory()[ HANDPOS ].usItem ].usBuddyItem != NOTHING )
 			{
+				// the last piece of wire takes the roll out of the hand
+				const UINT16 usWire = Item[ pObj->usItem ].usBuddyItem;
 				(*pObj)[0]->data.objectStatus--;
 
 				if ( !(*pObj)[0]->data.objectStatus )
@@ -6620,7 +6730,7 @@ void BombMessageBoxCallBack( UINT8 ubExitValue )
 					DirtyMercPanelInterface( gpTempSoldier, DIRTYLEVEL2 );
 				}
 
-				CreateItem( Item[ gpTempSoldier->inventory()[ HANDPOS ].usItem ].usBuddyItem, 100, &gTempObject );
+				CreateItem( usWire, 100, &gTempObject );
 
 				pObj = &gTempObject;
 			}
@@ -7171,9 +7281,14 @@ void BoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
 				gTempObject.fFlags &= ~( OBJECT_ARMED_BOMB );
 				gTempObject[0]->data.ubWireNetworkFlag = 0;
 				gTempObject[0]->data.bDefuseFrequency = 0;
-				gTempObject[0]->data.misc.bDetonatorType = 0;
-				gTempObject[0]->data.misc.bDelay = 0;
-				gTempObject[0]->data.misc.bFrequency = 0;
+				// Only explosives have these. In anything else the same bytes are a gun's
+				// ammunition, a key's number or part of an amount of money.
+				if ( !callbackContext.leftoverToGround || ( Item[ gTempObject.usItem ].usItemClass & IC_EXPLOSV ) )
+				{
+					gTempObject[0]->data.misc.bDetonatorType = 0;
+					gTempObject[0]->data.misc.bDelay = 0;
+					gTempObject[0]->data.misc.bFrequency = 0;
+				}
 			}
 
 			// place it in the guy's inventory/cursor
@@ -7184,6 +7299,17 @@ void BoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
 						send_disarm_explosive( gsBoobyTrapGridNo, boobyTrapItemIndex, gpBoobyTrapSoldier->identity().id() );
 				// remove it from the ground
 				RemoveItemFromPool( gsBoobyTrapGridNo, boobyTrapItemIndex, gbBoobyTrapLevel );
+			}
+			else if ( callbackContext.leftoverToGround )
+			{
+				RemoveItemFromPool( gsBoobyTrapGridNo, boobyTrapItemIndex, gbBoobyTrapLevel );
+				// The first try may have swapped it for something the merc wore.
+				if ( gTempObject.exists() && !AutoPlaceObject( gpBoobyTrapSoldier, &gTempObject, TRUE ) &&
+					gTempObject.exists() )
+				{
+					AddItemToPool( gpBoobyTrapSoldier->position().gridNo(), &gTempObject, 1,
+						gpBoobyTrapSoldier->position().level(), 0, -1 );
+				}
 			}
 			else
 			{
@@ -7731,6 +7857,25 @@ void RemoveBlueFlagDialogueCallBack( UINT8 ubExitValue )
 			callbackContext.grid,
 			callbackContext.level );
 	}
+}
+
+BOOLEAN BlueFlagStandsOn( INT32 sGridNo )
+{
+	if ( TileIsOutOfBounds( sGridNo ) )
+		return( FALSE );
+
+	// The mark alone is no flag: it stays when the players take the flag away, and
+	// militia and the team's own mines set it, too.
+	const MAP_ELEMENT& tile = GetMapElement( sGridNo );
+	if ( !( tile.uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT ) )
+		return( FALSE );
+
+	for ( const LEVELNODE *pNode = tile.pStructHead; pNode != NULL; pNode = pNode->pNext )
+	{
+		if ( pNode->usIndex == BLUEFLAG_GRAPHIC )
+			return( TRUE );
+	}
+	return( FALSE );
 }
 
 void AddBlueFlag( INT32 sGridNo ,INT8 bLevel )
@@ -9696,6 +9841,8 @@ void AddFortificationPlanNode( INT32 sGridNo, INT8 sLevel, INT16 sFortificationS
 		// check index as well
 		if ( found )
 		{
+			found = FALSE;
+
 			std::vector<std::pair<INT16, STR16> > dropdownvector_2 = GetTileSetIndexVector( sFortificationStructure );
 
 			for ( std::vector<std::pair<INT16, STR16> >::iterator it = dropdownvector_2.begin( ); it != dropdownvector_2.end(); ++it )
@@ -10507,6 +10654,48 @@ void ExtendedBoobyTrapMessageBoxCallBack( UINT8 ubExitValue )
                         SetOffBoobyTrap( gpBoobyTrapItemPool );
                 }       
         }
+}
+
+BOOLEAN ReachForBoobyTrap( TacticalActor *pSoldier, INT32 iItemIndex )
+{
+	const INT32 sGridNo = gWorldItems[ iItemIndex ].sGridNo;
+	const INT8 bLevel = gWorldItems[ iItemIndex ].ubLevel;
+	OBJECTTYPE& object = gWorldItems[ iItemIndex ].object;
+	const INT8 bTrapDifficulty = object[0]->data.bTrap;
+
+	// As ContinuePastBoobyTrap, which asks with a box once the merc has warned.
+	if ( CalcTrapDetectLevel( pSoldier, FALSE ) < bTrapDifficulty )
+	{
+		SetOffBoobyTrap( GetItemPoolForIndex( sGridNo, iItemIndex, bLevel ) );
+		return( FALSE );
+	}
+
+	object.fFlags |= OBJECT_KNOWN_TO_BE_TRAPPED;
+	// Stock gives this as its box is answered, whatever the answer.
+	// WISDOM GAIN:	Detected a booby-trap
+	StatChange( pSoldier, WISDOMAMT, (UINT16) (3 * bTrapDifficulty), FALSE );
+	// EXPLOSIVES GAIN:	Detected a booby-trap
+	StatChange( pSoldier, EXPLODEAMT, (UINT16) (3 * bTrapDifficulty), FALSE );
+	TacticalCharacterDialogue( pSoldier, QUOTE_BOOBYTRAP_ITEM );
+	return( TRUE );
+}
+
+BOOLEAN AnswerTrapForPlayer( TacticalActor *pSoldier, INT32 iItemIndex, BOOLEAN fMine, UINT8 ubAnswer )
+{
+	if ( !gBoobyTrapCallbackContext.captureTactical(
+			GetJa2TacticalEntityId(*pSoldier),
+			iItemIndex, gWorldItems[ iItemIndex ].sGridNo,
+			gWorldItems[ iItemIndex ].ubLevel, fMine != FALSE ) )
+	{
+		return( FALSE );
+	}
+	gBoobyTrapCallbackContext.leftoverToGround = true;
+
+	if ( fMine )
+		ExtendedBoobyTrapMessageBoxCallBack( ubAnswer );
+	else
+		BoobyTrapMessageBoxCallBack( MSG_BOX_RETURN_YES );
+	return( TRUE );
 }
 
 void HandleTakeNewBombFromInventory(TacticalActor* pSoldier, OBJECTTYPE* pObj)
@@ -11601,4 +11790,94 @@ void TakePhoto(TacticalActor* pSoldier, INT32 sGridNo, INT8 bLevel )
 
 	// Play sound
 	PlayJA2SampleFromFile( "Sounds\\camera1.wav", RATE_11025, HIGHVOLUME, 1, MIDDLEPAN );
+}
+
+// Stock's renderer asks the world item of a pool whether it is in sight. These
+// pictures share one that is, and that says itself that it does not exist.
+static std::deque<ITEM_POOL> gStaticPresentationItemPools;
+static INT32 giStaticPresentationWorldItem = -1;
+
+BOOLEAN AddItemPictureForStaticPresentation( INT32 sGridNo, UINT8 ubLevel, UINT16 usItem, INT8 bRenderZHeightAboveLevel )
+{
+	if ( TileIsOutOfBounds( sGridNo ) || ubLevel > 1 || usItem == NOTHING || usItem >= gMAXITEMS_READ ||
+		!IsWorldPreparedForStaticPresentation() )
+	{
+		return( FALSE );
+	}
+	const UINT16 usGraphic = GetTileGraphicForItem( &( Item[ usItem ] ) );
+	if ( usGraphic >= giNumberOfTiles || gTileDatabase[ usGraphic ].pDBStructureRef != NULL )
+	{
+		return( FALSE );
+	}
+
+	if ( giStaticPresentationWorldItem < 0 )
+	{
+		UINT32 uiSlot = 0;
+		while ( uiSlot < gWorldItems.size() && gWorldItems[ uiSlot ].fExists )
+			++uiSlot;
+		if ( uiSlot == gWorldItems.size() )
+		{
+			gWorldItems.resize( uiSlot + 1 );
+			guiNumWorldItems = static_cast<UINT32>( gWorldItems.size() );
+		}
+		gWorldItems[ uiSlot ].bVisible = VISIBLE;
+		giStaticPresentationWorldItem = static_cast<INT32>( uiSlot );
+	}
+
+	ITEM_POOL *pHead = NULL;
+	( void )GetItemPool( sGridNo, &pHead, ubLevel );
+
+	gStaticPresentationItemPools.push_back( ITEM_POOL() );
+	ITEM_POOL &Pool = gStaticPresentationItemPools.back();
+	LEVELNODE *pNode = ubLevel == 0 ? AddStructToTailForStaticPresentation( sGridNo, usGraphic ) :
+		AddOnRoofToHead( sGridNo, usGraphic ) ? GetMapElement( sGridNo ).pOnRoofHead : NULL;
+	if ( pNode == NULL )
+	{
+		gStaticPresentationItemPools.pop_back();
+		return( FALSE );
+	}
+	Pool.iItemIndex = giStaticPresentationWorldItem;
+	Pool.bVisible = VISIBLE;
+	Pool.sGridNo = sGridNo;
+	Pool.ubLevel = ubLevel;
+	Pool.bRenderZHeightAboveLevel = bRenderZHeightAboveLevel;
+	Pool.pLevelNode = pNode;
+	pNode->uiFlags |= LEVELNODE_ITEM;
+
+	// The pile is drawn along the list of its pictures, and each picture knows its head.
+	if ( pHead == NULL )
+	{
+		pHead = &Pool;
+	}
+	else if ( ubLevel == 0 )
+	{
+		ITEM_POOL *pTail = pHead;
+		while ( pTail->pNext != NULL )
+			pTail = pTail->pNext;
+		pTail->pNext = &Pool;
+		Pool.pPrev = pTail;
+	}
+	else
+	{
+		Pool.pNext = pHead;
+		pHead->pPrev = &Pool;
+		pHead = &Pool;
+	}
+	for ( ITEM_POOL *pPool = pHead; pPool != NULL; pPool = pPool->pNext )
+	{
+		pPool->pLevelNode->pItemPool = pHead;
+	}
+	HandleItemObscuredFlag( sGridNo, ubLevel );
+
+	return( TRUE );
+}
+
+void RemoveItemPicturesForStaticPresentation( void )
+{
+	for ( ITEM_POOL &Pool : gStaticPresentationItemPools )
+	{
+		( void )RemoveLevelNodeForStaticPresentation( Pool.sGridNo, Pool.ubLevel == 0 ? 3 : 7, Pool.pLevelNode );
+	}
+	gStaticPresentationItemPools.clear();
+	giStaticPresentationWorldItem = -1;
 }
