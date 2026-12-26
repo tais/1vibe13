@@ -1900,6 +1900,12 @@ void MapTeam()
 	CHECK(pick.selectedSector().x == 4, "no level change while plotting");
 	pick.selectSector({0, 5, 0}, false);
 	CHECK(pick.selectedSector().x == 4, "no sector off the map");
+	pick.showLevel(3);
+	CHECK(pick.selectedSector().x == 4 && pick.selectedSector().y == 4 && pick.selectedSector().z == 3, "another level, the same sector");
+	pick.showLevel(4);
+	CHECK(pick.selectedSector().z == 3, "Delete goes no deeper than the map");
+	pick.showLevel(-1);
+	CHECK(pick.selectedSector().z == 0, "and Insert no higher than the surface");
 	pick.choose(0);
 	pick.sortBy(0, false, &team, names);
 	CHECK(pick.selectedRow() == 0 && pick.first() == 0, "the name button's first click keeps stock's A to Z");
@@ -2167,6 +2173,9 @@ void MapFilters()
 	filters.plotStartedFromList();
 	CHECK(filters.colour() == Colour::Normal && filters.on(Filter::Teams) && filters.mapClickMayPlot(),
 		"a plot from the team list turns airspace off");
+	(void)filters.press(Filter::Airspace);
+	filters.wentBelow();
+	CHECK(filters.colour() == Colour::Normal, "there is no airspace below the ground");
 	(void)filters.press(Filter::Items);
 	CHECK(!filters.mapClickMayPlot(), "with Items on a map click opens the sector's items");
 	filters.battleShown();

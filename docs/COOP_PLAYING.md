@@ -208,7 +208,8 @@ options, or just close the game.
   or whose merc it is, says where the equipment goes. Rehire keeps an A.I.M. merc and opens their contract again.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
-  screens and the game waits. The first answer counts, so talk it over first.
+  screens and the game waits. The first answer counts, so talk it over first. A question nobody has answered yet when the
+  server stops comes up again when the campaign goes on.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
@@ -277,6 +278,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
 | What you know of a sector | Right-click it |
+| The levels below the ground | The level box beside the map, or Insert and Delete. It shows where somebody has been |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 | Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
@@ -286,7 +288,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 - **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
   retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
-- **Map:** only the surface, and no list of the items lying in a sector.
+- **Map:** no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
   Daryl's proposal, and a line in the messages says so.

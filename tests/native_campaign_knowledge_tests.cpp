@@ -3,6 +3,7 @@
 // moves the landing zone of hired mercs, by the rules of stock's click.
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopMapDetails.h"
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "GameContext.h"
@@ -18,7 +19,9 @@
 #include "strategic.h"
 #include "strategicmap.h"
 #include "SoldierRepository.h"
+#include "Soldier Profile.h"
 #include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "TacticalEntityHost.h"
 #include "Overhead.h"
 #include <cstdio>
@@ -203,6 +206,53 @@ void Page()
 	CHECK(DecodeCoopBookPage(sent.data(), sent.size(), page) && page.bytes.empty(), "a campaign that cannot be read takes the page away");
 }
 
+// The lower sectors the team has been in and no other, the maps in use, and the day's money.
+void Details(TacticalActor& hired)
+{
+	UNDERGROUND_SECTORINFO mine{}, lair{}, secret{};
+	mine.ubSectorX = 13; mine.ubSectorY = 4; mine.ubSectorZ = 1; mine.fVisited = TRUE; mine.uiFlags = SF_USE_ALTERNATE_MAP;
+	mine.uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 70000;
+	lair.ubSectorX = 9; lair.ubSectorY = 10; lair.ubSectorZ = 1; lair.fVisited = TRUE; lair.ubNumCreatures = 4;
+	secret.ubSectorX = 4; secret.ubSectorY = 11; secret.ubSectorZ = 2; secret.ubNumCreatures = 9;
+	secret.uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 3;
+	secret.next = &mine; mine.next = &lair;
+	gpUndergroundSectorInfoHead = &secret;
+	const UINT32 kept = SectorInfo[D13].uiFlags;
+	SectorInfo[D13].uiFlags = SF_ALREADY_VISITED | SF_USE_ALTERNATE_MAP;
+	SectorInfo[D15].uiFlags = SF_USE_ALTERNATE_MAP;
+	CoopMapDetails details = CaptureDedicatedCoopMapDetails();
+	CHECK(details.below.size() == 2 && details.below[0].sector == D13 && details.below[0].level == 1 && details.below[0].otherMap &&
+		!details.below[0].creatures && details.below[0].items == UINT16_MAX && details.below[1].sector == SECTOR(9, 10) &&
+		details.below[1].creatures && !details.below[1].otherMap && !details.below[1].items && !details.at(2, SECTOR(4, 11)),
+		"the lower sectors the team has been in, in one order, and not a word about another");
+	CHECK(details.otherMap[D13] && !details.otherMap[D15], "which map a sector uses is told once somebody has been there");
+	CHECK(details.dailyExpenses == 0, "nobody hired costs nothing");
+
+	// Stock counts the pay over a list the map screen keeps, which nobody shows on a server.
+	hired.roster().active() = TRUE; hired.roster().team() = OUR_TEAM; hired.identity().profile() = 40;
+	hired.employment().mercenaryType() = MERC_TYPE__MERC; hired.assignment().current() = ON_DUTY; hired.vitals().health() = 80;
+	gMercProfiles[40].sSalary = 150;
+	gGameExternalOptions.ubIncludeContractsInExpenses = 1;
+	details = CaptureDedicatedCoopMapDetails();
+	CHECK(details.dailyExpenses == 150, "a merc's pay for the day is in the expenses");
+	hired.roster().active() = FALSE;
+	CHECK(CaptureDedicatedCoopMapDetails().dailyExpenses == 0, "and goes with the merc");
+
+	CoopBookView view;
+	CoopBookPublisher book;
+	WriteDedicatedCoopMapDetails(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapDetailsPage) == 0, "while the campaign may not be read there is no page");
+	view.strategic = true;
+	WriteDedicatedCoopMapDetails(view, book);
+	WriteDedicatedCoopMapDetails(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapDetailsPage) == 1, "one page, and nothing new is not sent again");
+	secret.fVisited = TRUE;
+	WriteDedicatedCoopMapDetails(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapDetailsPage) == 2, "a sector entered is a new page");
+	gpUndergroundSectorInfoHead = nullptr;
+	SectorInfo[D13].uiFlags = kept; SectorInfo[D15].uiFlags = 0;
+}
+
 CoopBookAnswer Order(const CoopBookView& view, std::vector<std::uint8_t> bytes)
 {
 	CoopBookOrder order;
@@ -263,6 +313,7 @@ int main()
 	EnemiesAndSectors();
 	TownsAndSites();
 	Page();
+	Details(*repository.resolve(1));
 	LandingZone(*repository.resolve(1));
 	CHECK(GetWorldTotalSeconds() == clock, "nobody touched the clock");
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); ResetJa2TacticalEntityDirectory();

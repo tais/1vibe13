@@ -1,4 +1,5 @@
 #include "CoopCampaignKnowledge.h"
+#include "CoopMapDetails.h"
 
 #include <cstdio>
 #include <memory>
@@ -176,9 +177,60 @@ void Landing()
 	CoopBookWriter none;
 	CHECK(!WriteCoopCampaignLandingMove({}, none) && none.size() == 0, "nor is an empty one");
 }
+
+bool SameDetails(const CoopMapDetails& left, const CoopMapDetails& right)
+{
+	CoopBookWriter one, other;
+	return WriteCoopMapDetails(left, one) && WriteCoopMapDetails(right, other) && one.bytes() == other.bytes();
+}
+
+// Page 1: the day's money, the sectors below the ground and the maps in use.
+void Details()
+{
+	CoopMapDetails details;
+	details.dailyIncome = 12500; details.dailyExpenses = -3;
+	details.otherMap[0] = details.otherMap[255] = true;
+	details.below = {{1, 9, false, false, 14}, {1, 28, true, true, 0xFFFF}, {3, 9, false, true, 0}};
+	CoopBookWriter page;
+	CHECK(WriteCoopMapDetails(details, page) && page.size() == 8 + 32 + 2 + 3 * 5, "a page as long as it has lower sectors");
+	const Bytes bytes = page.bytes();
+	CoopMapDetails read;
+	CHECK(ReadCoopMapDetails(bytes, read) && read.dailyIncome == 12500 && read.dailyExpenses == -3 && read.otherMap == details.otherMap &&
+		read.below.size() == 3 && SameDetails(read, details), "there and back, every field");
+	CHECK(read.at(1, 28) && read.at(1, 28)->otherMap && read.at(1, 28)->creatures && read.at(1, 28)->items == 0xFFFF && read.at(3, 9) &&
+		!read.at(2, 9) && !read.at(1, 10), "a sector is found by its level and place, and none nobody has been in");
+	for (std::size_t length = 0; length < bytes.size(); ++length)
+	{
+		CoopMapDetails kept;
+		kept.dailyIncome = 7;
+		CHECK(!ReadCoopMapDetails(Bytes(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(length)), kept) &&
+			kept.dailyIncome == 7 && kept.below.empty(), "a page cut short changes nothing");
+	}
+	Bytes hostile = bytes;
+	hostile.push_back(0);
+	CHECK(!ReadCoopMapDetails(hostile, read), "nor does one with something behind it");
+	// Every single wrong bit is refused, or another page with one form only.
+	hostile = bytes;
+	for (std::size_t at = 0; at < bytes.size(); ++at)
+		for (unsigned bit = 0; bit < 8; ++bit)
+		{
+			hostile[at] = static_cast<std::uint8_t>(bytes[at] ^ (1u << bit));
+			CoopMapDetails other;
+			CoopBookWriter again;
+			if (ReadCoopMapDetails(hostile, other)) CHECK(WriteCoopMapDetails(other, again) && again.bytes() == hostile, "a page has one form");
+			hostile[at] = bytes[at];
+		}
+	for (const std::vector<CoopUndergroundSector>& bad : {std::vector<CoopUndergroundSector>{{0, 9}}, {{4, 9}}, {{1, 9}, {1, 9}},
+		{{2, 9}, {1, 9}}, {{1, 9}, {1, 8}}})
+	{
+		details.below = bad;
+		CoopBookWriter none;
+		CHECK(!WriteCoopMapDetails(details, none) && none.size() == 0, "no such level, a sector told twice, or out of order");
+	}
+}
 }
 int main()
 {
-	Page(); Limits(); Hidden(); Landing();
+	Page(); Limits(); Hidden(); Landing(); Details();
 	return failures ? 1 : 0;
 }

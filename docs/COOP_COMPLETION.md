@@ -14393,8 +14393,7 @@ client saw it, and nobody could do anything with it.
 - An owner nearby reacts to the reach and to the disarm, as to any other pickup.
 - What does not fit into the merc's hands and pockets lies at their feet; stock puts it on the mouse.
 - Stock clears the settings of a detonator after every disarm. In a gun, a key or money the same bytes mean something else:
-  a gun forgot its kind of ammunition, a large sum lost a part. The co-op server clears them for explosives only. Single
-  player still has that fault.
+  a gun forgot its kind of ammunition, a large sum lost a part. They are cleared for explosives and tripwire only.
 - A pickup that is refused never says that a trap is the reason.
 - Reaching costs no points, a disarm costs stock's.
 
@@ -14402,8 +14401,8 @@ A flag goes with its danger: once a lever has switched the mine off, or when all
 remote control, the flag comes down and the tile is free again (`StepIsDangerousInGridNo`). In the palace basement such a
 flag stood in the only doorway to the queen.
 
-Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
-is armed or a tripwire.
+Not covered: a mine whose flag was taken away (it cannot be clicked again), and the box for something that is armed or a
+tripwire. Mines on roofs show their flag as well; stock itself never takes such a flag down again.
 
 Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed, disarmed or gone off, a mine
 disarmed and set off, full pockets, an owner, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the
@@ -14594,8 +14593,16 @@ mercs on the way about that move; it lands them where the zone is when they arri
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
 
-Left: weather, intel and disease on the map, the levels below the ground, the items' list, militia orders with a right
-click, and flying the helicopter.
+**Below the ground and the day's money.** Page 1 of the chapter `Country` (`Multiplayer/CoopMapDetails.h`,
+`DedicatedCoopMapDetails.cpp`) carries stock's projected income and expenses of the day, the maps in use where a sector has
+two, and the underground sectors the team has been in: their level, items and whether creatures are there. A level nobody
+has entered is not on the page. The client gives them to stock's own list (`TellStockWhatLiesBelow`), draws the lower levels
+as `DrawMap` does (`CoopClientMapLevels.cpp`: nothing of the surface, unvisited sectors dark) and has stock's level box with
+Insert and Delete. The panel under the map shows income and expenses, and the selected sector's name and small picture
+(`CoopClientMapDetails.cpp`). A route starts on the surface: from below the ground the client says stock's own words. Stock
+means to turn airspace off when somebody goes below the ground, but jumps back to the surface; the client turns it off.
+
+Left: weather, intel and disease on the map, the items' list, militia orders with a right click, and flying the helicopter.
 
 Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
 `native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
@@ -15017,3 +15024,26 @@ Not seen on the installed game yet: both windows were built and tested without i
 Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
 `--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
+
+## Small things found when the slices came together
+
+- **Weather.** The port's own frame shower had lost stock's rain, snow and sandstorm, also in single player. They lie over the
+  shown frame again (`sgp/FrameOverlay.h`), never in the frame buffer. A client draws them from the weather its server says,
+  and lightning lights the sector for the moment stock gives it.
+- **Lasting sounds.** The creatures' queen and burning ground sound as long as they last and from where they are; the server
+  names them on a page (`CoopLastingSounds`), since it has no sound of its own to ask.
+- **The overhead map** shows every item the team sees, in stock's colours, and names what the pointer is on.
+- **First aid and items** may be ordered while a merc waits for the next tile, as in stock.
+- **A refused order** says in plain words what was refused (`FullEngineCoopClientRefusalWords.h`).
+- **A pickup** ends with stock's words for a new find, and with a look for what is hidden on the same tile (`SpeakAboutPickup`).
+- **An escorted person** who gets up for an order walks upright all the way.
+- **A crate or a door whose other half finds no room** stays as it was. The server ended the game over it.
+- **A question** nobody has answered is in the save (section `QSTN`), and is asked again when the campaign goes on. An older
+  build refuses such a save.
+- **Names of sectors** follow what the team knows, not what the client's own tables start with (`TellStockWhatTheTeamKnows`).
+- **In stock itself:** two walks over lists of groups that never ended, a landing sector moved under the enemy's missiles,
+  `ANITILE_PARAMS` with leftovers in them, a read before the list of messages, and a disarmed gun, key or sum of money that lost
+  part of itself. These are repaired for single player too.
+
+Tests: `platform_legacy` (the overlay), `coop_atmosphere`, `ja2_headless` (snow, a door without room), `native_bullet_window` (a
+crate without room), `native_sector_label`, `authoritative_ground_pickup`, `native_coop_move_preflight`.

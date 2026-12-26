@@ -76,6 +76,14 @@ public:
 		return lines;
 	}
 
+	// The box of a sector below the ground: AddSectorToBox and AddItemsInSectorToBox.
+	static Lines below(const std::wstring& name, unsigned level, unsigned items, const Texts& texts)
+	{
+		if (!texts.complete()) return {};
+		return {{label(texts.sector[1]), name + L"-" + std::to_wstring(level)},
+			{label(texts.sector[2]), std::to_wstring(items)}};
+	}
+
 private:
 	static std::wstring label(const wchar_t* text) { return std::wstring(text) + L":"; }
 	static std::wstring percent(unsigned value) { return std::to_wstring(value) + L"%"; }

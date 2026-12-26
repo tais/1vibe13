@@ -455,8 +455,8 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	}
 	Centred(ClockBox(), clock, FONT_LTGREEN, FONT_MCOLOR_BLACK);
 
-	// The balance and its title. Income and expenses are not replicated, so
-	// their boxes stay empty.
+	// The balance and its title; the day's income and expenses are on another
+	// page (CoopClientMapDetails.cpp).
 	if (view.balanceTitle != nullptr)
 		Centred(Rect(UI_BOTTOM.Text.BalanceTitle), view.balanceTitle, TitleColour, FONT_BLACK);
 	if (view.balance != nullptr && view.balance[0] != L'\0')

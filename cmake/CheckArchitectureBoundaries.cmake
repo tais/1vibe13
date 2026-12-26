@@ -8258,7 +8258,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "MapTeam.enterMap(MapTeamTacticalSector,"
   "{gGameExternalOptions.ubDefaultArrivalSectorX, gGameExternalOptions.ubDefaultArrivalSectorY, 0},"
   "MapTeamPlotStarted(start.leader);"
-  "MapTeam.selectSector({sector.x, sector.y, 0}, false);"
+  "MapTeam.selectSector({sector.x, sector.y, before.z}, false);"
   "MapTeamOpen = MapTeamShown = false;"
   "MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,"
   "FullEngineCoopClientMayTravel(group) &&"
@@ -11941,10 +11941,11 @@ require_ordered_fragments(coop_strategic_map_source
   "const int left = x - StringPixLength(name, font) / 2;"
   "mprintf(static_cast<INT16>(left), static_cast<INT16>(y), L\"%s\", name);"
   "if (facts == nullptr || !facts->loyaltyShown || country.texts.loyalty == nullptr) continue;"
-  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;"
+  "Drawn.townLabels = surface && layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0;"
   "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&"
-  "if (layers.teams && groups != nullptr && groups->available && GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))"
-  "if (layers.teams && groups != nullptr && groups->available)")
+  "if (surface && layers.teams && groups != nullptr && groups->available &&"
+  "GetVideoObject(&moving, guiCHARBETWEENSECTORICONS))"
+  "if (surface && layers.teams && groups != nullptr && groups->available)")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_filters_screen_raw)
 strip_cxx_comments(coop_map_filters_screen_raw coop_map_filters_screen_source)
 require_ordered_fragments(coop_map_filters_screen_source
@@ -11960,7 +11961,8 @@ require_ordered_fragments(coop_map_filters_screen_source
   "if (!MapFilterEnabled(filter)) return;"
   "const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting()"
   "if (endedPlot) CancelMapPlot()"
-  "else if (MapFilters.on(FullEngineCoopClientMapFilter::Militia)) (void)OpenFullEngineCoopClientMilitiaBox(sector);"
+  "else if (MapFilters.on(FullEngineCoopClientMapFilter::Militia))"
+  "if (!before.z) (void)OpenFullEngineCoopClientMilitiaBox(sector);"
   "if (!MapPlot.plotting() && !MapFilters.mapClickMayPlot()) return;"
   "if (wasSelected && MapPlotEnabled(runtime, *campaign) && OpenFullEngineCoopClientMoveBox(sector,"
   "MapFilters.plotStartedOnMap();"
@@ -12035,7 +12037,7 @@ require_ordered_fragments(coop_squad_boxes_map_source
   "constexpr unsigned perLine = 6, rows = 5;"
   "if (position >= perLine * rows) return;"
   "BltVideoObject(FRAME_BUFFER, icons, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);"
-  "Boxes::count(*layers.team, 0, SquadBoxes);"
+  "Boxes::count(*layers.team, layers.level, SquadBoxes);"
   "const std::size_t count = Boxes::frames(SquadBoxes[x + Boxes::Stride * y], frames);"
   "DrawSquadBox(icons, frames[place], {x, y}, static_cast<unsigned>(place));")
 foreach(coop_squad_boxes_forbidden IN ITEMS "group.memberCount" "ShowTeamAndVehicles(" "ShowOnDutyTeam("
@@ -12151,8 +12153,9 @@ require_ordered_fragments(coop_strategic_map_source
   "RestoreClipRegionToFullScreen()"
   "else if (!LoadMilitiaSheet())"
   "else MilitiaSheet = true"
-  "Drawn.townLabels = layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0"
-  "if (layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available) DrawMilitia(*layers.campaignMap)"
+  "Drawn.townLabels = surface && layers.towns ? DrawTowns(layers.townNames, layers.townNameCount, layers.country, Drawn.loyaltyLabels) : 0"
+  "if (surface && layers.militia && layers.campaignMap != nullptr && layers.campaignMap->available)"
+  "DrawMilitia(*layers.campaignMap)"
   "if (layers.teams && layers.team != nullptr && layers.team->available && GetVideoObject(&icons, guiCHARICONS) &&")
 extract_bounded_slice(coop_strategic_map_source "bool LoadMap()" "void SetMapScreenRect() noexcept"
   coop_campaign_map_load_slice "Cannot bound the client map's picture loads")
@@ -12452,7 +12455,7 @@ require_ordered_fragments(coop_strategic_map_source
   "DrawMapPicture();"
   "DrawFullEngineCoopClientMapShades(layers.country)"
   "DrawFullEngineCoopClientMapSites(layers.country)"
-  "Drawn.townLabels = layers.towns ?"
+  "Drawn.townLabels = surface && layers.towns ?"
   "DrawFullEngineCoopClientMapLanding(layers.country)"
   "DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces)"
   "DrawFullEngineCoopClientMapHelicopters(layers.country)")
@@ -12487,6 +12490,41 @@ require_ordered_fragments(coop_country_client_page_source
   "What the team knows must reach stock's place names with every page the client reads"
   "if (CoopSession::ReadCoopCampaignKnowledge(page->bytes, Country))"
   "TellStockWhatTheTeamKnows(Country)")
+# The map below the ground, and the day's money: page 1 of the same chapter. Only the
+# server knows the lower sectors, and it tells of those the team has been in and no other;
+# the client draws them in DrawMap's order with nothing of the surface over them.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapDetails.cpp" coop_map_details_server_source)
+require_ordered_fragments(coop_map_details_server_source
+  "The map's page of the lower sectors must keep an unvisited one to itself, and count the pay over the real team"
+  "KeepDedicatedCoopCharactersList();"
+  "details.dailyIncome = GetProjectedTotalDailyIncome();"
+  "details.dailyExpenses = GetProjectedExpenses();"
+  "if (!below->fVisited ||"
+  "details.below.push_back(sector);"
+  "if (!view.strategic && !view.tactical) return;")
+require_ordered_fragments(coop_country_book_source
+  "The shared book must carry the lower sectors beside the country"
+  "{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry}"
+  "{CoopSession::CoopBookChapter::Country, 500, WriteDedicatedCoopMapDetails}")
+require_ordered_fragments(coop_strategic_map_source
+  "The client map must show a level below the ground as stock does, and nothing of the surface on it"
+  "const bool surface = layers.level == 0;"
+  "else DrawCoopClientMapLevel(layers.level, layers.below);"
+  "if (surface) DrawFullEngineCoopClientMapSites(layers.country);"
+  "if (surface) DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces);"
+  "if (layers.country.items) DrawCoopClientMapLevelItems(layers.level, layers.below);"
+  "DrawCoopClientMapLevelName(layers.level, layers.levelName);"
+  "if (surface) DrawFullEngineCoopClientMapHelicopters(layers.country);")
+require_ordered_fragments(coop_map_filters_screen_source
+  "The Screen must work stock's level box and keys, and draw the day's money and the selected sector under the map"
+  "if (!MapShown || MapBattleShown) return"
+  "if (MapPlot.plotting()) CancelMapPlot()"
+  "MapTeam.showLevel(level)"
+  "if (before.z)"
+  "RenderCoopClientMapBottom({chosen.x, chosen.y, chosen.z, zMarksMapScreenText[2], New113HAMMessage[20], &FormatMoney})"
+  "RenderCoopClientMapLevelBox(chosen.z, zMarksMapScreenText[0], gusMouseXPos, gusMouseYPos)"
+  "if (MapPanelShown && !CampaignHireInput.open() && HandleMapLevelClick(event)) continue"
+  "(event.usParam == INSERT || event.usParam == DEL)")
 foreach(coop_country_define IN ITEMS "SMALL_RED_BOX[ \t]+6" "SMALL_RED_10X_BOX[ \t]+15" "SMALL_QUESTION_MARK[ \t]+8")
   string(REGEX MATCH "#define[ \t]+${coop_country_define}[^0-9]" coop_country_match "${coop_squad_boxes_stock_source}")
   if(coop_country_match STREQUAL "")
@@ -32473,8 +32511,9 @@ if(NOT runtime_campaign_ground_gun_comment_call_count EQUAL 1 OR
     "Each tactical gun-comment boundary must retain exactly one legacy call")
 endif()
 
+# The merc's words after a pickup, stock's own and the co-op server's.
 string(FIND "${runtime_campaign_ground_gun_comment_contents}"
-  "void SoldierGetItemFromWorld(" runtime_campaign_ground_comment_start)
+  "void SpeakAboutPickup(" runtime_campaign_ground_comment_start)
 string(FIND "${runtime_campaign_ground_gun_comment_contents}"
   "void HandleSoldierPickupItem(" runtime_campaign_ground_comment_end)
 if(runtime_campaign_ground_comment_start EQUAL -1 OR

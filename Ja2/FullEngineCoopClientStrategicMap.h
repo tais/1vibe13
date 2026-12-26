@@ -7,6 +7,7 @@
 
 #include <Multiplayer/CoopCampaignTeam.h>
 #include <Multiplayer/CoopCampaignMap.h>
+#include <Multiplayer/CoopMapDetails.h>
 
 #include <array>
 #include <cstddef>
@@ -51,6 +52,12 @@ struct FullEngineCoopClientMapLayers
 	const CoopSession::CoopRoutesOnMap* routes = nullptr;
 	// A sector whose squad boxes are left out, as stock does under its retreat arrows.
 	FullEngineCoopClientMapPlot::Sector emptied;
+	// The level shown, 0 for the surface, what the team knows below it (null: nothing) and
+	// stock's word for the levels. Below the ground stock draws the level's own picture, the
+	// mines' borders, the squads and items there, and nothing of the surface.
+	std::uint8_t level = 0;
+	const CoopSession::CoopMapDetails* below = nullptr;
+	const wchar_t* levelName = nullptr;
 };
 // `selected` is the team list's selected sector (S2a), drawn as stock's yellow
 // box with its labels lit, none while a route is plotted; `selectedYellow`
@@ -71,6 +78,7 @@ enum class FullEngineCoopClientMapNoteEnd : std::uint8_t { None, Input, Timeout,
 struct FullEngineCoopClientMapDrawn
 {
 	std::uint64_t frames = 0;   // frames the map was drawn
+	std::uint8_t level = 0;     // the level it showed
 	FullEngineCoopClientMapRoute plotRoute;
 	// The plot's route came from the server's travel preview (map E1), not the client's estimate.
 	bool plotRouteFromServer = false;

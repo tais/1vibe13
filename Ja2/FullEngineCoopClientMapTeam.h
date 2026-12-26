@@ -191,6 +191,13 @@ public:
 		if (sector.z >= 10) sector.z = static_cast<std::uint8_t>(sector.z - 10);
 		sector_ = sector;
 	}
+	// JumpToLevel: the selected sector on another level, no further than the map has any.
+	// The Screen first ends a route being plotted, as stock does.
+	void showLevel(std::int32_t level) noexcept
+	{
+		constexpr std::int32_t deepest = 3;   // MAX_DEPTH_OF_MAP
+		if (sector_.valid()) sector_.z = static_cast<std::uint8_t>(level < 0 ? 0 : level > deepest ? deepest : level);
+	}
 	// The map opening with no sector selected: stock's default arrival sector.
 	void defaultSector(Sector sector) noexcept
 	{

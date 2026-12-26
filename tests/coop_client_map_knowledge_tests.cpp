@@ -173,6 +173,9 @@ void InformationBox()
 	lines = Box::build(*record, nullptr, 9, false, place, words.texts);
 	CHECK(Value(lines, L"s7") == L"80 / 0", "a SAM site's condition");
 	CHECK(Box::build(*record, nullptr, 256, false, place, words.texts).empty(), "no box off the map");
+	lines = Box::below(L"D13", 2, 17, words.texts);
+	CHECK(lines.size() == 2 && lines[0].label == L"s1:" && lines[0].value == L"D13-2" && Value(lines, L"s2:") == L"17",
+		"below the ground: the sector with its level, and its items");
 }
 
 void LandingZone()

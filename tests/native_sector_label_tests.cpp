@@ -8,10 +8,13 @@
 #include "Ja2/CoopClientPlaceNames.h"
 #include "Ja2/FullEngineCoopClientPresentationInventory.h"
 #include "MemMan.h"
+#include "Queen Command.h"
+#include "Tactical Save.h"
 #include "WordWrap.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <iterator>
 #include <memory>
@@ -161,6 +164,33 @@ void CheckNamesOfTheRecord()
         for (auto& name : gzSectorNames[sector]) name[0] = L'\0';
 }
 
+// What the map asks stock about a sector below the ground, and the file of its picture.
+void CheckWhatLiesBelow()
+{
+    const auto check = [](bool condition, const char* message) {
+        if (!condition) { ++failures; std::printf("FAIL: %s\n", message); }
+    };
+    const auto file = [](INT16 x, INT16 y, INT8 z, const char* expected) {
+        CHAR8 name[64] = {};
+        GetMapFileName(x, y, z, name, sizeof(name), FALSE, TRUE);
+        return std::strcmp(name, expected) == 0;
+    };
+    CoopSession::CoopMapDetails details;
+    details.otherMap[SECTOR(13, 4)] = true;
+    details.below = {{1, static_cast<std::uint8_t>(SECTOR(10, 1)), true, false, 6}, {2, static_cast<std::uint8_t>(SECTOR(9, 10)), false, true, 0}};
+    TellStockWhatLiesBelow(details);
+    const UNDERGROUND_SECTORINFO* const cellar = FindUnderGroundSector(10, 1, 1);
+    const UNDERGROUND_SECTORINFO* const lair = FindUnderGroundSector(9, 10, 2);
+    check(cellar && cellar->fVisited && !cellar->ubNumCreatures && lair && lair->fVisited && lair->ubNumCreatures &&
+        !FindUnderGroundSector(9, 10, 1), "stock knows the lower sectors the server told of, and no other");
+    check(GetSectorFlagStatus(10, 1, 1, SF_ALREADY_VISITED) && !GetSectorFlagStatus(9, 10, 1, SF_ALREADY_VISITED) &&
+        GetNumberOfVisibleWorldItemsFromSectorStructureForSector(10, 1, 1) == 6, "where the team has been, and what lies there");
+    check(file(13, 4, 0, "D13_a.DAT") && file(12, 4, 0, "D12.DAT") && file(10, 1, 1, "A10_b1_a.DAT") && file(9, 10, 2, "J9_b2.DAT"),
+        "a picture of the map the campaign uses there");
+    TellStockWhatLiesBelow({});
+    check(!FindUnderGroundSector(10, 1, 1) && file(13, 4, 0, "D13.DAT"), "and another campaign's page starts over");
+}
+
 void CheckOptionalFontLookup()
 {
     const auto check = [](bool condition, const char* message) {
@@ -204,6 +234,7 @@ void CheckOptionalFontLookup()
 int main()
 {
     CheckNamesOfTheRecord();
+    CheckWhatLiesBelow();
     CheckOptionalFontLookup();
     // The native talking-face overlay uses this exact 50-character capacity.
     for (auto& name : gzSectorNames[SECTOR(13, 9)])
