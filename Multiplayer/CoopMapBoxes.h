@@ -173,14 +173,26 @@ inline bool ReadCoopMapUpdateBox(const std::vector<std::uint8_t>& bytes, CoopMap
 
 // Stock's question about a leaving merc's gear, in its own words: OK alone when there is
 // nothing to choose, else a button for the sector they are in and one for the drop-off.
+// An AIM merc who might stay after all has stock's Rehire button beside them.
 struct CoopMapGearQuestion
 {
 	std::uint32_t question = 0;
 	TacticalEntityId merc{};
 	std::wstring text, here, dropOff;
+	bool rehire = false;
 	bool choice() const noexcept { return !dropOff.empty(); }
 };
 inline constexpr std::size_t MaximumCoopMapGearButton = 20;
+
+// The answer names the place on the pressed button (nothing on OK and Rehire): the merc may
+// have walked on, or the army may hold the airfield, since the button was drawn.
+enum class CoopMapGearChoice : std::uint8_t { Here = 0, DropOff = 1, Rehire = 2 };
+struct CoopMapGearAnswer
+{
+	std::uint32_t question = 0;
+	CoopMapGearChoice choice = CoopMapGearChoice::Here;
+	std::wstring place;
+};
 
 inline void WriteCoopMapMerc(CoopBookWriter& page, const TacticalEntityId& merc)
 {
@@ -202,6 +214,7 @@ inline void WriteCoopMapGearQuestion(CoopBookWriter& page, const CoopMapGearQues
 	page.text(gear.text.c_str(), MaximumCoopMapNoticeText);
 	page.text(gear.here.c_str(), MaximumCoopMapGearButton);
 	page.text(gear.dropOff.c_str(), MaximumCoopMapGearButton);
+	page.flag(gear.rehire);
 }
 inline bool ReadCoopMapGearQuestion(const std::vector<std::uint8_t>& bytes, CoopMapGearQuestion& output)
 {
@@ -212,9 +225,31 @@ inline bool ReadCoopMapGearQuestion(const std::vector<std::uint8_t>& bytes, Coop
 	gear.text = read.text(MaximumCoopMapNoticeText);
 	gear.here = read.text(MaximumCoopMapGearButton);
 	gear.dropOff = read.text(MaximumCoopMapGearButton);
+	gear.rehire = read.flag();
 	if (!read.done() || !gear.question || !gear.merc.valid() || gear.text.empty() || gear.here.empty() != gear.dropOff.empty())
 		return false;
 	output = std::move(gear);
+	return true;
+}
+
+inline void WriteCoopMapGearAnswer(CoopBookWriter& order, const CoopMapGearAnswer& answer)
+{
+	order.u32(answer.question);
+	order.u8(static_cast<std::uint8_t>(answer.choice));
+	order.text(answer.place.c_str(), MaximumCoopMapGearButton);
+}
+inline bool ReadCoopMapGearAnswer(const std::vector<std::uint8_t>& bytes, CoopMapGearAnswer& output)
+{
+	CoopBookReader read(bytes);
+	CoopMapGearAnswer answer;
+	answer.question = read.u32();
+	const std::uint8_t choice = read.u8();
+	answer.place = read.text(MaximumCoopMapGearButton);
+	answer.choice = static_cast<CoopMapGearChoice>(choice);
+	if (!read.done() || !answer.question || choice > static_cast<std::uint8_t>(CoopMapGearChoice::Rehire) ||
+		(answer.choice == CoopMapGearChoice::DropOff && answer.place.empty()) ||
+		(answer.choice == CoopMapGearChoice::Rehire && !answer.place.empty())) return false;
+	output = std::move(answer);
 	return true;
 }
 
