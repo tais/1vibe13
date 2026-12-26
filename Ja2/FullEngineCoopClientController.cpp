@@ -2036,12 +2036,21 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem(
 bool FullEngineCoopClientController::itemsAtFeet(
 	const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept
 {
-	if (!actionsEnabled(view) || transferringInventory() || pickingUpInventory() ||
-		(inventoryOpen_ && inventorySourceSlot_ != 0xffff)) return false;
+	return actionsEnabled(view) && !transferringInventory() && !pickingUpInventory() &&
+		(!inventoryOpen_ || inventorySourceSlot_ == 0xffff) && pileInReach(view, grid);
+}
+
+bool FullEngineCoopClientController::pileInReach(
+	const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept
+{
+	if (!ready(view) || view.resynchronizing) return false;
 	const TacticalActorSnapshot* const actor = view.snapshot->find(selectedActor_);
 	const auto* inventory = view.inventoryFor(selectedActor_);
-	if (actor == nullptr || inventory == nullptr || grid < 0 || inventory->groundGrid != actor->grid ||
-		inventory->groundLevel != actor->level) return false;
+	if (actor == nullptr || !actor->active || !actor->inSector || actor->life <= 0 || inventory == nullptr || grid < 0 ||
+		inventory->groundGrid != actor->grid || inventory->groundLevel != actor->level) return false;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	if (turn.turnBased && turn.inCombat && (turn.interruptPhase == TacticalInterruptPhase::Active
+		? !actor->interruptActionEligible : turn.activeTeam != actor->team)) return false;
 	return std::any_of(inventory->groundItems.begin(), inventory->groundItems.end(),
 		[&](const auto& entry) { return GroundItemGrid(view, *inventory, entry) == grid; });
 }
@@ -2172,7 +2181,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::answerMine(
 std::size_t FullEngineCoopClientController::pileAt(const FullEngineCoopClientControllerView& view, std::int32_t grid,
 	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems>& entries) const noexcept
 {
-	if (!itemsAtFeet(view, grid)) return 0;
+	if (!pileInReach(view, grid)) return 0;
 	const auto* inventory = view.inventoryFor(selectedActor_);
 	std::size_t count = 0;
 	for (std::size_t index = 0; index < inventory->groundItems.size() && index < entries.size(); ++index)
@@ -2187,6 +2196,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::pickUpPile(
 {
 	static_assert(CoopSession::MaximumCoopGroundItems <= 64, "a choice has one bit for every ground item");
 	synchronize(view);
+	if (!itemsAtFeet(view, grid)) return {};
 	std::array<std::uint8_t, CoopSession::MaximumCoopGroundItems> entries{};
 	const std::size_t count = pileAt(view, grid, entries);
 	std::uint64_t there = 0;
