@@ -1,7 +1,6 @@
 // Bobby Ray in a co-op campaign, on stock's own shop, post and ledger: two players buy from
 // one shelf, an order is paid once, and a parcel arrives while nobody is there.
 #include "types.h"
-#include "BobbyR.h"
 #include "BobbyRGuns.h"
 #include "BobbyRMailOrder.h"
 #include "BobbyRShipments.h"
@@ -131,10 +130,10 @@ struct Fixture
 			Item[i].ubPerPocket = 1;
 		}
 	}
+	// Without the callback of the laptop's start-up, as on a server that goes on with a campaign.
 	void post()
 	{
 		gPostalService.Clear(false);
-		GameInitBobbyR();
 		std::wstring place = L"Drassen", abroad = L"Austin", capital = L"Meduna", speed = L"fast";
 		drassen = gPostalService.AddDestination(1, 13, 2, 0, Crate, place.data());
 		austin = gPostalService.AddDestination(2, 0, 0, 0, 0, abroad.data());
@@ -343,6 +342,25 @@ void NobodyIsThere(Fixture& fixture)
 	CHECK(Lying(Crate, Rope) == 4 && Mails() == 2, "lies with the first one");
 }
 
+// The numbers of parcels that arrived are used again.
+void Restart(Fixture& fixture)
+{
+	fixture.campaign();
+	const CoopBobbyRayOrder cart = fixture.cart(Rope, 1, Money);
+	CHECK(Buy(cart).outcome == CoopBookOutcome::Applied && Buy(cart).outcome == CoopBookOutcome::Applied, "two orders");
+	const UINT16 first = gPostalService.LookupShipmentList().front().usID, second = gPostalService.LookupShipmentList().back().usID;
+	CHECK(gPostalService.DeliverShipment(first), "one parcel arrives");
+	CHECK(Buy(cart).outcome == CoopBookOutcome::Applied && gPostalService.LookupShipmentList().back().usID == first,
+		"another one gets its number");
+	// The same records are in a saved campaign.
+	Bytes records;
+	CHECK(CaptureCoopCampaignSection(CoopCampaignSection::Shipments, records), "the campaign is saved");
+	gPostalService.Clear(true);
+	CHECK(LoadCoopCampaignSection(CoopCampaignSection::Shipments, records) && Parcels() == 2, "and goes on");
+	CHECK(gPostalService.DeliverShipment(second) && gPostalService.DeliverShipment(first) && !Parcels() &&
+		Lying(Crate, Rope) == 3 && Mails() == 3, "every parcel arrives");
+}
+
 void Pablo(Fixture& fixture)
 {
 	fixture.campaign();
@@ -522,6 +540,7 @@ int main()
 	TheLastOne(fixture);
 	Refusals(fixture);
 	NobodyIsThere(fixture);
+	Restart(fixture);
 	Pablo(fixture);
 	LostParcels(fixture);
 	Pages(fixture);

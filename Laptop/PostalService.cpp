@@ -55,7 +55,6 @@ using namespace std;
 
 extern StrategicMapElement StrategicMap[];
 
-extern INT16 gusCurShipmentDestinationID;
 
 namespace
 {
@@ -573,6 +572,9 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 		{
 		
 			StopTimeCompression();
+			// The mail names the place. Not from BobbyRDeliveryCallback: a server that goes on
+			// with a saved campaign never started the laptop, which registers it.
+			const INT16 sDestinationID = static_cast<INT16>(shs.pDestination->usID);
 			const CampaignLaptopCommunicationsPolicy communicationsPolicy(
 				GetGameContext().capabilities());
 			if (shs.sSenderID == BOBBYR_SENDER_ID &&
@@ -585,20 +587,20 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 					if (!gEmails.empty())
 					{
 						AddEmailFromXML(XML_BR_SHIPMENTARRIVAL,
-							GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+							GetWorldTotalMin(), -1, sDestinationID,
 							false, -1, -1, record.offset, -1, -1, -1);
 					}
 					else
 					{
 						AddBobbyREmailJA2(record.offset, record.length, BOBBY_R,
-							GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+							GetWorldTotalMin(), -1, sDestinationID,
 							TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT);
 					}
 				}
 				else
 				{
 					AddEmail(record.offset, record.length, BOBBY_R,
-						GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+						GetWorldTotalMin(), -1, sDestinationID,
 						TYPE_EMAIL_EMAIL_EDT, XML_BR_SHIPMENTARRIVAL);
 				}
 			}
@@ -607,7 +609,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 			{
 				const auto record = communicationsPolicy.johnKulbaShipmentRecord();
 				AddEmail(record.offset, record.length, JOHN_KULBA,
-					GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+					GetWorldTotalMin(), -1, sDestinationID,
 					TYPE_EMAIL_EMAIL_EDT, XML_JOHNKULBA_SENTGUNS);
 			}
 		}
@@ -883,7 +885,9 @@ BOOLEAN CPostalService::LoadShipmentListFromSaveGameFile(HWFILE hFile)
 		shs.usID			= sfs.usID;
 		shs.uiOrderDate		= sfs.uiOrderDate;
 				
-		loadedShipmentIDs.resize(sfs.usID + 1, FALSE);
+		// A later parcel may have a lower number, which an earlier one gave back.
+		if (loadedShipmentIDs.size() <= sfs.usID)
+			loadedShipmentIDs.resize(sfs.usID + 1, FALSE);
 		loadedShipmentIDs[sfs.usID] = TRUE;
 
 		for (UINT32 j = 0; j < sfs.uiNumberOfPackages; ++j)

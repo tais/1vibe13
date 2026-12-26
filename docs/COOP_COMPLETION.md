@@ -14369,6 +14369,8 @@ server reads again right after every order and every second on the map.
   arrived, in single player too; it stays there now, as in stock 1.13. The question before such an order is asked on a client
   as well: a new game gives "abroad" to the enemy, which only the server knew.
 - *Pablo takes what is in the parcel.* While nobody was in Drassen, he put some other thing aside in its place.
+- After a restart of the server the mail about a parcel had no place in it. And if a parcel had arrived before, one that
+  was still under way could stop the server when it came: the saved numbers were read only up to the last one.
 - The stamp of an accepted order stays when the page is drawn again, and the site's signs work when the shop opens while a
   player stands before it.
 Tests: `native_coop_bobby_ray` (the last item for two players, one entry in the finances per order, refusals, an arrival with
