@@ -707,6 +707,28 @@ void MercPanel(INT32 grid)
 	View.heldSlot = 65535;
 	CHECK(Frame() && Shows(gSMInvRegion[HANDPOS], GunColour), "and back");
 
+	// One of two kits: the other still lies in the pocket.
+	View.holder = Id(0);
+	View.heldSlot = SMALLPOCK1POS;
+	View.heldCount = 1;
+	const OBJECTTYPE& kits = GetJa2SoldierRepository().resolve(0)->inventory()[SMALLPOCK1POS];
+	CHECK(Frame() && Shows(gSMInvRegion[SMALLPOCK1POS], KitColour) && kits.ubNumberOfObjects == 2 && !gpItemPointer,
+		"what is left of a stack is still shown, and the merc has them all");
+	View.heldCount = 2;
+	CHECK(Frame() && kits.ubNumberOfObjects == 2 && !gpItemPointer && CoopClientMercPanelInReach(), "and all of them in the hand");
+	// The panel of another merc behind the cursor.
+	View.merc = Id(1);
+	CHECK(Frame() && CoopClientMercPanelShown() && CoopClientMercPanelInReach() && !gpItemPointer, "the one beside takes it");
+	GetJa2SoldierRepository().resolve(1)->position().gridNo() = grid + 25;
+	++View.revision;
+	CHECK(Frame() && CoopClientMercPanelShown() && !CoopClientMercPanelInReach() && !gpItemPointer, "one far away does not");
+	GetJa2SoldierRepository().resolve(1)->position().gridNo() = grid + 1;
+	++View.revision;
+	View.holder = {};
+	View.heldSlot = 65535;
+	View.heldCount = 0;
+	CHECK(Frame() && CoopClientMercPanelInReach(), "with nothing held nobody is too far away");
+
 	View.merc = Id(1);
 	CHECK(Frame() && CoopClientMercPanelShown() && CoopClientStockPanelMercPoint(Id(1), x, y) && !CoopClientStockPanelMercPoint(Id(0), x, y) &&
 		Works(Action::NextMerc, Id(1)), "the next merc in the same panel");

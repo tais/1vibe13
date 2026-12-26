@@ -2678,6 +2678,15 @@ void TestAnyItemHangsOnTheCursorWhileItLiesThere()
 	++fixture.first.inventoryRevision;
 	controller.synchronize(view);
 	CHECK(controller.transferringInventory() && controller.inventorySourceSlot() == 14, "news about either does not close it");
+	// A teammate's shot stops the orders for a moment, and the enemy's turn ends all.
+	const TacticalWorldSnapshot before = fixture.snapshot;
+	fixture.snapshot = Snapshot(true, 0, {}, 11, true);
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.transferringInventory() && controller.inventorySourceSlot() == 14 && !controller.actionsEnabled(view),
+		"a shot of somebody else does not take it off the cursor");
+	fixture.snapshot = before;
+	view = fixture.view();
 	CHECK(controller.cycleInventoryPanel(view) && !controller.transferringInventory() && controller.inventorySourceSlot() == 14 &&
 		(controller.inventoryDisplayActor() == TacticalEntityId{1, 1}), "Space goes round to the holder again");
 	CHECK(controller.selectInventoryRecipient(view, {2,1}), "once more to the other");
@@ -2690,6 +2699,17 @@ void TestAnyItemHangsOnTheCursorWhileItLiesThere()
 	fixture.first.slots[14].count = 1;
 	controller.synchronize(view);
 	CHECK(controller.inventorySourceSlot() == 65535 && controller.inventoryShown(), "what changed is not on the cursor any more");
+	CHECK(controller.holdItem(view, 14, 1), "what is left of it");
+	fixture.snapshot = Snapshot(true, 0, {}, 11, true);
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 14 && !controller.heldItemOrdinary(view) && !controller.useHeldItem(view),
+		"held on during a shot, and no order goes with it");
+	fixture.snapshot = Snapshot(true, 1);
+	view = fixture.view();
+	controller.synchronize(view);
+	CHECK(controller.inventorySourceSlot() == 65535, "with the turn it goes back into its pocket");
+	fixture.snapshot = before;
 	const auto pending = fixture.view(77);
 	CHECK(!controller.holdItem(pending, 14, 1), "nothing is lifted while an order is under way");
 }

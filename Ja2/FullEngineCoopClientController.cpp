@@ -195,7 +195,7 @@ void FullEngineCoopClientController::synchronize(
 			inventoryBaselineId_ != inventory->baselineId) closeInventory();
 		else
 		{
-			if (!actionsEnabled(view) || inventorySourceRevision_ != inventory->inventoryRevision)
+			if (!mayHold(view) || inventorySourceRevision_ != inventory->inventoryRevision)
 			{
 				inventorySourceSlot_ = 0xffff;
 				inventorySourceRevision_ = 0;
@@ -1867,12 +1867,25 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventorySwap(
 	return result;
 }
 
+// A teammate's shot stops every order for a moment, and nobody lets go of what is on
+// stock's cursor for that.
+bool FullEngineCoopClientController::mayHold(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (actionsEnabled(view)) return true;
+	const TacticalActorSnapshot* const actor = inventoryHeldStays_ && ready(view) && !view.resynchronizing &&
+		view.outstandingCommandId == 0 ? view.snapshot->find(selectedActor_) : nullptr;
+	if (actor == nullptr || !actor->active || !actor->inSector || actor->life <= 0) return false;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	return turn.commandsBlocked && turn.interruptPhase == TacticalInterruptPhase::None &&
+		(!turn.turnBased || !turn.inCombat || turn.activeTeam == actor->team);
+}
+
 // What hangs on the cursor lies in its slot still, whatever it is.
 bool FullEngineCoopClientController::heldSourceCurrent(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
 	const auto* source = view.inventoryFor(selectedActor_);
-	return inventoryOpen_ && !pickingUpInventory() && inventoryActor_ == selectedActor_ && actionsEnabled(view) && source &&
+	return inventoryOpen_ && !pickingUpInventory() && inventoryActor_ == selectedActor_ && mayHold(view) && source &&
 		inventoryWorldEpoch_ == view.snapshot->epoch() &&
 		inventorySessionEpoch_ == source->sessionEpoch && inventoryBaselineId_ == source->baselineId &&
 		inventorySourceRevision_ == source->inventoryRevision && inventorySourceSlot_ < source->slots.size() &&
@@ -1882,7 +1895,7 @@ bool FullEngineCoopClientController::heldSourceCurrent(
 bool FullEngineCoopClientController::inventorySourceCurrent(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
-	return heldSourceCurrent(view) && SupportedInventorySwapSlot(inventorySourceSlot_) &&
+	return actionsEnabled(view) && heldSourceCurrent(view) && SupportedInventorySwapSlot(inventorySourceSlot_) &&
 		view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_].support ==
 			CoopSession::CoopInventorySlotSupport::OrdinarySwappable;
 }

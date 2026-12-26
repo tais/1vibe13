@@ -548,6 +548,7 @@ private:
 	// stack, which the orders for whole slots move.
 	CoopSession::HeldStackPart heldPart(const CoopSession::CoopInventorySlotSummary& source) const noexcept;
 	void letGoOfInventorySource() noexcept;
+	bool mayHold(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool heldSourceCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
 	void keepHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
 	bool inventoryRecipientCandidate(const FullEngineCoopClientControllerView& view,
