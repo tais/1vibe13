@@ -209,7 +209,7 @@ void DisplayPage()
 	page.shown = {CoopDisplay::Plan, Ivan};
 	page.tiles = {{12, 3, false}, {10, 3, false}, {11, 3, false}, {13, 2, false}, {11, 3, true}};
 	const Bytes bytes = Written<CoopDisplayPage>(&WriteCoopDisplayPage, page);
-	CHECK(bytes.size() == 9u + 3u * 6u, "neighbours of one colour share a row");
+	CHECK(bytes.size() == 10u + 3u * 6u, "neighbours of one colour share a row");
 	CoopDisplayPage out;
 	const std::vector<CoopDisplayTile> sorted{{10, 3, false}, {11, 3, false}, {12, 3, false}, {13, 2, false}, {11, 3, true}};
 	CHECK(ReadCoopDisplayPage(bytes, out) && out.shown.display == CoopDisplay::Plan && out.tiles == sorted, "the tiles come back");

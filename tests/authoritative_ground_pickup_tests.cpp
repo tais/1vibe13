@@ -1857,11 +1857,20 @@ int main(int argc, char** argv)
 			CHECK(ready(1) == Answer::TooFewPoints, "one point short of the walk and the loading is too few");
 			actor.actionPoints().current() = static_cast<INT16>(points);
 			CHECK(ready(1) == Answer::Walk, "and exactly enough is enough");
+			// Its body, without which its own tile is free to stand on.
+			STRUCTURE robotBody{};
+			robotBody.pDBStructureRef = &shapeRef;
+			robotBody.fFlags = STRUCTURE_PERSON | STRUCTURE_BASE_TILE;
+			robotBody.usStructureID = competitor.identity().id();
+			robotBody.sGridNo = post;
+			GetMapElement(post).pStructureHead = GetMapElement(post).pStructureTail = &robotBody;
+			CHECK(ready(1) == Answer::Walk && walk.destinationGrid == post - 1, "nor does anybody stand on it");
 			for (const UINT8 side : Sides)
 				gubWorldMovementCosts[NewGridNo(post, DirectionInc(side))][side][FIRST_LEVEL] = TRAVELCOST_WALL;
 			CHECK(ready(1) == Answer::NoPath, "nobody gets to a robot walled in on every side");
 			for (const UINT8 side : Sides)
 				gubWorldMovementCosts[NewGridNo(post, DirectionInc(side))][side][FIRST_LEVEL] = TRAVELCOST_FLAT;
+			GetMapElement(post).pStructureHead = GetMapElement(post).pStructureTail = nullptr;
 			MakeObject(magazines, CLIP9_15, 1, 6);
 			CHECK(ready(AnyStackObject) == Answer::WrongAmmunition, "nor does anybody walk with the wrong calibre");
 			MakeObject(magazines, CLIP38_6, 2, 6);

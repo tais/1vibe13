@@ -414,19 +414,20 @@ int main()
 		"the player hears which ammunition the robot takes");
 	CHECK(ivan.inventory()[BIGPOCK2POS].exists() && ivan.inventory()[BIGPOCK2POS].usItem == PartItem && ivan.actionPoints().current() == 60,
 		"nothing was lost and nothing paid");
+	gGameOptions.ubInventorySystem = INVENTORY_NEW;
+	const CoopRobotOrder part{ivanId, robotId, BIGPOCK1POS, RadioItem};
 	ivan.actionPoints().current() = 2;
-	{
-		CoopBookWriter writer;
-		WriteCoopRobotOrder(writer, {ivanId, robotId, BIGPOCK2POS, PartItem});
-		answer = EquipDedicatedCoopRobot(view, Written(CoopSkillOrder::Robot, writer));
-		CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty(), "stock's word about too few points reaches the player");
-	}
+	answer = given(part);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail != CoopSkillRobotNeedsAmmunition &&
+		(!answer.text.empty() || answer.detail == CoopSkillSaidIt), "stock's word about too few points reaches the player");
 	ivan.actionPoints().current() = 60;
 	robot.actionPoints().current() = 2;
-	CHECK(give({ivanId, robotId, BIGPOCK2POS, PartItem}) == CoopBookOutcome::Refused, "the robot pays as well");
+	answer = given(part);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail != CoopSkillRobotNeedsAmmunition &&
+		(!answer.text.empty() || answer.detail == CoopSkillSaidIt) && Held(ivan, RadioItem) == 1 && ivan.actionPoints().current() == 60,
+		"the robot pays as well");
 	robot.actionPoints().current() = 60;
-	gGameOptions.ubInventorySystem = INVENTORY_NEW;
-	CHECK(give({ivanId, robotId, BIGPOCK1POS, RadioItem}) == CoopBookOutcome::Applied, "a radio set is a part for it");
+	CHECK(give(part) == CoopBookOutcome::Applied, "a radio set is a part for it");
 	CHECK(robot.inventory()[ROBOT_UTILITY_SLOT].exists() && robot.inventory()[ROBOT_UTILITY_SLOT].usItem == RadioItem &&
 		Held(ivan, RadioItem) == 0, "it is in the place it is made for and nowhere else");
 	CHECK(ivan.actionPoints().current() == 58 && robot.actionPoints().current() == 58, "two points of both, as on stock's panel");
