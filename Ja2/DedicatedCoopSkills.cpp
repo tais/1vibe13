@@ -30,9 +30,7 @@
 #include "TacticalActorCovertOps.h"
 #include "TacticalActorDragging.h"
 #include "TacticalActorFieldOperations.h"
-#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorRadio.h"
-#include "TacticalActorRouteExecution.h"
 #include "TacticalActorSkills.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalActorTurncoats.h"
@@ -56,7 +54,6 @@
 using namespace CoopSession;
 
 // Stock's own, without a header.
-BOOLEAN IsValidAmmoToReloadRobot(TacticalActor* robot, OBJECTTYPE* object);
 BOOLEAN CanItemFitInRobot(TacticalActor* robot, OBJECTTYPE* object, INT8 position, BOOLEAN doingPlacement);
 
 static_assert(static_cast<int>(CoopSkill::Artillery) == SKILLS_RADIO_ARTILLERY &&
@@ -498,47 +495,6 @@ Desk& DeskOf(const CoopBookView& view)
 	return desk;
 }
 
-// The mercs who hold a magazine for the robot between their pocket and its gun. Stock
-// leaves it there for good when the walk ends anywhere else: gone from every pocket, and
-// no campaign can be saved while somebody holds one (TacticalCheckpointReadiness).
-struct Loading
-{
-	TacticalEntityId merc;
-	Clock::time_point ended{}; // since when they are neither on the way nor at it
-};
-std::vector<Loading> loading;
-constexpr auto LoadingRests = std::chrono::milliseconds(300);
-
-void TakeBack(TacticalActor& merc)
-{
-	OBJECTTYPE* const object = merc.pendingItem().object();
-	if (!AutoPlaceObject(&merc, object, FALSE) && object->exists() && merc.roster().inSector() &&
-		!TileIsOutOfBounds(merc.position().gridNo()))
-		(void)AddItemToPool(merc.position().gridNo(), object, VISIBLE, static_cast<UINT8>(merc.position().level()), 0, -1);
-	merc.pendingItem().clearObject();
-}
-
-void ServeLoading()
-{
-	const auto now = Clock::now();
-	loading.erase(std::remove_if(loading.begin(), loading.end(), [&](Loading& row) {
-		TacticalActor* const merc = ResolveJa2TacticalEntity(row.merc);
-		if (!merc || !merc->roster().active() || !merc->pendingItem().hasObject() ||
-			merc->pendingItem().hasThrowParameters()) return true;
-		// Overhead.cpp begins the loading where the walk ends; another order ends both.
-		if (merc->roster().inSector() && (merc->pendingAction().action() == MERC_RELOADROBOT ||
-			merc->animationPlayback().state() == RELOAD_ROBOT || merc->animationIntent().pendingAnimation() == RELOAD_ROBOT))
-		{
-			row.ended = {};
-			return false;
-		}
-		if (row.ended == Clock::time_point{}) row.ended = now;
-		if (now - row.ended < LoadingRests) return false;
-		TakeBack(*merc);
-		return true;
-	}), loading.end());
-}
-
 template <class Run>
 CoopBookAnswer Guarded(Run&& run)
 {
@@ -551,7 +507,6 @@ void WriteDedicatedCoopSkills(const CoopBookView& view, CoopBookPublisher& book)
 {
 	try
 	{
-		ServeLoading();
 		const auto found = desks.find(view.player);
 		if (found == desks.end()) return;
 		Desk& desk = found->second;
@@ -677,8 +632,8 @@ CoopBookAnswer ActDedicatedCoopAhead(const CoopBookView& view, const CoopBookOrd
 	});
 }
 
-// Stock's item cursor over the robot: ammunition is loaded by the merc who walks up
-// (HandleItemPointerClick); a part goes into its slot, as on the robot's own panel.
+// Stock's item cursor over the robot with a part for it, which goes into its slot as on
+// the robot's own panel.
 CoopBookAnswer EquipDedicatedCoopRobot(const CoopBookView& view, const CoopBookOrder& order)
 {
 	return Guarded([&] {
@@ -692,45 +647,14 @@ CoopBookAnswer EquipDedicatedCoopRobot(const CoopBookView& view, const CoopBookO
 			return Refused();
 		OBJECTTYPE& held = merc->inventory()[give.pocket];
 		if (!held.exists() || held.usItem != give.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+		// A magazine is an order of its own (ReloadRobotTacticalIntent), never built in.
+		if (Item[held.usItem].usItemClass & IC_AMMO) return Refused();
 		const UINT16 state = merc->animationPlayback().state();
 		if (state >= NUMANIMATIONSTATES || !(gAnimControl[state].uiFlags & ANIM_STATIONARY) ||
 			merc->pendingItem().hasObject() || merc->pendingAction().active()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		Wake(*merc);
 		SelectedMerc selected(*merc, static_cast<std::uint8_t>(merc->position().level()));
 		const Heard heard;
-
-		if (Item[held.usItem].usItemClass & IC_AMMO)
-		{
-			if (!EnoughPoints(merc, GetAPsToReloadRobot(merc, robot), 0, TRUE)) return heard.answer(false);
-			OBJECTTYPE one = held;
-			if (!IsValidAmmoToReloadRobot(robot, &one)) return heard.answer(false);
-			UINT8 direction = 0;
-			INT32 beside = NOWHERE;
-			const INT32 tile = FindAdjacentGridEx(merc, robot->position().gridNo(), &direction, &beside, TRUE, FALSE);
-			if (tile == -1) return Refused();
-			if (one.ubNumberOfObjects > 1) one.RemoveObjectsFromStack(one.ubNumberOfObjects - 1);
-			// First the place on the list: from here on the magazine is in no pocket.
-			loading.push_back({give.merc, {}});
-			merc->pendingItem().copyObject(one);
-			held.RemoveObjectsFromStack(1);
-			merc->pendingAction().secondaryData() = beside;
-			merc->pendingAction().primaryData() = give.pocket;
-			merc->pendingAction().tertiaryData() = static_cast<INT8>(direction);
-			merc->pendingAction().resetAnimationCount();
-			bool goes = false;
-			if (merc->position().gridNo() == tile)
-				goes = TacticalActorFieldOperations::beginRobotReload(*merc, beside, direction);
-			else
-			{
-				merc->pendingAction().begin(MERC_RELOADROBOT);
-				goes = TacticalActorRouteExecution::requestPath(*merc, tile, merc->movement().mode(),
-					TacticalActorRouteExecution::PathOrigin::System, false);
-			}
-			if (goes) return heard.answer(true);
-			merc->pendingAction().clearAction();
-			TakeBack(*merc);
-			return heard.answer(false);
-		}
 
 		// The panel's own rule for something from another merc's hand.
 		if (!gGameExternalOptions.fRobotUpgradeable || PythSpacesAway(merc->position().gridNo(), robot->position().gridNo()) >

@@ -14,9 +14,8 @@
 #include "Interface Panels.h"
 #include "Item Types.h"
 #include "Items.h"
-#include "MemMan.h"
 #include "Overhead.h"
-#include "PATHAI.H"
+#include "Isometric Utils.h"
 #include "Points.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
@@ -30,27 +29,19 @@
 #include "Weapons.h"
 #include "World Tile Map.h"
 #include "connect.h"
-#include "himage.h"
 #include "random.h"
 #include "renderworld.h"
 #include "soldier profile type.h"
 #include "strategic.h"
 #include "strategicmap.h"
-#include "vobject.h"
 #include "worlddef.h"
 
 #include <Engine/Core/SimulationRandom.h>
 
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <map>
-#include <thread>
 #include <vector>
-
-extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
-extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -169,7 +160,6 @@ int main()
 		std::puts("FAIL the runtime starts");
 		return 1;
 	}
-	CHECK(InitializeMemoryManager(), "there is memory");
 	GetJa2SoldierRepository().initializeSlots();
 	ResetJa2TacticalActorRosters();
 	ResetJa2TacticalInterruptForNewWorld();
@@ -370,61 +360,12 @@ int main()
 	CHECK(give({ivanId, robotId, BIGPOCK1POS, RadioItem}) == CoopBookOutcome::Refused && Held(ivan, RadioItem) == 1, "no second one on top of it");
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
 
-	// A magazine for its gun is in no pocket while the merc goes and loads it.
-	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
-	if (!gubWorldMovementCosts || !InitPathAI())
-	{
-		std::puts("FAIL the mercs find their way");
-		return 1;
-	}
-	std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
-	APBPConstants[AP_MAXIMUM] = 100;
-	APBPConstants[AP_MOVEMENT_FLAT] = 4;
-	ETRLEObject frames[8]{};
-	SGPVObject video{};
-	video.usNumberOfObjects = 8;
-	video.pETRLEObject = frames;
-	gAnimSurfaceDatabase[0].hVideoObject = &video;
-	gAnimSurfaceDatabase[0].uiNumDirections = 8;
-	gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
-	gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT;
-	gAnimSurfaceDatabase[0].bProfile = -1;
-	for (const UINT16 animation : {UINT16(CROUCHING), UINT16(RELOAD_ROBOT)})
-	{
-		gubAnimSurfaceIndex[REGMALE][animation] = 0;
-		gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
-	}
-	const auto serve = [&] {
-		pages.write(view);
-		std::this_thread::sleep_for(std::chrono::milliseconds(350));
-		pages.write(view);
-	};
+	// A magazine is loaded with an order of its own (ReloadRobot): here nothing takes it, so
+	// no click can load it twice.
 	Put(robot.inventory()[HANDPOS], RobotGun);
 	Put(ivan.inventory()[BIGPOCK3POS], Clip);
-	robot.position().gridNo() = Middle() + WORLD_COLS;
-	CHECK(give({ivanId, robotId, BIGPOCK3POS, Clip}) == CoopBookOutcome::Applied, "a magazine of its calibre is loaded");
-	CHECK(Held(ivan, Clip) == 0 && ivan.pendingItem().hasObject() && ivan.animationPlayback().state() == RELOAD_ROBOT, "the merc is at it");
-	serve();
-	CHECK(ivan.pendingItem().hasObject(), "and keeps the magazine in hand meanwhile");
-	// The robot has rolled away, or the merc was given something else to do.
-	ivan.animationPlayback().state() = CROUCHING;
-	ivan.animationActivity().nonInterruptible() = FALSE;
-	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
-	CHECK(give({ivanId, robotId, BIGPOCK2POS, PartItem}) == CoopBookOutcome::NotNow, "one thing at a time");
-	serve();
-	CHECK(!ivan.pendingItem().hasObject() && Held(ivan, Clip) == 1, "a loading that came to nothing gives the magazine back");
-	std::uint8_t pocket = 0;
-	while (pocket + 1u < ivan.inventory().size() && !(ivan.inventory()[pocket].exists() && ivan.inventory()[pocket].usItem == Clip)) ++pocket;
-	robot.position().gridNo() = Middle() + 3 * WORLD_COLS;
-	UINT8 direction = 0;
-	INT32 beside = NOWHERE;
-	CHECK(FindAdjacentGridEx(&ivan, robot.position().gridNo(), &direction, &beside, TRUE, FALSE) != -1, "there is a way to the robot");
-	const auto steps = ivan.pathing().pathSize();
-	ivan.pathing().pathSize() = MAX_PATH_LIST_SIZE + 1;
-	CHECK(give({ivanId, robotId, pocket, Clip}) == CoopBookOutcome::Refused, "but this merc cannot set out");
-	CHECK(!ivan.pendingItem().hasObject() && !ivan.pendingAction().active() && Held(ivan, Clip) == 1, "and still has the magazine");
-	ivan.pathing().pathSize() = steps;
-	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	CHECK(give({ivanId, robotId, BIGPOCK3POS, Clip}) == CoopBookOutcome::Refused && Held(ivan, Clip) == 1 &&
+		!ivan.pendingItem().hasObject() && !ivan.pendingAction().active(), "ammunition is not built in and stays in its pocket");
 
 	// Another sector: what was open belongs to the old one, and the numbers go on.
 	view.worldGeneration = 2;
