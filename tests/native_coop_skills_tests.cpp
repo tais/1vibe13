@@ -5,14 +5,18 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Assignments.h"
 #include "Campaign Types.h"
+#include "DisplayCover.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Grid Direction.h"
 #include "Handle Items.h"
 #include "Interface Panels.h"
 #include "Item Types.h"
 #include "Items.h"
 #include "Overhead.h"
+#include "Isometric Utils.h"
 #include "Points.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
@@ -23,6 +27,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Weapons.h"
 #include "World Tile Map.h"
 #include "connect.h"
 #include "random.h"
@@ -31,6 +36,7 @@
 #include "strategic.h"
 #include "strategicmap.h"
 #include "worlddef.h"
+#include "worldman.h"
 
 #include <Engine/Core/SimulationRandom.h>
 
@@ -56,7 +62,7 @@ namespace
 int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
 
-constexpr UINT16 RadioItem = 900, PartItem = 901;
+constexpr UINT16 RadioItem = 900, PartItem = 901, RobotGun = 902, Clip = 903, ClipKind = 5;
 constexpr UINT8 RobotProfile = 60;
 
 INT32 Middle() { return (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2; }
@@ -93,6 +99,20 @@ void Put(OBJECTTYPE& object, UINT16 item)
 	object.ubNumberOfObjects = 1;
 	object.objectStack.resize(1);
 	object[0]->data.objectStatus = 100;
+}
+
+BOOLEAN GoOn() { return TRUE; }
+
+// How many of these the merc has in all pockets together.
+int Held(const TacticalActor& merc, UINT16 item)
+{
+	int count = 0;
+	for (std::size_t slot = 0; slot < merc.inventory().size(); ++slot)
+	{
+		const OBJECTTYPE& object = merc.inventory()[slot];
+		if (object.ubNumberOfObjects && object.usItem == item) count += object.ubNumberOfObjects;
+	}
+	return count;
 }
 
 CoopBookOrder Written(std::uint16_t kind, const CoopBookWriter& writer)
@@ -153,10 +173,17 @@ int main()
 	is_networked = is_client = is_server = false;
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
 	gGameOptions.fNewTraitSystem = FALSE;
-	gMAXITEMS_READ = PartItem + 1;
+	gMAXITEMS_READ = Clip + 1;
 	Item[RadioItem].usItemClass = IC_MISC;
 	Item[RadioItem].usItemFlag = RADIO_SET;
 	Item[PartItem].usItemClass = IC_MISC;
+	Item[RobotGun].usItemClass = IC_GUN;
+	Weapon[RobotGun].ubCalibre = 7;
+	Item[Clip].usItemClass = IC_AMMO;
+	Item[Clip].ubClassIndex = ClipKind;
+	Item[Clip].ubPerPocket = 4;
+	Magazine[ClipKind].ubCalibre = 7;
+	Magazine[ClipKind].ubMagSize = 30;
 	gMercProfiles[RobotProfile].ubBodyType = ROBOTNOWEAPON;
 	for (int team = 0; team < MAXTEAMS; ++team)
 	{
@@ -195,7 +222,20 @@ int main()
 		!menu.may(CoopSkill::FillCanteens) && menu.artillery.empty(), "and nothing the merc cannot do");
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
 	CHECK(LookAtDedicatedCoopSkills(view, Look(here)).outcome == CoopBookOutcome::NotNow, "not in the enemy's turn");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 1);
+	CHECK(LookAtDedicatedCoopSkills(view, Look(here)).outcome == CoopBookOutcome::NotNow, "nor while a shot is under way");
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	gTacticalStatus.fAutoBandageMode = TRUE;
+	CHECK(LookAtDedicatedCoopSkills(view, Look(here)).outcome == CoopBookOutcome::NotNow, "nor while stock leads the whole team in first aid");
+	gTacticalStatus.fAutoBandageMode = FALSE;
+	ivan.assignment().current() = DOCTOR;
+	CHECK(LookAtDedicatedCoopSkills(view, Look(here)).outcome == CoopBookOutcome::Refused, "somebody at another work takes no orders here");
+	ivan.assignment().current() = FIRST_SQUAD;
+	view.mercs = {ivanId, robotId};
+	robot.status().flags() |= SOLDIER_ROBOT;
+	CHECK(LookAtDedicatedCoopSkills(view, Look({robotId, Middle(), 0})).outcome == CoopBookOutcome::Refused,
+		"nor does the robot without somebody at its remote control");
+	view.mercs = {ivanId};
 
 	// A radio operator, with militia who have mortars in the sector south of here.
 	ivan.statistics().skillTrait(0) = RADIO_OPERATOR_NT;
@@ -232,8 +272,14 @@ int main()
 	CHECK(UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::Refused, "the other player's merc is not this player's to use");
 	use.look.merc = ivanId;
 	answer = UseDedicatedCoopSkill(view, Use(use));
-	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == CoopSkillSaidIt &&
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.text.empty() && answer.detail == 0 &&
 		!(ivan.featureFlags().primaryFlags() & SOLDIER_RADIO_OPERATOR_JAMMING), "a skill that may be used runs stock's own function");
+	ivan.featureFlags().primaryFlags() |= SOLDIER_RADIO_OPERATOR_JAMMING;
+	use.skill = CoopSkill::Jam;
+	answer = UseDedicatedCoopSkill(view, Use(use));
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail == CoopSkillSaidIt && answer.text.empty(),
+		"what stock writes in the message lines is not said twice");
+	ivan.featureFlags().primaryFlags() &= ~SOLDIER_RADIO_OPERATOR_JAMMING;
 
 	// A display belongs to one player and to one of their mercs.
 	const auto show = [&](const CoopDisplayOrder& shown) {
@@ -251,6 +297,89 @@ int main()
 	pages.write(view);
 	CHECK(pages.pages[CoopSkillPage::Display].empty(), "and the page is gone");
 
+	// The chance to hit: as far as the gun reaches in the direction the merc looks, in
+	// stock's colours. A merc who cannot shoot at all has the same least chance everywhere.
+	Put(ivan.inventory()[HANDPOS], RobotGun);
+	Weapon[RobotGun].usRange = 5 * CELL_X_SIZE;
+	ivan.statistics().marksmanship() = 0;
+	ivan.targeting().level() = 1;
+	ivan.attackSelection().selectWeapon(SECONDHANDPOS, PartItem);
+	gGameExternalOptions.fUseNCTH = FALSE;
+	const auto shotAt = [&](INT8 colour) {
+		std::vector<CoopDisplayTile> wanted;
+		for (INT32 row = -6; row <= 6; ++row)
+			for (INT32 column = -6; column <= 6; ++column)
+			{
+				const INT32 tile = Middle() + row * WORLD_COLS + column;
+				if (PythSpacesAway(Middle(), tile) <= 5 && GetDirectionToGridNoFromGridNo(Middle(), tile) == SOUTH)
+					wanted.push_back({tile, OverlayColour(colour), false});
+			}
+		return wanted;
+	};
+	// The server works them out in slices of a few milliseconds.
+	const auto shown = [&](const CoopDisplayOrder& order, const std::vector<CoopDisplayTile>& wanted) {
+		if (show(order) != CoopBookOutcome::Applied) return false;
+		for (int frame = 0; frame < 5000; ++frame)
+		{
+			pages.write(view);
+			if (ReadCoopDisplayPage(pages.pages[CoopSkillPage::Display], tiles) && tiles.shown.display == CoopDisplay::Shots &&
+				tiles.shown.aim == order.aim && tiles.tiles == wanted) return true;
+		}
+		return false;
+	};
+	gGameExternalOptions.ubMinimumCTH = 60;
+	CHECK(shotAt(MED_COVER).size() > 5 && shown({CoopDisplay::Shots, ivanId, 2}, shotAt(MED_COVER)),
+		"three shots in five, only ahead of the merc and no farther than the gun reaches");
+	gGameExternalOptions.ubMinimumCTH = 10;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 3}, shotAt(NO_COVER)), "one in ten has another colour");
+	CHECK(ivan.targeting().level() == 1 && ivan.attackSelection().weapon() == PartItem && ivan.attackSelection().hand() == SECONDHANDPOS,
+		"looking changes nothing of the merc's own shot");
+	gGameExternalOptions.ubMinimumCTH = 0;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "a shot that cannot hit has none");
+	gGameExternalOptions.ubMinimumCTH = 60;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 1}, shotAt(MED_COVER)), "the colours are back");
+	ivan.inventory()[HANDPOS].initialize();
+	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "nor has one with empty hands");
+	ivan.targeting().level() = 0;
+	ivan.attackSelection().selectWeapon(HANDPOS, NOTHING);
+	// Somebody the team does not see must not be found by a colour that is not like the
+	// others around it.
+	{
+		const INT32 before = Middle() + WORLD_COLS, there = before + WORLD_COLS, behind = there + WORLD_COLS;
+		STRUCTURE body{}, legs{};
+		body.fFlags = legs.fFlags = STRUCTURE_PERSON;
+		body.usStructureID = legs.usStructureID = fox.identity().id();
+		gpWorldLevelData[there].pStructureHead = &body;
+		gpWorldLevelData[behind].pStructureHead = &legs;
+		CHECK(WhoIsThere2(there, 0) == fox.identity().id() && ShotTileToAsk(&ivan, there, FALSE) == there, "a teammate is no secret");
+		fox.roster().team() = ENEMY_TEAM;
+		CHECK(ShotTileToAsk(&ivan, there, FALSE) == before && ShotTileToAsk(&ivan, behind, FALSE) == before,
+			"over an enemy nobody sees stands the chance before them");
+		CHECK(ShotTileToAsk(&ivan, there, TRUE) == there && ShotTileToAsk(&ivan, behind + WORLD_COLS, FALSE) == behind + WORLD_COLS,
+			"not on the roof above, nor beyond");
+		ivan.awareness().opponentKnowledge()[fox.identity().id()] = SEEN_CURRENTLY;
+		CHECK(ShotTileToAsk(&ivan, there, FALSE) == there, "over one the merc sees their own");
+		ivan.awareness().opponentKnowledge()[fox.identity().id()] = NOT_HEARD_OR_SEEN;
+		fox.roster().team() = OUR_TEAM;
+		gpWorldLevelData[there].pStructureHead = gpWorldLevelData[behind].pStructureHead = nullptr;
+	}
+	CHECK(show({}) == CoopBookOutcome::Applied, "off again");
+	pages.write(view);
+
+	// Stock's danger view is green where nobody can stand, its view of the merc leaves it out.
+	std::vector<OVERLAY_TILE> cover{{1, FALSE, INVALID_COVER}, {Middle() + 1, FALSE, INVALID_COVER}};
+	CHECK(CalculateCoverOfTiles(&ivan, COVER_DRAW_ENEMY_VIEW, cover, 0, &GoOn) == 2 && cover[0].bOverlayType == MAX_COVER &&
+		cover[1].bOverlayType == MAX_COVER, "no enemy, no danger, off the visible map as well");
+	cover.resize(1);
+	CHECK(CalculateCoverOfTiles(&ivan, COVER_DRAW_MERC_VIEW, cover, 0, &GoOn) == 1 && cover[0].bOverlayType == INVALID_COVER,
+		"the merc's own view says nothing about it");
+	// The colours on the client's map, and how it knows that they are gone.
+	PutOverlayTile(Middle() + 1, 2, FALSE);
+	CHECK(OverlayTileLies(Middle() + 1, 2, FALSE) && !OverlayTileLies(Middle() + 1, 3, FALSE) && !OverlayTileLies(Middle() + 1, 2, TRUE) &&
+		!OverlayTileLies(Middle() + 2, 2, FALSE) && !OverlayTileLies(NOWHERE, 2, FALSE), "a coloured tile lies where it was put");
+	TakeOverlayTile(Middle() + 1, 2, FALSE);
+	CHECK(!OverlayTileLies(Middle() + 1, 2, FALSE), "and nowhere after it was taken away");
+
 	// The plan is the sector's; only one's own merc writes on it.
 	const auto plan = [&](const CoopPlanOrder& planned) {
 		CoopBookWriter writer;
@@ -259,6 +388,13 @@ int main()
 	};
 	CHECK(plan({foxId, Middle(), 0, true, 1, 1}) == CoopBookOutcome::Refused, "no plan by the other player's merc");
 	CHECK(plan({ivanId, Middle(), 0, true, STRUCTURE_CONSTRUCT_MAX, 1}) == CoopBookOutcome::Invalid, "no structure beyond the table");
+	{
+		CoopBookWriter writer;
+		WriteCoopPlanOrder(writer, {ivanId, Middle(), 0, false, 0, 0});
+		answer = PlanDedicatedCoopFortification(view, Written(CoopSkillOrder::Plan, writer));
+		CHECK(answer.outcome == CoopBookOutcome::Refused && (!answer.text.empty() || answer.detail == CoopSkillSaidIt),
+			"a tile without a plan is said to have none");
+	}
 
 	// The robot takes what the player saw, from somebody who stands beside it.
 	const auto given = [&](const CoopRobotOrder& gift) {
@@ -278,6 +414,33 @@ int main()
 		"the player hears which ammunition the robot takes");
 	CHECK(ivan.inventory()[BIGPOCK2POS].exists() && ivan.inventory()[BIGPOCK2POS].usItem == PartItem && ivan.actionPoints().current() == 60,
 		"nothing was lost and nothing paid");
+	gGameOptions.ubInventorySystem = INVENTORY_NEW;
+	const CoopRobotOrder part{ivanId, robotId, BIGPOCK1POS, RadioItem};
+	ivan.actionPoints().current() = 2;
+	answer = given(part);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail != CoopSkillRobotNeedsAmmunition &&
+		(!answer.text.empty() || answer.detail == CoopSkillSaidIt), "stock's word about too few points reaches the player");
+	ivan.actionPoints().current() = 60;
+	robot.actionPoints().current() = 2;
+	answer = given(part);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail != CoopSkillRobotNeedsAmmunition &&
+		(!answer.text.empty() || answer.detail == CoopSkillSaidIt) && Held(ivan, RadioItem) == 1 && ivan.actionPoints().current() == 60,
+		"the robot pays as well");
+	robot.actionPoints().current() = 60;
+	CHECK(give(part) == CoopBookOutcome::Applied, "a radio set is a part for it");
+	CHECK(robot.inventory()[ROBOT_UTILITY_SLOT].exists() && robot.inventory()[ROBOT_UTILITY_SLOT].usItem == RadioItem &&
+		Held(ivan, RadioItem) == 0, "it is in the place it is made for and nowhere else");
+	CHECK(ivan.actionPoints().current() == 58 && robot.actionPoints().current() == 58, "two points of both, as on stock's panel");
+	Put(ivan.inventory()[BIGPOCK1POS], RadioItem);
+	CHECK(give({ivanId, robotId, BIGPOCK1POS, RadioItem}) == CoopBookOutcome::Refused && Held(ivan, RadioItem) == 1, "no second one on top of it");
+	gGameOptions.ubInventorySystem = INVENTORY_OLD;
+
+	// A magazine is loaded with an order of its own (ReloadRobot): here nothing takes it, so
+	// no click can load it twice.
+	Put(robot.inventory()[HANDPOS], RobotGun);
+	Put(ivan.inventory()[BIGPOCK3POS], Clip);
+	CHECK(give({ivanId, robotId, BIGPOCK3POS, Clip}) == CoopBookOutcome::Refused && Held(ivan, Clip) == 1 &&
+		!ivan.pendingItem().hasObject() && !ivan.pendingAction().active(), "ammunition is not built in and stays in its pocket");
 
 	// Another sector: what was open belongs to the old one, and the numbers go on.
 	view.worldGeneration = 2;
