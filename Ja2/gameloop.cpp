@@ -26,6 +26,7 @@
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
+	#include "CoopClientPages.h"
 #include "DedicatedCoopPlayerPause.h"
 	#include "CoopClientAtmosphere.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
@@ -724,6 +725,8 @@ static FramePlan PrepareFullEngineCoopClientFrame()
 	if (presentationReady && GetCurrentScreen() == GAME_SCREEN)
 	{
 		HandleFullEngineCoopClientInput();
+		// Stock's own page drew this frame; the battle behind it waits.
+		if (CoopClientPageOpen()) return FramePlan{};
 		RefreshFullEngineCoopClientPresentationFocus();
 		const UINT32 requested = HandleRegisteredScreen(GAME_SCREEN);
 		if (requested != GAME_SCREEN)
@@ -786,12 +789,9 @@ void GameLoop(void)
 				runtime.failureDiagnostic();
 			std::fprintf(stderr,
 				"[co-op client] runtime failed: %s; stage=%s; reason=%s; "
-				"detail=%s; endpoint=%s:%u\n",
+				"detail=%s\n",
 				FullEngineCoopClientRuntimeErrorName(runtime.error()),
-				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-				runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
-					"<unavailable>",
-				static_cast<unsigned>(runtime.serverPort()));
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 			gfProgramIsRunning = FALSE;
 		}
 		return;
@@ -816,18 +816,16 @@ void GameLoop(void)
 	{
 		DedicatedCoopRuntime& runtime = GetDedicatedCoopRuntime();
 		runtime.pumpAfterCommittedFrame(GetGameContext());
+		runtime.serveSavedGames(GetGameContext());
 		if (runtime.failed())
 		{
 			const CoopRuntimeFailureDiagnostic& diagnostic =
 				runtime.failureDiagnostic();
 			std::fprintf(stderr,
 				"[dedicated] co-op runtime failed: %s; stage=%s; reason=%s; "
-				"detail=%s; endpoint=%s:%u\n",
+				"detail=%s\n",
 				DedicatedCoopRuntimeErrorName(runtime.error()),
-				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-				runtime.bindAddress()[0] != '\0' ? runtime.bindAddress() :
-					"<unavailable>",
-				static_cast<unsigned>(runtime.bindPort()));
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 		}
 	}
 }
