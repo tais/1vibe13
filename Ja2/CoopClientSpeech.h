@@ -15,16 +15,19 @@ struct InputAtom;
 
 // Once a frame on every co-op screen, after ServeCoopClientBook.
 void ServeCoopClientSpeech() noexcept;
-// Draws the boxes; `map` is the strategic screen, else the tactical view.
-void RenderCoopClientSpeech(bool map) noexcept;
+// Draws the boxes; `map` is the strategic screen, else the tactical view. `acting` is the
+// merc the player gives orders to now.
+void RenderCoopClientSpeech(bool map, TacticalEntityId acting) noexcept;
 // Takes a click on a box, Backspace and, where nothing else wants it, Esc. False: not
 // for the speech.
 bool HandleCoopClientSpeechInput(const InputAtom& event, bool escape) noexcept;
 // Ends the line that is said here, for this player. True when there was one, also when it
 // is too young to end yet, as in stock.
 bool EndCoopClientLine() noexcept;
-// Takes the box over somebody away. True when there was one.
-bool EndCoopClientBox() noexcept;
+// Takes the box over somebody away; a young one stays unless `force`. True when there was one.
+bool EndCoopClientBox(bool force = false) noexcept;
+// Somebody says something in a box now.
+bool CoopClientBoxTalks() noexcept;
 // The mouse is on a speech box: the plain arrow, and nothing under it.
 bool OverCoopClientSpeech(std::int32_t x, std::int32_t y) noexcept;
 
@@ -46,6 +49,8 @@ bool CoopClientPanelTalks() noexcept;
 // Stock's mute button on a merc's panel: whether it is pressed, and the order for it.
 bool CoopClientMercMuted(TacticalEntityId merc) noexcept;
 bool SendCoopClientMercMute(TacticalEntityId merc, bool mute) noexcept;
+// The merc talks to one of the team.
+bool SendCoopClientTalkToTeammate(TacticalEntityId merc, TacticalEntityId teammate) noexcept;
 
 // CoopClientBook.cpp: ending a line needs no answer in words.
 bool TakeCoopClientSpeechAnswer(const CoopSession::CoopBookAnswer& answer);

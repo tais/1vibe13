@@ -35,6 +35,8 @@
 #include "Timer Control.h"
 #include "video.h"
 
+#include <Multiplayer/CoopAutoResolve.h>
+#include <Multiplayer/CoopPlacement.h>
 #include <Multiplayer/CoopPlayers.h>
 #include <Multiplayer/CoopSaves.h>
 
@@ -189,6 +191,15 @@ bool CampaignNow(CoopSession::CoopCampaignStatus& status) noexcept
 bool PlayerAsked(const CoopSession::CoopCampaignStatus& status) noexcept
 {
 	return status.meanwhile.id || status.battleNotice.id || status.surrenderOffer || status.npcQuestion;
+}
+
+// A battle on the map: stock's panel or question, or the window of its own that it has
+// opened. A fight of the militia alone has only that window, and it opens by itself.
+bool BattleWaits(const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	return FullEngineCoopClientMapBattle::Shown(&status) || FullEngineCoopClientMapBattle::Asking(&status) ||
+		CoopClientBookPage(CoopBookChapter::AutoResolve, CoopSession::CoopAutoResolveFightPage) ||
+		CoopClientBookPage(CoopBookChapter::Placement, CoopSession::CoopPlacementSquadPage);
 }
 
 bool Playing() noexcept
@@ -720,8 +731,7 @@ bool MayStay(const Pages& pages)
 		case Shown::LoadQuestion: return QuestionWaits(pages) && pages.load.value.question == pages.question &&
 			!(have && PlayerAsked(status));
 		default: return !QuestionWaits(pages) && !(have && (PlayerAsked(status) ||
-			(status.phase == CoopSession::CoopCampaignPhase::Tactical) != pages.tactical ||
-			FullEngineCoopClientMapBattle::Shown(&status) || FullEngineCoopClientMapBattle::Asking(&status)));
+			(status.phase == CoopSession::CoopCampaignPhase::Tactical) != pages.tactical || BattleWaits(status)));
 	}
 }
 
@@ -788,8 +798,7 @@ bool CoopClientPageAllowed(CoopClientPage page) noexcept
 {
 	CoopSession::CoopCampaignStatus status;
 	if (CoopClientPageOpen() || !Playing() || !CampaignNow(status) || PlayerAsked(status)) return false;
-	return page == CoopClientPage::Chat ||
-		(!FullEngineCoopClientMapBattle::Shown(&status) && !FullEngineCoopClientMapBattle::Asking(&status));
+	return page == CoopClientPage::Chat || !BattleWaits(status);
 }
 
 bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept

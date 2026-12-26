@@ -31,6 +31,8 @@ struct CoopClientActionPick
 {
 	bool picked = false;
 	CoopBattleMenu::Entry entry = CoopBattleMenu::CancelEntry;
+	// Closed by a click beside the buttons or Esc: the cursor goes back to moving.
+	bool moves = false;
 };
 // One event against the open menu, which takes them all, as stock's does. `hand` is what
 // the merc holds now.

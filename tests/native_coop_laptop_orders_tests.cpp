@@ -1202,6 +1202,15 @@ void NothingHappensOnACopy(Fixture& fixture)
 		CHECK(!SaveGame(1, name.data()), "a client saves no campaign");
 	}, nullptr);
 
+	quiet("a subscription", [] { SelectLinkRegionCallBack_WHO_Contract(nullptr, MSYS_CALLBACK_REASON_LBUTTON_UP); }, "subscribe");
+	quiet("a switch of a factory", [] { FilterProductionData(); callbacktoggle(0); }, nullptr);
+	quiet("the page of the factories left", [] { WriteAlteredProductionData(); }, "factory");
+	quiet("a switch turned back", [] { callbacktoggle(0); WriteAlteredProductionData(); }, nullptr);
+	quiet("a dismissal", [] {
+		gusCurrentMilitia = 1;
+		MilitiaPersonalDataTableFireConfirmationCallback(MSG_BOX_RETURN_YES);
+	}, "dismiss");
+	quiet("a dismissal thought over", [] { MilitiaPersonalDataTableFireConfirmationCallback(MSG_BOX_RETURN_NO); }, nullptr);
 	quiet("the account paid", [] {
 		giMercTotalContractCharge = 400;
 		MercAuthorizePaymentMessageBoxCallBack(MSG_BOX_RETURN_YES);
@@ -1212,16 +1221,6 @@ void NothingHappensOnACopy(Fixture& fixture)
 	if (asked.reply) asked.reply(LaptopAnswer::Done, 5000);
 	CHECK(guiCurrentLaptopMode == LAPTOP_MODE_MERC && LaptopSaveInfo.sLastHiredMerc.iIdOfMerc == MercMerc &&
 		LaptopSaveInfo.sLastHiredMerc.uiArrivalTime == 5000, "with which stock's pages go on");
-
-	quiet("a subscription", [] { SelectLinkRegionCallBack_WHO_Contract(nullptr, MSYS_CALLBACK_REASON_LBUTTON_UP); }, "subscribe");
-	quiet("a switch of a factory", [] { FilterProductionData(); callbacktoggle(0); }, nullptr);
-	quiet("the page of the factories left", [] { WriteAlteredProductionData(); }, "factory");
-	quiet("a switch turned back", [] { callbacktoggle(0); WriteAlteredProductionData(); }, nullptr);
-	quiet("a dismissal", [] {
-		gusCurrentMilitia = 1;
-		MilitiaPersonalDataTableFireConfirmationCallback(MSG_BOX_RETURN_YES);
-	}, "dismiss");
-	quiet("a dismissal thought over", [] { MilitiaPersonalDataTableFireConfirmationCallback(MSG_BOX_RETURN_NO); }, nullptr);
 
 	// The same comparison watches the installed game's client (full_engine_coop_installed_laptop.py).
 	const auto compare = [&](CoopCampaignSection section) {

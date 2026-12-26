@@ -248,6 +248,11 @@ void AssignMenuBoxes()
 	CHECK(open.open() == 3, "there is never a fifth");
 	order = open.click(menu, 2, 0, false);
 	CHECK(order && order->work == Work::Interrogate, "which prisoners is an order too");
+	CoopAssignMenu chosen = menu;
+	chosen.boxes[7].lines[0].shade = Shade::Gray;
+	order = open.click(chosen, 2, 0, false);
+	CHECK(order && order->work == Work::Interrogate && open.highlight(chosen, 2, 2, 0) == -1,
+		"stock's gray line of the prisoners chosen before still takes the click");
 
 	// The server writes the menu again: boxes are found by what they are, not by number.
 	CoopAssignMenu moved = menu;
@@ -1085,8 +1090,12 @@ void MapBattle()
 		Fixture f; f.battle(placement);
 		CHECK(Battle::Shown(&f.status), "a prepared battle on the map shows the panel");
 		const auto enabled = Battle::Enabled(&f.status, true, false);
-		CHECK(!enabled[0] && enabled[1] && enabled[2], "Go to Sector and Retreat work; co-op has no autoresolve");
-		CHECK(!Battle::Press(Button::AutoResolve, &f.status, true, false), "Autoresolve sends nothing");
+		CHECK(!enabled[0] && enabled[1] && enabled[2], "Go to Sector and Retreat work; Autoresolve only when stock offers it");
+		f.status.arrival.nativeAutoResolve = true;
+		CHECK(Battle::Enabled(&f.status, true, false)[0] && !Battle::Enabled(&f.status, false, false)[0] &&
+			!Battle::Enabled(&f.status, true, true)[0], "stock's offer enables Autoresolve for a player who may act");
+		CHECK(!Battle::Press(Button::AutoResolve, &f.status, true, false),
+			"Autoresolve is no campaign action: it goes over the shared book");
 		auto request = Battle::Press(Button::GoToSector, &f.status, true, false);
 		CHECK(request && request->decision == 3 && request->action == (placement ? CoopCampaignAction::EnterArrivalSpread
 			: CoopCampaignAction::EnterArrivalForced) && !request->group.valid() && !request->sessionEpoch &&

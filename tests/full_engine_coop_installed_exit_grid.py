@@ -27,6 +27,7 @@ from pathlib import Path
 import tempfile
 import time
 
+from full_engine_coop_installed_battle_windows import place_squads
 from full_engine_coop_installed_campaign import (
     apply_time, group_with_id, order_travel, paired_query, press_battle, qualification_guard, wait_shared, wait_ui,
 )
@@ -446,6 +447,8 @@ def enter_a10_after_travel(probes, guard, server, clients, run, timeout, evidenc
         entry = wait_ui(probes[follower], deadline, guard,
                         lambda value: value["ready"] and value["enabled"] and value["decision"] == arrival["decision"])
         press_battle(probes[follower], entry, "go_to_sector", deadline, guard)
+        if arrival["native_placement"]:
+            evidence["a10_placement"] = place_squads(probes, guard, timeout)
         wait_tactical(server, clients, counts, timeout)
         evidence["a10_battle_entered"] = True
         probes = [_Probe(client) for client in clients]

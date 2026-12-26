@@ -485,6 +485,11 @@ foreach(app IN LISTS ApplicationTargets)
 	if(${lib} STREQUAL "Utils")
 	  target_link_libraries(${game_library} PRIVATE SDL3::SDL3 libsmacker)
 	endif()
+	# The co-op start (its window while waiting, its folder for saved games) asks
+	# SDL3 directly.
+	if(${lib} STREQUAL "Ja2")
+	  target_link_libraries(${game_library} PRIVATE SDL3::SDL3)
+	endif()
 
     # Precompile a deliberately-STABLE core header set for the highest fan-in
     # libraries. These headers are pulled (directly or transitively) by nearly
@@ -976,7 +981,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   # first-aid fixture injects allocation failures without shipping test hooks.
   foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes native_coop_auto_resolve)
     add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)
     target_compile_definitions(${native_dispatch_test}_tests PRIVATE ${debugFlags})
     target_link_libraries(${native_dispatch_test}_tests PRIVATE SDL3::SDL3)
@@ -1007,6 +1012,14 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_on_assignment_battle_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  target_compile_definitions(native_coop_auto_resolve_tests PRIVATE
+    NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
+  foreach(auto_resolve_case IN ITEMS militia server-stops retreat surrender one-surrenders)
+    add_test(NAME native_coop_auto_resolve_${auto_resolve_case}
+      COMMAND native_coop_auto_resolve_tests --${auto_resolve_case})
+  endforeach()
+  set_tests_properties(native_coop_auto_resolve native_coop_auto_resolve_militia native_coop_auto_resolve_server-stops
+    native_coop_auto_resolve_retreat native_coop_auto_resolve_surrender native_coop_auto_resolve_one-surrenders PROPERTIES TIMEOUT 60)
   foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector)
     add_test(NAME native_coop_on_assignment_battle_${assignment_case}
       COMMAND native_coop_on_assignment_battle_tests --${assignment_case})
@@ -1064,7 +1077,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_dependencies(ja2_headless_tests tactical_actor_service_api_headers_tests)
   add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests
     authoritative_first_aid_failure_tests authoritative_inventory_swap_tests
-    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)
+    authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_auto_resolve_tests native_coop_routes_tests)
 
   # Opt-in installed-data gameplay driver. Only this entry-point object renames
   # its GameLoop call: the test wrapper runs the unchanged game loop, then reads
@@ -1080,6 +1093,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
       SDL3::SDL3 JA2::RuntimeAdapter)
     add_executable(full_engine_coop_installed_client EXCLUDE_FROM_ALL
       tests/full_engine_coop_installed_client.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_client PRIVATE
       ${debugFlags})
@@ -1106,6 +1120,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     # loader. Scenario setup is confined to this executable, never the apps.
     add_executable(full_engine_coop_installed_entry EXCLUDE_FROM_ALL
       tests/full_engine_coop_installed_entry.cpp
+      tests/installed_gallery_stage.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_entry PRIVATE ${debugFlags})
     get_target_property(coop_installed_driver_libraries full_engine_coop_installed_client LINK_LIBRARIES)
@@ -1114,6 +1130,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     # wrapper around the real loop (tests/installed_single_player.py).
     add_executable(installed_single_player EXCLUDE_FROM_ALL
       tests/installed_single_player.cpp
+      tests/installed_gallery_stage.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(installed_single_player PRIVATE ${debugFlags})
     target_link_libraries(installed_single_player PRIVATE ${coop_installed_driver_libraries})

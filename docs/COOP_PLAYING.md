@@ -196,7 +196,10 @@ options, or just close the game.
 - **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
   when something on the map needs you. Hiring and buying has to wait until the squads have left the sector.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
-  other player hears it out. In a talk you started, it goes on for both of you.
+  other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
+  Talk) keeps that merc quiet for both of you.
+- **Songs, sounds, weather and loading pictures** are the game's own, with the volumes and the subtitles of your own
+  options. Each player hears "OK" and "attention" only from the mercs they command.
 - **Talk to each other** with Y: the message box of the old multiplayer. What is said stands in everybody's message lines.
 - **Your options are your own:** sound, subtitles, tree tops and the like stay on your computer, also for the next
   evening; from the main menu, the first one begins with those of your own games. A few change the campaign for all: zombies,
@@ -208,10 +211,15 @@ options, or just close the game.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
   first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
   or whose merc it is, says where the equipment goes. Rehire keeps an A.I.M. merc and opens their contract again.
+- **Work is chosen as in single player:** click the merc's assignment on the map, or hold the right button on them in a
+  sector you won. All kinds of work are there: training, the facilities with their prices, repairs, prisoners, moving items.
+  Where prisoners go and whether to train more militia is asked on both screens; the first answer counts, and the game goes
+  on meanwhile.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
+  The same button works on your own mercs: they say what they think.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
@@ -238,7 +246,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | The menu of ways to move and act | Hold the right button on the ground for a moment |
 | Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
-| Give a merc other work | Hold the right button on them, in a sector you won |
+| Give a merc other work | Hold the right button on them, in a sector you won. One who is at work already: a click does it too |
 | What a person carries | Alt with the mouse on them |
 | Look at the roofs, or at the ground again | Tab. The view goes along with the selected merc by itself |
 | Move the view on the radar | Click it, or drag with the left button down |
@@ -250,16 +258,15 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
 | Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
-| Reload Madlab's robot | Stand beside it, click ammunition in the inventory, then the robot |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
 | Bandage everyone, once the sector is won | Alt+A |
 | Skills: radio, spying, disguise, spotter, focus, drag, water | A, or Alt+right-click on the tile it is about |
-| Show cover, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+C and Alt+V for traps |
+| Show cover, the chance to hit, traps, tracks or the building plan | Ctrl+C; Shift+C and Shift+V for danger and the merc's own view, Alt+Shift+C and Alt+Shift+V for traps |
 | Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
 | Break the window just ahead with a crowbar, or drag what is there | \\ |
-| Load the robot, or give it a part | In the inventory, take the item and click the robot |
+| Load Madlab's robot, or give it a part | In the inventory, take the ammunition or the part and click the robot. For ammunition the merc walks up to it |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs |

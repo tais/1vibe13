@@ -372,6 +372,7 @@ void TestNativeAttackInterruptionReceipt()
 	for (const auto [reason, byte] : {std::pair(CoopTacticalIntentReceiptReason::NotEnoughPoints, 23), std::pair(CoopTacticalIntentReceiptReason::NoStanceChange, 24),
 		std::pair(CoopTacticalIntentReceiptReason::NoPath, 25), std::pair(CoopTacticalIntentReceiptReason::NoRoomToFire, 26),
 		std::pair(CoopTacticalIntentReceiptReason::NoRoom, 27), std::pair(CoopTacticalIntentReceiptReason::WrongAmmunition, 28),
+		std::pair(CoopTacticalIntentReceiptReason::NoSightToTalk, 29),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksCorpseUse, 41),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork, 47),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemNothingThere, 50),
@@ -385,22 +386,22 @@ void TestNativeAttackInterruptionReceipt()
 			stanceBytes[9] == byte &&
 			DecodeCoopTacticalIntentReceipt(stanceBytes.data(), stanceBytes.size(), stanceDecoded) ==
 				CoopTacticalCodecResult::Success && stanceDecoded.reason == reason,
-			"a refused stance, walk or mortar shot has its own known reasons");
+			"a refused stance, walk, talk or mortar shot has its own known reasons");
 		stance.status = CoopTacticalIntentReceiptStatus::Applied;
 		CHECK(EncodeCoopTacticalIntentReceipt(stance, stanceBytes) == CoopTacticalCodecResult::Invalid,
 			"such a refusal never accompanies an applied command");
 	}
 	// A number nobody has: as a rejection, which every known reason but the
 	// interruption may be, so that only the number is wrong.
-	auto invalid = value; invalid.reason = static_cast<CoopTacticalIntentReceiptReason>(29);
+	auto invalid = value; invalid.reason = static_cast<CoopTacticalIntentReceiptReason>(30);
 	invalid.status = CoopTacticalIntentReceiptStatus::Rejected; invalid.authoritativeSequence = 0;
 	CHECK(EncodeCoopTacticalIntentReceipt(invalid, bytes) == CoopTacticalCodecResult::Invalid && bytes == canonical,
 		"next unknown receipt reason remains invalid without replacing encoded bytes");
-	invalid.reason = CoopTacticalIntentReceiptReason::WrongAmmunition;
+	invalid.reason = CoopTacticalIntentReceiptReason::NoSightToTalk;
 	CoopTacticalIntentReceiptBytes malformed{};
-	CHECK(EncodeCoopTacticalIntentReceipt(invalid, malformed) == CoopTacticalCodecResult::Success && malformed[9] == 28,
+	CHECK(EncodeCoopTacticalIntentReceipt(invalid, malformed) == CoopTacticalCodecResult::Success && malformed[9] == 29,
 		"the last known reason beside it is valid");
-	malformed[9] = 29;
+	malformed[9] = 30;
 	rejectsUnchanged(malformed);
 }
 
