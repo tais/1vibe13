@@ -6888,6 +6888,8 @@ require_ordered_fragments(coop_message_log_stock_source
   "gubScreenMessageRoute = SCREEN_MESSAGE_MAP_LIST;"
   "void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )"
   "if ( ubPriority == MSG_UI_FEEDBACK )"
+  "if ( gScreenFeedbackObserver != NULL )"
+  "BeginUIMessage( L\"%ls\", DestString );"
   "if ( ubPriority == MSG_ERROR )"
   "if ( ubPriority == MSG_DEBUG )"
   "usColor = DIALOGUE_COLOR;"
@@ -7423,7 +7425,8 @@ require_ordered_fragments(coop_stock_door_screen_source
   "receipt.reason == CoopSession::CoopTacticalIntentReceiptReason::DoorLocked &&"
   "Controller.openDoorMenu(view, PendingDoor.grid))"
   "void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept"
-  "if (!inside) Controller.cancelDoorSelection();"
+  "!HitTestFullEngineCoopClientDoorMenu(geometry, x, y, action, inside))"
+  "Controller.cancelDoorSelection();"
   "else (void)Submit(Controller.submitDoorAction(view, action), view);"
   "if (Submit(Controller.clickDoor(view, doorTile), view))"
   "const std::int32_t loot = LootTileUnderMouse(doorView);"
@@ -7491,7 +7494,7 @@ require_ordered_fragments(coop_battle_menus_client_source
   "The battle menus must be drawn with stock's pictures from the geometry the clicks use"
   "LoadPicture(\"INTERFACE\\\\newicons3.sti\", Icons) && LoadPicture(\"INTERFACE\\\\door_op2.sti\", DoorIcons) &&"
   "DrawSoldierTooltip(Person.text.c_str());"
-  "if (ActionGreyed(entry, hand, CoopClientBattleMenuMerc(MenuMerc))) break;"
+  "AnswerActionMenu(kind, ButtonAt(MenuPlace,"
   "BuildFullEngineCoopClientDoorMenuGeometry(view.door, geometry) && PicturesReady();")
 require_ordered_fragments(coop_stock_door_screen_source
   "The co-op tactical Screen must open stock's battle menus on a held right button and let them take their events first"
@@ -7501,9 +7504,13 @@ require_ordered_fragments(coop_stock_door_screen_source
   "OpenCoopClientActionMenu(Controller.selectedActor(),"
   "RightHold.refuse();"
   "if (event.usEvent == RIGHT_BUTTON_UP && !RightHold.release()) return true;"
+  "else if (pick.moves) BackToMoving();"
+  "else if (merc == nullptr)"
+  "CloseCoopClientActionMenu();"
   "if (HandleTalkPanelInput(event, view))"
   "if (HandleBattleMenuInput(event, presentation, view))"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);")
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (OpenWorkingMercAssign(view)) continue;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp" coop_stock_door_feedback_source)
 require_ordered_fragments(coop_stock_door_feedback_source
   "The client's command line must know every receipt reason the protocol can send"
@@ -7643,12 +7650,19 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "!under->hostileToPlayerTeam && under->team == 0;"
   "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
   "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
-  "if (robot && Controller.heldAmmunition(view))"
-  "(void)Submit(Controller.reloadRobot(view, hovered), view);"
+  "if (robot && Controller.heldAmmunition(view)) LoadRobot(presentation, view, hovered);"
   "else if (GiveRobotHeldItem(presentation, view, hovered)) {}"
   "PassHeldItem(view, hovered);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A magazine for the robot must go out once at the click, and once more only when the merc has come there on foot"
+  "void LoadRobot(const FullEngineCoopClientPresentationView& presentation,"
+  "Controller.reloadRobot(view, robot);"
+  "if (!Submit(order, view) || beside || target == nullptr) return;"
+  "RobotWalk.arm("
+  "if (!RobotWalk.update(seen, now)) return;"
+  "SubmitOnArrival(Controller.reloadRobotAgain(view, RobotLoading.order, RobotLoading.pocket), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must be given as one command to the clicked NPC"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
@@ -11218,7 +11232,9 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source
 strip_cxx_comments(coop_skills_server_source coop_skills_server_code)
 require_ordered_fragments(coop_skills_server_code
   "The server must check who gives a skill's order and ask stock again before it runs"
+  "!live.captureTurn(turn) || !turn.worldLoaded || turn.sharedDecisionPending ||"
   "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "!live.captureActor(id, state) || !state.exactIdentity || !state.controllable)"
   "TacticalActorSkills::canUse(merc, static_cast<std::int32_t>(skill), true,"
   "CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)"
   "const bool may = MayUse(merc, use.skill, tile);"
@@ -11227,6 +11243,15 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# The colours of the chance to hit go to a player: they must not point at somebody unseen.
+file(READ "${SOURCE_ROOT}/Tactical/DisplayCover.cpp" coop_shot_display_source)
+string(REPLACE "\r\n" "\n" coop_shot_display_source "${coop_shot_display_source}")
+require_ordered_fragments(coop_shot_display_source
+  "The co-op display of the chance to hit must ask another tile where somebody unseen stands"
+  "INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof )"
+  "pSoldier->awareness().opponentKnowledge()[ubThere] == SEEN_CURRENTLY ||"
+  "size_t CalculateShotsAtTiles("
+  "CalcChanceToHitGun( pSoldier, ShotTileToAsk( pSoldier, tile.sGridNo, tile.fRoof ), sAimTime,")
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)
@@ -54858,6 +54883,7 @@ require_ordered_fragments(coop_pages_screen_source
   "An open page takes the release of a held button, so no menu and no window of the battle may wait for it, and an autoresolved battle is heard as it happens"
   "if (ServeCoopClientPages(presentationReady,"
   "CloseBattleMenus();"
+  "CloseCoopClientSkillBoxes();"
   "CoverCoopClientPlacement();"
   "if (!presentationReady) CoverCoopClientAutoResolve();"
   "if (panelOpen) (void)Controller.openInventory(behind);"
