@@ -289,6 +289,7 @@ void WhatAClientPlays()
 	CHECK(!late.ear.cutShort() && !late.ear.waiting(), "and who has not heard it yet does not start it");
 
 	// The server counts from the start again: what it says now is new, whatever its number.
+	late.ear.over();
 	(void)server.say(Line());
 	late.look(server);
 	CHECK(late.ear.next(), "somebody talks");

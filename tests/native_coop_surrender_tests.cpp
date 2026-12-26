@@ -1087,6 +1087,9 @@ int TestSpeech()
 	using Code = DedicatedCoopTalkCode;
 	// An empty field in daylight, where a merc sees farther than the militia hear.
 	CHECK(AllocateWorldTileMap(static_cast<UINT32>(WORLD_MAX)), "there is a field");
+	if (failures) return 1;
+	// Sight asks what the person who is looked at stands on; without this it looks for a ground picture.
+	for (INT32 tile = 0; tile < WORLD_MAX; ++tile) GetMapElement(tile).ubTerrainID = FLAT_GROUND;
 	gGameExternalOptions.ubStraightSightRange = 13;
 	for (auto& modifier : gGameExternalOptions.ubBrightnessVisionMod) modifier = 120;
 	TacticalActorVisibility::initializeRanges();
@@ -1166,10 +1169,11 @@ int TestSpeech()
 	CHECK(told2.outcome == Outcome::Refused && told2.text.find(L"Fox") != std::wstring::npos && DialogueQueueLength() == 0,
 		"and for one who lies collapsed");
 	mate.collapseState().tactical() = FALSE;
-	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && DialogueQueueLength() == 1 && SummarizeDialogueQueue(&queued) &&
+	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && DialogueQueueLines() == 1 && SummarizeDialogueQueue(&queued) &&
 		queued.character == 22 && queued.quote == QUOTE_NEGATIVE_COMPANY, "they answer with stock's quote");
+	CHECK(DialogueQueueLength() == 2, "and stock asks whether the other merc reacts");
 	CHECK(one.talk(mercId, mateId).outcome == Outcome::Applied && one.talk(mercId, mateId).outcome == Outcome::NotNow &&
-		DialogueQueueLength() == 2, "a hundred clicks do not talk over everybody else");
+		DialogueQueueLines() == 2, "a hundred clicks do not talk over everybody else");
 	EmptyDialogueQueue();
 
 	// Whom a client shows the talk cursor on.

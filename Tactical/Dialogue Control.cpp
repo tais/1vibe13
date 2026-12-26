@@ -377,6 +377,18 @@ UINT32 DialogueQueueLength( )
 	return static_cast<UINT32>( ghDialogueQ.size() );
 }
 
+UINT32 DialogueQueueLines( )
+{
+	std::queue<DIALOGUE_Q_STRUCT> rest = ghDialogueQ;
+	UINT32 lines = 0;
+	for ( ; !rest.empty(); rest.pop() )
+	{
+		if ( LegacyFlagsForDialogueEffect( rest.front().specialEvent ) == 0 )
+			++lines;
+	}
+	return lines;
+}
+
 
 void KeepDialogueQueueHead( UINT32 kept )
 {

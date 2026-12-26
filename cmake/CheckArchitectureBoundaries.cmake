@@ -12681,7 +12681,7 @@ require_ordered_fragments(coop_talk_teammate_source
   "CoopBookAnswer RunDedicatedCoopTalkToTeammate("
   "TacticalActor* const merc = view.controls(who) ? ResolveJa2TacticalEntity(who) : nullptr;"
   "!IsValidTalkableNPC(teammate->identity().id(), FALSE, TRUE, FALSE))"
-  "if (DialogueQueueLength() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (DialogueQueueLines() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "TalkToTeammate(*merc, *teammate);")
 file(READ "${SOURCE_ROOT}/Tactical/Handle UI.cpp" coop_talk_native_source)
 require_ordered_fragments(coop_talk_native_source

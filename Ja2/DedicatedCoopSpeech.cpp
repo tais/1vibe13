@@ -322,7 +322,7 @@ CoopBookAnswer RunDedicatedCoopTalkToTeammate(const CoopBookView& view, const Co
 		AM_AN_EPC(teammate) || !IsValidTalkableNPC(teammate->identity().id(), FALSE, TRUE, FALSE))
 		return MakeCoopBookAnswer(CoopBookOutcome::Refused);
 	// Everybody hears it: the answers of a hundred clicks would hold up what others have to say.
-	if (DialogueQueueLength() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	if (DialogueQueueLines() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	const std::wstring whyNot = TalkToTeammate(*merc, *teammate);
 	return whyNot.empty() ? MakeCoopBookAnswer(CoopBookOutcome::Applied)
 		: MakeCoopBookAnswer(CoopBookOutcome::Refused, whyNot.c_str());
