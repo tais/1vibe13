@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 // What stock's panels show, worked out without any stock code, so a test can ask it.
@@ -19,6 +20,15 @@ struct CoopClientPanelMember
 	std::int16_t squad = -1;
 	// Controlled by this player.
 	bool own = false;
+	// On their feet, and not one who only watches while others have an interrupt: stock's
+	// keys lead to them.
+	bool ready = true;
+	// Alive. The arrows of stock's merc panel stop at the unconscious too, but not at
+	// somebody the squad escorts nor at a robot: they have no such panel.
+	bool alive = true;
+	bool regular = true;
+	// The place Ctrl and an arrow key gave them; negative goes by the number of the merc.
+	std::int32_t place = -1;
 };
 
 struct CoopClientPanelSquad
@@ -26,9 +36,15 @@ struct CoopClientPanelSquad
 	std::vector<TacticalEntityId> mercs;
 };
 
+inline std::int32_t CoopClientPanelPlace(const CoopClientPanelMember& member) noexcept
+{
+	return member.place >= 0 ? member.place : static_cast<std::int32_t>(member.merc.slot);
+}
+
 inline bool CoopClientPanelMemberBefore(const CoopClientPanelMember& a, const CoopClientPanelMember& b) noexcept
 {
-	return a.merc < b.merc;
+	const std::int32_t left = CoopClientPanelPlace(a), right = CoopClientPanelPlace(b);
+	return left != right ? left < right : a.merc < b.merc;
 }
 
 // The faces of the team panel: the squad the selected merc is in, with a teammate's mercs
@@ -69,9 +85,9 @@ inline CoopClientPanelSquad ChooseCoopClientPanelSquad(std::vector<CoopClientPan
 	return chosen;
 }
 
-// The squad button: this player's first merc in the squad that comes after the selected
-// merc's; after the last squad the mercs who are in none, then the lowest again. Invalid
-// when there is nobody else to go to.
+// Stock's FindNextActiveSquad: this player's first merc in the squad that comes after the
+// selected merc's; after the last squad the mercs who are in none, then the lowest again.
+// Invalid when there is nobody else to go to.
 inline TacticalEntityId NextCoopClientPanelSquadMerc(std::vector<CoopClientPanelMember> team, TacticalEntityId selected)
 {
 	std::sort(team.begin(), team.end(), CoopClientPanelMemberBefore);
@@ -84,11 +100,113 @@ inline TacticalEntityId NextCoopClientPanelSquadMerc(std::vector<CoopClientPanel
 	const CoopClientPanelMember* lowest = nullptr;
 	for (const CoopClientPanelMember& member : team)
 	{
-		if (!member.own || place(member) == now) continue;
+		if (!member.own || !member.ready || place(member) == now) continue;
 		if (lowest == nullptr || place(member) < place(*lowest)) lowest = &member;
 		if (place(member) > now && (after == nullptr || place(member) < place(*after))) after = &member;
 	}
 	return after != nullptr ? after->merc : lowest != nullptr ? lowest->merc : TacticalEntityId{};
+}
+
+// Stock's Space and wheel down (FindNextMercInTeamPanel): the next merc of the squad who can
+// act; after the last of them the next squad, with stock's option for it, else the first
+// again. Invalid when nobody else can.
+inline TacticalEntityId NextCoopClientPanelMerc(std::vector<CoopClientPanelMember> team, TacticalEntityId selected, bool nextSquad)
+{
+	std::sort(team.begin(), team.end(), CoopClientPanelMemberBefore);
+	const auto at = std::find_if(team.begin(), team.end(),
+		[&](const CoopClientPanelMember& member) { return member.merc == selected; });
+	if (at == team.end()) return NextCoopClientPanelSquadMerc(std::move(team), selected);
+	const auto next = [&](const CoopClientPanelMember& member) {
+		return member.squad == at->squad && member.own && member.ready;
+	};
+	const auto after = std::find_if(at + 1, team.end(), next);
+	if (after != team.end()) return after->merc;
+	if (nextSquad)
+	{
+		const TacticalEntityId other = NextCoopClientPanelSquadMerc(team, selected);
+		if (other.valid()) return other;
+	}
+	const auto before = std::find_if(team.begin(), at, next);
+	return before != at ? before->merc : TacticalEntityId{};
+}
+
+// The arrows of stock's merc panel, and the wheel up (FindPrevActiveAndAliveMerc): round the
+// squad by the numbers of the mercs. Invalid when the merc is the only one.
+inline TacticalEntityId StepCoopClientPanelMerc(const std::vector<CoopClientPanelMember>& team, TacticalEntityId selected, bool forward)
+{
+	const CoopClientPanelMember* now = nullptr;
+	for (const CoopClientPanelMember& member : team)
+		if (member.merc == selected) now = &member;
+	if (now == nullptr) return {};
+	const CoopClientPanelMember* nearest = nullptr;
+	const CoopClientPanelMember* farthest = nullptr;
+	const auto nearer = [&](const CoopClientPanelMember& a, const CoopClientPanelMember& b) {
+		return forward ? a.merc < b.merc : b.merc < a.merc;
+	};
+	for (const CoopClientPanelMember& member : team)
+	{
+		if (!member.own || !member.alive || !member.regular || member.squad != now->squad || member.merc == selected) continue;
+		if (nearer(*now, member) && (nearest == nullptr || nearer(member, *nearest))) nearest = &member;
+		if (farthest == nullptr || nearer(member, *farthest)) farthest = &member;
+	}
+	return nearest != nullptr ? nearest->merc : farthest != nullptr ? farthest->merc : TacticalEntityId{};
+}
+
+// The rows of stock's squad list: the squads here that a merc of this player is in.
+inline std::vector<std::int16_t> CoopClientPanelSquadsHere(const std::vector<CoopClientPanelMember>& team, bool ready = false)
+{
+	std::vector<std::int16_t> squads;
+	for (const CoopClientPanelMember& member : team)
+		if (member.own && member.alive && (member.ready || !ready) && member.squad >= 0) squads.push_back(member.squad);
+	std::sort(squads.begin(), squads.end());
+	squads.erase(std::unique(squads.begin(), squads.end()), squads.end());
+	return squads;
+}
+
+// Who leads a squad that is chosen by its number: its first merc who can act, else nobody.
+inline TacticalEntityId FirstCoopClientPanelMerc(std::vector<CoopClientPanelMember> team, std::int16_t squad)
+{
+	std::sort(team.begin(), team.end(), CoopClientPanelMemberBefore);
+	for (const CoopClientPanelMember& member : team)
+		if (member.own && member.ready && member.squad == squad) return member.merc;
+	return {};
+}
+
+// Stock's 1 to 9 and 0: the squads here with somebody who can act, counted from the lowest
+// (ChangeCurrentSquad). Invalid when there are not so many.
+inline TacticalEntityId CoopClientPanelSquadByKey(const std::vector<CoopClientPanelMember>& team, std::size_t key)
+{
+	const std::vector<std::int16_t> squads = CoopClientPanelSquadsHere(team, true);
+	return key < squads.size() ? FirstCoopClientPanelMerc(team, squads[key]) : TacticalEntityId{};
+}
+
+// What a click on a face and the keys for it do (HandleLocateSelectMerc). `rings`: stock's
+// circles stand round the merc already.
+enum class CoopClientMercPick : std::uint8_t { Point, Glide, Select };
+struct CoopClientMercPickAsked
+{
+	bool selected = false, standing = true, alt = false, rings = false;
+	// F1 to F10 select at once.
+	bool always = false;
+	// Stock's option for the way of Jagged Alliance 1: a first click only points.
+	bool oldWay = false;
+};
+inline CoopClientMercPick PickCoopClientMerc(const CoopClientMercPickAsked& asked) noexcept
+{
+	if (!asked.standing) return CoopClientMercPick::Point;
+	if (asked.alt) return asked.oldWay ? CoopClientMercPick::Select : CoopClientMercPick::Point;
+	if (asked.selected) return CoopClientMercPick::Glide;
+	return asked.oldWay && !asked.rings && !asked.always ? CoopClientMercPick::Point : CoopClientMercPick::Select;
+}
+
+// A click on the number of enemies a merc sees goes to the next of them (CycleVisibleEnemies).
+inline TacticalEntityId NextCoopClientSeenPerson(std::vector<TacticalEntityId> seen, TacticalEntityId last)
+{
+	if (seen.empty()) return {};
+	std::sort(seen.begin(), seen.end());
+	for (const TacticalEntityId person : seen)
+		if (last.valid() && last < person) return person;
+	return seen.front();
 }
 
 // The bar at the top of the screen.
@@ -191,11 +309,14 @@ struct CoopClientPanelPicture
 	std::uint16_t heldSlot = 65535;
 	std::uint8_t cursor = 0;
 	std::int8_t level = 0;
+	// The game is paused, the buttons are shut off, the squad list stands for the radar.
+	bool paused = false, covered = false, squadList = false;
 
 	bool operator==(const CoopClientPanelPicture& other) const noexcept
 	{
 		return world == other.world && selected == other.selected && merc == other.merc && turn == other.turn &&
-			faces == other.faces && heldSlot == other.heldSlot && cursor == other.cursor && level == other.level;
+			faces == other.faces && heldSlot == other.heldSlot && cursor == other.cursor && level == other.level &&
+			paused == other.paused && covered == other.covered && squadList == other.squadList;
 	}
 	bool operator!=(const CoopClientPanelPicture& other) const noexcept { return !(*this == other); }
 };

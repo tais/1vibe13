@@ -67,6 +67,7 @@
 #include "FullEngineCoopClientMoneyBoxPanel.h"
 #include "FullEngineCoopClientItemListsPanel.h"
 #include "FullEngineCoopClientTalkPanel.h"
+#include "CoopClientMercPicks.h"
 #include "CoopClientPanelOrders.h"
 #include "CoopClientStockPanels.h"
 #include "CoopClientBattleView.h"
@@ -4564,7 +4565,7 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 	using Order = CoopClientPanelOrder;
 	if (press.action == TacticalPanelAction::None) return;
 	const TacticalEntityId merc = Controller.selectedActor();
-	const auto answer = DispatchCoopClientPanelPress(Controller, view, press, CoopClientStockPanelsNextSquad());
+	const auto answer = DispatchCoopClientPanelPress(Controller, view, press);
 	const bool talk = TalkCursorUp(), look = LookCursorUp(), hand = HandCursorUp();
 	// The mouse is on the panel, and the panel holds back no order of its own button.
 	PutMercPanelAside(false);
@@ -4591,9 +4592,7 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 		case Order::Options:
 			ScreenFeedback(L"The options can't be opened in co-op yet.", nullptr);
 			break;
-		case Order::Pause:
-			ScreenFeedback(L"Time can be stopped on the map screen.", nullptr);
-			break;
+		case Order::Pause: AskCoopClientPause(); break;
 		// One of the three cursors is up at a time; its own button puts it away.
 		case Order::Look:
 		case Order::Talk:
@@ -4605,35 +4604,81 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 			if (Controller.actionCursor() != ActionCursor::None) Controller.cancelActionCursor();
 			break;
 		case Order::ViewLevel: (void)ToggleFullEngineCoopClientPresentationViewLevel(); break;
+		case Order::Mute: (void)SendCoopClientMercMute(merc, !CoopClientMercMuted(merc)); break;
+		case Order::SquadList: ToggleCoopClientSquadList(); break;
 		case Order::Selected:
-			(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(presentation.state.worldGeneration);
+			HoldFullEngineCoopClientPresentationCamera(Controller.selectedActor());
+			(void)ShowFullEngineCoopClientPresentationPerson(presentation.state.worldGeneration, Controller.selectedActor(), false);
 			break;
+		case Order::Picked: HoldFullEngineCoopClientPresentationCamera(Controller.selectedActor()); break;
 		case Order::NotYet:
 			ScreenFeedback(L"That can't be done in co-op yet.", nullptr);
 			break;
 	}
 }
 
+CoopClientMercPickView MercPickView(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	return {presentation.resynchronizing ? nullptr : presentation.snapshot, presentation.state.worldGeneration, Controller.selectedActor()};
+}
+
+void AttachMercPicks() noexcept
+{
+	CoopClientMercPickHands hands;
+	hands.select = [](TacticalEntityId merc) {
+		FullEngineCoopClientPresentationView shown;
+		return GetFullEngineCoopClientRuntime().presentationView(shown) && Controller.selectActor(ControllerView(shown), merc);
+	};
+	hands.squadShown = [](std::int16_t squad) {
+		std::array<wchar_t, 128> text{};
+		// Stock's lines (Turn Based Input.cpp, Shift+Space).
+		if (gGameExternalOptions.fUseXMLSquadNames && static_cast<std::size_t>(squad) <
+			(std::min)(static_cast<std::size_t>(ON_DUTY), gSquadNameVector.size()))
+			(void)sgp_swprintf(text.data(), text.size(), pMessageStrings[MSG_SQUAD_ACTIVE_STRING],
+				gSquadNameVector[static_cast<std::size_t>(squad)].c_str());
+		else (void)sgp_swprintf(text.data(), text.size(), pMessageStrings[MSG_SQUAD_ACTIVE], static_cast<int>(squad) + 1);
+		(void)GetFullEngineCoopClientRuntime().addLocalMessage(FullEngineCoopClientLocalLine(text.data(), FONT_MCOLOR_LTYELLOW, MSG_INTERFACE));
+	};
+	hands.someoneElses = [](TacticalEntityId merc) {
+		FullEngineCoopClientPresentationView shown;
+		if (GetFullEngineCoopClientRuntime().presentationView(shown)) SayAnotherPlayersMerc(ControllerView(shown), merc);
+	};
+	AttachCoopClientMercPicks(hands);
+}
+
 // A click on a picture of stock's panel with nothing on the cursor; false when it was on
-// none, or on a face of the team panel, which every click takes the same way.
+// none of them that is for this one.
 bool HandleStockPanelClick(const FullEngineCoopClientPresentationView& presentation,
-	FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y, bool right) noexcept
+	FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y, bool right, bool alt) noexcept
 {
 	CoopClientPanelPart part{};
 	const TacticalEntityId merc = CoopClientStockPanelMercAt(x, y, part);
 	if (!merc.valid() || !NothingOnTheCursor()) return false;
 	if (CoopClientMercPanelShown())
 	{
-		// Stock's SelectedMercButtonCallback: back to the team panel, or where he is.
+		// Stock's SelectedMercButtonCallback: back to the team panel, or where the merc is.
 		if (right) Controller.closeInventory();
-		else (void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(presentation.state.worldGeneration);
+		else (void)ClickCoopClientMerc(MercPickView(presentation), merc, part, alt);
 		return true;
 	}
-	if (part == CoopClientPanelPart::Face) return false;
+	if (part == CoopClientPanelPart::Enemies && !right)
+	{
+		(void)ClickCoopClientMerc(MercPickView(presentation), merc, part, alt);
+		return true;
+	}
+	if (part == CoopClientPanelPart::Face || part == CoopClientPanelPart::Enemies) return false;
 	if (right)
 	{
-		// Stock's TMClickFirstHandInvCallback: what is in one hand goes to the other.
-		if (Controller.selectActor(view, merc)) (void)Submit(SwapCoopClientHands(Controller, view), view);
+		// Stock's TMClickFirstHandInvCallback: what is in one hand goes to the other, and
+		// whoever is selected stays selected.
+		const TacticalEntityId before = Controller.selectedActor();
+		if (Controller.selectActor(view, merc))
+		{
+			const auto swap = SwapCoopClientHands(Controller, view);
+			if (before != merc) (void)Controller.selectActor(view, before);
+			(void)Submit(swap, view);
+		}
+		else SayAnotherPlayersMerc(view, merc);
 	}
 	// A hand is the way to the action cursor; the other one takes the slung weapon out.
 	else if (part == CoopClientPanelPart::FirstHand)
@@ -4781,7 +4826,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
 			continue;
 		}
-		if (HandleCoopClientSpeechInput(event, EscapeEndsALine())) continue;
+		if (HandleCoopClientSpeechInput(event, EscapeEndsALine()))
+		{
+			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
+			continue;
+		}
 		if (HandleTalkPanelInput(event, view))
 		{
 			RetirementConfirmation.cancel();
@@ -4965,8 +5014,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// Stock: a right-click on a merc's face in the TEAM panel opens that
 			// merc's panel (Interface Panels.cpp, gbNewPanel = SM_PANEL).
 			FullEngineCoopClientPresentationClick portrait;
-			if (!Controller.selectingDoor() && HandleStockPanelClick(presentation, view,
-					static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)), true))
+			if (!Controller.selectingDoor() && HandleStockPanelClick(presentation, view, static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)), true, (event.usKeyState & ALT_DOWN) != 0))
 				continue;
 			if (!Controller.inventoryOpen() && !Controller.selectingDoor() &&
 				ResolveFullEngineCoopClientPresentationClick(static_cast<std::int32_t>(_EvMouseX(&event)),
@@ -5019,8 +5068,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 						released.kind == FullEngineCoopClientPresentationClickKind::WorldGrid))
 					continue;
 			}
-			if (!Controller.selectingDoor() && HandleStockPanelClick(presentation, view,
-					static_cast<std::int32_t>(_EvMouseX(&event)), static_cast<std::int32_t>(_EvMouseY(&event)), false))
+			if (!Controller.selectingDoor() && HandleStockPanelClick(presentation, view, static_cast<std::int32_t>(_EvMouseX(&event)),
+					static_cast<std::int32_t>(_EvMouseY(&event)), false, (event.usKeyState & ALT_DOWN) != 0))
 				continue;
 			if (Controller.inventoryOpen())
 			{
@@ -5170,10 +5219,15 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Submit(Controller.face(view, direction), view);
 				continue;
 			}
-			// The face of the merc who is selected already shows where he is.
-			if (CoopClientStockPanelsShown() && click.kind == FullEngineCoopClientPresentationClickKind::RosterActor &&
-				click.actor == Controller.selectedActor())
-				(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(presentation.state.worldGeneration);
+			// A face selects the merc, or shows where the merc is; the cursor is for moving again.
+			if (CoopClientStockPanelsShown() && click.kind == FullEngineCoopClientPresentationClickKind::RosterActor)
+			{
+				if (Controller.actionCursor() != ActionCursor::None) Controller.cancelActionCursor();
+				HandCursor = false;
+				(void)ClickCoopClientMerc(MercPickView(presentation), click.actor, CoopClientPanelPart::Face,
+					(event.usKeyState & ALT_DOWN) != 0);
+				continue;
+			}
 			// The action cursor owns world clicks; a portrait still selects
 			// (and, as in stock, returns to the move cursor).
 			if (Controller.actionCursor() != ActionCursor::None)
@@ -5199,7 +5253,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				// body, selects that merc (I_SELECT_MERC).
 				TacticalEntityId own;
 				if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&
-					Controller.selectActor(view, own)) continue;
+					Controller.selectActor(view, own))
+				{
+					HoldFullEngineCoopClientPresentationCamera(own);
+					continue;
+				}
 			}
 			// Stock's click on a mine under its blue flag asks what to do with it,
 			// before anything else that lies there (HandleSoldierPickupItem).
@@ -5358,9 +5416,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					(void)Submit(Controller.stance(view, stance), view);
 				continue;
 			}
-			if (up ? Controller.selectPrevious(view) : Controller.selectNext(view))
-				(void)RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
-					presentation.state.worldGeneration);
+			StepCoopClientMerc(MercPickView(presentation), !up);
 			continue;
 		}
 		if (event.usEvent != KEY_DOWN) continue;
@@ -5483,13 +5539,11 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			continue;
 		}
 
+		// Stock's keys from merc to merc and from squad to squad.
+		if (HandleCoopClientMercKey(event, MercPickView(presentation))) continue;
 		// Stock's tactical keys (Turn Based Input.cpp, 11.3).
 		switch (key)
 		{
-			// Stock Space selects the next merc.
-			case SPACE:
-				(void)Controller.selectNext(view);
-				break;
 			// Stock Esc closes what is open; with nothing open it stops the
 			// selected merc's move or treatment here.
 			case ESC:
@@ -9885,6 +9939,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AnnounceSilentServer();
 	AttachSquadOrders();
 	AttachSkills();
+	AttachMercPicks();
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	ServeCoopClientSpeech();
 	FollowCoopClientMapBoxes();
@@ -10653,6 +10708,9 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	output.cursor = TalkCursorUp() ? TacticalPanelAction::Talk : LookCursorUp() ? TacticalPanelAction::Look :
 		HandCursorUp() ? TacticalPanelAction::HandCursor : TacticalPanelAction::None;
 	output.turnWords = StockTurnWords;
+	output.paused = CoopClientGamePaused();
+	// Stock shuts the panel's buttons off under these two (DisableTacticalTeamPanelButtons).
+	output.covered = CoopClientOverheadMapOpen() || PickupMenu.isOpen();
 	return true;
 }
 

@@ -372,6 +372,7 @@ public:
 		ClearCoopClientBattleEvents();
 		walk_.clear();
 		slideGrid_ = -1;
+		heldFocus_ = {};
 		// The panel's VObjects are allowed to reference the same renderer
 		// infrastructure as the proxy/world layers, so revoke them first.
 		passiveUi_.teardown();
@@ -521,6 +522,26 @@ public:
 		return !ApplyScrollingForStaticPresentation(static_cast<INT16>(worldX), static_cast<INT16>(worldY),
 			FALSE, TRUE);
 	}
+
+	// Stock's LocateSoldier and SlideTo: its circles round the person, and unless they are
+	// in view the camera goes there, at once or gliding.
+	bool showPerson(std::uint64_t worldGeneration, TacticalEntityId person, bool glide) noexcept
+	{
+		const TacticalActor* const actor = battleActor(person);
+		if (!interfaceReady_ || actor == nullptr || actors_.worldGeneration() != worldGeneration) return false;
+		PointCoopClientBattleAt(person);
+		const std::int32_t grid = actor->position().gridNo();
+		if (TileIsOutOfBounds(grid) || GridNoOnScreen(grid)) return true;
+		if (!glide) return centerCameraAtGrid(worldGeneration, grid);
+		if (cameraPolicy_.worldGeneration() != worldGeneration || !cameraPolicy_.detach(worldGeneration, focusedActor_)) return false;
+		slideGrid_ = grid;
+		slideHome_ = person == focusedActor_;
+		slidAt_ = FullEngineCoopClientMessageClock();
+		return true;
+	}
+
+	// Stock selects a merc without moving the view.
+	void holdCamera(TacticalEntityId next) noexcept { heldFocus_ = next; }
 
 	bool recenterCameraOnSelectedActor(
 		std::uint64_t worldGeneration) noexcept
@@ -1144,12 +1165,16 @@ private:
 		const bool cameraWorldChanged =
 			cameraPolicy_.worldGeneration() != worldGeneration;
 		const bool focusChanged = resolved != focusedActor_;
+		const bool held = focusChanged && resolved.valid() && resolved == heldFocus_ &&
+			cameraInitialized_ && !cameraWorldChanged;
+		if (focusChanged) heldFocus_ = {};
 		const bool following =
-			cameraPolicy_.synchronize(worldGeneration, resolved);
+			cameraPolicy_.synchronize(worldGeneration, resolved) &&
+			!(held && cameraPolicy_.detach(worldGeneration, resolved));
 		const bool shouldCenter = forceCamera || !cameraInitialized_ ||
-			cameraWorldChanged || focusChanged || (replicaRefresh && following);
+			cameraWorldChanged || (focusChanged && !held) || (replicaRefresh && following);
 		// Whoever puts it somewhere ends a glide.
-		if (shouldCenter) slideGrid_ = -1;
+		if (shouldCenter || held) slideGrid_ = -1;
 		if (actor == nullptr)
 		{
 			gusSelectedSoldier = NOBODY;
@@ -1202,6 +1227,8 @@ private:
 	std::int32_t slideGrid_ = -1;
 	bool slideHome_ = false;
 	std::uint64_t slidAt_ = 0;
+	// Whom the player selects without the camera going there.
+	TacticalEntityId heldFocus_;
 	FullEngineCoopClientPresentationInventory inventoryUi_{
 		MakeFullEngineCoopClientPresentationInventoryNativeServices()};
 	bool inventoryWasOpen_ = false;
@@ -1360,6 +1387,21 @@ bool CenterFullEngineCoopClientPresentationCameraAtPoint(
 			FullEngineCoopClientPresentationWorldResult::Ready &&
 		composition.host.readiness().ready() &&
 		composition.adapter.centerCameraAtPoint(worldGeneration, worldX, worldY);
+}
+
+bool ShowFullEngineCoopClientPresentationPerson(
+	std::uint64_t worldGeneration, TacticalEntityId person, bool glide) noexcept
+{
+	PresentationComposition& composition = Composition();
+	return composition.result ==
+			FullEngineCoopClientPresentationWorldResult::Ready &&
+		composition.host.readiness().ready() &&
+		composition.adapter.showPerson(worldGeneration, person, glide);
+}
+
+void HoldFullEngineCoopClientPresentationCamera(TacticalEntityId next) noexcept
+{
+	Composition().adapter.holdCamera(next);
 }
 
 std::int8_t FullEngineCoopClientPresentationViewLevel() noexcept
