@@ -35,6 +35,7 @@
 #include "DedicatedCoopMissionBootstrap.h"
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopAssignments.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopExitGrids.h"
@@ -2856,6 +2857,7 @@ struct DedicatedCoopRuntime::Impl
 			lastLampsDiagnostic = nullptr;
 			book.clear();
 			ClearDedicatedCoopMapBoxes();
+			ForgetDedicatedCoopAssignQuestions();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;
 			if (!campaignGroupsLedger.beginSession(epoch) || !campaignTeamLedger.beginSession(epoch)) return false;
