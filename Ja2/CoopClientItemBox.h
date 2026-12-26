@@ -65,6 +65,9 @@ struct CoopClientItemBoxHeld
 	std::uint8_t slot = NoItemBoxSlot;
 	std::uint8_t object = AnyItemBoxObject;
 	std::uint8_t count = 0;  // how many of the stack, 0 for all
+	// On the map it may come from a sector's pile or from another merc: exactly what is
+	// held, only read during the call. The wish then has no slot for it (NoItemBoxSlot).
+	const CoopSession::CoopItem* item = nullptr;
 };
 
 struct CoopClientItemBoxWish

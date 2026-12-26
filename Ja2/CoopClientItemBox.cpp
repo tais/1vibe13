@@ -450,6 +450,12 @@ ItemBoxOrder Order(State& state, Act act)
 	return order;
 }
 
+// What is held is of the very stack the box is on.
+bool OutOfTheBox(const State& state) noexcept
+{
+	return state.held.slot != NoItemBoxSlot && state.held.slot == state.thing.slot;
+}
+
 void PressAttachment(State& state, UINT32 place)
 {
 	// Stock takes no click on the places of an attachment's own box.
@@ -464,7 +470,7 @@ void PressAttachment(State& state, UINT32 place)
 		order.there = was;
 		return Send(state, OrderFor(order, was, 1));
 	}
-	if (state.held.slot == NoItemBoxSlot || state.held.slot == state.thing.slot) return;
+	if (OutOfTheBox(state)) return;
 	ItemBoxOrder order = Order(state, Act::Attach);
 	order.place = static_cast<std::uint8_t>(place);
 	order.there = was;
@@ -488,7 +494,7 @@ void PressAmmunition(State& state, OBJECTTYPE& gun, UINT8 unit)
 	if (holds)
 	{
 		// Stock loads no gun out of a crate, and only ammunition goes in here.
-		if (state.held.slot == NoItemBoxSlot || state.held.slot == state.thing.slot ||
+		if (OutOfTheBox(state) ||
 			(Item[state.heldCopy.usItem].usItemClass & IC_AMMO) == 0 ||
 			Magazine[Item[state.heldCopy.usItem].ubClassIndex].ubMagType >= AMMO_BOX) return;
 		order.heldSlot = state.held.slot;
@@ -558,7 +564,7 @@ void PressKeyCell(State& state, UINT32 place)
 		order.item = static_cast<std::uint16_t>(there->ubKeyID + 1);
 		return Send(state, OrderFor(order, ItemOfKey(there->ubKeyID), all ? there->ubNumber : UINT8{1}));
 	}
-	if (state.held.slot == NoItemBoxSlot || Item[state.heldCopy.usItem].usItemClass != IC_KEY) return;
+	if (Item[state.heldCopy.usItem].usItemClass != IC_KEY) return;
 	const UINT8 key = state.heldCopy[0]->data.key.ubKeyID;
 	order.act = Act::KeysOn;
 	order.heldSlot = state.held.slot;
@@ -645,9 +651,10 @@ const ItemBoxHost StockHost{Pressed, Original};
 
 void TakeHeld(State& state, TacticalEntityId merc, const CoopClientItemBoxHeld& held)
 {
-	const CoopItem* const stack = held.slot == NoItemBoxSlot ? nullptr : PocketOf(merc, held.slot);
+	const CoopItem* const stack = held.item || held.slot == NoItemBoxSlot ? nullptr : PocketOf(merc, held.slot);
 	CoopItem now;
-	if (stack)
+	if (held.item) now = *held.item;
+	else if (stack)
 	{
 		now = *stack;
 		if (held.object != AnyItemBoxObject)
@@ -659,6 +666,7 @@ void TakeHeld(State& state, TacticalEntityId merc, const CoopClientItemBoxHeld& 
 	}
 	const bool same = held.slot == state.held.slot && held.object == state.held.object && SameCoopItem(now, state.heldRecord);
 	state.held = held;
+	state.held.item = nullptr;
 	if (same) return;
 	state.changed = state.changed || state.shows != Shows::Nothing;
 	if (!BuildCoopItem(now, state.heldCopy, OwnerOf(merc))) now = {};
