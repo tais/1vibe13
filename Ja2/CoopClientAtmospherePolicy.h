@@ -3,6 +3,7 @@
 
 #include <Multiplayer/CoopAtmosphere.h>
 
+#include <cstddef>
 #include <cstdint>
 
 // What the co-op client plays and shows around the game, decided from what the server
@@ -211,6 +212,8 @@ public:
 		part_ = CoopClientScenePart::None;
 	}
 	CoopClientScenePart part() const noexcept { return part_; }
+	// Stock takes the mouse pointer away while the map zooms or a sector fades.
+	bool hidesPointer() const noexcept { return part_ == CoopClientScenePart::Zoom || part_ == CoopClientScenePart::FadeOut; }
 	std::uint64_t elapsed(std::uint64_t nowMilliseconds) const noexcept
 	{
 		return nowMilliseconds > started_ ? nowMilliseconds - started_ : 0;
@@ -332,6 +335,22 @@ private:
 };
 
 // ---- The mercs' answers -------------------------------------------------------------
+
+// The two words, as the names of stock's sound files have them. Somebody in low spirits
+// says them another way.
+inline constexpr std::size_t CoopClientWords = 4;
+
+struct CoopClientWord
+{
+	const char* name;
+	std::size_t index;
+};
+
+inline CoopClientWord CoopClientWordFor(bool attention, bool low) noexcept
+{
+	if (attention) return low ? CoopClientWord{"lmattn", 3} : CoopClientWord{"attn", 1};
+	return low ? CoopClientWord{"lmok", 2} : CoopClientWord{"ok", 0};
+}
 
 // Stock's merc says "OK" to an order to move when the way is longer than five steps
 // (Handle UI.cpp). The client has no path: the straight way there is never longer.

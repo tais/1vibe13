@@ -41,6 +41,9 @@ inline constexpr std::uint16_t Robot = CoopBookOrderKind(CoopBookChapter::Skills
 // In the detail of a refusal: stock wrote its reason in the message lines already, which
 // both players have.
 inline constexpr std::uint32_t CoopSkillSaidIt = 1;
+// The robot takes no such thing: stock then says which ammunition its gun needs
+// (IsValidAmmoToReloadRobot), which the client knows itself.
+inline constexpr std::uint32_t CoopSkillRobotNeedsAmmunition = 2;
 
 inline constexpr std::size_t MaximumCoopSkillSectors = 4;    // the neighbours of a sector
 inline constexpr std::size_t MaximumCoopSkillDrags = 40;

@@ -304,6 +304,9 @@ public:
 	bool itemsAtFeet(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	FullEngineCoopClientIntentRequest pickUpAtFeet(const FullEngineCoopClientControllerView& view,
 		std::int32_t grid) noexcept;
+	// The same while the merc has to wait for a moment, as for a teammate's shot:
+	// the things are still in reach and it is still the merc's turn.
+	bool pileInReach(const FullEngineCoopClientControllerView& view, std::int32_t grid) const noexcept;
 	// Stock's question before a merc touches an item with a booby trap somebody has
 	// noticed (ContinuePastBoobyTrap): up once such an item is the one the click
 	// asks for, or once the merc who reached for one noticed its trap. It stands

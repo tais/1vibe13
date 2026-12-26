@@ -461,6 +461,16 @@ namespace
 		return static_cast<INT16>(!aimed ? 0 : (blade ? REFINE_KNIFE_2 : REFINE_PUNCH_2) / 2);
 	}
 
+	// Somebody the attacker's side has lost, as the attacks themselves see it: no preview
+	// says anything about them, as even the price would tell how far away they are.
+	bool LostFromSight(const TacticalActor& attacker, const TacticalActor& person) noexcept
+	{
+		const SoldierID id = person.identity().id();
+		return person.roster().team() != attacker.roster().team() &&
+			attacker.awareness().opponentKnowledge()[id] != SEEN_CURRENTLY &&
+			gbPublicOpplist[attacker.roster().team()][id] != SEEN_CURRENTLY;
+	}
+
 	// Where no weapon can be raised or struck with, the attack would never end:
 	// someone who collapsed (out of breath, hurt) or swims in deep water, which
 	// stock's cursor refuses, and someone in an animation that may not be cut off.
@@ -3252,7 +3262,8 @@ namespace
 		{
 			if (IsWornGearSlot(static_cast<std::uint8_t>(slot)) || (!UsingNewInventorySystem() && !oldInv[slot])) continue;
 			const OBJECTTYPE& there = merc.inventory()[slot];
-			if (there.exists() ? there.usItem == object.usItem && itemClass != IC_MONEY &&
+			// Money has a limit of two everywhere, and stock then adds the amounts up.
+			if (there.exists() ? there.usItem == object.usItem &&
 					ItemSlotLimit(&object, static_cast<INT16>(slot), &merc) > there.ubNumberOfObjects
 				: CanItemFitInPosition(&merc, &object, static_cast<INT8>(slot), FALSE) != FALSE) return true;
 		}
@@ -3289,11 +3300,20 @@ namespace
 		TacticalActor* const taker = own ? giver : ResolveItemMerc(command, command.target);
 		if (!giver || !taker || (own && !ground && !InventorySwapPoseReady(*giver))) return Answer::NotNow;
 		const OBJECTTYPE& source = giver->inventory()[command.sourceSlot];
-		if (IsWornGearSlot(command.sourceSlot) || !source.exists() ||
-			CaptureOrdinaryInventoryObject(source) != command.sourceStateFingerprint ||
+		if (!source.exists() || CaptureOrdinaryInventoryObject(source) != command.sourceStateFingerprint ||
 			command.count > source.ubNumberOfObjects ||
-			(command.object != AnyStackObject && command.object >= source.ubNumberOfObjects) ||
-			!SlotCanBeEmptied(*giver, command.sourceSlot)) return Answer::NotNow;
+			(command.object != AnyStackObject && command.object >= source.ubNumberOfObjects)) return Answer::NotNow;
+		if (IsWornGearSlot(command.sourceSlot))
+		{
+			// What is worn joins no stack: another piece of its kind changes places with
+			// it, which is the order for whole slots.
+			if (!own || command.destinationSlot >= NUM_INV_SLOTS) return Answer::NotNow;
+			const OBJECTTYPE& other = giver->inventory()[command.destinationSlot];
+			return other.exists() && other.usItem == source.usItem && other.ubNumberOfObjects == 1 &&
+				source.ubNumberOfObjects == 1 &&
+				CaptureOrdinaryInventoryObject(other) == command.destinationStateFingerprint ? Answer::Exchange : Answer::NotNow;
+		}
+		if (!SlotCanBeEmptied(*giver, command.sourceSlot)) return Answer::NotNow;
 		OBJECTTYPE held(PartOfStack(source, command.count, command.object));
 		plan.giver = giver;
 		plan.taker = taker;
@@ -3458,7 +3478,9 @@ namespace
 		merc = nullptr;
 		if (!IsStructurallyValidAuthoritativeDetachItemCommand(command)) return Answer::NotNow;
 		TacticalActor* const live = ResolveItemMerc(command, command.soldier);
-		if (!live || !InventorySwapPoseReady(*live)) return Answer::NotNow;
+		// It goes into a pocket or a hand, never straight onto the merc's body.
+		if (!live || !InventorySwapPoseReady(*live) || (command.destinationSlot < BIGPOCK1POS &&
+			command.destinationSlot != HANDPOS && command.destinationSlot != SECONDHANDPOS)) return Answer::NotNow;
 		OBJECTTYPE& object = live->inventory()[command.slot];
 		if (CaptureOrdinaryInventoryObject(object) != command.objectStateFingerprint ||
 			!InventorySwapSlotAccessible(*live, command.slot, object)) return Answer::NotNow;
@@ -3731,6 +3753,7 @@ namespace
 		{
 			OBJECTTYPE& stack = merc.inventory()[value.sourceSlot];
 			OBJECTTYPE& target = merc.inventory()[value.targetSlot];
+			const std::array<UINT16, 2> hands = CoopHandItems(merc);
 			const OBJECTTYPE untouched(stack);
 			OBJECTTYPE one;
 			if (!BringToFront(stack, value.object)) throw std::runtime_error("the stack lost an object");
@@ -3747,6 +3770,9 @@ namespace
 			}
 			if (done && !loaded) DeductPoints(&merc, value.expectedActionPointCost, 0);
 			PutBack(merc, value.sourceSlot, one);
+			// The old magazine may have gone into an empty hand.
+			CompleteAutoPlacedHands(merc, hands);
+			if (!ItemOrderSettled(value.soldier, &merc)) throw std::runtime_error("one of a stack was fitted and the merc did not settle");
 			return CommandDisposition::Applied;
 		}
 		catch (...)
@@ -3767,12 +3793,23 @@ namespace
 			const UINT16 item = stack.usItem;
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
 			const OBJECTTYPE untouched(stack);
-			OBJECTTYPE magazine;
+			OBJECTTYPE& gun = robot->inventory()[HANDPOS];
+			const OBJECTTYPE gunBefore(gun);
+			OBJECTTYPE magazine, old;
 			if (!BringToFront(stack, value.object)) throw std::runtime_error("the stack lost a magazine");
 			LiftFromStack(stack, 1, magazine);
-			if (!ReloadGun(robot, &robot->inventory()[HANDPOS], &magazine))
+			// Stock keeps an old magazine of another size and kind with the robot, in a
+			// pocket no co-op player reaches, or refuses. Here the merc takes it too.
+			const auto& fresh = Magazine[Item[item].ubClassIndex];
+			const UINT16 inside = gun[0]->data.gun.usGunAmmoItem;
+			if (gun[0]->data.gun.ubGunShotsLeft != 0 && gun[0]->data.gun.ubGunAmmoType != fresh.ubAmmoType &&
+				GetMagSize(&gun) != fresh.ubMagSize && inside != NOTHING && inside < MAXITEMS &&
+				(Item[inside].usItemClass & IC_AMMO) != 0 && !EmptyWeaponMagazine(&gun, &old))
+				throw std::runtime_error("the robot's gun kept its magazine");
+			if (!ReloadGun(robot, &gun, &magazine))
 			{
 				stack = untouched;
+				gun = gunBefore;
 				if (CaptureOrdinaryInventoryObject(stack) != value.sourceStateFingerprint ||
 					CaptureOrdinaryInventoryObject(robot->inventory()[HANDPOS]) != value.gunStateFingerprint)
 					throw std::runtime_error("a refused robot reload changed something");
@@ -3780,6 +3817,7 @@ namespace
 			}
 			// What the magazine still holds, or the one that came out of the gun.
 			PutBack(*actor, value.sourceSlot, magazine);
+			PutBack(*actor, value.sourceSlot, old);
 			CompleteAutoPlacedHands(*actor, hands);
 			const UINT16 left = stack.exists() ? stack.usItem : static_cast<UINT16>(NOTHING);
 			if (value.sourceSlot < 14 && value.sourceSlot != HANDPOS && value.sourceSlot != SECONDHANDPOS && left != item)
@@ -6677,6 +6715,7 @@ bool PreviewAimedFirearmAttack(
 	TacticalActor* const aimed = atTile ? nullptr : ResolveLiveCommandActor(target);
 	if (!shooter || (!atTile && !aimed) || shooter->inventory().size() <= HANDPOS ||
 		shooter->attackSelection().hand() != HANDPOS) return true;
+	if (aimed && LostFromSight(*shooter, *aimed)) return true;
 	const OBJECTTYPE& hand = shooter->inventory()[HANDPOS];
 	const INT32 grid = atTile ? details.tile : aimed->position().gridNo();
 	const INT8 level = atTile ? details.level : aimed->position().level();
@@ -6793,7 +6832,7 @@ bool PreviewMeleeAttack(
 	if (!privateRandom.active()) return false;
 	TacticalActor* const attacker = ResolveLiveCommandActor(actor);
 	TacticalActor* const victim = ResolveLiveCommandActor(target);
-	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS) return true;
+	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS || LostFromSight(*attacker, *victim)) return true;
 	const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
 	const UINT16 item = hand.exists() ? hand.usItem : NOTHING;
 	if (item >= MAXITEMS || (Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH)) return true;

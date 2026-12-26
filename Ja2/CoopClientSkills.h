@@ -30,6 +30,7 @@ struct CoopClientSkillHands
 {
 	void (*tell)(const wchar_t* text) = nullptr; // one line the way stock refuses
 	void (*bandage)() = nullptr;                 // the player's own Alt+A
+	void (*robotAmmunition)() = nullptr;         // stock's line about what the robot's gun takes
 	const wchar_t* ok = nullptr;                 // stock's word on a button
 };
 void AttachCoopClientSkills(const CoopClientSkillHands& hands) noexcept;
