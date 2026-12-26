@@ -3,6 +3,8 @@
 #include "CoopClientAtmosphere.h"
 #include "CoopClientAtmospherePolicy.h"
 #include "CoopClientBattleMenus.h"
+#include "CoopClientAutoResolve.h"
+#include "CoopClientPlacement.h"
 #include "CoopClientBook.h"
 #include "CoopClientMessages.h"
 #include "CoopClientOverheadMap.h"
@@ -7697,6 +7699,12 @@ void PressMapBattle(FullEngineCoopClientRuntime& runtime, std::size_t pressed, c
 	}
 	const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);
 	if (!request) return;
+	// Where stock lets the player place the squad, the sector waits for that.
+	if (request->action == CoopSession::CoopCampaignAction::EnterArrivalSpread)
+	{
+		BeginCoopPlacement(request->decision);
+		return;
+	}
 	LastSendResult = runtime.requestCampaignAction(*request);
 	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
 	LastSendWorldGeneration = 0;
@@ -10029,8 +10037,11 @@ bool RefreshFullEngineCoopClientCursor() noexcept
 	{
 		// Stock's own page has set the cursor for what is under the mouse.
 		if (CoopClientPageOpen()) return true;
-		// Stock has no pointer while the map zooms; a box over it needs one.
-		if (!CampaignBoxDrawn && HideCoopClientPointer())
+		const std::int32_t placing = CoopClientPlacementCursor();
+		// Stock has no pointer while the map zooms; a box over it needs one, and so does the
+		// placement screen, which has its own.
+		if (placing >= 0 ? SetPresentationCursorFromDatabase(static_cast<UINT32>(placing))
+			: !CampaignBoxDrawn && HideCoopClientPointer())
 		{
 			LastCursorChoice = FullEngineCoopClientCursor::Normal;
 			LastCursorDecoration = {};
@@ -10126,6 +10137,8 @@ void HandleFullEngineCoopClientScreen() noexcept
 	{
 		RenderWaiting(runtime);
 		RenderCoopClientSpeech(true);
+		RenderCoopClientAutoResolve();
+		RenderCoopClientPlacement();
 		(void)RenderCampaignComplete(runtime);
 		RenderCampaignBox(false);
 		InvalidateScreen();
@@ -10133,6 +10146,7 @@ void HandleFullEngineCoopClientScreen() noexcept
 	}
 
 	LeaveMapForTactical(presentation.snapshot);
+	LeaveCoopClientPlacement();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	RenderPresentation(presentation);
@@ -10274,6 +10288,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AttachSkills();
 	AttachItemBox();
 	AttachMercPicks();
+	SetCoopClientAutoResolve({CoopAutoResolveOffered, BeginCoopAutoResolve});
 	ServeCoopClientBook([](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 	ServeCoopClientSpeech();
 	FollowCoopClientMapBoxes();
@@ -10288,6 +10303,8 @@ void HandleFullEngineCoopClientInput() noexcept
 		CloseBattleMenus();
 		MapCharacterPressed = CoopClientMapCharacterPart::None;
 		MapEscapeRests = FullEngineCoopClientMessageClock() + 1000;
+		CoverCoopClientPlacement();
+		if (!presentationReady) CoverCoopClientAutoResolve();
 		(void)ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		// The merc's panel is still there when the page is closed.
 		const bool panelOpen = Controller.inventoryShown();
@@ -10408,7 +10425,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	}
 	NpcQuestionInput.reset();
 	// Stock's questions about assignments (CoopClientAssignments.h); the menu under one stays.
-	if (CoopClientAssignmentAsks())
+	// The windows of a battle cover them, and they wait behind.
+	if (CoopClientAssignmentAsks() && (presentationReady || !(ServeCoopClientAutoResolve() || ServeCoopClientPlacement())))
 	{
 		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();
 		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
@@ -10433,6 +10451,19 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (!presentationReady)
 	{
 		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
+		// Stock's autoresolve window has the screen to itself.
+		if (ServeCoopClientAutoResolve())
+		{
+			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+			for (InputAtom event; DequeueEvent(&event);) HandleCoopClientAutoResolveInput(event);
+			return;
+		}
+		if (ServeCoopClientPlacement())
+		{
+			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+			for (InputAtom event; DequeueEvent(&event);) HandleCoopClientPlacementInput(event);
+			return;
+		}
 		Controller.synchronize(FullEngineCoopClientControllerView{});
 		ServeCoopClientSquadOrders(nullptr);
 		ServeCoopClientSkills(nullptr);

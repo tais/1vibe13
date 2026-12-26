@@ -8278,8 +8278,8 @@ What the buttons do:
   deployment when the battle has one, forced insertion otherwise.
 - **Retreat** retreats at once, as stock's button does. R then Enter asked
   for a confirmation stock does not ask.
-- **Autoresolve** stays disabled (shaded): co-op has no autoresolve for a
-  battle with mercs.
+- **Autoresolve** opens stock's autoresolve window for both players (see
+  "Autoresolve and placement" at the end). It was shaded until then.
 A button works only when stock allows that choice for this battle (the
 server's `nativeEnterSector` and `nativeRetreat`), for a player still in
 the campaign, with no campaign request in flight, and while this battle is
@@ -14998,3 +14998,49 @@ Not done: a passenger's name shows the squad instead of the vehicle, the marks o
 places, and the mouse picks people by the box of their picture instead of its pixels.
 
 Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.
+
+## Autoresolve and placement
+
+**Autoresolve.** The button of the pre-battle panel works where stock's works, for either player, and opens stock's window
+for both. The server runs stock's own `Auto Resolve.cpp` without a screen, one step per frame at stock's pace
+(`IsPacedBattleActive`); the clients draw the cells, faces, bars, hits, buttons and the end panel from the pages in
+`Multiplayer/CoopAutoResolve.h` and never call `ProcessBattleFrame`. Results, kills, loot, morale, the militia's
+promotions and the loss of the sector are stock's.
+
+- Pause, play, fast and finish are for either player. Retreat and surrender concern only one's own mercs: "Retreat All" takes
+  everybody of the player who presses it, and a click on a face takes that merc. The robot goes with who controls it.
+- The enemy's offer of surrender is shown to both; the battle waits for an answer, and after two minutes it is No.
+- Who retreats while the others win keeps the sector with them, as in stock. Only when nobody of ours is left does
+  everybody walk away.
+- A battle that neither side can win pauses after six hours of its time, so that the players can call their mercs back.
+- The song of the enemy starts with the pre-battle panel, as in stock, and the victory or the defeat follows the server's
+  music as everywhere (`CoopClientAtmosphere`).
+- Done and Bandage are for either player. A battle of the militia alone opens the window too if somebody is there to see
+  it; otherwise it is settled at once with the notice there was before.
+- With nobody connected the battle stands still. The mercs of a player who has been gone for 45 seconds obey the others.
+- No save is made while the window is open, as in stock. A server that is told to stop then fights the battle to its end at
+  once and saves after it. One that is killed starts again from its last save, before the battle.
+- Beside this window and the placement screen the server takes only the chat, the players' names, the shared options and the
+  answer to a question about an older save that was open already (`DedicatedCoopOrderGoesWith`). When everybody agreed to
+  that save, the battle ends unsaved with everything else. The options, the saves and the help close when a window opens;
+  the chat and the question lie over it, and the battle is heard behind them.
+
+**Placement.** Go to Sector opens stock's placement screen when the battle has one: the overhead map with its hatched edge,
+and the panel with the faces. Every player places their own mercs. The clients draw it from their own map files; the server
+keeps the places and checks each click against the edge the merc comes from (`Multiplayer/CoopPlacement.h`), and gives the
+nearest free entry point of the map file, as stock does. Everybody presses Done; two minutes after the first Done the battle
+begins without the others, whose mercs are spread. The time starts again when nobody is connected. A player who reconnects
+finds the screen as it was. The sector is only loaded when the screen closes, so nothing of it is in a save: a server that
+stops then starts again at the pre-battle panel.
+
+- The request `EnterArrivalSpread` still enters at once with everybody spread; only the panel's button opens the screen.
+- Not placed by hand: mercs who land by helicopter. If the map file cannot be read, everybody is spread.
+
+**Different from stock.** When the squad walks out of a sector and militia stay behind, stock ends that battle in the
+autoresolve window. In co-op they fight on in the loaded sector (see "A squad can walk out of a battle").
+
+Not seen on the installed game yet: both windows were built and tested without it.
+
+Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
+`--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
+`native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).

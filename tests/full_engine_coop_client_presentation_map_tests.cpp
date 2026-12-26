@@ -412,6 +412,9 @@ void TestPlayAreaHeightComesFromTheFirstEntryPoint()
 		FullEngineCoopClientPresentationMapPlan plan;
 		CHECK(ParseFullEngineCoopClientPresentationMap(sector, TacticalWorldDimensions{160, 160}, std::move(bytes),
 			{}, plan) == FullEngineCoopClientPresentationMapPlanResult::Success, "a raised old map parses");
+		for (std::uint8_t index = 0; index < 5; ++index)
+			CHECK(plan.entryTile(index) == entries[index], "each entry point's own tile");
+		CHECK(plan.entryTile(5) == -1, "and there are no more");
 		return plan.playAreaHeight();
 	};
 	CHECK(legacyWith({1000, 1001, 1002, 1003, 1004}) == 10, "north comes first");
@@ -602,6 +605,9 @@ void TestLegacyEdgepointSplitIsInertMetadata()
 		TacticalWorldDimensions{160, 160}, std::move(legacy), {}, plan) ==
 		Result::Success && plan.section(Section::Edgepoints).size == 34,
 		"nonempty legacy edgepoint arrays consume their exact count despite stale split metadata");
+	std::vector<std::int32_t> tiles{7};
+	CHECK(plan.edgeTiles(0, tiles) && tiles == std::vector<std::int32_t>{42} && plan.edgeTiles(1, tiles) && tiles.empty() &&
+		!plan.edgeTiles(4, tiles), "the placement screen reads one side's entry points");
 	const auto retained = plan.bytes();
 
 	legacy = clean;
