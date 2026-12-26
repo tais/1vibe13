@@ -214,6 +214,15 @@ bool DedicatedCoopTacticalJa2LiveState::canBeginMoveToGrid(
 	return accepted;
 }
 
+bool DedicatedCoopTacticalJa2LiveState::packLetsWalk(TacticalEntityId actorId) const noexcept
+{
+	TacticalActor* const actor = onMainThread() ? ResolveJa2TacticalEntity(actorId) : nullptr;
+	if (!actor || !UsingNewInventorySystem() || !actor->inventory().zipperFlag()) return true;
+	if (IsJa2TacticalCombatActive()) return false;
+	actor->inventory().zipperFlag() = FALSE;
+	return true;
+}
+
 bool DedicatedCoopTacticalJa2LiveState::prepareAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,

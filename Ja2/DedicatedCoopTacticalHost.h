@@ -92,6 +92,9 @@ public:
 		bool reverse,
 		bool exitGridPath,
 		TacticalMoveFailure* refusal = nullptr) const noexcept = 0;
+	// Stock's question before a walk by hand (UIHandleCMoveMerc): in a fight nobody
+	// walks with the backpack open, and else its zipper closes.
+	virtual bool packLetsWalk(TacticalEntityId) const noexcept { return true; }
 	virtual bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
@@ -319,6 +322,7 @@ public:
 		bool reverse,
 		bool exitGridPath,
 		TacticalMoveFailure* refusal = nullptr) const noexcept override;
+	bool packLetsWalk(TacticalEntityId actor) const noexcept override;
 	bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,

@@ -14341,8 +14341,8 @@ with the keys.
 While the others have the turn, the bar at the top says how far they are, as in single player: the server tells how many
 of them are on its list and how many have begun (`CoopTurnProgress.h`), and stock lets its bar creep there.
 
-Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
-buttons, and the stealing the hand cursor does in single player.
+Not there: the key ring, the item box and the stack box from the merc panel (their own slices), and the stealing the hand
+cursor does in single player.
 
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
@@ -14976,8 +14976,8 @@ The owner's inventory record is version 2: for every pocket with a stack or atta
 object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
-Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, and holding
-the item that a whole-stack swap displaced.
+Not done: the item description box itself and the empty cells of the popup. Magazines into an ammunition box and holding
+what a swap displaced came later ("Every gesture and key about items").
 
 Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
@@ -15031,6 +15031,99 @@ in the corner, stock's text box, the lips, the blinking, and the boxes over peop
 
 Tests: `coop_speech` (the pages, a voice's name, what each player hears once, cut lines), `native_coop_speech` (stock's lines
 into the book, bars, boxes, muting, talking to strangers, militia and teammates). Not heard on the installed game yet.
+
+## Every gesture and key about items, against single player (2026-12-26)
+
+An item on stock's cursor can do in co-op what it does in single player: go into any pocket of any merc the player leads,
+onto the ground, through the air, to a teammate, a townsperson or the robot. The hosted panel shows stock's hatching and
+numbers for it, and stock's item keys are there.
+
+**How it goes.** Every gesture is one order in the shared book, chapter `MercItems`, numbers 0 to 6
+(`Multiplayer/CoopItemGestures.h`; 8 to 15 are the item box's). It names the merc, the pocket, how many, and a mark of
+what the player saw in both pockets. The server compares the marks first, asks for a place for everything second, and only
+then lifts anything (`Ja2/DedicatedCoopItemGestures.cpp`), so a gesture happens whole or not at all. What stock's cursor
+would hold afterwards lies in a pocket, and the answer names that pocket: the client hangs it on the cursor again. The item
+is on the cursor as a picture only and stays there until the answer; a second click meanwhile does nothing. The plain
+orders that were there before (swap, pass, give, load, attach, use) still go their old way.
+
+What stock does with a click or a key is decided in `Ja2/CoopClientItemGesturePlan.h`, without the engine and with its own
+tests; `Ja2/CoopClientItemGestures.cpp` sends the order, draws the cursor over the world and the Ctrl+v menu.
+
+IP is `Tactical/Interface Panels.cpp`, II `Tactical/Interface Items.cpp`, TBI `Tactical/Turn Based Input.cpp`. "Before":
+what co-op could do before this slice. Everything in the table works now unless it says otherwise; none of it has been
+seen on the installed game yet.
+
+| Gesture or key | Stock | Before | Now |
+| --- | --- | --- | --- |
+| Click a pocket: take one of a stack | IP 3782 | plain items only | any item; `ChoosePocketAct` TakeOne |
+| Shift+click: the whole stack | IP 3782, II 8737 | plain items only | any item; TakeAll |
+| Ctrl+click with nothing held: fullest first | IP 3800 | no | `TidyDedicatedCoopItem` |
+| Click with an item held: into an empty pocket, onto the same item | IP 4096 | plain items | `Put`, mode Place |
+| Swap with another item, whole stacks too; the other hangs on the cursor | IP 4052 | plain items, the other went to a free pocket | `Put`; the answer names the pocket of the next held item |
+| Magazine onto a gun: loads it | IP 4096 | yes | yes, and from another merc's hand |
+| Magazines together, into a box, out of a box | IP 4096 | no | `Put`, mode Place, with stock's `PlaceObject` |
+| Ctrl+click on the same item: join | IP 3946 | no | mode Join |
+| Ctrl+click on another item: attach one to each | IP 3966 | no | mode Attach, for as many as the points reach |
+| Alt+click: swap instead of attach | IP 3979 | no | mode Place |
+| "Merge items?" on the hands and what is worn | IP 3996 | no | stock's YES/NO box; YES is mode Merge, NO puts the item down |
+| Attach by a click | IP 4014 | plain items | any item, also on another merc |
+| Worn slots, vest, packs with contents, second hand | IP 3725 | helmet, vest, legs, face | every pocket stock has |
+| Hatching: where the held item does not fit, a shut pack | II 2574 | drawn for plain items | drawn for every item and part of a stack |
+| The number of a stack that fits | II 2574 | no | stock's drawing |
+| Whole panel hatched out of reach | IP 650 | no | `OutOfReach` in `Ja2/CoopClientStockPanels.cpp`; the server asks again |
+| Click on the merc's picture: use, camouflage, drugs, canteen | IP 3428 | on the merc itself, plain items | any item, also on a teammate whose panel is up |
+| Drop beside the merc, with a count | II 9535 | plain items | `LayDown` |
+| Throw any item, good and bad cursor | II 9561 ff | no ("only beside the merc") | `Throw`; `CURSOR_ITEM_BAD_THROW` when stock's flight does not get there |
+| Catch | II 9561 ff | no | `Throw` at a teammate farther than three tiles, the other player's mercs too |
+| Pass within three tiles | II 9561 | own mercs | also the other player's mercs; "No room to pass" as in stock |
+| Give to a townsperson, walking there | II 9353 | plain items | every item (`Give`), outside a fight |
+| Load and build into the robot, walking there | II 9358 | yes, the walk since the talk slice | yes |
+| Words and price at the cursor | II 8912 | the picture only | the item as it lies on the ground, "Drop", "Throw", Pass, Give, Reload, Catch and the points |
+| Pickup list, containers | II, `InitItemPickupMenu` | yes | yes |
+| Right-click on the second hand of the team panel: hands | IP 7056 | yes | yes |
+| Left click there: sling | IP 7056 | no | `CoopItemKey::Sling` |
+| Zipper button | IP 4219, 4706 | no | `CoopPackAct::Zipper` |
+| Drop pack button, Shift for the squad | IP 4269, 4644 | no | `CoopPackAct::Button` |
+| Esc with an item held | TBI | plain items | back into its pocket, also from another merc's panel |
+| `Shift+H` hands | TBI 3776 | no | `CoopItemKey::Hands` |
+| `Shift+Q` drop what is in the hand, `Shift+E` everything | TBI 4285, 3559 | no | `DropHand`, `DropAll` |
+| ``Alt+` `` empty the hand, `Alt+1` to `Alt+0` the ten quick items of the player's own ini | TBI 3000, 3013 | no | `Stow`, `Draw` |
+| `Shift+K` or `Alt+q` sling, `Ctrl+Shift+K` sidearm, `Alt+Shift+K` knife | TBI 3963, 4259 | no | `Sling`, `Sidearm`, `Knife` |
+| `Shift+N` goggles for everybody, `Ctrl+Shift+N` day or night, `Alt+Shift+N` gas masks | TBI 4075 | no | `Goggles`, `DayNight`, `GasMasks`, for the mercs of the player who asks |
+| `Shift+B` all packs down or up | TBI 3395 | no | `CoopPackAct::Everyone` |
+| `Ctrl+v` inventory menu | TBI 4527, 8972 | no | drawn by the client, stock's texts and colours |
+| `Shift+M` gather, `Ctrl+Shift+M` stack and sort | TBI 4058 | no | `Gather`, `Merge` |
+| `Shift+S` sort ammunition | TBI 4321 | no | `SortAmmo`; plain `s` still stands |
+| `Shift+F` take attachments off and unload, `Ctrl+Shift+F` and sort | TBI 3700 | no | `Separate`, `SeparateSort` |
+| `Shift+A` ammunition into boxes, `Ctrl+Shift+A` into crates | TBI 3355 | no | `Boxes`, `Crates` |
+| `n` the next of those behind each other under the mouse | TBI 4160 | no | the hover label goes round; the hidden structures of the same key do not |
+| `Shift+R` reload the squad | TBI | yes | yes, and in the menu |
+| Description box, attachments box, `k` key ring, `O` `P` `T` `L` `Y` | II | - | the slice "item-box" |
+| Digits with Ctrl+Alt | TBI | - | stock's cheats, left out |
+
+**In a fight.** Every price is stock's (`GetInvMovementCost`, `AP_TOSS_ITEM`); nobody gathers or sorts
+what lies in the sector while enemies are about, as in stock, and the words are stock's. A pack with an open zipper keeps
+its merc where they are: stock says "Can not move while backpack zipper active", and the server refuses the
+walk (`packLetsWalk`); after the fight the zipper closes by itself at the first step, as in stock.
+
+**Two players.** What is ordered with an old picture is refused ("That changed in the meantime. Look again and try once
+more.") and nothing moves. The same order twice is done once: the second has an old mark. Of two players who take the same
+thing off the ground the first gets it, and the other reads that the items there changed. `Put` and `Use` work on the
+player's own mercs only; to the other player's mercs an item can be handed or thrown, and their hands take what fits as in
+stock.
+
+**Differences from single player, on purpose.** Nothing is ever only on the cursor, so an item cannot be lost there. A swap
+that would need a pocket for the other item when none is free is refused, because the server does a gesture in one step or
+not at all. A gift to a townsperson is refused in a fight, as talk is. Things that lie down sink into deep water as in stock,
+but the merc keeps them when stock would lose them on the way. The arc of a throw is not drawn before the click, only the
+good or bad cursor; the points of a gift to a townsperson are not shown, because only the server knows the way there.
+
+Tests: `coop_item_gestures` (the orders as bytes, the marks, every click, aim and key), `native_coop_item_gestures` (the
+server's gestures with stock's own functions; two players with three mercs who order at random from old pictures, often
+twice and across each other, for thousands of steps in and out of a fight: the sum of every kind of item, of rounds and of
+condition stays the same), `full_engine_coop_client_controller` (what stays on the cursor), `coop_panel_plan`,
+`native_coop_stock_panels_*`, `full_engine_coop_client_presentation_interaction` (`n`), `dedicated_coop_tactical_host`
+(walking with an open pack).
 
 ## Songs, sounds, fades and loading pictures
 

@@ -385,6 +385,8 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 		(void)SayWhyNoOrder(view);
 		return false;
 	}
+	if (std::holds_alternative<CoopSession::MoveTacticalIntent>(request.payload) && view.snapshot != nullptr &&
+		CoopClientPackHoldsTheMerc(*view.snapshot, request.actor)) return false;
 	// Any command sent ends stock's turn-based confirm mode (11.20).
 	Controller.disarmMove();
 	LastSendResult = GetFullEngineCoopClientRuntime().sendIntent(
@@ -5128,6 +5130,7 @@ void AttachItemGestures() noexcept
 	hands.notYet = FullEngineCoopClientOrderRefusalWords(FullEngineCoopClientOrderRefusal::CatchingUp);
 	hands.drop = pMessageStrings[MSG_DROP];
 	hands.throwIt = pMessageStrings[MSG_THROW];
+	hands.packOpen = NewInvMessage[NIV_ZIPPER_NO_MOVE];
 	AttachCoopClientItemGestures(hands);
 }
 

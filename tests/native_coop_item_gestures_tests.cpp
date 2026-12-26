@@ -2,6 +2,7 @@
 // every gesture whole or not at all, and no item, round or coin more or less afterwards,
 // whatever two players order one after the other from old pictures.
 #include "DedicatedCoopItemGestures.h"
+#include "DedicatedCoopTacticalHost.h"
 
 #include "Animation Cache.h"
 #include "Animation Control.h"
@@ -464,8 +465,13 @@ void Backpack(CoopBookView& view, TacticalActor& ivan)
 	CHECK(Works(Do(view, CoopPackOrder{id, CoopPackAct::Zipper, false})) && ivan.inventory().zipperFlag(), "its zipper opens");
 	CHECK(Works(Do(view, Onto(Held(ivan, BIGPOCK4POS, 1), ivan, HANDPOS))) && ivan.inventory()[HANDPOS].usItem == Rag, "then it does");
 	CHECK(Works(Do(view, Onto(Held(ivan, HANDPOS, 1), ivan, BIGPOCK4POS))) && Count() == before, "and goes back");
-	CHECK(Works(Do(view, CoopPackOrder{id, CoopPackAct::Zipper, false})) && !ivan.inventory().zipperFlag(), "and closes");
+	const DedicatedCoopTacticalJa2LiveState live(GetGameContext());
+	CHECK(!live.packLetsWalk(id) && ivan.inventory().zipperFlag(), "nobody walks with it open in a fight");
+	CHECK(Works(Do(view, CoopPackOrder{id, CoopPackAct::Zipper, false})) && !ivan.inventory().zipperFlag() && live.packLetsWalk(id),
+		"and closes");
 	RestoreJa2TacticalTurnState(ACTIVE | REALTIME, OUR_TEAM, 0);
+	ivan.inventory().zipperFlag() = TRUE;
+	CHECK(live.packLetsWalk(id) && !ivan.inventory().zipperFlag(), "after the fight it closes by itself when they walk");
 	ivan.actionPoints().current() = 100;
 	CoopBookAnswer answer = Do(view, CoopPackOrder{id, CoopPackAct::Zipper, false});
 	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty(), "out of a fight it needs no zipper, says stock");

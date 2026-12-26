@@ -385,6 +385,13 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
+			// The client says so before it asks (CoopClientPackHoldsTheMerc).
+			if (!liveState_->packLetsWalk(intent.actor))
+			{
+				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
+				translated = false;
+				return;
+			}
 			TacticalMoveFailure refusal = TacticalMoveFailure::None;
 			if (!liveState_->canBeginMoveToGrid(
 					intent.actor, payload.destinationGrid, payload.movementMode,

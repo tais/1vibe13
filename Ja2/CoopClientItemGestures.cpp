@@ -674,6 +674,14 @@ void SwapCoopClientSling(const CoopClientItemView& view, TacticalEntityId merc) 
 
 bool CoopClientItemsBusy() noexcept { return Busy(); }
 
+bool CoopClientPackHoldsTheMerc(const TacticalWorldSnapshot& snapshot, TacticalEntityId merc) noexcept
+{
+	const TacticalActor* const walks = snapshot.turn().inCombat && UsingNewInventorySystem() ? ResolveJa2TacticalEntity(merc) : nullptr;
+	if (!walks || !walks->inventory().zipperFlag()) return false;
+	Tell(hands.packOpen);
+	return true;
+}
+
 bool ShowCoopClientItemCursor(const CoopClientItemView& view, TacticalEntityId person, bool talkable, std::int32_t tile) noexcept
 {
 	try { return ShowCursor(view, person, talkable, tile); }

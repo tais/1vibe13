@@ -111,6 +111,8 @@ public:
 		}
 		return true;
 	}
+	bool packLetsWalk(TacticalEntityId) const noexcept override { return !packOpen; }
+	bool packOpen = false;
 	bool prepareAimedFirearmAttack(
 		TacticalEntityId actor,
 		TacticalEntityId target,
@@ -1917,6 +1919,11 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		rejects(walks, Intent(1, MoveTacticalIntent{1400, 17, false}), named,
 			"a refused walk says why, as stock does");
 	}
+	FakeLiveState unpacked;
+	unpacked.packOpen = true;
+	rejects(unpacked, Intent(1, MoveTacticalIntent{1400, 17, false}), CoopTacticalIntentReceiptReason::GameplayRejected,
+		"nobody walks with the backpack open in a fight");
+	CHECK(unpacked.movePreparationCalls == 0, "and no way is looked for");
 	FakeLiveState lockedDoor;
 	lockedDoor.doorPreparationSucceeds = false;
 	rejects(lockedDoor, Intent(1, DoorOpenCloseTacticalIntent{1400, 91, true}),

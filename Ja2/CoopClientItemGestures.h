@@ -52,6 +52,7 @@ struct CoopClientItemHands
 	const wchar_t* notYet = nullptr;     // the records of the merc have not arrived
 	const wchar_t* drop = nullptr;
 	const wchar_t* throwIt = nullptr;
+	const wchar_t* packOpen = nullptr; // NIV_ZIPPER_NO_MOVE
 };
 void AttachCoopClientItemGestures(const CoopClientItemHands& hands) noexcept;
 
@@ -84,6 +85,9 @@ void SwapCoopClientSling(const CoopClientItemView& view, TacticalEntityId merc) 
 
 // An order is on its way or its answer is being carried out: the cursor waits.
 bool CoopClientItemsBusy() noexcept;
+// Before a walk: in a fight nobody walks with the backpack open, and stock says so. The
+// server asks again (packLetsWalk).
+bool CoopClientPackHoldsTheMerc(const TacticalWorldSnapshot& snapshot, TacticalEntityId merc) noexcept;
 // Stock's item cursor over the world with its word and its price; false when it cannot be
 // drawn. `talkable`: that person takes a gift.
 bool ShowCoopClientItemCursor(const CoopClientItemView& view, TacticalEntityId person, bool talkable, std::int32_t tile) noexcept;
