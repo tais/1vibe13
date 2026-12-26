@@ -20,4 +20,10 @@ void NoteDedicatedCoopLanding(INT32 grid, UINT8 direction, const SoldierID* merc
 // Stock's screen with the smile opened.
 void NoteDedicatedCoopSmile() noexcept;
 
+// Stock's end of the campaign: Deidranna is dead, and the players do not still have the
+// creatures' queen to find.
+bool DedicatedCoopCampaignWon() noexcept;
+// The people cheer, but the campaign goes on after it: the clock waits for the players.
+bool DedicatedCoopSceneHoldsClock() noexcept;
+
 #endif

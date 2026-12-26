@@ -46,6 +46,7 @@
 #include "DedicatedCoopCampaignStart.h"
 #include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopLamps.h"
+#include "DedicatedCoopScenes.h"
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopBattleEvents.h"
@@ -975,8 +976,8 @@ struct DedicatedCoopRuntime::Impl
 					? CoopSession::CoopCampaignPhase::Transition : CoopSession::CoopCampaignPhase::Starting;
 		if (captured.phase == CoopSession::CoopCampaignPhase::Strategic)
 			captured.contractsDue = CountDedicatedCoopExpiredContracts();
-		// The stock fact survives saves and restarts.
-		captured.campaignComplete = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;
+		// Stock's facts and quests survive saves and restarts.
+		captured.campaignComplete = DedicatedCoopCampaignWon();
 		if (const auto* offer = surrenderDecision.pending()) captured.surrenderOffer = offer->id;
 		const bool sceneFirst = DedicatedCoopMeanwhileComesFirst();
 		if (const auto* notice = battleNotice.pending(); notice && !(meanwhile.pending() && IsDedicatedCoopMapNotice(notice->kind)))
@@ -1629,7 +1630,7 @@ struct DedicatedCoopRuntime::Impl
 	{
 		if (!worldlessStrategicTimeControl()) return;
 		// An ended contract waits for the players: stop the clock at the end.
-		if (CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0))
+		if (CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon())
 		{
 			(void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);
 			return;
@@ -5063,7 +5064,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||
 			DedicatedCoopArrivalWaitsForMap() ||
 			DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
-			CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0) ||
+			CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon() || DedicatedCoopSceneHoldsClock() ||
 			gTacticalStatus.fAutoBandageMode;
 		if (holdClock)
 		{

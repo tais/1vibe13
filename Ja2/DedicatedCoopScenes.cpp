@@ -26,12 +26,15 @@
 #include "TacticalEntityHost.h"
 #include "environment.h"
 #include "interface Dialogue.h"
+#include "lighting.h"
 #include "random.h"
 #include "strategicmap.h"
 
 #include "CampaignMercenaryPolicy.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "DedicatedCoopSpeech.h"
 #include "DedicatedServerOptions.h"
+#include "TacticalWorldAdapter.h"
 #include "FullEngineCoopClientPresentationMapPlan.h"
 
 #include <Multiplayer/CoopSceneScript.h>
@@ -59,17 +62,22 @@ namespace
 {
 using namespace CoopSession;
 
-// The two townsmen in the last scene begin with this one.
-constexpr UINT8 DerekRecord = 6;
+// The two townsmen in the last scene begin with this one, and go on with the other while
+// the creatures still have their queen.
+constexpr UINT8 DerekRecord = 6, DerekWarns = 8;
+// The letter of Elliot's face with the hole in it (Faces.cpp), and what the game notes then.
+constexpr std::uint8_t ElliotShot = 'e';
+constexpr INT8 ElliotShotData = 17;
 // Stock's NO_FACT, which TacticalAI/NPC.cpp keeps to itself.
 constexpr UINT16 NoFact = MAX_FACTS - 1;
-constexpr std::uint64_t EndingNumber = 0xFFFFF;
+constexpr std::uint64_t EndingNumber = 0xFFFFF, CheeringNumber = 0xFFFFE;
 constexpr std::uint64_t NoticeMask = 0xFFFFF;
 // Somebody whose pages were written this lately is here.
 constexpr std::uint64_t HereMilliseconds = 5000;
 // Longer than any scene; past it the campaign goes on, whoever still looks.
 constexpr std::uint64_t LongestSceneMilliseconds = 15u * 60u * 1000u;
-constexpr std::uint64_t LongestQuestionMilliseconds = 2u * 60u * 1000u;
+// Counted from when the question went out: the lines before it take a minute or two.
+constexpr std::uint64_t LongestQuestionMilliseconds = 5u * 60u * 1000u;
 
 std::uint64_t Now() noexcept
 {
@@ -188,6 +196,11 @@ public:
 		switch (action)
 		{
 			case NPC_ACTION_CLOSE_DIALOGUE_PANEL: decision.action = Action::ClosePanel; break;
+			case NPC_ACTION_START_RUNNING:
+			case NPC_ACTION_STOP_RUNNING:
+				decision.action = Action::Pace;
+				decision.value = action == NPC_ACTION_START_RUNNING ? 1 : 0;
+				break;
 			case NPC_ACTION_SLAP:
 			case NPC_ACTION_FRUSTRATED_SLAP: decision.action = Action::Slap; break;
 			case NPC_ACTION_SHOOT_ELLIOT: decision.action = Action::Shoot; break;
@@ -201,8 +214,11 @@ public:
 			case NPC_ACTION_PROMPT_PLAYER_TO_LIE: decision.action = Action::Ask; break;
 			case NPC_ACTION_REMOVE_JOE_QUEEN: decision.action = Action::QueenAndJoeLeave; break;
 			case NPC_ACTION_REMOVE_ELLIOT_END_MEANWHILE: decision.action = Action::ElliotLeavesAndEnds; break;
-			case NPC_ACTION_END_MEANWHILE:
 			case NPC_ACTION_ENDGAME_STATE_1:
+				if (gubQuest[QUEST_CREATURES] == QUESTINPROGRESS) return next(DEREK, DerekWarns);
+				decision.action = Action::End;
+				break;
+			case NPC_ACTION_END_MEANWHILE:
 			case NPC_ACTION_ENDGAME_STATE_2: decision.action = Action::End; break;
 			case NPC_ACTION_NO_SCI_FI_END_MEANWHILE:
 				if (gGameOptions.ubGameStyle == STYLE_REALISTIC || !gGameExternalOptions.fEnableCrepitus)
@@ -256,10 +272,13 @@ struct State
 	// The number that could not be shown: the players read the box as before.
 	std::uint64_t refused = 0;
 	std::uint64_t playingSince = 0, askedSince = 0;
-	std::uint64_t wonSince = 0;
-	// This server process has seen the queen alive: a campaign won long ago and opened
-	// again does not end once more.
-	bool queenLived = false;
+	// Since when the queen is dead, and the campaign won.
+	std::uint64_t deadSince = 0, wonSince = 0;
+	// This server process has seen the queen alive, and the campaign not won: one won long
+	// ago and opened again does not end once more.
+	bool queenLived = false, wentOn = false;
+	// The people have cheered, and the campaign goes on.
+	bool cheered = false;
 	std::vector<Watcher> watchers;
 	CoopLanding landing;
 	CoopPicture picture;
@@ -292,8 +311,8 @@ CoopScenePerson PersonFromProfile(UINT8 profile)
 	person.profile = profile;
 	person.body = from.ubBodyType;
 	person.voice = static_cast<std::uint16_t>(from.usVoiceIndex);
-	person.face = from.ubFaceIndex;
-	person.impFace = from.Type == PROFILETYPE_IMP;
+	person.face = DedicatedCoopFaceOf(profile, nullptr);
+	if (profile == ELLIOT) person.shotVariant = ElliotShot;
 	person.palettes = {Palette(from.HAIR), Palette(from.SKIN), Palette(from.VEST), Palette(from.PANTS)};
 	for (std::size_t i = 0; i < NICKNAME_LENGTH && from.zNickname[i] && person.name.size() < MaximumCoopSceneName; ++i)
 		person.name.push_back(static_cast<wchar_t>(from.zNickname[i]));
@@ -305,6 +324,7 @@ CoopScenePerson PersonFromActor(const TacticalActor& actor)
 	CoopScenePerson person = PersonFromProfile(actor.identity().profile());
 	person.files = CoopSceneVoice::Merc;
 	person.body = actor.identity().bodyType();
+	person.face = DedicatedCoopFaceOf(actor.identity().profile(), &actor);
 	return person;
 }
 
@@ -324,15 +344,15 @@ std::string MapFile(INT16 x, INT16 y, bool meanwhile)
 	return {};
 }
 
-// Where the map's maker put these people; whoever has no place there keeps -1.
-bool PlacePeople(const std::string& map, INT16 x, INT16 y, std::vector<CoopScenePerson>& people)
+// The map, read without loading it; null when it cannot be.
+std::unique_ptr<FullEngineCoopClientPresentationMapPlan> ReadMap(const std::string& map, INT16 x, INT16 y)
 {
 	TacticalSectorSnapshot sector;
 	sector.x = x;
 	sector.y = y;
 	sector.z = 0;
 	sector.loaded = true;
-	if (!AssignTacticalMapAssetKey(sector.mapAssetKey, map.c_str(), map.size() + 1)) return false;
+	if (!AssignTacticalMapAssetKey(sector.mapAssetKey, map.c_str(), map.size() + 1)) return nullptr;
 	TacticalWorldDimensions size;
 	size.columns = size.rows = CoopSceneMapSide;
 	auto plan = std::make_unique<FullEngineCoopClientPresentationMapPlan>();
@@ -341,21 +361,73 @@ bool PlacePeople(const std::string& map, INT16 x, INT16 y, std::vector<CoopScene
 	{
 		std::printf("[dedicated] scene map %s cannot be read: %s\n", map.c_str(),
 			FullEngineCoopClientPresentationMapPlanResultName(read));
-		return false;
+		return nullptr;
 	}
-	const auto& section = plan->section(FullEngineCoopClientPresentationMapSection::Placements);
-	if (!section.present || !section.validFor(plan->bytes().size())) return true;
-	std::vector<std::uint8_t> bytes(plan->bytes().begin() + section.offset,
-		plan->bytes().begin() + section.offset + section.size);
+	return plan;
+}
+
+// The lamps LoadMapLights would switch on at this hour.
+void LightScene(const FullEngineCoopClientPresentationMapPlan& plan, CoopScene& scene)
+{
+	static_assert(sizeof(LIGHT_SPRITE) == 24 && sizeof(SGPPaletteEntry) == 4, "a map's lamps are written as they were in 1999");
+	scene.light = (std::max<UINT8>)((std::min<UINT8>)(GetTimeOfDayAmbientLightLevel(), TacticalWorldLightingSnapshot::Darkest),
+		TacticalWorldLightingSnapshot::Brightest);
+	const auto& section = plan.section(FullEngineCoopClientPresentationMapSection::WorldLights);
+	if (!section.present || !section.validFor(plan.bytes().size())) return;
+	const std::uint8_t* at = plan.bytes().data() + section.offset;
+	const std::uint8_t* const end = at + section.size;
+	const auto left = [&] { return static_cast<std::size_t>(end - at); };
+	if (!left() || left() < 1 + *at * sizeof(SGPPaletteEntry) + 2) return;
+	at += 1 + *at * sizeof(SGPPaletteEntry);
+	const unsigned count = at[0] | at[1] << 8;
+	at += 2;
+	const UINT32 hour = GetWorldHour();
+	const bool night = hour >= NIGHT_TIME_LIGHT_START_HOUR || hour < NIGHT_TIME_LIGHT_END_HOUR;
+	const bool evening = hour >= PRIME_TIME_LIGHT_START_HOUR;
+	for (unsigned i = 0; i < count && left() > sizeof(LIGHT_SPRITE); ++i)
+	{
+		LIGHT_SPRITE lamp;
+		std::memcpy(&lamp, at, sizeof(lamp));
+		at += sizeof(lamp);
+		const std::size_t letters = *at++;
+		if (left() < letters) return;
+		CoopLampShapeName name{};
+		std::memcpy(name.data(), at, (std::min)(letters, name.size() - 1));
+		at += letters;
+		const bool burns = (lamp.uiFlags & LIGHT_PRIMETIME && evening) || (lamp.uiFlags & LIGHT_NIGHTTIME && night) ||
+			!(lamp.uiFlags & (LIGHT_PRIMETIME | LIGHT_NIGHTTIME));
+		if (!burns || lamp.iX < 0 || lamp.iX >= CoopSceneMapSide || lamp.iY < 0 || lamp.iY >= CoopSceneMapSide ||
+			!ValidCoopLampShapeName(name)) continue;
+		const auto known = std::find(scene.lampShapes.begin(), scene.lampShapes.end(), name);
+		const std::size_t shape = static_cast<std::size_t>(known - scene.lampShapes.begin());
+		if (known == scene.lampShapes.end())
+		{
+			if (shape == MaximumCoopLampShapes) continue;
+			scene.lampShapes.push_back(name);
+		}
+		const CoopLamp one{static_cast<std::uint16_t>(lamp.iX), static_cast<std::uint16_t>(lamp.iY), static_cast<std::uint8_t>(shape), false};
+		// Two equal lamps on one tile give no more light than one.
+		if (scene.lamps.size() < MaximumCoopSceneLamps && std::find(scene.lamps.begin(), scene.lamps.end(), one) == scene.lamps.end())
+			scene.lamps.push_back(one);
+	}
+}
+
+// Where the map's maker put these people; whoever has no place there keeps -1.
+bool PlacePeople(const FullEngineCoopClientPresentationMapPlan& plan, std::vector<CoopScenePerson>& people)
+{
+	const auto& section = plan.section(FullEngineCoopClientPresentationMapSection::Placements);
+	if (!section.present || !section.validFor(plan.bytes().size())) return true;
+	std::vector<std::uint8_t> bytes(plan.bytes().begin() + section.offset,
+		plan.bytes().begin() + section.offset + section.size);
 	INT8* at = reinterpret_cast<INT8*>(bytes.data());
-	const FLOAT major = plan->header().majorVersion;
-	for (unsigned i = 0; i < plan->placementCount(); ++i)
+	const FLOAT major = plan.header().majorVersion;
+	for (unsigned i = 0; i < plan.placementCount(); ++i)
 	{
 		BASIC_SOLDIERCREATE_STRUCT basic;
 		if (!basic.Load(&at, major)) return false;
 		if (!basic.fDetailedPlacement) continue;
 		auto detailed = std::make_unique<SOLDIERCREATE_STRUCT>();
-		if (!detailed->Load(&at, major, plan->header().minorVersion)) return false;
+		if (!detailed->Load(&at, major, plan.header().minorVersion)) return false;
 		for (CoopScenePerson& person : people)
 			if (person.files == CoopSceneVoice::Npc && person.profile == detailed->ubProfile)
 			{
@@ -375,16 +447,13 @@ bool BuildMeanwhile(const DedicatedCoopMeanwhileNotice& notice, State& state)
 	scene.scene = notice.scene;
 	if (notice.scene >= NUM_MEANWHILES) return false;
 	const bool prison = notice.scene == INTERROGATION;
-	// Stock asks nobody before the interrogation, and nobody walks out of it.
-	scene.stage = prison ? CoopSceneStage::Playing : CoopSceneStage::Asked;
+	// Stock's box asks before every scene; nobody walks out of the interrogation.
+	scene.stage = CoopSceneStage::Asked;
 	scene.mayLeave = !prison;
 	const INT16 x = prison ? gModSettings.ubMeanwhileInterrogatePOWSectorX : gModSettings.ubMeanwhilePalaceSectorX;
 	const INT16 y = prison ? gModSettings.ubMeanwhileInterrogatePOWSectorY : gModSettings.ubMeanwhilePalaceSectorY;
 	scene.map = MapFile(x, y, !prison);
 	scene.camera = gusMeanWhileGridNo[notice.scene];
-	// The room has its lamps on; the map's own are not lit in this picture.
-	scene.light = (std::min<UINT8>)(GetTimeOfDayAmbientLightLevel(), 6);
-	if (!scene.light) scene.light = 1;
 
 	auto host = std::make_unique<SceneHost>();
 	const bool joe = prison || notice.scene == OUTSKIRTS_MEDUNA;
@@ -393,7 +462,9 @@ bool BuildMeanwhile(const DedicatedCoopMeanwhileNotice& notice, State& state)
 		return false;
 	scene.people = {PersonFromProfile(QUEEN), PersonFromProfile(ELLIOT)};
 	if (joe) scene.people.push_back(PersonFromProfile(JOE));
-	if (!PlacePeople(scene.map, x, y, scene.people)) return false;
+	const auto plan = ReadMap(scene.map, x, y);
+	if (!plan || !PlacePeople(*plan, scene.people)) return false;
+	LightScene(*plan, scene);
 	for (const CoopScenePerson& person : scene.people)
 		if (person.grid < 0) return false;
 	CoopSceneRoles roles;
@@ -415,6 +486,7 @@ bool BuildMeanwhile(const DedicatedCoopMeanwhileNotice& notice, State& state)
 					prisoner.grid = gModSettings.iMeanwhileInterrogatePOWGridNo[place];
 					prisoner.direction = SOUTHWEST;
 					roles.prisoners[place] = static_cast<std::uint8_t>(scene.people.size());
+					roles.awake[place] = actor->vitals().health() >= OKLIFE;
 					scene.people.push_back(std::move(prisoner));
 					break;
 				}
@@ -430,28 +502,31 @@ bool BuildMeanwhile(const DedicatedCoopMeanwhileNotice& notice, State& state)
 	return true;
 }
 
-// The last scene: the people cheer, every merc says goodbye, then the film.
-bool BuildEnding(State& state)
+// The last scene: the people cheer, every merc says goodbye, then the film. While the
+// creatures still have their queen the people cheer, and ask the squad to go on.
+bool BuildEnding(State& state, bool won)
 {
 	CoopScene scene;
-	scene.number = NumberBase() | EndingNumber;
+	scene.number = NumberBase() | (won ? EndingNumber : CheeringNumber);
 	scene.kind = CoopSceneKind::Ending;
 	scene.stage = CoopSceneStage::Playing;
+	scene.film = won;
 	const UINT8 miguel = CampaignMercenaryPolicy(GetGameContext().capabilities()).profile(CampaignProfileCode::Role::Miguel);
 	scene.miguelDead = gMercProfiles[miguel].bMercStatus == MERC_IS_DEAD;
 	scene.skyriderDead = gMercProfiles[SKYRIDER].bMercStatus == MERC_IS_DEAD;
 	const INT16 x = gModSettings.ubEndGameVictorySectorX, y = gModSettings.ubEndGameVictorySectorY;
 	scene.map = MapFile(x, y, false);
 	scene.camera = gModSettings.iEndGameVictoryGridNo;
-	scene.light = (std::min<UINT8>)(GetTimeOfDayAmbientLightLevel(), 8);
-	if (!scene.light) scene.light = 1;
 	if (scene.map.empty() || scene.camera <= 0 || scene.camera >= CoopSceneMapSide * CoopSceneMapSide) return false;
 
+	const auto plan = ReadMap(scene.map, x, y);
+	if (!plan) return false;
+	LightScene(*plan, scene);
 	auto host = std::make_unique<SceneHost>();
 	if (host->add(DEREK, DEREK) && host->add(OLIVER, OLIVER))
 	{
 		scene.people = {PersonFromProfile(DEREK), PersonFromProfile(OLIVER)};
-		if (!PlacePeople(scene.map, x, y, scene.people)) return false;
+		if (!PlacePeople(*plan, scene.people)) return false;
 		CoopSceneScript script(*host, scene.people, {}, NPC_ACTION_TURN_TO_FACE_NEAREST_MERC);
 		if (script.run(DEREK, DerekRecord)) scene.beats = script.beats();
 	}
@@ -480,12 +555,13 @@ bool BuildEnding(State& state)
 			person.grid = scene.camera + Places[place++];
 			person.direction = NORTHWEST;
 		}
+		else if (!won) break;
 		CoopSceneBeat goodbye;
 		goodbye.kind = CoopSceneBeatKind::Say;
 		goodbye.person = static_cast<std::uint8_t>(scene.people.size());
 		goodbye.quote = QUOTE_END_GAME_COMMENT;
 		scene.people.push_back(std::move(person));
-		scene.beats.push_back(goodbye);
+		if (won) scene.beats.push_back(goodbye);
 	}
 	if (!ValidCoopScene(scene)) return false;
 	state.scene = std::move(scene);
@@ -508,19 +584,26 @@ void Advance(State& state, std::uint64_t now)
 {
 	const DedicatedCoopMeanwhileNotice* const notice = PendingDedicatedCoopMeanwhile();
 	const std::uint64_t meanwhile = notice ? NumberBase() | (notice->id & NoticeMask) : 0;
-	const bool won = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;
-	if (!won) { state.wonSince = 0; state.queenLived = true; }
+	const bool dead = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE, won = DedicatedCoopCampaignWon();
+	if (!dead) { state.deadSince = 0; state.queenLived = true; }
+	else if (!state.deadSince) state.deadSince = now;
+	if (!won) { state.wonSince = 0; state.wentOn = true; }
 	else if (!state.wonSince) state.wonSince = now;
-	const std::uint64_t ending = NumberBase() | EndingNumber;
 	// The last words over her body come first.
-	const bool endingDue = won && state.queenLived && !notice && now - state.wonSince >= 2000 &&
-		((!DialogueActive() && DialogueQueueIsEmpty()) || now - state.wonSince >= 60000);
-	const std::uint64_t due = meanwhile ? meanwhile : endingDue ? ending : 0;
+	const auto quietAfter = [&](std::uint64_t since) {
+		return !notice && now - since >= 2000 && ((!DialogueActive() && DialogueQueueIsEmpty()) || now - since >= 60000);
+	};
+	const bool endingDue = won && state.wentOn && quietAfter(state.wonSince);
+	const std::uint64_t cheering = NumberBase() | CheeringNumber;
+	// Her men may still be in the sector: nobody cheers in a fight.
+	const bool cheeringDue = dead && !won && state.queenLived && !state.cheered && quietAfter(state.deadSince) &&
+		(state.scene.number == cheering || (!IsJa2TacticalCombatActive() && !gTacticalStatus.fEnemyInSector));
+	const std::uint64_t due = meanwhile ? meanwhile : endingDue ? NumberBase() | EndingNumber : cheeringDue ? cheering : 0;
 	if (state.scene.number && state.scene.number != due) Forget(state);
 	if (!due || due == state.refused) return;
 	if (!state.scene.number)
 	{
-		if (!(meanwhile ? BuildMeanwhile(*notice, state) : BuildEnding(state)))
+		if (!(meanwhile ? BuildMeanwhile(*notice, state) : BuildEnding(state, won)))
 		{
 			Forget(state);
 			state.refused = due;
@@ -530,7 +613,6 @@ void Advance(State& state, std::uint64_t now)
 		else
 		{
 			if (state.scene.stage == CoopSceneStage::Playing) state.playingSince = now;
-			state.askedSince = state.playingSince && state.script && state.script->asking() ? now : 0;
 			std::printf("[dedicated] scene ready: number=%llu; scene=%u; people=%u; beats=%u; map=%s\n",
 				static_cast<unsigned long long>(state.scene.number), unsigned(state.scene.scene),
 				unsigned(state.scene.people.size()), unsigned(state.scene.beats.size()), state.scene.map.c_str());
@@ -538,7 +620,7 @@ void Advance(State& state, std::uint64_t now)
 		std::fflush(stdout);
 		return;
 	}
-	if (state.scene.kind != CoopSceneKind::Meanwhile || state.scene.stage != CoopSceneStage::Playing) return;
+	if (state.scene.stage != CoopSceneStage::Playing || state.scene.number == (NumberBase() | EndingNumber)) return;
 	// Nobody answers the queen: they say nothing, and she goes on.
 	if (state.script && state.script->asking() && state.askedSince && now - state.askedSince >= LongestQuestionMilliseconds)
 	{
@@ -558,9 +640,18 @@ void Advance(State& state, std::uint64_t now)
 			watching = watching || !Seen(watcher, state);
 		}
 	if ((!anybody || watching) && now - state.playingSince < LongestSceneMilliseconds) return;
+	if (state.scene.kind == CoopSceneKind::Ending)
+	{
+		state.cheered = true;
+		return;
+	}
 	if (AcknowledgeDedicatedCoopMeanwhile(notice->id) == DedicatedCoopMeanwhileResult::Applied)
 	{
 		(void)SetMeanwhileSceneSeen(notice->scene);
+		// Stock's NPC_ACTION_SHOOT_ELLIOT: his face stays like that.
+		if (std::any_of(state.scene.beats.begin(), state.scene.beats.end(),
+			[](const CoopSceneBeat& beat) { return beat.kind == CoopSceneBeatKind::Shoot; }))
+			gMercProfiles[ELLIOT].bNPCData = ElliotShotData;
 		std::printf("[dedicated] scene seen: id=%llu; scene=%u\n", static_cast<unsigned long long>(notice->id),
 			unsigned(notice->scene));
 		std::fflush(stdout);
@@ -692,6 +783,17 @@ CoopBookAnswer AnswerDedicatedCoopScene(const CoopBookView&, const CoopBookOrder
 	state.scene = std::move(next);
 	state.askedSince = state.script->asking() ? Now() : 0;
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
+}
+
+bool DedicatedCoopCampaignWon() noexcept
+{
+	return CheckFact(FACT_QUEEN_DEAD, 0) != FALSE && gubQuest[QUEST_CREATURES] != QUESTINPROGRESS;
+}
+
+bool DedicatedCoopSceneHoldsClock() noexcept
+{
+	const State& state = Stage();
+	return state.scene.number == (NumberBase() | CheeringNumber) && !state.cheered;
 }
 
 void NoteDedicatedCoopLanding(INT32 grid, UINT8 direction, const SoldierID* mercs, INT32 count) noexcept

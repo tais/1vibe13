@@ -25,7 +25,7 @@ public:
 	// Stock's pictures for what somebody does; none when their body has none.
 	CoopSession::CoopSceneMotion motion(std::uint8_t person, CoopSession::CoopSceneMove move) const;
 	// Between the walls and the furniture.
-	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to) const;
+	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to, const std::vector<std::int32_t>& taken) const;
 
 	// The world with everybody as they stand now, into the frame buffer.
 	bool draw(const CoopSession::CoopScenePlayer& player) noexcept;

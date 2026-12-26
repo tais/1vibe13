@@ -5125,7 +5125,7 @@ require_ordered_fragments(coop_conversation_runtime_source
   "The server must stop the clock at an ended contract and publish the count"
   "captured.contractsDue = CountDedicatedCoopExpiredContracts();"
   "void pauseStrategicTimeWithoutLeader() noexcept"
-  "if (CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0))"
+  "if (CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon())"
   "(void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);")
 # Phase 7: mercs keep their owner for the server run; only an unowned merc is
 # dealt (to the participant with the fewest present), and an absent owner's
@@ -5992,7 +5992,17 @@ require_ordered_fragments(coop_end_game_source
   "SpecialCharacterDialogueEvent( DIALOGUE_SPECIAL_EVENT_MULTIPURPOSE, JA2_MULTIPURPOSE_EVENT_DONE_KILLING_DEIDRANNA")
 require_ordered_fragments(coop_conversation_runtime_source
   "The shared status must report the won campaign from the stock fact"
-  "captured.campaignComplete = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;")
+  "captured.campaignComplete = DedicatedCoopCampaignWon();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopScenes.cpp" coop_scenes_server_source)
+require_ordered_fragments(coop_scenes_server_source
+  "The campaign is won by stock's own fact and quest: Deidranna dead, and no creature queen still to find"
+  "bool DedicatedCoopCampaignWon() noexcept"
+  "return CheckFact(FACT_QUEEN_DEAD, 0) != FALSE && gubQuest[QUEST_CREATURES] != QUESTINPROGRESS;")
+require_ordered_fragments(coop_end_game_source
+  "The creatures' queen must not start the end cinematic on a co-op server"
+  "void HandleQueenBitchDeath( TacticalActor *pKillerSoldier, INT32 sGridNo, INT8 bLevel )"
+  "if ( CheckFact( FACT_QUEEN_DEAD, 0 ) && !DedicatedCoopEndsCampaignAtQueenDeath() )"
+  "EndQueenDeathEndgameBeginEndCimenatic( );")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_complete_action_source)
 require_ordered_fragments(coop_complete_action_source
   "A won campaign must refuse further map actions"
@@ -10920,10 +10930,15 @@ strip_cxx_comments(coop_atmosphere_client_source coop_atmosphere_client_code)
 require_ordered_fragments(coop_atmosphere_client_code
   "The co-op client must serve stock's songs by the server's page and its own time"
   "UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));"
-  "if (page && page->creatures != state.creatures)"
-  "if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
+  "if (!scene && page && page->creatures != state.creatures)"
+  "if (!scene && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
   "ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);"
   "MusicPoll(FALSE);")
+require_ordered_fragments(coop_atmosphere_client_code
+  "A Meanwhile or the ending keeps its own fade and song while it has the screen"
+  "const bool scene = CoopClientSceneShown();"
+  "if (!scene) SetFrameFadeAlpha(fade);"
+  "ServiceMusic(state, sector, scene, now);")
 foreach(coop_atmosphere_forbidden IN ITEMS
     "NightTime()" "GetWorldHour(" "GetJA2Clock(" "PumpJA2Clock(" "GetWeatherInCurrentSector(" "Text.h"
     " Random(" "PreRandom(" "DidGameJustStart(")
@@ -13067,7 +13082,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "impl_->starterMission = StarterMissionState::PeacefulTactical"
   "impl_->starterMission == StarterMissionState::PeacefulTactical"
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
-  "CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0);"
+  "CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon() || DedicatedCoopSceneHoldsClock();"
   "PauseGame()"
   "RunDedicatedCoopTacticalClock()"
   "EvaluateDedicatedCoopPeacefulTacticalStep(evidence,"

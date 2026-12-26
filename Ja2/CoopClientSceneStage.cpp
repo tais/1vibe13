@@ -45,12 +45,13 @@ struct Look
 Look LookFor(CoopClientAnimationLoan& loan, std::uint8_t body, CoopSceneMove move)
 {
 	static constexpr std::array<UINT16, 4> Standing{STANDING, STANDING, STANDING, STANDING},
-		Walking{WALKING, WALKING, WALKING, WALKING}, Slapping{QUEEN_SLAP, QUEEN_SLAP, PUNCH, PUNCH},
+		Walking{WALKING, WALKING, WALKING, WALKING}, Running{RUNNING, RUNNING, RUNNING, RUNNING}, Slapping{QUEEN_SLAP, QUEEN_SLAP, PUNCH, PUNCH},
 		Slapped{SLAP_HIT, SLAP_HIT, GENERIC_HIT_STAND, GENERIC_HIT_STAND},
 		Shooting{SHOOT_RIFLE_STAND, SHOOT_RIFLE_STAND, SHOOT_RIFLE_STAND, SHOOT_RIFLE_STAND},
 		Falling{JFK_HITDEATH, CIV_DIE2, FALLBACK_HIT_DEATH, GENERIC_HIT_DEATH},
 		Punching{PUNCH, PUNCH, PUNCH, PUNCH}, Struck{GENERIC_HIT_STAND, GENERIC_HIT_STAND, SLAP_HIT, SLAP_HIT};
-	const auto& states = move == CoopSceneMove::Walk ? Walking : move == CoopSceneMove::Slap ? Slapping :
+	const auto& states = move == CoopSceneMove::Walk ? Walking : move == CoopSceneMove::Run ? Running :
+		move == CoopSceneMove::Slap ? Slapping :
 		move == CoopSceneMove::Slapped ? Slapped : move == CoopSceneMove::Shoot ? Shooting :
 		move == CoopSceneMove::Falls ? Falling : move == CoopSceneMove::Punch ? Punching :
 		move == CoopSceneMove::Struck ? Struck : Standing;
@@ -189,6 +190,16 @@ struct CoopClientSceneStage::World
 			if (grid < 0 || !gusWorldRoomInfo || !gusWorldRoomInfo[grid]) return;
 			if (std::find(rooms.begin(), rooms.end(), gusWorldRoomInfo[grid]) == rooms.end()) rooms.push_back(gusWorldRoomInfo[grid]);
 		};
+		// The map's lamps; without them the room is as dark as the night around it.
+		const auto lamps = std::make_unique<CoopLamps>();
+		lamps->loaded = true;
+		for (const CoopLampShapeName& shape : scene.lampShapes)
+			if (lamps->shapeCount < lamps->shapes.size()) lamps->shapes[lamps->shapeCount++] = shape;
+		for (const CoopLamp& lamp : scene.lamps)
+			if (lamps->count < lamps->lamps.size()) lamps->lamps[lamps->count++] = lamp;
+		if (geometry.synchronizeLamps(*lamps) != FullEngineCoopClientPresentationStaticGeometryResult::Success)
+			std::fprintf(stderr, "[co-op client] the scene's lamps cannot be lit: %u\n", unsigned(scene.lamps.size()));
+
 		look(scene.camera);
 		for (const CoopScenePerson& person : scene.people) look(person.grid);
 		for (const CoopSceneBeat& beat : scene.beats) look(beat.grid);
@@ -292,21 +303,24 @@ CoopSceneMotion CoopClientSceneStage::motion(std::uint8_t person, CoopSceneMove 
 	motion.lands = script.found ? script.before : move == CoopSceneMove::Shoot ? 0 : motion.pictures.size() / 2;
 	INT16 speed = gAnimControl[look.state].sSpeed;
 	if (move == CoopSceneMove::Stand) speed = 200;
-	if (move == CoopSceneMove::Walk)
+	if (CoopSceneTravels(move))
 	{
-		// TacticalActorAnimationTiming's walking: a floor, somebody rested and fairly agile.
+		// TacticalActorAnimationTiming's walking and running: a floor, somebody rested and fairly agile.
 		speed = static_cast<INT16>(35 + (std::max<INT16>)(gubAnimWalkSpeeds[body].sSpeed, 0));
-		if (gubAnimWalkSpeeds[body].dMovementChange > 0) motion.distance = gubAnimWalkSpeeds[body].dMovementChange;
+		const FLOAT carries = move == CoopSceneMove::Run ? gAnimControl[look.state].dMovementChange : gubAnimWalkSpeeds[body].dMovementChange;
+		if (carries > 0) motion.distance = carries;
 	}
 	motion.milliseconds = static_cast<std::uint32_t>((std::max<int>)(speed, 20));
 	return motion;
 }
 
-std::vector<std::int32_t> CoopClientSceneStage::route(std::int32_t from, std::int32_t to) const
+std::vector<std::int32_t> CoopClientSceneStage::route(std::int32_t from, std::int32_t to,
+	const std::vector<std::int32_t>& taken) const
 {
 	if (!world_) return {};
-	return CoopSceneRoute(from, to, CoopSceneMapSide, [to](std::int32_t tile, std::uint8_t direction) {
-		return StepOpen(tile, direction, to);
+	return CoopSceneRoute(from, to, CoopSceneMapSide, [to, &taken](std::int32_t tile, std::uint8_t direction) {
+		return StepOpen(tile, direction, to) &&
+			std::find(taken.begin(), taken.end(), Beside(tile, direction)) == taken.end();
 	});
 }
 

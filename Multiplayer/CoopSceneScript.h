@@ -28,12 +28,12 @@ struct CoopSceneRecord
 // What a record's action number comes down to.
 enum class CoopSceneAction : std::uint8_t
 {
-	None = 0, ClosePanel, Slap, Shoot, Turn, Punch, PunchFirst, Ask, Trigger, QueenAndJoeLeave, ElliotLeavesAndEnds, End
+	None = 0, ClosePanel, Slap, Shoot, Turn, Pace, Punch, PunchFirst, Ask, Trigger, QueenAndJoeLeave, ElliotLeavesAndEnds, End
 };
 struct CoopSceneDecision
 {
 	CoopSceneAction action = CoopSceneAction::None;
-	// Turn: the direction. Punch: which prisoner.
+	// Turn: the direction. Pace: 1 = they run from here on, 0 = they walk. Punch: which prisoner.
 	std::uint8_t value = 0;
 	// Trigger: whose record.
 	std::uint8_t profile = 0, record = 0;
@@ -55,6 +55,8 @@ struct CoopSceneRoles
 	std::uint8_t queen = 0, elliot = 0, joe = 0;
 	// The prisoners by their places; CoopSceneNobody where nobody stands.
 	std::array<std::uint8_t, 3> prisoners{CoopSceneNobody, CoopSceneNobody, CoopSceneNobody};
+	// Whether the one at this place is on their feet: Elliot hits nobody who is not.
+	std::array<bool, 3> awake{true, true, true};
 };
 
 class CoopSceneScript
@@ -73,6 +75,7 @@ public:
 		: host_(host), people_(people), roles_(roles), beforeWords_(actsBeforeWords)
 	{
 		for (const CoopScenePerson& person : people_) grids_.push_back(person.grid);
+		runs_.resize(people_.size(), false);
 	}
 
 	// False when nobody has anything to say, or the script never comes to an end.
@@ -187,7 +190,7 @@ private:
 			if (!there && people_[person].grid >= 0)
 			{
 				CoopSceneBeat beat;
-				beat.kind = CoopSceneBeatKind::Walk;
+				beat.kind = runs_[person] ? CoopSceneBeatKind::Run : CoopSceneBeatKind::Walk;
 				beat.person = person;
 				beat.grid = record.walksTo;
 				beats_.push_back(beat);
@@ -220,6 +223,7 @@ private:
 			case CoopSceneAction::None: break;
 			case CoopSceneAction::ClosePanel: add(CoopSceneBeatKind::ClosePanel, person); break;
 			case CoopSceneAction::Turn: add(CoopSceneBeatKind::Turn, person, CoopSceneNobody, decision.value & 7u); break;
+			case CoopSceneAction::Pace: if (person != CoopSceneNobody) runs_[person] = decision.value != 0; break;
 			case CoopSceneAction::Trigger: trigger(decision.profile, decision.record); break;
 			case CoopSceneAction::Slap:
 				if (find(roles_.elliot) != CoopSceneNobody && find(roles_.queen) != CoopSceneNobody)
@@ -237,8 +241,12 @@ private:
 				tasks_.push_back({Step::Approach, profile, static_cast<std::uint8_t>(FirstPunch + decision.value % 3u)});
 				break;
 			case CoopSceneAction::PunchFirst:
-				for (const std::uint8_t prisoner : roles_.prisoners)
-					if (prisoner != CoopSceneNobody) { add(CoopSceneBeatKind::Punch, person, prisoner); break; }
+				for (std::size_t place = 0; place < roles_.prisoners.size(); ++place)
+					if (roles_.prisoners[place] != CoopSceneNobody && (profile != roles_.elliot || roles_.awake[place]))
+					{
+						add(CoopSceneBeatKind::Punch, person, roles_.prisoners[place]);
+						break;
+					}
 				tasks_.push_back({Step::Approach, profile, FirstPunch + 1});
 				break;
 			case CoopSceneAction::Ask:
@@ -263,6 +271,7 @@ private:
 	CoopSceneRoles roles_;
 	std::int16_t beforeWords_;
 	std::vector<std::int32_t> grids_;
+	std::vector<bool> runs_;
 	std::set<std::pair<std::uint8_t, std::uint8_t>> said_;
 	std::set<std::uint16_t> facts_;
 	std::deque<Task> tasks_;

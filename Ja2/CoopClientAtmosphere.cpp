@@ -2,6 +2,7 @@
 
 #include "CoopClientAtmospherePolicy.h"
 #include "CoopClientBook.h"
+#include "CoopClientScenes.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -224,13 +225,14 @@ UINT8 MusicModeFor(CoopClientSong song) noexcept
 	return MUSIC_TACTICAL_NOTHING;
 }
 
-void ServiceMusic(AtmosphereState& state, bool sector, std::uint64_t now) noexcept
+// `scene`: a scene has the screen and its own song; the songs here come back after it.
+void ServiceMusic(AtmosphereState& state, bool sector, bool scene, std::uint64_t now) noexcept
 {
 	const CoopSession::CoopAtmosphere* page = state.havePage ? &state.page : nullptr;
 	UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));
 	// Only when the server changes it: stock's victory turns the creatures' songs off
 	// itself, and each change starts the song again.
-	if (page && page->creatures != state.creatures)
+	if (!scene && page && page->creatures != state.creatures)
 	{
 		state.creatures = page->creatures;
 		UseCreatureMusic(state.creatures);
@@ -238,7 +240,7 @@ void ServiceMusic(AtmosphereState& state, bool sector, std::uint64_t now) noexce
 	const UINT8 mode = GetMusicMode();
 	const bool triumph = IsMusicPlaying() && (mode == MUSIC_TACTICAL_VICTORY || mode == MUSIC_TACTICAL_DEATH);
 	const CoopClientSong song = CoopClientSongFor(sector || state.screen.campaign, !sector && state.screen.laptop, page);
-	if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
+	if (!scene && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
 	// Stock's counters stand still on a client, which has no clock of its own to run.
 	if (now >= state.musicAt + MusicStepMilliseconds)
 	{
@@ -627,9 +629,11 @@ void ServiceCoopClientAtmosphere() noexcept
 		state.sectorSeen = state.sectorFades = false;
 		if (state.scene.part() == CoopClientScenePart::FadeOut) fade = CoopClientFadeOutAlpha(state.scene.elapsed(now));
 	}
-	SetFrameFadeAlpha(fade);
+	// A Meanwhile, the ending and the film fade by themselves (CoopClientScenes.h).
+	const bool scene = CoopClientSceneShown();
+	if (!scene) SetFrameFadeAlpha(fade);
 
-	ServiceMusic(state, sector, now);
+	ServiceMusic(state, sector, scene, now);
 	ServiceAmbience(state, sector, now);
 	ServiceSectorSounds(state, sector);
 	ServiceButtons(state);

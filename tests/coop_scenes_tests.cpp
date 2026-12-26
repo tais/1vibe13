@@ -56,6 +56,13 @@ CoopScene Room()
 	scene.people = {Person(Queen, 12239), Person(Elliot, 12249)};
 	scene.people[0].name = L"Deidranna";
 	scene.people[1].palettes = {1, 2, 3, 4};
+	scene.people[1].face.family = 1;
+	scene.people[1].face.index = 135;
+	scene.people[1].face.blinkEvery = 3000;
+	scene.people[1].face.bigSpots.mouthY = 60;
+	scene.people[1].shotVariant = 'e';
+	scene.lampShapes = {{'L', '-', 'R', '0', '3', '.', 'L', 'H', 'T'}, {'L', '-', 'R', '0', '5', '.', 'L', 'H', 'T'}};
+	scene.lamps = {{80, 76, 0, false}, {159, 0, 1, false}};
 	scene.people[1].files = CoopSceneVoice::Merc;
 	CoopSceneBeat say;
 	say.kind = CoopSceneBeatKind::Say;
@@ -75,7 +82,8 @@ void Pages()
 	CHECK(Reads(bytes, read) && read.number == scene.number && read.people.size() == 2 && read.beats.size() == 2 &&
 		read.people[0].name == L"Deidranna" && read.people[1].palettes == scene.people[1].palettes &&
 		read.people[1].files == CoopSceneVoice::Merc && read.beats[1].other == 1 && read.beats[0].quote == 4 &&
-		read.map == scene.map && read.camera == scene.camera && read.complete && !read.othersWatch &&
+		read.people[1].face == scene.people[1].face && read.people[1].shotVariant == 'e' && read.film &&
+		read.lampShapes == scene.lampShapes && read.lamps == scene.lamps && read.map == scene.map && read.camera == scene.camera && read.complete && !read.othersWatch &&
 		Bytes(read, WriteCoopScene) == bytes, "a scene arrives as it was sent");
 	bool shorter = false;
 	for (std::size_t size = 0; size < bytes.size(); ++size)
@@ -110,6 +118,24 @@ void Pages()
 	CHECK(refused([](CoopScene& s) { s.people[0].grid = CoopSceneMapSide * CoopSceneMapSide; }), "a place outside the map is refused");
 	CHECK(refused([](CoopScene& s) { s.complete = false; }), "only a question waits for more");
 	CHECK(refused([](CoopScene& s) { s.light = 0; }), "a light the game does not have is refused");
+	CHECK(refused([](CoopScene& s) { s.lamps[1].shape = 2; }), "a lamp without a shape is refused");
+	CHECK(refused([](CoopScene& s) { s.lamps[0].row = CoopSceneMapSide; }), "a lamp outside the map is refused");
+	CHECK(refused([](CoopScene& s) { s.lampShapes[0][1] = '\\'; }), "a lamp's file outside its folder is refused");
+	CHECK(refused([](CoopScene& s) { s.lamps.assign(MaximumCoopSceneLamps + 1, s.lamps[0]); }), "a room has only so many lamps");
+	CHECK(refused([](CoopScene& s) { s.people[1].face.family = 3; }), "a face from nowhere is refused");
+	CHECK(refused([](CoopScene& s) { s.people[1].shotVariant = '.'; }), "a face has a letter or none");
+	{
+		// The most the server may ever send fits on one page.
+		CoopScene most = Room();
+		most.lampShapes.assign(MaximumCoopLampShapes, most.lampShapes[0]);
+		most.lamps.assign(MaximumCoopSceneLamps, most.lamps[0]);
+		most.beats.assign(MaximumCoopSceneBeats, most.beats[0]);
+		most.people.assign(MaximumCoopScenePeople, most.people[1]);
+		for (CoopScenePerson& person : most.people) person.name.assign(MaximumCoopSceneName, L'W');
+		const auto big = Bytes(most, WriteCoopScene);
+		CoopScene again;
+		CHECK(ValidCoopScene(most) && big.size() <= MaximumCoopBookPageBytes && Reads(big, again), "the biggest scene fits on a page");
+	}
 	CHECK(refused([](CoopScene& s) { s.beats.clear(); }), "a scene without a beat is none");
 	CHECK(refused([](CoopScene& s) { s.beats.assign(MaximumCoopSceneBeats + 1, s.beats[0]); }), "a scene has an end");
 
@@ -213,7 +239,7 @@ std::string Told(const CoopSceneScript& script)
 	std::string told;
 	for (const CoopSceneBeat& beat : script.beats())
 	{
-		static constexpr char Letters[] = "?swtlhpgca";
+		static constexpr char Letters[] = "?swtlhpgcar";
 		told += Letters[static_cast<std::size_t>(beat.kind)];
 		told += std::to_string(beat.person);
 		if (beat.kind == CoopSceneBeatKind::Say) told += "." + std::to_string(beat.quote);
@@ -302,6 +328,40 @@ void Scripts()
 		}
 	}
 	{
+		// Elliot hits nobody who is down; Joe does not care.
+		Host host;
+		host.actions[36] = Does(CoopSceneAction::PunchFirst);
+		host.line(Elliot, 0, 1).action = -36;
+		host.line(Joe, 0, 2).action = -36;
+		CoopSceneRoles down = roles;
+		down.prisoners = {3, 3, CoopSceneNobody};
+		down.awake = {false, false, false};
+		CoopSceneScript elliot(host, people, down), joe(host, people, down);
+		CHECK(elliot.run(Elliot, 0) && Told(elliot) == "s1.1 ", "Elliot leaves the unconscious alone");
+		CHECK(joe.run(Joe, 0) && Told(joe) == "s2.2 p2 ", "Joe does not");
+		down.awake[1] = true;
+		CoopSceneScript second(host, people, down);
+		CHECK(second.run(Elliot, 0) && Told(second) == "s1.1 p1 ", "Elliot takes the one who stands");
+	}
+	{
+		// Whoever starts to run runs from then on, and walks again once told.
+		Host host;
+		host.actions[60] = Does(CoopSceneAction::Pace, 1);
+		host.actions[61] = Does(CoopSceneAction::Pace, 0);
+		CoopSceneRecord& starts = host.line(Joe, 0, 1);
+		starts.action = -60;
+		starts.walksTo = 310;
+		Then(starts, Elliot, 0);
+		CoopSceneRecord& walks = host.line(Elliot, 0, 2);
+		walks.walksTo = 210;
+		Then(walks, Joe, 1);
+		CoopSceneRecord& stops = host.line(Joe, 1, 3);
+		stops.action = -61;
+		stops.walksTo = 320;
+		CoopSceneScript script(host, people, roles);
+		CHECK(script.run(Joe, 0) && Told(script) == "s2.1 r2 s1.2 w1 s2.3 w2 ", "one runs, the other walks");
+	}
+	{
 		// Stock's late actions come before the words.
 		Host host;
 		host.actions[501] = Does(CoopSceneAction::Turn, 3);
@@ -315,7 +375,7 @@ void Scripts()
 struct Watching final : CoopSceneStageHost
 {
 	std::string told;
-	bool speaks = false, silent = false, still = false, blocked = false;
+	bool speaks = false, silent = false, still = false, blocked = false, narrow = false;
 	CoopSceneMotion motion(std::uint8_t, CoopSceneMove move) override
 	{
 		CoopSceneMotion motion;
@@ -327,10 +387,13 @@ struct Watching final : CoopSceneStageHost
 		motion.distance = 5.0f;
 		return motion;
 	}
-	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to) override
+	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to, const std::vector<std::int32_t>& taken) override
 	{
-		return blocked ? std::vector<std::int32_t>{} :
-			CoopSceneRoute(from, to, CoopSceneMapSide, [](std::int32_t, std::uint8_t) { return true; });
+		if (blocked || (narrow && !taken.empty())) return {};
+		return CoopSceneRoute(from, to, CoopSceneMapSide, [&taken](std::int32_t tile, std::uint8_t direction) {
+			const std::int32_t next = tile + CoopSceneColumnStep[direction] + CoopSceneRowStep[direction] * CoopSceneMapSide;
+			return std::find(taken.begin(), taken.end(), next) == taken.end();
+		});
 	}
 	bool say(std::uint8_t person, std::uint16_t quote) override
 	{
@@ -348,7 +411,7 @@ CoopSceneBeat Beat(CoopSceneBeatKind kind, std::uint8_t person, std::int32_t val
 	beat.kind = kind;
 	beat.person = person;
 	beat.other = other;
-	if (kind == CoopSceneBeatKind::Walk) beat.grid = value;
+	if (kind == CoopSceneBeatKind::Walk || kind == CoopSceneBeatKind::Run) beat.grid = value;
 	else if (kind == CoopSceneBeatKind::Turn) beat.direction = static_cast<std::uint8_t>(value);
 	else beat.quote = static_cast<std::uint16_t>(value);
 	return beat;
@@ -441,7 +504,48 @@ void Playing()
 		Watching host;
 		CoopScenePlayer player(host, scene, 1);
 		for (std::uint64_t now = 1; now < 2000; now += 50) player.advance(now);
-		CHECK(player.over() && player.pose(1).down && host.told == "c shot ", "who is shot stays down");
+		CHECK(player.over() && player.pose(1).down && player.pose(1).shot && !player.pose(0).shot && host.told == "c shot ",
+			"who is shot stays down, and it shows");
+	}
+	{
+		// A fist reaches no further than the next tile: they walk up, once, and hit.
+		scene.beats = {Beat(CoopSceneBeatKind::Punch, 0, 0, 1), Beat(CoopSceneBeatKind::Say, 0, 9)};
+		Watching host;
+		CoopScenePlayer player(host, scene, 1);
+		player.advance(1);
+		CHECK(player.pose(0).move == CoopSceneMove::Walk && host.told == "c ", "too far away for a punch");
+		std::uint64_t now = 1;
+		for (; now < 20000 && player.pose(0).move != CoopSceneMove::Punch; now += 50) player.advance(now);
+		CHECK(player.pose(0).move == CoopSceneMove::Punch && player.pose(0).grid == Corner + 5 && player.pose(0).direction == 2 &&
+			player.pose(1).grid == Corner + 6, "they stand beside them now");
+		for (const std::uint64_t end = now + 2000; now < end; now += 50) player.advance(now);
+		CHECK(host.told == "c punch s0.9 ", "one blow, and on it goes");
+		Watching walled;
+		walled.blocked = walled.silent = true;
+		CoopScenePlayer reach(walled, scene, 1);
+		for (now = 1; now < 3000; now += 50) reach.advance(now);
+		CHECK(reach.over() && walled.told == "c punch s0.9 " && reach.pose(0).grid == Corner, "without a way they hit from where they are");
+	}
+	{
+		// Somebody stands in the way: round them, or straight on where there is no room.
+		CoopScene crowd = scene;
+		crowd.people.push_back(Person(Joe, Corner + 3));
+		crowd.beats = {Beat(CoopSceneBeatKind::Run, 0, Corner + 5)};
+		for (const bool narrow : {false, true})
+		{
+			Watching host;
+			host.narrow = narrow;
+			CoopScenePlayer player(host, crowd, 1);
+			player.advance(1);
+			CHECK(player.pose(0).move == CoopSceneMove::Run, "they run");
+			bool over = false;
+			for (std::uint64_t now = 1; now < 20000; now += 50)
+			{
+				player.advance(now);
+				over = over || player.pose(0).grid == Corner + 3;
+			}
+			CHECK(player.over() && player.pose(0).grid == Corner + 5 && over == narrow, "nobody walks through anybody who can be passed");
+		}
 	}
 	{
 		// A question holds the scene until the server has the answer.

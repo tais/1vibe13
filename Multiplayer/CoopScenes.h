@@ -2,6 +2,8 @@
 #define MULTIPLAYER_COOP_SCENES_H
 
 #include "CoopBook.h"
+#include "CoopLamps.h"
+#include "CoopSpeech.h"
 
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 
@@ -38,10 +40,13 @@ inline constexpr std::size_t MaximumCoopSceneBeats = 400;
 inline constexpr std::size_t MaximumCoopSceneName = 16;
 inline constexpr std::size_t MaximumCoopSceneMap = 40;
 inline constexpr std::size_t MaximumCoopLandingMercs = 32;
+// The palace has 82, more than any other room of a scene.
+inline constexpr std::size_t MaximumCoopSceneLamps = 256;
 inline constexpr std::uint8_t CoopSceneNobody = 0xFF;
 inline constexpr std::uint8_t CoopSceneDirections = 8;
 // Stock's own maps; a scene never plays on a larger one.
 inline constexpr std::int32_t CoopSceneMapSide = 160;
+static_assert(CoopSceneMapSide <= 256, "a lamp's column and row are a byte each");
 
 enum class CoopSceneKind : std::uint8_t { None = 0, Meanwhile = 1, Ending = 2 };
 enum class CoopSceneStage : std::uint8_t
@@ -61,8 +66,9 @@ struct CoopScenePerson
 	std::uint8_t direction = 0;
 	CoopSceneVoice files = CoopSceneVoice::Npc;
 	std::uint16_t voice = 0;
-	std::uint16_t face = 0;
-	bool impFace = false;
+	CoopSpokenFace face;
+	// The letter of their big picture once somebody shot them; 0 = the same.
+	std::uint8_t shotVariant = 0;
 	// Head, skin, vest, pants: numbers in stock's palette table; 255 = as drawn.
 	std::array<std::uint8_t, 4> palettes{255, 255, 255, 255};
 	// Minus one: heard, not seen.
@@ -82,7 +88,8 @@ enum class CoopSceneBeatKind : std::uint8_t
 	Leave = 7,
 	ClosePanel = 8,
 	Ask = 9,        // yes, no or a lie
-	Last = Ask
+	Run = 10,       // grid
+	Last = Run
 };
 
 // One thing that happens, after the one before it; walking does not hold up a line.
@@ -108,12 +115,18 @@ struct CoopScene
 	bool complete = true;
 	// Another player still looks at it.
 	bool othersWatch = false;
-	// Stock lets nobody walk out of the interrogation.
+	// Stock lets nobody walk out of the interrogation once they look at it.
 	bool mayLeave = true;
-	// The ending's film.
+	// The ending: false while the creatures still have their queen, and the campaign goes
+	// on without a film.
+	bool film = true;
+	// Who is in the film.
 	bool miguelDead = false, skyriderDead = false;
 	std::int32_t camera = -1;
 	std::string map;
+	// The map's lamps that burn at this hour, with the names of stock's light files.
+	std::vector<CoopLampShapeName> lampShapes;
+	std::vector<CoopLamp> lamps;
 	std::vector<CoopScenePerson> people;
 	std::vector<CoopSceneBeat> beats;
 };
@@ -163,7 +176,8 @@ inline bool ValidCoopSceneBeat(const CoopSceneBeat& beat, std::size_t people) no
 		beat.grid < -1 || beat.grid >= CoopSceneMapSide * CoopSceneMapSide) return false;
 	switch (beat.kind)
 	{
-		case CoopSceneBeatKind::Walk: return beat.grid >= 0;
+		case CoopSceneBeatKind::Walk:
+		case CoopSceneBeatKind::Run: return beat.grid >= 0;
 		case CoopSceneBeatKind::Slap:
 		case CoopSceneBeatKind::Shoot:
 		case CoopSceneBeatKind::Punch: return beat.other != CoopSceneNobody && beat.other != beat.person;
@@ -178,10 +192,16 @@ inline bool ValidCoopScene(const CoopScene& scene) noexcept
 		(scene.stage != CoopSceneStage::Asked && scene.stage != CoopSceneStage::Playing) ||
 		scene.people.empty() || scene.people.size() > MaximumCoopScenePeople || scene.beats.empty() ||
 		scene.beats.size() > MaximumCoopSceneBeats || scene.camera < 0 || scene.camera >= grids || !scene.light || scene.light > 15 ||
-		!CoopScenesDetail::ValidMap(scene.map)) return false;
+		!CoopScenesDetail::ValidMap(scene.map) || scene.lampShapes.size() > MaximumCoopLampShapes ||
+		scene.lamps.size() > MaximumCoopSceneLamps) return false;
 	for (const CoopScenePerson& person : scene.people)
 		if (person.direction >= CoopSceneDirections || person.files > CoopSceneVoice::Merc || person.grid < -1 || person.grid >= grids ||
-			person.name.size() > MaximumCoopSceneName) return false;
+			person.name.size() > MaximumCoopSceneName || !ValidCoopSpokenFace(person.face) ||
+			(person.shotVariant && (person.shotVariant < 'a' || person.shotVariant > 'z'))) return false;
+	for (const CoopLampShapeName& shape : scene.lampShapes)
+		if (!ValidCoopLampShapeName(shape)) return false;
+	for (const CoopLamp& lamp : scene.lamps)
+		if (lamp.column >= CoopSceneMapSide || lamp.row >= CoopSceneMapSide || lamp.shape >= scene.lampShapes.size()) return false;
 	for (const CoopSceneBeat& beat : scene.beats)
 		if (!ValidCoopSceneBeat(beat, scene.people.size())) return false;
 	// Only the last beat may still wait for an answer.
@@ -198,11 +218,22 @@ inline void WriteCoopScene(CoopBookWriter& writer, const CoopScene& scene)
 	writer.flag(scene.complete);
 	writer.flag(scene.othersWatch);
 	writer.flag(scene.mayLeave);
+	writer.flag(scene.film);
 	writer.flag(scene.miguelDead);
 	writer.flag(scene.skyriderDead);
 	writer.i32(scene.camera);
 	writer.u8(static_cast<std::uint8_t>(scene.map.size()));
 	for (const char c : scene.map) writer.u8(static_cast<std::uint8_t>(c));
+	writer.u16(static_cast<std::uint16_t>(scene.lampShapes.size()));
+	for (const CoopLampShapeName& shape : scene.lampShapes)
+		for (const char c : shape) writer.u8(static_cast<std::uint8_t>(c));
+	writer.u16(static_cast<std::uint16_t>(scene.lamps.size()));
+	for (const CoopLamp& lamp : scene.lamps)
+	{
+		writer.u8(static_cast<std::uint8_t>(lamp.column));
+		writer.u8(static_cast<std::uint8_t>(lamp.row));
+		writer.u8(lamp.shape);
+	}
 	writer.u16(static_cast<std::uint16_t>(scene.people.size()));
 	for (const CoopScenePerson& person : scene.people)
 	{
@@ -211,8 +242,8 @@ inline void WriteCoopScene(CoopBookWriter& writer, const CoopScene& scene)
 		writer.u8(person.direction);
 		writer.u8(static_cast<std::uint8_t>(person.files));
 		writer.u16(person.voice);
-		writer.u16(person.face);
-		writer.flag(person.impFace);
+		WriteCoopSpokenFace(person.face, writer);
+		writer.u8(person.shotVariant);
 		for (const std::uint8_t palette : person.palettes) writer.u8(palette);
 		writer.i32(person.grid);
 		writer.text(person.name.c_str(), MaximumCoopSceneName);
@@ -240,13 +271,28 @@ inline bool ReadCoopScene(CoopBookReader& reader, CoopScene& output)
 	scene.complete = reader.flag();
 	scene.othersWatch = reader.flag();
 	scene.mayLeave = reader.flag();
+	scene.film = reader.flag();
 	scene.miguelDead = reader.flag();
 	scene.skyriderDead = reader.flag();
 	scene.camera = reader.i32();
 	const std::size_t letters = reader.u8();
 	if (letters > MaximumCoopSceneMap) return false;
 	for (std::size_t i = 0; i < letters; ++i) scene.map.push_back(static_cast<char>(reader.u8()));
-	const std::size_t people = reader.count(19);
+	const std::size_t shapes = reader.count(CoopLampShapeNameSize);
+	if (shapes > MaximumCoopLampShapes) return false;
+	scene.lampShapes.resize(shapes);
+	for (CoopLampShapeName& shape : scene.lampShapes)
+		for (char& c : shape) c = static_cast<char>(reader.u8());
+	const std::size_t lamps = reader.count(3);
+	if (lamps > MaximumCoopSceneLamps) return false;
+	scene.lamps.resize(lamps);
+	for (CoopLamp& lamp : scene.lamps)
+	{
+		lamp.column = reader.u8();
+		lamp.row = reader.u8();
+		lamp.shape = reader.u8();
+	}
+	const std::size_t people = reader.count(41);
 	if (people > MaximumCoopScenePeople) return false;
 	scene.people.resize(people);
 	for (CoopScenePerson& person : scene.people)
@@ -256,8 +302,8 @@ inline bool ReadCoopScene(CoopBookReader& reader, CoopScene& output)
 		person.direction = reader.u8();
 		person.files = static_cast<CoopSceneVoice>(reader.u8());
 		person.voice = reader.u16();
-		person.face = reader.u16();
-		person.impFace = reader.flag();
+		person.face = ReadCoopSpokenFace(reader);
+		person.shotVariant = reader.u8();
 		for (std::uint8_t& palette : person.palettes) palette = reader.u8();
 		person.grid = reader.i32();
 		person.name = reader.text(MaximumCoopSceneName);

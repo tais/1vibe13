@@ -3,12 +3,18 @@
 #include "DedicatedCoopAttack.h"
 #include "TacticalWorldAdapter.h"
 #include "types.h"
+#include "Assignments.h"
 #include "Meanwhile.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
+#include "GameSettings.h"
 #include "Overhead.h"
 #include "PreBattle Interface.h"
+#include "Soldier Profile.h"
+#include "Soldier Profile Constants.h"
+#include "SoldierRepository.h"
 #include "strategicmap.h"
+#include "TacticalActor.h"
 #include "connect.h"
 #include <cstdio>
 #include <limits>
@@ -36,6 +42,13 @@ bool SameContext(const DedicatedCoopMeanwhileNotice& notice) noexcept
 		notice.scene == scene.ubMeanwhileID && notice.npc == scene.ubNPCNumber &&
 		notice.triggerEvent == scene.usTriggerEvent && notice.sceneX == scene.sSectorX && notice.sceneY == scene.sSectorY;
 }
+// The scene does not come: it releases its own pause lock, and nobody else's.
+void GiveClockBack() noexcept
+{
+	gfMeanwhileTryingToStart = FALSE;
+	if (PauseStateLocked() && guiLockPauseStateLastReasonId == 6) UnLockPauseState();
+	if (!PauseStateLocked()) UnPauseGame();
+}
 // A fight began while the scene still waited to start (the shot it waited for hit a
 // civilian, say). Stock puts a scene off for as long as there are enemies about
 // (DelayEventIfBattleInProgress): so does this one, and the clock goes back to the fight.
@@ -46,10 +59,34 @@ bool PutOffForFight() noexcept
 	const UINT32 scene = gCurrentMeanwhileDef.ubMeanwhileID;
 	try { if (!AddStrategicEvent(EVENT_MEANWHILE, GetWorldTotalMin() + minutes, scene)) return false; }
 	catch (...) { return false; }
-	gfMeanwhileTryingToStart = FALSE;
-	if (PauseStateLocked() && guiLockPauseStateLastReasonId == 6) UnLockPauseState();
-	if (!PauseStateLocked()) UnPauseGame();
+	GiveClockBack();
 	std::printf("[dedicated] native meanwhile put off: scene=%u; a fight began\n", unsigned(scene));
+	std::fflush(stdout);
+	return true;
+}
+// CheckForMeanwhileOKStart's own rule, which comes after the point where co-op holds the
+// scene: the queen questions nobody when no prisoner is left for her, because they died
+// or were fired. Stock then goes on without a box, and this scene has no other effect.
+bool NobodyToInterrogate() noexcept
+{
+	if (!gfMeanwhileTryingToStart || gfInMeanwhile || gCurrentMeanwhileDef.ubMeanwhileID != INTERROGATION) return false;
+	for (SoldierID id = gTacticalStatus.Team[OUR_TEAM].bFirstID; id <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++id)
+	{
+		const TacticalActor* const actor = GetJa2SoldierRepository().resolve(id.i);
+		if (actor && actor->roster().active() && actor->assignment().current() == ASSIGNMENT_POW &&
+			actor->vitals().health() > 0 && actor->identity().profile() != NO_PROFILE &&
+			gMercProfiles[actor->identity().profile()].bMercStatus != MERC_FIRED_AS_A_POW &&
+			actor->deployment().sectorX() == gModSettings.ubMeanwhileInterrogatePOWSectorX &&
+			actor->deployment().sectorY() == gModSettings.ubMeanwhileInterrogatePOWSectorY &&
+			actor->deployment().sectorZ() == 0) return false;
+	}
+	return true;
+}
+bool LeaveOutEmptyInterrogation() noexcept
+{
+	if (!NobodyToInterrogate()) return false;
+	GiveClockBack();
+	std::printf("[dedicated] native meanwhile left out: scene=%u; no prisoner is there any more\n", unsigned(INTERROGATION));
 	std::fflush(stdout);
 	return true;
 }
@@ -76,7 +113,7 @@ bool DeferDedicatedCoopMeanwhile() noexcept
 	if (!bound || !IsDedicatedCoopProcess() || is_networked || is_client || is_server) return false;
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	if (bound->failure_) return true;
-	if (!bound->notice_.id && PutOffForFight()) return true;
+	if (!bound->notice_.id && (PutOffForFight() || LeaveOutEmptyInterrogation())) return true;
 	// Somebody's shot is still in the air. The box holds the frames that would end it,
 	// and its Skip waits for just that end. Stock asks again every frame.
 	if (!bound->notice_.id && (DedicatedCoopAttackPending() || GetJa2PendingTacticalCombatActions() != 0)) return true;

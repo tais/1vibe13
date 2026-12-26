@@ -1,7 +1,9 @@
 #include "CoopClientScenes.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientFaceMoves.h"
 #include "CoopClientSceneStage.h"
+#include "CoopClientSpeech.h"
 #include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientPresentationPortraits.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
@@ -47,6 +49,7 @@
 #include <cstring>
 #include <cwchar>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -73,7 +76,8 @@ constexpr std::uint64_t LandingWaits = 60000;
 // Stock's SexScreenHandle.
 constexpr std::uint64_t SmileStep = 100, SmileEnd = 1000;
 constexpr int SmileSteps = 32, SmileStill = 24, SmilePictures = 8;
-constexpr std::uint64_t MusicStep = 10;
+// Somebody in the sector may still be speaking: the scene lets them finish, but not for ever.
+constexpr std::uint64_t LineFinishes = 10000;
 
 std::uint64_t Now() noexcept { return FullEngineCoopClientMessageClock(); }
 
@@ -118,6 +122,9 @@ struct Picture
 // face in the corner for the mercs.
 class Speaker
 {
+	std::minstd_rand dice_{std::random_device{}()};
+	auto roll() { return [this](std::uint32_t below) { return static_cast<std::uint32_t>(dice_() % below); }; }
+
 public:
 	void open(const CoopScene* scene) { scene_ = scene; }
 
@@ -142,7 +149,9 @@ public:
 		{
 			anchored_ = false;
 			person_ = person;
+			moves_ = {};
 		}
+		if (!moves_.started()) moves_.start(now, who.face.blinkEvery, who.face.expressionEvery, roll());
 		panel_ = !merc;
 		speaking_ = true;
 		quiet_ = next_ = false;
@@ -181,16 +190,17 @@ public:
 	}
 	void closePanel() noexcept { panel_ = false; }
 
-	void draw(const CoopClientSceneWords& words, const CoopScenePlayer& player)
+	void draw(const CoopClientSceneWords& words, const CoopScenePlayer& player, std::uint64_t now)
 	{
 		const bool corner = speaking_ && !panel_;
 		if (!corner && box_ != -1) releaseBox();
 		if (!scene_ || person_ >= scene_->people.size() || (!panel_ && !corner)) { talk_.render(nullptr); return; }
 		const CoopScenePerson& who = scene_->people[person_];
+		const CoopClientFaceMoves::Frames frames = moves_.step(now, speaking_ && !quiet_, gaps_.audio_gap_active != FALSE, roll());
 		if (corner)
 		{
 			talk_.render(nullptr);
-			drawCorner(who);
+			drawCorner(who, frames);
 			return;
 		}
 		FullEngineCoopClientTalkPanelView view;
@@ -208,6 +218,9 @@ public:
 		view.speaking = speaking_;
 		view.state = TalkPanelStateFor(false, speaking_, false);
 		view.face = Portrait(who);
+		view.variant = player.pose(person_).shot && who.shotVariant ? who.shotVariant : who.face.variant;
+		view.spots = who.face.bigSpots;
+		view.frames = frames;
 		talk_.render(&view);
 	}
 
@@ -227,8 +240,9 @@ private:
 	static TacticalPortraitSnapshot Portrait(const CoopScenePerson& who) noexcept
 	{
 		TacticalPortraitSnapshot portrait;
-		portrait.family = who.impFace ? TacticalPortraitFamily::ImpFaces : TacticalPortraitFamily::Faces;
-		portrait.faceIndex = static_cast<std::uint8_t>(who.face);
+		portrait.family = static_cast<TacticalPortraitFamily>(who.face.family);
+		portrait.faceIndex = who.face.index;
+		portrait.camouflage = static_cast<TacticalPortraitCamouflage>(who.face.camouflage);
 		return portrait;
 	}
 
@@ -258,7 +272,7 @@ private:
 	}
 
 	// RenderFaceOverlay for somebody who is not in the sector, and the words beside it.
-	void drawCorner(const CoopScenePerson& who)
+	void drawCorner(const CoopScenePerson& who, const CoopClientFaceMoves::Frames& frames)
 	{
 		constexpr std::int32_t X = 10, Y = 20, FaceX = X + 14, FaceY = Y + 6, WordsX = 110;
 		if (frame_.load("INTERFACE\\communicationpopup_2.sti"))
@@ -270,6 +284,14 @@ private:
 				ColorFillVideoSurfaceArea(FRAME_BUFFER, FaceX, FaceY, FaceX + picture->pETRLEObject[0].usWidth,
 					FaceY + picture->pETRLEObject[0].usHeight, 0);
 				BltVideoObjectFromIndex(FRAME_BUFFER, face_.id, 0, FaceX, FaceY, VO_BLT_SRCTRANSPARENCY, nullptr);
+				if (picture->usNumberOfObjects >= CoopClientFaceMoves::PictureFrames)
+				{
+					const CoopFaceSpots& at = who.face.smallSpots;
+					if (frames.eyes) BltVideoObjectFromIndex(FRAME_BUFFER, face_.id, frames.eyes,
+						FaceX + at.eyesX, FaceY + at.eyesY, VO_BLT_SRCTRANSPARENCY, nullptr);
+					if (frames.mouth) BltVideoObjectFromIndex(FRAME_BUFFER, face_.id, frames.mouth,
+						FaceX + at.mouthX, FaceY + at.mouthY, VO_BLT_SRCTRANSPARENCY, nullptr);
+				}
 			}
 		SetFont(BLOCKFONT2);
 		SetFontBackground(FONT_MCOLOR_BLACK);
@@ -303,6 +325,7 @@ private:
 	FullEngineCoopClientTalkPanel talk_;
 	INT32 box_ = -1;
 	Picture frame_, face_;
+	CoopClientFaceMoves moves_;
 };
 
 enum class Mode : std::uint8_t { None, Room, Film, Credits, Smile };
@@ -333,7 +356,8 @@ struct Show final : CoopSceneStageHost
 	// What this player is through with, and what this machine cannot show.
 	std::uint64_t finished = 0, broken = 0, toldAt = 0;
 	UINT8 musicBefore = MUSIC_NONE;
-	std::uint64_t musicAt = 0;
+	// The scene that waits for somebody's last words, and since when.
+	std::uint64_t dueFor = 0, dueSince = 0;
 
 	// The queen's question.
 	FullEngineCoopClientMapMessage question;
@@ -359,9 +383,9 @@ struct Show final : CoopSceneStageHost
 	{
 		return stage ? stage->motion(person, move) : CoopSceneMotion{};
 	}
-	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to) override
+	std::vector<std::int32_t> route(std::int32_t from, std::int32_t to, const std::vector<std::int32_t>& taken) override
 	{
-		return stage ? stage->route(from, to) : std::vector<std::int32_t>{};
+		return stage ? stage->route(from, to, taken) : std::vector<std::int32_t>{};
 	}
 	bool say(std::uint8_t person, std::uint16_t quote) override { return speaker.say(person, quote, now); }
 	bool talking() override { return speaker.talking(now); }
@@ -444,17 +468,30 @@ bool RoomDue(const Show& show) noexcept
 		show.page.number != show.broken;
 }
 
+// Two voices at once would be a muddle: whoever still speaks here ends the line first.
+bool SomebodySpeaks(Show& show) noexcept
+{
+	if (show.dueFor != show.page.number) { show.dueFor = show.page.number; show.dueSince = show.now; }
+	const CoopClientSpeechView speech = CaptureCoopClientSpeech();
+	if (!speech.line && !speech.waiting) return false;
+	if (show.now - show.dueSince < LineFinishes) return true;
+	(void)EndCoopClientLine();
+	return false;
+}
+
+// A Meanwhile is told in its box then; for the ending there is only the server to tell.
+void CannotShow(Show& show) noexcept
+{
+	if (show.scene.kind == CoopSceneKind::Meanwhile) { show.broken = show.scene.number; return; }
+	show.finished = show.scene.number;
+	show.toldAt = 0;
+}
+
+// CoopClientAtmosphere.cpp keeps the song going, and chooses its own again afterwards.
 void BeginMusic(Show& show)
 {
 	show.musicBefore = GetMusicMode();
 	(void)SetMusicMode(MUSIC_MAIN_MENU);
-}
-
-void ServiceMusic(Show& show)
-{
-	if (show.now < show.musicAt + MusicStep) return;
-	show.musicAt = show.now;
-	(void)MusicPoll(TRUE);
 }
 
 void CloseRoom(Show& show) noexcept
@@ -526,11 +563,16 @@ bool NextFilm(Show& show)
 		}
 		const std::string name = show.films[show.film++];
 		const UINT32 left = (SCREEN_WIDTH - 640) / 2, top = (SCREEN_HEIGHT - 480) / 2;
-		std::string file = name + ".bik";
-		if (FileExists(file.data()))
+		// Intro.cpp's startVideo: a name with an ending plays as it is, any other as .bik first.
+		std::string ending = name.size() > 4 ? name.substr(name.size() - 4) : std::string();
+		for (char& c : ending) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+		const bool named = ending == ".bik" || ending == ".smk";
+		std::string file = named ? name : name + ".bik";
+		if ((!named || ending == ".bik") && FileExists(file.data()))
 			show.bink = BinkPlayFlic(file.c_str(), left, top, BINK_FLIC_AUTOCLOSE | BINK_FLIC_CENTER_VERTICAL);
-		file = name + ".smk";
-		if (!show.bink && FileExists(file.data())) show.smacker = SmkPlayFlic(file.c_str(), left, top, TRUE);
+		file = named ? name : name + ".smk";
+		if (!show.bink && (!named || ending == ".smk") && FileExists(file.data()))
+			show.smacker = SmkPlayFlic(file.c_str(), left, top, TRUE);
 		if (show.bink || show.smacker)
 		{
 			ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
@@ -568,9 +610,9 @@ void BeginScene(Show& show)
 	{
 		std::fprintf(stderr, "[co-op client] scene cannot be shown: number=%llu; map=%s\n",
 			static_cast<unsigned long long>(show.scene.number), show.scene.map.c_str());
-		if (show.scene.kind == CoopSceneKind::Ending) { BeginFilm(show); return; }
+		if (show.scene.kind == CoopSceneKind::Ending && show.scene.film) { BeginFilm(show); return; }
 		(void)SetMusicMode(show.musicBefore);
-		show.broken = show.scene.number;
+		CannotShow(show);
 		show.mode = Mode::None;
 		return;
 	}
@@ -648,7 +690,7 @@ void RoomFrame(Show& show)
 	}
 	else if (!show.pageAt) show.pageAt = show.now;
 	// Both went on without this player, or the connection is gone for longer.
-	else if (show.scene.kind == CoopSceneKind::Meanwhile && show.now - show.pageAt > PageMayBeGone && !show.leaving) show.leaving = show.now;
+	else if ((show.scene.kind == CoopSceneKind::Meanwhile || !show.scene.film) && show.now - show.pageAt > PageMayBeGone && !show.leaving) show.leaving = show.now;
 
 	if (!show.leaving)
 	{
@@ -658,7 +700,7 @@ void RoomFrame(Show& show)
 	StartFrameBufferRender();
 	const bool drawn = show.stage->draw(*show.player);
 	ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, gsVIEWPORT_WINDOW_END_Y, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
-	if (!show.leaving) show.speaker.draw(show.words, *show.player);
+	if (!show.leaving) show.speaker.draw(show.words, *show.player, show.now);
 	if (Asking(show) && show.words.question)
 	{
 		FullEngineCoopClientMapMessageView view;
@@ -689,10 +731,10 @@ void RoomFrame(Show& show)
 	if (!drawn)
 	{
 		std::fputs("[co-op client] the scene's room cannot be drawn\n", stderr);
-		if (show.scene.kind == CoopSceneKind::Meanwhile) show.broken = show.scene.number;
+		CannotShow(show);
 	}
 	CloseRoom(show);
-	if (show.scene.kind == CoopSceneKind::Ending) { BeginFilm(show); return; }
+	if (show.scene.kind == CoopSceneKind::Ending && show.scene.film) { BeginFilm(show); return; }
 	if (drawn) { Finish(show); return; }
 	show.mode = Mode::None;
 	(void)SetMusicMode(show.musicBefore);
@@ -790,7 +832,12 @@ bool CoopClientSceneFrame() noexcept
 		if (show.mode == Mode::None)
 		{
 			ReadPages(show);
-			if (RoomDue(show)) { show.pageAt = show.now; BeginScene(show); }
+			if (RoomDue(show))
+			{
+				if (SomebodySpeaks(show)) return false;
+				show.pageAt = show.now;
+				BeginScene(show);
+			}
 			else if (show.smileDue) BeginSmile(show);
 			if (show.mode == Mode::None) return false;
 		}
@@ -805,7 +852,6 @@ bool CoopClientSceneFrame() noexcept
 		else if (show.mode == Mode::Film) FilmFrame(show);
 		else if (show.mode == Mode::Credits) CreditsFrame(show, show.now - before);
 		else if (show.mode == Mode::Smile) SmileFrame(show);
-		ServiceMusic(show);
 		InvalidateScreen();
 		return true;
 	}

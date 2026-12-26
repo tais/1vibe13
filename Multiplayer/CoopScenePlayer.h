@@ -74,7 +74,11 @@ inline std::uint8_t CoopSceneDirectionTo(std::int32_t from, std::int32_t to, std
 	return otherwise;
 }
 
-enum class CoopSceneMove : std::uint8_t { Stand = 0, Walk, Slap, Slapped, Shoot, Falls, Punch, Struck };
+enum class CoopSceneMove : std::uint8_t { Stand = 0, Walk, Run, Slap, Slapped, Shoot, Falls, Punch, Struck };
+inline constexpr bool CoopSceneTravels(CoopSceneMove move) noexcept
+{
+	return move == CoopSceneMove::Walk || move == CoopSceneMove::Run;
+}
 struct CoopSceneMotion
 {
 	// The pictures of one direction in their order; none: this body cannot do it.
@@ -82,7 +86,7 @@ struct CoopSceneMotion
 	std::uint32_t milliseconds = 100;
 	// The picture at which the blow lands or the shot goes off.
 	std::size_t lands = 0;
-	// Walking: how far one picture carries, in tenths of a tile.
+	// Walking and running: how far one picture carries, in tenths of a tile.
 	float distance = 1.0f;
 };
 enum class CoopSceneSound : std::uint8_t { Slap, Shot, Punch };
@@ -92,8 +96,8 @@ class CoopSceneStageHost
 public:
 	virtual ~CoopSceneStageHost() = default;
 	virtual CoopSceneMotion motion(std::uint8_t person, CoopSceneMove move) = 0;
-	// Without the first tile; empty: there is no way.
-	virtual std::vector<std::int32_t> route(std::int32_t from, std::int32_t to) = 0;
+	// Without the first tile; empty: there is no way. Nobody walks over the `taken` tiles.
+	virtual std::vector<std::int32_t> route(std::int32_t from, std::int32_t to, const std::vector<std::int32_t>& taken) = 0;
 	// False when there is neither a word nor a voice for it.
 	virtual bool say(std::uint8_t person, std::uint16_t quote) = 0;
 	// Whether that line still goes on.
@@ -111,6 +115,8 @@ struct CoopScenePose
 	// In tenths of a tile, as the game counts.
 	float x = 0, y = 0;
 	bool gone = false, down = false;
+	// Somebody shot them: their face shows it.
+	bool shot = false;
 };
 
 class CoopScenePlayer
@@ -142,7 +148,11 @@ public:
 	{
 		for (std::size_t i = 0; i < people_.size(); ++i) step(static_cast<std::uint8_t>(i), now);
 		// Several beats may begin in one frame; what takes time stops the loop.
-		while (at_ < beats_.size() && perform(beats_[at_], now)) ++at_;
+		while (at_ < beats_.size() && perform(beats_[at_], now))
+		{
+			++at_;
+			approached_ = false;
+		}
 	}
 
 	// The beat that waits for an answer.
@@ -216,8 +226,8 @@ private:
 			Person& person = people_[index];
 			if (person.pose.down || person.motion.pictures.empty()) return;
 			person.due += person.motion.milliseconds;
-			if (person.pose.move == CoopSceneMove::Walk && !walk(index)) { stand(index, now); return; }
-			const bool looped = person.pose.move == CoopSceneMove::Stand || person.pose.move == CoopSceneMove::Walk;
+			if (CoopSceneTravels(person.pose.move) && !walk(index)) { stand(index, now); return; }
+			const bool looped = person.pose.move == CoopSceneMove::Stand || CoopSceneTravels(person.pose.move);
 			if (person.frame + 1 < person.motion.pictures.size()) ++person.frame;
 			else if (looped) person.frame = 0;
 			else if (person.pose.move == CoopSceneMove::Falls) { person.pose.down = true; return; }
@@ -264,6 +274,47 @@ private:
 		return false;
 	}
 
+	// Round the others where there is room, else straight on.
+	std::vector<std::int32_t> route(std::uint8_t index, std::int32_t to)
+	{
+		std::vector<std::int32_t> taken;
+		for (std::size_t i = 0; i < people_.size(); ++i)
+			if (const CoopScenePose& pose = people_[i].pose; i != index && !pose.gone && !pose.down && pose.grid != to &&
+				!CoopSceneTravels(pose.move)) taken.push_back(pose.grid);
+		std::vector<std::int32_t> way = host_.route(people_[index].pose.grid, to, taken);
+		if (way.empty() && !taken.empty()) way = host_.route(people_[index].pose.grid, to, {});
+		return way;
+	}
+
+	// False: they are there at once, because this body cannot walk.
+	bool setOff(std::uint8_t index, std::vector<std::int32_t> way, CoopSceneMove move, std::uint64_t now)
+	{
+		Person& person = people_[index];
+		const std::int32_t end = way.back();
+		if (!start(index, move, now) && (move != CoopSceneMove::Run || !start(index, CoopSceneMove::Walk, now)))
+		{
+			place(person, end);
+			return false;
+		}
+		person.pose.direction = CoopSceneDirectionTo(person.pose.grid, way[0], side_, person.pose.direction);
+		person.way = std::move(way);
+		person.next = 0;
+		return true;
+	}
+
+	// Stock's people walk up to the one they hit. True while they are on the way.
+	bool approach(std::uint8_t index, std::uint8_t target, std::uint64_t now)
+	{
+		const std::int32_t from = people_[index].pose.grid, to = people_[target].pose.grid;
+		if (from < 0 || to < 0) return false;
+		const std::int32_t columns = to % side_ - from % side_, rows = to / side_ - from / side_;
+		if (columns >= -1 && columns <= 1 && rows >= -1 && rows <= 1) return false;
+		std::vector<std::int32_t> way = route(index, to);
+		if (way.size() < 2) return false;
+		way.pop_back();
+		return setOff(index, std::move(way), CoopSceneMove::Walk, now);
+	}
+
 	void land(std::uint8_t index, std::uint64_t now)
 	{
 		Person& person = people_[index];
@@ -273,6 +324,7 @@ private:
 		host_.sound(move == CoopSceneMove::Slap ? CoopSceneSound::Slap : move == CoopSceneMove::Shoot ? CoopSceneSound::Shot :
 			CoopSceneSound::Punch);
 		if (people_[target].pose.gone || people_[target].pose.down) return;
+		if (move == CoopSceneMove::Shoot) people_[target].pose.shot = true;
 		(void)start(target, move == CoopSceneMove::Slap ? CoopSceneMove::Slapped : move == CoopSceneMove::Shoot ?
 			CoopSceneMove::Falls : CoopSceneMove::Struck, now);
 	}
@@ -300,12 +352,15 @@ private:
 				began_ = host_.say(beat.person, beat.quote);
 				return !began_;
 			case CoopSceneBeatKind::Walk:
+			case CoopSceneBeatKind::Run:
+			{
 				if (person.pose.gone || person.pose.down || person.pose.grid == beat.grid) return true;
-				person.way = host_.route(person.pose.grid, beat.grid);
-				person.next = 0;
-				if (person.way.empty() || !start(beat.person, CoopSceneMove::Walk, now)) { place(person, beat.grid); return true; }
-				person.pose.direction = CoopSceneDirectionTo(person.pose.grid, person.way[0], side_, person.pose.direction);
+				std::vector<std::int32_t> way = route(beat.person, beat.grid);
+				if (way.empty()) place(person, beat.grid);
+				else (void)setOff(beat.person, std::move(way), beat.kind == CoopSceneBeatKind::Run ? CoopSceneMove::Run :
+					CoopSceneMove::Walk, now);
 				return true;
+			}
 			case CoopSceneBeatKind::Turn:
 				person.pose.direction = beat.direction;
 				return true;
@@ -318,7 +373,12 @@ private:
 			{
 				if (beat.other == CoopSceneNobody || people_[beat.other].pose.gone || person.pose.gone) return true;
 				if (busy(people_[beat.other])) return false;
-				host_.closePanel();
+				if (!approached_)
+				{
+					approached_ = true;
+					host_.closePanel();
+					if (beat.kind == CoopSceneBeatKind::Punch && approach(beat.person, beat.other, now)) return false;
+				}
 				person.pose.direction = CoopSceneDirectionTo(person.pose.grid, people_[beat.other].pose.grid, side_, person.pose.direction);
 				person.target = beat.other;
 				if (!start(beat.person, beat.kind == CoopSceneBeatKind::Slap ? CoopSceneMove::Slap :
@@ -326,6 +386,7 @@ private:
 				{
 					// The blow is heard, at least.
 					person.target = CoopSceneNobody;
+					if (beat.kind == CoopSceneBeatKind::Shoot) people_[beat.other].pose.shot = true;
 					host_.sound(beat.kind == CoopSceneBeatKind::Slap ? CoopSceneSound::Slap :
 						beat.kind == CoopSceneBeatKind::Shoot ? CoopSceneSound::Shot : CoopSceneSound::Punch);
 					return true;
@@ -341,6 +402,8 @@ private:
 	std::int32_t side_;
 	std::vector<CoopSceneBeat> beats_;
 	bool complete_ = true, began_ = false;
+	// Whoever strikes now has come up to the other one.
+	bool approached_ = false;
 	std::size_t at_ = 0;
 	std::vector<Person> people_;
 };
