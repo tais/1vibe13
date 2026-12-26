@@ -2,6 +2,7 @@
 
 #include "CoopItemRecords.h"
 #include "DedicatedCoopConversation.h"
+#include "DedicatedCoopSpeech.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 
@@ -291,6 +292,22 @@ void WriteTable(TacticalActor& customer, CoopBookPublisher& book)
 	shop.writtenAt = Clock::now();
 }
 
+// Everybody in the sector whose row in the talk panel is stock's word for a shop.
+std::vector<CoopShopKeeper> KeepersHere()
+{
+	std::vector<CoopShopKeeper> keepers;
+	const auto& team = gTacticalStatus.Team[CIV_TEAM];
+	for (SoldierID id = team.bFirstID; id <= team.bLastID && keepers.size() < MaximumCoopShopKeepers; ++id)
+	{
+		const TacticalActor* const person = GetJa2SoldierRepository().resolve(id.i);
+		if (!person || !person->roster().active() || !person->roster().inSector()) continue;
+		const UINT8 profile = person->identity().profile();
+		if (profile != NO_PROFILE && IsMercADealer(profile))
+			keepers.push_back({GetJa2TacticalEntityId(*person), GetTypeOfArmsDealer(static_cast<UINT8>(GetArmsDealerIDFromMercID(profile)))});
+	}
+	return keepers;
+}
+
 CoopBookAnswer Said(bool worked) { return MakeCoopBookAnswer(worked ? CoopBookOutcome::Applied : CoopBookOutcome::Refused); }
 
 // The merc who trades, when the order is for the shop that is open and comes from its
@@ -417,6 +434,13 @@ void WriteDedicatedCoopShop(const CoopBookView& view, CoopBookPublisher& book)
 		state.table = shop.written;
 		state.leaving = ShopTableLeaving();
 		state.handFromDealer = ShopTableHandFromDealer();
+		state.inReach = shop.inReach;
+		const UINT8 keeper = armsDealerInfo[shop.dealer].ubShopKeeperID;
+		if (keeper != NO_PROFILE)
+		{
+			state.face = DedicatedCoopFaceOf(keeper);
+			state.name = gMercProfiles[keeper].zNickname;
+		}
 		state.dealersCash = gArmsDealerStatus[shop.dealer].uiArmsDealersCash;
 		state.money = LaptopSaveInfo.iCurrentBalance;
 		state.intel = static_cast<std::int32_t>(GetIntel());
@@ -433,6 +457,10 @@ void WriteDedicatedCoopShop(const CoopBookView& view, CoopBookPublisher& book)
 		state.playersBoxes = static_cast<std::uint8_t>(playersBoxes);
 	}
 	else book.truncate(CoopBookChapter::Shop, CoopShopHandPage);
+	CoopBookWriter dealers;
+	if (view.tactical)
+		if (const std::vector<CoopShopKeeper> keepers = KeepersHere(); !keepers.empty()) WriteCoopShopKeepers(dealers, keepers);
+	(void)book.write(CoopBookChapter::Shop, CoopShopKeepersPage, dealers.bytes());
 	CoopBookWriter page;
 	WriteCoopShopState(page, state);
 	(void)book.write(CoopBookChapter::Shop, CoopShopStatePage, page.bytes());

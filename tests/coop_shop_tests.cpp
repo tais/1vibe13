@@ -79,23 +79,35 @@ void State()
 {
 	CoopShopState state;
 	state.shop = 7; state.dealer = 12; state.trader = {40, 3}; state.customer = {2, 11};
-	state.mine = true; state.table = 41; state.leaving = true; state.handFromDealer = true;
+	state.mine = true; state.table = 41; state.leaving = true; state.handFromDealer = true; state.inReach = true;
+	state.face.family = 1; state.face.index = 91; state.face.blinkEvery = 3000; state.face.expressionEvery = 2500;
+	state.face.bigSpots = {31, 22, 33, 44};
+	state.name = L"Tony";
 	state.dealersCash = 15000; state.money = -250; state.intel = 12; state.deals = 3; state.noRoom = 4;
 	state.question = 5; state.asks = 8; state.amount = 900; state.goods = 77; state.dealersBoxes = 12; state.playersBoxes = 120;
 	CoopBookWriter page;
 	WriteCoopShopState(page, state);
 	CoopShopState read;
 	CHECK(ReadCoopShopState(page.bytes(), read) && read.shop == 7 && read.dealer == 12 && read.trader == state.trader &&
-		read.customer == state.customer && read.mine && read.table == 41 && read.leaving && read.handFromDealer && read.dealersCash == 15000 &&
+		read.customer == state.customer && read.mine && read.table == 41 && read.leaving && read.handFromDealer && read.inReach && read.dealersCash == 15000 &&
 		read.money == -250 && read.intel == 12 && read.deals == 3 && read.noRoom == 4 && read.question == 5 && read.asks == 8 &&
 		read.amount == 900 && read.goods == 77 && read.dealersBoxes == 12 && read.playersBoxes == 120,
 		"the state of a shop comes out as it went in");
+	CHECK(read.face == state.face && read.name == L"Tony", "and so do the dealer's face and name");
 	CHECK(OnlyWhole(page.bytes(), state, ReadCoopShopState), "a state that breaks off is none");
+
+	CoopShopState faceless = state;
+	faceless.face = {};
+	faceless.name.clear();
+	CoopBookWriter nameless;
+	WriteCoopShopState(nameless, faceless);
+	CHECK(ReadCoopShopState(nameless.bytes(), read) && !read.face.family && read.name.empty() && read.playersBoxes == 120,
+		"a trader without a face has a shop all the same");
 
 	state.mine = false;
 	CoopBookWriter other;
 	WriteCoopShopState(other, state);
-	CHECK(ReadCoopShopState(other.bytes(), read) && !read.mine && read.customer == state.customer && !read.dealersCash &&
+	CHECK(ReadCoopShopState(other.bytes(), read) && !read.mine && read.customer == state.customer && !read.dealersCash && read.name.empty() &&
 		!read.money && !read.question && !read.goods, "the other player only learns who trades with whom");
 	CoopBookWriter closed;
 	WriteCoopShopState(closed, {});
@@ -182,9 +194,25 @@ void Orders()
 		"every order is one of this chapter");
 }
 
+void Keepers()
+{
+	const std::vector<CoopShopKeeper> keepers{{{200, 5}, 0}, {{231, 9}, 3}};
+	CoopBookWriter page;
+	WriteCoopShopKeepers(page, keepers);
+	std::vector<CoopShopKeeper> read;
+	CHECK(ReadCoopShopKeepers(page.bytes(), read) && read.size() == 2 && read[0].person == keepers[0].person && !read[0].kind &&
+		read[1].person == keepers[1].person && read[1].kind == 3, "the dealers in the sector come out as they went in");
+	CHECK(OnlyWhole(page.bytes(), keepers, ReadCoopShopKeepers), "half a list is none");
+	CoopBookWriter crowd;
+	WriteCoopShopKeepers(crowd, std::vector<CoopShopKeeper>(MaximumCoopShopKeepers + 9, keepers[0]));
+	CHECK(ReadCoopShopKeepers(crowd.bytes(), read) && read.size() == MaximumCoopShopKeepers, "a crowd of them is cut, not refused");
+}
+
 // A page number says what is on it: no two kinds of slots may share one.
 void Numbers()
 {
+	CHECK(CoopShopStatePage < CoopShopKeepersPage && CoopShopKeepersPage < CoopShopHandPage && CoopShopHandPage < CoopShopDealersOfferPages,
+		"what both players see comes before what only the customer's player does");
 	const auto pages = [](std::size_t slots) { return (slots + CoopShopSlotsPerPage - 1) / CoopShopSlotsPerPage; };
 	CHECK(CoopShopDealersOfferPages + pages(MaximumCoopShopBoxes) <= CoopShopPlayersOfferPages &&
 		CoopShopPlayersOfferPages + pages(MaximumCoopShopBoxes) <= CoopShopGoodsPages &&
@@ -197,6 +225,7 @@ int main()
 	State();
 	Slots();
 	Orders();
+	Keepers();
 	Numbers();
 	if (!failures) std::printf("co-op shop pages: ok\n");
 	return failures ? 1 : 0;

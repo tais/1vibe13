@@ -1089,7 +1089,8 @@ BOOLEAN InitShopKeepersFace( UINT8 usProfileID )
 	TacticalActor *pSoldier = NULL;
 
 	// if this is a non-NPC, don't set this up
-	if ( gusIDOfCivTrader == NOBODY )
+	// (on a co-op client the dealer in person may come and go while the face is shown)
+	if ( gusIDOfCivTrader == NOBODY && !ShopScreenHosted( ) )
 		pSoldier = FindSoldierByProfileID( armsDealerInfo[gbSelectedArmsDealerID].ubShopKeeperID, FALSE );
 
 	if( pSoldier == NULL )
@@ -4648,6 +4649,21 @@ void RestrictSkiMouseCursor()
 	RestrictMouseCursor( &Rect );
 }
 
+// For the host of the screen: the two places BeginSkiItemPointer keeps the mouse in.
+static void RestrictShopScreenHand( BOOLEAN fFromDealersOffer )
+{
+	SGPRect Rect;
+	Rect.iLeft = 0;
+	Rect.iTop = fFromDealersOffer ? SKI_DEALER_OFFER_AREA_Y : SKI_ITEM_MOVEMENT_AREA_Y;
+	Rect.iRight = SKI_ITEM_MOVEMENT_AREA_X + SKI_ITEM_MOVEMENT_AREA_WIDTH;
+	Rect.iBottom = SKI_ITEM_MOVEMENT_AREA_Y + SKI_ITEM_MOVEMENT_AREA_HEIGHT;
+	if ( UsingNewInventorySystem( ) == true )
+	{
+		Rect.iBottom += 60;
+	}
+	RestrictMouseCursor( &Rect );
+}
+
 void SetSkiCursor( UINT16	usCursor )
 {
 	int	ubCnt;
@@ -4670,7 +4686,7 @@ void SetSkiCursor( UINT16	usCursor )
 //		EnableSMPanelButtons( FALSE, FALSE );
 
 		// if the current merc is in range
-		if( !gfSMDisableForItems )
+		if( !gfSMDisableForItems && GetSMCurrentMerc() != NULL )
 		{
 			// hatch out unavailable merc inventory slots
 			ReevaluateItemHatches( GetSMCurrentMerc(), FALSE );
@@ -4730,7 +4746,7 @@ void SetSkiCursor( UINT16	usCursor )
 //		CheckForDisabledForGiveItem( );
 
 		// if the current merc is in range
-		if( !gfSMDisableForItems )
+		if( !gfSMDisableForItems && GetSMCurrentMerc() != NULL )
 		{
 			// make all merc inventory slots available again
 			ReevaluateItemHatches( GetSMCurrentMerc(), TRUE );
@@ -6783,6 +6799,10 @@ BOOLEAN CanMercInteractWithSelectedShopkeeper( TacticalActor *pSoldier )
 	Assert( pSoldier!= NULL );
 	Assert( gbSelectedArmsDealerID != -1 );
 
+	// The co-op server has looked who stands where.
+	if ( ShopScreenHosted( ) )
+		return( gpShopScreenHost->reaches && pSoldier != NULL && gpShopScreenHost->reaches( *pSoldier ) );
+
 	if ( gusIDOfCivTrader != NOBODY )
 		pShopkeeper =
 			GetJa2SoldierRepository().resolve(gusIDOfCivTrader.i);
@@ -7506,6 +7526,170 @@ void HatchOutInvSlot( UINT16 usPosX, UINT16 usPosY )
 	DrawHatchOnInventory( guiRENDERBUFFER, usSlotX, usSlotY, usSlotWidth, usSlotHeight );
 	InvalidateRegion( usSlotX, usSlotY, usSlotX + usSlotWidth, usSlotY + usSlotHeight );
 }
+
+// ---- What the host of the screen does with it (ShopHost.h) ----
+
+void OpenShopScreen( INT8 bArmsDealer, UINT16 usTrader )
+{
+	gbSelectedArmsDealerID = bArmsDealer;
+	gusIDOfCivTrader = SoldierID{ usTrader };
+	gfSKIScreenEntry = TRUE;
+	gfSKIScreenExit = FALSE;
+}
+
+BOOLEAN ShopScreenIsUp( )
+{
+	return( !gfSKIScreenEntry );
+}
+
+void CloseShopScreen( )
+{
+	if ( !gfSKIScreenEntry )
+	{
+		DropShopScreenHand( );
+		// a box over the screen went with it: this is no way back to it
+		gfExitSKIDueToMessageBox = FALSE;
+		ExitShopKeeperInterface( );
+	}
+	gfSKIScreenEntry = TRUE;
+	gfSKIScreenExit = FALSE;
+	gfIsTheShopKeeperTalking = FALSE;
+	gusIDOfCivTrader = NOBODY;
+}
+
+void RefreshShopScreenGoods( )
+{
+	const UINT8 ubPage = gSelectArmsDealerInfo.ubCurrentPage;
+
+	// the mouse may stand on one of them
+	gpHighLightedItemObject = NULL;
+
+	InitializeShopKeeper( TRUE );
+
+	if ( ubPage > 0 && !gpTempDealersInventory.empty( ) )
+	{
+		gSelectArmsDealerInfo.ubCurrentPage = (std::min)( ubPage, gSelectArmsDealerInfo.ubNumberOfPages );
+		EnableDisableDealersInventoryPageButtons( );
+	}
+	gubSkiDirtyLevel = SKI_DIRTY_LEVEL2;
+}
+
+void DropShopScreenHand( )
+{
+	if ( gpItemPointer != NULL )
+	{
+		SetSkiCursor( CURSOR_NORMAL );
+	}
+	gMoveingItem.initialize( );
+}
+
+void HoldShopScreenHand( BOOLEAN fFromDealersOffer )
+{
+	if ( gMoveingItem.sItemIndex == 0 || !gMoveingItem.ItemObject.exists( ) )
+	{
+		return;
+	}
+
+	gpItemPointer = &gMoveingItem.ItemObject;
+	(void)CopyJa2TacticalInventoryActor(
+		TacticalInventoryActorRole::SelectedMerc,
+		TacticalInventoryActorRole::ItemCursorOwner);
+	SetSkiCursor( EXTERN_CURSOR );
+
+	// as in BeginSkiItemPointer
+	MSYS_EnableRegion( &gSkiInventoryMovementAreaMouseRegions );
+	RestrictShopScreenHand( fFromDealersOffer );
+	DisableAllDealersInventorySlots( );
+	if ( !fFromDealersOffer )
+	{
+		DisableAllDealersOfferSlots( );
+	}
+	gubSkiDirtyLevel = SKI_DIRTY_LEVEL2;
+}
+
+void ShowShopScreenWords( const CHAR16* pWords )
+{
+	if ( pWords == NULL || pWords[ 0 ] == 0 )
+	{
+		RemoveShopKeeperSubTitledText( );
+	}
+	else
+	{
+		// room for the two quote marks
+		CHAR16 zWords[ SKI_SUBTITLE_TEXT_SIZE - 4 ];
+		size_t length = 0;
+		for ( ; length + 1 < std::size( zWords ) && pWords[ length ] != 0; ++length )
+		{
+			zWords[ length ] = pWords[ length ];
+		}
+		zWords[ length ] = 0;
+		InitShopKeeperSubTitledText( zWords );
+	}
+	gfIsTheShopKeeperTalking = giPopUpBoxId != -1;
+}
+
+void ShowShopScreenTalks( BOOLEAN fTalks, BOOLEAN fPauses )
+{
+	if ( giShopKeeperFaceIndex < 0 )
+	{
+		return;
+	}
+	FACETYPE& face = gFacesData[ giShopKeeperFaceIndex ];
+	const BOOLEAN fTalked = face.fTalking;
+	face.fTalking = fTalks ? TRUE : FALSE;
+	face.fAnimatingTalking = face.fTalking;
+	face.GapList.audio_gap_active = fPauses ? TRUE : FALSE;
+	if ( fTalked && !fTalks )
+	{
+		// the mouth closes
+		face.sMouthFrame = 0;
+		RenderAutoFace( giShopKeeperFaceIndex );
+	}
+}
+
+void AskShopScreenQuestion( ShopTableQuestion question, UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) )
+{
+	// the words of the shopkeeper's events in Dialogue Control.cpp
+	int iWords = SKI_SHORT_FUNDS_TEXT;
+	switch ( question )
+	{
+		case ShopTableQuestion::TooPoor: break;
+		case ShopTableQuestion::TopUpDifference: iWords = SKI_QUESTION_TO_DEDUCT_MONEY_FROM_PLAYERS_ACCOUNT_TO_COVER_DIFFERENCE; break;
+		case ShopTableQuestion::PayFromAccount: iWords = SKI_QUESTION_TO_DEDUCT_MONEY_FROM_PLAYERS_ACCOUNT_TO_COVER_COST; break;
+		case ShopTableQuestion::TopUpIntel: iWords = SKI_QUESTION_TO_DEDUCT_INTEL_FROM_PLAYERS_ACCOUNT_TO_COVER_DIFFERENCE; break;
+		case ShopTableQuestion::PayIntel: iWords = SKI_QUESTION_TO_DEDUCT_INTEL_FROM_PLAYERS_ACCOUNT_TO_COVER_COST; break;
+	}
+	CHAR16 zText[ 512 ];
+	sgp_swprintf( zText, 512, SkiMessageBoxText[ iWords ], FormatMoney( uiAmount ).data( ) );
+	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, zText, SHOPKEEPER_SCREEN,
+		question == ShopTableQuestion::TooPoor ? MSG_BOX_FLAG_OK : MSG_BOX_FLAG_YESNO, answer );
+}
+
+void AskShopScreenDeposit( UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) )
+{
+	CHAR16 zText[ 512 ];
+	sgp_swprintf( zText, 512, gzMoneyWithdrawMessageText[ CONFIRMATION_TO_DEPOSIT_MONEY_TO_ACCOUNT ], FormatMoney( uiAmount ).data( ) );
+	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, zText, SHOPKEEPER_SCREEN, MSG_BOX_FLAG_YESNO, answer );
+}
+
+void TellShopScreenNoRoom( )
+{
+	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, SKI_Text[ SKI_TEXT_NO_MORE_ROOM_IN_PLAYER_OFFER_AREA ], SHOPKEEPER_SCREEN, MSG_BOX_FLAG_OK, NULL );
+}
+
+void TellShopScreen( const CHAR16* pWords )
+{
+	CHAR16 zText[ 512 ];
+	sgp_swprintf( zText, 512, L"%s", pWords );
+	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, zText, SHOPKEEPER_SCREEN, MSG_BOX_FLAG_OK, NULL );
+}
+
+const CHAR16* ShopWordFor( UINT8 ubKindOfDealer )
+{
+	// as RenderTalkingMenu does
+	return( ubKindOfDealer <= ARMS_DEALER_REPAIRS ? zDealerStrings[ ubKindOfDealer ] : NULL );
+}
+
 //ja25 UB
 void AskUserToAttachTransmitterToLaptop()
 {

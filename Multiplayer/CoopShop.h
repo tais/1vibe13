@@ -3,12 +3,14 @@
 
 #include "CoopBook.h"
 #include "CoopItemRecord.h"
+#include "CoopSpeech.h"
 
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -17,7 +19,8 @@
 //
 // Page 0 says whether a shop is open, whose it is, and what the money and the deal are.
 // Both players have it: the other one sees that the dealer is busy, and nothing else.
-// The pages after it are for the customer's player only. Page 1 is what is in hand; the
+// Page 1 tells both who of the people in the sector is a dealer now, for the talk panel.
+// The pages after it are for the customer's player only. Page 2 is what is in hand; the
 // others hold 32 slots each at fixed numbers, so that a click sends again only what it
 // changed. A slot left out is empty.
 //
@@ -30,7 +33,8 @@
 namespace CoopSession
 {
 inline constexpr std::uint8_t CoopShopStatePage = 0;
-inline constexpr std::uint8_t CoopShopHandPage = 1;
+inline constexpr std::uint8_t CoopShopKeepersPage = 1;
+inline constexpr std::uint8_t CoopShopHandPage = 2;
 inline constexpr std::uint8_t CoopShopDealersOfferPages = 16;
 inline constexpr std::uint8_t CoopShopPlayersOfferPages = 24;
 inline constexpr std::uint8_t CoopShopGoodsPages = 32;
@@ -38,6 +42,7 @@ inline constexpr std::size_t CoopShopSlotsPerPage = 32;
 // The two offers: as many boxes as the largest screen shows, and as stock can count.
 inline constexpr std::size_t MaximumCoopShopBoxes = 120;
 inline constexpr std::size_t MaximumCoopShopGoods = 2048;
+inline constexpr std::size_t MaximumCoopShopKeepers = 64;
 // What one slot may take of its page; more, and only the thing itself is told.
 inline constexpr std::size_t MaximumCoopShopSlotBytes = 1000;
 inline constexpr std::uint8_t CoopShopNobody = 200; // stock's NO_PROFILE
@@ -73,6 +78,11 @@ struct CoopShopState
 	std::uint32_t table = 0; // goes up with every change of what lies there; a deal names it
 	bool leaving = false;    // the dealer says goodbye
 	bool handFromDealer = false;
+	bool inReach = false;    // the merc stands where stock lets them trade
+	// The dealer's big picture and name, for a client that has met nobody yet; family 0 for
+	// a trader without a face.
+	CoopSpokenFace face;
+	std::wstring name;
 	std::uint32_t dealersCash = 0;
 	std::int32_t money = 0, intel = 0;
 	std::uint32_t deals = 0;    // goes up with every deal done
@@ -82,6 +92,12 @@ struct CoopShopState
 	std::uint32_t amount = 0;
 	std::uint16_t goods = 0;
 	std::uint8_t dealersBoxes = 0, playersBoxes = 0;
+};
+
+struct CoopShopKeeper
+{
+	TacticalEntityId person{};
+	std::uint8_t kind = 0; // stock's ubTypeOfArmsDealer
 };
 
 struct CoopShopSlot
@@ -132,6 +148,15 @@ inline void WriteCoopShopState(CoopBookWriter& page, const CoopShopState& state)
 	page.u32(state.table);
 	page.flag(state.leaving);
 	page.flag(state.handFromDealer);
+	page.flag(state.inReach);
+	page.u8(state.face.family); page.u8(state.face.index);
+	if (state.face.family)
+	{
+		page.u16(state.face.blinkEvery); page.u16(state.face.expressionEvery);
+		page.u16(state.face.bigSpots.eyesX); page.u16(state.face.bigSpots.eyesY);
+		page.u16(state.face.bigSpots.mouthX); page.u16(state.face.bigSpots.mouthY);
+	}
+	page.text(state.name.c_str(), MaximumCoopSpokenName);
 	page.u32(state.dealersCash);
 	page.i32(state.money);
 	page.i32(state.intel);
@@ -164,6 +189,16 @@ inline bool ReadCoopShopState(const std::vector<std::uint8_t>& bytes, CoopShopSt
 		state.table = read.u32();
 		state.leaving = read.flag();
 		state.handFromDealer = read.flag();
+		state.inReach = read.flag();
+		state.face.family = read.u8(); state.face.index = read.u8();
+		if (state.face.family > 2) return false;
+		if (state.face.family)
+		{
+			state.face.blinkEvery = read.u16(); state.face.expressionEvery = read.u16();
+			state.face.bigSpots.eyesX = read.u16(); state.face.bigSpots.eyesY = read.u16();
+			state.face.bigSpots.mouthX = read.u16(); state.face.bigSpots.mouthY = read.u16();
+		}
+		state.name = read.text(MaximumCoopSpokenName);
 		state.dealersCash = read.u32();
 		state.money = read.i32();
 		state.intel = read.i32();
@@ -180,6 +215,36 @@ inline bool ReadCoopShopState(const std::vector<std::uint8_t>& bytes, CoopShopSt
 	}
 	if (!read.done()) return false;
 	output = state;
+	return true;
+}
+
+inline void WriteCoopShopKeepers(CoopBookWriter& page, const std::vector<CoopShopKeeper>& keepers)
+{
+	const std::size_t count = (std::min)(keepers.size(), MaximumCoopShopKeepers);
+	page.u16(static_cast<std::uint16_t>(count));
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		page.u16(keepers[index].person.slot); page.u32(keepers[index].person.incarnation);
+		page.u8(keepers[index].kind);
+	}
+}
+
+inline bool ReadCoopShopKeepers(const std::vector<std::uint8_t>& bytes, std::vector<CoopShopKeeper>& output)
+{
+	CoopBookReader read(bytes);
+	std::vector<CoopShopKeeper> keepers;
+	const std::size_t count = read.count(7);
+	if (!read.ok() || count > MaximumCoopShopKeepers) return false;
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		CoopShopKeeper keeper;
+		keeper.person.slot = read.u16(); keeper.person.incarnation = read.u32();
+		keeper.kind = read.u8();
+		if (!keeper.person.valid()) return false;
+		keepers.push_back(keeper);
+	}
+	if (!read.done()) return false;
+	output = std::move(keepers);
 	return true;
 }
 

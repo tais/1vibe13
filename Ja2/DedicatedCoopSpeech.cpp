@@ -124,6 +124,15 @@ CoopSpokenFace FaceOf(UINT8 profile, const TacticalActor* soldier) noexcept
 	return face;
 }
 
+}
+
+CoopSpokenFace DedicatedCoopFaceOf(std::uint8_t profile) noexcept
+{
+	return FaceOf(profile, nullptr);
+}
+
+namespace
+{
 // RenderFaceOverlay's bars and, when it is not the loaded one, their sector.
 void DescribeSoldier(const TacticalActor& soldier, CoopSpokenLine& line)
 {

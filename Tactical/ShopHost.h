@@ -93,6 +93,8 @@ struct ShopScreenHost
 	void (*fill)( ) = nullptr;
 	// What the players have to pay with: money, or intel for who deals in that.
 	INT32 (*money)( BOOLEAN fIntel ) = nullptr;
+	// Whether this merc stands where they can trade; stock shuts the pockets of one who does not.
+	BOOLEAN (*reaches)( const TacticalActor& merc ) = nullptr;
 };
 
 inline const ShopScreenHost* gpShopScreenHost = nullptr;
@@ -108,5 +110,32 @@ inline BOOLEAN ShopScreenHostTakes( ShopScreenPart part, UINT16 usSlot = 0, BOOL
 	if ( gpShopScreenHost->press ) gpShopScreenHost->press( part, usSlot, fRight );
 	return TRUE;
 }
+
+// What the screen's host does with the screen itself (ShopKeeper Interface.cpp). Between
+// these, ShopKeeperScreenHandle draws one frame. A host is bound, and the merc panel is the
+// customer's.
+
+// The next frame puts the screen up. ShopScreenIsUp says after it whether that worked.
+void OpenShopScreen( INT8 bArmsDealer, UINT16 usTrader );
+BOOLEAN ShopScreenIsUp( );
+void CloseShopScreen( );
+// The goods are others now: fill is asked again, and the page stays the one it was.
+void RefreshShopScreenGoods( );
+// The mouse lets go of what hung on it: before gMoveingItem gets something else.
+void DropShopScreenHand( );
+// gMoveingItem hangs on the mouse, which stays where the thing may go to.
+void HoldShopScreenHand( BOOLEAN fFromDealersOffer );
+// The dealer's words beside their face, without quote marks; NULL when there are none.
+void ShowShopScreenWords( const CHAR16* pWords );
+// The dealer's mouth moves, unless the voice pauses just now.
+void ShowShopScreenTalks( BOOLEAN fTalks, BOOLEAN fPauses );
+// Stock's boxes. `answer` gets MSG_BOX_RETURN_YES, _NO or _OK.
+void AskShopScreenQuestion( ShopTableQuestion question, UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) );
+void AskShopScreenDeposit( UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) );
+void TellShopScreenNoRoom( );
+void TellShopScreen( const CHAR16* pWords );
+// Stock's word for the talk panel's row "Give" with a dealer: Buy/Sell, Buy, Sell or
+// Repair. The kind is ubTypeOfArmsDealer (Arms Dealer Init.h); NULL for another number.
+const CHAR16* ShopWordFor( UINT8 ubKindOfDealer );
 
 #endif

@@ -70,6 +70,8 @@ void ShutdownWithErrorBox(const CHAR8* message)
 	std::exit(1);
 }
 
+extern INT8 gbSelectedArmsDealerID;
+
 using namespace CoopSession;
 namespace
 {
@@ -186,7 +188,6 @@ Totals Count()
 	}
 	if (!ShopTableIsOpen()) return totals;
 	// What is still in its pocket was counted there, and what a seller offers in their list.
-	extern INT8 gbSelectedArmsDealerID;
 	int boxes = 0;
 	const INVENTORY_IN_SLOT* area = ShopTablePlayersOffer(boxes);
 	for (int slot = 0; slot < boxes; ++slot)
@@ -364,6 +365,11 @@ void BuyAndSell(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fo
 	CHECK(one.state.shop && one.state.mine && one.state.dealer == FranzShop && one.state.customer == GetJa2TacticalEntityId(ivan) &&
 		one.state.money == Balance && one.state.dealersCash == Cash, "whoever talked to the dealer trades");
 	CHECK(two.state.shop == one.state.shop && !two.state.mine && two.goods().empty(), "the other player sees only that the dealer is busy");
+	CHECK(one.state.inReach && one.state.face.family == 1 && one.state.name == L"Franz",
+		"the customer's player learns how the dealer looks and that the merc can trade");
+	std::vector<CoopShopKeeper> keepers;
+	CHECK(ReadCoopShopKeepers(two.pages[CoopShopKeepersPage], keepers) && keepers.size() == 2 && keepers[0].person.slot == 200 &&
+		keepers[0].kind == ARMS_DEALER_BUYS_SELLS && keepers[1].kind == ARMS_DEALER_REPAIRS, "both learn who is a dealer, and of what kind");
 	const auto goods = one.goods();
 	const CoopShopSlot* const rags = Find(goods, Rag);
 	const CoopShopSlot* const lamp = Find(goods, Lamp);
@@ -726,6 +732,8 @@ int main()
 	armsDealerInfo[ArnieShop].dRepairSpeed = 1.0f;
 	armsDealerInfo[ArnieShop].dRepairCost = 0.8f;
 	armsDealerInfo[ArnieShop].uiFlags = ARMS_DEALER_GIVES_CHANGE | ARMS_DEALER_HAS_NO_INVENTORY;
+	gMercProfiles[FranzId].Type = PROFILETYPE_NPC;
+	wcscpy(gMercProfiles[FranzId].zNickname, L"Franz");
 	LaptopSaveInfo.iCurrentBalance = Balance;
 
 	TacticalActor& ivan = Person(0, IvanId, Middle(), OUR_TEAM);

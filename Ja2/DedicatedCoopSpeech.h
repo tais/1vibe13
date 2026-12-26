@@ -10,6 +10,9 @@
 void BindDedicatedCoopSpeech() noexcept;
 void UnbindDedicatedCoopSpeech() noexcept;
 
+// Somebody's face as their lines describe it, without what they wear on it now.
+CoopSession::CoopSpokenFace DedicatedCoopFaceOf(std::uint8_t profile) noexcept;
+
 void WriteDedicatedCoopSpeech(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 
 // A player ended the line that runs. It stops here too when it is the talk panel's and
