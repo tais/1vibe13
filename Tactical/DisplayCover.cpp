@@ -1969,12 +1969,9 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 	return i;
 }
 
-// The chance to hit is worked out for the weapon in the hand that shoots: not while a merc
-// with two guns is at their second one.
 static BOOLEAN ShowsShots( TacticalActor* pSoldier )
 {
-	return pSoldier->attackSelection().hand() == HANDPOS && WeaponInHand( pSoldier ) &&
-		(Item[pSoldier->inventory()[HANDPOS].usItem].usItemClass & IC_WEAPON);
+	return WeaponInHand( pSoldier ) && (Item[pSoldier->inventory()[HANDPOS].usItem].usItemClass & IC_WEAPON);
 }
 
 void CollectShotTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles )
@@ -2031,7 +2028,9 @@ size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vect
 
 	const INT8 bLevel = pSoldier->targeting().level();
 	const UINT16 usWeapon = pSoldier->attackSelection().weapon();
-	pSoldier->attackSelection().weapon() = pUsed->usItem;
+	// a merc with two guns may be at their second one just now
+	const UINT8 ubHand = pSoldier->attackSelection().hand();
+	pSoldier->attackSelection().selectWeapon( HANDPOS, pUsed->usItem );
 	size_t i = uiFirst;
 	for ( ; i < tiles.size() && fGoOn(); ++i )
 	{
@@ -2046,7 +2045,7 @@ size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vect
 			uiHitChance > 0 ? NO_COVER : INVALID_COVER;
 	}
 	pSoldier->targeting().level() = bLevel;
-	pSoldier->attackSelection().weapon() = usWeapon;
+	pSoldier->attackSelection().selectWeapon( ubHand, usWeapon );
 	return i;
 }
 

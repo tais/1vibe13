@@ -303,7 +303,7 @@ int main()
 	Weapon[RobotGun].usRange = 5 * CELL_X_SIZE;
 	ivan.statistics().marksmanship() = 0;
 	ivan.targeting().level() = 1;
-	ivan.attackSelection().weapon() = PartItem;
+	ivan.attackSelection().selectWeapon(SECONDHANDPOS, PartItem);
 	gGameExternalOptions.fUseNCTH = FALSE;
 	const auto shotAt = [&](INT8 colour) {
 		std::vector<CoopDisplayTile> wanted;
@@ -332,18 +332,16 @@ int main()
 		"three shots in five, only ahead of the merc and no farther than the gun reaches");
 	gGameExternalOptions.ubMinimumCTH = 10;
 	CHECK(shown({CoopDisplay::Shots, ivanId, 3}, shotAt(NO_COVER)), "one in ten has another colour");
-	CHECK(ivan.targeting().level() == 1 && ivan.attackSelection().weapon() == PartItem, "looking changes nothing of the merc's own shot");
+	CHECK(ivan.targeting().level() == 1 && ivan.attackSelection().weapon() == PartItem && ivan.attackSelection().hand() == SECONDHANDPOS,
+		"looking changes nothing of the merc's own shot");
 	gGameExternalOptions.ubMinimumCTH = 0;
 	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "a shot that cannot hit has none");
 	gGameExternalOptions.ubMinimumCTH = 60;
 	CHECK(shown({CoopDisplay::Shots, ivanId, 1}, shotAt(MED_COVER)), "the colours are back");
-	ivan.attackSelection().hand() = SECONDHANDPOS;
-	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "a merc who is at their second gun has none");
-	ivan.attackSelection().hand() = HANDPOS;
-	CHECK(shown({CoopDisplay::Shots, ivanId, 1}, shotAt(MED_COVER)), "and back again");
 	ivan.inventory()[HANDPOS].initialize();
 	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "nor has one with empty hands");
 	ivan.targeting().level() = 0;
+	ivan.attackSelection().selectWeapon(HANDPOS, NOTHING);
 	// Somebody the team does not see must not be found by a colour that is not like the
 	// others around it.
 	{
