@@ -73,6 +73,12 @@ class LaptopProbeTests(unittest.TestCase):
     def test_every_page_is_once_in_the_list(self):
         self.assertEqual(len(set(probe.PAGES)), len(probe.PAGES))
         self.assertTrue(probe.SOMETIMES <= {page[1] for page in probe.PAGES})
+        self.assertEqual({page[1] for page in probe.PAGES if page[0] == probe.SITE_BOBBY_R}, probe.SHOP)
+
+    def test_the_shop_is_opened_by_the_host(self):
+        host = (ROOT / "tests/full_engine_coop_installed_entry.cpp").read_text(encoding="utf-8")
+        self.assertIn(probe.SHOP_MARKER, host)
+        self.assertIn('getenv("JA2_COOP_ENTRY_SHOP")', host)
 
 
 if __name__ == "__main__":

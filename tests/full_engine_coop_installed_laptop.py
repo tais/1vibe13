@@ -11,6 +11,7 @@ Laptop button under the map.
    for byte, but for what a visit leaves: pages visited, the last hired merc,
    bookmarks, mail read, words of the M.E.R.C. site heard (the list stands in
    tests/coop_laptop_watch.h), and a kit tried on while its page is open.
+   With --shop Bobby Ray's site is open, and all of his pages have to be.
 3. A merc is hired at A.I.M. through stock's video call, and lands on both
    clients' rosters, paid once.
 Queued input, not physical input or pixels. --miss-transfer is the negative
@@ -59,6 +60,8 @@ PAGES = (
 # sites after some days, and M.E.R.C.'s files need an account.
 SOMETIMES = {MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES, BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR,
              BOBBY_R_MISC, BOBBY_R_USED, BOBBY_R_MAILORDER, BOBBY_R_SHIPMENTS}
+SHOP = {page for page in SOMETIMES if page not in (MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES)}
+SHOP_MARKER = "[co-op entry test] shop seeded: "
 # CoopCampaignSection::Profiles: a kit is tried on in the merc's profile while the page is open.
 PROFILES = 5
 KIT_PAGES = {AIM_MEMBERS, MERC_FILES}
@@ -76,6 +79,8 @@ def parse_arguments(argv=None):
                              "instead of the installed Ja2.ini's")
     parser.add_argument("--screenshot", action="store_true", help="evidence only: save a frame of every page")
     parser.add_argument("--only-open", action="store_true", help="open the pages and hire, without the presses")
+    parser.add_argument("--shop", action="store_true",
+                        help="Bobby Ray's site is open and a parcel is on its way: all of his pages have to open")
     parser.add_argument("--miss-transfer", action="store_true",
                         help="negative control: click beside TRANSFER FUNDS instead of on it")
     args = parser.parse_args(argv)
@@ -277,7 +282,8 @@ def main(argv=None):
     try:
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
+                                       **({"JA2_COOP_ENTRY_SHOP": "1"} if args.shop else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -290,6 +296,8 @@ def main(argv=None):
                     lambda value: value["campaign"][0]["phase"] == STRATEGIC and
                     not value["campaign"][0]["compression_active"])
 
+        if args.shop:
+            wait_for_marker(server, SHOP_MARKER, timeout)
         laptop = Laptop(clients[0], leg.guard, timeout)
         laptop.ask("LAPTOP_STOCK", kind="laptop_ui")
         laptop.open()
@@ -301,7 +309,7 @@ def main(argv=None):
             state = laptop.go(page)
             if not state:
                 missing.append(page)
-                if page[1] not in SOMETIMES:
+                if page[1] not in SOMETIMES or args.shop and page[1] in SHOP:
                     raise SmokeFailure(f"the page {page} did not open")
                 continue
             laptop.same(f"opening page {page}")
