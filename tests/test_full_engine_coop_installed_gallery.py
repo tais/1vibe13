@@ -114,6 +114,14 @@ class Scenes(unittest.TestCase):
             with self.subTest(wrong=wrong), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 gallery.parse_arguments(wrong)
 
+    def test_the_shared_start_lies_over_the_installed_options(self):
+        text = gallery.with_options("[vfs_config]\nPROFILES = SlfLibs, Vanilla, v113, UserProf\n\n[PROFILE_v113]\nNAME = v1.13\n")
+        self.assertIn("PROFILES = SlfLibs, Vanilla, v113, Gallery, UserProf\n", text)
+        self.assertIn("[PROFILE_Gallery]\n", text)
+        self.assertIn("[LOC_gallery_dir]\nTYPE = DIRECTORY\nPATH = Gallery\n", text)
+        with self.assertRaises(gallery.SmokeFailure):
+            gallery.with_options("[vfs_config]\n")
+
     def test_what_stock_says_and_what_the_picture_says(self):
         look = {"door_menu": True, "pickup_menu": False, "screen": "options", "laptop": ""}
         self.assertTrue(gallery.shows(look, "door_menu"))
@@ -137,8 +145,14 @@ class Pretend:
         if place in self.closed:
             raise gallery.SceneFailure("no way there")
 
+    def ready(self, place):
+        self.log.append(f"ready {place}")
+
     def picture(self, name):
         self.log.append(f"picture {name}")
+
+    def words_over(self):
+        pass
 
     def recover(self):
         self.log.append("recover")
@@ -176,8 +190,9 @@ class GoingOn(unittest.TestCase):
     def test_a_failed_scene_is_named_and_the_others_go_on(self):
         told, log = self.play()
         self.assertEqual(told, {"one": "", "two": "nothing came up", "three": "", "four": ""})
-        self.assertEqual(log, ["go here", "picture one", "closed", "picture two", "recover", "picture three", "recover",
-                               "go there", "picture four", "closed"])
+        self.assertEqual(log, ["go here", "ready here", "picture one", "closed", "ready here", "picture two", "recover",
+                               "ready here", "picture three", "recover", "go there", "ready there", "picture four",
+                               "closed"])
 
     def test_a_place_that_is_not_reached_fails_only_its_scenes(self):
         told, _ = self.play(closed=("here",))

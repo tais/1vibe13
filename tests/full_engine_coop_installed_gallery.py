@@ -24,6 +24,8 @@ import argparse
 import itertools
 from pathlib import Path
 import shutil
+import signal
+import sys
 import tempfile
 import time
 
@@ -45,9 +47,20 @@ SIDES = ("single", "coop")
 HOME = (9, 1)                                   # A9, where the four land
 BATTLE_SECTOR, BATTLE_GARRISON = (10, 1), 5     # A10, for the panel before a battle
 TONY, TONYS_SECTOR = 91, (5, 3)                 # San Mona, C5
-CHANGED = 8                                     # of 768 parts of the picture: something came up
+# Of the 768 parts of the picture: a menu came up, another screen, the merc's panel and the shop over it.
+CHANGED, ANOTHER, SHOP = 8, 250, 450
+OPEN = ("item_box", "pickup_menu", "door_menu", "move_menu", "talk_panel", "overhead", "plotting", "assign_menu",
+        "contract_menu", "sector_items", "map_inventory", "prebattle")      # what G_LOOK tells and Escape closes
+SCREEN = {"battle": "tactical", "quiet": "tactical", "shop": "tactical", "map": "map", "prebattle": "map",
+          "laptop": "laptop"}                   # where each place's scenes start
+OPTIONS = "Ja2_Options.ini"                     # one of Ja2.ini's MERGE_INI_FILES
+# What this run adds to the installed options: nobody is away on another job, so both sides hire the same four.
+SAME_START = """[Recruitment Settings]
+MERCS_CAN_BE_ON_ASSIGNMENT = 2
+MERCS_RANDOM_START_SALARY = FALSE
+"""
 KINDS = ("look", "cells", "spot", "tile", "regions", "done", "people", "stage", "state", "inventory_ui", "center",
-         "map_boxes", "conversation", "error")
+         "map_boxes", "conversation", "door_menu", "grid_point", "actor_screen", "error")
 NOT_YET = ("somebody still acts", "not the players' turn", "not in the sector", "no sector is loaded",
            "no squad on the map")
 
@@ -79,6 +92,34 @@ def still_cells(first, second):
     return {index: cell for index, (cell, other) in enumerate(zip(first, second)) if cell == other}
 
 
+def with_options(text):
+    """The virtual file system's configuration with one more folder over the game's, whose options count."""
+    lines, found = [], False
+    for line in text.splitlines():
+        name, equals, value = line.partition("=")
+        if equals and name.strip() == "PROFILES":
+            profiles = [one.strip() for one in value.split(",")]
+            line, found = f"PROFILES = {', '.join([*profiles[:-1], 'Gallery', profiles[-1]])}", True
+        lines.append(line)
+    if not found:
+        raise SmokeFailure("the vfs configuration names no PROFILES")
+    return "\n".join([*lines, "", "[PROFILE_Gallery]", "NAME = Gallery", "LOCATIONS = gallery_dir", "PROFILE_ROOT = ", "",
+                      "[LOC_gallery_dir]", "TYPE = DIRECTORY", "PATH = Gallery", "MOUNT_POINT = ", ""])
+
+
+def prepare(run, installed, resolution=None):
+    """A private folder to run in, with the start that both sides share."""
+    ini, configuration, roots = installed
+    make_run_root(run, ini, configuration, roots)
+    (run / "Gallery").mkdir()
+    (run / "Gallery" / OPTIONS).write_text(SAME_START, encoding="utf-8")
+    copy = run / configuration.name
+    copy.write_text(with_options(copy.read_text(encoding="utf-8", errors="surrogateescape")),
+                    encoding="utf-8", errors="surrogateescape")
+    if resolution:
+        set_resolution(run / ini.name, resolution)
+
+
 class Side:
     """One program that shows the game (view) and the one that owns its world (truth)."""
 
@@ -87,7 +128,8 @@ class Side:
     def __init__(self, args, run, out, supervisor):
         self.args, self.run, self.out, self.supervisor = args, run, out, supervisor
         self.view = self.truth = self.guard = None
-        self.at, self.squad, self.enemy, self.map_before = "landed", {}, {}, {}
+        self.at = "landed"                      # the stage last set in the world
+        self.squad, self.enemy, self.map_before = {}, {}, {}
 
     # Asking and waiting.
     def ask(self, probe, verb, *arguments, within=30):
@@ -169,17 +211,26 @@ class Side:
         time.sleep(0.4)
         return still_cells(first, self.cells())
 
-    def opens(self, thing, act, within=8, rest=0.6):
-        """Does `act` and waits until `thing` is up."""
+    def opens(self, thing, act, within=8, rest=0.6, change=CHANGED, tries=1):
+        """Does `act` and waits until `thing` is up. In co-op as much `change` in the picture counts too. A click while
+        somebody talks only ends their words, as in stock: then a player does it again."""
         before = self.still() if self.kind == "coop" else {}
-        act()
 
         def there():
             if shows(self.look(), thing):
                 return True
-            return self.kind == "coop" and changed_cells(before, self.cells()) >= CHANGED
+            if self.kind == "single" or (told := self.told(thing)) is False:
+                return False
+            return told or changed_cells(before, self.cells()) >= change
 
-        self.wait(thing.replace("_", " "), there, within)
+        for left in reversed(range(tries)):
+            act()
+            try:
+                self.wait(thing.replace("_", " "), there, within)
+                break
+            except SceneFailure:
+                if not left:
+                    raise
         time.sleep(rest)
 
     def closes(self, thing, act):
@@ -204,7 +255,7 @@ class Side:
 
         shutil.move(self.wait("the screenshot", taken, 10, 0.05), self.out / f"{name}-{self.kind}.png")
 
-    # From one part of the game to the next; always forward, so that each is reached once.
+    # The stage of a place, set once; the order of the scenes only goes forward.
     def go(self, place):
         if place == self.at:
             return
@@ -213,82 +264,160 @@ class Side:
         else:
             if self.at in ("landed", "battle"):
                 self.to_quiet()
-            if place != "quiet" and self.at in ("quiet", "shop"):
-                self.to_map()
-            if self.at == "laptop":
-                self.leave_laptop()
-            if place == "laptop":
-                self.to_laptop()
-            elif place == "shop":
+            if place == "shop":
                 self.to_shop()
         self.at = place
 
-    def stand(self):
-        """The squad on its place, dressed, on the screen, the first merc selected."""
+    def to_battle(self):
+        self.settled()
         self.squad = self.stage("S_SQUAD")
         self.camera(self.squad["site"])
         self.key("F1")
-
-    def to_battle(self):
-        self.settled()
-        self.stand()
         self.enemy = self.stage("S_ENEMY")
         self.settled()
-        self.camera(self.squad["site"])
-        self.key("F1")
 
     def to_quiet(self):
         self.settled()
         self.stage("S_WIN")
         self.battle_over()
         self.settled()
-        self.stand()
-        self.at = "quiet"
-
-    def to_map(self):
-        self.leave_sector()
-        self.wait("the strategic map", lambda: self.look()["screen"] == "map", 60)
-        time.sleep(1.5)
-        self.at = "map"
-
-    def to_laptop(self):
-        self.stage("S_SITES")
-        self.map_before = self.still()
-        self.opens("screen=laptop", lambda: self.press(self.spot("map_laptop")), 15, 1.5)
-
-    def laptop_shut(self):
-        """The map again; a co-op laptop may be drawn over the map, so there the picture must be the map's too."""
-        return self.look()["screen"] == "map" and (self.kind == "single" or
-                                                   changed_cells(self.map_before, self.cells()) < 200)
-
-    def leave_laptop(self):
-        for act in (lambda: self.press(self.spot("laptop_button", 6)), *[lambda: self.key("ESC")] * 3):
-            if self.laptop_shut():
-                break
-            act()
-            time.sleep(1.5)
-        if not self.laptop_shut():
-            raise SceneFailure("the laptop does not close")
-        self.at = "map"
 
     def to_shop(self):
         """The squad comes to San Mona, whose dealer is asked for his wares."""
+        self.clear()
+        self.show("map")
         self.stage("S_VISIT", *TONYS_SECTOR, 0)
         time.sleep(2)
-        self.press(self.spot("sector", *TONYS_SECTOR))
-        self.press(self.spot("map_tactical"))
-        self.wait("the dealer's sector", lambda: self.look()["screen"] == "tactical" and self.people()["loaded"], 90)
-        self.at = "shop"
-        self.settled()
+        self.show("tactical")
+
+    # Every scene starts from its place with everything closed, whatever the one before left behind.
+    def ready(self, place):
+        self.clear()
+        self.show(SCREEN[place])
+        if place in ("battle", "quiet", "shop"):
+            self.settled()
+            if place == "quiet":
+                self.squad = self.stage("S_SQUAD")
+            self.merc_panel(False)
+            if place != "shop":
+                self.aim(self.squad["site"])
+        elif place == "map":
+            self.map_as_it_opens()
+        elif place == "laptop" and self.look().get("laptop_box", self.kind == "single"):
+            self.key("ESC")                     # the notice of new mail, once each time the laptop opens
+            time.sleep(1)
+            self.show("laptop")
+
+    def clear(self):
+        """Closes what stock says is open, one thing after the other. With nothing open Escape would leave the map, so
+        it is not pressed then."""
+        for _ in range(10):
+            look = self.look()
+            if look["overhead"]:
+                self.key("INSERT")
+            elif look["screen"] in ("options", "save", "shop", "box") or any(look[thing] for thing in OPEN):
+                self.key("ESC")
+            else:
+                return
+            time.sleep(0.8)
+        raise SceneFailure(f"still open: {look['screen']} {[thing for thing in OPEN if look[thing]]}")
+
+    def aim(self, grid):
+        """The camera on `grid` and the first merc selected, once nobody's words or a sighting move it any more."""
+        self.key("F1")
+        for _ in range(8):
+            self.camera(grid)
+            try:
+                first = self.tile(grid)
+                time.sleep(0.6)
+                if self.tile(grid) == first:
+                    return
+            except SceneFailure:
+                time.sleep(0.6)
+        raise SceneFailure(f"the camera does not stay on tile {grid}")
+
+    def map_as_it_opens(self):
+        """Towns and teams shown, as the map opens for the first time."""
+        for flag, key in (("map_towns", "w"), ("map_teams", "t")):
+            if self.kind == "single" and not self.look().get(flag, True):
+                self.key(key)
+                time.sleep(0.4)
+
+    def show(self, screen):
+        """From one screen to the next as a player goes."""
+        if screen == "laptop":
+            if self.laptop_open():
+                return
+            self.show("map")
+            self.stage("S_SITES")
+            self.map_before = self.still()
+            self.opens("screen=laptop", lambda: self.press(self.spot("map_laptop")), 15, 1.5, ANOTHER)
+            return
+        self.leave_laptop()
+        now = self.look()["screen"]
+        if screen == now:
+            return
+        if screen == "map":
+            for _ in range(4):                  # stock does not hear the key while somebody still acts
+                self.settled()
+                self.leave_sector()
+                try:
+                    self.wait("the end of the sector", lambda: self.look()["screen"] != "tactical", 15)
+                    break
+                except SceneFailure:
+                    continue
+            self.wait("the strategic map with the team's list", self.map_listed, 90, 0.5)
+            time.sleep(1.5)
+        else:
+            for _ in range(4):                  # a click while somebody talks only ends their words
+                # The name selects the merc's sector, the button goes there.
+                self.press(self.spot("row_name", 0))
+                time.sleep(0.5)
+                self.press(self.spot("map_tactical"))
+                try:
+                    self.wait("the end of the map", lambda: self.look()["screen"] != "map", 15)
+                    break
+                except SceneFailure:
+                    continue
+            self.wait("the sector", lambda: self.look()["screen"] == "tactical" and self.people()["loaded"], 90, 0.5)
+            self.settled()
+
+    def map_listed(self):
+        """The map with the first merc's line on it; the co-op client has to receive the campaign first."""
+        return self.look()["screen"] == "map" and self.ask(self.view, "G_SPOT", "row_name", 0)["found"]
+
+    def laptop_open(self):
+        """Stock's laptop is a screen; the co-op one may be drawn over the map, which then does not look like itself."""
+        look = self.look()
+        return look["screen"] == "laptop" or bool(self.kind == "coop" and look["screen"] == "map" and self.map_before and
+                                                  changed_cells(self.map_before, self.cells()) >= ANOTHER)
+
+    def leave_laptop(self):
+        for act in (lambda: self.press(self.spot("laptop_button", 6)), *[lambda: self.key("ESC")] * 3):
+            if not self.laptop_open():
+                return
+            act()
+            time.sleep(1.5)
+        if self.laptop_open():
+            raise SceneFailure("the laptop does not close")
+
+    def words_over(self):
+        """Nobody's words in the picture; who still talks after a while is part of it."""
+        until = time.monotonic() + 8
+        while time.monotonic() < until and self.look()["talking"]:
+            time.sleep(0.2)
 
     def recover(self):
-        """After a scene that failed: Escape closes what is still open. It may close the laptop as well."""
-        self.key("ESC")
-        time.sleep(1.5 if self.at == "laptop" else 0.5)
-        if self.at == "laptop" and self.laptop_shut():
-            self.to_laptop()
+        """After a scene that failed: a menu that stock does not tell of closes with Escape. On single player's map
+        and laptop that would leave them; there clear() closes what is open."""
+        if self.kind == "coop" or self.look()["screen"] == "tactical":
+            self.key("ESC")
+            time.sleep(0.8)
 
     # What the two sides do differently.
+    def told(self, thing):
+        """Whether the co-op client itself says that `thing` is up; None when it has no word for it."""
+
     def camera(self, grid):
         raise NotImplementedError
 
@@ -298,6 +427,10 @@ class Side:
     def talk_row(self, row):
         """Where a line of the open talk panel stands."""
         raise NotImplementedError
+
+    def person_point(self, stage):
+        """Where to click on S_SPEAKER's person: on their body, above the tile they stand on."""
+        return self.tile(stage["grid"], 25)
 
     def merc_panel(self, wanted):
         """Stock's ` changes between the team's panel and the merc's own with the inventory."""
@@ -313,10 +446,8 @@ class Single(Side):
     kind = "single"
 
     def start(self, installed):
-        ini, configuration, roots = installed
         self.run = self.run / "single"
-        make_run_root(self.run, ini, configuration, roots)
-        set_resolution(self.run / ini.name, RESOLUTIONS[self.args.resolution])
+        prepare(self.run, installed, RESOLUTIONS[self.args.resolution])
         for name in ("Profiles/UserProfile_JA2113", "home"):
             (self.run / name).mkdir(parents=True)
         game = self.supervisor.start("game", [str(self.args.single_executable)], self.run,
@@ -374,13 +505,12 @@ class Coop(Side):
     kind = "coop"
 
     def start(self, installed):
-        ini, configuration, roots = installed
         base = self.run
+        prepare(base / "server", installed)
+        prepare(base / "client", installed, RESOLUTIONS[self.args.resolution])
         for name in ("server", "client"):
-            make_run_root(base / name, ini, configuration, roots)
             make_private_directory(base / f"{name}-state")
         self.run = base / "client"
-        set_resolution(self.run / ini.name, RESOLUTIONS[self.args.resolution])
         environment = process_environment()
         environment.pop("JA2_COOP_ENTRY_TEST_MODE", None)
         port, timeout = free_loopback_port(), self.args.timeout_seconds
@@ -392,17 +522,37 @@ class Coop(Side):
                                        self.run, environment, driven=True)
         wait_for_markers([(client, READY_MARKER), (self.server, TACTICAL_SERVER_MARKER),
                           (client, TACTICAL_PRESENTATION_READY_MARKER)], timeout)
-        self.guard = qualification_guard(self.server, [client])
+        # The server lets the client in anew each time the squad leaves a sector for the map: Omerta, then San Mona.
+        self.guard = qualification_guard(self.server, [client], planned_reconnects=2)
         self.view, self.truth = _Probe(client), _Probe(self.server)
         self.ask(self.view, "G_QUIET")
         self.ask(self.view, "MAP_BOXES", "HOLD")
         # The server waits a little for a second player before it shares the mercs out.
         self.wait("all four mercs for the one player", lambda: len(self.ask(self.view, "STATE")["assigned"]) >= 4, 60, 0.5)
 
+    def tile(self, grid, up=0):
+        try:
+            return super().tile(grid, up)
+        except Refused:
+            x, y = self.ask(self.view, "GRID_POINT", grid).get("point") or (0, -1)
+            if y < up:
+                raise SceneFailure(f"tile {grid} is not on the screen")
+            return x, y - up
+
     def camera(self, grid):
         if not self.ask(self.view, "CENTER", grid).get("centred"):
             raise SceneFailure(f"the camera does not go to tile {grid}")
         time.sleep(0.3)
+
+    def told(self, thing):
+        try:
+            if thing == "door_menu":
+                return bool(self.ask(self.view, "DOOR_MENU").get("open"))
+            if thing == "talk_panel":
+                return bool((self.ask(self.view, "CONVERSATION").get("panel") or {}).get("shown"))
+        except Refused:                         # a client without this verb
+            pass
+        return None
 
     def merc_panel_up(self):
         return bool(self.ask(self.view, "INVENTORY_UI").get("open"))
@@ -413,6 +563,23 @@ class Coop(Side):
             raise SceneFailure("the talk panel is gone")
         left, top, right, bottom = panel["rows"][row]["box"]
         return (left + right) // 2, (top + bottom) // 2
+
+    def person_point(self, stage):
+        # The merc stands so near that the two bodies overlap; what is free of the merc's is the person's alone.
+        seen = []
+
+        def at_rest():                          # the merc's new place reaches the client a moment later
+            seen.append([self.ask(self.view, "ACTOR_SCREEN", *stage[who]) for who in ("person", "merc")])
+            return (len(seen) > 1 and all(one["found"] for one in seen[-1]) and
+                    [one["box"] for one in seen[-1]] == [one["box"] for one in seen[-2]])
+
+        self.wait("the merc beside the person", at_rest, 10, 0.5)
+        (left, top, right, bottom), merc = (one["box"] for one in seen[-1])
+        if left < merc[0] < right:
+            right = merc[0]
+        elif left < merc[2] < right:
+            left = merc[2]
+        return (left + right) // 2, top + (bottom - top) // 3
 
     def battle_over(self):
         self.wait("the secured sector", lambda: SECURED_MARKER in log_text(self.server), 90)
@@ -438,7 +605,6 @@ def scene(place, about):
 
 @scene("battle", "a turn battle, the team's panel")
 def battle_team(side):
-    side.merc_panel(False)
     side.mouse(side.tile(side.squad["site"]))
     time.sleep(1)
     yield
@@ -473,7 +639,6 @@ def item_kit(side):
 
 @scene("battle", "the way and its action points to a tile three steps off")
 def walk(side):
-    side.merc_panel(False)
     side.mouse(side.tile(side.squad["walk"]))
     time.sleep(1.5)
     yield
@@ -481,7 +646,6 @@ def walk(side):
 
 @scene("battle", "the mouse on the enemy nine tiles off")
 def enemy(side):
-    side.merc_panel(False)
     side.mouse(side.tile(side.enemy["grid"], 20))
     time.sleep(1.5)
     yield
@@ -489,7 +653,6 @@ def enemy(side):
 
 @scene("battle", "the menu of the held right button: walk, run, crouch, look, hand, talk")
 def move_menu(side):
-    side.merc_panel(False)
     side.opens("move_menu", lambda: side.press(side.tile(side.squad["walk"]), "RIGHT", 700))
     yield
     side.closes("move_menu", lambda: side.key("ESC"))
@@ -497,7 +660,6 @@ def move_menu(side):
 
 @scene("battle", "the skills menu ($)")
 def skills_menu(side):
-    side.merc_panel(False)
     side.mouse(side.tile(side.squad["walk"]))
     regions = side.look()["regions"]
     before = side.still()
@@ -518,7 +680,6 @@ def overhead(side):
 
 @scene("battle", "the bar on top while the enemy has the turn")
 def enemy_turn(side):
-    side.merc_panel(False)
     side.key("d")
     side.wait("the enemy's turn", lambda: shows(side.look(), "top_bar") or side.people()["team"] != 0, 15, 0.02)
     yield
@@ -532,14 +693,14 @@ def pickup(side):
     point = side.tile(pile["grid"])
     side.mouse(point)
     time.sleep(2)                               # stock's hand comes after a rest on the pile
-    side.opens("pickup_menu", lambda: side.press(point), 12)
+    side.opens("pickup_menu", lambda: side.press(point), 6, tries=3)
     yield
     side.closes("pickup_menu", lambda: side.key("ESC"))
 
 
 @scene("quiet", "the menu at a locked door")
 def door(side):
-    for up in (25, 12, 0, 40):                  # the door's picture stands above its tile
+    for up in (12, 25, 0, 40):                  # the door's picture stands above its tile
         found = side.stage("S_DOOR")
         side.camera(found["door"])
         try:
@@ -559,10 +720,10 @@ def talks(side, *profile):
     """The first merc talks to somebody beside them, with stock's talk cursor."""
     person = side.stage("S_SPEAKER", *profile)
     side.camera(person["grid"])
-    point = side.tile(person["grid"], 25)
+    point = side.person_point(person)
     side.mouse(point)
     time.sleep(1.5)
-    side.opens("talk_panel", lambda: side.press(point), 15, 3)
+    side.opens("talk_panel", lambda: side.press(point), 6, 3, tries=3)
 
 
 @scene("quiet", "the panel of a talk with somebody in Omerta")
@@ -579,31 +740,18 @@ def map_merc(side):
     yield
 
 
-@scene("map", "the map with the merc's inventory and what lies in the sector")
-def map_inventory(side):
-    side.press(side.spot("row_name", 0))
-    side.opens("map_inventory", lambda: side.press(side.spot("map_hand")))
-    side.press(side.spot("map_items"))
-    time.sleep(0.6)
-    side.opens("sector_items", lambda: side.press(side.spot("sector", *HOME)))
-    yield
-    side.closes("sector_items", lambda: side.press(side.spot("sector", 8, 8), "RIGHT"))
-    side.press(side.spot("map_items"))
-    side.closes("map_inventory", lambda: side.press(side.spot("map_hand_done")))
-
-
 @scene("map", "the assignment menu of the first merc")
 def assign_menu(side):
     side.opens("assign_menu", lambda: side.press(side.spot("row_assignment", 0)))
     yield
-    side.closes("assign_menu", lambda: side.press(side.spot("sector", 3, 14), "RIGHT"))
+    side.closes("assign_menu", lambda: side.key("ESC"))
 
 
 @scene("map", "the contract menu of the first merc")
 def contract_menu(side):
     side.opens("contract_menu", lambda: side.press(side.spot("row_contract", 0)))
     yield
-    side.closes("contract_menu", lambda: side.press(side.spot("sector", 3, 14), "RIGHT"))
+    side.closes("contract_menu", lambda: side.key("ESC"))
 
 
 @scene("map", "a way plotted two sectors on, with the time it takes")
@@ -620,18 +768,24 @@ def travel(side):
 
 @scene("map", "the options screen")
 def options(side):
-    side.opens("screen=options", lambda: side.press(side.spot("map_options")), 15, 1.5)
+    side.opens("screen=options", lambda: side.press(side.spot("map_options")), 15, 1.5, ANOTHER)
     yield
-    side.closes("screen=options", lambda: side.key("ESC"))
-    time.sleep(1)
 
 
 @scene("map", "the save screen (Ctrl+S on the map)")
 def save(side):
-    side.opens("screen=save", lambda: side.key("s", "CTRL"), 15, 1.5)
+    side.opens("screen=save", lambda: side.key("s", "CTRL"), 15, 1.5, ANOTHER)
     yield
-    side.closes("screen=save", lambda: side.key("ESC"))
-    time.sleep(1)
+
+
+@scene("map", "the map with the merc's inventory and what lies in the sector")
+def map_inventory(side):
+    side.press(side.spot("row_name", 0))
+    side.opens("map_inventory", lambda: side.press(side.spot("map_hand")))
+    side.press(side.spot("map_items"))
+    time.sleep(0.6)
+    side.opens("sector_items", lambda: side.press(side.spot("sector", *HOME)), change=ANOTHER)
+    yield
 
 
 @scene("laptop", "the laptop as it opens")
@@ -704,10 +858,14 @@ def bobby_guns(side):
 def shop(side):
     talks(side, TONY)
     row = side.talk_row(4)                      # Buy/Sell stands in the place of Give at a dealer
-    side.opens("screen=shop", lambda: side.press(row), 30, 2)
+
+    def buy():                                  # once the panel is gone the same click would be a walk
+        if side.told("talk_panel") or shows(side.look(), "talk_panel"):
+            side.press(row)
+
+    # The merc's panel alone is no shop: more has to change than that.
+    side.opens("screen=shop", buy, 15, 2, SHOP, tries=3)
     yield
-    side.closes("screen=shop", lambda: side.key("ESC"))
-    time.sleep(1)
 
 
 @scene("prebattle", "the panel before the battle for A10")
@@ -737,17 +895,20 @@ def play(side, names):
             reached = f"{place}: {error}"
         for name in group:
             began = time.monotonic()
-            results[name] = reached or play_one(side, name)
+            results[name] = reached or play_one(side, name, place)
             if reached:
                 keep_failure(side, name)
             print(f"[{side.kind}] {name}: {results[name] or 'ok'} ({time.monotonic() - began:.0f} s)", flush=True)
     return results
 
 
-def play_one(side, name):
+def play_one(side, name, place):
     steps = SCENES[name][2](side)
     try:
+        side.ready(place)
         next(steps, None)
+        if name != "enemy_turn":                # which would be over
+            side.words_over()
         side.picture(name)
     except FAILURES as error:
         keep_failure(side, name)
@@ -853,6 +1014,8 @@ def main(argv=None):
         for name, (place, about, _) in SCENES.items():
             print(f"{name:14} {place:10} {about}")
         return 0
+    # A time limit's SIGTERM ends the games as well.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
     args.out = args.out.resolve()
     args.out.mkdir(parents=True, exist_ok=True)
     for name in ("single_executable", "fixture_executable", "client_executable"):
