@@ -33,12 +33,20 @@ public:
 		std::uint64_t expectedSize,
 		const DedicatedCampaignCheckpointSha256& expectedSha256) noexcept;
 
+	// The next checkpoints are this file, a save of the same campaign the players
+	// want back, instead of the running game. An empty path ends that.
+	void publishInstead(std::filesystem::path save, std::uint64_t size,
+		const DedicatedCampaignCheckpointSha256& sha256) noexcept;
+
 	const std::filesystem::path& profileDirectory() const noexcept;
 	std::filesystem::path logicalScratchPath(
 		DedicatedCampaignSlot slot) const noexcept;
 
 private:
 	std::filesystem::path profileDirectory_;
+	std::filesystem::path instead_;
+	std::uint64_t insteadSize_ = 0;
+	DedicatedCampaignCheckpointSha256 insteadSha256_{};
 };
 
 #endif

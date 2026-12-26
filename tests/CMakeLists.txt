@@ -189,6 +189,32 @@ target_include_directories(coop_merc_records_tests PRIVATE
 target_compile_features(coop_merc_records_tests PRIVATE cxx_std_17)
 add_test(NAME coop_merc_records COMMAND coop_merc_records_tests)
 
+# The kept games of a co-op campaign, the vote about loading one, the players'
+# names and the chat, with real files in a temporary folder.
+add_executable(coop_saves_tests
+  coop_saves_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopSaveArchive.cpp)
+target_include_directories(coop_saves_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Ja2)
+target_compile_features(coop_saves_tests PRIVATE cxx_std_17)
+add_test(NAME coop_saves COMMAND coop_saves_tests)
+
+# What the co-op lobby remembers, and that the programs take the commands it
+# starts them with.
+add_executable(coop_lobby_tests
+  coop_lobby_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopClientSettings.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopLobby.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientOptions.cpp)
+target_include_directories(coop_lobby_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2)
+target_compile_features(coop_lobby_tests PRIVATE cxx_std_17)
+add_test(NAME coop_lobby COMMAND coop_lobby_tests)
+
 add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
 target_include_directories(coop_battle_events_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -1244,6 +1270,7 @@ add_test(NAME dedicated_campaign_save_adapter
 # resume materialization, and live A/B SaveGame checkpoint publication.
 add_executable(dedicated_campaign_boot_tests
   dedicated_campaign_boot_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopSaveArchive.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignBoot.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignFilesystem.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignSaveAdapter.cpp

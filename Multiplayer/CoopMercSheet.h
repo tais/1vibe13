@@ -120,6 +120,7 @@ struct CoopMercSheet
 	std::uint8_t sex = 0;
 	std::int8_t disability = 0, attitude = 0, character = 0;
 	std::int32_t lastTarget = -1;             // the tile the merc aimed at last
+	std::int32_t wayOn = -1;                  // in a fight, where the merc stopped on the way to
 };
 
 namespace CoopMercSheetDetail
@@ -222,6 +223,7 @@ inline std::vector<std::uint8_t> WriteCoopMercSheet(const CoopMercSheet& sheet)
 	page.u8(sheet.sex);
 	for (const std::int8_t value : {sheet.disability, sheet.attitude, sheet.character}) page.i8(value);
 	page.i32(sheet.lastTarget);
+	page.i32(sheet.wayOn);
 	return page.bytes();
 }
 
@@ -305,6 +307,7 @@ inline bool ReadCoopMercSheet(const std::vector<std::uint8_t>& bytes, CoopMercSh
 		sheet.sex = page.u8();
 		for (std::int8_t* const value : {&sheet.disability, &sheet.attitude, &sheet.character}) *value = page.i8();
 		sheet.lastTarget = page.i32();
+		sheet.wayOn = page.i32();
 	}
 	if (!page.done()) return false;
 	output = std::move(sheet);

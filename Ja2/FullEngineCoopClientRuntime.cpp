@@ -1,6 +1,7 @@
 #include "FullEngineCoopClientRuntime.h"
 
 #include "CoopAdmissionFingerprint.h"
+#include "CoopClientSettings.h"
 #include "DedicatedContentManifest.h"
 #include "FullEngineCoopClientCampaignScratch.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -748,10 +749,8 @@ bool FullEngineCoopClientRuntime::prepareEarly(
 			waitAnnounced = true;
 			std::fprintf(stderr,
 				bootstrap.result() == CoopSession::FullEngineCoopClientBootstrapTransportResult::ConnectionLost
-					? "[co-op client] the server at %s:%u hung up; trying again for up to %d minutes\n"
-					: "[co-op client] no server at %s:%u yet; trying again for up to %d minutes\n",
-				impl_->options.serverHost.c_str(),
-				static_cast<unsigned>(impl_->options.serverPort),
+					? "[co-op client] the server hung up; trying again for up to %d minutes\n"
+					: "[co-op client] no server there yet; trying again for up to %d minutes\n",
 				static_cast<int>(std::chrono::duration_cast<std::chrono::minutes>(
 					FullEngineCoopClientServerWait).count()));
 			std::fflush(stderr);
@@ -797,6 +796,8 @@ bool FullEngineCoopClientRuntime::prepareEarly(
 			"client-state.prepare", ScratchPrepareResultName(scratchPrepared));
 		return false;
 	}
+	// The player's own options of the last evening, before the game reads any.
+	(void)RestoreCoopClientSettings(stateRoot, impl_->scratch.profileDirectory());
 	const GameSimulationRandomInstallError randomInstalled =
 		InstallGameSimulationRandom(descriptor.campaignSeed);
 	if (randomInstalled != GameSimulationRandomInstallError::None)
@@ -1206,10 +1207,8 @@ void FullEngineCoopClientRuntime::pumpAfterCommittedFrame() noexcept
 	if (impl_->lifecycle.markReconnecting())
 	{
 		std::printf(
-			"[co-op client] reconnecting to server; reason=%s; endpoint=%s:%u\n",
-			TransportFailureName(live.transport.lastFailure()),
-			impl_->options.serverHost.c_str(),
-			static_cast<unsigned>(impl_->options.serverPort));
+			"[co-op client] reconnecting to server; reason=%s\n",
+			TransportFailureName(live.transport.lastFailure()));
 		std::fflush(stdout);
 	}
 	if (!impl_->reconnectScheduled)
@@ -1535,6 +1534,19 @@ CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestCamp
 	if (!campaignReady() || failed() || selfRetirementPending() || retired())
 		return CoopSession::FullEngineCoopClientResult::InvalidState;
 	return impl_->composition->client.requestCampaignAction(request);
+}
+
+bool FullEngineCoopClientRuntime::keepPlayerSettings() const noexcept
+{
+	try
+	{
+		return impl_ && impl_->scratch.prepared() && KeepCoopClientSettings(
+			std::filesystem::u8path(impl_->options.stateDirectory), impl_->scratch.profileDirectory());
+	}
+	catch (...)
+	{
+		return false;
+	}
 }
 
 const CoopSession::CoopBookStore* FullEngineCoopClientRuntime::book() const noexcept

@@ -83,6 +83,18 @@ bool MayClimb(TacticalActor& merc)
 		affordable(GetAPsToJumpFence(&merc, FALSE), GetBPsToJumpFence(&merc, FALSE));
 }
 
+// What stock's CheckForMercContMove asks of the merc; whether there is a way and points for
+// it the client asks when the mouse is on the face.
+std::int32_t WayOn(const TacticalActor& merc) noexcept
+{
+	if (!IsJa2TacticalCombatActive() || merc.vitals().health() < OKLIFE ||
+		(merc.collapseState().tactical() && merc.vitals().breath() < OKBREATH)) return -1;
+	const UINT16 animation = merc.animationPlayback().state();
+	if (animation < NUMANIMATIONSTATES && (gAnimControl[animation].uiFlags & ANIM_MOVING)) return -1;
+	const INT32 grid = merc.movement().continuedPathValid() ? merc.movement().continuedPathGrid() : merc.pathing().finalDestinationGrid();
+	return TileIsOutOfBounds(grid) || grid == merc.position().gridNo() ? -1 : grid;
+}
+
 std::uint8_t MayDo(TacticalActor& merc)
 {
 	if (merc.vitals().health() < OKLIFE || (merc.status().flags() & SOLDIER_VEHICLE) || TileIsOutOfBounds(merc.position().gridNo()))
@@ -235,7 +247,11 @@ CoopMercSheet CaptureCoopMercSheet(TacticalActor& merc, bool full, bool here)
 	sheet.drink = merc.condition().drinkLevel();
 	if (!full) return sheet;
 
-	if (here) sheet.can = MayDo(merc);
+	if (here)
+	{
+		sheet.can = MayDo(merc);
+		sheet.wayOn = WayOn(merc);
+	}
 	sheet.healable = vitals.healableInjury();
 	const auto& stats = merc.statistics();
 	sheet.stats = {stats.experienceLevel(), vitals.maximumHealth(), stats.strength(), stats.dexterity(), stats.agility(), stats.wisdom(),
