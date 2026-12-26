@@ -228,8 +228,17 @@ BOOLEAN SavedHeader(INT32 slot, SAVED_GAME_HEADER* header)
 	header->bSectorZ = game->sectorZ;
 	header->ubNumOfMercsOnPlayersTeam = game->mercs;
 	header->iCurrentBalance = game->balance;
-	// One campaign has one set of these.
+	// One campaign has one set of these: the server's, which stock shows while Ctrl is held.
 	header->sInitialGameOptions = gGameOptions;
+	const Pages& pages = ThePages();
+	const CoopSession::CoopSaveCampaignChoices& choices = pages.load.value.choices;
+	// Stock has a word for no other level.
+	if (!pages.load.have || choices.difficulty < 1 || choices.difficulty > 4) return TRUE;
+	header->sInitialGameOptions.ubDifficultyLevel = choices.difficulty;
+	header->sInitialGameOptions.ubBobbyRayQuality = choices.bobbyRayQuality;
+	header->sInitialGameOptions.ubBobbyRayQuantity = choices.bobbyRayQuantity;
+	header->sInitialGameOptions.ubGameStyle = choices.style;
+	header->sInitialGameOptions.fGunNut = choices.allGuns ? TRUE : FALSE;
 	return TRUE;
 }
 

@@ -180,6 +180,11 @@ void WriteDedicatedCoopSaves(const CoopSession::CoopBookView& view, CoopSession:
 	book.write(CoopSession::CoopBookChapter::Saves, 0, list.bytes());
 
 	CoopSession::CoopLoadQuestion question;
+	question.choices.difficulty = gGameOptions.ubDifficultyLevel;
+	question.choices.bobbyRayQuality = gGameOptions.ubBobbyRayQuality;
+	question.choices.bobbyRayQuantity = gGameOptions.ubBobbyRayQuantity;
+	question.choices.style = gGameOptions.ubGameStyle;
+	question.choices.allGuns = gGameOptions.fGunNut != FALSE;
 	question.maySave = state.open && CanGameBeSaved() != FALSE;
 	question.loading = state.vote.state() == CoopLoadVote::State::Agreed;
 	if (const CoopKeptGame* const game = state.archive.find(state.vote.slot()); game && state.vote.question())

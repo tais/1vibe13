@@ -104,10 +104,17 @@ void TestQuestion()
 {
 	CoopLoadQuestion none;
 	none.maySave = true;
+	none.choices.difficulty = 3;
+	none.choices.bobbyRayQuality = 4;
+	none.choices.bobbyRayQuantity = 5;
+	none.choices.style = 1;
+	none.choices.allGuns = true;
 	CoopBookWriter quiet;
 	WriteCoopLoadQuestion(none, quiet);
 	CoopLoadQuestion back;
 	CHECK(ReadCoopLoadQuestion(quiet.bytes(), back) && back.maySave && !back.loading && !back.question, "nobody asks anything");
+	CHECK(back.choices.difficulty == 3 && back.choices.bobbyRayQuality == 4 && back.choices.bobbyRayQuantity == 5 &&
+		back.choices.style == 1 && back.choices.allGuns, "what the campaign was begun with comes along");
 	none.loading = true;
 	CoopBookWriter decided;
 	WriteCoopLoadQuestion(none, decided);

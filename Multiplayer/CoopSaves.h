@@ -120,9 +120,19 @@ inline bool ReadCoopSavedGames(const std::vector<std::uint8_t>& bytes, std::vect
 	return true;
 }
 
-// Page 1. Without a question `question` is 0 and only the first two count.
+// What the campaign was begun with, as stock's list shows it while Ctrl is held.
+struct CoopSaveCampaignChoices
+{
+	std::uint8_t difficulty = 0; // stock's levels, from 1; 0: nobody knows
+	std::uint8_t bobbyRayQuality = 0, bobbyRayQuantity = 0;
+	std::uint8_t style = 0;
+	bool allGuns = false;
+};
+
+// Page 1. Without a question `question` is 0 and what follows it does not count.
 struct CoopLoadQuestion
 {
+	CoopSaveCampaignChoices choices;
 	// Stock's own rule (iron man) allows saving now.
 	bool maySave = false;
 	// It is decided: the server ends in a moment and is back with the older game. A client
@@ -137,6 +147,11 @@ struct CoopLoadQuestion
 
 inline void WriteCoopLoadQuestion(const CoopLoadQuestion& question, CoopBookWriter& output)
 {
+	output.u8(question.choices.difficulty);
+	output.u8(question.choices.bobbyRayQuality);
+	output.u8(question.choices.bobbyRayQuantity);
+	output.u8(question.choices.style);
+	output.flag(question.choices.allGuns);
 	output.flag(question.maySave);
 	output.flag(question.loading);
 	output.u64(question.question);
@@ -150,6 +165,11 @@ inline bool ReadCoopLoadQuestion(const std::vector<std::uint8_t>& bytes, CoopLoa
 {
 	CoopBookReader input(bytes);
 	CoopLoadQuestion question;
+	question.choices.difficulty = input.u8();
+	question.choices.bobbyRayQuality = input.u8();
+	question.choices.bobbyRayQuantity = input.u8();
+	question.choices.style = input.u8();
+	question.choices.allGuns = input.flag();
 	question.maySave = input.flag();
 	question.loading = input.flag();
 	question.question = input.u64();

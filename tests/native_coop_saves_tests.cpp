@@ -132,6 +132,7 @@ void TestSaves(const CoopBookView& anna)
 	identity.campaignId = "our-campaign";
 	CHECK(OpenDedicatedCoopSaves(root, identity), "the campaign has a folder for them");
 	ObserveDedicatedCoopSaves({anna.player}, 1000);
+	gGameOptions.ubDifficultyLevel = DIF_LEVEL_HARD;
 
 	const auto pages = Pages(&WriteDedicatedCoopSaves, anna);
 	std::vector<CoopSavedGame> games;
@@ -139,6 +140,7 @@ void TestSaves(const CoopBookView& anna)
 	CHECK(pages.count(0) && ReadCoopSavedGames(pages.at(0), games) && games.empty(), "no game is kept yet");
 	CHECK(pages.count(1) && ReadCoopLoadQuestion(pages.at(1), question) && question.maySave && !question.loading &&
 		!question.question, "nobody asks, and saving is allowed");
+	CHECK(question.choices.difficulty == DIF_LEVEL_HARD, "the players' list shows the campaign's own difficulty");
 
 	const CoopBookAnswer taken = RunDedicatedCoopSave(anna, Save(CoopFirstAutoSaveSlot, L"Mine"));
 	CHECK(taken.outcome == CoopBookOutcome::Refused && !taken.text.empty() && !WantedDedicatedCoopSave(),
