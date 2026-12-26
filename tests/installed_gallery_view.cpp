@@ -59,6 +59,7 @@ BOOLEAN InitializeSMPanelCoordsOld();
 BOOLEAN InitializeTEAMPanelCoords();
 extern UILayout_Map UI_MAP;				// Strategic/mapscreen.cpp
 extern UILayout_CharList UI_CHARLIST;
+extern int UI_CHARINV_REGION_X, UI_CHARINV_REGION_Y;
 
 namespace InstalledGallery
 {
@@ -164,6 +165,47 @@ std::string Box(int left, int top, int right, int bottom)
 	return "[" + std::to_string(left) + "," + std::to_string(top) + "," + std::to_string(right) + "," + std::to_string(bottom) + "]";
 }
 
+const char* ScreenName()
+{
+	switch (GetCurrentScreen())
+	{
+		case MAINMENU_SCREEN: return "menu";
+		case GAME_INIT_OPTIONS_SCREEN: return "new_game";
+		case INTRO_SCREEN: return "intro";
+		case MSG_BOX_SCREEN: return "box";
+		case LAPTOP_SCREEN: return "laptop";
+		case INIT_SCREEN:	// the co-op client draws the strategic map there
+		case MAP_SCREEN: return "map";
+		case GAME_SCREEN: return "tactical";
+		case OPTIONS_SCREEN: return "options";
+		case SAVE_LOAD_SCREEN: return "save";
+		case SHOPKEEPER_SCREEN: return "shop";
+		case FADE_SCREEN: return "fade";
+		case ERROR_SCREEN: return "error";
+		default: return "other";
+	}
+}
+
+const char* PageName()
+{
+	if (GetCurrentScreen() != LAPTOP_SCREEN) return "";
+	switch (guiCurrentLaptopMode)
+	{
+		case LAPTOP_MODE_NONE: return "desktop";
+		case LAPTOP_MODE_EMAIL: return "mail";
+		case LAPTOP_MODE_FINANCES: return "finances";
+		case LAPTOP_MODE_PERSONNEL: return "personnel";
+		case LAPTOP_MODE_WWW: return "web";
+		case LAPTOP_MODE_AIM: return "aim";
+		case LAPTOP_MODE_AIM_MEMBERS_SORTED_FILES: return "aim_list";
+		case LAPTOP_MODE_AIM_MEMBERS: return "aim_member";
+		case LAPTOP_MODE_MERC: return "merc";
+		case LAPTOP_MODE_BOBBY_R: return "bobby";
+		case LAPTOP_MODE_BOBBY_R_GUNS: return "bobby_guns";
+		default: return "other";
+	}
+}
+
 // What is on the screen now, as far as stock itself knows it. The co-op client draws some panels from the
 // server's state, and stock's flags then stay off: the picture decides there (G_CELLS).
 void Look(std::uint64_t request)
@@ -175,7 +217,7 @@ void Look(std::uint64_t request)
 	const auto say = [&body](const char* name, long long value) { body += std::string(",\"") + name + "\":" + std::to_string(value); };
 	const auto flag = [&body](const char* name, bool value) { body += std::string(",\"") + name + "\":" + (value ? "true" : "false"); };
 	const bool loaded = IsJa2TacticalWorldLoaded();
-	say("screen", GetCurrentScreen());
+	body += std::string(",\"screen\":\"") + ScreenName() + "\"";
 	say("width", SCREEN_WIDTH);
 	say("height", SCREEN_HEIGHT);
 	say("regions", regions);
@@ -185,7 +227,7 @@ void Look(std::uint64_t request)
 	say("team", GetJa2TacticalCurrentTeam());
 	say("pending", GetJa2PendingTacticalCombatActions());
 	flag("talking", DialogueActive() || !DialogueQueueIsEmpty());
-	say("panel", gsCurInterfacePanel);
+	body += std::string(",\"panel\":\"") + (gsCurInterfacePanel == TEAM_PANEL ? "team" : "merc") + "\"";
 	say("selected", gusSelectedSoldier.i);
 	flag("top_bar", gTacticalStatus.combatUI.fInTopMessage != FALSE);
 	flag("item_box", InItemDescriptionBox() != FALSE);
@@ -200,8 +242,8 @@ void Look(std::uint64_t request)
 	flag("sector_items", fShowMapInventoryPool != FALSE);
 	flag("assign_menu", fShowAssignmentMenu != FALSE);
 	flag("contract_menu", fShowContractMenu != FALSE);
-	say("plotting", GetSelectedDestChar());
-	say("laptop", GetCurrentScreen() == LAPTOP_SCREEN ? static_cast<long long>(guiCurrentLaptopMode) : -1);
+	flag("plotting", GetSelectedDestChar() != -1);
+	body += std::string(",\"laptop\":\"") + PageName() + "\"";
 	say("minute", GetWorldTotalMin());
 	body += ",\"mouse\":[" + std::to_string(gusMouseXPos) + "," + std::to_string(gusMouseYPos) + "]";
 	Answer(request, "look", body);
@@ -278,6 +320,7 @@ Rect FindSpot(std::string_view name, long long first, long long second)
 			UI_MAP.GridSize.iX, UI_MAP.GridSize.iY);
 	if (name == "map_face") return Sized(panelX + 9, panelY + 20, 60, 63);
 	if (name == "map_hand") return Sized(panelX + 4, panelY + 81, 59, 20);
+	if (name == "map_hand_done") return Sized(UI_CHARINV_REGION_X + 226, UI_CHARINV_REGION_Y + 19, 20, 20);
 	if (name == "map_contract") return Sized(panelX + 185 + 5, panelY + 50 - 1, 40, 10);
 	if (name == "map_items") return Sized(UI_MAP.Button.Inventory.iX, UI_MAP.Button.Inventory.iY, 30, 20);
 	if (name == "map_laptop") return Sized(UI_BOTTOM.Button.Laptop.iX, UI_BOTTOM.Button.Laptop.iY, 60, 20);
@@ -289,6 +332,7 @@ Rect FindSpot(std::string_view name, long long first, long long second)
 		const int height = GetFontHeight(MAP_SCREEN_FONT), row = UI_CHARLIST.y + static_cast<int>(first) * (height + UI_CHARLIST.yOffset);
 		if (name == "row_name") return Sized(UI_CHARLIST.xName, row, UI_CHARLIST.widthName, height);
 		if (name == "row_assignment") return Sized(UI_CHARLIST.xAssignment, row, UI_CHARLIST.widthAssignment, height);
+		if (name == "row_destination") return Sized(UI_CHARLIST.xETA, row, UI_CHARLIST.widthETA, height);
 		if (name == "row_contract") return Sized(UI_CHARLIST.xTimeRemaining, row, UI_CHARLIST.widthTimeRemaining, height);
 	}
 	// The tactical panels.
@@ -405,14 +449,6 @@ bool View(std::string_view verb, std::uint64_t request, Words words)
 		// No help over the first map screen, laptop and battle.
 		gGameSettings.fHideHelpInAllScreens = TRUE;
 		Done(request);
-		return true;
-	}
-	if (verb == "G_PAGE")
-	{
-		// The page a link leads to: stock's own callbacks do no more.
-		long long page = 0;
-		if (!words.number(page) || page <= LAPTOP_MODE_NONE || GetCurrentScreen() != LAPTOP_SCREEN) Refuse(request, "no laptop page");
-		else { guiCurrentLaptopMode = static_cast<UINT32>(page); Then(200, [request] { Done(request); }); }
 		return true;
 	}
 	if (verb == "G_KEY")
