@@ -28,12 +28,17 @@
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "Overhead.h"
+#include "Items.h"
+#include "Item Types.h"
+#include "GameSettings.h"
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
 
+extern BOOLEAN SaveTacticalStatusToSavedGame(HWFILE hFile); // SaveLoadGame.cpp
+extern BOOLEAN LoadTacticalStatusFromSavedGame(HWFILE hFile);
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 
@@ -376,6 +381,34 @@ int main()
 			"reconstructing the pose draws no random numbers");
 		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
 	}
+	// The poses that loop until somebody is needed: the next instruction of a crow
+	// at a corpse or a merc in deep water makes a sound picked at random, which a
+	// strict load refuses. The loop goes on after the load, not during it.
+	for (UINT16 pose : {UINT16(SLEEPING), UINT16(BEING_DOCTOR), UINT16(BEING_PATIENT), UINT16(DEEP_WATER_TRED), UINT16(CROW_EAT),
+		UINT16(LARVAE_BREATH), UINT16(QUEEN_MONSTER_BREATHING), UINT16(QUEEN_READY), UINT16(BEING_REPAIRMAN), UINT16(ROBOT_CAMERA_NOT_MOVING)})
+	{
+		std::printf("looping pose %u\n", pose);
+		seedPose(pose);
+		if (pose == CROW_EAT) gusAnimInst[pose][1] = 785;
+		if (pose == DEEP_WATER_TRED) gusAnimInst[pose][1] = 703;
+		actor.roster().active() = actor.roster().inSector() = TRUE;
+		actor.pathing().desiredDirection() = actor.position().direction();
+		const auto frame = actor.animationPlayback().frame();
+		CHECK(busyWith() == 0 && diskRoundtrip(), "a looping pose does not hold the save up and round-trips");
+		const auto rng = random->checkpoint();
+		const auto rngEpoch = random->consumptionEpoch();
+		auto guard = BeginRuntimeLoadExecution(game, RuntimeSavePolicy::DedicatedDeterministic);
+		gTacticalStatus.uiFlags |= LOADING_SAVED_GAME;
+		CHECK(TacticalActorLifecycle::create(actor, REGMALE, SoldierID{0}, pose, true),
+			"actual saved actor lifecycle binds a looping pose");
+		CHECK(actor.animationPlayback().state() == pose && actor.animationPlayback().code() == 1 &&
+			actor.animationPlayback().frame() == frame &&
+			actor.timing().counter(SoldierTimingComponent::Timer::AnimationUpdate) == 7,
+			"the loop keeps its saved cursor, frame and clock");
+		CHECK(random->checkpoint() == rng && random->consumptionEpoch() == rngEpoch && guard.rollback(),
+			"loading it draws no random numbers");
+		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	}
 	// A dead merc keeps the slot for the rest of the battle. The saved cursor
 	// still points at the instruction that made the corpse; it must do nothing again.
 	{
@@ -412,6 +445,71 @@ int main()
 			actor.timing().counter(SoldierTimingComponent::Timer::AnimationUpdate) == actor.animationPlayback().delay(),
 			"non-opted-in reconstruction still advances and starts its animation normally");
 		gTacticalStatus.uiFlags &= ~LOADING_SAVED_GAME;
+	}
+	{
+		// A stack of kits: whatever is used up leaves the list with the count, or the
+		// rest of the game refuses the stack.
+		constexpr UINT16 Kit = 5;
+		gMAXITEMS_READ = Kit + 1;
+		Item[Kit].usItemClass = IC_MEDKIT; Item[Kit].ubPerPocket = 4; Item[Kit].usItemFlag2 |= ITEM_medicalkit;
+		const auto even = [](const OBJECTTYPE& object) { return object.objectStack.size() == object.ubNumberOfObjects; };
+		OBJECTTYPE kits;
+		CHECK(CreateItems(Kit, 100, 3, &kits) && even(kits), "three kits in one stack");
+		kits[2]->data.objectStatus = 10;
+		CHECK(UseKitPoints(&kits, 30, &actor) == 30 && kits.ubNumberOfObjects == 2 && even(kits) &&
+			kits[0]->data.objectStatus == 100 && kits[1]->data.objectStatus == 80,
+			"the last kit is used up and gone, and the next one is begun");
+		CHECK(UseKitPoints(&kits, 200, &actor) == 180 && !kits.exists(), "a stack that is used up whole is gone");
+
+		clearPresentation();
+		actor.initialize();
+		actor.identity().id() = SoldierID{0}; actor.identity().profile() = NO_PROFILE;
+		auto& hand = actor.inventory()[HANDPOS];
+		CHECK(CreateItems(Kit, 100, 2, &hand), "two kits in the hand");
+		hand[1]->data.objectStatus = 5;
+		CHECK(UseTotalMedicalKitPoints(&actor, 15) && hand.ubNumberOfObjects == 1 && even(hand) && hand[0]->data.objectStatus == 90,
+			"a doctor's work of an hour uses them the same way");
+
+		// A save from before that rule still holds the used-up kit behind the counted ones.
+		const auto reload = [&](OBJECTTYPE& object) {
+			HWFILE saved = FileOpen("kits.bin", FILE_ACCESS_WRITE | FILE_CREATE_ALWAYS);
+			const bool wrote = saved && object.Save(saved, false);
+			if (saved) FileClose(saved);
+			object.initialize();
+			HWFILE loaded = FileOpen("kits.bin", FILE_ACCESS_READ | FILE_OPEN_EXISTING);
+			const bool read = loaded && object.Load(loaded);
+			if (loaded) FileClose(loaded);
+			return wrote && read;
+		};
+		CHECK(CreateItems(Kit, 100, 3, &kits), "three kits again");
+		kits[2]->data.objectStatus = 0; kits.ubNumberOfObjects = 2;
+		CHECK(reload(kits) && kits.ubNumberOfObjects == 2 && even(kits) && kits[1]->data.objectStatus == 100,
+			"loading drops what no longer counts");
+		CHECK(reload(kits) && kits.usItem == Kit && kits.ubNumberOfObjects == 2 && even(kits), "a whole stack comes back whole");
+		FileDelete("kits.bin");
+	}
+	{
+		// Whether a group of townspeople is hostile has more than two answers.
+		for (int team = 0; team < MAXTEAMS; ++team)
+		{
+			gTacticalStatus.Team[team].bFirstID = SoldierID{team}; gTacticalStatus.Team[team].bLastID = SoldierID{team};
+		}
+		auto& sizes = gGameExternalOptions;
+		sizes.ubGameMaximumNumberOfPlayerMercs = 1; sizes.ubGameMaximumNumberOfPlayerVehicles = 0;
+		sizes.ubGameMaximumNumberOfEnemies = sizes.ubGameMaximumNumberOfCreatures = 1;
+		sizes.ubGameMaximumNumberOfRebels = sizes.ubGameMaximumNumberOfCivilians = 1;
+		for (int group = 0; group < NUM_CIV_GROUPS; ++group) gTacticalStatus.fCivGroupHostile[group] = static_cast<UINT8>(group % 4);
+		HWFILE saved = FileOpen("status.bin", FILE_ACCESS_WRITE | FILE_CREATE_ALWAYS);
+		CHECK(saved && SaveTacticalStatusToSavedGame(saved), "the state of the sector is written");
+		if (saved) FileClose(saved);
+		for (auto& hostile : gTacticalStatus.fCivGroupHostile) hostile = 0;
+		HWFILE loaded = FileOpen("status.bin", FILE_ACCESS_READ | FILE_OPEN_EXISTING);
+		CHECK(loaded && LoadTacticalStatusFromSavedGame(loaded), "and read again");
+		if (loaded) FileClose(loaded);
+		bool same = true;
+		for (int group = 0; group < NUM_CIV_GROUPS; ++group) same = same && gTacticalStatus.fCivGroupHostile[group] == group % 4;
+		CHECK(same, "a group that is about to turn hostile, or has, stays so over a save");
+		FileDelete("status.bin");
 	}
 	actor.palette().reset();
 	actor.animationCache().release(actor.identity().id());

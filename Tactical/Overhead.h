@@ -234,6 +234,8 @@ void SelectSoldier( SoldierID usSoldierID, BOOLEAN fAcknowledge, BOOLEAN fForceR
 void RevealAllDroppedEnemyItems();
 
 void LocateGridNo( INT32 sGridNo );
+// Where a shot of this merc missed, for a player who wants to see that.
+void LocateMiss( const TacticalActor& shooter, INT32 sGridNo );
 void LocateSoldier( SoldierID usID, BOOLEAN fSetLocator);
 
 void BeginTeamTurn( UINT8 ubTeam );
@@ -392,6 +394,7 @@ UINT16 GetNumberOfPrisoners( SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
 UINT16 GetNumberOfPrisoners( UNDERGROUND_SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
 
 void ChangeNumberOfPrisoners( SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
+void SendCapturedEnemies( INT16 sPlace, INT16 sMapX, INT16 sMapY, INT16 sPrisoners[] );
 void ChangeNumberOfPrisoners( UNDERGROUND_SECTORINFO *pSectorInfo, INT16 aPrisoners[] );
 
 void DeleteAllPrisoners( SECTORINFO *pSectorInfo );

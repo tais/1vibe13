@@ -3564,7 +3564,7 @@ int main()
 			46, 70, CommandJournalStatus::Queued,
 			SimulationCommand{AimedFirearmAttackCommand{
 				firstIncarnation, reusedSlot, 7200, 1, 5, 1234,
-				SimulationCommandSource::NetworkPeer}}},
+				SimulationCommandSource::NetworkPeer, 12, 3}}},
 		RecordedSimulationCommand{
 			47, 71, CommandJournalStatus::Applied,
 			SimulationCommand{PassInterruptCommand{
@@ -3790,6 +3790,7 @@ int main()
 			aimedFirearmAttack.expectedHandItem == 1234 &&
 			aimedFirearmAttack.source ==
 				SimulationCommandSource::NetworkPeer &&
+			aimedFirearmAttack.rounds == 12 && aimedFirearmAttack.bodyPart == 3 &&
 			interruptPass.soldier == reusedSlot &&
 			interruptPass.expectedWorldGeneration ==
 				0x1122334455667788ull &&

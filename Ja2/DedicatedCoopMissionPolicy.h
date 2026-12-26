@@ -81,7 +81,8 @@ inline constexpr bool ComputeDedicatedCoopStarterArrivalMinute(
 // Durable checkpoint classes are recognized only from save-owned gameplay
 // facts. The classifier never repairs an ambiguous state: an empty initial
 // campaign must have no delayed hires, a prepared one must have exactly one
-// validated arrival event for every roster member, and only an unambiguously
+// validated arrival event for every roster member (the four starters, or the first
+// team the players hired at the laptop), and only an unambiguously
 // non-initial cold campaign follows the established tactical-launch policy or
 // the separately validated strategic-only roster policy below.
 // A running campaign is never refused for its roster: the server saved it while
@@ -112,10 +113,11 @@ ClassifyDedicatedCoopStarterCampaign(
 		{
 			return DedicatedCoopStarterCampaignState::UntouchedInitial;
 		}
-		if (evidence.activePlayerMercs == DedicatedCoopStarterRosterSize &&
-			evidence.validPreparedMercs == DedicatedCoopStarterRosterSize &&
-			evidence.delayedHiringEvents == DedicatedCoopStarterRosterSize &&
-			evidence.matchedPreparedEvents == DedicatedCoopStarterRosterSize)
+		if (evidence.activePlayerMercs != 0 &&
+			evidence.activePlayerMercs <= MaximumDedicatedCoopEstablishedSectorCandidates &&
+			evidence.validPreparedMercs == evidence.activePlayerMercs &&
+			evidence.delayedHiringEvents == evidence.activePlayerMercs &&
+			evidence.matchedPreparedEvents == evidence.activePlayerMercs)
 		{
 			return DedicatedCoopStarterCampaignState::PreparedInitial;
 		}

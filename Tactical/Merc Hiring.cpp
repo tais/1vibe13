@@ -462,7 +462,7 @@ CampaignAimHireError ReadCampaignAimHireArrival(
 	if (game.lifecycle() != GameLifecycle::Running ||
 		game.capabilities().isEditor() ||
 		CampaignMercenaryPolicy(game.capabilities()).usesUnfinishedBusinessRules() ||
-		DidGameJustStart() || IsJa2TacticalWorldLoaded() ||
+		IsJa2TacticalWorldLoaded() ||
 		is_networked || is_client || is_server ||
 		(gTacticalStatus.uiFlags & LOADING_SAVED_GAME) ||
 		GetCurrentScreen() == AUTORESOLVE_SCREEN)
@@ -480,6 +480,18 @@ CampaignAimHireError ReadCampaignAimHireArrival(
 	if (clock.day != clock.totalSeconds / NUM_SEC_IN_DAY ||
 		clock.hour != hour || clock.minute != now % 60)
 		return Error::TimeOutOfRange;
+	if (DidGameJustStart())
+	{
+		// The campaign's first team lands together, with the helicopter that opens the
+		// game: stock books that one minute for everybody (HireMercImpl).
+		const std::uint64_t first = (static_cast<std::uint64_t>(gGameExternalOptions.iGameStartingTime) +
+			gGameExternalOptions.iFirstArrivalDelay) / NUM_SEC_IN_MIN;
+		if (first <= now || first > std::numeric_limits<std::uint32_t>::max() / NUM_SEC_IN_MIN)
+			return Error::TimeOutOfRange;
+		arrivalOut = {static_cast<std::uint8_t>(gsMercArriveSectorX),
+			static_cast<std::uint8_t>(gsMercArriveSectorY), static_cast<std::uint32_t>(first)};
+		return Error::None;
+	}
 	std::uint64_t arrival = midnight;
 	if (hour > 13) arrival += 1440 + MERC_ARRIVE_TIME_SLOT_1;
 	else if (hour + MIN_FLIGHT_PREP_TIME <= 7) arrival += MERC_ARRIVE_TIME_SLOT_1;
@@ -558,8 +570,10 @@ CampaignAimHireError PrepareCampaignAimHire(
 		return Error::CapacityReached;
 
 	const std::uint64_t now = GetWorldTotalMin();
+	// Stock adds the day of the flight, but not for the first team, who land the same morning.
+	const std::uint64_t flightDays = DidGameJustStart() ? 0 : 1;
 	const std::uint64_t contractEnd = now - now % 1440 +
-		(static_cast<std::uint64_t>(request.contractDays) + 1) * 1440 +
+		(static_cast<std::uint64_t>(request.contractDays) + flightDays) * 1440 +
 		((arrival.arrivalMinute % 1440) / 60) * 60;
 	if (contractEnd > static_cast<std::uint64_t>(
 		std::numeric_limits<std::int32_t>::max())) return Error::TimeOutOfRange;
@@ -595,7 +609,8 @@ bool ValidateCampaignAimHire(const CampaignAimHirePlan& plan,
 		actor->deployment().sectorZ() != 0 ||
 		actor->deployment().arrivalTime() != plan.arrivalMinute ||
 		!actor->deployment().usesLandingZoneForArrival() ||
-		actor->deployment().strategicInsertionCode() != INSERTION_CODE_ARRIVING_GAME ||
+		actor->deployment().strategicInsertionCode() !=
+			(DidGameJustStart() ? INSERTION_CODE_CHOPPER : INSERTION_CODE_ARRIVING_GAME) ||
 		gMercProfiles[plan.request.profile].bMercStatus != MERC_HIRED_BUT_NOT_ARRIVED_YET ||
 		LaptopSaveInfo.sLastHiredMerc.iIdOfMerc != plan.request.profile ||
 		LaptopSaveInfo.sLastHiredMerc.uiArrivalTime != plan.arrivalMinute)

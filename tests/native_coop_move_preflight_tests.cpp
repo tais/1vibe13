@@ -3,6 +3,7 @@
 #include "TacticalActorRouteExecution.h"
 // Native pathfinding and MoveToGrid execution with inert animation pixels.
 // Reproduce the exhausted standing tile-wait seen in the closed co-op trace.
+#include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedServerOptions.h"
@@ -17,6 +18,9 @@
 #include "Timer Control.h"
 #include "MemMan.h"
 #include "FileMan.h"
+#include "Font.h"
+#include "Font Control.h"
+#include "message.h"
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
@@ -25,14 +29,20 @@
 #include "SoldierRepository.h"
 #include "Simulation Commands.h"
 #include "Handle Doors.h"
+#include "HandItemUse.h"
+#include "Rotting Corpses.h"
 #include "Dialogue Control.h"
 #include "opplist.h"
 #include "Keys.h"
 #include "Interactive Tiles.h"
+#include "Explosion Control.h"
+#include "World Items.h"
 #include "Render Fun.h"
 #include "TacticalActorVisibility.h"
+#include "TacticalActorWeaponHandling.h"
 #include "Interface.h"
 #include "interface Dialogue.h"
+#include "faces.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
 #include "TacticalActorConditions.h"
@@ -55,6 +65,7 @@
 #include "sgp.h"
 #include "worlddef.h"
 #include "Exit Grids.h"
+#include "Tile Animation.h"
 #include "Event Pump.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <array>
@@ -67,11 +78,15 @@
 #include <thread>
 #include <chrono>
 #include <filesystem>
+#include <memory>
 #include <fstream>
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
 
 extern UINT8* gubGridNoMarkers;
+extern BOOLEAN gfConversationPending;
+extern FACETYPE* gpCurrentTalkingFace;
+extern void HandlePendingInitConv();
 extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 int iWindowedMode = 1;
@@ -79,6 +94,7 @@ BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
 BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
 bool g_bUseXML_Structures = false;
 extern EXITGRID* ExitGridTable;
+extern HVOBJECT FontObjs[MAX_FONTS];
 extern UINT16 gusNumExitGrids;
 CHAR8 gzCommandLine[100] = {};
 void ShutdownWithErrorBox(const CHAR8* message)
@@ -337,10 +353,26 @@ int main()
 		INT16 cost = -1;
 		CHECK(PreviewPlotPathCost(actor, newDestination, WALKING, cost) && cost > 0 && state() == previewBefore,
 			"the move preview prices a route and restores the path globals, the actor and the campaign stream");
+		// The coloured path of the same route: the same scope, and nothing is drawn here.
+		std::vector<PlottedFootstep> steps;
+		const bool plotted = PreviewPlotPathSteps(actor, newDestination, WALKING, steps);
+		CHECK(plotted && !steps.empty() && state() == previewBefore,
+			"the footsteps of a route are read without touching the path globals, the actor or the campaign stream");
+		bool drawn = false, known = true;
+		for (const PlottedFootstep& step : steps)
+		{
+			known = known && !TileIsOutOfBounds(step.grid) && step.entering >= 1 && step.entering <= 8 &&
+				step.leaving >= 9 && step.leaving <= 16 && step.colour <= 4;
+			drawn = drawn || (!TileIsOutOfBounds(step.grid) && GetMapElement(step.grid).pObjectHead != nullptr);
+		}
+		CHECK(known, "every footstep has a tile, stock's two feet and one of stock's colours");
+		CHECK(!drawn, "and none of them is put into the server's world");
 		std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 		INT16 blockedCost = -1;
 		CHECK(!PreviewPlotPathCost(actor, newDestination, WALKING, blockedCost) && blockedCost == -1 &&
 			state() == previewBefore, "a move without a path has no price and changes nothing");
+		CHECK(!PreviewPlotPathSteps(actor, newDestination, WALKING, steps) && steps.empty() && state() == previewBefore,
+			"nor has it footsteps");
 		std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
 	}
 	CHECK(!live.canBeginMoveToGrid(id, origin, WALKING, false, false) && state() == before,
@@ -816,6 +848,43 @@ int main()
 				state() == before, "the door menu preview is stock's DoorMenuActionAvailable per row, without side effects");
 			CHECK(!PreviewTacticalDoorMenu(TacticalEntityId{}, actor.position().gridNo() + 1, nobody) &&
 				!PreviewTacticalDoorMenu(id, -1, nobody) && !nobody.computed, "no merc or no door is no menu");
+			// The battle menus' page: what each choice costs, and what stock's
+			// right-button menu greys.
+			using Entry = CoopSession::CoopBattleMenuEntry;
+			const CoopSession::CoopBattleMenuMerc menus = CaptureDedicatedCoopBattleMenus(actor);
+			CHECK(menus.merc == id && menus.doorCost(HANDLE_DOOR_OPEN) == GetAPsToOpenDoor(&actor) &&
+				menus.doorCost(HANDLE_DOOR_LOCKPICK) == GetAPsToPicklock(&actor) &&
+				menus.doorCost(HANDLE_DOOR_EXAMINE) == APBPConstants[AP_EXAMINE_DOOR] &&
+				menus.doorCost(HANDLE_DOOR_CROWBAR) == APBPConstants[AP_USE_CROWBAR] && menus.doorCost(HANDLE_DOOR_LOCK) == 0 &&
+				!menus.isGreyed(Entry::Walk) && !menus.isGreyed(Entry::Run) && !menus.isGreyed(Entry::Look) &&
+				!menus.isGreyed(Entry::Action) && !menus.isGreyed(Entry::Talk) && !menus.isGreyed(Entry::Hand) &&
+				!menus.climbUp && !menus.climbDown && state() == before,
+				"a merc's row has stock's door costs and greys nothing they can do, without side effects");
+			CHECK(DoorMenuActionAvailable(&actor, HANDLE_DOOR_OPEN, FALSE) ==
+				EnoughPoints(&actor, GetAPsToOpenDoor(&actor), APBPConstants[BP_OPEN_DOOR], FALSE), "opening asks for points alone");
+			const UINT32 flags = actor.status().flags();
+			actor.status().flags() |= SOLDIER_ROBOT;
+			const CoopSession::CoopBattleMenuMerc robot = CaptureDedicatedCoopBattleMenus(actor);
+			actor.status().flags() = flags;
+			CHECK(robot.isGreyed(Entry::Run) && !robot.isGreyed(Entry::Hand), "a robot never runs");
+
+			// Stock's words with Alt over a person: for one the merc sees, never for one the team does not.
+			const INT8 seen = enemy.awareness().visibility();
+			const INT8 knows = actor.awareness().opponentKnowledge()[enemy.identity().id()];
+			const auto range = gGameExternalOptions.ubStraightSightRange;
+			const auto helmet = gGameExternalOptions.fEnableSoldierTooltipHelmet;
+			gGameExternalOptions.ubStraightSightRange = 20; gGameExternalOptions.fEnableSoldierTooltipHelmet = TRUE;
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+			CHECK(!DedicatedCoopPersonText(actor, enemy).empty(), "a seen enemy has words");
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = NOT_HEARD_OR_SEEN;
+			CHECK(DedicatedCoopPersonText(actor, enemy).empty(), "one this merc does not see has none");
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+			enemy.awareness().visibility() = -1;
+			CHECK(DedicatedCoopPersonText(actor, enemy).empty(), "nor has one the team can't know of");
+			enemy.awareness().visibility() = seen;
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = knows;
+			gGameExternalOptions.ubStraightSightRange = range; gGameExternalOptions.fEnableSoldierTooltipHelmet = helmet;
+			CHECK(state() == before, "looking changes nothing");
 		}
 		TacticalMovePreview raisedPreview;
 		{
@@ -1111,6 +1180,341 @@ int main()
 		CHECK(GetJa2PendingTacticalCombatActions() == 0, "no refused order leaves an attack pending");
 		(void)TacticalActorWorldPlacement::removeFromGrid(actor);
 	}
+	// Stock fires a mortar only with a free tile in front of the merc, and looks at
+	// that before it counts the points. The refusal says which of the two it was.
+	{
+		const INT32 stands = 16255, inFront = NewGridNo(stands, DirectionInc(NORTH));
+		const INT32 target = NewGridNo(NewGridNo(inFront, DirectionInc(NORTH)), DirectionInc(NORTH));
+		const UINT8 way = gubWorldMovementCosts[inFront][NORTH][0];
+		const auto flags = Item[5].usItemFlag;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = stands;
+		actor.renderBindings().faceIndex() = -1;
+		actor.attackSelection().hand() = HANDPOS;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc holds something to fire in an arc");
+		Item[5].usItemClass = IC_GRENADE; Item[5].ubCursor = TOSSCURS;
+		CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "and it is no gun");
+		const INT16 points = actor.actionPoints().current();
+		AuthoritativeThrowCommand shot;
+		DedicatedCoopThrowRefusal why = DedicatedCoopThrowRefusal::NotNow;
+		Item[5].usItemFlag |= ITEM_mortar;
+		CHECK(PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why), "a mortar with a free tile in front of it fires");
+		actor.actionPoints().current() = 0;
+		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::TooFewPoints,
+			"without the points it does not, and the refusal says so");
+		gubWorldMovementCosts[inFront][NORTH][0] = TRAVELCOST_BLOCKED;
+		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NoRoom,
+			"a blocked tile in front is told before the points, as in stock");
+		actor.actionPoints().current() = points;
+		CHECK(!PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NoRoom,
+			"and with points it is refused all the same");
+		CHECK(!PrepareAuthoritativeThrowCommand(id, stands, 0, shot, &why) && why == DedicatedCoopThrowRefusal::NotNow,
+			"every other refusal is the plain one");
+		Item[5].usItemFlag = flags;
+		CHECK(PrepareAuthoritativeThrowCommand(id, target, 0, shot, &why), "only a mortar needs the room");
+		gubWorldMovementCosts[inFront][NORTH][0] = way;
+		Item[5].usItemClass = IC_GUN; Item[5].ubCursor = 0;
+		actor.inventory()[HANDPOS].initialize();
+	}
+	// A magazine put onto a gun in the merc's panel is stock's reload: for the points
+	// it costs in a battle and for nothing outside one. What was left in the gun
+	// stays in the pocket the full magazine came from.
+	{
+		// Stock tells the player who reloads, and its message list measures the line.
+		auto* table = CreateEnglishTransTable();
+		CHECK(table && InitializeFontManager(8, table), "a font for stock's messages");
+		if (!table) return 1;
+		std::vector<ETRLEObject> glyphs(table->usNumberOfSymbols);
+		MemFree(table);
+		for (auto& glyph : glyphs) { glyph.usWidth = 6; glyph.usHeight = 10; }
+		SGPVObject font{};
+		font.usNumberOfObjects = static_cast<UINT16>(glyphs.size());
+		font.pETRLEObject = glyphs.data();
+		const auto tinyFont = TINYFONT1;
+		FontObjs[0] = &font; TINYFONT1 = 0;
+
+		const auto rifle = Weapon[5];
+		const auto magazine = Magazine[0];
+		const auto reloadModifier = gItemSettings.fAPtoReloadModifierGun[GUN_RIFLE];
+		Weapon[5].swapClips = 1; Weapon[5].APsToReload = 10;
+		gItemSettings.fAPtoReloadModifierGun[GUN_RIFLE] = 1.0f;
+		const auto carries = [&](INT16 points) {
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.pathing().finalDestinationGrid() = origin;
+			actor.renderBindings().faceIndex() = -1;
+			actor.actionPoints().current() = points;
+			CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]) && CreateAmmo(6, &actor.inventory()[BIGPOCK1POS], 30),
+				"the merc holds a rifle and has a full magazine in a pocket");
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 12;
+		};
+		const auto prepared = [&](AuthoritativeAttachItemCommand& order) {
+			return PrepareAuthoritativeAttachItemCommand(id, BIGPOCK1POS, HANDPOS, order);
+		};
+		const auto reloaded = [&](INT16 cost, INT16 pointsLeft) {
+			AuthoritativeAttachItemCommand order;
+			if (!prepared(order) || order.expectedActionPointCost != cost) return false;
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			if (TryDispatchSimulationCommandNow(SimulationCommand{order}).status != SimulationCommandDispatchStatus::Applied)
+				return false;
+			const OBJECTTYPE& gun = actor.inventory()[HANDPOS];
+			const OBJECTTYPE& pocket = actor.inventory()[BIGPOCK1POS];
+			return gun.usItem == 5 && gun[0]->data.gun.ubGunShotsLeft == 30 && gun[0]->data.gun.usGunAmmoItem == 6 &&
+				pocket.usItem == 6 && pocket.ubNumberOfObjects == 1 && pocket[0]->data.ubShotsLeft == 12 &&
+				actor.actionPoints().current() == pointsLeft;
+		};
+		AuthoritativeAttachItemCommand refused;
+		carries(60);
+		CHECK(reloaded(10, 50), "in a battle the reload takes stock's points and leaves the old rounds in the pocket");
+		carries(9);
+		CHECK(!prepared(refused), "without the points nothing is loaded");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		CHECK(reloaded(0, 9), "outside a battle it costs nothing");
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+		carries(60);
+		Magazine[0].ubMagType = AMMO_BOX;
+		CHECK(!prepared(refused), "a box of ammunition does not go into a gun");
+		Magazine[0].ubMagType = AMMO_MAGAZINE; Magazine[0].ubCalibre = 2;
+		CHECK(!prepared(refused), "nor does a magazine of another calibre");
+		Magazine[0].ubCalibre = 1;
+		CHECK(prepared(refused), "the same magazine fits again");
+		CHECK(!PrepareAuthoritativeAttachItemCommand(id, HANDPOS, BIGPOCK1POS, refused), "a gun does not go onto a magazine");
+
+		Weapon[5] = rifle; Magazine[0] = magazine;
+		gItemSettings.fAPtoReloadModifierGun[GUN_RIFLE] = reloadModifier;
+		actor.inventory()[HANDPOS].initialize(); actor.inventory()[BIGPOCK1POS].initialize();
+		ClearTacticalMessageQueue();
+		FreeGlobalMessageList();
+		FontObjs[0] = nullptr; TINYFONT1 = tinyFont;
+		ShutdownFontManager();
+	}
+	// Fire control as in single player: the rounds of full auto, the aimed body
+	// part, a spread and the sight. The price the cursor shows is the price of the
+	// order that is given for it, and the order puts what it names on the merc.
+	{
+		const auto weapon = Weapon[5];
+		const auto classIndex = Item[5].ubClassIndex;
+		const auto maximumPoints = gubMaxActionPoints[REGMALE];
+		const auto rateOfFire = gItemSettings.fShotsPer4TurnsModifierGun[GUN_RIFLE];
+		const auto autoRate = gItemSettings.fAFShotsPer5APModifierGun[GUN_RIFLE];
+		const auto autoPoints = APBPConstants[AUTOFIRE_SHOTS_AP_VALUE];
+		const auto firstCount = gGameExternalOptions.ubSetDefaultAutofireBulletsAR;
+		const auto scopeModes = gGameExternalOptions.fScopeModes;
+		const auto weaponHold = gGameExternalOptions.ubAllowAlternativeWeaponHolding;
+		gubMaxActionPoints[REGMALE] = 100;
+		gItemSettings.fShotsPer4TurnsModifierGun[GUN_RIFLE] = 1.0f;
+		gItemSettings.fAFShotsPer5APModifierGun[GUN_RIFLE] = 1.0f;
+		APBPConstants[AUTOFIRE_SHOTS_AP_VALUE] = 20;
+		Weapon[5].ubShotsPer4Turns = 20; Weapon[5].bAutofireShotsPerFiveAP = 5; Weapon[5].ubShotsPerBurst = 3;
+		auto armed = [&](INT8 mode, UINT16 pose) {
+			(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+			actor.animationCache().reset(); actor = stopped;
+			actor.movement().clearDelay();
+			actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+			actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+			INT16 armedX = 0, armedY = 0;
+			ConvertGridNoToCenterCellXY(actor.position().gridNo(), &armedX, &armedY);
+			actor.position().setWorldCoordinates(armedX, armedY);
+			actor.pathing().destinationX() = armedX; actor.pathing().destinationY() = armedY;
+			actor.renderBindings().faceIndex() = -1;
+			actor.animationPlayback().state() = pose;
+			CHECK(CreateItem(5, 100, &actor.inventory()[HANDPOS]), "the merc holds a real native rifle");
+			actor.attackSelection().hand() = HANDPOS;
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+			actor.awareness().opponentKnowledge()[enemy.identity().id()] = SEEN_CURRENTLY;
+			// As stock's fire-mode key leaves a merc who has not fired yet.
+			actor.attackSelection().weaponMode() = mode;
+			actor.fireControl().burstCounter() = mode == WM_NORMAL || mode == WM_ATTACHED_UB || mode == WM_ATTACHED_GL ? 0 : 1;
+			actor.fireControl().autofireShots() = mode == WM_AUTOFIRE || mode == WM_ATTACHED_UB_AUTO ? 1 : 0;
+			actor.actionPoints().current() = 100;
+		};
+		auto priced = [&](std::uint8_t rounds) {
+			TacticalShotDetails details;
+			details.rounds = rounds;
+			AimedFirearmAttackPreview shot;
+			CHECK(PreviewAimedFirearmAttack(id, enemyId, 0, shot, details) && shot.computed && shot.possible,
+				"the shot is priced");
+			return shot;
+		};
+		auto given = [&](const SimulationCommand& command) {
+			BeginSimulationCommandFrameBudget(++frame, 1);
+			return TryDispatchSimulationCommandNow(command).status == SimulationCommandDispatchStatus::Applied;
+		};
+
+		armed(WM_AUTOFIRE, PRONE);
+		const auto before = state();
+		const auto one = priced(1), six = priced(6), seven = priced(7);
+		CHECK(one.rounds == 1 && six.rounds == 6 && seven.rounds == 7 && six.loadedRounds == 30 &&
+			one.actionPointCost < six.actionPointCost && six.actionPointCost < seven.actionPointCost,
+			"more rounds of full auto cost more");
+		CHECK(six.moreRounds == 7 && !six.moreIsLast && six.fewerRounds == 5 && one.fewerRounds == 1,
+			"a step of the cursor goes to the next count with another price");
+		actor.actionPoints().current() = six.actionPointCost;
+		const auto most = priced(30);
+		CHECK(most.rounds == 6 && most.actionPointCost == six.actionPointCost && most.moreRounds == 6 && most.moreIsLast,
+			"the cursor counts no more rounds than the merc can pay for");
+		actor.actionPoints().current() = 100;
+		CHECK(state() == before && actor.fireControl().autofireShots() == 1 && actor.fireControl().burstCounter() == 1 &&
+			actor.fireControl().spreadIndex() == FALSE && actor.attackSelection().shotLocation() == AIM_SHOT_RANDOM,
+			"a preview leaves nothing behind on the merc");
+		AimedFirearmAttackCommand order;
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 3;
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 4) &&
+			PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 3) && order.rounds == 3,
+			"an order names no more rounds than are loaded");
+		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 30;
+		// Without a number stock's own first count for this class of gun.
+		Item[5].ubClassIndex = 5;
+		gGameExternalOptions.ubSetDefaultAutofireBulletsAR = 4;
+		CHECK(priced(0).rounds == 4 && PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && order.rounds == 4,
+			"the first count is the one stock's option sets");
+		Item[5].ubClassIndex = classIndex;
+		// The points for six rounds and no more: stock's extra rounds, for a merc who
+		// holds the trigger too long, cannot be paid and do not blur the count.
+		actor.actionPoints().current() = six.actionPointCost;
+		CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 6, AIM_SHOT_LEGS) && order.rounds == 6 &&
+			order.bodyPart == AIM_SHOT_LEGS && given(SimulationCommand{order}),
+			"six rounds at the legs are ordered at the price that was shown");
+		CHECK(actor.fireControl().autofireShots() == 6 && actor.attackSelection().shotLocation() == AIM_SHOT_LEGS &&
+			actor.fireControl().spreadIndex() == FALSE, "and are what the merc is about to fire");
+
+		// A gun under the barrel fires its own rounds, though the rifle is empty.
+		armed(WM_ATTACHED_UB_AUTO, PRONE);
+		{
+			OBJECTTYPE under;
+			CHECK(CreateItem(5, 100, &under), "a gun goes under the barrel");
+			under[0]->data.gun.ubGunShotsLeft = 2;
+			under[0]->data.gun.ubGunState |= GS_CARTRIDGE_IN_CHAMBER;
+			actor.inventory()[HANDPOS][0]->attachments.push_back(under);
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 0;
+		}
+		CHECK(priced(9).rounds == 2 && priced(9).loadedRounds == 2, "the cursor counts the rounds of the gun under the barrel");
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 3) &&
+			PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 2), "and an order names no more than those");
+		actor.attackSelection().weaponMode() = WM_AUTOFIRE;
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 1), "the rifle itself has none");
+
+		// Stock's click fires what is under the barrel, not the rifle that holds it:
+		// its price is taken, its bullets fly, its launch is written down.
+		{
+			const auto itemsRead = gMAXITEMS_READ;
+			const auto launcherRate = gItemSettings.fShotsPer4TurnsModifierLauncher;
+			const auto lowest = gGameExternalOptions.ubMinimumCTH, highest = gGameExternalOptions.ubMaximumCTH;
+			gMAXITEMS_READ = 11; gItemSettings.fShotsPer4TurnsModifierLauncher = 1.0f;
+			gGameExternalOptions.ubMinimumCTH = 1; gGameExternalOptions.ubMaximumCTH = 99;
+			Item[8].usItemClass = IC_GUN; Item[8].uiIndex = 8; Weapon[8] = Weapon[5];
+			Item[9].usItemClass = IC_LAUNCHER; Item[9].uiIndex = 9; Item[9].ubCursor = TRAJECTORYCURS;
+			Item[9].usItemFlag |= ITEM_grenadelauncher;
+			Weapon[9] = Weapon[5]; Weapon[9].usRange = 500;
+			Item[10].usItemClass = IC_GRENADE; Item[10].uiIndex = 10;
+			Launchable[0][0] = 10; Launchable[0][1] = 9;
+			auto carrying = [&](INT8 mode, std::initializer_list<UINT16> parts) {
+				armed(mode, PRONE);
+				actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 0;
+				for (const UINT16 part : parts)
+				{
+					OBJECTTYPE attached;
+					CHECK(CreateItem(part, 100, &attached), "a part goes on the rifle");
+					actor.inventory()[HANDPOS][0]->attachments.push_back(attached);
+				}
+			};
+			carrying(WM_ATTACHED_UB, {8});
+			CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && order.expectedHandItem == 5 &&
+				given(SimulationCommand{order}) && actor.attackSelection().weapon() == 8,
+				"a shot from the gun under the barrel is that gun's");
+			carrying(WM_ATTACHED_UB, {8});
+			AuthoritativeFireAtTileCommand ground;
+			CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16416, 0, 0, ground) && given(SimulationCommand{ground}) &&
+				actor.attackSelection().weapon() == 8, "also at a tile");
+
+			carrying(WM_ATTACHED_GL, {9, 10});
+			actor.statistics().wisdom() = 10;
+			const auto dull = priced(0);
+			actor.statistics().wisdom() = 90;
+			const auto bright = priced(0);
+			CHECK(bright.chanceToHit == CalcThrownChanceToHit(&actor, 16415, 0, AIM_SHOT_TORSO) &&
+				bright.chanceToHit > dull.chanceToHit, "the chance of a grenade is that of a launch, which takes wits");
+			// In real time nobody aims: stock gives such a shot all the aim there is.
+			RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+			const UINT8 most = AllowedAimingLevels(&actor, 16415);
+			CHECK(most != 0 && priced(0).chanceToHit > bright.chanceToHit &&
+				PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && given(SimulationCommand{order}) &&
+				actor.aiPlanning().aimTime() == most, "a shot in real time is an aimed one, and its chance says so");
+			carrying(WM_ATTACHED_GL, {9, 10});
+			CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16416, 0, 0, ground) && given(SimulationCommand{ground}) &&
+				actor.aiPlanning().aimTime() == AllowedAimingLevels(&actor, 16416), "also at a tile");
+			RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+			carrying(WM_ATTACHED_GL, {9, 10});
+			CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) && order.expectedHandItem == 5 &&
+				given(SimulationCommand{order}) && actor.attackSelection().weapon() == 9 && actor.aiPlanning().aimTime() == 0,
+				"a grenade is the launcher's, so that its launch costs what was shown");
+
+			// A rifle grenade is driven by a round in the rifle.
+			Item[9].attachmentclass |= AC_RIFLEGRENADE;
+			carrying(WM_ATTACHED_GL, {9, 10});
+			CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) &&
+				!PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, ground), "with an empty rifle a rifle grenade stays on it");
+			actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 1;
+			CHECK(PrepareAimedFirearmAttackCommand(id, enemyId, 0, order) &&
+				PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, ground), "with one round in it, it goes");
+			Item[9].attachmentclass &= ~static_cast<UINT32>(AC_RIFLEGRENADE);
+			actor.inventory()[HANDPOS].initialize();
+			Launchable[0][0] = Launchable[0][1] = 0;
+			gMAXITEMS_READ = itemsRead; gItemSettings.fShotsPer4TurnsModifierLauncher = launcherRate;
+			gGameExternalOptions.ubMinimumCTH = lowest; gGameExternalOptions.ubMaximumCTH = highest;
+		}
+
+		// A burst drawn over three tiles.
+		const std::array<std::int32_t, TacticalMaximumSpreadTiles> line{{16415, 16416, 16417}};
+		AuthoritativeFireAtTileCommand sweep;
+		armed(WM_NORMAL, PRONE);
+		CHECK(!PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep, 0, line, 3),
+			"a single shot is not spread over tiles");
+		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 2), "nor has it rounds to name");
+		armed(WM_BURST, PRONE);
+		CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep, 0, line, 3) && given(SimulationCommand{sweep}),
+			"a burst is spread over the tiles of the drag");
+		const auto& tiles = actor.fireControl().spreadLocations();
+		CHECK(actor.fireControl().spreadIndex() != FALSE && tiles[0] == 16415 && tiles[1] == 16416 && tiles[2] == 16417 &&
+			tiles[3] == 0, "one tile for each round, as stock picks them");
+		// A drag that was let go before it had a price names no rounds: every tile gets one.
+		{
+			const std::array<std::int32_t, TacticalMaximumSpreadTiles> wide{{16415, 16416, 16417, 16418, 16419, 16420}};
+			armed(WM_AUTOFIRE, PRONE);
+			Item[5].ubClassIndex = 5;
+			CHECK(PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep) && sweep.rounds == 4 &&
+				PrepareAuthoritativeFireAtTileCommand(id, 16415, 0, 0, sweep, 0, wide, 6) && sweep.rounds == 6 &&
+				sweep.spreadCount == 6, "the first count is raised to the tiles of the drag");
+			Item[5].ubClassIndex = classIndex;
+		}
+
+		// Stock's key for the sights: a rifle with none but its own is fired from the hip next.
+		gGameExternalOptions.fScopeModes = TRUE;
+		gGameExternalOptions.ubAllowAlternativeWeaponHolding = 3;
+		armed(WM_NORMAL, STANDING);
+		AuthoritativeScopeModeCommand sight;
+		CHECK(!PrepareAuthoritativeScopeModeCommand(id, 5, 1, sight), "another sight than the player saw is not left");
+		CHECK(PrepareAuthoritativeScopeModeCommand(id, 5, 0, sight) && given(SimulationCommand{sight}) &&
+			actor.attackSelection().scopeMode() == USE_ALT_WEAPON_HOLD && TacticalActorWeaponHandling::gunSight(actor) == 1,
+			"the key goes from the iron sights to the hip");
+		CHECK(!given(SimulationCommand{sight}) && actor.attackSelection().scopeMode() == USE_ALT_WEAPON_HOLD,
+			"the same order does not step twice");
+		CHECK(GetJa2PendingTacticalCombatActions() == 0, "no attack of these is under way yet");
+
+		(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+		actor.inventory()[HANDPOS].initialize();
+		Weapon[5] = weapon; gubMaxActionPoints[REGMALE] = maximumPoints;
+		gItemSettings.fShotsPer4TurnsModifierGun[GUN_RIFLE] = rateOfFire;
+		gItemSettings.fAFShotsPer5APModifierGun[GUN_RIFLE] = autoRate;
+		APBPConstants[AUTOFIRE_SHOTS_AP_VALUE] = autoPoints;
+		gGameExternalOptions.ubSetDefaultAutofireBulletsAR = firstCount;
+		gGameExternalOptions.fScopeModes = scopeModes;
+		gGameExternalOptions.ubAllowAlternativeWeaponHolding = weaponHold;
+	}
 	// 10.10: a plain walk debits exactly what stock's move cursor, and so the
 	// co-op preview, priced for it.
 	for (bool alternate : {false, true})
@@ -1165,6 +1569,174 @@ int main()
 	}
 	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
 
+	// The item in hand (UseHandItem): stock's answer to it, the walk there, and
+	// the box stock would open, all without a change or a roll of the dice.
+	{
+		using Answer = DedicatedCoopHandItemAnswer;
+		actor.animationCache().reset(); actor = stopped;
+		actor.movement().clearDelay();
+		actor.pathing().pathIndex() = actor.pathing().pathSize() = 0;
+		actor.position().gridNo() = actor.pathing().destinationGrid() = actor.pathing().finalDestinationGrid() = 16255;
+		INT16 handX = 0, handY = 0;
+		ConvertGridNoToCenterCellXY(actor.position().gridNo(), &handX, &handY);
+		actor.position().setWorldCoordinates(handX, handY);
+		actor.pathing().destinationX() = handX; actor.pathing().destinationY() = handY;
+		actor.renderBindings().faceIndex() = -1;
+		actor.animationPlayback().state() = STANDING;
+		constexpr UINT16 thing = 6;
+		const INVTYPE savedThing = Item[thing];
+		const INT16 savedBury = APBPConstants[AP_BURY_MINE], savedRemote = APBPConstants[AP_USE_REMOTE],
+			savedPutDown = APBPConstants[AP_DROP_BOMB];
+		APBPConstants[AP_BURY_MINE] = 10; APBPConstants[AP_USE_REMOTE] = 6; APBPConstants[AP_DROP_BOMB] = 4;
+		const auto hold = [&](UINT32 itemClass, UINT8 cursor, UINT64 flags) {
+			Item[thing] = INVTYPE{};
+			Item[thing].usItemClass = itemClass; Item[thing].ubCursor = cursor; Item[thing].usItemFlag2 = flags;
+			CHECK(CreateItem(thing, 100, &actor.inventory()[HANDPOS]), "the merc holds the item");
+		};
+		AuthoritativeUseHandItemCommand use; MoveToGridCommand walk{}; HandItemQuestion asked = HandItemQuestion::None;
+		const auto ask = [&](INT32 grid, INT8 level, HandItemQuestion question = HandItemQuestion::None, UINT8 answer = 0,
+			UINT16 item = thing) {
+			use = {}; walk = {}; asked = HandItemQuestion::None;
+			const auto before = state();
+			const Answer result = PrepareDedicatedCoopUseHandItem(id, grid, level, item, question, answer, use, walk, asked);
+			CHECK(state() == before, "looking at the use changes nothing and rolls no dice");
+			return result;
+		};
+		hold(IC_BOMB, BOMBCURS, 0);
+		CHECK(ask(15455, 0) == Answer::NoDetonator, "a bomb without a detonator is not planted, and stock says so");
+		actor.inventory()[HANDPOS].fFlags |= OBJECT_ARMED_BOMB;
+		CHECK(ask(15455, 0) == Answer::AlreadyArmed, "nor one that is armed already");
+		hold(IC_BOMB, BOMBCURS, ITEM_mine);
+		CHECK(ask(15455, 0) == Answer::Walk && walk.soldier == id && walk.destinationGrid == 15455 &&
+			walk.source == SimulationCommandSource::NetworkPeer, "a mine is laid where the player clicked: the walk there first");
+		CHECK(ask(16255, 0) == Answer::Use && use.soldier == id && use.targetGrid == 16255 &&
+			use.expectedActorGrid == 16255 && use.expectedHandItem == thing && use.question == HandItemQuestion::None,
+			"and underfoot once the merc is there");
+		CHECK(ask(16255, 0, HandItemQuestion::None, 0, thing + 1) == Answer::NotNow, "only with the item the player saw");
+		CHECK(ask(15455, 1) == Answer::NothingThere, "nobody lays a mine on another level");
+		CHECK(ask(-1, 0) == Answer::NotNow && ask(WORLD_MAX, 0) == Answer::NotNow, "nor outside the map");
+		TacticalHandItemPreview price;
+		{
+			const auto before = state();
+			CHECK(PreviewTacticalHandItem(id, 15455, 0, price) && price.computed && price.useful &&
+				price.actionPointCost == 30 && price.actionPointsAvailable == actor.actionPoints().current() &&
+				PreviewTacticalHandItem(id, 15455, 1, price) && price.computed && !price.useful && price.actionPointCost == 0 &&
+				!PreviewTacticalHandItem(TacticalEntityId{}, 15455, 0, price) && state() == before,
+				"stock's cursor adds the walk and the use, and shows no number over nothing");
+		}
+		const INT16 points = actor.actionPoints().current();
+		actor.actionPoints().current() = 29;
+		CHECK(ask(15455, 0) == Answer::TooFewPoints && PreviewTacticalHandItem(id, 15455, 0, price) && price.useful &&
+			price.actionPointCost == 30, "stock wants the points for both before the first step");
+		actor.actionPoints().current() = points;
+		{
+			// A charge with a timer is put down, not buried: stock's smaller number.
+			constexpr UINT16 fuse = 4;
+			const INVTYPE savedFuse = Item[fuse];
+			Item[fuse].attachmentclass = AC_DETONATOR;
+			hold(IC_BOMB, INVALIDCURS, 0);
+			OBJECTTYPE timer;
+			timer.usItem = fuse; timer.ubNumberOfObjects = 1;
+			actor.inventory()[HANDPOS][0]->attachments.push_back(timer);
+			CHECK(ask(15455, 0) == Answer::Asks && asked == HandItemQuestion::Timer &&
+				PreviewTacticalHandItem(id, 15455, 0, price) && price.useful && price.actionPointCost == 24,
+				"a charge costs less than a mine, as stock's cursor says");
+			actor.actionPoints().current() = 24;
+			CHECK(ask(15455, 0, HandItemQuestion::Timer, 2) == Answer::Walk && walk.destinationGrid == 15455,
+				"and those points are enough to go and put it down");
+			actor.actionPoints().current() = points;
+			Item[fuse] = savedFuse;
+		}
+		{
+			// From the next tile (sandbags), never from behind a wall: stock's own
+			// search may end on the tile itself, and then the nearest side counts.
+			const INT32 pile = 16255 - 3 * WORLD_COLS, nearSide = pile + WORLD_COLS;
+			UINT8 facing = 0; INT32 usedTile = NOWHERE; INT16 walkCost = 0;
+			const auto spot = [&] {
+				return FindHandItemActionGrid(actor, pile, HandItemReach::Beside, nullptr, facing, usedTile, walkCost);
+			};
+			CHECK(spot() == nearSide, "the near side of a bare tile");
+			const UINT8 back = gubWorldMovementCosts[nearSide][SOUTH][0], forth = gubWorldMovementCosts[pile][NORTH][0];
+			gubWorldMovementCosts[nearSide][SOUTH][0] = gubWorldMovementCosts[pile][NORTH][0] = TRAVELCOST_WALL;
+			const INT32 around = spot();
+			CHECK(!TileIsOutOfBounds(around) && around != nearSide && around != pile, "a wall in between sends the merc round it");
+			gubWorldMovementCosts[nearSide][SOUTH][0] = back; gubWorldMovementCosts[pile][NORTH][0] = forth;
+		}
+		hold(IC_MISC, WIRECUTCURS, ITEM_wirecutters);
+		CHECK(ask(15455, 0) == Answer::NothingThere && PreviewTacticalHandItem(id, 15455, 0, price) && !price.useful,
+			"cutters need a fence");
+		hold(IC_KIT, REPAIRCURS, ITEM_toolkit);
+		CHECK(ask(15455, 0) == Answer::NothingThere, "a tool kit something to mend");
+		actor.inventory()[HANDPOS][0]->data.objectStatus = USABLE - 1;
+		Item[thing].usItemFlag |= ITEM_damageable;
+		CHECK(ask(15455, 0) == Answer::Broken, "and one that is worn out does nothing");
+		hold(IC_MISC, REMOTECURS, ITEM_remotetrigger);
+		CHECK(ask(16255, 0) == Answer::Asks && asked == HandItemQuestion::TriggerFrequency &&
+			ask(16255, 0, HandItemQuestion::Timer, 1) == Answer::Asks, "a detonator asks for its frequency first");
+		CHECK(ask(16255, 0, HandItemQuestion::TriggerFrequency, 9) == Answer::Refused, "one it has");
+		CHECK(ask(15455, 0, HandItemQuestion::TriggerFrequency, 5) == Answer::Use &&
+			use.question == HandItemQuestion::TriggerFrequency && use.answer == 5, "and then works from where the merc stands");
+		actor.inventory()[HANDPOS].initialize();
+		CHECK(ask(16255, 0) == Answer::NotNow, "an empty hand uses nothing");
+
+		// A body beside the merc and a knife: stock's four choices, before the cut.
+		const INT32 bodyGrid = NewGridNo(16255, DirectionInc(NORTH));
+		DB_STRUCTURE lying{}; DB_STRUCTURE_REF lyingRef{}; DB_STRUCTURE_TILE lyingTile{};
+		DB_STRUCTURE_TILE* lyingTiles[] = {&lyingTile}; LEVELNODE lyingNode{}; ANITILE lyingAnimation{};
+		lying.ubHitPoints = 100; lying.ubNumberOfTiles = 1; lying.fFlags = STRUCTURE_CORPSE;
+		lyingRef.pDBStructure = &lying; lyingRef.ppTile = lyingTiles;
+		lyingNode.pAniTile = &lyingAnimation;
+		lyingAnimation.uiUserData = static_cast<UINT32>(gRottingCorpse.size());
+		auto body = std::make_unique<ROTTING_CORPSE>();
+		body->def.ubType = SMERC_FWD; body->def.sGridNo = bodyGrid; body->def.bVisible = 1; body->fActivated = TRUE;
+		gRottingCorpse.push_back(*body);
+		GetMapElement(bodyGrid).pStructHead = &lyingNode;
+		CHECK(AddStructureToWorld(bodyGrid, 0, &lyingRef, &lyingNode) && lyingNode.pStructureData &&
+			GetCorpseAtGridNo(bodyGrid, 0) == &gRottingCorpse.back(), "a native body lies beside the merc");
+		hold(IC_BLADE, KNIFECURS, 0);
+		CHECK(ask(bodyGrid, 0) == Answer::Asks && asked == HandItemQuestion::CorpseUse, "stock asks what to do with a body");
+		CHECK(ask(bodyGrid, 0, HandItemQuestion::CorpseUse, 1) == Answer::Use && use.answer == 1 && use.targetGrid == bodyGrid,
+			"the head is taken from where the merc stands");
+		CHECK(ask(bodyGrid, 0, HandItemQuestion::CorpseUse, 2) == Answer::Refused, "nobody guts a person");
+		gRottingCorpse.back().def.usFlags |= ROTTING_CORPSE_HEAD_TAKEN;
+		CHECK(ask(bodyGrid, 0, HandItemQuestion::CorpseUse, 1) == Answer::Refused, "nor takes the same head twice");
+		gRottingCorpse.back().def.bVisible = -1;
+		CHECK(ask(bodyGrid, 0) == Answer::NothingThere, "a body the team never saw is not there");
+		CHECK(DeleteStructureFromWorld(lyingNode.pStructureData), "the body is taken away");
+		GetMapElement(bodyGrid).pStructHead = nullptr;
+		gRottingCorpse.pop_back();
+
+		// A vehicle beside the merc and a fuel can: the animation that pours looks
+		// for the vehicle on the pending action's tile (Soldier Ani.cpp).
+		{
+			auto& car = *repository.resolve(5);
+			const auto savedCar = std::make_unique<TacticalActor>(car);
+			const INT32 carGrid = NewGridNo(16255, DirectionInc(EAST));
+			car.identity().id() = SoldierID{5};
+			car.roster().active() = car.roster().inSector() = TRUE; car.roster().team() = OUR_TEAM;
+			car.status().flags() = SOLDIER_VEHICLE; car.vitals().health() = 80;
+			car.position().gridNo() = carGrid; car.position().level() = FIRST_LEVEL;
+			STRUCTURE carBody{}; carBody.usStructureID = 5; carBody.fFlags = STRUCTURE_PERSON;
+			GetMapElement(carGrid).pStructureHead = GetMapElement(carGrid).pStructureTail = &carBody;
+			for (const UINT16 animation : {UINT16(REFUEL_VEHICLE), UINT16(KNEEL_DOWN)})
+			{ gubAnimSurfaceIndex[REGMALE][animation] = 0; gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION; gusAnimInst[animation][0] = 1; }
+			hold(IC_MISC, REFUELCURS, ITEM_gascan);
+			CHECK(ask(carGrid, 0) == Answer::Use && use.targetGrid == carGrid, "a vehicle is refuelled from the next tile");
+			const HandItemUsePlan fuel = PlanHandItemUse(actor, carGrid, 0);
+			actor.pendingAction().secondaryData() = 1;
+			CHECK(fuel.kind == HandItemUseKind::Refuel && BeginHandItemUse(actor, fuel, 0) &&
+				actor.pendingAction().secondaryData() == carGrid, "and the fuel goes into that vehicle");
+			GetMapElement(carGrid).pStructureHead = GetMapElement(carGrid).pStructureTail = nullptr;
+			(void)TacticalActorWorldPlacement::removeFromGrid(actor);
+			actor.animationCache().reset(); actor = stopped;
+			car = *savedCar;
+		}
+		actor.inventory()[HANDPOS].initialize();
+		Item[thing] = savedThing;
+		APBPConstants[AP_BURY_MINE] = savedBury; APBPConstants[AP_USE_REMOTE] = savedRemote;
+		APBPConstants[AP_DROP_BOMB] = savedPutDown;
+	}
+
 	// A merc who walked up to a door or a fence in combat still holds the last
 	// stride. Stock opens, kicks and jumps from there; so does the co-op order.
 	// A sneaking merc may use a door too. Stock rolls for a quiet one: this merc's
@@ -1193,6 +1765,11 @@ int main()
 		if (order == AtWalksEnd::KickDoor)
 		{
 			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE;
+			AddDoorInfoToTable(&lock);
+		}
+		else if (order == AtWalksEnd::OpenDoor)
+		{
+			DOOR lock{}; lock.sGridNo = object; lock.fLocked = TRUE; lock.ubTrapID = EXPLOSION; lock.ubTrapLevel = 3;
 			AddDoorInfoToTable(&lock);
 		}
 		APBPConstants[AP_OPEN_DOOR] = 3; APBPConstants[AP_BOOT_DOOR] = 8; APBPConstants[AP_JUMPFENCE] = 6;
@@ -1242,8 +1819,13 @@ int main()
 			AuthoritativeDoorOpenCloseCommand command;
 			gTacticalStatus.Team[ENEMY_TEAM].bFirstID = gTacticalStatus.Team[ENEMY_TEAM].bLastID = enemy.identity().id();
 			CHECK(SetTacticalTeamPopulation(ENEMY_TEAM, 1, TRUE), "the enemy is there to hear it");
+			CHECK(!PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command), "a locked door does not open");
+			// The trap is in the lock: stock sets it off at a locked door only.
+			FindDoorInfoAtGridNo(object)->fLocked = FALSE;
 			CHECK(PrepareAuthoritativeDoorOpenCloseCommand(id, door, true, command) && applied(command),
-				"a merc at the end of a walk opens the door, sneaking or not");
+				"a merc at the end of a walk opens the door, sneaking or not, with a trap in its open lock");
+			CHECK(FindDoorInfoAtGridNo(object)->ubTrapID == EXPLOSION && actor.vitals().health() == stopped.vitals().health(),
+				"and the trap stays quiet");
 			CHECK((enemy.perception().noiseVolume() != 0) == !sneaks, "a sneaking merc opens it without a noise");
 			CHECK((node.pStructureData->fFlags & STRUCTURE_OPEN) != 0 && actor.actionPoints().current() == beforeAP - 3 &&
 				actor.animationPlayback().state() == STANDING && !actor.movement().outOfActionPoints(),
@@ -1315,14 +1897,14 @@ int main()
 		DB_STRUCTURE definitions[2]{}; DB_STRUCTURE_REF references[2]{}; DB_STRUCTURE_TILE tile{}, eastOfIt{};
 		eastOfIt.sPosRelToBase = eastOfIt.bXPosRelToBase = 1;
 		DB_STRUCTURE_TILE* tiles[] = {&tile, &eastOfIt}; LEVELNODE node{};
-		const auto build = [&](UINT32 kind, bool partnerOpens, UINT8 wide = 1) {
+		const auto build = [&](UINT32 kind, bool partnerOpens, UINT8 wide = 1, UINT8 wall = NO_ORIENTATION) {
 			if (node.pStructureData) CHECK(DeleteStructureFromWorld(node.pStructureData), "the last crate goes");
 			node = LEVELNODE{};
 			for (int open = 0; open < 2; ++open)
 			{
 				definitions[open] = DB_STRUCTURE{};
 				definitions[open].ubHitPoints = 100; definitions[open].ubNumberOfTiles = wide;
-				definitions[open].fFlags = kind;
+				definitions[open].fFlags = kind; definitions[open].ubWallOrientation = wall;
 				definitions[open].bPartnerDelta = open ? -1 : 1;
 				references[open].pDBStructure = &definitions[open]; references[open].ppTile = tiles;
 			}
@@ -1468,11 +2050,25 @@ int main()
 			gusWorldRoomInfo = roomsBefore;
 		}
 
+		// A few crates of stock's maps have the open flag on neither picture, among them
+		// the one in O3 with the remote control of the statue: the second is the open one.
+		{
+			build(Kind, false);
+			stand(south);
+			const auto standsOpen = [&] { return node.pStructureData && StructureStandsOpen(node.pStructureData); };
+			CHECK(IsWorkingContainer(node.pStructureData) && !standsOpen() && !prepared(false) && prepared(true) && applied() &&
+				standsOpen() && !isOpen() && node.usIndex == 41 && IsJa2TacticalWorldIntegrityValid(),
+				"a crate whose pictures lack the open flag opens");
+			CHECK(!prepared(true) && prepared(false) && applied() && !standsOpen() && node.usIndex == 40 &&
+				IsJa2TacticalWorldIntegrityValid(), "once, and closes like any other");
+			build(Kind | STRUCTURE_OPEN, true);
+			CHECK(!IsWorkingContainer(node.pStructureData), "furniture that stands open in both pictures is no crate");
+		}
+
 		// What only looks like one. Nothing changes.
 		for (const auto& [kind, partnerOpens, reason] : {
 				std::make_tuple(Kind | STRUCTURE_SWITCH, true, "a switch is no crate"),
 				std::make_tuple(Kind | STRUCTURE_WALLNWINDOW, true, "nor is a window"),
-				std::make_tuple(Kind, false, "nor furniture whose other picture is just as closed"),
 				std::make_tuple(UINT32(STRUCTURE_GENERIC), true, "nor furniture that does not open")})
 		{
 			build(kind, partnerOpens);
@@ -1557,6 +2153,65 @@ int main()
 				found == (TacticalDoorSnapshot{crate, node.pStructureData->usStructureID, true, true}),
 				"the players see it open");
 			GetMapElement(crate).uiFlags &= ~MAPELEMENT_REVEALED;
+
+			// A switch hangs on the far side of its wall: the merc works it from the
+			// tile in front, both ways, and each time all that listens to it goes off.
+			constexpr UINT32 Switch = STRUCTURE_OPENABLE | STRUCTURE_SWITCH | STRUCTURE_TRANSPARENT | STRUCTURE_ON_LEFT_WALL;
+			build(Switch, true, 1, INSIDE_TOP_LEFT);
+			stand(south);
+			STRUCTURE roofInFront{};
+			roofInFront.fFlags = STRUCTURE_NORMAL_ROOF; roofInFront.sGridNo = south; roofInFront.usStructureID = 901;
+			STRUCTURE* const frontBefore = GetMapElement(south).pStructureHead;
+			GetMapElement(south).pStructureHead = &roofInFront;
+			CHECK(!prepared(true) && projected(found) == 0, "a switch in a room nobody has looked into is hidden");
+			GetMapElement(south).uiFlags |= MAPELEMENT_REVEALED;
+			TacticalDoorSnapshot lever{crate, node.pStructureData->usStructureID};
+			lever.wallSwitch = true;
+			CHECK(prepared(true) && projected(found) == 1 && found == lever && lever.valid() && lever.furniture() && !lever.container,
+				"once the room is seen the players see it, and that it is a switch");
+			GetMapElement(south).pStructureHead = frontBefore;
+			GetMapElement(south).uiFlags &= ~MAPELEMENT_REVEALED;
+			stand(crate);
+			CHECK(!prepared(true), "nobody works it from its own tile");
+			stand(NewGridNo(crate, DirectionInc(NORTH)));
+			CHECK(!prepared(true), "nor from behind the wall");
+			stand(south + 3 * WORLD_COLS);
+			CHECK(PrepareDedicatedCoopDoorApproach(id, thing(), true, walk) == DedicatedCoopApproach::Ready &&
+				walk.destinationGrid == south, "a click from afar walks the merc in front of it");
+			stand(south);
+			{
+				const auto itemsRead = gMAXITEMS_READ;
+				gMAXITEMS_READ = ACTION_ITEM + 1;
+				const auto flags = gTacticalStatus.uiFlags;
+				const auto itemsBefore = gWorldItems;
+				WORLDBOMB* const bombsBefore = gWorldBombs; const UINT32 bombCount = guiNumWorldBombs;
+				gWorldItems.clear(); gWorldItems.resize(2);
+				WORLDBOMB bombs[2]{};
+				for (int index = 0; index < 2; ++index)
+				{
+					bombs[index].fExists = TRUE; bombs[index].iItemIndex = index;
+					gWorldItems[index].fExists = TRUE; gWorldItems[index].sGridNo = index ? crate + 5 : crate;
+					CHECK(CreateItem(index ? ACTION_ITEM : SWITCH, 100, &gWorldItems[index].object), "the switch and what listens to it");
+					auto& misc = gWorldItems[index].object[0]->data.misc;
+					misc.bDetonatorType = index ? BOMB_REMOTE : BOMB_SWITCH;
+					misc.bFrequency = FIRST_MAP_PLACED_FREQUENCY + 1;
+				}
+				gWorldBombs = bombs; guiNumWorldBombs = 2;
+				CHECK(!gfExplosionQueueActive && prepared(true) && command.expectedActionPointCost == 3 && applied() && isOpen() &&
+					node.usIndex == 41 && actor.actionPoints().current() == 37 && gfExplosionQueueActive &&
+					gubElementsOnExplosionQueue == 1, "the merc throws the switch, and what listens to it goes off");
+				gubElementsOnExplosionQueue = 0; gfExplosionQueueActive = FALSE; gTacticalStatus.uiFlags = flags;
+				CHECK(prepared(false) && applied() && !isOpen() && node.usIndex == 40 && gubElementsOnExplosionQueue == 1,
+					"thrown back it does so again, as in stock");
+				gubElementsOnExplosionQueue = 0; gfExplosionQueueActive = FALSE; gTacticalStatus.uiFlags = flags;
+				gWorldItems = itemsBefore; gWorldBombs = bombsBefore; guiNumWorldBombs = bombCount;
+				gMAXITEMS_READ = itemsRead;
+				AuthoritativeDoorActionCommand action;
+				DOOR lock{}; lock.sGridNo = crate; lock.fLocked = TRUE;
+				AddDoorInfoToTable(&lock);
+				CHECK(!PrepareAuthoritativeDoorActionCommand(id, thing(), HANDLE_DOOR_FORCE, action), "a switch has no door menu");
+				TrashDoorTable();
+			}
 			std::snprintf(gzLastLoadedFile, sizeof(gzLastLoadedFile), "%s", asset.c_str());
 			blocker.roster().active() = blockerBefore;
 		}
@@ -2011,6 +2666,67 @@ int main()
 		CHECK(answered(0) && !answered(1), "another merc closes Barry's panel but never speaks for him");
 		gfInTalkPanel = FALSE;
 		gTalkPanel.fHandled = FALSE; gTalkPanel.fHandledTalkingVal = FALSE;
+		actor.animationCache().reset(); actor = stopped;
+	}
+	// A gift whose talk has to wait for somebody's line: stock leaves it in the one
+	// temporary item, which whoever arms or drops something meanwhile overwrites.
+	{
+		FACETYPE speaking{};
+		actor.renderBindings().faceIndex() = -1;
+		gViewportRegion.uiFlags &= ~MSYS_MOUSE_IN_AREA;
+		const auto give = [&](INT16 status) {
+			CHECK(CreateItem(5, status, &gTempObject), "the gift is a native rifle");
+			gpCurrentTalkingFace = &speaking;
+			const BOOLEAN talking = InitiateConversation(&enemy, &actor, APPROACH_GIVINGITEM, reinterpret_cast<uintptr_t>(&gTempObject));
+			gpCurrentTalkingFace = nullptr;
+			const bool waits = !talking && gfConversationPending && DedicatedCoopConversationStarting() && !gTempObject.exists();
+			CHECK(CreateItem(5, 11, &gTempObject), "somebody else uses the temporary item");
+			return waits;
+		};
+		const auto inHand = [&] {
+			OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+			const int status = hand.exists() ? hand[0]->data.objectStatus : 0;
+			DeleteObj(&hand);
+			return status;
+		};
+		CHECK(give(70) && !inHand(), "the gift waits with its talk");
+		CHECK(give(60) && inHand() == 70, "a second gift takes the place of the first, which goes back to the giver");
+		// No talk panel can open here: there is no picture for it.
+		HandlePendingInitConv();
+		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 60,
+			"a gift whose talk cannot open goes back to the giver");
+		// The same without a wait: nobody speaks, so the panel is tried at once.
+		CHECK(CreateItem(5, 45, &gTempObject), "the gift is a native rifle");
+		CHECK(!InitiateConversation(&enemy, &actor, APPROACH_GIVINGITEM, reinterpret_cast<uintptr_t>(&gTempObject)) &&
+			!gfConversationPending && !gTempObject.exists() && inHand() == 45,
+			"a gift whose talk cannot open at once goes back as well");
+		// Opening the panel names its person first, also where it fails.
+		constexpr std::uint8_t untouched = 77;
+		enemy.vitals().health() = OKLIFE - 1;
+		CHECK(give(40), "a gift waits for somebody who goes down");
+		gTalkPanel.ubCharNum = untouched;
+		HandlePendingInitConv();
+		CHECK(gTalkPanel.ubCharNum == untouched && !gfConversationPending &&
+			(gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 40,
+			"nobody asks a person who is down, and the giver has the gift again");
+		enemy.vitals().health() = 80;
+		CHECK(give(30), "a gift waits while its giver leaves");
+		actor.roster().inSector() = FALSE;
+		gTalkPanel.ubCharNum = untouched;
+		HandlePendingInitConv();
+		CHECK(gTalkPanel.ubCharNum == untouched && !gfConversationPending && inHand() == 30,
+			"a giver elsewhere takes the gift along, and no talk opens without them");
+		actor.roster().inSector() = TRUE;
+		CHECK(give(50), "another gift waits");
+		ReleaseJa2TacticalEntity(enemy); actor.roster().inSector() = FALSE;
+		HandlePendingInitConv();
+		CHECK(!gfConversationPending && (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) == 0 && inHand() == 50,
+			"so does the gift for somebody who is gone by then, also when the giver has left the sector");
+		actor.roster().inSector() = TRUE;
+		HandlePendingInitConv();
+		CHECK(!inHand(), "and only once");
+		CHECK(AdoptJa2TacticalEntity(enemy), "the enemy is back");
+		DeleteObj(&gTempObject);
 		actor.animationCache().reset(); actor = stopped;
 	}
 	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);

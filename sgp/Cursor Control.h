@@ -23,6 +23,9 @@ extern BOOLEAN	SetCurrentCursorFromDatabase( UINT32 uiCursorIndex	);
 // this never invokes tactical overlays, inherits a roof offset, or falls back
 // to a separately loaded legacy cursor file. The caller must handle failure.
 BOOLEAN SetPresentationCursorFromDatabase(UINT32 uiCursorIndex) noexcept;
+// No picture at the mouse, for the moves where stock marks the tile instead. Only for a
+// caller that has such a mark in view.
+BOOLEAN HidePresentationCursor() noexcept;
 // The held item's picture as the presentation cursor, as stock's item cursor
 // (guiExternVo/gusExternVoSubIndex through EXTERN_CURSOR), without the legacy
 // blit decorations. On failure the previous external picture is kept.
@@ -142,13 +145,15 @@ BOOLEAN GetPresentationCursorBox(PresentationCursorBox& box) noexcept;
 struct PresentationCursorText
 {
 	INT32 font = -1;            // a loaded font; anything else draws no text
-	CHAR16 text[8] = {};        // NUL-terminated
+	CHAR16 text[24] = {};       // NUL-terminated
 	UINT8 foreground = 0;       // palette indices of the font, as SetFont*
 	UINT8 background = 0;
 	UINT8 shadow = 0;
 	BOOLEAN centred = FALSE;    // centred in the box, else centred on (x, y)
 	INT16 x = 0;
 	INT16 y = 0;
+	INT16 shiftY = 0;           // then so much lower (stock's body part, its count)
+	INT16 column = -1;          // then on this column instead of the centred one
 };
 // One of stock's chance-to-hit bars, already laid out (the cursor model's
 // ComputeChanceBarGeometry and ChanceBarFillPixels); colours are FROMRGB.
@@ -169,8 +174,11 @@ struct PresentationCursorBar
 struct PresentationCursorDecoration
 {
 	PresentationCursorText text;
+	// Stock's other lines around the number: the aimed body part, the rounds of
+	// full auto and the rounds in the gun. An empty one draws nothing.
+	PresentationCursorText notes[3];
 	UINT8 barCount = 0;
-	PresentationCursorBar bars[2];
+	PresentationCursorBar bars[10];
 };
 struct PresentationCursorDecorated
 {
@@ -178,6 +186,7 @@ struct PresentationCursorDecorated
 	INT16 textX = 0;            // ...at the point FindFontCenterCoordinates gave
 	INT16 textY = 0;
 	UINT8 bars = 0;
+	UINT8 notes = 0;            // one bit for each note printed
 };
 // Draws the decoration over the presentation cursor and dirties the cursor.
 // FALSE with nothing drawn when no presentation cursor is selected or the

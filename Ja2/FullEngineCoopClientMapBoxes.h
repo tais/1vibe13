@@ -27,6 +27,7 @@ struct FullEngineCoopClientMapPopupView
 	std::size_t lineCount = 0;
 	bool centred = false;                   // POPUP_BOX_FLAG_CENTER_TEXT
 	std::int32_t titleLine = -1;            // a line drawn in FONT_YELLOW (SetBoxLineForeground)
+	std::int32_t whiteLine = -1;            // a line drawn in FONT_WHITE (the move box's title)
 	std::uint64_t shaded = 0;               // a bit per line: FONT_GRAY7 (ShadeStringInBox)
 	std::uint64_t secondary = 0;            // a bit per line: FONT_YELLOW (SecondaryShadeStringInBox)
 	std::int32_t highlight = -1;            // the line in FONT_WHITE
@@ -66,7 +67,7 @@ private:
 	std::int32_t box_ = -1;
 	std::vector<std::wstring> texts_;
 	bool centred_ = false;
-	std::int32_t titleLine_ = -1, x_ = 0, y_ = 0;
+	std::int32_t titleLine_ = -1, whiteLine_ = -1, x_ = 0, y_ = 0;
 	FullEngineCoopClientMapPopupDrawn drawn_;
 };
 
@@ -106,6 +107,38 @@ private:
 	std::wstring text_;
 	std::uint16_t width_ = 0, height_ = 0;
 	FullEngineCoopClientMapMessageDrawn drawn_;
+};
+
+// Stock's message box with four choices one under the other (DoMessageBox with
+// MSG_BOX_BASIC_MEDIUM_BUTTONS and MSG_BOX_FLAG_GENERIC_FOUR_BUTTONS), centred on
+// the whole screen: what a merc does with a mine (ExtendedDisarmMessageBox).
+inline constexpr std::size_t FullEngineCoopClientMapChoices = 4;
+struct FullEngineCoopClientMapChoiceView
+{
+	const wchar_t* text = nullptr;
+	std::array<const wchar_t*, FullEngineCoopClientMapChoices> buttons{};
+	std::int32_t pressed = -1;                   // the button held down
+};
+struct FullEngineCoopClientMapChoiceDrawn
+{
+	bool shown = false;
+	std::int32_t buttonX = 0, buttonWidth = 0, buttonHeight = 0;
+	std::array<std::int32_t, FullEngineCoopClientMapChoices> buttonY{};
+};
+class FullEngineCoopClientMapChoice
+{
+public:
+	// Draws the box (null: none, and its box is released).
+	void render(const FullEngineCoopClientMapChoiceView* view) noexcept;
+	// The button under a screen point (-1: none).
+	std::int32_t buttonAt(std::int32_t x, std::int32_t y) const noexcept;
+	const FullEngineCoopClientMapChoiceDrawn& drawn() const noexcept { return drawn_; }
+private:
+	void release() noexcept;
+	std::int32_t box_ = -1;
+	std::wstring text_;
+	std::uint16_t width_ = 0, height_ = 0;
+	FullEngineCoopClientMapChoiceDrawn drawn_;
 };
 
 // Stock's "Exiting Sector" menu (Strategic Exit GUI.cpp: InternalInitSectorExitMenu,

@@ -389,6 +389,9 @@ extern UINT32		guiSILHOUETTE;
 extern UINT32		guiCOMPANEL;
 extern UINT32		guiCOMPANELB;
 extern UINT32		guiRADIO;
+extern UINT32		guiRADIO2;
+// Where the names over somebody go, or with fRadio the circles that point at them.
+void GetSoldierAboveGuyPositions(TacticalActor *pSoldier, INT16 *psX, INT16 *psY, BOOLEAN fRadio);
 extern UINT32		guiPORTRAITICONS;		// Default JA2 portrait icons (+ additional headgear icons from legion)
 extern UINT32		guiASSIGNMENTICONS;		// Flugente: icons for assignments
 extern UINT32		guiBURSTACCUM;
@@ -570,6 +573,11 @@ void DrawEnemyHealthBar( TacticalActor* pSoldier, INT32 sX, INT32 sY, UINT8 ubLi
 
 // Flugente: show enemy role
 BOOLEAN ShowSoldierRoleSymbol(TacticalActor* pSoldier);
+// Which pictures show the role, and, on a co-op client, who says so instead.
+#define MAX_SOLDIER_ROLE_SYMBOLS 8
+UINT8 GetSoldierRoleSymbols( TacticalActor* pSoldier, UINT8 (&ubSymbols)[ MAX_SOLDIER_ROLE_SYMBOLS ] );
+typedef UINT8 (*SoldierRoleSymbolSource)( TacticalActor* pSoldier, UINT8 (&ubSymbols)[ MAX_SOLDIER_ROLE_SYMBOLS ] );
+void SetSoldierRoleSymbolSource( SoldierRoleSymbolSource pSource );
 
 //sevenfm: draw additional info for NCTH indicator
 void DrawItemPic( INVTYPE *pItem, INT16 sX, INT16 sY );

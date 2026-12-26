@@ -1,4 +1,5 @@
 #include "TacticalActorAnimationTransitions.h"
+#include "BattleEventObserver.h"
 #include "TacticalActorMedicalServices.h"
 
 #include "TacticalActorSkills.h"
@@ -248,6 +249,8 @@ bool TacticalActorMedicalServices::treatAdjacentForAi(
 	patient->damageDisplay().displayFlag() = TRUE;
 	patient->combatResult().accumulatedDamage() -=
 		patient->vitals().health() - oldLife;
+	if (gpBattleEventObserver != NULL)
+		gpBattleEventObserver->lifeShown(*patient, oldLife - patient->vitals().health());
 	alert(medic);
 	alert(*patient);
 	return true;
@@ -280,6 +283,8 @@ bool TacticalActorMedicalServices::treatSelfForAi(
 	medic.damageDisplay().displayFlag() = TRUE;
 	medic.combatResult().accumulatedDamage() -=
 		medic.vitals().health() - oldLife;
+	if (gpBattleEventObserver != NULL)
+		gpBattleEventObserver->lifeShown(medic, oldLife - medic.vitals().health());
 	alert(medic);
 	return true;
 }

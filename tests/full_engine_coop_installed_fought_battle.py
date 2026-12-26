@@ -272,7 +272,7 @@ class Fight:
                 self.last_seen = enemy["grid"], state["turn_serial"]
             # A dead merc is no longer assigned to their player.
             self.owned |= {tuple(identity) for identity in state["assigned"]}
-            self.doors.update((door[0], door[2]) for door in state.get("doors", ()) if not any(door[3:4]))   # no crates
+            self.doors.update((door[0], door[2]) for door in state.get("doors", ()) if not any(door[3:4] + door[5:6]))   # no crates, no switches
             for merc in state["actors"]:
                 if key(merc) in self.owned and merc["life"] < CONSCIOUS and key(merc) not in self.lost:
                     self.lost.add(key(merc))

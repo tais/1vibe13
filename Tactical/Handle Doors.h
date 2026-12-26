@@ -55,12 +55,14 @@ ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
 	STRUCTURE*& resultingBase) noexcept;
 
 // Stock's rule for the player's mouse on a container: no roof over it and no
-// hidden tile still to be found. Where the mercs look doesn't matter.
+// hidden tile still to be found. Where the mercs look doesn't matter. A switch
+// hangs on the far side of a wall, so there the roof over the tile in front of it counts.
 bool IsContainerVisibleToPlayerTeam(const STRUCTURE& container) noexcept;
 
 // The same for a crate, locker or cupboard (IsWorkingContainer), whose change
 // stock makes at once anyway: its sound, what lies in it, the map file and the
-// movement costs. The caller has checked the merc and the points.
+// movement costs. So it is for a switch or lever (IsWorkingSwitch), which then
+// sets off all that listens to it. The caller has checked the merc and the points.
 ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 	TacticalActor& actor,
 	INT32 baseGrid,

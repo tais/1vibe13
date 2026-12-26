@@ -39,7 +39,7 @@ def scope(value):
 # Stock's OK box (11.25): Enter, O, Esc and N each answer its one button.
 OK_LABEL = "OK"
 KEY_ENTER = 1
-LOSS_TEXT = {1: "Your squad was defeated at ", 3: "Your unconscious mercs were captured at "}
+LOSS_TEXT = {1: "You have been defeated in this sector!", 3: "Your unconscious team members have been captured!"}
 
 
 def wait_box(probe, value, text, deadline, guard):

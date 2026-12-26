@@ -27,6 +27,7 @@
 	#include "Dialogue Control.h"
 	#include "renderworld.h"
 	#include "NPC.h"
+	#include "Exit Grids.h"
 	#include "MercTextBox.h"
 	#include "message.h"
 	#include "Items.h"
@@ -331,15 +332,33 @@ OBJECTTYPE gPendingGift;
 
 // A gift nobody will be asked about goes back to the giver, or to the ground
 // where one of the two stands.
+void ReturnGift( TacticalActor* giver, const TacticalActor* receiver, OBJECTTYPE& gift )
+{
+	// They may have left the sector since; the gift goes with them.
+	if ( giver && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gift, TRUE ) ) return;
+	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : receiver;
+	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
+		AddItemToPool( place->position().gridNo(), &gift, 1, place->position().level(), 0, -1 );
+	DeleteObj( &gift );
+}
+
 void ReturnPendingGift()
 {
 	if ( gPendingConversation.approach != APPROACH_GIVINGITEM || !gPendingGift.exists() ) return;
-	TacticalActor* const giver = gPendingConversation.source.resolve();
-	if ( giver && giver->roster().inSector() && giver->vitals().health() > 0 && AutoPlaceObject( giver, &gPendingGift, TRUE ) ) return;
-	const TacticalActor* const place = giver && giver->roster().inSector() ? giver : gPendingConversation.destination.resolve();
-	if ( place && place->roster().inSector() && !TileIsOutOfBounds( place->position().gridNo() ) )
-		AddItemToPool( place->position().gridNo(), &gPendingGift, 1, place->position().level(), 0, -1 );
-	DeleteObj( &gPendingGift );
+	ReturnGift( gPendingConversation.source.resolve(), gPendingConversation.destination.resolve(), gPendingGift );
+}
+
+bool IsGift( INT8 approach, uintptr_t approachData )
+{
+	return approach == APPROACH_GIVINGITEM && approachData == (uintptr_t)&gTempObject && gTempObject.exists();
+}
+
+// By the time a waiting talk may open, either of the two can be gone or down. A
+// giver elsewhere could not take back what is refused.
+bool GiftCanBeOffered( const TacticalActor& giver, const TacticalActor& receiver )
+{
+	return giver.roster().inSector() && giver.vitals().health() > 0 &&
+		receiver.roster().inSector() && receiver.vitals().health() >= OKLIFE;
 }
 }
 
@@ -403,7 +422,10 @@ BOOLEAN InitiateConversation( TacticalActor *pDestSoldier, TacticalActor *pSrcSo
 		gPendingConversation.reset();
 
 		// Initiate directly....
-		return( InternalInitiateConversation( pDestSoldier, pSrcSoldier, bApproach, uiApproachData ) );
+		if ( InternalInitiateConversation( pDestSoldier, pSrcSoldier, bApproach, uiApproachData ) ) return( TRUE );
+		// No panel opened, so nobody was asked about the gift.
+		if ( IsGift( bApproach, uiApproachData ) ) ReturnGift( pSrcSoldier, pDestSoldier, gTempObject );
+		return( FALSE );
 	}
 	else
 	{
@@ -414,9 +436,10 @@ BOOLEAN InitiateConversation( TacticalActor *pDestSoldier, TacticalActor *pSrcSo
 				GetJa2TacticalEntityId(*pSrcSoldier),
 				bApproach, uiApproachData))
 		{
+			if ( IsGift( bApproach, uiApproachData ) ) ReturnGift( pSrcSoldier, pDestSoldier, gTempObject );
 			return FALSE;
 		}
-		if ( bApproach == APPROACH_GIVINGITEM && uiApproachData == (uintptr_t)&gTempObject && gTempObject.exists() )
+		if ( IsGift( bApproach, uiApproachData ) )
 		{
 			gTempObject.MoveThisObjectTo( gPendingGift );
 			gPendingConversation.approachData = (uintptr_t)&gPendingGift;
@@ -447,7 +470,8 @@ void HandlePendingInitConv( )
 		INT8 approach = 0;
 		uintptr_t approachData = 0;
 		if (!gPendingConversation.resolve(
-				destination, source, approach, approachData))
+				destination, source, approach, approachData) ||
+			( approach == APPROACH_GIVINGITEM && !GiftCanBeOffered( *source, *destination ) ))
 		{
 			ReturnPendingGift();
 			gPendingConversation.reset();
@@ -455,10 +479,21 @@ void HandlePendingInitConv( )
 			gTacticalStatus.uiFlags &= (~ENGAGED_IN_CONV);
 			return;
 		}
+		const PendingConversationContext started = gPendingConversation;
 		gPendingConversation.reset();
 		// OK, if pending, remove and now call........
-		InternalInitiateConversation(
+		const BOOLEAN talking = InternalInitiateConversation(
 			destination, source, approach, approachData);
+		if ( gfConversationPending ) return;
+		if ( !talking )
+		{
+			// No panel opened, so nobody was asked about the gift.
+			gPendingConversation = started;
+			ReturnPendingGift();
+			gPendingConversation.reset();
+		}
+		// Whoever took it holds a copy.
+		DeleteObj( &gPendingGift );
 	}
 }
 
@@ -5377,11 +5412,44 @@ void ApplyDedicatedCoopHideoutSurfaceChanges() noexcept
 	AddStructToUnLoadedMapTempFile( gModSettings.iHideoutEntryGrid, gModSettings.usTrapdoorTileDef, gModSettings.ubHideoutSurfaceX, gModSettings.ubHideoutSurfaceY, gModSettings.ubHideoutSurfaceZ );
 }
 
+bool DedicatedCoopHideoutSurfaceUnfinished() noexcept
+{
+	const INT32 entry = gModSettings.iHideoutEntryGrid;
+	const auto& fatima = gMercProfiles[ FATIMA ];
+	EXITGRID way{};
+	// NPC_ACTION_GOTO_HIDEOUT made the exit and sent her down; the crate went only
+	// with the unloaded map.
+	if ( !IsJa2TacticalWorldLoaded() || TileIsOutOfBounds( entry ) ||
+		 gWorldSectorX != gModSettings.ubHideoutSurfaceX || gWorldSectorY != gModSettings.ubHideoutSurfaceY ||
+		 gbWorldSectorZ != gModSettings.ubHideoutSurfaceZ ||
+		 fatima.sSectorX != gModSettings.ubHideoutSectorX || fatima.sSectorY != gModSettings.ubHideoutSectorY ||
+		 fatima.bSectorZ != gModSettings.ubHideoutSectorZ || !GetExitGrid( entry, &way ) ||
+		 way.ubGotoSectorX != gModSettings.ubHideoutSectorX || way.ubGotoSectorY != gModSettings.ubHideoutSectorY ||
+		 way.ubGotoSectorZ != gModSettings.ubHideoutSectorZ ) return false;
+	for ( const LEVELNODE* node = GetMapElement( entry ).pStructHead; node; node = node->pNext )
+		if ( node->usIndex == gModSettings.usCrateTileDef ) return true;
+	return false;
+}
+
 const char* StartDedicatedCoopHideoutScene() noexcept
 {
 	if ( gWorldSectorX != gModSettings.ubHideoutSectorX || gWorldSectorY != gModSettings.ubHideoutSectorY ||
-		 gbWorldSectorZ != gModSettings.ubHideoutSectorZ || gubQuest[ QUEST_DELIVER_LETTER ] != QUESTINPROGRESS ||
+		 gbWorldSectorZ != gModSettings.ubHideoutSectorZ ||
 		 (gTacticalStatus.uiFlags & ENGAGED_IN_CONV) || DedicatedCoopNpcGiftUnderWay() ) return nullptr;
+	if ( gubQuest[ QUEST_DELIVER_LETTER ] == QUESTDONE )
+	{
+		// The letter is read, and the talk broke off before Miguel spoke of the food:
+		// stock goes on with Ira's first record (59), then with his own sixth.
+		if ( !FindSoldierByProfileID( 57, FALSE ) || !EnsureQuoteFileLoaded( 57 ) || !HasNpcSaidQuoteBefore( 57, 3 ) ||
+			 HasNpcSaidQuoteBefore( 57, 6 ) || CheckFact( FACT_CONVO_MIGUEL_2, 0 ) ||
+			 CheckFact( FACT_REBELS_HATE_PLAYER, 0 ) ) return nullptr;
+		if ( CheckFact( FACT_CONVO_IRA, 0 ) ) TriggerNPCRecordImmediately( 57, 6 );
+		else if ( FindSoldierByProfileID( 59, FALSE ) && EnsureQuoteFileLoaded( 59 ) && !HasNpcSaidQuoteBefore( 59, 1 ) )
+			TriggerNPCRecordImmediately( 59, 1 );
+		else return nullptr;
+		return "after the letter";
+	}
+	if ( gubQuest[ QUEST_DELIVER_LETTER ] != QUESTINPROGRESS ) return nullptr;
 	TacticalActor* const fatima = FindSoldierByProfileID( FATIMA, FALSE );
 	if ( !fatima || !FindSoldierByProfileID( 58, FALSE ) || !FindSoldierByProfileID( 57, FALSE ) ||
 		 !EnsureQuoteFileLoaded( 58 ) || !EnsureQuoteFileLoaded( 57 ) ) return nullptr;

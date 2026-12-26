@@ -5948,13 +5948,10 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, Sol
 				pNode->pLevelNode->sRelativeZ = sZPos;
 
 				// ATE: Show misses...( if our team )
-				if ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] )
+				if ( ubAttackerID != NOBODY &&
+					pAttacker->roster().team() == gbPlayerNum )
 				{
-					if ( ubAttackerID != NOBODY &&
-						pAttacker->roster().team() == gbPlayerNum )
-					{
-						LocateGridNo( sGridNo );
-					}
+					LocateMiss( *pAttacker, sGridNo );
 				}
 			}
 
@@ -9082,14 +9079,11 @@ void ShotMiss( SoldierID ubAttackerID, INT32 iBullet )
 		}
 
 		// ATE: Show misses...( if our team )
-		if ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] )
-		{
-			pBullet = GetBulletPtr( iBullet );
+		pBullet = GetBulletPtr( iBullet );
 
-			if ( pAttacker->roster().team() == gbPlayerNum )
-			{
-				LocateGridNo( pBullet->sGridNo );
-			}
+		if ( pBullet != NULL && pAttacker->roster().team() == gbPlayerNum )
+		{
+			LocateMiss( *pAttacker, pBullet->sGridNo );
 		}
 	}
 

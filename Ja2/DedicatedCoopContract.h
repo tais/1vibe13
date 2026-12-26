@@ -22,6 +22,10 @@ enum class DedicatedCoopContractCode : std::uint8_t
 	Failed
 };
 
+class TacticalActor;
+
+// An AIM merc of ours whose contract end lies at or before now.
+bool DedicatedCoopContractEnded(const TacticalActor& merc) noexcept;
 // AIM mercs on the player team whose contract end lies at or before now.
 std::uint8_t CountDedicatedCoopExpiredContracts() noexcept;
 
@@ -30,9 +34,14 @@ std::uint8_t CountDedicatedCoopExpiredContracts() noexcept;
 // without leaving its renewal quotes queued on the headless server.
 DedicatedCoopContractCode ExtendDedicatedCoopContract(TacticalEntityId merc, std::uint8_t length) noexcept;
 
-// Dismiss (fire) one merc: its whole inventory is left in its current sector
-// (on the road: the one the squad left) and the stock StrategicRemoveMerc
-// removes it from the team, with no departure prompt. Only on the strategic map.
-DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId merc) noexcept;
+// Where a leaving merc's inventory goes, stock's two choices: the sector they are in (on
+// the road: the one the squad left), or the airfield, or Omerta while the army holds that.
+enum class DedicatedCoopLeavingGear : std::uint8_t { Here, DropOff };
+
+// Dismiss (fire) one merc: the stock StrategicRemoveMerc removes them from the team, with no
+// departure prompt; the players have answered it (DedicatedCoopMapBoxes). `unasked`: they go
+// of their own will, and the history keeps the reason stock gave. Only on the strategic map.
+DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId merc,
+	DedicatedCoopLeavingGear gear = DedicatedCoopLeavingGear::Here, bool unasked = false) noexcept;
 
 #endif

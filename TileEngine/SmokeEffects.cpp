@@ -464,41 +464,10 @@ INT32 NewSmokeEffect(INT32 sGridNo, UINT16 usItem, INT8 bLevel, SoldierID ubOwne
 	return(iSmokeIndex);
 }
 
-// Add smoke to gridno
-// ( Replacement algorithm uses distance away )
-void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8 bLevel )
+// Everything of a cloud's tile but its two random numbers, by the player's own
+// "animate smoke" setting.
+static void SetSmokeTileParams( ANITILE_PARAMS &AniParams, INT8 bType, INT32 sGridNo, INT8 bLevel, BOOLEAN fDissipating )
 {
-#ifdef JA2BETAVERSION
-	CHAR tmpMPDbgString[512];
-	sprintf(tmpMPDbgString,"AddSmokeEffectToTile ( iSmokeEffectID : %i , bType : %i , sGridNo : %i , bLevel : %i )\n", iSmokeEffectID, bType , sGridNo , bLevel );
-	MPDebugMsg(tmpMPDbgString);
-#endif
-
-	ANITILE_PARAMS	AniParams;
-	ANITILE					*pAniTile;
-	SMOKEEFFECT	 *pSmoke;
-	BOOLEAN		 fDissipating = FALSE;
-
-	pSmoke = &gSmokeEffectData[ iSmokeEffectID ];
-
-	if ( ( pSmoke->ubDuration - pSmoke->bAge ) < 2 )
-	{
-	fDissipating = TRUE;
-	// Remove old one...
-	RemoveSmokeEffectFromTile( sGridNo, bLevel );
-	}
-
-
-	// If smoke effect exists already.... stop
-	// silversurfer: Why? What if we throw another grenade of different type? Set at least the flag for the gas type...
-	if ( gpWorldLevelData[ sGridNo ].ubExtFlags[ bLevel ] & ANY_SMOKE_EFFECT )
-	{
-		// Set world flags
-		gpWorldLevelData[ sGridNo ].ubExtFlags[ bLevel ] |= FromSmokeTypeToWorldFlags( bType );
-		return;
-	}
-
-	// OK,	Create anitile....
 	memset( &AniParams, 0, sizeof( ANITILE_PARAMS ) );
 	AniParams.sGridNo							= sGridNo;
 
@@ -509,18 +478,6 @@ void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8
 	else
 	{
 	AniParams.ubLevelID						= ANI_ONROOF_LEVEL;
-	}
-
-
-	AniParams.sDelay							= (INT16)( 300 + Random( 300 ) );
-
-	if ( !( gGameSettings.fOptions[ TOPTION_ANIMATE_SMOKE ] ) )
-	{
-	AniParams.sStartFrame					= (INT16)0;
-	}
-	else
-	{
-	AniParams.sStartFrame					= (INT16)Random( 5 );
 	}
 
 
@@ -640,6 +597,60 @@ void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8
 			break;
 	}
 
+	// What the cloud is, for the co-op server's list of clouds.
+	AniParams.uiUserData = bType;
+	AniParams.uiUserData3 = fDissipating;
+}
+
+// Add smoke to gridno
+// ( Replacement algorithm uses distance away )
+void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8 bLevel )
+{
+#ifdef JA2BETAVERSION
+	CHAR tmpMPDbgString[512];
+	sprintf(tmpMPDbgString,"AddSmokeEffectToTile ( iSmokeEffectID : %i , bType : %i , sGridNo : %i , bLevel : %i )\n", iSmokeEffectID, bType , sGridNo , bLevel );
+	MPDebugMsg(tmpMPDbgString);
+#endif
+
+	ANITILE_PARAMS	AniParams;
+	ANITILE					*pAniTile;
+	SMOKEEFFECT	 *pSmoke;
+	BOOLEAN		 fDissipating = FALSE;
+
+	pSmoke = &gSmokeEffectData[ iSmokeEffectID ];
+
+	if ( ( pSmoke->ubDuration - pSmoke->bAge ) < 2 )
+	{
+	fDissipating = TRUE;
+	// Remove old one...
+	RemoveSmokeEffectFromTile( sGridNo, bLevel );
+	}
+
+
+	// If smoke effect exists already.... stop
+	// silversurfer: Why? What if we throw another grenade of different type? Set at least the flag for the gas type...
+	if ( gpWorldLevelData[ sGridNo ].ubExtFlags[ bLevel ] & ANY_SMOKE_EFFECT )
+	{
+		// Set world flags
+		gpWorldLevelData[ sGridNo ].ubExtFlags[ bLevel ] |= FromSmokeTypeToWorldFlags( bType );
+		return;
+	}
+
+	// OK,	Create anitile....
+	SetSmokeTileParams( AniParams, bType, sGridNo, bLevel, fDissipating );
+
+	AniParams.sDelay							= (INT16)( 300 + Random( 300 ) );
+
+	if ( !( gGameSettings.fOptions[ TOPTION_ANIMATE_SMOKE ] ) )
+	{
+	AniParams.sStartFrame					= (INT16)0;
+	}
+	else
+	{
+	AniParams.sStartFrame					= (INT16)Random( 5 );
+	}
+
+
 	// Create tile...
 	pAniTile = CreateAnimationTile( &AniParams );
 
@@ -650,6 +661,30 @@ void AddSmokeEffectToTile( INT32 iSmokeEffectID, INT8 bType, INT32 sGridNo, INT8
 
 	// Re-draw..... :(
 	SetRenderFlags(RENDER_FLAG_FULL);
+}
+
+BOOLEAN AddSmokeTileForStaticPresentation( INT8 bType, INT32 sGridNo, INT8 bLevel, BOOLEAN fDissipating )
+{
+	if ( bType <= NO_SMOKE_EFFECT || bType > FIRERETARDANT_SMOKE_EFFECT || TileIsOutOfBounds( sGridNo ) ||
+		!IsWorldPreparedForStaticPresentation() )
+	{
+		return( FALSE );
+	}
+
+	ANITILE_PARAMS	AniParams;
+	SetSmokeTileParams( AniParams, bType, sGridNo, bLevel, fDissipating );
+
+	// Neighbours must not breathe in step, but this is no place for the game's random numbers.
+	AniParams.sDelay = (INT16)( 300 + ( sGridNo * 37 ) % 300 );
+	AniParams.sStartFrame = (INT16)( ( AniParams.uiFlags & ANITILE_PAUSED ) ? 0 : ( sGridNo * 7 ) % 5 );
+
+	if ( CreateAnimationTile( &AniParams ) != NULL )
+	{
+		return( TRUE );
+	}
+	// A picture with fewer frames than stock's.
+	AniParams.sStartFrame = 0;
+	return( CreateAnimationTile( &AniParams ) != NULL );
 }
 
 void RemoveSmokeEffectFromTile( INT32 sGridNo, INT8 bLevel )

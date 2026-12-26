@@ -3295,6 +3295,25 @@ void ToggleActionItemsByFrequency( INT8 bFrequency )
 	}
 }
 
+// Whether something on the tile still goes off under whoever steps there. What a lever
+// switched off does not, nor does a device that only a remote control or a lever works.
+static BOOLEAN StepIsDangerousInGridNo( INT32 sGridNo, INT8 bLevel )
+{
+	for ( UINT32 uiBomb = 0; uiBomb < guiNumWorldBombs; ++uiBomb )
+	{
+		if ( !gWorldBombs[ uiBomb ].fExists )
+			continue;
+		WORLDITEM& item = gWorldItems[ gWorldBombs[ uiBomb ].iItemIndex ];
+		if ( item.sGridNo != sGridNo || item.ubLevel != bLevel || !item.object.exists() ||
+			HasAttachmentOfClass( &item.object, AC_REMOTEDET | AC_DETONATOR ) )
+			continue;
+		if ( ( item.object.fFlags & OBJECT_DISABLED_BOMB ) == 0 && item.object.usItem != SWITCH &&
+			( item.object.usItem != ACTION_ITEM || item.object[0]->data.misc.bDetonatorType == BOMB_PRESSURE ) )
+			return( TRUE );
+	}
+	return( FALSE );
+}
+
 void TogglePressureActionItemsInGridNo( INT32 sGridNo )
 {
 	UINT32	uiWorldBombIndex;
@@ -3320,6 +3339,13 @@ void TogglePressureActionItemsInGridNo( INT32 sGridNo )
 				}
 			}
 		}
+	}
+	// A mine that is off keeps nobody from its tile, so its flag goes too: in the
+	// palace basement it stands in the only doorway.
+	if ( !TileIsOutOfBounds( sGridNo ) && ( GetMapElement( sGridNo ).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT ) &&
+		!StepIsDangerousInGridNo( sGridNo, 0 ) && !StepIsDangerousInGridNo( sGridNo, 1 ) )
+	{
+		RemoveBlueFlag( sGridNo, 0 );
 	}
 }
 
@@ -4366,7 +4392,7 @@ void HandleExplosionQueue( void )
 extern DragSelection	gDragSelection;
 
 // Flugente: show warnings around armed timebombs both in map and inventories
-void HandleExplosionWarningAnimations( )
+void VisitExplosionWarnings( void (*pVisit)( INT32 sGridNo, INT8 sLevel, INT8 sDelay ) )
 {
 	if ( gGameExternalOptions.fTimeBombWarnAnimations )
 	{
@@ -4381,7 +4407,7 @@ void HandleExplosionWarningAnimations( )
 
 				if ( (*pObj)[0]->data.misc.bDetonatorType == BOMB_TIMED && !((*pObj).fFlags & OBJECT_DISABLED_BOMB) && (*pObj)[0]->data.misc.bDelay )
 				{
-					DrawExplosionWarning( gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].sGridNo, gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].ubLevel, (*pObj)[0]->data.misc.bDelay );
+					pVisit( gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].sGridNo, gWorldItems[gWorldBombs[uiWorldBombIndex].iItemIndex].ubLevel, (*pObj)[0]->data.misc.bDelay );
 				}
 			}
 		}
@@ -4406,7 +4432,7 @@ void HandleExplosionWarningAnimations( )
 
 							if ( (*pObj)[0]->data.misc.bDetonatorType == BOMB_TIMED && (*pObj)[0]->data.misc.bDelay )
 							{
-								DrawExplosionWarning( pSoldier->position().gridNo(), pSoldier->position().level(), (*pObj)[0]->data.misc.bDelay );
+								pVisit( pSoldier->position().gridNo(), pSoldier->position().level(), (*pObj)[0]->data.misc.bDelay );
 
 								break;
 							}
@@ -4416,6 +4442,11 @@ void HandleExplosionWarningAnimations( )
 			}
 		}
 	}
+}
+
+void HandleExplosionWarningAnimations( )
+{
+	VisitExplosionWarnings( DrawExplosionWarning );
 
 	PIXEL usBlue = Get16BPPColor(FROMRGB(0, 0, 255));
 	PIXEL usColor;
@@ -6099,13 +6130,13 @@ BOOLEAN HandleAttachedExplosions( SoldierID ubOwner, INT16 sX, INT16 sY, INT16 s
 
 void CheckForBuriedBombsAndRemoveFlags( INT32 sGridNo, INT8 bLevel )
 {
+	// make sure no one thinks there is a bomb here any more!
+	if ( !StepIsDangerousInGridNo( sGridNo, bLevel ) && ( gpWorldLevelData[sGridNo].uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT ) )
+	{
+		RemoveBlueFlag( sGridNo, bLevel );
+	}
 	if ( FindWorldItemForBuriedBombInGridNo(sGridNo, bLevel) == -1 )
 	{
-		// make sure no one thinks there is a bomb here any more!
-		if ( gpWorldLevelData[sGridNo].uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT )
-		{
-			RemoveBlueFlag( sGridNo, bLevel );
-		}
 		gpWorldLevelData[sGridNo].uiFlags &= ~(MAPELEMENT_ENEMY_MINE_PRESENT);
 	}
 }

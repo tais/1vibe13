@@ -6,9 +6,9 @@
 
 class TacticalActor;
 
-// A player-chosen assignment for one merc on the strategic map (no tactical
-// world loaded), executed through the stock setters and their own gates. The
-// wire values are co-op codes, never native assignment numbers.
+// A player-chosen assignment for one merc, executed through the stock setters
+// and their own gates. The wire values are co-op codes, never native
+// assignment numbers.
 enum class DedicatedCoopAssignmentKind : std::uint8_t
 {
 	Squad = 1,        // parameter: squad number (1-based), 0 = any squad
@@ -37,8 +37,10 @@ enum class DedicatedCoopAssignmentCode : std::uint8_t
 	FeeNotAgreed      // militia training in an unpaid sector without the player's yes to its fee
 };
 
+// The strategic map's orders come with no tactical world loaded; `inSector` is
+// stock's menu in a sector that is (DedicatedCoopBattleMenus).
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId merc, std::uint8_t kind,
-	std::uint8_t parameter) noexcept;
+	std::uint8_t parameter, bool inSector = false) noexcept;
 
 // Squad changes co-op leaves out of stock's SquadMenuBtnCallback: a merc
 // leaving the helicopter over a hostile sector (stock starts everyone

@@ -3,8 +3,10 @@
 #include <vfs/Core/vfs_init.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -219,12 +221,98 @@ void RunIsolationFixture(const std::string& campaignName,
 		ReadVirtual("setting.ini") == "campaign-setting",
 		"late package overlays stay below the campaign write profile");
 }
+
+// A library with one file, laid out as stock's own .slf files.
+std::string SlfBytes(const std::string& folder, const std::string& name,
+	const std::string& content)
+{
+	constexpr std::size_t headerBytes = 532;
+	constexpr std::size_t entryBytes = 280;
+	const auto put32 = [](std::string& bytes, std::size_t at,
+		std::uint32_t value)
+	{
+		std::memcpy(&bytes[at], &value, sizeof(value));
+	};
+	std::string header(headerBytes, '\0');
+	header.replace(256, folder.size(), folder);
+	put32(header, 512, 1);
+	std::string entry(entryBytes, '\0');
+	entry.replace(0, name.size(), name);
+	put32(entry, 256, static_cast<std::uint32_t>(headerBytes));
+	put32(entry, 260, static_cast<std::uint32_t>(content.size()));
+	return header + content + entry;
+}
+
+// Mounts one location of a config and reads `file` through it; empty when the
+// VFS does not start.
+std::string ReadThrough(const std::filesystem::path& game,
+	const wchar_t* type, const char* configuredPath, const char* file)
+{
+	vfs::CVirtualFileSystem::shutdownVFS();
+	vfs_init::VfsConfig config;
+	vfs_init::Profile* profile = new vfs_init::Profile();
+	profile->m_name = L"SPELLING";
+	profile->m_root = NativeString(game);
+	vfs_init::Location* location = new vfs_init::Location();
+	location->m_type = type;
+	location->m_path = vfs::Path(configuredPath);
+	profile->addLocation(location, true);
+	config.addProfile(profile, true);
+	try
+	{
+		if (!vfs_init::initVirtualFileSystem(config)) return {};
+	}
+	catch (const std::exception&)
+	{
+		return {};
+	}
+	return getVFS()->fileExists(vfs::Path(file)) ? ReadVirtual(file) : "";
+}
+
+// Stock's config names Data/BigItems.slf, stock's own file is
+// Data/Bigitems.slf. Only a file system that tells the two apart ever noticed.
+void TestConfiguredNamesMayDifferInCase()
+{
+	TemporaryRoot root;
+	const std::filesystem::path game = root.path() / "game";
+	WriteNative(game / "Data" / "Bigitems.slf",
+		SlfBytes("BigItems\\", "gun.sti", "one"));
+	WriteNative(game / "Data" / "Maps" / "A9.dat", "sector");
+	Check(ReadThrough(game, L"LIBRARY", "Data/BigItems.slf",
+			"BigItems/gun.sti") == "one",
+		"a library is found when only the case of its name differs");
+	Check(ReadThrough(game, L"LIBRARY", "DATA/bigitems.SLF",
+			"BigItems/gun.sti") == "one",
+		"and when the case of its folder differs as well");
+	Check(ReadThrough(game, L"DIRECTORY", "data", "Maps/A9.dat") == "sector",
+		"a game folder is found when only the case of its name differs");
+	Check(ReadThrough(game, L"LIBRARY", "Data/Bigitems2.slf",
+			"BigItems/gun.sti").empty(),
+		"another name is still not there");
+
+	const bool caseMatters =
+		!std::filesystem::exists(game / "Data" / "bigitems.slf");
+	if (caseMatters)
+	{
+		WriteNative(game / "Data" / "BigItems.slf",
+			SlfBytes("BigItems\\", "gun.sti", "two"));
+		Check(ReadThrough(game, L"LIBRARY", "Data/BigItems.slf",
+				"BigItems/gun.sti") == "two" &&
+			ReadThrough(game, L"LIBRARY", "Data/Bigitems.slf",
+				"BigItems/gun.sti") == "one",
+			"the exact name always wins");
+		Check(ReadThrough(game, L"LIBRARY", "Data/BIGITEMS.slf",
+				"BigItems/gun.sti").empty(),
+			"between two other spellings nothing is guessed");
+	}
+}
 }
 
 int main()
 {
 	RunIsolationFixture("campaign-one", "campaign-two.txt");
 	RunIsolationFixture("campaign-two", "campaign-one.txt");
+	TestConfiguredNamesMayDifferInCase();
 	std::puts("dedicated campaign VFS profile tests passed");
 	return 0;
 }

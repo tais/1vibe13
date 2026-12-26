@@ -89,6 +89,7 @@
 #include "connect.h"
 #include "fresh_header.h"
 #include "CampaignApplicationPolicy.h"
+#include "BattleEventObserver.h"
 #include "CampaignMercenaryPolicy.h"
 #include "GameContext.h"
 
@@ -625,7 +626,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					if ( pSoldier->animationPlayback().state() == CHARIOTS_OF_FIRE ||
 						pSoldier->animationPlayback().state() == BODYEXPLODING )
 					{
-						SoundStop( pSoldier->pendingAction().primaryData() );
+						StopJA2Sample( pSoldier->pendingAction().primaryData() );
 					}
 
 
@@ -682,6 +683,10 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					usNewGridNo = NewGridNo( pSoldier->position().gridNo(), DirectionInc( pSoldier->position().direction() ) );
 					ConvertGridNoToCenterCellXY( usNewGridNo, &sXPos, &sYPos );
 					LightSpritePosition( pSoldier->renderState().muzzleFlashSprite(), (INT16)(sXPos/CELL_X_SIZE), (INT16)(sYPos/CELL_Y_SIZE));
+					if ( gpBattleEventObserver != NULL )
+					{
+						gpBattleEventObserver->muzzleLit( *pSoldier, usNewGridNo );
+					}
 
 					// Start count
 					pSoldier->renderState().startMuzzleFlashSprite(
@@ -910,7 +915,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 							// OK, Stop burst sound...
 							if ( pSoldier->audio().hasBurstSound() )
 							{
-								SoundStop( pSoldier->audio().burstSoundId() );
+								StopJA2Sample( pSoldier->audio().burstSoundId() );
 								pSoldier->audio().clearBurstSound();
 							}
 
@@ -1002,7 +1007,8 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					}
 
 					// MOVETO CURRENT SPREAD LOCATION
-					if ( pSoldier->fireControl().spreadIndex() )
+					// After the last tile the index is one past the array until the next round starts over.
+					if ( pSoldier->fireControl().spreadIndex() && pSoldier->fireControl().spreadIndex() <= SoldierFireControlComponent::SpreadTargetCapacity )
 					{
 						if ( pSoldier->fireControl().spreadLocations()[ pSoldier->fireControl().spreadIndex() - 1 ] != 0 )
 						{
@@ -1180,6 +1186,10 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 							usNewGridNo = NewGridNo(pSoldier->position().gridNo(), DirectionInc(pSoldier->position().direction()));
 							ConvertGridNoToCenterCellXY(usNewGridNo, &sXPos, &sYPos);
 							LightSpritePosition(pSoldier->renderState().muzzleFlashSprite(), (INT16)(sXPos / CELL_X_SIZE), (INT16)(sYPos / CELL_Y_SIZE));
+							if (gpBattleEventObserver != NULL)
+							{
+								gpBattleEventObserver->muzzleLit(*pSoldier, usNewGridNo);
+							}
 
 							// Start count
 							pSoldier->renderState().startMuzzleFlashSprite(

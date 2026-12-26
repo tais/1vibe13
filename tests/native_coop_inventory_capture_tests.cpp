@@ -2,8 +2,11 @@
 #include "CoopInventoryAuthority.h"
 #include "Ja2/FullEngineCoopClientPresentationInventory.h"
 #include "Weapons.h"
+#include "Cursors.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Handle Items.h"
+#include "Isometric Utils.h"
 #include "Items.h"
 #include "Overhead.h"
 #include "Simulation Commands.h"
@@ -31,6 +34,9 @@ void ShutdownWithErrorBox(const CHAR8* message)
 	std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : "");
 	std::exit(1);
 }
+
+// No header declares it (Rotting Corpses.cpp).
+extern void ReduceAmmoDroppedByNonPlayerSoldiers(TacticalActor* pSoldier, INT32 iInvSlot);
 
 namespace
 {
@@ -70,9 +76,9 @@ void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 // (the weapon mode, then Item[].ubCursor) as far as a co-op action takes it.
 void CheckHandActionCursor()
 {
-	constexpr UINT16 first = MAXITEMS - 20;
-	INVTYPE saved[15];
-	for (UINT16 index = 0; index < 15; ++index) saved[index] = Item[first + index];
+	constexpr UINT16 first = MAXITEMS - 40, used = 28;
+	static INVTYPE saved[used];
+	for (UINT16 index = 0; index < used; ++index) saved[index] = Item[first + index];
 	const auto make = [](UINT16 item, UINT32 itemClass, UINT8 cursor) {
 		Item[item] = INVTYPE{};
 		Item[item].usItemClass = itemClass;
@@ -120,20 +126,104 @@ void CheckHandActionCursor()
 		FullEngineCoopClientHandActionKind(drugKit, WM_NORMAL) == 4,
 		"a medical kit is stock's aid cursor, drug effects or not");
 	CHECK(FullEngineCoopClientHandActionKind(splint, WM_NORMAL) == 0, "a splint is stock's own cursor: none here");
-	CHECK(FullEngineCoopClientHandActionKind(canteen, WM_NORMAL) == 0 &&
-		FullEngineCoopClientHandActionKind(bomb, WM_NORMAL) == 0,
-		"an item applied to others and a bomb have no co-op cursor");
+	CHECK(FullEngineCoopClientHandActionKind(canteen, WM_NORMAL) == 5 &&
+		FullEngineCoopClientHandActionKind(bomb, WM_NORMAL) == 5,
+		"an item applied to others and a bomb are used on a person or a tile");
+	{
+		// Every other item stock has a cursor for (GetActionModeCursor), with
+		// its good and its bad picture.
+		const UINT16 cutters = first + 14, tools = first + 15, remote = first + 16, xray = first + 17, jar = first + 18,
+			can = first + 19, fuel = first + 20, looseSplint = first + 21, bag = first + 22, camera = first + 23,
+			cuffs = first + 24, shovel = first + 25, mine = first + 26, plain = first + 27;
+		make(cutters, IC_MISC, WIRECUTCURS);
+		Item[cutters].usItemFlag2 = ITEM_wirecutters;
+		make(tools, IC_KIT, REPAIRCURS);
+		make(remote, IC_MISC, REMOTECURS);
+		make(xray, IC_MISC, REMOTECURS);
+		Item[xray].usItemFlag2 = ITEM_xray;
+		make(jar, IC_MISC, JARCURS);
+		make(can, IC_MISC, TINCANCURS);
+		make(fuel, IC_MISC, REFUELCURS);
+		make(looseSplint, IC_MISC, INVALIDCURS);
+		Item[looseSplint].usItemFlag = MEDICAL_SPLINT;
+		make(bag, IC_MISC, INVALIDCURS);
+		Item[bag].usItemFlag = EMPTY_BLOOD_BAG;
+		make(camera, IC_MISC, INVALIDCURS);
+		Item[camera].usItemFlag = CAMERA;
+		make(cuffs, IC_MISC, INVALIDCURS);
+		Item[cuffs].usItemFlag = HANDCUFFS;
+		make(shovel, IC_PUNCH, PUNCHCURS);
+		make(mine, IC_BOMB, BOMBCURS);
+		make(plain, IC_MISC, INVALIDCURS);
+		const BOOLEAN prisoners = gGameExternalOptions.fAllowPrisonerSystem;
+		const UINT16 built = gStructureConstruct[0].usCreationItem;
+		gGameExternalOptions.fAllowPrisonerSystem = TRUE;
+		const auto cursors = [](UINT16 item, UINT32 good, UINT32 bad) {
+			return FullEngineCoopClientHandActionKind(item, WM_NORMAL) == 5 &&
+				FullEngineCoopClientHandItemCursor(item, true, false) == good &&
+				FullEngineCoopClientHandItemCursor(item, false, false) == bad;
+		};
+		CHECK(cursors(cutters, CURSOR_GOOD_WIRECUT, CURSOR_BAD_WIRECUT) && cursors(tools, CURSOR_REPAIR, CURSOR_REPAIRRED) &&
+			cursors(remote, CURSOR_REMOTE_GRAY, CURSOR_REMOTE_GRAY) && cursors(jar, CURSOR_JARRED, CURSOR_JAR) &&
+			cursors(can, CURSOR_CAN, CURSOR_CANRED) && cursors(fuel, CURSOR_FUEL_RED, CURSOR_FUEL),
+			"cutters, tools, a detonator, a jar, a can and a gas can have stock's cursors");
+		CHECK(cursors(looseSplint, CURSOR_SPLINT, CURSOR_SPLINT_RED) && cursors(bag, CURSOR_BLOODBAG, CURSOR_BLOODBAG_RED) &&
+			cursors(camera, CURSOR_CAMERA, CURSOR_CAMERA_RED) && cursors(cuffs, CURSOR_HANDCUFF, CURSOR_HANDCUFF_RED) &&
+			cursors(canteen, CURSOR_APPLYITEM, CURSOR_APPLYITEM_RED), "and so has what is used on a person");
+		CHECK(cursors(mine, CURSOR_BOMB_GRAY, CURSOR_BOMB_GRAY) && cursors(bomb, CURSOR_BOMB_GRAY, CURSOR_BOMB_GRAY),
+			"a bomb is planted, and stock's cursor is the same everywhere");
+		CHECK(FullEngineCoopClientHandActionKind(shovel, WM_NORMAL) == 2, "a tool that builds nothing strikes");
+		if (!TileIsOutOfBounds(1))
+		{
+			gStructureConstruct[0].usCreationItem = shovel;
+			CHECK(cursors(shovel, CURSOR_FORTIFICATION, CURSOR_FORTIFICATION_RED), "sandbags and shovels build");
+		}
+		CHECK(FullEngineCoopClientHandActionKind(xray, WM_NORMAL) == 0 &&
+			FullEngineCoopClientHandActionKind(plain, WM_NORMAL) == 0 &&
+			FullEngineCoopClientHandItemCursor(plain, true, false) == CURSOR_NORMAL &&
+			FullEngineCoopClientHandItemCursor(MAXITEMS, true, false) == CURSOR_NORMAL,
+			"an item stock uses on nothing keeps the arrow");
+		gGameExternalOptions.fAllowPrisonerSystem = FALSE;
+		CHECK(FullEngineCoopClientHandActionKind(cuffs, WM_NORMAL) == 0, "no handcuffs without the prisoner rules");
+		gGameExternalOptions.fAllowPrisonerSystem = prisoners;
+		gStructureConstruct[0].usCreationItem = built;
+	}
 	CHECK(FullEngineCoopClientHandActionKind(oddToss, WM_NORMAL) == 0,
 		"a toss cursor on an item the throw command refuses (not a grenade or thrown item) is none");
 	CHECK(FullEngineCoopClientHandActionKind(MAXITEMS, WM_NORMAL) == 0, "no item, no cursor");
 	CHECK(FullEngineCoopClientItemIsGun(rifle) && !FullEngineCoopClientItemIsGun(rocket) &&
 		!FullEngineCoopClientItemIsGun(MAXITEMS), "the unload's gun test is stock's IC_GUN");
-	for (UINT16 index = 0; index < 15; ++index) Item[first + index] = saved[index];
+	for (UINT16 index = 0; index < used; ++index) Item[first + index] = saved[index];
+}
+
+// What the client takes for "this goes onto that" when a player clicks a gun with a
+// magazine on the cursor: the server loads it, or answers why not.
+void CheckMagazineOntoGun()
+{
+	constexpr UINT16 rifle = MAXITEMS - 20, clip = MAXITEMS - 19;
+	const INVTYPE savedRifle = Item[rifle], savedClip = Item[clip];
+	const auto savedWeapon = Weapon[rifle];
+	const auto savedMagazine = Magazine[3];
+	Item[rifle] = INVTYPE{}; Item[rifle].usItemClass = IC_GUN;
+	Item[clip] = INVTYPE{}; Item[clip].usItemClass = IC_AMMO; Item[clip].ubClassIndex = 3;
+	Weapon[rifle].ubCalibre = 7;
+	Magazine[3].ubCalibre = 7; Magazine[3].ubMagType = AMMO_MAGAZINE;
+	CHECK(FullEngineCoopClientItemFitsOnto(clip, rifle), "a magazine goes onto a gun of its calibre");
+	CHECK(!FullEngineCoopClientItemFitsOnto(rifle, clip), "the gun does not go onto the magazine");
+	Magazine[3].ubMagType = AMMO_BOX;
+	CHECK(!FullEngineCoopClientItemFitsOnto(clip, rifle), "a box of ammunition fills magazines, not guns");
+	Magazine[3].ubMagType = AMMO_BULLET; Magazine[3].ubCalibre = 8;
+	CHECK(!FullEngineCoopClientItemFitsOnto(clip, rifle), "another calibre does not fit");
+	Magazine[3].ubCalibre = 7;
+	CHECK(FullEngineCoopClientItemFitsOnto(clip, rifle), "loose rounds of its calibre load the gun too");
+	Item[rifle] = savedRifle; Item[clip] = savedClip;
+	Weapon[rifle] = savedWeapon; Magazine[3] = savedMagazine;
 }
 
 int main()
 {
 	CheckHandActionCursor();
+	CheckMagazineOntoGun();
 	using Status = CoopSession::CoopInventoryStatusKind;
 	using Support = CoopSession::CoopInventorySlotSupport;
 	GameContext& game = GetGameContext();
@@ -276,6 +366,21 @@ int main()
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a launcher with its grenade attached is ordinary");
 		MakeObject(loot, ADRENALINE_BOOSTER, 1, 100);
 		CHECK(CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "an appliable is ordinary");
+		// What a dead enemy leaves of a stack of magazines can be picked up.
+		const auto team = actor.roster().team();
+		Magazine[Item[CLIP38_6].ubClassIndex].ubMagType = AMMO_MAGAZINE;
+		bool fewer = false;
+		for (int fallen = 0; fallen < 40; ++fallen)
+		{
+			MakeObject(loot, CLIP38_6, 5, 6);
+			actor.roster().team() = ENEMY_TEAM;
+			ReduceAmmoDroppedByNonPlayerSoldiers(&actor, BIGPOCK3POS);
+			actor.roster().team() = team;
+			fewer = fewer || loot.ubNumberOfObjects < 5;
+			CHECK(loot.ubNumberOfObjects >= 1 && loot.objectStack.size() == loot.ubNumberOfObjects &&
+				CaptureInventorySwapObjectState(id, BIGPOCK3POS) != 0, "a dead enemy's magazines are as many as they say");
+		}
+		CHECK(fewer, "some of the magazines are lost, as in stock");
 		MakeObject(loot, DEFAULT_VEST, 1, 100);
 		const auto emptyVest = CaptureInventorySwapObjectState(id, BIGPOCK3POS);
 		CHECK(emptyVest != 0, "an empty vest is ordinary");

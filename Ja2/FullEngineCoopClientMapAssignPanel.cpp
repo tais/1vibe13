@@ -10,7 +10,7 @@ namespace
 using Box = FullEngineCoopClientMapAssign::Box;
 
 FullEngineCoopClientMapAssignDrawn Drawn;
-// The three columns of boxes and the OK box.
+// The columns of boxes and the OK box.
 std::array<FullEngineCoopClientMapPopup, FullEngineCoopClientMapAssignColumns> Boxes;
 FullEngineCoopClientMapMessage Message;
 // The campaign's shared decisions (11.25), over the map or the tactical view
@@ -95,7 +95,9 @@ void RenderFullEngineCoopClientMapAssign(const FullEngineCoopClientMapAssignView
 		{
 			const FullEngineCoopClientMapAssignDrawnBox& before = Drawn.boxes[column - 1];
 			x = before.x + before.width;
-			y = before.y + (column == 1 ? before.lineHeight * view->parentLine : 0);
+			// The box of prisoners hangs as far down as the Facility line does in the main box.
+			y = before.y + (column == 1 ? before.lineHeight * view->parentLine :
+				column == 3 ? before.lineHeight * FullEngineCoopClientMapAssign::Facility : 0);
 		}
 		FullEngineCoopClientMapPopupView popup;
 		popup.lines = box->lines.data();

@@ -17,11 +17,12 @@
 // (DetermineBoxPositions). The message is DoMapMessageBox's
 // box with OK, or with YES and NO for the militia fee's question (S2e).
 // Drawn into the frame buffer every frame from the view the Screen builds.
-// The main box's lines, or a squad box listing every squad and Cancel.
-inline constexpr std::size_t FullEngineCoopClientMapAssignMostLines =
-	CoopSession::CoopCampaignSquads + 1 > FullEngineCoopClientMapAssign::LineCount
-		? CoopSession::CoopCampaignSquads + 1 : std::size_t{FullEngineCoopClientMapAssign::LineCount};
-inline constexpr std::size_t FullEngineCoopClientMapAssignColumns = 3;
+// A popup box's most lines, which also hold the main box and a squad box
+// listing every squad and Cancel. The fourth column is the box of prisoners.
+inline constexpr std::size_t FullEngineCoopClientMapAssignMostLines = 64;
+static_assert(CoopSession::CoopCampaignSquads + 1 <= FullEngineCoopClientMapAssignMostLines &&
+	FullEngineCoopClientMapAssign::LineCount <= FullEngineCoopClientMapAssignMostLines, "stock's longest boxes fit");
+inline constexpr std::size_t FullEngineCoopClientMapAssignColumns = 4;
 
 struct FullEngineCoopClientMapAssignBoxView
 {

@@ -8269,6 +8269,8 @@ void HandleTBReloadAll( void )
 		CaptureTacticalBulkReloadMode());
 }
 
+void ReloadWeaponsLikeReloadAll(TacticalActor* const* soldiers, std::size_t soldierCount);
+
 bool ExecuteBulkReloadWeaponsCommand(
 	const BulkReloadWeaponsCommand& command)
 {
@@ -8288,17 +8290,23 @@ bool ExecuteBulkReloadWeaponsCommand(
 		if (canonical.identities[index] != command.soldiers[index])
 			return false;
 	}
-	const auto& soldiers = canonical.actors;
+	ReloadWeaponsLikeReloadAll(canonical.actors.data(), canonical.soldierCount);
+	return true;
+}
 
-	if (command.mode == TacticalBulkReloadMode::PeacefulSector)
+// What Shift+R does, also for a co-op player's own mercs of the squad.
+void ReloadWeaponsLikeReloadAll(TacticalActor* const* soldiers, std::size_t soldierCount)
+{
+	const TacticalBulkReloadMode mode = CaptureTacticalBulkReloadMode();
+	if (mode == TacticalBulkReloadMode::PeacefulSector)
 	{
 		TacticalActor *pTeamSoldier;
 		UINT16		bullets;
-		OBJECTTYPE *pGun, *pAmmo, *pAmmoMags;
+		OBJECTTYPE *pGun = NULL, *pAmmo, *pAmmoMags;
 
 		// Search for soldier
 		for (std::size_t actorIndex = 0;
-			actorIndex < command.soldierCount; ++actorIndex)
+			actorIndex < soldierCount; ++actorIndex)
 		{
 			pTeamSoldier = soldiers[actorIndex];
 			{
@@ -8357,7 +8365,7 @@ bool ExecuteBulkReloadWeaponsCommand(
 
 		//MM: loop thru the soldiers again (lazy copy/paste :p).  could do it all at once, but then there may not be enough ammo from the world items to fill everyone's guns first
 		for (std::size_t actorIndex = 0;
-			actorIndex < command.soldierCount; ++actorIndex)
+			actorIndex < soldierCount; ++actorIndex)
 		{
 			pTeamSoldier = soldiers[actorIndex];
 			{
@@ -8444,7 +8452,8 @@ bool ExecuteBulkReloadWeaponsCommand(
 							}
 						}
 
-						if ( IsWeaponAttached( pGun, IC_GUN ) )
+						// Nobody so far may carry a gun at all.
+						if ( pGun && IsWeaponAttached( pGun, IC_GUN ) )
 						{
 							OBJECTTYPE *pGun2 = FindAttachedWeapon( pGun, IC_GUN );
 
@@ -8500,13 +8509,13 @@ bool ExecuteBulkReloadWeaponsCommand(
 		OBJECTTYPE *pGun, *pAmmo;
 
 		for (std::size_t actorIndex = 0;
-			actorIndex < command.soldierCount; ++actorIndex)
+			actorIndex < soldierCount; ++actorIndex)
 		{
 			pTeamSoldier = soldiers[actorIndex];
 			{
 				if ( (Item[pTeamSoldier->inventory()[HANDPOS].usItem].usItemClass & (IC_GUN | IC_LAUNCHER)) )
 				{
-					if (command.mode == TacticalBulkReloadMode::HostileTurnBased)
+					if (mode == TacticalBulkReloadMode::HostileTurnBased)
 					{
 						// Flugente: check for underbarrel weapons and use that object if necessary
 						pGun = TacticalActorEquipment::usedWeapon(*pTeamSoldier, &(pTeamSoldier->inventory()[HANDPOS]) );
@@ -8564,7 +8573,6 @@ bool ExecuteBulkReloadWeaponsCommand(
 			}
 		}
 	}
-	return true;
 }
 
 void HandleTBShowCover( void )

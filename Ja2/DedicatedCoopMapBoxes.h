@@ -1,0 +1,49 @@
+#ifndef JA2_DEDICATED_COOP_MAP_BOXES_H
+#define JA2_DEDICATED_COOP_MAP_BOXES_H
+
+#include <cstdint>
+
+class TacticalActor;
+namespace CoopSession
+{
+struct CoopBookView;
+struct CoopBookOrder;
+struct CoopBookAnswer;
+class CoopBookPublisher;
+}
+
+// The co-op server's side of the chapter MapBoxes (Multiplayer/CoopMapBoxes.h): stock's
+// boxes on the strategic map, as the players see and answer them. Stock's code calls the
+// hooks below where it would open a box; outside a co-op server they do nothing. Nothing
+// here holds time, a pause lock or a save: an unanswered box is only a page in the book.
+
+// An OK box with stock's words for every player; `x` and `y` name the sector it is about.
+void TellDedicatedCoopMapBox(const wchar_t* text, std::int32_t x = 0, std::int32_t y = 0) noexcept;
+// Somebody talks about this sector: it flashes red on the players' maps.
+void PointDedicatedCoopMapAt(std::int32_t x, std::int32_t y) noexcept;
+// Stock's words for a lost sector, for the campaign's own notice about it.
+void NoteDedicatedCoopSectorLossWords(std::int32_t x, std::int32_t y, const wchar_t* text) noexcept;
+
+// Stock's update box ("Mercs Completed Assignment:"), one merc after the other, then the
+// whole of it. Called while stock still remembers how fast time ran.
+void AddDedicatedCoopUpdateMerc(const TacticalActor& merc) noexcept;
+void ShowDedicatedCoopUpdateBox(std::int32_t reason) noexcept;
+
+// A merc goes home unasked. On the map their owner is asked where the gear goes, and until
+// the answer they stay on the team. False (a sector is loaded, somebody who was only
+// escorted, no co-op server): stock goes on as ever.
+bool AskDedicatedCoopLeavingGear(TacticalActor* merc) noexcept;
+// Stock has made the words and buttons for its box about a leaving merc's gear. True when
+// they were wanted for a page and no box is to open. No drop-off: only OK.
+bool TakeDedicatedCoopLeavingGearWords(const wchar_t* text, const wchar_t* here, const wchar_t* dropOff) noexcept;
+
+// The chapter's pages and orders (Ja2/DedicatedCoopBook.cpp).
+void WriteDedicatedCoopMapBoxes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
+CoopSession::CoopBookAnswer AnswerDedicatedCoopUpdateBox(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+CoopSession::CoopBookAnswer AskDedicatedCoopDismissal(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+CoopSession::CoopBookAnswer AnswerDedicatedCoopLeavingGear(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+
+// A new campaign or another save: nothing told or asked before counts any more.
+void ClearDedicatedCoopMapBoxes() noexcept;
+
+#endif

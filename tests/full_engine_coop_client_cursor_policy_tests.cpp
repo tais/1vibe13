@@ -4,6 +4,8 @@
 #include "Ja2/FullEngineCoopClientItemWalk.h"
 #include "Ja2/FullEngineCoopClientAidWalk.h"
 #include "Ja2/FullEngineCoopClientFirstAidPolicy.h"
+#include "Ja2/FullEngineCoopClientHandItemBox.h"
+#include "Ja2/FullEngineCoopClientHandItemOrder.h"
 #include "Ja2/FullEngineCoopClientTalkPanelPolicy.h"
 
 #include "Utils/CursorStateModel.h"
@@ -48,6 +50,12 @@ int main()
 		strategic.overPlotEnd = true;
 		Check(ChooseFullEngineCoopClientCursor(strategic) == Cursor::MapConfirm,
 			"over the plotted destination it is the checkmark");
+		// Stock's bullseye while the landing zone is moved.
+		FullEngineCoopClientCursorInput landing;
+		landing.mapLanding = true;
+		Check(ChooseFullEngineCoopClientCursor(landing) == Cursor::MapBullseye, "the landing zone is on the cursor");
+		landing.ready = landing.overViewport = true;
+		Check(ChooseFullEngineCoopClientCursor(landing) != Cursor::MapBullseye, "but not over the tactical view");
 		strategic.ready = true;
 		strategic.overViewport = true;
 		Check(ChooseFullEngineCoopClientCursor(strategic) != Cursor::MapFoot &&
@@ -99,6 +107,8 @@ int main()
 	input.lookCursor = true;
 	input.overExitGrid = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Look, "stock's look cursor shows while L is up");
+	input.militiaTile = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::MilitiaTile, "the militia's \"Move to\" waits for its tile");
 	// The Talk button's cursor: over nobody plain, over somebody red, also with
 	// the merc's panel up; over the panel itself the arrow.
 	input = OverTheMap();
@@ -114,6 +124,32 @@ int main()
 	input.inventoryOpen = false;
 	input.edge = FullEngineCoopClientEdge::South;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no exit arrows while the talk cursor is up");
+	// The item in hand: its good and its bad cursor, over the map only, and no
+	// exit arrows meanwhile.
+	input = OverTheMap();
+	input.useTargeting = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HandItemIdle, "the item in hand over nothing to use it on");
+	input.handItemUseful = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HandItem, "and over something");
+	input.edge = FullEngineCoopClientEdge::South;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HandItem, "a map edge does not take it away");
+	input.overViewport = false;
+	input.edge = FullEngineCoopClientEdge::None;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panels stock's arrow");
+	// The hand of the right-button menu: plain over nothing to use, the OK hand over
+	// items and doors; no exit cursors.
+	input = OverTheMap();
+	input.handCursor = true;
+	input.overExitGrid = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Pickup, "the hand cursor over nothing to use");
+	input.handOverItems = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "over items the OK hand");
+	input.handOverItems = false;
+	input.overUsableDoor = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "and over a door");
+	input.edge = FullEngineCoopClientEdge::South;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::PickupCombat, "no exit arrows while the hand is up");
 	// An order without an answer: stock's wait cursor, for clicks do nothing now.
 	input = OverTheMap();
 	input.waiting = true;
@@ -126,7 +162,9 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "but a held item stays on the mouse");
 	input = {};
 	input.waiting = true;
-	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "the map screen has no such order");
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "so does the map while a route is on its way");
+	input.mapPlotting = input.overPlotEnd = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "where a click does nothing either");
 	// 11.16: stock's hand over the items at the merc's feet; the OK hand in
 	// turn-based combat. Stock looks for items before interactive tiles.
 	input = OverTheMap();
@@ -385,6 +423,158 @@ int main()
 		walk.arm(7, TacticalEntityId{}, 6451, 50);
 		Check(!walk.armed(), "no merc, no walk");
 	}
+	// The item in hand: the click, stock's box, the walk there and the click
+	// once more, with the box's answer, once the merc stands still.
+	{
+		using Use = FullEngineCoopClientHandItemOrder;
+		using Step = Use::Step;
+		using Question = HandItemQuestion;
+		const TacticalEntityId merc{3, 9};
+		Use::Order bomb;
+		bomb.grid = 6451;
+		bomb.item = 260;
+		const auto seenAt = [&](std::int32_t grid) {
+			Use::Seen seen;
+			seen.world = 7;
+			seen.selected = merc;
+			seen.mercPresent = true;
+			seen.mercGrid = grid;
+			seen.columns = 160;
+			seen.handItem = 260;
+			seen.settled = true;
+			return seen;
+		};
+		Use use;
+		use.arm(7, merc, 6448, false, bomb, 41);
+		Check(use.armed() && use.command() == 41 && use.question() == Question::None, "a click arms the order");
+		auto seen = seenAt(6448);
+		seen.outstanding = 41;
+		seen.order = Use::Answer::Queued;
+		Check(use.update(seen, 0) == Step::Nothing && use.armed() && !use.walking(), "Queued is not the answer yet");
+		seen.outstanding = 0;
+		seen.order = Use::Answer::Refused;
+		seen.asked = Question::Timer;
+		Check(use.update(seen, 10) == Step::Ask && use.question() == Question::Timer, "the authority's question opens stock's box");
+		Check(use.update(seen, 20) == Step::Nothing && use.question() == Question::Timer, "once, and it stays up");
+		Check(!use.answered(5) && !use.answered(0) && use.answered(3) && use.order().question == Question::Timer &&
+			use.order().answer == 3 && use.order().grid == 6451, "one of its buttons goes with the order");
+		use.arm(7, merc, 6448, false, use.order(), 42);
+		Check(use.armed() && use.question() == Question::None && use.order().answer == 3, "the order with the answer is a new one");
+		Use twice = use;
+		Check(twice.update(seen, 30) == Step::Nothing && !twice.armed(), "the same question again is a refusal, not a circle");
+		seen.asked = Question::None;
+		seen.order = Use::Answer::Applied;
+		Check(use.update(seen, 30) == Step::Nothing && use.walking(), "applied: they are on their way or at work");
+		seen = seenAt(6449);
+		seen.settled = false;
+		Check(use.update(seen, 100) == Step::Nothing && use.update(seen, 1700) == Step::Nothing, "somebody on the way waits");
+		seen = seenAt(6450);
+		Check(use.update(seen, 2000) == Step::Nothing && use.update(seen, 2499) == Step::Nothing &&
+			use.update(seen, 2500) == Step::Send && use.order().answer == 3, "beside the tile, still for a moment: the order again");
+		Use stuck = use;
+		Check(stuck.refused(2500) && stuck.refused(3000) && !stuck.refused(3500) && !stuck.armed(),
+			"three times refused by the core is the end, and the player hears of it");
+		Check(use.refused(2500) && use.update(seen, 2999) == Step::Nothing && use.update(seen, 3000) == Step::Send,
+			"a send the core refused is retried");
+		use.arm(7, merc, 6450, false, use.order(), 43);
+		seen.order = Use::Answer::Applied;
+		(void)use.update(seen, 3010);
+		seen.order = Use::Answer::None;
+		Check(use.update(seen, 3020) == Step::Nothing && use.update(seen, 4519) == Step::Nothing && use.armed() &&
+			use.update(seen, 4520) == Step::Nothing && !use.armed(), "applied without a walk was the work itself: the end");
+		const auto walking = [&] {
+			Use there;
+			there.arm(7, merc, 6448, false, bomb, 50);
+			auto applied = seenAt(6448);
+			applied.order = Use::Answer::Applied;
+			(void)there.update(applied, 5000);
+			return there;
+		};
+		use = walking();
+		seen = seenAt(6440);
+		Check(use.update(seen, 5100) == Step::Nothing && use.update(seen, 15099) == Step::Nothing && use.armed() &&
+			use.update(seen, 15100) == Step::Stopped && !use.armed(), "stopped far from it: no order, and a word after ten seconds");
+		use = walking();
+		seen = seenAt(6449);
+		seen.fighting = true;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "a fight that breaks out on the way ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.handItem = 261;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another item in the hand ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.outstanding = 51;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another order of the player ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.selected = TacticalEntityId{4, 1};
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another selection ends it");
+		use = walking();
+		seen = seenAt(6449);
+		seen.world = 8;
+		Check(use.update(seen, 5100) == Step::Nothing && !use.armed(), "another world ends it");
+		// Never more than three orders for one click.
+		use = walking();
+		unsigned sent = 0;
+		std::uint64_t now = 6000;
+		for (std::int32_t grid = 6449; grid < 6453 && use.armed(); ++grid)
+		{
+			seen = seenAt(grid);
+			(void)use.update(seen, now);
+			if (use.update(seen, now + 500) != Step::Send) break;
+			++sent;
+			use.arm(7, merc, grid, false, use.order(), 60 + sent);
+			seen.order = Use::Answer::Applied;
+			(void)use.update(seen, now + 510);
+			now += 1000;
+		}
+		Check(sent == 2, "the click, the arrival and one short stop more");
+		Check(!use.armed(), "a third stop ends it");
+		use.arm(7, merc, 6448, false, Use::Order{}, 70);
+		Check(!use.armed(), "no tile and no item, no order");
+		use.arm(7, merc, 6448, false, bomb, 0);
+		Check(!use.armed(), "nothing sent, nothing to follow");
+	}
+	// The boxes themselves, where DoMessageBox puts their buttons.
+	{
+		using Question = HandItemQuestion;
+		const auto label = [](Question question, std::size_t button, const wchar_t* text) {
+			const auto made = FullEngineCoopClientHandItemBoxLabel(question, button);
+			std::size_t at = 0;
+			while (text[at] != 0 && made[at] == text[at]) ++at;
+			return text[at] == 0 && made[at] == 0;
+		};
+		Check(label(Question::Timer, 0, L"1") && label(Question::RemoteFrequency, 3, L"4") && label(Question::Timer, 4, L"") &&
+			label(Question::TriggerFrequency, 4, L"A") && label(Question::TriggerFrequency, 7, L"D") &&
+			label(Question::TripwireNetwork, 0, L"1-A") && label(Question::TimerAndDefuse, 15, L"4-D") &&
+			label(Question::CorpseUse, 0, L""), "stock's texts on a bomb's buttons");
+		Check(FullEngineCoopClientHandItemBoxKey(Question::Timer, '3') == 3 &&
+			FullEngineCoopClientHandItemBoxKey(Question::Timer, 'a') == 0 &&
+			FullEngineCoopClientHandItemBoxKey(Question::TriggerFrequency, 'a') == 5 &&
+			FullEngineCoopClientHandItemBoxKey(Question::TriggerFrequency, 'D') == 8 &&
+			FullEngineCoopClientHandItemBoxKey(Question::TripwireNetwork, '1') == 0 &&
+			FullEngineCoopClientHandItemBoxKey(Question::CorpseUse, '1') == 0, "a key answers with the button that carries it");
+		bool apart = true, inside = true;
+		for (const Question question : {Question::CorpseUse, Question::Timer, Question::TriggerFrequency,
+			Question::TripwireNetwork})
+		{
+			const std::int32_t width = 300, height = 60 + FullEngineCoopClientHandItemBoxExtraHeight(question);
+			const std::int32_t wide = question == Question::CorpseUse ? 115 : 31;
+			for (std::size_t one = 0; one < HandItemQuestionButtons(question); ++one)
+			{
+				const auto place = FullEngineCoopClientHandItemBoxButtonPlace(question, one, width, height);
+				inside = inside && place.x >= 0 && place.y >= 0 && place.x + wide <= width && place.y + 18 <= height;
+				for (std::size_t two = 0; two < one; ++two)
+				{
+					const auto other = FullEngineCoopClientHandItemBoxButtonPlace(question, two, width, height);
+					apart = apart && (place.x >= other.x + wide || other.x >= place.x + wide ||
+						place.y >= other.y + 18 || other.y >= place.y + 18);
+				}
+			}
+		}
+		Check(inside && apart, "every button lies in its box and none on another");
+	}
 	// Slice 10: the walk to a patient the medic does not stand beside, then the
 	// aid itself once the medic stands still beside the patient, settled.
 	{
@@ -587,7 +777,8 @@ int main()
 			input.shotPriced = true;
 			input.shotCost = cost;
 			input.shotPoints = points;
-			input.shotChance = chance;
+			input.shotChanceCount = 1;
+			input.shotChances[0] = chance;
 			return input;
 		};
 
@@ -600,6 +791,27 @@ int main()
 		const auto ran = run.compose(move(Cursor::Run, 9, 40), 1000);
 		Check(ran.number && ran.value == 9 && !ran.centred && ran.x == 16 && ran.y == 14,
 			"the run cursor shows its cost on the same point");
+		// Stock's cursor of the moment has its own place for the number.
+		Input placed = move(Cursor::Walk, 16, 40);
+		placed.placed = true;
+		placed.placedCentred = true;
+		const auto centred = walk.compose(placed, 1000);
+		placed.placedCentred = false;
+		placed.placedX = 16;
+		placed.placedY = 9;
+		const auto low = walk.compose(placed, 1000);
+		Check(centred.number && centred.centred && low.number && !low.centred && low.x == 16 && low.y == 9,
+			"the number stands where stock's cursor of the moment has it");
+		// A door, a pile, a talk or a blow: the server's price for it.
+		Input door = move(Cursor::Door, 16, 40);
+		door.movePriced = false;
+		door.pointerPriced = true;
+		door.pointerCost = 21;
+		door.pointerPoints = 20;
+		const auto priced = walk.compose(door, 1000);
+		door.turnBasedCombat = false;
+		Check(priced.number && priced.value == 21 && priced.invalid && !walk.compose(door, 1000).number,
+			"another action shows its own price, in a turn only");
 
 		Decorator realTime;
 		Input realWalk = move(Cursor::Walk, 16, 40);
@@ -670,18 +882,82 @@ int main()
 		optionOff.chanceCursorOption = false;
 		Input burst = shot(20, 40, 63);
 		burst.singleShot = false;
+		burst.shotChanceCount = 0;       // stock's plain burst cursor has no bar
 		const auto offShown = hidden.compose(optionOff, 1000);
 		const auto burstShown = hidden.compose(burst, 1000);
 		const auto back = hidden.compose(shot(20, 40, 63), 1000);
 		Check(!offShown.bar && offShown.number && !burstShown.bar && burstShown.number && back.shown == 47,
-			"no bar with the option off or in burst and autofire; the smoothed value waits meanwhile");
+			"no bar with the option off or without a chance; the smoothed value waits meanwhile");
+
+		// Stock's bars of a burst, one a round, and of full auto, the first and
+		// the last round; each slides by itself.
+		Decorator bars;
+		Input three = shot(20, 40, 63);
+		three.singleShot = false;
+		three.shotChanceCount = 3;
+		three.shotChances = {60, 40, 20};
+		const auto firstBars = bars.compose(three, 1000);
+		const auto secondBars = bars.compose(three, 1000);
+		Check(firstBars.bar && firstBars.barCount == 3 && firstBars.bars[0] == 30 && firstBars.bars[1] == 20 &&
+				firstBars.bars[2] == 10 && firstBars.bars[3] == 0 && firstBars.shown == 30 && firstBars.chance == 60 &&
+				secondBars.bars[0] == 45 && secondBars.bars[1] == 30 && secondBars.bars[2] == 15 && !firstBars.rounds,
+			"a burst has a bar for every round and no count");
+
+		Decorator automatic;
+		Input full = shot(24, 40, 63);
+		full.singleShot = false;
+		full.fullAuto = true;
+		full.shotChanceCount = 2;
+		full.shotChances = {63, 20};
+		full.shotRounds = 11;
+		full.shotLoaded = 28;
+		const auto counted = automatic.compose(full, 1000);
+		full.shotLastStep = true;
+		full.shotChanceCount = 0;
+		const auto lastCount = automatic.compose(full, 1000);
+		full.shotChanceCount = 2;
+		full.shotSpread = true;
+		const auto drawn = automatic.compose(full, 1000);
+		full.shotSpread = false;
+		full.turnBasedCombat = false;
+		const auto calm = automatic.compose(full, 1000);
+		Check(counted.rounds && counted.roundsValue == 11 && !counted.roundsLast && !counted.loaded &&
+				counted.barCount == 2 && lastCount.rounds && lastCount.roundsLast && lastCount.loaded &&
+				lastCount.loadedValue == 28 && !lastCount.bar,
+			"full auto counts its rounds beside two bars, or with the loaded ones below, in orange at the last step");
+		Check(drawn.rounds && !drawn.bar && drawn.number && !calm.rounds && calm.bar,
+			"a spread shows its count and no chance; out of combat stock counts nothing");
+
+		Decorator parts;
+		Input head = shot(20, 40, 63);
+		head.bodyPart = true;
+		const auto single = parts.compose(head, 1000);
+		head.singleShot = false;
+		head.shotChanceCount = 0;
+		const auto plainBurst = parts.compose(head, 1000);
+		head.shotChanceCount = 3;
+		const auto barredBurst = parts.compose(head, 1000);
+		head.shotSpread = true;
+		const auto spreadPart = parts.compose(head, 1000);
+		Input blow = shot(9, 40, 0);
+		blow.cursor = Cursor::Knife;
+		blow.shotChanceCount = 0;
+		blow.bodyPart = true;
+		const auto stab = parts.compose(blow, 1000);
+		blow.turnBasedCombat = false;
+		Check(single.bodyPart && !plainBurst.bodyPart && barredBurst.bodyPart && !spreadPart.bodyPart &&
+				!parts.compose(shot(20, 40, 63), 1000).bodyPart,
+			"the aimed body part is named for a single shot, for more rounds only beside their bars");
+		Check(stab.number && stab.value == 9 && stab.centred && stab.bodyPart && !stab.bar &&
+				!parts.compose(blow, 1000).number,
+			"a blow shows its cost and the body part, and no chance");
 
 		bool othersBare = true;
 		for (std::uint8_t value = 0; value <= static_cast<std::uint8_t>(Cursor::AidActive); ++value)
 		{
 			const auto cursor = static_cast<Cursor>(value);
 			if (cursor == Cursor::Walk || cursor == Cursor::Run || cursor == Cursor::Target ||
-				cursor == Cursor::AidActive) continue;
+				cursor == Cursor::Punch || cursor == Cursor::Knife || cursor == Cursor::AidActive) continue;
 			Decorator other;
 			Input both = shot(20, 40, 63);
 			both.cursor = cursor;
@@ -724,6 +1000,29 @@ int main()
 		Check(!aidHidden.compose(aid(Cursor::Aid, 12, 40), 1000).number &&
 				!aidHidden.compose(aidRealTime, 1000).number && !aidHidden.compose(aidUnpriced, 1000).number,
 			"no number for the cross over nobody, in real time, or without stock's tile beside exactly this patient");
+
+		// The item in hand is priced the same way, only over something to use it on.
+		const auto hand = [](Cursor cursor, std::int16_t cost, std::int16_t points)
+		{
+			Input value;
+			value.cursor = cursor;
+			value.turnBasedCombat = true;
+			value.handPriced = true;
+			value.handCost = cost;
+			value.handPoints = points;
+			return value;
+		};
+		Decorator handShown;
+		const auto cut = handShown.compose(hand(Cursor::HandItem, 14, 40), 1000);
+		const auto dearCut = handShown.compose(hand(Cursor::HandItem, 41, 40), 1000);
+		Input calmCut = hand(Cursor::HandItem, 14, 40);
+		calmCut.turnBasedCombat = false;
+		Input unpricedCut = hand(Cursor::HandItem, 14, 40);
+		unpricedCut.handPriced = false;
+		Check(cut.number && cut.value == 14 && cut.centred && !cut.invalid && !cut.bar && dearCut.invalid &&
+				!handShown.compose(calmCut, 1000).number && !handShown.compose(unpricedCut, 1000).number &&
+				!handShown.compose(hand(Cursor::HandItemIdle, 14, 40), 1000).number,
+			"the item in hand shows its price in the middle, in turn-based combat over something to use it on");
 
 		// Stock's click refusals in stock's order: the authority's answer for
 		// exactly this medic and patient, else what the snapshot shows.

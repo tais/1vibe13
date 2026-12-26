@@ -20,6 +20,7 @@
 #include "worldman.h"
 
 #include <cstddef>
+#include <map>
 
 namespace
 {
@@ -174,6 +175,34 @@ bool TacticalActorWeaponHandling::isValidSecondHandShot(
 			isValidSecondHandBurst(actor)) &&
 		(*secondHand)[0]->data.gun.bGunStatus >= USABLE &&
 		(*secondHand)[0]->data.gun.ubGunShotsLeft > 0;
+}
+
+std::uint8_t TacticalActorWeaponHandling::gunSight(
+	TacticalActor& actor) noexcept
+{
+	OBJECTTYPE* const hand = inventoryObject(actor, HANDPOS);
+	if (!gGameExternalOptions.fScopeModes || !hand ||
+		Item[hand->usItem].usItemClass != IC_GUN)
+		return 0;
+	const INT8 mode = actor.attackSelection().scopeMode();
+	if (mode == USE_ALT_WEAPON_HOLD)
+		return 1;
+	try
+	{
+		std::map<INT8, OBJECTTYPE*> sights;
+		GetScopeLists(&actor, hand, sights);
+		const auto sight = sights.find(mode);
+		if (sight == sights.end() || !sight->second)
+			return 0;
+		const UINT16 item = sight->second->usItem;
+		return IsAttachmentClass(item, AC_SCOPE) ? 2 :
+			IsAttachmentClass(item, AC_IRONSIGHT) ? 3 :
+			IsAttachmentClass(item, AC_SIGHT) ? 4 : 0;
+	}
+	catch (...)
+	{
+		return 0;
+	}
 }
 
 bool TacticalActorWeaponHandling::isValidSecondHandShotForReloading(

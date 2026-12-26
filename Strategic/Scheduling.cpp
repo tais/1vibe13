@@ -82,7 +82,12 @@ bool ScheduleSaveAssociationsMatch(const TacticalScheduleSaveState& state) noexc
 		const TacticalActor* actor = actors.resolve(slot);
 		if (!actor || !actor->roster().active() || !actor->schedule().assigned()) continue;
 		const auto* node = schedules[actor->schedule().id()];
-		if (!node || node->actorSlot != slot ||
+		if (!node) return false;
+		// Stock's PostSchedule leaves some people's schedule unbound (Kingpin's
+		// men while the club is hostile): they keep the number, the plan nobody.
+		// One bound to somebody else is still a fault.
+		if (node->actorSlot == TacticalScheduleSaveNoActor) continue;
+		if (node->actorSlot != slot ||
 			node->actorIncarnation != actor->identity().incarnation()) return false;
 	}
 	const auto& events = GetJa2CampaignEventQueue();

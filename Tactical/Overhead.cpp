@@ -1,5 +1,6 @@
 #include "DedicatedCoopAttack.h"
 #include "DedicatedCoopBattleNotice.h"
+#include "DedicatedCoopAssignments.h"
 #include "TacticalActorLocomotion.h"
 #include "TacticalActorCrowBehavior.h"
 #include "TacticalActorBattleSounds.h"
@@ -180,6 +181,7 @@
 #include "Meanwhile.h"
 #include "Strategic AI.h"
 #include "Map Screen Helicopter.h"
+#include "BattleEventObserver.h"
 #include "End Game.h"
 // anv: for playable Speck
 	#include "mercs.h"
@@ -3430,6 +3432,15 @@ void LocateSoldier( SoldierID usID, BOOLEAN fSetLocator)
     //if (!bCenter && SoldierOnScreen(usID))
     //return;
 
+    // Whoever listens sees for themselves whether this is in view.
+    if ( gpBattleEventObserver != NULL )
+    {
+        if ( const TacticalActor *pLocated = GetJa2SoldierRepository().resolve(usID.i) )
+        {
+            gpBattleEventObserver->cameraToPerson( *pLocated, FALSE );
+        }
+    }
+
     // do we need to move the screen?
     //ATE: Force this baby to locate if told to
     if (!SoldierOnScreen(usID) || fSetLocator == 10 )
@@ -3471,6 +3482,11 @@ void InternalLocateGridNo( INT32 sGridNo, BOOLEAN fForce )
 {
     INT16 sNewCenterWorldX, sNewCenterWorldY;
 
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPlace( sGridNo, FALSE );
+    }
+
     ConvertGridNoToCenterCellXY( sGridNo, &sNewCenterWorldX, &sNewCenterWorldY );
 
     // FIRST CHECK IF WE ARE ON SCREEN
@@ -3485,6 +3501,19 @@ void InternalLocateGridNo( INT32 sGridNo, BOOLEAN fForce )
 void LocateGridNo( INT32 sGridNo )
 {
     InternalLocateGridNo( sGridNo, FALSE );
+}
+
+void LocateMiss( const TacticalActor& shooter, INT32 sGridNo )
+{
+    // Whoever listens asks the setting of the one player whose merc it is.
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToMiss( shooter, sGridNo );
+    }
+    else if ( gGameSettings.fOptions[ TOPTION_SHOW_MISSES ] )
+    {
+        LocateGridNo( sGridNo );
+    }
 }
 
 
@@ -3520,6 +3549,11 @@ void SlideTo(SoldierID usSoldierID, BOOLEAN fSetLocator)
     if (fSetLocator)
         ShowRadioLocator( usSoldierID, SHOW_LOCATOR_NORMAL );
 
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPerson( *soldier, TRUE );
+    }
+
     // FIRST CHECK IF WE ARE ON SCREEN
     if ( GridNoOnScreen( soldier->position().gridNo() ) )
     {
@@ -3539,6 +3573,11 @@ void SlideToLocation( INT32 sDestGridNo )
     if (TileIsOutOfBounds(sDestGridNo))
     {
         return;
+    }
+
+    if ( gpBattleEventObserver != NULL )
+    {
+        gpBattleEventObserver->cameraToPlace( sDestGridNo, TRUE );
     }
 
     // FIRST CHECK IF WE ARE ON SCREEN
@@ -7197,17 +7236,18 @@ extern void DoInterrogation( INT16 sMapX, INT16 sMapY, FLOAT aChanceModifier, IN
 // we cannot simply move all prisoners of a sector. It might be a prison we are already using, so we would move all inmates, not just the new ones
 INT16 gsNumPrisoner[PRISONER_MAX] = {0};
 
-static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
+// The prisoners of a battle go to the prison in this sector, or are questioned on the spot (below 0)
+void SendCapturedEnemies( INT16 sPlace, INT16 sMapX, INT16 sMapY, INT16 sPrisoners[] )
 {
-	if ( DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey() < 0 )
+	if ( sPlace < 0 )
 	{
 		ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, TacticalStr[PRISONER_FIELDINTERROGATION_STR] );
 
-		DoInterrogation( gWorldSectorX, gWorldSectorY, 0.5f, gsNumPrisoner );
+		DoInterrogation( sMapX, sMapY, 0.5f, sPrisoners );
 	}
 	else
 	{
-		UINT8 usSectorID = (UINT8)( DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey() );
+		UINT8 usSectorID = (UINT8)( sPlace );
 
 		// if sector is still not set, then we did not select one - release prisoners
 		if ( usSectorID == 0 )
@@ -7218,7 +7258,7 @@ static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
 		BOOLEAN success = FALSE;
 		INT16 prisonerstobemoved = 0;
 		for ( int i = PRISONER_ADMIN; i < PRISONER_MAX; ++i )
-			prisonerstobemoved += gsNumPrisoner[i];
+			prisonerstobemoved += sPrisoners[i];
 
 		if ( usSectorID > 0 )
 		{
@@ -7228,7 +7268,7 @@ static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
 			{
 				success = TRUE;
 
-				ChangeNumberOfPrisoners( pPrisonSectorInfo, gsNumPrisoner );
+				ChangeNumberOfPrisoners( pPrisonSectorInfo, sPrisoners );
 
 				CHAR16 wString[128];
 				GetSectorIDString( SECTORX( usSectorID ), SECTORY( usSectorID ), 0, wString, TRUE );
@@ -7236,6 +7276,11 @@ static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
 			}
 		}
 	}
+}
+
+static void PrisonerMessageBoxCallBack( UINT8 ubExitValue )
+{
+	SendCapturedEnemies( DropDownTemplate<DROPDOWNNR_MSGBOX_1>::getInstance().GetSelectedEntryKey(), gWorldSectorX, gWorldSectorY, gsNumPrisoner );
 
 	for ( int i = PRISONER_ADMIN; i < PRISONER_MAX; ++i )
 		gsNumPrisoner[i] = 0;
@@ -7415,7 +7460,9 @@ static void RemoveCapturedEnemiesFromSectorInfo( INT16 sMapX, INT16 sMapY, INT8 
 			CHAR16 sString[256];
 			swprintf( sString, TacticalStr[PRISONER_DECIDE_STR], ubNumPrisoners );
 
-			DoMessageBox( MSG_BOX_BASIC_MEDIUM_BUTTONS, sString, GAME_SCREEN, (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_DROPDOWN_1), PrisonerMessageBoxCallBack, NULL );
+			// Co-op server: the players get the box
+			if ( !AskDedicatedCoopPrisonersWhereTo( sString, dropdownvector_1, sNumPrisoner, sMapX, sMapY ) )
+				DoMessageBox( MSG_BOX_BASIC_MEDIUM_BUTTONS, sString, GAME_SCREEN, (MSG_BOX_FLAG_OK | MSG_BOX_FLAG_DROPDOWN_1), PrisonerMessageBoxCallBack, NULL );
 		}
 		// if we control no prison, do a field interrogation
 		else

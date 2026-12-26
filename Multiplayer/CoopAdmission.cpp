@@ -1,4 +1,5 @@
 #include "CoopAdmission.h"
+#include "CoopSha256.h"
 
 #include <algorithm>
 
@@ -21,6 +22,23 @@ bool ValidTransport(const TransportPeer& transport) noexcept
 {
 	return static_cast<bool>(transport) && transport != ja2::mp::AnyConnection;
 }
+}
+
+PeerIdentity PlayerIdentityForKey(const PlayerKey& key) noexcept
+{
+	PeerIdentity identity{};
+	if (IsZero(key)) return identity;
+	static constexpr std::uint8_t domain[] = {
+		'J', 'A', '2', ' ', 'c', 'o', '-', 'o', 'p', ' ',
+		'p', 'l', 'a', 'y', 'e', 'r', ' ', '1'};
+	CoopSha256 hash;
+	hash.update(domain, sizeof domain);
+	hash.update(key.data(), key.size());
+	const std::array<std::uint8_t, 32> digest = hash.finish();
+	std::copy(digest.begin(), digest.begin() + identity.size(), identity.begin());
+	// Zero means nobody; no key is ever expected to end up here.
+	if (IsZero(identity)) identity.back() = 1;
+	return identity;
 }
 
 bool AuthorityConfiguration::complete() const noexcept
@@ -90,22 +108,11 @@ AdmissionRegistryResult AdmissionRegistry::admitWithEffects(
 			result.response = accept(*transportPeer);
 			return result;
 		}
-		if (peerCount_ >= configuration_.maximumPeers)
-			return rejectResult(AdmissionRejectReason::CapacityReached);
-		if (tokenSource_ == nullptr)
-			return rejectResult(AdmissionRejectReason::TokenSourceUnavailable);
-
-		PeerIdentity identity{};
-		ReconnectToken token{};
-		if (!issueUniqueCredential(identity, token))
-			return rejectResult(AdmissionRejectReason::TokenIssuanceFailed);
-		PeerRecord peer;
-		peer.identity = identity;
-		peer.token = token;
-		peer.bound = true;
-		peer.transport = sender;
-		peers_[peerCount_++] = peer;
-		result.response = accept(peers_[peerCount_ - 1]);
+		const PeerRecord* seated = nullptr;
+		const AdmissionRejectReason refused = seat(sender, request.playerKey,
+			nullptr, &result.displacedTransport, seated);
+		if (refused != AdmissionRejectReason::None) return rejectResult(refused);
+		result.response = accept(*seated);
 		return result;
 	}
 
@@ -123,7 +130,19 @@ AdmissionRegistryResult AdmissionRegistry::admitWithEffects(
 		return rejectResult(AdmissionRejectReason::CredentialRetired);
 	}
 	if (!ConstantTimeTokenEqual(peer->token, request.reconnectToken))
-		return rejectResult(AdmissionRejectReason::InvalidReconnectToken);
+	{
+		if (transportPeer != nullptr ||
+			PlayerIdentityForKey(request.playerKey) != peer->identity)
+			return rejectResult(AdmissionRejectReason::InvalidReconnectToken);
+		// The key took the empty seat since, which ended this credential. It
+		// still says who this is, and gets in as it would without a credential.
+		const PeerRecord* seated = nullptr;
+		const AdmissionRejectReason refused = seat(sender, request.playerKey,
+			nullptr, &result.displacedTransport, seated);
+		if (refused != AdmissionRejectReason::None) return rejectResult(refused);
+		result.response = accept(*seated);
+		return result;
+	}
 	if (peer->selfRetirementRequestId != 0)
 		return rejectResult(
 			AdmissionRejectReason::CredentialRetirementPending);
@@ -185,25 +204,58 @@ AdmissionRegistryResult AdmissionRegistry::abandonUnknownCredential(
 	if (findPeer(abandonment.peerIdentity) != nullptr ||
 		findRetiredCredential(abandonment.peerIdentity) != nullptr)
 		return rejectResult(AdmissionRejectReason::InvalidPeerBinding);
-	if (peerCount_ >= configuration_.maximumPeers)
-		return rejectResult(AdmissionRejectReason::CapacityReached);
+	// The key's player keeps their identity here; only the credential is new.
+	const PeerRecord* seated = nullptr;
+	const AdmissionRejectReason refused = seat(sender, abandonment.playerKey,
+		&abandonment, nullptr, seated);
+	if (refused != AdmissionRejectReason::None) return rejectResult(refused);
+	AdmissionRegistryResult result;
+	result.response = accept(*seated);
+	return result;
+}
+
+AdmissionRejectReason AdmissionRegistry::seat(const TransportPeer& sender,
+	const PlayerKey& key, const AdmissionCredentialAbandon* abandoned,
+	TransportPeer* displaced, const PeerRecord*& seated) noexcept
+{
+	const PeerIdentity player = PlayerIdentityForKey(key);
+	PeerRecord* known = nullptr;
+	if (!IsZero(player))
+	{
+		if (findRetiredCredential(player) != nullptr)
+			return AdmissionRejectReason::CredentialRetired;
+		known = findPeer(player);
+	}
+	if (known != nullptr)
+	{
+		if (known->selfRetirementRequestId != 0)
+			return AdmissionRejectReason::CredentialRetirementPending;
+		// A copy of the key takes nobody's place, only that of a connection that
+		// never got as far as confirming its credential.
+		if (known->bound && (known->credentialAcknowledged || displaced == nullptr))
+			return AdmissionRejectReason::PlayerAlreadyConnected;
+	}
+	else if (peerCount_ >= configuration_.maximumPeers)
+		return AdmissionRejectReason::CapacityReached;
 	if (tokenSource_ == nullptr)
-		return rejectResult(AdmissionRejectReason::TokenSourceUnavailable);
+		return AdmissionRejectReason::TokenSourceUnavailable;
 
 	PeerIdentity identity{};
 	ReconnectToken token{};
 	if (!issueUniqueCredential(identity, token,
-		&abandonment.peerIdentity, &abandonment.reconnectToken))
-		return rejectResult(AdmissionRejectReason::TokenIssuanceFailed);
-	PeerRecord peer;
-	peer.identity = identity;
-	peer.token = token;
-	peer.bound = true;
-	peer.transport = sender;
-	peers_[peerCount_++] = peer;
-	AdmissionRegistryResult result;
-	result.response = accept(peers_[peerCount_ - 1]);
-	return result;
+		abandoned != nullptr ? &abandoned->peerIdentity : nullptr,
+		abandoned != nullptr ? &abandoned->reconnectToken : nullptr))
+		return AdmissionRejectReason::TokenIssuanceFailed;
+	if (known != nullptr && known->bound) *displaced = known->transport;
+	// A seat somebody has played on stays, whether or not this is confirmed.
+	if (known == nullptr) known = &peers_[peerCount_++];
+	known->identity = IsZero(player) ? identity : player;
+	known->token = token;
+	known->bound = true;
+	known->bindingAcknowledged = false;
+	known->transport = sender;
+	seated = known;
+	return AdmissionRejectReason::None;
 }
 
 AdmissionRejectReason AdmissionRegistry::acknowledge(

@@ -254,6 +254,25 @@ def next_choice(decisions):
     return ONE_DAY
 
 
+def map_boxes(probe, guard, deadline):
+    """The boxes of the shared book on this client's map (the test client's MAP_BOXES). It answers them
+    by itself: OK, a leaving merc's gear stays where the merc is, time stays stopped."""
+    return query(probe, "MAP_BOXES", "map_boxes", deadline, guard)
+
+
+def dismissed(probe, guard, deadline, actor, earlier, answered):
+    """A dismissal has no receipt of its own: the server asks this player where the gear goes, and with
+    the answer the merc leaves the list. Told as the receipt of the old request."""
+    _, _, _, wait_map = _map()
+    wait_map(probe, guard, deadline, A9, lambda v: v["shown"] and v["team"]["shown"] and actor not in v["team"]["order"],
+             f"merc {actor} gone from the list")
+    boxes = map_boxes(probe, guard, deadline)
+    if boxes["answered"] <= answered or not boxes["last_text"]:
+        raise SmokeFailure(f"merc {actor} left without stock's box about the gear: {boxes}")
+    return {"action": DISMISS_MERC, "decision": packed(actor), "destination": [0, 0], "outcome": APPLIED,
+            "native_detail": 0, "request_id": earlier, "gear_box": boxes["last_text"]}
+
+
 def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
     """Stock's contract menu: a click in the merc's contract column, then the
     choice's line (for Dismiss, then YES in stock's "Are you sure?"); the receipt
@@ -262,6 +281,7 @@ def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
     deadline = time.monotonic() + timeout
     ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["enabled"] and not v["action_pending"])
     earlier = (ui["action_result"] or {}).get("request_id", 0)
+    answered = map_boxes(probe, guard, deadline)["answered"]
     value, row = listed_row(probe, guard, deadline, actor, f"merc {actor} in the list")
     member = member_of(value["team"], actor)
     spot = middle(team.cell(value["team"], team.DEPARTURE_CELL, row))
@@ -310,6 +330,8 @@ def decide(probe, guard, timeout, choice, actor, balance, miss_line=False):
         after = wait_ui(probe, deadline, guard, lambda v: v["ready"])
         if (after["action_result"] or {}).get("request_id", 0) == earlier and not after["action_pending"]:
             raise SmokeFailure("the click below the menu closed it without a contract request (negative control)")
+    elif choice == DISMISS:
+        return dismissed(probe, guard, deadline, actor, earlier, answered), seen
     done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
                    v["action_result"]["request_id"] > earlier)
     receipt = done["action_result"]
@@ -401,7 +423,8 @@ def menu_holds_time(probe, guard, timeout):
 def sleep_click(probes, guard, timeout, actor=None):
     """A click in a merc's sleep column (`actor`, or the first one whose sleep can change) asks the server for stock's SetMercAsleep
     (SetMercAwake for a sleeper) for that merc; an applied answer turns the merc's
-    sleep on both lists, a stock refusal leaves it."""
+    sleep on both lists, a stock refusal leaves it. A merc who is not tired, or too
+    tired, gives stock's box instead of a request."""
     team, middle, mouse_at, wait_map = _map()
     probe = probes[0]
     deadline = time.monotonic() + timeout
@@ -420,11 +443,22 @@ def sleep_click(probes, guard, timeout, actor=None):
                    "the sleep cell's glow under the mouse")
     ui = wait_ui(probe, deadline, guard, lambda v: v["ready"] and v["enabled"] and not v["action_pending"])
     earlier = (ui["action_result"] or {}).get("request_id", 0)
-    click(probe, guard, deadline, *spot, "LEFT")
-    done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"] and v["action_result"] is not None and
-                   v["action_result"]["request_id"] > earlier)
-    receipt = done["action_result"]
+    told = map_boxes(probe, guard, deadline)["answered"]
     code = WAKE if before else REST
+    click(probe, guard, deadline, *spot, "LEFT")
+    while True:
+        done = wait_ui(probe, deadline, guard, lambda v: not v["action_pending"])
+        if (done["action_result"] or {}).get("request_id", 0) > earlier:
+            break
+        boxes = map_boxes(probe, guard, deadline)
+        if boxes["answered"] > told:
+            return {"actor": actor, "was_asleep": before, "code": code, "glow": lit["team"]["drawn_sleep_glow"],
+                    "receipt": {"action": SET_ASSIGNMENT, "decision": packed(actor), "destination": [code, 0],
+                                "outcome": NATIVE_REJECTED, "native_detail": ASSIGNMENT_REFUSED, "box": boxes["last_text"]}}
+        if time.monotonic() > deadline:
+            raise SmokeFailure(f"the sleep click for merc {actor} gave neither a request nor a box")
+        time.sleep(0.05)
+    receipt = done["action_result"]
     if receipt["action"] != SET_ASSIGNMENT or receipt["decision"] != packed(actor) or receipt["destination"][0] != code:
         raise SmokeFailure(f"the sleep click's receipt does not name merc {actor} and code {code}: {receipt}")
     if receipt["outcome"] == APPLIED:
