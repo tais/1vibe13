@@ -65,7 +65,7 @@ inline constexpr std::size_t MaximumCoopSectorLayerPictures = 32;
 inline constexpr std::size_t MaximumCoopSectorItemsPerTile = 3; // stock draws no more
 inline constexpr std::size_t CoopSectorCloudWireSize = 4;
 inline constexpr std::size_t CoopSectorCorpseWireSize = 137;
-inline constexpr std::size_t CoopSectorItemWireSize = 6;
+inline constexpr std::size_t CoopSectorItemWireSize = 7;
 inline constexpr std::uint8_t CoopSectorCloudTypes = 8; // stock's own numbers, from 1
 inline constexpr std::size_t CoopSectorPaletteNameSize = 30;
 inline constexpr std::uint32_t CoopSectorCellUnits = 160; // a tile is 10 cells of 16 parts
@@ -119,6 +119,8 @@ struct CoopSectorItem
 	std::uint16_t item = 0;
 	std::uint8_t height = 0;
 	bool onRoof = false;
+	// How many of them lie in one heap: stock's overhead map says so.
+	std::uint8_t count = 1;
 };
 
 struct CoopSectorPageKey
@@ -249,7 +251,7 @@ inline bool ValidCoopSectorPage(const CoopSectorPage& page) noexcept
 	for (std::size_t i = 0; i < page.items.size(); ++i)
 	{
 		const CoopSectorItem& item = page.items[i];
-		if (!inBlock(item) || !item.item || item.height > INT8_MAX ||
+		if (!inBlock(item) || !item.item || !item.count || item.height > INT8_MAX ||
 			(i && placeAndLevel(item) < placeAndLevel(page.items[i - 1])) ||
 			(i >= MaximumCoopSectorItemsPerTile &&
 				placeAndLevel(page.items[i - MaximumCoopSectorItemsPerTile]) == placeAndLevel(item))) return false;
@@ -315,7 +317,7 @@ inline bool WriteCoopSectorPage(const CoopSectorPage& page, CoopBookWriter& outp
 	for (const CoopSectorItem& item : page.items)
 	{
 		place(item);
-		output.u16(item.item); output.u8(item.height); output.flag(item.onRoof);
+		output.u16(item.item); output.u8(item.height); output.flag(item.onRoof); output.u8(item.count);
 	}
 	return true;
 }
@@ -386,7 +388,7 @@ inline bool ReadCoopSectorPage(CoopSectorPageKey key, const std::vector<std::uin
 			{
 				CoopSectorItem item;
 				if (!place(item)) return false;
-				item.item = input.u16(); item.height = input.u8(); item.onRoof = input.flag();
+				item.item = input.u16(); item.height = input.u8(); item.onRoof = input.flag(); item.count = input.u8();
 				page.items.push_back(item);
 				break;
 			}

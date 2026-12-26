@@ -179,9 +179,11 @@ struct CoopClientKnownItem
 
 // From what the server tells the owner of each merc: the places with loot near
 // that merc, and by name what lies within the merc's reach. Two mercs beside one
-// pile name it once.
+// pile name it once. `seen` is what the whole team sees lying about, as the sector's
+// picture has it: the first few of every pile.
 inline void CollectCoopClientKnownItems(const CoopSession::CoopOwnerInventorySnapshot* const* owners,
-	std::size_t ownerCount, std::uint16_t columns, std::uint16_t rows, std::vector<CoopClientKnownItem>& output)
+	std::size_t ownerCount, std::uint16_t columns, std::uint16_t rows, const std::vector<CoopClientKnownItem>& seen,
+	std::vector<CoopClientKnownItem>& output)
 {
 	output.clear();
 	std::vector<TacticalWorldItemId> named;
@@ -200,6 +202,15 @@ inline void CollectCoopClientKnownItems(const CoopSession::CoopOwnerInventorySna
 			named.push_back(ground.id);
 			output.push_back({grid, level(owner->groundLevel), ground.summary.count, ground.summary.item});
 		}
+	}
+	const std::size_t inReach = output.size();
+	for (const CoopClientKnownItem& item : seen)
+	{
+		// What a merc stands beside is listed whole already.
+		const auto same = [&item](const CoopClientKnownItem& known) noexcept {
+			return known.grid == item.grid && known.level == item.level;
+		};
+		if (std::none_of(output.begin(), output.begin() + static_cast<std::ptrdiff_t>(inReach), same)) output.push_back(item);
 	}
 	for (std::size_t index = 0; index < ownerCount; ++index)
 	{

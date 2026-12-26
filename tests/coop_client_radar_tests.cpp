@@ -137,11 +137,18 @@ void KnownItems()
 	dimitri.nearbyLoot = {Marker(620), Marker(700)};
 	const CoopOwnerInventorySnapshot* const owners[] = {&ira, nullptr, &dimitri};
 	std::vector<CoopClientKnownItem> known{{1, 0, 1, 1}};
-	CollectCoopClientKnownItems(owners, 3, 100, 100, known);
+	CollectCoopClientKnownItems(owners, 3, 100, 100, {}, known);
 	const std::vector<CoopClientKnownItem> expected{
 		{505, 0, 2, 40}, {505, 0, 1, 41}, {505, 1, 0, 0}, {620, 0, 0, 0}, {700, 0, 0, 0}};
 	CHECK(known == expected,
 		"what is in reach has its name once, every other known place one nameless mark, and roof and ground stay apart");
+
+	// What the team sees across the sector has its name, too, but for the pile that is
+	// listed whole; and it takes the nameless mark's place.
+	CollectCoopClientKnownItems(owners, 3, 100, 100, {{505, 0, 9, 40}, {505, 1, 1, 43}, {620, 0, 3, 41}, {9000, 0, 1, 42}}, known);
+	const std::vector<CoopClientKnownItem> withSeen{
+		{505, 0, 2, 40}, {505, 0, 1, 41}, {505, 1, 1, 43}, {620, 0, 3, 41}, {9000, 0, 1, 42}, {700, 0, 0, 0}};
+	CHECK(known == withSeen, "what the team sees is named wherever it lies");
 
 	// Nothing that is not on this map, and nothing that is no item.
 	CoopOwnerInventorySnapshot stray;
@@ -154,9 +161,9 @@ void KnownItems()
 	outside.groundLevel = 0;
 	outside.groundItems = {Ground(3, 40, 1), Ground(4, 0, 1)};
 	const CoopOwnerInventorySnapshot* const strays[] = {&stray, &outside};
-	CollectCoopClientKnownItems(strays, 2, 100, 100, known);
+	CollectCoopClientKnownItems(strays, 2, 100, 100, {}, known);
 	CHECK(known.empty(), "a place off the map or a nameless item in reach is not shown");
-	CollectCoopClientKnownItems(nullptr, 0, 100, 100, known);
+	CollectCoopClientKnownItems(nullptr, 0, 100, 100, {}, known);
 	CHECK(known.empty(), "no merc knows nothing");
 }
 }

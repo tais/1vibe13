@@ -6926,8 +6926,9 @@ require_ordered_fragments(coop_client_radar_source
   "case CoopClientRadarAct::ClearLinesAndQueue: ClearCoopClientMessages(true); break;")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientOverheadMap.cpp" coop_client_overhead_source)
 require_ordered_fragments(coop_client_overhead_source
-  "The client's overhead map must show only the items its own mercs know of, and close by itself"
+  "The client's overhead map must show only the items its team sees or its own mercs know of, and close by itself"
   "owners[count++] = view.inventoryFor(view.assignedActors[index]);"
+  "CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration)"
   "CollectCoopClientKnownItems(owners.data(), count,"
   "SetOverheadMapItemsForStaticPresentation("
   "if (!Current(view) || view.state.worldGeneration != World || Talking() || Picture.interrupted(Fighting(view)))"
