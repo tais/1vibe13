@@ -229,6 +229,10 @@ struct Host
 	std::int32_t boxPressed = -1;
 };
 
+// The shared book, or a test's.
+CoopClientMapInventoryBook Book{&CoopClientBookPage, &CoopClientBookChanges, &CoopClientBookOrderPending,
+	[](std::uint16_t kind, const CoopSession::CoopBookWriter& order) { return SendCoopClientBookOrder(kind, order); }};
+
 Host& Inventory()
 {
 	static Host* const host = new Host;
@@ -511,7 +515,7 @@ bool FromHand(const Host& host, const CoopItemPlace& place) noexcept { return ho
 bool Send(Host& host, std::uint16_t kind, const CoopSession::CoopBookWriter& order, bool hand = false, TacticalEntityId merc = {},
 	TacticalEntityId giver = {})
 {
-	if (!SendCoopClientBookOrder(kind, order)) return false;
+	if (!Book.send(kind, order)) return false;
 	host.sent = {kind, merc, giver, hand};
 	return true;
 }
@@ -741,7 +745,7 @@ void ReadPiles(Host& host)
 	const std::size_t pages = (host.head.places + CoopSession::CoopPoolPlacesPerPage - 1) / CoopSession::CoopPoolPlacesPerPage;
 	for (std::size_t number = 0; number < pages && number < CoopSession::MaximumCoopPoolItemPages; ++number)
 	{
-		const CoopSession::CoopBookPage* const page = CoopClientBookPage(CoopBookChapter::MapInventory,
+		const CoopSession::CoopBookPage* const page = Book.page(CoopBookChapter::MapInventory,
 			static_cast<std::uint8_t>(CoopSession::FirstCoopPoolItemPage + number));
 		std::vector<CoopSession::CoopPoolItem> places;
 		if (!page || !CoopSession::ReadCoopPoolItems(page->bytes, places)) continue;
@@ -770,13 +774,13 @@ void ReadPiles(Host& host)
 void AskForSector(Host& host, const CoopPoolSector& sector)
 {
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
-	if ((host.asked && now - host.asked < OpenAgainMs) || CoopClientBookOrderPending()) return;
+	if ((host.asked && now - host.asked < OpenAgainMs) || Book.pending()) return;
 	if (Send(host, Orders::Open, CoopSession::WriteCoopPoolOpenOrder({sector}))) host.asked = now ? now : 1;
 }
 
 void FollowPool(Host& host)
 {
-	const CoopSession::CoopBookPage* const page = CoopClientBookPage(CoopBookChapter::MapInventory, CoopSession::CoopPoolHeadPage);
+	const CoopSession::CoopBookPage* const page = Book.page(CoopBookChapter::MapInventory, CoopSession::CoopPoolHeadPage);
 	CoopSession::CoopSectorPool head;
 	const bool open = page && !page->bytes.empty() && ReadCoopSectorPool(page->bytes, head);
 	// What the server keeps open for this player is what they look into.
@@ -791,7 +795,7 @@ void FollowPool(Host& host)
 		host.known = false;
 		return;
 	}
-	const std::uint64_t changes = CoopClientBookChanges(CoopBookChapter::MapInventory), now = FullEngineCoopClientMessageClock();
+	const std::uint64_t changes = Book.changes(CoopBookChapter::MapInventory), now = FullEngineCoopClientMessageClock();
 	const bool cools = host.known && host.view.worldSeconds - host.cooledAt >= CoolingSeconds && now - host.cooledMs >= CoolingMs &&
 		(gGameExternalOptions.fWeaponOverheating || UsingFoodSystem());
 	if (!host.known || changes != host.poolChanges || cools)
@@ -802,7 +806,7 @@ void FollowPool(Host& host)
 		ReadPiles(host);
 	}
 	host.known = true;
-	if (host.later && !CoopClientBookOrderPending())
+	if (host.later && !Book.pending())
 	{
 		const auto later = std::exchange(host.later, nullptr);
 		later(host);
@@ -1736,7 +1740,7 @@ void Draw(Host& host)
 	const std::array<std::uint64_t, 6> look{lights ? static_cast<std::uint64_t>(over.what) * 1000 + static_cast<std::uint64_t>(over.which) : 0,
 		host.handChanges, static_cast<std::uint64_t>(iCurrentInventoryPoolPage),
 		Bits(host.pool && _KeyDown(ALT), host.pool && _KeyDown(ALT) && _KeyDown(SHIFT), fWaitingForZoomInput != FALSE, fMapInventoryZoom != FALSE),
-		Bits(host.pool, host.merc, host.known, InKeyRingPopup() != FALSE), CoopClientBookChanges(CoopBookChapter::MercItems)};
+		Bits(host.pool, host.merc, host.known, InKeyRingPopup() != FALSE), Book.changes(CoopBookChapter::MercItems)};
 	if (host.stale || host.listStale || host.view.changed || look != host.look) Paint(host, over);
 	host.look = look;
 	if (host.merc && PutBack(host.mercKept, guiSAVEBUFFER, MercRect())) (void)PutBack(host.mercKept, FRAME_BUFFER, MercRect());
@@ -1793,6 +1797,8 @@ void AttachCoopClientMapInventory(const CoopClientMapInventoryWords& words) noex
 	Inventory().words = words;
 	BindCoopClientMapInventory(&Toggled);
 }
+
+void SetCoopClientMapInventoryBook(const CoopClientMapInventoryBook& book) noexcept { Book = book; }
 
 void FollowCoopClientMapInventory(const CoopClientMapInventoryView& view) noexcept
 {

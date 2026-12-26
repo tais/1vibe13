@@ -92,6 +92,16 @@ bool CoopClientMapInventoryHoldsTime() noexcept;
 // What the server says to an order of this chapter (Ja2/CoopClientBook.cpp).
 bool TakeCoopClientMapInventoryAnswer(const CoopSession::CoopBookAnswer& answer);
 
+// Another book than the shared one (Ja2/CoopClientBook.h), for tests without a server.
+struct CoopClientMapInventoryBook
+{
+	const CoopSession::CoopBookPage* (*page)(CoopSession::CoopBookChapter chapter, std::uint8_t number) = nullptr;
+	std::uint64_t (*changes)(CoopSession::CoopBookChapter chapter) = nullptr;
+	bool (*pending)() = nullptr;
+	bool (*send)(std::uint16_t kind, const CoopSession::CoopBookWriter& order) = nullptr;
+};
+void SetCoopClientMapInventoryBook(const CoopClientMapInventoryBook& book) noexcept;
+
 // What is on the screen, for probes and tests.
 struct CoopClientMapInventoryControls
 {
