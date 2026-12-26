@@ -403,10 +403,12 @@ struct
 	std::uint64_t changes = 0;
 	CoopDisplayPage page;
 	std::vector<CoopDisplayTile> placed;
+	std::int32_t blastTile = -1;
 	std::uint64_t next = 0;
 	bool again = false;
 } display;
 constexpr std::uint64_t AskAgainAfter = 4000;
+constexpr std::int32_t CoopClientBlastReach = 40; // no blast is wider than the screen
 
 void Show(CoopDisplay what, const wchar_t* text = nullptr)
 {
@@ -447,8 +449,10 @@ void ServeDisplayOrder(const CoopClientSkillView& view)
 	if (display.wanted.display == CoopDisplay::Off) display.wanted.merc = {};
 	else if (view.selected.valid()) display.wanted.merc = view.selected;
 	else return;
+	display.wanted.aim = display.wanted.display == CoopDisplay::Shots ? (std::min)(view.aim, MaximumCoopDisplayAim) : std::uint8_t(0);
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
-	const bool same = display.asked.display == display.wanted.display && display.asked.merc == display.wanted.merc;
+	const bool same = display.asked.display == display.wanted.display && display.asked.merc == display.wanted.merc &&
+		display.asked.aim == display.wanted.aim;
 	// A server that started again, or another sector, knows nothing of it any more.
 	const bool lost = display.wanted.display != CoopDisplay::Off && !CoopClientBookPage(CoopBookChapter::Skills, CoopSkillPage::Display) &&
 		now - display.askedAt > AskAgainAfter;
@@ -503,9 +507,31 @@ void Place(std::vector<CoopDisplayTile> tiles)
 	SetRenderFlags(RENDER_FLAG_FULL);
 }
 
+// The blast at the mouse lies over the chances to hit, as in stock.
+void PutBlastOn(std::vector<CoopDisplayTile>& tiles, const CoopClientSkillView& view)
+{
+	const std::int32_t centre = view.blastTile;
+	const std::int32_t reach = static_cast<std::int32_t>((std::min)((std::max)(view.explosion, view.splinters), std::uint32_t(CoopClientBlastReach)));
+	if (TileIsOutOfBounds(centre) || reach <= 0) return;
+	const auto reached = [&](std::int32_t tile) { return BlastReaches(PythSpacesAway(centre, tile), view.explosion, view.splinters); };
+	tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
+		[&](const CoopDisplayTile& tile) { return reached(tile.tile) != BlastReach::None; }), tiles.end());
+	const std::int32_t row = centre / WORLD_COLS, column = centre % WORLD_COLS;
+	for (std::int32_t y = (std::max)(0, row - reach); y <= (std::min)(std::int32_t(WORLD_ROWS) - 1, row + reach); ++y)
+		for (std::int32_t x = (std::max)(0, column - reach); x <= (std::min)(std::int32_t(WORLD_COLS) - 1, column + reach); ++x)
+		{
+			const std::int32_t tile = y * WORLD_COLS + x;
+			const BlastReach here = TileIsOutOfBounds(tile) ? BlastReach::None : reached(tile);
+			if (here != BlastReach::None)
+				tiles.push_back({tile, OverlayColour(here == BlastReach::Explosion ? NO_COVER : MIN_COVER), IsTheRoofVisible(tile) != FALSE});
+		}
+}
+
 void PlaceDisplay(const CoopClientSkillView& view)
 {
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (display.wanted.display == CoopDisplay::Shots && display.blastTile != view.blastTile) display.again = true;
+	display.blastTile = view.blastTile;
 	// The roofs come and go with the mercs under them and with the level in view.
 	if (!display.again && now < display.next) return;
 	display.again = false;
@@ -520,6 +546,7 @@ void PlaceDisplay(const CoopClientSkillView& view)
 		display.page.shown.merc == display.wanted.merc)
 		for (const CoopDisplayTile& tile : display.page.tiles)
 			if (!TileIsOutOfBounds(tile.tile) && (IsTheRoofVisible(tile.tile) != FALSE) == tile.roof) tiles.push_back(tile);
+	if (display.wanted.display == CoopDisplay::Shots) PutBlastOn(tiles, view);
 	Place(std::move(tiles));
 }
 
@@ -652,7 +679,6 @@ std::int32_t ButtonAt(std::int32_t x, std::int32_t y)
 void PressCover(std::int32_t button)
 {
 	CloseBox();
-	if (button == CoverButtonShots) return Tell(L"The chance to hit is not among the co-op displays yet.");
 	if (button == CoverButtonRoles) gDisplayEnemyRoles = !gDisplayEnemyRoles;
 	else if (CoverButtonDisplay(button) != CoopDisplay::Count) Show(CoverButtonPressed(button, display.wanted.display));
 	Line(szTacticalCoverDialogPrintString[button]);
@@ -735,7 +761,7 @@ void DrawBox()
 			text = szTacticalCoverDialogString[i + 1];
 			const CoopDisplay shows = CoverButtonDisplay(i);
 			const bool on = i == CoverButtonRoles ? gDisplayEnemyRoles != FALSE : shows == display.wanted.display;
-			if (i == CoverButtonRoles || i == CoverButtonShots || (shows != CoopDisplay::Off && shows != CoopDisplay::Count))
+			if (i == CoverButtonRoles || (shows != CoopDisplay::Off && shows != CoopDisplay::Count))
 				colour = on ? FONT_MCOLOR_LTGREEN : FONT_LTRED;
 		}
 		else if (box.kind == BoxKind::Turncoat) text = i ? pEpcMenuStrings[4] : szTurncoatText[8];

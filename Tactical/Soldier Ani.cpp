@@ -3200,8 +3200,7 @@ BOOLEAN AdjustToNextAnimationFrame( TacticalActor *pSoldier )
 					TacticalActor* pRobot =
 						GetJa2SoldierRepository().resolve( ubPerson );
 
-					// Somebody who lost the magazine on the way (a halt gives it back) loads nothing.
-					if ( pRobot != nullptr && pSoldier->pendingItem().hasObject() &&
+					if ( pRobot != nullptr &&
 						(pRobot->status().flags() & SOLDIER_ROBOT) )
 					{
 						ReloadGun( pRobot, &(pRobot->inventory()[ HANDPOS ] ), pSoldier->pendingItem().object() );

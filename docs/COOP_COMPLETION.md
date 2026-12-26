@@ -14732,17 +14732,19 @@ says nothing at all, the server does.
 **The displays.** Ctrl+C is stock's box with sixteen buttons; Shift+C, Shift+V, both with Alt for the traps, Del and End work as
 in stock (`KeyMeans`). The
 server sends the coloured tiles of the display each player has switched on: the two views of cover (24 tiles around the merc,
-worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, and the
-building plan. The client puts them on its map. Nobody learns about a mine their merc's detector does not find.
+worked out in slices of three milliseconds), the detector, the trap networks, the tracks for a merc who can read them, the
+building plan, and the chance to hit (stock's "CTH mode") as far as the gun reaches in the direction the merc looks, 60 tiles at
+the most, with the aim the player has chosen. The client puts them on its map, and with the last one also the blast and the
+splinters of the grenade or bomb at the mouse; stock draws them where the throw will really land, the client round the tile the
+mouse is on. Nobody learns about a mine their merc's detector does not find.
 
 **The plan.** Ctrl+Alt+A chooses what is built (stock's box with two lists and the picture), Ctrl+A puts it on the plan under
 the mouse, Ctrl+B marks something to be torn down. The plan is the sector's own, so both players work on the same one.
 
-**The robot and `\`.** A click on the robot with ammunition in the cursor sends the merc over to load it; another part goes
-into the first free place of the robot it is made for. A robot nobody holds the remote for is no longer offered as a merc to
-command. `\` does what stock does with what is just ahead of the merc: it breaks the window with a crowbar in hand, or takes
-hold of what can be dragged. On the way to the robot the magazine is in no pocket; when the walk ends elsewhere it goes back to
-the merc, because nobody could load again and no campaign be saved while they held it (`ServeLoading`).
+**The robot and `\`.** A click on the robot with a part for it in the cursor puts that into the first free place it is made
+for; ammunition for its gun is the order `ReloadRobot` (see the inventory's slice), and this one refuses it. A robot nobody
+holds the remote for is no longer offered as a merc to command. `\` does what stock does with what is just ahead of the merc:
+it breaks the window with a crowbar in hand, or takes hold of what can be dragged.
 
 A fault of stock's found on the way: `AddFortificationPlanNode` was meant to refuse a picture the structure does not have, and
 let every one through.
@@ -14750,10 +14752,10 @@ let every one through.
 Tests: `coop_skills` (every page and order, cut and wrong bytes, the menu's boxes, the lists, the cover menu's buttons, the
 order of Alt+Shift+V, every key); `native_coop_skills` (the server against stock's rules: whose merc, whose turn, a radio
 operator with militia who have mortars next door, a skill used and refused and who says so, a display on and off, the coloured
-tiles, the plan, a part and a magazine for the robot, another sector).
+tiles, the plan, a part for the robot, another sector).
 
 Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
-the "CTH mode" button of the cover menu; the robot's own inventory panel, so nothing can be taken out of it; the small signs on
+the robot's own inventory panel, so nothing can be taken out of it; the small signs on
 a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
 is nothing to rebuild. None of this has been tried on the installed game yet.
 
@@ -14850,16 +14852,19 @@ A single thing is taken at once, without a menu.
 (kind 35, tag 86), into a free place, from where it hangs on the cursor. The order names the object in the stack, the number
 of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
 
-**The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87), for a merc who
-stands beside it. One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
-robot the whole stack and keeps it on the cursor as well; that is not copied. The wrong calibre and a full gun are told.
+**The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87). A merc farther away
+walks beside it first, when the points do for the walk and the loading together: the server answers with an ordinary move to
+stock's tile, the magazine stays in its pocket, and the client sends the order once more when the merc stands there
+(`RobotWalk`). One magazine leaves the stack, and the old one comes back to the merc. Stock's own animation end gives the
+robot the whole stack and keeps it on the cursor as well; that is not copied, and nor is the animation: the merc loads at once.
+The wrong calibre, a full gun and a robot nobody can get to are told.
 
 The owner's inventory record is version 2: for every pocket with a stack or attachments it now has the condition of each
 object and the list of what is attached, in order. New receipt reasons: `NoRoom` (26) and `WrongAmmunition` (27). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
-Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, the walk to
-the robot, and holding the item that a whole-stack swap displaced.
+Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, and holding
+the item that a whole-stack swap displaced.
 
 Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,

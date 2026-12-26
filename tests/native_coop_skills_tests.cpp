@@ -10,6 +10,7 @@
 #include "DisplayCover.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Grid Direction.h"
 #include "Handle Items.h"
 #include "Interface Panels.h"
 #include "Item Types.h"
@@ -294,6 +295,56 @@ int main()
 	CHECK(show({}) == CoopBookOutcome::Applied, "off");
 	pages.write(view);
 	CHECK(pages.pages[CoopSkillPage::Display].empty(), "and the page is gone");
+
+	// The chance to hit: as far as the gun reaches in the direction the merc looks, in
+	// stock's colours. A merc who cannot shoot at all has the same least chance everywhere.
+	Put(ivan.inventory()[HANDPOS], RobotGun);
+	Weapon[RobotGun].usRange = 5 * CELL_X_SIZE;
+	ivan.statistics().marksmanship() = 0;
+	ivan.targeting().level() = 1;
+	ivan.attackSelection().weapon() = PartItem;
+	gGameExternalOptions.fUseNCTH = FALSE;
+	const auto shotAt = [&](INT8 colour) {
+		std::vector<CoopDisplayTile> wanted;
+		for (INT32 row = -6; row <= 6; ++row)
+			for (INT32 column = -6; column <= 6; ++column)
+			{
+				const INT32 tile = Middle() + row * WORLD_COLS + column;
+				if (PythSpacesAway(Middle(), tile) <= 5 && GetDirectionToGridNoFromGridNo(Middle(), tile) == SOUTH)
+					wanted.push_back({tile, OverlayColour(colour), false});
+			}
+		return wanted;
+	};
+	// The server works them out in slices of a few milliseconds.
+	const auto shown = [&](const CoopDisplayOrder& order, const std::vector<CoopDisplayTile>& wanted) {
+		if (show(order) != CoopBookOutcome::Applied) return false;
+		for (int frame = 0; frame < 5000; ++frame)
+		{
+			pages.write(view);
+			if (ReadCoopDisplayPage(pages.pages[CoopSkillPage::Display], tiles) && tiles.shown.display == CoopDisplay::Shots &&
+				tiles.shown.aim == order.aim && tiles.tiles == wanted) return true;
+		}
+		return false;
+	};
+	gGameExternalOptions.ubMinimumCTH = 60;
+	CHECK(shotAt(MED_COVER).size() > 5 && shown({CoopDisplay::Shots, ivanId, 2}, shotAt(MED_COVER)),
+		"three shots in five, only ahead of the merc and no farther than the gun reaches");
+	gGameExternalOptions.ubMinimumCTH = 10;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 3}, shotAt(NO_COVER)), "one in ten has another colour");
+	CHECK(ivan.targeting().level() == 1 && ivan.attackSelection().weapon() == PartItem, "looking changes nothing of the merc's own shot");
+	gGameExternalOptions.ubMinimumCTH = 0;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "a shot that cannot hit has none");
+	gGameExternalOptions.ubMinimumCTH = 60;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 1}, shotAt(MED_COVER)), "the colours are back");
+	ivan.attackSelection().hand() = SECONDHANDPOS;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "a merc who is at their second gun has none");
+	ivan.attackSelection().hand() = HANDPOS;
+	CHECK(shown({CoopDisplay::Shots, ivanId, 1}, shotAt(MED_COVER)), "and back again");
+	ivan.inventory()[HANDPOS].initialize();
+	CHECK(shown({CoopDisplay::Shots, ivanId, 0}, {}), "nor has one with empty hands");
+	ivan.targeting().level() = 0;
+	CHECK(show({}) == CoopBookOutcome::Applied, "off again");
+	pages.write(view);
 
 	// Stock's danger view is green where nobody can stand, its view of the merc leaves it out.
 	std::vector<OVERLAY_TILE> cover{{1, FALSE, INVALID_COVER}, {Middle() + 1, FALSE, INVALID_COVER}};

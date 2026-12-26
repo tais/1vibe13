@@ -38,6 +38,7 @@
 #include "TacticalWorldAdapter.h"
 #include "Weapons.h"
 #include "opplist.h"
+#include "random.h"
 #include "soldier profile type.h"
 #include "worlddef.h"
 #include "worldman.h"
@@ -81,7 +82,7 @@ struct Desk
 	CoopDisplayPage display;
 	bool displayChanged = false;
 	Clock::time_point next{};
-	// The two views of cover take longer than one frame.
+	// The two views of cover and the chances to hit take longer than one frame.
 	std::vector<OVERLAY_TILE> cover;
 	std::size_t covered = 0;
 	bool covering = false;
@@ -89,8 +90,9 @@ struct Desk
 std::map<PeerIdentity, Desk> desks;
 
 // How far around the merc cover is worked out: what a screen shows, and what a frame of
-// the server may spend on it.
-constexpr INT16 CoverRange = 24;
+// the server may spend on it. A shot goes in one direction only, and farther.
+constexpr INT16 CoverRange = 24, ShotRange = 60;
+static_assert(MaximumCoopDisplayAim == TacticalMaximumAimedFirearmAimTime, "a display aims as long as a shot can");
 constexpr auto CoverSlice = std::chrono::milliseconds(3);
 Clock::time_point coverUntil{};
 BOOLEAN CoverGoesOn() { return Clock::now() < coverUntil; }
@@ -414,6 +416,7 @@ COVER_DRAW_MODE StockMode(CoopDisplay display) noexcept
 		case CoopDisplay::NetD: return MINES_DRAW_NET_D;
 		case CoopDisplay::Tracker: return DRAW_MODE_TRACKER_SMELL;
 		case CoopDisplay::Plan: return DRAW_MODE_FORTIFY;
+		case CoopDisplay::Shots: return DRAW_MODE_WEAPONDATA;
 		default: return DRAW_MODE_OFF;
 	}
 }
@@ -459,20 +462,31 @@ void ServeDisplay(const CoopBookView& view, Desk& desk)
 	// The game's settings can switch stock's displays off altogether (DisplayCover).
 	const bool off = gGameExternalOptions.ubCoverDisplayUpdateWait == UINT16(-1);
 	if (off) desk.covering = false;
-	else if (merc && (mode == COVER_DRAW_ENEMY_VIEW || mode == COVER_DRAW_MERC_VIEW))
+	else if (merc && (mode == COVER_DRAW_ENEMY_VIEW || mode == COVER_DRAW_MERC_VIEW || mode == DRAW_MODE_WEAPONDATA))
 	{
+		const bool shots = mode == DRAW_MODE_WEAPONDATA;
 		if (!desk.covering)
 		{
-			CollectCoverTiles(merc, CoverRange, desk.cover);
+			if (shots) CollectShotTiles(merc, ShotRange, desk.cover);
+			else CollectCoverTiles(merc, CoverRange, desk.cover);
 			desk.covered = 0;
 			desk.covering = true;
 		}
 		coverUntil = now + CoverSlice;
-		desk.covered = CalculateCoverOfTiles(merc, mode, desk.cover, desk.covered, &CoverGoesOn);
+		if (shots)
+		{
+			// Looking never moves the campaign's random numbers.
+			const ScopedReconstructionRandom ownRandom;
+			desk.covered = CalculateShotsAtTiles(merc, desk.display.shown.aim, desk.cover, desk.covered, &CoverGoesOn);
+		}
+		else desk.covered = CalculateCoverOfTiles(merc, mode, desk.cover, desk.covered, &CoverGoesOn);
 		if (desk.covered < desk.cover.size()) return;
 		tiles = std::move(desk.cover);
 		desk.cover.clear();
-		DropPlainCover(tiles);
+		if (!shots) DropPlainCover(tiles);
+		else
+			tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
+				[](const OVERLAY_TILE& tile) { return tile.bOverlayType == INVALID_COVER; }), tiles.end());
 	}
 	else if (merc) CollectOverlayTiles(merc, mode, tiles);
 	desk.covering = false;
@@ -579,7 +593,9 @@ CoopBookAnswer ShowDedicatedCoopDisplay(const CoopBookView& view, const CoopBook
 		if (shown.display != CoopDisplay::Off && !view.controls(shown.merc)) return Refused();
 		Desk& desk = DeskOf(view);
 		if (shown.display == CoopDisplay::Off) shown.merc = {};
-		desk.display = {};
+		// More or less aiming alone: the old colours stay until the new ones are here.
+		if (shown.display != CoopDisplay::Shots || desk.display.shown.display != shown.display || desk.display.shown.merc != shown.merc)
+			desk.display = {};
 		desk.display.shown = shown;
 		desk.displayChanged = true;
 		desk.next = {};

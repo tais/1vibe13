@@ -382,10 +382,16 @@ public:
 		std::uint16_t slot, std::uint8_t object, std::uint8_t attachment) noexcept;
 	// Stock's click with ammunition on the item cursor on the robot (Interface
 	// Items.cpp, HandleItemPointerClick): one magazine for its gun. Whether the
-	// merc stands beside it and the calibre fits is the authority's to say.
+	// calibre fits is the authority's to say, and it walks a merc who does not stand
+	// beside the robot there first.
 	bool heldAmmunition(const FullEngineCoopClientControllerView& view) const noexcept;
 	FullEngineCoopClientIntentRequest reloadRobot(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId robot) noexcept;
+	// The same order once more, where that walk ended; nothing when the magazine is no
+	// longer in its pocket as it was, for then it went in at the click after all.
+	FullEngineCoopClientIntentRequest reloadRobotAgain(const FullEngineCoopClientControllerView& view,
+		const CoopSession::ReloadRobotTacticalIntent& order,
+		const CoopSession::CoopInventorySlotSummary& pocket) const noexcept;
 	// Use the object in `slot` on the selected merc itself (the stock portrait
 	// drop: canteen, camouflage, drug, food). A public preflight only: the slot
 	// must hold an ordinary object of the selected owned merc.

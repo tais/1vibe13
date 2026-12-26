@@ -122,6 +122,11 @@ void Orders()
 	CHECK(ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {}), display), "off needs no merc");
 	CHECK(!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::NetA, {}}), display), "the rest does");
 	CHECK(!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Count, Ivan}), display), "a display there is not");
+	CHECK(ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Shots, Ivan, MaximumCoopDisplayAim}), display) &&
+		display.display == CoopDisplay::Shots && display.aim == MaximumCoopDisplayAim, "a shot is shown with the aim the player chose");
+	CHECK(!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Shots, Ivan, MaximumCoopDisplayAim + 1}), display) &&
+		!ReadCoopDisplayOrder(Written<CoopDisplayOrder>(&WriteCoopDisplayOrder, {CoopDisplay::Tracker, Ivan, 1}), display),
+		"but never aimed longer than a shot can be, nor anything else aimed");
 
 	CoopPlanOrder plan{Ivan, 500, 0, true, 3, 9}, planOut;
 	const Bytes planBytes = Written<CoopPlanOrder>(&WriteCoopPlanOrder, plan);
@@ -349,7 +354,14 @@ void Displays()
 	CHECK(KeyMeans('\\', false, false) == KeyAct::Ahead && KeyMeans('x', false, false) == KeyAct::None, "and the one for what is ahead");
 	CHECK(CoverButtonPressed(5, CoopDisplay::Off) == CoopDisplay::Plan && CoverButtonPressed(5, CoopDisplay::Plan) == CoopDisplay::Off,
 		"the plan's button is a switch");
+	CHECK(CoverButtonPressed(7, CoopDisplay::MercView) == CoopDisplay::Shots && CoverButtonPressed(7, CoopDisplay::Shots) == CoopDisplay::Off,
+		"and so is the one for the chance to hit");
 	CHECK(CoverButtonPressed(1, CoopDisplay::EnemyView) == CoopDisplay::EnemyView, "the danger zones' is not");
+	CHECK(BlastReaches(0, 2, 5) == BlastReach::Explosion && BlastReaches(2, 2, 5) == BlastReach::Explosion &&
+		BlastReaches(3, 2, 5) == BlastReach::Splinters && BlastReaches(5, 2, 5) == BlastReach::Splinters &&
+		BlastReaches(6, 2, 5) == BlastReach::None, "the blast first, its splinters beyond it, then nothing");
+	CHECK(BlastReaches(0, 0, 0) == BlastReach::None && BlastReaches(0, 0, 3) == BlastReach::Splinters && BlastReaches(-1, 2, 5) == BlastReach::None,
+		"and nothing from what does not explode");
 	CHECK(CoverButtonPressed(3, CoopDisplay::NetA) == CoopDisplay::Count && CoverButtonPressed(16, CoopDisplay::Off) == CoopDisplay::Count &&
 		CoverButtonPressed(-1, CoopDisplay::Off) == CoopDisplay::Count, "an empty button shows nothing");
 }

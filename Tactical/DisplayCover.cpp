@@ -31,6 +31,7 @@
 #include "Tactical/Grid Direction.h"
 #include "TacticalActorSkills.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 
@@ -1965,6 +1966,68 @@ size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, s
 			CalculateCoverFromEnemySoldier( opponents[j], tile.sGridNo, tile.fRoof, tile.bOverlayType, pSoldier,
 				TacticalActorConditions::isCowering( *opponents[j] ), GetPercentTunnelVision( opponents[j] ), bStealth, bLBESight );
 	}
+	return i;
+}
+
+// The chance to hit is worked out for the weapon in the hand that shoots: not while a merc
+// with two guns is at their second one.
+static BOOLEAN ShowsShots( TacticalActor* pSoldier )
+{
+	return pSoldier->attackSelection().hand() == HANDPOS && WeaponInHand( pSoldier ) &&
+		(Item[pSoldier->inventory()[HANDPOS].usItem].usItemClass & IC_WEAPON);
+}
+
+void CollectShotTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles )
+{
+	// as in CalculateWeapondata
+	tiles.clear();
+	OBJECTTYPE* const pHand = &pSoldier->inventory()[HANDPOS];
+	if ( !ShowsShots( pSoldier ) )
+		return;
+	OBJECTTYPE* pUsed = TacticalActorEquipment::usedWeapon( *pSoldier, pHand );
+	const auto mode = pSoldier->attackSelection().weaponMode();
+	if ( mode == WM_ATTACHED_GL || mode == WM_ATTACHED_GL_BURST || mode == WM_ATTACHED_GL_AUTO )
+	{
+		if ( OBJECTTYPE* const pLauncher = FindAttachment_GrenadeLauncher( pHand ) )
+			pUsed = pLauncher;
+	}
+	if ( !pUsed )
+		return;
+
+	const INT32 sFrom = pSoldier->position().gridNo();
+	CollectCoverTiles( pSoldier, min( sRange, (INT16)(GunRange( pUsed, pSoldier ) / CELL_X_SIZE) ), tiles );
+	tiles.erase( std::remove_if( tiles.begin(), tiles.end(), [&]( const OVERLAY_TILE& tile ) {
+		return GetDirectionToGridNoFromGridNo( sFrom, tile.sGridNo ) != pSoldier->position().direction();
+	} ), tiles.end() );
+}
+
+size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() )
+{
+	// the weapon was put away while this went on
+	OBJECTTYPE* const pUsed = ShowsShots( pSoldier ) ? TacticalActorEquipment::usedWeapon( *pSoldier, &pSoldier->inventory()[HANDPOS] ) : NULL;
+	if ( !pUsed )
+	{
+		tiles.clear();
+		return 0;
+	}
+
+	const INT8 bLevel = pSoldier->targeting().level();
+	const UINT16 usWeapon = pSoldier->attackSelection().weapon();
+	pSoldier->attackSelection().weapon() = pUsed->usItem;
+	size_t i = uiFirst;
+	for ( ; i < tiles.size() && fGoOn(); ++i )
+	{
+		OVERLAY_TILE& tile = tiles[i];
+		tile.bOverlayType = INVALID_COVER;
+		if ( !CanStandForOverlay( pSoldier, tile.sGridNo, tile.fRoof ) )
+			continue;
+		pSoldier->targeting().level() = (INT8)tile.fRoof;
+		const UINT32 uiHitChance = CalcChanceToHitGun( pSoldier, tile.sGridNo, sAimTime, pSoldier->attackSelection().shotLocation() );
+		tile.bOverlayType = uiHitChance > 75 ? MAX_COVER : uiHitChance > 50 ? MED_COVER : uiHitChance > 25 ? MIN_COVER :
+			uiHitChance > 0 ? NO_COVER : INVALID_COVER;
+	}
+	pSoldier->targeting().level() = bLevel;
+	pSoldier->attackSelection().weapon() = usWeapon;
 	return i;
 }
 

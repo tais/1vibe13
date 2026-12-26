@@ -412,21 +412,34 @@ constexpr CoopSession::CoopDisplay NextTrapDisplay(CoopSession::CoopDisplay show
 
 // The sixteen buttons of stock's cover menu, from 0 (TacticalCoverMessageBoxCallBack).
 inline constexpr std::size_t CoverButtons = 16;
-inline constexpr int CoverButtonRoles = 4, CoverButtonShots = 7;
+inline constexpr int CoverButtonRoles = 4;
 constexpr CoopSession::CoopDisplay CoverButtonDisplay(int button) noexcept
 {
 	using CoopSession::CoopDisplay;
 	constexpr CoopDisplay Displays[CoverButtons] = {CoopDisplay::Off, CoopDisplay::EnemyView, CoopDisplay::MercView, CoopDisplay::Count,
-		CoopDisplay::Count, CoopDisplay::Plan, CoopDisplay::Tracker, CoopDisplay::Count, CoopDisplay::Network, CoopDisplay::Colouring,
+		CoopDisplay::Count, CoopDisplay::Plan, CoopDisplay::Tracker, CoopDisplay::Shots, CoopDisplay::Network, CoopDisplay::Colouring,
 		CoopDisplay::Detector, CoopDisplay::Count, CoopDisplay::NetA, CoopDisplay::NetB, CoopDisplay::NetC, CoopDisplay::NetD};
 	return button >= 0 && button < static_cast<int>(CoverButtons) ? Displays[button] : CoopDisplay::Count;
 }
-// What a click on it shows: the plan and the tracker go off with their own button again.
+// What a click on it shows: the plan, the tracker and the chance to hit go off with their
+// own button again.
 constexpr CoopSession::CoopDisplay CoverButtonPressed(int button, CoopSession::CoopDisplay shown) noexcept
 {
 	using CoopSession::CoopDisplay;
 	const CoopDisplay display = CoverButtonDisplay(button);
-	return (display == CoopDisplay::Plan || display == CoopDisplay::Tracker) && shown == display ? CoopDisplay::Off : display;
+	return (display == CoopDisplay::Plan || display == CoopDisplay::Tracker || display == CoopDisplay::Shots) && shown == display
+		? CoopDisplay::Off : display;
+}
+
+// What stock's chance display also colours while a throw or a bomb's place is chosen
+// (CalculateWeapondata): where the blast reaches, and beyond it where its splinters do.
+enum class BlastReach : std::uint8_t { None, Explosion, Splinters };
+constexpr BlastReach BlastReaches(std::int32_t away, std::uint32_t explosion, std::uint32_t splinters) noexcept
+{
+	if (away < 0) return BlastReach::None;
+	const std::uint32_t distance = static_cast<std::uint32_t>(away);
+	return explosion > 0 && distance <= explosion ? BlastReach::Explosion :
+		splinters > 0 && distance <= splinters ? BlastReach::Splinters : BlastReach::None;
 }
 }
 

@@ -4014,6 +4014,66 @@ void RefreshMineWalk(const FullEngineCoopClientPresentationView& presentation,
 	MineWalk.sent(true, now);
 }
 
+// Stock's click with ammunition on the robot from afar: the authority walks the
+// merc beside it, and the click goes again there, once, with the magazine out of the
+// same pocket.
+FullEngineCoopClientItemWalk RobotWalk;
+struct RobotLoad
+{
+	CoopSession::ReloadRobotTacticalIntent order{};
+	CoopSession::CoopInventorySlotSummary pocket{};
+};
+RobotLoad RobotLoading;
+
+void LoadRobot(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view, TacticalEntityId robot) noexcept
+{
+	const TacticalEntityId loader = Controller.selectedActor();
+	const TacticalActorSnapshot* const target = view.snapshot != nullptr ? view.snapshot->find(robot) : nullptr;
+	const auto* const inventory = view.inventoryFor(loader);
+	RobotLoad load;
+	if (inventory != nullptr && Controller.inventorySourceSlot() < inventory->slots.size())
+		load.pocket = inventory->slots[Controller.inventorySourceSlot()];
+	const FullEngineCoopClientIntentRequest order = Controller.reloadRobot(view, robot);
+	if (const auto* const reload = std::get_if<CoopSession::ReloadRobotTacticalIntent>(&order.payload))
+		load.order = *reload;
+	const bool beside = Controller.firstAidAdjacent(view, robot);
+	if (!Submit(order, view) || beside || target == nullptr) return;
+	RobotLoading = load;
+	RobotWalk.arm(presentation.state.worldGeneration, loader, target->grid, view.outstandingCommandId);
+}
+
+void RefreshRobotWalk(const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
+{
+	if (!RobotWalk.armed()) return;
+	using Answer = FullEngineCoopClientItemWalk::Answer;
+	using Status = CoopSession::CoopTacticalIntentReceiptStatus;
+	FullEngineCoopClientItemWalk::Seen seen;
+	seen.world = presentation.state.worldGeneration;
+	seen.selected = Controller.selectedActor();
+	seen.outstanding = view.outstandingCommandId;
+	if (!RobotWalk.walking() && presentation.hasLastReceipt &&
+		presentation.lastReceipt.commandId == RobotWalk.command())
+	{
+		const Status status = presentation.lastReceipt.status;
+		seen.move = status == Status::Queued ? Answer::Queued
+			: status == Status::Applied ? Answer::Applied : Answer::Refused;
+	}
+	const TacticalActorSnapshot* const merc =
+		presentation.snapshot != nullptr ? presentation.snapshot->find(seen.selected) : nullptr;
+	seen.mercPresent = merc != nullptr && merc->active && merc->inSector && merc->life > 0;
+	seen.mercGrid = merc != nullptr ? merc->grid : -1;
+	// Stock's tiles for first aid beside a person are those beside the robot too.
+	seen.goalReached = seen.mercPresent && Controller.firstAidAdjacent(view, RobotLoading.order.target) &&
+		Controller.mercSettled(view);
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (!RobotWalk.update(seen, now)) return;
+	const bool sent = SubmitOnArrival(Controller.reloadRobotAgain(view, RobotLoading.order, RobotLoading.pocket), view);
+	RobotWalk.sent(sent, now);
+	if (!sent && !RobotWalk.armed()) (void)SayWhyNoOrder(view);
+}
+
 // Once the merc who walked has stood still on the pool for a moment, stock's
 // hand click there picks the top item up (11.16), once.
 void RefreshItemWalk(const FullEngineCoopClientPresentationView& presentation,
@@ -4559,6 +4619,32 @@ void AttachSquadOrders() noexcept
 }
 
 // What the skills menu and the displays need to know of this screen (CoopClientSkills.h).
+// The grenade or bomb the mouse is about to place, for stock's display of the chance to
+// hit (CalculateWeapondata): the one in the merc's hand, or the one in their launcher.
+std::uint16_t ExplosiveAtMouse(const FullEngineCoopClientControllerView& view, const TacticalActorSnapshot& merc) noexcept
+{
+	const std::uint16_t hand = merc.loadout.primaryHand.item;
+	if (hand == 0 || hand >= gMAXITEMS_READ) return 0;
+	const auto cursor = Controller.actionCursor();
+	const auto mode = static_cast<WeaponMode>(merc.weaponMode);
+	const bool attached = mode == WM_ATTACHED_GL || mode == WM_ATTACHED_GL_BURST || mode == WM_ATTACHED_GL_AUTO;
+	if (cursor == ActionCursor::Use || (cursor == ActionCursor::Throw && (Item[hand].usItemClass & IC_LAUNCHER) == 0))
+		return (Item[hand].usItemClass & IC_EXPLOSV) != 0 ? hand : 0;
+	if (cursor != ActionCursor::Throw && !(cursor == ActionCursor::Fire && attached)) return 0;
+	const auto* const owner = view.inventoryFor(merc.id);
+	if (owner == nullptr) return 0;
+	const auto inHand = [&](auto&& wanted) noexcept -> std::uint16_t {
+		for (const auto& one : owner->attachments)
+			if (one.slot == HANDPOS && one.object == 0 && one.item < gMAXITEMS_READ && wanted(one.item)) return one.item;
+		return 0;
+	};
+	const std::uint16_t launcher = attached
+		? inHand([](std::uint16_t item) noexcept { return (Item[item].usItemClass & IC_LAUNCHER) != 0; }) : hand;
+	return launcher == 0 ? 0 : inHand([launcher](std::uint16_t item) noexcept {
+		return (Item[item].usItemClass & IC_EXPLOSV) != 0 && ValidLaunchable(item, launcher) != FALSE;
+	});
+}
+
 CoopClientSkillView SkillView(const FullEngineCoopClientPresentationView& presentation,
 	const FullEngineCoopClientControllerView& view) noexcept
 {
@@ -4570,6 +4656,15 @@ CoopClientSkillView SkillView(const FullEngineCoopClientPresentationView& presen
 	skill.keys = skill.snapshot != nullptr && !Controller.inventoryOpen() && !Controller.enteringDestination() &&
 		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !TacticalBoxShown() && !AutoBandageRunning() &&
 		!CoopClientOverheadMapOpen() && !CoopClientMilitiaMenuUp() && !CoopClientMilitiaPicksTile() && !BattleMenuOpen();
+	if (Controller.targetingAttack() && !Controller.meleeTargeting()) skill.aim = Controller.attackAimTime();
+	const TacticalActorSnapshot* const merc = skill.snapshot != nullptr ? skill.snapshot->find(skill.selected) : nullptr;
+	if (const std::uint16_t explosive = merc != nullptr ? ExplosiveAtMouse(view, *merc) : 0; explosive != 0)
+	{
+		const EXPLOSIVETYPE& blast = Explosive[Item[explosive].ubClassIndex];
+		skill.blastTile = GridUnderMouse();
+		skill.explosion = blast.ubRadius;
+		skill.splinters = blast.ubFragRange / 10; // ten to a tile
+	}
 	return skill;
 }
 
@@ -4909,8 +5004,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					const bool teammate = under != nullptr && Controller.passTarget(view, hovered);
 					const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);
 					FullEngineCoopClientPresentationClick click;
-					if (robot)
-						(void)Submit(Controller.reloadRobot(view, hovered), view);
+					if (robot) LoadRobot(presentation, view, hovered);
 					// Anything else is built in; it leaves the cursor when the server says
 					// that it left the pocket.
 					else if (GiveRobotHeldItem(presentation, view, hovered)) {}
@@ -10224,6 +10318,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	AnnounceIdleInterrupt(ControllerView(presentation));
 	RefreshItemWalk(presentation, view);
 	RefreshMineWalk(presentation, view);
+	RefreshRobotWalk(presentation, view);
 	RefreshAidWalk(presentation, view);
 	RefreshHandItemOrder(presentation, view);
 	RefreshExitWalk(presentation);
