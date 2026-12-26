@@ -91,6 +91,11 @@ public:
 	bool openCampaignAfterBootstrap(GameContext& context) noexcept;
 	bool requestCampaignEntry() noexcept;
 	void pumpAfterCommittedFrame(GameContext& context) noexcept;
+	// After it, in the same frame: the saves the players ask for, and loading an older
+	// one. That ends the frame loop; startsAgainFromOlderSave() then says that this
+	// server is to be started again and resumes the older game.
+	void serveSavedGames(GameContext& context) noexcept;
+	bool startsAgainFromOlderSave() const noexcept;
 	// Internal committed-frame actions. The caller validates the shared player's
 	// explicit decision separately; time leadership grants no entry right.
 	DedicatedCoopArrivalEnterResult enterArrivalBattle(std::uint64_t decision,
@@ -119,8 +124,6 @@ public:
 	bool failed() const noexcept;
 	DedicatedCoopRuntimeError error() const noexcept;
 	const CoopRuntimeFailureDiagnostic& failureDiagnostic() const noexcept;
-	const char* bindAddress() const noexcept;
-	std::uint16_t bindPort() const noexcept;
 	DedicatedCoopCampaignEntry entry() const noexcept;
 	const std::filesystem::path& profileDirectory() const noexcept;
 	const DedicatedCampaignBootResult& campaignResult() const noexcept;

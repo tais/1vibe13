@@ -1,13 +1,10 @@
 #include "FullEngineCoopClientPresentationPassiveUi.h"
-#include "FullEngineCoopClientPresentationPassiveUiRosterRaster.h"
 
 #include <Multiplayer/CoopTacticalProtocol.h>
 
 #ifndef JA2_PASSIVE_UI_DATA_FREE_TEST
-#include "FullEngineCoopClientPresentationPassiveUiRosterTextPlan.h"
 #include "Font Control.h"
 #include "Font.h"
-#include "Utilities.h"
 #include "himage.h"
 #include "local.h"
 #include "vobject.h"
@@ -32,7 +29,7 @@ bool ContainsActor(const TacticalEntityId* actors, std::size_t count,
 	return false;
 }
 
-bool IsRosterActor(const TacticalActorSnapshot& actor,
+bool IsDrawnActor(const TacticalActorSnapshot& actor,
 	const TacticalWorldDimensions& dimensions) noexcept
 {
 	return actor.active && actor.inSector && dimensions.contains(actor.grid) &&
@@ -61,7 +58,7 @@ bool ValidAssignmentList(const TacticalWorldSnapshot& snapshot,
 		const TacticalActorSnapshot* const actor =
 			snapshot.find(assignedActors[index]);
 		if (actor == nullptr ||
-			!IsRosterActor(*actor, snapshot.dimensions()) ||
+			!IsDrawnActor(*actor, snapshot.dimensions()) ||
 			(haveTeam && actor->team != team))
 			return false;
 		team = actor->team;
@@ -70,107 +67,9 @@ bool ValidAssignmentList(const TacticalWorldSnapshot& snapshot,
 	return true;
 }
 
-FullEngineCoopClientPassiveRosterEntry CopyRosterEntry(
-	const TacticalActorSnapshot& actor) noexcept
-{
-	FullEngineCoopClientPassiveRosterEntry entry;
-	entry.actor = actor.id;
-	entry.team = actor.team;
-	entry.profile = actor.profile;
-	entry.bodyType = actor.presentation.bodyType;
-	entry.portrait = actor.presentation.portrait;
-	entry.displayNameUtf16 = actor.presentation.displayNameUtf16;
-	entry.stance = actor.stance;
-	entry.actionPoints = actor.actionPoints;
-	entry.life = actor.life;
-	entry.maximumLife = actor.maximumLife;
-	entry.breath = actor.breath;
-	entry.maximumBreath = actor.maximumBreath;
-	entry.primaryHand = actor.loadout.primaryHand;
-	entry.secondaryHand = actor.loadout.secondaryHand;
-	entry.interruptActionEligible = actor.interruptActionEligible;
-	return entry;
-}
-
-const FullEngineCoopClientPassiveRosterEntry* FindAvailableActor(
-	const std::vector<FullEngineCoopClientPassiveRosterEntry>& actors,
-	TacticalEntityId sought) noexcept
-{
-	const auto found = std::lower_bound(actors.begin(), actors.end(), sought,
-		[](const FullEngineCoopClientPassiveRosterEntry& entry,
-			TacticalEntityId id) { return entry.actor < id; });
-	return found != actors.end() && found->actor == sought
-		? &*found : nullptr;
-}
-
-std::size_t RosterWindowStart(
-	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster,
-	TacticalEntityId selectedActor) noexcept
-{
-	if (!selectedActor.valid()) return 0;
-	for (std::size_t index = 0; index < roster.size(); ++index)
-		if (roster[index].actor == selectedActor)
-			return (index /
-				FullEngineCoopClientPassiveUiRosterVisibleSlots) *
-				FullEngineCoopClientPassiveUiRosterVisibleSlots;
-	return 0;
-}
-
 #ifndef JA2_PASSIVE_UI_DATA_FREE_TEST
-bool LoadPanelResource(const char* path, std::uint32_t& handle,
-	void*) noexcept
-{
-	if (path == nullptr) return false;
-	VOBJECT_DESC description{};
-	description.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-	if (!FilenameForBPP(path, description.ImageFile)) return false;
-	return AddVideoObject(&description, &handle) != FALSE;
-}
-
-void ReleaseResource(std::uint32_t handle, void*) noexcept
-{
-	(void)DeleteVideoObjectFromIndex(handle);
-}
-
-bool BlitResource(std::uint32_t handle, std::int32_t x,
-	std::int32_t y, void*) noexcept
-{
-	return BltVideoObjectFromIndex(FRAME_BUFFER, handle, 0, x, y,
-		VO_BLT_SRCTRANSPARENCY, nullptr) != FALSE;
-}
-
-PIXEL RosterPixel(FullEngineCoopClientPassiveRosterColor color) noexcept
-{
-	switch (color)
-	{
-		case FullEngineCoopClientPassiveRosterColor::PortraitBackground:
-			return Get16BPPColor(FROMRGB(8, 14, 18));
-		case FullEngineCoopClientPassiveRosterColor::PortraitSilhouette:
-			return Get16BPPColor(FROMRGB(82, 92, 98));
-		case FullEngineCoopClientPassiveRosterColor::BodyBadge:
-			return Get16BPPColor(FROMRGB(0, 180, 0));
-		case FullEngineCoopClientPassiveRosterColor::SelectedBorder:
-			return Get16BPPColor(FROMRGB(255, 220, 0));
-		case FullEngineCoopClientPassiveRosterColor::MeterBackground:
-			return Get16BPPColor(FROMRGB(28, 28, 28));
-		case FullEngineCoopClientPassiveRosterColor::Life:
-			return Get16BPPColor(FROMRGB(220, 20, 20));
-		case FullEngineCoopClientPassiveRosterColor::Breath:
-			return Get16BPPColor(FROMRGB(35, 105, 235));
-		case FullEngineCoopClientPassiveRosterColor::HandBorder:
-			return Get16BPPColor(FROMRGB(92, 86, 68));
-		case FullEngineCoopClientPassiveRosterColor::HandOccupied:
-			return Get16BPPColor(FROMRGB(34, 39, 34));
-		case FullEngineCoopClientPassiveRosterColor::Condition:
-			return Get16BPPColor(FROMRGB(20, 190, 30));
-		case FullEngineCoopClientPassiveRosterColor::Jammed:
-			return Get16BPPColor(FROMRGB(255, 35, 20));
-	}
-	return Get16BPPColor(FROMRGB(255, 255, 255));
-}
-
 template <std::size_t Capacity>
-struct PreparedRosterTextRun
+struct PreparedTextRun
 {
 	HVOBJECT font = nullptr;
 	std::array<std::uint16_t, Capacity> glyphs{};
@@ -181,20 +80,7 @@ struct PreparedRosterTextRun
 	SGPRect clip{};
 };
 
-struct PreparedRosterText
-{
-	std::array<PreparedRosterTextRun<
-		FullEngineCoopClientPassiveRosterNameTextCapacity>,
-		FullEngineCoopClientPassiveUiRosterVisibleSlots> names{};
-	std::array<PreparedRosterTextRun<
-		FullEngineCoopClientPassiveRosterActionPointTextCapacity>,
-		FullEngineCoopClientPassiveUiRosterVisibleSlots> actionPoints{};
-	std::array<bool, FullEngineCoopClientPassiveUiRosterVisibleSlots>
-		selected{};
-	std::size_t visibleSlotCount = 0;
-};
-
-bool ResolveRosterGlyph(HVOBJECT font, CHAR16 character,
+bool ResolveGlyph(HVOBJECT font, CHAR16 character,
 	INT16& glyph) noexcept
 {
 	if (font == nullptr) return false;
@@ -205,93 +91,9 @@ bool ResolveRosterGlyph(HVOBJECT font, CHAR16 character,
 		static_cast<std::uint16_t>(glyph) < font->usNumberOfObjects;
 }
 
-template <std::size_t TextCapacity, std::size_t RunCapacity>
-bool PrepareRosterTextRun(HVOBJECT font,
-	const std::array<std::uint16_t, TextCapacity>& text, std::size_t count,
-	const FullEngineCoopClientPassiveUiRect& alignment,
-	const FullEngineCoopClientPassiveUiRect& clip,
-	std::int32_t bitmapFontHeight, bool topAligned,
-	PreparedRosterTextRun<RunCapacity>& output) noexcept
-{
-	if (font == nullptr || font->pETRLEObject == nullptr ||
-		font->usNumberOfObjects == 0 || bitmapFontHeight <= 0 ||
-		!alignment.valid() || !clip.valid() || count > TextCapacity ||
-		count > RunCapacity)
-		return false;
-	PreparedRosterTextRun<RunCapacity> candidate;
-	candidate.font = font;
-	candidate.count = count;
-	std::int64_t width = 0;
-	for (std::size_t index = 0; index < count; ++index)
-	{
-		INT16 glyph = -1;
-		if (!ResolveRosterGlyph(
-				font, static_cast<CHAR16>(text[index]), glyph))
-			return false;
-		candidate.glyphs[index] = static_cast<std::uint16_t>(glyph);
-		candidate.widths[index] = GetWidth(font, glyph);
-		width += candidate.widths[index];
-		if (width > (std::numeric_limits<std::int32_t>::max)()) return false;
-	}
-	FullEngineCoopClientPassiveUiPoint origin;
-	if (!PositionFullEngineCoopClientPassiveRosterTextRun(alignment,
-			static_cast<std::int32_t>(width), bitmapFontHeight,
-			topAligned, origin) ||
-		static_cast<std::int64_t>(origin.x) + width >
-			(std::numeric_limits<std::int32_t>::max)())
-		return false;
-	candidate.x = origin.x;
-	candidate.y = origin.y;
-	candidate.clip = {clip.left, clip.top, clip.right, clip.bottom};
-	output = candidate;
-	return true;
-}
-
-bool PrepareRosterText(const FullEngineCoopClientPassiveUiModel& model,
-	const FullEngineCoopClientPassiveUiRect& panel,
-	PreparedRosterText& output) noexcept
-{
-	if (!gfFontsInit || BLOCKFONT2 < 0 || BLOCKFONT2 >= MAX_FONTS ||
-		TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS ||
-		!IsFontLoaded(BLOCKFONT2) || !IsFontLoaded(TINYFONT1))
-		return false;
-	HVOBJECT const nameFont = GetFontObject(BLOCKFONT2);
-	HVOBJECT const actionPointFont = GetFontObject(TINYFONT1);
-	if (nameFont == nullptr || actionPointFont == nullptr) return false;
-	const auto bitmapHeight = [](HVOBJECT font) noexcept -> std::int32_t {
-		return static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
-			font->pETRLEObject[0].sOffsetY;
-	};
-	const std::int32_t nameFontHeight = bitmapHeight(nameFont);
-	const std::int32_t actionPointFontHeight = bitmapHeight(actionPointFont);
-
-	FullEngineCoopClientPassiveRosterTextPlan plan;
-	if (!BuildFullEngineCoopClientPassiveRosterTextPlan(
-			model, panel, plan))
-		return false;
-	PreparedRosterText candidate;
-	candidate.visibleSlotCount = plan.visibleSlotCount;
-	for (std::size_t slot = 0; slot < plan.visibleSlotCount; ++slot)
-	{
-		const auto& source = plan.slots[slot];
-		if (!PrepareRosterTextRun(nameFont, source.name,
-				source.nameLength, source.nameAlignment, source.nameClip,
-				nameFontHeight, false,
-				candidate.names[slot]) ||
-			!PrepareRosterTextRun(actionPointFont, source.actionPoints,
-				source.actionPointLength, source.actionPointAlignment,
-				source.actionPointClip, actionPointFontHeight, true,
-				candidate.actionPoints[slot]))
-			return false;
-		candidate.selected[slot] = source.selected;
-	}
-	output = candidate;
-	return true;
-}
-
 template <std::size_t Capacity>
-bool DrawPreparedRosterTextRun(PIXEL* pixels, std::uint32_t pitchBytes,
-	const PreparedRosterTextRun<Capacity>& run,
+bool DrawPreparedTextRun(PIXEL* pixels, std::uint32_t pitchBytes,
+	const PreparedTextRun<Capacity>& run,
 	PIXEL foreground, PIXEL shadow) noexcept
 {
 	if (pixels == nullptr || run.font == nullptr ||
@@ -308,25 +110,6 @@ bool DrawPreparedRosterTextRun(PIXEL* pixels, std::uint32_t pitchBytes,
 				run.glyphs[index], &clip, foreground, 0, shadow))
 			return false;
 		cursor += run.widths[index];
-	}
-	return true;
-}
-
-bool RenderRosterText(const PreparedRosterText& prepared,
-	PIXEL* pixels, std::uint32_t pitchBytes) noexcept
-{
-	const PIXEL ordinary = Get16BPPColor(FROMRGB(190, 190, 180));
-	const PIXEL selected = Get16BPPColor(FROMRGB(255, 230, 35));
-	const PIXEL shadow = Get16BPPColor(FROMRGB(12, 12, 12));
-	for (std::size_t slot = 0; slot < prepared.visibleSlotCount; ++slot)
-	{
-		const PIXEL foreground = prepared.selected[slot]
-			? selected : ordinary;
-		if (!DrawPreparedRosterTextRun(pixels, pitchBytes,
-				prepared.names[slot], foreground, shadow) ||
-			!DrawPreparedRosterTextRun(pixels, pitchBytes,
-				prepared.actionPoints[slot], foreground, shadow))
-			return false;
 	}
 	return true;
 }
@@ -351,147 +134,13 @@ bool FillPixelRectangle(PIXEL* pixels, std::uint32_t pitchBytes,
 	return true;
 }
 
-constexpr std::size_t TurnBannerTextCapacity = 48;
-
-struct PreparedTurnBanner
-{
-	bool visible = false;
-	bool button = false;
-	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
-	PreparedRosterTextRun<TurnBannerTextCapacity> label;
-	PreparedRosterTextRun<16> buttonLabel;
-	PIXEL background = 0;
-};
-
-template <std::size_t Capacity>
-std::size_t Utf16FromAscii(const char* text, std::array<std::uint16_t, Capacity>& output) noexcept
-{
-	std::size_t count = 0;
-	while (text[count] != '\0' && count < Capacity)
-	{
-		output[count] = static_cast<std::uint8_t>(text[count]);
-		++count;
-	}
-	return count;
-}
-
-const char* TurnBannerLabel(const FullEngineCoopClientPassiveTurnBanner& banner) noexcept
-{
-	using State = FullEngineCoopClientPassiveTurnState;
-	switch (banner.state)
-	{
-		case State::PlayerTurn: return "Your team's turn";
-		case State::InterruptMine: return "Interrupt: your merc may act";
-		case State::InterruptOther: return "Interrupt: another player's merc acts";
-		case State::Resolving: return "Resolving...";
-		case State::OtherTeamTurn:
-			// Stock team numbers: 1 enemy, 2 creatures, 3 militia, 4 civilians.
-			switch (banner.activeTeam)
-			{
-				case 1: return "Enemy turn";
-				case 2: return "Creature turn";
-				case 3: return "Militia turn";
-				case 4: return "Civilian turn";
-				default: return "Other team's turn";
-			}
-		case State::None: break;
-	}
-	return "";
-}
-
-PIXEL TurnBannerBackground(const FullEngineCoopClientPassiveTurnBanner& banner) noexcept
-{
-	using State = FullEngineCoopClientPassiveTurnState;
-	switch (banner.state)
-	{
-		case State::PlayerTurn: return Get16BPPColor(FROMRGB(25, 90, 35));
-		case State::InterruptMine: return Get16BPPColor(FROMRGB(130, 95, 10));
-		case State::InterruptOther: return Get16BPPColor(FROMRGB(90, 70, 20));
-		case State::Resolving: return Get16BPPColor(FROMRGB(55, 55, 55));
-		case State::OtherTeamTurn:
-			return banner.activeTeam == 3 ? Get16BPPColor(FROMRGB(25, 45, 110))
-				: Get16BPPColor(FROMRGB(115, 25, 25));
-		case State::None: break;
-	}
-	return Get16BPPColor(FROMRGB(0, 0, 0));
-}
-
-bool PrepareTurnBanner(const FullEngineCoopClientPassiveUiModel& model,
-	const FullEngineCoopClientPassiveUiLayout& layout,
-	PreparedTurnBanner& output) noexcept
-{
-	PreparedTurnBanner candidate;
-	if (model.turn.state == FullEngineCoopClientPassiveTurnState::None)
-	{
-		output = candidate;
-		return true;
-	}
-	if (!gfFontsInit || TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS ||
-		!IsFontLoaded(TINYFONT1))
-		return false;
-	HVOBJECT const font = GetFontObject(TINYFONT1);
-	if (font == nullptr || font->pETRLEObject == nullptr) return false;
-	const std::int32_t fontHeight =
-		static_cast<std::int32_t>(font->pETRLEObject[0].usHeight) +
-		font->pETRLEObject[0].sOffsetY;
-	if (fontHeight <= 0 ||
-		!BuildFullEngineCoopClientPassiveTurnBannerGeometry(layout, candidate.geometry))
-		return false;
-	const auto& banner = candidate.geometry.banner;
-	const auto& button = candidate.geometry.endTurn;
-	candidate.button = model.turn.endTurnAvailable;
-	const FullEngineCoopClientPassiveUiRect labelArea{banner.left + 4, banner.top + 2,
-		(candidate.button ? button.left : banner.right) - 4, banner.bottom - 1};
-	std::array<std::uint16_t, TurnBannerTextCapacity> text{};
-	const std::size_t count = Utf16FromAscii(TurnBannerLabel(model.turn), text);
-	if (!PrepareRosterTextRun(font, text, count, labelArea, labelArea, fontHeight, true, candidate.label))
-		return false;
-	if (candidate.button)
-	{
-		std::array<std::uint16_t, 16> buttonText{};
-		const bool interrupt = model.turn.state == FullEngineCoopClientPassiveTurnState::InterruptMine;
-		const std::size_t buttonCount = Utf16FromAscii(interrupt ? "Pass (D)" : "End turn (D)", buttonText);
-		const FullEngineCoopClientPassiveUiRect buttonArea{button.left + 2, button.top + 2,
-			button.right - 2, button.bottom - 1};
-		if (!PrepareRosterTextRun(font, buttonText, buttonCount, buttonArea, buttonArea, fontHeight, true,
-				candidate.buttonLabel))
-			return false;
-	}
-	candidate.background = TurnBannerBackground(model.turn);
-	candidate.visible = true;
-	output = candidate;
-	return true;
-}
-
-bool RenderTurnBanner(const PreparedTurnBanner& prepared,
-	PIXEL* pixels, std::uint32_t pitchBytes,
-	std::int32_t surfaceWidth, std::int32_t surfaceHeight) noexcept
-{
-	if (!prepared.visible) return true;
-	const PIXEL white = Get16BPPColor(FROMRGB(245, 245, 235));
-	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
-	if (!FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
-			prepared.geometry.banner, prepared.background) ||
-		!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.label, white, shadow))
-		return false;
-	if (!prepared.button) return true;
-	const auto& button = prepared.geometry.endTurn;
-	const FullEngineCoopClientPassiveUiRect face{button.left + 1, button.top + 1,
-		button.right - 1, button.bottom - 1};
-	return FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
-			button, Get16BPPColor(FROMRGB(210, 200, 150))) &&
-		FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
-			face, Get16BPPColor(FROMRGB(70, 60, 35))) &&
-		DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.buttonLabel, white, shadow);
-}
-
 // The label over the actor under the mouse (10.5b): its name centred above
 // its body, as stock's DrawSelectedUIAboveGuy, and a life bar like stock's
 // health bars on heads. Hostiles' names are drawn red.
 struct PreparedHoverLabel
 {
 	bool visible = false;
-	PreparedRosterTextRun<TacticalActorDisplayNameCodeUnits> name;
+	PreparedTextRun<TacticalActorDisplayNameCodeUnits> name;
 	PIXEL nameColor = 0;
 	bool bar = false;
 	FullEngineCoopClientPassiveUiRect barBack;
@@ -530,7 +179,7 @@ bool PrepareHoverLabel(const FullEngineCoopClientPassiveUiModel& model,
 	for (std::size_t index = 0; index < hover.nameLength; ++index)
 	{
 		INT16 glyph = -1;
-		if (!ResolveRosterGlyph(font, static_cast<CHAR16>(hover.name[index]), glyph)) return false;
+		if (!ResolveGlyph(font, static_cast<CHAR16>(hover.name[index]), glyph)) return false;
 		candidate.name.glyphs[candidate.name.count] = static_cast<std::uint16_t>(glyph);
 		candidate.name.widths[candidate.name.count] = GetWidth(font, glyph);
 		width += candidate.name.widths[candidate.name.count];
@@ -565,7 +214,7 @@ bool RenderHoverLabel(const PreparedHoverLabel& prepared,
 {
 	if (!prepared.visible) return true;
 	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
-	if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.name, prepared.nameColor, shadow))
+	if (!DrawPreparedTextRun(pixels, pitchBytes, prepared.name, prepared.nameColor, shadow))
 		return false;
 	if (!prepared.bar) return true;
 	if (!FillPixelRectangle(pixels, pitchBytes, surfaceWidth, surfaceHeight,
@@ -581,7 +230,7 @@ bool RenderHoverLabel(const PreparedHoverLabel& prepared,
 struct PreparedDamageNumbers
 {
 	std::size_t count = 0;
-	std::array<PreparedRosterTextRun<12>, FullEngineCoopClientDamageNumbers> runs{};
+	std::array<PreparedTextRun<12>, FullEngineCoopClientDamageNumbers> runs{};
 	std::array<PIXEL, FullEngineCoopClientDamageNumbers> colors{};
 };
 
@@ -610,12 +259,12 @@ bool PrepareDamageNumbers(const FullEngineCoopClientPassiveUiModel& model,
 			std::snprintf(digits, sizeof(digits), "%c%d", number.damage < 0 ? '+' : '-',
 				number.damage < 0 ? -number.damage : number.damage);
 		if (written <= 0 || written >= static_cast<int>(sizeof(digits))) return false;
-		PreparedRosterTextRun<12>& run = candidate.runs[candidate.count];
+		PreparedTextRun<12>& run = candidate.runs[candidate.count];
 		run.font = font;
 		for (int character = 0; character < written && run.count < run.glyphs.size(); ++character)
 		{
 			INT16 glyph = -1;
-			if (!ResolveRosterGlyph(font, static_cast<CHAR16>(digits[character]), glyph)) return false;
+			if (!ResolveGlyph(font, static_cast<CHAR16>(digits[character]), glyph)) return false;
 			run.glyphs[run.count] = static_cast<std::uint16_t>(glyph);
 			run.widths[run.count] = GetWidth(font, glyph);
 			++run.count;
@@ -641,7 +290,7 @@ bool RenderDamageNumbers(const PreparedDamageNumbers& prepared,
 {
 	const PIXEL shadow = Get16BPPColor(FROMRGB(0, 0, 0));
 	for (std::size_t index = 0; index < prepared.count; ++index)
-		if (!DrawPreparedRosterTextRun(pixels, pitchBytes, prepared.runs[index], prepared.colors[index], shadow)) return false;
+		if (!DrawPreparedTextRun(pixels, pitchBytes, prepared.runs[index], prepared.colors[index], shadow)) return false;
 	return true;
 }
 
@@ -652,52 +301,26 @@ bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 {
 	if (!layout.valid() || !projection.valid() || !model.dimensions.valid())
 		return false;
-	PreparedRosterText preparedText;
-	PreparedTurnBanner preparedBanner;
 	PreparedHoverLabel preparedHover;
 	PreparedDamageNumbers preparedDamage;
-	// Stock's own panel and stock's own bar at the top say what these two say.
-	const bool own = !model.stockPanels;
-	if ((own && !PrepareRosterText(model, layout.panel, preparedText)) ||
-		(own && !PrepareTurnBanner(model, layout, preparedBanner)) ||
-		!PrepareHoverLabel(model, layout, preparedHover) ||
+	if (!PrepareHoverLabel(model, layout, preparedHover) ||
 		!PrepareDamageNumbers(model, layout, preparedDamage))
 		return false;
 	UINT32 pitch = 0;
 	UINT8* const pixels = LockVideoSurface(FRAME_BUFFER, &pitch);
 	if (pixels == nullptr) return false;
-	bool success = false;
-	try
-	{
-		FullEngineCoopClientPassiveRosterPixelColors rosterColors{};
-		for (std::size_t index = 0; index < rosterColors.size(); ++index)
-			rosterColors[index] = RosterPixel(
-				static_cast<FullEngineCoopClientPassiveRosterColor>(index));
-		success = (!own || (RasterFullEngineCoopClientPassiveUiRoster(model, layout.panel,
-				pixels, pitch, SCREEN_WIDTH, SCREEN_HEIGHT, rosterColors) &&
-			RenderRosterText(preparedText,
-				reinterpret_cast<PIXEL*>(pixels), pitch) &&
-			RenderTurnBanner(preparedBanner,
-				reinterpret_cast<PIXEL*>(pixels), pitch,
-				SCREEN_WIDTH, SCREEN_HEIGHT))) &&
-			RenderHoverLabel(preparedHover,
-				reinterpret_cast<PIXEL*>(pixels), pitch,
-				SCREEN_WIDTH, SCREEN_HEIGHT) &&
-			RenderDamageNumbers(preparedDamage,
-				reinterpret_cast<PIXEL*>(pixels), pitch);
-	}
-	catch (...)
-	{
-		success = false;
-	}
+	const bool success = RenderHoverLabel(preparedHover,
+			reinterpret_cast<PIXEL*>(pixels), pitch,
+			SCREEN_WIDTH, SCREEN_HEIGHT) &&
+		RenderDamageNumbers(preparedDamage,
+			reinterpret_cast<PIXEL*>(pixels), pitch);
 	UnLockVideoSurface(FRAME_BUFFER);
 	return success;
 }
 
 FullEngineCoopClientPassiveUiServices DefaultServices() noexcept
 {
-	return {LoadPanelResource, ReleaseResource, BlitResource, RenderOverlay, nullptr,
-		MakeFullEngineCoopClientPortraitNativeServices()};
+	return {RenderOverlay, nullptr};
 }
 #else
 FullEngineCoopClientPassiveUiServices DefaultServices() noexcept
@@ -725,9 +348,9 @@ bool FullEngineCoopClientPassiveUiLayout::valid() const noexcept
 		panel.bottom <= screenHeight && radar.right <= screenWidth &&
 		radar.bottom <= screenHeight &&
 		panel.right - panel.left >=
-			FullEngineCoopClientPassiveUiRosterMinimumPanelWidth &&
+			FullEngineCoopClientPassiveUiMinimumPanelWidth &&
 		panel.bottom - panel.top >=
-			FullEngineCoopClientPassiveUiRosterMinimumPanelHeight;
+			FullEngineCoopClientPassiveUiMinimumPanelHeight;
 }
 
 bool FullEngineCoopClientPassiveUiProjection::valid() const noexcept
@@ -735,42 +358,6 @@ bool FullEngineCoopClientPassiveUiProjection::valid() const noexcept
 	return radar.valid() && std::isfinite(scaleX) &&
 		std::isfinite(scaleY) && scaleX > 0.0 && scaleY > 0.0 &&
 		viewportWidth > 0 && viewportHeight > 0;
-}
-
-FullEngineCoopClientPassiveTurnBanner BuildFullEngineCoopClientPassiveTurnBanner(
-	const TacticalTurnSnapshot& turn,
-	const std::vector<FullEngineCoopClientPassiveRosterEntry>& roster) noexcept
-{
-	using State = FullEngineCoopClientPassiveTurnState;
-	// The players' mercs are all on the stock OUR_TEAM (0).
-	constexpr std::uint8_t PlayerTeam = 0;
-	FullEngineCoopClientPassiveTurnBanner banner;
-	if (!turn.turnBased) return banner;
-	banner.activeTeam = turn.activeTeam;
-	if (turn.interruptPhase == TacticalInterruptPhase::Active)
-	{
-		bool mine = false;
-		for (const auto& entry : roster) mine = mine || entry.interruptActionEligible;
-		banner.state = mine ? State::InterruptMine : State::InterruptOther;
-		banner.endTurnAvailable = mine && !turn.commandsBlocked;
-		return banner;
-	}
-	// Another team's turn is named even while the server resolves its moves.
-	if (turn.activeTeam != PlayerTeam)
-	{
-		banner.state = State::OtherTeamTurn;
-		return banner;
-	}
-	if (turn.interruptPhase == TacticalInterruptPhase::Resolving)
-	{
-		banner.state = State::Resolving;
-		return banner;
-	}
-	// While an action resolves it stays the players' turn; the button
-	// returns once the server accepts commands again.
-	banner.state = State::PlayerTurn;
-	banner.endTurnAvailable = !turn.commandsBlocked;
-	return banner;
 }
 
 FullEngineCoopClientPassiveUiModelResult
@@ -803,11 +390,9 @@ BuildFullEngineCoopClientPassiveUiModel(
 		candidate.selectedActor = selectedActor;
 		candidate.markers.reserve(snapshot.actors().size());
 		candidate.doors.reserve(snapshot.doors().size());
-		candidate.availableActors.reserve(snapshot.actors().size());
-		candidate.roster.reserve(assignedActorCount);
 		for (const TacticalActorSnapshot& actor : snapshot.actors())
 		{
-			if (!IsRosterActor(actor, candidate.dimensions))
+			if (!IsDrawnActor(actor, candidate.dimensions))
 				continue;
 			if (candidate.markers.size() >=
 				CoopSession::MaximumCoopTacticalSnapshotActors)
@@ -818,6 +403,7 @@ BuildFullEngineCoopClientPassiveUiModel(
 			marker.actor = actor.id;
 			marker.grid = actor.grid;
 			marker.level = actor.level;
+			marker.team = actor.team;
 			marker.hostile = actor.hostileToPlayerTeam;
 			marker.kind = assigned
 				? FullEngineCoopClientPassiveMarkerKind::Assigned
@@ -826,7 +412,6 @@ BuildFullEngineCoopClientPassiveUiModel(
 					: FullEngineCoopClientPassiveMarkerKind::Friendly;
 			marker.selected = assigned && actor.id == selectedActor;
 			candidate.markers.push_back(marker);
-			candidate.availableActors.push_back(CopyRosterEntry(actor));
 		}
 		for (std::size_t index = 0; index < snapshot.doors().size(); ++index)
 		{
@@ -841,20 +426,6 @@ BuildFullEngineCoopClientPassiveUiModel(
 			candidate.doors.push_back(
 				{door.baseGrid, door.structureId, door.open, false});
 		}
-		for (std::size_t index = 0; index < assignedActorCount; ++index)
-		{
-			const auto* const available = FindAvailableActor(
-				candidate.availableActors, assignedActors[index]);
-			if (available == nullptr)
-				return Result::InvalidAssignments;
-			candidate.roster.push_back(*available);
-			candidate.roster.back().selected =
-				available->actor == selectedActor;
-		}
-		candidate.rosterFirstVisible =
-			RosterWindowStart(candidate.roster, selectedActor);
-		candidate.turn = BuildFullEngineCoopClientPassiveTurnBanner(
-			snapshot.turn(), candidate.roster);
 		if (!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
 				{candidate.worldGeneration, 0, false, {}},
 				candidate.commandFeedback))
@@ -877,23 +448,6 @@ BuildFullEngineCoopClientPassiveUiModel(
 	}
 }
 
-const char* FullEngineCoopClientPassiveTeamPanelAsset(
-	const FullEngineCoopClientPassiveUiLayout& layout) noexcept
-{
-	// Passive chrome deliberately has no roster-slot contract yet. Select the
-	// deterministic stock six-slot background from the initialized native
-	// layout; do not read a cold campaign's squad-size setting or infer its
-	// resolution enum from mutable physical window dimensions. JA2's 1280x720
-	// family intentionally shifts the radar beyond its nominal 800-wide panel,
-	// which remains true when a window manager adjusts the physical surface.
-	if (layout.panel.right - layout.panel.left >= 1024 ||
-		layout.radar.right > layout.panel.right)
-		return "INTERFACE\\bottom_bar_1024x768.sti";
-	if (layout.panel.right - layout.panel.left >= 800)
-		return "INTERFACE\\bottom_bar_800x600.sti";
-	return "INTERFACE\\bottom_bar.sti";
-}
-
 const char* FullEngineCoopClientPassiveUiResultName(
 	FullEngineCoopClientPassiveUiResult result) noexcept
 {
@@ -904,8 +458,6 @@ const char* FullEngineCoopClientPassiveUiResultName(
 			return "invalid passive UI input";
 		case FullEngineCoopClientPassiveUiResult::ModelFailure:
 			return "passive UI model failure";
-		case FullEngineCoopClientPassiveUiResult::PanelAssetFailure:
-			return "TEAM chrome asset failure";
 	}
 	return "unknown passive UI result";
 }
@@ -919,10 +471,8 @@ const char* FullEngineCoopClientPassiveUiRenderResultName(
 			return "passive UI not ready";
 		case FullEngineCoopClientPassiveUiRenderResult::Success:
 			return "success";
-		case FullEngineCoopClientPassiveUiRenderResult::PanelBlitFailure:
-			return "TEAM chrome blit failure";
 		case FullEngineCoopClientPassiveUiRenderResult::OverlayFailure:
-			return "TEAM overlay failure";
+			return "overlay failure";
 	}
 	return "unknown passive UI render result";
 }
@@ -936,20 +486,8 @@ FullEngineCoopClientPresentationPassiveUi() noexcept
 FullEngineCoopClientPresentationPassiveUi::
 FullEngineCoopClientPresentationPassiveUi(
 	FullEngineCoopClientPassiveUiServices services) noexcept
-	: services_(services), portraits_(services.portraits)
+	: services_(services)
 {
-}
-
-FullEngineCoopClientPresentationPassiveUi::~
-FullEngineCoopClientPresentationPassiveUi()
-{
-	teardown();
-}
-
-bool FullEngineCoopClientPresentationPassiveUi::servicesValid() const noexcept
-{
-	return services_.loadPanel != nullptr && services_.release != nullptr &&
-		services_.blit != nullptr && services_.renderOverlay != nullptr;
 }
 
 FullEngineCoopClientPassiveUiResult
@@ -961,30 +499,15 @@ FullEngineCoopClientPresentationPassiveUi::synchronize(
 	const FullEngineCoopClientPassiveUiLayout& layout) noexcept
 {
 	using Result = FullEngineCoopClientPassiveUiResult;
-	if (!servicesValid() || !layout.valid()) return Result::InvalidInput;
+	if (services_.renderOverlay == nullptr || !layout.valid()) return Result::InvalidInput;
 	FullEngineCoopClientPassiveUiModel candidate;
 	if (BuildFullEngineCoopClientPassiveUiModel(snapshot, assignedActors,
 		assignedActorCount, selectedActor, candidate) !=
 		FullEngineCoopClientPassiveUiModelResult::Success)
 		return Result::ModelFailure;
 
-	const bool replaceAssets = !ready_ || panelAsset_ != FullEngineCoopClientPassiveTeamPanelAsset(layout);
-	if (replaceAssets)
-	{
-		std::uint32_t candidatePanel = 0;
-		if (!services_.loadPanel(
-				FullEngineCoopClientPassiveTeamPanelAsset(layout),
-				candidatePanel, services_.context))
-			return Result::PanelAssetFailure;
-		releaseHandles();
-		panelHandle_ = candidatePanel;
-		panelAsset_ = FullEngineCoopClientPassiveTeamPanelAsset(layout);
-		panelLoaded_ = true;
-	}
-	candidate.stockPanels = model_.stockPanels;
 	model_ = std::move(candidate);
 	layout_ = layout;
-	synchronizePortraits();
 	ready_ = true;
 	renderResult_ = FullEngineCoopClientPassiveUiRenderResult::NotReady;
 	return Result::Success;
@@ -995,31 +518,15 @@ void FullEngineCoopClientPresentationPassiveUi::updateSelected(
 {
 	if (!ready_) return;
 	bool found = false;
-	std::size_t selectedIndex = 0;
-	for (std::size_t index = 0; index < model_.roster.size(); ++index)
-	{
-		auto& entry = model_.roster[index];
-		entry.selected = entry.actor == selectedActor;
-		if (entry.selected)
-		{
-			found = true;
-			selectedIndex = index;
-		}
-	}
 	for (auto& marker : model_.markers)
 	{
-		marker.selected = found && marker.kind ==
+		marker.selected = selectedActor.valid() && marker.kind ==
 			FullEngineCoopClientPassiveMarkerKind::Assigned &&
 			marker.actor == selectedActor;
+		found = found || marker.selected;
 	}
 	model_.selectedActor = found ? selectedActor : TacticalEntityId{};
-	model_.rosterFirstVisible = found
-		? (selectedIndex /
-			FullEngineCoopClientPassiveUiRosterVisibleSlots) *
-			FullEngineCoopClientPassiveUiRosterVisibleSlots
-		: 0;
 	ResetControlFeedback(model_);
-	synchronizePortraits();
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updateAssignments(
@@ -1041,31 +548,14 @@ bool FullEngineCoopClientPresentationPassiveUi::updateAssignments(
 			(index != 0 &&
 			 !(assignedActors[index - 1] < assignedActors[index])))
 			return false;
-		const auto* const available = FindAvailableActor(
-			model_.availableActors, assignedActors[index]);
-		if (available == nullptr ||
-			(haveTeam && available->team != team))
+		const auto marker = std::find_if(model_.markers.begin(), model_.markers.end(),
+			[&](const FullEngineCoopClientPassiveMarker& drawn) {
+				return drawn.actor == assignedActors[index]; });
+		if (marker == model_.markers.end() ||
+			(haveTeam && marker->team != team))
 			return false;
-		team = available->team;
+		team = marker->team;
 		haveTeam = true;
-	}
-
-	std::vector<FullEngineCoopClientPassiveRosterEntry> roster;
-	try
-	{
-		roster.reserve(assignedActorCount);
-		for (std::size_t index = 0; index < assignedActorCount; ++index)
-		{
-			const auto* const available = FindAvailableActor(
-				model_.availableActors, assignedActors[index]);
-			if (available == nullptr) return false;
-			roster.push_back(*available);
-			roster.back().selected = available->actor == selectedActor;
-		}
-	}
-	catch (...)
-	{
-		return false;
 	}
 	for (auto& marker : model_.markers)
 	{
@@ -1078,31 +568,9 @@ bool FullEngineCoopClientPresentationPassiveUi::updateAssignments(
 				: FullEngineCoopClientPassiveMarkerKind::Friendly;
 		marker.selected = assigned && marker.actor == selectedActor;
 	}
-	model_.roster = std::move(roster);
 	model_.selectedActor = selectedActor;
-	model_.rosterFirstVisible =
-		RosterWindowStart(model_.roster, selectedActor);
 	ResetControlFeedback(model_);
-	synchronizePortraits();
 	return true;
-}
-
-void FullEngineCoopClientPresentationPassiveUi::synchronizePortraits() noexcept
-{
-	static_assert(FullEngineCoopClientPortraitVisibleSlots ==
-		FullEngineCoopClientPassiveUiRosterVisibleSlots, "portrait cache follows the stock roster page");
-	std::array<FullEngineCoopClientVisiblePortrait, FullEngineCoopClientPortraitVisibleSlots> visible{};
-	if (model_.rosterFirstVisible > model_.roster.size() ||
-		model_.rosterFirstVisible % FullEngineCoopClientPassiveUiRosterVisibleSlots != 0)
-	{ portraits_.teardown(); return; }
-	if (model_.stockPanels) { portraits_.teardown(); return; }
-	const auto count = std::min(visible.size(), model_.roster.size() - model_.rosterFirstVisible);
-	for (std::size_t slot = 0; slot < count; ++slot)
-	{
-		const auto& entry = model_.roster[model_.rosterFirstVisible + slot];
-		visible[slot] = {entry.actor, entry.portrait};
-	}
-	(void)portraits_.synchronize(model_.worldGeneration, visible.data(), count);
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updateCommandFeedback(
@@ -1120,13 +588,10 @@ bool FullEngineCoopClientPresentationPassiveUi::updateCommandFeedback(
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updatePanel(
-	const FullEngineCoopClientPassiveUiLayout& layout, bool stockPanels) noexcept
+	const FullEngineCoopClientPassiveUiLayout& layout) noexcept
 {
 	if (!ready_ || !layout.valid()) return false;
 	layout_ = layout;
-	if (model_.stockPanels == stockPanels) return true;
-	model_.stockPanels = stockPanels;
-	synchronizePortraits();
 	return true;
 }
 
@@ -1213,45 +678,20 @@ FullEngineCoopClientPresentationPassiveUi::render(
 	const FullEngineCoopClientPassiveUiProjection& projection) noexcept
 {
 	using Result = FullEngineCoopClientPassiveUiRenderResult;
-	if (!ready_ || !panelLoaded_ ||
-		!servicesValid() || !projection.valid() ||
+	if (!ready_ || !projection.valid() ||
 		projection.radar.left != layout_.radar.left ||
 		projection.radar.top != layout_.radar.top ||
 		projection.radar.right != layout_.radar.right ||
 		projection.radar.bottom != layout_.radar.bottom)
 		return renderResult_ = Result::NotReady;
-	if (!model_.stockPanels && !services_.blit(panelHandle_, layout_.panel.left,
-		layout_.panel.top, services_.context))
-		return renderResult_ = Result::PanelBlitFailure;
 	if (!services_.renderOverlay(model_, layout_, projection,
 			services_.context))
 		return renderResult_ = Result::OverlayFailure;
-	// The raster pass has already painted a neutral face. Missing optional
-	// artwork retains that silhouette instead of taking down the tactical view.
-	for (std::size_t slot = 0; !model_.stockPanels && slot < FullEngineCoopClientPassiveUiRosterVisibleSlots; ++slot)
-	{
-		FullEngineCoopClientPassiveRosterSlotGeometry geometry;
-		if (BuildFullEngineCoopClientPassiveRosterSlotGeometry(layout_.panel, slot, geometry))
-			(void)portraits_.render(slot, geometry.face);
-	}
 	return renderResult_ = Result::Success;
-}
-
-void FullEngineCoopClientPresentationPassiveUi::releaseHandles() noexcept
-{
-	if (panelLoaded_)
-	{
-		services_.release(panelHandle_, services_.context);
-		panelLoaded_ = false;
-		panelHandle_ = 0;
-		panelAsset_ = nullptr;
-	}
 }
 
 void FullEngineCoopClientPresentationPassiveUi::teardown() noexcept
 {
-	portraits_.teardown();
-	releaseHandles();
 	model_ = {};
 	layout_ = {};
 	ready_ = false;

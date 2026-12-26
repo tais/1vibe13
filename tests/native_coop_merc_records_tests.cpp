@@ -1,6 +1,7 @@
 // The team's records between the campaign and stock's own soldiers on a client: what the
 // server reads changes nothing, what the client builds is the same thing again, and it
 // stays where it is while the client's soldiers are exchanged. No installed game.
+#include "Animation Control.h"
 #include "CoopClientMercRecords.h"
 #include "CoopItemRecords.h"
 #include "DedicatedCoopMercRecords.h"
@@ -160,6 +161,35 @@ void Items(TacticalActor& merc)
 	CHECK(BuildCoopItem(CaptureCoopItem(money), built, SoldierID{5}) && built[0]->data.money.uiMoneyAmount == 45000, "money is the amount");
 }
 
+// Where the merc stopped on the way to, as stock's CheckForMercContMove finds it.
+void WayOn(TacticalActor& merc)
+{
+	const auto way = [&](bool full = true) { return CaptureCoopMercSheet(merc, full, true).wayOn; };
+	const INT32 grid = merc.position().gridNo(), wanted = merc.pathing().finalDestinationGrid();
+	const UINT16 animation = merc.animationPlayback().state();
+	merc.animationPlayback().state() = STANDING;
+	merc.position().gridNo() = merc.pathing().finalDestinationGrid() = 5000;
+	CHECK(way() == -1, "a merc who arrived wants nothing more");
+	merc.pathing().finalDestinationGrid() = 5003;
+	CHECK(way() == 5003 && way(false) == -1, "one who stopped on the way does, and only the own player hears of it");
+	merc.movement().setContinuedPath(5007);
+	CHECK(way() == 5007, "stock's kept way comes first");
+	merc.movement().clearContinuedPath();
+	merc.animationPlayback().state() = WALKING;
+	CHECK(way() == -1, "who walks needs no word");
+	merc.animationPlayback().state() = STANDING;
+	const INT8 life = merc.vitals().health();
+	merc.vitals().health() = OKLIFE - 1;
+	CHECK(way() == -1, "nor does the unconscious");
+	merc.vitals().health() = life;
+	SetJa2TacticalCombatMode(false);
+	CHECK(way() == -1, "and without a fight nobody runs out of points");
+	SetJa2TacticalCombatMode(true);
+	merc.position().gridNo() = grid;
+	merc.pathing().finalDestinationGrid() = wanted;
+	merc.animationPlayback().state() = animation;
+}
+
 void Publish(TacticalActor& merc, bool full, unsigned place)
 {
 	Put(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, full, true)));
@@ -218,6 +248,7 @@ int main()
 	gMercProfiles[12].sStrengthGain = 19;
 	Equip(merc);
 	Items(merc);
+	WayOn(merc);
 
 	// Reading the merc for a page is only reading.
 	const std::vector<std::uint8_t> before = WriteCoopMercSheet(CaptureCoopMercSheet(merc, true, true));
@@ -273,11 +304,24 @@ int main()
 	CHECK(records->take(&PageOf) && merc.statistics().strength() == 72 &&
 		merc.statProgress().changedAt(SoldierStatProgressComponent::Stat::Strength) != 0, "a new gain shines, by this client's clock");
 
+	// The server starts again: its pages count from the start, also up to a number this client has seen.
+	better.stats[CoopMercSheet::Strength] = 73;
+	better.changed[CoopMercSheet::Strength] = 9000;
+	for (CoopItemPocket& slot : after.slots) if (slot.place == HANDPOS) slot.item.units[0].rounds = 3;
+	pages = WriteCoopMercItems(after, BIGPOCK1POS);
+	for (auto& [key, page] : Book) ++page.sessionEpoch;
+	Book[{static_cast<unsigned>(CoopBookChapter::MercSheets), 0}].bytes = WriteCoopMercSheet(better);
+	Book[{static_cast<unsigned>(CoopBookChapter::MercItems), 0}].bytes = pages[0];
+	CHECK(records->take(&PageOf) && merc.statistics().strength() == 73 && merc.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == 3,
+		"another session's page is news with the same number");
+	CHECK(!merc.statProgress().changedAt(SoldierStatProgressComponent::Stat::Strength), "but its gains are old ones");
+	better.stats[CoopMercSheet::Strength] = 72;
+
 	// Broken pages, a broken line, another merc in the place, and nobody.
 	Put(CoopBookChapter::MercSheets, 0, {1, 2, 3});
 	Put(CoopBookChapter::MercItems, 0, {9, 9, 9});
 	(void)records->take(&PageOf);
-	CHECK(records->sheet(id) && merc.statistics().strength() == 72 && merc.inventory()[HANDPOS].exists(), "broken pages change nothing");
+	CHECK(records->sheet(id) && merc.statistics().strength() == 73 && merc.inventory()[HANDPOS].exists(), "broken pages change nothing");
 	const auto kept = Book;
 	Book.clear();
 	CHECK(!records->take(&PageOf) && records->sheet(id) && merc.inventory()[HANDPOS].exists(), "a broken line leaves the panel as it was");

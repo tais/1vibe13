@@ -15,8 +15,11 @@
 #include "TacticalActorMobility.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
+#include "TacticalWorldAdapter.h"
 #include "Weapons.h"
 #include "World Items.h"
+
+#include <Multiplayer/CoopTurnProgress.h>
 
 #include <algorithm>
 #include <array>
@@ -24,6 +27,10 @@
 #include <iterator>
 #include <limits>
 #include <utility>
+
+// Stock's count of the ones on the list of the team that moves (Interface.cpp).
+extern UINT16 gubProgNumEnemies;
+extern UINT16 gubProgCurEnemy;
 
 using CoopSession::CoopBookChapter;
 using CoopSession::CoopMercItems;
@@ -74,6 +81,18 @@ bool MayClimb(TacticalActor& merc)
 		affordable(GetAPsToJumpWall(&merc, FALSE), GetBPsToJumpWall(&merc, FALSE))) return true;
 	return FindFenceJumpDirection(&merc, grid, facing, &direction) &&
 		affordable(GetAPsToJumpFence(&merc, FALSE), GetBPsToJumpFence(&merc, FALSE));
+}
+
+// What stock's CheckForMercContMove asks of the merc; whether there is a way and points for
+// it the client asks when the mouse is on the face.
+std::int32_t WayOn(const TacticalActor& merc) noexcept
+{
+	if (!IsJa2TacticalCombatActive() || merc.vitals().health() < OKLIFE ||
+		(merc.collapseState().tactical() && merc.vitals().breath() < OKBREATH)) return -1;
+	const UINT16 animation = merc.animationPlayback().state();
+	if (animation < NUMANIMATIONSTATES && (gAnimControl[animation].uiFlags & ANIM_MOVING)) return -1;
+	const INT32 grid = merc.movement().continuedPathValid() ? merc.movement().continuedPathGrid() : merc.pathing().finalDestinationGrid();
+	return TileIsOutOfBounds(grid) || grid == merc.position().gridNo() ? -1 : grid;
 }
 
 std::uint8_t MayDo(TacticalActor& merc)
@@ -228,7 +247,11 @@ CoopMercSheet CaptureCoopMercSheet(TacticalActor& merc, bool full, bool here)
 	sheet.drink = merc.condition().drinkLevel();
 	if (!full) return sheet;
 
-	if (here) sheet.can = MayDo(merc);
+	if (here)
+	{
+		sheet.can = MayDo(merc);
+		sheet.wayOn = WayOn(merc);
+	}
 	sheet.healable = vitals.healableInjury();
 	const auto& stats = merc.statistics();
 	sheet.stats = {stats.experienceLevel(), vitals.maximumHealth(), stats.strength(), stats.dexterity(), stats.agility(), stats.wisdom(),
@@ -345,4 +368,13 @@ void WriteDedicatedCoopMercItems(const CoopSession::CoopBookView& view, CoopSess
 		for (unsigned part = 0; part < CoopSession::CoopItemPagesPerMerc; ++part)
 			(void)book.write(CoopBookChapter::MercItems, page(place, part), {});
 	});
+}
+
+void WriteDedicatedCoopTurnBar(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
+{
+	CoopSession::CoopTurnProgress progress;
+	if (view.tactical && IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() != OUR_TEAM)
+		progress = {gubProgNumEnemies, (std::min)(gubProgCurEnemy, gubProgNumEnemies)};
+	(void)book.write(CoopBookChapter::TurnBar, 0,
+		progress.valid() ? WriteCoopTurnProgress(progress) : std::vector<std::uint8_t>{});
 }
