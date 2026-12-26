@@ -253,9 +253,12 @@ private:
 		if (GetJa2PendingTacticalCombatActions() != 0) return;
 		const bool turnBased = IsJa2TacticalTurnBasedCombat();
 		if (turnBased && GetJa2TacticalCurrentTeam() != gbPlayerNum) { myTurn_ = false; return; }
-		if (turnBased && !myTurn_)
+		// The turn of a last enemy can be over between two looks.
+		const std::uint64_t serial = GetJa2TacticalWorldAdapter().liveTurnIdentity().serial;
+		if (turnBased && (!myTurn_ || serial != turnSerial_))
 		{
-			myTurn_ = true; ++turns_;
+			myTurn_ = true; turnSerial_ = serial; ++turns_;
+			triedAt_.fill(-1); walkedAt_.fill(-1);
 			Fit();
 			Say("turn " + std::to_string(turns_) + ": mercs " + std::to_string(Count(OUR_TEAM)) + " enemies " + std::to_string(enemies));
 			if (turns_ == 3 && !loaded_)
@@ -352,6 +355,8 @@ private:
 				const int dx = there % WORLD_COLS - goal % WORLD_COLS, dy = there / WORLD_COLS - goal / WORLD_COLS;
 				const int longest = (std::max)(1, (std::max)(std::abs(dx), std::abs(dy)));
 				goal += dx * steps / longest + dy * steps / longest * WORLD_COLS;
+				// Another tile near it every turn: the straight one may be a wall.
+				if (turnBased) goal += (turns_ + who) % 5 - 2 + ((turns_ + who) / 5 % 5 - 2) * WORLD_COLS;
 				if (TryDispatchMoveToGridCommandNow(GetJa2TacticalEntityId(merc), goal, WALKING, false, false))
 				{ acted = true; Wait(700); }
 			}
@@ -365,6 +370,7 @@ private:
 	bool saving_ = false, loading_ = false, loaded_ = false;
 	int turns_ = 0, shots_ = 0;
 	std::array<int, 8> triedAt_{}, walkedAt_{};
+	std::uint64_t turnSerial_ = 0;
 	Picture saved_;
 };
 }

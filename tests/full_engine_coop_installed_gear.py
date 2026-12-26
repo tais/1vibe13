@@ -26,6 +26,7 @@ import time
 
 from full_engine_coop_installed_attach import select_merc
 from full_engine_coop_installed_campaign import qualification_guard
+from full_engine_coop_installed_containers import choose_first
 from full_engine_coop_installed_cursor import click
 from full_engine_coop_installed_exit_grid import seed_victory
 from full_engine_coop_installed_movement import _Probe, _actor, _states
@@ -154,13 +155,15 @@ class Hands:
                 return tuple(reply["point"])
         raise SmokeFailure(f"no free tile beside the merc on {grid} shows above the panel")
 
-    def act(self, what, aim, done, hold=None):
+    def act(self, what, aim, done, hold=None, then=None):
         """One mouse action until the server carried it out: `done(inventory)`."""
         for _ in range(ATTEMPTS):
             if hold is not None:
                 self.hold(hold)
             before = self.receipt().get("command", 0)
             click(self.probe, self.guard, self.deadline, *aim(), "LEFT")
+            if then is not None:
+                then()
             until, receipt = min(self.deadline, time.monotonic() + 30), {}
             while time.monotonic() < until:
                 state = self.state()
@@ -211,7 +214,9 @@ def handle_gear(hands, worn, evidence):
     # 5. Up again, with stock's hand.
     for left in (1, 0):
         now = hands.act("picking up", lambda: hands.point("GRID_POINT", _actor(hands.state(), hands.merc)["grid"]),
-                        lambda now, left=left: len(lying(now)) == left)
+                        lambda now, left=left: len(lying(now)) == left,
+                        # Of two things stock's menu asks which.
+                        then=(lambda: choose_first(hands.probe, hands.guard, hands.deadline, 2)) if left else None)
     if carried(now) != start:
         raise SmokeFailure(f"the merc carries {carried(now)}, not {start}")
     hands.screenshot()
