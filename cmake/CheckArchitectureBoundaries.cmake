@@ -23725,6 +23725,19 @@ foreach(group_mutation IN ITEMS "AddWaypoint" "RebuildWayPoints" "GroupArrivedAt
   endforeach()
 endforeach()
 
+# The landing zone right under Skyrider: stock's box asks which was meant, no key answers it, and
+# only then does either of the two begin.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientVehicles.cpp" coop_client_vehicles_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_client_vehicle_screen_source)
+require_ordered_fragments(coop_client_vehicles_source
+  "The question about the helicopter or the landing zone under it lost its two answers"
+  "if (!Shown && Which)" "if (yes) StartPlot();" "else LandingWish = true;"
+  "if (!Shown && Which) return;")
+require_ordered_fragments(coop_client_vehicle_screen_source
+  "A click on the landing zone under the helicopter no longer asks first"
+  "AskCoopClientHelicopterOrLanding(clicked)) return;" "ClickCoopClientHelicopter(clicked,"
+  "TakeCoopClientLandingWish()")
+
 # Every way to send a squad asks its people: a car is a member of its own group and nobody's
 # merc, and would let every player drive the other one's away.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRoutes.cpp" coop_squad_members_source)

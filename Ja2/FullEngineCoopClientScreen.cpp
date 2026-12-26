@@ -396,6 +396,11 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 		if (const TacticalActorSnapshot* const merc = view.snapshot->find(request.actor); merc &&
 			CoopClientAnswersMove(merc->grid, move->destinationGrid, view.snapshot->dimensions().columns))
 			SayCoopClientOk(merc->profile, merc->presentation.bodyType, merc->grid);
+	// And to the vehicle they are to get into (VehicleSelection::Functions).
+	if (const auto* ride = std::get_if<CoopSession::UseVehicleTacticalIntent>(&request.payload);
+		ride && ride->use == CoopSession::VehicleUse::Enter && view.snapshot)
+		if (const TacticalActorSnapshot* const merc = view.snapshot->find(request.actor))
+			SayCoopClientOk(merc->profile, merc->presentation.bodyType, merc->grid);
 	// The core acquires the one-command lock synchronously. Mirror it in this
 	// frame's borrowed controller view so queued key events cannot submit again.
 	FullEngineCoopClientPresentationView refreshed;
