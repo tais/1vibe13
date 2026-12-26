@@ -9,6 +9,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "types.h"
@@ -42,6 +43,7 @@
 #include "Interface.h"
 #include "Interface Items.h"
 #include "Interface Panels.h"
+#include "installed_gallery.h"
 
 extern INT32 iSMPanelButtons[NUM_SM_BUTTONS];
 extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
@@ -358,6 +360,13 @@ private:
 void FullEngineCoopInstalledTestGameLoop()
 {
 	GameLoop();
+	// The picture gallery plays by itself, line by line (tests/full_engine_coop_installed_gallery.py).
+	if (static const bool gallery = std::getenv("JA2_INSTALLED_GALLERY") != nullptr; gallery)
+	{
+		InstalledGallery::StageFrame(true);
+		InstalledGallery::ViewFrame();
+		return;
+	}
 	static Player player;
 	player.Poll();
 }

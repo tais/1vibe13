@@ -80,4 +80,4 @@ jobs:
       # is the only place that shows whether they still compile.
       - name: Build the installed checks' programs
         if: always()
-        run: cmake --build build --target full_engine_coop_installed_client full_engine_coop_installed_entry -- -k 0
+        run: cmake --build build --target full_engine_coop_installed_client full_engine_coop_installed_entry installed_single_player -- -k 0
