@@ -3,6 +3,7 @@
 #include "CoopClientAskBox.h"
 #include "CoopClientAssignMenu.h"
 #include "CoopClientBook.h"
+#include "CoopClientMapGroup.h"
 #include "english.h"
 #include "input.h"
 #include "renderworld.h"
@@ -131,9 +132,12 @@ std::size_t ColumnOf(const CoopAssignMenu& menu, Assign::Box box) noexcept
 
 bool Send(const CoopAssignOrder& order)
 {
+	// With several mercs selected it is one order for all of them.
+	const CoopClientMapGroupSent group = SendCoopClientMapGroupWork(order);
+	if (group == CoopClientMapGroupSent::NotNow) return false;
 	CoopBookWriter bytes;
 	WriteCoopAssignOrder(bytes, order);
-	if (!SendCoopClientBookOrder(CoopAssignWorkOrder, bytes)) return false;
+	if (group == CoopClientMapGroupSent::Alone && !SendCoopClientBookOrder(CoopAssignWorkOrder, bytes)) return false;
 	Sent = order;
 	MenuWaits = OpenFor == order.merc;
 	return true;

@@ -61,6 +61,8 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapBoxes.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapPeople.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapCharacter.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapGroup.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapTips.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientBook.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopItemRecords.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopMercRecords.cpp"

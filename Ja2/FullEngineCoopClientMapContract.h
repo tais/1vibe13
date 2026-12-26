@@ -5,6 +5,8 @@
 
 #include <Multiplayer/CoopCampaignTeam.h>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -25,8 +27,10 @@
 // The server decides: every choice is a campaign action it checks again.
 // Unlike stock, opening the menu does not pause the shared clock, so the menu
 // closes by itself when its merc leaves the team or can no longer have one.
-// A dead merc's menu (stock's Remove Merc) and several selected mercs' menu are
-// not here.
+// A dead merc's menu (stock's Remove Merc) is not here.
+// With several mercs selected who can have the menu (HandleSelectedMercsContract,
+// CreateContractBoxMultiSelect) the prices are the sums of all of them, one of
+// A.I.M. is enough to extend, and Dismiss is shaded: that is for one at a time.
 class FullEngineCoopClientMapContract
 {
 public:
@@ -62,6 +66,12 @@ public:
 		const std::uint32_t price = member.salary[line - Day];
 		if (line == Day) return price > static_cast<std::uint32_t>(balance);
 		return static_cast<std::int32_t>(price) > balance;
+	}
+
+	// The menu's shade for a line: Shaded, and no Dismiss for several.
+	bool shaded(const Member& member, std::uint8_t line, bool balanceKnown, std::int32_t balance) const noexcept
+	{
+		return (several_ && line == Dismiss) || Shaded(member, line, balanceKnown, balance);
 	}
 
 	State state() const noexcept { return state_; }
@@ -100,13 +110,39 @@ public:
 		return member;
 	}
 
+	// What the menu is about in this frame: the merc it opened for, or all the mercs
+	// selected on the list who can have the menu, when there is more than one.
+	const Member* together(const Team& team, const FullEngineCoopClientMapTeam& list, const Member& clicked) noexcept
+	{
+		several_ = false;
+		if (state_ != State::Menu || !list.several() || !list.chosen(clicked.actor)) return &clicked;
+		sum_ = clicked;
+		std::array<std::uint64_t, 3> prices{};
+		std::size_t count = 0;
+		for (std::size_t row = 0; row < list.count(); ++row)
+		{
+			const Member* const member = list.member(team, row);
+			if (member == nullptr || !list.chosen(member->actor) || !Available(*member)) continue;
+			++count;
+			sum_.aimMerc = sum_.aimMerc || member->aimMerc;
+			for (std::size_t length = 0; length < prices.size(); ++length) prices[length] += member->salary[length];
+		}
+		if (count < 2) return &clicked;
+		several_ = true;
+		// More than anybody has shades the line as well as the whole sum would.
+		for (std::size_t length = 0; length < prices.size(); ++length)
+			sum_.salary[length] = static_cast<std::uint32_t>((std::min)(prices[length], std::uint64_t{INT32_MAX}));
+		return &sum_;
+	}
+	bool several() const noexcept { return several_; }
+
 	// ContractMenuMvtCallback: the line under the mouse highlights, except the
 	// title and shaded lines (-1: off the lines).
 	void hover(std::int32_t line, const Member& member, bool balanceKnown, std::int32_t balance) noexcept
 	{
 		highlight_ = -1;
 		if (state_ != State::Menu || line <= Funds || line >= LineCount) return;
-		if (!Shaded(member, static_cast<std::uint8_t>(line), balanceKnown, balance)) highlight_ = line;
+		if (!shaded(member, static_cast<std::uint8_t>(line), balanceKnown, balance)) highlight_ = line;
 	}
 
 	// A mouse release while the menu shows: on a line (-1: off the lines,
@@ -121,7 +157,7 @@ public:
 			return choice;
 		}
 		const auto at = static_cast<std::uint8_t>(line);
-		if (Shaded(member, at, balanceKnown, balance)) return choice;
+		if (shaded(member, at, balanceKnown, balance)) return choice;
 		if (at == Cancel) close();
 		else if (at == Day || at == Week || at == TwoWeeks)
 		{
@@ -160,6 +196,8 @@ private:
 	TacticalEntityId merc_{};
 	std::int32_t x_ = 0, y_ = 0;
 	std::int32_t highlight_ = -1;
+	bool several_ = false;
+	Member sum_{};
 };
 
 #endif

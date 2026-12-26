@@ -7987,6 +7987,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "const bool compact = mapShown && (MapTeamShown || MapBattleShown) && FullEngineCoopClientMapTeamStatusBox(statusBox);"
   "StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,"
   "compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);"
+  "const bool character = compact && haveCampaign && RenderMapCharacter(runtime);"
+  "Column.tell(MapNotes);"
   "if (!compact) Column.print(164, L\"%ls\", text.leader.data());"
   "if (campaign.arrival.decision && !compact)"
   "if (!MapReinforcementShown) Column.print(282, L\"Stock's reinforcement question could not be shown; see the client log.\");"
@@ -8127,7 +8129,8 @@ endforeach()
 # the replicated team (coop.campaign.team, display only), ordered, selected,
 # coloured and drawn by stock's rules from stock's pictures and text tables.
 # Never the native list, its globals or its sort, and never the save buffer
-# the tactical view restores from.
+# the tactical view restores from. Only CoopClientMapPeople.cpp fills stock's
+# list, for the character panel.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_map_team_raw)
 strip_cxx_comments(coop_map_team_raw coop_map_team_source)
 require_ordered_fragments(coop_map_team_source
@@ -8180,7 +8183,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "MapTeamOpen = MapTeamShown = false;"
   "MapTeam.sortBy(hit.button, (event.usKeyState & ALT_DOWN) != 0, MapTeamKnown ? &MapTeamReplica : nullptr,"
   "FullEngineCoopClientMayTravel(group) &&"
-  "StartMapPlot(squads, {group}, enabled))"
+  "StartMapPlot(squads, std::move(others), enabled))"
   "if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);"
   "if (MapTeamShown && HandleMapTeamMouse(runtime, event, haveCampaign ? &campaign : nullptr,")
 strip_cxx_comments(coop_stock_talk_screen_source coop_map_team_screen_source)
@@ -8210,12 +8213,17 @@ require_ordered_fragments(coop_map_contract_source
   "if (line == Day) return price > static_cast<std::uint32_t>(balance);"
   "return static_cast<std::int32_t>(price) > balance;")
 require_ordered_fragments(coop_map_contract_source
+  "With several mercs selected the contract menu must ask the price of all of them and leave Dismiss to one at a time, as stock's CreateContractBoxMultiSelect does"
+  "return (several_ && line == Dismiss) || Shaded(member, line, balanceKnown, balance);"
+  "if (member == nullptr || !list.chosen(member->actor) || !Available(*member)) continue;"
+  "if (count < 2) return &clicked;")
+require_ordered_fragments(coop_map_contract_source
   "The contract menu must open beside the mouse and answer clicks as stock's menu, its screen mask and its question do"
   "x_ = mouseX + 15;"
   "if (member == nullptr || !Available(*member))"
   "if (state_ != State::Menu || line <= Funds || line >= LineCount) return;"
   "if (right || line < 0 || line >= LineCount)"
-  "if (Shaded(member, at, balanceKnown, balance)) return choice;"
+  "if (shaded(member, at, balanceKnown, balance)) return choice;"
   "choice.length = static_cast<std::uint8_t>(at - Day + 1);"
   "state_ = State::Confirm;"
   "if (state_ != State::Confirm) return choice;")
@@ -11091,6 +11099,68 @@ foreach(coop_client_assignment_rule IN ITEMS "SetSoldierAssignment" "ChangeSoldi
     message(FATAL_ERROR "The client must show the server's assignment menu, not work it out: ${coop_client_assignment_rule}")
   endif()
 endforeach()
+# The character panel left of the map. Stock's own code draws it out of copies of the team's
+# soldiers, which one file puts into stock's list; an order for several selected mercs is one
+# order, and the server says for each of them whether they obey this player.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapCharacter.cpp" coop_map_group_server_source)
+require_ordered_fragments(coop_map_group_server_source
+  "The server must decide a map order for several mercs one merc at a time, for this player's own only"
+  "CoopBookAnswer Extend(const CoopBookView& view, const CoopMapGroupOrder& order)"
+  "if (!merc || view.ownedByOther(id) ||"
+  "CoopBookAnswer RunDedicatedCoopMapGroup("
+  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (!merc || view.ownedByOther(id)) { ++cannot; continue; }"
+  "if (Follow(view, bytes, order, *merc)) ++done;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapPeople.cpp" coop_map_people_source)
+strip_cxx_comments(coop_map_people_source coop_map_people_code)
+require_ordered_fragments(coop_map_people_code
+  "The map's people are copies in the bank they were put into; another bank takes them away first"
+  "CloseCoopClientMapCharacter();")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapCharacter.cpp" coop_map_character_source)
+strip_cxx_comments(coop_map_character_source coop_map_character_code)
+require_ordered_fragments(coop_map_character_code
+  "The client's character panel must be drawn by stock's own code"
+  "RenderCharacterInfoBackground();"
+  "DrawFace(bSelectedInfoChar);"
+  "HandleCharBarRender();")
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapGroup.cpp" coop_map_group_client_source)
+foreach(coop_map_character_file IN ITEMS coop_map_people_code coop_map_character_code coop_map_group_client_source)
+  foreach(coop_map_character_forbidden IN ITEMS "SetSoldierAssignment" "MercContractHandling" "SetMercAsleep" "SetMercAwake"
+      "RequestToggleMercInventoryPanel" "MapScreenHandle" "#include \"Text.h\"")
+    string(FIND "${${coop_map_character_file}}" "${coop_map_character_forbidden}" coop_map_character_position)
+    if(NOT coop_map_character_position EQUAL -1)
+      message(FATAL_ERROR "The client's character panel only shows the server's mercs and sends orders (${coop_map_character_forbidden})")
+    endif()
+  endforeach()
+endforeach()
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must give several selected mercs one order, and send the usual one only for a merc alone"
+  "SendCoopClientMapGroupContract(choice.merc, choice.length, MapTeamReplica);"
+  "SendCoopClientMapGroupAssignment(member.actor, member.asleep ? Wake : Rest, 0) != CoopClientMapGroupSent::Alone"
+  "SendCoopClientMapGroupAssignment(choice.merc, static_cast<std::uint8_t>(choice.kind), choice.stat);"
+  "if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapMine);"
+  "else if (control) MapTeam.toggle(row, &CoopClientMapMine);"
+  "else MapTeam.chooseTo(row, &CoopClientMapMine);")
+require_ordered_fragments(coop_map_team_screen_source
+  "The co-op Screen must take the character panel's soldiers away with the map, before a sector's come"
+  "void ShowMapPeople(const CoopSession::CoopCampaignStatus* campaign) noexcept"
+  "CloseCoopClientMapPeople();"
+  "SynchronizeMapTeam(runtime, campaign);"
+  "ShowMapPeople(campaign);"
+  "void LeaveMapForTactical("
+  "ShowMapPeople(nullptr);")
+require_ordered_fragments(coop_map_team_screen_source
+  "Esc on the map must close what is open, then the selection of several, and only then leave for the sector"
+  "bool HandleMapEscape("
+  "RetirementConfirmation.pending() || !MapUncovered()) return false;"
+  "if (MapTeam.several()) MapTeam.chooseAlone();"
+  "FullEngineCoopClientMessageClock() >= MapEscapeRests"
+  "if (HandleMapEscape(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
+file(READ "${SOURCE_ROOT}/Strategic/mapscreen.cpp" coop_map_character_stock_source)
+require_ordered_fragments(coop_map_character_stock_source
+  "Stock's character panel asks a bound host for the arrival only when no squad of its own is on the way"
+  "ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );"
+  "else if ( ( uiArrivalTime = MapCharacterHostArrival( *pSoldier ) ) != 0 )")
 # The skills menu: the client draws what the server says a merc may do, and the server asks
 # stock's own functions again when the order comes. Nothing on the way may open a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source)
@@ -12166,7 +12236,7 @@ require_ordered_fragments(coop_map_filters_screen_source
   "EndMapPlotWith(pMapPlotStrings[1])"
   "EndFullEngineCoopClientMapNote(FullEngineCoopClientMapNoteEnd::Hidden)"
   "SynchronizeMapPlot(squads, enabled)"
-  "StartMapPlot(squads, {group}, enabled)"
+  "StartMapPlot(squads, std::move(others), enabled)"
   "UpdateFullEngineCoopClientMapNote(mapShown, MapPausedShown, FullEngineCoopClientMessageClock())"
   "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr)"
   "RenderMapAssign(runtime)"
