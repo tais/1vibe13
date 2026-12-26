@@ -12,7 +12,8 @@
 
 // Stock's assignment menu on the co-op server (Multiplayer/CoopAssignments.h): every
 // line stock would show for a merc, with stock's own checks behind it, and the order of
-// a player who clicked one, checked again and carried out as stock's menu does it.
+// a player who clicked one, checked again and carried out as stock's menu does it. On the
+// map, and in a sector that is won for the mercs who stand in it.
 
 // The chapter's pages and its two orders (rows in DedicatedCoopBook.cpp).
 void WriteDedicatedCoopAssignments(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);

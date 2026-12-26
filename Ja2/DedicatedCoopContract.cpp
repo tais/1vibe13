@@ -129,7 +129,8 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity, De
 	using Code = DedicatedCoopContractCode;
 	try
 	{
-		if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;
+		const bool inPlay = IsJa2TacticalWorldLoaded();
+		if (inPlay && !unasked) return Code::WorldLoaded;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->assignment().current() == IN_TRANSIT ||
@@ -157,9 +158,10 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity, De
 		// The unloaded-sector item drop needs an exact grid: without one it
 		// picks a random tile from render bounds that only a loaded world sets.
 		// Whoever landed in a quiet sector has not stood on any tile yet: their gear
-		// lies near the middle (loading the sector looks for a free tile there).
-		if (merc->deployment().strategicInsertionCode() != INSERTION_CODE_GRIDNO ||
-			TileIsOutOfBounds(merc->deployment().strategicInsertionData()))
+		// lies near the middle (loading the sector looks for a free tile there). Whoever
+		// stands in the loaded sector puts it down at their feet.
+		if (!merc->roster().inSector() && (merc->deployment().strategicInsertionCode() != INSERTION_CODE_GRIDNO ||
+			TileIsOutOfBounds(merc->deployment().strategicInsertionData())))
 		{
 			const INT32 last = merc->position().gridNo();
 			merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;
@@ -170,10 +172,13 @@ DedicatedCoopContractCode DismissDedicatedCoopMerc(TacticalEntityId identity, De
 		HandleUniqueEventWhenPlayerLeavesTeam(merc);
 		if (gear == DedicatedCoopLeavingGear::Here)
 			HandleLeavingOfEquipmentInCurrentSector(merc->identity().id());
+		else if (gear == DedicatedCoopLeavingGear::WithMerc) {}
 		else if (StrategicMap[CALCULATE_STRATEGIC_INDEX(AIRPORT_X, AIRPORT_Y)].fEnemyControlled == FALSE)
 			HandleMercLeavingEquipmentInDrassen(merc->identity().id());
 		else HandleMercLeavingEquipmentInOmerta(merc->identity().id());
 		if (!StrategicRemoveMerc(merc)) return Code::Failed;
+		// In a sector the colleagues may say what they think of it.
+		if (inPlay) return Code::Applied;
 		fPausedTimeDuringQuote = FALSE;
 		KeepDialogueQueueHead(queued);
 		return Code::Applied;

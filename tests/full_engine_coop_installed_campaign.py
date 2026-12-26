@@ -11,6 +11,7 @@ import time
 import zlib
 
 from full_engine_coop_installed_arrival import wait_for_capture
+from full_engine_coop_installed_battle_windows import place_squads
 from full_engine_coop_installed_campaign_status import (
     projection as campaign_projection, require_progress, validate as validate_campaign,
 )
@@ -1086,11 +1087,14 @@ def main():
             entry_ui = wait_ui(probes[follower], deadline, guard,
                                lambda value: value["ready"] and value["enabled"] and value["decision"] == arrival["decision"])
             entry_input = press_battle(probes[follower], entry_ui, "go_to_sector", deadline, guard)
-            entered = wait_ui(probes[follower], deadline, guard,
-                              lambda value: not value["action_pending"] and value["action_result"] is not None and
-                              value["action_result"]["request_id"] != travelled["action_result"]["request_id"])
-            require_applied(entered["action_result"], entry_input["ui"], 5 if arrival["native_placement"] else 4,
-                            decision=arrival["decision"])
+            if arrival["native_placement"]:
+                # Stock's placement screen first; its orders go over the shared book and leave no receipt here.
+                evidence["placement"], entered = place_squads(probes, guard, args.timeout_seconds), travelled
+            else:
+                entered = wait_ui(probes[follower], deadline, guard,
+                                  lambda value: not value["action_pending"] and value["action_result"] is not None and
+                                  value["action_result"]["request_id"] != travelled["action_result"]["request_id"])
+                require_applied(entered["action_result"], entry_input["ui"], 4, decision=arrival["decision"])
             evidence.update(entry_input=entry_input, entry_receipt=entered, battle_controls_verified=True, native_battle_entry_verified=True)
             tactical = wait_shared(probes, guard, args.timeout_seconds,
                                    lambda snapshot: snapshot["campaign"][0]["phase"] == 3 and not snapshot["campaign"][0]["arrival"]["decision"], arrived)

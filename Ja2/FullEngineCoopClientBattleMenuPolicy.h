@@ -111,6 +111,34 @@ inline bool ActionGreyed(Entry entry, HandUse hand, const CoopSession::CoopBattl
 	return (entry == Entry::Action && hand == HandUse::None) || (merc != nullptr && merc->isGreyed(entry));
 }
 
+// What an event does to the open action menu (BtnMovementCallback,
+// MovementMenuBackregionCallback, HandleMenuKeys).
+enum class MenuEvent : std::uint8_t { LeftDown, LeftUp, RightDown, RightUp, Escape, Other };
+struct MenuAnswer
+{
+	bool closes = false;
+	// Beside the buttons, and Esc: back to moving, whatever cursor was up
+	// (CancelMovementMenu). The Cancel button leaves the cursor as it was.
+	bool moves = false;
+	Entry entry = CancelEntry;
+};
+// `button` is the one under the mouse, or -1; `pressed` the one the left button went down on.
+// Stock's menu takes the right button too and does nothing with it.
+inline MenuAnswer AnswerActionMenu(MenuEvent event, std::int32_t button, std::int32_t& pressed, HandUse hand,
+	const CoopSession::CoopBattleMenuMerc* merc) noexcept
+{
+	if (event == MenuEvent::Escape) return {true, true, CancelEntry};
+	if (event == MenuEvent::LeftDown) pressed = button;
+	if (event != MenuEvent::LeftUp) return {};
+	const std::int32_t down = pressed;
+	pressed = -1;
+	if (button < 0) return {true, true, CancelEntry};
+	if (button != down || button >= static_cast<std::int32_t>(Buttons)) return {};
+	const Entry entry = ActionButtons[static_cast<std::size_t>(button)];
+	if (ActionGreyed(entry, hand, merc)) return {};
+	return {true, false, entry};
+}
+
 // Stock's right button in the battle (Real Time Input.cpp, Turn Based Input.cpp): a click
 // acts when it is let go, unless the button was held so long that it opened a menu.
 class RightButton

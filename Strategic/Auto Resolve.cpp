@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include "types.h"
 #include "Auto Resolve.h"
+#include "Auto Resolve Internal.h"
 #include "Strategic Movement.h"
 #include "Queen Command.h"
 #include "Music Control.h"
@@ -84,8 +85,6 @@
 // default = 7 (%)
 #define EXP_BONUS	7
 
-#define MAX_AR_TEAM_SIZE 255 // Must fit in 8 bits
-
 #define REINFORCMENT_ATTACK_DELAY_PER_SOLDIER_IN_SECTOR 1000
 
 INT32 giMaxEnemiesToRender = 40;
@@ -98,187 +97,6 @@ extern void ResetMilitia();
 extern BOOLEAN AutoReload( TacticalActor *pSoldier, bool aReloadEvenIfNotEmpty );
 extern HVSURFACE ghFrameBuffer;
 BOOLEAN gfTransferTacticalOppositionToAutoResolve = FALSE;
-
-//button images
-enum
-{
-	PAUSE_BUTTON,
-	PLAY_BUTTON,
-	FAST_BUTTON,
-	FINISH_BUTTON,
-	YES_BUTTON,
-	NO_BUTTON,
-	BANDAGE_BUTTON,
-	RETREAT_BUTTON,
-	DONEWIN_BUTTON,
-	DONELOSE_BUTTON,
-	NUM_AR_BUTTONS
-};
-
-
-typedef struct SOLDIERCELL
-{
-	TacticalActor *pSoldier;
-	MOUSE_REGION *pRegion; //only used for player mercs.
-	UINT32 uiVObjectID;
-	UINT16 usIndex;
-	UINT32 uiFlags;
-	UINT16 usFrame;
-	INT16 xp, yp;
-	UINT16 usAttack, usDefence;
-	UINT32 usNextAttack;
-	UINT16 usNextHit[3];
-	UINT16 usHitDamage[3];
-	struct SOLDIERCELL *pAttacker[3];
-	UINT32 uiFlashTime;
-	INT8 bWeaponSlot;
-}SOLDIERCELL;
-
-typedef struct AUTORESOLVE_STRUCT
-{
-	SOLDIERCELL *pRobotCell;
-
-	//IDs into the graphic images
-	INT32 iPanelImages;
-	INT32 iButton[ NUM_AR_BUTTONS ];
-	INT32 iButtonImage[ NUM_AR_BUTTONS ];
-	INT32 iFaces; //for generic civs and enemies
-    // WDS - make number of mercenaries, etc. be configurable
-	//INT32 iMercFaces[CODE_MAXIMUM_NUMBER_OF_PLAYER_SLOTS]; //for each merc face
-	INT32 iIndent;
-	INT32 iInterfaceBuffer;
-	INT32 iNumMercFaces;
-	INT32 iActualMercFaces; //this represents the real number of merc faces.	Because
-													//my debug mode allows to freely add and subtract mercs, we
-													//can add/remove temp mercs, but we don't want to remove the
-													//actual mercs.
-	UINT32 uiTimeSlice;
-	UINT32 uiTotalElapsedBattleTimeInMilliseconds;
-	UINT32 uiPrevTime, uiCurrTime;
-	UINT32 uiStartExpanding;
-	UINT32 uiEndExpanding;
-	UINT32 uiPreRandomIndex;
-
-	SGPRect Rect, ExRect;
-
-	UINT32 usPlayerAttack;
-	UINT32 usPlayerDefence;
-	UINT32 usEnemyAttack;
-	UINT32 usEnemyDefence;
-	INT16 sWidth, sHeight;
-	INT16 sCenterStartX;
-
-	UINT8 ubEnemyLeadership;
-	UINT8 ubPlayerLeadership;
-	UINT16 ubMercs, ubCivs, ubEnemies;
-	UINT16 ubAdmins, ubTroops, ubElites, ubTanks, ubJeeps, ubRobots;
-	UINT16 ubYMCreatures, ubYFCreatures, ubAMCreatures, ubAFCreatures;
-	UINT16 ubBloodcats;
-	UINT16 ubZombies;
-	UINT16 ubBandits;
-	UINT16 ubAliveMercs, ubAliveCivs, ubAliveEnemies;
-	UINT8 ubMercCols, ubMercRows;
-	UINT8 ubEnemyCols, ubEnemyRows;
-	UINT8 ubCivCols, ubCivRows;
-	UINT8 ubTimeModifierPercentage;
-	UINT8 ubSectorX, ubSectorY;
-	INT8 bVerticalOffset;
-
-	BOOLEAN fRenderAutoResolve;
-	BOOLEAN fExitAutoResolve;
-	BOOLEAN fPaused;
-	BOOLEAN fDebugInfo;
-	BOOLEAN ubBattleStatus;
-	BOOLEAN fUnlimitedAmmo;
-	BOOLEAN fSound;
-	BOOLEAN ubPlayerDefenceAdvantage;
-	BOOLEAN ubEnemyDefenceAdvantage;
-	BOOLEAN fInstantFinish;
-	BOOLEAN fAllowCapture;
-	BOOLEAN fPlayerRejectedSurrenderOffer;
-	BOOLEAN fPendingSurrender;
-	BOOLEAN fExpanding;
-	BOOLEAN fShowInterface;
-	BOOLEAN fEnteringAutoResolve;
-	BOOLEAN fMoraleEventsHandled;
-	BOOLEAN fCaptureNotPermittedDueToEPCs;
-
-	MOUSE_REGION AutoResolveRegion;
-
-}AUTORESOLVE_STRUCT;
-
-//Classifies the type of soldier the soldier cell is
-#define CELL_MERC							0x00000001
-#define CELL_MILITIA					0x00000002
-#define CELL_ELITE						0x00000004
-#define CELL_TROOP						0x00000008
-#define	CELL_ADMIN						0x00000010
-#define CELL_AF_CREATURE			0x00000020
-#define CELL_AM_CREATURE			0x00000040
-#define CELL_YF_CREATURE			0x00000080
-#define CELL_YM_CREATURE			0x00000100
-//The team leader is the one with the highest leadership.
-//There can only be one teamleader per side (mercs/civs and enemies)
-#define CELL_TEAMLEADER				0x00000200
-//Combat flags
-#define CELL_FIREDATTARGET		0x00000400
-#define CELL_DODGEDATTACK			0x00000800
-#define CELL_HITBYATTACKER		0x00001000
-#define CELL_HITLASTFRAME			0x00002000
-//Cell statii
-#define CELL_SHOWRETREATTEXT	0x00004000
-#define CELL_RETREATING				0x00008000
-#define CELL_RETREATED				0x00010000
-#define CELL_DIRTY						0x00020000
-#define CELL_PROCESSED				0x00040000
-#define CELL_ASSIGNED					0x00080000
-#define CELL_EPC							0x00100000
-#define CELL_ROBOT						0x00200000
-#define CELL_TANK						0x00400000
-#define CELL_JEEP						0x00800000
-#define CELL_BLOODCAT					0x01000000
-#define CELL_ZOMBIE						0x02000000
-#define CELL_BANDIT						0x04000000
-#define CELL_ENEMYROBOT					0x08000000
-
-//Combined flags
-#define CELL_PLAYER						( CELL_MERC | CELL_MILITIA )
-#define CELL_ENEMY						( CELL_ELITE | CELL_TROOP | CELL_ADMIN | CELL_TANK | CELL_JEEP | CELL_BANDIT | CELL_ENEMYROBOT )
-#define CELL_FEMALECREATURE				( CELL_AF_CREATURE | CELL_YF_CREATURE )
-#define CELL_MALECREATURE				( CELL_AM_CREATURE | CELL_YM_CREATURE )
-#define CELL_BUG						( CELL_FEMALECREATURE | CELL_MALECREATURE )
-#define CELL_CREATURE					( CELL_BUG | CELL_BLOODCAT | CELL_ZOMBIE )
-
-#define CELL_INVOLVEDINCOMBAT ( CELL_FIREDATTARGET | CELL_DODGEDATTACK | CELL_HITBYATTACKER )
-
-enum
-{
-	BATTLE_IN_PROGRESS,
-	BATTLE_VICTORY,
-	BATTLE_DEFEAT,
-	BATTLE_RETREAT,
-	BATTLE_SURRENDERED,
-	BATTLE_CAPTURED
-};
-
-//panel pieces
-enum
-{
-	TL_BORDER,
-	T_BORDER,
-	TR_BORDER,
-	L_BORDER,
-	C_TEXTURE,
-	R_BORDER,
-	BL_BORDER,
-	B_BORDER,
-	BR_BORDER,
-	TOP_MIDDLE,
-	AUTO_MIDDLE,
-	BOT_MIDDLE,
-	MERC_PANEL,
-	OTHER_PANEL,
-};
 
 extern void CreateDestroyMapInvButton();
 extern void DestroyMapCharInvIOregions();
@@ -343,29 +161,47 @@ SOLDIERCELL *gpMercs = NULL;
 SOLDIERCELL *gpCivs = NULL;
 SOLDIERCELL *gpEnemies = NULL;
 
-// Dedicated co-op runs stock autoresolve to completion on the server, without
-// the screen: no window, faces, buttons, regions or sounds, only the battle.
-static bool gfHeadlessAutoResolve = false;
-static bool gfHeadlessAutoResolveStalled = false;
+// Dedicated co-op runs stock autoresolve on the server, without the screen: no
+// window, faces, buttons, regions or sounds, only the battle.
+bool gfHeadlessAutoResolve = false;
+bool gfHeadlessAutoResolveStalled = false;
 // Hours of battle time after which a headless battle is declared stalled (the
 // stock Finish button would spin forever on a battle nobody can win).
-static const UINT32 HEADLESS_AUTORESOLVE_MAX_MS = 6u * 60u * 60u * 1000u;
+UINT32 guiHeadlessAutoResolveLimit = HEADLESS_AUTORESOLVE_MAX_MS;
+
+// The game's clock stands still while a battle holds the campaign: whoever steps or draws
+// one there brings a clock of their own.
+UINT32 guiAutoResolveClock = 0;
+static UINT32 AutoResolveClock()
+{
+	return guiAutoResolveClock ? guiAutoResolveClock : GetJA2Clock();
+}
+
+// A co-op client only draws the battle its server fights: the results are the server's.
+bool gfAutoResolveWatched = false;
+
+// ProcessBattleFrame() left in the middle of a round, and goes on there.
+static BOOLEAN gfContinueBattleFrame = FALSE;
 
 //Simple wrappers for autoresolve sounds that are played.
 static void PlayAutoResolveSample( UINT32 usNum, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan )
 {
 	if( gpAR->fSound )
 	{
-		PlayJA2Sample( usNum, usRate, ubVolume, ubLoops, uiPan );
+		if( gfHeadlessAutoResolve )
+			RecordAutoResolveSample( usNum, ubVolume );
+		else
+			PlayJA2Sample( usNum, usRate, ubVolume, ubLoops, uiPan );
 	}
 }
 
-static void	PlayAutoResolveSampleFromFile( STR8 szFileName, UINT32 usRate, UINT32 ubVolume, UINT32 ubLoops, UINT32 uiPan )
+//What somebody in a cell cries out.
+static void PlayAutoResolveBattleSound( SOLDIERCELL *pCell, UINT8 ubSound )
 {
-	if( gpAR->fSound )
-	{
-		PlayJA2SampleFromFile( szFileName, usRate, ubVolume, ubLoops, uiPan );
-	}
+	if( gfHeadlessAutoResolve )
+		RecordAutoResolveBattleSound( pCell, ubSound );
+	else
+		TacticalActorBattleSounds::play( *pCell->pSoldier, ubSound );
 }
 
 
@@ -519,8 +355,6 @@ void EliminateAllEnemies( UINT8 ubSectorX, UINT8 ubSectorY )
 #define ORIG_RIGHT		92
 #define ORIG_BOTTOM		84
 
-static void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY );
-static void CreateAutoResolveParticipants();
 static void CreateAutoResolveButtons();
 static INT32 AutoResolveCorpseGridNo();
 
@@ -623,7 +457,7 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Autoresolve1");
 	AllocateAutoResolveState( ubSectorX, ubSectorY );
 }
 
-static void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )
+void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )
 {
     // WDS - make number of mercenaries, etc. be configurable
 	//Allocate memory for all the globals while we are in this mode.
@@ -653,6 +487,7 @@ static void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )
 	gpAR->fSound = TRUE;
 	gpAR->fMoraleEventsHandled = FALSE;
 	gpAR->uiPreRandomIndex = guiPreRandomIndex;
+	gfContinueBattleFrame = FALSE;
 
 	//Determine who gets the defensive advantage
 	switch( GetEnemyEncounterCode() )
@@ -1339,11 +1174,11 @@ void RenderSoldierCell( SOLDIERCELL *pCell )
 	{
 		pCell->uiFlags &= ~CELL_HITBYATTACKER;
 		pCell->uiFlags |= CELL_HITLASTFRAME | CELL_DIRTY;
-		pCell->uiFlashTime = GetJA2Clock() + 150;
+		pCell->uiFlashTime = AutoResolveClock() + 150;
 	}
 	else if( pCell->uiFlags & CELL_HITLASTFRAME )
 	{
-		if( pCell->uiFlashTime < GetJA2Clock() )
+		if( pCell->uiFlashTime < AutoResolveClock() )
 		{
 			pCell->uiFlags &= ~CELL_HITLASTFRAME;
 		}
@@ -1384,7 +1219,7 @@ void RenderSoldierCellBars( SOLDIERCELL *pCell )
 	ColorFillVideoSurfaceArea( FRAME_BUFFER, pCell->xp+46, iStartY, pCell->xp+47, pCell->yp+29, Get16BPPColor( FROMRGB( 8, 107, 8 ) ) );
 }
 
-static void BuildInterfaceBuffer()
+void BuildInterfaceBuffer()
 {
 	VSURFACE_DESC		vs_desc;
 	UINT16					usUselessWidth, usUselessHeight;
@@ -1561,7 +1396,7 @@ static void ExpandWindow()
 
 }
 
-static OBJECTTYPE* FindMedicalKit()
+OBJECTTYPE* FindMedicalKit()
 {
 	INT32 i;
 	INT32 iSlot;
@@ -1576,7 +1411,7 @@ static OBJECTTYPE* FindMedicalKit()
 	return NULL;
 }
 
-static UINT32 AutoBandageMercs()
+BOOLEAN AutoBandageMercs()
 {
 	INT32 i, iBest;
 	UINT32 uiPointsUsed, uiCurrPointsUsed, uiMaxPointsUsed, uiParallelPointsUsed;
@@ -1686,23 +1521,35 @@ static UINT32 AutoBandageMercs()
 				break;
 		}
 	}
-	if( fComplete )
-	{
-		DoScreenIndependantMessageBox( gzLateLocalizedString[ 13 ], MSG_BOX_FLAG_OK, AutoBandageFinishedCallback );
-	}
-	else
-	{
-		DoScreenIndependantMessageBox( gzLateLocalizedString[ 10 ], MSG_BOX_FLAG_OK, AutoBandageFinishedCallback );
-	}
+	//The headless server tells its players itself.
+	if( !gfHeadlessAutoResolve )
+		DoScreenIndependantMessageBox( gzLateLocalizedString[ fComplete ? 13 : 10 ], MSG_BOX_FLAG_OK, AutoBandageFinishedCallback );
 
 	gpAR->uiTotalElapsedBattleTimeInMilliseconds += uiParallelPointsUsed * 200;
-	return 1;
+	return fComplete;
+}
+
+STR16 AutoResolveWord( AUTORESOLVE_WORD word )
+{
+	switch( word )
+	{
+		case AR_WORD_RETREAT:				return gpStrategicString[ STR_AR_RETREAT_BUTTON ];
+		case AR_WORD_DONE:					return gpStrategicString[ STR_AR_DONE_BUTTON ];
+		case AR_WORD_NOBODY_BLEEDS:			return gzLateLocalizedString[ 11 ];
+		case AR_WORD_NO_DOCTOR:				return gzLateLocalizedString[ 8 ];
+		case AR_WORD_NO_KIT:				return gzLateLocalizedString[ 9 ];
+		case AR_WORD_BANDAGE:				return gzLateLocalizedString[ 12 ];
+		case AR_WORD_ALL_BANDAGED:			return gzLateLocalizedString[ 13 ];
+		case AR_WORD_SOME_STILL_BLEED:		return gzLateLocalizedString[ 10 ];
+		case AR_WORD_OK:					return pMessageStrings[ MSG_OK ];
+		default:							return NULL;
+	}
 }
 
 // Handle merc morale, global loyalty, first-battle facts, the battle log and
 // the change of sector control, once, when a battle has ended. Stock ran this
 // from the end-of-battle render; the headless server calls it directly.
-static void HandleAutoResolveBattleEnd()
+void HandleAutoResolveBattleEnd()
 {
 	if( !gpAR->fMoraleEventsHandled )
 	{
@@ -1985,7 +1832,8 @@ void RenderAutoResolve()
 	if( gpAR->ubBattleStatus != BATTLE_IN_PROGRESS )
 	{
 		// Handle merc morale, Global loyalty, and change of sector control
-		HandleAutoResolveBattleEnd();
+		if( !gfAutoResolveWatched )
+			HandleAutoResolveBattleEnd();
 		//Render the end battle condition.
 			switch( gpAR->ubBattleStatus )
 			{
@@ -2037,7 +1885,8 @@ void RenderAutoResolve()
 			mprintf( xp, yp, str );
 
 		// Flugente: in any case, reset creature attack variables
-		ResetCreatureAttackVariables();
+		if( !gfAutoResolveWatched )
+			ResetCreatureAttackVariables();
 	}
 
 	MarkButtonsDirty();
@@ -2128,17 +1977,11 @@ static void ARCreateMilitiaSquad( UINT16 *cnt, UINT16 ubEliteMilitia, UINT16 ubR
 	}
 }
 
-void CreateAutoResolveInterface()
+//The window's panels and the small faces of militia and enemies.
+void LoadAutoResolvePictures()
 {
 	VOBJECT_DESC	VObjectDesc;
-	INT32 i;
 	HVOBJECT hVObject;
-
-	//Setup new autoresolve blanket interface.
-	MSYS_DefineRegion( &gpAR->AutoResolveRegion, 0 + xResOffset, 0, SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGH-1, 0,
-		MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
-	gpAR->fRenderAutoResolve = TRUE;
-	gpAR->fExitAutoResolve = FALSE;
 
 	//Load the general panel image pieces, to be combined to make the dynamically sized window.
 	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
@@ -2146,6 +1989,66 @@ void CreateAutoResolveInterface()
 	if( !AddVideoObject( &VObjectDesc, (UINT32 *)&gpAR->iPanelImages ) )
 	{
 		AssertMsg( 0, "Failed to load Interface\\AutoResolve.sti" );
+	}
+
+	//Load the generic faces for civs and enemies
+	sprintf( VObjectDesc.ImageFile, "Interface\\SmFaces.sti" );
+	if( !AddVideoObject( &VObjectDesc, (UINT32 *)&gpAR->iFaces ) )
+	{
+		AssertMsg( 0, "Failed to load Interface\\SmFaces.sti" );
+	}
+	if( GetVideoObject( &hVObject, gpAR->iFaces ) )
+	{
+		hVObject->pShades[ 0 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 255, 255, 255, FALSE );
+		hVObject->pShades[ 1 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 250, 25, 25, TRUE );
+	}
+
+	//Add the battle over panels
+	sprintf( VObjectDesc.ImageFile, "Interface\\indent.sti" );
+	if( !AddVideoObject( &VObjectDesc, (UINT32 *)&gpAR->iIndent	) )
+	{
+		AssertMsg( 0, "Failed to load Interface\\indent.sti" );
+	}
+}
+
+void LoadAutoResolveMercFace( SOLDIERCELL *pCell, BOOLEAN fIMP, UINT8 ubFaceIndex )
+{
+	VOBJECT_DESC VObjectDesc;
+	HVOBJECT hVObject;
+
+	//Load the face
+	VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+	snprintf( VObjectDesc.ImageFile, sizeof( VObjectDesc.ImageFile ), "%s\\65Face\\%02d.sti", fIMP ? "IMPFaces" : "Faces", ubFaceIndex );
+	if( !AddVideoObject( &VObjectDesc, &pCell->uiVObjectID ) )
+	{
+		snprintf( VObjectDesc.ImageFile, sizeof( VObjectDesc.ImageFile ), "Faces\\65Face\\speck.sti" );
+		if( !AddVideoObject( &VObjectDesc, &pCell->uiVObjectID ) )
+		{
+			AssertMsg( 0, String("Failed to load Faces\\65Face\\%02d.sti or it's placeholder, speck.sti", ubFaceIndex) );
+		}
+	}
+
+	if( GetVideoObject( &hVObject, pCell->uiVObjectID ) )
+	{
+		hVObject->pShades[ 0 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 255, 255, 255, FALSE );
+		hVObject->pShades[ 1 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 250, 25, 25, TRUE );
+	}
+}
+
+void CreateAutoResolveInterface()
+{
+	//Setup new autoresolve blanket interface.
+	MSYS_DefineRegion( &gpAR->AutoResolveRegion, 0 + xResOffset, 0, SCREEN_WIDTH, SCREEN_HEIGHT, MSYS_PRIORITY_HIGH-1, 0,
+		MSYS_NO_CALLBACK, MSYS_NO_CALLBACK );
+	gpAR->fRenderAutoResolve = TRUE;
+	gpAR->fExitAutoResolve = FALSE;
+
+	LoadAutoResolvePictures();
+	//add all the faces now
+	for( INT32 i = 0; i < gpAR->ubMercs; ++i )
+	{
+		const MERCPROFILESTRUCT& profile = gMercProfiles[ gpMercs[ i ].pSoldier->identity().profile() ];
+		LoadAutoResolveMercFace( &gpMercs[ i ], profile.Type == PROFILETYPE_IMP, profile.ubFaceIndex );
 	}
 
 	//Load the button images file, and assign it to the first button.
@@ -2182,65 +2085,6 @@ void CreateAutoResolveInterface()
 	gpAR->iButtonImage[ DONEWIN_BUTTON ]	= UseLoadedButtonImage( gpAR->iButtonImage[ PAUSE_BUTTON ], -1, 14, -1, 15, -1 );
 	gpAR->iButtonImage[ DONELOSE_BUTTON ]	= UseLoadedButtonImage( gpAR->iButtonImage[ PAUSE_BUTTON ], -1, 16, -1, 17, -1 );
 
-	//Load the generic faces for civs and enemies
-	sprintf( VObjectDesc.ImageFile, "Interface\\SmFaces.sti" );
-	if( !AddVideoObject( &VObjectDesc, (UINT32 *)&gpAR->iFaces ) )
-	{
-		AssertMsg( 0, "Failed to load Interface\\SmFaces.sti" );
-	}
-	if( GetVideoObject( &hVObject, gpAR->iFaces ) )
-	{
-		hVObject->pShades[ 0 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 255, 255, 255, FALSE );
-		hVObject->pShades[ 1 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 250, 25, 25, TRUE );
-	}
-
-	//Add the battle over panels
-	sprintf( VObjectDesc.ImageFile, "Interface\\indent.sti" );
-	if( !AddVideoObject( &VObjectDesc, (UINT32 *)&gpAR->iIndent	) )
-	{
-		AssertMsg( 0, "Failed to load Interface\\indent.sti" );
-	}
-
-	//add all the faces now
-	for( i = 0; i < gpAR->ubMercs; ++i )
-	{
-		VOBJECT_DESC VObjectDesc;
-		//Load the face
-		VObjectDesc.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-				
-		if ( ( gpMercs[ i ].pSoldier->identity().profile() >= 0 ) && ( gpMercs[ i ].pSoldier->identity().profile() < 100 ) && gMercProfiles[gpMercs[i].pSoldier->identity().profile()].Type == PROFILETYPE_IMP )
-		{
-			sprintf( VObjectDesc.ImageFile, "IMPFaces\\65Face\\%02d.sti", gMercProfiles[ gpMercs[ i ].pSoldier->identity().profile() ].ubFaceIndex );
-		} 
-		else if ( ( gpMercs[ i ].pSoldier->identity().profile() > 99 ) && gMercProfiles[gpMercs[i].pSoldier->identity().profile()].Type == PROFILETYPE_IMP )
-		{			
-			sprintf( VObjectDesc.ImageFile, "IMPFaces\\65Face\\%02d.sti", gMercProfiles[ gpMercs[ i ].pSoldier->identity().profile() ].ubFaceIndex );
-		}
-		else if ( ( gpMercs[ i ].pSoldier->identity().profile() >= 0 ) && ( gpMercs[ i ].pSoldier->identity().profile() < 100 ) )
-		{			
-			sprintf( VObjectDesc.ImageFile, "Faces\\65Face\\%02d.sti", gMercProfiles[ gpMercs[ i ].pSoldier->identity().profile() ].ubFaceIndex );
-		}
-		else 
-		{			
-			sprintf( VObjectDesc.ImageFile, "Faces\\65Face\\%02d.sti", gMercProfiles[ gpMercs[ i ].pSoldier->identity().profile() ].ubFaceIndex );
-		}
-		
-		if( !AddVideoObject( &VObjectDesc, &gpMercs[ i ].uiVObjectID ) )
-		{
-			sprintf( VObjectDesc.ImageFile, "Faces\\65Face\\speck.sti" );
-			if( !AddVideoObject( &VObjectDesc, &gpMercs[ i ].uiVObjectID ) )
-			{
-				AssertMsg( 0, String("Failed to load %Faces\\65Face\\%02d.sti or it's placeholder, speck.sti", gMercProfiles[ gpMercs[ i ].pSoldier->identity().profile() ].ubFaceIndex) );
-			}
-		}
-		
-		if( GetVideoObject( &hVObject, gpMercs[ i ].uiVObjectID ) )
-		{
-			hVObject->pShades[ 0 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 255, 255, 255, FALSE );
-			hVObject->pShades[ 1 ] = Create16BPPPaletteShaded( hVObject->pPaletteEntry, 250, 25, 25, TRUE );
-		}
-	}
-
 	CreateAutoResolveParticipants();
 
 	//Build the interface buffer, and blit the "shaded" background.	This info won't
@@ -2253,7 +2097,7 @@ void CreateAutoResolveInterface()
 
 // The battle's soldiers: militia from this and the surrounding sectors, and the
 // enemy force, associated with its strategic groups. No interface.
-static void CreateAutoResolveParticipants()
+void CreateAutoResolveParticipants()
 {
 	INT32 i, index;
 	UINT16 ubGreenMilitia, ubRegMilitia, ubEliteMilitia;
@@ -2656,7 +2500,10 @@ DebugMsg (TOPIC_JA2,DBG_LEVEL_3,"Autoresolve2");
 
 					// look for NPCs to stop for, anyone is too tired to keep going, if all OK rebuild waypoints & continue movement
 					// NOTE: Only the first group found will stop for NPCs, it's just too much hassle to stop them all
-					PlayerGroupArrivedSafelyInSector( GetGroup( gpMercs[ i ].pSoldier->deployment().groupId() ), fFirstGroup );
+					if( gfHeadlessAutoResolve )
+						PostponeAutoResolveArrival( ubCurrentGroupID ); // the co-op map has to be back first
+					else
+						PlayerGroupArrivedSafelyInSector( GetGroup( gpMercs[ i ].pSoldier->deployment().groupId() ), fFirstGroup );
 					fFirstGroup = FALSE;
 				}
 			}
@@ -2885,57 +2732,63 @@ void RetreatButtonCallback( GUI_BUTTON *btn, INT32 reason )
 {
 	if( reason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
-		INT32 i;
-		for ( i = 0; i < gpAR->ubMercs; ++i )
+		RetreatFromAutoResolve( NULL, gGameExternalOptions.fMilitiaStrategicCommand );
+	}
+}
+
+//Orders the retreat of the mercs, or only of those fLeaves says, and of the militia.
+void RetreatFromAutoResolve( BOOLEAN (*fLeaves)( const SOLDIERCELL *pCell ), BOOLEAN fMilitia )
+{
+	INT32 i;
+	for ( i = 0; i < gpAR->ubMercs; ++i )
+	{
+		if( !(gpMercs[ i ].uiFlags & (CELL_RETREATING|CELL_RETREATED)) && ( !fLeaves || fLeaves( &gpMercs[ i ] ) ) )
 		{
-			if( !(gpMercs[ i ].uiFlags & (CELL_RETREATING|CELL_RETREATED)) )
+			gpMercs[ i ].uiFlags |= CELL_RETREATING | CELL_DIRTY;
+			//Gets to retreat after a total of 2 attacks.
+			gpMercs[ i ].usNextAttack = (UINT16)((1000 + gpMercs[ i ].usNextAttack * 2 + PreRandom( 2000 - gpMercs[ i ].usAttack ))*2);
+			gpAR->usPlayerAttack -= gpMercs[ i ].usAttack;
+			gpMercs[ i ].usAttack = 0;
+		}
+	}
+
+	// Flugente: militia can be ordered to retreat
+	if ( fMilitia )
+	{
+		for ( INT32 i = 0; i < gpAR->ubCivs; ++i )
+		{
+			if ( !(gpCivs[i].uiFlags & (CELL_RETREATING | CELL_RETREATED)) )
 			{
-				gpMercs[ i ].uiFlags |= CELL_RETREATING | CELL_DIRTY;
+				gpCivs[i].uiFlags |= CELL_RETREATING | CELL_DIRTY;
 				//Gets to retreat after a total of 2 attacks.
-				gpMercs[ i ].usNextAttack = (UINT16)((1000 + gpMercs[ i ].usNextAttack * 2 + PreRandom( 2000 - gpMercs[ i ].usAttack ))*2);
-				gpAR->usPlayerAttack -= gpMercs[ i ].usAttack;
-				gpMercs[ i ].usAttack = 0;
+				gpCivs[i].usNextAttack = (UINT16)((1000 + gpCivs[i].usNextAttack * 2 + PreRandom( 2000 - gpCivs[i].usAttack )) * 2);
+				gpAR->usPlayerAttack -= gpCivs[i].usAttack;
+				gpCivs[i].usAttack = 0;
 			}
 		}
+	}
 
-		// Flugente: militia can be ordered to retreat
-		if ( gGameExternalOptions.fMilitiaStrategicCommand )
+	if( gpAR->pRobotCell && ( !fLeaves || fLeaves( gpAR->pRobotCell ) ) )
+	{
+		//if robot is retreating, set the retreat time to be the same as the robot's controller.
+		TacticalActor* robotController =
+			TacticalActorRobotics::controller(
+				*gpAR->pRobotCell->pSoldier);
+		if( robotController == nullptr )
 		{
-			for ( INT32 i = 0; i < gpAR->ubCivs; ++i )
-			{
-				if ( !(gpCivs[i].uiFlags & (CELL_RETREATING | CELL_RETREATED)) )
-				{
-					gpCivs[i].uiFlags |= CELL_RETREATING | CELL_DIRTY;
-					//Gets to retreat after a total of 2 attacks.
-					gpCivs[i].usNextAttack = (UINT16)((1000 + gpCivs[i].usNextAttack * 2 + PreRandom( 2000 - gpCivs[i].usAttack )) * 2);
-					gpAR->usPlayerAttack -= gpCivs[i].usAttack;
-					gpCivs[i].usAttack = 0;
-				}
-			}
+			gpAR->pRobotCell->uiFlags &= ~CELL_RETREATING;
+			gpAR->pRobotCell->uiFlags |= CELL_DIRTY;
+			gpAR->pRobotCell->usNextAttack = 0xffff;
+			return;
 		}
 
-		if( gpAR->pRobotCell )
+		for( i = 0; i < gpAR->ubMercs; ++i )
 		{
-			//if robot is retreating, set the retreat time to be the same as the robot's controller.
-			TacticalActor* robotController =
-				TacticalActorRobotics::controller(
-					*gpAR->pRobotCell->pSoldier);
-			if( robotController == nullptr )
+			if( robotController == gpMercs[ i ].pSoldier )
 			{
-				gpAR->pRobotCell->uiFlags &= ~CELL_RETREATING;
-				gpAR->pRobotCell->uiFlags |= CELL_DIRTY;
-				gpAR->pRobotCell->usNextAttack = 0xffff;
+				//Found the controller, make the robot's retreat time match the contollers.
+				gpAR->pRobotCell->usNextAttack = gpMercs[ i ].usNextAttack;
 				return;
-			}
-
-			for( i = 0; i < gpAR->ubMercs; ++i )
-			{
-				if( robotController == gpMercs[ i ].pSoldier )
-				{
-					//Found the controller, make the robot's retreat time match the contollers.
-					gpAR->pRobotCell->usNextAttack = gpMercs[ i ].usNextAttack;
-					return;
-				}
 			}
 		}
 	}
@@ -3070,44 +2923,47 @@ void MercCellMouseClickCallback( MOUSE_REGION *reg, INT32 reason )
 		}
 
         Assert(pCell);
-		if( pCell->uiFlags & ( CELL_RETREATING | CELL_RETREATED ) )
-		{ //already retreated/retreating.
-			return;
+		RetreatMercFromAutoResolve( pCell );
+	}
+}
+
+void RetreatMercFromAutoResolve( SOLDIERCELL *pCell )
+{
+	if( pCell->uiFlags & ( CELL_RETREATING | CELL_RETREATED ) )
+	{ //already retreated/retreating.
+		return;
+	}
+
+	if( pCell == gpAR->pRobotCell )
+	{ //robot retreats only when controller retreats
+		return;
+	}
+
+	pCell->uiFlags |= CELL_RETREATING | CELL_DIRTY;
+	//Gets to retreat after a total of 2 attacks.
+	pCell->usNextAttack = (UINT16)((1000 + pCell->usNextAttack * 5 + PreRandom( 2000 - pCell->usAttack ))*2);
+	gpAR->usPlayerAttack -= pCell->usAttack;
+	pCell->usAttack = 0;
+
+	if( gpAR->pRobotCell )
+	{ //if controller is retreating, make the robot retreat too.
+		TacticalActor* robotController =
+			TacticalActorRobotics::controller(
+				*gpAR->pRobotCell->pSoldier);
+
+		if( robotController == nullptr )
+		{
+			gpAR->pRobotCell->uiFlags &= ~CELL_RETREATING;
+			gpAR->pRobotCell->uiFlags |= CELL_DIRTY;
+			gpAR->pRobotCell->usNextAttack = 0xffff;
 		}
-
-		Assert( pCell );
-
-		if( pCell == gpAR->pRobotCell )
-		{ //robot retreats only when controller retreats
+		else if( robotController == pCell->pSoldier )
+		{ //Found the controller, make the robot's retreat time match the contollers.
+			gpAR->pRobotCell->uiFlags |= CELL_RETREATING | CELL_DIRTY;
+			gpAR->pRobotCell->usNextAttack = pCell->usNextAttack;
+			gpAR->usPlayerAttack -= gpAR->pRobotCell->usAttack;
+			gpAR->pRobotCell->usAttack = 0;
 			return;
-		}
-
-		pCell->uiFlags |= CELL_RETREATING | CELL_DIRTY;
-		//Gets to retreat after a total of 2 attacks.
-		pCell->usNextAttack = (UINT16)((1000 + pCell->usNextAttack * 5 + PreRandom( 2000 - pCell->usAttack ))*2);
-		gpAR->usPlayerAttack -= pCell->usAttack;
-		pCell->usAttack = 0;
-
-		if( gpAR->pRobotCell )
-		{ //if controller is retreating, make the robot retreat too.
-			TacticalActor* robotController =
-				TacticalActorRobotics::controller(
-					*gpAR->pRobotCell->pSoldier);
-
-			if( robotController == nullptr )
-			{
-				gpAR->pRobotCell->uiFlags &= ~CELL_RETREATING;
-				gpAR->pRobotCell->uiFlags |= CELL_DIRTY;
-				gpAR->pRobotCell->usNextAttack = 0xffff;
-			}
-			else if( robotController == pCell->pSoldier )
-			{ //Found the controller, make the robot's retreat time match the contollers.
-				gpAR->pRobotCell->uiFlags |= CELL_RETREATING | CELL_DIRTY;
-				gpAR->pRobotCell->usNextAttack = pCell->usNextAttack;
-				gpAR->usPlayerAttack -= gpAR->pRobotCell->usAttack;
-				gpAR->pRobotCell->usAttack = 0;
-				return;
-			}
 		}
 	}
 }
@@ -3774,7 +3630,12 @@ void RenderSoldierCellHealth( SOLDIERCELL *pCell )
 	}
 
 	//Draw the retreating text, if applicable
-	if( pCell->uiFlags & CELL_RETREATED && gpAR->ubBattleStatus != BATTLE_VICTORY )
+	if( pCell->uiFlags & CELL_SURRENDERED && gpAR->ubBattleStatus != BATTLE_VICTORY )
+	{
+		usColor = FONT_LTRED;
+		pStr = gpStrategicString[ STR_AR_OVER_SURRENDERED ];
+	}
+	else if( pCell->uiFlags & CELL_RETREATED && gpAR->ubBattleStatus != BATTLE_VICTORY )
 	{
 		usColor = FONT_LTGREEN;
 		swprintf( str, gpStrategicString[ STR_AR_MERC_RETREATED ] );
@@ -3785,7 +3646,7 @@ void RenderSoldierCellHealth( SOLDIERCELL *pCell )
 		if( pCell->pSoldier->vitals().health() >= OKLIFE )
 		{ //Retreating is shared with the status string.	Alternate between the
 			//two every 450 milliseconds
-			if( GetJA2Clock() % 900 < 450 )
+			if( AutoResolveClock() % 900 < 450 )
 			{ //override the health string with the retreating string.
 				usColor = FONT_LTRED;
 				swprintf( str, gpStrategicString[ STR_AR_MERC_RETREATING ] );
@@ -4905,7 +4766,7 @@ static void AttackTarget( SOLDIERCELL *pAttacker, SOLDIERCELL *pTarget )
 		if( pTarget->pSoldier->vitals().health() >= CONSCIOUSNESS || pTarget->uiFlags & CELL_CREATURE )
 		{
 			if( gpAR->fSound )
-				TacticalActorBattleSounds::play(*pTarget->pSoldier, BATTLE_SOUND_HIT1);
+				PlayAutoResolveBattleSound( pTarget, BATTLE_SOUND_HIT1 );
 		}
 		if( !(pTarget->uiFlags & CELL_CREATURE) && iNewLife < OKLIFE && pTarget->pSoldier->vitals().health() >= OKLIFE )
 		{
@@ -5142,7 +5003,7 @@ static void TargetHitCallback( SOLDIERCELL *pTarget, INT32 index )
 	if( pTarget->pSoldier->vitals().health() >= CONSCIOUSNESS )
 	{
 		if( gpAR->fSound )
-			TacticalActorBattleSounds::play(*pTarget->pSoldier, BATTLE_SOUND_HIT1);
+			PlayAutoResolveBattleSound( pTarget, BATTLE_SOUND_HIT1 );
 	}
 
 	if( iNewLife < OKLIFE && pTarget->pSoldier->vitals().health() >= OKLIFE )
@@ -5324,7 +5185,7 @@ static void TargetHitCallback( SOLDIERCELL *pTarget, INT32 index )
 				if ( ARMED_VEHICLE( pTarget->pSoldier ) || ENEMYROBOT( pTarget->pSoldier ) )
 					PlayAutoResolveSample( (UINT8)(S_RAID_TB_BOMB), RATE_11025, 50, 1, MIDDLEPAN );
 				else
-					TacticalActorBattleSounds::play(*pTarget->pSoldier, BATTLE_SOUND_DIE1);
+					PlayAutoResolveBattleSound( pTarget, BATTLE_SOUND_DIE1 );
 			}
 		}
 		#ifdef INVULNERABILITY
@@ -5448,7 +5309,7 @@ BOOLEAN IsBattleOver()
 			if( iNumInvolvedMercs == 1 && !gpAR->ubAliveCivs )
 			{
 				//Robot is the only one left in battle, so instantly kill him.
-				TacticalActorBattleSounds::play(*pRobot,  BATTLE_SOUND_DIE1 );
+				PlayAutoResolveBattleSound( gpAR->pRobotCell, BATTLE_SOUND_DIE1 );
 				pRobot->vitals().health() = 0;
 				gpAR->ubAliveMercs--;
 				iNumInvolvedMercs = 0;
@@ -5458,13 +5319,21 @@ BOOLEAN IsBattleOver()
 
 	if( !gpAR->ubAliveCivs && !iNumInvolvedMercs && iNumMercsRetreated )
 	{
-		//RETREATED
-		gpAR->ubBattleStatus = BATTLE_RETREAT;
+		if( SettleAutoResolvePrisoners() )
+		{
+			//Nobody got away: those who laid down their arms are all that is left.
+			gpAR->ubBattleStatus = BATTLE_SURRENDERED;
+		}
+		else
+		{
+			//RETREATED
+			gpAR->ubBattleStatus = BATTLE_RETREAT;
 
-		// wake everyone up
-		WakeUpAllMercsInSectorUnderAttack( );
+			// wake everyone up
+			WakeUpAllMercsInSectorUnderAttack( );
 
-		RetreatAllInvolvedPlayerGroups( );
+			RetreatAllInvolvedPlayerGroups( );
+		}
 	}
 	else if ( !iNumInvolvedMercs && !iNumInvolvedMilitia && iNumMilitiaRetreated && gGameExternalOptions.fMilitiaStrategicCommand )
 	{
@@ -5487,8 +5356,7 @@ BOOLEAN IsBattleOver()
 			{
 				if( gpMercs[ i ].uiFlags & CELL_EPC )
 				{
-					if( !gfHeadlessAutoResolve )
-						TacticalActorBattleSounds::play(*gpMercs[i].pSoldier, BATTLE_SOUND_DIE1);
+					PlayAutoResolveBattleSound( &gpMercs[ i ], BATTLE_SOUND_DIE1 );
 					gpMercs[ i ].pSoldier->vitals().health() = 0;
 					gpMercs[ i ].pSoldier->vitals().healableInjury() = 0; // added by SANDRO
 					--gpAR->ubAliveMercs;
@@ -5496,7 +5364,7 @@ BOOLEAN IsBattleOver()
 			}
 		}
 
-		for( i = 0; i < gpAR->ubEnemies && !gfHeadlessAutoResolve; ++i )
+		for( i = 0; i < gpAR->ubEnemies; ++i )
 		{
 			if( gpEnemies[ i ].pSoldier->vitals().health() )
 			{
@@ -5504,11 +5372,14 @@ BOOLEAN IsBattleOver()
 					GetEnemyEncounterCode() != BLOODCAT_ATTACK_CODE &&
 					GetEnemyEncounterCode() != ZOMBIE_ATTACK_CODE )
 				{
-					TacticalActorBattleSounds::play(*gpEnemies[i].pSoldier, BATTLE_SOUND_LAUGH1);
+					PlayAutoResolveBattleSound( &gpEnemies[ i ], BATTLE_SOUND_LAUGH1 );
 				}
 				else
 				{
-					PlayJA2Sample( ACR_EATFLESH, RATE_11025, 50, 1, MIDDLEPAN );
+					if( gfHeadlessAutoResolve )
+						RecordAutoResolveSample( ACR_EATFLESH, 50 );
+					else
+						PlayJA2Sample( ACR_EATFLESH, RATE_11025, 50, 1, MIDDLEPAN );
 				}
 				break;
 			}
@@ -5656,6 +5527,12 @@ void SetupDoneInterface()
 
 void SetupSurrenderInterface()
 {
+	if( gfHeadlessAutoResolve )
+	{
+		gpAR->fRenderAutoResolve = TRUE;
+		gpAR->fPendingSurrender = TRUE;
+		return;
+	}
 	HideButton( gpAR->iButton[ PAUSE_BUTTON ] );
 	HideButton( gpAR->iButton[ PLAY_BUTTON ] );
 	HideButton( gpAR->iButton[ FAST_BUTTON ] );
@@ -5715,7 +5592,6 @@ void ProcessBattleFrame()
 	SOLDIERCELL *pAttacker, *pTarget;
 	UINT32 uiDiff;
 	static INT32 iTimeSlice = 0;
-	static BOOLEAN fContinue = FALSE;
 	static UINT32 uiSlice = 0;
 	static INT32 iTotal = 0;
 	static INT32 iMercs = 0;
@@ -5730,21 +5606,21 @@ void ProcessBattleFrame()
 	pAttacker = NULL;
 	iAttacksThisFrame = 0;
 
-	if( fContinue )
+	if( gfContinueBattleFrame )
 	{
-		gpAR->uiCurrTime = GetJA2Clock();
-		fContinue = FALSE;
+		gpAR->uiCurrTime = AutoResolveClock();
+		gfContinueBattleFrame = FALSE;
 		goto CONTINUE_BATTLE;
 	}
 	//determine how much real-time has passed since the last frame
 	if( gpAR->uiCurrTime )
 	{
 		gpAR->uiPrevTime = gpAR->uiCurrTime;
-		gpAR->uiCurrTime = GetJA2Clock();
+		gpAR->uiCurrTime = AutoResolveClock();
 	}
 	else
 	{
-		gpAR->uiCurrTime = GetJA2Clock();
+		gpAR->uiCurrTime = AutoResolveClock();
 		return;
 	}
 	if( gpAR->fPaused )
@@ -5762,7 +5638,7 @@ void ProcessBattleFrame()
 
 	while( iTimeSlice > 0 )
 	{
-		if( gfHeadlessAutoResolve && gpAR->uiTotalElapsedBattleTimeInMilliseconds >= HEADLESS_AUTORESOLVE_MAX_MS )
+		if( gfHeadlessAutoResolve && gpAR->uiTotalElapsedBattleTimeInMilliseconds >= guiHeadlessAutoResolveLimit )
 		{
 			gfHeadlessAutoResolveStalled = true;
 			return;
@@ -5785,14 +5661,14 @@ void ProcessBattleFrame()
 		while( --iTotal )
 		{
 			INT32 cnt;
-			if( iTimeSlice != 0x7fffffff && GetJA2Clock() > gpAR->uiCurrTime+17 ||
+			if( iTimeSlice != 0x7fffffff && AutoResolveClock() > gpAR->uiCurrTime+17 ||
 				!gpAR->fInstantFinish && iAttacksThisFrame > (gpAR->ubMercs+gpAR->ubCivs+gpAR->ubEnemies)/4 )
 			{ //We have spent too much time in here.	In order to maintain 60FPS, we will
 				//leave now, which will allow for updating of the graphics (and mouse cursor),
 				//and all of the necessary locals are saved via static variables.	It'll check
-				//the fContinue flag, and goto the CONTINUE_BATTLE label the next time this function
+				//gfContinueBattleFrame, and goto the CONTINUE_BATTLE label the next time this function
 				//is called.
-				fContinue = TRUE;
+				gfContinueBattleFrame = TRUE;
 				return;
 			}
 			CONTINUE_BATTLE:
@@ -5936,8 +5812,8 @@ static INT32 AutoResolveCorpseGridNo()
 	return RandomGridNo();
 }
 
-NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
-	NativeHeadlessAutoResolveSummary& summary )
+// Whether the army's battle over this sector is one nobody of ours can fight. Victory: it is.
+NativeHeadlessAutoResolveResult CheckMilitiaAutoResolve( GROUP& attacker, bool& unconscious )
 {
 	using Result = NativeHeadlessAutoResolveResult;
 	const UINT8 x = attacker.ubSectorX, y = attacker.ubSectorY;
@@ -5947,7 +5823,7 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	// Battles with the army where no merc of ours can fight, whichever side
 	// arrived: creatures, bloodcats, zombies and bandits keep their own
 	// town-attack bookkeeping and are not covered here.
-	const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );
+	unconscious = NativeOnlyUnconsciousMercsDefend( x, y );
 	const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;
 	if( ( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) ) || attacker.fBetweenSectors || attacker.ubSectorZ ||
 		( IsJa2TacticalWorldLoaded() && gWorldSectorX == x && gWorldSectorY == y && !gbWorldSectorZ ) ||
@@ -5957,6 +5833,36 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 		if( group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors &&
 			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ && !GroupHasInTransitDeadOrPOWMercs( group ) )
 			return Result::UnsupportedContext; // mercs fight their own battles
+	return Result::Victory;
+}
+
+// Stock's battle as its screen sets it up, without the screen.
+void SetUpHeadlessAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN fWakeUp )
+{
+	gfHeadlessAutoResolve = true;
+	gfHeadlessAutoResolveStalled = false;
+	guiHeadlessAutoResolveLimit = HEADLESS_AUTORESOLVE_MAX_MS;
+	AllocateAutoResolveState( ubSectorX, ubSectorY );
+	if( fWakeUp )
+		WakeUpAllMercsInSectorUnderAttack( );
+	CalculateAutoResolveInfo();
+	CalculateSoldierCells( FALSE );
+	CreateAutoResolveParticipants();
+	DetermineTeamLeader( TRUE );
+	DetermineTeamLeader( FALSE );
+	CalculateAttackValues();
+	gpAR->fEnteringAutoResolve = FALSE;
+	gpAR->fExpanding = FALSE;
+}
+
+NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
+	NativeHeadlessAutoResolveSummary& summary )
+{
+	using Result = NativeHeadlessAutoResolveResult;
+	const UINT8 x = attacker.ubSectorX, y = attacker.ubSectorY;
+	bool unconscious = false;
+	if( const Result refused = CheckMilitiaAutoResolve( attacker, unconscious ); refused != Result::Victory )
+		return refused;
 
 	// As the stock pre-battle interface does: an attack on a town or a SAM site
 	// is an invasion, and gives its defenders no advantage.
@@ -5970,19 +5876,7 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	[[maybe_unused]] const auto screen = OverrideCurrentScreen( AUTORESOLVE_SCREEN );
 	const BOOLEAN persistant = gfPersistantPBI;
 	gfPersistantPBI = TRUE;
-	gfHeadlessAutoResolve = true;
-	gfHeadlessAutoResolveStalled = false;
-	AllocateAutoResolveState( x, y );
-	if( unconscious )
-		WakeUpAllMercsInSectorUnderAttack( );
-	CalculateAutoResolveInfo();
-	CalculateSoldierCells( FALSE );
-	CreateAutoResolveParticipants();
-	DetermineTeamLeader( TRUE );
-	DetermineTeamLeader( FALSE );
-	CalculateAttackValues();
-	gpAR->fEnteringAutoResolve = FALSE;
-	gpAR->fExpanding = FALSE;
+	SetUpHeadlessAutoResolve( x, y, unconscious );
 	gpAR->fSound = FALSE;
 	// The stock Finish button: the whole battle in one call, one simulated
 	// second per pass, independent of real time.
@@ -6029,8 +5923,11 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 void ApplyHeadlessAutoResolveSectorLoss()
 {
 	// The stock map screen's follow-up to a lost autoresolve (its dialog box
-	// becomes the caller's notice).
-	if( gsEnemyGainedControlOfSectorID >= 0 )
+	// becomes the caller's notice). Creatures do not hold a sector: they eat who lives there.
+	if( gsCiviliansEatenByMonsters >= 1 && gsEnemyGainedControlOfSectorID >= 0 )
+		AdjustLoyaltyForCivsEatenByMonsters( (UINT8)SECTORX( gsEnemyGainedControlOfSectorID ), (UINT8)SECTORY( gsEnemyGainedControlOfSectorID ),
+			(UINT8)gsCiviliansEatenByMonsters, ( guCreatureAttackType == CREATURE_ATTACK_TYPE_BANDIT ) );
+	else if( gsEnemyGainedControlOfSectorID >= 0 )
 		SetThisSectorAsEnemyControlled( (UINT8)SECTORX( gsEnemyGainedControlOfSectorID ), (UINT8)SECTORY( gsEnemyGainedControlOfSectorID ), 0, TRUE );
 	gsEnemyGainedControlOfSectorID = -1;
 	gsCiviliansEatenByMonsters = -1;
