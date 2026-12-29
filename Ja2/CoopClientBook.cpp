@@ -8,6 +8,7 @@
 
 #include "CoopClientAutoResolve.h"
 #include "CoopClientPlacement.h"
+#include "CoopClientVehicles.h"
 #include "CoopClientCountry.h"
 #include "CoopClientCampaignStart.h"
 #include "CoopClientAssignments.h"
@@ -28,6 +29,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
 		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
 		{CoopSession::CoopBookChapter::SectorExit, &TakeCoopClientSectorExitAnswer},
+		{CoopSession::CoopBookChapter::Vehicles, TakeCoopClientVehicleAnswer},
 		{CoopSession::CoopBookChapter::Country, TakeCoopClientCountryAnswer},
 		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},

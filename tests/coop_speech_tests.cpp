@@ -329,6 +329,42 @@ void BoxesAndCrowds()
 	CHECK(client.ear.talking().number == 9, "the oldest are left out");
 }
 
+// Skyrider answers the player who plots for him; nobody else hears it.
+void ALineOfOnesOwn()
+{
+	CoopSpeechLedger server;
+	Client client;
+	CoopSpokenLine own = Line(CoopLineKind::Outside);
+	own.profile = 97; own.quote = 20;
+	CHECK(!client.ear.tell(own), "nothing is said without a connection");
+	client.look(server);
+	(void)server.say(Line());
+	client.look(server);
+	CHECK(client.ear.tell(own) && client.ear.tell(own) && client.ear.waiting() == 2, "said once, behind what waits");
+	(void)server.say(Line());
+	client.look(server);
+	(void)client.ear.next();
+	CHECK(client.ear.talking().number == 1, "first what the server said before it");
+	client.ear.over();
+	(void)client.ear.next();
+	CHECK(client.ear.talking().number == CoopOwnLine && client.ear.talking().quote == 20, "then the client's own");
+	CHECK(client.ear.tell(own) && client.ear.waiting() == 1, "nobody repeats what they are saying");
+	server.over(true);
+	client.look(server);
+	CHECK(!client.ear.cutShort(), "the server does not know of it and does not break it off");
+	client.ear.over();
+	(void)client.ear.next();
+	CHECK(!client.ear.talking().number, "the line behind it was broken off");
+	const std::uint32_t later = server.say(Line());
+	client.look(server);
+	(void)client.ear.next();
+	CHECK(client.ear.talking().number == later && later != CoopOwnLine, "and the server's lines go on");
+	client.ear.over();
+	CHECK(client.ear.tell(own) && client.ear.waiting() == 1, "later he may say it again");
+	own.kind = CoopLineKind::Box;
+	CHECK(!client.ear.tell(own), "a box is no line of his");
+}
+
 void FacesMove()
 {
 	std::minstd_rand dice{7};
@@ -418,6 +454,7 @@ int main()
 	WhoEndsALine();
 	WhatAClientPlays();
 	BoxesAndCrowds();
+	ALineOfOnesOwn();
 	FacesMove();
 	VoicesHaveALength();
 	if (!failures) std::printf("co-op speech: all checks passed\n");

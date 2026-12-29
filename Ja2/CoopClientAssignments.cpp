@@ -4,6 +4,9 @@
 #include "CoopClientAssignMenu.h"
 #include "CoopClientBook.h"
 #include "CoopClientMapGroup.h"
+#include "FullEngineCoopClientRuntime.h"
+#include "FullEngineCoopClientScreen.h"
+#include "FullEngineCoopClientStrategicMap.h"
 #include "english.h"
 #include "input.h"
 #include "renderworld.h"
@@ -116,6 +119,7 @@ Assign::Box Drawn(CoopAssignBox kind) noexcept
 		case CoopAssignBox::FacilityWork: return Assign::Box::FacilityWork;
 		case CoopAssignBox::Prisoners: return Assign::Box::Prisoners;
 		case CoopAssignBox::Disease: return Assign::Box::Disease;
+		case CoopAssignBox::Vehicle: return Assign::Box::Vehicle;
 		default: return Assign::Box::None;
 	}
 }
@@ -389,6 +393,16 @@ bool TakeCoopClientAssignmentAnswer(const CoopBookAnswer& answer)
 		return true;
 	}
 	if (answer.outcome != CoopBookOutcome::Refused || answer.text.empty()) return false;
+	FullEngineCoopClientPresentationView sector;
+	if (Sent.work == CoopAssignWork::BoardVehicle &&
+		(FullEngineCoopClientMapViewOpen() || !GetFullEngineCoopClientRuntime().presentationView(sector)))
+	{
+		// Stock says why nobody gets in on the map, and its menu is gone by then. In a
+		// sector no map shows the note: a box says it, as for the other work.
+		BeginFullEngineCoopClientMapNote(answer.text.c_str(), FullEngineCoopClientMessageClock());
+		MenuDone = MenuDone || MenuWaits;
+		return true;
+	}
 	if (ask == CoopAssignAsk::FacilityDebt || ask == CoopAssignAsk::FacilityCost)
 	{
 		Open(ask == CoopAssignAsk::FacilityDebt ? Ask::About::Debt : Ask::About::Cost, answer.text);

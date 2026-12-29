@@ -219,7 +219,8 @@ CoopBookAnswer RunDedicatedCoopPersonLook(const CoopSession::CoopBookView& view,
 
 void ShowDedicatedCoopSectorAssignment(TacticalActor& merc)
 {
-	if (!merc.roster().inSector()) return;
+	// Whoever got into a vehicle has the pose of their seat already.
+	if (!merc.roster().inSector() || merc.assignment().current() == VEHICLE) return;
 	(void)TacticalActorRouteExecution::stop(merc);
 	ShowAssignment(merc);
 }

@@ -151,6 +151,7 @@ std::size_t PayloadSize(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::PickupPile: return 16;
 		case TacticalIntentKind::DetachItem: return 16;
 		case TacticalIntentKind::ReloadRobot: return 17;
+		case TacticalIntentKind::UseVehicle: return 8;
 		case TacticalIntentKind::ItemBox: return ItemBoxOrderBytes + 8;
 		case TacticalIntentKind::Stop:
 		case TacticalIntentKind::EndTurn:
@@ -199,6 +200,7 @@ bool IsKnownTacticalIntentKind(TacticalIntentKind kind) noexcept
 		case TacticalIntentKind::PickupPile:
 		case TacticalIntentKind::DetachItem:
 		case TacticalIntentKind::ReloadRobot:
+		case TacticalIntentKind::UseVehicle:
 		case TacticalIntentKind::ItemBox:
 			return true;
 	}
@@ -293,6 +295,8 @@ TacticalIntentKind KindOf(const TacticalIntentPayload& payload) noexcept
 			return TacticalIntentKind::DetachItem;
 		if constexpr (std::is_same<Payload, ReloadRobotTacticalIntent>::value)
 			return TacticalIntentKind::ReloadRobot;
+		if constexpr (std::is_same<Payload, UseVehicleTacticalIntent>::value)
+			return TacticalIntentKind::UseVehicle;
 		if constexpr (std::is_same<Payload, ItemBoxTacticalIntent>::value)
 			return TacticalIntentKind::ItemBox;
 		return TacticalIntentKind::PassInterrupt;
@@ -375,6 +379,9 @@ bool IsStructurallyValidTacticalIntent(const TacticalIntent& intent) noexcept
 		if constexpr (std::is_same<Payload, TakeMoneyTacticalIntent>::value)
 			return payload.amount != 0 && payload.amount % 10 == 0 && payload.expectedInventoryRevision != 0 &&
 				(payload.slot == TakeMoneyFromAccount ? payload.amount <= MaximumTakenFromAccount : payload.slot < 256);
+		if constexpr (std::is_same<Payload, UseVehicleTacticalIntent>::value)
+			return payload.vehicle.valid() && payload.use <= VehicleUse::Seat &&
+				(payload.use == VehicleUse::Leave ? payload.seat == 0 : payload.seat < MaximumTacticalVehicleSeats);
 		if constexpr (std::is_same<Payload, PickupPileTacticalIntent>::value)
 			return payload.chosen != 0 && payload.expectedInventoryRevision != 0;
 		if constexpr (std::is_same<Payload, DetachItemTacticalIntent>::value)
@@ -498,6 +505,13 @@ TacticalIntentCodecResult EncodeTacticalIntent(
 			{
 				WriteU16(encoded, payload.slot);
 				WriteU64(encoded, payload.expectedInventoryRevision);
+			}
+			else if constexpr (std::is_same<Payload, UseVehicleTacticalIntent>::value)
+			{
+				WriteU16(encoded, payload.vehicle.slot);
+				WriteU32(encoded, payload.vehicle.incarnation);
+				encoded.push_back(static_cast<std::uint8_t>(payload.use));
+				encoded.push_back(payload.seat);
 			}
 			else if constexpr (std::is_same<Payload, TakeMoneyTacticalIntent>::value)
 			{
@@ -814,6 +828,18 @@ TacticalIntentCodecResult DecodeTacticalIntent(
 			if (!ReadU16(input, end, payload.slot) ||
 				!ReadU64(input, end, payload.expectedInventoryRevision))
 				return TacticalIntentCodecResult::Invalid;
+			decoded.payload = payload;
+			break;
+		}
+		case TacticalIntentKind::UseVehicle:
+		{
+			UseVehicleTacticalIntent payload;
+			if (!ReadU16(input, end, payload.vehicle.slot) ||
+				!ReadU32(input, end, payload.vehicle.incarnation) ||
+				end - input < 2)
+				return TacticalIntentCodecResult::Invalid;
+			payload.use = static_cast<VehicleUse>(*input++);
+			payload.seat = *input++;
 			decoded.payload = payload;
 			break;
 		}
