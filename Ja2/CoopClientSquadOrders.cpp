@@ -777,6 +777,12 @@ void AskCoopClientPause() noexcept
 	pauseWantedAt = FullEngineCoopClientMessageClock();
 }
 
+void RenderCoopClientPauseBox() noexcept
+{
+	try { DrawPauseBox(); }
+	catch (...) {}
+}
+
 void HandleCoopClientPausedInput() noexcept
 {
 	InputAtom event;

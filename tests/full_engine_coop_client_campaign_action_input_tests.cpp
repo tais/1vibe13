@@ -1332,8 +1332,8 @@ void MapEdgeConfirmation()
 		below->destinationX == 9 && below->destinationY == 2, "and the confirmation crosses it");
 }
 
-// The same arrow in a battle the squad may walk out of: only the edge arms, and
-// the confirmation names the battle.
+// The same arrow in a battle mercs may walk out of: only an exit arms, and the
+// confirmation names the battle.
 void RetreatConfirmation()
 {
 	using K = FullEngineCoopClientReturnToMapInput::Key;
@@ -1345,8 +1345,12 @@ void RetreatConfirmation()
 		const auto answer = input.handle(k, true, false, &f.status, &f.groups, f.enabled, f.pending, group, x, y, edge, battle);
 		(void)input.handle(k, false, true, &f.status, &f.groups, f.enabled, f.pending, {}, 0, 0, 0, battle);
 		return answer; };
-	CHECK(!key(K::Arm) && !input.armed() && !key(K::ArmBandage) && !input.bandageArmed() && !key(K::ArmExit, squad) && !input.exitArmed(),
-		"a battle has no way back to the map, no auto-bandage and no stairs out");
+	CHECK(!key(K::Arm) && !input.armed() && !key(K::ArmBandage) && !input.bandageArmed(),
+		"a battle has no way back to the map and no auto-bandage");
+	CHECK(!key(K::ArmExit, squad) && input.exitArmed() && input.retreats(), "stairs lead out of it");
+	const auto stairs = key(K::Confirm);
+	CHECK(stairs && stairs->action == CoopCampaignAction::TakeExitGrid && stairs->group == squad && !input.exitArmed(),
+		"for exactly that squad");
 	CHECK(!key(K::ArmEdge, squad, 11, 1, 2) && !input.edgeArmed(), "a sector two edges away cannot be armed");
 	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && input.edgeArmed() && input.retreats(), "the exit arrow arms the retreat");
 	const auto answer = key(K::Confirm);
@@ -1364,7 +1368,7 @@ void RetreatConfirmation()
 	f.status.securedSector = 0; (void)key(K::ArmEdge, squad, 10, 1, 2); (void)key(K::Cancel);
 	CHECK(!input.edgeArmed(), "Esc disarms the retreat");
 	f.groups.groups[0].z = 1; ++f.groups.revision;
-	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && !input.edgeArmed(), "a battle underground is not left over an edge yet");
+	CHECK(!key(K::ArmEdge, squad, 10, 1, 2) && input.edgeArmed(), "underground the arrow leads out of a battle as well");
 }
 
 // 5.6: stock's Alt+A arms auto-bandage and Enter answers stock's question;
@@ -1399,17 +1403,17 @@ void AutoBandageConfirmation()
 		"Esc stops it in exactly that secured sector");
 }
 
-// M and Alt+A do nothing before the sector is won: the player is told so, once
+// Alt+A does nothing before the sector is won: the player is told so, once
 // per press, and nothing is armed or sent.
 void RefusedBeforeWon()
 {
 	using K = FullEngineCoopClientReturnToMapInput::Key;
-	for (const auto k : {K::Arm, K::ArmBandage})
+	for (const auto k : {K::ArmBandage})
 		for (const std::uint64_t battle : {std::uint64_t(0), std::uint64_t(77)})
 		{
 			Fixture f; FullEngineCoopClientReturnToMapInput input;
 			f.status.phase = CoopCampaignPhase::Tactical;
-			CHECK(input.refusedBeforeWon(k, f.status), "M and Alt+A in a sector with enemies are answered");
+			CHECK(input.refusedBeforeWon(k, f.status), "Alt+A in a sector with enemies is answered");
 			CHECK(!input.handle(k, true, false, &f.status, &f.groups, true, false, {}, 0, 0, 0, battle) &&
 				!input.armed() && !input.bandageArmed(), "and arm nothing");
 			CHECK(!input.refusedBeforeWon(k, f.status), "a held key is answered once");
@@ -1427,7 +1431,7 @@ void RefusedBeforeWon()
 		}
 	Fixture f; const FullEngineCoopClientReturnToMapInput input;
 	f.status.phase = CoopCampaignPhase::Tactical;
-	for (const auto k : {K::None, K::Confirm, K::Cancel, K::ArmExit, K::ArmEdge, K::StopBandage, K::Count})
+	for (const auto k : {K::None, K::Arm, K::Confirm, K::Cancel, K::ArmExit, K::ArmEdge, K::StopBandage, K::Count})
 		CHECK(!input.refusedBeforeWon(k, f.status), "no other key is answered here");
 }
 

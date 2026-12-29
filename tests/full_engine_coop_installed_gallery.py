@@ -419,10 +419,11 @@ class Coop(Side):
         time.sleep(1)
 
     def leave_sector(self):
-        # The whole team leaves, so the client asks first; Enter is stock's YES.
-        self.key("m")
-        time.sleep(1)
-        self.key("ENTER")
+        # m only shows this player the map. A time key there asks whether everybody leaves the sector, and Enter is
+        # stock's YES; the slower key runs no time afterwards.
+        for name in ("m", "-", "ENTER"):
+            self.key(name)
+            time.sleep(1)
 
 
 # The scenes, in the order they are played.

@@ -8,6 +8,8 @@
 // line stock says on this server (Tactical/SpokenLineObserver.h) becomes a record for the
 // players: merc quotes, the talk panel's lines, people who are not here, shouts in boxes.
 void BindDedicatedCoopSpeech() noexcept;
+// How somebody's face looks and moves now; `soldier` may be null.
+CoopSession::CoopSpokenFace DedicatedCoopFaceOf(std::uint8_t profile, const class TacticalActor* soldier) noexcept;
 void UnbindDedicatedCoopSpeech() noexcept;
 
 void WriteDedicatedCoopSpeech(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
