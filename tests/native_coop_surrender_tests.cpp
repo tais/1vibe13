@@ -48,6 +48,8 @@
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "TacticalActorStateFlags.h"
+#include "Vehicles.h"
+#include "worlddef.h"
 #include "Strategic Movement.h"
 #include "StrategicGroupHost.h"
 #include "ai.h"
@@ -60,6 +62,7 @@
 #include "message.h"
 #include "PreBattle Interface.h"
 #include "Simulation Command Legacy.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "TacticalActorPendingActionTypes.h"
 #include "strategic.h"
 #include "strategicmap.h"
@@ -758,6 +761,50 @@ int TestAssignments()
 	map.tactical = false; map.strategic = true; map.securedSector = 0; map.mercs.clear();
 	NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1);
 
+	// The Vehicle line: no car, one nobody bought, one of the team's, and a full one.
+	const auto rides = [&](const CoopSession::CoopAssignMenu& menu, unsigned place, Shade shade, INT32 vehicle)
+	{
+		const auto line = mainLine(menu, place);
+		const auto box = boxOf(menu, Box::Vehicle);
+		return line.place == place && line.act == Act::Open && line.opens < menu.boxes.size() &&
+			menu.boxes[line.opens].kind == Box::Vehicle && box.lines.size() == 2 && box.lines[0].work == Work::BoardVehicle &&
+			box.lines[0].a == vehicle && box.lines[0].shade == shade && box.lines[0].text == L"Hummer" && box.lines[1].act == Act::Close;
+	};
+	SetProfileName(gNewVehicle[HUMMER].NewVehicleStrings, L"Hummer");
+	gNewVehicle[HUMMER].iNewSeatingCapacities = 2; gNewVehicle[HUMMER].iNewMvtTypes = 1; gNewVehicle[HUMMER].VehicleSeats[0].fDriver = TRUE;
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};
+	// The game's map array exists whether or not a sector is loaded.
+	std::vector<MAP_ELEMENT> tiles(static_cast<std::size_t>(WORLD_MAX));
+	gpWorldLevelData = tiles.data();
+	InitAllVehicles();
+	CHECK(!listed(menuOf(teacher), ASSIGN_MENU_VEHICLE), "without a car the menu has no such line");
+	SetFactFalse(FACT_OK_USE_HUMMER);
+	const INT32 hummer = AddVehicleToList(9, 1, 0, HUMMER);
+	CHECK(hummer >= 0 && !listed(menuOf(teacher), ASSIGN_MENU_VEHICLE), "nor with one that is not the team's");
+	SetFactTrue(FACT_OK_USE_HUMMER);
+	if (failures) return 1;
+	CHECK(rides(menuOf(teacher), ASSIGN_MENU_VEHICLE, Shade::Green, hummer), "the bought one is in stock's box");
+	Answer boards = order(teacher, Work::BoardVehicle, static_cast<unsigned>(hummer));
+	CHECK(boards.outcome == Outcome::Refused && !boards.text.empty() && CoopSession::CoopAssignAskOf(boards.detail) == Ask::None,
+		"a car nobody has seen yet can't be boarded from the map, and says so");
+	auto& body = *repository.resolve(4);
+	body.identity().id() = SoldierID{4}; body.identity().incarnation() = 105; body.identity().profile() = HUMMER;
+	body.roster().active() = TRUE; body.roster().team() = OUR_TEAM;
+	body.status().flags() |= SOLDIER_VEHICLE; body.vehicleState().tacticalVehicleId() = static_cast<INT8>(hummer);
+	body.deployment().setSector(9, 1, 0); body.vitals().health() = body.vitals().maximumHealth() = 100;
+	CHECK(AdoptJa2TacticalEntity(body), "its body");
+	CHECK(order(teacher, Work::BoardVehicle, static_cast<unsigned>(hummer)).outcome == Outcome::Applied &&
+		now(teacher) == VEHICLE && teacher.deployment().vehicleId() == hummer, "a click on it gets the merc in");
+	pupil.employment().mercenaryType() = MERC_TYPE__EPC;
+	CHECK(rides(menuOf(pupil), EPC_MENU_VEHICLE, Shade::Green, hummer), "whom they escort may ride too");
+	gNewVehicle[HUMMER].iNewSeatingCapacities = 1;
+	CHECK(rides(menuOf(pupil), EPC_MENU_VEHICLE, Shade::Yellow, hummer), "a full car is yellow");
+	boards = order(pupil, Work::BoardVehicle, static_cast<unsigned>(hummer));
+	CHECK(boards.outcome == Outcome::Refused && boards.text.find(L"Hummer") != std::wstring::npos && now(pupil) != VEHICLE,
+		"a full one says so in stock's words");
+	CHECK(order(pupil, Work::BoardVehicle, 200).outcome == Outcome::Refused, "and there is no such vehicle");
+	gpWorldLevelData = nullptr;
+
 	ForgetDedicatedCoopAssignQuestions();
 	history.stop();
 	std::puts(failures ? "native co-op assignments: FAIL" : "native co-op assignments: PASS");
@@ -795,8 +842,8 @@ int TestNativePrompts()
 			told[0].priority == MSG_INTERFACE;
 	};
 
-	CHECK(ask(NPC_ACTION_WALDO_REPAIR_REQUESTOR, L"Repair it?") == MSG_BOX_RETURN_NO &&
-		toldOnce(L"Not possible in co-op yet, so the server said no to Daryl: \"Repair it?\""),
+	CHECK(ask(NPC_ACTION_PROMPT_PLAYER_TO_LIE, L"Is it true?") == MSG_BOX_RETURN_NO &&
+		toldOnce(L"Not possible in co-op yet, so the server said no to Daryl: \"Is it true?\""),
 		"what co-op cannot do is declined and both players read it once");
 	// What the players answer: the box stays open with the clock stopped, and the
 	// answer is the value stock's own button gives it.
@@ -806,7 +853,8 @@ int TestNativePrompts()
 		NPC_ACTION_ASK_ABOUT_PAYING_RPC_WITH_DAILY_SALARY, NPC_ACTION_REDUCE_CONRAD_SALARY_CONDITIONS,
 		NPC_ACTION_BUY_LEATHER_KEVLAR_VEST, NPC_ACTION_MEDICAL_REQUESTOR, NPC_ACTION_MEDICAL_REQUESTOR_2,
 		NPC_ACTION_KROTT_REQUESTOR, NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR,
-		NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT};
+		NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT, NPC_ACTION_BUY_VEHICLE_REQUESTOR, NPC_ACTION_WALDO_REPAIR_REQUESTOR,
+		JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
 	using Answer = DedicatedCoopNpcAnswerResult;
 	std::uint32_t last = 0;
 	for (const UINT16 type : asked)
@@ -846,13 +894,13 @@ int TestNativePrompts()
 		"a box that is gone holds nobody up");
 	npc.identity().profile() = DARREN;
 	const UINT16 declined[] = {
-		NPC_ACTION_BUY_VEHICLE_REQUESTOR, NPC_ACTION_WALDO_REPAIR_REQUESTOR, JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
+		NPC_ACTION_PROMPT_PLAYER_TO_LIE};
 	for (const UINT16 type : declined)
 		CHECK(ask(type, L"You want to drive?") == MSG_BOX_RETURN_NO &&
 			toldOnce(L"Not possible in co-op yet, so the server said no to Darren: \"You want to drive?\""),
 			"every declined request names the person and what they asked, once");
 	SetDialogueDestinationSoldier(TacticalEntityId{});
-	CHECK(ask(NPC_ACTION_BUY_VEHICLE_REQUESTOR, L"You want to drive?") == MSG_BOX_RETURN_NO &&
+	CHECK(ask(NPC_ACTION_PROMPT_PLAYER_TO_LIE, L"You want to drive?") == MSG_BOX_RETURN_NO &&
 		toldOnce(L"Not possible in co-op yet, so the server said no: \"You want to drive?\""),
 		"a request from somebody unknown still gives the line");
 	CHECK(ask(NPC_ACTION_ASK_ABOUT_PAYING_RPC, L"Hire somebody?") == MSG_BOX_RETURN_NO && !DedicatedCoopNpcQuestionPending(),

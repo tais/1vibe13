@@ -65,7 +65,7 @@ std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker);
 // False when anybody there can fight, or is a robot, an escorted person or in
 // a vehicle, which co-op does not autoresolve.
 bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y);
-// Our first squad on foot in this surface sector that can meet an attack there: all of it can take part, and
+// Our first squad, on foot or in a vehicle, in this surface sector that can meet an attack there: all of it can take part, and
 // somebody in it can speak for it. Null: none.
 GROUP* FindNativePreBattleSquad(std::uint8_t x, std::uint8_t y);
 // The panel's COND column for a merc: the index of stock's pConditionStrings

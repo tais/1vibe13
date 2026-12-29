@@ -988,6 +988,11 @@ BOOLEAN RemoveSoldierFromVehicle( TacticalActor *pSoldier, INT32 iId )
 				{
 					AddPlayerToGroup( pVehicleList[ iId ].ubMovementGroup, pVehicleSoldier	);
 				}
+				else
+				{
+					// Still a member of it, as in AddSoldierToVehicle: leaving the squad took only the number away.
+					pVehicleSoldier->deployment().groupId() = pVehicleList[ iId ].ubMovementGroup;
+				}
 				ChangeSoldiersAssignment( pVehicleSoldier, ASSIGNMENT_EMPTY );
 
 
@@ -1534,10 +1539,8 @@ BOOLEAN KillAllInVehicle( INT32 iId )
 			ResolveVehiclePassenger( iId, iCounter );
 		if( passenger != NULL )
 		{
-			if( KillPersonInVehicle( iId, passenger ) == FALSE )
-			{
-				return( FALSE );
-			}
+			// somebody who is dead already does not save those behind them
+			(void)KillPersonInVehicle( iId, passenger );
 		}
 	}
 	return ( TRUE );
@@ -1946,8 +1949,9 @@ BOOLEAN ExitVehicle( TacticalActor *pSoldier )
 		pSoldier->awareness().opponentKnowledge()[ pVehicle->identity().id() ] = 1;
 
 		// Add to sector....
+		// On the free tile found above: their old place is the seat inside.
 		INT16 sX, sY;
-		ConvertGridNoToCenterCellXY(pSoldier->position().gridNo(), &sX, &sY);
+		ConvertGridNoToCenterCellXY(TileIsOutOfBounds(sGridNo) ? pSoldier->position().gridNo() : sGridNo, &sX, &sY);
 		(void)TacticalActorWorldPlacement::setPosition(*pSoldier, sX, sY );
 
 		// anv: since now they can shoot it's important to set passenger to proper stance
@@ -3301,6 +3305,12 @@ BOOLEAN DoesVehicleGroupHaveAnyPassengers( GROUP *pGroup )
 
 BOOLEAN	IsHelicopterInSector(INT16 sX, INT16 sY)
 {
+	// no helicopter yet, or none any more
+	if ( !VehicleIdIsValid( iHelicopterVehicleId ) )
+	{
+		return FALSE;
+	}
+
 	if ( pVehicleList[ iHelicopterVehicleId ].sSectorX == sX && pVehicleList[ iHelicopterVehicleId ].sSectorY == sY )
 	{
 		return TRUE;

@@ -46,6 +46,15 @@ struct FullEngineCoopClientRefusalSentence
 	const char* operator()(const CoopSession::DepositMoneyTacticalIntent&) const noexcept { return "The money cannot be moved now."; }
 	const char* operator()(const CoopSession::TakeMoneyTacticalIntent&) const noexcept { return "The money cannot be moved now."; }
 	const char* operator()(const CoopSession::TrapAnswerTacticalIntent&) const noexcept { return "The merc cannot work on it from here."; }
+	const char* operator()(const CoopSession::UseVehicleTacticalIntent& order) const noexcept
+	{
+		switch (order.use)
+		{
+		case CoopSession::VehicleUse::Leave: return "The merc cannot get out here now.";
+		case CoopSession::VehicleUse::Seat: return "The merc cannot have that seat now.";
+		default: return "The merc cannot get into that now.";
+		}
+	}
 };
 
 inline const char* FullEngineCoopClientRefusalWords(const CoopSession::TacticalIntentPayload& order) noexcept
