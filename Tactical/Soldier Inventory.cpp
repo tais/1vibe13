@@ -4,6 +4,11 @@
 
 #include <cassert>
 
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+extern "C" void __sanitizer_print_stack_trace();	// TEMPORARY
+#endif
+#endif
 InventorySlots::InventorySlots(int slotCount)
 {
 	if (slotCount < 0)
@@ -69,6 +74,11 @@ void InventorySlots::ensureSlot(size_type slot)
 {
 	if (slot >= size())
 	{
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+		__sanitizer_print_stack_trace();	// TEMPORARY
+#endif
+#endif
 		resize(slot + 1);
 		DebugBreakpoint();
 	}
