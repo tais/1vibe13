@@ -106,6 +106,12 @@ bool Turns(int count = 2)
 	for (int turn = 0; turn < count; ++turn) served = Turn() && served;
 	return served;
 }
+// The battle has the screen for two frames before the shop stands there again.
+bool Back()
+{
+	(void)Turns(4);
+	return Turns();
+}
 void Tap(Point at, bool right = false)
 {
 	const UINT32 where = static_cast<UINT32>(at.y) << 16 | static_cast<UINT32>(at.x);
@@ -335,7 +341,7 @@ void Table(int buttons)
 		const CoopClientShopTurn away;
 	}
 	CHECK(!CaptureCoopClientShop().box && !gfInMsgBox && Silent(), "goes with the screen when something else needs it");
-	CHECK(Turns(6) && CaptureCoopClientShop().box && Silent(), "and stands there again when the shop is back");
+	CHECK(Back() && CaptureCoopClientShop().box && Silent(), "and stands there again when the shop is back");
 	Trade.question = 0;
 	Say();
 	CHECK(Turns() && !CaptureCoopClientShop().box && Silent(), "that nobody has to answer any more");
@@ -350,7 +356,7 @@ void Table(int buttons)
 		const CoopClientShopTurn away;
 	}
 	CHECK(!CaptureCoopClientShop().shown && !(guiTacticalInterfaceFlags & INTERFACE_SHOPKEEP_INTERFACE), "something else needs the screen");
-	CHECK(Turns(5) && ShopIsUp() && CaptureCoopClientShop().dealersOffer == 1 && Silent(), "then it is back with the same table");
+	CHECK(Back() && ShopIsUp() && CaptureCoopClientShop().dealersOffer == 1 && Silent(), "then it is back with the same table");
 	CHECK(Everything() == before, "all that without a change here");
 	ShutIt(buttons);
 }

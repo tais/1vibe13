@@ -86,7 +86,7 @@ int failures = 0;
 constexpr UINT16 Rag = 900, Lamp = 901, Knife = 902;
 constexpr UINT8 Pocket = 1;
 constexpr UINT8 FranzId = 124, ArnieId = 128, IvanId = 7, FoxId = 8, GuestId = 9;
-constexpr INT8 FranzShop = ARMS_DEALER_FRANZ, ArnieShop = 14;
+constexpr INT8 FranzShop = ARMS_DEALER_FRANZ, ArnieShop = 14, StoreShop = 45;
 constexpr INT32 Balance = 10000, Cash = 5000;
 
 INT32 Middle() { return (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2; }
@@ -200,7 +200,7 @@ Totals Count()
 	}
 	for (std::size_t index = 0; index < gWorldItems.size(); ++index)
 		if (gWorldItems[index].fExists) Add(totals, gWorldItems[index].object);
-	for (const INT8 dealer : {FranzShop, ArnieShop})
+	for (const INT8 dealer : {FranzShop, ArnieShop, StoreShop})
 	{
 		totals[Money] += gArmsDealerStatus[dealer].uiArmsDealersCash;
 		for (DEALER_SPECIAL_ITEM& item : gArmsDealersInventory[dealer])
@@ -366,7 +366,7 @@ void ClearGround()
 
 void Restock()
 {
-	for (const INT8 dealer : {FranzShop, ArnieShop})
+	for (const INT8 dealer : {FranzShop, ArnieShop, StoreShop})
 	{
 		gArmsDealersInventory[dealer].clear();
 		gArmsDealerStatus[dealer].initialize();
@@ -476,8 +476,9 @@ void BuyAndSell(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fo
 	fox.position().gridNo() = Middle() + 40;
 	CHECK(one.customer(ivan) == CoopBookOutcome::Applied && one.customer(fox) == CoopBookOutcome::Applied, "a merc far off may be looked at");
 	Serve(one, two);
-	CHECK(DedicatedCoopShopOpen() && one.click(CoopShopPlace::Goods, place, one.goods()[0].item) != CoopBookOutcome::Applied,
-		"but does not trade from there");
+	// As on stock's screen they may choose, and that is all.
+	CHECK(DedicatedCoopShopOpen() && !one.state.inReach && one.click(CoopShopPlace::Goods, place, Rag) == CoopBookOutcome::Applied &&
+		one.deal(one.state.table) == CoopBookOutcome::Refused && !one.state.question, "but does not trade from there");
 	fox.position().gridNo() = stood;
 	EndDedicatedCoopShop("done");
 	Serve(one, two);
@@ -775,6 +776,52 @@ void Goodbye(Player& one, Player& two, TacticalActor& ivan)
 	CHECK(!DedicatedCoopShopOpen(), "closes with the sector");
 }
 
+// Somebody in a store without a name of their own, once for money and once for intel.
+void Store(Player& one, Player& two, TacticalActor& ivan)
+{
+	TacticalActor& keeper = Person(202, NO_PROFILE, Middle() - 1 - WORLD_COLS, CIV_TEAM);
+	const UINT32 kind = armsDealerInfo[StoreShop].uiFlags;
+	for (const bool intel : {false, true})
+	{
+		Restock();
+		Strip(ivan);
+		OBJECTTYPE object;
+		Give(object, Rag, {100, 100});
+		AddObjectToArmsDealerInventory(StoreShop, &object);
+		armsDealerInfo[StoreShop].uiFlags = intel ? kind | ARMS_DEALER_DEALWITHINTEL : kind;
+		LaptopSaveInfo.dIntelPool = 10;
+		const Totals before = Count();
+		EnterShopKeeperInterfaceScreen_NonNPC(StoreShop, keeper.identity().id());
+		Serve(one, two);
+		CHECK(one.state.mine && one.state.dealer == StoreShop && one.state.trader == GetJa2TacticalEntityId(keeper) && !one.state.face.family &&
+			one.state.customer == GetJa2TacticalEntityId(ivan) && one.state.intel == 10, "whoever stands nearest trades in a store");
+		CHECK(DedicatedCoopShopKeeps(GetJa2TacticalEntityId(keeper)), "and its keeper has no time for others");
+		const auto goods = one.goods();
+		const CoopShopSlot* const rags = Find(goods, Rag);
+		CHECK(rags && rags->price > 0 && (!intel || rags->price == 3), intel ? "the script says what a rag costs in intel" : "a rag has its price");
+		if (!rags) return;
+		const auto price = static_cast<INT32>(rags->price);
+		CHECK(one.click(CoopShopPlace::Goods, rags->place, Rag) == CoopBookOutcome::Applied && one.deal(one.state.table) == CoopBookOutcome::Applied &&
+			one.state.question && one.state.asks == static_cast<std::uint8_t>(intel ? ShopTableQuestion::PayIntel : ShopTableQuestion::PayFromAccount) &&
+			one.state.amount == static_cast<std::uint32_t>(price), "it is asked for");
+		const INT32 balance = LaptopSaveInfo.iCurrentBalance;
+		CHECK(one.answer(one.state.question, true) == CoopBookOutcome::Applied && one.playersOffer().size() == 1 &&
+			LaptopSaveInfo.iCurrentBalance == balance - (intel ? 0 : price) && one.state.intel == 10 - (intel ? price : 0), "and paid with what they take");
+		EndDedicatedCoopShop("done");
+		Totals after = Count();
+		// Intel is no money: what the dealer was given is nowhere.
+		if (intel) after[Money] = before.at(Money);
+		bool has = false;
+		for (int place = 0; place < NUM_INV_SLOTS; ++place)
+			has = has || (ivan.inventory()[place].exists() && ivan.inventory()[place].usItem == Rag);
+		CHECK(after == before && has, "the rag is the merc's");
+	}
+	armsDealerInfo[StoreShop].uiFlags = kind;
+	keeper.roster().active() = keeper.roster().inSector() = FALSE;
+	Strip(ivan);
+	ClearGround();
+}
+
 // Whatever two players order, from old pictures too, and wherever it ends.
 void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox, unsigned seed)
 {
@@ -883,7 +930,10 @@ int main()
 	std::filesystem::create_directories(books / "scripts");
 	{
 		std::ofstream script(books / "scripts" / "Overhead.lua");
-		script << "function AddArmsDealerAdditionalIntelData() end\n";
+		script << "function AddArmsDealerAdditionalIntelData() AddArmsDealerAdditionalIntelDataItem(" << int(StoreShop) << ", " << Rag
+			<< ", 3, 5) end\n"
+			// What a keeper without a name says, and a merc to them: nothing here, as in the game's own script.
+			<< "function HandleNPCMerchantQuote() end\nfunction HandleAdditionalDialogue() end\n";
 		CHECK(script.good(), "the dealers' script is written");
 	}
 	vfs_init::VfsConfig config;
@@ -934,7 +984,7 @@ int main()
 	gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0};
 	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{2};
 	gTacticalStatus.Team[CIV_TEAM].bFirstID = SoldierID{200};
-	gTacticalStatus.Team[CIV_TEAM].bLastID = SoldierID{201};
+	gTacticalStatus.Team[CIV_TEAM].bLastID = SoldierID{202};
 	MakeItems();
 	gNumTilesPerType[GUNS] = 1;
 	gTileTypeStartIndex[GUNS] = 0;
@@ -964,6 +1014,9 @@ int main()
 	armsDealerInfo[ArnieShop].dRepairSpeed = 1.0f;
 	armsDealerInfo[ArnieShop].dRepairCost = 0.8f;
 	armsDealerInfo[ArnieShop].uiFlags = ARMS_DEALER_GIVES_CHANGE | ARMS_DEALER_HAS_NO_INVENTORY;
+	armsDealerInfo[StoreShop].ubTypeOfArmsDealer = ARMS_DEALER_BUYS_SELLS;
+	armsDealerInfo[StoreShop].dBuyModifier = armsDealerInfo[StoreShop].dSellModifier = 1.0f;
+	armsDealerInfo[StoreShop].uiFlags = ARMS_DEALER_GIVES_CHANGE;
 	gMercProfiles[FranzId].Type = PROFILETYPE_NPC;
 	wcscpy(gMercProfiles[FranzId].zNickname, L"Franz");
 	LaptopSaveInfo.iCurrentBalance = Balance;
@@ -995,6 +1048,8 @@ int main()
 	Goodbye(one, two, ivan);
 	std::puts("at random");
 	for (const unsigned seed : {3u, 5u, 8u}) AtRandom(one, two, ivan, fox, seed);
+	std::puts("a store");
+	Store(one, two, ivan);
 	UnhostDedicatedCoopShops();
 	CHECK(!ShopTableOnly(), "without the server stock has its screen again");
 
