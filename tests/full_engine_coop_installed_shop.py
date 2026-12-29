@@ -214,17 +214,18 @@ def buy(probe, guard, shop, timeout):
     return thing
 
 
+def on_offer(shop, item):
+    """What a repairman can work on lies on his side of the table, everything else on the player's."""
+    return any(thing["item"] == item for side in ("players_offer", "dealers_offer") for thing in shop[side])
+
+
 def offer(probe, guard, shop, item, timeout):
-    """One of the merc's things out of its pocket and onto the player's side of the table."""
+    """Stock's click on a pocket: one of what is in there is offered."""
     pocket = next((pocket for pocket in shop["pockets"] if pocket["item"] == item), None)
     if pocket is None:
         raise SmokeFailure(f"the merc's pockets show no item {item}: {shop['pockets']}")
     press(probe, guard, pocket["box"], timeout)
-    held = wait_shop(probe, guard, lambda now: now["shown"] and not now["waiting"] and now["held"] == item, timeout,
-                     "the thing in hand")
-    press(probe, guard, held["offer_box"], timeout)
-    return wait_shop(probe, guard, lambda now: settled(now) and not now["held"] and any(
-        thing["item"] == item for thing in now["players_offer"]), timeout, "the thing in the player's offer")
+    return wait_shop(probe, guard, lambda now: settled(now) and on_offer(now, item), timeout, "the merc's thing on the table")
 
 
 def sell(probe, guard, shop, item, timeout):
@@ -238,7 +239,7 @@ def drop_out(supervisor, probe, guard, server, shop, timeout, evidence):
     """Client A dies with a thing of each side on the table."""
     if shop["pockets"]:
         shop = offer(probe, guard, shop, shop["pockets"][0]["item"], timeout)
-        evidence["offered"] = shop["players_offer"]
+        evidence["offered"] = shop["players_offer"] + shop["dealers_offer"]
     thing = cheapest(shop["goods"], shop["money"])
     if thing is not None and evidence["word"] in ("Buy/Sell", "Buy"):
         press(probe, guard, thing["box"], timeout)

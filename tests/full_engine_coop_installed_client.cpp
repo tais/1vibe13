@@ -3078,10 +3078,6 @@ void ReplyShop(std::uint64_t request) noexcept
 			gDealersInventoryMouseRegions);
 		PrintShopSlots("dealers_offer", ArmsDealerOfferArea, MostBoxes, gDealersOfferSlotsMouseRegions);
 		PrintShopSlots("players_offer", PlayersOfferArea, MostBoxes, gPlayersOfferSlotsMouseRegions);
-		std::size_t free = 0;
-		while (free < MostBoxes - 1 && PlayersOfferArea[free].fActive) ++free;
-		std::printf(",\"offer_box\":");
-		PrintRegion(gPlayersOfferSlotsMouseRegions[free]);
 		std::printf(",\"pockets\":[");
 		bool first = true;
 		for (std::size_t slot = 0; slot < customer->inventory().size(); ++slot)

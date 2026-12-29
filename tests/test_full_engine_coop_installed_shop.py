@@ -42,6 +42,11 @@ class ShopProbeTests(unittest.TestCase):
             self.assertEqual((Path(folder) / "shop-trigger.txt").read_text(encoding="utf-8"), "count 124 2 7\n")
             self.assertFalse((Path(folder) / "shop-trigger.new").exists())
 
+    def test_both_sides_of_the_table_count(self):
+        self.assertTrue(shop.on_offer({"players_offer": [thing(0, 1, item=4)], "dealers_offer": []}, 4))
+        self.assertTrue(shop.on_offer({"players_offer": [], "dealers_offer": [thing(0, 1, item=4)]}, 4))
+        self.assertFalse(shop.on_offer({"players_offer": [], "dealers_offer": [thing(0, 1, item=5)]}, 4))
+
     def test_nothing_is_offered_that_is_not_there(self):
         with self.assertRaises(SmokeFailure):
             shop.offer(None, None, {"pockets": [thing(5, 0, item=4)]}, 9, 1)
