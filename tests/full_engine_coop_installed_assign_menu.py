@@ -393,11 +393,8 @@ def open_menu(probe, guard, deadline, actor):
 
 
 def close_with_escape(probe, guard, deadline, what):
-    _, _, _, wait_map = _map()
-    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"])
-    scoped_input(probe, ui, KEY_ESC, deadline, guard)
-    wait_map(probe, guard, deadline, A9, lambda v: v["assign"]["first"] == NONE and
-             v["assign"]["boxes"][0]["kind"] == NONE, what)
+    contracts.escape_until(probe, guard, deadline, lambda v: v["assign"]["first"] == NONE and
+                           v["assign"]["boxes"][0]["kind"] == NONE, what)
 
 
 def both_show(probes, guard, deadline, actor, native, what):

@@ -39,10 +39,9 @@ STANDING = 1
 # 500 ms dark).
 WHITE, DARK = 208, 141
 FLASH_WHITE_MS, FLASH_CYCLE_MS = 150, 650
-# The run cursor's number sits on stock's point (16,14) of the cursor, whose
-# box is 35 x 35 with its hotspot at (17,20) in this install; the walk cursor's
-# is centred in it. A confirmed move's number stands on its tile instead, with no
-# cursor over it.
+# The number sits on stock's point (16,14) of the cursor, walking or running, whose
+# box is 35 x 35 with its hotspot at (17,20) in this install. A confirmed move's
+# number stands on its tile instead, with no cursor over it.
 MOVE_NUMBER_POINT, MOVE_BOX = [16, 14], [17, 20, 35, 35]
 
 
@@ -80,10 +79,9 @@ def check_move_number(cursor, preview):
     if number["value"] != preview["ap"] or number["invalid"] != (preview["ap"] > preview["available"]):
         raise SmokeFailure(f"the cursor's number is not the server's price {preview}: {number}")
     on_tile = box is None and preview.get("armed") and not number["centred"]
-    placed = box == MOVE_BOX and (number["centred"] if cursor["cursor"] == WALK else
-                                  not number["centred"] and number["point"] == MOVE_NUMBER_POINT)
+    placed = box == MOVE_BOX and not number["centred"] and number["point"] == MOVE_NUMBER_POINT
     if not on_tile and not placed:
-        raise SmokeFailure(f"the move number is not in stock's place (centred, or {MOVE_NUMBER_POINT} for a run) of "
+        raise SmokeFailure(f"the move number is not in stock's place, {MOVE_NUMBER_POINT} of "
                            f"the box {MOVE_BOX}: box {box}, number {number}")
     if number["color"] != flash_color(number["flash_ms"]) or (not number["invalid"] and number["color"] != WHITE):
         raise SmokeFailure(f"the cursor's number has colour {number['color']} at {number['flash_ms']} ms: {number}")

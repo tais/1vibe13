@@ -1326,6 +1326,23 @@ void TestStockActionCursorLocksAimsAndCancels()
 	CHECK(controller.lockAttackTarget(view, TacticalEntityId{4, 1}) && controller.attackLocked() &&
 		controller.attackTarget() == (TacticalEntityId{4, 1}) && controller.attackAimTime() == 0,
 		"a hostile locks at stock's first aim level");
+	{
+		FullEngineCoopClientController starting = controller;
+		CHECK(starting.attackAimStarting(), "until the authority or the player says otherwise, that is the aim it starts with");
+		starting.startAttackAim(3);
+		CHECK(starting.attackAimTime() == 3 && !starting.attackAimStarting(), "the shot starts at the aim the authority gave");
+		starting.startAttackAim(1);
+		CHECK(starting.attackAimTime() == 3 && starting.lockAttackTarget(view, TacticalEntityId{4, 1}) &&
+			!starting.attackAimStarting(), "and starts once");
+		starting.clearAttackLock();
+		CHECK(starting.attackAimTime() == 0 && !starting.attackAimStarting() &&
+			starting.lockAttackTarget(view, TacticalEntityId{4, 1}) && starting.attackAimStarting(), "until it is locked again");
+		starting.startAttackAim(9);
+		CHECK(starting.attackAimTime() == 0 && starting.attackAimStarting(), "no shot has nine levels");
+		FullEngineCoopClientController wheel = starting;
+		CHECK(starting.cycleAttackAim(4) && !starting.attackAimStarting() && wheel.stepAttackAim(1, 4) &&
+			!wheel.attackAimStarting(), "nor does it start after the player has aimed");
+	}
 	CHECK(controller.cycleAttackAim(2) && controller.attackAimTime() == 1 &&
 		controller.cycleAttackAim(2) && controller.attackAimTime() == 2 &&
 		controller.cycleAttackAim(2) && controller.attackAimTime() == 0,
@@ -1371,7 +1388,7 @@ void TestStockActionCursorLocksAimsAndCancels()
 		"Esc or a right-click ends the cursor");
 	CHECK(controller.beginActionCursor(view, Cursor::Melee) && controller.actionCursor() == Cursor::Melee &&
 		!controller.cycleAttackAim(4) && controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
-		controller.attackAimTime() == 0, "a blade's cursor locks unaimed");
+		controller.attackAimTime() == 0 && !controller.attackAimStarting(), "a blade's cursor locks unaimed, whatever the option");
 	CHECK(controller.cycleAttackAim(4) && controller.attackAimTime() == 1 &&
 		controller.cycleAttackAim(4) && controller.attackAimTime() == 0,
 		"a right-click aims a blade by stock's one level, and the next one takes it back");

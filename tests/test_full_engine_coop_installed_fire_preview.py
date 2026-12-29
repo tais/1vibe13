@@ -43,7 +43,8 @@ class FirePreviewProbeTests(unittest.TestCase):
         self.assertEqual((number["value"], bar["value"]), (8, 62))
         short = {"ap": 30, "available": 22, "chance": 63}
         fire_preview.check_target_decoration(cursor(ap=30, invalid=True, flash_ms=300, color=141), short)
-        for broken in (cursor(kind=WALK), cursor(ap=9), cursor(centred=False), cursor(invalid=True),
+        fire_preview.check_target_decoration(cursor(box=(24, 24, 49, 49), left=7, top=7), preview)   # one aim more
+        for broken in (cursor(box=(24, 24, 49, 49)), cursor(kind=WALK), cursor(ap=9), cursor(centred=False), cursor(invalid=True),
                        cursor(chance=62), cursor(option=False), cursor(box=(17, 20, 35, 35)), cursor(left=1),
                        cursor(top=3), cursor(interior=32), cursor(fill=21), cursor(bar=False), cursor(number=False),
                        cursor(color=141)):

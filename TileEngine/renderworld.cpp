@@ -4565,11 +4565,9 @@ static void RenderDynamicWorldInternal( BOOLEAN fStaticPresentation )
 	sLevelIDs[0]    = RENDER_DYNAMIC_TOPMOST;
 
 	// ATE: check here for mouse over structs. Passive presentation clients have
-	// no compiled interactive-tile model and must not publish legacy UI targets.
-	if ( !fStaticPresentation )
-	{
-		RenderTiles( TILES_DYNAMIC_CHECKFOR_INT_TILE, gsStartPointX_M, gsStartPointY_M, gsStartPointX_S, gsStartPointY_S, gsEndXS, gsEndYS, 1, uiLevelFlags, sLevelIDs );
-	}
+	// no compiled interactive-tile model and must not publish legacy UI targets; they
+	// draw the layer all the same, for the marks on the tile under the mouse.
+	RenderTiles( fStaticPresentation ? 0 : TILES_DYNAMIC_CHECKFOR_INT_TILE, gsStartPointX_M, gsStartPointY_M, gsStartPointX_S, gsStartPointY_S, gsEndXS, gsEndYS, 1, uiLevelFlags, sLevelIDs );
 
 	SumAddiviveLayerOptimization( );
 

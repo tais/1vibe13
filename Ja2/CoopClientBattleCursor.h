@@ -252,7 +252,9 @@ inline CoopClientTileMark ChooseCoopClientTileMark(std::uint32_t flags, std::uin
 }
 
 // Where the cursor's number stands: stock's offsets for the free cursors, its place in
-// the world for a confirmed move.
+// the world for a confirmed move. The walking cursor's own mark (UICURSOR_CENTERAPS)
+// comes too late in stock: DrawUICursor has made the picture by then, and the next frame
+// clears it, so its number stands where the running one's does.
 struct CoopClientNumberPlace
 {
 	bool centred = true;
@@ -263,7 +265,8 @@ inline CoopClientNumberPlace CoopClientCursorNumberPlace(std::uint16_t cursor) n
 {
 	switch (cursor)
 	{
-		case MOVE_RUN_UICURSOR: case MOVE_VEHICLE_UICURSOR: return {false, false, 16, 14};
+		case MOVE_WALK_UICURSOR: case MOVE_RUN_UICURSOR:
+		case MOVE_VEHICLE_UICURSOR: return {false, false, 16, 14};
 		case MOVE_SWAT_UICURSOR: return {false, false, 16, 10};
 		case MOVE_PRONE_UICURSOR: return {false, false, 16, 9};
 		case NORMALHANDCURSOR_UICURSOR: case OKHANDCURSOR_UICURSOR: return {false, false, 22, 15};
