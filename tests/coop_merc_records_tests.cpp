@@ -132,7 +132,7 @@ CoopMercSheet Merc(bool full)
 	sheet.fullName = L"Ivan Dolvich";
 	sheet.made = true; sheet.face = 200; sheet.facePlaces = {8, 9, 10, 11};
 	sheet.status = 0x18; sheet.life = 63; sheet.lifeMax = 88; sheet.breath = 40; sheet.breathMax = 95; sheet.bleeding = 11;
-	sheet.morale = 55; sheet.assignment = 4; sheet.previousAssignment = 2; sheet.vehicle = 6; sheet.asleep = true;
+	sheet.morale = 55; sheet.assignment = 4; sheet.previousAssignment = 2; sheet.vehicle = 6; sheet.seat = 2; sheet.vehicleType = 5; sheet.asleep = true;
 	sheet.aidProviders = 1; sheet.aidPartner = 8; sheet.hit = 2; sheet.moving = true; sheet.blinded = true; sheet.spotting = true;
 	sheet.features = 0x80; sheet.moreFeatures = 0x100; sheet.enemiesSeen = 3; sheet.stealth = 1; sheet.weaponMode = 2;
 	sheet.scopeMode = -1; sheet.mercenaryType = 1; sheet.food = -200; sheet.drink = 3000;
@@ -165,7 +165,8 @@ void Sheets()
 		CoopMercSheet back;
 		CHECK(ReadCoopMercSheet(bytes, back) && WriteCoopMercSheet(back) == bytes, "a sheet comes back as it went");
 		CHECK(back.merc == sheet.merc && back.full == full && back.name == L"Ivan" && back.fullName == L"Ivan Dolvich" &&
-			back.face == 200 && back.morale == 55 && back.scopeMode == -1 && back.aidPartner == 8, "with who it is and how they are");
+			back.face == 200 && back.morale == 55 && back.scopeMode == -1 && back.aidPartner == 8 &&
+			back.vehicle == 6 && back.seat == 2 && back.vehicleType == 5, "with who it is and how they are");
 		if (full) CHECK(back.stats[CoopMercSheet::Mechanical] == 60 && back.traits[29] == 5 && back.diseases[19] == 700 &&
 			back.alcohol == 1.75f && back.keys.size() == 2 && back.keys[1].first == 9 && back.lastTarget == 12345 && back.wayOn == 54321,
 			"and what they can");
@@ -225,6 +226,25 @@ void MercItems()
 	items.slots[0].item.units[0].rounds = 16;
 	pages = WriteCoopMercItems(items, Split);
 	CHECK(pages[0] != again[0] && pages[2] == again[2], "a shot changes only the hands' page");
+
+	// Stock lets what is new in a pocket glow.
+	const auto news = [&](std::vector<CoopItemPocket> slots) {
+		CoopMercItems now = items;
+		now.slots = std::move(slots);
+		return NewCoopMercSlots(items, now);
+	};
+	const CoopItemPocket gun = items.slots[0], pack = items.slots[1];
+	CHECK(news({gun, pack}).empty() && news({back.slots[0], back.slots[1]}).empty() && news({pack}).empty(),
+		"nothing new, a shot, something gone");
+	CHECK(news({{7, gun.item}, pack}).empty(), "from one hand to the other it is the same gun");
+	CHECK(news({gun, {7, gun.item}, pack}) == std::vector<std::uint8_t>{7}, "a second one is new");
+	CHECK(news({gun, pack, {8, Thing(1300, 2)}}) == std::vector<std::uint8_t>{8}, "and so is another thing");
+	CoopMercItems more = items, most = items;
+	more.slots = {{8, Thing(1300, 2)}};
+	most.slots = {{8, Thing(1300, 3)}, {9, Thing(1300)}};
+	CHECK(NewCoopMercSlots(more, most) == (std::vector<std::uint8_t>{8, 9}) && NewCoopMercSlots(most, more).empty(), "one more on the stack glows with it");
+	more.full = false;
+	CHECK(NewCoopMercSlots(more, most).empty() && NewCoopMercSlots({}, most).empty(), "a teammate's merc and one just met have nothing new");
 
 	CoopMercItems twice = back;
 	CHECK(!ReadCoopMercItems(pages[0], twice) && twice.slots.size() == 2, "a slot is told once");
