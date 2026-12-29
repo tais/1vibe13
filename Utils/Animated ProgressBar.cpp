@@ -293,6 +293,16 @@ void ShowLoadScreenHintInTacticalLog()
 	}	
 }
 
+BOOLEAN TakeLoadScreenHintForLog( CHAR16 *pText, UINT32 uiLength )
+{
+	if ( bShowLoadScreenHintInLog == FALSE || !gGameExternalOptions.gfUseLoadScreenHints || usCurrentLoadScreenHint == 0 ||
+		!UtilsUiStateModel::IsValidIndex( LOADSCREENHINT_MAX, usCurrentLoadScreenHint ) )
+		return( FALSE );
+	bShowLoadScreenHintInLog = FALSE;
+	sgp_swprintf( pText, uiLength, New113Message[MSG113_HINT_TEXT], zLoadScreenHint[usCurrentLoadScreenHint].szName );
+	return( TRUE );
+}
+
 // Flugente: this function selects the next hint to display, and makes sure it is not played again during this run of the exe
 void SetNewLoadScreenHint()
 {

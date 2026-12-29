@@ -176,6 +176,7 @@ void FullEngineCoopClientController::synchronize(
 
 	if (inventoryOpen_)
 	{
+		keepHeldItem(view);
 		if (pickingUpInventory() && !inventoryPickupContextCurrent(view))
 		{
 			cancelInventoryPickup();
@@ -194,7 +195,7 @@ void FullEngineCoopClientController::synchronize(
 			inventoryBaselineId_ != inventory->baselineId) closeInventory();
 		else
 		{
-			if (!actionsEnabled(view) || inventorySourceRevision_ != inventory->inventoryRevision)
+			if (!mayHold(view) || inventorySourceRevision_ != inventory->inventoryRevision)
 			{
 				inventorySourceSlot_ = 0xffff;
 				inventorySourceRevision_ = 0;
@@ -1717,8 +1718,55 @@ bool FullEngineCoopClientController::selectInventorySource(
 		inventorySourceRevision_ = inventory->inventoryRevision;
 		inventoryHeldCount_ = count == 0 ? item.count : count;
 		inventoryHeldObject_ = item.count == 1 ? CoopSession::AnyObjectOfStack : object;
+		inventoryHeldStays_ = false;
 	}
 	return true;
+}
+
+bool FullEngineCoopClientController::holdItem(
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot, std::uint8_t count,
+	std::uint8_t object, std::uint16_t item) noexcept
+{
+	synchronize(view);
+	if (transferringInventory() || pickingUpInventory()) return false;
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (!inventoryOpen_ || inventoryActor_ != selectedActor_ || !actionsEnabled(view) || !inventory ||
+		inventoryWorldEpoch_ != view.snapshot->epoch() || inventorySessionEpoch_ != inventory->sessionEpoch ||
+		inventoryBaselineId_ != inventory->baselineId || slot >= 55 || slot >= inventory->slots.size()) return false;
+	const auto& there = inventory->slots[slot];
+	if (there.slot != slot || there.item == 0 || there.count == 0 || count > there.count ||
+		(item != 0 && there.item != item) ||
+		(object != CoopSession::AnyObjectOfStack && (count != 1 || object >= there.count))) return false;
+	inventoryNotice_ = "";
+	heldAfter_ = {};
+	inventorySourceSlot_ = inventoryInspectedSlot_ = slot;
+	inventorySourceRevision_ = inventoryInspectedRevision_ = inventory->inventoryRevision;
+	inventoryHeldCount_ = count == 0 ? there.count : count;
+	inventoryHeldObject_ = there.count == 1 ? CoopSession::AnyObjectOfStack : object;
+	inventoryHeldStays_ = true;
+	inventoryHeldSeen_ = there;
+	return true;
+}
+
+void FullEngineCoopClientController::letGoOfHeldItem() noexcept
+{
+	clearInventoryRecipient();
+	letGoOfInventorySource();
+	heldAfter_ = {};
+	inventoryNotice_ = "";
+}
+
+// Every order of anybody nearby, and every pile that comes into reach, makes a new
+// inventory of it. While the held item lies there as it did, stock's cursor keeps it.
+void FullEngineCoopClientController::keepHeldItem(const FullEngineCoopClientControllerView& view) noexcept
+{
+	if (!inventoryHeldStays_ || inventorySourceSlot_ == 0xffff || pickingUpInventory()) return;
+	const auto* inventory = view.inventoryFor(selectedActor_);
+	if (!inventory || inventoryActor_ != selectedActor_ || inventorySourceSlot_ >= inventory->slots.size() ||
+		inventory->slots[inventorySourceSlot_] != inventoryHeldSeen_) return;
+	inventorySourceRevision_ = inventory->inventoryRevision;
+	if (!transferringInventory()) return;
+	if (const auto* recipient = view.inventoryFor(inventoryRecipient_)) inventoryRecipientRevision_ = recipient->inventoryRevision;
 }
 
 CoopSession::HeldStackPart FullEngineCoopClientController::heldPart(
@@ -1781,6 +1829,8 @@ void FullEngineCoopClientController::holdAfterOrder(const FullEngineCoopClientCo
 		inventorySourceRevision_ = inventoryInspectedRevision_ = inventory.inventoryRevision;
 		inventoryHeldCount_ = count;
 		inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
+		inventoryHeldStays_ = true;
+		inventoryHeldSeen_ = inventory.slots[slot];
 	};
 	const auto ordinary = [&](std::size_t slot) noexcept {
 		return SupportedInventorySwapSlot(static_cast<std::uint16_t>(slot)) &&
@@ -1840,29 +1890,56 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::inventorySwap(
 	return result;
 }
 
-bool FullEngineCoopClientController::inventorySourceCurrent(
+// A teammate's shot stops every order for a moment, and nobody lets go of what is on
+// stock's cursor for that.
+bool FullEngineCoopClientController::mayHold(const FullEngineCoopClientControllerView& view) const noexcept
+{
+	if (actionsEnabled(view)) return true;
+	const TacticalActorSnapshot* const actor = inventoryHeldStays_ && ready(view) && !view.resynchronizing &&
+		view.outstandingCommandId == 0 ? view.snapshot->find(selectedActor_) : nullptr;
+	if (actor == nullptr || !actor->active || !actor->inSector || actor->life <= 0) return false;
+	const TacticalTurnSnapshot& turn = view.snapshot->turn();
+	return turn.commandsBlocked && turn.interruptPhase == TacticalInterruptPhase::None &&
+		(!turn.turnBased || !turn.inCombat || turn.activeTeam == actor->team);
+}
+
+// What hangs on the cursor lies in its slot still, whatever it is.
+bool FullEngineCoopClientController::heldSourceCurrent(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
 	const auto* source = view.inventoryFor(selectedActor_);
-	return inventoryOpen_ && !pickingUpInventory() && inventoryActor_ == selectedActor_ && actionsEnabled(view) && source &&
+	return inventoryOpen_ && !pickingUpInventory() && inventoryActor_ == selectedActor_ && mayHold(view) && source &&
 		inventoryWorldEpoch_ == view.snapshot->epoch() &&
 		inventorySessionEpoch_ == source->sessionEpoch && inventoryBaselineId_ == source->baselineId &&
-		inventorySourceRevision_ == source->inventoryRevision &&
-		SupportedInventorySwapSlot(inventorySourceSlot_) && inventorySourceSlot_ < source->slots.size() &&
-		source->slots[inventorySourceSlot_].support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable &&
+		inventorySourceRevision_ == source->inventoryRevision && inventorySourceSlot_ < source->slots.size() &&
 		source->slots[inventorySourceSlot_].item != 0 && source->slots[inventorySourceSlot_].count != 0;
+}
+
+bool FullEngineCoopClientController::inventorySourceCurrent(
+	const FullEngineCoopClientControllerView& view) const noexcept
+{
+	return actionsEnabled(view) && heldSourceCurrent(view) && SupportedInventorySwapSlot(inventorySourceSlot_) &&
+		view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_].support ==
+			CoopSession::CoopInventorySlotSupport::OrdinarySwappable;
 }
 
 bool FullEngineCoopClientController::inventoryRecipientCandidate(
 	const FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept
 {
-	if (!inventorySourceCurrent(view) ||
-		!SupportedInventoryTransferSlot(inventorySourceSlot_) ||
+	if (!(inventoryHeldStays_ ? heldSourceCurrent(view) : inventorySourceCurrent(view) &&
+			SupportedInventoryTransferSlot(inventorySourceSlot_)) ||
 		target == selectedActor_ || !assignedAndPresent(view, target)) return false;
 	const auto* sourceInventory = view.inventoryFor(selectedActor_);
 	const auto* targetInventory = view.inventoryFor(target);
 	const auto* source = view.snapshot->find(selectedActor_);
 	const auto* recipient = view.snapshot->find(target);
+	// Stock shows the panel of anybody, and hatches it all over when the item cannot get
+	// there from here; the server decides about every click on it.
+	if (inventoryHeldStays_)
+		return targetInventory && targetInventory->owner == sourceInventory->owner &&
+			targetInventory->sessionEpoch == inventorySessionEpoch_ && targetInventory->baselineId == inventoryBaselineId_ &&
+			source && recipient && recipient->active && recipient->inSector && recipient->life > 0 &&
+			recipient->team == source->team && recipient->presentation.bodyType <= 3;
 	if (!targetInventory || targetInventory->owner != sourceInventory->owner ||
 		targetInventory->sessionEpoch != inventorySessionEpoch_ ||
 		targetInventory->baselineId != inventoryBaselineId_ || !source || !recipient ||
@@ -1936,13 +2013,13 @@ bool FullEngineCoopClientController::cycleInventoryPanel(
 {
 	synchronize(view);
 	if (!inventoryOpen_) return false;
-	if (!transferringInventory() && !inventorySourceCurrent(view))
+	if (!transferringInventory() && !heldSourceCurrent(view))
 	{
 		// Nothing held: the next merc, his panel up.
 		if (!selectNext(view)) return false;
 		return openInventory(view);
 	}
-	if (!SupportedInventoryTransferSlot(inventorySourceSlot_)) return false;
+	if (!inventoryHeldStays_ && !SupportedInventoryTransferSlot(inventorySourceSlot_)) return false;
 	const TacticalEntityId shown = transferringInventory() ? inventoryRecipient_ : selectedActor_;
 	std::size_t current = 0;
 	while (current < view.assignedActorCount && view.assignedActors[current] != shown) ++current;
@@ -2330,6 +2407,8 @@ void FullEngineCoopClientController::holdTakenMoney(const FullEngineCoopClientCo
 			inventorySourceRevision_ = inventoryInspectedRevision_ = inventory.inventoryRevision;
 			inventoryHeldCount_ = 1;
 			inventoryHeldObject_ = CoopSession::AnyObjectOfStack;
+			inventoryHeldStays_ = true;
+			inventoryHeldSeen_ = inventory.slots[slot];
 			return;
 		}
 }

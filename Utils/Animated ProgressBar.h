@@ -53,6 +53,8 @@ void ResetLoadScreenHint();
 void ShowLoadScreenHintInLoadScreen(UINT16 bottomPosition);
 void ShowLoadScreenHintInStrategicLog();
 void ShowLoadScreenHintInTacticalLog();
+// The same line, once, for a player whose message lines are not kept by ScreenMsg.
+BOOLEAN TakeLoadScreenHintForLog( CHAR16 *pText, UINT32 uiLength );
 
 // -------- added by Flugente: various flags for loadscreen hints--------
 // easier than adding 32 differently named variables. DO NOT CHANGE THEM, UNLESS YOU KNOW WHAT YOU ARE DOING!!!

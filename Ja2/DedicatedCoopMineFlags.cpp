@@ -21,8 +21,8 @@ bool CaptureDedicatedCoopMineFlags(CoopSession::CoopMineFlags& output) noexcept
 		if (!gWorldBombs[bomb].fExists || gWorldBombs[bomb].iItemIndex < 0 ||
 			static_cast<UINT32>(gWorldBombs[bomb].iItemIndex) >= guiNumWorldItems) continue;
 		const WORLDITEM& item = gWorldItems[gWorldBombs[bomb].iItemIndex];
-		// Stock draws the flag of a mine on a roof on the ground below it.
-		if (!item.fExists || item.ubLevel != 0 || !BlueFlagStandsOn(item.sGridNo)) continue;
+		// Stock draws the flag of a mine on a roof, too, on the ground below it.
+		if (!item.fExists || !BlueFlagStandsOn(item.sGridNo)) continue;
 		// No sector has nearly as many; the rest would miss their picture only.
 		if (count == output.flags.size()) break;
 		output.flags[count++] = {static_cast<std::uint16_t>(item.sGridNo % WORLD_COLS),

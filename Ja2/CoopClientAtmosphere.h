@@ -12,12 +12,18 @@
 // Once a frame, on every screen: after the picture was drawn and before it is shown.
 void ServiceCoopClientAtmosphere() noexcept;
 
+// How many of stock's shades a flash of lightning makes the sector brighter now, for its
+// picture (the server's light is the one without it). 0 without one.
+std::uint8_t CoopClientLightningNow() noexcept;
+
 // ---- Between the map and a sector (called by the co-op screen, which draws both) ------
 
 struct CoopClientSceneInput
 {
 	// There is a connection and a campaign.
 	bool campaign = false;
+	// Without one: the client is getting it back.
+	bool returning = false;
 	// The map, or a page over it, is to be drawn now.
 	bool map = false;
 	// The server is in a sector, or on the way into one.
@@ -37,8 +43,9 @@ bool DrawCoopClientScene() noexcept;
 // Takes the mouse pointer away while the map zooms or a sector fades, as stock does.
 // False when it belongs on the screen.
 bool HideCoopClientPointer() noexcept;
-// A picture on the way to a sector is up: status texts would only spoil it.
-bool CoopClientSceneOnItsWay() noexcept;
+// A picture between the map and the sectors is up: status texts would only spoil it. Not
+// when the connection stays away longer than such a way takes.
+bool CoopClientSceneQuiet() noexcept;
 // Loading a sector must wait until the zoom or the fade to it is over.
 bool CoopClientSceneHoldsSectorLoad() noexcept;
 
@@ -60,6 +67,8 @@ void PlayCoopClientClick() noexcept;
 void CoopClientMapGlow(std::int32_t cell) noexcept;
 // The merc's "OK" to an order in the sector.
 void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept;
+// "Here" of a merc picked with the rubber band, a little quieter than one picked alone.
+void SayCoopClientHere(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept;
 // On the map one of the squad answers.
 void SayCoopClientOkOnMap(const std::uint16_t* profiles, std::size_t count) noexcept;
 

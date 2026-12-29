@@ -212,6 +212,13 @@ target_include_directories(coop_merc_records_tests PRIVATE
 target_compile_features(coop_merc_records_tests PRIVATE cxx_std_17)
 add_test(NAME coop_merc_records COMMAND coop_merc_records_tests)
 
+add_executable(coop_item_gestures_tests coop_item_gestures_tests.cpp)
+target_include_directories(coop_item_gestures_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_item_gestures_tests PRIVATE cxx_std_17)
+add_test(NAME coop_item_gestures COMMAND coop_item_gestures_tests)
+
 # The kept games of a co-op campaign, the vote about loading one, the players'
 # names and the chat, with real files in a temporary folder.
 add_executable(coop_saves_tests

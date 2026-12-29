@@ -387,9 +387,11 @@ bool DedicatedCoopTacticalHost::translate(
 				translated = false;
 				return;
 			}
-			// Whoever drives moves the vehicle; a passenger goes nowhere.
+			// Whoever drives moves the vehicle; a passenger goes nowhere. An open pack keeps
+			// a merc on foot where they are; the client says so before it asks
+			// (CoopClientPackHoldsTheMerc).
 			const DedicatedCoopMover mover = liveState_->moverFor(intent.actor, payload.movementMode);
-			if (!mover.body.valid())
+			if (!mover.body.valid() || (mover.body == intent.actor && !liveState_->packLetsWalk(intent.actor)))
 			{
 				reason = CoopTacticalIntentReceiptReason::GameplayRejected;
 				translated = false;

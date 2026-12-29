@@ -6,8 +6,9 @@ creature quest there with stock's own function and has stock's own event send fi
 mine's sector (D13) a few minutes later. --who says who is there: `militia` (twelve in each sector of
 the town), `nobody`, `squad` (the players' squad, with the server on the map) or `loaded` (the squad,
 with the sector loaded: the players shoot the creatures, who are weakened unless --strong). Then the players run
-the clock, and answer what they are asked. The probe passes when the campaign goes on, both players have read
-what happened (unless they fought it themselves) and the squad finds no creatures when it enters the sector
+the clock, and answer what they are asked: with `squad` they press Autoresolve in the pre-battle panel, and that
+window opens by itself for `militia`. The probe passes when the campaign goes on, both players have read what the
+creatures did to a town with nobody in it, and a squad that won finds no creatures when it enters the sector
 afterwards; when the campaign does not go on, it writes down what holds it up and whether the server can still
 stop and save (docs/COOP_COMPLETION.md, "Creatures in a town").
 """
@@ -18,7 +19,7 @@ import re
 import tempfile
 import time
 
-from full_engine_coop_installed_campaign import query
+from full_engine_coop_installed_campaign import press_battle, query
 from full_engine_coop_installed_contracts import press_run, skip_scene
 from full_engine_coop_installed_drassen_leg import acknowledge_notice
 from full_engine_coop_installed_lamps import enter, pass_scenes
@@ -37,10 +38,12 @@ ROOT = Path(__file__).resolve().parents[1]
 D13 = [13, 4]
 INFESTED = re.compile(r"\[co-op entry test\] scenario (\d+): infest lair=(\d+) militia=(\d+) at=(\d+)")
 AFTER = 45 * 60     # game seconds after the attack that prove the campaign goes on
-# What both players read of an attack they did not fight themselves.
-TOLD = {"militia": re.compile(r"Creatures attacked .*D13.*\. The militia beat them off\."),
-        "squad": re.compile(r"Creatures attacked .*D13.*\. Your mercs beat them off\."),
-        "nobody": re.compile(r"Creatures attack and kill \d+ civilians .*D13")}
+# What both players read of an attack nobody fought.
+TOLD = {"nobody": re.compile(r"Creatures attack and kill \d+ civilians .*D13")}
+# The server's lines about an attack that is fought: the panel or the window, and what came of it.
+ATTACK = re.compile(r"\[dedicated\] creatures attack: sector=13,4; number=(\d+); encounter=\d+; by=(the players|autoresolve)")
+FOUGHT = re.compile(r"\[dedicated\] autoresolve closed: id=\d+; sector=13,4; outcome=(won|captured|lost or left); mercs=(\d+); "
+                    r"mercs_killed=(\d+); militia=(\d+); militia_lost=(\d+); enemies=(\d+);")
 
 
 def parse_arguments(argv=None):
@@ -62,6 +65,28 @@ def campaign_of(leg, index=0):
     return query(leg.probes[index], "CAMPAIGN", "campaign", time.monotonic() + 60, leg.guard)
 
 
+def answer_panel(leg):
+    """The panel of a battle stands: the players press its Autoresolve button. True when they did."""
+    ui = query(leg.probes[0], "CAMPAIGN_UI", "campaign_ui", time.monotonic() + 60, leg.guard)
+    if not ui["ready"] or not ui["enabled"] or not ui["decision"] or ui["action_pending"] or ui["time_pending"]:
+        return False
+    pressed = press_battle(leg.probes[0], ui, "autoresolve", time.monotonic() + 60, leg.guard)
+    leg.evidence.setdefault("panels", []).append(pressed["panel"])
+    return True
+
+
+def check_the_battle(who, said):
+    """What the server said about the attack must fit who was there. Returns whether the town held."""
+    attacks, fought = ATTACK.findall(said), FOUGHT.findall(said)
+    if len(attacks) != 1 or len(fought) != 1:
+        raise SmokeFailure(f"one attack and one battle were expected: {attacks}, {fought}")
+    outcome, mercs, _, militia, _, enemies = fought[0]
+    if (attacks[0][1] == "the players") != (who == "squad") or (int(mercs) > 0) != (who == "squad") or (
+            int(militia) > 0) != (who == "militia") or enemies != attacks[0][0]:
+        raise SmokeFailure(f"the wrong battle was fought: {attacks[0]}, {fought[0]}")
+    return outcome == "won"
+
+
 def clock_runs_on(leg, until, seconds, record):
     """The players run the clock whenever it stands, answering what they are asked. True once it is `until`."""
     deadline, last_time, seen = time.monotonic() + seconds, 0, []
@@ -76,7 +101,8 @@ def clock_runs_on(leg, until, seconds, record):
             record["clock"] = seen[-6:]
         if now["world_seconds"] >= until:
             return True
-        if not skip_scene(leg.probes, leg.guard, 60, leg.evidence) and not acknowledge_notice(leg) and not now["compression_active"]:
+        if (not skip_scene(leg.probes, leg.guard, 60, leg.evidence) and not acknowledge_notice(leg) and
+                not answer_panel(leg) and not now["compression_active"]):
             leader = next(index for index in range(2) if campaign_of(leg, index)["local_leader"])
             last_time = press_run(leg.probes[leader], leg.guard, last_time, record)
         time.sleep(1)
@@ -198,7 +224,12 @@ def main(argv=None):
         if args.who in TOLD:
             evidence["told"] = read_by_both(leg, TOLD[args.who])
             print(f"Both players read: {evidence['told']}", flush=True)
-        if args.who == "squad":
+        if args.who in ("militia", "squad"):
+            evidence["held"] = check_the_battle(args.who, log_text(server))
+            if evidence.get("autoresolves") != 1 or len(evidence.get("panels", [])) != (args.who == "squad"):
+                raise SmokeFailure("the players did not get stock's windows for the attack")
+            print(f"The battle in the window: {'won' if evidence['held'] else 'lost'}.", flush=True)
+        if args.who == "squad" and evidence["held"]:
             on_the_map(leg, lambda value: True)
             evidence["nobody_lurks"] = nobody_lurks(leg)
         for client in clients:

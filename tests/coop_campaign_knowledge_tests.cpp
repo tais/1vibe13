@@ -1,4 +1,5 @@
 #include "CoopCampaignKnowledge.h"
+#include "CoopMapDetails.h"
 
 #include <cstdio>
 #include <memory>
@@ -176,9 +177,47 @@ void Landing()
 	CoopBookWriter none;
 	CHECK(!WriteCoopCampaignLandingMove({}, none) && none.size() == 0, "nor is an empty one");
 }
+
+// Page 3: the day's money and the maps in use.
+void Details()
+{
+	CoopMapDetails details;
+	details.dailyIncome = 12500; details.dailyExpenses = -3;
+	details.otherMap[0][0] = details.otherMap[0][255] = details.otherMap[1][28] = details.otherMap[3][9] = true;
+	CoopBookWriter page;
+	WriteCoopMapDetails(details, page);
+	CHECK(page.size() == 8 + 4 * 32, "a page of one length");
+	const Bytes bytes = page.bytes();
+	CoopMapDetails read;
+	CHECK(ReadCoopMapDetails(bytes, read) && read.dailyIncome == 12500 && read.dailyExpenses == -3 && read == details &&
+		read.otherMap[1][28] && !read.otherMap[2][28], "there and back, every field");
+	for (std::size_t length = 0; length < bytes.size(); ++length)
+	{
+		CoopMapDetails kept;
+		kept.dailyIncome = 7;
+		CHECK(!ReadCoopMapDetails(Bytes(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(length)), kept) &&
+			kept.dailyIncome == 7, "a page cut short changes nothing");
+	}
+	Bytes hostile = bytes;
+	hostile.push_back(0);
+	CHECK(!ReadCoopMapDetails(hostile, read), "nor does one with something behind it");
+	// Every other bit is another page, with one form only.
+	hostile = bytes;
+	for (std::size_t at = 0; at < bytes.size(); ++at)
+		for (unsigned bit = 0; bit < 8; ++bit)
+		{
+			hostile[at] = static_cast<std::uint8_t>(bytes[at] ^ (1u << bit));
+			CoopMapDetails other;
+			CoopBookWriter again;
+			CHECK(ReadCoopMapDetails(hostile, other) && !(other == details), "another page");
+			WriteCoopMapDetails(other, again);
+			CHECK(again.bytes() == hostile, "a page has one form");
+			hostile[at] = bytes[at];
+		}
+}
 }
 int main()
 {
-	Page(); Limits(); Hidden(); Landing();
+	Page(); Limits(); Hidden(); Landing(); Details();
 	return failures ? 1 : 0;
 }

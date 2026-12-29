@@ -77,7 +77,8 @@ int main(int argc, char** argv)
 	const bool loadedSector = argc == 2 && std::strcmp(argv[1], "--loaded-sector") == 0;
 	const bool militiaStays = argc == 2 && std::strcmp(argv[1], "--militia-stays") == 0;
 	const bool meetsSomebody = argc == 2 && std::strcmp(argv[1], "--meets-somebody") == 0;
-	if (argc > 2 || (argc == 2 && !pendingHire && !loadedSector && !militiaStays && !meetsSomebody)) return 2;
+	const bool soldiersLand = argc == 2 && std::strcmp(argv[1], "--soldiers-land") == 0;
+	if (argc > 2 || (argc == 2 && !pendingHire && !loadedSector && !militiaStays && !meetsSomebody && !soldiersLand)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20260922) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -178,6 +179,51 @@ int main(int argc, char** argv)
 			GetPendingNewScreen() != MSG_BOX_SCREEN && LaptopSaveInfo.iCurrentBalance == balance && pendingUnchanged();
 	};
 	DedicatedCoopArrivalState state;
+	if (soldiersLand)
+	{
+		// The queen's helicopters set their soldiers down in the sector itself, without a group. Stock would open
+		// its panel at once; for the server they become an army that arrives a minute later.
+		CHECK(BindDedicatedCoopArrivalState(state), "arrival state bound");
+		gpGroupList = &defenders; defenders.next = nullptr;
+		gGameExternalOptions.iMaxEnemyGroupSize = 20;
+		auto& landed = SectorInfo[SECTOR(9, 1)];
+		SectorInfo[SECTOR(7, 1)].ubNumElites = 6;
+		CheckCombatInSectorDueToUnusualEnemyArrival(ENEMY_TEAM, 7, 1, 0);
+		CHECK(SectorInfo[SECTOR(7, 1)].ubNumElites == 6 && !defenders.next && unchanged(), "with nobody to fight they stay where they landed");
+		landed.ubNumElites = 26;
+		CheckCombatInSectorDueToUnusualEnemyArrival(ENEMY_TEAM, 9, 1, 0);
+		GROUP* const army = defenders.next;
+		CHECK(army && army->usGroupTeam == ENEMY_TEAM && army->pEnemyGroup && army->pEnemyGroup->ubNumElites == 20 && army->ubGroupSize == 20 &&
+			landed.ubNumElites == 6 && army->fBetweenSectors && army->ubNextX == 9 && army->ubNextY == 1 && army->ubSectorX == 8 &&
+			army->uiArrivalTime == 1876, "they become one army of the size the queen may send, and nobody is lost");
+		CHECK(!state.size() && !state.failure() && !PauseStateLocked() && !fDisableMapInterfaceDueToBattle && !gfPreBattleInterfaceActive &&
+			GetPendingNewScreen() == NO_PENDING_SCREEN && DialogueQueueIsEmpty(), "without a box, a panel or a lock");
+		if (failures) return 1;
+		unsigned arrivals = 0;
+		for (const auto* event = queue.head(); event; event = event->next)
+			if (event->callbackId == EVENT_GROUP_ARRIVAL && event->parameter == army->ubGroupID && event->scheduledSeconds == 1876u * 60u) ++arrivals;
+		CHECK(arrivals == 1, "and arrive a minute later");
+		DeleteStrategicEvent(EVENT_GROUP_ARRIVAL, army->ubGroupID);
+		GroupArrivedAtSector(army->ubGroupID, TRUE, FALSE);
+		CHECK(state.size() == 1 && !state.failure() && state.front()->kind == DedicatedCoopArrivalKind::Battle && state.front()->x == 9 &&
+			state.front()->y == 1 && state.front()->group == GetJa2StrategicGroupId(army->ubGroupID) && !army->fBetweenSectors && !PauseStateLocked() &&
+			!gfPreBattleInterfaceActive && GetPendingNewScreen() == NO_PENDING_SCREEN, "the players are asked about it as about any army");
+		if (failures) return 1;
+		NativePreBattlePreparation report;
+		CHECK(PrepareDedicatedCoopArrivalBattle(state.front()->id, report) == Prepared::Prepared && report.encounterCode == ENEMY_INVASION_AIRDROP_CODE &&
+			report.involvedMercs == 2 && report.actions.enterSector && report.actions.autoResolve && report.actions.retreat,
+			"in the panel stock has for an attack from the air");
+		// Once they go on they are an army as any other.
+		CHECK(AddWaypointToPGroup(army, 10, 1), "the queen sends them on");
+		InitiateGroupMovementToNextSector(army);
+		CHECK(army->fBetweenSectors && army->ubNextX == 10 && NativeGroupAttackEncounterCode(*army) != ENEMY_INVASION_AIRDROP_CODE,
+			"and nobody says any more that they came through the air");
+		UnbindDedicatedCoopArrivalState(state);
+		RemovePGroup(army);
+		gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); queue.clear();
+		if (!failures) std::puts("soldiers who land from the air passed");
+		return failures ? 1 : 0;
+	}
 	if (meetsSomebody)
 	{
 		// The other players stand in a quiet, loaded sector while this squad reaches

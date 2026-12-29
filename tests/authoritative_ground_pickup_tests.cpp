@@ -910,11 +910,17 @@ int main(int argc, char** argv)
 		ResolveJa2TacticalWorldItem(autoItem) != nullptr && actor.actionPoints().current() == 20,
 		"an inventory that changed after preparation refuses the auto placement");
 	actor.inventory()[SMALLPOCK8POS].initialize();
+	// Something lies hidden beside it.
+	const auto besideIt = insert(COMBAT_KNIFE, 1, 64);
+	ResolveJa2TacticalWorldItem(besideIt)->bVisible = HIDDEN_ITEM;
 	CHECK(PrepareAuthoritativePickupWorldItemCommand(actorId, autoItem, AuthoritativePickupAutoPlaceSlot, autoPick) &&
 		dispatch(autoPick).status == SimulationCommandDispatchStatus::Applied &&
 		ResolveJa2TacticalWorldItem(autoItem) == nullptr && !ItemExistsAtLocation(origin, autoItem.slot, FIRST_LEVEL) &&
 		kitsCarried() == carriedBefore + 1 && actor.actionPoints().current() == 16 && gpItemPointer == nullptr,
 		"stock's auto placement takes the whole object, retires the ground item and charges stock's 4 AP once");
+	CHECK(ResolveJa2TacticalWorldItem(besideIt) != nullptr && ResolveJa2TacticalWorldItem(besideIt)->bVisible == VISIBLE,
+		"and the merc finds what lay hidden beside it, as after stock's own pickup");
+	CHECK(RemoveItemFromPool(origin, static_cast<INT32>(besideIt.slot), FIRST_LEVEL), "the found thing is out of the way again");
 	CHECK(dispatch(autoPick).status == SimulationCommandDispatchStatus::Discarded && kitsCarried() == carriedBefore + 1 &&
 		actor.actionPoints().current() == 16, "a replayed auto placement cannot pick the object up twice");
 	// No room: every slot holds a knife a kit cannot stack with.
@@ -1583,7 +1589,15 @@ int main(int argc, char** argv)
 					CHECK(ready(table, {}, answer) == Ready::Refused, "nobody touches a mine that is about to blow up");
 				calm();
 				actor.statistics().explosives() = 0;
-				CHECK(ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+				CHECK(ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready, "they may try it all the same");
+				// A roll of nought is luck: stock lets even them do it then.
+				for (auto roll = simulationRandom->checkpoint(); ; roll = simulationRandom->checkpoint())
+					if (PreRandom(115) != 0)
+					{
+						CHECK(simulationRandom->restoreCheckpoint(roll) == SimulationRandomCheckpointError::None, "the roll is still to come");
+						break;
+					}
+				CHECK(dispatchAnswer() == Status::Applied &&
 					goesOff(doomed) && gpItemPointer == nullptr && actor.actionPoints().current() == 13,
 					"a merc who knows nothing of explosives sets it off while they try to disarm it");
 				calm();
@@ -1624,6 +1638,45 @@ int main(int argc, char** argv)
 					CHECK(actor.inventory()[found][0]->data.money.uiMoneyAmount == 70300 &&
 						actor.inventory()[found][0]->data.bTrap == 0, "all of it");
 					actor.inventory()[found].initialize();
+				}
+
+				// A bomb somebody put down and a grenade that did not go off lie in the open,
+				// armed. Stock asks about them as about a trap, and so does a pickup here.
+				{
+					Item[TNT].usItemClass = IC_BOMB;
+					Item[TNT].ubPerPocket = 4;
+					const auto bomb = lay(TNT, 25, WORLD_ITEM_ARMED_BOMB, 90);
+					const auto lying = [&]() -> OBJECTTYPE& { return ResolveJa2TacticalWorldItem(bomb)->object; };
+					lying().fFlags |= OBJECT_ARMED_BOMB;
+					auto& set = lying()[0]->data.misc;
+					set.bDetonatorType = BOMB_TIMED; set.bDelay = 3; set.usBombItem = TNT; set.ubBombOwner = 1;
+					stand(beside(NORTH));
+					CHECK(!prepared(bomb) && look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == bomb &&
+						!seen.groundItems[0].knownTrapped, "an armed bomb is seen like anything else, and no pickup takes it");
+					CHECK(ready(-1, bomb, AuthoritativeTrapDisarm) == Ready::Refused &&
+						ready(-1, bomb, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied && look() &&
+						seen.groundItems.size() == 1 && seen.groundItems[0].knownTrapped && !gone(bomb),
+						"the merc who reaches for it notices that it is armed");
+					trapped(bomb, 1, true);
+					CHECK(ready(-1, bomb, AuthoritativeTrapDisarm) == Ready::Ready, "the player says yes");
+					lying()[0]->data.misc.bDelay = 2;
+					CHECK(dispatchAnswer() == Status::Discarded && !gone(bomb), "its clock ran on, and the question was about another one");
+					CHECK(ready(-1, bomb, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+						gone(bomb), "a disarm takes it");
+					INT32 at = HANDPOS;
+					while (at < static_cast<INT32>(actor.inventory().size()) && actor.inventory()[at].usItem != TNT) ++at;
+					CHECK(at < static_cast<INT32>(actor.inventory().size()), "the merc has it");
+					if (at < static_cast<INT32>(actor.inventory().size()))
+					{
+						OBJECTTYPE& had = actor.inventory()[at];
+						CHECK((had.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED)) == 0 && had[0]->data.bTrap == 0 &&
+							had[0]->data.misc.bDetonatorType == 0 && had[0]->data.misc.bDelay == 0 && had[0]->data.objectStatus == 90,
+							"and it is harmless");
+						CHECK(CaptureInventorySwapObjectState(actorId, static_cast<UINT8>(at)) > 1,
+							"what it was set to before keeps nobody from moving it");
+						had.initialize();
+					}
+					Item[TNT] = INVTYPE{};
 				}
 
 				// Hands and pockets full: it lies at the merc's feet, without its trap.

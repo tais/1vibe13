@@ -64,6 +64,13 @@ namespace TacticalActorRouteExecution
 	// a merc turns on the ground and never reaches the pose the order waits for.
 	// Stock's own stop, without cost. False when the merc was not halted.
 	bool endHaltedRoute(TacticalActor& actor);
+	// A merc who stands still because somebody is on the next tile of their way
+	// (stock's SetDelayedTileWaiting) and walks on when it is free. To stock they are
+	// idle: they handle their items, and may help or be helped.
+	[[nodiscard]] bool waitsForTile(const TacticalActor& actor) noexcept;
+	// Ends such a wait and the rest of the way, for an order that takes its place.
+	// False when the merc did not wait.
+	bool endTileWait(TacticalActor& actor);
 	// Puts a grenade or thrown weapon back that an interrupt stopped before its
 	// throw began (it left the hand with the order, as a sighting's halt does).
 	// False when nothing was about to be thrown or the throw is under way.

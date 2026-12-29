@@ -140,6 +140,44 @@ void TheTeamsVoices()
 	CHECK(!team->add(Voice(400, 1, false)), "and no more");
 }
 
+void TheLastingSounds()
+{
+	CoopLastingSounds sounds, back;
+	CoopBookWriter none;
+	WriteCoopLastingSounds(none, sounds);
+	CHECK(!none.size(), "no sounds, no page");
+	CoopLastingSound queen, fan;
+	queen.slot = 2; queen.grid = 12345; queen.sound = 500; queen.volume = 15;
+	fan.slot = 9; fan.grid = 0; fan.sound = 5001; fan.volume = 127; fan.always = true;
+	CHECK(sounds.add(queen) && sounds.add(fan) && !sounds.add(queen), "each once and in order");
+	CoopLastingSound wrong = queen;
+	CoopLastingSounds other;
+	wrong.grid = -1;
+	CHECK(!other.add(wrong), "a sound is somewhere");
+	wrong = queen; wrong.volume = 128;
+	CHECK(!other.add(wrong), "no louder than stock can");
+	wrong = queen; wrong.slot = 10;
+	CHECK(!other.add(wrong) && !other.count, "stock keeps ten of them");
+	CoopBookWriter writer;
+	WriteCoopLastingSounds(writer, sounds);
+	CHECK(writer.size() == 2 + 2 * CoopLastingSoundWireSize, "the page is written");
+	const std::vector<std::uint8_t> good = writer.bytes();
+	const auto read = [&back](const std::vector<std::uint8_t>& bytes) {
+		CoopBookReader reader(bytes);
+		return ReadCoopLastingSounds(reader, back);
+	};
+	CHECK(read(good) && back.count == 2 && back.rows[0] == queen && back.rows[1] == fan, "and read back");
+	for (std::size_t length = 0; length < good.size(); ++length)
+		CHECK(!read({good.begin(), good.begin() + static_cast<std::ptrdiff_t>(length)}) && !back.count, "a short page is refused");
+	std::vector<std::uint8_t> bytes = good;
+	bytes.push_back(0);
+	CHECK(!read(bytes) && !back.count, "a longer page is refused");
+	bytes = good;
+	bytes[2 + CoopLastingSoundWireSize] = 2;
+	CHECK(!read(bytes) && !back.count, "no slot twice");
+	CHECK(!read({0, 0}), "a page without any is none");
+}
+
 void ATriumphIsNewsForAWhile()
 {
 	CoopMusicNews news;
@@ -220,6 +258,27 @@ void ThunderAfterLightning()
 	CHECK(!thunder.observe(0, 902003, 0) && thunder.observe(0, 902004, 0), "the counter may wrap");
 	thunder.forget();
 	CHECK(!thunder.observe(3, 902005, 10) && !thunder.observe(3, 999999, 10), "another connection starts quietly");
+}
+
+void TheFlash()
+{
+	CoopClientLightning lightning;
+	CHECK(!lightning.observe(7, 1000, 0) && !lightning.observe(7, 5000, 0), "what was there before is not seen");
+	// Stock's three strikes, step by step.
+	const std::uint8_t strikes[3][11] = {{15, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0}, {15, 0, 0, 6, 0, 15, 0, 6, 0, 0, 0},
+		{15, 0, 15, 0, 0, 0, 0, 0, 0, 0, 0}};
+	std::uint16_t count = 7;
+	std::uint64_t at = 10000;
+	for (unsigned strike = 0; strike < 3; ++strike, at += 1000)
+	{
+		++count;
+		for (unsigned step = 0; step < 11; ++step)
+			CHECK(lightning.observe(count, at + (step * 1000 + 59) / 60, step ? 9 : strike) == strikes[strike][step],
+				"every step is as bright as stock's");
+	}
+	CHECK(lightning.observe(0, at, 1) == 15 && !lightning.observe(0, at + 600, 1), "a flash whose steps were missed is over");
+	lightning.forget();
+	CHECK(!lightning.observe(3, at + 700, 1) && lightning.observe(4, at + 701, 1) == 15, "another sector starts dark");
 }
 
 void TheZoom()
@@ -317,6 +376,41 @@ void FromASectorOn()
 	CHECK(scene.advance(At(7200, false, false), capture) == Part::Loading, "the loading picture stands until another comes");
 }
 
+// The server hangs up at every way into a sector and out of it, and is back in a moment.
+void TheConnectionIsAwayForAMoment()
+{
+	using Part = CoopClientScenePart;
+	const auto away = [](std::uint64_t milliseconds) {
+		CoopClientSceneNow now;
+		now.nowMilliseconds = milliseconds;
+		now.returning = true;
+		return now;
+	};
+	CoopClientScene scene;
+	bool capture = true;
+	CHECK(scene.advance(away(100), capture) == Part::Title && !capture && !scene.away() && !scene.quiet(100),
+		"before the first campaign it is the title picture, with its words");
+	scene.sectorShown();
+	CHECK(scene.advance(away(1000), capture) == Part::Held && capture && scene.away() && scene.quiet(1000), "a sector that is left stands");
+	CHECK(scene.advance(away(1016), capture) == Part::Held && !capture && scene.quiet(1000 + CoopClientQuietMilliseconds - 1),
+		"without a word");
+	CHECK(!scene.quiet(1000 + CoopClientQuietMilliseconds), "until it takes too long");
+	CHECK(scene.advance(At(2000, true, false), capture) == Part::None && !capture && !scene.away() && !scene.quiet(2000),
+		"and the map follows it at once");
+	scene.mapShown();
+	CHECK(scene.advance(At(3000, false, true), capture) == Part::Zoom && capture, "the map zooms");
+	CHECK(scene.advance(away(3500), capture) == Part::Zoom && !capture && scene.quiet(3500) && scene.holdsLoading(3500, true),
+		"and goes on with it while the server loads the sector");
+	CHECK(scene.advance(away(3000 + CoopClientZoomMilliseconds), capture) == Part::Loading && !capture, "then the loading picture");
+	CHECK(scene.advance(At(5100, false, true), capture) == Part::Loading && !scene.away() && scene.quiet(90000), "which has no words however long");
+	scene.sectorShown();
+	(void)scene.advance(away(9000), capture);
+	CHECK(scene.advance(At(9100, false, true), capture) == Part::FadeOut && !capture, "the way from sector to sector fades the kept picture");
+	CoopClientSceneNow gone;
+	gone.nowMilliseconds = 9200;
+	CHECK(scene.advance(gone, capture) == Part::Title && !scene.away(), "who has left the server for good is back at the title");
+}
+
 void TheTurnBegins()
 {
 	CoopClientTurnSound turn;
@@ -366,14 +460,17 @@ int main()
 	ThePageThereAndBack();
 	ABrokenPage();
 	TheTeamsVoices();
+	TheLastingSounds();
 	ATriumphIsNewsForAWhile();
 	LightningIsCounted();
 	TheRightSong();
 	TheHour();
 	ThunderAfterLightning();
+	TheFlash();
 	TheZoom();
 	FromTheMapToASector();
 	FromASectorOn();
+	TheConnectionIsAwayForAMoment();
 	TheTurnBegins();
 	ButtonsAndAnswers();
 	std::printf("co-op atmosphere: %d failures\n", failures);

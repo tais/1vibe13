@@ -468,6 +468,19 @@ void SetPositionSndsInActive( );
 void SetPositionSndsVolumeAndPanning( );
 void SetPositionSndGridNo( INT32 iPositionSndIndex, INT32 sGridNo );
 
+// One of the sounds above as it is kept, heard or not: a co-op server tells its players.
+struct POSITION_SOUND_STATE
+{
+	INT32	iIndex;
+	INT32	sGridNo;
+	UINT32	uiFlags;
+	UINT32	uiData;
+	UINT32	uiSoundToPlay;
+	UINT8	ubVolume;
+};
+// Returns how many of the at most uiMost were written.
+UINT32 GetPositionSnds( POSITION_SOUND_STATE *pStates, UINT32 uiMost );
+
 
 
 

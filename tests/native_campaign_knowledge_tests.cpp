@@ -3,6 +3,7 @@
 // moves the landing zone of hired mercs, by the rules of stock's click.
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopMapDetails.h"
 #include "DedicatedCoopMapColours.h"
 #include "DedicatedCoopUnderground.h"
 #include "Assignments.h"
@@ -22,7 +23,9 @@
 #include "strategic.h"
 #include "strategicmap.h"
 #include "SoldierRepository.h"
+#include "Soldier Profile.h"
 #include "TacticalActor.h"
+#include "TacticalActorEmploymentTypes.h"
 #include "TacticalEntityHost.h"
 #include "Overhead.h"
 #include <cstdio>
@@ -207,6 +210,50 @@ void Page()
 	CHECK(DecodeCoopBookPage(sent.data(), sent.size(), page) && page.bytes.empty(), "a campaign that cannot be read takes the page away");
 }
 
+// The maps in use where the team has been, and the day's money.
+void Details(TacticalActor& hired)
+{
+	UNDERGROUND_SECTORINFO mine{}, lair{}, secret{};
+	mine.ubSectorX = 13; mine.ubSectorY = 4; mine.ubSectorZ = 1; mine.fVisited = TRUE; mine.uiFlags = SF_USE_ALTERNATE_MAP;
+	lair.ubSectorX = 9; lair.ubSectorY = 10; lair.ubSectorZ = 1; lair.fVisited = TRUE;
+	secret.ubSectorX = 4; secret.ubSectorY = 11; secret.ubSectorZ = 2; secret.uiFlags = SF_USE_ALTERNATE_MAP;
+	secret.next = &mine; mine.next = &lair;
+	gpUndergroundSectorInfoHead = &secret;
+	const UINT32 kept = SectorInfo[D13].uiFlags;
+	SectorInfo[D13].uiFlags = SF_ALREADY_VISITED | SF_USE_ALTERNATE_MAP;
+	SectorInfo[D15].uiFlags = SF_USE_ALTERNATE_MAP;
+	CoopMapDetails details = CaptureDedicatedCoopMapDetails();
+	CHECK(details.otherMap[1][D13] && !details.otherMap[1][SECTOR(9, 10)] && !details.otherMap[2][SECTOR(4, 11)],
+		"which map a lower sector uses, and not a word about one nobody has been in");
+	CHECK(details.otherMap[0][D13] && !details.otherMap[0][D15], "the same on the surface");
+	CHECK(details.dailyExpenses == 0, "nobody hired costs nothing");
+
+	// Stock counts the pay over a list the map screen keeps, which nobody shows on a server.
+	hired.identity().id() = SoldierID{1};
+	hired.roster().active() = TRUE; hired.roster().team() = OUR_TEAM; hired.identity().profile() = 40;
+	hired.employment().mercenaryType() = MERC_TYPE__MERC; hired.assignment().current() = ON_DUTY; hired.vitals().health() = 80;
+	gMercProfiles[40].sSalary = 150;
+	gGameExternalOptions.ubIncludeContractsInExpenses = 1;
+	details = CaptureDedicatedCoopMapDetails();
+	CHECK(details.dailyExpenses == 150, "a merc's pay for the day is in the expenses");
+	hired.roster().active() = FALSE;
+	CHECK(CaptureDedicatedCoopMapDetails().dailyExpenses == 0, "and goes with the merc");
+
+	CoopBookView view;
+	CoopBookPublisher book;
+	WriteDedicatedCoopMapDetails(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapDetailsPage) == 0, "while the campaign may not be read there is no page");
+	view.strategic = true;
+	WriteDedicatedCoopMapDetails(view, book);
+	WriteDedicatedCoopMapDetails(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapDetailsPage) == 1, "one page, and nothing new is not sent again");
+	secret.fVisited = TRUE;
+	WriteDedicatedCoopMapDetails(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapDetailsPage) == 2, "a sector entered is a new page");
+	gpUndergroundSectorInfoHead = nullptr;
+	SectorInfo[D13].uiFlags = kept; SectorInfo[D15].uiFlags = 0;
+}
+
 // The mines and cellars: only those the team has been in, whatever stock's list has.
 void BelowTheGround()
 {
@@ -351,6 +398,7 @@ int main()
 	EnemiesAndSectors();
 	TownsAndSites();
 	Page();
+	Details(*repository.resolve(1));
 	BelowTheGround();
 	OtherMaps();
 	LandingZone(*repository.resolve(1));

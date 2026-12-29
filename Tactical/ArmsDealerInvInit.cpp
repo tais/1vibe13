@@ -1016,7 +1016,7 @@ UINT8 ChanceOfItemTransaction( INT8 bArmsDealer, UINT16 usItemIndex, BOOLEAN fDe
 			// ARM: New - keep stuff on the shelves longer
 			ubChance /= 2;
 
-			if ( fBobbyRay )
+			if ( fBobbyRay && gGameOptions.ubBobbyRayQuality > 1 ) // the options file may say 0
 			    ubChance /= gGameOptions.ubBobbyRayQuality;
 		}
 

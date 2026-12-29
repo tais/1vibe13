@@ -2,6 +2,7 @@
 
 #include "CoopClientRadar.h"
 #include "CoopClientRadarPolicy.h"
+#include "CoopClientSectorPicture.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 
@@ -38,7 +39,8 @@ bool Current(FullEngineCoopClientPresentationView& view) noexcept
 		GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr && !view.resynchronizing;
 }
 
-// The items on the ground, only as far as the server told this player's mercs.
+// The items on the ground: what the team sees lying about, and what the server told this
+// player's mercs of the piles beside them.
 void ShowItems(const FullEngineCoopClientPresentationView& view, bool always)
 {
 	std::array<const CoopSession::CoopOwnerInventorySnapshot*, CoopSession::MaximumCoopTacticalAssignedActors> owners{};
@@ -46,8 +48,13 @@ void ShowItems(const FullEngineCoopClientPresentationView& view, bool always)
 	for (std::size_t index = 0; index < view.assignedActorCount && index < owners.size(); ++index)
 		owners[count++] = view.inventoryFor(view.assignedActors[index]);
 	const TacticalWorldDimensions dimensions = view.snapshot->dimensions();
-	std::vector<CoopClientKnownItem> known;
-	CollectCoopClientKnownItems(owners.data(), count, dimensions.columns, dimensions.rows, known);
+	std::vector<CoopClientKnownItem> known, seen;
+	if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
+		for (const auto& [key, page] : picture->pages())
+			for (const CoopSession::CoopSectorItem& item : page.items)
+				seen.push_back({static_cast<std::int32_t>(item.row) * dimensions.columns + item.column,
+					static_cast<std::uint8_t>(item.onRoof ? 1 : 0), item.count, item.item});
+	CollectCoopClientKnownItems(owners.data(), count, dimensions.columns, dimensions.rows, seen, known);
 	if (!always && known == Items) return;
 	std::vector<OVERHEAD_MAP_ITEM> shown;
 	shown.reserve(known.size());

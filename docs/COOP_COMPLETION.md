@@ -14167,21 +14167,38 @@ fought there since (`zc4ndltw`) went on to its end without such an interrupt.
 ### Creatures in a town
 
 Holding three of the four mine towns that creatures can infest starts stock's creature quest, and from then on creatures
-may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. The server
-has neither for creatures, so the campaign stood still for good, and a stop of the server ended without a save. Decided on
-2026-12-24, until such battles exist: whoever is there beats the creatures off (`CoopTownBeatsOffCreatures`, Strategic/Creature
-Spreading.cpp). `full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and
-event:
+may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. On the
+server that held the campaign for good; from 2026-12-24 until 2026-12-29 whoever was there beat the creatures off without a
+battle. Now the attack is the players' own battle, in the windows they know (`DeferDedicatedCoopCreatureAttack`,
+Ja2/DedicatedCoopArrival.cpp):
+- **A squad of theirs is there:** the pre-battle panel opens, with stock's heading for the attack and no number. Autoresolve
+  shows the creatures in stock's window, and Go to Sector starts the fight there: stock puts the creatures at the edge or
+  the mine entrance they come from. There is no Retreat, as in stock.
+- **Only militia, or mercs who are unconscious:** stock's autoresolve window opens by itself, as for any battle the militia
+  fight alone. With nobody connected it is settled at once.
+- **The server has another sector open:** a quiet one is closed first and the creatures come a minute later. While a fight is
+  on there, whoever is in the attacked town beats them off as before (`CoopTownBeatsOffCreatures`): there is room for one
+  battle at a time.
+- **The save:** stock keeps the attack in memory only, because nobody can save before that battle. The server saves it with
+  the open question (section `ARRV`, version 2 only while creatures wait), and asks again when the campaign goes on.
+- The raids by bloodcats, zombies and bandits (off in the installed settings) go the same way.
+- **The queen's helicopters** (off as well) set soldiers down without a group, and stock opens its panel for them at once. On
+  the server they become an army that arrives from next door a minute later (`LandedSoldiersArriveAsGroup`), and everything after
+  that is as for any army. The panel then says "invasion" where stock says that they came by air.
+
+**A stock fault repaired on the way.** Creatures bring no group, so stock borrows the group of the first merc in the sector for
+its panel. Since the pre-battle code was split up (0.8.0) that made the attack a meeting with the army, in single player
+too: the panel had the wrong heading, and autoresolve found no enemies. `PrepareNativePreBattleParticipants` remembers now that
+the attack came without a group.
+
+Tests: `native_coop_auto_resolve` with `--creatures`, `--creatures-militia` and `--creatures-win`, each over a stop of the server.
+`full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and event:
 - **Nobody there** (`--who nobody`): the town loses civilians and loyalty as in stock, and both players read it.
-- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): they beat the creatures off
-  without a loss, both players read who did, and the clock runs on. Nothing of the attack is left for the next sector that
-  loads.
+- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): the battle in the window, and for
+  the squad the panel before it. Not run yet since the attack became a battle.
 - **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that met creatures at full
   strength (`--strong`) were beaten or nearly so. Against weakened ones the players won by shooting (6 turns, `loaded`). After a
   win and after a defeat alike the server went back to the map and saved, and after the win the clock ran on.
-
-Raids by bloodcats, zombies or bandits (`CreatureAttackTown_OtherCreatures`) still go stock's way. They are off in the
-installed settings.
 
 ### Weeks with most of the country held
 
@@ -14441,7 +14458,8 @@ stays with the server. `SeatedRiders` puts stock's marks on the soldiers only wh
 to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
 world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
 
-Not there: the backpack and zip buttons, and the stealing the hand cursor does in single player.
+Not there then: the pack and zip buttons ("Every gesture and key about items") and stealing with the hand cursor ("Using the
+world").
 
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
@@ -14643,8 +14661,7 @@ client saw it, and nobody could do anything with it.
 - An owner nearby reacts to the reach and to the disarm, as to any other pickup.
 - What does not fit into the merc's hands and pockets lies at their feet; stock puts it on the mouse.
 - Stock clears the settings of a detonator after every disarm. In a gun, a key or money the same bytes mean something else:
-  a gun forgot its kind of ammunition, a large sum lost a part. The co-op server clears them for explosives only. Single
-  player still has that fault.
+  a gun forgot its kind of ammunition, a large sum lost a part. They are cleared for explosives and tripwire only.
 - A pickup that is refused never says that a trap is the reason.
 - Reaching costs no points, a disarm costs stock's.
 
@@ -14652,8 +14669,9 @@ A flag goes with its danger: once a lever has switched the mine off, or when all
 remote control, the flag comes down and the tile is free again (`StepIsDangerousInGridNo`). In the palace basement such a
 flag stood in the only doorway to the queen.
 
-Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
-is armed or a tripwire.
+An armed bomb that lies in the open is asked about in "Every gesture and key about items", and cutters on a known tripwire in
+"Using the world". Not covered: a mine whose flag was taken away (it cannot be clicked again). Mines on roofs show their flag
+as well; stock itself never takes such a flag down again.
 
 Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed, disarmed or gone off, a mine
 disarmed and set off, full pockets, an owner, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the
@@ -14843,6 +14861,12 @@ stock's line when it moves, also when the server moves it because the enemy took
 mercs on the way about that move; it lands them where the zone is when they arrive. So a landing that comes due first
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
+
+**The day's money and the maps in use.** Page 3 of the chapter `Country` (`Multiplayer/CoopMapDetails.h`,
+`DedicatedCoopMapDetails.cpp`) carries stock's projected income and expenses of the day, which the panel under the map shows
+(`CoopClientMapDetails.cpp`), and which sectors use the campaign's other map. Page 1 has the sectors below the ground the team
+has been in (`Multiplayer/CoopUnderground.h`); both go into stock's own list (`TellStockWhatLiesBelow`), so the names of these
+sectors are stock's. A level nobody has entered is on neither page.
 
 Left: the items' list, militia orders with a right click, and flying the
 helicopter. The levels below the ground are in "The character panel, several mercs and the levels of the map".
@@ -15222,7 +15246,7 @@ The owner's inventory record is version 2: for every pocket with a stack or atta
 object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
-Not done: magazines put into an ammunition box, and holding the item that a whole-stack swap displaced.
+Magazines into an ammunition box and holding what a swap displaced came later ("Every gesture and key about items").
 
 Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
@@ -15278,6 +15302,125 @@ in the corner, stock's text box, the lips, the blinking, and the boxes over peop
 
 Tests: `coop_speech` (the pages, a voice's name, what each player hears once, cut lines), `native_coop_speech` (stock's lines
 into the book, bars, boxes, muting, talking to strangers, militia and teammates). Not heard on the installed game yet.
+
+## Every gesture and key about items, against single player (2026-12-26)
+
+An item on stock's cursor can do in co-op what it does in single player: go into any pocket of any merc the player leads,
+onto the ground, through the air, to a teammate, a townsperson or the robot. The hosted panel shows stock's hatching and
+numbers for it, and stock's item keys are there.
+
+**How it goes.** Every gesture is one order in the shared book, chapter `MercItems`, numbers 0 to 6
+(`Multiplayer/CoopItemGestures.h`; 8 to 15 are the item box's). It names the merc, the pocket, how many, and a mark of
+what the player saw in both pockets. The server compares the marks first, asks for a place for everything second, and only
+then lifts anything (`Ja2/DedicatedCoopItemGestures.cpp`), so a gesture happens whole or not at all. What stock's cursor
+would hold afterwards lies in a pocket, and the answer names that pocket: the client hangs it on the cursor again. The item
+is on the cursor as a picture only and stays there until the answer; a second click meanwhile does nothing. A few plain
+orders still go their old way when the held item is an ordinary one: passing to a teammate within three tiles in the
+world, giving to a townsperson, using it on the merc's own body, fitting it onto another item and loading the robot. Putting
+it into a pocket or on the ground is always an order in the book, which has no receipt: the installed checks that wait for
+one after such a click (`inventory`, `drop_input`, `transfer`) must look at the pocket instead.
+
+What stock does with a click or a key is decided in `Ja2/CoopClientItemGesturePlan.h`, without the engine and with its own
+tests; `Ja2/CoopClientItemGestures.cpp` sends the order, draws the cursor over the world and the Ctrl+v menu.
+
+IP is `Tactical/Interface Panels.cpp`, II `Tactical/Interface Items.cpp`, TBI `Tactical/Turn Based Input.cpp`. "Before":
+what co-op could do before this slice. Everything in the table works now unless it says otherwise; none of it has been
+seen on the installed game yet.
+
+| Gesture or key | Stock | Before | Now |
+| --- | --- | --- | --- |
+| Click a pocket: take one of a stack | IP 3782 | plain items only | any item; `ChoosePocketAct` TakeOne |
+| Shift+click: the whole stack | IP 3782, II 8737 | plain items only | any item; TakeAll |
+| Ctrl+click with nothing held: fullest first | IP 3800 | no | `TidyDedicatedCoopItem` |
+| Click with an item held: into an empty pocket, onto the same item | IP 4096 | plain items | `Put`, mode Place |
+| Swap with another item, whole stacks too; the other hangs on the cursor | IP 4052 | plain items, the other went to a free pocket | `Put`; the answer names the pocket of the next held item |
+| Magazine onto a gun: loads it | IP 4096 | yes | yes, and from another merc's hand |
+| Magazines together, into a box, out of a box | IP 4096 | no | `Put`, mode Place, with stock's `PlaceObject` |
+| Ctrl+click on the same item: join | IP 3946 | no | mode Join |
+| Ctrl+click on another item: attach one to each | IP 3966 | no | mode Attach, for as many as the points reach |
+| Alt+click: swap instead of attach | IP 3979 | no | mode Place |
+| "Merge items?" on the hands and what is worn | IP 3996 | no | stock's YES/NO box; YES is mode Merge, NO puts the item down. The server takes the YES only for those places too |
+| Attach by a click | IP 4014 | plain items | on the merc's own panel stock's item box opens with the item on the cursor; on another merc it is attached at once |
+| Worn slots, vest, packs with contents, second hand | IP 3725 | helmet, vest, legs, face | every pocket stock has |
+| Hatching: where the held item does not fit, a shut pack | II 2574 | drawn for plain items | drawn for every item and part of a stack |
+| The number of a stack that fits | II 2574 | no | stock's drawing |
+| Whole panel hatched out of reach | IP 650 | no | `OutOfReach` in `Ja2/CoopClientStockPanels.cpp`; the server asks again |
+| Click on the merc's picture: use, camouflage, drugs, canteen | IP 3428 | on the merc itself, plain items | any item, also on a teammate whose panel is up |
+| Drop beside the merc, with a count | II 9535 | plain items | `LayDown`, whichever level is in view |
+| Throw any item, good and bad cursor | II 9561 ff | no ("only beside the merc") | `Throw`; `CURSOR_ITEM_BAD_THROW` when stock's flight does not get there |
+| Catch | II 9561 ff | no | `Throw` at a teammate farther than three tiles, the other player's mercs too |
+| Pass within three tiles | II 9561 | own mercs | also the other player's mercs; "No room to pass" as in stock |
+| Give to a townsperson, walking there | II 9353 | plain items | every item (`Give`), outside a fight |
+| Load and build into the robot, walking there | II 9358 | yes, the walk since the talk slice | yes; on the robot's own panel its weapon is loaded, and nothing takes the weapon's place |
+| Words and price at the cursor | II 8912 | the picture only | the item as it lies on the ground, "Drop", "Throw", Pass, Give, Reload, Catch and the points |
+| Pickup list, containers | II, `InitItemPickupMenu` | yes | yes |
+| Take up a bomb that was put down, or a grenade that did not go off | `ContinuePastBoobyTrap` | not shown | stock's question about the trap, then the disarm |
+| Right-click on the second hand of the team panel: hands | IP 7056 | yes | yes |
+| Left click there: sling | IP 7056 | no | `CoopItemKey::Sling` |
+| Zipper button | IP 4219, 4706 | no | `CoopPackAct::Zipper` |
+| Drop pack button, Shift for the squad | IP 4269, 4644 | no | `CoopPackAct::Button` |
+| Esc with an item held | TBI | plain items | back into its pocket, also from another merc's panel |
+| `Shift+H` hands | TBI 3776 | no | `CoopItemKey::Hands` |
+| `Shift+Q` drop what is in the hand, `Shift+E` everything | TBI 4285, 3559 | no | `DropHand`, `DropAll` |
+| ``Alt+` `` empty the hand, `Alt+1` to `Alt+0` the ten quick items of the player's own ini | TBI 3000, 3013 | no | `Stow`, `Draw` |
+| `Shift+K` or `Alt+q` sling, `Ctrl+Shift+K` sidearm, `Alt+Shift+K` knife | TBI 3963, 4259 | no | `Sling`, `Sidearm`, `Knife` |
+| `Shift+N` goggles for everybody, `Ctrl+Shift+N` day or night, `Alt+Shift+N` gas masks | TBI 4075 | no | `Goggles`, `DayNight`, `GasMasks`, for the mercs of the player who asks |
+| `Shift+B` all packs down or up | TBI 3395 | no | `CoopPackAct::Everyone` |
+| `Ctrl+v` inventory menu | TBI 4527, 8972 | no | drawn by the client, stock's texts and colours |
+| `Shift+M` gather, `Ctrl+Shift+M` stack and sort | TBI 4058 | no | `Gather`, `Merge` |
+| `Shift+S` sort ammunition | TBI 4321 | no | `SortAmmo`; plain `s` still stands |
+| `Shift+F` take attachments off and unload, `Ctrl+Shift+F` and sort | TBI 3700 | no | `Separate`, `SeparateSort` |
+| `Shift+A` ammunition into boxes, `Ctrl+Shift+A` into crates | TBI 3355 | no | `Boxes`, `Crates` |
+| `n` the next of those behind each other under the mouse | TBI 4160 | no | with the other tactical keys (`Ja2/CoopClientTacticalKeys.h`) |
+| `Shift+R` reload the squad | TBI | yes | yes, and in the menu |
+| Description box, attachments box, `k` key ring, `O` `P` `T` `L` `Y` | II | - | the slice "item-box" |
+| Digits with Ctrl+Alt | TBI | - | stock's cheats, left out |
+
+**When.** At the moments every other order is taken: not while a shot is under way, a question stands open to both players,
+the squad bandages itself or a player has paused the game, and not by a merc who is on an assignment.
+
+**In a fight.** Every price is stock's (`GetInvMovementCost`, `AP_TOSS_ITEM`); nobody gathers or sorts
+what lies in the sector while enemies are about, and an ammunition crate loads no gun, as in stock and in stock's words. A pack with an open zipper keeps
+its merc where they are: stock says "Can not move while backpack zipper active", and the server refuses the
+walk (`packLetsWalk`); after the fight the zipper closes by itself at the first step, as in stock.
+
+**What can be taken off the ground.** Everything stock lets a merc pick up. An armed explosive that lies in the open shows in
+the list like anything else; the merc who reaches for it notices that it is armed, the player gets stock's question, and
+"yes" is the disarm order there was already (`TrapAnswerTacticalIntent`). Afterwards the explosive moves like any other
+item, although stock leaves some of its old settings in it. Still refused, because nobody can carry them in stock either:
+switches, the marks of an owner and what only acts in the map (`ACTION_ITEM`); and an armed thing on a tile with a blue
+flag, which has stock's four answers of its own.
+
+**A stock fault that went with it.** A click with a magazine onto a helmet or a knife read the number of that helmet as the
+number of a magazine. When it happened to be the number of an ammunition box of the same calibre, the rounds went into the
+helmet's condition. `PlaceObject` asks for ammunition first now, in single player too.
+
+**More stock faults, found by counting and repaired in single player too.** A magazine that came out of a gun while the
+stack in hand was full vanished; it goes into a pocket or to the ground. A box clicked onto a gun for which there is no
+magazine of its size lost its rounds; they stay in the box. The same click could try one pocket for ever. "Ammunition into
+boxes" poured rounds into a box or crate that had been taken away already. A throw that was broken off with every pocket
+full lost the item; it lies at the merc's feet.
+
+**Two players.** What is ordered with an old picture is refused ("That changed in the meantime. Look again and try once
+more.") and nothing moves. The same order twice is done once: the second has an old mark. Of two players who take the same
+thing off the ground the first gets it, and the other reads that the items there changed. `Put` and `Use` work on the
+player's own mercs only; to the other player's mercs an item can be handed or thrown, and their hands take what fits as in
+stock.
+
+**Differences from single player, on purpose.** Nothing is ever only on the cursor, so an item cannot be lost there. A swap
+that would need a pocket for the other item when none is free is refused, because the server does a gesture in one step or
+not at all. A gift to a townsperson is refused in a fight, as talk is. Things that lie down sink into deep water as in stock,
+but the merc keeps them when stock would lose them on the way. The arc of a throw is not drawn before the click, only the
+good or bad cursor; the points of a gift to a townsperson are not shown, because only the server knows the way there.
+
+Tests: `coop_item_gestures` (the orders as bytes, the marks, every click, aim and key), `native_coop_item_gestures` (the
+server's gestures with stock's own functions: merging, attaching for points, the robot, the packs, goggles and gas masks, a
+drink, the sector's keys by both players, the lost rounds and the broken-off throw named above (the endless pocket has no
+test of its own); and two players with three mercs who order at random
+from old pictures, often twice and across each other, for thousands of steps in and out of a fight and in both
+inventories: the sum of every kind of item, of rounds and of condition stays the same), `full_engine_coop_client_controller` (what stays on the cursor), `coop_panel_plan`,
+`native_coop_stock_panels_*`, `dedicated_coop_tactical_host`
+(walking with an open pack).
 
 ## Songs, sounds, fades and loading pictures
 
@@ -15369,8 +15512,8 @@ Added on 2026-12-29:
 
 ### Every key and click
 
-From `Turn Based Input.cpp`, `Real Time Input.cpp` and `Handle UI.cpp`. "Gestures" is a slice of its own that was not joined
-when this was written; the panels, the item box, the vehicles, the exit menu and the laptop are.
+From `Turn Based Input.cpp`, `Real Time Input.cpp` and `Handle UI.cpp`. The keys about items have a table of their own in
+"Every gesture and key about items".
 
 | Key or click | Stock | Co-op |
 |---|---|---|
@@ -15395,7 +15538,7 @@ when this was written; the panels, the item box, the vehicles, the exit menu and
 | Ctrl+Left, Ctrl+Right, Alt+Shift+T | order of the portraits | works |
 | Pause | pause | works, for both players |
 | `` ` `` | the merc's panel | works |
-| Alt+`` ` ``, Alt+1 to 0 | gear templates and quick items | gestures |
+| Alt+`` ` ``, Alt+1 to 0 | empty the hand, and quick items | works |
 | `=` | group of all mercs | works |
 | Alt+`-` | music softer (louder only in test builds) | works |
 | `,` `.` `q` | locked shot, sights | works |
@@ -15410,7 +15553,7 @@ when this was written; the panels, the item box, the vehicles, the exit menu and
 | D, Ctrl+D | end the turn, turns now | works |
 | Shift+D | tooltips on and off | works |
 | E | next enemy the merc sees | works |
-| Shift+E, H, K, N, Q, Shift+B, F, M, S and A with their Ctrl and Alt forms | moving gear between hands, slings, backpacks, floor and pockets | gestures |
+| Shift+E, H, K, N, Q, Shift+B, F, M, S and A with their Ctrl and Alt forms | moving gear between hands, slings, backpacks, floor and pockets | works |
 | F | range, tile, and the tile set when the ini asks for it | works |
 | Alt+F | camera goes along | works, with the selected merc |
 | Ctrl+F | pictures a second | no: a cheat |
@@ -15431,7 +15574,7 @@ when this was written; the panels, the item box, the vehicles, the exit menu and
 | T | tree tops | works |
 | Ctrl+T | forced turns | works |
 | Shift+V, Alt+V, V | sight, traps, difficulty and settings (co-op's own) | works |
-| Ctrl+V, Ctrl+Shift menus of gear | gear menus | gestures |
+| Ctrl+V | the inventory menu | works |
 | W, Ctrl+Alt+W | turn; wire frames | works |
 | X, Ctrl+X, Alt+X | change places, or lie down with nobody there; sneak into turns; leave | works |
 | Z, Alt+Z | stealth | works |
@@ -15512,6 +15655,40 @@ Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through th
 `--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
 
+## Small things found when the slices came together
+
+- **Weather.** The port's own frame shower had lost stock's rain, snow and sandstorm, also in single player. They lie over the
+  shown frame again (`sgp/FrameOverlay.h`), never in the frame buffer. A client draws them from the weather its server says,
+  and lightning lights the sector for the moment stock gives it.
+- **Lasting sounds.** The creatures' queen and burning ground sound as long as they last and from where they are; the server
+  names them on a page (`CoopLastingSounds`), since it has no sound of its own to ask.
+- **The overhead map** shows every item the team sees, in stock's colours, and names what the pointer is on.
+- **First aid and items** may be ordered while a merc waits for the next tile, as in stock.
+- **A refused order** says in plain words what was refused (`FullEngineCoopClientRefusalWords.h`).
+- **A pickup** ends with stock's words for a new find, and with a look for what is hidden on the same tile (`SpeakAboutPickup`).
+- **An escorted person** who gets up for an order walks upright all the way.
+- **A crate or a door whose other half finds no room** stays as it was. The server ended the game over it.
+- **A question** nobody has answered is in the save (section `QSTN`), and is asked again when the campaign goes on. An older
+  build refuses such a save.
+- **On the way out of a sector** the client keeps the picture of the sector until the map is there, as stock does, instead of a
+  black or half drawn screen.
+- **The hint of a loading picture** stands among the messages afterwards, as in stock.
+- **Names of sectors** follow what the team knows, not what the client's own tables start with (`TellStockWhatTheTeamKnows`).
+- **In stock itself:** two walks over lists of groups that never ended, a landing sector moved under the enemy's missiles,
+  `ANITILE_PARAMS` with leftovers in them, a read before the list of messages, and a disarmed gun, key or sum of money that lost
+  part of itself. These are repaired for single player too.
+- **Weather goes on beside a talk.** Rain and snow leave out the talk panel and the boxes of who speaks, and fall on the rest of
+  the battle. Over stock's own pages (options, help, chat), its boxes, the inventory menu (Ctrl+v) among them, and the map
+  nothing falls.
+- **More than 255 enemies** in and around a sector wrote past the cells of stock's autoresolve. The best 255 fight
+  (`LimitToCells`), the rest stay out of it: a victory still clears the sector, as stock does it.
+- **Creatures who come into the sector on the server** no longer leave stock's pause lock behind, which stopped the clock and
+  every save. A raid that meets a battle comes again as a raid; stock booked a change of light or weather instead.
+
+Tests: `platform_legacy` (the overlay), `coop_atmosphere`, `ja2_headless` (snow, a door without room), `native_bullet_window` (a
+crate without room), `native_sector_label`, `authoritative_ground_pickup`, `native_coop_move_preflight`,
+`native_coop_auto_resolve_crowd`, `native_coop_creature_attack`.
+
 ## The character panel, several mercs and the levels of the map
 
 **The panel.** The place at the left of the strategic map held the client's own text lines. It now has stock's character
@@ -15556,8 +15733,8 @@ intel has changed, and sends them as page 2 of the chapter Country (`Multiplayer
 Weather button is there only when the campaign has rain, snow or sandstorms, and Disease only with the strategic disease on; each says once what it shows. A page has room for about thirty
 sectors with long texts; what comes after them is left out.
 
-**Under the map** stand the name of the selected sector and its radar picture, once the team has been there. Income and
-expenses are empty here; the part "leftovers" of the full-UI plan sends them.
+**Under the map** stand the name of the selected sector and its radar picture, once the team has been there, and the day's
+income and expenses (`CoopClientMapDetails.cpp`).
 
 ### Every key and click of stock's map screen
 
@@ -15810,6 +15987,7 @@ deals: buying, selling, change, a bribe, a repair, the item box, a store without
 who drops out in the middle, the word in the talk panel, owners who walk off, goods and prices that change before the deal,
 a save that waits, and 16 kinds of clicks at random; after every step all items and all money are counted),
 `native_coop_client_shop_640`, `_1024` and `_1280` (stock's screen on the client, with a server the test plays that also
-changes the table too late and loses orders). `tests/full_engine_coop_installed_shop.py` is the installed run: the test host brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the
-talk panel, buys, sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client
-B trades next. It has not been run yet.
+changes the table too late and loses orders). `tests/full_engine_coop_installed_shop.py` is the installed run: the test host
+brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the talk panel, buys,
+sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client B trades next. It
+has not been run yet.

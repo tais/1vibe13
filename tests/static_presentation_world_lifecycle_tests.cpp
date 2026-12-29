@@ -840,6 +840,18 @@ void TestProductionStaticGeometryReplay()
 			geometry.synchronizeLighting(TacticalWorldLightingSnapshot{8}) ==
 				FullEngineCoopClientPresentationStaticGeometryResult::Success && fixture.shades(3, 8),
 			"the lamp keeps burning when the sky grows dark and light again");
+		// Lightning makes it brighter for a moment, as stock never quite to nothing, and the
+		// server's light may change under it.
+		{
+			using Shown = FullEngineCoopClientPresentationStaticGeometryResult;
+			Check(geometry.synchronizeLightning(6) == Shown::Success && ubAmbientLightLevel == 2 &&
+				geometry.synchronizeLightning(15) == Shown::Success && ubAmbientLightLevel == 1 &&
+				geometry.synchronizeLighting(TacticalWorldLightingSnapshot{12}) == Shown::Success && ubAmbientLightLevel == 1 &&
+				geometry.synchronizeLightning(6) == Shown::Success && ubAmbientLightLevel == 6 &&
+				geometry.synchronizeLighting(TacticalWorldLightingSnapshot{8}) == Shown::Success && ubAmbientLightLevel == 2 &&
+				geometry.synchronizeLightning(0) == Shown::Success && ubAmbientLightLevel == 8 && fixture.shades(3, 8),
+				"a flash of lightning lights the world and goes, and the lamp still burns");
+		}
 		auto& lamps = *fixture.lamps;
 		lamps.lamps[0].onRoof = true;
 		Check(fixture.drawn() && fixture.shades(8, 3), "a light on a roof lights roofs only");

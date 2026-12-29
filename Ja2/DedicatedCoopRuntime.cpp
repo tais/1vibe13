@@ -10,6 +10,7 @@
 #include "DedicatedCoopTravel.h"
 #include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopMapOrders.h"
+#include "DedicatedCoopQuestions.h"
 #include "DedicatedCoopTimeRefusal.h"
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
@@ -3191,8 +3192,7 @@ struct DedicatedCoopRuntime::Impl
 			lampsLedger.clear(); lampsDeliveries = {}; lampsEncodedRevision = 0; lampsSize = 0;
 			lastLampsDiagnostic = nullptr;
 			book.clear();
-			ClearDedicatedCoopMapBoxes();
-			ForgetDedicatedCoopAssignQuestions();
+			BeginDedicatedCoopQuestions();
 			DropDedicatedCoopMapDeparture();
 			lastCampaignEconomyDiagnostic = lastCampaignQuotesDiagnostic = nullptr;
 			if (!campaignStatusLedger.beginSession(epoch)) return false;

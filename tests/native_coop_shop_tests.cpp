@@ -8,8 +8,10 @@
 #include "Arms Dealer Init.h"
 #include "Button System.h"
 #include "Campaign Types.h"
+#include "CoopItemRecords.h"
 #include "CampaignClockAdapter.h"
 #include "DedicatedCoopConversation.h"
+#include "DedicatedCoopItemGestures.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedServerOptions.h"
 #include "Dialogue Control.h"
@@ -38,7 +40,10 @@
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Squads.h"
+#include "Structure Internals.h"
 #include "TacticalActor.h"
+#include "TacticalActorPendingActionTypes.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalActorVisibility.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
@@ -794,6 +799,65 @@ void Gifts(Player& one, Player& two, TacticalActor& ivan, TacticalActor& guest, 
 	EndDedicatedCoopShop("done");
 	CHECK(Count() == before && !DedicatedCoopShopKeeps(GetJa2TacticalEntityId(franz)), "the gift goes back to its giver");
 	Strip(ivan);
+
+	// From the merc's hand into the dealer's, as at the end of stock's walk to them. Stock
+	// looks for the dealer on the map first.
+	PROFILE nothing{};
+	DB_STRUCTURE kind{};
+	DB_STRUCTURE_REF reference{};
+	reference.pDBStructure = &kind;
+	STRUCTURE body{};
+	body.pDBStructureRef = &reference;
+	body.pShape = &nothing;
+	body.fFlags = STRUCTURE_PERSON;
+	body.sGridNo = franz.position().gridNo();
+	body.usStructureID = franz.identity().id().i;
+	STRUCTURE*& there = GetMapElement(franz.position().gridNo()).pStructureHead;
+	STRUCTURE* const was = std::exchange(there, &body);
+	const auto hands = [&franz](TacticalActor& giver) {
+		giver.pendingAction().begin(MERC_GIVEITEM);
+		giver.pendingAction().inventorySlot() = NO_SLOT;
+		giver.pendingAction().secondaryData() = franz.position().gridNo();
+		giver.pendingAction().tertiaryData() = WEST;
+		giver.pendingAction().quaternaryData() = franz.identity().id().i;
+		OBJECTTYPE held;
+		Give(held, Knife, {100});
+		giver.pendingItem().copyObject(held);
+		giver.status().flags() |= SOLDIER_ENGAGEDINACTION;
+		franz.status().flags() |= SOLDIER_ENGAGEDINACTION;
+		SoldierGiveItemFromAnimation(&giver);
+		return !giver.pendingItem().hasObject() && !giver.pendingAction().active() &&
+			((giver.status().flags() | franz.status().flags()) & SOLDIER_ENGAGEDINACTION) == 0;
+	};
+	Strip(ivan);
+	Strip(guest);
+	before = Count();
+	CHECK(hands(ivan) && DedicatedCoopShopKeeps(GetJa2TacticalEntityId(franz)), "handed to a dealer, it opens the shop, and nobody stays engaged");
+	Serve(one, two);
+	++before[Knife];
+	CHECK(one.state.mine && one.playersOffer().size() == 1 && one.playersOffer()[0].item == Knife && Count() == before, "with it on the table");
+	CHECK(hands(guest), "whoever comes while the dealer is busy is free again too");
+	Serve(one, two);
+	++before[Knife];
+	CHECK(one.playersOffer().size() == 1 && two.playersOffer().empty() && Count() == before, "and has theirs back");
+	there = was;
+
+	// Nobody sets out for a dealer who is busy.
+	Strip(guest);
+	Give(guest.inventory()[HANDPOS], Knife, {100});
+	before = Count();
+	const CoopHeldItem knife{GetJa2TacticalEntityId(guest), HANDPOS, CoopItemMark(CaptureCoopItem(guest.inventory()[HANDPOS])), 1, AnyCoopItemOfStack};
+	CoopBookWriter bytes;
+	WriteCoopItemHand(bytes, {knife, GetJa2TacticalEntityId(franz), franz.position().gridNo(), 0});
+	CoopBookOrder order;
+	order.bytes = bytes.bytes();
+	const CoopBookAnswer answer = HandDedicatedCoopItem(two.view, order);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.text.find(L"busy") != std::wstring::npos &&
+		guest.inventory()[HANDPOS].exists() && !guest.pendingAction().active() && Count() == before, "a busy dealer takes nothing, and the player reads why");
+	EndDedicatedCoopShop("done");
+	CHECK(Count() == before, "and the first one goes back too");
+	Strip(ivan);
+	Strip(guest);
 }
 
 void Repair(Player& one, Player& two, TacticalActor& ivan)

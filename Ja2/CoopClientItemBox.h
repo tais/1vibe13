@@ -121,7 +121,8 @@ void AttachCoopClientItemBox(const CoopClientItemBoxWords& words) noexcept;
 bool OpenCoopClientItemBox(const CoopClientItemBoxThing& thing) noexcept;
 // Stock's right-click on a pocket in a battle: a stack opens its popup, anything else its
 // box, and a stack too with `box` (Ctrl).
-bool OpenCoopClientItemPocket(TacticalEntityId merc, std::uint8_t slot, bool box) noexcept;
+// `mayChange`: false for a teammate's pocket, seen with the selected merc's thing on the cursor.
+bool OpenCoopClientItemPocket(TacticalEntityId merc, std::uint8_t slot, bool box, bool mayChange = true) noexcept;
 // Stock's Shift+right-click empties this one: a single gun with rounds in it.
 bool CoopClientPocketGunLoaded(TacticalEntityId merc, std::uint8_t slot) noexcept;
 // Stock's left click on a pocket with something held (without Ctrl and Alt): the box of a

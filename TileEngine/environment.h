@@ -59,6 +59,8 @@ void EnvDisableTOD(void);
 void BuildDayAmbientSounds( ); 
 void BuildDayLightLevels();
 UINT8 GetTimeOfDayAmbientLightLevel();
+// The light of the loaded sector as it is without a flash of lightning that may be over it now.
+UINT8 GetAmbientLightLevelWithoutLightning( void );
 
 void	ChangeWeather( UINT8 aSector, UINT8 aType );
 

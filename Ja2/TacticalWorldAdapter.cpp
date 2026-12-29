@@ -19,6 +19,7 @@
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
+#include "environment.h"
 #include "Simulation Commands.h"
 #include "structure.h"
 #include "worlddef.h"
@@ -347,7 +348,7 @@ TacticalWorldCaptureResult Ja2TacticalWorldAdapter::capture(
 				projectedTurn,
 				actorScratch_, doorScratch_, output,
 				maximumActors_, maximumDoors_,
-				TacticalWorldLightingSnapshot{LightGetAmbient()});
+				TacticalWorldLightingSnapshot{GetAmbientLightLevelWithoutLightning()});
 		switch (result)
 		{
 			case TacticalSnapshotCreateError::None:

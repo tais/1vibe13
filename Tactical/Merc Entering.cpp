@@ -484,7 +484,7 @@ void HandleHeliDrop( BOOLEAN fPlayer )
 	UINT32	uiClock;
 	static INT32 iVol = 0;
 	INT32 cnt;
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 
 	if ( !fPlayer )
 		return HandleEnemyAirdrop();
@@ -1125,7 +1125,7 @@ void HandleEnemyAirdrop( )
 	UINT8 ubScriptCode;
 	UINT32	uiClock;
 	INT32 iVol;
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 
 	if ( gfHandleHeli )
 	{

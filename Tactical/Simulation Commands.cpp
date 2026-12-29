@@ -1156,7 +1156,14 @@ namespace
 		return nullptr;
 	}
 
-	// `trapped`: the object itself, not what is on or in it, may carry a booby trap.
+	// What a merc who reaches for an object may find on the object itself: a trap, and on
+	// an explosive the fuse of a bomb somebody put down or of a grenade that did not go off.
+	int DangersOf(UINT16 item) noexcept
+	{
+		return OBJECT_KNOWN_TO_BE_TRAPPED | ((Item[item].usItemClass & IC_EXPLOSV) != 0 ? OBJECT_ARMED_BOMB : 0);
+	}
+
+	// `trapped`: the object itself, not what is on or in it, may carry one of those.
 	std::uint64_t CaptureOrdinaryInventoryObjectAtDepth(const OBJECTTYPE& object, unsigned depth,
 		unsigned gearDepth = 0, bool trapped = false) noexcept
 	{
@@ -1167,7 +1174,7 @@ namespace
 			object.ubNumberOfObjects == 0 || object.objectStack.size() != object.ubNumberOfObjects ||
 			(object.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED |
 				OBJECT_DISABLED_BOMB | OBJECT_ALARM_TRIGGER) &
-				(trapped ? ~OBJECT_KNOWN_TO_BE_TRAPPED : ~0)) != 0)
+				(trapped ? ~DangersOf(object.usItem) : ~0)) != 0)
 			return 0;
 		const UINT32 itemClass = Item[object.usItem].usItemClass;
 		switch (itemClass)
@@ -1224,6 +1231,12 @@ namespace
 					MixTraversalState(fingerprint, state);
 				}
 			}
+			else if ((itemClass & IC_EXPLOSV) != 0)
+			{
+				// An explosive keeps its detonator there. Disarmed, it remembers what it was
+				// set to; stock never clears all of that.
+				if (data.objectStatus < 0 || data.objectStatus > 100) return 0;
+			}
 			// A key's ID shares the union byte of a gun's ammo type (mixed below).
 			else if ((itemClass != IC_KEY && data.gun.ubGunAmmoType != 0) || data.gun.ubGunShotsLeft != 0 ||
 				data.gun.usGunAmmoItem != 0 || data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0 ||
@@ -1250,9 +1263,16 @@ namespace
 
 	// An object that is ordinary but for the booby trap on it: stock shows it like
 	// any other, and only a merc who reaches for it finds the trap.
+	bool IsArmedExplosive(const OBJECTTYPE& object) noexcept
+	{
+		return object.exists() && object.usItem < MAXITEMS && (object.fFlags & OBJECT_ARMED_BOMB) != 0 &&
+			(Item[object.usItem].usItemClass & IC_EXPLOSV) != 0;
+	}
+
 	std::uint64_t CaptureTrappedInventoryObject(const OBJECTTYPE& object) noexcept
 	{
-		return object.exists() && !object.objectStack.empty() && object.objectStack.front().data.bTrap > 0
+		return object.exists() && !object.objectStack.empty() && object.usItem < MAXITEMS &&
+			(object.objectStack.front().data.bTrap > 0 || IsArmedExplosive(object))
 			? CaptureOrdinaryInventoryObjectAtDepth(object, 0, 0, true) : 0;
 	}
 
@@ -1264,8 +1284,10 @@ namespace
 		// handles a raised weapon.
 		if (!RestsInIdlePose(actor) && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
-		// What is left of a halted walk stays the merc's, as in stock.
-		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
+		// What is left of a halted walk stays the merc's, as in stock, and so does the
+		// way of one who waits for the next tile.
+		const bool waits = TacticalActorRouteExecution::waitsForTile(actor);
+		const bool halted = waits || TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
 		const auto& movement = actor.movement();
@@ -1288,7 +1310,7 @@ namespace
 			// to finish a move after a sighting or interrupt); stock treats it
 			// as idle and clears the flag when the next animation starts. A
 			// pause left from a finished route is stale the same way.
-			!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
+			(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.pathSize() <= MAX_PATH_LIST_SIZE && (halted || (path.pathIndex() == path.pathSize() &&
@@ -1885,7 +1907,8 @@ namespace
 	}
 
 	// What lies there with a booby trap can be seen, but a pickup does not take it:
-	// the merc who reaches for it first has to deal with the trap.
+	// the merc who reaches for it first has to deal with the trap. So it is with a
+	// bomb somebody put down, or a grenade that did not go off.
 	enum class GroundTraps : std::uint8_t { Refused, Shown };
 	bool CaptureOrdinaryGroundItemPool(TacticalWorldItemId itemId, WORLDITEM*& item,
 		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint,
@@ -1903,8 +1926,9 @@ namespace
 			(selected->ubLevel != FIRST_LEVEL && selected->ubLevel != SECOND_LEVEL) ||
 			selected->bVisible != VISIBLE ||
 			(GetMapElement(selected->sGridNo).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0 ||
-			(selected->usFlags & (WORLD_ITEM_ARMED_BOMB |
-				WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT)) != 0 || !selected->object.exists() ||
+			(selected->usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT) != 0 ||
+			((selected->usFlags & WORLD_ITEM_ARMED_BOMB) != 0 &&
+				(traps == GroundTraps::Refused || !IsArmedExplosive(selected->object))) || !selected->object.exists() ||
 			selected->object.usItem == SWITCH || selected->object.usItem == ACTION_ITEM ||
 			selected->object.usItem == OWNERSHIP) return false;
 		std::uint64_t objectState = CaptureOrdinaryInventoryObject(selected->object);
@@ -1983,6 +2007,14 @@ namespace
 	bool BelongsToSomebody(const WORLDITEM& item) noexcept
 	{
 		return ItemTypeExistsAtLocation(item.sGridNo, OWNERSHIP, item.ubLevel, nullptr) != FALSE;
+	}
+
+	// The merc's words with something new in hand, and what lies hidden beside it, as
+	// after stock's own pickup. The items have moved already: no words are worth the game.
+	void SayWhatWasPickedUp(TacticalActor& merc, INT32 grid, bool cool) noexcept
+	{
+		try { SpeakAboutPickup(&merc, 0, grid, cool ? TRUE : FALSE, FALSE); }
+		catch (...) {}
 	}
 
 	// Stock picks up from where this merc stands now, for `cost` points.
@@ -2146,7 +2178,7 @@ namespace
 		// crate. Read before the mutation empties the world item.
 		const INT32 itemGrid = item->sGridNo;
 		const UINT8 itemLevel = item->ubLevel;
-		const bool owned = BelongsToSomebody(*item);
+		const bool owned = BelongsToSomebody(*item), cool = ItemIsCool(&item->object) != FALSE;
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
@@ -2178,12 +2210,14 @@ namespace
 				if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 					actor->actionPoints().current() != beforeAP - chargedAP)
 					throw std::runtime_error("authoritative auto-placed pickup accounting failed after mutation");
+				SayWhatWasPickedUp(*actor, itemGrid, cool);
 				if (owned) AwaitOwnerReaction(*actor, itemGrid);
 				return CommandDisposition::Applied;
 			}
 			if (!IsJa2TacticalWorldIntegrityValid() || ResolveJa2TacticalEntity(value.soldier) != actor ||
 				ResolveJa2TacticalWorldItem(value.item) != item || actor->actionPoints().current() != beforeAP)
 				throw std::runtime_error("authoritative partial pickup failed after mutation");
+			SayWhatWasPickedUp(*actor, itemGrid, cool);
 			if (owned) AwaitOwnerReaction(*actor, itemGrid);
 			return CommandDisposition::Applied;
 		}
@@ -2443,7 +2477,8 @@ namespace
 			actor.roster().team() == gbPlayerNum && AM_AN_EPC(person);
 		if (!RestsInIdlePose(actor) && !escortCowers && !TacticalActorRouteExecution::restsInStride(actor))
 			return false;
-		const bool halted = TacticalActorRouteExecution::haltedEnRoute(actor);
+		const bool waits = TacticalActorRouteExecution::waitsForTile(actor);
+		const bool halted = waits || TacticalActorRouteExecution::haltedEnRoute(actor);
 		const auto& intent = actor.animationIntent();
 		const auto& activity = actor.animationActivity();
 		const auto& movement = actor.movement();
@@ -2466,7 +2501,7 @@ namespace
 			// to finish a move after a sighting or interrupt); stock treats it
 			// as idle and clears the flag when the next animation starts. A
 			// pause left from a finished route is stale the same way.
-			!movement.delayed() && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
+			(waits || !movement.delayed()) && (halted || !TacticalActorRouteExecution::movementPausedEnRoute(actor)) &&
 			!movement.waitingForAction() && !movement.turnActive() &&
 			!movement.continuedPathValid() && !movement.delayedByNetwork() &&
 			path.desiredDirection() == actor.position().direction() &&
@@ -3701,14 +3736,14 @@ namespace
 		try
 		{
 			const std::array<UINT16, 2> hands = CoopHandItems(*actor);
-			bool changed = false, whole = false, owned = false;
+			bool changed = false, whole = false, owned = false, cool = false;
 			for (std::size_t entry = 0; entry < pile.count; ++entry)
 			{
 				if (!PileEntryChosen(value.chosen, entry)) continue;
 				const TacticalWorldItemId id = pile.items[entry];
 				WORLDITEM* item = ResolveJa2TacticalWorldItem(id);
 				if (!item) throw std::runtime_error("a pile lost an item");
-				const bool somebodys = BelongsToSomebody(*item);
+				const bool somebodys = BelongsToSomebody(*item), nice = ItemIsCool(&item->object) != FALSE;
 				// Gear the merc puts on at once may push something to the ground, which
 				// can move the world's items: stock works on a copy meanwhile.
 				OBJECTTYPE held(item->object);
@@ -3720,6 +3755,7 @@ namespace
 				if (item->object.exists() && CaptureOrdinaryInventoryObject(item->object) == before) continue;
 				changed = true;
 				owned = owned || somebodys;
+				cool = cool || nice;
 				if (item->object.exists()) continue;
 				whole = true;
 				if (!RemoveItemFromPool(value.grid, static_cast<INT32>(id.slot), static_cast<UINT8>(value.level)) ||
@@ -3737,6 +3773,7 @@ namespace
 			if (!ItemOrderSettled(value.soldier, actor) ||
 				actor->actionPoints().current() != beforeAP - (whole ? chargedAP : 0))
 				throw std::runtime_error("a pile pickup failed after mutation");
+			SayWhatWasPickedUp(*actor, value.grid, cool);
 			if (owned) AwaitOwnerReaction(*actor, value.grid);
 			return CommandDisposition::Applied;
 		}
@@ -5226,7 +5263,7 @@ namespace
 					return ExecuteAutoPlacedGroundPickup(value, actor, item, beforeAP, chargedAP);
 				const INT32 itemGrid = item->sGridNo;
 				const UINT8 itemLevel = item->ubLevel;
-				const bool owned = BelongsToSomebody(*item);
+				const bool owned = BelongsToSomebody(*item), cool = ItemIsCool(&item->object) != FALSE;
 				try
 				{
 					// The only object mutation exchanges native list storage with an
@@ -5249,6 +5286,7 @@ namespace
 						actor->actionPoints().current() != beforeAP - chargedAP ||
 						CaptureOrdinaryInventoryObject(actor->inventory()[value.destinationSlot]) != value.sourceStateFingerprint)
 						throw std::runtime_error("authoritative ground pickup accounting failed after mutation");
+					SayWhatWasPickedUp(*actor, itemGrid, cool);
 					if (owned) AwaitOwnerReaction(*actor, itemGrid);
 					return CommandDisposition::Applied;
 				}
@@ -5313,6 +5351,9 @@ namespace
 					// The aid begins at the middle of the medic's tile, and what was
 					// left of a halted walk does not go on after it.
 					(void)TacticalActorRouteExecution::endHaltedRoute(*medic);
+					(void)TacticalActorRouteExecution::endTileWait(*medic);
+					// Nor does the patient walk away from the aid.
+					if (patient != medic) (void)TacticalActorRouteExecution::endTileWait(*patient);
 					if (!TacticalActorMedicalSession::beginFirstAid(
 							*medic, patient->position().gridNo(), value.direction))
 						return CommandDisposition::Discard;
