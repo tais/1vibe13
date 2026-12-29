@@ -7841,6 +7841,8 @@ features come (`DedicatedCoopSquadChangeDeferred`):
 - a merc leaving the helicopter over a hostile sector (stock starts everyone
   aboard's battle);
 - a spy leaving cover (stock checks whether the spy now meets the enemy).
+  Done since 2026-12-29, see "Using the world, and every key and click of a
+  sector".
 
 The server sends these mercs' joinable squads as squads they can't join, so
 the box shows them grey and a click brings stock's "can't join" box
@@ -7852,7 +7854,7 @@ with 64-bit shading masks, so a squad box listing all 40 squads fits.
 Differences from stock, for later slices:
 - There is no multi-selection, so an order goes to one merc (stock's
   `SetAssignmentForList` gives it to every selected merc).
-- The helicopter over a hostile sector and spies can't change squads, as
+- Mercs in the helicopter over a hostile sector can't change squads, as
   above.
 
 Tests:
@@ -9812,7 +9814,7 @@ in `Ja2/FullEngineCoopClientPresentationInventoryNative.cpp`):
   click does, so the gun's cursor is the one that works.
 - A bayonet (`WM_ATTACHED_BAYONET`) gets no cursor. Stock shows the knife,
   but co-op's melee command takes only a blade or a fist in the hand. See the
-  server gap below.
+  server gap below. (Since 2026-12-29 it has stock's knife and stabs.)
 - Otherwise the item's own cursor: the target cursor for a gun, the knife or
   punch cursor for a blade or fist, the toss cursor for a grenade or thrown
   item, the trajectory cursor for a launcher (a grenade launcher or mortar;
@@ -10111,9 +10113,8 @@ Negative controls:
   distance and the choice of exactly the placed pair.
 
 Left:
-- A bayonet attack has no co-op action. Stock attacks with the bayonet
-  through the knife cursor; co-op's melee takes only a blade or a fist in
-  the hand.
+- Nothing: since 2026-12-29 the melee command takes the bayonet too, with
+  stock's knife cursor.
 
 ## Slice 8, part 1: sgp draws stock's cursor decorations (no client change yet)
 
@@ -14796,8 +14797,7 @@ order of Alt+Shift+V, every key); `native_coop_skills` (the server against stock
 operator with militia who have mortars next door, a skill used and refused and who says so, a display on and off, the coloured
 tiles, the plan, a part for the robot, another sector).
 
-Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
-the robot's own inventory panel, so nothing can be taken out of it; the small signs on
+"Hide" and "Get Intel": see "Using the world, and every key and click of a sector". Not done: the robot's own inventory panel, so nothing can be taken out of it; the small signs on
 a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
 is nothing to rebuild. None of this has been tried on the installed game yet.
 
@@ -15045,7 +15045,8 @@ the server checks it again and carries it out as stock's menu does (`Ja2/Dedicat
 - The menus of all mercs are kept up to date a few at a time, so a page is at most some seconds old; after an order the
   sector's menus follow at once.
 
-The Vehicle line stays grey: co-op has no vehicles. As in stock, the spy's box works on somebody who is in hiding already.
+The Vehicle line stays grey: co-op has no vehicles. As in stock, the spy's box works on somebody who is in hiding already; the way
+into hiding is the skills menu in the sector, the way out the squad box.
 
 Tests: `coop_book` (pages and orders), `full_engine_coop_client_campaign_action_input` (the chain of boxes),
 `native_coop_assignments` (lines against stock's rules, prices and debts, both questions, a stranger's order, a won sector and
@@ -15106,8 +15107,8 @@ The server answers about what the side sees and nothing else. A price would tell
 or a locked blow at an enemy who was lost, a blow at a tile where nobody visible stands and a hand over a tile without
 visible items get no number (`PreviewAimedFirearmAttack`, `PreviewMeleeAttack`, `AnswerDedicatedCoopPointer`).
 
-Not done: a passenger's name shows the squad instead of the vehicle, the marks of a move for the whole squad, exchanging
-places, and the mouse picks people by the box of their picture instead of its pixels.
+Not done: a passenger's name shows the squad instead of the vehicle, the marks of a move for the whole squad,
+and the mouse picks people by the box of their picture instead of its pixels.
 
 Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.
 
@@ -15145,18 +15146,33 @@ Already there before: switches with their question, booby traps, blue flags, bom
 kit, jar, can, refuelling, camera, blood bag, splint, handcuffs, applying an item, the corpse box
 (`Tactical/HandItemUse.cpp`), breaking a window, dragging, turncoats (`Ja2/DedicatedCoopSkills.cpp`), J and Shift+J.
 
+Added on 2026-12-29:
+
+- **Cutters on a tripwire** the team knows of: stock's question first, then the merc goes and disarms it. Stock from afar
+  cuts the fence without looking for the wire; co-op asks before the walk.
+- **The bayonet.** A gun set to it has stock's knife cursor, a stab's price and stock's stab, with the walk up to the enemy
+  (`DedicatedCoopMeleeWeapon`). Fire at a tile or a person in that mode is still refused.
+- **Excerpts of a talk that distracts** show over whoever talks, to every player who has them in view.
+- **Hide and Get Intel** of the skills menu. The server takes the order, waits until nothing in the sector is half done, asks
+  stock again (alone, unseen, taken for one of them) and runs stock's skill; everybody goes back to the map as after a
+  retreat (`runHiding`). When something changed first, both players read so. The squad box brings the merc out again where they
+  vanished, and enemies there are a battle without a retreat, as in stock (`ArriveOutOfHiding`).
+- **The mercs' lights** (G) are stock's own files. Only the player who switched them on sees them, and only at night.
+- **N** goes through the people under the mouse from front to back, then to the ground, then to the front again; stock goes by
+  slot number. **Shift** with the mouse beside somebody counts only who stands on the tile itself.
+
 ### Every key and click
 
 From `Turn Based Input.cpp`, `Real Time Input.cpp` and `Handle UI.cpp`. "Panels", "gestures", "item box", "vehicles" and "exit"
-are slices of their own that were not joined when this was written.
+are slices of their own; "vehicles" and "exit" are joined, the others were not when this was written.
 
 | Key or click | Stock | Co-op |
 |---|---|---|
 | Left click, double click, both buttons, rubber band | walk, run, act, squad walks, pick several | works |
 | Right click, held right button, Alt+right click | action cursor, movement menu, skills menu | works |
-| Ctrl+right click | vehicle menu | vehicles |
+| Ctrl+right click | vehicle menu | works, a right click on the vehicle is enough |
 | Alt or Ctrl held | walk backwards; hand cursor | works |
-| Shift held on a bystander | walk there instead of talking | no: click the tile beside them |
+| Shift held beside somebody | walk there instead of talking | works |
 | Wheel, Alt+wheel | previous or next merc; stance | works |
 | Middle button, Alt+middle | look; fire mode | works |
 | Fourth button, with Alt, with Shift | level in view; climb; through a window | works |
@@ -15179,7 +15195,8 @@ are slices of their own that were not joined when this was written.
 | `,` `.` `q` | locked shot, sights | works |
 | Ctrl+`.` | function menu | works |
 | `\` | break the window ahead, or drag | works |
-| `*` with Ctrl, `$` with Ctrl | red item glow, item list of the sector | no: display helpers of the ini |
+| `*` with Ctrl | red item glow | works |
+| `$` with Ctrl | item list of the sector | no: a display helper of the ini |
 | `$`, A, Alt+A | skills menu; bandage all | works |
 | Ctrl+A, Ctrl+B, Ctrl+Alt+A | building plan | works |
 | B, Alt+B | fire mode | works |
@@ -15188,18 +15205,19 @@ are slices of their own that were not joined when this was written.
 | Shift+D | tooltips on and off | works |
 | E | next enemy the merc sees | works |
 | Shift+E, H, K, N, Q, Shift+B, F, M, S and A with their Ctrl and Alt forms | moving gear between hands, slings, backpacks, floor and pockets | gestures |
-| F | range, tile | works |
+| F | range, tile, and the tile set when the ini asks for it | works |
 | Alt+F | camera goes along | works, with the selected merc |
 | Ctrl+F | pictures a second | no: a cheat |
-| G | the mercs' lights | no: the light of the sector is the server's, the same for everybody |
-| Shift+G, Ctrl+Q | grenade launcher cursor, high angle | a burst uses the gun's cursor; the angle is a shared option |
+| G | the mercs' lights | works, for the player who presses it |
+| Ctrl+Q | high angle for grenade launchers | works, for both players; the message names who changed it |
+| Shift+G | cursor of a launcher's burst | no: a burst uses the gun's cursor |
 | Ctrl+Alt+G | formation | works |
 | Ctrl+Alt+I | item glow | works |
 | J, Shift+J, Alt+J | climb, window; hand over a merc (co-op's own) | works |
 | L, Ctrl+L, Alt+L | look; load | works |
 | Shift+L, O and P on an item, T with Shift, Y, k | flashlight, item changes | item box |
-| M | map | works once the sector is won; exit |
-| N | cycle the target under the mouse | no: the client picks who is in front |
+| M | map | works |
+| N | cycle the target under the mouse | works |
 | O, H, Y | options, help, chat | works |
 | P, S, C, Alt+S | stances; save | works |
 | R, Alt+R, Shift+R | run, reload, reload all | works |
@@ -15215,12 +15233,16 @@ are slices of their own that were not joined when this was written.
 | Ctrl+Z | locks the mouse into the window | no: the system's own window |
 | Keys that ask for a cheat level or a test build | | never |
 
-Not done: the chance to hit in the cover menu's display; the skills Hide and Get Intel; cutters on a tripwire under a
-fence; the bayonet; stock's tile set line of F; places on roofs; the excerpts of a distracting talk, which stock shows by
-where the two stand on the screen.
+Not done, on purpose: a merc on a roof does not reach a tap or a computer in the room below, which stock allows because it
+only looks at the ground (`InteractiveActionPossibleAtGridNo`). A car does not drive backwards with Alt, and nobody aboard
+uses the hand cursor. None of this has been tried on the installed game yet.
 
 Tests: `coop_world_use` (the messages, stock's cursors, what the mouse may mean), `native_coop_world_use` (applied, refused,
-too late, a player who drops out with a question open, no box on the server), `full_engine_coop_client_cursor_policy`.
+too late, a player who drops out with a question open, no box on the server), `full_engine_coop_client_cursor_policy`,
+`native_coop_move_preflight` and `authoritative_ground_drop` (the tripwire), `native_coop_melee_approach` (the bayonet),
+`native_coop_skills` and `native_coop_on_assignment_battle_hiding` (into hiding and out of it),
+`native_campaign_economy` (the accounts while somebody hides), `full_engine_coop_client_presentation_interaction` (N and Shift).
+The unloading of the sector when somebody hides has no test: it needs the installed game.
 
 ## Autoresolve and placement
 

@@ -249,6 +249,11 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Climb or jump, through a window | J, Shift+J |
 | Jump over somebody who lies in the way | Click the tile behind them; over a gap, hold Shift and Alt |
 | Walk backwards | Hold Alt and click the tile |
+| Stab with a bayonet | Set the gun to it with B, then right-click for the knife and click the enemy |
+| Choose the next one of several under the mouse | N. With Shift held only somebody on the tile itself counts, so you can click beside them |
+| Lights of your mercs at night | G. Only you see them |
+| High or low angle for grenade launchers | Ctrl+Q, for both of you |
+| Hide among the enemies, or gather intel there | A disguised merc, alone and unseen: A, then the spy's menu. You both go back to the map. A squad in the assignment menu brings the merc out again, into a battle |
 | Change places with a bystander | Stand beside them; when the mouse shows the two arrows, click. X does it for mercs |
 | Canteens, clothes, disguise, better gear | Ctrl+. opens the menu |
 | How far it is, and the chance to hit | F with the mouse on it |
