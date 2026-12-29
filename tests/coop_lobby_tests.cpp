@@ -130,12 +130,12 @@ void TestNames()
 		std::ofstream(to, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 		std::filesystem::last_write_time(to, std::filesystem::file_time_type::clock::now() - std::chrono::hours(age), error);
 	};
-	save("campaign-summer-02", "Summer-02", 3, 5 * 24 * 60 + 12 * 60 + 34, 50);
-	save("campaign-summer-02", "Summer-02", 4, 6 * 24 * 60 + 7 * 60 + 5, 30);
-	save("campaign-our", "Our", 1, 24 * 60, 2);
-	save("other", "Other", 1, 24 * 60, 1);
+	save("campaign-summer-02", "summer-02", 3, 5 * 24 * 60 + 12 * 60 + 34, 50);
+	save("campaign-summer-02", "summer-02", 4, 6 * 24 * 60 + 7 * 60 + 5, 30);
+	save("campaign-our", "our", 1, 24 * 60, 2);
+	save("other", "other", 1, 24 * 60, 1);
 	const auto hosted = CoopHostedCampaigns(root);
-	CHECK(hosted.size() == 2 && hosted[0].name == "Our" && hosted[1].name == "Summer-02", "the one played last comes first");
+	CHECK(hosted.size() == 2 && hosted[0].name == "our" && hosted[1].name == "summer-02", "the one played last comes first");
 	CHECK(hosted.size() == 2 && hosted[1].day == 6 && hosted[1].hour == 7 && hosted[1].minute == 5, "with the time of its newest save");
 
 	const auto file = root / "settings.txt";
