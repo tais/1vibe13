@@ -222,6 +222,7 @@ add_executable(coop_lobby_tests
   coop_lobby_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/CoopClientSettings.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/CoopLobby.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignStore.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientOptions.cpp)
 target_include_directories(coop_lobby_tests PRIVATE

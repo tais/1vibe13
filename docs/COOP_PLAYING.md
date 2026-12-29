@@ -25,9 +25,9 @@ Start the game as always, choose Multiplayer (or press M) and then "Co-op". One 
 
 **To host,** type your name, a name for the campaign and a port (60005 is fine), and press Host. A new campaign asks how
 difficult it shall be; for everything else it takes the settings you last chose for a new game of your own. A name you
-hosted before goes on where that campaign was saved. The game starts the server beside itself, waits until it is
-ready, which can take a minute, and joins it. Give the others your computer's address in your network, and the port if it
-is not 60005.
+hosted before goes on where that campaign was saved; those names stand under the field, and a click takes one. The game
+starts the server beside itself, waits until it is ready, which can take a minute, and joins it. Give the others your
+computer's address in your network, and the port if it is not 60005.
 
 **To join,** type your name and the host's address, such as `192.0.2.7`, or with a port as in `192.0.2.7:60005`, and press
 Join. A small window shows that the game waits for the server; close it to give up. If it cannot join, you come back to

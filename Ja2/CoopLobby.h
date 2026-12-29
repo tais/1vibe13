@@ -44,6 +44,15 @@ std::vector<std::string> CoopHostArguments(const CoopLobbySettings& settings, co
 std::vector<std::string> CoopServerArgumentsAgain(const std::vector<std::string>& arguments);
 // Whether this campaign was started before in that folder.
 bool CoopCampaignExists(const std::filesystem::path& serverFolder, const std::string& campaign) noexcept;
+// A campaign that was hosted before, and the time in it when it was saved last.
+struct CoopHostedCampaign
+{
+	std::string name;
+	std::uint32_t day = 0;
+	std::uint8_t hour = 0, minute = 0;
+};
+// Those in that folder, the one played last first.
+std::vector<CoopHostedCampaign> CoopHostedCampaigns(const std::filesystem::path& serverFolder) noexcept;
 
 // What the log of a server that is starting says.
 enum class CoopHostState : std::uint8_t

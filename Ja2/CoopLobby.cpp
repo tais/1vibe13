@@ -1,4 +1,5 @@
 #include "CoopLobby.h"
+#include "DedicatedCampaignStore.h"
 
 #include <algorithm>
 #include <charconv>
@@ -192,6 +193,52 @@ std::vector<std::string> CoopServerArgumentsAgain(const std::vector<std::string>
 	}
 	again.push_back("--campaign-action=resume");
 	return again;
+}
+
+std::vector<CoopHostedCampaign> CoopHostedCampaigns(const std::filesystem::path& serverFolder) noexcept
+{
+	struct Found
+	{
+		CoopHostedCampaign campaign;
+		std::filesystem::file_time_type saved;
+	};
+	std::vector<CoopHostedCampaign> campaigns;
+	try
+	{
+		std::vector<Found> found;
+		std::error_code error;
+		std::filesystem::directory_iterator folder(serverFolder / "campaigns", error);
+		for (; !error && folder != std::filesystem::directory_iterator{}; folder.increment(error))
+		{
+			const std::string name = folder->path().filename().u8string();
+			if (!Starts(name, "campaign-")) continue;
+			DedicatedCampaignManifest newest;
+			Found one;
+			for (const char* const file : {"manifest-a.bin", "manifest-b.bin"})
+			{
+				DedicatedCampaignManifestBytes bytes{};
+				std::ifstream input(folder->path() / file, std::ios::binary);
+				input.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+				DedicatedCampaignManifest manifest;
+				if (!input || DecodeDedicatedCampaignManifest(bytes.data(), bytes.size(), manifest) !=
+					DedicatedCampaignManifestDecodeError::None || manifest.generation <= newest.generation) continue;
+				std::error_code unknown;
+				one.saved = std::filesystem::last_write_time(folder->path() / file, unknown);
+				newest = std::move(manifest);
+			}
+			if (!newest.generation) continue;
+			one.campaign.name = newest.identity.campaignId;
+			one.campaign.day = static_cast<std::uint32_t>(newest.worldMinutes / (24 * 60));
+			one.campaign.hour = static_cast<std::uint8_t>(newest.worldMinutes / 60 % 24);
+			one.campaign.minute = static_cast<std::uint8_t>(newest.worldMinutes % 60);
+			found.push_back(std::move(one));
+		}
+		std::sort(found.begin(), found.end(), [](const Found& left, const Found& right) {
+			return left.saved != right.saved ? left.saved > right.saved : left.campaign.name < right.campaign.name; });
+		for (Found& one : found) campaigns.push_back(std::move(one.campaign));
+	}
+	catch (...) {}
+	return campaigns;
 }
 
 bool CoopCampaignExists(const std::filesystem::path& serverFolder, const std::string& campaign) noexcept
