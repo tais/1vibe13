@@ -543,6 +543,9 @@ bool ClickShopTable( TacticalActor& customer, ShopTablePlace place, UINT16 usSlo
 	const bool swapped = full && !fRight &&
 		( place == ShopTablePlace::DealersOffer ? ArmsDealerOfferArea[ usSlot ].fActive : PlayersOfferArea[ usSlot ].fActive );
 	const OwnersBefore owners( customer );
+	// The player has not heard yet of an earlier click that found no room.
+	const BOOLEAN untold = gfDisplayNoRoomMsg;
+	gfDisplayNoRoomMsg = FALSE;
 	Click( place, usSlot, fRight );
 
 	if ( full && !HandFull( ) && gfDisplayNoRoomMsg )
@@ -552,6 +555,7 @@ bool ClickShopTable( TacticalActor& customer, ShopTablePlace place, UINT16 usSlo
 		gMoveingItem = held;
 	}
 	else if ( HandFull( ) && ( !full || swapped ) ) gfHandFromDealer = place == ShopTablePlace::DealersOffer;
+	if ( untold ) gfDisplayNoRoomMsg = TRUE;
 	if ( !HandFull( ) ) gfHandFromDealer = false;
 	ValueOffer( );
 	Changed( );

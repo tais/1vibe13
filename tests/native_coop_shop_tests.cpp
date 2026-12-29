@@ -54,6 +54,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -822,6 +823,25 @@ void Store(Player& one, Player& two, TacticalActor& ivan)
 	ClearGround();
 }
 
+// What lies where, for a step that went wrong.
+void Tell(const char* where, const INVENTORY_IN_SLOT& slot)
+{
+	if (slot.fActive || slot.sItemIndex)
+		std::printf("  %s: item %d of %u, pocket %d, flags %x, active %d\n", where, slot.sItemIndex, unsigned(slot.ubIdOfMercWhoOwnsTheItem),
+			slot.bSlotIdInOtherLocation, unsigned(slot.uiFlags), int(slot.fActive));
+}
+void TellTable()
+{
+	Tell("in hand", gMoveingItem);
+	int boxes = 0;
+	const INVENTORY_IN_SLOT* area = ShopTablePlayersOffer(boxes);
+	for (int slot = 0; slot < boxes; ++slot) Tell("the player's offer", area[slot]);
+	area = ShopTableDealersOffer(boxes);
+	for (int slot = 0; slot < boxes; ++slot) Tell("the dealer's offer", area[slot]);
+	for (std::uint16_t slot = 0; slot < 3; ++slot)
+		std::printf("  merc %u has %u pockets\n", unsigned(slot), unsigned(GetJa2SoldierRepository().resolve(slot)->inventory().size()));
+}
+
 // Whatever two players order, from old pictures too, and wherever it ends.
 void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox, unsigned seed)
 {
@@ -841,59 +861,71 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 	bool whole = true;
 	for (int step = 0; step < 900 && whole; ++step)
 	{
-		if (!DedicatedCoopShopOpen()) Talk(one, ivan, roll(3) ? FranzId : ArnieId);
-		if (!roll(4)) Serve(one, two);
-		if (IsZero(one.view.player) || !one.state.shop) Serve(one, two);
-		CoopBookOutcome outcome = CoopBookOutcome::None;
-		const auto any = [&](CoopShopPlace place, const std::vector<CoopShopSlot>& slots) {
-			const std::uint16_t slot = !slots.empty() && roll(5) ? slots[roll(static_cast<unsigned>(slots.size()))].place : static_cast<std::uint16_t>(roll(12));
-			std::uint16_t item = 0;
-			for (const CoopShopSlot& candidate : slots) if (candidate.place == slot) item = candidate.item;
-			return one.click(place, slot, item, roll(4) == 0, roll(3) == 0);
-		};
-		TacticalActor& customer = one.state.customer == GetJa2TacticalEntityId(fox) ? fox : ivan;
-		switch (roll(14))
+		unsigned what = 99;
+		try
 		{
-			case 0: case 1: outcome = any(CoopShopPlace::Goods, one.goods()); break;
-			case 2: outcome = any(CoopShopPlace::DealersOffer, one.dealersOffer()); break;
-			case 3: case 4: outcome = any(CoopShopPlace::PlayersOffer, one.playersOffer()); break;
-			case 5: case 6:
+			if (!DedicatedCoopShopOpen()) Talk(one, ivan, roll(3) ? FranzId : ArnieId);
+			if (!roll(4)) Serve(one, two);
+			if (IsZero(one.view.player) || !one.state.shop) Serve(one, two);
+			CoopBookOutcome outcome = CoopBookOutcome::None;
+			const auto any = [&](CoopShopPlace place, const std::vector<CoopShopSlot>& slots) {
+				const std::uint16_t slot = !slots.empty() && roll(5) ? slots[roll(static_cast<unsigned>(slots.size()))].place : static_cast<std::uint16_t>(roll(12));
+				std::uint16_t item = 0;
+				for (const CoopShopSlot& candidate : slots) if (candidate.place == slot) item = candidate.item;
+				return one.click(place, slot, item, roll(4) == 0, roll(3) == 0);
+			};
+			TacticalActor& customer = one.state.customer == GetJa2TacticalEntityId(fox) ? fox : ivan;
+			switch (what = roll(14))
 			{
-				const int place = roll(2) ? SMALLPOCK1POS + static_cast<int>(roll(4)) : static_cast<int>(roll(NUM_INV_SLOTS));
-				const std::uint16_t item = customer.inventory()[place].exists() ? customer.inventory()[place].usItem : 0;
-				const INVENTORY_IN_SLOT* const held = ShopTableHand();
-				outcome = held ? one.pocket(&PutFromDedicatedCoopShop, place, static_cast<std::uint16_t>(held->sItemIndex), false, false) :
-					one.pocket(&TakeForDedicatedCoopShop, place, item, roll(2) != 0, roll(3) != 0);
-				break;
-			}
-			case 7: case 8: outcome = one.deal(one.state.table); break;
-			case 9:
-				if (one.state.question) outcome = one.answer(one.state.question, roll(4) != 0);
-				else outcome = one.plain(&DepositAtDedicatedCoopShop);
-				break;
-			case 10: outcome = one.customer(roll(2) ? ivan : fox); break;
-			case 11: outcome = one.money(roll(2) ? CoopShopAccount : SMALLPOCK1POS + static_cast<int>(roll(4)), 1 + roll(400)); break;
-			case 12:
-			{
-				const int place = SMALLPOCK1POS + static_cast<int>(roll(4));
-				const std::uint16_t item = customer.inventory()[place].exists() ? customer.inventory()[place].usItem : 0;
-				if (roll(3)) outcome = one.takeOne(place, item, static_cast<std::uint8_t>(roll(4)), roll(2) != 0);
-				else
+				case 0: case 1: outcome = any(CoopShopPlace::Goods, one.goods()); break;
+				case 2: outcome = any(CoopShopPlace::DealersOffer, one.dealersOffer()); break;
+				case 3: case 4: outcome = any(CoopShopPlace::PlayersOffer, one.playersOffer()); break;
+				case 5: case 6:
 				{
-					ItemBoxOrder order = On(roll(2) ? ItemBoxAct::Attach : ItemBoxAct::Detach, place, item);
-					order.place = 0;
-					if (order.act == ItemBoxAct::Detach) order.there = SILENCER;
-					else if (roll(2) && item && customer.inventory()[place][0]->attachments.size()) order.there = customer.inventory()[place][0]->attachments.front().usItem;
-					outcome = one.change(order, order.act == ItemBoxAct::Attach);
+					const int place = roll(2) ? SMALLPOCK1POS + static_cast<int>(roll(4)) : static_cast<int>(roll(NUM_INV_SLOTS));
+					const std::uint16_t item = customer.inventory()[place].exists() ? customer.inventory()[place].usItem : 0;
+					const INVENTORY_IN_SLOT* const held = ShopTableHand();
+					outcome = held ? one.pocket(&PutFromDedicatedCoopShop, place, static_cast<std::uint16_t>(held->sItemIndex), false, false) :
+						one.pocket(&TakeForDedicatedCoopShop, place, item, roll(2) != 0, roll(3) != 0);
+					break;
 				}
-				break;
+				case 7: case 8: outcome = one.deal(one.state.table); break;
+				case 9:
+					if (one.state.question) outcome = one.answer(one.state.question, roll(4) != 0);
+					else outcome = one.plain(&DepositAtDedicatedCoopShop);
+					break;
+				case 10: outcome = one.customer(roll(2) ? ivan : fox); break;
+				case 11: outcome = one.money(roll(2) ? CoopShopAccount : SMALLPOCK1POS + static_cast<int>(roll(4)), 1 + roll(400)); break;
+				case 12:
+				{
+					const int place = SMALLPOCK1POS + static_cast<int>(roll(4));
+					const std::uint16_t item = customer.inventory()[place].exists() ? customer.inventory()[place].usItem : 0;
+					if (roll(3)) outcome = one.takeOne(place, item, static_cast<std::uint8_t>(roll(4)), roll(2) != 0);
+					else
+					{
+						ItemBoxOrder order = On(roll(2) ? ItemBoxAct::Attach : ItemBoxAct::Detach, place, item);
+						order.place = 0;
+						if (order.act == ItemBoxAct::Detach) order.there = SILENCER;
+						else if (roll(2) && item && customer.inventory()[place][0]->attachments.size()) order.there = customer.inventory()[place][0]->attachments.front().usItem;
+						outcome = one.change(order, order.act == ItemBoxAct::Attach);
+					}
+					break;
+				}
+				default:
+					if (!roll(6)) EndDedicatedCoopShop("the dice say so");
+					else outcome = one.plain(&QuietDedicatedCoopShop);
+					break;
 			}
-			default:
-				if (!roll(6)) EndDedicatedCoopShop("the dice say so");
-				else outcome = one.plain(&QuietDedicatedCoopShop);
-				break;
+			++(outcome == CoopBookOutcome::Applied ? applied : others);
 		}
-		++(outcome == CoopBookOutcome::Applied ? applied : others);
+		catch (const std::exception& error)
+		{
+			std::printf("step %d of seed %u, order %u: %s\n", step, seed, what, error.what());
+			TellTable();
+			CHECK(false, "stock's shop takes every order");
+			return;
+		}
+		CHECK(ivan.inventory().size() == NUM_INV_SLOTS && fox.inventory().size() == NUM_INV_SLOTS, "nobody gets pockets they do not have");
 		const Totals now = Count();
 		if (now == before) continue;
 		whole = false;

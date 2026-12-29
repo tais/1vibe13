@@ -395,6 +395,17 @@ extern		INT32			giItemDescAmmoButton;
 
 extern		BOOLEAN BltVSurfaceUsingDD( HVSURFACE hDestVSurface, HVSURFACE hSrcVSurface, UINT32 fBltFlags, INT32 iDestX, INT32 iDestY, RECT *SrcRect );
 
+// To the same place. An SGPRect is no RECT where a LONG has 64 bits.
+static void BltPartOfTacticalScreen( HVSURFACE hDestVSurface, HVSURFACE hSrcVSurface, const SGPRect& part )
+{
+	RECT rect;
+	rect.left = part.iLeft;
+	rect.top = part.iTop;
+	rect.right = part.iRight;
+	rect.bottom = part.iBottom;
+	BltVSurfaceUsingDD( hDestVSurface, hSrcVSurface, VO_BLT_SRCTRANSPARENCY, part.iLeft, part.iTop, &rect );
+}
+
 extern		UINT8 gubLastSpecialItemAddedAtElement;
 
 // Enums for possible evaluation results
@@ -1618,7 +1629,7 @@ BOOLEAN RenderShopKeeperInterface()
 		SrcRect.iTop = 0;
 		SrcRect.iRight = SCREEN_WIDTH;
 		SrcRect.iBottom = SCREEN_HEIGHT;
-		BltVSurfaceUsingDD( hDestVSurface, hSrcVSurface, VO_BLT_SRCTRANSPARENCY, 0, 0, (RECT*)&SrcRect );
+		BltPartOfTacticalScreen( hDestVSurface, hSrcVSurface, SrcRect );
 
 		gfRenderScreenOnNextLoop = FALSE;
 	}
@@ -1656,28 +1667,28 @@ void RestoreTacticalBackGround()
 	SrcRect.iTop = 0; 
 	SrcRect.iRight = SCREEN_WIDTH; 
 	SrcRect.iBottom = SKI_TOTAL_BEGIN_Y;
-	BltVSurfaceUsingDD( hDestVSurface, hSrcVSurface, VO_BLT_SRCTRANSPARENCY, SrcRect.iLeft, SrcRect.iTop, (RECT*)&SrcRect );
+	BltPartOfTacticalScreen( hDestVSurface, hSrcVSurface, SrcRect );
 
 	// Bottom
 	SrcRect.iLeft = 0; 
 	SrcRect.iTop = SKI_TOTAL_END_Y;
 	SrcRect.iRight = SCREEN_WIDTH; 
 	SrcRect.iBottom = SCREEN_HEIGHT - INV_INTERFACE_HEIGHT; 
-	BltVSurfaceUsingDD( hDestVSurface, hSrcVSurface, VO_BLT_SRCTRANSPARENCY, SrcRect.iLeft, SrcRect.iTop, (RECT*)&SrcRect );
+	BltPartOfTacticalScreen( hDestVSurface, hSrcVSurface, SrcRect );
 
 	// Left
 	SrcRect.iLeft = 0; 
 	SrcRect.iTop = SKI_TOTAL_BEGIN_Y;
 	SrcRect.iRight = SKI_TOTAL_BEGIN_X;
 	SrcRect.iBottom = SKI_TOTAL_END_Y;
-	BltVSurfaceUsingDD( hDestVSurface, hSrcVSurface, VO_BLT_SRCTRANSPARENCY, SrcRect.iLeft, SrcRect.iTop, (RECT*)&SrcRect );
+	BltPartOfTacticalScreen( hDestVSurface, hSrcVSurface, SrcRect );
 
 	// Right
 	SrcRect.iLeft = SKI_TOTAL_END_X;
 	SrcRect.iTop = SKI_TOTAL_BEGIN_Y;
 	SrcRect.iRight = SCREEN_WIDTH; 
 	SrcRect.iBottom = SKI_TOTAL_END_Y;
-	BltVSurfaceUsingDD( hDestVSurface, hSrcVSurface, VO_BLT_SRCTRANSPARENCY, SrcRect.iLeft, SrcRect.iTop, (RECT*)&SrcRect );
+	BltPartOfTacticalScreen( hDestVSurface, hSrcVSurface, SrcRect );
 }
 
 void		GetShopKeeperInterfaceUserInput()
