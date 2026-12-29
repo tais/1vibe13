@@ -86,6 +86,9 @@ public:
 	bool open() const noexcept { return open_; }
 	// The loaded sector is not won.
 	bool battle() const noexcept { return open_ && battle_; }
+	// Stock's laptop opens over the loaded sector, which goes on without this player. Not in a
+	// battle: there the team waits for them.
+	bool laptop() const noexcept { return !open_ || !battle_; }
 	Sector sector() const noexcept { return sector_; }
 	bool here(std::uint8_t x, std::uint8_t y, std::uint8_t z) const noexcept
 	{

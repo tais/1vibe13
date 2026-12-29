@@ -150,6 +150,7 @@
 #include "Ja25_Tactical.h"
 #include "ub_config.h"
 #include "Ja25Update.h"
+#include "LaptopGate.h"
 
 extern void MakeBadSectorListFromMapsOnHardDrive( BOOLEAN fDisplayMessages ); // ja25 UB
 
@@ -3962,6 +3963,8 @@ FAILED_TO_SAVE:
 BOOLEAN SaveGame(int ubSaveGameID, CHAR16* pGameDesc)
 {
 	if (IsDedicatedCampaignPersistenceRequested()) return FALSE;
+	// A co-op client has a copy of the server's campaign, not one of its own.
+	if (gLaptopGate.mirror) return FALSE;
 	return SaveGameToPathImpl(ubSaveGameID, pGameDesc, nullptr,
 		LegacySaveInvocation::Interactive);
 }

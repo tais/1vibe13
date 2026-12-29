@@ -585,6 +585,8 @@ bool CoopClientVehicleBoxShown() noexcept
 	return Box.drawn().shown;
 }
 
+bool CoopClientVehicleAsks() noexcept { return Question() != nullptr; }
+
 void AnswerCoopClientVehicleBox(const InputAtom& event) noexcept
 try
 {
