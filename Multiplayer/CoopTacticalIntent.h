@@ -59,6 +59,7 @@ enum class TacticalIntentKind : std::uint8_t
 	PickupPile = 34,
 	DetachItem = 35,
 	ReloadRobot = 36,
+	UseVehicle = 45,
 	ItemBox = 70
 };
 
@@ -269,6 +270,18 @@ struct TakeMoneyTacticalIntent
 	std::uint32_t amount = 0;
 	std::uint64_t expectedInventoryRevision = 0;
 };
+// The vehicle's body in the sector, from stock's click on it, its menu of seats, or the
+// click on its picture in the panel: walk there and get in, get out, or take another seat,
+// also from whoever sits there. The seat counts for the first and the last.
+enum class VehicleUse : std::uint8_t { Enter = 0, Leave = 1, Seat = 2 };
+inline constexpr std::uint8_t MaximumTacticalVehicleSeats = 10;
+struct UseVehicleTacticalIntent
+{
+	TacticalEntityId vehicle;
+	VehicleUse use = VehicleUse::Enter;
+	std::uint8_t seat = 0;
+};
+
 // The things chosen in stock's pickup list for one tile (Interface Items.cpp,
 // InitItemPickupMenu): bit n is entry n of the ground items the player saw. All
 // of them lie on the same tile. The merc takes them one after the other, as
@@ -454,6 +467,7 @@ using TacticalIntentPayload = std::variant<
 	PickupPileTacticalIntent,
 	DetachItemTacticalIntent,
 	ReloadRobotTacticalIntent,
+	UseVehicleTacticalIntent,
 	ItemBoxTacticalIntent>;
 
 struct TacticalIntent

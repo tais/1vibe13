@@ -74,6 +74,7 @@
 #include "Intro.h"
 #include "DedicatedCoopMapBoxes.h"
 #include "DedicatedServerOptions.h"
+#include "DedicatedCoopVehicleHooks.h"
 #include "Ja25 Strategic Ai.h"
 #include "Ja25_Tactical.h"
 #include "Animation Control.h"
@@ -3318,7 +3319,8 @@ void HandleDialogueEnd( FACETYPE *pFace )
 					{
 						swprintf( sHelicopterRepairPromptText, pHelicopterRepairRefuelStrings[ STR_HELI_RR_REPAIR_PROMPT ], gMercProfiles[ WALDO ].zNickname, CalculateHelicopterRepairCost( TRUE ),  gHelicopterSettings.ubHelicopterSeriousRepairTime );
 					}
-					DoMessageBox( MSG_BOX_BASIC_STYLE, sHelicopterRepairPromptText, GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, OfferHelicopterRepairBoxCallBack, NULL );
+					if ( !AskDedicatedCoopAboutHelicopterRepair() )
+						DoMessageBox( MSG_BOX_BASIC_STYLE, sHelicopterRepairPromptText, GetCurrentScreen(), ( UINT8 )MSG_BOX_FLAG_YESNO, OfferHelicopterRepairBoxCallBack, NULL );
 				}
 
 				// anv: after merc finishes his quote, we want enemy to answer

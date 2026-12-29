@@ -1,5 +1,6 @@
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopSectorExit.h"
+#include "DedicatedCoopTravel.h"
 #include "StrategicGroupHost.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActor.h"
@@ -24,6 +25,7 @@
 #include "Quests.h"
 #include "Strategic Pathing.h"
 #include "Strategic Town Loyalty.h"
+#include "Vehicles.h"
 
 extern UINT32 UndergroundTacticalTraversalTime(INT8 bExitDirection); // strategicmap.cpp
 
@@ -58,8 +60,9 @@ bool PlayersMayRetreatNow() noexcept
 // is in the loaded sector and every member is conscious, controllable, on foot
 // and in it. Fills origin and members only. A retreat (plan.retreat) is the
 // one that leaves a battle, on the players' own turn. It and a scene's own way
-// (plan.scripted) go without the unconscious, as stock's do.
-DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, DedicatedCoopExitGridPlan& plan)
+// (plan.scripted) go without the unconscious, as stock's do. With `vehicles` it may
+// also be a road vehicle with somebody awake in it: everybody aboard leaves with it.
+DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, DedicatedCoopExitGridPlan& plan, bool vehicles = false)
 {
 	using Code = DedicatedCoopExitGridCode;
 	if (!IsJa2TacticalWorldLoaded() || GetCurrentScreen() != GAME_SCREEN || gfTacticalTraversal ||
@@ -68,8 +71,10 @@ DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, Dedic
 		return Code::WorldUnavailable;
 	GROUP* const group = identity.valid() ? ResolveJa2StrategicGroup(identity) : nullptr;
 	if (!group || group->usGroupTeam != OUR_TEAM) return Code::GroupUnavailable;
-	if (group->fVehicle || group->ubTransportationMask != FOOT || group->fBetweenSectors || group->pWaypoints)
+	const bool vehicle = vehicles && DedicatedCoopRoadVehicleOf(*group) >= 0;
+	if ((!vehicle && (group->fVehicle || group->ubTransportationMask != FOOT)) || group->fBetweenSectors || group->pWaypoints)
 		return Code::UnsupportedGroup;
+	bool awake = !vehicle;
 	if (group->ubSectorX != gWorldSectorX || group->ubSectorY != gWorldSectorY ||
 		group->ubSectorZ != static_cast<UINT8>(gbWorldSectorZ)) return Code::GroupUnavailable;
 	plan.group = identity;
@@ -78,6 +83,16 @@ DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, Dedic
 	{
 		TacticalActor* const member = ResolvePlayerGroupMember(entry);
 		if (!member) return Code::GroupUnavailable;
+		if (vehicle)
+		{
+			if (member->status().flags() & SOLDIER_VEHICLE) continue; // the vehicle itself
+			if (plan.memberCount == plan.members.size()) return Code::UnsupportedGroup;
+			if (!member->roster().active() || !member->roster().inSector() || !member->vitals().health() ||
+				member->assignment().current() != VEHICLE || member->deployment().groupId() != group->ubGroupID) return Code::MemberNotReady;
+			awake = awake || (OK_CONTROLLABLE_MERC(member) && member->vitals().health() >= OKLIFE);
+			plan.members[plan.memberCount++] = GetJa2TacticalEntityId(*member);
+			continue;
+		}
 		if (plan.memberCount == plan.members.size() || plan.downCount == plan.down.size()) return Code::UnsupportedGroup;
 		if (plan.alone && GetJa2TacticalEntityId(*member) != plan.leader) continue;
 		if ((plan.retreat || plan.scripted || (plan.menu && !plan.alone)) && member->roster().active() && member->roster().inSector() && member->vitals().health() < OKLIFE)
@@ -92,6 +107,7 @@ DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, Dedic
 			return Code::MemberNotReady;
 		plan.members[plan.memberCount++] = GetJa2TacticalEntityId(*member);
 	}
+	if (plan.memberCount && !awake) return Code::MemberNotReady;
 	return plan.memberCount ? Code::Planned : Code::GroupUnavailable;
 }
 
@@ -100,7 +116,7 @@ DedicatedCoopExitGridCode CaptureTraversalGroup(StrategicGroupId identity, Dedic
 DedicatedCoopExitGridCode PlanEdge(StrategicGroupId identity, std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& plan)
 {
 	using Code = DedicatedCoopExitGridCode;
-	const Code captured = CaptureTraversalGroup(identity, plan);
+	const Code captured = CaptureTraversalGroup(identity, plan, true);
 	if (captured != Code::Planned) return captured;
 	if (plan.retreat && plan.originZ != 0 && !plan.menu) return Code::UnsupportedGroup;
 	// The one edge between the loaded sector and (x,y), as stock's
@@ -138,6 +154,8 @@ DedicatedCoopExitGridCode PlanEdge(StrategicGroupId identity, std::uint8_t x, st
 	// travels underground: there the squad walks on into whatever waits, as it
 	// does down a flight of stairs.
 	plan.edgeTravel = !underground && (plan.retreat || minutes > 5 || NumHostilesInSector(x, y, 0) != 0);
+	// A vehicle takes the road over the map, also to the sector next door.
+	if (group->fVehicle) plan.edgeTravel = true;
 	return Code::Planned;
 }
 
@@ -210,7 +228,8 @@ DedicatedCoopExitGridCode PlanDedicatedCoopSectorLeave(const DedicatedCoopSector
 		// Over an edge of the surface the way is walked at once only into a sector without
 		// enemies right beside this one, and only when nobody needs this one any more.
 		const bool overland = plan.edge != NoDedicatedCoopEdge && plan.originZ == 0;
-		const bool longWay = overland && (plan.edgeMinutes > 5 || NumHostilesInSector(plan.x, plan.y, 0) != 0);
+		// A vehicle always takes the road over the map.
+		const bool longWay = overland && (plan.edgeMinutes > 5 || group->fVehicle || NumHostilesInSector(plan.x, plan.y, 0) != 0);
 		const bool held = SectorStaysHeld(plan);
 		if (plan.retreat)
 		{
@@ -326,6 +345,15 @@ DedicatedCoopRetreatRemainder ObserveDedicatedCoopRetreatRemainder(const Dedicat
 	return left;
 }
 
+void TakeDedicatedCoopVehicleOffTheField(const GROUP& group)
+{
+	if (!group.fVehicle) return;
+	TacticalActor* const vehicle = GetSoldierStructureForVehicle(GivenMvtGroupIdFindVehicleId(group.ubGroupID));
+	if (!vehicle) return;
+	vehicle->deployment().beginStrategicTransit();
+	if (vehicle->roster().inSector()) RemoveSoldierFromTacticalSector(vehicle, TRUE);
+}
+
 DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExitGridPlan& plan) noexcept
 {
 	using Code = DedicatedCoopExitGridCode;
@@ -347,7 +375,8 @@ DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExi
 		// enemies behind pays for it; so do the militia they abandon.
 		if (NumEnemiesInAnySector(gWorldSectorX, gWorldSectorY, gbWorldSectorZ))
 		{
-			if (group->ubGroupSize >= PlayerMercsInSector(plan.originX, plan.originY, plan.originZ))
+			// A vehicle's group counts the vehicle too, so the ones who leave are counted.
+			if (plan.memberCount >= PlayerMercsInSector(plan.originX, plan.originY, plan.originZ))
 			{
 				HandleLoyaltyImplicationsOfMercRetreat(RETREAT_TACTICAL_TRAVERSAL, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
 				HandlePOWQuestState(Q_END, QUEST_INTERROGATION, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
@@ -366,6 +395,7 @@ DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExi
 		group->ubPrevX = plan.x;
 		group->ubPrevY = plan.y;
 		RetreatGroupToPreviousSector(group);
+		TakeDedicatedCoopVehicleOffTheField(*group);
 		return Code::Planned;
 	}
 	catch (...)
