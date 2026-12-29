@@ -36,7 +36,8 @@ class OBJECTTYPE;
 //     questions take everything while one stands; Esc and Ctrl+Tab.
 //   RenderCoopClientItemBoxQuestion  with the screen's other boxes.
 //   CloseCoopClientItemBox        before the merc's panel or the soldiers go.
-// The merc must be a soldier that stock finds (ResolveJa2TacticalEntity).
+// The merc must be a soldier that stock finds (ResolveJa2TacticalEntity). On the map the
+// box sees to that itself: the list of them goes with the panel of the battle.
 //
 // Under a shop stands the same merc panel as in the battle, and so does the box: the shop
 // makes these calls while SHOPKEEPER_SCREEN is the current screen (OverrideCurrentScreen),
