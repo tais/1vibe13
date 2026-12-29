@@ -152,9 +152,10 @@ def hand_at(probe, guard, deadline, point, hands=HANDS):
     raise SmokeFailure(f"the mouse on the furniture at {point} shows cursor {seen}, not the hand")
 
 
-def clear_points(points, boxes, margin=4):
-    """The points no drawn person covers: a person under the mouse comes before the furniture, as in stock."""
-    grown = [(box[0] - margin, box[1] - margin, box[2] + margin, box[3] + margin) for box in boxes]
+def clear_points(points, boxes, margin=4, taller=24):
+    """The points no drawn person covers: a person under the mouse comes before the furniture, as in stock. A merc
+    who bent down for something stands up again: `taller` pixels above the box stay free too."""
+    grown = [(box[0] - margin, box[1] - taller, box[2] + margin, box[3] + margin) for box in boxes]
     return [point for point in points if not any(inside(point, box) for box in grown)]
 
 

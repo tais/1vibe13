@@ -76,11 +76,11 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 	using Kind = DedicatedCoopAssignmentKind;
 	try
 	{
-		// Stock assignment changes rebuild squads and movement groups. The map's
-		// orders never do that under a live world; the sector's own menu does, for
-		// a merc who stands in it.
-		if (IsJa2TacticalWorldLoaded() != inSector) return Code::WorldLoaded;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
+		// Whoever stands in the loaded sector takes only orders that know it: they
+		// have to stop there first.
+		if (inSector ? !IsJa2TacticalWorldLoaded() : IsJa2TacticalWorldLoaded() && merc && merc->roster().inSector())
+			return Code::WorldLoaded;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->vitals().health() <= 0 ||
 			// Stock lets an unconscious merc only become a patient; the doctors

@@ -43,8 +43,9 @@ class ContainersProbeTests(unittest.TestCase):
         self.assertEqual(containers.purse({"slots": slots[:1]}), [])
 
     def test_points_a_person_covers_are_left_out(self):
-        points = [[713, 211], [728, 216], [700, 150]]
-        self.assertEqual(containers.clear_points(points, [[690, 170, 712, 230]]), [[728, 216], [700, 150]])
+        # The third lies just above the head of somebody who may stand up.
+        points = [[713, 211], [728, 216], [700, 150], [700, 140]]
+        self.assertEqual(containers.clear_points(points, [[690, 170, 712, 230]]), [[728, 216], [700, 140]])
         self.assertEqual(containers.clear_points(points, []), points)
 
     def test_steps_do_not_wrap_a_row(self):

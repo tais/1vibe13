@@ -6,7 +6,7 @@ import full_engine_coop_installed_meanwhile as meanwhile
 from test_full_engine_coop_installed_hiring_restore import snapshot
 
 
-SCENE = "Meanwhile..... The Queen learns of your first battle. Co-op skips the scene; its effects still apply."
+SCENE = "Meanwhile....."
 
 
 def box(text="", labels=()):
@@ -24,7 +24,7 @@ def view(**changes):
 
 
 def drawn(**changes):
-    return view(box=box(SCENE, ("Skip",)), **changes)
+    return view(box=box(SCENE, ("OK", "Skip")), **changes)
 
 
 def feedback(result=None):
@@ -91,7 +91,7 @@ class MeanwhileTests(unittest.TestCase):
     def test_nonleader_answers_stocks_box_with_one_key_and_exact_native_receipt(self):
         probes, evidence = self.scenario()
         self.assertEqual(probes[0].commands, [])
-        self.assertEqual(probes[1].commands, [("MEANWHILE_INPUT", 2, 4, 3, 8, 1)])
+        self.assertEqual(probes[1].commands, [("MEANWHILE_INPUT", 2, 4, 3, 8, 4)])
         result = evidence["meanwhile_skips"][0]
         self.assertTrue(result["applied"] and result["nonleader"])
         self.assertEqual(result["receipt"], receipt())
@@ -107,7 +107,7 @@ class MeanwhileTests(unittest.TestCase):
 
     def test_changed_or_foreign_box_gets_no_answer(self):
         for changed in (drawn(notice=9), drawn(control_revision=5), drawn(enabled=False),
-                        view(box=box("Meanwhile..... Drassen liberated.", ("Skip",))), view(box=box(SCENE, ("OK",))),
+                        view(box=box("Surrender?", ("OK", "Skip"))), view(box=box(SCENE, ("OK",))),
                         view(box=box(SCENE, ("YES", "NO")))):
             with self.subTest(changed=changed), self.assertRaises(meanwhile.MovementFailure):
                 self.scenario(shown=changed)

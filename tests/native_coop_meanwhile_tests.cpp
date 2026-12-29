@@ -7,6 +7,7 @@
 #include "GameInitOptionsScreen.h"
 #include "CampaignClockAdapter.h"
 #include "CampaignEventAdapter.h"
+#include "Assignments.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
 #include "Meanwhile.h"
@@ -246,6 +247,45 @@ int main(int argc, char** argv)
 					giReinforcementPool == 92 && GetGameSimulationRandomSource()->checkpoint() == randomAfter,
 					"later native scene completes without repeating first-battle consequences");
 			}
+			// The queen questions a prisoner who stands there, and nobody else.
+			gModSettings.ubMeanwhileInterrogatePOWSectorX = 7;
+			gModSettings.ubMeanwhileInterrogatePOWSectorY = 14;
+			gMeanwhileDef[INTERROGATION] = {7, 14, 0, INTERROGATION, QUEEN};
+			TacticalActor& prisoner = *GetJa2SoldierRepository().resolve(0);
+			prisoner.roster().active() = TRUE;
+			prisoner.identity().profile() = 5;
+			prisoner.assignment().current() = ASSIGNMENT_POW;
+			prisoner.vitals().health() = 60;
+			prisoner.deployment().sectorX() = 7;
+			prisoner.deployment().sectorY() = 14;
+			prisoner.deployment().sectorZ() = 0;
+			const auto leftOut = [&](const char* why) {
+				CHECK(BeginMeanwhile(INTERROGATION) && PauseStateLocked(), "the interrogation wants to begin");
+				CheckForMeanwhileOKStart();
+				CHECK(!state.pending() && !state.failure() && !gfMeanwhileTryingToStart && !PauseStateLocked() && !GamePaused() &&
+					!DedicatedCoopMeanwhileComesFirst(), why);
+			};
+			gMercProfiles[5].bMercStatus = MERC_FIRED_AS_A_POW;
+			leftOut("nobody questions a merc who was fired");
+			gMercProfiles[5].bMercStatus = MERC_OK;
+			prisoner.vitals().health() = 0;
+			leftOut("nobody questions the dead");
+			prisoner.vitals().health() = 60;
+			prisoner.deployment().sectorX() = 13;
+			leftOut("nobody questions a prisoner who is elsewhere");
+			prisoner.deployment().sectorX() = 7;
+			CHECK(BeginMeanwhile(INTERROGATION), "the interrogation begins"); CheckForMeanwhileOKStart();
+			CHECK(state.pending() && state.pending()->scene == INTERROGATION && !state.failure(), "a prisoner is questioned");
+			if (state.pending())
+			{
+				const auto questioned = state.pending()->id;
+				prisoner.vitals().health() = 0;
+				CheckForMeanwhileOKStart();
+				CHECK(state.pending() && state.pending()->id == questioned, "a scene that stands is not taken away");
+				CHECK(AcknowledgeDedicatedCoopMeanwhile(questioned) == Result::Applied && CompleteDedicatedCoopMeanwhile(questioned) == Result::Applied,
+					"and has its end");
+			}
+			prisoner.roster().active() = FALSE;
 		}
 	}
 	if (stale || staleAfter || nativeFailure)
