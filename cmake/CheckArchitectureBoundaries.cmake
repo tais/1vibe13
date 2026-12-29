@@ -55210,7 +55210,8 @@ require_ordered_fragments(coop_shop_server_source
   "person->awareness().visibility() < 0) continue;"
   "if (!shop.number || shop.number != number || shop.player != view.player)"
   "CloseShopTable(customer, grid, level)"
-  "else book.truncate(CoopBookChapter::Shop, CoopShopHandPage)"
+  "else\n\t{\n\t\tbook.truncate(CoopBookChapter::Shop, CoopShopHandPage);"
+  "if (shop.player == view.player) shop.written = 0;"
   "if (ItemAt(click.place, click.slot) != click.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
   "LookAtShopTable(*customer);\n\tif (table != ShopTableRevision()) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
   "if (!question || question != shop.question || !ShopTableWaitsForAnswer())"
@@ -55237,7 +55238,7 @@ require_ordered_fragments(coop_shop_table_source
   "if ( !pocket || pocket->exists( ) || !StandsHere( gMoveingItem ) ) gMoveingItem.bSlotIdInOtherLocation = -1;"
   "if ( missing != (INT64)uiAsked )")
 foreach(coop_shop_forbidden IN ITEMS "DoMessageBox" "DoSkiMessageBox" "SetPendingNewScreen" "LeaveTacticalScreen" "PauseGame"
-    "LockPauseState" "MSYS_DefineRegion" "MarkAButtonDirty")
+    "LockPauseState" "MSYS_DefineRegion" "MarkAButtonDirty" "MSG_UI_FEEDBACK")
   string(FIND "${coop_shop_table_source}${coop_shop_server_source}" "${coop_shop_forbidden}" coop_shop_forbidden_at)
   if(NOT coop_shop_forbidden_at EQUAL -1)
     message(FATAL_ERROR "The server's shop has no screen, no box and no pause; found '${coop_shop_forbidden}'")

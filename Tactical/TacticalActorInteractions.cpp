@@ -27,6 +27,7 @@
 #include "Points.h"
 #include "Simulation Command Legacy.h"
 #include "ShopKeeper Interface.h"
+#include "ShopTable.h"
 #include "SkillCheck.h"
 #include "TacticalActor.h"
 #include "TacticalActorConsumables.h"
@@ -720,26 +721,17 @@ bool TacticalActorInteractions::startConversation(
 				!(actor.featureFlags().primaryFlags() &
 				  SOLDIER_COVERT_SOLDIER))
 			{
-				ScreenMsg(
-					FONT_MCOLOR_LTYELLOW,
-					MSG_UI_FEEDBACK,
-					szNonProfileMerchantText[0]);
+				SayShopTableRefusal(ShopTableRefusal::Hostile);
 			}
 			else if (target.collapseState().tactical() ||
 				 target.collapseState().breathTriggered() ||
 				 target.vitals().health() < OKLIFE)
 			{
-				ScreenMsg(
-					FONT_MCOLOR_LTYELLOW,
-					MSG_UI_FEEDBACK,
-					szNonProfileMerchantText[1]);
+				SayShopTableRefusal(ShopTableRefusal::NoState);
 			}
 			else if (IsJa2TacticalCombatActive())
 			{
-				ScreenMsg(
-					FONT_MCOLOR_LTYELLOW,
-					MSG_UI_FEEDBACK,
-					szNonProfileMerchantText[2]);
+				SayShopTableRefusal(ShopTableRefusal::Combat);
 			}
 			else if (town != BLANK_SECTOR &&
 				 gTownLoyalty[town].ubRating <
@@ -748,10 +740,7 @@ bool TacticalActorInteractions::startConversation(
 				 !(actor.featureFlags().primaryFlags() &
 				   SOLDIER_COVERT_SOLDIER))
 			{
-				ScreenMsg(
-					FONT_MCOLOR_LTYELLOW,
-					MSG_UI_FEEDBACK,
-					szNonProfileMerchantText[3]);
+				SayShopTableRefusal(ShopTableRefusal::Unwilling);
 			}
 			else
 			{

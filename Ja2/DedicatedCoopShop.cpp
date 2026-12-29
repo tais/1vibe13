@@ -101,10 +101,13 @@ const wchar_t* NameOf(TacticalActor& trader)
 	return trader.identity().profile() != NO_PROFILE ? gMercProfiles[trader.identity().profile()].zNickname : trader.GetName();
 }
 
+// Stock has one table, so another dealer in the sector has to wait for it as well.
 void SayBusy(TacticalActor* trader)
 {
 	const wchar_t* const name = trader ? NameOf(*trader) : nullptr;
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%s is busy with another customer.", name && *name ? name : L"The dealer");
+	const bool theirs = trader && GetJa2TacticalEntityId(*trader) == shop.traderId;
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s %s", name && *name ? name : L"The dealer",
+		theirs ? L"is busy with another customer." : L"trades with you when the other trade in this sector is over.");
 }
 
 // Stock keeps the whole sector waiting while somebody trades. Here only the dealer waits.
@@ -427,7 +430,7 @@ void ServeDedicatedCoopShop(const std::vector<CoopBookView>& players, bool secto
 	if (const End end = Ends(players, sectorStays); end.why)
 	{
 		EndDedicatedCoopShop(end.why);
-		if (end.words) ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%s", end.words);
+		if (end.words) ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", end.words);
 		return;
 	}
 	TacticalActor* const customer = InSector(shop.customer);

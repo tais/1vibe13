@@ -2522,7 +2522,8 @@ void EnterShopKeeperInterfaceScreen( UINT8	ubArmsDealer )
 
 void SayShopTableRefusal( ShopTableRefusal why )
 {
-	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, szNonProfileMerchantText[ (int)why ] );
+	// Feedback is a box on the screen of this machine, and the co-op server has none: its players read their messages.
+	ScreenMsg( FONT_MCOLOR_LTYELLOW, ShopTableOnly( ) ? MSG_INTERFACE : MSG_UI_FEEDBACK, szNonProfileMerchantText[ (int)why ] );
 }
 
 // Flugente: set up shopkeeper with a non-NPC

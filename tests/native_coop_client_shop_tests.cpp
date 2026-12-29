@@ -46,9 +46,10 @@ struct Sent
 std::vector<Sent> Orders_;
 std::wstring Told_;
 int Left = 0;
+bool Under_way = false; // the server has not answered the last order yet
 
 std::uint64_t ShopChanges(CoopBookChapter) { return Changes; }
-bool ShopPending() { return false; }
+bool ShopPending() { return Under_way; }
 bool ShopSend(std::uint16_t kind, const CoopBookWriter& order, std::uint64_t)
 {
 	for (unsigned number = 0; number < 16; ++number)
@@ -506,6 +507,87 @@ void Others(int buttons)
 	ShutIt(buttons);
 }
 
+// The server's table changes under the player's hand, and an order may get lost on the way.
+void Late(int buttons)
+{
+	std::puts("late");
+	CHECK(OpenIt(FranzShop), "the shop is open");
+	if (!ShopIsUp()) return;
+	const auto shows = [](std::uint32_t table, std::uint32_t price) {
+		Lay(CoopShopDealersOfferPages, {Lies(0, Thing(FIRSTAIDKIT), price)});
+		Trade.table = table;
+		Say();
+	};
+	shows(20, 60);
+	CHECK(Turns() && CaptureCoopClientShop().dealersOffer == 1 && ButtonList[guiSKI_TransactionButton], "a bandage on the table");
+	if (!ButtonList[guiSKI_TransactionButton]) return;
+	const Point deal = Middle(ButtonList[guiSKI_TransactionButton]->Area);
+	const UINT32 where = static_cast<UINT32>(deal.y) << 16 | static_cast<UINT32>(deal.x);
+	const auto agree = [&] {
+		gfLeftButtonState = TRUE;
+		QueuePureEvent(LEFT_BUTTON_DOWN, 0, where);
+		(void)Turn();
+		gfLeftButtonState = FALSE;
+		QueuePureEvent(LEFT_BUTTON_UP, 0, where);
+		(void)Turn();
+	};
+	agree();
+	CHECK(Orders_.empty() && CaptureCoopClientShop().waiting == 1, "a deal goes out in the next frame");
+	shows(21, 90);
+	(void)Turn();
+	Sent order = Asked(CoopShopOrder::Deal);
+	CHECK(order.bytes.size() == 8 && order.bytes[4] == 20, "about the table the player saw, not the one that came meanwhile");
+
+	// Behind a click that is still on its way it is about what that click makes of the table.
+	(void)Turns();
+	Under_way = true;
+	Tap(gDealersInventoryMouseRegions[1]);
+	agree();
+	CHECK(Orders_.empty() && CaptureCoopClientShop().waiting == 2, "one order after the other");
+	shows(22, 120);
+	Under_way = false;
+	(void)Turns(3);
+	CHECK(Orders_.size() == 2 && Orders_[0].what == CoopShopOrder::Click && Orders_[1].what == CoopShopOrder::Deal &&
+		Orders_[1].bytes.size() == 8 && Orders_[1].bytes[4] == 22, "and the deal is about the table after the click");
+	Orders_.clear();
+
+	const auto answers = [](CoopShopOrder what, CoopBookOutcome outcome) {
+		CoopBookAnswer answer;
+		answer.kind = CoopShopOrderKind(what);
+		answer.outcome = outcome;
+		return TakeCoopClientShopAnswer(answer);
+	};
+	CHECK(answers(CoopShopOrder::Click, CoopBookOutcome::Stale) && Turns() && !CaptureCoopClientShop().box, "a click that came too late says nothing, as stock's");
+	for (const CoopShopOrder what : {CoopShopOrder::Deal, CoopShopOrder::Answer})
+	{
+		CHECK(answers(what, CoopBookOutcome::Stale) && Turns() && CaptureCoopClientShop().box, "whoever agreed is told that there was no deal");
+		Type(ENTER);
+		CHECK(Turns() && !CaptureCoopClientShop().box && Silent(), "and has read it");
+	}
+	Trade.question = 5;
+	Trade.asks = static_cast<std::uint8_t>(ShopTableQuestion::PayFromAccount);
+	Trade.amount = 60;
+	Say();
+	CHECK(Turns() && CaptureCoopClientShop().box, "a question");
+	Type(ENTER);
+	(void)Turns();
+	order = Asked(CoopShopOrder::Answer);
+	CHECK(order.bytes.size() == 9 && order.bytes[4] == 5 && order.bytes[8] == 1, "is answered");
+	CHECK(answers(CoopShopOrder::Answer, CoopBookOutcome::Lost) && Turns() && CaptureCoopClientShop().box, "and asked again when the answer got lost");
+	Trade.question = 0;
+	Say();
+	(void)Turns();
+	Type(ENTER);
+	CHECK(Turns() && !CaptureCoopClientShop().box && Silent(), "until it is settled");
+
+	// Nobody clicked for the number of boxes: it is told again without a word.
+	Trade.dealersBoxes = Trade.playersBoxes = 0;
+	Say();
+	CHECK(answers(CoopShopOrder::Boxes, CoopBookOutcome::Lost) && Turns() && !CaptureCoopClientShop().box &&
+		Asked(CoopShopOrder::Boxes).bytes.size() == 6, "the server learns the number of boxes in the end");
+	ShutIt(buttons);
+}
+
 int RunShop(int argc, char** argv)
 {
 	const int width = argc > 1 ? std::atoi(argv[1]) : 1024;
@@ -586,6 +668,7 @@ int RunShop(int argc, char** argv)
 	UseCoopClientShopSource(&Server);
 	Table(buttons);
 	Pockets(buttons);
+	Late(buttons);
 	Others(buttons);
 	UseCoopClientShopSource(nullptr);
 	CHECK(gusSelectedSoldier == SoldierID{0} && GetCurrentScreen() == GAME_SCREEN && Told_.empty(), "the battle is as it was");

@@ -15419,13 +15419,14 @@ shop and what the player saw there; the deal names the table, so nobody pays for
 
 **One dealer, one customer, and the game goes on.** Stock stops the clock while somebody trades. Here the other player goes
 on playing: only the dealer stands still. A second player who wants to trade or talk with them is told that the dealer is
-busy, and one shop is open at a time in a sector. Goods that arrive at midnight, a repair that is done or an item that left
-its pocket meanwhile change the table under the customer's eyes.
+busy, and one shop is open at a time in a sector: whoever asks another dealer reads that they have to wait. Goods that arrive at midnight, a repair that is done or an item that left
+its pocket meanwhile change the table under the customer's eyes. A deal, and a yes to the money for it, count only for the
+table and the sum the player saw; else nothing is dealt, and the player reads that it changed.
 
 **Nothing gets lost.** The shop closes when the customer or their player is gone, when the customer walks away or is hurt
-badly, when a fight begins, when the dealer dies or turns against the players, and before the sector is left, the campaign is
+badly, when a fight begins, when the dealer dies or turns against the players (the players read why), and before the sector is left, the campaign is
 saved or the server stops. What was not dealt yet stays with its owner: an item that is only offered never leaves its pocket
-and is hatched out there, as in stock; what is in hand or was bought and not put away goes to its owner's pockets, else to
+and is hatched out there, as in stock, and it leaves the table when its owner walks off; what is in hand or was bought and not put away goes to its owner's pockets, else to
 the customer's, else to the ground at their feet.
 
 **Different from single player.** The clock runs. One shop at a time. The other player's mercs cannot be made the customer
@@ -15458,8 +15459,10 @@ his car there.
 
 Tests: `coop_shop` (pages and orders, and what must be refused), `native_coop_shop` (the server with stock's prices and
 deals: buying, selling, change, a bribe, a repair, the item box, a store without a name for money and for intel, a customer
-who drops out in the middle, and 14 kinds of clicks at random; after every step all items and all money are counted), `native_coop_client_shop_640`, `_1024` and `_1280`
-(stock's screen on the client, with a server the test plays). `tests/full_engine_coop_installed_shop.py` is the installed
+who drops out in the middle, the word in the talk panel, owners who walk off, goods and prices that change before the deal,
+and 16 kinds of clicks at random; after every step all items and all money are counted), `native_coop_client_shop_640`,
+`_1024` and `_1280` (stock's screen on the client, with a server the test plays that also changes the table too late and loses
+orders). `tests/full_engine_coop_installed_shop.py` is the installed
 run: the test host brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the
 talk panel, buys, sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client
 B trades next. It has not been run yet.

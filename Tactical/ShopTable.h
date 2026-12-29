@@ -21,7 +21,8 @@ class TacticalActor;
 //
 // One table at a time. The merc who trades may change; each call says who it is now.
 
-// Why nobody trades, in stock's words for merchants (szNonProfileMerchantText).
+// Why nobody trades, in stock's words for merchants (szNonProfileMerchantText): in stock's box,
+// and from the co-op server, which has no screen, in the players' messages.
 enum class ShopTableRefusal : UINT8
 {
 	Hostile,
