@@ -11744,10 +11744,13 @@ void CheckChatPartners()
 					else
 						GetSoldierScreenPos( chatPartner, &sScreenX, &sScreenY );
 
-					if ( gsVIEWPORT_START_X <= sScreenX &&
+					// A co-op server looks at nothing itself: its players see the box over
+					// whoever talks, each in their own view.
+					if ( DedicatedCoopProcessConfigured() ||
+						( gsVIEWPORT_START_X <= sScreenX &&
 						gsVIEWPORT_END_X >= sScreenX &&
 						gsVIEWPORT_WINDOW_START_Y <= sScreenY &&
-						gsVIEWPORT_WINDOW_END_Y >= sScreenY )
+						gsVIEWPORT_WINDOW_END_Y >= sScreenY ) )
 					{
 						if ( fMercQuoteThisTime )
 							BeginChatQuote( pSoldier, sScreenX, sScreenY );
