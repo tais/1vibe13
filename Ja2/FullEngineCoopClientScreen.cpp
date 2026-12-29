@@ -11955,6 +11955,18 @@ CoopClientSceneWords SceneWords() noexcept
 	return words;
 }
 
+// Whatever lies open over the battle, closed for a shop: it would stay on the picture behind it.
+static void ClearBattleForShop() noexcept
+{
+	CloseBattleMenus();
+	CloseCoopClientSkillBoxes();
+	CloseCoopClientSeatMenu();
+	ClosePickupMenu();
+	if (CoopClientOverheadMapOpen()) CloseCoopClientOverheadMap();
+	ServeCoopClientSquadOrders(nullptr);
+	ServeCoopClientItemGestures(nullptr);
+}
+
 void HandleFullEngineCoopClientInput() noexcept
 {
 	const CoopClientShopTurn shopTurn;
@@ -12212,8 +12224,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (presentationReady && !MapView.open())
 	{
 		const CoopClientSpeechView spoken = CaptureCoopClientSpeech();
-		// An open menu would stay on that picture.
-		if (CoopClientTrades()) { CloseBattleMenus(); CloseCoopClientSkillBoxes(); CloseCoopClientSeatMenu(); }
+		if (CoopClientTrades()) ClearBattleForShop();
 		const bool clear = !TalkPanelDrawn && !TacticalBoxShown() && !spoken.faceShown && !spoken.textShown && !spoken.boxShown;
 		if (ServeCoopClientShop(clear, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }, [] { (void)RequestSelfRetirement(); }))
 		{

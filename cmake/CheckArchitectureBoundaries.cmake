@@ -55589,6 +55589,15 @@ require_ordered_fragments(coop_pages_screen_source
   "if (!presentationReady) CoverCoopClientAutoResolve();"
   "if (panelOpen) (void)Controller.openInventory(behind);"
   "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))")
+require_ordered_fragments(coop_pages_screen_source
+  "Stock's shop keeps the battle's last picture behind it, so nothing may lie open over the battle when it comes up"
+  "static void ClearBattleForShop() noexcept"
+  "CloseBattleMenus();"
+  "CloseCoopClientSkillBoxes();"
+  "ClosePickupMenu();"
+  "ServeCoopClientItemGestures(nullptr);"
+  "if (CoopClientTrades()) ClearBattleForShop();"
+  "if (ServeCoopClientShop(clear,")
 file(READ "${SOURCE_ROOT}/sgp/sgp.cpp" coop_pages_window_source)
 require_ordered_fragments(coop_pages_window_source
   "Whoever hosts must be asked about the server before the window closes, and a closed or stopped program starts no other one"
