@@ -70,7 +70,7 @@ bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept
 }
 
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identity, std::uint8_t kind,
-	std::uint8_t parameter, bool inSector) noexcept
+	std::uint8_t parameter, bool inSector, bool clicked) noexcept
 {
 	using Code = DedicatedCoopAssignmentCode;
 	using Kind = DedicatedCoopAssignmentKind;
@@ -153,10 +153,15 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			}
 			case Kind::Rest:
 				if (merc->assignment().isAsleep()) return Code::Unchanged;
-				return settle(SetMercAsleep(merc, FALSE) != FALSE && merc->assignment().isAsleep());
+				if (SetMercAsleep(merc, FALSE) == FALSE || !merc->assignment().isAsleep()) return settle(false);
+				// TeamListSleepRegionBtnCallBack.
+				if (clicked) HandleTrainingSleepSynchronize(merc);
+				return settle(true);
 			case Kind::Wake:
 				if (!merc->assignment().isAsleep()) return Code::Unchanged;
-				return settle(SetMercAwake(merc, FALSE, FALSE) != FALSE && !merc->assignment().isAsleep());
+				if (SetMercAwake(merc, FALSE, FALSE) == FALSE || merc->assignment().isAsleep()) return settle(false);
+				if (clicked) HandleTrainingWakeSynchronize(merc);
+				return settle(true);
 			case Kind::Unescort:
 			{
 				// AssignmentMenuBtnCallback's Unescort: John and Mary only go together.

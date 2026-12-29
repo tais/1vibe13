@@ -138,6 +138,10 @@ enum class CoopMapGroupWork : std::uint8_t
 	Last = Contract
 };
 
+// The parameter of militia training whose yes was to one question about the fees of every
+// unpaid sector the selected stand in; 1 is a yes to the first merc's alone.
+inline constexpr std::uint8_t CoopMapFeesOfAll = 2;
+
 struct CoopMapGroupOrder
 {
 	CoopMapGroupWork what = CoopMapGroupWork::Assignment;

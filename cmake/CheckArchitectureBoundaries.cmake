@@ -8711,7 +8711,7 @@ require_ordered_fragments(coop_map_assign_source
   "return has(Menu::TrainMilitia) ? Shade::Green : has(Menu::TrainMilitiaBasic) ? Shade::Yellow : Shade::Gray;"
   "if ((message_ == Message::MilitiaFee || message_ == Message::MilitiaCantAfford) &&"
   "(OnTheMove(*member) || member->x != quoted_[0] || member->y != quoted_[1] || member->z != quoted_[2] ||"
-  "member->militiaFee != messageFee_ || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||"
+  "!(fees_ == quotedFees_) || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||"
   "close();"
   "else if (second_ == Box::Militia) firstHighlight_ = Militia;"
   "case Militia: second_ = Box::Militia; break;"
@@ -8723,7 +8723,7 @@ require_ordered_fragments(coop_map_assign_source
   "case Refusal::Allowed: break;"
   "case Refusal::Enemies: message_ = Message::MilitiaEnemies; return {};"
   "default: message_ = Message::MilitiaTrainers; return {};"
-  "if (!member.militiaFee) return assign(Kind::TrainMilitia, 0);"
+  "if (!quotedFees_.sectors) return assign(Kind::TrainMilitia, 0);"
   "closeBoxes();"
   "? Message::MilitiaCantAfford : Message::MilitiaFee;")
 require_ordered_fragments(coop_map_team_screen_source
@@ -10957,7 +10957,7 @@ require_ordered_fragments(coop_map_orders_source
   "if (there && !MayAssignInDedicatedCoopSector(view, *merc, kind, refusal))"
   "Code::OthersMerc"
   "if (there && DedicatedCoopSectorExitBusy()) return Code::WorldLoaded;"
-  "ApplyDedicatedCoopAssignment(identity, kind, parameter, here);"
+  "ApplyDedicatedCoopAssignment(identity, kind, parameter, here, clicked);"
   "RunDedicatedCoopMapActionOverSector("
   "case CoopCampaignAction::SetAssignment:"
   "return assigned(AssignDedicatedCoopMapMerc(view, identity, request.destinationX, request.destinationY, refusal));"
@@ -11397,10 +11397,10 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapCharacter.cpp" coop_map_group_serv
 require_ordered_fragments(coop_map_group_server_source
   "The server must decide a map order for several mercs one merc at a time, for this player's own only"
   "CoopBookAnswer Extend(const CoopBookView& view, const CoopMapGroupOrder& order)"
-  "if (!merc || view.ownedByOther(id) ||"
+  "if (!merc || (id != order.first && view.ownedByOther(id)) ||"
   "CoopBookAnswer RunDedicatedCoopMapGroup("
   "if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
-  "AssignDedicatedCoopMapMerc(view, order.first, order.kind, order.parameter, refusal);"
+  "AssignDedicatedCoopMapMerc(view, order.first, order.kind, ParameterFor(order, true), refusal);"
   "if (!merc || view.ownedByOther(id)) { ++cannot; continue; }"
   "if (Follow(view, bytes, order, *merc)) ++done;")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapPeople.cpp" coop_map_people_source)
@@ -11438,7 +11438,8 @@ require_ordered_fragments(coop_map_team_screen_source
   "SendCoopClientMapGroupContract(choice.merc, choice.length, MapTeamReplica);"
   "SendCoopClientMapGroupAssignment(member.actor, member.asleep ? Wake : Rest, 0) != CoopClientMapGroupSent::Alone"
   "SendCoopClientMapGroupAssignment(choice.merc, static_cast<std::uint8_t>(choice.kind), choice.stat);"
-  "if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapMine);"
+  "MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr, SectorAssign ? nullptr : &MapTeam)"
+  "if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapAbout);"
   "else if (control) MapTeam.toggle(row, &CoopClientMapMine);"
   "else MapTeam.chooseTo(row, &CoopClientMapMine);"
   "EndCoopClientMapWays(MapTeam.actor(row), group, *squads);")

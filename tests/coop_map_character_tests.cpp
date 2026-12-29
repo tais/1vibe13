@@ -229,9 +229,18 @@ void TheWays()
 		"the next one from where its squad is by now, and not the squad that goes nowhere");
 	groups->groups[3].destinationX = 0;
 	CHECK(!ways.next(*groups, order) && !ways.waiting(), "a squad that has arrived needs no order");
+	groups->groups[3].destinationX = 8;
+	ways.end(*groups, {{3, 7}, {4, 7}, {6, 7}}, {});
+	ways.endFlight({6, 7});
+	CHECK(ways.next(*groups, order) && order.groups.front().slot == 23 && !ways.takeFlight().valid(), "the squads' ways end first");
+	ways.sent();
+	CHECK(!ways.next(*groups, order) && ways.waiting(), "Skyrider's is still to come");
+	const TacticalEntityId rider = ways.takeFlight();
+	CHECK(rider.slot == 6 && rider.incarnation == 7 && !ways.waiting() && !ways.takeFlight().valid(), "and ends once");
 	ways.end(*groups, {{1, 7}}, {});
+	ways.endFlight({6, 7});
 	ways.clear();
-	CHECK(!ways.waiting(), "and none goes out without the map");
+	CHECK(!ways.waiting() && !ways.takeFlight().valid(), "and none goes out without the map");
 }
 
 int main()

@@ -7316,7 +7316,7 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 	const CoopSession::CoopCampaignTeamMember* member = nullptr;
 	FollowCoopClientAssignments(MapAssign);
 	if (!MapAssignAllowed(runtime)) CloseMapAssign();
-	else member = MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr);
+	else member = MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr, SectorAssign ? nullptr : &MapTeam);
 	FullEngineCoopClientMapTeamRect list{};
 	if (MapAssign.open() && member != nullptr && !SectorAssign)
 	{
@@ -7369,10 +7369,11 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 		// militia box's (CanCharacterTrainMilitiaWithErrorReport) with the
 		// merc's name, the town (a sector without one by its short name) or
 		// the trainer slots; the fee's question as stock builds it
-		// ("%s%d. %s") and its "can't afford" box with the fee.
+		// ("%s%d. %s"), or for several sectors with how many and what they cost
+		// together, and its "can't afford" box with the fee.
 		const std::uint8_t squad = MapAssign.messageSquad();
 		const wchar_t* const name = MapTeamNames[static_cast<std::size_t>(member - MapTeamReplica.members.data())].data();
-		std::array<wchar_t, 16> number{};
+		std::array<wchar_t, 16> number{}, sectors{};
 		std::array<wchar_t, 64> place{};
 		const auto count = [&number](std::uint32_t value) noexcept {
 			if ((std::swprintf)(number.data(), number.size(), L"%u", unsigned(value)) < 0) number[0] = L'\0';
@@ -7412,6 +7413,10 @@ void RenderMapAssign(const FullEngineCoopClientRuntime& runtime) noexcept
 			case Assign::Message::MilitiaFee:
 				format = L"%s%d. %s";
 				args = {pMilitiaConfirmStrings[0], count(MapAssign.messageFee()), pMilitiaConfirmStrings[1]};
+				if (MapAssign.messageSectors() < 2) break;
+				format = pMilitiaConfirmStrings[7];
+				if ((std::swprintf)(sectors.data(), sectors.size(), L"%u", unsigned(MapAssign.messageSectors())) < 0) sectors[0] = L'\0';
+				args[0] = sectors.data();
 				break;
 			case Assign::Message::MilitiaCantAfford: format = pMilitiaConfirmStrings[8]; args = {count(MapAssign.messageFee())}; break;
 			default: break;
@@ -9369,7 +9374,7 @@ bool HandleMapAssignInput(FullEngineCoopClientRuntime& runtime, const InputAtom&
 	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
 	if (!MapAssign.active()) return false;
 	const CoopSession::CoopCampaignTeamMember* member =
-		MapAssignAllowed(runtime) ? MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr) : nullptr;
+		MapAssignAllowed(runtime) ? MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr, SectorAssign ? nullptr : &MapTeam) : nullptr;
 	if (member == nullptr)
 	{
 		CloseMapAssign();
@@ -9587,7 +9592,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 	const bool control = (event.usKeyState & CTRL_DOWN) != 0, shift = (event.usKeyState & SHIFT_DOWN) != 0;
 	if ((control || shift) && (leftRelease || hit.part == Part::Assignment))
 	{
-		if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapMine);
+		if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapAbout);
 		else if (control) MapTeam.toggle(row, &CoopClientMapMine);
 		else MapTeam.chooseTo(row, &CoopClientMapMine);
 		return true;
@@ -9596,7 +9601,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 	if (hit.part == Part::Destination && leftRelease)
 	{
 		MapTeam.chooseAmong(at);
-		MapTeam.keepWhoTravelsWith(MapTeamReplica, row);
+		MapTeam.keepWhoTravelsWith(MapTeamReplica, row, &CoopClientMapAbout);
 		SelectMapTeamSquad(squads);
 		StrategicGroupId group{};
 		const bool enabled = campaign != nullptr && MapPlotEnabled(runtime, *campaign);
@@ -9647,16 +9652,14 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		StrategicGroupId group{};
 		if (campaign == nullptr || squads == nullptr || !MapPlotEnabled(runtime, *campaign) || FullEngineCoopClientMapRoutesWaiting())
 			return true;
-		// Somebody aboard the helicopter ends Skyrider's.
-		if (EndCoopClientHelicopterWay(MapTeam.actor(row)))
+		// Somebody aboard the helicopter ends Skyrider's. The others' end too when this one
+		// goes nowhere.
+		if (!EndCoopClientHelicopterWay(MapTeam.actor(row)) && MapTeamSquadOf(squads, MapTeam.actor(row), group) &&
+			FullEngineCoopClientMayTravel(group, true) && StartMapPlot(squads, {group}, true))
 		{
-			EndCoopClientMapWays(MapTeam.actor(row), group, *squads);
-			return true;
+			const auto click = MapPlot.rightClick(MapPlot.from());
+			if (click.hadRoute) EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2]);
 		}
-		if (!MapTeamSquadOf(squads, MapTeam.actor(row), group) || !FullEngineCoopClientMayTravel(group, true) ||
-			!StartMapPlot(squads, {group}, true)) return true;
-		const auto click = MapPlot.rightClick(MapPlot.from());
-		if (click.hadRoute) EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2]);
 		EndCoopClientMapWays(MapTeam.actor(row), group, *squads);
 		return true;
 	}
@@ -9690,7 +9693,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);
 		else MapTeam.rightClickName(MapTeamReplica, row, false);
 	}
-	else MapTeam.chooseSquadOf(MapTeamReplica, row, &CoopClientMapMine);
+	else MapTeam.chooseSquadOf(MapTeamReplica, row, &CoopClientMapAbout);
 	SelectMapTeamSquad(squads);
 	return true;
 }
@@ -9807,7 +9810,7 @@ bool HandleMapTeamKey(const FullEngineCoopClientRuntime& runtime, const InputAto
 			RequestMapContract(runtime);
 			break;
 		case Does::Squad:
-			if (MapTeamKnown && MapTeam.chooseSquad(MapTeamReplica, static_cast<std::int8_t>(key.which), &CoopClientMapMine,
+			if (MapTeamKnown && MapTeam.chooseSquad(MapTeamReplica, static_cast<std::int8_t>(key.which), &CoopClientMapAbout,
 				MapPlot.plotting() || CoopClientHelicopterPlotting())) SelectMapTeamSquad(groups);
 			break;
 		case Does::Up:

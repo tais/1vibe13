@@ -520,6 +520,17 @@ const CoopMapCharacter* CoopClientMapCharacterOf(TacticalEntityId merc) noexcept
 
 bool CoopClientMapMine(TacticalEntityId merc) noexcept
 {
-	const CoopMapCharacter* const row = More(Map(), merc);
-	return row && row->mine;
+	return CoopClientMapAbout(merc).mine;
+}
+
+FullEngineCoopClientMapTeam::About CoopClientMapAbout(TacticalEntityId merc) noexcept
+{
+	FullEngineCoopClientMapTeam::About about;
+	if (const CoopMapCharacter* const row = More(Map(), merc))
+	{
+		about.mine = row->mine;
+		about.vehicle = row->vehicle;
+		about.trainingStat = row->trainingStat;
+	}
+	return about;
 }

@@ -362,6 +362,61 @@ void MapAssignSquads()
 		"a gray On Duty opens nothing");
 }
 
+// Several selected mercs in several sectors: one question about all of the fees.
+void MapAssignMilitiaSeveral()
+{
+	using Assign = FullEngineCoopClientMapAssign;
+	using Box = Assign::Box;
+	using Message = Assign::Message;
+	using List = FullEngineCoopClientMapTeam;
+	namespace Menu = CoopCampaignAssignMenu;
+	CoopCampaignTeam team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 6;
+	List::Names names{};
+	for (std::size_t index = 0; index < team.memberCount; ++index)
+	{
+		auto& member = team.members[index];
+		member.actor = {static_cast<std::uint16_t>(index + 1), 1};
+		member.life = member.lifeMax = 80; member.y = 1; member.x = static_cast<std::uint8_t>(9 + index / 2);
+		member.assignMenu = Menu::OnDuty | Menu::TrainMilitiaBasic | Menu::TrainMilitia;
+		member.militiaFee = 750;
+		names[index][0] = static_cast<wchar_t>(L'A' + index);
+	}
+	// Two of them in each of the sectors 9 and 10; in 11 one who cannot and one on the move.
+	team.members[4].assignMenu = Menu::OnDuty | Menu::TrainMilitiaBasic;
+	team.members[4].militiaRefusal = CoopCampaignMilitiaRefusal::Trainers;
+	team.members[5].betweenSectors = true;
+	constexpr List::Mine mine = [](TacticalEntityId) noexcept { return true; };
+	List list;
+	list.show(22);
+	list.synchronize(&team, names, true);
+	auto& merc = team.members[0];
+	Assign menu;
+	const auto train = [&](std::int32_t balance) {
+		(void)menu.openFor(merc); (void)menu.follow(&team, &list);
+		(void)menu.release(Box::Main, Assign::Militia, false, merc); (void)menu.follow(&team, &list);
+		return menu.release(Box::Militia, Assign::MilitiaTrain, false, merc, true, balance);
+	};
+	CHECK(!train(5000).send() && menu.messageSectors() == 1 && menu.messageFee() == 750, "one alone: their own sector");
+	list.choose(0);
+	list.chooseTo(5, mine);
+	CHECK(!train(5000).send() && menu.question() && menu.messageSectors() == 2 && menu.messageFee() == 1500,
+		"several: each unpaid sector once, without who cannot train");
+	CHECK(menu.follow(&team, &list) == &merc && menu.question(), "the question stands");
+	const auto agreed = menu.answer(true);
+	CHECK(agreed.kind == Assign::Kind::TrainMilitia && agreed.stat == 1 && agreed.merc == merc.actor, "one yes");
+	CHECK(!train(1499).send() && menu.message() == Message::MilitiaCantAfford && menu.messageFee() == 1500, "money for one sector is not enough");
+	merc.militiaFee = team.members[1].militiaFee = 0;
+	CHECK(!train(5000).send() && menu.question() && menu.messageSectors() == 1 && menu.messageFee() == 750,
+		"the clicked merc's sector is paid, another's is not: that one is asked for");
+	list.chooseAlone();
+	CHECK(menu.follow(&team, &list) == nullptr && !menu.answer(true).send(), "another selection ends the question");
+	CHECK(train(5000).send(), "alone in a paid sector there is nothing to ask");
+	merc.militiaFee = team.members[2].militiaFee = 0x7FFFFFFF;
+	list.chooseTo(5, mine);
+	CHECK(Assign::FeesOf(team, &list, merc).total == 0x7FFFFFFF, "no sum is too large");
+}
+
 void MapAssignMilitia()
 {
 	using Assign = FullEngineCoopClientMapAssign;
@@ -2098,6 +2153,7 @@ void MapTeamSeveral()
 	team.members[5].assignment = 2; team.members[5].x = 10;
 	constexpr std::uint16_t Theirs = 7;
 	constexpr List::Mine mine = [](TacticalEntityId merc) noexcept { return merc.slot != Theirs; };
+	constexpr List::Ask ask = [](TacticalEntityId merc) noexcept { return List::About{merc.slot != Theirs, 0, 0}; };
 	List list;
 	list.show(22);
 	list.synchronize(&team, names, true);
@@ -2125,22 +2181,35 @@ void MapTeamSeveral()
 	CHECK(chosen() == 6 && list.selectedRow() == 5, "a click on anybody else is a new selection");
 	list.choose(0);
 	CHECK(chosen() == 1, "a click on a name always is");
-	list.chooseSquadOf(team, 3, mine);
+	list.chooseSquadOf(team, 3, ask);
 	CHECK(chosen() == 45 && list.selectedRow() == 3, "the right button on an assignment takes the squad");
-	list.chooseSquadOf(team, 0, mine);
+	list.chooseSquadOf(team, 0, ask);
 	CHECK(chosen() == 123, "without the other player's merc in it");
-	list.toggleAlike(team, 4, mine);
+	list.toggleAlike(team, 4, ask);
 	CHECK(chosen() == 12345, "with Ctrl or Shift the same squad joins the selected");
-	list.toggleAlike(team, 0, mine);
+	list.toggleAlike(team, 0, ask);
 	CHECK(chosen() == 45, "or leaves them");
-	CHECK(list.chooseSquad(team, 2, mine, false) && chosen() == 6 && list.selectedSector().x == 10, "a squad's number shows where it is");
-	CHECK(!list.chooseSquad(team, 9, mine, false) && chosen() == 6, "an empty squad's changes nothing");
+	CHECK(list.chooseSquad(team, 2, ask, false) && chosen() == 6 && list.selectedSector().x == 10, "a squad's number shows where it is");
+	CHECK(!list.chooseSquad(team, 9, ask, false) && chosen() == 6, "an empty squad's changes nothing");
 	list.choose(0);
 	list.chooseTo(5, mine);
-	list.keepWhoTravelsWith(team, 0);
+	list.keepWhoTravelsWith(team, 0, ask);
 	CHECK(chosen() == 12345, "whoever is elsewhere cannot come along");
 	list.chooseAlone();
 	CHECK(chosen() == 1 && list.selectedRow() == 0, "Esc leaves the panel's merc");
+	// The other player's panel may show, but orders for several never name their merc.
+	list.choose(6);
+	list.toggle(1, mine);
+	CHECK(chosen() == 2 && list.selectedRow() == 6, "Ctrl from the other player's merc");
+	list.choose(6);
+	list.chooseTo(4, mine);
+	CHECK(chosen() == 56 && list.selectedRow() == 6, "Shift from the other player's merc");
+	list.chooseSquadOf(team, 6, ask);
+	CHECK(chosen() == 123 && list.selectedRow() == 6, "the right button on the other player's merc takes this player's of the squad");
+	list.choose(6);
+	list.toggleAlike(team, 0, ask);
+	CHECK(chosen() == 123, "and so with Ctrl or Shift");
+	list.choose(0);
 	list.chooseTo(2, mine);
 	list.sortBy(5, false, &team, names);
 	CHECK(list.several() && list.chosen({1, 1}) && list.chosen({2, 1}) && list.chosen({3, 1}), "another order of the list keeps them");
@@ -2173,6 +2242,83 @@ void MapTeamSeveral()
 	team.members[0].salary = {{0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF}};
 	list.toggle(static_cast<std::size_t>(first == 0 ? 1 : first - 1), mine);
 	CHECK(menu.together(team, list, clicked)->salary[0] == 0x7FFFFFFF, "no sum is too large");
+}
+
+// Cars and lessons in the selection: with a car go who rides in it, with a teacher who
+// teaches the same.
+void MapTeamCars()
+{
+	using List = FullEngineCoopClientMapTeam;
+	List::Team team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 12;
+	List::Names names{};
+	for (std::size_t index = 0; index < team.memberCount; ++index)
+	{
+		auto& member = team.members[index];
+		member.actor = {static_cast<std::uint16_t>(index + 1), 1};
+		member.x = 9; member.y = 1; member.life = member.lifeMax = 80;
+		names[index][0] = static_cast<wchar_t>(L'A' + index);
+	}
+	// 1 on foot; 4 a car of the second squad with 2, 3 and the other player's 7 in it; 5 in
+	// another car; 6 in one whose number nobody told; 8 to 11 give lessons or have them;
+	// 12 on foot in the car's squad, elsewhere.
+	const auto rides = [&](std::size_t slot, std::uint8_t car) {
+		team.members[slot - 1].assignment = List::Vehicle;
+		team.members[slot - 1].vehicle = car;
+	};
+	rides(2, 4); rides(3, 4); rides(7, 4); rides(5, 5); rides(6, 0);
+	team.members[3].vehicleActor = true;
+	team.members[3].assignment = team.members[11].assignment = 1;
+	team.members[7].assignment = team.members[9].assignment = team.members[10].assignment = List::TrainTeammate;
+	team.members[8].assignment = List::TrainByOther;
+	team.members[11].x = 10;
+	constexpr List::Mine mine = [](TacticalEntityId merc) noexcept { return merc.slot != 7; };
+	constexpr List::Ask ask = [](TacticalEntityId merc) noexcept {
+		return List::About{merc.slot != 7, static_cast<std::uint8_t>(merc.slot == 4 ? 4 : 0),
+			static_cast<std::uint8_t>(merc.slot == 11 ? 3 : merc.slot >= 8 && merc.slot <= 10 ? 2 : 0)};
+	};
+	List list;
+	list.show(22);
+	list.synchronize(&team, names, true);
+	const auto row = [&](std::uint16_t slot) {
+		std::size_t at = 0;
+		while (at < list.count() && list.actor(at).slot != slot) ++at;
+		return at;
+	};
+	const auto chosen = [&] {
+		unsigned long long value = 0;
+		for (std::uint16_t slot = 1; slot <= 12; ++slot) if (list.chosen({slot, 1})) value = value * 100 + slot;
+		return value;
+	};
+	list.chooseSquadOf(team, row(4), ask);
+	CHECK(chosen() == 2030412, "the right button on a car takes who rides in it, and its squad");
+	list.chooseSquadOf(team, row(3), ask);
+	CHECK(list.chosen({2, 1}) && list.chosen({3, 1}) && list.chosen({4, 1}) && !list.chosen({5, 1}) && !list.chosen({7, 1}),
+		"and on a rider the car with the others");
+	list.chooseSquadOf(team, row(6), ask);
+	CHECK(chosen() == 6, "a car nobody told the number of is like no other");
+	list.chooseSquadOf(team, row(8), ask);
+	CHECK(chosen() == 8, "lessons are no squad");
+	list.choose(static_cast<std::int32_t>(row(1)));
+	list.toggleAlike(team, row(4), ask);
+	CHECK(chosen() == 1020304, "with Ctrl or Shift a car joins with who rides in it");
+	list.toggleAlike(team, row(2), ask);
+	CHECK(!list.chosen({2, 1}) && !list.chosen({3, 1}) && list.chosen({1, 1}), "and a rider leaves with the other riders");
+	list.choose(static_cast<std::int32_t>(row(1)));
+	list.toggleAlike(team, row(8), ask);
+	CHECK(chosen() == 10810, "of the teachers those of the same stat");
+	CHECK(list.chooseSquad(team, 1, ask, false) && chosen() == 2030412, "a squad's number takes who rides in its car too");
+
+	const auto everybody = [&](std::uint16_t clicked) {
+		list.choose(static_cast<std::int32_t>(row(1)));
+		list.chooseTo(row(12), mine);
+		CHECK(list.chosenCount() == 11, "everybody of this player's");
+		list.keepWhoTravelsWith(team, row(clicked), ask);
+		return chosen();
+	};
+	CHECK(everybody(1) == 1, "nobody on foot travels with a car, a teacher or somebody elsewhere");
+	CHECK(everybody(2) == 20304 && everybody(4) == 20304, "a car travels with who rides in it");
+	CHECK(everybody(5) == 5 && everybody(6) == 6, "and never with another car");
 }
 
 // Stock's map time controls over the replicated clock (S3).
@@ -2853,4 +2999,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); MapTeamSeveral(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); MapTeamSeveral(); MapTeamCars(); MapAssignMilitiaSeveral(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }

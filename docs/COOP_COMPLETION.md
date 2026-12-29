@@ -14308,62 +14308,6 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
 
-## UI parity: stock's own team panel, merc panel and turn bar on the client (2026-12-25)
-
-What lies under the world on a client's screen is now stock itself: `RenderTEAMPanel`, `RenderSMPanel` with the whole
-inventory, the faces, tooltips and buttons, and `HandleTopMessages` for the bar that says whose turn it is. The plain
-panel, the turn banner with its button, the two black strips over the battle and the yellow line for a secured sector are
-gone from the screen.
-
-**Records.** Stock draws from soldiers, so the client's soldiers now hold what stock looks for. Three chapters of the
-shared book carry it: how the campaign is played (`CoopCampaignRules`: inventory, attachments, squad size, traits and what
-else decides how something is drawn), a sheet for each merc of the team (`CoopMercSheet`) and every item in every slot
-with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc the sheet is the short one: what stock
-shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
-all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
-soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
-campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
-the next battle on the screen takes the same pages in again and lays the panels out anew.
-
-**The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
-frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
-nothing else, and the regions under faces, hands and slots do nothing at all. What the host hears becomes the order the
-client already gives for the key (`CoopClientPanelOrders`): the end of the turn, the map, the stances, climbing, stealth,
-the fire mode, looking, the hand and the talk cursor, the next merc, the next squad, the view of the roofs. No single
-player code path changed: without a host each gate is one test that fails.
-
-**Differences from single player, on purpose.** An item that hangs on the cursor is still the merc's until it is put
-somewhere, so the panel is drawn with that slot empty while the soldier keeps the item. Swapping both hands by a
-right-click costs what the server asks for a swap. The panel of a merc stays open while the player gives orders beside it;
-with an item on the cursor it takes every click, as before.
-
-The panel made by hand is gone: its roster, its portraits, its turn banner with the button, and the switch back to it.
-When a picture of stock's panels is missing nothing stands in for them; the client says so in the terminal and plays on
-with the keys.
-
-While the others have the turn, the bar at the top says how far they are, as in single player: the server tells how many
-of them are on its list and how many have begun (`CoopTurnProgress.h`), and stock lets its bar creep there.
-
-**Who rides.** A merc in a vehicle stands in the vehicle's squad, right after it and by the seats, as stock's
-`AddPassangersToTeamPanel` puts them. The driver has stock's wheel instead of the first hand, with the bars, the points and
-the tooltip of the vehicle; both have the way out in the place of the second hand, and the name of the seat in the tooltip
-of the face. For that the sheet says which vehicle, which seat and what kind of vehicle; the list of the vehicles itself
-stays with the server. `SeatedRiders` puts stock's marks on the soldiers only while stock draws.
-
-**What is new glows.** An item the merc did not have a moment ago glows in its pocket (stock's `SetNewItem`). What only went
-to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
-world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
-
-Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
-buttons, and the stealing the hand cursor does in single player.
-
-Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
-again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
-(stock's real drawing on three screens over pictures made by the test: places, colours, tooltips, buttons, and that no
-soldier, item or command changed); `architecture_boundaries` keeps the gate in every callback. For the installed game,
-`tests/full_engine_coop_installed_stock_panels.py` puts the client's two panels beside single player's for the same save;
-it has not been run yet.
-
 ## Stock's own laptop
 
 The Laptop button (and stock's L) opens stock's laptop on a client: the same pages, pictures, sounds, mouse and keys, run by
@@ -14448,6 +14392,62 @@ nobody there, theft, a lost plane, the enemy's airport, abroad, the pages, an an
 of the stamp, an order beside a won sector). Not seen on the installed game yet:
 `full_engine_coop_installed_laptop.py --shop` opens the shop, sends a parcel, presses everything on all eight pages, and
 orders through the form with the mouse, to a place abroad.
+
+## UI parity: stock's own team panel, merc panel and turn bar on the client (2026-12-25)
+
+What lies under the world on a client's screen is now stock itself: `RenderTEAMPanel`, `RenderSMPanel` with the whole
+inventory, the faces, tooltips and buttons, and `HandleTopMessages` for the bar that says whose turn it is. The plain
+panel, the turn banner with its button, the two black strips over the battle and the yellow line for a secured sector are
+gone from the screen.
+
+**Records.** Stock draws from soldiers, so the client's soldiers now hold what stock looks for. Three chapters of the
+shared book carry it: how the campaign is played (`CoopCampaignRules`: inventory, attachments, squad size, traits and what
+else decides how something is drawn), a sheet for each merc of the team (`CoopMercSheet`) and every item in every slot
+with its attachments, contents and load (`CoopItemRecord`). The sheets are complete, for the map's panel shows every merc of
+the team; of a teammate's merc only the face's gear and the hands are sent. Only a page that changed is sent. `CoopClientMercRecords` puts
+all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
+soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
+campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
+the next battle on the screen takes the same pages in again and lays the panels out anew.
+
+**The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
+frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
+nothing else, and the regions under faces, hands and slots do nothing at all. What the host hears becomes the order the
+client already gives for the key (`CoopClientPanelOrders`): the end of the turn, the map, the stances, climbing, stealth,
+the fire mode, looking, the hand and the talk cursor, the next merc, the next squad, the view of the roofs. No single
+player code path changed: without a host each gate is one test that fails.
+
+**Differences from single player, on purpose.** An item that hangs on the cursor is still the merc's until it is put
+somewhere, so the panel is drawn with that slot empty while the soldier keeps the item. Swapping both hands by a
+right-click costs what the server asks for a swap. The panel of a merc stays open while the player gives orders beside it;
+with an item on the cursor it takes every click, as before.
+
+The panel made by hand is gone: its roster, its portraits, its turn banner with the button, and the switch back to it.
+When a picture of stock's panels is missing nothing stands in for them; the client says so in the terminal and plays on
+with the keys.
+
+While the others have the turn, the bar at the top says how far they are, as in single player: the server tells how many
+of them are on its list and how many have begun (`CoopTurnProgress.h`), and stock lets its bar creep there.
+
+**Who rides.** A merc in a vehicle stands in the vehicle's squad, right after it and by the seats, as stock's
+`AddPassangersToTeamPanel` puts them. The driver has stock's wheel instead of the first hand, with the bars, the points and
+the tooltip of the vehicle; both have the way out in the place of the second hand, and the name of the seat in the tooltip
+of the face. For that the sheet says which vehicle, which seat and what kind of vehicle; the list of the vehicles itself
+stays with the server. `SeatedRiders` puts stock's marks on the soldiers only while stock draws.
+
+**What is new glows.** An item the merc did not have a moment ago glows in its pocket (stock's `SetNewItem`). What only went
+to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
+world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
+
+Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
+buttons, and the stealing the hand cursor does in single player.
+
+Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
+again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
+(stock's real drawing on three screens over pictures made by the test: places, colours, tooltips, buttons, and that no
+soldier, item or command changed); `architecture_boundaries` keeps the gate in every callback. For the installed game,
+`tests/full_engine_coop_installed_stock_panels.py` puts the client's two panels beside single player's for the same save;
+it has not been run yet.
 
 ## Leaving a sector as stock does, and the map as one player's view
 
@@ -15324,7 +15324,10 @@ row, a right click with Shift everybody alike, and 1 to 0 the squads (Shift: 11 
 place in a vehicle or a contract then goes to the server as one order (`Multiplayer/CoopMapCharacter.h`, order
 `CoopMapGroupOrder`). The server asks stock's rules for each merc: whoever can, does it, and one box says who could not, as
 stock's multi-select does. Only one's own mercs can be among several. A contract asks for the sum first; Dismiss, the
-insurance and the gear are for one merc. Stock has no selecting by dragging, so co-op has none.
+insurance and the gear are for one merc. Militia training asks once for the fees of every unpaid sector the selected can train
+in, with stock's words, and the server pays each of those sectors once. With a car go who rides in it, and of teachers and
+pupils those with the same stat. When the campaign's options say so, pupils sleep and wake with the teacher who was clicked.
+Stock has no selecting by dragging, so co-op has none.
 
 **Below the ground.** Insert and Delete, or the four places beside the filter buttons, show the levels: stock's picture of
 the level, black where nobody has been, the squads there, the items with the Items filter on, and the sector box with the
@@ -15382,9 +15385,8 @@ expenses are empty here; the part "leftovers" of the full-UI plan sends them.
 **Different from stock.**
 
 - Only one's own mercs can be selected together and ordered. The other player's are shown.
-- A right click on the destination of one of several does not end Skyrider's way when only another of them sits in the
-  helicopter; a click on that one does.
-- Somebody who trains and somebody who learns are "alike" for Shift and a right click even when their stats differ.
+- When a vehicle has no place for one of the others selected, the box for several says so, not stock's own words about the
+  vehicle.
 - The points of work over the face of a doctor, mechanic or pupil are worked out with the client's own `Ja2_Options.ini`.
 
 Tests: `coop_map_character` (the page, the order, the keys, the notes), `native_coop_map_character_orders` (the server's
@@ -15392,8 +15394,8 @@ answer for each merc of a group), `native_coop_map_character_640`, `_1024` and `
 draws them from the server's pages, and no dot differs: healthy, wounded, asleep, on the road, on the way from the airport,
 dead, repairing, the robot, a car, a passenger, a trainee, a captive; all once more over a loaded sector, whose own soldier
 keeps their place, life and gun; then the three levels below the ground the same way),
-`coop_client_map_knowledge` and `native_campaign_knowledge` (the pages of the levels and of the other maps), and `MapTeamSeveral`
-and `MapFilters` in `full_engine_coop_client_campaign_action_input`. Not seen on the installed game yet.
+`coop_client_map_knowledge` and `native_campaign_knowledge` (the pages of the levels and of the other maps), and `MapTeamSeveral`,
+`MapTeamCars`, `MapAssignMilitiaSeveral` and `MapFilters` in `full_engine_coop_client_campaign_action_input`. Not seen on the installed game yet.
 
 ## Vehicles and Skyrider
 

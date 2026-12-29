@@ -119,7 +119,7 @@ CoopBookAnswer DedicatedCoopMapMercRefusal(const CoopBookView& view, DedicatedCo
 }
 
 DedicatedCoopAssignmentCode AssignDedicatedCoopMapMerc(const CoopBookView& view, const TacticalEntityId& identity, std::uint8_t kind,
-	std::uint8_t parameter, CoopBookAnswer& refusal)
+	std::uint8_t parameter, CoopBookAnswer& refusal, bool clicked)
 {
 	using Code = DedicatedCoopAssignmentCode;
 	using Kind = DedicatedCoopAssignmentKind;
@@ -131,7 +131,7 @@ DedicatedCoopAssignmentCode AssignDedicatedCoopMapMerc(const CoopBookView& view,
 	// Nor while everybody is on the way out.
 	if (there && DedicatedCoopSectorExitBusy()) return Code::WorldLoaded;
 	const bool here = there && merc->roster().inSector();
-	const Code code = ApplyDedicatedCoopAssignment(identity, kind, parameter, here);
+	const Code code = ApplyDedicatedCoopAssignment(identity, kind, parameter, here, clicked);
 	const auto work = static_cast<Kind>(kind);
 	// Stock lays a sleeper down and wakes them itself; whoever is no longer on the
 	// team keeps the pose they had.

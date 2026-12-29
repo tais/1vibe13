@@ -33,8 +33,9 @@ CoopSession::CoopBookAnswer DedicatedCoopMapMercRefusal(const CoopSession::CoopB
 
 // A merc's plain work and their sleep, as the map gives them with and without a loaded
 // sector. When the sector is what stands in the way, `refusal` has the words for it.
+// `clicked` is ApplyDedicatedCoopAssignment's.
 DedicatedCoopAssignmentCode AssignDedicatedCoopMapMerc(const CoopSession::CoopBookView& view, const TacticalEntityId& identity,
-	std::uint8_t kind, std::uint8_t parameter, CoopSession::CoopBookAnswer& refusal);
+	std::uint8_t kind, std::uint8_t parameter, CoopSession::CoopBookAnswer& refusal, bool clicked = true);
 
 // The campaign's own orders about one merc (assignment and sleep, contract, dismissal)
 // while a sector is loaded.

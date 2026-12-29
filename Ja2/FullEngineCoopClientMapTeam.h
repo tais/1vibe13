@@ -42,8 +42,8 @@ public:
 	using Names = std::array<Name, CoopSession::MaximumCoopCampaignTeamMembers>;
 	static constexpr std::size_t Capacity = CoopSession::MaximumCoopCampaignTeamMembers;
 	// Stock's assignment values (Strategic/Assignments.h); the panel checks them against the enum.
-	static constexpr std::int8_t OnDuty = 40, Vehicle = 43, InTransit = 44, Dead = 57, Pow = 59, Concealed = 76,
-		GatherIntel = 77, MiniEvent = 83, RebelCommand = 84;
+	static constexpr std::int8_t OnDuty = 40, Vehicle = 43, InTransit = 44, TrainTeammate = 50, TrainByOther = 51, Dead = 57,
+		Pow = 59, Concealed = 76, GatherIntel = 77, MiniEvent = 83, RebelCommand = 84;
 	// The sort buttons left to right (gMapSortButtons), and the name button with Alt (by soldier id).
 	enum class Sort : std::uint8_t { Name, Assignment, Sleep, Location, Destination, Departure, Id };
 	static constexpr std::uint8_t SortButtons = 6;
@@ -186,6 +186,14 @@ public:
 
 	// Whether this player may give the merc an order together with others.
 	using Mine = bool (*)(TacticalEntityId merc) noexcept;
+	// The same, and what the list's record does not say of a merc: which car this one is
+	// (as Member::vehicle numbers it, 0 none), and what they teach or learn.
+	struct About
+	{
+		bool mine = false;
+		std::uint8_t vehicle = 0, trainingStat = 0;
+	};
+	using Ask = About (*)(TacticalEntityId merc) noexcept;
 	bool chosen(TacticalEntityId merc) const noexcept
 	{
 		for (std::size_t at = 0; at < chosenCount_; ++at)
@@ -216,6 +224,7 @@ public:
 		if (row >= count_) return;
 		if (chosen(order_[row])) drop(order_[row]);
 		else if (mine(order_[row])) add(order_[row]);
+		if (several()) keepOwn(mine);
 	}
 	// Shift (BuildSelectedListFromAToB): from the selected merc to this one.
 	void chooseTo(std::size_t row, Mine mine) noexcept
@@ -227,6 +236,7 @@ public:
 		const std::size_t end = from < 0 ? row : (std::max)(static_cast<std::size_t>(from), row);
 		for (std::size_t at = start; at <= end; ++at)
 			if (mine(order_[at])) add(order_[at]);
+		if (several()) keepOwn(mine);
 	}
 	// ResetSelectedListForMapScreen: only the merc whose panel shows.
 	void chooseAlone() noexcept
@@ -234,48 +244,72 @@ public:
 		chosenCount_ = 0;
 		if (selected_.valid()) add(selected_);
 	}
-	// The right button on an assignment (TeamListAssignmentRegionBtnCallBack): the merc and
-	// everybody of the same squad or vehicle.
-	void chooseSquadOf(const Team& team, std::size_t row, Mine mine) noexcept
+	// The right button on an assignment (TeamListAssignmentRegionBtnCallBack): the merc and,
+	// down the list, whoever is of the squad or vehicle of somebody selected by then
+	// (AnyMercInSameSquadOrVehicleIsSelected). A car belongs to who rides in it.
+	void chooseSquadOf(const Team& team, std::size_t row, Ask ask) noexcept
 	{
 		const Member* const clicked = member(team, row);
 		if (clicked == nullptr) return;
 		choose(static_cast<std::int32_t>(row));
 		for (std::size_t at = 0; at < count_; ++at)
-			if (const Member* const other = member(team, at))
-				if (other != clicked && other->assignment == clicked->assignment && mine(other->actor) &&
-					(clicked->assignment < OnDuty || (clicked->assignment == Vehicle && other->vehicle == clicked->vehicle)))
+		{
+			const Member* const other = member(team, at);
+			if (other == nullptr || chosen(other->actor) || (other->assignment >= OnDuty && other->assignment != Vehicle) ||
+				!ask(other->actor).mine) continue;
+			for (std::size_t with = 0; with < count_; ++with)
+				if (const Member* const taken = member(team, with); taken && chosen(taken->actor) && GoTogether(*other, *taken, ask))
+				{
 					add(other->actor);
+					break;
+				}
+		}
+		if (several()) keepOwn(ask);
 	}
 	// The same with Ctrl or Shift (HandleCtrlOrShiftInTeamPanel): everybody who does the same
-	// in the same place joins the selected, or leaves them.
-	void toggleAlike(const Team& team, std::size_t row, Mine mine) noexcept
+	// in the same place joins the selected, or leaves them: with a car who rides in it, and
+	// of those who teach or learn the ones with the same stat.
+	void toggleAlike(const Team& team, std::size_t row, Ask ask) noexcept
 	{
 		const Member* const clicked = member(team, row);
 		if (clicked == nullptr) return;
 		const bool leave = chosen(clicked->actor);
 		if (leave) drop(clicked->actor);
-		else if (mine(clicked->actor)) add(clicked->actor);
+		else if (ask(clicked->actor).mine) add(clicked->actor);
 		for (std::size_t at = 0; at < count_; ++at)
 		{
 			const Member* const other = member(team, at);
-			if (other == nullptr || other->assignment != clicked->assignment || (!leave && !mine(other->actor))) continue;
-			if (other->assignment == Vehicle ? other->vehicle != clicked->vehicle
-				: other->x != clicked->x || other->y != clicked->y || other->z != clicked->z) continue;
+			if (other == nullptr || other == clicked || (!leave && !ask(other->actor).mine)) continue;
+			if (other->assignment == Vehicle)
+			{
+				if (!SameCar(CarOf(*other, ask), CarOf(*clicked, ask))) continue;
+			}
+			else if (other->assignment != clicked->assignment || other->x != clicked->x || other->y != clicked->y ||
+				other->z != clicked->z || ((other->assignment == TrainTeammate || other->assignment == TrainByOther) &&
+				ask(other->actor).trainingStat != ask(clicked->actor).trainingStat)) continue;
 			if (leave) drop(other->actor);
 			else add(other->actor);
 		}
+		if (several()) keepOwn(ask);
 	}
 	// A squad's number (SelectAllCharactersInSquad): its first merc's panel and sector, and
-	// everybody in it. False, and nothing changes, for an empty squad.
-	bool chooseSquad(const Team& team, std::int8_t squad, Mine mine, bool plotting) noexcept
+	// everybody in it or in its car. False, and nothing changes, for an empty squad.
+	bool chooseSquad(const Team& team, std::int8_t squad, Ask ask, bool plotting) noexcept
 	{
+		const auto in = [&](const Member& other) noexcept {
+			if (other.assignment != Vehicle) return other.assignment == squad;
+			for (std::size_t at = 0; at < count_; ++at)
+				if (const Member* const car = member(team, at); car && car->vehicleActor && car->assignment == squad &&
+					SameCar(CarOf(*car, ask), CarOf(other, ask))) return true;
+			return false;
+		};
 		std::int32_t first = -1;
 		for (std::size_t at = 0; at < count_; ++at)
 		{
 			const Member* const other = member(team, at);
-			if (other == nullptr || other->assignment != squad) continue;
-			if (first < 0 || (!mine(order_[first]) && mine(other->actor))) first = static_cast<std::int32_t>(at);
+			if (other == nullptr || !in(*other)) continue;
+			if (first < 0 || (!ask(order_[static_cast<std::size_t>(first)]).mine && ask(other->actor).mine))
+				first = static_cast<std::int32_t>(at);
 		}
 		if (first < 0) return false;
 		choose(first);
@@ -283,23 +317,26 @@ public:
 			selectSector({leader->x, leader->y, leader->z}, plotting);
 		for (std::size_t at = 0; at < count_; ++at)
 			if (const Member* const other = member(team, at))
-				if (other->assignment == squad && mine(other->actor)) add(other->actor);
+				if (in(*other) && ask(other->actor).mine) add(other->actor);
+		if (several()) keepOwn(ask);
 		return true;
 	}
 	// Who of the selected cannot travel with this merc is no longer selected
 	// (DeselectSelectedListMercsWhoCantMoveWithThisGuy; who must come along the plot adds).
-	void keepWhoTravelsWith(const Team& team, std::size_t row) noexcept
+	void keepWhoTravelsWith(const Team& team, std::size_t row, Ask ask) noexcept
 	{
 		const Member* const clicked = member(team, row);
 		if (clicked == nullptr) return;
+		const int car = CarOf(*clicked, ask);
 		for (std::size_t at = 0; at < count_; ++at)
 		{
 			const Member* const other = member(team, at);
 			if (other == nullptr || other == clicked || !chosen(other->actor)) continue;
-			const bool riding = clicked->vehicle != 0 || other->vehicle != 0 || clicked->vehicleActor || other->vehicleActor;
-			const bool together = riding ? clicked->vehicle != 0 && clicked->vehicle == other->vehicle
-				: other->assignment == clicked->assignment || (other->assignment < OnDuty && !other->betweenSectors &&
-					!clicked->betweenSectors && other->x == clicked->x && other->y == clicked->y && other->z == clicked->z);
+			// A car and people on foot never plot together, nor do two cars.
+			const int others = CarOf(*other, ask);
+			const bool together = car || others ? SameCar(car, others)
+				: other->assignment < OnDuty && other->x == clicked->x && other->y == clicked->y && other->z == clicked->z &&
+					((!other->betweenSectors && !clicked->betweenSectors) || other->assignment == clicked->assignment);
 			if (!together) drop(other->actor);
 		}
 	}
@@ -598,6 +635,31 @@ private:
 	void add(TacticalEntityId merc) noexcept
 	{
 		if (merc.valid() && !chosen(merc) && chosenCount_ < chosen_.size()) chosen_[chosenCount_++] = merc;
+	}
+	// Of several the orders go to this player's own only: whose panel shows need not be one.
+	void keepOwn(Mine mine) noexcept
+	{
+		for (std::size_t at = chosenCount_; at-- > 0;)
+			if (!mine(chosen_[at])) drop(chosen_[at]);
+	}
+	void keepOwn(Ask ask) noexcept
+	{
+		for (std::size_t at = chosenCount_; at-- > 0;)
+			if (!ask(chosen_[at]).mine) drop(chosen_[at]);
+	}
+	// The car a merc rides in or is, 0 none; one whose number nobody told yet is like no other.
+	static constexpr int UnknownCar = 256;
+	static int CarOf(const Member& member, Ask ask) noexcept
+	{
+		if (!member.vehicleActor && member.assignment != Vehicle) return 0;
+		const int car = member.vehicleActor ? ask(member.actor).vehicle : member.vehicle;
+		return car ? car : UnknownCar;
+	}
+	static bool SameCar(int one, int other) noexcept { return one == other && one && one != UnknownCar; }
+	static bool GoTogether(const Member& one, const Member& other, Ask ask) noexcept
+	{
+		return (one.assignment < OnDuty && one.assignment == other.assignment) ||
+			((one.assignment == Vehicle || other.assignment == Vehicle) && SameCar(CarOf(one, ask), CarOf(other, ask)));
 	}
 	void drop(TacticalEntityId merc) noexcept
 	{
