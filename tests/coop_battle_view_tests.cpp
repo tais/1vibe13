@@ -433,13 +433,13 @@ void PointerQuestion()
 	ask.destination = 0x0102a3;
 	CoopTacticalPreviewRequestBytes bytes{};
 	CoopTacticalPreviewRequest read;
-	for (std::uint8_t kind = 1; kind <= 7; ++kind)
+	for (std::uint8_t kind = 1; kind <= 14; ++kind)
 	{
 		ask.aim = kind;
 		CHECK(EncodeCoopTacticalPreviewRequest(ask, bytes) && DecodeCoopTacticalPreviewRequest(bytes.data(), bytes.size(), read) &&
 			SameCoopTacticalPreviewRequest(read, ask) && read.destination == 0x0102a3, "each question about the pointer travels");
 	}
-	for (const std::uint8_t kind : {std::uint8_t(0), std::uint8_t(8)})
+	for (const std::uint8_t kind : {std::uint8_t(0), std::uint8_t(15)})
 	{
 		ask.aim = kind;
 		CHECK(!EncodeCoopTacticalPreviewRequest(ask, bytes), "an unknown question does not");

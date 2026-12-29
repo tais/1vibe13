@@ -178,8 +178,8 @@ void CheckHandActionCursor()
 			gStructureConstruct[0].usCreationItem = shovel;
 			CHECK(cursors(shovel, CURSOR_FORTIFICATION, CURSOR_FORTIFICATION_RED), "sandbags and shovels build");
 		}
-		CHECK(FullEngineCoopClientHandActionKind(xray, WM_NORMAL) == 0 &&
-			FullEngineCoopClientHandActionKind(plain, WM_NORMAL) == 0 &&
+		CHECK(cursors(xray, CURSOR_REMOTE_GRAY, CURSOR_REMOTE_GRAY), "the X-ray device is used under the detonator's cursor");
+		CHECK(FullEngineCoopClientHandActionKind(plain, WM_NORMAL) == 0 &&
 			FullEngineCoopClientHandItemCursor(plain, true, false) == CURSOR_NORMAL &&
 			FullEngineCoopClientHandItemCursor(MAXITEMS, true, false) == CURSOR_NORMAL,
 			"an item stock uses on nothing keeps the arrow");

@@ -125,6 +125,7 @@ int main()
 	input = OverTheMap();
 	input.targetingAttack = true;
 	input.meleeTargeting = true;
+	input.emptyHand = true;
 	input.overPlace = true;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Place, "the empty hand uses the machine under it");
 	input.overPlace = false;
