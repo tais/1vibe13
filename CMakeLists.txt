@@ -659,6 +659,19 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   endforeach()
   add_dependencies(ja2_headless_tests native_coop_stock_panels_tests)
 
+  # Stock's character panel on the map: the server's orders for several mercs, and the same
+  # picture on the client as stock draws of the campaign itself.
+  add_executable(native_coop_map_character_tests tests/native_coop_map_character_tests.cpp)
+  target_compile_definitions(native_coop_map_character_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_map_character_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  foreach(coop_map_character_part orders 640 1024 1280)
+    add_test(NAME native_coop_map_character_${coop_map_character_part}
+      COMMAND native_coop_map_character_tests ${coop_map_character_part})
+    set_tests_properties(native_coop_map_character_${coop_map_character_part} PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+  endforeach()
+  add_dependencies(ja2_headless_tests native_coop_map_character_tests)
+
   # Stock's item box, stack popup, money box and key ring over that panel.
   add_executable(native_coop_item_box_tests tests/native_coop_item_box_tests.cpp)
   target_compile_definitions(native_coop_item_box_tests PRIVATE ${debugFlags})
@@ -670,6 +683,18 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
       ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
   endforeach()
   add_dependencies(ja2_headless_tests native_coop_item_box_tests)
+
+  # Stock's two inventories on the strategic map: a merc's and a sector's.
+  add_executable(native_coop_client_map_inventory_tests tests/native_coop_client_map_inventory_tests.cpp)
+  target_compile_definitions(native_coop_client_map_inventory_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_client_map_inventory_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  foreach(coop_map_inventory_screen 640 1024 1280)
+    add_test(NAME native_coop_client_map_inventory_${coop_map_inventory_screen}
+      COMMAND native_coop_client_map_inventory_tests ${coop_map_inventory_screen})
+    set_tests_properties(native_coop_client_map_inventory_${coop_map_inventory_screen} PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+  endforeach()
+  add_dependencies(ja2_headless_tests native_coop_client_map_inventory_tests)
 
   add_executable(native_campaign_aim_arrival_tests tests/native_campaign_aim_arrival_tests.cpp)
   target_compile_definitions(native_campaign_aim_arrival_tests PRIVATE ${debugFlags})
@@ -950,6 +975,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_map_boxes_dismiss COMMAND native_coop_map_boxes_tests --dismiss)
   set_tests_properties(native_coop_map_boxes native_coop_map_boxes_dismiss PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_map_boxes_tests)
+  add_executable(native_coop_map_inventory_tests tests/native_coop_map_inventory_tests.cpp)
+  target_compile_definitions(native_coop_map_inventory_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_map_inventory_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_map_inventory COMMAND native_coop_map_inventory_tests)
+  set_tests_properties(native_coop_map_inventory PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_coop_map_inventory_tests)
   add_executable(native_load_idle_animation_tests tests/native_load_idle_animation_tests.cpp)
   target_compile_definitions(native_load_idle_animation_tests PRIVATE ${debugFlags})
   target_link_libraries(native_load_idle_animation_tests PRIVATE ${campaign_aim_native_libraries})

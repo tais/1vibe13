@@ -1,5 +1,7 @@
 #include "FullEngineCoopClientMapPanel.h"
 
+#include "CoopClientMapColours.h"
+
 #include "Font Control.h"
 #include "Game Clock.h"
 #include "Interface.h"
@@ -137,16 +139,9 @@ bool ExitRegion(std::size_t exit, FullEngineCoopClientMapPanelRect& rect) noexce
 	return width > 0 && height > 0;
 }
 
-// The buttons of the last frame that stock does not always have.
-bool WeatherButton = false, DiseaseButton = false;
-
-// A filter button's place (InitMapBorderButtonCoordinates). The weather's and
-// the intel's stand in the row that begins at the disease button's, as many as
-// there are (CreateButtonsForMapBorder).
+// A filter button's place (InitMapBorderButtonCoordinates).
 SGPPoint FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
 {
-	constexpr INT32 Step = 43;
-	const INT32 row = UI_MAP.Button.Disease.iX + (DiseaseButton ? Step : 0);
 	switch (filter)
 	{
 		case FullEngineCoopClientMapFilter::Towns: return UI_MAP.Button.Town;
@@ -154,19 +149,22 @@ SGPPoint FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
 		case FullEngineCoopClientMapFilter::Teams: return UI_MAP.Button.Teams;
 		case FullEngineCoopClientMapFilter::Militia: return UI_MAP.Button.Militia;
 		case FullEngineCoopClientMapFilter::Airspace: return UI_MAP.Button.Airspace;
-		case FullEngineCoopClientMapFilter::Weather: return {row, UI_MAP.Button.Weather_Y};
-		case FullEngineCoopClientMapFilter::Intel: return {row + (WeatherButton ? Step : 0), UI_MAP.Button.Intel_Y};
+		// The offered ones of these stand side by side (CreateButtonsForMapBorder).
+		case FullEngineCoopClientMapFilter::Disease:
+		case FullEngineCoopClientMapFilter::Weather:
+		case FullEngineCoopClientMapFilter::Intel:
+			return {UI_MAP.Button.Disease.iX + 43 * CoopClientMapFilterPlace(filter), UI_MAP.Button.Disease.iY};
 		default: return UI_MAP.Button.Inventory;
 	}
 }
 
-// A filter button's picture: an older sheet has none for the weather and intel,
-// and stock then shows the airspace button's.
-UINT16 FilterFrame(HVOBJECT borders, FullEngineCoopClientMapFilter filter, bool on) noexcept
+// A filter button's picture. An older set of pictures has none for the last three, and stock
+// then takes the airspace's.
+UINT16 FilterFrame(HVOBJECT pictures, FullEngineCoopClientMapFilter filter, bool on) noexcept
 {
 	const UINT16 frame = FullEngineCoopClientMapFilters::frame(filter, on);
-	return frame < borders->usNumberOfObjects ? frame
-		: FullEngineCoopClientMapFilters::frame(FullEngineCoopClientMapFilter::Airspace, on);
+	if (!FullEngineCoopClientMapFilters::coloursTheMap(filter) || pictures == nullptr || frame < pictures->usNumberOfObjects) return frame;
+	return FullEngineCoopClientMapFilters::frame(FullEngineCoopClientMapFilter::Airspace, on);
 }
 
 // A filter button's region, as stock's QuickCreateButton defines it (see
@@ -175,8 +173,8 @@ UINT16 FilterFrame(HVOBJECT borders, FullEngineCoopClientMapFilter filter, bool 
 bool FilterRegion(FullEngineCoopClientMapFilter filter, FullEngineCoopClientMapPanelRect& rect) noexcept
 {
 	HVOBJECT object = nullptr;
-	if (filter >= FullEngineCoopClientMapFilter::Count || !GetVideoObject(&object, Borders) || object == nullptr ||
-		object->pETRLEObject == nullptr || (filter == FullEngineCoopClientMapFilter::Weather && !WeatherButton)) return false;
+	if (!CoopClientMapFilterOffered(filter) || !GetVideoObject(&object, Borders) || object == nullptr ||
+		object->pETRLEObject == nullptr) return false;
 	std::int32_t width = 0, height = 0;
 	for (const bool on : {false, true})
 	{
@@ -349,6 +347,7 @@ bool FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit part, Fu
 		case FullEngineCoopClientMapPanelHit::Militia:
 		case FullEngineCoopClientMapPanelHit::Airspace:
 		case FullEngineCoopClientMapPanelHit::Items:
+		case FullEngineCoopClientMapPanelHit::Disease:
 		case FullEngineCoopClientMapPanelHit::Weather:
 		case FullEngineCoopClientMapPanelHit::Intel:
 		{
@@ -501,12 +500,10 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	// disabled one hatched.
 	std::array<UINT16, FullEngineCoopClientMapFilterCount> filterFrames{};
 	std::array<bool, FullEngineCoopClientMapFilterCount> filterHatched{};
-	WeatherButton = view.weatherButton;
-	DiseaseButton = view.diseaseButton;
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
 	{
 		const auto filter = static_cast<FullEngineCoopClientMapFilter>(index);
-		if (filter == FullEngineCoopClientMapFilter::Weather && !WeatherButton) continue;
+		if (!CoopClientMapFilterOffered(filter)) continue;
 		filterFrames[index] = FilterFrame(borders, filter, view.filterOn[index]);
 		BltVideoObject(FRAME_BUFFER, borders, filterFrames[index], FilterOrigin(filter).iX, FilterOrigin(filter).iY,
 			VO_BLT_SRCTRANSPARENCY, nullptr);

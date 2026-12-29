@@ -73,10 +73,11 @@ from full_engine_coop_installed_process_smoke import (
 ROOT = Path(__file__).resolve().parents[1]
 # Stock's filter buttons in FullEngineCoopClientMapFilter's order, and their
 # frames in map_border_buttons.sti (CreateButtonsForMapBorder): off, on.
-FILTERS = ("towns", "mines", "teams", "militia", "airspace", "items", "weather", "intel")
-OFF_FRAMES, ON_FRAMES = (5, 4, 3, 8, 2, 1, 37, 39), (14, 13, 12, 17, 11, 10, 38, 40)
+# The installed options have no disease, so its button is not there: frame 0.
+FILTERS = ("towns", "mines", "teams", "militia", "airspace", "items", "disease", "weather", "intel")
+OFF_FRAMES, ON_FRAMES = (5, 4, 3, 8, 2, 1, 0, 37, 39), (14, 13, 12, 17, 11, 10, 0, 38, 40)
 # None is hatched once the server's map record (M1b, Militia) and its page about
-# the country (Mines, Airspace, Items) are known, and those of the weather and intel.
+# the country (Mines, Airspace, Items; Weather and Intel within seconds) are known.
 HATCHED = [False] * len(FILTERS)
 SQUAD_BOXES = 4
 # Stock's notes when Militia turns on without militia (ToggleShowMilitiaMode):
@@ -131,7 +132,7 @@ def parse_arguments(argv=None):
 
 def frames(states):
     """The frames each filter's state should draw."""
-    return [ON_FRAMES[index] if states[name] else OFF_FRAMES[index] for index, name in enumerate(FILTERS)]
+    return [ON_FRAMES[index] if states.get(name) else OFF_FRAMES[index] for index, name in enumerate(FILTERS)]
 
 
 def shows(states, boxes=None, labels=None):
@@ -141,7 +142,7 @@ def shows(states, boxes=None, labels=None):
         if not value["shown"] or value["panel"]["frames"] <= 0:
             return False
         filters = value["filters"]
-        if any(bool(filters[name]) != bool(states[name]) for name in FILTERS):
+        if any(bool(filters[name]) != bool(states.get(name)) for name in FILTERS):
             return False
         if value["panel"]["filter_frames"] != frames(states) or value["panel"]["filter_hatched"] != HATCHED:
             return False

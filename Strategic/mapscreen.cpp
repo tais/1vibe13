@@ -129,6 +129,7 @@
 
 #include "Ja25 Strategic Ai.h"
 #include "MapScreen Quotes.h"
+#include "MapCharacterHost.h"
 #include "ub_config.h"
 #include "LuaInitNPCs.h"
 
@@ -1100,6 +1101,12 @@ void BeginDeleteAllCallBack( UINT8 bExitValue )
 }
 
 
+MapCharacterPlaces GetMapCharacterPlaces()
+{
+	return { UI_CHARPANEL.Region, UI_CHARPANEL.FacePicture, UI_CHARPANEL.HandItem,
+		UI_CHARPANEL.Button.Up, UI_CHARPANEL.Button.Down, UI_CHARPANEL.Button.Contract };
+}
+
 void InitializeInvPanelCoords()
 {
 	{
@@ -1578,6 +1585,10 @@ BOOLEAN InitializeInvPanelCoordsOld()
 		// For extern use
 		PLAYER_INFO_X = x;
 		PLAYER_INFO_Y = y;
+		UI_CHARINV_REGION_X = UI_CHARINV.Region.x;
+		UI_CHARINV_REGION_Y = UI_CHARINV.Region.y;
+		UI_CHARINV_REGION_W = UI_CHARINV.Region.width;
+		UI_CHARINV_REGION_H = UI_CHARINV.Region.height;
 
 		// item description region
 		MAP_ITEMDESC_START_X = x;
@@ -3079,6 +3090,11 @@ void DrawCharacterInfo(INT16 sCharNumber)
 	{
 		// show ETA
 		uiArrivalTime = GetWorldTotalMin( ) + CalculateTravelTimeOfGroupId( GetSoldierGroupId( pSoldier ) );
+		ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );
+	}
+	else if ( ( uiArrivalTime = MapCharacterHostArrival( *pSoldier ) ) != 0 )
+	{
+		// the same, from whoever knows it
 		ConvertMinTimeToETADayHourMinString( uiArrivalTime, sString, std::size(sString) );
 	}
 	else
@@ -9530,14 +9546,10 @@ void CreateDestroyMapInvButton()
 		else
 			InitializeInvPanelCoordsOld();
 
+		// for a car and the robot too: whoever is selected next needs all of it, and with the old
+		// inventory nobody else makes their places. In the new one BltCharInvPanel lays them out anew.
 		if (bSelectedInfoChar != -1 && gCharactersList[bSelectedInfoChar].fValid)
-		{
-			TacticalActor* pSoldier = GetJa2SoldierRepository().resolve(gCharactersList[bSelectedInfoChar].usSolID);
-			if (!(pSoldier->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT(pSoldier))
-			{
-				InitInvSlotInterface(gMapScreenInvPocketXY, &gSCamoXY, MAPInvMoveCallback, MAPInvClickCallback, MAPInvMoveCamoCallback, MAPInvClickCamoCallback, FALSE);
-			}
-		}
+			InitInvSlotInterface(gMapScreenInvPocketXY, &gSCamoXY, MAPInvMoveCallback, MAPInvClickCallback, MAPInvMoveCamoCallback, MAPInvClickCamoCallback, FALSE);
 
 		MSYS_EnableRegion(&gMPanelRegion);
 		MSYS_EnableRegion(&gMapMercWeightRegion);

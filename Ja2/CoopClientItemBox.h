@@ -74,6 +74,8 @@ struct CoopClientItemBoxHeld
 	// On the map it may come from a sector's pile or from another merc: exactly what is
 	// held, only read during the call. The wish then has no slot for it (NoItemBoxSlot).
 	const CoopSession::CoopItem* item = nullptr;
+	// It is of the very pile the box or the popup is on.
+	bool ofTheBox = false;
 };
 
 struct CoopClientItemBoxWish
@@ -118,6 +120,9 @@ void AttachCoopClientItemBox(const CoopClientItemBoxWords& words) noexcept;
 // False: it did not open, because the item is gone, a picture is missing here, or stock
 // refuses (which a wish then says in words).
 bool OpenCoopClientItemBox(const CoopClientItemBoxThing& thing) noexcept;
+// Stock's popup of a stack on the map, in a pocket or in the sector (`object` counts for
+// nothing). A click in it is a wish to lift that one, or an ordinary click with what is held.
+bool OpenCoopClientItemStack(const CoopClientItemBoxThing& thing) noexcept;
 // Stock's right-click on a pocket in a battle: a stack opens its popup, anything else its
 // box, and a stack too with `box` (Ctrl).
 bool OpenCoopClientItemPocket(TacticalEntityId merc, std::uint8_t slot, bool box) noexcept;

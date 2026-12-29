@@ -114,6 +114,7 @@ struct FullEngineCoopClientCursorInput
 	bool mapPlotting = false;    // the strategic map plots a route; the mouse is over the map
 	bool overPlotEnd = false;    // ... over the destination a second click confirms
 	bool mapLanding = false;     // the landing zone is on the cursor; the mouse is over the map
+	bool heldOnMap = false;      // the held item is one of the map's inventories
 };
 
 inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
@@ -123,6 +124,8 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (!input.ready && input.mapLanding) return Cursor::MapBullseye;
 	// An order of the map without an answer: a click there does nothing either.
 	if (!input.ready && input.waiting) return Cursor::Waiting;
+	// An item of stock's inventories on the map hangs on the cursor wherever it goes.
+	if (!input.ready && input.heldOnMap && input.heldItem != 0) return Cursor::HeldItem;
 	if (!input.ready)
 		return !input.mapPlotting ? Cursor::Normal : input.overPlotEnd ? Cursor::MapConfirm : Cursor::MapFoot;
 	if (input.inventoryOpen && input.heldItem != 0) return Cursor::HeldItem;

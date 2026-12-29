@@ -1,6 +1,7 @@
 #ifndef JA2_DEDICATED_COOP_MAP_ORDERS_H
 #define JA2_DEDICATED_COOP_MAP_ORDERS_H
 
+#include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopContract.h"
 #include "DedicatedCoopTravel.h"
 
@@ -29,6 +30,11 @@ DedicatedCoopMapMerc DedicatedCoopMapMercNow(const CoopSession::CoopBookView& vi
 // MayAssignInDedicatedCoopSector, which also calls somebody back from it in a battle.
 CoopSession::CoopBookAnswer DedicatedCoopMapMercRefusal(const CoopSession::CoopBookView& view, DedicatedCoopMapMerc where,
 	const TacticalActor& merc);
+
+// A merc's plain work and their sleep, as the map gives them with and without a loaded
+// sector. When the sector is what stands in the way, `refusal` has the words for it.
+DedicatedCoopAssignmentCode AssignDedicatedCoopMapMerc(const CoopSession::CoopBookView& view, const TacticalEntityId& identity,
+	std::uint8_t kind, std::uint8_t parameter, CoopSession::CoopBookAnswer& refusal);
 
 // The campaign's own orders about one merc (assignment and sleep, contract, dismissal)
 // while a sector is loaded.

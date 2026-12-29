@@ -19,6 +19,7 @@
 #include <Ja2/FullEngineCoopClientMapBattle.h>
 #include <Ja2/FullEngineCoopClientTextWrap.h>
 #include <Ja2/DedicatedCoopExitGrid.h>
+#include <array>
 #include <cstring>
 #include <cstdio>
 #include <string>
@@ -1855,6 +1856,14 @@ void MapTeam()
 		list.stepped(Step::Last) == 4, "from a middle row: one each way");
 	list.choose(4);
 	CHECK(list.stepped(Step::Next) == 0 && list.stepped(Step::Previous) == 3, "from the last row: Right wraps to the first");
+	static TacticalEntityId hidden{};
+	hidden = list.actor(0);
+	const auto may = +[](TacticalEntityId merc) noexcept { return merc != hidden; };
+	const auto none = +[](TacticalEntityId) noexcept { return false; };
+	CHECK(list.stepped(Step::Next, may) == 1 && list.stepped(Step::First, may) == 1 && list.stepped(Step::Last, may) == 4 &&
+		list.stepped(Step::Next, none) == -1, "whoever may not be shown is passed over");
+	list.choose(1);
+	CHECK(list.stepped(Step::Previous, may) == 4, "also around the end");
 	list.choose(-1);
 	CHECK(list.selectedRow() == -1 && list.stepped(Step::Next) == 0 && list.stepped(Step::Previous) == 4 &&
 		list.stepped(Step::First) == 0 && list.stepped(Step::Last) == 4,
@@ -2074,6 +2083,106 @@ void MapTeam()
 	CHECK(f.input.selected() == (StrategicGroupId{2, 20}), "the keys follow the list's merc's squad");
 }
 
+// Several mercs selected on the map's team list, and the contract menu for them.
+void MapTeamSeveral()
+{
+	using List = FullEngineCoopClientMapTeam;
+	using Contract = FullEngineCoopClientMapContract;
+	List::Team team;
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 7;
+	List::Names names{};
+	for (std::size_t index = 0; index < 7; ++index)
+	{
+		auto& member = team.members[index];
+		member.actor = {static_cast<std::uint16_t>(index + 1), 1};
+		member.assignment = 0;
+		member.x = 9; member.y = 1; member.life = member.lifeMax = 80;
+		member.aimMerc = true;
+		member.salary = {{100, 600, 1100}};
+		names[index][0] = static_cast<wchar_t>(L'A' + index);
+	}
+	// Two more squads, one of them elsewhere, and the teammate's merc in the first.
+	team.members[3].assignment = team.members[4].assignment = 1;
+	team.members[5].assignment = 2; team.members[5].x = 10;
+	constexpr std::uint16_t Theirs = 7;
+	constexpr List::Mine mine = [](TacticalEntityId merc) noexcept { return merc.slot != Theirs; };
+	List list;
+	list.show(22);
+	list.synchronize(&team, names, true);
+	const auto chosen = [&] {
+		unsigned value = 0;
+		for (std::size_t row = 0; row < list.count(); ++row) if (list.chosen(list.actor(row))) value = value * 10 + list.actor(row).slot;
+		return value;
+	};
+	CHECK(chosen() == 1 && !list.several() && list.selectedRow() == 0, "the first merc alone");
+	list.toggle(2, mine);
+	CHECK(chosen() == 13 && list.several() && list.selectedRow() == 0, "Ctrl adds one, and the panel stays");
+	list.toggle(2, mine);
+	CHECK(chosen() == 1, "and takes them away again");
+	list.toggle(6, mine);
+	CHECK(chosen() == 1, "never the other player's merc");
+	list.chooseTo(4, mine);
+	CHECK(chosen() == 12345, "Shift takes everybody from the panel's merc on");
+	std::array<TacticalEntityId, 3> others{};
+	CHECK(list.othersThan({2, 1}, others.data(), others.size()) == 3 && others[0].slot == 1 && others[1].slot == 3 && others[2].slot == 4,
+		"an order for one goes to the others too, no more than fit");
+	CHECK(list.othersThan({6, 1}, others.data(), others.size()) == 0, "but not an order for somebody else");
+	list.chooseAmong(1);
+	CHECK(chosen() == 12345 && list.selectedRow() == 1, "a click on one of them shows that one and keeps the others");
+	list.chooseAmong(5);
+	CHECK(chosen() == 6 && list.selectedRow() == 5, "a click on anybody else is a new selection");
+	list.choose(0);
+	CHECK(chosen() == 1, "a click on a name always is");
+	list.chooseSquadOf(team, 3, mine);
+	CHECK(chosen() == 45 && list.selectedRow() == 3, "the right button on an assignment takes the squad");
+	list.chooseSquadOf(team, 0, mine);
+	CHECK(chosen() == 123, "without the other player's merc in it");
+	list.toggleAlike(team, 4, mine);
+	CHECK(chosen() == 12345, "with Ctrl or Shift the same squad joins the selected");
+	list.toggleAlike(team, 0, mine);
+	CHECK(chosen() == 45, "or leaves them");
+	CHECK(list.chooseSquad(team, 2, mine, false) && chosen() == 6 && list.selectedSector().x == 10, "a squad's number shows where it is");
+	CHECK(!list.chooseSquad(team, 9, mine, false) && chosen() == 6, "an empty squad's changes nothing");
+	list.choose(0);
+	list.chooseTo(5, mine);
+	list.keepWhoTravelsWith(team, 0);
+	CHECK(chosen() == 12345, "whoever is elsewhere cannot come along");
+	list.chooseAlone();
+	CHECK(chosen() == 1 && list.selectedRow() == 0, "Esc leaves the panel's merc");
+	list.chooseTo(2, mine);
+	list.sortBy(5, false, &team, names);
+	CHECK(list.several() && list.chosen({1, 1}) && list.chosen({2, 1}) && list.chosen({3, 1}), "another order of the list keeps them");
+	list.sortBy(0, false, &team, names);
+	team.memberCount = 2;
+	list.synchronize(&team, names, false);
+	CHECK(list.chosenCount() == 2 && !list.chosen({3, 1}), "whoever left the team is not selected any more");
+	team.memberCount = 7;
+	list.synchronize(&team, names, false);
+
+	// The menu for several: the sums, one of A.I.M. is enough, and nobody is dismissed.
+	std::int32_t first = 0;
+	while (first < 6 && list.actor(static_cast<std::size_t>(first)).slot != 1) ++first;
+	list.choose(first);
+	list.toggle(static_cast<std::size_t>(first == 0 ? 1 : first - 1), mine);
+	CHECK(list.several(), "two selected");
+	team.members[1].aimMerc = false;
+	const auto& clicked = team.members[0];
+	Contract menu;
+	CHECK(menu.openFor(clicked, 10, 10) && menu.together(team, list, clicked)->salary[1] == 1200 && menu.several(), "a week costs both");
+	const CoopCampaignTeamMember* const sum = menu.together(team, list, clicked);
+	CHECK(!menu.shaded(*sum, Contract::Week, true, 1200) && menu.shaded(*sum, Contract::Week, true, 1199) &&
+		menu.shaded(*sum, Contract::Dismiss, true, 100000) && !menu.shaded(*sum, Contract::Cancel, true, 0), "what they can pay for");
+	CHECK(!menu.release(Contract::Dismiss, false, *sum, true, 100000).send && menu.open() && !menu.confirming(), "a shaded Dismiss does nothing");
+	const auto choice = menu.release(Contract::Week, false, *sum, true, 1200);
+	CHECK(choice.send && choice.length == 2 && choice.merc == clicked.actor && !menu.open(), "one choice for all of them");
+	list.chooseAlone();
+	CHECK(menu.openFor(clicked, 10, 10) && menu.together(team, list, clicked) == &clicked && !menu.several() &&
+		!menu.shaded(clicked, Contract::Dismiss, true, 0), "one alone has the usual menu");
+	team.members[0].salary = {{0x7FFFFFFF, 0x7FFFFFFF, 0x7FFFFFFF}};
+	list.toggle(static_cast<std::size_t>(first == 0 ? 1 : first - 1), mine);
+	CHECK(menu.together(team, list, clicked)->salary[0] == 0x7FFFFFFF, "no sum is too large");
+}
+
 // Stock's map time controls over the replicated clock (S3).
 void MapMessages()
 {
@@ -2180,6 +2289,25 @@ void MapFilters()
 	CHECK(!filters.press(Filter::Airspace) && filters.colour() == Colour::Normal && !filters.on(Filter::Airspace) &&
 		shows(filters, false, false, true, false, false), "the third press: normal again, nothing else changes");
 
+	// Disease, Weather and Intel colour the whole map: everything else goes off and a plot
+	// ends; the others may go on again, one colour takes the place of another.
+	for (const Filter filter : {Filter::Disease, Filter::Weather, Filter::Intel})
+	{
+		filters.reset();
+		CHECK(filters.press(filter) && filters.on(filter) && !filters.on(Filter::Airspace) &&
+			Filters::coloursTheMap(filters.colour()) && shows(filters, false, false, false, false, false),
+			"a map of its own, with every filter off");
+		(void)filters.press(Filter::Towns);
+		filters.plotStartedFromList();
+		CHECK(filters.on(filter) && filters.mapClickMayPlot() && shows(filters, true, false, true, false, false),
+			"Towns goes over it, and so does a plot");
+		CHECK(!filters.press(filter) && !filters.on(filter) && filters.colour() == Colour::Normal &&
+			shows(filters, true, false, true, false, false), "the second press takes only the colours away");
+		(void)filters.press(filter);
+		CHECK(filters.press(Filter::Airspace) && filters.on(Filter::Airspace) && !filters.on(filter), "Airspace takes its place");
+		CHECK(filters.press(filter) && filters.on(filter) && !filters.on(Filter::Airspace), "and it takes the airspace's");
+	}
+
 	// Plot starts, the battle panel and the map click.
 	filters.reset();
 	(void)filters.press(Filter::Militia);
@@ -2194,31 +2322,6 @@ void MapFilters()
 	filters.plotStartedFromList();
 	CHECK(filters.colour() == Colour::Normal && filters.on(Filter::Teams) && filters.mapClickMayPlot(),
 		"a plot from the team list turns airspace off");
-
-	// The weather and the intel: colours of the map, one at a time, which turn every plain
-	// filter off and end a plot; nothing comes back when they go.
-	filters.reset();
-	CHECK(!filters.intelSeen() && !filters.firstLook(Filter::Intel) && !filters.firstLook(Filter::Teams),
-		"nobody looked at the intel yet");
-	CHECK(filters.press(Filter::Weather) && filters.colour() == Colour::Weather && filters.on(Filter::Weather) &&
-		!filters.on(Filter::Intel) && !filters.on(Filter::Airspace) && !filters.airspace() &&
-		shows(filters, false, false, false, false, false), "the weather turns every other filter off and ends a plot");
-	CHECK(filters.firstLook(Filter::Weather) && !filters.firstLook(Filter::Weather), "stock explains it once");
-	CHECK(filters.mapClickMayPlot() && !filters.press(Filter::Teams) && filters.on(Filter::Weather),
-		"a route may start over it, and the teams may stand on it");
-	filters.plotStartedFromList();
-	CHECK(filters.on(Filter::Weather), "a plot from the team list leaves it");
-	CHECK(filters.press(Filter::Intel) && filters.on(Filter::Intel) && !filters.on(Filter::Weather) &&
-		shows(filters, false, false, false, false, false) && filters.intelSeen() && filters.firstLook(Filter::Intel),
-		"the intel takes its place");
-	CHECK(!filters.press(Filter::Items) || filters.on(Filter::Intel), "the items may stand on it");
-	CHECK(filters.press(Filter::Airspace) && filters.colour() == Colour::Airspace && !filters.on(Filter::Intel),
-		"airspace takes theirs");
-	CHECK(filters.press(Filter::Intel) && !filters.firstLook(Filter::Intel) && !filters.press(Filter::Intel) &&
-		filters.colour() == Colour::Normal && shows(filters, false, false, false, false, false) && filters.intelSeen(),
-		"a second press is the normal map again");
-	filters.reset();
-	CHECK(!filters.intelSeen(), "another campaign's intel is not this one's");
 	(void)filters.press(Filter::Items);
 	CHECK(!filters.mapClickMayPlot(), "with Items on a map click opens the sector's items");
 	filters.battleShown();
@@ -2231,6 +2334,7 @@ void MapFilters()
 		Filters::frame(Filter::Militia, false) == 8 && Filters::frame(Filter::Militia, true) == 17 &&
 		Filters::frame(Filter::Airspace, false) == 2 && Filters::frame(Filter::Airspace, true) == 11 &&
 		Filters::frame(Filter::Items, false) == 1 && Filters::frame(Filter::Items, true) == 10 &&
+		Filters::frame(Filter::Disease, false) == 31 && Filters::frame(Filter::Disease, true) == 32 &&
 		Filters::frame(Filter::Weather, false) == 37 && Filters::frame(Filter::Weather, true) == 38 &&
 		Filters::frame(Filter::Intel, false) == 39 && Filters::frame(Filter::Intel, true) == 40,
 		"stock's button frames");
@@ -2247,9 +2351,9 @@ void MapFilters()
 	CHECK(Filters::key('a', false, false, false, key) && key == Filter::Airspace &&
 		!Filters::key('a', true, false, false, key) && !Filters::key('a', false, true, false, key) &&
 		!Filters::key('a', false, false, true, key), "a only without Alt and Ctrl, and not over the pre-battle panel");
-	CHECK(Filters::key('q', true, true, true, key) && key == Filter::Intel, "q with any modifier");
-	CHECK(Filters::key('r', true, true, false, key) && key == Filter::Weather && !Filters::key('r', false, false, true, key),
-		"r with any modifier, and not over the pre-battle panel");
+	CHECK(Filters::key('d', true, false, true, key) && key == Filter::Disease && Filters::key('q', false, true, true, key) &&
+		key == Filter::Intel && Filters::key('r', false, false, false, key) && key == Filter::Weather &&
+		!Filters::key('r', false, false, true, key), "d and q with any modifier, r not over the pre-battle panel");
 	CHECK(!Filters::key('T', false, false, false, key) && !Filters::key('W', false, false, false, key) &&
 		!Filters::key('x', false, false, false, key), "upper case and other letters are no filter keys");
 
@@ -2757,4 +2861,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }
+int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); MapTeamSeveral(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }

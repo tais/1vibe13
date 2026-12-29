@@ -7386,12 +7386,12 @@ Differences from stock, for later slices:
   the sector only for rebel command, and that quirk is kept.
 - A right click on the destination ends only the local plot; stock also
   cancels the squad's route, which the server does not offer yet.
-- No Ctrl or Shift multi-select. The selection is kept by merc, where stock
-  keeps a row number.
+- The selection is kept by merc, where stock keeps a row number. Several
+  mercs can be selected since 2026-12-26 ("The character panel, several mercs
+  and the levels of the map").
 - Once the list scrolls (more mercs than rows), stock mixes shown rows and
   list rows in its highlights; the client uses list rows.
-- The underground map is not drawn; an underground merc's sector shows its
-  surface box.
+- The levels below the ground are drawn since 2026-12-26 (same section).
 - The flashes and the glow run on the client's own millisecond clock.
 
 Tests: `MapTeam` in `full_engine_coop_client_campaign_action_input_tests`
@@ -14540,21 +14540,17 @@ Enrico waits for an answer belongs to Unfinished Business.
 - **Orders.** `Multiplayer/CoopLaptopOrders.h`: the chapter Laptop has fifteen kinds in use; the last three
   (`SubscribeWho`, `SwitchFactories`, `DismissMilitia`) are in the chapter LaptopOrders2.
 
-**What the market tells, on the map.** Stock's two last buttons beside the filters are there: Weather (R) and Intel (Q), with
-stock's pictures, colours, symbols, words and the note that comes with the first look. The server works both maps out with
-stock's own `DetermineMapIntelData` and sends them as pages 0 and 1 of the chapter Intel (`Multiplayer/CoopIntelMap.h`,
-`Ja2/DedicatedCoopIntelMap.*`, `Ja2/CoopClientIntelMap.*`): generals and terrorists the team knows of, raids, transports,
-turncoats, factories and the places the quests' script marks. Both also come while a sector is loaded, because the map can
-be opened over it. Once the intel map was looked at, a sector's box says the same
-in words, as in stock. The Weather button is only there when the settings allow rain, storms or snow. The button of the
-disease map is missing (the setting is off); its place stays free.
+**What the market tells, on the map.** What the team bought or found out is on stock's Intel map (Q) and in a sector's box:
+generals and terrorists the team knows of, raids, transports, turncoats, factories and the places the quests' script marks
+("The character panel, several mercs and the levels of the map" says how it gets there). Something just bought shows
+within seconds, also on the map over a loaded sector.
 
 Found on the way: a second line of text for the same sector on the intel map was built with the text as an argument of its
 own `swprintf`, which on some systems loses the first line, in single player too. A client whose own setting keeps only a
 few reports of battles in its saves would also have cut the server's history.
 
 Tests: `coop_laptop_orders`, `native_coop_laptop_orders` (the company, the market, photos, the subscription, the factories,
-the roster, flowers and the queen, the two maps, and that the pages change nothing on a client), `native_campaign_sections`,
+the roster, flowers and the queen, what the Intel map shows after buying, and that the pages change nothing on a client), `native_campaign_sections`,
 `coop_client_map_knowledge`, `full_engine_coop_client_campaign_action_input` (buttons and keys). The probes
 `full_engine_coop_installed_laptop.py` (thirteen pages more) and `full_engine_coop_installed_map_filters.py` (weather, intel)
 have not run on the installed game yet.
@@ -14836,7 +14832,7 @@ loyalty line, and the red name when it is too low to train militia. All six filt
 
 **The sector information box.** A right click on a sector opens stock's town, mine or sector box
 (`FullEngineCoopClientMapSectorLines.h` builds its lines, `FullEngineCoopClientMapSectorBox.cpp` draws it). Its Inventory
-button is greyed: there is no sector inventory on the co-op map.
+button opens the sector's inventory ("The two inventories of the map").
 
 **The landing zone.** Every hire landed where the campaign began, because the zone could not be moved. In airspace a click on
 the bullseye picks it up and the next click puts it down (`FullEngineCoopClientMapLanding.h`); the order carries the zone the
@@ -14847,8 +14843,8 @@ mercs on the way about that move; it lands them where the zone is when they arri
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
 
-Weather and intel came later with the laptop's sites ("Every page of the laptop"). Left: disease on the map, the levels below
-the ground, the items' list, militia orders with a right click, and flying the helicopter.
+Left: the items' list, militia orders with a right click, and flying the
+helicopter. The levels below the ground are in "The character panel, several mercs and the levels of the map".
 
 Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
 `native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
@@ -15423,6 +15419,103 @@ tabs, every click and question with both answers, an item that changes while its
 `coop_tactical_authority`, `dedicated_coop_tactical_host`, `simulation_command_world_object_model` and the client's controller
 test. The installed probes `attach`, `containers --mode money` and `unload` were adapted and not yet run.
 
+## The character panel, several mercs and the levels of the map
+
+**The panel.** The place at the left of the strategic map held the client's own text lines. It now has stock's character
+panel: portrait and names, the ten stats with their bars and the arrows of what improved, life, energy, morale and health,
+the item in the hand, assignment, contract, salary, deposit, insurance, how a merc arrived and when they are due. Stock's
+own code draws it (`RenderCharacterInfoBackground`, `DrawFace`, `HandleCharBarRender` in `Strategic/mapscreen.cpp`, opened in
+`Strategic/MapCharacterHost.h`). `Ja2/CoopClientMapPeople.*` puts copies of the team's soldiers into the client's empty
+campaign for it, out of the merc records and the page `Multiplayer/CoopMapCharacter.h` (chapter `MapCharacter`: contract, pay,
+insurance, arrival and what the merc's owner may do), and takes them away again before a sector's own soldiers come. What
+stood in the text lines goes to the message list, once each (`CoopClientMapNotes.h`), or is said by stock's boxes. Only
+when the panel's pictures are missing do the text lines come back.
+
+**Over a loaded sector** (M) the panel, the selection of several, the levels and the other maps are the same. There the
+client's soldiers are the battle's, so the map's people get soldiers of their own, and stock's code finds those only while
+the map is drawn or reads its input (`CoopClientMapStage` in `Ja2/CoopClientMapPeople.h`). What the mercs carry and their
+faces exist once and change over with them. The server sends the sheet of every merc of the team, wherever they are and
+whoever leads them, also while a sector is loaded, and the pages of the panel, the levels and the other maps too. An order
+for several mercs goes by the same rules there as one for a merc alone (`AssignDedicatedCoopMapMerc`): in a fight, or when
+the clicked merc is the other player's, nobody does it and a box says why; of the others each who may does it.
+
+**Several mercs.** Ctrl and a click on a name adds somebody or takes them out, Shift and a click selects everybody up to that
+row, a right click with Shift everybody alike, and 1 to 0 the squads (Shift: 11 to 20). An assignment, sleep, a squad, a
+place in a vehicle or a contract then goes to the server as one order (`Multiplayer/CoopMapCharacter.h`, order
+`CoopMapGroupOrder`). The server asks stock's rules for each merc: whoever can, does it, and one box says who could not, as
+stock's multi-select does. Only one's own mercs can be among several. A contract asks for the sum first; Dismiss, the
+insurance and the gear are for one merc. Stock has no selecting by dragging, so co-op has none.
+
+**Below the ground.** Insert and Delete, or the four places beside the filter buttons, show the levels: stock's picture of
+the level, black where nobody has been, the squads there, the items with the Items filter on, and the sector box with the
+two lines stock has there. The server sends the sectors as page 1 of the chapter Country (`Multiplayer/CoopUnderground.h`),
+and only those the team has been in: stock's client process would know the whole list. Stock's odd rule for Airspace is
+kept: going down with it on presses the button once more. Nobody plans a way below the ground, as in stock.
+
+**Weather, Intel and Disease.** The last three buttons under the map, and D, R and Q, show stock's other maps: the weather of
+every sector, what the open quests and bought news say of places (the marks, the words, and a line in the sector's box), and
+the sickness the team found. Stock's own code makes them on the server (`GetMapColourForWeather`, `GetMapColourForDisease`,
+`DetermineMapIntelData`), which looks every five seconds, and over a loaded sector when the campaign's minute or the team's
+intel has changed, and sends them as page 2 of the chapter Country (`Multiplayer/CoopMapColours.h`). As in stock the
+Weather button is there only when the campaign has rain, snow or sandstorms, and Disease only with the strategic disease on; each says once what it shows. A page has room for about thirty
+sectors with long texts; what comes after them is left out.
+
+**Under the map** stand the name of the selected sector and its radar picture, once the team has been there. Income and
+expenses are empty here; the part "leftovers" of the full-UI plan sends them.
+
+### Every key and click of stock's map screen
+
+"Yes" works as in single player. The names are the parts of the full-UI plan that own what is missing.
+
+| Stock | In co-op |
+|---|---|
+| Esc: closes what is open, then the selection of several, then leaves for the sector | Yes, over a loaded sector always to that one. For one second after a box has closed, Esc leaves nothing |
+| Pause; Space, + = and -, _ | Yes, for the player with the time controls. For the other one a box says who has them |
+| Left, Right, Page Up, Page Down; the wheel on the list and the panel | Yes: the merc before and after, the first and the last |
+| Up, Down, Home, End, Shift+Page Up, Shift+Page Down; the wheel, arrows and bar of the message list | Yes |
+| Insert, Delete; the four levels | Yes. Ctrl+Delete throws away all that an open sector inventory shows, after a question |
+| F1 to F6; the six buttons over the list | Yes, again for the other way round. Alt+F1 sorts by number |
+| 1 to 0, Shift+1 to 0 | Yes: the squads 1 to 20, one's own mercs of them |
+| Alt+A; C; a click on assignment, sleep, contract | Yes, for several mercs too. C is for the merc in the panel alone |
+| A, I, M, T, W, Z; the six filter buttons | Yes. Over a loaded sector M goes back to it, and the Mines button is for the mines |
+| V; O; H; Y | Yes: the campaign's settings, options, help, chat |
+| Ctrl+S, Ctrl+L, Alt+S, Alt+L; Alt+X | Yes. Loading asks everybody first |
+| E, R, A, Page Up, Page Down, Esc over the pre-battle panel | Yes |
+| Backspace; a click on the face | Yes: ends what is being said |
+| L; the Laptop button | Yes: stock's own laptop. The map's people make room for it |
+| Enter, `; a click on the hand; a right click on the face | Yes: the merc's inventory, or a car's trunk |
+| U, comma, full stop; the wheel over it | Yes: the sector's inventory and its pages |
+| k and the queues of the sector's inventory; \\, <, >, / and ? | Only debug and test versions of the game have them |
+| Shift+E, H, K, N, W, with Ctrl or Alt where stock has it; Ctrl+Shift+D and Ctrl+Shift+S | Yes: drop, swap hands, sling, goggles, drop all; throw all away and sell all ask first |
+| D, Q, R; the Disease, Intel and Weather buttons | Yes. Weather and Disease only when the campaign has them, as in stock |
+| F7 to F12, ', F, G, and the cheats with Ctrl or Alt (A, T, W, Z) | No: they are test keys, and G is for the old multiplayer |
+| Left click on the map: selects a sector; again: who goes, and the way | Yes |
+| Left click with Items on | Yes: opens the sector's inventory |
+| Left click with Militia on, right click with it on a town | The right click opens the militia box. Sending militia about, which is off in the options this game comes with, is not done |
+| Left click in airspace: the landing zone, the helicopter | Yes |
+| Right click on the map: ends or shortens a way, or the sector box | Yes. The box's Inventory button opens the sector's inventory |
+| The list: name, assignment, location, destination, contract, sleep, with left, right, Ctrl and Shift | Yes. A right click on a destination ends the ways of all the selected, wherever they are (`CoopClientMapWays.h`) |
+| The panel: contract button, the arrows from merc to merc, the bars' help text | Yes |
+| The clock and the time arrows; Tactical, Options | Yes. Co-op's own: a right click on the clock offers the time controls to the other player |
+| Trash can, weight, camouflage, key ring | Yes, in the merc's inventory |
+| All help texts | Yes |
+
+**Different from stock.**
+
+- Only one's own mercs can be selected together and ordered. The other player's are shown.
+- A right click on the destination of one of several does not end Skyrider's way when only another of them sits in the
+  helicopter; a click on that one does.
+- Somebody who trains and somebody who learns are "alike" for Shift and a right click even when their stats differ.
+- The points of work over the face of a doctor, mechanic or pupil are worked out with the client's own `Ja2_Options.ini`.
+
+Tests: `coop_map_character` (the page, the order, the keys, the notes), `native_coop_map_character_orders` (the server's
+answer for each merc of a group), `native_coop_map_character_640`, `_1024` and `_1280` (stock draws twelve mercs, the client
+draws them from the server's pages, and no dot differs: healthy, wounded, asleep, on the road, on the way from the airport,
+dead, repairing, the robot, a car, a passenger, a trainee, a captive; all once more over a loaded sector, whose own soldier
+keeps their place, life and gun; then the three levels below the ground the same way),
+`coop_client_map_knowledge` and `native_campaign_knowledge` (the pages of the levels and of the other maps), and `MapTeamSeveral`
+and `MapFilters` in `full_engine_coop_client_campaign_action_input`. Not seen on the installed game yet.
+
 ## Vehicles and Skyrider
 
 The Hummer and the ice cream truck can be bought, boarded, driven, refuelled and sent over the map, and Skyrider flies. The
@@ -15456,8 +15549,55 @@ squad at all on the map; a dead passenger saved everybody behind them when the v
 where the seat had been; and asking for the helicopter before there is one read outside the list. Left alone: Waldo's
 repair can push the account below zero, and stock's retreat over the map leaves an empty vehicle behind.
 
-Not done: the trunk, which needs the inventory on the map; ramming (Shift); stairs and exit tiles by car. Not tried on the
-installed game yet.
+**The trunk** is the car's inventory on the map, as in stock ("The two inventories of the map").
+
+Not done: ramming (Shift); stairs and exit tiles by car; giving something to a car in a sector. Not tried on the installed
+game yet.
 
 Tests: `coop_vehicles`, `native_coop_vehicles` (seven cases), `full_engine_coop_client_map_routes`, `coop_routes`,
 `native_coop_surrender` (the assignment menu), `dedicated_coop_tactical_host`.
+
+## The two inventories of the map
+
+A merc's inventory over the team list, and a sector's over the map: both stock's own, with its places, pictures, words, sounds,
+mouse and keys, on what the server tells. The chapter MapInventory of the shared book (`Multiplayer/CoopMapInventory.h`)
+has a page about the sector a player looks into and as many as its items need. It is empty for everybody who looks into none,
+and only pages with a change go over the line again.
+
+**What is shown.** What stock's map shows: things the team has seen, no hidden bombs, no switches. Of a sector that is not
+loaded the server reads stock's list of its items, of the loaded one the items in the world; both count the same. Every item
+has a number of its own for as long as it lies there (a handle), and an order names the item by number and kind. So of two
+players who reach for the same thing one gets it, and the other hears in stock's words which merc picked it up.
+
+**Who may.** Stock's rules (`CanPlayerUseSectorInventory`, `MapCharacterHasAccessibleInventory`): one of the player's mercs in
+that sector, not on the road, no battle there. A team mate's merc may be given something, but nobody takes from their
+pockets. While a sector is loaded this also holds for mercs elsewhere, at work, and for cars.
+
+**The orders** (`Ja2/DedicatedCoopMapInventory.cpp`): look into a sector; move, stack, merge or swap, between the
+sector, a slot, and a name; throw away; sell; stock's tools (ammunition into crates or boxes, stack and merge,
+attachments off, packs emptied, guns unloaded); what militia and movers leave alone; swap hands, sling, goggles, knife
+and sidearm; unload a gun; drop or take everything; apply a kit; what is done in the item box and the money box. Each is
+carried out to the end or changes nothing, neither in the sector nor on a merc: the server works on a copy of both
+(`Bench`, `Pockets`). What hangs on a player's cursor is still where it was until it is put somewhere, so nothing is
+lost when a line breaks or somebody else is faster.
+
+**On the client** (`Ja2/CoopClientMapInventory.cpp`, its rules in `CoopClientMapInventoryPlan.h`) stock's own functions draw, on copies.
+Pages, zoom, filters and the light on the radar picture are this player's alone. The item box, the stack popup and the key
+ring are those of the sector ("Stock's item box, stack popup, money box and key ring"). As in stock no time passes for a
+player who starts it with a sector's inventory open: a line says so.
+
+**A car's trunk** is the inventory of the car in the team list, with stock's places for a car, when the campaign has vehicle
+inventories (`VEHICLE_INVENTORY`). It belongs to nobody: whoever has a merc beside it puts in and takes out, and Shift+E
+empties it.
+
+**Gear templates** are files of the player's own computer (`GearTemplate`), as in stock: one button asks for a name and writes
+what the merc has, the other lists the files. A click on one sends what it says, line by line, and the server equips the merc
+with stock's own function (`EquipFromTemplate`) from what lies there. Three faults of that function are gone, in single player
+too: a thing that did not fit its stack was lost, a gun with more rounds than its magazine now holds swallowed all the
+ammunition of the sector, and a long name of a file ran over its buffer.
+
+Not tried on the installed game yet.
+
+Tests: `coop_map_inventory` (the pages, the orders, hostile bytes), `native_coop_map_inventory` (two players in a sector that is not
+loaded and in a loaded one: what is told, the race, all orders, the trunk, and the sum of everything before and after) and
+`native_coop_client_map_inventory_640`, `_1024` and `_1280` (stock's own pictures, the mouse and the keys, and what is asked).

@@ -182,6 +182,21 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_merc_records_tests coop_merc_records_tests.cpp)
+target_include_directories(coop_merc_records_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_merc_records_tests PRIVATE cxx_std_17)
+add_test(NAME coop_merc_records COMMAND coop_merc_records_tests)
+
+add_executable(coop_map_character_tests coop_map_character_tests.cpp)
+target_include_directories(coop_map_character_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_features(coop_map_character_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_character COMMAND coop_map_character_tests)
+
 add_executable(coop_campaign_sections_tests coop_campaign_sections_tests.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSections.cpp)
 target_include_directories(coop_campaign_sections_tests PRIVATE
@@ -196,13 +211,6 @@ target_include_directories(coop_laptop_orders_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/Multiplayer)
 target_compile_features(coop_laptop_orders_tests PRIVATE cxx_std_17)
 add_test(NAME coop_laptop_orders COMMAND coop_laptop_orders_tests)
-
-add_executable(coop_merc_records_tests coop_merc_records_tests.cpp)
-target_include_directories(coop_merc_records_tests PRIVATE
-  ${CMAKE_SOURCE_DIR}
-  ${CMAKE_SOURCE_DIR}/Multiplayer)
-target_compile_features(coop_merc_records_tests PRIVATE cxx_std_17)
-add_test(NAME coop_merc_records COMMAND coop_merc_records_tests)
 
 # The kept games of a co-op campaign, the vote about loading one, the players'
 # names and the chat, with real files in a temporary folder.
@@ -347,6 +355,13 @@ target_include_directories(coop_map_boxes_tests PRIVATE
   ${CMAKE_SOURCE_DIR}/Multiplayer)
 target_compile_features(coop_map_boxes_tests PRIVATE cxx_std_17)
 add_test(NAME coop_map_boxes COMMAND coop_map_boxes_tests)
+
+add_executable(coop_map_inventory_tests coop_map_inventory_tests.cpp)
+target_include_directories(coop_map_inventory_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_map_inventory_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_inventory COMMAND coop_map_inventory_tests)
 
 add_executable(coop_tactical_preview_tests coop_tactical_preview_tests.cpp)
 target_include_directories(coop_tactical_preview_tests PRIVATE

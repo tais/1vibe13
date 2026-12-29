@@ -121,6 +121,8 @@
 #include "DedicatedServerOptions.h"
 #include "HandItemUse.h"
 #include "BattleEventObserver.h"
+#include "SectorInventoryHost.h"
+#include "GearTemplates.h"
 
 #include <algorithm>
 #include <cstring>
@@ -3802,6 +3804,9 @@ OBJECTTYPE* InternalAddItemToPool( INT32 *psGridNo, OBJECTTYPE *pObject, INT8 bV
 	BOOLEAN			fForceOnGround = FALSE;
 	BOOLEAN			fObjectInOpenable = FALSE;
 	INT8		bTerrainID;
+
+	if (pObject->exists() && TakenForSectorInventory(*pObject))
+		return( pObject );
 
 	// ATE: Check if the gridno is OK	
 	if (TileIsOutOfBounds((*psGridNo)))
@@ -10876,36 +10881,6 @@ BOOLEAN SpendMoney( TacticalActor *pSoldier, UINT32 aAmount )
 }
 
 // Flugente: gear templates
-extern std::vector<std::string> gTemplateVector;
-
-// this class is used to store our gear templates
-class GEAR_NODE
-{
-public:
-	GEAR_NODE(INT8 a, UINT16 b, UINT16 c) :
-		slot( a ), item( b ), ammoitem(c){}
-
-	GEAR_NODE() :
-		slot( NOWHERE ), item( 0 ), ammoitem(0) {}
-
-	void swap(GEAR_NODE& other)
-	{
-		std::swap( slot, other.slot );
-		std::swap( item, other.item );
-		std::swap( ammoitem, other.ammoitem );
-
-		std::vector<UINT16> tmp = other.attachments;
-		other.attachments = attachments;
-		attachments = tmp;
-	}
-
-	INT8 slot;
-	UINT16 item;
-	UINT16 ammoitem;
-
-	std::vector<UINT16>	attachments;
-};
-
 std::ostream& operator<<(std::ostream& stream, GEAR_NODE const& data)
 {
 	stream << (int)(data.slot) << " " << (UINT16)(data.item) << " " << (UINT16)(data.ammoitem);
@@ -10924,7 +10899,7 @@ std::vector<GEAR_NODE> LoadEquipmentTemplate( std::string aName )
 {
 	CHAR8	filename[MAX_PATH];
 
-	sprintf(filename, "%s%s", EQUIPMENTTEMPLATE_DIRECTORY, aName.c_str());
+	snprintf(filename, sizeof(filename), "%s%s", EQUIPMENTTEMPLATE_DIRECTORY, aName.c_str());
 
 	// get full path to save file
 	vfs::Path vfsPath;
@@ -10977,7 +10952,7 @@ void SaveEquipmentTemplate(std::vector<GEAR_NODE> aVec, STR16 aName)
 {
 	CHAR8	filename[MAX_PATH];
 
-	sprintf(filename, "%s%S.txt", EQUIPMENTTEMPLATE_DIRECTORY, aName);
+	snprintf(filename, sizeof(filename), "%s%S.txt", EQUIPMENTTEMPLATE_DIRECTORY, aName);
 
 	// get full path to save file
 	// what we are doing here might seem rather odd. If the file does not exist, we are creating a new file via vfs... and then create a fresh binary file afterwards.
@@ -11100,34 +11075,32 @@ void GetEquipmentTemplates()
 	gTemplateVector = get_all_files_names_within_folder( filenamewithpath );
 }
 
-void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
+template<class... Values>
+static void TellOfTemplate( std::vector<std::wstring>* notes, STR16 format, Values... values )
 {
-	// make sure the merc is actually in this sector
+	if ( !notes )
+	{
+		ScreenMsg( FONT_MCOLOR_WHITE, MSG_INTERFACE, format, values... );
+		return;
+	}
+	CHAR16 text[256] = {};
+	(void)sgp_swprintf( text, 256, format, values... );
+	notes->push_back( text );
+}
+
+// a gun can hold more than its magazine does now, once an attachment is gone
+static UINT16 MissingRounds( UINT16 magsize, INT32 loaded )
+{
+	return loaded < magsize ? static_cast<UINT16>(magsize - loaded) : 0;
+}
+
+UINT32 EquipFromTemplate( TacticalActor* pSoldier, std::vector<GEAR_NODE> vec, std::vector<std::wstring>* notes )
+{
+	UINT16 usReloadSound = 0;
+	BOOLEAN attachmentsound = FALSE;
+
 	if ( pSoldier )
 	{
-		UINT16 color = FONT_MCOLOR_WHITE;
-
-		// for safety, test again
-		if ( pSoldier->deployment().sectorX() != sSelMapX ||
-			 pSoldier->deployment().sectorY() != sSelMapY ||
-			 pSoldier->deployment().sectorZ() != iCurrentMapSectorZ )
-		{
-			ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[3], pSoldier->GetName( ) );
-
-			return;
-		}
-
-		if ( (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector) )
-		{
-			ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[1] );
-
-			return;
-		}
-
-		std::vector<GEAR_NODE> vec = LoadEquipmentTemplate(name);
-
-		UINT16 usReloadSound = 0;
-		BOOLEAN attachmentsound = FALSE;
 
 		// refill canteens (for convenience only with drinkable, non-poisonous water)
 		UINT8 waterquality = GetWaterQuality( sSelMapX, sSelMapY, iCurrentMapSectorZ );
@@ -11211,7 +11184,7 @@ void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
 
 						if ( !PlaceObject( pSoldier, node.slot, &gItemPointer ) )
 						{
-							ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[4], pSoldier->GetName( ), Item[node.item].szItemName );
+							TellOfTemplate( notes, szGearTemplateText[4], static_cast<const CHAR16*>(pSoldier->GetName( )), static_cast<const CHAR16*>(Item[node.item].szItemName) );
 
 							AutoPlaceObjectInInventoryStash( &gItemPointer, pSoldier->position().gridNo(), pSoldier->position().level() );
 							DeleteObj( &gItemPointer );
@@ -11244,7 +11217,7 @@ void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
 
 									if ( !PlaceObject( pSoldier, node.slot, &gItemPointer ) )
 									{
-										ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[4], pSoldier->GetName( ), Item[node.item].szItemName );
+										TellOfTemplate( notes, szGearTemplateText[4], static_cast<const CHAR16*>(pSoldier->GetName( )), static_cast<const CHAR16*>(Item[node.item].szItemName) );
 
 										AutoPlaceObjectInInventoryStash( &gItemPointer, pSoldier->position().gridNo(), pSoldier->position().level() );
 										DeleteObj( &gItemPointer );
@@ -11432,7 +11405,7 @@ void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
 
 								if ( !PlaceObject( pSoldier, slot, &gItemPointer ) )
 								{
-									ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[4], pSoldier->GetName(), Item[pObj->usItem].szItemName );
+									TellOfTemplate( notes, szGearTemplateText[4], static_cast<const CHAR16*>(pSoldier->GetName()), static_cast<const CHAR16*>(Item[pObj->usItem].szItemName) );
 
 									AutoPlaceObjectInInventoryStash( &gItemPointer, pSoldier->position().gridNo(), pSoldier->position().level() );
 									DeleteObj( &gItemPointer );
@@ -11452,7 +11425,12 @@ void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
 						( pInventoryPoolList[poolslot].object ).RemoveObjectAtIndex( index, &gItemPointer );
 
 						if ( !TryToStackInSlot( pSoldier, &gItemPointer, slot ) )
+						{
+							// back into the sector, or it would be lost
+							AutoPlaceObjectInInventoryStash( &gItemPointer, pSoldier->position().gridNo(), pSoldier->position().level() );
+							DeleteObj( &gItemPointer );
 							break;
+						}
 					}
 					else
 					{
@@ -11657,9 +11635,9 @@ void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
 
 						UINT16 usMagIndex = Item[ammoitem].ubClassIndex;
 
-						UINT16 neededammo = Magazine[usMagIndex].ubMagSize - (*pObj)[i]->data.ubShotsLeft;
+						UINT16 neededammo = MissingRounds( Magazine[usMagIndex].ubMagSize, (*pObj)[i]->data.ubShotsLeft );
 						if ( (Item[(pSoldier->inventory()[slot]).usItem].usItemClass & IC_GUN) )
-							neededammo = Magazine[usMagIndex].ubMagSize - (*pObj)[i]->data.gun.ubGunShotsLeft;
+							neededammo = MissingRounds( Magazine[usMagIndex].ubMagSize, (*pObj)[i]->data.gun.ubGunShotsLeft );
 						
 						while ( neededammo > 0 )
 						{
@@ -11702,26 +11680,53 @@ void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
 							}
 
 							if ( (Item[(pSoldier->inventory()[slot]).usItem].usItemClass & IC_GUN) )
-								neededammo = Magazine[usMagIndex].ubMagSize - (*pObj)[i]->data.gun.ubGunShotsLeft;
+								neededammo = MissingRounds( Magazine[usMagIndex].ubMagSize, (*pObj)[i]->data.gun.ubGunShotsLeft );
 							else
-								neededammo = Magazine[usMagIndex].ubMagSize - (*pObj)[i]->data.ubShotsLeft;
+								neededammo = MissingRounds( Magazine[usMagIndex].ubMagSize, (*pObj)[i]->data.ubShotsLeft );
 						}
 					}
 				}
 			}
 		}
 
-		// Immersion, let's play a reload sound
-		if ( usReloadSound != 0 )
-			PlayJA2Sample( usReloadSound, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN );
-		else if ( attachmentsound )
-			PlayJA2Sample( ATTACH_TO_GUN, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN );
-
 		// warn us if we tried to attach something we can't attach
 		if ( attachmenttowarnabout != NOTHING )
 		{
-			ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[5], Item[attachmenttowarnabout].szItemName, attachmenttowarnabout );
+			TellOfTemplate( notes, szGearTemplateText[5], static_cast<const CHAR16*>(Item[attachmenttowarnabout].szItemName), attachmenttowarnabout );
 		}
+	}
+
+	return usReloadSound ? usReloadSound : attachmentsound ? ATTACH_TO_GUN : 0;
+}
+
+void ReadEquipmentTable( TacticalActor* pSoldier, std::string name )
+{
+	// make sure the merc is actually in this sector
+	if ( pSoldier )
+	{
+		UINT16 color = FONT_MCOLOR_WHITE;
+
+		// for safety, test again
+		if ( pSoldier->deployment().sectorX() != sSelMapX ||
+			 pSoldier->deployment().sectorY() != sSelMapY ||
+			 pSoldier->deployment().sectorZ() != iCurrentMapSectorZ )
+		{
+			ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[3], pSoldier->GetName( ) );
+
+			return;
+		}
+
+		if ( (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector) )
+		{
+			ScreenMsg( color, MSG_INTERFACE, szGearTemplateText[1] );
+
+			return;
+		}
+
+		// Immersion, let's play a reload sound
+		const UINT32 uiSound = EquipFromTemplate( pSoldier, LoadEquipmentTemplate(name) );
+		if ( uiSound )
+			PlayJA2Sample( uiSound, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN );
 
 		// 6. redraw inventory
 		fTeamPanelDirty = TRUE;

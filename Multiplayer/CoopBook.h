@@ -46,17 +46,15 @@ enum class CoopBookChapter : std::uint8_t
 	Placement = 12, Scenes = 13, Saves = 14, Chat = 15, Shop = 16, Speech = 17,
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
 	CampaignRules = 23, MercSheets = 24, MercItems = 25,
-	MineFlags = 26,
-	TurnBar = 29,
+	MineFlags = 26, MapCharacter = 28, TurnBar = 29,
 	CampaignStart = 30,
 	BattleMenus = 35,
 	// The campaign's records for stock's own laptop, shop and map screens
 	// (CoopCampaignSections.h; the last page says which orders are in them), and what a
 	// player orders on the laptop (CoopLaptopOrders.h).
 	Campaign = 44, Laptop = 45,
-	// Stock's intel map and weather map (CoopIntelMap.h), and the laptop's orders after the
-	// first sixteen.
-	Intel = 48, LaptopOrders2 = 49,
+	// The laptop's orders after the first sixteen.
+	LaptopOrders2 = 49,
 	// Page 0: the number of this player's next order and the answer to the last one.
 	// Behind every chapter an order changes, because pages go out by number: whoever
 	// reads the answer already has what the order changed.

@@ -135,7 +135,7 @@ void CoopClientAskBox::render(const CoopClientAskView* view) noexcept
 		const std::size_t buttons = view ? view->buttons.size() : 0;
 		const bool list = view && !view->choices.empty();
 		Picture& picture = list ? MediumButtons : SmallButtons;
-		if (!view || !view->text || (buttons != 1 && buttons != 2 && buttons != 4) || (list && buttons != 1) || !picture.ready())
+		if (!view || !view->text || (view->entry ? buttons != 0 || list : buttons != 1 && buttons != 2 && buttons != 4) || (list && buttons != 1) || !picture.ready())
 		{
 			release();
 			return;
