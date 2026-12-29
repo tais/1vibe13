@@ -3,6 +3,8 @@
 
 #include "Button System.h"
 #include "CoopClientBook.h"
+#include "CoopClientStockPanels.h"
+#include "CoopClientVehicles.h"
 #include "CoopLobbyFolders.h"
 #include "CoopProcessFlow.h"
 #include "CoopSharedOptions.h"
@@ -200,6 +202,13 @@ bool BattleWaits(const CoopSession::CoopCampaignStatus& status) noexcept
 	return FullEngineCoopClientMapBattle::Shown(&status) || FullEngineCoopClientMapBattle::Asking(&status) ||
 		CoopClientBookPage(CoopBookChapter::AutoResolve, CoopSession::CoopAutoResolveFightPage) ||
 		CoopClientBookPage(CoopBookChapter::Placement, CoopSession::CoopPlacementSquadPage);
+}
+
+// What takes the screen from the options, the saves, the help and the laptop, but not from the
+// chat. Stock's question about a vehicle too: unseen, it would become a "No".
+bool MapWaits(const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	return BattleWaits(status) || CoopClientVehicleAsks();
 }
 
 bool Playing() noexcept
@@ -521,6 +530,9 @@ void BeginHelp(const Pages& pages)
 
 void Enter(Pages& pages)
 {
+	// Stock takes its team or merc panel down before another screen comes. The battle puts
+	// it up again.
+	CloseCoopClientStockPanels();
 	pages.entered = true;
 	pages.pending = pages.running = NO_PENDING_SCREEN;
 	pages.screen = OPTIONS_SCREEN;
@@ -731,7 +743,7 @@ bool MayStay(const Pages& pages)
 		case Shown::LoadQuestion: return QuestionWaits(pages) && pages.load.value.question == pages.question &&
 			!(have && PlayerAsked(status));
 		default: return !QuestionWaits(pages) && !(have && (PlayerAsked(status) ||
-			(status.phase == CoopSession::CoopCampaignPhase::Tactical) != pages.tactical || BattleWaits(status)));
+			(status.phase == CoopSession::CoopCampaignPhase::Tactical) != pages.tactical || MapWaits(status)));
 	}
 }
 
@@ -794,11 +806,16 @@ bool ServeCoopClientPages(bool battle, void (*tell)(const wchar_t* text)) noexce
 
 bool CoopClientPageOpen() noexcept { return ThePages().shown != Shown::None; }
 
+bool CoopClientPlayerWanted(const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	return PlayerAsked(status) || MapWaits(status);
+}
+
 bool CoopClientPageAllowed(CoopClientPage page) noexcept
 {
 	CoopSession::CoopCampaignStatus status;
 	if (CoopClientPageOpen() || !Playing() || !CampaignNow(status) || PlayerAsked(status)) return false;
-	return page == CoopClientPage::Chat || !BattleWaits(status);
+	return page == CoopClientPage::Chat || !MapWaits(status);
 }
 
 bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept

@@ -12,8 +12,8 @@ struct FullEngineCoopClientPresentationViewportTransform;
 struct FullEngineCoopClientPresentationLootModel;
 
 // Resolves one logical-screen point from an already-owned passive UI model.
-// Exact TEAM roster slots have first precedence, followed by the passive radar
-// and then terrain when rectangles overlap.
+// The radar goes before the terrain when rectangles overlap; the faces of stock's
+// panel are found by stock's own regions before this (CoopClientStockPanelMercAt).
 // `ground` is the terrain under the view; without one it is flat.
 // Failure leaves output unchanged.
 bool ResolveFullEngineCoopClientPresentationClick(

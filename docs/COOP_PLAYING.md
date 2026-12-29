@@ -193,6 +193,11 @@ options, or just close the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
+- **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
+  when something on the map needs you. It also opens from the map over a sector you have won, while the others go on
+  there; only in a battle it stays closed, and hiring and buying wait for its end.
+- **Bobby Ray sells to both of you from one shelf.** Each has their own cart; the last item goes to who orders first. If
+  something is gone, your cart keeps the rest, and you press Accept once more. The parcel is for the whole team.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
   other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
   Talk) keeps that merc quiet for both of you.
@@ -255,7 +260,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Take the message lines away | F12; Ctrl+F12 also takes those that wait |
 | Open a door or a crate, throw a switch, talk, pick up | Click it; a locked one brings up the game's lock menu |
 | Disarm a mine | Click its blue flag. The merc walks up to it and the game's menu asks what to do |
-| Inventory | \` or a right-click on the merc's portrait |
+| Inventory and the merc's own panel | \` or a right-click on the merc's portrait. The buttons of both panels work as they always did, and you can play on with the merc's panel open |
+| Swap what a merc has in both hands | Right-click on one of the hands beside the portrait |
+| Finish a move that ran out of action points | Click on the merc's portrait: it says so, and the way lies on the ground |
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
 | Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
@@ -276,7 +283,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Leave in a vehicle | Drive to the map's edge where a road goes on, then click there. Everybody aboard comes along, over the map |
 | Retreat from a battle | The same, in your turn. Whoever stays fights on |
 | Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
-| Options, help, chat | O, H, Y |
+| Options, help, chat | The Options button in a merc's panel, or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 
 The map takes your orders while a sector is open. Mercs elsewhere set out, change their work, sleep or go home at once, also
@@ -293,7 +300,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
 | Before a battle | The panel's buttons, or A for autoresolve, E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
-| Hire a merc | The Laptop button (A.I.M. only) |
+| Hire, buy, insure, read mail | The Laptop button, or L: the whole laptop, as in single player |
 | The campaign's difficulty and settings | V, here and in a sector |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
@@ -306,9 +313,11 @@ work when the enemy came can be called back to a squad, in your own turn.
 ## What is not there yet
 
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
+- **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
-- **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
+- **Shops and laptop:** no trading with the dealers in Arulco. The laptop does not show the later sites (campaign
+  history, W.H.O., private military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Language:** English only.
 
@@ -344,6 +353,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **macOS will not open the game:** the builds are not signed by Apple. Run
   `xattr -dr com.apple.quarantine JA2_ENGLISH.app` once in the game's folder.
 - **The server refuses its folder:** it must belong to you and be closed to others (`chmod 700`).
+- **There is no panel at the bottom:** a picture of the original panels is missing from the game files; the terminal says
+  so. Check that the game's own single player shows its panels with the same files.
 - **"This player is already in the game":** another game is running with the same co-op folder, or with a copy of it.
   Give every player a folder of their own.
 - **"Player key unavailable":** the file `client-player-key.bin` in your co-op folder is damaged or readable by others.

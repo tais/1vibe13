@@ -34,6 +34,12 @@ UINT32 GetRadarScreenBitmap( void );
 // map is in view. For the radar as it was last drawn.
 BOOLEAN WorldCenterFromRadarPointForStaticPresentation( INT16 sMouseX, INT16 sMouseY, INT16 *psWorldX, INT16 *psWorldY );
 
+// The squad list that stands in the radar's place, for squads the co-op client names: its
+// picture (once, over a panel drawn anew), its rows, and the row at a point or -1.
+BOOLEAN BlitSquadListPanel( void );
+void RenderSquadListForStaticPresentation( const INT16 *psSquads, INT16 sRows, INT16 sCurrentSquad, INT16 sHoveredRow );
+INT16 SquadListRowForStaticPresentation( INT16 sRows, INT16 sMouseX, INT16 sMouseY );
+
 // disable rendering of radar screen
 void DisableRadarScreenRender( void );
 

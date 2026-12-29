@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Installed turn banner: whose turn it is, and an end-turn button to click.
+"""Installed turn: whose turn stock's bar at the top names, and stock's Done button.
 
 Two clients join the untouched starter battle and wait for the players' turn.
-Both tactical views show the turn banner "Your team's turn" with its end-turn
-button at the same place. Client A clicks the button (one physical left click
-queued at its centre, as a player's mouse would): the shipping Screen resolves
-it to the same EndTurn the T key submits, the server ends the players' turn,
-and both banners then show another team's turn (or an interrupt). Queued
-mouse input and the drawn model's state, not painted pixels.
+On both, stock's bar at the top names it, and stock's panel has its button that
+ends the turn at the same place. Client A clicks the button (one physical left
+click queued at its centre, as a player's mouse would): the client makes it the
+same EndTurn as stock's D key, the server ends the players' turn, and both bars
+then name another team's turn (or an interrupt). Queued mouse input and the
+state of stock's panel, not painted pixels.
 """
 import argparse
 import json
@@ -20,7 +20,7 @@ from full_engine_coop_installed_process_smoke import ProcessSupervisor, SmokeFai
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
-# FullEngineCoopClientPassiveTurnState
+# TURN_UI of the client: what stock's bar at the top says
 NONE, PLAYER_TURN, OTHER_TEAM_TURN, INTERRUPT_MINE, INTERRUPT_OTHER, RESOLVING = range(6)
 
 
@@ -41,13 +41,13 @@ def turn_views(probes, guard, deadline):
 
 
 def players_turn(views):
-    """Both banners show the players' turn with the same end-turn button."""
+    """On both the bar names the players' turn, with the same button to end it."""
     return (all(view.get("kind") == "turn_ui" and view.get("ready") and view["state"] == PLAYER_TURN and
                 view["end_turn"] for view in views) and views[0]["button"] == views[1]["button"])
 
 
 def turn_passed(view):
-    """A banner that no longer shows the players' own turn."""
+    """A bar that no longer names the players' own turn."""
     return view.get("kind") == "turn_ui" and view.get("ready") and (
         (view["state"] == OTHER_TEAM_TURN and view["active_team"] != 0) or
         view["state"] in (INTERRUPT_MINE, INTERRUPT_OTHER))

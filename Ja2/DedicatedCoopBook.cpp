@@ -1,4 +1,5 @@
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopMercRecords.h"
 #include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopMineFlags.h"
 #include "DedicatedCoopSectorPicture.h"
@@ -21,7 +22,6 @@
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
-
 #include "DedicatedCoopScenes.h"
 #include <Multiplayer/CoopScenes.h>
 #include "DedicatedCoopRoutes.h"
@@ -32,9 +32,12 @@
 #include "DedicatedCoopUnderground.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
+#include "DedicatedCoopLaptopOrders.h"
+#include "DedicatedCoopSections.h"
+#include <Multiplayer/CoopCampaignSections.h>
+
 #include "DedicatedCoopAutoResolve.h"
 #include "DedicatedCoopPlacement.h"
-
 #include <Multiplayer/CoopAutoResolve.h>
 #include <Multiplayer/CoopPlacement.h>
 
@@ -48,12 +51,16 @@ bool DedicatedCoopOrderGoesWith(CoopBookChapter window, std::uint16_t kind) noex
 {
 	const CoopBookChapter chapter = CoopSession::CoopBookOrderChapter(kind);
 	return chapter == window || chapter == CoopBookChapter::Chat || chapter == CoopBookChapter::Players ||
-		chapter == CoopBookChapter::Options || kind == CoopSession::CoopLoadAnswerOrder;
+		chapter == CoopBookChapter::Options || chapter == CoopBookChapter::Campaign || kind == CoopSession::CoopLoadAnswerOrder;
 }
 
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
+		{CoopSession::CoopBookChapter::CampaignRules, 1000, &WriteDedicatedCoopCampaignRules},
+		{CoopSession::CoopBookChapter::MercSheets, 100, &WriteDedicatedCoopMercSheets},
+		{CoopSession::CoopBookChapter::MercItems, 100, &WriteDedicatedCoopMercItems},
+		{CoopSession::CoopBookChapter::TurnBar, 100, &WriteDedicatedCoopTurnBar},
 		{CoopBookChapter::AutoResolve, 0, WriteDedicatedCoopAutoResolve},
 		{CoopBookChapter::Placement, 0, WriteDedicatedCoopPlacement},
 		{CoopSession::CoopBookChapter::Scenes, 250, &WriteDedicatedCoopScenes},
@@ -81,13 +88,26 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
+		{CoopSession::CoopBookChapter::Campaign, 0, &WriteDedicatedCoopSections},
 	};
 	return rows;
 }
 
+namespace
+{
+// The laptop's orders are a list of their own (DedicatedCoopLaptopOrders.cpp).
+std::vector<CoopSession::CoopBookOrderRow> WithLaptopOrders(std::vector<CoopSession::CoopBookOrderRow> rows)
+{
+	const auto& laptop = DedicatedCoopLaptopOrders();
+	rows.insert(rows.end(), laptop.begin(), laptop.end());
+	return rows;
+}
+}
+
 const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 {
-	static const std::vector<CoopSession::CoopBookOrderRow> rows{
+	static const std::vector<CoopSession::CoopBookOrderRow> rows = WithLaptopOrders({
+		{CoopSession::CoopCampaignHaveOrder, &RunDedicatedCoopSectionsHave},
 		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Start), OrderDedicatedCoopAutoResolve},
 		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Pause), OrderDedicatedCoopAutoResolve},
 		{CoopAutoResolveOrderKind(CoopAutoResolveOrder::Play), OrderDedicatedCoopAutoResolve},
@@ -145,6 +165,6 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
-	};
+	});
 	return rows;
 }

@@ -51,6 +51,7 @@
 
 // anv: Waldo The Mechanic - for fact checking with helicopter
 #include "Vehicles.h"
+#include "LaptopGate.h"
 
 #define TESTQUESTS
 
@@ -76,7 +77,7 @@ static CampaignQuestPolicy CurrentCampaignQuestPolicy()
 
 void SetFactTrue( UINT16 usFact )
 {
-	if ( usFact >= NUM_FACTS ) return;
+	if ( usFact >= NUM_FACTS || gLaptopGate.mirror ) return;
 
 	// This function is here just for control flow purposes (debug breakpoints)
 	// and code is more readable that way

@@ -1,3 +1,4 @@
+#include <Ja2/CoopClientStockPanels.h>
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
 #include <Ja2/CoopClientCountry.h>
@@ -56,6 +57,11 @@
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
+#include <Laptop/laptop.h>
+#include <Ja2/CoopClientMirror.h>
+#include <Ja2/CoopClientStockScreens.h>
+#include <Ja2/MessageBoxScreen.h>
+#include "coop_laptop_watch.h"
 #include "full_engine_coop_installed_shades.h"
 #include "installed_gallery.h"
 
@@ -86,6 +92,10 @@ extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
 extern INT16 gsRenderCenterY;
 extern INT16 gsVIEWPORT_WINDOW_END_Y; // TileEngine/renderworld.cpp: the map view's bottom edge
+
+extern UINT8 gbCurrentIndex, gbCurrentSoldier;
+extern INT32 iCurrentProfileMode;
+extern BOOLEAN gfInMsgBox;
 
 namespace
 {
@@ -2797,6 +2807,81 @@ void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 	FlushReply();
 }
 
+// LAPTOP_UI: stock's own laptop (CoopClientStockScreens.h): the page, everything on it
+// that a click presses, and per section of the copied campaign how many bytes are not
+// the server's: those of the campaign, and those a visit may leave (coop_laptop_watch.h).
+void ReplyLaptopUi(std::uint64_t request) noexcept
+{
+	const bool open = CoopClientStockScreenOpen();
+	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_ui\",\"open\":%s,\"complete\":%s,\"mode\":%u,\"shown_mode\":%u,"
+		"\"loading\":%s,\"box\":%s,\"merc\":%u,\"imp_page\":%d,\"screen\":[%d,%d],\"spots\":[", ReplyPrefix,
+		static_cast<unsigned long long>(request), open ? "true" : "false", CoopClientMirrorComplete() ? "true" : "false",
+		unsigned(guiCurrentLaptopMode), unsigned(guiPreviousLaptopMode), fLoadPendingFlag ? "true" : "false",
+		gfInMsgBox ? "true" : "false", unsigned(gbCurrentSoldier), int(iCurrentProfileMode), int(SCREEN_WIDTH), int(SCREEN_HEIGHT));
+	try
+	{
+		const char* comma = "";
+		if (open)
+			for (const LaptopSpot& spot : LaptopSpots(static_cast<INT16>(SCREEN_WIDTH), static_cast<INT16>(SCREEN_HEIGHT)))
+			{
+				const MOUSE_REGION& region = *spot.region;
+				std::printf("%s{\"rect\":[%d,%d,%d,%d],\"point\":[%d,%d],\"button\":%s,\"works\":%s", comma, int(region.RegionTopLeftX),
+					int(region.RegionTopLeftY), region.RegionBottomRightX - region.RegionTopLeftX,
+					region.RegionBottomRightY - region.RegionTopLeftY, int(spot.x), int(spot.y), spot.button ? "true" : "false",
+					!spot.button || (spot.button->uiFlags & BUTTON_ENABLED) ? "true" : "false");
+				PrintAsciiField("text", spot.button && spot.button->string ? spot.button->string : L"");
+				std::printf("}");
+				comma = ",";
+			}
+		std::printf("],\"copy\":[");
+		comma = "";
+		std::vector<std::uint8_t> server;
+		for (std::size_t i = 0; open && i < CoopSession::CoopCampaignSectionCount; ++i)
+		{
+			const auto section = static_cast<CoopSession::CoopCampaignSection>(i);
+			if (!CoopClientMirrorSection(section, server)) continue;
+			const LaptopCopyDifference difference = CompareLaptopCopy(section, server);
+			if (difference.none()) continue;
+			std::printf("%s{\"section\":%u,\"campaign\":%u,\"visit\":%u}", comma, unsigned(i), unsigned(difference.campaign),
+				unsigned(difference.visit));
+			comma = ",";
+		}
+	}
+	catch (...) {} // Not a complete line: the probe refuses it.
+	std::printf("]}");
+	FlushReply();
+}
+
+// LAPTOP_SITE bookmark: what a click on one of stock's bookmarks does.
+// LAPTOP_GO page index: what a link to a page does, for the page about one merc of
+// A.I.M. (the place in A.I.M.'s list) or the step of I.M.P. with the index.
+void ReplyLaptopGo(std::uint64_t request, bool site, std::uint64_t page, std::uint64_t index) noexcept
+{
+	if (!CoopClientStockScreenOpen() || gfInMsgBox || page >= (site ? std::uint64_t{TEXT_NUM_LAPTOP_BOOKMARKS} : std::uint64_t{LAPTOP_MODE_MAX}) ||
+		index > 254)
+	{ ReplyError(request, "LAPTOP_SITE and LAPTOP_GO need stock's laptop open without a box, and a page"); return; }
+	if (site) GoToWebPage(static_cast<INT32>(page));
+	else
+	{
+		if (page == LAPTOP_MODE_AIM_MEMBERS) gbCurrentIndex = static_cast<UINT8>(index);
+		if (page == LAPTOP_MODE_CHAR_PROFILE) iCurrentProfileMode = static_cast<INT32>(index);
+		guiCurrentLaptopMode = static_cast<UINT32>(page);
+	}
+	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_go\",\"queued\":true}", ReplyPrefix, static_cast<unsigned long long>(request));
+	FlushReply();
+}
+
+// LAPTOP_KEY code: a key press with that character (13 = Enter, 27 = Esc).
+void ReplyLaptopKey(std::uint64_t request, std::uint64_t key) noexcept
+{
+	if (!CoopClientStockScreenOpen() || !key || key > 255 || GetInputQueueStatistics().queued)
+	{ ReplyError(request, "LAPTOP_KEY needs a key, stock's laptop open and an idle input queue"); return; }
+	QueueEvent(KEY_DOWN, static_cast<UINT32>(key), 0);
+	QueueEvent(KEY_UP, static_cast<UINT32>(key), 0);
+	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_key\",\"queued\":true}", ReplyPrefix, static_cast<unsigned long long>(request));
+	FlushReply();
+}
+
 void ReplyCursor(std::uint64_t request) noexcept
 {
 	// The Screen's selected merc too: what a player's keys act on.
@@ -2903,7 +2988,8 @@ void ReplyMapHold(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool 
 void ReplyClick(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool right, bool alt) noexcept
 {
 	// The tactical view, or the strategic map the client's INIT shell draws (S1).
-	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN && GetFullEngineCoopClientMapPlot() != nullptr;
+	const bool strategicMap = GetCurrentScreen() == INIT_SCREEN &&
+		(GetFullEngineCoopClientMapPlot() != nullptr || CoopClientStockScreenOpen());
 	if (x >= static_cast<std::uint64_t>(SCREEN_WIDTH) || y >= static_cast<std::uint64_t>(SCREEN_HEIGHT) ||
 		(GetCurrentScreen() != GAME_SCREEN && !strategicMap))
 	{
@@ -2953,26 +3039,49 @@ void ReplyWheel(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool up
 	FlushReply();
 }
 
-// TURN_UI: the turn banner the client's tactical view shows and its button.
+// TURN_UI: whose turn stock's bar at the top names, and the panel's button that ends it.
+// The numbers are the ones of the tests: 0 no bar, 1 the players, 2 another team, 3 an
+// interrupt of this player, 4 of another player, 5 the server works something out.
 void ReplyTurnUi(std::uint64_t request) noexcept
 {
-	FullEngineCoopClientPassiveTurnBanner banner;
-	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
-	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
-		CaptureFullEngineCoopClientPresentationTurnBanner(banner, geometry);
-	if (!ready)
+	CoopClientPanelButton done;
+	if (GetCurrentScreen() != GAME_SCREEN || !CoopClientStockPanelsShown() ||
+		!CoopClientStockPanelButton(TacticalPanelAction::EndTurn, done))
 	{
 		std::printf("%s{\"request\":%llu,\"kind\":\"turn_ui\",\"ready\":false}",
 			ReplyPrefix, static_cast<unsigned long long>(request));
 		FlushReply();
 		return;
 	}
+	const CoopClientPanelTurn turn = CoopClientStockPanelsTurn();
+	unsigned state = 0;
+	switch (turn.bar)
+	{
+		case CoopClientTurnBar::None: break;
+		case CoopClientTurnBar::Players: state = 1; break;
+		case CoopClientTurnBar::Others: state = 2; break;
+		case CoopClientTurnBar::Interrupt: state = 3; break;
+		case CoopClientTurnBar::TeamInterrupt: state = 4; break;
+		case CoopClientTurnBar::Keep: state = 5; break;
+	}
 	std::printf("%s{\"request\":%llu,\"kind\":\"turn_ui\",\"ready\":true,\"state\":%u,"
-		"\"active_team\":%u,\"end_turn\":%s,\"banner\":[%d,%d,%d,%d],\"button\":[%d,%d,%d,%d]}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(banner.state),
-		static_cast<unsigned>(banner.activeTeam), banner.endTurnAvailable ? "true" : "false",
-		geometry.banner.left, geometry.banner.top, geometry.banner.right, geometry.banner.bottom,
-		geometry.endTurn.left, geometry.endTurn.top, geometry.endTurn.right, geometry.endTurn.bottom);
+		"\"active_team\":%u,\"end_turn\":%s,\"button\":[%d,%d,%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), state, static_cast<unsigned>(turn.team),
+		state != 0 && done.enabled ? "true" : "false", int(done.left), int(done.top), int(done.right), int(done.bottom));
+	FlushReply();
+}
+
+// STOCK_PANEL: whether stock's own panel is on the screen, which one, from where down it
+// reaches, and the place of the radar in it, which the client draws itself.
+void ReplyStockPanel(std::uint64_t request) noexcept
+{
+	const bool shown = GetCurrentScreen() == GAME_SCREEN && CoopClientStockPanelsShown();
+	const bool merc = shown && CoopClientMercPanelShown();
+	std::printf("%s{\"request\":%llu,\"kind\":\"stock_panel\",\"shown\":%s,\"merc\":%s,\"top\":%d,\"size\":[%d,%d],"
+		"\"radar\":[%d,%d,%d,%d]}", ReplyPrefix, static_cast<unsigned long long>(request), shown ? "true" : "false",
+		merc ? "true" : "false", int(gsVIEWPORT_WINDOW_END_Y), int(SCREEN_WIDTH), int(SCREEN_HEIGHT),
+		int(merc ? RADAR_WINDOW_SM_X : RADAR_WINDOW_TM_X), int(merc ? RADAR_WINDOW_SM_Y : RADAR_WINDOW_TM_Y),
+		int(RADAR_WINDOW_WIDTH), int(RADAR_WINDOW_HEIGHT));
 	FlushReply();
 }
 
@@ -3193,7 +3302,7 @@ void ReplyPortraitPoint(std::uint64_t request, TacticalEntityId actor) noexcept
 {
 	std::int32_t x = 0, y = 0;
 	const bool found = GetCurrentScreen() == GAME_SCREEN &&
-		CaptureFullEngineCoopClientPresentationPortraitPoint(actor, x, y);
+		CoopClientStockPanelMercPoint(actor, x, y);
 	std::printf("%s{\"request\":%llu,\"kind\":\"portrait_point\",\"found\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), found ? "true" : "false");
 	if (found) std::printf(",\"point\":[%d,%d]", int(x), int(y));
@@ -3370,20 +3479,20 @@ void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
 	FlushReply();
 }
 
-// END_TURN_CLICK: one physical left click on the banner's end-turn button
-// (only while the banner offers it), queued like a player's click.
+// END_TURN_CLICK: one physical left click on the panel's button that ends the turn
+// (only while stock has it enabled), queued like a player's click.
 void ReplyEndTurnClick(std::uint64_t request) noexcept
 {
-	FullEngineCoopClientPassiveTurnBanner banner;
-	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
-	if (GetCurrentScreen() != GAME_SCREEN ||
-		!CaptureFullEngineCoopClientPresentationTurnBanner(banner, geometry) || !banner.endTurnAvailable)
+	CoopClientPanelButton done;
+	if (GetCurrentScreen() != GAME_SCREEN || !CoopClientStockPanelsShown() ||
+		CoopClientStockPanelsTurn().bar == CoopClientTurnBar::None ||
+		!CoopClientStockPanelButton(TacticalPanelAction::EndTurn, done) || !done.enabled)
 	{
-		ReplyError(request, "the turn banner offers no end-turn button");
+		ReplyError(request, "stock's panel offers no button that ends the turn");
 		return;
 	}
-	const std::int32_t x = (geometry.endTurn.left + geometry.endTurn.right) / 2;
-	const std::int32_t y = (geometry.endTurn.top + geometry.endTurn.bottom) / 2;
+	const std::int32_t x = (done.left + done.right) / 2;
+	const std::int32_t y = (done.top + done.bottom) / 2;
 	std::uint64_t accepted = 0;
 	const bool queued = QueueInventoryUiPair(true,
 		(static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
@@ -3558,12 +3667,11 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(ready ? observation.presentation.outstandingCommandId : 0),
 		giving ? "true" : "false", static_cast<unsigned>(shown.slot), static_cast<unsigned>(shown.incarnation));
 	// The middle of stock's Talk button, and whether its cursor is up.
-	FullEngineCoopClientPresentationInventoryLayout layout;
-	if (ready && observation.controls.open && INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
-		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner->usesNewInventory, layout))
-		std::printf(",\"talk\":[%d,%d],\"talk_cursor\":%s", int(layout.talk.left + layout.talk.right) / 2,
-			int(layout.talk.top + layout.talk.bottom) / 2, observation.controls.talkCursor ? "true" : "false");
+	CoopClientPanelButton talk;
+	if (ready && observation.controls.open)
+		std::printf(",\"talk_cursor\":%s", observation.controls.talkCursor ? "true" : "false");
+	if (ready && observation.controls.open && CoopClientStockPanelButton(TacticalPanelAction::Talk, talk))
+		std::printf(",\"talk\":[%d,%d]", int(talk.left + talk.right) / 2, int(talk.top + talk.bottom) / 2);
 	std::fputs(",\"receipt\":", stdout);
 	if (ready && observation.presentation.hasLastReceipt)
 	{
@@ -4727,6 +4835,8 @@ private:
 	bool initialize() noexcept
 	{
 		initialized_ = true;
+		// The older probes hire through the text panel; LAPTOP_STOCK turns to the player's laptop.
+		UseFullEngineCoopClientHiringPanel(true);
 		const int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
 		if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
 		{
@@ -5348,6 +5458,32 @@ private:
 			ReplyDropInput(request, values, dropInputSequence_);
 			return;
 		}
+		if (operation == "LAPTOP_STOCK" || operation == "LAPTOP_UI")
+		{
+			if (!cursor.exhausted()) { ReplyError(request, "LAPTOP_STOCK and LAPTOP_UI take only a request id"); return; }
+			if (operation == "LAPTOP_STOCK") UseFullEngineCoopClientHiringPanel(false);
+			ReplyLaptopUi(request);
+			return;
+		}
+		if (operation == "LAPTOP_SITE" || operation == "LAPTOP_GO")
+		{
+			const bool site = operation == "LAPTOP_SITE";
+			std::string_view token;
+			std::uint64_t page = 0, index = 0;
+			if (!cursor.next(token) || !ParseInteger(token, page) ||
+				(!site && (!cursor.next(token) || !ParseInteger(token, index))) || !cursor.exhausted())
+				ReplyError(request, "LAPTOP_SITE takes a bookmark, LAPTOP_GO a page and an index");
+			else ReplyLaptopGo(request, site, page, index);
+			return;
+		}
+		if (operation == "LAPTOP_KEY")
+		{
+			std::string_view token;
+			std::uint64_t key = 0;
+			if (!cursor.next(token) || !ParseInteger(token, key) || !cursor.exhausted()) ReplyError(request, "LAPTOP_KEY takes a character");
+			else ReplyLaptopKey(request, key);
+			return;
+		}
 		if (operation == "CURSOR")
 		{
 			if (!cursor.exhausted()) ReplyError(request, "CURSOR takes only a request id");
@@ -5442,6 +5578,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "STOCK_PANEL")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "STOCK_PANEL takes only a request id");
+			else ReplyStockPanel(request);
 			return;
 		}
 		if (operation == "AIM_PREVIEW")

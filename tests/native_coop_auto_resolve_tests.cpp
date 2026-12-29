@@ -47,6 +47,7 @@
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <Multiplayer/CoopAutoResolve.h>
+#include <Multiplayer/CoopCampaignSections.h>
 #include <Multiplayer/CoopOptions.h>
 #include <Multiplayer/CoopPlacement.h>
 #include <Multiplayer/CoopPlayers.h>
@@ -231,6 +232,7 @@ void BesideTheWindow()
 	{
 		CHECK(DedicatedCoopOrderGoesWith(window, CoopChatSayOrder) && DedicatedCoopOrderGoesWith(window, CoopSharedOptionOrder), "the players talk");
 		CHECK(DedicatedCoopOrderGoesWith(window, CoopPlayerNameOrder), "whoever comes back says their name, which their game sends once");
+		CHECK(DedicatedCoopOrderGoesWith(window, CoopCampaignHaveOrder), "and what they still have of the campaign");
 		CHECK(DedicatedCoopOrderGoesWith(window, CoopLoadAnswerOrder), "a question that was open before can still be answered");
 		CHECK(!DedicatedCoopOrderGoesWith(window, CoopSaveOrder) && !DedicatedCoopOrderGoesWith(window, CoopLoadOrder) &&
 			!DedicatedCoopOrderGoesWith(window, CoopBookOrderKind(CoopBookChapter::Assignments, 0)) && !DedicatedCoopOrderGoesWith(window, 0),
