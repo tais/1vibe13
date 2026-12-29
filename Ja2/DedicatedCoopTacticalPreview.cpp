@@ -58,8 +58,12 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 	if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)
 	{
 		TacticalMovePreview move;
+		// Whoever drives moves the vehicle, on its points.
+		TacticalEntityId body = request.shooter;
+		std::uint16_t mode = CoopSession::CoopMoveGait(request.aim);
 		const WalkBackwardsScope way((request.aim & CoopSession::CoopMoveBackwards) != 0);
-		if (!PreviewTacticalMove(request.shooter, request.destination, CoopSession::CoopMoveGait(request.aim), move) || !move.computed)
+		if (!TacticalMoverFor(request.shooter, body, mode) ||
+			!PreviewTacticalMove(body, request.destination, mode, move) || !move.computed)
 			return result;
 		result.outcome = move.possible ? Outcome::Ready : Outcome::Refused;
 		result.computed = true;

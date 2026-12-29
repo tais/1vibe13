@@ -1322,6 +1322,10 @@ void MapEdgeConfirmation()
 	release(K::Cancel); (void)key(K::ArmEdge, squad, 9, 2, 4);
 	++f.groups.revision; release(K::ArmEdge);
 	CHECK(input.edgeArmed(), "another squad's arrival leaves the question as it was");
+	f.groups.groups[0].vehicle = true; ++f.groups.revision;
+	(void)key(K::Cancel); release(K::Cancel); (void)key(K::ArmEdge, squad, 9, 2, 4); release(K::ArmEdge);
+	CHECK(input.edgeArmed(), "a car drives across an edge like a squad");
+	f.groups.groups[0].vehicle = false; ++f.groups.revision;
 	f.groups.groups[0].x = 11; ++f.groups.revision;
 	CHECK(!key(K::Confirm) && !input.edgeArmed(), "a squad that is somewhere else disarms the edge");
 	release(K::Confirm);
@@ -1724,9 +1728,23 @@ void MapPlot()
 	(void)plot.start(&f.groups, squad, true);
 	plot.synchronize(&f.groups, false);
 	CHECK(!plot.plotting(), "the plot ends when the map stops taking orders");
-	road.vehicle = true;
-	CHECK(plot.start(&f.groups, squad, true) == Answer::None, "a vehicle cannot be sent so");
-	road.vehicle = false; road.z = 1;
+	{
+		auto car = f.groups;
+		car.groups[0].vehicle = true; car.groups[0].transportationMask = 2;
+		CHECK(plot.start(&car, squad, true) == Answer::None, "a vehicle nobody sits in cannot be sent");
+		car.members[car.groups[0].firstMember].assignment = 43;
+		CHECK(plot.start(&car, squad, true) == Answer::Started && plot.group() == squad,
+			"a vehicle with somebody in it takes a route as a squad does");
+		CHECK(plot.drives(), "under stock's cursor for a car");
+		car.members[car.groups[0].firstMember].assignment = 0;
+		plot.synchronize(&car, true);
+		CHECK(!plot.plotting() && !plot.drives(), "and the plot ends when everybody got out");
+		CHECK(plot.start(&f.groups, squad, true) == Answer::Started && !plot.drives(), "a squad walks");
+		car.members[car.groups[0].firstMember].assignment = 43;
+		car.groups[0].transportationMask = 0x10;
+		CHECK(plot.start(&car, squad, true) == Answer::None, "Skyrider's helicopter is plotted apart");
+	}
+	road.z = 1;
 	CHECK(plot.start(&f.groups, squad, true) == Answer::None, "nor a squad underground");
 	road.z = 0;
 	// Two in one sector: a patient left behind, and the squad.

@@ -601,6 +601,7 @@ int main(int argc, char** argv)
             // The same enemy and a bayonet: stock's stab with the blade, for a stab's
             // price, and the gun stays what the client expects in the hand.
             fixBayonet();
+            APBPConstants[AP_MIN_AIM_ATTACK] = 10;
             Weapon[4].ubShotsPer4Turns = 20;
             gItemSettings.fShotsPer4TurnsModifierBlade = 1.0f;
             RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
@@ -616,6 +617,8 @@ int main(int argc, char** argv)
             AuthoritativeMeleeAttackCommand stab;
             CHECK(PreviewMeleeAttack(id, GetJa2TacticalEntityId(target), true, AIM_SHOT_RANDOM, price) && price.computed &&
                 price.possible && price.actionPointCost > 0, "a bayonet has a stab's price");
+            std::printf("the stab: computed=%d possible=%d price=%d of %d\n", price.computed, price.possible, price.actionPointCost,
+                price.actionPointsAvailable);
             CHECK(PrepareAuthoritativeMeleeAttackCommand(id, GetJa2TacticalEntityId(target), stab, true) &&
                 stab.expectedHandItem == 5, "and an order that names the gun");
             BeginSimulationCommandFrameBudget(++blows, 1);

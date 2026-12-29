@@ -9,6 +9,7 @@
 #include "CoopClientSectorPicture.h"
 #include "CoopClientBattleView.h"
 #include "CoopClientPlacement.h"
+#include "CoopClientVehicleSeats.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -690,6 +691,7 @@ public:
 			return false;
 		}
 		if (!onTile) cycle.chosen(hover.actor.valid(), tile);
+		NameCoopClientVehicle(*view.snapshot, hover);
 		return true;
 	}
 

@@ -548,9 +548,21 @@ bool EndCoopClientLine() noexcept
 		const std::uint32_t number = speech.ear.talking().number;
 		if (!number) return false;
 		if (Now() - speech.began < LineStays) return true;
-		speech.endOrder = number;
+		// Of a line of its own the client tells nobody.
+		if (number != CoopSession::CoopOwnLine) speech.endOrder = number;
 		FinishLine();
 		return true;
+	}
+	catch (...) { return false; }
+}
+
+bool SayCoopClientLine(CoopSpokenLine line) noexcept
+{
+	try
+	{
+		line.milliseconds = static_cast<std::uint32_t>((std::min)((std::max)(ReadingTime(line), std::uint64_t{1}),
+			std::uint64_t{CoopSession::MaximumCoopSpokenMilliseconds}));
+		return State().ear.tell(std::move(line));
 	}
 	catch (...) { return false; }
 }
