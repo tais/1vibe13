@@ -175,6 +175,8 @@ def walk_onto(probes, guard, sender, merc, tiles, timeout, failure="no tile acce
 # (the view moved on under the key). A player simply presses again.
 STALE_REASONS = (5, 9)
 MAXIMUM_STALE_RETRIES = 6
+# Stock's "... cannot see ... to talk to them": the merc must see the person, also for the walk-up.
+NO_SIGHT_TO_TALK = 29
 
 
 def last_command(record):
@@ -193,9 +195,10 @@ def order_sent(probe, guard, previous, within=6):
     return False
 
 
-def command_outcome(probe, guard, previous, done, timeout):
+def command_outcome(probe, guard, previous, done, timeout, may_be_unseen=False):
     """After one submitting key: 'done' once done() holds, 'stale' when the
-    authority refused the newer command before executing it; raise otherwise."""
+    authority refused the newer command before executing it, with `may_be_unseen`
+    'unseen' for stock's refusal of a talk without sight; raise otherwise."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         record = conversations([probe], guard, deadline)[0]
@@ -206,6 +209,8 @@ def command_outcome(probe, guard, previous, done, timeout):
         if receipt.get("command", 0) > previous and receipt.get("status") in (2, 4, 5) and record.get("outstanding") == 0:
             if receipt.get("status") == 2 and receipt.get("reason") in STALE_REASONS:
                 return "stale"
+            if may_be_unseen and receipt.get("status") == 2 and receipt.get("reason") == NO_SIGHT_TO_TALK:
+                return "unseen"
             raise SmokeFailure(f"the authority rejected the command: {receipt}")
         time.sleep(0.1)
     raise SmokeFailure(f"{probe.managed.name}: the command neither completed nor was refused")
@@ -321,7 +326,9 @@ def talk_from_afar(probes, guard, npc, timeout, evidence):
     """Stock's talk walk-up (11.8), by client B: client A's merc stands next
     to the NPC, so the team sees him; B's selected merc, beyond the talk
     radius (stepping out first if he stands inside it), clicks him with the
-    talk cursor. The authority walks B's merc up and the panel opens for that
+    talk cursor. Stock refuses that to a merc who does not see him: then B's
+    merc comes closer first, on the side A's merc sees him from, still beyond
+    the radius. The authority walks B's merc up and the panel opens for that
     pair with B as its initiator, on both clients; B then leaves it (Esc)."""
     identity = (npc["slot"], npc["inc"])
     record = conversations(probes[1:], guard, time.monotonic() + timeout)[0]
@@ -343,14 +350,34 @@ def talk_from_afar(probes, guard, npc, timeout, evidence):
     evidence["talk_from_afar"] = afar
     if afar["distance"] <= TALK_RADIUS:
         raise SmokeFailure(f"client B's merc is not beyond the talk radius: {afar}")
-    for _ in range(MAXIMUM_STALE_RETRIES):
+    nearer = None
+    stale = 0
+    while True:
         previous = last_command(conversations([probes[1]], guard, time.monotonic() + timeout)[0])
         talk_click(probes[1], guard, seen, timeout)
-        if command_outcome(probes[1], guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
+        outcome = command_outcome(probes[1], guard, previous, lambda r: r["conversation"] != 0, timeout,
+                                  may_be_unseen=True)
+        if outcome == "done":
             break
-        time.sleep(0.5)
-    else:
-        raise SmokeFailure("client B's talk from afar stayed stale")
+        if outcome == "stale":
+            stale += 1
+            if stale == MAXIMUM_STALE_RETRIES:
+                raise SmokeFailure("client B's talk from afar stayed stale")
+            time.sleep(0.5)
+            continue
+        afar.setdefault("unseen_from", []).append(afar["from"])
+        states = _states(probes, time.monotonic() + timeout, guard)
+        merc = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == selected)
+        if nearer is None:
+            beside = tuple(conversations([probes[0]], guard, time.monotonic() + timeout)[0]["selected"])
+            witness = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == beside)
+            nearer = ring_tiles(states[1], merc, seen, toward=witness and witness["grid"])
+        if not nearer or len(afar["unseen_from"]) > 6:
+            raise SmokeFailure(f"client B's merc never saw the NPC from beyond the talk radius: {afar}")
+        afar["from"] = walk_onto(probes, guard, 1, merc, nearer, timeout,
+                                 "no tile nearer to the NPC accepted client B's merc")
+        afar["distance"] = pyth_spaces(afar["from"], seen["grid"], columns)
+        nearer = nearer[nearer.index(afar["from"]) + 1:]
     opened = wait_conversations(
         probes, guard, lambda r: r[0]["conversation"] != 0 and not r[0]["speaking"], timeout, "the walked-up panel")
     if (tuple(opened[0]["merc"]), tuple(opened[0]["npc"])) != (selected, identity) or \
