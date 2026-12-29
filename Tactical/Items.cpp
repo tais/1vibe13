@@ -3624,7 +3624,8 @@ BOOLEAN ReloadGun( TacticalActor * pSoldier, OBJECTTYPE * pGun, OBJECTTYPE * pAm
 					{
 						if ( !pAmmo->exists() || gTempObject.usItem == pAmmo->usItem )
 							pAmmo->AddObjectsToStack( gTempObject, 1 );
-						else if ( !AutoPlaceObject( pSoldier, &gTempObject, FALSE ) )
+						// A stack that is full takes none: then it is autoplaced as well.
+						if ( gTempObject.exists( ) && !AutoPlaceObject( pSoldier, &gTempObject, FALSE ) )
 							AddItemToPool( pSoldier->position().gridNo(), &gTempObject, 1, pSoldier->position().level(), 0 , -1 );
 					}
 				}
@@ -6938,7 +6939,8 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 									magSize = GetMagSize(pObjUsed);
 									if(ubShotsLeft < magSize)
 										magSize = ubShotsLeft;
-									if(CreateAmmo(newItem, &tempClip, magSize))
+									// Without a magazine of that size the rounds stay in the box.
+									if(newItem != 0 && CreateAmmo(newItem, &tempClip, magSize))
 									{
 										tempStack.AddObjectsToStack(tempClip, -1, pSoldier, NUM_INV_SLOTS, MAX_OBJECTS_PER_SLOT);
 										ubShotsLeft -= magSize;
@@ -6957,7 +6959,11 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 										pocket = PickPocket(pSoldier, BIGPOCKSTART, SMALLPOCKFINAL, tempStack.usItem, bLoop, &capacity, -1);
 										if(pocket != -1)
 										{
+											const UINT8 waiting = tempStack.ubNumberOfObjects;
 											pSoldier->inventory()[pocket].AddObjectsToStack(tempStack, bLoop, pSoldier, pocket);
+											// A pocket that takes none would be picked again for ever.
+											if(tempStack.ubNumberOfObjects == waiting)
+												break;
 										}
 										else
 										{
@@ -7031,7 +7037,8 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 		}
 
 		// CHRISL: When holding ammo and clicking on an appropriate ammo crate, add ammo to crate
-		if(Magazine[Item[pInSlot->usItem].ubClassIndex].ubMagType >= AMMO_BOX && Item[pObj->usItem].usItemClass == IC_AMMO && Magazine[Item[pObj->usItem].ubClassIndex].ubMagType < AMMO_BOX )
+		// Only ammunition: the class index of a helmet or a knife may be the number of some box's magazine, and the rounds would go into its condition.
+		if(Item[pInSlot->usItem].usItemClass == IC_AMMO && Magazine[Item[pInSlot->usItem].ubClassIndex].ubMagType >= AMMO_BOX && Item[pObj->usItem].usItemClass == IC_AMMO && Magazine[Item[pObj->usItem].ubClassIndex].ubMagType < AMMO_BOX )
 		{
 			if(Magazine[Item[pInSlot->usItem].ubClassIndex].ubCalibre == Magazine[Item[pObj->usItem].ubClassIndex].ubCalibre &&
 				Magazine[Item[pInSlot->usItem].ubClassIndex].ubAmmoType == Magazine[Item[pObj->usItem].ubClassIndex].ubAmmoType)

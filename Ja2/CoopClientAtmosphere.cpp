@@ -2,7 +2,10 @@
 
 #include "CoopClientAtmospherePolicy.h"
 #include "CoopClientBook.h"
+#include "CoopClientOverheadMap.h"
 #include "CoopClientScenes.h"
+#include "CoopClientSectorPicture.h"
+#include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -12,22 +15,28 @@
 #include "Animation Data.h"
 #include "Cursor Control.h"
 #include "FileMan.h"
+#include "Font Control.h"
 #include "Font.h"
 #include "GameSettings.h"
 #include "Loading Screen.h"
 #include "Map Screen Interface.h"
 #include "Music Control.h"
 #include "Overhead Types.h"
+#include "Rain.h"
 #include "Render Dirty.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
+#include "SmokeEffects.h"
 #include "Sound Control.h"
 #include "Timer Control.h"
+#include "renderworld.h"
+#include "Isometric Utils.h"
 #include "WorldDat.h"
 #include "environment.h"
 #include "gameloop.h"
 #include "local.h"
 #include "mainmenuscreen.h"
+#include "message.h"
 #include "screenids.h"
 #include "soundman.h"
 #include "sysutil.h"
@@ -38,6 +47,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace
 {
@@ -114,6 +124,14 @@ struct AtmosphereState
 	CoopSession::CoopWeather weather = CoopSession::CoopWeather::Normal;
 	std::uint32_t weatherSound = NO_SAMPLE;
 	CoopClientThunder thunder;
+	CoopClientLightning lightning;
+	std::uint8_t flash = 0;
+	// The sounds that stand at a place, and stock's number for each of them here.
+	CoopSession::CoopLastingSounds told;
+	std::array<CoopSession::CoopLastingSound, CoopSession::MaximumCoopLastingSounds> lasting{};
+	std::array<std::int32_t, CoopSession::MaximumCoopLastingSounds> lastingSound{};
+	bool lastingKept = false;
+	std::uint64_t lastingAt = 0;
 
 	CoopClientButtonSound buttons;
 	CoopClientTurnSound turn;
@@ -146,6 +164,12 @@ void ReadPage(AtmosphereState& state) noexcept
 	{
 		CoopSession::CoopBookReader reader(page->bytes);
 		(void)CoopSession::ReadCoopMercVoices(reader, state.team);
+	}
+	state.told.count = 0;
+	if (const auto* page = CoopClientBookPage(chapter, CoopSession::CoopLastingSoundsPageNumber))
+	{
+		CoopSession::CoopBookReader reader(page->bytes);
+		(void)CoopSession::ReadCoopLastingSounds(reader, state.told);
 	}
 }
 
@@ -187,6 +211,14 @@ void DrawTitle(AtmosphereState& state) noexcept
 	catch (...) { state.titleMissing = true; }
 	if (state.titleMissing) BlackFrame();
 	else state.saved = SavedPicture::Title;
+}
+
+// The hint of the loading picture stands among the messages after it, for who reads slowly.
+void TellHint() noexcept
+{
+	CHAR16 hint[CoopSession::CoopMessageLogLineUnits + 1] = {};
+	if (TakeLoadScreenHintForLog(hint, static_cast<UINT32>(std::size(hint))))
+		(void)GetFullEngineCoopClientRuntime().addOwnMessage(FullEngineCoopClientLocalLine(hint, FONT_GRAY2, MSG_INTERFACE));
 }
 
 void DrawLoading(AtmosphereState& state, const LoadingKey& key) noexcept
@@ -249,7 +281,8 @@ void ServiceMusic(AtmosphereState& state, bool sector, bool scene, std::uint64_t
 	const UINT8 mode = GetMusicMode();
 	const bool triumph = IsMusicPlaying() && (mode == MUSIC_TACTICAL_VICTORY || mode == MUSIC_TACTICAL_DEATH);
 	const CoopClientSong song = CoopClientSongFor(sector || state.screen.campaign, !sector && state.screen.laptop, page);
-	if (!scene && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
+	// While the connection is away the song goes on; the title's is for who has no campaign.
+	if (!scene && !state.scene.away() && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
 	// Stock's counters stand still on a client, which has no clock of its own to run.
 	if (now >= state.musicAt + MusicStepMilliseconds)
 	{
@@ -267,15 +300,78 @@ void StopWeatherSound(AtmosphereState& state) noexcept
 	state.weatherSound = NO_SAMPLE;
 }
 
+void StopLastingSounds(AtmosphereState& state) noexcept
+{
+	if (!state.lastingKept) return;
+	state.lastingKept = false;
+	for (const std::int32_t sound : state.lastingSound) DeletePositionSnd(sound);
+	SetPositionSndsInActive();
+}
+
+// Stock's positional sounds, which follow the view (SetPositionSndsVolumeAndPanning).
+void ServiceLastingSounds(AtmosphereState& state, std::uint64_t now) noexcept
+{
+	if (!state.lastingKept)
+	{
+		if (!state.told.count) return;
+		state.lastingKept = true;
+		state.lasting = {};
+		state.lastingSound.fill(-1);
+		SetPositionSndsActive();
+	}
+	for (std::size_t slot = 0; slot < state.lasting.size(); ++slot)
+	{
+		const CoopSession::CoopLastingSound* wanted = nullptr;
+		for (std::size_t index = 0; index < state.told.count; ++index)
+			if (state.told.rows[index].slot == slot) wanted = &state.told.rows[index];
+		if (wanted && TileIsOutOfBounds(wanted->grid)) wanted = nullptr;
+		CoopSession::CoopLastingSound& kept = state.lasting[slot];
+		std::int32_t& sound = state.lastingSound[slot];
+		if (wanted && *wanted == kept) continue;
+		if (sound != -1 && wanted && wanted->sound == kept.sound && wanted->volume == kept.volume && wanted->always == kept.always)
+			SetPositionSndGridNo(sound, wanted->grid);
+		else
+		{
+			DeletePositionSnd(sound);
+			sound = wanted ? NewPositionSnd(wanted->grid, wanted->always ? POSITION_SOUND_STATIONATY_OBJECT : 0, 0,
+				wanted->sound, wanted->volume) : -1;
+		}
+		kept = wanted ? *wanted : CoopSession::CoopLastingSound{};
+	}
+	if (now < state.lastingAt + 100) return;
+	state.lastingAt = now;
+	SetPositionSndsVolumeAndPanning();
+}
+
+// Stock's sound of fires in the view (UpdateFireAmbient).
+void ServiceFire(std::uint64_t now) noexcept
+{
+	bool burning = false;
+	FullEngineCoopClientPresentationView view;
+	if (gGameExternalOptions.fEnableTA && GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr)
+		if (const auto* const picture = CoopClientSectorPicture(*view.snapshot, view.state.worldGeneration))
+			for (const auto& entry : picture->pages())
+				for (const CoopSession::CoopSectorCloud& cloud : entry.second.clouds)
+				{
+					const std::int32_t grid = static_cast<std::int32_t>(cloud.row) * WORLD_COLS + cloud.column;
+					burning = burning || (cloud.type == BURNABLEGAS_SMOKE_EFFECT && !TileIsOutOfBounds(grid) && GridNoOnScreen(grid));
+				}
+	UpdateFireAmbientFor(burning ? TRUE : FALSE, static_cast<UINT32>(now));
+}
+
 void StopAmbience(AtmosphereState& state) noexcept
 {
 	if (!state.ambience) return;
 	state.ambience = state.steady = false;
 	SoundStopAllRandom();
 	StopSSA();
+	StopFireAmbient();
+	StopLastingSounds(state);
 	StopWeatherSound(state);
 	state.weather = CoopSession::CoopWeather::Normal;
 	state.thunder.forget();
+	state.lightning.forget();
+	state.flash = 0;
 }
 
 void StartRandomSounds(const AmbienceKey& key) noexcept
@@ -325,13 +421,49 @@ void ServiceAmbience(AtmosphereState& state, bool sector, std::uint64_t now) noe
 	state.weather = weather;
 	if (state.thunder.observe(page.lightning, now, 1000 + SoundRandomRange(4000)) && page.weather == Weather::Thunderstorm)
 		(void)PlayJA2Ambient(LIGHTNING_1 + SoundRandomRange(2), HIGHVOLUME, 1);
+	ServiceLastingSounds(state, now);
+	ServiceFire(now);
+	const std::uint8_t flash = state.lightning.observe(page.lightning, now, SoundRandomRange(3));
+	state.flash = page.weather == Weather::Thunderstorm ? flash : 0;
+}
+
+UINT8 StockWeather(CoopSession::CoopWeather weather) noexcept
+{
+	switch (weather)
+	{
+		case CoopSession::CoopWeather::Rain: return WEATHER_FORECAST_RAIN;
+		case CoopSession::CoopWeather::Thunderstorm: return WEATHER_FORECAST_THUNDERSHOWERS;
+		case CoopSession::CoopWeather::Sandstorm: return WEATHER_FORECAST_SANDSTORM;
+		case CoopSession::CoopWeather::Snow: return WEATHER_FORECAST_SNOW;
+		default: return WEATHER_FORECAST_NORMAL;
+	}
+}
+
+// Stock's drops, flakes and sand. It draws them over the tactical screen alone: not behind
+// its message boxes, which are a screen of their own, not over the overhead map, and beside
+// the boxes of who speaks.
+void ServiceRain(const AtmosphereState& state, bool sector, std::uint64_t now) noexcept
+{
+	UINT8 weather = WEATHER_FORECAST_NORMAL, light = 0;
+	FullEngineCoopClientPresentationView view;
+	if (sector && state.havePage && state.page.inSector() && !FullEngineCoopClientBattleCovered() &&
+		!CoopClientOverheadMapOpen() && GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr)
+	{
+		weather = StockWeather(state.page.weather);
+		light = view.snapshot->lighting().ambientLightLevel;
+	}
+	// Not enough memory for the drops: the sector is there without them.
+	SGPRect dry[FullEngineCoopClientDryPlaces];
+	const std::size_t boxes = weather == WEATHER_FORECAST_NORMAL ? 0 : FullEngineCoopClientDryBoxes(dry);
+	try { RenderRainFor(weather, light, static_cast<UINT32>(now), dry, static_cast<UINT32>(boxes)); }
+	catch (...) { }
 }
 
 // ---- The mercs ----------------------------------------------------------------------
 
 // Stock's battle sound (TacticalActorBattleSounds) for the two words that answer the
 // player. The client's mercs are pictures of the server's: who spoke last is kept here.
-void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool attention) noexcept
+void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool attention, UINT32 loud = HIGHVOLUME) noexcept
 {
 	AtmosphereState& state = State();
 	if (bodyType == ROBOTNOWEAPON)
@@ -392,7 +524,7 @@ void Say(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid, bool a
 	SOUNDPARMS parameters;
 	std::memset(&parameters, 0xff, sizeof(parameters));
 	parameters.uiSpeed = RATE_11025;
-	parameters.uiVolume = CalculateSpeechVolume(HIGHVOLUME);
+	parameters.uiVolume = CalculateSpeechVolume(loud);
 	parameters.uiLoop = 1;
 	parameters.uiPan = grid < 0 ? MIDDLEPAN : SoundDir(grid);
 	parameters.uiPriority = GROUP_PLAYER;
@@ -461,6 +593,7 @@ void AdvanceCoopClientScene(const CoopClientSceneInput& input) noexcept
 	CoopClientSceneNow now;
 	now.nowMilliseconds = GetJA2MonotonicMilliseconds();
 	now.campaign = input.campaign;
+	now.returning = input.returning;
 	now.map = input.map;
 	now.entering = input.entering;
 	now.zoom = !gGameExternalOptions.fDisableStrategicTransition;
@@ -547,6 +680,8 @@ bool DrawCoopClientScene() noexcept
 			}
 			key.night = CoopClientNightTime(state.minuteOfDay);
 			if (key.valid()) DrawLoading(state, key);
+			// The connection is away, and with it the page that names the sector.
+			else if (state.saved == SavedPicture::Loading) RestoreFrame();
 			// The server says in a moment which sector it is, or it has none yet.
 			else if (elapsed > 2 * CoopClientZoomMilliseconds) DrawTitle(state);
 			break;
@@ -555,12 +690,7 @@ bool DrawCoopClientScene() noexcept
 	return true;
 }
 
-bool CoopClientSceneOnItsWay() noexcept
-{
-	const CoopClientScenePart part = State().scene.part();
-	return part == CoopClientScenePart::Held || part == CoopClientScenePart::Zoom ||
-		part == CoopClientScenePart::FadeOut || part == CoopClientScenePart::Loading;
-}
+bool CoopClientSceneQuiet() noexcept { return State().scene.quiet(GetJA2MonotonicMilliseconds()); }
 
 bool CoopClientSceneHoldsSectorLoad() noexcept
 {
@@ -626,6 +756,11 @@ void SayCoopClientOk(std::uint16_t profile, std::uint8_t bodyType, std::int32_t 
 	Say(profile, bodyType, grid, false);
 }
 
+void SayCoopClientHere(std::uint16_t profile, std::uint8_t bodyType, std::int32_t grid) noexcept
+{
+	if (!gGameSettings.fOptions[TOPTION_MUTE_CONFIRMATIONS]) Say(profile, bodyType, grid, true, MIDVOLUME);
+}
+
 void SayCoopClientOkOnMap(const std::uint16_t* profiles, std::size_t count) noexcept
 {
 	// The robot is no one to ask (stock's AM_A_ROBOT).
@@ -659,6 +794,7 @@ void ServiceCoopClientAtmosphere() noexcept
 	if (sector)
 	{
 		state.scene.sectorShown();
+		TellHint();
 		state.saved = SavedPicture::None;
 		state.hintChosen = false;
 		if (!state.sectorSeen || !state.sectorFades)
@@ -680,6 +816,9 @@ void ServiceCoopClientAtmosphere() noexcept
 
 	ServiceMusic(state, sector, scene, now);
 	ServiceAmbience(state, sector, now);
+	ServiceRain(state, sector, now);
 	ServiceSectorSounds(state, sector);
 	ServiceButtons(state);
 }
+
+std::uint8_t CoopClientLightningNow() noexcept { return State().flash; }

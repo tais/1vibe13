@@ -401,8 +401,8 @@ void Exercise(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf,
 
 	// Stock's swap: the revolver comes back to where the kits were taken from.
 	CoopBookAnswer answer = Move(one, foxId, CoopItemPlace::InSector(kits), FIRSTAIDKIT, hand(foxId), SW38, 1);
-	CoopHeldItem held;
-	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, foxId, {}, held) && held.place.kind == CoopItemPlaceKind::Sector &&
+	CoopMapHeldItem held;
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopMapHeldItem(answer.detail, foxId, {}, held) && held.place.kind == CoopItemPlaceKind::Sector &&
 		held.place.handle != revolver, "the revolver lies in the sector, as a new thing, for the cursor to take");
 	one.look();
 	bool there = false;
@@ -436,7 +436,7 @@ void Exercise(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf,
 	CHECK(Move(two, wolfId, hand(wolfId), SW38, CoopItemPlace::InSector()).outcome == Outcome::Applied && two.number(SW38) == 2 &&
 		!wolf.inventory()[HANDPOS].exists() && Everything() == all, "laid down");
 	answer = Move(two, wolfId, CoopItemPlace::InSector(kits), FIRSTAIDKIT, CoopItemPlace::InSlot(wolfId, SMALLPOCK1POS));
-	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, wolfId, {}, held) && held.place == CoopItemPlace::InSector(kits) &&
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopMapHeldItem(answer.detail, wolfId, {}, held) && held.place == CoopItemPlace::InSector(kits) &&
 		held.count == 1 && wolf.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 2 && Everything() == all,
 		"two of three in a small pocket, one still on the cursor and on its pile");
 	CHECK(Move(two, wolfId, CoopItemPlace::InSlot(wolfId, SMALLPOCK1POS), FIRSTAIDKIT, CoopItemPlace::InSector(), 0, 0, true).outcome == Outcome::Applied &&
@@ -762,8 +762,8 @@ void TestRoad(Player& one, TacticalActor& fox, TacticalActor& raven)
 	raven.inventory()[SMALLPOCK3POS].initialize();
 	const Totals less = Everything();
 	const CoopBookAnswer second = Move(one, id, CoopItemPlace::InSlot(id, HANDPOS), SW38, CoopItemPlace::InSlot(other, HANDPOS), COMBAT_KNIFE);
-	CoopHeldItem held;
-	CHECK(second.outcome == Outcome::Applied && ReadCoopHeldItem(second.detail, other, id, held) && held.place == CoopItemPlace::InSlot(other, SMALLPOCK3POS) &&
+	CoopMapHeldItem held;
+	CHECK(second.outcome == Outcome::Applied && ReadCoopMapHeldItem(second.detail, other, id, held) && held.place == CoopItemPlace::InSlot(other, SMALLPOCK3POS) &&
 		raven.inventory()[HANDPOS].usItem == SW38 && raven.inventory()[SMALLPOCK3POS].usItem == COMBAT_KNIFE && Everything() == less,
 		"with a pocket free it goes there, and the cursor knows");
 	raven.assignment().current() = SECOND_SQUAD;
@@ -796,8 +796,8 @@ void TestCanteen(Player& one, TacticalActor& fox)
 	use.from = CoopItemPlace::InSlot(id, SMALLPOCK3POS);
 	use.item = CANTEEN;
 	const CoopBookAnswer answer = ApplyDedicatedCoopMapItem(one.view, Wire(CoopMapInventoryOrder::Apply, WriteCoopItemUseOrder(use)));
-	CoopHeldItem held;
-	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place == use.from && held.count == 1,
+	CoopMapHeldItem held;
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopMapHeldItem(answer.detail, id, {}, held) && held.place == use.from && held.count == 1,
 		"a drink, and the canteen is still on the cursor");
 	CHECK(fox.inventory()[SMALLPOCK3POS].usItem == CANTEEN && fox.inventory()[SMALLPOCK3POS][0]->data.objectStatus == 40 && fox.vitals().breath() > 40,
 		"with less in it, and the merc has it");
@@ -955,8 +955,8 @@ void TestHandsAndGun(Player& one, TacticalActor& fox)
 	use.from = CoopItemPlace::InSlot(id, HANDPOS);
 	use.item = SW38;
 	const CoopBookAnswer answer = UnloadDedicatedCoopMapItem(one.view, Wire(CoopMapInventoryOrder::Unload, WriteCoopItemUseOrder(use)));
-	CoopHeldItem held;
-	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Slot &&
+	CoopMapHeldItem held;
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopMapHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Slot &&
 		fox.inventory()[held.place.slot].usItem == CLIP38_6 && fox.inventory()[held.place.slot][0]->data.ubShotsLeft == 4 &&
 		!fox.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft, "the rounds are out, in a pocket, for the cursor");
 	CHECK(UnloadDedicatedCoopMapItem(one.view, Wire(CoopMapInventoryOrder::Unload, WriteCoopItemUseOrder(use))).outcome == Outcome::Refused, "once");
@@ -1055,8 +1055,8 @@ void TestBox(Player& one, Player& two, TacticalActor& fox)
 	CHECK(send(two).outcome == Outcome::Refused, "a team mate has nothing to say to this merc");
 	const std::uint32_t before = one.handle(SW38);
 	CoopBookAnswer answer = send(one);
-	CoopHeldItem held;
-	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Slot &&
+	CoopMapHeldItem held;
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopMapHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Slot &&
 		held.place.slot != HANDPOS && fox.inventory()[held.place.slot].usItem == CLIP38_6 &&
 		fox.inventory()[held.place.slot][0]->data.ubShotsLeft == 4, "the rounds of a gun on the ground come onto the cursor");
 	CHECK(fox.inventory()[HANDPOS].usItem == COMBAT_KNIFE && one.handle(SW38) == before && one.find(SW38)->item.units.front().rounds == 0,
@@ -1085,7 +1085,7 @@ void TestBox(Player& one, Player& two, TacticalActor& fox)
 	std::vector<std::uint32_t> purses;
 	for (const CoopPoolItem& place : one.items) if (place.item.item == MONEY) purses.push_back(place.item.units.front().amount);
 	std::sort(purses.begin(), purses.end());
-	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Sector &&
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopMapHeldItem(answer.detail, id, {}, held) && held.place.kind == CoopItemPlaceKind::Sector &&
 		purses == std::vector<std::uint32_t>{1500, 3500}, "some of the money is on the cursor, none is lost");
 	money.amount = 3500;
 	CHECK(take().outcome == Outcome::Stale, "all of it is an ordinary click");

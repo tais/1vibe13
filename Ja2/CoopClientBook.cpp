@@ -4,6 +4,7 @@
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientItemGestures.h"
 #include "CoopClientWorldUse.h"
 #include "CoopClientMapBoxes.h"
 #include "CoopClientMapGroup.h"
@@ -47,6 +48,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
 		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},
 		{CoopSession::CoopBookChapter::MapBoxes, &TakeCoopClientMapBoxAnswer},
+		{CoopSession::CoopBookChapter::MercItems, &TakeCoopClientItemAnswer},
 		{CoopSession::CoopBookChapter::MapCharacter, &TakeCoopClientMapGroupAnswer},
 		{CoopSession::CoopBookChapter::MapInventory, &TakeCoopClientMapInventoryAnswer},
 	};

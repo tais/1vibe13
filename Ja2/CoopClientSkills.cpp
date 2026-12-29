@@ -2,6 +2,8 @@
 
 #include "CoopClientBook.h"
 #include "CoopClientSkillMenu.h"
+#include "CoopClientStockBox.h"
+#include "CoopClientWindowParts.h"
 #include "CoopClientWorldUse.h"
 #include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -26,7 +28,6 @@
 #include "english.h"
 #include "himage.h"
 #include "input.h"
-#include "line.h"
 #include "local.h"
 #include "message.h"
 #include "renderworld.h"
@@ -46,6 +47,7 @@
 
 using namespace CoopSession;
 using namespace CoopClientSkills;
+using namespace CoopClientStockBox;
 
 // Stock's words; the table's own header takes no more readers.
 extern STR16 gzMercSkillTextNew[];
@@ -62,11 +64,6 @@ extern STR16 FaceDirs[8];
 extern BOOLEAN gDisplayEnemyRoles;
 // Stock's help text (sgp/mousesystem.cpp), for lines the engine does not own.
 extern INT16 gsFastHelpDelay;
-bool isTooltipScalingEnabled();
-UINT16 GetScaledFontHeight();
-INT16 GetWidthOfString(const STR16 text);
-INT16 GetNumberOfLinesInHeight(const STR16 text);
-void DisplayHelpTokenizedString(const STR16 text, INT16 x, INT16 y);
 
 namespace
 {
@@ -128,92 +125,7 @@ void ServeOrder()
 
 // ---- pictures ----
 
-struct Picture
-{
-	std::string file;
-	UINT32 object = 0;
-	bool loaded = false;
-
-	bool load(const char* name)
-	{
-		VOBJECT_DESC description{};
-		description.fCreateFlags = VOBJECT_CREATE_FROMFILE;
-		std::snprintf(description.ImageFile, sizeof(description.ImageFile), "%s", name);
-		loaded = AddVideoObject(&description, &object) != FALSE;
-		file = name;
-		return loaded;
-	}
-	void release() noexcept
-	{
-		if (loaded) (void)DeleteVideoObjectFromIndex(object);
-		loaded = false;
-		file.clear();
-	}
-	void draw(std::uint16_t frame, std::int32_t x, std::int32_t y) const noexcept
-	{
-		HVOBJECT picture = nullptr;
-		if (loaded && GetVideoObject(&picture, object) && picture && frame < picture->usNumberOfObjects)
-			(void)BltVideoObject(FRAME_BUFFER, picture, frame, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
-	}
-};
-Picture buttonPicture, arrowPicture, planPicture;
-
-// Stock keeps these for as long as a box is up; here they are read once.
-void LoadOnce(Picture& picture, const char* file)
-{
-	if (picture.file.empty()) (void)picture.load(file);
-}
-
-constexpr std::int32_t ButtonWidth = 61, ButtonHeight = 20, ButtonGap = 15; // MessageBoxScreen.cpp
-
-void DrawButton(std::int32_t x, std::int32_t y, const wchar_t* text, bool pressed, UINT8 colour = FONT_MCOLOR_WHITE)
-{
-	LoadOnce(buttonPicture, "INTERFACE\\popupbuttons.sti");
-	buttonPicture.draw(pressed ? 1 : 0, x, y);
-	CHAR16 label[64] = {};
-	for (std::size_t i = 0; text && text[i] && i + 1 < 64; ++i) label[i] = text[i];
-	SetFontDestBuffer(FRAME_BUFFER, x + 3, y + 2, x + ButtonWidth - 3, y + ButtonHeight - 2, FALSE);
-	SetFont(FONT12ARIAL);
-	SetFontBackground(FONT_MCOLOR_BLACK);
-	SetFontForeground(colour);
-	SetFontShadow(DEFAULT_SHADOW);
-	mprintf(x + 3 + (ButtonWidth - 6 - StringPixLength(label, FONT12ARIAL)) / 2 + pressed,
-		y + 1 + (ButtonHeight - GetFontHeight(FONT12ARIAL)) / 2 + pressed, L"%ls", label);
-	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
-}
-
-// The frame and the text of DoMessageBox, in the middle of the screen.
-struct Frame
-{
-	std::int32_t box = -1, x = 0, y = 0;
-	UINT16 width = 0, height = 0;
-	std::wstring text;
-
-	void release() noexcept
-	{
-		if (box != -1) (void)RemoveMercPopupBoxFromIndex(static_cast<UINT32>(box));
-		box = -1;
-	}
-	bool draw(const std::wstring& words, UINT16 wide, UINT16 room, bool fixedWidth)
-	{
-		if (box != -1 && text != words) release();
-		if (box == -1)
-		{
-			CHAR16 message[256] = {};
-			std::copy_n(words.begin(), (std::min)(words.size(), std::size_t(255)), message);
-			box = PrepareMercPopupBox(-1, DIALOG_MERC_POPUP_BACKGROUND, DIALOG_MERC_POPUP_BORDER, message, wide, 40, 10,
-				static_cast<UINT16>(30 + room), &width, &height, fixedWidth ? TRUE : FALSE);
-			if (box == -1) return false;
-			text = words;
-		}
-		x = (static_cast<std::int32_t>(SCREEN_WIDTH) - width) / 2;
-		y = (static_cast<std::int32_t>(SCREEN_HEIGHT) - height) / 2;
-		// Another screen may have cleared the popup boxes: made again in the next frame.
-		if (RenderMercPopUpBoxFromIndex(box, static_cast<INT16>(x), static_cast<INT16>(y), FRAME_BUFFER)) return true;
-		box = -1;
-		return false;
-	}
-};
+Picture arrowPicture, planPicture;
 
 // DropDownBase::Display and what it draws, on this file's own list.
 void Border(std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height)
@@ -298,24 +210,7 @@ void DrawHelp(const wchar_t* text, std::int32_t lineX, std::int32_t lineY)
 		help.since = now;
 	}
 	if (now - help.since < static_cast<std::uint64_t>((std::max)(gsFastHelpDelay, INT16(0)))) return;
-	const float scale = isTooltipScalingEnabled() ? fTooltipScaleFactor : 1.0f;
-	const std::int32_t width = GetWidthOfString(help.text.data()) + static_cast<std::int32_t>(10 * scale);
-	const std::int32_t height = GetNumberOfLinesInHeight(help.text.data()) * (GetScaledFontHeight() + 1) + static_cast<std::int32_t>(8 * scale);
-	const std::int32_t screenWidth = SCREEN_WIDTH, screenHeight = SCREEN_HEIGHT;
-	std::int32_t x = (std::max)(0, lineX + 10), y = (std::max)(0, lineY - height);
-	if (x + width >= screenWidth) x = (std::max)(0, screenWidth - width - 4);
-	if (y + height >= screenHeight) y = (std::max)(0, screenHeight - height - 15);
-	UINT32 pitch = 0;
-	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
-	if (!buffer) return;
-	SetClippingRegionAndImageWidth(pitch, 0, 0, screenWidth, screenHeight);
-	RectangleDraw(TRUE, x + 1, y + 1, x + width - 1, y + height - 1, Get16BPPColor(FROMRGB(65, 57, 15)), buffer);
-	RectangleDraw(TRUE, x, y, x + width - 2, y + height - 2, Get16BPPColor(FROMRGB(227, 198, 88)), buffer);
-	UnLockVideoSurface(FRAME_BUFFER);
-	ShadowVideoSurfaceRect(FRAME_BUFFER, x + 2, y + 2, x + width - 3, y + height - 3);
-	ShadowVideoSurfaceRect(FRAME_BUFFER, x + 2, y + 2, x + width - 3, y + height - 3);
-	SetFontDestBuffer(FRAME_BUFFER, 0, 0, screenWidth, screenHeight, FALSE);
-	DisplayHelpTokenizedString(help.text.data(), static_cast<INT16>(x + 5 * scale), static_cast<INT16>(y + 5 * scale));
+	DrawCoopClientHelp({lineX, lineY, 1, 1}, help.text.c_str());
 }
 
 // ---- the skills menu ----
@@ -1094,7 +989,8 @@ void CloseCoopClientSkillBoxes() noexcept
 	display.again = true;
 }
 
-bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || box.kind != BoxKind::None || CoopClientWorldUseBoxUp(); }
+bool CoopClientSkillQuestionUp() noexcept { return box.kind != BoxKind::None || CoopClientWorldUseBoxUp(); }
+bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || CoopClientSkillQuestionUp(); }
 
 bool TakeCoopClientSkillAnswer(const CoopBookAnswer& answer)
 {

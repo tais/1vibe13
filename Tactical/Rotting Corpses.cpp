@@ -637,7 +637,7 @@ INT32 AddRottingCorpseForStaticPresentation( const ROTTING_CORPSE_DEFINITION &Co
 	Corpse.name[ 0 ] = 0;
 	Corpse.fAttractCrowsOnlyWhenOnScreen = FALSE;
 
-	ANITILE_PARAMS AniParams;
+	ANITILE_PARAMS AniParams = {};
 	return( ShowRottingCorpse( iIndex, fFourDirections ? ANITILE_USE_4DIRECTION_FOR_START_FRAME :
 		ANITILE_USE_DIRECTION_FOR_START_FRAME, AniParams ) ? iIndex : -1 );
 }
@@ -647,7 +647,7 @@ INT32	AddRottingCorpse( ROTTING_CORPSE_DEFINITION *pCorpseDef )
 {
 	INT32					iIndex;
 	ROTTING_CORPSE			*pCorpse;
-	ANITILE_PARAMS			AniParams;
+	ANITILE_PARAMS			AniParams = {};
 	STRUCTURE_FILE_REF		*pStructureFileRef = NULL;
 	CHAR8					zFilename[150];
 	DB_STRUCTURE_REF		*pDBStructureRef;
@@ -1705,7 +1705,7 @@ void VaporizeCorpse( INT32 sGridNo, INT8 asLevel, UINT16 usStructureID )
 	STRUCTURE				*pStructure, *pBaseStructure;
 	ROTTING_CORPSE	*pCorpse = NULL;
 	INT32 sBaseGridNo;
-	ANITILE_PARAMS		AniParams;
+	ANITILE_PARAMS		AniParams = {};
 
 	pStructure = FindStructureByID( sGridNo, usStructureID );
 

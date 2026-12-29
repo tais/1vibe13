@@ -101,9 +101,10 @@ void Codec()
 		back.corpses[1].skin[0] == 0, "two people who fell on one tile");
 
 	CoopSectorPage items = Page(Kind::Items, 0, 0);
-	items.items = {{1, 1, 1100, 0, false}, {1, 1, 1100, 12, false}, {1, 1, 5, 0, false}, {1, 1, 70, 0, true}};
-	back = RoundTrip(items, 20 + 4 * 6);
-	CHECK(back.items.size() == 4 && back.items[1].item == 1100 && back.items[1].height == 12 && back.items[3].onRoof,
+	items.items = {{1, 1, 1100, 0, false}, {1, 1, 1100, 12, false}, {1, 1, 5, 0, false, 12}, {1, 1, 70, 0, true}};
+	back = RoundTrip(items, 20 + 4 * 7);
+	CHECK(back.items.size() == 4 && back.items[1].item == 1100 && back.items[1].height == 12 && back.items[3].onRoof &&
+		back.items[1].count == 1 && back.items[2].count == 12,
 		"a pile, and something on the roof above it");
 
 	// The largest world there can be still fits into the numbers a chapter has.
@@ -159,6 +160,8 @@ void Validation()
 	CoopSectorPage items = Page(Kind::Items, 0, 0);
 	items.items.assign(4, {1, 1, 5, 0, false});
 	CHECK(Refused(items), "more items on a tile than stock draws");
+	items.items = {{1, 1, 5, 0, false, 0}};
+	CHECK(Refused(items), "a heap of nothing");
 
 	// Every cut, and every byte too many.
 	CoopSectorPage good = Page(Kind::Terrain, 0, 0), read;

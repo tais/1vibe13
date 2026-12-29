@@ -78,6 +78,7 @@ void DrawCoopClientHelp(const CoopClientRect& button, const wchar_t* text) noexc
 	region.RegionBottomRightX = static_cast<INT16>(button.x + button.width - 1);
 	region.RegionBottomRightY = static_cast<INT16>(button.y + button.height - 1);
 	region.FastHelpText = const_cast<CHAR16*>(text); // only read
+	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
 	DisplayFastHelp(&region);
 }
 

@@ -108,6 +108,12 @@ void RefreshScreen(void *DummyVariable);
 // over the frame in RefreshScreen; used for a smooth GPU screen fade.
 void SetFrameFadeAlpha(unsigned char a);
 
+// A picture as wide as the screen that lies over the whole frame while it is shown, over
+// the pointer too, and never in the frame buffer itself (stock's rain and snow). Pixels of
+// the colour `transparent` let the frame through. It stays until the next call; no
+// pixels = none.
+void SetFrameOverlay(const PIXEL* pixels, PIXEL transparent, INT32 left, INT32 top, INT32 right, INT32 bottom);
+
 // Idle-frame instrumentation (perf v3 #7), MEASUREMENT ONLY -- does not change
 // rendering. Marks the current frame as "something visibly changed" so the
 // idle-frame counter in RefreshScreen can tell would-be-skippable presents from

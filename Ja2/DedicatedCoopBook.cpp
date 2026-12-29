@@ -21,6 +21,7 @@
 #include "DedicatedCoopAssignments.h"
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopSkills.h"
+#include "DedicatedCoopItemGestures.h"
 #include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopScenes.h"
 #include <Multiplayer/CoopScenes.h>
@@ -28,6 +29,7 @@
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopMapDetails.h"
 #include "DedicatedCoopWorldUse.h"
 #include "DedicatedCoopMapCharacter.h"
 #include "DedicatedCoopMapColours.h"
@@ -81,6 +83,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopUnderground},
+		{CoopSession::CoopBookChapter::Country, 500, WriteDedicatedCoopMapDetails},
 		{CoopSession::CoopBookChapter::Country, 5000, WriteDedicatedCoopMapColours},
 		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
 		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},
@@ -191,6 +194,13 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapInventoryOrder::Money, &SplitDedicatedCoopMapMoney},
 		{CoopSession::CoopMapInventoryOrder::Gear, &EquipDedicatedCoopMapMerc},
 		{CoopSession::CoopMapInventoryOrder::Magazines, &FillDedicatedCoopMagazines},
+		{CoopSession::CoopItemOrder::Put, &PutDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Tidy, &TidyDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Hand, &HandDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Use, &UseDedicatedCoopItem},
+		{CoopSession::CoopItemOrder::Key, &PressDedicatedCoopItemKey},
+		{CoopSession::CoopItemOrder::Pack, &HandleDedicatedCoopPacks},
+		{CoopSession::CoopItemOrder::Sector, &ArrangeDedicatedCoopSectorItems},
 		{CoopSession::CoopWorldUseOrder::Place, &UseDedicatedCoopPlace},
 		{CoopSession::CoopWorldUseOrder::Steal, &RunDedicatedCoopSteal},
 		{CoopSession::CoopWorldUseOrder::TakeStolen, &TakeDedicatedCoopStolen},

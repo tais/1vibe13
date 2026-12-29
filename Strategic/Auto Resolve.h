@@ -60,6 +60,10 @@ struct NativeHeadlessAutoResolveSummary
 // Captured: the enemy took the unconscious mercs prisoner.
 NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 	NativeHeadlessAutoResolveSummary& summary );
+// The same for creatures (or a raid) that attack such a sector; they come without a group. If they win, they
+// eat civilians, and the sector stays the players'. The attack is over in any case.
+NativeHeadlessAutoResolveResult RunHeadlessCreatureAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY,
+	NativeHeadlessAutoResolveSummary& summary );
 // After the caller has published its outcome notice: the change of control a
 // lost autoresolve leaves pending (stock applies it on the map screen).
 void ApplyHeadlessAutoResolveSectorLoss();

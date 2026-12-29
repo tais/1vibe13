@@ -836,6 +836,12 @@ void EnvDoLightning(void)
 	}
 }
 
+UINT8 GetAmbientLightLevelWithoutLightning( void )
+{
+	return gfLightningInProgress && GetWeatherInCurrentSector() == WEATHER_FORECAST_THUNDERSHOWERS ?
+		ubRealAmbientLightLevel : LightGetAmbient();
+}
+
 BOOLEAN LightningEndOfTurn( UINT8 ubTeam )
 {
 	// Below ground no storm shows, and nothing there would carry the lightning on
@@ -1101,7 +1107,7 @@ void AddSnakeAmim( INT32 sGridno, UINT8 usDirection )
 {
 	if ( !TileIsOutOfBounds( sGridno ) )
 	{
-		ANITILE_PARAMS	AniParams;
+		ANITILE_PARAMS	AniParams = {};
 		memset( &AniParams, 0, sizeof(ANITILE_PARAMS) );
 		
 		AniParams.sGridNo = sGridno;

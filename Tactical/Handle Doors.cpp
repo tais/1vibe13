@@ -170,6 +170,9 @@ ImmediateDoorOpenCloseResult TryHandleDoorOpenCloseImmediately(
 	STRUCTURE* const swapped = SwapStructureForPartner(baseGrid, structure);
 	if (!swapped)
 	{
+		// Something stands in its way, and it is as it was.
+		if (node->pStructureData && ((node->pStructureData->fFlags & STRUCTURE_OPEN) != 0) == currentlyOpen)
+			return ImmediateDoorOpenCloseResult::Rejected;
 		MarkJa2TacticalWorldIntegrityFailure();
 		return ImmediateDoorOpenCloseResult::IntegrityFailure;
 	}
@@ -275,9 +278,13 @@ ImmediateDoorOpenCloseResult TryHandleContainerOpenCloseImmediately(
 			resultingBase = base;
 			return ImmediateDoorOpenCloseResult::Applied;
 		}
+		// Something stands where the other half needs room: it is as it was. That is a
+		// refused order and no reason to end the game.
+		if (wallSwitch ? IsWorkingSwitch(base) : IsWorkingContainer(base))
+			return ImmediateDoorOpenCloseResult::Rejected;
 	}
 	catch (...) {}
-	// The old half is gone, or what lies in it already shows.
+	// The old half is gone.
 	MarkJa2TacticalWorldIntegrityFailure();
 	return ImmediateDoorOpenCloseResult::IntegrityFailure;
 }
@@ -1283,7 +1290,7 @@ BOOLEAN HandleDoorsOpenClose( TacticalActor *pSoldier, INT32 sGridNo, STRUCTURE 
 	LEVELNODE *pNode;
 	INT32 cnt;
 	BOOLEAN fOpenedGraphic = FALSE;
-	ANITILE_PARAMS AniParams;
+	ANITILE_PARAMS AniParams = {};
 	BOOLEAN fDoAnimation = TRUE;
 	STRUCTURE *pBaseStructure;
 	UINT32 uiSoundID;

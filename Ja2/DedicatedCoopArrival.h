@@ -16,9 +16,10 @@ struct GROUP;
 enum class DedicatedCoopArrivalKind : std::uint8_t
 {
 	WildernessNpc, CoordinateAttack, Battle,
-	// Server-only: a battle with the army where no merc of ours can fight (only
-	// militia, or only unconscious mercs). There is no player choice in stock
-	// either; the server autoresolves it.
+	// Server-only: a battle where no merc of ours can fight (only militia, or
+	// only unconscious mercs), with the army, or with creatures who come without
+	// a group. There is no player choice in stock either; the server
+	// autoresolves it.
 	MilitiaBattle
 };
 struct DedicatedCoopArrivalDecision
@@ -39,6 +40,8 @@ struct DedicatedCoopArrivalDecision
 	bool justRetreated = false, highPotentialForAmbush = false, autoAmbush = false, cantRetreat = false;
 	// The players' answer to the stock militia reinforcement question.
 	NativePreBattleReinforcement reinforcement = NativePreBattleReinforcement::Unasked;
+	// Nobody arrived: creatures attack those who hold the sector without us.
+	bool withoutGroup() const noexcept { return kind == DedicatedCoopArrivalKind::MilitiaBattle && !group.valid(); }
 };
 enum class DedicatedCoopArrivalReply : std::uint8_t { Acknowledge, Stop };
 enum class DedicatedCoopMilitiaBattleResult : std::uint8_t
@@ -89,6 +92,17 @@ enum class DedicatedCoopArrivalFightResult : std::uint8_t
 	GroupChanged, OtherDecisionsPending, NotOffered, Failed
 };
 
+// What becomes of creatures (or a raid) about to attack a sector with somebody of ours in it.
+enum class DedicatedCoopCreatureAttackResult : std::uint8_t
+{
+	// A decision waits: the players' panel, or the autoresolve of those who hold the sector.
+	Pending,
+	// A quiet sector is loaded. The players return to the map, and the caller books the attack again.
+	WaitsForMap,
+	// The server cannot offer this battle. Nothing changed.
+	NoBattle
+};
+
 // Main-thread, runtime-owned pending native decisions. Not a second encounter
 // engine and not a peer authority. No default binding: single player and legacy
 // multiplayer retain their existing dialogs. The save made when the server stops
@@ -128,6 +142,7 @@ public:
 	void reset() noexcept;
 private:
 	friend bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind, const GROUP*, const GROUP*, unsigned) noexcept;
+	friend DedicatedCoopCreatureAttackResult DeferDedicatedCoopCreatureAttack() noexcept;
 	friend void UnbindDedicatedCoopArrivalState(DedicatedCoopArrivalState&) noexcept;
 	friend bool CaptureDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>&) noexcept;
 	friend void AdoptStagedDedicatedCoopArrivals(DedicatedCoopArrivalState&) noexcept;
@@ -174,6 +189,11 @@ bool UsesCheckedDedicatedCoopAimArrivals() noexcept;
 // otherSquads is stock's count of the squads a coordination question is about.
 bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group,
 	const GROUP* dialogGroup = nullptr, unsigned otherSquads = 0) noexcept;
+// The same for creatures (or a raid): stock's own code has chosen their sector and
+// their number (Creature Spreading.h, CreaturesAreAttacking) and would open its panel or
+// its autoresolve now. They come without a group. A squad of ours on foot in the sector
+// stands for its battle; without one the battle is settled as the army's there would be.
+DedicatedCoopCreatureAttackResult DeferDedicatedCoopCreatureAttack() noexcept;
 // Peaceful play in a loaded sector runs the clock, and no stock box can be
 // answered there. A battle arriving in any sector, the loaded one included
 // (walls 3/3n), is postponed one game minute, as stock postpones one during a

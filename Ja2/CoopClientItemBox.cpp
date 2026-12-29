@@ -1166,7 +1166,7 @@ bool MayLieIn(const State& state, TacticalEntityId merc, std::uint8_t slot)
 	return CanItemFitInPosition(soldier, &held, static_cast<INT8>(slot), FALSE) != FALSE;
 }
 
-bool OpenPocket(State& state, TacticalEntityId merc, std::uint8_t slot, bool box)
+bool OpenPocket(State& state, TacticalEntityId merc, std::uint8_t slot, bool box, bool mayChange)
 {
 	TacticalActor* const soldier = ResolveJa2TacticalEntity(merc);
 	const CoopItem* const item = PocketOf(merc, slot);
@@ -1182,6 +1182,7 @@ bool OpenPocket(State& state, TacticalEntityId merc, std::uint8_t slot, bool box
 	// Stock's box stays with its item until it is closed.
 	if (InItemDescriptionBox()) return true;
 	if (lifted && state.held.object == 0) thing.object = 1;
+	thing.mayChange = mayChange;
 	// Stock's own refusal is an answer, too.
 	const std::size_t before = state.wishes.size();
 	return OpenBox(state, thing) || state.wishes.size() != before;
@@ -1235,9 +1236,9 @@ bool OpenCoopClientItemStack(const CoopClientItemBoxThing& thing) noexcept
 	catch (...) { CloseCoopClientItemBox(); return false; }
 }
 
-bool OpenCoopClientItemPocket(TacticalEntityId merc, std::uint8_t slot, bool box) noexcept
+bool OpenCoopClientItemPocket(TacticalEntityId merc, std::uint8_t slot, bool box, bool mayChange) noexcept
 {
-	try { return OpenPocket(Box(), merc, slot, box); }
+	try { return OpenPocket(Box(), merc, slot, box, mayChange); }
 	catch (...) { CloseCoopClientItemBox(); return false; }
 }
 

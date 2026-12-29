@@ -264,6 +264,9 @@ BOOLEAN DrawItemPoolList( ITEM_POOL *pItemPool, INT32 sGridNo, UINT8 bCommand, I
 BOOLEAN RemoveItemFromPool( INT32 sGridNo, INT32 iItemIndex, UINT8 ubLevel );
 // A merc took something from this tile: an owner who sees the merc reacts a second later.
 void AwaitOwnerReaction( TacticalActor& thief, INT32 sGridNo );
+// Stock's words after a pickup (0: nothing left there to talk about), and what lies hidden beside it.
+void SpeakAboutPickup( TacticalActor *pSoldier, INT32 iItemIndex, INT32 sGridNo, BOOLEAN fShouldSayCoolQuote, BOOLEAN fSaidBoobyTrapQuote );
+BOOLEAN ItemIsCool( OBJECTTYPE * pObj );
 // The game has one such timer for everything. FALSE while something else waits on it.
 BOOLEAN OwnerReactionCanWait( void );
 BOOLEAN ItemExistsAtLocation( INT32 sGridNo, INT32 iItemIndex, UINT8 ubLevel );

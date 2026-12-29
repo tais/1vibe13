@@ -646,6 +646,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_merc_records COMMAND native_coop_merc_records_tests)
   set_tests_properties(native_coop_merc_records PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_merc_records_tests)
+  add_executable(native_coop_item_gestures_tests tests/native_coop_item_gestures_tests.cpp)
+  target_compile_definitions(native_coop_item_gestures_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_item_gestures_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  add_test(NAME native_coop_item_gestures COMMAND native_coop_item_gestures_tests)
+  set_tests_properties(native_coop_item_gestures PROPERTIES TIMEOUT 120)
+  add_dependencies(ja2_headless_tests native_coop_item_gestures_tests)
 
   # Stock's own team and merc panel on the client, drawn over pictures made by the test.
   add_executable(native_coop_stock_panels_tests tests/native_coop_stock_panels_tests.cpp)
@@ -1093,12 +1099,13 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_auto_resolve_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(auto_resolve_case IN ITEMS militia server-stops retreat surrender one-surrenders)
+  foreach(auto_resolve_case IN ITEMS militia server-stops retreat surrender one-surrenders crowd creatures creatures-militia creatures-win)
     add_test(NAME native_coop_auto_resolve_${auto_resolve_case}
       COMMAND native_coop_auto_resolve_tests --${auto_resolve_case})
   endforeach()
   set_tests_properties(native_coop_auto_resolve native_coop_auto_resolve_militia native_coop_auto_resolve_server-stops
-    native_coop_auto_resolve_retreat native_coop_auto_resolve_surrender native_coop_auto_resolve_one-surrenders PROPERTIES TIMEOUT 60)
+    native_coop_auto_resolve_retreat native_coop_auto_resolve_surrender native_coop_auto_resolve_one-surrenders native_coop_auto_resolve_crowd
+    native_coop_auto_resolve_creatures native_coop_auto_resolve_creatures-militia native_coop_auto_resolve_creatures-win PROPERTIES TIMEOUT 60)
   target_compile_definitions(native_coop_vehicles_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   foreach(vehicle_case IN ITEMS flight debt shot-down questions sector exit-menu)
@@ -1121,6 +1128,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     COMMAND native_coop_defensive_arrival_tests --militia-stays)
   add_test(NAME native_coop_defensive_arrival_meets_somebody
     COMMAND native_coop_defensive_arrival_tests --meets-somebody)
+  add_test(NAME native_coop_defensive_arrival_soldiers_land
+    COMMAND native_coop_defensive_arrival_tests --soldiers-land)
   foreach(arrival_case IN ITEMS battle coordinate coordinate-together coordinate-alone coordinate-onward coordinate-three bloodcats nonfinal stale capacity multiple invalid ambush deployment scout retreat concealed reinforcements prepare-failure retreat-action retreat-failure retreat-warning-failure)
     add_test(NAME native_coop_arrival_${arrival_case} COMMAND native_coop_arrival_tests --${arrival_case})
     set_tests_properties(native_coop_arrival_${arrival_case} PROPERTIES TIMEOUT 30)

@@ -402,6 +402,9 @@ void PrepareNativePreBattleParticipants(GROUP*& pBattleGroup,
 	BOOLEAN fScoutPresent = FALSE;	// Added by SANDRO
 	BOOLEAN fAirDrop = FALSE;		// Added by Flugente
 	UINT16  usDeploymentLeadership = 0;
+	// Creatures come without a group, and so do soldiers from a helicopter. The first of our mercs found
+	// below lends the battle his, which does not make it an attack of his.
+	const bool fAttackWithoutGroup = pBattleGroup == NULL;
 
 	CheckForRobotAndIfItsControlled();
 
@@ -499,7 +502,7 @@ void PrepareNativePreBattleParticipants(GROUP*& pBattleGroup,
 
 	if( gfPersistantPBI )
 	{
-		if( !pBattleGroup )
+		if( fAttackWithoutGroup )
 		{
 			if ( gubSpecialEncounterCodeForEnemyHeli )
 			{
@@ -509,24 +512,7 @@ void PrepareNativePreBattleParticipants(GROUP*& pBattleGroup,
 			else
 			{
 				//creature's attacking!
-				switch ( guCreatureAttackType )
-				{
-				case CREATURE_ATTACK_TYPE_BLOODCAT:
-					SetEnemyEncounterCode( BLOODCAT_ATTACK_CODE );
-					break;
-
-				case CREATURE_ATTACK_TYPE_ZOMBIE:
-					SetEnemyEncounterCode( ZOMBIE_ATTACK_CODE );
-					break;
-
-				case CREATURE_ATTACK_TYPE_BANDIT:
-					SetEnemyEncounterCode( BANDIT_ATTACK_CODE );
-					break;
-
-				default:
-					SetEnemyEncounterCode( CREATURE_ATTACK_CODE );
-					break;
-				}
+				SetEnemyEncounterCode( CreatureAttackEncounterCode() );
 			}
 		}
 		else if ( pBattleGroup->usGroupTeam == OUR_TEAM )
@@ -958,6 +944,8 @@ std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker)
 		return NumStationaryEnemiesInSector(attacker.ubSectorX, attacker.ubSectorY) ? ENTERING_ENEMY_SECTOR_CODE :
 			NativeSquadMeetsTransport(attacker) ? TRANSPORT_INTERCEPT_CODE : ENEMY_ENCOUNTER_CODE;
 	if (attacker.usGroupTeam == ENEMY_TEAM && attacker.pEnemyGroup->ubIntention == TRANSPORT) return TRANSPORT_INTERCEPT_CODE;
+	// Out of the queen's helicopters, for which stock has a panel without a group.
+	if (attacker.usGroupTeam == ENEMY_TEAM && (attacker.uiFlags & GROUPFLAG_LANDED_FROM_AIR)) return ENEMY_INVASION_AIRDROP_CODE;
 	//SAM sites not in towns will also be considered to be important
 	if (GetTownIdForSector(attacker.ubSectorX, attacker.ubSectorY) ||
 		(SectorInfo[SECTOR(attacker.ubSectorX, attacker.ubSectorY)].uiFlags & SF_SAM_SITE)) return ENEMY_INVASION_CODE;
@@ -997,6 +985,27 @@ static bool NativeMercCanFightIn(std::uint8_t x, std::uint8_t y)
 			!AssignmentStaysOutOfBattle(*actor) && !AssignmentUnsupportedInBattle(*actor)) return true;
 	}
 	return false;
+}
+
+GROUP* FindNativePreBattleSquad(std::uint8_t x, std::uint8_t y)
+{
+	for (GROUP* group = gpGroupList; group; group = group->next)
+	{
+		if (group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fBetweenSectors || !BattleGroupHasKnownTransport(*group) ||
+			group->ubSectorX != x || group->ubSectorY != y || group->ubSectorZ || GroupHasInTransitDeadOrPOWMercs(group)) continue;
+		bool fits = true, speaker = false;
+		for (const PLAYERGROUP* member = group->pPlayerList; member; member = member->next)
+		{
+			const auto* actor = ResolvePlayerGroupMember(member);
+			fits = fits && actor && !actor->deployment().isBetweenSectors() && actor->deployment().sectorX() == x &&
+				actor->deployment().sectorY() == y && !actor->deployment().sectorZ();
+			if (!fits || (actor->status().flags() & SOLDIER_VEHICLE)) continue; // the vehicle itself rides with its group
+			fits = !AssignmentStaysOutOfBattle(*actor) && !AssignmentUnsupportedInBattle(*actor);
+			speaker = speaker || (actor->vitals().health() >= OKLIFE && !AM_A_ROBOT(actor) && !AM_AN_EPC(actor));
+		}
+		if (fits && speaker) return group;
+	}
+	return nullptr;
 }
 
 bool NativePreBattleEnemyCountKnown()
@@ -1082,6 +1091,9 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	}
 	const bool bloodcats = GetEnemyEncounterCode() == BLOODCAT_AMBUSH_CODE || GetEnemyEncounterCode() == ENTERING_BLOODCAT_LAIR_CODE;
 	if (enemyAttack && bloodcats) return Result::UnsupportedContext;
+	// Creatures come without a group: the squad in the town stands for the battle.
+	const bool creatures = playerAttack && CreaturesAreAttacking(battleGroup.ubSectorX, battleGroup.ubSectorY) &&
+		GetEnemyEncounterCode() == CreatureAttackEncounterCode();
 	unsigned speakers = 0;
 	for (const PLAYERGROUP* member = dialogGroup.pPlayerList; member; member = member->next)
 	{
@@ -1131,7 +1143,7 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 			!actor->deployment().sectorZ() && actor->deployment().previousSectorId() == 255)
 			return Result::UnsupportedContext;
 	}
-	const bool reinforcementsOffered = !bloodcats && gGameExternalOptions.gfAllowReinforcements &&
+	const bool reinforcementsOffered = !bloodcats && !creatures && gGameExternalOptions.gfAllowReinforcements &&
 		IsThereMilitiaInAdjacentSector(battleGroup.ubSectorX, battleGroup.ubSectorY);
 	if (reinforcementsOffered && reinforcement == NativePreBattleReinforcement::Unasked)
 		return Result::ReinforcementDecisionRequired;
@@ -1144,7 +1156,12 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	gfBlitBattleSectorLocator = TRUE;
 	gubPBSectorX = battleGroup.ubSectorX; gubPBSectorY = battleGroup.ubSectorY; gubPBSectorZ = battleGroup.ubSectorZ;
 	gAmbushRadiusModifier = 0.0f;
-	if (!bloodcats)
+	if (creatures)
+	{
+		// Stock opens its panel at once: nobody speaks first, and no militia are sent for.
+		if (!CheckFact(FACT_FIRST_BATTLE_FOUGHT, 0)) SetFactTrue(FACT_FIRST_BATTLE_BEING_FOUGHT);
+	}
+	else if (!bloodcats)
 	{
 		if (gGameExternalOptions.gfAllowReinforcements) gTacticalStatus.uiFlags &= ~WANT_MILITIA_REINFORCEMENTS;
 		ApplyNativePreBattleMorale(dialogGroup);
@@ -1161,9 +1178,11 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 			DoMilitiaHelpFromAdjacentSectors(battleGroup.ubSectorX, battleGroup.ubSectorY);
 		}
 	}
-	GROUP* preparedGroup = &battleGroup;
+	GROUP* preparedGroup = creatures ? nullptr : &battleGroup;
 	BOOLEAN plural = FALSE, retreat = TRUE;
 	PrepareNativePreBattleParticipants(preparedGroup, plural, retreat);
+	preparedGroup = &battleGroup;
+	if (creatures) (void)SetPreBattleGroup(preparedGroup); // it may have become another squad's in the town
 	RecordNativePreBattleEnemyKnowledge();
 	NativePreBattlePreparation prepared;
 	prepared.actions = PrepareNativePreBattleActions(preparedGroup, plural, retreat).actions;

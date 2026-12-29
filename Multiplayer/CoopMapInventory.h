@@ -789,7 +789,7 @@ inline bool ReadCoopGearOrder(const std::vector<std::uint8_t>& bytes, CoopGearOr
 
 // The detail of an answer: where the thing now lies that stock would leave on the cursor,
 // and how many of it (0: all that lie there). Nothing: the hand is empty.
-struct CoopHeldItem
+struct CoopMapHeldItem
 {
 	CoopItemPlace place;
 	std::uint8_t count = 0;
@@ -807,11 +807,11 @@ constexpr std::uint32_t CoopHeldAtSlot(std::uint8_t slot, std::uint8_t count = 0
 {
 	return static_cast<std::uint32_t>(count) << 23 | (giver ? 257u + slot : 1u + slot);
 }
-inline bool ReadCoopHeldItem(std::uint32_t detail, const TacticalEntityId& merc, const TacticalEntityId& giver, CoopHeldItem& output) noexcept
+inline bool ReadCoopMapHeldItem(std::uint32_t detail, const TacticalEntityId& merc, const TacticalEntityId& giver, CoopMapHeldItem& output) noexcept
 {
 	const std::uint32_t where = detail & MaximumCoopPoolHandle;
 	if (!where) return false;
-	CoopHeldItem held;
+	CoopMapHeldItem held;
 	held.count = static_cast<std::uint8_t>(detail >> 23 & 0xFF);
 	if (detail & CoopHeldInSector) held.place = CoopItemPlace::InSector(where);
 	else

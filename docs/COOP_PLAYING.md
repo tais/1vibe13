@@ -222,7 +222,8 @@ options, or just close the game.
   on meanwhile.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
-  screens and the game waits. The first answer counts, so talk it over first.
+  screens and the game waits. The first answer counts, so talk it over first. A question nobody has answered yet when the
+  server stops comes up again when the campaign goes on.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
   The same button works on your own mercs: they say what they think.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
@@ -281,8 +282,16 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Finish a move that ran out of action points | Click on the merc's portrait: it says so, and the way lies on the ground |
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
+| Join magazines, or things of one kind | In the inventory, Ctrl+click with the thing held; without anything held, Ctrl+click puts a stack in order |
+| Swap instead of attaching | Alt+click with the thing held |
+| Drop, throw or hand over what is on the cursor | Click the ground, a place farther away, or a person. Esc puts it back into its pocket |
+| Open the backpack, drop it or take it up | The zip and backpack buttons in a merc's panel; with Shift the whole squad drops theirs, and so does Shift+B |
+| Swap the hands, take the slung weapon, the sidearm or the knife | Shift+H; Shift+K, Ctrl+Shift+K, Alt+Shift+K |
+| Goggles for day or night, gas masks | Shift+N, Ctrl+Shift+N, Alt+Shift+N |
+| Gather and sort what lies in the sector, once it is won | Ctrl+V for the menu, or Shift+M, Ctrl+Shift+M, Shift+S, Shift+F, Shift+A |
+| Take up a bomb you put down | Pick it up like anything else; the game asks whether to disarm it |
 | Look at an item, or into a stack | Right-click it in the inventory; Ctrl+right-click opens the box of a stacked item. Right-click or Esc closes it |
-| Fit an attachment, or take one off | Take the attachment and click the item, then the place in its box. With an empty cursor a click takes it off, and a right-click shows it |
+| Fit an attachment, or take one off | Take the attachment and click the item, then the place in its box; Ctrl+click fits it at once. With an empty cursor a click in the box takes it off, and a right-click shows it |
 | Change, arm or split an item | Click its picture in the box for the menu |
 | Take the rounds out of a gun | The button with the number in its box, or Shift+right-click on the gun |
 | Change what is in hand | Shift with O (scope), P (stock), L (light), Y (laser) or T (the item itself) |
@@ -341,14 +350,10 @@ work when the enemy came can be called back to a squad, in your own turn.
 ## What is not there yet
 
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
-- **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** nobody is run over on purpose, and cars take no stairs.
 - **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
   them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
-- **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
-  them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
-  sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
 - **Language:** English only.
 
 ## When something goes wrong

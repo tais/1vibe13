@@ -36,7 +36,7 @@ class BayonetProbeTests(unittest.TestCase):
     def test_refusal_lines_count_only_the_clients_own_feedback_lines(self):
         line = bayonet.REFUSAL_LINE
         reply = {"lines": [_lane_line(line), _lane_line(line, seq=7), _lane_line(line, color=1),
-                           _lane_line(line, priority=1), _lane_line("Command rejected: turn mismatch"),
+                           _lane_line(line, priority=1), _lane_line("The turn changed meanwhile. Try again."),
                            _lane_line(line)]}
         self.assertEqual(bayonet.refusal_lines(reply), 2)
         self.assertEqual(bayonet.refusal_lines({}), 0)

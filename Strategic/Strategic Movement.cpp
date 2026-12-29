@@ -2924,6 +2924,7 @@ void InitiateGroupMovementToNextSector( GROUP *pGroup )
 	UINT32 uiSleepMinutes = 0;
 
 	Assert( pGroup );
+	pGroup->uiFlags &= ~GROUPFLAG_LANDED_FROM_AIR;
 
 	wp = GetWaypointAtIndex( pGroup->pWaypoints, pGroup->ubNextWaypointID );
 
@@ -6423,8 +6424,47 @@ GROUP* CreateNewEnemyGroupDepartingFromSectorUsingZLevel( UINT32 uiSector, UINT8
 	return NULL;
 }
 
+// Dedicated co-op: stock opens its own boxes and panel for soldiers who land from the air, because they have no
+// group. With one they are an army like any other, which comes in from next door a minute later: the players get
+// their panel or window, and a loaded sector or another battle makes it wait as ever.
+static void LandedSoldiersArriveAsGroup( UINT8 ubSectorX, UINT8 ubSectorY )
+{
+	SECTORINFO& sector = SectorInfo[ SECTOR( ubSectorX, ubSectorY ) ];
+	if( !sector.ubNumElites || !( NumPlayerTeamMembersInSector( ubSectorX, ubSectorY, 0 ) +
+		NumNonPlayerTeamMembersInSector( ubSectorX, ubSectorY, MILITIA_TEAM ) ) )
+	{
+		return; // nobody to fight
+	}
+	const UINT8 ubFromX = (UINT8)( ubSectorX > 1 ? ubSectorX - 1 : ubSectorX + 1 );
+	const UINT8 ubLanded = (UINT8)( sector.ubNumElites < 255 ? sector.ubNumElites : 255 );
+	GROUP* const pGroup = CreateNewEnemyGroupDepartingFromSector( SECTOR( ubFromX, ubSectorY ), 0, 0, ubLanded, 0, 0, 0 );
+	if( !pGroup )
+	{
+		return;
+	}
+	sector.ubNumElites -= pGroup->pEnemyGroup->ubNumElites;
+	pGroup->pEnemyGroup->ubIntention = PURSUIT; // the queen has another use for them if there is nobody left to fight
+	pGroup->uiFlags |= GROUPFLAG_LANDED_FROM_AIR; // stock's panel says how they came
+	pGroup->ubMoveType = ONE_WAY;
+	pGroup->ubNextX = ubSectorX;
+	pGroup->ubNextY = ubSectorY;
+	pGroup->fBetweenSectors = TRUE;
+	pGroup->uiTraverseTime = 1;
+	SetGroupArrivalTime( pGroup, GetWorldTotalMin() + 1 );
+	if( !AddStrategicEvent( EVENT_GROUP_ARRIVAL, pGroup->uiArrivalTime, pGroup->ubGroupID ) )
+	{
+		AssertMsg( 0, "Failed to add movement event." );
+	}
+}
+
 void CheckCombatInSectorDueToUnusualEnemyArrival( UINT8 aTeam, INT16 sX, INT16 sY, INT8 sZ )
 {
+	if( aTeam == ENEMY_TEAM && !sZ && DedicatedCoopArrivalsKept() )
+	{
+		LandedSoldiersArriveAsGroup( (UINT8)sX, (UINT8)sY );
+		return;
+	}
+
 	GROUP *curr;
 	GROUP *pPlayerDialogGroup = NULL;
 	PLAYERGROUP *pPlayer;

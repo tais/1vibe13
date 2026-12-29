@@ -1722,6 +1722,7 @@ bool FullEngineCoopClientRuntime::presentationView(
 	if (output.hasLastReceipt)
 		output.lastReceipt = client.lastIntentReceipt();
 	output.lastOrderEndsTurn = client.lastOrderEndsTurn();
+	output.lastOrder = &client.lastOrder();
 	return true;
 }
 

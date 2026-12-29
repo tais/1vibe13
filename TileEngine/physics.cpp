@@ -1107,7 +1107,7 @@ BOOLEAN	PhysicsCheckForCollisions( REAL_OBJECT *pObject, INT32 *piCollisionID )
 		}
 		else if ( iCollisionCode == COLLISION_WATER )
 		{
-			ANITILE_PARAMS	AniParams;
+			ANITILE_PARAMS	AniParams = {};
 			ANITILE						*pNode;
 
 			// Continue going...
@@ -1369,7 +1369,7 @@ BOOLEAN PhysicsMoveObject( REAL_OBJECT *pObject )
 			{
 				if ( sNewGridNo != pObject->sGridNo )
 				{
-					ANITILE_PARAMS	AniParams;
+					ANITILE_PARAMS	AniParams = {};
 
 					AniParams.sGridNo							= sNewGridNo;
 					AniParams.ubLevelID						= ANI_STRUCT_LEVEL;

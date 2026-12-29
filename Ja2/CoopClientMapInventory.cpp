@@ -221,7 +221,7 @@ struct Host
 	CoopItem heldRecord, restRecord;
 	OBJECTTYPE held, rest;
 	bool arrives = false;
-	CoopSession::CoopHeldItem arriving;
+	CoopSession::CoopMapHeldItem arriving;
 	Sent sent;
 
 	CoopItemPlace boxed;
@@ -489,7 +489,7 @@ void FollowHand(Host& host)
 	if (host.arrives)
 	{
 		host.arrives = false;
-		const CoopSession::CoopHeldItem now = host.arriving;
+		const CoopSession::CoopMapHeldItem now = host.arriving;
 		DropHand(host);
 		if (const CoopItem* const there = RecordAt(host, now.place))
 		{
@@ -2230,7 +2230,7 @@ bool TakeCoopClientMapInventoryAnswer(const CoopSession::CoopBookAnswer& answer)
 	{
 		host.arriving = {};
 		// Nothing on the cursor any more: that is said by a place where nothing lies.
-		if (!ReadCoopHeldItem(answer.detail, sent.merc, sent.giver, host.arriving)) host.arriving.place = CoopItemPlace{};
+		if (!ReadCoopMapHeldItem(answer.detail, sent.merc, sent.giver, host.arriving)) host.arriving.place = CoopItemPlace{};
 		host.arrives = true;
 	}
 	// Stock sorts what its tools made of the items.

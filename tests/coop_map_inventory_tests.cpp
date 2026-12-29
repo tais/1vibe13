@@ -328,15 +328,15 @@ void Orders()
 void Held()
 {
 	const TacticalEntityId fox{3, 41}, wolf{5, 42};
-	CoopHeldItem held;
-	CHECK(!ReadCoopHeldItem(0, fox, wolf, held), "an empty hand");
-	CHECK(ReadCoopHeldItem(CoopHeldAtHandle(MaximumCoopPoolHandle, 255), fox, wolf, held) &&
+	CoopMapHeldItem held;
+	CHECK(!ReadCoopMapHeldItem(0, fox, wolf, held), "an empty hand");
+	CHECK(ReadCoopMapHeldItem(CoopHeldAtHandle(MaximumCoopPoolHandle, 255), fox, wolf, held) &&
 		held.place == CoopItemPlace::InSector(MaximumCoopPoolHandle) && held.count == 255, "in the sector");
-	CHECK(ReadCoopHeldItem(CoopHeldAtSlot(0), fox, wolf, held) && held.place == CoopItemPlace::InSlot(fox, 0) && !held.count, "on the merc");
-	CHECK(ReadCoopHeldItem(CoopHeldAtSlot(54, 3, true), fox, wolf, held) && held.place == CoopItemPlace::InSlot(wolf, 54) && held.count == 3,
+	CHECK(ReadCoopMapHeldItem(CoopHeldAtSlot(0), fox, wolf, held) && held.place == CoopItemPlace::InSlot(fox, 0) && !held.count, "on the merc");
+	CHECK(ReadCoopMapHeldItem(CoopHeldAtSlot(54, 3, true), fox, wolf, held) && held.place == CoopItemPlace::InSlot(wolf, 54) && held.count == 3,
 		"back on the other one");
-	CHECK(!ReadCoopHeldItem(CoopHeldAtSlot(2, 0, true), fox, {}, held) && !ReadCoopHeldItem(CoopHeldInSector, fox, wolf, held) &&
-		!ReadCoopHeldItem(513, fox, wolf, held), "nothing that says nothing");
+	CHECK(!ReadCoopMapHeldItem(CoopHeldAtSlot(2, 0, true), fox, {}, held) && !ReadCoopMapHeldItem(CoopHeldInSector, fox, wolf, held) &&
+		!ReadCoopMapHeldItem(513, fox, wolf, held), "nothing that says nothing");
 }
 
 using Act = CoopClientMapAct;

@@ -16,6 +16,9 @@ constexpr std::uint32_t DedicatedCoopArrivalSaveVersion = 1;
 constexpr std::size_t DedicatedCoopArrivalSaveMaximumDecisions = 256;
 constexpr std::size_t DedicatedCoopArrivalSaveHeaderWords = 12;
 constexpr std::size_t DedicatedCoopArrivalSaveDecisionWords = 4;
+// A save with creatures about to attack has their words at the end.
+constexpr std::uint32_t DedicatedCoopArrivalSaveCreaturesVersion = 2;
+constexpr std::size_t DedicatedCoopArrivalSaveCreatureWords = 3;
 
 struct DedicatedCoopArrivalSavedDecision
 {
@@ -25,6 +28,17 @@ struct DedicatedCoopArrivalSavedDecision
 	bool finalDestination = false, severalSquads = false, justRetreated = false;
 	bool highPotentialForAmbush = false, autoAmbush = false, cantRetreat = false;
 	std::uint32_t worldSeconds = 0;
+};
+
+// Creatures (or a raid) one of the decisions is about. Stock keeps them in memory only: single player
+// cannot save before their battle has begun.
+struct DedicatedCoopArrivalSavedCreatures
+{
+	static constexpr std::uint8_t PlayersBattle = 3, OthersBattle = 4, LastType = 3;
+	std::uint16_t number = 0; // 0: none
+	std::uint8_t sector = 0, type = 0, battleCode = 0;
+	std::int16_t insertionCode = 0;
+	std::int32_t insertionGridNo = 0;
 };
 
 struct DedicatedCoopArrivalSaveState
@@ -37,14 +51,26 @@ struct DedicatedCoopArrivalSaveState
 	bool prepared = false;
 	NativePreBattlePreparation preparation{};
 	std::vector<DedicatedCoopArrivalSavedDecision> decisions;
+	DedicatedCoopArrivalSavedCreatures creatures{};
 };
 
 inline bool ValidDedicatedCoopArrivalSaveState(const DedicatedCoopArrivalSaveState& state) noexcept
 {
 	constexpr std::uint8_t battle = 2, lastKind = 3;
 	if (state.decisions.empty() || state.decisions.size() > DedicatedCoopArrivalSaveMaximumDecisions) return false;
+	const auto& creatures = state.creatures;
+	const auto attacked = [&](const DedicatedCoopArrivalSavedDecision& decision) {
+		return creatures.number && !decision.z && creatures.sector == (decision.y - 1) * 16 + decision.x - 1;
+	};
+	if (creatures.number ? creatures.type > DedicatedCoopArrivalSavedCreatures::LastType || creatures.insertionCode < 0 ||
+			(creatures.battleCode != DedicatedCoopArrivalSavedCreatures::PlayersBattle &&
+			 creatures.battleCode != DedicatedCoopArrivalSavedCreatures::OthersBattle) :
+		creatures.sector || creatures.type || creatures.battleCode || creatures.insertionCode || creatures.insertionGridNo) return false;
+	bool wanted = !creatures.number;
+	for (const auto& decision : state.decisions) wanted = wanted || attacked(decision);
+	if (!wanted) return false; // somebody has to be asked about them
 	for (const auto& decision : state.decisions)
-		if (decision.kind > lastKind || !decision.group || decision.x < 1 || decision.x > 16 || decision.y < 1 ||
+		if (decision.kind > lastKind || (!decision.group && (decision.kind != lastKind || !attacked(decision))) || decision.x < 1 || decision.x > 16 || decision.y < 1 ||
 			decision.y > 16 || decision.z > 3 ||
 			decision.reinforcement > static_cast<std::uint8_t>(NativePreBattleReinforcement::Accepted)) return false;
 	const auto& battleState = state.preparation;
@@ -69,7 +95,9 @@ inline bool EncodeDedicatedCoopArrivalSaveState(const DedicatedCoopArrivalSaveSt
 	static_assert(sizeof radius == sizeof state.preparation.ambushRadiusModifier, "the radius is stored as its exact bits");
 	std::memcpy(&radius, &state.preparation.ambushRadiusModifier, sizeof radius);
 	const auto& actions = state.preparation.actions;
-	std::vector<std::uint32_t> words{DedicatedCoopArrivalSaveVersion, static_cast<std::uint32_t>(state.decisions.size()),
+	const auto& creatures = state.creatures;
+	std::vector<std::uint32_t> words{creatures.number ? DedicatedCoopArrivalSaveCreaturesVersion : DedicatedCoopArrivalSaveVersion,
+		static_cast<std::uint32_t>(state.decisions.size()),
 		state.encounterCode, bit(state.highPotentialForAmbush, 0) | bit(state.autoAmbush, 1) | bit(state.cantRetreat, 2) |
 			bit(state.prepared, 3),
 		state.preparation.encounterCode, state.preparation.involvedMercs, state.preparation.uninvolvedMercs,
@@ -85,6 +113,13 @@ inline bool EncodeDedicatedCoopArrivalSaveState(const DedicatedCoopArrivalSaveSt
 			bit(decision.justRetreated, 10) | bit(decision.highPotentialForAmbush, 11) | bit(decision.autoAmbush, 12) |
 			bit(decision.cantRetreat, 13));
 		words.push_back(decision.worldSeconds);
+	}
+	if (creatures.number)
+	{
+		words.push_back(creatures.number | static_cast<std::uint32_t>(creatures.sector) << 16 |
+			static_cast<std::uint32_t>(creatures.type) << 24 | static_cast<std::uint32_t>(creatures.battleCode) << 28);
+		words.push_back(static_cast<std::uint16_t>(creatures.insertionCode));
+		words.push_back(static_cast<std::uint32_t>(creatures.insertionGridNo));
 	}
 	bytes.clear();
 	bytes.reserve(words.size() * 4);
@@ -102,8 +137,10 @@ inline bool DecodeDedicatedCoopArrivalSaveState(const std::vector<std::uint8_t>&
 			static_cast<std::uint32_t>(bytes[at * 4 + 2]) << 16 | static_cast<std::uint32_t>(bytes[at * 4 + 3]) << 24;
 	};
 	const std::uint32_t count = word(1);
-	if (word(0) != DedicatedCoopArrivalSaveVersion || !count || count > DedicatedCoopArrivalSaveMaximumDecisions ||
-		bytes.size() != (DedicatedCoopArrivalSaveHeaderWords + count * DedicatedCoopArrivalSaveDecisionWords) * 4 ||
+	const bool creatures = word(0) == DedicatedCoopArrivalSaveCreaturesVersion;
+	if ((word(0) != DedicatedCoopArrivalSaveVersion && !creatures) || !count || count > DedicatedCoopArrivalSaveMaximumDecisions ||
+		bytes.size() != (DedicatedCoopArrivalSaveHeaderWords + count * DedicatedCoopArrivalSaveDecisionWords +
+			(creatures ? DedicatedCoopArrivalSaveCreatureWords : 0)) * 4 ||
 		word(2) > 0xff || word(3) > 0xf || word(4) > 0xff || word(9) > 1 || word(11) > 0xf) return false;
 	DedicatedCoopArrivalSaveState state;
 	state.encounterCode = static_cast<std::uint8_t>(word(2));
@@ -133,6 +170,14 @@ inline bool DecodeDedicatedCoopArrivalSaveState(const std::vector<std::uint8_t>&
 		decision.autoAmbush = facts & 0x1000; decision.cantRetreat = facts & 0x2000;
 		decision.worldSeconds = word(at + 3);
 		state.decisions.push_back(decision);
+	}
+	if (creatures)
+	{
+		const std::size_t at = DedicatedCoopArrivalSaveHeaderWords + count * DedicatedCoopArrivalSaveDecisionWords;
+		const std::uint32_t who = word(at), from = word(at + 1);
+		if (!(who & 0xffff) || from > 0x7fff) return false;
+		state.creatures = {static_cast<std::uint16_t>(who), static_cast<std::uint8_t>(who >> 16), static_cast<std::uint8_t>(who >> 24 & 0xf),
+			static_cast<std::uint8_t>(who >> 28), static_cast<std::int16_t>(from), static_cast<std::int32_t>(word(at + 2))};
 	}
 	if (!ValidDedicatedCoopArrivalSaveState(state)) return false;
 	output = std::move(state);
