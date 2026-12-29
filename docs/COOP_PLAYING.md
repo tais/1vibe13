@@ -193,6 +193,11 @@ options, or just close the game.
 - **A talk belongs to the player who started it.** The game waits for both of you until it is closed. If that player
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
+- **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
+  when something on the map needs you. It also opens from the map over a sector you have won, while the others go on
+  there; only in a battle it stays closed, and hiring and buying wait for its end.
+- **Bobby Ray sells to both of you from one shelf.** Each has their own cart; the last item goes to who orders first. If
+  something is gone, your cart keeps the rest, and you press Accept once more. The parcel is for the whole team.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
   other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
   Talk) keeps that merc quiet for both of you.
@@ -299,7 +304,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
 | Before a battle | The panel's buttons, or A for autoresolve, E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
-| Hire a merc | The Laptop button (A.I.M. only) |
+| Hire, buy, insure, read mail | The Laptop button, or L: the whole laptop, as in single player |
 | The campaign's difficulty and settings | V, here and in a sector |
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
@@ -315,7 +320,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
-- **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
+- **Shops and laptop:** no trading with the dealers in Arulco. The laptop does not show the later sites (campaign
+  history, W.H.O., private military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

@@ -9,6 +9,9 @@ void EnterFiles();
 void ExitFiles();
 void HandleFiles();
 void RenderFiles();
+// On a co-op client after the records came; on the server when a player read a file.
+void LookForUnreadFiles();
+void MarkFileRead( UINT8 ubCode, UINT32 uiDate );
 
 
 struct files{

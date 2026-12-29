@@ -14,6 +14,7 @@
 	#include "message.h"
 	#include "MiniEvents.h"
 	#include "TextCatalog.h"
+	#include "LaptopGate.h"
 
 #ifdef JA2TESTVERSION
 
@@ -372,6 +373,10 @@ BOOLEAN AddFutureDayStrategicEventUsingSeconds( UINT8 ubCallbackID, UINT32 uiSec
 
 STRATEGICEVENT* AddAdvancedStrategicEvent( UINT8 ubEventType, UINT8 ubCallbackID, UINT32 uiTimeStamp, UINT32 uiParam )
 {
+	// Nothing happens because of a co-op client's clock.
+	if( gLaptopGate.mirror )
+		return NULL;
+
 	const StrategicEventScheduleResult scheduled =
 		AddAdvancedStrategicEventChecked(
 			ubEventType, ubCallbackID, uiTimeStamp, uiParam );

@@ -3,9 +3,13 @@
 #include "types.h"
 #include "CampaignFeatures.h"
 #include "DedicatedServerOptions.h"
+#include "Game Event Hook.h"
+#include "Game Events.h"
 #include "GameInitOptionsScreen.h"
 #include "GameSettings.h"
+#include "LaptopSave.h"
 #include "local.h"
+#include "random.h"
 
 #include <Multiplayer/CoopCampaignStart.h>
 
@@ -151,6 +155,12 @@ bool DedicatedCoopFirstTeamLands() noexcept
 void DedicatedCoopFirstTeamHired(const CoopSession::PeerIdentity& player) noexcept
 {
 	if (Choosing) (void)Readiness.say(player, false);
+}
+
+void LeaveDedicatedCoopFirstLaptop()
+{
+	if (!LaptopSaveInfo.fIMPCompletedFlag && !LaptopSaveInfo.fSentImpWarningAlready)
+		(void)AddFutureDayStrategicEvent(EVENT_HAVENT_MADE_IMP_CHARACTER_EMAIL, (8 + Random(4)) * 60, 0, 1);
 }
 
 void EndDedicatedCoopCampaignStart() noexcept

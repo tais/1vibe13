@@ -5214,6 +5214,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 				beforeLaunch.queuedHelicopterActors);
 			std::fflush(stdout);
 			const std::size_t firstTeam = CountDedicatedCoopFirstTeam();
+			if (firstTeamLands) LeaveDedicatedCoopFirstLaptop();
 			const DedicatedCoopMissionBootstrapError launched =
 				LaunchDedicatedCoopStarterMission();
 			if (launched != DedicatedCoopMissionBootstrapError::None)
