@@ -69,6 +69,15 @@ class LaptopProbeTests(unittest.TestCase):
         with self.assertRaises(probe.SmokeFailure):
             probe.best_offer([quote(3, 900)], 100)
 
+    def test_the_won_sector_is_on_the_screen_or_behind_the_map(self):
+        ui = lambda **changes: dict({"ready": True, "enabled": True, "map_view": False, "armed": False}, **changes)
+        self.assertTrue(probe.in_the_sector(ui(), {"ready": True}))
+        self.assertFalse(probe.in_the_sector(ui(), {"ready": False}))
+        self.assertFalse(probe.in_the_sector(ui(armed=True), {"ready": True}))
+        self.assertFalse(probe.in_the_sector({"ready": False}, {"ready": True}))
+        self.assertTrue(probe.in_the_sector(ui(map_view=True), {"ready": False}, viewed=True))
+        self.assertFalse(probe.in_the_sector(ui(), {"ready": True}, viewed=True))
+
     def test_every_page_is_once_in_the_list(self):
         self.assertEqual(len(set(probe.PAGES)), len(probe.PAGES))
         self.assertTrue(probe.SOMETIMES <= {page[1] for page in probe.PAGES})

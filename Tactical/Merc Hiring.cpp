@@ -466,7 +466,8 @@ CampaignAimHireError ReadCampaignAimHireArrival(
 	if (game.lifecycle() != GameLifecycle::Running ||
 		game.capabilities().isEditor() ||
 		CampaignMercenaryPolicy(game.capabilities()).usesUnfinishedBusinessRules() ||
-		IsJa2TacticalWorldLoaded() ||
+		// Stock hires beside a loaded sector too; here a battle in it is over first.
+		(IsJa2TacticalWorldLoaded() && (IsJa2TacticalCombatActive() || gTacticalStatus.fEnemyInSector)) ||
 		is_networked || is_client || is_server ||
 		(gTacticalStatus.uiFlags & LOADING_SAVED_GAME) ||
 		GetCurrentScreen() == AUTORESOLVE_SCREEN)

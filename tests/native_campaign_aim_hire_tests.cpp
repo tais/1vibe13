@@ -239,7 +239,15 @@ void TestPreflight()
 	is_networked = TRUE; Reject(request, Error::UnsupportedCampaignState); is_networked = FALSE;
 	is_client = TRUE; Reject(request, Error::UnsupportedCampaignState); is_client = FALSE;
 	is_server = TRUE; Reject(request, Error::UnsupportedCampaignState); is_server = FALSE;
-	NotifyJa2TacticalWorldLoaded(1); Reject(request, Error::UnsupportedCampaignState);
+	// Beside a loaded sector stock hires too, but not beside a battle here.
+	NotifyJa2TacticalWorldLoaded(1);
+	gTacticalStatus.fEnemyInSector = TRUE; Reject(request, Error::UnsupportedCampaignState);
+	gTacticalStatus.fEnemyInSector = FALSE;
+	SetJa2TacticalCombatMode(true); Reject(request, Error::UnsupportedCampaignState);
+	SetJa2TacticalCombatMode(false);
+	CampaignAimHireArrival beside;
+	CHECK(ReadCampaignAimHireArrival(beside) == Error::None && beside.landingX == 9 && beside.landingY == 1,
+		"a won sector that is loaded keeps nobody from being hired");
 	NotifyJa2TacticalWorldUnloaded();
 }
 

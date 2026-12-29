@@ -258,6 +258,7 @@ void MapOverTheSector()
 	using View = FullEngineCoopClientMapView;
 	View view;
 	const CoopCampaignStatus battle = Loaded(0), won = Loaded(4);
+	CHECK(view.laptop(), "stock's laptop opens from the campaign's own map");
 	CoopCampaignStatus map = Loaded(0);
 	map.phase = CoopCampaignPhase::Strategic;
 	CHECK(!view.show(map, 5, {9, 1, 0}) && !view.show(battle, 0, {9, 1, 0}) && !view.show(battle, 5, {0, 1, 0}),
@@ -268,6 +269,7 @@ void MapOverTheSector()
 
 	CHECK(view.show(battle, 5, {9, 1, 0}) && view.open() && view.battle() && view.here(9, 1, 0) && !view.here(9, 2, 0) && !view.here(9, 1, 1) && !view.panel(),
 		"m shows the map during a battle");
+	CHECK(!view.laptop(), "whose team waits for this player: no laptop");
 	const auto team = std::make_unique<CoopCampaignTeam>();
 	team->sessionEpoch = 7; team->available = true; team->memberCount = 4;
 	for (std::size_t index = 0; index < 4; ++index)
@@ -303,6 +305,7 @@ void MapOverTheSector()
 	view.openPanel();
 	view.synchronize(&won, 5);
 	CHECK(view.open() && !view.battle() && !view.panel(), "a battle that is won takes the panel away, not the map");
+	CHECK(view.laptop(), "and the laptop opens over the won sector");
 	view.synchronize(&won, 0);
 	CHECK(view.open(), "a picture that is still coming takes nothing away");
 	CoopCampaignStatus leaving = won;

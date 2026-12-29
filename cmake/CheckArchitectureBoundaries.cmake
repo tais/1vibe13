@@ -8784,7 +8784,8 @@ foreach(coop_map_exit_pair IN ITEMS
     "coop_map_exit_hire_source|bool laptop("
     "coop_map_exit_screen_source|MapExitsEnabled(runtime, campaign)[exit]"
     "coop_map_exit_screen_source|HandleMapExit(runtime, hit, campaign)"
-    "coop_map_exit_screen_source|if (RunStockLaptop(runtime, presentationReady)) return;"
+    "coop_map_exit_screen_source|if (RunStockLaptop(runtime)) return;"
+    "coop_map_exit_screen_source|if (!MapView.laptop() || CoopClientPageOpen() ||"
     "coop_map_exit_screen_source|OpenCoopClientLaptop()"
     "coop_map_exit_panel_source|map_border_buttons.sti"
     "coop_map_exit_panel_source|Blt16BPPBufferHatchRect(")
@@ -15805,15 +15806,24 @@ require_ordered_fragments(dedicated_live_client_presentation_runtime_sync_slice
   "view.snapshot == nullptr"
   "view.mapPlan == nullptr"
   "view.resynchronizing"
+  "SectorPutAway()"
   "composition.host.reset(composition.adapter)"
   "FullEngineCoopClientPresentationWorldResult::Waiting"
-  "CloseCoopClientStockScreen();"
   "composition.host.synchronize("
   "FullEngineCoopClientPresentationWorldCommit{"
   "composition.adapter"
   "FullEngineCoopClientPresentationWorldResult::Ready"
   "return true"
   "return false")
+# Stock's laptop and a sector's people use the same soldier table, one after the other.
+require_ordered_fragments(dedicated_live_client_presentation_runtime_code
+  "A loaded sector must be put away while stock's laptop is open, and the laptop closed before a scene"
+  "bool SectorPutAway() noexcept"
+  "away = CoopClientStockScreenOpen() || (away && FullEngineCoopClientMapViewOpen());"
+  "bool SynchronizeFullEngineCoopClientPresentation() noexcept"
+  "void ShutdownFullEngineCoopClientPresentation() noexcept"
+  "CloseCoopClientStockScreen();"
+  "composition.host.reset(composition.adapter);")
 extract_bounded_slice(dedicated_live_client_presentation_runtime_code
   "void teardown() noexcept override"
   "void refreshFocus() noexcept"

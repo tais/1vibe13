@@ -7791,14 +7791,17 @@ bool LaptopMayShow(const FullEngineCoopClientRuntime& runtime, const CoopSession
 }
 
 // Stock's own laptop has the screen and the input while it is open
-// (CoopClientStockScreens.h). False: the map, or the battle, goes on.
-bool RunStockLaptop(const FullEngineCoopClientRuntime& runtime, bool presentationReady) noexcept
+// (CoopClientStockScreens.h), over a loaded sector too as long as its map view stays open.
+// False: the map, or the battle, goes on.
+bool RunStockLaptop(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	if (!CoopClientStockScreenOpen()) return false;
 	CoopSession::CoopCampaignStatus status;
 	bool leader = false;
-	// Nor while a box of the co-op pages waits: whether to go back to an older save.
-	if (presentationReady || CoopClientPageOpen() || !runtime.campaignStatus(status, leader) || !LaptopMayShow(runtime, status))
+	// The view over a sector leaves the questions out of what the map sees. Nor while a box of
+	// the co-op pages waits: whether to go back to an older save.
+	if (!MapView.laptop() || CoopClientPageOpen() || !runtime.campaignStatus(status, leader) || CoopClientPlayerWanted(status) ||
+		!MapCampaignStatus(runtime, status, leader) || !LaptopMayShow(runtime, status))
 	{
 		CloseCoopClientStockScreen();
 		return false;
@@ -7823,13 +7826,13 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 {
 	std::array<bool, FullEngineCoopClientMapExitCount> enabled{};
 	MapExitInputs inputs = CaptureMapExitInputs(runtime);
-	// Over a loaded sector Tactical goes back to it, and Options opens as anywhere. The rest
-	// first leaves the sector, which a battle does not allow: stock's button is dead then
-	// with another sector selected.
+	const bool laptop = inputs.usable && MapView.laptop() && LaptopMayShow(runtime, campaign) && CoopClientMirrorComplete();
+	// Over a loaded sector Tactical goes back to it, and Laptop and Options open as anywhere.
+	// The rest first leaves the sector, which a battle does not allow: stock's button is dead
+	// then with another sector selected.
 	if (MapView.open())
 	{
-		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = !MapView.battle() && inputs.usable &&
-			!inputs.pending && CoopClientMirrorComplete();
+		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = laptop && (!TextHiringPanel || !inputs.pending);
 		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = LoadedSectorSelected() ||
 			(!MapView.battle() && CampaignActionInput.tacticalAvailable(
 				&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable, inputs.pending));
@@ -7840,7 +7843,7 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = TextHiringPanel
 		? CampaignHireInput.laptopAvailable(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
 			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)
-		: inputs.usable && LaptopMayShow(runtime, campaign) && CoopClientMirrorComplete();
+		: laptop;
 	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = CampaignActionInput.tacticalAvailable(
 		&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable && !CampaignHireInput.open(), inputs.pending);
 	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Options)] = inputs.usable && !CampaignHireInput.open() &&
@@ -7861,6 +7864,19 @@ std::size_t MapExitIndex(FullEngineCoopClientMapPanelHit hit) noexcept
 	return hit == Hit::Laptop ? 0 : hit == Hit::Tactical ? 1 : hit == Hit::Options ? 2 : FullEngineCoopClientMapExitCount;
 }
 
+// Stock's exits end what was begun on the map.
+void EndMapMenus() noexcept
+{
+	CancelMapPlot();
+	CloseMapContract();
+	CloseMapAssign();
+}
+
+void OpenMapLaptop() noexcept
+{
+	if (OpenCoopClientLaptop()) EndMapMenus();
+}
+
 // An exit button released over the button it was pressed on (S3e), as
 // stock's BtnLaptopCallback and BtnTacticalCallback act on the release.
 // Leaving the map ends a route being plotted, as in stock. Without a plot
@@ -7877,8 +7893,10 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		if (button >= FullEngineCoopClientMapExitCount || !MapExitsEnabled(runtime, campaign)[button]) return;
 		if (exit == FullEngineCoopClientMapPanelHit::Laptop)
 		{
+			// The hiring panel of the older checks lies on the campaign's own map only.
 			const FullEngineCoopClientMapView::Wish laptop{};
-			AskToLeaveForMap(&laptop);
+			if (TextHiringPanel) AskToLeaveForMap(&laptop);
+			else OpenMapLaptop();
 			return;
 		}
 		if (exit == FullEngineCoopClientMapPanelHit::Options)
@@ -7895,12 +7913,10 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	}
 	if (exit == FullEngineCoopClientMapPanelHit::Laptop)
 	{
-		if (!MapExitsEnabled(runtime, campaign)[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] ||
-			!(TextHiringPanel ? CampaignHireInput.laptop(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
-				inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending) : OpenCoopClientLaptop())) return;
-		CancelMapPlot();
-		CloseMapContract();
-		CloseMapAssign();
+		if (!MapExitsEnabled(runtime, campaign)[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)]) return;
+		if (!TextHiringPanel) OpenMapLaptop();
+		else if (CampaignHireInput.laptop(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
+			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)) EndMapMenus();
 		return;
 	}
 	if (exit == FullEngineCoopClientMapPanelHit::Options)
@@ -10350,11 +10366,12 @@ void AdvanceScene(const FullEngineCoopClientRuntime& runtime) noexcept
 	CoopClientSceneInput scene;
 	scene.campaign = sector || known;
 	const bool laptop = CampaignHireInput.open() || CoopClientStockScreenOpen();
-	scene.map = !sector && (CampaignHireInput.open() || MapExpected(runtime, known ? &campaign : nullptr));
+	// One player's map over a loaded sector is the map, and so is their laptop on it.
+	scene.map = MapView.open() || (!sector && (CampaignHireInput.open() || MapExpected(runtime, known ? &campaign : nullptr)));
 	scene.entering = sector || (known && (campaign.phase == Phase::Starting || campaign.phase == Phase::Tactical));
-	scene.laptop = !sector && laptop;
-	// The map does not zoom out of the options.
-	if (CoopClientPageOpen()) CoopClientSceneCovered();
+	scene.laptop = laptop && (!sector || MapView.open());
+	// The map does not zoom out of the options, nor a loaded sector out of the laptop.
+	if (CoopClientPageOpen() || (CoopClientStockScreenOpen() && MapView.open())) CoopClientSceneCovered();
 	AdvanceCoopClientScene(scene);
 }
 }
@@ -10387,6 +10404,8 @@ void HandleFullEngineCoopClientScreen() noexcept
 		RenderCoopClientPlacement();
 		(void)RenderCampaignComplete(runtime);
 		RenderCampaignBox(false);
+		// The sector behind this player's map is put away after a visit to the laptop.
+		if (MapView.open()) RenderCoopClientPauseBox();
 		InvalidateScreen();
 		return;
 	}
@@ -10667,7 +10686,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		return;
 	}
 	// The pages' own records (chat, saves, names) are served under the laptop too.
-	if (RunStockLaptop(runtime, presentationReady)) return;
+	if (RunStockLaptop(runtime)) return;
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{

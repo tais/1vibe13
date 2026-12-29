@@ -14324,7 +14324,7 @@ stock's own code. It replaces the co-op text panel, which only the older install
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
   it out with stock's functions (`Ja2/DedicatedCoopLaptopOrders.*`) and answers; the page then goes on as stock does, with
   stock's words for too little money or a full team. An order is refused as out of date only when it would now cost more than
-  the player saw. Hiring and buying need the map: no squad stands in a loaded sector then.
+  the player saw. Hiring and buying work on the map and beside a loaded sector that is won; in a battle they wait for its end.
 - **Nothing else can change the copy.** Money, history, mail, facts, events, hiring, saving and starting a campaign do nothing
   on a client, in stock's own functions. What a page writes down itself (words of the M.E.R.C. site that were spoken,
   bookmarks) is noticed after the frame and sent (`Ja2/CoopLaptopSeen.*`). Whatever a page tried out, such as a weapon kit in
@@ -14334,6 +14334,9 @@ stock's own code. It replaces the co-op text panel, which only the older install
   the page of the laptop hears the answer only then. A refusal that finds the laptop closed is told in the usual line.
 - **On the map** stock's letter blinks on the Laptop button when a mail comes, until the laptop was opened or somebody read
   it. A battle that starts closes the laptop before the sector is shown: both use stock's soldier table, one after the other.
+- **Over a loaded sector** that is won the laptop opens from the map that M shows, as in stock. This client puts its picture
+  of the sector away for that time (`SectorPutAway`) and loads it again when the player goes back to the sector; the server
+  and the other player keep playing in it. In a battle the button is gray: the team would wait for a player who reads mail.
 
 Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
 company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
@@ -14353,7 +14356,8 @@ Tests: `coop_campaign_sections` and `coop_laptop_orders` (bytes there and back, 
 `native_campaign_sections` (stock's data out and in again, byte for byte), `native_coop_laptop_orders` (every order on the
 server, what is refused, the first team of two players, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
 site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
-server's after every press, and hires through stock's video call; it has not run on the installed game yet.
+server's after every press, and hires through stock's video call. Before that one player looks into the laptop over the
+sector that was just won, while the other player stays in it. It has not run on the installed game yet.
 
 ## Leaving a sector as stock does, and the map as one player's view
 
@@ -14381,14 +14385,14 @@ stands: elsewhere, here in a won sector, here in a fight, or here and led by the
 - Out of a won sector a route or a dismissal is accepted and waits until nothing the team does is half done
   (`runMapDeparture`); then only those people go and the sector stays loaded for the others. When nobody would be left to
   hold it, the client asks "Go back to the map? Every player leaves this sector." and sends the order once everybody is
-  out. The time controls and the Laptop button ask the same.
+  out. The time controls ask the same. The Laptop button asks nothing: stock's laptop opens over a won sector.
 - Nobody is taken out of a fight, and nobody commands the other player's mercs in a won sector: the server says so in words.
   Work is judged by the same function as the menu beside a merc in the sector (`MayAssignInDedicatedCoopSector`), so whoever
   was at work when the enemy came can be called back to a squad from the map too. A contract is extended anywhere, as in stock.
 - A sector that becomes contested again forgets a departure that was still waiting.
 
 Differences from stock that stay: stock also dismisses a merc in the middle of a battle and lets the computer finish some
-running battles; stock's laptop opens over a loaded sector; and M, which on stock's map switches the mines on, goes back to
+running battles; stock's laptop opens during a battle too; and M, which on stock's map switches the mines on, goes back to
 the sector here (the Mines button still does it). The creature lair's warp question does not come up.
 
 Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,

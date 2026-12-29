@@ -194,7 +194,8 @@ options, or just close the game.
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
 - **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
-  when something on the map needs you. Hiring and buying has to wait until the squads have left the sector.
+  when something on the map needs you. It also opens from the map over a sector you have won, while the others go on
+  there; only in a battle it stays closed, and hiring and buying wait for its end.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
   other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
   Talk) keeps that merc quiet for both of you.
