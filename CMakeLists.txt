@@ -1029,7 +1029,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   set_tests_properties(native_coop_remote_attack_completion native_coop_remote_attack_completion_points native_coop_attack_lifecycle native_coop_suppression_stance_cost native_coop_stance_command native_coop_melee_approach native_coop_launch PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_remote_attack_completion_tests)
 
-  # Queued medical input uses the shipping controller, replica, private cache and input manager.
+  # Stock's first-aid click through the shipping controller, replica and private cache.
   add_executable(native_coop_medical_input_tests tests/native_coop_medical_input_tests.cpp)
   target_compile_definitions(native_coop_medical_input_tests PRIVATE ${debugFlags})
   target_link_libraries(native_coop_medical_input_tests PRIVATE ${campaign_aim_native_libraries})

@@ -22,83 +22,11 @@
 
 namespace
 {
-using Rect = FullEngineCoopClientPassiveUiRect;
-
-bool OnScreen(const Rect& rect) noexcept
-{
-	return rect.valid() && rect.right <= SCREEN_WIDTH && rect.bottom <= SCREEN_HEIGHT;
-}
-struct SurfaceLock
-{
-	UINT32 pitch = 0;
-	PIXEL* pixels = reinterpret_cast<PIXEL*>(LockVideoSurface(FRAME_BUFFER, &pitch));
-	~SurfaceLock() { if (pixels) UnLockVideoSurface(FRAME_BUFFER); }
-	bool valid() const noexcept
-	{
-		return pixels && pitch % sizeof(PIXEL) == 0 &&
-			static_cast<std::uint64_t>(SCREEN_WIDTH) * sizeof(PIXEL) <= pitch;
-	}
-};
-bool Fill(const Rect& rect, PIXEL pixel) noexcept
-{
-	if (!OnScreen(rect)) return false;
-	SurfaceLock surface;
-	if (!surface.valid()) return false;
-	const auto stride = surface.pitch / sizeof(PIXEL);
-	for (std::int32_t y = rect.top; y < rect.bottom; ++y)
-		std::fill(surface.pixels + std::size_t(y) * stride + rect.left,
-			surface.pixels + std::size_t(y) * stride + rect.right, pixel);
-	return true;
-}
-HVOBJECT TinyFont() noexcept
-{
-	if (!gfFontsInit || TINYFONT1 < 0 || TINYFONT1 >= MAX_FONTS || !IsFontLoaded(TINYFONT1)) return nullptr;
-	HVOBJECT const font = GetFontObject(TINYFONT1);
-	return font && font->pETRLEObject && font->usNumberOfObjects ? font : nullptr;
-}
-bool Text(HVOBJECT font, const std::uint16_t* text, const Rect& rect, PIXEL pixel) noexcept
-{
-	if (!font || !text || !OnScreen(rect)) return false;
-	std::array<std::uint16_t, 160> glyphs{};
-	std::array<UINT32, 160> widths{};
-	std::size_t count = 0;
-	for (; count < glyphs.size() && text[count]; ++count)
-	{
-		INT16 glyph = -1;
-		if (!TryGetIndex(static_cast<CHAR16>(text[count]), &glyph) || glyph < 0 ||
-			static_cast<UINT16>(glyph) >= font->usNumberOfObjects)
-		{
-			if (!TryGetIndex(L'?', &glyph) || glyph < 0 ||
-				static_cast<UINT16>(glyph) >= font->usNumberOfObjects) return false;
-		}
-		glyphs[count] = static_cast<std::uint16_t>(glyph);
-		widths[count] = GetWidth(font, glyph);
-	}
-	if (count == glyphs.size()) return false;
-	SurfaceLock surface;
-	if (!surface.valid()) return false;
-	SGPRect clip{rect.left, rect.top, rect.right, rect.bottom};
-	std::int64_t x = rect.left;
-	for (std::size_t i = 0; i < count && x < rect.right; ++i)
-	{
-		if (!Blt8BPPDataTo16BPPBufferMonoShadowClip(surface.pixels, surface.pitch, font,
-			static_cast<INT32>(x), rect.top, glyphs[i], &clip, pixel, 0, 0)) return false;
-		x += widths[i];
-	}
-	return true;
-}
 bool KnownItem(std::uint16_t item) noexcept
 {
 	return item != 0 && item < MAXITEMS && item < gMAXITEMS_READ &&
 		Item[item].ubGraphicType <= MAX_PITEMS;
 }
-}
-
-bool DrawFullEngineCoopClientLootCaption(const std::uint16_t* text, const Rect& place) noexcept
-{
-	HVOBJECT const font = TinyFont();
-	return font && Fill(place, Get16BPPColor(FROMRGB(9, 12, 10))) &&
-		Text(font, text, place, Get16BPPColor(FROMRGB(230, 230, 211)));
 }
 
 bool FullEngineCoopClientItemCursorGraphic(std::uint16_t item, std::uint32_t& videoObject,

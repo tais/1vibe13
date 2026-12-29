@@ -2918,8 +2918,8 @@ void TestInventoryControllerUsesAuthenticatedCacheAndWire()
 		"sending exact cached private revision does not predict item movement or AP");
 	refresh(); controller.synchronize(view);
 	CHECK(controller.inventoryOpen() && controller.inventorySourceSlot()==65535 &&
-		!controller.actionsEnabled(view) && controller.inspectInventorySlot(view,14) &&
-		!controller.selectInventorySource(view,14), "pending production command permits inspection but cannot start another swap");
+		!controller.actionsEnabled(view) && !controller.selectInventorySource(view,14),
+		"pending production command keeps the panel up but cannot start another swap");
 	const auto queued=ReceiptBytes(harness.client.acceptedState(),peer,1,2,
 		CoopTacticalIntentReceiptStatus::Queued,CoopTacticalIntentReceiptReason::None);
 	CHECK(harness.client.receiveIntentReceipt(queued.data(),queued.size())==FullEngineCoopClientResult::Success,
@@ -2933,16 +2933,15 @@ void TestInventoryControllerUsesAuthenticatedCacheAndWire()
 		*harness.client.ownerInventory(inventory.actor)==replacement && harness.client.acceptedState().revision==2,
 		"private-only replacement installs authoritative equipment before terminal receipt with unchanged public revision");
 	refresh(); controller.synchronize(view);
-	CHECK(!controller.actionsEnabled(view) && controller.inventoryInspectedSlot()==65535 &&
-		controller.inspectInventorySlot(view,6) && !controller.inventorySwap(view,14),
-		"replacement clears prior item details but cannot release the pending command");
+	CHECK(!controller.actionsEnabled(view) && !controller.inventorySwap(view,14),
+		"a replacement cannot release the pending command");
 	const auto terminal=ReceiptBytes(harness.client.acceptedState(),peer,1,2,
 		CoopTacticalIntentReceiptStatus::Applied,CoopTacticalIntentReceiptReason::None);
 	CHECK(harness.client.receiveIntentReceipt(terminal.data(),terminal.size())==FullEngineCoopClientResult::Success,
 		"terminal receipt accepts prior ordered private replacement");
 	refresh(); controller.synchronize(view);
 	CHECK(controller.actionsEnabled(view) && view.inventoryFor(inventory.actor)->inventoryRevision==2 &&
-		view.inventoryFor(inventory.actor)->slots[6].count==3 && controller.inventoryInspectedSlot()==6 &&
+		view.inventoryFor(inventory.actor)->slots[6].count==3 &&
 		!controller.inventorySwap(view,14) && harness.wire.messages.size()==wireCount &&
 		harness.replica.baselineCalls==1 && harness.replica.deltaCalls==0,
 		"terminal unlock observes new private cache without local public mutation, private ACK or implicit retry");

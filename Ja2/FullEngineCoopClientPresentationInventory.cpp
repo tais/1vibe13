@@ -1,13 +1,8 @@
 #include "FullEngineCoopClientPresentationInventory.h"
 
-#include <Multiplayer/CoopInventoryProtocol.h>
-
-
 namespace
 {
 using Rect = FullEngineCoopClientPassiveUiRect;
-using Kind = FullEngineCoopClientInventorySlotKind;
-using StatusKind = FullEngineCoopClientInventoryStatusKind;
 struct Point { std::int16_t x, y; };
 
 // Exact stock InitializeSMPanelCoordsNew pocket origins. These are copied
@@ -72,115 +67,6 @@ bool OldSlotVisible(std::size_t slot) noexcept
 	return slot <= 6 || (slot >= 14 && slot <= 17) ||
 		(slot >= 25 && slot <= 32);
 }
-bool SwapSlot(std::size_t slot) noexcept
-{
-	// Everything a merc wears, holds or carries.
-	return slot < 55;
-}
-bool ValidStatus(const FullEngineCoopClientInventorySlotModel& slot) noexcept
-{
-	if (slot.kind != Kind::Ordinary && slot.statusKind != StatusKind::Unknown)
-		return false;
-	switch (slot.statusKind)
-	{
-		case StatusKind::Unknown: return slot.resourceTotal == 0;
-		case StatusKind::Condition:
-			return slot.firstCondition >= 0 && slot.firstCondition <= 100 &&
-				slot.resourceTotal == 0;
-		case StatusKind::MedicalKitPoints:
-		case StatusKind::ToolKitPoints:
-			return slot.count != 0 && slot.firstCondition >= 0 && slot.firstCondition <= 100 &&
-				slot.resourceTotal >= static_cast<std::uint32_t>(slot.firstCondition) &&
-				slot.resourceTotal <= static_cast<std::uint32_t>(slot.firstCondition) +
-					(static_cast<std::uint32_t>(slot.count) - 1u) * 100u;
-		case StatusKind::Money:
-			return slot.count == 1 && slot.firstCondition >= 0 && slot.firstCondition <= 100 && slot.resourceTotal != 0;
-		case StatusKind::AmmoRounds:
-		{
-			const auto first = static_cast<std::uint16_t>(slot.firstCondition);
-			return slot.count != 0 && slot.resourceTotal >= first &&
-				slot.resourceTotal <= first + (static_cast<std::uint32_t>(slot.count) - 1u) * 65535u;
-		}
-	}
-	return false;
-}
-bool CopySlotSummary(const CoopSession::CoopInventorySlotSummary& slot,
-	FullEngineCoopClientInventorySlotModel& output) noexcept
-{
-	FullEngineCoopClientInventorySlotModel copied{slot.item, slot.count, slot.firstCondition,
-		slot.support == CoopSession::CoopInventorySlotSupport::Empty ? Kind::Empty :
-		slot.support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable ? Kind::Ordinary : Kind::Unsupported};
-	using WireStatus = CoopSession::CoopInventoryStatusKind;
-	switch (slot.statusKind)
-	{
-		case WireStatus::Unknown: copied.statusKind = StatusKind::Unknown; break;
-		case WireStatus::Condition: copied.statusKind = StatusKind::Condition; break;
-		case WireStatus::AmmoRounds: copied.statusKind = StatusKind::AmmoRounds; break;
-		case WireStatus::MedicalKitPoints: copied.statusKind = StatusKind::MedicalKitPoints; break;
-		case WireStatus::ToolKitPoints: copied.statusKind = StatusKind::ToolKitPoints; break;
-		case WireStatus::Money: copied.statusKind = StatusKind::Money; break;
-		default: return false;
-	}
-	copied.resourceTotal = slot.resourceTotal;
-	output = copied;
-	return true;
-}
-bool ValidModel(const FullEngineCoopClientPresentationInventoryModel& model) noexcept
-{
-	if (!model.actor.valid() || model.worldGeneration == 0 ||
-		model.inventoryRevision == 0 || model.slotCount <= 6 ||
-		model.slotCount > model.slots.size()) return false;
-	if (model.transferSource.valid())
-	{
-		if (model.transferSource == model.actor || !model.transferItem || !model.transferCount ||
-			model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
-			model.inspectedSlot != FullEngineCoopClientInventoryNoSlot) return false;
-	}
-	else if (model.transferSource != TacticalEntityId{} || model.transferItem || model.transferCount) return false;
-	if (!ValidStatus(model.groundItemSummary)) return false;
-	if (model.pickupOpen)
-	{
-		if (model.transferSource.valid() || model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
-			model.inspectedSlot != FullEngineCoopClientInventoryNoSlot ||
-			model.groundItemCount > CoopSession::MaximumCoopGroundItems ||
-			(model.groundItemsTruncated && model.groundItemCount != CoopSession::MaximumCoopGroundItems)) return false;
-		if (model.groundItemCount != 0)
-		{
-			if (!model.groundItem.valid() || model.groundItemIndex >= model.groundItemCount ||
-				model.groundItemSummary.kind != Kind::Ordinary || !model.groundItemSummary.item ||
-				!model.groundItemSummary.count) return false;
-		}
-	}
-	else if (model.groundItemCount || model.groundItemsTruncated) return false;
-	if (!model.pickupOpen || model.groundItemCount == 0)
-	{
-		const auto& ground = model.groundItemSummary;
-		if (model.groundItem != TacticalWorldItemId{} || model.groundItemIndex ||
-			ground.item || ground.count || ground.firstCondition || ground.kind != Kind::Empty ||
-			ground.statusKind != StatusKind::Unknown || ground.resourceTotal) return false;
-	}
-	for (std::size_t index = 0; index < model.slotCount; ++index)
-	{
-		const auto& slot = model.slots[index];
-		if (!ValidStatus(slot)) return false;
-		if (slot.kind == Kind::Empty)
-		{
-			if (slot.item || slot.count || slot.firstCondition) return false;
-		}
-		else if ((slot.kind != Kind::Ordinary && slot.kind != Kind::Unsupported) ||
-			!slot.item || !slot.count || (!model.newInventory && !OldSlotVisible(index)))
-			return false;
-	}
-	if (model.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&
-		!(model.selectedSourceSlot < model.slotCount &&
-		 SwapSlot(model.selectedSourceSlot) &&
-		 model.slots[model.selectedSourceSlot].kind == Kind::Ordinary)) return false;
-	if (model.heldCount != 0 && (model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot ||
-		model.heldCount > model.slots[model.selectedSourceSlot].count)) return false;
-	return model.inspectedSlot == FullEngineCoopClientInventoryNoSlot ||
-		(model.inspectedSlot < model.slotCount && model.slots[model.inspectedSlot].item != 0 &&
-		 (model.newInventory || OldSlotVisible(model.inspectedSlot)));
-}
 bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) noexcept
 {
 	FullEngineCoopClientPresentationInventoryLayout expected;
@@ -192,71 +78,6 @@ bool ValidLayout(const FullEngineCoopClientPresentationInventoryLayout& layout) 
 		if (!SameRect(expected.slots[i], layout.slots[i])) return false;
 	return true;
 }
-}
-
-bool BuildFullEngineCoopClientPresentationInventoryModel(
-	const TacticalWorldSnapshot& world,
-	const CoopSession::CoopOwnerInventorySnapshot& owner,
-	const FullEngineCoopClientPresentationInventoryControls& controls,
-	FullEngineCoopClientPresentationInventoryModel& output) noexcept
-{
-	if (!controls.open || !controls.actor.valid() || controls.actor != owner.actor ||
-		controls.worldGeneration == 0 || controls.worldGeneration != owner.worldGeneration ||
-		world.epoch() != owner.worldGeneration ||
-		!CoopSession::IsValidCoopOwnerInventorySnapshot(owner) ||
-		owner.slots.size() > FullEngineCoopClientInventoryNativeSlots) return false;
-	const auto* actor = world.find(owner.actor);
-	if (!actor || !actor->active || !actor->inSector ||
-		!(actor->presentation.flags & TacticalActorRenderPosePresent) ||
-		!world.dimensions().contains(actor->grid)) return false;
-	FullEngineCoopClientPresentationInventoryModel candidate;
-	candidate.actor = owner.actor;
-	candidate.worldGeneration = owner.worldGeneration;
-	candidate.inventoryRevision = owner.inventoryRevision;
-	candidate.slotCount = owner.slots.size();
-	candidate.selectedSourceSlot = controls.selectedSourceSlot;
-	candidate.inspectedSlot = controls.inspectedSlot;
-	candidate.actionsEnabled = controls.actionsEnabled;
-	candidate.newInventory = owner.usesNewInventory;
-	candidate.transferSource = controls.transferSource;
-	candidate.transferItem = controls.transferItem;
-	candidate.transferCount = controls.transferCount;
-	candidate.pickupOpen = controls.pickupOpen;
-	candidate.groundItem = controls.groundItem;
-	candidate.heldCount = controls.heldCount;
-	if (controls.pickupOpen)
-	{
-		if (actor->grid != owner.groundGrid || actor->level != owner.groundLevel ||
-			!world.dimensions().contains(owner.groundGrid)) return false;
-		candidate.groundItemCount = owner.groundItems.size();
-		candidate.groundItemsTruncated = owner.groundItemsTruncated;
-		if (owner.groundItems.empty()) candidate.actionsEnabled = false;
-		if (!owner.groundItems.empty())
-		{
-			bool found = false;
-			for (std::size_t index = 0; index < owner.groundItems.size(); ++index)
-				if (owner.groundItems[index].id == controls.groundItem)
-				{
-					candidate.groundItemIndex = index;
-					if (!CopySlotSummary(owner.groundItems[index].summary, candidate.groundItemSummary)) return false;
-					found = true;
-					break;
-				}
-			if (!found) return false;
-		}
-	}
-	if (controls.transferSource.valid())
-	{
-		const auto* source = world.find(controls.transferSource);
-		if (!source || !source->active || !source->inSector || source->team != actor->team) return false;
-	}
-	for (std::size_t index = 0; index < owner.slots.size(); ++index)
-	{
-		if (!CopySlotSummary(owner.slots[index], candidate.slots[index])) return false;
-	}
-	if (!ValidModel(candidate)) return false;
-	output = candidate;
-	return true;
 }
 
 bool BuildFullEngineCoopClientPresentationInventoryLayout(
@@ -327,15 +148,13 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 
 FullEngineCoopClientPresentationInventoryClick
 HitTestFullEngineCoopClientPresentationInventory(
-	const FullEngineCoopClientPresentationInventoryModel& model,
-	const FullEngineCoopClientPresentationInventoryLayout& layout,
+	const FullEngineCoopClientPresentationInventoryLayout& layout, std::size_t slotCount,
 	std::int32_t x, std::int32_t y) noexcept
 {
 	FullEngineCoopClientPresentationInventoryClick result;
 	if (!ValidLayout(layout) || !Contains(layout.covered, x, y)) return result;
 	result.consumed = true;
-	if (!ValidModel(model) || model.newInventory != layout.newInventory) return result;
-	for (std::size_t slot = 0; slot < model.slotCount; ++slot)
+	for (std::size_t slot = 0; slot < slotCount && slot < layout.slots.size(); ++slot)
 		if (Contains(layout.slots[slot], x, y))
 		{
 			result.slot = static_cast<std::uint16_t>(slot);

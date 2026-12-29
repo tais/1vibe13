@@ -1,14 +1,10 @@
-// Queued native atoms through the shipping medical router and real passive clients.
-#include "FullEngineCoopClientMedicalInput.h"
-#include "FullEngineCoopClientCampaignTimeInput.h"
+// Stock's first-aid click of two owners through the client's controller and real passive clients,
+// and the poses of stock's animation table a medic and a patient may stand in.
+#include "FullEngineCoopClientController.h"
 #include "FullEngineCoopSnapshotReplica.h"
 #include "CoopHandshakeProtocol.h"
-#include "input.h"
 #include "Animation Control.h"
-#include "english.h"
 #include "sgp.h"
-#include "sdl_input.h"
-#include <SDL3/SDL.h>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -195,30 +191,19 @@ unsigned IntentCount(const Client& h)
  unsigned count = 0; for (const auto& frame : h.wire.frames) if (frame.name == CoopTacticalIntentMessageName) ++count;
  return count;
 }
-unsigned Drain(Client& h)
+// The click with the kit's cursor up, which treats at once from where the medic stands.
+FullEngineCoopClientIntentRequest Click(Client& h, TacticalEntityId patient)
 {
- auto view = h.view(); bool modal = h.controller.selectingFirstAid();
- h.controller.synchronize(view);
- InputAtom event{}; unsigned unconsumed = 0;
- while (DequeueEvent(&event))
- {
-  const auto routed = RouteFullEngineCoopClientMedicalInput(h.controller, view, event, modal);
-  modal = modal || h.controller.selectingFirstAid();
-  if (!routed.consumed) ++unconsumed;
-  if (routed.request)
-  {
-   CHECK(h.client.sendIntent(routed.request.actor, routed.request.payload) == FullEngineCoopClientResult::Success,
-    "queued medical confirmation uses production client sendIntent");
-   view.outstandingCommandId = h.client.outstandingCommandId();
-  }
- }
- return unconsumed;
+ const auto view = h.view(); h.controller.synchronize(view);
+ CHECK(h.controller.selectedActor() == h.owned || !h.controller.selectedActor().valid(), "the medic is the owner's own merc");
+ return h.controller.beginFirstAid(view, patient);
 }
-void Key(Client& h, UINT32 key) { QueueEvent(KEY_DOWN, key, 0); CHECK(Drain(h) == 0, "medical router consumes its queued key"); }
-// The picker as the controller opens it (no key does since 11.3: B is stock's
-// weapon mode and first aid is the action cursor with a kit in hand).
-void OpenPicker(Client& h) { auto view = h.view(); h.controller.synchronize(view); (void)h.controller.beginFirstAidSelection(view); }
-void TestTwoOwnersQueuedMedicalWireAndCache()
+bool Settled(Client& h, TacticalEntityId patient)
+{
+ const auto view = h.view(); h.controller.synchronize(view);
+ return h.controller.firstAidPosesSettled(view, patient);
+}
+void TestTwoOwnersMedicalWireAndCache()
 {
  auto a = std::make_unique<Client>(); auto b = std::make_unique<Client>(); auto actors = Actors();
  Activate(*a, MedicA, actors); Activate(*b, MedicB, actors);
@@ -230,22 +215,15 @@ void TestTwoOwnersQueuedMedicalWireAndCache()
   CHECK(cache != nullptr, "medical fixture owner cache is present");
   if (!cache) return;
   const auto privateBefore = *cache;
-  OpenPicker(*h);
-  CHECK(h->controller.selectingFirstAid() && h->controller.firstAidPatient() == expectedPatient,
-   "B selects an exact adjacent friendly patient while medic ownership stays separate");
-  if (h == a.get())
-  {
-   Key(*h, TAB); CHECK(h->controller.firstAidPatient() == ThirdPatient, "explicit cycle chooses next eligible patient");
-   Key(*h, UPARROW); CHECK(h->controller.firstAidPatient() == MedicB, "reverse cycle restores exact selected patient");
-  }
   auto unrelated = actors; unrelated[2].actionPoints -= 1;
-  PublishPublic(*h, unrelated); h->controller.synchronize(h->view());
-  CHECK(h->controller.selectingFirstAid() && h->controller.firstAidPatient() == expectedPatient,
-   "unrelated public revision preserves multi-key medical selection");
+  PublishPublic(*h, unrelated);
   const auto revision = h->client.acceptedState().revision;
-  QueueEvent(KEY_DOWN, ENTER, 0); QueueEvent(KEY_REPEAT, ENTER, 0); QueueEvent(KEY_DOWN, RIGHTARROW, 0);
-  CHECK(Drain(*h) == 0 && IntentCount(*h) == 1 && h->client.outstandingCommandId() == 1,
-   "one confirmation sends once and modal queue cannot fall through to movement");
+  const auto click = Click(*h, expectedPatient);
+  CHECK(click && h->controller.firstAidAdjacent(h->view(), expectedPatient) && Settled(*h, expectedPatient),
+   "a friendly patient beside the medic is treated while medic ownership stays separate");
+  CHECK(h->client.sendIntent(click.actor, click.payload) == FullEngineCoopClientResult::Success &&
+   !Click(*h, expectedPatient) && IntentCount(*h) == 1 && h->client.outstandingCommandId() == 1,
+   "one click sends once, and no other goes before its answer");
   const Frame* frame = nullptr; for (const auto& f : h->wire.frames) if (f.name == CoopTacticalIntentMessageName) frame = &f;
   TacticalIntent intent;
   CHECK(frame && DecodeTacticalIntent(frame->bytes.data(), frame->bytes.size(), intent) == TacticalIntentCodecResult::Success &&
@@ -268,81 +246,40 @@ void TestTwoOwnersQueuedMedicalWireAndCache()
    "terminal receipt unlocks only with the already received replacement cache");
  }
 }
-void TestMedicalOwnerHandoffConsumesQueuedFrame()
+void TestWhoMayNotBeTreated()
 {
- auto h = std::make_unique<Client>(); Activate(*h, MedicA, Actors()); OpenPicker(*h);
- CHECK(h->controller.activeModalWorldMatches(h->view().snapshot->epoch()) &&
-  !h->controller.activeModalWorldMatches(h->view().snapshot->epoch() + 1),
-  "medical mode participates in the integrated renderer exact-world modal guard");
- const bool medicalAtFrameStart = h->controller.selectingFirstAid();
- // World loss can revoke the controller before the downstream owner is known.
- h->controller.synchronize(FullEngineCoopClientControllerView{});
- for (const auto key : {UINT32('1'), UINT32(ENTER), UINT32('L')}) QueueEvent(KEY_DOWN, key, 0);
- CHECK(ConsumeFullEngineCoopClientMedicalOwnerChange(h->controller, medicalAtFrameStart),
-  "medical owner handoff consumes the queued frame even after selection revocation");
- InputAtom event{}; unsigned remaining = 0;
- while (DequeueEvent(&event)) ++remaining;
- CHECK(remaining == 0 && IntentCount(*h) == 0,
-  "queued medical 1/Enter/L cannot reach the next input owner as a notice confirmation or leave");
- // The next fresh input frame belongs to the new owner normally.
- QueueEvent(KEY_DOWN, '1', 0);
- CHECK(!ConsumeFullEngineCoopClientMedicalOwnerChange(h->controller, false) && DequeueEvent(&event) &&
-  event.usEvent == KEY_DOWN && event.usParam == '1', "fresh campaign input remains available after handoff");
- SDL_Event quit{}; quit.type = SDL_EVENT_QUIT;
- CHECK(SgpHandleSDLEvent(&quit), "medical handoff never consumes the application-close event");
-}
-void TestMedicalRevocationAndModalCancellation()
-{
- for (unsigned test = 0; test < 23; ++test)
+ for (unsigned test = 0; test < 12; ++test)
  {
-  auto h = std::make_unique<Client>(); auto actors = Actors(); Activate(*h, MedicA, actors); OpenPicker(*h);
-  CHECK(h->controller.selectingFirstAid(), "medical revocation starts with a valid choice");
-  if (test == 0) actors[1].bleeding = 0;
-  if (test == 1) actors[1].grid += 160;
-  if (test == 2) actors[1].medicalService.receivingCount = 1;
-  if (test == 3) actors[1].animation = 6;
-  if (test == 4) actors[0].animation = 0;
-  if (test == 5) actors[1].stance = TacticalStance::Crouched;
-  if (test == 6) actors[1].presentation = {};
-  if (test <= 6) PublishPublic(*h, actors);
-  if (test == 7) { auto inv = Inventory(*h, 2); PublishInventory(*h, inv); }
-  if (test == 8) { auto view = h->view(); view.assignedActorCount = 0; h->controller.synchronize(view); }
-  if (test == 9) { auto view = h->view(); view.resynchronizing = true; h->controller.synchronize(view); }
-  if (test == 10) { auto view = h->view(); view.outstandingCommandId = 99; h->controller.synchronize(view); }
-  if (test == 11) Key(*h, ESC);
-  if (test == 12) Key(*h, SPACE);
-  if (test == 13) ReplaceBaseline(*h, actors);
-  if (test == 14) ReplaceBaseline(*h, actors, 12);
-  if (test == 15) { ++actors[1].id.incarnation; ReplaceBaseline(*h, actors); }
-  if (test == 16) ReplaceBaseline(*h, actors, 11, false);
-  if (test == 17 || test == 18)
+  auto h = std::make_unique<Client>(); auto actors = Actors(); Activate(*h, MedicA, actors);
+  CHECK(Click(*h, MedicB), "each starts with a patient the medic can treat");
+  auto patient = MedicB;
+  if (test == 0) actors[1].medicalService.receivingCount = 1;
+  if (test == 1) actors[1].team = 1;
+  if (test == 2) { actors[0].handMedicalKitPoints = 0; actors[0].loadout.primaryHand = {}; }
+  if (test == 3) actors[1].life = actors[1].bleeding = 0;
+  if (test <= 3) PublishPublic(*h, actors);
+  if (test == 4) { ++actors[1].id.incarnation; ReplaceBaseline(*h, actors); }
+  if (test == 5) ReplaceBaseline(*h, actors, 11, false);
+  if (test == 6 || test == 7)
   {
-   auto forged = Inventory(*h); if (test == 17) forged.owner.fill(77); else ++forged.sessionEpoch;
+   auto forged = Inventory(*h); if (test == 6) forged.owner.fill(77); else ++forged.sessionEpoch;
    std::vector<std::uint8_t> bytes;
    CHECK(EncodeCoopOwnerInventorySnapshot(forged, bytes) == CoopInventoryCodecResult::Success &&
     h->client.receiveOwnerInventory(bytes.data(), bytes.size()) != FullEngineCoopClientResult::Success &&
     !h->client.ownerInventory(MedicA), "foreign owner or session frame fails closed and revokes cached kit");
   }
-  if (test == 19) { actors[0].handMedicalKitPoints = 50; actors[0].loadout.primaryHand.condition = 50; PublishPublic(*h, actors); }
-  if (test == 20) { actors[1].team = 1; PublishPublic(*h, actors); }
-  if (test == 21) { actors[0].presentation = {}; PublishPublic(*h, actors); }
-  if (test == 22) { ++actors[0].id.incarnation; h->owned = actors[0].id; ReplaceBaseline(*h, actors); }
-  // Capture and consume the pending medical frame before fresh eligibility is checked.
-  QueueEvent(KEY_DOWN, ENTER, 0); (void)Drain(*h);
-  CHECK(!h->controller.selectingFirstAid() && IntentCount(*h) == 0 && h->controller.firstAidPatient() == TacticalEntityId{},
-   "eligibility, private revision, readiness or explicit cancellation revokes without retargeting or sending");
+  auto view = h->view();
+  if (test == 8) view.assignedActorCount = 0;
+  if (test == 9) view.resynchronizing = true;
+  if (test == 10) view.outstandingCommandId = 99;
+  if (test == 11) patient = TacticalEntityId{9, 1};
+  h->controller.synchronize(view);
+  CHECK(!h->controller.beginFirstAid(view, patient) && IntentCount(*h) == 0,
+   "a patient, a kit, an owner or a line that is gone sends nothing");
  }
- auto h = std::make_unique<Client>(); Activate(*h, MedicA, Actors()); OpenPicker(*h);
- for (const auto key : {'i', 'm', 'f', 'd', 'l', 't', 'r'}) Key(*h, static_cast<UINT32>(key));
- CHECK(h->controller.selectingFirstAid() && !h->controller.inventoryOpen() && !h->controller.enteringDestination() &&
-  !h->controller.targetingAttack() && IntentCount(*h) == 0, "medical mode consumes other tactical, inventory and leave keys");
- SDL_Event quit{}; quit.type = SDL_EVENT_QUIT;
- CHECK(SgpHandleSDLEvent(&quit), "application quit remains outside the medical input modal");
- Key(*h, ESC); CHECK(h->controller.openInventory(h->view()), "inventory can open after medical cancellation");
- QueueEvent(KEY_DOWN, 'b', 0); CHECK(Drain(*h) == 1 && !h->controller.selectingFirstAid(), "B is stock's weapon mode: it opens no picker and passes through");
 }
 }
-void TestStationaryAimPosesSelectMedicalService()
+void TestStationaryAimPosesTakeMedicalService()
 {
  // Armed mercs settle into stationary aim poses after combat movement. The
  // native gate accepts these for both medic and patient; transitions and
@@ -374,12 +311,8 @@ void TestStationaryAimPosesSelectMedicalService()
    auto& changed = actors[medicPose ? 0 : 1];
    changed.animation = pose.animation; changed.stance = pose.stance;
    auto h = std::make_unique<Client>(); Activate(*h, MedicA, actors);
-   OpenPicker(*h);
-   const bool selected = h->controller.selectingFirstAid() && h->controller.firstAidPatient() == MedicB;
-   CHECK(selected == pose.eligible,
-    "stationary aim poses select medical service for medic and patient; transitions and mismatched stances do not");
-   if (h->controller.selectingFirstAid()) Key(*h, ESC);
-   CHECK(IntentCount(*h) == 0, "pose eligibility check sends no intent");
+   CHECK(Settled(*h, MedicB) == pose.eligible,
+    "stationary aim poses are settled for medic and patient; transitions and mismatched stances are not");
   }
  // Someone who fell lies in a pose of their own: a patient in it, never a medic.
  for (const std::uint16_t fallen : TacticalFallenAnimations)
@@ -389,18 +322,13 @@ void TestStationaryAimPosesSelectMedicalService()
    auto& changed = actors[medicPose ? 0 : 1];
    changed.animation = fallen; changed.stance = TacticalStance::Prone;
    auto h = std::make_unique<Client>(); Activate(*h, MedicA, actors);
-   OpenPicker(*h);
-   CHECK((h->controller.selectingFirstAid() && h->controller.firstAidPatient() == MedicB) == !medicPose,
-    "a fallen merc can be picked as the patient, and never treats anyone");
+   CHECK(Settled(*h, MedicB) == !medicPose, "a fallen merc can be the patient, and never treats anyone");
   }
 }
 int main()
 {
  std::setvbuf(stdout, nullptr, _IONBF, 0);
- CHECK(InitializeInputManager(), "native input queue initializes");
- TestTwoOwnersQueuedMedicalWireAndCache(); TestMedicalRevocationAndModalCancellation();
- TestMedicalOwnerHandoffConsumesQueuedFrame(); TestStationaryAimPosesSelectMedicalService();
- ShutdownInputManager();
+ TestTwoOwnersMedicalWireAndCache(); TestWhoMayNotBeTreated(); TestStationaryAimPosesTakeMedicalService();
  if (failures) return 1;
- std::puts("queued medical input and two-owner wire/cache tests passed"); return 0;
+ std::puts("first-aid click, two-owner wire/cache and pose tests passed"); return 0;
 }

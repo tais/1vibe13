@@ -19,7 +19,7 @@ class ClickHarness:
 
     def __init__(self):
         self.snapshots = held_kit_states()
-        # Real worn ordinary armor is swappable, not an inspection-only item.
+        # Real worn ordinary armor is swappable.
         self.snapshots[0]["inventories"][0]["slots"][1].update(
             item=188, count=1, condition=97, support=1, status_kind=1)
         self.clock = 0.0
@@ -27,7 +27,7 @@ class ClickHarness:
         self.identity = (0, 1)
         self.ui = {"ready": True, "open": True, "actor": [0, 1],
                    "session": 1, "world": 2, "baseline": 1, "inventory_revision": 1,
-                   "source": inventory.NO_SLOT, "inspected": inventory.NO_SLOT,
+                   "source": inventory.NO_SLOT,
                    "actions_enabled": True, "width": 640, "height": 480}
         self.source_delay = 0
         self.source_pending = None
@@ -68,7 +68,7 @@ class ClickHarness:
             if self.source_pending is not None:
                 if self.source_delay == 0:
                     selected = inventory.NO_SLOT if self.ui["source"] == self.source_pending else self.source_pending
-                    self.ui.update(source=selected, inspected=self.source_pending)
+                    self.ui.update(source=selected)
                     self.source_pending = None
                     if self.after_source:
                         self.after_source(self)
@@ -77,7 +77,7 @@ class ClickHarness:
             if self.select_pending is not None:
                 if self.select_delay == 0:
                     target = self.select_pending
-                    self.ui.update(actor=list(target), source=inventory.NO_SLOT, inspected=inventory.NO_SLOT)
+                    self.ui.update(actor=list(target), source=inventory.NO_SLOT)
                     owner = next(item for item in self.snapshots[sender]["inventories"]
                                  if tuple(item["actor"]) == target)
                     self.ui.update(baseline=owner["baseline"], inventory_revision=owner["revision"])
@@ -103,15 +103,11 @@ class ClickHarness:
             if action == 1:
                 self.ui["open"] = True
             elif action == 2:
-                summary = self.owner()["slots"][source]
-                if summary["support"] == 1 and source < 55:
-                    if self.ui["source"] not in (inventory.NO_SLOT, source):
-                        raise AssertionError("inspection-only control attempted a gameplay destination")
-                    self.source_pending = source
-                else:
-                    self.ui["inspected"] = source
+                if self.ui["source"] not in (inventory.NO_SLOT, source):
+                    raise AssertionError("a click without an order meant another pocket")
+                self.source_pending = source
             elif action == 4:
-                self.ui.update(open=False, source=inventory.NO_SLOT, inspected=inventory.NO_SLOT)
+                self.ui.update(open=False, source=inventory.NO_SLOT)
             elif action != 3:
                 raise AssertionError(f"unexpected source-control action {args}")
             return {"queued": True, "action": action,
@@ -169,7 +165,7 @@ class ClickHarness:
                     self.snapshots[1]["receipt"] = other_receipt
                     self.snapshots[0]["outstanding"] = 0
                     self.ui.update(inventory_revision=self.owner()["revision"],
-                                   source=inventory.NO_SLOT, inspected=inventory.NO_SLOT)
+                                   source=inventory.NO_SLOT)
                     self.destination_pending = None
                     if self.after_applied:
                         self.after_applied(self)
@@ -436,50 +432,30 @@ class InventoryClickPostfixTests(unittest.TestCase):
             return inventory._certify_inventory_ui(harness.probes, lambda: None, [client, client],
                                                    0, (1, 2), 20.0)
 
-    def test_ordinary_worn_gear_is_never_an_inspection_only_destination(self):
-        harness = ClickHarness()
-        for index in range(5):
-            harness.owner()["slots"][index].update(item=188 + index, count=1, condition=97,
-                                                  support=1, status_kind=1)
-        original = copy.deepcopy(harness.snapshots)
-        evidence = self.readonly_postfix(harness)
-        inspections = [message[5] for message in harness.mutating("INVENTORY_INPUT") if message[2] == 2]
-        self.assertEqual(inspections, [6, 7, 6])
-        self.assertEqual([item["source"] for item in evidence["inspections"]], [6, 6, inventory.NO_SLOT])
-        self.assertTrue(evidence["unsupported_inspected"])
-        self.assertEqual(harness.mutating(), [])
-        self.assertEqual(harness.snapshots, original)
-
-    def test_worn_gear_counts_as_opaque_only_when_its_own_summary_says_so(self):
-        harness = ClickHarness()
-        harness.owner()["slots"][0].update(item=991, count=1, condition=97, support=2)
-        harness.owner()["slots"][7].update(support=1, status_kind=1)
-        evidence = self.readonly_postfix(harness)
-        self.assertEqual(evidence["inspections"][1]["slot"]["slot"], 0)
-        self.assertEqual(evidence["inspections"][1]["source"], 6)
-        self.assertTrue(evidence["no_gameplay_submission"])
-
-    def test_oiv_inspects_only_a_real_visible_opaque_slot_and_never_hidden_lbe(self):
-        for opaque in (False, True):
+    def test_worn_gear_is_never_the_held_item_nor_a_destination(self):
+        for new_inventory in (True, False):
             harness = ClickHarness()
-            harness.owner()["new_inventory"] = False
-            if opaque:
-                harness.owner()["slots"][25].update(support=2, status_kind=0, resource_total=0)
-            with self.subTest(opaque=opaque):
+            harness.owner()["new_inventory"] = new_inventory
+            for index in range(5):
+                harness.owner()["slots"][index].update(item=188 + index, count=1, condition=97,
+                                                      support=1, status_kind=1)
+            original = copy.deepcopy(harness.snapshots)
+            with self.subTest(new_inventory=new_inventory):
                 evidence = self.readonly_postfix(harness)
-                inspections = [message[5] for message in harness.mutating("INVENTORY_INPUT") if message[2] == 2]
-                self.assertEqual(inspections, [6, 25, 6] if opaque else [6])
-                self.assertEqual(evidence["unsupported_inspected"], opaque)
+                clicks = [message[5] for message in harness.mutating("INVENTORY_INPUT") if message[2] == 2]
+                self.assertEqual(clicks, [6, 6])
+                self.assertTrue(evidence["held"])
                 self.assertEqual(harness.mutating(), [])
+                self.assertEqual(harness.snapshots, original)
 
-    def test_readonly_inspection_command_or_receipt_change_fails_before_any_followup_input(self):
+    def test_command_or_receipt_change_while_holding_fails_before_any_followup_input(self):
         for change in ("outstanding", "rejected", "applied"):
             harness = ClickHarness()
             original_receive = harness.receive
 
             def corrupt(message, kind):
                 result = original_receive(message, kind)
-                if message[1] == "INVENTORY_INPUT" and message[2] == 2 and message[5] == 7:
+                if message[1] == "INVENTORY_INPUT" and message[2] == 2 and message[5] == 6:
                     state = harness.snapshots[0]
                     if change == "outstanding":
                         state["outstanding"] = state["receipt"]["command"] + 1
@@ -494,12 +470,12 @@ class InventoryClickPostfixTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(inventory.InventoryFailure, "read-only inventory input"):
                 self.readonly_postfix(harness)
             inputs = harness.mutating("INVENTORY_INPUT")
-            # The panel opened with the portrait right-click (11.10), then two inspections.
+            # The panel opened with the portrait right-click (11.10), then the item was taken.
             self.assertEqual(len(harness.mutating("CLICK")), 1)
-            self.assertEqual([(message[2], message[5]) for message in inputs], [(2, 6), (2, 7)])
+            self.assertEqual([(message[2], message[5]) for message in inputs], [(2, 6)])
             self.assertEqual(harness.mutating(), [])
 
-    def test_mutating_postfix_equips_restores_then_keeps_inspection_capture_close_read_only(self):
+    def test_mutating_postfix_equips_restores_then_keeps_hold_capture_close_read_only(self):
         harness = ClickHarness()
         harness.ui["open"] = False
         original = copy.deepcopy(harness.owner()["slots"])
@@ -518,13 +494,12 @@ class InventoryClickPostfixTests(unittest.TestCase):
         self.assertEqual(harness.owner()["revision"], 3)
         self.assertEqual(evidence["captured_status_kind"], inventory.TOOL_KIT_POINTS)
         self.assertEqual(evidence["captured_resource_total"], 99)
-        self.assertTrue(evidence["unsupported_inspected"])
-        self.assertTrue(evidence["inspections"][-1]["same_source_cancel"])
+        self.assertTrue(evidence["held"])
         inputs = [command for command in harness.commands if command[1] == "INVENTORY_INPUT"]
         # The portrait right-click opens the panel (11.10); the rest stays under
         # the shipping driver's unchanged cap of eight inventory inputs.
         self.assertEqual(len(harness.mutating("CLICK")), 1)
-        self.assertEqual(len(inputs), 7)
+        self.assertEqual(len(inputs), 6)
 
     def test_default_postfix_remains_read_only_without_swap_plan(self):
         harness = ClickHarness()

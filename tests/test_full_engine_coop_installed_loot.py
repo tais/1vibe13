@@ -32,7 +32,7 @@ class Harness:
             self.ui.append({"ready": True, "actor": inventory["actor"][:], "session": 1, "world": 2,
                             "baseline": 1, "inventory_revision": 1, "origin_grid": grid,
                             "origin_level": level, "viewport": [0, 0, 640, 300], "available": 2,
-                            "count": 2, "truncated": False, "hovered": -1,
+                            "count": 2, "truncated": False,
                             "markers": [{**drawn(marker), "x": 100 + 20 * index, "y": 100 + 10 * index}
                                         for index, marker in enumerate(inventory["nearby_loot"]["markers"])]})
         self.clients = [SimpleNamespace(name="A"), SimpleNamespace(name="B")]
@@ -115,12 +115,10 @@ class LootProbeTests(unittest.TestCase):
         h = Harness()
         h.ui[0]["markers"] = h.ui[0]["markers"][1:]
         h.ui[0]["count"] = 1
-        h.ui[0]["hovered"] = 0
         h.ui[1].update(count=0, markers=[])
         evidence = h.certify()
         self.assertEqual(evidence["clients_with_nonempty_marker_view"], 1)
         self.assertFalse(evidence["nonempty_marker_view_verified"])
-        self.assertEqual(evidence["views"][0]["hovered_index"], 0)
 
     def test_read_only_stale_camera_retry_recovers_without_changing_actor_or_camera(self):
         h = Harness()
@@ -168,13 +166,12 @@ class LootProbeTests(unittest.TestCase):
                     h.certify()
                 self.assertEqual(h.ui_reads, 2)
 
-    def test_reply_canonical_types_counts_viewport_hover_and_capabilities_reject(self):
+    def test_reply_canonical_types_counts_viewport_and_capabilities_reject(self):
         invalid = (("ready", 1), ("actor", [False, 1]), ("session", True), ("inventory_revision", 0),
                    ("available", True), ("available", 129), ("available", 1), ("count", True),
                    ("count", 129), ("count", 1), ("truncated", 1), ("truncated", True),
                    ("viewport", [0, 0, 0, 300]), ("viewport", [0, -1, 640, 300]),
-                   ("viewport", [0, 0, True, 300]), ("hovered", True), ("hovered", 2),
-                   ("hovered", -2), ("pickup_authorized", True))
+                   ("viewport", [0, 0, True, 300]), ("hovered", -1), ("pickup_authorized", True))
         for field, value in invalid:
             with self.subTest(field=field, value=value):
                 h = Harness()
@@ -250,7 +247,7 @@ class LootProbeTests(unittest.TestCase):
             markers = [{"grid": row * 160 + column, "level": 0, "medical": bool(column % 2), "height": 0, "container": False}
                        for row in rows for column in columns][:128]
             owner["nearby_loot"] = {"truncated": True, "markers": markers}
-            ui.update(available=128, count=128, truncated=True, hovered=127,
+            ui.update(available=128, count=128, truncated=True,
                       markers=[{**drawn(marker), "x": 100 + (index % 16) * 10, "y": 100 + (index // 16) * 10}
                                for index, marker in enumerate(markers)])
         evidence = h.certify()

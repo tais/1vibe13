@@ -15,7 +15,6 @@
 #include <Ja2/FullEngineCoopClientPresentationInput.h>
 #include <Ja2/FullEngineCoopClientPresentationInteraction.h>
 #include <Ja2/FullEngineCoopClientPresentationInventory.h>
-#include <Ja2/FullEngineCoopClientPresentationLoot.h>
 #include <Ja2/FullEngineCoopClientPresentationMap.h>
 #include <Ja2/FullEngineCoopClientPresentationMapPlan.h>
 #include <Ja2/FullEngineCoopClientPresentationPassiveUi.h>
@@ -1391,10 +1390,9 @@ void ReplyFire(std::uint64_t request, TacticalEntityId shooter,
 	const FullEngineCoopClientControllerView view = ControllerView(presentation);
 	controller.synchronize(view);
 	if (!controller.selectActor(view, shooter) ||
-		!controller.beginAttackTargeting(view) ||
-		!controller.selectAttackTarget(view, target) ||
-		(controller.attackAimTime() != aim &&
-		 !controller.adjustAttackAim(static_cast<int>(aim) - static_cast<int>(controller.attackAimTime()))))
+		!controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) ||
+		!controller.lockAttackTarget(view, target) ||
+		(controller.startAttackAim(aim), controller.attackAimTime() != aim))
 	{
 		controller.cancelAttackTargeting();
 		ReplyControllerRejected(request, "fire");
@@ -1434,7 +1432,6 @@ void ReplyStop(std::uint64_t request, TacticalEntityId actor,
 	// native state directly nor claims queued shipping-screen keyboard input.
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1472,7 +1469,6 @@ void ReplyAid(std::uint64_t request, TacticalEntityId medic, TacticalEntityId pa
 	// input. It cannot equip a kit, reposition either actor or invent a wound.
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1507,7 +1503,6 @@ void ReplyStand(std::uint64_t request, TacticalEntityId actor,
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1545,15 +1540,13 @@ void ReplyStand(std::uint64_t request, TacticalEntityId actor,
 void ReplyCrouch(std::uint64_t request, TacticalEntityId actor,
 	FullEngineCoopClientController& controller) noexcept
 {
-	FullEngineCoopClientMedicalControls medical;
 	if (GetCurrentScreen() != GAME_SCREEN || !GetFullEngineCoopClientPresentationReadiness().ready() ||
-		GetInputQueueStatistics().queued != 0 || !CaptureFullEngineCoopClientMedicalControls(medical) || medical.selecting)
+		GetInputQueueStatistics().queued != 0)
 	{
 		ReplyControllerRejected(request, "crouch"); return;
 	}
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1594,7 +1587,6 @@ void ReplyReload(std::uint64_t request, TacticalEntityId actor,
 	// Reload is a fresh selected-actor action, never a continuation of a
 	// previous targeting or destination-entry interaction.
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	FullEngineCoopClientRuntime& runtime =
 		GetFullEngineCoopClientRuntime();
@@ -1646,7 +1638,6 @@ void ReplySwap(std::uint64_t request, TacticalEntityId actor,
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1694,7 +1685,6 @@ void ReplyTransfer(std::uint64_t request, TacticalEntityId actor, TacticalEntity
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1709,26 +1699,14 @@ void ReplyTransfer(std::uint64_t request, TacticalEntityId actor, TacticalEntity
 	const auto* recipient = view.inventoryFor(target);
 	if (!inventory || !recipient || inventory->inventoryRevision != expectedRevision ||
 		recipient->inventoryRevision != expectedTargetRevision ||
-		!controller.selectActor(view, actor) || !controller.openInventory(view) ||
-		!controller.selectInventorySource(view, source) ||
-		!controller.selectInventoryRecipient(view, target))
-	{
-		controller.closeInventory();
-		ReplyControllerRejected(request, "transfer");
-		return;
-	}
-	const auto action = controller.inventoryTransfer(view, target, destination);
-	controller.closeInventory();
-	const auto* transfer = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&action.payload);
-	if (!action || action.actor != actor || !transfer || transfer->target != target ||
-		transfer->sourceSlot != source || transfer->destinationSlot != destination ||
-		transfer->expectedInventoryRevision != expectedRevision ||
-		transfer->expectedTargetInventoryRevision != expectedTargetRevision)
+		!controller.selectActor(view, actor))
 	{
 		ReplyControllerRejected(request, "transfer");
 		return;
 	}
-	const auto result = runtime.sendIntent(action.actor, action.payload);
+	// The order itself: the server checks the pockets.
+	const auto result = runtime.sendIntent(actor, CoopSession::TransferInventoryItemTacticalIntent{
+		target, source, destination, expectedRevision, expectedTargetRevision, {}});
 	std::uint64_t command = 0;
 	FullEngineCoopClientPresentationView refreshed;
 	if (result == CoopSession::FullEngineCoopClientResult::Success && runtime.presentationView(refreshed))
@@ -1746,7 +1724,6 @@ void ReplyDrop(std::uint64_t request, TacticalEntityId actor, std::uint16_t sour
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1759,23 +1736,13 @@ void ReplyDrop(std::uint64_t request, TacticalEntityId actor, std::uint16_t sour
 	controller.synchronize(view);
 	const auto* inventory = view.inventoryFor(actor);
 	if (!inventory || inventory->inventoryRevision != expectedRevision ||
-		!controller.selectActor(view, actor) || !controller.openInventory(view) ||
-		!controller.selectInventorySource(view, source))
-	{
-		controller.closeInventory();
-		ReplyControllerRejected(request, "drop");
-		return;
-	}
-	const auto action = controller.dropHeldItem(view);
-	controller.closeInventory();
-	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&action.payload);
-	if (!action || action.actor != actor || !drop || drop->sourceSlot != source ||
-		drop->expectedInventoryRevision != expectedRevision)
+		!controller.selectActor(view, actor))
 	{
 		ReplyControllerRejected(request, "drop");
 		return;
 	}
-	const auto result = runtime.sendIntent(action.actor, action.payload);
+	const auto result = runtime.sendIntent(actor,
+		CoopSession::DropInventoryItemTacticalIntent{source, expectedRevision, {}});
 	std::uint64_t command = 0;
 	FullEngineCoopClientPresentationView refreshed;
 	if (result == CoopSession::FullEngineCoopClientResult::Success && runtime.presentationView(refreshed))
@@ -1794,7 +1761,6 @@ void ReplyPickup(std::uint64_t request, TacticalEntityId actor, TacticalWorldIte
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1807,23 +1773,13 @@ void ReplyPickup(std::uint64_t request, TacticalEntityId actor, TacticalWorldIte
 	controller.synchronize(view);
 	const auto* inventory = view.inventoryFor(actor);
 	if (!inventory || inventory->inventoryRevision != expectedRevision ||
-		!controller.selectActor(view, actor) || !controller.openInventory(view) ||
-		!controller.selectInventoryGroundItem(view, item))
-	{
-		controller.closeInventory();
-		ReplyControllerRejected(request, "pickup");
-		return;
-	}
-	const auto action = controller.inventoryPickup(view, destination);
-	controller.closeInventory();
-	const auto* pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&action.payload);
-	if (!action || action.actor != actor || !pickup || pickup->item != item ||
-		pickup->destinationSlot != destination || pickup->expectedInventoryRevision != expectedRevision)
+		!controller.selectActor(view, actor))
 	{
 		ReplyControllerRejected(request, "pickup");
 		return;
 	}
-	const auto result = runtime.sendIntent(action.actor, action.payload);
+	const auto result = runtime.sendIntent(actor,
+		CoopSession::PickupWorldItemTacticalIntent{item, destination, expectedRevision});
 	std::uint64_t command = 0;
 	FullEngineCoopClientPresentationView refreshed;
 	if (result == CoopSession::FullEngineCoopClientResult::Success && runtime.presentationView(refreshed))
@@ -1837,13 +1793,12 @@ void ReplyPickup(std::uint64_t request, TacticalEntityId actor, TacticalWorldIte
 }
 
 // One stock door-menu action through the shipping controller: select the
-// actor, enter door selection, select the exact door, press the action.
+// actor, open the menu on the exact door, press the action.
 void ReplyDoorAction(std::uint64_t request, TacticalEntityId actor, std::int32_t grid, std::uint8_t action,
 	FullEngineCoopClientController& controller) noexcept
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1851,7 +1806,7 @@ void ReplyDoorAction(std::uint64_t request, TacticalEntityId actor, std::int32_t
 	{ ReplyControllerRejected(request, "door_action"); return; }
 	const auto view = ControllerView(presentation);
 	controller.synchronize(view);
-	if (!controller.selectActor(view, actor) || !controller.beginDoorSelection(view) || !controller.selectDoor(view, grid))
+	if (!controller.selectActor(view, actor) || !controller.openDoorMenu(view, grid))
 	{ controller.cancelDoorSelection(); ReplyControllerRejected(request, "door_action"); return; }
 	const auto intent = controller.submitDoorAction(view, action);
 	const auto* payload = std::get_if<CoopSession::DoorActionTacticalIntent>(&intent.payload);
@@ -1874,7 +1829,6 @@ void ReplyDoor(std::uint64_t request, TacticalEntityId actor, std::int32_t grid,
 {
 	controller.closeInventory();
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -1954,7 +1908,6 @@ void ReplyTurn(std::uint64_t request, TacticalEntityId actor,
 	const bool passInterrupt = interruptSerial != 0;
 	const char* const kind = passInterrupt ? "pass_interrupt" : "endturn";
 	controller.cancelAttackTargeting();
-	controller.cancelDestinationEntry();
 	controller.cancelDoorSelection();
 	FullEngineCoopClientRuntime& runtime = GetFullEngineCoopClientRuntime();
 	FullEngineCoopClientPresentationView presentation;
@@ -2932,8 +2885,7 @@ void ReplyCursor(std::uint64_t request) noexcept
 	if (CaptureFullEngineCoopClientPresentationInventoryControls(panel) && panel.open &&
 		GetFullEngineCoopClientRuntime().presentationView(view) && view.snapshot != nullptr)
 	{
-		if (panel.transferSource.valid()) held = panel.transferItem;
-		else if (const auto* owner = view.inventoryFor(selected))
+		if (const auto* owner = view.inventoryFor(selected))
 			for (const auto& summary : owner->slots)
 				if (summary.slot == panel.selectedSourceSlot) held = summary.item;
 	}
@@ -3337,11 +3289,10 @@ void ReplyHover(std::uint64_t request) noexcept
 void ReplyAimPreview(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientPresentationView presentation;
-	FullEngineCoopClientPresentationControlFeedbackInput feedback;
+	FullEngineCoopClientPresentationControlFeedback feedback;
 	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
 		GetFullEngineCoopClientRuntime().presentationView(presentation) &&
-		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
-			presentation.assignedActors.data(), presentation.assignedActorCount, feedback);
+		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration, feedback);
 	const bool aiming = ready && feedback.mode == FullEngineCoopClientPresentationControlMode::Attack &&
 		feedback.attackTarget.valid();
 	std::printf("%s{\"request\":%llu,\"kind\":\"aim_preview\",\"aiming\":%s", ReplyPrefix,
@@ -3429,11 +3380,10 @@ void ReplyPortraitPoint(std::uint64_t request, TacticalEntityId actor) noexcept
 void ReplyMovePreview(std::uint64_t request) noexcept
 {
 	FullEngineCoopClientPresentationView presentation;
-	FullEngineCoopClientPresentationControlFeedbackInput feedback;
+	FullEngineCoopClientPresentationControlFeedback feedback;
 	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
 		GetFullEngineCoopClientRuntime().presentationView(presentation) &&
-		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
-			presentation.assignedActors.data(), presentation.assignedActorCount, feedback);
+		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration, feedback);
 	const bool moving = ready && feedback.mode == FullEngineCoopClientPresentationControlMode::None &&
 		feedback.movePreview.ready;
 	std::printf("%s{\"request\":%llu,\"kind\":\"move_preview\",\"moving\":%s", ReplyPrefix,
@@ -3620,48 +3570,79 @@ void ReplyEndTurnClick(std::uint64_t request) noexcept
 
 void ReplyLootUi(std::uint64_t request) noexcept
 {
-	FullEngineCoopClientPresentationLootModel model;
-	const bool ready = CaptureFullEngineCoopClientPresentationLoot(model);
-	if (!ready)
+	FullEngineCoopClientPresentationView presentation;
+	FullEngineCoopClientPresentationControlFeedback feedback;
+	const CoopSession::CoopOwnerInventorySnapshot* owner = nullptr;
+	if (IsWorldPreparedForStaticPresentation() && GetFullEngineCoopClientRuntime().presentationView(presentation) &&
+		presentation.snapshot != nullptr &&
+		CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration, feedback) &&
+		feedback.mode == FullEngineCoopClientPresentationControlMode::None)
+		owner = presentation.inventoryFor(feedback.selectedActor);
+	// Stock's mouse finds items on the level in view.
+	if (owner == nullptr || owner->groundLevel != FullEngineCoopClientPresentationViewLevel())
 	{
 		std::printf("%s{\"request\":%llu,\"kind\":\"loot_ui\",\"ready\":false}",
 			ReplyPrefix, static_cast<unsigned long long>(request));
 		FlushReply();
 		return;
 	}
-	const auto& context = model.context;
+	// The screen draws no mark over loot: these are the middles of the piles that
+	// show on the map view, for a click that means one of them.
+	struct Pile { const CoopSession::CoopNearbyLootMarker* loot; std::int32_t x, y; bool inReach; };
+	std::vector<Pile> piles;
+	const auto& dimensions = presentation.snapshot->dimensions();
+	constexpr std::int32_t Margin = 6;
+	for (const auto& loot : owner->nearbyLoot)
+	{
+		if (!dimensions.contains(loot.grid) || loot.height > CoopSession::MaximumCoopLootHeight) continue;
+		const std::int32_t dx = (loot.grid % dimensions.columns) * TacticalWorldCellSize + TacticalWorldCellSize / 2 -
+			gsRenderCenterX;
+		const std::int32_t dy = (loot.grid / dimensions.columns) * TacticalWorldCellSize + TacticalWorldCellSize / 2 -
+			gsRenderCenterY;
+		// Stock's heights of items on furniture in pixels (CONVERT_INDEX_TO_PIXELS).
+		constexpr std::int32_t RaisedBy[CoopSession::MaximumCoopLootHeight + 1] = {0, 12, 25, 37, 50};
+		const std::int32_t x = (gsVIEWPORT_END_X - gsVIEWPORT_START_X) / 2 + 2 * dx - 2 * dy - gsRenderWorldOffsetX;
+		const std::int32_t y = (gsVIEWPORT_END_Y - gsVIEWPORT_START_Y) / 2 + dx + dy - gsRenderWorldOffsetY +
+			gsRenderHeight - gpWorldLevelData[loot.grid].sHeight - loot.level * WALL_HEIGHT - RaisedBy[loot.height];
+		if (x - Margin < gsVIEWPORT_START_X || x + Margin >= gsVIEWPORT_END_X ||
+			y - Margin < gsVIEWPORT_WINDOW_START_Y || y + Margin >= gsVIEWPORT_WINDOW_END_Y) continue;
+		piles.push_back({&loot, x, y, loot.grid == owner->groundGrid ||
+			std::any_of(owner->groundItems.begin(), owner->groundItems.end(), [&](const auto& item) {
+				return CoopSession::CoopGroundReachGrid(owner->groundGrid, item.reach, dimensions.columns,
+					dimensions.rows) == loot.grid; })});
+	}
 	std::printf("%s{\"request\":%llu,\"kind\":\"loot_ui\",\"ready\":true,"
 		"\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,"
 		"\"inventory_revision\":%llu,\"origin_grid\":%d,\"origin_level\":%d,"
 		"\"viewport\":[%d,%d,%d,%d],\"available\":%zu,\"count\":%zu,"
-		"\"truncated\":%s,\"hovered\":%d,\"markers\":[",
+		"\"truncated\":%s,\"markers\":[",
 		ReplyPrefix, static_cast<unsigned long long>(request),
-		static_cast<unsigned>(context.actor.slot), static_cast<unsigned>(context.actor.incarnation),
-		static_cast<unsigned long long>(context.sessionEpoch),
-		static_cast<unsigned long long>(context.worldGeneration),
-		static_cast<unsigned long long>(context.baselineId),
-		static_cast<unsigned long long>(context.inventoryRevision),
-		context.originGrid, static_cast<int>(context.originLevel),
-		model.viewport.left, model.viewport.top, model.viewport.right, model.viewport.bottom,
-		model.availableCount, model.count, model.truncated ? "true" : "false", model.hovered);
-	for (std::size_t index = 0; index < model.count; ++index)
+		static_cast<unsigned>(owner->actor.slot), static_cast<unsigned>(owner->actor.incarnation),
+		static_cast<unsigned long long>(owner->sessionEpoch),
+		static_cast<unsigned long long>(owner->worldGeneration),
+		static_cast<unsigned long long>(owner->baselineId),
+		static_cast<unsigned long long>(owner->inventoryRevision),
+		owner->groundGrid, static_cast<int>(owner->groundLevel),
+		int(gsVIEWPORT_START_X), int(gsVIEWPORT_WINDOW_START_Y), int(gsVIEWPORT_END_X), int(gsVIEWPORT_WINDOW_END_Y),
+		owner->nearbyLoot.size(), piles.size(), owner->nearbyLootTruncated ? "true" : "false");
+	for (std::size_t index = 0; index < piles.size(); ++index)
 	{
-		const auto& marker = model.markers[index];
-		// The ground tile under the marker: another one when it floats on furniture.
+		const auto& pile = piles[index];
+		// The ground tile under that point: another one when the pile lies on furniture.
 		FullEngineCoopClientPresentationClick under;
-		const std::int32_t floor = ResolveFullEngineCoopClientPresentationClick(marker.x, marker.y, under) ? under.grid : -1;
+		const std::int32_t floor = ResolveFullEngineCoopClientPresentationClick(pile.x, pile.y, under) ? under.grid : -1;
 		std::printf("%s{\"grid\":%d,\"level\":%d,\"medical\":%s,\"x\":%d,\"y\":%d,\"in_reach\":%s,\"floor\":%d,"
 			"\"picture\":[",
-			index ? "," : "", marker.grid, static_cast<int>(marker.level),
-			marker.hasMedicalKit ? "true" : "false", marker.x, marker.y, marker.inReach ? "true" : "false", floor);
-		// Points on the furniture's picture, off every marker and over another tile.
+			index ? "," : "", pile.loot->grid, static_cast<int>(pile.loot->level),
+			pile.loot->hasMedicalKit ? "true" : "false", pile.x, pile.y, pile.inReach ? "true" : "false", floor);
+		// Points on the furniture's picture over another tile.
 		unsigned points = 0;
 		for (std::int32_t dy = -40; dy <= 40; dy += 5)
 			for (std::int32_t dx = -40; dx <= 40 && points < 24; dx += 5)
 			{
-				const std::int32_t x = marker.x + dx, y = marker.y + dy;
-				if (FullEngineCoopClientFurniturePictureAt(marker.grid, x, y) &&
-					ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && under.grid != marker.grid &&
+				const std::int32_t x = pile.x + dx, y = pile.y + dy;
+				if (FullEngineCoopClientFurniturePictureAt(pile.loot->grid, x, y) &&
+					ResolveFullEngineCoopClientPresentationClick(x, y, under) && under.grid != pile.loot->grid &&
 					under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 					std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
 			}
@@ -3699,7 +3680,7 @@ void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
 		for (std::int32_t x = gsVIEWPORT_START_X; x < gsVIEWPORT_END_X && points < 24; x += 5)
 			if ((door ? FullEngineCoopClientDoorPictureAt(grid, x, y) >= 0 && uncovered(x, y) :
 					FullEngineCoopClientFurniturePictureAt(grid, x, y)) &&
-				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && (door || under.grid != grid) &&
+				ResolveFullEngineCoopClientPresentationClick(x, y, under) && (door || under.grid != grid) &&
 				under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 				std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
 	std::fputs("]}", stdout);
@@ -3771,6 +3752,28 @@ bool InventoryGiveModeShown(const InventoryUiObservation& observation) noexcept
 		observation.presentation.snapshot != nullptr && observation.presentation.inventoryFor(controls.actor) != nullptr;
 }
 
+// Where the pockets of a merc's open panel lie, which of them the merc has, and
+// whether a stack of ordinary items lies in one.
+bool PanelPockets(const CoopSession::CoopOwnerInventorySnapshot& owner,
+	FullEngineCoopClientPresentationInventoryLayout& layout) noexcept
+{
+	return INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
+		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
+			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner.usesNewInventory, layout);
+}
+
+bool PocketShown(const CoopSession::CoopOwnerInventorySnapshot& owner,
+	const FullEngineCoopClientPresentationInventoryLayout& layout, std::size_t slot) noexcept
+{
+	return slot < owner.slots.size() && slot < layout.slots.size() && layout.slots[slot].valid();
+}
+
+bool OrdinaryStack(const CoopSession::CoopInventorySlotSummary& pocket) noexcept
+{
+	return pocket.support == CoopSession::CoopInventorySlotSupport::OrdinarySwappable && pocket.item != 0 &&
+		pocket.count != 0;
+}
+
 void ReplyInventoryUi(std::uint64_t request) noexcept
 {
 	InventoryUiObservation observation;
@@ -3780,7 +3783,7 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 	const TacticalEntityId shown = observation.controls.open ? observation.controls.actor : observation.actor;
 	std::printf("%s{\"request\":%llu,\"kind\":\"inventory_ui\",\"ready\":%s,\"open\":%s,"
 		"\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,\"inventory_revision\":%llu,"
-		"\"source\":%u,\"inspected\":%u,\"actions_enabled\":%s,\"width\":%u,\"height\":%u,"
+		"\"source\":%u,\"actions_enabled\":%s,\"width\":%u,\"height\":%u,"
 		"\"revision\":%llu,\"outstanding\":%llu,\"giving\":%s,\"shown\":[%u,%u]",
 		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
 		ready && observation.controls.open ? "true" : "false",
@@ -3790,7 +3793,6 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(owner ? owner->baselineId : 0),
 		static_cast<unsigned long long>(owner ? owner->inventoryRevision : 0),
 		static_cast<unsigned>(ready ? observation.controls.selectedSourceSlot : FullEngineCoopClientInventoryNoSlot),
-		static_cast<unsigned>(ready ? observation.controls.inspectedSlot : FullEngineCoopClientInventoryNoSlot),
 		ready && observation.controls.actionsEnabled ? "true" : "false",
 		static_cast<unsigned>(SCREEN_WIDTH), static_cast<unsigned>(SCREEN_HEIGHT),
 		static_cast<unsigned long long>(ready ? observation.presentation.state.revision : 0),
@@ -3852,101 +3854,10 @@ bool QueueInventoryUiPair(bool mouseClick, UINT32 value, std::uint64_t& accepted
 }
 
 
-// MEDICAL_INPUT step key medic-slot incarnation patient-slot incarnation
-//               session world baseline inventory-revision selecting
-// key: 1=B, 2=Tab, 3=Up, 4=Down, 5=Enter, 6=Esc, 7=Space.
-using MedicalUiArguments = std::array<std::uint64_t, 11>;
-void ReplyMedicalUi(std::uint64_t request, unsigned step, bool aidAttempted) noexcept
-{
-	FullEngineCoopClientMedicalControls controls;
-	FullEngineCoopClientPresentationView presentation;
-	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
-		GetFullEngineCoopClientPresentationReadiness().ready() &&
-		CaptureFullEngineCoopClientMedicalControls(controls) &&
-		GetFullEngineCoopClientRuntime().presentationView(presentation);
-	std::printf("%s{\"request\":%llu,\"kind\":\"medical_ui\",\"ready\":%s,\"selecting\":%s,"
-		"\"medic\":[%u,%u],\"patient\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,"
-		"\"inventory_revision\":%llu,\"revision\":%llu,\"outstanding\":%llu,\"actions_enabled\":%s,"
-		"\"step\":%u,\"aid_attempted\":%s,\"queued_events\":%u,\"receipt\":",
-		ReplyPrefix, static_cast<unsigned long long>(request), ready ? "true" : "false",
-		ready && controls.selecting ? "true" : "false", unsigned(controls.medic.slot), unsigned(controls.medic.incarnation),
-		unsigned(controls.patient.slot), unsigned(controls.patient.incarnation),
-		static_cast<unsigned long long>(controls.sessionEpoch), static_cast<unsigned long long>(controls.worldGeneration),
-		static_cast<unsigned long long>(controls.baselineId), static_cast<unsigned long long>(controls.inventoryRevision),
-		static_cast<unsigned long long>(controls.publicRevision), static_cast<unsigned long long>(controls.outstandingCommandId),
-		ready && controls.actionsEnabled ? "true" : "false", step, aidAttempted ? "true" : "false",
-		unsigned(GetInputQueueStatistics().queued));
-	if (ready && presentation.hasLastReceipt)
-		std::printf("{\"command\":%llu,\"status\":%u,\"reason\":%u,\"revision\":%llu}",
-			static_cast<unsigned long long>(presentation.lastReceipt.commandId), unsigned(presentation.lastReceipt.status),
-			unsigned(presentation.lastReceipt.reason), static_cast<unsigned long long>(presentation.lastReceipt.state.revision));
-	else std::fputs("null", stdout);
-	std::fputc('}', stdout); FlushReply();
-}
-void ReplyMedicalInput(std::uint64_t request, const MedicalUiArguments& values,
-	unsigned& step, bool& aidAttempted) noexcept
-{
-	FullEngineCoopClientMedicalControls controls;
-	FullEngineCoopClientPresentationView presentation;
-	FullEngineCoopClientMeanwhileControls scene;
-	FullEngineCoopClientBattleNoticeControls notice;
-	FullEngineCoopClientSurrenderControls surrender;
-	if (step >= 32 || values[0] != step + 1 || GetCurrentScreen() != GAME_SCREEN ||
-		!GetFullEngineCoopClientPresentationReadiness().ready() ||
-		GetInputQueueStatistics().queued != 0 ||
-		CaptureFullEngineCoopClientMeanwhileControls(scene) || CaptureFullEngineCoopClientBattleNoticeControls(notice) ||
-		CaptureFullEngineCoopClientSurrenderControls(surrender) ||
-		!CaptureFullEngineCoopClientMedicalControls(controls) || !controls.actionsEnabled || controls.outstandingCommandId != 0 ||
-		!GetFullEngineCoopClientRuntime().presentationView(presentation) || !presentation.snapshot ||
-		controls.medic != TacticalEntityId{static_cast<std::uint16_t>(values[2]), static_cast<std::uint32_t>(values[3])} ||
-		controls.patient != TacticalEntityId{static_cast<std::uint16_t>(values[4]), static_cast<std::uint32_t>(values[5])} ||
-		controls.sessionEpoch != values[6] || controls.worldGeneration != values[7] ||
-		controls.baselineId != values[8] || controls.inventoryRevision != values[9] || controls.selecting != (values[10] != 0))
-	{
-		ReplyError(request, "medical scope, modal owner, step or queue is not ready; no replay"); return;
-	}
-	FullEngineCoopClientPresentationInventoryControls inventoryControls;
-	FullEngineCoopClientPresentationControlFeedbackInput feedback;
-	if (!CaptureFullEngineCoopClientPresentationInventoryControls(inventoryControls) || inventoryControls.open ||
-		!CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
-			presentation.assignedActors.data(), presentation.assignedActorCount, feedback) ||
-		feedback.mode != FullEngineCoopClientPresentationControlMode::None)
-	{
-		ReplyError(request, "another tactical or inventory modal owns the medical key"); return;
-	}
-	const auto key = values[1];
-	const auto* medic = presentation.snapshot->find(controls.medic);
-	const bool stoppingService = key == 7 && !controls.selecting && medic && medic->medicalService.providing;
-	if ((key == 1 && controls.selecting) || (key != 1 && !controls.selecting && !stoppingService) ||
-		(key == 5 && aidAttempted))
-	{
-		ReplyError(request, "medical key is not valid for the observed mode or aid was already attempted"); return;
-	}
-	static constexpr UINT32 keys[] = {'B', TAB, UPARROW, DNARROW, ENTER, ESC, SPACE};
-	// Consume before queueing: an ambiguous/partial pair must never be retried.
-	++step;
-	if (key == 5) aidAttempted = true;
-	std::uint64_t accepted = 0;
-	const bool queued = QueueInventoryUiPair(false, keys[key - 1], accepted);
-	std::printf("%s{\"request\":%llu,\"kind\":\"medical_input\",\"queued\":%s,\"step\":%u,\"key\":%llu,"
-		"\"session\":%llu,\"world\":%llu,\"baseline\":%llu,\"inventory_revision\":%llu,"
-		"\"medic\":[%u,%u],\"patient\":[%u,%u],\"revision\":%llu,\"queued_events\":%llu}",
-		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", step,
-		static_cast<unsigned long long>(key), static_cast<unsigned long long>(controls.sessionEpoch),
-		static_cast<unsigned long long>(controls.worldGeneration), static_cast<unsigned long long>(controls.baselineId),
-		static_cast<unsigned long long>(controls.inventoryRevision), unsigned(controls.medic.slot), unsigned(controls.medic.incarnation),
-		unsigned(controls.patient.slot), unsigned(controls.patient.incarnation), static_cast<unsigned long long>(controls.publicRevision),
-		static_cast<unsigned long long>(accepted));
-	FlushReply();
-}
-
 void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) noexcept
 {
 	InventoryUiObservation observation;
-	FullEngineCoopClientPresentationInventoryModel model;
-	const bool ready = GetCurrentScreen() == GAME_SCREEN && ObserveInventoryUi(observation) &&
-		(!observation.controls.open || BuildFullEngineCoopClientPresentationInventoryModel(
-			*observation.presentation.snapshot, *observation.owner, observation.controls, model));
+	const bool ready = GetCurrentScreen() == GAME_SCREEN && ObserveInventoryUi(observation);
 	if (!ready)
 	{
 		std::printf("%s{\"request\":%llu,\"kind\":\"drop_input_ui\",\"ready\":false}",
@@ -3958,8 +3869,7 @@ void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) 
 	const auto& controls = observation.controls;
 	std::printf("%s{\"request\":%llu,\"kind\":\"drop_input_ui\",\"ready\":true,"
 		"\"open\":%s,\"actor\":[%u,%u],\"session\":%llu,\"world\":%llu,\"baseline\":%llu,"
-		"\"inventory_revision\":%llu,\"source\":%u,\"pickup_open\":%s,"
-		"\"ground_item\":[%u,%u],\"ground_count\":%zu,\"ground_truncated\":%s,"
+		"\"inventory_revision\":%llu,\"source\":%u,"
 		"\"actions_enabled\":%s,\"step\":%u,\"queued_events\":%u,\"revision\":%llu,"
 		"\"outstanding\":%llu,\"receipt\":",
 		ReplyPrefix, static_cast<unsigned long long>(request), controls.open ? "true" : "false",
@@ -3967,9 +3877,7 @@ void ReplyDropInputUi(std::uint64_t request, const DropInputSequence& sequence) 
 		static_cast<unsigned long long>(owner.sessionEpoch), static_cast<unsigned long long>(owner.worldGeneration),
 		static_cast<unsigned long long>(owner.baselineId), static_cast<unsigned long long>(owner.inventoryRevision),
 		static_cast<unsigned>(controls.selectedSourceSlot),
-		controls.pickupOpen ? "true" : "false", static_cast<unsigned>(model.groundItem.slot),
-		static_cast<unsigned>(model.groundItem.incarnation), model.groundItemCount,
-		model.groundItemsTruncated ? "true" : "false", controls.actionsEnabled ? "true" : "false",
+		controls.actionsEnabled ? "true" : "false",
 		sequence.step, static_cast<unsigned>(GetInputQueueStatistics().queued),
 		static_cast<unsigned long long>(observation.presentation.state.revision),
 		static_cast<unsigned long long>(observation.presentation.outstandingCommandId));
@@ -4068,7 +3976,7 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	const bool feetClick = step == 6;
 	const bool click = sourceClick;
 	const auto expectedSource = (step == 3 || step == 5) ? source : FullEngineCoopClientInventoryNoSlot;
-	if (controls.open != (step != 1) || controls.pickupOpen ||
+	if (controls.open != (step != 1) ||
 		controls.transferSource.valid() || controls.selectedSourceSlot != expectedSource ||
 		(step != 1 && step != 7 && !controls.actionsEnabled))
 	{
@@ -4078,16 +3986,10 @@ void ReplyDropInput(std::uint64_t request, const DropInputArguments& values,
 	UINT32 position = 0;
 	if (click)
 	{
-		FullEngineCoopClientPresentationInventoryModel model;
 		FullEngineCoopClientPresentationInventoryLayout layout;
-		if (!BuildFullEngineCoopClientPresentationInventoryModel(*presentation.snapshot, owner, controls, model) ||
-			INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
-			!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-				static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
-			source >= model.slotCount || !layout.slots[source].valid() ||
-			model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Ordinary)
+		if (!PanelPockets(owner, layout) || !PocketShown(owner, layout, source) || !OrdinaryStack(owner.slots[source]))
 		{
-			ReplyError(request, "drop input source/recovery does not match the copied rendered inventory model");
+			ReplyError(request, "drop input source/recovery does not match the rendered pockets");
 			return;
 		}
 		const auto& rect = layout.slots[source];
@@ -4222,19 +4124,12 @@ void ReplyInventorySwapClick(std::uint64_t request, const InventoryUiArguments& 
 	};
 	const auto source = static_cast<std::uint16_t>(values[2]);
 	const auto destination = static_cast<std::uint16_t>(values[3]);
-	FullEngineCoopClientPresentationInventoryModel model;
+	const auto& owner = *observation.owner;
 	FullEngineCoopClientPresentationInventoryLayout layout;
-	if (source == destination || !supported(source) || !supported(destination) ||
-		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot,
-			*observation.owner, observation.controls, model) ||
-		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
-		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
-		source >= model.slotCount || destination >= model.slotCount ||
-		!layout.slots[source].valid() || !layout.slots[destination].valid() ||
-		model.slots[source].kind != FullEngineCoopClientInventorySlotKind::Ordinary ||
-		!model.slots[source].item || !model.slots[source].count ||
-		model.slots[destination].kind == FullEngineCoopClientInventorySlotKind::Unsupported)
+	if (source == destination || !supported(source) || !supported(destination) || !PanelPockets(owner, layout) ||
+		!PocketShown(owner, layout, source) || !PocketShown(owner, layout, destination) ||
+		!OrdinaryStack(owner.slots[source]) ||
+		owner.slots[destination].support == CoopSession::CoopInventorySlotSupport::UnsupportedComplex)
 	{
 		ReplyError(request, "inventory swap-click does not name an ordinary rendered source and destination");
 		return;
@@ -4280,11 +4175,6 @@ void ReplyInventorySwapClick(std::uint64_t request, const InventoryUiArguments& 
 void ReplyInventorySelectNext(std::uint64_t request, const InventoryUiArguments& values,
 	unsigned& actorKeys) noexcept
 {
-	FullEngineCoopClientMedicalControls medical;
-	if (CaptureFullEngineCoopClientMedicalControls(medical) && medical.selecting)
-	{
-		ReplyError(request, "medical selection is open; actor-cycle was not queued"); return;
-	}
 	InventoryUiObservation observation;
 	if (actorKeys >= MaximumInventoryUiActorKeys || !ObserveInventoryUi(observation) ||
 		!InventoryUiScopeMatches(observation, values) || observation.controls.open ||
@@ -4297,12 +4187,11 @@ void ReplyInventorySelectNext(std::uint64_t request, const InventoryUiArguments&
 		static_cast<std::uint32_t>(values[3])};
 	const auto& presentation = observation.presentation;
 	const auto* targetOwner = presentation.inventoryFor(target);
-	FullEngineCoopClientPresentationControlFeedbackInput feedback;
+	FullEngineCoopClientPresentationControlFeedback feedback;
 	if (target == observation.actor || !presentation.snapshot->find(target) || !targetOwner ||
 		targetOwner->sessionEpoch != values[4] || targetOwner->worldGeneration != values[5] ||
 		targetOwner->baselineId != values[6] ||
-		!CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration,
-			presentation.assignedActors.data(), presentation.assignedActorCount, feedback) ||
+		!CaptureFullEngineCoopClientPresentationControlFeedback(presentation.state.worldGeneration, feedback) ||
 		feedback.selectedActor != observation.actor ||
 		feedback.mode != FullEngineCoopClientPresentationControlMode::None)
 	{
@@ -4368,28 +4257,20 @@ void ReplyInventoryInput(std::uint64_t request, unsigned action, TacticalEntityI
 	}
 	else if (action == 2 || action == 3)
 	{
-		FullEngineCoopClientPresentationInventoryModel model;
+		const auto& owner = *observation.owner;
 		FullEngineCoopClientPresentationInventoryLayout layout;
-		if (!controls.open || !BuildFullEngineCoopClientPresentationInventoryModel(
-				*observation.presentation.snapshot, *observation.owner, controls, model) ||
-			INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
-			!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-				static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
-			slot >= model.slotCount || !model.slots[slot].item || !layout.slots[slot].valid())
+		if (!controls.open || !PanelPockets(owner, layout) || !PocketShown(owner, layout, slot) || !owner.slots[slot].item)
 		{
 			ReplyError(request, "inventory item is not rendered by the checked native layout");
 			return;
 		}
 		if (action == 2)
 		{
-			// The shipping inventory swaps every slot. An inspection-only click
-			// must never target one as a destination while another live source
-			// is selected.
+			// With an item on the cursor a click on any other pocket is an order.
 			if (controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot &&
-				controls.selectedSourceSlot != slot &&
-				model.slots[slot].kind != FullEngineCoopClientInventorySlotKind::Unsupported)
+				controls.selectedSourceSlot != slot)
 			{
-				ReplyError(request, "inspection click could swap ordinary items; refused");
+				ReplyError(request, "a click on this pocket would exchange items; refused");
 				return;
 			}
 			const auto& rect = layout.slots[slot];
@@ -4403,10 +4284,9 @@ void ReplyInventoryInput(std::uint64_t request, unsigned action, TacticalEntityI
 			}
 			position = (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x);
 		}
-		else if (captured || controls.inspectedSlot != slot ||
-			access(InventoryScreenshot, F_OK) == 0 || errno != ENOENT)
+		else if (captured || access(InventoryScreenshot, F_OK) == 0 || errno != ENOENT)
 		{
-			ReplyError(request, "screenshot requires the inspected item and a fresh fixed output path");
+			ReplyError(request, "screenshot requires a rendered item and a fresh fixed output path");
 			return;
 		}
 	}
@@ -4540,20 +4420,15 @@ void ReplyAttachInput(std::uint64_t request, const std::array<std::uint64_t, 5>&
 	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
 	const auto source = static_cast<std::uint16_t>(values[2]);
 	const auto target = static_cast<std::uint16_t>(values[3]);
-	FullEngineCoopClientPresentationInventoryModel model;
 	FullEngineCoopClientPresentationInventoryLayout layout;
 	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
 		observation.actor != actor || !observation.controls.open || !observation.controls.actionsEnabled ||
 		source == target || observation.controls.selectedSourceSlot != source ||
 		observation.owner->inventoryRevision != values[4] ||
 		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0 ||
-		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot, *observation.owner,
-			observation.controls, model) ||
-		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
-		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
-		source >= model.slotCount || target >= model.slotCount || !layout.slots[target].valid() ||
-		!FullEngineCoopClientItemFitsOnto(model.slots[source].item, model.slots[target].item))
+		!PanelPockets(*observation.owner, layout) || source >= observation.owner->slots.size() ||
+		!PocketShown(*observation.owner, layout, target) ||
+		!FullEngineCoopClientItemFitsOnto(observation.owner->slots[source].item, observation.owner->slots[target].item))
 	{
 		ReplyError(request, "attach input requires the held source and a rendered item it fits onto; no retry");
 		return;
@@ -4574,7 +4449,7 @@ void ReplyAttachInput(std::uint64_t request, const std::array<std::uint64_t, 5>&
 	std::printf("%s{\"request\":%llu,\"kind\":\"attach_input\",\"queued\":%s,\"source\":%u,\"target\":%u,"
 		"\"held_item\":%u,\"target_item\":%u,\"at\":[%d,%d]}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false", unsigned(source),
-		unsigned(target), unsigned(model.slots[source].item), unsigned(model.slots[target].item), int(x), int(y));
+		unsigned(target), unsigned(observation.owner->slots[source].item), unsigned(observation.owner->slots[target].item), int(x), int(y));
 	FlushReply();
 }
 
@@ -4616,17 +4491,15 @@ void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& v
 	const TacticalEntityId recipient{static_cast<std::uint16_t>(values[2]), static_cast<std::uint32_t>(values[3])};
 	const auto destination = static_cast<std::uint16_t>(values[4]);
 	const auto* shown = observation.presentation.snapshot ? observation.presentation.inventoryFor(recipient) : nullptr;
-	FullEngineCoopClientPresentationInventoryModel model;
 	FullEngineCoopClientPresentationInventoryLayout layout;
+	const auto* holding = observation.presentation.snapshot ? observation.presentation.inventoryFor(holder) : nullptr;
+	const std::uint16_t source = controls.selectedSourceSlot;
 	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN ||
 		!InventoryGiveModeShown(observation) || observation.actor != holder || controls.actor != recipient ||
 		!controls.actionsEnabled || shown == nullptr || observation.presentation.outstandingCommandId != 0 ||
 		GetInputQueueStatistics().queued != 0 ||
-		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot, *shown, controls, model) ||
-		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
-		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
-		destination >= model.slotCount || model.slots[destination].item != 0 || !layout.slots[destination].valid())
+		holding == nullptr || source >= holding->slots.size() || !PanelPockets(*shown, layout) ||
+		!PocketShown(*shown, layout, destination) || shown->slots[destination].item != 0)
 	{
 		ReplyError(request, "pass input requires the teammate's shown panel and his rendered empty pocket; no retry");
 		return;
@@ -4644,13 +4517,13 @@ void ReplyPassInput(std::uint64_t request, const std::array<std::uint64_t, 5>& v
 	gusMouseYPos = static_cast<INT16>(y);
 	std::uint64_t accepted = 0;
 	const bool queued = QueueInventoryUiPair(true, (static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
-	// Give mode shows the held stack as transferItem/Count (the panel is the
-	// teammate's, so no slot of his is marked as the source).
+	// The panel is the teammate's; the held stack lies in the holder's pocket.
+	const auto& held = holding->slots[source];
 	std::printf("%s{\"request\":%llu,\"kind\":\"pass_input\",\"queued\":%s,\"holder\":[%u,%u],"
 		"\"recipient\":[%u,%u],\"item\":%u,\"count\":%u,\"destination\":%u,\"at\":[%d,%d]}",
 		ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false",
 		unsigned(holder.slot), unsigned(holder.incarnation), unsigned(recipient.slot), unsigned(recipient.incarnation),
-		unsigned(controls.transferItem), unsigned(controls.transferCount), unsigned(destination), int(x), int(y));
+		unsigned(held.item), unsigned(controls.heldCount != 0 ? controls.heldCount : held.count), unsigned(destination), int(x), int(y));
 	FlushReply();
 }
 
@@ -4788,20 +4661,14 @@ void ReplyUnloadInput(std::uint64_t request, const std::array<std::uint64_t, 4>&
 	InventoryUiObservation observation;
 	const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
 	const auto slot = static_cast<std::uint16_t>(values[2]);
-	FullEngineCoopClientPresentationInventoryModel model;
 	FullEngineCoopClientPresentationInventoryLayout layout;
 	if (inputs >= MaximumInventoryUiInputs || GetCurrentScreen() != GAME_SCREEN || !ObserveInventoryUi(observation) ||
 		observation.actor != actor || !observation.controls.open || !observation.controls.actionsEnabled ||
 		observation.controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot ||
 		observation.owner->inventoryRevision != values[3] ||
 		observation.presentation.outstandingCommandId != 0 || GetInputQueueStatistics().queued != 0 ||
-		!BuildFullEngineCoopClientPresentationInventoryModel(*observation.presentation.snapshot, *observation.owner,
-			observation.controls, model) ||
-		INTERFACE_WIDTH < 0 || INTERFACE_WIDTH > UINT16_MAX ||
-		!BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), model.newInventory, layout) ||
-		slot >= model.slotCount || !layout.slots[slot].valid() ||
-		!FullEngineCoopClientItemIsGun(model.slots[slot].item))
+		!PanelPockets(*observation.owner, layout) || !PocketShown(*observation.owner, layout, slot) ||
+		!FullEngineCoopClientItemIsGun(observation.owner->slots[slot].item))
 	{
 		ReplyError(request, "unload input requires the open panel, nothing held and a rendered gun; no retry");
 		return;
@@ -4830,7 +4697,7 @@ void ReplyUnloadInput(std::uint64_t request, const std::array<std::uint64_t, 4>&
 		after.evictedForRelease == before.evictedForRelease && after.queued == accepted;
 	std::printf("%s{\"request\":%llu,\"kind\":\"unload_input\",\"queued\":%s,\"slot\":%u,\"item\":%u,"
 		"\"at\":[%d,%d]}", ReplyPrefix, static_cast<unsigned long long>(request), queued ? "true" : "false",
-		unsigned(slot), unsigned(model.slots[slot].item), int(x), int(y));
+		unsigned(slot), unsigned(observation.owner->slots[slot].item), int(x), int(y));
 	FlushReply();
 }
 
@@ -5181,11 +5048,12 @@ private:
 			controller_.synchronize(view);
 			controller_.cancelAttackTargeting();
 			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
-			// The shipping path: F (fire targeting), a click on the tile, +/- aim, Enter.
-			bool ready = controller_.selectActor(view, actor) && controller_.beginAttackTargeting(view) &&
-				controller_.selectAttackTile(view, static_cast<std::int32_t>(values[2]), view.snapshot->find(actor)->level);
-			const int delta = static_cast<int>(values[3]) - static_cast<int>(controller_.attackAimTime());
-			if (ready && delta != 0) ready = controller_.adjustAttackAim(delta);
+			// The shipping path: the aiming cursor, a click on the tile, the aim and the shot.
+			const auto aim = static_cast<std::uint8_t>(values[3]);
+			const bool ready = controller_.selectActor(view, actor) &&
+				controller_.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+				controller_.lockAttackTile(view, static_cast<std::int32_t>(values[2]), view.snapshot->find(actor)->level) &&
+				(controller_.startAttackAim(aim), controller_.attackAimTime() == aim);
 			const auto intent = ready ? controller_.submitFireAtTile(view) : FullEngineCoopClientIntentRequest{};
 			controller_.cancelAttackTargeting();
 			std::uint64_t command = 0;
@@ -5250,7 +5118,8 @@ private:
 			const bool melee = attacker &&
 				FullEngineCoopClientHandActionKind(attacker->loadout.primaryHand.item, attacker->weaponMode) == 2;
 			const auto intent = melee && controller_.selectActor(view, actor) &&
-				controller_.beginAttackTargeting(view, true) && controller_.selectAttackTarget(view, target)
+				controller_.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Melee) &&
+				controller_.lockAttackTarget(view, target)
 				? controller_.submitMeleeAttack(view) : FullEngineCoopClientIntentRequest{};
 			controller_.cancelAttackTargeting();
 			std::uint64_t command = 0;
@@ -5533,28 +5402,6 @@ private:
 		{
 			if (!cursor.exhausted()) ReplyError(request, "GROUPS takes only a request id");
 			else ReplyGroups(request);
-			return;
-		}
-		if (operation == "MEDICAL_UI")
-		{
-			if (!cursor.exhausted()) ReplyError(request, "MEDICAL_UI takes only a request id");
-			else ReplyMedicalUi(request, medicalUiSteps_, aidAttempted_);
-			return;
-		}
-		if (operation == "MEDICAL_INPUT")
-		{
-			MedicalUiArguments values{}; bool valid = true;
-			for (auto& value : values)
-			{
-				std::string_view token;
-				valid = valid && cursor.next(token) && ParseInteger(token, value);
-			}
-			if (!valid || !cursor.exhausted() || values[0] < 1 || values[0] > 32 || values[1] < 1 || values[1] > 7 ||
-				values[2] >= UINT16_MAX || values[3] == 0 || values[3] > UINT32_MAX || values[10] > 1 ||
-				(values[10] ? (values[4] >= UINT16_MAX || values[5] == 0 || values[5] > UINT32_MAX) :
-					(values[4] != UINT16_MAX || values[5] != 0)) || !values[6] || !values[7] || !values[8] || !values[9])
-				ReplyError(request, "malformed exact-scope MEDICAL_INPUT arguments");
-			else ReplyMedicalInput(request, values, medicalUiSteps_, aidAttempted_);
 			return;
 		}
 		if (operation == "INVENTORY_UI")
@@ -6333,7 +6180,6 @@ private:
 	unsigned inventorySwapClicks_ = 0;
 	std::array<InventoryUiArguments, MaximumInventoryUiSwapClicks> inventorySwapContexts_{};
 	DropInputSequence dropInputSequence_;
-	unsigned medicalUiSteps_ = 0;
 	bool aidAttempted_ = false;
 };
 }

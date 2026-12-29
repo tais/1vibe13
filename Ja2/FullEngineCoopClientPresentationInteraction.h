@@ -10,9 +10,6 @@ enum class FullEngineCoopClientPresentationInteractionKind : std::uint8_t
 {
 	Ignored,
 	ActorSelected,
-	TargetSelected,
-	DoorSelected,
-	InventoryOpened,
 	IntentReady,
 	// Stock's turn-based confirm mode: the first move click only arms (11.20).
 	MoveArmed,
@@ -27,8 +24,9 @@ struct FullEngineCoopClientPresentationInteractionResult
 	FullEngineCoopClientIntentRequest intent;
 };
 
-// Applies one already-resolved native presentation click to local controller
-// state. The borrowed controller view is the sole snapshot/assignment source.
+// What a click on a tile means in stock's move mode: the merc who stands there, or a walk
+// there. The Screen has already looked at faces, doors, loot, targets and stock's other
+// cursors. The borrowed controller view is the sole snapshot/assignment source.
 // IntentReady returns a typed request for the caller to submit; this seam never
 // performs network I/O or predicts any result into the committed replica.
 FullEngineCoopClientPresentationInteractionResult

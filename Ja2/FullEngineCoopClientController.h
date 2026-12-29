@@ -12,7 +12,6 @@
 
 class TacticalWorldSnapshot;
 struct TacticalDoorSnapshot;
-struct FullEngineCoopClientPresentationLootHit;
 
 struct FullEngineCoopClientControllerView
 {
@@ -44,8 +43,8 @@ public:
 	void synchronize(
 		const FullEngineCoopClientControllerView& view) noexcept;
 	// A standing decision (a Meanwhile scene, a battle's notice, a surrender
-	// offer) takes every key and click: targeting, the door menu, first aid
-	// and the inventory close. The selected merc stays, because the tactical
+	// offer) takes every key and click: targeting, the door menu and the
+	// inventory close. The selected merc stays, because the tactical
 	// panel is still drawn under the decision's box and refuses a frame with
 	// nobody selected while this player owns a merc.
 	void hold(const FullEngineCoopClientControllerView& view) noexcept;
@@ -59,8 +58,6 @@ public:
 	bool actionsEnabled(
 		const FullEngineCoopClientControllerView& view) const noexcept;
 	TacticalEntityId selectedActor() const noexcept { return selectedActor_; }
-	bool nearbyLootHitCurrent(const FullEngineCoopClientControllerView& view,
-		const FullEngineCoopClientPresentationLootHit& hit) const noexcept;
 	// A nonzero authority world may consume the retained local mode only when
 	// every active modal was opened in that exact world generation.
 	bool activeModalWorldMatches(std::uint64_t worldEpoch) const noexcept;
@@ -69,15 +66,7 @@ public:
 		TacticalEntityId actor) noexcept;
 	bool selectNext(
 		const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectPrevious(
-		const FullEngineCoopClientControllerView& view) noexcept;
 
-	bool beginDestinationEntry(
-		const FullEngineCoopClientControllerView& view) noexcept;
-	bool appendDestinationDigit(unsigned digit) noexcept;
-	bool eraseDestinationDigit() noexcept;
-	void cancelDestinationEntry() noexcept;
-	void toggleReverse() noexcept;
 	// The player's run toggle: later moves of a standing merc run.
 	void toggleRunning() noexcept { running_ = !running_; }
 	bool running() const noexcept { return running_; }
@@ -89,7 +78,6 @@ public:
 	bool moveArmed(const FullEngineCoopClientControllerView& view) const noexcept;
 	bool confirmMove(const FullEngineCoopClientControllerView& view) noexcept;
 	void disarmMove() noexcept { moveArmed_ = false; }
-	bool enteringDestination() const noexcept { return enteringDestination_; }
 	// A stock throw of the selected merc's hand grenade, thrown item or
 	// launcher at a grid on a level (UIHandleMercAttack: a soldier's own level).
 	FullEngineCoopClientIntentRequest throwAt(const FullEngineCoopClientControllerView& view,
@@ -102,28 +90,13 @@ public:
 	// The selected merc stands settled: an idle or aim pose, or stock's last
 	// stride kept at the tile's centre. Then the authority takes the next order.
 	bool mercSettled(const FullEngineCoopClientControllerView& view) const noexcept;
-	const char* destinationText() const noexcept { return destination_; }
-	bool reverse() const noexcept { return reverse_; }
 
-	// `melee`: the hand item stabs or punches (the Screen knows item classes);
-	// only adjacent hostiles on the merc's level are targets, with no aim.
-	bool beginAttackTargeting(
-		const FullEngineCoopClientControllerView& view, bool melee = false) noexcept;
 	bool meleeTargeting() const noexcept { return targetingAttack_ && meleeTargeting_; }
-	bool selectNextTarget(
-		const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectPreviousTarget(
-		const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectAttackTarget(
-		const FullEngineCoopClientControllerView& view,
-		TacticalEntityId target) noexcept;
-	bool adjustAttackAim(int delta) noexcept;
 	void cancelAttackTargeting() noexcept;
 	bool targetingAttack() const noexcept { return targetingAttack_; }
 	TacticalEntityId attackTarget() const noexcept { return attackTarget_; }
 	// Fire targeting at a tile instead of an actor (suppression, an enemy heard
 	// but not seen): a world tile with no hostile under the action cursor.
-	bool selectAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept;
 	bool attackTileSelected() const noexcept { return targetingAttack_ && attackTileGrid_ >= 0; }
 	std::int32_t attackTileGrid() const noexcept { return attackTileGrid_; }
 	std::int8_t attackTileLevel() const noexcept { return attackTileLevel_; }
@@ -221,15 +194,6 @@ public:
 	FullEngineCoopClientIntentRequest clickDoor(
 		const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept;
 	bool openDoorMenu(const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept;
-	bool beginDoorSelection(
-		const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectNextDoor(
-		const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectPreviousDoor(
-		const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectDoor(
-		const FullEngineCoopClientControllerView& view,
-		std::int32_t baseGrid) noexcept;
 	void cancelDoorSelection() noexcept;
 	bool selectingDoor() const noexcept { return selectingDoor_; }
 	std::int32_t selectedDoorBaseGrid() const noexcept
@@ -253,11 +217,6 @@ public:
 	bool inventoryAside() const noexcept { return inventoryAside_; }
 	bool inventoryShown() const noexcept { return inventoryOpen_; }
 	std::uint16_t inventorySourceSlot() const noexcept { return inventorySourceSlot_; }
-	std::uint16_t inventoryInspectedSlot() const noexcept { return inventoryInspectedSlot_; }
-	// Reading an owned item is independent of command eligibility or swap support.
-	// This retains no object and never changes an already selected swap source.
-	bool inspectInventorySlot(const FullEngineCoopClientControllerView& view,
-		std::uint16_t slot) noexcept;
 	// `count` of the stack hang on stock's item cursor, 0 for all of them; or one
 	// exact `object` of it, out of stock's stack popup. The same slot again puts
 	// them back.
@@ -281,7 +240,6 @@ public:
 	{ return inventorySourceSlot_ == 0xffff ? CoopSession::AnyObjectOfStack : inventoryHeldObject_; }
 	FullEngineCoopClientIntentRequest inventorySwap(
 		const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept;
-	bool beginInventoryTransfer(const FullEngineCoopClientControllerView& view) noexcept;
 	// Stock's Space with the merc panel up (InternalSelectSoldier ->
 	// SetCurrentTacticalPanelCurrentMerc; 11.14): the panel stays up and shows
 	// the next merc. With an item held (stock's item cursor keeps its owner)
@@ -291,32 +249,12 @@ public:
 	bool cycleInventoryPanel(const FullEngineCoopClientControllerView& view) noexcept;
 	bool selectInventoryRecipient(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) noexcept;
-	bool selectNextInventoryRecipient(const FullEngineCoopClientControllerView& view,
-		bool forward = true) noexcept;
 	void cancelInventoryTransfer() noexcept;
 	bool transferringInventory() const noexcept { return inventoryRecipient_.valid(); }
 	TacticalEntityId inventoryRecipient() const noexcept { return inventoryRecipient_; }
 	TacticalEntityId inventoryDisplayActor() const noexcept
 	{ return transferringInventory() ? inventoryRecipient_ : selectedActor_; }
 	const char* inventoryNotice() const noexcept { return inventoryNotice_; }
-	FullEngineCoopClientIntentRequest inventoryTransfer(
-		const FullEngineCoopClientControllerView& view, TacticalEntityId target,
-		std::uint16_t destinationSlot) noexcept;
-	bool beginInventoryPickup(const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectInventoryGroundItem(const FullEngineCoopClientControllerView& view,
-		TacticalWorldItemId item) noexcept;
-	bool selectNextInventoryGroundItem(const FullEngineCoopClientControllerView& view,
-		bool forward = true) noexcept;
-	void cancelInventoryPickup() noexcept;
-	bool pickingUpInventory() const noexcept { return inventoryPickupOpen_; }
-	TacticalWorldItemId inventoryGroundItem() const noexcept { return inventoryGroundItem_; }
-	bool inventoryPickupActionsEnabled(const FullEngineCoopClientControllerView& view) const noexcept;
-	FullEngineCoopClientIntentRequest inventoryPickup(
-		const FullEngineCoopClientControllerView& view, std::uint16_t destinationSlot) noexcept;
-	// Stock's item cursor (11.11; Interface Items.cpp, HandleItemPointerClick):
-	// the held object (the selected source pocket) dropped by a click on the
-	// merc's own tile or one beside him. The authority drops it at his feet.
-	FullEngineCoopClientIntentRequest dropHeldItem(const FullEngineCoopClientControllerView& view) noexcept;
 	// Stock's hand cursor over items the selected merc can take without a step
 	// (11.16; Handle UI.cpp, UIHandleInteractiveTilesAndItemsOnTerrain): on the
 	// merc's own tile, or on `grid` beside it when they lie on a table or in an
@@ -427,31 +365,17 @@ public:
 	// preflight only: the slot must hold an ordinary object of the merc.
 	FullEngineCoopClientIntentRequest unloadInventoryGun(const FullEngineCoopClientControllerView& view,
 		std::uint16_t slot) noexcept;
-	// One modal slot click: inspect/select, swap, or exact recipient placement.
-	// With nothing held it takes one of the stack there, or all of them (stock:
-	// BeginItemPointer, with Shift). A failed placement never becomes movement or
-	// changes an authority object.
-	FullEngineCoopClientIntentRequest clickInventorySlot(
-		const FullEngineCoopClientControllerView& view, std::uint16_t slot, bool wholeStack = false) noexcept;
 
-	FullEngineCoopClientIntentRequest submitMove(
-		const FullEngineCoopClientControllerView& view,
-		std::uint16_t movementMode) noexcept;
 	FullEngineCoopClientIntentRequest moveToGrid(
 		const FullEngineCoopClientControllerView& view,
 		std::int32_t grid,
-		std::uint16_t movementMode,
-		bool reverse = false) const noexcept;
+		std::uint16_t movementMode) const noexcept;
 	// The exit menu's OK on an exit tile the merc does not stand on: stock's
 	// exit walk there (JumpIntoAdjacentSector), a move whose route may end on
 	// the exit tile (11.26b). The server checks that the tile is one.
 	FullEngineCoopClientIntentRequest walkToExitGrid(
 		const FullEngineCoopClientControllerView& view,
 		std::int32_t grid,
-		std::uint16_t movementMode) const noexcept;
-	FullEngineCoopClientIntentRequest submitRelativeMove(
-		const FullEngineCoopClientControllerView& view,
-		int deltaRow, int deltaColumn,
 		std::uint16_t movementMode) const noexcept;
 	FullEngineCoopClientIntentRequest face(
 		const FullEngineCoopClientControllerView& view,
@@ -503,47 +427,22 @@ public:
 		const FullEngineCoopClientControllerView& view) noexcept;
 	FullEngineCoopClientIntentRequest submitMeleeAttack(
 		const FullEngineCoopClientControllerView& view) noexcept;
-	FullEngineCoopClientIntentRequest submitDoorOpenClose(
-		const FullEngineCoopClientControllerView& view) noexcept;
 	// A stock door-menu action (HANDLE_DOOR_* code) on the selected closed door.
 	FullEngineCoopClientIntentRequest submitDoorAction(
 		const FullEngineCoopClientControllerView& view, std::uint8_t action) noexcept;
 
-	bool beginFirstAidSelection(const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectNextPatient(const FullEngineCoopClientControllerView& view) noexcept;
-	bool selectPreviousPatient(const FullEngineCoopClientControllerView& view) noexcept;
-	void cancelFirstAidSelection() noexcept;
-	bool selectingFirstAid() const noexcept { return selectingFirstAid_; }
-	TacticalEntityId firstAidPatient() const noexcept { return firstAidPatient_; }
-	bool firstAidSelectionCurrent(const FullEngineCoopClientControllerView& view) const noexcept
-	{ return exactFirstAidSelectionCurrent(view); }
-	FullEngineCoopClientIntentRequest submitFirstAid(
-		const FullEngineCoopClientControllerView& view) noexcept;
-
 private:
-	bool selectRelative(const FullEngineCoopClientControllerView& view,
-		bool forward) noexcept;
 	bool assignedAndPresent(
 		const FullEngineCoopClientControllerView& view,
 		TacticalEntityId actor) const noexcept;
 	bool attackTargetCandidate(
 		const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) const noexcept;
-	bool selectTargetRelative(
-		const FullEngineCoopClientControllerView& view,
-		bool forward) noexcept;
 	bool doorCandidate(
 		const FullEngineCoopClientControllerView& view,
 		const TacticalDoorSnapshot& door, bool adjacent = true) const noexcept;
 	bool exactDoorSelectionCurrent(
 		const FullEngineCoopClientControllerView& view) const noexcept;
-	bool selectDoorRelative(
-		const FullEngineCoopClientControllerView& view,
-		bool forward) noexcept;
-	bool firstAidCandidate(const FullEngineCoopClientControllerView& view,
-		TacticalEntityId patient) const noexcept;
-	bool exactFirstAidSelectionCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
-	bool selectPatientRelative(const FullEngineCoopClientControllerView& view, bool forward) noexcept;
 	FullEngineCoopClientIntentRequest request(
 		const FullEngineCoopClientControllerView& view,
 		const CoopSession::TacticalIntentPayload& payload) const noexcept;
@@ -559,9 +458,6 @@ private:
 	bool inventoryRecipientCandidate(const FullEngineCoopClientControllerView& view,
 		TacticalEntityId target) const noexcept;
 	bool inventoryTransferCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
-	bool inventoryGroundViewCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
-	bool inventoryPickupContextCurrent(const FullEngineCoopClientControllerView& view) const noexcept;
-	bool inventoryDropCandidate(const FullEngineCoopClientControllerView& view) const noexcept;
 
 	void selectForInterrupt(const FullEngineCoopClientControllerView& view) noexcept;
 
@@ -572,17 +468,12 @@ private:
 	std::uint64_t interruptSerial_ = 0;
 	TacticalEntityId interruptActor_{};
 	bool interruptFocusDue_ = false;
-	char destination_[11]{};
-	std::uint64_t destinationWorldEpoch_ = 0;
-	std::uint8_t destinationLength_ = 0;
-	bool enteringDestination_ = false;
 	// Stock action cursor for a grenade or a medical kit (one left-click).
 	bool throwTargeting_ = false;
 	bool aidTargeting_ = false;
 	bool useTargeting_ = false;
 	std::uint64_t actionWorldEpoch_ = 0;
 	bool actionByHover_ = false;
-	bool reverse_ = false;
 	bool running_ = false;
 	bool moveArmed_ = false;
 	TacticalEntityId armedMoveActor_;
@@ -615,14 +506,6 @@ private:
 	std::uint16_t selectedDoorStructureId_ = 0;
 	bool selectedDoorOpen_ = false;
 	bool selectingDoor_ = false;
-	bool selectingFirstAid_ = false;
-	TacticalEntityId firstAidMedic_{};
-	TacticalEntityId firstAidPatient_{};
-	CoopSession::PeerIdentity firstAidOwner_{};
-	std::uint64_t firstAidSessionEpoch_ = 0;
-	std::uint64_t firstAidBaselineId_ = 0;
-	std::uint64_t firstAidWorldEpoch_ = 0;
-	std::uint64_t firstAidInventoryRevision_ = 0;
 	// The shown teammate (give mode) only; the held item stays.
 	void clearInventoryRecipient() noexcept;
 	// Another mode begins: a panel in the way closes, one that stands aside stays.
@@ -647,8 +530,6 @@ private:
 	// Held by holdItem, and what lay in the slot then.
 	bool inventoryHeldStays_ = false;
 	CoopSession::CoopInventorySlotSummary inventoryHeldSeen_{};
-	std::uint64_t inventoryInspectedRevision_ = 0;
-	std::uint16_t inventoryInspectedSlot_ = 0xffff;
 	// The money asked for with takeMoney: its amount, the inventory it was asked
 	// for and the slots that were empty then.
 	std::uint32_t moneyTaken_ = 0;
@@ -684,8 +565,6 @@ private:
 	std::array<TacticalEntityId, CoopSession::MaximumCoopTacticalAssignedActors>
 		inventoryTransferAssignments_{};
 	std::size_t inventoryTransferAssignmentCount_ = 0;
-	bool inventoryPickupOpen_ = false;
-	TacticalWorldItemId inventoryGroundItem_{};
 	// The item the last click in reach asked for, and what it was asked under.
 	struct AskedItem
 	{
@@ -701,13 +580,6 @@ private:
 	// Everything chosen from the same pile: a trap found on one of them asks too.
 	std::array<TacticalWorldItemId, CoopSession::MaximumCoopGroundItems> reachedPile_{};
 	std::size_t reachedPileCount_ = 0;
-	std::uint64_t inventoryPickupRevision_ = 0;
-	CoopSession::PeerIdentity inventoryPickupOwner_{};
-	std::int32_t inventoryPickupGrid_ = -1;
-	std::int8_t inventoryPickupLevel_ = -1;
-	std::array<TacticalEntityId, CoopSession::MaximumCoopTacticalAssignedActors>
-		inventoryPickupAssignments_{};
-	std::size_t inventoryPickupAssignmentCount_ = 0;
 	const char* inventoryNotice_ = "";
 };
 

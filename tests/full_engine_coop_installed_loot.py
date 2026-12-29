@@ -1,8 +1,8 @@
-"""Read-only correlation of installed nearby-loot models and owner authority.
+"""Read-only correlation of the loot in view and the owner's authority.
 
-This inspects the real client's projected marker model, not pixels or mouse
-interaction. Empty coherent views are valid regression evidence, never proof
-that a nonempty marker was painted or an item was acquired.
+This asks the real client where the piles it knows of lie on the screen, not for
+pixels or mouse interaction. Empty coherent views are valid regression evidence,
+never proof that an item was seen or acquired.
 """
 
 from __future__ import annotations
@@ -146,7 +146,7 @@ def _validate_view(reply, request, sender, before, after, before_cache, after_ca
         raise _RetryView("loot model is stale, camera changed, or not initialized")
     if (set(reply) != {"request", "kind", "ready", "actor", "session", "world", "baseline",
                       "inventory_revision", "origin_grid", "origin_level", "viewport", "available",
-                      "count", "truncated", "markers", "hovered"} or
+                      "count", "truncated", "markers"} or
             not _identity(reply.get("actor")) or
             any(not _integer(reply.get(field), 1, U64_MAX)
                 for field in ("session", "world", "baseline", "inventory_revision")) or
@@ -156,9 +156,8 @@ def _validate_view(reply, request, sender, before, after, before_cache, after_ca
             not _integer(reply.get("count"), 0, MAX_MARKERS) or
             type(reply.get("truncated")) is not bool or
             not isinstance(reply.get("markers"), list) or len(reply["markers"]) != reply["count"] or
-            reply["count"] > reply["available"] or
-            not _integer(reply.get("hovered"), -1, reply["count"] - 1)):
-        raise LootFailure("malformed loot model scope, count, availability, truncation or hover index")
+            reply["count"] > reply["available"]):
+        raise LootFailure("malformed loot model scope, count, availability or truncation")
     identity = tuple(reply["actor"])
     owner = before_cache[sender].get(identity)
     if owner is None or identity not in after_cache[sender]:
@@ -205,7 +204,7 @@ def _validate_view(reply, request, sender, before, after, before_cache, after_ca
             "origin_grid": origin[0], "origin_level": origin[1], "viewport": copy.deepcopy(viewport),
             "available": reply["available"], "count": reply["count"], "truncated": reply["truncated"],
             "authorized_markers": copy.deepcopy(authorized["markers"]),
-            "projected_markers": copy.deepcopy(reply["markers"]), "hovered_index": reply["hovered"],
+            "projected_markers": copy.deepcopy(reply["markers"]),
             "nonempty_marker_view_verified": reply["count"] > 0}
 
 

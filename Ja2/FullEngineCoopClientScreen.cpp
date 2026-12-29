@@ -39,7 +39,6 @@
 #include "FullEngineCoopClientHandItemBox.h"
 #include "FullEngineCoopClientHandItemOrder.h"
 #include "FullEngineCoopClientHoverPolicy.h"
-#include "FullEngineCoopClientMedicalInput.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientCampaignActionInput.h"
 #include "FullEngineCoopClientSurrenderInput.h"
@@ -343,51 +342,6 @@ const wchar_t* SendResultName(
 	return L"unknown result";
 }
 
-FullEngineCoopClientPresentationLocalFailure LocalFailureFor(
-	CoopSession::FullEngineCoopClientResult result) noexcept
-{
-	using Failure = FullEngineCoopClientPresentationLocalFailure;
-	switch (result)
-	{
-		case CoopSession::FullEngineCoopClientResult::Success:
-			return Failure::None;
-		case CoopSession::FullEngineCoopClientResult::InvalidConfiguration:
-			return Failure::InvalidConfiguration;
-		case CoopSession::FullEngineCoopClientResult::InvalidState:
-			return Failure::InvalidState;
-		case CoopSession::FullEngineCoopClientResult::InvalidMessage:
-			return Failure::InvalidMessage;
-		case CoopSession::FullEngineCoopClientResult::CompatibilityMismatch:
-			return Failure::CompatibilityMismatch;
-		case CoopSession::FullEngineCoopClientResult::AdmissionRejected:
-			return Failure::AdmissionRejected;
-		case CoopSession::FullEngineCoopClientResult::WireFailure:
-			return Failure::WireFailure;
-		case CoopSession::FullEngineCoopClientResult::ResyncRequired:
-			return Failure::ResyncRequired;
-		case CoopSession::FullEngineCoopClientResult::IntentOutstanding:
-			return Failure::IntentOutstanding;
-		case CoopSession::FullEngineCoopClientResult::ActorNotAssigned:
-			return Failure::ActorNotAssigned;
-		case CoopSession::FullEngineCoopClientResult::InvalidIntent:
-			return Failure::InvalidIntent;
-		case CoopSession::FullEngineCoopClientResult::SequenceExhausted:
-			return Failure::SequenceExhausted;
-		case CoopSession::FullEngineCoopClientResult::AllocationFailure:
-			return Failure::AllocationFailure;
-		case CoopSession::FullEngineCoopClientResult::CredentialStorageFailure:
-			return Failure::CredentialStorageFailure;
-		case CoopSession::FullEngineCoopClientResult::
-			CredentialRetirementPending:
-			return Failure::CredentialRetirementPending;
-		case CoopSession::FullEngineCoopClientResult::SelfRetirementRejected:
-			return Failure::SelfRetirementRejected;
-		case CoopSession::FullEngineCoopClientResult::CredentialRetired:
-			return Failure::CredentialRetired;
-	}
-	return Failure::None;
-}
-
 FullEngineCoopClientControllerView ControllerView(
 	const FullEngineCoopClientPresentationView& view) noexcept
 {
@@ -408,6 +362,7 @@ std::uint16_t MovementModeFor(const TacticalActorSnapshot& actor,
 FullEngineCoopClientReceiptLaneMark ReceiptLaneShown;
 
 bool SayWhyNoOrder(const FullEngineCoopClientControllerView&, bool = false) noexcept;
+void ScreenFeedback(const wchar_t*, const wchar_t*) noexcept;
 
 bool Submit(FullEngineCoopClientIntentRequest request,
 	FullEngineCoopClientControllerView& view) noexcept
@@ -435,6 +390,10 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 		// another queued input atom use a pointer from before that reset.
 		view.ownerInventories = nullptr;
 		Controller.closeInventory();
+		// Nothing went out, so no answer of the server will tell the player.
+		wchar_t words[96] = {};
+		sgp_swprintf(words, std::size(words), L"That order did not go out: %ls.", SendResultName(LastSendResult));
+		ScreenFeedback(words, nullptr);
 		return false;
 	}
 	if (const auto* move = std::get_if<CoopSession::MoveTacticalIntent>(&request.payload); move && view.snapshot)
@@ -487,7 +446,6 @@ bool AutoBandageRunning() noexcept
 	return GetFullEngineCoopClientRuntime().campaignStatus(status, leader) && status.autoBandage;
 }
 
-void ScreenFeedback(const wchar_t*, const wchar_t*) noexcept;
 
 static_assert(FullEngineCoopClientOwnTeam == OUR_TEAM && FullEngineCoopClientMilitiaTeam == MILITIA_TEAM,
 	"the client's own people are stock's");
@@ -1751,8 +1709,6 @@ bool SynchronizeTalkPanel(const FullEngineCoopClientPresentationView* presentati
 	if (Controller.targetingAttack() ||
 		Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None)
 		Controller.cancelActionCursor();
-	if (Controller.selectingFirstAid()) Controller.cancelFirstAidSelection();
-	if (Controller.enteringDestination()) Controller.cancelDestinationEntry();
 	return true;
 }
 
@@ -2177,7 +2133,7 @@ TacticalEntityId TalkAskedMerc{}, TalkAskedPerson{};
 bool NothingOnTheCursor() noexcept
 {
 	return Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot &&
-		!Controller.transferringInventory() && !Controller.pickingUpInventory();
+		!Controller.transferringInventory();
 }
 
 // Stock's hand cursor (the panel's Hand button and the hand of the right-button menu,
@@ -2190,7 +2146,7 @@ bool HandCursorByKey = false; // Ctrl is down, and it goes with the key
 bool HandCursorUp() noexcept
 {
 	if (HandCursor && (HandCursorActor != Controller.selectedActor() || Controller.actionCursor() != ActionCursor::None ||
-			!NothingOnTheCursor() || Controller.selectingDoor() || Controller.selectingFirstAid() ||
+			!NothingOnTheCursor() || Controller.selectingDoor() ||
 			CoopClientRideOf(HandCursorActor) != CoopClientRide::OnFoot)) // nobody reaches out of a car
 		HandCursor = false;
 	return HandCursor;
@@ -2205,7 +2161,7 @@ bool TalkCursorUp() noexcept
 	if (TalkCursor && (TalkCursorActor != Controller.selectedActor() ||
 			Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None ||
 			Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot || Controller.transferringInventory() ||
-			Controller.pickingUpInventory() || Controller.selectingDoor() || Controller.selectingFirstAid()))
+			Controller.selectingDoor()))
 		TalkCursor = false;
 	return TalkCursor;
 }
@@ -2305,8 +2261,7 @@ std::uint8_t PlaceUnderMouse(const TacticalWorldSnapshot* snapshot) noexcept
 bool OnlyMoving(const FullEngineCoopClientControllerView& view) noexcept
 {
 	return view.snapshot != nullptr && Controller.actionsEnabled(view) && Controller.actionCursor() == ActionCursor::None &&
-		!Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
-		!Controller.selectingFirstAid() && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp() && !CoopClientMilitiaPicksTile();
+		!Controller.inventoryOpen() && !Controller.selectingDoor() && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp() && !CoopClientMilitiaPicksTile();
 }
 
 // Stock's cursor over a bystander or militia right beside the merc: changing places and
@@ -2364,11 +2319,6 @@ void InventorySlotClick(const FullEngineCoopClientPresentationView& presentation
 	std::uint16_t slot, UINT32 keys) noexcept
 {
 	const bool shift = (keys & SHIFT_DOWN) != 0;
-	if (Controller.pickingUpInventory())
-	{
-		(void)Submit(Controller.clickInventorySlot(view, slot, shift), view);
-		return;
-	}
 	const std::uint16_t held = Controller.inventorySourceSlot();
 	const CoopClientItemView item = ItemView(presentation, view);
 	switch (ClickCoopClientPocket(item, slot, (keys & CTRL_DOWN) != 0, (keys & ALT_DOWN) != 0, shift))
@@ -2971,7 +2921,7 @@ ShotPreviewKey CurrentMovePreviewKey(const FullEngineCoopClientPresentationView&
 {
 	if (presentation.snapshot == nullptr ||
 		Controller.actionCursor() != ActionCursor::None || Controller.inventoryOpen() ||
-		Controller.enteringDestination() || Controller.selectingDoor() || Controller.selectingFirstAid())
+		Controller.selectingDoor())
 		return {};
 	const std::int32_t grid = ViewOnMercLevel(presentation.snapshot) ? GridUnderMouse() : -1;
 	return MovePreviewKeyTo(presentation, presentation.snapshot->find(Controller.selectedActor()), grid);
@@ -3538,8 +3488,7 @@ void RefreshActionCursor(const FullEngineCoopClientPresentationView& presentatio
 	{
 		const ActionCursor kind = ActionCursorForSelected(presentation);
 		if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||
-			Controller.inventoryOpen() || Controller.enteringDestination() || Controller.selectingDoor() ||
-			Controller.selectingFirstAid() || TalkCursorUp() || HandCursorUp() ||
+			Controller.inventoryOpen() || Controller.selectingDoor() || TalkCursorUp() || HandCursorUp() ||
 			!Controller.beginActionCursor(view, kind, true))
 			return;
 		cursor = kind;
@@ -3913,7 +3862,7 @@ bool LookCursorUp() noexcept
 	if (LookCursor && (LookCursorActor != Controller.selectedActor() ||
 			Controller.actionCursor() != FullEngineCoopClientController::ActionCursor::None ||
 			(Controller.inventoryShown() && !(CoopClientMercPanelShown() && NothingOnTheCursor())) ||
-			Controller.selectingDoor() || Controller.selectingFirstAid()))
+			Controller.selectingDoor()))
 		LookCursor = false;
 	return LookCursor;
 }
@@ -4132,14 +4081,13 @@ FullEngineCoopClientItemHover ItemHover;
 FullEngineCoopClientItemWalk ItemWalk;
 
 // The tile a click at x, y means when it is about loot, for the cursor, the
-// hover and every click alike: a drawn loot marker first, then the crate,
-// locker or table with items under the mouse, else the ground tile.
+// hover and every click alike: the crate, locker or table with items under the
+// mouse, else the ground tile.
 std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 	const FullEngineCoopClientPresentationClick& click, std::int32_t x, std::int32_t y) noexcept
 {
 	if (click.kind != FullEngineCoopClientPresentationClickKind::WorldGrid || view.snapshot == nullptr ||
 		!ViewOnMercLevel(view.snapshot)) return -1;
-	if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;
 	const auto* const owner = view.inventoryFor(Controller.selectedActor());
 	const std::int32_t columns = view.snapshot->dimensions().columns;
 	if (columns <= 0 || click.grid < 0) return click.grid;
@@ -4253,9 +4201,7 @@ void RefreshItemHover(const FullEngineCoopClientPresentationView& presentation,
 {
 	const bool moveCursor = !Controller.inventoryOpen() && Controller.actionCursor() == ActionCursor::None &&
 		!Controller.targetingAttack() && !Controller.throwTargeting() && !Controller.useTargeting() &&
-		!LookCursorUp() && !TalkCursorUp() &&
-		!Controller.enteringDestination() && !Controller.selectingDoor() && !Controller.selectingFirstAid() &&
-		!Controller.aidTargeting();
+		!LookCursorUp() && !TalkCursorUp() && !Controller.selectingDoor() && !Controller.aidTargeting();
 	const std::int32_t pool = moveCursor ? PoolUnderMouse(view) : -1;
 	(void)ItemHover.update(presentation.state.worldGeneration, pool,
 		FullEngineCoopClientMessageClock(), Controller.itemsOnFurniture(view, pool));
@@ -4859,7 +4805,7 @@ bool HandleBattleMenuInput(const InputAtom& event, const FullEngineCoopClientPre
 		else ReleaseCoopClientDoorMenu();
 		return false;
 	}
-	if (Controller.enteringDestination() || Controller.selectingFirstAid() || Controller.transferringInventory() ||
+	if (Controller.transferringInventory() ||
 		Controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot || OtherBoxOverBattle())
 		return false;
 	// With the left button down too it is a group's order (CoopClientSquadOrders.h).
@@ -4968,7 +4914,6 @@ void RenderBattleMenus() noexcept
 		if (StanceArrows.active()) menus.arrows = StanceArrows.arrows();
 		else if (hovered == merc->id && merc->life >= OKLIFE && !VehicleBody(*merc) &&
 			Controller.actionCursor() == ActionCursor::None && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp() &&
-			!Controller.selectingFirstAid() && !Controller.enteringDestination() &&
 			Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot && ArrowsBeside(presentation, *merc))
 			menus.arrows = CoopBattleMenu::UpBeside | CoopBattleMenu::DownBeside;
 		if (menus.arrows != 0 && ProjectFullEngineCoopClientPresentationActor(merc->id, body, name))
@@ -5121,7 +5066,7 @@ void ServeItemBox(const FullEngineCoopClientPresentationView& presentation, Full
 bool HandleItemBoxKey(const InputAtom& event, const FullEngineCoopClientControllerView& view) noexcept
 {
 	if (event.usEvent != KEY_DOWN || (event.usKeyState & (ALT_DOWN | CTRL_DOWN)) != 0 || TacticalBoxShown() || BattleMenuOpen() ||
-		OtherBoxOverBattle() || Controller.enteringDestination() || Controller.selectingDoor()) return false;
+		OtherBoxOverBattle() || Controller.selectingDoor()) return false;
 	CoopClientHandChange change;
 	switch (event.usParam)
 	{
@@ -5288,8 +5233,8 @@ CoopClientSquadView SquadView(const FullEngineCoopClientPresentationView& presen
 	squad.world = presentation.state.worldGeneration;
 	squad.selected = Controller.selectedActor();
 	squad.mayAct = Controller.actionsEnabled(view);
-	squad.keys = squad.snapshot != nullptr && NothingOnTheCursor() && !Controller.enteringDestination() &&
-		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !TacticalBoxShown() && !AutoBandageRunning() &&
+	squad.keys = squad.snapshot != nullptr && NothingOnTheCursor() &&
+		!Controller.selectingDoor() && !TacticalBoxShown() && !AutoBandageRunning() &&
 		!CoopClientOverheadMapOpen() && !CoopClientSkillBoxUp() && !CoopClientItemMenuUp() && !BattleMenuOpen();
 	squad.look = LookCursorUp();
 	squad.talk = TalkCursorUp();
@@ -5364,8 +5309,8 @@ CoopClientSkillView SkillView(const FullEngineCoopClientPresentationView& presen
 	skill.world = presentation.state.worldGeneration;
 	skill.selected = Controller.selectedActor();
 	skill.mayAct = Controller.actionsEnabled(view);
-	skill.keys = skill.snapshot != nullptr && NothingOnTheCursor() && !Controller.enteringDestination() &&
-		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !TacticalBoxShown() && !AutoBandageRunning() &&
+	skill.keys = skill.snapshot != nullptr && NothingOnTheCursor() &&
+		!Controller.selectingDoor() && !TacticalBoxShown() && !AutoBandageRunning() &&
 		!CoopClientOverheadMapOpen() && !CoopClientItemMenuUp() && !CoopClientMilitiaMenuUp() && !CoopClientMilitiaPicksTile() &&
 		!BattleMenuOpen();
 	if (Controller.targetingAttack() && !Controller.meleeTargeting()) skill.aim = Controller.attackAimTime();
@@ -5389,15 +5334,12 @@ CoopClientItemView ItemView(const FullEngineCoopClientPresentationView& presenta
 	item.world = presentation.state.worldGeneration;
 	item.selected = Controller.selectedActor();
 	if (Controller.inventoryShown()) item.shown = Controller.inventoryDisplayActor();
-	if (!Controller.pickingUpInventory())
-	{
-		item.heldSlot = Controller.inventorySourceSlot();
-		item.heldCount = Controller.inventoryHeldCount();
-		item.heldObject = Controller.inventoryHeldObject();
-	}
+	item.heldSlot = Controller.inventorySourceSlot();
+	item.heldCount = Controller.inventoryHeldCount();
+	item.heldObject = Controller.inventoryHeldObject();
 	item.mayAct = Controller.actionsEnabled(view);
-	item.keys = item.snapshot != nullptr && NothingOnTheCursor() && !Controller.enteringDestination() &&
-		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !TacticalBoxShown() && !AutoBandageRunning() &&
+	item.keys = item.snapshot != nullptr && NothingOnTheCursor() &&
+		!Controller.selectingDoor() && !TacticalBoxShown() && !AutoBandageRunning() &&
 		!CoopClientOverheadMapOpen() && !CoopClientSkillBoxUp() && !CoopClientMilitiaMenuUp() && !CoopClientMilitiaPicksTile() &&
 		!BattleMenuOpen();
 	item.turnBased = TurnBasedCombat(presentation);
@@ -5707,8 +5649,8 @@ bool EscapeEndsALine() noexcept
 	CoopSession::CoopConversation conversation;
 	if (OpenConversation(conversation)) return true;
 	return NothingOnTheCursor() && Controller.actionCursor() == ActionCursor::None &&
-		!Controller.targetingAttack() && !Controller.throwTargeting() && !Controller.enteringDestination() &&
-		!Controller.selectingDoor() && !Controller.selectingFirstAid() && !Controller.aidTargeting() &&
+		!Controller.targetingAttack() && !Controller.throwTargeting() &&
+		!Controller.selectingDoor() && !Controller.aidTargeting() &&
 		!LookCursorUp() && !TalkCursorUp() && !HandCursorUp() && !BattleMenuOpen() && !AutoBandageRunning() && !HandOverInput.armed() &&
 		!CoopClientOverheadMapOpen() && !CoopClientSkillBoxUp() && !CoopClientItemMenuUp() && !CoopClientMilitiaMenuUp() &&
 		!RetirementConfirmation.pending();
@@ -5735,7 +5677,7 @@ void ReadOtherMouseButtons(InputAtom& event, const FullEngineCoopClientPresentat
 
 void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view,
-	bool retirementEligible, bool medicalModal) noexcept
+	bool retirementEligible) noexcept
 {
 	SynchronizeDeposit(view);
 	ServeItemBox(presentation, view);
@@ -5814,14 +5756,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			RetirementConfirmation.cancel();
 			continue;
 		}
-		const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);
-		medicalModal = medicalModal || Controller.selectingFirstAid();
-		if (medical.consumed)
-		{
-			RetirementConfirmation.cancel();
-			if (medical.request) (void)Submit(medical.request, view);
-			continue;
-		}
 		if (HandleItemBoxKey(event, view))
 		{
 			RetirementConfirmation.cancel();
@@ -5849,14 +5783,14 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			Controller.cancelActionCursor();
 		// A cursor that came up only because the mouse is over an enemy holds no key back.
 		const bool modal = (Controller.targetingAttack() && !Controller.actionCursorByHover()) ||
-			Controller.enteringDestination() || Controller.selectingDoor() || Controller.inventoryOpen() || Controller.selectingFirstAid();
+			Controller.selectingDoor() || Controller.inventoryOpen();
 		if (modal) RetirementConfirmation.cancel();
 		if (modal) ReturnToMapInput.reset();
 		if (modal) HandOverInput.reset();
 		// Stock's keys for its options, help, saves and chat. A merc's open panel holds them
 		// back only while an item is in the hand.
-		const bool onlyPanel = Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
-			!Controller.selectingFirstAid() && !Controller.targetingAttack() && !Controller.transferringInventory() &&
+		const bool onlyPanel = Controller.inventoryOpen() && !Controller.selectingDoor() &&
+			!Controller.targetingAttack() && !Controller.transferringInventory() &&
 			Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot;
 		if ((!modal || onlyPanel) && TakeCoopClientPageKey(event, true))
 		{
@@ -6010,14 +5944,12 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 				Controller.disarmMove();
 				continue;
 			}
-			if (!Controller.inventoryOpen() && !Controller.enteringDestination() && !Controller.selectingDoor() &&
-				!Controller.selectingFirstAid() && Controller.actionCursor() == ActionCursor::None && !LookCursorUp() &&
+			if (!Controller.inventoryOpen() && !Controller.selectingDoor() && Controller.actionCursor() == ActionCursor::None && !LookCursorUp() &&
 				!TalkCursorUp() && ClickVehicleUnderMouse(view, true, static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)))) continue;
 			// A right-click closes stock's door menu.
 			if (Controller.selectingDoor()) Controller.cancelDoorSelection();
-			else if (!Controller.inventoryOpen() && !Controller.enteringDestination() &&
-				!Controller.selectingFirstAid())
+			else if (!Controller.inventoryOpen())
 				HandleActionRightClick(presentation, view);
 			continue;
 		}
@@ -6153,8 +6085,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			}
 			// Stock's exit arrows at a map edge (HandleCheckForExitArrowsInput,
 			// first in the move mode; 1.3).
-			if (Controller.actionCursor() == ActionCursor::None && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp() &&
-				!Controller.enteringDestination() && !Controller.selectingFirstAid())
+			if (Controller.actionCursor() == ActionCursor::None && !LookCursorUp() && !TalkCursorUp() && !HandCursorUp())
 			{
 				const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)));
@@ -6170,9 +6101,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 					static_cast<std::int32_t>(_EvMouseX(&event)),
 					static_cast<std::int32_t>(_EvMouseY(&event)), click))
 				continue;
-			if (click.kind ==
-				FullEngineCoopClientPresentationClickKind::RadarGrid)
-				continue; // the press moved the view, as stock's radar does
 			if (HandleCoopClientSquadClick(event, click, SquadView(presentation, view))) continue;
 			// Stock's look cursor: a click turns the merc toward the tile.
 			if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
@@ -6379,8 +6307,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		{
 			const bool up = event.usEvent == MOUSE_WHEEL_UP;
 			RetirementConfirmation.cancel();
-			if (Controller.inventoryOpen() || Controller.enteringDestination() || Controller.selectingDoor() ||
-				Controller.selectingFirstAid())
+			if (Controller.inventoryOpen() || Controller.selectingDoor())
 				continue;
 			if ((Controller.actionCursor() == ActionCursor::Fire || Controller.actionCursor() == ActionCursor::Melee) &&
 				Controller.attackLocked() && !Controller.spreadHeld() && TurnBasedCombat(presentation))
@@ -6425,7 +6352,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		// the cursor.
 		if (key == TAB)
 		{
-			if (!Controller.enteringDestination() && !Controller.selectingDoor() && !Controller.selectingFirstAid() &&
+			if (!Controller.selectingDoor() &&
 				Controller.inventorySourceSlot() == FullEngineCoopClientInventoryNoSlot && !Controller.transferringInventory())
 				(void)ToggleFullEngineCoopClientPresentationViewLevel();
 			continue;
@@ -6442,7 +6369,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			if (key == ESC)
 			{
 				// The item goes back where it was, and stock's panel stays.
-				if (!NothingOnTheCursor() && !Controller.pickingUpInventory()) Controller.letGoOfHeldItem();
+				if (!NothingOnTheCursor()) Controller.letGoOfHeldItem();
 				else Controller.closeInventory();
 			}
 			continue;
@@ -6468,43 +6395,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (Controller.actionCursor() != ActionCursor::None && key == ESC)
 		{
 			Controller.cancelActionCursor();
-			continue;
-		}
-		if (Controller.enteringDestination())
-		{
-			if (key >= '0' && key <= '9')
-			{
-				if (Controller.appendDestinationDigit(
-					static_cast<unsigned>(key - '0'))) PlayCoopClientTyping(false);
-				continue;
-			}
-			switch (key)
-			{
-				case BACKSPACE:
-					if (Controller.eraseDestinationDigit()) PlayCoopClientTyping(true);
-					break;
-				case ESC:
-					Controller.cancelDestinationEntry();
-					break;
-				case 'r':
-				case 'R':
-					Controller.toggleReverse();
-					break;
-				case ENTER:
-				{
-					const TacticalActorSnapshot* const actor =
-						presentation.snapshot != nullptr
-						? presentation.snapshot->find(
-							Controller.selectedActor()) : nullptr;
-					bool validMode = false;
-					const std::uint16_t movementMode = actor != nullptr
-						? MovementModeFor(*actor, validMode) : 0;
-					if (validMode)
-						(void)Submit(Controller.submitMove(
-							view, movementMode), view);
-					break;
-				}
-			}
 			continue;
 		}
 		// Stock's door menu takes the mouse; Esc closes it.
@@ -11278,20 +11168,20 @@ UINT32 CursorIndexFor(FullEngineCoopClientCursor cursor) noexcept
 	return CURSOR_NORMAL;
 }
 
-// The item on stock's item cursor (11.19), also over a teammate's panel (11.14),
-// where the panel names it as the passed item; 0 with nothing held.
+// The item on stock's item cursor (11.19); 0 with nothing held. Also over a
+// teammate's panel (11.14) it lies in a pocket of the one who holds it.
 std::uint16_t HeldItemShown() noexcept
 {
 	FullEngineCoopClientPresentationInventoryControls panel;
 	if (!Controller.inventoryOpen() || !CaptureFullEngineCoopClientPresentationInventoryControls(panel)) return 0;
-	if (panel.transferSource.valid()) return panel.transferItem;
-	if (panel.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot) return 0;
+	const std::uint16_t slot = panel.selectedSourceSlot;
+	if (!panel.open || slot == FullEngineCoopClientInventoryNoSlot) return 0;
 	FullEngineCoopClientPresentationView held;
 	const auto* owner = GetFullEngineCoopClientRuntime().presentationView(held) && held.snapshot != nullptr
 		? held.inventoryFor(Controller.selectedActor()) : nullptr;
 	if (owner != nullptr)
 		for (const auto& summary : owner->slots)
-			if (summary.slot == panel.selectedSourceSlot) return summary.item;
+			if (summary.slot == slot) return summary.item;
 	return 0;
 }
 
@@ -11379,7 +11269,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		else if (mine >= 0) input.handOverItems = true;
 		input.turnBasedCombat = TurnBasedCombat(doorPresentation);
 	}
-	input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();
+	input.selectingFirstAid = Controller.aidTargeting();
 	FullEngineCoopClientPresentationView medicView;
 	if (input.selectingFirstAid && input.overViewport && ActorUnderMouse() &&
 		GetFullEngineCoopClientRuntime().presentationView(medicView) && medicView.snapshot != nullptr)
@@ -11387,7 +11277,6 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const TacticalActorSnapshot* const medic = medicView.snapshot->find(Controller.selectedActor());
 		input.aidOverActor = medic != nullptr && medic->level == FullEngineCoopClientPresentationViewLevel();
 	}
-	input.enteringDestination = Controller.enteringDestination();
 	input.hasSelection = Controller.selectedActor().valid();
 	if (input.ready && !input.inventoryOpen && Controller.actionCursor() == ActionCursor::None)
 	{
@@ -12086,7 +11975,6 @@ static void ClearBattleForShop() noexcept
 void HandleFullEngineCoopClientInput() noexcept
 {
 	const CoopClientShopTurn shopTurn;
-	const bool medicalAtFrameStart = Controller.selectingFirstAid();
 	FullEngineCoopClientRuntime& runtime =
 		GetFullEngineCoopClientRuntime();
 	bool retirementEligible =
@@ -12160,7 +12048,6 @@ void HandleFullEngineCoopClientInput() noexcept
 		CloseCoopClientSkillBoxes();
 		CoverCoopClientPlacement();
 		if (!presentationReady) CoverCoopClientAutoResolve();
-		(void)ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		// The merc's panel is still there when the page is closed.
 		const bool panelOpen = Controller.inventoryShown();
 		const FullEngineCoopClientControllerView behind = presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{};
@@ -12174,9 +12061,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
 		BattleNoticeInput.reset(); SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
-		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{
@@ -12215,9 +12100,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
 		SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
-		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{
@@ -12243,9 +12126,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	{
 		NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		CloseBattleMenus();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
-		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{
@@ -12277,9 +12158,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CaptureFullEngineCoopClientNpcQuestionControls(question))
 	{
 		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
-		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event))
 		{
@@ -12305,9 +12184,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CoopClientVehicleBoxShown() && (presentationReady || !(ServeCoopClientAutoResolve() || ServeCoopClientPlacement())))
 	{
 		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
-		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event)) AnswerCoopClientVehicleBox(event);
 		return;
@@ -12317,9 +12194,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (CoopClientAssignmentAsks() && (presentationReady || !(ServeCoopClientAutoResolve() || ServeCoopClientPlacement())))
 	{
 		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
-		if (medicalFrame) return;
 		InputAtom event;
 		while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);
 		return;
@@ -12328,10 +12203,9 @@ void HandleFullEngineCoopClientInput() noexcept
 	if (presentationReady && CoopClientGamePaused())
 	{
 		RetirementConfirmation.cancel(); ReturnToMapInput.reset(); HandOverInput.reset();
-		const bool medicalFrame = ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 		const FullEngineCoopClientControllerView held = ControllerView(presentation);
 		Controller.hold(held);
-		if (!medicalFrame) HandleCoopClientPausedInput();
+		HandleCoopClientPausedInput();
 		const CoopClientSquadView squad = SquadView(presentation, held);
 		ServeCoopClientSquadOrders(MapView.open() ? nullptr : &squad);
 		return;
@@ -12346,7 +12220,6 @@ void HandleFullEngineCoopClientInput() noexcept
 		if (ServeCoopClientShop(clear, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }, [] { (void)RequestSelfRetirement(); }))
 		{
 			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign(); HandOverInput.reset();
-			(void)ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart);
 			// Stock leaves the panel of whoever traded last on the screen.
 			const FullEngineCoopClientControllerView behind = ControllerView(presentation);
 			Controller.hold(behind);
@@ -12357,7 +12230,6 @@ void HandleFullEngineCoopClientInput() noexcept
 	}
 	if (!presentationReady || MapView.open())
 	{
-		if (ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)) return;
 		// Stock's autoresolve window has the screen to itself.
 		if (ServeCoopClientAutoResolve())
 		{
@@ -12774,31 +12646,8 @@ void HandleFullEngineCoopClientInput() noexcept
 	ServeCoopClientSquadOrders(&squad);
 	RefreshCoopClientRadar(presentation, talking || Controller.selectingDoor() || TacticalBoxShown() || CoopClientMilitiaMenuUp() ||
 		CoopClientSkillBoxUp() || CoopClientItemMenuUp() || BattleMenuOpen());
-	HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);
+	HandleInput(presentation, view, retirementEligible);
 	aside();
-}
-
-bool CaptureFullEngineCoopClientMedicalControls(FullEngineCoopClientMedicalControls& output) noexcept
-{
-	output = {};
-	FullEngineCoopClientPresentationView presentation;
-	if (!GetFullEngineCoopClientRuntime().presentationView(presentation) ||
-		!presentation.snapshot || presentation.resynchronizing) return false;
-	const auto view = ControllerView(presentation);
-	if (!Controller.ready(view)) return false;
-	const auto* owner = view.inventoryFor(Controller.selectedActor());
-	if (!owner || (Controller.selectingFirstAid() && !Controller.firstAidSelectionCurrent(view))) return false;
-	output.sessionEpoch = owner->sessionEpoch;
-	output.worldGeneration = owner->worldGeneration;
-	output.publicRevision = presentation.state.revision;
-	output.baselineId = owner->baselineId;
-	output.inventoryRevision = owner->inventoryRevision;
-	output.outstandingCommandId = view.outstandingCommandId;
-	output.medic = Controller.selectedActor();
-	output.selecting = Controller.selectingFirstAid();
-	output.patient = Controller.firstAidPatient();
-	output.actionsEnabled = Controller.actionsEnabled(view);
-	return true;
 }
 
 TacticalEntityId GetFullEngineCoopClientSelectedActor() noexcept
@@ -13083,13 +12932,10 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	if (Controller.inventoryShown() && Controller.activeModalWorldMatches(presentation.state.worldGeneration))
 	{
 		output.merc = Controller.inventoryDisplayActor();
-		if (!Controller.pickingUpInventory())
-		{
-			output.heldSlot = Controller.inventorySourceSlot();
-			output.holder = Controller.selectedActor();
-			output.heldCount = Controller.inventoryHeldCount();
-			output.heldObject = Controller.inventoryHeldObject();
-		}
+		output.heldSlot = Controller.inventorySourceSlot();
+		output.holder = Controller.selectedActor();
+		output.heldCount = Controller.inventoryHeldCount();
+		output.heldObject = Controller.inventoryHeldObject();
 	}
 	if (runtime.campaignStatus(status, leader)) output.worldSeconds = status.worldSeconds;
 	output.cursor = TalkCursorUp() ? TacticalPanelAction::Talk : LookCursorUp() ? TacticalPanelAction::Look :
@@ -13122,23 +12968,9 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 		candidate.worldGeneration = presentation.state.worldGeneration;
 		candidate.selectedSourceSlot = Controller.inventorySourceSlot();
 		candidate.heldCount = Controller.inventoryHeldCount();
-		candidate.inspectedSlot = Controller.inventoryInspectedSlot();
 		candidate.actionsEnabled = Controller.actionsEnabled(view);
-		candidate.pickupOpen = Controller.pickingUpInventory();
-		candidate.groundItem = Controller.inventoryGroundItem();
 		candidate.talkCursor = TalkCursorUp();
-		if (candidate.pickupOpen) candidate.actionsEnabled = Controller.inventoryPickupActionsEnabled(view);
-		if (Controller.transferringInventory())
-		{
-			candidate.transferSource = Controller.selectedActor();
-			const auto* inventory = view.inventoryFor(candidate.transferSource);
-			const auto& item = inventory->slots[Controller.inventorySourceSlot()];
-			candidate.transferItem = item.item;
-			candidate.transferCount = Controller.inventoryHeldCount();
-			candidate.heldCount = 0;
-			candidate.selectedSourceSlot = FullEngineCoopClientInventoryNoSlot;
-			candidate.inspectedSlot = FullEngineCoopClientInventoryNoSlot;
-		}
+		if (Controller.transferringInventory()) candidate.transferSource = Controller.selectedActor();
 	}
 	output = candidate;
 	return true;
@@ -13174,44 +13006,15 @@ bool CaptureFullEngineCoopClientPresentationDoorMenu(FullEngineCoopClientDoorMen
 
 bool CaptureFullEngineCoopClientPresentationControlFeedback(
 	std::uint64_t worldGeneration,
-	const TacticalEntityId* assignedActors,
-	std::size_t assignedActorCount,
-	FullEngineCoopClientPresentationControlFeedbackInput& output) noexcept
+	FullEngineCoopClientPresentationControlFeedback& output) noexcept
 {
-	FullEngineCoopClientPresentationControlFeedbackInput candidate;
-	if (worldGeneration == 0 ||
-		assignedActorCount > candidate.assignedActors.size() ||
-		(assignedActorCount != 0 && assignedActors == nullptr) ||
-		!Controller.activeModalWorldMatches(worldGeneration))
+	FullEngineCoopClientPresentationControlFeedback candidate;
+	if (worldGeneration == 0 || !Controller.activeModalWorldMatches(worldGeneration))
 		return false;
-	candidate.currentWorldGeneration = worldGeneration;
-	for (std::size_t index = 0; index < assignedActorCount; ++index)
-		candidate.assignedActors[index] = assignedActors[index];
-	candidate.assignedActorCount = assignedActorCount;
 	candidate.selectedActor = Controller.selectedActor();
 
-	const unsigned activeModes =
-		(Controller.enteringDestination() ? 1u : 0u) +
-		(Controller.targetingAttack() ? 1u : 0u) +
-		(Controller.selectingDoor() ? 1u : 0u);
-	if (activeModes > 1) return false;
-	if (Controller.enteringDestination())
-	{
-		candidate.mode =
-			FullEngineCoopClientPresentationControlMode::Destination;
-		const char* const source = Controller.destinationText();
-		std::size_t length = 0;
-		while (length < candidate.destination.size() &&
-			source[length] != '\0')
-		{
-			candidate.destination[length] = source[length];
-			++length;
-		}
-		if (length >= candidate.destination.size()) return false;
-		candidate.destinationLength = static_cast<std::uint8_t>(length);
-		candidate.reverse = Controller.reverse();
-	}
-	else if (Controller.targetingAttack())
+	if (Controller.targetingAttack() && Controller.selectingDoor()) return false;
+	if (Controller.targetingAttack())
 	{
 		candidate.mode = FullEngineCoopClientPresentationControlMode::Attack;
 		candidate.attackTarget = Controller.attackTarget();
@@ -13238,20 +13041,6 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 	else
 		candidate.movePreview = CurrentMovePreview();
 	output = candidate;
-	return true;
-}
-
-bool CaptureFullEngineCoopClientPresentationLocalFailure(
-	std::uint64_t& worldGeneration,
-	FullEngineCoopClientPresentationLocalFailure& failure) noexcept
-{
-	if (!HaveSendResult || LastSendWorldGeneration == 0) return false;
-	const FullEngineCoopClientPresentationLocalFailure candidate =
-		LocalFailureFor(LastSendResult);
-	if (candidate == FullEngineCoopClientPresentationLocalFailure::None)
-		return false;
-	worldGeneration = LastSendWorldGeneration;
-	failure = candidate;
 	return true;
 }
 

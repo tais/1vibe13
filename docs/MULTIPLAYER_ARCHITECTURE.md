@@ -1965,14 +1965,10 @@ generic pool insertion, item cursor, recursive dispatch or speculative client
 object mutation participates. Updated private carried/ground state crosses the
 existing owner-only replacement barrier before the terminal receipt.
 
-The existing passive inventory panel selects a pocket source, then requires
-`X` → key release → `X` to confirm the whole stack; `Esc` cancels and `I` closes.
-Confirmation blocks other slot/world actions and retains the exact private
-revision, owner, assignments, session/world/baseline and actor pose. Changed
-context or readiness cancels it. The UI labels the server's placement decision,
-not a client guarantee that a tile is safe. Matching builds and bounded native/
-client tests pass, and the matching installed controller drop/pickup run passed;
-see [COOP_COMPLETION.md](COOP_COMPLETION.md) for evidence limits.
+The client drops with stock's item cursor: an item taken from a pocket of stock's panel
+hangs on the cursor, and a click into the world is one item order for it. Changed context
+or readiness puts it back into its pocket. See [COOP_COMPLETION.md](COOP_COMPLETION.md)
+for evidence limits.
 
 Nearby loot uses the same owner-private replacement, but carries only grid,
 floor and a medical-supplies flag, never item identities or pickup authority.
@@ -1988,18 +1984,13 @@ this does not certify that the merc can immediately begin treatment. Marker
 changes advance the private revision, but only exact ground records authorize
 pickup. Both endpoints check radius, floor, bounds and canonical wire fields.
 
-The passive game view projects these copied markers using verified static tile
-heights and roof height. Clicks retain the exact owner, actor, assignment,
-session, world, baseline, private revision, origin and camera context. Existing
-inventory/targeting controls and other actors retain priority. An eligible
-marker click sends the normal move intent, or opens the existing `I`/`P` browse
-mode on the selected merc's current tile; there is no automatic pickup command.
-The pre-world render hook forces a full static redraw while an overlay is
-visible and for one clearing frame after it disappears. Hover and rendering do
-not mutate native inventory, reveal items or run client tactical simulation.
-The installed driver's read-only `LOOT_UI` observation correlates copied render
-models with `STATE.inventories[].nearby_loot`; an empty coherent list is not
-positive marker-paint, mouse-input or pickup evidence.
+The client draws no markers of its own for them. The things lie in the world as stock
+draws them, stock's own keys and tooltips name them, and the copied tiles tell the hand
+cursor which pool, crate or door a click means and whether the merc has to walk there
+first. Hovering does not mutate native inventory, reveal items or run client tactical
+simulation. The installed driver's read-only `LOOT_UI` observation lists the tiles of
+`STATE.inventories[].nearby_loot` with their place on the screen; an empty coherent list
+is no evidence of a pickup.
 
 The installed smoke's combined `--verify-inventory --verify-fire --verify-reload`
 path checks a narrower extra invariant: exposed ordinary reserve-round decrease

@@ -4,11 +4,8 @@
 
 namespace
 {
-using FeedbackState =
-	FullEngineCoopClientPresentationCommandFeedbackState;
 using ReceiptStatus = CoopSession::CoopTacticalIntentReceiptStatus;
 using ReceiptReason = CoopSession::CoopTacticalIntentReceiptReason;
-using LocalFailure = FullEngineCoopClientPresentationLocalFailure;
 
 bool NonzeroPeer(const CoopSession::PeerIdentity& peer) noexcept
 {
@@ -86,89 +83,6 @@ bool KnownReason(ReceiptReason reason) noexcept
 	return false;
 }
 
-bool KnownLocalFailure(LocalFailure failure) noexcept
-{
-	switch (failure)
-	{
-		case LocalFailure::None:
-		case LocalFailure::InvalidConfiguration:
-		case LocalFailure::InvalidState:
-		case LocalFailure::InvalidMessage:
-		case LocalFailure::CompatibilityMismatch:
-		case LocalFailure::AdmissionRejected:
-		case LocalFailure::WireFailure:
-		case LocalFailure::ResyncRequired:
-		case LocalFailure::IntentOutstanding:
-		case LocalFailure::ActorNotAssigned:
-		case LocalFailure::InvalidIntent:
-		case LocalFailure::SequenceExhausted:
-		case LocalFailure::AllocationFailure:
-		case LocalFailure::CredentialStorageFailure:
-		case LocalFailure::CredentialRetirementPending:
-		case LocalFailure::SelfRetirementRejected:
-		case LocalFailure::CredentialRetired:
-			return true;
-	}
-	return false;
-}
-
-const char* LocalFailureText(LocalFailure failure) noexcept
-{
-	switch (failure)
-	{
-		case LocalFailure::None: return nullptr;
-		case LocalFailure::InvalidConfiguration: return "invalid configuration";
-		case LocalFailure::InvalidState: return "client not ready";
-		case LocalFailure::InvalidMessage: return "invalid message";
-		case LocalFailure::CompatibilityMismatch:
-			return "compatibility mismatch";
-		case LocalFailure::AdmissionRejected: return "admission rejected";
-		case LocalFailure::WireFailure: return "network write failed";
-		case LocalFailure::ResyncRequired: return "resync required";
-		case LocalFailure::IntentOutstanding: return "command already pending";
-		case LocalFailure::ActorNotAssigned: return "actor is not assigned";
-		case LocalFailure::InvalidIntent: return "invalid command";
-		case LocalFailure::SequenceExhausted:
-			return "command sequence exhausted";
-		case LocalFailure::AllocationFailure: return "allocation failure";
-		case LocalFailure::CredentialStorageFailure:
-			return "credential storage failed";
-		case LocalFailure::CredentialRetirementPending:
-			return "leave is committing";
-		case LocalFailure::SelfRetirementRejected:
-			return "server retirement capacity reached";
-		case LocalFailure::CredentialRetired: return "left server";
-	}
-	return nullptr;
-}
-
-bool CurrentLocalFailure(
-	const FullEngineCoopClientPresentationCommandFeedbackInput& input,
-	bool& current) noexcept
-{
-	if (!KnownLocalFailure(input.localFailure)) return false;
-	if (input.localFailure == LocalFailure::None)
-	{
-		if (input.localFailureWorldGeneration != 0) return false;
-		current = false;
-		return true;
-	}
-	if (input.localFailureWorldGeneration == 0 ||
-		input.localFailureWorldGeneration > input.currentWorldGeneration)
-		return false;
-	current = input.localFailureWorldGeneration == input.currentWorldGeneration;
-	return true;
-}
-
-void SetLocalFailure(
-	const FullEngineCoopClientPresentationCommandFeedbackInput& input,
-	FullEngineCoopClientPresentationCommandFeedback& output) noexcept
-{
-	output = {};
-	output.state = FeedbackState::LocalFailure;
-	output.localFailure = input.localFailure;
-}
-
 bool ValidReceipt(
 	const CoopSession::CoopTacticalIntentReceipt& receipt) noexcept
 {
@@ -213,19 +127,6 @@ bool ValidReceipt(
 				receipt.reason == ReceiptReason::NativeAttackInterrupted;
 	}
 	return false;
-}
-
-FeedbackState StateForTerminal(ReceiptStatus status) noexcept
-{
-	switch (status)
-	{
-		case ReceiptStatus::Applied: return FeedbackState::Applied;
-		case ReceiptStatus::Rejected: return FeedbackState::Rejected;
-		case ReceiptStatus::Discarded: return FeedbackState::Discarded;
-		case ReceiptStatus::Cancelled: return FeedbackState::Cancelled;
-		case ReceiptStatus::Queued: break;
-	}
-	return FeedbackState::None;
 }
 
 const char* ReasonText(ReceiptReason reason) noexcept
@@ -288,22 +189,6 @@ const char* ReasonText(ReceiptReason reason) noexcept
 	return nullptr;
 }
 
-const char* StateText(FeedbackState state) noexcept
-{
-	switch (state)
-	{
-		case FeedbackState::None: return "No command submitted";
-		case FeedbackState::LocalFailure: return nullptr;
-		case FeedbackState::Submitted: return " submitted";
-		case FeedbackState::Accepted: return " accepted (queued)";
-		case FeedbackState::Applied: return " applied";
-		case FeedbackState::Rejected: return " rejected";
-		case FeedbackState::Discarded: return " discarded";
-		case FeedbackState::Cancelled: return " cancelled";
-	}
-	return nullptr;
-}
-
 struct TextWriter
 {
 	std::array<char,
@@ -326,59 +211,7 @@ struct TextWriter
 		return true;
 	}
 
-	bool appendUnsigned(std::uint64_t value) noexcept
-	{
-		char reversed[20]{};
-		std::size_t count = 0;
-		do
-		{
-			reversed[count++] = static_cast<char>('0' + value % 10);
-			value /= 10;
-		} while (value != 0 && count < sizeof(reversed));
-		if (value != 0) return false;
-		while (count != 0)
-			if (!append(reversed[--count])) return false;
-		return true;
-	}
 };
-
-bool BuildText(
-	const FullEngineCoopClientPresentationCommandFeedback& feedback,
-	std::array<char,
-		FullEngineCoopClientPresentationCommandFeedbackTextCapacity>& output,
-	std::size_t& length) noexcept
-{
-	output = {};
-	TextWriter writer{output};
-	if (feedback.state == FeedbackState::LocalFailure)
-	{
-		const char* const failure = LocalFailureText(feedback.localFailure);
-		if (feedback.commandId != 0 || feedback.hasReceipt || failure == nullptr ||
-			!writer.append("Command not sent: ") || !writer.append(failure))
-			return false;
-		length = writer.length;
-		return true;
-	}
-	if (feedback.state == FeedbackState::None)
-	{
-		if (!writer.append(StateText(feedback.state))) return false;
-		length = writer.length;
-		return true;
-	}
-	if (feedback.commandId == 0 || !writer.append("Command ") ||
-		!writer.appendUnsigned(feedback.commandId) ||
-		!writer.append(StateText(feedback.state)))
-		return false;
-	if (feedback.hasReceipt && feedback.reason != ReceiptReason::None)
-	{
-		const char* const reason = ReasonText(feedback.reason);
-		if (reason == nullptr || !writer.append(" (") ||
-			!writer.append(reason) || !writer.append(')'))
-			return false;
-	}
-	length = writer.length;
-	return true;
-}
 
 // D2 (c): the refusals the player can act on. Every reason is listed, so a
 // new one has to be placed on purpose.
@@ -513,116 +346,15 @@ bool BuildFullEngineCoopClientReceiptLaneLine(
 		receipt.reason == ReceiptReason::NotBaselineReady && order.endsTurn ?
 			"Somebody is still moving. Press D again when nobody moves." :
 		duringShot ? "Wait until the shot is over." : PlainRefusal(receipt.reason, order.words);
-	if (plain != nullptr ? !writer.append(plain) : (!writer.append("Command") ||
-		!writer.append(StateText(StateForTerminal(receipt.status))) ||
-		!writer.append(": ") || !writer.append(ReasonText(receipt.reason))))
+	// The one line that is no rejection (an attack broken off) has words of its own.
+	if (plain != nullptr ? !writer.append(plain) :
+			!writer.append("Command rejected: ") || !writer.append(ReasonText(receipt.reason)))
 		return false;
 	candidate.length = writer.length;
 	candidate.stock = mercDown ? FullEngineCoopClientReceiptStockLine::Unavailable :
 		receipt.reason == ReceiptReason::GameplayRejected && !duringShot && order.lootWalk != 0 &&
 			receipt.commandId == order.lootWalk ? FullEngineCoopClientReceiptStockLine::NoPath :
 		StockLine(receipt.reason);
-	output = candidate;
-	return true;
-}
-
-bool ClassifyFullEngineCoopClientPresentationCommandFeedback(
-	const FullEngineCoopClientPresentationCommandFeedbackInput& input,
-	FullEngineCoopClientPresentationCommandFeedback& output) noexcept
-{
-	if (input.currentWorldGeneration == 0) return false;
-	bool currentLocalFailure = false;
-	if (!CurrentLocalFailure(input, currentLocalFailure)) return false;
-	FullEngineCoopClientPresentationCommandFeedback candidate;
-	if (!input.hasReceipt)
-	{
-		if (input.outstandingCommandId != 0)
-		{
-			candidate.state = FeedbackState::Submitted;
-			candidate.commandId = input.outstandingCommandId;
-		}
-		else if (currentLocalFailure)
-			SetLocalFailure(input, candidate);
-		output = candidate;
-		return true;
-	}
-	if (!ValidReceipt(input.receipt) ||
-		input.receipt.state.worldGeneration > input.currentWorldGeneration)
-		return false;
-
-	// Receipt history spans the admission epoch.  A new tactical world adopts
-	// its own command state, so an otherwise valid old-world replay is not a
-	// current-world status line.
-	if (input.receipt.state.worldGeneration < input.currentWorldGeneration)
-	{
-		if (input.outstandingCommandId != 0)
-		{
-			candidate.state = FeedbackState::Submitted;
-			candidate.commandId = input.outstandingCommandId;
-		}
-		else if (currentLocalFailure)
-			SetLocalFailure(input, candidate);
-		output = candidate;
-		return true;
-	}
-
-	if (input.outstandingCommandId != 0)
-	{
-		if (input.receipt.commandId > input.outstandingCommandId)
-			return false;
-		candidate.state = FeedbackState::Submitted;
-		candidate.commandId = input.outstandingCommandId;
-		if (input.receipt.commandId < input.outstandingCommandId)
-		{
-			output = candidate;
-			return true;
-		}
-		if (input.receipt.status != ReceiptStatus::Queued)
-			return false;
-		candidate.state = FeedbackState::Accepted;
-		candidate.hasReceipt = true;
-		candidate.status = input.receipt.status;
-		candidate.reason = input.receipt.reason;
-		output = candidate;
-		return true;
-	}
-
-	if (currentLocalFailure)
-	{
-		SetLocalFailure(input, candidate);
-		output = candidate;
-		return true;
-	}
-	// Under way, but no longer awaited (the connection was lost meanwhile): there is
-	// nothing to say, and nothing wrong with the picture.
-	if (input.receipt.status == ReceiptStatus::Queued)
-	{
-		output = candidate;
-		return true;
-	}
-	candidate.state = StateForTerminal(input.receipt.status);
-	if (candidate.state == FeedbackState::None) return false;
-	candidate.commandId = input.receipt.commandId;
-	candidate.hasReceipt = true;
-	candidate.status = input.receipt.status;
-	candidate.reason = input.receipt.reason;
-	output = candidate;
-	return true;
-}
-
-bool BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
-	const FullEngineCoopClientPresentationCommandFeedbackInput& input,
-	FullEngineCoopClientPresentationCommandFeedbackTextPlan& output) noexcept
-{
-	FullEngineCoopClientPresentationCommandFeedbackTextPlan candidate;
-	if (!ClassifyFullEngineCoopClientPresentationCommandFeedback(
-			input, candidate.feedback) ||
-		!BuildText(candidate.feedback, candidate.ascii, candidate.textLength))
-		return false;
-	for (std::size_t index = 0; index < candidate.textLength; ++index)
-		candidate.utf16[index] =
-			static_cast<std::uint8_t>(candidate.ascii[index]);
-	candidate.utf16[candidate.textLength] = 0;
 	output = candidate;
 	return true;
 }

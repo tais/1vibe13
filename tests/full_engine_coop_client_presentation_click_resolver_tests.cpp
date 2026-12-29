@@ -27,11 +27,6 @@ FullEngineCoopClientPresentationViewportTransform Viewport()
 	return {0, 0, 640, 360, 320, 180, 800, 800, 0, 0};
 }
 
-FullEngineCoopClientPresentationRadarTransform Radar()
-{
-	return {640, 0, 800, 120, 0.1, 0.1, 800, -1000};
-}
-
 FullEngineCoopClientPassiveUiModel Model()
 {
 	FullEngineCoopClientPassiveUiModel model;
@@ -56,41 +51,12 @@ bool SameClick(const FullEngineCoopClientPresentationClick& left,
 		left.grid == right.grid;
 }
 
-void TestLootOverlayPreservesSurfacePriorityAndElevatedIdentity()
-{
-	auto model = Model(); auto viewport = Viewport();
-	FullEngineCoopClientPresentationLootModel loot;
-	loot.context.actor = {1,101}; loot.viewport = {0,0,800,360};
-	loot.count = 1; loot.markers[0] = {1234,320,180,1,true};
-	FullEngineCoopClientPresentationClick click;
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model,Layout(),Radar(),viewport,
-		320,180,click,&loot) && click.kind == ClickKind::WorldGrid && click.hasLoot &&
-		click.grid == 80*160+80 && click.loot.grid == 1234 && click.loot.level == 1,
-		"exact marker identity and raw terrain inverse remain separate semantic fields");
-	viewport.viewportRight = 800; loot.markers[0].x = 720; loot.markers[0].y = 60;
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model,Layout(),Radar(),viewport,
-		720,60,click,&loot) && click.kind == ClickKind::RadarGrid && !click.hasLoot,
-		"radar wins over a simultaneously hittable loot marker");
-	loot.captionRect = {200,200,400,214};
-	const auto retained = RetainedClick(); click = retained;
-	CHECK(!ResolveFullEngineCoopClientPresentationClick(model,Layout(),Radar(),viewport,
-		250,205,click,&loot) && SameClick(click,retained),
-		"visible overlay caption consumes a click instead of generating movement");
-	loot.captionRect = {}; viewport = Viewport();
-	viewport.renderCenterWorldX = viewport.renderCenterWorldY = 0;
-	loot.markers[0].x = 10; loot.markers[0].y = 200;
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model,Layout(),Radar(),viewport,
-		10,200,click,&loot) && click.kind == ClickKind::WorldGrid && click.hasLoot &&
-		click.grid == -1 && click.loot.grid == 1234,
-		"elevated valid marker remains clickable where ground-plane inverse lies outside world");
-}
-
 void TestTerrainClickReturnsAuthorityGrid()
 {
 	const auto model = Model();
 	FullEngineCoopClientPresentationClick click = RetainedClick();
 	CHECK(ResolveFullEngineCoopClientPresentationClick(
-			model, Layout(), Radar(), Viewport(), 320, 180, click) &&
+			model, Layout(), Viewport(), 320, 180, click) &&
 		click.kind == ClickKind::WorldGrid && !click.actor.valid() &&
 		click.grid == 80 * model.dimensions.columns + 80,
 		"a point of the view returns the authority row-major grid");
@@ -108,12 +74,12 @@ void TestTerrainClickKnowsTheGroundAndTheLevelInView()
 	};
 	const FullEngineCoopClientPresentationGround ground{height, &plateau, 1, 50};
 	FullEngineCoopClientPresentationClick click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model, Layout(), Radar(), viewport, 320, 180, click, nullptr,
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, Layout(), viewport, 320, 180, click,
 			&ground) && click.kind == ClickKind::WorldGrid && click.grid == 80 * model.dimensions.columns + 80 &&
 		click.level == 1, "a click on a raised roof returns its tile and the level in view");
 	click = RetainedClick();
 	click.level = 1;
-	CHECK(ResolveFullEngineCoopClientPresentationClick(model, Layout(), Radar(), Viewport(), 320, 180, click) &&
+	CHECK(ResolveFullEngineCoopClientPresentationClick(model, Layout(), Viewport(), 320, 180, click) &&
 		click.level == 0, "without a ground the click is on the ground level");
 }
 
@@ -122,7 +88,7 @@ void TestOutsideCoordinatesPreserveOutput()
 	const auto retained = RetainedClick();
 	auto click = retained;
 	CHECK(!ResolveFullEngineCoopClientPresentationClick(
-			Model(), Layout(), Radar(), Viewport(), 700, 400, click) &&
+			Model(), Layout(), Viewport(), 700, 400, click) &&
 		SameClick(click, retained),
 		"a point outside the view fails without changing output");
 
@@ -131,12 +97,12 @@ void TestOutsideCoordinatesPreserveOutput()
 	outsideWorld.renderCenterWorldY = 0;
 	click = retained;
 	CHECK(!ResolveFullEngineCoopClientPresentationClick(
-			Model(), Layout(), Radar(), outsideWorld, 0, 200, click) &&
+			Model(), Layout(), outsideWorld, 0, 200, click) &&
 		SameClick(click, retained),
 		"a valid viewport point outside authority world bounds is transactional");
 }
 
-void TestMalformedInputsFailBeforeEitherHitPath()
+void TestMalformedInputsAreRejected()
 {
 	const auto retained = RetainedClick();
 	const auto rejected = [&](const FullEngineCoopClientPassiveUiModel& model,
@@ -145,7 +111,7 @@ void TestMalformedInputsFailBeforeEitherHitPath()
 		const char* message) {
 		auto click = retained;
 		CHECK(!ResolveFullEngineCoopClientPresentationClick(
-			model, layout, Radar(), viewport, 10, 10, click) &&
+			model, layout, viewport, 10, 10, click) &&
 			SameClick(click, retained), message);
 	};
 
@@ -166,54 +132,30 @@ void TestMalformedInputsFailBeforeEitherHitPath()
 	malformedViewport.viewportRight = malformedViewport.viewportLeft;
 	rejected(Model(), Layout(), malformedViewport,
 		"an invalid view is rejected");
-
-	auto malformedRadar = Radar();
-	malformedRadar.scaleX = 0.0;
-	auto click = retained;
-	CHECK(!ResolveFullEngineCoopClientPresentationClick(
-			Model(), Layout(), malformedRadar, Viewport(), 10, 10, click) &&
-		SameClick(click, retained),
-		"invalid radar state is rejected");
-	malformedRadar = Radar();
-	malformedRadar.radarLeft += 1;
-	click = retained;
-	CHECK(!ResolveFullEngineCoopClientPresentationClick(
-			Model(), Layout(), malformedRadar, Viewport(), 10, 10, click) &&
-		SameClick(click, retained),
-		"radar transform must match the exact drawn passive layout");
 }
 
-void TestRadarPrecedenceAndExactGrid()
+// HandleCoopClientRadarInput has every click on the radar; where it covers the view a
+// point on it is never the tile underneath.
+void TestTheRadarIsNoTile()
 {
 	auto viewport = Viewport();
 	viewport.viewportRight = 800;
-	FullEngineCoopClientPresentationClick click = RetainedClick();
-	CHECK(ResolveFullEngineCoopClientPresentationClick(
-			Model(), Layout(), Radar(), viewport, 720, 60, click) &&
-		click.kind == ClickKind::RadarGrid && !click.actor.valid() &&
-		click.grid == 80 * 160 + 80,
-		"passive radar wins over overlapping terrain and returns an authority grid");
-
-	const auto layout = Layout();
-	auto radar = Radar();
-	radar.markerOriginX = 100000;
-	radar.markerOriginY = 100000;
-	click = RetainedClick();
-	CHECK(!ResolveFullEngineCoopClientPresentationClick(
-			Model(), layout, radar, viewport, 640, 0, click) &&
-		SameClick(click, RetainedClick()),
-		"an in-radar point outside the authority map is consumed instead of falling through to movement");
+	auto click = RetainedClick();
+	CHECK(!ResolveFullEngineCoopClientPresentationClick(Model(), Layout(), viewport, 720, 60, click) &&
+		!ResolveFullEngineCoopClientPresentationClick(Model(), Layout(), viewport, 640, 0, click) &&
+		SameClick(click, RetainedClick()), "a click on the radar walks nobody");
+	CHECK(ResolveFullEngineCoopClientPresentationClick(Model(), Layout(), viewport, 639, 60, click) &&
+		click.kind == ClickKind::WorldGrid, "a point beside it is the view's");
 }
 }
 
 int main()
 {
 	TestTerrainClickReturnsAuthorityGrid();
-	TestRadarPrecedenceAndExactGrid();
+	TestTheRadarIsNoTile();
 	TestTerrainClickKnowsTheGroundAndTheLevelInView();
 	TestOutsideCoordinatesPreserveOutput();
-	TestMalformedInputsFailBeforeEitherHitPath();
-	TestLootOverlayPreservesSurfacePriorityAndElevatedIdentity();
+	TestMalformedInputsAreRejected();
 	if (Failures != 0)
 	{
 		std::printf("%d full-engine co-op click-resolver test(s) failed\n",

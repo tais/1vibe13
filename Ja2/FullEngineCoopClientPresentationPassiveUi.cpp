@@ -1,7 +1,5 @@
 #include "FullEngineCoopClientPresentationPassiveUi.h"
 
-#include <Multiplayer/CoopTacticalProtocol.h>
-
 #ifndef JA2_PASSIVE_UI_DATA_FREE_TEST
 #include "Font Control.h"
 #include "Font.h"
@@ -14,59 +12,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 
 namespace
 {
-bool ContainsActor(const TacticalEntityId* actors, std::size_t count,
-	TacticalEntityId sought) noexcept
-{
-	for (std::size_t index = 0; index < count; ++index)
-		if (actors[index] == sought) return true;
-	return false;
-}
-
-bool IsDrawnActor(const TacticalActorSnapshot& actor,
-	const TacticalWorldDimensions& dimensions) noexcept
-{
-	return actor.active && actor.inSector && dimensions.contains(actor.grid) &&
-		actor.level >= 0 && actor.level <= 1 && actor.direction < 8 &&
-		(actor.presentation.flags & TacticalActorRenderPosePresent) != 0;
-}
-
-bool ValidAssignmentList(const TacticalWorldSnapshot& snapshot,
-	const TacticalEntityId* assignedActors, std::size_t assignedActorCount,
-	TacticalEntityId selectedActor) noexcept
-{
-	if (assignedActorCount >
-			CoopSession::MaximumCoopTacticalAssignedActors ||
-		(assignedActorCount != 0 && assignedActors == nullptr) ||
-		(selectedActor.valid() &&
-		 !ContainsActor(assignedActors, assignedActorCount, selectedActor)))
-		return false;
-	bool haveTeam = false;
-	std::uint8_t team = 0;
-	for (std::size_t index = 0; index < assignedActorCount; ++index)
-	{
-		if (!assignedActors[index].valid() ||
-			(index != 0 &&
-			 !(assignedActors[index - 1] < assignedActors[index])))
-			return false;
-		const TacticalActorSnapshot* const actor =
-			snapshot.find(assignedActors[index]);
-		if (actor == nullptr ||
-			!IsDrawnActor(*actor, snapshot.dimensions()) ||
-			(haveTeam && actor->team != team))
-			return false;
-		team = actor->team;
-		haveTeam = true;
-	}
-	return true;
-}
-
 #ifndef JA2_PASSIVE_UI_DATA_FREE_TEST
 template <std::size_t Capacity>
 struct PreparedTextRun
@@ -296,10 +246,9 @@ bool RenderDamageNumbers(const PreparedDamageNumbers& prepared,
 
 bool RenderOverlay(const FullEngineCoopClientPassiveUiModel& model,
 	const FullEngineCoopClientPassiveUiLayout& layout,
-	const FullEngineCoopClientPassiveUiProjection& projection,
 	void*) noexcept
 {
-	if (!layout.valid() || !projection.valid() || !model.dimensions.valid())
+	if (!layout.valid() || !model.dimensions.valid())
 		return false;
 	PreparedHoverLabel preparedHover;
 	PreparedDamageNumbers preparedDamage;
@@ -328,17 +277,6 @@ FullEngineCoopClientPassiveUiServices DefaultServices() noexcept
 	return {};
 }
 #endif
-
-void ResetControlFeedback(
-	FullEngineCoopClientPassiveUiModel& model) noexcept
-{
-	// An idle plan (mode None) that keeps only the resulting local selection;
-	// the next update classifies it again against the authority snapshot.
-	model.controlFeedback = {};
-	model.controlFeedback.feedback.selectedActor = model.selectedActor;
-	for (auto& marker : model.markers) marker.targeted = false;
-	for (auto& door : model.doors) door.selected = false;
-}
 }
 
 bool FullEngineCoopClientPassiveUiLayout::valid() const noexcept
@@ -353,101 +291,6 @@ bool FullEngineCoopClientPassiveUiLayout::valid() const noexcept
 			FullEngineCoopClientPassiveUiMinimumPanelHeight;
 }
 
-bool FullEngineCoopClientPassiveUiProjection::valid() const noexcept
-{
-	return radar.valid() && std::isfinite(scaleX) &&
-		std::isfinite(scaleY) && scaleX > 0.0 && scaleY > 0.0 &&
-		viewportWidth > 0 && viewportHeight > 0;
-}
-
-FullEngineCoopClientPassiveUiModelResult
-BuildFullEngineCoopClientPassiveUiModel(
-	const TacticalWorldSnapshot& snapshot,
-	const TacticalEntityId* assignedActors,
-	std::size_t assignedActorCount,
-	TacticalEntityId selectedActor,
-	FullEngineCoopClientPassiveUiModel& output) noexcept
-{
-	using Result = FullEngineCoopClientPassiveUiModelResult;
-	if (snapshot.epoch() == 0 || !snapshot.dimensions().valid() ||
-		!snapshot.sector().loaded ||
-		!IsValidTacticalSectorSnapshot(snapshot.sector()) ||
-		snapshot.actors().size() >
-			CoopSession::MaximumCoopTacticalSnapshotActors ||
-		snapshot.doors().size() >
-			CoopSession::MaximumCoopTacticalSnapshotDoors)
-		return Result::InvalidSnapshot;
-	if (!ValidAssignmentList(snapshot, assignedActors, assignedActorCount,
-		selectedActor))
-		return Result::InvalidAssignments;
-
-	try
-	{
-		FullEngineCoopClientPassiveUiModel candidate;
-		candidate.worldGeneration = snapshot.epoch();
-		candidate.dimensions = snapshot.dimensions();
-		candidate.mapAssetKey = snapshot.sector().mapAssetKey;
-		candidate.selectedActor = selectedActor;
-		candidate.markers.reserve(snapshot.actors().size());
-		candidate.doors.reserve(snapshot.doors().size());
-		for (const TacticalActorSnapshot& actor : snapshot.actors())
-		{
-			if (!IsDrawnActor(actor, candidate.dimensions))
-				continue;
-			if (candidate.markers.size() >=
-				CoopSession::MaximumCoopTacticalSnapshotActors)
-				return Result::TooManyMarkers;
-			const bool assigned = ContainsActor(
-				assignedActors, assignedActorCount, actor.id);
-			FullEngineCoopClientPassiveMarker marker;
-			marker.actor = actor.id;
-			marker.grid = actor.grid;
-			marker.level = actor.level;
-			marker.team = actor.team;
-			marker.hostile = actor.hostileToPlayerTeam;
-			marker.kind = assigned
-				? FullEngineCoopClientPassiveMarkerKind::Assigned
-				: actor.hostileToPlayerTeam
-					? FullEngineCoopClientPassiveMarkerKind::Hostile
-					: FullEngineCoopClientPassiveMarkerKind::Friendly;
-			marker.selected = assigned && actor.id == selectedActor;
-			candidate.markers.push_back(marker);
-		}
-		for (std::size_t index = 0; index < snapshot.doors().size(); ++index)
-		{
-			const TacticalDoorSnapshot& door = snapshot.doors()[index];
-			if (!candidate.dimensions.contains(door.baseGrid) ||
-				door.structureId == 0 ||
-				(index != 0 && snapshot.doors()[index - 1].baseGrid >=
-					door.baseGrid))
-				return Result::InvalidSnapshot;
-			// The map picture shows a crate or a switch itself; a mark is for doors only.
-			if (door.furniture()) continue;
-			candidate.doors.push_back(
-				{door.baseGrid, door.structureId, door.open, false});
-		}
-		if (!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
-				{candidate.worldGeneration, 0, false, {}},
-				candidate.commandFeedback))
-			return Result::InvalidSnapshot;
-		FullEngineCoopClientPresentationControlFeedbackInput controlInput;
-		controlInput.currentWorldGeneration = candidate.worldGeneration;
-		for (std::size_t index = 0; index < assignedActorCount; ++index)
-			controlInput.assignedActors[index] = assignedActors[index];
-		controlInput.assignedActorCount = assignedActorCount;
-		controlInput.selectedActor = selectedActor;
-		if (!BuildFullEngineCoopClientPresentationControlFeedbackPlan(
-				snapshot, controlInput, candidate.controlFeedback))
-			return Result::InvalidSnapshot;
-		output = std::move(candidate);
-		return Result::Success;
-	}
-	catch (...)
-	{
-		return Result::AllocationFailure;
-	}
-}
-
 const char* FullEngineCoopClientPassiveUiResultName(
 	FullEngineCoopClientPassiveUiResult result) noexcept
 {
@@ -456,8 +299,8 @@ const char* FullEngineCoopClientPassiveUiResultName(
 		case FullEngineCoopClientPassiveUiResult::Success: return "success";
 		case FullEngineCoopClientPassiveUiResult::InvalidInput:
 			return "invalid passive UI input";
-		case FullEngineCoopClientPassiveUiResult::ModelFailure:
-			return "passive UI model failure";
+		case FullEngineCoopClientPassiveUiResult::InvalidSnapshot:
+			return "passive UI without a sector";
 	}
 	return "unknown passive UI result";
 }
@@ -493,98 +336,22 @@ FullEngineCoopClientPresentationPassiveUi(
 FullEngineCoopClientPassiveUiResult
 FullEngineCoopClientPresentationPassiveUi::synchronize(
 	const TacticalWorldSnapshot& snapshot,
-	const TacticalEntityId* assignedActors,
-	std::size_t assignedActorCount,
-	TacticalEntityId selectedActor,
 	const FullEngineCoopClientPassiveUiLayout& layout) noexcept
 {
 	using Result = FullEngineCoopClientPassiveUiResult;
 	if (services_.renderOverlay == nullptr || !layout.valid()) return Result::InvalidInput;
-	FullEngineCoopClientPassiveUiModel candidate;
-	if (BuildFullEngineCoopClientPassiveUiModel(snapshot, assignedActors,
-		assignedActorCount, selectedActor, candidate) !=
-		FullEngineCoopClientPassiveUiModelResult::Success)
-		return Result::ModelFailure;
-
-	model_ = std::move(candidate);
+	if (snapshot.epoch() == 0 || !snapshot.dimensions().valid() || !snapshot.sector().loaded ||
+		!IsValidTacticalSectorSnapshot(snapshot.sector()))
+		return Result::InvalidSnapshot;
+	// Label and numbers come at the render boundary; those of the revision before are not
+	// about this one.
+	model_ = {};
+	model_.worldGeneration = snapshot.epoch();
+	model_.dimensions = snapshot.dimensions();
 	layout_ = layout;
 	ready_ = true;
 	renderResult_ = FullEngineCoopClientPassiveUiRenderResult::NotReady;
 	return Result::Success;
-}
-
-void FullEngineCoopClientPresentationPassiveUi::updateSelected(
-	TacticalEntityId selectedActor) noexcept
-{
-	if (!ready_) return;
-	bool found = false;
-	for (auto& marker : model_.markers)
-	{
-		marker.selected = selectedActor.valid() && marker.kind ==
-			FullEngineCoopClientPassiveMarkerKind::Assigned &&
-			marker.actor == selectedActor;
-		found = found || marker.selected;
-	}
-	model_.selectedActor = found ? selectedActor : TacticalEntityId{};
-	ResetControlFeedback(model_);
-}
-
-bool FullEngineCoopClientPresentationPassiveUi::updateAssignments(
-	const TacticalEntityId* assignedActors, std::size_t assignedActorCount,
-	TacticalEntityId selectedActor) noexcept
-{
-	if (!ready_ ||
-		assignedActorCount >
-			CoopSession::MaximumCoopTacticalAssignedActors ||
-		(assignedActorCount != 0 && assignedActors == nullptr) ||
-		(selectedActor.valid() &&
-		 !ContainsActor(assignedActors, assignedActorCount, selectedActor)))
-		return false;
-	std::uint8_t team = 0;
-	bool haveTeam = false;
-	for (std::size_t index = 0; index < assignedActorCount; ++index)
-	{
-		if (!assignedActors[index].valid() ||
-			(index != 0 &&
-			 !(assignedActors[index - 1] < assignedActors[index])))
-			return false;
-		const auto marker = std::find_if(model_.markers.begin(), model_.markers.end(),
-			[&](const FullEngineCoopClientPassiveMarker& drawn) {
-				return drawn.actor == assignedActors[index]; });
-		if (marker == model_.markers.end() ||
-			(haveTeam && marker->team != team))
-			return false;
-		team = marker->team;
-		haveTeam = true;
-	}
-	for (auto& marker : model_.markers)
-	{
-		const bool assigned = ContainsActor(
-			assignedActors, assignedActorCount, marker.actor);
-		marker.kind = assigned
-			? FullEngineCoopClientPassiveMarkerKind::Assigned
-			: marker.hostile
-				? FullEngineCoopClientPassiveMarkerKind::Hostile
-				: FullEngineCoopClientPassiveMarkerKind::Friendly;
-		marker.selected = assigned && marker.actor == selectedActor;
-	}
-	model_.selectedActor = selectedActor;
-	ResetControlFeedback(model_);
-	return true;
-}
-
-bool FullEngineCoopClientPresentationPassiveUi::updateCommandFeedback(
-	const FullEngineCoopClientPresentationCommandFeedbackInput& input)
-	noexcept
-{
-	if (!ready_ || input.currentWorldGeneration != model_.worldGeneration)
-		return false;
-	FullEngineCoopClientPresentationCommandFeedbackTextPlan candidate;
-	if (!BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(
-			input, candidate))
-		return false;
-	model_.commandFeedback = candidate;
-	return true;
 }
 
 bool FullEngineCoopClientPresentationPassiveUi::updatePanel(
@@ -607,85 +374,12 @@ void FullEngineCoopClientPresentationPassiveUi::updateDamage(
 	model_.damage = damage;
 }
 
-bool FullEngineCoopClientPresentationPassiveUi::updateControlFeedback(
-	const TacticalWorldSnapshot& snapshot,
-	const FullEngineCoopClientPresentationControlFeedbackInput& input)
-	noexcept
-{
-	if (!ready_ || snapshot.epoch() != model_.worldGeneration ||
-		snapshot.dimensions().columns != model_.dimensions.columns ||
-		snapshot.dimensions().rows != model_.dimensions.rows ||
-		input.currentWorldGeneration != model_.worldGeneration ||
-		input.selectedActor != model_.selectedActor)
-		return false;
-	FullEngineCoopClientPresentationControlFeedbackPlan candidate;
-	if (!BuildFullEngineCoopClientPresentationControlFeedbackPlan(
-			snapshot, input, candidate))
-		return false;
-
-	std::size_t targetIndex = model_.markers.size();
-	std::size_t doorIndex = model_.doors.size();
-	// A gun aimed at a tile, or with nothing picked yet, marks no actor.
-	if (candidate.feedback.mode ==
-			FullEngineCoopClientPresentationControlMode::Attack &&
-		candidate.feedback.attackTarget.valid())
-	{
-		for (std::size_t index = 0; index < model_.markers.size(); ++index)
-		{
-			const auto& marker = model_.markers[index];
-			if (marker.actor != candidate.feedback.attackTarget) continue;
-			if (!marker.hostile ||
-				marker.grid != candidate.feedback.attackTargetGrid ||
-				marker.level != candidate.feedback.attackTargetLevel)
-				return false;
-			targetIndex = index;
-			break;
-		}
-		if (targetIndex == model_.markers.size()) return false;
-	}
-	if (candidate.feedback.mode ==
-		FullEngineCoopClientPresentationControlMode::Door)
-	{
-		for (std::size_t index = 0; index < model_.doors.size(); ++index)
-		{
-			const auto& door = model_.doors[index];
-			if (door.baseGrid == candidate.feedback.doorBaseGrid &&
-				door.structureId == candidate.feedback.doorStructureId &&
-				door.open == candidate.feedback.doorOpen)
-			{
-				doorIndex = index;
-				break;
-			}
-		}
-		if (doorIndex == model_.doors.size())
-		{
-			// A locked crate has the same menu and no mark on the radar.
-			const TacticalDoorSnapshot* const chosen = snapshot.findDoor(candidate.feedback.doorBaseGrid);
-			if (chosen == nullptr || !chosen->container) return false;
-		}
-	}
-
-	for (std::size_t index = 0; index < model_.markers.size(); ++index)
-		model_.markers[index].targeted = index == targetIndex;
-	for (std::size_t index = 0; index < model_.doors.size(); ++index)
-		model_.doors[index].selected = index == doorIndex;
-	model_.controlFeedback = candidate;
-	return true;
-}
-
 FullEngineCoopClientPassiveUiRenderResult
-FullEngineCoopClientPresentationPassiveUi::render(
-	const FullEngineCoopClientPassiveUiProjection& projection) noexcept
+FullEngineCoopClientPresentationPassiveUi::render() noexcept
 {
 	using Result = FullEngineCoopClientPassiveUiRenderResult;
-	if (!ready_ || !projection.valid() ||
-		projection.radar.left != layout_.radar.left ||
-		projection.radar.top != layout_.radar.top ||
-		projection.radar.right != layout_.radar.right ||
-		projection.radar.bottom != layout_.radar.bottom)
-		return renderResult_ = Result::NotReady;
-	if (!services_.renderOverlay(model_, layout_, projection,
-			services_.context))
+	if (!ready_) return renderResult_ = Result::NotReady;
+	if (!services_.renderOverlay(model_, layout_, services_.context))
 		return renderResult_ = Result::OverlayFailure;
 	return renderResult_ = Result::Success;
 }

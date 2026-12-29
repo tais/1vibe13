@@ -1,8 +1,6 @@
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientItemLists.h>
-#include <Ja2/FullEngineCoopClientCommandTranslator.h>
 #include <Ja2/FullEngineCoopClientOrderRefusal.h>
-#include <Ja2/FullEngineCoopClientPresentationControlFeedback.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
@@ -133,23 +131,6 @@ void TestSelectionUsesOnlyAssignedPresentActors()
 	CHECK(controller.selectNext(view) &&
 		controller.selectedActor() == (TacticalEntityId{1, 1}),
 		"selection skips an assigned actor absent from the replica");
-	CHECK(controller.selectPrevious(view) &&
-		controller.selectedActor() == (TacticalEntityId{2, 1}),
-		"previous selection wraps over absent assignments");
-}
-
-// What the tactical panel is drawn from while `controller` is held: the
-// player's mercs and the selected one, with no targeting mode.
-bool PanelAccepts(const TacticalWorldSnapshot& snapshot, const FullEngineCoopClientController& controller)
-{
-	FullEngineCoopClientPresentationControlFeedbackInput input;
-	input.currentWorldGeneration = snapshot.epoch();
-	input.assignedActors[0] = TacticalEntityId{1, 1};
-	input.assignedActors[1] = TacticalEntityId{2, 1};
-	input.assignedActorCount = 2;
-	input.selectedActor = controller.selectedActor();
-	FullEngineCoopClientPresentationControlFeedbackPlan plan;
-	return BuildFullEngineCoopClientPresentationControlFeedbackPlan(snapshot, input, plan);
 }
 
 void TestStandingDecisionClosesModesAndKeepsTheMerc()
@@ -161,24 +142,21 @@ void TestStandingDecisionClosesModesAndKeepsTheMerc()
 	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.selectNext(view) && controller.beginDestinationEntry(view) && controller.enteringDestination(),
-		"a destination is being typed for the second merc");
+	CHECK(controller.selectNext(view) &&
+		controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.targetingAttack(), "the second merc aims");
 	controller.hold(view);
-	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) && !controller.enteringDestination() &&
-		!controller.targetingAttack() && !controller.selectingDoor() && !controller.selectingFirstAid() &&
-		!controller.inventoryOpen(), "a standing decision ends the typing and keeps the second merc");
-	CHECK(PanelAccepts(snapshot, controller), "the panel under the decision's box can be drawn");
+	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}) &&
+		!controller.targetingAttack() && !controller.selectingDoor() &&
+		controller.actionCursor() == FullEngineCoopClientController::ActionCursor::None &&
+		!controller.inventoryOpen(), "a standing decision ends the aiming and keeps the second merc");
 	controller.hold(view);
 	CHECK(controller.selectedActor() == (TacticalEntityId{2, 1}), "every later frame of the decision keeps the merc");
-	// An empty view is for a screen with no tactical view. With one, it left
-	// the panel undrawable: the view was rebuilt without end and the surrender
-	// box never came.
-	controller.synchronize(FullEngineCoopClientControllerView{});
-	CHECK(!PanelAccepts(snapshot, controller), "the panel refuses a frame with nobody selected");
+	// An empty view is for a screen with no tactical view.
 	controller.hold(FullEngineCoopClientControllerView{});
 	CHECK(!controller.selectedActor().valid(), "without a tactical view a decision selects nobody");
 	controller.hold(view);
-	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}) && PanelAccepts(snapshot, controller),
+	CHECK(controller.selectedActor() == (TacticalEntityId{1, 1}),
 		"a decision that meets a new view selects the player's first merc");
 }
 
@@ -193,42 +171,25 @@ void TestExactActorSelectionValidatesIdentityAndModalState()
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
 
-	CHECK(controller.beginDestinationEntry(view) &&
-		controller.appendDestinationDigit(4),
-		"exact-selection fixture enters destination mode");
-	controller.toggleReverse();
-	CHECK(controller.selectActor(view, TacticalEntityId{1, 1}) &&
-		controller.enteringDestination() && controller.reverse() &&
-		std::string(controller.destinationText()) == "4",
-		"reselecting the exact actor retains its local modal state");
-	CHECK(controller.selectActor(view, TacticalEntityId{2, 1}) &&
-		controller.selectedActor() == (TacticalEntityId{2, 1}) &&
-		!controller.enteringDestination(),
-		"changing to an exact assigned actor cancels destination state");
-
-	CHECK(controller.beginDestinationEntry(view) &&
-		controller.appendDestinationDigit(7),
-		"invalid exact-selection fixture re-enters destination mode");
+	const auto fire = FullEngineCoopClientController::ActionCursor::Fire;
+	CHECK(controller.beginActionCursor(view, fire) && controller.lockAttackTarget(view, TacticalEntityId{4, 1}),
+		"the first merc aims at somebody");
 	CHECK(!controller.selectActor(view, TacticalEntityId{4, 1}) &&
 		!controller.selectActor(view, TacticalEntityId{1, 2}) &&
 		!controller.selectActor(view, TacticalEntityId{}) &&
-		controller.selectedActor() == (TacticalEntityId{2, 1}) &&
-		controller.enteringDestination() &&
-		std::string(controller.destinationText()) == "7",
-		"unassigned, stale, and invalid identities fail without changing selection or modal state");
-	controller.cancelDestinationEntry();
+		controller.selectedActor() == (TacticalEntityId{1, 1}) &&
+		controller.attackTarget() == (TacticalEntityId{4, 1}),
+		"unassigned, stale, and invalid identities change neither the selection nor the aim");
 
 	CHECK(controller.selectActor(view, TacticalEntityId{1, 1}) &&
-		controller.beginAttackTargeting(view) &&
-		controller.selectActor(view, TacticalEntityId{1, 1}) &&
-		controller.targetingAttack(),
+		controller.attackTarget() == (TacticalEntityId{4, 1}),
 		"reselecting an actor retains attack targeting");
 	CHECK(controller.selectActor(view, TacticalEntityId{2, 1}) &&
 		!controller.targetingAttack(),
 		"changing actor cancels attack targeting");
 
 	CHECK(controller.selectActor(view, TacticalEntityId{1, 1}) &&
-		controller.beginDoorSelection(view) &&
+		controller.openDoorMenu(view, 1000) &&
 		controller.selectActor(view, TacticalEntityId{1, 1}) &&
 		controller.selectingDoor(),
 		"reselecting an actor retains exact door selection");
@@ -242,37 +203,6 @@ void TestExactActorSelectionValidatesIdentityAndModalState()
 		controller.selectedActor() == (TacticalEntityId{1, 1}) &&
 		!controller.actionsEnabled(locked),
 		"presentation selection remains available while authoritative actions are locked");
-}
-
-void TestNumericMoveEntryProducesOneTypedRequest()
-{
-	const TacticalWorldSnapshot snapshot = Snapshot();
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
-		TacticalEntityId{3, 1}};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-	CHECK(controller.beginDestinationEntry(view),
-		"ready controller begins explicit destination entry");
-	CHECK(controller.appendDestinationDigit(1) &&
-		controller.appendDestinationDigit(2) &&
-		controller.appendDestinationDigit(3) &&
-		controller.appendDestinationDigit(4),
-		"destination accepts bounded decimal digits");
-	controller.toggleReverse();
-	const FullEngineCoopClientIntentRequest request =
-		controller.submitMove(view, 5);
-	const auto* move = std::get_if<CoopSession::MoveTacticalIntent>(
-		&request.payload);
-	CHECK(request && request.actor == (TacticalEntityId{1, 1}) &&
-		move != nullptr && move->destinationGrid == 1234 &&
-		move->movementMode == 5 && move->reverse,
-		"move entry emits actor-owned typed payload without local mutation");
-	CHECK(!controller.enteringDestination(),
-		"successful submission closes destination entry");
-	CHECK(snapshot.find(TacticalEntityId{1, 1})->grid == 1001,
-		"intent construction never speculates into the replica");
 }
 
 void TestDirectGridMoveIsBoundedPureAndAuthorityGated()
@@ -294,14 +224,14 @@ void TestDirectGridMoveIsBoundedPureAndAuthorityGated()
 		forwardMove != nullptr && forwardMove->destinationGrid == 0 &&
 		forwardMove->movementMode == 65535 && !forwardMove->reverse,
 		"direct movement accepts the first authority grid and preserves the full movement mode");
-	const FullEngineCoopClientIntentRequest reverse =
-		readOnlyController.moveToGrid(view, 25599, 5, true);
-	const auto* const reverseMove =
-		std::get_if<CoopSession::MoveTacticalIntent>(&reverse.payload);
-	CHECK(reverse && reverse.actor == (TacticalEntityId{1, 1}) &&
-		reverseMove != nullptr && reverseMove->destinationGrid == 25599 &&
-		reverseMove->movementMode == 5 && reverseMove->reverse,
-		"direct movement accepts the inclusive last grid and explicit reverse flag");
+	const FullEngineCoopClientIntentRequest last =
+		readOnlyController.moveToGrid(view, 25599, 5);
+	const auto* const lastMove =
+		std::get_if<CoopSession::MoveTacticalIntent>(&last.payload);
+	CHECK(last && last.actor == (TacticalEntityId{1, 1}) &&
+		lastMove != nullptr && lastMove->destinationGrid == 25599 &&
+		lastMove->movementMode == 5 && !lastMove->reverse,
+		"direct movement accepts the inclusive last grid");
 	CHECK(!readOnlyController.moveToGrid(view, -1, 0) &&
 		!readOnlyController.moveToGrid(view, 25600, 0),
 		"direct movement rejects both sides of the authority dimension bounds");
@@ -365,142 +295,9 @@ void TestDirectGridMoveIsBoundedPureAndAuthorityGated()
 	noActionPointController.synchronize(realTimeView);
 	CHECK(noActionPointController.moveToGrid(realTimeView, 13, 0),
 		"real-time direct movement does not add a turn-based action-point gate");
-
-	CHECK(controller.beginDestinationEntry(view) &&
-		controller.appendDestinationDigit(3) &&
-		controller.appendDestinationDigit(0) &&
-		controller.appendDestinationDigit(0) &&
-		controller.appendDestinationDigit(0) &&
-		controller.appendDestinationDigit(0) &&
-		!controller.submitMove(view, 0) && controller.enteringDestination(),
-		"numeric submission reuses direct dimension validation and retains invalid input for correction");
 }
 
-void TestRelativeMoveProducesEveryAdjacentPayload()
-{
-	const TacticalWorldSnapshot snapshot = RelativeMoveSnapshot(
-		Actor(1, 12, TacticalStance::Crouched));
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{8, 1},
-		TacticalEntityId{9, 1}};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-
-	struct AdjacentCase
-	{
-		int deltaRow;
-		int deltaColumn;
-		std::int32_t destination;
-		const char* message;
-	};
-	const std::array<AdjacentCase, 8> cases{{
-		{-1, -1, 6, "up-arrow delta maps to the isometric upper tile"},
-		{1, 1, 18, "down-arrow delta maps to the isometric lower tile"},
-		{1, -1, 16, "left-arrow delta maps to the isometric left tile"},
-		{-1, 1, 8, "right-arrow delta maps to the isometric right tile"},
-		{-1, 0, 7, "north cardinal delta remains adjacent"},
-		{1, 0, 17, "south cardinal delta remains adjacent"},
-		{0, -1, 11, "west cardinal delta remains adjacent"},
-		{0, 1, 13, "east cardinal delta remains adjacent"}}};
-	for (const AdjacentCase& adjacent : cases)
-	{
-		const FullEngineCoopClientIntentRequest request =
-			controller.submitRelativeMove(view, adjacent.deltaRow,
-				adjacent.deltaColumn, 5);
-		const auto* const move =
-			std::get_if<CoopSession::MoveTacticalIntent>(&request.payload);
-		CHECK(request && request.actor == (TacticalEntityId{1, 1}) &&
-			move != nullptr && move->destinationGrid == adjacent.destination &&
-			move->movementMode == 5 && !move->reverse, adjacent.message);
-	}
-	CHECK(snapshot.find(TacticalEntityId{1, 1})->grid == 12,
-		"relative move requests never predict movement into the replica");
-}
-
-void TestRelativeMoveUsesRectangularColumnStride()
-{
-	const TacticalWorldSnapshot snapshot = RelativeMoveSnapshot(
-		Actor(1, 10), TacticalWorldDimensions{7, 3});
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{8, 1},
-		TacticalEntityId{9, 1}};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-
-	struct DirectionCase
-	{
-		int deltaRow;
-		int deltaColumn;
-		std::int32_t destination;
-	};
-	const std::array<DirectionCase, 8> cases{{
-		{-1, -1, 2}, {-1, 0, 3}, {-1, 1, 4}, {0, 1, 11},
-		{1, 1, 18}, {1, 0, 17}, {1, -1, 16}, {0, -1, 9}}};
-	for (const DirectionCase& direction : cases)
-	{
-		const FullEngineCoopClientIntentRequest request =
-			controller.submitRelativeMove(view, direction.deltaRow,
-				direction.deltaColumn, 0);
-		const auto* const move =
-			std::get_if<CoopSession::MoveTacticalIntent>(&request.payload);
-		CHECK(request && move != nullptr &&
-			move->destinationGrid == direction.destination,
-			"rectangular relative movement uses columns as its row-major stride");
-	}
-
-	const TacticalWorldSnapshot topEdge = RelativeMoveSnapshot(
-		Actor(1, 3), TacticalWorldDimensions{7, 3});
-	const FullEngineCoopClientControllerView topView = View(topEdge, assigned);
-	controller.synchronize(topView);
-	CHECK(!controller.submitRelativeMove(topView, -1, 0, 0),
-		"rectangular relative movement validates the destination edge");
-	const TacticalWorldSnapshot invalidSource = RelativeMoveSnapshot(
-		Actor(1, 21), TacticalWorldDimensions{7, 3});
-	const FullEngineCoopClientControllerView invalidView =
-		View(invalidSource, assigned);
-	controller.synchronize(invalidView);
-	CHECK(!controller.submitRelativeMove(invalidView, 0, -1, 0),
-		"rectangular relative movement validates the source grid");
-}
-
-void TestRelativeMoveRejectsEdgesAndRowWrapping()
-{
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{8, 1},
-		TacticalEntityId{9, 1}};
-	struct EdgeCase
-	{
-		std::int32_t grid;
-		int deltaRow;
-		int deltaColumn;
-		const char* message;
-	};
-	const std::array<EdgeCase, 10> cases{{
-		{2, -1, 0, "top edge rejects an upward cardinal step"},
-		{22, 1, 0, "bottom edge rejects a downward cardinal step"},
-		{10, 0, -1, "left edge rejects a horizontal row wrap"},
-		{14, 0, 1, "right edge rejects a horizontal row wrap"},
-		{0, -1, -1, "top-left corner rejects its outward diagonal"},
-		{4, -1, 1, "top-right corner rejects its outward diagonal"},
-		{20, 1, -1, "bottom-left corner rejects its outward diagonal"},
-		{24, 1, 1, "bottom-right corner rejects its outward diagonal"},
-		{5, 0, -1, "row-start movement cannot wrap to the previous row"},
-		{9, 0, 1, "row-end movement cannot wrap to the next row"}}};
-	for (const EdgeCase& edge : cases)
-	{
-		const TacticalWorldSnapshot snapshot =
-			RelativeMoveSnapshot(Actor(1, edge.grid));
-		const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-		FullEngineCoopClientController controller;
-		controller.synchronize(view);
-		CHECK(!controller.submitRelativeMove(
-			view, edge.deltaRow, edge.deltaColumn, 0), edge.message);
-	}
-}
-
-void TestRelativeMoveFailsClosedForInvalidState()
+void TestMoveFailsClosedForInvalidState()
 {
 	const std::array<TacticalEntityId, 3> assigned{
 		TacticalEntityId{1, 1}, TacticalEntityId{8, 1},
@@ -510,37 +307,31 @@ void TestRelativeMoveFailsClosedForInvalidState()
 	const FullEngineCoopClientControllerView ready = View(snapshot, assigned);
 	FullEngineCoopClientController controller;
 	controller.synchronize(ready);
-	CHECK(!controller.submitRelativeMove(ready, 0, 0, 0) &&
-		!controller.submitRelativeMove(ready, -2, 0, 0) &&
-		!controller.submitRelativeMove(ready, 2, 0, 0) &&
-		!controller.submitRelativeMove(ready, 0, -2, 0) &&
-		!controller.submitRelativeMove(ready, 0, 2, 0),
-		"zero and out-of-range relative deltas are rejected");
+	CHECK(controller.moveToGrid(ready, 6, 0), "a merc who can walk");
 
 	const FullEngineCoopClientControllerView outstanding =
 		View(snapshot, assigned, 44);
-	CHECK(!controller.submitRelativeMove(outstanding, -1, -1, 0),
-		"outstanding command lock rejects relative movement");
+	CHECK(!controller.moveToGrid(outstanding, 6, 0),
+		"outstanding command lock rejects movement");
 
 	const TacticalWorldSnapshot enemyTurn =
 		RelativeMoveSnapshot(Actor(1, 12), {5, 5}, 1);
 	const FullEngineCoopClientControllerView observing =
 		View(enemyTurn, assigned);
 	controller.synchronize(observing);
-	CHECK(!controller.submitRelativeMove(observing, -1, -1, 0),
-		"another team's active turn rejects relative movement");
+	CHECK(!controller.moveToGrid(observing, 6, 0),
+		"another team's active turn rejects movement");
 
 	TacticalWorldSnapshot invalidDimensions;
 	const FullEngineCoopClientControllerView invalidView =
 		View(invalidDimensions, assigned);
 	controller.synchronize(invalidView);
-	CHECK(!controller.submitRelativeMove(invalidView, -1, -1, 0),
-		"a default snapshot with zero dimensions rejects relative movement");
+	CHECK(!controller.moveToGrid(invalidView, 6, 0),
+		"a default snapshot with zero dimensions rejects movement");
 
 	struct ActorStateCase
 	{
 		TacticalActorSnapshot actor;
-		bool unavailable;
 		const char* message;
 	};
 	TacticalActorSnapshot dead = Actor(1, 12);
@@ -549,14 +340,10 @@ void TestRelativeMoveFailsClosedForInvalidState()
 	inactive.active = false;
 	TacticalActorSnapshot absent = Actor(1, 12);
 	absent.inSector = false;
-	const std::array<ActorStateCase, 5> actorStates{{
-		{Actor(1, -1), false,
-			"negative current grid rejects relative movement"},
-		{Actor(1, 25), false,
-			"current grid outside dimensions rejects relative movement"},
-		{dead, true, "dead selected actor rejects every action"},
-		{inactive, true, "inactive selected actor rejects every action"},
-		{absent, true, "out-of-sector selected actor rejects every action"}}};
+	const std::array<ActorStateCase, 3> actorStates{{
+		{dead, "dead selected actor rejects every action"},
+		{inactive, "inactive selected actor rejects every action"},
+		{absent, "out-of-sector selected actor rejects every action"}}};
 	for (const ActorStateCase& actorState : actorStates)
 	{
 		const TacticalWorldSnapshot stateSnapshot =
@@ -564,11 +351,8 @@ void TestRelativeMoveFailsClosedForInvalidState()
 		const FullEngineCoopClientControllerView stateView =
 			View(stateSnapshot, assigned);
 		controller.synchronize(stateView);
-		CHECK((!actorState.unavailable ||
-			(!controller.actionsEnabled(stateView) &&
-			 !controller.stop(stateView))) &&
-			!controller.submitRelativeMove(stateView, -1, -1, 0),
-			actorState.message);
+		CHECK(!controller.actionsEnabled(stateView) && !controller.stop(stateView) &&
+			!controller.moveToGrid(stateView, 6, 0), actorState.message);
 	}
 }
 
@@ -592,21 +376,15 @@ void TestTurnBasedMovementRequiresPositiveActionPoints()
 			CoopSession::TacticalIntentStance::Crouched) &&
 		controller.reload(turnBased) && controller.endTurn(turnBased),
 		"zero AP leaves non-movement turn controls available");
-	CHECK(!controller.submitRelativeMove(turnBased, -1, -1, 0),
-		"zero AP rejects an arrow movement intent in turn-based combat");
-	CHECK(controller.beginDestinationEntry(turnBased) &&
-		controller.appendDestinationDigit(1) &&
-		controller.appendDestinationDigit(3) &&
-		!controller.submitMove(turnBased, 0),
-		"zero AP rejects an explicit-grid movement intent in turn-based combat");
-	controller.cancelDestinationEntry();
+	CHECK(!controller.moveToGrid(turnBased, 13, 0),
+		"zero AP rejects a move in turn-based combat");
 
 	const TacticalWorldSnapshot realTime = RelativeMoveSnapshot(
 		actor, TacticalWorldDimensions{5, 5}, 0, true, false, false);
 	const FullEngineCoopClientControllerView realTimeView =
 		View(realTime, assigned);
 	controller.synchronize(realTimeView);
-	CHECK(controller.submitRelativeMove(realTimeView, -1, -1, 0),
+	CHECK(controller.moveToGrid(realTimeView, 6, 0),
 		"real-time movement does not inherit the turn-based AP guard");
 }
 
@@ -619,22 +397,13 @@ void TestInvalidAndOutstandingInputsFailClosed()
 	FullEngineCoopClientController controller;
 	const FullEngineCoopClientControllerView ready = View(snapshot, assigned);
 	controller.synchronize(ready);
-	CHECK(controller.beginDestinationEntry(ready),
-		"overflow fixture enters move mode");
-	for (char digit : std::string("2147483648"))
-		CHECK(controller.appendDestinationDigit(
-			static_cast<unsigned>(digit - '0')),
-			"ten digit destination remains bounded");
-	CHECK(!controller.submitMove(ready, 0),
-		"destination above signed grid range is rejected");
-
 	const FullEngineCoopClientControllerView outstanding =
 		View(snapshot, assigned, 44);
 	controller.synchronize(outstanding);
 	CHECK(!controller.actionsEnabled(outstanding) &&
 		!controller.stop(outstanding) &&
 		!controller.reload(outstanding) &&
-		!controller.beginDestinationEntry(outstanding),
+		!controller.beginActionCursor(outstanding, FullEngineCoopClientController::ActionCursor::Fire),
 		"one outstanding command disables every action");
 
 	const TacticalWorldSnapshot unloaded = Snapshot(false);
@@ -665,14 +434,14 @@ void TestResynchronizationRetainsSelectionAndFreezesActions()
 		View(snapshot, assigned, 0, true);
 	FullEngineCoopClientController controller;
 	controller.synchronize(ready);
-	CHECK(controller.beginDestinationEntry(ready),
-		"resynchronization fixture enters a local modal");
+	CHECK(controller.beginActionCursor(ready, FullEngineCoopClientController::ActionCursor::Fire),
+		"the merc aims when the connection starts anew");
 	controller.synchronize(resynchronizing);
 	CHECK(controller.ready(resynchronizing) &&
 		controller.selectedActor() == (TacticalEntityId{1, 1}),
 		"resynchronization keeps the last committed replica selection visible");
 	CHECK(!controller.actionsEnabled(resynchronizing) &&
-		!controller.enteringDestination() &&
+		!controller.targetingAttack() &&
 		!controller.stop(resynchronizing) &&
 		!controller.endTurn(resynchronizing),
 		"resynchronization cancels local modals and freezes every action");
@@ -682,8 +451,9 @@ void TestResynchronizationRetainsSelectionAndFreezesActions()
 		"a replacement committed baseline restores tactical controls");
 }
 
-void TestDestinationAndAttackModesAreWorldEpochBound()
+void TestModesAreWorldEpochBound()
 {
+	using Cursor = FullEngineCoopClientController::ActionCursor;
 	const std::array<TacticalEntityId, 3> assigned{
 		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
 		TacticalEntityId{3, 1}};
@@ -697,46 +467,27 @@ void TestDestinationAndAttackModesAreWorldEpochBound()
 		epochQuery.activeModalWorldMatches(11) &&
 		epochQuery.activeModalWorldMatches(12),
 		"the modal epoch query rejects zero and accepts any nonzero world while idle");
-	CHECK(epochQuery.beginDestinationEntry(first) &&
-		epochQuery.activeModalWorldMatches(11) &&
-		!epochQuery.activeModalWorldMatches(12),
-		"the modal epoch query exposes destination ownership without mutation");
-	epochQuery.cancelDestinationEntry();
-	CHECK(epochQuery.beginAttackTargeting(first) &&
-		epochQuery.activeModalWorldMatches(11) &&
-		!epochQuery.activeModalWorldMatches(12),
-		"the modal epoch query exposes attack ownership without mutation");
-	epochQuery.cancelAttackTargeting();
+	for (const Cursor cursor : {Cursor::Fire, Cursor::Throw, Cursor::Aid, Cursor::Use})
+	{
+		CHECK(epochQuery.beginActionCursor(first, cursor) &&
+			epochQuery.activeModalWorldMatches(11) &&
+			!epochQuery.activeModalWorldMatches(12),
+			"stock's action cursor belongs to the world it came up in");
+		epochQuery.cancelActionCursor();
+	}
 	const TacticalWorldSnapshot doorWorld = Snapshot(true, 0,
 		{TacticalDoorSnapshot{1000, 41, false}}, 11);
 	const FullEngineCoopClientControllerView doorView =
 		View(doorWorld, assigned);
 	epochQuery.synchronize(doorView);
-	CHECK(epochQuery.beginDoorSelection(doorView) &&
+	CHECK(epochQuery.openDoorMenu(doorView, 1000) &&
 		epochQuery.activeModalWorldMatches(11) &&
 		!epochQuery.activeModalWorldMatches(12),
-		"the modal epoch query covers the existing door modal as well");
-
-	FullEngineCoopClientController synchronizedDestination;
-	synchronizedDestination.synchronize(first);
-	CHECK(synchronizedDestination.beginDestinationEntry(first) &&
-		synchronizedDestination.appendDestinationDigit(4),
-		"destination epoch fixture enters numeric mode in the first world");
-	synchronizedDestination.synchronize(next);
-	CHECK(!synchronizedDestination.enteringDestination(),
-		"a synchronized world-generation change cancels destination mode");
-
-	FullEngineCoopClientController directDestination;
-	directDestination.synchronize(first);
-	CHECK(directDestination.beginDestinationEntry(first) &&
-		directDestination.appendDestinationDigit(4) &&
-		!directDestination.submitMove(next, 0) &&
-		directDestination.enteringDestination(),
-		"direct destination submission against another world fails transactionally");
+		"and so does the door menu");
 
 	FullEngineCoopClientController synchronizedAttack;
 	synchronizedAttack.synchronize(first);
-	CHECK(synchronizedAttack.beginAttackTargeting(first),
+	CHECK(synchronizedAttack.beginActionCursor(first, Cursor::Fire),
 		"attack epoch fixture enters targeting in the first world");
 	synchronizedAttack.synchronize(next);
 	CHECK(!synchronizedAttack.targetingAttack(),
@@ -744,13 +495,12 @@ void TestDestinationAndAttackModesAreWorldEpochBound()
 
 	FullEngineCoopClientController directAttack;
 	directAttack.synchronize(first);
-	CHECK(directAttack.beginAttackTargeting(first) &&
-		directAttack.adjustAttackAim(2),
+	const TacticalEntityId retainedTarget{3, 1};
+	CHECK(directAttack.beginActionCursor(first, Cursor::Fire) && directAttack.lockAttackTarget(first, retainedTarget),
 		"direct stale-world attack fixture retains meaningful target state");
-	const TacticalEntityId retainedTarget = directAttack.attackTarget();
-	CHECK(!directAttack.selectNextTarget(next) &&
-		directAttack.attackTarget() == retainedTarget &&
-		!directAttack.selectAttackTarget(next, TacticalEntityId{4, 1}) &&
+	directAttack.startAttackAim(3);
+	CHECK(!directAttack.lockAttackTarget(next, TacticalEntityId{4, 1}) &&
+		!directAttack.lockAttackTile(next, 1001, 0) &&
 		directAttack.attackTarget() == retainedTarget &&
 		directAttack.attackAimTime() == 3 &&
 		!directAttack.submitAimedFirearmAttack(next) &&
@@ -759,28 +509,19 @@ void TestDestinationAndAttackModesAreWorldEpochBound()
 
 	FullEngineCoopClientController exactSelection;
 	exactSelection.synchronize(first);
-	CHECK(exactSelection.beginDestinationEntry(first) &&
-		exactSelection.appendDestinationDigit(7) &&
+	CHECK(exactSelection.beginActionCursor(first, Cursor::Fire) &&
 		exactSelection.selectActor(next, TacticalEntityId{1, 1}) &&
-		!exactSelection.enteringDestination() &&
-		exactSelection.activeModalWorldMatches(12),
-		"same-actor exact selection in a new world cancels stale destination state");
-	CHECK(exactSelection.beginAttackTargeting(next),
-		"same-actor attack fixture enters the current world");
-	CHECK(exactSelection.selectActor(first, TacticalEntityId{1, 1}) &&
 		!exactSelection.targetingAttack() &&
-		exactSelection.activeModalWorldMatches(11),
-		"same-actor exact selection in another world cancels stale attack state");
+		exactSelection.activeModalWorldMatches(12),
+		"picking the same merc in a new world ends the aiming of the old one");
 
 	FullEngineCoopClientController rejectedCycle;
 	rejectedCycle.synchronize(first);
 	const FullEngineCoopClientControllerView emptyNext{
 		&nextWorld, nullptr, 0, 0, false};
-	CHECK(rejectedCycle.beginDestinationEntry(first) &&
-		rejectedCycle.appendDestinationDigit(8) &&
+	CHECK(rejectedCycle.beginActionCursor(first, Cursor::Fire) &&
 		!rejectedCycle.selectNext(emptyNext) &&
-		rejectedCycle.enteringDestination() &&
-		std::string(rejectedCycle.destinationText()) == "8",
+		rejectedCycle.targetingAttack(),
 		"a failed empty-roster cycle preserves retained modal state transactionally");
 
 	const std::array<TacticalEntityId, 1> oneAssigned{
@@ -791,16 +532,11 @@ void TestDestinationAndAttackModesAreWorldEpochBound()
 		&nextWorld, oneAssigned.data(), oneAssigned.size(), 0, false};
 	FullEngineCoopClientController oneActorCycle;
 	oneActorCycle.synchronize(oneFirst);
-	CHECK(oneActorCycle.beginDestinationEntry(oneFirst) &&
+	CHECK(oneActorCycle.beginActionCursor(oneFirst, Cursor::Fire) &&
 		oneActorCycle.selectNext(oneNext) &&
 		oneActorCycle.selectedActor() == (TacticalEntityId{1, 1}) &&
-		!oneActorCycle.enteringDestination(),
-		"one-actor forward cycling cannot carry destination mode across worlds");
-	CHECK(oneActorCycle.beginAttackTargeting(oneNext) &&
-		oneActorCycle.selectPrevious(oneFirst) &&
-		oneActorCycle.selectedActor() == (TacticalEntityId{1, 1}) &&
 		!oneActorCycle.targetingAttack(),
-		"one-actor reverse cycling cannot carry attack mode across worlds");
+		"one-actor cycling cannot carry the aiming across worlds");
 }
 
 void TestReplicatedCommandGateLocksAndRecovers()
@@ -821,37 +557,37 @@ void TestReplicatedCommandGateLocksAndRecovers()
 	FullEngineCoopClientController controller;
 	controller.synchronize(ready);
 
-	CHECK(controller.beginDestinationEntry(ready),
-		"busy-gate fixture enters numeric movement mode");
+	CHECK(controller.beginActionCursor(ready, FullEngineCoopClientController::ActionCursor::Throw),
+		"busy-gate fixture is about to throw");
 	controller.synchronize(blocked);
 	CHECK(!controller.actionsEnabled(blocked) &&
-		!controller.enteringDestination() && !controller.stop(blocked),
-		"replicated command-busy gate closes movement mode and blocks actions");
+		!controller.throwTargeting() && !controller.stop(blocked),
+		"replicated command-busy gate ends the throw and blocks actions");
 
 	controller.synchronize(ready);
 	CHECK(controller.actionsEnabled(ready) &&
-		controller.beginAttackTargeting(ready),
+		controller.beginActionCursor(ready, FullEngineCoopClientController::ActionCursor::Fire),
 		"cleared command-busy gate restores actions and attack targeting");
 	controller.synchronize(blocked);
 	CHECK(!controller.targetingAttack(),
 		"replicated command-busy gate closes attack targeting");
 
 	controller.synchronize(ready);
-	CHECK(controller.beginDoorSelection(ready),
+	CHECK(controller.openDoorMenu(ready, 1000),
 		"cleared command-busy gate restores door selection");
 	controller.synchronize(blocked);
 	CHECK(!controller.selectingDoor(),
 		"replicated command-busy gate closes door selection");
 
 	controller.synchronize(ready);
-	CHECK(controller.beginDestinationEntry(ready),
+	CHECK(controller.beginActionCursor(ready, FullEngineCoopClientController::ActionCursor::Fire),
 		"turn-lock fixture enters a modal on the actor's own turn");
 	const TacticalWorldSnapshot enemyTurn = Snapshot(true, 1, doors);
 	const FullEngineCoopClientControllerView observing =
 		View(enemyTurn, assigned);
 	controller.synchronize(observing);
 	CHECK(!controller.actionsEnabled(observing) &&
-		!controller.enteringDestination(),
+		!controller.targetingAttack(),
 		"own-turn to other-team transition closes stale modal state");
 }
 
@@ -872,7 +608,7 @@ void TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc()
 		controller.actionsEnabled(active) && controller.stop(active),
 		"an interrupt selects the merc who may act, and the camera goes there");
 	controller.interruptFocusDone();
-	CHECK(controller.selectPrevious(active) &&
+	CHECK(controller.selectNext(active) &&
 		controller.selectedActor() == (TacticalEntityId{1, 1}), "the player looks at another merc");
 	controller.synchronize(active);
 	controller.synchronize(active);
@@ -896,7 +632,7 @@ void TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc()
 		passPayload != nullptr && passPayload->interruptSerial == 44,
 		"T emits an exact interrupt pass for the selected eligible merc");
 
-	CHECK(controller.beginDestinationEntry(active),
+	CHECK(controller.beginActionCursor(active, FullEngineCoopClientController::ActionCursor::Fire),
 		"eligible interrupt action can enter a local modal");
 	const TacticalWorldSnapshot resolvingSnapshot = Snapshot(
 		true, 0, {}, 11, false, TacticalInterruptPhase::Resolving, 45);
@@ -904,7 +640,7 @@ void TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc()
 		View(resolvingSnapshot, assigned);
 	controller.synchronize(resolving);
 	CHECK(!controller.actionsEnabled(resolving) &&
-		!controller.enteringDestination() && !controller.stop(resolving) &&
+		!controller.targetingAttack() && !controller.stop(resolving) &&
 		!controller.endTurn(resolving),
 		"authoritative interrupt resolution cancels modals and disables every action");
 
@@ -1024,19 +760,11 @@ void TestRemainingTypedActions()
 	CHECK(!controller.face(view, 8),
 		"out-of-range face direction is rejected locally");
 
-	CHECK(controller.beginAttackTargeting(view) &&
-		controller.targetingAttack() &&
-		controller.attackTarget() == (TacticalEntityId{3, 1}) &&
-		controller.attackAimTime() == 1,
-		"aimed fire begins on the first live different-team replica actor");
-	CHECK(controller.selectNextTarget(view) &&
-		controller.attackTarget() == (TacticalEntityId{4, 1}) &&
-		controller.selectPreviousTarget(view) &&
-		controller.attackTarget() == (TacticalEntityId{3, 1}),
-		"target selection cycles only replicated opposing actors");
-	CHECK(controller.adjustAttackAim(1) &&
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+		controller.stepAttackAim(1, 4) && controller.stepAttackAim(1, 4) &&
 		controller.attackAimTime() == 2,
-		"targeting adjusts the bounded authoritative aim request");
+		"the merc aims at an enemy");
 	const FullEngineCoopClientIntentRequest attack =
 		controller.submitAimedFirearmAttack(view);
 	const auto* aimed =
@@ -1281,28 +1009,22 @@ void TestExactAttackTargetSelectionFailsClosed()
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
 
-	CHECK(!controller.selectAttackTarget(view, TacticalEntityId{4, 1}) &&
+	CHECK(!controller.lockAttackTarget(view, TacticalEntityId{4, 1}) && !controller.lockAttackTile(view, 50, 0) &&
 		!controller.targetingAttack() && !controller.attackTarget().valid(),
-		"an exact attack target cannot be selected outside attack mode");
-	CHECK(controller.beginAttackTargeting(view) &&
-		controller.attackTarget() == (TacticalEntityId{3, 1}) &&
-		controller.adjustAttackAim(2),
+		"nobody is aimed at without the action cursor");
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.lockAttackTarget(view, TacticalEntityId{4, 1}) && controller.stepAttackAim(1, 4),
 		"exact-target fixture begins with a valid hostile and adjusted aim");
-	CHECK(controller.selectAttackTarget(view, TacticalEntityId{4, 1}) &&
-		controller.attackTarget() == (TacticalEntityId{4, 1}) &&
-		controller.attackAimTime() == 3 &&
-		controller.selectAttackTarget(view, TacticalEntityId{4, 1}),
-		"exact target selection accepts and reselects a live authority identity without resetting aim");
-	CHECK(!controller.selectAttackTarget(view, TacticalEntityId{2, 1}) &&
-		!controller.selectAttackTarget(view, TacticalEntityId{1, 1}) &&
-		!controller.selectAttackTarget(view, TacticalEntityId{4, 2}) &&
-		!controller.selectAttackTarget(view, TacticalEntityId{}) &&
+	CHECK(!controller.lockAttackTarget(view, TacticalEntityId{2, 1}) &&
+		!controller.lockAttackTarget(view, TacticalEntityId{1, 1}) &&
+		!controller.lockAttackTarget(view, TacticalEntityId{4, 2}) &&
+		!controller.lockAttackTarget(view, TacticalEntityId{}) &&
 		controller.targetingAttack() &&
 		controller.attackTarget() == (TacticalEntityId{4, 1}) &&
-		controller.attackAimTime() == 3,
+		controller.attackAimTime() == 1,
 		"friendly, self, stale, and invalid targets fail without changing exact target or aim");
 	controller.cancelAttackTargeting();
-	CHECK(!controller.selectAttackTarget(view, TacticalEntityId{3, 1}),
+	CHECK(!controller.lockAttackTarget(view, TacticalEntityId{3, 1}),
 		"cancelled attack mode rejects an otherwise valid exact hostile");
 }
 
@@ -1423,12 +1145,11 @@ void TestAttackTargetingUsesCanonicalHostility()
 	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.beginAttackTargeting(view) &&
-		controller.attackTarget() == (TacticalEntityId{3, 1}),
-		"targeting offers a canonically hostile actor");
-	CHECK(controller.selectNextTarget(view) &&
-		controller.attackTarget() == (TacticalEntityId{5, 1}),
-		"targeting skips neutral militia and trusts hostility over team number");
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+		!controller.lockAttackTarget(view, TacticalEntityId{4, 1}) &&
+		controller.lockAttackTarget(view, TacticalEntityId{5, 1}),
+		"the gun's cursor locks whoever is hostile, whatever their team number, and never neutral militia");
 }
 
 // Stock's click with the item in hand: the tile and the item it was made with,
@@ -1574,15 +1295,9 @@ void TestMeleeTargetingOffersHostilesOnTheMercsLevel()
 	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.beginAttackTargeting(view, true) && controller.meleeTargeting() &&
-		controller.attackTarget() == (TacticalEntityId{3, 1}) && controller.attackAimTime() == 0,
-		"melee targeting starts on the first hostile on the merc's level, two tiles away, without aim");
-	CHECK(controller.selectNextTarget(view) && controller.attackTarget() == (TacticalEntityId{4, 1}) &&
-		controller.selectNextTarget(view) && controller.attackTarget() == (TacticalEntityId{3, 1}),
-		"the diagonal hostile comes next and the one on the roof is never offered");
-	CHECK(!controller.selectAttackTarget(view, TacticalEntityId{5, 1}) && !controller.adjustAttackAim(1),
-		"an other-level hostile cannot be chosen and a stab has no aim");
-	CHECK(controller.lockAttackTarget(view, TacticalEntityId{3, 1}) &&
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Melee) && controller.meleeTargeting() &&
+		controller.lockAttackTarget(view, TacticalEntityId{4, 1}), "the melee cursor locks the diagonal hostile");
+	CHECK(controller.lockAttackTarget(view, TacticalEntityId{3, 1}) && controller.attackAimTime() == 0 &&
 		!controller.lockAttackTarget(view, TacticalEntityId{5, 1}) &&
 		controller.attackTarget() == (TacticalEntityId{3, 1}),
 		"the melee cursor locks a hostile two tiles away, never one on the roof");
@@ -1597,56 +1312,9 @@ void TestMeleeTargetingOffersHostilesOnTheMercsLevel()
 		melee->aimed && melee->bodyPart == 2 &&
 		!controller.targetingAttack() && !controller.meleeTargeting(),
 		"Enter sends the stab or punch at the exact distant hostile and ends targeting");
-	CHECK(controller.beginAttackTargeting(view) && !controller.meleeTargeting() &&
-		controller.attackTarget() == (TacticalEntityId{3, 1}) && !controller.submitMeleeAttack(view),
-		"fire targeting still offers every hostile and never submits a melee intent");
-}
-
-void TestDoorSelectionProducesExactInverseIntent()
-{
-	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, {
-		TacticalDoorSnapshot{1000, 41, false},
-		TacticalDoorSnapshot{1001, 42, true},
-		TacticalDoorSnapshot{1003, 43, false}});
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
-		TacticalEntityId{3, 1}};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-	CHECK(controller.beginDoorSelection(view) && controller.selectingDoor() &&
-		controller.selectedDoorBaseGrid() == 1000 &&
-		controller.selectedDoorStructureId() == 41 &&
-		!controller.selectedDoorOpen(),
-		"door mode selects the first visible same-or-cardinal adjacent door");
-	CHECK(controller.selectNextDoor(view) &&
-		controller.selectedDoorBaseGrid() == 1001 &&
-		controller.selectedDoorOpen() &&
-		controller.selectPreviousDoor(view) &&
-		controller.selectedDoorBaseGrid() == 1000,
-		"door mode cycles only coarse adjacent projected doors");
-	const FullEngineCoopClientIntentRequest request =
-		controller.submitDoorOpenClose(view);
-	const auto* door = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(
-		&request.payload);
-	CHECK(request && request.actor == (TacticalEntityId{1, 1}) &&
-		door != nullptr && door->baseGrid == 1000 &&
-		door->structureId == 41 && door->desiredOpen &&
-		!controller.selectingDoor(),
-		"door submit carries exact public identity and requests inverse state");
-	CHECK(!snapshot.findDoor(1000)->open,
-		"door selection never speculates into the passive replica");
-	CHECK(controller.beginDoorSelection(view) && controller.selectedDoorBaseGrid() == 1000 &&
-		!controller.submitDoorAction(view, 5) && controller.selectingDoor(),
-		"locking is not a locked-door menu choice");
-	const FullEngineCoopClientIntentRequest pick = controller.submitDoorAction(view, 3);
-	const auto* action = std::get_if<CoopSession::DoorActionTacticalIntent>(&pick.payload);
-	CHECK(pick && pick.actor == (TacticalEntityId{1, 1}) && action && action->baseGrid == 1000 &&
-		action->structureId == 41 && action->action == 3 && !controller.selectingDoor(),
-		"a closed door's lockpick choice names the exact door and stock code");
-	CHECK(controller.beginDoorSelection(view) && controller.selectNextDoor(view) && controller.selectedDoorOpen() &&
-		!controller.submitDoorAction(view, 4),
-		"an open door offers no locked-door menu");
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) && !controller.meleeTargeting() &&
+		controller.lockAttackTarget(view, TacticalEntityId{5, 1}) && !controller.submitMeleeAttack(view),
+		"the gun's cursor locks the one on the roof too and never submits a melee intent");
 }
 
 void TestWheelStepsAimWithinTheShot()
@@ -1853,8 +1521,6 @@ void TestStockDoorClickAndMenu()
 		const auto* const order = std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&thrown.payload);
 		CHECK(hand.doorUsable(seen, 1000) && thrown && order && order->baseGrid == 1000 && order->structureId == 41 &&
 			!order->desiredOpen, "a click on a thrown switch asks to throw it back");
-		CHECK(hand.beginDoorSelection(seen) && hand.selectedDoorBaseGrid() == 1001 && hand.selectNextDoor(seen) &&
-			hand.selectedDoorBaseGrid() == 1001, "and no key steps to a switch");
 	}
 	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, {
 		TacticalDoorSnapshot{1000, 41, false},
@@ -1889,6 +1555,7 @@ void TestStockDoorClickAndMenu()
 		controller.selectedDoorBaseGrid() == 1000 && controller.selectedDoorStructureId() == 41,
 		"a locked answer opens stock's menu on exactly that door");
 	CHECK(!controller.clickDoor(view, 1000), "while the menu is open a door click waits");
+	CHECK(!controller.submitDoorAction(view, 5) && controller.selectingDoor(), "locking is not in stock's menu");
 	const FullEngineCoopClientIntentRequest pick = controller.submitDoorAction(view, 3);
 	const auto* action = std::get_if<CoopSession::DoorActionTacticalIntent>(&pick.payload);
 	CHECK(pick && action && action->baseGrid == 1000 && action->structureId == 41 && action->action == 3 &&
@@ -1898,58 +1565,6 @@ void TestStockDoorClickAndMenu()
 	CHECK(!controller.selectingDoor(), "Cancel closes the menu");
 	CHECK(controller.beginActionCursor(view, Cursor::Fire) && !controller.clickDoor(view, 1000),
 		"the action cursor owns world clicks");
-}
-
-void TestExactDoorSelectionIsTransactionalAndEpochBound()
-{
-	const std::vector<TacticalDoorSnapshot> doors{
-		TacticalDoorSnapshot{1000, 41, false},
-		TacticalDoorSnapshot{1001, 42, true},
-		TacticalDoorSnapshot{1162, 43, false}};
-	const TacticalWorldSnapshot snapshot = Snapshot(true, 0, doors);
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
-		TacticalEntityId{3, 1}};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-
-	CHECK(!controller.selectDoor(view, 1001),
-		"an exact door grid cannot be selected outside door mode");
-	CHECK(controller.beginDoorSelection(view) &&
-		controller.selectedDoorBaseGrid() == 1000,
-		"exact door selection fixture begins on the canonical candidate");
-	CHECK(controller.selectDoor(view, 1001) &&
-		controller.selectedDoorBaseGrid() == 1001 &&
-		controller.selectedDoorStructureId() == 42 &&
-		controller.selectedDoorOpen(),
-		"a clicked published grid selects its exact structure identity and state");
-
-	CHECK(!controller.selectDoor(view, 1002) &&
-		!controller.selectDoor(view, 1162) &&
-		controller.selectedDoorBaseGrid() == 1001 &&
-		controller.selectedDoorStructureId() == 42 &&
-		controller.selectedDoorOpen(),
-		"missing and nonadjacent grids preserve the prior exact door selection");
-
-	const TacticalWorldSnapshot nextWorld = Snapshot(true, 0, doors, 12);
-	const FullEngineCoopClientControllerView nextWorldView =
-		View(nextWorld, assigned);
-	CHECK(!controller.selectDoor(nextWorldView, 1000) &&
-		controller.selectedDoorBaseGrid() == 1001 &&
-		controller.selectedDoorStructureId() == 42 &&
-		controller.selectedDoorOpen(),
-		"a click from another world epoch cannot replace retained door identity");
-
-	const FullEngineCoopClientIntentRequest request =
-		controller.submitDoorOpenClose(view);
-	const auto* const door =
-		std::get_if<CoopSession::DoorOpenCloseTacticalIntent>(&request.payload);
-	CHECK(request && request.actor == (TacticalEntityId{1, 1}) &&
-		door != nullptr && door->baseGrid == 1001 &&
-		door->structureId == 42 && !door->desiredOpen &&
-		!controller.selectingDoor(),
-		"submission preserves the clicked identity and requests its inverse state");
 }
 
 void TestDoorSelectionFailsClosedAcrossReplicaChanges()
@@ -1962,29 +1577,31 @@ void TestDoorSelectionFailsClosedAcrossReplicaChanges()
 	FullEngineCoopClientController controller;
 	auto view = View(closed, assigned);
 	controller.synchronize(view);
-	CHECK(controller.beginDoorSelection(view),
+	CHECK(controller.openDoorMenu(view, 1000),
 		"door invalidation fixture enters door mode");
 	const TacticalWorldSnapshot swapped = Snapshot(true, 0,
 		{TacticalDoorSnapshot{1000, 42, true}});
 	auto swappedView = View(swapped, assigned);
 	controller.synchronize(swappedView);
 	CHECK(!controller.selectingDoor() &&
-		!controller.submitDoorOpenClose(swappedView),
+		!controller.submitDoorAction(swappedView, 3),
 		"partner ID and open-state change cancels stale door selection");
 
 	view = View(closed, assigned);
 	controller.synchronize(view);
-	CHECK(controller.beginDoorSelection(view),
+	CHECK(controller.openDoorMenu(view, 1000),
 		"door mode can restart after a committed change");
 	const TacticalWorldSnapshot nextWorld = Snapshot(true, 0,
 		{TacticalDoorSnapshot{1000, 41, false}}, 12);
 	auto nextWorldView = View(nextWorld, assigned);
+	CHECK(!controller.submitDoorAction(nextWorldView, 3) && controller.selectedDoorBaseGrid() == 1000,
+		"nothing goes to the door of another world");
 	controller.synchronize(nextWorldView);
 	CHECK(!controller.selectingDoor(),
 		"world-generation epoch change cancels door selection");
 
 	controller.synchronize(view);
-	CHECK(controller.beginDoorSelection(view),
+	CHECK(controller.openDoorMenu(view, 1000),
 		"outstanding-command fixture enters door mode");
 	auto outstanding = View(closed, assigned, 9);
 	controller.synchronize(outstanding);
@@ -1992,156 +1609,9 @@ void TestDoorSelectionFailsClosedAcrossReplicaChanges()
 		"an outstanding command cancels door selection");
 
 	controller.synchronize(view);
-	CHECK(controller.beginDoorSelection(view) &&
+	CHECK(controller.openDoorMenu(view, 1000) &&
 		controller.selectNext(view) && !controller.selectingDoor(),
 		"changing selected actor cancels door selection");
-}
-
-void TestNormalTacticalUiCommandsTranslateWithoutLocalExecution()
-{
-	using Translation = FullEngineCoopClientCommandTranslationResult;
-	const TacticalWorldSnapshot snapshot = Snapshot();
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
-		TacticalEntityId{3, 1}};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	const TacticalEntityId selected{1, 1};
-	FullEngineCoopClientIntentRequest output;
-
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{MoveToGridCommand{
-			selected, 1005, 5, true, false,
-			SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Success,
-		"normal tactical move command translates to authoritative intent");
-	const auto* move =
-		std::get_if<CoopSession::MoveTacticalIntent>(&output.payload);
-	CHECK(output && output.actor == selected && move != nullptr &&
-		move->destinationGrid == 1005 && move->movementMode == 5 &&
-		move->reverse,
-		"translated move retains only server-validated intent fields");
-
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{SetFacingCommand{
-			selected, 7, SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Success &&
-		std::get<CoopSession::FaceTacticalIntent>(output.payload).direction == 7,
-		"normal tactical facing command translates to authoritative intent");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{ChangeStanceCommand{
-			selected, 1, SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Success &&
-		std::get<CoopSession::StanceTacticalIntent>(output.payload).stance ==
-			CoopSession::TacticalIntentStance::Prone,
-		"normal tactical stance vocabulary translates to the closed wire enum");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{StopMovementCommand{
-			selected, SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Success &&
-		std::holds_alternative<CoopSession::StopTacticalIntent>(output.payload),
-		"normal tactical stop command translates to authoritative intent");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{ReloadWeaponCommand{
-			selected, true, SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Success &&
-		std::holds_alternative<CoopSession::ReloadTacticalIntent>(output.payload),
-		"normal tactical reload command leaves weapon and ammunition selection to authority");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{EndTurnCommand{
-			1, SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Success &&
-		output.actor == selected &&
-		std::holds_alternative<CoopSession::EndTurnTacticalIntent>(output.payload),
-		"normal tactical end-turn command uses the exact selected authority actor");
-
-	const TacticalWorldSnapshot interruptSnapshot = Snapshot(
-		true, 0, {}, 11, false, TacticalInterruptPhase::Active, 44,
-		false, true);
-	const FullEngineCoopClientControllerView interruptView =
-		View(interruptSnapshot, assigned);
-	const TacticalEntityId interruptActor{2, 1};
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{EndTurnCommand{
-			1, SimulationCommandSource::LocalPlayer}},
-		interruptView, interruptActor, output) == Translation::Success,
-		"normal end-turn input becomes an interrupt pass during the exact active grant");
-	const auto* pass =
-		std::get_if<CoopSession::PassInterruptTacticalIntent>(&output.payload);
-	CHECK(output.actor == interruptActor && pass != nullptr &&
-		pass->interruptSerial == 44,
-		"translated interrupt pass binds exact actor and serial");
-	CHECK(snapshot.find(selected)->grid == 1001 &&
-		snapshot.find(selected)->actionPoints == 20,
-		"translation never predicts into the committed replica");
-}
-
-void TestNormalTacticalUiTranslationFailsClosed()
-{
-	using Translation = FullEngineCoopClientCommandTranslationResult;
-	const TacticalWorldSnapshot snapshot = Snapshot();
-	const std::array<TacticalEntityId, 3> assigned{
-		TacticalEntityId{1, 1}, TacticalEntityId{2, 1},
-		TacticalEntityId{3, 1}};
-	const TacticalEntityId selected{1, 1};
-	const FullEngineCoopClientControllerView view = View(snapshot, assigned);
-	FullEngineCoopClientIntentRequest output;
-	output.actor = TacticalEntityId{9, 9};
-	output.payload = CoopSession::StopTacticalIntent{};
-	output.valid = true;
-	const auto outputUnchanged = [&]() {
-		return output.valid && output.actor == (TacticalEntityId{9, 9}) &&
-			std::holds_alternative<CoopSession::StopTacticalIntent>(
-				output.payload);
-	};
-
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{SetFacingCommand{
-			selected, 3, SimulationCommandSource::NetworkPeer,
-			TacticalEventPolicy::LocalOnly}},
-		view, selected, output) == Translation::WrongSource &&
-		outputUnchanged(),
-		"network/system/replay commands cannot masquerade as local UI intents");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{MoveToGridCommand{
-			TacticalEntityId{2, 1}, 1005, 0, false, false,
-			SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::ActorNotSelected &&
-		outputUnchanged(),
-		"a UI command cannot act through a different assigned actor");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{MoveToGridCommand{
-			selected, 30000, 0, false, false,
-			SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::InvalidCommand &&
-		outputUnchanged(),
-		"a destination outside authority dimensions is rejected locally");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{BeginFireWeaponCommand{
-			selected, 1200, 0, 0,
-			SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::Unsupported &&
-		outputUnchanged(),
-		"grid-only legacy fire is not guessed into an exact-target co-op attack");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{EndTurnCommand{
-			9, SimulationCommandSource::LocalPlayer}},
-		view, selected, output) == Translation::InvalidCommand &&
-		outputUnchanged(),
-		"a legacy next-team value inconsistent with the selected actor is rejected");
-	const FullEngineCoopClientControllerView outstanding =
-		View(snapshot, assigned, 77);
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{StopMovementCommand{
-			selected, SimulationCommandSource::LocalPlayer}},
-		outstanding, selected, output) == Translation::ActionsDisabled &&
-		outputUnchanged(),
-		"the authoritative one-command lock applies before UI translation");
-	CHECK(TranslateFullEngineCoopClientUiCommand(
-		SimulationCommand{StopMovementCommand{
-			selected, SimulationCommandSource::LocalPlayer}},
-		view, TacticalEntityId{8, 1}, output) == Translation::InvalidView &&
-		outputUnchanged(),
-		"an unassigned presentation selection fails closed");
 }
 
 struct InventoryFixture
@@ -2179,6 +1649,17 @@ struct InventoryFixture
 	}
 };
 
+// What a click on a pocket does with stock's item cursor: it takes what lies there (one of
+// a stack, or all of it), puts it back, or puts what is held into the pocket.
+FullEngineCoopClientIntentRequest TakeOrPut(FullEngineCoopClientController& controller,
+	const FullEngineCoopClientControllerView& view, std::uint16_t slot, bool wholeStack = false)
+{
+	if (controller.inventorySourceSlot() != 65535 && controller.inventorySourceSlot() != slot)
+		return controller.inventorySwap(view, slot);
+	(void)controller.selectInventorySource(view, slot, wholeStack ? 0 : 1);
+	return {};
+}
+
 struct DropFixture : InventoryFixture
 {
 	DropFixture()
@@ -2196,46 +1677,6 @@ struct DropFixture : InventoryFixture
 			TacticalSnapshotCreateError::None,"drop fixture has a valid pinned render pose");
 	}
 };
-
-// 11.11: stock's item cursor (Interface Items.cpp, HandleItemPointerClick).
-// A held ordinary pocket stack drops with one click beside the merc; there is
-// no separate confirmation, and the object leaves the cursor with the click.
-void TestInventoryDropIsStocksItemCursorClick()
-{
-	DropFixture fixture; auto view = fixture.view();
-	FullEngineCoopClientController controller; controller.synchronize(view);
-	const auto before = fixture.first; const auto actorBefore = *fixture.snapshot.find({1,1});
-	CHECK(!controller.dropHeldItem(view) && controller.openInventory(view) && !controller.dropHeldItem(view),
-		"nothing drops without a held object");
-	for (const std::uint16_t slot : {5, 0})
-	{
-		const bool held = controller.selectInventorySource(view,slot);
-		const auto off = controller.dropHeldItem(view);
-		const auto* request = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&off.payload);
-		CHECK(held && off && request && request->sourceSlot == slot && fixture.first == before,
-			"what the merc holds or wears drops like anything in a pocket");
-	}
-	CHECK(!controller.selectInventorySource(view,15) && !controller.selectInventorySource(view,16) &&
-		!controller.dropHeldItem(view), "complex objects and empty pockets cannot be dropped");
-	CHECK(controller.selectInventorySource(view,14) && controller.inventorySourceSlot() == 14,
-		"an ordinary pocket stack is held");
-	const auto result = controller.dropHeldItem(view);
-	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&result.payload);
-	CHECK(result && result.actor == (TacticalEntityId{1,1}) && drop && drop->sourceSlot == 14 &&
-		drop->expectedInventoryRevision == before.inventoryRevision && fixture.first == before &&
-		*fixture.snapshot.find({1,1}) == actorBefore && controller.inventoryOpen() &&
-		controller.inventorySourceSlot() == 65535,
-		"the click emits exactly the held pocket and its private token; the object leaves the cursor, nothing changes locally");
-	CHECK(!controller.dropHeldItem(view), "the dropped object is spent; receipt loss cannot replay the drop");
-	CHECK(controller.selectInventorySource(view,14) && controller.selectInventorySource(view,14) &&
-		controller.inventorySourceSlot() == 65535 && !controller.dropHeldItem(view),
-		"a click on the held pocket puts it back; then nothing drops");
-	CHECK(controller.selectInventorySource(view,14) && controller.inventorySwap(view,16),
-		"a held object still goes into another pocket");
-	CHECK(controller.selectInventorySource(view,14), "held again");
-	controller.closeInventory();
-	CHECK(!controller.dropHeldItem(view), "closing the panel puts the held object back");
-}
 
 // 11.12: stock's item cursor over an NPC gives him the held hand or pocket
 // object as one command; the object leaves the cursor. The authority checks
@@ -2341,12 +1782,7 @@ void TestSpaceWithThePanelUpFollowsStock()
 		"a teammate panel that changed under it cancels the pass with a notice; nothing is sent");
 	CHECK(controller.selectInventorySource(view,14) && controller.cycleInventoryPanel(view) &&
 		controller.inventoryDisplayActor() == (TacticalEntityId{2,1}), "held again, Space shows his current panel");
-	const auto result = controller.clickInventorySlot(view,6);
-	const auto* pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&result.payload);
-	CHECK(result && result.actor == (TacticalEntityId{1,1}) && pass && pass->target == (TacticalEntityId{2,1}) &&
-		pass->sourceSlot == 14 && pass->destinationSlot == 6 && pass->expectedTargetInventoryRevision == 64 &&
-		controller.inventorySourceSlot() == 65535 && !controller.transferringInventory(),
-		"the shown teammate's empty pocket takes the held item against his current panel");
+	controller.cancelInventoryTransfer();
 	CHECK(controller.selectInventorySource(view,0) && !controller.cycleInventoryPanel(view) &&
 		controller.inventorySourceSlot() == 0 && !controller.transferringInventory(),
 		"held armour does not pass; Space leaves it held");
@@ -2487,10 +1923,10 @@ void TestHeldItemIsPassedByAClickOnATeammate()
 	}
 }
 
-// The held object is checked when it is dropped, not armed earlier: a stale
+// The held object is checked when the order goes, not armed earlier: a stale
 // private token, view or readiness refuses; where the merc stands, faces or
-// how he is posed does not matter (stock drops at his feet whatever he does).
-void TestInventoryDropRefusesStaleContextOnly()
+// how they are posed does not matter: the server knows.
+void TestHeldItemOrdersRefuseStaleContextOnly()
 {
 	for (unsigned change = 0; change < 23; ++change)
 	{
@@ -2524,9 +1960,9 @@ void TestInventoryDropRefusesStaleContextOnly()
 					case 15: ++actor.animation; refuses = false; break;
 					case 16: ++actor.presentation.worldXQ8; refuses = false; break;
 					case 17: ++actor.presentation.worldYQ8; refuses = false; break;
-					case 18: actor.presentation.bodyType = 4; break;
-					case 19: actor.life = 14; break;
-					case 20: actor.actionPoints = 0; break;
+					case 18: actor.presentation.bodyType = 4; refuses = false; break;
+					case 19: actor.life = 14; refuses = false; break;
+					case 20: actor.actionPoints = 0; refuses = false; break;
 					case 21: turn.activeTeam = 1; break;
 					case 22: ++actor.presentation.heightAdjustment; refuses = false; break;
 				}
@@ -2534,9 +1970,9 @@ void TestInventoryDropRefusesStaleContextOnly()
 					TacticalSnapshotCreateError::None,"changed drop pose/readiness remains canonical public state");
 			}
 		}
-		const auto result = controller.dropHeldItem(view);
+		const auto result = controller.giveHeldItem(view, {7,700});
 		CHECK(static_cast<bool>(result) != refuses,
-			refuses ? "a stale token, view or readiness refuses the drop" : "the merc's pose or tile does not stop a drop");
+			refuses ? "a stale token, view or readiness refuses the order" : "what else stops the merc the server says");
 	}
 }
 
@@ -2604,7 +2040,7 @@ void TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded()
 		const auto before = fixture.first;
 		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,equipment),
 			"ordinary helmet, vest, legs and face equipment can be selected without local unequip");
-		CHECK(!controller.beginInventoryTransfer(view) && !controller.selectInventoryRecipient(view,{2,1}) &&
+		CHECK(!controller.selectInventoryRecipient(view,{2,1}) &&
 			controller.inventorySourceSlot()==equipment && fixture.first==before,
 			"worn equipment does not go into a chosen slot of somebody else");
 		const auto remove = controller.inventorySwap(view,16);
@@ -2619,10 +2055,6 @@ void TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded()
 		fixture.first.slots[equipment].support = CoopSession::CoopInventorySlotSupport::UnsupportedComplex;
 		CHECK(!controller.selectInventorySource(view,equipment) && controller.selectInventorySource(view,14) &&
 			!controller.inventorySwap(view,equipment),"complex worn objects still cannot be moved or overwritten");
-		controller.closeInventory();
-		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) && controller.beginInventoryTransfer(view) &&
-			!controller.inventoryTransfer(view,controller.inventoryRecipient(),equipment),
-			"giving into armor or face equipment stays outside the hand/pocket transfer scope");
 	}
 }
 
@@ -2700,16 +2132,13 @@ void TestInventoryModalControlsAndBusyInspection()
 	auto view=fixture.view();
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.beginDestinationEntry(view) && controller.appendDestinationDigit(9) &&
-		controller.openInventory(view) && !controller.enteringDestination(),
-		"inventory entry cancels pending numeric movement");
-	CHECK(controller.beginAttackTargeting(view) && !controller.inventoryOpen() &&
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) && !controller.inventoryOpen() &&
 		controller.openInventory(view) && !controller.targetingAttack(),
 		"explicit modal changes cancel previous inventory/fire targeting rather than leak modes");
-	CHECK(controller.beginDoorSelection(view) && !controller.inventoryOpen() &&
+	CHECK(controller.openDoorMenu(view, 1000) && !controller.inventoryOpen() &&
 		controller.openInventory(view) && !controller.selectingDoor(),
 		"inventory entry cancels door targeting and preserves modal exclusivity");
-	CHECK(!controller.moveToGrid(view,1010,0) && !controller.submitRelativeMove(view,0,1,0) &&
+	CHECK(!controller.moveToGrid(view,1010,0) &&
 		!controller.face(view,2) && !controller.stance(view,CoopSession::TacticalIntentStance::Prone) &&
 		!controller.stop(view) && !controller.endTurn(view) && !controller.reload(view) &&
 		!controller.beginFirstAid(view,{2,1}),
@@ -2744,70 +2173,6 @@ void TestInventoryModalControlsAndBusyInspection()
 		"explicit close drops all inventory selection and restores ordinary typed movement");
 }
 
-void TestInventoryInspectionNeverBecomesASwapCursor()
-{
-	InventoryFixture fixture;
-	fixture.first.slots[7].support = CoopSession::CoopInventorySlotSupport::UnsupportedComplex;
-	auto view=fixture.view();
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-	CHECK(controller.openInventory(view) && controller.inventoryInspectedSlot()==65535,
-		"fresh owner inventory starts with no retained inspected item");
-	const auto before=fixture.first;
-	CHECK(controller.inspectInventorySlot(view,15) && controller.inventoryInspectedSlot()==15 &&
-		controller.inventorySourceSlot()==65535 && !controller.selectInventorySource(view,15) &&
-		!controller.inventorySwap(view,6),
-		"complex stack can be inspected without selecting or submitting a swap");
-	CHECK(controller.inspectInventorySlot(view,7) && controller.inventoryInspectedSlot()==7 &&
-		!controller.selectInventorySource(view,7) && controller.inventorySourceSlot()==65535,
-		"worn gear that holds something unsupported can expose its details without equipment authority");
-	CHECK(!controller.inspectInventorySlot(view,6) && !controller.inspectInventorySlot(view,55) &&
-		!controller.inspectInventorySlot(view,65535) && controller.inventoryInspectedSlot()==7,
-		"empty and out-of-range clicks cannot invent or replace inspected item details");
-	CHECK(controller.selectInventorySource(view,14) && controller.inventoryInspectedSlot()==14 &&
-		controller.inventorySourceSlot()==14,"ordinary source selection also inspects the same item");
-	CHECK(controller.inspectInventorySlot(view,15) && !controller.inventorySwap(view,15) &&
-		controller.inventoryInspectedSlot()==15 && controller.inventorySourceSlot()==14,
-		"clicked unsupported destination inspects its contents without silently forgetting a live source");
-	CHECK(controller.inspectInventorySlot(view,7) && !controller.inventorySwap(view,7) &&
-		controller.inventoryInspectedSlot()==7 && controller.inventorySourceSlot()==14 &&
-		fixture.first==before && fixture.snapshot.find({1,1})->actionPoints==20,
-		"inspection and invalid destination clicks never mutate private items or public action points");
-	CHECK(controller.selectInventorySource(view,14) && controller.inventorySourceSlot()==65535 &&
-		controller.inventoryInspectedSlot()==14,
-		"canceling a swap source still permits reading that item's details");
-	auto pending=fixture.view(77);
-	CHECK(controller.inspectInventorySlot(pending,15) && !controller.selectInventorySource(pending,14),
-		"pending command permits inspection but cannot open a second operation");
-	controller.synchronize(pending);
-	CHECK(controller.inventoryInspectedSlot()==15 && controller.inventorySourceSlot()==65535,
-		"outstanding-command synchronization does not erase read-only inspection");
-	fixture.snapshot=Snapshot(true,1);
-	view=fixture.view();
-	CHECK(controller.inspectInventorySlot(view,0) && !controller.inventorySwap(view,6),
-		"enemy turn allows owned equipment inspection without command authority");
-	controller.synchronize(view);
-	CHECK(controller.inventoryInspectedSlot()==0,"enemy phase retains current inspected item details");
-	fixture.snapshot=Snapshot(true,0,{},11,true);
-	view=fixture.view();
-	CHECK(controller.inspectInventorySlot(view,14) && !controller.selectInventorySource(view,14),
-		"native busy gate also remains inspectable without permitting swaps");
-	controller.closeInventory();
-	CHECK(controller.inventoryInspectedSlot()==65535 && !controller.inspectInventorySlot(view,0),
-		"closing the panel revokes inspection as well as the selected source");
-	for(const bool remove : {false,true})
-	{
-		CHECK(controller.openInventory(view) && controller.inspectInventorySlot(view,15),
-			"inspection fixture begins with a currently occupied complex slot");
-		if(remove)fixture.first.slots.resize(15);
-		else fixture.first.slots[15]={15,0,0,0,CoopSession::CoopInventorySlotSupport::Empty};
-		controller.synchronize(view);
-		CHECK(controller.inventoryOpen() && controller.inventoryInspectedSlot()==65535,
-			"slot removal or empty replacement clears stale inspection even before a private token changes");
-		fixture.first=before;
-	}
-}
-
 void TestInventoryContextChangesRevokeRetainedChoices()
 {
 	for(unsigned change=0;change<11;++change)
@@ -2833,10 +2198,8 @@ void TestInventoryContextChangesRevokeRetainedChoices()
 		}
 		CHECK(!controller.inventorySwap(view,6),
 			"source operation fails immediately on private token/context change, even before synchronize");
-		if(change!=0)CHECK(!controller.inspectInventorySlot(view,15),
-			"lost session/baseline/world/assignment or resync rejects a new inspection before synchronize");
 		controller.synchronize(view);
-		CHECK(controller.inventorySourceSlot()==65535 && controller.inventoryInspectedSlot()==65535 &&
+		CHECK(controller.inventorySourceSlot()==65535 &&
 			(change==0 ? controller.inventoryOpen() : !controller.inventoryOpen()),
 			"private revision clears source; baseline/session/actor/world/assignment/resync replacements close the panel");
 		if(change==0)
@@ -2848,67 +2211,44 @@ void TestInventoryContextChangesRevokeRetainedChoices()
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
 	CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) &&
-		controller.selectActor(view,{2,1}) && !controller.inventoryOpen() && controller.inventorySourceSlot()==65535 &&
-		controller.inventoryInspectedSlot()==65535,
+		controller.selectActor(view,{2,1}) && !controller.inventoryOpen() && controller.inventorySourceSlot()==65535,
 		"selecting another exact owned actor closes previous owner's inventory rather than carrying its source over");
-	CHECK(controller.openInventory(view) && controller.selectPrevious(view) && !controller.inventoryOpen(),
+	CHECK(controller.openInventory(view) && controller.selectNext(view) && !controller.inventoryOpen(),
 		"relative roster selection also revokes inventory modal context");
 	fixture.owners={nullptr,nullptr,nullptr};
 	CHECK(!controller.openInventory(view),"no admitted owner state cannot open a client-local inventory fallback");
 }
 
-void TestInventoryTransferUsesBothPrivateRevisionsWithoutMutation()
+void TestHeldItemOverATeammatesPanelMutatesNothing()
 {
 	InventoryFixture fixture;
 	fixture.second.inventoryRevision = 63;
 	auto view = fixture.view();
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.openInventory(view) && !controller.beginInventoryTransfer(view) &&
-		controller.inventoryNotice()[0], "give without a selected item provides a visible explanation");
-	CHECK(controller.selectInventorySource(view,14) && controller.beginInventoryTransfer(view) &&
+	CHECK(controller.openInventory(view) && !controller.selectInventoryRecipient(view,{2,1}),
+		"with nothing held no teammate's panel stands behind the cursor");
+	CHECK(controller.selectInventorySource(view,14) && controller.selectInventoryRecipient(view,{2,1}) &&
 		controller.inventoryRecipient() == (TacticalEntityId{2,1}) &&
 		controller.inventoryDisplayActor() == (TacticalEntityId{2,1}) &&
 		controller.selectedActor() == (TacticalEntityId{1,1}),
-		"give opens the owned recipient inventory while the source merc remains selected");
+		"the teammate's panel shows while the merc with the item stays selected");
 	const auto first = fixture.first;
 	const auto second = fixture.second;
-	CHECK(!controller.selectInventorySource(view,5) && !controller.inspectInventorySlot(view,5) &&
-		!controller.inventorySwap(view,6), "recipient view cannot select or swap a source merc's slots");
-	for (std::uint16_t slot : {0,5,7,15,55,65535})
-		CHECK(!controller.clickInventorySlot(view,slot) && controller.transferringInventory() &&
-			controller.inventorySourceSlot() == 14,
-			"other items, complex and unsupported destinations leave the same whole-stack transfer selected");
-	CHECK(controller.selectNextInventoryRecipient(view) && controller.selectNextInventoryRecipient(view,false) &&
-		controller.inventoryRecipient() == (TacticalEntityId{2,1}), "recipient cycling skips source and unavailable actors");
-	const auto result = controller.clickInventorySlot(view,6);
-	CHECK(result && result.actor == (TacticalEntityId{1,1}) &&
-		std::holds_alternative<CoopSession::TransferInventoryItemTacticalIntent>(result.payload),
-		"empty recipient off-hand click emits one exact typed give intent");
-	if (result)
-	{
-		const auto& intent = std::get<CoopSession::TransferInventoryItemTacticalIntent>(result.payload);
-		CHECK(intent.target == (TacticalEntityId{2,1}) && intent.sourceSlot == 14 && intent.destinationSlot == 6 &&
-			intent.expectedInventoryRevision == 51 && intent.expectedTargetInventoryRevision == 63,
-			"give binds both actor inventories independently, not just public world revision");
-	}
-	CHECK(fixture.first == first && fixture.second == second && fixture.snapshot.find({1,1})->actionPoints == 20 &&
-		fixture.snapshot.find({2,1})->actionPoints == 20 && !controller.transferringInventory() &&
-		controller.inventorySourceSlot() == 65535 && !controller.inventoryTransfer(view,{2,1},6),
-		"submission clears presentation choices without changing either inventory/AP or automatically resubmitting");
-	CHECK(controller.selectInventorySource(view,14) && controller.selectInventoryRecipient(view,{2,1}),
-		"explicit recipient entry supports test-driver and mouse-independent input");
+	CHECK(!controller.selectInventorySource(view,5) && !controller.inventorySwap(view,6) &&
+		!controller.moveToGrid(view,1010,0), "it is no panel to take from, and nobody walks");
 	controller.cancelInventoryTransfer();
 	CHECK(controller.inventoryOpen() && !controller.transferringInventory() && controller.inventorySourceSlot() == 65535 &&
-		fixture.first == first && fixture.second == second && !controller.moveToGrid(view,1010,0),
-		"Esc cancellation returns to source inventory with no drop, transfer or movement");
+		fixture.first == first && fixture.second == second &&
+		fixture.snapshot.find({1,1})->actionPoints == 20 && fixture.snapshot.find({2,1})->actionPoints == 20,
+		"Esc returns to the merc's own panel with nothing dropped, given or spent");
 }
 
-void TestInventoryTransferAndDropFollowInterruptEligibility()
+void TestInventoryOrdersFollowInterruptEligibility()
 {
 	// During an active interrupt the authority admits an inventory action only
 	// when every AP-spending actor is interrupt-eligible; Resolving admits none.
-	struct Case { TacticalInterruptPhase phase; bool sourceEligible, recipientEligible, transfer, drop; };
+	struct Case { TacticalInterruptPhase phase; bool sourceEligible, recipientEligible, transfer, move; };
 	const Case cases[] = {
 		{TacticalInterruptPhase::Active, true, true, true, true},
 		{TacticalInterruptPhase::Active, true, false, false, true},
@@ -2931,21 +2271,15 @@ void TestInventoryTransferAndDropFollowInterruptEligibility()
 		// The interrupt selected a merc who may act; the player picks the source.
 		CHECK(controller.selectActor(view,{1,1}), "the source is selected");
 		const bool opened = controller.openInventory(view) && controller.selectInventorySource(view,14);
-		const bool transfer = opened && controller.beginInventoryTransfer(view) &&
+		const bool transfer = opened && controller.selectInventoryRecipient(view,{2,1}) &&
 			controller.inventoryRecipient() == (TacticalEntityId{2,1});
 		CHECK(transfer == test.transfer,
 			"transfer during an interrupt requires both actors to be interrupt-eligible and never runs while resolving");
-		if (transfer)
-		{
-			const auto result = controller.clickInventorySlot(view,6);
-			CHECK(result && std::holds_alternative<CoopSession::TransferInventoryItemTacticalIntent>(result.payload),
-				"eligible interrupt transfer emits one exact typed give intent");
-		}
 		controller.cancelInventoryTransfer();
-		const bool drop = (controller.inventoryOpen() || controller.openInventory(view)) &&
-			controller.selectInventorySource(view,14) && static_cast<bool>(controller.dropHeldItem(view));
-		CHECK(drop == test.drop,
-			"drop during an interrupt requires the selected actor to be interrupt-eligible and never runs while resolving");
+		const bool move = (controller.inventoryOpen() || controller.openInventory(view)) &&
+			controller.selectInventorySource(view,14) && static_cast<bool>(controller.inventorySwap(view,16));
+		CHECK(move == test.move,
+			"another pocket during an interrupt requires the selected actor to be interrupt-eligible and never runs while resolving");
 	}
 }
 
@@ -2958,7 +2292,7 @@ void TestInventoryTransferInvalidatesBothContexts()
 		FullEngineCoopClientController controller;
 		controller.synchronize(view);
 		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) &&
-			controller.beginInventoryTransfer(view), "transfer context fixture starts with source and exact recipient");
+			controller.selectInventoryRecipient(view,{2,1}), "transfer context fixture starts with source and exact recipient");
 		switch (change)
 		{
 			case 0: ++fixture.first.inventoryRevision; break;
@@ -2977,11 +2311,10 @@ void TestInventoryTransferInvalidatesBothContexts()
 			case 13: fixture.first.owner[0] = fixture.second.owner[0] = 2; break;
 			case 14: fixture.snapshot = Snapshot(true,1); break;
 		}
-		CHECK(!controller.inventoryTransfer(view,{2,1},6) && !controller.selectNextInventoryRecipient(view),
+		CHECK(!controller.selectInventoryRecipient(view,{2,1}),
 			"stale source, target, session, world, assignment and busy states fail before synchronization");
 		controller.synchronize(view);
-		CHECK(!controller.transferringInventory() && controller.inventorySourceSlot() == 65535 &&
-			controller.inventoryInspectedSlot() == 65535,
+		CHECK(!controller.transferringInventory() && controller.inventorySourceSlot() == 65535,
 			"synchronization invalidates both retained choices without replaying the transfer");
 	}
 }
@@ -3013,8 +2346,8 @@ void TestInventoryTransferRecipientsAreOwnedReadyHumans()
 		controller.synchronize(view);
 		CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) &&
 			!controller.selectInventoryRecipient(view,{1,1}) && !controller.selectInventoryRecipient(view,{3,1}) &&
-			!controller.selectInventoryRecipient(view,{2,2}) && !controller.beginInventoryTransfer(view) &&
-			!controller.transferringInventory() && controller.inventorySourceSlot() == 14 && controller.inventoryNotice()[0],
+			!controller.selectInventoryRecipient(view,{2,2}) && !controller.selectInventoryRecipient(view,{2,1}) &&
+			!controller.transferringInventory() && controller.inventorySourceSlot() == 14,
 			"give rejects self, hostile/unassigned/reincarnated, unready, remote, nonhuman or differently owned recipients");
 	}
 }
@@ -3037,19 +2370,19 @@ void TestStackIsSplitMergedAndPutDown()
 	auto view = fixture.view();
 	FullEngineCoopClientController controller; controller.synchronize(view);
 	const auto changed = [&] { ++fixture.first.inventoryRevision; view = fixture.view(); controller.synchronize(view); };
-	CHECK(controller.openInventory(view) && !controller.clickInventorySlot(view, 14) &&
+	CHECK(controller.openInventory(view) && !TakeOrPut(controller, view, 14) &&
 		controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 1, "a click takes one");
-	CHECK(!controller.clickInventorySlot(view, 14) && controller.inventorySourceSlot() == 65535 &&
+	CHECK(!TakeOrPut(controller, view, 14) && controller.inventorySourceSlot() == 65535 &&
 		controller.inventoryHeldCount() == 0, "the same pocket again puts it back");
-	CHECK(!controller.clickInventorySlot(view, 14, true) && controller.inventoryHeldCount() == 5, "with Shift it takes all");
-	CHECK(swapOf(controller.clickInventorySlot(view, 17)).part == CoopSession::HeldStackPart{},
+	CHECK(!TakeOrPut(controller, view, 14, true) && controller.inventoryHeldCount() == 5, "with Shift it takes all");
+	CHECK(swapOf(TakeOrPut(controller, view, 17)).part == CoopSession::HeldStackPart{},
 		"the whole stack goes by the order for whole slots");
 	CHECK(!controller.selectInventorySource(view, 14, 6) && !controller.selectInventorySource(view, 14, 2, 1) &&
 		!controller.selectInventorySource(view, 14, 1, 5) && controller.inventorySourceSlot() == 65535,
 		"nobody holds more than there is, or an object that is not there");
 
-	(void)controller.clickInventorySlot(view, 14);
-	auto swap = swapOf(controller.clickInventorySlot(view, 17));
+	(void)TakeOrPut(controller, view, 14);
+	auto swap = swapOf(TakeOrPut(controller, view, 17));
 	CHECK(swap.sourceSlot == 14 && swap.destinationSlot == 17 &&
 		swap.part == (CoopSession::HeldStackPart{1}) && swap.expectedInventoryRevision == 51,
 		"one goes into an empty pocket");
@@ -3058,30 +2391,30 @@ void TestStackIsSplitMergedAndPutDown()
 	changed();
 	CHECK(controller.inventorySourceSlot() == 65535, "then nothing is held");
 
-	(void)controller.clickInventorySlot(view, 14, true);
-	swap = swapOf(controller.clickInventorySlot(view, 16));
+	(void)TakeOrPut(controller, view, 14, true);
+	swap = swapOf(TakeOrPut(controller, view, 16));
 	CHECK(swap.part == (CoopSession::HeldStackPart{4}), "onto the same item the held ones join it");
 	fixture.first.slots[14] = stack(14, 45, 2);
 	fixture.first.slots[16] = stack(16, 45, 5);
 	changed();
 	CHECK(controller.inventorySourceSlot() == 14 && controller.inventoryHeldCount() == 2,
 		"those that found no room stay on the cursor");
-	(void)controller.clickInventorySlot(view, 14);
+	(void)TakeOrPut(controller, view, 14);
 
-	(void)controller.clickInventorySlot(view, 14);
-	swap = swapOf(controller.clickInventorySlot(view, 5));
+	(void)TakeOrPut(controller, view, 14);
+	swap = swapOf(TakeOrPut(controller, view, 5));
 	CHECK(swap.part == (CoopSession::HeldStackPart{1}) && swap.destinationSlot == 5, "one changes places with another item");
 	fixture.first.slots[14] = stack(14, 45, 1);
 	fixture.first.slots[5] = stack(5, 45, 1);
 	fixture.first.slots[18] = stack(18, 24, 1);
 	changed();
 	CHECK(controller.inventorySourceSlot() == 18 && controller.inventoryHeldCount() == 1, "which then hangs on the cursor");
-	(void)controller.clickInventorySlot(view, 18);
+	(void)TakeOrPut(controller, view, 18);
 
 	fixture.first.slots[14] = stack(14, 45, 5);
 	changed();
-	(void)controller.clickInventorySlot(view, 14, true);
-	(void)controller.clickInventorySlot(view, 16);
+	(void)TakeOrPut(controller, view, 14, true);
+	(void)TakeOrPut(controller, view, 16);
 	view = fixture.view(77);
 	controller.synchronize(view);
 	view = fixture.view();
@@ -3091,24 +2424,16 @@ void TestStackIsSplitMergedAndPutDown()
 	CHECK(controller.inventorySourceSlot() == 65535, "a refused order leaves nothing to wait for");
 
 	CHECK(controller.selectInventorySource(view, 14, 1, 2) && controller.inventoryHeldObject() == 2, "the popup gives the one clicked");
-	const auto off = controller.dropHeldItem(view);
-	const auto* drop = std::get_if<CoopSession::DropInventoryItemTacticalIntent>(&off.payload);
-	CHECK(off && drop && drop->part == (CoopSession::HeldStackPart{1, 2}), "exactly that one drops");
-	(void)controller.clickInventorySlot(view, 14);
+	CHECK(swapOf(controller.inventorySwap(view, 17)).part == (CoopSession::HeldStackPart{1, 2}), "exactly that one goes");
+	(void)TakeOrPut(controller, view, 14);
 	const auto gift = controller.giveHeldItem(view, {7,700});
 	const auto* give = std::get_if<CoopSession::GiveItemTacticalIntent>(&gift.payload);
 	CHECK(gift && give && give->part == (CoopSession::HeldStackPart{1}), "one is given");
-	(void)controller.clickInventorySlot(view, 14);
+	(void)TakeOrPut(controller, view, 14);
 	const auto thrown = controller.passHeldItem(view, {2,1});
 	const auto* pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&thrown.payload);
 	CHECK(thrown && pass && pass->part == (CoopSession::HeldStackPart{1}), "one is passed");
-	CHECK(!controller.clickInventorySlot(view, 14) && controller.selectInventoryRecipient(view, {2,1}),
-		"one is held over a teammate's panel");
-	const auto across = controller.clickInventorySlot(view, 14);
-	pass = std::get_if<CoopSession::TransferInventoryItemTacticalIntent>(&across.payload);
-	CHECK(across && pass && pass->destinationSlot == 14 && pass->part == (CoopSession::HeldStackPart{1}),
-		"and joins the same item there");
-	(void)controller.clickInventorySlot(view, 14, true);
+	(void)TakeOrPut(controller, view, 14, true);
 	const auto fitted = controller.attachInventoryItem(view, 14, 7);
 	const auto* attach = std::get_if<CoopSession::AttachItemTacticalIntent>(&fitted.payload);
 	CHECK(fitted && attach && attach->object == CoopSession::AnyObjectOfStack, "one of the held ones is fitted");
@@ -3177,7 +2502,7 @@ void TestItemBoxOrdersAndTheRobotIsReloaded()
 	view.outstandingCommandId = 0;
 	controller.synchronize(view);
 	CHECK(controller.inventorySourceSlot() == 20 && controller.inventoryHeldCount() == 1, "refused: it still hangs there");
-	(void)controller.clickInventorySlot(view, 20);
+	(void)TakeOrPut(controller, view, 20);
 	fixture.first.slots[20] = {20};
 	fixture.first.inventoryRevision = 51;
 	changed();
@@ -3185,7 +2510,7 @@ void TestItemBoxOrdersAndTheRobotIsReloaded()
 	CHECK(!controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
 		controller.selectInventorySource(view, 14) && !controller.heldAmmunition(view) && !controller.reloadRobot(view, {2,1}) &&
 		controller.selectInventorySource(view, 14), "only with ammunition held");
-	CHECK(!controller.clickInventorySlot(view, 17, true) && controller.heldAmmunition(view) &&
+	CHECK(!TakeOrPut(controller, view, 17, true) && controller.heldAmmunition(view) &&
 		!controller.reloadRobot(view, {1,1}) && !controller.reloadRobot(view, {7,700}) && !controller.reloadRobot(view, {}) &&
 		controller.inventorySourceSlot() == 17, "nobody else is a robot of ours");
 	const auto load = controller.reloadRobot(view, {2,1});
@@ -3559,157 +2884,6 @@ void TestItemsNearbyAreThePoolsTheMercsViewMarks()
 		!controller.itemsNearby(view, feet + 3), "with an item held there is no hand");
 }
 
-void TestGroundPickupSelectsExactAuthorityIdAndEmptyPocket()
-{
-	PickupFixture fixture;
-	auto view = fixture.view();
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-	const auto original = fixture.first;
-	CHECK(controller.openInventory(view) && controller.selectInventorySource(view,14) &&
-		controller.beginInventoryPickup(view) && controller.pickingUpInventory() &&
-		controller.inventorySourceSlot() == 65535 && controller.inventoryInspectedSlot() == 65535 &&
-		controller.inventoryGroundItem() == (TacticalWorldItemId{30,7}),
-		"P opens an exact-tile authority ground list and clears the former inventory swap source");
-	CHECK(!controller.selectInventorySource(view,5) && !controller.inspectInventorySlot(view,14) &&
-		!controller.inventorySwap(view,16) && !controller.beginInventoryTransfer(view) &&
-		!controller.selectInventoryRecipient(view,{2,1}),
-		"ground selection cannot become a held inventory source, swap or give action");
-	CHECK(!controller.selectInventoryGroundItem(view,{30,8}) && !controller.selectInventoryGroundItem(view,{}) &&
-		controller.inventoryGroundItem() == (TacticalWorldItemId{30,7}),
-		"unknown/reused world-item incarnations cannot replace the selected server identity");
-	CHECK(controller.selectNextInventoryGroundItem(view) && controller.inventoryGroundItem() == (TacticalWorldItemId{31,8}) &&
-		controller.selectNextInventoryGroundItem(view) && controller.inventoryGroundItem() == (TacticalWorldItemId{30,7}) &&
-		controller.selectNextInventoryGroundItem(view,false) && controller.inventoryGroundItem() == (TacticalWorldItemId{31,8}),
-		"Tab/brackets cycle the bounded sorted authority list in both directions without changing actors");
-	for (std::uint16_t slot : {0,5,6,7,13,14,15,55,65535})
-		CHECK(!controller.clickInventorySlot(view,slot) && controller.pickingUpInventory() &&
-			controller.inventoryGroundItem() == (TacticalWorldItemId{31,8}),
-			"only exact empty pockets accept pickup; hands, occupied slots, equipment and invalid indices retain selection");
-	CHECK(controller.inventoryPickupActionsEnabled(view),"pickup readiness is independent of inventory swap source");
-	const auto request = controller.clickInventorySlot(view,16);
-	CHECK(request && request.actor == (TacticalEntityId{1,1}) &&
-		std::holds_alternative<CoopSession::PickupWorldItemTacticalIntent>(request.payload),
-		"an empty pocket click emits one typed pickup intent");
-	if (request)
-	{
-		const auto& item = std::get<CoopSession::PickupWorldItemTacticalIntent>(request.payload);
-		CHECK(item.item == (TacticalWorldItemId{31,8}) && item.destinationSlot == 16 && item.expectedInventoryRevision == 51,
-			"pickup command binds the stable world item, exact destination and private inventory revision");
-	}
-	CHECK(fixture.first == original && fixture.snapshot.find({1,1})->actionPoints == 20 &&
-		controller.inventoryOpen() && !controller.pickingUpInventory() && !controller.inventoryGroundItem().valid() &&
-		!controller.inventoryPickup(view,16),
-		"submission clears only local mode; no pool item, pocket, AP or command replay is created locally");
-	CHECK(controller.selectInventoryGroundItem(view,{30,7}) && controller.pickingUpInventory(),
-		"explicit item selection can enter pickup mode for the installed controller driver");
-	controller.cancelInventoryPickup();
-	CHECK(controller.inventoryOpen() && !controller.pickingUpInventory() && fixture.first == original &&
-		!controller.moveToGrid(view,1010,0) && controller.selectInventorySource(view,14) && controller.inventorySwap(view,16),
-		"Esc/P cancels without dropping or moving, then ordinary inventory swaps still work");
-	CHECK(controller.selectInventorySource(view,14) && controller.beginInventoryTransfer(view) &&
-		!controller.beginInventoryPickup(view) && controller.transferringInventory(),
-		"pickup cannot silently replace a live give recipient");
-}
-
-void TestGroundPickupContextChangesInvalidateBeforeSubmit()
-{
-	for (unsigned change = 0; change < 15; ++change)
-	{
-		PickupFixture fixture;
-		auto view = fixture.view();
-		FullEngineCoopClientController controller;
-		controller.synchronize(view);
-		CHECK(controller.openInventory(view) && controller.beginInventoryPickup(view),"pickup context fixture starts selected");
-		switch (change)
-		{
-			case 0: ++fixture.first.inventoryRevision; break;
-			case 1: ++fixture.first.baselineId; break;
-			case 2: ++fixture.first.sessionEpoch; break;
-			case 3: fixture.first.owner[0] = 2; break;
-			case 4: ++fixture.first.groundItems[0].id.incarnation; break;
-			case 5: fixture.first.groundItems.clear(); break;
-			case 6: ++fixture.first.groundGrid; break;
-			case 7: fixture.first.groundLevel = 1; break;
-			case 8: fixture.assigned[2] = {9,1}; break;
-			case 9: view.resynchronizing = true; break;
-			case 10: fixture.snapshot = Snapshot(true,0,{},12); break;
-			case 11: fixture.owners[0] = nullptr; break;
-			case 12: view.snapshot = nullptr; break;
-			case 13: case 14:
-			{
-				auto actors = fixture.snapshot.actors();
-				if (change == 13) ++actors[0].grid;
-				else actors[0].level = 1;
-				CHECK(TacticalWorldSnapshot::create(11,{160,160},{9,2,0,true},Turn(0),
-					std::move(actors),fixture.snapshot) == TacticalSnapshotCreateError::None,
-					"changed actor tile/floor remains valid public state");
-				break;
-			}
-		}
-		CHECK(!controller.inventoryPickup(view,16) && !controller.inventoryPickupActionsEnabled(view) &&
-			!controller.selectNextInventoryGroundItem(view) && !controller.selectInventoryGroundItem(view,{31,8}),
-			"stale list, tile/floor, ownership, assignment, session, world or private revision cannot submit or silently rebind");
-		controller.synchronize(view);
-		CHECK(!controller.pickingUpInventory() && !controller.inventoryGroundItem().valid() &&
-			controller.inventorySourceSlot() == 65535 && controller.inventoryInspectedSlot() == 65535,
-			"synchronization revokes the pending ground item without carrying a new object into its selection");
-	}
-}
-
-void TestGroundPickupBusyInspectionAndEmptyScope()
-{
-	for (unsigned busy = 0; busy < 6; ++busy)
-	{
-		PickupFixture fixture;
-		auto actors = fixture.snapshot.actors();
-		if (busy == 3) actors[0].actionPoints = 0;
-		if (busy == 4) actors[0].life = 14;
-		if (busy == 5) actors[0].medicalService.providing = true;
-		CHECK(TacticalWorldSnapshot::create(11,{160,160},{9,2,0,true},Turn(busy == 2 ? 1 : 0,busy == 1),
-			std::move(actors),fixture.snapshot) == TacticalSnapshotCreateError::None,"busy pickup inspection fixture");
-		auto view = fixture.view(busy == 0 ? 77 : 0);
-		FullEngineCoopClientController controller;
-		controller.synchronize(view);
-		CHECK(controller.openInventory(view) && controller.beginInventoryPickup(view) &&
-			controller.selectNextInventoryGroundItem(view) && !controller.inventoryPickupActionsEnabled(view) &&
-			!controller.inventoryPickup(view,16) && controller.inventoryNotice()[0],
-			"outstanding, blocked, enemy phase, no AP, unconscious or servicing actors can inspect ground without pickup authority");
-		controller.synchronize(view);
-		CHECK(controller.pickingUpInventory() && controller.inventoryGroundItem() == (TacticalWorldItemId{31,8}),
-			"busy-state synchronization keeps current read-only ground details, not a false empty list");
-	}
-	PickupFixture fixture;
-	fixture.first.groundItems.clear();
-	auto view = fixture.view();
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-	CHECK(controller.openInventory(view) && controller.beginInventoryPickup(view) && controller.pickingUpInventory() &&
-		!controller.inventoryGroundItem().valid() && !controller.selectNextInventoryGroundItem(view) &&
-		!controller.inventoryPickup(view,16),"an authoritative empty exact-tile list is inspectable without inventing a target");
-	controller.cancelInventoryPickup();
-	fixture.first.groundGrid = -1;
-	fixture.first.groundLevel = -1;
-	CHECK(!controller.beginInventoryPickup(view) && !controller.pickingUpInventory() && controller.inventoryNotice()[0],
-		"unavailable ground projection is explicitly different from no supported items on a known tile");
-	fixture.first.groundGrid = 1001;
-	fixture.first.groundLevel = 0;
-	for (std::uint16_t index = 0; index < 64; ++index)
-		fixture.first.groundItems.push_back({{static_cast<std::uint32_t>(70000 + index),9},
-			{index,45,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
-				CoopSession::CoopInventoryStatusKind::Condition,0}});
-	fixture.first.groundItemsTruncated = true;
-	CHECK(controller.beginInventoryPickup(view),"bounded capped ground list can be browsed without guessing omitted items");
-	for (unsigned index = 0; index < 64; ++index)
-	{
-		CHECK(controller.inventoryGroundItem() == (TacticalWorldItemId{70000 + index,9}),
-			"every capped-list entry retains its exact world-item identity");
-		CHECK(controller.selectNextInventoryGroundItem(view),"all64 listed entries can be reached through normal item cycling");
-	}
-	CHECK(controller.inventoryGroundItem() == (TacticalWorldItemId{70000,9}) &&
-		!controller.selectInventoryGroundItem(view,{70064,9}),
-		"capped list wraps after the64th entry and cannot select an item the server did not publish");
-}
 }
 
 void TestInventoryReadinessLossRevokesSourceWithoutExternalSynchronization()
@@ -3727,8 +2901,8 @@ void TestInventoryReadinessLossRevokesSourceWithoutExternalSynchronization()
 		else if (change == 3) fixture.snapshot = Snapshot(true,0,{},11,false,TacticalInterruptPhase::Resolving,9);
 		else fixture.snapshot = Snapshot(true,0,{},11,false,TacticalInterruptPhase::Active,9);
 		CHECK(!controller.inventorySwap(view,6) && controller.inventorySourceSlot()==65535 &&
-			controller.inventoryOpen() && controller.inspectInventorySlot(view,15),
-			"direct confirmation revokes blocked source while retaining read-only owned inspection");
+			controller.inventoryOpen(),
+			"direct confirmation revokes the blocked source and the panel stays");
 		fixture.snapshot = Snapshot(); view.outstandingCommandId = 0;
 		CHECK(!controller.inventorySwap(view,6) && controller.selectInventorySource(view,14) &&
 			controller.inventorySwap(view,6), "readiness recovery requires a deliberate fresh source");
@@ -3763,23 +2937,18 @@ int main()
 	TestInventoryOrdinarySwapsArePureAndSlotBounded();
 	TestAnyItemHangsOnTheCursorWhileItLiesThere();
 	TestInventoryModalControlsAndBusyInspection();
-	TestInventoryInspectionNeverBecomesASwapCursor();
 	TestInventoryContextChangesRevokeRetainedChoices();
 	TestInventoryReadinessLossRevokesSourceWithoutExternalSynchronization();
 	TestInventoryOrdinaryEquipmentRemainsAuthorityValidated();
 	TestSelectionUsesOnlyAssignedPresentActors();
 	TestStandingDecisionClosesModesAndKeepsTheMerc();
 	TestExactActorSelectionValidatesIdentityAndModalState();
-	TestNumericMoveEntryProducesOneTypedRequest();
 	TestDirectGridMoveIsBoundedPureAndAuthorityGated();
-	TestRelativeMoveProducesEveryAdjacentPayload();
-	TestRelativeMoveUsesRectangularColumnStride();
-	TestRelativeMoveRejectsEdgesAndRowWrapping();
-	TestRelativeMoveFailsClosedForInvalidState();
+	TestMoveFailsClosedForInvalidState();
 	TestTurnBasedMovementRequiresPositiveActionPoints();
 	TestInvalidAndOutstandingInputsFailClosed();
 	TestResynchronizationRetainsSelectionAndFreezesActions();
-	TestDestinationAndAttackModesAreWorldEpochBound();
+	TestModesAreWorldEpochBound();
 	TestReplicatedCommandGateLocksAndRecovers();
 	TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc();
 	TestInterruptSelectsTheMercsOfThisPlayerInTurn();
@@ -3800,15 +2969,9 @@ int main()
 	TestAttackTargetingUsesCanonicalHostility();
 	TestMeleeTargetingOffersHostilesOnTheMercsLevel();
 	TestFirstAidOffersSelfAid();
-	TestDoorSelectionProducesExactInverseIntent();
-	TestExactDoorSelectionIsTransactionalAndEpochBound();
 	TestDoorSelectionFailsClosedAcrossReplicaChanges();
-	TestNormalTacticalUiCommandsTranslateWithoutLocalExecution();
-	TestNormalTacticalUiTranslationFailsClosed();
-	TestInventoryOrdinarySwapsArePureAndSlotBounded();
 	TestOrdinaryArmorAndFaceSwapsKeepTransferAndDropBounded();
-	TestInventoryDropIsStocksItemCursorClick();
-	TestInventoryDropRefusesStaleContextOnly();
+	TestHeldItemOrdersRefuseStaleContextOnly();
 	TestHeldItemIsGivenByAClickOnAnNpc();
 	TestHeldItemFittedOntoAnotherLeavesTheCursor();
 	TestSpaceWithThePanelUpFollowsStock();
@@ -3828,19 +2991,10 @@ int main()
 	TestTrappedThingsOfAPileAreAskedAbout();
 	TestFlaggedMinesTakeStocksFourAnswers();
 	TestItemsNearbyAreThePoolsTheMercsViewMarks();
-	TestAnyItemHangsOnTheCursorWhileItLiesThere();
-	TestInventoryModalControlsAndBusyInspection();
-	TestInventoryInspectionNeverBecomesASwapCursor();
-	TestInventoryContextChangesRevokeRetainedChoices();
-	TestInventoryTransferUsesBothPrivateRevisionsWithoutMutation();
-	TestInventoryTransferAndDropFollowInterruptEligibility();
+	TestHeldItemOverATeammatesPanelMutatesNothing();
+	TestInventoryOrdersFollowInterruptEligibility();
 	TestInventoryTransferInvalidatesBothContexts();
 	TestInventoryTransferRecipientsAreOwnedReadyHumans();
-	TestGroundPickupSelectsExactAuthorityIdAndEmptyPocket();
-	TestGroundPickupContextChangesInvalidateBeforeSubmit();
-	TestInventoryReadinessLossRevokesSourceWithoutExternalSynchronization();
-	TestInventoryOrdinaryEquipmentRemainsAuthorityValidated();
-	TestGroundPickupBusyInspectionAndEmptyScope();
 	if (Failures == 0)
 		std::printf("full-engine co-op client controller tests passed\n");
 	return Failures == 0 ? 0 : 1;

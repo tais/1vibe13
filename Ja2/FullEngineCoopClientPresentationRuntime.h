@@ -174,8 +174,8 @@ std::int8_t FullEngineCoopClientPresentationViewLevel() noexcept;
 // Stock's Tab. False while there is no tactical view.
 bool ToggleFullEngineCoopClientPresentationViewLevel() noexcept;
 
-// Resolves one physical left-button release against the adapter-owned TEAM
-// roster first, then the passive radar and renderer-owned tactical viewport.
+// Resolves one physical left-button release against the faces of stock's panel
+// first, then the renderer-owned tactical viewport.
 // It reads neither legacy mouse regions nor local pathing/simulation state.
 // Failure leaves the caller's output untouched.
 bool ResolveFullEngineCoopClientPresentationClick(
@@ -218,14 +218,8 @@ bool ProjectFullEngineCoopClientPresentationActor(TacticalEntityId actor,
 	FullEngineCoopClientActorScreenBox& body,
 	std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits>& name) noexcept;
 
-struct FullEngineCoopClientPresentationLootModel;
-// Runs before the incremental world renderer. Requests a full repaint only
-// while a loot overlay is visible or one previous overlay needs clearing.
+// Runs before the incremental world renderer.
 void PrepareFullEngineCoopClientPassiveWorldFrame() noexcept;
-// Copied last-rendered marker/hit geometry, revalidated against current view.
-// Intended for read-only UI diagnostics; contains no item identities.
-bool CaptureFullEngineCoopClientPresentationLoot(
-	FullEngineCoopClientPresentationLootModel& output) noexcept;
 
 FullEngineCoopClientGameScreenPresentationReadiness
 GetFullEngineCoopClientPresentationReadiness() noexcept;

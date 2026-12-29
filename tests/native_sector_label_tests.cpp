@@ -6,7 +6,6 @@
 #include "Font.h"
 #include "Font Control.h"
 #include "Ja2/CoopClientPlaceNames.h"
-#include "Ja2/FullEngineCoopClientPresentationInventory.h"
 #include "MemMan.h"
 #include "Queen Command.h"
 #include "Tactical Save.h"
@@ -198,16 +197,6 @@ void CheckOptionalFontLookup()
     INT16 index = 123;
     check(!TryGetIndex(L'A', &index) && index == 123 && !TryGetIndex(L'A', nullptr),
         "optional glyph lookup rejects an unloaded manager without touching output");
-    const std::uint16_t text[] = {'A',0};
-    const auto previousFontsInit = gfFontsInit;
-    const auto previousTinyFont = TINYFONT1;
-    gfFontsInit = FALSE;
-    check(!DrawFullEngineCoopClientLootCaption(text,{0,0,20,20}),
-        "the caption over an item refuses an uninitialized font service before framebuffer access");
-    gfFontsInit = TRUE; TINYFONT1 = 0;
-    check(!DrawFullEngineCoopClientLootCaption(text,{0,0,20,20}),
-        "the caption over an item refuses an unloaded font object before framebuffer access");
-    gfFontsInit = previousFontsInit; TINYFONT1 = previousTinyFont;
     auto* symbols = static_cast<UINT16*>(MemAlloc(32769 * sizeof(UINT16)));
     if (!symbols) std::exit(1);
     std::fill_n(symbols,32769,UINT16('A'));

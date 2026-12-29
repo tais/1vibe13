@@ -1,21 +1,18 @@
 #ifndef JA2_FULL_ENGINE_COOP_CLIENT_PRESENTATION_INPUT_H
 #define JA2_FULL_ENGINE_COOP_CLIENT_PRESENTATION_INPUT_H
 
-#include "FullEngineCoopClientPresentationLoot.h"
-
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include <cstddef>
 #include <cstdint>
 
 // Canonical semantic result of resolving one physical presentation click.
-// Coordinates never cross this boundary: roster identity or an authority grid
+// Coordinates never cross this boundary: whose face it is or an authority grid
 // plus its presentation surface is copied by value before dispatch.
 enum class FullEngineCoopClientPresentationClickKind : std::uint8_t
 {
 	None,
 	RosterActor,
-	RadarGrid,
 	WorldGrid
 };
 
@@ -25,10 +22,6 @@ struct FullEngineCoopClientPresentationClick
 		FullEngineCoopClientPresentationClickKind::None;
 	TacticalEntityId actor;
 	std::int32_t grid = -1;
-	// Keep the terrain result as well: tactical targeting modes must never
-	// reinterpret a loot overlay as their own target or bypass modal priority.
-	bool hasLoot = false;
-	FullEngineCoopClientPresentationLootHit loot;
 	// The level `grid` lies on: the one the view shows.
 	std::int8_t level = 0;
 };
@@ -63,29 +56,15 @@ struct FullEngineCoopClientPresentationViewportTransform
 	}
 };
 
-// Immutable passive-radar state required to invert one logical-screen point
-// into the authority's row-major tactical grid.  The origin is the exact
-// absolute isometric coordinate used to draw map cell (0, 0), so input cannot
-// silently assume that a rectangular map is centered in the radar rectangle.
-struct FullEngineCoopClientPresentationRadarTransform
-{
-	std::int32_t radarLeft = 0;
-	std::int32_t radarTop = 0;
-	std::int32_t radarRight = 0;  // exclusive
-	std::int32_t radarBottom = 0; // exclusive
-	double scaleX = 0.0;
-	double scaleY = 0.0;
-	std::int32_t markerOriginX = 0;
-	std::int32_t markerOriginY = 0;
-
-	bool valid() const noexcept;
-};
+// How high the ground of a tile is drawn; false when the map does not say.
+using FullEngineCoopClientPresentationHeightReader = bool (*)(
+	std::int32_t grid, std::uint16_t& height, void* context) noexcept;
 
 // The ground a point on the map view lies on: how high each tile is drawn, and
 // the level the view shows with how much higher its roofs are drawn.
 struct FullEngineCoopClientPresentationGround
 {
-	FullEngineCoopClientPresentationLootHeightReader height = nullptr;
+	FullEngineCoopClientPresentationHeightReader height = nullptr;
 	void* context = nullptr;
 	std::int8_t level = 0;
 	std::int32_t roofHeight = 0;
@@ -122,17 +101,6 @@ ResolveFullEngineCoopClientPresentationGrid(
 	const FullEngineCoopClientPresentationViewportTransform& transform,
 	const TacticalWorldDimensions& dimensions,
 	const FullEngineCoopClientPresentationGround& ground,
-	std::int32_t screenX,
-	std::int32_t screenY,
-	std::int32_t& destinationGrid) noexcept;
-
-// Inverts the same isometric transform used by the passive radar camera
-// outline.  It reads no legacy radar region or tactical input state. Failure
-// is strongly transactional: destinationGrid is left unchanged.
-FullEngineCoopClientPresentationGridHitResult
-ResolveFullEngineCoopClientPresentationRadarGrid(
-	const FullEngineCoopClientPresentationRadarTransform& transform,
-	const TacticalWorldDimensions& dimensions,
 	std::int32_t screenX,
 	std::int32_t screenY,
 	std::int32_t& destinationGrid) noexcept;

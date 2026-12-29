@@ -5,8 +5,8 @@
 
 // The cursor the co-op client's tactical view shows, as stock does per action:
 // the walk or run cursor over the map, the target, punch, knife or throw
-// cursor while aiming, the grab hand while picking a door, the first-aid
-// cross while picking a patient, stock's talk cursor over an NPC the merc can
+// cursor while aiming, the grab hand over a door, the first-aid cross with a
+// medical kit in hand, stock's talk cursor over an NPC the merc can
 // talk to, stock's hand over the items at the merc's feet (the normal hand in
 // real time and the OK hand in turn-based combat as in stock's
 // UIHandleInteractiveTilesAndItemsOnTerrain; 11.16) and the OK hand over a
@@ -117,11 +117,10 @@ struct FullEngineCoopClientCursorInput
 	bool edgeAllowed = false;
 	bool edgeArmed = false;
 	bool turnBasedCombat = false;
-	bool selectingFirstAid = false;
+	bool selectingFirstAid = false;  // stock's first-aid cursor is up
 	// A soldier is drawn under the mouse and the medic stands on the level in
 	// view (stock's red cross: any soldier).
 	bool aidOverActor = false;
-	bool enteringDestination = false;
 	bool hasSelection = false;
 	bool running = false;
 	bool mapPlotting = false;    // the strategic map plots a route; the mouse is over the map
@@ -150,7 +149,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	// panel at the bottom edge (Handle UI.cpp, MOVE_MODE).
 	if (input.edge != FullEngineCoopClientEdge::None && !input.inventoryOpen && !input.targetingAttack &&
 		!input.throwTargeting && !input.useTargeting && !input.lookCursor && !input.talkCursor && !input.selectingDoor && !input.selectingFirstAid &&
-		!input.handCursor && !input.enteringDestination && input.hasSelection)
+		!input.handCursor && input.hasSelection)
 	{
 		const int side = static_cast<int>(input.edge) - static_cast<int>(FullEngineCoopClientEdge::North);
 		const Cursor first = !input.edgeAllowed ? Cursor::NoExitNorth
@@ -168,7 +167,7 @@ inline FullEngineCoopClientCursor ChooseFullEngineCoopClientCursor(
 	if (input.lookCursor) return Cursor::Look;
 	if (input.selectingDoor) return Cursor::Normal;
 	if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;
-	if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;
+	if (!input.hasSelection) return Cursor::Normal;
 	// Stock's hand mode: the OK hand over what the merc can use, else the plain one.
 	if (input.handCursor)
 		return input.overVictim || input.overItemsAtFeet || input.handOverItems || input.overUsableDoor

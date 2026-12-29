@@ -21,10 +21,8 @@ class DropInputFailure(drop.DropFailure):
     pass
 
 
-INVALID_ITEM = [0xFFFFFFFF, 0]
 UI_FIELDS = {"request", "kind", "ready", "open", "actor", "session", "world", "baseline",
-             "inventory_revision", "source", "pickup_open", "ground_item",
-             "ground_count", "ground_truncated", "actions_enabled", "step", "queued_events",
+             "inventory_revision", "source", "actions_enabled", "step", "queued_events",
              "revision", "outstanding", "receipt"}
 QUEUE_FIELDS = {"request", "kind", "queued", "step", "actor", "source", "item", "session",
                 "world", "baseline", "inventory_revision", "revision", "outstanding",
@@ -113,15 +111,13 @@ def _ui(probe, guard, initial, sender, identity, deadline):
             reply["actor"] != list(identity) or
             not isinstance(reply["actor"], list) or any(type(value) is not int for value in reply["actor"]) or
             any(type(reply[field]) is not bool for field in
-                ("open", "pickup_open", "ground_truncated", "actions_enabled")) or
+                ("open", "actions_enabled")) or
             any(not _integer(reply[field], 1, U64_MAX) for field in
                 ("session", "world", "baseline", "inventory_revision", "revision")) or
             (reply["session"], reply["world"], reply["baseline"], reply["inventory_revision"]) !=
             (*world, owner["baseline"], owner["revision"]) or
             not _integer(reply["source"], 0, NO_SLOT) or not _integer(reply["step"], 0, 7) or
-            not _integer(reply["queued_events"], 0, 256) or not _integer(reply["ground_count"], 0, 64) or
-            not isinstance(reply["ground_item"], list) or len(reply["ground_item"]) != 2 or
-            any(not _integer(value, 0, 0xFFFFFFFF) for value in reply["ground_item"]) or
+            not _integer(reply["queued_events"], 0, 256) or
             reply["outstanding"] != 0 or type(reply["outstanding"]) is not int or
             reply["receipt"] != initial[sender].get("receipt") or
             reply["revision"] < initial[sender]["revision"]):
@@ -133,14 +129,12 @@ def _ui(probe, guard, initial, sender, identity, deadline):
     return reply
 
 
-def _expected_ui(step, source, item):
-    selected = source if step in (2, 4) else NO_SLOT
-    return {"open": step != 7, "source": selected, "pickup_open": False, "ground_item": INVALID_ITEM,
-            "ground_count": 0, "ground_truncated": False}
+def _expected_ui(step, source):
+    return {"open": step != 7, "source": source if step in (2, 4) else NO_SLOT}
 
 
-def _wait_ui(probes, guard, sender, identity, source, initial, deadline, step, item=(0, 0)):
-    expected = _expected_ui(step, source, item)
+def _wait_ui(probes, guard, sender, identity, source, initial, deadline, step):
+    expected = _expected_ui(step, source)
     for _ in range(128):
         if time.monotonic() >= deadline:
             break
@@ -221,8 +215,7 @@ def certify_two_client_drop_input(clients, server, timeout_seconds):
         _same_read_only(initial, selected, sender, identity)
         initial = selected
         ui = _ui(probes[sender], guard, initial, sender, identity, deadline)
-        if (ui["open"] or ui["pickup_open"] or ui["step"] or ui["queued_events"] or
-                ui["source"] != NO_SLOT or ui["ground_item"] != INVALID_ITEM):
+        if ui["open"] or ui["step"] or ui["queued_events"] or ui["source"] != NO_SLOT:
             raise DropInputFailure("Screen drop requires a fresh closed modal-free input sequence")
         # The open panel covers the bottom of the view: centre the camera on
         # the merc so a tile beside him shows above it (test plumbing).

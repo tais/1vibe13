@@ -136,7 +136,7 @@ def certify_two_client_portraits(clients, server, timeout_seconds, *, inventory_
             identity = tuple(ui["actor"])
             owner = initial["inventories"][sender].get(identity)
             if (not _integer(identity[0], 0, 255) or not _integer(identity[1], 1, 4294967295) or
-                    owner is None or ui["open"] or ui["source"] != NO_SLOT or ui["inspected"] != NO_SLOT or
+                    owner is None or ui["open"] or ui["source"] != NO_SLOT or
                     any(not _integer(ui.get(field), 1, 18446744073709551615)
                         for field in ("baseline", "inventory_revision")) or
                     (ui["baseline"], ui["inventory_revision"]) != (owner["baseline"], owner["revision"])):
@@ -158,7 +158,7 @@ def certify_two_client_portraits(clients, server, timeout_seconds, *, inventory_
                 raise PortraitFailure(f"roster capture reply was rejected or ambiguous; no replay: {reply}")
             size = _wait_inventory_png(path, (ui["width"], ui["height"]), guard, deadline)
             closed = _ui_read(probe, guard, world, deadline, identity, owner)
-            if closed["open"] or closed["source"] != NO_SLOT or closed["inspected"] != NO_SLOT:
+            if closed["open"] or closed["source"] != NO_SLOT:
                 raise PortraitFailure("roster capture changed the closed Screen panel")
             if _protected(_states(probes, deadline, guard), world) != initial:
                 raise PortraitFailure("roster capture changed assignments, descriptors, inventory or receipts")

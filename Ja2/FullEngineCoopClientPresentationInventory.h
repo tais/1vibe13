@@ -2,33 +2,26 @@
 #define JA2_FULL_ENGINE_COOP_CLIENT_PRESENTATION_INVENTORY_H
 
 #include "FullEngineCoopClientPresentationPassiveUi.h"
-#include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
-namespace CoopSession { struct CoopOwnerInventorySnapshot; }
-
 inline constexpr std::uint16_t FullEngineCoopClientInventoryNoSlot = 0xffff;
 inline constexpr std::size_t FullEngineCoopClientInventoryNativeSlots = 55;
 
-// Controller-owned choices only; not a second inventory or item cursor.
+// What the controller has open and on stock's item cursor; not a second inventory.
 struct FullEngineCoopClientPresentationInventoryControls
 {
 	bool open = false;
 	TacticalEntityId actor;
 	std::uint64_t worldGeneration = 0;
+	// The pocket the item on the cursor lies in, of whoever has it.
 	std::uint16_t selectedSourceSlot = FullEngineCoopClientInventoryNoSlot;
 	bool actionsEnabled = false;
-	std::uint16_t inspectedSlot = FullEngineCoopClientInventoryNoSlot;
-	// In give mode actor is the recipient; transferSource remains the focused
-	// merc. The source item is copied, never a native cursor object.
+	// While the item on the cursor is held over somebody else's panel, `actor` is that
+	// other merc; transferSource remains the one who has it.
 	TacticalEntityId transferSource;
-	std::uint16_t transferItem = 0;
-	std::uint8_t transferCount = 0;
-	bool pickupOpen = false;
-	TacticalWorldItemId groundItem;
 	// Stock's talk cursor is up: the panel's Talk button is pressed.
 	bool talkCursor = false;
 	// How many of the selected stack hang on stock's item cursor; 0: all of it.
@@ -47,71 +40,6 @@ struct FullEngineCoopClientPresentationInventoryClick
 	// the players' account.
 	bool money = false;
 };
-
-enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
-{
-	Empty,
-	Ordinary,
-	Unsupported
-};
-
-// Copied authority semantics only; item metadata is never used
-// to infer the unit of a status value or estimate a stack's resources.
-enum class FullEngineCoopClientInventoryStatusKind : std::uint8_t
-{
-	Unknown,
-	Condition,
-	AmmoRounds,
-	MedicalKitPoints,
-	ToolKitPoints,
-	Money
-};
-
-struct FullEngineCoopClientInventorySlotModel
-{
-	std::uint16_t item = 0;
-	std::uint8_t count = 0;
-	std::int16_t firstCondition = 0;
-	FullEngineCoopClientInventorySlotKind kind =
-		FullEngineCoopClientInventorySlotKind::Empty;
-	FullEngineCoopClientInventoryStatusKind statusKind =
-		FullEngineCoopClientInventoryStatusKind::Unknown;
-	std::uint32_t resourceTotal = 0;
-};
-
-struct FullEngineCoopClientPresentationInventoryModel
-{
-	TacticalEntityId actor;
-	std::uint64_t worldGeneration = 0;
-	std::uint64_t inventoryRevision = 0;
-	std::array<FullEngineCoopClientInventorySlotModel,
-		FullEngineCoopClientInventoryNativeSlots> slots{};
-	std::size_t slotCount = 0;
-	std::uint16_t selectedSourceSlot = FullEngineCoopClientInventoryNoSlot;
-	std::uint16_t inspectedSlot = FullEngineCoopClientInventoryNoSlot;
-	bool actionsEnabled = false;
-	bool newInventory = true;
-	TacticalEntityId transferSource;
-	std::uint16_t transferItem = 0;
-	std::uint8_t transferCount = 0;
-	bool pickupOpen = false;
-	TacticalWorldItemId groundItem;
-	FullEngineCoopClientInventorySlotModel groundItemSummary;
-	std::size_t groundItemIndex = 0;
-	std::size_t groundItemCount = 0;
-	bool groundItemsTruncated = false;
-	std::uint8_t heldCount = 0;
-};
-
-// The owner view must already be admitted by the core's current-session,
-// current-baseline, current-assignment getter. This additional UI check binds
-// it to the exact selected public actor/world and copies every field.
-// Unsupported native layouts (>55 slots) fail rather than hide carried items.
-bool BuildFullEngineCoopClientPresentationInventoryModel(
-	const TacticalWorldSnapshot& world,
-	const CoopSession::CoopOwnerInventorySnapshot& ownerInventory,
-	const FullEngineCoopClientPresentationInventoryControls& controls,
-	FullEngineCoopClientPresentationInventoryModel& output) noexcept;
 
 // Where stock's merc panel has things: the panel itself is stock's own drawing and stock's
 // own buttons (CoopClientStockPanels.h), and what is clicked in its pockets is an order of
@@ -139,15 +67,13 @@ bool BuildFullEngineCoopClientPresentationInventoryLayout(
 	std::uint16_t nativePanelWidth, bool newInventory,
 	FullEngineCoopClientPresentationInventoryLayout& output) noexcept;
 
+// What lies at that point, whatever is in the pockets and on the item cursor. `slotCount`:
+// how many pockets the merc has.
 FullEngineCoopClientPresentationInventoryClick
 HitTestFullEngineCoopClientPresentationInventory(
-	const FullEngineCoopClientPresentationInventoryModel& model,
-	const FullEngineCoopClientPresentationInventoryLayout& layout,
+	const FullEngineCoopClientPresentationInventoryLayout& layout, std::size_t slotCount,
 	std::int32_t x, std::int32_t y) noexcept;
 
-// The line of text over what lies on a tile, in the native renderer's translation unit.
-bool DrawFullEngineCoopClientLootCaption(const std::uint16_t* text,
-	const FullEngineCoopClientPassiveUiRect& place) noexcept;
 // Stock's item cursor fits a held item onto the one it is placed on when the
 // item data allows it (an attachment onto a gun, a grenade into a launcher;
 // 11.13). A public preflight from item numbers only: the authority repeats the

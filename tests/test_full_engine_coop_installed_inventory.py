@@ -435,7 +435,7 @@ class InventoryDriverTests(unittest.TestCase):
 class InventoryUiTests(unittest.TestCase):
     def certify(self, *, ready=True, actions=True, reject_action=0, stuck_action=0,
                 foreign=False, revision_change=False, source_lost=False,
-                no_ordinary=False, no_unsupported=False, mutation=False,
+                no_ordinary=False, mutation=False,
                 existing=False, bad_capture_path=False, delayed=False, typed=False):
         snapshots = held_kit_states() if typed else initial_states()
         owner = snapshots[0]["inventories"][0]
@@ -445,17 +445,13 @@ class InventoryUiTests(unittest.TestCase):
             for slot in owner["slots"]:
                 if slot["item"] and slot["slot"] != 1:
                     slot.update(support=2, status_kind=0, resource_total=0)
-        if no_unsupported:
-            for slot in owner["slots"]:
-                if slot["support"] == 2:
-                    slot.update(item=0, count=0, condition=0, support=0, status_kind=0, resource_total=0)
         self.commands = []
         self.clock = 0.0
         self.png_waits = []
         identity = owner["actor"][:]
         ui = {"ready": ready, "open": False, "actor": identity[:],
               "session": 1, "world": 2, "baseline": 1, "inventory_revision": 1,
-              "source": inventory.NO_SLOT, "inspected": inventory.NO_SLOT,
+              "source": inventory.NO_SLOT,
               "actions_enabled": actions, "width": 640, "height": 480}
         if foreign:
             ui["actor"] = [99, 1]
@@ -467,18 +463,13 @@ class InventoryUiTests(unittest.TestCase):
             if action == 1:
                 ui["open"] = True
             elif action == 2:
-                ui["inspected"] = slot
-                item = owner["slots"][slot]
-                if actions and item["support"] == 1 and slot < 55:
-                    if ui["source"] not in (inventory.NO_SLOT, slot):
-                        raise AssertionError("inspection-only control attempted a gameplay destination")
-                    ui["source"] = inventory.NO_SLOT if ui["source"] == slot else slot
-                elif source_lost:
-                    ui["source"] = inventory.NO_SLOT
+                if not actions or ui["source"] not in (inventory.NO_SLOT, slot):
+                    raise AssertionError("a click without an order meant another pocket")
+                ui["source"] = inventory.NO_SLOT if ui["source"] == slot or source_lost else slot
                 if revision_change:
                     ui["inventory_revision"] += 1
             elif action == 4:
-                ui.update(open=False, source=inventory.NO_SLOT, inspected=inventory.NO_SLOT)
+                ui.update(open=False, source=inventory.NO_SLOT)
                 if mutation:
                     snapshots[0]["receipt"]["command"] += 1
 
@@ -541,12 +532,11 @@ class InventoryUiTests(unittest.TestCase):
         return [("INVENTORY_INPUT", 1, *command[1:3], 65535) if command[0] == "CLICK" else command
                 for command in self.commands if command[0] in ("INVENTORY_INPUT", "CLICK")]
 
-    def test_real_control_sequence_opens_inspects_ordinary_and_unsupported_captures_and_closes(self):
+    def test_real_control_sequence_opens_holds_captures_puts_back_and_closes(self):
         evidence = self.certify(delayed=True)
-        self.assertEqual([command[1] for command in self.inputs()], [1, 2, 2, 3, 4])
-        self.assertEqual([command[4] for command in self.inputs()], [65535, 5, 7, 7, 65535])
-        self.assertEqual([item["source"] for item in evidence["inspections"]], [5, 5])
-        self.assertTrue(evidence["unsupported_inspected"])
+        self.assertEqual([command[1] for command in self.inputs()], [1, 2, 3, 2, 4])
+        self.assertEqual([command[4] for command in self.inputs()], [65535, 5, 5, 5, 65535])
+        self.assertTrue(evidence["held"])
         self.assertTrue(evidence["closed"])
         self.assertTrue(evidence["no_gameplay_submission"])
         self.assertEqual(evidence["pixel_size"], [640, 480])
@@ -556,28 +546,20 @@ class InventoryUiTests(unittest.TestCase):
                             for command in self.commands))
         self.assertEqual(evidence["opened_by"], "portrait right-click")
 
-    def test_busy_turn_can_inspect_without_selecting_any_source(self):
+    def test_busy_turn_shows_the_panel_without_a_click_in_it(self):
         evidence = self.certify(actions=False)
-        self.assertEqual([item["source"] for item in evidence["inspections"]], [65535, 65535])
+        self.assertEqual([command[1] for command in self.inputs()], [1, 3, 4])
+        self.assertFalse(evidence["held"])
 
-    def test_typed_toolkit_capture_keeps_unsupported_source_proof_and_cancels_same_source(self):
+    def test_typed_toolkit_is_the_one_on_the_picture(self):
         for actions in (False, True):
             with self.subTest(actions=actions):
                 evidence = self.certify(typed=True, delayed=True, actions=actions)
-                self.assertEqual([command[1] for command in self.inputs()], [1, 2, 2, 2, 3, 4])
-                self.assertEqual([command[4] for command in self.inputs()], [65535, 6, 7, 6, 6, 65535])
+                self.assertEqual([command[1] for command in self.inputs()], [1, 2, 3, 2, 4] if actions else [1, 3, 4])
+                self.assertEqual({command[4] for command in self.inputs()}, {65535, 6})
                 self.assertEqual(evidence["captured_status_kind"], inventory.TOOL_KIT_POINTS)
                 self.assertEqual(evidence["captured_resource_total"], 99)
-                self.assertTrue(evidence["unsupported_inspected"])
-                self.assertTrue(evidence["inspections"][-1]["same_source_cancel"])
-                self.assertEqual(evidence["inspections"][-1]["source"], inventory.NO_SLOT)
                 self.assertTrue(evidence["no_gameplay_submission"])
-
-    def test_missing_unsupported_item_is_not_invented_or_claimed(self):
-        evidence = self.certify(no_unsupported=True)
-        self.assertFalse(evidence["unsupported_inspected"])
-        self.assertEqual(len(evidence["inspections"]), 1)
-        self.assertEqual([command[1] for command in self.inputs()], [1, 2, 3, 4])
 
     def test_missing_owned_or_visible_state_or_fresh_output_fails_before_input(self):
         for options in ({"ready": False}, {"foreign": True}, {"no_ordinary": True}, {"existing": True}):
@@ -592,7 +574,7 @@ class InventoryUiTests(unittest.TestCase):
             self.assertEqual(self.inputs()[-1][1], action)
             self.assertLessEqual(len(self.inputs()), 5)
 
-    def test_open_inspection_or_close_that_never_takes_effect_is_bounded_without_replay(self):
+    def test_open_hold_or_close_that_never_takes_effect_is_bounded_without_replay(self):
         for action in (1, 2, 4):
             with self.subTest(action=action), self.assertRaisesRegex(inventory.InventoryFailure, "no replay"):
                 self.certify(stuck_action=action)

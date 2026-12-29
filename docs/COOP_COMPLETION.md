@@ -14825,8 +14825,7 @@ items count.
 Shots through smoke needed nothing: the chance to hit that the client shows is the server's, and the server's line of sight
 already goes through its own smoke.
 
-Not in it: the explosion itself and bullets in flight. An item under the cursor is still
-picked up through the markers beside the merc.
+Not in it: the explosion itself and bullets in flight.
 
 Tests: `coop_sector_picture` (the record), `static_presentation_world_lifecycle` (drawn, stepped, taken back, and read back as
 the server reads it), `full_engine_coop_client_presentation_world_host`, `full_engine_coop_admission_listener`.
@@ -16050,3 +16049,32 @@ changes the table too late and loses orders). `tests/full_engine_coop_installed_
 brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the talk panel, buys,
 sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client B trades next. It
 has not been run yet.
+
+## What was replaced is gone
+
+Stock's own panels, laptop, shop, item box and map screens run on the client now. What the client drew and did by hand before
+them stayed in the code beside them, partly unreachable. It is removed, so that nothing old can come back up beside the new:
+
+- **Drawn by hand:** the diamonds beside the merc for items on the ground, with their caption line, and the clicks on them
+  (`FullEngineCoopClientPresentationLoot`). The items lie in the world as stock draws them, and stock's hand cursor takes them.
+  The markers, door pins, line of text and command line of the old radar and status strip had no drawing left, only their data:
+  gone from `FullEngineCoopClientPresentationPassiveUi`, which now draws only the label of who is under the mouse and the damage
+  numbers.
+- **Modes and keys that nothing starts any more:** typing the number of a tile to walk to, a step in one direction, walking
+  backwards, choosing a target, a door, a patient or a teammate from a list with keys, the first-aid mode and its input router
+  (`FullEngineCoopClientMedicalInput`), the old list of things to pick up, dropping with a key and a confirmation, the
+  "inspected" pocket of the hand-made panel, and the translator from keys to orders of the very first client
+  (`FullEngineCoopClientCommandTranslator`).
+- **Words:** an order that could not be sent showed only in the strip. Now the player reads "That order did not go out" and why
+  in stock's message lines.
+
+Tests that only pinned these went with them: `full_engine_coop_client_command_translator`,
+`full_engine_coop_client_presentation_loot`, `full_engine_coop_client_presentation_control_feedback`, and in the tests of the
+controller, the clicks, the input, the inventory, the passive overlay and the command feedback the cases of the removed modes.
+`native_coop_medical_input` keeps the first-aid click of two owners and the poses, without the key router. In the architecture
+rules the checks of the removed code are gone or name what does the work now: stock's action cursor, the lock on a target or
+tile, stock's door menu, the receipt lane, the order in which scenes, questions, the map and the battle take the input. The rule
+"the hand-made panel may not come back" also names the removed parts.
+
+The installed test client no longer uses the removed modes either: it aims with stock's action cursor, opens stock's door menu,
+and takes an item onto the cursor and puts it back where it used to "inspect" one. Its scripts have not run since.

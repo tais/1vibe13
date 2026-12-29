@@ -14,7 +14,6 @@
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
 #include "FullEngineCoopClientPresentationInventory.h"
-#include "FullEngineCoopClientPresentationLoot.h"
 #include "FullEngineCoopClientPresentationPassiveUi.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -74,21 +73,6 @@ FullEngineCoopClientPassiveUiLayout CapturePassiveUiLayout() noexcept
 		CaptureRadarWindow()};
 }
 
-FullEngineCoopClientPassiveUiProjection
-CapturePassiveUiProjection() noexcept
-{
-	return {
-		CaptureRadarWindow(),
-		gdScaleX,
-		gdScaleY,
-		gsCX - gsTLX - 2 * gCenterWorldX + 2 * gCenterWorldY,
-		gsCY - gsTLY - gCenterWorldX - gCenterWorldY,
-		gsRenderCenterX,
-		gsRenderCenterY,
-		gsVIEWPORT_END_X - gsVIEWPORT_START_X,
-		gsVIEWPORT_END_Y - gsVIEWPORT_START_Y};
-}
-
 FullEngineCoopClientPresentationViewportTransform
 CapturePresentationViewportTransform() noexcept
 {
@@ -106,23 +90,7 @@ CapturePresentationViewportTransform() noexcept
 		gsRenderHeight};
 }
 
-FullEngineCoopClientPresentationRadarTransform
-CapturePresentationRadarTransform() noexcept
-{
-	const FullEngineCoopClientPassiveUiProjection projection =
-		CapturePassiveUiProjection();
-	return {
-		projection.radar.left,
-		projection.radar.top,
-		projection.radar.right,
-		projection.radar.bottom,
-		projection.scaleX,
-		projection.scaleY,
-		projection.markerOriginX,
-		projection.markerOriginY};
-}
-
-bool LootMapHeight(std::int32_t grid, std::uint16_t& height, void* context) noexcept
+bool MapGroundHeight(std::int32_t grid, std::uint16_t& height, void* context) noexcept
 {
 	const auto* plan = static_cast<const FullEngineCoopClientPresentationMapPlan*>(context);
 	if (!plan || grid < 0 || std::size_t(grid) >= plan->worldCellCount()) return false;
@@ -134,21 +102,6 @@ bool LootMapHeight(std::int32_t grid, std::uint16_t& height, void* context) noex
 	return true;
 }
 
-struct LootSurface { PIXEL* pixels; std::size_t stride; };
-bool LootPixel(std::int32_t x, std::int32_t y,
-	FullEngineCoopClientPresentationLootPaint paint, void* context) noexcept
-{
-	if (x < 0 || y < 0 || x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT) return false;
-	auto& surface = *static_cast<LootSurface*>(context);
-	using Paint = FullEngineCoopClientPresentationLootPaint;
-	const PIXEL color = paint == Paint::Item ? Get16BPPColor(FROMRGB(255, 210, 70)) :
-		paint == Paint::Medical ? Get16BPPColor(FROMRGB(90, 255, 150)) :
-		paint == Paint::Hover ? Get16BPPColor(FROMRGB(255, 255, 255)) :
-		Get16BPPColor(FROMRGB(8, 12, 8));
-	surface.pixels[std::size_t(y) * surface.stride + x] = color;
-	return true;
-}
-
 // The merc as drawn now, for the circles that point at them.
 TacticalActor* DrawnBattleActor(TacticalEntityId actor) noexcept;
 
@@ -156,16 +109,12 @@ class Ja2PresentationWorldAdapter final :
 	public FullEngineCoopClientPresentationWorldAdapter
 {
 public:
-	// `interfaceFollows`: a new revision is about to be materialized and its
-	// interface synchronized, which validates these assignments against that
-	// revision's snapshot. Checking them against the previous revision's model
-	// here would reject an actor that only exists from the new one on (an NPC
-	// recruited mid-world becomes a new player-team actor in the same baseline
-	// that assigns it).
+	// Whoever is not drawn in this revision is no focus (resolveFocus); an actor that only
+	// the next one has, like somebody recruited, is one from then on.
 	void configureFocus(
 		const std::array<TacticalEntityId,
 			CoopSession::MaximumCoopTacticalAssignedActors>& assignedActors,
-		std::size_t assignedActorCount, bool interfaceFollows) noexcept
+		std::size_t assignedActorCount) noexcept
 	{
 		assignmentConfigurationValid_ = false;
 		assignedActors_.fill({});
@@ -185,13 +134,6 @@ public:
 			{
 				focusedActor_ = {};
 				gusSelectedSoldier = NOBODY;
-			}
-			if (!interfaceFollows && !passiveUi_.updateAssignments(assignedActors_.data(),
-					assignedActorCount_, focusedActor_))
-			{
-				assignmentConfigurationValid_ = false;
-				lastFailureDetail_ =
-					"passive UI assignment refresh failed";
 			}
 		}
 	}
@@ -355,9 +297,7 @@ public:
 			return false;
 		}
 		followViewLevel(snapshot);
-		const auto uiResult = passiveUi_.synchronize(snapshot,
-			assignedActors_.data(), assignedActorCount_, focusedActor_,
-			CapturePassiveUiLayout());
+		const auto uiResult = passiveUi_.synchronize(snapshot, CapturePassiveUiLayout());
 		if (uiResult != FullEngineCoopClientPassiveUiResult::Success)
 		{
 			lastFailureDetail_ =
@@ -387,8 +327,6 @@ public:
 		slideGrid_ = -1;
 		heldFocus_ = {};
 		passiveUi_.teardown();
-		lootDrawn_ = {};
-		lootRedraw_.reset();
 		if (selectionCaptured_)
 		{
 			gusSelectedSoldier = previousSelectedSoldier_;
@@ -419,7 +357,6 @@ public:
 		{
 			(void)refreshFocus(*view.snapshot, false, false);
 			followViewLevel(*view.snapshot);
-			passiveUi_.updateSelected(focusedActor_);
 		}
 	}
 
@@ -677,12 +614,9 @@ public:
 			showPersonalLights(*view.snapshot);
 			ShowCoopClientBattleEvents(view.state.worldGeneration);
 		}
-		FullEngineCoopClientPresentationLootModel current;
-		(void)prepareLoot(current);
 		if (interfaceReady_ && actors_.active() && GetFullEngineCoopClientRuntime().presentationView(view) &&
 			view.snapshot != nullptr && !view.resynchronizing &&
 			DressCoopClientLanding(actors_, *view.snapshot, view.state.worldGeneration)) SetRenderFlags(RENDER_FLAG_FULL);
-		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
 		// The player's own choice of how smoke, blood and items look.
 		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
 			view.snapshot != nullptr && view.state.worldGeneration == passiveWorldGeneration())
@@ -695,15 +629,6 @@ public:
 		if (interfaceReady_ && !CoopClientOverheadMapOpen() && GetFullEngineCoopClientRuntime().presentationView(view) &&
 			view.snapshot != nullptr && !view.resynchronizing)
 			BeginCoopClientBattleWorld(*view.snapshot, focusedActor_, previousLogicalBodyTypes_);
-	}
-
-	bool captureLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
-	{
-		if (!interfaceReady_) return false;
-		FullEngineCoopClientPresentationView view;
-		if (!GetFullEngineCoopClientRuntime().presentationView(view) || !lootCurrent(view)) return false;
-		output = lootDrawn_;
-		return true;
 	}
 
 	// The drawn actor under the mouse now (10.5b), from the live mouse, camera
@@ -757,7 +682,7 @@ public:
 		if (plan == nullptr || !ChooseFullEngineCoopClientHoverLabel(*view.snapshot,
 				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
 				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
-					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
+					return MapGroundHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
 				}, hover, &CoopClientBattlePictureBox, counts)) return false;
 		return true;
 	}
@@ -806,7 +731,7 @@ public:
 			if (candidate.id != actor) continue;
 			std::uint16_t height = 0;
 			if (!IsFullEngineCoopClientDrawnActor(candidate, view.snapshot->dimensions()) ||
-				!LootMapHeight(candidate.grid, height,
+				!MapGroundHeight(candidate.grid, height,
 					const_cast<FullEngineCoopClientPresentationMapPlan*>(view.mapPlan)) ||
 				!ProjectFullEngineCoopClientActorBody(CapturePresentationViewportTransform(),
 					candidate, height, body))
@@ -841,28 +766,6 @@ public:
 			lastFailureDetail_ = "passive presentation view refresh failed";
 			return false;
 		}
-		FullEngineCoopClientPresentationControlFeedbackInput controlInput;
-		if (!CaptureFullEngineCoopClientPresentationControlFeedback(
-				view.state.worldGeneration, view.assignedActors.data(),
-				view.assignedActorCount, controlInput) ||
-			!passiveUi_.updateControlFeedback(*view.snapshot, controlInput))
-		{
-			lastFailureDetail_ = "passive control-feedback refresh failed";
-			return false;
-		}
-		FullEngineCoopClientPresentationCommandFeedbackInput commandInput{
-			view.state.worldGeneration,
-			view.outstandingCommandId,
-			view.hasLastReceipt,
-			view.lastReceipt};
-		(void)CaptureFullEngineCoopClientPresentationLocalFailure(
-			commandInput.localFailureWorldGeneration,
-			commandInput.localFailure);
-		if (!passiveUi_.updateCommandFeedback(commandInput))
-		{
-			lastFailureDetail_ = "passive command-feedback refresh failed";
-			return false;
-		}
 		// Stock's panel before everything that lies over the world: what a tooltip of the
 		// panel covers is kept from here.
 		if (CoopClientStockPanelsShown() && !RenderCoopClientStockPanels())
@@ -871,11 +774,6 @@ public:
 		// or to a person's body is drawn over it.
 		const bool overheadMap = CoopClientOverheadMapOpen();
 		if (!overheadMap) DrawCoopClientLanding();
-		if (!overheadMap && !renderLoot())
-		{
-			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";
-			return false;
-		}
 		// Stock hides its message lines while its talk panel is up
 		// (HideMessagesDuringNPCDialogue), and the panel holds the mouse, so
 		// no actor under it is labelled either (11.27a).
@@ -906,7 +804,7 @@ public:
 		{
 			std::uint16_t height = 0;
 			FullEngineCoopClientActorScreenBox body;
-			if (!LootMapHeight(shown[index].pose.grid, height,
+			if (!MapGroundHeight(shown[index].pose.grid, height,
 					const_cast<FullEngineCoopClientPresentationMapPlan*>(plan)) ||
 				!ProjectFullEngineCoopClientActorBody(CapturePresentationViewportTransform(),
 					shown[index].pose, height, body))
@@ -923,7 +821,7 @@ public:
 			if (back != -1) SetBackgroundRectFilled(back);
 		}
 		passiveUi_.updateDamage(damage);
-		const auto result = passiveUi_.render(CapturePassiveUiProjection());
+		const auto result = passiveUi_.render();
 		if (result != FullEngineCoopClientPassiveUiRenderResult::Success)
 		{
 			lastFailureDetail_ =
@@ -956,12 +854,12 @@ public:
 		// the screen is synchronizing its ownership/world/selection choices.
 		output.consumed = true;
 		FullEngineCoopClientPresentationView view;
-		FullEngineCoopClientPresentationInventoryModel inventory;
 		FullEngineCoopClientPresentationInventoryLayout layout;
+		std::size_t slotCount = 0;
 		if (!assignmentConfigurationValid_ || !interfaceReady_ || !passiveUi_.ready() ||
 			!GetFullEngineCoopClientRuntime().presentationView(view) ||
-			!prepareInventory(view, controls, inventory, layout)) return true;
-		output = HitTestFullEngineCoopClientPresentationInventory(inventory, layout, x, y);
+			!prepareInventory(view, controls, layout, slotCount)) return true;
+		output = HitTestFullEngineCoopClientPresentationInventory(layout, slotCount, x, y);
 		return true;
 	}
 
@@ -994,20 +892,12 @@ public:
 			output.actor = merc;
 			return true;
 		}
-		const bool currentLoot = lootCurrent(view);
-		const FullEngineCoopClientPresentationGround ground{LootMapHeight,
+		const FullEngineCoopClientPresentationGround ground{MapGroundHeight,
 			const_cast<FullEngineCoopClientPresentationMapPlan*>(view.mapPlan), viewLevel_.level(), ROOF_LEVEL_HEIGHT};
 		FullEngineCoopClientPresentationClick candidate;
 		if (!ResolveFullEngineCoopClientPresentationClick(
-			model, layout, CapturePresentationRadarTransform(),
-			CapturePresentationViewportTransform(),
-			screenX, screenY, candidate, currentLoot ? &lootDrawn_ : nullptr, &ground)) return false;
-		// A hint drawn before a view/camera change remains a consumed miss until
-		// the next render clears it, never an unrelated underlying terrain move.
-		FullEngineCoopClientPresentationLootHit stale;
-		if (!currentLoot && candidate.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-			(HitTestFullEngineCoopClientPresentationLoot(lootDrawn_, screenX, screenY, stale) ||
-			 lootDrawn_.captionRect.contains(screenX, screenY))) return false;
+			model, layout, CapturePresentationViewportTransform(),
+			screenX, screenY, candidate, &ground)) return false;
 		output = candidate;
 		return true;
 	}
@@ -1058,90 +948,22 @@ private:
 		SetRenderFlags(RENDER_FLAG_FULL);
 	}
 
-	bool prepareLoot(FullEngineCoopClientPresentationLootModel& output) const noexcept
-	{
-		FullEngineCoopClientPresentationView view;
-		FullEngineCoopClientPresentationControlFeedbackInput controls;
-		FullEngineCoopClientPresentationInventoryControls inventory;
-		if (!interfaceReady_ || !assignmentConfigurationValid_ || !passiveUi_.ready() ||
-			!GetFullEngineCoopClientRuntime().presentationView(view) || !view.snapshot || view.resynchronizing ||
-			view.state.worldGeneration != passiveWorldGeneration() || !view.mapPlan ||
-			!CaptureFullEngineCoopClientPresentationControlFeedback(view.state.worldGeneration,
-				view.assignedActors.data(), view.assignedActorCount, controls) ||
-			controls.mode != FullEngineCoopClientPresentationControlMode::None ||
-			controls.selectedActor != focusedActor_ ||
-			!CaptureFullEngineCoopClientPresentationInventoryControls(inventory) ||
-			(inventory.open && !CoopClientMercPanelShown())) return false;
-		const auto* owner = view.inventoryFor(focusedActor_);
-		// Stock's mouse finds items on the level in view.
-		if (owner && owner->groundLevel != viewLevel_.level()) return false;
-		auto viewport = CapturePresentationViewportTransform();
-		// Every marker, hit and caption stays clear of the panel's edge.
-		viewport.viewportBottom = std::min(viewport.viewportBottom, passiveUi_.layout().panel.top - 24);
-		return owner && BuildFullEngineCoopClientPresentationLootModel(*view.snapshot, *owner,
-			view.assignedActors.data(), view.assignedActorCount, focusedActor_,
-			viewport, WALL_HEIGHT, LootMapHeight,
-			const_cast<FullEngineCoopClientPresentationMapPlan*>(view.mapPlan), output);
-	}
-
-	bool lootCurrent(const FullEngineCoopClientPresentationView& view) const noexcept
-	{
-		const auto* owner = view.inventoryFor(GetFullEngineCoopClientSelectedActor());
-		return !view.resynchronizing && view.snapshot && owner &&
-			lootDrawnTransform_ == CapturePresentationViewportTransform() &&
-			IsFullEngineCoopClientPresentationLootContextCurrent(lootDrawn_.context, *view.snapshot,
-				*owner, view.assignedActors.data(), view.assignedActorCount,
-				GetFullEngineCoopClientSelectedActor());
-	}
-
-	bool renderLoot() noexcept
-	{
-		FullEngineCoopClientPresentationLootModel candidate;
-		(void)prepareLoot(candidate);
-		if (candidate.count)
-		{
-			SGPPoint mouse{};
-			GetMousePos(&mouse);
-			UpdateFullEngineCoopClientPresentationLootHover(candidate, mouse.iX, mouse.iY);
-			UINT32 pitch = 0;
-			auto* pixels = reinterpret_cast<PIXEL*>(LockVideoSurface(FRAME_BUFFER, &pitch));
-			if (!pixels) return false;
-			LootSurface surface{pixels, pitch / sizeof(PIXEL)};
-			const bool rasterized = pitch % sizeof(PIXEL) == 0 &&
-				std::uint64_t(SCREEN_WIDTH) * sizeof(PIXEL) <= pitch &&
-				RasterFullEngineCoopClientPresentationLoot(candidate, LootPixel, &surface);
-			UnLockVideoSurface(FRAME_BUFFER);
-			if (!rasterized) return false;
-			if (candidate.captionRect.right > candidate.captionRect.left)
-			{
-				const auto& r = candidate.captionRect;
-				if (!DrawFullEngineCoopClientLootCaption(candidate.caption.data(), {r.left, r.top, r.right, r.bottom}))
-					return false;
-			}
-		}
-		lootDrawn_ = candidate;
-		lootDrawnTransform_ = CapturePresentationViewportTransform();
-		lootRedraw_.afterWorld(candidate.count != 0);
-		return true;
-	}
-
 	bool prepareInventory(const FullEngineCoopClientPresentationView& view,
 		const FullEngineCoopClientPresentationInventoryControls& controls,
-		FullEngineCoopClientPresentationInventoryModel& inventory,
-		FullEngineCoopClientPresentationInventoryLayout& layout) const noexcept
+		FullEngineCoopClientPresentationInventoryLayout& layout, std::size_t& slotCount) const noexcept
 	{
 		if (view.snapshot == nullptr || view.resynchronizing ||
 			(controls.transferSource.valid() ? controls.transferSource : controls.actor) != focusedActor_ ||
 			controls.worldGeneration != passiveWorldGeneration() ||
 			view.state.worldGeneration != controls.worldGeneration) return false;
 		const auto* owner = view.inventoryFor(controls.actor);
-		if (!owner || !BuildFullEngineCoopClientPresentationInventoryModel(
-				*view.snapshot, *owner, controls, inventory)) return false;
+		if (!owner) return false;
+		slotCount = owner->slots.size();
 		if (INTERFACE_WIDTH != 640 && INTERFACE_WIDTH != 800 && INTERFACE_WIDTH != 1024)
 			return false;
 		return BuildFullEngineCoopClientPresentationInventoryLayout(
 			SCREEN_WIDTH, SCREEN_HEIGHT, static_cast<std::uint16_t>(INTERFACE_WIDTH),
-			inventory.newInventory, layout);
+			owner->usesNewInventory, layout);
 	}
 
 	const TacticalActor* resolveFocus(
@@ -1241,9 +1063,6 @@ private:
 	std::uint64_t slidAt_ = 0;
 	// Whom the player selects without the camera going there.
 	TacticalEntityId heldFocus_;
-	FullEngineCoopClientPresentationLootModel lootDrawn_;
-	FullEngineCoopClientPresentationViewportTransform lootDrawnTransform_;
-	FullEngineCoopClientPresentationLootRedrawPolicy lootRedraw_;
 	std::array<TacticalEntityId,
 		CoopSession::MaximumCoopTacticalAssignedActors> assignedActors_{};
 	std::size_t assignedActorCount_ = 0;
@@ -1334,8 +1153,7 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 	composition.failedStateLatched = false;
 	composition.failureReported = false;
 	composition.adapter.configureFocus(
-		view.assignedActors, view.assignedActorCount,
-		view.state.revision != composition.host.materializedRevision());
+		view.assignedActors, view.assignedActorCount);
 	composition.result = composition.host.synchronize(
 		FullEngineCoopClientPresentationWorldCommit{
 			view.snapshot,
@@ -1478,12 +1296,6 @@ bool RenderFullEngineCoopClientPassiveInterface() noexcept
 void PrepareFullEngineCoopClientPassiveWorldFrame() noexcept
 {
 	Composition().adapter.prepareWorldFrame();
-}
-
-bool CaptureFullEngineCoopClientPresentationLoot(
-	FullEngineCoopClientPresentationLootModel& output) noexcept
-{
-	return Composition().adapter.captureLoot(output);
 }
 
 bool ScrollFullEngineCoopClientPresentationCamera(

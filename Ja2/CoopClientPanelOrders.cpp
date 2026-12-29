@@ -79,7 +79,7 @@ CoopClientPanelAnswer DispatchCoopClientPanelPress(FullEngineCoopClientControlle
 	const FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press) noexcept
 {
 	const bool holding = controller.inventorySourceSlot() != FullEngineCoopClientInventoryNoSlot ||
-		controller.transferringInventory() || controller.pickingUpInventory();
+		controller.transferringInventory();
 	// The panel with the button on it is up, and still does not hold back its own button.
 	const bool aside = controller.inventoryAside();
 	if (!holding) controller.setInventoryAside(true);

@@ -26,121 +26,6 @@ FullEngineCoopClientPresentationViewportTransform Transform()
 	return {0, 0, 640, 360, 320, 180, 800, 800, 0, 10};
 }
 
-FullEngineCoopClientPresentationRadarTransform RadarTransform()
-{
-	return {100, 50, 260, 130, 0.1, 0.1, 0, -800};
-}
-
-void TestRadarCenterAndRepresentativePoints()
-{
-	const TacticalWorldDimensions dimensions{160, 80};
-	std::int32_t grid = -1;
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		RadarTransform(), dimensions, 180, 90, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::Success &&
-		grid == 40 * dimensions.columns + 80,
-		"radar center resolves through the exact drawn marker origin");
-
-	grid = -1;
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		RadarTransform(), dimensions, 100, 50, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::Success &&
-		grid == 40 * dimensions.columns + 40,
-		"radar top-left uses the isometric inverse and rectangular row stride");
-
-	grid = -1;
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		RadarTransform(), dimensions, 259, 129, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::Success &&
-		grid == 39 * dimensions.columns + 119,
-		"last included radar pixel resolves without crossing exclusive bounds");
-}
-
-void TestRadarBoundsAndMalformedStateAreTransactional()
-{
-	const TacticalWorldDimensions dimensions{160, 80};
-	for (const auto point : std::array<std::array<std::int32_t, 2>, 4>{{
-		{{99, 90}}, {{260, 90}}, {{180, 49}}, {{180, 130}}}})
-	{
-		std::int32_t grid = 777;
-		CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-			RadarTransform(), dimensions, point[0], point[1], grid) ==
-				FullEngineCoopClientPresentationGridHitResult::OutsideViewport &&
-			grid == 777,
-			"exclusive radar edges reject without changing output");
-	}
-
-	auto malformed = RadarTransform();
-	malformed.scaleX = 0.0;
-	std::int32_t grid = 777;
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		malformed, dimensions, 180, 90, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::InvalidInput &&
-		grid == 777,
-		"zero radar scale fails transactionally");
-	malformed = RadarTransform();
-	malformed.scaleY =
-		(std::numeric_limits<double>::quiet_NaN)();
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		malformed, dimensions, 180, 90, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::InvalidInput &&
-		grid == 777,
-		"non-finite radar scale fails transactionally");
-	malformed = RadarTransform();
-	malformed.markerOriginX = 100000;
-	malformed.markerOriginY = 100000;
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		malformed, dimensions, 100, 50, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::OutsideWorld &&
-		grid == 777,
-		"radar inverse outside authority dimensions cannot wrap into a grid");
-	malformed = RadarTransform();
-	malformed.markerOriginX =
-		(std::numeric_limits<std::int32_t>::min)();
-	malformed.markerOriginY =
-		(std::numeric_limits<std::int32_t>::min)();
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		malformed, dimensions, 259, 129, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::OutsideWorld &&
-		grid == 777,
-		"extreme marker origin cannot overflow into the authority grid");
-	CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-		RadarTransform(), {}, 180, 90, grid) ==
-			FullEngineCoopClientPresentationGridHitResult::InvalidInput &&
-		grid == 777,
-		"invalid authority dimensions fail before radar inversion");
-}
-
-void TestNonCenteredRectangularRadarProjectionRoundTrips()
-{
-	const TacticalWorldDimensions dimensions{37, 11};
-	const FullEngineCoopClientPresentationRadarTransform transform{
-		31, 17, 231, 117, 0.125, 0.2, 400, 0};
-	struct Cell { std::int32_t column; std::int32_t row; };
-	const std::array<Cell, 3> cells{{{0, 0}, {29, 7}, {36, 10}}};
-	for (const Cell cell : cells)
-	{
-		// This is the production passive-marker forward projection, including
-		// the native truncation that assigns a projected point to one pixel.
-		const std::int32_t worldX = cell.column * TacticalWorldCellSize;
-		const std::int32_t worldY = cell.row * TacticalWorldCellSize;
-		const std::int32_t screenX = static_cast<std::int32_t>(
-			transform.radarLeft +
-			(transform.markerOriginX + 2.0 * worldX - 2.0 * worldY) *
-				transform.scaleX);
-		const std::int32_t screenY = static_cast<std::int32_t>(
-			transform.radarTop +
-			(transform.markerOriginY + worldX + worldY) *
-				transform.scaleY);
-		std::int32_t grid = -1;
-		CHECK(ResolveFullEngineCoopClientPresentationRadarGrid(
-			transform, dimensions, screenX, screenY, grid) ==
-				FullEngineCoopClientPresentationGridHitResult::Success &&
-			grid == cell.row * dimensions.columns + cell.column,
-			"non-centered rectangular passive-marker projection round-trips through the pixel-center inverse");
-	}
-}
-
 TacticalEntityId ActorId(std::uint16_t slot, std::uint32_t incarnation)
 {
 	return TacticalEntityId{slot, incarnation};
@@ -652,9 +537,6 @@ int main()
 				"native render-height offset is removed by the matching terrain inverse");
 		}
 	}
-	TestRadarCenterAndRepresentativePoints();
-	TestRadarBoundsAndMalformedStateAreTransactional();
-	TestNonCenteredRectangularRadarProjectionRoundTrips();
 	TestCenterAndRendererOffset();
 	TestRepresentativeTileCentersRoundTrip();
 	TestRectangularWorldAndViewportEdges();

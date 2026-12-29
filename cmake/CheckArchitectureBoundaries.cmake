@@ -3464,7 +3464,7 @@ require_ordered_fragments(client_return_to_map_input_source
   "exitGroup_.valid() && observedGroup(*groups, exitGroup_)"
   "request.action = CoopSession::CoopCampaignAction::TakeExitGrid;"
   "armed_ = false; exitGroup_ = {};")
-# Inventory transfer and drop follow the authority's interrupt rule: never
+# An inventory transfer follows the authority's interrupt rule: never
 # while resolving, and during an active interrupt only for eligible actors.
 extract_brace_bounded_slice(dedicated_live_client_controller_source
   "bool FullEngineCoopClientController::inventoryRecipientCandidate(\n\tconst FullEngineCoopClientControllerView& view, TacticalEntityId target) const noexcept"
@@ -3474,13 +3474,6 @@ require_ordered_fragments(client_inventory_transfer_candidate_slice
   "turn.interruptPhase == TacticalInterruptPhase::Resolving) return false;"
   "turn.interruptPhase == TacticalInterruptPhase::Active &&"
   "(!source->interruptActionEligible || !recipient->interruptActionEligible)) return false;")
-extract_brace_bounded_slice(dedicated_live_client_controller_source
-  "bool FullEngineCoopClientController::inventoryDropCandidate(\n\tconst FullEngineCoopClientControllerView& view) const noexcept"
-  client_inventory_drop_candidate_slice "Cannot bound client inventory drop candidate")
-require_ordered_fragments(client_inventory_drop_candidate_slice
-  "Client drop must follow the selected actor's interrupt eligibility"
-  "turn.interruptPhase != TacticalInterruptPhase::Resolving &&"
-  "(turn.interruptPhase != TacticalInterruptPhase::Active || actor->interruptActionEligible) &&")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientGameScreenPolicy.h"
   dedicated_live_client_game_screen_policy_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationWorldHost.cpp"
@@ -3517,10 +3510,6 @@ file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_presentation_command_fee
   dedicated_live_client_command_feedback_test_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.h"
   dedicated_live_client_control_feedback_header_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp"
-  dedicated_live_client_control_feedback_source)
-file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_presentation_control_feedback_tests.cpp"
-  dedicated_live_client_control_feedback_test_source)
 file(READ "${SOURCE_ROOT}/Ja2/CMakeLists.txt"
   dedicated_live_client_ja2_build_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.h"
@@ -3843,9 +3832,9 @@ require_ordered_fragments(dedicated_live_installed_fire_driver_slice
   "runtime.presentationView(presentation)"
   "controller.synchronize(view)"
   "controller.selectActor(view, shooter)"
-  "controller.beginAttackTargeting(view)"
-  "controller.selectAttackTarget(view, target)"
-  "controller.adjustAttackAim"
+  "controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire)"
+  "controller.lockAttackTarget(view, target)"
+  "controller.startAttackAim(aim)"
   "controller.submitAimedFirearmAttack(view)"
   "controller.cancelAttackTargeting()"
   "runtime.sendIntent(fire.actor, fire.payload)")
@@ -3856,7 +3845,6 @@ extract_bounded_slice(dedicated_live_installed_client_driver_source
 require_ordered_fragments(dedicated_live_installed_reload_driver_slice
   "Installed reload driver must use fresh actor selection and normal transport"
   "controller.cancelAttackTargeting()"
-  "controller.cancelDestinationEntry()"
   "controller.cancelDoorSelection()"
   "runtime.presentationView(presentation)"
   "controller.synchronize(view)"
@@ -5001,19 +4989,6 @@ require_ordered_fragments(coop_conversation_runtime_source
   "gModSettings.iBasementExit"
   "impl_->hideoutTraversal = false;")
 
-# A mid-world ownership change (a recruited NPC becomes a new player-team actor
-# in the same baseline that assigns it) is validated against the new revision's
-# snapshot by the interface synchronization, never against the previous
-# revision's passive model.
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_presentation_runtime_source)
-require_ordered_fragments(coop_presentation_runtime_source
-  "Presentation must validate new assignments against the revision that introduces them"
-  "std::size_t assignedActorCount, bool interfaceFollows) noexcept"
-  "if (!interfaceFollows && !passiveUi_.updateAssignments(assignedActors_.data(),"
-  "composition.adapter.configureFocus("
-  "view.state.revision != composition.host.materializedRevision());"
-  "composition.result = composition.host.synchronize(")
-
 # Merc assignments (stock setters rebuild squads and movement groups): the map's
 # orders reach only who does not stand in the loaded sector, a won sector's own
 # only a merc in it, always through the stock gates and setters, and the server
@@ -5762,13 +5737,20 @@ require_ordered_fragments(coop_traverse_command_source
   "TacticalActor* const soldier = ResolveAuthoritativeFireAtTile(value);"
   "if (!soldier || !BeginDedicatedCoopAttack(sequence, *soldier))"
   "AbandonDedicatedCoopAttack(sequence);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_fire_tile_screen_source)
+require_ordered_fragments(coop_fire_tile_screen_source
+  "Who stands on a clicked tile must be judged before the tile itself becomes the target"
+  "const TacticalActorSnapshot* const other = OtherPersonUnderMouse(view, hovered, grid);"
+  "const Click click = ChooseFullEngineCoopClientAttackClick(other,"
+  "if (click.kind != Click::Kind::Tile && click.kind != Click::Kind::OwnPeople) return;"
+  "if (!Controller.lockAttackTile(view, click.grid, click.level)) return;")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_fire_tile_controller_source)
+require_ordered_fragments(coop_fire_tile_controller_source
+  "Nobody fires at the tile they stand on"
+  "bool FullEngineCoopClientController::lockAttackTile("
+  "if (actor == nullptr || actor->grid == grid) return false;"
+  "attackTileGrid_ = grid;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_fire_tile_click_source)
-require_ordered_fragments(coop_fire_tile_click_source
-  "A tile target must never be a tile someone stands on"
-  "if (controller.targetingAttack())"
-  "if (actor.active && actor.inSector && actor.grid == click.grid && actor.level == click.level)"
-  "return Result(ResultKind::Ignored);"
-  "return Result(controller.selectAttackTile(view, click.grid, click.level)")
 
 # 5.5 use: the stock portrait drop (ApplyConsumable) of an exact consumable
 # object in a slot of a settled co-op merc, at the owner's inventory revision;
@@ -6985,7 +6967,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_message_log_presentation_source
   "The tactical view must show stock's message lines on every render, under the boxes, and start each view with none"
   "CloseCoopClientMessages();"
-  "const auto result = passiveUi_.render(CapturePassiveUiProjection());"
+  "const auto result = passiveUi_.render();"
   "RenderCoopClientMessages(view.state.worldGeneration, talking, overheadMap, newInventory_);"
   "RenderFullEngineCoopClientBoxes();")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMessages.cpp" coop_client_messages_source)
@@ -7090,7 +7072,7 @@ require_ordered_fragments(coop_hover_presentation_source
   "The tactical view must refresh the hover label on every render"
   "if (plan == nullptr || !ChooseFullEngineCoopClientHoverLabel(*view.snapshot,"
   "passiveUi_.updateHover(hover);"
-  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
+  "const auto result = passiveUi_.render();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_hover_passive_ui_source)
 require_ordered_fragments(coop_hover_passive_ui_source
   "The passive overlay must draw the hover label, leaving out a bar that would leave the view"
@@ -7198,7 +7180,7 @@ require_ordered_fragments(coop_damage_presentation_source
   "CoopClientBattleLifeIsTold(view.state.worldGeneration));"
   "if (hurt.id == life.actor) damageTracker_.add(hurt, life.lost, life.hidden, now);"
   "passiveUi_.updateDamage(damage);"
-  "const auto result = passiveUi_.render(CapturePassiveUiProjection());")
+  "const auto result = passiveUi_.render();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp" coop_damage_passive_ui_source)
 require_ordered_fragments(coop_damage_passive_ui_source
   "The passive overlay must draw the damage numbers over the view only"
@@ -7387,13 +7369,6 @@ require_ordered_fragments(coop_move_preview_screen_source
   "!answered.computed || !TurnBasedCombat(presentation))"
   "candidate.shotPreview = CurrentShotPreview();"
   "candidate.movePreview = CurrentMovePreview();")
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp" coop_move_preview_feedback_source)
-require_ordered_fragments(coop_move_preview_feedback_source
-  "The move cursor's preview must hold only a move preview for a tile on the map"
-  "if (input.mode != Mode::None && !(input.movePreview == FullEngineCoopClientPresentationMovePreview{}))"
-  "case Mode::None:"
-  "if (input.movePreview.ready && (!snapshot.dimensions().contains(input.movePreview.grid) ||"
-  "candidate.movePreview = input.movePreview;")
 
 # 11.1: stock's tactical mouse. The right button turns the move cursor into
 # the action cursor for the hand item and back; a hovered enemy locks the gun
@@ -7416,7 +7391,7 @@ require_ordered_fragments(coop_stock_mouse_screen_source
   "if (!HoveredActor(hovered)) return;"
   "const TacticalEntityId target = HostileUnderMouse(view, hovered, grid);"
   "if (!target.valid() || kind == ActionCursor::None || kind == ActionCursor::Aid ||"
-  "Controller.selectingFirstAid() || TalkCursorUp() || HandCursorUp() ||"
+  "Controller.selectingDoor() || TalkCursorUp() || HandCursorUp() ||"
   "!Controller.beginActionCursor(view, kind, true))"
   "else if (Controller.actionCursorByHover() && !target.valid())"
   "if (target.valid() && Controller.lockAttackTarget(view, target))"
@@ -7560,7 +7535,6 @@ require_ordered_fragments(coop_stock_door_screen_source
   "CloseCoopClientActionMenu();"
   "if (HandleTalkPanelInput(event, view))"
   "if (HandleBattleMenuInput(event, presentation, view))"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
   "if (OpenWorkingMercAssign(view)) continue;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp" coop_stock_door_feedback_source)
 require_ordered_fragments(coop_stock_door_feedback_source
@@ -7662,7 +7636,7 @@ endforeach()
 
 # 11.11: stock's item cursor drops (Interface Items.cpp, HandleItemPointerClick).
 # With an object held (the selected source pocket) a click into the world is one
-# order: laid down on the merc's own tile or one beside him, thrown farther away;
+# item order: laid down on the merc's own tile or one beside him, thrown farther away;
 # the client's X drop key, its arm/confirm gate and the drop modal are gone.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must drop a held object the stock way"
@@ -7670,13 +7644,6 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "&& !SayWhyNoOrder(view, true))"
   "HandCoopClientHeldItem(ItemView(presentation, view), hovered, under != nullptr ? under->grid : click.grid);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_stock_drop_controller_source)
-require_ordered_fragments(coop_stock_drop_controller_source
-  "The held object must drop as one command from the selected source pocket"
-  "FullEngineCoopClientIntentRequest FullEngineCoopClientController::dropHeldItem("
-  "if (!inventoryOpen_ || !actionsEnabled(view) || !inventoryDropCandidate(view)) return {};"
-  "CoopSession::DropInventoryItemTacticalIntent{inventorySourceSlot_, inventorySourceRevision_,"
-  "heldPart(view.inventoryFor(selectedActor_)->slots[inventorySourceSlot_])}, true};"
-  "inventorySourceSlot_ = 0xffff;")
 foreach(coop_stock_drop_forbidden IN ITEMS "InventoryDropKeyGate" "beginInventoryDrop" "droppingInventory")
   foreach(coop_stock_drop_source IN ITEMS coop_stock_talk_screen_source coop_stock_drop_controller_source)
     string(FIND "${${coop_stock_drop_source}}" "${coop_stock_drop_forbidden}" coop_stock_drop_position)
@@ -7812,7 +7779,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (key == SPACE)"
   "(void)Controller.cycleInventoryPanel(view);"
   "if (key == ESC)"
-  "if (!NothingOnTheCursor() && !Controller.pickingUpInventory()) Controller.letGoOfHeldItem();"
+  "if (!NothingOnTheCursor()) Controller.letGoOfHeldItem();"
   "else Controller.closeInventory();")
 require_ordered_fragments(coop_stock_drop_controller_source
   "Stock's Space with the panel up must keep it up on the next merc or teammate in reach"
@@ -8035,7 +8002,6 @@ require_ordered_fragments(coop_stock_drop_controller_source
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's hand click on a pool farther away must walk there and pick up on arrival"
   "std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,"
-  "if (click.hasLoot && Controller.nearbyLootHitCurrent(view, click.loot)) return click.loot.grid;"
   "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
   "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
   "if (door.furniture() && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
@@ -9781,26 +9747,20 @@ require_ordered_fragments(coop_cursor_decoration_refresh_slice
   "if (SetPresentationCursorFromDatabase(CURSOR_NORMAL))"
   "LastCursorDecoration = {};")
 
-# Slice 8, part 4 (E3): the control feedback's text line is retired; the
-# cursor carries stock's number and bar. The model keeps classifying (the
-# target marker, the door selection and the previews the probes read), but
-# writes no line, and the fire and move probes read only the decoration.
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp"
-  coop_retired_control_line_source)
+# Slice 8, part 4 (E3): there is no text line of what the player is doing; the cursor
+# carries stock's number and bar. The record of it has no words, and the fire and move
+# probes read only the decoration.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationControlFeedback.h"
   coop_retired_control_line_header)
 foreach(coop_retired_control_line_forbidden IN ITEMS
     "Move to grid " "Click again to move" "click to fire" "Fire target " "Fire at grid "
     "Fire: point at" "Throw: click" "First aid: click" "Locked door grid " "Move grid "
     "TextWriter" "BuildText(" "ControlFeedbackTextCapacity")
-  foreach(coop_retired_control_line_text IN ITEMS
-      coop_retired_control_line_source coop_retired_control_line_header)
-    string(FIND "${${coop_retired_control_line_text}}"
-      "${coop_retired_control_line_forbidden}" coop_retired_control_line_position)
-    if(NOT coop_retired_control_line_position EQUAL -1)
-      message(FATAL_ERROR "The retired control line came back: '${coop_retired_control_line_forbidden}'")
-    endif()
-  endforeach()
+  string(FIND "${coop_retired_control_line_header}"
+    "${coop_retired_control_line_forbidden}" coop_retired_control_line_position)
+  if(NOT coop_retired_control_line_position EQUAL -1)
+    message(FATAL_ERROR "The retired control line came back: '${coop_retired_control_line_forbidden}'")
+  endif()
 endforeach()
 foreach(coop_retired_control_line_probe IN ITEMS
     "full_engine_coop_installed_fire_preview.py" "full_engine_coop_installed_move_preview.py")
@@ -9910,7 +9870,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the twenty-three actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the twenty-three actionable refusals give a line, in plain words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -10369,24 +10329,13 @@ require_ordered_fragments(coop_aid_preview_screen_source
   "const FirstAidPreviewAnswer aid = CurrentFirstAidPreview();"
   "input.aidPriced = aid.ready && aid.priced;")
 
-# 11.17 follow-up: the loot marker at the merc's own feet is stock's hand too
-# (the top item with stock's auto placement), never the old ground list.
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_loot_marker_source)
-require_ordered_fragments(coop_loot_marker_source
-  "The loot marker in the merc's reach must pick up with stock's hand"
-  "if (grid == click.loot.context.originGrid || controller.itemsAtFeet(view, grid))"
-  "controller.pickUpAtFeet(view, grid);")
-string(FIND "${coop_loot_marker_source}" "beginInventoryPickup(" coop_loot_marker_list_position)
-if(NOT coop_loot_marker_list_position EQUAL -1)
-  message(FATAL_ERROR "The loot marker must not open the old ground list")
-endif()
-
 # 11.20: stock's turn-based move takes two clicks (Turn Based Input.cpp: the
 # first click arms, C_WAIT_FOR_CONFIRM; the next moves, C_MOVE_MERC); real time
 # moves at once. A right-click or any sent command ends the confirm mode.
-require_ordered_fragments(coop_loot_marker_source
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInteraction.cpp" coop_move_click_source)
+require_ordered_fragments(coop_move_click_source
   "A turn-based move click must first arm, as stock's confirm mode"
-  "controller.moveToGrid(view, grid, movementMode);"
+  "controller.moveToGrid(view, click.grid, movementMode);"
   "if (!controller.confirmMove(view)) return Result(ResultKind::MoveArmed);"
   "result.kind = ResultKind::IntentReady;")
 require_ordered_fragments(coop_stock_drop_controller_source
@@ -10597,7 +10546,7 @@ require_ordered_fragments(coop_edge_scroll_screen_source
   "!FullEngineCoopClientPresentationCameraAtEdge(generation, step.deltaRow, step.deltaColumn))"
   "(void)ScrollFullEngineCoopClientPresentationCamera(generation, step.deltaRow, step.deltaColumn);"
   "RefreshMouseEdgeScroll(presentation);"
-  "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart);")
+  "HandleInput(presentation, view, retirementEligible);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_edge_screen_source)
 require_ordered_fragments(coop_map_edge_screen_source
   "The co-op tactical Screen must leave across a map edge with stock's exit arrows"
@@ -10804,7 +10753,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "if (button >= 0 && button == TacticalBoxPressed) answer(button == 0);"
   "Controller.selectingDoor() || TacticalBoxShown() ||"
   "if (HandleTacticalBoxInput(event, presentation, view))"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (HandleBattleMenuInput(event, presentation, view))"
   "if (!TacticalBoxDrawn) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "if (TacticalBoxShown() || CampaignBoxDrawn) return input;"
   "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
@@ -10916,8 +10865,7 @@ extract_brace_bounded_slice(coop_campaign_box_controller "void FullEngineCoopCli
   coop_campaign_box_hold_slice "Cannot bound the controller's hold")
 require_ordered_fragments(coop_campaign_box_hold_slice
   "A held controller must follow the view and close every mode"
-  "synchronize(view);" "cancelDestinationEntry();" "cancelActionCursor();" "cancelDoorSelection();"
-  "cancelFirstAidSelection();" "closeInventory();")
+  "synchronize(view);" "cancelActionCursor();" "cancelDoorSelection();" "closeInventory();")
 # The Meanwhile scene waits for a merc's line to end, and that end releases the
 # scene's pause lock. The held scene takes a free lock again; without that the
 # server stopped itself. It never takes another owner's lock.
@@ -10945,10 +10893,10 @@ require_ordered_fragments(coop_meanwhile_lock_cmake
   "native_coop_meanwhile_tests --after-a-line" "native_coop_meanwhile_tests --foreign-lock")
 file(READ "${SOURCE_ROOT}/tests/full_engine_coop_client_controller_tests.cpp" coop_campaign_box_controller_tests)
 require_ordered_fragments(coop_campaign_box_controller_tests
-  "The held controller's test must check the real panel rule"
-  "BuildFullEngineCoopClientPresentationControlFeedbackPlan(snapshot, input, plan)"
+  "The held controller's test must check that the modes end and the merc stays"
   "void TestStandingDecisionClosesModesAndKeepsTheMerc()" "controller.hold(view);"
-  "PanelAccepts(snapshot, controller)" "!PanelAccepts(snapshot, controller)"
+  "a standing decision ends the aiming and keeps the second merc"
+  "without a tactical view a decision selects nobody"
   "\tTestStandingDecisionClosesModesAndKeepsTheMerc();")
 foreach(coop_campaign_box_forbidden IN ITEMS
     "bool RenderMeanwhile(" "bool RenderBattleNotice(" "bool RenderSurrender("
@@ -12180,7 +12128,6 @@ endforeach()
 # 11.17) are gone, D ends the turn and passes an interrupt, Alt+X leaves.
 foreach(coop_stale_key_file IN ITEMS
     "Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
-    "Ja2/FullEngineCoopClientPresentationLoot.cpp"
     "Ja2/FullEngineCoopClientScreen.cpp")
   file(READ "${SOURCE_ROOT}/${coop_stale_key_file}" coop_stale_key_raw)
   foreach(coop_stale_key_word IN ITEMS
@@ -12337,7 +12284,7 @@ require_ordered_fragments(coop_talk_panel_screen_source
   "else if (TalkPanelDonePressed && state.doneEnabled && TalkPanel.doneAt(x, y))"
   "if (HandleTacticalBoxInput(event, presentation, view))"
   "if (HandleTalkPanelInput(event, view))"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (HandleBattleMenuInput(event, presentation, view))"
   "if (TacticalBoxShown() || CampaignBoxDrawn) return input;"
   "if (OpenConversation(conversation)) return input;"
   "if (TalkPanelDrawn) TalkPanel.render(nullptr);"
@@ -12498,7 +12445,7 @@ require_ordered_fragments(coop_throw_level_screen_source
   "? view.snapshot->find(hovered) : nullptr;"
   "? Controller.throwAt(view, under->grid, under->level)"
   ": Controller.throwAt(view, grid, FullEngineCoopClientPresentationViewLevel());"
-  "input.selectingFirstAid = Controller.selectingFirstAid() || Controller.aidTargeting();"
+  "input.selectingFirstAid = Controller.aidTargeting();"
   "if (input.selectingFirstAid && input.overViewport && ActorUnderMouse() &&"
   "input.aidOverActor = medic != nullptr && medic->level == FullEngineCoopClientPresentationViewLevel();")
 require_ordered_fragments(coop_throw_level_screen_source
@@ -13462,7 +13409,7 @@ require_ordered_fragments(coop_cursor_policy_source
   "if (input.throwTargeting) return Cursor::Throw;"
   "if (input.selectingDoor) return Cursor::Normal;"
   "if (input.selectingFirstAid) return input.aidOverActor ? Cursor::AidActive : Cursor::Aid;"
-  "if (input.enteringDestination || !input.hasSelection) return Cursor::Normal;"
+  "if (!input.hasSelection) return Cursor::Normal;"
   "if (input.overUsableDoor) return Cursor::Door;"
   "if (input.overTalkTarget) return Cursor::Talk;"
   "return input.running ? Cursor::Run : Cursor::Walk;")
@@ -13517,10 +13464,16 @@ foreach(coop_handmade_panel_file IN ITEMS
     "Ja2/FullEngineCoopClientPresentationPassiveUi.h" "Ja2/FullEngineCoopClientPresentationPassiveUi.cpp"
     "Ja2/FullEngineCoopClientPresentationClickResolver.cpp" "Ja2/FullEngineCoopClientPresentationInput.h"
     "Ja2/FullEngineCoopClientPresentationInventory.h" "Ja2/FullEngineCoopClientPresentationInventory.cpp"
-    "Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" "tests/full_engine_coop_installed_client.cpp")
+    "Ja2/FullEngineCoopClientPresentationInventoryNative.cpp" "Ja2/FullEngineCoopClientController.h"
+    "Ja2/FullEngineCoopClientPresentationInteraction.cpp" "tests/full_engine_coop_installed_client.cpp")
   file(READ "${SOURCE_ROOT}/${coop_handmade_panel_file}" coop_handmade_panel_source)
   set(coop_handmade_panel_words "PassiveUiRoster" "PassiveRoster" "TurnBanner" "PanelAsset" "rosterFirstVisible"
-    "JA2_COOP_OLD_PANELS")
+    "JA2_COOP_OLD_PANELS"
+    # The diamonds beside the merc, the map clicks of the hand-made radar, and the modes that
+    # keys drove before stock's mouse: a typed tile, a chosen target, door or patient.
+    "PresentationLoot" "RadarGrid" "DestinationEntry" "MedicalInput" "CommandTranslator"
+    "beginAttackTargeting" "beginDoorSelection" "FirstAidSelection" "inspectedSlot"
+    "toggleReverse" "submitRelativeMove")
   # Only the host names the pictures of stock's panels.
   if(NOT coop_handmade_panel_file STREQUAL "Ja2/CoopClientStockPanels.cpp")
     list(APPEND coop_handmade_panel_words "gold_front" "inventory_bottom_panel" "inventory_buttons" "bottom_bar")
@@ -13664,7 +13617,7 @@ require_ordered_fragments(coop_stock_panels_screen
   "if (HandleTalkPanelInput(event, view))"
   "HandleCoopClientStockPanelsInput(event, press);"
   "if (HandleStockPanelPress(presentation, view, press, (event.usKeyState & SHIFT_DOWN) != 0)) return;"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(")
+  "if (HandleBattleMenuInput(event, presentation, view))")
 require_ordered_fragments(coop_stock_panels_screen
   "Stock's Map button and its m both open the map, in and out of battle, and a rider's second hand is the way out"
   "bool OpenMapView() noexcept"
@@ -15584,49 +15537,8 @@ require_ordered_fragments(dedicated_live_client_inventory_synchronize_slice
   "inventorySourceSlot_ = 0xffff"
   "inventorySourceRevision_ = 0")
 
-# The worldless client offers one allocation-free direct movement calculation.
-# Arrow keys use the isometric row/column diagonals only outside modal input;
-# selection moves to Tab/]/[, numeric M remains available, and neither helper
-# nor screen predicts a committed replica position.
-extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "FullEngineCoopClientController::submitRelativeMove(\n\tconst FullEngineCoopClientControllerView& view,\n\tint deltaRow, int deltaColumn,\n\tstd::uint16_t movementMode) const noexcept"
-  dedicated_live_client_relative_move_slice
-  "Cannot bound passive client direct relative movement")
-require_ordered_fragments(dedicated_live_client_relative_move_slice
-  "Passive direct movement lost exact bounds or typed non-predictive request construction"
-  "!actionsEnabled(view)"
-  "deltaRow < -1 || deltaRow > 1"
-  "deltaColumn < -1 || deltaColumn > 1"
-  "deltaRow == 0 && deltaColumn == 0"
-  "view.snapshot->find(selectedActor_)"
-  "view.snapshot->dimensions()"
-  "!dimensions.valid()"
-  "!dimensions.contains(actor->grid)"
-  "currentRow = actor->grid / columns"
-  "currentColumn = actor->grid % columns"
-  "targetRow = currentRow + deltaRow"
-  "targetColumn = currentColumn + deltaColumn"
-  "targetRow < 0 || targetRow >= rows"
-  "targetColumn < 0"
-  "targetColumn >= columns"
-  "targetGrid = targetRow * columns + targetColumn"
-  "!dimensions.contains(targetGrid)"
-  "MoveTacticalIntent"
-  "targetGrid, movementMode, false")
-foreach(dedicated_live_client_relative_move_allocation IN ITEMS
-    "new "
-    "std::vector"
-    "std::string"
-    "push_back("
-    "reserve(")
-  string(FIND "${dedicated_live_client_relative_move_slice}"
-    "${dedicated_live_client_relative_move_allocation}"
-    dedicated_live_client_relative_move_allocation_position)
-  if(NOT dedicated_live_client_relative_move_allocation_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive direct movement regained allocation '${dedicated_live_client_relative_move_allocation}'")
-  endif()
-endforeach()
+# Stock's keys of the tactical screen: arrows scroll the view, brackets and Shift with
+# the arrows walk through the mercs. None of them moves anybody.
 foreach(dedicated_live_client_direct_input_contract IN ITEMS
     "case ']'"
     "case '['"
@@ -15641,34 +15553,9 @@ foreach(dedicated_live_client_direct_input_contract IN ITEMS
     dedicated_live_client_direct_input_contract_position)
   if(dedicated_live_client_direct_input_contract_position EQUAL -1)
     message(FATAL_ERROR
-      "Passive direct movement/selection UI lost '${dedicated_live_client_direct_input_contract}'")
+      "The co-op tactical keys lost '${dedicated_live_client_direct_input_contract}'")
   endif()
 endforeach()
-foreach(dedicated_live_client_relative_move_test_contract IN ITEMS
-    "TestRelativeMoveProducesEveryAdjacentPayload()"
-    "{-1, -1, 6, \"up-arrow delta maps to the isometric upper tile\"}"
-    "{1, 1, 18, \"down-arrow delta maps to the isometric lower tile\"}"
-    "{1, -1, 16, \"left-arrow delta maps to the isometric left tile\"}"
-    "{-1, 1, 8, \"right-arrow delta maps to the isometric right tile\"}"
-    "relative move requests never predict movement into the replica"
-    "TestRelativeMoveRejectsEdgesAndRowWrapping()"
-    "row-start movement cannot wrap to the previous row"
-    "row-end movement cannot wrap to the next row"
-    "TestRelativeMoveFailsClosedForInvalidState()"
-    "zero and out-of-range relative deltas are rejected"
-    "outstanding command lock rejects relative movement"
-    "another team's active turn rejects relative movement"
-    "a default snapshot with zero dimensions rejects relative movement"
-    "current grid outside dimensions rejects relative movement")
-  string(FIND "${dedicated_live_client_controller_test_source}"
-    "${dedicated_live_client_relative_move_test_contract}"
-    dedicated_live_client_relative_move_test_contract_position)
-  if(dedicated_live_client_relative_move_test_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive direct movement regression lost '${dedicated_live_client_relative_move_test_contract}'")
-  endif()
-endforeach()
-
 extract_brace_bounded_slice(dedicated_live_client_screen_code
   "void HandleFullEngineCoopClientScreen() noexcept"
   dedicated_live_client_screen_slice
@@ -15699,7 +15586,7 @@ require_ordered_fragments(dedicated_live_client_screen_input_slice
   "Controller.synchronize(FullEngineCoopClientControllerView{})"
   "ControllerView(presentation)"
   "Controller.synchronize(view)"
-  "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart)")
+  "HandleInput(presentation, view, retirementEligible)")
 require_ordered_fragments(dedicated_live_client_screen_input_slice
   "Passive co-op input lost old-world local failure retirement"
   "runtime.presentationView(presentation)"
@@ -15722,7 +15609,7 @@ require_ordered_fragments(dedicated_live_client_screen_input_slice
   "RequestSelfRetirement()"
   "return"
   "ControllerView(presentation)"
-  "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart)")
+  "HandleInput(presentation, view, retirementEligible)")
 foreach(dedicated_live_client_input_forbidden IN ITEMS
     "ColorFillVideoSurfaceArea("
     "RenderWaiting("
@@ -15755,40 +15642,14 @@ require_ordered_fragments(dedicated_live_client_local_failure_submit_slice
   "LastSendWorldGeneration = HaveSendResult && view.snapshot != nullptr"
   "view.snapshot->epoch() : 0"
   "LastSendResult != CoopSession::FullEngineCoopClientResult::Success"
+  "ScreenFeedback(words, nullptr)"
+  "return false"
   "view.outstandingCommandId ="
   "GetFullEngineCoopClientRuntime().presentationView(refreshed)"
   "return true")
-extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "bool CaptureFullEngineCoopClientPresentationLocalFailure(\n\tstd::uint64_t& worldGeneration,\n\tFullEngineCoopClientPresentationLocalFailure& failure) noexcept"
-  dedicated_live_client_local_failure_capture_slice
-  "Cannot bound passive local send-failure presentation capture")
-require_ordered_fragments(dedicated_live_client_local_failure_capture_slice
-  "Passive local send-failure capture lost transactional owned publication"
-  "!HaveSendResult || LastSendWorldGeneration == 0"
-  "LocalFailureFor(LastSendResult)"
-  "candidate == FullEngineCoopClientPresentationLocalFailure::None"
-  "worldGeneration = LastSendWorldGeneration"
-  "failure = candidate"
-  "return true")
 foreach(dedicated_live_client_local_failure_screen_contract IN ITEMS
-    "CaptureFullEngineCoopClientPresentationLocalFailure("
+    "That order did not go out: %ls."
     "LastSendWorldGeneration"
-    "Failure::InvalidConfiguration"
-    "Failure::InvalidState"
-    "Failure::InvalidMessage"
-    "Failure::CompatibilityMismatch"
-    "Failure::AdmissionRejected"
-    "Failure::WireFailure"
-    "Failure::ResyncRequired"
-    "Failure::IntentOutstanding"
-    "Failure::ActorNotAssigned"
-    "Failure::InvalidIntent"
-    "Failure::SequenceExhausted"
-    "Failure::AllocationFailure"
-    "Failure::CredentialStorageFailure"
-    "Failure::CredentialRetirementPending"
-    "Failure::SelfRetirementRejected"
-    "Failure::CredentialRetired"
     "if (HaveSendResult)"
     "LastSendWorldGeneration == view.state.worldGeneration"
     "SetFontForeground(FONT_MCOLOR_LTRED)")
@@ -15815,20 +15676,8 @@ require_ordered_fragments(dedicated_live_client_waiting_status_slice
   "if (quiet) Column.stop();"
   "if (HaveSendResult)"
   "Column.print(118,")
-foreach(dedicated_live_client_local_failure_screen_header_contract IN ITEMS
-    "bool CaptureFullEngineCoopClientPresentationLocalFailure("
-    "std::uint64_t& worldGeneration"
-    "FullEngineCoopClientPresentationLocalFailure& failure) noexcept")
-  string(FIND "${dedicated_live_client_screen_header_source}"
-    "${dedicated_live_client_local_failure_screen_header_contract}"
-    dedicated_live_client_local_failure_screen_header_position)
-  if(dedicated_live_client_local_failure_screen_header_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive local send-failure screen boundary lost '${dedicated_live_client_local_failure_screen_header_contract}'")
-  endif()
-endforeach()
 extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "void HandleInput(const FullEngineCoopClientPresentationView& presentation,\n\tFullEngineCoopClientControllerView& view,\n\tbool retirementEligible, bool medicalModal) noexcept"
+  "void HandleInput(const FullEngineCoopClientPresentationView& presentation,\n\tFullEngineCoopClientControllerView& view,\n\tbool retirementEligible) noexcept"
   dedicated_live_client_input_drain_slice
   "Cannot bound co-op client input-queue drain")
 require_ordered_fragments(dedicated_live_client_input_drain_slice
@@ -16684,22 +16533,6 @@ foreach(dedicated_live_client_camera_runtime_slice IN ITEMS
   endforeach()
 endforeach()
 
-extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
-  "CapturePresentationRadarTransform() noexcept"
-  dedicated_live_client_presentation_radar_transform_capture_slice
-  "Cannot bound passive radar transform capture")
-require_ordered_fragments(
-  dedicated_live_client_presentation_radar_transform_capture_slice
-  "Passive radar input transform no longer matches presentation-owned render geometry"
-  "CapturePassiveUiProjection()"
-  "projection.radar.left"
-  "projection.radar.top"
-  "projection.radar.right"
-  "projection.radar.bottom"
-  "projection.scaleX"
-  "projection.scaleY"
-  "projection.markerOriginX"
-  "projection.markerOriginY")
 foreach(dedicated_live_client_presentation_runtime_forbidden IN ITEMS
     "SetCurrentWorldSector("
     "InitNewGame("
@@ -16726,8 +16559,7 @@ foreach(dedicated_live_client_native_click_build_contract IN ITEMS
     "FullEngineCoopClientPresentationInput.cpp"
     "FullEngineCoopClientPresentationClickResolver.cpp"
     "FullEngineCoopClientPresentationInteraction.cpp"
-    "FullEngineCoopClientPresentationCommandFeedback.cpp"
-    "FullEngineCoopClientPresentationControlFeedback.cpp")
+    "FullEngineCoopClientPresentationCommandFeedback.cpp")
   string(FIND "${dedicated_live_client_ja2_build_source}"
     "${dedicated_live_client_native_click_build_contract}"
     dedicated_live_client_native_click_build_position)
@@ -16751,10 +16583,7 @@ foreach(dedicated_live_client_native_click_test_build_contract IN ITEMS
     "add_test(NAME full_engine_coop_client_presentation_interaction"
     "add_executable(full_engine_coop_client_presentation_command_feedback_tests"
     "full_engine_coop_client_presentation_command_feedback_tests.cpp"
-    "add_test(NAME full_engine_coop_client_presentation_command_feedback"
-    "add_executable(full_engine_coop_client_presentation_control_feedback_tests"
-    "full_engine_coop_client_presentation_control_feedback_tests.cpp"
-    "add_test(NAME full_engine_coop_client_presentation_control_feedback")
+    "add_test(NAME full_engine_coop_client_presentation_command_feedback")
   string(FIND "${native_multiplayer_test_build_contents}"
     "${dedicated_live_client_native_click_test_build_contract}"
     dedicated_live_client_native_click_test_build_position)
@@ -16768,12 +16597,7 @@ foreach(dedicated_live_client_presentation_input_header_contract IN ITEMS
     "enum class FullEngineCoopClientPresentationClickKind"
     "struct FullEngineCoopClientPresentationClick"
     "struct FullEngineCoopClientPresentationViewportTransform"
-    "struct FullEngineCoopClientPresentationRadarTransform"
-    "std::int32_t markerOriginX = 0"
-    "std::int32_t markerOriginY = 0"
-    "RadarGrid,"
     "ResolveFullEngineCoopClientPresentationGrid("
-    "ResolveFullEngineCoopClientPresentationRadarGrid("
     "ResolveFullEngineCoopClientAssignedActorAtGrid("
     "ResolveFullEngineCoopClientHostileActorAtGrid(")
   string(FIND "${dedicated_live_client_presentation_input_header_source}"
@@ -16805,40 +16629,6 @@ require_ordered_fragments(dedicated_live_client_presentation_grid_resolver_slice
   "transform.renderCenterWorldY"
   "column >= dimensions.columns"
   "row >= dimensions.rows"
-  "row * dimensions.columns + column"
-  "dimensions.contains(static_cast<std::int32_t>(grid))"
-  "destinationGrid = static_cast<std::int32_t>(grid)"
-  "return Result::Success")
-extract_brace_bounded_slice(dedicated_live_client_presentation_input_code
-	"ResolveFullEngineCoopClientPresentationRadarGrid(\n\tconst FullEngineCoopClientPresentationRadarTransform& transform,\n\tconst TacticalWorldDimensions& dimensions,\n\tstd::int32_t screenX,\n\tstd::int32_t screenY,\n\tstd::int32_t& destinationGrid) noexcept"
-  dedicated_live_client_presentation_radar_grid_resolver_slice
-  "Cannot bound passive radar-to-grid resolver")
-require_ordered_fragments(
-  dedicated_live_client_presentation_radar_grid_resolver_slice
-  "Passive radar navigation lost checked isometric inverse and transactional grid publication"
-  "!transform.valid() || !dimensions.valid()"
-  "screenX < transform.radarLeft"
-  "screenX >= transform.radarRight"
-  "screenY < transform.radarTop"
-  "screenY >= transform.radarBottom"
-  "deltaScreenX ="
-  "static_cast<double>(screenX) + 0.5"
-  "transform.radarLeft"
-  "transform.scaleX"
-  "transform.markerOriginX"
-  "deltaScreenY ="
-  "static_cast<double>(screenY) + 0.5"
-  "transform.radarTop"
-  "transform.scaleY"
-  "transform.markerOriginY"
-  "worldX ="
-  "worldY ="
-  "dimensions.columns"
-  "dimensions.rows"
-  "!std::isfinite(worldX)"
-  "!std::isfinite(worldY)"
-  "std::floor(worldX / TacticalWorldCellSize)"
-  "std::floor(worldY / TacticalWorldCellSize)"
   "row * dimensions.columns + column"
   "dimensions.contains(static_cast<std::int32_t>(grid))"
   "destinationGrid = static_cast<std::int32_t>(grid)"
@@ -16902,9 +16692,6 @@ foreach(dedicated_live_client_presentation_input_forbidden IN ITEMS
   endif()
 endforeach()
 foreach(dedicated_live_client_presentation_input_test_contract IN ITEMS
-    "TestRadarCenterAndRepresentativePoints()"
-    "TestRadarBoundsAndMalformedStateAreTransactional()"
-    "TestNonCenteredRectangularRadarProjectionRoundTrips()"
     "TestCenterAndRendererOffset()"
     "TestRepresentativeTileCentersRoundTrip()"
     "TestRectangularWorldAndViewportEdges()"
@@ -16913,13 +16700,6 @@ foreach(dedicated_live_client_presentation_input_test_contract IN ITEMS
     "TestMalformedAssignmentsFailTransactionally()"
     "TestAssignedActorPresentationEligibility()"
     "TestHostileActorResolution()"
-    "radar center resolves through the exact drawn marker origin"
-    "radar top-left uses the isometric inverse and rectangular row stride"
-    "non-centered rectangular passive-marker projection round-trips through the pixel-center inverse"
-    "exclusive radar edges reject without changing output"
-    "non-finite radar scale fails transactionally"
-    "radar inverse outside authority dimensions cannot wrap into a grid"
-    "extreme marker origin cannot overflow into the authority grid"
     "exclusive viewport edges reject clicks without changing output"
     "invalid authority dimensions fail transactionally"
     "large but representable renderer state cannot overflow into a grid"
@@ -16940,10 +16720,8 @@ endforeach()
 foreach(dedicated_live_client_presentation_click_resolver_header_contract IN ITEMS
     "const FullEngineCoopClientPassiveUiModel& model"
     "const FullEngineCoopClientPassiveUiLayout& layout"
-    "const FullEngineCoopClientPresentationRadarTransform& radar"
     "const FullEngineCoopClientPresentationViewportTransform& viewport"
     "FullEngineCoopClientPresentationClick& output,"
-    "const FullEngineCoopClientPresentationLootModel* loot = nullptr,"
     "const FullEngineCoopClientPresentationGround* ground = nullptr) noexcept")
   string(FIND
     "${dedicated_live_client_presentation_click_resolver_header_source}"
@@ -16960,25 +16738,14 @@ extract_brace_bounded_slice(
   dedicated_live_client_presentation_click_resolver_slice
   "Cannot bound pure passive presentation click resolver")
 require_ordered_fragments(dedicated_live_client_presentation_click_resolver_slice
-  "Passive presentation click resolver lost radar/world precedence or transactional publication"
-  "model.worldGeneration == 0 || !model.dimensions.valid() || !ValidLayout(layout) || !viewport.valid()"
-  "!radar.valid()"
-  "radar.radarLeft != layout.radar.left"
-  "radar.radarBottom != layout.radar.bottom"
-  "FullEngineCoopClientPresentationClick candidate"
+  "The co-op click resolver must leave the radar to its own clicks and publish a tile only as a whole"
+  "model.worldGeneration == 0 || !model.dimensions.valid() || !layout.valid() || !viewport.valid()"
+  "if (layout.radar.contains(screenX, screenY)) return false;"
   "std::int32_t grid = -1"
-  "ResolveFullEngineCoopClientPresentationRadarGrid("
-  "radar, model.dimensions, screenX, screenY, grid"
-  "FullEngineCoopClientPresentationGridHitResult::Success"
-  "FullEngineCoopClientPresentationClickKind::RadarGrid"
-  "candidate.grid = grid"
-  "output = candidate"
-  "return true"
-  "radarResult !="
-  "FullEngineCoopClientPresentationGridHitResult::OutsideViewport"
   "ResolveFullEngineCoopClientPresentationGrid(viewport, model.dimensions, *ground, screenX, screenY, grid)"
   "ResolveFullEngineCoopClientPresentationGrid(viewport, model.dimensions, screenX, screenY, grid)"
   "FullEngineCoopClientPresentationGridHitResult::Success"
+  "FullEngineCoopClientPresentationClick candidate"
   "if (ground) candidate.level = ground->level;"
   "FullEngineCoopClientPresentationClickKind::WorldGrid"
   "candidate.grid = grid"
@@ -17012,12 +16779,10 @@ endforeach()
 foreach(dedicated_live_client_presentation_click_resolver_test_contract IN ITEMS
     "TestTerrainClickReturnsAuthorityGrid()"
     "TestTerrainClickKnowsTheGroundAndTheLevelInView()"
-    "TestRadarPrecedenceAndExactGrid()"
     "TestOutsideCoordinatesPreserveOutput()"
-    "TestMalformedInputsFailBeforeEitherHitPath()"
-    "passive radar wins over overlapping terrain and returns an authority grid"
-    "an in-radar point outside the authority map is consumed instead of falling through to movement"
-    "radar transform must match the exact drawn passive layout")
+    "TestMalformedInputsAreRejected()"
+    "TestTheRadarIsNoTile()"
+    "a click on the radar walks nobody")
   string(FIND "${dedicated_live_client_presentation_click_resolver_test_source}"
     "${dedicated_live_client_presentation_click_resolver_test_contract}"
     dedicated_live_client_presentation_click_resolver_test_position)
@@ -17044,25 +16809,15 @@ extract_brace_bounded_slice(dedicated_live_client_presentation_interaction_sourc
   dedicated_live_client_presentation_interaction_dispatch_slice
   "Cannot bound passive native click dispatcher")
 require_ordered_fragments(dedicated_live_client_presentation_interaction_dispatch_slice
-  "Passive native click dispatcher lost modal precedence and typed intent publication"
-  "ClickKind::RosterActor"
-  "controller.selectActor(view, click.actor)"
-  "click.kind != ClickKind::WorldGrid"
-  "view.snapshot == nullptr"
-  "controller.targetingAttack()"
-  "ResolveFullEngineCoopClientHostileActorAtGrid("
-  "controller.selectAttackTarget(view, target)"
-  "controller.enteringDestination()"
-  "controller.selectingDoor()"
-  "controller.selectDoor(view, click.grid)"
-  "click.hasLoot && !controller.nearbyLootHitCurrent(view, click.loot)"
-  "const auto grid = click.hasLoot ? click.loot.grid : click.grid"
-  "controller.pickUpAtFeet(view, grid)"
-  "picked.kind = ResultKind::IntentReady"
+  "A click on the world must select or walk only while no panel, aim or door menu has it"
+  "controller.inventoryOpen() || controller.targetingAttack() || controller.selectingDoor()"
+  "click.kind != ClickKind::WorldGrid || view.snapshot == nullptr"
+  "servicingActor->medicalService.providing"
+  "patient->grid == click.grid"
   "ResolveFullEngineCoopClientAssignedActorAtGrid("
   "controller.selectActor(view, actor)"
   "FullEngineCoopClientMovementModeFor(*selected, controller.running(), movementMode)"
-  "controller.moveToGrid(view, grid, movementMode)"
+  "controller.moveToGrid(view, click.grid, movementMode)"
   "ResultKind::IntentReady"
   "result.intent = intent")
 foreach(dedicated_live_client_presentation_interaction_forbidden IN ITEMS
@@ -17093,20 +16848,17 @@ foreach(dedicated_live_client_presentation_interaction_forbidden IN ITEMS
   endif()
 endforeach()
 foreach(dedicated_live_client_presentation_interaction_test_contract IN ITEMS
-    "TestRadarClicksNeverMutateControllerOrProduceIntent()"
-    "TestRosterActorClicksUseExactIdentityAndNeverSubmit()"
+    "TestFaceClicksAreNotForTheWorld()"
     "TestNormalGridClicksSelectBeforeMoving()"
     "TestEmptyGridProducesStanceMovementModesWithoutMutation()"
-    "TestTargetModeSelectsOnlyHostilesAndNeverFallsThrough()"
-    "TestDestinationAndDoorModesConsumeWorldClicks()"
-    "TestOutstandingLockBlocksMovesButNotRosterSelection()"
-    "a hostile map click selects the exact target without firing"
-    "door mode selects the exact clicked published door without submitting"
+    "TestAimingNeverFallsThroughToAMove()"
+    "TestDoorMenuConsumesWorldClicks()"
+    "TestInventoryConsumesAllWorldClicks()"
+    "TestOrderUnderWayBlocksMovesButNotSelection()"
+    "a click while aiming neither walks, nor picks another merc, nor changes the target here"
+    "a click beside the menu is no other door, no other merc and no walk"
     "a second queued map click cannot bypass the outstanding-command lock"
-    "a radar camera click cannot become movement or actor selection"
-    "radar navigation preserves exact target identity and aim"
-    "radar navigation preserves numeric destination input"
-    "radar navigation preserves exact door selection")
+    "a face neither moves nor selects anybody here")
   string(FIND "${dedicated_live_client_presentation_interaction_test_source}"
     "${dedicated_live_client_presentation_interaction_test_contract}"
     dedicated_live_client_presentation_interaction_test_position)
@@ -17121,18 +16873,18 @@ extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
   dedicated_live_client_presentation_resolve_click_slice
   "Cannot bound passive native presentation click adapter")
 require_ordered_fragments(dedicated_live_client_presentation_resolve_click_slice
-  "Passive native click adapter lost roster/radar/world capture or transactional output"
+  "The co-op click adapter must ask stock's panel for its faces before it looks for a tile"
   "!assignmentConfigurationValid_ || !interfaceReady_"
   "!passiveUi_.ready()"
   "passiveUi_.model()"
   "passiveUi_.layout()"
+  "if (CoopClientStockPanelsAt(screenX, screenY))"
+  "CoopClientStockPanelMercAt(screenX, screenY, part)"
+  "FullEngineCoopClientPresentationClickKind::RosterActor"
+  "ground{MapGroundHeight,"
   "ResolveFullEngineCoopClientPresentationClick("
-  "model, layout"
-  "CapturePresentationRadarTransform()"
-  "CapturePresentationViewportTransform()"
-  "screenX, screenY, candidate, currentLoot ? &lootDrawn_ : nullptr, &ground)"
-  "!currentLoot && candidate.kind == FullEngineCoopClientPresentationClickKind::WorldGrid"
-  "HitTestFullEngineCoopClientPresentationLoot(lootDrawn_, screenX, screenY, stale)"
+  "model, layout, CapturePresentationViewportTransform()"
+  "screenX, screenY, candidate, &ground)"
   "output = candidate"
   "return true")
 
@@ -17237,13 +16989,14 @@ extract_brace_bounded_slice(dedicated_live_client_screen_code
   dedicated_live_client_native_click_dispatch_slice
   "Cannot bound isolated passive native click dispatch")
 require_ordered_fragments(dedicated_live_client_native_click_dispatch_slice
-  "Passive native click dispatch lost the radar's own release or exact command routing"
+  "A co-op click must be resolved once, pick a merc by the face, and only then mean the world"
   "event.usEvent == LEFT_BUTTON_UP"
   "ResolveFullEngineCoopClientPresentationClick("
   "_EvMouseX(&event)"
   "_EvMouseY(&event)"
-  "FullEngineCoopClientPresentationClickKind::RadarGrid"
   "continue"
+  "click.kind == FullEngineCoopClientPresentationClickKind::RosterActor"
+  "ClickCoopClientMerc(MercPickView(presentation), click.actor, CoopClientPanelPart::Face"
   "DispatchFullEngineCoopClientPresentationClick("
   "Controller, view, click"
   "FullEngineCoopClientPresentationInteractionKind::IntentReady"
@@ -17283,7 +17036,6 @@ foreach(dedicated_live_client_camera_home_forbidden IN ITEMS
     "Submit("
     "sendIntent("
     "cancelAttackTargeting("
-    "cancelDestinationEntry("
     "cancelDoorSelection("
     "HandleTacticalUI("
     "MSYS_")
@@ -17307,12 +17059,11 @@ require_ordered_fragments(dedicated_live_client_exact_actor_selection_slice
   "actor != selectedActor_"
   "selectedActor_ = actor"
   "if (changed)"
-  "cancelDestinationEntry()"
   "cancelAttackTargeting()"
   "cancelDoorSelection()"
   "return true")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::selectAttackTarget(\n\tconst FullEngineCoopClientControllerView& view,\n\tTacticalEntityId target) noexcept"
+  "bool FullEngineCoopClientController::lockAttackTarget(\n\tconst FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept"
   dedicated_live_client_exact_attack_target_slice
   "Cannot bound passive exact attack-target selection")
 require_ordered_fragments(dedicated_live_client_exact_attack_target_slice
@@ -17321,22 +17072,23 @@ require_ordered_fragments(dedicated_live_client_exact_attack_target_slice
   "attackTarget_ = target"
   "return true")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::selectDoor(\n\tconst FullEngineCoopClientControllerView& view,\n\tstd::int32_t baseGrid) noexcept"
+  "bool FullEngineCoopClientController::openDoorMenu(\n\tconst FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept"
   dedicated_live_client_exact_door_selection_slice
-  "Cannot bound passive exact door selection")
+  "Cannot bound the co-op door menu's opening")
 require_ordered_fragments(dedicated_live_client_exact_door_selection_slice
-  "Passive exact door selection lost mode, actor, epoch, identity, or transactional gates"
-  "!selectingDoor_ || !ValidView(view)"
-  "doorActor_ != selectedActor_"
-  "view.snapshot->epoch() != doorWorldEpoch_"
+  "Stock's door menu must come up for one closed door that the merc can use, and remember whose, where and which"
+  "if (!doorUsable(view, baseGrid)) return false;"
   "view.snapshot->findDoor(baseGrid)"
-  "!doorCandidate(view, *door)"
+  "if (door->open) return false;"
+  "cancelAttackTargeting()"
+  "selectingDoor_ = true"
+  "doorActor_ = selectedActor_"
+  "doorWorldEpoch_ = view.snapshot->epoch()"
   "selectedDoorBaseGrid_ = door->baseGrid"
   "selectedDoorStructureId_ = door->structureId"
-  "selectedDoorOpen_ = door->open"
   "return true")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "std::uint16_t movementMode,\n\tbool reverse) const noexcept"
+  "FullEngineCoopClientController::moveToGrid(\n\tconst FullEngineCoopClientControllerView& view,\n\tstd::int32_t grid,\n\tstd::uint16_t movementMode) const noexcept"
   dedicated_live_client_direct_grid_move_slice
   "Cannot bound passive direct grid movement")
 require_ordered_fragments(dedicated_live_client_direct_grid_move_slice
@@ -17346,31 +17098,24 @@ require_ordered_fragments(dedicated_live_client_direct_grid_move_slice
   "view.snapshot == nullptr"
   "!view.snapshot->dimensions().contains(grid)"
   "request(view, CoopSession::MoveTacticalIntent{"
-  "grid, movementMode, reverse")
+  "grid, movementMode, false")
 foreach(dedicated_live_client_native_controller_test_contract IN ITEMS
     "TestExactActorSelectionValidatesIdentityAndModalState()"
     "TestDirectGridMoveIsBoundedPureAndAuthorityGated()"
-    "TestDestinationAndAttackModesAreWorldEpochBound()"
+    "TestModesAreWorldEpochBound()"
     "TestExactAttackTargetSelectionFailsClosed()"
-    "TestExactDoorSelectionIsTransactionalAndEpochBound()"
-    "presentation selection remains available while authoritative actions are locked"
+    "TestStockDoorClickAndMenu()"
     "direct movement does not mutate the controller's committed replica"
-    "a synchronized world-generation change cancels destination mode"
-    "direct destination submission against another world fails transactionally"
+    "the modal epoch query rejects zero and accepts any nonzero world while idle"
+    "stock's action cursor belongs to the world it came up in"
+    "and so does the door menu"
     "a synchronized world-generation change cancels attack targeting"
     "direct target selection and submission against another world fail transactionally"
-    "the modal epoch query rejects zero and accepts any nonzero world while idle"
-    "the modal epoch query exposes destination ownership without mutation"
-    "the modal epoch query exposes attack ownership without mutation"
-    "the modal epoch query covers the existing door modal as well"
-    "same-actor exact selection in a new world cancels stale destination state"
-    "same-actor exact selection in another world cancels stale attack state"
-    "a failed empty-roster cycle preserves retained modal state transactionally"
-    "one-actor forward cycling cannot carry destination mode across worlds"
-    "one-actor reverse cycling cannot carry attack mode across worlds"
+    "picking the same merc in a new world ends the aiming of the old one"
+    "one-actor cycling cannot carry the aiming across worlds"
     "friendly, self, stale, and invalid targets fail without changing exact target or aim"
-    "a clicked published grid selects its exact structure identity and state"
-    "missing and nonadjacent grids preserve the prior exact door selection")
+    "only a door the merc stands at is usable, as stock's door cursor shows"
+    "a locked answer opens stock's menu on exactly that door")
   string(FIND "${dedicated_live_client_controller_test_source}"
     "${dedicated_live_client_native_controller_test_contract}"
     dedicated_live_client_native_controller_test_position)
@@ -17382,7 +17127,7 @@ endforeach()
 
 foreach(dedicated_live_client_modal_epoch_header_contract IN ITEMS
     "bool activeModalWorldMatches(std::uint64_t worldEpoch) const noexcept"
-    "std::uint64_t destinationWorldEpoch_ = 0"
+    "std::uint64_t doorWorldEpoch_ = 0"
     "std::uint64_t attackWorldEpoch_ = 0")
   string(FIND "${dedicated_live_client_controller_header_source}"
     "${dedicated_live_client_modal_epoch_header_contract}"
@@ -17398,291 +17143,80 @@ extract_brace_bounded_slice(dedicated_live_client_controller_code
   dedicated_live_client_modal_epoch_query_slice
   "Cannot bound passive modal world query")
 require_ordered_fragments(dedicated_live_client_modal_epoch_query_slice
-  "Passive modal world query lost nonzero destination/attack/door identity"
+  "The co-op client's modes must belong to one world: the aim, the door menu and the merc's panel"
   "worldEpoch != 0"
-  "!enteringDestination_ || destinationWorldEpoch_ == worldEpoch"
   "!targetingAttack_ || attackWorldEpoch_ == worldEpoch"
-  "!selectingDoor_ || doorWorldEpoch_ == worldEpoch")
+  "!selectingDoor_ || doorWorldEpoch_ == worldEpoch"
+  "!inventoryOpen_ || inventoryWorldEpoch_ == worldEpoch")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
   "void FullEngineCoopClientController::cancelModalWorldMismatches(\n\tstd::uint64_t worldEpoch) noexcept"
   dedicated_live_client_modal_epoch_cancel_slice
   "Cannot bound passive modal world cancellation")
 require_ordered_fragments(dedicated_live_client_modal_epoch_cancel_slice
-  "Passive modal world cancellation lost destination/attack/door coverage"
-  "enteringDestination_ && destinationWorldEpoch_ != worldEpoch"
-  "cancelDestinationEntry()"
+  "Every mode of another world must end: the aim, the door menu and the merc's panel"
   "targetingAttack_ && attackWorldEpoch_ != worldEpoch"
   "cancelAttackTargeting()"
   "selectingDoor_ && doorWorldEpoch_ != worldEpoch"
-  "cancelDoorSelection()")
+  "cancelDoorSelection()"
+  "inventoryOpen_ && inventoryWorldEpoch_ != worldEpoch"
+  "closeInventory()")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::selectRelative(\n\tconst FullEngineCoopClientControllerView& view,\n\tbool forward) noexcept"
-  dedicated_live_client_modal_epoch_relative_selection_slice
-  "Cannot bound passive relative actor selection")
-require_ordered_fragments(
-  dedicated_live_client_modal_epoch_relative_selection_slice
-  "Passive relative actor selection can carry a modal through a same-actor world change"
+  "bool FullEngineCoopClientController::selectNext(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
+  dedicated_live_client_next_merc_slice
+  "Cannot bound the co-op client's next merc")
+require_ordered_fragments(dedicated_live_client_next_merc_slice
+  "The next merc must be picked like any other, so that no mode of an old world goes along"
   "!ValidView(view) || view.assignedActorCount == 0"
-  "view.snapshot->find(candidate)"
-  "cancelModalWorldMismatches(view.snapshot->epoch())"
-  "candidate != selectedActor_"
-  "selectedActor_ = candidate"
-  "if (changed)"
-  "cancelDestinationEntry()"
-  "cancelAttackTargeting()"
-  "cancelDoorSelection()"
-  "return true")
+  "if (selectActor(view, view.assignedActors[(from + offset) % view.assignedActorCount])) return true;")
 
-extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::beginDestinationEntry(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
-  dedicated_live_client_destination_begin_slice
-  "Cannot bound passive destination entry")
-require_ordered_fragments(dedicated_live_client_destination_begin_slice
-  "Passive destination entry lost action gating or exact world binding"
-  "actionsEnabled(view)"
-  "cancelAttackTargeting()"
-  "cancelDoorSelection()"
-  "destination_[0]"
-  "destinationWorldEpoch_ = view.snapshot->epoch()"
-  "enteringDestination_ = true"
-  "return true")
-extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "FullEngineCoopClientController::submitMove(\n\tconst FullEngineCoopClientControllerView& view,\n\tstd::uint16_t movementMode) noexcept"
-  dedicated_live_client_destination_submit_slice
-  "Cannot bound passive destination submission")
-require_ordered_fragments(dedicated_live_client_destination_submit_slice
-  "Passive destination submission lost exact world binding and typed request"
-  "!enteringDestination_ || destinationLength_ == 0"
-  "!ValidView(view)"
-  "view.snapshot->epoch() != destinationWorldEpoch_"
-  "moveToGrid(view"
-  "cancelDestinationEntry()"
-  "return move")
-
-# Active native control modes are an owned, allocation-free projection of the
-# synchronized controller and exact committed snapshot. The ordinary status
-# strip may render this line, but it cannot create authority or mutate proxies.
+# What the player is doing now (aiming, a door menu, the numbers beside the cursor) is a
+# small read-only record for the cursor and for the test programs. Nothing draws a line of it.
 foreach(dedicated_live_client_control_feedback_header_contract IN ITEMS
     "enum class FullEngineCoopClientPresentationControlMode"
-    "struct FullEngineCoopClientPresentationControlFeedbackInput"
-    "struct FullEngineCoopClientPresentationControlFeedbackPlan"
-    "BuildFullEngineCoopClientPresentationControlFeedbackPlan(")
+    "struct FullEngineCoopClientPresentationShotPreview"
+    "struct FullEngineCoopClientPresentationMovePreview"
+    "struct FullEngineCoopClientPresentationControlFeedback")
   string(FIND "${dedicated_live_client_control_feedback_header_source}"
     "${dedicated_live_client_control_feedback_header_contract}"
     dedicated_live_client_control_feedback_header_position)
   if(dedicated_live_client_control_feedback_header_position EQUAL -1)
     message(FATAL_ERROR
-      "Passive control-feedback model lost '${dedicated_live_client_control_feedback_header_contract}'")
-  endif()
-endforeach()
-extract_brace_bounded_slice(dedicated_live_client_control_feedback_source
-  "FullEngineCoopClientPresentationControlFeedbackPlan& output) noexcept"
-  dedicated_live_client_control_feedback_builder_slice
-  "Cannot bound passive control-feedback builder")
-require_ordered_fragments(dedicated_live_client_control_feedback_builder_slice
-  "Passive control feedback lost snapshot validation and transactional publication"
-  "FullEngineCoopClientPresentationControlFeedbackPlan candidate"
-  "Classify(snapshot, input, candidate.feedback)"
-  "output = candidate"
-  "return true")
-foreach(dedicated_live_client_control_feedback_contract IN ITEMS
-    "input.currentWorldGeneration != snapshot.epoch()"
-    "AssignedActorsValid(snapshot, input, selected)"
-    "case Mode::Destination:"
-    "ValidDestination(input)"
-    "case Mode::Attack:"
-    "input.attackAimTime >"
-    "snapshot.find(input.attackTarget)"
-    "target->hostileToPlayerTeam"
-    "candidate.attackTargetGrid = target->grid"
-    "case Mode::Door:"
-    "snapshot.findDoor(input.doorBaseGrid)"
-    "door->structureId != input.doorStructureId"
-    "door->open != input.doorOpen"
-    "DoorIsAdjacent(snapshot, *selected, *door)")
-  string(FIND "${dedicated_live_client_control_feedback_source}"
-    "${dedicated_live_client_control_feedback_contract}"
-    dedicated_live_client_control_feedback_contract_position)
-  if(dedicated_live_client_control_feedback_contract_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive control-feedback validation lost '${dedicated_live_client_control_feedback_contract}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_control_feedback_forbidden IN ITEMS
-    "MouseSystemHook("
-    "HandleTacticalUI("
-    "GetMouseMapPos("
-    "FindBestPath("
-    "PlotPath("
-    "MSYS_"
-    "RenderWorld("
-    "ExecuteOverhead("
-    "PumpJA2Clock("
-    "GetJa2SoldierRepository("
-    "gMercProfiles"
-    "Random("
-    "std::vector"
-    "std::string"
-    "new ")
-  string(FIND "${dedicated_live_client_control_feedback_source}"
-    "${dedicated_live_client_control_feedback_forbidden}"
-    dedicated_live_client_control_feedback_forbidden_position)
-  if(NOT dedicated_live_client_control_feedback_forbidden_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive control-feedback model gained legacy or allocating dependency '${dedicated_live_client_control_feedback_forbidden}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_control_feedback_test_contract IN ITEMS
-    "TestNoneIsAnEmptyOwnedPlan()"
-    "TestDestinationDigitsAndReverse()"
-    "TestAttackDerivesExactAuthorityTarget()"
-    "TestAttackRejectsStaleOrIneligibleTargetsTransactionally()"
-    "TestDoorUsesExactCurrentTokenAndState()"
-    "TestMalformedInputsPreserveOutput()"
-    "destination feedback preserves typed digits and reverse mode exactly"
-    "attack feedback derives exact grid and level from the current authority actor"
-    "door feedback retains the exact adjacent authority token and state"
-    "inactive attack fields cannot leak into destination mode")
-  string(FIND "${dedicated_live_client_control_feedback_test_source}"
-    "${dedicated_live_client_control_feedback_test_contract}"
-    dedicated_live_client_control_feedback_test_position)
-  if(dedicated_live_client_control_feedback_test_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive control-feedback regression lost '${dedicated_live_client_control_feedback_test_contract}'")
-  endif()
-endforeach()
-require_ordered_fragments(dedicated_live_client_control_feedback_source
-  "Medical feedback names must come from the current canonical public patient"
-  "snapshot.find(selected->medicalService.patient)"
-  "IsCanonicalTacticalDisplayName(patient->presentation.displayNameUtf16)"
-  "candidate.medicalPatientNameUtf16 = patient->presentation.displayNameUtf16")
-require_ordered_fragments(dedicated_live_client_control_feedback_header_source
-  "Medical name changes must invalidate the owned plan"
-  "medicalPatientNameUtf16{}"
-  "medicalPatientNameUtf16 == other.medicalPatientNameUtf16")
-foreach(dedicated_live_medical_name_test_contract IN ITEMS
-    "TestMedicalPatientNamesPreserveAuthorityUtf16()"
-    "TestMedicalPatientNamesClearAndStayBounded()"
-    "a patient name-only snapshot change invalidates the complete medical feedback plan"
-    "the captured patient name preserves non-Latin, combining and surrogate-pair UTF-16 units exactly"
-    "distinct non-ASCII names one UTF-16 unit apart still invalidate plan equality"
-    "maximum canonical UTF-16 name and simultaneous critical service are captured whole in the plan"
-    "an empty name after the longest one keeps the worst-case exact identity without losing critical medic or turn facts"
-    "service cancellation clears the complete captured name canonically")
-  string(FIND "${dedicated_live_client_control_feedback_test_source}"
-    "${dedicated_live_medical_name_test_contract}" dedicated_live_medical_name_test_position)
-  if(dedicated_live_medical_name_test_position EQUAL -1)
-    message(FATAL_ERROR "Medical name feedback regression lost '${dedicated_live_medical_name_test_contract}'")
+      "The co-op record of what the player is doing lost '${dedicated_live_client_control_feedback_header_contract}'")
   endif()
 endforeach()
 extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "FullEngineCoopClientPresentationControlFeedbackInput& output) noexcept"
+  "bool CaptureFullEngineCoopClientPresentationControlFeedback(\n\tstd::uint64_t worldGeneration,\n\tFullEngineCoopClientPresentationControlFeedback& output) noexcept"
   dedicated_live_client_control_feedback_capture_slice
-  "Cannot bound passive control-feedback capture")
+  "Cannot bound the co-op record of what the player is doing")
 require_ordered_fragments(dedicated_live_client_control_feedback_capture_slice
-  "Passive controller feedback capture lost bounded canonical mode publication"
-  "FullEngineCoopClientPresentationControlFeedbackInput candidate"
-  "worldGeneration == 0"
-  "assignedActorCount > candidate.assignedActors.size()"
-  "!Controller.activeModalWorldMatches(worldGeneration)"
-  "candidate.assignedActors[index] = assignedActors[index]"
+  "The co-op record of what the player is doing must be of this world, name one mode and appear as a whole"
+  "FullEngineCoopClientPresentationControlFeedback candidate"
+  "worldGeneration == 0 || !Controller.activeModalWorldMatches(worldGeneration)"
   "candidate.selectedActor = Controller.selectedActor()"
-  "activeModes > 1"
-  "Controller.enteringDestination()"
-  "Controller.destinationText()"
-  "Controller.reverse()"
-  "Controller.targetingAttack()"
+  "Controller.targetingAttack() && Controller.selectingDoor()"
   "Controller.attackTarget()"
   "Controller.attackAimTime()"
-  "Controller.selectingDoor()"
   "Controller.selectedDoorBaseGrid()"
   "Controller.selectedDoorStructureId()"
   "Controller.selectedDoorOpen()"
+  "candidate.movePreview = CurrentMovePreview()"
   "output = candidate"
   "return true")
 
-# Command feedback is a pure causal-state projection.  The UI refreshes that
-# projection from the latest client view on every render, including receipt
-# changes that do not carry a new tactical snapshot revision.
-foreach(dedicated_live_client_command_feedback_header_contract IN ITEMS
-    "enum class FullEngineCoopClientPresentationCommandFeedbackState"
-    "LocalFailure,"
-    "enum class FullEngineCoopClientPresentationLocalFailure"
-    "struct FullEngineCoopClientPresentationCommandFeedbackInput"
-    "std::uint64_t localFailureWorldGeneration = 0"
-    "FullEngineCoopClientPresentationLocalFailure localFailure"
-    "ClassifyFullEngineCoopClientPresentationCommandFeedback("
-    "BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan(")
-  string(FIND "${dedicated_live_client_command_feedback_header_source}"
-    "${dedicated_live_client_command_feedback_header_contract}"
-    dedicated_live_client_command_feedback_header_position)
-  if(dedicated_live_client_command_feedback_header_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive command-feedback model lost '${dedicated_live_client_command_feedback_header_contract}'")
-  endif()
+# An answer of the server the player can act on goes to stock's own message lines, once
+# (the receipt lane). The lane is worked out without the session, so a test can ask it.
+foreach(dedicated_live_client_command_feedback_contract IN ITEMS
+    "BuildFullEngineCoopClientReceiptLaneLine(")
+  foreach(dedicated_live_client_command_feedback_place IN ITEMS
+      dedicated_live_client_command_feedback_header_source dedicated_live_client_command_feedback_code
+      dedicated_live_client_screen_code dedicated_live_client_command_feedback_test_source)
+    string(FIND "${${dedicated_live_client_command_feedback_place}}"
+      "${dedicated_live_client_command_feedback_contract}" dedicated_live_client_command_feedback_position)
+    if(dedicated_live_client_command_feedback_position EQUAL -1)
+      message(FATAL_ERROR "The co-op receipt lane lost '${dedicated_live_client_command_feedback_contract}'")
+    endif()
+  endforeach()
 endforeach()
-extract_brace_bounded_slice(dedicated_live_client_command_feedback_code
-  "bool ClassifyFullEngineCoopClientPresentationCommandFeedback(\n\tconst FullEngineCoopClientPresentationCommandFeedbackInput& input,\n\tFullEngineCoopClientPresentationCommandFeedback& output) noexcept"
-  dedicated_live_client_command_feedback_classifier_slice
-  "Cannot bound passive command-feedback classifier")
-require_ordered_fragments(dedicated_live_client_command_feedback_classifier_slice
-  "Passive command feedback lost current-world local/authority causal ordering and transactional output"
-  "input.currentWorldGeneration == 0"
-  "CurrentLocalFailure(input, currentLocalFailure)"
-  "if (!input.hasReceipt)"
-  "input.outstandingCommandId != 0"
-  "FeedbackState::Submitted"
-  "else if (currentLocalFailure)"
-  "SetLocalFailure(input, candidate)"
-  "output = candidate"
-  "!ValidReceipt(input.receipt)"
-  "input.receipt.state.worldGeneration > input.currentWorldGeneration"
-  "input.receipt.state.worldGeneration < input.currentWorldGeneration"
-  "input.outstandingCommandId != 0"
-  "input.receipt.commandId > input.outstandingCommandId"
-  "input.receipt.commandId < input.outstandingCommandId"
-  "input.receipt.status != ReceiptStatus::Queued"
-  "FeedbackState::Accepted"
-  "if (currentLocalFailure)"
-  "SetLocalFailure(input, candidate)"
-  "input.receipt.status == ReceiptStatus::Queued"
-  "StateForTerminal(input.receipt.status)"
-  "output = candidate"
-  "return true")
-foreach(dedicated_live_client_local_failure_feedback_contract IN ITEMS
-    "bool KnownLocalFailure(LocalFailure failure) noexcept"
-    "const char* LocalFailureText(LocalFailure failure) noexcept"
-    "bool CurrentLocalFailure("
-    "input.localFailure == LocalFailure::None"
-    "input.localFailureWorldGeneration != 0"
-    "input.localFailureWorldGeneration > input.currentWorldGeneration"
-    "input.localFailureWorldGeneration == input.currentWorldGeneration"
-    "output.state = FeedbackState::LocalFailure"
-    "output.localFailure = input.localFailure"
-    "feedback.state == FeedbackState::LocalFailure"
-    "feedback.commandId != 0 || feedback.hasReceipt")
-  string(FIND "${dedicated_live_client_command_feedback_code}"
-    "${dedicated_live_client_local_failure_feedback_contract}"
-    dedicated_live_client_local_failure_feedback_position)
-  if(dedicated_live_client_local_failure_feedback_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive local send-failure feedback lost '${dedicated_live_client_local_failure_feedback_contract}'")
-  endif()
-endforeach()
-extract_brace_bounded_slice(dedicated_live_client_command_feedback_code
-  "FullEngineCoopClientPresentationCommandFeedbackTextPlan& output) noexcept"
-  dedicated_live_client_command_feedback_text_plan_slice
-  "Cannot bound passive command-feedback text plan")
-require_ordered_fragments(dedicated_live_client_command_feedback_text_plan_slice
-  "Passive command-feedback text plan lost bounded transactional publication"
-  "FullEngineCoopClientPresentationCommandFeedbackTextPlan candidate"
-  "ClassifyFullEngineCoopClientPresentationCommandFeedback("
-  "BuildText(candidate.feedback, candidate.ascii, candidate.textLength)"
-  "index < candidate.textLength"
-  "candidate.utf16[index]"
-  "candidate.utf16[candidate.textLength] = 0"
-  "output = candidate"
-  "return true")
 foreach(dedicated_live_client_command_feedback_forbidden IN ITEMS
     "FullEngineCoopClientResult"
     "FullEngineCoopClientRuntime"
@@ -17699,259 +17233,24 @@ foreach(dedicated_live_client_command_feedback_forbidden IN ITEMS
     "std::vector"
     "std::string"
     "new ")
-  string(FIND "${dedicated_live_client_command_feedback_code}"
+  string(FIND "${dedicated_live_client_command_feedback_header_source}${dedicated_live_client_command_feedback_code}"
     "${dedicated_live_client_command_feedback_forbidden}"
     dedicated_live_client_command_feedback_forbidden_position)
   if(NOT dedicated_live_client_command_feedback_forbidden_position EQUAL -1)
     message(FATAL_ERROR
-      "Passive command-feedback model gained legacy or allocating dependency '${dedicated_live_client_command_feedback_forbidden}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_command_feedback_header_forbidden IN ITEMS
-    "FullEngineCoopClientResult"
-    "FullEngineCoopClientRuntime")
-  string(FIND "${dedicated_live_client_command_feedback_header_source}"
-    "${dedicated_live_client_command_feedback_header_forbidden}"
-    dedicated_live_client_command_feedback_header_forbidden_position)
-  if(NOT dedicated_live_client_command_feedback_header_forbidden_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive command-feedback header gained client-runtime coupling '${dedicated_live_client_command_feedback_header_forbidden}'")
+      "The co-op receipt lane gained the session, legacy work or an allocation: '${dedicated_live_client_command_feedback_forbidden}'")
   endif()
 endforeach()
 foreach(dedicated_live_client_command_feedback_test_contract IN ITEMS
-    "TestNoneAndSubmitted()"
-    "TestMatchingQueuedIsAccepted()"
-    "TestTerminalReceipts()"
-    "TestStaleReceiptAndOldWorldSuppression()"
-    "TestCurrentWorldLocalFailureAndAuthorityPrecedence()"
-    "TestMaximumCommandIdFormatting()"
-    "TestInvalidInputsPreserveOutput()"
-    "a stale terminal receipt cannot label the newer outstanding command"
-    "an order under way that nobody waits for any more says nothing and breaks nothing"
-    "a current-world local send failure is distinct from an authority receipt"
-    "Command not sent: network write failed"
-    "a local send failure from an older tactical world is suppressed"
-    "the causal outstanding lock takes precedence over a local failure"
-    "an authoritative queued receipt also takes precedence over local failure"
-    "a current local failure supersedes an older terminal receipt"
-    "an unknown local failure value fails transactionally"
-    "the standalone classifier is independently transactional")
+    "TestReceiptLaneShowsOnlyActionableRefusals()"
+    "TestReceiptLaneShowsARefusalOnce()"
+    "TestReceiptLaneIgnoresOtherWorldsAndBadInput()")
   string(FIND "${dedicated_live_client_command_feedback_test_source}"
     "${dedicated_live_client_command_feedback_test_contract}"
     dedicated_live_client_command_feedback_test_position)
   if(dedicated_live_client_command_feedback_test_position EQUAL -1)
     message(FATAL_ERROR
-      "Passive command-feedback regression lost '${dedicated_live_client_command_feedback_test_contract}'")
-  endif()
-endforeach()
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_code
-  "const FullEngineCoopClientPresentationCommandFeedbackInput& input)\n\tnoexcept"
-  dedicated_live_client_command_feedback_update_slice
-  "Cannot bound passive UI command-feedback update")
-require_ordered_fragments(dedicated_live_client_command_feedback_update_slice
-  "Passive UI command-feedback update lost ready/world validation and transactional replacement"
-  "!ready_ || input.currentWorldGeneration != model_.worldGeneration"
-  "FullEngineCoopClientPresentationCommandFeedbackTextPlan candidate"
-  "BuildFullEngineCoopClientPresentationCommandFeedbackTextPlan("
-  "model_.commandFeedback = candidate"
-  "return true")
-extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
-  "bool renderInterface() noexcept"
-  dedicated_live_client_command_feedback_render_slice
-  "Cannot bound per-render passive command-feedback refresh")
-require_ordered_fragments(dedicated_live_client_command_feedback_render_slice
-  "Passive native rendering no longer refreshes local/authority command feedback before every UI render"
-  "GetFullEngineCoopClientRuntime().presentationView(view)"
-  "view.snapshot == nullptr"
-  "view.resynchronizing"
-  "FullEngineCoopClientPresentationCommandFeedbackInput commandInput"
-  "view.state.worldGeneration"
-  "view.outstandingCommandId"
-  "view.hasLastReceipt"
-  "view.lastReceipt}"
-  "CaptureFullEngineCoopClientPresentationLocalFailure("
-  "commandInput.localFailureWorldGeneration"
-  "commandInput.localFailure"
-  "passiveUi_.updateCommandFeedback(commandInput)"
-  "passiveUi_.render(CapturePassiveUiProjection())")
-foreach(dedicated_live_client_command_feedback_ui_test_contract IN ITEMS
-    "TestCommandFeedbackRefreshAndTransactionalRejection()"
-    "a terminal authority application replaces accepted feedback without a snapshot refresh"
-    "a current local send failure replaces an older terminal receipt without claiming authority"
-    "a future-world receipt is rejected without partially replacing visible feedback"
-    "an input for a world other than the synchronized model is rejected transactionally")
-  string(FIND "${dedicated_live_client_passive_ui_test_source}"
-    "${dedicated_live_client_command_feedback_ui_test_contract}"
-    dedicated_live_client_command_feedback_ui_test_position)
-  if(dedicated_live_client_command_feedback_ui_test_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive command-feedback UI regression lost '${dedicated_live_client_command_feedback_ui_test_contract}'")
-  endif()
-endforeach()
-
-foreach(dedicated_live_client_control_feedback_ui_header_contract IN ITEMS
-    "bool targeted = false"
-    "FullEngineCoopClientPresentationControlFeedbackPlan controlFeedback"
-    "bool updateControlFeedback(")
-  string(FIND "${dedicated_live_client_passive_ui_header_source}"
-    "${dedicated_live_client_control_feedback_ui_header_contract}"
-    dedicated_live_client_control_feedback_ui_header_position)
-  if(dedicated_live_client_control_feedback_ui_header_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive native control-feedback UI lost '${dedicated_live_client_control_feedback_ui_header_contract}'")
-  endif()
-endforeach()
-
-# Door pins are owned passive presentation data. Keep the complete optimistic
-# identity together, rebuild it from the authority snapshot, and never let a
-# same-grid partner swap inherit local selection styling.
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_header_code
-  "struct FullEngineCoopClientPassiveDoorMarker"
-  dedicated_live_client_passive_door_marker_slice
-  "Cannot bound passive authority-derived door marker")
-require_ordered_fragments(dedicated_live_client_passive_door_marker_slice
-  "Passive door marker lost exact base-grid/structure/state identity"
-  "std::int32_t baseGrid = -1"
-  "std::uint16_t structureId = 0"
-  "bool open = false"
-  "bool selected = false"
-  "return baseGrid == other.baseGrid"
-  "structureId == other.structureId && open == other.open"
-  "selected == other.selected")
-foreach(dedicated_live_client_passive_door_header_contract IN ITEMS
-    "std::vector<FullEngineCoopClientPassiveDoorMarker> doors")
-  string(FIND "${dedicated_live_client_passive_ui_header_code}"
-    "${dedicated_live_client_passive_door_header_contract}"
-    dedicated_live_client_passive_door_header_position)
-  if(dedicated_live_client_passive_door_header_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive authority-derived door UI lost '${dedicated_live_client_passive_door_header_contract}'")
-  endif()
-endforeach()
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_code
-  "BuildFullEngineCoopClientPassiveUiModel(\n\tconst TacticalWorldSnapshot& snapshot,\n\tconst TacticalEntityId* assignedActors,\n\tstd::size_t assignedActorCount,\n\tTacticalEntityId selectedActor,\n\tFullEngineCoopClientPassiveUiModel& output) noexcept"
-  dedicated_live_client_passive_door_model_builder_slice
-  "Cannot bound passive door-marker snapshot builder")
-require_ordered_fragments(dedicated_live_client_passive_door_model_builder_slice
-  "Passive door-marker model lost bounded authority snapshot replacement"
-  "snapshot.doors().size() >"
-  "CoopSession::MaximumCoopTacticalSnapshotDoors"
-  "candidate.doors.reserve(snapshot.doors().size())"
-  "const TacticalDoorSnapshot& door = snapshot.doors()[index]"
-  "!candidate.dimensions.contains(door.baseGrid)"
-  "door.structureId == 0"
-  "snapshot.doors()[index - 1].baseGrid >="
-  "door.baseGrid"
-  "if (door.furniture()) continue;"
-  "candidate.doors.push_back("
-  "door.baseGrid, door.structureId, door.open, false"
-  "output = std::move(candidate)")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
-  "const FullEngineCoopClientPresentationControlFeedbackInput& input)\n\tnoexcept"
-  dedicated_live_client_control_feedback_update_slice
-  "Cannot bound passive UI control-feedback update")
-require_ordered_fragments(dedicated_live_client_control_feedback_update_slice
-  "Passive UI control feedback lost exact snapshot/model checks and transactional target publication"
-  "!ready_ || snapshot.epoch() != model_.worldGeneration"
-  "input.currentWorldGeneration != model_.worldGeneration"
-  "input.selectedActor != model_.selectedActor"
-  "FullEngineCoopClientPresentationControlFeedbackPlan candidate"
-  "BuildFullEngineCoopClientPresentationControlFeedbackPlan("
-  "candidate.feedback.mode =="
-  "FullEngineCoopClientPresentationControlMode::Attack"
-  "marker.actor != candidate.feedback.attackTarget"
-  "!marker.hostile"
-  "marker.grid != candidate.feedback.attackTargetGrid"
-  "marker.level != candidate.feedback.attackTargetLevel"
-  "targetIndex == model_.markers.size()"
-  "model_.markers[index].targeted = index == targetIndex"
-  "model_.controlFeedback = candidate"
-  "return true")
-require_ordered_fragments(dedicated_live_client_control_feedback_update_slice
-  "Passive door selection lost exact identity/state matching and persistent publication"
-  "std::size_t doorIndex = model_.doors.size()"
-  "FullEngineCoopClientPresentationControlMode::Door"
-  "door.baseGrid == candidate.feedback.doorBaseGrid"
-  "door.structureId == candidate.feedback.doorStructureId"
-  "door.open == candidate.feedback.doorOpen"
-  "doorIndex = index"
-  "doorIndex == model_.doors.size()"
-  "model_.doors[index].selected = index == doorIndex"
-  "model_.controlFeedback = candidate")
-require_ordered_fragments(dedicated_live_client_passive_ui_source
-  "Passive UI local-selection refresh lost immediate stale-control invalidation"
-  "void ResetControlFeedback("
-  "model.controlFeedback = {}"
-  "model.controlFeedback.feedback.selectedActor = model.selectedActor"
-  "for (auto& marker : model.markers) marker.targeted = false"
-  "for (auto& door : model.doors) door.selected = false")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
-  "void FullEngineCoopClientPresentationPassiveUi::updateSelected(\n\tTacticalEntityId selectedActor) noexcept"
-  dedicated_live_client_control_feedback_selection_refresh_slice
-  "Cannot bound passive UI selection refresh")
-require_ordered_fragments(
-  dedicated_live_client_control_feedback_selection_refresh_slice
-  "Passive UI selection refresh lost resulting selection and stale-control reset"
-  "model_.selectedActor = found ? selectedActor : TacticalEntityId{}"
-  "ResetControlFeedback(model_)")
-extract_brace_bounded_slice(dedicated_live_client_passive_ui_source
-  "bool FullEngineCoopClientPresentationPassiveUi::updateAssignments(\n\tconst TacticalEntityId* assignedActors, std::size_t assignedActorCount,\n\tTacticalEntityId selectedActor) noexcept"
-  dedicated_live_client_control_feedback_assignment_refresh_slice
-  "Cannot bound passive UI assignment refresh")
-require_ordered_fragments(
-  dedicated_live_client_control_feedback_assignment_refresh_slice
-  "Passive UI assignment refresh lost transactional publication and stale-control reset"
-  "(haveTeam && marker->team != team))"
-  "for (auto& marker : model_.markers)"
-  "model_.selectedActor = selectedActor"
-  "ResetControlFeedback(model_)"
-  "return true")
-extract_brace_bounded_slice(dedicated_live_client_presentation_runtime_code
-  "bool renderInterface() noexcept"
-  dedicated_live_client_control_feedback_render_slice
-  "Cannot bound per-render passive control-feedback refresh")
-require_ordered_fragments(dedicated_live_client_control_feedback_render_slice
-  "Passive native rendering lost current-view controller feedback refresh"
-  "GetFullEngineCoopClientRuntime().presentationView(view)"
-  "view.snapshot == nullptr"
-  "view.resynchronizing"
-  "FullEngineCoopClientPresentationControlFeedbackInput controlInput"
-  "CaptureFullEngineCoopClientPresentationControlFeedback("
-  "view.state.worldGeneration"
-  "view.assignedActors.data()"
-  "view.assignedActorCount"
-  "passiveUi_.updateControlFeedback(*view.snapshot, controlInput)"
-  "passiveUi_.updateCommandFeedback("
-  "passiveUi_.render(CapturePassiveUiProjection())")
-foreach(dedicated_live_client_passive_door_ui_test_contract IN ITEMS
-    "TestOwnedDoorMarkerRefreshAndRemoval()"
-    "the passive model owns every exact authority door identity and state"
-    "same-world refresh replaces a swapped door token/state and removes absent doors"
-    "exact adjacent door mode selects the matching authority marker and the door state"
-    "a stale open-state identity cannot move or clear the selected door marker")
-  string(FIND "${dedicated_live_client_passive_ui_test_source}"
-    "${dedicated_live_client_passive_door_ui_test_contract}"
-    dedicated_live_client_passive_door_ui_test_position)
-  if(dedicated_live_client_passive_door_ui_test_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive authority-derived door UI regression lost '${dedicated_live_client_passive_door_ui_test_contract}'")
-  endif()
-endforeach()
-foreach(dedicated_live_client_control_feedback_ui_test_contract IN ITEMS
-    "TestControlFeedbackAndExactTargetMarkerRefresh()"
-    "attack mode publishes the exact authority target and one distinct target marker"
-    "a stale target incarnation preserves both feedback and radar state transactionally"
-    "a selection refresh immediately invalidates stale local mode and target styling"
-    "a rejected assignment refresh preserves control feedback and target styling transactionally"
-    "a successful assignment refresh immediately clears stale local mode state"
-    "cancelling target mode clears only presentation-owned target styling"
-    "exact adjacent door mode selects the matching authority marker and the door state")
-  string(FIND "${dedicated_live_client_passive_ui_test_source}"
-    "${dedicated_live_client_control_feedback_ui_test_contract}"
-    dedicated_live_client_control_feedback_ui_test_position)
-  if(dedicated_live_client_control_feedback_ui_test_position EQUAL -1)
-    message(FATAL_ERROR
-      "Passive native control-feedback UI regression lost '${dedicated_live_client_control_feedback_ui_test_contract}'")
+      "The co-op receipt lane's test lost '${dedicated_live_client_command_feedback_test_contract}'")
   endif()
 endforeach()
 
@@ -18007,14 +17306,15 @@ foreach(dedicated_live_client_gamescreen_renderer_forbidden IN ITEMS
 endforeach()
 
 require_ordered_fragments(dedicated_live_client_passive_ui_source
-  "Passive native co-op UI lost exact snapshot/render transaction"
-  "BuildFullEngineCoopClientPassiveUiModel("
-  "ValidAssignmentList(snapshot, assignedActors"
-  "snapshot.actors()"
-  "candidate.markers.push_back("
-  "return Result::ModelFailure"
-  "model_ = std::move(candidate)"
-  "services_.renderOverlay(model_")
+  "What floats over the co-op battle must be of a loaded sector, start empty with every revision and tell when it cannot be drawn"
+  "services_.renderOverlay == nullptr || !layout.valid()"
+  "snapshot.epoch() == 0 || !snapshot.dimensions().valid() || !snapshot.sector().loaded"
+  "return Result::InvalidSnapshot"
+  "model_ = {}"
+  "model_.worldGeneration = snapshot.epoch()"
+  "ready_ = true"
+  "if (!services_.renderOverlay(model_"
+  "Result::OverlayFailure")
 # Slice 8, parts 4 and 5 (E3, E5): the control line and then the whole
 # status strip above the panel are gone. Stock has no such strip: the cursor
 # carries the number and bar, and a refusal the player can act on goes to
@@ -18030,16 +17330,12 @@ foreach(dedicated_live_client_status_strip_forbidden IN ITEMS
   endif()
 endforeach()
 foreach(dedicated_live_client_passive_ui_test_contract IN ITEMS
-    "hostile pin eligibility is limited to authority-published snapshot membership"
-    "every assigned merc has a marker, with the team, and one of them is selected"
-    "a stale assigned incarnation is rejected transactionally"
-    "one player's mercs cannot be of two teams"
-    "same-revision stale assignment refresh fails without partially changing marker ownership"
-    "a generic snapshot above the co-op 256-actor wire ceiling is rejected transactionally"
+    "nothing before there is a world"
+    "those of the picture before are not about the next one"
     "over the merc panel"
-    "and only with the radar where that panel has it"
     "a place off the screen is refused"
-    "a panel smaller than stock's smallest is rejected"
+    "a panel smaller than stock's smallest is refused"
+    "nor is there anything over a sector that is not there"
     "what could not be drawn is told")
   string(FIND "${dedicated_live_client_passive_ui_test_source}"
     "${dedicated_live_client_passive_ui_test_contract}"
@@ -20263,24 +19559,6 @@ require_ordered_fragments(dedicated_live_medical_service_begin_slice
   "patient->medicalService.providing || patient->medicalService.receivingCount != 0"
   "medic->handMedicalKitPoints == 0"
   "return request(view, CoopSession::BeginFirstAidTacticalIntent{target})")
-require_ordered_fragments(dedicated_live_client_control_feedback_source
-  "Medical feedback must resolve the exact current patient and never infer treatment completion"
-  "candidate.medicalService = selected->medicalService"
-  "snapshot.find(selected->medicalService.patient)"
-  "selected->medicalService.providing && patient != nullptr"
-  "patient->active && patient->inSector && patient->medicalStateValid()"
-  "candidate.medicalPatientPresent = true"
-  "candidate.medicalPatientBleeding = patient->bleeding")
-# Slice 8, part 4 (E3, D5): the medical text lines went with the control line.
-foreach(dedicated_live_medical_service_feedback_literal IN ITEMS
-    "Providing aid | Patient unavailable" "Bandaging self" "Patient bleed "
-    "Receiving aid x" "Esc stops aid" "end turn advances aid" "Treating " "Kit points ")
-  string(FIND "${dedicated_live_client_control_feedback_source}"
-    "${dedicated_live_medical_service_feedback_literal}" dedicated_live_medical_service_position)
-  if(NOT dedicated_live_medical_service_position EQUAL -1)
-    message(FATAL_ERROR "The retired medical text line came back: '${dedicated_live_medical_service_feedback_literal}'")
-  endif()
-endforeach()
 foreach(dedicated_live_medical_service_snapshot_test IN ITEMS
     "TestMedicalServiceSnapshots()"
     "medical-service eight-byte suffix roundtrips exactly without requiring its patient in the snapshot"
@@ -21108,12 +20386,8 @@ require_ordered_fragments(dedicated_live_client_busy_synchronize_slice
   "Passive controller synchronization lost busy/actor/world modal cancellation"
   "assignedAndPresent(view, selectedActor_)"
   "!actionsEnabled(view)"
-  "cancelDestinationEntry()"
   "cancelActionCursor()"
   "cancelDoorSelection()"
-  "enteringDestination_ &&"
-  "view.snapshot->epoch() != destinationWorldEpoch_"
-  "cancelDestinationEntry()"
   "targetingAttack_ &&"
   "view.snapshot->epoch() != attackWorldEpoch_"
   "cancelAttackTargeting()"
@@ -21159,7 +20433,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
   "Controller.interruptFocusDone();")
 foreach(dedicated_live_client_busy_test_contract IN ITEMS
     "TestReplicatedCommandGateLocksAndRecovers()"
-    "replicated command-busy gate closes movement mode and blocks actions"
+    "replicated command-busy gate ends the throw and blocks actions"
     "cleared command-busy gate restores actions and attack targeting"
     "replicated command-busy gate closes attack targeting"
     "cleared command-busy gate restores door selection"
@@ -21500,19 +20774,20 @@ require_ordered_fragments(dedicated_live_aimed_host_translate_slice
   "command = prepared")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::beginAttackTargeting(\n\tconst FullEngineCoopClientControllerView& view, bool melee) noexcept"
+  "bool FullEngineCoopClientController::beginActionCursor(\n\tconst FullEngineCoopClientControllerView& view, ActionCursor kind, bool byHover) noexcept"
   dedicated_live_aimed_controller_begin_slice
-  "Cannot bound passive client aimed-fire targeting entry")
+  "Cannot bound the co-op client's action cursor")
 require_ordered_fragments(dedicated_live_aimed_controller_begin_slice
-  "Passive aimed-fire targeting lost action gating, exact world binding, or deterministic first target"
-  "actionsEnabled(view)"
-  "cancelDestinationEntry()"
+  "Stock's action cursor must come up only when the merc may act, for this world, and without a target of its own choice"
+  "kind == ActionCursor::None || !actionsEnabled(view)"
+  "cancelDoorSelection()"
+  "cancelActionCursor()"
   "targetingAttack_ = true"
+  "meleeTargeting_ = kind == ActionCursor::Melee"
   "attackTarget_ = TacticalEntityId{}"
+  "attackTileGrid_ = -1"
   "attackWorldEpoch_ = view.snapshot->epoch()"
-  "attackAimTime_ = melee ? 0 : 1"
-  "selectTargetRelative(view, true)"
-  "cancelAttackTargeting()")
+  "resetFireControl()")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
   "bool FullEngineCoopClientController::attackTargetCandidate(\n\tconst FullEngineCoopClientControllerView& view,\n\tTacticalEntityId target) const noexcept"
@@ -21536,14 +20811,15 @@ require_ordered_fragments(dedicated_live_aimed_controller_candidate_slice
   "return !meleeTargeting_ || (candidate->level == actor->level && candidate->grid >= 0);")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::adjustAttackAim(int delta) noexcept"
+  "bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maximum) noexcept"
   dedicated_live_aimed_controller_adjust_slice
-  "Cannot bound passive client aimed-fire aim adjustment")
+  "Cannot bound the co-op client's aim steps")
 require_ordered_fragments(dedicated_live_aimed_controller_adjust_slice
-  "Passive aimed-fire aim selection lost the protocol bound"
-  "!targetingAttack_ || meleeTargeting_ || delta == 0"
+  "The co-op client's aim must stay within the shot and the protocol"
+  "!attackLocked() || (delta != 1 && delta != -1)"
   "MaximumTacticalFirearmAimTime"
-  "attackAimTime_ = static_cast<std::uint8_t>(adjusted)")
+  "if (next < 0 || next > top) return false;"
+  "attackAimTime_ = static_cast<std::uint8_t>(next)")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
   "FullEngineCoopClientController::submitAimedFirearmAttack(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
@@ -21560,7 +20836,7 @@ require_ordered_fragments(dedicated_live_aimed_controller_submit_slice
   "target, aimTime")
 
 extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "void HandleInput(const FullEngineCoopClientPresentationView& presentation,\n\tFullEngineCoopClientControllerView& view,\n\tbool retirementEligible, bool medicalModal) noexcept"
+  "void HandleInput(const FullEngineCoopClientPresentationView& presentation,\n\tFullEngineCoopClientControllerView& view,\n\tbool retirementEligible) noexcept"
   dedicated_live_client_input_slice
   "Cannot bound passive co-op screen input")
 require_ordered_fragments(dedicated_live_client_input_slice
@@ -21568,7 +20844,6 @@ require_ordered_fragments(dedicated_live_client_input_slice
   "HandleActionRightClick(presentation, view);"
   "HandleActionLeftClick(presentation, view, click.grid);"
   "Controller.cancelActionCursor();"
-  "Controller.toggleReverse()"
   "Controller.reload(view)")
 foreach(dedicated_live_client_authority_mutation_forbidden IN ITEMS
     "ResolveJa2TacticalEntity("
@@ -21588,13 +20863,10 @@ foreach(dedicated_live_client_authority_mutation_forbidden IN ITEMS
 endforeach()
 foreach(dedicated_live_aimed_controller_test_contract IN ITEMS
     "TestRemainingTypedActions()"
-    "beginAttackTargeting(view)"
-    "selectNextTarget(view)"
-    "selectPreviousTarget(view)"
-    "adjustAttackAim(1)"
+    "TestStockActionCursorLocksAimsAndCancels()"
+    "TestWheelStepsAimWithinTheShot()"
     "submitAimedFirearmAttack(view)"
-    "aimed->target == (TacticalEntityId{3, 1})"
-    "aimed->aimTime == 2"
+    "aimed fire emits exact actor/target identities without local mutation"
     "targeting never speculates damage into the passive replica")
   string(FIND "${dedicated_live_client_controller_test_source}"
     "${dedicated_live_aimed_controller_test_contract}"
@@ -21966,87 +21238,39 @@ require_ordered_fragments(dedicated_live_server_process_intent_slice
   "const bool caughtUp = peerCommandReady(peer->identity, revisionFloor)"
   "addPending(*peer, intent.commandId"
   "ingress_.handleTacticalIntent")
-# The passive medical mode names an exact current patient, retains no native
-# objects, and routes queued input before other tactical actions.
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMedicalInput.cpp" medical_input_router_code)
+# Stock's first-aid click is an order with the patient's own identity; no key of the client
+# picks a patient, and there is no patient mode of the client's own to get stuck in.
 file(READ "${SOURCE_ROOT}/tests/native_coop_medical_input_tests.cpp" medical_input_test_code)
-extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::exactFirstAidSelectionCurrent(\n\tconst FullEngineCoopClientControllerView& view) const noexcept"
-  medical_selection_scope_slice "Cannot bound exact medical selection scope")
-require_ordered_fragments(medical_selection_scope_slice
-  "Medical choice lost authenticated owner/baseline/world/private revision or exact patient checks"
-  "view.inventoryFor(selectedActor_)" "firstAidMedic_ == selectedActor_"
-  "firstAidOwner_ == inventory->owner" "firstAidSessionEpoch_ == inventory->sessionEpoch"
-  "firstAidBaselineId_ == inventory->baselineId" "firstAidWorldEpoch_ == inventory->worldGeneration"
-  "firstAidInventoryRevision_ == inventory->inventoryRevision" "firstAidCandidate(view, firstAidPatient_)")
-require_ordered_fragments(medical_input_router_code
-  "Medical router lost modal revocation consumption before ordinary key handling"
-  "modalAtFrameStart || controller.selectingFirstAid()" "controller.synchronize(view)"
-  "if (wasSelecting)" "FullEngineCoopClientMedicalInputResult result{true, {}}"
-  "controller.submitFirstAid(view)" "return result;" "return {};")
-# 11.3: no key opens the first-aid picker; first aid is stock's action cursor
-# with a kit in hand (11.1) and B is stock's weapon mode.
-string(FIND "${medical_input_router_code}" "beginFirstAidSelection" medical_input_router_picker_position)
-if(NOT medical_input_router_picker_position EQUAL -1)
-  message(FATAL_ERROR "The medical router must not open the first-aid picker from a key (B is stock's weapon mode)")
-endif()
 foreach(medical_input_regression IN ITEMS
-    "FullEngineCoopSnapshotReplica replica" "QueueEvent(KEY_DOWN, ENTER, 0)"
-    "while (DequeueEvent(&event))" "RouteFullEngineCoopClientMedicalInput"
-    "unrelated public revision preserves multi-key medical selection"
-    "new exact baseline revokes prior owner and selection lineage"
-    "foreign owner or session frame fails closed and revokes cached kit"
-    "application quit remains outside the medical input modal")
+    "TestTwoOwnersMedicalWireAndCache()" "TestWhoMayNotBeTreated()"
+    "FullEngineCoopSnapshotReplica replica"
+    "a friendly patient beside the medic is treated while medic ownership stays separate"
+    "one click sends once, and no other goes before its answer"
+    "medical intent makes no private item, AP, service or health prediction"
+    "new exact baseline revokes prior owner and selection lineage")
   string(FIND "${medical_input_test_code}" "${medical_input_regression}" medical_input_test_position)
   if(medical_input_test_position EQUAL -1)
-    message(FATAL_ERROR "Queued medical input regression lost '${medical_input_regression}'")
+    message(FATAL_ERROR "The first-aid click of two owners lost its test '${medical_input_regression}'")
   endif()
 endforeach()
-
-extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "void HandleInput(const FullEngineCoopClientPresentationView& presentation,\n\tFullEngineCoopClientControllerView& view,\n\tbool retirementEligible, bool medicalModal) noexcept"
-  medical_screen_input_slice "Cannot bound shipping medical Screen input handoff")
-require_ordered_fragments(medical_screen_input_slice
-  "Medical modal atom can fall through to another tactical action"
-  "while (DequeueEvent(&event))" "RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal)"
-  "medicalModal = medicalModal || Controller.selectingFirstAid()" "if (medical.consumed)"
-  "if (medical.request) (void)Submit(medical.request, view)" "continue;" "const bool leaveKey")
-require_ordered_fragments(dedicated_live_client_screen_code
-  "Fresh-view revocation lost its same-frame input barrier"
-  "const bool medicalAtFrameStart = Controller.selectingFirstAid()" "Controller.synchronize(view)"
-  "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart)")
-
+# Whoever owns the screen takes every event of the frame, in this order; what a question or
+# a scene leaves over never reaches the battle below it.
 extract_brace_bounded_slice(dedicated_live_client_screen_code
   "void HandleFullEngineCoopClientInput() noexcept"
-  medical_all_input_owners_slice "Cannot bound medical input owner handoff")
-require_ordered_fragments(medical_all_input_owners_slice
-  "Medical keys can escape into another input owner after revocation"
-  "const bool medicalAtFrameStart = Controller.selectingFirstAid()"
+  coop_input_owners_slice "Cannot bound the co-op client's input owners")
+require_ordered_fragments(coop_input_owners_slice
+  "The co-op client's scenes and questions must take the input before the map, and the map before the battle"
   "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))"
-  "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
+  "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))"
-  "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
+  "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
-  "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
+  "while (DequeueEvent(&event))"
+  "if (CaptureFullEngineCoopClientNpcQuestionControls(question))"
+  "while (DequeueEvent(&event))"
   "if (!presentationReady || MapView.open())"
-  "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
-  "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart)")
-extract_brace_bounded_slice(medical_input_router_code
-  "bool ConsumeFullEngineCoopClientMedicalOwnerChange(\n\tFullEngineCoopClientController& controller, bool medicalAtFrameStart) noexcept"
-  medical_handoff_slice "Cannot bound medical handoff frame consumer")
-require_ordered_fragments(medical_handoff_slice
-  "Medical handoff no longer revokes and drains its queued frame"
-  "if (!medicalAtFrameStart) return false" "controller.synchronize(FullEngineCoopClientControllerView{})"
-  "while (DequeueEvent(&discarded)) {}" "return true")
-extract_brace_bounded_slice(dedicated_live_client_screen_code
-  "bool CaptureFullEngineCoopClientMedicalControls(FullEngineCoopClientMedicalControls& output) noexcept"
-  medical_controls_capture_slice "Cannot bound read-only medical UI observation")
-foreach(medical_capture_forbidden IN ITEMS "synchronize(" "cancel" "sendIntent(" "QueueEvent(" "DequeueEvent(")
-  string(FIND "${medical_controls_capture_slice}" "${medical_capture_forbidden}" medical_capture_position)
-  if(NOT medical_capture_position EQUAL -1)
-    message(FATAL_ERROR "Medical observation must not own input/revocation: '${medical_capture_forbidden}'")
-  endif()
-endforeach()
+  "Controller.synchronize(view)"
+  "HandleInput(presentation, view, retirementEligible)")
 # A private inventory command requires the exact current owner token that
 # successfully queued to the authenticated peer, then fresh native proofs.
 require_ordered_fragments(dedicated_live_server_process_intent_slice
@@ -22957,7 +22181,7 @@ require_ordered_fragments(dedicated_live_reload_controller_slice
 foreach(dedicated_live_reload_ui_contract IN ITEMS
     "case 'r':"
     "case 'R':"
-    "Controller.toggleReverse()"
+    "Controller.toggleRunning()"
     "Controller.reload(view)"
     "R reload")
   string(FIND "${dedicated_live_client_screen_source}"
@@ -23406,21 +22630,6 @@ require_ordered_fragments(dedicated_live_reload_host_translate_slice
   "command = prepared")
 
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "bool FullEngineCoopClientController::beginDoorSelection(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
-  dedicated_live_door_controller_begin_slice
-  "Cannot bound passive door-selection entry")
-require_ordered_fragments(dedicated_live_door_controller_begin_slice
-  "Passive door selection lost modal/action/world identity initialization"
-  "actionsEnabled(view)"
-  "cancelDestinationEntry()"
-  "cancelAttackTargeting()"
-  "cancelDoorSelection()"
-  "selectingDoor_ = true"
-  "doorActor_ = selectedActor_"
-  "doorWorldEpoch_ = view.snapshot->epoch()"
-  "selectDoorRelative(view, true)"
-  "cancelDoorSelection()")
-extract_brace_bounded_slice(dedicated_live_client_controller_code
   "bool FullEngineCoopClientController::doorCandidate(\n\tconst FullEngineCoopClientControllerView& view,\n\tconst TacticalDoorSnapshot& door, bool adjacent) const noexcept"
   dedicated_live_door_controller_candidate_slice
   "Cannot bound passive projected-door filtering")
@@ -23433,17 +22642,14 @@ require_ordered_fragments(dedicated_live_door_controller_candidate_slice
   "if (!adjacent) return true;"
   "rowDistance + columnDistance <= 1")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
-  "FullEngineCoopClientController::submitDoorOpenClose(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
+  "FullEngineCoopClientController::submitDoorAction(\n\tconst FullEngineCoopClientControllerView& view, std::uint8_t action) noexcept"
   dedicated_live_door_controller_submit_slice
-  "Cannot bound passive door submission")
+  "Cannot bound the co-op door menu's order")
 require_ordered_fragments(dedicated_live_door_controller_submit_slice
-  "Passive door submission lost exact optimistic identity/inverse state and no-speculation boundary"
-  "!selectingDoor_ || !actionsEnabled(view)"
+  "An order of stock's door menu must name the door the menu came up for, and close the menu"
+  "!selectingDoor_ || !actionsEnabled(view) || selectedDoorOpen_"
   "!exactDoorSelectionCurrent(view)"
-  "DoorOpenCloseTacticalIntent payload"
-  "selectedDoorBaseGrid_"
-  "selectedDoorStructureId_"
-  "!selectedDoorOpen_"
+  "selectedDoorBaseGrid_, selectedDoorStructureId_, action"
   "cancelDoorSelection()"
   "return request(view, payload)")
 
@@ -23467,7 +22673,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
   "FullEngineCoopClientKeyWorksOverCursor(key, (event.usKeyState & ALT_DOWN) != 0))"
   "Controller.cancelActionCursor();"
   "const bool modal = (Controller.targetingAttack() && !Controller.actionCursorByHover()) ||"
-  "Controller.enteringDestination() || Controller.selectingDoor()"
+  "Controller.selectingDoor() || Controller.inventoryOpen()"
   "if (modal) RetirementConfirmation.cancel()"
   "if (leaveKey && !modal && retirementEligible)"
   "if (Controller.selectingDoor()) Controller.cancelDoorSelection();"
@@ -23486,13 +22692,14 @@ foreach(coop_stock_door_forbidden IN ITEMS
 endforeach()
 
 foreach(dedicated_live_door_controller_test_contract IN ITEMS
-    "TestDoorSelectionProducesExactInverseIntent()"
-    "door mode selects the first visible same-or-cardinal adjacent door"
-    "door mode cycles only coarse adjacent projected doors"
-    "door submit carries exact public identity and requests inverse state"
-    "door selection never speculates into the passive replica"
+    "TestStockDoorClickAndMenu()"
+    "a click on a closed door asks to open it; no menu before the authority answers"
+    "a click on an open door closes it"
+    "a locked answer opens stock's menu on exactly that door"
+    "Cancel closes the menu"
     "TestDoorSelectionFailsClosedAcrossReplicaChanges()"
     "partner ID and open-state change cancels stale door selection"
+    "nothing goes to the door of another world"
     "world-generation epoch change cancels door selection"
     "an outstanding command cancels door selection"
     "changing selected actor cancels door selection")
@@ -25845,10 +25052,7 @@ endif()
 
 foreach(dedicated_live_client_controller_test_contract IN ITEMS
     "TestSelectionUsesOnlyAssignedPresentActors()"
-    "TestNumericMoveEntryProducesOneTypedRequest()"
-    "TestRelativeMoveProducesEveryAdjacentPayload()"
-    "TestRelativeMoveRejectsEdgesAndRowWrapping()"
-    "TestRelativeMoveFailsClosedForInvalidState()"
+    "TestMoveFailsClosedForInvalidState()"
     "TestInvalidAndOutstandingInputsFailClosed()"
     "TestReplicatedCommandGateLocksAndRecovers()"
     "TestRemainingTypedActions()")
@@ -26729,7 +25933,6 @@ foreach(dedicated_live_ja2_build_contract IN ITEMS
     "DedicatedCoopTacticalHost.cpp"
     "DedicatedCoopTacticalJa2LiveState.cpp"
     "FullEngineCoopClientController.cpp"
-    "FullEngineCoopClientMedicalInput.cpp"
     "FullEngineCoopClientRuntime.cpp"
     "FullEngineCoopClientScreen.cpp"
     "CoopClientAtmosphere.cpp"
@@ -53803,8 +53006,7 @@ require_ordered_fragments(inventory_client_receive
   "incoming.inventoryRevision == current.inventoryRevision"
   "current = std::move(incoming)")
 foreach(inventory_ui_file IN ITEMS
-    "FullEngineCoopClientPresentationInventory.cpp" "FullEngineCoopClientPresentationInventoryNative.cpp"
-    "FullEngineCoopClientPresentationLoot.cpp")
+    "FullEngineCoopClientPresentationInventory.cpp" "FullEngineCoopClientPresentationInventoryNative.cpp")
   file(READ "${SOURCE_ROOT}/Ja2/${inventory_ui_file}" inventory_ui_source)
   strip_cxx_comments_and_literals(inventory_ui_source inventory_ui_code)
   if(inventory_ui_code MATCHES "TacticalActor[ \t]*[&*]")
@@ -53855,20 +53057,9 @@ require_ordered_fragments(root_build_contents
   "add_test(NAME authoritative_inventory_swap_missing_light"
   "COMMAND authoritative_inventory_swap_tests --missing-light)")
 
-# The installed read-only inspection probe must classify worn gear exactly as
-# the shipping inventory screen does. A stale hand-only predicate can turn an
-# inspection click into an unintended destination swap while a source is live.
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventory.cpp"
-  inventory_inspection_presentation_source)
-strip_cxx_comments_and_literals(inventory_inspection_presentation_source inventory_inspection_presentation_code)
-extract_brace_bounded_slice(inventory_inspection_presentation_code
-  "bool SwapSlot(std::size_t slot) noexcept"
-  inventory_inspection_shipping_slots "Cannot bound shipping ordinary inventory click slots")
-string(REGEX REPLACE "[ \t\r\n]" "" inventory_inspection_shipping_compact "${inventory_inspection_shipping_slots}")
-if(NOT inventory_inspection_shipping_compact STREQUAL
-    "boolSwapSlot(std::size_tslot)noexcept{returnslot<55;}")
-  message(FATAL_ERROR "Installed inspection must be reviewed when the shipping ordinary slot policy changes")
-endif()
+# The installed inventory probe that only looks takes one item onto stock's cursor and puts
+# it back into the same pocket. A click on any other pocket while it hangs there is an
+# order of the player's, so the driver refuses it.
 strip_cxx_comments_and_literals(dedicated_live_installed_client_driver_source inventory_inspection_driver_code)
 extract_brace_bounded_slice(inventory_inspection_driver_code
   "void ReplyInventoryInput(std::uint64_t request, unsigned action, TacticalEntityId actor,\n\tstd::uint16_t slot, std::uint64_t expectedRevision, unsigned& inputs, bool& captured) noexcept"
@@ -53879,8 +53070,7 @@ extract_brace_bounded_slice(inventory_inspection_driver_input
 require_ordered_fragments(inventory_inspection_driver_click
   "Installed inspection must refuse an ordinary destination while another source is selected, before resolving a click"
   "controls.selectedSourceSlot != FullEngineCoopClientInventoryNoSlot"
-  "controls.selectedSourceSlot != slot &&"
-  "model.slots[slot].kind != FullEngineCoopClientInventorySlotKind::Unsupported"
+  "controls.selectedSourceSlot != slot)"
   "ReplyError" "return;" "ResolveFullEngineCoopClientPresentationInventoryClick")
 extract_brace_bounded_slice(inventory_inspection_driver_code
   "void ReplyInventorySwapClick(std::uint64_t request, const InventoryUiArguments& values,\n\tstd::array<InventoryUiArguments, MaximumInventoryUiSwapClicks>& consumed,\n\tunsigned& attempts) noexcept"
@@ -53899,14 +53089,14 @@ extract_bounded_slice(inventory_inspection_probe_source
   "\ndef certify_two_client_inventory("
   inventory_inspection_probe "Cannot bound installed inventory inspection certification")
 require_ordered_fragments(inventory_inspection_probe
-  "Installed inspection must keep its hand/pocket source scope and only genuinely unsupported secondary inspections"
+  "The installed inventory look must hold one hand or pocket item, put it back in the same place and prove that nothing changed"
   "slot[\"support\"] == ORDINARY and"
   "slot[\"slot\"] in (HAND, OFFHAND) or 14 <= slot[\"slot\"] < 55"
-  "unsupported_candidates = [slot for slot in visible if slot[\"support\"] == 2]"
-  "for slot in [ordinary] + ([unsupported] if unsupported is not None else [])"
-  "_ui_input(probe, guard, 2, identity, slot[\"slot\"], owner, deadline)"
+  "_ui_input(probe, guard, 2, identity, ordinary[\"slot\"], owner, deadline)"
+  "ui[\"source\"] == ordinary[\"slot\"]"
   "read_only_state=before[sender]"
-  "observed[\"source\"] != observations[0][\"source\"]"
+  "_ui_input(probe, guard, 2, identity, ordinary[\"slot\"], owner, deadline)"
+  "ui[\"source\"] == NO_SLOT, read_only_state=before[sender]"
   "state.get(\"receipt\") != previous.get(\"receipt\")")
 extract_bounded_slice(inventory_inspection_probe_source
   "def _ui_wait(probe, guard, world, deadline, actor, owner, predicate, *, read_only_state=None):"
@@ -53920,17 +53110,11 @@ require_ordered_fragments(inventory_inspection_wait
   "result.get(\"receipt\") != read_only_state.get(\"receipt\")"
   "raise InventoryFailure" "if predicate(result)" "return result")
 file(READ "${SOURCE_ROOT}/tests/test_full_engine_coop_installed_inventory_clicks.py" inventory_inspection_test_source)
-string(FIND "${inventory_inspection_test_source}"
-  "def test_ordinary_worn_gear_is_never_an_inspection_only_destination(self):"
-  inventory_inspection_test_position)
-if(inventory_inspection_test_position EQUAL -1)
-  message(FATAL_ERROR "Installed inventory lost its ordinary worn-gear read-only inspection regression")
-endif()
 require_ordered_fragments(inventory_inspection_test_source
-  "Installed worn-gear inspection regression must prove only toolkit/LBE/same-source clicks and no gameplay mutation"
-  "def test_ordinary_worn_gear_is_never_an_inspection_only_destination(self):"
+  "The installed inventory look must be tested with worn gear: only the held item's own pocket is clicked and nothing changes"
+  "def test_worn_gear_is_never_the_held_item_nor_a_destination(self):"
   "for index in range(5):"
-  "self.assertEqual(inspections, [6, 7, 6])"
+  "self.assertEqual(clicks, [6, 6])"
   "self.assertEqual(harness.mutating(), [])"
   "self.assertEqual(harness.snapshots, original)")
 
@@ -55584,16 +54768,15 @@ require_ordered_fragments(coop_view_level_runtime_source
   "viewLevel_.reset();" "playAreaHeight_ = 0;" "applyViewLevel();" "actors_.teardown();"
   "followViewLevel(*view.snapshot);"
   "bool toggleViewLevel() noexcept" "viewLevel_.toggle();"
-  "const FullEngineCoopClientPresentationGround ground{LootMapHeight,"
+  "const FullEngineCoopClientPresentationGround ground{MapGroundHeight,"
   "viewLevel_.level(), ROOF_LEVEL_HEIGHT};"
   "viewLevel_.follow(actors_.worldGeneration(), focusedActor_, merc ? merc->level : std::int8_t{0});"
   "playAreaHeight_ + level * ROOF_LEVEL_HEIGHT" "gsInterfaceLevel = level;" "gsRenderHeight = height;"
-  "gTacticalStatus.uiFlags |= SHOW_ALL_ROOFS;"
-  "if (owner && owner->groundLevel != viewLevel_.level()) return false;")
+  "gTacticalStatus.uiFlags |= SHOW_ALL_ROOFS;")
 require_ordered_fragments(coop_fire_tile_click_source
   "With another level in view a click must not walk the merc to the tile below or above it"
   "if (selected != nullptr && selected->level != click.level) return Result(ResultKind::OtherLevel);"
-  "controller.moveToGrid(view, grid, movementMode)")
+  "controller.moveToGrid(view, click.grid, movementMode)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopTacticalHost.cpp" coop_walk_refusal_source)
 require_ordered_fragments(coop_walk_refusal_source
   "A refused walk must say why, so that the player reads stock's words"

@@ -27,7 +27,7 @@ class Harness:
             self.clients.append(SimpleNamespace(log_path=root / "client.log"))
             self.ui.append({"ready": True, "open": False, "actor": state["assigned"][0][:],
                             "session": 1, "world": 2, "baseline": 1, "inventory_revision": 1,
-                            "source": 65535, "inspected": 65535, "actions_enabled": False,
+                            "source": 65535, "actions_enabled": False,
                             "width": 640, "height": 480})
         self.commands, self.waits, self.captured = [], [], [False, False]
         self.clock, self.reads = 0.0, 0
@@ -192,7 +192,7 @@ class PortraitProbeTests(unittest.TestCase):
     def test_closed_actual_selected_owner_required_not_controller_fixture(self):
         original = copy.deepcopy(self.h.ui)
         for field, value in (("open", True), ("actor", [1, 2]), ("source", 5),
-                             ("inspected", 5), ("baseline", 2), ("inventory_revision", 2)):
+                             ("baseline", 2), ("inventory_revision", 2)):
             with self.subTest(field=field):
                 self.h.ui = copy.deepcopy(original)
                 self.h.ui[0][field] = value

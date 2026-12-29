@@ -253,9 +253,6 @@ int main()
 	input.overViewport = false;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "over the panels it is the plain arrow");
 	input = OverTheMap();
-	input.enteringDestination = true;
-	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "typing a grid shows the plain arrow");
-	input = OverTheMap();
 	input.hasSelection = false;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "nothing selected shows the plain arrow");
 	input = OverTheMap();

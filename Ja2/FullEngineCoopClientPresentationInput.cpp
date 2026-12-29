@@ -2,7 +2,6 @@
 
 #include <Multiplayer/CoopTacticalProtocol.h>
 
-#include <cmath>
 #include <limits>
 
 namespace
@@ -60,13 +59,6 @@ bool FullEngineCoopClientPresentationViewportTransform::valid() const noexcept
 		screenOriginX >= viewportLeft && screenOriginX < viewportRight &&
 		screenOriginY >= viewportTop && screenOriginY < viewportBottom &&
 		renderCenterWorldX >= 0 && renderCenterWorldY >= 0;
-}
-
-bool FullEngineCoopClientPresentationRadarTransform::valid() const noexcept
-{
-	return radarLeft >= 0 && radarTop >= 0 && radarRight > radarLeft &&
-		radarBottom > radarTop && std::isfinite(scaleX) &&
-		std::isfinite(scaleY) && scaleX > 0.0 && scaleY > 0.0;
 }
 
 FullEngineCoopClientPresentationGridHitResult
@@ -162,59 +154,6 @@ ResolveFullEngineCoopClientPresentationGrid(
 	// The view is drawn lower by the height of its own ground and roofs.
 	drawn.renderHeight = 0;
 	return ResolveFullEngineCoopClientPresentationGrid(drawn, dimensions, screenX, screenY, destinationGrid);
-}
-
-FullEngineCoopClientPresentationGridHitResult
-ResolveFullEngineCoopClientPresentationRadarGrid(
-	const FullEngineCoopClientPresentationRadarTransform& transform,
-	const TacticalWorldDimensions& dimensions,
-	std::int32_t screenX,
-	std::int32_t screenY,
-	std::int32_t& destinationGrid) noexcept
-{
-	using Result = FullEngineCoopClientPresentationGridHitResult;
-	if (!transform.valid() || !dimensions.valid())
-		return Result::InvalidInput;
-	if (screenX < transform.radarLeft || screenX >= transform.radarRight ||
-		screenY < transform.radarTop || screenY >= transform.radarBottom)
-		return Result::OutsideViewport;
-
-	// Marker rasterization truncates each projected coordinate to its owning
-	// pixel. Invert from that pixel's center, then subtract the exact absolute
-	// origin used by the forward projection. This makes every finite pixel
-	// choose a stable representative of the interval that rasterized into it.
-	const double deltaScreenX =
-		(static_cast<double>(screenX) + 0.5 - transform.radarLeft) /
-			transform.scaleX - transform.markerOriginX;
-	const double deltaScreenY =
-		(static_cast<double>(screenY) + 0.5 - transform.radarTop) /
-			transform.scaleY - transform.markerOriginY;
-	const double worldX =
-		(deltaScreenX + 2.0 * deltaScreenY) / 4.0;
-	const double worldY =
-		(2.0 * deltaScreenY - deltaScreenX) / 4.0;
-	const double maximumWorldX =
-		static_cast<double>(dimensions.columns) * TacticalWorldCellSize;
-	const double maximumWorldY =
-		static_cast<double>(dimensions.rows) * TacticalWorldCellSize;
-	if (!std::isfinite(worldX) || !std::isfinite(worldY) ||
-		worldX < 0.0 || worldY < 0.0 || worldX >= maximumWorldX ||
-		worldY >= maximumWorldY)
-		return Result::OutsideWorld;
-
-	const std::int64_t column = static_cast<std::int64_t>(
-		std::floor(worldX / TacticalWorldCellSize));
-	const std::int64_t row = static_cast<std::int64_t>(
-		std::floor(worldY / TacticalWorldCellSize));
-	const std::int64_t grid = row * dimensions.columns + column;
-	if (column < 0 || column >= dimensions.columns || row < 0 ||
-		row >= dimensions.rows || grid < 0 ||
-		grid > (std::numeric_limits<std::int32_t>::max)() ||
-		!dimensions.contains(static_cast<std::int32_t>(grid)))
-		return Result::OutsideWorld;
-
-	destinationGrid = static_cast<std::int32_t>(grid);
-	return Result::Success;
 }
 
 bool ResolveFullEngineCoopClientAssignedActorAtGrid(

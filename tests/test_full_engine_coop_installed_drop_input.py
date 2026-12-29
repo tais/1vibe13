@@ -21,9 +21,8 @@ class Harness:
         self.pending = None
         self.delay = 2
         self.queued = 0
-        self.open = self.picking = False
+        self.open = False
         self.source = inventory.NO_SLOT
-        self.item = screen.INVALID_ITEM[:]
         self.after_process = self.change_reply = self.change_ui = None
         self.never_consume = None
         self.command_offset = 0
@@ -49,7 +48,7 @@ class Harness:
             if verb == "INVENTORY_UI":
                 return {"ready": True, "open": self.h.open, "actor": [0, 1],
                         "session": 1, "world": 2, "baseline": 1, "inventory_revision": 1,
-                        "source": self.h.source, "inspected": self.h.source, "actions_enabled": True,
+                        "source": self.h.source, "actions_enabled": True,
                         "width": 640, "height": 480}
             if verb == "DROP_INPUT_UI":
                 reply = self.h.ui(request)
@@ -84,8 +83,6 @@ class Harness:
         return {"request": request, "kind": "drop_input_ui", "ready": True, "open": self.open,
                 "actor": [0, 1], "session": 1, "world": 2, "baseline": owner["baseline"],
                 "inventory_revision": owner["revision"], "source": self.source,
-                "pickup_open": self.picking, "ground_item": self.item[:],
-                "ground_count": 1 if self.picking else 0, "ground_truncated": False,
                 "actions_enabled": self.open, "step": self.step, "queued_events": self.queued,
                 "revision": self.states[0]["revision"], "outstanding": self.states[0]["outstanding"],
                 "receipt": copy.deepcopy(self.states[0].get("receipt"))}
@@ -223,8 +220,8 @@ class DropInputTests(unittest.TestCase):
             self.assertEqual(len(harness.inputs()), 3)
 
     def test_ui_schema_rejects_wrong_mode_identity_types_and_revision(self):
-        changes = (("ready", False), ("pickup_open", 1), ("ground_item", [False, 0]),
-                   ("ground_count", True), ("queued_events", True), ("step", True),
+        changes = (("ready", False), ("open", 1), ("source", True), ("pickup_open", False),
+                   ("queued_events", True), ("step", True),
                    ("inventory_revision", 99), ("actor", [False, 1]), ("revision", True))
         for field, value in changes:
             harness = Harness()
@@ -287,7 +284,7 @@ class DropInputTests(unittest.TestCase):
         text = (Path(__file__).parent / "full_engine_coop_installed_client.cpp").read_text()
         body = text.split("void ReplyDropInput(", 1)[1].split("// INVENTORY_SWAP_CLICK", 1)[0]
         self.assertLess(body.index("sequence.step = step"), body.index("QueueEvent("))
-        for required in ("BuildFullEngineCoopClientPresentationInventoryModel",
+        for required in ("PanelPockets(owner, layout)",
                          "ResolveFullEngineCoopClientPresentationInventoryClick",
                          "FindUncoveredGridPoint(static_cast<std::uint64_t>(grid), true, point, samples)",
                          "QueueEvent(LEFT_BUTTON_DOWN, 0, position)", "step != sequence.step + 1",

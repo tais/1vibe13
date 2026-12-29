@@ -2,7 +2,6 @@
 #define JA2_FULL_ENGINE_COOP_CLIENT_SCREEN_H
 
 #include "FullEngineCoopClientPresentationControlFeedback.h"
-#include "FullEngineCoopClientPresentationCommandFeedback.h"
 
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/StrategicGroup.h>
@@ -12,7 +11,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <Engine/Adapters/JA2/StrategicGroup.h>
 
 struct FullEngineCoopClientCampaignControls
 {
@@ -41,18 +39,6 @@ bool CaptureFullEngineCoopClientCampaignHireControls(FullEngineCoopClientCampaig
 void UseFullEngineCoopClientHiringPanel(bool text) noexcept;
 
 struct FullEngineCoopClientPresentationInventoryControls;
-
-struct FullEngineCoopClientMedicalControls
-{
-	std::uint64_t sessionEpoch = 0, worldGeneration = 0, publicRevision = 0;
-	std::uint64_t baselineId = 0, inventoryRevision = 0, outstandingCommandId = 0;
-	TacticalEntityId medic{}, patient{};
-	bool selecting = false, actionsEnabled = false;
-};
-// Copied current medical choices for observation, never input or native state.
-// This does not synchronize/reset the controller: the input owner retains the
-// responsibility for consuming a revoked medical frame before any handoff.
-bool CaptureFullEngineCoopClientMedicalControls(FullEngineCoopClientMedicalControls& output) noexcept;
 
 // Small allocation-free UI ledger for irreversible voluntary retirement.
 // A first Alt+X down cannot confirm itself: X must be released before a
@@ -194,23 +180,11 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 struct FullEngineCoopClientDoorMenuView;
 bool CaptureFullEngineCoopClientPresentationDoorMenu(FullEngineCoopClientDoorMenuView& output) noexcept;
 
-// Captures only the synchronized controller's local presentation choices.
-// The caller supplies the exact committed assignment/world identity and the
-// pure feedback planner revalidates the resulting owned value against its
-// snapshot before it can reach native rendering.
+// Which of stock's cursors the synchronized controller is in and what it shows; false
+// when that belongs to another world than the caller's.
 bool CaptureFullEngineCoopClientPresentationControlFeedback(
 	std::uint64_t worldGeneration,
-	const TacticalEntityId* assignedActors,
-	std::size_t assignedActorCount,
-	FullEngineCoopClientPresentationControlFeedbackInput& output) noexcept;
-
-// Returns the last request failure recorded by the isolated input owner. The
-// failure is stamped with the committed world from which it was attempted and
-// remains explicitly local; native presentation must never reinterpret it as
-// an authoritative receipt. Failure leaves both outputs untouched.
-bool CaptureFullEngineCoopClientPresentationLocalFailure(
-	std::uint64_t& worldGeneration,
-	FullEngineCoopClientPresentationLocalFailure& failure) noexcept;
+	FullEngineCoopClientPresentationControlFeedback& output) noexcept;
 
 // Render and handle the passive, worldless co-op fallback control surface.
 // This remains an INIT_SCREEN child while exact geometry/proxy presentation is

@@ -666,11 +666,8 @@ add_test(NAME dedicated_coop_mission_bootstrap
 add_executable(full_engine_coop_client_controller_tests
   full_engine_coop_client_controller_tests.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientCommandTranslator.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
 target_include_directories(full_engine_coop_client_controller_tests PRIVATE
@@ -690,7 +687,6 @@ add_executable(coop_panel_plan_tests
   ${CMAKE_SOURCE_DIR}/Ja2/CoopClientPanelOrders.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
 target_include_directories(coop_panel_plan_tests PRIVATE
@@ -730,7 +726,7 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_focus_policy
   COMMAND full_engine_coop_client_presentation_focus_policy_tests)
 
-# Passive native input inverts only renderer-owned viewport/radar state into
+# Passive native input inverts only renderer-owned viewport state into
 # the authority's logical grid. It never consults legacy mouse regions, cold
 # world dimensions, pathing, or tactical simulation state.
 add_executable(full_engine_coop_client_presentation_input_tests
@@ -744,13 +740,12 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_input
   COMMAND full_engine_coop_client_presentation_input_tests)
 
-# The radar and the world compose through one pure resolver; a click on the
-# radar cannot become a move.
+# A point of the screen becomes a tile through one pure resolver; a click on
+# the radar cannot become a move.
 add_executable(full_engine_coop_client_presentation_click_resolver_tests
   full_engine_coop_client_presentation_click_resolver_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
 target_include_directories(
@@ -772,7 +767,6 @@ add_executable(full_engine_coop_client_presentation_interaction_tests
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInteraction.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
@@ -787,20 +781,7 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_interaction
   COMMAND full_engine_coop_client_presentation_interaction_tests)
 
-add_executable(full_engine_coop_client_presentation_loot_tests
-  full_engine_coop_client_presentation_loot_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
-target_include_directories(full_engine_coop_client_presentation_loot_tests PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries(full_engine_coop_client_presentation_loot_tests PRIVATE JA2::RuntimeAdapter)
-target_compile_features(full_engine_coop_client_presentation_loot_tests PRIVATE cxx_std_17)
-add_test(NAME full_engine_coop_client_presentation_loot COMMAND full_engine_coop_client_presentation_loot_tests)
-
-# Command progress in the passive native interface is derived exclusively from
-# the client's causal lock and authenticated authoritative receipt. The model
-# suppresses stale-world history and formats a bounded allocation-free line.
+# Which refusals of an order reach the player, once each and in which words.
 add_executable(full_engine_coop_client_presentation_command_feedback_tests
   full_engine_coop_client_presentation_command_feedback_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp)
@@ -813,26 +794,9 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_command_feedback
   COMMAND full_engine_coop_client_presentation_command_feedback_tests)
 
-# Active move, attack, and door modes are projected into one fixed-capacity
-# native status plan. Exact target/door values are revalidated against the
-# committed snapshot and inactive-mode fields must remain canonical.
-add_executable(full_engine_coop_client_presentation_control_feedback_tests
-  full_engine_coop_client_presentation_control_feedback_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp)
-target_include_directories(
-  full_engine_coop_client_presentation_control_feedback_tests PRIVATE
-  ${CMAKE_SOURCE_DIR})
-target_compile_features(
-  full_engine_coop_client_presentation_control_feedback_tests PRIVATE
-  cxx_std_17)
-add_test(NAME full_engine_coop_client_presentation_control_feedback
-  COMMAND full_engine_coop_client_presentation_control_feedback_tests)
-
 add_executable(full_engine_coop_client_presentation_inventory_tests
   full_engine_coop_client_presentation_inventory_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInventory.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInventory.cpp)
 target_include_directories(full_engine_coop_client_presentation_inventory_tests PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries(full_engine_coop_client_presentation_inventory_tests PRIVATE JA2::RuntimeAdapter)
 target_compile_features(full_engine_coop_client_presentation_inventory_tests PRIVATE cxx_std_17)
@@ -903,8 +867,6 @@ add_test(NAME full_engine_coop_client_presentation_actor_directory
 # without loading installed JA2 artwork or touching tactical globals.
 add_executable(full_engine_coop_client_presentation_passive_ui_tests
   full_engine_coop_client_presentation_passive_ui_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_passive_ui_tests PRIVATE
@@ -1136,7 +1098,6 @@ add_executable(full_engine_coop_client_tests
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalProtocol.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/FullEngineCoopClient.cpp)
 target_include_directories(full_engine_coop_client_tests PRIVATE
   ${CMAKE_SOURCE_DIR}

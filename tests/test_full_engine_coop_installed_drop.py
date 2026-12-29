@@ -78,7 +78,7 @@ class Harness:
                          "session": 1, "world": 2, "baseline": inventory["baseline"],
                          "inventory_revision": inventory["revision"], "origin_grid": inventory["ground"]["grid"],
                          "origin_level": 0, "viewport": [0, 0, 640, 300], "available": len(markers),
-                         "count": len(markers), "truncated": False, "hovered": -1,
+                         "count": len(markers), "truncated": False,
                          "markers": [{**{field: marker[field] for field in ("grid", "level", "medical")}, "x": 100, "y": 100,
                                       "in_reach": True, "floor": marker["grid"], "picture": []} for marker in markers]}
                 if self.h.change_ui:

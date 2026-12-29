@@ -105,139 +105,19 @@ FullEngineCoopClientPresentationClick GridClick(std::int32_t grid)
 	return click;
 }
 
-FullEngineCoopClientPresentationClick RadarClick(std::int32_t grid)
+// Whose face it is, stock's panel and the Screen say; here only tiles mean something.
+void TestFaceClicksAreNotForTheWorld()
 {
-	FullEngineCoopClientPresentationClick click;
-	click.kind = ClickKind::RadarGrid;
-	click.grid = grid;
-	return click;
-}
-
-void TestRadarClicksNeverMutateControllerOrProduceIntent()
-{
-	const TacticalEntityId selected = Id(1, 101);
-	const TacticalEntityId hostile = Id(10, 1001);
-	const std::array<TacticalEntityId, 1> assigned{selected};
-	const TacticalWorldSnapshot snapshot = Snapshot({
-		Actor(selected, 0, 21),
-		Actor(hostile, 1, 30, TacticalStance::Standing, true)},
-		{TacticalDoorSnapshot{22, 41, false}});
+	const std::array<TacticalEntityId, 2> assigned{Id(1, 101), Id(2, 202)};
+	const TacticalWorldSnapshot snapshot = Snapshot({Actor(assigned[0], 0, 21), Actor(assigned[1], 0, 22)});
 	const auto view = View(snapshot, assigned.data(), assigned.size());
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-
-	auto result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, RadarClick(30));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.selectedActor() == selected,
-		"a radar camera click cannot become movement or actor selection");
-
-	CHECK(controller.beginAttackTargeting(view) &&
-		controller.adjustAttackAim(2),
-		"radar fixture enters aimed targeting");
-	const TacticalEntityId retainedTarget = controller.attackTarget();
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, RadarClick(22));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.targetingAttack() &&
-		controller.attackTarget() == retainedTarget &&
-		controller.attackAimTime() == 3,
-		"radar navigation preserves exact target identity and aim");
-
-	controller.cancelAttackTargeting();
-	CHECK(controller.beginDestinationEntry(view) &&
-		controller.appendDestinationDigit(4),
-		"radar fixture enters destination mode");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, RadarClick(22));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.enteringDestination() &&
-		controller.destinationText()[0] == '4',
-		"radar navigation preserves numeric destination input");
-
-	controller.cancelDestinationEntry();
-	CHECK(controller.beginDoorSelection(view),
-		"radar fixture enters door mode");
-	const std::int32_t retainedDoor = controller.selectedDoorBaseGrid();
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, RadarClick(30));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.selectingDoor() &&
-		controller.selectedDoorBaseGrid() == retainedDoor,
-		"radar navigation preserves exact door selection");
-}
-
-void TestRosterActorClicksUseExactIdentityAndNeverSubmit()
-{
-	const TacticalEntityId first = Id(1, 101);
-	const TacticalEntityId second = Id(2, 202);
-	const TacticalEntityId hostile = Id(10, 1001);
-	const std::array<TacticalEntityId, 2> assigned{first, second};
-	const TacticalWorldSnapshot snapshot = Snapshot({
-		Actor(first, 0, 21), Actor(second, 0, 25),
-		Actor(hostile, 1, 30, TacticalStance::Standing, true)},
-		{TacticalDoorSnapshot{22, 41, false}});
-	const auto view = View(snapshot, assigned.data(), assigned.size());
-	FullEngineCoopClientController controller;
-	controller.synchronize(view);
-
-	CHECK(controller.beginDestinationEntry(view) &&
-		controller.appendDestinationDigit(7),
-		"roster fixture enters destination mode");
-	auto result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(first));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent &&
-		controller.selectedActor() == first &&
-		controller.enteringDestination() &&
-		controller.destinationText()[0] == '7',
-		"reselecting the roster actor retains destination state without an intent");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(second));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent &&
-		controller.selectedActor() == second &&
-		!controller.enteringDestination(),
-		"a different exact roster actor selects locally and cancels destination mode");
-
-	CHECK(controller.beginAttackTargeting(view) &&
-		controller.adjustAttackAim(2),
-		"roster fixture enters aimed targeting");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(second));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent &&
-		controller.targetingAttack() && controller.attackAimTime() == 3,
-		"reselecting the roster actor retains target mode and aim");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(first));
-	CHECK(result.kind == InteractionKind::ActorSelected &&
-		!controller.targetingAttack(),
-		"changing roster actor cancels target mode without firing");
-
-	CHECK(controller.beginDoorSelection(view),
-		"roster fixture enters door mode");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(first));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent &&
-		controller.selectingDoor(),
-		"reselecting the roster actor retains exact door mode");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(second));
-	CHECK(result.kind == InteractionKind::ActorSelected &&
-		!controller.selectingDoor(),
-		"changing roster actor cancels door mode without opening it");
-
-	const auto locked = View(
-		snapshot, assigned.data(), assigned.size(), 77);
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, locked, ActorClick(first));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent &&
-		controller.selectedActor() == first,
-		"presentation-only roster selection remains available under the command lock");
-	const TacticalEntityId retained = controller.selectedActor();
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(Id(first.slot, first.incarnation + 1)));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.selectedActor() == retained,
-		"a stale roster incarnation is ignored transactionally");
+	auto click = ActorClick(assigned[1]);
+	click.grid = 42;
+	const auto result = DispatchFullEngineCoopClientPresentationClick(controller, view, click);
+	CHECK(result.kind == InteractionKind::Ignored && !result.intent && !controller.moveArmed(view) &&
+		controller.selectedActor() == assigned[0], "a face neither moves nor selects anybody here");
 }
 
 void TestNormalGridClicksSelectBeforeMoving()
@@ -319,48 +199,28 @@ void TestEmptyGridProducesStanceMovementModesWithoutMutation()
 		"unknown replicated stance cannot guess a JA2 movement mode");
 }
 
-void TestTargetModeSelectsOnlyHostilesAndNeverFallsThrough()
+// Stock's action cursor fires, throws or treats by the Screen's own clicks.
+void TestAimingNeverFallsThroughToAMove()
 {
 	const TacticalEntityId selected = Id(1, 101);
 	const TacticalEntityId friendly = Id(2, 202);
-	const TacticalEntityId firstHostile = Id(10, 1001);
-	const TacticalEntityId clickedHostile = Id(11, 1101);
+	const TacticalEntityId hostile = Id(10, 1001);
 	const std::array<TacticalEntityId, 2> assigned{selected, friendly};
 	const TacticalWorldSnapshot snapshot = Snapshot({
 		Actor(selected, 0, 21), Actor(friendly, 0, 22),
-		Actor(firstHostile, 1, 30, TacticalStance::Standing, true),
-		Actor(clickedHostile, 1, 31, TacticalStance::Standing, true)});
+		Actor(hostile, 1, 30, TacticalStance::Standing, true)});
 	const auto view = View(snapshot, assigned.data(), assigned.size());
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.beginAttackTargeting(view) &&
-		controller.attackTarget() == firstHostile &&
-		controller.adjustAttackAim(2),
-		"target interaction fixture begins with aim state");
-
-	auto result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(31));
-	CHECK(result.kind == InteractionKind::TargetSelected && !result.intent &&
-		controller.attackTarget() == clickedHostile &&
-		controller.attackAimTime() == 3,
-		"a hostile map click selects the exact target without firing");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(22));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.selectedActor() == selected &&
-		controller.attackTarget() == clickedHostile &&
-		controller.attackAimTime() == 3,
-		"a friendly actor click in target mode cannot select or move by fallthrough");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(42));
-	CHECK(result.kind == InteractionKind::TargetSelected && !result.intent &&
-		controller.attackTileSelected() && controller.attackTileGrid() == 42 &&
-		!controller.attackTarget().valid() && controller.attackAimTime() == 3,
-		"an empty target-mode grid becomes a tile target, never a move intent or a shot");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(31));
-	CHECK(result.kind == InteractionKind::TargetSelected && controller.attackTarget() == clickedHostile &&
-		!controller.attackTileSelected(), "a hostile click afterwards targets the actor again, not the tile");
+	CHECK(controller.beginActionCursor(view, FullEngineCoopClientController::ActionCursor::Fire) &&
+		controller.lockAttackTarget(view, hostile), "the merc aims");
+	for (const std::int32_t grid : {30, 22, 21, 42})
+	{
+		const auto result = DispatchFullEngineCoopClientPresentationClick(controller, view, GridClick(grid));
+		CHECK(result.kind == InteractionKind::Ignored && !result.intent && !controller.moveArmed(view) &&
+			controller.selectedActor() == selected && controller.attackTarget() == hostile,
+			"a click while aiming neither walks, nor picks another merc, nor changes the target here");
+	}
 }
 
 // With another level in view than the merc stands on (stock's Tab) nothing on
@@ -399,17 +259,9 @@ void TestClicksMeanTheLevelInView()
 		roof.intent.actor == above &&
 		DispatchFullEngineCoopClientPresentationClick(controller, view, on(42, 0)).kind == InteractionKind::OtherLevel,
 		"a merc on the roof walks on the roof only");
-	CHECK(controller.selectActor(view, below) && controller.beginAttackTargeting(view) &&
-		DispatchFullEngineCoopClientPresentationClick(controller, view, on(31, 0)).kind == InteractionKind::TargetSelected &&
-		controller.attackTileSelected() && controller.attackTileLevel() == 0 &&
-		DispatchFullEngineCoopClientPresentationClick(controller, view, on(31, 1)).kind == InteractionKind::TargetSelected &&
-		controller.attackTarget() == enemyAbove, "an enemy on the roof is aimed at with the roofs in view");
-	CHECK(DispatchFullEngineCoopClientPresentationClick(controller, view, on(22, 1)).kind == InteractionKind::Ignored &&
-		DispatchFullEngineCoopClientPresentationClick(controller, view, on(22, 0)).kind == InteractionKind::TargetSelected,
-		"a teammate is in the way of a tile only on that teammate's level");
 }
 
-void TestDestinationAndDoorModesConsumeWorldClicks()
+void TestDoorMenuConsumesWorldClicks()
 {
 	const TacticalEntityId selected = Id(1, 101);
 	const TacticalEntityId other = Id(2, 202);
@@ -421,40 +273,16 @@ void TestDestinationAndDoorModesConsumeWorldClicks()
 	const auto view = View(snapshot, assigned.data(), assigned.size());
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
-	CHECK(controller.beginDestinationEntry(view) &&
-		controller.appendDestinationDigit(9),
-		"destination interaction fixture enters numeric mode");
-	controller.toggleReverse();
-	auto result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(25));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.selectedActor() == selected &&
-		controller.enteringDestination() && controller.reverse() &&
-		controller.destinationText()[0] == '9',
-		"destination mode consumes an assigned-actor world click without fallthrough");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(42));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.enteringDestination(),
-		"destination mode consumes an empty world click without movement");
-	controller.cancelDestinationEntry();
-
-	CHECK(controller.beginDoorSelection(view) &&
-		controller.selectedDoorBaseGrid() == 20,
-		"door interaction fixture selects the canonical adjacent door");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(22));
-	CHECK(result.kind == InteractionKind::DoorSelected && !result.intent &&
-		controller.selectingDoor() &&
-		controller.selectedDoorBaseGrid() == 22 &&
-		controller.selectedDoorStructureId() == 42,
-		"door mode selects the exact clicked published door without submitting");
-	result = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, GridClick(25));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-		controller.selectingDoor() && controller.selectedActor() == selected &&
-		controller.selectedDoorBaseGrid() == 22,
-		"a non-door click in door mode cannot select an actor or move by fallthrough");
+	CHECK(controller.openDoorMenu(view, 20) && controller.selectedDoorBaseGrid() == 20,
+		"stock's door menu is up for the door beside the merc");
+	for (const std::int32_t grid : {22, 25, 42})
+	{
+		const auto result = DispatchFullEngineCoopClientPresentationClick(controller, view, GridClick(grid));
+		CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
+			controller.selectingDoor() && controller.selectedActor() == selected &&
+			controller.selectedDoorBaseGrid() == 20,
+			"a click beside the menu is no other door, no other merc and no walk");
+	}
 }
 
 void TestEquippedMedicalKitUsesExactAdjacentPatient()
@@ -484,11 +312,8 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	CHECK(!controller.beginFirstAid(view, medicId) &&
 		!controller.beginFirstAid(view, Id(patientId.slot, patientId.incarnation + 1)),
 		"self treatment and stale patient identities are not silently retargeted");
-	const auto selection = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(patientId));
-	CHECK(selection.kind == InteractionKind::ActorSelected && !selection.intent &&
-		controller.selectedActor() == patientId,
-		"the wounded actor's roster portrait always remains a selection action");
+	CHECK(controller.selectActor(view, patientId) && controller.selectedActor() == patientId,
+		"the wounded merc can always be selected");
 
 	auto rejects = [&](TacticalActorSnapshot source, TacticalActorSnapshot target,
 		const char* message) {
@@ -656,10 +481,8 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	CHECK(duplicate.kind == InteractionKind::Ignored && !duplicate.intent &&
 		controller.selectedActor() == medicId && controller.stop(treatingView),
 		"reclicking the current patient neither moves nor cancels aid; explicit Stop remains available");
-	const auto selectReceiving = DispatchFullEngineCoopClientPresentationClick(
-		controller, treatingView, ActorClick(patientId));
-	CHECK(selectReceiving.kind == InteractionKind::ActorSelected && !selectReceiving.intent,
-		"roster selection remains available while an actor is treating");
+	CHECK(controller.selectActor(treatingView, patientId),
+		"another merc can be selected while one is treating");
 	CHECK(controller.selectActor(view, medicId) && controller.beginFirstAid(view, patientId),
 		"a later cleared service snapshot permits a new aid request without stale UI locks");
 
@@ -670,10 +493,6 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 	const auto blocked = Snapshot({medic, patient}, {}, true);
 	CHECK(!controller.beginFirstAid(View(blocked, assigned.data(), 1), patientId),
 		"the authoritative combat busy gate also covers treatment");
-	CHECK(controller.beginDestinationEntry(view) &&
-		!controller.beginFirstAid(view, patientId),
-		"a medical click cannot bypass an active destination editor");
-	controller.cancelDestinationEntry();
 	auto secondPatient = patient; secondPatient.id = Id(3, 303);
 	const auto ambiguous = Snapshot({medic, patient, secondPatient});
 	const auto ambiguousResult = DispatchFullEngineCoopClientPresentationClick(
@@ -682,7 +501,7 @@ void TestEquippedMedicalKitUsesExactAdjacentPatient()
 		"a move-cursor click never starts first aid, on a shared tile or anywhere");
 }
 
-void TestOutstandingLockBlocksMovesButNotRosterSelection()
+void TestOrderUnderWayBlocksMovesButNotSelection()
 {
 	const TacticalEntityId first = Id(1, 101);
 	const TacticalEntityId second = Id(2, 202);
@@ -706,13 +525,13 @@ void TestOutstandingLockBlocksMovesButNotRosterSelection()
 	CHECK(secondMove.kind == InteractionKind::Ignored && !secondMove.intent,
 		"a second queued map click cannot bypass the outstanding-command lock");
 	const auto selection = DispatchFullEngineCoopClientPresentationClick(
-		controller, view, ActorClick(second));
+		controller, view, GridClick(22));
 	CHECK(selection.kind == InteractionKind::ActorSelected &&
 		!selection.intent && controller.selectedActor() == second,
-		"the command lock blocks gameplay but not presentation-only roster selection");
+		"while an order is under way another merc can be picked");
 }
 
-void TestInventoryAndTransferConsumeAllWorldAndRosterClicks()
+void TestInventoryConsumesAllWorldClicks()
 {
 	const std::array<TacticalEntityId,2> assigned{Id(1,101),Id(2,202)};
 	const auto snapshot = Snapshot({Actor(assigned[0],0,21),Actor(assigned[1],0,22)});
@@ -727,10 +546,6 @@ void TestInventoryAndTransferConsumeAllWorldAndRosterClicks()
 	for (std::uint16_t i = 0; i < 55; ++i)
 		first.slots.push_back({i,0,0,0,CoopSession::CoopInventorySlotSupport::Empty});
 	first.slots[14] = {14,45,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable};
-	first.groundGrid = 21;
-	first.groundLevel = 0;
-	first.groundItems = {{{70000,8},{0,45,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
-		CoopSession::CoopInventoryStatusKind::Condition,0}}};
 	auto second = first;
 	second.actor = assigned[1];
 	const std::array<const CoopSession::CoopOwnerInventorySnapshot*,2> owners{&first,&second};
@@ -739,153 +554,21 @@ void TestInventoryAndTransferConsumeAllWorldAndRosterClicks()
 	FullEngineCoopClientController controller;
 	controller.synchronize(view);
 	CHECK(controller.openInventory(view),"inventory modal opens before raw semantic clicks");
-	for (const bool transfer : {false,true})
+	for (const unsigned held : {0u, 1u, 2u})
 	{
-		if (transfer) CHECK(controller.selectInventorySource(view,14) && controller.beginInventoryTransfer(view),
-			"owned recipient selection is active before missed-slot clicks");
-		for (const auto click : {GridClick(42),GridClick(22),ActorClick(assigned[1]),RadarClick(42)})
+		if (held == 1) CHECK(controller.selectInventorySource(view,14), "an item hangs on stock's cursor");
+		if (held == 2) CHECK(controller.selectInventoryRecipient(view,assigned[1]) && controller.transferringInventory(),
+			"and is held over a teammate's panel");
+		for (const std::int32_t grid : {42, 22, 21})
 		{
-			const auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,click);
+			const auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,GridClick(grid));
 			CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
 				controller.selectedActor() == assigned[0] && controller.inventoryOpen() &&
-				controller.transferringInventory() == transfer,
-				"world, occupied tile, roster and radar clicks cannot escape inventory modal or emit accidental movement");
+				controller.transferringInventory() == (held == 2) &&
+				controller.inventorySourceSlot() == (held == 0 ? 0xffff : 14),
+				"with the merc's panel open a click walks nobody, picks nobody and drops nothing here");
 		}
 	}
-	controller.cancelInventoryTransfer();
-	CHECK(controller.beginInventoryPickup(view),"exact ground selection becomes the active inventory modal");
-	for (const auto click : {GridClick(42),GridClick(22),ActorClick(assigned[1]),RadarClick(42)})
-	{
-		const auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,click);
-		CHECK(result.kind == InteractionKind::Ignored && !result.intent && controller.pickingUpInventory() &&
-			controller.selectedActor() == assigned[0] && controller.inventoryGroundItem() == (TacticalWorldItemId{70000,8}),
-			"ground pickup mode consumes terrain/roster/radar clicks without moving, switching mercs or dropping items");
-	}
-	controller.cancelInventoryPickup();
-	CHECK(controller.selectInventorySource(view,14), "an object is held on stock's item cursor (11.11)");
-	for (const auto click : {GridClick(42),GridClick(22),ActorClick(assigned[1]),RadarClick(42)})
-	{
-		const auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,click);
-		CHECK(result.kind == InteractionKind::Ignored && !result.intent &&
-			controller.selectedActor() == assigned[0] && controller.inventorySourceSlot() == 14,
-			"the generic dispatch never moves, switches mercs or drops a held object (the Screen drops it)");
-	}
-}
-
-void TestLootClicksMoveOrOpenPickupWithoutChangingPriority()
-{
-	const std::array<TacticalEntityId,2> assigned{Id(1,101),Id(2,202)};
-	auto selected = Actor(assigned[0],0,21);
-	auto other = Actor(assigned[1],0,22);
-	const auto hostile = Actor(Id(10,1001),1,30,TacticalStance::Standing,true);
-	const auto snapshot = Snapshot({selected,other,hostile},{{22,42,false}});
-	CoopSession::CoopOwnerInventorySnapshot owner;
-	owner.actor = assigned[0]; owner.owner[0] = 1;
-	owner.sessionEpoch = 1; owner.baselineId = 2; owner.worldGeneration = 11;
-	owner.inventoryRevision = 3; owner.groundGrid = 21; owner.groundLevel = 0;
-	owner.usesNewInventory = true;
-	for (std::uint16_t i = 0; i < 55; ++i)
-		owner.slots.push_back({i,0,0,0,CoopSession::CoopInventorySlotSupport::Empty});
-	owner.nearbyLoot = {{21,0,false},{22,0,true},{43,0,true}};
-	owner.groundItems = {{{70000,8},{0,45,1,100,CoopSession::CoopInventorySlotSupport::OrdinarySwappable,
-		CoopSession::CoopInventoryStatusKind::Condition,0}}};
-	const std::array<const CoopSession::CoopOwnerInventorySnapshot*,2> owners{&owner,nullptr};
-	auto view = View(snapshot,assigned.data(),assigned.size()); view.ownerInventories = owners.data();
-	const auto lootClick = [&](std::int32_t grid) {
-		auto click = GridClick(44); // A raised marker need not agree with the raw terrain inverse.
-		click.hasLoot = true;
-		click.loot.context = {assigned[0],owner.owner,owner.sessionEpoch,owner.worldGeneration,
-			owner.baselineId,owner.inventoryRevision,owner.groundGrid,owner.groundLevel};
-		click.loot.context.assignmentCount = assigned.size();
-		click.loot.context.assignments[0] = assigned[0]; click.loot.context.assignments[1] = assigned[1];
-		click.loot.grid = grid; click.loot.level = 0; click.loot.hasMedicalKit = grid != 21;
-		return click;
-	};
-	FullEngineCoopClientController controller; controller.synchronize(view);
-	auto result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
-	CHECK(result.kind == InteractionKind::MoveArmed && !result.intent, "a marker move arms first in turn-based combat");
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
-	const auto* move = std::get_if<CoopSession::MoveTacticalIntent>(&result.intent.payload);
-	CHECK(result.kind == InteractionKind::IntentReady && result.intent && move && move->destinationGrid == 43 &&
-		!controller.inventoryOpen() && owner.groundItems.size() == 1 && snapshot.find(assigned[0])->grid == 21,
-		"nearby marker emits only the existing exact-grid move, with no pickup or prediction");
-	view.outstandingCommandId = 99;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent,"queued marker click cannot bypass outstanding lock");
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(21));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent && !controller.inventoryOpen(),
-		"the marker at the merc's own feet picks nothing up and opens nothing while a command is outstanding");
-	view.outstandingCommandId = 0;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(21));
-	const auto* pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&result.intent.payload);
-	CHECK(result.kind == InteractionKind::IntentReady && pickup && pickup->item == (TacticalWorldItemId{70000,8}) &&
-		pickup->destinationSlot == CoopSession::PickupWorldItemAutoPlaceSlot && !controller.inventoryOpen() &&
-		!controller.pickingUpInventory() && owner.groundItems.size() == 1,
-		"the marker at the merc's own feet is stock's hand: the top item with stock's auto placement, no list");
-	// A table right below the merc (20 tiles a row) and a farther one.
-	owner.nearbyLoot = {{21,0,false},{22,0,true},{41,0,true,2,false},{43,0,true},{61,0,true,2,false}};
-	owner.groundItems.push_back({{70001,9},owner.groundItems.front().summary,CoopSession::CoopGroundReach::South});
-	owner.groundItems.back().summary.slot = 1;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(41));
-	pickup = std::get_if<CoopSession::PickupWorldItemTacticalIntent>(&result.intent.payload);
-	CHECK(result.kind == InteractionKind::IntentReady && pickup && pickup->item == (TacticalWorldItemId{70001,9}) &&
-		!controller.inventoryOpen(), "the marker on a table beside the merc takes the item there, with no move onto the table");
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(61));
-	CHECK(result.kind == InteractionKind::MoveArmed && !result.intent, "a table out of reach is a move first");
-	owner.nearbyLoot = {{21,0,false},{22,0,true},{43,0,true}};
-	owner.groundItems.pop_back();
-	CHECK(controller.openInventory(view), "the panel opens over the loot fixture");
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent,
-		"the open panel consumes marker clicks without moving or picking up");
-	controller.closeInventory();
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(22));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent && controller.selectedActor() == assigned[1],
-		"other owned actor keeps priority over a loot marker on its tile");
-	controller.selectActor(view,assigned[0]);
-	CHECK(controller.beginAttackTargeting(view),"loot fixture enters fire targeting");
-	auto fireClick = lootClick(43); fireClick.grid = 30;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,fireClick);
-	CHECK(result.kind == InteractionKind::TargetSelected && !result.intent && controller.attackTarget() == hostile.id,
-		"fire mode uses original tactical target instead of marker movement");
-	controller.cancelAttackTargeting();
-	CHECK(controller.beginDestinationEntry(view),"loot fixture enters destination mode");
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43));
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent && controller.enteringDestination(),
-		"numeric destination modal retains priority");
-	controller.cancelDestinationEntry();
-	CHECK(controller.beginDoorSelection(view),"loot fixture enters door mode");
-	auto doorClick = lootClick(43); doorClick.grid = 22;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,doorClick);
-	CHECK(result.kind == InteractionKind::DoorSelected && !result.intent && controller.selectedDoorBaseGrid() == 22,
-		"door mode preserves underlying published door selection");
-	controller.cancelDoorSelection();
-	const auto oldClick = lootClick(43);
-	++owner.inventoryRevision;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,oldClick);
-	CHECK(result.kind == InteractionKind::Ignored && !result.intent && !controller.inventoryOpen(),
-		"stale rendered private revision is consumed, never reinterpreted as terrain movement");
-	--owner.inventoryRevision;
-	view.resynchronizing = true;
-	CHECK(!DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(43)).intent,
-		"resynchronizing marker clicks cannot emit movement");
-	view.resynchronizing = false;
-	selected.loadout.primaryHand = {99,1,80}; selected.handMedicalKitPoints = 80;
-	other.bleeding = 12;
-	const auto medicalSnapshot = Snapshot({selected,other});
-	view.snapshot = &medicalSnapshot;
-	result = DispatchFullEngineCoopClientPresentationClick(controller,view,lootClick(22));
-	CHECK(result.kind == InteractionKind::ActorSelected && !result.intent && !controller.inventoryOpen() &&
-		controller.selectedActor() == other.id,
-		"a move-cursor click on a wounded teammate's loot tile selects him, kit or not: first aid is the action "
-		"cursor's, as in stock");
-	view.snapshot = &snapshot;
-	auto wrongOwner = lootClick(43); ++wrongOwner.loot.context.owner[0];
-	CHECK(!DispatchFullEngineCoopClientPresentationClick(controller,view,wrongOwner).intent,
-		"marker from a different private owner is rejected");
-	auto reassigned = view; reassigned.assignedActorCount = 1;
-	CHECK(!DispatchFullEngineCoopClientPresentationClick(controller,reassigned,lootClick(43)).intent,
-		"assignment-set changes cancel old marker activation");
 }
 }
 
@@ -1160,17 +843,15 @@ int main()
 	TestDamageNumbersAsTheServerTellsThem();
 	TestPeopleWalkBetweenTwoSnapshots();
 	TestHoverLabelPicksTheFrontmostDrawnActor();
-	TestRadarClicksNeverMutateControllerOrProduceIntent();
-	TestRosterActorClicksUseExactIdentityAndNeverSubmit();
+	TestFaceClicksAreNotForTheWorld();
 	TestNormalGridClicksSelectBeforeMoving();
 	TestEmptyGridProducesStanceMovementModesWithoutMutation();
-	TestTargetModeSelectsOnlyHostilesAndNeverFallsThrough();
+	TestAimingNeverFallsThroughToAMove();
 	TestClicksMeanTheLevelInView();
-	TestDestinationAndDoorModesConsumeWorldClicks();
+	TestDoorMenuConsumesWorldClicks();
 	TestEquippedMedicalKitUsesExactAdjacentPatient();
-	TestOutstandingLockBlocksMovesButNotRosterSelection();
-	TestInventoryAndTransferConsumeAllWorldAndRosterClicks();
-	TestLootClicksMoveOrOpenPickupWithoutChangingPriority();
+	TestOrderUnderWayBlocksMovesButNotSelection();
+	TestInventoryConsumesAllWorldClicks();
 	TestTurnBasedMovesNeedStocksConfirmClick();
 	if (Failures != 0)
 	{

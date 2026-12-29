@@ -293,8 +293,7 @@ def _ui_read(probe, guard, world, deadline, actor=None, owner=None):
             (owner is not None and (result.get("baseline"), result.get("inventory_revision")) !=
              (owner["baseline"], owner["revision"])) or
             type(result.get("open")) is not bool or type(result.get("actions_enabled")) is not bool or
-            any(type(result.get(field)) is not int or not 0 <= result[field] <= NO_SLOT
-                for field in ("source", "inspected")) or
+            type(result.get("source")) is not int or not 0 <= result["source"] <= NO_SLOT or
             any(type(result.get(field)) is not int or not 240 <= result[field] <= 32767
                 for field in ("width", "height"))):
         raise InventoryFailure(f"actual inventory UI lost its current owner/context: {result}")
@@ -398,13 +397,13 @@ def _ui_swap(probes, guard, sender, identity, source, destination,
     _ui_input(probe, guard, 2, identity, source, owner, deadline)
     _ui_wait(probe, guard, world, deadline, identity, owner,
              lambda current: current["open"] and current["actions_enabled"] and
-             current["source"] == source and current["inspected"] == source)
+             current["source"] == source)
     initial = _states(probes, deadline, guard)
     if (not _same_world(initial, world) or not _ready(initial, identity) or
             _inventories(initial) != _inventories(before) or
             any(state.get("receipt") != previous.get("receipt")
                 for state, previous in zip(initial, before))):
-        raise InventoryFailure("inventory source inspection changed state before destination click")
+        raise InventoryFailure("taking the item onto the cursor changed state before the destination click")
     previous_receipt = initial[sender].get("receipt")
     previous_command = previous_receipt["command"] if previous_receipt else 0
     previous_status = previous_receipt["status"] if previous_receipt else 0
@@ -503,18 +502,14 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
                (owner["new_inventory"] or slot["slot"] <= 6 or
                 14 <= slot["slot"] <= 17 or 25 <= slot["slot"] <= 32)]
     # Keep this existing hand/pocket probe's source scope; every other slot is
-    # nevertheless a real swap destination, never an inspection-only item.
+    # nevertheless a real swap destination.
     ordinary_candidates = [slot for slot in visible if slot["support"] == ORDINARY and
                            (slot["slot"] in (HAND, OFFHAND) or 14 <= slot["slot"] < 55)]
     metric_order = {TOOL_KIT_POINTS: 0, MEDICAL_KIT_POINTS: 1, AMMO_ROUNDS: 2}
     ordinary_candidates.sort(key=lambda slot: (metric_order.get(slot["status_kind"], 3), slot["slot"]))
     ordinary = next(iter(ordinary_candidates), None)
-    # Prefer worn gear in slot 7 that holds something opaque; else any opaque summary.
-    unsupported_candidates = [slot for slot in visible if slot["support"] == 2]
-    unsupported_candidates.sort(key=lambda slot: (slot["slot"] != 7, slot["slot"]))
-    unsupported = next(iter(unsupported_candidates), None)
     if ordinary is None:
-        raise InventoryFailure("actual Screen actor has no real visible ordinary item to inspect")
+        raise InventoryFailure("actual Screen actor has no real visible ordinary item to hold")
     # Stock opens the merc's panel with a right-click on his face in the TEAM
     # panel (11.10); the other probes open it with stock's `.
     portrait = probe.receive(probe.send("PORTRAIT_POINT", *identity), ("portrait_point", "error"), deadline, guard)
@@ -523,8 +518,8 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
     clicked = probe.receive(probe.send("CLICK", *portrait["point"], "RIGHT"), ("click", "error"), deadline, guard)
     if clicked.get("kind") != "click" or not clicked.get("queued"):
         raise InventoryFailure(f"inventory portrait right-click was not queued; no replay: {clicked}")
-    _ui_wait(probe, guard, world, deadline, identity, owner, lambda ui: ui["open"],
-             read_only_state=before[sender])
+    observed = _ui_wait(probe, guard, world, deadline, identity, owner, lambda ui: ui["open"],
+                        read_only_state=before[sender])
     swaps = []
     if swap_plan:
         planned_actor, equip_source, original_slots = swap_plan
@@ -539,7 +534,7 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
             expected_slots = evidence["slots_after"]
         if expected_slots != original_slots or swaps[-1]["primary_after"] != original_primary:
             raise InventoryFailure("UI roundtrip did not restore the exact owner summaries and public primary")
-        # The subsequent inspection/capture/close postfix remains read-only,
+        # Holding, putting back, the picture and closing stay read-only,
         # against the new private revision and terminal receipt, not old tokens.
         before = _states(probes, deadline, guard)
         if not _same_world(before, world) or not _ready(before, identity):
@@ -548,34 +543,25 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
         owner = caches[sender][identity]
         if owner["slots"] != original_slots:
             raise InventoryFailure("UI roundtrip owner changed before screenshot")
-    observations = []
-    for slot in [ordinary] + ([unsupported] if unsupported is not None else []):
-        _ui_input(probe, guard, 2, identity, slot["slot"], owner, deadline)
-        observed = _ui_wait(probe, guard, world, deadline, identity, owner,
-                            lambda ui: ui["open"] and ui["inspected"] == slot["slot"],
-                            read_only_state=before[sender])
-        if unsupported is not None and slot is unsupported and observations:
-            if observed["source"] != observations[0]["source"]:
-                raise InventoryFailure("unsupported inspection silently discarded the live swap source")
-        observations.append({"slot": copy.deepcopy(slot), "source": observed["source"],
-                             "actions_enabled": observed["actions_enabled"]})
-    if unsupported is not None and ordinary["status_kind"] in metric_order:
-        # Keep the existing unsupported-source preservation evidence, then
-        # re-click the SAME source to show typed metrics in the native PNG.
-        # This cancels selection; it cannot submit a destination swap. The
-        # complete two-swap UI probe still fits the unchanged eight-input cap.
+        observed = _ui_read(probe, guard, world, deadline, identity, owner)
+    # The picture shows the panel with the item on stock's cursor; then the same
+    # pocket takes it back. A merc who takes no order now keeps their things where
+    # they are, and the picture shows the plain panel.
+    held = observed["actions_enabled"]
+    if held:
         _ui_input(probe, guard, 2, identity, ordinary["slot"], owner, deadline)
         observed = _ui_wait(probe, guard, world, deadline, identity, owner,
-                            lambda ui: ui["open"] and ui["inspected"] == ordinary["slot"] and
-                            ui["source"] == NO_SLOT, read_only_state=before[sender])
-        observations.append({"slot": copy.deepcopy(ordinary), "source": observed["source"],
-                             "actions_enabled": observed["actions_enabled"], "same_source_cancel": True})
-    captured_slot = observations[-1]["slot"]["slot"]
-    _ui_input(probe, guard, 3, identity, captured_slot, owner, deadline)
+                            lambda ui: ui["open"] and ui["source"] == ordinary["slot"],
+                            read_only_state=before[sender])
+    _ui_input(probe, guard, 3, identity, ordinary["slot"], owner, deadline)
     size = _wait_inventory_png(path, (observed["width"], observed["height"]), guard, deadline)
+    if held:
+        _ui_input(probe, guard, 2, identity, ordinary["slot"], owner, deadline)
+        _ui_wait(probe, guard, world, deadline, identity, owner,
+                 lambda ui: ui["open"] and ui["source"] == NO_SLOT, read_only_state=before[sender])
     _ui_input(probe, guard, 4, identity, NO_SLOT, owner, deadline)
     _ui_wait(probe, guard, world, deadline, identity, owner,
-             lambda ui: not ui["open"] and ui["source"] == NO_SLOT and ui["inspected"] == NO_SLOT,
+             lambda ui: not ui["open"] and ui["source"] == NO_SLOT,
              read_only_state=before[sender])
     after = _states(probes, deadline, guard)
     if (not _same_world(after, world) or _inventories(after) != caches or
@@ -583,15 +569,14 @@ def _certify_inventory_ui(probes, guard, clients, sender, world, deadline, swap_
                 for state, previous in zip(after, before))):
         raise InventoryFailure("read-only inventory UI controls changed owner state or submitted a gameplay command")
     print(f"installed inventory UI: client {sender + 1}, actual Screen actor {identity}, "
-          f"portrait right-click open / {len(swaps)} click-driven swaps / {len(observations)} real item inspections / "
+          f"portrait right-click open / {len(swaps)} click-driven swaps / item held and put back: {held} / "
           f"Esc close; PNG: {path}", flush=True)
     return {"sender": sender + 1, "actor": list(identity), "opened_by": "portrait right-click",
-            "portrait_point": portrait["point"], "inspections": observations,
-            "unsupported_inspected": unsupported is not None, "screenshot": str(path),
+            "portrait_point": portrait["point"], "held": held, "screenshot": str(path),
             "screenshot_bytes": size, "pixel_size": [observed["width"], observed["height"]],
             "closed": True, "no_gameplay_submission": not swaps,
-            "captured_status_kind": observations[-1]["slot"]["status_kind"],
-            "captured_resource_total": observations[-1]["slot"]["resource_total"],
+            "captured_status_kind": ordinary["status_kind"],
+            "captured_resource_total": ordinary["resource_total"],
             "read_only_postfix": True, "swaps": swaps}
 
 

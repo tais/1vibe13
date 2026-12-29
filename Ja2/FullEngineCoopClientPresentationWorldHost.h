@@ -107,10 +107,6 @@ public:
 	{
 		return result_;
 	}
-	std::uint64_t materializedRevision() const noexcept
-	{
-		return materializedRevision_;
-	}
 
 private:
 	bool validCommit(
