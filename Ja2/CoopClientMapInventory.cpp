@@ -22,6 +22,7 @@
 #include "GameSettings.h"
 #include "GearTemplates.h"
 #include "Handle Items.h"
+#include "Interface Control.h"
 #include "Interface Items.h"
 #include "Interface Panels.h"
 #include "Interface Utils.h"
@@ -30,6 +31,8 @@
 #include "Map Screen Interface Map Inventory.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface.h"
+#include "PocketPopupHost.h"
+#include "PopUpBox.h"
 #include "Radar Screen.h"
 #include "Render Dirty.h"
 #include "SoldierRepository.h"
@@ -41,6 +44,7 @@
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "Utilities.h"
+#include "Vehicles.h"
 #include "World Items.h"
 #include "english.h"
 #include "gameloop.h"
@@ -103,6 +107,7 @@ extern INT32 giDesiredNumMapInventorySlots;
 extern UINT32 guiMapInventoryFilter;
 extern std::vector<WORLDITEM> pUnSeenItems;
 extern INT16 gsFastHelpDelay;
+extern UINT32 guiCurrentItemDescriptionScreen;
 void CreateMapInventoryPoolSlots(void);
 void DestroyMapInventoryPoolSlots(void);
 void CreateMapInventoryButtons(void);
@@ -221,6 +226,12 @@ struct Host
 
 	CoopItemPlace boxed;
 	bool boxMouse = false;
+
+	// Stock's menu over an empty pocket, and which pile each of its lines was made of. The
+	// addresses may lead nowhere any more: they are only compared.
+	bool menu = false;
+	struct MenuPile { const OBJECTTYPE* object = nullptr; std::uint32_t handle = 0; std::uint16_t item = 0; };
+	std::vector<MenuPile> menuPiles;
 
 	Spot leftDown, rightDown;
 	std::array<std::uint64_t, 6> look{};
@@ -571,6 +582,42 @@ void Ask(Host& host, Asks question)
 	host.boxPressed = -1;
 }
 
+// Stock's menu runs as on its map, but it may not draw stock's team list when it closes.
+class MenuStage
+{
+public:
+	MenuStage() : over_(OverrideCurrentScreen(GAME_SCREEN)), row_(giBoxY), map_(guiTacticalInterfaceFlags & INTERFACE_MAPSCREEN)
+	{
+		giBoxY = 0;
+		guiTacticalInterfaceFlags |= INTERFACE_MAPSCREEN;
+	}
+	~MenuStage()
+	{
+		giBoxY = row_;
+		if (!map_) guiTacticalInterfaceFlags &= ~static_cast<UINT32>(INTERFACE_MAPSCREEN);
+	}
+	MenuStage(const MenuStage&) = delete;
+	MenuStage& operator=(const MenuStage&) = delete;
+
+private:
+	ScopedCurrentScreenOverride over_;
+	INT32 row_;
+	UINT32 map_;
+};
+
+void CloseMenu(Host& host)
+{
+	if (!host.menu) return;
+	host.menu = false;
+	host.menuPiles.clear();
+	host.stale = true;
+	{
+		const MenuStage stage;
+		HidePocketPopup();
+	}
+	BindPocketPopupHost(nullptr);
+}
+
 // The one item somebody means, or all the player sees.
 CoopSession::CoopItemScopeOrder Scope(const Host& host, const CoopItemPlace& place, std::uint16_t item, CoopItemScope scope, std::uint8_t count = 1)
 {
@@ -590,6 +637,7 @@ void ClosePool(Host& host)
 	host.sector = {};
 	host.later = nullptr;
 	host.gear.close();
+	CloseMenu(host);
 	if (!host.pool) return;
 	if (host.hand.any() && host.hand.place.kind == CoopItemPlaceKind::Sector) DropHand(host);
 	if (CoopClientItemBoxOpen() && host.boxed.kind == CoopItemPlaceKind::Sector) CloseCoopClientItemBox();
@@ -647,6 +695,7 @@ bool OpenPool(Host& host, const CoopPoolSector& sector)
 void CloseMerc(Host& host)
 {
 	if (!host.merc) return;
+	CloseMenu(host);
 	if (CoopClientItemBoxOpen()) CloseCoopClientItemBox();
 	if (host.hand.any() && host.hand.place.kind == CoopItemPlaceKind::Slot && !host.wide) DropHand(host);
 	host.merc = false;
@@ -838,6 +887,7 @@ void FollowMerc(Host& host)
 	{
 		host.whose = host.view.merc;
 		host.stale = true;
+		CloseMenu(host);
 		fResetMapCoords = TRUE;
 		if (host.hand.any() && !CoopClientMapInventoryMayPass(host.whose)) DropHand(host);
 	}
@@ -965,7 +1015,7 @@ void FeedBox(Host& host)
 	}
 	FollowCoopClientItemBox(Accessible(host.view.merc) && !host.view.covered ? host.view.merc : TacticalEntityId{}, held);
 	if (!CoopClientItemBoxOpen()) host.boxMouse = false;
-	else if (!host.view.mouseElsewhere && host.asks == Asks::Nothing && !CoopClientItemBoxAsks())
+	else if (!host.menu && !host.view.mouseElsewhere && host.asks == Asks::Nothing && !CoopClientItemBoxAsks())
 		RunBoxMouse(MOUSE_POS, host.view.mouseX, host.view.mouseY);
 	ServeBox(host);
 	if (CoopClientItemBoxChanged()) host.stale = true;
@@ -1003,6 +1053,81 @@ void OpenBox(Host& host, const CoopItemPlace& place, bool box)
 		ItemSlotLimit(&merc->inventory()[place.slot], place.slot, merc) > 0);
 	(void)(stack ? OpenCoopClientItemStack(thing) : OpenCoopClientItemBox(thing));
 	host.stale = true;
+}
+
+void FillList(Host& host);
+bool SendMove(Host& host, const CoopSession::CoopItemMoveOrder& order, bool hand);
+
+// What the player chose in stock's menu goes to the server, which does it as stock would.
+void ChoosePile(const OBJECTTYPE* chosen, UINT16 pocket)
+{
+	Host& host = Inventory();
+	const auto pile = std::find_if(host.menuPiles.begin(), host.menuPiles.end(), [&](const Host::MenuPile& one) { return one.object == chosen; });
+	if (pile == host.menuPiles.end() || pocket >= NUM_INV_SLOTS) return;
+	CoopSession::CoopItemMoveOrder order;
+	order.sector = host.sector;
+	order.merc = host.view.merc;
+	order.from = CoopItemPlace::InSector(pile->handle);
+	order.item = pile->item;
+	order.to = CoopItemPlace::InSlot(host.view.merc, static_cast<std::uint8_t>(pocket));
+	order.best = true;
+	(void)SendMove(host, order, false);
+}
+void ChooseMagazines(const OBJECTTYPE* box, UINT16 magazine, UINT16 pocket)
+{
+	Host& host = Inventory();
+	for (std::size_t at = 0; at < pInventoryPoolList.size() && pocket < NUM_INV_SLOTS; ++at)
+		if (&pInventoryPoolList[at].object == box)
+			(void)Send(host, Orders::Magazines, CoopSession::WriteCoopMagazinesOrder({host.sector, host.view.merc, host.places.at(at), box->usItem,
+				magazine, static_cast<std::uint8_t>(pocket)}));
+}
+constexpr PocketPopupHost MenuHost{&ChoosePile, &ChooseMagazines};
+
+// Stock's own code finds what goes in there, in the list as it is shown.
+void OpenMenu(Host& host, TacticalActor& merc, std::uint8_t slot, bool all)
+{
+	CloseMenu(host);
+	if (host.listStale) FillList(host);
+	host.stale = true;
+	for (std::size_t at = 0; at < pInventoryPoolList.size(); ++at)
+		if (const OBJECTTYPE& object = pInventoryPoolList[at].object; object.exists()) host.menuPiles.push_back({&object, host.places.at(at), object.usItem});
+	const MenuStage stage;
+	BindPocketPopupHost(&MenuHost);
+	guiCurrentItemDescriptionScreen = MAP_SCREEN;
+	if (all) PocketPopupFull(&merc, slot);
+	else PocketPopupDefault(&merc, slot);
+	host.menu = PocketPopupShown() != FALSE;
+	if (host.menu) return;
+	host.menuPiles.clear();
+	BindPocketPopupHost(nullptr);
+}
+
+void RunMenuMouse(Host& host, std::uint16_t event, std::int32_t x, std::int32_t y)
+{
+	// The magazines come out of the list as it is now.
+	if (host.listStale)
+	{
+		FillList(host);
+		host.stale = true;
+	}
+	{
+		const QuietCursors quiet;
+		const MenuStage stage;
+		MouseSystemHook(event, static_cast<UINT16>(x), static_cast<UINT16>(y), _LeftButtonDown, _RightButtonDown);
+	}
+	if (PocketPopupShown()) return;
+	host.menu = false;
+	host.menuPiles.clear();
+	host.stale = true;
+	BindPocketPopupHost(nullptr);
+}
+
+// It stays as long as the merc could take something, and lies over everything else.
+void FollowMenu(Host& host)
+{
+	if (!host.menu) return;
+	if (!host.known || host.head.battle || !Here(host, Soldier(host))) CloseMenu(host);
+	else if (!host.view.mouseElsewhere) RunMenuMouse(host, MOUSE_POS, host.view.mouseX, host.view.mouseY);
 }
 
 CoopClientMapKeys KeysNow(const InputAtom& event)
@@ -1080,7 +1205,7 @@ void PoolClick(Host& host, int slot, bool right, const CoopClientMapKeys& keys)
 	const std::uint16_t item = pile ? pile->told.item.item : std::uint16_t{0};
 	switch (deed.act)
 	{
-		case Act::None: case Act::Fit: break;
+		case Act::None: case Act::Fit: case Act::Menu: break;
 		case Act::Tell: Tell(host, deed.words); break;
 		case Act::EndZoom: CancelInventoryZoomInput(TRUE); host.stale = true; break;
 		case Act::Zoom: host.zoomAt = slot; break;
@@ -1149,6 +1274,9 @@ void SlotClick(Host& host, std::uint8_t slot, bool right, const CoopClientMapKey
 	click.mine = CoopClientMapMine(who);
 	click.robotWeapon = AM_A_ROBOT(merc) && slot == HANDPOS;
 	click.battle = host.known && host.head.battle && Here(host, merc);
+	// createPopupForPocket.
+	click.menu = !record && host.pool && host.known && !host.head.battle && Here(host, merc) && !IsVehicle(merc) && !AM_A_ROBOT(merc) &&
+		gGameSettings.fOptions[TOPTION_ENABLE_INVENTORY_POPUPS] != FALSE && CanPlayerUseSectorInventory(merc);
 	if (host.hand.any() && click.there != 0)
 	{
 		click.attaches = ValidAttachment(host.hand.item, &object) != FALSE;
@@ -1162,6 +1290,7 @@ void SlotClick(Host& host, std::uint8_t slot, bool right, const CoopClientMapKey
 		case Act::Lift: Lift(host, here, deed.count); break;
 		case Act::PutBack: DropHand(host); break;
 		case Act::Box: OpenBox(host, here, keys.ctrl); break;
+		case Act::Menu: OpenMenu(host, *merc, slot, keys.ctrl); break;
 		case Act::Unload:
 			(void)Send(host, Orders::Unload, CoopSession::WriteCoopItemUseOrder({host.sector, who, here, record->item, 0}), true, who);
 			break;
@@ -1342,6 +1471,12 @@ bool HandleMouse(Host& host, const InputAtom& event)
 {
 	const std::uint16_t kind = event.usEvent;
 	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
+	if (host.menu)
+	{
+		// Stock's menu has the whole screen: a click beside it closes it.
+		if (kind == LEFT_BUTTON_DOWN || kind == LEFT_BUTTON_UP || kind == RIGHT_BUTTON_DOWN || kind == RIGHT_BUTTON_UP) RunMenuMouse(host, kind, x, y);
+		return kind != KEY_UP;
+	}
 	if (kind == MOUSE_WHEEL_UP || kind == MOUSE_WHEEL_DOWN)
 	{
 		if (!host.pool || !In(PoolRect(), x, y)) return false;
@@ -1409,6 +1544,11 @@ bool HandleKey(Host& host, const InputAtom& event)
 	using All = CoopSession::CoopAllItems;
 	using Key = CoopSession::CoopHandsKey;
 	const bool open = CoopClientItemBoxOpen();
+	if (host.menu)
+	{
+		CloseMenu(host);
+		if (key == ESC) return true;
+	}
 	switch (key)
 	{
 		case ESC:
@@ -1839,7 +1979,7 @@ void Draw(Host& host)
 	// The frames of another screen lay between.
 	if (host.frame + 1 != guiGameCycleCounter) host.stale = true;
 	host.frame = guiGameCycleCounter;
-	const bool away = host.view.mouseElsewhere || host.asks != Asks::Nothing || CoopClientItemBoxAsks() || host.gear.asks() ||
+	const bool away = host.view.mouseElsewhere || host.menu || host.asks != Asks::Nothing || CoopClientItemBoxAsks() || host.gear.asks() ||
 		host.gear.covers(host.view.mouseX, host.view.mouseY) ||
 		(CoopClientItemBoxOpen() && CoopClientItemBoxTakes(host.view.mouseX, host.view.mouseY));
 	const Spot over = away ? Spot{} : SpotAt(host, host.view.mouseX, host.view.mouseY);
@@ -1856,8 +1996,13 @@ void Draw(Host& host)
 	DrawTrashGlow(host, over);
 	DrawOnRadar(host);
 	DrawBox();
+	if (host.menu)
+	{
+		MarkAllBoxesAsAltered();
+		DisplayBoxes(FRAME_BUFFER);
+	}
 	host.gear.renderList(host.view.mouseX, host.view.mouseY, host.words.gearMore, host.words.gearCancel);
-	if (!away || CoopClientItemBoxOpen()) DrawTip(host, over);
+	if (!away || (CoopClientItemBoxOpen() && !host.menu)) DrawTip(host, over);
 	Zoom(host);
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
 	// As the Screen has it.
@@ -1926,6 +2071,7 @@ void FollowCoopClientMapInventory(const CoopClientMapInventoryView& view) noexce
 		if (!host.view.shown) return;
 		FollowMerc(host);
 		FollowHand(host);
+		FollowMenu(host);
 		FeedBox(host);
 	});
 }
@@ -1980,7 +2126,7 @@ bool HandleCoopClientMapInventoryInput(const InputAtom& event) noexcept
 			taken = true;
 			return;
 		}
-		if (HandleCoopClientItemBoxInput(event))
+		if (!host.menu && HandleCoopClientItemBoxInput(event))
 		{
 			ServeBox(host);
 			taken = true;
@@ -2024,7 +2170,7 @@ bool CoopClientMapInventoryAsks() noexcept
 bool CoopClientMapInventoryCovers(std::int32_t x, std::int32_t y) noexcept
 {
 	const Host& host = Inventory();
-	return (host.pool && In(PoolRect(), x, y)) || (host.merc && In(MercRect(), x, y)) || host.gear.covers(x, y) ||
+	return host.menu || (host.pool && In(PoolRect(), x, y)) || (host.merc && In(MercRect(), x, y)) || host.gear.covers(x, y) ||
 		(host.view.shown && CoopClientItemBoxOpen() && CoopClientItemBoxTakes(x, y));
 }
 
@@ -2107,6 +2253,7 @@ CoopClientMapInventoryControls CaptureCoopClientMapInventoryControls() noexcept
 	controls.asks = host.asks != Asks::Nothing;
 	controls.gearAsks = host.gear.asks();
 	controls.gearListed = host.gear.listed();
+	controls.menu = host.menu;
 	controls.where = host.sector;
 	controls.held = host.hand.item;
 	controls.heldCount = host.hand.count;

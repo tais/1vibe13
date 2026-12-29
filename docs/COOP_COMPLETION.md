@@ -15514,6 +15514,17 @@ carried out to the end or changes nothing, neither in the sector nor on a merc: 
 (`Bench`, `Pockets`). What hangs on a player's cursor is still where it was until it is put somewhere, so nothing is
 lost when a line breaks or somebody else is faster.
 
+**A loaded sector** keeps its things: what an order does not touch stays the same item for everybody in the world, also for
+a merc who is on the way to it. What the enemy dropped in a fight can be taken as soon as stock's own search has found the way
+there, when somebody opens the inventory or while it is open. What is put down lies where the merc stands, or on
+firm ground near them, never in deep water.
+
+**The menu over an empty pocket** is stock's own (its option "Enable Inventory Popups"): with the sector's inventory open a click on an
+empty pocket lists what goes in there, with Ctrl everything, and magazines out of the crates for the merc's guns. A choice
+is one order (`best` of a move, or Magazines): the server takes the least worn of the pile, as many as the pocket holds, or
+fills magazines, and leaves the other rounds in the crate, where stock drops some on the ground. A fault of stock's is gone in
+single player too: the search for the crate could take a gun for one and overwrite its rounds.
+
 **On the client** (`Ja2/CoopClientMapInventory.cpp`, its rules in `CoopClientMapInventoryPlan.h`) stock's own functions draw, on copies.
 Pages, zoom, filters and the light on the radar picture are this player's alone. The item box, the stack popup and the key
 ring are those of the sector ("Stock's item box, stack popup, money box and key ring"). As in stock no time passes for a

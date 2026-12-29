@@ -159,6 +159,41 @@ void Orders()
 	wrong = move;
 	wrong.item = 0;
 	CHECK(!taken(wrong), "no order without an item");
+	CoopItemMoveOrder best = move;
+	best.count = 0;
+	best.onto = 0;
+	best.merge = false;
+	best.best = true;
+	CHECK(taken(best) && read.best && OnlyWhole<CoopItemMoveOrder>(WriteCoopItemMoveOrder(best).bytes(), ReadCoopItemMoveOrder), "the best of a pile");
+	wrong = best;
+	wrong.onto = 12;
+	CHECK(!taken(wrong), "only into an empty pocket");
+	wrong = best;
+	wrong.count = 1;
+	CHECK(!taken(wrong), "as many as go in, not so many");
+	wrong = best;
+	wrong.to = CoopItemPlace::InSector();
+	CHECK(!taken(wrong), "not into the sector");
+	wrong = best;
+	wrong.from = CoopItemPlace::InSlot(fox, 3);
+	CHECK(!taken(wrong), "nor out of a pocket");
+
+	CoopMagazinesOrder magazines, magazinesRead;
+	magazines.sector = {9, 1, 0};
+	magazines.merc = fox;
+	magazines.handle = 70000;
+	magazines.box = 300;
+	magazines.magazine = 71;
+	magazines.slot = 54;
+	const auto filled = [&] { return ReadCoopMagazinesOrder(WriteCoopMagazinesOrder(magazines).bytes(), magazinesRead); };
+	CHECK(filled() && magazinesRead.sector == magazines.sector && magazinesRead.merc == fox && magazinesRead.handle == 70000 &&
+		magazinesRead.box == 300 && magazinesRead.magazine == 71 && magazinesRead.slot == 54 &&
+		OnlyWhole<CoopMagazinesOrder>(WriteCoopMagazinesOrder(magazines).bytes(), ReadCoopMagazinesOrder), "magazines out of a box");
+	magazines.handle = 0;
+	CHECK(!filled(), "out of none");
+	magazines.handle = 1;
+	magazines.sector = {};
+	CHECK(!filled(), "a box lies in a sector");
 
 	CoopItemScopeOrder scope, scopeRead;
 	scope.sector = {9, 1, 0};
@@ -410,6 +445,20 @@ void SlotClicks()
 	click = plain;
 	click.robotWeapon = true;
 	CHECK(says() == Say::RobotWeaponStays, "the robot keeps its gun");
+	click.right = true;
+	CHECK(says() == Say::RobotAttachments, "and nothing is fixed on it, in stock's other words");
+	click = plain;
+	click.there = 0;
+	CHECK(act() == Act::None, "an empty pocket");
+	click.menu = true;
+	CHECK(act() == Act::Menu, "has stock's menu while the sector is open");
+	click.right = true;
+	CHECK(act() == Act::None, "for the left button");
+	click.right = false;
+	click.mine = false;
+	CHECK(says() == Say::NotThatMerc, "and for one's own mercs");
+	click.held = 1;
+	CHECK(act() == Act::Place, "with an item on the cursor it goes in there");
 	click = plain;
 	click.right = click.gunLoaded = click.keys.shift = true;
 	CHECK(act() == Act::Unload, "Shift and the right button empty a gun");

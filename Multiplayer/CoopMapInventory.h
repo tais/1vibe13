@@ -40,6 +40,7 @@ inline constexpr std::uint16_t Apply = CoopBookOrderKind(CoopBookChapter::MapInv
 inline constexpr std::uint16_t Box = CoopBookOrderKind(CoopBookChapter::MapInventory, 11);
 inline constexpr std::uint16_t Money = CoopBookOrderKind(CoopBookChapter::MapInventory, 12);
 inline constexpr std::uint16_t Gear = CoopBookOrderKind(CoopBookChapter::MapInventory, 13);
+inline constexpr std::uint16_t Magazines = CoopBookOrderKind(CoopBookChapter::MapInventory, 14);
 }
 
 inline constexpr std::uint8_t CoopPoolHeadPage = 0;
@@ -322,6 +323,21 @@ struct CoopItemMoveOrder
 	// Stock's Ctrl: fill up what lies there, or fix it on it. Into the sector without a
 	// handle: onto the first pile of the same kind.
 	bool merge = false;
+	// Stock's menu over an empty pocket: the least worn of the pile, and as many as it puts
+	// into such a pocket.
+	bool best = false;
+};
+
+// The same menu: magazines for a gun the merc has into the empty pocket, out of a box of
+// rounds in the sector.
+struct CoopMagazinesOrder
+{
+	CoopPoolSector sector;
+	TacticalEntityId merc;
+	std::uint32_t handle = 0;    // the box
+	std::uint16_t box = 0;       // what the player saw there
+	std::uint16_t magazine = 0;
+	std::uint8_t slot = 0;
 };
 
 // Trash, sell or make into resources.
@@ -465,6 +481,7 @@ inline CoopBookWriter WriteCoopItemMoveOrder(const CoopItemMoveOrder& order)
 	WriteCoopItemPlace(to, order.to);
 	to.u16(order.onto);
 	to.flag(order.merge);
+	to.flag(order.best);
 	return to;
 }
 inline bool ReadCoopItemMoveOrder(const std::vector<std::uint8_t>& bytes, CoopItemMoveOrder& output)
@@ -479,12 +496,42 @@ inline bool ReadCoopItemMoveOrder(const std::vector<std::uint8_t>& bytes, CoopIt
 	if (!ReadCoopItemPlace(from, order.to)) return false;
 	order.onto = from.u16();
 	order.merge = from.flag();
+	order.best = from.flag();
 	if (!from.done() || !order.item || !order.merc.valid() || order.from.kind == CoopItemPlaceKind::Merc ||
 		(order.from.kind == CoopItemPlaceKind::Sector && !order.from.handle) || order.from == order.to ||
 		(order.sector != CoopPoolSector{} && !ValidCoopPoolSector(order.sector)) ||
 		// Filling up needs something to fill.
 		(order.merge && (order.to.kind == CoopItemPlaceKind::Merc ||
-			(!order.onto && (order.to.kind != CoopItemPlaceKind::Sector || order.to.handle))))) return false;
+			(!order.onto && (order.to.kind != CoopItemPlaceKind::Sector || order.to.handle)))) ||
+		// The menu is there only for an empty pocket, and has its own number.
+		(order.best && (order.from.kind != CoopItemPlaceKind::Sector || order.from.object || order.to.kind != CoopItemPlaceKind::Slot ||
+			order.count || order.onto || order.merge))) return false;
+	output = order;
+	return true;
+}
+
+inline CoopBookWriter WriteCoopMagazinesOrder(const CoopMagazinesOrder& order)
+{
+	CoopBookWriter to;
+	WriteCoopPoolSector(to, order.sector);
+	WriteCoopInventoryMerc(to, order.merc);
+	to.u32(order.handle);
+	to.u16(order.box);
+	to.u16(order.magazine);
+	to.u8(order.slot);
+	return to;
+}
+inline bool ReadCoopMagazinesOrder(const std::vector<std::uint8_t>& bytes, CoopMagazinesOrder& output)
+{
+	CoopBookReader from(bytes);
+	CoopMagazinesOrder order;
+	order.sector = ReadCoopPoolSector(from);
+	order.merc = ReadCoopInventoryMerc(from);
+	order.handle = from.u32();
+	order.box = from.u16();
+	order.magazine = from.u16();
+	order.slot = from.u8();
+	if (!from.done() || !ValidCoopPoolSector(order.sector) || !order.merc.valid() || !order.handle || !order.box || !order.magazine) return false;
 	output = order;
 	return true;
 }

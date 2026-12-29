@@ -138,6 +138,7 @@ enum class CoopClientMapAct : std::uint8_t
 	MarkMilitia, MarkMovers,
 	Unload,
 	Box,          // stock's description box
+	Menu,         // stock's menu over an empty pocket: what of the sector goes in there
 	Fit           // the box of what the cursor's item can be fixed on, or stock's question
 };
 
@@ -258,6 +259,7 @@ struct CoopClientSlotClick
 	bool attaches = false;     // the cursor's item is an attachment for what is there
 	bool merges = false;       // ... or stock asks whether the two shall become one
 	bool battle = false;
+	bool menu = false;         // the merc could take something out of the open sector
 };
 
 constexpr CoopClientMapDeed PlanCoopClientSlotClick(const CoopClientSlotClick& click) noexcept
@@ -270,14 +272,15 @@ constexpr CoopClientMapDeed PlanCoopClientSlotClick(const CoopClientSlotClick& c
 	if (click.right)
 	{
 		if (!item) return {};
-		if (click.robotWeapon) return Say(Words::RobotWeaponStays);
+		if (click.robotWeapon) return Say(Words::RobotAttachments);
 		if (!click.mine) return Say(Words::NotThatMerc);
 		return Do(!holds && keys.shift && click.gunLoaded ? Act::Unload : Act::Box);
 	}
 	if (!holds)
 	{
-		if (!item) return {};
+		if (!item && !click.menu) return {};
 		if (!click.mine) return Say(Words::NotThatMerc);
+		if (!item) return Do(Act::Menu);
 		if (click.robotWeapon) return Say(Words::RobotWeaponStays);
 		if (keys.ctrl) return click.battle ? Say(Words::BattleDrop) : Do(Act::Across, keys.shift ? std::uint8_t{0} : std::uint8_t{1});
 		return Do(Act::Lift, keys.shift ? std::uint8_t{0} : std::uint8_t{1});

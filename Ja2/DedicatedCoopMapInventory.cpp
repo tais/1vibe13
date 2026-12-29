@@ -78,6 +78,7 @@ extern STR16 szSMilitiaResourceText[];
 extern UINT32 guiMapInventoryFilter;
 extern WorldItems gAllWorldItems;
 BOOLEAN CanPlayerUseSectorInventory(TacticalActor* merc);
+INT16 pocketTypeInSlot(TacticalActor* merc, INT16 slot);
 INT32 SellItem(OBJECTTYPE& object, BOOLEAN all, BOOLEAN useModifier = TRUE);
 BOOLEAN HandleNailsVestFetish(TacticalActor* merc, UINT32 slot, UINT16 replacement);
 BOOLEAN ChangeZipperStatus(TacticalActor* merc, BOOLEAN closed);
@@ -967,6 +968,29 @@ bool Foremost(OBJECTTYPE& stack, std::uint8_t which)
 	stack.objectStack.splice(stack.objectStack.begin(), stack.objectStack, std::next(stack.objectStack.begin(), which));
 	return true;
 }
+// How many of an item stock's menu over an empty pocket puts into it
+// (popupCallbackPlaceLeastDamagedFromStack). It knows nothing of pockets that are sewn onto
+// a vest; one goes in there if any.
+unsigned MenuPutsIn(TacticalActor& merc, std::size_t slot, UINT16 item)
+{
+	const INT16 pocket = pocketTypeInSlot(&merc, static_cast<INT16>(slot));
+	if (pocket < 0 || static_cast<std::size_t>(pocket) >= LBEPocketType.size()) return 1;
+	const std::vector<UINT8>& sizes = LBEPocketType[static_cast<std::size_t>(pocket)].ItemCapacityPerSize;
+	const auto size = static_cast<std::size_t>(Item[item].ItemSize);
+	return size < sizes.size() ? (std::max)(1u, static_cast<unsigned>(sizes[size])) : 1;
+}
+// The least worn come first, so many of them.
+void BestFirst(OBJECTTYPE& stack, unsigned count)
+{
+	auto place = stack.objectStack.begin();
+	for (; count && place != stack.objectStack.end(); --count)
+	{
+		const auto best = std::max_element(place, stack.objectStack.end(),
+			[](const StackedObjectData& a, const StackedObjectData& b) { return a.data.objectStatus < b.data.objectStatus; });
+		if (best == place) ++place;
+		else stack.objectStack.splice(place, stack.objectStack, best);
+	}
+}
 void TakeFromPile(Bench& bench, std::size_t at, std::uint8_t which, unsigned count, OBJECTTYPE& held)
 {
 	OBJECTTYPE& pile = bench.list()[at].object;
@@ -1242,7 +1266,13 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 			if (at == Bench::Nowhere) return answer;
 			origin.pile = at;
 			origin.handle = wanted.from.handle;
-			TakeFromPile(bench, at, wanted.from.object, wanted.count, held);
+			unsigned count = wanted.count;
+			if (wanted.best)
+			{
+				count = MenuPutsIn(*taker, wanted.to.slot, wanted.item);
+				BestFirst(bench.list()[at].object, count);
+			}
+			TakeFromPile(bench, at, wanted.from.object, count, held);
 			if (!held.exists()) return No();
 			owner = bench.list()[at].soldierID;
 			if (!bench.list()[at].object.exists()) bench.empty(at);
@@ -1890,6 +1920,91 @@ CoopBookAnswer EquipDedicatedCoopMapMerc(const CoopBookView& view, const CoopBoo
 		std::wstring said;
 		for (const std::wstring& note : notes) said += (said.empty() ? L"" : L" ") + note;
 		return MakeCoopBookAnswer(CoopBookOutcome::Applied, said.empty() ? nullptr : said.c_str(), sound);
+	});
+}
+
+namespace
+{
+bool IsBoxOfRounds(UINT16 item) noexcept
+{
+	return Item[item].usItemClass == IC_AMMO && Magazine[Item[item].ubClassIndex].ubMagType >= AMMO_BOX;
+}
+// Stock offers the magazines for the guns the merc has (addAmmoToPocketPopup).
+bool ForAGunOf(TacticalActor& merc, UINT16 magazine)
+{
+	const MAGTYPE& kind = Magazine[Item[magazine].ubClassIndex];
+	for (std::size_t slot = 0; slot < merc.inventory().size(); ++slot)
+	{
+		OBJECTTYPE& gun = merc.inventory()[slot];
+		if (gun.exists() && ((Item[gun.usItem].usItemClass & IC_GUN) || Item[gun.usItem].usItemClass == IC_LAUNCHER) &&
+			Weapon[gun.usItem].ubCalibre == kind.ubCalibre && GetMagSize(&gun) == kind.ubMagSize) return true;
+	}
+	return false;
+}
+}
+
+// popupCallbackAmmo, but the rounds that find no room stay in the box, and never lie about.
+CoopBookAnswer FillDedicatedCoopMagazines(const CoopBookView& view, const CoopBookOrder& order)
+{
+	return Guarded("magazines", [&]() -> CoopBookAnswer {
+		CoopMagazinesOrder wanted;
+		if (!ReadCoopMagazinesOrder(order.bytes, wanted) || wanted.magazine >= MAXITEMS || wanted.box >= MAXITEMS ||
+			Item[wanted.magazine].usItemClass != IC_AMMO || IsBoxOfRounds(wanted.magazine) || !IsBoxOfRounds(wanted.box))
+			return Say(CoopBookOutcome::Invalid);
+		const MAGTYPE& kind = Magazine[Item[wanted.magazine].ubClassIndex];
+		const MAGTYPE& rounds = Magazine[Item[wanted.box].ubClassIndex];
+		if (!kind.ubMagSize || kind.ubAmmoType != rounds.ubAmmoType || kind.ubCalibre != rounds.ubCalibre) return Say(CoopBookOutcome::Invalid);
+		if (!MayWork(view)) return Say(CoopBookOutcome::NotNow);
+		if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);
+		CoopBookAnswer answer;
+		TacticalActor* merc = nullptr;
+		if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;
+		// The menu is only for people.
+		if (!Accessible(*merc) || (merc->status().flags() & SOLDIER_VEHICLE) || AM_A_ROBOT(merc))
+			return No(pMapInventoryErrorString[Words::PoolNotThatMerc]);
+		if (wanted.slot >= merc->inventory().size()) return Say(CoopBookOutcome::Invalid);
+		if (merc->inventory()[wanted.slot].exists() || !ForAGunOf(*merc, wanted.magazine)) return Say(CoopBookOutcome::Stale);
+
+		const DedicatedCoopBoxCapture box;
+		Pockets pockets;
+		Bench bench(wanted.sector, merc);
+		pockets.remember(*merc);
+		const std::size_t at = PileOf(bench, wanted.handle, wanted.box, true, answer);
+		if (at == Bench::Nowhere) return answer;
+		OBJECTTYPE& from = bench.list()[at].object;
+		unsigned left = from[0]->data.ubShotsLeft;
+		OBJECTTYPE made;
+		for (unsigned count = MenuPutsIn(*merc, wanted.slot, wanted.magazine); count && left; --count)
+		{
+			OBJECTTYPE magazine;
+			const unsigned filled = (std::min)(left, static_cast<unsigned>(kind.ubMagSize));
+			if (!CreateAmmo(wanted.magazine, &magazine, static_cast<UINT16>(filled))) break;
+			if (!made.exists()) made = magazine;
+			else
+			{
+				(void)made.AddObjectsToStack(magazine, ALL_OBJECTS, nullptr, NUM_INV_SLOTS, MAX_OBJECTS_PER_SLOT);
+				if (magazine.exists()) break;
+			}
+			left -= filled;
+		}
+		if (!made.exists() || !PutInSlot(*merc, wanted.slot, made)) return Told(box, NoRoom(wanted.magazine, *merc));
+		for (UINT8 i = 0; made.exists() && i < made.ubNumberOfObjects; ++i) left += made[i]->data.ubShotsLeft;
+		from[0]->data.ubShotsLeft = static_cast<UINT16>(left);
+		bool emptied = false;
+		if (!left)
+		{
+			from.RemoveObjectsFromStack(1);
+			if (!from.exists())
+			{
+				bench.empty(at);
+				emptied = true;
+			}
+		}
+		if (bench.overflowed()) return NoRoom(wanted.magazine, *merc);
+		bench.keep();
+		pockets.keep();
+		if (emptied) RememberTaker(wanted.handle, *merc);
+		return Done();
 	});
 }
 

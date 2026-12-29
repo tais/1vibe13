@@ -11589,7 +11589,10 @@ require_ordered_fragments(coop_map_inventory_server_code
   "if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);"
   "if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;"
   "const UINT32 sound = EquipFromTemplate(merc, std::move(gear), &notes);"
-  "bench.renew(before);")
+  "bench.renew(before);"
+  "CoopBookAnswer FillDedicatedCoopMagazines("
+  "if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;"
+  "from[0]->data.ubShotsLeft = static_cast<UINT16>(left);")
 if(coop_map_inventory_server_code MATCHES "DoMessageBox|DoMapMessageBox|DoScreenIndependantMessageBox")
   message(FATAL_ERROR "The server's sector inventory must not open one of stock's boxes")
 endif()
@@ -11616,6 +11619,20 @@ require_ordered_fragments(sector_inventory_host_source
   "Stock's own way of putting things down must stay as it is when nobody hosts it"
   "inline SectorInventoryHost gSectorInventoryHost = nullptr;"
   "return gSectorInventoryHost && gSectorInventoryHost(object);")
+# Stock's menu over an empty pocket: on the client a choice is an order and moves nothing.
+file(READ "${SOURCE_ROOT}/Tactical/PocketPopupHost.h" pocket_popup_host_source)
+file(READ "${SOURCE_ROOT}/Tactical/Interface Items.cpp" pocket_popup_source)
+string(REPLACE "\r\n" "\n" pocket_popup_source "${pocket_popup_source}")
+require_ordered_fragments(pocket_popup_host_source
+  "Stock's menu over an empty pocket must stay as it is when nobody hosts it"
+  "inline const PocketPopupHost* gpPocketPopupHost = nullptr;")
+require_ordered_fragments(pocket_popup_source
+  "A choice in stock's menu over an empty pocket must go to its host before anything moves"
+  "void popupCallbackAmmo("
+  "gpPocketPopupHost->magazines("
+  "void popupCallbackPlaceLeastDamagedFromStack("
+  "if ( gpPocketPopupHost ) {"
+  "if ( CanItemFitInPosition(pSoldier, pObj, pocket, false)")
 # The colours of the chance to hit go to a player: they must not point at somebody unseen.
 file(READ "${SOURCE_ROOT}/Tactical/DisplayCover.cpp" coop_shot_display_source)
 string(REPLACE "\r\n" "\n" coop_shot_display_source "${coop_shot_display_source}")

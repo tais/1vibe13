@@ -114,7 +114,7 @@ void SetCoopClientMapInventoryBook(const CoopClientMapInventoryBook& book) noexc
 struct CoopClientMapInventoryControls
 {
 	struct Place { std::int32_t left = 0, top = 0, right = 0, bottom = 0; };
-	bool sector = false, known = false, merc = false, zoomed = false, asks = false, gearAsks = false, gearListed = false;
+	bool sector = false, known = false, merc = false, zoomed = false, asks = false, gearAsks = false, gearListed = false, menu = false;
 	CoopSession::CoopPoolSector where{};
 	std::uint16_t held = 0;
 	std::uint8_t heldCount = 0;

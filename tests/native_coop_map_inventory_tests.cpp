@@ -26,6 +26,7 @@
 #include "MemMan.h"
 #include "Overhead.h"
 #include "PATHAI.H"
+#include "Points.h"
 #include "SectorInventoryHost.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
@@ -486,6 +487,92 @@ void TestStack(Player& one, TacticalActor& fox)
 	CHECK(Move(one, id, back, FIRSTAIDKIT, CoopItemPlace::InSector(), 0, 1).outcome == Outcome::Stale && Everything() == all, "but not one that is not there");
 }
 
+// Stock's menu over an empty pocket: the best of a pile, and magazines out of a box.
+void TestMenu(Player& one, Player& two, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	Strip(fox);
+	LoadBearingEquipment.assign(1, LBETYPE());
+	LoadBearingEquipment[0].lbePocketIndex.assign(12, 1);
+	LBEPocketType.assign(2, POCKETTYPE());
+	LBEPocketType[1].ItemCapacityPerSize.assign(2, 2);
+	const INT32 grid = IsJa2TacticalWorldLoaded() ? fox.position().gridNo() : 1000;
+	WORLDITEM kits = Lying(FIRSTAIDKIT, 4, 10, grid);
+	kits.object[1]->data.objectStatus = 90;
+	kits.object[2]->data.objectStatus = 50;
+	kits.object[3]->data.objectStatus = 70;
+	WORLDITEM knives = Lying(COMBAT_KNIFE, 2, 40, grid);
+	knives.object[1]->data.objectStatus = 60;
+	WORLDITEM away = Lying(SILENCER, 1, 80, grid);
+	away.usFlags = 0;
+	Fill({kits, knives, away, Lying(Crate, 1, 20, grid), Lying(SW38, 1, 77, grid)});
+	Open(one, Drassen);
+	Open(two, Drassen);
+	const Totals all = Everything();
+	const auto best = [&](Player& player, UINT16 item, UINT8 slot) {
+		CoopItemMoveOrder order;
+		order.sector = Drassen;
+		order.merc = id;
+		order.from = CoopItemPlace::InSector(player.handle(item));
+		order.item = item;
+		order.to = CoopItemPlace::InSlot(id, slot);
+		order.best = true;
+		return MoveDedicatedCoopMapItem(player.view, Wire(CoopMapInventoryOrder::Move, WriteCoopItemMoveOrder(order))).outcome;
+	};
+	CHECK(best(two, FIRSTAIDKIT, SMALLPOCK1POS) == Outcome::Refused && Everything() == all, "not for the other player's merc");
+	CHECK(best(one, SILENCER, SMALLPOCK1POS) == Outcome::Refused && !fox.inventory()[SMALLPOCK1POS].exists() && Everything() == all, "nor what nobody can reach");
+	CHECK(best(one, FIRSTAIDKIT, SMALLPOCK1POS) == Outcome::Applied && fox.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 2 &&
+		fox.inventory()[SMALLPOCK1POS][0]->data.objectStatus >= 70 && fox.inventory()[SMALLPOCK1POS][1]->data.objectStatus >= 70 &&
+		Everything() == all, "the two best, for so many go in there");
+	const CoopPoolItem* const rest = one.find(FIRSTAIDKIT);
+	CHECK(rest && rest->item.count() == 2 && rest->item.units[0].status == 10 && rest->item.units[1].status == 50, "and the others stay");
+	CHECK(best(one, COMBAT_KNIFE, SMALLPOCK1POS) == Outcome::Stale && Everything() == all, "nothing goes onto something else");
+	CHECK(best(one, COMBAT_KNIFE, HANDPOS) == Outcome::Applied && fox.inventory()[HANDPOS].ubNumberOfObjects == 1 &&
+		fox.inventory()[HANDPOS][0]->data.objectStatus == 60 && one.number(COMBAT_KNIFE) == 1 && Everything() == all, "one, and the better, into a hand");
+
+	CoopMagazinesOrder order;
+	order.sector = Drassen;
+	order.merc = id;
+	order.handle = one.handle(Crate);
+	order.box = Crate;
+	order.magazine = CLIP38_6;
+	order.slot = SMALLPOCK2POS;
+	const auto fill = [&](Player& player) {
+		return FillDedicatedCoopMagazines(player.view, Wire(CoopMapInventoryOrder::Magazines, WriteCoopMagazinesOrder(order)));
+	};
+	CHECK(fill(one).outcome == Outcome::Stale && Everything() == all, "no magazines for a gun nobody has");
+	CHECK(best(one, SW38, SECONDHANDPOS) == Outcome::Applied, "the gun");
+	CHECK(fill(two).outcome == Outcome::Refused, "not for the other player's merc");
+	order.magazine = Crate;
+	CHECK(fill(one).outcome == Outcome::Invalid, "a crate is no magazine");
+	order.magazine = CLIP38_6;
+	order.box = CLIP38_6;
+	CHECK(fill(one).outcome == Outcome::Invalid && Everything() == all, "nor a magazine a crate");
+	order.box = Crate;
+	const auto rounds = [&] {
+		long left = 0;
+		const Totals now = Everything();
+		for (const auto& [item, state] : now) if (item == CLIP38_6 || item == Crate) left += state.second;
+		return left;
+	};
+	CHECK(rounds() == 20 && fill(one).outcome == Outcome::Applied && fox.inventory()[SMALLPOCK2POS].usItem == CLIP38_6 &&
+		fox.inventory()[SMALLPOCK2POS].ubNumberOfObjects == 2 && fox.inventory()[SMALLPOCK2POS][0]->data.ubShotsLeft == 6 && rounds() == 20,
+		"two full ones, and no round is lost");
+	CHECK(one.find(Crate) && one.find(Crate)->item.units[0].status == 8 && one.find(Crate)->handle == order.handle, "the rest stays in the same crate");
+	CHECK(fill(one).outcome == Outcome::Stale && rounds() == 20, "once for one pocket");
+	order.slot = SMALLPOCK3POS;
+	CHECK(fill(one).outcome == Outcome::Applied && fox.inventory()[SMALLPOCK3POS].ubNumberOfObjects == 2 && !one.find(Crate) && rounds() == 20,
+		"a full one and the rest, and the empty crate is gone");
+	order.slot = SMALLPOCK4POS;
+	const CoopBookAnswer late = fill(one);
+	CHECK(late.outcome == Outcome::Stale && !fox.inventory()[SMALLPOCK4POS].exists() && rounds() == 20, "nothing comes out of it any more");
+	order.slot = static_cast<std::uint8_t>(NUM_INV_SLOTS);
+	CHECK(fill(one).outcome == Outcome::Invalid, "no pocket there is");
+	Strip(fox);
+	LoadBearingEquipment.clear();
+	LBEPocketType.clear();
+}
+
 // A car is nobody's merc: whoever stands beside it opens its trunk.
 void TestTrunk(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf, TacticalActor& car)
 {
@@ -702,6 +789,7 @@ void TestCanteen(Player& one, TacticalActor& fox)
 	const UINT8 profile = fox.identity().profile();
 	fox.identity().profile() = NO_PROFILE;
 	fox.vitals().breath() = 40;
+	fox.vitals().breathReduction() = 6000;
 	CoopItemUseOrder use;
 	use.merc = id;
 	use.from = CoopItemPlace::InSlot(id, SMALLPOCK3POS);
@@ -714,6 +802,7 @@ void TestCanteen(Player& one, TacticalActor& fox)
 		"with less in it, and the merc has it");
 	fox.identity().profile() = profile;
 	fox.vitals().breath() = 100;
+	fox.vitals().breathReduction() = 0;
 	fox.deployment().betweenSectors() = FALSE;
 	Strip(fox);
 }
@@ -1046,6 +1135,8 @@ int main()
 		gGameOptions.ubInventorySystem = INVENTORY_OLD;
 		gGameOptions.ubAttachmentSystem = ATTACHMENT_OLD;
 		gGameExternalOptions.iStrengthToLiftHalfKilo = 1.0f;
+		// Stock divides by it.
+		APBPConstants[AP_MAXIMUM] = APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
 		gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0};
 		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{3};
 		gTacticalStatus.fDidGameJustStart = FALSE;
@@ -1081,6 +1172,7 @@ int main()
 		Exercise(*one, *two, fox, wolf, raven);
 		const Totals kept = Everything();
 		TestStack(*one, fox);
+		TestMenu(*one, *two, fox);
 		TestTools(*one, fox);
 		TestTrashAndSale(*one, *two, fox);
 		TestMarks(*one);
@@ -1123,6 +1215,7 @@ int main()
 		car.position().gridNo() = middle;
 		TestTrunk(*one, *two, fox, wolf, car);
 		TestGear(*one, *two, fox);
+		TestMenu(*one, *two, fox);
 		TestSameThings(*one, *two, fox);
 		TestGround(*one, fox, wolf);
 		TestWays(*one, fox);

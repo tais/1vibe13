@@ -27,6 +27,7 @@ CoopSession::CoopBookAnswer ApplyDedicatedCoopMapItem(const CoopSession::CoopBoo
 CoopSession::CoopBookAnswer ChangeDedicatedCoopMapItem(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 CoopSession::CoopBookAnswer SplitDedicatedCoopMapMoney(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 CoopSession::CoopBookAnswer EquipDedicatedCoopMapMerc(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+CoopSession::CoopBookAnswer FillDedicatedCoopMagazines(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 
 // Whose sector stays open for whom goes with the campaign it was opened in.
 void ForgetDedicatedCoopSectorPools() noexcept;

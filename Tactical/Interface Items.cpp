@@ -82,6 +82,7 @@
 	#include "Interface Enhanced.h"
 	#include "InterfaceItemImages.h"
 	#include "ItemBoxHost.h"
+	#include "PocketPopupHost.h"
 	#include "popup_callback.h"
 	// BOB : quick attachment popup
 	#include "popup_class.h"
@@ -1856,6 +1857,16 @@ INT16 pocketTypeInSlot(TacticalActor *pSoldier, INT16 sPocket){
 static POPUP * sPocketPopup = NULL;
 static BOOL sPocketPopupInitialized = FALSE;
 
+BOOLEAN PocketPopupShown( )
+{
+	return sPocketPopup && sPocketPopup->Visible();
+}
+
+void HidePocketPopup( )
+{
+	if ( PocketPopupShown() ) sPocketPopup->hide();
+}
+
 void popupCallbackAmmo(UINT16 item, UINT16 pocket, TacticalActor* pSoldier ){
 
 	if(!(IsJa2TacticalCombatActive()))
@@ -1882,7 +1893,8 @@ void popupCallbackAmmo(UINT16 item, UINT16 pocket, TacticalActor* pSoldier ){
 		for(UINT16 i = 0; i < pInventoryPoolList.size(); i++)
 		{	
 
-			if(		Magazine[ Item[pInventoryPoolList[i].object.usItem].ubClassIndex ].ubMagType >= AMMO_BOX	// item is ammo box/crate
+			if(		Item[ pInventoryPoolList[i].object.usItem ].usItemClass == IC_AMMO	// really looking at ammo? Else the rounds would come out of a gun with the class index of a crate
+				&&	Magazine[ Item[pInventoryPoolList[i].object.usItem].ubClassIndex ].ubMagType >= AMMO_BOX	// item is ammo box/crate
 				&&	Magazine[ Item[pInventoryPoolList[i].object.usItem].ubClassIndex ].ubAmmoType	// same ammo type
 					==	Magazine[ Item[item].ubClassIndex ].ubAmmoType							//	as the mag we found?
 				&&	Magazine[ Item[pInventoryPoolList[i].object.usItem].ubClassIndex ].ubCalibre	// same calibre
@@ -1895,6 +1907,12 @@ void popupCallbackAmmo(UINT16 item, UINT16 pocket, TacticalActor* pSoldier ){
 		} 
 
 		if(!pObj) {
+			sPocketPopup->hide();
+			return;
+		}
+
+		if ( gpPocketPopupHost ) {
+			if ( gpPocketPopupHost->magazines ) gpPocketPopupHost->magazines( pObj, item, pocket );
 			sPocketPopup->hide();
 			return;
 		}
@@ -1981,6 +1999,12 @@ void popupCallbackAmmo(UINT16 item, UINT16 pocket, TacticalActor* pSoldier ){
 
 void popupCallbackPlaceLeastDamagedFromStack(OBJECTTYPE * pObj, UINT16 pocket, TacticalActor* pSoldier ){
 
+	if ( gpPocketPopupHost ) {
+		if ( gpPocketPopupHost->place ) gpPocketPopupHost->place( pObj, pocket );
+		sPocketPopup->hide();
+		return;
+	}
+
 	// can't be sure enough that it will fit
 	if ( CanItemFitInPosition(pSoldier, pObj, pocket, false) && !pSoldier->inventory()[pocket].exists() ) {
 
@@ -2036,6 +2060,8 @@ extern	BOOLEAN CanPlayerUseSectorInventory( TacticalActor *pSelectedSoldier );
 
 extern  void RenderTeamRegionBackground();
 void createMagPopupAfter(TacticalActor *pSoldier){	// after showing the menu, this callback marks the interface as dirty and redraws it
+
+	if ( gpPocketPopupHost ) return;	// the host draws the map anew by itself
 	
 	fTeamPanelDirty = TRUE;
 	fMapPanelDirty = TRUE;

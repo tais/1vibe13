@@ -18,6 +18,7 @@
 #include "Interface Items.h"
 #include "Map Screen Interface Map Inventory.h"
 #include "MercTextBox.h"
+#include "PocketPopupHost.h"
 #include "Radar Screen.h"
 #include "World Items.h"
 
@@ -44,7 +45,8 @@ namespace Kinds = CoopMapInventoryOrder;
 
 constexpr CoopPoolSector Drassen{9, 1, 0};
 constexpr std::uint8_t InHand = HANDPOS, Pocket = SMALLPOCK1POS, Second = SMALLPOCK2POS;
-constexpr std::uint32_t TheGun = 1, TheKits = 2, TheRounds = 3, TheSilencer = 4, FarKnife = 5, FirstKnife = 6, Piles = 200;
+constexpr std::uint32_t TheGun = 1, TheKits = 2, TheRounds = 3, TheSilencer = 4, FarKnife = 5, FirstKnife = 6, TheCrate = 7, Piles = 200;
+constexpr UINT16 Crate = CLIP38_6_AP; // made a crate of rounds below
 constexpr UINT32 GroundColour = FROMRGB(10, 10, 60);
 
 int Width = 0;
@@ -330,7 +332,7 @@ void MakeKit()
 {
 	struct Kind { UINT16 item; UINT32 itemClass; const wchar_t* name; };
 	for (const Kind& kind : {Kind{SW38, IC_GUN, L"Revolver"}, Kind{CLIP38_6, IC_AMMO, L"Rounds"}, Kind{FIRSTAIDKIT, IC_MEDKIT, L"Bandages"},
-		Kind{COMBAT_KNIFE, IC_BLADE, L"Knife"}, Kind{SILENCER, IC_MISC, L"Silencer"}})
+		Kind{COMBAT_KNIFE, IC_BLADE, L"Knife"}, Kind{SILENCER, IC_MISC, L"Silencer"}, Kind{Crate, IC_AMMO, L"Crate"}})
 	{
 		INVTYPE& item = Item[kind.item];
 		item.usItemClass = kind.itemClass;
@@ -356,6 +358,11 @@ void MakeKit()
 	Weapon[SW38].ubMagSize = 6;
 	Weapon[SW38].ubCalibre = Magazine[0].ubCalibre = 1;
 	Magazine[0].ubMagSize = 6;
+	Item[Crate].ubClassIndex = 1;
+	Magazine[1].ubCalibre = 1;
+	Magazine[1].ubMagSize = 200;
+	Magazine[1].ubMagType = AMMO_CRATE;
+	Weapon[COMBAT_KNIFE].ubWeaponClass = KNIFECLASS;
 	Item[SILENCER].usItemFlag |= ITEM_attachment;
 	Item[SW38].ulAvailableAttachmentPoint = Item[SILENCER].ulAttachmentPoint = 1;
 	Item[SILENCER].nasAttachmentClass = 2;
@@ -380,7 +387,7 @@ void Fill()
 		pile.flags = handle == FarKnife ? 0 : WORLD_ITEM_REACHABLE;
 		pile.gridNo = 1000 + handle;
 		pile.item = handle == TheGun ? Thing(SW38) : handle == TheKits ? Thing(FIRSTAIDKIT, 3) : handle == TheRounds ? Thing(CLIP38_6, 2, 6)
-			: handle == TheSilencer ? Thing(SILENCER) : Thing(COMBAT_KNIFE, 1, static_cast<INT16>(10 + handle % 90));
+			: handle == TheSilencer ? Thing(SILENCER) : handle == TheCrate ? Thing(Crate, 1, 20) : Thing(COMBAT_KNIFE, 1, static_cast<INT16>(10 + handle % 90));
 	}
 }
 CoopItem& Pile(std::uint32_t handle) { return Lying[handle - 1].item; }
@@ -656,6 +663,77 @@ void OneSector()
 	Quiet("nothing of this was an order");
 }
 
+// Stock's menu over an empty pocket, which chooses out of the open sector.
+struct MenuLine { std::uint32_t id = 0; Place at; };
+std::vector<MenuLine> MenuLines()
+{
+	std::vector<MenuLine> lines;
+	for (MOUSE_REGION* region = get_first_entry_in_MSYS_RegList(); region; region = get_next_entry_in_MSYS_RegList(region))
+		if (region->PriorityLevel == POPUP_OPTION_PRIORITY && region->MovementCallback == &popupMouseMoveCallback)
+			lines.push_back({region->IDNumber, Middle(*region)});
+	std::sort(lines.begin(), lines.end(), [](const MenuLine& a, const MenuLine& b) { return a.id < b.id; });
+	return lines;
+}
+void Menu()
+{
+	std::puts("stock's menu over an empty pocket");
+	CHECK(!GunIn(Pocket) && Click(AtSlot(Pocket)) && State().menu && Posted.empty(), "a click on an empty pocket opens it");
+	std::vector<MenuLine> lines = MenuLines();
+	// The grenades, then the gun in the hand, and the magazines for it.
+	CHECK(lines.size() == 3 && CoopClientMapInventoryCovers(1, 1), "with what goes in there, and it has the mouse");
+	if (lines.size() == 3)
+	{
+		CHECK(Click(lines[1].at) && State().menu && Posted.empty(), "the gun's name is only a title");
+		CHECK(Click(lines[2].at) && !State().menu, "a choice closes it");
+		CoopMagazinesOrder magazines;
+		CHECK(Asked(Kinds::Magazines, &ReadCoopMagazinesOrder, magazines) && magazines.sector == Drassen && magazines.merc == Id(Healthy) &&
+			magazines.handle == TheCrate && magazines.box == Crate && magazines.magazine == CLIP38_6 && magazines.slot == Pocket, "and is the order");
+		Answer(Kinds::Magazines);
+	}
+	CHECK(Frame() && Click(AtSlot(Pocket)) && State().menu && Key(ESC) && !State().menu && State().sector, "Esc closes the menu and nothing else");
+	CHECK(Click(AtSlot(Pocket)) && State().menu && Click({1, 1, 1, 1}) && !State().menu && State().sector, "and so does a click beside it");
+	Quiet("without an order");
+
+	// The other hand: a menu of menus. The best knife is taken, even after somebody took it.
+	CHECK(Click(AtSlot(SECONDHANDPOS)) && State().menu, "the empty hand has another");
+	lines = MenuLines();
+	CHECK(lines.size() == 4 && Click(lines[3].at) && State().menu && MenuLines().size() == 5, "a line of it opens the next");
+	if (const std::vector<MenuLine> all = MenuLines(); all.size() == 5)
+	{
+		std::uint32_t bestKnife = 0;
+		for (std::uint32_t handle = FirstKnife; handle <= Piles; ++handle)
+			if (Pile(handle).item == COMBAT_KNIFE && (!bestKnife || Pile(handle).units.front().status > Pile(bestKnife).units.front().status)) bestKnife = handle;
+		const INT16 best = Pile(bestKnife).units.front().status;
+		for (CoopPoolItem& pile : Lying) if (pile.item.item == COMBAT_KNIFE && pile.item.units.front().status == best) pile = {};
+		TellSector();
+		CHECK(Frame() && State().menu, "it stays while the others go on");
+		CoopItemMoveOrder move;
+		CHECK(Click(all.back().at) && !State().menu && Asked(Kinds::Move, &ReadCoopItemMoveOrder, move) && move.best && move.item == COMBAT_KNIFE &&
+			move.from.kind == CoopItemPlaceKind::Sector && (move.from.handle - bestKnife) % 90 == 0 &&
+			move.to == CoopItemPlace::InSlot(Id(Healthy), SECONDHANDPOS) && !move.onto && !move.count, "the order names the one the player saw");
+		Answer(Kinds::Move, 0, CoopBookOutcome::Stale);
+		Fill();
+		TellSector();
+	}
+
+	// Whatever takes the merc or the sector away takes the menu, too.
+	CHECK(Frame() && Click(AtSlot(Pocket), false, CTRL_DOWN) && State().menu && MenuLines().size() == 7, "with Ctrl it has everything");
+	Selected = Mechanic;
+	CHECK(Frame() && !State().menu && MenuLines().empty(), "another merc: it is gone");
+	Selected = Healthy;
+	CHECK(Frame() && Click(AtSlot(Pocket)) && State().menu, "again");
+	Head.battle = true;
+	TellSector();
+	CHECK(Frame() && !State().menu && Click(AtSlot(Pocket)) && !State().menu, "and none in a battle");
+	Head.battle = false;
+	TellSector();
+	gGameSettings.fOptions[TOPTION_ENABLE_INVENTORY_POPUPS] = FALSE;
+	CHECK(Frame() && Click(AtSlot(Pocket)) && !State().menu, "nor where the player does not want it");
+	gGameSettings.fOptions[TOPTION_ENABLE_INVENTORY_POPUPS] = TRUE;
+	Quiet("nothing else was asked");
+	CHECK(!gpPocketPopupHost, "stock has its menu back");
+}
+
 // The two buttons for stock's gear templates, which are files of this computer.
 void Gear()
 {
@@ -797,6 +875,7 @@ int RunInventories(int argc, char** argv)
 	gGameOptions.ubAttachmentSystem = Width == 640 ? ATTACHMENT_OLD : ATTACHMENT_NEW;
 	gGameOptions.ubSquadSize = 6;
 	gGameSettings.fOptions[TOPTION_ENHANCED_DESC_BOX] = TRUE;
+	gGameSettings.fOptions[TOPTION_ENABLE_INVENTORY_POPUPS] = TRUE;
 	gGameExternalOptions.iEnhancedDescriptionBox = 0;
 	gGameExternalOptions.ubNumPItems = 3;
 	gGameExternalOptions.iStrengthToLiftHalfKilo = 1.0f;
@@ -903,6 +982,7 @@ int RunInventories(int argc, char** argv)
 	OneMerc();
 	OneTrunk();
 	OneSector();
+	Menu();
 	Gear();
 	Boxed();
 	Closing();
