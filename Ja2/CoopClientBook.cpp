@@ -1,4 +1,6 @@
 #include "CoopClientBook.h"
+#include "CoopClientLaptopOrders.h"
+#include "CoopClientMirror.h"
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
@@ -25,6 +27,9 @@ using CoopSession::CoopBookOutcome;
 const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 {
 	static const std::vector<CoopClientBookAnswerRow> rows{
+		// What the client still has of the campaign: nobody asked, nobody needs to hear.
+		{CoopSession::CoopBookChapter::Campaign, [](const CoopBookAnswer&) { return true; }},
+		{CoopSession::CoopBookChapter::Laptop, &TakeCoopClientLaptopAnswer},
 		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
 		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
 		{CoopSession::CoopBookChapter::SectorExit, &TakeCoopClientSectorExitAnswer},
@@ -85,10 +90,14 @@ const wchar_t* CoopClientBookAnswerText(const CoopBookAnswer& answer) noexcept
 
 void ServeCoopClientBook(void (*tell)(const wchar_t* text)) noexcept
 {
+	ServeCoopClientMirror();
 	ServeCoopClientBattleEvents(GetFullEngineCoopClientRuntime().book());
 	try
 	{
+		ServeCoopClientLaptopOrders();
 		CoopBookAnswer answer;
+		if (TakeUnheardCoopClientLaptopAnswer(answer))
+			if (const wchar_t* const text = CoopClientBookAnswerText(answer); text && tell) tell(text);
 		if (!GetFullEngineCoopClientRuntime().takeBookAnswer(answer)) return;
 		const auto& rows = CoopClientBookAnswers();
 		const auto row = std::find_if(rows.begin(), rows.end(), [&](const CoopClientBookAnswerRow& candidate) {

@@ -4,6 +4,7 @@
 #include <cstdint>
 
 struct InputAtom;
+namespace CoopSession { struct CoopCampaignStatus; }
 
 // Stock's own pages around the game on the co-op client: the options, the help, the saved
 // games and the chat box, each run by stock's own screen handler over the map or the
@@ -20,6 +21,9 @@ bool ServeCoopClientPages(bool battle, void (*tell)(const wchar_t* text)) noexce
 bool CoopClientPageOpen() noexcept;
 // Whether a click or a key may open one now. The chat needs no more than a session.
 bool CoopClientPageAllowed(CoopClientPage page) noexcept;
+// Something of the campaign has the players' attention first: a question, also one about a
+// vehicle, or a battle on the map. No page and no laptop opens over it, and an open one closes.
+bool CoopClientPlayerWanted(const CoopSession::CoopCampaignStatus& status) noexcept;
 // It has the screen from the next frame on.
 bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept;
 // Stock's keys for these pages; true when the key was one of them.

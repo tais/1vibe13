@@ -49,6 +49,8 @@ struct FullEngineCoopClientMapPanelView
 	// The exit buttons (S3e), by FullEngineCoopClientMapExit: whether each
 	// works now (a disabled one is hatched, as stock's) and whether it is held.
 	std::array<bool, FullEngineCoopClientMapExitCount> exitEnabled{}, exitPressed{};
+	// Stock's letter on the Laptop button while there is new mail; it blinks, so not in every frame.
+	bool newMail = false;
 	// The filter buttons (S6a), by FullEngineCoopClientMapFilter: whether each
 	// filter is on (its frame) and whether the button works (a disabled one is
 	// hatched, as stock's).
