@@ -1,10 +1,13 @@
 #include <Ja2/FullEngineCoopClientMapKnowledge.h>
 #include <Ja2/FullEngineCoopClientMapLanding.h>
 #include <Ja2/FullEngineCoopClientMapSectorLines.h>
+#include <Multiplayer/CoopMapColours.h>
+#include <Multiplayer/CoopUnderground.h>
 
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace CoopSession;
@@ -173,6 +176,87 @@ void InformationBox()
 	lines = Box::build(*record, nullptr, 9, false, place, words.texts);
 	CHECK(Value(lines, L"s7") == L"80 / 0", "a SAM site's condition");
 	CHECK(Box::build(*record, nullptr, 256, false, place, words.texts).empty(), "no box off the map");
+
+	lines = Box::below(2, 3, L"H3", words.texts);
+	CHECK(lines.size() == 2 && lines[0].label == L"s1:" && lines[0].value == L"H3-2" && Value(lines, L"s2:") == L"3",
+		"below the ground: the sector with its level, and the items");
+	CHECK(Box::below(1, 0, L"H3", {}).empty(), "and nothing without stock's words");
+	Box::addIntel(lines, {L"Find Joey", L"An enemy officer"}, words.texts);
+	CHECK(lines.size() == 4 && lines[2].label == L"s8:" && lines[2].value == L"Find Joey" && lines[3].label.empty() &&
+		lines[3].value == L"An enemy officer", "what the team was told stands under all of it, with one title");
+	lines.clear();
+	Box::addIntel(lines, {L"Find Joey"}, words.texts);
+	CHECK(lines.empty(), "but makes no box of its own");
+}
+
+// Stock's weather, disease and Intel maps.
+void OtherMaps()
+{
+	const auto bytes = [](const CoopMapColours& value) {
+		CoopBookWriter page;
+		WriteCoopMapColours(page, value);
+		return page.bytes();
+	};
+	CoopMapColours value, read;
+	CHECK(ReadCoopMapColours(bytes(value), read) && !read.weatherMap && !read.diseaseMap && read.intel.empty(), "a campaign without any");
+	value.weatherMap = value.diseaseMap = true;
+	value.weather[13] = 10; value.weather[255] = 35;
+	value.disease = {{3, 6, 12, 123456}, {200, 1, 0, 9}};
+	value.intel = {{8, 0, {12, 11}, L"Find Joey\nFind chopper pilot\n", L""}, {40, 19, {}, L"Bloodcats\n", L"04:00"}};
+	CHECK(ReadCoopMapColours(bytes(value), read) && read.weather == value.weather && read.disease.size() == 2 &&
+		read.disease[0].points == 123456 && read.disease[0].corpses == 12 && read.disease[1].sector == 200 && read.intel.size() == 2 &&
+		read.intel[0].symbols == value.intel[0].symbols && read.intel[0].text == value.intel[0].text &&
+		read.intel[1].shortText == L"04:00" && read.intel[1].colour == 19, "the page is the record");
+	CHECK(FindCoopMapIntel(read, 40) == &read.intel[1] && !FindCoopMapIntel(read, 41), "by its sector");
+	const auto refused = [&](const CoopMapColours& wrong) { CoopMapColours other; return !ReadCoopMapColours(bytes(wrong), other); };
+	auto wrong = value;
+	wrong.weather[0] = CoopMapColourEnd;
+	CHECK(refused(wrong), "no colour stock does not have");
+	wrong = value; wrong.intel[0].symbols[0] = CoopMapIntelSymbols + 1;
+	CHECK(refused(wrong), "nor a mark");
+	wrong = value; wrong.intel[1].sector = 8;
+	CHECK(refused(wrong), "each sector once");
+	auto cut = bytes(value);
+	cut.pop_back();
+	CHECK(!ReadCoopMapColours(cut, read), "a page cut short is no page");
+	// Much to tell: the page keeps its size, and what is left out is whole rows.
+	value.intel.clear();
+	for (unsigned sector = 0; sector < 256; ++sector)
+		value.intel.push_back({static_cast<std::uint8_t>(sector), 1, {1}, std::wstring(MaximumCoopMapIntelText + 50, L'x'), L"y"});
+	CHECK(bytes(value).size() <= MaximumCoopMapColoursBytes + 2 && ReadCoopMapColours(bytes(value), read) && read.intel.size() > 20 &&
+		read.intel.size() < 256 && read.intel.back().text.size() == MaximumCoopMapIntelText, "never longer than a page may be");
+}
+
+// The levels below the ground: only where the team has been, once each, in one order.
+void BelowTheGround()
+{
+	const auto bytes = [](std::vector<CoopUndergroundSector> sectors) {
+		CoopBookWriter page;
+		WriteCoopUnderground(page, std::move(sectors));
+		return page.bytes();
+	};
+	std::vector<CoopUndergroundSector> read(1);
+	CHECK(ReadCoopUnderground(bytes({}), read) && read.empty(), "nobody has been anywhere yet");
+	const auto page = bytes({{3, 7, 0, true}, {1, 200, 41, false}, {1, 9, 65535, false}, {1, 200, 2, false}});
+	CHECK(ReadCoopUnderground(page, read) && read.size() == 3 && read[0].sector == 9 && read[0].items == 65535 &&
+		read[1].sector == 200 && read[1].items == 41 && read[2].level == 3 && read[2].lair, "the page is the record, each place once");
+	CHECK(FindCoopUnderground(read, 1, 200) == &read[1] && !FindCoopUnderground(read, 2, 200) && !FindCoopUnderground(read, 1, 8),
+		"a place is known on its own level only");
+	const auto kept = read;
+	const auto refused = [&](std::vector<std::uint8_t> wrong) {
+		return !ReadCoopUnderground(wrong, read) && read.size() == kept.size();
+	};
+	auto wrong = page;
+	wrong.pop_back();
+	CHECK(refused(wrong), "a page cut short is no page");
+	wrong = page; wrong.push_back(0);
+	CHECK(refused(wrong), "nor one with something behind it");
+	wrong = page; wrong[2] = 0;
+	CHECK(refused(wrong), "the surface is not on it");
+	wrong[2] = 4;
+	CHECK(refused(wrong), "nor a level stock does not have");
+	wrong = page; wrong[3] = 201;
+	CHECK(refused(wrong), "nor places out of order");
 }
 
 void LandingZone()
@@ -250,6 +334,6 @@ void Sites()
 }
 int main()
 {
-	Shades(); EnemyBoxes(); Arrows(); InformationBox(); LandingZone(); Sites();
+	Shades(); EnemyBoxes(); Arrows(); InformationBox(); BelowTheGround(); OtherMaps(); LandingZone(); Sites();
 	return failures ? 1 : 0;
 }

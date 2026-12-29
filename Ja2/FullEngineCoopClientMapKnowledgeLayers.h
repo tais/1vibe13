@@ -37,7 +37,10 @@ struct FullEngineCoopClientMapKnowledgeView
 	bool movingLanding = false;   // the landing zone is on the cursor (gfInChangeArrivalSectorMode)
 	FullEngineCoopClientMapKnowledgeTexts texts;
 	bool known() const noexcept { return knowledge != nullptr && knowledge->available; }
-	bool airspace() const noexcept { return colour != FullEngineCoopClientMapFilters::Colour::Normal; }
+	bool airspace() const noexcept
+	{
+		return colour == FullEngineCoopClientMapFilters::Colour::Airspace || colour == FullEngineCoopClientMapFilters::Colour::AirspaceSams;
+	}
 };
 
 // What the last frame drew, for the probes.

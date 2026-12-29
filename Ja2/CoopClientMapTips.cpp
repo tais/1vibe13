@@ -2,6 +2,7 @@
 
 #include "CoopClientMapBoxes.h"
 #include "CoopClientMapCharacter.h"
+#include "CoopClientMapLevels.h"
 #include "FullEngineCoopClientMapContract.h"
 #include "FullEngineCoopClientMapPanel.h"
 #include "FullEngineCoopClientMapTeam.h"
@@ -10,12 +11,15 @@
 
 #include <TextCatalog.h>
 
+#include <string>
+
 // Stock's help texts of the map.
 extern STR16 pMapScreenMouseRegionHelpText[];
 extern STR16 pMapScreenBorderButtonHelpText[];
 extern STR16 pMapScreenBottomFastHelp[];
 extern STR16 pRemoveMercStrings[];
 extern STR16 wMapScreenSortButtonHelpText[];
+extern STR16 zMarksMapScreenText[];
 
 namespace
 {
@@ -59,6 +63,9 @@ const wchar_t* PanelTip(Hit hit, bool paused) noexcept
 		case Hit::Militia: return pMapScreenBorderButtonHelpText[MAP_BORDER_MILITIA_BTN];
 		case Hit::Airspace: return pMapScreenBorderButtonHelpText[MAP_BORDER_AIRSPACE_BTN];
 		case Hit::Items: return pMapScreenBorderButtonHelpText[MAP_BORDER_ITEM_BTN];
+		case Hit::Disease: return pMapScreenBorderButtonHelpText[MAP_BORDER_DISEASE_BTN];
+		case Hit::Weather: return pMapScreenBorderButtonHelpText[MAP_BORDER_WEATHER_BTN];
+		case Hit::Intel: return pMapScreenBorderButtonHelpText[MAP_BORDER_INTEL_BTN];
 		default: return nullptr;
 	}
 }
@@ -93,6 +100,13 @@ void WantCoopClientMapTip(const CoopClientMapTipsView& view) noexcept
 			}
 		}
 		if (!view.panel) return;
+		// CreateMouseRegionsForLevelMarkers.
+		const std::int32_t level = CoopClientMapLevelAt(view.mouseX, view.mouseY);
+		if (CoopClientMapLevelPlace(level, left, top))
+		{
+			WantCoopClientHelp((std::wstring(zMarksMapScreenText[0]) + L" " + std::to_wstring(level + 1)).c_str(), left, top);
+			return;
+		}
 		const Hit hit = FullEngineCoopClientMapPanelAt(view.mouseX, view.mouseY);
 		FullEngineCoopClientMapPanelRect place;
 		const wchar_t* const text = PanelTip(hit, view.paused);

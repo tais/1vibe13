@@ -1,5 +1,7 @@
 #include "FullEngineCoopClientMapKnowledgeLayers.h"
 
+#include "CoopClientMapColours.h"
+
 #include "Campaign Types.h"
 #include "FileMan.h"
 #include "Font Control.h"
@@ -321,7 +323,8 @@ void DrawFullEngineCoopClientMapShades(const View& view) noexcept
 		{
 			const std::uint8_t shade = Knowledge::shade(view.knowledge->sectors[sector], view.colour);
 			++Drawn.shades[shade];
-			const INT32 colour = MapShade(shade);
+			const INT32 colour = FullEngineCoopClientMapFilters::coloursTheMap(view.colour)
+				? CoopClientMapColourOf(view.colour, sector) : MapShade(shade);
 			int x = 0, y = 0;
 			Corner(sector, x, y);
 			// The map picture stands one pixel right of the view region (DrawMap).

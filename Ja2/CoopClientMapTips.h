@@ -9,7 +9,7 @@ class FullEngineCoopClientMapTeam;
 
 // Stock's yellow help text on the strategic map: over the team list and its sort buttons
 // (mapscreen.cpp, EnableDisableTeamListRegionsAndHelpText), the character panel, and the
-// buttons, the clock and the filters under the map. CoopClientMapBoxes draws it after
+// buttons, the clock, the filters and the four levels under the map. CoopClientMapBoxes draws it after
 // stock's wait. Call it only while nothing lies over the map that has the mouse.
 struct CoopClientMapTipsView
 {

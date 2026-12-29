@@ -51,7 +51,8 @@ struct FullEngineCoopClientMapPanelView
 	std::array<bool, FullEngineCoopClientMapExitCount> exitEnabled{}, exitPressed{};
 	// The filter buttons (S6a), by FullEngineCoopClientMapFilter: whether each
 	// filter is on (its frame) and whether the button works (a disabled one is
-	// hatched, as stock's).
+	// hatched, as stock's). Stock's last three buttons are there only in campaigns
+	// that have such a map (CoopClientMapFilterOffered).
 	std::array<bool, FullEngineCoopClientMapFilterCount> filterOn{}, filterEnabled{};
 };
 
@@ -62,7 +63,7 @@ enum class FullEngineCoopClientMapPanelHit : std::uint8_t
 {
 	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList, Laptop, Tactical, Options, Clock,
 	// The filter buttons (S6a), in FullEngineCoopClientMapFilter's order.
-	Towns, Mines, Teams, Militia, Airspace, Items
+	Towns, Mines, Teams, Militia, Airspace, Items, Disease, Weather, Intel
 };
 // A filter button's hit, and the filter a hit is (false for any other part).
 inline FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelFilterHit(FullEngineCoopClientMapFilter filter) noexcept

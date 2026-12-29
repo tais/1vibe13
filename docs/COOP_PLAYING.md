@@ -296,10 +296,16 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire a merc | The Laptop button (A.I.M. only) |
 | The campaign's difficulty and settings | V, here and in a sector |
-| Contracts, assignments, sleep | Click the merc's column in the list |
+| Contracts, assignments, sleep | Click the merc's column in the list. For the merc in the panel: C, or the panel's button; Alt+A for the assignment |
+| Give several mercs the same order | Ctrl+click the names (Shift+click: all up to there), or 1 to 0 for a whole squad. Then choose for one of them |
+| The next merc, or the list in another order | Left and Right, or the wheel; F1 to F6 |
+| Mines and cellars | Insert goes up a level and Delete down, or click the four levels beside the filters |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| Weather, and what you heard of places | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
+| What lies in a sector | Items on (I), then click the sector; or U for the selected one, or Inventory in the sector's box. A merc has to be there to take or sell something |
+| A merc's things | Enter, or right-click the merc's name. Hold Ctrl to send an item straight across, Alt to sell and Delete to throw away; right-click an item for its box |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 | Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
@@ -309,7 +315,6 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **Battles:** a retreat leaves the unconscious behind.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Travel:** no vehicles and no helicopter.
-- **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to a vehicle for sale and repairs to the helicopter, and a line in
   the messages says so.

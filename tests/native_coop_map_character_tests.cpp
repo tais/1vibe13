@@ -3,7 +3,9 @@
 // `orders`: one order for several mercs, and what the server says of each of them.
 // `640`, `1024` or `1280`: stock draws every merc of a campaign, then the client draws the
 // same merc from the server's pages alone, and the two pictures are the same, dot by dot.
+// So are the levels below the ground.
 #include "CoopClientMapCharacter.h"
+#include "CoopClientMapLevels.h"
 #include "CoopClientMapPeople.h"
 #include "CoopClientMercRecords.h"
 #include "DedicatedCoopAssignment.h"
@@ -32,6 +34,8 @@
 #include "Item Types.h"
 #include "Items.h"
 #include "LaptopSave.h"
+#include "Map Screen Interface Border.h"
+#include "Map Screen Interface Bottom.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface.h"
 #include "MemMan.h"
@@ -109,10 +113,13 @@ extern CHAR16 ItemNames[MAXITEMS][80];
 extern BOOLEAN fReDrawFace;
 extern INT32 giCarPortraits[NUM_PROFILES];
 extern MOUSE_REGION gMapStatusBarsRegion;
+extern MOUSE_REGION gCharInfoFaceRegion;
 void initMapViewAndBorderCoordinates(void);
 void RenderCharacterInfoBackground(void);
 void DrawFace(INT16 sCharNumber);
 void HandleCharBarRender(void);
+void HandleLowerLevelMapBlit(void);
+extern UILayout_Map UI_MAP;
 
 namespace
 {
@@ -123,7 +130,7 @@ int failures = 0;
 	std::printf("FAIL %d: %s\n", __LINE__, message); ++failures; } } while (false)
 
 constexpr UINT32 FaceColour = FROMRGB(200, 40, 40), GunColour = FROMRGB(40, 200, 40), CarColour = FROMRGB(40, 40, 200),
-	PanelColour = FROMRGB(90, 90, 90), OtherColour = FROMRGB(120, 70, 20);
+	PanelColour = FROMRGB(90, 90, 90), MineColour = FROMRGB(160, 130, 20), OtherColour = FROMRGB(120, 70, 20);
 
 constexpr std::size_t People = 12;
 constexpr unsigned FirstProfile = 12;
@@ -237,6 +244,9 @@ void DrawFiles(const std::filesystem::path& root)
 	for (const char* const name : {"mdp1items", "mdp2items", "mdp3items"})
 		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, 20, 12, OtherColour);
 	Picture(root / "INTERFACE" / "charinfo.sti", 1, 262, 106, PanelColour);
+	for (const char* const name : {"Mine_1", "Mine_2", "Mine_3"})
+		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 3, 260, 200, MineColour, true, 260);
+	small("GreenArr");
 	Picture(root / "INTERFACE" / "top_left_corner_icons.sti", 4, 8, 8, OtherColour);
 	Picture(root / "INTERFACE" / "testcar.sti", 1, 48, 43, CarColour);
 	for (unsigned face = FirstProfile; face < FirstProfile + People; ++face)
@@ -416,6 +426,9 @@ void Campaign()
 	}
 	Soldier(Healthy).employment().lifeInsurance() = 1;
 	Soldier(Healthy).employment().medicalDeposit() = 700;
+	for (UINT8 trait = 0; trait < 2; ++trait)
+		gMercProfiles[Soldier(Healthy).identity().profile()].bSkillTraits[trait] = static_cast<INT8>(
+			Soldier(Healthy).statistics().skillTrait(trait) = static_cast<UINT8>(trait + 1));
 
 	TacticalActor& wounded = Soldier(Wounded);
 	wounded.vitals().health() = 30;
@@ -480,7 +493,8 @@ void Campaign()
 struct Seen
 {
 	std::vector<PIXEL> dots;
-	std::wstring bars;
+	// What the mouse hears over the three bars, and over the face.
+	std::wstring bars, face;
 };
 
 Seen Look(const SGPRectangle& place)
@@ -495,6 +509,7 @@ Seen Look(const SGPRectangle& place)
 	}
 	if (bytes) UnLockVideoSurface(FRAME_BUFFER);
 	if (gMapStatusBarsRegion.FastHelpText) seen.bars = gMapStatusBarsRegion.FastHelpText;
+	if (gCharInfoFaceRegion.FastHelpText) seen.face = gCharInfoFaceRegion.FastHelpText;
 	return seen;
 }
 
@@ -524,7 +539,9 @@ bool Same(const Seen& stock, const Seen& client, const SGPRectangle& place, std:
 		static_cast<unsigned>(other), left, top, right, bottom);
 	if (stock.bars != client.bars) std::printf("     person %u: stock says \"%ls\", the client \"%ls\"\n", static_cast<unsigned>(person),
 		stock.bars.c_str(), client.bars.c_str());
-	return !other && stock.bars == client.bars;
+	if (stock.face != client.face) std::printf("     person %u: over the face stock says \"%ls\", the client \"%ls\"\n",
+		static_cast<unsigned>(person), stock.face.c_str(), client.face.c_str());
+	return !other && stock.bars == client.bars && stock.face == client.face;
 }
 
 bool Shows(const Seen& seen, UINT32 colour)
@@ -575,6 +592,83 @@ void Publish(const CoopBookView& view, std::vector<CoopMapCharacter>& characters
 	CHECK(page && ReadCoopMapCharacters(page->bytes, characters) && characters.size() == People, "a row for everybody on the team");
 }
 
+// The three levels below the ground: stock from its campaign, the client from the page.
+void Levels()
+{
+	std::puts("below the ground");
+	std::vector<UNDERGROUND_SECTORINFO> places;
+	places.reserve(256 * CoopUndergroundLevels);
+	std::vector<CoopUndergroundSector> known;
+	for (unsigned place = 0; place < 256 * CoopUndergroundLevels; ++place)
+	{
+		UNDERGROUND_SECTORINFO sector = UNDERGROUND_SECTORINFO();
+		sector.ubSectorX = static_cast<UINT8>(place % 16 + 1);
+		sector.ubSectorY = static_cast<UINT8>(place / 16 % 16 + 1);
+		sector.ubSectorZ = static_cast<UINT8>(place / 256 + 1);
+		sector.fVisited = place % 7 == 0;
+		if (sector.fVisited) known.push_back({sector.ubSectorZ, static_cast<std::uint8_t>(place % 256), 3, false});
+		places.push_back(sector);
+		if (place) places[place - 1].next = &places[place];
+	}
+	UNDERGROUND_SECTORINFO* const before = gpUndergroundSectorInfoHead;
+	gpUndergroundSectorInfoHead = places.data();
+	UINT32* const pictures[] = {&guiSubLevel1, &guiSubLevel2, &guiSubLevel3};
+	for (unsigned level = 1; level <= 3; ++level)
+	{
+		VOBJECT_DESC picture{};
+		picture.fCreateFlags = VOBJECT_CREATE_FROMFILE;
+		std::snprintf(picture.ImageFile, sizeof(picture.ImageFile), "INTERFACE\\Mine_%u.sti", level);
+		CHECK(AddVideoObject(&picture, pictures[level - 1]), "stock's picture of the level");
+	}
+	LoadCoopClientMapLevels();
+	// Stock draws it into the buffer it keeps, which here is the frame.
+	const UINT32 kept = guiSAVEBUFFER;
+	const SGPRectangle map{UI_MAP.ViewRegion.x, UI_MAP.ViewRegion.y, UI_MAP.ViewRegion.width, UI_MAP.ViewRegion.height};
+	const auto clear = [&] { ColorFillVideoSurfaceArea(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, Get16BPPColor(PanelColour)); };
+	Seen last;
+	for (std::uint8_t level = 1; level <= 3; ++level)
+	{
+		clear();
+		guiSAVEBUFFER = FRAME_BUFFER;
+		iCurrentMapSectorZ = level;
+		HandleLowerLevelMapBlit();
+		guiSAVEBUFFER = kept;
+		const Seen stock = Look(map);
+		clear();
+		CoopClientMapLevelsView view;
+		view.level = level;
+		view.known = &known;
+		DrawCoopClientMapLevel(view);
+		CHECK(Shows(stock, MineColour) && stock.dots == Look(map).dots, "the client shows what stock shows, and hides the rest");
+		CHECK(stock.dots != last.dots, "every level is another one");
+		last = stock;
+		clear();
+		view.known = nullptr;
+		DrawCoopClientMapLevel(view);
+		CHECK(last.dots != Look(map).dots, "and before the page came nothing of it");
+	}
+	iCurrentMapSectorZ = 0;
+	gpUndergroundSectorInfoHead = before;
+
+	// The buttons' places, which the client's bottom panel sets when it loads.
+	InitMapScreenInterfaceBottomCoords();
+	InitMapBorderButtonCoordinates();
+	for (std::int32_t level = 0; level <= 3; ++level)
+	{
+		std::int32_t left = 0, top = 0;
+		CHECK(CoopClientMapLevelPlace(level, left, top) && CoopClientMapLevelAt(left + 5, top + 3) == level &&
+			top == UI_MAP.LevelMarkerArea.y + level * UI_MAP.LevelMarkerArea.height, "the four places beside the filters");
+		clear();
+		const SGPRectangle row{left, top, UI_MAP.LevelMarkerArea.width, UI_MAP.LevelMarkerArea.height};
+		DrawCoopClientMapLevelMark(static_cast<std::uint8_t>(level));
+		CHECK(Shows(Look(row), OtherColour), "the mark is on its level");
+	}
+	std::int32_t left = 0, top = 0;
+	CHECK(!CoopClientMapLevelPlace(4, left, top) && !CoopClientMapLevelPlace(-1, left, top) && CoopClientMapLevelAt(1, 1) == -1 &&
+		CoopClientMapLevelAt(UI_MAP.LevelMarkerArea.x + 5, UI_MAP.LevelMarkerArea.y + 4 * UI_MAP.LevelMarkerArea.height + 1) == -1,
+		"and there are no others");
+}
+
 TacticalEntityId ToggledFor{};
 
 int Pictures(int width)
@@ -623,8 +717,17 @@ int Pictures(int width)
 		gCharactersList[person].fValid = TRUE;
 		gCharactersList[person].usSolID = SoldierID{static_cast<UINT16>(person)};
 	}
+	// Stock's words are only kept by a place the mouse can be over.
+	CreateMapStatusBarsRegion();
+	MSYS_DefineRegion(&gCharInfoFaceRegion, static_cast<UINT16>(places.Face.x), static_cast<UINT16>(places.Face.y),
+		static_cast<UINT16>(places.Face.x + places.Face.width), static_cast<UINT16>(places.Face.y + places.Face.height),
+		MSYS_PRIORITY_HIGH, MSYS_NO_CURSOR, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK);
 	std::vector<Seen> stock;
 	for (std::size_t person = 0; person < People; ++person) stock.push_back(StockDraws(person, places.Region));
+	RemoveMapStatusBarsRegion();
+	MSYS_RemoveRegion(&gCharInfoFaceRegion);
+	CHECK(stock[Healthy].bars.find(L"80/80") != std::wstring::npos && !stock[Healthy].face.empty() &&
+		stock[Healthy].face != stock[Wounded].face && stock[Robot].face.empty(), "and words for the mouse");
 	CHECK(Shows(stock[Healthy], FaceColour) && Shows(stock[Car], CarColour), "with a portrait");
 	CHECK((width == 1280) != Shows(stock[Healthy], GunColour), "and the gun in the hand, but in the wide layout");
 	for (std::size_t person = 1; person < People; ++person) CHECK(stock[person].dots != stock[0].dots, "everybody's panel is another one");
@@ -731,6 +834,7 @@ int Pictures(int width)
 		!gCharactersList[0].fValid && !Soldier(Healthy).roster().active() && !pVehicleList && !ubNumberOfVehicles &&
 		GetWorldTotalMin() == 1440 && MapCharacterHostArrival(Soldier(OnTheRoad)) == 0, "at the end all is as before");
 	GetCoopClientMercRecords().clear();
+	Levels();
 	CHECK(GetGameContext().commands().empty() && GetGameContext().commandJournal().size() == 0, "nothing of all this is an order");
 	return failures ? 1 : 0;
 }
@@ -738,7 +842,6 @@ int Pictures(int width)
 // One order for several mercs, as the server carries it out.
 int Orders()
 {
-	CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the game's own chance");
 	CHECK(InitializeMemoryManager(), "memory");
 	GetJa2SoldierRepository().initializeSlots();
 	ResetJa2TacticalActorRosters();
@@ -877,6 +980,9 @@ int Orders()
 
 int Run(int argc, char** argv)
 {
+	const bool orders = argc < 2 || std::strcmp(argv[1], "orders") == 0;
+	// Once and before anybody asks for a number.
+	if (orders) CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the game's own chance");
 	GameContext& game = GetGameContext();
 	const bool running = game.beginInitialization() &&
 		game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning();
@@ -892,7 +998,15 @@ int Run(int argc, char** argv)
 		gGameExternalOptions.usMechanicalSubpointsToImprove = gGameExternalOptions.usLeadershipSubpointsToImprove =
 		gGameExternalOptions.usExplosivesSubpointsToImprove = 25;
 	gGameExternalOptions.usLevelSubpointsToImprove = 350;
-	const bool orders = argc < 2 || std::strcmp(argv[1], "orders") == 0;
+	// A face shows what its owner gets done in an hour; stock divides by these, and no game has a 0 there.
+	gGameExternalOptions.ubAssignmentUnitsPerDay = 24;
+	gGameExternalOptions.ubTrainingSkillMax = 100;
+	gGameExternalOptions.ubSelfTrainingDivisor = 1000;
+	gGameExternalOptions.ubInstructedTrainingDivisor = 3000;
+	gGameExternalOptions.ubDoctoringRateDivisor = 2400;
+	gGameExternalOptions.ubRepairRateDivisor = 2500;
+	gGameExternalOptions.ubCleaningRateDivisor = 500;
+	APBPConstants[AP_MAXIMUM] = APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
 	const int result = orders ? Orders() : Pictures(std::atoi(argv[1]));
 	std::printf("co-op character panel on the map, %s: %s\n", orders ? "orders" : argv[1], result ? "FAIL" : "PASS");
 	return result;

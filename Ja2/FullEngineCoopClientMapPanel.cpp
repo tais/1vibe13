@@ -1,5 +1,7 @@
 #include "FullEngineCoopClientMapPanel.h"
 
+#include "CoopClientMapColours.h"
+
 #include "Font Control.h"
 #include "Game Clock.h"
 #include "Interface.h"
@@ -136,7 +138,7 @@ bool ExitRegion(std::size_t exit, FullEngineCoopClientMapPanelRect& rect) noexce
 }
 
 // A filter button's place (InitMapBorderButtonCoordinates).
-const SGPPoint& FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
+SGPPoint FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
 {
 	switch (filter)
 	{
@@ -145,8 +147,22 @@ const SGPPoint& FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
 		case FullEngineCoopClientMapFilter::Teams: return UI_MAP.Button.Teams;
 		case FullEngineCoopClientMapFilter::Militia: return UI_MAP.Button.Militia;
 		case FullEngineCoopClientMapFilter::Airspace: return UI_MAP.Button.Airspace;
+		// The offered ones of these stand side by side (CreateButtonsForMapBorder).
+		case FullEngineCoopClientMapFilter::Disease:
+		case FullEngineCoopClientMapFilter::Weather:
+		case FullEngineCoopClientMapFilter::Intel:
+			return {UI_MAP.Button.Disease.iX + 43 * CoopClientMapFilterPlace(filter), UI_MAP.Button.Disease.iY};
 		default: return UI_MAP.Button.Inventory;
 	}
+}
+
+// A filter button's picture. An older set of pictures has none for the last three, and stock
+// then takes the airspace's.
+UINT16 FilterFrame(HVOBJECT pictures, FullEngineCoopClientMapFilter filter, bool on) noexcept
+{
+	const UINT16 frame = FullEngineCoopClientMapFilters::frame(filter, on);
+	if (!FullEngineCoopClientMapFilters::coloursTheMap(filter) || pictures == nullptr || frame < pictures->usNumberOfObjects) return frame;
+	return FullEngineCoopClientMapFilters::frame(FullEngineCoopClientMapFilter::Airspace, on);
 }
 
 // A filter button's region, as stock's QuickCreateButton defines it (see
@@ -155,12 +171,12 @@ const SGPPoint& FilterOrigin(FullEngineCoopClientMapFilter filter) noexcept
 bool FilterRegion(FullEngineCoopClientMapFilter filter, FullEngineCoopClientMapPanelRect& rect) noexcept
 {
 	HVOBJECT object = nullptr;
-	if (filter >= FullEngineCoopClientMapFilter::Count || !GetVideoObject(&object, Borders) || object == nullptr ||
+	if (!CoopClientMapFilterOffered(filter) || !GetVideoObject(&object, Borders) || object == nullptr ||
 		object->pETRLEObject == nullptr) return false;
 	std::int32_t width = 0, height = 0;
 	for (const bool on : {false, true})
 	{
-		const UINT16 frame = FullEngineCoopClientMapFilters::frame(filter, on);
+		const UINT16 frame = FilterFrame(object, filter, on);
 		if (frame >= object->usNumberOfObjects) return false;
 		const ETRLEObject& picture = object->pETRLEObject[frame];
 		width = (std::max)(width, static_cast<std::int32_t>(picture.usWidth + picture.sOffsetX));
@@ -329,6 +345,9 @@ bool FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit part, Fu
 		case FullEngineCoopClientMapPanelHit::Militia:
 		case FullEngineCoopClientMapPanelHit::Airspace:
 		case FullEngineCoopClientMapPanelHit::Items:
+		case FullEngineCoopClientMapPanelHit::Disease:
+		case FullEngineCoopClientMapPanelHit::Weather:
+		case FullEngineCoopClientMapPanelHit::Intel:
 		{
 			FullEngineCoopClientMapFilter filter = FullEngineCoopClientMapFilter::Count;
 			return FullEngineCoopClientMapPanelFilterOf(part, filter) && FilterRegion(filter, rect);
@@ -472,7 +491,8 @@ void RenderFullEngineCoopClientMapPanel(const FullEngineCoopClientMapPanelView& 
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
 	{
 		const auto filter = static_cast<FullEngineCoopClientMapFilter>(index);
-		filterFrames[index] = FullEngineCoopClientMapFilters::frame(filter, view.filterOn[index]);
+		if (!CoopClientMapFilterOffered(filter)) continue;
+		filterFrames[index] = FilterFrame(borders, filter, view.filterOn[index]);
 		BltVideoObject(FRAME_BUFFER, borders, filterFrames[index], FilterOrigin(filter).iX, FilterOrigin(filter).iY,
 			VO_BLT_SRCTRANSPARENCY, nullptr);
 		FullEngineCoopClientMapPanelRect region;

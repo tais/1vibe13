@@ -3,10 +3,13 @@
 // moves the landing zone of hired mercs, by the rules of stock's click.
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
+#include "DedicatedCoopMapColours.h"
+#include "DedicatedCoopUnderground.h"
 #include "Assignments.h"
 #include "Campaign Types.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Disease.h"
 #include "Game Clock.h"
 #include "Map Screen Interface Map.h"
 #include "Merc Hiring.h"
@@ -203,6 +206,77 @@ void Page()
 	CHECK(DecodeCoopBookPage(sent.data(), sent.size(), page) && page.bytes.empty(), "a campaign that cannot be read takes the page away");
 }
 
+// The mines and cellars: only those the team has been in, whatever stock's list has.
+void BelowTheGround()
+{
+	std::vector<UNDERGROUND_SECTORINFO> places(4);
+	const auto put = [&](std::size_t at, UINT8 x, UINT8 y, UINT8 z) {
+		places[at] = UNDERGROUND_SECTORINFO();
+		places[at].ubSectorX = x; places[at].ubSectorY = y; places[at].ubSectorZ = z;
+		places[at].next = at + 1 < places.size() ? &places[at + 1] : nullptr;
+	};
+	put(0, 13, 4, 1); put(1, 10, 9, 2); put(2, 10, 9, 1); put(3, 40, 9, 1);
+	UNDERGROUND_SECTORINFO* const before = gpUndergroundSectorInfoHead;
+	gpUndergroundSectorInfoHead = places.data();
+	CHECK(CaptureDedicatedCoopUnderground().empty(), "nobody has been below the ground");
+	places[0].fVisited = TRUE; places[0].uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 12;
+	places[1].uiFlags = SF_ALREADY_VISITED; places[1].ubNumCreatures = 3;
+	places[2].uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 5;
+	places[3].fVisited = TRUE;
+	const auto known = CaptureDedicatedCoopUnderground();
+	CHECK(known.size() == 2 && known[0].level == 1 && known[0].sector == D13 && known[0].items == 12 && !known[0].lair &&
+		known[1].level == 2 && known[1].sector == CoopCampaignMapSector(10, 9) && known[1].lair,
+		"two places, their items and the creatures; the third and one off the map are not told");
+	CoopBookView view;
+	CoopBookPublisher book;
+	WriteDedicatedCoopUnderground(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopUndergroundPage) == 0, "while the campaign may not be read there is no page");
+	view.strategic = true;
+	WriteDedicatedCoopUnderground(view, book);
+	WriteDedicatedCoopUnderground(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopUndergroundPage) == 1, "one page, and nothing new is nothing sent");
+	places[2].fVisited = TRUE;
+	WriteDedicatedCoopUnderground(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopUndergroundPage) == 2 && book.revision(CoopBookChapter::Country, 0) == 0,
+		"somebody goes down there, and the page of the surface is another one");
+	gpUndergroundSectorInfoHead = before;
+}
+
+// Stock's other maps: which there are, every sector's weather, and the disease the team knows of.
+void OtherMaps()
+{
+	const auto options = std::make_unique<GAME_EXTERNAL_OPTIONS>(gGameExternalOptions);
+	gGameExternalOptions.gfAllowRain = gGameExternalOptions.gfAllowSandStorms = gGameExternalOptions.gfAllowSnow = FALSE;
+	gGameExternalOptions.fDisease = FALSE;
+	SectorInfo[D13].usWeather = 1;
+	auto maps = CaptureDedicatedCoopMapColours();
+	CHECK(!maps.weatherMap && !maps.diseaseMap && !maps.weather[D13] && maps.disease.empty(), "a campaign without weather and disease");
+	gGameExternalOptions.gfAllowRain = TRUE;
+	gGameExternalOptions.fDisease = gGameExternalOptions.fDiseaseStrategic = TRUE;
+	SectorInfo[B13].usWeather = 200;
+	SectorInfo[D15].fDiseasePoints = SectorInfo[D13].fDiseasePoints = 9500.0f;
+	SectorInfo[D15].usNumCorpses = 7;
+	SectorInfo[D15].usInfectionFlag |= SECTORDISEASE_DIAGNOSED_PLAYER;
+	maps = CaptureDedicatedCoopMapColours();
+	CHECK(maps.weatherMap && maps.diseaseMap && maps.weather[D13] == MAP_SHADE_LT_CYAN && maps.weather[B13] == MAP_SHADE_BLACK,
+		"rain in stock's colour, and none for a weather stock does not have");
+	CHECK(maps.disease.size() == 1 && maps.disease[0].sector == D15 && maps.disease[0].corpses == 7 && maps.disease[0].points == 950000 &&
+		maps.disease[0].colour == MAP_SHADE_LT_RED, "the disease only where somebody found it");
+	CoopBookView view;
+	CoopBookPublisher book;
+	view.tactical = true;
+	WriteDedicatedCoopMapColours(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapColoursPage) == 0, "not while a sector is loaded");
+	view.strategic = true;
+	WriteDedicatedCoopMapColours(view, book);
+	CHECK(book.revision(CoopBookChapter::Country, CoopMapColoursPage) == 1, "but with the map");
+	SectorInfo[D13].usWeather = SectorInfo[B13].usWeather = 0;
+	SectorInfo[D15].fDiseasePoints = SectorInfo[D13].fDiseasePoints = 0.0f;
+	SectorInfo[D15].usNumCorpses = 0;
+	SectorInfo[D15].usInfectionFlag = 0;
+	gGameExternalOptions = *options;
+}
+
 CoopBookAnswer Order(const CoopBookView& view, std::vector<std::uint8_t> bytes)
 {
 	CoopBookOrder order;
@@ -263,6 +337,8 @@ int main()
 	EnemiesAndSectors();
 	TownsAndSites();
 	Page();
+	BelowTheGround();
+	OtherMaps();
 	LandingZone(*repository.resolve(1));
 	CHECK(GetWorldTotalSeconds() == clock, "nobody touched the clock");
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); ResetJa2TacticalEntityDirectory();
