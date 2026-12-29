@@ -11155,6 +11155,12 @@ require_ordered_fragments(coop_atmosphere_client_code
   "CoopClientWordFor(attention, told && told->low);"
   "void BeginCoopClientSectorLoad("
   "state.sectorSeen = state.sectorFades = false;")
+require_ordered_fragments(coop_atmosphere_client_code
+  "The loading picture's hint must stand among the player's messages, as stock's screens put it there"
+  "TakeLoadScreenHintForLog(hint,"
+  "addOwnMessage(FullEngineCoopClientLocalLine(hint, FONT_GRAY2, MSG_INTERFACE))"
+  "state.scene.sectorShown();"
+  "TellHint();")
 # Stock's rain, snow and sand fall over the frame that is shown, in single player and for
 # a co-op client, and never into the frame buffer, which the next frame is drawn upon.
 require_ordered_fragments(coop_atmosphere_client_code

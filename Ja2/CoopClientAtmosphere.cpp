@@ -5,6 +5,7 @@
 #include "CoopClientOverheadMap.h"
 #include "CoopClientScenes.h"
 #include "CoopClientSectorPicture.h"
+#include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientScreen.h"
@@ -14,6 +15,7 @@
 #include "Animation Data.h"
 #include "Cursor Control.h"
 #include "FileMan.h"
+#include "Font Control.h"
 #include "Font.h"
 #include "GameSettings.h"
 #include "Loading Screen.h"
@@ -34,6 +36,7 @@
 #include "gameloop.h"
 #include "local.h"
 #include "mainmenuscreen.h"
+#include "message.h"
 #include "screenids.h"
 #include "soundman.h"
 #include "sysutil.h"
@@ -44,6 +47,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace
 {
@@ -207,6 +211,14 @@ void DrawTitle(AtmosphereState& state) noexcept
 	catch (...) { state.titleMissing = true; }
 	if (state.titleMissing) BlackFrame();
 	else state.saved = SavedPicture::Title;
+}
+
+// The hint of the loading picture stands among the messages after it, for who reads slowly.
+void TellHint() noexcept
+{
+	CHAR16 hint[CoopSession::CoopMessageLogLineUnits + 1] = {};
+	if (TakeLoadScreenHintForLog(hint, static_cast<UINT32>(std::size(hint))))
+		(void)GetFullEngineCoopClientRuntime().addOwnMessage(FullEngineCoopClientLocalLine(hint, FONT_GRAY2, MSG_INTERFACE));
 }
 
 void DrawLoading(AtmosphereState& state, const LoadingKey& key) noexcept
@@ -779,6 +791,7 @@ void ServiceCoopClientAtmosphere() noexcept
 	if (sector)
 	{
 		state.scene.sectorShown();
+		TellHint();
 		state.saved = SavedPicture::None;
 		state.hintChosen = false;
 		if (!state.sectorSeen || !state.sectorFades)
