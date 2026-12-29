@@ -29,11 +29,12 @@
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopMapDetails.h"
-#include "DedicatedCoopUnderground.h"
 #include "DedicatedCoopWorldUse.h"
+#include "DedicatedCoopMapCharacter.h"
+#include "DedicatedCoopMapColours.h"
+#include "DedicatedCoopUnderground.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
-#include "DedicatedCoopIntelMap.h"
 #include "DedicatedCoopLaptopOrders.h"
 #include "DedicatedCoopSections.h"
 #include <Multiplayer/CoopCampaignSections.h>
@@ -80,6 +81,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopUnderground},
 		{CoopSession::CoopBookChapter::Country, 500, WriteDedicatedCoopMapDetails},
+		{CoopSession::CoopBookChapter::Country, 5000, WriteDedicatedCoopMapColours},
 		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
 		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},
 		{CoopSession::CoopBookChapter::Players, 500, &WriteDedicatedCoopPlayers},
@@ -95,9 +97,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
 		{CoopSession::CoopBookChapter::WorldUse, 100, &WriteDedicatedCoopWorldUse},
+		{CoopSession::CoopBookChapter::MapCharacter, 250, &WriteDedicatedCoopMapCharacter},
 		{CoopSession::CoopBookChapter::Campaign, 0, &WriteDedicatedCoopSections},
-		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopIntelMap},
-		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopWeatherMap},
 	};
 	return rows;
 }
@@ -184,6 +185,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopWorldUseOrder::Aid, &RunDedicatedCoopAid},
 		{CoopSession::CoopWorldUseOrder::PutAway, &PutDedicatedCoopAway},
 		{CoopSession::CoopWorldUseOrder::Range, &AskDedicatedCoopRange},
+		{CoopSession::CoopMapGroupOrderKind, &RunDedicatedCoopMapGroup},
 	});
 	return rows;
 }

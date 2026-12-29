@@ -2,6 +2,7 @@
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
 #include <Ja2/CoopClientCountry.h>
+#include <Ja2/CoopClientMapColours.h>
 #include <Ja2/CoopClientAutoResolve.h>
 #include <Ja2/CoopClientPlacement.h>
 #include <Ja2/FullEngineCoopClientController.h>
@@ -2125,11 +2126,10 @@ void PrintMapCountry(std::size_t sector, bool inMap) noexcept
 	for (std::size_t shade = 1; shade < drawn.shades.size(); ++shade) shaded += drawn.shades[shade];
 	std::printf(",\"drawn\":{\"shaded\":%u,\"town_icons\":%u,\"site_names\":%u,\"mine_icons\":%u,\"mine_texts\":%u,"
 		"\"enemy_boxes\":%u,\"enemy_tanks\":%u,\"unknown_enemies\":%u,\"arrows\":%u,\"items\":%u,\"landing\":[%u,%u],"
-		"\"helicopter\":%s,\"weather\":%u,\"intel_colours\":%u,\"intel_symbols\":%u}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
+		"\"helicopter\":%s,\"intel_symbols\":%u}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
 		unsigned(drawn.mineTexts), unsigned(drawn.enemyBoxes), unsigned(drawn.enemyTanks), unsigned(drawn.unknownEnemies),
 		unsigned(drawn.arrows), unsigned(drawn.items), drawn.landing ? unsigned(drawn.landingX) : 0u,
-		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter), unsigned(drawn.weather),
-		unsigned(drawn.intelColours), unsigned(drawn.intelSymbols));
+		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter), unsigned(CoopClientMapIntelMarks()));
 	const FullEngineCoopClientMapSectorBoxDrawn& box = GetFullEngineCoopClientMapSectorBoxDrawn();
 	std::printf(",\"box\":{\"shown\":%s,\"sector\":[%u,%u],\"rect\":[%d,%d,%d,%d],\"exit\":[%d,%d,%d,%d],\"lines\":[",
 		yes(box.shown), unsigned(box.sectorX), unsigned(box.sectorY), static_cast<int>(box.x), static_cast<int>(box.y),
@@ -2653,10 +2653,10 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	using Filter = FullEngineCoopClientMapFilter;
 	const auto filterOn = [filters](Filter filter) { return filters != nullptr && filters->on(filter) ? "true" : "false"; };
 	std::printf(",\"filters\":{\"towns\":%s,\"mines\":%s,\"teams\":%s,\"militia\":%s,\"items\":%s,"
-		"\"weather\":%s,\"intel\":%s,\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
+		"\"disease\":%s,\"weather\":%s,\"intel\":%s,\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
 		filterOn(Filter::Towns), filterOn(Filter::Mines), filterOn(Filter::Teams), filterOn(Filter::Militia),
-		filterOn(Filter::Items), filterOn(Filter::Weather), filterOn(Filter::Intel),
-		filters != nullptr && filters->airspace() ? static_cast<unsigned>(filters->colour()) : 0u,
+		filterOn(Filter::Items), filterOn(Filter::Disease), filterOn(Filter::Weather), filterOn(Filter::Intel),
+		filters != nullptr && filters->on(Filter::Airspace) ? static_cast<unsigned>(filters->colour()) : 0u,
 		unsigned(drawn.boxes), unsigned(drawn.arrows), unsigned(drawn.routes), unsigned(drawn.townLabels));
 	// Stock's three box colours (F2): on duty, assigned, vehicles.
 	std::printf(",\"drawn_box_kinds\":[%u,%u,%u]", unsigned(drawn.boxKinds[0]), unsigned(drawn.boxKinds[1]),
@@ -2734,7 +2734,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		unsigned(panel.exitFrames[1]), unsigned(panel.exitFrames[2]), panel.exitHatched[0] ? "true" : "false",
 		panel.exitHatched[1] ? "true" : "false", panel.exitHatched[2] ? "true" : "false");
 	// The filter buttons (S6a), Towns, Mines, Teams, Militia, Airspace, Items,
-	// Weather, Intel: the frames drawn and whether each was hatched.
+	// Disease, Weather, Intel (one that is not there in this campaign has frame 0):
+	// the frames drawn and whether each was hatched.
 	std::printf(",\"filter_frames\":[");
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
 		std::printf("%s%u", index ? "," : "", unsigned(panel.filterFrames[index]));
