@@ -15,6 +15,7 @@
 #include "worldman.h"
 #include "Isometric Utils.h"
 #include "Interactive Tiles.h"
+#include "Structure Wrap.h"
 
 #include <algorithm>
 #include <array>
@@ -792,14 +793,17 @@ FullEngineCoopClientPresentationStaticGeometry::revealRooms(
 	return Result::Success;
 }
 
-bool FullEngineCoopClientFurniturePictureAt(
-	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept
+namespace
+{
+// Where the picture of a piece on this tile that `wanted` takes ends below, when the point is on it; else -1.
+template <typename Wanted>
+std::int32_t PictureUnderPoint(std::int32_t grid, std::int32_t screenX, std::int32_t screenY, Wanted wanted) noexcept
 {
 	if (gpWorldLevelData == nullptr || TileIsOutOfBounds(grid) ||
-		screenX < 0 || screenX > INT16_MAX || screenY < 0 || screenY > INT16_MAX) return false;
+		screenX < 0 || screenX > INT16_MAX || screenY < 0 || screenY > INT16_MAX) return -1;
 	for (STRUCTURE* part = GetMapElement(grid).pStructureHead; part != nullptr; part = part->pNext)
 	{
-		if ((part->fFlags & (STRUCTURE_WALLSTUFF | STRUCTURE_PERSON | STRUCTURE_CORPSE)) != 0) continue;
+		if (!wanted(*part)) continue;
 		// Only the base tile of a large piece carries its picture.
 		const STRUCTURE* const base = FindBaseStructure(part);
 		if (base == nullptr || TileIsOutOfBounds(base->sGridNo)) continue;
@@ -813,8 +817,24 @@ bool FullEngineCoopClientFurniturePictureAt(
 			if (screenX >= picture.iLeft && screenX <= picture.iRight &&
 				screenY >= picture.iTop && screenY <= picture.iBottom &&
 				RefinePointCollisionOnStruct(base->sGridNo, static_cast<INT16>(screenX), static_cast<INT16>(screenY),
-					static_cast<INT16>(picture.iLeft), static_cast<INT16>(picture.iBottom), node)) return true;
+					static_cast<INT16>(picture.iLeft), static_cast<INT16>(picture.iBottom), node)) return picture.iBottom;
 		}
 	}
-	return false;
+	return -1;
+}
+}
+
+bool FullEngineCoopClientFurniturePictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept
+{
+	return PictureUnderPoint(grid, screenX, screenY, [](const STRUCTURE& part) noexcept {
+		return (part.fFlags & (STRUCTURE_WALLSTUFF | STRUCTURE_PERSON | STRUCTURE_CORPSE)) == 0; }) >= 0;
+}
+
+std::int32_t FullEngineCoopClientDoorPictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept
+{
+	const std::int32_t bottom = PictureUnderPoint(grid, screenX, screenY, [](const STRUCTURE& part) noexcept {
+		return (part.fFlags & STRUCTURE_ANYDOOR) != 0; });
+	return bottom >= 0 && IsDoorVisibleAtGridNo(grid) ? bottom : -1;
 }

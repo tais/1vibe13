@@ -57,6 +57,22 @@ ASSIGNMENT_DEAD, ASSIGNMENT_POW = 57, 59  # Strategic/Assignments.h
 A9 = [9, 1]
 
 
+def escape_until(probe, guard, deadline, closed, what, presses=4):
+    """Esc on the map until `closed` holds. Stock's Esc ends a map message first,
+    then a line somebody says, and only then closes the menu, so a merc who talks
+    takes the first one. Never pressed again once the menu is gone: then it would
+    do the next thing in stock's chain."""
+    _, _, _, wait_map = _map()
+    for press in range(1, presses + 1):
+        ui = wait_ui(probe, deadline, guard, lambda v: v["ready"])
+        scoped_input(probe, ui, KEY_ESC, deadline, guard)
+        try:
+            return wait_map(probe, guard, deadline, A9, closed, f"{what} ({press} presses)", within=5)
+        except SmokeFailure:
+            if press == presses:
+                raise
+
+
 def _map():
     """The map probes' helpers, imported late: they import this module (press_run, skip_scene)."""
     import full_engine_coop_installed_map_team as team
@@ -413,10 +429,8 @@ def menu_holds_time(probe, guard, timeout):
         sent = (after["time_result"] or {}).get("request_id", 0)
         if after["time_pending"] or sent != before:
             raise SmokeFailure(f"{name} sent a time request under the open contract menu: {after['time_result']}")
-    ui = wait_ui(probe, deadline, guard, lambda v: v["ready"])
-    scoped_input(probe, ui, KEY_ESC, deadline, guard)
-    wait_map(probe, guard, deadline, A9, lambda v: v["contract"]["state"] == CLOSED and not v["contract"]["menu"],
-             "Esc closing the menu")
+    escape_until(probe, guard, deadline, lambda v: v["contract"]["state"] == CLOSED and not v["contract"]["menu"],
+                 "Esc closing the menu")
     return {"actor": actor, "time_receipt": before}
 
 

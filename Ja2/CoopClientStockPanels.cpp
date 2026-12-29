@@ -220,7 +220,8 @@ bool PicturesExist()
 	return !UsingNewInventorySystem() || Exists("INTERFACE\\backpack_buttons.sti");
 }
 
-// Eight and ten faces need stock's wider screens; its own option is turned down there too.
+// Eight and ten faces need stock's wider screens, ten also fit on 1024x768 (Ja2/local.h, SaveLoadGame.cpp);
+// stock's own option is turned down on the smaller ones too.
 void FitSquadToScreen() noexcept
 {
 	if (gGameOptions.ubSquadSize > 8 && iResolution < _1280x720) gGameOptions.ubSquadSize = 8;

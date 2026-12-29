@@ -235,9 +235,17 @@ def watch_battle(probes, guard, server, timeout, evidence, outcome):
             raise SmokeFailure("the battle closed without an autoresolve summary")
         time.sleep(0.1)
     check_resolution(resolution, outcome)
-    after = ready_campaigns(probes, guard, time.monotonic() + timeout)[0]
-    if after["world_seconds"] != before["world_seconds"]:
-        raise SmokeFailure("the clock moved during the autoresolve")
+    # Stock charges the battle's own length when the window goes, and nothing else.
+    due = before["world_seconds"] + resolution["battle_seconds"]
+    after = None
+    while time.monotonic() < deadline:
+        after = ready_campaigns(probes, guard, deadline)[0]
+        if after["world_seconds"] >= due:
+            break
+        time.sleep(0.1)
+    if after is None or after["world_seconds"] != due:
+        raise SmokeFailure(f"the clock did not move by the battle's {resolution['battle_seconds']} seconds: "
+                           f"{before['world_seconds']} -> {after and after['world_seconds']}")
     if any(window(probe, "autoresolve", guard, deadline) for probe in probes):
         raise SmokeFailure("a player still sees the autoresolve window after Done")
     return leader, resolution

@@ -11,9 +11,8 @@ from full_engine_coop_installed_process_smoke import SmokeFailure
 DECORATION = Path(__file__).resolve().parents[1] / "Ja2" / "FullEngineCoopClientCursorDecoration.h"
 
 
-def cursor(kind=WALK, value=16, invalid=False, flash_ms=0, color=208, centred=None, point=(16, 14), drawn=True,
+def cursor(kind=WALK, value=16, invalid=False, flash_ms=0, color=208, centred=False, point=(16, 14), drawn=True,
            box=(17, 20, 35, 35), bar=False):
-    centred = kind == WALK if centred is None else centred
     return {"kind": "cursor", "cursor": kind, "decoration": {
         "box": list(box) if box else None,
         "number": {"shown": True, "value": value, "invalid": invalid, "flash_ms": flash_ms, "color": color,
@@ -64,7 +63,7 @@ class MovePreviewProbeTests(unittest.TestCase):
         self.assertTrue(move_preview.check_move_number(
             cursor(value=30, invalid=True, flash_ms=200, color=141), unaffordable)["invalid"])
         for broken, preview in ((cursor(kind=TARGET), affordable), (cursor(value=15), affordable),
-                                (cursor(invalid=True), affordable), (cursor(centred=False), affordable),
+                                (cursor(invalid=True), affordable), (cursor(centred=True), affordable),
                                 (cursor(kind=RUN, centred=True), affordable),
                                 (cursor(kind=RUN, point=(17, 17)), affordable), (cursor(box=(17, 17, 35, 35)), affordable),
                                 (cursor(box=None), affordable), (cursor(color=141), affordable),
