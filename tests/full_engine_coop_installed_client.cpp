@@ -20,7 +20,7 @@
 #include <Ja2/FullEngineCoopClientPresentationStaticGeometry.h>
 #include <Ja2/FullEngineCoopClientRuntime.h>
 #include <Ja2/FullEngineCoopClientScreen.h>
-#include <Ja2/FullEngineCoopClientMoneyBox.h>
+#include <Ja2/CoopClientItemBox.h>
 #include <Ja2/FullEngineCoopClientMapPanel.h>
 #include <Ja2/FullEngineCoopClientMapSectorBox.h>
 #include <Ja2/FullEngineCoopClientMapRoutes.h>
@@ -673,42 +673,64 @@ void PrintBox(const FullEngineCoopClientMapAssignDrawn& drawn) noexcept
 void PrintTacticalBox() noexcept { PrintBox(GetFullEngineCoopClientMapAssignDrawn()); }
 void PrintCampaignBox() noexcept { PrintBox(GetFullEngineCoopClientCampaignMessageDrawn()); }
 
+// Stock's item box and what opens from it (CoopClientItemBox.h), with the middle of all
+// that can be clicked, and its question with the answers.
+void PrintItemBox(const CoopClientItemBoxControls& box) noexcept
+{
+	using Point = CoopClientItemBoxControls::Point;
+	const auto points = [](const char* name, const std::vector<Point>& list) {
+		std::printf(",\"%s\":[", name);
+		for (std::size_t index = 0; index < list.size(); ++index)
+			std::printf("%s[%d,%d]", index ? "," : "", int(list[index].x), int(list[index].y));
+		std::fputs("]", stdout);
+	};
+	static constexpr const char* Kinds[] = {"none", "box", "stack", "ring"};
+	std::printf(",\"item_box\":{\"kind\":\"%s\",\"slot\":%u,\"object\":%u,\"item\":%u,\"inside\":%u,\"tab\":%u,\"menu\":%s,"
+		"\"rect\":[%d,%d,%d,%d],\"ammunition\":[%d,%d]", Kinds[static_cast<std::size_t>(box.kind)], unsigned(box.slot),
+		unsigned(box.object), unsigned(box.item), unsigned(box.inside), unsigned(box.tab), box.menu ? "true" : "false", int(box.left),
+		int(box.top), int(box.width), int(box.height), int(box.ammunition.x), int(box.ammunition.y));
+	points("places", box.places);
+	points("tabs", box.tabs);
+	points("cells", box.cells);
+	points("answers", box.answers);
+	std::printf(",\"asks\":%s", box.asks ? "true" : "false");
+	PrintAsciiField("question", box.question.c_str());
+	std::fputs("}", stdout);
+}
+
 // Stock's money box over the merc's panel: the slot being split (65535 for the
 // account), the amounts, its corner and the middle of $1000, $100, $10 and Done.
 // "pixels" is a checksum of the finished frame where the box stands, or last
 // stood: a box that something else paints over reads like no box at all.
-void PrintMoneyBox() noexcept
+void PrintMoneyBox(const CoopClientItemBoxControls& box) noexcept
 {
-	static std::array<std::int32_t, 2> corner{{-1, -1}};
-	const FullEngineCoopClientMoneyBoxControls box = CaptureFullEngineCoopClientMoneyBoxControls();
-	if (box.shown) corner = {box.left, box.top};
+	static std::array<std::int32_t, 4> place{{-1, -1, 0, 0}};
+	if (box.money) place = {box.left, box.top, box.width, box.height};
 	std::uint64_t pixels = 0;
 	UINT32 pitch = 0;
-	if (corner[0] >= 0 && corner[1] >= 0 && corner[0] + FullEngineCoopClientMoneyBoxLayout::Width <= SCREEN_WIDTH &&
-		corner[1] + FullEngineCoopClientMoneyBoxLayout::Height <= SCREEN_HEIGHT)
+	if (place[0] >= 0 && place[1] >= 0 && place[0] + place[2] <= SCREEN_WIDTH && place[1] + place[3] <= SCREEN_HEIGHT)
 		if (const BYTE* const frame = LockVideoSurface(FRAME_BUFFER, &pitch))
 		{
 			pixels = 1469598103934665603ull;
-			for (std::int32_t y = 0; y < FullEngineCoopClientMoneyBoxLayout::Height; ++y)
+			for (std::int32_t y = 0; y < place[3]; ++y)
 			{
-				const BYTE* const row = frame + static_cast<std::size_t>(corner[1] + y) * pitch +
-					static_cast<std::size_t>(corner[0]) * sizeof(PIXEL);
-				for (std::size_t index = 0; index < FullEngineCoopClientMoneyBoxLayout::Width * sizeof(PIXEL); ++index)
+				const BYTE* const row = frame + static_cast<std::size_t>(place[1] + y) * pitch +
+					static_cast<std::size_t>(place[0]) * sizeof(PIXEL);
+				for (std::size_t index = 0; index < static_cast<std::size_t>(place[2]) * sizeof(PIXEL); ++index)
 					pixels = (pixels ^ row[index]) * 1099511628211ull;
 			}
 			UnLockVideoSurface(FRAME_BUFFER);
 		}
 	std::printf(",\"money_box\":{\"shown\":%s,\"source\":%u,\"remaining\":%u,\"removing\":%u,\"corner\":[%d,%d],\"buttons\":[",
-		box.shown ? "true" : "false", unsigned(box.source), unsigned(box.remaining), unsigned(box.removing), int(box.left),
-		int(box.top));
-	for (std::size_t index = 0; index < box.buttons.size(); ++index)
-		std::printf("%s[%d,%d]", index ? "," : "", int(box.buttons[index][0]), int(box.buttons[index][1]));
+		box.money ? "true" : "false", box.slot == NoItemBoxSlot ? 0xffffu : unsigned(box.slot), unsigned(box.remaining),
+		unsigned(box.removing), int(box.left), int(box.top));
+	for (std::size_t index = 0; index < box.moneyButtons.size(); ++index)
+		std::printf("%s[%d,%d]", index ? "," : "", int(box.moneyButtons[index].x), int(box.moneyButtons[index].y));
 	std::printf("],\"pixels\":\"%llx\"}", static_cast<unsigned long long>(pixels));
 }
 
 // Stock's pickup menu (the things in the pile, a page of lines with item, count,
-// chosen and middle, and the buttons OK, up, all, down and cancel) and its stack
-// popup (the slot, and the middle of the first cells).
+// chosen and middle, and the buttons OK, up, all, down and cancel).
 void PrintItemLists() noexcept
 {
 	const FullEngineCoopClientItemListControls lists = CaptureFullEngineCoopClientItemListControls();
@@ -724,9 +746,6 @@ void PrintItemLists() noexcept
 	std::fputs("],\"buttons\":[", stdout);
 	for (std::size_t index = 0; lists.pile != 0 && index < lists.buttons.size(); ++index)
 		std::printf("%s[%d,%d]", index ? "," : "", int(lists.buttons[index][0]), int(lists.buttons[index][1]));
-	std::printf("],\"popup\":%d,\"cells\":[", lists.cells != 0 ? int(lists.popupSlot) : -1);
-	for (std::size_t index = 0; index < lists.cells && index < lists.cellAt.size(); ++index)
-		std::printf("%s[%d,%d]", index ? "," : "", int(lists.cellAt[index][0]), int(lists.cellAt[index][1]));
 	std::fputs("]}", stdout);
 }
 
@@ -870,7 +889,9 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 		}
 		std::printf("\"}");
 		PrintTacticalBox();
-		PrintMoneyBox();
+		const CoopClientItemBoxControls itemBox = CaptureCoopClientItemBoxControls();
+		PrintItemBox(itemBox);
+		PrintMoneyBox(itemBox);
 		PrintItemLists();
 		PrintExitMenu(c);
 	}
@@ -2104,10 +2125,11 @@ void PrintMapCountry(std::size_t sector, bool inMap) noexcept
 	for (std::size_t shade = 1; shade < drawn.shades.size(); ++shade) shaded += drawn.shades[shade];
 	std::printf(",\"drawn\":{\"shaded\":%u,\"town_icons\":%u,\"site_names\":%u,\"mine_icons\":%u,\"mine_texts\":%u,"
 		"\"enemy_boxes\":%u,\"enemy_tanks\":%u,\"unknown_enemies\":%u,\"arrows\":%u,\"items\":%u,\"landing\":[%u,%u],"
-		"\"helicopter\":%s}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
+		"\"helicopter\":%s,\"weather\":%u,\"intel_colours\":%u,\"intel_symbols\":%u}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
 		unsigned(drawn.mineTexts), unsigned(drawn.enemyBoxes), unsigned(drawn.enemyTanks), unsigned(drawn.unknownEnemies),
 		unsigned(drawn.arrows), unsigned(drawn.items), drawn.landing ? unsigned(drawn.landingX) : 0u,
-		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter));
+		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter), unsigned(drawn.weather),
+		unsigned(drawn.intelColours), unsigned(drawn.intelSymbols));
 	const FullEngineCoopClientMapSectorBoxDrawn& box = GetFullEngineCoopClientMapSectorBoxDrawn();
 	std::printf(",\"box\":{\"shown\":%s,\"sector\":[%u,%u],\"rect\":[%d,%d,%d,%d],\"exit\":[%d,%d,%d,%d],\"lines\":[",
 		yes(box.shown), unsigned(box.sectorX), unsigned(box.sectorY), static_cast<int>(box.x), static_cast<int>(box.y),
@@ -2631,9 +2653,10 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	using Filter = FullEngineCoopClientMapFilter;
 	const auto filterOn = [filters](Filter filter) { return filters != nullptr && filters->on(filter) ? "true" : "false"; };
 	std::printf(",\"filters\":{\"towns\":%s,\"mines\":%s,\"teams\":%s,\"militia\":%s,\"items\":%s,"
-		"\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
+		"\"weather\":%s,\"intel\":%s,\"airspace\":%u},\"drawn_boxes\":%u,\"drawn_arrows\":%u,\"drawn_routes\":%u,\"town_labels\":%u",
 		filterOn(Filter::Towns), filterOn(Filter::Mines), filterOn(Filter::Teams), filterOn(Filter::Militia),
-		filterOn(Filter::Items), filters != nullptr ? static_cast<unsigned>(filters->colour()) : 0u,
+		filterOn(Filter::Items), filterOn(Filter::Weather), filterOn(Filter::Intel),
+		filters != nullptr && filters->airspace() ? static_cast<unsigned>(filters->colour()) : 0u,
 		unsigned(drawn.boxes), unsigned(drawn.arrows), unsigned(drawn.routes), unsigned(drawn.townLabels));
 	// Stock's three box colours (F2): on duty, assigned, vehicles.
 	std::printf(",\"drawn_box_kinds\":[%u,%u,%u]", unsigned(drawn.boxKinds[0]), unsigned(drawn.boxKinds[1]),
@@ -2710,8 +2733,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	std::printf(",\"exit_frames\":[%u,%u,%u],\"exit_hatched\":[%s,%s,%s]", unsigned(panel.exitFrames[0]),
 		unsigned(panel.exitFrames[1]), unsigned(panel.exitFrames[2]), panel.exitHatched[0] ? "true" : "false",
 		panel.exitHatched[1] ? "true" : "false", panel.exitHatched[2] ? "true" : "false");
-	// The filter buttons (S6a), Towns, Mines, Teams, Militia, Airspace, Items:
-	// the frames drawn and whether each was hatched.
+	// The filter buttons (S6a), Towns, Mines, Teams, Militia, Airspace, Items,
+	// Weather, Intel: the frames drawn and whether each was hatched.
 	std::printf(",\"filter_frames\":[");
 	for (std::size_t index = 0; index < FullEngineCoopClientMapFilterCount; ++index)
 		std::printf("%s%u", index ? "," : "", unsigned(panel.filterFrames[index]));
@@ -2758,7 +2781,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		{"laptop_rect", Hit::Laptop}, {"tactical_rect", Hit::Tactical}, {"options_rect", Hit::Options},
 		{"clock_rect", Hit::Clock}, {"towns_rect", Hit::Towns}, {"mines_rect", Hit::Mines},
 		{"teams_rect", Hit::Teams}, {"militia_rect", Hit::Militia}, {"airspace_rect", Hit::Airspace},
-		{"items_rect", Hit::Items}};
+		{"items_rect", Hit::Items}, {"weather_rect", Hit::Weather}, {"intel_rect", Hit::Intel}};
 	for (const auto& part : parts)
 	{
 		FullEngineCoopClientMapPanelRect rect;
@@ -2782,8 +2805,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 // END, SHIFT_PGUP, SHIFT_PGDN, ESC (M1b: it ends stock's map note, or a
 // route plot), and stock's merc and line keys (S5b): LEFT, RIGHT (the
 // previous and next merc), UP, DOWN (the message list by a line), PGUP and
-// PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A
-// and I (queued lower case, as stock binds them), and ENTER for a box's OK.
+// PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A,
+// I, Q and R (queued lower case, as stock binds them), and ENTER for a box's OK.
 // Over the pre-battle panel A, E and R are its buttons.
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
@@ -2792,7 +2815,7 @@ void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 		{"ENTER", ENTER}, {"E", 'e'}, {"R", 'r'},
 		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
 		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}, {"T", 't'}, {"W", 'w'},
-		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}};
+		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}, {"Q", 'q'}};
 	UINT32 key = 0;
 	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
 	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||

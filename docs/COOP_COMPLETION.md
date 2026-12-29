@@ -14313,15 +14313,16 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 The Laptop button (and stock's L) opens stock's laptop on a client: the same pages, pictures, sounds, mouse and keys, run by
 stock's own code. It replaces the co-op text panel, which only the older installed probes still open.
 
-- **A copy of the campaign.** The server reads eleven parts of the running campaign with stock's own savers (options, quests
-  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team) and the clients
+- **A copy of the campaign.** The server reads fifteen parts of the running campaign with stock's own savers (options, quests
+  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team, the private
+  military company, the intel market, the history of the battles, the militia one by one) and the clients
   put them into stock's own data (`Multiplayer/CoopCampaignSections.*`, `Ja2/DedicatedCoopSections.*`,
   `Ja2/CoopCampaignSectionData.*`, `Ja2/CoopClientMirror.*`; chapter `Campaign` of the shared book). Only blocks that changed
   travel. After a break in the connection the client says what it still has.
 - **The screen.** `Ja2/CoopClientStockScreens.*` does for the laptop and stock's message boxes what the game loop does in
   single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
   player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player, also one about
-  a vehicle.
+  a vehicle or whether to go back to an older save, which then lies over the map.
 - **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
   A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, reading a file, a M.E.R.C. account, its bill and its mercs, a
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
@@ -14341,8 +14342,8 @@ stock's own code. It replaces the co-op text panel, which only the older install
   of the sector away for that time (`SectorPutAway`) and loads it again when the player goes back to the sector; the server
   and the other player keep playing in it. In a battle the button is gray: the team would wait for a player who reads mail.
 
-Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
-company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
+Left out on purpose: the sites whose records do not travel are hidden (rebel command, briefing room, encyclopedia; all three
+are switched off in the installed game's settings). Mister Kulba cannot be hired
 in the main campaign's M.E.R.C. Where people are who never worked for the players does not travel at all: no page shows it.
 
 **The first team.** The new game's laptop is this one too. Whoever is hired there, at A.I.M., at M.E.R.C. or as an I.M.P.
@@ -14407,8 +14408,8 @@ with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc
 shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
 all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
 soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
-campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
-the next battle on the screen takes the same pages in again and lays the panels out anew.
+campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens,
+the item box and its copies too, and the next battle on the screen takes the same pages in again and lays the panels out anew.
 
 **The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
 frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
@@ -14439,8 +14440,7 @@ stays with the server. `SeatedRiders` puts stock's marks on the soldiers only wh
 to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
 world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
 
-Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
-buttons, and the stealing the hand cursor does in single player.
+Not there: the backpack and zip buttons, and the stealing the hand cursor does in single player.
 
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
@@ -14488,6 +14488,76 @@ the sector here (the Mines button still does it). The creature lair's warp quest
 Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
 `native_coop_routes`, `native_coop_map_boxes`, `native_coop_map_boxes_dismiss`, `native_coop_on_assignment_battle_in-sector`,
 `full_engine_coop_client_campaign_action_input`, and the Python tests of the peaceful-sector and retreat probes.
+
+### Every page of the laptop, and what it changes
+
+All sites, mails, files and buttons were gone through on 26 December. "Order" means that the server does it with stock's own
+function and checks it first; everything else on the pages only looks at the copy.
+
+| Page | What a player can change there | In co-op |
+|---|---|---|
+| Finances, history | nothing (paging) | works |
+| Personnel | nothing: its buttons, the inventory and the lists of the dead and departed only show | works |
+| Files | "read" | order |
+| E-mail | "read", delete; a bookmark that a mail brings (I.M.P., M.E.R.C., the company, the roster, the market) | orders |
+| A.I.M. | hiring, a message, a merc who hangs up; the members' lists, archives, policies, links change nothing | orders |
+| M.E.R.C. | opening the account, paying it, hiring, what its owner said already | orders |
+| Bobby Ray | the cart and its parcel | order ("Bobby Ray" above) |
+| I.M.P. | the finished character | order |
+| Florist | flowers with a card: price, day, destination, and what the queen answers in Meduna | order |
+| Funeral service | nothing: a link to the florist and words of sympathy | works |
+| Insurance | contracts; info and comments change nothing | order |
+| Merc comparison | nothing | works |
+| Campaign history | nothing | works, the battles are a part of the copy |
+| Private military company | militia for money | order |
+| Intel market | a look at a part of the map, a line of the list, a photo handed in | orders |
+| W.H.O. | the subscription (needs the setting for strategic disease, off in the installed game) | order |
+| Production | the switches of the factories, sent when the page is left (setting for factories, off) | order |
+| Militia roster | dismissing one of them (setting for individual militia, off) | order |
+| Rebel command | the whole site (setting, off): directives, teams, actions and missions, none of which has an order | hidden |
+| Briefing room, encyclopedia | nothing in the campaign (settings, off) | hidden |
+
+No mail of this campaign asks for a decision: stock's only question about mail is whether to delete it. The mail in which
+Enrico waits for an answer belongs to Unfinished Business.
+
+- **The company (`Laptop/PMC.cpp`).** The server says where its people can land, because a client does not know which
+  sectors are quiet. A team that another player hired first, a sector that was lost or a higher price is "out of date", and
+  nobody pays. Like all hiring, a team, the subscription and a dismissal also go beside a won sector and wait for the end
+  of a battle.
+- **The intel market (`Laptop/Intelmarket.cpp`).** The two lines of the hour are the server's. A line is bought by its number
+  and its text together, since the numbers shift when a helicopter is lost. Nobody pays twice for the same look at the map
+  or the same line. Points, not money, so it also works while a squad is in a sector, as in stock. In single player a part of
+  the map that was bought stays in the list until the page is opened again; here it goes at once.
+- **The florist.** The price is worked out by the server from the bouquet, the extras and the delivery; the page's own sum is
+  only the most the player agreed to.
+- **Once.** A lost answer does not matter: the order comes again with its number and the server gives the old answer. What
+  two players ask for at the same time is paid by one of them.
+- **While somebody clicks.** These pages make their buttons anew when they are drawn again, and with two players the records
+  change while one of them clicks. So neither records nor an answer come to the page while the left mouse button is down. A
+  photo stays on the page when the other player hands in the one before it.
+- **Settings.** Prices come from each machine's own settings. Where a client's differ, the server refuses a price that is too
+  low as "changed", every time. A site that only one player's settings switch off stays open for the others.
+- **Orders.** `Multiplayer/CoopLaptopOrders.h`: the chapter Laptop has fifteen kinds in use; the last three
+  (`SubscribeWho`, `SwitchFactories`, `DismissMilitia`) are in the chapter LaptopOrders2.
+
+**What the market tells, on the map.** Stock's two last buttons beside the filters are there: Weather (R) and Intel (Q), with
+stock's pictures, colours, symbols, words and the note that comes with the first look. The server works both maps out with
+stock's own `DetermineMapIntelData` and sends them as pages 0 and 1 of the chapter Intel (`Multiplayer/CoopIntelMap.h`,
+`Ja2/DedicatedCoopIntelMap.*`, `Ja2/CoopClientIntelMap.*`): generals and terrorists the team knows of, raids, transports,
+turncoats, factories and the places the quests' script marks. Both also come while a sector is loaded, because the map can
+be opened over it. Once the intel map was looked at, a sector's box says the same
+in words, as in stock. The Weather button is only there when the settings allow rain, storms or snow. The button of the
+disease map is missing (the setting is off); its place stays free.
+
+Found on the way: a second line of text for the same sector on the intel map was built with the text as an argument of its
+own `swprintf`, which on some systems loses the first line, in single player too. A client whose own setting keeps only a
+few reports of battles in its saves would also have cut the server's history.
+
+Tests: `coop_laptop_orders`, `native_coop_laptop_orders` (the company, the market, photos, the subscription, the factories,
+the roster, flowers and the queen, the two maps, and that the pages change nothing on a client), `native_campaign_sections`,
+`coop_client_map_knowledge`, `full_engine_coop_client_campaign_action_input` (buttons and keys). The probes
+`full_engine_coop_installed_laptop.py` (thirteen pages more) and `full_engine_coop_installed_map_filters.py` (weather, intel)
+have not run on the installed game yet.
 
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
 player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3
@@ -14777,8 +14847,8 @@ mercs on the way about that move; it lands them where the zone is when they arri
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
 
-Left: weather, intel and disease on the map, the levels below the ground, the items' list, militia orders with a right
-click, and flying the helicopter.
+Weather and intel came later with the laptop's sites ("Every page of the laptop"). Left: disease on the map, the levels below
+the ground, the items' list, militia orders with a right click, and flying the helicopter.
 
 Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
 `native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
@@ -15140,9 +15210,8 @@ belongs to the inventory revision the player saw; when the pile changes the choi
 A teammate's shot stops every order for a moment: the menu stays, and only its OK waits.
 A single thing is taken at once, without a menu.
 
-**An attachment.** The popup of a single item shows what is attached. A click takes that attachment off: `DetachItem`
-(kind 35, tag 86), into a free pocket or hand, from where it hangs on the cursor. The order names the object in the stack, the number
-of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
+**An attachment.** The first way to take one off was `DetachItem` (kind 35, tag 86). The server still takes that order; the
+client now sends what a player does in stock's own item box (below).
 
 **The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87). A merc farther away
 walks beside it first, when the points do for the walk and the loading together: the server answers with an ordinary move to
@@ -15157,8 +15226,7 @@ The owner's inventory record is version 2: for every pocket with a stack or atta
 object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
-Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, and holding
-the item that a whole-stack swap displaced.
+Not done: magazines put into an ammunition box, and holding the item that a whole-stack swap displaced.
 
 Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
@@ -15298,6 +15366,62 @@ Not seen on the installed game yet: both windows were built and tested without i
 Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
 `--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
+
+## Stock's item box, stack popup, money box and key ring (2026-12-26)
+
+A right-click in a merc's inventory opens stock's own box over the panel: the picture, all three tabs with their tooltips,
+the places for attachments, the ammunition button, the contents of a vest or a pack, and stock's menu on the picture.
+Stacks open stock's popup, and k the key ring. The money of a merc and of the account is stock's box, too. The money box and
+the stack popup the client had made by hand are gone.
+
+**Stock draws, and nothing changes here.** The box works on a private copy of the item as the server last told it. Every
+callback in `Interface Items.cpp` that would change something asks `Tactical/ItemBoxHost.h` first; with a host bound the
+click comes out as a wish (`Ja2/CoopClientItemBox.h`): an order for the server, or something the screen does itself, such as
+lifting one thing of a stack. When the next record comes the box shows it on the same tab. It closes when the item is gone
+or has become another one that this player did not ask for. Without a host nothing in single player is different.
+
+**One order for everything.** `ItemBoxOrder` (`Engine/Adapters/JA2/ItemBoxOrder.h`, twelve bytes) says what the player did
+and what they saw: attach to a chosen place, take off, the ammunition button, a line of the menu, split a crate, arm,
+disarm, set off, a grenade on impact or delayed, keys off and on, and stock's question whether two things shall become one.
+In a battle it travels as intent kind 70 and as journal tag 110, with the inventory revision the player saw. The server
+looks again, and `Tactical/ItemBoxActions.cpp` does it with stock's functions and stock's points. What stock would hang on
+its cursor goes to a free pocket or hand, from where the client shows it held; without a free place it lies on the ground.
+What a click could still cost by surprise is asked first, in stock's words: an attachment that never comes off, a merge, a
+whole stack to change, the timer or frequency of a bomb. New receipt reasons: `ItemDoesNotFit` (70), `ItemNotInBattle` (71).
+
+**What does not go together.** Client and server ask the same function, `ItemBoxPlaceTakes`, which is stock's own check for
+that place of that thing. On the client it speaks: "already got one of those attached", "cannot use your ... and your ... at
+the same time" and "cannot attach ... to this slot" are stock's lines, and no order goes out. A click on a thing in the
+panel fits something onto it only where stock lets the held thing be put down at all, so plates go into a worn vest through
+its box. The ammunition button takes the rounds out also when something else than ammunition of that gun is on the cursor,
+which stays there; only a box or crate of rounds is refused. Of a held stack one goes on, and the rest stays held.
+
+**For other screens.** The map's inventory and the shop open the same box: they give the item's record or a way to find it,
+the place on the screen, and whether anything may be changed; the header lists what to call in a frame. On the map, where
+the battle's panel is gone, the box puts its merc back into the list stock finds soldiers in.
+`DoItemBoxOrderOnMap` does the same orders for a merc who is on no battle map; there a bomb that goes off hurts the merc and
+their things, as in stock.
+
+**Beside the client's other boxes.** A question of the item box holds back what every box over the battle holds back: the
+menus of a held button, the scrolling at the edge, the group's keys, and a walk to a mine or an exit that would ask next.
+Another question that comes while it stands, such as a booby trap or a refusal, lies over it and is answered first. When a
+talk begins the box and its question go.
+
+**Different from single player.** An item that hangs on the cursor is still in its pocket until the server says otherwise.
+Stock tells once in a campaign how attaching works; the client does not. A gun fitted onto another gun cannot be changed
+from its own box: stock loses what is in it. Stock's own faults found on the way are fixed for single player as well: a box
+that closed itself was asked for its merc once more (a crash), a merge of two equal magazines or money took a random
+number of points, and what was fitted in the new attachment system to a thing of a stack other than its first was gone,
+because only the first had places.
+
+**In hand.** Shift with O, P, L, Y and T changes the scope, the stock, the light, the laser and the thing itself, for what the
+merc has in hand, as in stock.
+
+Tests: `native_coop_item_box_640`, `_1024` and `_1280` (stock's real boxes over the hosted panel: every class of item on all
+tabs, every click and question with both answers, an item that changes while its box is open, another screen),
+`authoritative_item_box` (the server: every order done once, late or wrong orders do nothing, nothing lost),
+`coop_tactical_authority`, `dedicated_coop_tactical_host`, `simulation_command_world_object_model` and the client's controller
+test. The installed probes `attach`, `containers --mode money` and `unload` were adapted and not yet run.
 
 ## Vehicles and Skyrider
 

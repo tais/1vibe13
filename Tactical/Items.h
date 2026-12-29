@@ -127,7 +127,7 @@ bool TryToPlaceInSlot(TacticalActor* pSoldier, OBJECTTYPE* pObj, bool fNewItem, 
 
 
 void RemoveInvObject( TacticalActor *pSoldier, UINT16 usItem );
-void InitItemAttachments(OBJECTTYPE* pObj);
+void InitItemAttachments(OBJECTTYPE* pObj, UINT8 subObject = 0);
 std::vector<UINT16> GetItemSlots(OBJECTTYPE* pObj, UINT8 subObject = 0, BOOLEAN fAttachment = FALSE);
 void RemoveProhibitedAttachments(TacticalActor* pSoldier, OBJECTTYPE* pObj, UINT16 usItem, BOOLEAN fOnlyRemoveWhenSlotsChange = 1);
 // HEADROCK HAM 5: Added argument for statusindex.

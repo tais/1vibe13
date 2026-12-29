@@ -266,7 +266,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Finish a move that ran out of action points | Click on the merc's portrait: it says so, and the way lies on the ground |
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
-| Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
+| Look at an item, or into a stack | Right-click it in the inventory; Ctrl+right-click opens the box of a stacked item. Right-click or Esc closes it |
+| Fit an attachment, or take one off | Take the attachment and click the item, then the place in its box. With an empty cursor a click takes it off, and a right-click shows it |
+| Change, arm or split an item | Click its picture in the box for the menu |
+| Take the rounds out of a gun | The button with the number in its box, or Shift+right-click on the gun |
+| Change what is in hand | Shift with O (scope), P (stock), L (light), Y (laser) or T (the item itself) |
+| Keys on the key ring | K, with the merc's panel open |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
@@ -306,6 +311,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| Weather, and what the team has learned | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
@@ -317,8 +323,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
-- **Shops and laptop:** no trading with the dealers in Arulco. The laptop does not show the later sites (campaign
-  history, W.H.O., private military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
+- **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
+  them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

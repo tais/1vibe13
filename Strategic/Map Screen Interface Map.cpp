@@ -60,6 +60,7 @@
 #include "GameContext.h"
 #include <language.hpp>
 #include <iterator>
+#include <string>
 
 // added by Flugente
 extern CHAR16 gzSectorNames[256][4][MAX_SECTOR_NAME_LENGTH];
@@ -8693,7 +8694,17 @@ void AddIntelAndQuestMapDataForSector( INT16 sSectorX, INT16 sSectorY, UINT8 aus
 			gMapIntelData[sector].symbols.push_back( asSymbol );
 
 		if ( wcsnlen( aText, 1024 ) > 0 )
-			swprintf( gMapIntelData[sector].text, L"%s%s\n", gMapIntelData[sector].text, aText );
+		{
+			// The text must not be an argument of its own swprintf: some systems empty it first.
+			std::wstring lines = gMapIntelData[sector].text;
+			lines += aText;
+			lines += L'\n';
+			if ( lines.size() < 1024 )
+			{
+				lines.copy( gMapIntelData[sector].text, lines.size() );
+				gMapIntelData[sector].text[lines.size()] = L'\0';
+			}
+		}
 
 		if ( wcsnlen( aText_Short, 128 ) > 0 )
 			swprintf( gMapIntelData[sector].shorttext, L"%s", aText_Short );

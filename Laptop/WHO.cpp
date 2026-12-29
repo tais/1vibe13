@@ -26,6 +26,7 @@
 #include "Quests.h"
 #include "finances.h"
 #include "Game Clock.h"
+#include "LaptopGate.h"
 #include "LaptopPageResourceOwner.h"
 #include "LaptopUiStateModel.h"
 
@@ -237,6 +238,29 @@ void RenderWHOMain( )
 ////////////////////////// CONTRACT PAGE ////////////////////////////////
 MOUSE_REGION	gLinkRegion_WHO_Contract;
 BOOLEAN			gLinkRegionDefined = FALSE;
+// What the page on the screen says about the subscription.
+static BOOLEAN	gfWHOShownSubscribed = FALSE;
+
+void SubscribeToWHO( BOOLEAN aSubscribe )
+{
+	gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] = aSubscribe;
+
+	// if we've just subscribed, set data
+	if ( gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] && !gubFact[FACT_DISEASE_WHODATA_ACCESS] )
+	{
+		gubFact[FACT_DISEASE_WHODATA_ACCESS] = TRUE;
+
+		AddTransactionToPlayersBook( WHO_SUBSCRIPTION, 0, GetWorldTotalMin( ), (-1) * (INT32)gGameExternalOptions.sDiseaseWHOSubscriptionCost );
+	}
+}
+
+// Co-op: the page redraws itself when the records say so, an answer only has something to
+// say when nothing came of it.
+static void WHOAnswered( LaptopAnswer answer, INT32 )
+{
+	if ( answer != LaptopAnswer::Done && gLaptopGate.orders )
+		gLaptopGate.orders->explain( answer );
+}
 
 void SelectLinkRegionCallBack_WHO_Contract( MOUSE_REGION * pRegion, INT32 iReason )
 {
@@ -245,15 +269,15 @@ void SelectLinkRegionCallBack_WHO_Contract( MOUSE_REGION * pRegion, INT32 iReaso
 	}
 	else if ( iReason & MSYS_CALLBACK_REASON_LBUTTON_UP )
 	{
-		gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] = !gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED];
-
-		// if we've just subscribed, set data
-		if ( gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] && !gubFact[FACT_DISEASE_WHODATA_ACCESS] )
+		if ( gLaptopGate.mirror )
 		{
-			gubFact[FACT_DISEASE_WHODATA_ACCESS] = TRUE;
-
-			AddTransactionToPlayersBook( WHO_SUBSCRIPTION, 0, GetWorldTotalMin( ), (-1) * (INT32)gGameExternalOptions.sDiseaseWHOSubscriptionCost );
+			if ( gLaptopGate.orders )
+				gLaptopGate.orders->subscribeWho( !gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED],
+					gGameExternalOptions.sDiseaseWHOSubscriptionCost, WHOAnswered );
+			return;
 		}
+
+		SubscribeToWHO( !gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] );
 		
 		RenderWHOContract( );
 	}
@@ -282,7 +306,9 @@ void ExitWHOContract( )
 
 void HandleWHOContract( )
 {
-
+	// Co-op: the server took it, or another player did it.
+	if ( gLaptopGate.mirror && gfWHOShownSubscribed != gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] )
+		RenderWHOContract( );
 }
 
 void RenderWHOContract( )
@@ -319,6 +345,7 @@ void RenderWHOContract( )
 
 	usPosY += 10;
 
+	gfWHOShownSubscribed = gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED];
 	if ( gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] )
 		LaptopUiStateModel::CopyText(sText,
 			szWHOWebSite[TEXT_WHO_CONTRACT_ACQUIRED]);
