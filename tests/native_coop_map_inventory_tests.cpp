@@ -19,10 +19,13 @@
 #include "Item Types.h"
 #include "Items.h"
 #include "LaptopSave.h"
+#include "Map Information.h"
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface Map Inventory.h"
+#include "MemMan.h"
 #include "Overhead.h"
+#include "PATHAI.H"
 #include "SectorInventoryHost.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
@@ -32,11 +35,13 @@
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "TacticalWorldItemHost.h"
 #include "Weapons.h"
 #include "World Items.h"
 #include "World Tile Map.h"
 #include "connect.h"
 #include "strategicmap.h"
+#include "tiledef.h"
 #include "worlddef.h"
 
 #include <Multiplayer/CoopMapInventory.h>
@@ -47,6 +52,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -145,6 +151,10 @@ void MakeItemTable()
 	item(SILENCER, IC_MISC, 4, L"Silencer");
 	item(DEFAULT_BPACK, IC_LBEGEAR, 0, L"Backpack");
 	item(MONEY, IC_MONEY, 1, L"Money");
+	item(CHALICE, IC_MISC, 0, L"Chalice");
+	item(CANTEEN, IC_MISC, 0, L"Canteen"); // too large for a small pocket
+	Item[CANTEEN].usItemFlag2 |= ITEM_canteen;
+	Item[CANTEEN].usPortionSize = 10;
 	Item[SW38].ubClassIndex = SW38;
 	Item[SW38].usPrice = 300;
 	Item[FIRSTAIDKIT].usPrice = 100;
@@ -675,6 +685,161 @@ void TestRoad(Player& one, TacticalActor& fox, TacticalActor& raven)
 	raven.assignment().current() = FIRST_SQUAD;
 }
 
+// A drink on the road, with the canteen in a pocket it does not belong in and no other
+// one free: what the merc has had cannot be taken back, so the order holds.
+void TestCanteen(Player& one, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	Fill({});
+	Open(one, {});
+	Strip(fox);
+	for (std::size_t slot = 0; slot < fox.inventory().size(); ++slot)
+		if (oldInv[slot] && slot >= BODYPOSFINAL) MakeObject(fox.inventory()[slot], CLIP38_6, 8, 6);
+	MakeObject(fox.inventory()[HANDPOS], SW38, 1, 70);
+	MakeObject(fox.inventory()[SECONDHANDPOS], SILENCER, 1, 90);
+	MakeObject(fox.inventory()[SMALLPOCK3POS], CANTEEN, 1, 50);
+	fox.deployment().betweenSectors() = TRUE;
+	const UINT8 profile = fox.identity().profile();
+	fox.identity().profile() = NO_PROFILE;
+	fox.vitals().breath() = 40;
+	CoopItemUseOrder use;
+	use.merc = id;
+	use.from = CoopItemPlace::InSlot(id, SMALLPOCK3POS);
+	use.item = CANTEEN;
+	const CoopBookAnswer answer = ApplyDedicatedCoopMapItem(one.view, Wire(CoopMapInventoryOrder::Apply, WriteCoopItemUseOrder(use)));
+	CoopHeldItem held;
+	CHECK(answer.outcome == Outcome::Applied && ReadCoopHeldItem(answer.detail, id, {}, held) && held.place == use.from && held.count == 1,
+		"a drink, and the canteen is still on the cursor");
+	CHECK(fox.inventory()[SMALLPOCK3POS].usItem == CANTEEN && fox.inventory()[SMALLPOCK3POS][0]->data.objectStatus == 40 && fox.vitals().breath() > 40,
+		"with less in it, and the merc has it");
+	fox.identity().profile() = profile;
+	fox.vitals().breath() = 100;
+	fox.deployment().betweenSectors() = FALSE;
+	Strip(fox);
+}
+
+// What an order does not touch stays the very same thing in the loaded sector: somebody
+// may be on the way to it, or have shut the box it lies in.
+void TestSameThings(Player& one, Player& two, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	const INT32 grid = fox.position().gridNo();
+	Strip(fox);
+	WORLDITEM hidden = Lying(SILENCER, 1, 80, grid + 2);
+	hidden.bVisible = HIDDEN_ITEM;
+	WORLDITEM pack = Lying(DEFAULT_BPACK, 1, 100, grid + 1);
+	pack.soldierID = fox.identity().id();
+	Fill({Lying(SW38, 1, 77, grid + 1), Lying(FIRSTAIDKIT, 3, 90, grid + 2), hidden, Lying(COMBAT_KNIFE, 1, 60, grid + 3), pack});
+	Open(one, Drassen);
+	Open(two, Drassen);
+	const Totals all = Everything();
+	const auto where = [](UINT16 item) {
+		for (UINT32 i = 0; i < guiNumWorldItems; ++i)
+			if (gWorldItems[i].fExists && gWorldItems[i].object.usItem == item) return GetJa2TacticalWorldItemDirectory().identity(i);
+		return TacticalWorldItemId{};
+	};
+	const TacticalWorldItemId revolver = where(SW38), kits = where(FIRSTAIDKIT), silencer = where(SILENCER), knife = where(COMBAT_KNIFE);
+	const std::uint32_t kitHandle = one.handle(FIRSTAIDKIT), knifeHandle = one.handle(COMBAT_KNIFE);
+	CHECK(kits.valid() && silencer.valid() && knife.valid(), "things of the sector");
+	CHECK(Move(one, id, CoopItemPlace::InSector(one.handle(SW38)), SW38, CoopItemPlace::InSlot(id, HANDPOS)).outcome == Outcome::Applied &&
+		!ResolveJa2TacticalWorldItem(revolver) && where(FIRSTAIDKIT) == kits && where(SILENCER) == silencer && where(COMBAT_KNIFE) == knife,
+		"a revolver is taken, and nothing else in the sector was touched");
+	CHECK(Move(one, id, CoopItemPlace::InSector(kitHandle), FIRSTAIDKIT, CoopItemPlace::InSlot(id, SMALLPOCK1POS), 0, 1).outcome == Outcome::Applied &&
+		where(FIRSTAIDKIT) == kits && ResolveJa2TacticalWorldItem(kits)->object.ubNumberOfObjects == 2 && one.handle(FIRSTAIDKIT) == kitHandle,
+		"one of a pile: the pile is still that one");
+	// The knife lies in a box that somebody shuts.
+	gWorldItems[knife.slot].bVisible = -2;
+	CHECK(Move(one, id, CoopItemPlace::InSlot(id, HANDPOS), SW38, CoopItemPlace::InSector()).outcome == Outcome::Applied && where(COMBAT_KNIFE) == knife &&
+		gWorldItems[knife.slot].bVisible == -2 && !one.find(COMBAT_KNIFE) && one.find(SW38) && one.find(SW38)->gridNo == static_cast<std::uint32_t>(grid),
+		"what nobody sees stays as it is; the revolver lies at the merc's feet");
+	gWorldItems[knife.slot].bVisible = VISIBLE;
+	CHECK(Tidy(one, id, CoopPoolTool::StackAndMerge, IC_MEDKIT).outcome == Outcome::Applied && where(COMBAT_KNIFE) == knife && where(SILENCER) == silencer &&
+		one.number(FIRSTAIDKIT) == 2, "stock's tools leave alone what is not theirs");
+	CHECK(Move(two, {}, CoopItemPlace::InSector(knifeHandle), COMBAT_KNIFE, CoopItemPlace::OnMerc({})).outcome != Outcome::Applied && Everything() == all,
+		"an order for nobody takes nothing");
+	// Fox took the backpack off: it is still theirs when somebody puts it elsewhere.
+	CHECK(Move(one, id, CoopItemPlace::InSector(one.handle(DEFAULT_BPACK)), DEFAULT_BPACK, CoopItemPlace::InSector()).outcome == Outcome::Applied,
+		"the backpack to another place");
+	const TacticalWorldItemId moved = where(DEFAULT_BPACK);
+	CHECK(moved.valid() && gWorldItems[moved.slot].sGridNo == grid && gWorldItems[moved.slot].soldierID == fox.identity().id() && Everything() == all,
+		"and whose it is, is not forgotten");
+	Strip(fox);
+}
+
+// Things are put down where they stay.
+void TestGround(Player& one, TacticalActor& fox, TacticalActor& wolf)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	const INT32 grid = fox.position().gridNo(), dry = grid + 5;
+	Strip(fox);
+	Fill({Lying(SW38, 1, 77, grid + 3)});
+	Open(one, Drassen);
+	const UINT8 ground = gpWorldLevelData[grid].ubTerrainID;
+	gpWorldLevelData[grid].ubTerrainID = DEEP_WATER;
+	Item[COMBAT_KNIFE].usItemFlag |= ITEM_sinks;
+	wolf.position().gridNo() = dry;
+	MakeObject(fox.inventory()[HANDPOS], COMBAT_KNIFE, 1, 60);
+	const Totals all = Everything();
+	const auto drop = [&] { return Move(one, id, CoopItemPlace::InSlot(id, HANDPOS), COMBAT_KNIFE, CoopItemPlace::InSector()).outcome; };
+	CHECK(drop() == Outcome::Applied && Everything() == all && one.find(COMBAT_KNIFE) && one.find(COMBAT_KNIFE)->gridNo == static_cast<std::uint32_t>(dry),
+		"not into the water: beside somebody who stands on dry ground");
+	MakeObject(fox.inventory()[HANDPOS], COMBAT_KNIFE, 1, 50);
+	const Totals more = Everything();
+	wolf.roster().inSector() = FALSE;
+	CHECK(drop() == Outcome::Refused && fox.inventory()[HANDPOS].usItem == COMBAT_KNIFE && Everything() == more, "nowhere: then the merc keeps it");
+	gMapInformation.sCenterGridNo = grid + 7;
+	CHECK(drop() == Outcome::Applied && Everything() == more, "else where one gets into the map");
+	gMapInformation.sCenterGridNo = 0;
+	wolf.roster().inSector() = TRUE;
+	wolf.position().gridNo() = grid;
+	gpWorldLevelData[grid].ubTerrainID = ground;
+	Item[COMBAT_KNIFE].usItemFlag &= ~ITEM_sinks;
+	Strip(fox);
+}
+
+// A fight leaves things nobody has looked for a way to yet. Stock does it when its map
+// opens the sector, and so does the server; else nobody could take them.
+void TestWays(Player& one, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	const INT32 grid = fox.position().gridNo(), beyond = grid + 40;
+	Strip(fox);
+	const std::size_t costs = static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2;
+	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(costs));
+	CHECK(gubWorldMovementCosts != nullptr && InitPathAI(), "stock's search");
+	if (!gubWorldMovementCosts) return;
+	std::memset(gubWorldMovementCosts, TRAVELCOST_OBSTACLE, costs);
+	for (INT32 row = -8; row <= 8; ++row)
+		for (INT32 column = -8; column <= 8; ++column)
+			std::memset(gubWorldMovementCosts[grid + row * WORLD_COLS + column], TRAVELCOST_FLAT, MAXDIR * 2);
+	const MAPCREATE_STRUCT before = gMapInformation;
+	gMapInformation.sCenterGridNo = grid;
+	gMapInformation.sNorthGridNo = gMapInformation.sEastGridNo = gMapInformation.sSouthGridNo = gMapInformation.sWestGridNo = gMapInformation.sIsolatedGridNo = -1;
+	std::vector<WORLDITEM> left{Lying(SW38, 1, 77, grid + 4), Lying(FIRSTAIDKIT, 3, 90, beyond), Lying(CHALICE, 1, 100, grid + 1)};
+	for (WORLDITEM& item : left) item.usFlags = 0;
+	Fill(left);
+	Open(one, Drassen);
+	const auto reachable = [&](UINT16 item) { const CoopPoolItem* const found = one.find(item); return found && (found->flags & WORLD_ITEM_REACHABLE) != 0; };
+	CHECK(reachable(SW38) && one.find(FIRSTAIDKIT) && !reachable(FIRSTAIDKIT) && one.find(CHALICE) && !reachable(CHALICE), "the way to each, or none");
+	CHECK(Move(one, id, CoopItemPlace::InSector(one.handle(SW38)), SW38, CoopItemPlace::InSlot(id, HANDPOS)).outcome == Outcome::Applied &&
+		fox.inventory()[HANDPOS].usItem == SW38, "and what a fight has left can be taken");
+	// Once for each thing: the search goes over the whole map.
+	gpWorldLevelData[grid].uiFlags &= ~MAPELEMENT_REACHABLE;
+	one.look();
+	CHECK(!(gpWorldLevelData[grid].uiFlags & MAPELEMENT_REACHABLE), "nothing new, nothing to look for");
+	OBJECTTYPE knife;
+	MakeObject(knife, COMBAT_KNIFE, 1, 60);
+	SetJa2TacticalCombatMode(true);
+	CHECK(AddItemToPool(grid + 6, &knife, VISIBLE, 0, 0, 0) != nullptr && !reachable(COMBAT_KNIFE), "not in the middle of a fight");
+	SetJa2TacticalCombatMode(false);
+	CHECK(reachable(COMBAT_KNIFE) && (gpWorldLevelData[grid].uiFlags & MAPELEMENT_REACHABLE), "but after it, with the inventory open all the while");
+	gMapInformation = before;
+	ShutDownPathAI();
+	MemFree(gubWorldMovementCosts);
+	gubWorldMovementCosts = nullptr;
+	Strip(fox);
+}
+
 void TestHandsAndGun(Player& one, TacticalActor& fox)
 {
 	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
@@ -921,6 +1086,7 @@ int main()
 		TestMarks(*one);
 		TestRoad(*one, fox, raven);
 		raven.deployment().setSector(10, 1, 0);
+		TestCanteen(*one, fox);
 		TestHandsAndGun(*one, fox);
 		TestBox(*one, *two, fox);
 		TestManyPages(*one, *two, fox);
@@ -936,7 +1102,11 @@ int main()
 		NotifyJa2TacticalWorldLoaded(41);
 		SetJa2TacticalCombatMode(false);
 		const INT32 middle = (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2;
-		for (TacticalActor* const merc : {&fox, &wolf}) merc->position().gridNo() = middle;
+		for (TacticalActor* const merc : {&fox, &wolf})
+		{
+			merc->position().gridNo() = middle;
+			merc->roster().inSector() = TRUE;
+		}
 		for (Player* const player : {one.get(), two.get()})
 		{
 			player->view.strategic = false;
@@ -949,10 +1119,14 @@ int main()
 		CHECK(Everything() == kept, "a loaded sector and one that is not count the same");
 		ITEM_POOL* pool = nullptr;
 		CHECK(GetItemPool(middle, &pool, 0) && pool, "and what was put down lies on its tile");
-		for (TacticalActor* const here : {&fox, &wolf, &car}) here->roster().inSector() = TRUE;
+		car.roster().inSector() = TRUE;
 		car.position().gridNo() = middle;
 		TestTrunk(*one, *two, fox, wolf, car);
 		TestGear(*one, *two, fox);
+		TestSameThings(*one, *two, fox);
+		TestGround(*one, fox, wolf);
+		TestWays(*one, fox);
+		Fill({Lying(COMBAT_KNIFE, 1, 60, middle)});
 		one->view.securedSector = 0;
 		CHECK(Move(*one, GetJa2TacticalEntityId(fox), CoopItemPlace::InSector(one->handle(COMBAT_KNIFE)), COMBAT_KNIFE,
 			CoopItemPlace::OnMerc(GetJa2TacticalEntityId(fox))).outcome == Outcome::NotNow, "nobody empties a sector that is not won");

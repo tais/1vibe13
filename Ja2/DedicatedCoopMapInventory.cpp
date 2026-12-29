@@ -13,9 +13,11 @@
 #include "GearTemplates.h"
 #include "Handle Items.h"
 #include "Interface Panels.h"
+#include "Isometric Utils.h"
 #include "ItemBoxActions.h"
 #include "Item Types.h"
 #include "Items.h"
+#include "Map Information.h"
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface Map Inventory.h"
@@ -24,6 +26,7 @@
 #include "Morale.h"
 #include "Overhead.h"
 #include "SectorInventoryHost.h"
+#include "SoldierRepository.h"
 #include "Soldier macros.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
@@ -36,10 +39,15 @@
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "TacticalWorldItemHost.h"
 #include "Town Militia.h"
 #include "Weapons.h"
 #include "World Items.h"
+#include "World Tile Map.h"
 #include "finances.h"
+#include "tiledef.h"
+#include "worlddef.h"
+#include "worldman.h"
 
 #include <Multiplayer/CoopMapInventory.h>
 
@@ -69,7 +77,6 @@ extern STR16 szSMilitiaResourceText[];
 // Stock's own, without a header.
 extern UINT32 guiMapInventoryFilter;
 extern WorldItems gAllWorldItems;
-void RefreshItemPools(std::vector<WORLDITEM>& items, INT32 count);
 BOOLEAN CanPlayerUseSectorInventory(TacticalActor* merc);
 INT32 SellItem(OBJECTTYPE& object, BOOLEAN all, BOOLEAN useModifier = TRUE);
 BOOLEAN HandleNailsVestFetish(TacticalActor* merc, UINT32 slot, UINT16 replacement);
@@ -132,6 +139,12 @@ bool SeenByPlayers(const WORLDITEM& item) noexcept
 {
 	return IsMapScreenWorldItemVisibleInMapInventory(const_cast<WORLDITEM*>(&item)) != FALSE;
 }
+bool InWorld(INT32 grid) noexcept
+{
+	return !TileIsOutOfBounds(grid) && static_cast<std::size_t>(grid) < GetWorldTileMapSize();
+}
+constexpr INT32 MAPCREATE_STRUCT::* EntryPoints[] = {&MAPCREATE_STRUCT::sCenterGridNo, &MAPCREATE_STRUCT::sNorthGridNo,
+	&MAPCREATE_STRUCT::sEastGridNo, &MAPCREATE_STRUCT::sSouthGridNo, &MAPCREATE_STRUCT::sWestGridNo};
 
 // Stock's filter hides items from its own functions; nothing of that may outlast one of ours.
 class Filter
@@ -254,8 +267,46 @@ std::vector<std::uint32_t> Settle(Pool& pool, const std::vector<const WORLDITEM*
 	return handles;
 }
 
+// Stock works out the way to every item of the loaded sector when its map screen opens it
+// (HandleAllReachAbleItemsInTheSector): what a fight has left there counts as out of reach
+// until then. The inventory of a player who has it open already gets things as well, so
+// this is done again for each that was never looked at: the search goes over the whole map
+// and is not one for every page.
+std::vector<TacticalWorldItemId> outOfReach; // in stock's order, those found to be so
+
+void FindTheWay(const CoopPoolSector& sector, bool anew)
+{
+	if (!Loaded(sector)) return;
+	std::vector<TacticalWorldItemId> left;
+	const std::size_t count = (std::min)(static_cast<std::size_t>(guiNumWorldItems), gWorldItems.size());
+	const auto list = [&] {
+		left.clear();
+		for (std::size_t i = 0; i < count; ++i)
+			if (gWorldItems[i].fExists && !(gWorldItems[i].usFlags & WORLD_ITEM_REACHABLE) && SeenByPlayers(gWorldItems[i]))
+				left.push_back(GetJa2TacticalWorldItemDirectory().identity(static_cast<std::uint32_t>(i)));
+	};
+	const Filter all(IC_MAPFILTER_ALL);
+	list();
+	const auto before = [](const TacticalWorldItemId& one, const TacticalWorldItemId& other) {
+		return one.slot != other.slot ? one.slot < other.slot : one.incarnation < other.incarnation;
+	};
+	if (!anew && (IsJa2TacticalCombatActive() || std::includes(outOfReach.begin(), outOfReach.end(), left.begin(), left.end(), before))) return;
+	// Stock's search starts at the first of these a map has, and looks at the tile of each item.
+	const auto start = std::find_if(std::begin(EntryPoints), std::end(EntryPoints), [](const auto point) { return gMapInformation.*point != -1; });
+	const bool sound = gubWorldMovementCosts && start != std::end(EntryPoints) && gMapInformation.**start > 0 && InWorld(gMapInformation.**start) &&
+		std::all_of(gWorldItems.begin(), gWorldItems.begin() + static_cast<std::ptrdiff_t>(count),
+			[](const WORLDITEM& item) { return !item.fExists || InWorld(item.sGridNo); });
+	if (sound)
+	{
+		HandleAllReachAbleItemsInTheSector(sector.x, sector.y, static_cast<INT8>(sector.z));
+		list();
+	}
+	outOfReach = std::move(left);
+}
+
 Pool& Refresh(const CoopPoolSector& sector)
 {
+	FindTheWay(sector, false);
 	const Filter all(IC_MAPFILTER_ALL);
 	std::size_t count = 0;
 	const std::vector<WORLDITEM>* const items = ItemsOf(sector, count);
@@ -299,6 +350,7 @@ public:
 		if (sector.any())
 		{
 			loaded_ = Loaded(sector);
+			FindTheWay(sector, false);
 			std::size_t count = 0;
 			const std::vector<WORLDITEM>* const items = ItemsOf(sector, count);
 			std::vector<const WORLDITEM*> seen;
@@ -307,14 +359,22 @@ public:
 			const std::vector<std::uint32_t> all = Settle(pools[KeyOf(sector)], seen, {});
 			const Filter shown(filter_);
 			std::size_t next = 0;
+			if (loaded_) there_.resize(count);
 			for (std::size_t i = 0; items && i < count; ++i)
 			{
 				const WORLDITEM& item = (*items)[i];
 				if (!item.fExists || !item.object.exists()) continue;
 				const bool visible = next < seen.size() && seen[next] == &item;
 				const std::uint32_t handle = visible ? all[next++] : 0;
-				if (visible && SeenByPlayers(item)) { list_.push_back(item); handles.push_back(handle); }
-				else { aside_.push_back(item); asideHandles_.push_back(handle); }
+				const bool worked = visible && SeenByPlayers(item);
+				if (loaded_) there_[i] = {handle, worked};
+				if (worked)
+				{
+					list_.push_back(item);
+					handles.push_back(handle);
+					lies_.push_back(loaded_ ? static_cast<INT32>(i) : -1);
+				}
+				else if (!loaded_) { aside_.push_back(item); asideHandles_.push_back(handle); }
 			}
 			// What the player is shown has cooled since anybody was there.
 			if (!loaded_)
@@ -329,8 +389,9 @@ public:
 		for (WORLDITEM& item : list_) room += RoomFor(item.object, 0);
 		if (selected)
 			for (std::size_t slot = 0; slot < selected->inventory().size(); ++slot) room += RoomFor(selected->inventory()[slot], 0);
-		handles.resize(list_.size() + room, 0);
 		list_.resize(list_.size() + room);
+		handles.resize(list_.size(), 0);
+		lies_.resize(list_.size(), -1);
 
 		outer_ = current_;
 		current_ = this;
@@ -354,8 +415,7 @@ public:
 			iCurrentMapSectorZ = sector.z;
 		}
 		if (MAP_INVENTORY_POOL_SLOT_COUNT <= 0) MAP_INVENTORY_POOL_SLOT_COUNT = 45;
-		grid_ = loaded_ && selected ? selected->position().gridNo() : -1;
-		level_ = loaded_ && selected ? selected->position().level() : 0;
+		if (loaded_) findGround(selected);
 		host_ = gSectorInventoryHost;
 		gSectorInventoryHost = &Take;
 	}
@@ -377,22 +437,36 @@ public:
 	bool overflowed() const noexcept { return overflowed_; }
 	bool any() const noexcept { return sector_.any(); }
 
+	// Whatever lies in this place next is something else.
+	void empty(std::size_t at) noexcept
+	{
+		handles[at] = 0;
+		lies_[at] = -1;
+	}
+	// No, it is that one again.
+	void refill(std::size_t at, std::uint32_t handle) noexcept
+	{
+		handles[at] = handle;
+		lies_[at] = whereabouts(handle);
+	}
+
 	// Onto the first pile of its kind, else a place of its own, as stock's Ctrl does it.
 	void putAway(OBJECTTYPE& object)
 	{
-		if (!any()) { overflowed_ = true; return; }
+		if (!any() || !ground_) { overflowed_ = true; return; }
 		(void)AutoPlaceObjectInInventoryStash(&object, grid_, level_);
 	}
-	// A place of its own, `wish` when that is free.
-	std::size_t putDown(OBJECTTYPE& object, std::size_t wish = Nowhere)
+	// A place of its own, `wish` when that is free. A backpack somebody has laid off stays
+	// theirs wherever it is put.
+	std::size_t putDown(OBJECTTYPE& object, std::size_t wish = Nowhere, SoldierID owner = NOBODY)
 	{
-		if (!any()) { overflowed_ = true; return Nowhere; }
+		if (!any() || !ground_) { overflowed_ = true; return Nowhere; }
 		std::vector<WORLDITEM>& items = list();
 		std::size_t at = wish < items.size() && !items[wish].object.exists() ? wish : 0;
 		while (at < items.size() && items[at].object.exists()) ++at;
 		if (at == items.size()) items.emplace_back();
-		if (handles.size() < items.size()) handles.resize(items.size(), 0);
-		handles[at] = 0;
+		fit();
+		empty(at);
 		WORLDITEM& item = items[at];
 		item.initialize();
 		item.object = object;
@@ -401,6 +475,7 @@ public:
 		item.bVisible = 1;
 		item.sGridNo = grid_;
 		item.ubLevel = static_cast<UINT8>(level_);
+		item.soldierID = owner;
 		item.usFlags = WORLD_ITEM_REACHABLE;
 		if (grid_ == -1) item.usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 		return at;
@@ -416,57 +491,55 @@ public:
 	void renew(const std::vector<UINT16>& before)
 	{
 		std::vector<WORLDITEM>& items = list();
-		handles.resize(items.size(), 0);
+		fit();
 		for (std::size_t i = 0; i < items.size(); ++i)
 		{
 			if (i < before.size() && before[i] == items[i].object.usItem) continue;
-			handles[i] = 0;
-			if (!items[i].object.exists() || grid_ != -1) continue;
+			empty(i);
+			if (!items[i].object.exists()) continue;
+			if (!ground_) { overflowed_ = true; return; }
 			items[i].sGridNo = grid_;
-			items[i].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
+			items[i].ubLevel = static_cast<UINT8>(level_);
+			items[i].soldierID = NOBODY;
+			if (grid_ == -1) items[i].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 		}
 	}
-	// The sector is now as the list says. The handle of each place of it.
+	// The sector is now as the list says, and `handles` tells what each place of it is
+	// called. Without `sameItems` stock carried the items to other places meanwhile.
 	void keep(bool sameItems = true)
 	{
 		if (!any()) { leave(); return; }
+		fit();
+		if (loaded_)
+		{
+			// From here on stock puts things into the world itself again.
+			leave();
+			layOut(sameItems);
+			return;
+		}
 		std::vector<WORLDITEM> all;
 		std::vector<std::uint32_t> known;
 		std::vector<std::size_t> from;
 		std::vector<WORLDITEM>& items = list();
-		handles.resize(items.size(), 0);
-		UINT32 visible = 0;
 		for (std::size_t i = 0; i < items.size(); ++i)
 		{
 			if (!items[i].object.exists()) { handles[i] = 0; continue; }
 			items[i].fExists = TRUE;
 			items[i].bVisible = 1;
-			visible += items[i].object.ubNumberOfObjects;
 			all.push_back(items[i]);
 			known.push_back(sameItems ? handles[i] : 0);
 			from.push_back(i);
 		}
 		for (std::size_t i = 0; i < aside_.size(); ++i)
 		{
-			if (asideHandles_[i]) visible += aside_[i].object.ubNumberOfObjects;
 			all.push_back(aside_[i]);
 			known.push_back(asideHandles_[i]);
 		}
-		// From here on stock puts things into the loaded world itself again.
 		leave();
-		if (loaded_)
-		{
-			TrashWorldItems();
-			SetNumberOfVisibleWorldItemsInSectorStructureForSector(sector_.x, sector_.y, static_cast<INT8>(sector_.z), visible);
-			RefreshItemPools(all, static_cast<INT32>(all.size()));
-		}
-		else
-		{
-			UpdateWorldItems(sector_.x, sector_.y, sector_.z, static_cast<UINT32>(all.size()), all);
-			if (all.empty())
-				SetNumberOfVisibleWorldItemsInSectorStructureForSector(sector_.x, sector_.y, static_cast<INT8>(sector_.z), 0);
-			SetLastTimePlayerWasInSector(sector_.x, sector_.y, static_cast<INT8>(sector_.z));
-		}
+		UpdateWorldItems(sector_.x, sector_.y, sector_.z, static_cast<UINT32>(all.size()), all);
+		if (all.empty())
+			SetNumberOfVisibleWorldItemsInSectorStructureForSector(sector_.x, sector_.y, static_cast<INT8>(sector_.z), 0);
+		SetLastTimePlayerWasInSector(sector_.x, sector_.y, static_cast<INT8>(sector_.z));
 		const Filter everything(IC_MAPFILTER_ALL);
 		std::vector<const WORLDITEM*> seen;
 		std::vector<std::uint32_t> seenKnown;
@@ -497,6 +570,168 @@ private:
 		}
 		return room;
 	}
+	void fit()
+	{
+		handles.resize(pInventoryPoolList.size(), 0);
+		lies_.resize(pInventoryPoolList.size(), -1);
+	}
+	INT32 whereabouts(std::uint32_t handle) const noexcept
+	{
+		for (std::size_t i = 0; handle && i < there_.size(); ++i)
+			if (there_[i].handle == handle && there_[i].worked) return static_cast<INT32>(i);
+		return -1;
+	}
+	// Nothing is lost there: in the water most things would be.
+	static bool Firm(INT32 grid, INT8 level) noexcept
+	{
+		return grid > 0 && InWorld(grid) && (level > 0 || !TERRAIN_IS_WATER(GetTerrainType(grid)));
+	}
+	// Where in the loaded sector things are put: at the merc's feet; when nothing stays
+	// there, or the merc came while another map was loaded and still has a place of that
+	// one, then beside somebody else, else where one gets into the map.
+	void findGround(TacticalActor* selected)
+	{
+		ground_ = true;
+		const auto beside = [&](TacticalActor* merc) {
+			if (!merc || !merc->roster().active() || !merc->roster().inSector() || !Firm(merc->position().gridNo(), merc->position().level())) return false;
+			grid_ = merc->position().gridNo();
+			level_ = merc->position().level();
+			return true;
+		};
+		if (beside(selected)) return;
+		for (SoldierID id = gTacticalStatus.Team[gbPlayerNum].bFirstID; id <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++id)
+			if (beside(GetJa2SoldierRepository().resolve(id.i))) return;
+		level_ = 0;
+		for (const auto point : EntryPoints)
+		{
+			grid_ = gMapInformation.*point;
+			if (Firm(grid_, 0)) return;
+		}
+		ground_ = false;
+	}
+
+	// AddItemToWorld arms these by themselves.
+	static bool Armed(const WORLDITEM& item)
+	{
+		if (item.usFlags & WORLD_ITEM_ARMED_BOMB) return true;
+		OBJECTTYPE& object = const_cast<OBJECTTYPE&>(item.object);
+		const INT8 detonator = object[0]->data.misc.bDetonatorType;
+		return (Item[object.usItem].usItemClass & IC_BOMB) && (detonator == BOMB_TIMED || detonator == BOMB_REMOTE);
+	}
+	static bool SameThere(const WORLDITEM& before, const WORLDITEM& now)
+	{
+		return before.fExists && before.object.usItem == now.object.usItem && before.sGridNo == now.sGridNo && before.ubLevel == now.ubLevel &&
+			Armed(before) == Armed(now);
+	}
+	INT32 lay(const WORLDITEM& item, INT32 grid, INT8 level)
+	{
+		OBJECTTYPE object = item.object;
+		INT32 at = -1;
+		(void)AddItemToPoolAndGetIndex(grid, &object, 1, static_cast<UINT8>(level), item.usFlags, item.bRenderZHeightAboveLevel, item.soldierID, &at);
+		return at;
+	}
+	// The loaded sector itself is changed only where the list is different: what still lies
+	// there stays the very same thing in stock's world. A teammate's merc may be on the way
+	// to it, it may hang on a trigger, or lie in a box somebody has shut meanwhile.
+	void layOut(bool sameItems)
+	{
+		const Filter everything(IC_MAPFILTER_ALL);
+		Pool& pool = pools[KeyOf(sector_)];
+		if (!sameItems)
+		{
+			std::vector<const WORLDITEM*> seen;
+			std::vector<std::uint32_t> known;
+			std::vector<std::size_t> from;
+			for (std::size_t i = 0; i < list_.size(); ++i)
+			{
+				empty(i);
+				if (!list_[i].object.exists()) continue;
+				seen.push_back(&list_[i]);
+				from.push_back(i);
+			}
+			known.resize(seen.size(), 0);
+			for (std::size_t i = 0; i < there_.size(); ++i)
+				if (there_[i].handle && !there_[i].worked)
+				{
+					seen.push_back(&gWorldItems[i]);
+					known.push_back(there_[i].handle);
+				}
+			const std::vector<std::uint32_t> settled = Settle(pool, seen, known);
+			std::unordered_map<std::uint32_t, INT32> places;
+			for (std::size_t i = 0; i < there_.size(); ++i)
+				if (there_[i].handle && there_[i].worked) places.emplace(there_[i].handle, static_cast<INT32>(i));
+			for (std::size_t i = 0; i < from.size(); ++i)
+			{
+				handles[from[i]] = settled[i];
+				const auto found = places.find(settled[i]);
+				if (settled[i] && found != places.end()) lies_[from[i]] = found->second;
+			}
+		}
+
+		std::vector<std::uint8_t> stays(there_.size(), 0);
+		for (std::size_t i = 0; i < list_.size(); ++i)
+		{
+			INT32& at = lies_[i];
+			if (at < 0) continue;
+			if (list_[i].object.exists() && !stays[at] && SameThere(gWorldItems[at], list_[i])) stays[at] = 1;
+			else at = -1;
+		}
+		for (std::size_t i = 0; i < there_.size(); ++i)
+			if (there_[i].worked && !stays[i] && gWorldItems[i].fExists &&
+				!RemoveItemFromPool(gWorldItems[i].sGridNo, static_cast<INT32>(i), gWorldItems[i].ubLevel))
+				RemoveItemFromWorld(static_cast<INT32>(i));
+		for (std::size_t i = 0; i < list_.size(); ++i)
+		{
+			WORLDITEM& item = list_[i];
+			if (!item.object.exists()) continue;
+			if (lies_[i] >= 0)
+			{
+				WORLDITEM& there = gWorldItems[lies_[i]];
+				there.usFlags = item.usFlags;
+				there.soldierID = item.soldierID;
+				// Stock's piles on the ground are no larger than this; the rest is another one.
+				const UINT8 most = ItemSlotLimit(&item.object, STACK_SIZE_LIMIT);
+				if (item.object.ubNumberOfObjects <= most) { there.object = item.object; continue; }
+				OBJECTTYPE pile;
+				(void)item.object.MoveThisObjectTo(pile, most);
+				there.object = pile;
+				if (item.object.exists()) (void)lay(item, there.sGridNo, static_cast<INT8>(there.ubLevel));
+				continue;
+			}
+			// Carried off by stock's tools to where nothing stays: beside the merc then.
+			const bool firm = Firm(item.sGridNo, static_cast<INT8>(item.ubLevel));
+			lies_[i] = lay(item, firm || !ground_ ? item.sGridNo : grid_, firm || !ground_ ? static_cast<INT8>(item.ubLevel) : level_);
+		}
+
+		std::unordered_map<INT32, std::uint32_t> names;
+		for (std::size_t i = 0; i < there_.size(); ++i)
+			if (there_[i].handle && !there_[i].worked) names.emplace(static_cast<INT32>(i), there_[i].handle);
+		for (std::size_t i = 0; i < list_.size(); ++i)
+			if (lies_[i] >= 0 && handles[i]) names.emplace(lies_[i], handles[i]);
+		std::vector<const WORLDITEM*> seen;
+		std::vector<std::uint32_t> known;
+		std::vector<INT32> at;
+		UINT32 visible = 0;
+		const std::size_t count = (std::min)(static_cast<std::size_t>(guiNumWorldItems), gWorldItems.size());
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			if (!SeenByPlayers(gWorldItems[i])) continue;
+			visible += gWorldItems[i].object.ubNumberOfObjects;
+			seen.push_back(&gWorldItems[i]);
+			at.push_back(static_cast<INT32>(i));
+			const auto found = names.find(static_cast<INT32>(i));
+			known.push_back(found == names.end() ? 0 : found->second);
+		}
+		SetNumberOfVisibleWorldItemsInSectorStructureForSector(sector_.x, sector_.y, static_cast<INT8>(sector_.z), visible);
+		const std::vector<std::uint32_t> settled = Settle(pool, seen, known);
+		names.clear();
+		for (std::size_t i = 0; i < settled.size(); ++i) names.emplace(at[i], settled[i]);
+		for (std::size_t i = 0; i < list_.size(); ++i)
+		{
+			const auto found = lies_[i] >= 0 ? names.find(lies_[i]) : names.end();
+			handles[i] = found == names.end() ? 0 : found->second;
+		}
+	}
 	static bool Take(OBJECTTYPE& object)
 	{
 		if (!current_) return false;
@@ -521,9 +756,16 @@ private:
 	inline static Bench* current_ = nullptr;
 	CoopPoolSector sector_;
 	UINT32 filter_;
-	bool loaded_ = false, bound_ = true, overflowed_ = false;
+	// `ground_`: there is somewhere to put things. In a sector that is not loaded stock finds
+	// the place when it is.
+	bool loaded_ = false, bound_ = true, overflowed_ = false, ground_ = true;
 	std::vector<WORLDITEM> list_, aside_;
 	std::vector<std::uint32_t> asideHandles_;
+	// The loaded sector: what each of stock's world items is called and whether it is in the
+	// list, and which of them each place of the list is; -1 for something new.
+	struct There { std::uint32_t handle = 0; bool worked = false; };
+	std::vector<There> there_;
+	std::vector<INT32> lies_;
 	Bench* outer_ = nullptr;
 	SectorInventoryHost host_ = nullptr;
 	MapScreenCharacterSt character_{};
@@ -826,7 +1068,7 @@ bool LayAside(Bench& bench, const Origin& origin, TacticalActor* target, OBJECTT
 			else if (!old.exists()) { old = held; held.initialize(); }
 			if (!held.exists())
 			{
-				bench.handles[origin.pile] = origin.handle;
+				bench.refill(origin.pile, origin.handle);
 				pile = origin.pile;
 				detail = CoopHeldAtHandle(origin.handle, count);
 				return true;
@@ -918,7 +1160,11 @@ CoopBookAnswer OpenDedicatedCoopSectorPool(const CoopBookView& view, const CoopB
 	CoopPoolOpenOrder wanted;
 	if (!ReadCoopPoolOpenOrder(order.bytes, wanted)) return Say(CoopBookOutcome::Invalid);
 	if (!view.strategic && !view.tactical) return Say(CoopBookOutcome::NotNow);
-	if (wanted.sector.any()) openFor[view.player] = wanted.sector;
+	if (wanted.sector.any())
+	{
+		openFor[view.player] = wanted.sector;
+		FindTheWay(wanted.sector, true);
+	}
 	else openFor.erase(view.player);
 	// The places of a sector nobody looks into any more are not kept.
 	for (auto pool = pools.begin(); pool != pools.end();)
@@ -989,6 +1235,7 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 
 		Origin origin;
 		OBJECTTYPE held;
+		SoldierID owner = NOBODY;
 		if (fromSector)
 		{
 			const std::size_t at = PileOf(bench, wanted.from.handle, wanted.item, true, answer);
@@ -997,8 +1244,8 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 			origin.handle = wanted.from.handle;
 			TakeFromPile(bench, at, wanted.from.object, wanted.count, held);
 			if (!held.exists()) return No();
-			// Whatever lies there next is something else.
-			if (!bench.list()[at].object.exists()) bench.handles[at] = 0;
+			owner = bench.list()[at].soldierID;
+			if (!bench.list()[at].object.exists()) bench.empty(at);
 		}
 		else
 		{
@@ -1021,7 +1268,7 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 			if (at == Bench::Nowhere)
 			{
 				if (wanted.merge) bench.putAway(held);
-				else (void)bench.putDown(held, origin.pile);
+				else (void)bench.putDown(held, origin.pile, owner);
 			}
 			else
 			{
@@ -1041,7 +1288,7 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 				else
 				{
 					// Stock's swap: this one lies there now, and that one is on the cursor.
-					(void)bench.putDown(held, origin.pile);
+					(void)bench.putDown(held, origin.pile, owner);
 					detail = CoopHeldAtHandle(wanted.to.handle);
 				}
 			}
@@ -1438,7 +1685,7 @@ CoopBookAnswer ApplyDedicatedCoopMapItem(const CoopBookView& view, const CoopBoo
 			origin.pile = at;
 			origin.handle = wanted.from.handle;
 			TakeFromPile(bench, at, wanted.from.object, wanted.count, held);
-			if (!bench.list()[at].object.exists()) bench.handles[at] = 0;
+			if (!bench.list()[at].object.exists()) bench.empty(at);
 		}
 		else
 		{
@@ -1448,11 +1695,19 @@ CoopBookAnswer ApplyDedicatedCoopMapItem(const CoopBookView& view, const CoopBoo
 		}
 		if (!held.exists() || merc->vitals().health() < CONSCIOUSNESS || !ApplyConsumable(merc, &held, FALSE, TRUE))
 			return No(TacticalStr[Words::TacticalNotPossible]);
-		// A canteen that is empty now is another item, and still the one on the cursor.
+		// The merc has had the good of it: from here on nothing may refuse the order. What is
+		// left is the same item still, and goes back to where it was, whatever stock would say
+		// to it there now.
 		std::size_t pile = Bench::Nowhere;
 		std::uint32_t detail = 0;
-		if (!LayAside(bench, origin, merc, held, wanted.item, LooksInto(view, place), pile, detail) || bench.overflowed())
-			return NoRoom(wanted.item, *merc);
+		const std::uint8_t left = held.exists() ? held.ubNumberOfObjects : 0;
+		if (!LayAside(bench, origin, merc, held, wanted.item, LooksInto(view, place), pile, detail) && origin.merc)
+		{
+			OBJECTTYPE& there = origin.merc->inventory()[origin.slot];
+			if (there.exists()) (void)there.AddObjectsToStack(held, ALL_OBJECTS, nullptr, NUM_INV_SLOTS, MAX_OBJECTS_PER_SLOT);
+			else std::swap(there, held);
+			detail = CoopHeldAtSlot(static_cast<std::uint8_t>(origin.slot), left, merc != origin.merc);
+		}
 		bench.keep();
 		if (pile != Bench::Nowhere && !detail && bench.handles[pile]) detail = CoopHeldAtHandle(bench.handles[pile]);
 		pockets.keep();
@@ -1540,7 +1795,7 @@ CoopBookAnswer ChangeDedicatedCoopMapItem(const CoopBookView& view, const CoopBo
 		const bool sameHeld = heldThere && slots[change.heldSlot].usItem == wanted.heldItem;
 		if (heldThere) std::swap(slots[change.heldSlot], bench.list()[heldPile].object);
 		if (boxedThere) std::swap(slots[change.slot], bench.list()[boxedPile].object);
-		if (heldThere && !sameHeld) bench.handles[heldPile] = 0;
+		if (heldThere && !sameHeld) bench.empty(heldPile);
 		if (boxedThere || heldThere) ApplyEquipmentBonuses(merc);
 		if (bench.overflowed()) return NoRoom(holds ? wanted.heldItem : wanted.change.item, *merc);
 		bench.keep();
@@ -1643,4 +1898,5 @@ void ForgetDedicatedCoopSectorPools() noexcept
 	pools.clear();
 	openFor.clear();
 	takenLately.clear();
+	outOfReach.clear();
 }
