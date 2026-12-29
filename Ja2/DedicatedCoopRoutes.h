@@ -7,7 +7,8 @@
 #include <cstddef>
 
 // The server's side of the shared book's chapter Routes (Multiplayer/CoopRoutes.h),
-// with stock's rules and functions on the strategic map. Main thread.
+// with stock's rules and functions on the strategic map, also over a loaded sector: a won
+// one lets its squads go (DedicatedCoopMapOrders.h). Main thread.
 void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 void WriteDedicatedCoopTownsMilitia(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 

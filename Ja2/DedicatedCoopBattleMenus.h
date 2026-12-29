@@ -25,9 +25,12 @@ const wchar_t* DedicatedCoopSectorAssignRefusal(const CoopSession::CoopBookView&
 // something, who is nobody's to command. Else `refusal` has the words.
 bool MayAssignInDedicatedCoopSector(const CoopSession::CoopBookView& view, TacticalActor& merc, std::uint8_t kind,
 	CoopSession::CoopBookAnswer& refusal);
+// Whose merc it is, for a player who may not give them an order.
+CoopSession::CoopBookAnswer RefuseOthersDedicatedCoopMerc(const CoopSession::CoopBookView& view, const TacticalActor& merc);
 // A merc in the loaded sector has got other work: they stop where they are and take the
 // pose stock gives them for it. Stock works from the tile the merc arrived at and so moves
-// them back to it; here they begin where they stand.
+// them back to it; here they begin where they stand. Nothing happens to somebody who does
+// not stand there.
 void ShowDedicatedCoopSectorAssignment(TacticalActor& merc);
 // An assignment of the map (DedicatedCoopAssignmentKind) for a merc in the loaded sector,
 // with the pose stock gives them for it.
