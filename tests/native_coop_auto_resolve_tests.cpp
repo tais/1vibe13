@@ -550,7 +550,9 @@ int CreaturesMeetOthers(DedicatedCoopArrivalState& state, bool creaturesWin)
 	CHECK(table.order(0, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() &&
 		!state.size() && NoCreaturesLeft(), "the campaign goes on");
 	if (failures) return 1;
-	// They come again, and no player watches: the server settles it at once, whoever wins.
+	// They come again, and no player watches: the server settles it at once, whoever wins. Without the luck
+	// the ini gives a real battle nobody here ever hits.
+	gGameExternalOptions.iAutoResolveLuckFactor = 1.0f;
 	CreaturesCome(CREATURE_BATTLE_CODE_AUTORESOLVE);
 	CHECK(DeferDedicatedCoopCreatureAttack() == DedicatedCoopCreatureAttackResult::Pending && state.front() && state.front()->id > decision, "another attack");
 	if (failures) return 1;
