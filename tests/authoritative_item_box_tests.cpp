@@ -295,7 +295,7 @@ void Attachments()
 	// The whole stack may hang on the cursor: one of it goes on.
 	on.heldObject = AnyItemBoxObject;
 	CHECK(Done(on) && Count(SILENCER) == 3 && On(First, 0) && On(First, 0)->ubNumberOfObjects == 1, "one of a held stack");
-	CHECK(On(First, 0)->exists() && At(Second).ubNumberOfObjects == 2, "and the rest where it was");
+	CHECK(On(First, 0)->exists() && At(Second).usItem == SILENCER && At(Second).ubNumberOfObjects == 1, "and the other one where it was");
 	on.there = SILENCER;
 	CHECK(Plan(on) == Answer::DoesNotFit, "stock puts no second one of the same on a gun");
 	// Four are the most the old system has.
@@ -497,6 +497,12 @@ void ChosenPlaces()
 	std::puts("the places of the new attachment system");
 	gGameOptions.ubInventorySystem = INVENTORY_NEW;
 	gGameOptions.ubAttachmentSystem = ATTACHMENT_NEW;
+	// Pockets that take four of anything, with gear and without.
+	gGameExternalOptions.guiMaxItemSize = 1;
+	LoadBearingEquipment.resize(1);
+	LoadBearingEquipment[0].lbePocketIndex.assign(12, 1);
+	LBEPocketType.resize(VEHICLE_POCKET_TYPE + 1);
+	for (auto& pocket : LBEPocketType) pocket.ItemCapacityPerSize.assign(2, 4);
 	Empty();
 	Put(HANDPOS, SW38);
 	Put(SECONDHANDPOS, SILENCER, 1, 61);

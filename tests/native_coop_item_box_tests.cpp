@@ -772,8 +772,17 @@ void Transformations()
 	order.act = Act::SplitCrate;
 	order.slot = Pocket;
 	order.item = CLIP9_30;
-	CHECK(Frame() && OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu() && Orders(order), "is split into magazines");
+	CHECK(Frame() && OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu() && Nothing(), "is not split in a battle");
 	Shut();
+	const TacticalWorldSnapshot* const battle = View.snapshot;
+	const TacticalWorldSnapshot peace = Battle((WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2, OUR_TEAM, 80, false);
+	View.snapshot = &peace;
+	++View.revision;
+	CHECK(Frame() && OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu() && Orders(order), "but when it is quiet");
+	Shut();
+	View.snapshot = battle;
+	++View.revision;
+	CHECK(Frame(), "the battle again");
 	Magazine[2].ubMagType = 0;
 	Drop(Pocket);
 }
