@@ -451,10 +451,11 @@ void BoxGone(Shop& shop)
 	gubSkiDirtyLevel = SKI_DIRTY_LEVEL2;
 }
 
-// Nobody answers it.
+// Nobody answers it: the server's question comes again with the next picture, as long as it stands.
 void CloseBox(Shop& shop)
 {
 	if (!gfInMsgBox) return;
+	if (shop.box == Box::Question) shop.asked = 0;
 	const auto screen = OverrideCurrentScreen(MSG_BOX_SCREEN);
 	gMsgBox.ExitCallback = nullptr;
 	gMsgBox.bHandled = MSG_BOX_RETURN_NO;

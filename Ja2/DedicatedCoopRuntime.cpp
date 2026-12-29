@@ -3283,6 +3283,8 @@ struct DedicatedCoopRuntime::Impl
 			return false;
 		}
 
+		// What lies on a dealer's table is in nobody's pocket and in no save.
+		EndDedicatedCoopShop("the campaign is saved");
 		const auto saved = boot.checkpoint(GetWorldTotalMin(), !required);
 		if (!saved && !required && boot.state() != DedicatedCampaignBootState::Poisoned)
 		{

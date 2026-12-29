@@ -331,6 +331,11 @@ void Table(int buttons)
 	Trade.question += 1;
 	Say();
 	CHECK(Turns() && CaptureCoopClientShop().box, "one more");
+	{
+		const CoopClientShopTurn away;
+	}
+	CHECK(!CaptureCoopClientShop().box && !gfInMsgBox && Silent(), "goes with the screen when something else needs it");
+	CHECK(Turns(6) && CaptureCoopClientShop().box && Silent(), "and stands there again when the shop is back");
 	Trade.question = 0;
 	Say();
 	CHECK(Turns() && !CaptureCoopClientShop().box && Silent(), "that nobody has to answer any more");

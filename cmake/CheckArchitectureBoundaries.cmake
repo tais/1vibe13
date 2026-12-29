@@ -55016,3 +55016,67 @@ file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_lobby_menu_source)
 require_ordered_fragments(coop_lobby_menu_source
   "The main menu must ask which multiplayer game is meant, and offer co-op only where the program can start itself again"
   "SetMainMenuExitScreen( COOP_LOBBY_SCREEN );" "if ( !CoopLobbyPossible() )" "MultiplayerGameChosen( MSG_BOX_RETURN_NO );")
+
+# The chapter Shop: the server keeps the table with stock's own functions and no screen, and
+# the client shows stock's screen over a copy, where every click is an order.
+file(READ "${SOURCE_ROOT}/Tactical/ShopKeeper Interface.cpp" coop_shop_stock_source)
+require_ordered_fragments(coop_shop_stock_source
+  "Stock's shop must ask its two hosts before it moves anything or opens a screen"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Transaction ) )"
+  "if ( !ShopScreenHostTakes( ShopScreenPart::Leave ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Goods, ubSelectedInvSlot ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Goods, ubSelectedInvSlot, TRUE ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::DealersOffer, ubSelectedInvSlot, TRUE ) )"
+  "ShopScreenHostTakes( ShopScreenPart::DealersOffer, ubSelectedInvSlot ) )"
+  "ShopScreenHostTakes( ShopScreenPart::PlayersOffer, ubSelectedInvSlot ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::PlayersOffer, ubSelectedInvSlot, TRUE ) )"
+  "if ( ShopTableHostOpens( GetArmsDealerIDFromMercID( ubArmsDealer ), NOBODY.i ) )"
+  "if ( ShopTableHostOpens( ubArmsDealerID, aMercID.i ) )"
+  "ShopTableHostAsks( ShopTableQuestion::TooPoor, (UINT32)( iMissing - balance ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Quiet ) )")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopShop.cpp" coop_shop_server_source)
+require_ordered_fragments(coop_shop_server_source
+  "A shop must close by itself with its customer, and take orders from nobody but the customer's player"
+  "if (IsJa2TacticalCombatActive()) return \"a fight began\""
+  "return view.tactical && view.controls(shop.customer) && (IsZero(shop.player) || view.player == shop.player)"
+  "if (player == players.end()) return \"the customer's player is gone\""
+  "if (shop.inReach && !inReach) return \"the customer walked away\""
+  "if (!shop.number || shop.number != number || shop.player != view.player)"
+  "CloseShopTable(customer, grid, level)"
+  "else book.truncate(CoopBookChapter::Shop, CoopShopHandPage)"
+  "if (ItemAt(click.place, click.slot) != click.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
+  "if (table != ShopTableRevision()) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
+  "if (!question || question != shop.question || !ShopTableWaitsForAnswer())"
+  "TacticalActor* const next = view.controls(id) ? InSector(id) : nullptr;")
+file(READ "${SOURCE_ROOT}/Tactical/ShopTable.cpp" coop_shop_table_source)
+foreach(coop_shop_forbidden IN ITEMS "DoMessageBox" "DoSkiMessageBox" "SetPendingNewScreen" "LeaveTacticalScreen" "PauseGame"
+    "LockPauseState" "MSYS_DefineRegion" "MarkAButtonDirty")
+  string(FIND "${coop_shop_table_source}${coop_shop_server_source}" "${coop_shop_forbidden}" coop_shop_forbidden_at)
+  if(NOT coop_shop_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The server's shop has no screen, no box and no pause; found '${coop_shop_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientShop.cpp" coop_shop_client_source)
+foreach(coop_shop_forbidden IN ITEMS "LaptopSaveInfo" "AddTransactionToPlayersBook" "gArmsDealersInventory" "SetFactTrue"
+    "TacticalCharacterDialogue" "TriggerNPC" "PlaceObject" "GetWorldTotalMin" "PauseGame" "PerformTransaction")
+  string(FIND "${coop_shop_client_source}" "${coop_shop_forbidden}" coop_shop_forbidden_at)
+  if(NOT coop_shop_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The client's shop is a picture of the server's table and changes nothing itself; found '${coop_shop_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_shop_runtime_source)
+require_ordered_fragments(coop_shop_runtime_source
+  "What lies on a dealer's table must be back with its owners before a save, before the sector goes and before the server stops"
+  "HostDedicatedCoopShops();"
+  "EndDedicatedCoopShop(\"the campaign is saved\")"
+  "const auto saved = boot.checkpoint(GetWorldTotalMin(), !required)"
+  "bool beginWorldDrain() noexcept"
+  "EndDedicatedCoopShop(\"the sector is left\")"
+  "bool stopAdmissionForPostCombatReturn() noexcept"
+  "EndDedicatedCoopShop(\"the sector is left\")"
+  "EndDedicatedCoopShop(\"the server stops\")"
+  "UnhostDedicatedCoopShops()")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_shop_teardown_source)
+require_ordered_fragments(coop_shop_teardown_source
+  "Stock's shop must go before the panels, the soldiers and the faces it shows"
+  "void teardown() noexcept override" "SuspendCoopClientShop()" "CloseCoopClientStockPanels()")

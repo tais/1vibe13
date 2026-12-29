@@ -6,6 +6,7 @@
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "Arms Dealer Init.h"
+#include "Campaign Types.h"
 #include "CampaignClockAdapter.h"
 #include "DedicatedCoopConversation.h"
 #include "DedicatedServerOptions.h"
@@ -13,6 +14,7 @@
 #include "FileMan.h"
 #include "Game Clock.h"
 #include "GameContext.h"
+#include "GameInitOptionsScreen.h"
 #include "GameSettings.h"
 #include "Handle Items.h"
 #include "Item Types.h"
@@ -40,6 +42,7 @@
 #include "random.h"
 #include "renderworld.h"
 #include "tiledef.h"
+#include "strategic.h"
 #include "worlddef.h"
 
 #include <Engine/Core/SimulationRandom.h>
@@ -71,6 +74,8 @@ void ShutdownWithErrorBox(const CHAR8* message)
 }
 
 extern INT8 gbSelectedArmsDealerID;
+extern UINT8 CalcTotalImportantSectors();
+extern UINT16 TotalVisitableSurfaceSectors();
 
 using namespace CoopSession;
 namespace
@@ -911,6 +916,15 @@ int main()
 	gusSelectedSoldier = NOBODY;
 	gGameOptions.ubInventorySystem = INVENTORY_NEW;
 	gGameOptions.fNewTraitSystem = FALSE;
+	// What goes into a pocket moves the merc's morale, and that asks how far the campaign is:
+	// x86 stops at a missing divisor, while ARM makes it a zero.
+	gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
+	zDiffSetting[DIF_LEVEL_EASY].iNumKillsPerProgressPoint = 10;
+	NUMBER_OF_SAMS = 1;
+	gpSamSectorX[0] = 2;
+	gpSamSectorY[0] = 4;
+	SectorInfo[SECTOR(2, 4)].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
+	CHECK(CalcTotalImportantSectors() > 0 && TotalVisitableSurfaceSectors() > 0, "the campaign's progress can be counted");
 	gGameExternalOptions.ubStraightSightRange = 14;
 	for (auto& level : gGameExternalOptions.ubBrightnessVisionMod) level = 100;
 	TacticalActorVisibility::initializeRanges();
