@@ -13291,10 +13291,12 @@ require_ordered_fragments(coop_stock_panels_screen
   "if (HandleStockPanelPress(presentation, view, press)) return;"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(")
 require_ordered_fragments(coop_stock_panels_screen
-  "Stock's Map button and its m both open the map, in and out of battle"
+  "Stock's Map button and its m both open the map, in and out of battle, and a rider's second hand is the way out"
   "bool OpenMapView() noexcept"
   "bool HandleStockPanelPress("
-  "case Order::Map: return OpenMapView();")
+  "case Order::Map: return OpenMapView();"
+  "bool HandleStockPanelClick("
+  "else (void)Submit(LeaveCoopClientVehicle(merc), view);")
 extract_bounded_slice(coop_stock_panels_screen
   "void RenderFullEngineCoopClientCampaignStatus() noexcept"
   "void RenderFullEngineCoopClientBoxes() noexcept"
