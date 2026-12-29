@@ -8,8 +8,10 @@
 #include "Assignments.h"
 #include "CampaignClockAdapter.h"
 #include "CoopItemRecords.h"
+#include "Campaign Types.h"
 #include "GameContext.h"
 #include "Game Clock.h"
+#include "GameInitOptionsScreen.h"
 #include "GameSettings.h"
 #include "Handle Items.h"
 #include "Interface Items.h"
@@ -364,6 +366,8 @@ void Exercise(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf,
 	Open(two, Drassen);
 	const Totals all = Everything();
 	CHECK(one.head.places == 5 && !one.head.more && !one.head.battle, "five of the six can be seen");
+	CHECK(std::all_of(one.items.begin(), one.items.end(), [&](const CoopPoolItem& place) { return place.gridNo == static_cast<std::uint32_t>(grid); }),
+		"each with the tile it lies on");
 	CHECK(!one.find(SILENCER) && one.number(SW38) == 2 && one.number(FIRSTAIDKIT) == 5 && one.find(COMBAT_KNIFE), "the hidden one is not told");
 	CHECK(!(one.find(COMBAT_KNIFE)->flags & WORLD_ITEM_REACHABLE) && (one.find(SW38)->flags & WORLD_ITEM_REACHABLE), "nor how to get to the other");
 	two.look();
@@ -433,6 +437,42 @@ void Exercise(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf,
 	CHECK(All(two, wolfId, CoopAllItems::DropPockets).outcome == Outcome::Applied && wolf.inventory()[HANDPOS].exists() && two.number(FIRSTAIDKIT) == 5 &&
 		Everything() == all, "the pockets, not the hands");
 	CHECK(All(two, wolfId, CoopAllItems::DropAll).outcome == Outcome::Applied && !wolf.inventory()[HANDPOS].exists() && Everything() == all, "and those too");
+}
+
+// Out of stock's stack popup: the very one that was clicked.
+void TestStack(Player& one, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	Strip(fox);
+	WORLDITEM kits = Lying(FIRSTAIDKIT, 3, 10);
+	kits.object[1]->data.objectStatus = 50;
+	kits.object[2]->data.objectStatus = 90;
+	Fill({kits});
+	Open(one, Drassen);
+	const Totals all = Everything();
+	const auto states = [](const CoopItem& item) {
+		std::vector<int> state;
+		for (const CoopItemUnit& unit : item.units) state.push_back(unit.status);
+		return state;
+	};
+	CoopItemPlace from = CoopItemPlace::InSector(one.handle(FIRSTAIDKIT));
+	const CoopItemPlace pocket = CoopItemPlace::InSlot(id, SMALLPOCK1POS);
+	from.object = 2;
+	CHECK(Move(one, id, from, FIRSTAIDKIT, pocket, 0, 1).outcome == Outcome::Applied && fox.inventory()[SMALLPOCK1POS].exists() &&
+		fox.inventory()[SMALLPOCK1POS][0]->data.objectStatus == 90 && Everything() == all, "the third of a pile");
+	CHECK(states(one.find(FIRSTAIDKIT)->item) == std::vector<int>{10, 50}, "and the others stay");
+	from.object = 1;
+	CHECK(Move(one, id, from, FIRSTAIDKIT, pocket, FIRSTAIDKIT, 1).outcome == Outcome::Applied && fox.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 2 &&
+		states(one.find(FIRSTAIDKIT)->item) == std::vector<int>{10} && Everything() == all, "then the second");
+	CoopItemPlace back = pocket;
+	std::uint8_t worse = 0;
+	while (worse < 2 && fox.inventory()[SMALLPOCK1POS][worse]->data.objectStatus != 50) ++worse;
+	back.object = worse;
+	CHECK(worse < 2 && Move(one, id, back, FIRSTAIDKIT, CoopItemPlace::InSector(one.handle(FIRSTAIDKIT)), FIRSTAIDKIT, 1).outcome == Outcome::Applied &&
+		fox.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 1 && fox.inventory()[SMALLPOCK1POS][0]->data.objectStatus == 90 &&
+		one.number(FIRSTAIDKIT) == 2 && Everything() == all, "and one of a pocket back");
+	back.object = 7;
+	CHECK(Move(one, id, back, FIRSTAIDKIT, CoopItemPlace::InSector(), 0, 1).outcome == Outcome::Stale && Everything() == all, "but not one that is not there");
 }
 
 void TestTools(Player& one, TacticalActor& fox)
@@ -732,6 +772,7 @@ void TestManyPages(Player& one, Player& two, TacticalActor& fox)
 
 int main()
 {
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	GameContext& game = GetGameContext();
 	const bool running = game.beginInitialization() && game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) && game.markRunning();
 	CHECK(running, "the runtime starts");
@@ -751,6 +792,14 @@ int main()
 		gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{3};
 		gTacticalStatus.fDidGameJustStart = FALSE;
 		InitInventoryOld();
+		// A merc's morale counts how far the campaign is: that needs a site that matters, and land to walk on.
+		gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
+		zDiffSetting[DIF_LEVEL_EASY].iNumKillsPerProgressPoint = 10;
+		NUMBER_OF_SAMS = 1;
+		gpSamSectorX[0] = 2;
+		gpSamSectorY[0] = 4;
+		for (const auto sector : {SECTOR(2, 4), SECTOR(9, 1), SECTOR(10, 1)})
+			SectorInfo[sector].ubTraversability[THROUGH_STRATEGIC_MOVE] = ROAD;
 		InitializeJa2CampaignClock(86400 + 8 * 3600);
 		LaptopSaveInfo.iCurrentBalance = 1000;
 		bSelectedInfoChar = -1;
@@ -773,6 +822,7 @@ int main()
 		// On the map no sector is loaded: stock keeps the items in its list.
 		Exercise(*one, *two, fox, wolf, raven);
 		const Totals kept = Everything();
+		TestStack(*one, fox);
 		TestTools(*one, fox);
 		TestTrashAndSale(*one, *two, fox);
 		TestMarks(*one);

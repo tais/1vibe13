@@ -1538,6 +1538,8 @@ void FillList(Host& host)
 		item.object = lifted ? host.rest : pile->object;
 	}
 	giDesiredNumMapInventorySlots = -1;
+	// Stock makes one page for nothing, and would look for the page shown before in it.
+	if (list.empty()) iCurrentInventoryPoolPage = 0;
 	host.listStale = false;
 }
 

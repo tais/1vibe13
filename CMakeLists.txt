@@ -684,6 +684,18 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   endforeach()
   add_dependencies(ja2_headless_tests native_coop_item_box_tests)
 
+  # Stock's two inventories on the strategic map: a merc's and a sector's.
+  add_executable(native_coop_client_map_inventory_tests tests/native_coop_client_map_inventory_tests.cpp)
+  target_compile_definitions(native_coop_client_map_inventory_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_client_map_inventory_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  foreach(coop_map_inventory_screen 640 1024 1280)
+    add_test(NAME native_coop_client_map_inventory_${coop_map_inventory_screen}
+      COMMAND native_coop_client_map_inventory_tests ${coop_map_inventory_screen})
+    set_tests_properties(native_coop_client_map_inventory_${coop_map_inventory_screen} PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+  endforeach()
+  add_dependencies(ja2_headless_tests native_coop_client_map_inventory_tests)
+
   add_executable(native_campaign_aim_arrival_tests tests/native_campaign_aim_arrival_tests.cpp)
   target_compile_definitions(native_campaign_aim_arrival_tests PRIVATE ${debugFlags})
   target_link_libraries(native_campaign_aim_arrival_tests PRIVATE ${campaign_aim_hire_native_libraries})
