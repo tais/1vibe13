@@ -10734,9 +10734,9 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	RenderCampaignBox(true);
 	RenderCoopClientSkills();
 	RenderTacticalBox();
+	RenderCoopClientItemBoxQuestion(true);
 	RenderCoopClientSeatMenu(Controller.inventoryOpen() ? TacticalEntityId{} : Controller.selectedActor(),
 		pSkillMenuStrings[SKILLMENU_CANCEL]);
-	RenderCoopClientItemBoxQuestion(true);
 	RenderMapBoxes(TacticalBoxShown() ? CoopClientBoxPlace::None : CoopClientBoxPlace::Tactical);
 	RenderCoopClientSquadOrders();
 }
