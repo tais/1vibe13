@@ -248,10 +248,17 @@ INT32 StrikeGrid(TacticalActor& merc, INT32 grid, INT16& cost, INT16 aim = 0)
 	return FindMeleeActionGrid(merc, grid, item != NOTHING && Item[item].usItemClass == IC_BLADE, direction, struck, cost, aim);
 }
 
+// The aim a shot was priced at; none where it has no price.
+std::uint8_t PricedAim(const CoopTacticalPreviewResult& answered) noexcept
+{
+	return answered.computed ? answered.aim
+		: answered.request.aim == CoopTacticalPreviewHighestAim ? std::uint8_t{0} : answered.request.aim;
+}
+
 // What the locked shot or blow costs with one aim more; false when there is none.
 bool NextAimPrice(const CoopTacticalPreviewResult& answered, TacticalActor& merc, INT32 grid, INT32& points)
 {
-	const INT16 aim = answered.request.aim;
+	const INT16 aim = PricedAim(answered);
 	const std::uint32_t kind = Item[merc.inventory()[HANDPOS].usItem].usItemClass;
 	if (kind == IC_BLADE || kind == IC_PUNCH)
 	{
@@ -293,7 +300,7 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			AddFlag(pointer, !InRange(&merc, grid), CoopPointerOutOfRange);
 			merc.targeting().level() = level;
 			// The preview's own price counts the rounds of full auto.
-			AddFlag(pointer, request.aim == 0 && answered.computed ? answered.actionPoints > answered.availablePoints
+			AddFlag(pointer, PricedAim(answered) == 0 && answered.computed ? answered.actionPoints > answered.availablePoints
 				: !EnoughPoints(&merc, CalcTotalAPsToAttack(&merc, grid, TRUE, 0), 0, FALSE), CoopPointerTooDear);
 			INT32 next = 0;
 			AddFlag(pointer, NextAimPrice(answered, merc, grid, next) && !EnoughPoints(&merc, static_cast<INT16>(next), 0, FALSE),

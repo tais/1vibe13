@@ -18,9 +18,12 @@ namespace CoopSession
 inline constexpr const char* CoopTacticalPreviewRequestMessageName = "coop.tactical.preview.request";
 inline constexpr const char* CoopTacticalPreviewResultMessageName = "coop.tactical.preview.result";
 inline constexpr std::size_t CoopTacticalPreviewRequestWireSize = 56;
-inline constexpr std::size_t CoopTacticalPreviewResultWireSize = 88;
+inline constexpr std::size_t CoopTacticalPreviewResultWireSize = 89;
 // Stock aim clicks are a small count; anything wider is not a request.
 inline constexpr std::uint8_t MaximumCoopTacticalPreviewAim = 63;
+// A shot's aim that leaves the number to the authority: the highest the merc can pay, with
+// which stock starts a shot (TOPTION_ALT_START_AIM). The answer says which one that is.
+inline constexpr std::uint8_t CoopTacticalPreviewHighestAim = MaximumCoopTacticalPreviewAim;
 // Stock's cursor draws one bar for each round of a burst, up to ten.
 inline constexpr std::size_t MaximumCoopTacticalPreviewChances = 10;
 
@@ -144,6 +147,8 @@ struct CoopTacticalPreviewResult
 	bool computed = false;
 	std::uint8_t chance = 0;
 	std::uint8_t maximumAim = 0;
+	// A shot only: the aim these numbers are for.
+	std::uint8_t aim = 0;
 	std::int16_t actionPoints = 0;
 	std::int16_t availablePoints = 0;
 	// The authority's turn serial when it computed the numbers.
@@ -319,6 +324,8 @@ inline bool ValidCoopTacticalPreviewResult(const CoopTacticalPreviewResult& valu
 	if (value.outcome == Outcome::Ready && !value.computed) return false;
 	if (value.outcome != Outcome::Ready && value.outcome != Outcome::Refused && value.computed) return false;
 	if (!ValidCoopTacticalPreviewRounds(value)) return false;
+	if (value.aim > (value.computed && value.request.kind == CoopTacticalPreviewKind::AimedFire ? MaximumTacticalFirearmAimTime : 0))
+		return false;
 	if (!value.computed)
 		return !value.chance && !value.maximumAim && !value.actionPoints && !value.availablePoints;
 	// A door menu's `chance` is its availability bits, any byte.
@@ -369,6 +376,7 @@ inline bool EncodeCoopTacticalPreviewResult(const CoopTacticalPreviewResult& val
 	bytes[76] = value.loadedRounds;
 	bytes[77] = value.chanceCount;
 	for (std::size_t i = 0; i < value.chances.size(); ++i) bytes[78 + i] = value.chances[i];
+	bytes[88] = value.aim;
 	output = bytes;
 	return true;
 }
@@ -395,6 +403,7 @@ inline bool DecodeCoopTacticalPreviewResult(const std::uint8_t* bytes, std::size
 	value.loadedRounds = bytes[76];
 	value.chanceCount = bytes[77];
 	for (std::size_t i = 0; i < value.chances.size(); ++i) value.chances[i] = bytes[78 + i];
+	value.aim = bytes[88];
 	if (!ValidCoopTacticalPreviewResult(value)) return false;
 	output = value;
 	return true;

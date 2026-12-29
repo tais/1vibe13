@@ -811,12 +811,49 @@ void TestLegacyDetachProvesNoNodeRemainsAcrossTheRendererWorld()
 	guiWorldRows = rowsBefore;
 	guiWorldCols = columnsBefore;
 }
+
+// The renderer sorts people by the tile they stand on. A record's own zero is a forced
+// depth of nothing: behind the road under their feet, half drawn and without a shadow.
+void TestPeopleStandAtTheDepthOfTheirTile()
+{
+	FakeServices services;
+	FullEngineCoopClientPresentationActorProxyBank bank(services);
+	CHECK(bank.materialize(Snapshot(21, {Actor(4, 5, 22), Actor(7, 5, 31)})) ==
+		FullEngineCoopClientPresentationActorProxyResult::Success &&
+		!bank.proxy(4)->animationActivity().hasRenderZOverride() &&
+		!bank.proxy(7)->animationActivity().hasRenderZOverride(),
+		"nobody is drawn at a forced depth");
+	CHECK(bank.materialize(Snapshot(21, {Actor(4, 5, 23)})) ==
+		FullEngineCoopClientPresentationActorProxyResult::Success &&
+		!bank.proxy(4)->animationActivity().hasRenderZOverride(),
+		"nor after the next picture of the battle");
+	bank.teardown();
+}
+
+void TestClimbersAreDrawnOverTheHouseWhereStockSaysSo()
+{
+	const std::uint16_t script[] = {1, 2, 451, 3, 4, 405, 5, 452, 6, 7, 999, 3};
+	const auto over = [&](std::uint16_t picture, std::uint8_t direction) {
+		return FullEngineCoopClientClimbsOverEverything(script, std::size(script), picture, direction); };
+	for (const std::uint8_t away : {NORTH, WEST})
+		CHECK(!over(2, away) && over(3, away) && over(5, away) && !over(6, away) && !over(7, away),
+			"who faces north or west is on top between the two marks");
+	for (const std::uint8_t toward : {SOUTH, EAST})
+		CHECK(!over(2, toward) && !over(3, toward) && !over(5, toward) && over(6, toward) && over(7, toward),
+			"who faces south or east is on top after the second mark");
+	CHECK(!over(4, NORTHEAST) && !over(6, SOUTHWEST) && !over(9, NORTH) && !over(405, NORTH) &&
+		!FullEngineCoopClientClimbsOverEverything(nullptr, 5, 1, NORTH) &&
+		!FullEngineCoopClientClimbsOverEverything(script, 3, 5, NORTH),
+		"nobody else is, nor for a picture the script does not have");
+}
 }
 
 int main()
 {
 	TestAttachProjectionAndRepositoryRestore();
 	TestSidesAndDeathForTheRadar();
+	TestPeopleStandAtTheDepthOfTheirTile();
+	TestClimbersAreDrawnOverTheHouseWhereStockSaysSo();
 	TestRefreshMoveIncarnationAndRemoval();
 	TestFailuresLeaveCommittedBankUnchanged();
 	TestNativeDeathRemovesProxyWithoutInventingCorpse();
