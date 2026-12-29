@@ -7693,11 +7693,13 @@ endforeach()
 
 # 11.13: stock's item cursor fits a held item onto the item it is placed on
 # (an attachment onto a gun, a grenade into a launcher), checked against the
-# native attachment and launcher tables; the client's A key is gone.
+# native attachment and launcher tables; the client's A key is gone. Only where stock
+# lets the held item be put down: plates go into a worn vest through its own box.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must fit a held item by a click on the item it fits onto"
   "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot,"
-  "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))"
+  "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem) && slot < NoItemBoxSlot &&"
+  "CoopClientHeldItemMayLieIn(Controller.selectedActor(), static_cast<std::uint8_t>(slot)))"
   "return Controller.attachInventoryItem(view, held, slot);"
   "return Controller.clickInventorySlot(view, slot, wholeStack);"
   "(void)Submit(InventorySlotClick(view, inventoryClick.slot, (event.usKeyState & SHIFT_DOWN) != 0), view);")
