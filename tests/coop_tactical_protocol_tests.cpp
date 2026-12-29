@@ -375,6 +375,7 @@ void TestNativeAttackInterruptionReceipt()
 		std::pair(CoopTacticalIntentReceiptReason::NoSightToTalk, 29),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksCorpseUse, 41),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork, 47),
+		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksTripwireDisarm, 48),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemNothingThere, 50),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemNoBuilding, 55)})
 	{

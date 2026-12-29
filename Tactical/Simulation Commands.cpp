@@ -5717,6 +5717,25 @@ namespace
 				TacticalActor* const soldier = ResolveAuthoritativeUseHandItem(value, plan);
 				if (!soldier) return CommandDisposition::Discard;
 				(void)TacticalActorRouteExecution::endHaltedRoute(*soldier);
+				if (plan.kind == HandItemUseKind::DisarmWire)
+				{
+					// The wire goes to the merc at once, or blows up in later frames, as
+					// after the answer to a trapped item.
+					const std::array<UINT16, 2> hands = CoopHandItems(*soldier);
+					if (!BeginHandItemUse(*soldier, plan, value.answer)) return CommandDisposition::Discard;
+					try
+					{
+						if (ResolveJa2TacticalEntity(value.soldier) == soldier) CompleteAutoPlacedHands(*soldier, hands);
+						if (!IsJa2TacticalWorldIntegrityValid() || gpItemPointer != nullptr)
+							throw std::runtime_error("a disarmed wire failed after mutation");
+					}
+					catch (...)
+					{
+						MarkJa2TacticalWorldIntegrityFailure();
+						throw;
+					}
+					return CommandDisposition::Applied;
+				}
 				return BeginHandItemUse(*soldier, plan, value.answer)
 					? CommandDisposition::Applied : CommandDisposition::Discard;
 			}
@@ -7375,6 +7394,8 @@ DedicatedCoopHandItemAnswer PrepareDedicatedCoopUseHandItem(TacticalEntityId act
 		asked = plan.question;
 		return Answer::Asks;
 	}
+	// A yes to the wire never cuts the fence it lay under.
+	if (question == HandItemQuestion::DisarmTripwire && plan.kind != HandItemUseKind::DisarmWire) return Answer::NothingThere;
 	const std::uint8_t chosen = plan.question == HandItemQuestion::None ? 0 : answer;
 	if (!HandItemAnswerPossible(plan, chosen)) return Answer::Refused;
 	if (plan.result == HandItemUseResult::Walk)

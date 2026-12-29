@@ -1,6 +1,7 @@
 #include "HandItemUse.h"
 
 #include "TacticalActor.h"
+#include "TacticalActorAnimationTransitions.h"
 #include "TacticalActorCombatActions.h"
 #include "TacticalActorConditions.h"
 #include "TacticalActorDisease.h"
@@ -13,6 +14,8 @@
 #include "TacticalWorldAdapter.h"
 #include "TacticalEntityHost.h"
 #include "DedicatedServerOptions.h"
+#include "Animation Control.h"
+#include "Explosion Control.h"
 #include "GameSettings.h"
 #include "Handle Items.h"
 #include "Items.h"
@@ -233,10 +236,21 @@ HandItemUsePlan PlanHandItemUse(TacticalActor& merc, INT32 grid, INT8 level) noe
 	if (ItemIsWirecutters(item) && !person && !corpse && level == FIRST_LEVEL && IsCuttableWireFenceAtGridNo(grid))
 	{
 		if (!usable(HandItemUseKind::CutFence)) return plan;
-		// Stock's cutters disarm a tripwire they know of instead; that is an
-		// order of its own.
+		// Stock's cutters see to a tripwire they know of first. Whoever comes from
+		// afar cuts the fence over it there; here the box comes before the walk.
 		if (FindWorldItemForTripwireInGridNo(grid, level, TRUE) != -1)
-			return Stopped(plan, plan.kind, HandItemUseResult::Refused);
+		{
+			// One that was set off lies there until it blows up.
+			if (gfExplosionQueueActive) return Stopped(plan, HandItemUseKind::DisarmWire, HandItemUseResult::Refused);
+			plan.kind = HandItemUseKind::DisarmWire;
+			plan.question = HandItemQuestion::DisarmTripwire;
+			SettleReach(merc, plan, HandItemReach::BesidePerson, grid, nullptr, GetAPsToDisarmMine(&merc));
+			if (plan.result == HandItemUseResult::Ready &&
+				!EnoughPoints(&merc, plan.cost, APBPConstants[BP_DISARM_MINE], FALSE))
+				plan.result = HandItemUseResult::TooFewPoints;
+			plan.usedGrid = grid;
+			return plan;
+		}
 		SettleReach(merc, plan, HandItemReach::BesidePerson, grid, nullptr, GetAPsToCutFence(&merc));
 		return plan;
 	}
@@ -394,6 +408,18 @@ bool BeginHandItemUse(TacticalActor& merc, const HandItemUsePlan& plan, UINT8 an
 		case HandItemUseKind::CutFence:
 			began = TacticalActorFieldOperations::beginFenceCutting(merc, plan.usedGrid, plan.direction);
 			break;
+		case HandItemUseKind::DisarmWire:
+		{
+			UINT8 yes = 0;
+			const INT32 wire = FindWorldItemForTripwireInGridNo(plan.usedGrid, plan.level, TRUE);
+			if (wire < 0 || !TakeHandItemAnswer(merc, plan.question, yes)) break;
+			// beginTripwireDisarm, whose box is answered already. Stock crouches a
+			// standing merc and leaves the wire for the next click.
+			if (gAnimControl[merc.animationPlayback().state()].ubHeight == ANIM_STAND)
+				(void)TacticalActorAnimationTransitions::initializeAnimation(merc, CROUCHING, 0, FALSE);
+			began = AnswerTrapForPlayer(&merc, wire, FALSE, yes) != FALSE;
+			break;
+		}
 		case HandItemUseKind::Repair:
 			began = TacticalActorFieldOperations::beginRepair(merc, plan.usedGrid, plan.direction);
 			break;

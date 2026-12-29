@@ -69,6 +69,7 @@ bool KnownReason(ReceiptReason reason) noexcept
 		case ReceiptReason::HandItemAsksTimerAndDefuse:
 		case ReceiptReason::HandItemAsksRemoteAndDefuse:
 		case ReceiptReason::HandItemAsksTripwireNetwork:
+		case ReceiptReason::HandItemAsksTripwireDisarm:
 		case ReceiptReason::HandItemNothingThere:
 		case ReceiptReason::HandItemRefused:
 		case ReceiptReason::HandItemBroken:
@@ -269,6 +270,7 @@ const char* ReasonText(ReceiptReason reason) noexcept
 		case ReceiptReason::HandItemAsksTimerAndDefuse: return "which delay and frequency";
 		case ReceiptReason::HandItemAsksRemoteAndDefuse: return "which frequencies";
 		case ReceiptReason::HandItemAsksTripwireNetwork: return "which network";
+		case ReceiptReason::HandItemAsksTripwireDisarm: return "whether to disarm the wire";
 		case ReceiptReason::HandItemNothingThere: return "nothing there to use it on";
 		case ReceiptReason::HandItemRefused: return "not possible there";
 		case ReceiptReason::HandItemBroken: return "the item is broken";
@@ -416,6 +418,7 @@ bool ActionableRefusal(
 		case ReceiptReason::HandItemAsksTimerAndDefuse:
 		case ReceiptReason::HandItemAsksRemoteAndDefuse:
 		case ReceiptReason::HandItemAsksTripwireNetwork:
+		case ReceiptReason::HandItemAsksTripwireDisarm:
 		// Sync, admission and server-internal reasons: nothing to act on.
 		case ReceiptReason::None:
 		case ReceiptReason::MalformedIntent:

@@ -661,7 +661,8 @@ TacticalBox CurrentTacticalBox() noexcept
 	if (DepositAsked != 0) return TacticalBox::Deposit;
 	if (MoneyBox.isOpen()) return TacticalBox::Money;
 	if (MineAsked >= 0) return TacticalBox::Mine;
-	if (TrapAsked) return TacticalBox::Trap;
+	// Cutters at a known wire: the same words and the same buttons.
+	if (TrapAsked || HandItemOrder.question() == HandItemQuestion::DisarmTripwire) return TacticalBox::Trap;
 	if (HandItemOrder.question() != HandItemQuestion::None) return TacticalBox::HandItem;
 	if (AttackOwnAsked.valid()) return TacticalBox::AttackOwn;
 	if (PickupMenu.isOpen()) return TacticalBox::Pickup;
@@ -1310,6 +1311,7 @@ const wchar_t* HandItemQuestionText(HandItemQuestion question) noexcept
 		case HandItemQuestion::TimerAndDefuse: return TacticalStr[CHOOSE_DETONATE_AND_REMOTE_DEFUSE_FREQUENCY_STR];
 		case HandItemQuestion::RemoteAndDefuse: return TacticalStr[CHOOSE_REMOTE_DETONATE_AND_REMOTE_DEFUSE_FREQUENCY_STR];
 		case HandItemQuestion::TripwireNetwork: return TacticalStr[CHOOSE_TRIPWIRE_NETWORK];
+		case HandItemQuestion::DisarmTripwire: return TacticalStr[DISARM_BOOBYTRAP_PROMPT];
 		case HandItemQuestion::None: break;
 	}
 	return L"";
@@ -1410,6 +1412,7 @@ void RenderTacticalBox() noexcept
 		MineAsked = -1;
 		Controller.dropTrapQuestion();
 		TrapAsked = false;
+		if (box == TacticalBox::Trap && HandItemOrder.question() != HandItemQuestion::None) HandItemOrder.disarm();
 		AttackOwnAsked = {};
 	}
 	TacticalBoxPressed = -1;
@@ -1475,9 +1478,16 @@ void AnswerDeposit(bool yes, FullEngineCoopClientControllerView& view) noexcept
 	if (asked && yes) (void)Submit(Controller.depositHeldMoney(view), view);
 }
 
-// YES has the merc try to disarm the trap; NO leaves the item where it lies.
-void AnswerTrap(bool yes, FullEngineCoopClientControllerView& view) noexcept
+// YES has the merc try to disarm the trap; NO leaves the item where it lies. The
+// wire under the cutters is a use of the item in hand, whose yes is its one button.
+void AnswerTrap(bool yes, const FullEngineCoopClientPresentationView& presentation,
+	FullEngineCoopClientControllerView& view) noexcept
 {
+	if (!TrapAsked)
+	{
+		AnswerHandItemBox(yes ? 1 : 0, presentation, view);
+		return;
+	}
 	TrapAsked = false;
 	TacticalBoxPressed = -1;
 	(void)Submit(Controller.answerTrapQuestion(view, yes), view);
@@ -1706,7 +1716,7 @@ bool HandleTacticalBoxInput(const InputAtom& event, const FullEngineCoopClientPr
 	const bool question = box != TacticalBox::Notice;
 	const auto answer = [&](bool yes) noexcept {
 		if (box == TacticalBox::Deposit) AnswerDeposit(yes, view);
-		else if (box == TacticalBox::Trap) AnswerTrap(yes, view);
+		else if (box == TacticalBox::Trap) AnswerTrap(yes, presentation, view);
 		else if (box == TacticalBox::AttackOwn) AnswerAttackOwn(yes, view);
 		else AnswerTacticalBox(box, yes);
 	};
