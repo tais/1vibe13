@@ -13,14 +13,21 @@
 
 #include "english.h"
 #include "Interface Enhanced.h"
+#include "ItemBoxHost.h"
 #include "Keys.h"
+#include "LaptopGate.h"
+#include "Map Screen Interface.h"
 #include "MercTextBox.h"
 #include "popup_class.h"
+#include "Quests.h"
 
 extern OBJECTTYPE* gpItemDescObject;
 extern MOUSE_REGION gInvDesc, gInvDescTransformRegion;
 extern MOUSE_REGION gItemDescAttachmentRegions[];
 extern POPUP* gItemDescTransformPopup;
+extern UINT32 gINCOMPATIBLEATTACHMENTS_READ;
+// Stock's messages about attachments, which are no reason to read the whole of its texts.
+extern CHAR16 Message[][255];
 
 namespace
 {
@@ -30,6 +37,7 @@ using Wish = CoopClientItemBoxWish;
 using Act = ItemBoxAct;
 
 constexpr UINT8 InHand = HANDPOS, Pocket = SMALLPOCK1POS, Other = SMALLPOCK2POS;
+constexpr std::size_t NotBoth = 44, AlreadyAttached = 38, NotInThisSlot = 78;
 bool NewInventory = false;
 
 // A picture as stock keeps the backgrounds of its boxes.
@@ -138,17 +146,22 @@ void MakeMoreItems()
 	Armour[1].ubArmourClass = ARMOURCLASS_HELMET;
 	Armour[1].ubProtection = 20;
 
-	// A silencer and a laser for the gun, a timer for the charge.
-	Item[LASERSCOPE] = Item[SILENCER];
+	// A silencer, legs in its place and a laser for the gun, a timer for the charge.
+	Item[LASERSCOPE] = Item[BIPOD] = Item[SILENCER];
 	Write(ItemNames[LASERSCOPE], L"Laser");
-	for (const UINT16 attachment : {SILENCER, LASERSCOPE, DETONATOR}) Item[attachment].usItemFlag |= ITEM_attachment;
+	Write(ItemNames[BIPOD], L"Bipod");
+	// A box of rounds; a test says of which kind.
+	Item[CLIP9_30] = Item[CLIP38_6];
+	Item[CLIP9_30].ubClassIndex = 2;
+	Magazine[2].ubMagSize = 30;
+	for (const UINT16 attachment : {SILENCER, BIPOD, LASERSCOPE, DETONATOR}) Item[attachment].usItemFlag |= ITEM_attachment;
 	Item[SW38].ulAvailableAttachmentPoint = 3;
 	Item[TNT].ulAvailableAttachmentPoint = 4;
-	Item[SILENCER].ulAttachmentPoint = 1;
+	Item[SILENCER].ulAttachmentPoint = Item[BIPOD].ulAttachmentPoint = 1;
 	Item[LASERSCOPE].ulAttachmentPoint = 2;
 	Item[DETONATOR].ulAttachmentPoint = 4;
 	Item[DETONATOR].attachmentclass = AC_DETONATOR;
-	Item[SILENCER].nasAttachmentClass = 2;
+	Item[SILENCER].nasAttachmentClass = Item[BIPOD].nasAttachmentClass = 2;
 	Item[LASERSCOPE].nasAttachmentClass = 4;
 	Item[DETONATOR].nasAttachmentClass = 8;
 	Item[SW38].nasLayoutClass = Item[TNT].nasLayoutClass = 1;
@@ -406,7 +419,7 @@ void Attachments()
 	CHECK(Press(Corner(), true) && Seen().item == SW38 && Seen().inside == NoItemBoxPlace, "and a right-click there leads back to the gun");
 
 	// Another attachment on the same place.
-	Carry(Other, Thing(LASERSCOPE));
+	Carry(Other, Thing(BIPOD));
 	Hold(Other);
 	order = {};
 	order.act = Act::Attach;
@@ -416,6 +429,41 @@ void Attachments()
 	order.there = SILENCER;
 	order.heldSlot = Other;
 	CHECK(Press(Seen().places[0]) && Orders(order, SILENCER, 1), "an exchange says what the player saw there");
+	Carry(Other, Thing(BIPOD, 3));
+	Hold(Other);
+	CHECK(Press(Seen().places[0]) && Orders(order), "with three of them two stay on the cursor, and the old one goes to a pocket");
+
+	// What does not go there stock says itself, and there is nothing to order.
+	const auto refused = [&](std::size_t place, std::size_t message) {
+		CHECK(Press(Seen().places[place]), "a click with something that does not fit");
+		const Wish wish = Wanted();
+		std::wstring words = Message[message];
+		words.resize((std::min)(words.size(), words.find(L'%')));
+		CHECK(wish.kind == Wish::Kind::Tell && words.size() > 10 && wish.words.compare(0, words.size(), words) == 0, "stock says why");
+	};
+	Carry(Other, Thing(SILENCER));
+	Hold(Other);
+	refused(0, AlreadyAttached);
+	if (NewInventory)
+	{
+		Carry(Other, Thing(LASERSCOPE));
+		Hold(Other);
+		refused(0, NotInThisSlot);
+		order.place = 1;
+		order.there = 0;
+		CHECK(Press(Seen().places[1]) && Orders(order), "and beside it the laser goes on");
+	}
+	IncompatibleAttachments[0][0] = LASERSCOPE;
+	IncompatibleAttachments[0][1] = SILENCER;
+	gINCOMPATIBLEATTACHMENTS_READ = 1;
+	Carry(Other, Thing(LASERSCOPE));
+	Hold(Other);
+	refused(Seen().places.size() - 1, NotBoth);
+	gINCOMPATIBLEATTACHMENTS_READ = 0;
+	IncompatibleAttachments[0][0] = IncompatibleAttachments[0][1] = 0;
+	// A slot the held thing cannot lie in is no way to attach it, either: stock's gear.
+	CHECK(CoopClientHeldItemMayLieIn(Id(0), InHand) && !CoopClientHeldItemMayLieIn(Id(0), HELMETPOS) &&
+		CoopClientHeldItemMayLieIn(Id(1), HELMETPOS), "a laser lies in a hand and on no head");
 	Drop(Other);
 	HoldNothing();
 	Shut();
@@ -507,7 +555,27 @@ void Ammunition()
 	CHECK(Press(Seen().ammunition) && Orders(order, CLIP38_6, 1), "it goes in, and the old one comes out");
 	Carry(Other, Thing(FIRSTAIDKIT));
 	Hold(Other);
-	CHECK(OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Press(Seen().ammunition) && Nothing(), "bandages do not go in");
+	order.heldSlot = NoItemBoxSlot;
+	CHECK(OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Press(Seen().ammunition) && Orders(order, CLIP38_6, 1),
+		"bandages do not go in: they stay on the cursor, and the rounds come out all the same");
+	Magazine[2].ubCalibre = 2;
+	Carry(Other, Thing(CLIP9_30));
+	Hold(Other);
+	CHECK(OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Press(Seen().ammunition) && Orders(order, CLIP38_6, 1),
+		"nor do the rounds of another gun");
+	Carry(Other, Thing(CLIP38_6, 3, 6));
+	Hold(Other);
+	order.heldSlot = Other;
+	CHECK(OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Press(Seen().ammunition) && Orders(order),
+		"of three magazines two stay on the cursor, and the old one goes to a pocket");
+	// Stock fills no gun out of a box of rounds, and its own box stays open.
+	Magazine[2].ubCalibre = 1;
+	Magazine[2].ubMagType = AMMO_BOX;
+	Carry(Other, Thing(CLIP9_30));
+	Hold(Other);
+	CHECK(OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Press(Seen().ammunition) && Orders(order) && CoopClientItemBoxOpen(),
+		"a box of rounds is for the server to refuse, in words");
+	Magazine[2].ubMagType = 0;
 	Drop(Other);
 	HoldNothing();
 	Shut();
@@ -630,10 +698,10 @@ void KeyRing()
 }
 
 // Stock's menu on the picture of the item.
-bool Menu()
+bool Menu(std::size_t line = 0)
 {
 	if (!Press(Middle(gInvDescTransformRegion)) || !Seen().menu || !gItemDescTransformPopup) return false;
-	return Press(Middle(gItemDescTransformPopup->MenuRegion[0]));
+	return Press(Middle(gItemDescTransformPopup->MenuRegion[line]));
 }
 
 void Transformations()
@@ -689,6 +757,37 @@ void Transformations()
 	order.item = HAND_GRENADE;
 	CHECK(Frame() && OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu() && Orders(order), "a grenade goes off in the hand");
 	Shut();
+	Item[HAND_GRENADE].ubCursor = TOSSCURS;
+	Explosive[Item[HAND_GRENADE].ubClassIndex].ubType = EXPLOSV_NORMAL;
+	order.act = Act::GrenadeMode;
+	order.choice = 1;
+	CHECK(OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu(1) && Orders(order), "or is told to wait");
+	OBJECTTYPE grenade = Thing(HAND_GRENADE);
+	grenade[0]->data.sObjectFlag |= DELAYED_GRENADE_EXPLOSION;
+	Carry(Pocket, grenade);
+	order.choice = 0;
+	CHECK(Frame() && Menu(1) && Orders(order), "and the same line takes it back");
+	Shut();
+
+	std::puts("a box of rounds");
+	Magazine[2].ubMagType = AMMO_BOX;
+	Carry(Pocket, Thing(CLIP9_30));
+	order = {};
+	order.act = Act::SplitCrate;
+	order.slot = Pocket;
+	order.item = CLIP9_30;
+	CHECK(Frame() && OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu() && Nothing(), "is not split in a battle");
+	Shut();
+	const TacticalWorldSnapshot* const battle = View.snapshot;
+	const TacticalWorldSnapshot peace = Battle((WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2, OUR_TEAM, 80, false);
+	View.snapshot = &peace;
+	++View.revision;
+	CHECK(Frame() && OpenCoopClientItemPocket(Id(0), Pocket, false) && Frame() && Menu() && Orders(order), "but when it is quiet");
+	Shut();
+	View.snapshot = battle;
+	++View.revision;
+	CHECK(Frame(), "the battle again");
+	Magazine[2].ubMagType = 0;
 	Drop(Pocket);
 }
 
@@ -710,6 +809,25 @@ void HandKeys()
 	Hold(InHand);
 	ChangeCoopClientHandItem(Id(0), CoopClientHandChange::Item);
 	CHECK(Nothing(), "what hangs on the cursor is not in hand");
+	Drop(InHand);
+	HoldNothing();
+}
+
+// After the first visit to the laptop stock's functions tell the client's copy of the campaign
+// nothing any more, not even that this player knows how attaching works.
+void AfterTheLaptop()
+{
+	std::puts("after a visit to the laptop");
+	Carry(InHand, Gun());
+	Carry(Other, Thing(SILENCER));
+	Hold(Other);
+	gLaptopGate.mirror = true;
+	gubFact[FACT_ATTACHED_ITEM_BEFORE] = FALSE;
+	CHECK(OfferCoopClientItemBox(Id(0), InHand) && Frame() && Seen().kind == Controls::Kind::Box, "the gun's box, with an attachment held");
+	CHECK(!IsTheInterfaceFastHelpTextActive(), "and stock's first words about attachments, which stop its clock, stay away");
+	Shut();
+	gLaptopGate.mirror = false;
+	Drop(Other);
 	Drop(InHand);
 	HoldNothing();
 }
@@ -777,6 +895,13 @@ void Elsewhere()
 	CHECK(CoopClientItemBoxOpen() && Nothing(), "is only to look at");
 	CloseCoopClientItemBox();
 	CHECK(!CoopClientItemBoxOpen() && Buttons() == buttons, "and nothing of it stays");
+	// The laptop takes stock's soldiers and the contents of all packs for its own copy.
+	CHECK(OpenCoopClientItemBox(thing), "a box with no panel under it");
+	FollowCoopClientItemBox(Id(0), held);
+	CHECK(CoopClientItemBoxOpen() && ItemBoxHosted(), "is up");
+	ReleaseCoopClientStockPanels();
+	CHECK(!CoopClientItemBoxOpen() && !gpItemDescObject && !ItemBoxHosted() && Buttons() == buttons,
+		"and goes when the laptop comes, before its records do");
 }
 
 const wchar_t* BombWords(HandItemQuestion question) { return question == HandItemQuestion::Timer ? L"When?" : L"Which?"; }
@@ -878,6 +1003,7 @@ int RunBox(int argc, char** argv)
 	KeyRing();
 	Transformations();
 	HandKeys();
+	AfterTheLaptop();
 	CHECK(Frame() && Buttons() == buttons && LBEArray.size() == packs && !gpItemPointer, "nothing of all the boxes stays");
 	Elsewhere();
 

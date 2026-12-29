@@ -132,6 +132,9 @@ bool CoopClientPocketGunLoaded(TacticalEntityId merc, std::uint8_t slot) noexcep
 // thing it can be attached to, or stock's question whether the two shall become one. False:
 // it is an ordinary click.
 bool OfferCoopClientItemBox(TacticalEntityId merc, std::uint8_t slot) noexcept;
+// Whether stock lets what is held be put down in that slot at all, with whatever lies in
+// it: no plates into a worn vest, which has to be opened first. True when nobody knows.
+bool CoopClientHeldItemMayLieIn(TacticalEntityId merc, std::uint8_t slot) noexcept;
 bool OpenCoopClientKeyRing(TacticalEntityId merc, CoopClientItemBoxScreen screen = CoopClientItemBoxScreen::Battle) noexcept;
 // Stock's money button with nothing held: `money` is the account's balance, now.
 bool OpenCoopClientMoneyBox(TacticalEntityId merc, std::uint32_t (*money)()) noexcept;

@@ -5916,13 +5916,13 @@ std::vector<UINT16> GetItemSlots(OBJECTTYPE* pObj, UINT8 subObject, BOOLEAN fAtt
 	return tempItemSlots;
 }
 
-void InitItemAttachments(OBJECTTYPE* pObj){
+void InitItemAttachments(OBJECTTYPE* pObj, UINT8 subObject){
 
 	if(UsingNewAttachmentSystem()==false)
 		return;
 
 	//pObj->usAttachmentSlotIndexVector = GetItemSlots(pObj);
-	(*pObj)[0]->attachments.resize((GetItemSlots(pObj).size()));
+	(*pObj)[subObject]->attachments.resize((GetItemSlots(pObj, subObject).size()));
 }
 /*
 //WarmSteel - Changed this function for NAS, because when the slots change many items will become invalid IN THAT SLOT, but not on the weapon.

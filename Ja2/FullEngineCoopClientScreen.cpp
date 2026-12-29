@@ -697,9 +697,11 @@ bool DrawsItself(TacticalBox box) noexcept
 	return box == TacticalBox::HandItem || box == TacticalBox::Pickup;
 }
 
+// The questions of stock's item box hold everything else back as well; that box draws and
+// answers them itself (CoopClientItemBox.h).
 bool TacticalBoxShown() noexcept
 {
-	return CurrentTacticalBox() != TacticalBox::None;
+	return CurrentTacticalBox() != TacticalBox::None || CoopClientItemBoxAsks();
 }
 
 void OpenTacticalNotice(const wchar_t* text, const CoopSession::CoopCampaignStatus& status) noexcept
@@ -952,7 +954,7 @@ void SynchronizeTacticalBox() noexcept
 	{
 		DepositAsked = 0;
 		// On the map the box belongs to the inventories there.
-		if (!MapShown && CoopClientItemBoxOpen()) CloseCoopClientItemBox();
+		if (!MapShown && (CoopClientItemBoxOpen() || CoopClientItemBoxAsks())) CloseCoopClientItemBox();
 	}
 	if (talking && HandItemOrder.question() != HandItemQuestion::None) HandItemOrder.disarm();
 	if (AttackOwnAsked.valid() && (talking || !Controller.attackTileSelected())) AttackOwnAsked = {};
@@ -2182,7 +2184,8 @@ FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControl
 			if (summary.slot == held) heldItem = summary.item;
 			if (summary.slot == slot) targetItem = summary.item;
 		}
-		if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))
+		if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem) && slot < NoItemBoxSlot &&
+			CoopClientHeldItemMayLieIn(Controller.selectedActor(), static_cast<std::uint8_t>(slot)))
 			return Controller.attachInventoryItem(view, held, slot);
 	}
 	return Controller.clickInventorySlot(view, slot, wholeStack);
@@ -10779,7 +10782,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	// Stock's plain arrow over a message box (11.24, 11.25).
 	if (TacticalBoxShown() || CampaignBoxDrawn) return input;
 	if (CoopClientVehicleBoxShown() || CoopClientSeatMenuOpen()) return input;
-	if (CoopClientItemBoxAsks() || CoopClientGamePaused() || CoopClientMilitiaMenuUp() || CoopClientSkillBoxUp() || CoopClientMapBoxShown() ||
+	if (CoopClientGamePaused() || CoopClientMilitiaMenuUp() || CoopClientSkillBoxUp() || CoopClientMapBoxShown() ||
 		CoopClientMapInventoryAsks()) return input;
 	// And under its menus.
 	if (BattleMenuOpen()) return input;
@@ -11445,10 +11448,11 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
 	RenderCampaignBox(true);
 	RenderCoopClientSkills();
+	// Under the other questions: a trap or a refusal may come while it stands, and is answered first.
+	RenderCoopClientItemBoxQuestion(true);
 	RenderTacticalBox();
 	RenderCoopClientSeatMenu(Controller.inventoryOpen() ? TacticalEntityId{} : Controller.selectedActor(),
 		pSkillMenuStrings[SKILLMENU_CANCEL]);
-	RenderCoopClientItemBoxQuestion(true);
 	RenderMapBoxes(TacticalBoxShown() ? CoopClientBoxPlace::None : CoopClientBoxPlace::Tactical);
 	RenderCoopClientSquadOrders();
 }

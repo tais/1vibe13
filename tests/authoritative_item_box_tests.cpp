@@ -295,6 +295,25 @@ void Attachments()
 	// The whole stack may hang on the cursor: one of it goes on.
 	on.heldObject = AnyItemBoxObject;
 	CHECK(Done(on) && Count(SILENCER) == 3 && On(First, 0) && On(First, 0)->ubNumberOfObjects == 1, "one of a held stack");
+	CHECK(On(First, 0)->exists() && At(Second).usItem == SILENCER && At(Second).ubNumberOfObjects == 1, "and the other one where it was");
+	on.there = SILENCER;
+	CHECK(Plan(on) == Answer::DoesNotFit, "stock puts no second one of the same on a gun");
+	// Four are the most the old system has.
+	OBJECTTYPE& gun = Put(First, SW38);
+	CHECK(ItemBoxPlaceTakes(gun, 0, SILENCER, 0, FALSE) && !ItemBoxPlaceTakes(gun, 1, SILENCER, 0, FALSE) &&
+		!ItemBoxPlaceTakes(gun, 0, HAND_GRENADE, 0, FALSE), "an empty gun takes a silencer and no grenade");
+	Launchable[0][0] = HAND_GRENADE;
+	Launchable[0][1] = SW38;
+	CHECK(ItemBoxPlaceTakes(gun, 0, HAND_GRENADE, 0, FALSE), "but one that fires them does");
+	Launchable[0][0] = Launchable[0][1] = 0;
+	gun[0]->attachments.resize(4);
+	for (OBJECTTYPE& filler : gun[0]->attachments)
+	{
+		filler.usItem = TOOLKIT;
+		filler.ubNumberOfObjects = 1;
+	}
+	on.there = TOOLKIT;
+	CHECK(!ItemBoxPlaceTakes(gun, 0, SILENCER, 0, FALSE) && Plan(on) == Answer::DoesNotFit, "and a full one takes nothing");
 	Empty();
 	Put(First, SW38);
 	Put(Second, FIRSTAIDKIT);
@@ -356,6 +375,19 @@ void Merging()
 	Put(HANDPOS, TOOLKIT);
 	order.item = TOOLKIT;
 	CHECK(Plan(order) == Answer::DoesNotFit, "things stock does not merge");
+
+	// A pack that has things in it: a merge would take them along.
+	Item[DEFAULT_BPACK].usItemClass = IC_LBEGEAR;
+	const UINT16 packs[] = {DEFAULT_BPACK, TOOLKIT, LOCKSMITHKIT, NOTHING, USE_ITEM, 0};
+	for (std::size_t at = 0; at < std::size(packs); ++at) Merge[1][at] = packs[at];
+	Merge[2][0] = 0;
+	OBJECTTYPE& pack = Put(Second, DEFAULT_BPACK);
+	CHECK(Plan(order) == Answer::Ready, "an empty pack is a thing like any other");
+	pack[0]->data.lbe.bLBE = -1;
+	CHECK(Plan(order) == Answer::DoesNotFit, "a filled one becomes nothing else");
+	Merge[1][0] = 0;
+	Item[DEFAULT_BPACK].usItemClass = 0;
+	Put(Second, FIRSTAIDKIT);
 }
 
 void Changes()
@@ -465,6 +497,12 @@ void ChosenPlaces()
 	std::puts("the places of the new attachment system");
 	gGameOptions.ubInventorySystem = INVENTORY_NEW;
 	gGameOptions.ubAttachmentSystem = ATTACHMENT_NEW;
+	// Pockets that take four of anything, with gear and without.
+	gGameExternalOptions.guiMaxItemSize = 1;
+	LoadBearingEquipment.resize(1);
+	LoadBearingEquipment[0].lbePocketIndex.assign(12, 1);
+	LBEPocketType.resize(VEHICLE_POCKET_TYPE + 1);
+	for (auto& pocket : LBEPocketType) pocket.ItemCapacityPerSize.assign(2, 4);
 	Empty();
 	Put(HANDPOS, SW38);
 	Put(SECONDHANDPOS, SILENCER, 1, 61);
@@ -493,6 +531,41 @@ void ChosenPlaces()
 	off.there = BIPOD;
 	CHECK(Done(off) && On(HANDPOS, 0) && !On(HANDPOS, 0)->exists() && Fitted(HANDPOS, 1, LASERSCOPE, 62) && Count(BIPOD) == 1,
 		"one comes off, and the other stays in its place");
+
+	// An exchange with a stack on the cursor: the old one does not push the rest away.
+	Empty();
+	Put(HANDPOS, SW38);
+	Put(SECONDHANDPOS, SILENCER, 1, 61);
+	on.there = 0;
+	CHECK(Done(on) && Fitted(HANDPOS, 0, SILENCER, 61), "a silencer");
+	Put(SECONDHANDPOS, BIPOD, 3, 64);
+	on.there = SILENCER;
+	CHECK(Done(on) && Fitted(HANDPOS, 0, BIPOD, 64) && At(SECONDHANDPOS).usItem == BIPOD && At(SECONDHANDPOS).ubNumberOfObjects == 2 &&
+		Count(BIPOD) == 3 && Count(SILENCER) == 1, "one of three goes on, two stay held, and the old one has a pocket");
+
+	// A list shorter than the places the box shows, and the second gun of a stack, which has
+	// no list at all: stock lost what was put there.
+	Empty();
+	Put(HANDPOS, SW38)[0]->attachments.resize(1);
+	Put(SECONDHANDPOS, LASERSCOPE, 1, 65);
+	on.there = 0;
+	on.place = 1;
+	CHECK(Done(on) && Fitted(HANDPOS, 1, LASERSCOPE, 65) && Count(LASERSCOPE) == 1, "a place the gun has gained");
+	Empty();
+	OBJECTTYPE& guns = Put(HANDPOS, SW38, 2);
+	Put(SECONDHANDPOS, LASERSCOPE, 1, 66);
+	on.object = 1;
+	CHECK(Done(on) && Count(LASERSCOPE) == 1 && guns[1]->attachments.size() == 2 && guns[1]->attachments.back().usItem == LASERSCOPE &&
+		(guns[0]->attachments.empty() || !guns[0]->attachments.back().exists()), "it is on the second of two guns");
+	Put(SECONDHANDPOS, SILENCER, 1, 67);
+	on.place = 2;
+	CHECK(Plan(on) == Answer::DoesNotFit, "a place no gun has");
+	Empty();
+	Put(HANDPOS, SW38);
+	Put(SECONDHANDPOS, LASERSCOPE, 1, 62);
+	on.object = 0;
+	on.place = 1;
+	CHECK(Done(on) && Fitted(HANDPOS, 1, LASERSCOPE, 62), "one gun with a laser again");
 
 	// The attachment's own box: what it does there is done to the attachment.
 	Put(SECONDHANDPOS, COMBAT_KNIFE);
