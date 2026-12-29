@@ -37,6 +37,8 @@ inline constexpr std::size_t MaximumCoopVoicePath = 63;
 inline constexpr std::size_t MaximumCoopMutedMercs = 128;
 // Nothing anybody says lasts longer; a broken voice file must not hold the game.
 inline constexpr std::uint32_t MaximumCoopSpokenMilliseconds = 60000;
+// The number of a line only one player hears, which their own client adds (CoopSpeechEar::tell).
+inline constexpr std::uint32_t CoopOwnLine = 0xFFFFFFFFu;
 
 inline constexpr std::uint16_t CoopEndLineOrder = CoopBookOrderKind(CoopBookChapter::Speech, 0);
 inline constexpr std::uint16_t CoopMuteMercOrder = CoopBookOrderKind(CoopBookChapter::Speech, 1);
@@ -101,14 +103,13 @@ inline void WriteCoopSpokenFace(const CoopSpokenFace& face, CoopBookWriter& page
 	spots(face.smallSpots); spots(face.bigSpots);
 }
 
-inline CoopSpokenFace ReadCoopSpokenFace(CoopBookReader& read)
+inline CoopSpokenFace ReadCoopSpokenFace(CoopBookReader& read) noexcept
 {
 	CoopSpokenFace face;
 	const auto spots = [&](CoopFaceSpots& at) {
 		at.eyesX = read.u16(); at.eyesY = read.u16(); at.mouthX = read.u16(); at.mouthY = read.u16();
 	};
-	face.family = read.u8(); face.index = read.u8();
-	face.camouflage = read.u8(); face.variant = read.u8();
+	face.family = read.u8(); face.index = read.u8(); face.camouflage = read.u8(); face.variant = read.u8();
 	face.blinkEvery = read.u16(); face.expressionEvery = read.u16();
 	spots(face.smallSpots); spots(face.bigSpots);
 	return face;
@@ -331,7 +332,7 @@ public:
 	// The new line's number, or 0 when it makes no sense.
 	std::uint32_t say(CoopSpokenLine line)
 	{
-		if (newest_ == UINT32_MAX) return 0;
+		if (newest_ >= CoopOwnLine - 1) return 0;
 		line.number = newest_ + 1;
 		if (!ValidCoopSpokenLine(line)) return 0;
 		++newest_;
@@ -437,9 +438,24 @@ public:
 			box_ = line;
 			return true;
 		}
-		const auto after = std::find_if(waiting_.begin(), waiting_.end(),
-			[&](const CoopSpokenLine& other) { return other.number > line.number; });
+		// Behind everything said before it, and behind a line of the client's own that came first.
+		auto after = waiting_.end();
+		while (after != waiting_.begin() && (after - 1)->number != CoopOwnLine && (after - 1)->number > line.number) --after;
 		waiting_.insert(after, line);
+		if (waiting_.size() > MaximumWaiting) waiting_.pop_front();
+		return true;
+	}
+	// A line nobody else hears, behind those that wait. The same person does not say the same
+	// thing again before it is over. False when nothing is said here yet.
+	bool tell(CoopSpokenLine line)
+	{
+		line.number = CoopOwnLine;
+		if (!heard_ || line.kind == CoopLineKind::Box || !ValidCoopSpokenLine(line)) return false;
+		const auto same = [&](const CoopSpokenLine& other) {
+			return other.number == CoopOwnLine && other.profile == line.profile && other.quote == line.quote;
+		};
+		if (same(talking_) || std::any_of(waiting_.begin(), waiting_.end(), same)) return true;
+		waiting_.push_back(std::move(line));
 		if (waiting_.size() > MaximumWaiting) waiting_.pop_front();
 		return true;
 	}

@@ -99,6 +99,15 @@ bool ResolveFullEngineCoopClientPresentationClick(
 		candidate.kind =
 			FullEngineCoopClientPresentationClickKind::RosterActor;
 		candidate.actor = actor;
+		for (std::size_t slot = 0; slot < FullEngineCoopClientPassiveUiRosterVisibleSlots &&
+			model.rosterFirstVisible + slot < model.roster.size(); ++slot)
+		{
+			FullEngineCoopClientPassiveRosterSlotGeometry place;
+			if (model.roster[model.rosterFirstVisible + slot].actor == actor &&
+				BuildFullEngineCoopClientPassiveRosterSlotGeometry(layout.panel, slot, place))
+				candidate.secondHand = screenX >= place.secondaryHand.left && screenX < place.secondaryHand.right &&
+					screenY >= place.secondaryHand.top && screenY < place.secondaryHand.bottom;
+		}
 		output = candidate;
 		return true;
 	}
