@@ -39,6 +39,7 @@
 #include "World Items.h"
 #include "World Tile Map.h"
 #include "connect.h"
+#include "finances.h"
 #include "random.h"
 #include "renderworld.h"
 #include "tiledef.h"
@@ -378,6 +379,14 @@ void Restock()
 	AddObjectToArmsDealerInventory(FranzShop, &object);
 	Give(object, Lamp, {60});
 	AddObjectToArmsDealerInventory(FranzShop, &object);
+}
+
+// The tests before may have spent it all: the books say what there is, so they get the rest.
+void RefillAccount()
+{
+	if (const INT32 missing = Balance - LaptopSaveInfo.iCurrentBalance)
+		(void)AddTransactionToPlayersBook(ANONYMOUS_DEPOSIT, 0, GetWorldTotalMin(), missing);
+	CHECK(LaptopSaveInfo.iCurrentBalance == Balance, "the account is full again");
 }
 
 void Talk(const Player& player, const TacticalActor& merc, UINT8 dealer)
@@ -789,6 +798,7 @@ void Store(Player& one, Player& two, TacticalActor& ivan)
 	for (const bool intel : {false, true})
 	{
 		Restock();
+		RefillAccount();
 		Strip(ivan);
 		OBJECTTYPE object;
 		Give(object, Rag, {100, 100});
@@ -809,6 +819,8 @@ void Store(Player& one, Player& two, TacticalActor& ivan)
 		CHECK(one.click(CoopShopPlace::Goods, rags->place, Rag) == CoopBookOutcome::Applied && one.deal(one.state.table) == CoopBookOutcome::Applied &&
 			one.state.question && one.state.asks == static_cast<std::uint8_t>(intel ? ShopTableQuestion::PayIntel : ShopTableQuestion::PayFromAccount) &&
 			one.state.amount == static_cast<std::uint32_t>(price), "it is asked for");
+		if (failures) std::printf("  question %u, kind %u, amount %u, price %d, account %d\n", unsigned(one.state.question),
+			unsigned(one.state.asks), unsigned(one.state.amount), int(price), int(LaptopSaveInfo.iCurrentBalance));
 		const INT32 balance = LaptopSaveInfo.iCurrentBalance;
 		CHECK(one.answer(one.state.question, true) == CoopBookOutcome::Applied && one.playersOffer().size() == 1 &&
 			LaptopSaveInfo.iCurrentBalance == balance - (intel ? 0 : price) && one.state.intel == 10 - (intel ? price : 0), "and paid with what they take");
@@ -850,6 +862,7 @@ void TellTable()
 void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox, unsigned seed)
 {
 	Restock();
+	RefillAccount();
 	Strip(ivan);
 	Strip(fox);
 	Give(ivan.inventory()[SMALLPOCK1POS], Knife, {80, 70, 60});
