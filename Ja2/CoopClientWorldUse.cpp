@@ -10,6 +10,7 @@
 
 #include "Font Control.h"
 #include "GameSettings.h"
+#include "Handle Items.h"
 #include "Isometric Utils.h"
 #include "Render Fun.h"
 #include "english.h"
@@ -17,7 +18,10 @@
 #include "mousesystem.h"
 #include "message.h"
 #include "renderworld.h"
+#include "structure.h"
+#include "tiledef.h"
 #include "worlddef.h"
+#include "worldman.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -293,6 +297,20 @@ void AskRange(const CoopClientUseView& view)
 	(void)SendTo(CoopWorldUseOrder::Range, WriteCoopUseRange, range);
 }
 
+// The picture that stands there, for who builds fortifications (PRINTOUTTILESET in the ini).
+void SayTileset(std::int32_t grid)
+{
+	STRUCTURE* const piece = FindStructure(grid, STRUCTURE_TYPE_DEFINED);
+	STRUCTURE* const base = piece && !(piece->fFlags & STRUCTURE_BASE_TILE) ? FindBaseStructure(piece) : piece;
+	const LEVELNODE* const node = base ? FindLevelNodeBasedOnStructure(base->sGridNo, base) : nullptr;
+	UINT32 type = 0;
+	if (!node || !base->pDBStructureRef || !base->pDBStructureRef->pDBStructure || giCurrentTilesetID < 0 ||
+		!GetTileType(node->usIndex, &type) || type > UINT8_MAX) return;
+	const std::string file = GetNameToTileSet(static_cast<UINT8>(type));
+	Line(L"Tileset " + std::to_wstring(int(giCurrentTilesetID)) + L": Tilesetname: " + std::wstring(file.begin(), file.end()) +
+		L" tileindex: " + std::to_wstring(unsigned(base->pDBStructureRef->pDBStructure->usStructureNumber)), FONT_MCOLOR_LTGREEN);
+}
+
 // Under the server's lines what this player's own map knows, as stock's key says it.
 void SayRange(const std::wstring& text)
 {
@@ -311,7 +329,8 @@ void SayRange(const std::wstring& text)
 	if (TileIsOutOfBounds(rangeTile)) return;
 	const std::wstring tile = std::to_wstring(rangeTile);
 	if (words.tile) Line(std::wstring(words.tile) + L": " + tile, FONT_MCOLOR_LTYELLOW);
-	// Stock has these two in English only.
+	if (gGameExternalOptions.fPrintStructureTileset) SayTileset(rangeTile);
+	// Stock has these in English only.
 	UINT16 room = NO_ROOM;
 	if (InARoom(rangeTile, &room)) Line(L"Room number: " + std::to_wstring(unsigned(room)), FONT_MCOLOR_LTGREEN);
 	Line(L"Floor height: " + std::to_wstring(int(GetMapElement(rangeTile).sHeight)), FONT_MCOLOR_LTGREEN);
