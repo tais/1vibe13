@@ -22,6 +22,7 @@ the picture changed.
 """
 import argparse
 import itertools
+import json
 from pathlib import Path
 import shutil
 import signal
@@ -670,6 +671,7 @@ def no_way(side):
 def enemy(side):
     side.mouse(side.tile(side.enemy["grid"], 20))
     time.sleep(1.5)
+    print(f"[{side.kind}] the shot: {json.dumps(side.stage('S_SHOT'))}", flush=True)
     yield
 
 

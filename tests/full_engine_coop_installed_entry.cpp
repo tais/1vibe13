@@ -773,6 +773,22 @@ void PollConversationExperiment()
 			std::printf("[co-op entry test] npc profile=%u grid=%d level=%d team=%d life=%d world=%llu\n", unsigned(profile),
 				int(npc->position().gridNo()), int(npc->position().level()), int(npc->roster().team()), int(npc->vitals().health()),
 				static_cast<unsigned long long>(world));
+			// From where a merc sees Fatima in her hut and still has to walk up to talk to her.
+			if (TacticalActor* const watched = profile == 101 ? GetJa2SoldierRepository().resolve(id) : nullptr)
+			{
+				std::string tiles;
+				for (INT32 row = -7; row <= 7; ++row)
+					for (INT32 column = -7; column <= 7; ++column)
+					{
+						const INT32 tile = npc->position().gridNo() + row * WORLD_COLS + column;
+						const INT32 away = TileIsOutOfBounds(tile) ? 0 : PythSpacesAway(tile, npc->position().gridNo());
+						if (away >= 5 && away <= 7 && NewOKDestination(watched, tile, FALSE, npc->position().level()) &&
+							SoldierToVirtualSoldierLineOfSightTest(watched, tile, npc->position().level(), ANIM_STAND, TRUE) != 0)
+							tiles += (tiles.empty() ? "" : ",") + std::to_string(tile);
+					}
+				std::printf("[co-op entry test] npc-view profile=%u grid=%d tiles=%s\n", unsigned(profile),
+					int(npc->position().gridNo()), tiles.c_str());
+			}
 			std::fflush(stdout);
 		}
 	}

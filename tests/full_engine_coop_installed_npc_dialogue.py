@@ -317,18 +317,25 @@ def fixture_npc(server, npc_profile):
     return {name: int(value) for name, value in fields.items()}
 
 
+def fixture_views(server, npc_profile, grid):
+    """Tiles beyond the talk radius from which a merc sees this NPC on `grid`, as the test host worked them out."""
+    prefix = f"[co-op entry test] npc-view profile={npc_profile} grid={grid} tiles="
+    lines = [line[len(prefix):] for line in log_text(server).splitlines() if line.startswith(prefix)]
+    return [int(tile) for tile in lines[-1].split(",") if tile] if lines else []
+
+
 def fixture_npc_position(server, npc_profile):
     npc = fixture_npc(server, npc_profile)
     return npc and {"grid": npc["grid"], "level": npc["level"]}
 
 
-def talk_from_afar(probes, guard, npc, timeout, evidence):
+def talk_from_afar(probes, guard, npc, timeout, evidence, views=()):
     """Stock's talk walk-up (11.8), by client B: client A's merc stands next
     to the NPC, so the team sees him; B's selected merc, beyond the talk
     radius (stepping out first if he stands inside it), clicks him with the
     talk cursor. Stock refuses that to a merc who does not see him: then B's
-    merc comes closer first, on the side A's merc sees him from, still beyond
-    the radius. The authority walks B's merc up and the panel opens for that
+    merc goes to one of `views` first (she may stand in a hut), or else closer
+    on the side A's merc sees him from, still beyond the radius. The authority walks B's merc up and the panel opens for that
     pair with B as its initiator, on both clients; B then leaves it (Esc)."""
     identity = (npc["slot"], npc["inc"])
     record = conversations(probes[1:], guard, time.monotonic() + timeout)[0]
@@ -377,6 +384,9 @@ def talk_from_afar(probes, guard, npc, timeout, evidence):
             beside = tuple(conversations([probes[0]], guard, time.monotonic() + timeout)[0]["selected"])
             witness = find_actor(states[1], lambda a: (a["slot"], a["inc"]) == beside)
             nearer = ring_tiles(states[1], merc, seen, toward=witness and witness["grid"])
+            if views:
+                nearer = sorted(set(views) - {actor["grid"] for actor in states[1]["actors"]},
+                                key=lambda grid: pyth_spaces(grid, merc["grid"], columns))
         if not nearer or len(afar["unseen_from"]) > 6:
             raise SmokeFailure(f"client B's merc never saw the NPC from beyond the talk radius: {afar}")
         afar["from"] = walk_onto(probes, guard, 1, merc, nearer, timeout,
@@ -508,7 +518,7 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None, from
     wait_conversations(probes, guard, lambda r: tuple(r[0]["talk_target"]) == (npc["slot"], npc["inc"]),
                        timeout, "the NPC as client A's talk target")
     if from_afar:
-        talk_from_afar(probes, guard, npc, timeout, evidence)
+        talk_from_afar(probes, guard, npc, timeout, evidence, fixture_views(server, npc_profile, npc["grid"]))
     # Client B cannot answer a conversation that does not exist; nor talk on
     # A's behalf: a click on the NPC only ever talks with B's own selected merc.
     for attempt in range(MAXIMUM_STALE_RETRIES):
