@@ -132,6 +132,8 @@ def best_offer(quotes, balance):
 class Laptop:
     """One client's laptop."""
 
+    helped = []
+
     def __init__(self, client, guard, timeout):
         self.client, self.guard, self.timeout = client, guard, timeout
         self.probe = _Probe(client)
@@ -165,7 +167,14 @@ class Laptop:
     def open(self):
         self.wait(lambda state: state["complete"], "the whole campaign on this client", 60)
         press_exit(self.probe, self.guard, self.deadline, "laptop")
-        return self.wait(lambda state: state["open"] and state["spots"] and not state["loading"], "itself")
+        opened = self.wait(lambda state: state["open"] and state["spots"] and not state["loading"], "itself")
+        if self.client in self.helped:
+            return opened
+        # Stock's help page lies over the laptop at a game's first visit, and nothing else moves under it.
+        self.helped.append(self.client)
+        self.wait(lambda state: state["help"], "stock's help on the first visit", 10)
+        self.ask("LAPTOP_KEY", ESC, kind="laptop_key")
+        return self.wait(lambda state: state["open"] and not state["help"], "itself again when the help is closed", 10)
 
     def close(self):
         """Esc, as often as stock needs it: boxes and warnings go first."""

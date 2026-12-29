@@ -59,6 +59,9 @@ extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
 
 extern BOOLEAN gfProgramIsRunning;
 extern BOOLEAN gfLoadGameUponEntry;
+extern BOOLEAN gbSaveGameArray[], gfStartedFadingOut; // Ja2/SaveLoadScreen.cpp
+extern BOOLEAN gfInMsgBox; // Ja2/MessageBoxScreen.cpp
+extern INT32 gbSelectedSaveLocation;
 extern SoldierID gubNewPanelParam;
 
 extern BOOLEAN gfPauseDueToPlayerGamePause; // Strategic/Game Clock.cpp
@@ -194,7 +197,9 @@ public:
 				break;
 			case SAVE_LOAD_SCREEN:
 				if (!panels_ || loadTries_++ < 40) break;
-				Say("the quick save was not loaded");
+				Say("the quick save was not loaded: wish " + std::to_string(gfLoadGameUponEntry) + " file " +
+					std::to_string(gbSaveGameArray[0]) + " picked " + std::to_string(gbSelectedSaveLocation) + " fading " +
+					std::to_string(gfStartedFadingOut) + " box " + std::to_string(gfInMsgBox));
 				gfProgramIsRunning = FALSE;
 				break;
 			case LAPTOP_SCREEN: Laptop(); break;
