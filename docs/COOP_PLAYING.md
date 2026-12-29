@@ -294,7 +294,6 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
 | What you know of a sector | Right-click it |
-| The levels below the ground | The level box beside the map, or Insert and Delete. It shows where somebody has been |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 | Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
@@ -303,7 +302,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 
 - **Battles:** a retreat leaves the unconscious behind.
 - **Travel:** no vehicles and no helicopter.
-- **Map:** no list of the items lying in a sector.
+- **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
 - **What people ask you:** the server says no for you to a vehicle for sale and repairs to the helicopter, and a line in
   the messages says so.

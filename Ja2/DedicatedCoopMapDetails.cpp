@@ -9,9 +9,18 @@
 #include "strategicmap.h"
 
 #include <algorithm>
-#include <cstdint>
+#include <cstddef>
 
 using namespace CoopSession;
+
+namespace
+{
+// Nobody hears of a sector the team has not been in.
+bool OtherMap(UINT32 flags, bool visited = false) noexcept
+{
+	return (visited || (flags & SF_ALREADY_VISITED) != 0) && (flags & SF_USE_ALTERNATE_MAP) != 0;
+}
+}
 
 CoopMapDetails CaptureDedicatedCoopMapDetails()
 {
@@ -20,29 +29,17 @@ CoopMapDetails CaptureDedicatedCoopMapDetails()
 	KeepDedicatedCoopCharactersList();
 	details.dailyIncome = GetProjectedTotalDailyIncome();
 	details.dailyExpenses = GetProjectedExpenses();
-	const std::size_t sectors = (std::min)(details.otherMap.size(), SectorInfo.size());
+	const std::size_t sectors = (std::min)(CoopMapDetailsSectors, SectorInfo.size());
 	for (std::size_t sector = 0; sector < sectors; ++sector)
-		details.otherMap[sector] = (SectorInfo[sector].uiFlags & SF_ALREADY_VISITED) != 0 &&
-			(SectorInfo[sector].uiFlags & SF_USE_ALTERNATE_MAP) != 0;
-	for (const UNDERGROUND_SECTORINFO* below = gpUndergroundSectorInfoHead; below; below = below->next)
+		details.otherMap[0][sector] = OtherMap(SectorInfo[sector].uiFlags);
+	std::size_t seen = 0;
+	for (const UNDERGROUND_SECTORINFO* below = gpUndergroundSectorInfoHead; below && seen < 1024; below = below->next, ++seen)
 	{
-		// Where nobody has been stays black on stock's map: the players do not hear of it.
-		if (!below->fVisited || below->ubSectorX < 1 || below->ubSectorX > 16 || below->ubSectorY < 1 ||
-			below->ubSectorY > 16 || below->ubSectorZ < 1 || below->ubSectorZ > CoopMapDeepestLevel) continue;
-		CoopUndergroundSector sector;
-		sector.level = below->ubSectorZ;
-		sector.sector = static_cast<std::uint8_t>(SECTOR(below->ubSectorX, below->ubSectorY));
-		sector.otherMap = (below->uiFlags & SF_USE_ALTERNATE_MAP) != 0;
-		sector.creatures = below->ubNumCreatures > 0;
-		sector.items = static_cast<std::uint16_t>((std::min<UINT32>)(UINT16_MAX,
-			GetNumberOfVisibleWorldItemsFromSectorStructureForSector(below->ubSectorX, below->ubSectorY,
-				static_cast<INT8>(below->ubSectorZ))));
-		details.below.push_back(sector);
+		if (below->ubSectorX < 1 || below->ubSectorX > 16 || below->ubSectorY < 1 || below->ubSectorY > 16 ||
+			below->ubSectorZ < 1 || below->ubSectorZ >= details.otherMap.size()) continue;
+		details.otherMap[below->ubSectorZ][SECTOR(below->ubSectorX, below->ubSectorY)] =
+			OtherMap(below->uiFlags, below->fVisited != FALSE);
 	}
-	std::sort(details.below.begin(), details.below.end());
-	details.below.erase(std::unique(details.below.begin(), details.below.end(),
-		[](const CoopUndergroundSector& left, const CoopUndergroundSector& right) { return !(left < right); }),
-		details.below.end());
 	return details;
 }
 
@@ -51,7 +48,6 @@ void WriteDedicatedCoopMapDetails(const CoopBookView& view, CoopBookPublisher& b
 	// While the campaign may not be read, the last page stands.
 	if (!view.strategic && !view.tactical) return;
 	CoopBookWriter page;
-	if (!WriteCoopMapDetails(CaptureDedicatedCoopMapDetails(), page) ||
-		!book.write(CoopBookChapter::Country, CoopMapDetailsPage, page.bytes()))
-		book.truncate(CoopBookChapter::Country, CoopMapDetailsPage);
+	WriteCoopMapDetails(CaptureDedicatedCoopMapDetails(), page);
+	(void)book.write(CoopBookChapter::Country, CoopMapDetailsPage, page.bytes());
 }

@@ -206,26 +206,22 @@ void Page()
 	CHECK(DecodeCoopBookPage(sent.data(), sent.size(), page) && page.bytes.empty(), "a campaign that cannot be read takes the page away");
 }
 
-// The lower sectors the team has been in and no other, the maps in use, and the day's money.
+// The maps in use where the team has been, and the day's money.
 void Details(TacticalActor& hired)
 {
 	UNDERGROUND_SECTORINFO mine{}, lair{}, secret{};
 	mine.ubSectorX = 13; mine.ubSectorY = 4; mine.ubSectorZ = 1; mine.fVisited = TRUE; mine.uiFlags = SF_USE_ALTERNATE_MAP;
-	mine.uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 70000;
-	lair.ubSectorX = 9; lair.ubSectorY = 10; lair.ubSectorZ = 1; lair.fVisited = TRUE; lair.ubNumCreatures = 4;
-	secret.ubSectorX = 4; secret.ubSectorY = 11; secret.ubSectorZ = 2; secret.ubNumCreatures = 9;
-	secret.uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = 3;
+	lair.ubSectorX = 9; lair.ubSectorY = 10; lair.ubSectorZ = 1; lair.fVisited = TRUE;
+	secret.ubSectorX = 4; secret.ubSectorY = 11; secret.ubSectorZ = 2; secret.uiFlags = SF_USE_ALTERNATE_MAP;
 	secret.next = &mine; mine.next = &lair;
 	gpUndergroundSectorInfoHead = &secret;
 	const UINT32 kept = SectorInfo[D13].uiFlags;
 	SectorInfo[D13].uiFlags = SF_ALREADY_VISITED | SF_USE_ALTERNATE_MAP;
 	SectorInfo[D15].uiFlags = SF_USE_ALTERNATE_MAP;
 	CoopMapDetails details = CaptureDedicatedCoopMapDetails();
-	CHECK(details.below.size() == 2 && details.below[0].sector == D13 && details.below[0].level == 1 && details.below[0].otherMap &&
-		!details.below[0].creatures && details.below[0].items == UINT16_MAX && details.below[1].sector == SECTOR(9, 10) &&
-		details.below[1].creatures && !details.below[1].otherMap && !details.below[1].items && !details.at(2, SECTOR(4, 11)),
-		"the lower sectors the team has been in, in one order, and not a word about another");
-	CHECK(details.otherMap[D13] && !details.otherMap[D15], "which map a sector uses is told once somebody has been there");
+	CHECK(details.otherMap[1][D13] && !details.otherMap[1][SECTOR(9, 10)] && !details.otherMap[2][SECTOR(4, 11)],
+		"which map a lower sector uses, and not a word about one nobody has been in");
+	CHECK(details.otherMap[0][D13] && !details.otherMap[0][D15], "the same on the surface");
 	CHECK(details.dailyExpenses == 0, "nobody hired costs nothing");
 
 	// Stock counts the pay over a list the map screen keeps, which nobody shows on a server.

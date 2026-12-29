@@ -14633,14 +14633,11 @@ mercs on the way about that move; it lands them where the zone is when they arri
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
 
-**Below the ground and the day's money.** Page 1 of the chapter `Country` (`Multiplayer/CoopMapDetails.h`,
-`DedicatedCoopMapDetails.cpp`) carries stock's projected income and expenses of the day, the maps in use where a sector has
-two, and the underground sectors the team has been in: their level, items and whether creatures are there. A level nobody
-has entered is not on the page. The client gives them to stock's own list (`TellStockWhatLiesBelow`), draws the lower levels
-as `DrawMap` does (`CoopClientMapLevels.cpp`: nothing of the surface, unvisited sectors dark) and has stock's level box with
-Insert and Delete. The panel under the map shows income and expenses, and the selected sector's name and small picture
-(`CoopClientMapDetails.cpp`). A route starts on the surface: from below the ground the client says stock's own words. Stock
-means to turn airspace off when somebody goes below the ground, but jumps back to the surface; the client turns it off.
+**The day's money and the maps in use.** Page 3 of the chapter `Country` (`Multiplayer/CoopMapDetails.h`,
+`DedicatedCoopMapDetails.cpp`) carries stock's projected income and expenses of the day, which the panel under the map shows
+(`CoopClientMapDetails.cpp`), and which sectors use the campaign's other map. Page 1 has the sectors below the ground the team
+has been in (`Multiplayer/CoopUnderground.h`); both go into stock's own list (`TellStockWhatLiesBelow`), so the names of these
+sectors are stock's. A level nobody has entered is on neither page.
 
 Left: weather, intel and disease on the map, the items' list, militia orders with a right click, and flying the helicopter.
 

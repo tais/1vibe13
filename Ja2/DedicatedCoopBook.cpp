@@ -36,6 +36,7 @@
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopMapDetails.h"
+#include "DedicatedCoopUnderground.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
 #include "DedicatedCoopAutoResolve.h"
@@ -70,6 +71,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
+		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopUnderground},
 		{CoopSession::CoopBookChapter::Country, 500, WriteDedicatedCoopMapDetails},
 		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
 		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},

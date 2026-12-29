@@ -176,9 +176,8 @@ void CheckWhatLiesBelow()
         return std::strcmp(name, expected) == 0;
     };
     CoopSession::CoopMapDetails details;
-    details.otherMap[SECTOR(13, 4)] = true;
-    details.below = {{1, static_cast<std::uint8_t>(SECTOR(10, 1)), true, false, 6}, {2, static_cast<std::uint8_t>(SECTOR(9, 10)), false, true, 0}};
-    TellStockWhatLiesBelow(details);
+    details.otherMap[0][SECTOR(13, 4)] = details.otherMap[1][SECTOR(10, 1)] = true;
+    TellStockWhatLiesBelow({{1, static_cast<std::uint8_t>(SECTOR(10, 1)), 6, false}, {2, static_cast<std::uint8_t>(SECTOR(9, 10)), 0, true}}, details);
     const UNDERGROUND_SECTORINFO* const cellar = FindUnderGroundSector(10, 1, 1);
     const UNDERGROUND_SECTORINFO* const lair = FindUnderGroundSector(9, 10, 2);
     check(cellar && cellar->fVisited && !cellar->ubNumCreatures && lair && lair->fVisited && lair->ubNumCreatures &&
@@ -187,7 +186,7 @@ void CheckWhatLiesBelow()
         GetNumberOfVisibleWorldItemsFromSectorStructureForSector(10, 1, 1) == 6, "where the team has been, and what lies there");
     check(file(13, 4, 0, "D13_a.DAT") && file(12, 4, 0, "D12.DAT") && file(10, 1, 1, "A10_b1_a.DAT") && file(9, 10, 2, "J9_b2.DAT"),
         "a picture of the map the campaign uses there");
-    TellStockWhatLiesBelow({});
+    TellStockWhatLiesBelow({}, {});
     check(!FindUnderGroundSector(10, 1, 1) && file(13, 4, 0, "D13.DAT"), "and another campaign's page starts over");
 }
 

@@ -27,23 +27,25 @@ void TellStockWhatTheTeamKnows(const CoopSession::CoopCampaignKnowledge& record)
 			[&](const auto& sam) { return sam.sector == pSamList[site]; }) ? TRUE : FALSE;
 }
 
-void TellStockWhatLiesBelow(const CoopSession::CoopMapDetails& details) noexcept
+void TellStockWhatLiesBelow(const std::vector<CoopSession::CoopUndergroundSector>& sectorsBelow,
+	const CoopSession::CoopMapDetails& details) noexcept
 {
-	const std::size_t sectors = (std::min)(details.otherMap.size(), SectorInfo.size());
+	const std::size_t sectors = (std::min)(details.otherMap[0].size(), SectorInfo.size());
 	for (std::size_t sector = 0; sector < sectors; ++sector)
 	{
 		UINT32& flags = SectorInfo[sector].uiFlags;
-		flags = details.otherMap[sector] ? flags | SF_USE_ALTERNATE_MAP : flags & ~SF_USE_ALTERNATE_MAP;
+		flags = details.otherMap[0][sector] ? flags | SF_USE_ALTERNATE_MAP : flags & ~SF_USE_ALTERNATE_MAP;
 	}
 	TrashUndergroundSectorInfo();
-	for (const auto& known : details.below)
+	for (const auto& known : sectorsBelow)
 	{
 		UNDERGROUND_SECTORINFO* const below = NewUndergroundNode(static_cast<UINT8>(known.sector % 16 + 1),
 			static_cast<UINT8>(known.sector / 16 + 1), known.level);
 		if (!below) return;
 		below->fVisited = TRUE;
-		below->uiFlags = known.otherMap ? SF_ALREADY_VISITED | SF_USE_ALTERNATE_MAP : SF_ALREADY_VISITED;
-		below->ubNumCreatures = known.creatures ? 1 : 0;
+		const bool otherMap = known.level < details.otherMap.size() && details.otherMap[known.level][known.sector];
+		below->uiFlags = otherMap ? SF_ALREADY_VISITED | SF_USE_ALTERNATE_MAP : SF_ALREADY_VISITED;
+		below->ubNumCreatures = known.lair ? 1 : 0;
 		below->uiNumberOfWorldItemsInTempFileThatCanBeSeenByPlayer = known.items;
 	}
 }

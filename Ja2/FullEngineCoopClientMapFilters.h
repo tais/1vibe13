@@ -114,8 +114,6 @@ public:
 		turnOnTeams();
 		colour_ = Colour::Normal;
 	}
-	// The map showing a level below the ground (ChangeSelectedMapSector): there is no airspace.
-	void wentBelow() noexcept { colour_ = Colour::Normal; }
 	// Stock's pre-battle panel turns Teams on when it opens (InitPreBattleInterface).
 	void battleShown() noexcept { turnOnTeams(); }
 	// Whether a click on the map may start a merc's route: stock's map click

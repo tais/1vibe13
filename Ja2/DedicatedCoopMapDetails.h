@@ -5,10 +5,10 @@
 #include <Multiplayer/CoopMapDetails.h>
 
 // Stock's own answers for what its map shows beside the country (Multiplayer/CoopMapDetails.h):
-// the day's income and expenses, and the sectors below the ground the team has been in.
+// the day's income and expenses, and where the campaign uses a sector's other map.
 CoopSession::CoopMapDetails CaptureDedicatedCoopMapDetails();
 
-// Page 1 of the shared book's chapter Country.
+// The row in DedicatedCoopBook.cpp.
 void WriteDedicatedCoopMapDetails(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 
 #endif
