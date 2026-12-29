@@ -2063,6 +2063,14 @@ const CoopClientStandingAnswer<ShotPreviewKey>& StandingPointerAnswer(const Shot
 	return standing;
 }
 
+// Stock's option "start at maximum aim" (HandleActivatedTargetCursor): a gun's new shot in
+// turn-based combat starts at the highest aim the merc can pay, a thrown knife's never.
+bool ShotStartsAimed(const FullEngineCoopClientPresentationView& presentation, const TacticalActorSnapshot& shooter) noexcept
+{
+	return Controller.attackAimStarting() && gGameSettings.fOptions[TOPTION_ALT_START_AIM] && TurnBasedCombat(presentation) &&
+		!CoopClientBattleThrowingKnife(shooter.loadout.primaryHand.item);
+}
+
 // The shot aimed now: the controller's live state, never a copy taken earlier
 // in the frame (a key handled since then may have changed the aim).
 ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView& presentation) noexcept
@@ -2078,7 +2086,7 @@ ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView&
 	if (!atTile && target == nullptr) return key;
 	key.worldGeneration = presentation.state.worldGeneration;
 	key.shooter = shooter->id;
-	key.aim = Controller.attackAimTime();
+	key.aim = ShotStartsAimed(presentation, *shooter) ? CoopSession::CoopTacticalPreviewHighestAim : Controller.attackAimTime();
 	key.shooterPoints = shooter->actionPoints;
 	key.weapon = shooter->loadout.primaryHand;
 	key.weaponMode = shooter->weaponMode;
@@ -2108,6 +2116,12 @@ ShotPreviewKey CurrentShotPreviewKey(const FullEngineCoopClientPresentationView&
 		key.bodyPart = Controller.attackBodyPart();
 	}
 	return key;
+}
+
+// Whether the authority still has to say at which aim the locked shot starts.
+bool StartingAimOpen(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	return CurrentShotPreviewKey(presentation).aim == CoopSession::CoopTacticalPreviewHighestAim;
 }
 
 void RefreshShotPreview(const FullEngineCoopClientPresentationView& presentation) noexcept
@@ -2182,6 +2196,22 @@ FullEngineCoopClientPresentationShotPreview CurrentShotPreview() noexcept
 	preview.chanceCount = answered.chanceCount;
 	preview.chances = answered.chances;
 	return preview;
+}
+
+// The authority's answer to a shot that starts at the highest aim says which aim that is,
+// and in full auto the rounds with it. From then on it is a shot like any other, and this
+// was the answer to it. One the authority cannot work out starts unaimed.
+void TakeStartingAim(const FullEngineCoopClientPresentationView& presentation) noexcept
+{
+	CoopSession::CoopTacticalPreviewResult answered;
+	CoopSession::CoopTacticalPreviewRequest pending;
+	if (!StartingAimOpen(presentation) || !(CurrentShotPreviewKey(presentation) == ShotPreviewAsked) ||
+		!GetFullEngineCoopClientRuntime().tacticalPreview(answered, pending) ||
+		answered.request.requestId != ShotPreviewAskedId)
+		return;
+	Controller.startAttackAim(answered.aim);
+	if (answered.moreRounds != 0) Controller.takeAttackRounds(answered.rounds);
+	ShotPreviewAsked = CurrentShotPreviewKey(presentation);
 }
 
 // Stock's tactical mouse (11.1; Turn Based Input.cpp, Real Time Input.cpp,
@@ -3374,6 +3404,31 @@ void CountRounds(const FullEngineCoopClientPresentationView& presentation, Round
 	ApplyRoundsClicks(presentation);
 }
 
+// A click on a shot whose starting aim is still on its way fires once it is here, or
+// unaimed after a second: never at another aim than the cursor shows.
+struct FireOnceAimed
+{
+	ShotPreviewKey shot;
+	std::int32_t grid = -1;
+	std::uint64_t since = 0;
+};
+FireOnceAimed FireWaiting;
+constexpr std::uint64_t FireWaitingMs = 1000;
+
+// Whether the click that fires has to wait.
+bool FireWaitsForAim(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept
+{
+	const FireOnceAimed waited = FireWaiting;
+	FireWaiting = {};
+	if (!StartingAimOpen(presentation)) return false;
+	const ShotPreviewKey shot = LockedShot(presentation);
+	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	const std::uint64_t since = waited.shot.valid() && waited.shot == shot ? waited.since : now;
+	if (now - since >= FireWaitingMs) return false;
+	FireWaiting = {shot, grid, since};
+	return true;
+}
+
 const TacticalActorSnapshot* SelectedShooter(const FullEngineCoopClientPresentationView& presentation) noexcept
 {
 	return presentation.snapshot != nullptr ? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
@@ -3442,7 +3497,7 @@ void AdjustLockedShot(const FullEngineCoopClientPresentationView& presentation, 
 			return;
 		}
 	}
-	if (AimRingTookClick(presentation)) return;
+	if (StartingAimOpen(presentation) || AimRingTookClick(presentation)) return;
 	(void)Controller.cycleAttackAim(ShotAimLimit());
 }
 
@@ -3464,7 +3519,7 @@ void WheelOnLockedShot(const FullEngineCoopClientPresentationView& presentation,
 		}
 	}
 	// No aim the merc cannot pay.
-	if (!up && NextAimTooDear(presentation)) return;
+	if (StartingAimOpen(presentation) || (!up && NextAimTooDear(presentation))) return;
 	(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());
 }
 
@@ -3744,6 +3799,7 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 				// What the cursor shows is what is ordered: the part under the
 				// mouse, and in full auto the rounds the price is for.
 				if (target.valid()) AimAtBodyPartUnderMouse(view);
+				if (FireWaitsForAim(presentation, grid)) return;
 				const FullEngineCoopClientPresentationShotPreview preview = CurrentShotPreview();
 				if (preview.ready && preview.moreRounds != 0) Controller.takeAttackRounds(preview.rounds);
 				(void)Submit(melee ? Controller.submitMeleeAttack(view)
@@ -3851,6 +3907,16 @@ void HandleActionLeftClick(const FullEngineCoopClientPresentationView& presentat
 		case ActionCursor::None:
 			return;
 	}
+}
+
+// The click goes again while the mouse stays on what it was meant for.
+void RefreshWaitingShot(const FullEngineCoopClientPresentationView& presentation, FullEngineCoopClientControllerView& view) noexcept
+{
+	TakeStartingAim(presentation);
+	if (!FireWaiting.shot.valid()) return;
+	if (Controller.attackLocked() && LockedShot(presentation) == FireWaiting.shot)
+		HandleActionLeftClick(presentation, view, FireWaiting.grid);
+	else FireWaiting = {};
 }
 
 // Stock's / (LocateSoldier): the camera back on the selected merc.
@@ -10615,7 +10681,7 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	input.overSelf = under == merc;
 	input.otherLevel = otherLevel;
 	input.otherHeight = moves && under == nullptr && CoopClientBattleHeightsDiffer(merc->grid, grid);
-	input.locked = turnBased && Controller.attackLocked();
+	input.locked = turnBased && Controller.attackLocked() && !StartingAimOpen(presentation);
 	input.aim = Controller.attackAimTime();
 	input.burst = FireControlModel::FullAutoMode(merc->weaponMode) || FireControlModel::BurstMode(merc->weaponMode);
 	input.spread = Controller.spreading();
@@ -11604,6 +11670,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	// The mouse over an enemy picks the action cursor and locks the gun before
 	// this frame's clicks, and the locked shot's preview is asked for (11.1, 10.8).
 	if (!talking) RefreshActionCursor(presentation, view);
+	if (!talking) RefreshWaitingShot(presentation, view);
 	RefreshDoorMenu(presentation, view);
 	RefreshReceiptRefusal(presentation);
 	AnnounceIdleInterrupt(ControllerView(presentation));
@@ -12091,7 +12158,10 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 		candidate.attackTarget = Controller.attackTarget();
 		candidate.attackAimTime = Controller.attackAimTime();
 		candidate.attackTileGrid = Controller.attackTileSelected() ? Controller.attackTileGrid() : -1;
-		candidate.shotPreview = CurrentShotPreview();
+		// Numbers for the shown aim only: those of a starting shot come with its aim.
+		FullEngineCoopClientPresentationView shown;
+		if (!GetFullEngineCoopClientRuntime().presentationView(shown) || !StartingAimOpen(shown))
+			candidate.shotPreview = CurrentShotPreview();
 	}
 	else if (Controller.selectingDoor())
 	{

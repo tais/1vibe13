@@ -7218,7 +7218,8 @@ require_ordered_fragments(coop_preview_answer_source
   "A preview must be refused for another world or another player's merc before anything is computed"
   "if (identity.worldGeneration != request.worldGeneration)"
   "if (!shooterOwned)"
-  "PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview, details)"
+  "request.aim == CoopSession::CoopTacticalPreviewHighestAim ? TacticalHighestPayableAim : request.aim;"
+  "PreviewAimedFirearmAttack(request.shooter, request.target, aim, preview, details)"
   "PreviewMeleeAttack(request.shooter, request.target, request.aim != 0, request.bodyPart, preview)")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_preview_runtime_source)
 require_ordered_fragments(coop_preview_runtime_source
@@ -12838,10 +12839,21 @@ require_ordered_fragments(coop_stock_wheel_screen_source
   "void AdjustLockedShot(const FullEngineCoopClientPresentationView& presentation, bool comma) noexcept"
   "if (FireControlModel::FullAutoMode(mode) && !(comma && aimedBurst))"
   "CountRounds(presentation, RoundsClick::Next);"
+  "if (StartingAimOpen(presentation) || AimRingTookClick(presentation)) return;"
   "(void)Controller.cycleAttackAim(ShotAimLimit());"
   "void WheelOnLockedShot(const FullEngineCoopClientPresentationView& presentation, bool up, bool alt) noexcept"
   "CountRounds(presentation, up ? RoundsClick::Fewer : RoundsClick::More);"
   "(void)Controller.stepAttackAim(up ? -1 : 1, ShotAimLimit());")
+require_ordered_fragments(coop_stock_wheel_screen_source
+  "A new shot must start at the highest aim the merc can pay where stock's option says so, and a click must wait for it"
+  "Controller.attackAimStarting() && gGameSettings.fOptions[TOPTION_ALT_START_AIM] && TurnBasedCombat(presentation)"
+  "key.aim = ShotStartsAimed(presentation, *shooter) ? CoopSession::CoopTacticalPreviewHighestAim : Controller.attackAimTime();"
+  "void TakeStartingAim(const FullEngineCoopClientPresentationView& presentation) noexcept"
+  "Controller.startAttackAim(answered.aim);"
+  "bool FireWaitsForAim(const FullEngineCoopClientPresentationView& presentation, std::int32_t grid) noexcept"
+  "if (FireWaitsForAim(presentation, grid)) return;"
+  "void RefreshWaitingShot("
+  "RefreshWaitingShot(presentation, view);")
 require_ordered_fragments(coop_stock_wheel_screen_source
   "A burst must be drawn with the left button held for stock's 300 ms, and ordered with the rounds that were shown"
   "void BeginSpread(const FullEngineCoopClientPresentationView& presentation,"
