@@ -29,6 +29,8 @@ void LoadCoopClientMapColours() noexcept;
 void DrawCoopClientMapDisease() noexcept;
 // ShowIntelOnMap: over everything on the map.
 void DrawCoopClientMapIntel() noexcept;
+// How many marks the Intel map had when it was last drawn, for the probes.
+std::uint32_t CoopClientMapIntelMarks() noexcept;
 // AddIntelAndQuestTextToBox: the lines for a sector's box.
 std::vector<std::wstring> CoopClientMapIntelLines(std::size_t sector);
 

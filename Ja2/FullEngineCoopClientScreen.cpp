@@ -7916,11 +7916,12 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 }
 
 // The filter buttons that work (S6a): Towns and Teams, Militia once the
-// server's map record is known for the session (M1b), and Mines, Airspace and
-// Items once its record of what the team knows is. Until then they are
-// hatched and their keys do nothing. A lost record hatches them again and
-// keeps the filter as the player left it; one of the last three can always be
-// turned off, as it keeps a squad from being sent.
+// server's map record is known for the session (M1b), disease, weather and
+// intel once their page is, and Mines, Airspace and Items once its record of what
+// the team knows is. Until then they are hatched and their keys do nothing. A
+// lost record hatches them again and keeps the filter as the player left it;
+// all but Militia can always be turned off, as some keep a squad from being
+// sent.
 bool MapFilterEnabled(FullEngineCoopClientMapFilter filter) noexcept
 {
 	if (FullEngineCoopClientMapFilters::coloursTheMap(filter))
@@ -11291,14 +11292,16 @@ void HandleFullEngineCoopClientScreen() noexcept
 	// what changed.
 	if (CoopClientStockScreenOpen() || CoopClientPageOpen())
 	{
+		const bool laptop = CoopClientStockScreenOpen();
 		HandleFullEngineCoopClientInput();
-		if (CoopClientStockScreenOpen() || CoopClientPageOpen()) return;
+		// A question to all players closes the laptop and lies over the map, which is drawn first.
+		if (CoopClientStockScreenOpen() || (CoopClientPageOpen() && !laptop)) return;
 	}
 	ColorFillVideoSurfaceArea(
 		FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, 0);
 	SetFontBackground(FONT_MCOLOR_BLACK);
 	SetFontShadow(FONT_MCOLOR_BLACK);
-	HandleFullEngineCoopClientInput();
+	if (!CoopClientPageOpen()) HandleFullEngineCoopClientInput();
 
 	FullEngineCoopClientRuntime& runtime =
 		GetFullEngineCoopClientRuntime();
@@ -12007,7 +12010,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				CloseMapView();
 				continue;
 			}
-			// Stock's filter keys (S6a): lower-case t, w, m, z, a and i on the
+			// Stock's filter keys (S6a): lower-case t, w, m, z, a, i, q and r on the
 			// press, with stock's modifier rules; a hatched filter's key does nothing.
 			FullEngineCoopClientMapFilter filterKey = FullEngineCoopClientMapFilter::Count;
 			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&

@@ -24,6 +24,7 @@
 #include "Meanwhile.h"
 #include "LaptopGate.h"
 
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -585,6 +586,65 @@ void BtnFlowerOrderBackButtonCallback(GUI_BUTTON *btn,INT32 reason)
 	}
 }
 
+// What the form says now.
+static LaptopFlowers FlowersOnForm()
+{
+	LaptopFlowers flowers;
+	flowers.bouquet = static_cast<UINT8>( guiCurrentlySelectedFlower );
+	flowers.extras = static_cast<UINT8>( ( gfFLoristCheckBox2Down ? 1 : 0 ) | ( gfFLoristCheckBox3Down ? 2 : 0 ) |
+		( gfFLoristCheckBox4Down ? 4 : 0 ) | ( gfFLoristCheckBox5Down ? 8 : 0 ) );
+	flowers.nextDay = gfFLoristCheckBox0Down != FALSE;
+	flowers.destination = static_cast<UINT16>( gCurrentlySelectedFlowerLocation );
+	flowers.price = static_cast<INT32>( guiFlowerPrice );
+	return flowers;
+}
+
+INT32 FlowersPrice( const LaptopFlowers& flowers )
+{
+	const auto& destinations = gPostalService.LookupDestinationList();
+	if ( flowers.bouquet >= kFloristGalleryFlowerCount || flowers.destination >= destinations.size() )
+		return -1;
+
+	INT32 price = 0;
+	for ( std::size_t extra = 0; extra < std::size( gubFlowerOrder_AdditioanalServicePrices ); ++extra )
+	{
+		// crushed bouquet, black roses, wilted bouquet, fruit cake
+		if ( flowers.extras & ( 1 << extra ) )
+			price += gubFlowerOrder_AdditioanalServicePrices[extra];
+	}
+
+	CHAR16	sTemp[ 640 ];
+	UINT16	usPrice = 0;
+	LoadEncryptedDataFromFile(FLOR_GALLERY_TEXT_FILE, sTemp, FLOR_GALLERY_TEXT_TOTAL_SIZE * flowers.bouquet + FLOR_GALLERY_TEXT_TITLE_SIZE,
+		FLOR_GALLERY_TEXT_PRICE_SIZE);
+	if (swscanf(sTemp, L"%hu", &usPrice) != 1) usPrice = 0;
+
+	// the next day, or when it gets there
+	return price + usPrice + gPostalService.GetDestinationFee( flowers.nextDay ? 0 : 1,
+		std::next( destinations.begin(), flowers.destination )->usID ) / 2;
+}
+
+void SendFlowers( const LaptopFlowers& flowers, INT32 price )
+{
+	//add an entry in the finacial page for the medical deposit
+	AddTransactionToPlayersBook(	PURCHASED_FLOWERS, 0, GetWorldTotalMin(), -price );
+
+	if ( flowers.destination == 7 )
+	{
+		const CampaignLaptopCommunicationsPolicy policy(
+			GetGameContext().capabilities());
+		if (policy.flowerDeliveryMeanwhileAvailable())
+		{
+			// sent to Meduna
+			HandleFlowersMeanwhileScene(
+				flowers.nextDay ? 0 : 1);
+		}
+	}
+
+	//increment the order number
+	LaptopSaveInfo.uiFlowerOrderNumber += ( 1 + Random( 2 ) );
+}
+
 static void FlowersAnswered( LaptopAnswer answer, INT32 )
 {
 	if( answer != LaptopAnswer::Done )
@@ -617,28 +677,11 @@ void BtnFlowerOrderSendButtonCallback(GUI_BUTTON *btn,INT32 reason)
 
 			if( gLaptopGate.mirror )
 			{
-				gLaptopGate.orders->sendFlowers( gCurrentlySelectedFlowerLocation, static_cast<INT32>( guiFlowerPrice ),
-					gfFLoristCheckBox0Down != FALSE, FlowersAnswered );
+				gLaptopGate.orders->sendFlowers( FlowersOnForm(), FlowersAnswered );
 				return;
 			}
 
-			//add an entry in the finacial page for the medical deposit
-			AddTransactionToPlayersBook(	PURCHASED_FLOWERS, 0, GetWorldTotalMin(), -(INT32)(guiFlowerPrice) );
-
-			if ( gCurrentlySelectedFlowerLocation == 7 )
-			{
-				const CampaignLaptopCommunicationsPolicy policy(
-					GetGameContext().capabilities());
-				if (policy.flowerDeliveryMeanwhileAvailable())
-				{
-					// sent to Meduna
-					HandleFlowersMeanwhileScene(
-						gfFLoristCheckBox0Down ? 0 : 1);
-				}
-			}
-
-			//increment the order number
-			LaptopSaveInfo.uiFlowerOrderNumber += ( 1 + Random( 2 ) );
+			SendFlowers( FlowersOnForm(), static_cast<INT32>( guiFlowerPrice ) );
 
 			guiCurrentLaptopMode = LAPTOP_MODE_FLORIST;
 			InitFloristOrderForm();
@@ -848,51 +891,27 @@ void SelectFloristCardGalleryLinkRegionCallBack(MOUSE_REGION * pRegion, INT32 iR
 //display the things that change on the screen
 void DisplayFlowerDynamicItems()
 {
-	UINT32	uiStartLoc=0;
 	UINT16	usPosX;
 	CHAR16	sTemp[ 640 ];
-	UINT16	usPrice = 0;
 	//order number
 	usPosX = StringPixLength( sOrderFormText[FLORIST_ORDER_ORDER_NUMBER], FLOWER_ORDER_SMALL_FONT) + 5 + FLOWER_ORDER_ORDER_NUM_NAME_X;
 	swprintf(sTemp, L"%d", LaptopSaveInfo.uiFlowerOrderNumber );
 	DrawTextToScreen( sTemp, usPosX, FLOWER_ORDER_ORDER_NUM_NAME_Y, 0, FLOWER_ORDER_SMALL_FONT, FLOWER_ORDER_SMALL_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED );
 
 	guiFlowerPrice = 0;
-	// the user selected crushed bouquet
-	if( gfFLoristCheckBox2Down )
-		guiFlowerPrice += gubFlowerOrder_AdditioanalServicePrices[0];
-
-	// the user selected blak roses
-	if( gfFLoristCheckBox3Down )
-		guiFlowerPrice += gubFlowerOrder_AdditioanalServicePrices[1];
-
-	// the user selected wilted bouquet
-	if( gfFLoristCheckBox4Down )
-		guiFlowerPrice += gubFlowerOrder_AdditioanalServicePrices[2];
-
-	// the user selected fruit cake
-	if( gfFLoristCheckBox5Down )
-		guiFlowerPrice += gubFlowerOrder_AdditioanalServicePrices[3];
 
 	//price
 	usPosX = StringPixLength( sOrderFormText[FLORIST_ORDER_PRICE], FLOWER_ORDER_SMALL_FONT) + 5 + FLOWER_ORDER_BOUQUET_NAME_X;
-	uiStartLoc = FLOR_GALLERY_TEXT_TOTAL_SIZE * guiCurrentlySelectedFlower + FLOR_GALLERY_TEXT_TITLE_SIZE;
-	LoadEncryptedDataFromFile(FLOR_GALLERY_TEXT_FILE, sTemp, uiStartLoc, FLOR_GALLERY_TEXT_PRICE_SIZE);
-	if (swscanf(sTemp, L"%hu", &usPrice) != 1) usPrice = 0;
+	const INT32 price = FlowersPrice( FlowersOnForm() );
 
-	if (gDestinationTable.empty() ||
+	if (price < 0 || gDestinationTable.empty() ||
 		gCurrentlySelectedFlowerLocation >= gDestinationTable.size() ||
 		!gDestinationTable[gCurrentlySelectedFlowerLocation])
 	{
 		return;
 	}
 
-	//if its the next day delivery
-	if( gfFLoristCheckBox0Down )
-		guiFlowerPrice += usPrice + gPostalService.GetDestinationFee(0, gDestinationTable[gCurrentlySelectedFlowerLocation]->usID) / 2;
-	//else its the 'when it gets there' delivery
-	else
-		guiFlowerPrice += usPrice + gPostalService.GetDestinationFee(1, gDestinationTable[gCurrentlySelectedFlowerLocation]->usID) / 2;
+	guiFlowerPrice = price;
 
 	swprintf( sTemp, L"$%d.00 %s", guiFlowerPrice, pMessageStrings[ MSG_USDOLLAR_ABBREVIATION ] );
 	DrawTextToScreen( sTemp, usPosX, FLOWER_ORDER_BOUQUET_NAME_Y, 0, FLOWER_ORDER_SMALL_FONT, FLOWER_ORDER_SMALL_COLOR, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED );

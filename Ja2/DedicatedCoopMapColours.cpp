@@ -6,6 +6,7 @@
 #include "GameSettings.h"
 #include "Map Screen Interface Map.h"
 #include "Quests.h"
+#include "Town Militia.h"
 
 #include <Multiplayer/CoopCampaignMap.h>
 
@@ -86,17 +87,20 @@ void WriteDedicatedCoopMapColours(const CoopBookView& view, CoopBookPublisher& b
 {
 	if (!view.map()) return;
 	// Stock works them out when a player opens one of these maps. Over a loaded sector few do,
-	// so there the script runs once for everybody, and again when the campaign's minute has changed.
+	// so there the script runs once for everybody, and again when the campaign's minute has changed
+	// or the team's intel: what somebody just bought on the laptop shows at once.
 	static std::vector<std::uint8_t> last;
 	static std::uint64_t world = 0;
 	static UINT32 minute = 0;
-	if (view.strategic || last.empty() || world != view.worldGeneration || minute != GetWorldTotalMin())
+	static FLOAT intel = 0.0f;
+	if (view.strategic || last.empty() || world != view.worldGeneration || minute != GetWorldTotalMin() || intel != GetIntel())
 	{
 		CoopBookWriter page;
 		WriteCoopMapColours(page, CaptureDedicatedCoopMapColours());
 		last = page.bytes();
 		world = view.worldGeneration;
 		minute = GetWorldTotalMin();
+		intel = GetIntel();
 	}
 	(void)book.write(CoopBookChapter::Country, CoopMapColoursPage, last);
 }

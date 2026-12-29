@@ -11,6 +11,11 @@
 
 extern UINT32 gusCurrentMilitia;
 
+// Whether the roster lets the player dismiss the militia of a sector.
+BOOLEAN MilitiaMayLeaveSector( UINT8 aSector );
+// Dismisses one of them for good; FALSE when they are dead or gone already.
+BOOLEAN DismissMilitia( UINT32 aMilitiaId );
+
 // the data of an individual militia is displayed on its own widget. There are several parts:
 // - face, name, traits and gun are displayed on top. This data is also displayed for each militia in a list
 // - Below that there is a tabbox with 3 entries:

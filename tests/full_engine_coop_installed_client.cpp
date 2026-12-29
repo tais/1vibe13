@@ -2,6 +2,7 @@
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
 #include <Ja2/CoopClientCountry.h>
+#include <Ja2/CoopClientMapColours.h>
 #include <Ja2/CoopClientAutoResolve.h>
 #include <Ja2/CoopClientPlacement.h>
 #include <Ja2/FullEngineCoopClientController.h>
@@ -2125,10 +2126,10 @@ void PrintMapCountry(std::size_t sector, bool inMap) noexcept
 	for (std::size_t shade = 1; shade < drawn.shades.size(); ++shade) shaded += drawn.shades[shade];
 	std::printf(",\"drawn\":{\"shaded\":%u,\"town_icons\":%u,\"site_names\":%u,\"mine_icons\":%u,\"mine_texts\":%u,"
 		"\"enemy_boxes\":%u,\"enemy_tanks\":%u,\"unknown_enemies\":%u,\"arrows\":%u,\"items\":%u,\"landing\":[%u,%u],"
-		"\"helicopter\":%s}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
+		"\"helicopter\":%s,\"intel_symbols\":%u}", shaded, unsigned(drawn.townIcons), unsigned(drawn.siteNames), unsigned(drawn.mineIcons),
 		unsigned(drawn.mineTexts), unsigned(drawn.enemyBoxes), unsigned(drawn.enemyTanks), unsigned(drawn.unknownEnemies),
 		unsigned(drawn.arrows), unsigned(drawn.items), drawn.landing ? unsigned(drawn.landingX) : 0u,
-		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter));
+		drawn.landing ? unsigned(drawn.landingY) : 0u, yes(drawn.helicopter), unsigned(CoopClientMapIntelMarks()));
 	const FullEngineCoopClientMapSectorBoxDrawn& box = GetFullEngineCoopClientMapSectorBoxDrawn();
 	std::printf(",\"box\":{\"shown\":%s,\"sector\":[%u,%u],\"rect\":[%d,%d,%d,%d],\"exit\":[%d,%d,%d,%d],\"lines\":[",
 		yes(box.shown), unsigned(box.sectorX), unsigned(box.sectorY), static_cast<int>(box.x), static_cast<int>(box.y),
@@ -2781,7 +2782,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 		{"laptop_rect", Hit::Laptop}, {"tactical_rect", Hit::Tactical}, {"options_rect", Hit::Options},
 		{"clock_rect", Hit::Clock}, {"towns_rect", Hit::Towns}, {"mines_rect", Hit::Mines},
 		{"teams_rect", Hit::Teams}, {"militia_rect", Hit::Militia}, {"airspace_rect", Hit::Airspace},
-		{"items_rect", Hit::Items}};
+		{"items_rect", Hit::Items}, {"weather_rect", Hit::Weather}, {"intel_rect", Hit::Intel}};
 	for (const auto& part : parts)
 	{
 		FullEngineCoopClientMapPanelRect rect;
@@ -2805,8 +2806,8 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 // END, SHIFT_PGUP, SHIFT_PGDN, ESC (M1b: it ends stock's map note, or a
 // route plot), and stock's merc and line keys (S5b): LEFT, RIGHT (the
 // previous and next merc), UP, DOWN (the message list by a line), PGUP and
-// PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A
-// and I (queued lower case, as stock binds them), and ENTER for a box's OK.
+// PGDN (the first and last merc), and the filter keys (S6a) T, W, M, Z, A,
+// I, Q and R (queued lower case, as stock binds them), and ENTER for a box's OK.
 // Over the pre-battle panel A, E and R are its buttons.
 void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 {
@@ -2815,7 +2816,7 @@ void ReplyMapKey(std::uint64_t request, std::string_view name) noexcept
 		{"ENTER", ENTER}, {"E", 'e'}, {"R", 'r'},
 		{"SHIFT_PGUP", SHIFT_PGUP}, {"SHIFT_PGDN", SHIFT_PGDN}, {"LEFT", LEFTARROW}, {"RIGHT", RIGHTARROW},
 		{"UP", UPARROW}, {"DOWN", DNARROW}, {"PGUP", PGUP}, {"PGDN", PGDN}, {"T", 't'}, {"W", 'w'},
-		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}};
+		{"M", 'm'}, {"Z", 'z'}, {"A", 'a'}, {"I", 'i'}, {"Q", 'q'}};
 	UINT32 key = 0;
 	for (const auto& entry : keys) if (entry.first == name) key = entry.second;
 	if (key == 0 || GetCurrentScreen() != INIT_SCREEN || GetFullEngineCoopClientMapPlot() == nullptr ||

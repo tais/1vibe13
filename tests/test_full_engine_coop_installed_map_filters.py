@@ -75,7 +75,8 @@ class MapFiltersProbeTests(unittest.TestCase):
 
     def test_the_note_lines_are_stocks_english_text(self):
         text = (ROOT / "i18n/_EnglishText.cpp").read_text(encoding="utf-8-sig")
-        for line in (probe.TRAINING_LINE, probe.NO_MILITIA_LINE, probe.UNCHANGED_LINE):
+        for line in (probe.TRAINING_LINE, probe.NO_MILITIA_LINE, probe.UNCHANGED_LINE, probe.WEATHER_LINE,
+                     probe.INTEL_LINE, probe.INTEL_LABEL[:-1]):
             self.assertIn(f'L"{line}",', text)
         self.assertEqual(probe.NO_MILITIA_SECONDS, 5.35)
 

@@ -38,6 +38,7 @@
 #include "DedicatedCoopLaptopOrders.h"
 #include "DedicatedCoopSections.h"
 #include <Multiplayer/CoopCampaignSections.h>
+#include <Multiplayer/CoopLaptopOrders.h>
 
 #include "DedicatedCoopAutoResolve.h"
 #include "DedicatedCoopPlacement.h"
@@ -52,9 +53,12 @@ using CoopSession::CoopPlacementOrderKind;
 
 bool DedicatedCoopOrderGoesWith(CoopBookChapter window, std::uint16_t kind) noexcept
 {
+	using CoopSession::CoopLaptopOrder;
 	const CoopBookChapter chapter = CoopSession::CoopBookOrderChapter(kind);
 	return chapter == window || chapter == CoopBookChapter::Chat || chapter == CoopBookChapter::Players ||
-		chapter == CoopBookChapter::Options || chapter == CoopBookChapter::Campaign || kind == CoopSession::CoopLoadAnswerOrder;
+		chapter == CoopBookChapter::Options || kind == CoopSession::CoopLoadAnswerOrder ||
+		chapter == CoopBookChapter::Campaign || kind == CoopLaptopOrderKind(CoopLaptopOrder::Seen) ||
+		kind == CoopLaptopOrderKind(CoopLaptopOrder::Mail) || kind == CoopLaptopOrderKind(CoopLaptopOrder::ReadFile);
 }
 
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()

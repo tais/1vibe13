@@ -326,8 +326,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** nobody is run over on purpose, and cars take no stairs.
-- **Shops and laptop:** no trading with the dealers in Arulco. The laptop does not show the later sites (campaign
-  history, W.H.O., private military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
+- **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
+  them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

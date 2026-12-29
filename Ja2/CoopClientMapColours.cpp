@@ -33,6 +33,7 @@ bool PageRead = false, PageKnown = false;
 
 UINT32 Symbols = 0;
 bool SymbolsLoaded = false;
+std::uint32_t MarksDrawn = 0;
 
 bool Shows(const CHAR16* text) noexcept { return text != nullptr && text[0] != L'\0'; }
 
@@ -142,8 +143,11 @@ void DrawCoopClientMapDisease() noexcept
 	RestoreClipRegionToFullScreen();
 }
 
+std::uint32_t CoopClientMapIntelMarks() noexcept { return MarksDrawn; }
+
 void DrawCoopClientMapIntel() noexcept
 {
+	MarksDrawn = 0;
 	const CoopMapColours* const page = CoopClientMapColours();
 	if (page == nullptr) return;
 	const INT32 font = iResolution <= _800x600 ? MAP_FONT : FONT12ARIAL;
@@ -159,6 +163,7 @@ void DrawCoopClientMapIntel() noexcept
 		{
 			if (marks == nullptr || marks->pETRLEObject == nullptr || mark >= marks->usNumberOfObjects) continue;
 			BltVideoObject(FRAME_BUFFER, marks, mark, x, y, VO_BLT_SRCTRANSPARENCY, nullptr);
+			++MarksDrawn;
 			// The marks of one sector overlap a bit.
 			x += static_cast<INT32>(marks->pETRLEObject[mark].usWidth * 0.6);
 			y += static_cast<INT32>(marks->pETRLEObject[mark].usHeight * 0.6);
