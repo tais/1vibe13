@@ -28,6 +28,7 @@
 #include "Isometric Utils.h"
 #include "Item Types.h"
 #include "Items.h"
+#include "HelpScreen.h"
 #include "LaptopSave.h"
 #include "laptop.h"
 #include "Merc Hiring.h"
@@ -263,6 +264,13 @@ private:
 	// Each panel gets three seconds to open its faces before its picture is taken.
 	void Panels()
 	{
+		// Stock's help lies over the sector at the first visit.
+		if (gHelpScreen.uiFlags & HELP_SCREEN_ACTIVE)
+		{
+			Press(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+			Wait(1500);
+			return;
+		}
 		const SoldierID merc{static_cast<UINT16>(std::atoi(panels_))};
 		const auto show = [&](UINT8 panel) {
 			gfSwitchPanel = TRUE;
