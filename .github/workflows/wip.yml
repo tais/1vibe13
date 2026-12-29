@@ -81,3 +81,55 @@ jobs:
       - name: Build the installed checks' programs
         if: always()
         run: cmake --build build --target full_engine_coop_installed_client full_engine_coop_installed_entry -- -k 0
+
+  # TEMPORARY: the item box tests under AddressSanitizer.
+  boxes:
+    name: item box (ASan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache sccache storage
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.sccache
+          key: sccache-linux-boxasan-${{ github.run_id }}
+          restore-keys: |
+            sccache-linux-boxasan-
+      - name: Set up sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@v0.0.6
+      - name: Build and run
+        shell: bash
+        env:
+          SCCACHE_DIR: ${{ github.workspace }}/.sccache
+          SDL_VIDEODRIVER: dummy
+          SDL_AUDIODRIVER: dummy
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=0
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang llvm cmake ninja-build pkg-config \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev \
+            libxinerama-dev libxrandr-dev libxss-dev libxkbcommon-dev \
+            libxtst-dev libxfixes-dev \
+            libgl1-mesa-dev libegl1-mesa-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev \
+            libibus-1.0-dev
+          export CC=clang CXX=clang++
+          cache_args=()
+          if command -v sccache >/dev/null 2>&1; then
+            cache_args+=(-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache)
+          fi
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DADDRESS_SANITIZER=ON \
+            -DCMAKE_C_FLAGS=-fsanitize-recover=address -DCMAKE_CXX_FLAGS=-fsanitize-recover=address \
+            -DLanguages=ENGLISH -DApplications=JA2 \
+            -DCMAKE_DISABLE_FIND_PACKAGE_SDL3=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_SDL3_mixer=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_SDL3_net=ON \
+            ${cache_args[@]+"${cache_args[@]}"}
+          cmake --build build --target native_coop_item_box_tests authoritative_item_box_tests
+          asan_runtime="$(clang -print-file-name=libclang_rt.asan-x86_64.so)"
+          export LD_LIBRARY_PATH="$(dirname "$asan_runtime"):$(clang --print-runtime-dir):${LD_LIBRARY_PATH:-}"
+          ctest --test-dir build --output-on-failure -V -R 'item_box'
