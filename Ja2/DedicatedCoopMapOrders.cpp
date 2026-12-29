@@ -2,7 +2,6 @@
 
 #include "Assignments.h"
 #include "DedicatedCoopArrival.h"
-#include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopSectorExit.h"
@@ -119,6 +118,28 @@ CoopBookAnswer DedicatedCoopMapMercRefusal(const CoopBookView& view, DedicatedCo
 	return RefuseOthersDedicatedCoopMerc(view, merc);
 }
 
+DedicatedCoopAssignmentCode AssignDedicatedCoopMapMerc(const CoopBookView& view, const TacticalEntityId& identity, std::uint8_t kind,
+	std::uint8_t parameter, CoopBookAnswer& refusal, bool clicked)
+{
+	using Code = DedicatedCoopAssignmentCode;
+	using Kind = DedicatedCoopAssignmentKind;
+	TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
+	if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM) return Code::MercUnavailable;
+	const bool there = DedicatedCoopMapMercNow(view, *merc) != DedicatedCoopMapMerc::Elsewhere;
+	if (there && !MayAssignInDedicatedCoopSector(view, *merc, kind, refusal))
+		return refusal.outcome == CoopBookOutcome::Refused ? Code::OthersMerc : Code::WorldLoaded;
+	// Nor while everybody is on the way out.
+	if (there && DedicatedCoopSectorExitBusy()) return Code::WorldLoaded;
+	const bool here = there && merc->roster().inSector();
+	const Code code = ApplyDedicatedCoopAssignment(identity, kind, parameter, here, clicked);
+	const auto work = static_cast<Kind>(kind);
+	// Stock lays a sleeper down and wakes them itself; whoever is no longer on the
+	// team keeps the pose they had.
+	if (code == Code::Applied && here && work != Kind::Rest && work != Kind::Wake && work != Kind::Unescort &&
+		ResolveJa2TacticalEntity(identity) == merc) ShowDedicatedCoopSectorAssignment(*merc);
+	return code;
+}
+
 CoopCampaignActionNativeResult RunDedicatedCoopMapActionOverSector(const CoopBookView& view, const CoopCampaignActionRequest& request)
 {
 	using Outcome = CoopCampaignActionOutcome;
@@ -145,24 +166,8 @@ CoopCampaignActionNativeResult RunDedicatedCoopMapActionOverSector(const CoopBoo
 			return contract(DismissDedicatedCoopMerc(identity));
 		case CoopCampaignAction::SetAssignment:
 		{
-			if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM)
-				return assigned(DedicatedCoopAssignmentCode::MercUnavailable);
-			const bool there = DedicatedCoopMapMercNow(view, *merc) != DedicatedCoopMapMerc::Elsewhere;
 			CoopBookAnswer refusal;
-			if (there && !MayAssignInDedicatedCoopSector(view, *merc, request.destinationX, refusal))
-				return assigned(refusal.outcome == CoopBookOutcome::Refused ? DedicatedCoopAssignmentCode::OthersMerc
-					: DedicatedCoopAssignmentCode::WorldLoaded);
-			// Nor while everybody is on the way out.
-			if (there && DedicatedCoopSectorExitBusy()) return assigned(DedicatedCoopAssignmentCode::WorldLoaded);
-			const bool here = there && merc->roster().inSector();
-			const DedicatedCoopAssignmentCode code = ApplyDedicatedCoopAssignment(identity, request.destinationX, request.destinationY, here);
-			const auto kind = static_cast<DedicatedCoopAssignmentKind>(request.destinationX);
-			// Stock lays a sleeper down and wakes them itself; whoever is no longer on the
-			// team keeps the pose they had.
-			if (code == DedicatedCoopAssignmentCode::Applied && here && kind != DedicatedCoopAssignmentKind::Rest &&
-				kind != DedicatedCoopAssignmentKind::Wake && kind != DedicatedCoopAssignmentKind::Unescort &&
-				ResolveJa2TacticalEntity(identity) == merc) ShowDedicatedCoopSectorAssignment(*merc);
-			return assigned(code);
+			return assigned(AssignDedicatedCoopMapMerc(view, identity, request.destinationX, request.destinationY, refusal));
 		}
 		default: return {Outcome::NativeRejected, 0};
 	}

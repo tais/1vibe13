@@ -28,9 +28,11 @@
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopMapCharacter.h"
+#include "DedicatedCoopMapColours.h"
+#include "DedicatedCoopUnderground.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
-#include "DedicatedCoopIntelMap.h"
 #include "DedicatedCoopLaptopOrders.h"
 #include "DedicatedCoopSections.h"
 #include <Multiplayer/CoopCampaignSections.h>
@@ -75,6 +77,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::MineFlags, 200, &WriteDedicatedCoopMineFlags},
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
+		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopUnderground},
+		{CoopSession::CoopBookChapter::Country, 5000, WriteDedicatedCoopMapColours},
 		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
 		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},
 		{CoopSession::CoopBookChapter::Players, 500, &WriteDedicatedCoopPlayers},
@@ -89,9 +93,8 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
+		{CoopSession::CoopBookChapter::MapCharacter, 250, &WriteDedicatedCoopMapCharacter},
 		{CoopSession::CoopBookChapter::Campaign, 0, &WriteDedicatedCoopSections},
-		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopIntelMap},
-		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopWeatherMap},
 	};
 	return rows;
 }
@@ -168,6 +171,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopMapGroupOrderKind, &RunDedicatedCoopMapGroup},
 	});
 	return rows;
 }

@@ -15,8 +15,8 @@
 #include "CoopImpOrder.h"
 #include "CoopLaptopSeen.h"
 #include "DedicatedCoopCampaignStart.h"
-#include "DedicatedCoopIntelMap.h"
 #include "DedicatedCoopLaptopOrders.h"
+#include "DedicatedCoopMapColours.h"
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopMissionBootstrap.h"
 #include "Dialogue Control.h"
@@ -76,7 +76,6 @@
 #include "worlddef.h"
 
 #include <Multiplayer/CoopCampaignStart.h>
-#include <Multiplayer/CoopIntelMap.h>
 #include <Multiplayer/CoopLaptopOrders.h>
 
 #include "coop_laptop_watch.h"
@@ -895,40 +894,19 @@ void Company(Fixture& fixture)
 	gPMCHiringEvents.clear();
 }
 
-// What a writer of the map's pages sends; nothing: no page.
-std::vector<std::uint8_t> MapPage(void (*write)(const CoopBookView&, CoopBookPublisher&), bool strategic = true, bool tactical = false)
+// The Intel map a player gets who has the map open over a loaded sector.
+CoopMapColours MapOverSector()
 {
 	CoopBookView view;
-	view.strategic = strategic;
-	view.tactical = tactical;
+	view.tactical = true;
 	CoopBookPublisher book;
 	TransportPeer transport{};
-	write(view, book);
+	WriteDedicatedCoopMapColours(view, book);
 	CoopBookPage page;
 	book.flush(transport, 5, [&](const std::uint8_t* bytes, std::size_t size) { return DecodeCoopBookPage(bytes, size, page); });
-	CHECK(page.bytes.empty() || page.chapter == CoopBookChapter::Intel, "the map's pages have their own chapter");
-	return page.bytes;
-}
-
-void WeatherMap()
-{
-	constexpr std::size_t Desert = 40, Coast = 0;
-	gGameExternalOptions.gfAllowRain = gGameExternalOptions.gfAllowSandStorms = gGameExternalOptions.gfAllowSnow = FALSE;
-	SectorInfo[Desert].usWeather = 3;
-	SectorInfo[Coast].usWeather = 77;
-	CoopWeatherMap weather;
-	CHECK(ReadCoopWeatherMap(MapPage(&WriteDedicatedCoopWeatherMap), weather) && !weather.changes && weather.kinds[Desert] == 3 &&
-		!weather.kinds[Coast] && !weather.kinds[1], "every sector has its weather, one nobody knows is none");
-	gGameExternalOptions.gfAllowSnow = TRUE;
-	CHECK(ReadCoopWeatherMap(MapPage(&WriteDedicatedCoopWeatherMap), weather) && weather.changes, "snow is weather that changes");
-	CHECK(MapPage(&WriteDedicatedCoopWeatherMap, false).empty() && MapPage(&WriteDedicatedCoopIntelMap, false).empty(),
-		"nobody looks at the map while a sector loads");
-	CHECK(MapPage(&WriteDedicatedCoopWeatherMap, false, true) == MapPage(&WriteDedicatedCoopWeatherMap) &&
-		!MapPage(&WriteDedicatedCoopIntelMap, false, true).empty() &&
-		MapPage(&WriteDedicatedCoopIntelMap, false, true) == MapPage(&WriteDedicatedCoopIntelMap),
-		"from inside one it is the same map");
-	gGameExternalOptions.gfAllowSnow = FALSE;
-	SectorInfo[Desert].usWeather = SectorInfo[Coast].usWeather = 0;
+	CoopMapColours map;
+	CHECK(page.chapter == CoopBookChapter::Country && ReadCoopMapColours(page.bytes, map), "the map comes over a loaded sector too");
+	return map;
 }
 
 // The intel market, where nothing is paid with money.
@@ -979,11 +957,11 @@ void Intel(Fixture& fixture)
 	LaptopSaveInfo.sIntelInfoForThisHour[0] = 0;
 	LaptopSaveInfo.sIntelInfoForThisHour[1] = -2;
 	CHECK(offered(), "a general is on offer");
-	CoopIntelMap map;
-	CHECK(ReadCoopIntelMap(MapPage(&WriteDedicatedCoopIntelMap), map) && !map.at(SECTOR(5, 5)), "whom the map does not show yet");
-	const CoopIntelSector* const quest = map.at(SECTOR(13, 3));
+	CoopMapColours map = MapOverSector();
+	CHECK(!FindCoopMapIntel(map, SECTOR(5, 5)), "whom the map does not show yet");
+	const CoopMapIntel* const quest = FindCoopMapIntel(map, SECTOR(13, 3));
 	CHECK(quest && !quest->colour && quest->symbols == std::vector<std::uint8_t>({8, 9}) &&
-		quest->lines == L"Find somebody\nGr\u00FC\u00DFe\n" && quest->word == L"W" && map.sectors.size() == 1,
+		quest->text == L"Find somebody\nGr\u00FC\u00DFe\n" && quest->shortText == L"W" && map.intel.size() == 1,
 		"it shows what the campaign's script knows, every line of it");
 	CoopIntelOrder line;
 	line.what = CoopIntelOrder::Line; line.number = 0; line.text = 9; line.price = 50;
@@ -992,11 +970,13 @@ void Intel(Fixture& fixture)
 	line.text = 8;
 	CHECK(Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Applied && GetIntel() == 70 &&
 		(StrategicMap[Hill].usFlags & ENEMY_VIP_PRESENT_KNOWN), "the team knows where the general is");
-	CHECK(ReadCoopIntelMap(MapPage(&WriteDedicatedCoopIntelMap), map) && map.sectors.size() == 2 && map.at(SECTOR(5, 5)) &&
-		map.at(SECTOR(5, 5))->colour == MAP_SHADE_LT_RED && map.at(SECTOR(5, 5))->symbols == std::vector<std::uint8_t>{5} &&
-		map.at(SECTOR(5, 5))->lines.size() > 1, "and sees it on the map");
+	map = MapOverSector();
+	const CoopMapIntel* const general = FindCoopMapIntel(map, SECTOR(5, 5));
+	CHECK(map.intel.size() == 2 && general && general->colour == MAP_SHADE_LT_RED && general->symbols == std::vector<std::uint8_t>{5} &&
+		general->text.size() > 1, "and sees it on the map in the same minute");
 	gubModderLuaData[320] = 1;
-	CHECK(ReadCoopIntelMap(MapPage(&WriteDedicatedCoopIntelMap), map) && map.sectors.size() == 1 && map.at(SECTOR(5, 5)),
+	map = CaptureDedicatedCoopMapColours();
+	CHECK(map.intel.size() == 1 && FindCoopMapIntel(map, SECTOR(5, 5)),
 		"a script that fails takes nothing away from what the team found out");
 	gubModderLuaData[320] = 0;
 	CHECK(Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Stale && GetIntel() == 70, "and pays once");
@@ -1442,7 +1422,6 @@ int main()
 	Company(fixture);
 	Intel(fixture);
 	ShownPhoto(fixture);
-	WeatherMap();
 	Subscription(fixture);
 	Factories(fixture);
 	Roster(fixture);

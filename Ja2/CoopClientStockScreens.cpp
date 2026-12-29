@@ -7,6 +7,7 @@
 #include "files.h"
 #include "CampaignClockAdapter.h"
 #include "CoopClientLaptopOrders.h"
+#include "CoopClientMapPeople.h"
 #include "CoopClientMirror.h"
 #include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -181,6 +182,7 @@ void Enter(StockScreens& screens)
 	// A cheat would only change the copy.
 	gubCheatLevel = 0;
 	// The copy takes stock's soldiers, options and the contents of all packs for itself.
+	CloseCoopClientMapPeople();
 	ReleaseCoopClientStockPanels();
 	Prepare(screens);
 	(void)ReloadCoopClientMirror();
