@@ -349,6 +349,10 @@ void MakeKit()
 		Weapon[weapon].usRange = 150;
 		Weapon[weapon].ubImpact = 20;
 	}
+	// Without these a shot costs less than nothing, and stock's plain box takes that for a
+	// weapon that was just thrown and shuts itself.
+	for (FLOAT& pace : gItemSettings.fShotsPer4TurnsModifierGun) pace = 1.0f;
+	gItemSettings.fShotsPer4TurnsModifierBlade = 1.0f;
 	Weapon[SW38].ubMagSize = 6;
 	Weapon[SW38].ubCalibre = Magazine[0].ubCalibre = 1;
 	Magazine[0].ubMagSize = 6;
