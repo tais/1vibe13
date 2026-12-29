@@ -7738,6 +7738,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	ServeCoopClientCampaignStart(MapShown && MapStartUsable(runtime));
 	SynchronizeMapTeam(runtime, campaign);
 	ShowMapPeople(campaign);
+	SendCoopClientMapWays(haveGroups ? &groups : nullptr);
 	OpenEndedMapContract(runtime);
 	// Stock's militia come from the server's map record (M1b), once it is known for the session.
 	MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&
@@ -9370,8 +9371,9 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		return true;
 	}
 	CancelMapPlot();
-	// The destination column's right button takes the squad's route away
-	// (TeamListDestinationRegionBtnCallBack, CancelPathForCharacter).
+	// The destination column's right button takes the squad's route away, and those of all
+	// the others selected with it, wherever they are (TeamListDestinationRegionBtnCallBack,
+	// CancelPathsOfAllSelectedCharacters).
 	if (hit.part == Part::Destination)
 	{
 		MapTeam.chooseAmong(at);
@@ -9379,9 +9381,10 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		StrategicGroupId group{};
 		if (campaign == nullptr || !MapPlotEnabled(runtime, *campaign) || FullEngineCoopClientMapRoutesWaiting() ||
 			!MapTeamSquadOf(squads, MapTeam.actor(row), group) || !FullEngineCoopClientMayTravel(group, true) ||
-			!StartMapPlot(squads, MapTeamSquadsWith(squads, group), true)) return true;
+			!StartMapPlot(squads, {group}, true)) return true;
 		const auto click = MapPlot.rightClick(MapPlot.from());
 		if (click.hadRoute) EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2]);
+		EndCoopClientMapWays(MapTeam.actor(row), group, *squads);
 		return true;
 	}
 	// The sleep and contract columns (S2b): a right click only resets the

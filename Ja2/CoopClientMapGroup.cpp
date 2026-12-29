@@ -3,6 +3,7 @@
 #include "CoopClientAssignments.h"
 #include "CoopClientBook.h"
 #include "CoopClientMapBoxes.h"
+#include "CoopClientMapWays.h"
 #include "FullEngineCoopClientMapContract.h"
 #include "FullEngineCoopClientMapTeam.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -14,6 +15,7 @@
 #include <Multiplayer/CoopMapCharacter.h>
 
 #include <array>
+#include <vector>
 
 // Stock's words about the map.
 extern STR16 pMapErrorString[];
@@ -28,6 +30,7 @@ constexpr std::uint8_t TrainMilitia = 6, Rest = 7, Wake = 8, Unescort = 9;
 const FullEngineCoopClientMapTeam* List = nullptr;
 // What the order on its way asks for: the answer names only whether it went well.
 CoopMapGroupOrder Sent;
+CoopClientMapWays Ways;
 
 CoopClientMapGroupSent Send(CoopMapGroupOrder order, const CoopCampaignTeam* contracts = nullptr) noexcept
 {
@@ -69,7 +72,36 @@ void TellSomeCannot() noexcept
 }
 }
 
-void FollowCoopClientMapGroup(const FullEngineCoopClientMapTeam* list) noexcept { List = list; }
+void FollowCoopClientMapGroup(const FullEngineCoopClientMapTeam* list) noexcept
+{
+	List = list;
+	if (!list) Ways.clear();
+}
+
+void EndCoopClientMapWays(TacticalEntityId merc, StrategicGroupId gone, const CoopCampaignGroups& groups) noexcept
+{
+	try
+	{
+		std::vector<TacticalEntityId> others(MaximumCoopMapGroup);
+		others.resize(List && List->several() ? List->othersThan(merc, others.data(), others.size()) : 0);
+		Ways.end(groups, others, gone);
+	}
+	catch (...) {}
+}
+
+void SendCoopClientMapWays(const CoopCampaignGroups* groups) noexcept
+{
+	if (!Ways.waiting() || !groups || CoopClientBookOrderPending()) return;
+	try
+	{
+		CoopRouteOrder order;
+		CoopBookWriter bytes;
+		if (!Ways.next(*groups, order)) return;
+		WriteCoopRouteOrder(order, bytes);
+		if (SendCoopClientBookOrder(CoopRouteOrderKind, bytes)) Ways.sent();
+	}
+	catch (...) { Ways.clear(); }
+}
 
 CoopClientMapGroupSent SendCoopClientMapGroupAssignment(TacticalEntityId merc, std::uint8_t kind, std::uint8_t parameter) noexcept
 {

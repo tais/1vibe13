@@ -15282,10 +15282,10 @@ expenses are empty here; the part "leftovers" of the full-UI plan sends them.
 | F7 to F12, ', F, G, and the cheats with Ctrl or Alt (A, T, W, Z) | No: they are test keys, and G is for the old multiplayer |
 | Left click on the map: selects a sector; again: who goes, and the way | Yes |
 | Left click with Items on | map-inventory: the sector's items |
-| Left click with Militia on, right click with it on a town | The right click opens the militia box. Sending militia about is not done |
+| Left click with Militia on, right click with it on a town | The right click opens the militia box. Sending militia about, which is off in the options this game comes with, is not done |
 | Left click in airspace: the landing zone | Yes. On the helicopter: vehicles |
 | Right click on the map: ends or shortens a way, or the sector box | Yes. The box's Inventory button is map-inventory's |
-| The list: name, assignment, location, destination, contract, sleep, with left, right, Ctrl and Shift | Yes |
+| The list: name, assignment, location, destination, contract, sleep, with left, right, Ctrl and Shift | Yes. A right click on a destination ends the ways of all the selected, wherever they are (`CoopClientMapWays.h`) |
 | The panel: contract button, the arrows from merc to merc, the bars' help text | Yes |
 | The clock and the time arrows; Tactical, Options | Yes. Co-op's own: a right click on the clock offers the time controls to the other player |
 | Trash can, weight, camouflage | map-inventory: they are on the panel with the pockets |
@@ -15294,8 +15294,6 @@ expenses are empty here; the part "leftovers" of the full-UI plan sends them.
 **Different from stock.**
 
 - Only one's own mercs can be selected together and ordered. The other player's are shown.
-- A right click on the destination with several selected in different sectors ends the ways of the squads in the clicked
-  merc's sector, not of all.
 - Somebody who trains and somebody who learns are "alike" for Shift and a right click even when their stats differ.
 - The points of work over the face of a doctor, mechanic or pupil are worked out with the client's own `Ja2_Options.ini`.
 

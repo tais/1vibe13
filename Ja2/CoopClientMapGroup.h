@@ -1,6 +1,7 @@
 #ifndef COOP_CLIENT_MAP_GROUP_H
 #define COOP_CLIENT_MAP_GROUP_H
 
+#include <Engine/Adapters/JA2/StrategicGroup.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 
 #include <cstdint>
@@ -9,6 +10,7 @@ namespace CoopSession
 {
 struct CoopAssignOrder;
 struct CoopBookAnswer;
+struct CoopCampaignGroups;
 struct CoopCampaignTeam;
 }
 class FullEngineCoopClientMapTeam;
@@ -35,6 +37,11 @@ CoopClientMapGroupSent SendCoopClientMapGroupWork(const CoopSession::CoopAssignO
 // 1 a day, 2 a week, 3 two weeks, for those of A.I.M. among them who can have the menu.
 CoopClientMapGroupSent SendCoopClientMapGroupContract(TacticalEntityId merc, std::uint8_t length,
 	const CoopSession::CoopCampaignTeam& team) noexcept;
+
+// The ways of all the others selected with this merc end too, wherever they are; `gone` is
+// the squad whose own order went out. The orders go one by one while the map shows the list.
+void EndCoopClientMapWays(TacticalEntityId merc, StrategicGroupId gone, const CoopSession::CoopCampaignGroups& groups) noexcept;
+void SendCoopClientMapWays(const CoopSession::CoopCampaignGroups* groups) noexcept;
 
 // The row in CoopClientBook.cpp.
 bool TakeCoopClientMapGroupAnswer(const CoopSession::CoopBookAnswer& answer);

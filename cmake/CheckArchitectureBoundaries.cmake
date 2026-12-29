@@ -11362,12 +11362,14 @@ foreach(coop_map_character_file IN ITEMS coop_map_people_code coop_map_character
 endforeach()
 require_ordered_fragments(coop_map_team_screen_source
   "The co-op Screen must give several selected mercs one order, and send the usual one only for a merc alone"
+  "SendCoopClientMapWays(haveGroups ? &groups : nullptr);"
   "SendCoopClientMapGroupContract(choice.merc, choice.length, MapTeamReplica);"
   "SendCoopClientMapGroupAssignment(member.actor, member.asleep ? Wake : Rest, 0) != CoopClientMapGroupSent::Alone"
   "SendCoopClientMapGroupAssignment(choice.merc, static_cast<std::uint8_t>(choice.kind), choice.stat);"
   "if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapMine);"
   "else if (control) MapTeam.toggle(row, &CoopClientMapMine);"
-  "else MapTeam.chooseTo(row, &CoopClientMapMine);")
+  "else MapTeam.chooseTo(row, &CoopClientMapMine);"
+  "EndCoopClientMapWays(MapTeam.actor(row), group, *squads);")
 require_ordered_fragments(coop_map_team_screen_source
   "The co-op Screen must take the character panel's soldiers away with the map, before a sector's come"
   "void ShowMapPeople(const CoopSession::CoopCampaignStatus* campaign) noexcept"
