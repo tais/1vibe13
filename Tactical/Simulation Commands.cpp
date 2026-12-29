@@ -4206,14 +4206,15 @@ namespace
 			return false;
 		const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
 		const UINT16 item = hand.exists() ? hand.usItem : NOTHING;
-		if (item != command.expectedHandItem || item >= MAXITEMS ||
-			(Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH))
+		// A gun set to its bayonet strikes with that, as stock's click has it.
+		const UINT16 weapon = DedicatedCoopMeleeWeapon(*attacker);
+		if (item != command.expectedHandItem || item >= MAXITEMS || weapon >= MAXITEMS)
 			return false;
+		const bool blade = Item[weapon].usItemClass == IC_BLADE;
 		MeleeStrikePlan found;
 		INT16 actionPointCost = 0;
 		found.actionGrid = FindMeleeActionGrid(*attacker, command.expectedTargetGrid,
-			Item[item].usItemClass == IC_BLADE, found.direction, found.strikeGrid, actionPointCost,
-			MeleeAimTime(command.aimed, Item[item].usItemClass == IC_BLADE));
+			blade, found.direction, found.strikeGrid, actionPointCost, MeleeAimTime(command.aimed, blade));
 		if (TileIsOutOfBounds(found.actionGrid) || actionPointCost <= 0 ||
 			EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)
 			return false;
@@ -5759,6 +5760,8 @@ namespace
 				if (!ResolveAuthoritativeMeleeAttack(value, soldier, target, plan))
 					return CommandDisposition::Discard;
 				(void)target;
+				const UINT16 weapon = DedicatedCoopMeleeWeapon(*soldier);
+				const bool blade = Item[weapon].usItemClass == IC_BLADE;
 				// Stock's walk-up: HandleItem gives the merc a pending strike and a
 				// route to the action tile; the strike starts on arrival (Overhead),
 				// where the attack tracker takes the native chain.
@@ -5775,21 +5778,19 @@ namespace
 				const INT8 previousData3 = soldier->pendingAction().tertiaryData();
 				// The blow counts the whole aim and is charged for half of it. In real
 				// time stock's click gives all the aim there is.
-				const INT16 aim = static_cast<INT16>(2 *
-					MeleeAimTime(value.aimed, Item[value.expectedHandItem].usItemClass == IC_BLADE));
+				const INT16 aim = static_cast<INT16>(2 * MeleeAimTime(value.aimed, blade));
 				soldier->aiPlanning().aimTime() = IsJa2TacticalTurnBasedCombat() ? aim
 					: static_cast<INT16>(AllowedAimingLevels(soldier, value.expectedTargetGrid));
 				soldier->aiPlanning().shownAimTime() = static_cast<INT8>(aim);
 				OrderedFireControl control(*soldier, 0, value.bodyPart);
 				const INT32 result = HandleItemFromWeaponConfigurationCommand(
 					soldier, value.expectedTargetGrid, value.expectedTargetLevel,
-					static_cast<UINT16>(value.expectedHandItem), value.source, TacticalEventPolicy::LocalOnly);
+					weapon, value.source, TacticalEventPolicy::LocalOnly);
 				const auto& pending = soldier->pendingAction();
 				const bool routeStarted = soldier->pathing().pathIndex() < soldier->pathing().pathSize();
 				const bool walking = result == ITEM_HANDLE_OK && routeStarted &&
 					soldier->pathing().finalDestinationGrid() == plan.actionGrid &&
-					pending.action() == (Item[value.expectedHandItem].usItemClass == IC_BLADE
-						? UINT8(MERC_KNIFEATTACK) : UINT8(MERC_PUNCH)) &&
+					pending.action() == (blade ? UINT8(MERC_KNIFEATTACK) : UINT8(MERC_PUNCH)) &&
 					pending.secondaryData() == plan.strikeGrid && UINT8(pending.tertiaryData()) == plan.direction;
 				if (result != ITEM_HANDLE_OK || (walkUp && !walking))
 				{
@@ -6862,9 +6863,8 @@ bool PreviewMeleeAttack(
 	TacticalActor* const attacker = ResolveLiveCommandActor(actor);
 	TacticalActor* const victim = ResolveLiveCommandActor(target);
 	if (!attacker || !victim || attacker->inventory().size() <= HANDPOS || LostFromSight(*attacker, *victim)) return true;
-	const OBJECTTYPE& hand = attacker->inventory()[HANDPOS];
-	const UINT16 item = hand.exists() ? hand.usItem : NOTHING;
-	if (item >= MAXITEMS || (Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH)) return true;
+	const UINT16 item = DedicatedCoopMeleeWeapon(*attacker);
+	if (item >= MAXITEMS) return true;
 	const bool blade = Item[item].usItemClass == IC_BLADE;
 	UINT8 direction = 0;
 	INT32 strikeGrid = NOWHERE;

@@ -501,7 +501,40 @@ int main(int argc, char** argv)
         RecordDedicatedCoopAttackStrike(shooter, 4);
         CHECK(state.failure() != nullptr, "a strike before the walk-up arrives fails closed");
         state.reset();
-        DeleteObj(&shooter.inventory()[HANDPOS]);
+
+        // A gun set to the bayonet under it stabs with that: it walks up like a
+        // knife, and an empty magazine does not matter.
+        OBJECTTYPE& armed = shooter.inventory()[HANDPOS];
+        const auto fixBayonet = [&] {
+            Item[4].uiIndex = 4;
+            OBJECTTYPE bayonet;
+            CHECK(CreateItem(5, 100, &armed) && CreateItem(4, 100, &bayonet), "a gun and the blade for it");
+            armed[0]->data.gun.ubGunShotsLeft = 0;
+            armed[0]->attachments.push_back(bayonet);
+        };
+        fixBayonet();
+        CHECK(DedicatedCoopMeleeWeapon(shooter) == MAXITEMS && !begin(MERC_KNIFEATTACK), "set to fire it stabs nobody");
+        shooter.attackSelection().weaponMode() = WM_ATTACHED_BAYONET;
+        CHECK(DedicatedCoopMeleeWeapon(shooter) == 4, "set to the bayonet that is what strikes");
+        CHECK(begin(MERC_PUNCH) && UpdateDedicatedCoopMeleeApproach(), "a bayonet does not punch");
+        CHECK(ReleaseDedicatedCoopAttack(sequence, 1, id), "the mismatched bayonet walk-up retires");
+        CHECK(begin(MERC_KNIFEATTACK) && !UpdateDedicatedCoopMeleeApproach(), "it walks up to stab");
+        NoteDedicatedCoopMeleeArrival(shooter, true);
+        shooter.pendingAction().clearAction();
+        CHECK(BeginJa2TacticalCombatAction(), "the stab's native action starts");
+        RecordDedicatedCoopAttackStrike(shooter, 4);
+        (void)ReduceAttackBusyCount();
+        CHECK(CaptureDedicatedCoopAttackOutcome(sequence, 1, id) == Outcome::Completed && !state.failure() &&
+            ReleaseDedicatedCoopAttack(sequence, 1, id), "and the stab completes the attack");
+        CHECK(BeginDedicatedCoopAttack(++sequence, shooter), "an adjacent stab starts at once");
+        RecordDedicatedCoopAttackStrike(shooter, 5);
+        CHECK(state.failure() != nullptr, "a blow with the gun itself is not this attack's");
+        state.reset();
+        armed[0]->attachments.clear();
+        CHECK(DedicatedCoopMeleeWeapon(shooter) == MAXITEMS && !BeginDedicatedCoopAttack(++sequence, shooter),
+            "without its bayonet it strikes nobody");
+        shooter.attackSelection().weaponMode() = WM_NORMAL;
+        DeleteObj(&armed);
 
         // Someone lying down covers more than their own tile. Stock strikes at the one
         // beside the attacker, so a punch from there is real and has to start.
@@ -516,7 +549,7 @@ int main(int argc, char** argv)
         gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT; gAnimSurfaceDatabase[0].bProfile = -1;
         gAnimSurfaceDatabase[RGMNOTHING_STD] = gAnimSurfaceDatabase[0];
         for (UINT16 animation : {UINT16(STANDING), UINT16(CROUCHING), UINT16(KNEEL_DOWN), UINT16(PUNCH_LOW),
-            UINT16(STAND_FALLFORWARD_STOP)})
+            UINT16(CROUCH_STAB), UINT16(STAND_FALLFORWARD_STOP)})
         {
             gubAnimSurfaceIndex[REGMALE][animation] = 0;
             gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
@@ -563,6 +596,36 @@ int main(int argc, char** argv)
                 : static_cast<int>(AllowedAimingLevels(&shooter, strike))) && (blow == Blow::Plain || shooter.aiPlanning().aimTime() > 0),
                 "an aimed punch has the aim that stock's click gives it");
             state.reset(); ResetJa2TacticalCombatActions();
+        }
+        {
+            // The same enemy and a bayonet: stock's stab with the blade, for a stab's
+            // price, and the gun stays what the client expects in the hand.
+            fixBayonet();
+            Weapon[4].ubShotsPer4Turns = 20;
+            gItemSettings.fShotsPer4TurnsModifierBlade = 1.0f;
+            RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+            shooter.attackSelection().weaponMode() = WM_ATTACHED_BAYONET;
+            shooter.position().gridNo() = shooter.pathing().finalDestinationGrid() = strike + WORLD_COLS - 1;
+            shooter.position().direction() = shooter.pathing().desiredDirection() = EAST;
+            shooter.pathing().pathIndex() = shooter.pathing().pathSize() = 0;
+            shooter.animationPlayback().state() = CROUCHING;
+            shooter.animationIntent().clearPendingAnimations(); shooter.animationActivity().clearInterruptibility();
+            shooter.pendingAction().clearAction(); shooter.attackSelection().hand() = HANDPOS;
+            shooter.actionPoints().current() = 100; target.roster().active() = TRUE;
+            AimedFirearmAttackPreview price;
+            AuthoritativeMeleeAttackCommand stab;
+            CHECK(PreviewMeleeAttack(id, GetJa2TacticalEntityId(target), true, AIM_SHOT_RANDOM, price) && price.computed &&
+                price.possible && price.actionPointCost > 0, "a bayonet has a stab's price");
+            CHECK(PrepareAuthoritativeMeleeAttackCommand(id, GetJa2TacticalEntityId(target), stab, true) &&
+                stab.expectedHandItem == 5, "and an order that names the gun");
+            BeginSimulationCommandFrameBudget(++blows, 1);
+            CHECK(TryDispatchSimulationCommandNow(SimulationCommand{stab}).status == SimulationCommandDispatchStatus::Applied &&
+                shooter.animationPlayback().state() == CROUCH_STAB && shooter.attackSelection().weapon() == 4 &&
+                shooter.targeting().targetId() == target.identity().id() && DedicatedCoopAttackPending(),
+                "the merc stabs with it");
+            state.reset(); ResetJa2TacticalCombatActions();
+            shooter.attackSelection().weaponMode() = WM_NORMAL;
+            DeleteObj(&armed);
         }
         for (const STRUCTURE& part : body) gpWorldLevelData[part.sGridNo].pStructureHead = nullptr;
         for (TacticalActor* actor : {&selected, &shooter, &target}) actor->animationCache().reset();

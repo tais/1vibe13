@@ -1,4 +1,5 @@
 #include "DedicatedCoopBattleView.h"
+#include "DedicatedCoopAttack.h"
 #include "DedicatedCoopWorldUse.h"
 
 #include "Animation Control.h"
@@ -246,17 +247,18 @@ INT32 StrikeGrid(TacticalActor& merc, INT32 grid, INT16& cost, INT16 aim = 0)
 {
 	UINT8 direction = 0;
 	INT32 struck = NOWHERE;
-	const std::uint16_t item = merc.inventory()[HANDPOS].usItem;
-	return FindMeleeActionGrid(merc, grid, item != NOTHING && Item[item].usItemClass == IC_BLADE, direction, struck, cost, aim);
+	const std::uint16_t item = DedicatedCoopMeleeWeapon(merc);
+	return FindMeleeActionGrid(merc, grid, item < MAXITEMS && Item[item].usItemClass == IC_BLADE, direction, struck, cost, aim);
 }
 
 // What the locked shot or blow costs with one aim more; false when there is none.
 bool NextAimPrice(const CoopTacticalPreviewResult& answered, TacticalActor& merc, INT32 grid, INT32& points)
 {
 	const INT16 aim = answered.request.aim;
-	const std::uint32_t kind = Item[merc.inventory()[HANDPOS].usItem].usItemClass;
-	if (kind == IC_BLADE || kind == IC_PUNCH)
+	const std::uint16_t weapon = DedicatedCoopMeleeWeapon(merc);
+	if (weapon < MAXITEMS)
 	{
+		const std::uint32_t kind = Item[weapon].usItemClass;
 		// A blow has one level, which counts as half of stock's number (PreviewMeleeAttack).
 		INT16 cost = 0;
 		if (aim != 0 || TileIsOutOfBounds(StrikeGrid(merc, grid, cost,

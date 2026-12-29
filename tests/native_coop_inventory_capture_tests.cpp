@@ -111,8 +111,8 @@ void CheckHandActionCursor()
 		FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_GL_AUTO) == 1 &&
 		FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_UB_BURST) == 1,
 		"an attached launcher or underbarrel gun fires through the gun's cursor");
-	CHECK(FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_BAYONET) == 0,
-		"a bayonet has no co-op cursor (stock's knife, but co-op stabs only with a blade in hand)");
+	CHECK(FullEngineCoopClientHandActionKind(rifle, WM_ATTACHED_BAYONET) == 2 &&
+		FullEngineCoopClientHandActionKind(kit, WM_ATTACHED_BAYONET) == 0, "a gun set to its bayonet is stock's knife");
 	CHECK(FullEngineCoopClientHandActionKind(throwingKnife, WM_NORMAL) == 1 &&
 		FullEngineCoopClientHandActionKind(rocket, WM_NORMAL) == 1,
 		"a throwing knife and a rocket launcher are stock's target cursor, like a gun");
