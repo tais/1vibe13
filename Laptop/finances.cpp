@@ -1,5 +1,6 @@
 	#include "laptop.h"
 	#include "finances.h"
+	#include "LaptopGate.h"
 	#include "LaptopPageResourceOwner.h"
 	#include "LaptopRecordFile.h"
 	#include "CampaignLedgerInternal.h"
@@ -248,6 +249,8 @@ UINT32 AddTransactionToPlayersBook (UINT8 ubCode, UINT8 ubSecondCode, UINT32 uiD
 	// adds a transaction and returns its historical local-list ID (normally zero)
 	// outside of the financial system(the code in this .c file), this is the only function you'll ever need
 
+	// A co-op client's money is the server's.
+	if (gLaptopGate.mirror) return InvalidFinanceRecordId;
 	if (!GetBalanceFromDisk() ||
 		!LaptopRecordPageModel::CanApplyBalanceChange(
 			LaptopSaveInfo.iCurrentBalance, iAmount))
@@ -450,6 +453,7 @@ INT32 GetTodaysIncome( void )
 
 INT32 GetProjectedTotalDailyIncome( void )
 {
+	if (gLaptopGate.mirror) return gLaptopGate.projectedIncome;
 	// return total	projected income, including what is earned today already
 
 	// CJC: I DON'T THINK SO!
@@ -477,6 +481,7 @@ INT32 GetProjectedTotalDailyIncome( void )
 // HEADROCK HAM 3.6: Predict expenses today. Takes into account facilities, and in the future merc contracts.
 INT32 GetProjectedExpenses( void )
 {
+	if (gLaptopGate.mirror) return gLaptopGate.projectedExpenses;
 	INT32 total = LaptopRecordPageModel::SaturatingMultiply(
 		GetTotalFacilityHourlyCosts(FALSE), 15);
 	total = LaptopRecordPageModel::SaturatingAdd(

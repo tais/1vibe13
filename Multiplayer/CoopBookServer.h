@@ -30,6 +30,8 @@ struct CoopBookOwner
 struct CoopBookView
 {
 	PeerIdentity player{};
+	// Goes up with every new connection of this player; 0 while an order runs.
+	std::uint64_t connection = 0;
 	bool timeLeader = false;
 	// The map: no sector is loaded.
 	bool strategic = false;
@@ -110,12 +112,15 @@ public:
 		if (!reader) return;
 		reader->written.resize(chapters.size(), 0);
 		broken_.resize(chapters.size(), 0);
+		if (reader->line != transport) { reader->line = transport; ++reader->connection; }
+		CoopBookView now = view;
+		now.connection = reader->connection;
 		for (std::size_t i = 0; i < chapters.size(); ++i)
 		{
 			auto& last = reader->written[i];
 			if (last && chapters[i].everyMilliseconds && nowMilliseconds - last < chapters[i].everyMilliseconds) continue;
 			last = nowMilliseconds ? nowMilliseconds : 1;
-			if (chapters[i].write) write(chapters[i], broken_[i], view, reader->book);
+			if (chapters[i].write) write(chapters[i], broken_[i], now, reader->book);
 		}
 		CoopBookWriter orders;
 		reader->orders.write(orders);
@@ -156,7 +161,10 @@ public:
 	}
 
 	// The listener starts again: every connection from here on is a new one.
-	void linesGone() noexcept { for (Reader& reader : readers_) reader.book.lineGone(); }
+	void linesGone() noexcept
+	{
+		for (Reader& reader : readers_) { reader.book.lineGone(); reader.line = {}; }
+	}
 	// This player left for good; the place is free for another.
 	void forget(const PeerIdentity& player)
 	{
@@ -171,6 +179,10 @@ private:
 		PeerIdentity player{};
 		CoopBookPublisher book;
 		CoopBookOrderSeat orders;
+		// Which connection this is, and how many there were with it: its own number may
+		// come back.
+		TransportPeer line{};
+		std::uint64_t connection = 0;
 		// When each chapter was written last.
 		std::vector<std::uint64_t> written;
 	};

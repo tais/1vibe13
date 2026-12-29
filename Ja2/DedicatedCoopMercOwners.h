@@ -72,6 +72,8 @@ inline std::size_t RestoreDedicatedCoopMercOwners(const DedicatedCoopMercOwnerSa
 // The running campaign's ledger, or nullptr when it closes. A ledger bound
 // after a load takes over the owners that save carried.
 void BindDedicatedCoopMercOwners(CoopSession::CoopActorOwnershipLedger* ledger) noexcept;
+// Whoever hires a merc at the laptop owns them (CoopActorOwnershipLedger::claim).
+bool ClaimDedicatedCoopHire(const TacticalEntityId& actor, const CoopSession::PeerIdentity& player) noexcept;
 // For the save being written; nothing bound or nobody dealt captures nothing.
 bool CaptureDedicatedCoopMercOwners(std::optional<DedicatedCoopMercOwnerSaveState>& output) noexcept;
 // What a loaded campaign carried, or nothing (a save from before 7.3).

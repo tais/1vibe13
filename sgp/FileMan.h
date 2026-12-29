@@ -20,6 +20,7 @@
 //**************************************************************************
 
 #include "types.h"
+#include <vector>
 #ifdef _WIN32
 #include "windows.h"
 #endif
@@ -98,6 +99,13 @@ extern BOOLEAN	FileDelete( STR strFilename );
 extern HWFILE	FileOpen( STR strFilename, UINT32 uiOptions, BOOLEAN fDeleteOnClose=FALSE, STR strProfilename=NULL );//dnl ch81 021213
 
 extern void		FileClose( HWFILE );
+
+// Files that exist only in memory, so that what saves and loads through an HWFILE can
+// also work on bytes. The first reads a copy of the bytes; the second is written, and
+// FileTakeMemory gives what was written and closes it.
+extern HWFILE	FileOpenMemory( const UINT8 *pBytes, UINT32 uiSize );
+extern HWFILE	FileCreateMemory( void );
+extern BOOLEAN	FileTakeMemory( HWFILE hFile, std::vector<UINT8>& bytes );
 
 extern BOOLEAN	FileRead( HWFILE hFile, PTR pDest, UINT32 uiBytesToRead, UINT32 *puiBytesRead );
 extern BOOLEAN	FileReadLine( HWFILE hFile, std::string* pDest );

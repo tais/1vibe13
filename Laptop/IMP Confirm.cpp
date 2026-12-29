@@ -42,6 +42,8 @@
 
 #include "SaveLoadGame.h"
 #include "ImpPageResourceOwner.h"
+#include "ImpCharacter.h"
+#include "LaptopGate.h"
 
 // Changed by ADB (rev 1513) to resolve IMPs created prior to structural changes
 //#define IMP_FILENAME_SUFFIX ".dat"
@@ -347,6 +349,49 @@ BOOLEAN AddCharacterToPlayersTeam( void )
 }
 
 
+// IMP HomePage.cpp
+void ResetActivationStringTextBox(void);
+
+// On a co-op client the server makes the character. This is what the pages do then.
+static void ImpHireRefused( LaptopAnswer answer )
+{
+	if( answer == LaptopAnswer::NoMoney )
+		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[3], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+	else if( answer == LaptopAnswer::TeamFull )
+		DoLapTopMessageBox( MSG_BOX_IMP_STYLE, pImpPopUpStrings[5], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+	else
+		gLaptopGate.orders->explain( answer );
+}
+
+static void NewImpAnswered( LaptopAnswer answer, INT32 profileId )
+{
+	if( answer != LaptopAnswer::Done )
+	{
+		ImpHireRefused( answer );
+		return;
+	}
+	// For the next campaign, as stock.
+	if( LaptopImpModel::IsIndexInRange( NUM_PROFILES, profileId ) )
+		WriteOutCurrentImpCharacter( profileId );
+	if( guiCurrentLaptopMode == LAPTOP_MODE_CHAR_PROFILE )
+	{
+		fButtonPendingFlag = TRUE;
+		RequestIMPPage( IMP_HOME_PAGE );
+	}
+	ResetCharacterStats();
+}
+
+static void SavedImpAnswered( LaptopAnswer answer, INT32 )
+{
+	if( answer != LaptopAnswer::Done )
+	{
+		ImpHireRefused( answer );
+		return;
+	}
+	ResetActivationStringTextBox();
+	fPausedReDrawScreenFlag = TRUE;
+}
+
 void	BtnIMPConfirmYes(GUI_BUTTON *btn,INT32 reason)
 {
 	// btn callback for IMP Homepage About US button
@@ -388,6 +433,14 @@ void	BtnIMPConfirmYes(GUI_BUTTON *btn,INT32 reason)
 			{
 				DoLapTopMessageBox(MSG_BOX_IMP_STYLE, pImpPopUpStrings[9],
 					LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+				return;
+			}
+
+			if (gLaptopGate.mirror)
+			{
+				ImpCharacter character;
+				if (ReadFinishedImp(character))
+					gLaptopGate.orders->hireImp(character, iIMPCost, NewImpAnswered);
 				return;
 			}
 
@@ -1580,6 +1633,15 @@ BOOLEAN LoadImpCharacter( STR nickName )
 	{
 		DoLapTopMessageBox(MSG_BOX_IMP_STYLE, pImpPopUpStrings[3],
 			LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
+		return FALSE;
+	}
+
+	if (gLaptopGate.mirror)
+	{
+		ImpCharacter character;
+		ReadImpFromProfile(pendingProfile, pendingPortrait, character);
+		character.saved = true;
+		gLaptopGate.orders->hireImp(character, impCost, SavedImpAnswered);
 		return FALSE;
 	}
 

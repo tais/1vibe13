@@ -55,7 +55,6 @@ using namespace std;
 
 extern StrategicMapElement StrategicMap[];
 
-extern INT16 gusCurShipmentDestinationID;
 
 namespace
 {
@@ -148,32 +147,17 @@ UINT16 CPostalService::CreateNewShipment(UINT16 usDestinationID, UINT8  ubDelive
 		return 0;
 	}
 
-	UINT16 usNewID = 1;
+	// The first free ID, the last one of the list included: a saved game holds none above
+	// MAX_SHIPMENTS.
 	if(_UsedShipmentIDList.empty())
-	{
 		_UsedShipmentIDList.push_back(FALSE);
+	UINT16 usNewID = 1;
+	while(usNewID < _UsedShipmentIDList.size() && _UsedShipmentIDList[usNewID])
+		usNewID++;
+	if(usNewID == _UsedShipmentIDList.size())
 		_UsedShipmentIDList.push_back(TRUE);
-	}
 	else
-	{
-		while(1)
-		{
-			if(usNewID == _UsedShipmentIDList.size() - 1)	// All IDs assigned, add a new one
-			{
-				usNewID++;
-				_UsedShipmentIDList.push_back(TRUE);
-				break;
-			}
-
-			if(!_UsedShipmentIDList[usNewID])	// Found an ID that is not assigned
-			{
-				_UsedShipmentIDList[usNewID] = TRUE;
-				break;	
-			}
-
-			usNewID++;
-		}
-	}
+		_UsedShipmentIDList[usNewID] = TRUE;
 
 	ShipmentStruct shs{};
 	shs.usID			= usNewID;
@@ -329,17 +313,15 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 
 
 	RefToShipmentStruct shs = SHIPMENT(sli);
-	if (shs.pDestination->ubMapX == 0 ||
+	// The list has places abroad too, and the form lets the player order to them. Nobody there
+	// is waiting for the parcel.
+	const bool isAbroad = shs.pDestination->ubMapX == 0 ||
 		shs.pDestination->ubMapX >= MAP_WORLD_X - 1 ||
 		shs.pDestination->ubMapY == 0 ||
-		shs.pDestination->ubMapY >= MAP_WORLD_Y - 1)
-	{
-		Assert(0);
-		return FALSE;
-	}
+		shs.pDestination->ubMapY >= MAP_WORLD_Y - 1;
 
 	// Enemy-controlled destinations consume the shipment without placing items.
-	if( StrategicMap[ CALCULATE_STRATEGIC_INDEX( shs.pDestination->ubMapX, shs.pDestination->ubMapY ) ].fEnemyControlled )
+	if( isAbroad || StrategicMap[ CALCULATE_STRATEGIC_INDEX( shs.pDestination->ubMapX, shs.pDestination->ubMapY ) ].fEnemyControlled )
 	{
 		shs.ShipmentPackages.clear();
 		shs.pDestination = NULL;
@@ -500,7 +482,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 					// Pablo steals the item
 					if ( !fPablosStoleLastItem && uiChanceOfTheft > 0 && Random( 100 ) < (uiChanceOfTheft + cnt) )
 					{
-						stolenObjects[uiStolenCount] = gTempObject;
+						stolenObjects[uiStolenCount] = tempObject;
 						uiStolenCount++;
 						fPablosStoleSomething = TRUE;
 						fPablosStoleLastItem = TRUE;
@@ -575,6 +557,9 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 		{
 		
 			StopTimeCompression();
+			// The mail names the place. Not from BobbyRDeliveryCallback: a server that goes on
+			// with a saved campaign never started the laptop, which registers it.
+			const INT16 sDestinationID = static_cast<INT16>(shs.pDestination->usID);
 			const CampaignLaptopCommunicationsPolicy communicationsPolicy(
 				GetGameContext().capabilities());
 			if (shs.sSenderID == BOBBYR_SENDER_ID &&
@@ -587,20 +572,20 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 					if (!gEmails.empty())
 					{
 						AddEmailFromXML(XML_BR_SHIPMENTARRIVAL,
-							GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+							GetWorldTotalMin(), -1, sDestinationID,
 							false, -1, -1, record.offset, -1, -1, -1);
 					}
 					else
 					{
 						AddBobbyREmailJA2(record.offset, record.length, BOBBY_R,
-							GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+							GetWorldTotalMin(), -1, sDestinationID,
 							TYPE_EMAIL_BOBBY_R_EMAIL_JA2_EDT);
 					}
 				}
 				else
 				{
 					AddEmail(record.offset, record.length, BOBBY_R,
-						GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+						GetWorldTotalMin(), -1, sDestinationID,
 						TYPE_EMAIL_EMAIL_EDT, XML_BR_SHIPMENTARRIVAL);
 				}
 			}
@@ -609,7 +594,7 @@ BOOLEAN CPostalService::DeliverShipment(UINT16 usShipmentID)
 			{
 				const auto record = communicationsPolicy.johnKulbaShipmentRecord();
 				AddEmail(record.offset, record.length, JOHN_KULBA,
-					GetWorldTotalMin(), -1, gusCurShipmentDestinationID,
+					GetWorldTotalMin(), -1, sDestinationID,
 					TYPE_EMAIL_EMAIL_EDT, XML_JOHNKULBA_SENTGUNS);
 			}
 		}
