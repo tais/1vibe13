@@ -34,6 +34,7 @@
 #include <Ja2/FullEngineCoopClientMapAssignPanel.h>
 #include <Ja2/CoopClientAskBox.h>
 #include <Ja2/CoopClientAssignments.h>
+#include <Ja2/CoopClientBattleMenus.h>
 #include <Ja2/FullEngineCoopClientMapBattlePanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
@@ -70,6 +71,7 @@
 #include "full_engine_coop_installed_shades.h"
 #include "installed_gallery.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -2935,13 +2937,14 @@ void ReplyCursor(std::uint64_t request) noexcept
 	if (held == 0 || !FullEngineCoopClientItemCursorGraphic(held, picture, frame)) picture = frame = 0;
 	std::printf("%s{\"request\":%llu,\"kind\":\"cursor\",\"cursor\":%u,\"mouse\":[%d,%d],"
 		"\"screen\":[%d,%d],\"viewport_bottom\":%d,\"selected\":[%u,%u],\"held_item\":%u,"
-		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u]",
+		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u],\"action_menu\":%s",
 		ReplyPrefix, static_cast<unsigned long long>(request),
 		static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()),
 		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos),
 		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y),
 		static_cast<unsigned>(selected.slot), static_cast<unsigned>(selected.incarnation), unsigned(held),
-		unsigned(picture), unsigned(frame), unsigned(guiExternVo), unsigned(gusExternVoSubIndex));
+		unsigned(picture), unsigned(frame), unsigned(guiExternVo), unsigned(gusExternVoSubIndex),
+		CoopClientActionMenuOpen() ? "true" : "false");
 	// Stock's AP number and chance bar on the cursor (slice 8): what the
 	// policy composed and what sgp reported drawing.
 	FullEngineCoopClientCursorDecorationRecord decoration;
@@ -3465,6 +3468,10 @@ bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::arr
 			std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
 			if (ProjectFullEngineCoopClientPresentationActor(actor.id, body, name)) bodies.push_back(body);
 		}
+	// A closed door is clicked on its picture, wherever that lies.
+	const STRUCTURE* const door = IsWorldPreparedForStaticPresentation() && grid <= static_cast<std::uint64_t>(INT32_MAX) &&
+		!TileIsOutOfBounds(static_cast<INT32>(grid)) ? FindStructure(static_cast<INT32>(grid), STRUCTURE_ANYDOOR) : nullptr;
+	const bool closedDoor = door != nullptr && (door->fFlags & STRUCTURE_OPEN) == 0;
 	if (GetCurrentScreen() == GAME_SCREEN && grid <= static_cast<std::uint64_t>(INT32_MAX))
 		for (std::int32_t y = 0; y < gsVIEWPORT_WINDOW_END_Y; y += 4)
 			for (std::int32_t x = 0; x < SCREEN_WIDTH; x += 4)
@@ -3475,7 +3482,8 @@ bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::arr
 				FullEngineCoopClientPresentationClick click;
 				if (!covered && ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
 					click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-					click.grid == static_cast<std::int32_t>(grid))
+					(closedDoor ? FullEngineCoopClientDoorPictureAt(static_cast<std::int32_t>(grid), x, y) >= 0
+						: click.grid == static_cast<std::int32_t>(grid)))
 				{
 					FullEngineCoopClientPresentationInventoryClick panel;
 					if (offInventoryPanel && ResolveFullEngineCoopClientPresentationInventoryClick(x, y, panel) &&
@@ -3659,7 +3667,7 @@ void ReplyLootUi(std::uint64_t request) noexcept
 }
 
 // The crate, locker or cupboard on this tile as the client draws it: open or
-// not, which picture, and points on it over another ground tile.
+// not, which picture, and points on it over another ground tile (of a door: any off the people).
 void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
 {
 	const STRUCTURE* const box = IsWorldPreparedForStaticPresentation() && !TileIsOutOfBounds(grid) ?
@@ -3668,12 +3676,25 @@ void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
 	std::printf("%s{\"request\":%llu,\"kind\":\"picture\",\"found\":%s,\"open\":%s,\"image\":%d,\"points\":[", ReplyPrefix,
 		static_cast<unsigned long long>(request), node ? "true" : "false",
 		box && (box->fFlags & STRUCTURE_OPEN) != 0 ? "true" : "false", node ? static_cast<int>(node->usIndex) : -1);
+	const bool door = box && (box->fFlags & STRUCTURE_ANYDOOR) != 0;
+	std::vector<FullEngineCoopClientActorScreenBox> bodies;
+	FullEngineCoopClientPresentationView presentation;
+	if (door && GetFullEngineCoopClientRuntime().presentationView(presentation) && presentation.snapshot != nullptr)
+		for (const TacticalActorSnapshot& actor : presentation.snapshot->actors())
+		{
+			FullEngineCoopClientActorScreenBox body;
+			std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
+			if (ProjectFullEngineCoopClientPresentationActor(actor.id, body, name)) bodies.push_back(body);
+		}
+	const auto uncovered = [&](std::int32_t x, std::int32_t y) {
+		return std::none_of(bodies.begin(), bodies.end(), [&](const auto& body) { return body.contains(x, y); }); };
 	unsigned points = 0;
 	FullEngineCoopClientPresentationClick under;
 	for (std::int32_t y = gsVIEWPORT_WINDOW_START_Y; node && y < gsVIEWPORT_WINDOW_END_Y && points < 24; y += 5)
 		for (std::int32_t x = gsVIEWPORT_START_X; x < gsVIEWPORT_END_X && points < 24; x += 5)
-			if (FullEngineCoopClientFurniturePictureAt(grid, x, y) &&
-				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && under.grid != grid &&
+			if ((door ? FullEngineCoopClientDoorPictureAt(grid, x, y) >= 0 && uncovered(x, y) :
+					FullEngineCoopClientFurniturePictureAt(grid, x, y)) &&
+				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && (door || under.grid != grid) &&
 				under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 				std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
 	std::fputs("]}", stdout);

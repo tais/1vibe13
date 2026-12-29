@@ -27,6 +27,7 @@
 #include "Keys.h"
 #include "LaptopSave.h"
 #include "Overhead.h"
+#include "Points.h"
 #include "Queen Command.h"
 #include "Render Fun.h"
 #include "SoldierRepository.h"
@@ -36,6 +37,7 @@
 #include "TacticalActor.h"
 #include "TacticalActorOrientation.h"
 #include "TacticalActorStateFlags.h"
+#include "TacticalActorTurnBudget.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Weapons.h"
@@ -268,8 +270,11 @@ void Squad(std::uint64_t request)
 		Face(merc, ahead);
 		names += (names.empty() ? "" : ",") + Name(merc);
 	}
+	// The new inventory may have no pocket for the big kit; the first aid kit has one with any of them.
+	int kit = SlotOf(*mercs[0], MEDICKIT);
+	if (kit < 0) kit = SlotOf(*mercs[0], FIRSTAIDKIT);
 	Answer(request, "stage", ",\"site\":" + Number(site) + ",\"ahead\":" + Number(ahead) + ",\"mercs\":[" + names + "],\"enemies_moved\":" + Number(moved) +
-		",\"gun_slot\":" + Number(HANDPOS) + ",\"kit_slot\":" + Number(SlotOf(*mercs[0], MEDICKIT)) + ",\"walk\":" +
+		",\"gun_slot\":" + Number(HANDPOS) + ",\"kit_slot\":" + Number(kit) + ",\"walk\":" +
 		Number(Beside(site, laneX * 3, laneY * 3)));
 }
 
@@ -287,6 +292,25 @@ void Enemy(std::uint64_t request)
 	if (!IsJa2TacticalCombatActive()) EnterCombatMode(OUR_TEAM);
 	Answer(request, "stage", ",\"enemy\":" + Name(enemy) + ",\"grid\":" + Number(grid) + ",\"seen\":" +
 		(mercs[0]->awareness().opponentKnowledge()[enemy.identity().id()] == SEEN_CURRENTLY ? "true" : "false"));
+}
+
+// What the first merc's shot at the enemy costs, part by part (why two sides name another price).
+void Shot(std::uint64_t request)
+{
+	const auto mercs = Here(OUR_TEAM), enemies = Here(ENEMY_TEAM);
+	if (mercs.empty() || enemies.empty()) { Refuse(request, "no squad, or no enemy"); return; }
+	auto& merc = *mercs[0];
+	const INT32 grid = enemies[0]->position().gridNo();
+	std::string costs;
+	for (INT16 aim = 0; aim <= 4; ++aim) costs += (aim ? "," : "") + Number(CalcTotalAPsToAttack(&merc, grid, TRUE, aim));
+	Answer(request, "stage", ",\"costs\":[" + costs + "],\"shown_aim\":" + Number(merc.aiPlanning().shownAimTime()) +
+		",\"levels\":" + Number(AllowedAimingLevels(&merc, grid)) + ",\"scope\":" + Number(merc.attackSelection().scopeMode()) +
+		",\"mode\":" + Number(merc.attackSelection().weaponMode()) + ",\"animation\":" + Number(merc.animationPlayback().state()) +
+		",\"direction\":" + Number(merc.position().direction()) + ",\"desired\":" + Number(merc.pathing().desiredDirection()) +
+		",\"ready\":" + Number(GetAPsToReadyWeapon(&merc, 0)) + ",\"turn\":" + Number(GetAPsToLook(&merc)) +
+		",\"grant\":" + Number(TacticalActorTurnBudget::calculateTurnGrant(merc)) + ",\"alternative\":" +
+		Number(gGameExternalOptions.ubAllowAlternativeWeaponHolding) + ",\"traits\":" + (gGameOptions.fNewTraitSystem ? "true" : "false") +
+		",\"new_chance\":" + (UsingNewCTHSystem() ? "true" : "false"));
 }
 
 void Win(std::uint64_t request)
@@ -378,6 +402,7 @@ void Visit(std::uint64_t request, long long column, long long row, long long gar
 	sector.ubNumElites = 0; sector.ubNumTanks = 0; sector.ubNumJeeps = 0; sector.ubNumRobots = 0; sector.ubNumAdmins = 0;
 	sector.ubNumTroops = static_cast<UINT8>((std::max)(0LL, (std::min)(20LL, garrison)));
 	gGameExternalOptions.gfAllowReinforcements = FALSE;
+	gGameExternalOptions.fEnableChanceOfEnemyAmbushes = FALSE;	// chance alone makes the same arrival an ambush or a battle
 	// A sector left behind on the map screen is still loaded in the single-player game: they leave it first.
 	for (auto* const merc : squad)
 		if (merc->roster().inSector()) RemoveSoldierFromTacticalSector(merc, TRUE);
@@ -409,9 +434,10 @@ bool Stage(std::string_view verb, std::uint64_t request, Words words)
 		return true;
 	}
 	if (verb == "S_STOP") { Answer(request, "stage"); gfProgramIsRunning = FALSE; return true; }
-	if (verb != "S_SQUAD" && verb != "S_ENEMY" && verb != "S_WIN" && verb != "S_PILE" && verb != "S_DOOR" && verb != "S_SPEAKER") return false;
+	if (verb != "S_SQUAD" && verb != "S_ENEMY" && verb != "S_WIN" && verb != "S_PILE" && verb != "S_SHOT" && verb != "S_DOOR" && verb != "S_SPEAKER") return false;
 	if (const char* const why = NotNow()) { Refuse(request, why); return true; }
 	if (verb == "S_SQUAD") Squad(request);
+	else if (verb == "S_SHOT") Shot(request);
 	else if (verb == "S_ENEMY") Enemy(request);
 	else if (verb == "S_WIN") Win(request);
 	else if (verb == "S_PILE") Pile(request);

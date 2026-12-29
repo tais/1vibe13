@@ -26,6 +26,7 @@
 #include "Interface Panels.h"
 #include "Isometric Utils.h"
 #include "LaptopSave.h"
+#include "Map Screen Interface Border.h"
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Bottom.h"
 #include "Map Screen Interface Map.h"
@@ -60,6 +61,8 @@ BOOLEAN InitializeTEAMPanelCoords();
 extern UILayout_Map UI_MAP;				// Strategic/mapscreen.cpp
 extern UILayout_CharList UI_CHARLIST;
 extern int UI_CHARINV_REGION_X, UI_CHARINV_REGION_Y;
+extern BOOLEAN fNewMailFlag, fDeleteMailFlag;	// Laptop/email.cpp
+extern BOOLEAN fErrorFlag;				// Laptop/laptop.cpp
 
 namespace InstalledGallery
 {
@@ -138,7 +141,20 @@ bool FindKey(std::string_view name, Key& key)
 	return true;
 }
 
-// Shift, Ctrl and Alt by name; the game reads them from SDL when it takes the event.
+// Shift, Ctrl and Alt go down before the key and up after it: the event carries them, but the map screen asks
+// _KeyDown, which only their own key sets.
+void PushModifiers(SDL_Keymod mod, bool down)
+{
+	struct Held { SDL_Keymod mod; Key key; };
+	static constexpr std::array held{Held{SDL_KMOD_LSHIFT, {SDLK_LSHIFT, SDL_SCANCODE_LSHIFT}},
+		Held{SDL_KMOD_LCTRL, {SDLK_LCTRL, SDL_SCANCODE_LCTRL}}, Held{SDL_KMOD_LALT, {SDLK_LALT, SDL_SCANCODE_LALT}}};
+	if (down) SDL_SetModState(mod);
+	for (Held one : held)
+		if (mod & one.mod) { one.key.mod = down ? mod : SDL_KMOD_NONE; PushKey(one.key, down); }
+	if (!down) SDL_SetModState(SDL_KMOD_NONE);
+}
+
+// Shift, Ctrl and Alt by name.
 SDL_Keymod Modifiers(Words& words, SDL_Keymod mod = SDL_KMOD_NONE)
 {
 	for (auto word = words.next(); !word.empty(); word = words.next())
@@ -243,8 +259,12 @@ void Look(std::uint64_t request)
 	flag("assign_menu", fShowAssignmentMenu != FALSE);
 	flag("contract_menu", fShowContractMenu != FALSE);
 	flag("plotting", GetSelectedDestChar() != -1);
+	flag("map_towns", fShowTownFlag != FALSE);
+	flag("map_teams", fShowTeamFlag != FALSE);
+	flag("map_items", fShowItemsFlag != FALSE);
 	body += std::string(",\"laptop\":\"") + PageName() + "\"";
 	flag("bookmarks", gfShowBookmarks != FALSE);
+	flag("laptop_box", fNewMailFlag || fDeleteMailFlag || fErrorFlag);
 	say("minute", GetWorldTotalMin());
 	body += ",\"mouse\":[" + std::to_string(gusMouseXPos) + "," + std::to_string(gusMouseYPos) + "]";
 	Answer(request, "look", body);
@@ -324,8 +344,8 @@ Rect FindSpot(std::string_view name, long long first, long long second)
 	if (name == "map_hand_done") return Sized(UI_CHARINV_REGION_X + 226, UI_CHARINV_REGION_Y + 19, 20, 20);
 	if (name == "map_contract") return Sized(panelX + 185 + 5, panelY + 50 - 1, 40, 10);
 	if (name == "map_items") return Sized(UI_MAP.Button.Inventory.iX, UI_MAP.Button.Inventory.iY, 30, 20);
-	if (name == "map_laptop") return Sized(UI_BOTTOM.Button.Laptop.iX, UI_BOTTOM.Button.Laptop.iY, 60, 20);
-	if (name == "map_tactical") return Sized(UI_BOTTOM.Button.Tactical.iX, UI_BOTTOM.Button.Tactical.iY, 60, 20);
+	if (name == "map_laptop") return Sized(UI_BOTTOM.Button.Laptop.iX, UI_BOTTOM.Button.Laptop.iY, 30, 30);
+	if (name == "map_tactical") return Sized(UI_BOTTOM.Button.Tactical.iX, UI_BOTTOM.Button.Tactical.iY, 30, 30);
 	if (name == "map_options") return Sized(UI_BOTTOM.Button.Options.iX, UI_BOTTOM.Button.Options.iY, 40, 20);
 	if (first >= 0 && first < 40)
 	{
@@ -399,7 +419,8 @@ void Spot(std::uint64_t request, Words words)
 void Tile(std::uint64_t request, Words words)
 {
 	long long grid = 0;
-	if (!words.number(grid) || TileIsOutOfBounds(static_cast<INT32>(grid)) || !IsJa2TacticalWorldLoaded())
+	// The co-op client draws the server's sector without a world of its own that counts as loaded.
+	if (!words.number(grid) || TileIsOutOfBounds(static_cast<INT32>(grid)) || GetCurrentScreen() != GAME_SCREEN)
 	{ Refuse(request, "no such tile"); return; }
 	const long long up = words.numberOr(0);
 	INT16 middleX = 0, middleY = 0;
@@ -458,9 +479,10 @@ bool View(std::string_view verb, std::uint64_t request, Words words)
 		const auto name = words.next();
 		if (!FindKey(name, key)) { Refuse(request, "no such key"); return true; }
 		key.mod = Modifiers(words, key.mod);
-		Then(0, [key] { SDL_SetModState(key.mod); PushKey(key, true); });
+		Then(0, [key] { PushModifiers(key.mod, true); });
+		Then(40, [key] { PushKey(key, true); });
 		Then(80, [key] { PushKey(key, false); });
-		Then(80, [] { SDL_SetModState(SDL_KMOD_NONE); });
+		Then(80, [key] { PushModifiers(key.mod, false); });
 		Then(40, [request] { Done(request); });
 		return true;
 	}
@@ -478,9 +500,10 @@ bool View(std::string_view verb, std::uint64_t request, Words words)
 			const bool right = words.next() == "RIGHT";
 			const int hold = static_cast<int>((std::min)(5000LL, (std::max)(40LL, words.numberOr(80))));
 			const SDL_Keymod mod = Modifiers(words);
-			Then(150, [=] { SDL_SetModState(mod); PushButton(right, true, px, py); });
+			Then(110, [mod] { PushModifiers(mod, true); });
+			Then(40, [=] { PushButton(right, true, px, py); });
 			Then(hold, [=] { PushButton(right, false, px, py); });
-			Then(80, [] { SDL_SetModState(SDL_KMOD_NONE); });
+			Then(80, [mod] { PushModifiers(mod, false); });
 		}
 		if (verb == "G_WHEEL")
 		{
