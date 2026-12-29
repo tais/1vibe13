@@ -150,6 +150,12 @@ bool CenterFullEngineCoopClientPresentationCameraAtPoint(
 	std::uint64_t worldGeneration, std::int32_t worldX, std::int32_t worldY) noexcept;
 bool RecenterFullEngineCoopClientPresentationCameraOnSelectedActor(
 	std::uint64_t worldGeneration) noexcept;
+// Stock's LocateSoldier and SlideTo: its circles round somebody in the sector, and unless
+// they are in view the camera goes there, at once or gliding.
+bool ShowFullEngineCoopClientPresentationPerson(
+	std::uint64_t worldGeneration, TacticalEntityId person, bool glide) noexcept;
+// This merc was selected, and the camera stays where it is: stock's selecting never moves it.
+void HoldFullEngineCoopClientPresentationCamera(TacticalEntityId next) noexcept;
 // Stock arrow-key scrolling: a few tiles in the screen direction of
 // (deltaRow, deltaColumn), each -1, 0 or 1; the camera stops following the
 // selected merc until Home recentres it.
@@ -184,18 +190,11 @@ bool ResolveFullEngineCoopClientPresentationInventoryClick(
 	std::int32_t screenX, std::int32_t screenY,
 	FullEngineCoopClientPresentationInventoryClick& output) noexcept;
 
-// Paints adapter-owned native TEAM chrome and a passive radar projection after
-// the static world. It reads no legacy roster, regions, clocks, or simulation.
+// Paints stock's panel (CoopClientStockPanels.h) and what floats over the battle
+// after the static world.
 // A false result revokes GAME_SCREEN for the current presentation attempt.
 bool RenderFullEngineCoopClientPassiveInterface() noexcept;
 
-// The turn banner the last synchronized model shows and its fixed geometry,
-// for read-only diagnostics.
-struct FullEngineCoopClientPassiveTurnBanner;
-struct FullEngineCoopClientPassiveTurnBannerGeometry;
-bool CaptureFullEngineCoopClientPresentationTurnBanner(
-	FullEngineCoopClientPassiveTurnBanner& banner,
-	FullEngineCoopClientPassiveTurnBannerGeometry& geometry) noexcept;
 // The server's stock message lines the tactical view showed last (10.6),
 // for read-only diagnostics.
 struct FullEngineCoopClientMessageView;
@@ -206,10 +205,6 @@ bool CaptureFullEngineCoopClientPresentationMessages(FullEngineCoopClientMessage
 struct FullEngineCoopClientHoverLabel;
 struct FullEngineCoopClientActorScreenBox;
 bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
-// The centre of one actor's face in the TEAM panel's current page, for
-// read-only diagnostics; false when it is not shown.
-bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor, std::int32_t& x,
-	std::int32_t& y) noexcept;
 // The actor under the mouse now, for input (11.1): false when the view cannot
 // tell (not ready or resynchronizing); an empty label when there is none.
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;

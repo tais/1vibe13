@@ -639,6 +639,26 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   set_tests_properties(native_coop_inventory_capture PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_coop_inventory_capture_tests)
 
+  # The team's complete records: read from the campaign, built again as stock's objects.
+  add_executable(native_coop_merc_records_tests tests/native_coop_merc_records_tests.cpp)
+  target_compile_definitions(native_coop_merc_records_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_merc_records_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  add_test(NAME native_coop_merc_records COMMAND native_coop_merc_records_tests)
+  set_tests_properties(native_coop_merc_records PROPERTIES TIMEOUT 30)
+  add_dependencies(ja2_headless_tests native_coop_merc_records_tests)
+
+  # Stock's own team and merc panel on the client, drawn over pictures made by the test.
+  add_executable(native_coop_stock_panels_tests tests/native_coop_stock_panels_tests.cpp)
+  target_compile_definitions(native_coop_stock_panels_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_stock_panels_tests PRIVATE ${campaign_aim_hire_native_libraries})
+  foreach(coop_panel_screen 640 1024 1280)
+    add_test(NAME native_coop_stock_panels_${coop_panel_screen}
+      COMMAND native_coop_stock_panels_tests ${coop_panel_screen})
+    set_tests_properties(native_coop_stock_panels_${coop_panel_screen} PROPERTIES
+      ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy" TIMEOUT 180)
+  endforeach()
+  add_dependencies(ja2_headless_tests native_coop_stock_panels_tests)
+
   add_executable(native_campaign_aim_arrival_tests tests/native_campaign_aim_arrival_tests.cpp)
   target_compile_definitions(native_campaign_aim_arrival_tests PRIVATE ${debugFlags})
   target_link_libraries(native_campaign_aim_arrival_tests PRIVATE ${campaign_aim_hire_native_libraries})
@@ -753,6 +773,30 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_campaign_features COMMAND native_campaign_features_tests)
   set_tests_properties(native_campaign_features PROPERTIES TIMEOUT 30)
   add_dependencies(ja2_headless_tests native_campaign_features_tests)
+
+  # The co-op campaign stream: stock's own records out, and in again.
+  add_executable(native_campaign_sections_tests tests/native_campaign_sections_tests.cpp)
+  target_compile_definitions(native_campaign_sections_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_campaign_sections_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_campaign_sections COMMAND native_campaign_sections_tests)
+  set_tests_properties(native_campaign_sections PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_campaign_sections_tests)
+
+  # Stock's laptop on a co-op client: orders on the server, nothing on the client's copy.
+  add_executable(native_coop_laptop_orders_tests tests/native_coop_laptop_orders_tests.cpp)
+  target_compile_definitions(native_coop_laptop_orders_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_laptop_orders_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_laptop_orders COMMAND native_coop_laptop_orders_tests)
+  set_tests_properties(native_coop_laptop_orders PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_coop_laptop_orders_tests)
+
+  # Bobby Ray in a co-op campaign: one shelf for two players, the post and the airport.
+  add_executable(native_coop_bobby_ray_tests tests/native_coop_bobby_ray_tests.cpp)
+  target_compile_definitions(native_coop_bobby_ray_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_bobby_ray_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_bobby_ray COMMAND native_coop_bobby_ray_tests)
+  set_tests_properties(native_coop_bobby_ray PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_coop_bobby_ray_tests)
 
   # Compose checked actor/event creation with exact native payment and history.
   add_executable(native_coop_aim_hire_transaction_tests tests/native_coop_aim_hire_transaction_tests.cpp)

@@ -182,6 +182,28 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_campaign_sections_tests coop_campaign_sections_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSections.cpp)
+target_include_directories(coop_campaign_sections_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_sections_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_sections COMMAND coop_campaign_sections_tests)
+
+add_executable(coop_laptop_orders_tests coop_laptop_orders_tests.cpp)
+target_include_directories(coop_laptop_orders_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_laptop_orders_tests PRIVATE cxx_std_17)
+add_test(NAME coop_laptop_orders COMMAND coop_laptop_orders_tests)
+
+add_executable(coop_merc_records_tests coop_merc_records_tests.cpp)
+target_include_directories(coop_merc_records_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_merc_records_tests PRIVATE cxx_std_17)
+add_test(NAME coop_merc_records COMMAND coop_merc_records_tests)
+
 # The kept games of a co-op campaign, the vote about loading one, the players'
 # names and the chat, with real files in a temporary folder.
 add_executable(coop_saves_tests
@@ -619,6 +641,27 @@ target_compile_features(full_engine_coop_client_controller_tests PRIVATE
 add_test(NAME full_engine_coop_client_controller
   COMMAND full_engine_coop_client_controller_tests)
 
+# Stock's panels on the co-op client: who stands in them, what the bar at the top says and
+# what their buttons ask for, without stock's code or a session.
+add_executable(coop_panel_plan_tests
+  coop_panel_plan_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopClientPanelOrders.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientController.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopTacticalIntent.cpp)
+target_include_directories(coop_panel_plan_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/Tactical
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_link_libraries(coop_panel_plan_tests PRIVATE
+  JA2::RuntimeAdapter)
+target_compile_features(coop_panel_plan_tests PRIVATE cxx_std_17)
+add_test(NAME coop_panel_plan COMMAND coop_panel_plan_tests)
+
 # The normal GAME_SCREEN is reusable by the passive client only through an
 # explicit phase policy: ordinary/legacy multiplayer keeps local simulation,
 # while full-engine co-op may render the tactical UI without becoming a second
@@ -660,16 +703,15 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_input
   COMMAND full_engine_coop_client_presentation_input_tests)
 
-# Roster, passive radar, and world geometry compose through one pure resolver;
-# exact TEAM slots win first and radar navigation cannot become a move click.
+# The radar and the world compose through one pure resolver; a click on the
+# radar cannot become a move.
 add_executable(full_engine_coop_client_presentation_click_resolver_tests
   full_engine_coop_client_presentation_click_resolver_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationClickResolver.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationInput.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationLoot.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopInventoryProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_click_resolver_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -815,17 +857,14 @@ target_compile_features(
 add_test(NAME full_engine_coop_client_presentation_actor_directory
   COMMAND full_engine_coop_client_presentation_actor_directory_tests)
 
-# The passive GAME_SCREEN chrome owns its native resources and consumes a
-# bounded copy of one committed snapshot.  A narrow fake render seam pins exact
-# paths, ordering, failure and stale-pin removal without loading installed JA2
-# artwork or touching tactical globals.
+# What floats over the battle consumes a bounded copy of one committed
+# snapshot. A narrow fake render seam pins failure and stale-pin removal
+# without loading installed JA2 artwork or touching tactical globals.
 add_executable(full_engine_coop_client_presentation_passive_ui_tests
   full_engine_coop_client_presentation_passive_ui_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationControlFeedback.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPortraits.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUi.cpp)
 target_include_directories(
   full_engine_coop_client_presentation_passive_ui_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -845,23 +884,6 @@ target_include_directories(full_engine_coop_client_presentation_portraits_tests 
 target_compile_features(full_engine_coop_client_presentation_portraits_tests PRIVATE cxx_std_17)
 add_test(NAME full_engine_coop_client_presentation_portraits
   COMMAND full_engine_coop_client_presentation_portraits_tests)
-
-# Native roster strings are decoded, formatted, and assigned stock TEAM-panel
-# alignment/clip rectangles without loading fonts or touching render globals.
-add_executable(
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterTextPlan.cpp
-  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientPresentationPassiveUiRosterRaster.cpp)
-target_include_directories(
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests PRIVATE
-  ${CMAKE_SOURCE_DIR}
-  ${CMAKE_SOURCE_DIR}/sgp)
-target_compile_features(
-  full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests PRIVATE
-  cxx_std_17)
-add_test(NAME full_engine_coop_client_presentation_passive_ui_roster_text_plan
-  COMMAND full_engine_coop_client_presentation_passive_ui_roster_text_plan_tests)
 
 # The passive client applies the closed tactical delta vocabulary into a
 # transactional shadow snapshot. Previous-value mismatches and generation
@@ -2560,6 +2582,11 @@ if(Python3_Interpreter_FOUND)
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_map_time.py)
   add_test(
+    NAME full_engine_coop_installed_laptop_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_laptop.py)
+  add_test(
     NAME full_engine_coop_installed_map_messages_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
@@ -2634,6 +2661,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_turn_banner.py)
+  add_test(
+    NAME full_engine_coop_installed_stock_panels_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_stock_panels.py)
   add_test(
     NAME full_engine_coop_installed_camera_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

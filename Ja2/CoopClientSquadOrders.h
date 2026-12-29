@@ -39,6 +39,7 @@ struct CoopClientSquadHands
 	void (*toggleRunning)() = nullptr;
 	void (*putCursorAway)() = nullptr; // the look and the talk cursor
 	void (*tell)(const wchar_t* text) = nullptr;
+	void (*turnGivenAway)() = nullptr;
 };
 // Stock's words. The screen has them; this file must not add another user of the table.
 struct CoopClientSquadWords
@@ -75,6 +76,8 @@ void RenderCoopClientSquadOrders() noexcept;
 
 // Stock's "Game Paused" stands for both players; any key or click of either goes on.
 bool CoopClientGamePaused() noexcept;
+// As with the Pause key: a click on stock's clock.
+void AskCoopClientPause() noexcept;
 void HandleCoopClientPausedInput() noexcept;
 // Its box alone, over the map of a loaded sector.
 void RenderCoopClientPauseBox() noexcept;

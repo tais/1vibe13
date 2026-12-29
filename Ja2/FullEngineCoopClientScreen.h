@@ -34,6 +34,9 @@ struct FullEngineCoopClientCampaignHireControls
 	bool open = false, armed = false, enabled = false, canHire = false;
 };
 bool CaptureFullEngineCoopClientCampaignHireControls(FullEngineCoopClientCampaignHireControls& output) noexcept;
+// The Laptop button opens stock's laptop. The installed probes that hire through the old text
+// panel ask for it; it goes with them.
+void UseFullEngineCoopClientHiringPanel(bool text) noexcept;
 
 struct FullEngineCoopClientPresentationInventoryControls;
 
@@ -159,6 +162,10 @@ void RenderFullEngineCoopClientCampaignStatus() noexcept;
 // Everything that asks for an answer (stock's message boxes, the money box),
 // last in the frame: over the merc's panel, which is painted every frame.
 void RenderFullEngineCoopClientBoxes() noexcept;
+
+// What stock's panels show now (CoopClientStockPanels.h). False: no world to show.
+struct CoopClientStockPanelsView;
+bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcept;
 
 // Authority identity currently selected by the isolated co-op controller.
 // Presentation adapters may use it for camera/panel focus only.

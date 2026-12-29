@@ -225,6 +225,9 @@ UINT16		gusFirstItemIndex=0;
 UINT8			gubNumItemsOnScreen;
 UINT16		gubNumPages;
 
+// The stock RecountBobbyRayShelf counted last, in one number; 0 = the page counted since.
+UINT32		guiRecountedStock=0;
+
 
 BOOLEAN		gfBigImageMouseRegionCreated;
 UINT16 gusItemNumberForItemsOnScreen[
@@ -2517,6 +2520,7 @@ void CalculateFirstAndLastIndexs()
 //Loops through Bobby Rays Inventory to find the first and last index 
 void SetFirstLastPagesForNew( UINT32 uiClassMask, INT32 iFilter, INT32 iSubFilter )
 {
+	guiRecountedStock = 0;
 	UINT16	i;
 	INT16	sFirst = -1;
 	INT16	sLast = -1;
@@ -2623,6 +2627,7 @@ void SetFirstLastPagesForNew( UINT32 uiClassMask, INT32 iFilter, INT32 iSubFilte
 //Loops through Bobby Rays Used Inventory to find the first and last index 
 void SetFirstLastPagesForUsed(INT32 iFilter)
 {
+	guiRecountedStock = 0;
 	UINT16  i;
 	INT16	sFirst = -1;
 	INT16	sLast = -1;
@@ -2718,6 +2723,58 @@ void SetFirstLastPagesForUsed(INT32 iFilter)
 	gusLastItemIndex = (UINT16)sLast;
 	gubNumPages = static_cast<UINT16>(
 		BobbyRayCatalogueModel::PageCount(ubNumItems));
+}
+
+
+void RecountBobbyRayShelf()
+{
+	// While the next page still loads, this one is not on the screen.
+	if (guiCurrentLaptopMode != guiPreviousLaptopMode)
+		return;
+
+	const bool used = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_USED;
+	const STORE_INVENTORY* const shelf = used
+		? LaptopSaveInfo.BobbyRayUsedInventory : LaptopSaveInfo.BobbyRayInventory;
+	const std::size_t length = BobbyRayCommerceModel::BoundedLength(
+		LaptopSaveInfo.usInventoryListLength[used ? BOBBY_RAY_USED : BOBBY_RAY_NEW], MAXITEMS);
+	// The pointer may be on an item and show its long help text: only another stock takes it away.
+	UINT32 stock = 2166136261u;
+	for (std::size_t i = 0; i < length; ++i)
+		stock = ((stock ^ shelf[i].usItemIndex) * 16777619u ^ shelf[i].ubQtyOnHand) * 16777619u;
+	if (stock == guiRecountedStock)
+		return;
+
+	const UINT16 page = gubCurPage;
+	const bool wasEmpty = gusFirstItemIndex == BOBBYR_NO_ITEMS;
+	const BOOLEAN told = gbMessageDisplayed;
+	switch (guiCurrentLaptopMode)
+	{
+		case LAPTOP_MODE_BOBBY_R_GUNS:
+			SetFirstLastPagesForNew(IC_BOBBY_GUN, guiCurrentGunFilterMode);
+			break;
+		case LAPTOP_MODE_BOBBY_R_AMMO:
+			SetFirstLastPagesForNew(IC_AMMO, guiCurrentAmmoFilterMode);
+			break;
+		case LAPTOP_MODE_BOBBY_R_ARMOR:
+			SetFirstLastPagesForNew(IC_ARMOUR, guiCurrentArmourFilterMode);
+			break;
+		case LAPTOP_MODE_BOBBY_R_MISC:
+			SetFirstLastPagesForNew(IC_BOBBY_MISC, guiCurrentMiscFilterMode, guiCurrentMiscSubFilterMode);
+			break;
+		case LAPTOP_MODE_BOBBY_R_USED:
+			SetFirstLastPagesForUsed(guiCurrentUsedFilterMode);
+			break;
+		default:
+			return;
+	}
+	gubCurPage = static_cast<UINT16>(BobbyRayCatalogueModel::NormalizePage(page, gubNumPages));
+	// Stock says once that a shelf is empty.
+	if (wasEmpty && gusFirstItemIndex == BOBBYR_NO_ITEMS)
+		gbMessageDisplayed = told;
+	guiRecountedStock = stock;
+	DeleteMouseRegionForBigImage();
+	fReDrawScreenFlag = TRUE;
+	fPausedReDrawScreenFlag = TRUE;
 }
 
 
@@ -2842,6 +2899,14 @@ void PurchaseBobbyRayItem(UINT16	usItemNumber, BOOLEAN fAllItems )
 			usItemNumber,
 			LaptopSaveInfo.usInventoryListLength[inventoryKind], MAXITEMS))
 	{
+		return;
+	}
+	// In a co-op campaign the last one may be sold while the page still shows it.
+	const STORE_INVENTORY* const shelf = inventoryKind == BOBBY_RAY_USED
+		? LaptopSaveInfo.BobbyRayUsedInventory : LaptopSaveInfo.BobbyRayInventory;
+	if (!shelf[usItemNumber].ubQtyOnHand)
+	{
+		DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyRText[ BOBBYR_MORE_NO_MORE_IN_STOCK ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL);
 		return;
 	}
 

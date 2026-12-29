@@ -3237,6 +3237,8 @@ UINT32 CalculateCarriedWeight( TacticalActor * pSoldier, BOOLEAN fConsiderDraggi
 	}
 
 	ubStrengthForCarrying = (ubStrengthForCarrying * (100 + diseaseeffect + TacticalActorModifiers::backgroundValue(*pSoldier, BG_PERC_CARRYSTRENGTH )) / 100);
+	// A vehicle, or a merc an illness left without strength: this divides below.
+	if ( ubStrengthForCarrying == 0 ) ubStrengthForCarrying = 1;
 
 	// for now, assume soldiers can carry 1/2 their strength in KGs without penalty.
 	// instead of multiplying by 100 for percent, and then dividing by 10 to account
