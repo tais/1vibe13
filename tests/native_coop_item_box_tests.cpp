@@ -121,7 +121,15 @@ void MakeMoreItems()
 	Weapon[SW38].ubCalibre = Magazine[0].ubCalibre = 1;
 	Magazine[0].ubMagSize = 6;
 	Weapon[MORTAR].ubMagSize = 1;
-	Item[SPECTRA_HELMET].ubClassIndex = 1;
+	// Without these a shot costs less than nothing, and stock's box takes that for a weapon
+	// that was just thrown and shuts itself.
+	for (FLOAT& pace : gItemSettings.fShotsPer4TurnsModifierGun) pace = 1.0f;
+	gItemSettings.fShotsPer4TurnsModifierLauncher = gItemSettings.fShotsPer4TurnsModifierBlade =
+		gItemSettings.fShotsPer4TurnsModifierPunch = gItemSettings.fShotsPer4TurnsModifierTentacle =
+		gItemSettings.fShotsPer4TurnsModifierThrowKnife = 1.0f;
+	// The best of each kind of armour is what stock's tooltip compares with.
+	for (const UINT16 best : {SPECTRA_HELMET, SPECTRA_HELMET_18, SPECTRA_VEST_18, SPECTRA_LEGGINGS_18, CERAMIC_PLATES})
+		Item[best].ubClassIndex = 1;
 	Armour[1].ubArmourClass = ARMOURCLASS_HELMET;
 	Armour[1].ubProtection = 20;
 
@@ -139,7 +147,8 @@ void MakeMoreItems()
 	Item[LASERSCOPE].nasAttachmentClass = 4;
 	Item[DETONATOR].nasAttachmentClass = 8;
 	Item[SW38].nasLayoutClass = Item[TNT].nasLayoutClass = 1;
-	for (UINT16 slot = 1; slot <= 3; ++slot)
+	// The fourth takes nothing here; every item without places of its own has it, too.
+	for (UINT16 slot = 1; slot <= 4; ++slot)
 	{
 		AttachmentSlots[slot].uiSlotIndex = slot;
 		AttachmentSlots[slot].nasAttachmentClass = UINT64{1} << slot;
