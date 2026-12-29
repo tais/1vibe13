@@ -9365,7 +9365,7 @@ require_ordered_fragments(coop_map_battle_screen_source
   "if (event.usEvent == KEY_DOWN || event.usEvent == LEFT_BUTTON_UP)"
   "HandleMapTime(runtime, FullEngineCoopClientMapTime::Control::Pause, *campaign, localLeader);"
   "RenderMapNotice(haveCampaign ? &campaign : nullptr);"
-  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() &&"
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapBoxBeforePause() &&"
   "if (HandleMapNoticeInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
   "if (HandleMapPausedInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
@@ -9399,7 +9399,7 @@ require_ordered_fragments(coop_time_lead_screen_source
   "message.no = MapTimeLead.question() ? pMessageStrings[MSG_NO] : nullptr;"
   "MapTimeLead.synchronize(MapShown ? campaign : nullptr, localLeader, MapTimeLeadUsable(runtime));"
   "RenderMapTimeLead();"
-  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() &&")
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapBoxBeforePause() &&")
 require_ordered_fragments(coop_time_lead_screen_source
   "The co-op Screen's boxes on the time controls must take every key and click and send only the answer (S5d)"
   "bool HandleMapTimeLeadInput(FullEngineCoopClientRuntime& runtime, const InputAtom& event,"
@@ -10754,8 +10754,20 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "if (!TacticalBoxDrawn) RenderFullEngineCoopClientMapAssignMessage(nullptr);"
   "if (TacticalBoxShown() || CampaignBoxDrawn) return input;"
   "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
-  "RenderCampaignBox(true);"
-  "RenderTacticalBox();")
+  "RenderCoopClientSeatMenu("
+  "RenderCoopClientItemBoxQuestion(true);"
+  "RenderTacticalBox();"
+  "RenderMapBoxes(TacticalBoxShown() ? CoopClientBoxPlace::None : CoopClientBoxPlace::Tactical);"
+  "RenderCampaignBox(true);")
+require_ordered_fragments(coop_auto_bandage_screen_source
+  "What takes the clicks first on the map must be drawn over the rest: nobody answers what they cannot see"
+  "if (!MapTeamShown || !MapTeamKnown || !MapUncovered() || MapPlot.plotting() || CoopClientHelicopterPlotting() ||"
+  "return MapReinforcementShown || MapCoordinationShown || MapNoticeShown || MapTimeLead.shown() || MapTravelRefusal.shown() ||"
+  "RenderCoopClientMapInventoryQuestion();"
+  "RenderMapReinforcement(haveCampaign ? &campaign : nullptr);"
+  "RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapBoxBeforePause() &&"
+  "if (MapView.open()) RenderTacticalBox();"
+  "RenderMapBoxes(!MapShown || (MapView.open() && TacticalBoxShown()) ? CoopClientBoxPlace::None")
 foreach(coop_tactical_box_forbidden IN ITEMS
     "Return to map? Enter: confirm"
     "Give this merc to your teammate? Enter: confirm"
@@ -11859,7 +11871,7 @@ require_ordered_fragments(coop_map_boxes_screen_code
   "if (CoopClientMapBattleGrowing()) return kind != KEY_UP;"
   "if (choice.dismiss && CoopClientMapState()) return AskCoopClientDismissal(choice.merc);"
   "RenderFullEngineCoopClientMapPaused("
-  "RenderMapBoxes(!MapShown ? CoopClientBoxPlace::None"
+  "RenderMapBoxes(!MapShown || (MapView.open() && TacticalBoxShown()) ? CoopClientBoxPlace::None"
   "FollowCoopClientMapBoxes();"
   "if (HandleCoopClientMapBoxInput(event)) continue;"
   "if (HandleMapReinforcementInput(")
@@ -17141,6 +17153,7 @@ require_ordered_fragments(dedicated_live_client_modal_epoch_query_slice
   "The co-op client's modes must belong to one world: the aim, the door menu and the merc's panel"
   "worldEpoch != 0"
   "!targetingAttack_ || attackWorldEpoch_ == worldEpoch"
+  "!(throwTargeting_ || aidTargeting_ || useTargeting_) || actionWorldEpoch_ == worldEpoch"
   "!selectingDoor_ || doorWorldEpoch_ == worldEpoch"
   "!inventoryOpen_ || inventoryWorldEpoch_ == worldEpoch")
 extract_brace_bounded_slice(dedicated_live_client_controller_code
@@ -17151,6 +17164,8 @@ require_ordered_fragments(dedicated_live_client_modal_epoch_cancel_slice
   "Every mode of another world must end: the aim, the door menu and the merc's panel"
   "targetingAttack_ && attackWorldEpoch_ != worldEpoch"
   "cancelAttackTargeting()"
+  "(throwTargeting_ || aidTargeting_ || useTargeting_) && actionWorldEpoch_ != worldEpoch"
+  "cancelActionCursor()"
   "selectingDoor_ && doorWorldEpoch_ != worldEpoch"
   "cancelDoorSelection()"
   "inventoryOpen_ && inventoryWorldEpoch_ != worldEpoch"

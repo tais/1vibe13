@@ -258,5 +258,3 @@ void DrawCoopClientMapPlace(const CoopClientMapPlace& place) noexcept
 		static_cast<INT16>(UI_BOTTOM.Text.LoadedSector.width), static_cast<INT16>(UI_BOTTOM.Text.LoadedSector.height), COMPFONT, &left, &top, name);
 	mprintf(left, top, L"%s", name);
 }
-
-const wchar_t* CoopClientMapPlaceName() noexcept { return Name.c_str(); }

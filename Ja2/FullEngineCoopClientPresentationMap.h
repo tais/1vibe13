@@ -16,16 +16,9 @@
 enum class FullEngineCoopClientPresentationMapResult : std::uint8_t
 {
 	Success,
-	InvalidSnapshot,
 	TruncatedHeader,
-	InvalidHeader,
-	DimensionMismatch,
-	AssetOpenFailure,
-	AssetReadFailure
+	InvalidHeader
 };
-
-const char* FullEngineCoopClientPresentationMapResultName(
-	FullEngineCoopClientPresentationMapResult result) noexcept;
 
 struct FullEngineCoopClientPresentationMapHeader
 {
@@ -45,8 +38,8 @@ inline constexpr std::uint16_t FullEngineCoopClientLegacyMapRows = 160;
 
 // Parses only the stable prefix consumed by LoadWorld. Failure is
 // transactional and leaves output untouched. JA2 map files use the engine's
-// native 32-bit float/int representation; compile-time checks in the
-// production wrapper pin those established widths.
+// native 32-bit float/int representation; compile-time checks beside the
+// asset reader (FullEngineCoopClientPresentationMapPlanAsset.cpp) pin those widths.
 inline FullEngineCoopClientPresentationMapResult
 InspectFullEngineCoopClientPresentationMapHeader(
 	const std::uint8_t* bytes, std::size_t size,
@@ -92,40 +85,5 @@ InspectFullEngineCoopClientPresentationMapHeader(
 	output = candidate;
 	return Result::Success;
 }
-
-// Binds a parsed local asset header to one authority snapshot. Loaded sectors
-// must carry a canonical basename key; coordinates alone are never accepted as
-// asset identity. Failure leaves output untouched.
-inline FullEngineCoopClientPresentationMapResult
-VerifyFullEngineCoopClientPresentationMapHeader(
-	const TacticalSectorSnapshot& sector,
-	const TacticalWorldDimensions& expectedDimensions,
-	const std::uint8_t* bytes, std::size_t size,
-	FullEngineCoopClientPresentationMapHeader& output) noexcept
-{
-	using Result = FullEngineCoopClientPresentationMapResult;
-	if (!sector.loaded || !IsValidTacticalSectorSnapshot(sector) ||
-		!expectedDimensions.valid())
-		return Result::InvalidSnapshot;
-
-	FullEngineCoopClientPresentationMapHeader candidate;
-	const Result inspected = InspectFullEngineCoopClientPresentationMapHeader(
-		bytes, size, candidate);
-	if (inspected != Result::Success) return inspected;
-	if (candidate.dimensions.columns != expectedDimensions.columns ||
-		candidate.dimensions.rows != expectedDimensions.rows)
-		return Result::DimensionMismatch;
-	output = candidate;
-	return Result::Success;
-}
-
-// Production VFS adapter. This reads at most the fixed header prefix and closes
-// the file before returning. The caller may grant the map-identity readiness
-// attestation only on Success.
-FullEngineCoopClientPresentationMapResult
-PreflightFullEngineCoopClientPresentationMapAsset(
-	const TacticalSectorSnapshot& sector,
-	const TacticalWorldDimensions& expectedDimensions,
-	FullEngineCoopClientPresentationMapHeader& output) noexcept;
 
 #endif

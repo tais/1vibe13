@@ -142,11 +142,6 @@ void DrawDone(std::int32_t x, std::int32_t y, const wchar_t* word, bool enabled,
 }
 }
 
-bool FullEngineCoopClientTalkPanel::picturesReady() noexcept
-{
-	return PicturesLoaded();
-}
-
 bool FullEngineCoopClientTalkPanel::anchorAt(std::int32_t grid, TalkPanelPoint& anchor) noexcept
 {
 	if (grid < 0 || grid >= WORLD_MAX) return false;

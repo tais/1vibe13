@@ -24,11 +24,4 @@ struct CoopClientMapMoneyView
 };
 void RenderCoopClientMapMoney(const CoopClientMapMoneyView& view) noexcept;
 
-// What the last frame drew, for the probes.
-struct CoopClientMapMoneyDrawn
-{
-	std::wstring income, expenses;
-};
-const CoopClientMapMoneyDrawn& GetCoopClientMapMoneyDrawn() noexcept;
-
 #endif

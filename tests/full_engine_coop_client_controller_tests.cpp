@@ -608,7 +608,7 @@ void TestAuthoritativeInterruptGatesActionsAndPassesSelectedMerc()
 		controller.actionsEnabled(active) && controller.stop(active),
 		"an interrupt selects the merc who may act, and the camera goes there");
 	controller.interruptFocusDone();
-	CHECK(controller.selectNext(active) &&
+	CHECK(controller.selectActor(active, TacticalEntityId{1, 1}) &&
 		controller.selectedActor() == (TacticalEntityId{1, 1}), "the player looks at another merc");
 	controller.synchronize(active);
 	controller.synchronize(active);

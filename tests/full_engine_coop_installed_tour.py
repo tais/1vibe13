@@ -146,10 +146,8 @@ class TourLeg(Leg):
 
 def reinforce(leg, wanted):
     """The second player hires the mercs on the laptop; the clock runs until they have landed and joined the squad."""
-    from full_engine_coop_installed_after_defeat import close_laptop, hire_squad, landed  # both import the leg's module
-    steps = leg.evidence.setdefault("laptop", [])
-    receipts = leg.evidence["hires"] = hire_squad(leg, 1, wanted, steps)
-    close_laptop(leg, 1, steps)
+    from full_engine_coop_installed_after_defeat import hire_squad, landed  # both import the leg's module
+    receipts = leg.evidence["hires"] = hire_squad(leg, 1, wanted)
     actors, deadline, last_time = [receipt["actor"] for receipt in receipts], time.monotonic() + leg.timeout * 3, 0
     while time.monotonic() < deadline:
         snapshot = wait_snapshot(leg.probes, leg.guard, leg.timeout, lambda s: s["campaign"][0]["phase"] == STRATEGIC, leg.evidence)

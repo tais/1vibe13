@@ -48,7 +48,5 @@ struct CoopClientMapPlace
 	}
 };
 void DrawCoopClientMapPlace(const CoopClientMapPlace& place) noexcept;
-// The name as last drawn, for the probes and tests.
-const wchar_t* CoopClientMapPlaceName() noexcept;
 
 #endif

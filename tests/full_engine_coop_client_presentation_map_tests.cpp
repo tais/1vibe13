@@ -275,33 +275,27 @@ void TestMalformedHeadersFailTransactionally()
 
 void TestAuthorityBindingRequiresExactIdentityAndDimensions()
 {
-	const auto bytes = MapHeader(8.0f, 31, 180, 220);
+	using Result = FullEngineCoopClientPresentationMapPlanResult;
+	const FullEngineCoopClientPresentationMapItemClassifier classifier{
+		&SyntheticItemKind, nullptr};
+	FullEngineCoopClientPresentationMapPlan plan;
+	const auto parsed = [&](const TacticalSectorSnapshot& sector,
+		const TacticalWorldDimensions& dimensions) {
+		return ParseFullEngineCoopClientPresentationMap(sector, dimensions,
+			ModernMapWithEverySection(), classifier, plan);
+	};
 	const TacticalSectorSnapshot sector = LoadedSector("A9_a.dat");
-	FullEngineCoopClientPresentationMapHeader output;
-	CHECK(VerifyFullEngineCoopClientPresentationMapHeader(
-		sector, TacticalWorldDimensions{220, 180},
-		bytes.data(), bytes.size(), output) ==
-		FullEngineCoopClientPresentationMapResult::Success,
+	CHECK(parsed(sector, TacticalWorldDimensions{1, 1}) == Result::Success,
 		"exact authority map key and dimensions bind the admitted asset");
-	CHECK(VerifyFullEngineCoopClientPresentationMapHeader(
-		sector, TacticalWorldDimensions{219, 180},
-		bytes.data(), bytes.size(), output) ==
-		FullEngineCoopClientPresentationMapResult::DimensionMismatch,
+	CHECK(parsed(sector, TacticalWorldDimensions{2, 1}) == Result::DimensionMismatch,
 		"same named map with different dimensions fails closed");
-
-	TacticalSectorSnapshot missingKey{9, 10, 0, true};
-	CHECK(VerifyFullEngineCoopClientPresentationMapHeader(
-		missingKey, TacticalWorldDimensions{220, 180},
-		bytes.data(), bytes.size(), output) ==
-		FullEngineCoopClientPresentationMapResult::InvalidSnapshot,
+	const TacticalSectorSnapshot missingKey{9, 10, 0, true};
+	CHECK(parsed(missingKey, TacticalWorldDimensions{1, 1}) == Result::InvalidSnapshot,
 		"loaded sector coordinates cannot replace exact map identity");
 	TacticalSectorSnapshot unloaded = sector;
 	unloaded.loaded = false;
 	unloaded.mapAssetKey = {};
-	CHECK(VerifyFullEngineCoopClientPresentationMapHeader(
-		unloaded, TacticalWorldDimensions{220, 180},
-		bytes.data(), bytes.size(), output) ==
-		FullEngineCoopClientPresentationMapResult::InvalidSnapshot,
+	CHECK(parsed(unloaded, TacticalWorldDimensions{1, 1}) == Result::InvalidSnapshot,
 		"unloaded snapshots cannot authorize a presentation map");
 }
 

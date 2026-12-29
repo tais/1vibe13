@@ -15749,7 +15749,7 @@ income and expenses (`CoopClientMapDetails.cpp`).
 | F1 to F6; the six buttons over the list | Yes, again for the other way round. Alt+F1 sorts by number |
 | 1 to 0, Shift+1 to 0 | Yes: the squads 1 to 20, one's own mercs of them |
 | Alt+A; C; a click on assignment, sleep, contract | Yes, for several mercs too. C is for the merc in the panel alone |
-| A, I, M, T, W, Z; the six filter buttons | Yes. Over a loaded sector M goes back to it, and the Mines button is for the mines |
+| A, I, M, T, W, Z; the six filter buttons | Yes, over a loaded sector too: M is the mines there as well, Esc goes back |
 | V; O; H; Y | Yes: the campaign's settings, options, help, chat |
 | Ctrl+S, Ctrl+L, Alt+S, Alt+L; Alt+X | Yes. Loading asks everybody first |
 | E, R, A, Page Up, Page Down, Esc over the pre-battle panel | Yes |
@@ -16085,3 +16085,29 @@ The installed test client no longer uses the removed modes either: it aims with 
 and takes an item onto the cursor and puts it back where it used to "inspect" one. It hires with `AIM_HIRE`, the order the
 laptop's page sends, where it used to press the text panel's keys (`AIM_INPUT`, `AIM_CAPTURE`, `LAPTOP_STOCK` are gone). Its
 scripts have not run since.
+
+### What did not fit together any more
+
+The branches that brought stock's screens each added their boxes and keys. Read side by side, these places did not fit:
+
+- **What is drawn on top takes the clicks first.** On the map "Game Paused" covered a reinforcement question, a squad's notice,
+  the box before the first landing and the move box's messages, which had the input; it now waits until they are answered
+  (`MapBoxBeforePause`). In a sector a question to everybody (surrender, a meanwhile, somebody's question) was drawn under this
+  player's own boxes, though it alone took the clicks; it is drawn last now. The menu for a vehicle's seats lay over the
+  questions that are answered before it. A shared notice over the map of a loaded sector waits for the player's own question,
+  as it does in the sector itself.
+- **Two menus at once.** `C` opened the contract menu under an open assignment menu, and Alt+A the other way round: each closes
+  the other now. The contract menu of a merc whose contract has ended opened by itself over an inventory's question or a sector's
+  information, and took the clicks for them; it waits until the map is free.
+- **M had two meanings on the map:** the mines, and over a loaded sector the way back to it. It is the mines on both now, as in
+  stock. Esc and the Tactical button go back.
+
+The shared book's chapters and orders are each registered once on the server, each order's answer is read on the client, and every
+page the server writes has a reader. `CoopBookChapter::Messages` had neither and is gone. Gone too, because nothing called them:
+the check of a map file's head before the presentation world read the whole file (`FullEngineCoopClientPresentationMap.cpp`;
+its test now asks the reader itself), the typing sound of the removed number entry, and a handful of small functions nobody
+asked.
+
+Still to do in the installed checks: `_inventory` (its clicks), `_drop_input` and `_transfer` wait for the receipt of a battle
+order after a click on a pocket or on the ground. Since stock's item clicks came, those are orders of the shared book, which
+leave no such receipt.

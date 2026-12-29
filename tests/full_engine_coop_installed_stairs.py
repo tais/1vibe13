@@ -31,7 +31,7 @@ from pathlib import Path
 import re
 import time
 
-from full_engine_coop_installed_after_defeat import answer_defeat, close_laptop, hire_squad, landed
+from full_engine_coop_installed_after_defeat import answer_defeat, hire_squad, landed
 from full_engine_coop_installed_battle_resume import (
     apply_one_move, battle_view, prepare_run, resume_battle, stop_and_save_battle,
 )
@@ -193,9 +193,8 @@ def lose_below(leg, below):
     roster = wait_snapshot(leg.probes, leg.guard, leg.timeout, ready, leg.evidence)["economy"][0]["roster"]
     if any(row["assignment"] != ASSIGNMENT_DEAD for row in roster):
         raise SmokeFailure(f"somebody survived the defeat in {below}: {roster}")
-    player, steps = 1, record.setdefault("laptop", [])
-    hired = [receipt["actor"] for receipt in hire_squad(leg, player, 1, steps)]
-    close_laptop(leg, player, steps)
+    player = 1
+    hired = [receipt["actor"] for receipt in hire_squad(leg, player, 1)]
     deadline, last_time = time.monotonic() + leg.timeout, 0
     while time.monotonic() < deadline:
         if skip_scene(leg.probes, leg.guard, leg.timeout, leg.evidence):

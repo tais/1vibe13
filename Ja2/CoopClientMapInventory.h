@@ -82,7 +82,6 @@ bool OpenCoopClientSectorInventory(const CoopSession::CoopPoolSector& sector) no
 // The sector of the merc whose item hangs on the cursor; none when nothing does.
 CoopSession::CoopPoolSector CoopClientMapInventoryHeldFrom() noexcept;
 bool CoopClientSectorInventoryShown() noexcept;
-bool CoopClientMercInventoryShown() noexcept;
 // One of their questions, or of the item's box there, waits for its answer.
 bool CoopClientMapInventoryAsks() noexcept;
 // The place is under one of the two: nothing below it lights up or tells its name.

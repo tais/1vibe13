@@ -58,8 +58,6 @@ void CoopClientSectorLoadStep(unsigned from, unsigned to) noexcept;
 
 // ---- Sounds that belong to a key, a click or an order ---------------------------------
 
-// A character typed, or taken away.
-void PlayCoopClientTyping(bool removing) noexcept;
 // A button that acts on its press alone.
 void PlayCoopClientClick() noexcept;
 // Once a frame with the map's team list: the cell that glows under the mouse, -1 for

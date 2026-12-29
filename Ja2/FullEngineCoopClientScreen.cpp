@@ -7981,9 +7981,8 @@ CoopClientMapMarks MapMarks(const FullEngineCoopClientRuntime& runtime, const Co
 // contract menu by itself, once. So it does after the gear box's Rehire.
 void OpenEndedMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 {
-	if (!MapTeamShown || !MapTeamKnown || CoopClientMapBoxShown() || CoopClientVehicleBoxShown() || MapPlot.plotting() ||
-		CoopClientHelicopterPlotting() || MapAssign.active() || MapPausedShown ||
-		MapTimeLead.shown() || MapTravelRefusal.shown() || MapContract.state() != FullEngineCoopClientMapContract::State::Closed ||
+	// It takes the clicks before what is open already, an inventory's question too, so it waits for that.
+	if (!MapTeamShown || !MapTeamKnown || !MapUncovered() || MapPlot.plotting() || CoopClientHelicopterPlotting() ||
 		!MapContractAllowed(runtime) || !FullEngineCoopClientMapContractReady()) return;
 	const TacticalEntityId merc = NextCoopClientContractEnd(MapTeamReplica);
 	const CoopSession::CoopCampaignTeamMember* const member =
@@ -9879,6 +9878,8 @@ void OpenMapAssign(const FullEngineCoopClientRuntime& runtime, std::size_t row) 
 	if (member == nullptr || !MapAssignAllowed(runtime) || !FullEngineCoopClientMapAssignReady() ||
 		!FullEngineCoopClientMapTeamRegion(list) || !MapTeamRowY(member->actor, rowY))
 		return;
+	// One menu at a time: a key can ask for this one while the contract menu is open.
+	CloseMapContract();
 	// RenderMapAssign keeps the first box at the merc's row from here on.
 	MapAssignX = list.x + 120;
 	MapAssignY = rowY;
@@ -9894,9 +9895,11 @@ void RequestMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 	const std::int32_t row = MapTeamKnown ? MapTeam.selectedRow() : -1;
 	const CoopSession::CoopCampaignTeamMember* const member =
 		row >= 0 ? MapTeam.member(MapTeamReplica, static_cast<std::size_t>(row)) : nullptr;
-	if (member != nullptr && MapContractAllowed(runtime) && FullEngineCoopClientMapContractReady() &&
-		MapTeamRowY(member->actor, MapContractRowY))
-		(void)MapContract.openFor(*member, gusMouseXPos, gusMouseYPos);
+	if (member == nullptr || !MapContractAllowed(runtime) || !FullEngineCoopClientMapContractReady() ||
+		!MapTeamRowY(member->actor, MapContractRowY)) return;
+	// One menu at a time: the key asks for this one while the assignment menu is open.
+	CloseMapAssign();
+	(void)MapContract.openFor(*member, gusMouseXPos, gusMouseYPos);
 }
 
 // Stock's inventories over the map. Whoever opens the sector's plots no route any more and
@@ -9913,17 +9916,22 @@ bool HandleMapInventoryInput(const InputAtom& event) noexcept
 	return true;
 }
 
+// A box of the map that takes the keys and clicks before the paused game does.
+bool MapBoxBeforePause() noexcept
+{
+	return MapReinforcementShown || MapCoordinationShown || MapNoticeShown || MapTimeLead.shown() || MapTravelRefusal.shown() ||
+		CoopClientMapStart().box() != FullEngineCoopClientMapStart::Box::None || FullEngineCoopClientMapRoutesBusy() ||
+		(MapView.open() && TacticalBoxShown());
+}
+
 // Nothing lies over the map that has the mouse and the keys.
 bool MapUncovered() noexcept
 {
 	std::uint64_t decision = 0;
 	bool pending = false;
-	return MapShown && !MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() &&
-		!MapTravelRefusal.shown() && !MapPausedShown && !MapSectorBox.valid() && !MapAssign.active() &&
+	return MapShown && !MapBoxBeforePause() && !MapPausedShown && !MapSectorBox.valid() && !MapAssign.active() &&
 		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !CoopClientMapBoxShown() && !CoopClientVehicleBoxShown() &&
-		!CoopClientMapInventoryAsks() && !CoopClientAssignmentAsks() && CoopClientMapStart().box() == FullEngineCoopClientMapStart::Box::None &&
-		!FullEngineCoopClientMapRoutesBusy() && StandingCampaignBox(decision, pending) == CampaignBox::None &&
-		!(MapView.open() && TacticalBoxShown());
+		!CoopClientMapInventoryAsks() && !CoopClientAssignmentAsks() && StandingCampaignBox(decision, pending) == CampaignBox::None;
 }
 
 // Stock's character panel under the mouse. The contract button and the arrows from merc to
@@ -10542,8 +10550,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			using Stage = CoopSession::CoopCampaignArrivalStage;
 			const auto& arrival = campaign.arrival;
 			if (MapView.open())
-				Column.print(282, MapView.battle() ? L"The battle goes on. Esc or M goes back to it."
-					: L"The sector stays loaded. Esc or M goes back to it.");
+				Column.print(282, MapView.battle() ? L"The battle goes on. Esc goes back to it."
+					: L"The sector stays loaded. Esc goes back to it.");
 			else if (arrival.decision)
 			{
 				if (arrival.kind == Kind::WildernessNpc && arrival.stage == Stage::Pending)
@@ -10654,10 +10662,9 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	RenderMapTravelRefusal();
 	RenderCoopClientMapStart({pMapScreenJustStartedHelpText[0], pMessageStrings[MSG_OK], pMessageStrings[MSG_YES],
 		pMessageStrings[MSG_NO]});
-	// Stock's "Game Paused" box over everything (S5c), except a box on the
-	// time controls (S5d), until it is answered, and a campaign decision's box
-	// (11.25).
-	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
+	// Stock's "Game Paused" box over everything (S5c), except a box that takes the
+	// input before it, until that is answered, and a campaign decision's box (11.25).
+	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapBoxBeforePause() &&
 		!(haveCampaign && (campaign.meanwhile.id || campaign.battleNotice.id || campaign.surrenderOffer)));
 	if (!MapUncovered()) MapEscapeRests = FullEngineCoopClientMessageClock() + 1000;
 	else if (!CoopClientMapInventoryCovers(gusMouseXPos, gusMouseYPos))
@@ -10665,7 +10672,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			haveCampaign && campaign.playerPaused, gusMouseXPos, gusMouseYPos});
 	// The questions and refusals of the map over a loaded sector.
 	if (MapView.open()) RenderTacticalBox();
-	RenderMapBoxes(!MapShown ? CoopClientBoxPlace::None
+	RenderMapBoxes(!MapShown || (MapView.open() && TacticalBoxShown()) ? CoopClientBoxPlace::None
 		: campaign.arrival.decision ? CoopClientBoxPlace::MapInBattle : CoopClientBoxPlace::Map);
 }
 
@@ -11613,11 +11620,6 @@ void HandleFullEngineCoopClientScreen() noexcept
 	InvalidateScreen();
 }
 
-bool OpenFullEngineCoopClientMapView() noexcept
-{
-	return OpenMapView();
-}
-
 bool FullEngineCoopClientMapViewOpen() noexcept
 {
 	return MapView.open();
@@ -11730,17 +11732,19 @@ void RenderFullEngineCoopClientBoxes() noexcept
 	RenderBattleMenus();
 	RenderCoopClientSpeech(false, ActingMerc());
 	(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());
-	RenderCampaignBox(true);
+	// Each of these takes the clicks before the ones above it.
 	RenderCoopClientSkills();
 	RenderCoopClientItemGestures();
+	RenderCoopClientSeatMenu(Controller.inventoryOpen() ? TacticalEntityId{} : Controller.selectedActor(),
+		pSkillMenuStrings[SKILLMENU_CANCEL]);
 	// Under the other questions: a trap or a refusal may come while it stands, and is answered first.
 	RenderCoopClientItemBoxQuestion(true);
 	RenderCoopClientWorldUse();
 	RenderTacticalBox();
-	RenderCoopClientSeatMenu(Controller.inventoryOpen() ? TacticalEntityId{} : Controller.selectedActor(),
-		pSkillMenuStrings[SKILLMENU_CANCEL]);
 	RenderMapBoxes(TacticalBoxShown() ? CoopClientBoxPlace::None : CoopClientBoxPlace::Tactical);
 	RenderCoopClientSquadOrders();
+	// What everybody waits for has the input alone: nothing of this player's lies over it.
+	RenderCampaignBox(true);
 }
 
 bool FullEngineCoopClientBattleCovered() noexcept
@@ -12326,16 +12330,9 @@ void HandleFullEngineCoopClientInput() noexcept
 				continue;
 			}
 			if (HandleMapTeamKey(runtime, event, squads)) continue;
-			// The key that opened the map over the sector closes it again.
-			if (overSector && event.usEvent == KEY_DOWN && event.usParam == 'm' &&
-				(event.usKeyState & (ALT_DOWN | CTRL_DOWN)) == 0)
-			{
-				RetirementConfirmation.cancel();
-				CloseMapView();
-				continue;
-			}
 			// Stock's filter keys (S6a): lower-case t, w, m, z, a, i, q and r on the
-			// press, with stock's modifier rules; a hatched filter's key does nothing.
+			// press, with stock's modifier rules; a hatched filter's key does nothing. m is
+			// the mines here with a sector loaded too: Esc and the Tactical button go back.
 			FullEngineCoopClientMapFilter filterKey = FullEngineCoopClientMapFilter::Count;
 			if (MapPanelShown && event.usEvent == KEY_DOWN &&
 				FullEngineCoopClientMapFilters::key(event.usParam, (event.usKeyState & ALT_DOWN) != 0,

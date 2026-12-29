@@ -179,9 +179,7 @@ bool CaptureFullEngineCoopClientPresentationControlFeedback(
 void HandleFullEngineCoopClientScreen() noexcept;
 
 // Stock's map screen over the loaded sector, for this player alone: opened by m and by
-// the panel's Map button (false when stock would not go there now), and drawn instead of
-// the tactical view while it is open.
-bool OpenFullEngineCoopClientMapView() noexcept;
+// the panel's Map button, and drawn instead of the tactical view while it is open.
 bool FullEngineCoopClientMapViewOpen() noexcept;
 bool RenderFullEngineCoopClientMapView() noexcept;
 

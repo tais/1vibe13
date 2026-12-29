@@ -64,9 +64,6 @@ public:
 	bool nameAt(std::int32_t x, std::int32_t y) const noexcept;
 	// On the panel or on the words beside it.
 	bool over(std::int32_t x, std::int32_t y) const noexcept;
-	// False when stock's panel pictures cannot be loaded (logged once): then
-	// no panel is drawn and nothing may wait on a click in it.
-	static bool picturesReady() noexcept;
 	// InitTalkingMenu's anchor for a tile of the loaded world: stock's
 	// ConvertGridNoToXY and CellXYToScreenXY with the camera as it is now.
 	static bool anchorAt(std::int32_t grid, TalkPanelPoint& anchor) noexcept;

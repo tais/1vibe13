@@ -316,7 +316,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Drive, get out | With the driver selected, click where to go. Click the picture in their second hand to get out |
 | Leave in a vehicle | Drive to the map's edge where a road goes on, then click there. Everybody aboard comes along, over the map |
 | Retreat from a battle | The same, in your turn. Whoever stays fights on |
-| Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
+| Look at the map | M, and Esc or the Tactical button to go back. Only you see it; the sector and the other player go on |
 | Options, help, chat | The Options button in a merc's panel, or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 

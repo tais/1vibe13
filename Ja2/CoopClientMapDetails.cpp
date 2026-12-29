@@ -24,12 +24,10 @@ CoopSession::CoopMapDetails Details;
 std::uint64_t DetailsChanges = 0;
 bool DetailsKnown = false;
 
-CoopClientMapMoneyDrawn Drawn;
-
 // DisplayCurrentBalanceTitleForMapBottom's colour, and the figures'.
 constexpr UINT8 TitleColour = 32 * 4 - 9, FigureColour = 183;
 
-std::wstring Centred(const SGPRectangle& box, std::wstring text, UINT8 colour)
+void Centred(const SGPRectangle& box, const std::wstring& text, UINT8 colour)
 {
 	CHAR16 line[128] = {};
 	text.copy(line, 127);
@@ -40,7 +38,6 @@ std::wstring Centred(const SGPRectangle& box, std::wstring text, UINT8 colour)
 	FindFontCenterCoordinates(static_cast<INT16>(box.x), static_cast<INT16>(box.y), static_cast<INT16>(box.width),
 		static_cast<INT16>(box.height), line, COMPFONT, &x, &y);
 	mprintf(x, y, L"%s", line);
-	return text;
 }
 }
 
@@ -69,20 +66,17 @@ const CoopSession::CoopMapDetails* CoopClientMapDetails() noexcept
 
 void RenderCoopClientMapMoney(const CoopClientMapMoneyView& view) noexcept
 {
-	Drawn = {};
 	try
 	{
 		const CoopSession::CoopMapDetails* const details = CoopClientMapDetails();
 		SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
-		if (view.incomeTitle) (void)Centred(UI_BOTTOM.Text.IncomeTitle, view.incomeTitle, TitleColour);
-		if (view.expensesTitle) (void)Centred(UI_BOTTOM.Text.ExpensesTitle, view.expensesTitle, TitleColour);
+		if (view.incomeTitle) Centred(UI_BOTTOM.Text.IncomeTitle, view.incomeTitle, TitleColour);
+		if (view.expensesTitle) Centred(UI_BOTTOM.Text.ExpensesTitle, view.expensesTitle, TitleColour);
 		if (!details || !view.money) return;
-		Drawn.income = Centred(UI_BOTTOM.Text.CurrentIncome, view.money(details->dailyIncome), FigureColour);
+		Centred(UI_BOTTOM.Text.CurrentIncome, view.money(details->dailyIncome), FigureColour);
 		// Stock paints what the day costs red.
-		Drawn.expenses = Centred(UI_BOTTOM.Text.CurrentExpenses, view.money(details->dailyExpenses),
+		Centred(UI_BOTTOM.Text.CurrentExpenses, view.money(details->dailyExpenses),
 			details->dailyExpenses ? FONT_MCOLOR_LTRED : FigureColour);
 	}
 	catch (...) {}
 }
-
-const CoopClientMapMoneyDrawn& GetCoopClientMapMoneyDrawn() noexcept { return Drawn; }

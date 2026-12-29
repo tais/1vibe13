@@ -747,11 +747,6 @@ void EndCoopClientSectorLoad() noexcept
 	SetFontShadow(DEFAULT_SHADOW);
 }
 
-void PlayCoopClientTyping(bool removing) noexcept
-{
-	PlayJA2Sample(removing ? REMOVING_TEXT : ENTERING_TEXT, RATE_11025, BTNVOLUME, 1, MIDDLEPAN);
-}
-
 void PlayCoopClientClick() noexcept { PlayJA2Sample(SM_SWITCH2_IN, RATE_11025, 15, 1, MIDDLEPAN); }
 
 void CoopClientMapGlow(std::int32_t cell) noexcept

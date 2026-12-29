@@ -308,6 +308,7 @@ bool FullEngineCoopClientController::activeModalWorldMatches(
 {
 	return worldEpoch != 0 &&
 		(!targetingAttack_ || attackWorldEpoch_ == worldEpoch) &&
+		(!(throwTargeting_ || aidTargeting_ || useTargeting_) || actionWorldEpoch_ == worldEpoch) &&
 		(!selectingDoor_ || doorWorldEpoch_ == worldEpoch) &&
 		(!inventoryOpen_ || inventoryWorldEpoch_ == worldEpoch);
 }
@@ -317,6 +318,8 @@ void FullEngineCoopClientController::cancelModalWorldMismatches(
 {
 	if (targetingAttack_ && attackWorldEpoch_ != worldEpoch)
 		cancelAttackTargeting();
+	if ((throwTargeting_ || aidTargeting_ || useTargeting_) && actionWorldEpoch_ != worldEpoch)
+		cancelActionCursor();
 	if (selectingDoor_ && doorWorldEpoch_ != worldEpoch)
 		cancelDoorSelection();
 	if (inventoryOpen_ && inventoryWorldEpoch_ != worldEpoch) closeInventory();

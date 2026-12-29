@@ -2160,7 +2160,6 @@ CoopPoolSector CoopClientMapInventoryHeldFrom() noexcept
 }
 
 bool CoopClientSectorInventoryShown() noexcept { return Inventory().pool; }
-bool CoopClientMercInventoryShown() noexcept { return Inventory().merc; }
 bool CoopClientMapInventoryAsks() noexcept
 {
 	const Host& host = Inventory();

@@ -230,7 +230,7 @@ struct LoopbackServer
 	SdlNetPeer* peer = nullptr;
 	ConnectionId client;
 	std::uint16_t port = 0;
-	std::array<CaptureSlot, 13> captures{{
+	std::array<CaptureSlot, 12> captures{{
 		{CoopAdmissionRequestMessageName, {}},
 		{CoopAdmissionAckMessageName, {}},
 		{CoopAdmissionSelfRetirementRequestMessageName, {}},

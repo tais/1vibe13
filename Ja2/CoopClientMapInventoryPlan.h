@@ -44,7 +44,6 @@ public:
 	}
 	// The next pile that is new comes to lie here, wherever else there is room.
 	void wish(std::size_t place) noexcept { wished_ = place; }
-	std::size_t wished() const noexcept { return wished_; }
 
 	std::size_t size() const noexcept { return places_.size(); }
 	std::uint32_t at(std::size_t place) const noexcept { return place < places_.size() ? places_[place] : 0; }

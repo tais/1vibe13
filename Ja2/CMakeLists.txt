@@ -157,7 +157,6 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationInventory.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationInventoryNative.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationInteraction.cpp"
-"${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationMap.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationMapPlan.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationMapPlanAsset.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/FullEngineCoopClientPresentationPassiveUi.cpp"
