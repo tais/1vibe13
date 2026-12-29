@@ -275,6 +275,11 @@ bool SameIntent(const TacticalIntent& left, const TacticalIntent& right)
 		return robot->target == other.target && robot->sourceSlot == other.sourceSlot && robot->object == other.object &&
 			robot->expectedInventoryRevision == other.expectedInventoryRevision;
 	}
+	if (const auto* box = std::get_if<ItemBoxTacticalIntent>(&left.payload))
+	{
+		const auto& other = std::get<ItemBoxTacticalIntent>(right.payload);
+		return box->order == other.order && box->expectedInventoryRevision == other.expectedInventoryRevision;
+	}
 	if (const auto* given = std::get_if<GiveItemTacticalIntent>(&left.payload))
 	{
 		const auto& other = std::get<GiveItemTacticalIntent>(right.payload);
@@ -467,7 +472,7 @@ void TestIntentCodec()
 		TacticalIntentPayload payload;
 		std::size_t wireSize;
 	};
-	const std::array<PayloadCase, 44> payloads{{
+	const std::array<PayloadCase, 46> payloads{{
 		{MoveTacticalIntent{12, 3, false}, 79},
 		{FaceTacticalIntent{7}, 73},
 		{StanceTacticalIntent{TacticalIntentStance::Prone}, 73},
@@ -515,7 +520,11 @@ void TestIntentCodec()
 		{TrapAnswerTacticalIntent{0x04030201, {0x04030201, 0x08070605}, TrapAnswerDisarm}, 85},
 		{PickupPileTacticalIntent{UINT64_C(0x8000000000000005), 0x0807060504030201ull}, 88},
 		{DetachItemTacticalIntent{5, 1, 3, 0x0203, 31, 0x0807060504030201ull}, 88},
-		{ReloadRobotTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, 31, 2, 0x0807060504030201ull}, 89}}};
+		{ReloadRobotTacticalIntent{TacticalEntityId{0x1234, 0x50607080}, 31, 2, 0x0807060504030201ull}, 89},
+		{ItemBoxTacticalIntent{ItemBoxOrder{ItemBoxAct::Attach, 5, 1, NoItemBoxPlace, 3, 31, 2, 1, 0x0203, 0x0405},
+			0x0807060504030201ull}, 92},
+		{ItemBoxTacticalIntent{ItemBoxOrder{ItemBoxAct::KeysOff, NoItemBoxSlot, 0, NoItemBoxPlace, 2, NoItemBoxSlot,
+			AnyItemBoxObject, 2, 5, 0}, 0x0807060504030201ull}, 92}}};
 	for (const PayloadCase& payloadCase : payloads)
 	{
 		TacticalIntent candidate = intent;
@@ -927,7 +936,8 @@ void TestIntentCodec()
 		DetachItemTacticalIntent{5, 0, 0, 0, 31, 1}, DetachItemTacticalIntent{5, 0, 0, 7, 5, 1},
 		DetachItemTacticalIntent{5, 0, 0, 7, 31, 0}, DetachItemTacticalIntent{256, 0, 0, 7, 31, 1},
 		ReloadRobotTacticalIntent{{}, 31, 0, 1}, ReloadRobotTacticalIntent{intent.actor, 31, 0, 1},
-		ReloadRobotTacticalIntent{{9, 5}, 31, 0, 0}})
+		ReloadRobotTacticalIntent{{9, 5}, 31, 0, 0},
+		ItemBoxTacticalIntent{}, ItemBoxTacticalIntent{ItemBoxOrder{ItemBoxAct::Attach, 5, 1, NoItemBoxPlace, 3, 31, 2, 1, 0x0203, 0x0405}, 0}})
 	{
 		TacticalIntent bad = intent;
 		bad.payload = malformed;
@@ -936,6 +946,42 @@ void TestIntentCodec()
 			EncodeTacticalIntent(bad, output) == TacticalIntentCodecResult::Invalid &&
 			output == std::vector<std::uint8_t>({0xaa}),
 			"an empty choice, a nameless attachment, a merc for the robot and a missing revision never encode");
+	}
+	// Stock's item box: every act with what it needs, and nothing it does not.
+	{
+		using Act = ItemBoxAct;
+		const std::uint8_t no = NoItemBoxSlot, off = NoItemBoxPlace, any = AnyItemBoxObject;
+		for (const ItemBoxOrder& good : {
+			ItemBoxOrder{Act::Attach, 5, 0, off, 0, 31, any, 0, 7, 0}, ItemBoxOrder{Act::Detach, 5, 2, off, 31, no, any, 0, 7, 9},
+			ItemBoxOrder{Act::Ammunition, 5, 0, off, off, no, any, 0, 7, 30}, ItemBoxOrder{Act::Ammunition, 5, 0, 4, off, 31, any, 0, 7, 0},
+			ItemBoxOrder{Act::Transform, 5, 0, off, off, no, any, 3, 7, 8}, ItemBoxOrder{Act::SplitCrate, 5, 0, off, off, no, any, 0, 7, 0},
+			ItemBoxOrder{Act::Arm, 5, 0, off, off, no, any, 16, 7, 0}, ItemBoxOrder{Act::Disarm, 5, 0, off, off, no, any, 0, 7, 0},
+			ItemBoxOrder{Act::SetOff, 5, 0, off, off, no, any, 0, 7, 0}, ItemBoxOrder{Act::GrenadeMode, 5, 0, off, off, no, any, 1, 7, 0},
+			ItemBoxOrder{Act::KeysOn, no, 0, off, 63, 31, any, 0, 1, 255}, ItemBoxOrder{Act::Merge, 6, 0, off, off, 31, 0, 0, 7, 0}})
+		{
+			ItemBoxOrder back;
+			CHECK(IsStructurallyValidItemBoxOrder(good) && DecodeItemBoxOrder(EncodeItemBoxOrder(good), back) && back == good,
+				"every click in the item box has an order that comes back whole");
+		}
+		for (const ItemBoxOrder& bad : {
+			ItemBoxOrder{}, ItemBoxOrder{static_cast<Act>(13), 5, 0, off, off, no, any, 0, 7, 0},
+			ItemBoxOrder{Act::Attach, 5, 0, off, 0, no, any, 0, 7, 0}, ItemBoxOrder{Act::Attach, 5, 0, off, 0, 5, any, 0, 7, 0},
+			ItemBoxOrder{Act::Attach, 5, 0, off, 32, 31, any, 0, 7, 0}, ItemBoxOrder{Act::Attach, 5, 0, 2, 0, 31, any, 0, 7, 0},
+			ItemBoxOrder{Act::Attach, 5, 0, off, 0, 31, any, 2, 7, 0}, ItemBoxOrder{Act::Attach, 55, 0, off, 0, 31, any, 0, 7, 0},
+			ItemBoxOrder{Act::Attach, 5, 0, off, 0, 55, any, 0, 7, 0}, ItemBoxOrder{Act::Attach, 5, 0, off, 0, 31, any, 0, 0, 0},
+			ItemBoxOrder{Act::Detach, 5, 0, off, 0, no, any, 0, 7, 0}, ItemBoxOrder{Act::Detach, 5, 0, off, 0, 31, any, 0, 7, 9},
+			ItemBoxOrder{Act::Detach, 5, 255, off, 0, no, any, 0, 7, 9}, ItemBoxOrder{Act::Detach, 5, 0, off, 0, no, 0, 0, 7, 9},
+			ItemBoxOrder{Act::Ammunition, 5, 1, 4, off, no, any, 0, 7, 30}, ItemBoxOrder{Act::Transform, 5, 0, off, off, no, any, 3, 7, 0},
+			ItemBoxOrder{Act::SplitCrate, 5, 0, 3, off, no, any, 0, 7, 0}, ItemBoxOrder{Act::Arm, 5, 0, off, off, no, any, 0, 7, 0},
+			ItemBoxOrder{Act::Arm, 5, 0, off, off, no, any, 17, 7, 0}, ItemBoxOrder{Act::GrenadeMode, 5, 0, off, off, no, any, 2, 7, 0},
+			ItemBoxOrder{Act::KeysOff, no, 0, off, 64, no, any, 1, 1, 0}, ItemBoxOrder{Act::KeysOff, no, 0, off, 1, no, any, 3, 1, 0},
+			ItemBoxOrder{Act::KeysOff, 5, 0, off, 1, no, any, 1, 1, 0}, ItemBoxOrder{Act::KeysOn, no, 0, off, 1, no, any, 0, 1, 0},
+			ItemBoxOrder{Act::KeysOn, no, 0, off, 1, 31, any, 0, 256, 0}, ItemBoxOrder{Act::Merge, 6, 0, off, 1, 31, 0, 0, 7, 0}})
+		{
+			ItemBoxOrder back{Act::Disarm};
+			CHECK(!IsStructurallyValidItemBoxOrder(bad) && !DecodeItemBoxOrder(EncodeItemBoxOrder(bad), back) &&
+				back == ItemBoxOrder{Act::Disarm}, "and an order stock's box could not give is no order");
+		}
 	}
 	std::vector<std::uint8_t> unchanged{0xaa, 0xbb};
 	for (std::uint8_t version : {3, 4, 6})

@@ -74,7 +74,8 @@ enum class CommandTag : std::uint8_t
 	AuthoritativeMoveStack = 84,
 	AuthoritativePickupPile = 85,
 	AuthoritativeDetachItem = 86,
-	AuthoritativeReloadRobot = 87
+	AuthoritativeReloadRobot = 87,
+	AuthoritativeItemBox = 110
 };
 
 constexpr std::uint8_t MoveReverseFlag = 0x01u;
@@ -479,6 +480,20 @@ void WriteCommand(BinaryWriter& writer, const SimulationCommand& command)
 			writer.writeI32(value.expectedRobotGrid);
 			writer.writeU64(value.sourceStateFingerprint);
 			writer.writeU64(value.gunStateFingerprint);
+			writer.writeU64(value.expectedWorldGeneration);
+			writer.writeU64(value.expectedTurnSerial);
+			writer.writeU8(static_cast<std::uint8_t>(value.source));
+			writer.writeU8(static_cast<std::uint8_t>(value.authority));
+		}
+		else if constexpr (
+			std::is_same<Command, AuthoritativeItemBoxCommand>::value)
+		{
+			writer.writeU8(static_cast<std::uint8_t>(CommandTag::AuthoritativeItemBox));
+			writer.writeU16(value.soldier.slot);
+			writer.writeU32(value.soldier.incarnation);
+			for (const std::uint8_t byte : EncodeItemBoxOrder(value.order)) writer.writeU8(byte);
+			WriteI16(writer, value.expectedActionPointCost);
+			writer.writeU64(value.carriedStateFingerprint);
 			writer.writeU64(value.expectedWorldGeneration);
 			writer.writeU64(value.expectedTurnSerial);
 			writer.writeU8(static_cast<std::uint8_t>(value.source));
@@ -1460,6 +1475,26 @@ bool ReadCommand(BinaryReader& reader, SimulationCommand& command)
 				!ReadSource(reader, value.source) ||
 				!ReadAuthorityPolicy(reader, value.authority) ||
 				!IsStructurallyValidAuthoritativeReloadRobotCommand(value))
+				return false;
+			command = value;
+			return true;
+		}
+		case CommandTag::AuthoritativeItemBox:
+		{
+			AuthoritativeItemBoxCommand value{};
+			std::array<std::uint8_t, ItemBoxOrderBytes> order{};
+			if (!reader.readU16(value.soldier.slot) ||
+				!reader.readU32(value.soldier.incarnation)) return false;
+			for (std::uint8_t& byte : order)
+				if (!reader.readU8(byte)) return false;
+			if (!DecodeItemBoxOrder(order, value.order) ||
+				!ReadI16(reader, value.expectedActionPointCost) ||
+				!reader.readU64(value.carriedStateFingerprint) ||
+				!reader.readU64(value.expectedWorldGeneration) ||
+				!reader.readU64(value.expectedTurnSerial) ||
+				!ReadSource(reader, value.source) ||
+				!ReadAuthorityPolicy(reader, value.authority) ||
+				!IsStructurallyValidAuthoritativeItemBoxCommand(value))
 				return false;
 			command = value;
 			return true;

@@ -40,6 +40,7 @@ set(TacticalSrc
 "${CMAKE_CURRENT_SOURCE_DIR}/InterfaceItemImages.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Inventory Choosing.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Item Types.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/ItemBoxActions.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Items.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Ja25_Tactical.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/Keys.cpp"

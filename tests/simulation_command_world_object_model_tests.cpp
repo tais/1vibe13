@@ -922,22 +922,28 @@ int main()
 	robot.soldier = stack.soldier; robot.robot = {7, 12}; robot.sourceSlot = 30; robot.object = 1;
 	robot.expectedActorGrid = 1234; robot.expectedRobotGrid = 1235; robot.sourceStateFingerprint = 77;
 	robot.gunStateFingerprint = 88; robot.expectedWorldGeneration = 9; robot.expectedTurnSerial = 11;
+	AuthoritativeItemBoxCommand box;
+	box.soldier = stack.soldier; box.order = {ItemBoxAct::Attach, 5, 1, NoItemBoxPlace, 3, 30, 2, 1, 207, 0x0405};
+	box.expectedActionPointCost = 5; box.carriedStateFingerprint = 77;
+	box.expectedWorldGeneration = 9; box.expectedTurnSerial = 11;
 	const std::vector<RecordedSimulationCommand> itemRecords{
 		{28, 32, CommandJournalStatus::Applied, SimulationCommand{stack}},
 		{29, 33, CommandJournalStatus::Applied, SimulationCommand{pile}},
 		{30, 34, CommandJournalStatus::Applied, SimulationCommand{detach}},
-		{31, 35, CommandJournalStatus::Applied, SimulationCommand{robot}}};
+		{31, 35, CommandJournalStatus::Applied, SimulationCommand{robot}},
+		{32, 36, CommandJournalStatus::Applied, SimulationCommand{box}}};
 	std::vector<std::uint8_t> itemWire, itemReencoded;
 	std::vector<RecordedSimulationCommand> decodedItems;
 	std::uint64_t itemsDropped = 0;
 	Require(EncodeSimulationCommandJournal(itemRecords, 0, itemWire) &&
 		DecodeSimulationCommandJournal(itemWire, decodedItems, itemsDropped) ==
-			SimulationCommandJournalDecodeResult::Success && decodedItems.size() == 4 &&
+			SimulationCommandJournalDecodeResult::Success && decodedItems.size() == 5 &&
 		std::holds_alternative<AuthoritativeMoveStackCommand>(decodedItems[0].command) &&
 		std::holds_alternative<AuthoritativePickupPileCommand>(decodedItems[1].command) &&
 		std::holds_alternative<AuthoritativeDetachItemCommand>(decodedItems[2].command) &&
-		std::holds_alternative<AuthoritativeReloadRobotCommand>(decodedItems[3].command),
-		"the four item orders decode as themselves");
+		std::holds_alternative<AuthoritativeReloadRobotCommand>(decodedItems[3].command) &&
+		std::holds_alternative<AuthoritativeItemBoxCommand>(decodedItems[4].command),
+		"the five item orders decode as themselves");
 	const auto& stackBack = std::get<AuthoritativeMoveStackCommand>(decodedItems[0].command);
 	const auto& pileBack = std::get<AuthoritativePickupPileCommand>(decodedItems[1].command);
 	const auto& detachBack = std::get<AuthoritativeDetachItemCommand>(decodedItems[2].command);
@@ -946,8 +952,18 @@ int main()
 		stackBack.destinationStateFingerprint == 88 && pileBack.chosen == pile.chosen && pileBack.grid == 1234 &&
 		pileBack.level == 1 && detachBack.attachment == 2 && detachBack.item == 207 && detachBack.object == 1 &&
 		detachBack.destinationSlot == 31 && robotBack.robot == robot.robot && robotBack.expectedRobotGrid == 1235 &&
-		robotBack.object == 1 && EncodeSimulationCommandJournal(decodedItems, itemsDropped, itemReencoded) &&
+		robotBack.object == 1 && std::get<AuthoritativeItemBoxCommand>(decodedItems[4].command).order == box.order &&
+		EncodeSimulationCommandJournal(decodedItems, itemsDropped, itemReencoded) &&
 		itemReencoded == itemWire, "and keep every value");
+	{
+		auto noAct = box; noAct.order.act = ItemBoxAct::None;
+		auto unproven = box; unproven.carriedStateFingerprint = 0;
+		auto unpriced = box; unpriced.expectedActionPointCost = -1;
+		auto local = box; local.source = SimulationCommandSource::LocalPlayer;
+		for (const auto& refused : {noAct, unproven, unpriced, local})
+			Require(!IsStructurallyValidSimulationCommand(SimulationCommand{refused}),
+				"a click in the item box has an act, a price and a proof, for a co-op peer");
+	}
 	{
 		auto none = stack; none.count = 0;
 		auto severalByNumber = stack; severalByNumber.count = 2;
