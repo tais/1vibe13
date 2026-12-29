@@ -5183,7 +5183,7 @@ BOOLEAN InternalInitItemDescriptionBox( OBJECTTYPE *pObject, INT16 sX, INT16 sY,
 	if(UsingNewAttachmentSystem())
 	{
 		if((*pObject)[ubStatusIndex]->attachments.empty())
-			InitItemAttachments(pObject);
+			InitItemAttachments(pObject, ubStatusIndex);
 	}
 	else
 	{

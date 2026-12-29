@@ -2130,7 +2130,8 @@ FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControl
 			if (summary.slot == held) heldItem = summary.item;
 			if (summary.slot == slot) targetItem = summary.item;
 		}
-		if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))
+		if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem) && slot < NoItemBoxSlot &&
+			CoopClientHeldItemMayLieIn(Controller.selectedActor(), static_cast<std::uint8_t>(slot)))
 			return Controller.attachInventoryItem(view, held, slot);
 	}
 	return Controller.clickInventorySlot(view, slot, wholeStack);

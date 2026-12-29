@@ -135,10 +135,20 @@ INT16 CostOfAttaching(TacticalActor& merc, OBJECTTYPE& object, UINT16 attachment
 	return AttachmentAPCost(attachment, &object, &merc);
 }
 
-// Stock makes the empty places when the box opens.
+// Stock makes the empty places when the box opens. A thing that has gained places since
+// (an attachment can bring some) has fewer in its list than its box shows.
 void MakePlaces(OBJECTTYPE& object, UINT8 unit)
 {
-	if (UsingNewAttachmentSystem() && object[unit]->attachments.empty()) InitItemAttachments(&object);
+	if (UsingNewAttachmentSystem() && object[unit]->attachments.size() < GetItemSlots(&object, unit).size())
+		InitItemAttachments(&object, unit);
+}
+
+// Whether there is anything at `place` a thing could be put on: stock moves it there and
+// loses it when there is not.
+bool HasPlace(OBJECTTYPE& object, UINT8 unit, std::uint8_t place)
+{
+	const std::size_t places = object[unit]->attachments.size();
+	return UsingNewAttachmentSystem() ? place < places : places < OLD_MAX_ATTACHMENTS_101;
 }
 
 UINT16 ItemAt(OBJECTTYPE& object, UINT8 unit, std::uint8_t place)
@@ -147,14 +157,6 @@ UINT16 ItemAt(OBJECTTYPE& object, UINT8 unit, std::uint8_t place)
 	if (place >= places.size()) return 0;
 	const OBJECTTYPE& there = *std::next(places.begin(), place);
 	return there.exists() ? there.usItem : 0;
-}
-
-bool FitsPlace(OBJECTTYPE& object, UINT8 unit, UINT16 attachment, std::uint8_t place)
-{
-	OBJECTTYPE* there = nullptr;
-	return UsingNewAttachmentSystem()
-		? ValidItemAttachmentSlot(&object, attachment, TRUE, FALSE, unit, place, FALSE, &there) != FALSE
-		: ValidAttachment(attachment, &object, nullptr, unit) != FALSE;
 }
 
 // The held object goes onto the item: as an attachment, or the two become one.
@@ -167,7 +169,10 @@ Answer PlanJoin(TacticalActor& merc, const ItemBoxOrder& order, const Boxed& box
 	if (order.act == Act::Attach)
 	{
 		if (ItemAt(item, boxed.unit, order.place) != order.there) return Answer::NotNow;
-		if (FitsPlace(item, boxed.unit, held.usItem, order.place))
+		// What is on a grenade launcher goes onto the gun beside it in the old system.
+		const bool room = UsingNewAttachmentSystem() || !ItemIsGrenadeLauncher(held.usItem) || held[0]->attachments.empty() ||
+			item[boxed.unit]->attachments.size() + 1 < OLD_MAX_ATTACHMENTS_101;
+		if (room && ItemBoxPlaceTakes(item, boxed.unit, held.usItem, order.place, FALSE))
 		{
 			// The player has said yes to stock's question about a permanent one.
 			if (Item[held.usItem].inseparable == 1 && order.choice != 1) return Answer::NotNow;
@@ -178,7 +183,9 @@ Answer PlanJoin(TacticalActor& merc, const ItemBoxOrder& order, const Boxed& box
 	UINT16 result = NOTHING, second = NOTHING;
 	UINT8 kind = 0, points = 0;
 	if (!EvaluateValidMerge(held.usItem, item.usItem, &result, &second, &kind, &points) ||
-		(Item[item.usItem].usItemClass == IC_LBEGEAR && item.IsActiveLBE(boxed.unit))) return Answer::DoesNotFit;
+		// What is in a pack would be gone with it.
+		(Item[item.usItem].usItemClass == IC_LBEGEAR && item.IsActiveLBE(boxed.unit)) ||
+		(Item[held.usItem].usItemClass == IC_LBEGEAR && held.IsActiveLBE(0))) return Answer::DoesNotFit;
 	if (kind == COMBINE_POINTS) return Answer::Ready;
 	if (item.ubNumberOfObjects > 1) return Answer::DoesNotFit;
 	cost = points;
@@ -188,13 +195,21 @@ Answer PlanJoin(TacticalActor& merc, const ItemBoxOrder& order, const Boxed& box
 void Join(TacticalActor& merc, const ItemBoxOrder& order, const Boxed& boxed, INT16 cost)
 {
 	OBJECTTYPE held;
-	Lift(merc, order, held);
 	OBJECTTYPE& item = *boxed.object;
-	if (order.act == Act::Merge) (void)item.AttachObject(&merc, &held, FALSE);
+	if (order.act == Act::Merge)
+	{
+		Lift(merc, order, held);
+		(void)item.AttachObject(&merc, &held, FALSE);
+	}
 	else
 	{
 		MakePlaces(item, boxed.unit);
-		const bool attached = FitsPlace(item, boxed.unit, held.usItem, order.place);
+		const bool attached = ItemBoxPlaceTakes(item, boxed.unit, merc.inventory()[order.heldSlot].usItem, order.place, FALSE);
+		// One goes on, and the rest of the stack stays where it is: what was on the item
+		// before finds a pocket of its own and does not push the rest out of theirs.
+		ItemBoxOrder lifted = order;
+		if (attached && lifted.heldObject == AnyItemBoxObject) lifted.heldObject = 0;
+		Lift(merc, lifted, held);
 		// A merge takes its own points.
 		if (item.AttachObject(&merc, &held, TRUE, boxed.unit, order.place) && attached && cost > 0) DeductPoints(&merc, cost, 0);
 	}
@@ -455,6 +470,15 @@ void MixObject(std::uint64_t& state, const OBJECTTYPE& object) noexcept
 		}
 	}
 }
+}
+
+BOOLEAN ItemBoxPlaceTakes(OBJECTTYPE& object, UINT8 unit, UINT16 attachment, std::uint8_t place, BOOLEAN aloud)
+{
+	if (!object.exists() || unit >= object.ubNumberOfObjects || !HasPlace(object, unit, place)) return FALSE;
+	OBJECTTYPE* there = nullptr;
+	if (UsingNewAttachmentSystem())
+		return ValidItemAttachmentSlot(&object, attachment, TRUE, aloud, unit, place, FALSE, &there);
+	return ValidLaunchable(attachment, object.usItem) || ValidItemAttachment(&object, attachment, TRUE, aloud, unit);
 }
 
 DedicatedCoopItemAnswer PlanItemBoxOrder(TacticalActor& merc, const ItemBoxOrder& order, bool inSector, INT16& cost)

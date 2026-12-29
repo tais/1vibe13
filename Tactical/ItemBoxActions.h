@@ -19,6 +19,10 @@ class TacticalActor;
 // the strategic map or a shop, where stock's rules differ in a few places: a bomb that
 // goes off hurts the merc and their things, and no more.
 
+// Whether stock fits the attachment onto that object of the item, at that place of its
+// box. `aloud`: stock says why not, in its message lines (MSG_UI_FEEDBACK).
+BOOLEAN ItemBoxPlaceTakes(OBJECTTYPE& object, UINT8 unit, UINT16 attachment, std::uint8_t place, BOOLEAN aloud);
+
 // Whether the order can be done as the things lie now, and the action points it takes.
 DedicatedCoopItemAnswer PlanItemBoxOrder(TacticalActor& merc, const ItemBoxOrder& order, bool inSector, INT16& cost);
 

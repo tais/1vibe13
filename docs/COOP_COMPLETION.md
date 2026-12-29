@@ -15231,6 +15231,13 @@ its cursor goes to a free pocket or hand, from where the client shows it held; w
 What a click could still cost by surprise is asked first, in stock's words: an attachment that never comes off, a merge, a
 whole stack to change, the timer or frequency of a bomb. New receipt reasons: `ItemDoesNotFit` (70), `ItemNotInBattle` (71).
 
+**What does not go together.** Client and server ask the same function, `ItemBoxPlaceTakes`, which is stock's own check for
+that place of that thing. On the client it speaks: "already got one of those attached", "cannot use your ... and your ... at
+the same time" and "cannot attach ... to this slot" are stock's lines, and no order goes out. A click on a thing in the
+panel fits something onto it only where stock lets the held thing be put down at all, so plates go into a worn vest through
+its box. The ammunition button takes the rounds out also when something else than ammunition of that gun is on the cursor,
+which stays there; only a box or crate of rounds is refused. Of a held stack one goes on, and the rest stays held.
+
 **For other screens.** The map's inventory and the shop open the same box: they give the item's record or a way to find it,
 the place on the screen, and whether anything may be changed; the header lists what to call in a frame. On the map, where
 the battle's panel is gone, the box puts its merc back into the list stock finds soldiers in.
@@ -15240,8 +15247,9 @@ their things, as in stock.
 **Different from single player.** An item that hangs on the cursor is still in its pocket until the server says otherwise.
 Stock tells once in a campaign how attaching works; the client does not. A gun fitted onto another gun cannot be changed
 from its own box: stock loses what is in it. Stock's own faults found on the way are fixed for single player as well: a box
-that closed itself was asked for its merc once more (a crash), and a merge of two equal magazines or money took a random
-number of points.
+that closed itself was asked for its merc once more (a crash), a merge of two equal magazines or money took a random
+number of points, and what was fitted in the new attachment system to a thing of a stack other than its first was gone,
+because only the first had places.
 
 **In hand.** Shift with O, P, L, Y and T changes the scope, the stock, the light, the laser and the thing itself, for what the
 merc has in hand, as in stock.
