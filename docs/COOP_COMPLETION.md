@@ -15244,19 +15244,19 @@ seen on the installed game yet.
 | Ctrl+click on the same item: join | IP 3946 | no | mode Join |
 | Ctrl+click on another item: attach one to each | IP 3966 | no | mode Attach, for as many as the points reach |
 | Alt+click: swap instead of attach | IP 3979 | no | mode Place |
-| "Merge items?" on the hands and what is worn | IP 3996 | no | stock's YES/NO box; YES is mode Merge, NO puts the item down |
-| Attach by a click | IP 4014 | plain items | any item, also on another merc |
+| "Merge items?" on the hands and what is worn | IP 3996 | no | stock's YES/NO box; YES is mode Merge, NO puts the item down. The server takes the YES only for those places too |
+| Attach by a click | IP 4014 | plain items | on the merc's own panel stock's item box opens with the item on the cursor; on another merc it is attached at once |
 | Worn slots, vest, packs with contents, second hand | IP 3725 | helmet, vest, legs, face | every pocket stock has |
 | Hatching: where the held item does not fit, a shut pack | II 2574 | drawn for plain items | drawn for every item and part of a stack |
 | The number of a stack that fits | II 2574 | no | stock's drawing |
 | Whole panel hatched out of reach | IP 650 | no | `OutOfReach` in `Ja2/CoopClientStockPanels.cpp`; the server asks again |
 | Click on the merc's picture: use, camouflage, drugs, canteen | IP 3428 | on the merc itself, plain items | any item, also on a teammate whose panel is up |
-| Drop beside the merc, with a count | II 9535 | plain items | `LayDown` |
+| Drop beside the merc, with a count | II 9535 | plain items | `LayDown`, whichever level is in view |
 | Throw any item, good and bad cursor | II 9561 ff | no ("only beside the merc") | `Throw`; `CURSOR_ITEM_BAD_THROW` when stock's flight does not get there |
 | Catch | II 9561 ff | no | `Throw` at a teammate farther than three tiles, the other player's mercs too |
 | Pass within three tiles | II 9561 | own mercs | also the other player's mercs; "No room to pass" as in stock |
 | Give to a townsperson, walking there | II 9353 | plain items | every item (`Give`), outside a fight |
-| Load and build into the robot, walking there | II 9358 | yes, the walk since the talk slice | yes |
+| Load and build into the robot, walking there | II 9358 | yes, the walk since the talk slice | yes; on the robot's own panel its weapon is loaded, and nothing takes the weapon's place |
 | Words and price at the cursor | II 8912 | the picture only | the item as it lies on the ground, "Drop", "Throw", Pass, Give, Reload, Catch and the points |
 | Pickup list, containers | II, `InitItemPickupMenu` | yes | yes |
 | Take up a bomb that was put down, or a grenade that did not go off | `ContinuePastBoobyTrap` | not shown | stock's question about the trap, then the disarm |
@@ -15297,6 +15297,12 @@ flag, which has stock's four answers of its own.
 number of a magazine. When it happened to be the number of an ammunition box of the same calibre, the rounds went into the
 helmet's condition. `PlaceObject` asks for ammunition first now, in single player too.
 
+**More stock faults, found by counting and repaired in single player too.** A magazine that came out of a gun while the
+stack in hand was full vanished; it goes into a pocket or to the ground. A box clicked onto a gun for which there is no
+magazine of its size lost its rounds; they stay in the box. The same click could try one pocket for ever. "Ammunition into
+boxes" poured rounds into a box or crate that had been taken away already. A throw that was broken off with every pocket
+full lost the item; it lies at the merc's feet.
+
 **Two players.** What is ordered with an old picture is refused ("That changed in the meantime. Look again and try once
 more.") and nothing moves. The same order twice is done once: the second has an old mark. Of two players who take the same
 thing off the ground the first gets it, and the other reads that the items there changed. `Put` and `Use` work on the
@@ -15310,9 +15316,11 @@ but the merc keeps them when stock would lose them on the way. The arc of a thro
 good or bad cursor; the points of a gift to a townsperson are not shown, because only the server knows the way there.
 
 Tests: `coop_item_gestures` (the orders as bytes, the marks, every click, aim and key), `native_coop_item_gestures` (the
-server's gestures with stock's own functions; two players with three mercs who order at random from old pictures, often
-twice and across each other, for thousands of steps in and out of a fight: the sum of every kind of item, of rounds and of
-condition stays the same), `full_engine_coop_client_controller` (what stays on the cursor), `coop_panel_plan`,
+server's gestures with stock's own functions: merging, attaching for points, the robot, the packs, goggles and gas masks, a
+drink, the sector's keys by both players, the lost rounds and the broken-off throw named above (the endless pocket has no
+test of its own); and two players with three mercs who order at random
+from old pictures, often twice and across each other, for thousands of steps in and out of a fight and in both
+inventories: the sum of every kind of item, of rounds and of condition stays the same), `full_engine_coop_client_controller` (what stays on the cursor), `coop_panel_plan`,
 `native_coop_stock_panels_*`, `full_engine_coop_client_presentation_interaction` (`n`), `dedicated_coop_tactical_host`
 (walking with an open pack).
 

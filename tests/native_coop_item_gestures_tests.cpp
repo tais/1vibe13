@@ -533,6 +533,319 @@ void Backpack(CoopBookView& view, TacticalActor& ivan)
 	ClearGround();
 }
 
+void Fight(bool on) { RestoreJa2TacticalTurnState(on ? ACTIVE | TURNBASED | INCOMBAT : ACTIVE | REALTIME, OUR_TEAM, 0); }
+// Something small in every pocket and in both hands.
+void FillUp(TacticalActor& merc)
+{
+	for (int place = 0; place < NUM_INV_SLOTS; ++place)
+		if (place >= GUNSLINGPOCKPOS || place == HANDPOS || place == SECONDHANDPOS) Give(merc.inventory()[place], Rag, {50});
+}
+void OnTile(UINT16 item, std::vector<INT16> states, INT32 tile)
+{
+	OBJECTTYPE object;
+	Give(object, item, std::move(states));
+	CHECK(AddItemToPool(tile, &object, VISIBLE, FIRST_LEVEL, 0, -1) != nullptr, "something lies on the ground");
+}
+std::size_t OnGroundOf(UINT16 item)
+{
+	std::size_t count = 0;
+	for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+		count += gWorldItems[slot].fExists && gWorldItems[slot].object.usItem == item ? gWorldItems[slot].object.ubNumberOfObjects : 0;
+	return count;
+}
+
+// One thing made of two, and one hung onto another.
+void Together(CoopBookView& view, TacticalActor& ivan)
+{
+	Strip(ivan);
+	Give(ivan.inventory()[HANDPOS], Clip, {2});
+	Give(ivan.inventory()[SMALLPOCK1POS], Clip, {3});
+	Give(ivan.inventory()[SMALLPOCK2POS], Clip, {1});
+	Give(ivan.inventory()[SMALLPOCK3POS], Rag, {80});
+	Totals before = Count();
+	CHECK(Works(Do(view, Onto(Held(ivan, SMALLPOCK1POS, 1), ivan, HANDPOS, CoopItemPutMode::Merge))) &&
+		ivan.inventory()[HANDPOS][0]->data.ubShotsLeft == 5 && !ivan.inventory()[SMALLPOCK1POS].exists() && Count() == before,
+		"one magazine of two in the hand");
+	CoopBookAnswer answer = Do(view, Onto(Held(ivan, HANDPOS, 1), ivan, SMALLPOCK2POS, CoopItemPutMode::Merge));
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[SMALLPOCK2POS][0]->data.ubShotsLeft == 1 &&
+		ivan.inventory()[HANDPOS][0]->data.ubShotsLeft == 5 && Count() == before, "stock asks about it on no small pocket, so nobody orders it there");
+	answer = Do(view, Onto(Held(ivan, SMALLPOCK3POS, 1), ivan, HANDPOS, CoopItemPutMode::Merge));
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[SMALLPOCK3POS].usItem == Rag && Count() == before,
+		"and nothing comes of a rag and a magazine");
+
+	Strip(ivan);
+	GiveGun(ivan.inventory()[HANDPOS], Pistol, 4);
+	Give(ivan.inventory()[SMALLPOCK1POS], Scope, {90, 70});
+	before = Count();
+	Fight(true);
+	ivan.actionPoints().current() = 4;
+	answer = Do(view, Onto(Held(ivan, SMALLPOCK1POS, 2), ivan, HANDPOS, CoopItemPutMode::Attach));
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[HANDPOS][0]->attachments.empty() &&
+		ivan.actionPoints().current() == 4 && Count() == before, "without the points nothing is hung on");
+	ivan.actionPoints().current() = 100;
+	answer = Do(view, Onto(Held(ivan, SMALLPOCK1POS, 2), ivan, HANDPOS, CoopItemPutMode::Attach));
+	const CoopItemNextHeld next = ReadCoopItemHolds(answer.detail);
+	CHECK(Works(answer) && ivan.inventory()[HANDPOS][0]->attachments.size() == 1 && ivan.inventory()[SMALLPOCK1POS].ubNumberOfObjects == 1 &&
+		ivan.actionPoints().current() == 95 && next.holds && next.place == SMALLPOCK1POS && next.count == 1 && Count() == before,
+		"one goes on for its points, and the other stays on the cursor");
+	Fight(false);
+}
+
+void Robot(CoopBookView& view, TacticalActor& ivan, TacticalActor& robot)
+{
+	Strip(ivan);
+	Strip(robot);
+	const UINT8 body = gMercProfiles[RobotProfile].ubBodyType;
+	gMercProfiles[RobotProfile].ubBodyType = ROBOTNOWEAPON;
+	robot.identity().profile() = RobotProfile;
+	robot.identity().bodyType() = ROBOTNOWEAPON;
+	GiveGun(robot.inventory()[HANDPOS], Pistol, 2);
+	Give(ivan.inventory()[BIGPOCK1POS], Clip, {6});
+	Give(ivan.inventory()[BIGPOCK2POS], Rag, {80});
+	Give(ivan.inventory()[BIGPOCK3POS], Box, {20});
+	const Totals before = Count();
+	CHECK(Works(Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), robot, HANDPOS))) && robot.inventory()[HANDPOS].usItem == Pistol &&
+		robot.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == PistolRounds && Count() == before, "the robot's weapon is loaded");
+	for (const int place : {int(BIGPOCK2POS), int(BIGPOCK3POS)})
+	{
+		const CoopBookAnswer answer = Do(view, Onto(Held(ivan, place, 1), robot, HANDPOS));
+		CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && robot.inventory()[HANDPOS].usItem == Pistol &&
+			Count() == before && !gfDedicatedServerProcessFailed, "but nothing takes its place, and no box of stock's stops the server");
+	}
+	Strip(robot);
+	robot.identity().profile() = NO_PROFILE;
+	robot.identity().bodyType() = REGMALE;
+	gMercProfiles[RobotProfile].ubBodyType = body;
+}
+
+// What went missing in stock itself.
+void NothingVanishes(CoopBookView& view, TacticalActor& ivan)
+{
+	Strip(ivan);
+	GiveGun(ivan.inventory()[HANDPOS], Pistol, 2);
+	Give(ivan.inventory()[BIGPOCK1POS], Box, {20});
+	Totals before = Count();
+	CHECK(Works(Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), ivan, HANDPOS))) && ivan.inventory()[BIGPOCK1POS].usItem != Box &&
+		ivan.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == 2 && Count() == before, "a box on a gun becomes magazines for it");
+	Strip(ivan);
+	GiveGun(ivan.inventory()[HANDPOS], Pistol, 2);
+	Give(ivan.inventory()[BIGPOCK1POS], Box, {20});
+	Weapon[Pistol].ubMagSize = PistolRounds + 1;
+	CoopBookAnswer answer = Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), ivan, HANDPOS));
+	CHECK(answer.outcome == CoopBookOutcome::Refused && ivan.inventory()[BIGPOCK1POS].usItem == Box && Count() == before,
+		"without a magazine of the gun's size the rounds stay in the box");
+	Weapon[Pistol].ubMagSize = PistolRounds;
+
+	// The old inventory, whose stacks are full at four, in a fight, where magazines are swapped.
+	gGameOptions.ubInventorySystem = INVENTORY_OLD;
+	Fight(true);
+	Strip(ivan);
+	GiveGun(ivan.inventory()[HANDPOS], Pistol, 3);
+	Give(ivan.inventory()[BIGPOCK1POS], Clip, {6, 6, 6, 6});
+	before = Count();
+	CHECK(Works(Do(view, Onto(Held(ivan, BIGPOCK1POS, 4), ivan, HANDPOS))) &&
+		ivan.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == PistolRounds && Count() == before,
+		"the magazine out of the gun is kept, though the stack in hand was full");
+	Fight(false);
+	gGameOptions.ubInventorySystem = INVENTORY_NEW;
+
+	// A throw that ends before it began, with no pocket free any more.
+	Strip(ivan);
+	ClearGround();
+	FillUp(ivan);
+	OBJECTTYPE thrown;
+	Give(thrown, Kit, {55});
+	ivan.pendingItem().copyObject(thrown);
+	(void)ivan.pendingItem().beginThrow();
+	before = Count();
+	CHECK(TacticalActorRouteExecution::returnInterruptedThrow(ivan) && !ivan.pendingItem().hasObject() && OnGroundOf(Kit) == 1 &&
+		Count() == before, "what was about to fly lies at the merc's feet");
+	ClearGround();
+}
+
+void OverTheEdge(CoopBookView& view, TacticalActor& ivan)
+{
+	Strip(ivan);
+	Give(ivan.inventory()[BIGPOCK1POS], Rag, {80});
+	Give(ivan.inventory()[BIGPOCK2POS], Helmet, {80});
+	const Totals before = Count();
+	const auto lies = [](UINT16 item, INT32 tile) {
+		for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+			if (gWorldItems[slot].fExists && gWorldItems[slot].object.usItem == item)
+				return gWorldItems[slot].sGridNo == tile && gWorldItems[slot].ubLevel == FIRST_LEVEL;
+		return false;
+	};
+	CHECK(Works(Do(view, CoopItemHand{Held(ivan, BIGPOCK1POS, 1), {}, ivan.position().gridNo() + 1, 0})) &&
+		lies(Rag, ivan.position().gridNo() + 1) && Count() == before, "laid down on the tile beside");
+	CHECK(Works(Do(view, CoopItemHand{Held(ivan, BIGPOCK2POS, 1), {}, ivan.position().gridNo(), 1})) &&
+		lies(Helmet, ivan.position().gridNo()) && !ivan.pendingItem().hasObject() && Count() == before,
+		"and with the roofs in view it is still laid down here, not thrown up there");
+	ClearGround();
+	Give(ivan.inventory()[BIGPOCK1POS], Rag, {80});
+	Fight(true);
+	ivan.actionPoints().current() = 3;
+	const CoopBookAnswer answer = Do(view, CoopItemHand{Held(ivan, BIGPOCK1POS, 1), {}, ivan.position().gridNo() + 4, 0});
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[BIGPOCK1POS].usItem == Rag &&
+		!ivan.pendingItem().hasObject() && ivan.actionPoints().current() == 3, "without the points nothing is thrown");
+	Fight(false);
+}
+
+void Packs(CoopBookView& view, TacticalActor& ivan, TacticalActor& fox)
+{
+	Strip(ivan);
+	Strip(fox);
+	ClearGround();
+	const TacticalEntityId id = GetJa2TacticalEntityId(ivan);
+	Give(ivan.inventory()[BPACKPOCKPOS], Pack, {90});
+	CHECK(Works(Do(view, CoopPackOrder{id, CoopPackAct::Button, false})) && ivan.inventory().dropPackFlag(), "one pack lies on the ground");
+	Give(ivan.inventory()[BIGPOCK1POS], Pack, {70});
+	Totals before = Count();
+	CHECK(Works(Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), ivan, BPACKPOCKPOS))) && ivan.inventory()[BPACKPOCKPOS].usItem == Pack &&
+		!ivan.inventory().dropPackFlag() && Count() == before, "with another on the back the button is about that one");
+	Fight(true);
+	ivan.actionPoints().current() = 3;
+	CHECK(Do(view, CoopItemHand{Held(ivan, BPACKPOCKPOS, 1), {}, ivan.position().gridNo(), 0}).outcome == CoopBookOutcome::Refused &&
+		ivan.inventory()[BPACKPOCKPOS].usItem == Pack && !ivan.inventory().dropPackFlag() && Count() == before,
+		"and stays so when it could not be laid down");
+	Fight(false);
+
+	// A full one for an empty one of the same kind; full it is too big for any pocket, and the
+	// hands and the shoulder hold something.
+	Strip(ivan);
+	ClearGround();
+	for (const int place : {int(HANDPOS), int(SECONDHANDPOS), int(GUNSLINGPOCKPOS)}) Give(ivan.inventory()[place], Rag, {80});
+	LoadBearingEquipment[1].lbeFilledSize = 2;
+	Give(ivan.inventory()[BPACKPOCKPOS], Pack, {90});
+	Give(ivan.inventory()[BIGPOCK4POS], Rag, {50});
+	Give(ivan.inventory()[BIGPOCK1POS], Pack, {70});
+	before = Count();
+	const CoopBookAnswer answer = Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), ivan, BPACKPOCKPOS));
+	CHECK(Works(answer) && (answer.detail & CoopItemOnGround) != 0 && ivan.inventory()[BPACKPOCKPOS][0]->data.objectStatus == 70 &&
+		!ivan.inventory()[BIGPOCK4POS].exists() && OnGroundOf(Pack) == 1 && Count() == before, "the full one lies on the ground with what it holds");
+	LoadBearingEquipment[1].lbeFilledSize = 1;
+	ClearGround();
+
+	// Everybody's, down and up again, twice each.
+	Strip(ivan);
+	Give(ivan.inventory()[BPACKPOCKPOS], Pack, {90});
+	Give(fox.inventory()[BPACKPOCKPOS], Pack, {80});
+	Give(fox.inventory()[BIGPOCK4POS], Rag, {50});
+	before = Count();
+	for (const CoopPackAct act : {CoopPackAct::AllDrop, CoopPackAct::AllDrop, CoopPackAct::AllTake, CoopPackAct::AllTake, CoopPackAct::Everyone, CoopPackAct::Everyone})
+	{
+		(void)Do(view, CoopPackOrder{id, act, false});
+		CHECK(Count() == before && ivan.inventory()[BPACKPOCKPOS].exists() == !ivan.inventory().dropPackFlag() &&
+			fox.inventory()[BPACKPOCKPOS].exists() == !fox.inventory().dropPackFlag(), "every pack is worn or on the ground");
+	}
+	CHECK(ivan.inventory()[BPACKPOCKPOS].exists() && fox.inventory()[BIGPOCK4POS].usItem == Rag && !OnGround(), "and at last on the backs again");
+	Strip(fox);
+	Strip(ivan);
+}
+
+void OnTheBody(CoopBookView& view, TacticalActor& ivan, TacticalActor& fox, TacticalActor& guest)
+{
+	Strip(ivan);
+	Strip(fox);
+	Strip(guest);
+	Give(ivan.inventory()[SMALLPOCK1POS], Canteen, {60});
+	Give(ivan.inventory()[BIGPOCK1POS], Rag, {80});
+	Give(ivan.inventory()[HEAD1POS], SunGoggles, {80});
+	Give(ivan.inventory()[SMALLPOCK2POS], NightGoggles, {80});
+	Give(fox.inventory()[SMALLPOCK1POS], GasMask, {80});
+	Give(fox.inventory()[SMALLPOCK2POS], SunGoggles, {80});
+	Give(guest.inventory()[SMALLPOCK1POS], GasMask, {80});
+	const Totals before = Count();
+	const TacticalEntityId id = GetJa2TacticalEntityId(ivan);
+	const auto left = [&] { return static_cast<int>(ivan.inventory()[SMALLPOCK1POS][0]->data.objectStatus); };
+	CoopBookAnswer answer = Do(view, CoopItemUse{Held(ivan, BIGPOCK1POS, 1), id});
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[BIGPOCK1POS].exists(), "nobody eats a rag");
+	const CoopItemUse drink{Held(ivan, SMALLPOCK1POS, 1), id};
+	CHECK(Works(Do(view, drink)) && left() == 40, "one drink out of a canteen");
+	CHECK(Do(view, drink).outcome == CoopBookOutcome::Stale && left() == 40, "and not two");
+	CHECK(Works(Do(view, CoopItemUse{Held(ivan, SMALLPOCK1POS, 1), GetJa2TacticalEntityId(fox)})) && left() == 20, "one for a teammate");
+	CHECK(Do(view, CoopItemUse{Held(ivan, SMALLPOCK1POS, 1), GetJa2TacticalEntityId(guest)}).outcome == CoopBookOutcome::Refused && left() == 20,
+		"the other player's merc drinks when they say so");
+	Fight(true);
+	ivan.actionPoints().current() = 2;
+	answer = Do(view, CoopItemUse{Held(ivan, SMALLPOCK1POS, 1), id});
+	CHECK(answer.outcome == CoopBookOutcome::Refused && (answer.detail & CoopItemSaidIt) != 0 && left() == 20, "without the points stock says so itself");
+	Fight(false);
+	ivan.actionPoints().current() = 100;
+
+	for (const CoopItemKey key : {CoopItemKey::Goggles, CoopItemKey::Goggles, CoopItemKey::DayNight, CoopItemKey::DayNight, CoopItemKey::Goggles})
+		CHECK(Works(Do(view, CoopItemKeyOrder{id, key, 0})) && Count() == before, "goggles change places and are never lost");
+	CHECK(Works(Do(view, CoopItemKeyOrder{id, CoopItemKey::GasMasks, 0})) && Count() == before &&
+		(fox.inventory()[HEAD1POS].usItem == GasMask || fox.inventory()[HEAD2POS].usItem == GasMask), "gas masks go on");
+	CHECK(guest.inventory()[SMALLPOCK1POS].usItem == GasMask, "but not on the other player's mercs");
+	for (TacticalActor* merc : {&ivan, &fox, &guest}) Strip(*merc);
+}
+
+// The keys for everything that lies in the sector, by both players.
+void InTheSector(CoopBookView& view, CoopBookView& other, TacticalActor& ivan, TacticalActor& fox, TacticalActor& guest)
+{
+	for (TacticalActor* merc : {&ivan, &fox, &guest}) Strip(*merc);
+	ClearGround();
+	const CoopSectorItemsOrder boxes{GetJa2TacticalEntityId(ivan), CoopSectorItemsAct::Boxes};
+	const CoopSectorItemsOrder theirs{GetJa2TacticalEntityId(guest), CoopSectorItemsAct::Boxes};
+	const CoopSectorItemsOrder crates{GetJa2TacticalEntityId(ivan), CoopSectorItemsAct::Crates};
+	OnTile(Clip, {6, 6, 6, 3}, Middle() + 1);
+	OnTile(Clip, {5, 2}, Middle() - 1);
+	OnTile(Tracer, {6}, Middle() + 1);
+	Totals before = Count();
+	gTacticalStatus.fEnemyInSector = TRUE;
+	const CoopBookAnswer answer = Do(view, boxes);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && OnGroundOf(Clip) == 6, "not with enemies in the sector");
+	gTacticalStatus.fEnemyInSector = FALSE;
+	CHECK(Works(Do(view, boxes)) && Count() == before && OnGroundOf(Clip) == 0 && OnGroundOf(Box) == 2, "loose rounds go into boxes");
+	CHECK(Works(Do(other, theirs)) && Works(Do(view, boxes)) && Count() == before, "again, by both, changes nothing");
+	ClearGround();
+	CHECK(Count().empty(), "somebody took them all");
+	OnTile(Clip, {6, 6}, Middle() + 1);
+	before = Count();
+	CHECK(Works(Do(view, boxes)) && Count() == before && OnGroundOf(Box) == 1, "nothing goes into a box that is gone");
+	OnTile(Clip, {4}, Middle() - 1);
+	Give(guest.inventory()[BIGPOCK1POS], Box, {3});
+	before = Count();
+	CHECK(Works(Do(other, theirs)) && Works(Do(view, crates)) && Works(Do(view, crates)) && Count() == before && OnGroundOf(Crate) == 1,
+		"and boxes go into crates");
+	ClearGround();
+
+	Strip(guest);
+	gGameExternalOptions.gfShiftFUnloadWeapons = gGameExternalOptions.gfShiftFRemoveAttachments = TRUE;
+	OBJECTTYPE gun, scope;
+	GiveGun(gun, Pistol, 4);
+	Give(scope, Scope, {80});
+	gun[0]->attachments.push_back(scope);
+	CHECK(AddItemToPool(Middle() + 2, &gun, VISIBLE, FIRST_LEVEL, 0, -1) != nullptr, "a loaded gun with a scope");
+	OnTile(Clip, {6, 2}, Middle() - 1);
+	OnTile(Clip, {3, 3}, Middle() + 1);
+	OnTile(Kit, {70, 60}, Middle() + 1);
+	OnTile(Kit, {20}, Middle() - 2);
+	before = Count();
+	for (const CoopSectorItemsAct act : {CoopSectorItemsAct::Separate, CoopSectorItemsAct::SortAmmo, CoopSectorItemsAct::Merge,
+			CoopSectorItemsAct::SeparateSort, CoopSectorItemsAct::Organize})
+	{
+		CHECK(Works(Do(view, CoopSectorItemsOrder{GetJa2TacticalEntityId(ivan), act})) && Count() == before, "sorting loses nothing");
+		CHECK(Works(Do(other, CoopSectorItemsOrder{GetJa2TacticalEntityId(guest), act})) && Count() == before, "whoever sorts");
+	}
+	CHECK(OnGroundOf(Scope) == 1, "the scope was taken off the gun");
+	const auto gathered = [&](const TacticalActor& by, CoopBookView& who) {
+		const CoopSectorItemsOrder gather{GetJa2TacticalEntityId(by), CoopSectorItemsAct::Gather};
+		bool there = Works(Do(who, gather)) && Works(Do(who, gather)) && Count() == before;
+		for (std::size_t slot = 0; slot < gWorldItems.size(); ++slot)
+		{
+			if (!gWorldItems[slot].fExists) continue;
+			there = there && gWorldItems[slot].sGridNo == by.position().gridNo();
+			// Stock hides what it moved until a merc has looked there again.
+			gWorldItems[slot].bVisible = VISIBLE;
+		}
+		return there;
+	};
+	CHECK(gathered(ivan, view), "it all lies at the feet of who gathers");
+	CHECK(gathered(guest, other), "and then at the other's");
+	ClearGround();
+}
+
 // Two players with a merc or two each, who order at random from what they last saw, and
 // often twice.
 void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> mercs, std::uint32_t seed, bool combat)
@@ -551,6 +864,7 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 		Give(merc->inventory()[SMALLPOCK1POS], Clip, {6, 3, 5});
 		Give(merc->inventory()[SMALLPOCK2POS], Kit, {90, 40});
 		Give(merc->inventory()[SMALLPOCK3POS], Tracer, {6, 1});
+		Give(merc->inventory()[SMALLPOCK4POS], Scope, {90, 80});
 		Give(merc->inventory()[HELMETPOS], Helmet, {90});
 		merc->inventory()[SECONDHANDPOS].initialize();
 		Give(merc->inventory()[SECONDHANDPOS], Rag, {60});
@@ -573,7 +887,7 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 	look(seen[1]);
 	int applied = 0, refused = 0, stale = 0;
 	bool constant = true;
-	for (int step = 0; step < 1500 && constant; ++step)
+	for (int step = 0; step < 4000 && constant; ++step)
 	{
 		const int player = roll(2);
 		CoopBookView& view = player ? two : one;
@@ -605,13 +919,26 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 		{
 			if (what < 12)
 				answer = Do(view, CoopItemPut{held, GetJa2TacticalEntityId(taker), static_cast<std::uint8_t>(target), picture.marks[{to, target}],
-					static_cast<CoopItemPutMode>(what < 8 ? 0 : what < 11 ? 1 : 3)});
+					what < 8 ? CoopItemPutMode::Place : what < 10 ? CoopItemPutMode::Join : what == 10 ? CoopItemPutMode::Attach : CoopItemPutMode::Merge});
 			else if (what < 15) answer = Do(view, CoopItemTidy{held.merc, held.place, held.mark});
 			else if (what < 18) answer = Do(view, CoopItemHand{held, GetJa2TacticalEntityId(taker), taker.position().gridNo(), 0});
-			else if (what == 18) answer = Do(view, CoopItemKeyOrder{held.merc, roll(2) ? CoopItemKey::Hands : CoopItemKey::Stow, 0});
-			else answer = Do(view, CoopPackOrder{held.merc, roll(2) ? CoopPackAct::Zipper : CoopPackAct::Button, false});
+			else if (what == 18)
+			{
+				const int key = roll(3);
+				answer = Do(view, CoopItemKeyOrder{held.merc, key == 0 ? CoopItemKey::Hands : key == 1 ? CoopItemKey::Stow : CoopItemKey::Draw,
+					key == 2 ? static_cast<std::int32_t>(roll(2) ? Rag : Pistol) : 0});
+			}
+			else
+			{
+				const CoopPackAct acts[] = {CoopPackAct::Zipper, CoopPackAct::Button, CoopPackAct::Everyone, CoopPackAct::AllDrop, CoopPackAct::AllTake};
+				answer = Do(view, CoopPackOrder{held.merc, acts[roll(5)], false});
+			}
 			++(answer.outcome == CoopBookOutcome::Applied ? applied : answer.outcome == CoopBookOutcome::Stale ? stale : refused);
-			if (Count() != before)
+			bool packs = true;
+			for (const TacticalActor* merc : mercs)
+				packs = packs && !(UsingNewInventorySystem() && merc->inventory()[BPACKPOCKPOS].exists() && merc->inventory().dropPackFlag());
+			CHECK(packs, "whoever has a pack on the back left none behind");
+			if (Count() != before || !packs)
 			{
 				constant = false;
 				std::printf("step %d: what %d, from %d:%d to %d:%d, count %d, answer %d\n", step, what, from, source, to, target,
@@ -665,6 +992,7 @@ int main()
 	APBPConstants[AP_BACK_PACK] = 5;
 	APBPConstants[AP_OPEN_ZIPPER] = APBPConstants[AP_CLOSE_ZIPPER] = 4;
 	APBPConstants[AP_TOSS_ITEM] = 8;
+	APBPConstants[AP_DRINK] = 5;
 	for (int tile = -4; tile <= 4; ++tile)
 		for (int row = -4; row <= 4; ++row) GetMapElement(Middle() + tile + row * WORLD_COLS).ubTerrainID = FLAT_GROUND;
 	for (int team = 0; team < MAXTEAMS; ++team)
@@ -675,6 +1003,16 @@ int main()
 	gTacticalStatus.Team[OUR_TEAM].bFirstID = SoldierID{0};
 	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{3};
 	MakeItems();
+	// Ten tiles to every side of the middle can be walked on, and nothing beyond.
+	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
+	CHECK(gubWorldMovementCosts && InitPathAI(), "stock finds its ways");
+	if (!gubWorldMovementCosts) return 1;
+	std::memset(gubWorldMovementCosts, TRAVELCOST_BLOCKED, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	for (int tile = -10; tile <= 10; ++tile)
+		for (int row = -10; row <= 10; ++row)
+			std::memset(gubWorldMovementCosts[Middle() + tile + row * WORLD_COLS], TRAVELCOST_FLAT, sizeof(gubWorldMovementCosts[0]));
+	gMapInformation.sCenterGridNo = Middle();
+	gMapInformation.sIsolatedGridNo = -1;
 	gNumTilesPerType[GUNS] = 1;
 	gTileTypeStartIndex[GUNS] = 0;
 	gTileDatabase[0].fType = GUNS;
@@ -710,6 +1048,20 @@ int main()
 	Keys(one, ivan);
 	std::puts("backpack");
 	Backpack(one, ivan);
+	std::puts("one of two");
+	Together(one, ivan);
+	std::puts("the robot");
+	Robot(one, ivan, fox);
+	std::puts("nothing vanishes");
+	NothingVanishes(one, ivan);
+	std::puts("over the edge of the panel");
+	OverTheEdge(one, ivan);
+	std::puts("packs");
+	Packs(one, ivan, fox);
+	std::puts("on the body");
+	OnTheBody(one, ivan, fox, guest);
+	std::puts("in the sector");
+	InTheSector(one, two, ivan, fox, guest);
 	std::puts("at random");
 	AtRandom(one, two, {&ivan, &fox, &guest}, 7, false);
 	AtRandom(one, two, {&ivan, &fox, &guest}, 11, false);
@@ -721,6 +1073,9 @@ int main()
 	RestoreJa2TacticalTurnState(ACTIVE | REALTIME, OUR_TEAM, 0);
 	gGameOptions.ubInventorySystem = INVENTORY_OLD;
 	AtRandom(one, two, {&ivan, &fox, &guest}, 17, false);
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	AtRandom(one, two, {&ivan, &fox, &guest}, 19, true);
+	RestoreJa2TacticalTurnState(ACTIVE | REALTIME, OUR_TEAM, 0);
 
 	for (TacticalActor* merc : {&ivan, &fox, &guest})
 	{
@@ -729,6 +1084,9 @@ int main()
 		merc->animationCache().reset();
 	}
 	ClearGround();
+	ShutDownPathAI();
+	MemFree(gubWorldMovementCosts);
+	gubWorldMovementCosts = nullptr;
 	gAnimSurfaceDatabase[0] = surface;
 	ReleaseWorldTileMap();
 	if (failures) return 1;
