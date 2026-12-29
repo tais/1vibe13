@@ -112,8 +112,6 @@
 #include "Soldier Components.h"
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
-#include <Multiplayer/CoopAutoResolve.h>
-#include <Multiplayer/CoopPlacement.h>
 
 #include <algorithm>
 #include <chrono>

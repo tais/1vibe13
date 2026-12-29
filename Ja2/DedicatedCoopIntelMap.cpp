@@ -20,11 +20,14 @@ std::wstring TextOf(const CHAR16 (&text)[Size])
 {
 	return std::wstring(text, wcsnlen(text, Size));
 }
+
+// Every player can open the map over a loaded sector too; not while one loads.
+bool SomeoneHasTheMap(const CoopBookView& view) { return view.strategic || view.tactical; }
 }
 
 void WriteDedicatedCoopIntelMap(const CoopBookView& view, CoopBookPublisher& book)
 {
-	if (!view.strategic) return;
+	if (!SomeoneHasTheMap(view)) return;
 	DetermineMapIntelData(0);
 	CoopIntelMap map;
 	map.available = true;
@@ -47,7 +50,7 @@ void WriteDedicatedCoopIntelMap(const CoopBookView& view, CoopBookPublisher& boo
 
 void WriteDedicatedCoopWeatherMap(const CoopBookView& view, CoopBookPublisher& book)
 {
-	if (!view.strategic) return;
+	if (!SomeoneHasTheMap(view)) return;
 	CoopWeatherMap map;
 	map.changes = gGameExternalOptions.gfAllowRain || gGameExternalOptions.gfAllowSandStorms ||
 		gGameExternalOptions.gfAllowSnow;

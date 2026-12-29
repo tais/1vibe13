@@ -420,6 +420,8 @@ static void TakeNewPMCRecords( )
 		const INT16 chosen = list.GetSelectedEntryKey( );
 		list.Destroy( );
 		FillPMCLandingSectors( );
+		// Not another place under the same number when the chosen one is lost.
+		list.SetNthEntry( 0 );
 		list.SetSelectedEntryKey( chosen );
 		gPMCShownSectors = gLaptopGate.pmcSectors;
 	}

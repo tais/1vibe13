@@ -14427,7 +14427,7 @@ function and checks it first; everything else on the pages only looks at the cop
 | W.H.O. | the subscription (needs the setting for strategic disease, off in the installed game) | order |
 | Production | the switches of the factories, sent when the page is left (setting for factories, off) | order |
 | Militia roster | dismissing one of them (setting for individual militia, off) | order |
-| Rebel command | the whole site (setting, off) | hidden |
+| Rebel command | the whole site (setting, off): directives, teams, actions and missions, none of which has an order | hidden |
 | Briefing room, encyclopedia | nothing in the campaign (settings, off) | hidden |
 
 No mail of this campaign asks for a decision: stock's only question about mail is whether to delete it. The mail in which
@@ -14435,7 +14435,8 @@ Enrico waits for an answer belongs to Unfinished Business.
 
 - **The company (`Laptop/PMC.cpp`).** The server says where its people can land, because a client does not know which
   sectors are quiet. A team that another player hired first, a sector that was lost or a higher price is "out of date", and
-  nobody pays.
+  nobody pays. Like all hiring, a team, the subscription and a dismissal also go beside a won sector and wait for the end
+  of a battle.
 - **The intel market (`Laptop/Intelmarket.cpp`).** The two lines of the hour are the server's. A line is bought by its number
   and its text together, since the numbers shift when a helicopter is lost. Nobody pays twice for the same look at the map
   or the same line. Points, not money, so it also works while a squad is in a sector, as in stock. In single player a part of
@@ -14451,7 +14452,8 @@ Enrico waits for an answer belongs to Unfinished Business.
 stock's pictures, colours, symbols, words and the note that comes with the first look. The server works both maps out with
 stock's own `DetermineMapIntelData` and sends them as pages 0 and 1 of the chapter Intel (`Multiplayer/CoopIntelMap.h`,
 `Ja2/DedicatedCoopIntelMap.*`, `Ja2/CoopClientIntelMap.*`): generals and terrorists the team knows of, raids, transports,
-turncoats, factories and the places the quests' script marks. Once the intel map was looked at, a sector's box says the same
+turncoats, factories and the places the quests' script marks. Both also come while a sector is loaded, because the map can
+be opened over it. Once the intel map was looked at, a sector's box says the same
 in words, as in stock. The Weather button is only there when the settings allow rain, storms or snow. The button of the
 disease map is missing (the setting is off); its place stays free.
 

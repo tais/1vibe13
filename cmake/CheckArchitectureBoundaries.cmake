@@ -11170,12 +11170,12 @@ require_ordered_fragments(coop_book_runtime_code
   "!publishBook())")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_laptop_place_source)
 require_ordered_fragments(coop_laptop_place_source
-  "The laptop must close for a battle's own window, for one of stock's other pages and for a sector"
+  "The laptop must close for a question or a battle, for one of stock's other pages and for a sector that is not won"
   "bool LaptopMayShow("
-  "!CoopClientBookPage(CoopSession::CoopBookChapter::AutoResolve, CoopSession::CoopAutoResolveFightPage) &&"
-  "!CoopClientBookPage(CoopSession::CoopBookChapter::Placement, CoopSession::CoopPlacementSquadPage) &&"
+  "!CoopClientPlayerWanted(campaign) && !campaign.campaignComplete && !runtime.selfRetirementPending() &&"
   "bool RunStockLaptop("
-  "if (presentationReady || CoopClientPageOpen() || !runtime.campaignStatus(status, leader) || !LaptopMayShow(runtime, status))"
+  "if (!MapView.laptop() || CoopClientPageOpen() || !runtime.campaignStatus(status, leader) || CoopClientPlayerWanted(status) ||"
+  "!MapCampaignStatus(runtime, status, leader) || !LaptopMayShow(runtime, status))"
   "CloseCoopClientStockScreen();"
   "return RunCoopClientStockScreen();")
 

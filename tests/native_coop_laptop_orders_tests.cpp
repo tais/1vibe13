@@ -20,6 +20,7 @@
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopMissionBootstrap.h"
 #include "Dialogue Control.h"
+#include "DropDown.h"
 #include "email.h"
 #include "FileMan.h"
 #include "files.h"
@@ -94,6 +95,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -115,6 +117,18 @@ void FilterProductionData();
 void callbacktoggle(INT32 usId);
 void WriteAlteredProductionData();
 void MilitiaPersonalDataTableFireConfirmationCallback(UINT8 val);
+void BtnFlowerOrderSendButtonCallback(GUI_BUTTON* btn, INT32 reason);
+void PMCButtonCallback(GUI_BUTTON* btn, INT32 reason);
+void PMCTeamHireCallback(GUI_BUTTON* btn, INT32 reason);
+void BuyLinkRegionCallBack(MOUSE_REGION* pRegion, INT32 iReason);
+void IntelBuyButtonCallback(GUI_BUTTON* btn, INT32 reason);
+void IntelSellButtonCallback(GUI_BUTTON* btn, INT32 reason);
+extern std::vector<PDestinationStruct> gDestinationTable;
+extern std::size_t gCurrentlySelectedFlowerLocation;
+extern INT32 gPMCButton[4], gIntelBuyButton[2], gIntelSellButton[5];
+extern LaptopIntelOffer sIntelInfo[LaptopIntelOffers];
+extern std::vector<std::pair<INT16, STR16>> gPhotoFactsTakenVector;
+extern INT16 gPhotoFactsCurrentTaken;
 // Quests.cpp: what the scripts of the campaign remember.
 extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
 extern CPostalService gPostalService;
@@ -879,10 +893,11 @@ void Company(Fixture& fixture)
 }
 
 // What a writer of the map's pages sends; nothing: no page.
-std::vector<std::uint8_t> MapPage(void (*write)(const CoopBookView&, CoopBookPublisher&), bool strategic = true)
+std::vector<std::uint8_t> MapPage(void (*write)(const CoopBookView&, CoopBookPublisher&), bool strategic = true, bool tactical = false)
 {
 	CoopBookView view;
 	view.strategic = strategic;
+	view.tactical = tactical;
 	CoopBookPublisher book;
 	TransportPeer transport{};
 	write(view, book);
@@ -904,7 +919,11 @@ void WeatherMap()
 	gGameExternalOptions.gfAllowSnow = TRUE;
 	CHECK(ReadCoopWeatherMap(MapPage(&WriteDedicatedCoopWeatherMap), weather) && weather.changes, "snow is weather that changes");
 	CHECK(MapPage(&WriteDedicatedCoopWeatherMap, false).empty() && MapPage(&WriteDedicatedCoopIntelMap, false).empty(),
-		"nobody looks at the map from inside a sector");
+		"nobody looks at the map while a sector loads");
+	CHECK(MapPage(&WriteDedicatedCoopWeatherMap, false, true) == MapPage(&WriteDedicatedCoopWeatherMap) &&
+		!MapPage(&WriteDedicatedCoopIntelMap, false, true).empty() &&
+		MapPage(&WriteDedicatedCoopIntelMap, false, true) == MapPage(&WriteDedicatedCoopIntelMap),
+		"from inside one it is the same map");
 	gGameExternalOptions.gfAllowSnow = FALSE;
 	SectorInfo[Desert].usWeather = SectorInfo[Coast].usWeather = 0;
 }
@@ -1213,6 +1232,10 @@ void NothingHappensOnACopy(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HireAim, hire).outcome == CoopBookOutcome::Applied, "someone is on the team");
 	OpenFactory();
 	OpenRoster();
+	gGameExternalOptions.fIntelResource = TRUE;
+	LaptopSaveInfo.dIntelPool = 100;
+	gPMCData = {};
+	gPMCData.usRegularsAvailable = 3;
 	Asked asked;
 	gLaptopGate.mirror = true;
 	gLaptopGate.orders = &asked;
@@ -1244,6 +1267,55 @@ void NothingHappensOnACopy(Fixture& fixture)
 		std::wstring name = L"copy";
 		CHECK(!SaveGame(1, name.data()), "a client saves no campaign");
 	}, nullptr);
+
+	// The pages of the florist, the company and the intel market, as their buttons leave them.
+	GUI_BUTTON button{};
+	const auto press = [&](void (*callback)(GUI_BUTTON*, INT32), INT32 id) {
+		button.IDNum = id;
+		button.uiFlags = BUTTON_CLICKED_ON;
+		callback(&button, MSYS_CALLBACK_REASON_LBUTTON_UP);
+	};
+	gDestinationTable.clear();
+	for (auto& destination : gPostalService.LookupDestinationList()) gDestinationTable.push_back(&destination);
+	gCurrentlySelectedFlowerLocation = 1;
+	quiet("flowers", [&] { press(&BtnFlowerOrderSendButtonCallback, 1); }, "flowers");
+	gDestinationTable.clear();
+	quiet("flowers for nowhere", [&] { press(&BtnFlowerOrderSendButtonCallback, 1); }, nullptr);
+
+	std::wstring place = L"a place";
+	std::vector<std::pair<INT16, STR16>> places{{static_cast<INT16>(SECTOR(13, 2)), place.data()}}, parts{{6, place.data()}};
+	DropDownTemplate<DROPDOWNNR_PMC_LOCATION>::getInstance().SetEntries(places);
+	std::iota(std::begin(gPMCButton), std::end(gPMCButton), 1);
+	quiet("a company of nobody", [&] { press(&PMCTeamHireCallback, 5); }, nullptr);
+	quiet("one more of the company", [&] { press(&PMCButtonCallback, 1); }, nullptr);
+	quiet("the company's team", [&] { press(&PMCTeamHireCallback, 5); }, "company");
+	quiet("one fewer", [&] { press(&PMCButtonCallback, 2); press(&PMCTeamHireCallback, 5); }, nullptr);
+	std::fill(std::begin(gPMCButton), std::end(gPMCButton), -1);
+	DropDownTemplate<DROPDOWNNR_PMC_LOCATION>::getInstance().ClearEntries();
+
+	DropDownTemplate<DROPDOWN_INTEL_BUY>::getInstance().SetEntries(parts);
+	std::iota(std::begin(gIntelBuyButton), std::end(gIntelBuyButton), 1);
+	quiet("a look at the map", [&] { press(&IntelBuyButtonCallback, 1); }, "scan");
+	quiet("a closer look", [&] { press(&IntelBuyButtonCallback, 2); }, "scan");
+	std::fill(std::begin(gIntelBuyButton), std::end(gIntelBuyButton), -1);
+	DropDownTemplate<DROPDOWN_INTEL_BUY>::getInstance().ClearEntries();
+	const LaptopIntelOffer general{0, 8, 50}, sold{-1, 7, 0}, dear{1, 9, 5000};
+	sIntelInfo[0] = general; sIntelInfo[1] = sold; sIntelInfo[2] = dear;
+	MOUSE_REGION line{};
+	const auto click = [&](INT32 number) {
+		MSYS_SetRegionUserData(&line, 0, number);
+		BuyLinkRegionCallBack(&line, MSYS_CALLBACK_REASON_LBUTTON_UP);
+	};
+	quiet("something to know", [&] { click(0); }, "intel");
+	quiet("what is sold or too dear", [&] { click(1); click(2); }, nullptr);
+	std::fill(std::begin(sIntelInfo), std::end(sIntelInfo), LaptopIntelOffer{});
+	gPhotoFactsTakenVector.assign(1, {203, place.data()});
+	gPhotoFactsCurrentTaken = 0;
+	std::iota(std::begin(gIntelSellButton), std::end(gIntelSellButton), 1);
+	quiet("a photo", [&] { press(&IntelSellButtonCallback, 3); }, "photo");
+	gPhotoFactsTakenVector.clear();
+	quiet("no photo", [&] { press(&IntelSellButtonCallback, 3); }, nullptr);
+	std::fill(std::begin(gIntelSellButton), std::end(gIntelSellButton), -1);
 
 	quiet("a subscription", [] { SelectLinkRegionCallBack_WHO_Contract(nullptr, MSYS_CALLBACK_REASON_LBUTTON_UP); }, "subscribe");
 	quiet("a switch of a factory", [] { FilterProductionData(); callbacktoggle(0); }, nullptr);
@@ -1278,6 +1350,8 @@ void NothingHappensOnACopy(Fixture& fixture)
 	++gMercProfiles[MercMerc].bMercStatus;
 	CHECK(compare(CoopCampaignSection::Laptop).campaign && compare(CoopCampaignSection::Profiles).campaign, "and more is seen");
 	gLaptopGate = {};
+	gGameExternalOptions.fIntelResource = FALSE;
+	gPMCData = {};
 	CloseRoster();
 	CloseFactory();
 }
