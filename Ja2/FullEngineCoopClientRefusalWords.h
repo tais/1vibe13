@@ -27,7 +27,7 @@ struct FullEngineCoopClientRefusalSentence
 	const char* operator()(const CoopSession::CycleWeaponModeTacticalIntent&) const noexcept { return "This weapon fires in no other way."; }
 	const char* operator()(const CoopSession::CycleScopeModeTacticalIntent&) const noexcept { return "This weapon has no other sight."; }
 	const char* operator()(const CoopSession::DoorOpenCloseTacticalIntent&) const noexcept { return "That does not open or close now."; }
-	const char* operator()(const CoopSession::DoorActionTacticalIntent&) const noexcept { return "That does not open or close now."; }
+	const char* operator()(const CoopSession::DoorActionTacticalIntent&) const noexcept { return "The merc cannot do that to it now."; }
 	const char* operator()(const CoopSession::BeginFirstAidTacticalIntent&) const noexcept { return "The merc cannot help there now."; }
 	const char* operator()(const CoopSession::SwapInventorySlotsTacticalIntent&) const noexcept { return "That cannot be done with the item now."; }
 	const char* operator()(const CoopSession::TransferInventoryItemTacticalIntent&) const noexcept { return "That cannot be done with the item now."; }

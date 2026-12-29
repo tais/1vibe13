@@ -43,6 +43,8 @@
 #include "CampaignClockAdapter.h"
 #include "Campaign Types.h"
 #include "Creature Spreading.h"
+#include "Game Event Hook.h"
+#include "CampaignEventAdapter.h"
 #include "Overhead.h"
 #include "Game Clock.h"
 #include "Soldier Profile.h"
@@ -197,6 +199,41 @@ int TestCreatureAttack()
 	squad.ubSectorX = 9; squad.ubSectorY = 1;
 	attack(L". The militia beat them off.");
 	CHECK(sector.ubNumberOfCivsAtLevel[REGULAR_MILITIA] == 5, "the militia lose nobody");
+
+	// They come into the sector the players stand in: stock's lock on the clock would stay for good, because
+	// nobody on a server leaves the map screen. (A client of the old multiplayer puts no creatures there itself.)
+	squad.ubSectorX = 13; squad.ubSectorY = 4;
+	{
+		const bool networked = is_networked;
+		[[maybe_unused]] const auto screen = OverrideCurrentScreen(GAME_SCREEN);
+		SetJa2TacticalWorldSector(13, 4, 0); is_networked = true;
+		for (const bool coop : {true, false})
+		{
+			if (!coop) InstallDedicatedServerOptions(DedicatedServerOptions{});
+			told.clear(); UnLockPauseState(); UnPauseGame();
+			CreatureAttackTown(SEC_D13, TRUE);
+			CHECK(told.empty() && gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD && GamePaused(), "they come into the loaded sector");
+			CHECK((PauseStateLocked() != FALSE) != coop, "and only stock's own game locks the clock");
+			ResetCreatureAttackVariables(); UnLockPauseState(); UnPauseGame();
+		}
+		InstallDedicatedServerOptions(options);
+		is_networked = networked;
+	}
+
+	// A raid that finds a battle going on comes again as a raid.
+	NotifyJa2TacticalWorldLoaded(1);
+	gTacticalStatus.fEnemyInSector = TRUE;
+	for (const auto& [raid, event] : {std::pair{CREATURE_ATTACK_TYPE_BLOODCAT, EVENT_BLOODCAT_ATTACK},
+		std::pair{CREATURE_ATTACK_TYPE_ZOMBIE, EVENT_ZOMBIE_ATTACK}, std::pair{CREATURE_ATTACK_TYPE_BANDIT, EVENT_BANDIT_ATTACK}})
+	{
+		GetJa2CampaignEventQueue().clear();
+		CreatureAttackTown_OtherCreatures(SEC_D13, static_cast<UINT8>(raid));
+		const auto* again = GetJa2CampaignEventQueue().head();
+		CHECK(GetJa2CampaignEventQueue().size() == 1 && again && again->callbackId == event && again->parameter == SEC_D13, "a raid that has to wait stays a raid");
+	}
+	GetJa2CampaignEventQueue().clear();
+	gTacticalStatus.fEnemyInSector = FALSE;
+	NotifyJa2TacticalWorldUnloaded();
 
 	gpGroupList = nullptr;
 	ReleaseJa2TacticalEntity(merc);

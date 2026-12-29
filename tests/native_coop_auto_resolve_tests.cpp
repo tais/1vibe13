@@ -350,6 +350,26 @@ void EverybodyLeaves(DedicatedCoopArrivalState& state, std::uint64_t decision, T
 }
 
 // Stock's prison, and the script that begins its quest.
+// More soldiers than stock's battle has cells for: who gets none stays out of it, and nobody is lost.
+void Crowd(DedicatedCoopArrivalState& state, std::uint64_t decision)
+{
+	Table table;
+	CHECK(table.order(0, Order::Start, decision).outcome == Outcome::Applied && table.frame() && gpAR, "it begins");
+	if (!gpAR) return;
+	CHECK(gpAR->ubEnemies == 255 && gpAR->ubElites == 40 && gpAR->ubTroops == 215, "the best soldiers take the cells there are");
+	unsigned stand = 0;
+	for (INT32 i = 0; i < gpAR->ubEnemies; ++i) stand += gpEnemies[i].pSoldier && gpEnemies[i].pSoldier->vitals().health() ? 1 : 0;
+	CHECK(stand == 255, "with a soldier in each of them");
+	CoopAutoResolveFight fight;
+	CHECK(table.fight(0, fight) && fight.enemyCount == 255 && fight.enemies.size() == MaximumCoopAutoResolveEnemies, "the players see as many as stock draws");
+	for (int player : {0, 1}) CHECK(table.order(player, Order::RetreatAll, decision).outcome == Outcome::Applied, "both call their mercs back");
+	Calm();
+	CHECK(table.fightOn(decision), "until nobody is left");
+	CHECK(table.order(0, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() && !state.size(),
+		"the campaign goes on");
+	CHECK(NumNonPlayerTeamMembersInSector(9, 1, ENEMY_TEAM) == 273, "and every soldier is still in the sector");
+}
+
 bool InPrison(const TacticalActor& merc)
 {
 	return merc.assignment().current() == ASSIGNMENT_POW && merc.deployment().sectorX() == 13 && merc.deployment().sectorY() == 9 &&
@@ -587,10 +607,10 @@ int main(int argc, char** argv)
 	using Prepared = DedicatedCoopArrivalPrepareResult;
 	const auto wanted = [&](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
 	const bool militia = wanted("--militia"), atOnce = wanted("--server-stops"), leave = wanted("--retreat"),
-		captured = wanted("--surrender"), prisoner = wanted("--one-surrenders");
+		captured = wanted("--surrender"), prisoner = wanted("--one-surrenders"), crowd = wanted("--crowd");
 	const bool creatures = wanted("--creatures"), creaturesMilitia = wanted("--creatures-militia"), creaturesWin = wanted("--creatures-win");
 	const bool attacked = creatures || creaturesMilitia || creaturesWin;
-	if (argc > 2 || (argc == 2 && !militia && !atOnce && !leave && !captured && !prisoner && !attacked)) return 2;
+	if (argc > 2 || (argc == 2 && !militia && !atOnce && !leave && !captured && !prisoner && !crowd && !attacked)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	// As on a server: a failed assertion ends the step with its own words.
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
@@ -697,6 +717,7 @@ int main(int argc, char** argv)
 	if (failures) return 1;
 	attacker->ubSectorX = 9; attacker->ubPrevX = 10; attacker->ubPrevY = 1;
 	const UINT8 army = attacker->ubGroupID;
+	if (crowd) { SectorInfo[SECTOR(9, 1)].ubNumElites = 40; SectorInfo[SECTOR(9, 1)].ubNumTroops = 230; }
 	GROUP* const own = GetGroup(ann.deployment().groupId());
 
 	DedicatedCoopArrivalState state;
@@ -716,6 +737,7 @@ int main(int argc, char** argv)
 	{
 		if (militia) Militia(state, decision, army);
 		else if (leave) EverybodyLeaves(state, decision, ann, bob, army);
+		else if (crowd) Crowd(state, decision);
 		else if (captured || prisoner) Offer(state, decision, ann, bob, captured);
 		else if (!atOnce) Mercs(state, decision, ann, bob, army);
 		else

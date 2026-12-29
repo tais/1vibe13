@@ -11068,11 +11068,30 @@ void RenderFullEngineCoopClientBoxes() noexcept
 
 bool FullEngineCoopClientBattleCovered() noexcept
 {
-	CoopSession::CoopConversation conversation;
 	const TacticalBox box = CurrentTacticalBox();
 	// One player's map stands before the whole sector: no rain falls on it.
-	return MapView.open() || (box != TacticalBox::None && !DrawsItself(box)) || CampaignBoxDrawn || OtherBoxOverBattle() ||
-		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
+	return MapView.open() || CoopClientPageOpen() || CoopClientStockScreenOpen() ||
+		(box != TacticalBox::None && !DrawsItself(box)) || CampaignBoxDrawn || OtherBoxOverBattle();
+}
+
+std::size_t FullEngineCoopClientDryBoxes(SGPRect (&places)[FullEngineCoopClientDryPlaces]) noexcept
+{
+	SGPRect speech[CoopClientSpeechPlaces];
+	static_assert(FullEngineCoopClientDryPlaces == CoopClientSpeechPlaces + 2);
+	const std::size_t spoken = CoopClientSpeechBoxes(speech);
+	std::size_t count = 0;
+	const auto add = [&](const TalkPanelPoint& at, std::int32_t width, std::int32_t height) {
+		SGPRect& place = places[count++];
+		place.iLeft = at.x;
+		place.iTop = at.y;
+		place.iRight = at.x + width;
+		place.iBottom = at.y + height;
+	};
+	const FullEngineCoopClientTalkPanelDrawn& panel = TalkPanel.drawn();
+	if (TalkPanelDrawn && panel.shown) add(panel.panel, panel.width, panel.height);
+	if (TalkPanelDrawn && panel.subtitleShown) add(panel.subtitle, panel.subtitleWidth, panel.subtitleHeight);
+	for (std::size_t i = 0; i < spoken; ++i) places[count++] = speech[i];
+	return count;
 }
 
 // Stock's words for the scenes, which do not look into Text.h themselves.

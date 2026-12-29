@@ -1049,12 +1049,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_auto_resolve_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
-  foreach(auto_resolve_case IN ITEMS militia server-stops retreat surrender one-surrenders creatures creatures-militia creatures-win)
+  foreach(auto_resolve_case IN ITEMS militia server-stops retreat surrender one-surrenders crowd creatures creatures-militia creatures-win)
     add_test(NAME native_coop_auto_resolve_${auto_resolve_case}
       COMMAND native_coop_auto_resolve_tests --${auto_resolve_case})
   endforeach()
   set_tests_properties(native_coop_auto_resolve native_coop_auto_resolve_militia native_coop_auto_resolve_server-stops
-    native_coop_auto_resolve_retreat native_coop_auto_resolve_surrender native_coop_auto_resolve_one-surrenders
+    native_coop_auto_resolve_retreat native_coop_auto_resolve_surrender native_coop_auto_resolve_one-surrenders native_coop_auto_resolve_crowd
     native_coop_auto_resolve_creatures native_coop_auto_resolve_creatures-militia native_coop_auto_resolve_creatures-win PROPERTIES TIMEOUT 60)
   target_compile_definitions(native_coop_vehicles_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")

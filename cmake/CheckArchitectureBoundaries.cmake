@@ -11248,14 +11248,17 @@ require_ordered_fragments(coop_atmosphere_client_code
   "The co-op client must draw the server's weather and its lightning"
   "state.lightning.observe(page.lightning"
   "!CoopClientOverheadMapOpen()"
-  "RenderRainFor(weather, light, static_cast<UINT32>(now));"
+  "FullEngineCoopClientDryBoxes(dry);"
+  "RenderRainFor(weather, light, static_cast<UINT32>(now), dry, static_cast<UINT32>(boxes));"
   "ServiceRain(state, sector, now);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_rain_screen_source)
 strip_cxx_comments(coop_rain_screen_source coop_rain_screen_code)
 require_ordered_fragments(coop_rain_screen_code
-  "No rain may fall on one player's map, which stands before the loaded sector"
+  "No rain may fall on one player's map or stock's own pages, which stand before the loaded sector"
   "bool FullEngineCoopClientBattleCovered() noexcept"
-  "return MapView.open() ||")
+  "return MapView.open() || CoopClientPageOpen() || CoopClientStockScreenOpen() ||"
+  "std::size_t FullEngineCoopClientDryBoxes("
+  "if (TalkPanelDrawn && panel.shown) add(panel.panel, panel.width, panel.height);")
 unset(coop_rain_screen_source)
 unset(coop_rain_screen_code)
 file(READ "${SOURCE_ROOT}/Tactical/Rain.cpp" stock_rain_source)
@@ -11264,7 +11267,8 @@ require_ordered_fragments(stock_rain_code
   "The drops must reach the picture, in the single player's game as well"
   "SetFrameOverlay( uiPitchBYTES == SCREEN_WIDTH * sizeof( PIXEL ) ? pDrops : NULL"
   "void RenderRain()" "ShowRain( MoveRain( IsItAllowedToRenderRain()"
-  "void RenderRainFor(" "ShowRain( MoveRain( ubWeather, ubLightLevel, uiClock ) );")
+  "void RenderRainFor(" "const BOOLEAN fShown = MoveRain( ubWeather, ubLightLevel, uiClock );"
+  "uiIndex < uiDry" "ShowRain( fShown );")
 file(READ "${SOURCE_ROOT}/sgp/sdl_video.cpp" frame_overlay_source)
 strip_cxx_comments(frame_overlay_source frame_overlay_code)
 require_ordered_fragments(frame_overlay_code
@@ -13365,19 +13369,22 @@ require_ordered_fragments(coop_landed_soldiers_source
 # screens would lock the co-op campaign for good, so the players' own panel and window open.
 file(READ "${SOURCE_ROOT}/Strategic/Creature Spreading.cpp" coop_creature_attack_source)
 require_ordered_fragments(coop_creature_attack_source
-  "The co-op server must bring a creature attack to the players before stock's battle screens and pause lock"
+  "The co-op server must bring a creature attack to the players before stock's battle screens, and never take stock's pause lock"
+  "return dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;"
   "static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )"
   "ResetCreatureAttackVariables();"
   "static BOOLEAN CoopMeetsCreatures( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN& fComeAgain )"
-  "if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||"
+  "if( !OnCoopServer() ||"
   "gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )"
   "switch( DeferDedicatedCoopCreatureAttack() )"
   "return( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) );"
   "void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )"
   "if( CoopMeetsCreatures( ubSectorX, ubSectorY, fComeAgain ) )"
   "InitPreBattleInterface( NULL, TRUE );"
+  "if( !OnCoopServer() )"
   "LockPauseState( 2 );"
   "void CreatureAttackTown_OtherCreatures( UINT8 ubSectorID, UINT8 ubType )"
+  "AddStrategicEvent( RaidEvent( ubType ), GetWorldTotalMin() + Random( 10 ), ubSectorID );"
   "if ( CoopMeetsCreatures( ubSectorX, ubSectorY, fComeAgain ) )"
   "InitPreBattleInterface( NULL, TRUE );")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)

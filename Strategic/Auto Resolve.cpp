@@ -79,6 +79,7 @@
 #include "CampaignMercenaryPolicy.h"
 #include "CampaignStrategicContentPolicy.h"
 #include "GameContext.h"
+#include <initializer_list>
 
 //#define INVULNERABILITY
 
@@ -2968,6 +2969,20 @@ void RetreatMercFromAutoResolve( SOLDIERCELL *pCell )
 	}
 }
 
+//The cells hold MAX_AR_TEAM_SIZE of a side, and the queen may have more in and around the sector. Who gets no cell
+//stays out of the battle, beginning with the kinds named last. Returns how many take part.
+static UINT16 LimitToCells( std::initializer_list<UINT16*> kinds )
+{
+	UINT32 uiRoom = MAX_AR_TEAM_SIZE;
+	for( UINT16* pNumber : kinds )
+	{
+		if( *pNumber > uiRoom )
+			*pNumber = (UINT16)uiRoom;
+		uiRoom -= *pNumber;
+	}
+	return (UINT16)( MAX_AR_TEAM_SIZE - uiRoom );
+}
+
 //Determine how many players, militia, and enemies that are going at it, and use these values
 //to figure out how many rows and columns we can use.	The will effect the size of the panel.
 void CalculateAutoResolveInfo()
@@ -3002,7 +3017,7 @@ void CalculateAutoResolveInfo()
 																				&gpAR->ubAMCreatures, &gpAR->ubAFCreatures );
 		}
 
-		gpAR->ubEnemies = min( gpAR->ubYMCreatures + gpAR->ubYFCreatures + gpAR->ubAMCreatures + gpAR->ubAFCreatures, MAX_AR_TEAM_SIZE );
+		gpAR->ubEnemies = LimitToCells( { &gpAR->ubAFCreatures, &gpAR->ubAMCreatures, &gpAR->ubYFCreatures, &gpAR->ubYMCreatures } );
 	}
 	else if ( GetEnemyEncounterCode() == BLOODCAT_ATTACK_CODE ||
 		GetEnemyEncounterCode() == ZOMBIE_ATTACK_CODE ||
@@ -3022,7 +3037,7 @@ void CalculateAutoResolveInfo()
 				gpAR->ubBandits = gubNumCreaturesAttackingTown;
 		}
 
-		gpAR->ubEnemies = min( gubNumCreaturesAttackingTown, MAX_AR_TEAM_SIZE );
+		gpAR->ubEnemies = LimitToCells( { &gpAR->ubBloodcats, &gpAR->ubZombies, &gpAR->ubBandits } );
 	}
 	else
 	{
@@ -3031,7 +3046,7 @@ void CalculateAutoResolveInfo()
 		GetNumberOfEnemiesInFiveSectors( gpAR->ubSectorX, gpAR->ubSectorY,
 			&gpAR->ubAdmins, &gpAR->ubTroops, &gpAR->ubElites, &gpAR->ubRobots, &gpAR->ubTanks, &gpAR->ubJeeps );
 
-		gpAR->ubEnemies = min( gpAR->ubAdmins + gpAR->ubTroops + gpAR->ubElites + gpAR->ubTanks + gpAR->ubJeeps + gpAR->ubRobots, MAX_AR_TEAM_SIZE );
+		gpAR->ubEnemies = LimitToCells( { &gpAR->ubTanks, &gpAR->ubJeeps, &gpAR->ubRobots, &gpAR->ubElites, &gpAR->ubTroops, &gpAR->ubAdmins } );
 	}
 
 	gfTransferTacticalOppositionToAutoResolve = FALSE;

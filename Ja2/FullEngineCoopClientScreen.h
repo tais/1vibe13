@@ -7,6 +7,8 @@
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/StrategicGroup.h>
 
+#include "types.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -110,9 +112,13 @@ private:
 // intent and never executes against the client's cold campaign.
 void HandleFullEngineCoopClientInput() noexcept;
 
-// A box, a conversation or a map stands before the battle, which stock shows as a screen of
-// its own or keeps free of the rain.
+// A page, a box or a map stands before the battle, which stock shows as a screen of its own:
+// no rain falls there.
 bool FullEngineCoopClientBattleCovered() noexcept;
+// The talk panel and the boxes of whoever speaks, beside which it goes on raining: how many
+// of `places`.
+inline constexpr std::size_t FullEngineCoopClientDryPlaces = 5;
+std::size_t FullEngineCoopClientDryBoxes(SGPRect (&places)[FullEngineCoopClientDryPlaces]) noexcept;
 
 // Re-establish the ordinary game pointer after either passive screen renders.
 // This touches only cursor presentation, never legacy tactical hover/aim hooks.

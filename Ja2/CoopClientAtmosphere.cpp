@@ -440,7 +440,8 @@ UINT8 StockWeather(CoopSession::CoopWeather weather) noexcept
 }
 
 // Stock's drops, flakes and sand. It draws them over the tactical screen alone: not behind
-// its message boxes, which are a screen of their own, and not over the overhead map.
+// its message boxes, which are a screen of their own, not over the overhead map, and beside
+// the boxes of who speaks.
 void ServiceRain(const AtmosphereState& state, bool sector, std::uint64_t now) noexcept
 {
 	UINT8 weather = WEATHER_FORECAST_NORMAL, light = 0;
@@ -452,7 +453,9 @@ void ServiceRain(const AtmosphereState& state, bool sector, std::uint64_t now) n
 		light = view.snapshot->lighting().ambientLightLevel;
 	}
 	// Not enough memory for the drops: the sector is there without them.
-	try { RenderRainFor(weather, light, static_cast<UINT32>(now)); }
+	SGPRect dry[FullEngineCoopClientDryPlaces];
+	const std::size_t boxes = weather == WEATHER_FORECAST_NORMAL ? 0 : FullEngineCoopClientDryBoxes(dry);
+	try { RenderRainFor(weather, light, static_cast<UINT32>(now), dry, static_cast<UINT32>(boxes)); }
 	catch (...) { }
 }
 

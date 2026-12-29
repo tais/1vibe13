@@ -31576,6 +31576,18 @@ int main( int argc, char** argv )
 			}
 			UnLockVideoSurface( guiRainRenderSurface );
 			RefreshScreen( NULL );
+			// A co-op client's talk panel, half of it past the edge of the screen, stays dry between two moves of the flakes.
+			const SGPRect dry[] = { { SCREEN_WIDTH / 2, -40, SCREEN_WIDTH + 80, SCREEN_HEIGHT / 2 }, { 0, 0, 0, 0 } };
+			RenderRainFor( WEATHER_FORECAST_SNOW, 3, 1101, dry, 2 );
+			const PIXEL* const beside = (const PIXEL*)LockVideoSurface( guiRainRenderSurface, &dropPitch );
+			size_t onBox = 0, besideBox = 0;
+			for ( size_t place = 0; beside && place < (size_t)SCREEN_WIDTH * SCREEN_HEIGHT; ++place )
+			{
+				if ( beside[ place ] == through || beside[ place ] == 0 ) continue;
+				( place % SCREEN_WIDTH >= (size_t)SCREEN_WIDTH / 2 && place / SCREEN_WIDTH < (size_t)SCREEN_HEIGHT / 2 ? onBox : besideBox )++;
+			}
+			UnLockVideoSurface( guiRainRenderSurface );
+			CHECK( beside && onBox == 0 && besideBox > 0 && besideBox < flakes, "no flake falls on a box, and it goes on snowing beside it" );
 			RenderRainFor( WEATHER_FORECAST_NORMAL, 3, 1200 );
 			RefreshScreen( NULL );
 			CHECK( drops && dropPitch == SCREEN_WIDTH * sizeof( PIXEL ) && flakes > 0 && onPanel == 0 &&

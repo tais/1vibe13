@@ -628,9 +628,19 @@ void RenderRain()
 		GetTimeOfDayAmbientLightLevel(), GetJA2Clock() ) );
 }
 
-void RenderRainFor( UINT8 ubWeather, UINT8 ubLightLevel, UINT32 uiClock )
+void RenderRainFor( UINT8 ubWeather, UINT8 ubLightLevel, UINT32 uiClock, const SGPRect *pDry, UINT32 uiDry )
 {
-	ShowRain( MoveRain( ubWeather, ubLightLevel, uiClock ) );
+	const BOOLEAN fShown = MoveRain( ubWeather, ubLightLevel, uiClock );
+	for ( UINT32 uiIndex = 0; fShown && uiIndex < uiDry; ++uiIndex )
+	{
+		const INT32 iLeft = max( pDry[ uiIndex ].iLeft, (INT32)gRainRegion.left );
+		const INT32 iTop = max( pDry[ uiIndex ].iTop, (INT32)gRainRegion.top );
+		const INT32 iRight = min( pDry[ uiIndex ].iRight, (INT32)gRainRegion.right );
+		const INT32 iBottom = min( pDry[ uiIndex ].iBottom, (INT32)gRainRegion.bottom );
+		if ( iLeft < iRight && iTop < iBottom )
+			ColorFillVideoSurfaceArea( guiRainRenderSurface, iLeft, iTop, iRight, iBottom, Get16BPPColor( FROMRGB( 0, 0, 0 ) ) );
+	}
+	ShowRain( fShown );
 }
 
 // The drops of this moment; FALSE when none may be seen.

@@ -1129,6 +1129,12 @@ static void ChooseTownSectorToAttack( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 	gubSectorIDOfCreatureAttack = ubAttackSectorID;
 }
 
+static bool OnCoopServer()
+{
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	return dedicated.enabled && dedicated.mode == DedicatedServerMode::Coop;
+}
+
 // A battle the dedicated co-op server cannot offer: only a vehicle with its driver is there, say, or a
 // spy. Whoever is there beats the attackers off, and the players read it in their messages.
 static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )
@@ -1152,9 +1158,8 @@ static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )
 // caller books the attack again.
 static BOOLEAN CoopMeetsCreatures( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN& fComeAgain )
 {
-	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
 	fComeAgain = FALSE;
-	if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||
+	if( !OnCoopServer() ||
 		gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )
 		return( FALSE );
 	switch( DeferDedicatedCoopCreatureAttack() )
@@ -1284,15 +1289,25 @@ void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 	}
 	InterruptTime();
 	PauseGame();
-	LockPauseState( 2 );
+	// On the co-op server nobody would leave the map screen or a talk to open the lock again: the clock would stand and
+	// no save be made after the creatures came into the players' sector. A raid (below) does without it for everybody.
+	if( !OnCoopServer() )
+		LockPauseState( 2 );
+}
+
+// The event that calls CreatureAttackTown_OtherCreatures for such a raid.
+static UINT8 RaidEvent( UINT8 ubType )
+{
+	return ubType == CREATURE_ATTACK_TYPE_BLOODCAT ? EVENT_BLOODCAT_ATTACK :
+		ubType == CREATURE_ATTACK_TYPE_ZOMBIE ? EVENT_ZOMBIE_ATTACK : EVENT_BANDIT_ATTACK;
 }
 
 void CreatureAttackTown_OtherCreatures( UINT8 ubSectorID, UINT8 ubType )
 {
 	if ( IsJa2TacticalWorldLoaded() && gTacticalStatus.fEnemyInSector )
 	{
-		//Battle currently in progress, repost the event
-		AddStrategicEvent( ubType, GetWorldTotalMin() + Random( 10 ), ubSectorID );
+		//Battle currently in progress, repost the event. The type of the raid is no event: as one it changed the light or the weather.
+		AddStrategicEvent( RaidEvent( ubType ), GetWorldTotalMin() + Random( 10 ), ubSectorID );
 		return;
 	}
 
@@ -1455,8 +1470,7 @@ void CreatureAttackTown_OtherCreatures( UINT8 ubSectorID, UINT8 ubType )
 		if ( fComeAgain )
 		{
 			ResetCreatureAttackVariables();
-			AddStrategicEvent( static_cast<UINT8>( ubType == CREATURE_ATTACK_TYPE_BLOODCAT ? EVENT_BLOODCAT_ATTACK :
-				ubType == CREATURE_ATTACK_TYPE_ZOMBIE ? EVENT_ZOMBIE_ATTACK : EVENT_BANDIT_ATTACK ), GetWorldTotalMin() + 1, ubSectorID );
+			AddStrategicEvent( RaidEvent( ubType ), GetWorldTotalMin() + 1, ubSectorID );
 		}
 		return;
 	}

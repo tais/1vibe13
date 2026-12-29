@@ -5,6 +5,7 @@
 #include <Multiplayer/CoopSpeech.h>
 
 #include "CoopClientFaceMoves.h"
+#include "types.h"
 
 struct InputAtom;
 
@@ -33,6 +34,9 @@ bool EndCoopClientBox(bool force = false) noexcept;
 bool CoopClientBoxTalks() noexcept;
 // The mouse is on a speech box: the plain arrow, and nothing under it.
 bool OverCoopClientSpeech(std::int32_t x, std::int32_t y) noexcept;
+// Where the boxes were drawn last, for the rain, which falls beside them: how many of `places`.
+inline constexpr std::size_t CoopClientSpeechPlaces = 3;
+std::size_t CoopClientSpeechBoxes(SGPRect (&places)[CoopClientSpeechPlaces]) noexcept;
 
 // The talk panel's share.
 struct CoopClientPanelSpeech
