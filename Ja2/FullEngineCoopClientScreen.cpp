@@ -4274,8 +4274,10 @@ bool OpenMapView() noexcept
 	ReturnToMapInput.reset();
 	HandOverInput.reset();
 	TacticalNotice = nullptr;
-	// Stock takes its team or merc panel down before another screen comes; the sector puts it
-	// up again. Its faces would go on blinking over the map.
+	// Stock leaves no box of the panel open behind the map, and takes its team or merc panel
+	// down before another screen comes; the sector puts it up again. Its faces would go on
+	// blinking over the map.
+	CloseCoopClientItemBox();
 	CloseCoopClientStockPanels();
 	return true;
 }

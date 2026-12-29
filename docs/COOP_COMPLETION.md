@@ -14357,6 +14357,8 @@ world has stock's white frame round the face. The panel's Map button opens the m
 Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
 buttons, and the stealing the hand cursor does in single player.
 
+Not there: the backpack and zip buttons, and the stealing the hand cursor does in single player.
+
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
 (stock's real drawing on three screens over pictures made by the test: places, colours, tooltips, buttons, and that no
