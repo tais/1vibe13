@@ -200,6 +200,12 @@ int main()
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "over the panel too, whatever else is armed");
 	input.ready = false;
 	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Normal, "no tactical view, no item cursor");
+	input.heldOnMap = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "but that of the map's own inventories");
+	input.mapPlotting = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::HeldItem, "wherever the mouse is");
+	input.waiting = true;
+	Check(ChooseFullEngineCoopClientCursor(input) == Cursor::Waiting, "until an order waits for its answer");
 	input = OverTheMap();
 	input.heldItem = 207;
 	Check(ChooseFullEngineCoopClientCursor(input) != Cursor::HeldItem, "the panel down holds nothing");

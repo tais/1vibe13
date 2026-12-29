@@ -10382,7 +10382,7 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 	if (!input.ready && MapShown)
 	{
 		input.heldItem = CoopClientMapInventoryHeld();
-		input.inventoryOpen = input.heldItem != 0;
+		input.heldOnMap = input.heldItem != 0;
 	}
 	input.targetingAttack = Controller.targetingAttack();
 	input.meleeTargeting = Controller.meleeTargeting();
