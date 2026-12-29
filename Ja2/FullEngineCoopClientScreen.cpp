@@ -5141,11 +5141,13 @@ bool HandleStockPanelClick(const FullEngineCoopClientPresentationView& presentat
 		return true;
 	}
 	if (part == CoopClientPanelPart::Face || part == CoopClientPanelPart::Enemies) return false;
-	// Whoever rides has the wheel and the way out of the vehicle there instead of hands.
-	if (CoopClientRideOf(merc) != CoopClientRide::OnFoot)
+	// A rider's second hand is stock's way out of the vehicle, and no hand to swap.
+	if (part == CoopClientPanelPart::SecondHand && CoopClientRideOf(merc) != CoopClientRide::OnFoot)
 	{
-		if (view.inventoryFor(merc) == nullptr) SayAnotherPlayersMerc(view, merc);
-		else if (!right && part == CoopClientPanelPart::SecondHand) (void)Submit(LeaveCoopClientVehicle(merc), view);
+		const auto* const last = view.assignedActors + view.assignedActorCount;
+		if (right) return true;
+		if (std::find(view.assignedActors, last, merc) == last) SayAnotherPlayersMerc(view, merc);
+		else (void)Submit(LeaveCoopClientVehicle(merc), view);
 		return true;
 	}
 	if (right)

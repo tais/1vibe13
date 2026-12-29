@@ -307,6 +307,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 ## What is not there yet
 
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
+- **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
