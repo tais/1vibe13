@@ -41,6 +41,7 @@
 #include "World Items.h"
 #include "World Tile Map.h"
 #include "connect.h"
+#include "renderworld.h"
 #include "strategicmap.h"
 #include "tiledef.h"
 #include "worlddef.h"
@@ -901,6 +902,8 @@ void TestWays(Player& one, TacticalActor& fox)
 	for (INT32 row = -8; row <= 8; ++row)
 		for (INT32 column = -8; column <= 8; ++column)
 			std::memset(gubWorldMovementCosts[grid + row * WORLD_COLS + column], TRAVELCOST_FLAT, MAXDIR * 2);
+	// Stock's search starts only on a tile inside the picture's edges, which a loaded map sets.
+	InitRenderParams(0);
 	const MAPCREATE_STRUCT before = gMapInformation;
 	gMapInformation.sCenterGridNo = grid;
 	gMapInformation.sNorthGridNo = gMapInformation.sEastGridNo = gMapInformation.sSouthGridNo = gMapInformation.sWestGridNo = gMapInformation.sIsolatedGridNo = -1;
