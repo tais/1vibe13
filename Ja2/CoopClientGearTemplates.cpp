@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cwchar>
 #include <utility>
 
 namespace
@@ -65,6 +66,8 @@ bool CoopClientGearTemplates::open() noexcept
 	{
 		GetEquipmentTemplates();
 		files_ = gTemplateVector;
+		// What the computer hides in a folder is no template (.DS_Store).
+		files_.erase(std::remove_if(files_.begin(), files_.end(), [](const std::string& file) { return file.empty() || file.front() == '.'; }), files_.end());
 		std::sort(files_.begin(), files_.end());
 		showFrom(0);
 		listed_ = true;

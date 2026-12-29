@@ -650,7 +650,8 @@ void Gear()
 	for (const char letter : {'d', '/', 'u', 'y'}) CHECK(Key(static_cast<UINT32>(letter)) && State().gearAsks && Posted.empty(), "which takes all keys");
 	CHECK(Key(ENTER) && !State().gearAsks && std::filesystem::exists(Templates / "duy.txt"), "and writes the file, by a name a file may have");
 	CHECK(Click(button(10)) && Key('x') && Key(ESC) && !State().gearAsks && !std::filesystem::exists(Templates / "x.txt"), "Esc writes none");
-	CHECK(Click(button(11)) && State().gearListed, "the second lists them");
+	std::ofstream(Templates / ".hidden") << "1 2 3";
+	CHECK(Click(button(11)) && State().gearListed, "the second lists them, but not what the computer hides");
 	Place line;
 	CoopGearOrder gear;
 	CHECK(CoopClientGearLineOf(1, line) && CoopClientMapInventoryCovers(Middle(line).left, Middle(line).top) && Click(Middle(line)) &&

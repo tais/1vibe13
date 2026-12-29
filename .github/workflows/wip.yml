@@ -76,21 +76,6 @@ jobs:
           SDL_AUDIODRIVER: dummy
         run: ctest --test-dir build --output-on-failure -j 4
 
-      # TEMPORARY: where the tests that stop at a signal are.
-      - name: Where they stop
-        if: failure()
-        env:
-          SDL_VIDEODRIVER: dummy
-          SDL_AUDIODRIVER: dummy
-        run: |
-          sudo apt-get install -y --no-install-recommends gdb
-          cd build
-          for t in $(grep -oE "native_[a-zA-Z0-9_-]+" Testing/Temporary/LastTestsFailed.log | sort -u); do
-            c=$(ctest -N -V -R "^$t\$" | grep -m1 "Test command:" | sed 's/.*Test command: //')
-            echo "== $t: $c"
-            [ -n "$c" ] && eval timeout 240 gdb -batch -ex "'set print thread-events off'" -ex run -ex bt -ex "'x/3i \$pc'" -ex "'info registers'" --args $c 2>&1 | tail -70
-          done
-
       # The programs that play the installed game are in no other build, so this
       # is the only place that shows whether they still compile.
       - name: Build the installed checks' programs
