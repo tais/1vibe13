@@ -3129,6 +3129,9 @@ struct DedicatedCoopRuntime::Impl
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
 			AppendDedicatedCoopSavedMessages();
+			if (std::exchange(contentChanged, false))
+				ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s",
+					L"The game's files have changed since this campaign was saved. It goes on with them as they are now.");
 			BindDedicatedCoopBattleEvents();
 			BindDedicatedCoopSpeech();
 			admissionConfigured = true;
@@ -3917,6 +3920,8 @@ struct DedicatedCoopRuntime::Impl
 	// A player's pause ends with whoever goes on, and by itself with the sector it
 	// was in, or when only the running game can bring somebody back or let them go.
 	bool pauseKeepsSomebodyOut = false;
+	// Others than the campaign was saved with. The players are told once.
+	bool contentChanged = false;
 	// The server's own pause, as stock's game stands still while nobody plays it. It ends as
 	// soon as somebody connects, so that the running game can hand them their mercs.
 	std::chrono::steady_clock::time_point nobodySince{};
@@ -4271,7 +4276,6 @@ struct DedicatedCoopRuntime::Impl
 	CoopSession::ContentManifestSha256 contentManifest{};
 	// What builds up to alpha5 made of the same files; only a campaign started
 	// with it is compared with it, and no client hears of it.
-	DedicatedContentManifestSha256 olderContentManifest{};
 	CoopSession::CoopCampaignIdentitySha256 campaignIdentity{};
 	std::array<CoopSession::PeerIdentity,
 		CoopSession::MaximumCoopTacticalSessionPeers> worldParticipants{};
@@ -4600,7 +4604,7 @@ bool DedicatedCoopRuntime::captureContentManifestAfterPackageMount() noexcept
 	std::vector<DedicatedContentManifestFolder> folders;
 	const DedicatedContentManifestError manifestResult = fileSystem
 		? ComputeDedicatedContentManifestFromVfs(
-			*fileSystem, content, &folders, &impl_->olderContentManifest)
+			*fileSystem, content, &folders)
 		: DedicatedContentManifestError::SourceFailure;
 	if (manifestResult != DedicatedContentManifestError::None)
 	{
@@ -4639,8 +4643,7 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 	const RuntimeCompatibilityFingerprint fingerprint =
 		context.runtime().compatibilityFingerprint();
 	impl_->campaignResult = impl_->boot.openCampaign(
-		CampaignFingerprint(fingerprint), impl_->contentManifest,
-		impl_->olderContentManifest);
+		CampaignFingerprint(fingerprint), impl_->contentManifest);
 	if (!impl_->campaignResult)
 	{
 		impl_->fail(DedicatedCoopRuntimeError::CampaignOpenFailed,
@@ -4662,12 +4665,10 @@ bool DedicatedCoopRuntime::openCampaignAfterBootstrap(
 	}
 	const DedicatedCampaignStoreState* const openedCampaign =
 		impl_->boot.campaignState();
-	if (openedCampaign && openedCampaign->identity.contentManifestSha256 !=
-		impl_->contentManifest)
+	impl_->contentChanged = openedCampaign && openedCampaign->contentChanged;
+	if (impl_->contentChanged)
 	{
-		std::printf("[dedicated] this campaign was started in an older release that counted the computer's own "
-			"hidden files (.DS_Store, Thumbs.db, desktop.ini, .directory, ._*) as game files: leave the ones in "
-			"Data and Data-1.13 as they are\n");
+		std::printf("[dedicated] the game files have changed since this campaign was saved: it goes on with them as they are now\n");
 		std::fflush(stdout);
 	}
 	impl_->admissionFingerprint = AdmissionFingerprint(fingerprint);
@@ -5963,7 +5964,6 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 	}
 	impl_->admissionConfigured = false;
 	impl_->contentManifest = {};
-	impl_->olderContentManifest = {};
 	impl_->contentManifestCaptured = false;
 	impl_->sessionEpoch = 0;
 	return impl_->detachTacticalComposition();

@@ -336,14 +336,11 @@ work when the enemy came can be called back to a squad, in your own turn.
   `desktop.ini`, `.directory`, and names that start with `._`) do not count. In alpha6 and older `.directory`, which
   KDE's file manager on Linux makes, does count: delete it before you start a campaign.
 - **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
-  manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
-  has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
-  computers. Without those files the server refuses to go on with the campaign.
-- **The server will not go on with a campaign ("incompatible campaign manifest"):** a campaign needs the game files
-  it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
-  started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
-  and do not open those folders in the Finder. A campaign started in alpha6 needs only a `.directory` that was there: keep
-  it, and delete the other hidden files if the server refuses. Campaigns started with a newer release do not have this.
+  manifest", and those hidden files do count: delete them on every computer.
+- **The server will not go on with a campaign ("incompatible campaign manifest"):** it was saved by another version of
+  the game. In alpha6 and older this also comes when a game file was changed since then; a newer release goes on with the
+  files as they are now, as a saved game of the normal game does, and says that they have changed. Everybody still needs
+  the same files as the server.
 - **The server says that the campaign already exists** ("create profile not empty" in alpha6 and older): nothing is
   lost. Use `--campaign-action=resume` in place of `--campaign-action=new` and `--campaign-seed`.
 - **The server ends with "listener transport start failed":** the port is taken, perhaps by a server that still runs, or

@@ -91,11 +91,7 @@ public:
 	DedicatedCampaignBootResult openCampaign(
 		const DedicatedCampaignRuntimeFingerprint& runtimeFingerprint,
 		const DedicatedCampaignContentManifestSha256&
-			contentManifestSha256,
-		// The digest an older build made of the same files, or zeros. A resumed
-		// campaign that was started with it goes on with it.
-		const DedicatedCampaignContentManifestSha256&
-			olderContentManifestSha256 = {}) noexcept;
+			contentManifestSha256) noexcept;
 	// An optional save that could not be written leaves the campaign open: the
 	// committed one is untouched as long as no new manifest was published.
 	DedicatedCampaignBootResult checkpoint(

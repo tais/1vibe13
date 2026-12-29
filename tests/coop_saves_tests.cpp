@@ -358,6 +358,9 @@ void TestArchive()
 	CoopKeptGame version = shown;
 	version.identity.runtimeFingerprint.low = 4;
 	CHECK(!SameCoopCampaign(shown.identity, version.identity), "another version of the game is another campaign");
+	version.identity = shown.identity;
+	version.identity.contentManifestSha256.fill(8);
+	CHECK(SameCoopCampaign(shown.identity, version.identity), "changed game files are not");
 	std::filesystem::remove_all(root, error);
 }
 }
