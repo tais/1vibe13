@@ -24,6 +24,10 @@ extern BOOLEAN	gfInChatBox;
 ////////////////////////////////
 
 INT32 DoChatBox( bool bIncludeChatLog, const STR16 zString, UINT32 uiExitScreen, MSGBOX_CALLBACK ReturnCallback, SGPRect *pCenteringRect );
+// The box with its log and its usual words, for a game that is not the old multiplayer.
+INT32 DoChatBoxWithLog( UINT32 uiExitScreen, MSGBOX_CALLBACK ReturnCallback );
 void ChatLogMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...);
+// Only into the log of the box: the line is on the screen already.
+void AddToChatLog( UINT16 usColor, UINT8 ubPriority, const CHAR16 *pString );
 
 #endif

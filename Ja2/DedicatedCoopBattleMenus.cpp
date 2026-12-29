@@ -3,6 +3,7 @@
 #include "Animation Control.h"
 #include "Assignments.h"
 #include "DedicatedCoopAssignment.h"
+#include "DedicatedCoopPlayers.h"
 #include "Handle Doors.h"
 #include "Handle UI.h"
 #include "Isometric Utils.h"
@@ -20,6 +21,7 @@
 #include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
+#include "TacticalWorldAdapter.h"
 #include "Vehicles.h"
 
 #include <algorithm>
@@ -86,9 +88,7 @@ bool RoomFor(TacticalActor& merc, UINT16 pose, INT32 grid)
 		!TileIsOutOfBounds(FindGridNoFromSweetSpotWithStructData(&merc, pose, grid, 5, &direction, FALSE));
 }
 
-// MakeSoldiersTacticalAnimationReflectAssignment for a merc who stands in the sector.
-// Stock works from the tile the merc arrived at and so moves them back to it; here they
-// begin where they are.
+// MakeSoldiersTacticalAnimationReflectAssignment, from where the merc is.
 void ShowAssignment(TacticalActor& merc)
 {
 	if (!merc.roster().inSector() || merc.vitals().health() < OKLIFE) return;
@@ -217,6 +217,13 @@ CoopBookAnswer RunDedicatedCoopPersonLook(const CoopSession::CoopBookView& view,
 	return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 
+void ShowDedicatedCoopSectorAssignment(TacticalActor& merc)
+{
+	if (!merc.roster().inSector()) return;
+	(void)TacticalActorRouteExecution::stop(merc);
+	ShowAssignment(merc);
+}
+
 CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint8_t kind, std::uint8_t parameter)
 {
 	using Code = DedicatedCoopAssignmentCode;
@@ -230,10 +237,7 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::Applied:
 			// Whoever is no longer on the team (Unescort) keeps the pose they had.
 			if (kind != static_cast<std::uint8_t>(Kind::Unescort) && ResolveJa2TacticalEntity(id) == &merc)
-			{
-				(void)TacticalActorRouteExecution::stop(merc);
-				ShowAssignment(merc);
-			}
+				ShowDedicatedCoopSectorAssignment(merc);
 			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::Unchanged: return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case Code::InvalidParameter:
@@ -243,9 +247,51 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::BetweenSectors:
 		case Code::MercUnavailable: return Refuse(L"%s can't take an assignment now.", merc);
 		case Code::WorldLoaded:
+		case Code::OthersMerc:
 		case Code::Refused: break;
 	}
 	return Refuse(L"%s can't do that now.", merc);
+}
+
+const wchar_t* DedicatedCoopSectorAssignRefusal(const CoopSession::CoopBookView& view, TacticalActor& merc, std::uint8_t kind) noexcept
+{
+	const INT8 now = merc.assignment().current();
+	if (!view.securedSector)
+	{
+		// Stock's menu refuses nearly all of it while a battle is on, and in co-op the other
+		// player's fight goes on too. But whoever was at work when the enemy came can be
+		// called back to a squad, as in stock: nobody could command them otherwise.
+		if (kind != static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Squad) || now < ON_DUTY || now == VEHICLE)
+			return L"Not while there may be enemies in this sector.";
+		if (IsJa2TacticalTurnBasedCombat() &&
+			(GetJa2TacticalCurrentTeam() != gbPlayerNum || GetJa2PendingTacticalCombatActions() != 0))
+			return L"Not now. Try again in your own turn.";
+	}
+	// Auto-bandage walks the squad about and stands everybody up again when it ends; stock
+	// lets nobody do anything else meanwhile.
+	if (gTacticalStatus.fAutoBandageMode || gTacticalStatus.fAutoBandagePending) return L"Not while first aid is being given.";
+	return nullptr;
+}
+
+CoopBookAnswer RefuseOthersDedicatedCoopMerc(const CoopSession::CoopBookView& view, const TacticalActor& merc)
+{
+	const CoopSession::PeerIdentity* const owner = view.ownerOf(GetJa2TacticalEntityId(merc));
+	const std::wstring words = std::wstring(merc.identity().name()) + L" belongs to " +
+		(owner ? DedicatedCoopPlayerName(*owner) : std::wstring(L"another player")) + L".";
+	return MakeCoopBookAnswer(CoopBookOutcome::Refused, words.c_str());
+}
+
+bool MayAssignInDedicatedCoopSector(const CoopSession::CoopBookView& view, TacticalActor& merc, std::uint8_t kind, CoopBookAnswer& refusal)
+{
+	if (const wchar_t* const notNow = DedicatedCoopSectorAssignRefusal(view, merc, kind))
+	{
+		refusal = MakeCoopBookAnswer(CoopBookOutcome::NotNow, notNow);
+		return false;
+	}
+	// Whoever works on something is nobody's to command; any player may call them back.
+	if (view.controls(GetJa2TacticalEntityId(merc)) || !OK_CONTROLLABLE_MERC((&merc))) return true;
+	refusal = RefuseOthersDedicatedCoopMerc(view, merc);
+	return false;
 }
 
 CoopBookAnswer RunDedicatedCoopSectorAssign(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order)
@@ -256,10 +302,7 @@ CoopBookAnswer RunDedicatedCoopSectorAssign(const CoopSession::CoopBookView& vie
 	TacticalActor* const merc = ResolveJa2TacticalEntity(assign.merc);
 	if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM || !merc->roster().inSector())
 		return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-	// Stock leaves the squads alone while a battle is on: the menu's own checks refuse
-	// nearly all of it then. In co-op the other player's fight goes on too.
-	if (!view.securedSector) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"Not while there may be enemies in this sector.");
-	// Whoever works on something is nobody's to command; any player may call them back.
-	if (!view.controls(assign.merc) && OK_CONTROLLABLE_MERC(merc)) return Refuse(L"%s belongs to another player.", *merc);
+	CoopBookAnswer refusal;
+	if (!MayAssignInDedicatedCoopSector(view, *merc, assign.kind, refusal)) return refusal;
 	return ApplyDedicatedCoopSectorAssignment(*merc, assign.kind, assign.parameter);
 }

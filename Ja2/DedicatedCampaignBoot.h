@@ -100,6 +100,13 @@ public:
 	// committed one is untouched as long as no new manifest was published.
 	DedicatedCampaignBootResult checkpoint(
 		std::uint64_t worldMinutes, bool optional = false) noexcept;
+	// Makes an older save of this campaign its newest checkpoint: the next resume
+	// goes on from there. The running game is not touched and no longer the
+	// campaign's future. A failure leaves everything as it was.
+	DedicatedCampaignBootResult publishOlderSave(
+		const std::filesystem::path& save, std::uint64_t size,
+		const DedicatedCampaignCheckpointSha256& sha256,
+		std::uint64_t worldMinutes) noexcept;
 	void close() noexcept;
 
 	DedicatedCampaignBootState state() const noexcept;

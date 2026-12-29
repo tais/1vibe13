@@ -556,8 +556,12 @@ public:
 		return itemAnswer;
 	}
 	DedicatedCoopItemAnswer prepareReloadRobot(TacticalEntityId actor, const ReloadRobotTacticalIntent& order,
-		AuthoritativeReloadRobotCommand& command) const noexcept override
+		AuthoritativeReloadRobotCommand& command, MoveToGridCommand& walk) const noexcept override
 	{
+		if (itemAnswer == DedicatedCoopItemAnswer::Walk)
+			walk = MoveToGridCommand{actor, 1453, 2, false, false, SimulationCommandSource::NetworkPeer,
+				TacticalMoveOrigin::TeamAwareUi, TacticalPendingActionPolicy::Clear,
+				TacticalCommandAuthorityPolicy::DedicatedCoop};
 		if (itemAnswer != DedicatedCoopItemAnswer::Ready) return itemAnswer;
 		command = AuthoritativeReloadRobotCommand{};
 		command.soldier = actor; command.robot = order.target;
@@ -1830,6 +1834,7 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			std::pair(DedicatedCoopItemAnswer::TooFewPoints, CoopTacticalIntentReceiptReason::NotEnoughPoints),
 			std::pair(DedicatedCoopItemAnswer::NoRoom, CoopTacticalIntentReceiptReason::NoRoom),
 			std::pair(DedicatedCoopItemAnswer::WrongAmmunition, CoopTacticalIntentReceiptReason::WrongAmmunition),
+			std::pair(DedicatedCoopItemAnswer::NoPath, CoopTacticalIntentReceiptReason::NoPath),
 			std::pair(DedicatedCoopItemAnswer::NotNow, CoopTacticalIntentReceiptReason::GameplayRejected)})
 		{
 			FakeLiveState refusing;
@@ -1838,6 +1843,24 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 		}
 		rejects(legacyNetwork, Intent(1, itemOrders[order]), CoopTacticalIntentReceiptReason::UnavailableContext,
 			"item orders fail closed while a legacy network role is active");
+	}
+	// Ammunition for a robot farther away: the merc walks beside it first, and the
+	// client asks again there.
+	{
+		FakeLiveState walking; FakeCommandService queue; RecordingReceiptSink sink;
+		walking.itemAnswer = DedicatedCoopItemAnswer::Walk;
+		HeapHost walkingHostOwner(walking, queue, sink, CampaignPackageId, 4);
+		const bool kept = (*walkingHostOwner).execute(Intent(1, itemOrders[5])) == TacticalIntentExecutionDisposition::Retained &&
+			queue.submissionCount == 1;
+		const auto* const move = kept ? std::get_if<MoveToGridCommand>(&queue.submissions[0].command) : nullptr;
+		CHECK(move && move->soldier == ActorOne && move->destinationGrid == 1453 && move->movementMode == 2 && !move->reverse &&
+			walking.movePreparationCalls == 1 && walking.lastMoveDestination == 1453,
+			"the walk to the robot is an ordinary move, admitted like one");
+		FakeLiveState shut;
+		shut.itemAnswer = DedicatedCoopItemAnswer::Walk;
+		shut.movePreparationSucceeds = false;
+		rejects(shut, Intent(1, itemOrders[5]), CoopTacticalIntentReceiptReason::GameplayRejected,
+			"and refused like one");
 	}
 	{
 		FakeLiveState trapped; FakeCommandService queue; RecordingReceiptSink sink;

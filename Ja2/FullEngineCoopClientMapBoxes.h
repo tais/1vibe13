@@ -75,7 +75,7 @@ inline constexpr std::size_t FullEngineCoopClientMapMessageButtons = 3;
 struct FullEngineCoopClientMapMessageView
 {
 	const wchar_t* text = nullptr;               // the message
-	// OK alone, YES and NO, or two places and Rehire (MSG_BOX_FLAG_GENERICCONTRACT)
+	// OK alone, YES and NO, YES, NO and LIE, or two places and Rehire (MSG_BOX_FLAG_GENERICCONTRACT)
 	std::array<const wchar_t*, FullEngineCoopClientMapMessageButtons> buttons{};
 	std::size_t buttonCount = 1;
 	std::int32_t pressed = -1;                   // the button held down

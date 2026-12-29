@@ -43,6 +43,7 @@ enum ScreenTypes
 //#ifdef JA2BETAVERSION
 	QUEST_DEBUG_SCREEN,
 //#endif
+	COOP_LOBBY_SCREEN,		// a co-op campaign from the main menu
 
 	MAX_SCREENS
 };

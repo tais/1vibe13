@@ -270,9 +270,18 @@ void TestGeometryAndHits()
 				CHECK(talk.consumed && talk.talk && !talk.money && !talk.body && talk.slot == NoSlot && !money.talk && !body.talk &&
 					!HitTestFullEngineCoopClientPresentationInventory(free,layout,layout.talk.right,layout.talk.top).talk,
 					"a click there is the Talk button's and nothing else's");
+				// Its Mute button beside it (SM_MUTEB_X/Y), under the same rules.
+				const std::int32_t muteX = newInventory ? 8 : 91;
+				CHECK(layout.mute.left == layout.panel.left + muteX && layout.mute.top == layout.talk.top &&
+					layout.mute.right == layout.mute.left + 21 && layout.mute.bottom == layout.mute.top + 21 &&
+					layout.mute.right <= layout.talk.left, "the Mute button is stock's");
+				const auto mute = HitTestFullEngineCoopClientPresentationInventory(free,layout,layout.mute.left,layout.mute.top);
+				CHECK(mute.consumed && mute.mute && !mute.talk && !mute.money && !mute.body && mute.slot == NoSlot && !talk.mute,
+					"a click there is the Mute button's and nothing else's");
 				Model holding = free;
 				holding.selectedSourceSlot = 14;
-				CHECK(!HitTestFullEngineCoopClientPresentationInventory(holding,layout,layout.talk.left,layout.talk.top).talk,
+				CHECK(!HitTestFullEngineCoopClientPresentationInventory(holding,layout,layout.talk.left,layout.talk.top).talk &&
+					!HitTestFullEngineCoopClientPresentationInventory(holding,layout,layout.mute.left,layout.mute.top).mute,
 					"stock's panel buttons are off while an item is held");
 				Model picking = free;
 				picking.pickupOpen = true;
@@ -304,8 +313,9 @@ void TestGeometryAndHits()
 struct Fake
 {
 	unsigned buttonLoads=0, buttonReleases=0, buttons=0;
-	std::uint16_t buttonFrame=99;
-	Rect buttonAt{};
+	// The last button drawn, and the one before it.
+	std::uint16_t buttonFrame=99, muteFrame=99;
+	Rect buttonAt{}, muteAt{};
 	unsigned loads=0, releases=0, blits=0, items=0, unsupported=0, selected=0, inspected=0, destinations=0;
 	bool loadSucceeds=true, blitSucceeds=true, itemSucceeds=true, textSucceeds=true;
 	std::uint16_t lastFrame=99;
@@ -325,7 +335,7 @@ struct Fake
 		++(handle==43 ? get(p).buttonReleases : get(p).releases);
 	}
 	static bool blit(std::uint32_t handle,std::uint16_t frame,const Rect& at,void* p) noexcept
-	{ auto& f=get(p); if (handle==43) { ++f.buttons; f.buttonFrame=frame; f.buttonAt=at; return f.blitSucceeds; } CHECK(handle==42,"own panel used for blit"); ++f.blits; f.lastFrame=frame; return f.blitSucceeds; }
+	{ auto& f=get(p); if (handle==43) { ++f.buttons; f.muteFrame=f.buttonFrame; f.muteAt=f.buttonAt; f.buttonFrame=frame; f.buttonAt=at; return f.blitSucceeds; } CHECK(handle==42,"own panel used for blit"); ++f.blits; f.lastFrame=frame; return f.blitSucceeds; }
 	static bool fill(const Rect& rect,Paint,void*) noexcept { return rect.valid(); }
 	static bool border(const Rect& rect,Paint paint,void* p) noexcept
 	{ auto& f=get(p); if(paint==Paint::Unsupported)++f.unsupported; if(paint==Paint::Selected)++f.selected;
@@ -363,10 +373,13 @@ void TestRenderingAndResources()
 			"stock chrome, item art, bounded name, unsupported markers and ordinary equipment/pocket swap targets are visible");
 		CHECK(renderer.render(model,layout) && fake.loads==1 && fake.releases==0,
 			"same-family refresh borrows item art and reuses its owned chrome");
-		CHECK(fake.buttonLoads==1 && fake.buttons==2 && fake.buttonFrame==6 && SameRect(fake.buttonAt,layout.talk),
-			"stock's Talk button is drawn up, from stock's own picture");
+		CHECK(fake.buttonLoads==1 && fake.buttons==4 && fake.buttonFrame==6 && SameRect(fake.buttonAt,layout.talk) &&
+			fake.muteFrame==5 && SameRect(fake.muteAt,layout.mute),
+			"stock's Mute and Talk buttons are drawn up, from stock's own picture");
 		model.talkCursor=true;
-		CHECK(renderer.render(model,layout) && fake.buttonFrame==16, "with its cursor up the button is pressed");
+		CHECK(renderer.render(model,layout) && fake.buttonFrame==16 && fake.muteFrame==5, "with its cursor up the button is pressed");
+		model.muted=true;
+		CHECK(renderer.render(model,layout) && fake.muteFrame==15 && fake.buttonFrame==16, "and Mute for a merc who keeps quiet");
 		model=GoodModel(false);
 		CHECK(BuildFullEngineCoopClientPresentationInventoryLayout(1280,720,800,false,layout) &&
 			renderer.render(model,layout) && fake.lastFrame==0 && fake.loads==1,
@@ -522,8 +535,9 @@ void TestTypedMetricDetails()
 					CHECK(rect.top >= layout.detail.top && rect.bottom <= layout.detail.bottom &&
 						fake.texts[index].size() <= 16,
 						"compact metric rows stay inside the narrow old/new detail column");
-					CHECK(rect.bottom <= layout.talk.top || rect.left >= layout.talk.right || rect.right <= layout.talk.left,
-						"no row runs through stock's Talk button");
+					for (const Rect& button : {layout.talk, layout.mute})
+						CHECK(rect.bottom <= button.top || rect.left >= button.right || rect.right <= button.left,
+							"no row runs through stock's buttons");
 				}
 				CHECK(detailLines == (metric.totalLabel ? 4u : 3u) && !fake.saw("Click: inspect"),
 					"an inspected item takes the hints' rows, and its totals all show");

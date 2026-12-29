@@ -736,10 +736,19 @@ static void UnHideMessagesAt( UINT32 uiNow )
 	return;
 }
 
+static BOOLEAN gfPrivateScreenMsg = FALSE;
+
+void PrivateScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pString )
+{
+	gfPrivateScreenMsg = TRUE;
+	ScreenMsg( usColor, ubPriority, L"%s", pString );
+	gfPrivateScreenMsg = FALSE;
+}
+
 void ScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ...)
 {
 	extern BOOLEAN gfDedicatedServer;
-	if ( gfDedicatedServer )
+	if ( gfDedicatedServer && !gfPrivateScreenMsg )
 	{
 		va_list apTee;
 			va_start( apTee, pStringA );
@@ -1061,6 +1070,19 @@ void TacticalScreenMsg( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 }
 
 
+static ScreenFeedbackObserver gScreenFeedbackObserver = NULL;
+static UINT32 guiScreenMessageCount = 0;
+
+void SetScreenFeedbackObserver( ScreenFeedbackObserver observer )
+{
+	gScreenFeedbackObserver = observer;
+}
+
+UINT32 GetScreenMessageCount( void )
+{
+	return guiScreenMessageCount;
+}
+
 void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 {
 	// this function sets up the string into several single line structures
@@ -1129,7 +1151,10 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		va_end(argptr);
 		if (!formatted) return;
 
-		BeginUIMessage( L"%ls", DestString );
+		if ( gScreenFeedbackObserver != NULL )
+			gScreenFeedbackObserver( DestString );
+		else
+			BeginUIMessage( L"%ls", DestString );
 		return;
 	}
 
@@ -1140,7 +1165,10 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 		va_end(argptr);
 		if (!formatted) return;
 
-		InternalBeginUIMessage( TRUE, L"%ls", DestString );
+		if ( gScreenFeedbackObserver != NULL )
+			gScreenFeedbackObserver( DestString );
+		else
+			InternalBeginUIMessage( TRUE, L"%ls", DestString );
 		return;
 	}
 
@@ -1217,6 +1245,7 @@ void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 	}*/
 
 	// The line the history keeps, after stock's filters and colour change.
+	++guiScreenMessageCount;
 	if ( gScreenMessageObserver != NULL )
 	{
 		gScreenMessageObserver( usColor, ubPriority, DestString );

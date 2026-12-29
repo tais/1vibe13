@@ -39,6 +39,10 @@
 #include "TacticalActorQuoteFlags.h"
 #include "Morale.h"
 #include "TacticalDeployment.h"
+#include "DedicatedCoopPlacement.h"
+#include <Multiplayer/CoopPlacement.h>
+#include <filesystem>
+#include <fstream>
 #include "Tactical Placement GUI.h"
 #include "Soldier Add.h"
 #include <Engine/Core/SimulationRandom.h>
@@ -47,6 +51,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <utility>
 #include <vector>
 
 int iWindowedMode = 1;
@@ -77,6 +82,140 @@ bool SamePreparation(const NativePreBattlePreparation& a, const NativePreBattleP
 }
 }
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
+
+namespace
+{
+// Three ways in at every edge and one tile in the middle: all a placement asks of a map.
+constexpr CoopSession::CoopPlacementWorld PlacementWorld{160, 160};
+constexpr std::int32_t PlacementTile(std::int32_t column, std::int32_t row) { return row * 160 + column; }
+constexpr std::int32_t PlacementEdges[4][3] = {
+	{PlacementTile(41, 41), PlacementTile(45, 37), PlacementTile(37, 45)}, {PlacementTile(118, 41), PlacementTile(120, 43), PlacementTile(116, 39)},
+	{PlacementTile(118, 118), PlacementTile(122, 114), PlacementTile(114, 122)}, {PlacementTile(41, 118), PlacementTile(43, 120), PlacementTile(39, 116)}};
+
+void WritePlacementMap(const std::filesystem::path& file)
+{
+	std::vector<char> bytes;
+	const auto put = [&](auto value) {
+		const auto* const from = reinterpret_cast<const char*>(&value);
+		bytes.insert(bytes.end(), from, from + sizeof(value));
+	};
+	put(5.0f); put(std::uint8_t{25});
+	put(std::uint32_t{0x40}); put(std::int32_t{0}); put(std::uint32_t{2128}); // only entry points are saved
+	bytes.resize(bytes.size() + 160 * 160 * (2 + 4 + 1)); // flat, empty, without rooms
+	const std::size_t information = bytes.size();
+	bytes.resize(information + 100);
+	const auto entry = [&](std::size_t at, std::int32_t tile) {
+		const auto narrow = static_cast<std::int16_t>(tile);
+		std::memcpy(bytes.data() + information + at, &narrow, sizeof(narrow));
+	};
+	for (std::size_t side = 0; side < 4; ++side) entry(side * 2, PlacementEdges[side][0]);
+	entry(12, PlacementTile(80, 80)); entry(14, -1);
+	bytes[information + 9] = 25;
+	for (std::size_t list = 0; list < 8; ++list)
+	{
+		put(static_cast<std::uint16_t>(list < 4 ? 3 : 0)); put(static_cast<std::uint16_t>(list < 4 ? 1 : 0));
+		if (list < 4) for (const std::int32_t tile : PlacementEdges[list]) put(static_cast<std::uint16_t>(tile));
+	}
+	std::filesystem::create_directories(file.parent_path());
+	std::ofstream to(file, std::ios::binary);
+	to.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+	CHECK(to.good(), "the map for the placement is written");
+}
+
+// Stock's placement screen for two players, up to the moment the sector is entered.
+void TestPlacement(std::uint64_t battle, bool ambush)
+{
+	using namespace CoopSession;
+	using Order = CoopPlacementOrder;
+	const PeerIdentity first{1}, second{2}, nobody{};
+	std::vector<PeerIdentity> leaders{first, second};
+	DedicatedCoopPlacementFrame frame;
+	frame.nowMilliseconds = 5000; frame.players = {first, second}; frame.mayEnter = true;
+	frame.leaders = [&](const std::vector<TacticalEntityId>& mercs) {
+		CHECK(mercs.size() == 2, "both mercs are placed"); return leaders; };
+	const auto run = [&](const PeerIdentity& player, Order order, std::size_t merc = 0, std::int32_t tile = 0) {
+		CoopBookView view; view.player = player; view.strategic = true;
+		CoopPlacementRequest request{battle, static_cast<std::uint16_t>(merc), static_cast<std::uint32_t>(101 + merc), tile};
+		CoopBookWriter bytes;
+		WriteCoopPlacementRequest(bytes, order, request);
+		CoopBookOrder sent; sent.kind = CoopPlacementOrderKind(order); sent.bytes = bytes.bytes();
+		return OrderDedicatedCoopPlacement(view, sent);
+	};
+	CoopPlacementSquad squad;
+	CoopPlacementPlaces places;
+	const auto look = [&](const PeerIdentity& player) {
+		CoopBookView view; view.player = player;
+		CoopBookPublisher book;
+		WriteDedicatedCoopPlacement(view, book);
+		squad = {}; places = {};
+		std::size_t pages = 0;
+		book.flush(TransportPeer{1}, 1, [&](const std::uint8_t* bytes, std::size_t size) {
+			CoopBookPage page;
+			if (!DecodeCoopBookPage(bytes, size, page) || page.bytes.empty()) return true;
+			CoopBookReader from(page.bytes);
+			pages += page.number == CoopPlacementSquadPage ? ReadCoopPlacementSquad(from, squad) : ReadCoopPlacementPlaces(from, places);
+			return true;
+		});
+		return pages == 2 && CoopPlacementPlacesFit(squad, places);
+	};
+	ResetDedicatedCoopPlacement();
+	CHECK(run(first, Order::Begin).outcome == CoopBookOutcome::Stale && !DedicatedCoopPlacementActive() && !look(first), "nothing to place yet");
+	frame.battle = battle;
+	CHECK(!UpdateDedicatedCoopPlacement(frame) && run(first, Order::Done).outcome == CoopBookOutcome::Stale, "no button without the screen");
+	CHECK(run(first, Order::Begin).outcome == CoopBookOutcome::Applied && run(second, Order::Begin).outcome == CoopBookOutcome::Applied &&
+		DedicatedCoopPlacementActive() && !UpdateDedicatedCoopPlacement(frame), "Go to Sector opens it once for both");
+	if (!look(second)) { CHECK(false, "both players read the screen"); return; }
+	CHECK(squad.map == "A10.DAT" && squad.x == 10 && squad.y == 1 && squad.mercs.size() == 2 && !squad.mercs[0].mine && squad.mercs[1].mine &&
+		squad.mercs[1].incarnation == 102 && places.tiles == std::vector<std::int32_t>(2, NoCoopPlacement) && places.waiting && !places.done, "the second player's own merc is marked");
+	CHECK((squad.center == PlacementTile(80, 80)) == ambush && (squad.mercs[0].side == (ambush ? CoopPlacementSide::Center : CoopPlacementSide::West)),
+		"from the west, or in the middle of an ambush");
+	const auto& points = PlacementEdges[3];
+	const std::int32_t good = ambush ? PlacementTile(84, 80) : PlacementTile(42, 118), wrong = ambush ? PlacementTile(95, 80) : PlacementTile(118, 118);
+	CHECK(run(second, Order::Place, 0, good).outcome == CoopBookOutcome::Refused, "nobody places the other player's merc");
+	CHECK(run(first, Order::Place, 0, wrong).detail == 1 && run(first, Order::Done).outcome == CoopBookOutcome::Refused, "a wrong place, and nobody may stay behind");
+	CHECK(run(first, Order::Place, 0, good).outcome == CoopBookOutcome::Applied && run(second, Order::PlaceGroup, 1, good).outcome == CoopBookOutcome::Applied && look(first),
+		"each places their own");
+	CHECK(ambush ? places.tiles == std::vector<std::int32_t>(2, good) : places.tiles[0] == points[0] && places.tiles[1] == points[1],
+		"at the nearest way in where nobody stands");
+	CHECK(run(first, Order::Clear).outcome == CoopBookOutcome::Applied && look(first) && places.tiles[0] == NoCoopPlacement && places.tiles[1] != NoCoopPlacement,
+		"Clear takes only my own up");
+	CHECK(run(first, Order::Spread).outcome == CoopBookOutcome::Applied && look(first) && CoopPlacementAllowed(PlacementWorld, squad, squad.mercs[0].side, places.tiles[0]) &&
+		(ambush || places.tiles[0] != places.tiles[1]), "Spread finds them a place");
+	CHECK(run(first, Order::Done).outcome == CoopBookOutcome::Applied && !UpdateDedicatedCoopPlacement(frame) && look(first) && places.done && places.waiting &&
+		places.seconds == 120, "the battle waits for the other player");
+	// A lost connection: the screen comes back as it was.
+	frame.players = {first}; frame.nowMilliseconds += 60000;
+	CHECK(!UpdateDedicatedCoopPlacement(frame) && look(second) && !places.done && places.seconds == 60, "whoever comes back has the rest of the time");
+	leaders = {first, first};
+	CHECK(UpdateDedicatedCoopPlacement(frame) == battle, "a merc lent to me counts as mine: all ready");
+	EndDedicatedCoopPlacement(false);
+	CHECK(!DedicatedCoopPlacementActive() && !look(first), "a sector that could not be entered closes the screen");
+
+	leaders = {first, second}; frame.players = {first, second};
+	CHECK(!UpdateDedicatedCoopPlacement(frame) && run(second, Order::Begin).outcome == CoopBookOutcome::Applied && !UpdateDedicatedCoopPlacement(frame) &&
+		run(second, Order::Spread).outcome == CoopBookOutcome::Applied && run(second, Order::Done).outcome == CoopBookOutcome::Applied &&
+		!UpdateDedicatedCoopPlacement(frame), "again, and the first player does nothing");
+	CHECK(run(second, Order::Place, 1, good).outcome == CoopBookOutcome::Applied && look(second) && !places.done, "a merc moved again takes the Done back");
+	CHECK(run(second, Order::Done).outcome == CoopBookOutcome::Applied, "done again");
+	frame.players.clear(); frame.nowMilliseconds += 500000;
+	CHECK(!UpdateDedicatedCoopPlacement(frame) && !UpdateDedicatedCoopPlacement(frame), "nobody is here: no battle");
+	frame.players = {first, second};
+	CHECK(!UpdateDedicatedCoopPlacement(frame), "the time runs again from the return");
+	frame.nowMilliseconds += 119999;
+	CHECK(!UpdateDedicatedCoopPlacement(frame), "not a moment too early");
+	frame.nowMilliseconds += 1; frame.mayEnter = false;
+	CHECK(!UpdateDedicatedCoopPlacement(frame), "not over a scene");
+	frame.mayEnter = true;
+	CHECK(UpdateDedicatedCoopPlacement(frame) == battle, "then the battle begins with who is placed");
+	EndDedicatedCoopPlacement(true);
+	leaders = {nobody, nobody};
+	CHECK(!UpdateDedicatedCoopPlacement(frame) && run(first, Order::Begin).outcome == CoopBookOutcome::Applied && !UpdateDedicatedCoopPlacement(frame) &&
+		run(first, Order::Done).outcome == CoopBookOutcome::Refused, "without a merc there is nothing to press");
+	frame.battle = 0;
+	CHECK(!UpdateDedicatedCoopPlacement(frame) && !DedicatedCoopPlacementActive(), "a battle that was settled closes the screen");
+	ResetDedicatedCoopPlacement();
+}
+}
 
 int main(int argc, char** argv)
 {
@@ -118,6 +257,16 @@ int main(int argc, char** argv)
 	profile->m_root = vfs::Path(NATIVE_COOP_TRAVEL_FIXTURE_ROOT); profile->m_writable = false;
 	auto* location = new vfs_init::Location(); location->m_type = L"DIRECTORY";
 	profile->addLocation(location, true); config.addProfile(profile, true);
+	const bool placement = !saved && (option("--battle") || deployment);
+	const std::filesystem::path maps = std::filesystem::temp_directory_path() / (deployment ? "ja2-coop-placement-ambush" : "ja2-coop-placement");
+	if (placement)
+	{
+		WritePlacementMap(maps / "MAPS" / "A10.DAT");
+		auto* own = new vfs_init::Profile();
+		own->m_name = L"placement-map"; own->m_root = vfs::Path(maps.string().c_str()); own->m_writable = false;
+		auto* folder = new vfs_init::Location(); folder->m_type = L"DIRECTORY";
+		own->addLocation(folder, true); config.addProfile(own, true);
+	}
 	CHECK(vfs_init::initVirtualFileSystem(config, false), "test-owned native campaign Lua mounted");
 	auto& repository = GetJa2SoldierRepository(); repository.initializeSlots(); ResetJa2TacticalActorRosters();
 	[[maybe_unused]] auto screen = OverrideCurrentScreen(MAP_SCREEN);
@@ -710,6 +859,17 @@ int main(int argc, char** argv)
 					GetCurrentBattleSectorXYZAndReturnTRUEIfThereIsABattle(&x, &y, &z) &&
 					PlayerMercInvolvedInThisCombat(&actor) && ResolvePreBattleGroup() == &group,
 					"native participants see the logical battle without pretending a PBI screen exists");
+				if (placement)
+				{
+					const auto dice = GetGameSimulationRandomSource()->checkpoint();
+					const auto radius = std::exchange(gGameExternalOptions.usAmbushSpreadRadiusMercs, UINT16{10});
+					TestPlacement(pending.id, deployment);
+					gGameExternalOptions.usAmbushSpreadRadiusMercs = radius;
+					std::error_code ignored;
+					std::filesystem::remove_all(maps, ignored);
+					CHECK(GetGameSimulationRandomSource()->checkpoint() == dice && state.preparedBattle() && IsHeadlessPreBattleActive(),
+						"placing changes nothing before the sector is entered");
+				}
 				CHECK(!gfPreBattleInterfaceActive && !IsJa2TacticalWorldLoaded() && !fDisableMapInterfaceDueToBattle &&
 					DialogueQueueIsEmpty() && !DialogueActive() && !PauseStateLocked() && GamePaused() && state.size() == 1 &&
 					!AllowedToTimeCompress() && queue.head() == sentinel.event && GetWorldTotalSeconds() == pending.worldSeconds,

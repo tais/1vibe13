@@ -3455,7 +3455,7 @@ require_ordered_fragments(client_return_to_map_input_source
   "armed_ = false;"
   "exitGroup_ = {};"
   "if (wasHeld || !enabled_) return {};"
-  "if (retreats_ && key != Key::ArmEdge && key != Key::Confirm) return {};"
+  "if (retreats_ && key != Key::ArmEdge && key != Key::ArmExit && key != Key::Confirm) return {};"
   "if (key == Key::Arm) { armed_ = true; exitGroup_ = {}; return {}; }"
   "exitGroup_ = observedGroup(*groups, selectedGroup) ? selectedGroup : StrategicGroupId{};"
   "if (key != Key::Confirm) return {};"
@@ -3912,7 +3912,7 @@ require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
 require_ordered_fragments(dedicated_live_installed_smoke_lifecycle_slice
   "Installed-data process smoke lost create/reconnect/checkpoint/resume/two-client tactical order"
   "client_command(executable, client_state, first_port)"
-  "wait_for_marker(first_client, \"[co-op client] no server at"
+  "wait_for_marker(first_client, \"[co-op client] no server there yet"
   "server_command(executable, server_state, first_port, \"new\")"
   "co-op campaign created; admission listening"
   "wait_for_marker(first_client, READY_MARKER"
@@ -4791,15 +4791,18 @@ require_ordered_fragments(coop_conversation_source
   "person.interaction().isNonNpcTrader()) return false;"
   "TacticalActorConditions::canBeCaptured(person));")
 require_ordered_fragments(coop_conversation_talk_slice
-  "Talk preflight lost its idle-panel, exact-pair, stock-points, stock-radius or walk-up checks"
+  "Talk preflight lost its idle-panel, exact-pair, stock-sight, stock-points, stock-radius or walk-up checks"
   "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"
   "merc->roster().team() != OUR_TEAM"
   "(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||"
   "(npc->identity().profile() == NO_PROFILE && !SaysALine(*merc, *npc))) return Code::TargetUnavailable;"
   "if (npc->position().level() != merc->position().level()) return Code::OutOfRange;"
+  "const bool radio = RadioIsEquipped(merc) != FALSE;"
+  "if (!(radio && npc->roster().team() == MILITIA_TEAM) &&"
+  "!SoldierToSoldierLineOfSightTest(merc, npc, TRUE, CALC_FROM_ALL_DIRS)) return Code::NoSight;"
   "if (!EnoughPoints(merc, APBPConstants[AP_TALK], 0, FALSE)) return Code::TooFewPoints;"
   "const INT32 radius = npc->roster().team() == MILITIA_TEAM ? TACTICAL_RANGE : NPC_TALK_RADIUS;"
-  "if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)"
+  "if (radio || PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)"
   "output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};"
   "if (IsJa2TacticalTurnBasedCombat()) return Code::OutOfRange;"
   "FindTalkApproachGrid(*merc, npc->position().gridNo(), mode, NPC_TALK_RADIUS - 1);"
@@ -5019,15 +5022,16 @@ require_ordered_fragments(coop_presentation_runtime_source
   "view.state.revision != composition.host.materializedRevision());"
   "composition.result = composition.host.synchronize(")
 
-# Merc assignments: the map's only with no sector loaded (stock setters rebuild
-# squads and movement groups), a won sector's own menu only for a merc in it,
-# always through the stock gates and setters, and the server re-evaluates idle
-# mercs as the map screen would. The shared policy admits the map's action only
-# in the worldless strategic phase.
+# Merc assignments (stock setters rebuild squads and movement groups): the map's
+# orders reach only who does not stand in the loaded sector, a won sector's own
+# only a merc in it, always through the stock gates and setters, and the server
+# re-evaluates idle mercs as the map screen would. Who stands where, and that
+# nobody is taken out of a fight, is DedicatedCoopMapOrders' to say.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAssignment.cpp" coop_assignment_source)
 require_ordered_fragments(coop_assignment_source
-  "Assignments must run through the stock gates and setters: the map's worldless, a loaded sector's only for who stands in it"
-  "if (IsJa2TacticalWorldLoaded() != inSector) return Code::WorldLoaded;"
+  "Assignments must run through the stock gates and setters: whoever stands in the loaded sector takes only that sector's orders"
+  "if (inSector ? !IsJa2TacticalWorldLoaded() : IsJa2TacticalWorldLoaded() && merc && merc->roster().inSector())"
+  "return Code::WorldLoaded;"
   "(inSector && !merc->roster().inSector()))"
   "if (merc->deployment().isBetweenSectors()) return Code::BetweenSectors;"
   "ReEvaluateEveryonesNothingToDo();"
@@ -5125,7 +5129,7 @@ require_ordered_fragments(coop_conversation_runtime_source
   "The server must stop the clock at an ended contract and publish the count"
   "captured.contractsDue = CountDedicatedCoopExpiredContracts();"
   "void pauseStrategicTimeWithoutLeader() noexcept"
-  "if (CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0))"
+  "if (CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon())"
   "(void)TrySetWorldlessStrategicTimeCompression(TIME_COMPRESS_X0);")
 # Phase 7: mercs keep their owner for the server run; only an unowned merc is
 # dealt (to the participant with the fewest present), and an absent owner's
@@ -5337,7 +5341,10 @@ require_ordered_fragments(coop_battle_runtime_source
   "if (battleStep == CoopSession::CoopBattleStopStep::EnterCombat)"
   "EnterCombatMode(gbPlayerNum);")
 require_ordered_fragments(coop_battle_runtime_source
-  "A battle shutdown must end replication only and then save the still loaded battle"
+  "A server that goes back to an older save must end without saving over it; any other battle shutdown must end replication only and then save the still loaded battle"
+  "bool DedicatedCoopRuntime::shutdownAtCommittedBoundary("
+  "if (impl_->startsAgain)"
+  "return impl_->detachTacticalComposition();"
   "const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();"
   "const CoopSession::FullEngineCoopTacticalServerResult ended = impl_->tactical->server.endWorld();"
   "(void)impl_->tactical->server.takeTransportRestartRequired();"
@@ -5992,16 +5999,26 @@ require_ordered_fragments(coop_end_game_source
   "SpecialCharacterDialogueEvent( DIALOGUE_SPECIAL_EVENT_MULTIPURPOSE, JA2_MULTIPURPOSE_EVENT_DONE_KILLING_DEIDRANNA")
 require_ordered_fragments(coop_conversation_runtime_source
   "The shared status must report the won campaign from the stock fact"
-  "captured.campaignComplete = CheckFact(FACT_QUEEN_DEAD, 0) != FALSE;")
+  "captured.campaignComplete = DedicatedCoopCampaignWon();")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopScenes.cpp" coop_scenes_server_source)
+require_ordered_fragments(coop_scenes_server_source
+  "The campaign is won by stock's own fact and quest: Deidranna dead, and no creature queen still to find"
+  "bool DedicatedCoopCampaignWon() noexcept"
+  "return CheckFact(FACT_QUEEN_DEAD, 0) != FALSE && gubQuest[QUEST_CREATURES] != QUESTINPROGRESS;")
+require_ordered_fragments(coop_end_game_source
+  "The creatures' queen must not start the end cinematic on a co-op server"
+  "void HandleQueenBitchDeath( TacticalActor *pKillerSoldier, INT32 sGridNo, INT8 bLevel )"
+  "if ( CheckFact( FACT_QUEEN_DEAD, 0 ) && !DedicatedCoopEndsCampaignAtQueenDeath() )"
+  "EndQueenDeathEndgameBeginEndCimenatic( );")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopCampaignAction.h" coop_complete_action_source)
 require_ordered_fragments(coop_complete_action_source
   "A won campaign must refuse further map actions"
   "status.surrenderOffer || status.battleNotice.id ||" "status.campaignComplete)" "return Outcome::Unavailable;")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopContract.cpp" coop_contract_source)
 require_ordered_fragments(coop_contract_source
-  "Contract decisions must run worldless through the stock renewal and removal"
+  "Contract decisions must run through the stock renewal and removal, and nobody may leave the loaded sector unasked or empty"
   "DedicatedCoopContractCode ExtendDedicatedCoopContract("
-  "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
+  "if (!ContractMercReady(merc)) return Code::MercUnavailable;"
   "LaptopSaveInfo.iCurrentBalance < price"
   "const UINT32 queued = DialogueQueueLength();"
   "if (!WillMercRenew(merc, FALSE))"
@@ -6012,7 +6029,9 @@ require_ordered_fragments(coop_contract_source
   "merc->employment().lifeInsurance() = insurance;"
   "KeepDialogueQueueWords(queued);"
   "DedicatedCoopContractCode DismissDedicatedCoopMerc("
-  "if (IsJa2TacticalWorldLoaded()) return Code::WorldLoaded;"
+  "const bool inPlay = IsJa2TacticalWorldLoaded();"
+  "if (inPlay && ((merc->roster().inSector() && !outOfSector) || !DedicatedCoopLoadedSectorHeldWithout(&identity, 1)))"
+  "return Code::WorldLoaded;"
   "merc->deployment().leaveHistoryCode() = HISTORY_MERC_FIRED;"
   "ResentEarlyFiring(merc);"
   "merc->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;"
@@ -6064,22 +6083,11 @@ extract_brace_bounded_slice(coop_headless_autoresolve_source
   coop_headless_autoresolve_driver "Cannot bound the headless militia autoresolve")
 require_ordered_fragments(coop_headless_autoresolve_driver
   "Headless militia autoresolve must run the stock battle steps in stock order"
-  "const bool unconscious = NativeOnlyUnconsciousMercsDefend( x, y );"
-  "const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;"
-  "( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) )"
-  "return Result::UnsupportedContext; // mercs fight their own battles"
+  "if( const Result refused = CheckMilitiaAutoResolve( attacker, unconscious ); refused != Result::Victory )"
   "SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );"
   "OverrideCurrentScreen( AUTORESOLVE_SCREEN );"
   "gfPersistantPBI = TRUE;"
-  "gfHeadlessAutoResolve = true;"
-  "AllocateAutoResolveState( x, y );"
-  "WakeUpAllMercsInSectorUnderAttack( );"
-  "CalculateAutoResolveInfo();"
-  "CalculateSoldierCells( FALSE );"
-  "CreateAutoResolveParticipants();"
-  "DetermineTeamLeader( TRUE );"
-  "DetermineTeamLeader( FALSE );"
-  "CalculateAttackValues();"
+  "SetUpHeadlessAutoResolve( x, y, unconscious );"
   "gpAR->fInstantFinish = TRUE;"
   "gpAR->uiTimeSlice = 0xffffffff;"
   "ProcessBattleFrame();"
@@ -6088,6 +6096,78 @@ require_ordered_fragments(coop_headless_autoresolve_driver
   "RemoveAutoResolveInterface( TRUE );"
   "gfPersistantPBI = persistant;"
   "gfHeadlessAutoResolve = false;")
+extract_brace_bounded_slice(coop_headless_autoresolve_source
+  "NativeHeadlessAutoResolveResult CheckMilitiaAutoResolve( GROUP& attacker, bool& unconscious )"
+  coop_headless_autoresolve_check "Cannot bound which battles nobody can fight")
+require_ordered_fragments(coop_headless_autoresolve_check
+  "Only a battle no merc of ours can fight starts autoresolve by itself"
+  "unconscious = NativeOnlyUnconsciousMercsDefend( x, y );"
+  "const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;"
+  "( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) )"
+  "return Result::UnsupportedContext; // mercs fight their own battles")
+extract_brace_bounded_slice(coop_headless_autoresolve_source
+  "void SetUpHeadlessAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN fWakeUp )"
+  coop_headless_autoresolve_setup "Cannot bound the headless battle's start")
+require_ordered_fragments(coop_headless_autoresolve_setup
+  "A headless battle must be set up by the stock steps in stock order"
+  "gfHeadlessAutoResolve = true;"
+  "AllocateAutoResolveState( ubSectorX, ubSectorY );"
+  "WakeUpAllMercsInSectorUnderAttack( );"
+  "CalculateAutoResolveInfo();"
+  "CalculateSoldierCells( FALSE );"
+  "CreateAutoResolveParticipants();"
+  "DetermineTeamLeader( TRUE );"
+  "DetermineTeamLeader( FALSE );"
+  "CalculateAttackValues();")
+# The battle the players watch is the same one, step by step: stock's frame, stock's end
+# and stock's Done, under stock's own screen, and never on a co-op client.
+file(READ "${SOURCE_ROOT}/Strategic/Auto Resolve Coop.cpp" coop_paced_battle_source)
+require_ordered_fragments(coop_paced_battle_source
+  "The watched autoresolve must use stock's steps, one start and one end"
+  "PacedBattleScope() : screen( OverrideCurrentScreen( AUTORESOLVE_SCREEN ) )"
+  "SetUpHeadlessAutoResolve( ubSectorX, ubSectorY, fWakeUp );"
+  "HandleAutoResolveBattleEnd();"
+  "if( !HeadlessPreBattleOffersAutoResolve() )"
+  "const Result refused = CheckMilitiaAutoResolve( attacker, unconscious );"
+  "if( gpAR->ubBattleStatus != BATTLE_IN_PROGRESS || gpAR->fPendingSurrender ) return;"
+  "ProcessBattleFrame();"
+  "RemoveAutoResolveInterface( TRUE );"
+  "gfPersistantPBI = FALSE;"
+  "gfHeadlessAutoResolve = false;")
+# Stock's autoresolve and placement windows on a client only show what the server
+# keeps: a click is an order, and nothing here fights, places or waits for a widget.
+foreach(coop_battle_window IN ITEMS CoopClientAutoResolve CoopClientPlacement CoopClientWindowParts)
+  file(READ "${SOURCE_ROOT}/Ja2/${coop_battle_window}.cpp" coop_battle_window_source)
+  strip_cxx_comments_and_literals(coop_battle_window_source coop_battle_window_code)
+  foreach(coop_battle_window_forbidden IN ITEMS "ProcessBattleFrame" "StepPacedBattle" "EnterAutoResolveMode"
+      "MSYS_DefineRegion" "MSYS_AddRegion" "QuickCreateButton" "DoMessageBox" "HandleTacticalPlacementClicksInOverheadMap"
+      "PutDownMercPiece" "EnterSector" "PumpJA2Clock" "GetJA2Clock")
+    string(FIND "${coop_battle_window_code}" "${coop_battle_window_forbidden}" coop_battle_window_position)
+    if(NOT coop_battle_window_position EQUAL -1)
+      message(FATAL_ERROR "The client's ${coop_battle_window}.cpp must leave '${coop_battle_window_forbidden}' to the server or to stock's own screens")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopPlacement.cpp" coop_placement_server_source)
+require_ordered_fragments(coop_placement_server_source
+  "A merc is placed only by the player who leads them, where stock allows it, and the battle waits for everybody or a while"
+  "if (!CoopPlacementAllowed(placement.world, placement.squad, placement.squad.mercs[merc].side, tile, CoopPlacementHill))"
+  "if (placement.battle != frame.battle)"
+  "if (frame.players.empty()) { placement.firstDone = 0; return 0; }"
+  "if (!frame.mayEnter || (!everybody && frame.nowMilliseconds - placement.firstDone < WaitMilliseconds)) return 0;"
+  "WishHeadlessPreBattlePlacements(std::move(wishes));"
+  "if (!placement.battle || request.battle != placement.battle) return Answer(CoopBookOutcome::Stale);"
+  "if (mine.empty()) return Answer(CoopBookOutcome::Refused,"
+  "if (!Leads(view.player, merc)) return Answer(CoopBookOutcome::Refused,")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopAutoResolve.cpp" coop_autoresolve_server_source)
+require_ordered_fragments(coop_autoresolve_server_source
+  "Players call back and let surrender only the mercs they lead; the battle waits while nobody sees it"
+  "if (Leads(view.player, LeadingCell(i))) leads = true;"
+  "RetreatFromAutoResolve([](const SOLDIERCELL* cell) -> BOOLEAN { return Leads(asking, LeadingCell(IndexOf(cell))); },"
+  "if (!Leads(view.player, index)) return Answer(CoopBookOutcome::Refused"
+  "if (!Leads(view.player, i) || !Stands(i) || fight.replies[i] != Reply::Open) continue;"
+  "if (frame.players.empty()) return true;"
+  "StepPacedBattle(frame.nowMilliseconds);")
 # Mercs take part only when every one of them is alive and unconscious: anybody
 # who can fight, or whom co-op does not autoresolve, keeps the players' decision.
 file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_unconscious_source)
@@ -6119,7 +6199,7 @@ require_ordered_fragments(coop_headless_autoresolve_source
 # the screen and the headless server alike.
 require_ordered_fragments(coop_headless_autoresolve_source
   "Autoresolve battle-end results must live in one function shared by screen and server"
-  "static void HandleAutoResolveBattleEnd()"
+  "void HandleAutoResolveBattleEnd()"
   "gpAR->uiTotalElapsedBattleTimeInMilliseconds *= 3;"
   "SetFactTrue( FACT_FIRST_BATTLE_FOUGHT );"
   "SetThisSectorAsPlayerControlled( gpAR->ubSectorX, gpAR->ubSectorY, 0, TRUE );"
@@ -6144,14 +6224,14 @@ if(NOT coop_sector_loss_box_count EQUAL 4 OR NOT coop_sector_loss_deferred_count
 endif()
 require_ordered_fragments(coop_headless_autoresolve_source
   "Headless autoresolve must skip only presentation and stay bounded"
-  "static void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )"
+  "void AllocateAutoResolveState( UINT8 ubSectorX, UINT8 ubSectorY )"
   "CreateAutoResolveParticipants();"
   "CreateAutoResolveButtons();"
   "if( !gfHeadlessAutoResolve )\n\t{\n\t\tMSYS_RemoveRegion( &gpAR->AutoResolveRegion );"
   "AutoResolveCorpseGridNo()"
   "for( i = 0; i < NUM_AR_BUTTONS && !gfHeadlessAutoResolve; ++i )"
   "if( gfHeadlessAutoResolve )\n\t\treturn;"
-  "if( gfHeadlessAutoResolve && gpAR->uiTotalElapsedBattleTimeInMilliseconds >= HEADLESS_AUTORESOLVE_MAX_MS )"
+  "if( gfHeadlessAutoResolve && gpAR->uiTotalElapsedBattleTimeInMilliseconds >= guiHeadlessAutoResolveLimit )"
   "static INT32 AutoResolveCorpseGridNo()"
   "return ( WORLD_ROWS / 2 ) * WORLD_COLS + WORLD_COLS / 2;"
   "return RandomGridNo();")
@@ -6790,10 +6870,10 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_postponed_arrival_r
 require_ordered_fragments(coop_postponed_arrival_runtime
   "A postponed arrival must take both players back to the map and hold the clock"
   "(DedicatedCoopArrivalDecisionPending() || CountDedicatedCoopExpiredContracts() != 0 ||"
-  "DedicatedCoopArrivalWaitsForMap()))"
+  "DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap()))"
   "[dedicated] a campaign decision needs the map; returning to the strategic map"
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
-  "DedicatedCoopArrivalWaitsForMap() ||")
+  "DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap() ||")
 extract_bounded_slice(coop_postponed_arrival_runtime "if (!impl_->campaignEntered) return;"
   "DialogueQueueSummary dialogue{};" coop_map_wait_settle_slice
   "Cannot bound the runtime's per-frame start after campaign entry")
@@ -6824,6 +6904,8 @@ require_ordered_fragments(coop_message_log_stock_source
   "gubScreenMessageRoute = SCREEN_MESSAGE_MAP_LIST;"
   "void MapScreenMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )"
   "if ( ubPriority == MSG_UI_FEEDBACK )"
+  "if ( gScreenFeedbackObserver != NULL )"
+  "BeginUIMessage( L\"%ls\", DestString );"
   "if ( ubPriority == MSG_ERROR )"
   "if ( ubPriority == MSG_DEBUG )"
   "usColor = DIALOGUE_COLOR;"
@@ -7359,7 +7441,8 @@ require_ordered_fragments(coop_stock_door_screen_source
   "receipt.reason == CoopSession::CoopTacticalIntentReceiptReason::DoorLocked &&"
   "Controller.openDoorMenu(view, PendingDoor.grid))"
   "void HandleDoorMenuClick(FullEngineCoopClientControllerView& view, std::int32_t x, std::int32_t y) noexcept"
-  "if (!inside) Controller.cancelDoorSelection();"
+  "!HitTestFullEngineCoopClientDoorMenu(geometry, x, y, action, inside))"
+  "Controller.cancelDoorSelection();"
   "else (void)Submit(Controller.submitDoorAction(view, action), view);"
   "if (Submit(Controller.clickDoor(view, doorTile), view))"
   "const std::int32_t loot = LootTileUnderMouse(doorView);"
@@ -7427,7 +7510,7 @@ require_ordered_fragments(coop_battle_menus_client_source
   "The battle menus must be drawn with stock's pictures from the geometry the clicks use"
   "LoadPicture(\"INTERFACE\\\\newicons3.sti\", Icons) && LoadPicture(\"INTERFACE\\\\door_op2.sti\", DoorIcons) &&"
   "DrawSoldierTooltip(Person.text.c_str());"
-  "if (ActionGreyed(entry, hand, CoopClientBattleMenuMerc(MenuMerc))) break;"
+  "AnswerActionMenu(kind, ButtonAt(MenuPlace,"
   "BuildFullEngineCoopClientDoorMenuGeometry(view.door, geometry) && PicturesReady();")
 require_ordered_fragments(coop_stock_door_screen_source
   "The co-op tactical Screen must open stock's battle menus on a held right button and let them take their events first"
@@ -7437,9 +7520,13 @@ require_ordered_fragments(coop_stock_door_screen_source
   "OpenCoopClientActionMenu(Controller.selectedActor(),"
   "RightHold.refuse();"
   "if (event.usEvent == RIGHT_BUTTON_UP && !RightHold.release()) return true;"
+  "else if (pick.moves) BackToMoving();"
+  "else if (merc == nullptr)"
+  "CloseCoopClientActionMenu();"
   "if (HandleTalkPanelInput(event, view))"
   "if (HandleBattleMenuInput(event, presentation, view))"
-  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);")
+  "const auto medical = RouteFullEngineCoopClientMedicalInput(Controller, view, event, medicalModal);"
+  "if (OpenWorkingMercAssign(view)) continue;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationCommandFeedback.cpp" coop_stock_door_feedback_source)
 require_ordered_fragments(coop_stock_door_feedback_source
   "The client's command line must know every receipt reason the protocol can send"
@@ -7452,19 +7539,20 @@ require_ordered_fragments(coop_stock_door_feedback_source
 # 11.3 (first slice): stock's tactical keys (Turn Based Input.cpp): Space the
 # next merc, / centres, W turns toward the mouse, S/C/P and PgUp/PgDn change
 # stance, R runs and Alt+R reloads, Z toggles stealth, D ends the turn or
-# passes an interrupt, m asks about the return to the map in stock's YES/NO
-# box (11.24; Shift+M is stock's "move items" and stays unbound), Alt+X
+# passes an interrupt, m shows the map over the loaded sector to this player
+# alone (Shift+M is stock's "move items" and stays unbound), Alt+X
 # leaves the session, Esc with nothing open stops the merc. The client's own
 # keys for these (Tab/[/], M grid, Q/E, 1/2/3, T, Home, L) are gone.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_keys_screen_source)
 require_ordered_fragments(coop_stock_keys_screen_source
   "The co-op tactical Screen must use stock's tactical keys"
-  "HandleReturnToMapInput(key == 'm' ? Key::Arm : key == ENTER ? Key::Confirm :"
+  "HandleReturnToMapInput(key == ENTER ? Key::Confirm : key == ESC ? Key::Cancel : Key::None, eventKind);"
   "constexpr UINT32 StockCentreKey = '/';"
   "bool DirectionToward(const TacticalWorldSnapshot& snapshot, std::int32_t from, std::int32_t to,"
   "bool SteppedStance(TacticalStance current, bool up, CoopSession::TacticalIntentStance& stance) noexcept"
   "const bool leaveKey = (key == 'x' || key == 'X') &&"
-  "const bool returnKey = key == 'm';"
+  "if (key == 'm' && event.usEvent == KEY_DOWN && (event.usKeyState & (ALT_DOWN | CTRL_DOWN)) == 0)"
+  "if (OpenMapView()) return;"
   "if (key == StockCentreKey)"
   "case SPACE:"
   "(void)Controller.selectNext(view);"
@@ -7503,8 +7591,10 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_talk_sc
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must talk through stock's talk cursor"
   "bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
+  "(CoopClientHasName(actor) || CoopClientSaysALine(actor)) && !CoopClientWalksBy(actor, snapshot.turn().inCombat) &&"
   "bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
   "if (!Talkable(snapshot, merc, actor)) return false;"
+  "if (!CoopClientHasName(actor)) return false;"
   "return distance <= 16;"
   "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
   "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};"
@@ -7579,12 +7669,19 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "!under->hostileToPlayerTeam && under->team == 0;"
   "const bool teammate = under != nullptr && Controller.passTarget(view, hovered);"
   "const TacticalEntityId npc = teammate ? TacticalEntityId{} : TalkTargetUnderMouse(view);"
-  "if (robot && Controller.heldAmmunition(view))"
-  "(void)Submit(Controller.reloadRobot(view, hovered), view);"
+  "if (robot && Controller.heldAmmunition(view)) LoadRobot(presentation, view, hovered);"
   "else if (GiveRobotHeldItem(presentation, view, hovered)) {}"
   "PassHeldItem(view, hovered);"
   "(void)Submit(Controller.giveHeldItem(view, npc), view);"
   "(void)Submit(Controller.dropHeldItem(view), view);")
+require_ordered_fragments(coop_stock_talk_screen_source
+  "A magazine for the robot must go out once at the click, and once more only when the merc has come there on foot"
+  "void LoadRobot(const FullEngineCoopClientPresentationView& presentation,"
+  "Controller.reloadRobot(view, robot);"
+  "if (!Submit(order, view) || beside || target == nullptr) return;"
+  "RobotWalk.arm("
+  "if (!RobotWalk.update(seen, now)) return;"
+  "SubmitOnArrival(Controller.reloadRobotAgain(view, RobotLoading.order, RobotLoading.pocket), view);")
 require_ordered_fragments(coop_stock_drop_controller_source
   "The held object must be given as one command to the clicked NPC"
   "FullEngineCoopClientIntentRequest FullEngineCoopClientController::giveHeldItem("
@@ -7973,7 +8070,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "if (MapPlot.confirms(sector) && FullEngineCoopClientMapRoutesWaiting()) return;"
   "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
-  "if (!click.simple || MapPlotGroups.size() > 1)"
+  "if (MapView.open() || !click.simple || MapPlotGroups.size() > 1)"
   "SendFullEngineCoopClientMapRoute(click, MapPlotGroups)"
   "request.action = CoopSession::CoopCampaignAction::Travel;"
   "LastSendResult = runtime.requestCampaignAction(request);"
@@ -8063,7 +8160,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's per-frame hook must feed the map's kept speed in the tactical view too, and end the map there"
   "void HandleFullEngineCoopClientInput() noexcept"
   "if (runtime.campaignStatus(status, leader)) MapTime.observe(status);"
-  "if (presentationReady) LeaveMapForTactical(presentation.snapshot);")
+  "SynchronizeMapView(presentationReady ? &presentation : nullptr);"
+  "if (presentationReady && !MapView.open()) LeaveMapForTactical(presentation.snapshot);")
 require_ordered_fragments(coop_strategic_map_source
   "The client's map prompt must be stock's UI message: placed once, timed out, drawn on a shaded backing"
   "PromptStarted = nowMs;"
@@ -8733,9 +8831,9 @@ foreach(coop_client_screen_file IN LISTS coop_client_screen_files)
 endforeach()
 
 # S4a: stock's pre-battle panel on the client's map answers a prepared
-# battle. Go to Sector and Retreat are its buttons (Autoresolve stays
-# disabled: co-op has no autoresolve for a battle with mercs), so the E and R
-# keys and their hints are gone. The server sends what stock's panel shows
+# battle. Go to Sector and Retreat are campaign actions and Autoresolve an
+# order over the shared book, so the E and R keys of the client's own and
+# their hints are gone. The server sends what stock's panel shows
 # from stock's own functions (the enemies only when stock shows their number,
 # the militia, each merc's condition, breath and place in the battle); the
 # client draws stock's panel pictures and buttons from that and never reads a
@@ -8787,8 +8885,8 @@ require_ordered_fragments(coop_map_battle_model_source
   "The pre-battle panel's buttons must offer stock's own choices for the one waiting battle, and its lists only a team that agrees with the battle"
   "status->arrival.stage == CoopCampaignArrivalStage::Prepared;"
   "if (!Shown(status) || !usable || pending || status->arrival.pendingCount != 1) return {};"
-  "return {false, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};"
-  "if (index >= Buttons || !Enabled(status, usable, pending)[index]) return {};"
+  "return {status->arrival.nativeAutoResolve, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};"
+  "if (button == Button::AutoResolve || index >= Buttons || !Enabled(status, usable, pending)[index]) return {};"
   "request.decision = status->arrival.decision;"
   ": status->arrival.nativePlacement ? Action::EnterArrivalSpread : Action::EnterArrivalForced;"
   "if (!member.life || member.vehicleActor) continue;"
@@ -8813,12 +8911,21 @@ require_ordered_fragments(coop_map_battle_screen_source
   "case Header::Invasion: return gpStrategicString[STR_PB_ENEMYINVASION_HEADER];"
   "view.buttonText = {gpStrategicString[STR_PB_AUTORESOLVE_BTN], gpStrategicString[STR_PB_GOTOSECTOR_BTN],"
   "pConditionStrings[member.condition]"
-  "view.enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);"
+  "view.enabled = MapBattleEnabled(campaign, inputs);"
+  "if (MapAutoResolveReady(campaign, inputs.usable, inputs.pending)) BeginCoopClientAutoResolve(*campaign);"
   "const auto request = Battle::Press(static_cast<Battle::Button>(pressed), campaign, inputs.usable, inputs.pending);"
+  "if (request->action == CoopSession::CoopCampaignAction::EnterArrivalSpread)"
+  "BeginCoopPlacement(request->decision);"
   "LastSendResult = runtime.requestCampaignAction(*request);"
   "RenderMapBattle(runtime, haveCampaign ? &campaign : nullptr);"
+  "SetCoopClientAutoResolve({CoopAutoResolveOffered, BeginCoopAutoResolve});"
   "if (MapBattleShown && HandleMapBattleMouse(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
   "if (HandleMapContractInput(runtime, event)) continue;")
+require_ordered_fragments(coop_map_battle_screen_source
+  "Only the small panel over a running battle may have buttons of its own; a battle that waits keeps the shared rule's"
+  "MapBattleEnabled(const CoopSession::CoopCampaignStatus* campaign,"
+  "if (MapView.panel()) return {false, true, false};"
+  "auto enabled = Battle::Enabled(campaign, inputs.usable, inputs.pending);")
 require_ordered_fragments(coop_map_battle_team_source
   "The server's team must carry stock's pre-battle condition, breath and place in the battle for each merc"
   "member.breath = static_cast<std::uint8_t>(std::clamp<INT8>(soldier->vitals().breath(), 0, 100));"
@@ -9229,7 +9336,7 @@ require_ordered_fragments(coop_time_lead_screen_source
   "FullEngineCoopClientMapPanelHit::Clock)"
   "OpenedMapTimeLead(MapTimeLead.clickClock(campaign, localLeader, MapTimeLeadUsable(runtime)));"
   "if (MapPanelShown && HandleMapMessageMouse(event)) continue;"
-  "if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && localLeader)"
+  "if (event.usEvent == LEFT_BUTTON_DOWN && control && haveCampaign && (localLeader || overSector))"
   "else if (event.usEvent == LEFT_BUTTON_UP && control && pressed == Hit::None && haveCampaign && !localLeader)"
   "OpenedMapTimeLead(MapTimeLead.clickControl(campaign, localLeader, MapTimeLeadUsable(runtime)));"
   "if (!localLeader && !plotting)"
@@ -9604,7 +9711,7 @@ endforeach()
 # Slice 8, part 5 (E5, D2 c): with the strip gone, a refusal the player can
 # act on reaches stock's UI message and the message lane, once per command,
 # through ScreenFeedback. A pure line decides which receipts and the words:
-# the twenty actionable refusals only (every reason listed, no default), from
+# the twenty-one actionable refusals only (every reason listed, no default), from
 # the view's own session and world, not one already shown. NotBaselineReady is
 # one of them: it only arrives here once the client core stopped retrying.
 extract_brace_bounded_slice(dedicated_live_client_command_feedback_source
@@ -9660,6 +9767,8 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "return ActorFeedback(TacticalStr[MERC_IS_UNAVAILABLE_STR], *selected);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoPath)"
   "return ScreenFeedback(TacticalStr[NO_PATH], nullptr);"
+  "if (line.stock == FullEngineCoopClientReceiptStockLine::NoSightToTalk)"
+  "return SayNoSightToTalk(presentation.snapshot);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoomToFire)"
   "return ScreenFeedback(pMessageStrings[MSG_CANT_FIRE_HERE], nullptr);"
   "if (line.stock == FullEngineCoopClientReceiptStockLine::NoRoom)"
@@ -9667,6 +9776,14 @@ require_ordered_fragments(coop_receipt_refusal_screen_slice
   "if (line.stock == FullEngineCoopClientReceiptStockLine::WrongAmmunition)"
   "return RobotNeedsOtherAmmunition(presentation);"
   "ScreenFeedback(text.data(), nullptr);")
+# HandleTalkInit's two sentences: a name nobody knows yet is not given away.
+require_ordered_fragments(dedicated_live_client_screen_source
+  "A person the merc cannot see must be refused in stock's words, without a hidden name"
+  "void SayNoSightToTalk(const TacticalWorldSnapshot* snapshot) noexcept"
+  "if (other == nullptr || !CoopClientHasName(*other) || zHiddenNames[other->profile].Hidden)"
+  "return ScreenFeedback(gzLateLocalizedString[45], merc.data());"
+  "swprintf(text, TacticalStr[NO_LOS_TO_TALK_TARGET], merc.data(), person.data());"
+  "ScreenFeedback(text, nullptr);")
 foreach(coop_receipt_refusal_screen_forbidden IN ITEMS
     "ReceiptReasonName(" "lastReceipt.reason" "lastReceipt.status" "BeginUiMessage(" "addLocalMessage(")
   string(FIND "${coop_receipt_refusal_screen_slice}" "${coop_receipt_refusal_screen_forbidden}"
@@ -9683,7 +9800,7 @@ require_ordered_fragments(dedicated_live_client_screen_source
 foreach(coop_receipt_lane_test_contract IN ITEMS
     "TestReceiptLaneShowsOnlyActionableRefusals()" "TestReceiptLaneShowsARefusalOnce()"
     "TestReceiptLaneIgnoresOtherWorldsAndBadInput()"
-    "exactly the twenty actionable refusals give a line, in the strip's words, marked by session, world and command"
+    "exactly the twenty-one actionable refusals give a line, in the strip's words, marked by session, world and command"
     "every other status and reason gives no line and leaves the output untouched"
     "the same refusal again gives no second line")
   string(FIND "${dedicated_live_client_command_feedback_test_source}" "${coop_receipt_lane_test_contract}"
@@ -10320,11 +10437,11 @@ require_ordered_fragments(client_return_to_map_input_source
   "The exit arrow at a map edge must arm and confirm the exact sector across it"
   "enum class Key : unsigned { None, Arm, Confirm, Cancel, ArmExit, ArmEdge, ArmBandage, StopBandage, Count };"
   "if (key == Key::ArmEdge)"
-  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY, retreats_);"
+  "const bool across = observedEdge(*groups, selectedGroup, edgeX, edgeY);"
   "request.action = retreats_ ? CoopSession::CoopCampaignAction::RetreatFromSector"
   ": CoopSession::CoopCampaignAction::ExitSector;"
   "request.destinationX = edgeX_; request.destinationY = edgeY_;"
-  "return !(retreats && group.z) && (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
+  "return (dx == 0) != (dy == 0) && dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCursorPolicy.h" coop_map_edge_cursor_source)
 require_ordered_fragments(coop_map_edge_cursor_source
   "The cursor policy must show stock's exit arrows in the move mode, over the panel too"
@@ -10377,10 +10494,11 @@ require_ordered_fragments(coop_map_edge_screen_source
   "EdgeExit EdgeExitAt(std::int32_t mouseX, std::int32_t mouseY) noexcept"
   "FullEngineCoopClientPresentationCameraAtEdge("
   "result.impassable = !onMap || terrain == EDGEOFWORLD || terrain == GROUNDBARRIER;"
-  "GridNoNearSectorExitEdge(member->grid, static_cast<INT8>(move));"
+  "GridNoNearSectorExitEdge(merc->grid, static_cast<INT8>(move));"
   "void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t mouseY) noexcept"
   "ScreenFeedback(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
-  "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);"
+  "AskSectorExit("
+  "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.edge);"
   "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
   "HandleEdgeExitClick(edge, static_cast<std::int32_t>(_EvMouseX(&event)),"
   "case Cursor::ExitNorth: return CURSOR_EXIT_NORTH;"
@@ -10550,7 +10668,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
   "box == TacticalBox::Bandage ? TacticalStr[BEGIN_AUTOBANDAGE_PROMPT_STR] :"
   "message.ok = pMessageStrings[question ? MSG_YES : MSG_OK];"
   "message.no = question ? pMessageStrings[MSG_NO] : nullptr;"
-  "message.wholeScreen = true;"
+  "message.wholeScreen = !MapView.open();"
   "RenderFullEngineCoopClientMapAssignMessage(&message);"
   "ReturnToMapInput.synchronize(nullptr, nullptr, false, false);"
   "RenderFullEngineCoopClientMapAssignMessage(nullptr);"
@@ -10558,7 +10676,7 @@ require_ordered_fragments(coop_auto_bandage_screen_source
 require_ordered_fragments(coop_auto_bandage_screen_source
   "A standing tactical box must take every key and click first and answer to stock's message-box keys and buttons (11.24)"
   "void ReleaseTacticalBoxKey(UINT32 key) noexcept"
-  "if (key == 'm' || key == ENTER || key == ESC) HandleReturnToMapKey(key, KEY_UP);"
+  "if (key == ENTER || key == ESC) HandleReturnToMapKey(key, KEY_UP);"
   "if (key == 'j' || key == 'J' || key == ENTER || key == ESC) HandleHandOverKey(key, KEY_UP);"
   "void AnswerTacticalBox(TacticalBox box, bool yes) noexcept"
   "HandleHandOverInput(yes ? Key::Confirm : Key::Cancel, KEY_UP);"
@@ -10605,8 +10723,9 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "std::string_view(\"RZSCPDWJBLYN\")")
 
 # 11.25: the campaign's shared decisions ask in stock's message box: the
-# Meanwhile scene in its "Meanwhile....." box (one Skip button: co-op cannot
-# play the scene), a battle's notice in an OK box, the enemy's surrender offer
+# Meanwhile scene in its "Meanwhile....." box (OK plays it on every client,
+# Skip ends it for both; one Skip button with the scene's text where it cannot
+# be shown), a battle's notice in an OK box, the enemy's surrender offer
 # in stock's "Surrender?" YES/NO box. The box answers on stock's keys or a
 # click, at once: no more choose-then-Enter text lines. It is its own box, so
 # the tactical frame's release of the shared one cannot take it down.
@@ -10619,14 +10738,19 @@ require_ordered_fragments(coop_campaign_box_source
   "if (CaptureFullEngineCoopClientMeanwhileControls(scene))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
+  "if (SurrenderStillSpoken(surrender.offer)) return CampaignBox::None;"
   "if (CaptureFullEngineCoopClientNpcQuestionControls(question))"
   "if (GetFullEngineCoopClientRuntime().conversation(asked) && asked.question)"
   "pMessageStrings[MSG_MEANWHILE], FullEngineCoopClientMeanwhileTitle(status.meanwhile.scene));"
   "Message[STR_SURRENDER]);"
-  "if (box != CampaignBox::None && !pending && GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
+  "const CoopClientSceneBox scene = box == CampaignBox::Meanwhile ? CoopClientSceneBoxFor(decision) : CoopClientSceneBox::Text;"
+  "if (box != CampaignBox::None && scene != CoopClientSceneBox::Wait && !pending &&"
+  "GetFullEngineCoopClientRuntime().campaignStatus(status, leader) &&"
   "const bool question = box == CampaignBox::Surrender || box == CampaignBox::NpcQuestion;"
   "message.ok = pMessageStrings[box == CampaignBox::Meanwhile ? MSG_SKIP : question ? MSG_YES : MSG_OK];"
   "message.no = question ? pMessageStrings[MSG_NO] : nullptr;"
+  "message.ok = pMessageStrings[MSG_OK];"
+  "message.no = pMessageStrings[MSG_SKIP];"
   "RenderFullEngineCoopClientCampaignMessage(&message);"
   "RenderFullEngineCoopClientCampaignMessage(nullptr);"
   "if (CampaignBoxWholeScreen) SetRenderFlags(RENDER_FLAG_FULL);"
@@ -10640,14 +10764,29 @@ require_ordered_fragments(coop_campaign_box_source
   "(void)RenderCampaignComplete(GetFullEngineCoopClientRuntime());"
   "RenderCampaignBox(true);"
   "KeepCampaignBoxPress(CampaignBox::Meanwhile, sceneControls.notice);"
+  "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, scene == CoopClientSceneBox::Ask);"
+  "if (scene == CoopClientSceneBox::Ask && read.answer && read.yes)"
+  "if (read.down) (void)PlayCoopClientScene();"
   "FeedCampaignBox(MeanwhileInput, FullEngineCoopClientMeanwhileInput::Key::Skip, read,"
   "KeepCampaignBoxPress(CampaignBox::Notice, notice.notice);"
   "FeedCampaignBox(BattleNoticeInput, FullEngineCoopClientBattleNoticeInput::Key::Continue, read,"
+  "if (SurrenderStillSpoken(surrender.offer))"
   "KeepCampaignBoxPress(CampaignBox::Surrender, surrender.offer);"
   "const CampaignBoxEvent read = ReadCampaignBoxEvent(event, true);"
   "FeedCampaignBox(SurrenderInput, read.yes ? Key::Surrender : Key::Fight, read,"
   "KeepCampaignBoxPress(CampaignBox::NpcQuestion, question.question);"
   "FeedCampaignBox(NpcQuestionInput, read.yes ? Key::Yes : Key::No, read,")
+# The enemy's words come before the question, as in stock, but only for a while:
+# the battle stands still until somebody answers.
+extract_brace_bounded_slice(coop_campaign_box_source "bool SurrenderStillSpoken(std::uint64_t offer) noexcept"
+  coop_surrender_words_slice "Cannot bound the surrender offer's wait for the enemy's words")
+require_ordered_fragments(coop_surrender_words_slice
+  "The surrender question must wait for the enemy's words, never without end, and stay once it stands"
+  "constexpr std::uint64_t WordsMayCome = 400, LongestWait = 20000;"
+  "if (offer == SurrenderAsked) return false;"
+  "if (waited < WordsMayCome || (waited < LongestWait && CoopClientBoxTalks())) return true;"
+  "SurrenderAsked = offer;"
+  "return false;")
 # While a decision stands the tactical panel is still drawn under its box, and
 # it refuses a frame with nobody selected while the player owns a merc. An
 # emptied controller made every frame fail: the view was rebuilt without end,
@@ -10660,8 +10799,8 @@ require_ordered_fragments(coop_campaign_box_handler
   "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientBattleNoticeControls(notice))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event))"
-  "if (CoopClientAssignmentAsks())" "${coop_campaign_box_hold}" "while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);"
-  "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})")
+  "if (CoopClientAssignmentAsks() && (presentationReady || !(ServeCoopClientAutoResolve() || ServeCoopClientPlacement())))" "${coop_campaign_box_hold}" "while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);"
+  "if (!presentationReady || MapView.open())" "Controller.synchronize(FullEngineCoopClientControllerView{})")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientController.cpp" coop_campaign_box_controller)
 extract_brace_bounded_slice(coop_campaign_box_controller "void FullEngineCoopClientController::hold(\n\tconst FullEngineCoopClientControllerView& view) noexcept"
   coop_campaign_box_hold_slice "Cannot bound the controller's hold")
@@ -10738,12 +10877,77 @@ require_ordered_fragments(coop_tactical_box_driver_source
   "if (ready) PrintCampaignBox();"
   "constexpr std::array<UINT32, 4> keys{{'n', 'y', ENTER, ESC}};")
 
+# The map over a loaded sector is one player's view: it opens and closes on this
+# client alone, ends when the sector needs the player, sends the map's orders as they
+# are, and asks for the shared return only for what empties the sector or needs time.
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_view_screen_raw)
+strip_cxx_comments(coop_map_view_screen_raw coop_map_view_screen_source)
+require_ordered_fragments(coop_map_view_screen_source
+  "The co-op Screen must show the map over a loaded sector to this player alone"
+  "bool OpenMapView() noexcept"
+  "CurrentCursorInput().heldItem != 0) return false;"
+  "MapView.show(status, presentation.state.worldGeneration,"
+  "void SynchronizeMapView("
+  "bool wanted = Controller.interruptFocusDue();"
+  "if (wanted || !MapView.open()) CloseMapView();"
+  "bool MapCampaignStatus("
+  "MapView.asMap(campaign,"
+  "void AskToLeaveForMap("
+  "HandleReturnToMapInput(Key::Arm, KEY_DOWN);"
+  "MapView.emptiedBy(*groups, MapTeamReplica, MapPlotGroups.data(), MapPlotGroups.size())"
+  "AskToLeaveForMapRoute(click);"
+  "if (MapView.open() || !click.simple || MapPlotGroups.size() > 1)"
+  "void PressMapBattle("
+  "if (MapView.panel())"
+  "if (pressed == static_cast<std::size_t>(Battle::Button::GoToSector)) CloseMapView();"
+  "return;"
+  "void ServeMapWish("
+  "SendMapWishRoute(runtime, *wish);"
+  "bool RenderFullEngineCoopClientMapView() noexcept"
+  "RenderWaiting(runtime);"
+  "RenderCoopClientPauseBox();")
+# The server judges those orders with the sector as it is: nobody is taken out of a fight,
+# nobody leaves before the sector is quiet, and nobody is left behind in an empty one.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapOrders.cpp" coop_map_orders_raw)
+strip_cxx_comments(coop_map_orders_raw coop_map_orders_source)
+require_ordered_fragments(coop_map_orders_source
+  "The server must judge the map's orders by where the merc stands"
+  "DedicatedCoopMapMerc DedicatedCoopMapMercNow("
+  "if (!view.securedSector) return DedicatedCoopMapMerc::Fighting;"
+  "RunDedicatedCoopMapActionOverSector("
+  "case CoopCampaignAction::SetAssignment:"
+  "if (there && !MayAssignInDedicatedCoopSector(view, *merc, request.destinationX, refusal))"
+  "DedicatedCoopAssignmentCode::OthersMerc"
+  "if (there && DedicatedCoopSectorExitBusy()) return assigned(DedicatedCoopAssignmentCode::WorldLoaded);"
+  "const char* RunDedicatedCoopMapDeparture() noexcept"
+  "if (DedicatedCoopArrivalDecisionPending()) return"
+  "if (IsJa2TacticalWorldLoaded() && !DedicatedCoopSectorHeldWithout(Leaving(who))) return"
+  "return SetOut(who);")
+extract_brace_bounded_slice(coop_map_view_screen_source "bool OpenMapView() noexcept"
+  coop_map_view_open "Cannot bound the way to the map view")
+foreach(coop_map_view_forbidden IN ITEMS "requestCampaign" "HandleReturnToMapInput(" "SendCoopClientBookOrder(")
+  string(FIND "${coop_map_view_open}" "${coop_map_view_forbidden}" coop_map_view_forbidden_position)
+  if(NOT coop_map_view_forbidden_position EQUAL -1)
+    message(FATAL_ERROR "Looking at the map asks nobody and sends nothing: OpenMapView names '${coop_map_view_forbidden}'")
+  endif()
+endforeach()
+# Stock's exit menu goes over the shared book, and the server asks stock's own rule.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSectorExit.cpp" coop_sector_exit_server_raw)
+strip_cxx_comments(coop_sector_exit_server_raw coop_sector_exit_server_source)
+require_ordered_fragments(coop_sector_exit_server_source
+  "The server must judge an exit with stock's OKForSectorExit and play the menu again before it lets anybody go"
+  "OKForSectorExitOf(merc->identity().id(), squad, way, tile, &minutes);"
+  "CoopBookAnswer LeaveDedicatedCoopSector("
+  "CaptureDedicatedCoopSectorExit(wish, battle, facts, escorted);"
+  "CoopSession::CoopSectorExitMenu::offers(facts, wish.whole)"
+  "PlanDedicatedCoopSectorLeave(leave, plan);")
+
 # 11.26: leaving a sector asks in stock's "Exiting Sector" menu (Strategic Exit
 # GUI.cpp): the click on an edge's exit arrow or on an exit tile opens it, OK
-# (Enter) takes the exit and Cancel (Esc) closes it. Co-op's squad leaves
-# whole, so the single merc's option is disabled and the load is locked to
-# where the squad goes. OK on an exit tile the merc does not stand on walks
-# him there first and takes the exit on arrival. No more "click again" lines.
+# (Enter) takes the exit and Cancel (Esc) closes it. The server says what
+# stock's menu offers there: a single merc or the squad, and the load. OK on
+# an exit tile the merc does not stand on walks there first and takes the exit
+# on arrival. No more "click again" lines.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapBoxes.cpp" coop_exit_menu_boxes_raw)
 strip_cxx_comments(coop_exit_menu_boxes_raw coop_exit_menu_boxes_source)
 require_ordered_fragments(coop_exit_menu_boxes_source
@@ -10776,9 +10980,9 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "if (ReturnToMapInput.exitArmed() || ReturnToMapInput.edgeArmed()) return TacticalBox::ExitMenu;"
   "menu.title = TacticalStr[EXIT_GUI_TITLE_STR];"
   "menu.options = {TacticalStr[EXIT_GUI_SELECTED_MERC_STR], TacticalStr[EXIT_GUI_ALL_MERCS_IN_SQUAD_STR],"
-  "TacticalStr[ExitMenuLoads ? EXIT_GUI_GOTO_SECTOR_STR : EXIT_GUI_GOTO_MAP_STR]};"
-  "menu.on = {false, true, !ExitMenuOthersStay};"
-  "menu.enabled = {false, true, false};"
+  "TacticalStr[choices.instant() ? EXIT_GUI_GOTO_SECTOR_STR : EXIT_GUI_GOTO_MAP_STR]};"
+  "menu.on = {choices.single(), choices.whole(), choices.load()};"
+  "menu.enabled = {choices.singleEnabled(), choices.wholeEnabled(), choices.loadEnabled()};"
   "menu.buttons = {TacticalStr[OK_BUTTON_TEXT_STR], TacticalStr[CANCEL_BUTTON_TEXT_STR]};"
   "ExitMenu.render(&menu);"
   "ExitMenu.render(nullptr);"
@@ -10786,10 +10990,10 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "if ((box == TacticalBox::ExitMenu && RenderExitMenu()) || (box == TacticalBox::Mine && RenderMineBox()))"
   "if (key == ENTER || key == ESC) AnswerExitMenu(key == ENTER, presentation, view);"
   "if (button >= 0 && button == TacticalBoxPressed) AnswerExitMenu(button == 0, presentation, view);"
-  "result.town = onMap && terrain == TOWN;"
-  "HandleReturnToMapInput(ExitKey::ArmEdge, KEY_DOWN, edge.x, edge.y, edge.direction);"
-  "if (!ReturnToMapInput.edgeArmed()) return;"
-  "ExitMenuLoads = edge.town;"
+  "case 0: choices.chooseSingle(); break;"
+  "case 1: choices.chooseWhole(); break;"
+  "case 2: choices.toggleLoad(); break;"
+  "AskCoopClientSectorExit(wish, place)"
   "ExitConfirmArrows = true;"
   "bool TakeExitForSquad() noexcept"
   "seen.goalReached = seen.mercPresent && seen.mercGrid == ExitWalk.grid() && ExitGridAt(presentation, seen.mercGrid);"
@@ -10799,7 +11003,9 @@ require_ordered_fragments(coop_exit_menu_screen_source
   "if (validMode && Submit(Controller.walkToExitGrid(view, tile, movementMode), view))"
   "ExitWalk.arm(presentation.state.worldGeneration, walker, tile, view.outstandingCommandId);"
   "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
-  "ExitMenuTile = click.grid;"
+  "if (ReturnToMapInput.exitArmed()) ExitMenuTile = wish.tile;"
+  "if (chosen && menuStands()) exit.open();"
+  "AskSectorExit(CoopSession::CoopSectorExitWay::Grid, click.grid, {});"
   "input.edgeArmed = edge.allowed && ExitConfirmArrows;"
   "RefreshExitWalk(presentation);")
 foreach(coop_exit_menu_forbidden IN ITEMS
@@ -10940,6 +11146,8 @@ require_ordered_fragments(coop_book_runtime_code
   "waiting + size > MostWaitingBytes) return false;"
   "bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept"
   "const bool mayRun = !selfRetirementActive &&"
+  "(!DedicatedCoopAutoResolveActive() || DedicatedCoopOrderGoesWith(Chapter::AutoResolve, kind)) &&"
+  "(!DedicatedCoopPlacementActive() || DedicatedCoopOrderGoesWith(Chapter::Placement, kind));"
   "DedicatedCoopBookChapters(), DedicatedCoopBookOrders(), mayRun)"
   "if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::BookOrder)"
   "if (!handleBookOrder(message)) return false;"
@@ -10962,10 +11170,15 @@ strip_cxx_comments(coop_atmosphere_client_source coop_atmosphere_client_code)
 require_ordered_fragments(coop_atmosphere_client_code
   "The co-op client must serve stock's songs by the server's page and its own time"
   "UseMusicForRemoteGame(CoopClientNightTime(state.minuteOfDay));"
-  "if (page && page->creatures != state.creatures)"
-  "if (state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
+  "if (!scene && page && page->creatures != state.creatures)"
+  "if (!scene && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));"
   "ZEROTIMECOUNTER(giTimerCounters[MUSICOVERHEAD]);"
   "MusicPoll(FALSE);")
+require_ordered_fragments(coop_atmosphere_client_code
+  "A Meanwhile or the ending keeps its own fade and song while it has the screen"
+  "const bool scene = CoopClientSceneShown();"
+  "if (!scene) SetFrameFadeAlpha(fade);"
+  "ServiceMusic(state, sector, scene, now);")
 require_ordered_fragments(coop_atmosphere_client_code
   "A merc must answer with the voice and in the spirits the server says, and a sector that follows at once must fade in"
   "state.team.find(profile);"
@@ -11110,9 +11323,18 @@ require_ordered_fragments(coop_assignments_source
   "if (order.agreed != static_cast<std::uint32_t>(perHour) + 1)"
   "(void)RemoveCharacterFromSquads(&merc);"
   "CoopBookAnswer RunDedicatedCoopAssignOrder("
-  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "!SameSector(*merc, order.x, order.y, static_cast<INT8>(order.z))) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "const bool here = DedicatedCoopMapMercNow(view, *merc) != DedicatedCoopMapMerc::Elsewhere;"
+  "if (here && !MayAssignInDedicatedCoopSector(view, *merc, 0, refusal)) return refusal;"
+  "if (here && DedicatedCoopSectorExitBusy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "CarryOut(*merc, order);")
+require_ordered_fragments(coop_assignments_source
+  "Stock's assignment menu opens on the map, also over a loaded sector, and in a won sector, never for whoever stands in a battle or while a sector loads; no question about militia comes up in a battle"
+  "bool HasMenu(const TacticalActor& merc, const CoopBookView& view)"
+  "return view.map() && MayWork(merc) && DedicatedCoopMapMercNow(view, merc) != DedicatedCoopMapMerc::Fighting;"
+  "if (!IsJa2TacticalWorldLoaded()) return view.strategic;"
+  "return view.tactical && view.securedSector && !gTacticalStatus.fAutoBandageMode && !gTacticalStatus.fAutoBandagePending;")
 file(READ "${SOURCE_ROOT}/Ja2/MessageBoxScreen.cpp" coop_box_capture_source)
 require_ordered_fragments(coop_box_capture_source
   "A box whose words belong to a player's order must not open on the server"
@@ -11132,7 +11354,9 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSkills.cpp" coop_skills_server_source
 strip_cxx_comments(coop_skills_server_source coop_skills_server_code)
 require_ordered_fragments(coop_skills_server_code
   "The server must check who gives a skill's order and ask stock again before it runs"
+  "!live.captureTurn(turn) || !turn.worldLoaded || turn.sharedDecisionPending ||"
   "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "!live.captureActor(id, state) || !state.exactIdentity || !state.controllable)"
   "TacticalActorSkills::canUse(merc, static_cast<std::int32_t>(skill), true,"
   "CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)"
   "const bool may = MayUse(merc, use.skill, tile);"
@@ -11141,6 +11365,15 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# The colours of the chance to hit go to a player: they must not point at somebody unseen.
+file(READ "${SOURCE_ROOT}/Tactical/DisplayCover.cpp" coop_shot_display_source)
+string(REPLACE "\r\n" "\n" coop_shot_display_source "${coop_shot_display_source}")
+require_ordered_fragments(coop_shot_display_source
+  "The co-op display of the chance to hit must ask another tile where somebody unseen stands"
+  "INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof )"
+  "pSoldier->awareness().opponentKnowledge()[ubThere] == SEEN_CURRENTLY ||"
+  "size_t CalculateShotsAtTiles("
+  "CalcChanceToHitGun( pSoldier, ShotTileToAsk( pSoldier, tile.sGridNo, tile.fRoof ), sAimTime,")
 # Stock's boxes on the strategic map (Multiplayer/CoopMapBoxes.h). The first answer
 # counts, a late one changes nothing, and nothing on the server waits for a box.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapBoxes.cpp" coop_map_boxes_server_source)
@@ -11149,21 +11382,32 @@ require_ordered_fragments(coop_map_boxes_server_code
   "The server must take one answer to a map box, from whoever may give it, and never let time run under a battle"
   "return DedicatedCoopArrivalDecisionPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending();"
   "bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept"
-  "if (!Serving() || IsJa2TacticalWorldLoaded() || !merc) return false;"
+  "bool HoldDedicatedCoopDeparture(TacticalActor* merc) noexcept"
+  "if (!Serving() || !merc || (!SectorNeeds(*merc) && !Busy())) return false;"
+  "void SettleDedicatedCoopDepartures() noexcept"
+  "|| Busy()) return;"
+  "if (IsJa2TacticalWorldLoaded() && (GetJa2PendingTacticalCombatActions() != 0 ||"
+  "return merc && !SectorNeeds(*merc);"
+  "DismissDedicatedCoopMerc(row.merc, row.gear, true, true);"
   "CoopBookAnswer AnswerDedicatedCoopUpdateBox("
   "if (state.updates.empty() || state.updates.front().box.number != number) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
   "if (!goOn || !state.updates.empty() || view.playerPaused || Busy()) return MakeCoopBookAnswer(CoopBookOutcome::Applied);"
   "if (TrySetWorldlessStrategicTimeCompression(resume) == FALSE)"
   "CoopBookAnswer AnswerDedicatedCoopLeavingGear("
-  "if (Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (!view.map() || Busy()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "if (found == state.gear.end() || !AskedOf(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (!found->dismissal() && !AskedHere(*found, view)) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
   "if (!now.rehire) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
   "if (answer.place != (dropOff ? now.dropOff : now.here)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (!view.strategic && !row.dismissal())"
+  "found->settled = true;"
+  "if (where != DedicatedCoopMapMerc::Here) return DedicatedCoopMapMercRefusal(view, where, *merc);"
+  "if (DedicatedCoopSectorExitBusy() || !AcceptDedicatedCoopMapDeparture(row.merc, gear, !row.dismissal()))"
   "state.gear.erase(found);"
   "DismissDedicatedCoopMerc(row.merc,")
 file(READ "${SOURCE_ROOT}/Strategic/Merc Contract.cpp" coop_map_boxes_contract_source)
 require_ordered_fragments(coop_map_boxes_contract_source
-  "A merc who leaves on the map must have their owner asked about the gear, in stock's own words"
+  "A merc who leaves must have their owner asked about the gear, in stock's own words"
   "if (AskDedicatedCoopLeavingGear(pSoldier, fAddRehireButton != FALSE))"
   "if ( TakeDedicatedCoopLeavingGearWords( sString, gzUserDefinedButton1, fInSector ? NULL : gzUserDefinedButton2, fAddRehireButton != FALSE ) )")
 file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface.cpp" coop_map_boxes_update_source)
@@ -11685,8 +11929,7 @@ require_ordered_fragments(coop_local_lines_screen_source
   "BeginUiMessage(text.data());"
   "void HandleEdgeExitClick(const EdgeExit& edge, std::int32_t mouseX, std::int32_t mouseY) noexcept"
   "ScreenFeedback(TacticalStr[CANNOT_LEAVE_SECTOR_FROM_SIDE_STR], nullptr);"
-  "ScreenFeedback(TacticalStr[MERC_IS_TOO_FAR_AWAY_STR], name.data());"
-  "ScreenFeedback(pExitingSectorHelpText[EXIT_GUI_ALL_MERCS_MUST_BE_TOGETHER_TO_ALLOW_HELPTEXT], nullptr);"
+  "ScreenFeedback(TacticalStr[MERC_IS_TOO_FAR_AWAY_STR], TacticalNameOf(Controller.selectedActor()).c_str());"
   "if (UiMessageUp() && _EvMouseX(&event) >= gsVIEWPORT_START_X && _EvMouseX(&event) < gsVIEWPORT_END_X &&"
   "EndUiMessage();\n\t\t\t\tcontinue;"
   "const EdgeExit edge = EdgeExitAt(static_cast<std::int32_t>(_EvMouseX(&event)),"
@@ -12510,9 +12753,8 @@ require_ordered_fragments(coop_retry_client_header
 # 11.5: stock's exit arrows (Handle UI.cpp, gfUIShowExitExitGrid). The client
 # reads the loaded map's exit-grid table (FullEngineCoopClientPresentationMapPlan
 # ::exitGridAt); over an exit tile the cursor is stock's exit cursor, and the
-# click opens stock's exit menu for the selected merc's squad (11.26; an
-# ordinary move onto the tile where no menu opens). U is stock's action-cursor
-# key again.
+# click asks the server for stock's exit menu (11.26). U is stock's
+# action-cursor key again.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_exit_screen_source)
 require_ordered_fragments(coop_stock_exit_screen_source
   "The co-op tactical Screen must take exit grids with stock's exit arrows"
@@ -12522,9 +12764,8 @@ require_ordered_fragments(coop_stock_exit_screen_source
   "? CoopSession::CoopExitGridAt(*presentation.exitGrids, grid)"
   ": presentation.mapPlan->exitGridAt(grid));"
   "HandleReturnToMapInput(ExitKey::ArmExit, KEY_DOWN);"
-  "if (ReturnToMapInput.exitArmed())"
-  "ExitMenuTile = click.grid;"
-  "if (merc == nullptr || merc->grid == click.grid) continue;"
+  "if (ReturnToMapInput.exitArmed()) ExitMenuTile = wish.tile;"
+  "AskSectorExit(CoopSession::CoopSectorExitWay::Grid, click.grid, {});"
   "(void)Controller.beginActionCursor(view, ActionCursorForSelected(presentation));"
   "input.overExitGrid = !ActorUnderMouse() && loot >= 0 && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationMapPlan.cpp" coop_stock_exit_plan_source)
@@ -12652,13 +12893,27 @@ require_ordered_fragments(coop_stock_look_screen_source
   "input.talkCursor = TalkCursorUp();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationInventory.cpp" coop_talk_button_source)
 require_ordered_fragments(coop_talk_button_source
-  "The merc's panel must draw and answer stock's Talk button at stock's place"
+  "The merc's panel must draw and answer stock's Talk and Mute buttons at stock's place"
   "return !model.pickupOpen && !model.transferSource.valid();"
   "const std::int32_t talkX = newInventory ? 58 : 155;"
   "const std::int32_t talkY = newInventory ? 98 : 108;"
-  "result.talk = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot &&"
+  "const std::int32_t muteX = newInventory ? 8 : 91;"
+  "const std::int32_t muteY = newInventory ? 98 : 108;"
+  "const bool buttons = OffersTalk(model) && model.selectedSourceSlot == FullEngineCoopClientInventoryNoSlot;"
+  "result.talk = buttons && Contains(layout.talk, x, y);"
+  "result.mute = buttons && Contains(layout.mute, x, y);"
   "INTERFACE\\\\inventory_buttons.sti"
-  "services_.blitPanel(buttonsHandle_, model.talkCursor ? 16 : 6, layout.talk, services_.context)")
+  "services_.blitPanel(buttonsHandle_, pressed ? down : up, at, services_.context)"
+  "!button(layout.mute, model.muted, 5, 15, \"Mute\")"
+  "!button(layout.talk, model.talkCursor, 6, 16, \"Talk\")")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSpeech.cpp" coop_talk_teammate_source)
+require_ordered_fragments(coop_talk_teammate_source
+  "A talk to one of the team must be this player's merc's, about somebody who can answer, and never pile up"
+  "CoopBookAnswer RunDedicatedCoopTalkToTeammate("
+  "TacticalActor* const merc = view.controls(who) ? ResolveJa2TacticalEntity(who) : nullptr;"
+  "!IsValidTalkableNPC(teammate->identity().id(), FALSE, TRUE, FALSE))"
+  "if (DialogueQueueLines() > 1) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "TalkToTeammate(*merc, *teammate);")
 file(READ "${SOURCE_ROOT}/Tactical/Handle UI.cpp" coop_talk_native_source)
 require_ordered_fragments(coop_talk_native_source
   "A dedicated server has no talk cursor: an order to talk to somebody escorted must count as one"
@@ -12781,9 +13036,11 @@ require_ordered_fragments(coop_native_prompt_table_source
   "The co-op native prompt table must ask, answer or decline every stock box in words"
   "bool AskedNpcRequestor(UINT16 type) noexcept"
   "case NPC_ACTION_KROTT_REQUESTOR:"
+  "case NPC_ACTION_DARREN_REQUESTOR:"
+  "case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:"
+  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "return true;"
   "bool DeclinedNpcRequestor(UINT16 type) noexcept"
-  "case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:"
   "case NPC_ACTION_PROMPT_PLAYER_TO_LIE:"
   "return true;"
   "void TellPlayersDeclined(const CHAR16* question, bool somebodyAsks) noexcept"
@@ -13150,7 +13407,7 @@ require_ordered_fragments(dedicated_live_runtime_pump_slice
   "impl_->starterMission = StarterMissionState::PeacefulTactical"
   "impl_->starterMission == StarterMissionState::PeacefulTactical"
   "const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||"
-  "CountDedicatedCoopExpiredContracts() != 0 || CheckFact(FACT_QUEEN_DEAD, 0);"
+  "CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon() || DedicatedCoopSceneHoldsClock();"
   "PauseGame()"
   "RunDedicatedCoopTacticalClock()"
   "EvaluateDedicatedCoopPeacefulTacticalStep(evidence,"
@@ -14477,9 +14734,20 @@ string(REGEX MATCHALL "while[ \t\r\n]*[(]DequeueEvent[(]&event[)][)]"
   "${dedicated_live_client_screen_code}")
 list(LENGTH dedicated_live_client_screen_fifo_drains
   dedicated_live_client_screen_fifo_drain_count)
-if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 7)
+if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 6)
   message(FATAL_ERROR
-    "Passive co-op client must fully drain input in waiting, Meanwhile, surrender, question, assignment question, battle-notice and presentation states")
+    "Passive co-op client must fully drain input in Meanwhile, surrender, question, assignment question, battle-notice and presentation states")
+endif()
+# The map drains it too, waiting or over a loaded sector. Only the key that goes back
+# to the sector ends that early: what follows it is meant for the sector.
+string(REGEX MATCHALL "while[ \t\r\n]*[(]MapView[.]open[(][)] == overSector && DequeueEvent[(]&event[)][)]"
+  dedicated_live_client_screen_map_drains
+  "${dedicated_live_client_screen_code}")
+list(LENGTH dedicated_live_client_screen_map_drains
+  dedicated_live_client_screen_map_drain_count)
+if(NOT dedicated_live_client_screen_map_drain_count EQUAL 1)
+  message(FATAL_ERROR
+    "Passive co-op client must fully drain input on the map, waiting or over a loaded sector")
 endif()
 foreach(dedicated_live_client_retirement_ui_test_contract IN ITEMS
     "TestRetirementConfirmationRequiresReleaseAndSecondPress()"
@@ -14757,9 +15025,9 @@ require_ordered_fragments(dedicated_live_client_screen_input_slice
 require_ordered_fragments(dedicated_live_client_screen_input_slice
   "Passive co-op waiting input lost its complete queue drain or leave confirmation"
   "runtime.presentationView(presentation)"
-  "if (!presentationReady)"
+  "if (!presentationReady || MapView.open())"
   "Controller.synchronize(FullEngineCoopClientControllerView{})"
-  "while (DequeueEvent(&event))"
+  "while (MapView.open() == overSector && DequeueEvent(&event))"
   "retirementEligible && leaveKey && event.usEvent == KEY_UP"
   "RetirementConfirmation.releaseLeave(ScreenFrame)"
   "retirementEligible && leaveKey && event.usEvent == KEY_DOWN"
@@ -14909,7 +15177,7 @@ require_ordered_fragments(shared_campaign_input
   "FeedCampaignBox(MeanwhileInput," "runtime.requestCampaignAction(*answer)"
   "CaptureFullEngineCoopClientBattleNoticeControls(notice)" "FeedCampaignBox(BattleNoticeInput,"
   "CaptureFullEngineCoopClientSurrenderControls(surrender)" "FeedCampaignBox(SurrenderInput,"
-  "if (!presentationReady)" "Controller.synchronize(FullEngineCoopClientControllerView{})"
+  "if (!presentationReady || MapView.open())" "Controller.synchronize(FullEngineCoopClientControllerView{})"
   "CampaignHireInput.handle(" "runtime.requestCampaignHire("
   "CampaignActionInput.reset()" "CampaignHireInput.reset()"
   "HandleInput(presentation, view, retirementEligible")
@@ -15005,7 +15273,7 @@ require_ordered_fragments(dedicated_main_slice
   "return exitStatus")
 
 set(dedicated_live_client_early_failure_marker
-  "if (IsFullEngineCoopClientProcess() &&\n\t\t!GetFullEngineCoopClientRuntime().prepareEarly(\n\t\t\tProcessTerminationRequested))")
+  "if (IsFullEngineCoopClientProcess() &&\n\t\t!GetFullEngineCoopClientRuntime().prepareEarly(\n\t\t\tClientStartCancelled))")
 extract_brace_bounded_slice(dedicated_main_slice
   "${dedicated_live_client_early_failure_marker}"
   dedicated_live_client_early_failure_slice
@@ -21228,7 +21496,7 @@ require_ordered_fragments(medical_all_input_owners_slice
   "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
   "if (CaptureFullEngineCoopClientSurrenderControls(surrender))"
   "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
-  "if (!presentationReady)"
+  "if (!presentationReady || MapView.open())"
   "ConsumeFullEngineCoopClientMedicalOwnerChange(Controller, medicalAtFrameStart)"
   "HandleInput(presentation, view, retirementEligible, medicalAtFrameStart)")
 extract_brace_bounded_slice(medical_input_router_code
@@ -22079,8 +22347,8 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes)]=]
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes native_coop_auto_resolve)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
   [=[add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)]=]
@@ -22088,9 +22356,9 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
-  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_routes_tests)")
+  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_auto_resolve_tests native_coop_routes_tests)")
 
 extract_brace_bounded_slice(dedicated_live_tactical_command_host_code
   "void commandProcessed(\n\t\tconst SimulationCommand& command,\n\t\tstd::uint64_t tick,\n\t\tstd::uint64_t sequence,\n\t\tCommandDisposition disposition) noexcept override"
@@ -23826,7 +24094,7 @@ extract_brace_bounded_slice(coop_travel_commit_source
   "DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId identity,\n\tstd::uint8_t destinationX, std::uint8_t destinationY) noexcept"
   coop_travel_start_slice "Cannot bound native travel to one destination")
 extract_brace_bounded_slice(coop_travel_commit_source
-  "DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,\n\tconst DedicatedCoopTravelSector* steps, std::size_t count) noexcept"
+  "DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId identity,\n\tconst DedicatedCoopTravelSector* steps, std::size_t count, bool outOfSector) noexcept"
   coop_route_start_slice "Cannot bound native travel along a whole route")
 require_ordered_fragments(coop_travel_start_slice
   "Native departure must commit only a plan made from current state"
@@ -23837,10 +24105,10 @@ require_ordered_fragments(coop_route_start_slice
   "A whole route must commit only a plan made from current state, and set out anew only from its own sector"
   "PlanDedicatedCoopRoute(identity, steps, count, plan)"
   "if (preflight.code != DedicatedCoopTravelPlanCode::Planned) return"
-  "CommitDedicatedCoopTravel(identity, plan, preflight)"
+  "CommitDedicatedCoopTravel(identity, plan, preflight, outOfSector)"
   "plan.turnsBack && count && group && !group->fBetweenSectors)")
 extract_brace_bounded_slice(coop_travel_commit_source
-  "DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,\n\tconst DedicatedCoopTravelPlanningResult& preflight) noexcept"
+  "DedicatedCoopTravelStartResult CommitDedicatedCoopTravel(StrategicGroupId identity, const DedicatedCoopTravelPlan& plan,\n\tconst DedicatedCoopTravelPlanningResult& preflight, bool outOfSector = false) noexcept"
   coop_travel_commit_slice "Cannot bound native travel commit")
 extract_brace_bounded_slice(coop_travel_commit_source "void TurnBack(GROUP& group) noexcept"
   coop_travel_turn_slice "Cannot bound a squad's turning back")
@@ -23853,13 +24121,13 @@ require_ordered_fragments(coop_travel_commit_slice
   "Native departure lost bounded interaction gates / prepared resources / event-first atomic commit ordering"
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
-  "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "members[i]->roster().inSector()"
+  "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "(members[i]->roster().inSector() && !outOfSector)"
   "queue.validate()" "Code::EventConflict" "prepared.allocate(plan)"
   "EVENT_GROUP_ARRIVAL" "EVENT_GROUP_ABOUT_TO_ARRIVE" "queue.scheduleBatch("
   "group->pWaypoints = prepared.waypoint" "group->ubNextX = plan.sectors[1].x; group->ubNextY = plan.sectors[1].y;"
   "SetGroupArrivalTime(group, arrival)"
   "group->fBetweenSectors = TRUE" "strategicPath().adopt(prepared.paths[i])"
-  "deployment().beginStrategicTransit()" "RemoveSoldierFromTacticalSector(members[i], FALSE)"
+  "deployment().beginStrategicTransit()" "RemoveSoldierFromTacticalSector(members[i], outOfSector ? TRUE : FALSE)"
   "DelayEnemyGroupsIfPathsCross(group)" "gfReEvaluateEveryonesNothingToDo = TRUE" "Code::Started")
 foreach(travel_shortcut IN ITEMS "AddWaypointToPGroup(" "RebuildWayPointsForGroupPath(" "DeleteStrategicEvent("
     "GroupArrivedAtSector(" "ExecuteStrategicEvent(" "queue.erase(" "queue.replace(" "WarpGameTime("
@@ -23960,7 +24228,11 @@ require_ordered_fragments(coop_arrival_militia_resolver
   "result = RunHeadlessMilitiaAutoResolve(*group, summary);"
   "bound->failure_ = \"militia battle context not supported by headless autoresolve\";"
   "bound->failure_ = \"headless militia autoresolve did not finish\";"
-  "bound->decisions_[--bound->count_] = {};")
+  "bound->consumeFought();")
+require_ordered_fragments(coop_arrival_source
+  "A battle fought by autoresolve leaves the list of decisions once, and those behind it are asked at the present minute"
+  "void DedicatedCoopArrivalState::consumeFought() noexcept" "decisions_[--count_] = {};"
+  "decisions_[i].worldSeconds = GetWorldTotalSeconds();")
 require_ordered_fragments(coop_arrival_source
   "Only an army attack where every merc is unconscious, or on a militia-held sector with no player group, may skip the player decision"
   "if (kind == DedicatedCoopArrivalKind::Battle && !dialogGroup && group->usGroupTeam == ENEMY_TEAM && !group->ubSectorZ &&"
@@ -24066,7 +24338,7 @@ require_ordered_fragments(dedicated_live_runtime_code "Runtime must prepare pend
 extract_brace_bounded_slice(coop_arrival_source "void DedicatedCoopArrivalState::reset() noexcept"
   coop_prebattle_reset "Cannot bound headless arrival owner reset")
 require_ordered_fragments(coop_prebattle_reset "An old unbound runtime cannot reset another runtime's native battle"
-  "bound == this && battlePreparationStarted_" "ResetHeadlessPreBattle()" "battlePrepared_ = false")
+  "bound == this && battlePreparationStarted_" "ResetHeadlessPreBattle()" "battlePrepared_ = fighting_ = false")
 file(READ "${SOURCE_ROOT}/Tactical/Morale.cpp" coop_prebattle_morale_source)
 require_ordered_fragments(coop_prebattle_morale_source "Headless morale must preserve native bookkeeping without queuing a local portrait dialogue"
   "if (!IsHeadlessPreBattleActive())" "DelayedTacticalCharacterDialogue( pSoldier, QUOTE_STARTING_TO_WHINE )"
@@ -31149,6 +31421,7 @@ foreach(required_campaign_civilian_quote_source_fragment IN ITEMS
     "#include \"CampaignCivilianQuotePolicy.h\""
     "CampaignCivilianQuotePolicy campaignPolicy("
     "campaignPolicy.completesSurrenderOfferAfterQuote()"
+    "!DedicatedCoopSurrenderPending() &&"
     "campaignPolicy.civilianGroupQuoteBoundary("
     "campaignPolicy.usesUnfinishedBusinessQuoteCatalogue()"
     "campaignPolicy.discardsUnavailableQuote(ubCivQuoteID)")
@@ -54502,8 +54775,8 @@ require_ordered_fragments(coop_forget_target_slice "More than 255 slots can be i
 # 6.5: what the players still have to decide goes into the last save.
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.h" coop_saved_arrival_header)
 require_ordered_fragments(coop_saved_arrival_header
-  "Only a decision a player can still answer may be saved: not a failed, half prepared or unsupported one"
-  "bool savable() const noexcept" "return count_ && !failure_ && battlePreparationStarted_ == battlePrepared_ &&"
+  "Only a decision a player can still answer may be saved: not a failed, half prepared, half fought or unsupported one"
+  "bool savable() const noexcept" "return count_ && !failure_ && !fighting_ && battlePreparationStarted_ == battlePrepared_ &&"
   "battleStage_ == Stage::Prepared || battleStage_ == Stage::ReinforcementsRequired);")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopArrival.cpp" coop_saved_arrival_source)
 require_ordered_fragments(coop_saved_arrival_source
@@ -54723,3 +54996,101 @@ extract_brace_bounded_slice(campaign_runtime_help_code
 require_ordered_fragments(campaign_runtime_help
   "Dedicated hosts must reject local help before forced or saved first-visit help"
   "if( gfDedicatedServer )" "return( FALSE );" "if( fForceHelpScreenToComeUp )")
+
+# Stock's own screens on the co-op client, and co-op from the main menu: the client only
+# asks the server, and whoever hosts can only stop the server they started.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientPages.cpp" coop_pages_source)
+foreach(coop_pages_forbidden IN ITEMS "SaveGame(" "LoadSavedGame(" "HandleRegisteredScreen(" "Text.h" "SDL_GetTicks")
+  string(FIND "${coop_pages_source}" "${coop_pages_forbidden}" coop_pages_at)
+  if(NOT coop_pages_at EQUAL -1)
+    message(FATAL_ERROR "The co-op client's stock screens may not save, load or run the game themselves: ${coop_pages_forbidden}")
+  endif()
+endforeach()
+require_ordered_fragments(coop_pages_source
+  "Saving, loading and the shared options must be orders to the server"
+  "Ask(CoopSession::CoopSaveOrder, std::move(order));"
+  "Ask(CoopSession::CoopLoadOrder, std::move(order));"
+  "constexpr SaveLoadScreenHost SavesHost{&SavedHeader, &SavedAt, &CurrentHeader, &AskToSave, &LoadListed};"
+  "Ask(CoopSession::CoopSharedOptionOrder, std::move(order));"
+  "constexpr OptionsScreenHost OptionsHost{&MaySave, &MayToggle, &Quit};"
+  "Ask(CoopSession::CoopLoadAnswerOrder, std::move(order));"
+  "gOptionsScreenHost = &OptionsHost;" "gSaveLoadScreenHost = &SavesHost;"
+  "gOptionsScreenHost = nullptr;" "gSaveLoadScreenHost = nullptr;"
+  "UncoverRegions(pages);")
+require_ordered_fragments(coop_pages_source
+  "A battle on the map takes the screen from the options, the saves and the help, also a fight of the militia that only has its own window"
+  "bool BattleWaits(const CoopSession::CoopCampaignStatus& status) noexcept"
+  "CoopClientBookPage(CoopBookChapter::AutoResolve, CoopSession::CoopAutoResolveFightPage) ||"
+  "CoopClientBookPage(CoopBookChapter::Placement, CoopSession::CoopPlacementSquadPage);"
+  "(status.phase == CoopSession::CoopCampaignPhase::Tactical) != pages.tactical || BattleWaits(status)));"
+  "return page == CoopClientPage::Chat || !BattleWaits(status);")
+require_ordered_fragments(coop_pages_source
+  "A stock screen that the player left is down already: the pages may not run its handler again, which would put it up once more"
+  "if (pages.running == OPTIONS_SCREEN && !gfOptionsScreenEntry)"
+  "else if (pages.running == SAVE_LOAD_SCREEN && !gfSaveLoadScreenEntry) SetSaveLoadExitScreen(MAP_SCREEN);")
+require_ordered_fragments(coop_pages_source
+  "Whoever hosts must be asked about the server before the game ends, and a closed window starts no other game"
+  "if (!pages.stopAsked && GetFullEngineCoopClientOptions().hosting)"
+  "Show(pages, Shown::StopServer, pages.battle);"
+  "if (pages.closing) EndCoopProcessForGood();"
+  "gfProgramIsRunning = FALSE;"
+  "if (pages.closing && !pages.stopAsked)"
+  "bool AskCoopHostBeforeClosing() noexcept")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_pages_screen_source)
+require_ordered_fragments(coop_pages_screen_source
+  "An open page takes the release of a held button, so no menu and no window of the battle may wait for it, and an autoresolved battle is heard as it happens"
+  "if (ServeCoopClientPages(presentationReady,"
+  "CloseBattleMenus();"
+  "CloseCoopClientSkillBoxes();"
+  "CoverCoopClientPlacement();"
+  "if (!presentationReady) CoverCoopClientAutoResolve();"
+  "if (panelOpen) (void)Controller.openInventory(behind);"
+  "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))")
+file(READ "${SOURCE_ROOT}/sgp/sgp.cpp" coop_pages_window_source)
+require_ordered_fragments(coop_pages_window_source
+  "Whoever hosts must be asked about the server before the window closes, and a closed or stopped program starts no other one"
+  "return !ProcessTerminationRequested() && GoOnInNewProcess(exitStatus, otherwise);"
+  "if (SgpHandleSDLEvent(&event) && !AskCoopHostBeforeClosing())"
+  "EndCoopProcessForGood();"
+  "if (GoOnUnlessStopped(exitStatus)) return 0;")
+foreach(coop_server_address_source IN ITEMS sgp/sgp.cpp Ja2/Init.cpp Ja2/gameloop.cpp)
+  file(READ "${SOURCE_ROOT}/${coop_server_address_source}" coop_server_address_text)
+  string(FIND "${coop_server_address_text}" "endpoint=" coop_server_address_at)
+  if(NOT coop_server_address_at EQUAL -1)
+    message(FATAL_ERROR "A failure may not write an address to a log: ${coop_server_address_source}")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/SaveLoadScreen.cpp" coop_pages_save_screen_source)
+require_ordered_fragments(coop_pages_save_screen_source
+  "The save screen must give the co-op client's games to its host, never to this computer's files"
+  "gSaveLoadScreenHost->load(" "gSaveLoadScreenHost->header(" "gSaveLoadScreenHost->savedAt(" "gSaveLoadScreenHost->save(")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_older_save_source)
+require_ordered_fragments(coop_older_save_source
+  "The server may go back to an older save only when the players agreed, and starts again only once that save is the campaign's newest; votes and wishes run on the real time, which no pause holds up"
+  "ObserveDedicatedCoopSaves(players, now);"
+  "void serveSavedGames(GameContext& context)"
+  "std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());"
+  "const CoopKeptGame* const agreed = AgreedDedicatedCoopLoad(now);"
+  "boot.publishOlderSave(file, game.size, game.sha256, game.worldMinutes);"
+  "startsAgain = true;")
+file(READ "${SOURCE_ROOT}/Ja2/CoopLobbyScreen.cpp" coop_lobby_screen_source)
+string(FIND "${coop_lobby_screen_source}" "SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN" coop_lobby_background)
+if(NOT coop_lobby_background EQUAL -1)
+  message(FATAL_ERROR "The lobby's server may not be an SDL background process: on macOS stopping one stops this game's whole process group")
+endif()
+foreach(coop_lobby_private IN ITEMS "printf(\"[co-op lobby] %s" "settings.server.c_str()" "settings.name.c_str()" "host.c_str()")
+  string(FIND "${coop_lobby_screen_source}" "${coop_lobby_private}" coop_lobby_private_at)
+  if(NOT coop_lobby_private_at EQUAL -1)
+    message(FATAL_ERROR "The lobby may not write a name or an address to a log: ${coop_lobby_private}")
+  endif()
+endforeach()
+require_ordered_fragments(coop_lobby_screen_source
+  "The lobby must start the server with a log of its own and join it once it is ready"
+  "SDL_PROP_PROCESS_CREATE_STDOUT_POINTER, output);"
+  "SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);"
+  "const CoopHostState state = ReadCoopServerLog(log, running, words);"
+  "PlayOn(lobby, \"127.0.0.1\",")
+file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_lobby_menu_source)
+require_ordered_fragments(coop_lobby_menu_source
+  "The main menu must ask which multiplayer game is meant, and offer co-op only where the program can start itself again"
+  "SetMainMenuExitScreen( COOP_LOBBY_SCREEN );" "if ( !CoopLobbyPossible() )" "MultiplayerGameChosen( MSG_BOX_RETURN_NO );")

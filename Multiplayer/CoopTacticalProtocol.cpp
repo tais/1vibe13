@@ -408,6 +408,7 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::HandItemNoBuilding:
 		case CoopTacticalIntentReceiptReason::NoRoom:
 		case CoopTacticalIntentReceiptReason::WrongAmmunition:
+		case CoopTacticalIntentReceiptReason::NoSightToTalk:
 			return true;
 	}
 	return false;

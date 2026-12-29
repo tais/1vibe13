@@ -25,6 +25,8 @@
 #include "GameContext.h"
 #include "DedicatedCoopRuntime.h"
 #include "connect.h"
+#include "CoopLobbyScreen.h"
+#include "MessageBoxScreen.h"
 #include "strategic.h"
 #include "Strategic Movement.h"
 #include <vfs/Core/vfs.h>
@@ -86,6 +88,35 @@ BOOLEAN CreateDestroyMainMenuButtons( BOOLEAN fCreate );
 void RenderMainMenu();
 void RestoreButtonBackGrounds();
 
+extern CHAR16 gzUserDefinedButton1[ 128 ];
+extern CHAR16 gzUserDefinedButton2[ 128 ];
+
+static void MultiplayerGameChosen( UINT8 ubReturnValue )
+{
+	if ( ubReturnValue == MSG_BOX_RETURN_YES )
+	{
+		SetMainMenuExitScreen( COOP_LOBBY_SCREEN );
+		return;
+	}
+	gbHandledMainMenu = NEW_MP_GAME;
+	HandleMainMenuInput();
+}
+
+// The menu has one word for both: the campaign played together, and the versus games.
+static void AskWhichMultiplayerGame()
+{
+	if ( !CoopLobbyPossible() )
+	{
+		MultiplayerGameChosen( MSG_BOX_RETURN_NO );
+		return;
+	}
+	SGPRect CenteringRect = { 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT };
+	swprintf( gzUserDefinedButton1, L"Co-op" );
+	swprintf( gzUserDefinedButton2, L"Versus" );
+	DoMessageBox( MSG_BOX_BASIC_STYLE, L"Do you want to play the campaign together (co-op), or a battle against each other (versus)?",
+		MAINMENU_SCREEN, MSG_BOX_FLAG_GENERIC_TWO_BUTTONS | MSG_BOX_FLAG_USE_CENTERING_RECT, MultiplayerGameChosen, &CenteringRect );
+}
+
 //Main Menu layout by Jazz
 MAIN_MENU_VALUES gMainMenulayout[MAX_MAIN_MENU_IMAGE];
 //VSURFACE_DESC		vs_desc;
@@ -139,7 +170,14 @@ UINT32	MainMenuScreenHandle( )
 	UINT32 cnt;
 	UINT32 uiTime;
 
-	if( guiSplashStartTime + 4000 > GetJA2Clock() )
+	// Back from a co-op game: its lobby comes first, without the splash.
+	const BOOLEAN fLobbyAtOnce = CoopLobbyWantedAtOnce();
+	if( fLobbyAtOnce )
+	{
+		guiSplashStartTime = 0;
+		guiSplashFrameFade = 0;
+	}
+	if( guiSplashStartTime + 4000 > GetJA2Clock() && !fLobbyAtOnce )
 	{
 		SetCurrentCursorFromDatabase( VIDEO_NO_CURSOR );
 		SetMusicMode( MUSIC_NONE );
@@ -177,6 +215,11 @@ UINT32	MainMenuScreenHandle( )
 		gfMainMenuScreenExit = FALSE;
 		guiMainMenuExitScreen = MAINMENU_SCREEN;
 		SetMusicMode( MUSIC_MAIN_MENU );
+	}
+	if( fLobbyAtOnce )
+	{
+		SetMusicMode( MUSIC_MAIN_MENU );
+		SetMainMenuExitScreen( COOP_LOBBY_SCREEN );
 	}
 
 	if ( fInitialRender )
@@ -443,7 +486,10 @@ void MenuButtonCallback(GUI_BUTTON *btn,INT32 reason)
 		gbHandledMainMenu = bID;
 		RenderMainMenu();
 
-		HandleMainMenuInput();		
+		if( bID == NEW_MP_GAME )
+			AskWhichMultiplayerGame();
+		else
+			HandleMainMenuInput();
 
 		btn->uiFlags &= (~BUTTON_CLICKED_ON );
 	}
@@ -487,8 +533,7 @@ void HandleMainMenuKeyboardInput()
 					break;
 
 				case 'm':
-					gbHandledMainMenu = NEW_MP_GAME;
-					HandleMainMenuInput();
+					AskWhichMultiplayerGame();
 					break;
 
 				case 'i':

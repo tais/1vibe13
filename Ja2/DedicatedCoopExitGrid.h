@@ -31,7 +31,11 @@ enum class DedicatedCoopExitGridCode : std::uint8_t
 	// A map edge: a member does not stand near it (stock's band), or the edge
 	// cannot be crossed on foot (the edge of the world, a barrier).
 	NotAtEdge,
-	ImpassableEdge
+	ImpassableEdge,
+	// Out of stock's exit menu: no free squad for whoever leaves alone or stays
+	// behind unconscious, or nobody but militia would be left fighting here.
+	NoFreeSquad,
+	MilitiaFightOn
 };
 
 struct DedicatedCoopExitGridPlan
@@ -58,6 +62,22 @@ struct DedicatedCoopExitGridPlan
 	bool retreat = false;
 	std::array<TacticalEntityId, MaximumDedicatedCoopExitGridMembers> down{};
 	std::size_t downCount = 0;
+	// The OK of stock's exit menu (DedicatedCoopSectorExit.h), for `leader`: `alone`
+	// = the rest of the squad stays; `load` = straight into the next sector. With
+	// `keepWorld` others stay and play on, so the loaded sector stays as well.
+	bool menu = false, alone = false, load = false, keepWorld = false;
+	TacticalEntityId leader{};
+};
+
+// One OK of stock's exit menu. `way` is NORTH_, EAST_, SOUTH_ or WEST_STRATEGIC_MOVE,
+// or -1 for the exit grid the merc stands on.
+struct DedicatedCoopSectorLeave
+{
+	TacticalEntityId merc{};
+	std::int8_t way = -1;
+	bool whole = true;
+	bool load = true;
+	bool battle = false; // with enemies in the sector, on the players' own turn
 };
 
 // Who of the players' side is still in the loaded sector once a retreat's
@@ -70,6 +90,10 @@ struct DedicatedCoopRetreatRemainder
 	bool nobody() const noexcept { return !standing && !down && !militia; }
 	bool lost() const noexcept { return !standing && !militia; }
 };
+
+// Whether a merc who does not leave holds the loaded sector, as stock counts them before
+// it unloads one (CheckAndHandleUnloadingOfCurrentWorld).
+bool DedicatedCoopLoadedSectorHeldWithout(const TacticalEntityId* leaving, std::size_t count);
 
 bool SameDedicatedCoopExitGridPlan(const DedicatedCoopExitGridPlan& a, const DedicatedCoopExitGridPlan& b) noexcept;
 
@@ -109,6 +133,13 @@ DedicatedCoopRetreatRemainder ObserveDedicatedCoopRetreatRemainder(const Dedicat
 // stays loaded: the caller ends the battle or unloads it for those who are
 // left. Returns Changed (no mutation) when the squad no longer matches.
 DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExitGridPlan& plan) noexcept;
+
+// Read-only, for the menu's OK: the merc, alone or with everybody of their squad who
+// can walk, over an edge or through the exit grid under their feet. Whoever lies
+// unconscious stays. Decides as stock does whether the sector stays loaded for the
+// others, and whether the way is walked at once or takes its time on the map.
+DedicatedCoopExitGridCode PlanDedicatedCoopSectorLeave(const DedicatedCoopSectorLeave& wish,
+	DedicatedCoopExitGridPlan& output) noexcept;
 
 // Re-plans an accepted traversal of any kind against the current world.
 DedicatedCoopExitGridCode ReplanDedicatedCoopTraversal(const DedicatedCoopExitGridPlan& accepted,

@@ -83,6 +83,12 @@ enum class DedicatedCoopArrivalRetreatResult : std::uint8_t
 	AutoResolveRequired, Failed
 };
 
+enum class DedicatedCoopArrivalFightResult : std::uint8_t
+{
+	Started, NotPending, StaleDecision, NotPrepared, NativeContextUnavailable,
+	GroupChanged, OtherDecisionsPending, NotOffered, Failed
+};
+
 // Main-thread, runtime-owned pending native decisions. Not a second encounter
 // engine and not a peer authority. No default binding: single player and legacy
 // multiplayer retain their existing dialogs. The save made when the server stops
@@ -99,12 +105,12 @@ public:
 	{ return count_ ? &decisions_[0] : nullptr; }
 	std::size_t size() const noexcept { return count_; }
 	const char* failure() const noexcept { return failure_; }
-	// Not while a battle is half prepared, nor one co-op cannot offer: the save
-	// before it is the players' way out of that one.
+	// Not while a battle is half prepared or being autoresolved, nor one co-op
+	// cannot offer: the save before it is the players' way out of that one.
 	bool savable() const noexcept
 	{
 		using Stage = CoopSession::CoopCampaignArrivalStage;
-		return count_ && !failure_ && battlePreparationStarted_ == battlePrepared_ &&
+		return count_ && !failure_ && !fighting_ && battlePreparationStarted_ == battlePrepared_ &&
 			(decisions_[0].kind != DedicatedCoopArrivalKind::Battle || battleStage_ == Stage::Pending ||
 			 battleStage_ == Stage::Prepared || battleStage_ == Stage::ReinforcementsRequired);
 	}
@@ -130,8 +136,12 @@ private:
 	friend DedicatedCoopArrivalEnterResult EnterDedicatedCoopArrivalBattle(std::uint64_t, NativePreBattleDeployment) noexcept;
 	friend DedicatedCoopArrivalRetreatResult RetreatFromDedicatedCoopArrivalBattle(std::uint64_t) noexcept;
 	friend DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t, DedicatedCoopMilitiaBattleOutcome&) noexcept;
+	friend DedicatedCoopArrivalFightResult BeginDedicatedCoopArrivalFight(std::uint64_t) noexcept;
+	friend DedicatedCoopMilitiaBattleResult CloseDedicatedCoopArrivalFight(std::uint64_t, DedicatedCoopMilitiaBattleOutcome&) noexcept;
 	friend DedicatedCoopArrivalPrepareResult AnswerDedicatedCoopArrivalReinforcements(std::uint64_t, bool, NativePreBattlePreparation&) noexcept;
 	friend DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(std::uint64_t, bool) noexcept;
+	// The front battle is over. The others wait at the minute it ended.
+	void consumeFought() noexcept;
 	std::array<DedicatedCoopArrivalDecision, Capacity> decisions_{};
 	std::size_t count_ = 0;
 	std::uint64_t nextId_ = 1;
@@ -140,6 +150,8 @@ private:
 	NativePreBattlePreparation battlePreparation_{};
 	CoopSession::CoopCampaignGroups preparedGroups_{};
 	bool battlePreparationStarted_ = false, battlePrepared_ = false;
+	// The front battle is autoresolved before the players' eyes.
+	bool fighting_ = false;
 	CoopSession::CoopCampaignArrivalStage battleStage_ = CoopSession::CoopCampaignArrivalStage::Pending;
 };
 
@@ -240,6 +252,14 @@ DedicatedCoopArrivalCoordinationResult AnswerDedicatedCoopArrivalCoordination(st
 // the decision. Context refusals have no side effects; anything else that does
 // not resolve latches a failure, never a silent skip.
 DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t decision,
+	DedicatedCoopMilitiaBattleOutcome& outcome) noexcept;
+// Stock's autoresolve of the front battle, step by step before the players' eyes: a
+// prepared battle whose Autoresolve button works, or one of militia or unconscious
+// mercs alone. The decision stays pending and holds the campaign until the battle is
+// closed; a refusal has no side effects.
+DedicatedCoopArrivalFightResult BeginDedicatedCoopArrivalFight(std::uint64_t decision) noexcept;
+// Stock's Done button for that battle, once it is over.
+DedicatedCoopMilitiaBattleResult CloseDedicatedCoopArrivalFight(std::uint64_t decision,
 	DedicatedCoopMilitiaBattleOutcome& outcome) noexcept;
 
 #endif

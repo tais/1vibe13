@@ -1,6 +1,8 @@
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
 #include <Ja2/CoopClientCountry.h>
+#include <Ja2/CoopClientAutoResolve.h>
+#include <Ja2/CoopClientPlacement.h>
 #include <Ja2/FullEngineCoopClientController.h>
 #include <Ja2/FullEngineCoopClientMessageLogPolicy.h>
 #include <Ja2/FullEngineCoopClientCursorDecoration.h>
@@ -60,6 +62,7 @@
 #include <Ja2/MessageBoxScreen.h>
 #include "coop_laptop_watch.h"
 #include "full_engine_coop_installed_shades.h"
+#include "installed_gallery.h"
 
 #include <array>
 #include <cerrno>
@@ -750,7 +753,7 @@ void ReplyMeanwhileInput(std::uint64_t request, const std::array<std::uint64_t, 
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.notice != values[3] || !values[4] || values[4] > 4)
 	{ ReplyError(request, "meanwhile input requires the exact visible scene and an idle input queue"); return; }
-	// Stock's message-box keys; on the scene's box of one button each answers it.
+	// Stock's message-box keys: the first two are the scene's OK, the others its SKIP.
 	constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};
 	++count;
 	const auto before = GetInputQueueStatistics();
@@ -850,6 +853,7 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 		c.armed ? "true" : "false", c.exitArmed ? "true" : "false", unsigned(c.exitGroup.slot), unsigned(c.exitGroup.incarnation),
 		c.edgeArmed ? "true" : "false", unsigned(c.edgeX), unsigned(c.edgeY), c.bandageArmed ? "true" : "false",
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready) std::printf(",\"map_view\":%s,\"map_panel\":%s", c.mapView ? "true" : "false", c.mapPanel ? "true" : "false");
 	if (ready)
 	{
 		std::printf(",\"ui_message\":{\"shown\":%s,\"box\":[%d,%d,%d,%d],\"text\":\"",
@@ -870,8 +874,11 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 	std::fputs("}", stdout); FlushReply();
 }
 
-// Queues one shipping Screen key pair: 1 = m (arm return, stock's map key),
-// 2 = Enter (YES), 3 = Esc (NO). An exit grid is armed and taken by clicking it
+// Queues one shipping Screen key pair: 1 = m (stock's map key: this player's map over
+// the loaded sector, and back), 2 = Enter (YES), 3 = Esc (NO), 4 = - (stock's slower
+// time: over a won sector every time key first asks to leave for the map, which arms
+// the return, and this one runs no time afterwards). An exit grid is armed and taken by
+// clicking it
 // (stock's exit arrows, 11.5), a map edge by clicking its exit arrow (1.3).
 // `armed` is the confirmation mask: 1 return and 8 auto-bandage (stock's
 // Alt+A, sent with TACTICAL_KEY ALT_A), each asked in stock's YES/NO box
@@ -884,9 +891,9 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 		c.battle || c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.securedSector != values[3] ||
 		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u) | (c.bandageArmed ? 8u : 0u)) != values[4] ||
-		!values[5] || values[5] > 3)
+		!values[5] || values[5] > 4)
 	{ ReplyError(request, "return-to-map input requires the exact visible secured sector/confirmation and an idle input queue"); return; }
-	constexpr std::array<UINT32, 3> keys{{'m', ENTER, ESC}};
+	constexpr std::array<UINT32, 4> keys{{'m', ENTER, ESC, '-'}};
 	++count;
 	const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);
@@ -2295,6 +2302,32 @@ void PrintMapBattle() noexcept
 	else std::printf("],\"rect\":null}");
 }
 
+void PrintWindowButton(std::size_t index, const CoopClientRect& rect, bool enabled, bool down) noexcept
+{
+	std::printf("%s{\"rect\":[%d,%d,%d,%d],\"enabled\":%s,\"down\":%s}", index ? "," : "", static_cast<int>(rect.x), static_cast<int>(rect.y),
+		static_cast<int>(rect.width), static_cast<int>(rect.height), enabled ? "true" : "false", down ? "true" : "false");
+}
+
+// The MAP reply's two windows over the map, as the last frame drew them: stock's
+// placement of the squad and its autoresolve.
+void PrintBattleWindows() noexcept
+{
+	const CoopClientPlacementDrawn& placement = GetCoopClientPlacementDrawn();
+	std::printf(",\"placement\":{\"shown\":%s,\"battle\":%llu,\"picture\":%s,\"box\":%s,\"selected\":%d,\"faces\":%d,"
+		"\"view\":[%d,%d,%d,%d],\"buttons\":[", placement.shown ? "true" : "false", static_cast<unsigned long long>(placement.battle),
+		placement.picture ? "true" : "false", placement.box ? "true" : "false", placement.selected, placement.faces,
+		static_cast<int>(placement.view.x), static_cast<int>(placement.view.y),
+		static_cast<int>(placement.view.width), static_cast<int>(placement.view.height));
+	for (std::size_t i = 0; i < placement.buttons.size(); ++i)
+		PrintWindowButton(i, placement.buttons[i], placement.enabled[i], false);
+	const CoopClientAutoResolveDrawn& fight = GetCoopClientAutoResolveDrawn();
+	std::printf("]},\"autoresolve\":{\"shown\":%s,\"fight\":%llu,\"box\":%s,\"buttons\":[", fight.shown ? "true" : "false",
+		static_cast<unsigned long long>(fight.fight), fight.box ? "true" : "false");
+	for (std::size_t i = 0; i < fight.buttons.size(); ++i)
+		PrintWindowButton(i, fight.buttons[i], fight.states[i].shown && fight.states[i].enabled, fight.states[i].down);
+	std::printf("]}");
+}
+
 // MAP_BOXES [HOLD|ANSWER]: the boxes of the shared book (Ja2/CoopClientMapBoxes.h) as the
 // last frame drew them, and how many this client has answered. A probe that is not about
 // them would stand still behind one, so the test client answers by itself: OK, the gear
@@ -2735,6 +2768,7 @@ void ReplyMap(std::uint64_t request, std::uint64_t x, std::uint64_t y) noexcept
 	PrintMapContract();
 	PrintMapAssign();
 	PrintMapBattle();
+	PrintBattleWindows();
 	std::printf("}");
 	FlushReply();
 }
@@ -4895,6 +4929,7 @@ private:
 			ReplyError(0, "malformed command header");
 			return;
 		}
+		if (InstalledGallery::View(operation, request, {cursor.remaining})) return;
 		if (operation == "STATE")
 		{
 			if (!cursor.exhausted())
@@ -6146,4 +6181,5 @@ void FullEngineCoopInstalledTestGameLoop()
 	GameLoop();
 	static InstalledClientDriver driver;
 	driver.pump();
+	InstalledGallery::ViewFrame();
 }

@@ -10,6 +10,8 @@
 #include "Campaign Types.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopContract.h"
+#include "DedicatedCoopMapOrders.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedServerOptions.h"
 #include "Dialogue Control.h"
 #include "FileMan.h"
@@ -17,6 +19,7 @@
 #include "Game Event Hook.h"
 #include "GameContext.h"
 #include "GameSettings.h"
+#include "Isometric Utils.h"
 #include "Map Screen Helicopter.h"
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
@@ -377,9 +380,10 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	CHECK(!PagesFor(owner).gear().rehire, "but not somebody who has signed elsewhere");
 	ivan.employment().clearSignedAnotherContract();
 	CHECK(Dismiss(stranger, ivanId) == Outcome::Refused && Dismiss(owner, ivanId) == Outcome::Applied, "leaving already");
-	CoopBookView battlefield = owner;
-	battlefield.strategic = false;
-	CHECK(AnswerGear(battlefield, asked.question, Choice::Here, here) == Outcome::NotNow && !PagesFor(battlefield).has(CoopMapBoxesPage::Gear), "only on the map");
+	CoopBookView between = owner;
+	between.strategic = false;
+	CHECK(AnswerGear(between, asked.question, Choice::Here, here) == Outcome::NotNow && !PagesFor(between).has(CoopMapBoxesPage::Gear),
+		"not while a sector is made ready or left");
 
 	// A dismissal: whoever asked last gets the box.
 	const CoopBookView first = Player(1), second = Player(2);
@@ -410,7 +414,12 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 			"the militia fought");
 		CHECK(Dismiss(second, ivanId) == Outcome::NotNow && AnswerGear(second, PagesFor(second).gear().question, Choice::Here, here) == Outcome::NotNow &&
 			ice.roster().active(), "wait for it");
+		CHECK(HoldDedicatedCoopDeparture(&ice), "nor somebody unpaid, whom the battle counts");
+		SettleDedicatedCoopDepartures();
+		CHECK(ice.roster().active() && !PagesFor(second).has(CoopMapBoxesPage::Gear), "they wait, and nobody is asked");
 		UnbindDedicatedCoopBattleNoticeState(notice);
+		ClearDedicatedCoopMapBoxes();
+		CHECK(Dismiss(second, iceId) == Outcome::Applied && PagesFor(second).has(CoopMapBoxesPage::Gear), "the question of before stands again");
 	}
 	// Whoever dies or is captured meanwhile is no question any more.
 	const INT8 squad = ice.assignment().current();
@@ -419,11 +428,99 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	ice.assignment().current() = squad;
 	CHECK(!PagesFor(second).has(CoopMapBoxesPage::Gear), "and does not come back");
 
-	NotifyJa2TacticalWorldLoaded(41);
-	CHECK(!AskDedicatedCoopLeavingGear(&ivan, false), "in a sector stock's own box is answered as before");
-	NotifyJa2TacticalWorldUnloaded();
+	// In a sector stock asks over the battlefield as well.
+	ClearDedicatedCoopMapBoxes();
+	CHECK(Dismiss(first, iceId) == Outcome::Applied, "somebody was about to be dismissed on the map");
+	SetJa2TacticalWorldSector(5, 3, 0); NotifyJa2TacticalWorldLoaded(41);
+	ivan.roster().inSector() = ice.roster().inSector() = TRUE;
+	CoopBookView field = owner, across = stranger;
+	field.strategic = across.strategic = false; field.tactical = across.tactical = true;
+	CHECK(AskDedicatedCoopLeavingGear(&ivan, false) && ivan.roster().active() && !PauseStateLocked(), "the fight goes on until the answer");
+	const CoopMapGearQuestion there = PagesFor(field).gear();
+	CHECK(there.question && there.merc == ivanId && there.here == here && there.dropOff == drassen, "the same box");
+	CHECK(PagesFor(field).has(CoopMapBoxesPage::Map) && !PagesFor(field).has(CoopMapBoxesPage::Update) && !PagesFor(field).has(CoopMapBoxesPage::Battle) &&
+		!PagesFor(across).has(CoopMapBoxesPage::Gear) && AnswerGear(across, there.question, Choice::Here, here) == Outcome::Stale, "and no other box; the map may open over the sector");
+	CHECK(across.player == first.player && PagesFor(first).gear().merc == iceId, "a dismissal waits until the battle is over");
+	ice.roster().inSector() = FALSE;
+	CHECK(DedicatedCoopDepartureWaitsForMap() && !PagesFor(field).has(CoopMapBoxesPage::Gear) &&
+		AnswerGear(field, there.question, Choice::Here, here) == Outcome::NotNow, "the last one in the sector leaves from the map: the players still look at it");
+	ice.roster().inSector() = TRUE;
+	CHECK(!DedicatedCoopDepartureWaitsForMap() && AnswerGear(field, there.question, Choice::DropOff, omerta) == Outcome::Stale &&
+		AnswerGear(field, there.question, Choice::Here, here) == Outcome::Applied && ivan.roster().active(), "nobody leaves in the middle of an order");
+	CHECK(AnswerGear(field, there.question, Choice::DropOff, drassen) == Outcome::Stale && !PagesFor(field).has(CoopMapBoxesPage::Gear), "one answer");
+	CHECK(!HoldDedicatedCoopDeparture(&ivan) && !HoldDedicatedCoopDeparture(nullptr), "somebody unpaid goes as in stock while others stay");
+	ivan.roster().inSector() = ice.roster().inSector() = FALSE;
+	NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1);
 	ClearDedicatedCoopMapBoxes();
 	UnPauseGame();
+}
+
+// The same two orders from the map one player opened over a loaded sector.
+void TestGearOverASector(TacticalActor& ivan, TacticalActor& ice)
+{
+	const TacticalEntityId ivanId = GetJa2TacticalEntityId(ivan);
+	CHAR16 here[50] = {};
+	GetShortSectorString(5, 3, here);
+	const auto over = [&](std::uint8_t number, std::uint32_t secured) {
+		CoopBookView view = Player(number);
+		view.strategic = false; view.tactical = true; view.securedSector = secured;
+		view.owners = {{ivanId, Player(2).player}};
+		if (number == 2) view.mercs = {ivanId};
+		return view;
+	};
+	NotifyJa2TacticalWorldLoaded(42);
+	SetJa2TacticalWorldSector(9, 1, 0);
+	CHECK(Dismiss(over(2, 0), ivanId) == Outcome::Applied && PagesFor(over(2, 0)).gear().merc == ivanId, "somebody elsewhere is asked about in a battle too");
+	SetJa2TacticalWorldSector(5, 3, 0);
+	ivan.roster().inSector() = ice.roster().inSector() = TRUE;
+	ivan.roster().side() = ice.roster().side() = gbPlayerNum;
+	const std::uint32_t question = PagesFor(over(2, 4)).gear().question;
+	CHECK(question && !PagesFor(over(2, 0)).has(CoopMapBoxesPage::Gear) && Dismiss(over(2, 0), ivanId) == Outcome::Refused &&
+		AnswerGear(over(2, 0), question, Choice::Here, here) == Outcome::Refused && !DedicatedCoopMapDepartureWaits(), "nobody goes home out of a battle");
+	CHECK(Dismiss(over(1, 4), ivanId) == Outcome::Refused, "nor by another player's word");
+	SetDedicatedCoopSectorExitBusy(true);
+	CHECK(AnswerGear(over(2, 4), question, Choice::Here, here) == Outcome::NotNow, "nor while others are on the way out");
+	SetDedicatedCoopSectorExitBusy(false);
+	CHECK(AnswerGear(over(2, 4), question, Choice::Here, here) == Outcome::Applied && DedicatedCoopMapDepartureWaits() &&
+		ivan.roster().active() && ivan.roster().inSector() && !PagesFor(over(2, 4)).has(CoopMapBoxesPage::Gear), "out of a won sector they go in a moment");
+	CHECK(!DedicatedCoopMapDepartureNeedsMap(), "Ice holds it");
+	ice.roster().inSector() = FALSE;
+	CHECK(DedicatedCoopMapDepartureNeedsMap() && RunDedicatedCoopMapDeparture() != nullptr && ivan.roster().active(), "the last one goes from the map only");
+	CHECK(RunDedicatedCoopMapDeparture() != nullptr && ivan.roster().active(), "and is not taken later unasked");
+	ivan.roster().inSector() = FALSE;
+	NotifyJa2TacticalWorldUnloaded();
+	SetJa2TacticalWorldSector(0, 0, -1);
+	ClearDedicatedCoopMapBoxes();
+}
+
+// Out of the loaded sector itself, with stock's real departure behind it.
+void TestDepartureOutOfASector()
+{
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{6};
+	TacticalActor& magic = Merc(5, L"Magic", FIRST_SQUAD);
+	TacticalActor& buzz = Merc(6, L"Buzz", FIRST_SQUAD);
+	if (failures) return;
+	const TacticalEntityId magicId = GetJa2TacticalEntityId(magic), buzzId = GetJa2TacticalEntityId(buzz);
+	INT32 tile = 12010;
+	for (TacticalActor* const merc : {&magic, &buzz})
+	{
+		merc->employment().mercenaryType() = MERC_TYPE__MERC;
+		merc->roster().inSector() = TRUE; merc->roster().side() = gbPlayerNum;
+		merc->position().gridNo() = tile++; merc->position().level() = 0;
+	}
+	NotifyJa2TacticalWorldLoaded(43);
+	SetJa2TacticalWorldSector(5, 3, 0);
+	[[maybe_unused]] auto screen = OverrideCurrentScreen(GAME_SCREEN);
+	CHECK(AcceptDedicatedCoopMapDeparture(magicId, DedicatedCoopLeavingGear::Here, false) && !DedicatedCoopMapDepartureNeedsMap() &&
+		RunDedicatedCoopMapDeparture() == nullptr && !ResolveJa2TacticalEntity(magicId), "one leaves the team");
+	CHECK(IsJa2TacticalWorldLoaded() && ResolveJa2TacticalEntity(buzzId) == &buzz && buzz.roster().inSector() &&
+		buzz.assignment().current() == FIRST_SQUAD, "and the other goes on in the same sector");
+	CHECK(AcceptDedicatedCoopMapDeparture(buzzId, DedicatedCoopLeavingGear::Here, false) && DedicatedCoopMapDepartureNeedsMap() &&
+		RunDedicatedCoopMapDeparture() != nullptr && buzz.roster().active() && IsJa2TacticalWorldLoaded(), "who may not leave it empty");
+	CHECK(DialogueQueueIsEmpty() && !PauseStateLocked(), "nothing waits for a screen the server does not run");
+	buzz.roster().inSector() = FALSE;
+	NotifyJa2TacticalWorldUnloaded();
+	SetJa2TacticalWorldSector(0, 0, -1);
 }
 
 // The answers with stock's real departure behind them.
@@ -469,6 +566,53 @@ void TestDepartures(TacticalActor& ivan, TacticalActor& ice)
 		!ResolveJa2TacticalEntity(iceId) && drops() == 1, "Ice goes unasked, and the gear stays where he was");
 	CHECK(gStrategicStatus.ubBadReputation == 13 && gMercProfiles[22].ubDaysOfMoraleHangover == 0, "nobody blames the player for that");
 	CHECK(DialogueQueueIsEmpty() && !PauseStateLocked(), "nothing waits for a screen the server does not run");
+
+	// In a sector: between two orders, and never the last one there.
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{4};
+	TacticalActor& fox = Merc(2, L"Fox", FIRST_SQUAD);
+	TacticalActor& raven = Merc(3, L"Raven", FIRST_SQUAD);
+	TacticalActor& tex = Merc(4, L"Tex", FIRST_SQUAD);
+	const TacticalEntityId foxId = GetJa2TacticalEntityId(fox), ravenId = GetJa2TacticalEntityId(raven), texId = GetJa2TacticalEntityId(tex);
+	for (TacticalActor* const merc : {&fox, &raven, &tex})
+	{
+		merc->roster().inSector() = TRUE;
+		merc->position().gridNo() = NOWHERE;
+		merc->deployment().leaveHistoryCode() = 0;
+	}
+	SetJa2TacticalWorldSector(5, 3, 0); NotifyJa2TacticalWorldLoaded(42);
+	CoopBookView field = second;
+	field.strategic = false; field.tactical = true;
+	CHECK(AskDedicatedCoopLeavingGear(&fox, false) &&
+		AnswerGear(field, PagesFor(field).gear().question, Choice::DropOff, drassen) == Outcome::Applied, "Fox's gear is settled");
+	CHECK(DismissDedicatedCoopMerc(foxId, DedicatedCoopLeavingGear::Here) == DedicatedCoopContractCode::WorldLoaded,
+		"nobody is taken out of the sector at once");
+	RestoreJa2TacticalTurnState(0, OUR_TEAM, 1);
+	SettleDedicatedCoopDepartures();
+	CHECK(ResolveJa2TacticalEntity(foxId) == &fox, "a shot is under way");
+	RestoreJa2TacticalTurnState(TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
+	SettleDedicatedCoopDepartures();
+	CHECK(ResolveJa2TacticalEntity(foxId) == &fox, "the enemy's turn");
+	RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+	SettleDedicatedCoopDepartures();
+	CHECK(!ResolveJa2TacticalEntity(foxId) && IsJa2TacticalWorldLoaded() && drops() == 2 && gMercProfiles[23].bMercStatus == MERC_RETURNING_HOME,
+		"now they go, the gear to the airfield, and the sector stays");
+	SettleDedicatedCoopDepartures();
+	CHECK(drops() == 2 && ResolveJa2TacticalEntity(ravenId) == &raven, "once");
+	CHECK(AskDedicatedCoopLeavingGear(&raven, false) &&
+		AnswerGear(field, PagesFor(field).gear().question, Choice::Here, PagesFor(field).gear().here.c_str()) == Outcome::Applied, "Raven leaves the gear here");
+	tex.roster().inSector() = FALSE;
+	SettleDedicatedCoopDepartures();
+	CHECK(ResolveJa2TacticalEntity(ravenId) == &raven && IsJa2TacticalWorldLoaded() && DedicatedCoopDepartureWaitsForMap(),
+		"the last one there does not take the sector from under the players");
+	tex.roster().inSector() = TRUE; raven.roster().inSector() = FALSE;
+	CHECK(HoldDedicatedCoopDeparture(&tex) && !PagesFor(field).has(CoopMapBoxesPage::Gear), "nor somebody unpaid, and nobody is asked");
+	SettleDedicatedCoopDepartures();
+	CHECK(ResolveJa2TacticalEntity(texId) == &tex, "Tex waits");
+	tex.roster().inSector() = FALSE;
+	NotifyJa2TacticalWorldUnloaded(); SetJa2TacticalWorldSector(0, 0, -1);
+	SettleDedicatedCoopDepartures(); SettleDedicatedCoopDepartures(); SettleDedicatedCoopDepartures();
+	CHECK(!ResolveJa2TacticalEntity(ravenId) && !ResolveJa2TacticalEntity(texId) && drops() == 2 && !DedicatedCoopDepartureWaitsForMap(),
+		"back on the map both go");
 }
 }
 
@@ -522,13 +666,18 @@ int main(int argc, char** argv)
 	TacticalActor& ivan = Merc(0, L"Ivan", FIRST_SQUAD);
 	TacticalActor& ice = Merc(1, L"Ice", FIRST_SQUAD);
 	if (failures) return 1;
-	if (dismiss) TestDepartures(ivan, ice);
+	if (dismiss)
+	{
+		TestDepartures(ivan, ice);
+		if (!failures) TestDepartureOutOfASector();
+	}
 	else
 	{
 		TestNotices();
 		TestUpdateBox(ivan, ice);
 		TestMapPages(ivan, ice);
 		TestGear(ivan, ice);
+		TestGearOverASector(ivan, ice);
 	}
 	RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
 	if (dismiss)

@@ -1,5 +1,6 @@
 	#include "Screens.h"
 	#include "GameContext.h"
+	#include "CoopLobbyScreen.h"
 
 	#include <exception>
 
@@ -76,7 +77,8 @@ Screens GameScreens[MAX_SCREENS] =
 	{ AIViewerScreenInit,					AIViewerScreenHandle,			AIViewerScreenShutdown			},
 #endif
 
-	{ QuestDebugScreenInit,				QuestDebugScreenHandle,		QuestDebugScreenShutdown		}
+	{ QuestDebugScreenInit,				QuestDebugScreenHandle,		QuestDebugScreenShutdown		},
+	{ CoopLobbyScreenInit,				CoopLobbyScreenHandle,		CoopLobbyScreenShutdown		}
 };
 
 BOOLEAN InitializeRegisteredScreen( UINT32 screenId )

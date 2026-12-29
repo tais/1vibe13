@@ -1011,6 +1011,19 @@ bool NativePreBattleUsesTacticalPlacement(const GROUP* battleGroup)
 
 bool IsHeadlessPreBattleActive() noexcept { return gHeadlessPreBattleActive; }
 bool IsHeadlessPreBattleEntryInProgress() noexcept { return gHeadlessPreBattleEntering; }
+bool HeadlessPreBattleOffersAutoResolve() noexcept { return gHeadlessPreBattleActive && gHeadlessPreBattleActions.autoResolve; }
+
+bool NativeBattleMercsCanRetreat()
+{
+	for (GROUP* group = gpGroupList; group; group = group->next)
+	{
+		// Empty vehicles stay where they are.
+		if (!PlayerGroupInvolvedInThisCombat(group) || (group->fVehicle && !DoesVehicleGroupHaveAnyPassengers(group))) continue;
+		RetreatWay way;
+		if (!FindRetreatWay(*group, way)) return false;
+	}
+	return true;
+}
 
 void ResetHeadlessPreBattle() noexcept
 {
@@ -1151,6 +1164,7 @@ NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	prepared.ambushRadiusModifier = gAmbushRadiusModifier;
 	gHeadlessPreBattleActions = prepared.actions;
 	gubSpecialEncounterCodeForEnemyHeli = FALSE;
+	SetMusicMode(MUSIC_TACTICAL_ENEMYPRESENT); // the players hear the server's music
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	output = prepared;
 	return Result::Prepared;
@@ -1405,6 +1419,7 @@ NativePreBattleRetreatResult RetreatHeadlessPreBattle()
 	ResetHeadlessPreBattle();
 	StopTimeCompression(); PauseGame();
 	if (militiaStays) return Result::RetreatedMilitiaFightsOn;
+	SetMusicMode(MUSIC_TACTICAL_NOTHING);
 	return Result::Retreated;
 }
 

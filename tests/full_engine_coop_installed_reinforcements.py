@@ -18,6 +18,7 @@ import re
 import tempfile
 import time
 
+from full_engine_coop_installed_battle_windows import place_squads
 from full_engine_coop_installed_campaign import (
     answer_reinforcements, apply_time, group_with_id, order_travel, press_battle, qualification_guard,
     require_applied, wait_shared, wait_ui,
@@ -171,6 +172,8 @@ def main(argv=None):
                         lambda value: value["ready"] and value["enabled"] and value["decision"] == decision)
         earlier = (entry["action_result"] or {}).get("request_id", 0)
         press_battle(probes[follower], entry, "go_to_sector", deadline, guard)
+        if evidence["prepared"]["native_placement"]:
+            evidence["placement"] = place_squads(probes, guard, timeout)
         wait_tactical(server, clients, counts, timeout)
         evidence["battle_entered"] = True
         for client in clients:

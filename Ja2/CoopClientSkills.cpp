@@ -101,10 +101,13 @@ struct
 	std::uint64_t since = 0;
 } waiting;
 constexpr std::uint64_t OrderWaits = 3000;
+constexpr const wchar_t* NotNow = L"That is not possible right now.";
 
 void Order(std::uint16_t kind, const CoopBookWriter& order)
 {
-	if (!waiting.set && SendCoopClientBookOrder(kind, order)) return;
+	// The one that waits keeps its place: neither of them is lost without a word.
+	if (waiting.set) return Tell(NotNow);
+	if (SendCoopClientBookOrder(kind, order)) return;
 	waiting.set = true;
 	waiting.kind = kind;
 	waiting.order = order;
@@ -113,8 +116,10 @@ void Order(std::uint16_t kind, const CoopBookWriter& order)
 void ServeOrder()
 {
 	if (!waiting.set) return;
-	if (FullEngineCoopClientMessageClock() - waiting.since > OrderWaits || SendCoopClientBookOrder(waiting.kind, waiting.order))
-		waiting.set = false;
+	const bool sent = SendCoopClientBookOrder(waiting.kind, waiting.order);
+	if (!sent && FullEngineCoopClientMessageClock() - waiting.since <= OrderWaits) return;
+	waiting.set = false;
+	if (!sent) Tell(NotNow);
 }
 
 // ---- pictures ----
@@ -398,10 +403,12 @@ struct
 	std::uint64_t changes = 0;
 	CoopDisplayPage page;
 	std::vector<CoopDisplayTile> placed;
+	std::int32_t blastTile = -1;
 	std::uint64_t next = 0;
 	bool again = false;
 } display;
 constexpr std::uint64_t AskAgainAfter = 4000;
+constexpr std::int32_t CoopClientBlastReach = 40; // no blast is wider than the screen
 
 void Show(CoopDisplay what, const wchar_t* text = nullptr)
 {
@@ -426,6 +433,8 @@ const wchar_t* TrapWords(CoopDisplay shown) noexcept
 		default: return L"Turning off trap display";
 	}
 }
+// SwitchToHostileTrapsView has other words for it than the key that goes through them all.
+constexpr const wchar_t* NearbyTraps = L"Display nearby traps";
 // DC_MSG__COVER_DRAW_OFF and the two after it.
 enum { CoverTextOff = 3, CoverTextMercView = 4, CoverTextEnemyView = 5 };
 
@@ -440,8 +449,10 @@ void ServeDisplayOrder(const CoopClientSkillView& view)
 	if (display.wanted.display == CoopDisplay::Off) display.wanted.merc = {};
 	else if (view.selected.valid()) display.wanted.merc = view.selected;
 	else return;
+	display.wanted.aim = display.wanted.display == CoopDisplay::Shots ? (std::min)(view.aim, MaximumCoopDisplayAim) : std::uint8_t(0);
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
-	const bool same = display.asked.display == display.wanted.display && display.asked.merc == display.wanted.merc;
+	const bool same = display.asked.display == display.wanted.display && display.asked.merc == display.wanted.merc &&
+		display.asked.aim == display.wanted.aim;
 	// A server that started again, or another sector, knows nothing of it any more.
 	const bool lost = display.wanted.display != CoopDisplay::Off && !CoopClientBookPage(CoopBookChapter::Skills, CoopSkillPage::Display) &&
 		now - display.askedAt > AskAgainAfter;
@@ -496,19 +507,46 @@ void Place(std::vector<CoopDisplayTile> tiles)
 	SetRenderFlags(RENDER_FLAG_FULL);
 }
 
+// The blast at the mouse lies over the chances to hit, as in stock.
+void PutBlastOn(std::vector<CoopDisplayTile>& tiles, const CoopClientSkillView& view)
+{
+	const std::int32_t centre = view.blastTile;
+	const std::int32_t reach = static_cast<std::int32_t>((std::min)((std::max)(view.explosion, view.splinters), std::uint32_t(CoopClientBlastReach)));
+	if (TileIsOutOfBounds(centre) || reach <= 0) return;
+	const auto reached = [&](std::int32_t tile) { return BlastReaches(PythSpacesAway(centre, tile), view.explosion, view.splinters); };
+	tiles.erase(std::remove_if(tiles.begin(), tiles.end(),
+		[&](const CoopDisplayTile& tile) { return reached(tile.tile) != BlastReach::None; }), tiles.end());
+	const std::int32_t row = centre / WORLD_COLS, column = centre % WORLD_COLS;
+	for (std::int32_t y = (std::max)(0, row - reach); y <= (std::min)(std::int32_t(WORLD_ROWS) - 1, row + reach); ++y)
+		for (std::int32_t x = (std::max)(0, column - reach); x <= (std::min)(std::int32_t(WORLD_COLS) - 1, column + reach); ++x)
+		{
+			const std::int32_t tile = y * WORLD_COLS + x;
+			const BlastReach here = TileIsOutOfBounds(tile) ? BlastReach::None : reached(tile);
+			if (here != BlastReach::None)
+				tiles.push_back({tile, OverlayColour(here == BlastReach::Explosion ? NO_COVER : MIN_COVER), IsTheRoofVisible(tile) != FALSE});
+		}
+}
+
 void PlaceDisplay(const CoopClientSkillView& view)
 {
 	const std::uint64_t now = FullEngineCoopClientMessageClock();
+	if (display.wanted.display == CoopDisplay::Shots && display.blastTile != view.blastTile) display.again = true;
+	display.blastTile = view.blastTile;
 	// The roofs come and go with the mercs under them and with the level in view.
 	if (!display.again && now < display.next) return;
 	display.again = false;
 	display.next = now + 300;
+	// After a broken line the same sector was read from the disk again, without them.
+	if (std::none_of(display.placed.begin(), display.placed.end(),
+		[](const CoopDisplayTile& tile) { return OverlayTileLies(tile.tile, tile.colour, tile.roof) != FALSE; }))
+		display.placed.clear();
 	if (skills.menu.up() && skills.menu.showsTarget()) return Place(MenuRings(view));
 	std::vector<CoopDisplayTile> tiles;
 	if (display.wanted.display != CoopDisplay::Off && display.page.shown.display == display.wanted.display &&
 		display.page.shown.merc == display.wanted.merc)
 		for (const CoopDisplayTile& tile : display.page.tiles)
 			if (!TileIsOutOfBounds(tile.tile) && (IsTheRoofVisible(tile.tile) != FALSE) == tile.roof) tiles.push_back(tile);
+	if (display.wanted.display == CoopDisplay::Shots) PutBlastOn(tiles, view);
 	Place(std::move(tiles));
 }
 
@@ -641,7 +679,6 @@ std::int32_t ButtonAt(std::int32_t x, std::int32_t y)
 void PressCover(std::int32_t button)
 {
 	CloseBox();
-	if (button == CoverButtonShots) return Tell(L"The chance to hit is not among the co-op displays yet.");
 	if (button == CoverButtonRoles) gDisplayEnemyRoles = !gDisplayEnemyRoles;
 	else if (CoverButtonDisplay(button) != CoopDisplay::Count) Show(CoverButtonPressed(button, display.wanted.display));
 	Line(szTacticalCoverDialogPrintString[button]);
@@ -653,7 +690,8 @@ void Press(std::int32_t button)
 	if (kind == BoxKind::Plan)
 	{
 		planStructure = box.structures[static_cast<std::size_t>(box.first.chosen())];
-		planIndex = static_cast<std::uint8_t>(box.pictures[static_cast<std::size_t>(box.second.chosen())]);
+		// A structure this tileset has no picture of leaves the second list empty.
+		if (!box.pictures.empty()) planIndex = static_cast<std::uint8_t>(box.pictures[static_cast<std::size_t>(box.second.chosen())]);
 	}
 	if (kind == BoxKind::Turncoat && button == 0)
 	{
@@ -677,7 +715,8 @@ void BoxInput(const InputAtom& event)
 		const UINT32 key = event.usParam;
 		const bool ok = box.kind == BoxKind::Plan || box.kind == BoxKind::NoPlan;
 		if (ok && (key == ESC || key == ENTER || key == 'o' || key == 'n')) Press(0);
-		else if (key == ESC || (box.kind == BoxKind::Cover && key == 'n')) CloseBox();
+		// Stock's box of two named buttons has no keys at all.
+		else if (box.kind == BoxKind::Cover && (key == ESC || key == 'n')) CloseBox();
 		return;
 	}
 	const std::int32_t x = EventX(event), y = EventY(event);
@@ -722,7 +761,7 @@ void DrawBox()
 			text = szTacticalCoverDialogString[i + 1];
 			const CoopDisplay shows = CoverButtonDisplay(i);
 			const bool on = i == CoverButtonRoles ? gDisplayEnemyRoles != FALSE : shows == display.wanted.display;
-			if (i == CoverButtonRoles || i == CoverButtonShots || (shows != CoopDisplay::Off && shows != CoopDisplay::Count))
+			if (i == CoverButtonRoles || (shows != CoopDisplay::Off && shows != CoopDisplay::Count))
 				colour = on ? FONT_MCOLOR_LTGREEN : FONT_LTRED;
 		}
 		else if (box.kind == BoxKind::Turncoat) text = i ? pEpcMenuStrings[4] : szTurncoatText[8];
@@ -862,64 +901,52 @@ void Hold(UINT32 key, CoopDisplay view, const wchar_t* text)
 bool Keys(const InputAtom& event, const CoopClientSkillView& view)
 {
 	const UINT32 key = event.usParam;
-	const bool ctrl = (event.usKeyState & CTRL_DOWN) != 0, alt = (event.usKeyState & ALT_DOWN) != 0, plain = !ctrl && !alt;
-	switch (key)
+	const bool ctrl = (event.usKeyState & CTRL_DOWN) != 0, alt = (event.usKeyState & ALT_DOWN) != 0;
+	if (key == DEL || key == END)
 	{
-		case 'a':
-		case 'A':
-			if (!ctrl && alt) return false; // first aid for all
-			if (ctrl && alt) return OpenPlanBox(), true;
-			if (ctrl) return view.mayAct && (SendPlan(view, true), true);
-			if (key == 'A') return false;
-			[[fallthrough]];
-		case '$':
-			if (!plain) return false;
-			if (view.mayAct) AskMenuAtMouse(view);
-			return true;
-		case 'b':
-		case 'B':
-			if (!ctrl || alt) return false;
-			if (view.mayAct) SendPlan(view, false);
-			return true;
-		case 'c':
-			if (ctrl == alt) return false;
-			if (ctrl) OpenCoverBox();
-			else Toggle(CoopDisplay::Detector, L"Display nearby traps", TrapWords(CoopDisplay::Off));
-			return true;
-		case 'C':
-			if (!plain) return false;
+		if (alt) Hold(key, key == DEL ? CoopDisplay::Detector : CoopDisplay::Network,
+			key == DEL ? NearbyTraps : TrapWords(CoopDisplay::Network));
+		else Hold(key, key == DEL ? CoopDisplay::EnemyView : CoopDisplay::MercView,
+			gzDisplayCoverText[key == DEL ? CoverTextEnemyView : CoverTextMercView]);
+		return true;
+	}
+	const KeyAct act = KeyMeans(key, ctrl, alt);
+	const bool order = act == KeyAct::Menu || act == KeyAct::PlanBuild || act == KeyAct::PlanTearDown || act == KeyAct::Ahead;
+	if (order && !view.mayAct)
+	{
+		Tell(NotNow);
+		return true;
+	}
+	switch (act)
+	{
+		case KeyAct::Menu: AskMenuAtMouse(view); break;
+		case KeyAct::PlanBox: OpenPlanBox(); break;
+		case KeyAct::PlanBuild: SendPlan(view, true); break;
+		case KeyAct::PlanTearDown: SendPlan(view, false); break;
+		case KeyAct::CoverBox: OpenCoverBox(); break;
+		case KeyAct::EnemyView:
 			Toggle(CoopDisplay::EnemyView, gzDisplayCoverText[CoverTextEnemyView], gzDisplayCoverText[CoverTextOff]);
-			return true;
-		case 'V':
-			if (!plain) return false;
+			break;
+		case KeyAct::MercView:
 			Toggle(CoopDisplay::MercView, gzDisplayCoverText[CoverTextMercView], gzDisplayCoverText[CoverTextOff]);
-			return true;
-		case 'v':
+			break;
+		case KeyAct::EnemyTraps: Toggle(CoopDisplay::Detector, NearbyTraps, TrapWords(CoopDisplay::Off)); break;
+		case KeyAct::TrapNetwork:
 		{
-			if (!alt || ctrl) return false;
 			const CoopDisplay next = NextTrapDisplay(display.wanted.display);
 			Show(next, TrapWords(next));
-			return true;
+			break;
 		}
-		case DEL:
-		case END:
-			if (ctrl) return false;
-			if (alt) Hold(key, key == DEL ? CoopDisplay::Detector : CoopDisplay::Network,
-				key == DEL ? L"Display nearby traps" : TrapWords(CoopDisplay::Network));
-			else Hold(key, key == DEL ? CoopDisplay::EnemyView : CoopDisplay::MercView,
-				gzDisplayCoverText[key == DEL ? CoverTextEnemyView : CoverTextMercView]);
-			return true;
-		case '\\':
+		case KeyAct::Ahead:
 		{
-			if (!plain) return false;
-			if (!view.mayAct) return true;
-			CoopBookWriter order;
-			WriteCoopAheadOrder(order, view.selected);
-			Order(CoopSkillOrder::Ahead, order);
-			return true;
+			CoopBookWriter ahead;
+			WriteCoopAheadOrder(ahead, view.selected);
+			Order(CoopSkillOrder::Ahead, ahead);
+			break;
 		}
+		case KeyAct::None: return false;
 	}
-	return false;
+	return true;
 }
 
 bool Input(const InputAtom& event, const CoopClientSkillView& view)
@@ -1009,7 +1036,11 @@ bool GiveCoopClientRobot(const CoopClientSkillView& view, TacticalEntityId perso
 		const TacticalActorSnapshot* const robot = view.snapshot && person.valid() && person != view.selected
 			? view.snapshot->find(person) : nullptr;
 		if (!robot || robot->presentation.bodyType != ROBOTNOWEAPON || robot->hostileToPlayerTeam) return false;
-		if (!view.mayAct || !item || pocket > 0xFF) return true;
+		if (!view.mayAct || !item || pocket > 0xFF)
+		{
+			Tell(NotNow);
+			return true;
+		}
 		CoopRobotOrder give;
 		give.merc = view.selected;
 		give.robot = person;
@@ -1027,6 +1058,14 @@ void RenderCoopClientSkills() noexcept
 {
 	try { Render(); }
 	catch (...) {}
+}
+
+void CloseCoopClientSkillBoxes() noexcept
+{
+	if (!skills.menu.up() && !skills.wanted && box.kind == BoxKind::None) return;
+	CloseMenu();
+	CloseBox();
+	display.again = true;
 }
 
 bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || box.kind != BoxKind::None; }

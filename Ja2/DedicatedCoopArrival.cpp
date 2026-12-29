@@ -7,6 +7,7 @@
 #include "Map Screen Helicopter.h"
 #include "PreBattle Interface.h"
 #include "Auto Resolve.h"
+#include "Auto Resolve Coop.h"
 #include "Queen Command.h"
 #include "Game Clock.h"
 #include "gameloop.h"
@@ -148,6 +149,20 @@ bool ValidBattleEntryPaths(const CoopSession::CoopCampaignGroups& groups) noexce
 	}
 	return true;
 }
+
+void ReadOutcome(const DedicatedCoopArrivalDecision& pending, NativeHeadlessAutoResolveResult result,
+	const NativeHeadlessAutoResolveSummary& summary, DedicatedCoopMilitiaBattleOutcome& outcome) noexcept
+{
+	outcome = {};
+	outcome.x = pending.x; outcome.y = pending.y;
+	outcome.held = result == NativeHeadlessAutoResolveResult::Victory;
+	outcome.militia = summary.militia; outcome.militiaLost = summary.militiaLost;
+	outcome.enemies = summary.enemies; outcome.enemiesKilled = summary.enemiesKilled;
+	outcome.mercs = summary.mercs; outcome.mercsKilled = summary.mercsKilled;
+	outcome.captured = result == NativeHeadlessAutoResolveResult::Captured;
+	outcome.battleSeconds = summary.battleSeconds;
+	outcome.sectorLost = summary.sectorLost;
+}
 }
 
 DedicatedCoopArrivalState::~DedicatedCoopArrivalState() { UnbindDedicatedCoopArrivalState(*this); }
@@ -207,9 +222,18 @@ void DedicatedCoopArrivalState::reset() noexcept
 	if (bound == this && battlePreparationStarted_) ResetHeadlessPreBattle();
 	decisions_ = {}; count_ = 0; failure_ = nullptr;
 	establishedAimArrivals_ = false;
-	battlePreparation_ = {}; battlePreparationStarted_ = battlePrepared_ = false;
+	battlePreparation_ = {}; battlePreparationStarted_ = battlePrepared_ = fighting_ = false;
 	preparedGroups_ = {};
 	battleStage_ = CoopSession::CoopCampaignArrivalStage::Pending;
+}
+
+void DedicatedCoopArrivalState::consumeFought() noexcept
+{
+	std::move(decisions_.begin() + 1, decisions_.begin() + count_, decisions_.begin());
+	decisions_[--count_] = {};
+	// The battle took its time, and stock runs no event meanwhile: what arrived with it
+	// is still here, and can only be answered at the present minute.
+	for (std::size_t i = 0; i < count_; ++i) decisions_[i].worldSeconds = GetWorldTotalSeconds();
 }
 bool DedicatedCoopArrivalsSavable() noexcept { return bound && bound->savable(); }
 
@@ -770,18 +794,94 @@ DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t
 			bound->failure_ = "headless militia autoresolve did not finish"; return Result::Failed;
 		default: break;
 	}
-	outcome = {};
-	outcome.x = pending.x; outcome.y = pending.y;
-	outcome.held = result == NativeHeadlessAutoResolveResult::Victory;
-	outcome.militia = summary.militia; outcome.militiaLost = summary.militiaLost;
-	outcome.enemies = summary.enemies; outcome.enemiesKilled = summary.enemiesKilled;
-	outcome.mercs = summary.mercs; outcome.mercsKilled = summary.mercsKilled;
-	outcome.captured = result == NativeHeadlessAutoResolveResult::Captured;
-	outcome.battleSeconds = summary.battleSeconds;
-	outcome.sectorLost = summary.sectorLost;
-	std::move(bound->decisions_.begin() + 1, bound->decisions_.begin() + bound->count_, bound->decisions_.begin());
-	bound->decisions_[--bound->count_] = {};
+	ReadOutcome(pending, result, summary, outcome);
+	bound->consumeFought();
 	InterruptTime(); StopTimeCompression(); PauseGame();
+	return Result::Resolved;
+}
+
+DedicatedCoopArrivalFightResult BeginDedicatedCoopArrivalFight(std::uint64_t decision) noexcept
+{
+	using Result = DedicatedCoopArrivalFightResult;
+	if (!bound || !bound->front()) return Result::NotPending;
+	const auto pending = *bound->front();
+	if (!decision || decision != pending.id) return Result::StaleDecision;
+	if (bound->failure_) return Result::Failed;
+	if (bound->fighting_ || (pending.kind != DedicatedCoopArrivalKind::Battle && pending.kind != DedicatedCoopArrivalKind::MilitiaBattle))
+		return Result::NotOffered;
+	if (gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds || !IsDedicatedCoopStarterMissionMapReady() ||
+		GetPendingNewScreen() == MSG_BOX_SCREEN || gfPreBattleInterfaceActive || gfTacticalTraversal)
+		return Result::NativeContextUnavailable;
+	const bool prepared = pending.kind == DedicatedCoopArrivalKind::Battle;
+	GROUP* group = nullptr;
+	if (prepared)
+	{
+		if (!bound->battlePrepared_) return Result::NotPrepared;
+		if (!bound->battlePreparation_.actions.autoResolve) return Result::NotOffered;
+		if (bound->count_ != 1) return Result::OtherDecisionsPending;
+		NativePreBattlePreparation preparation;
+		const auto ready = PrepareDedicatedCoopArrivalBattle(decision, preparation);
+		if (ready == DedicatedCoopArrivalPrepareResult::GroupChanged) return Result::GroupChanged;
+		if (ready != DedicatedCoopArrivalPrepareResult::Prepared) return Result::NativeContextUnavailable;
+		// A retreat out of the battle frees and rebuilds the squads' routes.
+		if (!ValidBattleEntryPaths(bound->preparedGroups_)) return Result::GroupChanged;
+	}
+	else
+	{
+		CoopSession::CoopCampaignGroups groups;
+		group = CaptureDedicatedCoopCampaignGroups(groups) ? nullptr : ResolveJa2StrategicGroup(pending.group);
+		if (!group || group->fBetweenSectors || group->ubSectorX != pending.x || group->ubSectorY != pending.y || group->ubSectorZ != pending.z)
+			return Result::GroupChanged;
+	}
+	auto* random = GetGameSimulationRandomSource();
+	if (!random || !random->healthy())
+	{
+		bound->failure_ = "native autoresolve simulation RNG unavailable";
+		return Result::Failed;
+	}
+	try
+	{
+		switch (prepared ? BeginPreparedPacedBattle() : BeginMilitiaPacedBattle(*group))
+		{
+			case NativePacedBattleStart::InvalidContext: return Result::NativeContextUnavailable;
+			case NativePacedBattleStart::UnsupportedContext: return Result::NotOffered;
+			case NativePacedBattleStart::Started: break;
+		}
+	}
+	catch (...) { bound->failure_ = "native autoresolve start threw"; return Result::Failed; }
+	bound->fighting_ = true;
+	InterruptTime(); StopTimeCompression(); PauseGame();
+	return Result::Started;
+}
+
+DedicatedCoopMilitiaBattleResult CloseDedicatedCoopArrivalFight(std::uint64_t decision,
+	DedicatedCoopMilitiaBattleOutcome& outcome) noexcept
+{
+	using Result = DedicatedCoopMilitiaBattleResult;
+	if (!bound || !bound->front() || !bound->fighting_) return Result::NotPending;
+	const auto pending = *bound->front();
+	if (!decision || decision != pending.id) return Result::StaleDecision;
+	if (bound->failure_) return Result::Failed;
+	if (gfProcessingGameEvents || !IsDedicatedCoopStarterMissionMapReady() || GetPendingNewScreen() == MSG_BOX_SCREEN)
+		return Result::NativeContextUnavailable;
+	auto* random = GetGameSimulationRandomSource();
+	NativeHeadlessAutoResolveSummary summary;
+	NativeHeadlessAutoResolveResult result;
+	try { result = ClosePacedBattle(summary); }
+	catch (...) { bound->failure_ = "native autoresolve end threw"; return Result::Failed; }
+	if (!random || !random->healthy()) { bound->failure_ = "native autoresolve simulation RNG failed"; return Result::Failed; }
+	if (result == NativeHeadlessAutoResolveResult::InvalidContext || result == NativeHeadlessAutoResolveResult::Stalled)
+	{ bound->failure_ = "native autoresolve did not finish"; return Result::Failed; }
+	ReadOutcome(pending, result, summary, outcome);
+	bound->consumeFought();
+	bound->battlePreparation_ = {}; bound->preparedGroups_ = {};
+	bound->battlePreparationStarted_ = bound->battlePrepared_ = bound->fighting_ = false;
+	bound->battleStage_ = CoopSession::CoopCampaignArrivalStage::Pending;
+	InterruptTime(); StopTimeCompression(); PauseGame();
+	// Squads that were only passing through go on, or meet somebody: a new decision.
+	try { ContinueAfterPacedBattle(); }
+	catch (...) { bound->failure_ = "squads could not go on after autoresolve"; return Result::Failed; }
+	PauseGame();
 	return Result::Resolved;
 }
 

@@ -197,6 +197,61 @@ target_include_directories(coop_laptop_orders_tests PRIVATE
 target_compile_features(coop_laptop_orders_tests PRIVATE cxx_std_17)
 add_test(NAME coop_laptop_orders COMMAND coop_laptop_orders_tests)
 
+# The kept games of a co-op campaign, the vote about loading one, the players'
+# names and the chat, with real files in a temporary folder.
+add_executable(coop_saves_tests
+  coop_saves_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopSaveArchive.cpp)
+target_include_directories(coop_saves_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Ja2)
+target_compile_features(coop_saves_tests PRIVATE cxx_std_17)
+add_test(NAME coop_saves COMMAND coop_saves_tests)
+
+# What the co-op lobby remembers, and that the programs take the commands it
+# starts them with.
+add_executable(coop_lobby_tests
+  coop_lobby_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopClientSettings.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopLobby.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientOptions.cpp)
+target_include_directories(coop_lobby_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2)
+target_compile_features(coop_lobby_tests PRIVATE cxx_std_17)
+add_test(NAME coop_lobby COMMAND coop_lobby_tests)
+
+add_executable(coop_auto_resolve_tests coop_auto_resolve_tests.cpp)
+target_include_directories(coop_auto_resolve_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_auto_resolve_tests PRIVATE cxx_std_17)
+add_test(NAME coop_auto_resolve COMMAND coop_auto_resolve_tests)
+
+add_executable(coop_placement_tests coop_placement_tests.cpp)
+target_include_directories(coop_placement_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_placement_tests PRIVATE cxx_std_17)
+add_test(NAME coop_placement COMMAND coop_placement_tests)
+
+add_executable(coop_sector_exit_tests coop_sector_exit_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopSessionProtocol.cpp)
+target_include_directories(coop_sector_exit_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_sector_exit_tests PRIVATE cxx_std_17)
+add_test(NAME coop_sector_exit COMMAND coop_sector_exit_tests)
+
+add_executable(coop_scenes_tests coop_scenes_tests.cpp)
+target_include_directories(coop_scenes_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_scenes_tests PRIVATE cxx_std_17)
+add_test(NAME coop_scenes COMMAND coop_scenes_tests)
+
 add_executable(coop_battle_events_tests coop_battle_events_tests.cpp)
 target_include_directories(coop_battle_events_tests PRIVATE
   ${CMAKE_SOURCE_DIR}
@@ -1245,6 +1300,7 @@ add_test(NAME dedicated_campaign_save_adapter
 # resume materialization, and live A/B SaveGame checkpoint publication.
 add_executable(dedicated_campaign_boot_tests
   dedicated_campaign_boot_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/CoopSaveArchive.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignBoot.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignFilesystem.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignSaveAdapter.cpp
@@ -2307,6 +2363,10 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_campaign_status.py)
   add_test(
+    NAME full_engine_coop_installed_battle_windows_probe
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_battle_windows.py)
+  add_test(
     NAME full_engine_coop_installed_movement_probe
     COMMAND ${Python3_EXECUTABLE}
       ${CMAKE_CURRENT_SOURCE_DIR}/test_full_engine_coop_installed_movement.py)
@@ -2487,6 +2547,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_tour.py)
+  add_test(
+    NAME full_engine_coop_installed_gallery_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_gallery.py)
   add_test(
     NAME full_engine_coop_installed_map_travel_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

@@ -29,7 +29,8 @@ class MilitiaBattleProbeTests(unittest.TestCase):
     def test_an_army_comes_whole(self):
         lost = militia.parse_resolution(LINE.replace("outcome=held", "outcome=defeated").replace("militia=12; militia_lost=0", "militia=1; militia_lost=1")
                                         .replace("sector_lost=0", "sector_lost=1").replace("enemies=10; enemies_killed=10", "enemies=107; enemies_killed=0"))
-        self.assertEqual(militia.check_resolution(lost, "army")["outcome"], militia.MILITIA_DEFEATED)
+        militia.check_resolution(lost, "army")
+        self.assertEqual(militia.expected_notice(lost)["outcome"], militia.MILITIA_DEFEATED)
         with self.assertRaisesRegex(militia.SmokeFailure, "not the whole army"):
             militia.check_resolution(dict(lost, enemies=64), "army")
 
@@ -48,7 +49,9 @@ class MilitiaBattleProbeTests(unittest.TestCase):
         self.assertTrue(militia.stop_sequence_ok(log))
         self.assertFalse(militia.stop_sequence_ok(log + militia.STOP_FAILED))
         self.assertFalse(militia.stop_sequence_ok("\n".join(militia.STOP_MARKERS[:2])))
-        self.assertTrue(militia.parse_arguments(["--stop-at-notice"]).stop_at_notice)
+        self.assertTrue(militia.parse_arguments(["--outcome", "town-taken", "--stop-at-notice"]).stop_at_notice)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            militia.parse_arguments(["--stop-at-notice"])
 
     def test_a_scene_goes_with_the_lost_town_only(self):
         self.assertTrue(militia.parse_arguments(["--outcome", "town-taken", "--with-scene"]).with_scene)

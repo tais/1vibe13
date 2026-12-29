@@ -690,6 +690,9 @@ bool DedicatedCampaignSaveAdapter::writeCheckpoint(
 			!SafeSingleLinkRegularFile(reservedStagingPath) || scratch.empty() ||
 			!SafeSingleLinkRegularFileOrMissing(scratch))
 			return false;
+		if (!instead_.empty())
+			return CopyAuthenticatedCheckpoint(instead_, reservedStagingPath,
+				insteadSize_, insteadSha256_);
 		if (!SaveDedicatedCampaignGame(slot) ||
 			!ValidateDedicatedCampaignGame(slot))
 			return false;
@@ -699,6 +702,14 @@ bool DedicatedCampaignSaveAdapter::writeCheckpoint(
 	{
 		return false;
 	}
+}
+
+void DedicatedCampaignSaveAdapter::publishInstead(std::filesystem::path save,
+	std::uint64_t size, const DedicatedCampaignCheckpointSha256& sha256) noexcept
+{
+	instead_ = std::move(save);
+	insteadSize_ = size;
+	insteadSha256_ = sha256;
 }
 
 bool DedicatedCampaignSaveAdapter::prepareLogicalScratchFiles() noexcept

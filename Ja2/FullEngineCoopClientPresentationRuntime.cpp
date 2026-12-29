@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientLanding.h"
 #include "CoopClientAtmosphere.h"
 #include "CoopClientBattleEvents.h"
 #include "CoopClientMessages.h"
@@ -7,6 +8,7 @@
 #include "CoopClientRadar.h"
 #include "CoopClientSectorPicture.h"
 #include "CoopClientBattleView.h"
+#include "CoopClientPlacement.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -187,6 +189,7 @@ public:
 		const TacticalWorldSnapshot& snapshot) noexcept override
 	{
 		lastFailureDetail_ = "none";
+		LeaveCoopClientPlacement(); // it may still have this map loaded for its picture
 		// Stock's loading picture and bar, while this takes the client's time.
 		const TacticalSectorSnapshot& sector = snapshot.sector();
 		BeginCoopClientSectorLoad(sector.x, sector.y, sector.z);
@@ -357,6 +360,7 @@ public:
 		cameraInitialized_ = false;
 		cameraPolicy_.reset();
 		focusedActor_ = {};
+		EndCoopClientLanding();
 		// The effects on the drawn world are guests of it: out before it goes.
 		ClearCoopClientBattleEvents();
 		walk_.clear();
@@ -619,6 +623,9 @@ public:
 		}
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
+		if (interfaceReady_ && actors_.active() && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && !view.resynchronizing &&
+			DressCoopClientLanding(actors_, *view.snapshot, view.state.worldGeneration)) SetRenderFlags(RENDER_FLAG_FULL);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
 		// The player's own choice of how smoke, blood and items look.
 		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
@@ -791,6 +798,7 @@ public:
 		// Stock's overhead map covers the view: nothing that belongs to a tile
 		// or to a person's body is drawn over it.
 		const bool overheadMap = CoopClientOverheadMapOpen();
+		if (!overheadMap) DrawCoopClientLanding();
 		if (!overheadMap && !renderLoot())
 		{
 			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";

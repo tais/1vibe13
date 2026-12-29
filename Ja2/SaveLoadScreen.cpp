@@ -6,6 +6,7 @@
 	#include	"Render Dirty.h"
 	#include	"Text Input.h"
 	#include	"SaveLoadGame.h"
+	#include	"SaveLoadScreenHost.h"
 	#include "DedicatedCampaignSaveBridge.h"
 	#include	"stdio.h"
 	#include	"WordWrap.h"
@@ -154,6 +155,7 @@ BOOLEAN		gfFailedToSaveGameWhenInsideAMessageBox = FALSE;
 // gfSaveGame=TRUE		For saving a game
 // gfSaveGame=FALSE		For loading a game
 BOOLEAN		gfSaveGame=TRUE;
+const SaveLoadScreenHost *gSaveLoadScreenHost = NULL;
 
 BOOLEAN		gfSaveLoadScreenButtonsCreated = FALSE;
 
@@ -1261,6 +1263,11 @@ void SaveLoadGameNumber( INT32 bSaveGameID )
 			SaveGameToSlotNum();
 		}
 	}
+	else if( gSaveLoadScreenHost )
+	{
+		gSaveLoadScreenHost->load( VAL_SLOT_START + bSaveGameID );
+		SetSaveLoadExitScreen( guiPreviousOptionScreen );
+	}
 	else
 	{
 		//Check to see if the save game headers are the same
@@ -1325,6 +1332,12 @@ BOOLEAN InitSaveGameArray()
 	{
 	
 		cnt2 = VAL_SLOT_START + cnt;
+		if( gSaveLoadScreenHost )
+		{
+			gbSaveGameArray[ cnt2 ] = gSaveLoadScreenHost->header( cnt2, &SaveGameHeader );
+			gSaveLoadScreenHost->savedAt( cnt2, &gstSaveGameCreationTimeArray[ cnt2 ] );
+			continue;
+		}
 		CreateSavedGameFileNameFromNumber( cnt2, zSaveGameName, sizeof( zSaveGameName ) );
 
 		if( FileExists( zSaveGameName ) )
@@ -1566,6 +1579,7 @@ BOOLEAN DisplaySaveGameEntry( INT32 bEntryID )
 
 			//copy over the initial game options
 			memcpy( &SaveGameHeader.sInitialGameOptions, &gGameOptions, sizeof( GAME_OPTIONS ) );
+			if( gSaveLoadScreenHost ) gSaveLoadScreenHost->current( &SaveGameHeader );
 		}
 		else
 		{
@@ -1768,6 +1782,13 @@ BOOLEAN LoadSavedGameHeader( INT32 bEntry, SAVED_GAME_HEADER *pSaveGameHeader )
 		//memset( &pSaveGameHeader, 0, sizeof( SAVED_GAME_HEADER ) );
 		memset( pSaveGameHeader, 0, sizeof( SAVED_GAME_HEADER ) );
 		return( FALSE );
+	}
+
+	if( gSaveLoadScreenHost )
+	{
+		memset( pSaveGameHeader, 0, sizeof( SAVED_GAME_HEADER ) );
+		(void)gSaveLoadScreenHost->header( VAL_SLOT_START + bEntry, pSaveGameHeader );
+		return( TRUE );
 	}
 
 	//Get the name of the file
@@ -2905,6 +2926,13 @@ void SaveGameToSlotNum()
 	RenderButtons();
 
 	newSlot = VAL_SLOT_START + gbSelectedSaveLocation;
+
+	if( gSaveLoadScreenHost )
+	{
+		gSaveLoadScreenHost->save( newSlot, gzGameDescTextField );
+		SetSaveLoadExitScreen( guiPreviousOptionScreen );
+		return;
+	}
 	
 	if( !SaveGame( newSlot, gzGameDescTextField ) )
 	{

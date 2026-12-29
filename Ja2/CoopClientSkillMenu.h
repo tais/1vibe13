@@ -371,7 +371,29 @@ constexpr Ring RingAt(std::int32_t fromMerc, std::int32_t fromTarget, std::int32
 		fromTarget == 1 ? Ring::First : Ring::None;
 }
 
-// Stock's keys for its displays of traps (DisplayCover.cpp).
+// What stock's tactical keys do here (Turn Based Input.cpp). The letter tells whether Shift
+// is down, and like stock a key looks only at the modifiers it has a meaning for.
+enum class KeyAct : std::uint8_t
+{
+	None, Menu, PlanBox, PlanBuild, PlanTearDown, CoverBox, EnemyView, MercView, EnemyTraps, TrapNetwork, Ahead
+};
+constexpr KeyAct KeyMeans(std::uint32_t key, bool ctrl, bool alt) noexcept
+{
+	switch (key)
+	{
+		case L'$': return ctrl ? KeyAct::None : KeyAct::Menu;
+		// Alt+A alone is first aid for all.
+		case L'a': return ctrl ? alt ? KeyAct::PlanBox : KeyAct::PlanBuild : alt ? KeyAct::None : KeyAct::Menu;
+		case L'b': return ctrl && !alt ? KeyAct::PlanTearDown : KeyAct::None;
+		case L'c': return ctrl && !alt ? KeyAct::CoverBox : KeyAct::None;
+		case L'C': return alt ? KeyAct::EnemyTraps : KeyAct::EnemyView;
+		case L'V': return alt ? KeyAct::TrapNetwork : KeyAct::MercView;
+		case L'\\': return KeyAct::Ahead;
+		default: return KeyAct::None;
+	}
+}
+
+// Stock's order of the displays that one key goes through (ToggleTrapNetworkView).
 constexpr CoopSession::CoopDisplay NextTrapDisplay(CoopSession::CoopDisplay shown) noexcept
 {
 	using CoopSession::CoopDisplay;
@@ -390,21 +412,34 @@ constexpr CoopSession::CoopDisplay NextTrapDisplay(CoopSession::CoopDisplay show
 
 // The sixteen buttons of stock's cover menu, from 0 (TacticalCoverMessageBoxCallBack).
 inline constexpr std::size_t CoverButtons = 16;
-inline constexpr int CoverButtonRoles = 4, CoverButtonShots = 7;
+inline constexpr int CoverButtonRoles = 4;
 constexpr CoopSession::CoopDisplay CoverButtonDisplay(int button) noexcept
 {
 	using CoopSession::CoopDisplay;
 	constexpr CoopDisplay Displays[CoverButtons] = {CoopDisplay::Off, CoopDisplay::EnemyView, CoopDisplay::MercView, CoopDisplay::Count,
-		CoopDisplay::Count, CoopDisplay::Plan, CoopDisplay::Tracker, CoopDisplay::Count, CoopDisplay::Network, CoopDisplay::Colouring,
+		CoopDisplay::Count, CoopDisplay::Plan, CoopDisplay::Tracker, CoopDisplay::Shots, CoopDisplay::Network, CoopDisplay::Colouring,
 		CoopDisplay::Detector, CoopDisplay::Count, CoopDisplay::NetA, CoopDisplay::NetB, CoopDisplay::NetC, CoopDisplay::NetD};
 	return button >= 0 && button < static_cast<int>(CoverButtons) ? Displays[button] : CoopDisplay::Count;
 }
-// What a click on it shows: the plan and the tracker go off with their own button again.
+// What a click on it shows: the plan, the tracker and the chance to hit go off with their
+// own button again.
 constexpr CoopSession::CoopDisplay CoverButtonPressed(int button, CoopSession::CoopDisplay shown) noexcept
 {
 	using CoopSession::CoopDisplay;
 	const CoopDisplay display = CoverButtonDisplay(button);
-	return (display == CoopDisplay::Plan || display == CoopDisplay::Tracker) && shown == display ? CoopDisplay::Off : display;
+	return (display == CoopDisplay::Plan || display == CoopDisplay::Tracker || display == CoopDisplay::Shots) && shown == display
+		? CoopDisplay::Off : display;
+}
+
+// What stock's chance display also colours while a throw or a bomb's place is chosen
+// (CalculateWeapondata): where the blast reaches, and beyond it where its splinters do.
+enum class BlastReach : std::uint8_t { None, Explosion, Splinters };
+constexpr BlastReach BlastReaches(std::int32_t away, std::uint32_t explosion, std::uint32_t splinters) noexcept
+{
+	if (away < 0) return BlastReach::None;
+	const std::uint32_t distance = static_cast<std::uint32_t>(away);
+	return explosion > 0 && distance <= explosion ? BlastReach::Explosion :
+		splinters > 0 && distance <= splinters ? BlastReach::Splinters : BlastReach::None;
 }
 }
 

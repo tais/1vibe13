@@ -29,6 +29,8 @@ struct CoopClientSceneInput
 void AdvanceCoopClientScene(const CoopClientSceneInput& input) noexcept;
 // The map was drawn in this frame.
 void CoopClientMapShown() noexcept;
+// One of stock's own pages, such as the options, has the screen in the map's place.
+void CoopClientSceneCovered() noexcept;
 // Stock's title picture, the zoom into the map, the picture that goes away or the
 // sector's loading picture. False when the screen draws itself.
 bool DrawCoopClientScene() noexcept;

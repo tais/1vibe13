@@ -44,7 +44,7 @@ struct DedicatedCoopTravelPlan
 };
 
 // Main-thread, read-only preflight of a surface, on-foot group in an established
-// worldless campaign, idle or on its way to the next sector. Checks actual members, not GUI selections.
+// campaign, idle or on its way to the next sector, also while a sector is loaded. Checks actual members, not GUI selections.
 // Native terrain/weight/trait/quest/fatigue rules remain authoritative. Does not
 // grant peer authority, reserve a route, create events or initiate movement.
 // Every failure leaves output unchanged; callers must revalidate before commit.
@@ -84,11 +84,13 @@ struct DedicatedCoopTravelStartResult
 // stops there) or the one it came from (it turns round there).
 // All resources/events are prepared before mutation. A rejection starts no
 // movement and preserves existing events/identities, actor paths and clocks.
+// A squad that stands in the loaded sector is rejected.
 // Success schedules the normal native arrival callback, without advancing time.
 DedicatedCoopTravelStartResult StartDedicatedCoopTravel(StrategicGroupId group,
 	std::uint8_t destinationX, std::uint8_t destinationY) noexcept;
 // The same for a whole route (PlanDedicatedCoopRoute). A squad that turns back in the
-// minute it left stands in its sector again at once, as in stock.
+// minute it left stands in its sector again at once, as in stock. `outOfSector`: they may
+// stand in the loaded sector, and stock takes them out of it (DedicatedCoopMapOrders.h).
 DedicatedCoopTravelStartResult StartDedicatedCoopRoute(StrategicGroupId group,
-	const DedicatedCoopTravelSector* steps, std::size_t count) noexcept;
+	const DedicatedCoopTravelSector* steps, std::size_t count, bool outOfSector = false) noexcept;
 #endif

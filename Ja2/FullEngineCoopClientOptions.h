@@ -10,6 +10,14 @@ struct FullEngineCoopClientOptions
 	std::string serverHost;
 	std::uint16_t serverPort = 60005;
 	std::string stateDirectory;
+	// What the others see (UTF-8); empty: the server makes a name up.
+	std::string playerName;
+	// The lobby in the main menu started this client: it ends there again.
+	bool fromMenu = false;
+	// The server it joins was started by this player's lobby (--coop-hosting).
+	bool hosting = false;
+	// Not a client yet: the game opens its lobby at once (--coop-menu).
+	bool lobby = false;
 };
 
 enum class FullEngineCoopClientOptionError : std::uint8_t
@@ -20,6 +28,7 @@ enum class FullEngineCoopClientOptionError : std::uint8_t
 	InvalidServerHost,
 	InvalidServerPort,
 	InvalidStateDirectory,
+	InvalidPlayerName,
 	UnknownCoopOption,
 	CoopOptionWithoutClient,
 	DedicatedConflict,

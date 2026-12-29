@@ -123,10 +123,19 @@ void CollectOverlayTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::
 // from uiFirst on, for as long as fGoOn says. Returns the first one that is not done.
 void CollectCoverTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles );
 size_t CalculateCoverOfTiles( TacticalActor* pSoldier, COVER_DRAW_MODE ubMode, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() );
+// The tiles and roofs the weapon in the merc's hand reaches in the direction they look, no
+// farther than sRange, and the chance to hit there with this much aiming (DRAW_MODE_WEAPONDATA).
+void CollectShotTiles( TacticalActor* pSoldier, INT16 sRange, std::vector<OVERLAY_TILE>& tiles );
+// The tile whose chance is shown at a tile: another one where somebody unseen stands, as
+// the chance would differ there and give them away.
+INT32 ShotTileToAsk( TacticalActor* pSoldier, INT32 sGridNo, BOOLEAN fRoof );
+size_t CalculateShotsAtTiles( TacticalActor* pSoldier, INT16 sAimTime, std::vector<OVERLAY_TILE>& tiles, size_t uiFirst, BOOLEAN ( *fGoOn )() );
 
 // One coloured tile on this machine's own map, and off again.
 void PutOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
 void TakeOverlayTile( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
+// Whether it is still there: a map that was loaded again has none of them.
+BOOLEAN OverlayTileLies( INT32 sGridNo, UINT8 ubColour, BOOLEAN fRoof );
 // Whether the player looks at the roof of this tile rather than at its floor.
 BOOLEAN IsTheRoofVisible( const INT32& sGridNo );
 

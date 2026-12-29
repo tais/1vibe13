@@ -29,6 +29,8 @@ void SetTacticalPopUpMilitiaControlBoxXY( TacticalActor *pSoldier );
 BOOLEAN CreateDestroyMilitiaControlPopUpBoxes( void );
 
 BOOLEAN CheckIfRadioIsEquipped( void );
+// The same for any merc, not just the selected one.
+BOOLEAN RadioIsEquipped( TacticalActor *pSoldier );
 
 BOOLEAN CaptureMilitiaControlTarget( TacticalEntityId actor );
 TacticalActor *ResolveMilitiaControlTarget( void );

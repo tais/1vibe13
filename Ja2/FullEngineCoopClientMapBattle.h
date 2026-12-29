@@ -83,21 +83,21 @@ inline bool Shown(const CoopSession::CoopCampaignStatus* status) noexcept
 
 // The buttons that work: stock's own choices for the battle
 // (PrepareNativePreBattleActions), for a player who may act, with no request
-// in flight and this battle the only decision waiting. Co-op has no
-// autoresolve for a battle with mercs, so that button stays disabled.
+// in flight and this battle the only decision waiting.
 inline std::array<bool, Buttons> Enabled(const CoopSession::CoopCampaignStatus* status, bool usable, bool pending) noexcept
 {
 	if (!Shown(status) || !usable || pending || status->arrival.pendingCount != 1) return {};
-	return {false, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};
+	return {status->arrival.nativeAutoResolve, status->arrival.nativeEnterSector, status->arrival.nativeRetreat};
 }
 
 // What a working button sends: Go to Sector enters the battle (with stock's
-// deployment when the battle has one), Retreat retreats.
+// deployment when the battle has one), Retreat retreats. Autoresolve is no
+// campaign action but an order over the shared book (CoopClientAutoResolve.h).
 inline std::optional<CoopSession::CoopCampaignActionRequest> Press(Button button,
 	const CoopSession::CoopCampaignStatus* status, bool usable, bool pending) noexcept
 {
 	const auto index = static_cast<std::size_t>(button);
-	if (index >= Buttons || !Enabled(status, usable, pending)[index]) return {};
+	if (button == Button::AutoResolve || index >= Buttons || !Enabled(status, usable, pending)[index]) return {};
 	using Action = CoopSession::CoopCampaignAction;
 	CoopSession::CoopCampaignActionRequest request;
 	request.decision = status->arrival.decision;

@@ -40,6 +40,7 @@ inline constexpr std::uint32_t MaximumCoopSpokenMilliseconds = 60000;
 
 inline constexpr std::uint16_t CoopEndLineOrder = CoopBookOrderKind(CoopBookChapter::Speech, 0);
 inline constexpr std::uint16_t CoopMuteMercOrder = CoopBookOrderKind(CoopBookChapter::Speech, 1);
+inline constexpr std::uint16_t CoopTalkToTeammateOrder = CoopBookOrderKind(CoopBookChapter::Speech, 2);
 
 constexpr std::uint8_t CoopSpeechPageOf(std::uint32_t number) noexcept
 {
@@ -50,7 +51,7 @@ enum class CoopLineKind : std::uint8_t
 {
 	Merc = 0,    // somebody with a face, in stock's box in the corner
 	Panel = 1,   // the person of the open talk panel
-	Outside = 2, // somebody who is not here: Skyrider, a mine's foreman, Waldo
+	Outside = 2, // Skyrider, a mine's foreman, Waldo: with a place of its own on the map
 	Box = 3,     // words in a box over somebody without a face of their own
 	Last = Box
 };
@@ -84,6 +85,34 @@ struct CoopSpokenFace
 			expressionEvery == other.expressionEvery && smallSpots == other.smallSpots && bigSpots == other.bigSpots;
 	}
 };
+
+inline bool ValidCoopSpokenFace(const CoopSpokenFace& face) noexcept
+{
+	return face.family <= 2 && face.camouflage <= 4 && (!face.variant || (face.variant >= 'a' && face.variant <= 'z'));
+}
+
+inline void WriteCoopSpokenFace(const CoopSpokenFace& face, CoopBookWriter& page)
+{
+	const auto spots = [&](const CoopFaceSpots& at) {
+		page.u16(at.eyesX); page.u16(at.eyesY); page.u16(at.mouthX); page.u16(at.mouthY);
+	};
+	page.u8(face.family); page.u8(face.index); page.u8(face.camouflage); page.u8(face.variant);
+	page.u16(face.blinkEvery); page.u16(face.expressionEvery);
+	spots(face.smallSpots); spots(face.bigSpots);
+}
+
+inline CoopSpokenFace ReadCoopSpokenFace(CoopBookReader& read)
+{
+	CoopSpokenFace face;
+	const auto spots = [&](CoopFaceSpots& at) {
+		at.eyesX = read.u16(); at.eyesY = read.u16(); at.mouthX = read.u16(); at.mouthY = read.u16();
+	};
+	face.family = read.u8(); face.index = read.u8();
+	face.camouflage = read.u8(); face.variant = read.u8();
+	face.blinkEvery = read.u16(); face.expressionEvery = read.u16();
+	spots(face.smallSpots); spots(face.bigSpots);
+	return face;
+}
 
 struct CoopSpokenLine
 {
@@ -134,8 +163,7 @@ inline bool ValidCoopSpokenLine(const CoopSpokenLine& line) noexcept
 {
 	if (!line.number || line.kind > CoopLineKind::Last || line.text.empty() ||
 		!line.milliseconds || line.milliseconds > MaximumCoopSpokenMilliseconds ||
-		line.voices.size() > MaximumCoopSpokenVoices || line.face.family > 2 || line.face.camouflage > 4 ||
-		(line.face.variant && (line.face.variant < 'a' || line.face.variant > 'z')) ||
+		line.voices.size() > MaximumCoopSpokenVoices || !ValidCoopSpokenFace(line.face) ||
 		line.life > 100 || line.lifeMax > 100 || line.bleeding > 100 || line.breath > 100 || line.breathMax > 100 ||
 		line.morale > 100 || (line.kind == CoopLineKind::Box && line.grid < 0)) return false;
 	return std::all_of(line.voices.begin(), line.voices.end(),
@@ -144,9 +172,6 @@ inline bool ValidCoopSpokenLine(const CoopSpokenLine& line) noexcept
 
 inline void WriteCoopSpokenLine(const CoopSpokenLine& line, CoopBookWriter& page)
 {
-	const auto spots = [&](const CoopFaceSpots& at) {
-		page.u16(at.eyesX); page.u16(at.eyesY); page.u16(at.mouthX); page.u16(at.mouthY);
-	};
 	page.u32(line.number);
 	page.u8(static_cast<std::uint8_t>(line.kind));
 	page.u8(line.profile);
@@ -161,9 +186,7 @@ inline void WriteCoopSpokenLine(const CoopSpokenLine& line, CoopBookWriter& page
 		page.u8(static_cast<std::uint8_t>(path.size()));
 		page.raw(reinterpret_cast<const std::uint8_t*>(path.data()), path.size());
 	}
-	page.u8(line.face.family); page.u8(line.face.index); page.u8(line.face.camouflage); page.u8(line.face.variant);
-	page.u16(line.face.blinkEvery); page.u16(line.face.expressionEvery);
-	spots(line.face.smallSpots); spots(line.face.bigSpots);
+	WriteCoopSpokenFace(line.face, page);
 	page.flag(line.here);
 	page.u8(line.life); page.u8(line.lifeMax); page.u8(line.bleeding);
 	page.u8(line.breath); page.u8(line.breathMax); page.u8(line.morale);
@@ -176,9 +199,6 @@ inline bool ReadCoopSpokenLine(const std::vector<std::uint8_t>& bytes, CoopSpoke
 {
 	CoopBookReader read(bytes);
 	CoopSpokenLine line;
-	const auto spots = [&](CoopFaceSpots& at) {
-		at.eyesX = read.u16(); at.eyesY = read.u16(); at.mouthX = read.u16(); at.mouthY = read.u16();
-	};
 	line.number = read.u32();
 	line.kind = static_cast<CoopLineKind>(read.u8());
 	line.profile = read.u8();
@@ -196,10 +216,7 @@ inline bool ReadCoopSpokenLine(const std::vector<std::uint8_t>& bytes, CoopSpoke
 		if (length > path.size() || !read.raw(path.data(), length)) return false;
 		line.voices.emplace_back(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(length));
 	}
-	line.face.family = read.u8(); line.face.index = read.u8();
-	line.face.camouflage = read.u8(); line.face.variant = read.u8();
-	line.face.blinkEvery = read.u16(); line.face.expressionEvery = read.u16();
-	spots(line.face.smallSpots); spots(line.face.bigSpots);
+	line.face = ReadCoopSpokenFace(read);
 	line.here = read.flag();
 	line.life = read.u8(); line.lifeMax = read.u8(); line.bleeding = read.u8();
 	line.breath = read.u8(); line.breathMax = read.u8(); line.morale = read.u8();
@@ -274,7 +291,8 @@ inline bool ReadCoopMutedMercs(const std::vector<std::uint8_t>& bytes, std::vect
 	return true;
 }
 
-// Order 0: this player ended the line. Order 1: this merc keeps quiet, or no longer.
+// Order 0: this player ended the line. Order 1: this merc keeps quiet, or no longer. Order 2:
+// this merc talks to one of the team, who says what they think.
 inline void WriteCoopEndLine(std::uint32_t number, CoopBookWriter& order) { order.u32(number); }
 inline bool ReadCoopEndLine(const std::vector<std::uint8_t>& bytes, std::uint32_t& number)
 {
@@ -291,6 +309,19 @@ inline bool ReadCoopMuteMerc(const std::vector<std::uint8_t>& bytes, TacticalEnt
 	CoopBookReader read(bytes);
 	merc.slot = read.u16(); merc.incarnation = read.u32(); mute = read.flag();
 	return read.done() && merc.valid();
+}
+
+inline void WriteCoopTalkToTeammate(const TacticalEntityId& merc, const TacticalEntityId& teammate, CoopBookWriter& order)
+{
+	order.u16(merc.slot); order.u32(merc.incarnation);
+	order.u16(teammate.slot); order.u32(teammate.incarnation);
+}
+inline bool ReadCoopTalkToTeammate(const std::vector<std::uint8_t>& bytes, TacticalEntityId& merc, TacticalEntityId& teammate)
+{
+	CoopBookReader read(bytes);
+	merc.slot = read.u16(); merc.incarnation = read.u32();
+	teammate.slot = read.u16(); teammate.incarnation = read.u32();
+	return read.done() && merc.valid() && teammate.valid();
 }
 
 // Server: the lines said, their numbers, and who has heard enough of the last one.
@@ -382,6 +413,8 @@ public:
 			*this = {};
 			return;
 		}
+		// Numbers only rise: a server with a lower one began again, and so does this player.
+		if (value->newest < head_.newest) *this = {};
 		if (!heard_)
 		{
 			heard_ = true;

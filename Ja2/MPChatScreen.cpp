@@ -508,6 +508,11 @@ INT32 DoChatBox( bool bIncludeChatLog, const STR16 zString, UINT32 uiExitScreen,
 }
 
 
+INT32 DoChatBoxWithLog( UINT32 uiExitScreen, MSGBOX_CALLBACK ReturnCallback )
+{
+	return DoChatBox( true, gzMPChatboxText[ 1 ], uiExitScreen, ReturnCallback, NULL );
+}
+
 UINT32	ExitChatBox( INT8 ubExitCode )
 {
 	UINT32 uiDestPitchBYTES, uiSrcPitchBYTES;
@@ -1354,22 +1359,8 @@ void DisplayChatLogScrollBarSlider( )
 
 void ChatLogMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 {
-	// this function sets up the string into several single line structures
-
-	//ScrollStringStPtr pStringSt;
-	UINT32 uiFont = CHAT_MESSAGE_FONT;
-	//STR16pString;
 	va_list argptr;
 	CHAR16	DestString[512];
-	WRAPPED_STRING *pStringWrapper=NULL;
-	WRAPPED_STRING *pStringWrapperHead=NULL;
-	BOOLEAN fNewString = FALSE;
-	UINT16	usLineWidthIfWordIsWiderThenWidth;
-
-
-	/*pStringSt=pStringS;
-	while(GetNextString(pStringSt))
-		 pStringSt=GetNextString(pStringSt);*/
 
 	va_start(argptr, pStringA);			// Set up variable argument pointer
 	const int formatted = sgp_vswprintf(
@@ -1380,7 +1371,18 @@ void ChatLogMessage( UINT16 usColor, UINT8 ubPriority, STR16 pStringA, ... )
 
 	// send message to tactical screen and map screen
 	ScreenMsg( usColor, ubPriority, L"%ls", DestString );
-	
+	AddToChatLog( usColor, ubPriority, DestString );
+}
+
+void AddToChatLog( UINT16 usColor, UINT8 ubPriority, const CHAR16 *DestString )
+{
+	// this function sets up the string into several single line structures
+	UINT32 uiFont = CHAT_MESSAGE_FONT;
+	WRAPPED_STRING *pStringWrapper=NULL;
+	WRAPPED_STRING *pStringWrapperHead=NULL;
+	BOOLEAN fNewString = FALSE;
+	UINT16	usLineWidthIfWordIsWiderThenWidth;
+
 	pStringWrapperHead=LineWrap(uiFont, CHAT_LINE_WIDTH, &usLineWidthIfWordIsWiderThenWidth, L"%ls", DestString);
 	pStringWrapper=pStringWrapperHead;
 	if(!pStringWrapper)

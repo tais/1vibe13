@@ -26,6 +26,8 @@
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
+	#include "CoopClientPages.h"
+	#include "CoopClientScenes.h"
 #include "DedicatedCoopPlayerPause.h"
 	#include "CoopClientAtmosphere.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
@@ -714,6 +716,13 @@ static FramePlan PrepareFullEngineCoopClientFrame()
 	// running legacy screen teardown or any generic frame hook which can mutate
 	// that cold campaign (world-item resizing is one such hook).
 	RequestScreenTransition(NO_PENDING_SCREEN);
+	// A Meanwhile, the ending or the brothel's smile has the screen to itself; the
+	// tactical view was shut down for it and is built again afterwards.
+	if (CoopClientSceneFrame())
+	{
+		if (GetCurrentScreen() != INIT_SCREEN) (void)RecordScreenTransition(INIT_SCREEN);
+		return FramePlan{};
+	}
 	const bool presentationReady =
 		SynchronizeFullEngineCoopClientPresentation();
 
@@ -724,6 +733,8 @@ static FramePlan PrepareFullEngineCoopClientFrame()
 	if (presentationReady && GetCurrentScreen() == GAME_SCREEN)
 	{
 		HandleFullEngineCoopClientInput();
+		// Stock's own page drew this frame; the battle behind it waits.
+		if (CoopClientPageOpen()) return FramePlan{};
 		RefreshFullEngineCoopClientPresentationFocus();
 		const UINT32 requested = HandleRegisteredScreen(GAME_SCREEN);
 		if (requested != GAME_SCREEN)
@@ -786,12 +797,9 @@ void GameLoop(void)
 				runtime.failureDiagnostic();
 			std::fprintf(stderr,
 				"[co-op client] runtime failed: %s; stage=%s; reason=%s; "
-				"detail=%s; endpoint=%s:%u\n",
+				"detail=%s\n",
 				FullEngineCoopClientRuntimeErrorName(runtime.error()),
-				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-				runtime.serverHost()[0] != '\0' ? runtime.serverHost() :
-					"<unavailable>",
-				static_cast<unsigned>(runtime.serverPort()));
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 			gfProgramIsRunning = FALSE;
 		}
 		return;
@@ -816,18 +824,16 @@ void GameLoop(void)
 	{
 		DedicatedCoopRuntime& runtime = GetDedicatedCoopRuntime();
 		runtime.pumpAfterCommittedFrame(GetGameContext());
+		runtime.serveSavedGames(GetGameContext());
 		if (runtime.failed())
 		{
 			const CoopRuntimeFailureDiagnostic& diagnostic =
 				runtime.failureDiagnostic();
 			std::fprintf(stderr,
 				"[dedicated] co-op runtime failed: %s; stage=%s; reason=%s; "
-				"detail=%s; endpoint=%s:%u\n",
+				"detail=%s\n",
 				DedicatedCoopRuntimeErrorName(runtime.error()),
-				diagnostic.stage(), diagnostic.reason(), diagnostic.detail(),
-				runtime.bindAddress()[0] != '\0' ? runtime.bindAddress() :
-					"<unavailable>",
-				static_cast<unsigned>(runtime.bindPort()));
+				diagnostic.stage(), diagnostic.reason(), diagnostic.detail());
 		}
 	}
 }

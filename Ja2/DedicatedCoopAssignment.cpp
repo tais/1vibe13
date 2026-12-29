@@ -76,11 +76,11 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 	using Kind = DedicatedCoopAssignmentKind;
 	try
 	{
-		// Stock assignment changes rebuild squads and movement groups. The map's
-		// orders never do that under a live world; the sector's own menu does, for
-		// a merc who stands in it.
-		if (IsJa2TacticalWorldLoaded() != inSector) return Code::WorldLoaded;
 		TacticalActor* const merc = identity.valid() ? ResolveJa2TacticalEntity(identity) : nullptr;
+		// Whoever stands in the loaded sector takes only orders that know it: they
+		// have to stop there first.
+		if (inSector ? !IsJa2TacticalWorldLoaded() : IsJa2TacticalWorldLoaded() && merc && merc->roster().inSector())
+			return Code::WorldLoaded;
 		if (!merc || !merc->roster().active() || merc->roster().team() != OUR_TEAM ||
 			merc->identity().profile() == NO_PROFILE || merc->vitals().health() <= 0 ||
 			// Stock lets an unconscious merc only become a patient; the doctors
@@ -133,7 +133,9 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 				SetSoldierAssignment(merc, PATIENT, 0, 0, 0);
 				return settle(merc->assignment().current() == PATIENT);
 			case Kind::Repair:
-				if (before == REPAIR) return Code::Unchanged;
+				// A merc who repairs a vehicle, the SAM site or the robot is sent back to the items.
+				if (before == REPAIR && !merc->assignment().fixingSamSiteState() && !merc->assignment().fixingRobotState() &&
+					merc->assignment().repairVehicleId() < 0) return Code::Unchanged;
 				if (!CanCharacterRepair(merc)) return Code::Refused;
 				// Items only, as the stock repair menu's plain entry does.
 				SetSoldierAssignment(merc, REPAIR, FALSE, FALSE, -1);
@@ -142,7 +144,9 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			{
 				if (parameter == 0 || parameter > NUM_TRAINABLE_STATS) return Code::InvalidParameter;
 				const INT8 stat = static_cast<INT8>(parameter - 1);
-				if (before == TRAIN_SELF && merc->assignment().trainingStat() == stat) return Code::Unchanged;
+				// Practising in a facility is something else: this ends it.
+				if (before == TRAIN_SELF && merc->assignment().trainingStat() == stat && merc->assignment().facilityType() == -1)
+					return Code::Unchanged;
 				if (!CanCharacterTrainStat(merc, stat, TRUE, FALSE)) return Code::Refused;
 				SetSoldierAssignment(merc, TRAIN_SELF, stat, 0, 0);
 				return settle(merc->assignment().current() == TRAIN_SELF && merc->assignment().trainingStat() == stat);

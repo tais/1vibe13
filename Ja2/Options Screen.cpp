@@ -64,6 +64,7 @@ BOOLEAN		gfEnteredFromMapScreen=FALSE;
 
 UINT32		guiOptionsScreen = OPTIONS_SCREEN;
 UINT32		guiPreviousOptionScreen = OPTIONS_SCREEN;
+const OptionsScreenHost *gOptionsScreenHost = NULL;
 
 BOOLEAN		gfExitOptionsDueToMessageBox=FALSE;
 BOOLEAN		gfExitOptionsAfterMessageBox = FALSE;
@@ -625,7 +626,7 @@ BOOLEAN EnterOptionsScreen()
 													OPT_SAVE_BTN_X, OPT_SAVE_BTN_Y, BUTTON_TOGGLE, MSYS_PRIORITY_HIGH,
 													DEFAULT_MOVE_CALLBACK, BtnOptGotoSaveGameCallback);
 	SpecifyDisabledButtonStyle( guiOptGotoSaveGameBtn, DISABLED_STYLE_HATCHED );
-	if( guiPreviousOptionScreen == MAINMENU_SCREEN || !CanGameBeSaved() || guiPreviousOptionScreen == GAME_INIT_OPTIONS_SCREEN )
+	if( guiPreviousOptionScreen == MAINMENU_SCREEN || !( gOptionsScreenHost ? gOptionsScreenHost->maySave() : CanGameBeSaved() ) || guiPreviousOptionScreen == GAME_INIT_OPTIONS_SCREEN )
 	{
 		DisableButton( guiOptGotoSaveGameBtn );
 	}
@@ -659,7 +660,7 @@ BOOLEAN EnterOptionsScreen()
 													TEXT_CJUSTIFIED,
 													OPT_SWAP_BTN_X, OPT_SWAP_BTN_Y, BUTTON_TOGGLE, MSYS_PRIORITY_HIGH,
 													DEFAULT_MOVE_CALLBACK, Btn113FeaturesCallback);
-	if (is_networked)
+	if (is_networked || gOptionsScreenHost)
 	{
 		DisableButton(gui113FeaturesButton);
 	}
@@ -993,6 +994,7 @@ void GetOptionsScreenUserInput()
 
 				// toggle between features and options screen
 				case TAB:
+					if( gOptionsScreenHost ) break;
 					SetOptionsExitScreen(FEATURES_SCREEN);
 					break;
 
@@ -1421,6 +1423,10 @@ void HandleOptionToggle( UINT8 Button_UserData_0, UINT8 Button_UserData_1, BOOLE
 
 	static UINT32	uiOptionToggleSound = NO_SAMPLE;
 
+	// Not this player's to change: the box shows what it showed before.
+	if( gOptionsScreenHost && !gOptionsScreenHost->mayToggle( Button_UserData_1, fState ) )
+		fState = gGameSettings.fOptions[ Button_UserData_1 ] != FALSE;
+
 	if( fState )
 	{
 		gGameSettings.fOptions[ Button_UserData_1 ] = TRUE;
@@ -1613,8 +1619,14 @@ BOOLEAN DoOptionsMessageBox( UINT8 ubStyle, const STR16 zString, UINT32 uiExitSc
 
 void ConfirmQuitToMainMenuMessageBoxCallBack( UINT8 bExitValue )
 {
+	if( bExitValue == MSG_BOX_RETURN_YES && gOptionsScreenHost )
+	{
+		gfExitOptionsAfterMessageBox = TRUE;
+		SetOptionsExitScreen( guiPreviousOptionScreen );
+		gOptionsScreenHost->quit();
+	}
 	// yes, Quit to main menu
-	if( bExitValue == MSG_BOX_RETURN_YES )
+	else if( bExitValue == MSG_BOX_RETURN_YES )
 	{
 		gfEnteredFromMapScreen = FALSE;
 		gfExitOptionsAfterMessageBox = TRUE;

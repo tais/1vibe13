@@ -239,6 +239,23 @@ DedicatedCampaignBootResult DedicatedCampaignBoot::checkpoint(
 	return {};
 }
 
+DedicatedCampaignBootResult DedicatedCampaignBoot::publishOlderSave(
+	const std::filesystem::path& save, std::uint64_t size,
+	const DedicatedCampaignCheckpointSha256& sha256,
+	std::uint64_t worldMinutes) noexcept
+{
+	if (!isOpen() || saveAdapter_ == nullptr)
+		return Failure(DedicatedCampaignBootError::InvalidState);
+	std::filesystem::path source;
+	try { source = save; }
+	catch (...) { return Failure(DedicatedCampaignBootError::ResourceFailure); }
+	if (source.empty()) return Failure(DedicatedCampaignBootError::InvalidOptions);
+	saveAdapter_->publishInstead(std::move(source), size, sha256);
+	const DedicatedCampaignBootResult published = checkpoint(worldMinutes, true);
+	if (saveAdapter_ != nullptr) saveAdapter_->publishInstead({}, 0, {});
+	return published;
+}
+
 void DedicatedCampaignBoot::close() noexcept
 {
 	if (state_ == DedicatedCampaignBootState::Closed) return;

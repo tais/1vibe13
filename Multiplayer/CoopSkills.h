@@ -51,6 +51,7 @@ inline constexpr std::size_t MaximumCoopSkillApproaches = 4;
 inline constexpr std::size_t MaximumCoopSkillName = 64;
 inline constexpr std::size_t MaximumCoopDisplayRows = 5000;
 inline constexpr std::uint8_t CoopDisplayColours = 5;        // SPECIALTILE_COVER_1 to _5
+inline constexpr std::uint8_t MaximumCoopDisplayAim = 8;     // the most any shot is aimed
 
 // Stock's skills, by its own numbers (SKILLS_* in TacticalActorSkills.h).
 enum class CoopSkill : std::uint8_t
@@ -320,24 +321,28 @@ inline bool ReadCoopSkillUse(const std::vector<std::uint8_t>& bytes, CoopSkillUs
 // The displays of stock's cover menu that the server can answer.
 enum class CoopDisplay : std::uint8_t
 {
-	Off = 0, EnemyView, MercView, Detector, Network, Colouring, NetA, NetB, NetC, NetD, Tracker, Plan,
+	Off = 0, EnemyView, MercView, Detector, Network, Colouring, NetA, NetB, NetC, NetD, Tracker, Plan, Shots,
 	Count
 };
 struct CoopDisplayOrder
 {
 	CoopDisplay display = CoopDisplay::Off;
-	TacticalEntityId merc; // whose eyes, nose or detector; none for Off
+	TacticalEntityId merc; // whose eyes, nose, detector or gun; none for Off
+	std::uint8_t aim = 0;  // Shots: how long the player lets them aim
 };
 inline void WriteCoopDisplayOrder(CoopBookWriter& to, const CoopDisplayOrder& order)
 {
 	to.u8(static_cast<std::uint8_t>(order.display));
 	WriteCoopSkillMerc(to, order.merc);
+	to.u8(order.aim);
 }
 inline bool ReadCoopDisplayFields(CoopBookReader& from, CoopDisplayOrder& order) noexcept
 {
 	order.display = static_cast<CoopDisplay>(from.u8());
 	order.merc = ReadCoopSkillMerc(from);
-	return from.ok() && order.display < CoopDisplay::Count && (order.display == CoopDisplay::Off || order.merc.valid());
+	order.aim = from.u8();
+	return from.ok() && order.display < CoopDisplay::Count && (order.display == CoopDisplay::Off || order.merc.valid()) &&
+		order.aim <= (order.display == CoopDisplay::Shots ? MaximumCoopDisplayAim : 0);
 }
 inline bool ReadCoopDisplayOrder(const std::vector<std::uint8_t>& bytes, CoopDisplayOrder& output)
 {
@@ -459,8 +464,8 @@ inline bool ReadCoopAheadOrder(const std::vector<std::uint8_t>& bytes, TacticalE
 	return true;
 }
 
-// Something from a merc's own pocket for the robot. Ammunition for its gun: the merc
-// walks up and loads it. Anything else goes into the slot of the robot it is made for.
+// Something from a merc's own pocket for the robot beside them: it goes into the slot of
+// the robot it is made for. Ammunition for its gun has an order of its own (ReloadRobot).
 struct CoopRobotOrder
 {
 	TacticalEntityId merc, robot;

@@ -76,6 +76,8 @@ void RenderCoopClientSquadOrders() noexcept;
 // Stock's "Game Paused" stands for both players; any key or click of either goes on.
 bool CoopClientGamePaused() noexcept;
 void HandleCoopClientPausedInput() noexcept;
+// Its box alone, over the map of a loaded sector.
+void RenderCoopClientPauseBox() noexcept;
 
 // The rubber band is drawn: the view stays where it is.
 bool CoopClientBandUp() noexcept;

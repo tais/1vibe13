@@ -110,6 +110,19 @@
 //Record the previous screen the user was in.
 extern UINT32		guiPreviousOptionScreen;
 
+// A game that is somebody else's (a co-op client's) shows this screen for its own
+// settings and answers here for what is not. Null in every other game.
+struct OptionsScreenHost
+{
+	// Whether the game can be saved now.
+	BOOLEAN (*maySave)( void );
+	// Whether this switch may go over to that; it stays as it is if not.
+	BOOLEAN (*mayToggle)( UINT8 ubOption, BOOLEAN fOn );
+	// The player said yes to stock's question whether to leave the game.
+	void (*quit)( void );
+};
+extern const OptionsScreenHost *gOptionsScreenHost;
+
 
 
 UINT32	OptionsScreenShutdown( void );

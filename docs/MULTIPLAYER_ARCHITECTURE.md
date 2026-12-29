@@ -801,7 +801,10 @@ choice; ordinary and leadership-enabled ambush deployment require an explicit
 `Spread` choice. The local GUI and headless path share participant selection,
 insertion-side fallback, incident flags, native edgepoint/sweet-spot RNG, facing
 and preview-piece placement/removal. Headless entry never opens the overhead
-deployment screen or silently chooses Spread. Manual deployment remains open.
+deployment screen or silently chooses Spread. Players place their mercs on the
+overhead map their own client draws (`Multiplayer/CoopPlacement.h`,
+`Ja2/DedicatedCoopPlacement.cpp`); the entry takes those tiles as wishes and
+spreads whoever has none.
 
 Entry preflight rejects unsupported vehicle/airdrop/POW/robot/EPC and assignment
 contexts, unsafe actor/waypoint ownership, conflicting UI/loading/pause state and
@@ -909,8 +912,8 @@ these controls nor their input helpers perform local campaign simulation.
 
 Installed two-client probes cover these controls; each slice's evidence is
 in [COOP_COMPLETION.md](COOP_COMPLETION.md). Crossing-group rescheduling,
-remaining preparation contexts, manual deployment, autoresolve and a complete
-strategic interface remain unfinished. Hiring/shared spending permission is
+remaining preparation contexts and a complete strategic interface remain
+unfinished. Hiring/shared spending permission is
 also shared by user policy, but the authoritative transactions and client
 controls are described below and still require installed acceptance. Travelling/wounded disk save/resume and
 active-battle persistence still require implementation or qualification as
@@ -2048,8 +2051,9 @@ authority/replica policy:
   Shared travel and supported arrival requests are implemented. Hiring,
   contracts, spending transactions and remaining actor-ownership workflows
   still need authoritative implementation and client controls;
-- dialogue, general laptop transactions, multi-leg travel, manual deployment
-  and autoresolve remain outside the supported campaign-action interface.
+- dialogue, general laptop transactions and multi-leg travel remain outside the
+  supported campaign-action interface; manual deployment and autoresolve have
+  their own chapters in the shared book.
 
 Only the server writes campaign saves. Initial load occurs at server startup.
 The startup campaign sync sends the selected cold checkpoint as a separate

@@ -768,6 +768,61 @@ bool FullEngineCoopClientPresentationMapPlan::entryPointOn(std::uint8_t side) co
 	return grid != -1;
 }
 
+std::int32_t FullEngineCoopClientPresentationMapPlan::entryTile(std::uint8_t entry) const noexcept
+{
+	const Span& information = section(Section::MapInformation);
+	const bool old = information.size == LegacyMapInformationBytes;
+	if (entry > 4 || !information.present || !information.validFor(bytes_.size()) ||
+		(!old && information.size != CurrentMapInformationBytes)) return -1;
+	if (old)
+	{
+		std::int16_t narrow = -1;
+		std::memcpy(&narrow, bytes_.data() + information.offset + (entry < 4 ? entry * 2u : 12u), 2);
+		return narrow;
+	}
+	std::int32_t grid = -1;
+	std::memcpy(&grid, bytes_.data() + information.offset + entry * 4u, 4);
+	return grid;
+}
+
+bool FullEngineCoopClientPresentationMapPlan::edgeTiles(std::uint8_t side, std::vector<std::int32_t>& tiles) const
+{
+	tiles.clear();
+	const Span& edges = section(Section::Edgepoints);
+	// LoadMapEdgepoints throws an older map's away and makes new ones.
+	if (side > 3 || embeddedMapVersion_ < 22 || !edges.present || !edges.validFor(bytes_.size())) return false;
+	// Eight lists, each a count, an index and tiles of two or of four bytes: only
+	// one of the two fits the size.
+	for (const std::size_t tileBytes : {std::size_t{4}, std::size_t{2}})
+	{
+		std::size_t at = 0, wanted = 0, count = 0;
+		bool fits = true;
+		for (std::size_t list = 0; list < 8 && fits; ++list)
+		{
+			std::uint16_t size = 0;
+			fits = edges.size - at >= 4;
+			if (!fits) break;
+			std::memcpy(&size, bytes_.data() + edges.offset + at, 2);
+			at += 4;
+			if (list == side) { wanted = at; count = size; }
+			fits = edges.size - at >= size * tileBytes;
+			if (fits) at += size * tileBytes;
+		}
+		if (!fits || at != edges.size) continue;
+		for (std::size_t index = 0; index < count; ++index)
+		{
+			const std::uint8_t* const from = bytes_.data() + edges.offset + wanted + index * tileBytes;
+			std::int32_t tile = -1;
+			std::int16_t narrow = -1;
+			if (tileBytes == 4) std::memcpy(&tile, from, 4);
+			else { std::memcpy(&narrow, from, 2); tile = narrow; }
+			if (tile >= 0 && static_cast<std::uint32_t>(tile) < worldCellCount_) tiles.push_back(tile);
+		}
+		return true;
+	}
+	return false;
+}
+
 bool FullEngineCoopClientPresentationMapPlan::exitGridAt(std::int32_t grid) const noexcept
 {
 	const FullEngineCoopClientPresentationMapByteSpan& span =
