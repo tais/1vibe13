@@ -1,8 +1,7 @@
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopMineFlags.h"
-
 #include "DedicatedCoopSectorPicture.h"
-
 #include "DedicatedCoopCampaignKnowledge.h"
 #include "DedicatedCoopLandingZone.h"
 #include "DedicatedCoopOptions.h"
@@ -15,17 +14,11 @@
 #include "DedicatedCoopBattleEvents.h"
 #include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopSquadOrders.h"
-
 #include "DedicatedCoopCampaignStart.h"
-
 #include <Multiplayer/CoopCampaignStart.h>
-
 #include "DedicatedCoopAtmosphere.h"
-
 #include "DedicatedCoopAssignments.h"
-
 #include <Multiplayer/CoopAssignments.h>
-
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
 
@@ -64,6 +57,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopBookChapter::AutoResolve, 0, WriteDedicatedCoopAutoResolve},
 		{CoopBookChapter::Placement, 0, WriteDedicatedCoopPlacement},
 		{CoopSession::CoopBookChapter::Scenes, 250, &WriteDedicatedCoopScenes},
+		{CoopSession::CoopBookChapter::Vehicles, 500, WriteDedicatedCoopVehicles},
 		{CoopSession::CoopBookChapter::CampaignStart, 0, WriteDedicatedCoopCampaignStart},
 		{CoopSession::CoopBookChapter::CampaignStart, 5000, WriteDedicatedCoopCampaignSettings},
 		{CoopSession::CoopBookChapter::SquadOrders, 0, &WriteDedicatedCoopSquadOrders},
@@ -126,6 +120,8 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopScenePlayOrder, &PlayDedicatedCoopScene},
 		{CoopSession::CoopSceneSeenOrder, &SeenDedicatedCoopScene},
 		{CoopSession::CoopSceneAnswerOrder, &AnswerDedicatedCoopScene},
+		{CoopSession::CoopHelicopterFlyOrder, RunDedicatedCoopHelicopterFlight},
+		{CoopSession::CoopVehicleAnswerOrder, RunDedicatedCoopVehicleAnswer},
 		{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder},
 		{CoopSession::CoopSaveOrder, &RunDedicatedCoopSave},
 		{CoopSession::CoopLoadOrder, &RunDedicatedCoopLoad},

@@ -62,6 +62,7 @@
 #include "DedicatedCoopCampaignMap.h"
 #include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopTravelPreview.h"
+#include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopPostCombatCheckpointPolicy.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "DedicatedCoopInventoryPublication.h"
@@ -594,7 +595,7 @@ DedicatedCheckpointEligibilitySnapshot CollectCheckpointEligibility(
 		: DedicatedCheckpointDrainState::Pending;
 	snapshot.dialogueQueue =
 		DialogueQueueIsEmpty() && !gfWaitingForTriggerTimer && !arrivalHolds && !DedicatedCoopSurrenderPending() && !DedicatedCoopBattleNoticePending() && !DedicatedCoopMeanwhilePending() && !DedicatedCoopAttackPending() &&
-		!DedicatedCoopNpcQuestionPending()
+		!DedicatedCoopNpcQuestionPending() && !DedicatedCoopVehicleQuestion().number
 		? DedicatedCheckpointDrainState::Drained
 		: DedicatedCheckpointDrainState::Pending;
 
@@ -2128,6 +2129,7 @@ struct DedicatedCoopRuntime::Impl
 		const auto* notice = battleNotice.pending();
 		const auto* scene = meanwhile.pending();
 		declineNpcQuestion("the server stops");
+		DeclineDedicatedCoopVehicleQuestion("the server stops");
 		if (notice && !battleNotice.acknowledged() &&
 			AcknowledgeDedicatedCoopBattleNotice(notice->id) == DedicatedCoopBattleNoticeResult::Applied)
 		{
@@ -2517,13 +2519,7 @@ struct DedicatedCoopRuntime::Impl
 	// A squad of another player's mercs alone waits for that player.
 	bool squadObeys(const CoopSession::PeerIdentity& player, StrategicGroupId squad) const
 	{
-		const auto& groups = campaignGroupsLedger.value();
-		std::vector<TacticalEntityId> members;
-		for (std::size_t i = 0; i < groups.groupCount; ++i)
-			if (groups.groups[i].id == squad)
-				for (std::size_t j = 0; j < groups.groups[i].memberCount; ++j)
-					members.push_back(groups.members[groups.groups[i].firstMember + j].actor);
-		return DedicatedCoopSquadObeys(bookView(player), members);
+		return DedicatedCoopSquadObeys(bookView(player), DedicatedCoopSquadMembers(campaignGroupsLedger.value(), squad));
 	}
 
 	bool handleCampaignActionRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message,
@@ -5140,6 +5136,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		(void)impl_->tryFinishWorldDrain(context);
 		return;
 	}
+	ServeDedicatedCoopVehicles();
 	// A scene to skip keeps the world it began over: nobody leaves the sector first.
 	if (impl_->meanwhile.pending()) return;
 	// Nor while somebody waits for an answer: a "yes" may bring them along.
