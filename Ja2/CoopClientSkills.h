@@ -51,6 +51,8 @@ void RenderCoopClientSkills() noexcept;
 void CloseCoopClientSkillBoxes() noexcept;
 // The mouse belongs to one of the boxes, or to one of CoopClientWorldUse.h's: stock's plain arrow.
 bool CoopClientSkillBoxUp() noexcept;
+// One of them is a box, which stock shows as a screen of its own, and not the menu over the battle.
+bool CoopClientSkillQuestionUp() noexcept;
 
 // This chapter's answers (CoopClientBook.cpp).
 bool TakeCoopClientSkillAnswer(const CoopSession::CoopBookAnswer& answer);

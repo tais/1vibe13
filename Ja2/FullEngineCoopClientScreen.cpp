@@ -11341,9 +11341,11 @@ void RenderFullEngineCoopClientBoxes() noexcept
 bool FullEngineCoopClientBattleCovered() noexcept
 {
 	const TacticalBox box = CurrentTacticalBox();
-	// One player's map stands before the whole sector: no rain falls on it.
+	// One player's map stands before the whole sector: no rain falls on it. Under stock's menus (skills, militia, seats)
+	// the battle is on the screen, and it rains on.
 	return MapView.open() || CoopClientPageOpen() || CoopClientStockScreenOpen() ||
-		(box != TacticalBox::None && !DrawsItself(box)) || CoopClientItemBoxAsks() || CampaignBoxDrawn || OtherBoxOverBattle();
+		(box != TacticalBox::None && !DrawsItself(box)) || CoopClientItemBoxAsks() || CampaignBoxDrawn || CoopClientOverheadMapOpen() ||
+		CoopClientSkillQuestionUp() || CoopClientGamePaused() || CoopClientMapBoxShown() || CoopClientVehicleBoxShown();
 }
 
 std::size_t FullEngineCoopClientDryBoxes(SGPRect (&places)[FullEngineCoopClientDryPlaces]) noexcept

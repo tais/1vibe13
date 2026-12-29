@@ -1072,7 +1072,8 @@ void CloseCoopClientSkillBoxes() noexcept
 	display.again = true;
 }
 
-bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || box.kind != BoxKind::None || CoopClientWorldUseBoxUp(); }
+bool CoopClientSkillQuestionUp() noexcept { return box.kind != BoxKind::None || CoopClientWorldUseBoxUp(); }
+bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || CoopClientSkillQuestionUp(); }
 
 bool TakeCoopClientSkillAnswer(const CoopBookAnswer& answer)
 {
