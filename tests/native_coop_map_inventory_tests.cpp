@@ -28,6 +28,7 @@
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
@@ -144,7 +145,7 @@ void MakeItemTable()
 	item(SILENCER, IC_MISC, 4, L"Silencer");
 	item(DEFAULT_BPACK, IC_LBEGEAR, 0, L"Backpack");
 	item(MONEY, IC_MONEY, 1, L"Money");
-	Item[SW38].ubClassIndex = 1;
+	Item[SW38].ubClassIndex = SW38;
 	Item[SW38].usPrice = 300;
 	Item[FIRSTAIDKIT].usPrice = 100;
 	Weapon[SW38].ubCalibre = 1;
@@ -432,7 +433,7 @@ void Exercise(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf,
 	// All at once.
 	CHECK(All(two, wolfId, CoopAllItems::DropAll).outcome == Outcome::Applied && Everything() == all, "nothing to drop is no harm");
 	CHECK(Move(two, wolfId, CoopItemPlace::InSector(two.handle(SW38)), SW38, hand(wolfId)).outcome == Outcome::Applied &&
-		Move(two, wolfId, CoopItemPlace::InSector(two.handle(FIRSTAIDKIT)), FIRSTAIDKIT, CoopItemPlace::OnMerc(wolfId), 0, 1).outcome == Outcome::Applied,
+		Move(two, wolfId, CoopItemPlace::InSector(two.handle(FIRSTAIDKIT)), FIRSTAIDKIT, CoopItemPlace::InSlot(wolfId, SMALLPOCK1POS), 0, 1).outcome == Outcome::Applied,
 		"dressed again");
 	CHECK(All(two, wolfId, CoopAllItems::DropPockets).outcome == Outcome::Applied && wolf.inventory()[HANDPOS].exists() && two.number(FIRSTAIDKIT) == 5 &&
 		Everything() == all, "the pockets, not the hands");
@@ -473,6 +474,43 @@ void TestStack(Player& one, TacticalActor& fox)
 		one.number(FIRSTAIDKIT) == 2 && Everything() == all, "and one of a pocket back");
 	back.object = 7;
 	CHECK(Move(one, id, back, FIRSTAIDKIT, CoopItemPlace::InSector(), 0, 1).outcome == Outcome::Stale && Everything() == all, "but not one that is not there");
+}
+
+// A car is nobody's merc: whoever stands beside it opens its trunk.
+void TestTrunk(Player& one, Player& two, TacticalActor& fox, TacticalActor& wolf, TacticalActor& car)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox), trunk = GetJa2TacticalEntityId(car);
+	const BOOLEAN before = gGameExternalOptions.fVehicleInventory;
+	gGameExternalOptions.fVehicleInventory = TRUE;
+	Strip(fox);
+	Strip(wolf);
+	Strip(car);
+	Fill({Lying(FIRSTAIDKIT, 3, 90), Lying(COMBAT_KNIFE, 1, 60)});
+	Open(one, Drassen);
+	Open(two, Drassen);
+	const Totals all = Everything();
+	CHECK(Move(one, trunk, CoopItemPlace::InSector(one.handle(FIRSTAIDKIT)), FIRSTAIDKIT, CoopItemPlace::OnMerc(trunk)).outcome == Outcome::Applied &&
+		one.number(FIRSTAIDKIT) == 0 && Everything() == all, "into the trunk");
+	std::uint8_t slot = 0;
+	while (slot < NUM_INV_SLOTS && !car.inventory()[slot].exists()) ++slot;
+	CHECK(slot < NUM_INV_SLOTS && vehicleInv[slot] && oldInv[slot] && car.inventory()[slot].usItem == FIRSTAIDKIT, "in a place that stock shows");
+	if (slot >= NUM_INV_SLOTS) return;
+	const CoopItemPlace there = CoopItemPlace::InSlot(trunk, slot);
+	CHECK(Move(one, id, there, FIRSTAIDKIT, CoopItemPlace::InSlot(id, SMALLPOCK1POS), 0, 1).outcome == Outcome::Applied &&
+		fox.inventory()[SMALLPOCK1POS].usItem == FIRSTAIDKIT && Everything() == all, "and out of it, to a merc beside it");
+	CHECK(Move(two, trunk, there, FIRSTAIDKIT, CoopItemPlace::InSector(), 0, 1).outcome == Outcome::Applied && two.number(FIRSTAIDKIT) == 1 &&
+		Everything() == all, "by the other player as well");
+	CHECK(Move(two, trunk, CoopItemPlace::InSlot(id, SMALLPOCK1POS), FIRSTAIDKIT, there, FIRSTAIDKIT).outcome == Outcome::Refused && Everything() == all,
+		"but nobody fills it from somebody else's pockets");
+	CHECK(All(one, trunk, CoopAllItems::DropPockets).outcome == Outcome::Applied && one.number(FIRSTAIDKIT) == 2 && Everything() == all, "emptied beside it");
+	car.deployment().setSector(10, 1, 0);
+	CHECK(Move(one, trunk, CoopItemPlace::InSector(one.handle(COMBAT_KNIFE)), COMBAT_KNIFE, CoopItemPlace::OnMerc(trunk)).outcome == Outcome::Refused,
+		"a car somewhere else takes nothing");
+	car.deployment().setSector(9, 1, 0);
+	gGameExternalOptions.fVehicleInventory = FALSE;
+	CHECK(Move(one, id, CoopItemPlace::InSector(one.handle(COMBAT_KNIFE)), COMBAT_KNIFE, CoopItemPlace::InSlot(trunk, slot)).outcome == Outcome::Refused &&
+		Everything() == all, "and without the setting for it there is no trunk");
+	gGameExternalOptions.fVehicleInventory = before;
 }
 
 void TestTools(Player& one, TacticalActor& fox)
@@ -831,6 +869,10 @@ int main()
 		TestHandsAndGun(*one, fox);
 		TestBox(*one, *two, fox);
 		TestManyPages(*one, *two, fox);
+		TacticalActor& car = Merc(3, L"Car", 9);
+		car.status().set(SOLDIER_VEHICLE);
+		TestTrunk(*one, *two, fox, wolf, car);
+		Strip(fox);
 		Fill({});
 
 		// The same things and the same deeds in a loaded one.
@@ -852,12 +894,15 @@ int main()
 		CHECK(Everything() == kept, "a loaded sector and one that is not count the same");
 		ITEM_POOL* pool = nullptr;
 		CHECK(GetItemPool(middle, &pool, 0) && pool, "and what was put down lies on its tile");
+		for (TacticalActor* const here : {&fox, &wolf, &car}) here->roster().inSector() = TRUE;
+		car.position().gridNo() = middle;
+		TestTrunk(*one, *two, fox, wolf, car);
 		one->view.securedSector = 0;
 		CHECK(Move(*one, GetJa2TacticalEntityId(fox), CoopItemPlace::InSector(one->handle(FIRSTAIDKIT)), FIRSTAIDKIT,
 			CoopItemPlace::OnMerc(GetJa2TacticalEntityId(fox))).outcome == Outcome::NotNow, "nobody empties a sector that is not won");
 
 		TrashWorldItems();
-		for (TacticalActor* const merc : {&fox, &wolf, &raven}) Strip(*merc);
+		for (TacticalActor* const merc : {&fox, &wolf, &raven, &car}) Strip(*merc);
 		NotifyJa2TacticalWorldUnloaded();
 		ReleaseWorldTileMap();
 		ForgetDedicatedCoopSectorPools();

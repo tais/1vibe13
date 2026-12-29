@@ -413,6 +413,7 @@ bool In(const MOUSE_REGION& region, std::int32_t x, std::int32_t y) noexcept
 
 bool HasSlot(const TacticalActor& merc, int slot) noexcept
 {
+	if (!UsingNewInventorySystem()) return true;
 	if (merc.status().flags() & SOLDIER_VEHICLE) return vehicleInv[slot] != 0;
 	if (AM_A_ROBOT((&merc))) return robotInv[slot] != 0 || slot == HANDPOS;
 	return true;

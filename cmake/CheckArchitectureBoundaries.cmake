@@ -9090,16 +9090,17 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_travel_keys_te
 require_ordered_fragments(coop_travel_keys_team_source
   "The co-op team list must step as stock's merc keys do: wrapping, from nobody to an end, PgUp and PgDn to the ends"
   "enum class Step : std::uint8_t { Previous, Next, First, Last };"
-  "std::int32_t stepped(Step step) const noexcept"
-  "if (count_ == 0) return -1;"
-  "if (step == Step::First || (step == Step::Next && row < 0)) return 0;"
-  "if (step == Step::Last || (step == Step::Previous && row < 0)) return count - 1;"
-  "return step == Step::Next ? (row + 1) % count : (row + count - 1) % count;")
+  "std::int32_t stepped(Step step, bool (*may)(TacticalEntityId) noexcept = nullptr) const noexcept"
+  "const bool ahead = step == Step::Next || step == Step::First;"
+  "std::int32_t at = step == Step::First || row < 0 ? (ahead ? 0 : count - 1) : step == Step::Last ? count - 1 : ahead ? row + 1 : row - 1;"
+  "at = (at + count) % count;"
+  "if (!may || may(order_[static_cast<std::size_t>(at)])) return at;"
+  "return -1;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen's merc keys must step the team list as stock's do, ending a plot"
   "void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept"
   "CancelMapPlot();"
-  "const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;"
+  "const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step, &CoopClientMapInventoryMayShow) : -1;"
   "MapTeam.choose(row);"
   "SelectMapTeamSquad(groups);")
 require_ordered_fragments(coop_map_battle_screen_source
@@ -11457,7 +11458,9 @@ endforeach()
 require_ordered_fragments(coop_map_team_screen_source
   "Nobody plots a way, moves the landing zone or sees the sky while the map shows a level below the ground"
   "if (MapTeam.selectedSector().z && MapFilters.on(FullEngineCoopClientMapFilter::Airspace))"
-  "if (!chosen.z) RenderCoopClientMapMarks(marks);"
+  "if (!chosen.z)"
+  "RenderCoopClientHelicopter("
+  "RenderCoopClientMapMarks(marks);"
   "void ShowMapLevel(std::int32_t level) noexcept"
   "if (!MapShown || MapBattleShown) return;"
   "CancelMapPlot();"
@@ -11492,7 +11495,9 @@ require_ordered_fragments(coop_map_inventory_server_code
   "~Bench() { leave(); }"
   "for (auto& [merc, before] : mercs_) merc->inventory() = before;"
   "LBEArray = packs_;"
-  "return view.strategic ? !view.ownedByOther(merc) : view.controls(merc);"
+  "if (view.strategic) return !view.ownedByOther(merc);"
+  "if (view.controls(merc)) return true;"
+  "return person && !view.ownedByOther(merc) && (!person->roster().inSector() ||"
   "if (!merc || !Obeys(view, id))"
   "if (!CanPlayerUseSectorInventory(merc))"
   "if (at == Bench::Nowhere || bench.list()[at].object.usItem != item)"
@@ -11509,6 +11514,22 @@ require_ordered_fragments(coop_map_inventory_server_code
 if(coop_map_inventory_server_code MATCHES "DoMessageBox|DoMapMessageBox|DoScreenIndependantMessageBox")
   message(FATAL_ERROR "The server's sector inventory must not open one of stock's boxes")
 endif()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapInventory.cpp" coop_map_inventory_client_raw)
+strip_cxx_comments(coop_map_inventory_client_raw coop_map_inventory_client_source)
+foreach(coop_map_inventory_required "CreateMapInventoryPoolSlots();" "CreateMapInventoryButtons();" "BltCharInvPanel();"
+    "BlitInventoryPoolGraphic();" "if (!Book.send(kind, order)) return false;" "Send(host, Orders::Move,")
+  string(FIND "${coop_map_inventory_client_source}" "${coop_map_inventory_required}" coop_map_inventory_position)
+  if(coop_map_inventory_position EQUAL -1)
+    message(FATAL_ERROR "The co-op map's inventories must be stock's own on the server's records ('${coop_map_inventory_required}')")
+  endif()
+endforeach()
+foreach(coop_map_inventory_forbidden "Text.h" "sendIntent" "LaptopSaveInfo" "PlaceObject(" "AttachObject(" "AddItemToPool("
+    "MoveThisObjectTo(" "AddObjectsToStack(" "SwapObjs(" "DeductPoints(")
+  string(FIND "${coop_map_inventory_client_source}" "${coop_map_inventory_forbidden}" coop_map_inventory_position)
+  if(NOT coop_map_inventory_position EQUAL -1)
+    message(FATAL_ERROR "The co-op map's inventories only show and ask; they must not use '${coop_map_inventory_forbidden}'")
+  endif()
+endforeach()
 # What stock puts beside a merc goes to the server's own order while one is under way, and
 # is stock's business at any other time.
 file(READ "${SOURCE_ROOT}/Tactical/SectorInventoryHost.h" sector_inventory_host_source)
@@ -21271,7 +21292,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 35)
+if(NOT dedicated_live_authority_write_call_count EQUAL 36)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -21285,7 +21306,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 35)
+if(NOT dedicated_live_authority_read_call_count EQUAL 36)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()

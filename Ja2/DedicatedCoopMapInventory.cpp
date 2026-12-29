@@ -541,6 +541,7 @@ public:
 				for (std::size_t slot = HANDPOS + 1; slot < before.size(); ++slot)
 					if (slot != SECONDHANDPOS && merc->inventory()[slot].usItem != before[slot].usItem)
 						HandleTacticalEffectsOfEquipmentChange(merc, static_cast<UINT32>(slot), before[slot].usItem, merc->inventory()[slot].usItem);
+			if (merc->status().flags() & SOLDIER_VEHICLE) continue;
 			TacticalActorEquipment::refreshFlashlights(*merc);
 			RefreshSoldierMorale(merc);
 		}
@@ -582,7 +583,12 @@ bool MayWork(const CoopBookView& view) noexcept
 }
 bool Obeys(const CoopBookView& view, const TacticalEntityId& merc) noexcept
 {
-	return view.strategic ? !view.ownedByOther(merc) : view.controls(merc);
+	if (view.strategic) return !view.ownedByOther(merc);
+	if (view.controls(merc)) return true;
+	// The map over a loaded sector: somebody elsewhere, at work, or a car. Those nobody leads there.
+	TacticalActor* const person = ResolveJa2TacticalEntity(merc);
+	return person && !view.ownedByOther(merc) && (!person->roster().inSector() ||
+		(person->status().flags() & SOLDIER_VEHICLE) != 0 || !OK_CONTROLLABLE_MERC(person));
 }
 bool Away(TacticalActor& merc) noexcept
 {
@@ -745,10 +751,12 @@ bool PutOnMerc(TacticalActor& merc, OBJECTTYPE& held)
 	const UINT8 before = held.ubNumberOfObjects;
 	if (merc.status().flags() & SOLDIER_VEHICLE)
 	{
+		// The old inventory shows fewer places.
+		const auto shown = [](std::size_t slot) { return vehicleInv[slot] && (UsingNewInventorySystem() || oldInv[slot]); };
 		for (std::size_t slot = 0; slot < merc.inventory().size() && held.exists(); ++slot)
-			if (vehicleInv[slot] && merc.inventory()[slot].usItem == held.usItem) (void)TryToStackInSlot(&merc, &held, static_cast<int>(slot));
+			if (shown(slot) && merc.inventory()[slot].usItem == held.usItem) (void)TryToStackInSlot(&merc, &held, static_cast<int>(slot));
 		for (std::size_t slot = 0; slot < merc.inventory().size() && held.exists(); ++slot)
-			if (vehicleInv[slot] && !merc.inventory()[slot].exists())
+			if (shown(slot) && !merc.inventory()[slot].exists())
 				(void)held.MoveThisObjectTo(merc.inventory()[slot], held.ubNumberOfObjects, &merc, static_cast<int>(slot));
 	}
 	else if (!AM_A_ROBOT((&merc))) (void)AutoPlaceObject(&merc, &held, FALSE, NO_SLOT, TRUE);

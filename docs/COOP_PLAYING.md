@@ -310,7 +310,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Weather, and what you heard of places | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
 | What lies in a sector | Items on (I), then click the sector; or U for the selected one, or Inventory in the sector's box. A merc has to be there to take or sell something |
-| A merc's things | Enter, or right-click the merc's name. Hold Ctrl to send an item straight across, Alt to sell and Delete to throw away; right-click an item for its box |
+| A merc's things | Enter, or right-click the merc's name. Hold Ctrl to send an item straight across, Alt to sell and Delete to throw away; right-click an item for its box. A car's name opens its trunk the same way |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 | Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |

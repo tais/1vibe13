@@ -66,7 +66,8 @@ std::vector<Post> Posted;
 const CoopBookPage* PageNow(CoopBookChapter chapter, std::uint8_t number)
 {
 	const auto found = Told.find({chapter, number});
-	return found != Told.end() ? &found->second : PageOf(chapter, number);
+	if (found == Told.end()) return PageOf(chapter, number);
+	return found->second.bytes.empty() ? nullptr : &found->second;
 }
 void Say(CoopBookChapter chapter, std::size_t number, std::vector<std::uint8_t> bytes)
 {
@@ -290,8 +291,10 @@ void DrawInventoryFiles(const std::filesystem::path& root)
 		"infobox_interface", "infobox_background", "iteminfoc", "bullet", "INFOBOX_Transform_Icon", "infobox", "info_bil", "popup",
 		"itemdescdonebutton", "iteminfotabbutton", "iteminfotacticaltabbutton", "iteminfoadvancedbutton", "ItemInfoWeaponIcons",
 		"ItemInfoAmmoIcons", "ItemInfoExplosiveIcons", "ItemInfoArmorIcons", "ItemInfoSecondaryIcons", "ItemInfoWH40KIcons",
-		"popupbuttons", "PreferencesButtons", "msgboxicons", "msgboxiconskull", "TactPopUp", "TactPopUpMain"})
+		"popupbuttons", "PreferencesButtons", "msgboxicons", "msgboxiconskull"})
 		Picture(pictures / (std::string(name) + ".sti"), 160, 16, 16, OtherColour);
+	// The border of stock's questions, which it draws up to four from the edge.
+	for (const char* const name : {"TactPopUp", "TactPopUpMain"}) Picture(pictures / (std::string(name) + ".sti"), 8, 4, 4, OtherColour);
 	Picture(pictures / "sector_inventory_slot.sti", 2, 65, 28, PanelColour);
 	Picture(pictures / "extra_inventory.sti", 4, 60, 30, PanelColour);
 	for (const char* const name : {"mapinv", "mapinv_800x600", "mapinv_1024x768"})
@@ -351,6 +354,9 @@ void MakeKit()
 	Item[SW38].ulAvailableAttachmentPoint = Item[SILENCER].ulAttachmentPoint = 1;
 	Item[SILENCER].nasAttachmentClass = 2;
 	Item[SW38].nasLayoutClass = 1;
+	// Stock reads past the end of a list that has nothing in it.
+	Launchable[0][0] = MORTAR_SHELL;
+	Launchable[0][1] = MORTAR;
 	AttachmentSlots[1].uiSlotIndex = 1;
 	AttachmentSlots[1].nasAttachmentClass = 2;
 	AttachmentSlots[1].nasLayoutClass = 1;
@@ -459,6 +465,34 @@ void OneMerc()
 	CHECK(Key('K') && (UsingNewInventorySystem() ? Asked(Kinds::Hands, &ReadCoopHandsOrder, hands) && hands.key == CoopHandsKey::Sling : Posted.empty()),
 		"K, but not in the old inventory");
 	Quiet("no more than that");
+}
+
+// The trunk of a car: a merc's inventory with other places.
+void OneTrunk()
+{
+	std::puts("a car's trunk");
+	constexpr std::uint8_t Boot = BIGPOCK1POS;
+	const bool open = State().merc;
+	gGameExternalOptions.fVehicleInventory = FALSE;
+	Selected = Car;
+	CHECK(Frame() && !State().merc && !Key(ENTER), "without the setting for it a car has none");
+	gGameExternalOptions.fVehicleInventory = TRUE;
+	CHECK(Frame() && (Wide || Key(ENTER)) && State().merc && !GunIn(Boot), "with it it opens as a merc's does");
+	Wear(Car, Boot, Thing(SW38));
+	CHECK(Frame() && GunIn(Boot), "stock draws what lies in it");
+	CHECK(Click(AtSlot(Boot)) && State().held == SW38 && !GunIn(Boot), "and lets the player take it");
+	Selected = Healthy;
+	CoopItemMoveOrder move;
+	CHECK(Frame() && Click(AtSlot(Pocket)) && Asked(Kinds::Move, &ReadCoopItemMoveOrder, move) &&
+		move.from == CoopItemPlace::InSlot(Id(Car), Boot) && move.to == CoopItemPlace::InSlot(Id(Healthy), Pocket), "for a merc beside the car");
+	Wear(Car, Boot, {});
+	Wear(Healthy, Pocket, Thing(SW38));
+	Answer(Kinds::Move);
+	CHECK(Frame() && !State().held && GunIn(Pocket), "who has it then");
+	Wear(Healthy, Pocket, {});
+	if (State().merc != open) (void)Key(ENTER);
+	CHECK(Frame() && State().merc == open, "as before");
+	Quiet("nothing else was asked");
 }
 
 void OneSector()
@@ -770,7 +804,7 @@ int RunInventories(int argc, char** argv)
 	bSelectedInfoChar = -1;
 	RestoreJa2CampaignClock(86400, 86400);
 	CHECK(GetCoopClientMercRecords().take(&PageNow), "the client reads the pages");
-	for (const std::size_t person : {std::size_t{Healthy}, std::size_t{Mechanic}})
+	for (const std::size_t person : {std::size_t{Healthy}, std::size_t{Mechanic}, std::size_t{Car}})
 		if (const CoopMercItems* const items = CoopClientMercItems(Id(person))) Worn[person] = *items;
 		else CHECK(false, "and has what the mercs wear");
 	List = std::make_unique<FullEngineCoopClientMapTeam>();
@@ -812,6 +846,7 @@ int RunInventories(int argc, char** argv)
 	const int buttons = Buttons();
 	const std::size_t regions = Regions();
 	OneMerc();
+	OneTrunk();
 	OneSector();
 	Boxed();
 	Closing();
