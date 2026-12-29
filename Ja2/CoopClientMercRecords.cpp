@@ -5,6 +5,7 @@
 
 #include "faces.h"
 #include "GameSettings.h"
+#include "Interface Panels.h"
 #include "Isometric Utils.h"
 #include "Overhead Types.h"
 #include "Soldier Inventory.h"
@@ -19,6 +20,7 @@
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using CoopSession::CoopBookChapter;
 using CoopSession::CoopBookPage;
@@ -46,6 +48,7 @@ struct CoopClientMercRecords::Entry
 	CoopMercItems items;
 	Seen sheetSeen;
 	std::array<Seen, CoopSession::CoopItemPagesPerMerc> itemsSeen{};
+	UINT32 itemsSince = 0;    // when the first of them came
 
 	// What is on the soldier now, or waits here for the next one.
 	bool dressed = false;
@@ -127,14 +130,13 @@ void PutProfile(const CoopMercSheet& sheet) noexcept
 void PutSheet(const CoopMercSheet& sheet, const std::array<std::uint32_t, CoopSession::CoopMercStats>& changed,
 	TacticalActor& soldier) noexcept
 {
-	// The panels ask the vehicle itself for its driver, and there is none here yet.
+	// Who rides is put on the soldier with the vehicle, by whoever draws them.
 	soldier.status().set(sheet.status & ~static_cast<std::uint32_t>(SOLDIER_DRIVER | SOLDIER_PASSENGER));
 	soldier.vitals().bleeding() = sheet.bleeding;
 	soldier.morale().morale() = sheet.morale;
 	soldier.assignment().current() = sheet.assignment;
 	soldier.assignment().previous() = sheet.previousAssignment;
 	if (sheet.asleep) soldier.assignment().fallAsleep(); else soldier.assignment().wakeUp();
-	soldier.deployment().vehicleId() = -1;
 	soldier.service().providerCount() = sheet.aidProviders;
 	if (sheet.aidPartner == CoopSession::CoopMercNobody) soldier.service().finishProviding();
 	else soldier.service().beginProvidingTo(SoldierID{static_cast<UINT16>(sheet.aidPartner)});
@@ -314,6 +316,21 @@ void MakeItems(Kept& entry)
 		entry.worn[slot] = want;
 	}
 }
+
+// Stock's SetNewItem, which no header has.
+template <class Kept>
+void MarkNew(Kept& entry, const std::vector<std::uint8_t>& slots)
+{
+	TacticalActor* const soldier = entry.dressed ? SoldierOf(entry.sheet.merc) : nullptr;
+	SoldierInventory& inventory = soldier ? soldier->inventory() : entry.inventory;
+	for (const std::uint8_t slot : slots)
+	{
+		if (slot >= inventory.size()) continue;
+		inventory.newItemCount(slot) = -1;
+		inventory.newItemCycleCount(slot) = NEW_ITEM_CYCLE_COUNT;
+		inventory.checkForNewItems() = TRUE;
+	}
+}
 }
 
 void CoopClientMercRecords::undress() noexcept
@@ -374,7 +391,8 @@ bool CoopClientMercRecords::take(Page page)
 			if (entry.dressed)
 				if (TacticalActor* const soldier = SoldierOf(entry.sheet.merc))
 				{
-					soldier->status().clear(~static_cast<UINT32>(SOLDIER_MULTITILE_NZ | SOLDIER_MULTITILE_Z));
+					soldier->status().clear(~static_cast<UINT32>(SOLDIER_MULTITILE_NZ | SOLDIER_MULTITILE_Z |
+						SOLDIER_DRIVER | SOLDIER_PASSENGER));
 					PutSheet(entry.sheet, entry.changedHere, *soldier);
 				}
 			changed = true;
@@ -401,9 +419,15 @@ bool CoopClientMercRecords::take(Page page)
 		bool good = true;
 		for (const CoopBookPage* const part : pages) good = good && (!part || ReadCoopMercItems(part->bytes, items));
 		if (!good || items.merc != entry.sheet.merc) continue;
+		// The pages of a merc come one after the other: what the first moments bring was there
+		// all along, and stock lets only new things glow.
+		std::vector<std::uint8_t> fresh;
+		if (entry.itemsSeen[0].session != pages[0]->sessionEpoch) entry.itemsSince = GetJA2Clock();
+		else if (GetJA2Clock() - entry.itemsSince > 5000) fresh = CoopSession::NewCoopMercSlots(entry.items, items);
 		for (unsigned part = 0; part < pages.size(); ++part) entry.itemsSeen[part] = Seen(pages[part]);
 		entry.items = std::move(items);
 		MakeItems(entry);
+		MarkNew(entry, fresh);
 		changed = true;
 	}
 	dress();

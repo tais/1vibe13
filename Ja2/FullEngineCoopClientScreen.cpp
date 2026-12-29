@@ -4783,13 +4783,14 @@ bool HandleItemBoxKey(const InputAtom& event, const FullEngineCoopClientControll
 	return true;
 }
 
-// A button of stock's panel does what the key for it does.
-void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentation,
+// A button of stock's panel does what the key for it does. True when the map took the
+// place of the sector: what was pressed after that is not for the sector any more.
+bool HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press) noexcept
 {
 	using Order = CoopClientPanelOrder;
 	ServeItemBox(view);
-	if (press.action == TacticalPanelAction::None) return;
+	if (press.action == TacticalPanelAction::None) return false;
 	const TacticalEntityId merc = Controller.selectedActor();
 	const auto answer = DispatchCoopClientPanelPress(Controller, view, press);
 	const bool talk = TalkCursorUp(), look = LookCursorUp(), hand = HandCursorUp();
@@ -4800,21 +4801,7 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 		case Order::None: break;
 		case Order::Request: (void)Submit(answer.request, view); break;
 		case Order::EndTurn: EndTurnOrInterrupt(view); break;
-		case Order::Map:
-		{
-			CoopSession::CoopCampaignStatus status;
-			bool leader = false;
-			if (GetFullEngineCoopClientRuntime().campaignStatus(status, leader) && !status.securedSector)
-			{
-				ScreenFeedback(L"You can go to the map once the sector is secured.", nullptr);
-				break;
-			}
-			Controller.cancelActionCursor();
-			HandOverInput.reset();
-			HandleReturnToMapKey('m', KEY_DOWN);
-			HandleReturnToMapKey('m', KEY_UP);
-			break;
-		}
+		case Order::Map: return OpenMapView();
 		case Order::Options:
 			(void)OpenCoopClientPage(CoopClientPage::Options, true);
 			break;
@@ -4841,6 +4828,7 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 			ScreenFeedback(L"That can't be done in co-op yet.", nullptr);
 			break;
 	}
+	return false;
 }
 
 CoopClientMercPickView MercPickView(const FullEngineCoopClientPresentationView& presentation) noexcept
@@ -5141,7 +5129,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (panelButton && !covered)
 		{
 			RetirementConfirmation.cancel();
-			HandleStockPanelPress(presentation, view, press);
+			if (HandleStockPanelPress(presentation, view, press)) return;
 			continue;
 		}
 		PutMercPanelAside((release || event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_DOWN ||
@@ -11565,6 +11553,7 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	output.turnWords = StockTurnWords;
 	output.goesOn = GoesOnShown;
 	output.goesOnWord = TacticalStr[CONTINUE_OVER_FACE_STR];
+	(void)HoveredActor(output.underMouse);
 	if (const auto* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar))
 		(void)ReadCoopTurnProgress(page->bytes, output.progress);
 	output.paused = CoopClientGamePaused();
