@@ -4378,7 +4378,7 @@ extract_brace_bounded_slice(dedicated_live_mission_policy_code
   dedicated_live_established_actor_role_slice
   "Cannot bound established co-op actor-role policy")
 require_ordered_fragments(dedicated_live_established_actor_role_slice
-  "Established co-op direct control regained a vehicle or non-squad role"
+  "Established co-op direct control regained a vehicle body or a role that is neither squad nor vehicle"
   "ordinarySquadAssignment"
   "!vehicleBody"
   "!driver"
@@ -7318,7 +7318,8 @@ require_ordered_fragments(coop_move_preview_answer_source
   "if (identity.worldGeneration != request.worldGeneration)"
   "if (!shooterOwned)"
   "if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)"
-  "PreviewTacticalMove(request.shooter, request.destination, request.aim, move)")
+  "if (!TacticalMoverFor(request.shooter, body, mode) ||"
+  "PreviewTacticalMove(body, request.destination, mode, move)")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_move_preview_protocol_source)
 require_ordered_fragments(coop_move_preview_protocol_source
   "A move preview must name a tile and the empty target, a shot a target or a tile, never both"
@@ -8017,13 +8018,14 @@ require_ordered_fragments(coop_autoplace_cursor_source
 # view restores from.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPlot.h" coop_map_plot_source)
 require_ordered_fragments(coop_map_plot_source
-  "A squad the map may send must be on the surface, on foot, standing or on the road to a sector"
-  "return group.memberCount > 0 && !group.vehicle && group.z == 0 &&"
+  "A squad the map may send must be on the surface, on foot or in a vehicle with somebody in it, standing or on the road to a sector"
+  "return group.memberCount > 0 && group.z == 0 &&"
+  "(!group.vehicle || (!(group.transportationMask & Air) && FullEngineCoopClientVehicleCrewed(groups, group))) &&"
   "(!group.betweenSectors || CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY)) &&"
   "CoopSession::ValidCoopCampaignSector(group.x, group.y);")
 require_ordered_fragments(coop_map_plot_source
   "The map plot must start for a routable squad with the way it has, and send only on a click on the end of its route"
-  "if (squad == nullptr || !Routable(*squad)) return Answer::None;"
+  "if (squad == nullptr || !Routable(*groups, *squad)) return Answer::None;"
   "At(present->way[0].sector) == way_[0].sector &&"
   "if (sector == lastClicked())"
   "if (!confirms(sector)) return {};"
@@ -10895,7 +10897,7 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSectorExit.cpp" coop_sector_exit_serv
 strip_cxx_comments(coop_sector_exit_server_raw coop_sector_exit_server_source)
 require_ordered_fragments(coop_sector_exit_server_source
   "The server must judge an exit with stock's OKForSectorExit and play the menu again before it lets anybody go"
-  "OKForSectorExitOf(merc->identity().id(), squad, way, tile, &minutes);"
+  "OKForSectorExitOf(merc->identity().id(), rides ? vehicle->assignment().current() : squad, way, tile, &minutes);"
   "CoopBookAnswer LeaveDedicatedCoopSector("
   "CaptureDedicatedCoopSectorExit(wish, battle, facts, escorted);"
   "CoopSession::CoopSectorExitMenu::offers(facts, wish.whole)"
@@ -13078,10 +13080,12 @@ require_ordered_fragments(coop_stock_panels_screen
   "if (HandleStockPanelPress(presentation, view, press)) return;"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(")
 require_ordered_fragments(coop_stock_panels_screen
-  "Stock's Map button and its m both open the map, in and out of battle"
+  "Stock's Map button and its m both open the map, in and out of battle, and a rider's second hand is the way out"
   "bool OpenMapView() noexcept"
   "bool HandleStockPanelPress("
-  "case Order::Map: return OpenMapView();")
+  "case Order::Map: return OpenMapView();"
+  "bool HandleStockPanelClick("
+  "else (void)Submit(LeaveCoopClientVehicle(merc), view);")
 extract_bounded_slice(coop_stock_panels_screen
   "void RenderFullEngineCoopClientCampaignStatus() noexcept"
   "void RenderFullEngineCoopClientBoxes() noexcept"
@@ -14814,9 +14818,9 @@ string(REGEX MATCHALL "while[ \t\r\n]*[(]DequeueEvent[(]&event[)][)]"
   "${dedicated_live_client_screen_code}")
 list(LENGTH dedicated_live_client_screen_fifo_drains
   dedicated_live_client_screen_fifo_drain_count)
-if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 6)
+if(NOT dedicated_live_client_screen_fifo_drain_count EQUAL 7)
   message(FATAL_ERROR
-    "Passive co-op client must fully drain input in Meanwhile, surrender, question, assignment question, battle-notice and presentation states")
+    "Passive co-op client must fully drain input in Meanwhile, surrender, question, vehicle question, assignment question, battle-notice and presentation states")
 endif()
 # The map drains it too, waiting or over a loaded sector. Only the key that goes back
 # to the sector ends that early: what follows it is meant for the sector.
@@ -20663,7 +20667,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "intent = std::move(decoded)")
 
 foreach(dedicated_live_aimed_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 44> payloads"
+    "const std::array<PayloadCase, 47> payloads"
     "AimedFirearmAttackTacticalIntent{"
     "attackBytes[6] == 6"
     "attackBytes[70] == 9"
@@ -21079,7 +21083,7 @@ string(REGEX MATCHALL
   "${dedicated_live_authority_command_write_slice}")
 list(LENGTH dedicated_live_authority_write_calls
   dedicated_live_authority_write_call_count)
-if(NOT dedicated_live_authority_write_call_count EQUAL 34)
+if(NOT dedicated_live_authority_write_call_count EQUAL 35)
   message(FATAL_ERROR
     "Simulation-command journal must encode every reused-command authority field")
 endif()
@@ -21093,7 +21097,7 @@ string(REGEX MATCHALL "ReadAuthorityPolicy[ \t\r\n]*\\("
   "${dedicated_live_authority_command_read_slice}")
 list(LENGTH dedicated_live_authority_read_calls
   dedicated_live_authority_read_call_count)
-if(NOT dedicated_live_authority_read_call_count EQUAL 34)
+if(NOT dedicated_live_authority_read_call_count EQUAL 35)
   message(FATAL_ERROR
     "Simulation-command journal must decode every reused-command authority field")
 endif()
@@ -21187,7 +21191,8 @@ string(REGEX MATCHALL "TacticalCommandAuthorityPolicy::DedicatedCoop"
   "${dedicated_live_aimed_host_translate_slice}")
 list(LENGTH dedicated_live_host_authority_markers
   dedicated_live_host_authority_marker_count)
-if(NOT dedicated_live_host_authority_marker_count EQUAL 6)
+# Six command shapes, and the driver's order to move, which goes to the vehicle.
+if(NOT dedicated_live_host_authority_marker_count EQUAL 7)
   message(FATAL_ERROR
     "Dedicated host must mark every translated authority-bearing command")
 endif()
@@ -22258,7 +22263,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
       native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
-      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes native_coop_auto_resolve)]=]
+      authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes native_coop_auto_resolve native_coop_vehicles)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
   [=[target_link_libraries(${native_dispatch_test}_tests PRIVATE ${Ja2_Libraries} JA2_ENGLISH_i18n)]=]
   [=[add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)]=]
@@ -22268,7 +22273,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
   "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
-  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_auto_resolve_tests native_coop_routes_tests)")
+  "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_auto_resolve_tests native_coop_routes_tests native_coop_vehicles_tests)")
 
 extract_brace_bounded_slice(dedicated_live_tactical_command_host_code
   "void commandProcessed(\n\t\tconst SimulationCommand& command,\n\t\tstd::uint64_t tick,\n\t\tstd::uint64_t sequence,\n\t\tCommandDisposition disposition) noexcept override"
@@ -22436,7 +22441,7 @@ require_ordered_fragments(dedicated_live_aimed_intent_decode_slice
   "!IsStructurallyValidTacticalIntent(decoded)"
   "intent = std::move(decoded)")
 foreach(dedicated_live_door_intent_test_contract IN ITEMS
-    "const std::array<PayloadCase, 44> payloads"
+    "const std::array<PayloadCase, 47> payloads"
     "DoorOpenCloseTacticalIntent{0x04030201, 0x0605, true}, 79"
     "doorBytes.size() == 79"
     "doorBytes[6] == 8"
@@ -23935,6 +23940,34 @@ foreach(group_mutation IN ITEMS "AddWaypoint" "RebuildWayPoints" "GroupArrivedAt
   endforeach()
 endforeach()
 
+# The landing zone right under Skyrider: stock's box asks which was meant, no key answers it, and
+# only then does either of the two begin.
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientVehicles.cpp" coop_client_vehicles_source)
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_client_vehicle_screen_source)
+require_ordered_fragments(coop_client_vehicles_source
+  "The question about the helicopter or the landing zone under it lost its two answers"
+  "if (!Shown && Which)" "if (yes) StartPlot();" "else LandingWish = true;"
+  "if (!Shown && Which) return;")
+require_ordered_fragments(coop_client_vehicle_screen_source
+  "A click on the landing zone under the helicopter no longer asks first"
+  "AskCoopClientHelicopterOrLanding(clicked)) return;" "ClickCoopClientHelicopter(clicked,"
+  "TakeCoopClientLandingWish()")
+
+# Every way to send a squad asks its people: a car is a member of its own group and nobody's
+# merc, and would let every player drive the other one's away.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRoutes.cpp" coop_squad_members_source)
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_squad_obeys_source)
+require_ordered_fragments(coop_squad_members_source
+  "The people who say who may send a car lost the car's own body as an exception"
+  "std::vector<TacticalEntityId> DedicatedCoopSquadMembers("
+  "if (!member || !(member->status().flags() & SOLDIER_VEHICLE)) members.push_back(actor);"
+  "squad.mayOrder = DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, group.id));"
+  "if (!DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, id)))")
+require_ordered_fragments(coop_squad_obeys_source
+  "The travel order of the campaign actions lost the question whose squad it is"
+  "return DedicatedCoopSquadObeys(bookView(player), DedicatedCoopSquadMembers(campaignGroupsLedger.value(), squad));"
+  "accepted.action == CoopSession::CoopCampaignAction::Travel && !squadObeys(message.peerIdentity, accepted.group)")
+
 # Native travel preflight is separate from observation, authority and commit.
 # It may inspect native rules/costs but must not inherit GUI intent or start a
 # movement event while validating a candidate route.
@@ -23944,9 +23977,15 @@ file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" coop_travel_cost_sou
 file(READ "${SOURCE_ROOT}/Strategic/Map Screen Interface.cpp" coop_travel_eligibility_source)
 file(READ "${SOURCE_ROOT}/tests/native_coop_travel_tests.cpp" coop_travel_native_test_source)
 require_ordered_fragments(coop_travel_planner_source
+  "Only squads on foot and the players' cars on the road take a route"
+  "bool TravelsByOrder(const GROUP& group, INT32 vehicle) noexcept"
+  "return (vehicle >= 0 || (!group.fVehicle && group.ubTransportationMask == FOOT)) && !group.ubSectorZ && group.ubMoveType == ONE_WAY;"
+  "if (!TravelsByOrder(*group, vehicle)) return {Code::UnsupportedGroup};"
+  "if (!GoesAlong(*actor, vehicle)) return {Code::UnsupportedGroup, actorId};")
+require_ordered_fragments(coop_travel_planner_source
   "Native travel preflight lost host / bounded native graph / exact members / native route / transactional publication ordering"
   "IsDedicatedCoopStarterMissionMapReady()" "CaptureDedicatedCoopCampaignGroups(groups)"
-  "ResolveJa2StrategicGroup(identity)" "group->ubTransportationMask != FOOT"
+  "ResolveJa2StrategicGroup(identity)" "if (!TravelsByOrder(*group, vehicle)) return {Code::UnsupportedGroup};"
   "const bool onTheRoad = group->fBetweenSectors != FALSE;" "group->pWaypoints != nullptr" "ResolveJa2TacticalEntity(actorId)"
   "actor->deployment().sectorX() != group->ubSectorX" "actor->strategicPath().empty()"
   "CanCharacterMoveInStrategicWithoutSideEffects(actor, &error, &sentence)"
@@ -24032,7 +24071,7 @@ require_ordered_fragments(coop_travel_commit_slice
   "plan.sectorCount < 2 || plan.sectorCount > MaximumDedicatedCoopTravelSectors"
   "gfProcessingGameEvents || gfPreBattleInterfaceActive || gfTacticalTraversal || gfRandomizingPatrolGroup"
   "ResolveJa2StrategicGroup(identity)" "ResolveJa2TacticalEntity(plan.members[i])" "(members[i]->roster().inSector() && !outOfSector)"
-  "queue.validate()" "Code::EventConflict" "prepared.allocate(plan)"
+  "queue.validate()" "Code::EventConflict" "prepared.allocate(plan, ways)"
   "EVENT_GROUP_ARRIVAL" "EVENT_GROUP_ABOUT_TO_ARRIVE" "queue.scheduleBatch("
   "group->pWaypoints = prepared.waypoint" "group->ubNextX = plan.sectors[1].x; group->ubNextY = plan.sectors[1].y;"
   "SetGroupArrivalTime(group, arrival)"
@@ -24294,11 +24333,16 @@ require_ordered_fragments(coop_battle_entry_loader "Headless entry must preserve
   "ApplyHeadlessPreBattleDeployment()" "PrepareLoadedSector()" "else if ( gfEnterTacticalPlacementGUI )"
   "InitTacticalPlacementGUI(")
 file(READ "${SOURCE_ROOT}/TileEngine/Tactical Placement GUI.cpp" coop_battle_entry_placement_source)
+require_ordered_fragments(coop_battle_entry_placement_source
+  "Who is placed for a battle must be stock's own choice, without those who fly over it"
+  "static bool IsHeadlessPlacementMerc(TacticalActor* actor)"
+  "return IsNativePlacementMerc(actor) && !SoldierAboardAirborneHeli(actor);"
+  "bool ListHeadlessPreBattlePlacements(" "IsHeadlessPlacementMerc(actor)")
 extract_brace_bounded_slice(coop_battle_entry_placement_source "bool SpreadHeadlessPreBattleMercs()"
   coop_battle_entry_spread "Cannot bound native headless Spread action")
 require_ordered_fragments(coop_battle_entry_spread "Headless deployment must reuse native participant, insertion, RNG and placement helpers without preview widgets"
   "IsHeadlessPreBattleEntryInProgress()" "is_networked" "NativeTacticalPlacement"
-  "IsNativePlacementMerc(actor)" "strategicInsertionCode() == INSERTION_CODE_CENTER" "++landed;"
+  "IsHeadlessPlacementMerc(actor)" "strategicInsertionCode() == INSERTION_CODE_CENTER" "++landed;"
   "InitializeNativePlacement(placements[count], actor, false)" "(!count && !landed)"
   "ChooseNativeRandomEdgepoint(placements[i], lastValidICode)" "PutDownNativeMercPiece(placements[i])"
   "PickUpNativeMercPiece(placements[i])")
@@ -52876,7 +52920,7 @@ foreach(inventory_wire_contract IN ITEMS
     "PickupWorldItem = 13" "PickupWorldItemTacticalIntent,"
     "DropInventoryItem = 14," "DropInventoryItemTacticalIntent,"
     "Talk = 15," "TalkTacticalIntent," "Converse = 16," "ConverseTacticalIntent,"
-    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33," "CycleScopeModeTacticalIntent," "PickupPile = 34," "PickupPileTacticalIntent," "DetachItem = 35," "DetachItemTacticalIntent," "ReloadRobot = 36" "ReloadRobotTacticalIntent>")
+    "GiveItem = 17," "GiveItemTacticalIntent," "DoorAction = 18," "DoorActionTacticalIntent," "CycleWeaponMode = 19," "CycleWeaponModeTacticalIntent," "ThrowItem = 20," "ThrowItemTacticalIntent," "AttachItem = 21," "AttachItemTacticalIntent," "ToggleStealth = 22," "ToggleStealthTacticalIntent," "Traverse = 23," "TraverseTacticalIntent," "MeleeAttack = 24," "MeleeAttackTacticalIntent," "UseItem = 25," "UseItemTacticalIntent," "FireAtTile = 26," "FireAtTileTacticalIntent," "UnloadGun = 27," "UnloadGunTacticalIntent," "DepositMoney = 28," "DepositMoneyTacticalIntent," "TakeMoney = 29," "TakeMoneyTacticalIntent," "UseHandItem = 30," "UseHandItemTacticalIntent," "TrapAnswer = 32," "TrapAnswerTacticalIntent," "CycleScopeMode = 33," "CycleScopeModeTacticalIntent," "PickupPile = 34," "PickupPileTacticalIntent," "DetachItem = 35," "DetachItemTacticalIntent," "ReloadRobot = 36," "ReloadRobotTacticalIntent," "UseVehicle = 45" "UseVehicleTacticalIntent>")
   string(FIND "${dedicated_live_intent_header_code}" "${inventory_wire_contract}" inventory_wire_position)
   if(inventory_wire_position EQUAL -1)
     message(FATAL_ERROR "Inventory intent closed vocabulary lost ${inventory_wire_contract}")
@@ -54125,7 +54169,7 @@ extract_brace_bounded_slice(wall2_owner_code
 require_ordered_fragments(wall2_answer "The coordination answer lost its exact request/context proof, stock's NO without the militia question, stock's YES with its mercs on the road, or the one-arrival proof"
   "decision != pending.id" "pending.kind != DedicatedCoopArrivalKind::CoordinateAttack"
   "gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds" "ResolveJa2StrategicGroup(pending.group)"
-  "group->usGroupTeam != OUR_TEAM || !group->pPlayerList || group->fVehicle"
+  "group->usGroupTeam != OUR_TEAM || !group->pPlayerList"
   "if (!together)" "consume();" "DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, group, group);"
   "battle.reinforcement = NativePreBattleReinforcement::Declined;" "return Result::Applied;"
   "if (!count || minute <= GetWorldTotalMin()" "PlanHeadlessSimultaneousArrival(group)"
@@ -54299,9 +54343,9 @@ extract_brace_bounded_slice(coop_prebattle_source "bool AssignmentUnsupportedInB
   wall1_unsupported "Cannot bound the assignments co-op cannot take into a battle")
 string(REGEX REPLACE "[ \t\r\n]+" " " wall1_unsupported_text "${wall1_unsupported}")
 string(FIND "${wall1_unsupported_text}"
-  "return actor.assignment().current() == VEHICLE || SPY_LOCATION(actor.assignment().current());" wall1_unsupported_at)
+  "return SPY_LOCATION(actor.assignment().current()) || (actor.assignment().current() == VEHICLE && !VehicleIdIsValid(actor.deployment().vehicleId()));" wall1_unsupported_at)
 if(wall1_unsupported_at EQUAL -1)
-  message(FATAL_ERROR "Only vehicles and spies may be refused a battle: a merc on any other assignment defends their sector")
+  message(FATAL_ERROR "Only spies, and riders of a vehicle that is not there, may be refused a battle: a merc on any other assignment defends their sector")
 endif()
 foreach(wall1_gate IN ITEMS coop_prebattle_prepare coop_battle_entry_native coop_battle_retreat_native)
   string(FIND "${${wall1_gate}}" "ON_DUTY" wall1_gate_at)

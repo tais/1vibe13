@@ -20,6 +20,18 @@ inline bool FullEngineCoopClientSquadOnDuty(const CoopSession::CoopCampaignGroup
 	return false;
 }
 
+// Whether somebody rides in a vehicle's group: the vehicle itself is a member of
+// it too, and an empty one goes nowhere (AnyMovableCharsInOrBetweenThisSector).
+inline bool FullEngineCoopClientVehicleCrewed(const CoopSession::CoopCampaignGroups& groups,
+	const CoopSession::CoopCampaignGroup& group) noexcept
+{
+	constexpr std::int8_t Rider = 43;   // stock's VEHICLE assignment
+	for (std::size_t member = group.firstMember; member < std::size_t(group.firstMember) + group.memberCount &&
+		member < groups.memberCount && member < groups.members.size(); ++member)
+		if (groups.members[member].assignment == Rider) return true;
+	return false;
+}
+
 // Stock's travel plotting on the strategic map, for the co-op client's map
 // (mapscreen.cpp: PollLeftButtonInMapView, PollRightButtonInMapView, HandleMapUI,
 // StartConfirmMapMoveMode, CheckIfClickOnLastSectorInPath, CancelOrShortenPlottedPath):
@@ -63,11 +75,14 @@ public:
 		std::size_t stopCount = 0;
 	};
 
-	// A squad the map may send: on the surface and on foot. One on the road goes on
-	// from the next sector, or turns back to the one it left.
-	static bool Routable(const CoopSession::CoopCampaignGroup& group) noexcept
+	// A squad the map may send: on the surface, on foot or in its vehicle (Skyrider has his
+	// own plot, FullEngineCoopClientMapHelicopter.h). One on the road goes on from the next
+	// sector, or turns back to the one it left.
+	static bool Routable(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignGroup& group) noexcept
 	{
-		return group.memberCount > 0 && !group.vehicle && group.z == 0 &&
+		constexpr std::uint8_t Air = 0x10;   // stock's transportation mask
+		return group.memberCount > 0 && group.z == 0 &&
+			(!group.vehicle || (!(group.transportationMask & Air) && FullEngineCoopClientVehicleCrewed(groups, group))) &&
 			(!group.betweenSectors || CoopSession::ValidCoopCampaignSector(group.nextX, group.nextY)) &&
 			CoopSession::ValidCoopCampaignSector(group.x, group.y);
 	}
@@ -78,7 +93,7 @@ public:
 	{
 		if (!plotting()) return;
 		const auto* squad = enabled && groups != nullptr && groups->available ? find(*groups, group_) : nullptr;
-		if (squad == nullptr || !Routable(*squad) || Sector{squad->x, squad->y} != from() ||
+		if (squad == nullptr || !Routable(*groups, *squad) || Sector{squad->x, squad->y} != from() ||
 			squad->betweenSectors != onTheRoad_ || (onTheRoad_ && Sector{squad->nextX, squad->nextY} != next_)) cancel();
 		else arrival_ = squad->arrivalMinutes;
 	}
@@ -91,9 +106,10 @@ public:
 		synchronize(groups, enabled);
 		if (!enabled || groups == nullptr || !groups->available) return Answer::None;
 		const auto* squad = find(*groups, group);
-		if (squad == nullptr || !Routable(*squad)) return Answer::None;
+		if (squad == nullptr || !Routable(*groups, *squad)) return Answer::None;
 		cancel();
 		group_ = squad->id;
+		vehicle_ = squad->vehicle;
 		onTheRoad_ = squad->betweenSectors;
 		arrival_ = squad->arrivalMinutes;
 		way_[0] = {{squad->x, squad->y}, 0};
@@ -201,6 +217,8 @@ public:
 		return plotting() && sector.valid() && sector == lastClicked() && (pending_ || queued_.valid() || count_ > 1);
 	}
 	StrategicGroupId group() const noexcept { return group_; }
+	// The way is a car's: stock shows its own cursor for it.
+	bool drives() const noexcept { return plotting() && vehicle_; }
 	bool onTheRoad() const noexcept { return onTheRoad_; }
 	// The squad's own sector.
 	Sector from() const noexcept { return count_ ? way_[0].sector : Sector{}; }
@@ -259,7 +277,7 @@ private:
 	}
 
 	StrategicGroupId group_{};
-	bool onTheRoad_ = false, hadRoute_ = false, plotted_ = false, pending_ = false, shortened_ = false;
+	bool onTheRoad_ = false, vehicle_ = false, hadRoute_ = false, plotted_ = false, pending_ = false, shortened_ = false;
 	std::uint8_t clicks_ = 0;
 	std::uint32_t arrival_ = 0;
 	Sector next_{}, destination_{}, queued_{};
