@@ -1626,6 +1626,45 @@ int main(int argc, char** argv)
 					actor.inventory()[found].initialize();
 				}
 
+				// A bomb somebody put down and a grenade that did not go off lie in the open,
+				// armed. Stock asks about them as about a trap, and so does a pickup here.
+				{
+					Item[TNT].usItemClass = IC_BOMB;
+					Item[TNT].ubPerPocket = 4;
+					const auto bomb = lay(TNT, 25, WORLD_ITEM_ARMED_BOMB, 90);
+					const auto lying = [&]() -> OBJECTTYPE& { return ResolveJa2TacticalWorldItem(bomb)->object; };
+					lying().fFlags |= OBJECT_ARMED_BOMB;
+					auto& set = lying()[0]->data.misc;
+					set.bDetonatorType = BOMB_TIMED; set.bDelay = 3; set.usBombItem = TNT; set.ubBombOwner = 1;
+					stand(beside(NORTH));
+					CHECK(!prepared(bomb) && look() && seen.groundItems.size() == 1 && seen.groundItems[0].id == bomb &&
+						!seen.groundItems[0].knownTrapped, "an armed bomb is seen like anything else, and no pickup takes it");
+					CHECK(ready(-1, bomb, AuthoritativeTrapDisarm) == Ready::Refused &&
+						ready(-1, bomb, AuthoritativeTrapTouch) == Ready::Ready && dispatchAnswer() == Status::Applied && look() &&
+						seen.groundItems.size() == 1 && seen.groundItems[0].knownTrapped && !gone(bomb),
+						"the merc who reaches for it notices that it is armed");
+					trapped(bomb, 1, true);
+					CHECK(ready(-1, bomb, AuthoritativeTrapDisarm) == Ready::Ready, "the player says yes");
+					lying()[0]->data.misc.bDelay = 2;
+					CHECK(dispatchAnswer() == Status::Discarded && !gone(bomb), "its clock ran on, and the question was about another one");
+					CHECK(ready(-1, bomb, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+						gone(bomb), "a disarm takes it");
+					INT32 at = HANDPOS;
+					while (at < static_cast<INT32>(actor.inventory().size()) && actor.inventory()[at].usItem != TNT) ++at;
+					CHECK(at < static_cast<INT32>(actor.inventory().size()), "the merc has it");
+					if (at < static_cast<INT32>(actor.inventory().size()))
+					{
+						OBJECTTYPE& had = actor.inventory()[at];
+						CHECK((had.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED)) == 0 && had[0]->data.bTrap == 0 &&
+							had[0]->data.misc.bDetonatorType == 0 && had[0]->data.misc.bDelay == 0 && had[0]->data.objectStatus == 90,
+							"and it is harmless");
+						CHECK(CaptureInventorySwapObjectState(actorId, static_cast<UINT8>(at)) > 1,
+							"what it was set to before keeps nobody from moving it");
+						had.initialize();
+					}
+					Item[TNT] = INVTYPE{};
+				}
+
 				// Hands and pockets full: it lies at the merc's feet, without its trap.
 				std::vector<INT32> stuffed;
 				for (INT32 at = HANDPOS; at < static_cast<INT32>(actor.inventory().size()); ++at)

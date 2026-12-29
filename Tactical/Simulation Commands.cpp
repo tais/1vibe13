@@ -1141,7 +1141,14 @@ namespace
 		return nullptr;
 	}
 
-	// `trapped`: the object itself, not what is on or in it, may carry a booby trap.
+	// What a merc who reaches for an object may find on the object itself: a trap, and on
+	// an explosive the fuse of a bomb somebody put down or of a grenade that did not go off.
+	int DangersOf(UINT16 item) noexcept
+	{
+		return OBJECT_KNOWN_TO_BE_TRAPPED | ((Item[item].usItemClass & IC_EXPLOSV) != 0 ? OBJECT_ARMED_BOMB : 0);
+	}
+
+	// `trapped`: the object itself, not what is on or in it, may carry one of those.
 	std::uint64_t CaptureOrdinaryInventoryObjectAtDepth(const OBJECTTYPE& object, unsigned depth,
 		unsigned gearDepth = 0, bool trapped = false) noexcept
 	{
@@ -1152,7 +1159,7 @@ namespace
 			object.ubNumberOfObjects == 0 || object.objectStack.size() != object.ubNumberOfObjects ||
 			(object.fFlags & (OBJECT_ARMED_BOMB | OBJECT_KNOWN_TO_BE_TRAPPED |
 				OBJECT_DISABLED_BOMB | OBJECT_ALARM_TRIGGER) &
-				(trapped ? ~OBJECT_KNOWN_TO_BE_TRAPPED : ~0)) != 0)
+				(trapped ? ~DangersOf(object.usItem) : ~0)) != 0)
 			return 0;
 		const UINT32 itemClass = Item[object.usItem].usItemClass;
 		switch (itemClass)
@@ -1209,6 +1216,12 @@ namespace
 					MixTraversalState(fingerprint, state);
 				}
 			}
+			else if ((itemClass & IC_EXPLOSV) != 0)
+			{
+				// An explosive keeps its detonator there. Disarmed, it remembers what it was
+				// set to; stock never clears all of that.
+				if (data.objectStatus < 0 || data.objectStatus > 100) return 0;
+			}
 			// A key's ID shares the union byte of a gun's ammo type (mixed below).
 			else if ((itemClass != IC_KEY && data.gun.ubGunAmmoType != 0) || data.gun.ubGunShotsLeft != 0 ||
 				data.gun.usGunAmmoItem != 0 || data.gun.bGunAmmoStatus != 0 || data.gun.ubGunState != 0 ||
@@ -1235,9 +1248,16 @@ namespace
 
 	// An object that is ordinary but for the booby trap on it: stock shows it like
 	// any other, and only a merc who reaches for it finds the trap.
+	bool IsArmedExplosive(const OBJECTTYPE& object) noexcept
+	{
+		return object.exists() && object.usItem < MAXITEMS && (object.fFlags & OBJECT_ARMED_BOMB) != 0 &&
+			(Item[object.usItem].usItemClass & IC_EXPLOSV) != 0;
+	}
+
 	std::uint64_t CaptureTrappedInventoryObject(const OBJECTTYPE& object) noexcept
 	{
-		return object.exists() && !object.objectStack.empty() && object.objectStack.front().data.bTrap > 0
+		return object.exists() && !object.objectStack.empty() && object.usItem < MAXITEMS &&
+			(object.objectStack.front().data.bTrap > 0 || IsArmedExplosive(object))
 			? CaptureOrdinaryInventoryObjectAtDepth(object, 0, 0, true) : 0;
 	}
 
@@ -1865,7 +1885,8 @@ namespace
 	}
 
 	// What lies there with a booby trap can be seen, but a pickup does not take it:
-	// the merc who reaches for it first has to deal with the trap.
+	// the merc who reaches for it first has to deal with the trap. So it is with a
+	// bomb somebody put down, or a grenade that did not go off.
 	enum class GroundTraps : std::uint8_t { Refused, Shown };
 	bool CaptureOrdinaryGroundItemPool(TacticalWorldItemId itemId, WORLDITEM*& item,
 		ITEM_POOL*& itemPool, std::uint64_t& objectFingerprint, std::uint64_t& poolFingerprint,
@@ -1883,8 +1904,9 @@ namespace
 			(selected->ubLevel != FIRST_LEVEL && selected->ubLevel != SECOND_LEVEL) ||
 			selected->bVisible != VISIBLE ||
 			(GetMapElement(selected->sGridNo).uiFlags & MAPELEMENT_PLAYER_MINE_PRESENT) != 0 ||
-			(selected->usFlags & (WORLD_ITEM_ARMED_BOMB |
-				WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT)) != 0 || !selected->object.exists() ||
+			(selected->usFlags & WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT) != 0 ||
+			((selected->usFlags & WORLD_ITEM_ARMED_BOMB) != 0 &&
+				(traps == GroundTraps::Refused || !IsArmedExplosive(selected->object))) || !selected->object.exists() ||
 			selected->object.usItem == SWITCH || selected->object.usItem == ACTION_ITEM ||
 			selected->object.usItem == OWNERSHIP) return false;
 		std::uint64_t objectState = CaptureOrdinaryInventoryObject(selected->object);

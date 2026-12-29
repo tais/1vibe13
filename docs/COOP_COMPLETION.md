@@ -15164,6 +15164,7 @@ seen on the installed game yet.
 | Load and build into the robot, walking there | II 9358 | yes, the walk since the talk slice | yes |
 | Words and price at the cursor | II 8912 | the picture only | the item as it lies on the ground, "Drop", "Throw", Pass, Give, Reload, Catch and the points |
 | Pickup list, containers | II, `InitItemPickupMenu` | yes | yes |
+| Take up a bomb that was put down, or a grenade that did not go off | `ContinuePastBoobyTrap` | not shown | stock's question about the trap, then the disarm |
 | Right-click on the second hand of the team panel: hands | IP 7056 | yes | yes |
 | Left click there: sling | IP 7056 | no | `CoopItemKey::Sling` |
 | Zipper button | IP 4219, 4706 | no | `CoopPackAct::Zipper` |
@@ -15186,9 +15187,20 @@ seen on the installed game yet.
 | Digits with Ctrl+Alt | TBI | - | stock's cheats, left out |
 
 **In a fight.** Every price is stock's (`GetInvMovementCost`, `AP_TOSS_ITEM`); nobody gathers or sorts
-what lies in the sector while enemies are about, as in stock, and the words are stock's. A pack with an open zipper keeps
+what lies in the sector while enemies are about, and an ammunition crate loads no gun, as in stock and in stock's words. A pack with an open zipper keeps
 its merc where they are: stock says "Can not move while backpack zipper active", and the server refuses the
 walk (`packLetsWalk`); after the fight the zipper closes by itself at the first step, as in stock.
+
+**What can be taken off the ground.** Everything stock lets a merc pick up. An armed explosive that lies in the open shows in
+the list like anything else; the merc who reaches for it notices that it is armed, the player gets stock's question, and
+"yes" is the disarm order there was already (`TrapAnswerTacticalIntent`). Afterwards the explosive moves like any other
+item, although stock leaves some of its old settings in it. Still refused, because nobody can carry them in stock either:
+switches, the marks of an owner and what only acts in the map (`ACTION_ITEM`); and an armed thing on a tile with a blue
+flag, which has stock's four answers of its own.
+
+**A stock fault that went with it.** A click with a magazine onto a helmet or a knife read the number of that helmet as the
+number of a magazine. When it happened to be the number of an ammunition box of the same calibre, the rounds went into the
+helmet's condition. `PlaceObject` asks for ammunition first now, in single player too.
 
 **Two players.** What is ordered with an old picture is refused ("That changed in the meantime. Look again and try once
 more.") and nothing moves. The same order twice is done once: the second has an old mark. Of two players who take the same

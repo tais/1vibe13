@@ -47,11 +47,6 @@
 #include <random>
 #include <string>
 #include <vector>
-#if defined(__linux__)
-#include <csignal>
-#include <execinfo.h>
-#include <unistd.h>
-#endif
 
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE, gfDedicatedServer = TRUE;
@@ -511,7 +506,9 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 	std::mt19937 random(seed);
 	const auto roll = [&](std::uint32_t sides) { return static_cast<int>(random() % sides); };
 	for (TacticalActor* merc : mercs) Strip(*merc);
+	// Where things lie at first; from there they wander into every pocket there is.
 	const std::vector<int> places{HANDPOS, SECONDHANDPOS, BIGPOCK1POS, BIGPOCK2POS, SMALLPOCK1POS, SMALLPOCK2POS, SMALLPOCK3POS, HELMETPOS};
+	if (UsingNewInventorySystem()) Give(mercs.front()->inventory()[BPACKPOCKPOS], Pack, {90});
 	for (TacticalActor* merc : mercs)
 	{
 		GiveGun(merc->inventory()[HANDPOS], Pistol, 4);
@@ -532,7 +529,7 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 	} seen[2];
 	const auto look = [&](Seen& picture) {
 		for (std::size_t index = 0; index < mercs.size(); ++index)
-			for (const int place : places)
+			for (int place = 0; place < NUM_INV_SLOTS; ++place)
 			{
 				picture.marks[{static_cast<int>(index), place}] = MarkAt(*mercs[index], place);
 				picture.counts[{static_cast<int>(index), place}] = mercs[index]->inventory()[place].ubNumberOfObjects;
@@ -548,12 +545,20 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 		CoopBookView& view = player ? two : one;
 		Seen& picture = seen[player];
 		// A player who has not looked for a while orders from an old picture.
-		if (roll(3)) look(picture);
+		if (roll(2)) look(picture);
 		for (TacticalActor* merc : mercs)
 			if (merc->actionPoints().current() < 30) merc->actionPoints().current() = 100;
-		const int from = roll(static_cast<std::uint32_t>(mercs.size())), to = roll(3) ? from : roll(static_cast<std::uint32_t>(mercs.size()));
-		const int source = places[static_cast<std::size_t>(roll(static_cast<std::uint32_t>(places.size())))];
-		const int target = places[static_cast<std::size_t>(roll(static_cast<std::uint32_t>(places.size())))];
+		// Mostly something the player sees in a pocket, now and then an empty one.
+		std::vector<std::pair<int, int>> filled;
+		for (const auto& [where, count] : picture.counts)
+			if (count) filled.push_back(where);
+		const bool blind = filled.empty() || !roll(10);
+		const std::pair<int, int> start = blind ?
+			std::pair<int, int>{roll(static_cast<std::uint32_t>(mercs.size())), roll(NUM_INV_SLOTS)} :
+			filled[static_cast<std::size_t>(roll(static_cast<std::uint32_t>(filled.size())))];
+		const int from = start.first, source = start.second;
+		const int to = roll(3) ? from : roll(static_cast<std::uint32_t>(mercs.size()));
+		const int target = roll(3) ? places[static_cast<std::size_t>(roll(static_cast<std::uint32_t>(places.size())))] : roll(NUM_INV_SLOTS);
 		const int there = picture.counts[{from, source}];
 		CoopHeldItem held{GetJa2TacticalEntityId(*mercs[static_cast<std::size_t>(from)]), static_cast<std::uint8_t>(source),
 			picture.marks[{from, source}], static_cast<std::uint8_t>(there ? 1 + roll(static_cast<std::uint32_t>(there)) : 1), AnyCoopItemOfStack};
@@ -569,7 +574,8 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 					static_cast<CoopItemPutMode>(what < 8 ? 0 : what < 11 ? 1 : 3)});
 			else if (what < 15) answer = Do(view, CoopItemTidy{held.merc, held.place, held.mark});
 			else if (what < 18) answer = Do(view, CoopItemHand{held, GetJa2TacticalEntityId(taker), taker.position().gridNo(), 0});
-			else answer = Do(view, CoopItemKeyOrder{held.merc, what == 18 ? CoopItemKey::Hands : CoopItemKey::Stow, 0});
+			else if (what == 18) answer = Do(view, CoopItemKeyOrder{held.merc, roll(2) ? CoopItemKey::Hands : CoopItemKey::Stow, 0});
+			else answer = Do(view, CoopPackOrder{held.merc, roll(2) ? CoopPackAct::Zipper : CoopPackAct::Button, false});
 			++(answer.outcome == CoopBookOutcome::Applied ? applied : answer.outcome == CoopBookOutcome::Stale ? stale : refused);
 			if (Count() != before)
 			{
@@ -602,14 +608,6 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 int main()
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
-#if defined(__linux__)
-	// Temporary: names the place of the division by zero that GitHub's machine found.
-	std::signal(SIGFPE, [](int) {
-		void* frames[40];
-		backtrace_symbols_fd(frames, backtrace(frames, 40), STDOUT_FILENO);
-		_exit(3);
-	});
-#endif
 	CHECK(InstallGameSimulationRandom(20261226) == GameSimulationRandomInstallError::None, "the fixture has its random numbers");
 	GameContext& game = GetGameContext();
 	if (!game.beginInitialization() || !game.advancePackagesTo(PackageBootstrapPhase::StartRuntime) || !game.markRunning())
