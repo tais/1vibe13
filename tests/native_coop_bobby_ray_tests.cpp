@@ -443,7 +443,14 @@ public:
 		++orders; destination = to; price = most; reply = then;
 		return true;
 	}
-	bool sendFlowers(UINT16, INT32, bool, LaptopReply) override { return other(); }
+	bool sendFlowers(const LaptopFlowers&, LaptopReply) override { return other(); }
+	bool hirePmcTeam(UINT8, UINT8, UINT8, INT32, LaptopReply) override { return other(); }
+	bool buyIntelScan(UINT8, bool, INT32, LaptopReply) override { return other(); }
+	bool buyIntelOffer(const LaptopIntelOffer&, LaptopReply) override { return other(); }
+	bool handInPhoto(UINT8, LaptopReply) override { return other(); }
+	bool subscribeWho(bool, INT32, LaptopReply) override { return other(); }
+	void switchFactories(const std::vector<LaptopFactorySwitch>&) override { ++others; }
+	bool dismissMilitia(UINT32, LaptopReply) override { return other(); }
 	void explain(LaptopAnswer) override { ++others; }
 
 private:

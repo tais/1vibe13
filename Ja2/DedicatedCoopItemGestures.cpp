@@ -1,6 +1,9 @@
 #include "DedicatedCoopItemGestures.h"
 
 #include "CoopItemRecords.h"
+#include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopTacticalHost.h"
+#include "GameContext.h"
 #include "SoldierRepository.h"
 
 #include "Animation Control.h"
@@ -43,7 +46,6 @@
 #include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
-#include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Weapons.h"
 #include "World Items.h"
@@ -139,15 +141,6 @@ CoopBookAnswer Guarded(Run&& run)
 	catch (...) { return NotNow(); }
 }
 
-// The players' time to give orders: real time, or their turn with nothing under way.
-bool PlayersMayAct(const CoopBookView& view) noexcept
-{
-	return view.tactical && IsJa2TacticalWorldLoaded() &&
-		(!IsJa2TacticalTurnBasedCombat() || GetJa2TacticalCurrentTeam() == gbPlayerNum) &&
-		GetJa2PendingTacticalCombatActions() == 0 &&
-		CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving;
-}
-
 // Somebody of the team who lies or stands in the sector, with pockets of stock's layout.
 TacticalActor* OfTheTeam(const TacticalEntityId& id) noexcept
 {
@@ -157,19 +150,27 @@ TacticalActor* OfTheTeam(const TacticalEntityId& id) noexcept
 		actor->inventory().size() == NUM_INV_SLOTS && !(actor->status().flags() & SOLDIER_VEHICLE) ? actor : nullptr;
 }
 
-// One of this player's mercs who takes an order now; else what the player hears.
+// One of this player's mercs who takes an order now; else what the player hears. The
+// moment and the merc are the ones every other tactical order asks for
+// (DedicatedCoopTacticalHost): their turn, nothing under way, no question open to both
+// players, no auto-bandage, a game that runs, and nobody who is on an assignment.
 TacticalActor* Ready(const CoopBookView& view, const TacticalEntityId& id, CoopBookAnswer& answer)
 {
 	answer = NotNow();
-	if (!PlayersMayAct(view)) return nullptr;
+	const DedicatedCoopTacticalJa2LiveState live(GetGameContext());
+	DedicatedCoopTacticalTurnState turn;
+	if (!view.tactical || DedicatedCoopPlayersPaused() || !live.captureTurn(turn) || !turn.worldLoaded ||
+		turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||
+		(turn.turnBased && turn.inCombat && turn.currentTeam != turn.playerTeam)) return nullptr;
 	TacticalActor* const merc = view.controls(id) ? OfTheTeam(id) : nullptr;
-	if (!merc || merc->vitals().health() < OKLIFE || merc->collapseState().tactical() || AM_AN_EPC(merc))
+	DedicatedCoopTacticalActorState state;
+	if (!merc || merc->vitals().health() < OKLIFE || merc->collapseState().tactical() || AM_AN_EPC(merc) ||
+		!live.captureActor(id, state) || !state.exactIdentity || !state.controllable)
 	{
 		answer = Refused();
 		return nullptr;
 	}
-	if (CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
-		!IsJa2TacticalInterruptActorEligible(id)) return nullptr;
+	if (turn.interruptPhase == TacticalInterruptPhase::Active && !state.interruptActionEligible) return nullptr;
 	return merc;
 }
 

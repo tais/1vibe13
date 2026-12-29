@@ -118,17 +118,20 @@ inline bool ProjectFullEngineCoopClientActorBody(
 // a person's before a tank's.
 // `terrainHeight(grid, height)` reads the static map's height at a grid;
 // `picture(actor, box)` puts the box of the actor's drawn picture in place of
-// the body box, when there is one. `further` goes to those behind the frontmost, and round
-// to it again (stock's n key, CycleSoldierFindStack).
+// the body box, when there is one. `counts(actor)` leaves people out.
 struct FullEngineCoopClientNoPictureBox
 {
 	void operator()(const TacticalActorSnapshot&, FullEngineCoopClientActorScreenBox&) const noexcept {}
 };
-template <class TerrainHeight, class PictureBox = FullEngineCoopClientNoPictureBox>
+struct FullEngineCoopClientEverybodyCounts
+{
+	bool operator()(const TacticalActorSnapshot&) const noexcept { return true; }
+};
+template <class TerrainHeight, class PictureBox = FullEngineCoopClientNoPictureBox, class Counts = FullEngineCoopClientEverybodyCounts>
 bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 	const FullEngineCoopClientPresentationViewportTransform& transform,
 	std::int32_t mouseX, std::int32_t mouseY, TerrainHeight terrainHeight,
-	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}, std::size_t further = 0) noexcept
+	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}, Counts counts = {}) noexcept
 {
 	FullEngineCoopClientHoverLabel candidate;
 	if (!transform.valid() || mouseX < transform.viewportLeft || mouseX >= transform.viewportRight ||
@@ -137,15 +140,9 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 		output = candidate;
 		return true;
 	}
-	// All of them under the mouse, the frontmost first.
-	struct Under
-	{
-		const TacticalActorSnapshot* actor = nullptr;
-		FullEngineCoopClientActorScreenBox body;
-		bool big = false;
-	};
-	std::array<Under, 16> under{};
-	std::size_t count = 0;
+	const TacticalActorSnapshot* best = nullptr;
+	FullEngineCoopClientActorScreenBox bestBody;
+	bool bestBig = false;
 	for (const TacticalActorSnapshot& actor : snapshot.actors())
 	{
 		std::uint16_t height = 0;
@@ -156,17 +153,15 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 			!ProjectFullEngineCoopClientActorBody(transform, actor, height, body))
 			continue;
 		picture(actor, body);
-		if (!body.contains(mouseX, mouseY)) continue;
-		std::size_t place = 0;
-		while (place < count && (big != under[place].big ? big : body.footY <= under[place].body.footY)) ++place;
-		if (place == under.size()) continue;
-		if (count < under.size()) ++count;
-		for (std::size_t index = count - 1; index > place; --index) under[index] = under[index - 1];
-		under[place] = {&actor, body, big};
+		if (!counts(actor) || !body.contains(mouseX, mouseY) ||
+			(best && (big != bestBig ? big : body.footY <= bestBody.footY)))
+			continue;
+		best = &actor;
+		bestBody = body;
+		bestBig = big;
 	}
-	if (count)
+	if (best)
 	{
-		const TacticalActorSnapshot* const best = under[further % count].actor;
 		candidate.actor = best->id;
 		candidate.hostile = best->hostileToPlayerTeam;
 		candidate.life = best->life;
@@ -174,10 +169,56 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 		candidate.name = best->presentation.displayNameUtf16;
 		while (candidate.nameLength < candidate.name.size() && candidate.name[candidate.nameLength])
 			++candidate.nameLength;
-		candidate.body = under[further % count].body;
+		candidate.body = bestBody;
 	}
 	output = candidate;
 	return true;
 }
+
+// Stock's N (CycleSoldierFindStack): the people under the mouse one after another, from the
+// front one back, and behind the last the ground itself. It ends when the one it stands on is
+// no longer under the mouse, on the ground when the mouse goes to another tile.
+class FullEngineCoopClientHoverCycle
+{
+public:
+	bool active() const noexcept { return count_ != 0; }
+	bool counts(TacticalEntityId actor) const noexcept
+	{
+		return !active() || (current_ < count_ && people_[current_] == actor);
+	}
+	// `under(left)` gives the front one of those for whom left(id) holds, or an invalid id.
+	template <class Under>
+	bool next(std::int32_t tile, Under under)
+	{
+		if (!active())
+		{
+			while (count_ < people_.size())
+			{
+				const TacticalEntityId actor = under([this](TacticalEntityId id) {
+					for (std::size_t i = 0; i < count_; ++i) if (people_[i] == id) return false;
+					return true;
+				});
+				if (!actor.valid()) break;
+				people_[count_++] = actor;
+			}
+			current_ = 0;
+			if (!active()) return false;
+		}
+		current_ = current_ == count_ ? 0 : current_ + 1;
+		tile_ = tile;
+		return true;
+	}
+	// After every choice made with counts().
+	void chosen(bool somebody, std::int32_t tile) noexcept
+	{
+		if (current_ < count_ ? !somebody : tile_ != tile) end();
+	}
+	void end() noexcept { count_ = current_ = 0; }
+
+private:
+	std::array<TacticalEntityId, 16> people_{};
+	std::size_t count_ = 0, current_ = 0;
+	std::int32_t tile_ = -1;
+};
 
 #endif

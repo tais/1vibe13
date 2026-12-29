@@ -352,7 +352,7 @@ INT16 GetAPsToPlantMine( TacticalActor *pSoldier );
 UINT16 GetTotalAPsToDropBomb( TacticalActor *pSoldier, INT32 sGridNo );
 INT16 GetAPsToUseRemote( TacticalActor *pSoldier );
 
-INT16 GetAPsToStealItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, INT16 sMapPos ); // SANDRO - added target
+INT16 GetAPsToStealItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, INT32 sMapPos ); // SANDRO - added target
 INT16 GetBPsToStealItem( TacticalActor *pSoldier );
 
 INT16 GetAPsToUseJar( TacticalActor *pSoldier, INT32 usMapPos );

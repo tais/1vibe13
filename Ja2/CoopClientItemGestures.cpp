@@ -466,9 +466,6 @@ void Do(const KeyChoice& choice, const CoopClientItemView& view)
 			CloseMenu();
 			menu.up = true;
 			return;
-		case KeyDoes::NextUnderMouse:
-			if (hands.nextUnderMouse) hands.nextUnderMouse();
-			return;
 		case KeyDoes::ReloadSquad:
 			if (hands.reloadSquad) hands.reloadSquad();
 			return;

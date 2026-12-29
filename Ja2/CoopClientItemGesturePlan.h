@@ -102,7 +102,7 @@ constexpr Offer OfferOf(AimAct act, const Aim& aim) noexcept
 
 // ---- stock's item keys, and the buttons of its inventory menu ----
 
-enum class KeyDoes : std::uint8_t { Nothing, Item, Pack, Sector, Menu, ReloadSquad, NextUnderMouse };
+enum class KeyDoes : std::uint8_t { Nothing, Item, Pack, Sector, Menu, ReloadSquad };
 struct KeyChoice
 {
 	KeyDoes does = KeyDoes::Nothing;
@@ -163,7 +163,6 @@ constexpr KeyChoice ChooseKey(std::uint32_t key, bool ctrl, bool alt) noexcept
 		case 'K': return Presses(alt ? Item::Knife : ctrl ? Item::Sidearm : Item::Sling);
 		case 'M': return alt ? KeyChoice{} : Presses(ctrl ? Sector::Merge : Sector::Gather);
 		case 'N': return Presses(alt ? Item::GasMasks : ctrl ? Item::DayNight : Item::Goggles);
-		case 'n': return ctrl || alt ? KeyChoice{} : Presses(KeyDoes::NextUnderMouse);
 		case 'q':
 		{
 			// HandleTBSwapGunsling, where Shift+K looks through the pockets of the old inventory too.

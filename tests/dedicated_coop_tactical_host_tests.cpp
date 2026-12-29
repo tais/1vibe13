@@ -1610,7 +1610,7 @@ void TestLiveActorAndTurnPolicyRejectsBeforeSubmission()
 			"a walk that is not admitted is refused with its own reason");
 		for (const HandItemQuestion asks : {HandItemQuestion::CorpseUse, HandItemQuestion::Timer,
 				HandItemQuestion::RemoteFrequency, HandItemQuestion::TriggerFrequency, HandItemQuestion::TimerAndDefuse,
-				HandItemQuestion::RemoteAndDefuse, HandItemQuestion::TripwireNetwork})
+				HandItemQuestion::RemoteAndDefuse, HandItemQuestion::TripwireNetwork, HandItemQuestion::DisarmTripwire})
 		{
 			FakeLiveState asking;
 			asking.handItemAnswer = DedicatedCoopHandItemAnswer::Asks;

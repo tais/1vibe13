@@ -5,6 +5,7 @@
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
 #include "CoopClientItemGestures.h"
+#include "CoopClientWorldUse.h"
 #include "CoopClientMapBoxes.h"
 
 #include "CoopClientAutoResolve.h"
@@ -30,6 +31,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		// What the client still has of the campaign: nobody asked, nobody needs to hear.
 		{CoopSession::CoopBookChapter::Campaign, [](const CoopBookAnswer&) { return true; }},
 		{CoopSession::CoopBookChapter::Laptop, &TakeCoopClientLaptopAnswer},
+		{CoopSession::CoopBookChapter::LaptopOrders2, &TakeCoopClientLaptopAnswer},
 		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
 		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
 		{CoopSession::CoopBookChapter::SectorExit, &TakeCoopClientSectorExitAnswer},
@@ -39,6 +41,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
 		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
+		{CoopSession::CoopBookChapter::WorldUse, &TakeCoopClientWorldUseAnswer},
 		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
 		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
 		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},

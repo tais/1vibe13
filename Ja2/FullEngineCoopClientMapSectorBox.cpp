@@ -306,7 +306,8 @@ void RenderFullEngineCoopClientMapSectorBox(const View& view) noexcept
 		const std::size_t sector = CoopSession::CoopCampaignMapSector(view.sector.x, view.sector.y);
 		// The box follows the record while it is open; it is built again only
 		// when a line changes, or another screen removed the popup boxes.
-		auto lines = Builder::build(*view.knowledge, view.campaignMap, sector, view.mines, PlaceOf(view, sector), view.texts);
+		auto lines = Builder::build(*view.knowledge, view.campaignMap, sector, view.mines, PlaceOf(view, sector), view.texts,
+			view.intel != nullptr ? view.intel->at(sector) : nullptr);
 		if (Box == -1 || !IsBoxShown(static_cast<UINT32>(Box)) || !(lines == Lines) || Drawn.sectorX != view.sector.x ||
 			Drawn.sectorY != view.sector.y)
 		{

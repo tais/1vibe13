@@ -5,6 +5,8 @@
 #include "CoopCampaignSectionData.h"
 #include "aim.h"
 #include "CampaignClockAdapter.h"
+#include "Campaign Types.h"
+#include "CampaignStats.h"
 #include "email.h"
 #include "FileMan.h"
 #include "files.h"
@@ -13,19 +15,24 @@
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "history.h"
+#include "Intelmarket.h"
 #include "laptop.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
 #include "Merc Hiring.h"
 #include "mercs.h"
+#include "MilitiaInterface.h"
 #include "Overhead.h"
+#include "PMC.h"
 #include "Quests.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Strategic Status.h"
 #include "strategic.h"
+#include "Strategic Town Loyalty.h"
 #include "TacticalActor.h"
 #include "TacticalWorldAdapter.h"
+#include "Town Militia.h"
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 #include <array>
@@ -50,6 +57,8 @@ void ShutdownWithErrorBox(const CHAR8* message)
 
 // What stock's buttons over the list of mails do in the end (email.cpp).
 void SwapMessages(INT32 iIdA, INT32 iIdB);
+// Quests.cpp: what the scripts of the campaign remember.
+extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
 
 namespace
 {
@@ -144,6 +153,39 @@ void Campaign()
 	WriteLedger(FINANCES_DATA_FILE, Bytes{1, 2, 3, 4, 5, 6, 7, 8, 9});
 	WriteLedger(HISTORY_DATA_FILE, Bytes{9, 8, 7});
 	WriteLedger(FILES_DAT_FILE, Bytes{4, 4});
+	NUM_FACILITY_TYPES = 2;
+	gFacilityTypes[1].usFacilityFlags = FACILITYTYPE_PMCENTRYPOINT;
+	gFacilityLocations[SECTOR(14, 9)][1].fFacilityHere = TRUE;
+	gPMCData.usTotalMoneyEarned = 7200; gPMCData.usRegularsHired = 6; gPMCData.usRegularsAvailable = 9; gPMCData.usVeteransAvailable = 3;
+	PMCReinforcesHireEvent team{};
+	team.usSectorToArrive = SECTOR(14, 9); team.usRegulars = 6; team.usVeterans = 1; team.usTimeToArrive = 3000;
+	gPMCHiringEvents.assign(1, team);
+	// A general nobody found: the first line of the intel market.
+	gStrategicStatus.usVIPsLeft = 2;
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(4, 4)].usFlags = ENEMY_VIP_PRESENT;
+	LaptopSaveInfo.sIntelInfoForThisHour[0] = 0; LaptopSaveInfo.sIntelInfoForThisHour[1] = -2;
+	gubModderLuaData[203] = 1; gubModderLuaData[MODDER_LUA_DATA_MAX - 1] = -9;
+	gTownLoyalty[2].ubRating = 63; gTownLoyalty[MAX_TOWNS - 1].ubRating = 7;
+	gGameExternalOptions.fIndividualMilitia = TRUE;
+	gIndividualMilitiaVector.clear();
+	for (UINT32 id = 1; id <= 2; ++id)
+	{
+		MILITIA militia;
+		militia.id = id; militia.flagmask = id == 2 ? MILITIAFLAG_DEAD : 0;
+		militia.origin = MO_ARULCO; militia.originsector = SECTOR(9, 1); militia.sector = SECTOR(9, 1); militia.age = 30;
+		militia.militiarank = REGULAR_MILITIA; militia.bodytype = REGMALE; militia.skin = militia.hair = 1;
+		militia.forename = 3; militia.surname = 4; militia.callsign = 0;
+		militia.healthratio = 87.5f; militia.kills = 5; militia.assists = 2; militia.promotionpoints = 12.0f;
+		MILITIA_BATTLEREPORT report;
+		report.id = 1500; report.flagmask = MILITIA_BATTLEREPORT_FLAG_PROMOTED;
+		militia.history.assign(id + 3, report);
+		gIndividualMilitiaVector.push_back(militia);
+	}
+	gCampaignStats.clear();
+	Incident_Stats battle;
+	battle.usID = 1; battle.usTime = 1500; battle.usSector = SECTOR(9, 1); battle.usIncidentFlags = INCIDENT_WIN;
+	battle.usKills[CAMPAIGNHISTORY_SD_ENEMY_ARMY] = 11; battle.usShots[CAMPAIGNHISTORY_SD_MERC] = 97;
+	gCampaignStats.AddNewIncident(battle);
 	for (const UINT16 slot : {UINT16{0}, UINT16{3}})
 	{
 		TacticalActor& actor = GetJa2SoldierRepository().record(slot);
@@ -178,6 +220,15 @@ void Forget()
 	ShutDownEmailList();
 	FileDelete(const_cast<STR>(FINANCES_DATA_FILE));
 	WriteLedger(HISTORY_DATA_FILE, Bytes(100, 1));
+	gFacilityLocations[SECTOR(14, 9)][1].fFacilityHere = FALSE;
+	NUM_FACILITY_TYPES = 0;
+	gPMCData = {};
+	gPMCHiringEvents.clear();
+	StrategicMap[CALCULATE_STRATEGIC_INDEX(4, 4)].usFlags = 0;
+	std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+	for (TOWN_LOYALTY& town : gTownLoyalty) town.ubRating = 0;
+	gIndividualMilitiaVector.clear();
+	gCampaignStats.clear();
 	Ja2SoldierRepository& soldiers = GetJa2SoldierRepository();
 	for (std::size_t slot = 0; slot < soldiers.capacity(); ++slot) soldiers.record(slot).initialize();
 }
@@ -226,6 +277,22 @@ void OutAndIn()
 	CHECK(actor.roster().active() && actor.identity().profile() == 10 && actor.vitals().health() == 53 &&
 		actor.employment().endTime() == 9003 && !GetJa2SoldierRepository().record(1).roster().active(), "the team is whole");
 	CHECK(LaptopSaveInfo.iCurrentBalance == 34567 && gubFact[117] == 1, "the laptop's records are whole");
+	CHECK(PMCLandingSectors() == std::vector<UINT8>{static_cast<UINT8>(SECTOR(14, 9))} && gPMCData.usRegularsAvailable == 9 &&
+		gPMCHiringEvents.size() == 1 && gPMCHiringEvents[0].usRegulars == 6, "the company's records are whole");
+	LaptopIntelOffer offers[LaptopIntelOffers];
+	ReadIntelOffers(offers);
+	CHECK(offers[0].number == 0 && offers[0].text == 8 && offers[0].price == 50 && offers[1].number == -2 &&
+		gubModderLuaData[203] == 1 && gubModderLuaData[MODDER_LUA_DATA_MAX - 1] == -9, "and the intel market's");
+	CHECK(gCampaignStats.usNumIncidents == 1 && gCampaignStats.mIncidentVector.size() == 1 &&
+		gCampaignStats.mIncidentVector[0].usKills[CAMPAIGNHISTORY_SD_ENEMY_ARMY] == 11 && gCampaignStats.usShots[CAMPAIGNHISTORY_SD_MERC] == 97,
+		"and the history of the battles");
+	CHECK(gGameExternalOptions.usReportsToLoad == 0, "of which this machine's own saves would keep none");
+	CHECK(gTownLoyalty[2].ubRating == 63, "the factories' page knows what the towns think");
+	MILITIA militia;
+	CHECK(TotalNumberIndividualMilitia() == 2 && GetMilitia(1, &militia) && militia.kills == 5 && militia.healthratio == 87.5f &&
+		militia.history.size() == 4 && militia.history[3].id == 1500 && GetMilitia(2, &militia) && (militia.flagmask & MILITIAFLAG_DEAD) &&
+		gLaptopGate.roster == 1, "the militia are whole, one by one");
+	CHECK(MilitiaMayLeaveSector(SECTOR(9, 1)) && !MilitiaMayLeaveSector(SECTOR(13, 2)), "and the page knows where they may go home");
 	unsigned held = 0;
 	for (INT16 y = 1; y <= 16; ++y)
 		for (INT16 x = 1; x <= 16; ++x) held += StrategicMap[CALCULATE_STRATEGIC_INDEX(x, y)].fEnemyControlled ? 1 : 0;

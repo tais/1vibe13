@@ -47,7 +47,6 @@ struct CoopClientItemHands
 	void (*show)(TacticalEntityId merc) = nullptr; // select them, with their panel
 	void (*askMerge)(std::uint16_t slot) = nullptr;
 	void (*reloadSquad)() = nullptr;
-	void (*nextUnderMouse)() = nullptr;
 	void (*whyNoOrder)() = nullptr;               // says why the selected merc takes no order now
 	bool (*escorted)(TacticalEntityId person) = nullptr;
 	const wchar_t* notYet = nullptr;     // the records of the merc have not arrived

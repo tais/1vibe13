@@ -181,6 +181,7 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	HandItemAsksTimerAndDefuse = 45,
 	HandItemAsksRemoteAndDefuse = 46,
 	HandItemAsksTripwireNetwork = 47,
+	HandItemAsksTripwireDisarm = 48,
 	// What stops the item in hand before any step, each in stock's own words
 	// or, where stock only shows a grey cursor, in plain ones: nothing there to
 	// use it on, a person or a place it may not be used on, a broken item, a
@@ -203,7 +204,7 @@ constexpr HandItemQuestion HandItemQuestionAsked(CoopTacticalIntentReceiptReason
 {
 	const std::uint8_t value = static_cast<std::uint8_t>(reason);
 	const std::uint8_t first = static_cast<std::uint8_t>(CoopTacticalIntentReceiptReason::HandItemAsksCorpseUse);
-	return value >= first && value <= static_cast<std::uint8_t>(CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork)
+	return value >= first && value <= static_cast<std::uint8_t>(CoopTacticalIntentReceiptReason::HandItemAsksTripwireDisarm)
 		? static_cast<HandItemQuestion>(value - first + 1) : HandItemQuestion::None;
 }
 // The refusal that asks `question`; only for one of stock's questions.

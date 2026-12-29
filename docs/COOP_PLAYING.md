@@ -241,6 +241,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Move | Click a tile. In a turn-based battle, click twice. |
 | Shoot, hit, throw, first aid | Point at an enemy, or right-click for the action cursor of the item in hand, then click |
 | Use a tool, a bomb, a can, handcuffs... | Take it in the hand, right-click for its cursor, then click the tile or the person. The merc walks there; a bomb's delay or frequency is asked first |
+| Use a computer, a tap or a machine | Empty the hand, right-click for the action cursor, then click it. A grey cursor means that the merc knows how |
+| Rob somebody, or feel for something hidden | Hold Ctrl and click the person or the tile. What the merc finds comes in a list |
+| Ask an enemy to give up, or talk to one | The Talk button on the merc's panel, then click the enemy. The game's menu asks what you want. Giving up yourselves is for the mercs of both of you |
 | Take a head or clothes off a body | A knife in the hand, right-click for its cursor, then click the body |
 | Aim longer | Right-click while the cursor is on the target (turn-based) |
 | Next merc | Space, or the mouse wheel |
@@ -249,6 +252,18 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Reload, fire mode | Alt+R, B |
 | Turn toward the mouse, look | W, L |
 | Climb or jump, through a window | J, Shift+J |
+| Jump over somebody who lies in the way | Click the tile behind them; over a gap, hold Shift and Alt |
+| Walk backwards | Hold Alt and click the tile |
+| Stab with a bayonet | Set the gun to it with B, then right-click for the knife and click the enemy |
+| Choose the next one of several under the mouse | N. With Shift held only somebody on the tile itself counts, so you can click beside them |
+| Lights of your mercs at night | G. Only you see them |
+| High or low angle for grenade launchers | Ctrl+Q, for both of you |
+| Hide among the enemies, or gather intel there | A disguised merc, alone and unseen: A, then the spy's menu. You both go back to the map. A squad in the assignment menu brings the merc out again, into a battle |
+| Change places with a bystander | Stand beside them; when the mouse shows the two arrows, click. X does it for mercs |
+| Canteens, clothes, disguise, better gear | Ctrl+. opens the menu |
+| How far it is, and the chance to hit | F with the mouse on it |
+| Look at the next enemy | E for those the merc sees, Enter in your turn for all you know |
+| Tree tops, tooltips, camera that goes along | T, Shift+D, Alt+F |
 | The menu of ways to move and act | Hold the right button on the ground for a moment |
 | Change stance or climb with the mouse | Hold the left button on the selected merc and draw up or down |
 | Give a merc other work | Hold the right button on them, in a sector you won. One who is at work already: a click does it too |
@@ -287,7 +302,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Plan a fortification | Ctrl+Alt+A to choose it, Ctrl+A to place it, Ctrl+B to tear something down |
 | Break the window just ahead with a crowbar, or drag what is there | \\ |
 | Load Madlab's robot, or give it a part | In the inventory, take the ammunition or the part and click the robot. For ammunition the merc walks up to it |
-| Stop a merc | Esc |
+| Stop a merc, or put the weapon down | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs. The game's menu asks: this merc alone or the whole squad, and whether to go there at once |
 | Get into a vehicle | Click it: the merc walks there. A right-click asks for the seat, also later to change it |
@@ -317,6 +332,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| Weather, and what the team has learned | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
@@ -327,8 +343,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
-- **Shops and laptop:** no trading with the dealers in Arulco. The laptop does not show the later sites (campaign
-  history, W.H.O., private military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
+- **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
+  them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

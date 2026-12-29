@@ -2,6 +2,7 @@
 #include "CoopCampaignSectionData.h"
 
 #include "aim.h"
+#include "CampaignStats.h"
 #include "email.h"
 #include "FileMan.h"
 #include "files.h"
@@ -9,31 +10,38 @@
 #include "GameSettings.h"
 #include "GameVersion.h"
 #include "history.h"
+#include "Intelmarket.h"
 #include "Item Types.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
 #include "MemMan.h"
 #include "Merc Hiring.h"
 #include "mercs.h"
+#include "MilitiaInterface.h"
 #include "Overhead.h"
+#include "PMC.h"
 #include "PostalService.h"
 #include "Quests.h"
 #include "SaveLoadGame.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Strategic Status.h"
+#include "Strategic Town Loyalty.h"
 #include "strategic.h"
 #include "strategicmap.h"
 #include "TacticalActor.h"
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstring>
 #include <memory>
 #include <type_traits>
 #include <utility>
 
 extern CPostalService gPostalService;
+// Quests.cpp: what the scripts of the campaign remember, such as the photos for the intel market.
+extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
 
 using CoopSession::CoopBookReader;
 using CoopSession::CoopBookWriter;
@@ -344,6 +352,130 @@ bool LoadMail(const Bytes& bytes)
 	return true;
 }
 
+// The private military company, as stock saves it, and where its people can land: a client
+// does not know which sectors are quiet.
+bool CaptureCompany(CoopBookWriter& write)
+{
+	const std::vector<UINT8> sectors = PMCLandingSectors();
+	write.u8(static_cast<std::uint8_t>(sectors.size()));
+	write.raw(sectors.data(), sectors.size());
+	Bytes company;
+	if (!CaptureFile(company, [](HWFILE file) { return SavePMC(file) != FALSE; })) return false;
+	write.raw(company.data(), company.size());
+	return true;
+}
+
+bool LoadCompany(const Bytes& bytes)
+{
+	const std::size_t count = bytes.empty() ? 0 : bytes[0];
+	if (bytes.size() < 1 + count) return false;
+	const PMCGlobalData company = gPMCData;
+	const std::vector<PMCReinforcesHireEvent> teams = gPMCHiringEvents;
+	if (!LoadFile(bytes.data() + 1 + count, bytes.size() - 1 - count,
+		[](HWFILE file) { return LoadPMC(file) != FALSE; }))
+	{
+		gPMCData = company;
+		gPMCHiringEvents = teams;
+		return false;
+	}
+	gLaptopGate.pmcSectors.assign(bytes.begin() + 1, bytes.begin() + 1 + static_cast<std::ptrdiff_t>(count));
+	return true;
+}
+
+// What the intel market offers this hour, and the state of the photos to hand in.
+void CaptureIntel(CoopBookWriter& write)
+{
+	LaptopIntelOffer offers[LaptopIntelOffers];
+	ReadIntelOffers(offers);
+	for (const LaptopIntelOffer& offer : offers)
+	{
+		write.i16(offer.number); write.u8(offer.text); write.i32(offer.price);
+	}
+	for (const INT32 value : gubModderLuaData) write.i32(value);
+	// The page of the factories asks the script, and the people of the town.
+	for (const TOWN_LOYALTY& town : gTownLoyalty) write.u8(town.ubRating);
+}
+
+bool LoadIntel(const Bytes& bytes)
+{
+	// Stock's list has room for 128 things to find out, and words for these.
+	constexpr std::int16_t MostIntel = 128;
+	constexpr std::uint8_t LastIntelText = 14;
+	CoopBookReader read(bytes);
+	std::array<LaptopIntelOffer, LaptopIntelOffers> offers;
+	for (LaptopIntelOffer& offer : offers)
+	{
+		offer.number = read.i16(); offer.text = read.u8(); offer.price = read.i32();
+		if (offer.number < -2 || offer.number >= MostIntel || offer.text > LastIntelText) return false;
+	}
+	std::vector<INT32> values(MODDER_LUA_DATA_MAX);
+	for (INT32& value : values) value = read.i32();
+	std::array<UINT8, MAX_TOWNS> loyalty{};
+	for (UINT8& rating : loyalty) rating = read.u8();
+	if (!read.done()) return false;
+	gLaptopGate.intelOffers = offers;
+	std::copy(values.begin(), values.end(), gubModderLuaData);
+	for (std::size_t town = 0; town < loyalty.size(); ++town) gTownLoyalty[town].ubRating = loyalty[town];
+	return true;
+}
+
+// What stock's campaign history tells of the battles. This machine's own limit of reports
+// is for its saved games; how many the campaign keeps is the server's to say.
+bool LoadBattles(const Bytes& bytes)
+{
+	Campaign_Stats stats;
+	const INT16 limit = std::exchange(gGameExternalOptions.usReportsToLoad, INT16(-1));
+	const bool loaded = LoadFile(bytes.data(), bytes.size(), [&](HWFILE file) { return stats.Load(file) != FALSE; });
+	gGameExternalOptions.usReportsToLoad = limit;
+	if (!loaded) return false;
+	gCampaignStats = std::move(stats);
+	return true;
+}
+
+// The militia one by one, as stock saves them, and where they may be dismissed: a client
+// does not know which sectors are quiet.
+bool CaptureMilitia(CoopBookWriter& write)
+{
+	for (unsigned sector = 0; sector < 256; sector += 8)
+	{
+		unsigned mayLeave = 0;
+		for (unsigned bit = 0; bit < 8 && gGameExternalOptions.fIndividualMilitia; ++bit)
+			mayLeave |= MilitiaMayLeaveSector(static_cast<UINT8>(sector + bit)) ? 1u << bit : 0u;
+		write.u8(static_cast<std::uint8_t>(mayLeave));
+	}
+	Bytes roster;
+	if (!CaptureFile(roster, [](HWFILE file) { return SaveIndividualMilitiaData(file) != FALSE; })) return false;
+	write.raw(roster.data(), roster.size());
+	return true;
+}
+
+bool LoadMilitia(const Bytes& bytes)
+{
+	constexpr std::size_t SectorBytes = 32;
+	if (bytes.size() < SectorBytes) return false;
+	std::vector<MILITIA> before;
+	before.swap(gIndividualMilitiaVector);
+	bool good = LoadFile(bytes.data() + SectorBytes, bytes.size() - SectorBytes,
+		[](HWFILE file) { return LoadIndividualMilitiaData(file) != FALSE; });
+	// Stock finds one by the place in the list, and their name by where they come from.
+	for (std::size_t i = 0; good && i < gIndividualMilitiaVector.size(); ++i)
+	{
+		const MILITIA& militia = gIndividualMilitiaVector[i];
+		good = militia.id == i + 1 && militia.origin < MO_MAX && militia.militiarank < MAX_MILITIA_LEVELS;
+	}
+	if (!good)
+	{
+		before.swap(gIndividualMilitiaVector);
+		return false;
+	}
+	std::bitset<256> mayLeave;
+	for (std::size_t sector = 0; sector < mayLeave.size(); ++sector)
+		mayLeave[sector] = ((bytes[sector / 8] >> (sector % 8)) & 1u) != 0;
+	gLaptopGate.militiaMayLeave = mayLeave;
+	++gLaptopGate.roster;
+	return true;
+}
+
 // The soldier table the mercs of the section were put into. A battle's view binds a table
 // of its own (FullEngineCoopClientPresentationActorProxyBank.cpp), which is not theirs.
 Ja2SoldierRepository* loadedInto = nullptr;
@@ -448,6 +580,11 @@ bool CaptureCoopCampaignSection(CoopCampaignSection section, std::vector<std::ui
 		case CoopCampaignSection::History: return CaptureLedger(HISTORY_DATA_FILE, bytes);
 		case CoopCampaignSection::Files: return CaptureLedger(FILES_DAT_FILE, bytes);
 		case CoopCampaignSection::Mercs: if (!CaptureMercs(write)) return false; break;
+		case CoopCampaignSection::Company: if (!CaptureCompany(write)) return false; break;
+		case CoopCampaignSection::Intel: CaptureIntel(write); break;
+		case CoopCampaignSection::Battles:
+			return CaptureFile(bytes, [](HWFILE file) { return gCampaignStats.Save(file) != FALSE; });
+		case CoopCampaignSection::Militia: if (!CaptureMilitia(write)) return false; break;
 		case CoopCampaignSection::Count: return false;
 	}
 	bytes = write.bytes();
@@ -476,6 +613,10 @@ bool LoadCoopCampaignSection(CoopCampaignSection section, const std::vector<std:
 		case CoopCampaignSection::History: return LoadLedger(HISTORY_DATA_FILE, bytes);
 		case CoopCampaignSection::Files: return LoadLedger(FILES_DAT_FILE, bytes);
 		case CoopCampaignSection::Mercs: return LoadMercs(bytes);
+		case CoopCampaignSection::Company: return LoadCompany(bytes);
+		case CoopCampaignSection::Intel: return LoadIntel(bytes);
+		case CoopCampaignSection::Battles: return LoadBattles(bytes);
+		case CoopCampaignSection::Militia: return LoadMilitia(bytes);
 		case CoopCampaignSection::Count: break;
 	}
 	return false;

@@ -921,12 +921,6 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, label) &&
 		label.actor == Id(40, 9) && label.hostile,
 		"where two bodies overlap the frontmost (lowest) one wins");
-	for (const std::size_t further : {0, 1, 2, 3})
-		CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, label, {}, further) &&
-			label.actor == (further % 2 ? Id(1, 2) : Id(40, 9)) && label.body.footY == (further % 2 ? 240 : 260),
-			"stock's n key goes to the one behind, and round again");
-	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 470, 200, heights, label, {}, 5) && !label.actor.valid(),
-		"where nobody stands it finds nobody");
 	const auto lying = [](const TacticalActorSnapshot& actor, FullEngineCoopClientActorScreenBox& box) noexcept {
 		if (actor.id != Id(1, 2)) return;
 		box.left = 340; box.right = 460; box.top = 225; box.bottom = 241;
@@ -940,6 +934,37 @@ void TestHoverLabelPicksTheFrontmostDrawnActor()
 		!label.actor.valid(), "outside the view nothing is labelled");
 	CHECK(ChooseFullEngineCoopClientHoverLabel(world, transform, 470, 200, heights, label) &&
 		!label.actor.valid(), "open ground has no label, and an undrawn actor never gets one");
+	{
+		// N goes from the front one back to the ground and round again.
+		const auto pick = [&](auto counts) {
+			FullEngineCoopClientHoverLabel under;
+			(void)ChooseFullEngineCoopClientHoverLabel(world, transform, 400, 230, heights, under,
+				FullEngineCoopClientNoPictureBox{}, counts);
+			return under.actor;
+		};
+		FullEngineCoopClientHoverCycle cycle;
+		const auto next = [&](std::int32_t tile) {
+			return cycle.next(tile, [&](auto left) {
+				return pick([&left](const TacticalActorSnapshot& actor) noexcept { return left(actor.id); });
+			});
+		};
+		const auto found = [&](std::int32_t tile) {
+			const TacticalEntityId actor = pick([&cycle](const TacticalActorSnapshot& one) noexcept { return cycle.counts(one.id); });
+			cycle.chosen(actor.valid(), tile);
+			return actor;
+		};
+		CHECK(found(7) == Id(40, 9), "without the key the front one is found");
+		CHECK(next(7) && found(7) == Id(1, 2) && found(8) == Id(1, 2), "then the one behind, as long as they are under the mouse");
+		CHECK(next(8) && !found(8).valid() && !found(8).valid() && cycle.active(), "then the ground they stand on");
+		CHECK(next(8) && found(8) == Id(40, 9) && next(8) && next(8) && !found(9).valid() && !cycle.active() &&
+			found(9) == Id(40, 9), "then the front one again, and another tile ends it");
+		CHECK(next(9), "it starts anew");
+		cycle.chosen(false, 9);
+		CHECK(!cycle.active(), "somebody who walked away ends it");
+		CHECK(!cycle.next(3, [](auto) { return TacticalEntityId{}; }) && !cycle.active(), "with nobody there the key does nothing");
+		CHECK(pick([](const TacticalActorSnapshot& actor) noexcept { return actor.grid == 10 * 20 + 10; }) == Id(1, 2),
+			"with Shift only somebody on the tile counts");
+	}
 	auto tank = Actor(Id(42, 9), 1, 11 * 20 + 11, TacticalStance::Standing, true);
 	tank.presentation.bodyType = static_cast<std::uint8_t>(FullEngineCoopClientBigBody::TankNorthWest);
 	const auto armour = Snapshot({merc, tank});

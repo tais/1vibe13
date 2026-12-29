@@ -312,8 +312,7 @@ void Keys()
 	CHECK(ChooseKey('B', false, false).newInventory && ChooseKey('q', false, true).newInventory && !ChooseKey('K', false, false).newInventory &&
 		!ChooseKey('Q', false, false).newInventory && !ChooseKey('M', false, false).newInventory,
 		"packs and the second set need stock's new inventory; Shift+K looks through the old one as well");
-	CHECK(ChooseKey('n', false, false).does == KeyDoes::NextUnderMouse && nothing('n', true, false), "n goes through who stands there");
-	CHECK(nothing('s', false, false) && nothing('b', false, false) && nothing('k', false, false) && nothing('a', false, true),
+	CHECK(nothing('n', false, false) && nothing('s', false, false) && nothing('b', false, false) && nothing('k', false, false) && nothing('a', false, true),
 		"small letters belong to others");
 	CHECK(ChooseMenuButton(0).key == CoopItemKey::Goggles && ChooseMenuButton(1).does == KeyDoes::ReloadSquad &&
 		ChooseMenuButton(3).does == KeyDoes::Nothing && ChooseMenuButton(7).sector == CoopSectorItemsAct::Organize &&

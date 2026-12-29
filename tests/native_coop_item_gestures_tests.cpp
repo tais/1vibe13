@@ -2,6 +2,7 @@
 // every gesture whole or not at all, and no item, round or coin more or less afterwards,
 // whatever two players order one after the other from old pictures.
 #include "DedicatedCoopItemGestures.h"
+#include "DedicatedCoopPlayerPause.h"
 #include "DedicatedCoopTacticalHost.h"
 
 #include "Animation Cache.h"
@@ -555,6 +556,32 @@ std::size_t OnGroundOf(UINT16 item)
 	return count;
 }
 
+// The moment is every other order's, for a pocket as for a key.
+void TheMoment(CoopBookView& view, TacticalActor& ivan)
+{
+	Strip(ivan);
+	Give(ivan.inventory()[HANDPOS], Rag, {80});
+	const auto orders = [&](CoopBookOutcome outcome) {
+		const CoopItemPut put = Onto(Held(ivan, HANDPOS, 1), ivan, BIGPOCK1POS);
+		return Do(view, put).outcome == outcome && Do(view, CoopItemKeyOrder{GetJa2TacticalEntityId(ivan), CoopItemKey::Hands, 0}).outcome == outcome &&
+			ivan.inventory()[HANDPOS].usItem == Rag && !ivan.inventory()[BIGPOCK1POS].exists();
+	};
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 1);
+	CHECK(orders(CoopBookOutcome::NotNow), "not while a shot is under way");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
+	CHECK(orders(CoopBookOutcome::NotNow), "nor in the enemy's turn");
+	Fight(false);
+	gTacticalStatus.fAutoBandageMode = TRUE;
+	CHECK(orders(CoopBookOutcome::NotNow), "nor while the squad bandages itself");
+	gTacticalStatus.fAutoBandageMode = FALSE;
+	CHECK(BeginDedicatedCoopPlayerPause(PeerIdentity{}, L"One") && orders(CoopBookOutcome::NotNow), "nor while a player has paused the game");
+	EndDedicatedCoopPlayerPause("the test goes on");
+	ivan.assignment().current() = DOCTOR;
+	CHECK(orders(CoopBookOutcome::Refused), "and a doctor at work is not on the field");
+	ivan.assignment().current() = FIRST_SQUAD;
+	CHECK(Works(Do(view, Onto(Held(ivan, HANDPOS, 1), ivan, BIGPOCK1POS))) && ivan.inventory()[BIGPOCK1POS].usItem == Rag, "else it is done");
+}
+
 // One thing made of two, and one hung onto another.
 void Together(CoopBookView& view, TacticalActor& ivan)
 {
@@ -1055,6 +1082,8 @@ int main()
 	Keys(one, ivan);
 	std::puts("backpack");
 	Backpack(one, ivan);
+	std::puts("the moment");
+	TheMoment(one, ivan);
 	std::puts("one of two");
 	Together(one, ivan);
 	std::puts("the robot");
