@@ -4765,14 +4765,16 @@ extract_brace_bounded_slice(coop_conversation_source
   coop_conversation_talk_slice "Cannot bound talk preflight")
 # 11.8: within stock's talk radius a talk now; beyond it stock's walk-up
 # (HandleTalkInit): to the talk spot found inside the path probe scope, with
-# the talk pending until the merc arrives. Somebody without a name says a line,
-# whoever can be captured gets stock's box on the player's screen, and a shop is no talk.
+# the talk pending until the merc arrives. Somebody without a name says a line or
+# trades (DedicatedCoopShop), and whoever can be captured gets stock's box on the
+# player's screen.
 require_ordered_fragments(coop_conversation_source
-  "Somebody without a name may only be talked to for the line they say"
+  "Somebody without a name may only be talked to for the line they say or to trade"
   "bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept"
-  "GetCivType(&person) == CIV_TYPE_NA) return false;"
+  "if (person.interaction().isNonNpcTrader()) return true;"
+  "if (GetCivType(&person) == CIV_TYPE_NA) return false;"
   "TacticalActorConditions::canBeCaptured(person)) return true;"
-  "!person.interaction().isNonNpcTrader();")
+  "return person.aiBehavior().neutral() || person.roster().side() == merc.roster().side();")
 require_ordered_fragments(coop_conversation_talk_slice
   "Talk preflight lost its idle-panel, exact-pair, stock-sight, stock-points, stock-radius or walk-up checks"
   "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"
@@ -4869,6 +4871,8 @@ require_ordered_fragments(coop_conversation_choice_slice
   "return false;"
   "if (merc.identity().profile() != sourceProfile && approach != 0)"
   "return false;"
+  "if (approach == APPROACH_BUYSELL && IsMercADealer(npcProfile))"
+  "GoToShopFromTalkPanel();"
   "(void)HandleTalkingMenuEscape(TRUE, FALSE);"
   "person->aiPlanning().nextAction() = AI_ACTION_WAIT;"
   "Converse(gTalkPanel.ubCharNum, gubSrcSoldierProfile, static_cast<INT8>(approach), 0);")
@@ -4883,7 +4887,7 @@ require_ordered_fragments(coop_conversation_command_source
 
 # Giving an item to an NPC: the authority has no item cursor, so the source slot
 # is emptied before the stock SoldierGiveItem and restored if no give pends;
-# shopkeepers (their give opens the shop GUI) and recruited RPCs are refused;
+# a dealer puts the item on the table of their shop and recruited RPCs are refused;
 # and the two native fallbacks that would hand an item back to a cursor place
 # it on the giver or their tile instead in dedicated co-op.
 extract_brace_bounded_slice(coop_conversation_command_source
@@ -4895,7 +4899,7 @@ require_ordered_fragments(coop_give_resolve_slice
   "if (actorState != command.expectedActorStateFingerprint)"
   "objectState != command.sourceStateFingerprint"
   "target->roster().team() == OUR_TEAM"
-  "IsMercADealer(target->identity().profile()) || RPC_RECRUITED(target)"
+  "RPC_RECRUITED(target)) return fail(\"give-npc\");"
   "target->position().gridNo() != command.expectedTargetGrid"
   "FindAdjacentGridEx(live, target->position().gridNo(), &direction, &adjusted, TRUE, FALSE) !=\n\t\t\tlive->position().gridNo()")
 require_ordered_fragments(coop_conversation_command_source
@@ -4919,6 +4923,11 @@ require_ordered_fragments(coop_give_handle_items_source
   "pSoldier->pendingItem().clearObject();"
   "pSoldier->pendingAction().action() == MERC_GIVEITEM"
   "pSoldier->pendingAction().clearAction();"
+  "EndDedicatedCoopDealerGift( *pSoldier, *pTSoldier );"
+  "if ( ShopTableOnly() )"
+  "OBJECTTYPE gift( gTempObject );"
+  "ShopTableHostGets( *pSoldier, *pTSoldier, gift );"
+  "EndDedicatedCoopDealerGift( *pSoldier, *pTSoldier );"
   "InitiateConversation( pTSoldier, pSoldier, APPROACH_GIVINGITEM"
   "DedicatedCoopGiveReturnsToGiver() && pSoldier->pendingAction().action() == MERC_GIVEITEM"
   "pSoldier->pendingAction().clearAction();")
@@ -10990,7 +10999,7 @@ require_ordered_fragments(coop_map_view_screen_source
   "MapView.show(status, presentation.state.worldGeneration,"
   "void SynchronizeMapView("
   "bool wanted = Controller.interruptFocusDue();"
-  "if (wanted || !MapView.open()) CloseMapView();"
+  "if (wanted || CoopClientTrades() || !MapView.open()) CloseMapView();"
   "bool MapCampaignStatus("
   "MapView.asMap(campaign,"
   "void AskToLeaveForMap("
@@ -12272,7 +12281,8 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopSpeech.cpp" coop_speech_server_source
 require_ordered_fragments(coop_speech_server_source
   "Ending a line may stop it on the server only as the speech ledger decides"
   "CoopSession::CoopConversationUseFor(panel.initiator, panel.npcSource,"
-  "if (state.ledger.skip(number, view.player, usesPanel, CurrentListeners(Clock::now())) && DialogueActive())"
+  "state.ledger.talkingKind() == CoopLineKind::Shop ? DedicatedCoopShopIsFor(view.player) : usesPanel;"
+  "if (state.ledger.skip(number, view.player, usesIt, CurrentListeners(Clock::now())) && DialogueActive())"
   "DialogueAdvanceSpeech();"
   "view.controls(identity) ? ResolveJa2TacticalEntity(identity) : nullptr;")
 foreach(coop_speech_forbidden IN ITEMS "ShutupaYoFace" "EmptyDialogueQueue" "PauseDialogueQueue" "DoMessageBox")
@@ -13736,9 +13746,8 @@ require_ordered_fragments(coop_native_prompt_table_source
   "keeps coming back"
   "bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept"
   "if (!options.enabled || options.mode != DedicatedServerMode::Coop) return false;"
-  "case SHOPKEEPER_SCREEN:"
-  "Trading is not possible in co-op yet."
-  "case SEX_SCREEN:")
+  "case SEX_SCREEN:"
+  "case SHOPKEEPER_SCREEN:")
 # A stock screen only a person could leave must not open on the co-op server.
 file(READ "${SOURCE_ROOT}/Ja2/gameloop.cpp" coop_refused_screen_loop_source)
 require_ordered_fragments(coop_refused_screen_loop_source
@@ -55669,6 +55678,15 @@ require_ordered_fragments(coop_pages_screen_source
   "if (!presentationReady) CoverCoopClientAutoResolve();"
   "if (panelOpen) (void)Controller.openInventory(behind);"
   "if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))")
+require_ordered_fragments(coop_pages_screen_source
+  "Stock's shop keeps the battle's last picture behind it, so nothing may lie open over the battle when it comes up"
+  "static void ClearBattleForShop() noexcept"
+  "CloseBattleMenus();"
+  "CloseCoopClientSkillBoxes();"
+  "ClosePickupMenu();"
+  "ServeCoopClientItemGestures(nullptr);"
+  "if (CoopClientTrades()) ClearBattleForShop();"
+  "if (ServeCoopClientShop(clear,")
 file(READ "${SOURCE_ROOT}/sgp/sgp.cpp" coop_pages_window_source)
 require_ordered_fragments(coop_pages_window_source
   "Whoever hosts must be asked about the server before the window closes, and a closed or stopped program starts no other one"
@@ -55717,3 +55735,92 @@ file(READ "${SOURCE_ROOT}/Ja2/MainMenuScreen.cpp" coop_lobby_menu_source)
 require_ordered_fragments(coop_lobby_menu_source
   "The main menu must ask which multiplayer game is meant, and offer co-op only where the program can start itself again"
   "SetMainMenuExitScreen( COOP_LOBBY_SCREEN );" "if ( !CoopLobbyPossible() )" "MultiplayerGameChosen( MSG_BOX_RETURN_NO );")
+
+# The chapter Shop: the server keeps the table with stock's own functions and no screen, and
+# the client shows stock's screen over a copy, where every click is an order.
+file(READ "${SOURCE_ROOT}/Tactical/ShopKeeper Interface.cpp" coop_shop_stock_source)
+require_ordered_fragments(coop_shop_stock_source
+  "Stock's shop must ask its two hosts before it moves anything or opens a screen"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Transaction ) )"
+  "if ( !ShopScreenHostTakes( ShopScreenPart::Leave ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Goods, ubSelectedInvSlot ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Goods, ubSelectedInvSlot, TRUE ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::DealersOffer, ubSelectedInvSlot, TRUE ) )"
+  "ShopScreenHostTakes( ShopScreenPart::DealersOffer, ubSelectedInvSlot ) )"
+  "ShopScreenHostTakes( ShopScreenPart::PlayersOffer, ubSelectedInvSlot ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::PlayersOffer, ubSelectedInvSlot, TRUE ) )"
+  "if ( ShopTableHostOpens( GetArmsDealerIDFromMercID( ubArmsDealer ), NOBODY.i ) )"
+  "if ( ShopTableHostOpens( ubArmsDealerID, aMercID.i ) )"
+  "ShopTableHostAsks( ShopTableQuestion::TooPoor, (UINT32)( iMissing - balance ) )"
+  "if ( ShopScreenHostTakes( ShopScreenPart::Quiet ) )")
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopShop.cpp" coop_shop_server_source)
+require_ordered_fragments(coop_shop_server_source
+  "A shop must close by itself with its customer, and take orders from nobody but the customer's player"
+  "if (IsJa2TacticalCombatActive()) return {\"a fight began\", "
+  "return view.tactical && view.controls(shop.customer) && (IsZero(shop.player) || view.player == shop.player)"
+  "if (player == players.end()) return {\"the customer's player is gone\"}"
+  "if (shop.inReach && !inReach)\n\t\treturn {\"the customer walked away\", "
+  "person->awareness().visibility() < 0) continue;"
+  "if (!shop.number || shop.number != number || shop.player != view.player)"
+  "CloseShopTable(customer, grid, level)"
+  "else\n\t{\n\t\tbook.truncate(CoopBookChapter::Shop, CoopShopHandPage);"
+  "if (shop.player == view.player) shop.written = 0;"
+  "if (ItemAt(click.place, click.slot) != click.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
+  "LookAtShopTable(*customer);\n\tif (table != ShopTableRevision()) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
+  "if (!question || question != shop.question || !ShopTableWaitsForAnswer())"
+  "LookAtShopTable(*customer);"
+  "TacticalActor* const next = view.controls(id) ? InSector(id) : nullptr;")
+file(READ "${SOURCE_ROOT}/Tactical/Interface Dialogue.cpp" coop_shop_talk_source)
+require_ordered_fragments(coop_shop_talk_source
+  "Stock's word for the shop in the talk panel is one function, for stock's click and for a co-op player's order"
+  "void GoToShopFromTalkPanel( void )"
+  "if ( NPCHasUnusedRecordWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL ) )"
+  "TriggerNPCWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL, TRUE );"
+  "DeleteTalkingMenu( );"
+  "EnterShopKeeperInterfaceScreen( gTalkPanel.ubCharNum );"
+  "if( IsMercADealer( gTalkPanel.ubCharNum ) )"
+  "GoToShopFromTalkPanel( );")
+file(READ "${SOURCE_ROOT}/Tactical/ShopTable.cpp" coop_shop_table_source)
+# Stock's shop asserts that an item's owner stands at the counter, and an assert stops the server.
+require_ordered_fragments(coop_shop_table_source
+  "Nothing may stay on the table whose owner cannot trade any more"
+  "return owner && CanMercInteractWithSelectedShopkeeper( owner );"
+  "void LookIntoPockets( )"
+  "!SameThing( *pocket, slot.ItemObject ) || !standsHere( slot ) ||"
+  "!SameThing( *pocket, slot.ItemObject ) || !standsHere( slot ) ||"
+  "if ( !pocket || pocket->exists( ) || !StandsHere( gMoveingItem ) ) gMoveingItem.bSlotIdInOtherLocation = -1;"
+  "if ( missing != (INT64)uiAsked )")
+foreach(coop_shop_forbidden IN ITEMS "DoMessageBox" "DoSkiMessageBox" "SetPendingNewScreen" "LeaveTacticalScreen" "PauseGame"
+    "LockPauseState" "MSYS_DefineRegion" "MarkAButtonDirty" "MSG_UI_FEEDBACK")
+  string(FIND "${coop_shop_table_source}${coop_shop_server_source}" "${coop_shop_forbidden}" coop_shop_forbidden_at)
+  if(NOT coop_shop_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The server's shop has no screen, no box and no pause; found '${coop_shop_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientShop.cpp" coop_shop_client_source)
+foreach(coop_shop_forbidden IN ITEMS "LaptopSaveInfo" "AddTransactionToPlayersBook" "gArmsDealersInventory" "SetFactTrue"
+    "TacticalCharacterDialogue" "TriggerNPC" "PlaceObject" "GetWorldTotalMin" "PauseGame" "PerformTransaction")
+  string(FIND "${coop_shop_client_source}" "${coop_shop_forbidden}" coop_shop_forbidden_at)
+  if(NOT coop_shop_forbidden_at EQUAL -1)
+    message(FATAL_ERROR "The client's shop is a picture of the server's table and changes nothing itself; found '${coop_shop_forbidden}'")
+  endif()
+endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_shop_runtime_source)
+require_ordered_fragments(coop_shop_runtime_source
+  "What lies on a dealer's table must be back with its owners before a save, before the sector goes and before the server stops"
+  "HostDedicatedCoopShops();"
+  "EndDedicatedCoopShop(\"the campaign is saved\")"
+  "const auto saved = boot.checkpoint(GetWorldTotalMin(), !required)"
+  "InPlace checkpointInPlace(GameContext& context) noexcept"
+  "if (!DedicatedCoopShopLetsSave()) return InPlace::NotNow;\n\t\tconst auto saved = boot.checkpoint(GetWorldTotalMin(), true);"
+  "EndDedicatedCoopShop(\"an older game is loaded\");"
+  "bool beginWorldDrain() noexcept"
+  "EndDedicatedCoopShop(\"the sector is left\")"
+  "bool stopAdmissionForPostCombatReturn() noexcept"
+  "EndDedicatedCoopShop(\"the sector is left\")"
+  "EndDedicatedCoopShop(\"the server stops\")"
+  "UnhostDedicatedCoopShops()")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_shop_teardown_source)
+require_ordered_fragments(coop_shop_teardown_source
+  "Stock's shop must go before the panels, the soldiers and the faces it shows"
+  "void teardown() noexcept override" "SuspendCoopClientShop()" "CloseCoopClientStockPanels()")

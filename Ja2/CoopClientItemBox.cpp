@@ -715,7 +715,8 @@ void Press(State& state, ItemBoxPress press, UINT32 which)
 			PressAmmunition(state, *gpItemDescObject, inside >= 0 ? UINT8{0} : state.thing.object);
 			return;
 		case ItemBoxPress::Transform: PressTransform(state, which); return;
-		case ItemBoxPress::Arm: PressArm(state); return;
+		// Stock sets no bomb in a shop.
+		case ItemBoxPress::Arm: if (GetCurrentScreen() != SHOPKEEPER_SCREEN) PressArm(state); return;
 		case ItemBoxPress::SplitCrate: if (inside < 0) Send(state, OrderFor(Order(state, Act::SplitCrate))); return;
 		case ItemBoxPress::GrenadeMode:
 		{

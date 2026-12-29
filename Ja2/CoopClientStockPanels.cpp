@@ -689,10 +689,17 @@ void RunMouse(std::uint16_t event, std::int32_t x, std::int32_t y)
 	if (CoopClientItemBoxChanged()) Panels().dirty = true;
 }
 
-// The box knows only what comes out of a pocket of the merc it lies over.
-CoopClientItemBoxHeld HeldBy(const Host& host) noexcept
+// The box knows only what comes out of a pocket of the merc it lies over, or what a shop
+// says is in hand.
+CoopClientItemBoxHeld HeldBy(const Host& host, const CoopClientStockPanelsView& view) noexcept
 {
 	CoopClientItemBoxHeld held;
+	if (view.heldElsewhere)
+	{
+		held.item = view.heldElsewhere;
+		held.slot = view.heldElsewhereSlot;
+		return held;
+	}
 	if (host.heldSlot >= NoItemBoxSlot || host.holder != host.merc) return held;
 	held.slot = static_cast<std::uint8_t>(host.heldSlot);
 	held.object = host.heldObject;
@@ -789,7 +796,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	ShowGoesOn(host.picture.goesOn, picture.goesOn, view.goesOnWord);
 	if (records || picture != host.picture) host.dirty = true;
 	host.picture = std::move(picture);
-	FollowCoopClientItemBox(merc ? view.merc : TacticalEntityId{}, HeldBy(host));
+	FollowCoopClientItemBox(merc ? view.merc : TacticalEntityId{}, HeldBy(host, view));
 	if (CoopClientItemBoxChanged()) host.dirty = true;
 	ShowBar(host, turn, view);
 	MoveBar(host, view.progress);

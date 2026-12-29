@@ -1,4 +1,5 @@
 #include "DedicatedCoopConversation.h"
+#include "DedicatedCoopShop.h"
 #include "TacticalEntityHost.h"
 #include "TacticalActor.h"
 #include "TacticalActorEmploymentTypes.h"
@@ -23,16 +24,18 @@
 
 namespace
 {
-// Somebody without a name says one line and no panel opens (StartCivQuote). Whoever can be
-// captured is asked what the merc wants of them, in a box on the player's own screen
-// (CoopWorldUse.h). Stock opens a shop for some; that order is not a talk.
+// Somebody without a name says one line and no panel opens (StartCivQuote), or trades
+// (DedicatedCoopShop). Whoever can be captured is asked what the merc wants of them, in a
+// box on the player's own screen (CoopWorldUse.h).
 bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept
 {
-	if (!IsValidTalkableNPC(person.identity().id(), FALSE, FALSE, TRUE) || GetCivType(&person) == CIV_TYPE_NA) return false;
+	if (!IsValidTalkableNPC(person.identity().id(), FALSE, FALSE, TRUE)) return false;
+	// A merchant who will not trade says so themselves (TacticalActorInteractions.cpp).
+	if (person.interaction().isNonNpcTrader()) return true;
+	if (GetCivType(&person) == CIV_TYPE_NA) return false;
 	if ((gSkillTraitValues.fCOTurncoats || gGameExternalOptions.fEnemyCanSurrender ||
 		gGameExternalOptions.fPlayerCanAsktoSurrender) && TacticalActorConditions::canBeCaptured(person)) return true;
-	return (person.aiBehavior().neutral() || person.roster().side() == merc.roster().side()) &&
-		!person.interaction().isNonNpcTrader();
+	return person.aiBehavior().neutral() || person.roster().side() == merc.roster().side();
 }
 
 struct PendingRequest
@@ -99,6 +102,7 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 	using Code = DedicatedCoopTalkCode;
 	if (!IsJa2TacticalWorldLoaded()) return Code::WorldUnavailable;
 	if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;
+	if (DedicatedCoopShopKeeps(target)) return Code::PanelBusy;
 	TacticalActor* const merc = ResolveJa2TacticalEntity(actor);
 	if (!merc || !merc->roster().active() || !merc->roster().inSector() || merc->roster().team() != OUR_TEAM ||
 		merc->vitals().health() < OKLIFE || merc->identity().profile() == NO_PROFILE) return Code::ActorUnavailable;
@@ -144,6 +148,11 @@ CoopSession::PeerIdentity TakeDedicatedCoopConversationRequest(TacticalEntityId 
 	const PendingRequest request = pendingRequest;
 	pendingRequest = {};
 	return request.merc == merc && request.npc == npc ? request.peer : CoopSession::PeerIdentity{};
+}
+
+TacticalEntityId DedicatedCoopTalkRequester(TacticalEntityId npc) noexcept
+{
+	return pendingRequest.npc == npc ? pendingRequest.merc : TacticalEntityId{};
 }
 
 void SetDedicatedCoopConversationState(const DedicatedCoopConversationState& state) noexcept

@@ -8,6 +8,7 @@
 #include "Animation Cache.h"
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Arms Dealer Init.h"
 #include "CoopItemRecords.h"
 #include "GameContext.h"
 #include "GameSettings.h"
@@ -52,6 +53,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 int iWindowedMode = 1;
@@ -76,7 +78,8 @@ constexpr UINT16 Rag = 900, Pistol = 901, Rifle = 902, Clip = 903, Box = 904, Ki
 constexpr UINT8 Here = 1, Full = 2;                  // pocket kinds
 constexpr UINT8 PistolRounds = 6, BoxRounds = 20, CrateRounds = 40;
 constexpr UINT8 RobotProfile = 150;
-static_assert(RobotProfile != NO_PROFILE);
+constexpr UINT8 DealerProfile = 124;
+static_assert(RobotProfile != NO_PROFILE && DealerProfile != NO_PROFILE);
 
 INT32 Middle() { return (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2; }
 
@@ -478,6 +481,22 @@ void BetweenMercs(CoopBookView& view, CoopBookView& other, TacticalActor& ivan, 
 	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[BIGPOCK1POS].exists() && Count() == before,
 		"with no room there it stays");
 	Strip(guest);
+
+	// A dealer takes something as anybody does: only the way to this one is closed.
+	const UINT8 keeper = std::exchange(armsDealerInfo[0].ubShopKeeperID, DealerProfile);
+	gMercProfiles[DealerProfile].Type = PROFILETYPE_NPC;
+	TacticalActor& dealer = Person(200, Middle() + 15);
+	dealer.identity().profile() = DealerProfile;
+	dealer.roster().team() = CIV_TEAM;
+	dealer.awareness().visibility() = 1;
+	before = Count();
+	CHECK(IsMercADealer(DealerProfile), "the fixture has a dealer");
+	answer = Do(view, CoopItemHand{Held(ivan, BIGPOCK1POS, 1), GetJa2TacticalEntityId(dealer), dealer.position().gridNo(), 0});
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && ivan.inventory()[BIGPOCK1POS].exists() && Count() == before &&
+		!ivan.pendingAction().active() && ((ivan.status().flags() | dealer.status().flags()) & SOLDIER_ENGAGEDINACTION) == 0,
+		"a dealer out of reach gets nothing, and the player reads why");
+	dealer.roster().active() = dealer.roster().inSector() = FALSE;
+	armsDealerInfo[0].ubShopKeeperID = keeper;
 
 	// Down at the feet.
 	before = Count();

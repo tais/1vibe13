@@ -1015,7 +1015,11 @@ int RunBox(int argc, char** argv)
 }
 }
 
-int main(int argc, char** argv)
+// The shop's test has all of this and a main of its own (native_coop_client_shop_tests.cpp).
+#ifndef COOP_ITEM_BOX_MAIN
+#define COOP_ITEM_BOX_MAIN main
+#endif
+int COOP_ITEM_BOX_MAIN(int argc, char** argv)
 {
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	int result = 1;

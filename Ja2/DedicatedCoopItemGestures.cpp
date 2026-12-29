@@ -2,13 +2,13 @@
 
 #include "CoopItemRecords.h"
 #include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopShop.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "GameContext.h"
 #include "SoldierRepository.h"
 
 #include "Animation Control.h"
 #include "Animation Data.h"
-#include "Arms Dealer Init.h"
 #include "Assignments.h"
 #include "Dialogue Control.h"
 #include "Disease.h"
@@ -718,8 +718,9 @@ CoopBookAnswer Give(TacticalActor& giver, TacticalActor& person, const CoopHeldI
 {
 	if (IsJa2TacticalCombatActive()) return Refused(L"Not in the middle of a fight.");
 	if (gfInTalkPanel || DedicatedCoopConversationStarting() || (person.status().flags() & SOLDIER_ENGAGEDINACTION) != 0) return NotNow();
-	if (person.roster().team() == gbPlayerNum || IsMercADealer(person.identity().profile()) ||
-		person.position().level() != giver.position().level()) return Refused();
+	if (person.roster().team() == gbPlayerNum || person.position().level() != giver.position().level()) return Refused();
+	// Handed to a dealer, it lies on the table of their shop, which has one customer at a time.
+	if (DedicatedCoopShopKeeps(GetJa2TacticalEntityId(person))) return Refused(L"They are busy with a customer.");
 	if (!EnoughPoints(&giver, static_cast<INT16>(GetAPsToGiveItem(&giver, person.position().gridNo())), 0, FALSE))
 		return Refused(TacticalStr[NotEnoughPoints]);
 	Worn worn(giver);

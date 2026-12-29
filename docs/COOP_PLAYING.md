@@ -211,6 +211,10 @@ options, or just close the game.
   crows, enemy taunts, a silent Skyrider, quiet training, repairing and doctoring, high grenade angles, the alternative path
   search, tracers for single shots, notes when mercs go to sleep or wake up, sneaking in real time and the forced turn mode.
   Any of you may switch them, and the messages say who did.
+- **Shops:** talk to a dealer and click Buy/Sell or Repair, or hand them something from the inventory, as in single player.
+  The clock runs on and the other player goes on playing. A dealer has one customer at a time; the other one hears that they
+  are busy. When a fight begins, the merc walks off or the line breaks, the shop closes and everything on the table goes back
+  to its owner.
 - **Money is shared.** The hospital and whoever sells a vest want cash from a merc's hands, so take some out of the
   account first.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
@@ -351,8 +355,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
 - **Vehicles:** nobody is run over on purpose, and cars take no stairs.
-- **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
-  them on: rebel command, the briefing room and the encyclopedia.
+- **Laptop:** three sites are hidden, also when your settings switch them on: rebel command, the briefing room and the
+  encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Language:** English only.
 

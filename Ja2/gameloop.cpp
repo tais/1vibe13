@@ -28,6 +28,7 @@
 #include "DedicatedCoopNativePrompt.h"
 	#include "CoopClientPages.h"
 	#include "CoopClientScenes.h"
+	#include "CoopClientShop.h"
 #include "DedicatedCoopPlayerPause.h"
 	#include "CoopClientAtmosphere.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
@@ -733,8 +734,8 @@ static FramePlan PrepareFullEngineCoopClientFrame()
 	if (presentationReady && GetCurrentScreen() == GAME_SCREEN)
 	{
 		HandleFullEngineCoopClientInput();
-		// Stock's own page drew this frame; the battle behind it waits.
-		if (CoopClientPageOpen()) return FramePlan{};
+		// Stock's own page or its shop drew this frame; the battle behind it waits.
+		if (CoopClientPageOpen() || CoopClientShopOpen()) return FramePlan{};
 		RefreshFullEngineCoopClientPresentationFocus();
 		const UINT32 requested = HandleRegisteredScreen(GAME_SCREEN);
 		if (requested != GAME_SCREEN)

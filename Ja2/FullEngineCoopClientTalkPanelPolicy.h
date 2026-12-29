@@ -45,7 +45,7 @@ inline constexpr std::int32_t TalkPanelFaceHeight = 100;
 // APPROACH_THREATEN, APPROACH_BUYSELL, APPROACH_RECRUIT (TacticalAI/NPC.h).
 inline constexpr std::size_t TalkPanelRows = 6;
 inline constexpr std::array<std::uint8_t, TalkPanelRows> TalkPanelRowApproaches{5, 1, 2, 3, 28, 4};
-// Row 4: "Give" (a dealer's buy/sell word in stock; see 11.27b).
+// Row 4: "Give" (for a dealer the word of their trade: CoopClientShopWord).
 inline constexpr std::size_t TalkPanelGiveRow = 4;
 
 struct TalkPanelPoint

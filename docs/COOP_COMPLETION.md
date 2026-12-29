@@ -3537,7 +3537,7 @@ The server prepares `AuthoritativeGiveItemCommand` (journal tag 41) against
 the client's exact inventory revision, the merc's pose and fingerprints, the
 source object's fingerprint and the NPC's grid. At execution it re-checks all of
 it plus peaceful real time, no open talk panel and adjacency, and refuses
-shopkeepers (their give opens the shop GUI, which co-op does not support yet)
+shopkeepers (stock opens the shop for that: see "Shops")
 and recruited RPCs. Then it runs the stock path:
 
 - The authority has no item cursor, so the source slot is emptied first and the
@@ -4955,10 +4955,9 @@ Installed evidence:
   campaign's clock stands still fails the run by name (`campaign.native-prompt
   ... keeps coming back`). A box dropped because another is open is also named.
 - Stock screens only a person could leave do not open on the server
-  (`RefuseDedicatedCoopScreen`): a dealer's shop ("Trading is not possible in
-  co-op yet."), the brothel's scene (its time passes), a script's picture, the
-  options and the save screen. Before, a talk that ended in the shop left the
-  server there for good.
+  (`RefuseDedicatedCoopScreen`): the brothel's scene (its time passes), a
+  script's picture, the options and the save screen. A dealer's shop needs no
+  screen on the server either: it keeps the table itself (see "Shops").
 - Answered boxes log "[dedicated] native prompt answered OK|YES|NO (kind):
   text", so a playtest log shows every decision the server took.
 
@@ -9717,8 +9716,8 @@ Negative controls:
   checks and B's refused click had passed before it.
 
 Left (11.27b and later):
-- A dealer's Give (buy and sell), and stock's ten-second wait of the NPC
-  after Give.
+- Stock's ten-second wait of the NPC after Give. (A dealer's Buy/Sell is
+  done: see "Shops".)
 - A click on the name (stock's "who are you"), a click on the panel or the
   subtitle to cut a line short, and Backspace. Stock's Esc also closes the
   panel while the last line is still being said (its queue is empty); here
@@ -15968,3 +15967,84 @@ visit with it. The server's own save hung on the time leader's pause and reconne
 
 Tests: `tactical_battle_checkpoint_policy`, `native_coop_saves`, `dedicated_server_options`, and in the installed game
 `full_engine_coop_installed_sector_save.py`: win, walk, the server's own save, kill the server, go on there, leave.
+
+## Shops
+
+A click on Buy/Sell, Buy, Sell or Repair in the talk panel opens stock's own shop screen over the battle, with the merc's
+panel under it. Whoever trades has everything stock has there: the goods with their pages and prices, both offers, the
+Transaction button, the dealer's face, words and voice, repairs with the owner's small face and the hour they are done,
+bribes, change, the account, the item box, the stack popup and the money box.
+
+**The server keeps the table.** `Tactical/ShopTable.cpp` runs stock's shop in stock's own variables and with stock's own
+functions, and without a screen. `Tactical/ShopHost.h` is what stock asks: with a table host bound,
+`EnterShopKeeperInterfaceScreen` opens nothing but tells the host who wants to trade with whom, no box, button or cursor is
+touched, and a question of the deal goes to the player instead of into a box nobody can click. So prices, moods, flaws,
+stock, repair times, facts, records and quotes are stock's, and are saved with the campaign as stock saves them.
+
+**The client shows it.** `Ja2/CoopClientShop.cpp` hosts stock's screen (`Tactical/ShopKeeper Interface.cpp`) on a copy.
+Every click that would move something is an order; what comes back changes the picture. Nothing is priced, moved or paid on
+the client. A shared question, a Meanwhile scene, the map or a lost connection takes the screen down and not the shop: it
+comes back as long as the server keeps the shop open, with the same table and with a question that still stands.
+
+**Chapter Shop (16) of the shared book** (`Multiplayer/CoopShop.h`). Page 0 says which shop is open and whose it is, for
+both players; page 1 who in the sector is a dealer and of what kind, for the talk panel; the pages after it are the
+customer's alone: what is in hand, both offers and the goods, 32 slots to a page. Thirteen orders: a click on the table, out
+of a pocket and into one, the deal, the answer to a question, leaving, another merc, money to the account and out of it, a
+change in the item box, stock's Ctrl-click, the dealer may stop talking, and how many boxes the screen has. Each names the
+shop and what the player saw there; the deal names the table, so nobody pays for something that came or went meanwhile.
+
+**One dealer, one customer, and the game goes on.** Stock stops the clock while somebody trades. Here the other player goes
+on playing: only the dealer stands still. A second player who wants to trade or talk with them is told that the dealer is
+busy, and one shop is open at a time in a sector: whoever asks another dealer reads that they have to wait. Goods that
+arrive at midnight, a repair that is done or an item that left its pocket meanwhile change the table under the customer's
+eyes. A deal, and a yes to the money for it, count only for the table and the sum the player saw; else nothing is dealt, and
+the player reads that it changed.
+
+**Nothing gets lost.** The shop closes when the customer or their player is gone, when the customer walks away or is hurt
+badly, when a fight begins, when the dealer dies or turns against the players (the players read why), and before the sector
+is left, an older game is loaded or the server stops. What was not dealt yet stays with its owner: an item that is only
+offered never leaves its pocket and is hatched out there, as in stock, and it leaves the table when its owner walks off; what
+is in hand or was bought and not put away goes to its owner's pockets, else to the customer's, else to the ground at their
+feet.
+
+**A save while somebody trades** holds the pockets, the account and the dealer's goods, but not what is only on the table or
+in hand. As long as something is, the save waits (`DedicatedCoopShopLetsSave`); after a minute the trade ends for it, and the
+players read why.
+
+**Different from single player.** The clock runs. One shop at a time. The other player's mercs cannot be made the customer
+with the panel's arrows. What a merc takes in hand goes back into a pocket when the shop closes. The key ring stays shut, and
+no bomb is armed or defused over the counter, as in stock.
+
+**All dealers of the campaign.** The shop screen belongs to whoever `Merchants.xml` names, and one server path opens it for
+all of them (`Opens` in `Ja2/DedicatedCoopShop.cpp`): stock's talk panel, a script's `EnterShopKeeperInterfaceScreen`, the
+action `NPC_ACTION_INITIATE_SHOPKEEPER_INTERFACE`, an item handed to a dealer who takes none as a gift, and a click on a
+merchant without a name. Checked against `Tactical/Arms Dealer Init.cpp` and the table of the 1.13 data:
+
+| Dealer | Kind | What is special |
+|---|---|---|
+| Tony (0), Franz (1), Gabby (4), Tina (19) | buys and sells | Franz, Jake and Keith count a third for what is not in their price class |
+| Keith (2) | buys and sells, used things only | buys no guns while the Hicks live; out of business or with low loyalty he sends people away instead (`HandleShopKeepHasBeenShutDown`) |
+| Jake (3) | buys and sells, used things only | the one who sells fuel; always has the money to buy |
+| Devin (5) | sells | moves between the towns: he is looked for in the sector, wherever he is |
+| Howard (6), Sam (7) | sell | |
+| Frank (8), Herve (9), Peter (10), Alberto (11), Carlo (12) | sell drinks | take money as a gift |
+| Manny (18) | sells drinks | only once `FACT_MANNY_IS_BARTENDER` is set |
+| Druggist (17), Darrel (20) | sell | take money as a gift |
+| Kyle (21) | buys and sells | only after the quest for the leather shop |
+| Micky (13) | buys only | creature parts; has no goods |
+| Arnie (14), Fredo (15), Perko (16) | repair | their goods are the players' things in work; stock's delays and Fredo's word about the rocket rifle included |
+| 40 to 68, without a profile | shops, restaurants and stores of the towns | opened with a click on the merchant; they want the town's loyalty and no battle |
+| 68, the black market | sells for intel | prices from the script, paid with intel |
+
+No shop in stock, and none here: Father Walker and the hospital take money and items through the talk panel, and Gerard sells
+his car there.
+
+Tests: `coop_shop` (pages and orders, and what must be refused), `native_coop_shop` (the server with stock's prices and
+deals: buying, selling, change, a bribe, a repair, the item box, a store without a name for money and for intel, a customer
+who drops out in the middle, the word in the talk panel, owners who walk off, goods and prices that change before the deal,
+a save that waits, and 16 kinds of clicks at random; after every step all items and all money are counted),
+`native_coop_client_shop_640`, `_1024` and `_1280` (stock's screen on the client, with a server the test plays that also
+changes the table too late and loses orders). `tests/full_engine_coop_installed_shop.py` is the installed run: the test host
+brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the talk panel, buys,
+sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client B trades next. It
+has not been run yet.

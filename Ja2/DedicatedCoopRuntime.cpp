@@ -59,6 +59,7 @@
 #include "DedicatedCoopSectorPicture.h"
 #include "DedicatedCoopMessageLog.h"
 #include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopShop.h"
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopCampaignMap.h"
@@ -1538,6 +1539,30 @@ struct DedicatedCoopRuntime::Impl
 		catch (...)
 		{
 			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "book", "a page could not be written");
+			return false;
+		}
+	}
+
+	// The dealer talks, and the shop closes when its customer, their player or the sector goes.
+	bool serveShop() noexcept
+	{
+		if (nativeFramesHeld() || tactical == nullptr) return true;
+		try
+		{
+			const DedicatedCoopSquadHostLease lease(tactical->host);
+			std::vector<CoopSession::CoopBookView> players;
+			if (DedicatedCoopShopOpen())
+			{
+				std::array<CoopSession::PeerIdentity, CoopSession::MaximumAuthorityPeers> ready{};
+				const std::size_t count = tactical->server.campaignReadyPeers(ready);
+				for (std::size_t i = 0; i < count; ++i) players.push_back(bookView(ready[i]));
+			}
+			ServeDedicatedCoopShop(players, IsJa2TacticalWorldLoaded() && !returnToMapRequested);
+			return true;
+		}
+		catch (...)
+		{
+			fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "shop", "the open shop could not go on");
 			return false;
 		}
 	}
@@ -3184,6 +3209,7 @@ struct DedicatedCoopRuntime::Impl
 					L"The game's files have changed since this campaign was saved. It goes on with them as they are now.");
 			BindDedicatedCoopBattleEvents();
 			BindDedicatedCoopSpeech();
+			HostDedicatedCoopShops();
 			admissionConfigured = true;
 		}
 
@@ -3328,6 +3354,8 @@ struct DedicatedCoopRuntime::Impl
 			return false;
 		}
 
+		// What lies on a dealer's table is in nobody's pocket and in no save.
+		EndDedicatedCoopShop("the campaign is saved");
 		const auto saved = boot.checkpoint(GetWorldTotalMin(), !required);
 		if (!saved && !required && boot.state() != DedicatedCampaignBootState::Poisoned)
 		{
@@ -3408,6 +3436,8 @@ struct DedicatedCoopRuntime::Impl
 		if ((battle ? BattleCheckpointEligibility(snapshot) : realTime ? RealTimeCheckpointEligibility(snapshot)
 				: EvaluateDedicatedCheckpointEligibility(snapshot)) !=
 			DedicatedCheckpointEligibilityReason::None) return InPlace::NotNow;
+		// What only lies on a dealer's table is in no save.
+		if (!DedicatedCoopShopLetsSave()) return InPlace::NotNow;
 		const auto saved = boot.checkpoint(GetWorldTotalMin(), true);
 		if (saved)
 		{
@@ -3453,6 +3483,7 @@ struct DedicatedCoopRuntime::Impl
 		// Where they are now stays in the list, when it can be saved at this moment.
 		const CoopKeptGame game = *agreed;
 		const std::filesystem::path file = DedicatedCoopSaveFile(game);
+		EndDedicatedCoopShop("an older game is loaded");
 		if (checkpointInPlace(context) == InPlace::Saved) keepAutoSave();
 		if (fatal) return;
 		const auto published = boot.publishOlderSave(file, game.size, game.sha256, game.worldMinutes);
@@ -3712,6 +3743,7 @@ struct DedicatedCoopRuntime::Impl
 
 	bool beginWorldDrain() noexcept
 	{
+		EndDedicatedCoopShop("the sector is left");
 		if (tactical == nullptr || !tactical->server.worldActive()) return true;
 		if (worldDraining) return true;
 		const bool tacticalMissionActive =
@@ -3743,6 +3775,7 @@ struct DedicatedCoopRuntime::Impl
 
 	bool stopAdmissionForPostCombatReturn() noexcept
 	{
+		EndDedicatedCoopShop("the sector is left");
 		if (tactical == nullptr || !tactical->server.worldActive())
 		{
 			fail(DedicatedCoopRuntimeError::MissionReturnFailed,
@@ -5115,6 +5148,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		std::printf("[dedicated] a gift ended halfway\n");
 		std::fflush(stdout);
 	}
+	if (!impl_->serveShop()) return;
 	if (const char* failure = impl_->nativeAttack.failure())
 	{
 		impl_->fail(DedicatedCoopRuntimeError::InvalidState, "tactical.attack", failure);
@@ -5950,6 +5984,8 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 		return false;
 	}
 	if (!impl_ || !impl_->campaignEntered || impl_->fatal) return !failed();
+	// What lies on a dealer's table is in nobody's pocket and in no save.
+	EndDedicatedCoopShop("the server stops");
 	if (impl_->startsAgain)
 	{
 		// The older game the players chose is the campaign's newest save. This one is over
@@ -6043,6 +6079,7 @@ void DedicatedCoopRuntime::close() noexcept
 	BindDedicatedCoopMercOwners(nullptr);
 	UnbindDedicatedCoopBattleEvents();
 	UnbindDedicatedCoopSpeech();
+	UnhostDedicatedCoopShops();
 	UnbindDedicatedCoopArrivalState(impl_->arrivalDecisions);
 	UnbindDedicatedCoopSurrenderState(impl_->surrenderDecision);
 	UnbindDedicatedCoopBattleNoticeState(impl_->battleNotice);
