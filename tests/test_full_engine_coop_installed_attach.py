@@ -13,6 +13,9 @@ class AttachProbeTests(unittest.TestCase):
         self.assertEqual(attach.slot_item(inventory, 25), 0)
         self.assertIsNone(attach.slot_item(inventory, 40))
 
+    def test_only_places_stock_shows_are_tried(self):
+        self.assertEqual(attach.places_to_try({"places": [[300, 500], [-1, -1], [340, 500]]}), [(300, 500), (340, 500)])
+
     def test_the_hand_is_the_native_hand_slot_not_the_helmet(self):
         self.assertEqual(attach.HAND, 5)
 

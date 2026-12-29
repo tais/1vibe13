@@ -34,6 +34,7 @@ struct FullEngineCoopClientRefusalSentence
 	const char* operator()(const CoopSession::GiveItemTacticalIntent&) const noexcept { return "That cannot be done with the item now."; }
 	const char* operator()(const CoopSession::AttachItemTacticalIntent&) const noexcept { return "That does not go together now."; }
 	const char* operator()(const CoopSession::DetachItemTacticalIntent&) const noexcept { return "That does not come off now."; }
+	const char* operator()(const CoopSession::ItemBoxTacticalIntent&) const noexcept { return "That cannot be done with the item now."; }
 	const char* operator()(const CoopSession::PickupWorldItemTacticalIntent&) const noexcept { return "The merc cannot take that now."; }
 	const char* operator()(const CoopSession::PickupPileTacticalIntent&) const noexcept { return "The merc cannot take that now."; }
 	const char* operator()(const CoopSession::DropInventoryItemTacticalIntent&) const noexcept { return "The merc cannot drop that now."; }

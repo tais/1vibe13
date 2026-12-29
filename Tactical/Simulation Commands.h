@@ -358,6 +358,9 @@ DedicatedCoopItemAnswer PrepareAuthoritativePickupPileCommand(TacticalEntityId a
 DedicatedCoopItemAnswer PrepareAuthoritativeDetachItemCommand(TacticalEntityId actor, std::uint8_t slot,
 	std::uint8_t object, std::uint8_t attachment, std::uint16_t item, std::uint8_t destinationSlot,
 	AuthoritativeDetachItemCommand& output) noexcept;
+// A click in stock's item description box or on the key ring, as the player saw the item.
+DedicatedCoopItemAnswer PrepareAuthoritativeItemBoxCommand(TacticalEntityId actor, const ItemBoxOrder& order,
+	AuthoritativeItemBoxCommand& output) noexcept;
 // One magazine of the merc's into the gun of the robot beside them. From afar the
 // answer is Walk and `walk` the way to stock's tile beside the robot, when the
 // points do for the walk and the loading together; the client asks once more there.

@@ -14424,8 +14424,8 @@ with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc
 shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
 all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
 soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
-campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
-the next battle on the screen takes the same pages in again and lays the panels out anew.
+campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens,
+the item box and its copies too, and the next battle on the screen takes the same pages in again and lays the panels out anew.
 
 **The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
 frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
@@ -14456,8 +14456,7 @@ stays with the server. `SeatedRiders` puts stock's marks on the soldiers only wh
 to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
 world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
 
-Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
-buttons, and the stealing the hand cursor does in single player.
+Not there: the backpack and zip buttons, and the stealing the hand cursor does in single player.
 
 Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
 again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
@@ -15161,9 +15160,8 @@ belongs to the inventory revision the player saw; when the pile changes the choi
 A teammate's shot stops every order for a moment: the menu stays, and only its OK waits.
 A single thing is taken at once, without a menu.
 
-**An attachment.** The popup of a single item shows what is attached. A click takes that attachment off: `DetachItem`
-(kind 35, tag 86), into a free pocket or hand, from where it hangs on the cursor. The order names the object in the stack, the number
-of the attachment and its item. What cannot come off, the pouches of a vest and the detonator of a set bomb stay on.
+**An attachment.** The first way to take one off was `DetachItem` (kind 35, tag 86). The server still takes that order; the
+client now sends what a player does in stock's own item box (below).
 
 **The robot.** With ammunition held, a click on Madlab's robot loads it: `ReloadRobot` (kind 36, tag 87). A merc farther away
 walks beside it first, when the points do for the walk and the loading together: the server answers with an ordinary move to
@@ -15178,8 +15176,7 @@ The owner's inventory record is version 2: for every pocket with a stack or atta
 object and the list of what is attached, in order. New receipt reasons: `NoRoom` (27) and `WrongAmmunition` (28). Reading an
 attachment's price for something stock does not list as attachable gave an uninitialised number; it is stock's default now.
 
-Not done: the item description box itself, the empty cells of the popup, magazines put into an ammunition box, and holding
-the item that a whole-stack swap displaced.
+Not done: magazines put into an ammunition box, and holding the item that a whole-stack swap displaced.
 
 Tests: `authoritative_inventory_transfer` (split, merge, displace, pass, detach), `authoritative_ground_pickup` (pile, part
 of a stack on the ground, magazines, the robot), `dedicated_coop_tactical_host`, `full_engine_coop_tactical_server`,
@@ -15342,9 +15339,72 @@ Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through th
 - **In stock itself:** two walks over lists of groups that never ended, a landing sector moved under the enemy's missiles,
   `ANITILE_PARAMS` with leftovers in them, a read before the list of messages, and a disarmed gun, key or sum of money that lost
   part of itself. These are repaired for single player too.
+- **Weather goes on beside a talk.** Rain and snow leave out the talk panel and the boxes of who speaks, and fall on the rest of
+  the battle. Over stock's own pages (options, help, chat) and the map nothing falls.
+- **More than 255 enemies** in and around a sector wrote past the cells of stock's autoresolve. The best 255 fight
+  (`LimitToCells`), the rest stay out of it: a victory still clears the sector, as stock does it.
+- **Creatures who come into the sector on the server** no longer leave stock's pause lock behind, which stopped the clock and
+  every save. A raid that meets a battle comes again as a raid; stock booked a change of light or weather instead.
 
 Tests: `platform_legacy` (the overlay), `coop_atmosphere`, `ja2_headless` (snow, a door without room), `native_bullet_window` (a
-crate without room), `native_sector_label`, `authoritative_ground_pickup`, `native_coop_move_preflight`.
+crate without room), `native_sector_label`, `authoritative_ground_pickup`, `native_coop_move_preflight`,
+`native_coop_auto_resolve_crowd`, `native_coop_creature_attack`.
+
+## Stock's item box, stack popup, money box and key ring (2026-12-26)
+
+A right-click in a merc's inventory opens stock's own box over the panel: the picture, all three tabs with their tooltips,
+the places for attachments, the ammunition button, the contents of a vest or a pack, and stock's menu on the picture.
+Stacks open stock's popup, and k the key ring. The money of a merc and of the account is stock's box, too. The money box and
+the stack popup the client had made by hand are gone.
+
+**Stock draws, and nothing changes here.** The box works on a private copy of the item as the server last told it. Every
+callback in `Interface Items.cpp` that would change something asks `Tactical/ItemBoxHost.h` first; with a host bound the
+click comes out as a wish (`Ja2/CoopClientItemBox.h`): an order for the server, or something the screen does itself, such as
+lifting one thing of a stack. When the next record comes the box shows it on the same tab. It closes when the item is gone
+or has become another one that this player did not ask for. Without a host nothing in single player is different.
+
+**One order for everything.** `ItemBoxOrder` (`Engine/Adapters/JA2/ItemBoxOrder.h`, twelve bytes) says what the player did
+and what they saw: attach to a chosen place, take off, the ammunition button, a line of the menu, split a crate, arm,
+disarm, set off, a grenade on impact or delayed, keys off and on, and stock's question whether two things shall become one.
+In a battle it travels as intent kind 70 and as journal tag 110, with the inventory revision the player saw. The server
+looks again, and `Tactical/ItemBoxActions.cpp` does it with stock's functions and stock's points. What stock would hang on
+its cursor goes to a free pocket or hand, from where the client shows it held; without a free place it lies on the ground.
+What a click could still cost by surprise is asked first, in stock's words: an attachment that never comes off, a merge, a
+whole stack to change, the timer or frequency of a bomb. New receipt reasons: `ItemDoesNotFit` (70), `ItemNotInBattle` (71).
+
+**What does not go together.** Client and server ask the same function, `ItemBoxPlaceTakes`, which is stock's own check for
+that place of that thing. On the client it speaks: "already got one of those attached", "cannot use your ... and your ... at
+the same time" and "cannot attach ... to this slot" are stock's lines, and no order goes out. A click on a thing in the
+panel fits something onto it only where stock lets the held thing be put down at all, so plates go into a worn vest through
+its box. The ammunition button takes the rounds out also when something else than ammunition of that gun is on the cursor,
+which stays there; only a box or crate of rounds is refused. Of a held stack one goes on, and the rest stays held.
+
+**For other screens.** The map's inventory and the shop open the same box: they give the item's record or a way to find it,
+the place on the screen, and whether anything may be changed; the header lists what to call in a frame. On the map, where
+the battle's panel is gone, the box puts its merc back into the list stock finds soldiers in.
+`DoItemBoxOrderOnMap` does the same orders for a merc who is on no battle map; there a bomb that goes off hurts the merc and
+their things, as in stock.
+
+**Beside the client's other boxes.** A question of the item box holds back what every box over the battle holds back: the
+menus of a held button, the scrolling at the edge, the group's keys, and a walk to a mine or an exit that would ask next.
+Another question that comes while it stands, such as a booby trap or a refusal, lies over it and is answered first. When a
+talk begins the box and its question go.
+
+**Different from single player.** An item that hangs on the cursor is still in its pocket until the server says otherwise.
+Stock tells once in a campaign how attaching works; the client does not. A gun fitted onto another gun cannot be changed
+from its own box: stock loses what is in it. Stock's own faults found on the way are fixed for single player as well: a box
+that closed itself was asked for its merc once more (a crash), a merge of two equal magazines or money took a random
+number of points, and what was fitted in the new attachment system to a thing of a stack other than its first was gone,
+because only the first had places.
+
+**In hand.** Shift with O, P, L, Y and T changes the scope, the stock, the light, the laser and the thing itself, for what the
+merc has in hand, as in stock.
+
+Tests: `native_coop_item_box_640`, `_1024` and `_1280` (stock's real boxes over the hosted panel: every class of item on all
+tabs, every click and question with both answers, an item that changes while its box is open, another screen),
+`authoritative_item_box` (the server: every order done once, late or wrong orders do nothing, nothing lost),
+`coop_tactical_authority`, `dedicated_coop_tactical_host`, `simulation_command_world_object_model` and the client's controller
+test. The installed probes `attach`, `containers --mode money` and `unload` were adapted and not yet run.
 
 ## Vehicles and Skyrider
 

@@ -9,6 +9,7 @@
 #include <variant>
 
 #include <Engine/Adapters/JA2/HandItemQuestion.h>
+#include <Engine/Adapters/JA2/ItemBoxOrder.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
@@ -144,7 +145,9 @@ enum class DedicatedCoopItemAnswer : std::uint8_t
 	WrongAmmunition,
 	Exchange,
 	Walk,
-	NoPath
+	NoPath,
+	DoesNotFit,
+	NotInBattle
 };
 
 struct ChangeStanceCommand
@@ -1829,6 +1832,30 @@ constexpr bool IsStructurallyValidAuthoritativeDetachItemCommand(const Authorita
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// A click in stock's item description box or on its key ring (ItemBoxOrder.h), for an
+// exact idle co-op merc and everything the merc carries as it is now.
+struct AuthoritativeItemBoxCommand
+{
+	TacticalEntityId soldier;
+	ItemBoxOrder order;
+	std::int16_t expectedActionPointCost = -1;
+	std::uint64_t carriedStateFingerprint = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeItemBoxCommand>::value,
+	"item box commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeItemBoxCommand(const AuthoritativeItemBoxCommand& command) noexcept
+{
+	return command.soldier.valid() && IsStructurallyValidItemBoxOrder(command.order) &&
+		command.expectedActionPointCost >= 0 && command.carriedStateFingerprint != 0 &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 // Stock's reload of the robot by a merc beside it: one magazine out of a slot
 // into the gun in the robot's hand. What is left of it goes back to the merc.
 struct AuthoritativeReloadRobotCommand
@@ -2401,7 +2428,8 @@ using SimulationCommand = std::variant<
 	AuthoritativePickupPileCommand,
 	AuthoritativeDetachItemCommand,
 	AuthoritativeReloadRobotCommand,
-	AuthoritativeVehicleCommand>;
+	AuthoritativeVehicleCommand,
+	AuthoritativeItemBoxCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
 // distinct execution origin for every variant while the stream journals the
@@ -2652,6 +2680,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeReloadRobotCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeReloadRobotCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeItemBoxCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeItemBoxCommand(value);
 		}
 		else if constexpr (std::is_same<Command, SwapInventorySlotsCommand>::value)
 		{
