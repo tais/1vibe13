@@ -787,6 +787,12 @@ bool DrawCoopClientBattleLabels(const TacticalWorldSnapshot& snapshot, TacticalE
 	catch (...) { return false; }
 }
 
+bool CoopClientBattleSees(TacticalEntityId merc, TacticalEntityId enemy) noexcept
+{
+	const CoopBattlePerson* const facts = FactsOf(enemy);
+	return facts && merc.valid() && !facts->has(CoopBattleNeutral) && facts->seenByWatcher(merc.slot);
+}
+
 void CoopClientBattlePictureBox(const TacticalActorSnapshot& actor, FullEngineCoopClientActorScreenBox& box) noexcept
 {
 	TacticalActor* const merc = StandIn(actor.id);

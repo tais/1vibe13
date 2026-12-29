@@ -207,6 +207,14 @@ struct CoopClientStandingAnswer
 	}
 };
 
+// Stock's CheckForMercContMove: there is a way to where the merc stopped on the way to, and
+// the points are enough for the first step of it.
+inline bool CoopClientMayGoOn(const CoopSession::CoopBattlePointer& way) noexcept
+{
+	constexpr std::uint8_t TooFar = 4;
+	return !way.steps.empty() && way.steps.front().colour < TooFar;
+}
+
 // Which of stock's pointer pictures lie on the tile under the mouse: the number in
 // FIRSTPOINTERS<n>, 0 for none (DrawUICursor).
 struct CoopClientTileMark
