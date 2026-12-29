@@ -2,6 +2,7 @@
 
 #include "CoopClientBook.h"
 #include "CoopClientSkillMenu.h"
+#include "CoopClientWorldUse.h"
 #include "FullEngineCoopClientMapBoxes.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -116,8 +117,11 @@ void Order(std::uint16_t kind, const CoopBookWriter& order)
 void ServeOrder()
 {
 	if (!waiting.set) return;
-	const bool sent = SendCoopClientBookOrder(waiting.kind, waiting.order);
-	if (!sent && FullEngineCoopClientMessageClock() - waiting.since <= OrderWaits) return;
+	// As for the use of the world (CoopClientWorldUse.cpp): one that got too old behind an open
+	// page or in the paused game does not go out any more.
+	const bool late = FullEngineCoopClientMessageClock() - waiting.since > OrderWaits;
+	const bool sent = !late && SendCoopClientBookOrder(waiting.kind, waiting.order);
+	if (!sent && !late) return;
 	waiting.set = false;
 	if (!sent) Tell(NotNow);
 }
@@ -324,6 +328,7 @@ struct
 	std::uint64_t wantedAt = 0;
 	std::int32_t x = 0, y = 0;
 	TacticalEntityId merc;
+	bool recruits = false; // asked for the box about winning somebody over, not for the menu
 } skills;
 
 std::wstring StructureName(std::uint16_t line)
@@ -359,8 +364,11 @@ void AskMenu(const CoopClientSkillView& view, std::int32_t tile, std::uint8_t le
 {
 	CoopBookWriter order;
 	WriteCoopSkillLook(order, {view.selected, tile, level});
+	skills.recruits = false;
 	Order(CoopSkillOrder::Look, order);
 }
+
+void OpenTurncoatBox();
 
 void CloseMenu() noexcept
 {
@@ -391,6 +399,11 @@ void OpenWantedMenu(const CoopClientSkillView& view)
 	if (skills.y + 130 > height) skills.y = height - 190;
 	skills.merc = menu.look.merc;
 	skills.menu.open(menu, StockWords());
+	if (!skills.recruits) return;
+	skills.recruits = false;
+	OpenTurncoatBox();
+	// Its page stays: the box takes the ways from there.
+	skills.menu.close();
 }
 
 // ---- the coloured tiles ----
@@ -1054,6 +1067,18 @@ bool GiveCoopClientRobot(const CoopClientSkillView& view, TacticalEntityId perso
 	catch (...) { return false; }
 }
 
+void AskCoopClientRecruit(TacticalEntityId merc, std::int32_t tile, std::uint8_t level) noexcept
+{
+	try
+	{
+		CoopBookWriter order;
+		WriteCoopSkillLook(order, {merc, tile, level});
+		skills.recruits = true;
+		Order(CoopSkillOrder::Look, order);
+	}
+	catch (...) {}
+}
+
 void RenderCoopClientSkills() noexcept
 {
 	try { Render(); }
@@ -1062,13 +1087,14 @@ void RenderCoopClientSkills() noexcept
 
 void CloseCoopClientSkillBoxes() noexcept
 {
+	CloseCoopClientWorldUseBox();
 	if (!skills.menu.up() && !skills.wanted && box.kind == BoxKind::None) return;
 	CloseMenu();
 	CloseBox();
 	display.again = true;
 }
 
-bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || box.kind != BoxKind::None; }
+bool CoopClientSkillBoxUp() noexcept { return skills.menu.up() || box.kind != BoxKind::None || CoopClientWorldUseBoxUp(); }
 
 bool TakeCoopClientSkillAnswer(const CoopBookAnswer& answer)
 {

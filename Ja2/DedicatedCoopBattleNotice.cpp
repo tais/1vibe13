@@ -61,7 +61,10 @@ bool DeferDedicatedCoopBattleNotice(DedicatedCoopBattleNoticeKind kind) noexcept
 	{ bound->failure_ = "invalid native battle notice"; return true; }
 	if (bound->notice_.id)
 	{
-		if (bound->notice_.kind != kind || !SameContext(bound->notice_))
+		// The squad gave up, and those who could not go with the others are lost in the same breath.
+		// That is one end of one battle; the first notice says it.
+		const bool sameEnd = bound->notice_.kind == kind || bound->notice_.kind == DedicatedCoopBattleNoticeKind::Surrendered;
+		if (!sameEnd || !SameContext(bound->notice_))
 			bound->failure_ = "overlapping native battle notices";
 		return true;
 	}

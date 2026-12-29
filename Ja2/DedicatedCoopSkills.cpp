@@ -1,5 +1,6 @@
 #include "DedicatedCoopSkills.h"
 
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopTacticalHost.h"
 #include "GameContext.h"
 
@@ -288,6 +289,10 @@ void ListDrags(TacticalActor& merc, std::vector<CoopSkillDrag>& drags)
 	}
 }
 
+// The accepted order to go into hiding, until the frame loop takes it.
+DedicatedCoopHiding Hiding;
+bool HidingAccepted = false;
+
 CoopSkillMenu MenuFor(TacticalActor& merc, const CoopSkillLook& look)
 {
 	SelectedMerc selected(merc, look.level);
@@ -353,9 +358,14 @@ CoopBookAnswer Use(TacticalActor& merc, const CoopSkillUse& use)
 			break;
 		case CoopSkill::Hide:
 		case CoopSkill::GatherIntel:
-			// Stock takes the merc off the map and leaves the sector at once.
-			if (may) return Refused(L"Nobody can go into hiding in co-op yet.");
-			break;
+			// Stock takes the merc off the map and leaves the sector at once. Here nothing may be
+			// half done when that happens.
+			if (!may) break;
+			if (DedicatedCoopSectorExitBusy() || HidingAccepted)
+				return MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"Somebody is on the way out of the sector already.");
+			Hiding = {use.look.merc, use.skill};
+			HidingAccepted = true;
+			return MakeCoopBookAnswer(CoopBookOutcome::Applied);
 		case CoopSkill::Recruit:
 		{
 			TacticalActor* const target = may ? RecruitTarget(merc, tile, level) : nullptr;
@@ -579,10 +589,49 @@ CoopBookAnswer UseDedicatedCoopSkill(const CoopBookView& view, const CoopBookOrd
 		CoopBookAnswer answer;
 		TacticalActor* const merc = Ready(view, use.look.merc, answer);
 		if (!merc) return answer;
+		// The frame loop looks for them only while the enemies hold the sector.
+		if (view.securedSector && (use.skill == CoopSkill::Hide || use.skill == CoopSkill::GatherIntel))
+			return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		Wake(*merc);
 		SelectedMerc selected(*merc, use.look.level);
 		return Use(*merc, use);
 	});
+}
+
+bool TakeDedicatedCoopHiding(DedicatedCoopHiding& hiding) noexcept
+{
+	if (!HidingAccepted) return false;
+	HidingAccepted = false;
+	hiding = Hiding;
+	return true;
+}
+
+void DropDedicatedCoopHiding() noexcept { HidingAccepted = false; }
+bool DedicatedCoopHidingAccepted() noexcept { return HidingAccepted; }
+
+bool DedicatedCoopMayHide(const DedicatedCoopHiding& hiding) noexcept
+{
+	try
+	{
+		TacticalActor* const merc = InSector(hiding.merc);
+		return merc && (hiding.skill == CoopSkill::Hide || hiding.skill == CoopSkill::GatherIntel) &&
+			MayUse(*merc, hiding.skill, NOWHERE);
+	}
+	catch (...) { return false; }
+}
+
+bool HideDedicatedCoopMerc(const DedicatedCoopHiding& hiding) noexcept
+{
+	try
+	{
+		TacticalActor* const merc = InSector(hiding.merc);
+		if (!merc || !TacticalActorSkills::use(*merc, static_cast<std::uint32_t>(hiding.skill), NOWHERE, NOBODY.i)) return false;
+		// A sector left to the enemies is a battle lost to stock, which waits for its song to
+		// end before it leaves the sector. This one is gone already.
+		gpCustomizableTimerCallback = nullptr;
+		return SPY_LOCATION(merc->assignment().current()) && !IsJa2TacticalWorldLoaded();
+	}
+	catch (...) { return false; }
 }
 
 CoopBookAnswer ShowDedicatedCoopDisplay(const CoopBookView& view, const CoopBookOrder& order)

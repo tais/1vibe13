@@ -8,6 +8,7 @@
 #include "TacticalActorRouteExecution.h"
 
 #include "Animation Control.h"
+#include "DedicatedCoopWorldUse.h"
 #include "Dialogue Control.h"
 #include "Drugs And Alcohol.h"
 #include "GameSettings.h"
@@ -85,9 +86,12 @@ bool mayPerformSurgery(
 		  bodyType <= CRIPPLECIV)) &&
 		patient.vitals().healableInjury() >= 100 &&
 		patient.identity().id() != medic.identity().id() &&
-		gTacticalStatus
+		// One for the player at this machine; on the co-op server each player answers
+		// for their own medics.
+		(gTacticalStatus
 				.ubLastRequesterSurgeryTargetID ==
-			patient.identity().id();
+			patient.identity().id() ||
+		 DedicatedCoopSurgeryAgreed(medic, patient));
 }
 
 bool patientRefusesFirstAid(

@@ -2010,16 +2010,21 @@ struct FlashLight { char zName[64]; INT16 iX, iY; BOOLEAN fOnRoof; };
 static std::vector<FlashedTile> gFlashedTiles;
 static std::vector<FlashedPiece> gFlashedPieces;
 static std::vector<FlashLight> gFlashLights;
+// Whether a tile is among gFlashedTiles: the lights of a whole team cover thousands.
+static std::vector<UINT8> gubFlashedTile;
 
 static void KeepShadesUnderFlash( INT32 iTemplate, INT16 iX, INT16 iY )
 {
+	if ( gubFlashedTile.size() < static_cast<size_t>( WORLD_MAX ) )
+	{
+		gubFlashedTile.resize( static_cast<size_t>( WORLD_MAX ), 0 );
+	}
 	for ( UINT32 uiCount = 0; uiCount < usTemplateSize[iTemplate]; ++uiCount )
 	{
 		const LIGHT_NODE & light = pLightList[iTemplate][uiCount];
 		const INT32 sColumn = iX + light.iDX, sRow = iY + light.iDY;
 		const INT32 sGridNo = MAPROWCOLTOPOS( sRow, sColumn );
-		if ( TileIsOutOfBounds( sGridNo ) || std::any_of( gFlashedTiles.begin(), gFlashedTiles.end(),
-			[&]( const FlashedTile & tile ) { return tile.sGridNo == sGridNo; } ) )
+		if ( TileIsOutOfBounds( sGridNo ) || gubFlashedTile[sGridNo] )
 		{
 			continue;
 		}
@@ -2037,6 +2042,7 @@ static void KeepShadesUnderFlash( INT32 iTemplate, INT16 iX, INT16 iY )
 		}
 		tile.uiPieces = gFlashedPieces.size() - tile.uiFirst;
 		gFlashedTiles.push_back( tile );
+		gubFlashedTile[sGridNo] = 1;
 	}
 }
 
@@ -2071,6 +2077,10 @@ static void TakeFlashesAway( void )
 
 void LightForgetFlashesForStaticPresentation( void )
 {
+	for ( const FlashedTile & tile : gFlashedTiles )
+	{
+		gubFlashedTile[tile.sGridNo] = 0;
+	}
 	gFlashedTiles.clear();
 	gFlashedPieces.clear();
 	gFlashLights.clear();

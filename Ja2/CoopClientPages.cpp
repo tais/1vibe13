@@ -834,6 +834,13 @@ bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept
 	return true;
 }
 
+void ToggleCoopClientSharedOption(std::uint8_t option) noexcept
+{
+	if (option >= NUM_GAME_OPTIONS || !ThePages().options.have) return;
+	try { (void)MayToggle(option, gGameSettings.fOptions[option] ? FALSE : TRUE); }
+	catch (...) {}
+}
+
 bool TakeCoopClientPageKey(const InputAtom& event, bool battle) noexcept
 {
 	try

@@ -6,6 +6,8 @@ class TacticalActor;
 
 namespace TacticalActorLighting
 {
+	// The light file of what the merc carries in the dark: glasses for the night make it larger.
+	[[nodiscard]] const char* personalLightFile(TacticalActor& actor);
 	[[nodiscard]] bool createPersonalLight(TacticalActor& actor);
 	[[nodiscard]] bool recreatePersonalLight(TacticalActor& actor);
 	[[nodiscard]] bool destroyPersonalLight(TacticalActor& actor) noexcept;
