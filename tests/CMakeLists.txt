@@ -182,6 +182,14 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_map_character_tests coop_map_character_tests.cpp)
+target_include_directories(coop_map_character_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_features(coop_map_character_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_character COMMAND coop_map_character_tests)
+
 add_executable(coop_campaign_sections_tests coop_campaign_sections_tests.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSections.cpp)
 target_include_directories(coop_campaign_sections_tests PRIVATE
@@ -229,6 +237,7 @@ add_executable(coop_lobby_tests
   coop_lobby_tests.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/CoopClientSettings.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/CoopLobby.cpp
+  ${CMAKE_SOURCE_DIR}/Ja2/DedicatedCampaignStore.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/DedicatedServerOptions.cpp
   ${CMAKE_SOURCE_DIR}/Ja2/FullEngineCoopClientOptions.cpp)
 target_include_directories(coop_lobby_tests PRIVATE
@@ -2520,10 +2529,10 @@ if(Python3_Interpreter_FOUND)
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_complex_items.py)
   add_test(
-    NAME full_engine_coop_installed_pause_autosave_probe
+    NAME full_engine_coop_installed_sector_save_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
-      -p test_full_engine_coop_installed_pause_autosave.py)
+      -p test_full_engine_coop_installed_sector_save.py)
   add_test(
     NAME full_engine_coop_installed_drassen_leg_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover

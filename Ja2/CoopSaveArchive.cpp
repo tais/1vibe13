@@ -109,8 +109,8 @@ bool DecodeCoopKeptGame(const std::vector<std::uint8_t>& bytes, CoopKeptGame& ou
 
 bool SameCoopCampaign(const DedicatedCampaignIdentity& left, const DedicatedCampaignIdentity& right) noexcept
 {
+	// Not its game files: like a saved game of the normal game it goes on with changed ones.
 	return left.campaignId == right.campaignId && left.mode == right.mode && left.campaignSeed == right.campaignSeed &&
-		left.contentManifestSha256 == right.contentManifestSha256 &&
 		left.runtimeFingerprint.schema == right.runtimeFingerprint.schema &&
 		left.runtimeFingerprint.high == right.runtimeFingerprint.high &&
 		left.runtimeFingerprint.low == right.runtimeFingerprint.low;

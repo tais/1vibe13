@@ -68,7 +68,7 @@ void NewCampaignChoices()
 		Check(all && choices.difficulty == std::uint8_t{3} && choices.newTraits == true && choices.newInventory == true &&
 			choices.newAttachments == true && choices.squadSize == std::uint8_t{10} && choices.style == std::uint8_t{0} &&
 			choices.itemProgress == std::uint8_t{4} && choices.bobbyRayQuality == std::uint8_t{10} &&
-			choices.bobbyRayQuantity == std::uint8_t{3} && choices.tonsOfGuns == true && choices.extraDifficulty == std::uint8_t{2},
+			choices.bobbyRayQuantity == std::uint8_t{3} && choices.tonsOfGuns == true && choices.extraDifficulty == std::uint8_t{1},
 			"every choice of stock's screen has its option");
 		Check(choices.featuresNamed == (CampaignFeatureBit(CampaignFeature::Disease) | CampaignFeatureBit(CampaignFeature::Food) |
 			CampaignFeatureBit(CampaignFeature::EnemyMedics)) &&
@@ -318,7 +318,7 @@ int main()
 			"--campaign=one", "--campaign-action=new", "--campaign-seed=7",
 			"--dedicated-state-dir", StateRoot});
 		Check(parsed && parsed.options.autosaveSeconds == 600,
-			"the pause autosave keeps to ten minutes by default");
+			"the server saves by itself every ten minutes by default");
 	}
 	Check(Parse({"JA2", "--dedicated", "--dedicated-mode=coop",
 		"--campaign=one", "--campaign-action=new",

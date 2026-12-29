@@ -20,23 +20,18 @@
 // campaign's own checkpoints do not need it.
 bool OpenDedicatedCoopSaves(const std::filesystem::path& campaignDirectory, const DedicatedCampaignIdentity& identity);
 
-struct DedicatedCoopSaveWish
-{
-	std::uint8_t slot = 0;
-	std::wstring name;
-	std::uint64_t asked = 0;
-	// The players were told that it has to wait.
-	bool told = false;
-};
-// What a player asked to save and is not saved yet; null without.
-DedicatedCoopSaveWish* WantedDedicatedCoopSave() noexcept;
-
-// Copies the campaign's newest checkpoint. False when it could not be kept.
-bool KeepDedicatedCoopSave(DedicatedCampaignCheckpointReader& checkpoint, std::uint8_t slot, const std::wstring& name);
+// Whether something the players asked to save is not saved yet. Tells them when it has to
+// wait, and forgets it when iron man allows no save any more.
+bool DedicatedCoopSaveWaits(std::uint64_t nowMilliseconds);
+// Copies the campaign's newest checkpoint for everything they asked, and says how it went;
+// null when it could not be made.
+void FinishDedicatedCoopSaves(DedicatedCampaignCheckpointReader* checkpoint);
+// They are not saved after all.
+void DropDedicatedCoopSaves(const wchar_t* why);
+// Extreme iron man allows a save in one minute of the day only: the clock stops there.
+void TellDedicatedCoopSavingHour();
 // Over the oldest of the server's own saves, but never over the one being loaded.
 bool KeepDedicatedCoopAutoSave(DedicatedCampaignCheckpointReader& checkpoint);
-// The players hear how their save went, and it is no longer wanted.
-void FinishDedicatedCoopSave(bool saved);
 
 // Once a frame: who plays now. Ends a question nobody answers.
 void ObserveDedicatedCoopSaves(const std::vector<CoopSession::PeerIdentity>& ready, std::uint64_t nowMilliseconds);

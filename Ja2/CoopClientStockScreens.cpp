@@ -7,6 +7,7 @@
 #include "files.h"
 #include "CampaignClockAdapter.h"
 #include "CoopClientLaptopOrders.h"
+#include "CoopClientMapPeople.h"
 #include "CoopClientMirror.h"
 #include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -18,6 +19,7 @@
 #include "Interface.h"
 #include "Interface Control.h"
 #include "Interface Panels.h"
+#include "jascreens.h"
 #include "laptop.h"
 #include "LaptopGate.h"
 #include "LaptopSave.h"
@@ -75,6 +77,13 @@ StockScreens& TheScreens()
 }
 
 bool Hosted(UINT32 screen) noexcept { return screen == LAPTOP_SCREEN || screen == MSG_BOX_SCREEN; }
+
+// Not through the registry of screens: the client's own screen is being handled there while
+// it shows the laptop, and the registry takes one at a time.
+UINT32 HandleHosted(UINT32 screen)
+{
+	return screen == LAPTOP_SCREEN ? LaptopScreenHandle() : MessageBoxScreenHandle();
+}
 
 // What a new game sets up (InitNewGame) and no record of the server brings.
 void Prepare(StockScreens& screens)
@@ -173,6 +182,8 @@ void Enter(StockScreens& screens)
 	screens.entered = true;
 	screens.screen = LAPTOP_SCREEN;
 	screens.pending = NO_PENDING_SCREEN;
+	// The map's people give back the clock they found, before the laptop keeps it for the end.
+	CloseCoopClientMapPeople();
 	screens.paused = gfGamePaused;
 	screens.interfaceFlags = guiTacticalInterfaceFlags;
 	screens.radar = (gRadarRegion.uiFlags & MSYS_REGION_ENABLED) ? TRUE : FALSE;
@@ -222,7 +233,7 @@ void Leave(StockScreens& screens)
 		{
 			gMsgBox.ExitCallback = nullptr;
 			gMsgBox.bHandled = MSG_BOX_RETURN_NO;
-			for (int frame = 0; gfInMsgBox && frame < 3; ++frame) (void)HandleRegisteredScreen(MSG_BOX_SCREEN);
+			for (int frame = 0; gfInMsgBox && frame < 3; ++frame) (void)HandleHosted(MSG_BOX_SCREEN);
 		}
 		fExitDueToMessageBox = FALSE;
 		if (!gfEnterLapTop) ExitLaptop();
@@ -269,7 +280,7 @@ void Frame(StockScreens& screens)
 	}
 	if (!Hosted(screens.screen)) return;
 	const auto shown = OverrideCurrentScreen(screens.screen);
-	const UINT32 next = HandleRegisteredScreen(screens.screen);
+	const UINT32 next = HandleHosted(screens.screen);
 	screens.pending = GetPendingNewScreen();
 	SetPendingNewScreen(NO_PENDING_SCREEN);
 	if (next != screens.screen)

@@ -250,7 +250,6 @@ struct SelectedOccurrence
 {
 	std::uint32_t layer = 0;
 	DedicatedContentManifestReader* reader = nullptr;
-	bool operatingSystemFile = false;
 };
 
 void BeginManifest(Sha256& hash, std::uint64_t files) noexcept
@@ -304,7 +303,7 @@ bool UnderExclusiveVirtualLocation(vfs::CVirtualFileSystem& fileSystem,
 
 DedicatedContentManifestError HashSelectedFile(
 	DedicatedContentManifestReader& reader,
-	const std::array<Sha256*, 3>& hashes, std::uint64_t& totalBytes) noexcept
+	const std::array<Sha256*, 2>& hashes, std::uint64_t& totalBytes) noexcept
 {
 	bool initiallyOpen = false;
 	if (!reader.queryOpenRead(initiallyOpen))
@@ -477,8 +476,7 @@ private:
 DedicatedContentManifestError ComputeDedicatedContentManifest(
 	const std::vector<DedicatedContentManifestOccurrence>& occurrences,
 	DedicatedContentManifestSha256& digest,
-	std::vector<DedicatedContentManifestFolder>* folders,
-	DedicatedContentManifestSha256* olderDigest) noexcept
+	std::vector<DedicatedContentManifestFolder>* folders) noexcept
 {
 	try
 	{
@@ -515,10 +513,7 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 				std::make_pair(occurrence.layer, normalized), spelling);
 			if (!spellingResult.second &&
 				spellingResult.first->second != spelling)
-			{
-				if (occurrence.operatingSystemFile) continue;
 				return DedicatedContentManifestError::CaseAmbiguity;
-			}
 			if (occurrence.writable)
 			{
 				writablePaths.emplace(std::move(normalized));
@@ -530,42 +525,22 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 			auto found = selected.find(normalized);
 			if (found == selected.end())
 				selected.emplace(std::move(normalized), SelectedOccurrence{
-					occurrence.layer, occurrence.reader,
-					occurrence.operatingSystemFile});
+					occurrence.layer, occurrence.reader});
 			else if (occurrence.layer < found->second.layer)
 				found->second = SelectedOccurrence{
-					occurrence.layer, occurrence.reader,
-					occurrence.operatingSystemFile};
+					occurrence.layer, occurrence.reader};
 		}
 		for (const std::string& writablePath : writablePaths)
 			if (selected.find(writablePath) != selected.end())
 				return DedicatedContentManifestError::WritableShadow;
 
-		std::uint64_t systemFiles = 0;
-		for (const auto& entry : selected)
-			systemFiles += entry.second.operatingSystemFile ? 1 : 0;
 		Sha256 manifest;
-		BeginManifest(manifest, selected.size() - systemFiles);
-		// One pass over the files makes both digests.
-		Sha256 older;
-		BeginManifest(older, selected.size());
-		bool olderUsable = olderDigest != nullptr && systemFiles != 0;
-		std::uint64_t olderSystemBytes = 0;
+		BeginManifest(manifest, selected.size());
 
 		std::map<std::string, HashedFolder> hashedFolders;
 		std::uint64_t totalFileBytes = 0;
 		for (const auto& entry : selected)
 		{
-			if (olderUsable) UpdatePath(older, entry.first);
-			if (entry.second.operatingSystemFile)
-			{
-				// Nobody else needs this file, so a fault in it stops nothing.
-				if (olderUsable)
-					olderUsable = HashSelectedFile(*entry.second.reader,
-						{{&older, nullptr, nullptr}}, olderSystemBytes) ==
-						DedicatedContentManifestError::None;
-				continue;
-			}
 			UpdatePath(manifest, entry.first);
 			Sha256* folderHash = nullptr;
 			if (folders)
@@ -580,8 +555,7 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 			}
 			const DedicatedContentManifestError error = HashSelectedFile(
 				*entry.second.reader,
-				{{&manifest, folderHash, olderUsable ? &older : nullptr}},
-				totalFileBytes);
+				{{&manifest, folderHash}}, totalFileBytes);
 			if (error != DedicatedContentManifestError::None) return error;
 		}
 
@@ -596,8 +570,6 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 		}
 		const DedicatedContentManifestSha256 computed = manifest.finish();
 		digest = computed;
-		if (olderDigest) *olderDigest =
-			olderUsable ? older.finish() : DedicatedContentManifestSha256{};
 		return DedicatedContentManifestError::None;
 	}
 	catch (...)
@@ -609,8 +581,7 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(
 	vfs::CVirtualFileSystem& fileSystem,
 	DedicatedContentManifestSha256& digest,
-	std::vector<DedicatedContentManifestFolder>* folders,
-	DedicatedContentManifestSha256* olderDigest) noexcept
+	std::vector<DedicatedContentManifestFolder>* folders) noexcept
 {
 	try
 	{
@@ -652,9 +623,8 @@ DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(
 						logicalPath.size())
 					return DedicatedContentManifestError::TooManyPathBytes;
 				encounteredPathBytes += logicalPath.size();
-				const bool systemFile = IsOperatingSystemFile(normalized);
 				if (IsExactRuntimeOutputPath(normalized) ||
-					(systemFile && (!olderDigest || current->cWritable)) ||
+					IsOperatingSystemFile(normalized) ||
 					UnderExclusiveVirtualLocation(fileSystem, base->getPath()))
 					continue;
 				if (current->cWritable)
@@ -672,15 +642,14 @@ DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(
 
 				std::unique_ptr<VfsReader> reader(new VfsReader(*readable));
 				occurrences.push_back(DedicatedContentManifestOccurrence{
-					readOnlyLayer, false, logicalPath, reader.get(), systemFile});
+					readOnlyLayer, false, logicalPath, reader.get()});
 				readers.push_back(std::move(reader));
 			}
 			if (readOnlyLayer == (std::numeric_limits<std::uint32_t>::max)())
 				return DedicatedContentManifestError::TooManyFiles;
 			++readOnlyLayer;
 		}
-		return ComputeDedicatedContentManifest(
-			occurrences, digest, folders, olderDigest);
+		return ComputeDedicatedContentManifest(occurrences, digest, folders);
 	}
 	catch (const std::bad_alloc&)
 	{

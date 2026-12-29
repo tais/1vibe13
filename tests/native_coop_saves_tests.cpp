@@ -5,6 +5,7 @@
 #include "DedicatedCoopPlayers.h"
 #include "DedicatedCoopSaves.h"
 
+#include "Game Clock.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 
@@ -130,7 +131,7 @@ void TestNames(const CoopBookView& anna, const CoopBookView& other)
 
 void TestSaves(const CoopBookView& anna)
 {
-	CHECK(RunDedicatedCoopSave(anna, Save(20, L"Early")).outcome == CoopBookOutcome::Refused && !WantedDedicatedCoopSave(),
+	CHECK(RunDedicatedCoopSave(anna, Save(20, L"Early")).outcome == CoopBookOutcome::Refused && !DedicatedCoopSaveWaits(0),
 		"without a folder nothing is saved");
 	std::error_code error;
 	const std::filesystem::path root = std::filesystem::temp_directory_path() / ("native-coop-saves-" + std::to_string(
@@ -151,12 +152,17 @@ void TestSaves(const CoopBookView& anna)
 	CHECK(question.choices.difficulty == DIF_LEVEL_HARD, "the players' list shows the campaign's own difficulty");
 
 	const CoopBookAnswer taken = RunDedicatedCoopSave(anna, Save(CoopFirstAutoSaveSlot, L"Mine"));
-	CHECK(taken.outcome == CoopBookOutcome::Refused && !taken.text.empty() && !WantedDedicatedCoopSave(),
+	CHECK(taken.outcome == CoopBookOutcome::Refused && !taken.text.empty() && !DedicatedCoopSaveWaits(1000),
 		"the server's own places are not for the players, and they are told so");
 	CHECK(RunDedicatedCoopSave(anna, Save(20, L"Before\nDrassen")).outcome == CoopBookOutcome::Applied, "a player saves");
-	const DedicatedCoopSaveWish* const wish = WantedDedicatedCoopSave();
-	CHECK(wish && wish->slot == 20 && wish->name == L"Before Drassen" && wish->asked == 1000, "the server knows where and by which name");
-	CHECK(RunDedicatedCoopSave(anna, Save(21, L"Again")).outcome == CoopBookOutcome::NotNow, "one save at a time");
+	CHECK(DedicatedCoopSaveWaits(1000), "and it waits for a moment that allows it");
+	CHECK(RunDedicatedCoopSave(anna, Save(21, L"Again")).outcome == CoopBookOutcome::Applied, "it holds up no other one");
+	FinishDedicatedCoopSaves(nullptr);
+	CHECK(!DedicatedCoopSaveWaits(9000), "one checkpoint is for everything that waits, also when it cannot be made");
+	CHECK(RunDedicatedCoopSave(anna, Save(20, L"Once more")).outcome == CoopBookOutcome::Applied && DedicatedCoopSaveWaits(9000),
+		"it can be asked again");
+	DropDedicatedCoopSaves(L"no");
+	CHECK(!DedicatedCoopSaveWaits(9000), "and forgotten");
 
 	CoopBookWriter load;
 	load.u8(20);
@@ -168,10 +174,22 @@ void TestSaves(const CoopBookView& anna)
 	CHECK(RunDedicatedCoopLoadAnswer(anna, Order(CoopLoadAnswerOrder, answer)).outcome == CoopBookOutcome::Stale, "no question, no answer");
 	CHECK(!AgreedDedicatedCoopLoad(100000), "and nothing is loaded");
 
-	CHECK(OpenDedicatedCoopSaves(root, identity) && !WantedDedicatedCoopSave(), "another campaign begins without a wish");
+	CHECK(RunDedicatedCoopSave(anna, Save(20, L"Old")).outcome == CoopBookOutcome::Applied, "a save of the old campaign");
+	CHECK(OpenDedicatedCoopSaves(root, identity) && !DedicatedCoopSaveWaits(9000), "another campaign begins without a wish");
 	ObserveDedicatedCoopSaves({anna.player}, 2000);
 	CHECK(RunDedicatedCoopSave(anna, Save(CoopQuickSaveSlot, L"x")).outcome == CoopBookOutcome::Applied &&
-		WantedDedicatedCoopSave() && WantedDedicatedCoopSave()->name == L"QuickSave", "the quick save has stock's name");
+		DedicatedCoopSaveWaits(2000), "there is a quick save");
+	// Extreme iron man: only in one minute of the day, and this is another hour.
+	const GAME_OPTIONS options = gGameOptions;
+	const UINT8 hour = gGameExternalOptions.ubExtremeIronManSavingHour;
+	gGameOptions.fIronManMode = TRUE;
+	gGameOptions.ubIronManMode = 3;
+	gGameExternalOptions.ubExtremeIronManSavingHour = static_cast<UINT8>((GetWorldHour() + 5) % 24);
+	CHECK(!DedicatedCoopSaveWaits(2000), "iron man forbids what waits too");
+	CHECK(RunDedicatedCoopSave(anna, Save(20, L"x")).outcome == CoopBookOutcome::Refused, "and what is asked now");
+	gGameOptions = options;
+	gGameExternalOptions.ubExtremeIronManSavingHour = hour;
+	CHECK(!DedicatedCoopSaveWaits(2000), "what it forbade is forgotten");
 	std::filesystem::remove_all(root, error);
 }
 }
