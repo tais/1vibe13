@@ -12049,7 +12049,6 @@ bool CaptureFullEngineCoopClientPresentationInventoryControls(
 		Controller.activeModalWorldMatches(presentation.state.worldGeneration))
 	{
 		candidate.open = true;
-		candidate.aside = Controller.inventoryAside();
 		candidate.actor = Controller.inventoryDisplayActor();
 		candidate.worldGeneration = presentation.state.worldGeneration;
 		candidate.selectedSourceSlot = Controller.inventorySourceSlot();

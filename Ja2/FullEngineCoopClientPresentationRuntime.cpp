@@ -880,8 +880,8 @@ public:
 	{
 		output = {};
 		FullEngineCoopClientPresentationInventoryControls controls;
-		// No merc panel up, the mouse off it, or on its radar.
-		if (!CaptureFullEngineCoopClientPresentationInventoryControls(controls) || !controls.open || controls.aside ||
+		// No merc panel up, or the point is beside it or on its radar.
+		if (!CaptureFullEngineCoopClientPresentationInventoryControls(controls) || !controls.open ||
 			!CoopClientMercPanelShown() || !CoopClientStockPanelsAt(x, y))
 			return true;
 		// An open but incoherent modal must not become a terrain click while
