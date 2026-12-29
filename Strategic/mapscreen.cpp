@@ -9546,14 +9546,10 @@ void CreateDestroyMapInvButton()
 		else
 			InitializeInvPanelCoordsOld();
 
+		// for a car and the robot too: whoever is selected next needs all of it, and with the old
+		// inventory nobody else makes their places. In the new one BltCharInvPanel lays them out anew.
 		if (bSelectedInfoChar != -1 && gCharactersList[bSelectedInfoChar].fValid)
-		{
-			TacticalActor* pSoldier = GetJa2SoldierRepository().resolve(gCharactersList[bSelectedInfoChar].usSolID);
-			if (!(pSoldier->status().flags() & SOLDIER_VEHICLE) && !AM_A_ROBOT(pSoldier))
-			{
-				InitInvSlotInterface(gMapScreenInvPocketXY, &gSCamoXY, MAPInvMoveCallback, MAPInvClickCallback, MAPInvMoveCamoCallback, MAPInvClickCamoCallback, FALSE);
-			}
-		}
+			InitInvSlotInterface(gMapScreenInvPocketXY, &gSCamoXY, MAPInvMoveCallback, MAPInvClickCallback, MAPInvMoveCamoCallback, MAPInvClickCamoCallback, FALSE);
 
 		MSYS_EnableRegion(&gMPanelRegion);
 		MSYS_EnableRegion(&gMapMercWeightRegion);

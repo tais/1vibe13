@@ -437,10 +437,11 @@ Spot SpotAt(const Host& host, std::int32_t x, std::int32_t y) noexcept
 	if (In(gTrashCanRegion, x, y)) return {What::Trash, 0};
 	if (const GUI_BUTTON* const button = ButtonOf(giMapInvDoneButton); !host.wide && button && In(button->Area, x, y))
 		return {What::MercDone, 0};
-	if (In(gKeyRingPanel, x, y)) return {What::KeyRing, 0};
 	const TacticalActor* const merc = Soldier(host);
 	for (int slot = 0; merc && slot < NUM_INV_SLOTS; ++slot)
 		if (HasSlot(*merc, slot) && In(gSMInvRegion[slot], x, y)) return {What::MercSlot, slot};
+	// A car's places may lie over the key ring of the mercs, and it has none.
+	if (merc && !(merc->status().flags() & SOLDIER_VEHICLE) && In(gKeyRingPanel, x, y)) return {What::KeyRing, 0};
 	if (In(gMapMercWeightRegion, x, y)) return {What::Weight, 0};
 	if (In(gMapMercCamoRegion, x, y)) return {What::Camouflage, 0};
 	if (In(gSMInvCamoRegion, x, y)) return {What::Body, 0};

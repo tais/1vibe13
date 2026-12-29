@@ -25,6 +25,7 @@
 
 #include <map>
 
+extern int UI_CHARINV_REGION_X, UI_CHARINV_REGION_Y;
 extern INT32 giMapInvDoneButton;
 extern UINT32 guiMapInvenArrowButton[2];
 extern UINT32 guiMapInvenZoomButton;
@@ -490,6 +491,17 @@ void OneTrunk()
 	Wear(Healthy, Pocket, Thing(SW38));
 	Answer(Kinds::Move);
 	CHECK(Frame() && !State().held && GunIn(Pocket), "who has it then");
+	if (!Wide)
+	{
+		// Opened on the car, and then the merc is selected: the panel has all that a merc's needs.
+		const SGPRectangle panel{UI_CHARINV_REGION_X, UI_CHARINV_REGION_Y, 262, 250};
+		CHECK(Key(ESC) && !State().merc && Key(ENTER) && State().merc, "opened on the merc");
+		const Seen before = Look(panel);
+		Selected = Car;
+		CHECK(Key(ESC) && !State().merc && Frame() && Key(ENTER) && State().merc, "opened on the car");
+		Selected = Healthy;
+		CHECK(Frame() && GunIn(Pocket) && Look(panel).dots == before.dots, "the merc's is the same after it");
+	}
 	Wear(Healthy, Pocket, {});
 	if (State().merc != open) (void)Key(ENTER);
 	CHECK(Frame() && State().merc == open, "as before");
