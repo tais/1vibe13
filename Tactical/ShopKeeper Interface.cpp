@@ -6237,6 +6237,10 @@ void HandleCheckIfEnoughOnTheTable( void )
 
 void InitShopKeeperItemDescBox( OBJECTTYPE *pObject, UINT16 ubPocket, UINT8 ubFromLocation )
 {
+	// The co-op server has no screen: the box is only on the customer's.
+	if ( ShopTableOnly( ) )
+		return;
+
 	INT16	sPosX, sPosY;
 			
 	bool showItemDescriptionBox = false;

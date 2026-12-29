@@ -101,7 +101,8 @@ const wchar_t* NameOf(TacticalActor& trader)
 
 void SayBusy(TacticalActor* trader)
 {
-	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%s is busy with another customer.", trader ? NameOf(*trader) : L"The dealer");
+	const wchar_t* const name = trader ? NameOf(*trader) : nullptr;
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%s is busy with another customer.", name && *name ? name : L"The dealer");
 }
 
 // Stock keeps the whole sector waiting while somebody trades. Here only the dealer waits.

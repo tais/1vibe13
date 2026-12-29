@@ -423,6 +423,10 @@ void BuyAndSell(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fo
 	auto offer = one.dealersOffer();
 	CHECK(offer.size() == 1 && offer[0].item == Rag && offer[0].count == 1 && offer[0].price == rags->price && Count() == before,
 		"it lies in the dealer's offer with its price");
+	// Stock's right click also opens the item box, which only the customer's screen has.
+	CHECK(one.click(CoopShopPlace::Goods, place, Rag, true) == CoopBookOutcome::Applied && one.dealersOffer().empty() && Count() == before &&
+		ivan.inventory().size() == NUM_INV_SLOTS, "a right click puts it back");
+	CHECK(one.click(CoopShopPlace::Goods, place, Rag) == CoopBookOutcome::Applied && one.dealersOffer().size() == 1, "and it is chosen again");
 	const std::uint32_t old = one.state.table;
 	CHECK(one.click(CoopShopPlace::Goods, place, Rag) == CoopBookOutcome::Applied && one.state.table != old, "and another one");
 	CHECK(one.deal(old) == CoopBookOutcome::Stale && !one.state.question, "a deal about what lay there before is none");
@@ -923,6 +927,7 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 			std::printf("step %d of seed %u, order %u: %s\n", step, seed, what, error.what());
 			TellTable();
 			CHECK(false, "stock's shop takes every order");
+			EndDedicatedCoopShop("done");
 			return;
 		}
 		if (ivan.inventory().size() != NUM_INV_SLOTS || fox.inventory().size() != NUM_INV_SLOTS)
@@ -930,6 +935,7 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 			std::printf("step %d of seed %u, order %u\n", step, seed, what);
 			TellTable();
 			CHECK(false, "nobody gets pockets they do not have");
+			EndDedicatedCoopShop("done");
 			return;
 		}
 		const Totals now = Count();
