@@ -25,6 +25,7 @@
 #include <Engine/Core/SimulationRandom.h>
 #include <algorithm>
 #include <cstdio>
+#include <exception>
 
 extern BOOLEAN gfProcessingGameEvents;
 static_assert(CoopSession::CoopCampaignBloodcatLairCode == ENTERING_BLOODCAT_LAIR_CODE,
@@ -46,6 +47,14 @@ bool FitsCampaign(const GROUP* group, std::uint8_t x, std::uint8_t y, std::uint8
 {
 	return group && !group->fBetweenSectors && group->ubSectorX == x && group->ubSectorY == y && group->ubSectorZ == z &&
 		worldSeconds == GetWorldTotalSeconds();
+}
+// Only inside a catch: the failure names the step, and what threw in it is for the server's own output.
+void TellWhatThrew(const char* step) noexcept
+{
+	try { throw; }
+	catch (const std::exception& error) { std::printf("[dedicated] %s threw: %s\n", step, error.what()); }
+	catch (...) { std::printf("[dedicated] %s threw\n", step); }
+	std::fflush(stdout);
 }
 // Nobody arrived: the attack itself has to wait still.
 bool AttackWaits(std::uint8_t x, std::uint8_t y, std::uint8_t z, std::uint32_t worldSeconds) noexcept
@@ -857,7 +866,7 @@ DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t
 		if (creatures) result = RunHeadlessCreatureAutoResolve(pending.x, pending.y, summary);
 		else result = RunHeadlessMilitiaAutoResolve(*group, summary);
 	}
-	catch (...) { bound->failure_ = "headless militia autoresolve threw"; return Result::Failed; }
+	catch (...) { TellWhatThrew("autoresolve"); bound->failure_ = "headless militia autoresolve threw"; return Result::Failed; }
 	if (!random->healthy()) { bound->failure_ = "headless autoresolve simulation RNG failed"; return Result::Failed; }
 	switch (result)
 	{
@@ -925,7 +934,7 @@ DedicatedCoopArrivalFightResult BeginDedicatedCoopArrivalFight(std::uint64_t dec
 			case NativePacedBattleStart::Started: break;
 		}
 	}
-	catch (...) { bound->failure_ = "native autoresolve start threw"; return Result::Failed; }
+	catch (...) { TellWhatThrew("the start of autoresolve"); bound->failure_ = "native autoresolve start threw"; return Result::Failed; }
 	bound->fighting_ = true;
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	return Result::Started;
@@ -945,7 +954,7 @@ DedicatedCoopMilitiaBattleResult CloseDedicatedCoopArrivalFight(std::uint64_t de
 	NativeHeadlessAutoResolveSummary summary;
 	NativeHeadlessAutoResolveResult result;
 	try { result = ClosePacedBattle(summary); }
-	catch (...) { bound->failure_ = "native autoresolve end threw"; return Result::Failed; }
+	catch (...) { TellWhatThrew("the end of autoresolve"); bound->failure_ = "native autoresolve end threw"; return Result::Failed; }
 	if (!random || !random->healthy()) { bound->failure_ = "native autoresolve simulation RNG failed"; return Result::Failed; }
 	if (result == NativeHeadlessAutoResolveResult::InvalidContext || result == NativeHeadlessAutoResolveResult::Stalled)
 	{ bound->failure_ = "native autoresolve did not finish"; return Result::Failed; }
@@ -957,7 +966,7 @@ DedicatedCoopMilitiaBattleResult CloseDedicatedCoopArrivalFight(std::uint64_t de
 	InterruptTime(); StopTimeCompression(); PauseGame();
 	// Squads that were only passing through go on, or meet somebody: a new decision.
 	try { ContinueAfterPacedBattle(); }
-	catch (...) { bound->failure_ = "squads could not go on after autoresolve"; return Result::Failed; }
+	catch (...) { TellWhatThrew("the way on after autoresolve"); bound->failure_ = "squads could not go on after autoresolve"; return Result::Failed; }
 	PauseGame();
 	return Result::Resolved;
 }

@@ -672,6 +672,7 @@ int main(int argc, char** argv)
 		if (!failures) NoCreatureBattle(state);
 		if (!failures) (void)(creatures ? CreaturesMeetMercs(state, ann) : CreaturesMeetOthers(state, creaturesWin));
 		CHECK(GetPendingNewScreen() != MSG_BOX_SCREEN && !PauseStateLocked() && !IsJa2TacticalWorldLoaded(), "no box waits, and no sector is open");
+		if (failures) std::printf("the server says: %s\n", state.failure() ? state.failure() : "nothing");
 		ResetDedicatedCoopAutoResolve();
 		UnbindDedicatedCoopArrivalState(state);
 		RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
