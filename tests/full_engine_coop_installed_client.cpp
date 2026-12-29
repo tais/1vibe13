@@ -1,4 +1,6 @@
 #include <Ja2/CoopClientStockPanels.h>
+#include <Ja2/CoopClientShop.h>
+#include <Ja2/MessageBoxScreen.h>
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
 #include <Ja2/CoopClientCountry.h>
@@ -41,6 +43,9 @@
 #include <Ja2/gameloop.h>
 
 #include <Tactical/Interface.h>
+#include <Tactical/ShopHost.h>
+#include <Tactical/TacticalActor.h>
+#include <Tactical/ShopKeeper Interface.h>
 #include <Tactical/Animation Control.h>
 #include <sgp/mousesystem.h>
 #include <TileEngine/Radar Screen.h>
@@ -82,6 +87,11 @@ extern UINT16 gfAltState; // sgp/input.cpp: the modifier state queued events are
 extern UINT16 gfShiftState; // sgp/input.cpp: likewise for Shift (stock's Shift+right-click unload)
 extern UINT16 gfAltState; // sgp/input.cpp: likewise for Alt (stock's Alt+A auto-bandage)
 extern UINT16 gfCtrlState; // sgp/input.cpp: likewise for Ctrl (stock's Ctrl+F12)
+// Tactical/ShopKeeper Interface.cpp and Interface Panels.cpp: where stock's shop screen takes clicks.
+extern std::vector<INVENTORY_IN_SLOT> gpTempDealersInventory;
+extern INVENTORY_IN_SLOT ArmsDealerOfferArea[], PlayersOfferArea[];
+extern MOUSE_REGION gDealersInventoryMouseRegions[], gDealersOfferSlotsMouseRegions[], gPlayersOfferSlotsMouseRegions[], gSMInvRegion[];
+extern UINT32 guiSKI_TransactionButton, guiSKI_DoneButton;
 extern UINT32 guiExternVo; // sgp/Cursor Control.cpp: the picture of stock's item cursor (11.19)
 extern UINT16 gusExternVoSubIndex;
 extern INT16 gsRenderCenterX; // TileEngine/renderworld.cpp: the tactical view's render centre
@@ -3021,6 +3031,83 @@ void ReplyStockPanel(std::uint64_t request) noexcept
 	FlushReply();
 }
 
+// SHOP: stock's shop screen as it stands on this client: the goods of the first page, both
+// offers and the customer's pockets with where to click them, what hangs on the mouse, and
+// the box that asks something. Boxes include both corners, as stock's mouse regions do.
+void PrintRegion(const MOUSE_REGION& region) noexcept
+{
+	std::printf("[%d,%d,%d,%d]", int(region.RegionTopLeftX), int(region.RegionTopLeftY), int(region.RegionBottomRightX),
+		int(region.RegionBottomRightY));
+}
+void PrintShopButton(const char* name, UINT32 button) noexcept
+{
+	std::printf(",\"%s\":", name);
+	if (button < MAX_BUTTONS && ButtonList[button]) PrintRegion(ButtonList[button]->Area);
+	else std::fputs("null", stdout);
+}
+// How many boxes there are depends on the size of the screen.
+void PrintShopSlots(const char* name, const INVENTORY_IN_SLOT* slots, std::size_t count, const MOUSE_REGION* regions) noexcept
+{
+	std::printf(",\"%s\":[", name);
+	bool first = true;
+	for (std::size_t slot = 0; slot < count && (regions[slot].uiFlags & MSYS_REGION_EXISTS); ++slot)
+	{
+		if (!slots[slot].fActive || slots[slot].sItemIndex <= 0) continue;
+		std::printf("%s{\"slot\":%zu,\"item\":%d,\"count\":%d,\"price\":%u,\"box\":", first ? "" : ",", slot, int(slots[slot].sItemIndex),
+			int(slots[slot].ItemObject.ubNumberOfObjects), unsigned(slots[slot].uiItemPrice));
+		PrintRegion(regions[slot]);
+		std::printf("}");
+		first = false;
+	}
+	std::fputs("]", stdout);
+}
+void ReplyShop(std::uint64_t request) noexcept
+{
+	constexpr std::size_t MostBoxes = 500; // SKI_NUM_TRADING_INV_SLOTS
+	const CoopClientShopView shop = CaptureCoopClientShop();
+	const TacticalActor* const customer = ResolveJa2TacticalEntity(CoopClientShopCustomer());
+	std::printf("%s{\"request\":%llu,\"kind\":\"shop\",\"shop\":%u,\"shown\":%s,\"asks\":%s,\"held\":%u,\"waiting\":%zu",
+		ReplyPrefix, static_cast<unsigned long long>(request), unsigned(shop.shop), shop.shown ? "true" : "false",
+		shop.box ? "true" : "false", unsigned(shop.held), shop.waiting);
+	if (shop.shown && customer)
+	{
+		const TacticalEntityId merc = CoopClientShopCustomer();
+		std::printf(",\"customer\":[%u,%u],\"money\":%d", unsigned(merc.slot), unsigned(merc.incarnation),
+			gpShopScreenHost && gpShopScreenHost->money ? int(gpShopScreenHost->money(FALSE)) : -1);
+		PrintShopSlots("goods", gpTempDealersInventory.data(), (std::min)(gpTempDealersInventory.size(), MostBoxes),
+			gDealersInventoryMouseRegions);
+		PrintShopSlots("dealers_offer", ArmsDealerOfferArea, MostBoxes, gDealersOfferSlotsMouseRegions);
+		PrintShopSlots("players_offer", PlayersOfferArea, MostBoxes, gPlayersOfferSlotsMouseRegions);
+		std::size_t free = 0;
+		while (free < MostBoxes - 1 && PlayersOfferArea[free].fActive) ++free;
+		std::printf(",\"offer_box\":");
+		PrintRegion(gPlayersOfferSlotsMouseRegions[free]);
+		std::printf(",\"pockets\":[");
+		bool first = true;
+		for (std::size_t slot = 0; slot < customer->inventory().size(); ++slot)
+		{
+			const OBJECTTYPE& object = customer->inventory()[slot];
+			if (!object.exists() || !(gSMInvRegion[slot].uiFlags & MSYS_REGION_EXISTS)) continue;
+			std::printf("%s{\"slot\":%zu,\"item\":%u,\"count\":%u,\"box\":", first ? "" : ",", slot, unsigned(object.usItem),
+				unsigned(object.ubNumberOfObjects));
+			PrintRegion(gSMInvRegion[slot]);
+			std::printf("}");
+			first = false;
+		}
+		std::fputs("]", stdout);
+		PrintShopButton("transaction", guiSKI_TransactionButton);
+		PrintShopButton("done", guiSKI_DoneButton);
+		if (shop.box)
+		{
+			const bool choice = gMsgBox.usFlags & MSG_BOX_FLAG_YESNO;
+			PrintShopButton(choice ? "yes" : "ok", choice ? gMsgBox.uiYESButton : gMsgBox.uiOKButton);
+			if (choice) PrintShopButton("no", gMsgBox.uiNOButton);
+		}
+	}
+	std::printf("}");
+	FlushReply();
+}
+
 // MESSAGES: the server's stock message lines this client received (oldest
 // first: sequence, stock colour, priority and UTF-16 text units), the
 // sequences its tactical view shows now, and stock's UI message.
@@ -5486,6 +5573,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "SHOP")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "SHOP takes only a request id");
+			else ReplyShop(request);
 			return;
 		}
 		if (operation == "STOCK_PANEL")

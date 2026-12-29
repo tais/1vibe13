@@ -15356,4 +15356,7 @@ his car there.
 Tests: `coop_shop` (pages and orders, and what must be refused), `native_coop_shop` (the server with stock's prices and
 deals: buying, selling, change, a bribe, a repair, the item box, a customer who drops out in the middle, and 14 kinds of
 clicks at random; after every step all items and all money are counted), `native_coop_client_shop_640`, `_1024` and `_1280`
-(stock's screen on the client, with a server the test plays). Not tried yet on the installed game.
+(stock's screen on the client, with a server the test plays). `tests/full_engine_coop_installed_shop.py` is the installed
+run: the test host brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the
+talk panel, buys, sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client
+B trades next. It has not been run yet.

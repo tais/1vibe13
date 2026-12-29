@@ -83,6 +83,7 @@
 #include "worldman.h"
 #include "soldier tile.h"
 #include "LaptopSave.h"
+#include "Arms Dealer Init.h"
 #include "finances.h"
 #include "Tactical Save.h"
 #include "mapscreen.h"
@@ -1493,6 +1494,69 @@ void PollDrinkTrigger()
 	hand = object;
 	std::printf("[co-op entry test] thirsty: actor=%u:%u; breath=%d; canteen=%u\n", slot, incarnation,
 		int(merc->vitals().breath()), unsigned(canteen));
+	std::fflush(stdout);
+}
+
+// Fixture-only, for the shop probe. "shop-trigger.txt" with "dealer <profile> <slot> <incarnation>"
+// brings that dealer to that merc in the loaded, quiet sector, the way stock brings whoever has
+// come there meanwhile (AddProfilesUsingProfileInsertionData); the goods are those the campaign
+// began with. With "count <profile> <slot> <incarnation>" it says what the merc carries, how
+// much money the players have and how many things the dealer has.
+void PollShopTrigger()
+{
+	const std::filesystem::path trigger("shop-trigger.txt");
+	if (!gfProgramIsRunning || !IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() || !std::filesystem::exists(trigger)) return;
+	std::string what;
+	unsigned profile = NO_PROFILE, slot = 0, incarnation = 0;
+	bool parsed = false;
+	{
+		std::ifstream input(trigger);
+		parsed = static_cast<bool>(input >> what >> profile >> slot >> incarnation);
+	}
+	std::error_code ignored;
+	std::filesystem::rename(trigger, "shop-trigger.consumed", ignored);
+	TacticalActor* const merc = parsed ? ResolveJa2TacticalEntity(TacticalEntityId{static_cast<std::uint16_t>(slot), static_cast<std::uint32_t>(incarnation)}) : nullptr;
+	const INT8 dealer = parsed && profile < NUM_PROFILES ? GetArmsDealerIDFromMercID(static_cast<UINT8>(profile)) : INT8(-1);
+	if (!merc || dealer < 0 || (what != "dealer" && what != "count")) { Finish(false, "bad shop trigger"); return; }
+	if (what == "count")
+	{
+		std::map<UINT16, unsigned> carried;
+		for (std::size_t pocket = 0; pocket < merc->inventory().size(); ++pocket)
+			if (const OBJECTTYPE& object = merc->inventory()[pocket]; object.exists()) carried[object.usItem] += object.ubNumberOfObjects;
+		unsigned goods = 0;
+		for (const DEALER_SPECIAL_ITEM& stock : gArmsDealersInventory[dealer]) goods += stock.object.ubNumberOfObjects;
+		std::printf("[co-op entry test] shop count: balance=%d goods=%u items=", int(LaptopSaveInfo.iCurrentBalance), goods);
+		const char* between = "";
+		for (const auto& item : carried)
+		{
+			std::printf("%s%u:%u", between, unsigned(item.first), item.second);
+			between = ",";
+		}
+		std::printf("\n");
+		std::fflush(stdout);
+		return;
+	}
+	auto& person = gMercProfiles[profile];
+	person.sSectorX = gWorldSectorX;
+	person.sSectorY = gWorldSectorY;
+	person.bSectorZ = gbWorldSectorZ;
+	if (person.bLife <= 0) person.bLife = person.bLifeMax;
+	SOLDIERCREATE_STRUCT create;
+	create.initialize();
+	create.bTeam = CIV_TEAM;
+	create.ubProfile = static_cast<UINT8>(profile);
+	create.sSectorX = gWorldSectorX;
+	create.sSectorY = gWorldSectorY;
+	create.bSectorZ = gbWorldSectorZ;
+	SoldierID id;
+	TacticalActor* const keeper = TacticalCreateSoldier(&create, &id);
+	if (!keeper) { Finish(false, "the shop's dealer could not be made"); return; }
+	keeper->deployment().strategicInsertionCode() = INSERTION_CODE_GRIDNO;
+	keeper->deployment().strategicInsertionData() = merc->position().gridNo();
+	UpdateMercInSector(keeper, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
+	const TacticalEntityId identity = GetJa2TacticalEntityId(*keeper);
+	std::printf("[co-op entry test] shop dealer: profile=%u dealer=%d actor=%u:%u grid=%d\n", profile, int(dealer),
+		unsigned(identity.slot), unsigned(identity.incarnation), int(keeper->position().gridNo()));
 	std::fflush(stdout);
 }
 
@@ -4597,6 +4661,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollAidTrigger();
 	PollDrinkTrigger();
 	PollContractTrigger();
+	PollShopTrigger();
 	PollDrassenSeed();
 	PollRepairSeed();
 	PollHurtMercSeed();
