@@ -268,8 +268,11 @@ void Squad(std::uint64_t request)
 		Face(merc, ahead);
 		names += (names.empty() ? "" : ",") + Name(merc);
 	}
+	// The new inventory may have no pocket for the big kit; the first aid kit has one with any of them.
+	int kit = SlotOf(*mercs[0], MEDICKIT);
+	if (kit < 0) kit = SlotOf(*mercs[0], FIRSTAIDKIT);
 	Answer(request, "stage", ",\"site\":" + Number(site) + ",\"ahead\":" + Number(ahead) + ",\"mercs\":[" + names + "],\"enemies_moved\":" + Number(moved) +
-		",\"gun_slot\":" + Number(HANDPOS) + ",\"kit_slot\":" + Number(SlotOf(*mercs[0], MEDICKIT)) + ",\"walk\":" +
+		",\"gun_slot\":" + Number(HANDPOS) + ",\"kit_slot\":" + Number(kit) + ",\"walk\":" +
 		Number(Beside(site, laneX * 3, laneY * 3)));
 }
 
@@ -378,6 +381,7 @@ void Visit(std::uint64_t request, long long column, long long row, long long gar
 	sector.ubNumElites = 0; sector.ubNumTanks = 0; sector.ubNumJeeps = 0; sector.ubNumRobots = 0; sector.ubNumAdmins = 0;
 	sector.ubNumTroops = static_cast<UINT8>((std::max)(0LL, (std::min)(20LL, garrison)));
 	gGameExternalOptions.gfAllowReinforcements = FALSE;
+	gGameExternalOptions.fEnableChanceOfEnemyAmbushes = FALSE;	// chance alone makes the same arrival an ambush or a battle
 	// A sector left behind on the map screen is still loaded in the single-player game: they leave it first.
 	for (auto* const merc : squad)
 		if (merc->roster().inSector()) RemoveSoldierFromTacticalSector(merc, TRUE);
