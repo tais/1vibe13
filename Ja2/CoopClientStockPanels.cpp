@@ -41,6 +41,7 @@
 #include "TeamTurns.h"
 #include "TextCatalog.h"
 #include "Timer Control.h"
+#include "Vehicles.h"
 #include "vsurface.h"
 
 #include <Multiplayer/CoopTurnProgress.h>
@@ -101,7 +102,9 @@ struct Host
 	CoopClientPanelPicture picture;
 	std::uint16_t heldSlot = 65535;
 	std::vector<CoopClientPanelMember> team;
+	std::vector<TacticalEntityId> vehicles;
 	std::vector<TacticalEntityId> faces;
+	TacticalEntityId underMouse{};
 	// The places this player gave to mercs, and the squads of the list in the radar's place.
 	std::vector<std::pair<TacticalEntityId, std::int32_t>> places;
 	std::vector<std::int16_t> squads;
@@ -164,7 +167,26 @@ BOOLEAN Says(TacticalPanelFact fact, const TacticalActor& soldier)
 	return FALSE;
 }
 
-const TacticalPanelHost StockHost{Pressed, Says};
+// The vehicle here that the merc of this sheet sits in, or nobody.
+TacticalEntityId VehicleOf(const Host& host, const CoopMercSheet* rider) noexcept
+{
+	if (rider && rider->vehicle >= 0 && (rider->status & (SOLDIER_DRIVER | SOLDIER_PASSENGER)))
+		for (const TacticalEntityId vehicle : host.vehicles)
+			if (const CoopMercSheet* const sheet = CoopClientMercSheet(vehicle); sheet && sheet->vehicle == rider->vehicle) return vehicle;
+	return {};
+}
+
+const CHAR16* Seat(const TacticalActor& soldier)
+{
+	const CoopMercSheet* const sheet = CoopClientMercSheet({static_cast<std::uint16_t>(soldier.identity().id()),
+		soldier.identity().incarnation()});
+	if (!VehicleOf(Panels(), sheet).valid() || sheet->vehicleType >= std::size(gNewVehicle)) return nullptr;
+	const auto& seats = gNewVehicle[sheet->vehicleType].VehicleSeats;
+	return sheet->seat >= 0 && sheet->seat < static_cast<int>(std::size(seats)) && seats[sheet->seat].zSeatName[0]
+		? seats[sheet->seat].zSeatName : nullptr;
+}
+
+const TacticalPanelHost StockHost{Pressed, Says, Seat};
 
 bool Exists(const char* file)
 {
@@ -356,6 +378,7 @@ void Unbind(Host& host)
 	host.presses.clear();
 	host.leftDown = host.rightDown = false;
 	host.team.clear();
+	host.vehicles.clear();
 	host.faces.clear();
 	host.dying.clear();
 	host.dead.clear();
@@ -433,6 +456,11 @@ std::vector<CoopClientPanelMember> TeamHere(Host& host, const CoopClientStockPan
 	bool newWorld)
 {
 	std::vector<CoopClientPanelMember> team;
+	host.vehicles.clear();
+	for (const TacticalActorSnapshot& actor : view.snapshot->actors())
+		if (actor.active && actor.inSector && actor.team == gbPlayerNum && actor.life > 0)
+			if (const CoopMercSheet* const sheet = CoopClientMercSheet(actor.id); sheet && (sheet->status & SOLDIER_VEHICLE))
+				host.vehicles.push_back(actor.id);
 	for (const TacticalActorSnapshot& actor : view.snapshot->actors())
 	{
 		const TacticalActor* const soldier = SoldierOf(actor.id);
@@ -441,8 +469,11 @@ std::vector<CoopClientPanelMember> TeamHere(Host& host, const CoopClientStockPan
 		// Stock draws no place without a face.
 		if (GetCoopClientMercRecords().face(actor.id) < 0) continue;
 		const CoopMercSheet* const sheet = CoopClientMercSheet(actor.id);
-		const bool inSquad = sheet && sheet->assignment >= 0 && sheet->assignment < ON_DUTY;
-		std::int16_t squad = static_cast<std::int16_t>(inSquad ? sheet->assignment : -1);
+		// Whoever rides stands in the vehicle's squad (AddPassangersToTeamPanel).
+		const TacticalEntityId vehicle = VehicleOf(host, sheet);
+		const CoopMercSheet* const led = vehicle.valid() ? CoopClientMercSheet(vehicle) : sheet;
+		const bool inSquad = led && led->assignment >= 0 && led->assignment < ON_DUTY;
+		std::int16_t squad = static_cast<std::int16_t>(inSquad ? led->assignment : -1);
 		// The server takes a dead merc out of the squad at once; the skull hangs in the old place.
 		if (actor.life <= 0)
 			for (const CoopClientPanelMember& before : host.team)
@@ -453,6 +484,8 @@ std::vector<CoopClientPanelMember> TeamHere(Host& host, const CoopClientStockPan
 		member.ready = actor.life >= OKLIFE && !soldier->skillState().hasCooldown(SOLDIER_COOLDOWN_CRYO) &&
 			(turn.bar != CoopClientTurnBar::Interrupt || actor.interruptActionEligible);
 		member.regular = !Refused(*soldier);
+		// Right after it, by their seats.
+		if (vehicle.valid()) member.place = vehicle.slot + 1 + (std::max<std::int32_t>)(sheet->seat, 0);
 		for (const auto& place : host.places)
 			if (place.first == actor.id) member.place = place.second;
 		team.push_back(member);
@@ -682,10 +715,12 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	ShowSquad(host, ChooseCoopClientPanelSquad(host.team, view.selected,
 		(std::min<std::size_t>)(gGameOptions.ubSquadSize, std::size(gTeamPanel))).mercs);
 	RunFaceClocks(host);
+	DegradeNewlyAddedItems();
 	host.squads = CoopClientPanelSquadsHere(host.team);
 	if (merc || host.squads.empty() || CoopClientOverheadMapOpen()) host.squadList = false;
 	host.covered = view.covered;
 	host.paused = view.paused;
+	host.underMouse = view.underMouse;
 
 	if (merc)
 	{
@@ -704,6 +739,10 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	picture.turn = turn;
 	for (const TacticalEntityId face : host.faces)
 		if (const TacticalActorSnapshot* const actor = view.snapshot->find(face))
+			picture.faces.push_back(ReadCoopClientPanelFace(*actor));
+	// The points under a driver's wheel are the vehicle's.
+	for (const TacticalEntityId vehicle : host.vehicles)
+		if (const TacticalActorSnapshot* const actor = view.snapshot->find(vehicle))
 			picture.faces.push_back(ReadCoopClientPanelFace(*actor));
 	picture.heldSlot = host.heldSlot;
 	picture.cursor = static_cast<std::uint8_t>(view.cursor);
@@ -812,6 +851,69 @@ private:
 	BOOLEAN pause_, radar_;
 };
 
+// While stock draws the faces, the ones who ride have stock's marks for it and the vehicles
+// their numbers: the wheel, the bars and the words beside a driver are asked of the vehicle.
+// Without a vehicle here nobody rides, and stock shows the hands.
+class SeatedRiders
+{
+public:
+	explicit SeatedRiders(const Host& host)
+	{
+		constexpr UINT32 Rides = SOLDIER_DRIVER | SOLDIER_PASSENGER;
+		kept_.reserve(host.faces.size() + host.vehicles.size());
+		for (const TacticalEntityId vehicle : host.vehicles)
+		{
+			TacticalActor* const soldier = SoldierOf(vehicle);
+			const CoopMercSheet* const sheet = CoopClientMercSheet(vehicle);
+			if (!soldier || !sheet) continue;
+			keep(*soldier);
+			soldier->status().set(SOLDIER_VEHICLE);
+			soldier->vehicleState().tacticalVehicleId() = static_cast<INT8>(sheet->vehicle);
+		}
+		for (const TacticalEntityId face : host.faces)
+		{
+			TacticalActor* const soldier = SoldierOf(face);
+			const CoopMercSheet* const sheet = CoopClientMercSheet(face);
+			if (!soldier || !sheet || (sheet->status & SOLDIER_VEHICLE)) continue;
+			keep(*soldier);
+			soldier->status().clear(Rides);
+			if (!SoldierOf(VehicleOf(host, sheet))) continue;
+			soldier->status().set(sheet->status & Rides);
+			soldier->deployment().vehicleId() = sheet->vehicle;
+		}
+	}
+	~SeatedRiders()
+	{
+		for (const Kept& one : kept_)
+		{
+			one.soldier->status().flags() = one.status;
+			one.soldier->deployment().vehicleId() = one.rides;
+			one.soldier->vehicleState().tacticalVehicleId() = one.own;
+		}
+	}
+	SeatedRiders(const SeatedRiders&) = delete;
+	SeatedRiders& operator=(const SeatedRiders&) = delete;
+
+private:
+	struct Kept { TacticalActor* soldier; UINT32 status; INT32 rides; INT8 own; };
+	void keep(TacticalActor& soldier)
+	{
+		kept_.push_back({&soldier, soldier.status().flags(), soldier.deployment().vehicleId(), soldier.vehicleState().tacticalVehicleId()});
+	}
+	std::vector<Kept> kept_;
+};
+
+void DrawFaces(const Host& host)
+{
+	const BOOLEAN above = gfUIHandleSelectionAboveGuy;
+	const SoldierID guy = gsSelectedGuy;
+	gfUIHandleSelectionAboveGuy = host.underMouse.valid() ? TRUE : FALSE;
+	gsSelectedGuy = host.underMouse.valid() ? SoldierID{host.underMouse.slot} : NOBODY;
+	HandleAutoFaces();
+	gfUIHandleSelectionAboveGuy = above;
+	gsSelectedGuy = guy;
+}
+
 bool Draw(Host& host)
 {
 	const bool whole = host.dirty || gfRenderFullThisFrame;
@@ -820,6 +922,7 @@ bool Draw(Host& host)
 	if (whole) gfTopMessageDirty = TRUE;
 	// The world is drawn anew with every word from the server, and the panel with it.
 	const KeepHelpText keep;
+	const SeatedRiders riders(host);
 	DisableTacticalTeamPanelButtons(host.covered ? TRUE : FALSE);
 	{
 		const StockSwitches switches(host);
@@ -831,7 +934,7 @@ bool Draw(Host& host)
 		else RenderTEAMPanel(fInterfacePanelDirty);
 	}
 	if (whole && host.squadList) (void)BlitSquadListPanel();
-	HandleAutoFaces();
+	DrawFaces(host);
 	for (const TacticalEntityId merc : host.faces)
 		if (TacticalActor* const soldier = SoldierOf(merc))
 			if (soldier->renderBindings().faceIndex() >= 0) HandlePanelFaceAnimations(soldier);

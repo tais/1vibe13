@@ -65,6 +65,8 @@ struct CoopClientStockPanelsView
 	// Whose face says that a click on it goes on with a move, and stock's word for it.
 	TacticalEntityId goesOn{};
 	const wchar_t* goesOnWord = nullptr;
+	// The person the mouse is on in the world: a white frame round the face says who it is.
+	TacticalEntityId underMouse{};
 	// How far the others are with their turn; not valid: nothing was told yet.
 	CoopSession::CoopTurnProgress progress{};
 	// The game stands still for both players: stock's clock says so.
