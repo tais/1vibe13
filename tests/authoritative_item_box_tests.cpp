@@ -175,6 +175,7 @@ void MakeItems()
 	APBPConstants[AP_INVENTORY_ARM] = 3;
 	APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
 	APBPConstants[AP_MAXIMUM] = 100;
+	APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
 	// A size nothing here has: stock calls items of it illegal in the new inventory.
 	gGameExternalOptions.guiOIVSizeNumber = 99;
 	struct Kind { UINT16 item; UINT32 itemClass; UINT8 perPocket; };
