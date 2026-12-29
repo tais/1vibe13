@@ -30,7 +30,8 @@ bool BeginDedicatedCoopPlayerPause(const CoopSession::PeerIdentity& player, std:
 	if (!pause.begin(player, std::move(name), Clock::now())) return false;
 	clockWasPaused = IsJA2ClockPaused();
 	PauseTime(TRUE);
-	std::printf("[dedicated] a player paused the game: pause %u\n", static_cast<unsigned>(pause.serial()));
+	std::printf(CoopSession::IsZero(player) ? "[dedicated] nobody is connected: the game stands still, pause %u\n"
+		: "[dedicated] a player paused the game: pause %u\n", static_cast<unsigned>(pause.serial()));
 	std::fflush(stdout);
 	return true;
 }

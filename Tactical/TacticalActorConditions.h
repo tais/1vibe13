@@ -20,7 +20,7 @@ namespace TacticalActorConditions
 	// a turn, an order or a hit ends it. Falling and getting up are not.
 	[[nodiscard]] bool cowersOrLiesStill(const TacticalActor& actor) noexcept;
 	// Poses that loop for as long as nobody needs the actor: asleep, at the
-	// doctor's, treading water, and how crows, larvae, the queen and an idle robot
+	// doctor's, giving first aid, treading water, and how crows, larvae, the queen and an idle robot
 	// wait. Some of these loops make sounds picked at random, so a load must go on
 	// in the middle of one without running it.
 	[[nodiscard]] bool loopsInPlace(std::uint16_t animation) noexcept;

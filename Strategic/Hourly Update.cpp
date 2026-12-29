@@ -43,6 +43,7 @@
 #include "connect.h"
 #include "Options Screen.h"
 #include "SaveLoadScreen.h"
+#include "DedicatedCoopSaves.h"
 #include "Text.h"
 // HEADROCK HAM 3.5: Add facility code for hourly update of detection levels
 #include "Facilities.h"
@@ -254,6 +255,11 @@ CHAR16	zString[128];
 				}
 		}
 	}
+
+	// A co-op server has no save screen to open: the clock stops for the players instead.
+	if( IsDedicatedCampaignPersistenceRequested() && gGameOptions.fIronManMode && gGameOptions.ubIronManMode == 3 &&
+		GetWorldHour() == gGameExternalOptions.ubExtremeIronManSavingHour )
+		TellDedicatedCoopSavingHour();
 
 	// anv: in extreme iron man mode notify player it's time to save
 	if( doAutoSave && gGameOptions.ubIronManMode == 3 && GetWorldHour() == gGameExternalOptions.ubExtremeIronManSavingHour )

@@ -570,45 +570,33 @@ void TestCorruptNewerFallsBackAndCorruptOnlyFails()
 	}
 }
 
-// A build up to alpha5 counted the operating system's files as game files.
-void TestCampaignFromAnOlderBuildResumes()
+// Somebody changed a game file between two evenings, or updated the game data.
+void TestCampaignGoesOnWithChangedGameFiles()
 {
 	DedicatedCampaignContentManifestSha256 today{};
 	today.fill(0x71);
-	DedicatedCampaignContentManifestSha256 unrelated{};
-	unrelated.fill(0x72);
-	const DedicatedCampaignIdentity identity = Identity("older");
-	const auto resumedWith = [&](
-		const DedicatedCampaignContentManifestSha256& older)
-	{
-		TemporaryRoot root;
-		PublishFixture(root, identity, {{'o', 'l', 'd'}});
-		DedicatedCampaignBoot boot;
-		if (!boot.prepare(Options(root, "older",
-				DedicatedCampaignAction::Resume)))
-			return DedicatedCampaignStoreError::BackendFailure;
-		const DedicatedCampaignBootResult opened =
-			boot.openCampaign(identity.runtimeFingerprint, today, older);
-		if (!opened) return opened.storeError;
-		return boot.entry() == DedicatedCampaignBootEntry::ResumeCheckpoint &&
-			boot.campaignState()->identity.contentManifestSha256 ==
-				identity.contentManifestSha256
-			? DedicatedCampaignStoreError::None
-			: DedicatedCampaignStoreError::BackendFailure;
-	};
-	Check(resumedWith(identity.contentManifestSha256) ==
-			DedicatedCampaignStoreError::None,
-		"a campaign started with the older digest goes on with it");
-	Check(resumedWith({}) == DedicatedCampaignStoreError::IncompatibleManifest &&
-		resumedWith(unrelated) ==
-			DedicatedCampaignStoreError::IncompatibleManifest,
-		"other game files are still refused");
+	const DedicatedCampaignIdentity identity = Identity("changed");
 	TemporaryRoot root;
-	DedicatedCampaignBoot boot;
-	Check(boot.prepare(Options(root, "fresh", DedicatedCampaignAction::Create)) &&
-		boot.openCampaign(Fingerprint(), today, unrelated) &&
-		boot.campaignState()->identity.contentManifestSha256 == today,
-		"a new campaign never takes the older digest");
+	PublishFixture(root, identity, {{'o', 'l', 'd'}});
+	const auto resumedWith = [&](const DedicatedCampaignContentManifestSha256& content, bool changed, bool save)
+	{
+		DedicatedCampaignBoot boot;
+		if (!boot.prepare(Options(root, "changed", DedicatedCampaignAction::Resume)) ||
+			!boot.openCampaign(identity.runtimeFingerprint, content) ||
+			boot.entry() != DedicatedCampaignBootEntry::ResumeCheckpoint ||
+			boot.campaignState()->identity.contentManifestSha256 != content ||
+			boot.campaignState()->contentChanged != changed) return false;
+		if (!save) return true;
+		ActiveProfile = boot.profileDirectory();
+		ResetLegacyBridge();
+		LegacySaveBytes = {'n', 'e', 'w'};
+		return static_cast<bool>(boot.checkpoint(800));
+	};
+	Check(resumedWith(identity.contentManifestSha256, false, false), "the same files are no change");
+	Check(resumedWith(today, true, false), "a campaign goes on with other game files, and says so");
+	Check(resumedWith(today, true, true), "as long as it is not saved with them");
+	Check(resumedWith(today, false, false), "its next save knows the new ones");
+	Check(resumedWith(identity.contentManifestSha256, true, false), "and it goes back to the old ones as well");
 }
 
 void TestProfileAndLinkedScratchRejections()
@@ -973,7 +961,7 @@ int main()
 	TestOlderSaveComesBack();
 	TestFailedRefreshPreservesCommittedGeneration();
 	TestCorruptNewerFallsBackAndCorruptOnlyFails();
-	TestCampaignFromAnOlderBuildResumes();
+	TestCampaignGoesOnWithChangedGameFiles();
 	TestProfileAndLinkedScratchRejections();
 	TestSeedAndIdentityRechecks();
 	TestMaterializationAndBindingFailures();
