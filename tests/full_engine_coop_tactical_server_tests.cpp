@@ -1784,7 +1784,8 @@ void TestTransferPrivateRevisionsAndOwnershipLifetime()
 }
 
 // `itemOrder`: 1 the chosen things of a pile, 2 an attachment taken off, 3 the
-// robot's ammunition, each with the revision of the inventory the player saw.
+// robot's ammunition, 4 a click in the item box, each with the revision of the inventory
+// the player saw.
 void TestOwnerInventoryTransportAndCommandGate(bool drop = false, unsigned itemOrder = 0)
 {
 	SequentialTokenSource tokens;
@@ -1882,6 +1883,8 @@ void TestOwnerInventoryTransportAndCommandGate(bool drop = false, unsigned itemO
 		if (itemOrder == 1) intent.payload = PickupPileTacticalIntent{1, privateRevision};
 		if (itemOrder == 2) intent.payload = DetachItemTacticalIntent{0, 0, 1, 992, 1, privateRevision};
 		if (itemOrder == 3) intent.payload = ReloadRobotTacticalIntent{{2, 1}, 0, AnyObjectOfStack, privateRevision};
+		if (itemOrder == 4) intent.payload = ItemBoxTacticalIntent{{ItemBoxAct::Detach, 0, 0, NoItemBoxPlace, 1, NoItemBoxSlot,
+			AnyItemBoxObject, 0, 991, 992}, privateRevision};
 		std::vector<std::uint8_t> bytes;
 		return EncodeTacticalIntent(intent, bytes) == TacticalIntentCodecResult::Success &&
 			clients[0].peer->SendMessage(CoopTacticalIntentMessageName,
@@ -3715,7 +3718,7 @@ int main()
 	TestTransferPrivateRevisionsAndOwnershipLifetime();
 	TestOwnerInventoryTransportAndCommandGate();
 	TestOwnerInventoryTransportAndCommandGate(true);
-	for (const unsigned itemOrder : {1u, 2u, 3u}) TestOwnerInventoryTransportAndCommandGate(false, itemOrder);
+	for (const unsigned itemOrder : {1u, 2u, 3u, 4u}) TestOwnerInventoryTransportAndCommandGate(false, itemOrder);
 	TestPrivateBudgetHoldsTransientReceiptsAndWorldEnd();
 	TestDeltaLagConsumesCommandBeforeFreshRevisionRecovery();
 	TestFrameOnlyTurnEndRevisionWindow();

@@ -5,8 +5,10 @@ Two clients win the starter battle (seeded) and A9 stays loaded for peaceful
 play. The test host puts a gun from the game data in a merc's hand and an
 attachment that gun accepts in a pocket. The owner fits it with stock's item
 cursor (11.13): ` opens the inventory, a click on the pocket holds the
-attachment and a click on the gun in the hand fits it, all as queued Screen
-input. The server runs the stock attach. The receipt is Applied, the gun
+attachment, a click on the gun in the hand opens stock's item box, and a click
+on the attachment's place there fits it, all as queued Screen input. A place it
+does not fit into is refused, and the attachment stays on the cursor. The server
+runs the stock attach. The receipt is Applied, the gun
 carries the attachment on the server, and the owner's private view shows the
 pocket empty. Seeded fixture; queued Screen input, not physical OS input or
 painted pixels.
@@ -91,6 +93,18 @@ def held_cursor(probe, guard, item, timeout):
     raise SmokeFailure(f"the cursor never showed the held item's picture: {last}")
 
 
+def item_box(probe, guard, timeout, predicate, what):
+    """Stock's item box on the owner's screen (CoopClientItemBox.h)."""
+    from full_engine_coop_installed_auto_bandage import wait_ui
+    deadline = time.monotonic() + timeout
+    return wait_ui(probe, guard, deadline, lambda value: predicate(value["item_box"]), what)["item_box"]
+
+
+def places_to_try(box):
+    """The places of the box that stock shows, without those it has no picture for."""
+    return [tuple(place) for place in box["places"] if place != [-1, -1]]
+
+
 def slot_item(inventory, slot):
     return next((entry["item"] for entry in inventory["slots"] if entry["slot"] == slot), None)
 
@@ -173,13 +187,26 @@ def main(argv=None):
         evidence["reply"] = reply
         if reply.get("kind") != "attach_input" or not reply.get("queued"):
             raise SmokeFailure(f"the click on the gun was not queued: {reply}")
+        from full_engine_coop_installed_cursor import click
+        box = item_box(probe, guard, timeout, lambda now: now["kind"] == "box" and now["item"] == seed["gun"],
+                       "stock's box of the gun")
+        evidence["box"], evidence["tried"] = box, []
         receipt = None
-        while time.monotonic() < deadline:
-            current = _states(probes, deadline, guard)[owner].get("receipt") or {}
-            if current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5):
-                receipt = current
+        for place in places_to_try(box):
+            click(probe, guard, deadline, *place, "LEFT")
+            current = {}
+            while time.monotonic() < deadline:
+                current = _states(probes, deadline, guard)[owner].get("receipt") or {}
+                if current.get("command", 0) > previous and current.get("status") in (2, 3, 4, 5):
+                    break
+                time.sleep(0.1)
+            evidence["tried"].append({"at": place, "receipt": current})
+            previous, receipt = current.get("command", 0), current
+            if current.get("status") == 3:
                 break
-            time.sleep(0.1)
+            # Refused there: it still hangs on the cursor, as in stock.
+            wait_inventory_ui(probe, guard, lambda ui: ui["open"] and ui["source"] == seed["pocket"], timeout,
+                              "the attachment still held after a refusal")
         evidence["receipt"] = receipt
         if not receipt or receipt["status"] != 3:
             raise SmokeFailure(f"the attach was not applied: {receipt}")
@@ -191,11 +218,12 @@ def main(argv=None):
             time.sleep(0.2)
         else:
             raise SmokeFailure("the owner's view never showed the attachment gone from its pocket")
+        item_box(probe, guard, timeout, lambda now: now["kind"] == "box", "the box, still open on the changed gun")
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
         print(f"PASS: the owner held attachment {seed['attachment']} and clicked gun {seed['gun']} with it "
-              "(stock's item cursor); the server's gun carries it and the pocket is empty in the owner's view.",
+              "and a place in stock's item box; the server's gun carries it and the pocket is empty in the owner's view.",
               flush=True)
         return 0
     except Exception as error:
