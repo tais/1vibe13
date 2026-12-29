@@ -39,11 +39,12 @@ struct CoopClientMapPlace
 	bool visited = false;
 	bool lair = false;                   // CoopUndergroundSector
 	bool samFound = false;               // a SAM site the team has found stands there
+	bool otherMap = false;               // the campaign uses the sector's other map, and so its other picture
 	bool night = false;
 	bool same(const CoopClientMapPlace& other) const noexcept
 	{
 		return x == other.x && y == other.y && z == other.z && visited == other.visited && lair == other.lair &&
-			samFound == other.samFound;
+			samFound == other.samFound && otherMap == other.otherMap;
 	}
 };
 void DrawCoopClientMapPlace(const CoopClientMapPlace& place) noexcept;

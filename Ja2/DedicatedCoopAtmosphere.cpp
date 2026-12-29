@@ -4,17 +4,22 @@
 #include "Game Clock.h"
 #include "Music Control.h"
 #include "Overhead.h"
+#include "Isometric Utils.h"
 #include "Soldier Profile.h"
 #include "Soldier Profile Constants.h"
 #include "SoldierRepository.h"
+#include "Sound Control.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "Timer Control.h"
 #include "environment.h"
 #include "strategicmap.h"
+#include "worlddef.h"
 
 #include <Multiplayer/CoopAtmosphere.h>
+#include <Multiplayer/CoopBattleEvents.h>
 
+#include <algorithm>
 #include <array>
 #include <limits>
 
@@ -79,6 +84,43 @@ void WriteVoices(CoopSession::CoopBookPublisher& book)
 	CoopSession::WriteCoopMercVoices(output, voices);
 	(void)book.write(CoopSession::CoopBookChapter::Atmosphere, CoopSession::CoopVoicesPageNumber, output.bytes());
 }
+
+// Stock's SetPositionSndsVolumeAndPanning keeps the sound of a body nobody sees this low.
+constexpr UINT8 UnseenVolume = 10;
+static_assert(CoopSession::MaximumCoopLastingSounds == MAX_POSITION_SOUND_EFFECT_SLOTS,
+	"every one of stock's positional sounds has a place on the page");
+
+void WriteLastingSounds(CoopSession::CoopBookPublisher& book)
+{
+	std::array<POSITION_SOUND_STATE, MAX_POSITION_SOUND_EFFECT_SLOTS> states{};
+	const std::size_t count = GetPositionSnds(states.data(), static_cast<UINT32>(states.size()));
+	CoopSession::CoopLastingSounds sounds;
+	for (std::size_t index = 0; index < count; ++index)
+	{
+		const POSITION_SOUND_STATE& state = states[index];
+		if (TileIsOutOfBounds(state.sGridNo) || state.uiSoundToPlay > (std::numeric_limits<std::uint16_t>::max)()) continue;
+		CoopSession::CoopLastingSound row;
+		row.slot = static_cast<std::uint8_t>(state.iIndex);
+		row.grid = state.sGridNo;
+		row.sound = static_cast<std::uint16_t>(state.uiSoundToPlay);
+		row.volume = state.ubVolume;
+		row.always = (state.uiFlags & POSITION_SOUND_STATIONATY_OBJECT) != 0;
+		if (state.uiFlags & POSITION_SOUND_FROM_SOLDIER)
+		{
+			const TacticalActor* const body = GetJa2SoldierRepository().resolve(state.uiData);
+			if (!body || !body->roster().active() || !body->roster().inSector()) continue;
+			if (body->awareness().visibility() == -1)
+			{
+				row.volume = (std::min)(row.volume, UnseenVolume);
+				row.grid = CoopSession::CoopBattleHeardPlace(row.grid, WORLD_COLS, WORLD_ROWS);
+			}
+		}
+		(void)sounds.add(row);
+	}
+	CoopSession::CoopBookWriter output;
+	CoopSession::WriteCoopLastingSounds(output, sounds);
+	(void)book.write(CoopSession::CoopBookChapter::Atmosphere, CoopSession::CoopLastingSoundsPageNumber, output.bytes());
+}
 }
 
 void WriteDedicatedCoopAtmosphere(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
@@ -107,4 +149,5 @@ void WriteDedicatedCoopAtmosphere(const CoopSession::CoopBookView& view, CoopSes
 	if (CoopSession::WriteCoopAtmosphere(output, page))
 		(void)book.write(CoopSession::CoopBookChapter::Atmosphere, CoopSession::CoopAtmospherePageNumber, output.bytes());
 	WriteVoices(book);
+	if (page.inSector()) WriteLastingSounds(book);
 }

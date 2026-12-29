@@ -2747,7 +2747,7 @@ BOOLEAN UseGunNCTH( TacticalActor *pSoldier , INT32 sTargetGridNo )
 		!ItemIsRocketLauncher(usUBItem) &&
 		strlen(AmmoTypes[Magazine[Item[(*pObjAttHand)[0]->data.gun.usGunAmmoItem].ubClassIndex].ubAmmoType].shotAnimation) > 0)
 	{
-		ANITILE_PARAMS	AniParams;
+		ANITILE_PARAMS	AniParams = {};
 
 		FLOAT dStartZ;
 		CalculateSoldierZPos(pSoldier, FIRING_POS, &dStartZ);
@@ -3590,7 +3590,7 @@ BOOLEAN UseGun( TacticalActor *pSoldier , INT32 sTargetGridNo )
 		!ItemIsRocketLauncher(usUBItem) &&
 		strlen(AmmoTypes[Magazine[Item[(*pObjAttHand)[0]->data.gun.usGunAmmoItem].ubClassIndex].ubAmmoType].shotAnimation) > 0)
 	{
-		ANITILE_PARAMS	AniParams;
+		ANITILE_PARAMS	AniParams = {};
 
 		FLOAT dStartZ;
 		CalculateSoldierZPos(pSoldier, FIRING_POS, &dStartZ);
@@ -5205,7 +5205,7 @@ BOOLEAN UseLauncher( TacticalActor *pSoldier, INT32 sTargetGridNo )
 
 BOOLEAN DoSpecialEffectAmmoMiss( SoldierID ubAttackerID, UINT16 usWeaponIndex, INT32 sGridNo, INT16 sXPos, INT16 sYPos, INT16 sZPos, BOOLEAN fSoundOnly, BOOLEAN fFreeupAttacker, INT32 iBullet )
 {
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 	UINT8			ubAmmoType = 0;
 	UINT16          usItem = usWeaponIndex;
 
@@ -5489,7 +5489,7 @@ void StructureHit( INT32 iBullet, UINT16 usWeaponIndex, INT16 bWeaponStatus, Sol
 	ANITILE			*pNode;
 	INT32			sGridNo;
 	INT8				bLevel;
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 	UINT16			usMissTileIndex, usMissTileType;
 	STRUCTURE		*pStructure = NULL;
 	UINT32			uiMissVolume = MIDVOLUME;
@@ -6015,7 +6015,7 @@ void WindowHit( INT32 sGridNo, UINT16 usStructureID, BOOLEAN fBlowWindowSouth, B
 	INT32						sShatterGridNo;
 	UINT16					usTileIndex;
 	ANITILE *			pNode;
-	ANITILE_PARAMS	AniParams;
+	ANITILE_PARAMS	AniParams = {};
 
 
 	// ATE: Make large force always for now ( feel thing )

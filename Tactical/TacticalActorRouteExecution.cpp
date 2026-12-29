@@ -306,7 +306,10 @@ bool requestPathUnchecked(
 		(actor.status().flags() & SOLDIER_COWERING))
 	{
 		(void)TacticalActorCombatReactions::setCowering(actor, false);
-		moveAnimationState = WALKING;
+		// They get up and walk, also on the rest of a way too long for one route:
+		// that part goes on in the movement mode.
+		moveAnimationState = movementAnimation = WALKING;
+		actor.movement().mode() = WALKING;
 	}
 
 	if (fromUi && actor.identity().bodyType() <= REGFEMALE &&
@@ -830,6 +833,27 @@ bool TacticalActorRouteExecution::endInterruptedDoorAction(TacticalActor& actor)
 bool TacticalActorRouteExecution::endHaltedRoute(TacticalActor& actor)
 {
 	if (!haltedEnRoute(actor) && !haltedMidStride(actor)) return false;
+	actor.pathing().finalDestinationGrid() = actor.position().gridNo();
+	return stopAt(actor, actor.position().gridNo(), actor.position().direction());
+}
+
+bool TacticalActorRouteExecution::waitsForTile(const TacticalActor& actor) noexcept
+{
+	const auto& path = actor.pathing();
+	const auto& movement = actor.movement();
+	const auto& intent = actor.animationIntent();
+	return movement.delayed() && IdleStance(actor.animationPlayback().state()) &&
+		path.pathSize() <= MAX_PATH_LIST_SIZE && path.pathIndex() <= path.pathSize() &&
+		!movement.delayedByNetwork() && !movement.continuedPathValid() && !movement.waitingForAction() &&
+		!movement.turnActive() && !intent.hasPendingAnimation() && !intent.continuesAfterStance();
+}
+
+bool TacticalActorRouteExecution::endTileWait(TacticalActor& actor)
+{
+	if (!waitsForTile(actor)) return false;
+	actor.movement().clearDelay();
+	// With the wait goes the leave to walk through people that a long one gives.
+	actor.movement().delayedFlags() &= ~DELAYED_MOVEMENT_FLAG_PATH_THROUGH_PEOPLE;
 	actor.pathing().finalDestinationGrid() = actor.position().gridNo();
 	return stopAt(actor, actor.position().gridNo(), actor.position().direction());
 }

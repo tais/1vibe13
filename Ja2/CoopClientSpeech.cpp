@@ -627,6 +627,22 @@ bool OverCoopClientSpeech(std::int32_t x, std::int32_t y) noexcept
 	return BoxAt(x, y) != 0;
 }
 
+std::size_t CoopClientSpeechBoxes(SGPRect (&places)[CoopClientSpeechPlaces]) noexcept
+{
+	const Speech& speech = State();
+	std::size_t count = 0;
+	for (const Rect* const box : {&speech.faceAt, &speech.wordsAt, &speech.boxAt})
+	{
+		if (box->width <= 0 || box->height <= 0) continue;
+		SGPRect& place = places[count++];
+		place.iLeft = box->x;
+		place.iTop = box->y;
+		place.iRight = box->x + box->width;
+		place.iBottom = box->y + box->height;
+	}
+	return count;
+}
+
 bool CoopClientPanelTalks() noexcept
 {
 	return State().ear.panelTalks();

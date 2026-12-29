@@ -24,6 +24,8 @@ void StartSSA(INT16 sSectorX, INT16 sSectorY, INT8 bSectorZ, BOOLEAN fNight, UIN
 void StopSSA(void);
 
 void UpdateFireAmbient(void);
+// The same for a co-op client, which knows the server's fires and has another clock.
+void UpdateFireAmbientFor(BOOLEAN fFireInView, UINT32 uiClock);
 void StopFireAmbient(void);
 void StartFireAmbient(void);
 

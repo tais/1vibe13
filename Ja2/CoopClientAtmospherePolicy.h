@@ -129,6 +129,47 @@ private:
 	std::uint64_t due_ = 0;
 };
 
+// ---- Lightning ----------------------------------------------------------------------
+
+// Stock's flash (ubLightningTable): ten steps of a sixtieth of a second, and how much
+// brighter each of the three strikes makes them. The server sends the light without it.
+// The counter that stands there when the client first looks is nothing new.
+class CoopClientLightning
+{
+public:
+	void forget() noexcept { known_ = flashing_ = false; }
+
+	// How many of stock's shades it is brighter now. `strike` is used by a new flash only.
+	std::uint8_t observe(std::uint16_t lightning, std::uint64_t nowMilliseconds, unsigned strike) noexcept
+	{
+		if (known_ && lightning != last_)
+		{
+			flashing_ = true;
+			since_ = nowMilliseconds;
+			strike_ = strike % 3;
+		}
+		known_ = true;
+		last_ = lightning;
+		if (!flashing_) return 0;
+		const std::uint64_t step = nowMilliseconds < since_ ? Steps : (nowMilliseconds - since_) * 60 / 1000;
+		if (step >= Steps)
+		{
+			flashing_ = false;
+			return 0;
+		}
+		static constexpr std::uint8_t Brighter[3][Steps] = {
+			{15, 0, 0, 6, 0, 0, 0, 0, 0, 0}, {15, 0, 0, 6, 0, 15, 0, 6, 0, 0}, {15, 0, 15, 0, 0, 0, 0, 0, 0, 0}};
+		return Brighter[strike_][step];
+	}
+
+private:
+	static constexpr std::size_t Steps = 10;
+	bool known_ = false, flashing_ = false;
+	std::uint16_t last_ = 0;
+	std::uint64_t since_ = 0;
+	unsigned strike_ = 0;
+};
+
 // ---- The way from the map to a sector ------------------------------------------------
 
 // Stock's zoom into the map screen's laptop (BeginLoadScreen): two seconds with its
@@ -136,6 +177,9 @@ private:
 inline constexpr std::uint64_t CoopClientZoomMilliseconds = 2000;
 // One fade, as Fade Screen.cpp's FADE_TOTAL_MS.
 inline constexpr std::uint64_t CoopClientFadeMilliseconds = 220;
+// So long the line may be away before the player reads about it: the server hangs up
+// whenever a sector is loaded or left, and is back in a moment.
+inline constexpr std::uint64_t CoopClientQuietMilliseconds = 5000;
 
 struct CoopClientZoomFrame
 {
@@ -194,6 +238,8 @@ struct CoopClientSceneNow
 	std::uint64_t nowMilliseconds = 0;
 	// There is a campaign and a connection to it.
 	bool campaign = false;
+	// Without one: the client is getting it back.
+	bool returning = false;
 	// The strategic map is to be seen now.
 	bool map = false;
 	// The server is in a sector, or on the way into one.
@@ -220,6 +266,14 @@ public:
 	{
 		return nowMilliseconds > started_ ? nowMilliseconds - started_ : 0;
 	}
+	// The connection is away for a moment, and what the player saw last stands.
+	bool away() const noexcept { return away_ != 0; }
+	// A picture between the map and the sectors is up, and speaks for itself. When the
+	// connection does not come back soon, the player must be told.
+	bool quiet(std::uint64_t nowMilliseconds) const noexcept
+	{
+		return onItsWay() && (!away() || nowMilliseconds < away_ + CoopClientQuietMilliseconds);
+	}
 
 	// Once a frame, before anything is drawn. `capture`: the picture on the screen must
 	// be kept now, it goes away.
@@ -227,6 +281,18 @@ public:
 	{
 		using Part = CoopClientScenePart;
 		capture = false;
+		if (now.campaign || !now.returning || (last_ == Picture::None && !onItsWay())) away_ = 0;
+		else if (!away_) away_ = now.nowMilliseconds ? now.nowMilliseconds : 1;
+		if (away())
+		{
+			if (last_ != Picture::None)
+			{
+				capture = part_ != Part::Held;
+				part_ = Part::Held;
+			}
+			else if (!running(now.nowMilliseconds)) part_ = Part::Loading;
+			return part_;
+		}
 		if (!now.campaign)
 		{
 			last_ = Picture::None;
@@ -265,6 +331,7 @@ public:
 private:
 	enum class Picture : std::uint8_t { None, Map, Sector };
 
+	bool onItsWay() const noexcept { return part_ != CoopClientScenePart::None && part_ != CoopClientScenePart::Title; }
 	bool running(std::uint64_t nowMilliseconds) const noexcept
 	{
 		return (part_ == CoopClientScenePart::Zoom && elapsed(nowMilliseconds) < CoopClientZoomMilliseconds) ||
@@ -273,7 +340,7 @@ private:
 
 	Picture last_ = Picture::None;
 	CoopClientScenePart part_ = CoopClientScenePart::Title;
-	std::uint64_t started_ = 0;
+	std::uint64_t started_ = 0, away_ = 0;
 };
 
 // ---- Buttons ------------------------------------------------------------------------

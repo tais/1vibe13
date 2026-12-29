@@ -114,4 +114,9 @@ extern CREATURECOMPOSITION gCreatureComposition[ MAX_NUMBER_OF_CREATURE_COMPOSIT
 // Flugente: reset code for creature attacks
 void ResetCreatureAttackVariables();
 
+// An attack on this surface sector waits for its battle: stock's pre-battle panel, or its autoresolve.
+BOOLEAN CreaturesAreAttacking( UINT8 ubSectorX, UINT8 ubSectorY );
+// What stock calls that battle: creatures, bloodcats, zombies or bandits.
+UINT8 CreatureAttackEncounterCode();
+
 #endif

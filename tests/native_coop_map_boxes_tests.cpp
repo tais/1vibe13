@@ -2,6 +2,7 @@
 // mercs, groups and the real clock: what each player's pages say, who may answer, and what
 // an answer does. --dismiss sends real mercs home, in its own process.
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopQuestions.h"
 
 #include "Animation Data.h"
 #include "Assignments.h"
@@ -385,6 +386,36 @@ void TestGear(TacticalActor& ivan, TacticalActor& ice)
 	CHECK(AnswerGear(between, asked.question, Choice::Here, here) == Outcome::NotNow && !PagesFor(between).has(CoopMapBoxesPage::Gear),
 		"not while a sector is made ready or left");
 
+	// A server that stops over the question asks it again; a player asks for a dismissal again.
+	{
+		CHECK(Dismiss(Player(1), iceId) == Outcome::Applied, "a dismissal beside it");
+		std::optional<DedicatedCoopQuestionSaveState> open, none;
+		std::vector<std::uint8_t> section;
+		DedicatedCoopQuestionSaveState loaded;
+		CHECK(CaptureDedicatedCoopQuestions(open) && open && open->leaving.size() == 1 && open->leaving[0].rehire &&
+			EncodeDedicatedCoopQuestionSaveState(*open, section) && DecodeDedicatedCoopQuestionSaveState(section, loaded),
+			"the save has whoever goes unasked");
+		for (std::size_t size = 0; size < section.size(); ++size)
+			CHECK(!DecodeDedicatedCoopQuestionSaveState(std::vector<std::uint8_t>(section.begin(), section.begin() +
+				static_cast<std::ptrdiff_t>(size)), loaded), "a cut section is refused");
+		section.push_back(0);
+		CHECK(!DecodeDedicatedCoopQuestionSaveState(section, loaded), "and one with something behind it");
+		loaded.leaving.at(0).settled = 4;
+		CHECK(!EncodeDedicatedCoopQuestionSaveState(loaded, section), "there is no fourth way to leave the gear");
+		BeginDedicatedCoopQuestions();
+		CHECK(!PagesFor(owner).has(CoopMapBoxesPage::Gear) && CaptureDedicatedCoopQuestions(none) && !none, "another campaign asks nothing");
+		StageDedicatedCoopQuestions(std::optional<DedicatedCoopQuestionSaveState>(open));
+		CHECK(CaptureDedicatedCoopQuestions(none) && none && none->leaving.size() == 1, "a save before the session begins keeps it");
+		BeginDedicatedCoopQuestions();
+		const CoopMapGearQuestion again = PagesFor(owner).gear();
+		CHECK(again.question > asked.question && again.merc == ivanId && again.rehire && again.here == here &&
+			AnswerGear(owner, asked.question, Choice::Here, here) == Outcome::Stale && ivan.roster().active(),
+			"after the stop the owner is asked again, and an old click does not count");
+		BeginDedicatedCoopQuestions();
+		CHECK(!PagesFor(owner).has(CoopMapBoxesPage::Gear), "one load asks once");
+		CHECK(AskDedicatedCoopLeavingGear(&ivan, true), "asked anew for what follows");
+	}
+
 	// A dismissal: whoever asked last gets the box.
 	const CoopBookView first = Player(1), second = Player(2);
 	CHECK(Dismiss(first, iceId) == Outcome::Applied && PagesFor(first).gear().merc == ivanId, "one box at a time");
@@ -604,6 +635,12 @@ void TestDepartures(TacticalActor& ivan, TacticalActor& ice)
 	SettleDedicatedCoopDepartures();
 	CHECK(ResolveJa2TacticalEntity(ravenId) == &raven && IsJa2TacticalWorldLoaded() && DedicatedCoopDepartureWaitsForMap(),
 		"the last one there does not take the sector from under the players");
+	std::optional<DedicatedCoopQuestionSaveState> said;
+	CHECK(CaptureDedicatedCoopQuestions(said) && said && said->leaving.size() == 1 && said->leaving[0].settled == 1, "a save has what was settled");
+	StageDedicatedCoopQuestions(std::move(said));
+	BeginDedicatedCoopQuestions();
+	CHECK(!PagesFor(field).has(CoopMapBoxesPage::Gear) && DedicatedCoopDepartureWaitsForMap(),
+		"a server that stopped then does not ask again, and Raven still goes");
 	tex.roster().inSector() = TRUE; raven.roster().inSector() = FALSE;
 	CHECK(HoldDedicatedCoopDeparture(&tex) && !PagesFor(field).has(CoopMapBoxesPage::Gear), "nor somebody unpaid, and nobody is asked");
 	SettleDedicatedCoopDepartures();

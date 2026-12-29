@@ -188,6 +188,7 @@ void CaptureItems(CoopSectorPageBuilder& pages)
 			lying.item = item.object.usItem;
 			lying.height = static_cast<std::uint8_t>((std::max)(pool->bRenderZHeightAboveLevel, INT8{0}));
 			lying.onRoof = level != 0;
+			lying.count = (std::max)(item.object.ubNumberOfObjects, UINT8{1});
 			pages.add(lying);
 			++drawn;
 		}

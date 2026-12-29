@@ -222,7 +222,8 @@ options, or just close the game.
   on meanwhile.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
-  screens and the game waits. The first answer counts, so talk it over first.
+  screens and the game waits. The first answer counts, so talk it over first. A question nobody has answered yet when the
+  server stops comes up again when the campaign goes on.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
   The same button works on your own mercs: they say what they think.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
@@ -351,9 +352,6 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
   them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
-- **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
-  them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
-  sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
 - **Language:** English only.
 
 ## When something goes wrong

@@ -121,6 +121,9 @@ typedef struct ENEMYGROUP
 // rftr: strategic transport group direction flag
 #define GROUPFLAG_TRANSPORT_ENROUTE					0x00000200
 
+// Soldiers of the enemy's helicopters, as an army of the co-op server: until they go on from where they landed
+#define GROUPFLAG_LANDED_FROM_AIR					0x00000400
+
 typedef struct GROUP
 {
 	BOOLEAN fDebugGroup;					//for testing purposes -- handled differently in certain cases.

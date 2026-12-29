@@ -9,6 +9,7 @@
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopMapOrders.h"
 #include "DedicatedCoopMeanwhile.h"
+#include "DedicatedCoopQuestions.h"
 #include "DedicatedCoopSectorExit.h"
 #include "DedicatedServerOptions.h"
 #include "Game Clock.h"
@@ -336,6 +337,34 @@ bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept
 		return true;
 	}
 	catch (...) { return false; }
+}
+
+void CaptureDedicatedCoopLeavingGear(DedicatedCoopQuestionSaveState& output)
+{
+	for (const GearQuestion& row : state.gear)
+	{
+		DedicatedCoopSavedLeavingMerc saved;
+		saved.rehire = row.rehire;
+		saved.settled = row.settled ? static_cast<std::uint8_t>(static_cast<unsigned>(row.gear) + 1u) : std::uint8_t{0};
+		// Somebody the player only thought of dismissing stays.
+		if ((row.settled || !row.dismissal()) && LeavingMerc(row.merc) && DedicatedCoopProfileOfMerc(row.merc, saved.profile))
+			output.leaving.push_back(saved);
+	}
+}
+
+void RestoreDedicatedCoopLeavingGear(const DedicatedCoopQuestionSaveState& saved)
+{
+	for (const DedicatedCoopSavedLeavingMerc& leaving : saved.leaving)
+	{
+		GearQuestion row;
+		row.merc = DedicatedCoopMercOfProfile(leaving.profile);
+		row.rehire = leaving.rehire;
+		row.settled = leaving.settled != 0;
+		if (row.settled) row.gear = static_cast<DedicatedCoopLeavingGear>(leaving.settled - 1);
+		if (!LeavingMerc(row.merc) || state.question == UINT32_MAX || state.gear.size() >= MostGearQuestions) continue;
+		row.question = ++state.question;
+		state.gear.push_back(row);
+	}
 }
 
 bool HoldDedicatedCoopDeparture(TacticalActor* merc) noexcept

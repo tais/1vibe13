@@ -29,6 +29,7 @@
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"
+#include "DedicatedCoopMapDetails.h"
 #include "DedicatedCoopWorldUse.h"
 #include "DedicatedCoopMapCharacter.h"
 #include "DedicatedCoopMapColours.h"
@@ -80,6 +81,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::SectorTerrain, 500, &WriteDedicatedCoopSectorPicture},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry},
 		{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopUnderground},
+		{CoopSession::CoopBookChapter::Country, 500, WriteDedicatedCoopMapDetails},
 		{CoopSession::CoopBookChapter::Country, 5000, WriteDedicatedCoopMapColours},
 		{CoopSession::CoopBookChapter::Saves, 500, &WriteDedicatedCoopSaves},
 		{CoopSession::CoopBookChapter::Chat, 200, &WriteDedicatedCoopChat},

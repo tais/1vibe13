@@ -6,6 +6,7 @@
 #include "PassiveCampaignView.h"
 #include "DedicatedCoopArrivalSaveState.h"
 #include "DedicatedCoopMercOwnerSaveState.h"
+#include "DedicatedCoopQuestionSaveState.h"
 
 #include <cstdint>
 #include <optional>
@@ -187,6 +188,7 @@ struct PreparedRuntimeSave
 	std::optional<PassiveCampaignView> passiveView;
 	std::optional<DedicatedCoopArrivalSaveState> arrivalState;
 	std::optional<DedicatedCoopMercOwnerSaveState> mercOwnerState;
+	std::optional<DedicatedCoopQuestionSaveState> questionState;
 	RuntimeSavePolicyError policyError = RuntimeSavePolicyError::None;
 	RuntimeCheckpointSaveError checkpointError =
 		RuntimeCheckpointSaveError::InvalidCheckpoint;
@@ -279,6 +281,7 @@ struct PreparedRuntimeLoad
 	std::optional<PassiveCampaignView> passiveView;
 	std::optional<DedicatedCoopArrivalSaveState> arrivalState;
 	std::optional<DedicatedCoopMercOwnerSaveState> mercOwnerState;
+	std::optional<DedicatedCoopQuestionSaveState> questionState;
 	RuntimeCheckpoint checkpoint;
 	PackageSaveArchive packages;
 	std::string packageId;

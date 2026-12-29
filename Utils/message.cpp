@@ -608,7 +608,7 @@ static void ScrollStringInternal( UINT32 uiNow, BOOLEAN fNewInventory )
 		}
 
 		//check if new meesage we have not seen since mapscreen..if so, beep
-			if( ( fOkToBeepNewMessage == TRUE ) && ( gpDisplayList[ ubLines - 2 ] == NULL ) && ( ( GetCurrentScreen() == GAME_SCREEN ) || ( GetCurrentScreen() == MAP_SCREEN ) ) && ( gfFacePanelActive == FALSE ) )
+			if( ( fOkToBeepNewMessage == TRUE ) && ( ubLines < 2 || gpDisplayList[ ubLines - 2 ] == NULL ) && ( ( GetCurrentScreen() == GAME_SCREEN ) || ( GetCurrentScreen() == MAP_SCREEN ) ) && ( gfFacePanelActive == FALSE ) )
 			{
 				PlayNewMessageSound( );
 			}

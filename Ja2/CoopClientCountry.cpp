@@ -1,6 +1,7 @@
 #include "CoopClientCountry.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientPlaceNames.h"
 #include "FullEngineCoopClientMapLanding.h"
 
 #include <cstdint>
@@ -32,7 +33,11 @@ const CoopSession::CoopCampaignKnowledge* CoopClientCountry() noexcept
 		{
 			Country = {};
 			CountryChanges = changes;
-			if (CoopSession::ReadCoopCampaignKnowledge(page->bytes, Country)) Country.sessionEpoch = page->sessionEpoch;
+			if (CoopSession::ReadCoopCampaignKnowledge(page->bytes, Country))
+			{
+				Country.sessionEpoch = page->sessionEpoch;
+				TellStockWhatTheTeamKnows(Country);
+			}
 		}
 	}
 	catch (...) { Country = {}; }

@@ -14,6 +14,7 @@
 #include "CoopClientMessages.h"
 #include "CoopClientOverheadMap.h"
 #include "CoopClientPages.h"
+#include "CoopClientMapDetails.h"
 #include "CoopClientRadar.h"
 #include "CoopClientCountry.h"
 #include "CoopClientSquadOrders.h"
@@ -78,6 +79,7 @@
 #include "FullEngineCoopClientPresentationMapPlan.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientPresentationStaticGeometry.h"
+#include "FullEngineCoopClientRefusalWords.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "FullEngineCoopClientSectorExit.h"
 #include "FullEngineCoopClientItemListsPanel.h"
@@ -2750,6 +2752,7 @@ void RefreshReceiptRefusal(const FullEngineCoopClientPresentationView& presentat
 	FullEngineCoopClientReceiptLaneOrder order;
 	order.lootWalk = LootWalkCommand;
 	order.endsTurn = presentation.lastOrderEndsTurn;
+	if (presentation.lastOrder != nullptr) order.words = FullEngineCoopClientRefusalWords(*presentation.lastOrder);
 	order.shotRunning = presentation.snapshot != nullptr && presentation.snapshot->turn().commandsBlocked;
 	const TacticalActorSnapshot* const selected = presentation.snapshot != nullptr
 		? presentation.snapshot->find(Controller.selectedActor()) : nullptr;
@@ -7938,7 +7941,10 @@ void ShowMapLandingNote(FullEngineCoopClientMapLanding::Note note, FullEngineCoo
 // neither outlives the map, its airspace colours or another box on it.
 void SynchronizeMapKnowledge() noexcept
 {
-	MapKnowledge = MapShown ? CoopClientCountry() : nullptr;
+	// Read in a sector too: stock names places by what the team knows.
+	const CoopSession::CoopCampaignKnowledge* const country = CoopClientCountry();
+	(void)CoopClientMapDetails();
+	MapKnowledge = MapShown ? country : nullptr;
 	const bool boxed = MapBattleShown || MapReinforcementShown || MapCoordinationShown || MapNoticeShown ||
 		MapTimeLead.shown() || MapTravelRefusal.shown() ||
 		CoopClientMapStart().box() != FullEngineCoopClientMapStart::Box::None;
@@ -10357,6 +10363,8 @@ CoopClientMapPlace MapPlace() noexcept
 		place.visited = MapKnowledge->sectors[sector].visited;
 		place.samFound = FullEngineCoopClientMapKnowledge::samAt(*MapKnowledge, sector) != nullptr;
 	}
+	const CoopSession::CoopMapDetails* const details = CoopClientMapDetails();
+	place.otherMap = details != nullptr && place.z < details->otherMap.size() && details->otherMap[place.z][sector];
 	return place;
 }
 
@@ -10546,6 +10554,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	if (MapPanelShown)
 	{
 		RenderFullEngineCoopClientMapPanel(MapPanelView(runtime, campaign, localLeader));
+		RenderCoopClientMapMoney({zMarksMapScreenText[2], New113HAMMessage[20], &FormatMoney});
 		DrawCoopClientMapPlace(MapPlace());
 		if (FullEngineCoopClientMapPanelRegion(FullEngineCoopClientMapPanelHit::Panel, panel)) columnBottom = panel.y - 2;
 	}
@@ -10569,6 +10578,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	else if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);
 	StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,
 		compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);
+	// Between the map and the sectors stock's picture speaks for itself.
+	const bool quiet = !mapShown && CoopClientSceneQuiet();
 	const bool character = compact && haveCampaign && RenderMapCharacter(runtime);
 	if (character)
 	{
@@ -10590,20 +10601,21 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		Column.print(58, L"This client state directory permanently left. A different client state directory may take the seat.");
 	else if (runtime.selfRetirementPending())
 		Column.print(58, L"Leaving the server at its next committed boundary...");
-	else if (phase == FullEngineCoopClientConnectionPhase::Reconnecting)
-	{
-		SetFontForeground(FONT_MCOLOR_LTRED);
-		Column.print(58, L"Connection unavailable. Reconnecting to the server automatically...");
-	}
 	else if (phase == FullEngineCoopClientConnectionPhase::Failed)
 	{
 		SetFontForeground(FONT_MCOLOR_LTRED);
 		Column.print(58, L"The server session failed. See the client log for details.");
 	}
+	else if (quiet) {}
+	else if (phase == FullEngineCoopClientConnectionPhase::Reconnecting)
+	{
+		SetFontForeground(FONT_MCOLOR_LTRED);
+		Column.print(58, L"Connection unavailable. Reconnecting to the server automatically...");
+	}
 	else if (phase == FullEngineCoopClientConnectionPhase::OpeningSession)
 		Column.print(58, L"Opening the server session...");
 	else if (phase == FullEngineCoopClientConnectionPhase::SynchronizingCampaign)
-		Column.print(58, L"Synchronizing the passive campaign checkpoint...");
+		Column.print(58, L"Waiting for the campaign from the server...");
 	else if (haveCampaign && campaign.arrival.decision)
 	{
 		// The short form shows the arrival itself; see below.
@@ -10613,6 +10625,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	{
 		if (!compact) Column.print(58, L"Strategic campaign: either player can order shared travel and arrival actions.");
 	}
+	if (quiet) Column.stop();
 	// A retained command result is historical feedback. It must never replace
 	// the current connection/recovery phase while presentation is unavailable.
 	if (HaveSendResult)
@@ -10620,8 +10633,6 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		SetFontForeground(FONT_MCOLOR_LTRED);
 		Column.print(118, L"Last command: %ls", SendResultName(LastSendResult));
 	}
-	// On the way to a sector, or behind a box, stock's picture speaks for itself.
-	if (!mapShown && CoopClientSceneOnItsWay()) Column.stop();
 	if (haveCampaign)
 	{
 		const auto text = BuildFullEngineCoopClientCampaignStatusText(&campaign, localLeader);
@@ -11700,6 +11711,8 @@ void AdvanceScene(const FullEngineCoopClientRuntime& runtime) noexcept
 	using Phase = CoopSession::CoopCampaignPhase;
 	CoopClientSceneInput scene;
 	scene.campaign = sector || known;
+	const FullEngineCoopClientConnectionPhase phase = runtime.connectionPhase();
+	scene.returning = phase != FullEngineCoopClientConnectionPhase::Failed && phase != FullEngineCoopClientConnectionPhase::Retired;
 	const bool laptop = CampaignHireInput.open() || CoopClientStockScreenOpen();
 	// One player's map over a loaded sector is the map, and so is their laptop on it.
 	scene.map = MapView.open() || (!sector && (CampaignHireInput.open() || MapExpected(runtime, known ? &campaign : nullptr)));
@@ -11886,6 +11899,37 @@ void RenderFullEngineCoopClientBoxes() noexcept
 		pSkillMenuStrings[SKILLMENU_CANCEL]);
 	RenderMapBoxes(TacticalBoxShown() ? CoopClientBoxPlace::None : CoopClientBoxPlace::Tactical);
 	RenderCoopClientSquadOrders();
+}
+
+bool FullEngineCoopClientBattleCovered() noexcept
+{
+	const TacticalBox box = CurrentTacticalBox();
+	// One player's map stands before the whole sector: no rain falls on it. Under stock's menus (skills, militia, seats)
+	// the battle is on the screen, and it rains on. The inventory menu (Ctrl+v) is one of stock's message boxes.
+	return MapView.open() || CoopClientPageOpen() || CoopClientStockScreenOpen() ||
+		(box != TacticalBox::None && !DrawsItself(box)) || CoopClientItemBoxAsks() || CampaignBoxDrawn || CoopClientOverheadMapOpen() ||
+		CoopClientSkillQuestionUp() || CoopClientItemMenuUp() || CoopClientGamePaused() || CoopClientMapBoxShown() ||
+		CoopClientVehicleBoxShown();
+}
+
+std::size_t FullEngineCoopClientDryBoxes(SGPRect (&places)[FullEngineCoopClientDryPlaces]) noexcept
+{
+	SGPRect speech[CoopClientSpeechPlaces];
+	static_assert(FullEngineCoopClientDryPlaces == CoopClientSpeechPlaces + 2);
+	const std::size_t spoken = CoopClientSpeechBoxes(speech);
+	std::size_t count = 0;
+	const auto add = [&](const TalkPanelPoint& at, std::int32_t width, std::int32_t height) {
+		SGPRect& place = places[count++];
+		place.iLeft = at.x;
+		place.iTop = at.y;
+		place.iRight = at.x + width;
+		place.iBottom = at.y + height;
+	};
+	const FullEngineCoopClientTalkPanelDrawn& panel = TalkPanel.drawn();
+	if (TalkPanelDrawn && panel.shown) add(panel.panel, panel.width, panel.height);
+	if (TalkPanelDrawn && panel.subtitleShown) add(panel.subtitle, panel.subtitleWidth, panel.subtitleHeight);
+	for (std::size_t i = 0; i < spoken; ++i) places[count++] = speech[i];
+	return count;
 }
 
 // Stock's words for the scenes, which do not look into Text.h themselves.

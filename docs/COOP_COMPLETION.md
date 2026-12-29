@@ -14168,21 +14168,38 @@ fought there since (`zc4ndltw`) went on to its end without such an interrupt.
 ### Creatures in a town
 
 Holding three of the four mine towns that creatures can infest starts stock's creature quest, and from then on creatures
-may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. The server
-has neither for creatures, so the campaign stood still for good, and a stop of the server ended without a save. Decided on
-2026-12-24, until such battles exist: whoever is there beats the creatures off (`CoopTownBeatsOffCreatures`, Strategic/Creature
-Spreading.cpp). `full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and
-event:
+may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. On the
+server that held the campaign for good; from 2026-12-24 until 2026-12-29 whoever was there beat the creatures off without a
+battle. Now the attack is the players' own battle, in the windows they know (`DeferDedicatedCoopCreatureAttack`,
+Ja2/DedicatedCoopArrival.cpp):
+- **A squad of theirs is there:** the pre-battle panel opens, with stock's heading for the attack and no number. Autoresolve
+  shows the creatures in stock's window, and Go to Sector starts the fight there: stock puts the creatures at the edge or
+  the mine entrance they come from. There is no Retreat, as in stock.
+- **Only militia, or mercs who are unconscious:** stock's autoresolve window opens by itself, as for any battle the militia
+  fight alone. With nobody connected it is settled at once.
+- **The server has another sector open:** a quiet one is closed first and the creatures come a minute later. While a fight is
+  on there, whoever is in the attacked town beats them off as before (`CoopTownBeatsOffCreatures`): there is room for one
+  battle at a time.
+- **The save:** stock keeps the attack in memory only, because nobody can save before that battle. The server saves it with
+  the open question (section `ARRV`, version 2 only while creatures wait), and asks again when the campaign goes on.
+- The raids by bloodcats, zombies and bandits (off in the installed settings) go the same way.
+- **The queen's helicopters** (off as well) set soldiers down without a group, and stock opens its panel for them at once. On
+  the server they become an army that arrives from next door a minute later (`LandedSoldiersArriveAsGroup`), and everything after
+  that is as for any army. The panel then says "invasion" where stock says that they came by air.
+
+**A stock fault repaired on the way.** Creatures bring no group, so stock borrows the group of the first merc in the sector for
+its panel. Since the pre-battle code was split up (0.8.0) that made the attack a meeting with the army, in single player
+too: the panel had the wrong heading, and autoresolve found no enemies. `PrepareNativePreBattleParticipants` remembers now that
+the attack came without a group.
+
+Tests: `native_coop_auto_resolve` with `--creatures`, `--creatures-militia` and `--creatures-win`, each over a stop of the server.
+`full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and event:
 - **Nobody there** (`--who nobody`): the town loses civilians and loyalty as in stock, and both players read it.
-- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): they beat the creatures off
-  without a loss, both players read who did, and the clock runs on. Nothing of the attack is left for the next sector that
-  loads.
+- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): the battle in the window, and for
+  the squad the panel before it. Not run yet since the attack became a battle.
 - **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that met creatures at full
   strength (`--strong`) were beaten or nearly so. Against weakened ones the players won by shooting (6 turns, `loaded`). After a
   win and after a defeat alike the server went back to the map and saved, and after the win the clock ran on.
-
-Raids by bloodcats, zombies or bandits (`CreatureAttackTown_OtherCreatures`) still go stock's way. They are off in the
-installed settings.
 
 ### Weeks with most of the country held
 
@@ -14645,8 +14662,7 @@ client saw it, and nobody could do anything with it.
 - An owner nearby reacts to the reach and to the disarm, as to any other pickup.
 - What does not fit into the merc's hands and pockets lies at their feet; stock puts it on the mouse.
 - Stock clears the settings of a detonator after every disarm. In a gun, a key or money the same bytes mean something else:
-  a gun forgot its kind of ammunition, a large sum lost a part. The co-op server clears them for explosives only. Single
-  player still has that fault.
+  a gun forgot its kind of ammunition, a large sum lost a part. They are cleared for explosives and tripwire only.
 - A pickup that is refused never says that a trap is the reason.
 - Reaching costs no points, a disarm costs stock's.
 
@@ -14654,8 +14670,9 @@ A flag goes with its danger: once a lever has switched the mine off, or when all
 remote control, the flag comes down and the tile is free again (`StepIsDangerousInGridNo`). In the palace basement such a
 flag stood in the only doorway to the queen.
 
-Not covered: mines on roofs, a mine whose flag was taken away (it cannot be clicked again), and the box for something that
-is armed or a tripwire.
+An armed bomb that lies in the open is asked about in "Every gesture and key about items", and cutters on a known tripwire in
+"Using the world". Not covered: a mine whose flag was taken away (it cannot be clicked again). Mines on roofs show their flag
+as well; stock itself never takes such a flag down again.
 
 Tests: `native_coop_move_preflight` (switches), `authoritative_ground_pickup` (a trap noticed, disarmed or gone off, a mine
 disarmed and set off, full pockets, an owner, the answers that are refused), `native_coop_exit_grid` and `coop_lamps` (the
@@ -14845,6 +14862,12 @@ stock's line when it moves, also when the server moves it because the enemy took
 mercs on the way about that move; it lands them where the zone is when they arrive. So a landing that comes due first
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
+
+**The day's money and the maps in use.** Page 3 of the chapter `Country` (`Multiplayer/CoopMapDetails.h`,
+`DedicatedCoopMapDetails.cpp`) carries stock's projected income and expenses of the day, which the panel under the map shows
+(`CoopClientMapDetails.cpp`), and which sectors use the campaign's other map. Page 1 has the sectors below the ground the team
+has been in (`Multiplayer/CoopUnderground.h`); both go into stock's own list (`TellStockWhatLiesBelow`), so the names of these
+sectors are stock's. A level nobody has entered is on neither page.
 
 Left: the items' list, militia orders with a right click, and flying the
 helicopter. The levels below the ground are in "The character panel, several mercs and the levels of the map".
@@ -15633,6 +15656,40 @@ Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through th
 `--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
 
+## Small things found when the slices came together
+
+- **Weather.** The port's own frame shower had lost stock's rain, snow and sandstorm, also in single player. They lie over the
+  shown frame again (`sgp/FrameOverlay.h`), never in the frame buffer. A client draws them from the weather its server says,
+  and lightning lights the sector for the moment stock gives it.
+- **Lasting sounds.** The creatures' queen and burning ground sound as long as they last and from where they are; the server
+  names them on a page (`CoopLastingSounds`), since it has no sound of its own to ask.
+- **The overhead map** shows every item the team sees, in stock's colours, and names what the pointer is on.
+- **First aid and items** may be ordered while a merc waits for the next tile, as in stock.
+- **A refused order** says in plain words what was refused (`FullEngineCoopClientRefusalWords.h`).
+- **A pickup** ends with stock's words for a new find, and with a look for what is hidden on the same tile (`SpeakAboutPickup`).
+- **An escorted person** who gets up for an order walks upright all the way.
+- **A crate or a door whose other half finds no room** stays as it was. The server ended the game over it.
+- **A question** nobody has answered is in the save (section `QSTN`), and is asked again when the campaign goes on. An older
+  build refuses such a save.
+- **On the way out of a sector** the client keeps the picture of the sector until the map is there, as stock does, instead of a
+  black or half drawn screen.
+- **The hint of a loading picture** stands among the messages afterwards, as in stock.
+- **Names of sectors** follow what the team knows, not what the client's own tables start with (`TellStockWhatTheTeamKnows`).
+- **In stock itself:** two walks over lists of groups that never ended, a landing sector moved under the enemy's missiles,
+  `ANITILE_PARAMS` with leftovers in them, a read before the list of messages, and a disarmed gun, key or sum of money that lost
+  part of itself. These are repaired for single player too.
+- **Weather goes on beside a talk.** Rain and snow leave out the talk panel and the boxes of who speaks, and fall on the rest of
+  the battle. Over stock's own pages (options, help, chat), its boxes, the inventory menu (Ctrl+v) among them, and the map
+  nothing falls.
+- **More than 255 enemies** in and around a sector wrote past the cells of stock's autoresolve. The best 255 fight
+  (`LimitToCells`), the rest stay out of it: a victory still clears the sector, as stock does it.
+- **Creatures who come into the sector on the server** no longer leave stock's pause lock behind, which stopped the clock and
+  every save. A raid that meets a battle comes again as a raid; stock booked a change of light or weather instead.
+
+Tests: `platform_legacy` (the overlay), `coop_atmosphere`, `ja2_headless` (snow, a door without room), `native_bullet_window` (a
+crate without room), `native_sector_label`, `authoritative_ground_pickup`, `native_coop_move_preflight`,
+`native_coop_auto_resolve_crowd`, `native_coop_creature_attack`.
+
 ## The character panel, several mercs and the levels of the map
 
 **The panel.** The place at the left of the strategic map held the client's own text lines. It now has stock's character
@@ -15677,8 +15734,8 @@ intel has changed, and sends them as page 2 of the chapter Country (`Multiplayer
 Weather button is there only when the campaign has rain, snow or sandstorms, and Disease only with the strategic disease on; each says once what it shows. A page has room for about thirty
 sectors with long texts; what comes after them is left out.
 
-**Under the map** stand the name of the selected sector and its radar picture, once the team has been there. Income and
-expenses are empty here; the part "leftovers" of the full-UI plan sends them.
+**Under the map** stand the name of the selected sector and its radar picture, once the team has been there, and the day's
+income and expenses (`CoopClientMapDetails.cpp`).
 
 ### Every key and click of stock's map screen
 
