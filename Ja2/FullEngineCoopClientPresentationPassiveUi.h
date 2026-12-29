@@ -67,7 +67,17 @@ struct FullEngineCoopClientPassiveUiLayout
 	FullEngineCoopClientPassiveUiRect panel;
 	FullEngineCoopClientPassiveUiRect radar;
 
-	bool valid() const noexcept;
+	bool valid() const noexcept
+	{
+		return screenWidth > 0 && screenHeight > 0 && panel.valid() &&
+			radar.valid() && panel.right <= screenWidth &&
+			panel.bottom <= screenHeight && radar.right <= screenWidth &&
+			radar.bottom <= screenHeight &&
+			panel.right - panel.left >=
+				FullEngineCoopClientPassiveUiMinimumPanelWidth &&
+			panel.bottom - panel.top >=
+				FullEngineCoopClientPassiveUiMinimumPanelHeight;
+	}
 };
 
 // The panels themselves are stock's own (CoopClientStockPanels.h); only what floats over

@@ -279,18 +279,6 @@ FullEngineCoopClientPassiveUiServices DefaultServices() noexcept
 #endif
 }
 
-bool FullEngineCoopClientPassiveUiLayout::valid() const noexcept
-{
-	return screenWidth > 0 && screenHeight > 0 && panel.valid() &&
-		radar.valid() && panel.right <= screenWidth &&
-		panel.bottom <= screenHeight && radar.right <= screenWidth &&
-		radar.bottom <= screenHeight &&
-		panel.right - panel.left >=
-			FullEngineCoopClientPassiveUiMinimumPanelWidth &&
-		panel.bottom - panel.top >=
-			FullEngineCoopClientPassiveUiMinimumPanelHeight;
-}
-
 const char* FullEngineCoopClientPassiveUiResultName(
 	FullEngineCoopClientPassiveUiResult result) noexcept
 {
