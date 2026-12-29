@@ -27,7 +27,8 @@
 #include "DedicatedCoopMeanwhile.h"
 #include "DedicatedCoopNativePrompt.h"
 	#include "CoopClientPages.h"
-#include "CoopClientShop.h"
+	#include "CoopClientScenes.h"
+	#include "CoopClientShop.h"
 #include "DedicatedCoopPlayerPause.h"
 	#include "CoopClientAtmosphere.h"
 	#include "FullEngineCoopClientPresentationRuntime.h"
@@ -716,6 +717,13 @@ static FramePlan PrepareFullEngineCoopClientFrame()
 	// running legacy screen teardown or any generic frame hook which can mutate
 	// that cold campaign (world-item resizing is one such hook).
 	RequestScreenTransition(NO_PENDING_SCREEN);
+	// A Meanwhile, the ending or the brothel's smile has the screen to itself; the
+	// tactical view was shut down for it and is built again afterwards.
+	if (CoopClientSceneFrame())
+	{
+		if (GetCurrentScreen() != INIT_SCREEN) (void)RecordScreenTransition(INIT_SCREEN);
+		return FramePlan{};
+	}
 	const bool presentationReady =
 		SynchronizeFullEngineCoopClientPresentation();
 
