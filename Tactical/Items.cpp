@@ -2837,14 +2837,18 @@ BOOLEAN EvaluateValidMerge( UINT16 usMerge, UINT16 usItem, UINT16 * pusResult, U
 		if ( (Item[usItem].usItemClass == IC_AMMO || Item[usItem].usItemClass == IC_MONEY) )
 		{
 			*pusResult = usItem;
+			*pusResult2 = NOTHING;
 			*pubType = COMBINE_POINTS;
+			*pubAPCost = 0;
 			return( TRUE );
 		}
 		// Flugente: guns can be merged to cannibalize them
 		else if ( (Item[usItem].usItemClass & (IC_GUN | IC_LAUNCHER) ) )
 		{
 			*pusResult = usItem;
+			*pusResult2 = NOTHING;
 			*pubType = CANNIBALIZE;
+			*pubAPCost = 0;
 			return(TRUE);
 		}
 	}
@@ -3618,7 +3622,8 @@ BOOLEAN ReloadGun( TacticalActor * pSoldier, OBJECTTYPE * pGun, OBJECTTYPE * pAm
 					{
 						if ( !pAmmo->exists() || gTempObject.usItem == pAmmo->usItem )
 							pAmmo->AddObjectsToStack( gTempObject, 1 );
-						else if ( !AutoPlaceObject( pSoldier, &gTempObject, FALSE ) )
+						// A stack that is full takes none: then it is autoplaced as well.
+						if ( gTempObject.exists( ) && !AutoPlaceObject( pSoldier, &gTempObject, FALSE ) )
 							AddItemToPool( pSoldier->position().gridNo(), &gTempObject, 1, pSoldier->position().level(), 0 , -1 );
 					}
 				}
@@ -6932,7 +6937,8 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 									magSize = GetMagSize(pObjUsed);
 									if(ubShotsLeft < magSize)
 										magSize = ubShotsLeft;
-									if(CreateAmmo(newItem, &tempClip, magSize))
+									// Without a magazine of that size the rounds stay in the box.
+									if(newItem != 0 && CreateAmmo(newItem, &tempClip, magSize))
 									{
 										tempStack.AddObjectsToStack(tempClip, -1, pSoldier, NUM_INV_SLOTS, MAX_OBJECTS_PER_SLOT);
 										ubShotsLeft -= magSize;
@@ -6951,7 +6957,11 @@ BOOLEAN PlaceObject( TacticalActor * pSoldier, INT8 bPos, OBJECTTYPE * pObj )
 										pocket = PickPocket(pSoldier, BIGPOCKSTART, SMALLPOCKFINAL, tempStack.usItem, bLoop, &capacity, -1);
 										if(pocket != -1)
 										{
+											const UINT8 waiting = tempStack.ubNumberOfObjects;
 											pSoldier->inventory()[pocket].AddObjectsToStack(tempStack, bLoop, pSoldier, pocket);
+											// A pocket that takes none would be picked again for ever.
+											if(tempStack.ubNumberOfObjects == waiting)
+												break;
 										}
 										else
 										{
