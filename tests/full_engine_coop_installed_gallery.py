@@ -49,6 +49,7 @@ BATTLE_SECTOR, BATTLE_GARRISON = (10, 1), 5     # A10, for the panel before a ba
 TONY, TONYS_SECTOR = 91, (5, 3)                 # San Mona, C5
 # Of the 768 parts of the picture: a menu came up, another screen, the merc's panel and the shop over it.
 CHANGED, ANOTHER, SHOP = 8, 250, 450
+CAR = (-187, 150)       # the burnt car on the screen, seen from the tile where the squad stands
 OPEN = ("item_box", "pickup_menu", "door_menu", "move_menu", "talk_panel", "overhead", "plotting", "assign_menu",
         "contract_menu", "sector_items", "map_inventory", "prebattle")      # what G_LOOK tells and Escape closes
 SCREEN = {"battle": "tactical", "quiet": "tactical", "shop": "tactical", "map": "map", "prebattle": "map",
@@ -641,6 +642,26 @@ def item_kit(side):
 @scene("battle", "the way and its action points to a tile three steps off")
 def walk(side):
     side.mouse(side.tile(side.squad["walk"]))
+    time.sleep(1.5)
+    yield
+
+
+@scene("battle", "the same tile clicked once: stock's second click walks there")
+def walk_confirm(side):
+    point = side.tile(side.squad["walk"])
+    side.mouse(point)
+    time.sleep(1)
+    side.press(point)
+    time.sleep(1.5)
+    yield
+    side.press(point, "RIGHT")
+    time.sleep(0.5)
+
+
+@scene("battle", "the mouse on the burnt car, where nobody can walk")
+def no_way(side):
+    x, y = side.tile(side.squad["site"])
+    side.mouse((x + CAR[0], y + CAR[1]))
     time.sleep(1.5)
     yield
 

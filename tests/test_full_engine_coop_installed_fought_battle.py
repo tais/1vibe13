@@ -42,6 +42,14 @@ class FoughtBattleProbeTests(unittest.TestCase):
         self.assertEqual(fought.towards(160, 20 * 160 + 10, 0, 6), 14 * 160 + 7)
         self.assertEqual(fought.towards(160, 0, 3 * 160, 6), 3 * 160)
 
+    def test_a_merc_looks_from_all_sides_in_turn(self):
+        middle = 80 * 160 + 80
+        places = [fought.around(160, 160, middle, turn) for turn in range(8)]
+        self.assertEqual(len(set(places)), 8)
+        self.assertEqual({fought.distance(160, middle, place) for place in places}, {fought.AROUND})
+        self.assertIsNone(fought.around(160, 160, 3 * 160 + 80, 0))
+        self.assertIsNone(fought.around(160, 160, 80 * 160 + 157, 1))
+
     def test_no_shot_past_a_teammate(self):
         # A shooter at row 10, the enemy five tiles east: a teammate between them is in the way, one beside the
         # line, behind the shooter or beyond the enemy is not.

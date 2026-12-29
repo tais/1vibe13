@@ -4058,15 +4058,27 @@ std::int32_t LootTileMeant(const FullEngineCoopClientControllerView& view,
 	return meant;
 }
 
-// The door, crate or switch that click means: a crate or switch by its picture,
-// a door by its own tile; -1 with another level in view.
+// The door, crate or switch that a point at x, y means, or -1: a crate or switch is `loot`, a
+// door the front one whose picture is there, wherever it stands (LogMouseOverInteractiveTile).
+// As in stock an open door is only for the hand cursor, so that a click walks through it, and
+// so is every door without the option that snaps the cursor to them (RefineLogicOnStruct).
 std::int32_t DoorTileMeant(const FullEngineCoopClientControllerView& view,
-	std::int32_t clicked, std::int32_t loot) noexcept
+	std::int32_t loot, std::int32_t x, std::int32_t y, bool hand) noexcept
 {
-	if (!ViewOnMercLevel(view.snapshot)) return -1;
-	const TacticalDoorSnapshot* const door =
-		view.snapshot != nullptr && loot >= 0 ? view.snapshot->findDoor(loot) : nullptr;
-	return door != nullptr && door->furniture() ? loot : clicked;
+	if (view.snapshot == nullptr || !ViewOnMercLevel(view.snapshot)) return -1;
+	const TacticalDoorSnapshot* const furniture = loot >= 0 ? view.snapshot->findDoor(loot) : nullptr;
+	if (furniture != nullptr && furniture->furniture()) return loot;
+	if (FullEngineCoopClientPresentationViewLevel() != 0) return -1;
+	std::int32_t meant = -1, front = -1;
+	for (const TacticalDoorSnapshot& door : view.snapshot->doors())
+	{
+		if (door.furniture() || (!hand && (door.open || gGameSettings.fOptions[TOPTION_SNAP_CURSOR_TO_DOOR] == FALSE))) continue;
+		const std::int32_t bottom = FullEngineCoopClientDoorPictureAt(door.baseGrid, x, y);
+		if (bottom <= front) continue;
+		front = bottom;
+		meant = door.baseGrid;
+	}
+	return meant;
 }
 
 // The same for the mouse; -1 off the map view or over a soldier.
@@ -5558,7 +5570,8 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 			// walks him there first (RefreshDoorArrival). A soldier under the
 			// mouse comes first, as in stock. A crate, locker or cupboard is one
 			// too, by its picture, and so is a switch on a wall.
-			const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);
+			const std::int32_t doorTile = DoorTileMeant(view, loot, static_cast<std::int32_t>(_EvMouseX(&event)),
+				static_cast<std::int32_t>(_EvMouseY(&event)), hand);
 			if (click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
 				!ActorUnderMouse() && Controller.doorReachable(view, doorTile))
 			{
@@ -10027,7 +10040,8 @@ FullEngineCoopClientCursorInput CurrentCursorInput() noexcept
 		const FullEngineCoopClientControllerView doorView = ControllerView(doorPresentation);
 		const std::int32_t loot = LootTileUnderMouse(doorView);
 		input.overUsableDoor = !ActorUnderMouse() &&
-			Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));
+			Controller.doorReachable(doorView, DoorTileMeant(doorView, loot, static_cast<std::int32_t>(gusMouseXPos),
+				static_cast<std::int32_t>(gusMouseYPos), input.handCursor));
 		input.overTalkTarget = TalkTargetUnderMouse(doorView).valid() || TeammateToTalkTo(doorView).valid();
 		input.overExitGrid = !ActorUnderMouse() && loot >= 0 && loot == GridUnderMouse() && ExitGridAt(doorPresentation, loot);
 		input.overItemsAtFeet = Controller.itemsAtFeet(doorView, loot);
@@ -10190,7 +10204,8 @@ bool ShowBattleCursor(FullEngineCoopClientCursor choice) noexcept
 	const std::int32_t loot = LootTileUnderMouse(view);
 	std::int32_t grid = under != nullptr ? under->grid : GridUnderMouse();
 	if (choice == Cursor::Pickup || choice == Cursor::PickupCombat) grid = loot;
-	else if (choice == Cursor::Door) grid = DoorTileMeant(view, GridUnderMouse(), loot);
+	else if (choice == Cursor::Door) grid = DoorTileMeant(view, loot, static_cast<std::int32_t>(gusMouseXPos),
+		static_cast<std::int32_t>(gusMouseYPos), HandCursorUp());
 	else if (choice == Cursor::Target && Controller.spreading()) grid = Controller.spreadGrid();
 	else if (choice == Cursor::Target && Controller.attackTileSelected()) grid = Controller.attackTileGrid();
 	else if (const TacticalActorSnapshot* const struck = melee && Controller.attackTarget().valid()

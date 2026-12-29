@@ -7455,7 +7455,7 @@ require_ordered_fragments(coop_stock_door_screen_source
   "if (Submit(Controller.clickDoor(view, doorTile), view))"
   "const std::int32_t loot = LootTileUnderMouse(doorView);"
   "input.overUsableDoor = !ActorUnderMouse() &&"
-  "Controller.doorReachable(doorView, DoorTileMeant(doorView, GridUnderMouse(), loot));"
+  "Controller.doorReachable(doorView, DoorTileMeant(doorView, loot, static_cast<std::int32_t>(gusMouseXPos),"
   "RefreshDoorMenu(presentation, view);")
 # 11.9: stock's door click from afar (Handle UI.cpp). The client clicks any
 # door on the merc's level; the server walks him to the door's action tile
@@ -7477,7 +7477,7 @@ require_ordered_fragments(coop_stock_door_screen_source
   "RefreshDoorArrival(presentation, view);"
   "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
-  "const std::int32_t doorTile = DoorTileMeant(view, click.grid, loot);"
+  "const std::int32_t doorTile = DoorTileMeant(view, loot, static_cast<std::int32_t>(_EvMouseX(&event)),"
   "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
   "const bool walks = !atDoor || door.wallSwitch;"
   "PendingDoor.approach = walks;")
@@ -7990,7 +7990,9 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "!FullEngineCoopClientFurniturePictureAt(grid, x, y)) return;"
   "if (marker.level == 0 && (marker.height != 0 || marker.inContainer)) consider(marker.grid);"
   "if (door.furniture() && FullEngineCoopClientPresentationViewLevel() == 0) consider(door.baseGrid);"
-  "return door != nullptr && door->furniture() ? loot : clicked;"
+  "if (furniture != nullptr && furniture->furniture()) return loot;"
+  "if (door.furniture() || (!hand && (door.open || gGameSettings.fOptions[TOPTION_SNAP_CURSOR_TO_DOOR] == FALSE))) continue;"
+  "const std::int32_t bottom = FullEngineCoopClientDoorPictureAt(door.baseGrid, x, y);"
   "return LootTileMeant(view, under, x, y);"
   "const std::int32_t grid = LootTileUnderMouse(view);"
   "if (validMode && Submit(Controller.moveToGrid(view, pool, movementMode), view))"
@@ -55006,7 +55008,7 @@ require_ordered_fragments(coop_view_level_screen_source
   "const std::int8_t level = other != nullptr ? other->level : FullEngineCoopClientPresentationViewLevel();"
   "(tile != Controller.attackTileGrid() || level != Controller.attackTileLevel())))"
   "!ViewOnMercLevel(view.snapshot)) return -1;"
-  "if (!ViewOnMercLevel(view.snapshot)) return -1;"
+  "if (view.snapshot == nullptr || !ViewOnMercLevel(view.snapshot)) return -1;"
   "ViewOnMercLevel(presentation.snapshot) && TileBesideSelected(presentation, click.grid))"
   "if (HoveredActor(own) && own.valid() && own != Controller.selectedActor() &&"
   "ScreenFeedback(TacticalStr[NO_PATH], nullptr);"

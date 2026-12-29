@@ -13,7 +13,7 @@
 #include "TacticalActorStateFlags.h"
 #include "World Tile Map.h"
 #include "renderworld.h"
-#include "structure wrap.h"
+#include "Structure Wrap.h"
 #include "worlddef.h"
 #include "worldman.h"
 
