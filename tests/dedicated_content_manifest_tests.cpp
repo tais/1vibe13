@@ -207,58 +207,6 @@ void TestCanonicalAlgorithmAndGoldenDigest()
 		"normalized logical path changes alter the digest");
 }
 
-void TestTheDigestOlderBuildsMade()
-{
-	MemoryReader finder(Bytes("finder"));
-	MemoryReader unreadable(Bytes("finder"), MemoryReader::Behavior::OpenFailure);
-	MemoryReader hiddenUnderOverlay(Bytes("finder in the lower layer"));
-	MemoryReader options(Bytes("options"));
-	MemoryReader sector(Bytes("sector"));
-	const auto files = [&](bool marked, bool withSystemFiles)
-	{
-		std::vector<DedicatedContentManifestOccurrence> occurrences{
-			Occurrence(1, "Ja2_Options.INI", options),
-			Occurrence(0, "Maps/A9.dat", sector)};
-		if (withSystemFiles)
-		{
-			occurrences.push_back(Occurrence(0, "Maps/.DS_Store", finder));
-			occurrences.push_back(
-				Occurrence(1, "maps/.ds_store", hiddenUnderOverlay));
-			occurrences[2].operatingSystemFile = marked;
-			occurrences[3].operatingSystemFile = marked;
-		}
-		return occurrences;
-	};
-	DedicatedContentManifestSha256 clean{};
-	DedicatedContentManifestSha256 asOlderBuilds{};
-	DedicatedContentManifestSha256 digest{};
-	DedicatedContentManifestSha256 older{};
-	older.fill(0x55);
-	Check(ComputeDedicatedContentManifest(files(true, false), clean, nullptr,
-			&older) == DedicatedContentManifestError::None &&
-		older == DedicatedContentManifestSha256{},
-		"without system files older builds made the same digest");
-	Check(ComputeDedicatedContentManifest(files(false, true), asOlderBuilds) ==
-			DedicatedContentManifestError::None && asOlderBuilds != clean &&
-		ComputeDedicatedContentManifest(files(true, true), digest, nullptr,
-			&older) == DedicatedContentManifestError::None &&
-		digest == clean && older == asOlderBuilds,
-		"with them one pass gives today's digest and the one older builds made");
-	auto broken = files(true, false);
-	broken.push_back(Occurrence(0, "Maps/.DS_Store", unreadable));
-	broken.back().operatingSystemFile = true;
-	Check(ComputeDedicatedContentManifest(broken, digest, nullptr,
-			&older) == DedicatedContentManifestError::None &&
-		digest == clean && older == DedicatedContentManifestSha256{},
-		"a system file that cannot be read stops nothing");
-	auto twoSpellings = files(true, true);
-	twoSpellings.push_back(Occurrence(0, "Maps/.ds_store", finder));
-	twoSpellings.back().operatingSystemFile = true;
-	Check(ComputeDedicatedContentManifest(twoSpellings, digest, nullptr,
-			&older) == DedicatedContentManifestError::None && digest == clean,
-		"nor do two spellings of one in the same folder");
-}
-
 void TestFoldersForTwoPeopleToCompare()
 {
 	MemoryReader options(Bytes("options"));
@@ -618,7 +566,7 @@ void TestRealVfsExactRuntimeFileExclusionIsNarrow()
 
 DedicatedContentManifestSha256 FreshlyMountedDigest(
 	const std::filesystem::path& base, const std::filesystem::path& writable,
-	const char* message, DedicatedContentManifestSha256* older = nullptr)
+	const char* message)
 {
 	// A mounted tree does not see files that appear later, so mount anew.
 	vfs::CVirtualFileSystem::shutdownVFS();
@@ -626,8 +574,7 @@ DedicatedContentManifestSha256 FreshlyMountedDigest(
 	MountDirectory(fileSystem, "BASE", base, false);
 	MountDirectory(fileSystem, "CAMPAIGN", writable, true);
 	DedicatedContentManifestSha256 digest{};
-	Check(ComputeDedicatedContentManifestFromVfs(
-			fileSystem, digest, nullptr, older) ==
+	Check(ComputeDedicatedContentManifestFromVfs(fileSystem, digest) ==
 		DedicatedContentManifestError::None, message);
 	return digest;
 }
@@ -645,37 +592,19 @@ void TestRealVfsOperatingSystemFilesAreNotContent()
 	const DedicatedContentManifestSha256 clean = FreshlyMountedDigest(
 		base, writable, "an install without system files computes");
 
-	// Alpha6 left the other names out but still counted this one.
 	WriteNative(base / "Sounds" / ".directory", "dolphin");
-	DedicatedContentManifestSha256 alpha6{};
 	Check(FreshlyMountedDigest(base, writable,
-			"an install with Dolphin's file computes", &alpha6) == clean,
+			"an install with Dolphin's file computes") == clean,
 		"what Dolphin writes into a folder is not game content");
-	MemoryReader options(Bytes("options"));
-	MemoryReader sector(Bytes("sector"));
-	MemoryReader shot(Bytes("shot"));
-	MemoryReader dolphin(Bytes("dolphin"));
-	DedicatedContentManifestSha256 counted{};
-	Check(ComputeDedicatedContentManifest({
-			Occurrence(0, "ja2_options.ini", options),
-			Occurrence(0, "maps/a9.dat", sector),
-			Occurrence(0, "sounds/.45 acp", shot),
-			Occurrence(0, "sounds/.directory", dolphin)}, counted) ==
-			DedicatedContentManifestError::None && alpha6 == counted,
-		"a campaign started in alpha6 beside that file is recognized");
-
 	WriteNative(base / ".DS_Store", "finder");
 	WriteNative(base / "Maps" / ".ds_store", "finder in a folder");
 	WriteNative(base / "Maps" / "Thumbs.db", "explorer");
 	WriteNative(base / "Maps" / "._A9.dat", "copied to another disk");
 	WriteNative(base / "Sounds" / "THUMBS.DB", "explorer");
 	WriteNative(base / "Sounds" / "Desktop.ini", "explorer");
-	DedicatedContentManifestSha256 older{};
 	Check(FreshlyMountedDigest(base, writable,
-			"an install with system files computes", &older) == clean,
+			"an install with system files computes") == clean,
 		"files the system drops into any folder are not game content");
-	Check(older != clean && older != DedicatedContentManifestSha256{},
-		"a campaign from an older build can still be recognized");
 
 	WriteNative(writable / ".DS_Store", "finder in the campaign's folder");
 	Check(FreshlyMountedDigest(base, writable,
@@ -703,7 +632,6 @@ void TestRealVfsOperatingSystemFilesAreNotContent()
 int main()
 {
 	TestCanonicalAlgorithmAndGoldenDigest();
-	TestTheDigestOlderBuildsMade();
 	TestFoldersForTwoPeopleToCompare();
 	TestFailClosedInputsAndStreams();
 	TestRealVfsReadOnlyOverlay();

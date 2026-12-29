@@ -134,12 +134,12 @@ bool SameRuntimeFingerprint(const DedicatedCampaignRuntimeFingerprint& left,
 		left.low == right.low;
 }
 
-bool SameIdentity(const DedicatedCampaignIdentity& left,
+// Whatever game files it was played with.
+bool SameCampaign(const DedicatedCampaignIdentity& left,
 	const DedicatedCampaignIdentity& right)
 {
 	return left.campaignId == right.campaignId && left.mode == right.mode &&
 		SameRuntimeFingerprint(left.runtimeFingerprint, right.runtimeFingerprint) &&
-		left.contentManifestSha256 == right.contentManifestSha256 &&
 		left.campaignSeed == right.campaignSeed;
 }
 
@@ -524,7 +524,7 @@ DedicatedCampaignStoreError DedicatedCampaignStore::resume(
 		for (std::size_t index = 0; index < 2; ++index)
 		{
 			if (candidates[index].decoded &&
-				!SameIdentity(candidates[index].manifest.identity, expectedIdentity))
+				!SameCampaign(candidates[index].manifest.identity, expectedIdentity))
 				return DedicatedCampaignStoreError::IncompatibleManifest;
 		}
 
@@ -564,7 +564,9 @@ DedicatedCampaignStoreError DedicatedCampaignStore::resume(
 		else return DedicatedCampaignStoreError::NoValidCheckpoint;
 
 		DedicatedCampaignStoreState resumed;
-		resumed.identity = selected->manifest.identity;
+		resumed.identity = expectedIdentity;
+		resumed.contentChanged = selected->manifest.identity.contentManifestSha256 !=
+			expectedIdentity.contentManifestSha256;
 		resumed.hasCheckpoint = true;
 		resumed.activeSlot = selected->manifest.slot;
 		resumed.generation = selected->manifest.generation;

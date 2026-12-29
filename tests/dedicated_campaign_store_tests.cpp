@@ -1342,7 +1342,7 @@ void TestResume()
 			"manifest location and recorded slot must match before checkpoint probing");
 	}
 
-	for (std::size_t mismatch = 0; mismatch < 5; ++mismatch)
+	for (std::size_t mismatch = 0; mismatch < 4; ++mismatch)
 	{
 		MemoryBackend backend;
 		DedicatedCampaignManifest compatible = Manifest(DedicatedCampaignSlot::A, 4, 10);
@@ -1350,8 +1350,7 @@ void TestResume()
 		if (mismatch == 0) incompatible.identity.campaignId = "another";
 		if (mismatch == 1) incompatible.identity.mode = DedicatedCampaignMode::Pvp;
 		if (mismatch == 2) ++incompatible.identity.runtimeFingerprint.low;
-		if (mismatch == 3) ++incompatible.identity.contentManifestSha256[0];
-		if (mismatch == 4) ++incompatible.identity.campaignSeed;
+		if (mismatch == 3) ++incompatible.identity.campaignSeed;
 		backend.setManifest(DedicatedCampaignSlot::A, compatible);
 		backend.setManifest(DedicatedCampaignSlot::B, incompatible);
 		backend.setCheckpoint(DedicatedCampaignSlot::A,
@@ -1361,7 +1360,22 @@ void TestResume()
 			DedicatedCampaignStoreError::IncompatibleManifest &&
 			store.state() == nullptr && backend.events ==
 				std::vector<std::string>({"read-A", "read-B"}),
-			"any valid incompatible id/mode/runtime/content/seed manifest rejects resume");
+			"any valid incompatible id/mode/runtime/seed manifest rejects resume");
+	}
+	{
+		MemoryBackend backend;
+		const DedicatedCampaignManifest before = Manifest(DedicatedCampaignSlot::A, 4, 10);
+		DedicatedCampaignManifest newest = Manifest(DedicatedCampaignSlot::B, 5, 20);
+		++newest.identity.contentManifestSha256[0];
+		backend.setManifest(DedicatedCampaignSlot::A, before);
+		backend.setManifest(DedicatedCampaignSlot::B, newest);
+		backend.setCheckpoint(DedicatedCampaignSlot::A, before.checkpointSize, before.checkpointSha256);
+		backend.setCheckpoint(DedicatedCampaignSlot::B, newest.checkpointSize, newest.checkpointSha256);
+		DedicatedCampaignStore store(backend);
+		Check(store.resume(expected) == DedicatedCampaignStoreError::None && store.state() &&
+			store.state()->generation == 5 && store.state()->contentChanged &&
+			SameIdentity(store.state()->identity, expected),
+			"other game files are no other campaign: it goes on with those of today");
 	}
 	for (std::size_t failedProbe = 0; failedProbe < 2; ++failedProbe)
 	{
