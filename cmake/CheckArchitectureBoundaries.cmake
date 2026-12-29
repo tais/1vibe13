@@ -11447,6 +11447,19 @@ require_ordered_fragments(coop_world_use_server_code
 if(coop_world_use_server_code MATCHES "DoMessageBox|HandleSurrenderOffer[(]|InitializeStealItemPickupMenu|SetPendingNewScreen")
   message(FATAL_ERROR "Using the world must not open one of stock's boxes on the server")
 endif()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientWorldUse.cpp" coop_world_use_client_source)
+strip_cxx_comments(coop_world_use_client_source coop_world_use_client_code)
+require_ordered_fragments(coop_world_use_client_code
+  "The client must not lose an order to use the world without a word, nor ask a question it cannot show over and over"
+  "void AskAgain(std::uint16_t kind) noexcept"
+  "if (waiting.set)"
+  "AskAgain(kind);"
+  "return Tell(NotNow);"
+  "AskAgain(waiting.kind);"
+  "Tell(NotNow);"
+  "if (!button) break;"
+  "OpenParley(*parley);"
+  "if (box.kind == Kind::None) AnswerParley(0);")
 file(READ "${SOURCE_ROOT}/Tactical/TacticalActorInteractions.cpp" coop_parley_stock_source)
 require_ordered_fragments(coop_parley_stock_source
   "On the co-op server the talk with an enemy must leave its question to the player's own screen"

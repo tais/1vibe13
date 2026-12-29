@@ -438,7 +438,12 @@ void Serve(const CoopClientUseView* view)
 	ServeOrder();
 	if (box.kind != Kind::None && (!view->keys || !Stands(*view))) Close();
 	if (box.kind != Kind::None || !view->keys) return;
-	if (const CoopParleyQuestion* const parley = ParleyAsked(0)) OpenParley(*parley);
+	if (const CoopParleyQuestion* const parley = ParleyAsked(0))
+	{
+		OpenParley(*parley);
+		// Without a box to show it in the talk ends, and the player is told that once, not every frame.
+		if (box.kind == Kind::None) AnswerParley(0);
+	}
 }
 
 bool Input(const InputAtom& event, const CoopClientUseView& view)
