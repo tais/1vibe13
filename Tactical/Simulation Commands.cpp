@@ -1673,6 +1673,11 @@ namespace
 		// for that party. The answer's preflight decided who may close it.
 		if (merc.identity().profile() != sourceProfile && approach != 0)
 			return false;
+		if (approach == APPROACH_BUYSELL && IsMercADealer(npcProfile))
+		{
+			GoToShopFromTalkPanel();
+			return true;
+		}
 		if (approach == 0 || approach == APPROACH_BUYSELL)
 		{
 			TacticalActor* const person = approach ? FindSoldierByProfileID(npcProfile, FALSE) : nullptr;

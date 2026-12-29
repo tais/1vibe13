@@ -78,13 +78,17 @@ bool TidyShopPocket( TacticalActor& customer, UINT8 ubPocket );
 DedicatedCoopItemAnswer ChangeShopPocket( TacticalActor& customer, ItemBoxOrder order, bool fHand );
 
 bool DealAtShopTable( TacticalActor& customer );
-// The answer to what the host was asked. False when nothing was asked.
-bool AnswerShopTable( TacticalActor& customer, ShopTableQuestion question, bool fYes );
+// The answer to what the host was asked, about the sum it was asked for. False when nothing
+// was asked, or when it is another sum by now: then nothing is paid.
+bool AnswerShopTable( TacticalActor& customer, ShopTableQuestion question, bool fYes, UINT32 uiAsked );
 void QuietShopTable( );
 // Stock's Done button: a word about what still lies there first, then goodbye.
 void LeaveShopTable( TacticalActor& customer );
 
-// Once a frame: the dealer talks, pockets and prices are looked at again. False when the
+// Whatever went on around the table since the last look: other goods, a pocket that was
+// emptied, a merc who walked away with what they offered. Changes the revision then.
+void LookAtShopTable( TacticalActor& customer );
+// Once a frame: the dealer talks, and all that is looked at again. False when the
 // dealer has said goodbye and the shop can close.
 bool ServeShopTable( TacticalActor& customer );
 // TRUE once when stock had no room left for something.

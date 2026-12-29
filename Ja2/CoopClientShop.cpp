@@ -77,6 +77,7 @@ struct Order
 	CoopShopOrder what = CoopShopOrder::Leave;
 	CoopBookWriter bytes;
 	Clock::time_point asked{};
+	std::uint32_t table = 0; // a deal: the one the player looked at
 };
 
 enum class Box : std::uint8_t { None, Notice, Question, Deposit, LeaveGame };
@@ -105,6 +106,7 @@ struct Shop
 	// The screen.
 	bool shown = false, drew = false, served = false, closing = false;
 	bool stale = true; // the pages have more than the picture
+	std::uint32_t table = 0; // the picture's
 	std::uint64_t handSeen = 0, goodsSeen = 0;
 	std::vector<INVENTORY_IN_SLOT> goods;
 	std::size_t dealersOffer = 0, playersOffer = 0;
@@ -261,6 +263,7 @@ void TakeTable(Shop& shop)
 	if (!shop.stale || LooksAtGoods()) return;
 	shop.stale = false;
 	const CoopShopState& state = shop.state;
+	shop.table = state.table;
 	gArmsDealerStatus[state.dealer].uiArmsDealersCash = state.dealersCash;
 	gfUserHasRequestedToLeave = state.leaving ? TRUE : FALSE;
 	shop.dealersOffer = TakeOffer(shop, ArmsDealerOfferArea, gDealersOfferActiveRegions, CoopShopDealersOfferPages, ARMS_DEALER_OFFER_AREA);
@@ -315,12 +318,13 @@ void SendOrders(Shop& shop)
 		// What was asked for so long ago was meant for another picture.
 		if (first.what == CoopShopOrder::Answer) shop.asked = 0;
 		shop.orders.clear();
+		shop.dealersBoxes = shop.playersBoxes = 0;
 		shop.notice = L"The server cannot be reached at the moment. That was not sent.";
 		return;
 	}
 	CoopBookWriter bytes = first.bytes;
-	// A deal names the table as it is when the clicks before it are done.
-	if (first.what == CoopShopOrder::Deal) bytes.u32(shop.state.table);
+	// Behind other clicks a deal names the table as it is when those are done.
+	if (first.what == CoopShopOrder::Deal) bytes.u32(first.table ? first.table : shop.state.table);
 	if (source->send(CoopShopOrderKind(first.what), bytes, 0)) shop.orders.pop_front();
 }
 
@@ -357,7 +361,13 @@ void Pressed(ShopScreenPart part, UINT16 slot, BOOLEAN right)
 		case ShopScreenPart::Goods: Click(CoopShopPlace::Goods, slot, right != FALSE); break;
 		case ShopScreenPart::DealersOffer: Click(CoopShopPlace::DealersOffer, slot, right != FALSE); break;
 		case ShopScreenPart::PlayersOffer: Click(CoopShopPlace::PlayersOffer, slot, right != FALSE); break;
-		case ShopScreenPart::Transaction: Ask(CoopShopOrder::Deal, ForShop()); break;
+		case ShopScreenPart::Transaction:
+		{
+			const bool first = shop.orders.empty() && !source->pending();
+			Ask(CoopShopOrder::Deal, ForShop());
+			if (first) TheShop().orders.back().table = shop.table;
+			break;
+		}
 		case ShopScreenPart::Leave: Ask(CoopShopOrder::Leave, ForShop()); break;
 		case ShopScreenPart::Quiet:
 			// Ending the line here also ends it there.
@@ -952,6 +962,12 @@ bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text), void (*l
 		std::fprintf(stderr, "[co-op client] the shop was closed: %s\n", error.what());
 	}
 	catch (...) {}
+	// The dealer would wait for this merc for ever.
+	try
+	{
+		if (Mine(shop) && shop.gaveUp != shop.state.shop) GiveUp(shop);
+	}
+	catch (...) {}
 	Suspend(shop);
 	shop.gaveUp = shop.state.shop;
 	return false;
@@ -1017,8 +1033,11 @@ bool TakeCoopClientShopAnswer(const CoopBookAnswer& answer)
 	switch (answer.outcome)
 	{
 		case CoopBookOutcome::Applied: return true;
-		// The table changed in the meantime, and the new one is on the screen already.
-		case CoopBookOutcome::Stale: return true;
+		case CoopBookOutcome::Stale:
+			// The table changed in the meantime, and the new one is on the screen already. Whoever
+			// agreed to a deal has to know that there was none.
+			if (answer.kind != CoopShopOrderKind(CoopShopOrder::Deal) && answer.kind != CoopShopOrderKind(CoopShopOrder::Answer)) return true;
+			break;
 		case CoopBookOutcome::Refused:
 			// Stock says nothing when a click leads nowhere, and the dealer speaks for themselves.
 			if (answer.text.empty()) return true;
@@ -1027,6 +1046,12 @@ bool TakeCoopClientShopAnswer(const CoopBookAnswer& answer)
 		case CoopBookOutcome::Lost:
 			// The question still stands there.
 			if (answer.kind == CoopShopOrderKind(CoopShopOrder::Answer)) shop.asked = 0;
+			// Nobody clicked for that one: it is told again.
+			if (answer.kind == CoopShopOrderKind(CoopShopOrder::Boxes))
+			{
+				shop.dealersBoxes = shop.playersBoxes = 0;
+				return true;
+			}
 			break;
 		default: break;
 	}

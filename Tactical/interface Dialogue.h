@@ -80,6 +80,10 @@ void RenderTalkingMenu( );
 
 BOOLEAN HandleTalkingMenuEscape( BOOLEAN fCanDelete , BOOLEAN fFromEscKey );
 
+// "Buy/Sell" and "Repair" in a dealer's talk panel: their own word for it first, whose action
+// opens the shop, else the shop at once.
+void GoToShopFromTalkPanel( void );
+
 // Gices an item to buddy
 BOOLEAN	TalkingMenuGiveItem( UINT8 ubNPC, OBJECTTYPE *pObject, INT8 bInvPos );
 // Triggers an NPC record

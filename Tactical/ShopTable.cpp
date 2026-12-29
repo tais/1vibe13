@@ -110,6 +110,8 @@ namespace
 	constexpr UINT32 FIRST_IDLE_QUOTE_DELAY = 15000;
 	// What a screen of 640 by 480 has, until the customer's screen has said its own.
 	constexpr int USUAL_BOXES = 12;
+	// Stock counts on more boxes than a repairman takes things at once (OfferObjectToDealer).
+	constexpr int FEWEST_BOXES = 5;
 
 	bool gfTableOpen = false;
 	UINT32 guiTableRevision = 0;
@@ -198,6 +200,14 @@ namespace
 		return &owner->inventory( )[ slot.bSlotIdInOtherLocation ];
 	}
 
+	// Stock takes things only out of the pockets of who stands at the counter, and stops the
+	// program over anybody else.
+	bool StandsHere( const INVENTORY_IN_SLOT& slot )
+	{
+		TacticalActor* const owner = OwnerOf( slot );
+		return owner && CanMercInteractWithSelectedShopkeeper( owner );
+	}
+
 	bool SameThing( const OBJECTTYPE& left, const OBJECTTYPE& right )
 	{
 		return left.exists( ) && right.exists( ) && left.usItem == right.usItem &&
@@ -207,16 +217,28 @@ namespace
 	bool IsMoney( const INVENTORY_IN_SLOT& slot ) { return Item[ slot.sItemIndex ].usItemClass == IC_MONEY; }
 
 	// The game goes on around the table: whoever owns an item may have used it, handed it
-	// on or lost it since. What is no longer in its pocket is no longer offered, or there
-	// would be two of it; what changed in there is offered as it is now.
+	// on or lost it since, or have walked away with it. What is no longer in its pocket is no
+	// longer offered, or there would be two of it; what changed in there is offered as it is now.
 	void LookIntoPockets( )
 	{
+		UINT8 owner = NO_PROFILE;
+		bool here = false;
+		const auto standsHere = [ & ]( const INVENTORY_IN_SLOT& slot ) {
+			if ( slot.ubIdOfMercWhoOwnsTheItem != owner )
+			{
+				owner = slot.ubIdOfMercWhoOwnsTheItem;
+				here = StandsHere( slot );
+			}
+			return here;
+		};
 		for ( int cnt = 0; cnt < gPlayersOfferActiveRegions; ++cnt )
 		{
 			INVENTORY_IN_SLOT& slot = PlayersOfferArea[ cnt ];
 			if ( !slot.fActive || slot.bSlotIdInOtherLocation < 0 ) continue;
-			const OBJECTTYPE* const pocket = PocketOf( slot );
-			if ( !pocket || !SameThing( *pocket, slot.ItemObject ) )
+			OBJECTTYPE* const pocket = PocketOf( slot );
+			// A purse that was emptied is still an object of nothing.
+			if ( !pocket || !SameThing( *pocket, slot.ItemObject ) || !standsHere( slot ) ||
+				( pocket->usItem == MONEY && !(*pocket)[ 0 ]->data.money.uiMoneyAmount ) )
 			{
 				ClearPlayersOfferSlot( cnt );
 				Changed( );
@@ -236,7 +258,7 @@ namespace
 			if ( !slot.fActive || slot.bSlotIdInOtherLocation < 0 ) continue;
 			const OBJECTTYPE* const pocket = PocketOf( slot );
 			// Somebody else may have repaired it meanwhile.
-			if ( !pocket || !SameThing( *pocket, slot.ItemObject ) ||
+			if ( !pocket || !SameThing( *pocket, slot.ItemObject ) || !standsHere( slot ) ||
 				( (*pocket)[ 0 ]->data.objectStatus >= 100 && slot.ItemObject[ 0 ]->data.objectStatus < 100 ) )
 			{
 				ClearArmsDealerOfferSlot( cnt );
@@ -278,12 +300,13 @@ namespace
 		std::vector<std::unique_ptr<HandsBefore>> hands_;
 	};
 
-	// The item in hand belongs into a pocket: somebody may have filled that since.
+	// The item in hand belongs into a pocket: somebody may have filled that since, or walked
+	// away with it.
 	void LoosenHand( )
 	{
 		if ( gMoveingItem.bSlotIdInOtherLocation < 0 ) return;
 		const OBJECTTYPE* const pocket = PocketOf( gMoveingItem );
-		if ( !pocket || pocket->exists( ) ) gMoveingItem.bSlotIdInOtherLocation = -1;
+		if ( !pocket || pocket->exists( ) || !StandsHere( gMoveingItem ) ) gMoveingItem.bSlotIdInOtherLocation = -1;
 	}
 
 	// After something was done with what is in hand: it may be gone, or another thing now,
@@ -433,6 +456,8 @@ namespace
 			}
 			slot.bSlotIdInOtherLocation = -1;
 		}
+		// What was repaired may belong to somebody far away: as in stock, who trades fetches it.
+		if ( ( slot.uiFlags & ARMS_INV_ITEM_REPAIRED ) && IsJa2TacticalWorldLoaded( ) && !StandsHere( slot ) ) GiveTo( slot, customer );
 		GiveTo( slot, OwnerOf( slot ) );
 		GiveTo( slot, customer );
 		if ( slot.ItemObject.exists( ) && IsJa2TacticalWorldLoaded( ) && !TileIsOutOfBounds( sGridNo ) )
@@ -500,7 +525,7 @@ void SetShopTableBoxes( int iDealersOffer, int iPlayersOffer )
 {
 	if ( !gfTableOpen ) return;
 	const auto boxes = []( int wanted, const INVENTORY_IN_SLOT* area ) {
-		int count = (std::max)( 1, (std::min)( wanted, MAXIMUM_SHOP_TABLE_BOXES ) );
+		int count = (std::max)( FEWEST_BOXES, (std::min)( wanted, MAXIMUM_SHOP_TABLE_BOXES ) );
 		for ( int cnt = count; cnt < MAXIMUM_SHOP_TABLE_BOXES; ++cnt )
 			if ( area[ cnt ].fActive ) count = cnt + 1;
 		return count;
@@ -851,7 +876,7 @@ bool DealAtShopTable( TacticalActor& customer )
 	return true;
 }
 
-bool AnswerShopTable( TacticalActor& customer, ShopTableQuestion question, bool fYes )
+bool AnswerShopTable( TacticalActor& customer, ShopTableQuestion question, bool fYes, UINT32 uiAsked )
 {
 	if ( !gfTableOpen || !gfPerformTransactionInProgress ) return false;
 	const Turn turn( customer );
@@ -871,8 +896,15 @@ bool AnswerShopTable( TacticalActor& customer, ShopTableQuestion question, bool 
 	LookAtGoods( );
 	LookIntoPockets( );
 	ValueOffer( );
-	// While the box was open the other player may have spent the money.
+	// Yes was said to this sum: a dealer who thinks better or worse of the merc by now asks again.
 	const INT64 missing = (INT64)CalculateTotalArmsDealerCost( ) - CalculateTotalPlayersValue( );
+	if ( missing != (INT64)uiAsked )
+	{
+		answer( MSG_BOX_RETURN_NO );
+		Changed( );
+		return false;
+	}
+	// While the box was open the other player may have spent the money.
 	const INT64 money = intel ? (INT64)GetIntel( ) : LaptopSaveInfo.iCurrentBalance;
 	if ( missing > money )
 	{
@@ -880,12 +912,7 @@ bool AnswerShopTable( TacticalActor& customer, ShopTableQuestion question, bool 
 		return true;
 	}
 	const OwnersBefore owners( customer );
-	if ( missing > 0 ) answer( MSG_BOX_RETURN_YES );
-	else
-	{
-		DropQuestion( );
-		if ( SomethingToDeal( ) ) PerformTransaction( 0 );
-	}
+	answer( MSG_BOX_RETURN_YES );
 	AfterDeal( );
 	return true;
 }
@@ -909,15 +936,22 @@ void LeaveShopTable( TacticalActor& customer )
 	Changed( );
 }
 
-bool ServeShopTable( TacticalActor& customer )
+void LookAtShopTable( TacticalActor& customer )
 {
-	if ( !gfTableOpen ) return false;
-	if ( gfSKIScreenExit ) return false;
+	if ( !gfTableOpen ) return;
 	const Turn turn( customer );
 	LookAtGoods( );
 	LookIntoPockets( );
 	LoosenHand( );
 	ValueOffer( );
+}
+
+bool ServeShopTable( TacticalActor& customer )
+{
+	if ( !gfTableOpen ) return false;
+	if ( gfSKIScreenExit ) return false;
+	LookAtShopTable( customer );
+	const Turn turn( customer );
 	HandleCheckIfEnoughOnTheTable( );
 	HandleShopKeeperDialog( 0 );
 	gfIsTheShopKeeperTalking = giShopKeeperFaceIndex > -1 && gFacesData[ giShopKeeperFaceIndex ].fTalking;

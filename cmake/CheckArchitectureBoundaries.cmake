@@ -4877,6 +4877,8 @@ require_ordered_fragments(coop_conversation_choice_slice
   "return false;"
   "if (merc.identity().profile() != sourceProfile && approach != 0)"
   "return false;"
+  "if (approach == APPROACH_BUYSELL && IsMercADealer(npcProfile))"
+  "GoToShopFromTalkPanel();"
   "(void)HandleTalkingMenuEscape(TRUE, FALSE);"
   "person->aiPlanning().nextAction() = AI_ACTION_WAIT;"
   "Converse(gTalkPanel.ubCharNum, gubSrcSoldierProfile, static_cast<INT8>(approach), 0);")
@@ -55201,18 +55203,39 @@ require_ordered_fragments(coop_shop_stock_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopShop.cpp" coop_shop_server_source)
 require_ordered_fragments(coop_shop_server_source
   "A shop must close by itself with its customer, and take orders from nobody but the customer's player"
-  "if (IsJa2TacticalCombatActive()) return \"a fight began\""
+  "if (IsJa2TacticalCombatActive()) return {\"a fight began\", "
   "return view.tactical && view.controls(shop.customer) && (IsZero(shop.player) || view.player == shop.player)"
-  "if (player == players.end()) return \"the customer's player is gone\""
-  "if (shop.inReach && !inReach) return \"the customer walked away\""
+  "if (player == players.end()) return {\"the customer's player is gone\"}"
+  "if (shop.inReach && !inReach)\n\t\treturn {\"the customer walked away\", "
+  "person->awareness().visibility() < 0) continue;"
   "if (!shop.number || shop.number != number || shop.player != view.player)"
   "CloseShopTable(customer, grid, level)"
   "else book.truncate(CoopBookChapter::Shop, CoopShopHandPage)"
   "if (ItemAt(click.place, click.slot) != click.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
-  "if (table != ShopTableRevision()) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
+  "LookAtShopTable(*customer);\n\tif (table != ShopTableRevision()) return MakeCoopBookAnswer(CoopBookOutcome::Stale)"
   "if (!question || question != shop.question || !ShopTableWaitsForAnswer())"
+  "LookAtShopTable(*customer);"
   "TacticalActor* const next = view.controls(id) ? InSector(id) : nullptr;")
+file(READ "${SOURCE_ROOT}/Tactical/Interface Dialogue.cpp" coop_shop_talk_source)
+require_ordered_fragments(coop_shop_talk_source
+  "Stock's word for the shop in the talk panel is one function, for stock's click and for a co-op player's order"
+  "void GoToShopFromTalkPanel( void )"
+  "if ( NPCHasUnusedRecordWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL ) )"
+  "TriggerNPCWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL, TRUE );"
+  "DeleteTalkingMenu( );"
+  "EnterShopKeeperInterfaceScreen( gTalkPanel.ubCharNum );"
+  "if( IsMercADealer( gTalkPanel.ubCharNum ) )"
+  "GoToShopFromTalkPanel( );")
 file(READ "${SOURCE_ROOT}/Tactical/ShopTable.cpp" coop_shop_table_source)
+# Stock's shop asserts that an item's owner stands at the counter, and an assert stops the server.
+require_ordered_fragments(coop_shop_table_source
+  "Nothing may stay on the table whose owner cannot trade any more"
+  "return owner && CanMercInteractWithSelectedShopkeeper( owner );"
+  "void LookIntoPockets( )"
+  "!SameThing( *pocket, slot.ItemObject ) || !standsHere( slot ) ||"
+  "!SameThing( *pocket, slot.ItemObject ) || !standsHere( slot ) ||"
+  "if ( !pocket || pocket->exists( ) || !StandsHere( gMoveingItem ) ) gMoveingItem.bSlotIdInOtherLocation = -1;"
+  "if ( missing != (INT64)uiAsked )")
 foreach(coop_shop_forbidden IN ITEMS "DoMessageBox" "DoSkiMessageBox" "SetPendingNewScreen" "LeaveTacticalScreen" "PauseGame"
     "LockPauseState" "MSYS_DefineRegion" "MarkAButtonDirty")
   string(FIND "${coop_shop_table_source}${coop_shop_server_source}" "${coop_shop_forbidden}" coop_shop_forbidden_at)

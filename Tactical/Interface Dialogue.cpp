@@ -1178,6 +1178,21 @@ void TalkPanelMoveCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 }
 
+void GoToShopFromTalkPanel( void )
+{
+	if ( NPCHasUnusedRecordWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL ) )
+	{
+		TriggerNPCWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL, TRUE );
+	}
+	else
+	{
+		DeleteTalkingMenu( );
+
+		//Enter the shopkeeper interface
+		EnterShopKeeperInterfaceScreen( gTalkPanel.ubCharNum );
+	}
+}
+
 void TalkPanelClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
 	UINT32					uiItemPos;
@@ -1195,17 +1210,7 @@ void TalkPanelClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 				//if its an arms dealer
 				if( IsMercADealer( gTalkPanel.ubCharNum ) )
 				{
-					if ( NPCHasUnusedRecordWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL ) )
-					{
-						TriggerNPCWithGivenApproach( gTalkPanel.ubCharNum, APPROACH_BUYSELL, TRUE );
-					}
-					else
-					{
-						DeleteTalkingMenu( );
-
-						//Enter the shopkeeper interface
-						EnterShopKeeperInterfaceScreen( gTalkPanel.ubCharNum );
-					}
+					GoToShopFromTalkPanel( );
 
 					/*
 					// check if this is a shopkeeper who has been shutdown

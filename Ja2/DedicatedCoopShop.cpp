@@ -47,6 +47,8 @@ constexpr auto LookAgain = std::chrono::milliseconds(250);
 constexpr auto WriteAgain = std::chrono::milliseconds(1000);
 // Somebody who only just spoke to the dealer is who trades.
 constexpr auto TalkCounts = std::chrono::seconds(60);
+// A goodbye takes its turn behind whatever else is being said. The player does not wait longer.
+constexpr auto GoodbyeTakes = std::chrono::seconds(12);
 
 struct Shop
 {
@@ -58,7 +60,7 @@ struct Shop
 	bool inReach = false, friendly = false;
 	INT32 grid = NOWHERE;
 	INT8 level = 0;
-	Clock::time_point looked{};
+	Clock::time_point looked{}, goodbye{};
 	std::uint32_t deals = 0, noRoom = 0;
 	std::uint32_t question = 0;
 	std::uint8_t asks = 0;
@@ -204,30 +206,42 @@ void Gets(TacticalActor& giver, TacticalActor& trader, OBJECTTYPE& gift)
 
 const ShopTableHost Host{&Opens, &Asks, &Gets};
 
-// Why the shop cannot stay open, or null.
-const char* Ends(const std::vector<CoopBookView>& players, bool sectorStays)
+// Why the shop cannot stay open, for the log and, where they cannot see it, for the players.
+struct End
 {
-	if (!sectorStays) return "the sector is left";
+	const char* why = nullptr;
+	const wchar_t* words = nullptr;
+};
+End Ends(const std::vector<CoopBookView>& players, bool sectorStays)
+{
+	if (!sectorStays) return {"the sector is left"};
 	const TacticalActor* const trader = InSector(shop.traderId);
-	if (!trader) return "the dealer is gone";
-	if (shop.friendly && !Friendly(*trader)) return "the dealer has turned against the players";
-	if (IsJa2TacticalCombatActive()) return "a fight began";
+	if (!trader) return {"the dealer is gone", L"The dealer cannot trade any more. Everything on the table is back with your mercs."};
+	if (shop.friendly && !Friendly(*trader))
+		return {"the dealer has turned against the players", L"The dealer does not trade with you any more. Everything on the table is back with your mercs."};
+	if (IsJa2TacticalCombatActive()) return {"a fight began", L"A fight ends the trade. Everything on the table is back with your mercs."};
 	TacticalActor* const customer = InSector(shop.customer);
-	if (!customer) return "the customer is gone";
+	if (!customer) return {"the customer is gone", L"The customer is down, and the trade is over."};
 	const auto player = std::find_if(players.begin(), players.end(), [](const CoopBookView& view) {
 		return view.tactical && view.controls(shop.customer) && (IsZero(shop.player) || view.player == shop.player);
 	});
-	if (player == players.end()) return "the customer's player is gone";
+	if (player == players.end()) return {"the customer's player is gone"};
 	shop.player = player->player;
-	if (Clock::now() - shop.looked < LookAgain) return nullptr;
+	if (ShopTableLeaving())
+	{
+		if (shop.goodbye == Clock::time_point{}) shop.goodbye = Clock::now();
+		else if (Clock::now() - shop.goodbye > GoodbyeTakes) return {"a long goodbye"};
+	}
+	if (Clock::now() - shop.looked < LookAgain) return {};
 	shop.looked = Clock::now();
 	shop.grid = customer->position().gridNo();
 	shop.level = customer->position().level();
 	const bool inReach = CanTradeAtShopTable(*customer, shop.dealer, shop.trader);
 	// A player may look at another merc of theirs, who stands too far away to trade.
-	if (shop.inReach && !inReach) return "the customer walked away";
+	if (shop.inReach && !inReach)
+		return {"the customer walked away", L"The customer walked away from the dealer. Everything on the table is back with your mercs."};
 	shop.inReach = inReach;
-	return nullptr;
+	return {};
 }
 
 CoopShopSlot SlotOf(std::size_t place, const INVENTORY_IN_SLOT& from, std::uint32_t price)
@@ -294,7 +308,7 @@ void WriteTable(TacticalActor& customer, CoopBookPublisher& book)
 	shop.writtenAt = Clock::now();
 }
 
-// Everybody in the sector whose row in the talk panel is stock's word for a shop.
+// Everybody the players see whose row in the talk panel is stock's word for a shop.
 std::vector<CoopShopKeeper> KeepersHere()
 {
 	std::vector<CoopShopKeeper> keepers;
@@ -302,7 +316,7 @@ std::vector<CoopShopKeeper> KeepersHere()
 	for (SoldierID id = team.bFirstID; id <= team.bLastID && keepers.size() < MaximumCoopShopKeepers; ++id)
 	{
 		const TacticalActor* const person = GetJa2SoldierRepository().resolve(id.i);
-		if (!person || !person->roster().active() || !person->roster().inSector()) continue;
+		if (!person || !person->roster().active() || !person->roster().inSector() || person->awareness().visibility() < 0) continue;
 		const UINT8 profile = person->identity().profile();
 		if (profile != NO_PROFILE && IsMercADealer(profile))
 			keepers.push_back({GetJa2TacticalEntityId(*person), GetTypeOfArmsDealer(static_cast<UINT8>(GetArmsDealerIDFromMercID(profile)))});
@@ -410,7 +424,12 @@ void ServeDedicatedCoopShop(const std::vector<CoopBookView>& players, bool secto
 	if (current.conversation && !current.npcSource) talk = {current.merc, current.npcProfile, Clock::now()};
 	if (!shop.number) return;
 	const auto looked = shop.looked;
-	if (const char* const why = Ends(players, sectorStays)) { EndDedicatedCoopShop(why); return; }
+	if (const End end = Ends(players, sectorStays); end.why)
+	{
+		EndDedicatedCoopShop(end.why);
+		if (end.words) ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_UI_FEEDBACK, L"%s", end.words);
+		return;
+	}
 	TacticalActor* const customer = InSector(shop.customer);
 	if (TacticalActor* const trader = InSector(shop.traderId); trader && shop.looked != looked) HoldStill(*trader);
 	if (!customer || !ServeShopTable(*customer)) { EndDedicatedCoopShop("goodbye"); return; }
@@ -458,7 +477,12 @@ void WriteDedicatedCoopShop(const CoopBookView& view, CoopBookPublisher& book)
 		state.dealersBoxes = static_cast<std::uint8_t>(dealersBoxes);
 		state.playersBoxes = static_cast<std::uint8_t>(playersBoxes);
 	}
-	else book.truncate(CoopBookChapter::Shop, CoopShopHandPage);
+	else
+	{
+		book.truncate(CoopBookChapter::Shop, CoopShopHandPage);
+		// Their player may be back in the next moment, and the table did not change for that.
+		if (shop.player == view.player) shop.written = 0;
+	}
 	CoopBookWriter dealers;
 	if (view.tactical)
 		if (const std::vector<CoopShopKeeper> keepers = KeepersHere(); !keepers.empty()) WriteCoopShopKeepers(dealers, keepers);
@@ -524,6 +548,7 @@ CoopBookAnswer DealAtDedicatedCoopShop(const CoopBookView& view, const CoopBookO
 	TacticalActor* const customer = Customer(view, number, answer);
 	if (!customer) return answer;
 	// The offers are what the player agreed to: not when something came or went since.
+	LookAtShopTable(*customer);
 	if (table != ShopTableRevision()) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 	const auto before = OnTheTable();
 	const bool worked = DealAtShopTable(*customer);
@@ -544,17 +569,18 @@ CoopBookAnswer AnswerDedicatedCoopShop(const CoopBookView& view, const CoopBookO
 	if (!question || question != shop.question || !ShopTableWaitsForAnswer()) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 	shop.question = 0;
 	const auto asks = static_cast<ShopTableQuestion>(shop.asks);
+	LookAtShopTable(*customer);
 	// The amount was for what lay there then.
 	if (yes && shop.asked != ShopTableRevision() && asks != ShopTableQuestion::TooPoor)
 	{
-		(void)AnswerShopTable(*customer, asks, false);
+		(void)AnswerShopTable(*customer, asks, false, shop.amount);
 		return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 	}
 	const auto before = OnTheTable();
-	const bool worked = AnswerShopTable(*customer, asks, yes);
+	const bool worked = AnswerShopTable(*customer, asks, yes, shop.amount);
 	shop.asked = ShopTableRevision();
 	if (OnTheTable() != before) ++shop.deals;
-	return Said(worked);
+	return worked ? Said(true) : MakeCoopBookAnswer(CoopBookOutcome::Stale);
 }
 
 CoopBookAnswer QuietDedicatedCoopShop(const CoopBookView& view, const CoopBookOrder& order)
