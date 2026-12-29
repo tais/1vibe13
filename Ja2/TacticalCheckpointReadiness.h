@@ -22,11 +22,14 @@ enum class Ja2TacticalCheckpointActorHazard : std::uint32_t
 	AnimationContinuation = 1u << 7,
 	PendingAction = 1u << 8,
 	PendingItem = 1u << 9,
+	// First aid that begins or ends, or that auto-bandage hands out. The save carries
+	// a medic at work and their patient, and the work goes on after a load.
 	MedicalService = 1u << 10,
 	DamageRecovery = 1u << 11,
 	AiContinuation = 1u << 12,
 	ScheduleContinuation = 1u << 13,
 	DeferredCallback = 1u << 14,
+	// Evidence only: the save carries who drags or keeps whom, as stock's does.
 	Interaction = 1u << 15,
 	FireContinuation = 1u << 16,
 	WorldObjectContinuation = 1u << 17,
@@ -37,7 +40,8 @@ enum class Ja2TacticalCheckpointActorHazard : std::uint32_t
 };
 // The hazards that make an actor busy (everything but evidence-only bits).
 constexpr std::uint32_t Ja2TacticalCheckpointBlockingActorHazards =
-	~static_cast<std::uint32_t>(Ja2TacticalCheckpointActorHazard::DormantAiState);
+	~(static_cast<std::uint32_t>(Ja2TacticalCheckpointActorHazard::DormantAiState) |
+		static_cast<std::uint32_t>(Ja2TacticalCheckpointActorHazard::Interaction));
 
 struct Ja2TacticalCheckpointActorEvidence
 {

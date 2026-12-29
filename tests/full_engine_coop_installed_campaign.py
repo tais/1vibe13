@@ -206,14 +206,8 @@ def wait_campaign_box(ask, kind, check, scope, expected, deadline, text, labels)
     raise MovementFailure(f"{kind} never drew its box; no input sent")
 
 
-# Saving while connected: the time leader's pause on the map may save the
-# campaign, which reconnects both clients on purpose.
-PAUSE_AUTOSAVE_MARKER = "[dedicated] pause autosave committed"
-
-
 def qualification_guard(server, clients, planned_reconnects=0):
-    """`planned_reconnects` counts transitions that disconnect clients on purpose;
-    the server's pause autosaves count too."""
+    """`planned_reconnects` counts transitions that disconnect clients on purpose."""
     alive = _guard([server, *clients])
     reconnects = [MarkerCount(client, "[co-op client] reconnecting to server;") for client in clients]
 
@@ -231,8 +225,7 @@ def qualification_guard(server, clients, planned_reconnects=0):
         # A single reconnect may recover. Repeated immediate Ready/loss cycles
         # in both clients cannot qualify a stable shared campaign; keep the
         # ordinary checkpoint interval and preserve the failure for diagnosis.
-        planned = planned_reconnects + log_text(server).count(PAUSE_AUTOSAVE_MARKER)
-        if all(count.read() >= 2 + planned for count in reconnects):
+        if all(count.read() >= 2 + planned_reconnects for count in reconnects):
             raise SmokeFailure("both clients repeatedly lost their campaign connection after becoming Ready")
 
     return check

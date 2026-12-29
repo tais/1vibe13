@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 
 #include "types.h"
 #include "gameloop.h"
@@ -27,6 +28,7 @@
 #include "Isometric Utils.h"
 #include "Item Types.h"
 #include "Items.h"
+#include "HelpScreen.h"
 #include "LaptopSave.h"
 #include "laptop.h"
 #include "Merc Hiring.h"
@@ -58,6 +60,9 @@ extern INT32 iTEAMPanelButtons[NUM_TEAM_BUTTONS];
 
 extern BOOLEAN gfProgramIsRunning;
 extern BOOLEAN gfLoadGameUponEntry;
+extern BOOLEAN gbSaveGameArray[], gfStartedFadingOut; // Ja2/SaveLoadScreen.cpp
+extern BOOLEAN gfInMsgBox; // Ja2/MessageBoxScreen.cpp
+extern INT32 gbSelectedSaveLocation;
 extern SoldierID gubNewPanelParam;
 
 extern BOOLEAN gfPauseDueToPlayerGamePause; // Strategic/Game Clock.cpp
@@ -174,9 +179,12 @@ public:
 			case MAINMENU_SCREEN:
 				if (!begun_ && panels_)
 				{
+					// The menu forgets the wish below when it makes its buttons, in its first frame.
+					if (!std::exchange(menuSeen_, true)) { Wait(1500); break; }
 					// The menu's "continue", straight into the quick save.
 					begun_ = true;
 					gGameSettings.bLastSavedGameSlot = 0;
+					SaveGameSettings(); // The menu reads the settings file again on the way.
 					gfLoadGameUponEntry = TRUE;
 					Press(SDLK_C, SDL_SCANCODE_C);
 					Wait(2000);
@@ -189,8 +197,20 @@ public:
 			case INTRO_SCREEN:
 				Press(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE); Wait(1000);
 				break;
+			case SAVE_LOAD_SCREEN:
+				if (!panels_ || loadTries_++ < 40) break;
+				Say("the quick save was not loaded: wish " + std::to_string(gfLoadGameUponEntry) + " file " +
+					std::to_string(gbSaveGameArray[0]) + " picked " + std::to_string(gbSelectedSaveLocation) + " fading " +
+					std::to_string(gfStartedFadingOut) + " box " + std::to_string(gfInMsgBox));
+				gfProgramIsRunning = FALSE;
+				break;
 			case LAPTOP_SCREEN: Laptop(); break;
-			case MAP_SCREEN: Map(); break;
+			case MAP_SCREEN:
+				if (!panels_) { Map(); break; }
+				// The server's save opens on the map: stock's Esc goes to the sector.
+				Press(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+				Wait(2000);
+				break;
 			case GAME_SCREEN:
 				if (panels_) Panels(); else Tactical();
 				break;
@@ -244,6 +264,13 @@ private:
 	// Each panel gets three seconds to open its faces before its picture is taken.
 	void Panels()
 	{
+		// Stock's help lies over the sector at the first visit.
+		if (gHelpScreen.uiFlags & HELP_SCREEN_ACTIVE)
+		{
+			Press(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+			Wait(1500);
+			return;
+		}
 		const SoldierID merc{static_cast<UINT16>(std::atoi(panels_))};
 		const auto show = [&](UINT8 panel) {
 			gfSwitchPanel = TRUE;
@@ -416,6 +443,8 @@ private:
 	int picture_ = 0;
 	Clock::time_point next_{}, told_{};
 	UINT32 screen_ = 0xffffffff;
+	int loadTries_ = 0;
+	bool menuSeen_ = false;
 	bool begun_ = false, hired_ = false, landed_ = false, fought_ = false, myTurn_ = false, lastActed_ = false;
 	bool saving_ = false, loading_ = false, loaded_ = false;
 	int turns_ = 0, shots_ = 0;

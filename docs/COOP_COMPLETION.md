@@ -15707,6 +15707,33 @@ installed game yet.
 Tests: `coop_vehicles`, `native_coop_vehicles` (seven cases), `full_engine_coop_client_map_routes`, `coop_routes`,
 `native_coop_surrender` (the assignment menu), `dedicated_coop_tactical_host`.
 
+## Saving anywhere, as in single player (2026-12-29)
+
+Until now a campaign was saved on the map, at the end of a sector and at a quiet turn of a battle, but not in a sector
+that was won or had no enemy: a save asked there waited, held every later one up, and a server that died took the whole
+visit with it. The server's own save hung on the time leader's pause and reconnected everybody.
+
+- A sector that plays in real time is saved as it stands (`EvaluateJa2TacticalRealTimeCheckpoint`). People who walk, turn
+  or change pose are no obstacle: the save holds their way and their pose, and they go on. A shot, a blast, a
+  talk, a question or somebody leaving the sector is over in a moment, and the save waits that long.
+- In a battle too, first aid that goes on from turn to turn, a merc who drags a body or keeps an enemy talking, and a bomb
+  that ticks no longer hold a save up: stock's save holds all of them (`loopsInPlace`, `Ja2TacticalCheckpointReadiness`).
+  Only a prize fight and auto-bandage still do.
+- The server saves by itself once per `--checkpoint-autosave-seconds` (ten minutes), wherever the players are, and nobody
+  is reconnected for it (`autosaveWhenDue`, `checkpointInPlace`). The save on the leader's pause is gone.
+- Several saves may wait; one checkpoint serves them all. A save that waits no longer blocks loading an older game.
+- A resumed server adopts such a sector as it adopts a battle, and calls it won again without a fight.
+- The messages under the map are back after a restart (`AppendDedicatedCoopSavedMessages`, from stock's own list).
+- When nobody has been connected for ten seconds in a sector, the game stands still as with a player's pause, after one
+  save; it goes on as soon as somebody connects (`pauseWithoutPlayers`).
+- A server that is stopped tells an enemy who asks for surrender that the players fight on, and waits for whoever is just
+  landing instead of giving up. Stopped before anybody came back, it leaves the save it was started from alone.
+- Iron man: `--campaign-extra-difficulty=iron-man` and `soft-iron-man` were swapped, on the server and in stock's own line
+  about the settings. With extreme iron man the clock stops at the hour that allows a save, and the players are told.
+
+Tests: `tactical_battle_checkpoint_policy`, `native_coop_saves`, `dedicated_server_options`, and in the installed game
+`full_engine_coop_installed_sector_save.py`: win, walk, the server's own save, kill the server, go on there, leave.
+
 ## Shops
 
 A click on Buy/Sell, Buy, Sell or Repair in the talk panel opens stock's own shop screen over the battle, with the merc's
@@ -15734,15 +15761,21 @@ shop and what the player saw there; the deal names the table, so nobody pays for
 
 **One dealer, one customer, and the game goes on.** Stock stops the clock while somebody trades. Here the other player goes
 on playing: only the dealer stands still. A second player who wants to trade or talk with them is told that the dealer is
-busy, and one shop is open at a time in a sector: whoever asks another dealer reads that they have to wait. Goods that arrive at midnight, a repair that is done or an item that left
-its pocket meanwhile change the table under the customer's eyes. A deal, and a yes to the money for it, count only for the
-table and the sum the player saw; else nothing is dealt, and the player reads that it changed.
+busy, and one shop is open at a time in a sector: whoever asks another dealer reads that they have to wait. Goods that
+arrive at midnight, a repair that is done or an item that left its pocket meanwhile change the table under the customer's
+eyes. A deal, and a yes to the money for it, count only for the table and the sum the player saw; else nothing is dealt, and
+the player reads that it changed.
 
 **Nothing gets lost.** The shop closes when the customer or their player is gone, when the customer walks away or is hurt
-badly, when a fight begins, when the dealer dies or turns against the players (the players read why), and before the sector is left, the campaign is
-saved or the server stops. What was not dealt yet stays with its owner: an item that is only offered never leaves its pocket
-and is hatched out there, as in stock, and it leaves the table when its owner walks off; what is in hand or was bought and not put away goes to its owner's pockets, else to
-the customer's, else to the ground at their feet.
+badly, when a fight begins, when the dealer dies or turns against the players (the players read why), and before the sector
+is left, an older game is loaded or the server stops. What was not dealt yet stays with its owner: an item that is only
+offered never leaves its pocket and is hatched out there, as in stock, and it leaves the table when its owner walks off; what
+is in hand or was bought and not put away goes to its owner's pockets, else to the customer's, else to the ground at their
+feet.
+
+**A save while somebody trades** holds the pockets, the account and the dealer's goods, but not what is only on the table or
+in hand. As long as something is, the save waits (`DedicatedCoopShopLetsSave`); after a minute the trade ends for it, and the
+players read why.
 
 **Different from single player.** The clock runs. One shop at a time. The other player's mercs cannot be made the customer
 with the panel's arrows. What a merc takes in hand goes back into a pocket when the shop closes. The key ring stays shut, and
@@ -15775,9 +15808,8 @@ his car there.
 Tests: `coop_shop` (pages and orders, and what must be refused), `native_coop_shop` (the server with stock's prices and
 deals: buying, selling, change, a bribe, a repair, the item box, a store without a name for money and for intel, a customer
 who drops out in the middle, the word in the talk panel, owners who walk off, goods and prices that change before the deal,
-and 16 kinds of clicks at random; after every step all items and all money are counted), `native_coop_client_shop_640`,
-`_1024` and `_1280` (stock's screen on the client, with a server the test plays that also changes the table too late and loses
-orders). `tests/full_engine_coop_installed_shop.py` is the installed
-run: the test host brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the
+a save that waits, and 16 kinds of clicks at random; after every step all items and all money are counted),
+`native_coop_client_shop_640`, `_1024` and `_1280` (stock's screen on the client, with a server the test plays that also
+changes the table too late and loses orders). `tests/full_engine_coop_installed_shop.py` is the installed run: the test host brings a dealer to the squad (`--dealer franz`, or another of the table), client A opens the shop from the
 talk panel, buys, sells, and is killed in the middle of a deal; the host counts what merc, account and dealer have, and client
 B trades next. It has not been run yet.

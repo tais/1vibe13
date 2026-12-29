@@ -98,6 +98,8 @@ bool ShopTableLeaving( ) noexcept;
 // A question of the deal stands (ShopTableHost::asks).
 bool ShopTableWaitsForAnswer( ) noexcept;
 
+// Something of the players' is in hand or on the table and in no pocket: no save has it.
+bool ShopTableHoldsThings( );
 // Everything of the players' goes back: to its pocket, its owner, the customer, or the
 // ground at the customer's feet (sFallbackGridNo when there is no customer any more).
 void CloseShopTable( TacticalActor* customer, INT32 sFallbackGridNo, INT8 bFallbackLevel );

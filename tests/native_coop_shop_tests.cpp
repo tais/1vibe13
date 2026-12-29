@@ -1062,6 +1062,27 @@ void Meanwhile(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox
 	EndDedicatedCoopShop("done");
 	CHECK(Count() == whole, "and none is lost");
 
+	// A save while everybody plays on waits for what lies in no pocket, and a minute at the most.
+	Restock();
+	Strip(ivan);
+	Give(ivan.inventory()[SMALLPOCK1POS], Knife, {90});
+	const Totals saved = Count();
+	const auto now = std::chrono::steady_clock::now();
+	const auto after = [&](int seconds) { return DedicatedCoopShopLetsSave(now + std::chrono::seconds(seconds)); };
+	CHECK(after(-9000), "without a shop the game can be saved");
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK1POS, Knife, false, true) == CoopBookOutcome::Applied &&
+		one.playersOffer().size() == 1 && after(-9000), "a knife that is only offered lies in its pocket, and the save has it");
+	CHECK(one.click(CoopShopPlace::PlayersOffer, 0, Knife, true) == CoopBookOutcome::Applied && one.playersOffer().empty() &&
+		one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK1POS, Knife, false, false) == CoopBookOutcome::Applied && Hand(), "in hand it is in no pocket");
+	CHECK(!after(-3600), "so an earlier save had to wait");
+	bool waits = true;
+	for (int seconds = 0; seconds < 60; seconds += 5) waits = waits && !after(seconds) && DedicatedCoopShopOpen();
+	CHECK(waits, "and so has this one, for a minute of its own");
+	CHECK(!after(60) && !DedicatedCoopShopOpen() && after(61), "then the trade ends for it");
+	CHECK(Count() == saved && ivan.inventory()[SMALLPOCK1POS].usItem == Knife, "with the knife where the save finds it");
+
 	// Who is a dealer is told of people the players have seen.
 	const auto known = [&] {
 		one.look();

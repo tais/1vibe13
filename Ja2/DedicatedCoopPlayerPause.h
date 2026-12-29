@@ -12,7 +12,8 @@
 // either of them can go on.
 bool DedicatedCoopPlayersPaused() noexcept;
 const CoopSession::CoopPlayerPause& DedicatedCoopPlayerPause() noexcept;
-// False when the game is paused already.
+// False when the game is paused already. Without a player it is the server's own pause,
+// for as long as nobody is connected.
 bool BeginDedicatedCoopPlayerPause(const CoopSession::PeerIdentity& player, std::wstring name);
 void EndDedicatedCoopPlayerPause(const char* why) noexcept;
 // Whether something only the running game can finish is waited for now. After a few seconds

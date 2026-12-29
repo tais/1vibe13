@@ -66,6 +66,9 @@ constexpr std::array<FieldPlace, FieldCount> Fields{{
 	{L"Address", 50, 180, 350, 330, 60},
 }};
 constexpr INT16 FieldHeight = 17, ButtonY = 435;
+// The campaigns hosted before, under the field that takes their name.
+constexpr std::size_t MostHosted = 4;
+constexpr INT16 HostedY = 222, HostedHeight = 15, HostedWidth = 330;
 
 enum ButtonOf : std::size_t { CancelButton, HostButton, JoinButton, ButtonCount };
 constexpr std::array<INT16, ButtonCount> ButtonX{102, 265, 425};
@@ -91,6 +94,8 @@ struct Lobby
 
 	UINT32 background = 0;
 	std::array<INT32, ButtonCount> images{}, buttons{};
+	std::vector<CoopHostedCampaign> hosted;
+	std::array<MOUSE_REGION, MostHosted> hostedPlaces{};
 
 	// The server this lobby started, while it is not ready yet.
 	SDL_Process* server = nullptr;
@@ -366,6 +371,36 @@ void Line(INT16 y, UINT32 font, const wchar_t* text)
 		font, FONT_MCOLOR_WHITE, text, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED);
 }
 
+// A click on a campaign hosted before is as good as typing its name.
+void HostedCallback(MOUSE_REGION* region, INT32 reason)
+{
+	Lobby& lobby = TheLobby();
+	const auto which = static_cast<std::size_t>(MSYS_GetRegionUserData(region, 0));
+	if (!(reason & MSYS_CALLBACK_REASON_LBUTTON_UP) || lobby.server || which >= lobby.hosted.size()) return;
+	std::wstring name = CoopTextFromUtf8(lobby.hosted[which].name);
+	SetInputFieldStringWith16BitString(CampaignField, name.data());
+	SetActiveField(CampaignField);
+}
+
+void RenderHosted(const Lobby& lobby)
+{
+	if (lobby.hosted.empty()) return;
+	const auto draw = [](INT16 x, INT16 y, const std::wstring& text, UINT8 color) {
+		(void)DisplayWrappedString(static_cast<UINT16>(iScreenWidthOffset + x), static_cast<UINT16>(iScreenHeightOffset + y),
+			HostedWidth, 2, FONT10ARIAL, color, text.c_str(), FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED); };
+	const std::size_t rows = (std::min)(lobby.hosted.size(), MostHosted);
+	draw(Fields[CampaignField].labelX, HostedY, L"Hosted before", FONT_MCOLOR_WHITE);
+	for (std::size_t i = 0; i < rows; ++i)
+	{
+		const CoopHostedCampaign& one = lobby.hosted[i];
+		std::wstring line = CoopTextFromUtf8(one.name) + L"   Day " + std::to_wstring(one.day) + L", " +
+			(one.hour < 10 ? L"0" : L"") + std::to_wstring(one.hour) + (one.minute < 10 ? L":0" : L":") + std::to_wstring(one.minute);
+		if (i + 1 == rows && lobby.hosted.size() > rows)
+			line += L"   (and " + std::to_wstring(lobby.hosted.size() - rows) + L" more: type the name)";
+		draw(Fields[CampaignField].x, static_cast<INT16>(HostedY + static_cast<INT16>(i) * HostedHeight), line, FONT_MCOLOR_LTYELLOW);
+	}
+}
+
 void Render(const Lobby& lobby)
 {
 	HVOBJECT picture = nullptr;
@@ -386,6 +421,7 @@ void Render(const Lobby& lobby)
 		(void)DisplayWrappedString(static_cast<UINT16>(iScreenWidthOffset + field.labelX),
 			static_cast<UINT16>(iScreenHeightOffset + field.y + 3), 120, 2, FONT12ARIAL, FONT_MCOLOR_WHITE,
 			field.label, FONT_MCOLOR_BLACK, FALSE, LEFT_JUSTIFIED);
+	RenderHosted(lobby);
 	if (!lobby.status.empty())
 		DrawTextToScreen(lobby.status.c_str(), 0, iScreenHeightOffset + 405, SCREEN_WIDTH, FONT12ARIAL,
 			FONT_MCOLOR_LTYELLOW, FONT_MCOLOR_BLACK, FALSE, CENTER_JUSTIFIED);
@@ -443,6 +479,18 @@ void Enter(Lobby& lobby)
 	}
 	SetActiveField(NameField);
 
+	lobby.hosted = lobby.opened ? CoopHostedCampaigns(lobby.folders.server) : std::vector<CoopHostedCampaign>{};
+	for (std::size_t i = 0; i < MostHosted; ++i)
+	{
+		const auto left = static_cast<UINT16>(iScreenWidthOffset + Fields[CampaignField].x);
+		const auto top = static_cast<UINT16>(iScreenHeightOffset + HostedY + static_cast<INT16>(i) * HostedHeight);
+		MSYS_DefineRegion(&lobby.hostedPlaces[i], left, top, static_cast<UINT16>(left + HostedWidth),
+			static_cast<UINT16>(top + HostedHeight - 1), MSYS_PRIORITY_HIGH, i < lobby.hosted.size() ? CURSOR_WWW : CURSOR_NORMAL,
+			MSYS_NO_CALLBACK, HostedCallback);
+		MSYS_AddRegion(&lobby.hostedPlaces[i]);
+		MSYS_SetRegionUserData(&lobby.hostedPlaces[i], 0, static_cast<INT32>(i));
+	}
+
 	Render(lobby);
 	BlitBufferToBuffer(guiRENDERBUFFER, guiSAVEBUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
 	if (const std::wstring words = TakeCoopLastWords(); !words.empty()) Say(words);
@@ -453,6 +501,7 @@ void Leave(Lobby& lobby)
 	if (!lobby.entered) return;
 	lobby.entered = false;
 	DeleteVideoObjectFromIndex(lobby.background);
+	for (MOUSE_REGION& place : lobby.hostedPlaces) MSYS_RemoveRegion(&place);
 	for (const INT32 button : lobby.buttons) RemoveButton(button);
 	for (const INT32 image : lobby.images) UnloadButtonImage(image);
 	KillAllTextInputModes();

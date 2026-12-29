@@ -1462,6 +1462,16 @@ void PlayNewMessageSound( void )
 }
 
 
+void VisitMapScreenMessages( void ( *pVisit )( UINT16 usColor, BOOLEAN fBeginningOfMessage, const CHAR16* pText ) )
+{
+	for( UINT8 ubIndex = gubStartOfMapScreenMessageList; ubIndex != gubEndOfMapScreenMessageList; ++ubIndex )
+	{
+		const ScrollStringSt* const pLine = gMapScreenMessageList[ ubIndex ];
+		if( pLine && pLine->pString16 )
+			pVisit( pLine->usColor, pLine->fBeginningOfNewString, pLine->pString16 );
+	}
+}
+
 BOOLEAN SaveMapScreenMessagesToSaveGameFile( HWFILE hFile )
 {
 	UINT32	uiNumBytesWritten;

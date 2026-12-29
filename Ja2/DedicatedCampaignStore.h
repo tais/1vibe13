@@ -171,6 +171,9 @@ struct DedicatedCampaignStoreState
 	std::uint64_t checkpointSize = 0;
 	DedicatedCampaignCheckpointSha256 checkpointSha256{};
 	std::uint64_t worldMinutes = 0;
+	// Its game files were others than those it goes on with, as a saved game of the
+	// normal game goes on after somebody changed them.
+	bool contentChanged = false;
 };
 
 class DedicatedCampaignStore

@@ -248,11 +248,18 @@ def talk_by_button(probes, guard, owner, person, timeout, evidence):
         wait_cursor(probe, guard, deadline, TALK_NOBODY)
         previous = last_command(conversations([probe], guard, deadline)[0])
         talk_click(probe, guard, seen, timeout)
-        if command_outcome(probe, guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
+        outcome = command_outcome(probe, guard, previous, lambda r: r["conversation"] != 0, timeout, may_be_unseen=True)
+        if outcome == "done":
             break
+        if outcome == "unseen":
+            # Stock too wants the merc to see them: beside them, then once more.
+            here = _states(probes, deadline, guard)[owner]
+            walk_onto(probes, guard, owner, _actor(here, merc),
+                      near_door_tiles(here, _actor(here, merc)["grid"], seen["grid"], 1, 2), timeout,
+                      "the merc never came to a tile beside the villager")
         time.sleep(0.3)
     else:
-        raise SmokeFailure("the talk with the villager stayed stale through every retry")
+        raise SmokeFailure("the talk with the villager was stale or out of sight through every retry")
     opened = wait_conversations(probes, guard, lambda r: r[0]["conversation"] != 0 and not r[0]["speaking"], timeout,
                                 "the talk with the villager")
     if (tuple(opened[0]["merc"]), tuple(opened[0]["npc"])) != (merc, person):

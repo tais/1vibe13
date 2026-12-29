@@ -965,6 +965,16 @@ bool TakeShopTableNoRoom( )
 	return gfTableOpen && noRoom;
 }
 
+bool ShopTableHoldsThings( )
+{
+	const auto alone = []( const INVENTORY_IN_SLOT& slot ) { return slot.fActive && slot.ItemObject.exists( ) && slot.bSlotIdInOtherLocation < 0; };
+	if ( !gfTableOpen ) return false;
+	if ( HandFull( ) ) return true;
+	for ( int cnt = 0; cnt < SLOTS_IN_AN_OFFER; ++cnt )
+		if ( alone( PlayersOfferArea[ cnt ] ) || ( Repairs( ) && alone( ArmsDealerOfferArea[ cnt ] ) ) ) return true;
+	return false;
+}
+
 void CloseShopTable( TacticalActor* customer, INT32 sFallbackGridNo, INT8 bFallbackLevel )
 {
 	if ( !gfTableOpen ) return;

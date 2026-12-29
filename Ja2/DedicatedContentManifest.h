@@ -85,9 +85,6 @@ struct DedicatedContentManifestOccurrence
 	bool writable = false;
 	std::string logicalPath;
 	DedicatedContentManifestReader* reader = nullptr;
-	// A file the operating system put there by itself. No part of the digest;
-	// see the digest older builds made.
-	bool operatingSystemFile = false;
 };
 
 // What the digest covers, per top-level folder. It is only for two people to
@@ -109,15 +106,10 @@ struct DedicatedContentManifestFolder
 // writable/read-only collision is rejected because bfVFS would resolve bytes
 // different from the recorded digest. The folders, sorted by name, are filled
 // in when asked for; like the digest they stay as they were on failure.
-//
-// Builds up to alpha5 counted the operating system's files too, and a campaign
-// keeps the digest it was started with. When there are such files and they can
-// be read, `olderDigest` gets the digest those builds made; otherwise zeros.
 DedicatedContentManifestError ComputeDedicatedContentManifest(
 	const std::vector<DedicatedContentManifestOccurrence>& occurrences,
 	DedicatedContentManifestSha256& digest,
-	std::vector<DedicatedContentManifestFolder>* folders = nullptr,
-	DedicatedContentManifestSha256* olderDigest = nullptr) noexcept;
+	std::vector<DedicatedContentManifestFolder>* folders = nullptr) noexcept;
 
 // Enumerates every bfVFS profile after package mounting. Read-only bytes form
 // the digest; writable paths are traversed only to reject content shadowing.
@@ -132,8 +124,7 @@ DedicatedContentManifestError ComputeDedicatedContentManifest(
 DedicatedContentManifestError ComputeDedicatedContentManifestFromVfs(
 	vfs::CVirtualFileSystem& fileSystem,
 	DedicatedContentManifestSha256& digest,
-	std::vector<DedicatedContentManifestFolder>* folders = nullptr,
-	DedicatedContentManifestSha256* olderDigest = nullptr) noexcept;
+	std::vector<DedicatedContentManifestFolder>* folders = nullptr) noexcept;
 
 // The first eight hexadecimal digits, short enough to read out over the phone.
 std::array<char, 9> DedicatedContentManifestShortDigest(

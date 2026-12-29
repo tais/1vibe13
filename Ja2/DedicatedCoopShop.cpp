@@ -49,6 +49,9 @@ constexpr auto WriteAgain = std::chrono::milliseconds(1000);
 constexpr auto TalkCounts = std::chrono::seconds(60);
 // A goodbye takes its turn behind whatever else is being said. The player does not wait longer.
 constexpr auto GoodbyeTakes = std::chrono::seconds(12);
+// So long a save waits for what lies on the table, and so long after its last try it counts
+// as another one.
+constexpr auto SaveWaits = std::chrono::seconds(60), SaveForgotten = std::chrono::seconds(10);
 
 struct Shop
 {
@@ -61,6 +64,7 @@ struct Shop
 	INT32 grid = NOWHERE;
 	INT8 level = 0;
 	Clock::time_point looked{}, goodbye{};
+	Clock::time_point saveWaits{}, saveAsked{}; // since when a save waits for this table, and its last try
 	std::uint32_t deals = 0, noRoom = 0;
 	std::uint32_t question = 0;
 	std::uint8_t asks = 0;
@@ -438,6 +442,19 @@ void ServeDedicatedCoopShop(const std::vector<CoopBookView>& players, bool secto
 	if (!customer || !ServeShopTable(*customer)) { EndDedicatedCoopShop("goodbye"); return; }
 	if (TakeShopTableNoRoom()) ++shop.noRoom;
 	if (!ShopTableWaitsForAnswer()) shop.question = 0;
+}
+
+bool DedicatedCoopShopLetsSave(Clock::time_point now) noexcept
+{
+	if (!shop.number || !ShopTableHoldsThings()) return true;
+	// A save tries at least once a second as long as it waits: before that it was another one.
+	if (shop.saveWaits == Clock::time_point{} || now - shop.saveAsked > SaveForgotten) shop.saveWaits = now;
+	shop.saveAsked = now;
+	if (now - shop.saveWaits < SaveWaits) return false;
+	EndDedicatedCoopShop("the campaign is saved");
+	ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE,
+		L"The game has to be saved, and the trade ends for it. Everything on the table is back with your mercs.");
+	return false;
 }
 
 void WriteDedicatedCoopShop(const CoopBookView& view, CoopBookPublisher& book)
