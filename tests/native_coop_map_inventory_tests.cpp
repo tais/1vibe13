@@ -711,6 +711,61 @@ void TestHandsAndGun(Player& one, TacticalActor& fox)
 	one.view.strategic = true;
 }
 
+// Stock's gear templates: the player's own computer has the file, the server the things.
+void TestGear(Player& one, Player& two, TacticalActor& fox)
+{
+	const TacticalEntityId id = GetJa2TacticalEntityId(fox);
+	Strip(fox);
+	MakeObject(fox.inventory()[HANDPOS], COMBAT_KNIFE, 1, 60);
+	WORLDITEM loaders = Lying(CLIP38_6, 3, 6);
+	Fill({Lying(SW38, 1, 90), loaders, Lying(FIRSTAIDKIT, 3, 90), Lying(SILENCER, 1, 80)});
+	Open(one, Drassen);
+	Open(two, Drassen);
+	Weapon[SW38].sReloadSound = 5;
+	const auto rounds = [&]() {
+		unsigned count = 0;
+		one.look();
+		for (const CoopPoolItem& place : one.items)
+			if (place.item.item == CLIP38_6) count += static_cast<unsigned>(place.item.count()) * 6;
+		for (std::size_t slot = 0; slot < fox.inventory().size(); ++slot)
+			if (fox.inventory()[slot].usItem == SW38) count += fox.inventory()[slot][0]->data.gun.ubGunShotsLeft;
+		return count;
+	};
+	const auto things = []() {
+		Totals totals = Everything();
+		totals.erase(CLIP38_6);
+		return totals;
+	};
+	const Totals all = things();
+	CHECK(rounds() == 18, "three loaders");
+	CoopGearOrder order;
+	order.sector = Drassen;
+	order.merc = id;
+	// A line nobody can follow does no harm: no such slot, no such item, and one that is not there.
+	order.pieces = {{HANDPOS, SW38, CLIP38_6, {}}, {BIGPOCK1POS, FIRSTAIDKIT, 0, {}}, {200, SW38, 0, {}}, {SMALLPOCK2POS, 60000, 60000, {60000}},
+		{SMALLPOCK3POS, DEFAULT_BPACK, 0, {}}};
+	const auto equip = [&](Player& player) {
+		return EquipDedicatedCoopMapMerc(player.view, Wire(CoopMapInventoryOrder::Gear, WriteCoopGearOrder(order)));
+	};
+	CHECK(equip(two).outcome == Outcome::Refused && fox.inventory()[HANDPOS].usItem == COMBAT_KNIFE && things() == all, "nobody dresses another player's merc");
+	const std::uint32_t silencer = one.handle(SILENCER);
+	const CoopBookAnswer answer = equip(one);
+	CHECK(answer.outcome == Outcome::Applied && answer.detail == 5, "the merc is equipped, with the sound of it");
+	CHECK(fox.inventory()[HANDPOS].usItem == SW38 && fox.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == 6 &&
+		fox.inventory()[HANDPOS][0]->data.gun.usGunAmmoItem == CLIP38_6, "the revolver, loaded");
+	CHECK(fox.inventory()[BIGPOCK1POS].usItem == FIRSTAIDKIT && fox.inventory()[BIGPOCK1POS].ubNumberOfObjects == 3, "and a pocket full of bandages");
+	CHECK(one.number(COMBAT_KNIFE) == 1 && one.number(SW38) == 0 && one.number(FIRSTAIDKIT) == 0 && rounds() == 18, "what was in the hand lies there now");
+	CHECK(things() == all && !gItemPointer.exists(), "and nothing is lost");
+	CHECK(silencer && one.handle(SILENCER) == silencer, "what stays there keeps its number");
+	const Totals dressed = Everything();
+	order.pieces = {{HANDPOS, DEFAULT_BPACK, 0, {}}};
+	CHECK(equip(one).outcome == Outcome::Applied && fox.inventory()[HANDPOS].usItem == SW38 && Everything() == dressed, "what the sector does not have changes nothing");
+	order.sector = {10, 1, 0};
+	CHECK(equip(one).outcome == Outcome::Stale && Everything() == dressed, "and only out of the sector the player looks into");
+	Weapon[SW38].sReloadSound = 0;
+	Strip(fox);
+}
+
 // Stock's item box, open on something in the sector.
 void TestBox(Player& one, Player& two, TacticalActor& fox)
 {
@@ -872,7 +927,7 @@ int main()
 		TacticalActor& car = Merc(3, L"Car", 9);
 		car.status().set(SOLDIER_VEHICLE);
 		TestTrunk(*one, *two, fox, wolf, car);
-		Strip(fox);
+		TestGear(*one, *two, fox);
 		Fill({});
 
 		// The same things and the same deeds in a loaded one.
@@ -897,6 +952,7 @@ int main()
 		for (TacticalActor* const here : {&fox, &wolf, &car}) here->roster().inSector() = TRUE;
 		car.position().gridNo() = middle;
 		TestTrunk(*one, *two, fox, wolf, car);
+		TestGear(*one, *two, fox);
 		one->view.securedSector = 0;
 		CHECK(Move(*one, GetJa2TacticalEntityId(fox), CoopItemPlace::InSector(one->handle(FIRSTAIDKIT)), FIRSTAIDKIT,
 			CoopItemPlace::OnMerc(GetJa2TacticalEntityId(fox))).outcome == Outcome::NotNow, "nobody empties a sector that is not won");

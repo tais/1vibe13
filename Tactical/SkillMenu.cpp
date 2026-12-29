@@ -4,6 +4,7 @@
  */
 
 #include "SkillMenu.h"
+#include "GearTemplates.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalActorDragging.h"
@@ -22,7 +23,6 @@
 #include "Dialogue Control.h"
 #include "Handle Items.h"
 
-extern void GetEquipmentTemplates( );
 
 std::vector<std::string> gTemplateVector;
 

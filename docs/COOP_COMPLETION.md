@@ -15424,8 +15424,13 @@ player who starts it with a sector's inventory open: a line says so.
 inventories (`VEHICLE_INVENTORY`). It belongs to nobody: whoever has a merc beside it puts in and takes out, and Shift+E
 empties it.
 
-Not there: stock's equipment templates, files of the computer that owns the items; their buttons are drawn grey. Not tried on
-the installed game yet.
+**Gear templates** are files of the player's own computer (`GearTemplate`), as in stock: one button asks for a name and writes
+what the merc has, the other lists the files. A click on one sends what it says, line by line, and the server equips the merc
+with stock's own function (`EquipFromTemplate`) from what lies there. Three faults of that function are gone, in single player
+too: a thing that did not fit its stack was lost, a gun with more rounds than its magazine now holds swallowed all the
+ammunition of the sector, and a long name of a file ran over its buffer.
+
+Not tried on the installed game yet.
 
 Tests: `coop_map_inventory` (the pages, the orders, hostile bytes), `native_coop_map_inventory` (two players in a sector that is not
 loaded and in a loaded one: what is told, the race, all orders, the trunk, and the sum of everything before and after) and

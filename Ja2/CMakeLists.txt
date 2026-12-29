@@ -73,6 +73,7 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapCharacter.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapGroup.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapInventory.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientGearTemplates.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapTips.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapLevels.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientMapColours.cpp"

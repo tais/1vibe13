@@ -5132,6 +5132,11 @@ void AttachMapInventory() noexcept
 	words.timeStands = gzLateLocalizedString[55];
 	words.yes = pMessageStrings[MSG_YES];
 	words.no = pMessageStrings[MSG_NO];
+	words.gearName = szGearTemplateText[0];
+	words.gearBattle = szGearTemplateText[1];
+	words.gearElsewhere = szGearTemplateText[2];
+	words.gearMore = pSkillMenuStrings[SKILLMENU_MORE];
+	words.gearCancel = pSkillMenuStrings[SKILLMENU_CANCEL];
 	AttachCoopClientMapInventory(words);
 }
 

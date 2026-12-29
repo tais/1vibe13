@@ -10,6 +10,7 @@
 #include "Font Control.h"
 #include "Game Clock.h"
 #include "GameSettings.h"
+#include "GearTemplates.h"
 #include "Handle Items.h"
 #include "Interface Panels.h"
 #include "ItemBoxActions.h"
@@ -48,6 +49,7 @@
 #include <deque>
 #include <list>
 #include <map>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -402,6 +404,27 @@ public:
 		item.usFlags = WORLD_ITEM_REACHABLE;
 		if (grid_ == -1) item.usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
 		return at;
+	}
+	std::vector<UINT16> kinds()
+	{
+		std::vector<UINT16> kinds;
+		for (const WORLDITEM& item : list()) kinds.push_back(item.object.usItem);
+		return kinds;
+	}
+	// One of stock's own functions worked on the list: where something else lies now, that is
+	// new there, and lies where the merc is.
+	void renew(const std::vector<UINT16>& before)
+	{
+		std::vector<WORLDITEM>& items = list();
+		handles.resize(items.size(), 0);
+		for (std::size_t i = 0; i < items.size(); ++i)
+		{
+			if (i < before.size() && before[i] == items[i].object.usItem) continue;
+			handles[i] = 0;
+			if (!items[i].object.exists() || grid_ != -1) continue;
+			items[i].sGridNo = grid_;
+			items[i].usFlags |= WORLD_ITEM_GRIDNO_NOT_SET_USE_ENTRY_POINT;
+		}
 	}
 	// The sector is now as the list says. The handle of each place of it.
 	void keep(bool sameItems = true)
@@ -1570,6 +1593,48 @@ CoopBookAnswer SplitDedicatedCoopMapMoney(const CoopBookView& view, const CoopBo
 		if (pile != Bench::Nowhere && bench.handles[pile]) detail = CoopHeldAtHandle(bench.handles[pile]);
 		pockets.keep();
 		return Done(detail);
+	});
+}
+
+CoopBookAnswer EquipDedicatedCoopMapMerc(const CoopBookView& view, const CoopBookOrder& order)
+{
+	return Guarded("equip", [&]() -> CoopBookAnswer {
+		CoopGearOrder wanted;
+		if (!ReadCoopGearOrder(order.bytes, wanted)) return Say(CoopBookOutcome::Invalid);
+		if (!MayWork(view)) return Say(CoopBookOutcome::NotNow);
+		if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);
+		CoopBookAnswer answer;
+		TacticalActor* merc = nullptr;
+		if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;
+		// Stock's templates are for people: a car and the robot have other places.
+		if (!Accessible(*merc) || (merc->status().flags() & SOLDIER_VEHICLE) || AM_A_ROBOT(merc))
+			return No(pMapInventoryErrorString[Words::PoolNotThatMerc]);
+		// The file may be anybody's, and made for another inventory or other items.
+		const auto real = [](std::uint16_t item) { return item < gMAXITEMS_READ && item < MAXITEMS; };
+		std::vector<GEAR_NODE> gear;
+		for (const CoopGearPiece& piece : wanted.pieces)
+		{
+			if (piece.slot >= NUM_INV_SLOTS || (!UsingNewInventorySystem() && !oldInv[piece.slot]) || !real(piece.item)) continue;
+			const bool loads = real(piece.ammunition) && (Item[piece.ammunition].usItemClass & IC_AMMO) != 0;
+			GEAR_NODE node(static_cast<INT8>(piece.slot), piece.item, loads ? piece.ammunition : static_cast<UINT16>(NOTHING));
+			for (const std::uint16_t attachment : piece.attachments)
+				if (attachment != NOTHING && real(attachment)) node.attachments.push_back(attachment);
+			gear.push_back(std::move(node));
+		}
+		const DedicatedCoopBoxCapture box;
+		Pockets pockets;
+		Bench bench(wanted.sector, merc);
+		pockets.remember(*merc);
+		const std::vector<UINT16> before = bench.kinds();
+		std::vector<std::wstring> notes;
+		const UINT32 sound = EquipFromTemplate(merc, std::move(gear), &notes);
+		bench.renew(before);
+		if (bench.overflowed()) return No();
+		bench.keep();
+		pockets.keep();
+		std::wstring said;
+		for (const std::wstring& note : notes) said += (said.empty() ? L"" : L" ") + note;
+		return MakeCoopBookAnswer(CoopBookOutcome::Applied, said.empty() ? nullptr : said.c_str(), sound);
 	});
 }
 

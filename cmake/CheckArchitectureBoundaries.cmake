@@ -11510,7 +11510,12 @@ require_ordered_fragments(coop_map_inventory_server_code
   "Bench bench(place, beside);"
   "if (bench.overflowed()) return NoRoom(item, *beside);"
   "bench.keep();"
-  "pockets.keep();")
+  "pockets.keep();"
+  "CoopBookAnswer EquipDedicatedCoopMapMerc("
+  "if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);"
+  "if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;"
+  "const UINT32 sound = EquipFromTemplate(merc, std::move(gear), &notes);"
+  "bench.renew(before);")
 if(coop_map_inventory_server_code MATCHES "DoMessageBox|DoMapMessageBox|DoScreenIndependantMessageBox")
   message(FATAL_ERROR "The server's sector inventory must not open one of stock's boxes")
 endif()
@@ -11524,7 +11529,7 @@ foreach(coop_map_inventory_required "CreateMapInventoryPoolSlots();" "CreateMapI
   endif()
 endforeach()
 foreach(coop_map_inventory_forbidden "Text.h" "sendIntent" "LaptopSaveInfo" "PlaceObject(" "AttachObject(" "AddItemToPool("
-    "MoveThisObjectTo(" "AddObjectsToStack(" "SwapObjs(" "DeductPoints(")
+    "MoveThisObjectTo(" "AddObjectsToStack(" "SwapObjs(" "DeductPoints(" "EquipFromTemplate(" "ReadEquipmentTable(")
   string(FIND "${coop_map_inventory_client_source}" "${coop_map_inventory_forbidden}" coop_map_inventory_position)
   if(NOT coop_map_inventory_position EQUAL -1)
     message(FATAL_ERROR "The co-op map's inventories only show and ask; they must not use '${coop_map_inventory_forbidden}'")

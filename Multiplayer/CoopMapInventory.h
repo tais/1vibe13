@@ -39,6 +39,7 @@ inline constexpr std::uint16_t All = CoopBookOrderKind(CoopBookChapter::MapInven
 inline constexpr std::uint16_t Apply = CoopBookOrderKind(CoopBookChapter::MapInventory, 10);
 inline constexpr std::uint16_t Box = CoopBookOrderKind(CoopBookChapter::MapInventory, 11);
 inline constexpr std::uint16_t Money = CoopBookOrderKind(CoopBookChapter::MapInventory, 12);
+inline constexpr std::uint16_t Gear = CoopBookOrderKind(CoopBookChapter::MapInventory, 13);
 }
 
 inline constexpr std::uint8_t CoopPoolHeadPage = 0;
@@ -418,6 +419,25 @@ struct CoopAllItemsOrder
 	CoopAllItems what = CoopAllItems::DropPockets;
 };
 
+// Stock's gear templates are files on the player's own computer: one tells what goes into
+// which slot of a merc, and the sector has it or not. An item 0 means whatever is there, and
+// without any piece the merc's things are only filled up and changed for better ones.
+struct CoopGearPiece
+{
+	std::uint8_t slot = 0;
+	std::uint16_t item = 0;
+	std::uint16_t ammunition = 0; // what a gun has loaded
+	std::vector<std::uint16_t> attachments;
+};
+struct CoopGearOrder
+{
+	CoopPoolSector sector;
+	TacticalEntityId merc;
+	std::vector<CoopGearPiece> pieces;
+};
+inline constexpr std::size_t MaximumCoopGearPieces = 128;
+inline constexpr std::size_t MaximumCoopGearAttachments = 32;
+
 inline CoopBookWriter WriteCoopPoolOpenOrder(const CoopPoolOpenOrder& order)
 {
 	CoopBookWriter to;
@@ -675,6 +695,48 @@ inline bool ReadCoopAllItemsOrder(const std::vector<std::uint8_t>& bytes, CoopAl
 		what > static_cast<std::uint8_t>(CoopAllItems::Last)) return false;
 	order.what = static_cast<CoopAllItems>(what);
 	output = order;
+	return true;
+}
+
+inline CoopBookWriter WriteCoopGearOrder(const CoopGearOrder& order)
+{
+	CoopBookWriter to;
+	WriteCoopPoolSector(to, order.sector);
+	WriteCoopInventoryMerc(to, order.merc);
+	to.u8(static_cast<std::uint8_t>((std::min)(order.pieces.size(), MaximumCoopGearPieces)));
+	for (std::size_t at = 0; at < order.pieces.size() && at < MaximumCoopGearPieces; ++at)
+	{
+		const CoopGearPiece& piece = order.pieces[at];
+		const std::size_t attachments = (std::min)(piece.attachments.size(), MaximumCoopGearAttachments);
+		to.u8(piece.slot);
+		to.u16(piece.item);
+		to.u16(piece.ammunition);
+		to.u8(static_cast<std::uint8_t>(attachments));
+		for (std::size_t each = 0; each < attachments; ++each) to.u16(piece.attachments[each]);
+	}
+	return to;
+}
+inline bool ReadCoopGearOrder(const std::vector<std::uint8_t>& bytes, CoopGearOrder& output)
+{
+	CoopBookReader from(bytes);
+	CoopGearOrder order;
+	order.sector = ReadCoopPoolSector(from);
+	order.merc = ReadCoopInventoryMerc(from);
+	const std::size_t pieces = from.u8();
+	if (pieces > MaximumCoopGearPieces) return false;
+	order.pieces.resize(pieces);
+	for (CoopGearPiece& piece : order.pieces)
+	{
+		piece.slot = from.u8();
+		piece.item = from.u16();
+		piece.ammunition = from.u16();
+		const std::size_t attachments = from.u8();
+		if (attachments > MaximumCoopGearAttachments) return false;
+		piece.attachments.resize(attachments);
+		for (std::uint16_t& attachment : piece.attachments) attachment = from.u16();
+	}
+	if (!from.done() || !ValidCoopPoolSector(order.sector) || !order.merc.valid()) return false;
+	output = std::move(order);
 	return true;
 }
 

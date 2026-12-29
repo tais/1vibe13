@@ -40,6 +40,11 @@ struct CoopClientMapInventoryWords
 	const wchar_t* timeStands = nullptr;      // no time while a sector's inventory is open
 	const wchar_t* yes = nullptr;
 	const wchar_t* no = nullptr;
+	const wchar_t* gearName = nullptr;        // stock's gear templates
+	const wchar_t* gearBattle = nullptr;
+	const wchar_t* gearElsewhere = nullptr;
+	const wchar_t* gearMore = nullptr;
+	const wchar_t* gearCancel = nullptr;
 };
 void AttachCoopClientMapInventory(const CoopClientMapInventoryWords& words) noexcept;
 
@@ -109,7 +114,7 @@ void SetCoopClientMapInventoryBook(const CoopClientMapInventoryBook& book) noexc
 struct CoopClientMapInventoryControls
 {
 	struct Place { std::int32_t left = 0, top = 0, right = 0, bottom = 0; };
-	bool sector = false, known = false, merc = false, zoomed = false, asks = false;
+	bool sector = false, known = false, merc = false, zoomed = false, asks = false, gearAsks = false, gearListed = false;
 	CoopSession::CoopPoolSector where{};
 	std::uint16_t held = 0;
 	std::uint8_t heldCount = 0;
@@ -120,5 +125,7 @@ CoopClientMapInventoryControls CaptureCoopClientMapInventoryControls() noexcept;
 // The place of a pile in the shown page, of one of the merc's slots, and of the trash can.
 bool CoopClientPoolPlaceOf(std::uint32_t handle, CoopClientMapInventoryControls::Place& place) noexcept;
 bool CoopClientMercSlotPlaceOf(std::uint8_t slot, CoopClientMapInventoryControls::Place& place) noexcept;
+// A line of the list of gear templates.
+bool CoopClientGearLineOf(std::size_t line, CoopClientMapInventoryControls::Place& place) noexcept;
 
 #endif

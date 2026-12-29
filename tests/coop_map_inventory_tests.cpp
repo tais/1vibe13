@@ -266,6 +266,22 @@ void Orders()
 	money.from = CoopItemPlace::InSector(8);
 	CHECK(!ReadCoopMoneyOrder(WriteCoopMoneyOrder(money).bytes(), moneyRead), "a pile lies in a sector here, too");
 
+	CoopGearOrder gear, gearRead;
+	gear.sector = {9, 1, 0};
+	gear.merc = fox;
+	CHECK(ReadCoopGearOrder(WriteCoopGearOrder(gear).bytes(), gearRead) && gearRead.pieces.empty() && gearRead.merc == fox, "a gear template without a line");
+	gear.pieces = {{0, 7, 90, {33, 34}}, {17, 0, 0, {}}};
+	CHECK(ReadCoopGearOrder(WriteCoopGearOrder(gear).bytes(), gearRead) && gearRead.pieces.size() == 2 && gearRead.pieces[0].ammunition == 90 &&
+		gearRead.pieces[0].attachments == std::vector<std::uint16_t>{33, 34} && gearRead.pieces[1].slot == 17 && !gearRead.pieces[1].item &&
+		OnlyWhole<CoopGearOrder>(WriteCoopGearOrder(gear).bytes(), ReadCoopGearOrder), "and one with a gun and a pocket");
+	gear.pieces.assign(200, {1, 2, 0, {}});
+	CHECK(ReadCoopGearOrder(WriteCoopGearOrder(gear).bytes(), gearRead) && gearRead.pieces.size() == MaximumCoopGearPieces, "never more than so many");
+	gear.pieces.assign(1, {0, 7, 0, std::vector<std::uint16_t>(50, 3)});
+	CHECK(ReadCoopGearOrder(WriteCoopGearOrder(gear).bytes(), gearRead) && gearRead.pieces[0].attachments.size() == MaximumCoopGearAttachments,
+		"nor more on one of them");
+	gear.sector = {};
+	CHECK(!ReadCoopGearOrder(WriteCoopGearOrder(gear).bytes(), gearRead), "and always out of a sector");
+
 	CoopAllItemsOrder many, manyRead;
 	many.sector = {9, 1, 0};
 	many.merc = fox;

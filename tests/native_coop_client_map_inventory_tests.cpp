@@ -48,6 +48,7 @@ constexpr UINT32 GroundColour = FROMRGB(10, 10, 60);
 
 int Width = 0;
 bool Wide = false;
+std::filesystem::path Templates;
 
 // The server's side: its pages, and what it was asked.
 std::map<std::pair<CoopBookChapter, std::uint8_t>, CoopBookPage> Told;
@@ -639,6 +640,36 @@ void OneSector()
 	Quiet("nothing of this was an order");
 }
 
+// The two buttons for stock's gear templates, which are files of this computer.
+void Gear()
+{
+	if (Width == 640) return;
+	std::puts("gear templates");
+	const auto button = [](std::size_t which) { return OfButton(static_cast<INT32>(guiMapInvenFilterButton[which])); };
+	CHECK(Click(button(10)) && State().gearAsks && CoopClientMapInventoryAsks(), "the first asks for a name");
+	for (const char letter : {'d', '/', 'u', 'y'}) CHECK(Key(static_cast<UINT32>(letter)) && State().gearAsks && Posted.empty(), "which takes all keys");
+	CHECK(Key(ENTER) && !State().gearAsks && std::filesystem::exists(Templates / "duy.txt"), "and writes the file, by a name a file may have");
+	CHECK(Click(button(10)) && Key('x') && Key(ESC) && !State().gearAsks && !std::filesystem::exists(Templates / "x.txt"), "Esc writes none");
+	CHECK(Click(button(11)) && State().gearListed, "the second lists them");
+	Place line;
+	CoopGearOrder gear;
+	CHECK(CoopClientGearLineOf(1, line) && CoopClientMapInventoryCovers(Middle(line).left, Middle(line).top) && Click(Middle(line)) &&
+		Asked(Kinds::Gear, &ReadCoopGearOrder, gear), "a click on one is the order");
+	CHECK(gear.sector == Drassen && gear.merc == Id(Healthy) && std::any_of(gear.pieces.begin(), gear.pieces.end(),
+		[](const CoopGearPiece& piece) { return piece.slot == InHand && piece.item == SW38; }), "with what the merc had");
+	Answer(Kinds::Gear);
+	CHECK(Frame() && State().gearListed && CoopClientGearLineOf(0, line) && Click(Middle(line)) && Asked(Kinds::Gear, &ReadCoopGearOrder, gear) &&
+		gear.pieces.empty(), "it stays for another, and stock's own is empty: only better things of the same kind");
+	Answer(Kinds::Gear);
+	CHECK(CoopClientGearLineOf(2, line) && !CoopClientGearLineOf(3, line) && CoopClientGearLineOf(2, line) && Click(Middle(line)) &&
+		!State().gearListed, "Cancel closes it");
+	Selected = OnTheRoad;
+	CHECK(Frame() && Click(button(11)) && !State().gearListed && BoxSays() == L"Nobody here", "it is only for somebody who is there");
+	Selected = Healthy;
+	CHECK(Frame() && Click(button(11)) && State().gearListed && Key(ESC) && !State().gearListed && State().sector, "Esc closes the list first");
+	Quiet("and no more");
+}
+
 void Boxed()
 {
 	std::puts("the item's box over them");
@@ -735,6 +766,8 @@ int RunInventories(int argc, char** argv)
 	Folder folder;
 	DrawFiles(folder.root);
 	DrawInventoryFiles(folder.root);
+	Templates = folder.root / "GearTemplate";
+	std::filesystem::create_directories(Templates);
 	if (!InitializeMemoryManager() || !InitializeFileManager(NULL) || !Mount(folder.root))
 	{
 		std::puts("FAIL: no files");
@@ -835,6 +868,11 @@ int RunInventories(int argc, char** argv)
 	words.timeStands = L"Time stands";
 	words.yes = L"YES";
 	words.no = L"NO";
+	words.gearName = L"Its name?";
+	words.gearBattle = L"Not in battle";
+	words.gearElsewhere = L"Nobody here";
+	words.gearMore = L"More";
+	words.gearCancel = L"Cancel";
 	AttachCoopClientMapInventory(words);
 	BoxTexts.ok = L"OK";
 	SetCoopClientMapInventoryBook({&PageNow, [](CoopBookChapter chapter) { return Changes[chapter]; }, []() { return false; },
@@ -848,6 +886,7 @@ int RunInventories(int argc, char** argv)
 	OneMerc();
 	OneTrunk();
 	OneSector();
+	Gear();
 	Boxed();
 	Closing();
 

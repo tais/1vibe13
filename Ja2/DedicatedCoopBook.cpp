@@ -167,6 +167,7 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapInventoryOrder::Apply, &ApplyDedicatedCoopMapItem},
 		{CoopSession::CoopMapInventoryOrder::Box, &ChangeDedicatedCoopMapItem},
 		{CoopSession::CoopMapInventoryOrder::Money, &SplitDedicatedCoopMapMoney},
+		{CoopSession::CoopMapInventoryOrder::Gear, &EquipDedicatedCoopMapMerc},
 		{CoopSession::CoopMapGroupOrderKind, &RunDedicatedCoopMapGroup},
 	};
 	return rows;

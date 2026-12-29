@@ -2,6 +2,7 @@
 
 #include "CoopClientAskBox.h"
 #include "CoopClientBook.h"
+#include "CoopClientGearTemplates.h"
 #include "CoopClientItemBox.h"
 #include "CoopClientMapBoxes.h"
 #include "CoopClientMapCharacter.h"
@@ -19,6 +20,7 @@
 #include "FileMan.h"
 #include "Font.h"
 #include "GameSettings.h"
+#include "GearTemplates.h"
 #include "Handle Items.h"
 #include "Interface Items.h"
 #include "Interface Panels.h"
@@ -230,6 +232,7 @@ struct Host
 	CoopClientAskBox box;
 	bool boxDrawn = false;
 	std::int32_t boxPressed = -1;
+	CoopClientGearTemplates gear;
 };
 
 // The shared book, or a test's.
@@ -360,7 +363,7 @@ INT32 PoolButton(int which) noexcept
 	if (which < 19) return guiMapInvenFilterButtonDefined[which - 7] ? static_cast<INT32>(guiMapInvenFilterButton[which - 7]) : -1;
 	return static_cast<INT32>(guiMapInvenDoneButton);
 }
-constexpr int ZoomButton = 2, FirstSortButton = 3, FirstFilterButton = 7, DoneButton = 19;
+constexpr int ZoomButton = 2, FirstSortButton = 3, FirstFilterButton = 7, SaveGearButton = 17, LoadGearButton = 18, DoneButton = 19;
 
 GUI_BUTTON* ButtonOf(INT32 number) noexcept
 {
@@ -585,6 +588,7 @@ void ClosePool(Host& host)
 {
 	host.sector = {};
 	host.later = nullptr;
+	host.gear.close();
 	if (!host.pool) return;
 	if (host.hand.any() && host.hand.place.kind == CoopItemPlaceKind::Sector) DropHand(host);
 	if (CoopClientItemBoxOpen() && host.boxed.kind == CoopItemPlaceKind::Sector) CloseCoopClientItemBox();
@@ -1212,6 +1216,48 @@ void Page(Host& host, int by)
 	host.stale = true;
 }
 
+// Stock's checks before it lists the gear templates, and before it uses one.
+bool MayEquip(const Host& host)
+{
+	const TacticalActor* const merc = Soldier(host);
+	const wchar_t* words = nullptr;
+	if (!merc || SectorOf(merc) != host.sector) words = host.words.gearElsewhere;
+	else if (host.head.battle) words = host.words.gearBattle;
+	else if (!CoopClientMapMine(host.view.merc)) words = host.words.notThatMerc;
+	if (words) TellCoopClientMapBox(words);
+	return !words;
+}
+
+// A file of this computer; what the merc has is copied from the server's record.
+void SaveGear(const Host& host, std::wstring name)
+{
+	TacticalActor* const merc = Soldier(host);
+	if (!merc) return;
+	try { WriteEquipmentTemplate(merc, name.data()); }
+	catch (...) { std::fprintf(stderr, "[co-op client] a gear template could not be written\n"); }
+}
+
+void EquipFrom(Host& host, const std::string& file)
+{
+	if (!host.known || host.hand.any() || !MayEquip(host)) return;
+	std::vector<GEAR_NODE> gear;
+	try { gear = LoadEquipmentTemplate(file); }
+	catch (...)
+	{
+		std::fprintf(stderr, "[co-op client] a gear template could not be read\n");
+		return;
+	}
+	CoopSession::CoopGearOrder order;
+	order.sector = host.sector;
+	order.merc = host.view.merc;
+	for (const GEAR_NODE& node : gear)
+		if (node.slot >= 0) order.pieces.push_back({static_cast<std::uint8_t>(node.slot), node.item, node.ammoitem, node.attachments});
+	if (order.pieces.size() > CoopSession::MaximumCoopGearPieces) order.pieces.resize(CoopSession::MaximumCoopGearPieces);
+	// Of a file longer than any merc's things only the beginning counts.
+	while (!order.pieces.empty() && CoopSession::WriteCoopGearOrder(order).bytes().size() > CoopSession::MaximumCoopBookOrderBytes) order.pieces.pop_back();
+	(void)Send(host, Orders::Gear, CoopSession::WriteCoopGearOrder(order));
+}
+
 void PoolButtonClick(Host& host, int which, bool right)
 {
 	const GUI_BUTTON* const button = ButtonOf(PoolButton(which));
@@ -1242,6 +1288,8 @@ void PoolButtonClick(Host& host, int which, bool right)
 		else if (tool == 2) Tidy(host, right ? CoopPoolTool::EmptyPacks : CoopPoolTool::SeparateAttachments);
 		else if (!right) Tidy(host, CoopPoolTool::EjectAmmo);
 	}
+	else if (which == SaveGearButton) { if (!right) (void)host.gear.ask(); }
+	else if (which == LoadGearButton) { if (!right && MayEquip(host)) (void)host.gear.open(); }
 	else if (which < DoneButton)
 	{
 		const int filter = which - FirstFilterButton;
@@ -1660,8 +1708,7 @@ void DrawButtons(const Host& host, const Spot& over)
 				const GUI_BUTTON* const button = ButtonOf(PoolButton(which));
 				pressed = button && (button->uiFlags & BUTTON_CLICKED_ON) != 0;
 			}
-			// Stock's equipment templates are files of the game that owns the items.
-			else if (which >= FirstFilterButton + 10) enabled = false;
+			else if (which == SaveGearButton || which == LoadGearButton) enabled = free && merc;
 			DrawOneButton(PoolButton(which), enabled, pressed);
 		}
 	}
@@ -1791,7 +1838,8 @@ void Draw(Host& host)
 	// The frames of another screen lay between.
 	if (host.frame + 1 != guiGameCycleCounter) host.stale = true;
 	host.frame = guiGameCycleCounter;
-	const bool away = host.view.mouseElsewhere || host.asks != Asks::Nothing || CoopClientItemBoxAsks() ||
+	const bool away = host.view.mouseElsewhere || host.asks != Asks::Nothing || CoopClientItemBoxAsks() || host.gear.asks() ||
+		host.gear.covers(host.view.mouseX, host.view.mouseY) ||
 		(CoopClientItemBoxOpen() && CoopClientItemBoxTakes(host.view.mouseX, host.view.mouseY));
 	const Spot over = away ? Spot{} : SpotAt(host, host.view.mouseX, host.view.mouseY);
 	const bool lights = over.what == What::PoolSlot || over.what == What::MercSlot;
@@ -1807,6 +1855,7 @@ void Draw(Host& host)
 	DrawTrashGlow(host, over);
 	DrawOnRadar(host);
 	DrawBox();
+	host.gear.renderList(host.view.mouseX, host.view.mouseY, host.words.gearMore, host.words.gearCancel);
 	if (!away || CoopClientItemBoxOpen()) DrawTip(host, over);
 	Zoom(host);
 	SetFontDestBuffer(FRAME_BUFFER, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, FALSE);
@@ -1891,6 +1940,7 @@ void RenderCoopClientMapInventoryQuestion() noexcept
 	Host& host = Inventory();
 	if (host.view.shown) RenderCoopClientItemBoxQuestion(false);
 	Guarded([&] {
+		host.gear.renderBox(host.words.gearName);
 		const wchar_t* const text = host.view.shown ? QuestionOf(host) : nullptr;
 		if (!text)
 		{
@@ -1918,6 +1968,14 @@ bool HandleCoopClientMapInventoryInput(const InputAtom& event) noexcept
 		if (host.asks != Asks::Nothing)
 		{
 			HandleQuestion(host, event);
+			taken = true;
+			return;
+		}
+		using Did = CoopClientGearTemplates::Did;
+		if (const Did did = host.gear.handle(event); did != Did::Nothing)
+		{
+			if (did == Did::Named) SaveGear(host, host.gear.name());
+			else if (did == Did::Chosen) EquipFrom(host, host.gear.file());
 			taken = true;
 			return;
 		}
@@ -1959,13 +2017,13 @@ bool CoopClientMercInventoryShown() noexcept { return Inventory().merc; }
 bool CoopClientMapInventoryAsks() noexcept
 {
 	const Host& host = Inventory();
-	return host.view.shown && (host.asks != Asks::Nothing || CoopClientItemBoxAsks());
+	return host.view.shown && (host.asks != Asks::Nothing || host.gear.asks() || CoopClientItemBoxAsks());
 }
 
 bool CoopClientMapInventoryCovers(std::int32_t x, std::int32_t y) noexcept
 {
 	const Host& host = Inventory();
-	return (host.pool && In(PoolRect(), x, y)) || (host.merc && In(MercRect(), x, y)) ||
+	return (host.pool && In(PoolRect(), x, y)) || (host.merc && In(MercRect(), x, y)) || host.gear.covers(x, y) ||
 		(host.view.shown && CoopClientItemBoxOpen() && CoopClientItemBoxTakes(x, y));
 }
 
@@ -2031,6 +2089,9 @@ bool TakeCoopClientMapInventoryAnswer(const CoopSession::CoopBookAnswer& answer)
 	// Stock sorts what its tools made of the items.
 	if (answer.kind == Orders::Tidy) host.sorted = false;
 	if (answer.kind == Orders::Sell || answer.kind == Orders::Convert) PlayJA2Sample(COMPUTER_BEEP2_IN, RATE_11025, 15, 1, MIDDLEPAN);
+	// The sound of what was loaded or fixed on.
+	if (answer.kind == Orders::Gear && answer.detail && answer.detail < NUM_SAMPLES)
+		PlayJA2Sample(answer.detail, RATE_11025, HIGHVOLUME, 1, MIDDLEPAN);
 	return false;
 }
 
@@ -2043,6 +2104,8 @@ CoopClientMapInventoryControls CaptureCoopClientMapInventoryControls() noexcept
 	controls.merc = host.merc;
 	controls.zoomed = fMapInventoryZoom != FALSE;
 	controls.asks = host.asks != Asks::Nothing;
+	controls.gearAsks = host.gear.asks();
+	controls.gearListed = host.gear.listed();
 	controls.where = host.sector;
 	controls.held = host.hand.item;
 	controls.heldCount = host.hand.count;
@@ -2074,4 +2137,14 @@ bool CoopClientPoolPlaceOf(std::uint32_t handle, CoopClientMapInventoryControls:
 bool CoopClientMercSlotPlaceOf(std::uint8_t slot, CoopClientMapInventoryControls::Place& place) noexcept
 {
 	return Inventory().merc && slot < NUM_INV_SLOTS && PlaceOfRegion(gSMInvRegion[slot], place);
+}
+
+bool CoopClientGearLineOf(std::size_t line, CoopClientMapInventoryControls::Place& place) noexcept
+{
+	const Host& host = Inventory();
+	const FullEngineCoopClientMapPopupDrawn& drawn = host.gear.drawn();
+	if (!host.gear.listed() || !drawn.shown || line >= drawn.lineCount) return false;
+	const std::int32_t top = drawn.lineTop + static_cast<std::int32_t>(line) * drawn.lineHeight;
+	place = {drawn.x, top, drawn.x + drawn.width - 1, top + drawn.lineHeight - 1};
+	return true;
 }
