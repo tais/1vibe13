@@ -243,6 +243,12 @@ public:
 		doors_.push_back(std::move(made));
 	}
 
+	void carried(const CoopClientPersonalLight* lights, std::size_t count) noexcept
+	{
+		carriedCount_ = lights ? (std::min)(count, carried_.size()) : 0;
+		for (std::size_t i = 0; i < carriedCount_; ++i) carried_[i] = lights[i];
+	}
+
 	// The circles round somebody, as at the start of a turn.
 	void point(TacticalEntityId actor)
 	{
@@ -653,16 +659,18 @@ private:
 	{
 		flashes_.erase(std::remove_if(flashes_.begin(), flashes_.end(),
 			[&](const Flash& flash) { return now >= flash.until; }), flashes_.end());
-		std::array<STATIC_PRESENTATION_LIGHT, MaximumLights> wanted{};
+		std::array<STATIC_PRESENTATION_LIGHT, MaximumLights + MaximumCoopClientPersonalLights> wanted{};
 		UINT32 count = 0;
-		const auto want = [&](std::int32_t grid, Light light, bool onRoof, int beside) {
-			const char* const file = light == Light::Blinding ? "FLSHBANG.LHT" : light == Light::Large ? "L-R04.LHT" : "L-R03.LHT";
-			if (count >= wanted.size() || light == Light::None || TileIsOutOfBounds(grid)) return;
+		const auto show = [&](std::int32_t grid, const char* file, bool onRoof, int beside) {
 			const INT16 x = static_cast<INT16>((std::min)((std::max)(grid % WORLD_COLS + beside, 0), WORLD_COLS - 1));
 			const INT16 y = static_cast<INT16>(grid / WORLD_COLS);
 			for (UINT32 i = 0; i < count; ++i)
 				if (wanted[i].iX == x && wanted[i].iY == y && strcmp(wanted[i].pName, file) == 0) return;
 			wanted[count++] = {file, x, y, static_cast<BOOLEAN>(onRoof ? TRUE : FALSE)};
+		};
+		const auto want = [&](std::int32_t grid, Light light, bool onRoof, int beside) {
+			if (count >= MaximumLights || light == Light::None || TileIsOutOfBounds(grid)) return;
+			show(grid, light == Light::Blinding ? "FLSHBANG.LHT" : light == Light::Large ? "L-R04.LHT" : "L-R03.LHT", onRoof, beside);
 		};
 		// The latest burst first. A stun grenade sparkles: its light jumps with every picture.
 		for (auto tile = tiles_.rbegin(); tile != tiles_.rend(); ++tile)
@@ -671,6 +679,8 @@ private:
 					tile->light == Light::Blinding ? tile->animation->sCurrentFrame % 3 - 1 : 0);
 		for (const Flash& flash : flashes_) want(flash.grid, flash.light, flash.onRoof, 0);
 		for (const Mover& mover : movers_) if (mover.tracer && mover.grid >= 0) want(mover.grid, Light::Small, false, 0);
+		for (std::size_t i = 0; i < carriedCount_; ++i)
+			if (carried_[i].file && !TileIsOutOfBounds(carried_[i].grid)) show(carried_[i].grid, carried_[i].file, carried_[i].onRoof, 0);
 		(void)LightShowFlashesForStaticPresentation(wanted.data(), count);
 	}
 
@@ -684,6 +694,8 @@ private:
 	std::vector<Tile> tiles_;
 	std::vector<Mover> movers_;
 	std::vector<Flash> flashes_;
+	std::array<CoopClientPersonalLight, MaximumCoopClientPersonalLights> carried_{};
+	std::size_t carriedCount_ = 0;
 	std::vector<Mark> marks_;
 	std::vector<Door> doors_;
 	std::vector<Voice> voices_;
@@ -700,6 +712,7 @@ Show& TheShow() noexcept
 }
 
 void ServeCoopClientBattleEvents(const CoopSession::CoopBookStore* book) noexcept { TheShow().serve(book); }
+void SetCoopClientPersonalLights(const CoopClientPersonalLight* lights, std::size_t count) noexcept { TheShow().carried(lights, count); }
 void ShowCoopClientBattleEvents(std::uint64_t worldGeneration) noexcept { TheShow().show(worldGeneration); }
 void RenderCoopClientBattleMarks(TacticalActor* (*drawn)(TacticalEntityId actor)) noexcept { TheShow().marks(drawn); }
 void ClearCoopClientBattleEvents() noexcept { TheShow().clearWorld(); }

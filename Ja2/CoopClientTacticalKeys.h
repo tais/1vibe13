@@ -5,8 +5,10 @@
 
 // Stock's tactical keys that only change what this player sees: the look at the next enemy
 // (E, Enter) and the switches for the tree tops (T), the tooltips (Shift+D), the camera that
-// goes along (Alt+F), the formation (Ctrl+Alt+G), the glow of items (Ctrl+Alt+I), the wire
-// frames (Ctrl+Alt+W) and the raised cursor (Home). The server hears of none of them.
+// goes along (Alt+F), the formation (Ctrl+Alt+G), the glow of items (Ctrl+Alt+I) and its red
+// (Ctrl+*), the lights the mercs carry (G), the wire frames (Ctrl+Alt+W) and the raised
+// cursor (Home). The server hears of none of them. N picks another person under the mouse, and
+// Ctrl+Q asks for the other angle of the grenade launchers, which everybody shares.
 
 // Stock's lines, for off and on.
 struct CoopClientKeyWords
@@ -18,6 +20,7 @@ struct CoopClientKeyWords
 	const wchar_t* formation[2] = {};
 	const wchar_t* wireFrames[2] = {};
 	const wchar_t* raisedCursor[2] = {};
+	const wchar_t* mercLights[2] = {};
 };
 void AttachCoopClientTacticalKeys(const CoopClientKeyWords& words, void (*tell)(const wchar_t* text)) noexcept;
 // True when the key was one of these. `ourTurn`: a battle in turns, and the players' turn.

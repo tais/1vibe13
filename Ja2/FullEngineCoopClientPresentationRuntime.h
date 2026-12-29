@@ -213,6 +213,9 @@ bool CaptureFullEngineCoopClientPresentationPortraitPoint(TacticalEntityId actor
 // The actor under the mouse now, for input (11.1): false when the view cannot
 // tell (not ready or resynchronizing); an empty label when there is none.
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept;
+// Stock's N: from now on the mouse finds the next one of the people under it, behind the last
+// the ground. False when nobody is there.
+bool NextFullEngineCoopClientPresentationHover() noexcept;
 // The damage numbers the tactical view floated last (10.6b), for diagnostics.
 struct FullEngineCoopClientPassiveDamageNumbers;
 bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept;

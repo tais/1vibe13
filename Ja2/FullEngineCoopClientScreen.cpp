@@ -5346,6 +5346,8 @@ void AttachTacticalKeys() noexcept
 	words.wireFrames[1] = pMessageStrings[MSG_WIREFRAMES_ADDED];
 	words.raisedCursor[0] = pMessageStrings[MSG_3DCURSOR_OFF];
 	words.raisedCursor[1] = pMessageStrings[MSG_3DCURSOR_ON];
+	words.mercLights[0] = pMessageStrings[MSG_MERC_CASTS_LIGHT_OFF];
+	words.mercLights[1] = pMessageStrings[MSG_MERC_CASTS_LIGHT_ON];
 	AttachCoopClientTacticalKeys(words, [](const wchar_t* text) { ScreenFeedback(text, nullptr); });
 }
 

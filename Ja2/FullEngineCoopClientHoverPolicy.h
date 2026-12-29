@@ -118,16 +118,20 @@ inline bool ProjectFullEngineCoopClientActorBody(
 // a person's before a tank's.
 // `terrainHeight(grid, height)` reads the static map's height at a grid;
 // `picture(actor, box)` puts the box of the actor's drawn picture in place of
-// the body box, when there is one.
+// the body box, when there is one. `counts(actor)` leaves people out.
 struct FullEngineCoopClientNoPictureBox
 {
 	void operator()(const TacticalActorSnapshot&, FullEngineCoopClientActorScreenBox&) const noexcept {}
 };
-template <class TerrainHeight, class PictureBox = FullEngineCoopClientNoPictureBox>
+struct FullEngineCoopClientEverybodyCounts
+{
+	bool operator()(const TacticalActorSnapshot&) const noexcept { return true; }
+};
+template <class TerrainHeight, class PictureBox = FullEngineCoopClientNoPictureBox, class Counts = FullEngineCoopClientEverybodyCounts>
 bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 	const FullEngineCoopClientPresentationViewportTransform& transform,
 	std::int32_t mouseX, std::int32_t mouseY, TerrainHeight terrainHeight,
-	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}) noexcept
+	FullEngineCoopClientHoverLabel& output, PictureBox picture = {}, Counts counts = {}) noexcept
 {
 	FullEngineCoopClientHoverLabel candidate;
 	if (!transform.valid() || mouseX < transform.viewportLeft || mouseX >= transform.viewportRight ||
@@ -149,7 +153,7 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 			!ProjectFullEngineCoopClientActorBody(transform, actor, height, body))
 			continue;
 		picture(actor, body);
-		if (!body.contains(mouseX, mouseY) ||
+		if (!counts(actor) || !body.contains(mouseX, mouseY) ||
 			(best && (big != bestBig ? big : body.footY <= bestBody.footY)))
 			continue;
 		best = &actor;
@@ -170,5 +174,51 @@ bool ChooseFullEngineCoopClientHoverLabel(const TacticalWorldSnapshot& snapshot,
 	output = candidate;
 	return true;
 }
+
+// Stock's N (CycleSoldierFindStack): the people under the mouse one after another, from the
+// front one back, and behind the last the ground itself. It ends when the one it stands on is
+// no longer under the mouse, on the ground when the mouse goes to another tile.
+class FullEngineCoopClientHoverCycle
+{
+public:
+	bool active() const noexcept { return count_ != 0; }
+	bool counts(TacticalEntityId actor) const noexcept
+	{
+		return !active() || (current_ < count_ && people_[current_] == actor);
+	}
+	// `under(left)` gives the front one of those for whom left(id) holds, or an invalid id.
+	template <class Under>
+	bool next(std::int32_t tile, Under under)
+	{
+		if (!active())
+		{
+			while (count_ < people_.size())
+			{
+				const TacticalEntityId actor = under([this](TacticalEntityId id) {
+					for (std::size_t i = 0; i < count_; ++i) if (people_[i] == id) return false;
+					return true;
+				});
+				if (!actor.valid()) break;
+				people_[count_++] = actor;
+			}
+			current_ = 0;
+			if (!active()) return false;
+		}
+		current_ = current_ == count_ ? 0 : current_ + 1;
+		tile_ = tile;
+		return true;
+	}
+	// After every choice made with counts().
+	void chosen(bool somebody, std::int32_t tile) noexcept
+	{
+		if (current_ < count_ ? !somebody : tile_ != tile) end();
+	}
+	void end() noexcept { count_ = current_ = 0; }
+
+private:
+	std::array<TacticalEntityId, 16> people_{};
+	std::size_t count_ = 0, current_ = 0;
+	std::int32_t tile_ = -1;
+};
 
 #endif

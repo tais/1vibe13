@@ -1,6 +1,7 @@
 #include "CoopClientTacticalKeys.h"
 
 #include "CoopClientBattleView.h"
+#include "CoopClientPages.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -136,6 +137,12 @@ bool Key(const InputAtom& event, const CoopClientUseView& view, bool ourTurn) no
 			(void)Switch(TOPTION_TRACKING_MODE, words.tracking);
 			return true;
 		case 'g':
+			if (!ctrl && !alt)
+			{
+				(void)Switch(TOPTION_MERC_CASTS_LIGHT, words.mercLights);
+				SetRenderFlags(RENDER_FLAG_FULL);
+				return true;
+			}
 			if (!ctrl || !alt) return false;
 			(void)Switch(TOPTION_MERCENARY_FORMATIONS, words.formation);
 			return true;
@@ -143,6 +150,20 @@ bool Key(const InputAtom& event, const CoopClientUseView& view, bool ourTurn) no
 			if (!ctrl || !alt) return false;
 			(void)Switch(TOPTION_GLOW_ITEMS, quiet);
 			SetRenderFlags(RENDER_FLAG_FULL);
+			return true;
+		// The angle of the grenade launchers is the same for everybody.
+		case 'q':
+			if (!ctrl || alt) return false;
+			ToggleCoopClientSharedOption(TOPTION_GL_HIGH_ANGLE);
+			return true;
+		case '*':
+			if (!ctrl) return false;
+			gTacticalStatus.uiFlags ^= RED_ITEM_GLOW_ON;
+			SetRenderFlags(RENDER_FLAG_FULL);
+			return true;
+		case 'n':
+			if (ctrl || alt) return false;
+			(void)NextFullEngineCoopClientPresentationHover();
 			return true;
 		case 'w':
 			if (!ctrl || !alt) return false;

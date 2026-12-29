@@ -7412,6 +7412,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_stock_mouse_runtime_source
   "Input must find the actor under the mouse when it is handled, not from the last drawn label"
   "static bool chooseHover(const FullEngineCoopClientPresentationView& view,"
+  "cycle.chosen(hover.actor.valid(), tile);"
   "GetMousePos(&mouse);"
   "bool resolveHover(FullEngineCoopClientHoverLabel& output) const noexcept"
   "view.snapshot == nullptr || view.resynchronizing)"
