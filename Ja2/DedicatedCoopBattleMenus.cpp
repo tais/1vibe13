@@ -219,6 +219,7 @@ CoopBookAnswer RunDedicatedCoopPersonLook(const CoopSession::CoopBookView& view,
 
 void ShowDedicatedCoopSectorAssignment(TacticalActor& merc)
 {
+	if (!merc.roster().inSector()) return;
 	(void)TacticalActorRouteExecution::stop(merc);
 	ShowAssignment(merc);
 }
@@ -246,6 +247,7 @@ CoopBookAnswer ApplyDedicatedCoopSectorAssignment(TacticalActor& merc, std::uint
 		case Code::BetweenSectors:
 		case Code::MercUnavailable: return Refuse(L"%s can't take an assignment now.", merc);
 		case Code::WorldLoaded:
+		case Code::OthersMerc:
 		case Code::Refused: break;
 	}
 	return Refuse(L"%s can't do that now.", merc);
@@ -271,6 +273,14 @@ const wchar_t* DedicatedCoopSectorAssignRefusal(const CoopSession::CoopBookView&
 	return nullptr;
 }
 
+CoopBookAnswer RefuseOthersDedicatedCoopMerc(const CoopSession::CoopBookView& view, const TacticalActor& merc)
+{
+	const CoopSession::PeerIdentity* const owner = view.ownerOf(GetJa2TacticalEntityId(merc));
+	const std::wstring words = std::wstring(merc.identity().name()) + L" belongs to " +
+		(owner ? DedicatedCoopPlayerName(*owner) : std::wstring(L"another player")) + L".";
+	return MakeCoopBookAnswer(CoopBookOutcome::Refused, words.c_str());
+}
+
 bool MayAssignInDedicatedCoopSector(const CoopSession::CoopBookView& view, TacticalActor& merc, std::uint8_t kind, CoopBookAnswer& refusal)
 {
 	if (const wchar_t* const notNow = DedicatedCoopSectorAssignRefusal(view, merc, kind))
@@ -279,10 +289,8 @@ bool MayAssignInDedicatedCoopSector(const CoopSession::CoopBookView& view, Tacti
 		return false;
 	}
 	// Whoever works on something is nobody's to command; any player may call them back.
-	const TacticalEntityId id = GetJa2TacticalEntityId(merc);
-	if (view.controls(id) || !OK_CONTROLLABLE_MERC((&merc))) return true;
-	const CoopSession::PeerIdentity* const owner = view.ownerOf(id);
-	refusal = Refuse((L"%s belongs to " + (owner ? DedicatedCoopPlayerName(*owner) : std::wstring(L"another player")) + L".").c_str(), merc);
+	if (view.controls(GetJa2TacticalEntityId(merc)) || !OK_CONTROLLABLE_MERC((&merc))) return true;
+	refusal = RefuseOthersDedicatedCoopMerc(view, merc);
 	return false;
 }
 
