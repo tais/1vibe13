@@ -39,6 +39,7 @@
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
 #include <Ja2/FullEngineCoopClientDoorMenuPolicy.h>
 #include <Ja2/CoopClientMapBoxes.h>
+#include <Ja2/HelpScreen.h>
 #include <Ja2/screenids.h>
 #include <Ja2/gameloop.h>
 
@@ -2840,10 +2841,11 @@ void ReplyLaptopUi(std::uint64_t request) noexcept
 {
 	const bool open = CoopClientStockScreenOpen();
 	std::printf("%s{\"request\":%llu,\"kind\":\"laptop_ui\",\"open\":%s,\"complete\":%s,\"mode\":%u,\"shown_mode\":%u,"
-		"\"loading\":%s,\"box\":%s,\"merc\":%u,\"imp_page\":%d,\"screen\":[%d,%d],\"spots\":[", ReplyPrefix,
+		"\"loading\":%s,\"box\":%s,\"help\":%s,\"merc\":%u,\"imp_page\":%d,\"screen\":[%d,%d],\"spots\":[", ReplyPrefix,
 		static_cast<unsigned long long>(request), open ? "true" : "false", CoopClientMirrorComplete() ? "true" : "false",
 		unsigned(guiCurrentLaptopMode), unsigned(guiPreviousLaptopMode), fLoadPendingFlag ? "true" : "false",
-		gfInMsgBox ? "true" : "false", unsigned(gbCurrentSoldier), int(iCurrentProfileMode), int(SCREEN_WIDTH), int(SCREEN_HEIGHT));
+		gfInMsgBox ? "true" : "false", (gHelpScreen.uiFlags & HELP_SCREEN_ACTIVE) ? "true" : "false",
+		unsigned(gbCurrentSoldier), int(iCurrentProfileMode), int(SCREEN_WIDTH), int(SCREEN_HEIGHT));
 	try
 	{
 		const char* comma = "";

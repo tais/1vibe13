@@ -34,7 +34,8 @@ enum class Ja2TacticalBattleCheckpointReason : std::uint8_t
 	DialogueOrTimerPending,
 	DecisionPending,
 	TransitionPending,
-	SightPending
+	SightPending,
+	NotRealTime
 };
 
 inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
@@ -62,10 +63,11 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
 	if (!effects.complete) return Reason::EffectScanIncomplete;
 	if (effects.bullets != 0 || effects.physicsObjects != 0) return Reason::ProjectileActive;
 	if (effects.explosions != 0 || effects.queuedExplosions != 0 || effects.explosionQueueActive ||
-		effects.explosionSightUpdatePending || effects.timedWorldBombs != 0)
+		effects.explosionSightUpdatePending)
 		return Reason::ExplosionActive;
 	// Smoke, gas, fire and flares are no reason to wait: they burn down turn by
-	// turn, and stock's save holds both tables and draws them again on load.
+	// turn, and stock's save holds both tables and draws them again on load. Nor is a
+	// bomb that ticks: its item holds the time that is left, and it is armed on load.
 	if (effects.animationTilesPresent) return Reason::AnimationTileActive;
 	const auto& pending = readiness.continuations;
 	if (pending.dialogueActive || pending.dialogueQueued || pending.triggerTimer || pending.customTimer ||
@@ -85,7 +87,7 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
 // walk or change pose do not count: stock halts everyone at that moment, and
 // patrols would never stop by themselves.
 // A turn on the spot ends a moment later. All else must be as quiet as for the
-// save, first aid and throws included.
+// save, throws included.
 inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalCombatStartForSave(
 	Ja2TacticalCheckpointReadiness readiness) noexcept
 {
@@ -99,6 +101,17 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalCombatStartForSave(
 	readiness.actors.hazards &= ~halted;
 	if ((readiness.actors.hazards & Ja2TacticalCheckpointBlockingActorHazards) == 0) readiness.actors.busyActors = 0;
 	return EvaluateJa2TacticalBattleCheckpoint(readiness);
+}
+
+// May a sector be saved while it plays on in real time, as stock saves it at any moment?
+// People who walk, turn or change pose go on from there after a load: the save carries
+// their way and their pose. A shot, a blast, a talk or a question it does not carry, and
+// those are over in a moment.
+inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalRealTimeCheckpoint(
+	const Ja2TacticalCheckpointReadiness& readiness) noexcept
+{
+	if (readiness.turn.inCombat) return Ja2TacticalBattleCheckpointReason::NotRealTime;
+	return EvaluateJa2TacticalCombatStartForSave(readiness);
 }
 
 inline bool Ja2TacticalCombatMayStartForSave(const Ja2TacticalCheckpointReadiness& readiness) noexcept
@@ -131,6 +144,7 @@ inline const char* Ja2TacticalBattleCheckpointReasonName(Ja2TacticalBattleCheckp
 		case Reason::DecisionPending: return "decision pending";
 		case Reason::TransitionPending: return "transition pending";
 		case Reason::SightPending: return "sight pending";
+		case Reason::NotRealTime: return "not real time";
 	}
 	return "unknown";
 }

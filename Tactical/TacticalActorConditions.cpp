@@ -140,6 +140,8 @@ bool loopsInPlace(std::uint16_t animation) noexcept
 	case BEING_DOCTOR:
 	case BEING_PATIENT:
 	case BEING_REPAIRMAN:
+	case GIVING_AID:
+	case GIVING_AID_PRN:
 	case DEEP_WATER_TRED:
 	case CROW_EAT:
 	case LARVAE_BREATH:

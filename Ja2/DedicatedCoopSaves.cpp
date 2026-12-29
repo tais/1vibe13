@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <optional>
 #include <utility>
 
 namespace
@@ -25,13 +24,24 @@ using CoopSession::CoopLoadVote;
 
 // The players read what happens before their connection goes.
 constexpr std::uint64_t LoadNoticeTime = 2500;
+constexpr wchar_t IronManRefusal[] = L"The game cannot be saved now (iron man).";
+
+struct Wish
+{
+	std::uint8_t slot = 0;
+	std::wstring name;
+	std::uint64_t asked = 0;
+};
 
 struct State
 {
 	bool open = false;
 	CoopSaveArchive archive;
 	DedicatedCampaignIdentity identity;
-	std::optional<DedicatedCoopSaveWish> wish;
+	// What the players asked to save and is not saved yet, one for each place.
+	std::vector<Wish> wishes;
+	// They were told that it has to wait.
+	bool told = false;
 	CoopLoadVote vote;
 	std::vector<CoopSession::PeerIdentity> ready;
 	std::uint64_t now = 0;
@@ -104,15 +114,46 @@ bool OpenDedicatedCoopSaves(const std::filesystem::path& campaignDirectory, cons
 	return state.open;
 }
 
-DedicatedCoopSaveWish* WantedDedicatedCoopSave() noexcept
+bool DedicatedCoopSaveWaits(std::uint64_t nowMilliseconds)
 {
 	State& state = Saves();
-	return state.wish ? &*state.wish : nullptr;
+	if (state.wishes.empty()) return false;
+	// Allowed when they asked, but a fight may have begun or the hour have passed since.
+	if (!CanGameBeSaved())
+	{
+		DropDedicatedCoopSaves(IronManRefusal);
+		return false;
+	}
+	if (!state.told && nowMilliseconds - state.wishes.front().asked >= 1500)
+	{
+		state.told = true;
+		Tell(L"The game is saved as soon as it can be: at a quiet moment, and in a battle at your own turn.");
+	}
+	return true;
 }
 
-bool KeepDedicatedCoopSave(DedicatedCampaignCheckpointReader& checkpoint, std::uint8_t slot, const std::wstring& name)
+void FinishDedicatedCoopSaves(DedicatedCampaignCheckpointReader* checkpoint)
 {
-	return Keep(checkpoint, slot, name);
+	State& state = Saves();
+	bool saved = checkpoint != nullptr;
+	for (const Wish& wish : state.wishes) saved = checkpoint != nullptr && Keep(*checkpoint, wish.slot, wish.name) && saved;
+	state.wishes.clear();
+	state.told = false;
+	if (saved) Tell(L"Game Saved.", FONT_MCOLOR_WHITE);
+	else Tell(L"The server could not save the game (is its disk full?).", FONT_MCOLOR_LTRED);
+}
+
+void DropDedicatedCoopSaves(const wchar_t* why)
+{
+	Saves().wishes.clear();
+	Saves().told = false;
+	Tell(why, FONT_MCOLOR_LTRED);
+}
+
+void TellDedicatedCoopSavingHour()
+{
+	StopTimeCompression();
+	Tell(L"Extreme iron man: the game can be saved now, until the clock goes on.", FONT_MCOLOR_WHITE);
 }
 
 bool KeepDedicatedCoopAutoSave(DedicatedCampaignCheckpointReader& checkpoint)
@@ -121,13 +162,6 @@ bool KeepDedicatedCoopAutoSave(DedicatedCampaignCheckpointReader& checkpoint)
 	const std::uint8_t spared = state.vote.state() == CoopLoadVote::State::Idle
 		? CoopSession::CoopQuickSaveSlot : state.vote.slot();
 	return Keep(checkpoint, state.archive.nextAutoSlot(spared), L"Auto Save");
-}
-
-void FinishDedicatedCoopSave(bool saved)
-{
-	Saves().wish.reset();
-	if (saved) Tell(L"Game Saved.", FONT_MCOLOR_WHITE);
-	else Tell(L"The server could not save the game (is its disk full?).", FONT_MCOLOR_LTRED);
 }
 
 void ObserveDedicatedCoopSaves(const std::vector<CoopSession::PeerIdentity>& ready, std::uint64_t nowMilliseconds)
@@ -210,18 +244,16 @@ CoopBookAnswer RunDedicatedCoopSave(const CoopSession::CoopBookView&, const Coop
 	if (!CoopSession::CoopSlotForPlayers(slot))
 		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The server keeps its own saves in that place. Choose another one.");
 	if (!state.open) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The server has no room for saved games.");
-	if (!CanGameBeSaved()) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The game cannot be saved now (iron man).");
+	if (!CanGameBeSaved()) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, IronManRefusal);
 	if (state.vote.state() != CoopLoadVote::State::Idle)
 		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"First it must be decided whether an older game is loaded.");
-	if (state.wish) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"The game is being saved already.");
 	// Stock's own names for the quick save and for one without a name.
 	if (slot == CoopSession::CoopQuickSaveSlot) name = L"QuickSave";
 	else if (name.empty()) name = L"No description";
-	DedicatedCoopSaveWish wish;
-	wish.slot = slot;
-	wish.name = std::move(name);
-	wish.asked = state.now;
-	state.wish = std::move(wish);
+	// A later save in the same place takes over the one that still waits there.
+	state.wishes.erase(std::remove_if(state.wishes.begin(), state.wishes.end(),
+		[slot](const Wish& waiting) { return waiting.slot == slot; }), state.wishes.end());
+	state.wishes.push_back({slot, std::move(name), state.now});
 	return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Applied);
 }
 
@@ -237,7 +269,8 @@ CoopBookAnswer RunDedicatedCoopLoad(const CoopSession::CoopBookView& view, const
 		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Stale, L"That saved game has changed: look at the list again.");
 	if (!SameCoopCampaign(game->identity, state.identity))
 		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::Refused, L"Another version of the game made that save.");
-	if (state.wish) return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"The game is being saved: try again in a moment.");
+	if (!state.wishes.empty() && !state.told)
+		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"The game is being saved: try again in a moment.");
 	if (!state.vote.propose(view.player, slot, stamp, state.ready, state.ready.size(), state.now))
 		return CoopSession::MakeCoopBookAnswer(CoopBookOutcome::NotNow, L"Another saved game is being decided about.");
 	if (state.vote.state() == CoopLoadVote::State::Agreed) Agree(state);

@@ -25,9 +25,9 @@ Start the game as always, choose Multiplayer (or press M) and then "Co-op". One 
 
 **To host,** type your name, a name for the campaign and a port (60005 is fine), and press Host. A new campaign asks how
 difficult it shall be; for everything else it takes the settings you last chose for a new game of your own. A name you
-hosted before goes on where that campaign was saved. The game starts the server beside itself, waits until it is
-ready, which can take a minute, and joins it. Give the others your computer's address in your network, and the port if it
-is not 60005.
+hosted before goes on where that campaign was saved; those names stand under the field, and a click takes one. The game
+starts the server beside itself, waits until it is ready, which can take a minute, and joins it. Give the others your
+computer's address in your network, and the port if it is not 60005.
 
 **To join,** type your name and the host's address, such as `192.0.2.7`, or with a port as in `192.0.2.7:60005`, and press
 Join. A small window shows that the game waits for the server; close it to give up. If it cannot join, you come back to
@@ -171,13 +171,15 @@ for example when one merc trains while the others travel. The save is not damage
 
 **Saved games.** Save and load as in the normal game: in the options (O), with Ctrl+S and Ctrl+L, or with Alt+S and Alt+L for a
 quick save. The list is the server's, so it is the same for everybody. The server saves as soon as it can: at once on the
-map, and in a battle at your own turn. Its own saves of now and then are in the list too. Loading an older game needs a yes
+map and in a sector without a battle, and in a battle at your own turn. Its own saves are in the list too. Loading an older game needs a yes
 of everybody who plays, because what happened since then is lost for all; where you are now is saved first, if that is
 possible. The server then starts again, and your games come back to it by themselves. A game that another version of the
 game saved cannot be loaded.
 
-The server also saves when a sector is left for the map, and when the player with the time controls pauses on the
-map (at most every ten minutes). Players are then disconnected for a moment and come back by themselves.
+The server also saves by itself, every ten minutes and when a sector is left for the map. You play on while it saves; only
+when a sector is left you are disconnected for a moment, and come back by yourselves. With an iron man rule its own saves
+are not in the list, but the campaign still goes on from them. When nobody is connected, the server saves and the game
+stands still until somebody is back.
 
 **Do not press Alt+X to stop for the day.** It leaves the campaign for good, and you give up your place. Choose Quit in the
 options, or just close the game.
@@ -356,14 +358,11 @@ work when the enemy came can be called back to a squad, in your own turn.
   `desktop.ini`, `.directory`, and names that start with `._`) do not count. In alpha6 and older `.directory`, which
   KDE's file manager on Linux makes, does count: delete it before you start a campaign.
 - **The same in alpha5 and older:** there the game only says "SGP startup rejected by co-op installed content
-  manifest", and those hidden files do count. Before a new campaign, delete them on every computer. Once a campaign
-  has begun, do not touch the server's files: copy its `Data` and `Data-1.13`, hidden files included, to the other
-  computers. Without those files the server refuses to go on with the campaign.
-- **The server will not go on with a campaign ("incompatible campaign manifest"):** a campaign needs the game files
-  it was started with. Compare the server's list with the one from an earlier start, if you still have it. A campaign
-  started in alpha5 or older also needs the hidden files that were in `Data` and `Data-1.13` then: do not delete them,
-  and do not open those folders in the Finder. A campaign started in alpha6 needs only a `.directory` that was there: keep
-  it, and delete the other hidden files if the server refuses. Campaigns started with a newer release do not have this.
+  manifest", and those hidden files do count: delete them on every computer.
+- **The server will not go on with a campaign ("incompatible campaign manifest"):** it was saved by another version of
+  the game. In alpha6 and older this also comes when a game file was changed since then; a newer release goes on with the
+  files as they are now, as a saved game of the normal game does, and says that they have changed. Everybody still needs
+  the same files as the server.
 - **The server says that the campaign already exists** ("create profile not empty" in alpha6 and older): nothing is
   lost. Use `--campaign-action=resume` in place of `--campaign-action=new` and `--campaign-seed`.
 - **The server ends with "listener transport start failed":** the port is taken, perhaps by a server that still runs, or
