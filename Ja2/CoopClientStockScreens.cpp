@@ -174,6 +174,8 @@ void Enter(StockScreens& screens)
 	screens.entered = true;
 	screens.screen = LAPTOP_SCREEN;
 	screens.pending = NO_PENDING_SCREEN;
+	// The map's people give back the clock they found, before the laptop keeps it for the end.
+	CloseCoopClientMapPeople();
 	screens.paused = gfGamePaused;
 	screens.interfaceFlags = guiTacticalInterfaceFlags;
 	screens.radar = (gRadarRegion.uiFlags & MSYS_REGION_ENABLED) ? TRUE : FALSE;
@@ -182,7 +184,6 @@ void Enter(StockScreens& screens)
 	// A cheat would only change the copy.
 	gubCheatLevel = 0;
 	// The copy takes stock's soldiers, options and the contents of all packs for itself.
-	CloseCoopClientMapPeople();
 	ReleaseCoopClientStockPanels();
 	Prepare(screens);
 	(void)ReloadCoopClientMirror();

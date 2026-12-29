@@ -12,11 +12,13 @@
 #include "Campaign.h"
 #include "Campaign Types.h"
 #include "Civ Quotes.h"
+#include "DedicatedCoopWorldUse.h"
 #include "Dialogue Control.h"
 #include "Disease.h"
 #include "Drugs And Alcohol.h"
 #include "EditorMercs.h"
 #include "GameSettings.h"
+#include "HandItemUse.h"
 #include "Handle Items.h"
 #include "Handle UI.h"
 #include "Interface.h"
@@ -198,7 +200,7 @@ bool TacticalActorInteractions::beginSteal(
 		return false;
 
 	const INT16 actionPointCost =
-		GetAPsToStealItem(&actor, &target, static_cast<INT16>(actionGrid));
+		GetAPsToStealItem(&actor, &target, actionGrid);
 	if (!EnoughPoints(&actor, actionPointCost, 0, FALSE))
 		return false;
 
@@ -436,11 +438,8 @@ void tryRecruitVolunteer(
 void abandonBoxingForConversation(
 	std::uint8_t result)
 {
-	if (result != MSG_BOX_RETURN_YES)
-		return;
-
-	SetBoxingState(DISQUALIFIED);
-	TriggerNPCRecord(DARREN, 21);
+	if (result == MSG_BOX_RETURN_YES)
+		TacticalActorInteractions::abandonBoxing();
 }
 
 bool hasValidIntent(
@@ -577,6 +576,12 @@ void dropCaptiveHandItem(
 }
 }
 
+void TacticalActorInteractions::abandonBoxing()
+{
+	SetBoxingState(DISQUALIFIED);
+	TriggerNPCRecord(DARREN, 21);
+}
+
 bool TacticalActorInteractions::beginItemTransfer(
 	TacticalActor& actor)
 {
@@ -681,6 +686,12 @@ bool TacticalActorInteractions::startConversation(
 			 gGameExternalOptions.fPlayerCanAsktoSurrender) &&
 			TacticalActorConditions::canBeCaptured(target))
 		{
+			// The co-op server has no box to open: the player answers on their screen.
+			if (HandItemAnswersComeWithTheOrder())
+			{
+				OfferDedicatedCoopParley(actor, target);
+				return false;
+			}
 			if (gTacticalStatus.bBoxingState != NOT_BOXING)
 			{
 				DoMessageBox(

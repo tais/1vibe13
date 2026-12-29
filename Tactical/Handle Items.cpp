@@ -24,6 +24,7 @@
 #include "Grid Direction.h"
 #include <deque>
 #include "DedicatedCoopNativePrompt.h"
+#include "DedicatedCoopWorldUse.h"
 #include "screenids.h"
 	#include "Disease.h"
 	#include "Soldier Background Types.h"
@@ -569,7 +570,6 @@ void StartBombMessageBox( TacticalActor * pSoldier, INT32 sGridNo );
 
 // added by Flugente
 void StartTacticalFunctionSelectionMessageBox( TacticalActor * pSoldier, INT32 sGridNo,  INT8 bLevel );
-void UpdateGear();
 void StartCorpseMessageBox( TacticalActor * pSoldier, INT32 sGridNo,  INT8 bLevel );
 
 BOOLEAN	HandleCheckForBadChangeToGetThrough( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, INT32 sTargetGridNo , INT8 bLevel )
@@ -3410,7 +3410,12 @@ void HandleSoldierPickupItem( TacticalActor *pSoldier, INT32 iItemIndex, INT32 s
 					}
 					else
 					{
-						if ( usNum != 0 )
+						// On the co-op server nobody can click in the menu: the player picks
+						// from the list on their own screen.
+						if ( usNum != 0 && HandItemAnswersComeWithTheOrder() )
+						{
+						}
+						else if ( usNum != 0 )
 						{
 							// Freeze guy!
 							pSoldier->animationActivity().pause();
@@ -6442,7 +6447,7 @@ OBJECTTYPE* GetBetterSectorObject( UINT16 usItem, INT16 status, UINT8& arIndex )
 	return NULL;
 }
 
-void UpdateGear()
+void UpdateGear( BOOLEAN (*pfMayTouch)( const TacticalActor& ) )
 {
 	if ( IsJa2TacticalCombatActive() )
 		return;
@@ -6462,7 +6467,8 @@ void UpdateGear()
 	{
 		pSoldier = GetJa2SoldierRepository().resolve( bMercID );
 		//if the merc is in this sector
-		if ( pSoldier && pSoldier->roster().active() && pSoldier->roster().inSector() && (pSoldier->deployment().sectorX() == gWorldSectorX) && (pSoldier->deployment().sectorY() == gWorldSectorY) && (pSoldier->deployment().sectorZ() == gbWorldSectorZ) )
+		if ( pSoldier && pSoldier->roster().active() && pSoldier->roster().inSector() && (pSoldier->deployment().sectorX() == gWorldSectorX) && (pSoldier->deployment().sectorY() == gWorldSectorY) && (pSoldier->deployment().sectorZ() == gbWorldSectorZ) &&
+			( !pfMayTouch || pfMayTouch( *pSoldier ) ) )
 		{
 			// loop over inventory
 			INT8 invsize = (INT8)pSoldier->inventory().size( );									// remember inventorysize, so we don't call size() repeatedly
@@ -8448,6 +8454,20 @@ UINT8 StealItems(TacticalActor* pSoldier,TacticalActor* pOpponent, UINT8* ubInde
 		*ubIndexRet=pItemPool->iItemIndex;
 		MemFree( pItemPool);
 		return( 1);
+	}
+
+	// The co-op server has no screen to open the list on: the player who commands the
+	// thief picks from it on theirs.
+	if ( HandItemAnswersComeWithTheOrder() )
+	{
+		OfferDedicatedCoopStolenItems( *pSoldier, *pOpponent, pItemPool );
+		while ( pItemPool )
+		{
+			pTempItemPool = pItemPool->pNext;
+			MemFree( pItemPool );
+			pItemPool = pTempItemPool;
+		}
+		return( ubCount );
 	}
 
 	// Freeze guy!

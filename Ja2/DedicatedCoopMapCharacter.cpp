@@ -52,16 +52,21 @@ bool Counts(const CoopMapGroupOrder& order, TacticalActor& merc)
 		CanChangeSleepStatusForSoldier(&merc) != FALSE;
 }
 
-// The same for one of the others, as if the player had clicked them alone.
+// Which merc's training the player's yes pays for.
+std::uint8_t ParameterFor(const CoopMapGroupOrder& order, bool first) noexcept
+{
+	if (static_cast<AssignKind>(order.kind) != AssignKind::TrainMilitia) return order.parameter;
+	return order.parameter == CoopMapFeesOfAll ? std::uint8_t{1} : first ? order.parameter : std::uint8_t{0};
+}
+
+// The same for one of the others.
 bool Follow(const CoopBookView& view, const CoopBookOrder& bytes, const CoopMapGroupOrder& order, TacticalActor& merc)
 {
 	const TacticalEntityId id = GetJa2TacticalEntityId(merc);
 	if (order.what == CoopMapGroupWork::Assignment)
 	{
 		CoopBookAnswer refusal;
-		// Nobody agreed to a fee for another sector's militia.
-		return Went(AssignDedicatedCoopMapMerc(view, id, order.kind,
-			static_cast<AssignKind>(order.kind) == AssignKind::TrainMilitia ? 0 : order.parameter, refusal));
+		return Went(AssignDedicatedCoopMapMerc(view, id, order.kind, ParameterFor(order, false), refusal, false));
 	}
 	CoopAssignOrder work = order.work;
 	work.merc = id;
@@ -77,6 +82,7 @@ bool Follow(const CoopBookView& view, const CoopBookOrder& bytes, const CoopMapG
 }
 
 // Stock asks each of them in turn (ContractMenuBtnCallback); whoever does not want to says so.
+// The clicked merc is judged as in an order for them alone.
 CoopBookAnswer Extend(const CoopBookView& view, const CoopMapGroupOrder& order)
 {
 	using Code = DedicatedCoopContractCode;
@@ -87,7 +93,7 @@ CoopBookAnswer Extend(const CoopBookView& view, const CoopMapGroupOrder& order)
 	for (const TacticalEntityId& id : mercs)
 	{
 		const TacticalActor* const merc = OnTeam(id);
-		if (!merc || view.ownedByOther(id) || merc->employment().mercenaryType() != MERC_TYPE__AIM_MERC) continue;
+		if (!merc || (id != order.first && view.ownedByOther(id)) || merc->employment().mercenaryType() != MERC_TYPE__AIM_MERC) continue;
 		const Code code = ExtendDedicatedCoopContract(id, order.kind);
 		if (code == Code::Applied) ++extended;
 		else if (why == Code::NotAimMerc) why = code;
@@ -186,7 +192,7 @@ CoopBookAnswer RunDedicatedCoopMapGroup(const CoopBookView& view, const CoopBook
 			// Leaving somebody escorted behind is one person's own.
 			if (static_cast<AssignKind>(order.kind) == AssignKind::Unescort) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 			CoopBookAnswer refusal;
-			const AssignCode code = AssignDedicatedCoopMapMerc(view, order.first, order.kind, order.parameter, refusal);
+			const AssignCode code = AssignDedicatedCoopMapMerc(view, order.first, order.kind, ParameterFor(order, true), refusal);
 			// The loaded sector keeps them from it: nobody does it, and the player hears why.
 			if (code == AssignCode::WorldLoaded || code == AssignCode::OthersMerc)
 				return MakeCoopBookAnswer(code == AssignCode::WorldLoaded ? CoopBookOutcome::NotNow : CoopBookOutcome::Refused,

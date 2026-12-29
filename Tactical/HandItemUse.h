@@ -17,6 +17,7 @@ enum class HandItemUseKind : UINT8
 {
 	None,       // stock has no such use for this item
 	CutFence,
+	DisarmWire,
 	Repair,
 	Refuel,
 	TakeBlood,
@@ -29,7 +30,8 @@ enum class HandItemUseKind : UINT8
 	AttachCan,
 	Remote,
 	PlantBomb,
-	Corpse
+	Corpse,
+	XRay
 };
 
 enum class HandItemUseResult : UINT8

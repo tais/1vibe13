@@ -52,6 +52,9 @@ struct CoopClientBattleCursorInput
 	bool inTalkRange = false;
 	// The exit tile: whether the squad may leave by it.
 	bool exitAllowed = true;
+	// What there is to use under the mouse (CoopWorldUse.h), and whether the merc knows how.
+	std::uint8_t place = 0;
+	bool placeKnown = false;
 
 	bool has(std::uint8_t flag) const noexcept { return answered && (flags & flag) != 0; }
 };
@@ -155,6 +158,17 @@ inline std::uint16_t ChooseCoopClientBattleCursor(const CoopClientBattleCursorIn
 		case Cursor::AidActive: return ACTION_FIRSTAID_RED;
 		case Cursor::Throw: return GOOD_THROW_UICURSOR;
 		case Cursor::Look: return LOOK_UICURSOR;
+		case Cursor::Jump: return JUMP_OVER_UICURSOR;
+		case Cursor::NoUse: return INVALID_ACTION_UICURSOR;
+		case Cursor::Exchange: return EXCHANGE_PLACES_UICURSOR;
+		// HandleHackCursor.
+		case Cursor::Place:
+		{
+			constexpr UICursorDefines places[6]{HACK_GREY_UICURSOR, READFILE_GREY_UICURSOR, WATERTAP_GREY_UICURSOR,
+				SODAMACHINE_GREY_UICURSOR, MINIGAME_GREY_UICURSOR, GEARWHEEL_GREY_UICURSOR};
+			return input.place >= 1 && input.place <= 6 ? Plus(places[input.place - 1], input.placeKnown ? 0u : 1u)
+				: static_cast<std::uint16_t>(INVALID_ACTION_UICURSOR);
+		}
 		case Cursor::ExitGrid:
 			return !input.exitAllowed ? NOEXIT_GRID_UICURSOR : input.armed ? CONFIRM_EXIT_GRID_UICURSOR : EXIT_GRID_UICURSOR;
 		default: return CoopClientOwnCursor;

@@ -54,9 +54,12 @@ const char* CaptureDedicatedCoopCampaignEconomy(
 		if (slot < first || slot > last || captured.rosterCount == captured.roster.size())
 			return "friendly roster exceeds player team";
 		const auto& deployment = source->deployment();
+		// Stock keeps somebody who hides among the enemies ten levels deeper (ChangeSoldiersAssignment).
+		const int level = SPY_LOCATION(source->assignment().current()) && deployment.sectorZ() >= 10
+			? deployment.sectorZ() - 10 : deployment.sectorZ();
 		if (deployment.sectorX() < 1 || deployment.sectorX() > 16 ||
 			deployment.sectorY() < 1 || deployment.sectorY() > 16 ||
-			deployment.sectorZ() < 0 || deployment.sectorZ() > 3 ||
+			level < 0 || level > 3 ||
 			source->employment().endTime() < 0)
 			return "invalid friendly employment or sector";
 		auto& actor = captured.roster[captured.rosterCount++];
@@ -67,7 +70,7 @@ const char* CaptureDedicatedCoopCampaignEconomy(
 		actor.assignment = source->assignment().current();
 		actor.x = static_cast<std::uint8_t>(deployment.sectorX());
 		actor.y = static_cast<std::uint8_t>(deployment.sectorY());
-		actor.z = static_cast<std::uint8_t>(deployment.sectorZ());
+		actor.z = static_cast<std::uint8_t>(level);
 		actor.pendingHire = actor.assignment == IN_TRANSIT;
 		actor.betweenSectors = deployment.isBetweenSectors();
 		actor.inSector = source->roster().inSector() != FALSE;

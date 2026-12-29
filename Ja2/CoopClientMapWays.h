@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 // The right button on a destination takes the way of everybody selected away
@@ -45,8 +46,15 @@ public:
 		return false;
 	}
 	void sent() { if (!squads_.empty()) squads_.erase(squads_.begin()); }
-	void clear() noexcept { squads_.clear(); }
-	bool waiting() const noexcept { return !squads_.empty(); }
+	// One of them sits in the helicopter: Skyrider's way ends after the squads', by an order
+	// of his own.
+	void endFlight(TacticalEntityId passenger) noexcept { passenger_ = passenger; }
+	TacticalEntityId takeFlight() noexcept
+	{
+		return squads_.empty() ? std::exchange(passenger_, TacticalEntityId{}) : TacticalEntityId{};
+	}
+	void clear() noexcept { squads_.clear(); passenger_ = {}; }
+	bool waiting() const noexcept { return !squads_.empty() || passenger_.valid(); }
 
 private:
 	static const CoopSession::CoopCampaignGroup* SquadOf(const CoopSession::CoopCampaignGroups& groups, TacticalEntityId merc) noexcept
@@ -58,6 +66,7 @@ private:
 		return nullptr;
 	}
 	std::vector<StrategicGroupId> squads_;
+	TacticalEntityId passenger_{};
 };
 
 #endif

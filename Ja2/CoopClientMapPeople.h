@@ -61,5 +61,7 @@ TacticalActor* CoopClientMapPerson(TacticalEntityId merc) noexcept;
 const CoopSession::CoopMapCharacter* CoopClientMapCharacterOf(TacticalEntityId merc) noexcept;
 // Whether this player may give the merc an order that names several at once.
 bool CoopClientMapMine(TacticalEntityId merc) noexcept;
+// The same, with the car this one is and what they teach or learn.
+FullEngineCoopClientMapTeam::About CoopClientMapAbout(TacticalEntityId merc) noexcept;
 
 #endif

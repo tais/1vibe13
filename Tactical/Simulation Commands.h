@@ -166,6 +166,10 @@ struct TacticalFirstAidPreview
 };
 bool PreviewTacticalFirstAid(TacticalEntityId medic, TacticalEntityId patient,
 	TacticalFirstAidPreview& output) noexcept;
+// Stock's refusal of the click itself, for any patient; `surgery`: it asks about one instead.
+// CannotTreat when one of the two is not there.
+TacticalFirstAidRefusal TacticalFirstAidClickRefusal(TacticalEntityId medic, TacticalEntityId patient,
+	bool& surgery) noexcept;
 
 // Stock's cursor for the item in hand over a tile (UseHandItem): whether there
 // is anything to use it on, and the points the walk and the use take.

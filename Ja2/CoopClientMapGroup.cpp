@@ -4,6 +4,7 @@
 #include "CoopClientBook.h"
 #include "CoopClientMapBoxes.h"
 #include "CoopClientMapWays.h"
+#include "CoopClientVehicles.h"
 #include "FullEngineCoopClientMapContract.h"
 #include "FullEngineCoopClientMapTeam.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
@@ -14,6 +15,7 @@
 
 #include <Multiplayer/CoopMapCharacter.h>
 
+#include <algorithm>
 #include <array>
 #include <vector>
 
@@ -85,6 +87,9 @@ void EndCoopClientMapWays(TacticalEntityId merc, StrategicGroupId gone, const Co
 		std::vector<TacticalEntityId> others(MaximumCoopMapGroup);
 		others.resize(List && List->several() ? List->othersThan(merc, others.data(), others.size()) : 0);
 		Ways.end(groups, others, gone);
+		if (CoopClientHelicopterCarries(merc)) return;
+		const auto passenger = std::find_if(others.begin(), others.end(), &CoopClientHelicopterCarries);
+		if (passenger != others.end()) Ways.endFlight(*passenger);
 	}
 	catch (...) {}
 }
@@ -96,7 +101,13 @@ void SendCoopClientMapWays(const CoopCampaignGroups* groups) noexcept
 	{
 		CoopRouteOrder order;
 		CoopBookWriter bytes;
-		if (!Ways.next(*groups, order)) return;
+		if (!Ways.next(*groups, order))
+		{
+			// Nobody ends a way that is being drawn.
+			const TacticalEntityId passenger = Ways.takeFlight();
+			if (passenger.valid() && !CoopClientHelicopterPlotting()) (void)EndCoopClientHelicopterWay(passenger);
+			return;
+		}
 		WriteCoopRouteOrder(order, bytes);
 		if (SendCoopClientBookOrder(CoopRouteOrderKind, bytes)) Ways.sent();
 	}
@@ -110,7 +121,9 @@ CoopClientMapGroupSent SendCoopClientMapGroupAssignment(TacticalEntityId merc, s
 	order.what = CoopMapGroupWork::Assignment;
 	order.first = merc;
 	order.kind = kind;
-	order.parameter = parameter;
+	// The question about militia named the fees of all their sectors
+	// (FullEngineCoopClientMapAssign::FeesOf).
+	order.parameter = kind == TrainMilitia && parameter ? CoopMapFeesOfAll : parameter;
 	return Send(std::move(order));
 }
 

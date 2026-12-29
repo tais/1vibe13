@@ -5,6 +5,7 @@
 
 #include <Multiplayer/CoopCampaignTeam.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -209,7 +210,9 @@ public:
 	// The number a militia message prints (the trainer slots; for Full the
 	// town, 0 none) and the fee the question asks, as the click saw them.
 	std::uint8_t messageValue() const noexcept { return messageValue_; }
-	std::uint32_t messageFee() const noexcept { return messageFee_; }
+	std::uint32_t messageFee() const noexcept { return quotedFees_.total; }
+	// How many sectors that fee is for: more than one with several mercs selected.
+	std::uint16_t messageSectors() const noexcept { return quotedFees_.sectors; }
 	// The fee's YES/NO question rather than an OK box.
 	bool question() const noexcept { return message_ == Message::MilitiaFee; }
 	bool open() const noexcept { return first_ != Box::None; }
@@ -241,14 +244,46 @@ public:
 	}
 	void close() noexcept { *this = {}; }
 
+	// What stock's one question about militia asks for (BuildListOfUnpaidTrainableSectors):
+	// each unpaid sector where the merc, or somebody selected with them, can train.
+	struct Fees
+	{
+		std::uint16_t sectors = 0;
+		std::uint32_t total = 0;
+		bool operator==(const Fees& other) const noexcept { return sectors == other.sectors && total == other.total; }
+	};
+	static Fees FeesOf(const Team& team, const FullEngineCoopClientMapTeam* list, const Member& clicked) noexcept
+	{
+		Fees fees;
+		std::array<bool, 256> asked{};
+		std::uint64_t total = 0;
+		const auto add = [&](const Member& member) noexcept {
+			auto& known = asked[static_cast<std::uint8_t>((member.y - 1) * 16 + member.x - 1)];
+			if (known || !member.militiaFee) return;
+			known = true;
+			++fees.sectors;
+			total += member.militiaFee;
+		};
+		add(clicked);
+		if (list != nullptr && list->several() && list->chosen(clicked.actor))
+			for (std::size_t row = 0; row < list->count(); ++row)
+				if (const Member* const other = list->member(team, row); other != nullptr && list->chosen(other->actor) &&
+					!OnTheMove(*other) && other->militiaRefusal == CoopSession::CoopCampaignMilitiaRefusal::Allowed &&
+					(other->assignMenu & CoopSession::CoopCampaignAssignMenu::TrainMilitia)) add(*other);
+		// Nobody has more than that.
+		fees.total = static_cast<std::uint32_t>((std::min)(total, std::uint64_t{0x7FFFFFFF}));
+		return fees;
+	}
+
 	// Follows the replicated team: everything closes once the merc is gone,
 	// the boxes once the merc starts moving or no longer gets the open box.
 	// The fee's boxes close once what they quoted no longer holds (the merc
 	// moved, or the sector's fee or the merc's training checks changed): in
 	// stock nothing changes under them, here another player or the clock can,
 	// and YES must never pay a fee the player was not shown. Returns the
-	// merc's record while anything shows.
-	const Member* follow(const Team* team) noexcept
+	// merc's record while anything shows. `list`: the map's list, with who else
+	// is selected.
+	const Member* follow(const Team* team, const FullEngineCoopClientMapTeam* list = nullptr) noexcept
 	{
 		if (!active()) return nullptr;
 		const Member* member = team != nullptr && team->available ? CoopSession::FindCoopCampaignTeamMember(*team, merc_) : nullptr;
@@ -257,10 +292,11 @@ public:
 			close();
 			return nullptr;
 		}
+		fees_ = FeesOf(*team, list, *member);
 		if (first_ != Box::None && (OnTheMove(*member) || FirstBox(*member) != first_)) closeBoxes();
 		if ((message_ == Message::MilitiaFee || message_ == Message::MilitiaCantAfford) &&
 			(OnTheMove(*member) || member->x != quoted_[0] || member->y != quoted_[1] || member->z != quoted_[2] ||
-			 member->militiaFee != messageFee_ || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||
+			 !(fees_ == quotedFees_) || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||
 			 !(member->assignMenu & CoopSession::CoopCampaignAssignMenu::TrainMilitia)))
 			close();
 		if (!active())
@@ -441,7 +477,8 @@ private:
 	{
 		namespace Refusal = CoopSession::CoopCampaignMilitiaRefusal;
 		messageValue_ = member.militiaValue;
-		messageFee_ = member.militiaFee;
+		// Before the first follow() the merc's own is all there is.
+		quotedFees_ = fees_.sectors ? fees_ : Fees{std::uint16_t(member.militiaFee ? 1 : 0), member.militiaFee};
 		quoted_ = {member.x, member.y, member.z};
 		switch (member.militiaRefusal)
 		{
@@ -454,9 +491,9 @@ private:
 			case Refusal::Full: message_ = Message::MilitiaFull; return {};
 			default: message_ = Message::MilitiaTrainers; return {};
 		}
-		if (!member.militiaFee) return assign(Kind::TrainMilitia, 0);
+		if (!quotedFees_.sectors) return assign(Kind::TrainMilitia, 0);
 		closeBoxes();
-		message_ = balanceKnown && static_cast<std::int64_t>(balance) < static_cast<std::int64_t>(member.militiaFee)
+		message_ = balanceKnown && static_cast<std::int64_t>(balance) < static_cast<std::int64_t>(quotedFees_.total)
 			? Message::MilitiaCantAfford : Message::MilitiaFee;
 		return {};
 	}
@@ -480,7 +517,8 @@ private:
 	bool attribute_ = false;
 	Message message_ = Message::None;
 	std::uint8_t messageSquad_ = 0, messageValue_ = 0;
-	std::uint32_t messageFee_ = 0;
+	// As they stand, and as the question named them.
+	Fees fees_{}, quotedFees_{};
 	// The merc's sector when the fee was quoted.
 	std::array<std::uint8_t, 3> quoted_{};
 	TacticalEntityId merc_{};

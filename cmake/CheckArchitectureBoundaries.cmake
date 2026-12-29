@@ -4774,13 +4774,13 @@ extract_brace_bounded_slice(coop_conversation_source
 # 11.8: within stock's talk radius a talk now; beyond it stock's walk-up
 # (HandleTalkInit): to the talk spot found inside the path probe scope, with
 # the talk pending until the merc arrives. Somebody without a name says a line,
-# and whoever stock would answer with a question or a shop is no talk.
+# whoever can be captured gets stock's box on the player's screen, and a shop is no talk.
 require_ordered_fragments(coop_conversation_source
   "Somebody without a name may only be talked to for the line they say"
   "bool SaysALine(TacticalActor& merc, TacticalActor& person) noexcept"
-  "GetCivType(&person) == CIV_TYPE_NA ||"
-  "person.interaction().isNonNpcTrader()) return false;"
-  "TacticalActorConditions::canBeCaptured(person));")
+  "GetCivType(&person) == CIV_TYPE_NA) return false;"
+  "TacticalActorConditions::canBeCaptured(person)) return true;"
+  "!person.interaction().isNonNpcTrader();")
 require_ordered_fragments(coop_conversation_talk_slice
   "Talk preflight lost its idle-panel, exact-pair, stock-sight, stock-points, stock-radius or walk-up checks"
   "if (gfInTalkPanel || DedicatedCoopConversationStarting()) return Code::PanelBusy;"
@@ -5578,7 +5578,8 @@ require_ordered_fragments(coop_traverse_command_source
   "bool ResolveAuthoritativeMeleeAttack(const AuthoritativeMeleeAttackCommand& command,"
   "gbPublicOpplist[attacker->roster().team()][targetId] != SEEN_CURRENTLY)"
   "const UINT16 item = hand.exists() ? hand.usItem : NOTHING;"
-  "(Item[item].usItemClass != IC_BLADE && Item[item].usItemClass != IC_PUNCH))"
+  "const UINT16 weapon = DedicatedCoopMeleeWeapon(*attacker);"
+  "if (item != command.expectedHandItem || item >= MAXITEMS || weapon >= MAXITEMS)"
   "found.actionGrid = FindMeleeActionGrid(*attacker, command.expectedTargetGrid,"
   "EnoughPoints(attacker, actionPointCost, 0, FALSE) == FALSE)"
   "if (found.actionGrid != attacker->position().gridNo() &&"
@@ -5631,7 +5632,7 @@ require_ordered_fragments(coop_melee_tracker_source
   "bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;"
   "if (bound->launch_ && bound->roundCommitted_)"
   "void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) noexcept"
-  "!bound->melee_ || item != bound->handItem_)"
+  "!bound->melee_ || item != bound->strikeItem_)"
   "bound->roundCommitted_ = true;"
   "void RecordDedicatedCoopAttackLaunch(TacticalActor& actor, std::uint16_t item) noexcept"
   "bound->melee_ ||"
@@ -7328,6 +7329,7 @@ require_ordered_fragments(coop_move_preview_answer_source
   "if (identity.worldGeneration != request.worldGeneration)"
   "if (!shooterOwned)"
   "if (request.kind == CoopSession::CoopTacticalPreviewKind::Move)"
+  "std::uint16_t mode = CoopSession::CoopMoveGait(request.aim);"
   "if (!TacticalMoverFor(request.shooter, body, mode) ||"
   "PreviewTacticalMove(body, request.destination, mode, move)")
 file(READ "${SOURCE_ROOT}/Multiplayer/CoopTacticalPreview.h" coop_move_preview_protocol_source)
@@ -7416,6 +7418,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientPresentationRuntime.cpp" coop_
 require_ordered_fragments(coop_stock_mouse_runtime_source
   "Input must find the actor under the mouse when it is handled, not from the last drawn label"
   "static bool chooseHover(const FullEngineCoopClientPresentationView& view,"
+  "cycle.chosen(hover.actor.valid(), tile);"
   "GetMousePos(&mouse);"
   "bool resolveHover(FullEngineCoopClientHoverLabel& output) const noexcept"
   "view.snapshot == nullptr || view.resynchronizing)"
@@ -7474,8 +7477,9 @@ require_ordered_fragments(coop_stock_door_screen_source
   "RefreshDoorArrival(presentation, view);"
   "if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Queued) return;"
   "else if (receipt.status == CoopSession::CoopTacticalIntentReceiptStatus::Applied && PendingDoor.approach)"
+  "const bool person = !hand && ActorUnderMouse();"
   "const std::int32_t doorTile = DoorTileMeant(view, loot, static_cast<std::int32_t>(_EvMouseX(&event)),"
-  "!ActorUnderMouse() && Controller.doorReachable(view, doorTile))"
+  "!person && Controller.doorReachable(view, doorTile))"
   "const bool walks = !atDoor || door.wallSwitch;"
   "PendingDoor.approach = walks;")
 file(READ "${SOURCE_ROOT}/Tactical/Simulation Commands.cpp" coop_door_walk_up_command_source)
@@ -7594,18 +7598,19 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_talk_sc
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op tactical Screen must talk through stock's talk cursor"
   "bool Talkable(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
-  "(CoopClientHasName(actor) || CoopClientSaysALine(actor)) && !CoopClientWalksBy(actor, snapshot.turn().inCombat) &&"
+  "(CoopClientHasName(actor) || CoopClientSaysALine(actor) || (hostile && CoopClientMayGiveUp(actor))) &&"
+  "!CoopClientWalksBy(actor, snapshot.turn().inCombat) &&"
   "bool TalkCandidate(const TacticalWorldSnapshot& snapshot, const TacticalActorSnapshot& merc,"
   "if (!Talkable(snapshot, merc, actor)) return false;"
   "if (!CoopClientHasName(actor)) return false;"
   "return distance <= 16;"
   "TacticalEntityId TalkTargetUnderMouse(const FullEngineCoopClientControllerView& view) noexcept"
-  "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered)) ? hovered : TacticalEntityId{};"
+  "Talkable(*view.snapshot, *merc, *npc,\n\t\tTalkCursorUp() && Escorted(hovered), TalkCursorUp()) ? hovered : TacticalEntityId{};"
   "bool TalkToTargetUnderMouse(FullEngineCoopClientControllerView& view) noexcept"
   "const TacticalEntityId npc = TalkTargetUnderMouse(view);"
   "TalkCursor = false;"
   "request.payload = CoopSession::TalkTacticalIntent{npc};"
-  "input.overTalkTarget = TalkTargetUnderMouse(doorView).valid();")
+  "input.overTalkTarget = TalkTargetUnderMouse(doorView).valid() || TeammateToTalkTo(doorView).valid();")
 string(FIND "${coop_stock_talk_screen_source}" "CoopSession::TalkTacticalIntent{target}" coop_stock_talk_key_position)
 if(NOT coop_stock_talk_key_position EQUAL -1)
   message(FATAL_ERROR "The co-op tactical Screen must not talk from a key (stock talks by clicking the NPC)")
@@ -8647,8 +8652,8 @@ require_ordered_fragments(coop_map_team_screen_source
 require_ordered_fragments(coop_assignment_source
   "The server's squad orders (a squad, or any squad) must follow stock's SquadMenuBtnCallback and refuse what co-op leaves out"
   "bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept"
-  "return SPY_LOCATION(assignment) || (assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&"
-  "NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0);"
+  "return assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&"
+  "NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0;"
   "if (squad >= 0 && CanCharacterSquad(merc, squad) != CHARACTER_CAN_JOIN_SQUAD) return Code::Refused;"
   "if (DedicatedCoopSquadChangeDeferred(*merc)) return Code::Refused;"
   "merc->assignment().previous() = before;"
@@ -8656,7 +8661,8 @@ require_ordered_fragments(coop_assignment_source
   ": AddCharacterToSquad(merc, squad) != FALSE && merc->assignment().current() == squad;"
   "SetSoldierExitVehicleInsertionData(merc, merc->deployment().vehicleId(), merc->deployment().groupId());"
   "merc->assignment().mergeTraversalAllowance() = 0;"
-  "merc->assignment().desiredSquad() = NO_ASSIGNMENT;")
+  "merc->assignment().desiredSquad() = NO_ASSIGNMENT;"
+  "if (SPY_LOCATION(before)) ArriveOutOfHiding(*merc);")
 
 # S2e, stock's militia box from the main box's Militia line: stock's militia
 # error report becomes MilitiaTrainingRefusal's reasons (its boxes stay, over
@@ -8730,7 +8736,7 @@ require_ordered_fragments(coop_map_assign_source
   "return has(Menu::TrainMilitia) ? Shade::Green : has(Menu::TrainMilitiaBasic) ? Shade::Yellow : Shade::Gray;"
   "if ((message_ == Message::MilitiaFee || message_ == Message::MilitiaCantAfford) &&"
   "(OnTheMove(*member) || member->x != quoted_[0] || member->y != quoted_[1] || member->z != quoted_[2] ||"
-  "member->militiaFee != messageFee_ || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||"
+  "!(fees_ == quotedFees_) || member->militiaRefusal != CoopSession::CoopCampaignMilitiaRefusal::Allowed ||"
   "close();"
   "else if (second_ == Box::Militia) firstHighlight_ = Militia;"
   "case Militia: second_ = Box::Militia; break;"
@@ -8742,7 +8748,7 @@ require_ordered_fragments(coop_map_assign_source
   "case Refusal::Allowed: break;"
   "case Refusal::Enemies: message_ = Message::MilitiaEnemies; return {};"
   "default: message_ = Message::MilitiaTrainers; return {};"
-  "if (!member.militiaFee) return assign(Kind::TrainMilitia, 0);"
+  "if (!quotedFees_.sectors) return assign(Kind::TrainMilitia, 0);"
   "closeBoxes();"
   "? Message::MilitiaCantAfford : Message::MilitiaFee;")
 require_ordered_fragments(coop_map_team_screen_source
@@ -8891,6 +8897,7 @@ require_ordered_fragments(coop_client_screens_source
   "What the map's people and the battle's panels keep in stock's data must go before the laptop's copy comes: that empties the list of the packs' contents"
   "void Enter(StockScreens& screens)"
   "CloseCoopClientMapPeople();"
+  "screens.clock = CaptureJa2CampaignClock();"
   "ReleaseCoopClientStockPanels();"
   "(void)ReloadCoopClientMirror();"
   "void Leave(StockScreens& screens)"
@@ -10995,7 +11002,7 @@ require_ordered_fragments(coop_map_orders_source
   "if (there && !MayAssignInDedicatedCoopSector(view, *merc, kind, refusal))"
   "Code::OthersMerc"
   "if (there && DedicatedCoopSectorExitBusy()) return Code::WorldLoaded;"
-  "ApplyDedicatedCoopAssignment(identity, kind, parameter, here);"
+  "ApplyDedicatedCoopAssignment(identity, kind, parameter, here, clicked);"
   "RunDedicatedCoopMapActionOverSector("
   "case CoopCampaignAction::SetAssignment:"
   "return assigned(AssignDedicatedCoopMapMerc(view, identity, request.destinationX, request.destinationY, refusal));"
@@ -11446,10 +11453,10 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapCharacter.cpp" coop_map_group_serv
 require_ordered_fragments(coop_map_group_server_source
   "The server must decide a map order for several mercs one merc at a time, for this player's own only"
   "CoopBookAnswer Extend(const CoopBookView& view, const CoopMapGroupOrder& order)"
-  "if (!merc || view.ownedByOther(id) ||"
+  "if (!merc || (id != order.first && view.ownedByOther(id)) ||"
   "CoopBookAnswer RunDedicatedCoopMapGroup("
   "if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
-  "AssignDedicatedCoopMapMerc(view, order.first, order.kind, order.parameter, refusal);"
+  "AssignDedicatedCoopMapMerc(view, order.first, order.kind, ParameterFor(order, true), refusal);"
   "if (!merc || view.ownedByOther(id)) { ++cannot; continue; }"
   "if (Follow(view, bytes, order, *merc)) ++done;")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapPeople.cpp" coop_map_people_source)
@@ -11487,7 +11494,8 @@ require_ordered_fragments(coop_map_team_screen_source
   "SendCoopClientMapGroupContract(choice.merc, choice.length, MapTeamReplica);"
   "SendCoopClientMapGroupAssignment(member.actor, member.asleep ? Wake : Rest, 0) != CoopClientMapGroupSent::Alone"
   "SendCoopClientMapGroupAssignment(choice.merc, static_cast<std::uint8_t>(choice.kind), choice.stat);"
-  "if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapMine);"
+  "MapAssign.follow(MapTeamKnown ? &MapTeamReplica : nullptr, SectorAssign ? nullptr : &MapTeam)"
+  "if (!leftRelease) MapTeam.toggleAlike(MapTeamReplica, row, &CoopClientMapAbout);"
   "else if (control) MapTeam.toggle(row, &CoopClientMapMine);"
   "else MapTeam.chooseTo(row, &CoopClientMapMine);"
   "EndCoopClientMapWays(MapTeam.actor(row), group, *squads);")
@@ -11661,6 +11669,61 @@ require_ordered_fragments(pocket_popup_source
   "void popupCallbackPlaceLeastDamagedFromStack("
   "if ( gpPocketPopupHost ) {"
   "if ( CanItemFitInPosition(pSoldier, pObj, pocket, false)")
+# Using the world (Multiplayer/CoopWorldUse.h): machines, pockets, jumps, the talk with an
+# enemy and a surgery. Each order is checked again, a question stands only while what it is
+# about holds, and stock's functions leave it on the page instead of opening their box.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopWorldUse.cpp" coop_world_use_server_source)
+strip_cxx_comments(coop_world_use_server_source coop_world_use_server_code)
+require_ordered_fragments(coop_world_use_server_code
+  "The server must check who uses the world, ask stock again, and drop a question once it is about nothing"
+  "TacticalActor* Ready(const CoopBookView& view, const TacticalEntityId& id, CoopBookAnswer& answer)"
+  "const DedicatedCoopTacticalJa2LiveState live(GetGameContext());"
+  "DedicatedCoopPlayersPaused() || !live.captureTurn(turn) || !turn.worldLoaded ||"
+  "turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||"
+  "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "!state.controllable)"
+  "bool Holds(const StealOffer& offer)"
+  "bool Holds(const ParleyOffer& offer)"
+  "void DropOldQuestions()"
+  "bool MayRob(TacticalActor& thief, const TacticalActor& victim)"
+  "if (&thief == &victim || !InSight(victim) || victim.position().level() != thief.position().level()) return false;"
+  "for (const StealOffer& offer : steals) if (view.controls(offer.question.thief)) questions.steals.push_back(offer.question);"
+  "for (const ParleyOffer& offer : parleys) if (view.controls(offer.question.merc)) questions.parleys.push_back(offer.question);"
+  "if (victim->roster().team() == gbPlayerNum && !view.controls(steal.person)) return Refused(CoopUseReason::Theirs);"
+  "if (found == steals.end() || !Holds(*found)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);"
+  "if (found == parleys.end() || !Holds(*found)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);")
+if(coop_world_use_server_code MATCHES "DoMessageBox|HandleSurrenderOffer[(]|InitializeStealItemPickupMenu|SetPendingNewScreen")
+  message(FATAL_ERROR "Using the world must not open one of stock's boxes on the server")
+endif()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientWorldUse.cpp" coop_world_use_client_source)
+strip_cxx_comments(coop_world_use_client_source coop_world_use_client_code)
+require_ordered_fragments(coop_world_use_client_code
+  "The client must not lose an order to use the world without a word, nor ask a question it cannot show over and over"
+  "void AskAgain(std::uint16_t kind) noexcept"
+  "if (waiting.set)"
+  "AskAgain(kind);"
+  "return Tell(NotNow);"
+  "const bool sent = !late && SendCoopClientBookOrder(waiting.kind, waiting.order);"
+  "AskAgain(waiting.kind);"
+  "Tell(NotNow);"
+  "if (!button) break;"
+  "OpenParley(*parley);"
+  "if (box.kind == Kind::None) AnswerParley(0);")
+file(READ "${SOURCE_ROOT}/Tactical/TacticalActorInteractions.cpp" coop_parley_stock_source)
+require_ordered_fragments(coop_parley_stock_source
+  "On the co-op server the talk with an enemy must leave its question to the player's own screen"
+  "if (HandItemAnswersComeWithTheOrder())"
+  "OfferDedicatedCoopParley(actor, target);"
+  "Message[STR_ABANDON_FIGHT],"
+  "HandleSurrenderOffer(&target);")
+file(READ "${SOURCE_ROOT}/Tactical/Handle Items.cpp" coop_steal_stock_source)
+require_ordered_fragments(coop_steal_stock_source
+  "On the co-op server the thief's list must go to the player's own screen before stock freezes the game for it"
+  "UINT8 StealItems(TacticalActor* pSoldier,TacticalActor* pOpponent, UINT8* ubIndexRet)"
+  "if ( HandItemAnswersComeWithTheOrder() )"
+  "OfferDedicatedCoopStolenItems( *pSoldier, *pOpponent, pItemPool );"
+  "// Freeze guy!"
+  "InitializeStealItemPickupMenu(")
 # The colours of the chance to hit go to a player: they must not point at somebody unseen.
 file(READ "${SOURCE_ROOT}/Tactical/DisplayCover.cpp" coop_shot_display_source)
 string(REPLACE "\r\n" "\n" coop_shot_display_source "${coop_shot_display_source}")
@@ -11860,7 +11923,7 @@ strip_cxx_comments(coop_mine_screen_source coop_mine_screen_code)
 require_ordered_fragments(coop_mine_screen_code
   "The client must ask stock's questions about a mine and a trapped item, and send only the answer"
   "if (MineAsked >= 0) return TacticalBox::Mine;"
-  "if (TrapAsked) return TacticalBox::Trap;"
+  "if (TrapAsked || HandItemOrder.question() == HandItemQuestion::DisarmTripwire) return TacticalBox::Trap;"
   "!Controller.flaggedMineInReach(view, MineAsked)))"
   "TrapAsked = shown && Controller.trapQuestion(view);"
   "DISARM_DIALOG_DISARM, DISARM_DIALOG_INSPECT,"
@@ -12258,7 +12321,7 @@ require_ordered_fragments(coop_action_cursor_native_source
   "bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept"
   "return item < MAXITEMS && (Item[item].usItemClass & IC_GUN) != 0;"
   "std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept"
-  "if (weaponMode == WM_ATTACHED_BAYONET) return 0;"
+  "if (weaponMode == WM_ATTACHED_BAYONET) return (hand.usItemClass & IC_GUN) ? 2 : 0;"
   "if (weaponMode >= WM_ATTACHED_GL && weaponMode <= WM_ATTACHED_UB_AUTO) return (hand.usItemClass & IC_GUN) ? 1 : 0;"
   "if (HasItemFlag(item, CAMERA) || HasItemFlag(item, EMPTY_BLOOD_BAG) || HasItemFlag(item, MEDICAL_SPLINT) ||"
   "(hand.ubCursor != AIDCURS && ItemCanBeAppliedToOthers(item)))"
@@ -13190,7 +13253,9 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_stock_look_sc
 require_ordered_fragments(coop_stock_look_screen_source
   "The co-op tactical Screen must turn mercs with stock's look cursor"
   "bool LookCursorUp() noexcept"
-  "if (event.usEvent == RIGHT_BUTTON_UP && LookCursorUp())"
+  "if (event.usEvent == RIGHT_BUTTON_UP && (LookCursorUp() || HandCursorUp() || TalkCursorUp()))"
+  "if (!Controller.inventoryOpen() || !ResolveFullEngineCoopClientPresentationInventoryClick("
+  "LookCursor = HandCursor = TalkCursor = false;"
   "if (LookCursorUp() && click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)"
   "if (actor != nullptr && DirectionToward(*presentation.snapshot, actor->grid, click.grid, direction))"
   "if (key == ESC && LookCursorUp())"
@@ -13205,7 +13270,8 @@ require_ordered_fragments(coop_stock_look_screen_source
   "TalkCursorActor != Controller.selectedActor() ||"
   "return member != nullptr && member->epc;"
   "TalkCursor = answer.order == Order::Talk && !talk;"
-  "if (event.usEvent == RIGHT_BUTTON_UP && TalkCursorUp())"
+  "if (event.usEvent == RIGHT_BUTTON_UP && (LookCursorUp() || HandCursorUp() || TalkCursorUp()))"
+  "!panelClick.consumed)"
   "else if (!onPanel && TalkCursorUp())"
   "if (!SayWhyNoOrder(view)) (void)TalkToTargetUnderMouse(view);"
   "if (TalkToTargetUnderMouse(view) || talkCursor) continue;"
@@ -22632,7 +22698,7 @@ require_ordered_fragments(dedicated_live_first_aid_standing_start_test_slice
 require_ordered_fragments(dedicated_runtime_root_build
   "Native first-aid failure regressions lost isolated mandatory CTest registration or headless CI build closure"
   [=[foreach(native_dispatch_test IN ITEMS
-      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_saves
+      native_actor_structure native_coop_arrival native_coop_defensive_arrival native_coop_travel_commit native_coop_exit_grid native_coop_travel native_campaign_groups native_campaign_map native_campaign_knowledge native_campaign_time_controls equipment_change_dispatch authoritative_first_aid_failure authoritative_inventory_swap native_coop_skills native_coop_world_use native_coop_saves
       authoritative_item_box
       authoritative_inventory_transfer authoritative_ground_pickup authoritative_ground_drop native_coop_on_assignment_battle native_coop_routes native_coop_auto_resolve native_coop_vehicles)]=]
   [=[add_executable(${native_dispatch_test}_tests tests/${native_dispatch_test}_tests.cpp)]=]
@@ -22642,7 +22708,7 @@ require_ordered_fragments(dedicated_runtime_root_build
   "COMMAND authoritative_first_aid_failure_tests --missing-animation"
   "add_test(NAME authoritative_first_aid_standing_start"
   "COMMAND authoritative_first_aid_failure_tests --standing-start"
-  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_saves_tests"
+  "add_dependencies(ja2_headless_tests native_actor_structure_tests native_coop_arrival_tests native_coop_defensive_arrival_tests native_coop_travel_commit_tests native_coop_exit_grid_tests native_coop_travel_tests native_campaign_groups_tests native_campaign_map_tests native_campaign_knowledge_tests native_campaign_time_controls_tests equipment_change_dispatch_tests native_coop_skills_tests native_coop_world_use_tests native_coop_saves_tests"
   "authoritative_first_aid_failure_tests authoritative_inventory_swap_tests"
   "authoritative_item_box_tests"
   "authoritative_inventory_transfer_tests authoritative_ground_pickup_tests authoritative_ground_drop_tests native_coop_on_assignment_battle_tests native_coop_auto_resolve_tests native_coop_routes_tests native_coop_vehicles_tests)")
@@ -23200,7 +23266,7 @@ require_ordered_fragments(dedicated_live_door_controller_submit_slice
 foreach(dedicated_live_door_ui_contract IN ITEMS
     "Controller.selectingDoor()"
     "Controller.cancelDoorSelection()"
-    "!ActorUnderMouse() && Controller.doorReachable(view, doorTile)"
+    "!person && Controller.doorReachable(view, doorTile)"
     "Controller.clickDoor(view, doorTile)"
     "Controller.openDoorMenu(view, PendingDoor.grid)"
     "Controller.submitDoorAction(view, action)")
@@ -54752,7 +54818,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector hiding)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"
@@ -55057,7 +55123,11 @@ require_ordered_fragments(coop_interface_lock_source
   "UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent )"
   "if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )"
   "return( GAME_SCREEN );" "gfDisableRegionActive = TRUE;" "LockPauseState( 16 );"
-  "UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent )")
+  "UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent )"
+  "UINT32 UIHandleLABeginLockOurTurn( UI_EVENT *pUIEvent )"
+  "if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )"
+  "return( GAME_SCREEN );" "gfUserTurnRegionActive = TRUE;" "LockPauseState( 17 );"
+  "UINT32 UIHandleLAEndLockOurTurn( UI_EVENT *pUIEvent )")
 file(READ "${SOURCE_ROOT}/Tactical/Overhead.cpp" coop_undefined_interrupt_source)
 require_ordered_fragments(coop_undefined_interrupt_source
   "An interrupt without its own resolve point must resolve for the merc who paid, not for a selection the server lacks"

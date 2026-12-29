@@ -50,6 +50,7 @@ private:
 	std::uint64_t world_ = 0;
 	TacticalEntityId actor_{};
 	std::uint16_t handItem_ = 0;
+	std::uint16_t strikeItem_ = 0; // what a blow lands with: the hand item or the bayonet under it
 	std::uint16_t ammunition_ = 0;
 	bool roundCommitted_ = false; // a round fired or, in melee, the strike resolved
 	bool melee_ = false;
@@ -72,6 +73,9 @@ private:
 // What stock aims at a target with its target cursor: a gun, a throwing knife or
 // a rocket launcher. A grenade launcher or mortar is a throw instead.
 bool IsDedicatedCoopAimedWeapon(std::uint16_t item) noexcept;
+// What a blow of this merc strikes with: a blade or a fist weapon in the hand, the
+// empty hand (NOTHING) or the bayonet under a gun set to it. MAXITEMS: nothing.
+std::uint16_t DedicatedCoopMeleeWeapon(const TacticalActor& actor) noexcept;
 bool BindDedicatedCoopAttackState(DedicatedCoopAttackState&) noexcept;
 void UnbindDedicatedCoopAttackState(DedicatedCoopAttackState&) noexcept;
 bool DedicatedCoopAttackPending() noexcept;

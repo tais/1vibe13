@@ -361,6 +361,10 @@ extern UINT16 NumZombiesInSector();
 
 // Flugente: offer the enemy the chance to surrender
 void HandleSurrenderOffer( TacticalActor* pSoldier );
+// The same box answered on another machine: which of its four buttons do more than talk
+// (a bit for each), and what comes of one of them. The merc who asks is the selected one.
+UINT8 SurrenderOfferButtons( TacticalActor& target, SoldierID ubAsker );
+void AnswerSurrenderOffer( TacticalActor& target, UINT8 ubAnswer );
 
 // Flugente: attempt to convince a soldier to become a turncoat
 void HandleTurncoatAttempt( TacticalActor* pSoldier );

@@ -22,6 +22,7 @@
 #include "Campaign Types.h"
 #include "Cursor Control.h"
 #include "Cursors.h"
+#include "Facilities.h"
 #include "FileMan.h"
 #include "Font Control.h"
 #include "Font.h"
@@ -50,6 +51,7 @@
 #include "Squads.h"
 #include "Strategic Movement.h"
 #include "Strategic Path Types.h"
+#include "Strategic Town Loyalty.h"
 #include "Sys Globals.h"
 #include "TacticalActor.h"
 #include "TacticalActorEmploymentTypes.h"
@@ -906,6 +908,14 @@ int Pictures(int width)
 int Orders()
 {
 	CHECK(InitializeMemoryManager(), "memory");
+	// What the militia cost goes into the campaign's book.
+	Folder folder;
+	{
+		constexpr INT32 money = 5000;
+		std::ofstream book(folder.root / "TEMP" / "finances.dat", std::ios::binary);
+		book.write(reinterpret_cast<const char*>(&money), sizeof(money));
+	}
+	CHECK(InitializeFileManager(NULL) && Mount(folder.root), "files");
 	GetJa2SoldierRepository().initializeSlots();
 	ResetJa2TacticalActorRosters();
 	[[maybe_unused]] const auto screen = OverrideCurrentScreen(MAP_SCREEN);
@@ -1008,6 +1018,69 @@ int Orders()
 	answer = send(one, contract);
 	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail == 5 && Soldier(0).employment().endTime() == static_cast<INT32>(Minutes + 500) &&
 		LaptopSaveInfo.iCurrentBalance == 100, "without the money nobody stays longer, and nothing is paid");
+	contract.others = {id(1)};
+	answer = send(two, contract);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail == 5,
+		"the clicked one is asked as in an order for them alone, the other player's merc among the others is not");
+	contract.others = {id(1), id(3)};
+
+	std::puts("who trains together sleeps together");
+	gGameExternalOptions.ubSmartTrainingSleep = gGameExternalOptions.ubSmartTrainingWake = 1;
+	const auto lesson = [&](std::size_t slot, INT8 part) {
+		Soldier(slot).assignment().current() = part;
+		Soldier(slot).assignment().trainingStat() = STRENGTH;
+	};
+	lesson(0, TRAIN_TEAMMATE);
+	lesson(2, TRAIN_BY_OTHER);
+	answer = send(one, assign(Kind::Rest, 0, {}));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && asleep(0) && asleep(2), "the pupil lies down with the teacher");
+	answer = send(one, assign(Kind::Wake, 0, {}));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && !asleep(0) && !asleep(2), "and gets up with them");
+	answer = send(one, assign(Kind::Rest, 1, {0}));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && asleep(0) && !asleep(2), "but only when the teacher is the one who was clicked");
+	answer = send(one, assign(Kind::Wake, 0, {}));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && !asleep(0), "awake again");
+	gGameExternalOptions.ubSmartTrainingSleep = gGameExternalOptions.ubSmartTrainingWake = 0;
+
+	std::puts("militia in two sectors for one yes");
+	gGameExternalOptions.iMinLoyaltyToTrain = 20;
+	gGameExternalOptions.iMilitiaTrainingCost = 750;
+	gGameExternalOptions.iMaxMilitiaPerSector = 20;
+	gGameExternalOptions.iTrainingSquadSize = 5;
+	for (const INT16 x : {INT16{9}, INT16{10}}) StrategicMap[CALCULATE_STRATEGIC_INDEX(x, 1)].bNameId = OMERTA;
+	pTownNamesList[0] = OMERTA; pTownLocationsList[0] = CALCULATE_STRATEGIC_INDEX(9, 1); pTownNamesList[1] = 0;
+	gfTownUsesLoyalty[OMERTA] = TRUE; gfMilitiaAllowedInTown[OMERTA] = TRUE;
+	gTownLoyalty[OMERTA].fStarted = TRUE; gTownLoyalty[OMERTA].ubRating = 50;
+	NUM_FACILITY_TYPES = 2;
+	gFacilityTypes[1].ubTotalStaffLimit = gFacilityTypes[1].ubMilitiaTrainersAllowed = 4;
+	for (const INT16 x : {INT16{9}, INT16{10}}) gFacilityLocations[SECTOR(x, 1)][1].fFacilityHere = TRUE;
+	LaptopSaveInfo.iCurrentBalance = 5000;
+	for (const std::size_t slot : {std::size_t{0}, std::size_t{2}})
+	{
+		Soldier(slot).assignment().current() = PATIENT;
+		Soldier(slot).statistics().leadership() = 50;
+	}
+	Soldier(2).deployment().setSector(10, 1, 0);
+	const auto paid = [](INT16 x) { return SectorInfo[SECTOR(x, 1)].fMilitiaTrainingPaid != FALSE; };
+	CoopMapGroupOrder militia = assign(Kind::TrainMilitia, 0, {2});
+	answer = send(one, militia);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && now(0) == PATIENT && now(2) == PATIENT && !paid(9) && !paid(10) &&
+		LaptopSaveInfo.iCurrentBalance == 5000, "without a yes to the fee nobody trains, and nothing is paid");
+	militia.parameter = 1;
+	answer = send(one, militia);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && some(answer) && now(0) == TRAIN_TOWN && now(2) == PATIENT && paid(9) && !paid(10) &&
+		LaptopSaveInfo.iCurrentBalance == 4250, "a yes to the clicked merc's sector pays for no other");
+	Soldier(0).assignment().current() = PATIENT;
+	SectorInfo[SECTOR(9, 1)].fMilitiaTrainingPaid = FALSE;
+	militia.parameter = CoopMapFeesOfAll;
+	answer = send(one, militia);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && !some(answer) && now(0) == TRAIN_TOWN && now(2) == TRAIN_TOWN && paid(9) && paid(10) &&
+		LaptopSaveInfo.iCurrentBalance == 2750, "a yes to the fees of all pays each sector once");
+	answer = send(one, militia);
+	CHECK(answer.outcome == CoopBookOutcome::Applied && LaptopSaveInfo.iCurrentBalance == 2750, "and the same order again pays nothing");
+	Soldier(2).deployment().setSector(9, 1, 0);
+	NUM_FACILITY_TYPES = 0;
+	LaptopSaveInfo.iCurrentBalance = 100;
 
 	std::puts("what is no order");
 	CoopMapGroupOrder bad = assign(Kind::Unescort, 0, {1});

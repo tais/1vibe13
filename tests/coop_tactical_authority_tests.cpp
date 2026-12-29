@@ -582,7 +582,8 @@ void TestIntentCodec()
 		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::Timer, 5},
 		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::Timer, 0},
 		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::None, 1},
-		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, static_cast<HandItemQuestion>(8), 1},
+		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, HandItemQuestion::DisarmTripwire, 2},
+		UseHandItemTacticalIntent{0x04030201, 0, 0x0605, static_cast<HandItemQuestion>(9), 1},
 		UseHandItemTacticalIntent{0x04030201, 0, 0}, UseHandItemTacticalIntent{0x04030201, 2, 0x0605},
 		UseHandItemTacticalIntent{-1, 0, 0x0605}})
 	{
