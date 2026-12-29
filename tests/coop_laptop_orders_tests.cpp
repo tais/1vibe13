@@ -76,8 +76,47 @@ void Orders()
 	insurance.profile = 9; insurance.days = 14; insurance.price = 900;
 	(void)Trip(insurance, "an insurance");
 	CoopFlowerOrder flowers;
-	flowers.destination = 7; flowers.price = 40; flowers.signedCard = true;
+	flowers.bouquet = 9; flowers.extras = 5; flowers.nextDay = true; flowers.destination = 7; flowers.price = 40;
 	(void)Trip(flowers, "flowers");
+	CoopFlowerOrder readFlowers;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(flowers).bytes(), readFlowers) && readFlowers.bouquet == 9 &&
+		readFlowers.extras == 5 && readFlowers.nextDay && readFlowers.destination == 7 && readFlowers.price == 40,
+		"the whole form arrives");
+
+	CoopPmcOrder team;
+	team.regulars = 12; team.veterans = 3; team.sector = 255; team.price = 98765;
+	(void)Trip(team, "a team of the company");
+	CoopPmcOrder readTeam;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(team).bytes(), readTeam) && readTeam.regulars == 12 &&
+		readTeam.veterans == 3 && readTeam.sector == 255 && readTeam.price == 98765, "everyone of a team arrives");
+	CoopIntelOrder intel;
+	intel.what = CoopIntelOrder::Line; intel.number = 127; intel.text = 14; intel.price = 50;
+	(void)Trip(intel, "a line of the intel market");
+	CoopIntelOrder readIntel;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(intel).bytes(), readIntel) && readIntel.what == CoopIntelOrder::Line &&
+		readIntel.number == 127 && readIntel.text == 14 && readIntel.price == 50, "with all of what it said");
+	CoopPhotoOrder photo;
+	photo.photo = 209;
+	CHECK(Trip(photo, "a photo").size() == 1, "a photo is its number");
+
+	CoopWhoOrder who;
+	who.subscribe = true; who.price = 2000;
+	CHECK(Trip(who, "a subscription").size() == 5, "a subscription is yes or no and a price");
+	CoopMilitiaDismissOrder leaves;
+	leaves.militia = 70000;
+	CHECK(Trip(leaves, "one of the militia").size() == 4, "the militia are a long list");
+	CoopFactoriesOrder factories;
+	factories.lines = {{28, 23, 0, true}, {255, 254, 9, false}};
+	(void)Trip(factories, "two switches");
+	CoopFactoriesOrder readFactories;
+	CHECK(ReadCoopLaptopOrder(WriteCoopLaptopOrder(factories).bytes(), readFactories) && readFactories.lines.size() == 2 &&
+		readFactories.lines[0].on && readFactories.lines[1].sector == 255 && readFactories.lines[1].facility == 254 &&
+		readFactories.lines[1].line == 9 && !readFactories.lines[1].on, "every switch stays with its line");
+	factories.lines.resize(CoopFactoriesOrder::MaximumLines);
+	CHECK(WriteCoopLaptopOrder(factories).size() <= MaximumCoopBookOrderBytes, "every factory of a large campaign is one order");
+	factories.lines.resize(CoopFactoriesOrder::MaximumLines + 1);
+	CHECK(!ReadCoopLaptopOrder(WriteCoopLaptopOrder(factories).bytes(), readFactories) && readFactories.lines.size() == 2,
+		"more are none");
 
 	CoopBobbyRayOrder cart;
 	cart.destination = 9; cart.service = 2; cart.price = 20000;
@@ -109,13 +148,20 @@ void Orders()
 void Kinds()
 {
 	std::set<std::uint16_t> kinds;
-	for (unsigned number = 0; number <= static_cast<unsigned>(CoopLaptopOrder::ReadFile); ++number)
+	for (unsigned number = 0; number <= static_cast<unsigned>(CoopLaptopOrder::HandInPhoto); ++number)
 	{
 		const std::uint16_t kind = CoopLaptopOrderKind(static_cast<CoopLaptopOrder>(number));
 		CHECK(CoopBookOrderChapter(kind) == CoopBookChapter::Laptop, "an order of the laptop belongs to its chapter");
 		kinds.insert(kind);
 	}
-	CHECK(kinds.size() == 12, "every order has its own number");
+	CHECK(kinds.size() == 15, "every order has its own number");
+	for (const CoopLaptopOrder order : {CoopLaptopOrder::SubscribeWho, CoopLaptopOrder::SwitchFactories, CoopLaptopOrder::DismissMilitia})
+	{
+		const std::uint16_t kind = CoopLaptopOrderKind(order);
+		CHECK(CoopBookOrderChapter(kind) == CoopBookChapter::LaptopOrders2, "and what does not fit the chapter has a second one");
+		kinds.insert(kind);
+	}
+	CHECK(kinds.size() == 18, "with numbers of its own too");
 }
 
 // Palette names travel as short plain strings.

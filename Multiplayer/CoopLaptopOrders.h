@@ -18,11 +18,15 @@ enum class CoopLaptopOrder : std::uint8_t
 {
 	Mail = 0, HireAim = 1, AimTalk = 2, Seen = 3, OpenMercAccount = 4, PayMercs = 5,
 	HireMerc = 6, HireImp = 7, Insure = 8, BuyFromBobbyRay = 9, SendFlowers = 10,
-	ReadFile = 11
+	ReadFile = 11, HirePmcTeam = 12, BuyIntel = 13, HandInPhoto = 14,
+	// A chapter has sixteen kinds of orders: from here on they are of LaptopOrders2.
+	SubscribeWho = 16, SwitchFactories = 17, DismissMilitia = 18
 };
 constexpr std::uint16_t CoopLaptopOrderKind(CoopLaptopOrder order) noexcept
 {
-	return CoopBookOrderKind(CoopBookChapter::Laptop, static_cast<unsigned>(order));
+	const unsigned number = static_cast<unsigned>(order);
+	return number < 16 ? CoopBookOrderKind(CoopBookChapter::Laptop, number) :
+		CoopBookOrderKind(CoopBookChapter::LaptopOrders2, number - 16);
 }
 enum class CoopLaptopRefusal : std::uint32_t { Other = 0, NoMoney = 1, TeamFull = 2 };
 
@@ -162,14 +166,69 @@ struct CoopBobbyRayOrder
 		});
 	}
 };
-struct CoopFlowerOrder
+// People of the private military company, to a sector they can be landed in.
+struct CoopPmcOrder
 {
-	std::uint16_t destination = 0;
+	std::uint8_t regulars = 0, veterans = 0, sector = 0;
 	std::int32_t price = 0;
-	bool signedCard = false;
 	template <class Self, class Fields> static void fields(Self& self, Fields& f)
 	{
-		f(self.destination); f(self.price); f(self.signedCard);
+		f(self.regulars); f(self.veterans); f(self.sector); f(self.price);
+	}
+};
+// The intel market sells looks at a part of the map (`number` = which of the sixteen), and
+// the lines of its list, which also say what they are: their numbers shift.
+struct CoopIntelOrder
+{
+	enum : std::uint8_t { Scan = 0, AdvancedScan = 1, Line = 2 };
+	std::uint8_t what = Scan;
+	std::uint8_t number = 0, text = 0;
+	std::int32_t price = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f)
+	{
+		f(self.what); f(self.number); f(self.text); f(self.price);
+	}
+};
+struct CoopPhotoOrder
+{
+	std::uint8_t photo = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.photo); }
+};
+// The data of the World Health Organization, or no longer.
+struct CoopWhoOrder
+{
+	bool subscribe = false;
+	std::int32_t price = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.subscribe); f(self.price); }
+};
+// What a player switched on the page of the factories.
+struct CoopFactoriesOrder
+{
+	struct Line { std::uint8_t sector = 0, facility = 0, line = 0; bool on = false; };
+	std::vector<Line> lines;
+	static constexpr std::size_t MaximumLines = 256;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f)
+	{
+		f.rows(self.lines, 4, MaximumLines, [](auto& row, auto& line) {
+			row(line.sector); row(line.facility); row(line.line); row(line.on);
+		});
+	}
+};
+// One of the militia is let go, by the number of the roster.
+struct CoopMilitiaDismissOrder
+{
+	std::uint32_t militia = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f) { f(self.militia); }
+};
+struct CoopFlowerOrder
+{
+	std::uint8_t bouquet = 0, extras = 0;
+	bool nextDay = false;
+	std::uint16_t destination = 0;
+	std::int32_t price = 0;
+	template <class Self, class Fields> static void fields(Self& self, Fields& f)
+	{
+		f(self.bouquet); f(self.extras); f(self.nextDay); f(self.destination); f(self.price);
 	}
 };
 

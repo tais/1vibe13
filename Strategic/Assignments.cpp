@@ -8627,58 +8627,53 @@ void GetIntelInfoOfferings( int aInfo[] )
 	}
 }
 
-void GetIntelInfoTextAndPrice(int aInfoNumber, CHAR16 *aString, int& arIntelCost )
+UINT8 GetIntelInfoTextNumberAndPrice(int aInfoNumber, int& arIntelCost )
 {
-	wcscpy( aString, szIntelText[6] );
 	arIntelCost = 0;
 
 	if ( aInfoNumber < 0 )
 	{
-		wcscpy( aString, szIntelText[7] );
-		arIntelCost = 0;
+		return 7;
 	}
 	else if ( aInfoNumber < 0 + gStrategicStatus.usVIPsTotal )
 	{
-		wcscpy( aString, szIntelText[8] );
 		arIntelCost = 50;
+		return 8;
 	}
 	else if ( aInfoNumber < 0 + gStrategicStatus.usVIPsTotal + gEnemyHeliVector.size() )
 	{
-		wcscpy( aString, szIntelText[9] );
 		arIntelCost = 30;
+		return 9;
 	}
 	else if ( aInfoNumber < 0 + gStrategicStatus.usVIPsTotal + gEnemyHeliVector.size() + (UINT16)gTacticalStatus.Team[gbPlayerNum].bLastID - (UINT16)gTacticalStatus.Team[gbPlayerNum].bFirstID )
 	{
-		wcscpy( aString, szIntelText[10] );
 		arIntelCost = 30;
+		return 10;
 	}
 	// next 6: terrorist locations
 	else if ( aInfoNumber < 0 + gStrategicStatus.usVIPsTotal + gEnemyHeliVector.size() + (UINT16)gTacticalStatus.Team[gbPlayerNum].bLastID - (UINT16)gTacticalStatus.Team[gbPlayerNum].bFirstID + 6 )
 	{
-		wcscpy( aString, szIntelText[11] );
 		arIntelCost = 20;
+		return 11;
 	}
 	// next 3: raids
 	else if ( aInfoNumber < 0 + gStrategicStatus.usVIPsTotal + gEnemyHeliVector.size() + (UINT16)gTacticalStatus.Team[gbPlayerNum].bLastID - (UINT16)gTacticalStatus.Team[gbPlayerNum].bFirstID + 6 + 3 )
 	{
 		int raidtype = aInfoNumber - ( 0 + gStrategicStatus.usVIPsTotal + gEnemyHeliVector.size() + (UINT16)gTacticalStatus.Team[gbPlayerNum].bLastID - (UINT16)gTacticalStatus.Team[gbPlayerNum].bFirstID + 6 );
 
-		if ( raidtype == 0 )
+		if ( raidtype >= 0 && raidtype < 3 )
 		{
-			wcscpy( aString, szIntelText[12] );
 			arIntelCost = 15;
-		}
-		else if ( raidtype == 1 )
-		{
-			wcscpy( aString, szIntelText[13] );
-			arIntelCost = 15;
-		}
-		else if ( raidtype == 2 )
-		{
-			wcscpy( aString, szIntelText[14] );
-			arIntelCost = 15;
+			return static_cast<UINT8>( 12 + raidtype );
 		}
 	}
+
+	return 6;
+}
+
+void GetIntelInfoTextAndPrice(int aInfoNumber, CHAR16 *aString, int& arIntelCost )
+{
+	wcscpy( aString, szIntelText[GetIntelInfoTextNumberAndPrice( aInfoNumber, arIntelCost )] );
 }
 
 void BuyIntelInfo( int aInfoNumber )

@@ -14330,15 +14330,16 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 The Laptop button (and stock's L) opens stock's laptop on a client: the same pages, pictures, sounds, mouse and keys, run by
 stock's own code. It replaces the co-op text panel, which only the older installed probes still open.
 
-- **A copy of the campaign.** The server reads eleven parts of the running campaign with stock's own savers (options, quests
-  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team) and the clients
+- **A copy of the campaign.** The server reads fifteen parts of the running campaign with stock's own savers (options, quests
+  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team, the private
+  military company, the intel market, the history of the battles, the militia one by one) and the clients
   put them into stock's own data (`Multiplayer/CoopCampaignSections.*`, `Ja2/DedicatedCoopSections.*`,
   `Ja2/CoopCampaignSectionData.*`, `Ja2/CoopClientMirror.*`; chapter `Campaign` of the shared book). Only blocks that changed
   travel. After a break in the connection the client says what it still has.
 - **The screen.** `Ja2/CoopClientStockScreens.*` does for the laptop and stock's message boxes what the game loop does in
   single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
   player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player, also one about
-  a vehicle.
+  a vehicle or whether to go back to an older save, which then lies over the map.
 - **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
   A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, reading a file, a M.E.R.C. account, its bill and its mercs, a
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
@@ -14358,8 +14359,8 @@ stock's own code. It replaces the co-op text panel, which only the older install
   of the sector away for that time (`SectorPutAway`) and loads it again when the player goes back to the sector; the server
   and the other player keep playing in it. In a battle the button is gray: the team would wait for a player who reads mail.
 
-Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
-company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
+Left out on purpose: the sites whose records do not travel are hidden (rebel command, briefing room, encyclopedia; all three
+are switched off in the installed game's settings). Mister Kulba cannot be hired
 in the main campaign's M.E.R.C. Where people are who never worked for the players does not travel at all: no page shows it.
 
 **The first team.** The new game's laptop is this one too. Whoever is hired there, at A.I.M., at M.E.R.C. or as an I.M.P.
@@ -14504,6 +14505,76 @@ the sector here (the Mines button still does it). The creature lair's warp quest
 Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
 `native_coop_routes`, `native_coop_map_boxes`, `native_coop_map_boxes_dismiss`, `native_coop_on_assignment_battle_in-sector`,
 `full_engine_coop_client_campaign_action_input`, and the Python tests of the peaceful-sector and retreat probes.
+
+### Every page of the laptop, and what it changes
+
+All sites, mails, files and buttons were gone through on 26 December. "Order" means that the server does it with stock's own
+function and checks it first; everything else on the pages only looks at the copy.
+
+| Page | What a player can change there | In co-op |
+|---|---|---|
+| Finances, history | nothing (paging) | works |
+| Personnel | nothing: its buttons, the inventory and the lists of the dead and departed only show | works |
+| Files | "read" | order |
+| E-mail | "read", delete; a bookmark that a mail brings (I.M.P., M.E.R.C., the company, the roster, the market) | orders |
+| A.I.M. | hiring, a message, a merc who hangs up; the members' lists, archives, policies, links change nothing | orders |
+| M.E.R.C. | opening the account, paying it, hiring, what its owner said already | orders |
+| Bobby Ray | the cart and its parcel | order ("Bobby Ray" above) |
+| I.M.P. | the finished character | order |
+| Florist | flowers with a card: price, day, destination, and what the queen answers in Meduna | order |
+| Funeral service | nothing: a link to the florist and words of sympathy | works |
+| Insurance | contracts; info and comments change nothing | order |
+| Merc comparison | nothing | works |
+| Campaign history | nothing | works, the battles are a part of the copy |
+| Private military company | militia for money | order |
+| Intel market | a look at a part of the map, a line of the list, a photo handed in | orders |
+| W.H.O. | the subscription (needs the setting for strategic disease, off in the installed game) | order |
+| Production | the switches of the factories, sent when the page is left (setting for factories, off) | order |
+| Militia roster | dismissing one of them (setting for individual militia, off) | order |
+| Rebel command | the whole site (setting, off): directives, teams, actions and missions, none of which has an order | hidden |
+| Briefing room, encyclopedia | nothing in the campaign (settings, off) | hidden |
+
+No mail of this campaign asks for a decision: stock's only question about mail is whether to delete it. The mail in which
+Enrico waits for an answer belongs to Unfinished Business.
+
+- **The company (`Laptop/PMC.cpp`).** The server says where its people can land, because a client does not know which
+  sectors are quiet. A team that another player hired first, a sector that was lost or a higher price is "out of date", and
+  nobody pays. Like all hiring, a team, the subscription and a dismissal also go beside a won sector and wait for the end
+  of a battle.
+- **The intel market (`Laptop/Intelmarket.cpp`).** The two lines of the hour are the server's. A line is bought by its number
+  and its text together, since the numbers shift when a helicopter is lost. Nobody pays twice for the same look at the map
+  or the same line. Points, not money, so it also works while a squad is in a sector, as in stock. In single player a part of
+  the map that was bought stays in the list until the page is opened again; here it goes at once.
+- **The florist.** The price is worked out by the server from the bouquet, the extras and the delivery; the page's own sum is
+  only the most the player agreed to.
+- **Once.** A lost answer does not matter: the order comes again with its number and the server gives the old answer. What
+  two players ask for at the same time is paid by one of them.
+- **While somebody clicks.** These pages make their buttons anew when they are drawn again, and with two players the records
+  change while one of them clicks. So neither records nor an answer come to the page while the left mouse button is down. A
+  photo stays on the page when the other player hands in the one before it.
+- **Settings.** Prices come from each machine's own settings. Where a client's differ, the server refuses a price that is too
+  low as "changed", every time. A site that only one player's settings switch off stays open for the others.
+- **Orders.** `Multiplayer/CoopLaptopOrders.h`: the chapter Laptop has fifteen kinds in use; the last three
+  (`SubscribeWho`, `SwitchFactories`, `DismissMilitia`) are in the chapter LaptopOrders2.
+
+**What the market tells, on the map.** Stock's two last buttons beside the filters are there: Weather (R) and Intel (Q), with
+stock's pictures, colours, symbols, words and the note that comes with the first look. The server works both maps out with
+stock's own `DetermineMapIntelData` and sends them as pages 0 and 1 of the chapter Intel (`Multiplayer/CoopIntelMap.h`,
+`Ja2/DedicatedCoopIntelMap.*`, `Ja2/CoopClientIntelMap.*`): generals and terrorists the team knows of, raids, transports,
+turncoats, factories and the places the quests' script marks. Both also come while a sector is loaded, because the map can
+be opened over it. Once the intel map was looked at, a sector's box says the same
+in words, as in stock. The Weather button is only there when the settings allow rain, storms or snow. The button of the
+disease map is missing (the setting is off); its place stays free.
+
+Found on the way: a second line of text for the same sector on the intel map was built with the text as an argument of its
+own `swprintf`, which on some systems loses the first line, in single player too. A client whose own setting keeps only a
+few reports of battles in its saves would also have cut the server's history.
+
+Tests: `coop_laptop_orders`, `native_coop_laptop_orders` (the company, the market, photos, the subscription, the factories,
+the roster, flowers and the queen, the two maps, and that the pages change nothing on a client), `native_campaign_sections`,
+`coop_client_map_knowledge`, `full_engine_coop_client_campaign_action_input` (buttons and keys). The probes
+`full_engine_coop_installed_laptop.py` (thirteen pages more) and `full_engine_coop_installed_map_filters.py` (weather, intel)
+have not run on the installed game yet.
 
 **The crate in O3.** The remote control that opens the statue there, stock's way into the palace, lies in a crate that no
 player could open: neither of its two pictures has the open flag, and co-op took it for plain furniture. Five crates in P3
@@ -14798,7 +14869,8 @@ refusal ended the server.
 has been in (`Multiplayer/CoopUnderground.h`); both go into stock's own list (`TellStockWhatLiesBelow`), so the names of these
 sectors are stock's. A level nobody has entered is on neither page.
 
-Left: weather, intel and disease on the map, the items' list, militia orders with a right click, and flying the helicopter.
+Weather and intel came later with the laptop's sites ("Every page of the laptop"). Left: disease on the map, the items' list,
+militia orders with a right click, and flying the helicopter.
 
 Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
 `native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
