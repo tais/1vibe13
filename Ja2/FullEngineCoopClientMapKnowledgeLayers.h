@@ -3,6 +3,8 @@
 
 #include "FullEngineCoopClientMapKnowledge.h"
 
+#include <Multiplayer/CoopIntelMap.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -34,10 +36,17 @@ struct FullEngineCoopClientMapKnowledgeView
 	const CoopSession::CoopCampaignKnowledge* knowledge = nullptr;
 	FullEngineCoopClientMapFilters::Colour colour = FullEngineCoopClientMapFilters::Colour::Normal;
 	bool teams = false, militia = false, mines = false, items = false;
+	// The two maps that take the shading's place; null: nothing is known yet.
+	const CoopSession::CoopIntelMap* intel = nullptr;
+	const CoopSession::CoopWeatherMap* weather = nullptr;
 	bool movingLanding = false;   // the landing zone is on the cursor (gfInChangeArrivalSectorMode)
 	FullEngineCoopClientMapKnowledgeTexts texts;
 	bool known() const noexcept { return knowledge != nullptr && knowledge->available; }
-	bool airspace() const noexcept { return colour != FullEngineCoopClientMapFilters::Colour::Normal; }
+	bool airspace() const noexcept
+	{
+		return colour == FullEngineCoopClientMapFilters::Colour::Airspace ||
+			colour == FullEngineCoopClientMapFilters::Colour::AirspaceSams;
+	}
 };
 
 // What the last frame drew, for the probes.
@@ -47,6 +56,8 @@ struct FullEngineCoopClientMapKnowledgeDrawn
 	std::uint32_t townIcons = 0, samIcons = 0, siteNames = 0, mineIcons = 0, mineTexts = 0, mineBorders = 0;
 	std::uint32_t enemyBoxes = 0, enemyTanks = 0, unknownEnemies = 0, arrows = 0, items = 0;
 	std::uint32_t enemyHelicopters = 0;
+	// Sectors with the colour of their weather or their intel, and the intel's symbols and words.
+	std::uint32_t weather = 0, intelColours = 0, intelSymbols = 0, intelWords = 0;
 	bool landing = false, helicopter = false;
 	std::uint8_t landingX = 0, landingY = 0;
 };
@@ -73,5 +84,7 @@ void DrawFullEngineCoopClientMapForces(const FullEngineCoopClientMapKnowledgeVie
 	const FullEngineCoopClientMapPlaces& places) noexcept;
 // The enemy's helicopters in airspace, and Skyrider's: over everything.
 void DrawFullEngineCoopClientMapHelicopters(const FullEngineCoopClientMapKnowledgeView& view) noexcept;
+// ShowIntelOnMap: the symbols and words of the intel map, over the helicopters.
+void DrawFullEngineCoopClientMapIntel(const FullEngineCoopClientMapKnowledgeView& view) noexcept;
 
 #endif

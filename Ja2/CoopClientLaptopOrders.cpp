@@ -50,6 +50,8 @@ struct Waiting
 	std::uint16_t kind = 0;
 	CoopBookWriter bytes;
 	std::optional<CoopLaptopSeenOrder> seen;
+	// No page waits for it, but the player hears when nothing came of it.
+	bool told = false;
 };
 
 class ClientOrders final : public LaptopOrders
@@ -117,11 +119,58 @@ public:
 					purchase.fUsed != FALSE});
 		return ask(CoopLaptopOrder::BuyFromBobbyRay, WriteCoopLaptopOrder(order), then);
 	}
-	bool sendFlowers(UINT16 destination, INT32 price, bool signedCard, LaptopReply then) override
+	bool sendFlowers(const LaptopFlowers& flowers, LaptopReply then) override
 	{
 		CoopFlowerOrder order;
-		order.destination = destination; order.price = price; order.signedCard = signedCard;
+		order.bouquet = flowers.bouquet; order.extras = flowers.extras; order.nextDay = flowers.nextDay;
+		order.destination = flowers.destination; order.price = flowers.price;
 		return ask(CoopLaptopOrder::SendFlowers, WriteCoopLaptopOrder(order), then);
+	}
+	bool hirePmcTeam(UINT8 regulars, UINT8 veterans, UINT8 sector, INT32 price, LaptopReply then) override
+	{
+		CoopPmcOrder order;
+		order.regulars = regulars; order.veterans = veterans; order.sector = sector; order.price = price;
+		return ask(CoopLaptopOrder::HirePmcTeam, WriteCoopLaptopOrder(order), then);
+	}
+	bool buyIntelScan(UINT8 region, bool advanced, INT32 price, LaptopReply then) override
+	{
+		CoopIntelOrder order;
+		order.what = advanced ? CoopIntelOrder::AdvancedScan : CoopIntelOrder::Scan;
+		order.number = region; order.price = price;
+		return ask(CoopLaptopOrder::BuyIntel, WriteCoopLaptopOrder(order), then);
+	}
+	bool buyIntelOffer(const LaptopIntelOffer& offer, LaptopReply then) override
+	{
+		CoopIntelOrder order;
+		order.what = CoopIntelOrder::Line;
+		order.number = static_cast<std::uint8_t>(offer.number); order.text = offer.text; order.price = offer.price;
+		return ask(CoopLaptopOrder::BuyIntel, WriteCoopLaptopOrder(order), then);
+	}
+	bool handInPhoto(UINT8 photo, LaptopReply then) override
+	{
+		CoopPhotoOrder order;
+		order.photo = photo;
+		return ask(CoopLaptopOrder::HandInPhoto, WriteCoopLaptopOrder(order), then);
+	}
+	bool subscribeWho(bool subscribe, INT32 price, LaptopReply then) override
+	{
+		CoopWhoOrder order;
+		order.subscribe = subscribe; order.price = price;
+		return ask(CoopLaptopOrder::SubscribeWho, WriteCoopLaptopOrder(order), then);
+	}
+	void switchFactories(const std::vector<LaptopFactorySwitch>& lines) override
+	{
+		CoopFactoriesOrder order;
+		for (const LaptopFactorySwitch& line : lines)
+			if (order.lines.size() < CoopFactoriesOrder::MaximumLines)
+				order.lines.push_back({line.sector, line.facility, line.line, line.on});
+		quiet.push_back({CoopLaptopOrderKind(CoopLaptopOrder::SwitchFactories), WriteCoopLaptopOrder(order), {}, true});
+	}
+	bool dismissMilitia(UINT32 militia, LaptopReply then) override
+	{
+		CoopMilitiaDismissOrder order;
+		order.militia = militia;
+		return ask(CoopLaptopOrder::DismissMilitia, WriteCoopLaptopOrder(order), then);
 	}
 	void explain(LaptopAnswer) override
 	{
@@ -266,7 +315,9 @@ bool TakeCoopClientLaptopAnswer(const CoopBookAnswer& answer)
 		if (answer.outcome == CoopBookOutcome::Lost || orders.quiet.empty()) return true;
 		if (answer.outcome == CoopBookOutcome::Applied && orders.quiet.front().seen)
 			orders.settling.push_back({{answer.number, Now()}, std::move(*orders.quiet.front().seen)});
+		const bool told = orders.quiet.front().told && answer.outcome != CoopBookOutcome::Applied;
 		orders.quiet.pop_front();
+		if (told) return false;
 	}
 	return true;
 }

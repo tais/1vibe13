@@ -3866,9 +3866,7 @@ void SetBookMark(INT32 iBookId)
 {
 	if (!IsValidBookmarkId(iBookId)) return;
 	// These show records a co-op client does not have.
-	if (gLaptopGate.mirror && (iBookId == CAMPAIGNHISTORY_BOOKMARK || iBookId == WHO_BOOKMARK ||
-		iBookId == PMC_BOOKMARK || iBookId == MILITIAROSTER_BOOKMARK || iBookId == INTELMARKET_BOOKMARK ||
-		iBookId == PRODUCTION_BOOKMARK || iBookId == REBELCOMMAND_BOOKMARK || iBookId == BRIEFING_ROOM_BOOKMARK ||
+	if (gLaptopGate.mirror && (iBookId == REBELCOMMAND_BOOKMARK || iBookId == BRIEFING_ROOM_BOOKMARK ||
 		iBookId == ENCYCLOPEDIA_BOOKMARK)) return;
 	NormalizeBookmarkList(LaptopSaveInfo.iBookMarkList);
 	LaptopUiStateModel::AppendUniqueSentinel(

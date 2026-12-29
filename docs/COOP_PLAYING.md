@@ -312,6 +312,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Contracts, assignments, sleep | Click the merc's column in the list |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
+| Weather, and what the team has learned | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
@@ -323,8 +324,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
-- **Laptop:** it does not show the later sites (campaign history, W.H.O., private military company, militia roster,
-  intelligence, production, rebel command) nor the encyclopedia.
+- **Laptop:** three sites are hidden, also when your settings switch them on: rebel command, the briefing room and the
+  encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
