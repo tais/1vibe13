@@ -1,7 +1,6 @@
-#include "CoopCampaignHireAuthority.h"
-#include "CoopCampaignActionAuthority.h"
+#include "CoopCampaignHire.h"
+#include <algorithm>
 #include <cstdio>
-#include <stdexcept>
 
 using namespace CoopSession;
 namespace
@@ -27,13 +26,6 @@ CoopCampaignAimQuotes Quotes()
 	q.gearAvailable = true; q.salary = {100, 600, 1100}; q.medicalDeposit = 300; q.gearCost = 50;
 	q.total = {400, 450, 900, 950, 1400, 1450};
 	value.quotes[1].profile = 254; value.quotes[1].status = CoopCampaignAimQuoteStatus::Unsupported;
-	return value;
-}
-CoopCampaignHireRequest Request()
-{
-	CoopCampaignHireRequest value;
-	value.sessionEpoch = 1; value.controlRevision = 1; value.economyRevision = 2; value.quoteRevision = 3;
-	value.requestId = 4; value.profile = 0; value.days = 7; value.buyGear = true;
 	return value;
 }
 void EconomyCodec()
@@ -201,206 +193,40 @@ void SnapshotRevisionExhaustion()
 	CHECK(!quotes.observe(changedQuotes) && SameCoopCampaignAimQuotes(oldQuotes,quotes.value()),
 		"quote economy rebinding cannot bypass exhausted quote revision");
 }
-void HireCodec()
+// The terms of a laptop order and the offer they pick.
+void HireTerms()
 {
-	auto source = Request(); source.sessionEpoch = UINT64_C(0x0102030405060708);
-	CoopCampaignHireRequestBytes bytes{}, expected{{'J','2','H','Q', static_cast<std::uint8_t>(CurrentProtocolVersion),
-		static_cast<std::uint8_t>(CurrentProtocolVersion >> 8),7,1,8,7,6,5,4,3,2,1,
-		1,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,3,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0}};
-	CHECK(EncodeCoopCampaignHireRequest(source, bytes) && bytes == expected, "exact hire request contains no client price, destination or claimed identity");
-	CoopCampaignHireRequest decoded = source;
-	for (std::size_t length = 0; length <= bytes.size() + 1; ++length)
-		if (length != bytes.size()) CHECK(!DecodeCoopCampaignHireRequest(bytes.data(), length, decoded) && SameCoopCampaignHireRequest(source, decoded), "nonexact hire request length is transactional");
-	for (unsigned at : {0u,1u,2u,3u,4u,5u,6u,7u,49u,50u,51u,52u,53u,54u,55u})
-	{
-		auto bad = bytes; bad[at] ^= 0xff;
-		CHECK(!DecodeCoopCampaignHireRequest(bad.data(), bad.size(), decoded) && SameCoopCampaignHireRequest(source, decoded), "malformed contract and padding cannot replace request");
-	}
-	for (unsigned at : {8u,16u,24u,32u,40u})
-	{
-		auto bad = bytes; std::fill(bad.begin() + at, bad.begin() + at + 8, 0);
-		CHECK(!DecodeCoopCampaignHireRequest(bad.data(), bad.size(), decoded), "zero binding and replay ID rejected");
-	}
-	for (unsigned days : {1u,7u,14u}) for (bool gear : {false,true})
-	{
-		source.days = days; source.buyGear = gear;
-		CHECK(EncodeCoopCampaignHireRequest(source, bytes) && DecodeCoopCampaignHireRequest(bytes.data(), bytes.size(), decoded) &&
-			SameCoopCampaignHireRequest(source, decoded) && CoopCampaignHireChoiceIndex(days, gear) < 6, "all six native contract choices roundtrip");
-	}
-	CHECK(CoopCampaignHireChoiceIndex(2, false) == 6 && !DecodeCoopCampaignHireRequest(nullptr, 56, decoded), "invalid contract never silently selects a price");
-	for (unsigned outcome = 1; outcome <= 11; ++outcome)
-	{
-		CoopCampaignHireResult result; result.request = source; result.controlRevision = 5; result.economyRevision = 4; result.quoteRevision = 7;
-		result.outcome = static_cast<CoopCampaignHireOutcome>(outcome); result.nativeAttempted = outcome == 1 || outcome == 9;
-		if (outcome == 1) { result.actor = {0, 0x04030201}; result.chargedTotal = 1400; result.nativeDetail = 0x0102; }
-		CoopCampaignHireResultBytes encoded; CoopCampaignHireResult out;
-		CHECK(EncodeCoopCampaignHireResult(result, encoded) && encoded[82] == outcome && DecodeCoopCampaignHireResult(encoded.data(), encoded.size(), out) &&
-			SameCoopCampaignHireRequest(source, out.request) && out.outcome == result.outcome && out.nativeAttempted == result.nativeAttempted &&
-			out.controlRevision == result.controlRevision && out.economyRevision == result.economyRevision && out.quoteRevision == result.quoteRevision &&
-			out.actor == result.actor && out.chargedTotal == result.chargedTotal && out.nativeDetail == result.nativeDetail,
-			"every terminal receipt preserves its eligibility stamps and explicit native attempt boundary");
-		CHECK(encoded[56] == 5 && encoded[64] == 4 && encoded[72] == 7, "receipt revisions have independent fixed wire positions");
-		if (outcome == 1) CHECK(encoded[84] == 1 && encoded[87] == 4 && encoded[88] == 120 && encoded[89] == 5 && encoded[92] == 2 && encoded[93] == 1, "native identity, debit and detail have explicit widths");
-		for (std::size_t length = 0; length <= encoded.size() + 1; ++length)
-			if (length != encoded.size()) CHECK(!DecodeCoopCampaignHireResult(encoded.data(), length, out) && out.outcome == result.outcome, "result size rejection preserves prior receipt");
-		for (unsigned at : {0u,1u,2u,3u,4u,5u,6u,7u,50u,51u,52u,53u,54u,55u,82u,83u,94u,95u})
+	CoopCampaignHireRequest terms;
+	terms.sessionEpoch = 1; terms.economyRevision = 2; terms.quoteRevision = 3; terms.profile = 0;
+	const auto quotes = Quotes();
+	const CoopCampaignAimQuote* const offer = FindCoopCampaignAimQuote(quotes, 0);
+	CHECK(offer == &quotes.quotes[0] && FindCoopCampaignAimQuote(quotes, 254) == &quotes.quotes[1] &&
+		!FindCoopCampaignAimQuote(quotes, 5), "a merc's offer is found by the profile, and only when there is one");
+	if (!offer) return;
+	std::int32_t last = 0;
+	for (const std::uint8_t days : {std::uint8_t{1}, std::uint8_t{7}, std::uint8_t{14}})
+		for (const bool gear : {false, true})
 		{
-			auto bad = encoded; bad[at] ^= 0xff;
-			CHECK(!DecodeCoopCampaignHireResult(bad.data(), bad.size(), out) && out.outcome == result.outcome, "invalid result header and flags cannot replace receipt");
+			terms.days = days; terms.buyGear = gear;
+			const std::size_t choice = CoopCampaignHireChoiceIndex(days, gear);
+			CHECK(ValidCoopCampaignHireRequest(terms) && choice < offer->total.size() && offer->total[choice] > last,
+				"each of stock's six contracts has its own price");
+			if (choice < offer->total.size()) last = offer->total[choice];
 		}
-		if (outcome != 1) for (unsigned at : {80u,81u,84u,85u,86u,87u,88u,89u,90u,91u})
-		{
-			auto bad = encoded; bad[at] = 1; CHECK(!DecodeCoopCampaignHireResult(bad.data(), bad.size(), out), "unused actor/debit fields must be zero in rejected receipts");
-		}
-		if (result.nativeAttempted)
-		{
-			result.economyRevision = source.economyRevision - 1; CHECK(!ValidCoopCampaignHireResult(result), "attempted receipt cannot regress its eligibility economy stamp");
-			result.economyRevision = source.economyRevision; result.quoteRevision = source.quoteRevision - 1;
-			CHECK(!ValidCoopCampaignHireResult(result), "attempted receipt cannot regress its eligibility quote stamp");
-			result.quoteRevision = source.quoteRevision; result.controlRevision = source.controlRevision;
-			CHECK(!ValidCoopCampaignHireResult(result), "native attempt must consume shared barrier");
-		}
-		else { result.nativeDetail = 1; CHECK(!ValidCoopCampaignHireResult(result), "preflight receipt cannot claim native detail"); }
-	}
-}
-struct Fixture
-{
-	PeerIdentity identities[2]{Identity(1),Identity(2)};
-	CoopCampaignHireAuthority::Peer peers[2]{{identities[0],TransportPeer{1}},{identities[1],TransportPeer{2}}};
-	CoopCampaignStatusLedger status;
-	CoopCampaignEconomy economy = Economy(); CoopCampaignAimQuotes quotes = Quotes(); CoopCampaignHireAuthority authority;
-	Fixture()
+	CHECK(CoopCampaignHireChoiceIndex(2, false) == 6, "an unknown contract never silently selects a price");
+	terms.days = 2; CHECK(!ValidCoopCampaignHireRequest(terms), "nor is it a valid order");
+	terms.days = 7; terms.profile = 255; CHECK(!ValidCoopCampaignHireRequest(terms), "nobody's profile cannot be hired");
+	terms.profile = 254; CHECK(ValidCoopCampaignHireRequest(terms), "the last profile can");
+	for (unsigned missing = 0; missing < 3; ++missing)
 	{
-		CoopCampaignStatus clock; clock.phase = CoopCampaignPhase::Strategic;
-		CHECK(status.beginSession(1) && status.observe(clock, identities, 2) && authority.reconcile(peers, 2), "two admitted campaign peers");
+		auto unbound = terms;
+		(missing == 0 ? unbound.sessionEpoch : missing == 1 ? unbound.economyRevision : unbound.quoteRevision) = 0;
+		CHECK(!ValidCoopCampaignHireRequest(unbound), "an order without the balance and the offers it was read against is no order");
 	}
-	CoopCampaignHireRequest request(std::uint64_t id = 1) const
-	{
-		auto r = Request(); r.controlRevision = status.value().timeControlRevision; r.economyRevision = economy.revision;
-		r.quoteRevision = quotes.revision; r.requestId = id; return r;
-	}
-	CoopCampaignHireOutcome validate(CoopCampaignHireRequest r) const
-	{ return ValidateCoopCampaignHireRequest(r, status.value(), economy, quotes, true, true, true); }
-};
-void Eligibility()
-{
-	using O = CoopCampaignHireOutcome; Fixture f; auto r = f.request();
-	CHECK(f.validate(r) == O::Applied && f.status.value().timeLeader != f.peers[1].identity, "either ready player can hire independently of time leadership");
-	auto held = f.status.value();
-	held.meanwhile = {1, CoopCampaignMeanwhileScene::FirstBattle}; held.pauseLocked = true;
-	CHECK(ValidCoopCampaignStatus(held) &&
-		ValidateCoopCampaignHireRequest(r, held, f.economy, f.quotes, true, true, true) == O::Unavailable,
-		"a held native scene blocks an otherwise affordable and authorized hire");
-	CHECK(ValidateCoopCampaignHireRequest(r,f.status.value(),f.economy,f.quotes,false,true,true) == O::NotReady &&
-		ValidateCoopCampaignHireRequest(r,f.status.value(),f.economy,f.quotes,true,false,true) == O::Unauthorized &&
-		ValidateCoopCampaignHireRequest(r,f.status.value(),f.economy,f.quotes,true,true,false) == O::Unavailable, "readiness, authorization and native context are independent gates");
-	for (unsigned fault = 0; fault < 4; ++fault)
-	{
-		auto bad = r;
-		if (fault == 0) ++bad.sessionEpoch; if (fault == 1) ++bad.controlRevision;
-		if (fault == 2) ++bad.economyRevision; if (fault == 3) ++bad.quoteRevision;
-		CHECK(f.validate(bad) == (fault == 3 ? O::StaleQuote : O::Stale), "exact epoch, shared control, economic and offer revision barriers");
-	}
-	f.quotes.economyRevision++; CHECK(f.validate(r) == O::StaleQuote, "mixed native capture generations cannot authorize hiring"); f.quotes = Quotes();
-	f.economy.balance = 949; CHECK(f.validate(r) == O::InsufficientFunds, "salary, deposit and selected gear are included in affordability");
-	f.economy.balance = 950; CHECK(f.validate(r) == O::Applied, "exact funds are sufficient");
-	f.economy.roster[0].profile = r.profile; f.economy.roster[0].pendingHire = true; f.economy.roster[0].arrivalMinutes = 1800; f.economy.roster[0].group = {};
-	CHECK(f.validate(r) == O::AlreadyHired, "pending native hire prevents duplicate profile before it joins a strategic group"); f.economy = Economy();
-	f.economy.mercenaryLimit = 1; CHECK(f.validate(r) == O::Unavailable, "native team capacity gates eligibility"); f.economy = Economy();
-	auto& q = f.quotes.quotes[0]; q.gearAvailable = false; q.gearCost = 0; q.total = {400,0,900,0,1400,0};
-	CHECK(f.validate(r) == O::Unsupported, "no gear choice cannot be inferred from a zero quote");
-	r.buyGear = false; CHECK(f.validate(r) == O::Applied, "salary-only contract remains available");
-	q = {}; q.status = CoopCampaignAimQuoteStatus::Unwilling; q.willingnessReason = 4;
-	CHECK(f.validate(r) == O::Unavailable, "native willingness refusal cannot be overridden by shared policy");
-	q.status = CoopCampaignAimQuoteStatus::AlreadyHired; q.willingnessReason = 0; CHECK(f.validate(r) == O::AlreadyHired, "server profile status can reject duplicate outside copied friendly roster");
-	q.status = CoopCampaignAimQuoteStatus::Unsupported; CHECK(f.validate(r) == O::Unsupported, "unrepresentable native price is explicit unsupported");
-}
-void ReceiptsAndBarriers()
-{
-	using O = CoopCampaignHireOutcome; Fixture f; unsigned hires = 0, debits = 0, events = 0;
-	auto apply = [&](const CoopCampaignHireRequest& r) {
-		CHECK(f.status.value().timeControlRevision > r.controlRevision && f.authority.deliveries()[1].pending,
-			"receipt and shared barrier reserved before constructing actor, debiting and scheduling");
-		++hires; ++debits; ++events; return CoopCampaignHireNativeResult{O::Applied,{5,9},950,17};
-	};
-	const auto first = f.request();
-	CHECK(f.authority.submit(first,f.peers[1],true,true,true,f.status,f.economy,f.quotes,apply) && hires == 1, "nonleader executes shared native hire");
-	const auto original = f.authority.deliveries()[1].result;
-	CHECK(original.nativeAttempted && original.controlRevision == first.controlRevision + 1 && original.actor == TacticalEntityId({5,9}) && original.chargedTotal == 950,
-		"receipt captures exact native identity and server debit at consumed revision");
-	CHECK(f.authority.submit(first,f.peers[0],true,true,true,f.status,f.economy,f.quotes,apply) && hires == 1 && f.authority.deliveries()[0].result.outcome == O::Stale,
-		"competing peer cannot spend against consumed shared barrier");
-	CHECK(!f.authority.submit(f.request(2),f.peers[1],true,true,true,f.status,f.economy,f.quotes,apply), "undelivered receipt applies bounded backpressure");
-	f.authority.delivered(1); f.economy.roster[0].profile = first.profile; ++f.economy.revision;
-	f.quotes = {}; f.quotes.sessionEpoch = 1; f.quotes.revision = 8; f.quotes.economyRevision = f.economy.revision;
-	CHECK(f.authority.submit(first,f.peers[1],false,false,false,f.status,f.economy,f.quotes,apply) && hires == 1 && debits == 1 && events == 1 &&
-		f.authority.deliveries()[1].result.outcome == O::Applied && f.authority.deliveries()[1].result.quoteRevision == original.quoteRevision,
-		"lost historical receipt replays through changed roster and unavailable quotes without a second debit/event");
-	CoopCampaignHireResultBytes encoded; CHECK(EncodeCoopCampaignHireResult(f.authority.deliveries()[1].result,encoded), "historical receipt is valid without current old quote");
-	f.authority.delivered(1); auto conflict = first; conflict.days = 14;
-	CHECK(!f.authority.submit(conflict,f.peers[1],true,true,true,f.status,f.economy,f.quotes,apply), "same replay ID with different terms never executes");
-	conflict = f.request(); CHECK(!f.authority.submit(conflict,f.peers[1],true,true,true,f.status,f.economy,f.quotes,apply), "old ID cannot be revived with refreshed stamps");
-	f.economy = Economy(); f.quotes = Quotes(); f.authority.delivered(0);
-	CoopCampaignActionAuthority actions;
-	CoopCampaignActionAuthority::Peer actionPeers[2]{{f.identities[0],TransportPeer{1}},{f.identities[1],TransportPeer{2}}};
-	CHECK(actions.reconcile(actionPeers,2), "separate travel receipt ledger shares native control state");
-	CoopCampaignGroups groups; groups.sessionEpoch = groups.revision = 1; groups.available = true; groups.groupCount = groups.memberCount = 1;
-	groups.groups[0].id = {1,1}; groups.groups[0].x = 9; groups.groups[0].y = 1; groups.groups[0].memberCount = 1; groups.members[0].actor = {0,1};
-	CoopCampaignActionRequest travel; travel.sessionEpoch = 1; travel.controlRevision = first.controlRevision; travel.groupsRevision = travel.requestId = 1;
-	travel.group = {1,1}; travel.destinationX = 10; travel.destinationY = 1; unsigned moves = 0;
-	CHECK(actions.submit(travel,actionPeers[0],true,true,true,f.status,groups,[&](const CoopCampaignActionRequest&) { ++moves; return CoopCampaignActionNativeResult{CoopCampaignActionOutcome::Applied,0}; }) &&
-		actions.deliveries()[0].result.outcome == CoopCampaignActionOutcome::Applied && moves == 1, "a hire that came first does not stop a squad's order");
-	auto next = f.request(2); CHECK(f.status.consumeTimeControlRevision(next.controlRevision), "separate time control consumes same revision");
-	CHECK(f.authority.submit(next,f.peers[1],true,true,true,f.status,f.economy,f.quotes,apply) && f.authority.deliveries()[1].result.outcome == O::Stale && hires == 1,
-		"time mutation invalidates previously prepared hire");
-}
-void TransportAndFailure()
-{
-	using O = CoopCampaignHireOutcome; Fixture f; unsigned calls = 0;
-	auto nativeReject = [&](const CoopCampaignHireRequest&) { ++calls; return CoopCampaignHireNativeResult{O::NativeRejected,{},0,73}; };
-	auto r = f.request(UINT64_MAX);
-	CHECK(f.authority.submit(r,f.peers[0],true,true,true,f.status,f.economy,f.quotes,nativeReject) && calls == 1 &&
-		f.authority.deliveries()[0].result.nativeAttempted && f.authority.deliveries()[0].result.nativeDetail == 73 && !f.authority.failed(), "native rejection consumes barrier but is terminal and retryable with new request");
-	f.authority.delivered(0);
-	CHECK(!f.authority.submit(f.request(1),f.peers[0],true,true,true,f.status,f.economy,f.quotes,nativeReject) && calls == 1, "request ID exhaustion never wraps within a transport");
-	CHECK(f.authority.reconcile(f.peers,2) && f.authority.submit(r,f.peers[0],false,false,false,f.status,f.economy,f.quotes,nativeReject) && calls == 1,
-		"same-transport resync retains terminal high-water receipt");
-	const auto old = f.peers[0]; f.peers[0].transport = TransportPeer{3};
-	CHECK(f.authority.reconcile(f.peers,2) && !f.authority.submit(f.request(),old,true,true,true,f.status,f.economy,f.quotes,nativeReject) &&
-		f.authority.submit(f.request(),f.peers[0],true,true,true,f.status,f.economy,f.quotes,nativeReject) && calls == 2, "replacement transport starts own sequence and rejects old attributed traffic");
-	CoopCampaignHireAuthority::Peer duplicates[2]{f.peers[0],f.peers[1]}; duplicates[1].transport = duplicates[0].transport;
-	CHECK(!f.authority.reconcile(duplicates,2) && !f.authority.reconcile(nullptr,1) && !f.authority.reconcile(f.peers,5), "invalid reconciliation cannot replace live receipt table");
-	f.authority.delivered(0);
-	auto fail = [&](const CoopCampaignHireRequest&) { ++calls; return CoopCampaignHireNativeResult{O::Failed,{},0,91}; };
-	CHECK(f.authority.submit(f.request(2),f.peers[0],true,true,true,f.status,f.economy,f.quotes,fail) && calls == 3 && f.authority.failed(), "partial native failure latches fail-stop");
-	f.authority.delivered(0); const auto before = f.status.value().timeControlRevision;
-	CHECK(f.authority.submit(f.request(3),f.peers[0],true,true,true,f.status,f.economy,f.quotes,nativeReject) && calls == 3 &&
-		!f.authority.deliveries()[0].result.nativeAttempted && f.status.value().timeControlRevision == before, "failed host cannot attempt later hiring or consume another barrier");
-	CHECK(f.authority.reconcile(nullptr,0) && f.authority.reconcile(f.peers,2) && f.authority.failed(), "connection churn cannot clear partial native failure");
-	for (unsigned fault = 0; fault < 5; ++fault)
-	{
-		Fixture broken;
-		auto bad = [&](const CoopCampaignHireRequest&) -> CoopCampaignHireNativeResult {
-			if (fault == 0) throw std::runtime_error("native failure");
-			if (fault == 1) return {O::Applied,{2,3},949,0};
-			if (fault == 2) return {O::Applied,{},950,0};
-			if (fault == 3) return {O::Stale,{},0,0};
-			return {O::NativeRejected,{2,3},0,0};
-		};
-		CHECK(broken.authority.submit(broken.request(),broken.peers[0],true,true,true,broken.status,broken.economy,broken.quotes,bad) && broken.authority.failed() &&
-			broken.authority.deliveries()[0].result.outcome == O::Failed && broken.authority.deliveries()[0].result.nativeAttempted &&
-			broken.authority.deliveries()[0].result.actor == TacticalEntityId{} && !broken.authority.deliveries()[0].result.chargedTotal,
-			"exception, wrong price, missing identity or contradictory native result fail closed after consumed barrier");
-	}
-	Fixture exhausted;
-	const_cast<CoopCampaignStatus&>(exhausted.status.value()).timeControlRevision = UINT64_MAX;
-	CHECK(exhausted.authority.submit(exhausted.request(),exhausted.peers[0],true,true,true,exhausted.status,exhausted.economy,exhausted.quotes,nativeReject) &&
-		exhausted.authority.failed() && !exhausted.authority.deliveries()[0].result.nativeAttempted && calls == 3 &&
-		ValidCoopCampaignHireResult(exhausted.authority.deliveries()[0].result), "barrier exhaustion fails before native call with valid explicit unattempted receipt");
 }
 }
 int main()
 {
-	EconomyCodec(); QuotesCodec(); SnapshotRevisions(); SnapshotRevisionExhaustion(); HireCodec(); Eligibility(); ReceiptsAndBarriers(); TransportAndFailure();
+	EconomyCodec(); QuotesCodec(); SnapshotRevisions(); SnapshotRevisionExhaustion(); HireTerms();
 	return failures ? 1 : 0;
 }

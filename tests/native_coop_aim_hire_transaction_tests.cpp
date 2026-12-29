@@ -3,7 +3,6 @@
 #include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
 #include "DedicatedCoopCampaignAimQuotes.h"
-#include "CoopCampaignHireAuthority.h"
 #include "CampaignLedger.h"
 #include "CampaignEventAdapter.h"
 #include "Game Events.h"
@@ -270,7 +269,7 @@ Observed Capture(std::uint8_t days)
 	value.economy.sessionEpoch = 1; value.economy.revision = 2;
 	CHECK(!CaptureDedicatedCoopCampaignAimQuotes(value.economy, value.quotes), "actual native AIM offers captured");
 	value.quotes.sessionEpoch = 1; value.quotes.revision = 3; value.quotes.economyRevision = 2;
-	value.request = {1, 1, 2, 3, 1, 0, days, false};
+	value.request = {1, 2, 3, 0, days, false};
 	CHECK(ValidCoopCampaignEconomy(value.economy) && ValidCoopCampaignAimQuotes(value.quotes) &&
 		value.quotes.quoteCount == 1 && value.quotes.quotes[0].status == CoopCampaignAimQuoteStatus::Available,
 		"server snapshots contain a canonical available offer");
@@ -448,44 +447,6 @@ void PartialPaymentFailures(Fixture& fixture)
 			"failure exposes only accounting effects whose native write/close already completed");
 	}
 }
-void DuplicateReceipt(Fixture& fixture)
-{
-	fixture.reset(true); auto observed = Capture(7);
-	PeerIdentity identities[2]{}; identities[0][0] = 1; identities[1][0] = 2;
-	CoopCampaignHireAuthority::Peer peers[2]{{identities[0], TransportPeer{1}}, {identities[1], TransportPeer{2}}};
-	CoopCampaignStatusLedger status; CoopCampaignStatus clock; clock.phase = CoopCampaignPhase::Strategic;
-	CoopCampaignHireAuthority authority;
-	CHECK(status.beginSession(1) && status.observe(clock, identities, 2) && authority.reconcile(peers, 2), "real shared authority starts");
-	unsigned nativeCalls = 0;
-	const auto apply = [&](const CoopCampaignHireRequest& request) {
-		++nativeCalls;
-		CHECK(status.value().timeControlRevision > request.controlRevision, "shared barrier consumed before native paid hire");
-		const auto result = HireDedicatedCoopAimMerc(request, observed.economy, observed.quotes);
-		CHECK(result.code == Code::Applied, "authority invokes actual successful upper hire");
-		return result.code == Code::Applied
-			? CoopCampaignHireNativeResult{CoopCampaignHireOutcome::Applied, result.actor, result.chargedTotal, 0}
-			: CoopCampaignHireNativeResult{};
-	};
-	const auto request = observed.request;
-	CHECK(authority.submit(request, peers[1], true, true, true, status, observed.economy, observed.quotes, apply) && nativeCalls == 1,
-		"nonleader can commit one native paid hire through shared authority");
-	const auto receipt = authority.deliveries()[1].result;
-	CHECK(receipt.outcome == CoopCampaignHireOutcome::Applied && receipt.chargedTotal == 900 && receipt.actor.valid(), "successful receipt holds exact native outcome");
-	CHECK(!CaptureDedicatedCoopCampaignEconomy(observed.economy), "post-hire roster recaptured");
-	observed.economy.sessionEpoch = 1; observed.economy.revision = 3;
-	CHECK(!CaptureDedicatedCoopCampaignAimQuotes(observed.economy, observed.quotes), "post-hire offers recaptured");
-	observed.quotes.sessionEpoch = 1; observed.quotes.revision = 4; observed.quotes.economyRevision = 3;
-	const auto finance = fixture.read("finances.dat"), history = fixture.read("History.dat");
-	const auto identity = NextJa2TacticalEntityIncarnation();
-	const auto eventIdentity = GetJa2CampaignEventQueue().nextIdentity();
-	authority.delivered(1);
-	CHECK(authority.submit(request, peers[1], false, false, false, status, observed.economy, observed.quotes, apply) && nativeCalls == 1 &&
-		authority.deliveries()[1].result.actor == receipt.actor && authority.deliveries()[1].result.chargedTotal == receipt.chargedTotal &&
-		fixture.read("finances.dat") == finance && fixture.read("History.dat") == history &&
-		NextJa2TacticalEntityIncarnation() == identity && GetJa2CampaignEventQueue().nextIdentity() == eventIdentity &&
-		GetJa2CampaignEventQueue().size() == 1 && LaptopSaveInfo.iCurrentBalance == 9100,
-		"lost receipt replays through changed native roster and offers without another actor, event or debit");
-}
 }
 
 int main()
@@ -503,7 +464,7 @@ int main()
 		Fixture fixture;
 		for (bool deposit : {false, true}) for (std::uint8_t days : {1, 7, 14}) SuccessfulHire(fixture, deposit, days);
 		SuccessfulEquipmentHire(fixture, false); SuccessfulEquipmentHire(fixture, true);
-	PreflightFailures(fixture); PartialPaymentFailures(fixture); DuplicateReceipt(fixture);
+	PreflightFailures(fixture); PartialPaymentFailures(fixture);
 		fixture.reset(true); const auto observed = Capture(7);
 		fixture.makeReadonly(); RejectUnchanged(fixture, observed, Code::QuotesUnavailable);
 		CHECK(!std::filesystem::exists(fixture.root / "TEMP/finances.dat") && !std::filesystem::exists(fixture.root / "TEMP/History.dat"),

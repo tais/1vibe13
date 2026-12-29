@@ -6,7 +6,7 @@
 #include "CoopCampaignGroups.h"
 #include "CoopCampaignTime.h"
 #include "CoopCampaignAction.h"
-#include "CoopCampaignHire.h"
+#include "CoopCampaignEconomy.h"
 #include "CoopConversation.h"
 #include "CoopMessageLog.h"
 #include "CoopExitGrids.h"
@@ -226,13 +226,6 @@ public:
 	FullEngineCoopClientResult sendBookOrder(std::uint16_t kind, std::uint64_t seen,
 		const std::vector<std::uint8_t>& bytes) noexcept;
 	bool takeBookAnswer(CoopBookAnswer& answer) noexcept;
-	FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
-	FullEngineCoopClientResult receiveCampaignHireResult(const std::uint8_t* bytes, std::size_t size) noexcept;
-	bool campaignHirePending() const noexcept { return pendingCampaignHire_.requestId != 0; }
-	const CoopCampaignHireResult* lastCampaignHireResult() const noexcept
-	{
-		return campaignStatus() && !campaignHirePending() && lastCampaignHireResult_.request.requestId ? &lastCampaignHireResult_ : nullptr;
-	}
 	FullEngineCoopClientResult requestCampaignTime(CoopCampaignTimeAction action) noexcept;
 	FullEngineCoopClientResult receiveCampaignTimeResult(const std::uint8_t* bytes, std::size_t size) noexcept;
 	bool campaignTimePending() const noexcept { return pendingCampaignTime_.requestId != 0; }
@@ -417,10 +410,6 @@ private:
 	CoopCampaignTravelPreviewRequest pendingTravelPreview_{};
 	CoopCampaignTravelPreviewResult travelPreview_{};
 	std::uint64_t nextTravelPreviewRequestId_ = 1;
-	CoopCampaignHireRequest pendingCampaignHire_;
-	CoopCampaignHireResult lastCampaignHireResult_;
-	std::int32_t pendingCampaignHireQuotedTotal_ = 0;
-	std::uint64_t nextCampaignHireRequestId_ = 1;
 	CoopCampaignActionRequest pendingCampaignAction_;
 	CoopCampaignActionResult lastCampaignActionResult_;
 	std::uint64_t nextCampaignActionRequestId_ = 1;

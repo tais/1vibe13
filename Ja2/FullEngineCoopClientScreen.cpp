@@ -49,7 +49,6 @@
 #include "FullEngineCoopClientMovementMode.h"
 #include "FullEngineCoopClientOrderRefusal.h"
 #include "FullEngineCoopClientMeanwhileInput.h"
-#include "FullEngineCoopClientCampaignHireInput.h"
 #include "FullEngineCoopClientCampaignStatusText.h"
 #include "FullEngineCoopClientCampaignTimeInput.h"
 #include "FullEngineCoopClientMapMessages.h"
@@ -272,28 +271,8 @@ FullEngineCoopClientBattleNoticeInput BattleNoticeInput;
 FullEngineCoopClientReturnToMapInput ReturnToMapInput;
 FullEngineCoopClientHandOverInput HandOverInput;
 FullEngineCoopClientMeanwhileInput MeanwhileInput;
-FullEngineCoopClientCampaignHireInput CampaignHireInput;
-// Only the installed probes still hire through the text panel; players have stock's laptop.
-bool TextHiringPanel = false;
 std::uint64_t ScreenFrame = 0;
 bool PreviousPresentationReady = false;
-
-FullEngineCoopClientCampaignHireKey CampaignHireKey(UINT32 key) noexcept
-{
-	using Key = FullEngineCoopClientCampaignHireKey;
-	switch (key)
-	{
-		case TAB: case ']': case DNARROW: return Key::Next;
-		case '[': case UPARROW: return Key::Previous;
-		case '1': return Key::OneDay;
-		case '2': return Key::SevenDays;
-		case '3': return Key::FourteenDays;
-		case 'g': case 'G': return Key::Equipment;
-		case ENTER: return Key::Confirm;
-		case ESC: return Key::Cancel;
-	}
-	return Key::None;
-}
 
 // CoopTacticalIntent deliberately carries the authority's raw JA2 movement
 // animation ID. These are the stable non-fast defaults from AnimationStates;
@@ -490,6 +469,17 @@ const CoopSession::CoopCampaignGroup* SelectedMercGroup(const CoopSession::CoopC
 	return nullptr;
 }
 
+// Whether an order of this player to the campaign still waits for its answer.
+bool CampaignRequestPending(const FullEngineCoopClientRuntime& runtime) noexcept
+{
+	CoopSession::CoopCampaignActionResult action;
+	CoopSession::CoopCampaignTimeResult time;
+	bool actionPending = false, timePending = false;
+	(void)runtime.campaignActionFeedback(action, actionPending);
+	(void)runtime.campaignTimeFeedback(time, timePending);
+	return actionPending || timePending;
+}
+
 std::uint64_t BattleToWalkOutOf(const CoopSession::CoopCampaignStatus& status) noexcept;
 void OpenedMapTimeLead(bool opened) noexcept;
 
@@ -506,17 +496,14 @@ bool HandleReturnToMapInput(FullEngineCoopClientReturnToMapInput::Key mapped, UI
 {
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
-	bool leader = false, actionPending = false, timePending = false, hirePending = false;
+	bool leader = false;
 	const bool observed = runtime.campaignStatus(status, leader) && runtime.campaignGroups(groups);
-	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
 	// The exit takes the replicated strategic group of the selected merc.
 	const CoopSession::CoopCampaignGroup* const group = observed ? SelectedMercGroup(groups) : nullptr;
 	const StrategicGroupId selectedGroup = group != nullptr ? group->id : StrategicGroupId{};
 	const auto request = ReturnToMapInput.handle(mapped, eventKind == KEY_DOWN, eventKind == KEY_UP,
 		observed ? &status : nullptr, observed ? &groups : nullptr,
-		!runtime.selfRetirementPending() && !runtime.retired(), actionPending || timePending || hirePending, selectedGroup,
+		!runtime.selfRetirementPending() && !runtime.retired(), CampaignRequestPending(runtime), selectedGroup,
 		edgeX, edgeY, edge, observed ? BattleToWalkOutOf(status) : 0);
 	if (eventKind == KEY_DOWN && mapped == FullEngineCoopClientReturnToMapInput::Key::Cancel) MapView.stay();
 	if (!request) return false;
@@ -551,15 +538,6 @@ bool SelectedActorControlled(TacticalEntityId& selected) noexcept
 	for (std::size_t i = 0; i < view.assignedActorCount && i < view.assignedActors.size(); ++i)
 		if (view.assignedActors[i] == selected) return true;
 	return false;
-}
-
-bool CampaignRequestPending(FullEngineCoopClientRuntime& runtime) noexcept
-{
-	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
-	bool actionPending = false, timePending = false, hirePending = false;
-	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	return actionPending || timePending || hirePending;
 }
 
 // Alt+J arms giving the selected merc to a teammate (plain J climbs or
@@ -6529,66 +6507,6 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 	}
 }
 
-std::array<wchar_t,32> CampaignProfileLabel(const FullEngineCoopClientRuntime& runtime, std::uint16_t profile) noexcept
-{
-	std::array<wchar_t,32> label{};
-	if (!runtime.campaignProfileNickname(profile,label)) (std::swprintf)(label.data(),label.size(),L"Profile %u",unsigned(profile));
-	return label;
-}
-
-void RenderCampaignHiring(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& status,
-	const CoopSession::CoopCampaignEconomy* economy, const CoopSession::CoopCampaignAimQuotes* quotes,
-	const CoopSession::CoopCampaignHireResult* result, bool pending) noexcept
-{
-	SetFont(FONT10ARIAL); SetFontForeground(FONT_MCOLOR_LTGRAY);
-	if (!economy || !quotes || !economy->available || !quotes->available)
-	{
-		mprintf(24,190,L"AIM: waiting for current campaign balance and offers. Esc: close");
-		return;
-	}
-	mprintf(24,184,L"AIM | Shared funds: $%d | Mercenaries: %u / %u",int(economy->balance),unsigned(economy->mercenaryCount),unsigned(economy->mercenaryLimit));
-	mprintf(24,200,L"Up / Down: select mercenary   Esc: close AIM");
-	const auto* selected = CampaignHireInput.selectedQuote(*quotes);
-	const auto selectedIndex = selected ? static_cast<std::size_t>(selected - quotes->quotes.data()) : 0;
-	const auto first = (selectedIndex / 6) * 6;
-	for (std::size_t index = first; index < quotes->quoteCount && index < first + 6; ++index)
-	{
-		const auto& offer = quotes->quotes[index]; const auto label = CampaignProfileLabel(runtime,offer.profile);
-		SetFontForeground(index == selectedIndex ? FONT_MCOLOR_LTYELLOW : FONT_MCOLOR_LTGRAY);
-		mprintf(24,218 + static_cast<int>(index - first) * 16,L"%lc %ls (#%u): %ls",index == selectedIndex ? L'>' : L' ',
-			label.data(),unsigned(offer.profile),FullEngineCoopClientCampaignAimQuoteText(offer.status));
-	}
-	SetFontForeground(FONT_MCOLOR_LTGRAY);
-	if (!selected) { mprintf(24,320,L"The server has no current AIM offers."); return; }
-	const auto label = CampaignProfileLabel(runtime,selected->profile);
-	mprintf(24,320,L"%ls: %u-day contract",label.data(),unsigned(CampaignHireInput.days()));
-	mprintf(24,338,L"1: one day   2: seven days   3: fourteen days");
-	if (selected->status == CoopSession::CoopCampaignAimQuoteStatus::Available)
-	{
-		const auto choice = CoopSession::CoopCampaignHireChoiceIndex(CampaignHireInput.days(),CampaignHireInput.buyGear());
-		mprintf(24,356,L"Salary: $%d   Medical deposit: $%d   Equipment: $%d   Total: $%d",int(selected->salary[choice / 2]),int(selected->medicalDeposit),
-			CampaignHireInput.buyGear() ? int(selected->gearCost) : 0,int(selected->total[choice]));
-		mprintf(24,374,L"%ls  Arrival: day %u %02u:%02u at %lc%u",
-			selected->gearAvailable ? (CampaignHireInput.buyGear() ? L"G: remove equipment." : L"G: add starting equipment.") : L"Starting equipment unavailable.", quotes->arrivalMinutes / 1440u,
-			(quotes->arrivalMinutes / 60u) % 24u,quotes->arrivalMinutes % 60u,static_cast<wint_t>(L'A' + quotes->landingY - 1),unsigned(quotes->landingX));
-		if (CampaignHireInput.armed())
-		{
-			SetFontForeground(FONT_MCOLOR_LTYELLOW);
-			mprintf(24,396,L"Hire %ls %ls for $%d? Release Enter, then press Enter to confirm.",label.data(),
-				CampaignHireInput.buyGear() ? L"with equipment" : L"without equipment",int(selected->total[choice]));
-			mprintf(24,414,L"Esc: cancel this confirmation");
-		}
-		else if (!pending && CampaignHireInput.canHire(status,*economy,*quotes)) mprintf(24,396,L"Enter: review and confirm this hire   Esc: close AIM");
-		else if (!pending && economy->balance < selected->total[choice]) mprintf(24,396,
-			CampaignHireInput.buyGear() && economy->balance >= selected->total[choice - 1] ?
-				L"The shared balance covers this contract only without the equipment." : L"The shared balance cannot cover this contract.");
-		else if (!pending) mprintf(24,396,L"Hiring is unavailable while another campaign request is pending.");
-	}
-	else mprintf(24,356,L"%ls",FullEngineCoopClientCampaignAimQuoteText(selected->status));
-	if (pending) mprintf(24,436,L"Waiting for the server's hire result...");
-	else if (result) mprintf(24,436,L"%ls",FullEngineCoopClientCampaignHireOutcomeText(result->outcome));
-}
-
 // Stock's message box over the campaign's shared decisions (11.25): a
 // Meanwhile scene (stock's BringupMeanwhileBox asks "Meanwhile....." with OK
 // and SKIP; co-op cannot play the scene, so its one button skips it), a
@@ -6978,17 +6896,10 @@ void AskToLeaveForMapRoute(const FullEngineCoopClientMapPlot::Click& route) noex
 // sector too, with no arrival decision, Meanwhile scene, or campaign request in flight.
 bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign) noexcept
 {
-	CoopSession::CoopCampaignActionResult action;
-	CoopSession::CoopCampaignTimeResult time;
-	CoopSession::CoopCampaignHireResult hire;
-	bool actionPending = false, timePending = false, hirePending = false;
-	(void)runtime.campaignActionFeedback(action, actionPending);
-	(void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
 	return MapShown && campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
 		!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&
-		!actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&
-		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
+		!CampaignRequestPending(runtime) && !runtime.selfRetirementPending() && !runtime.retired() &&
+		!RetirementConfirmation.pending();
 }
 
 // Stock's contract menu (S2b) shows only on the strategic map with no arrival
@@ -7003,8 +6914,7 @@ bool MapContractAllowed(const FullEngineCoopClientRuntime& runtime) noexcept
 	return MapTeamShown && MapCampaignStatus(runtime, campaign, leader) &&
 		campaign.phase == CoopSession::CoopCampaignPhase::Strategic && !campaign.arrival.decision &&
 		!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&
-		!CampaignHireInput.open() && !runtime.selfRetirementPending() && !runtime.retired() &&
-		!RetirementConfirmation.pending();
+		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
 }
 
 // Stock's words for the vehicles and Skyrider, which only this file may name.
@@ -7861,18 +7771,11 @@ void RenderMapTravelRefusal() noexcept
 }
 
 // Whether this player may answer stock's boxes on the time controls (S5d):
-// the panel is up, no campaign request is in flight, no hiring screen is
-// open and the player is not leaving.
+// the panel is up, no campaign request is in flight and the player is not leaving.
 bool MapTimeLeadUsable(const FullEngineCoopClientRuntime& runtime) noexcept
 {
-	CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignActionResult action;
-	CoopSession::CoopCampaignHireResult hire;
-	bool timePending = false, actionPending = false, hirePending = false;
-	(void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignActionFeedback(action, actionPending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	return MapPanelShown && !timePending && !actionPending && !hirePending && !CampaignHireInput.open() &&
-		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
+	return MapPanelShown && !CampaignRequestPending(runtime) && !runtime.selfRetirementPending() && !runtime.retired() &&
+		!RetirementConfirmation.pending();
 }
 
 // Stock's words about the landing zone in the map's note (pBullseyeStrings).
@@ -8131,7 +8034,7 @@ void TellMapWorkRefusal(const FullEngineCoopClientRuntime& runtime) noexcept
 bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus* campaign,
 	bool localLeader) noexcept
 {
-	MapShown = MapExpected(runtime, campaign) && !CampaignHireInput.open();
+	MapShown = MapExpected(runtime, campaign);
 	CoopSession::CoopCampaignGroups groups;
 	const bool haveGroups = MapShown && runtime.campaignGroups(groups) && CoopSession::ValidCoopCampaignGroups(groups) &&
 		groups.sessionEpoch == campaign->sessionEpoch;
@@ -8622,18 +8525,6 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	if (!HaveSendResult) AnswerMapRoute(groups, click.group);
 }
 
-// Whether an order of this player on the map still waits for its answer.
-bool MapOrderPending(const FullEngineCoopClientRuntime& runtime) noexcept
-{
-	CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignActionResult action;
-	CoopSession::CoopCampaignHireResult hire;
-	bool timePending = false, actionPending = false, hirePending = false;
-	(void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignActionFeedback(action, actionPending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	return timePending || actionPending || hirePending;
-}
-
 // Whether the local player may use the map's time controls now: the ready
 // time leader with nothing holding the clock (FullEngineCoopClientMapTimeAllowed),
 // no campaign request in flight, and, as stock's AllowedToTimeCompress, no
@@ -8642,8 +8533,8 @@ bool MapTimeAllowed(const FullEngineCoopClientRuntime& runtime, const CoopSessio
 	bool localLeader) noexcept
 {
 	return MapPanelShown && FullEngineCoopClientMapTimeAllowed(campaign, localLeader,
-			MapOrderPending(runtime), MapPlot.plotting() || CoopClientHelicopterPlotting()) &&
-		!CampaignHireInput.open() && !MapTimeLead.shown() && !MapTravelRefusal.shown() && !FullEngineCoopClientMapRoutesBusy() &&
+			CampaignRequestPending(runtime), MapPlot.plotting() || CoopClientHelicopterPlotting()) &&
+		!MapTimeLead.shown() && !MapTravelRefusal.shown() && !FullEngineCoopClientMapRoutesBusy() &&
 		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !MapAssign.active() &&
 		!runtime.selfRetirementPending() &&
 		!runtime.retired() && !RetirementConfirmation.pending();
@@ -8664,30 +8555,20 @@ bool MapTimeControlEnabled(FullEngineCoopClientMapPanelHit control, const CoopSe
 }
 
 // What stock's exit buttons under the map (S3e) act on: the campaign's
-// groups, economy and AIM offers, whether this player may act at all, and
-// whether a campaign request is in flight.
+// groups, whether this player may act at all, and whether a campaign request
+// is in flight.
 struct MapExitInputs
 {
 	CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignEconomy economy;
-	CoopSession::CoopCampaignAimQuotes quotes;
-	bool haveGroups = false, haveEconomy = false, haveQuotes = false, usable = false, pending = false;
+	bool haveGroups = false, usable = false, pending = false;
 };
 
 MapExitInputs CaptureMapExitInputs(const FullEngineCoopClientRuntime& runtime) noexcept
 {
 	MapExitInputs inputs;
 	inputs.haveGroups = runtime.campaignGroups(inputs.groups);
-	inputs.haveEconomy = runtime.campaignEconomy(inputs.economy);
-	inputs.haveQuotes = runtime.campaignAimQuotes(inputs.quotes);
-	CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignActionResult action;
-	CoopSession::CoopCampaignHireResult hire;
-	bool timePending = false, actionPending = false, hirePending = false;
-	(void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignActionFeedback(action, actionPending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
 	inputs.usable = !runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
-	inputs.pending = timePending || actionPending || hirePending;
+	inputs.pending = CampaignRequestPending(runtime);
 	return inputs;
 }
 
@@ -8748,7 +8629,7 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 	// then with another sector selected.
 	if (MapView.open())
 	{
-		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = laptop && (!TextHiringPanel || !inputs.pending);
+		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = laptop;
 		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = LoadedSectorSelected() ||
 			(!MapView.battle() && CampaignActionInput.tacticalAvailable(
 				&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable, inputs.pending));
@@ -8756,13 +8637,10 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 			CoopClientPageAllowed(CoopClientPage::Options);
 		return enabled;
 	}
-	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = TextHiringPanel
-		? CampaignHireInput.laptopAvailable(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
-			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)
-		: laptop;
+	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = laptop;
 	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = CampaignActionInput.tacticalAvailable(
-		&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable && !CampaignHireInput.open(), inputs.pending);
-	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Options)] = inputs.usable && !CampaignHireInput.open() &&
+		&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable, inputs.pending);
+	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Options)] = inputs.usable &&
 		CoopClientPageAllowed(CoopClientPage::Options);
 	return enabled;
 }
@@ -8813,10 +8691,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		if (button >= FullEngineCoopClientMapExitCount || !MapExitsEnabled(runtime, campaign)[button]) return;
 		if (exit == FullEngineCoopClientMapPanelHit::Laptop)
 		{
-			// The hiring panel of the older checks lies on the campaign's own map only.
-			const FullEngineCoopClientMapView::Wish laptop{};
-			if (TextHiringPanel) AskToLeaveForMap(&laptop);
-			else OpenMapLaptop();
+			OpenMapLaptop();
 			return;
 		}
 		if (exit == FullEngineCoopClientMapPanelHit::Options)
@@ -8833,10 +8708,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	}
 	if (exit == FullEngineCoopClientMapPanelHit::Laptop)
 	{
-		if (!MapExitsEnabled(runtime, campaign)[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)]) return;
-		if (!TextHiringPanel) OpenMapLaptop();
-		else if (CampaignHireInput.laptop(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
-			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)) EndMapMenus();
+		if (MapExitsEnabled(runtime, campaign)[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)]) OpenMapLaptop();
 		return;
 	}
 	if (exit == FullEngineCoopClientMapPanelHit::Options)
@@ -8846,7 +8718,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 	}
 	if (exit != FullEngineCoopClientMapPanelHit::Tactical) return;
 	const auto request = CampaignActionInput.tactical(&campaign, inputs.haveGroups ? &inputs.groups : nullptr,
-		inputs.usable && !CampaignHireInput.open(), inputs.pending);
+		inputs.usable, inputs.pending);
 	if (!request) return;
 	CancelMapPlot();
 	LastSendResult = runtime.requestCampaignAction(*request);
@@ -9252,7 +9124,7 @@ void HandleMapTime(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		return;
 	}
 	MapTime.dropStop();
-	if (localLeader && MapOrderPending(runtime))
+	if (localLeader && CampaignRequestPending(runtime))
 	{
 		MapTime.keepStop(control, campaign);
 		return;
@@ -9275,7 +9147,7 @@ void SendKeptMapStop(FullEngineCoopClientRuntime& runtime) noexcept
 		MapTime.dropStop();
 		return;
 	}
-	const bool pending = MapOrderPending(runtime);
+	const bool pending = CampaignRequestPending(runtime);
 	const auto request = MapTime.keptStop(campaign, !pending && MapTimeAllowed(runtime, campaign, localLeader), pending);
 	if (!request) return;
 	LastSendResult = runtime.requestCampaignTime(*request);
@@ -9291,25 +9163,7 @@ void OpenMapStartLaptop(FullEngineCoopClientRuntime& runtime) noexcept
 	if (!CoopClientMapStart().wantsLaptop() || !MapStartUsable(runtime) || !runtime.campaignStatus(campaign, localLeader))
 		return;
 	HandleMapExit(runtime, FullEngineCoopClientMapPanelHit::Laptop, campaign);
-	if (CampaignHireInput.open() || CoopClientStockScreenOpen()) CoopClientMapStartLaptopOpened();
-}
-
-// Every frame: a hire the server refused only because something else had changed.
-void RepeatRefusedHire(FullEngineCoopClientRuntime& runtime) noexcept
-{
-	CoopSession::CoopCampaignStatus campaign; CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
-	CoopSession::CoopCampaignHireResult result;
-	bool localLeader = false, hirePending = false;
-	const bool haveCampaign = runtime.campaignStatus(campaign, localLeader);
-	const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
-	const bool haveResult = runtime.campaignHireFeedback(result, hirePending);
-	const auto hire = CampaignHireInput.again(haveResult ? &result : nullptr, haveCampaign ? &campaign : nullptr,
-		haveEconomy ? &economy : nullptr, haveQuotes ? &quotes : nullptr,
-		!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(), MapOrderPending(runtime));
-	if (!hire) return;
-	LastSendResult = runtime.requestCampaignHire(hire->profile, hire->days, hire->buyGear);
-	HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success;
-	LastSendWorldGeneration = 0;
+	if (CoopClientStockScreenOpen()) CoopClientMapStartLaptopOpened();
 }
 
 bool SendMapTeamAction(FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignActionRequest& request) noexcept;
@@ -9348,12 +9202,10 @@ void ServeMapWish(FullEngineCoopClientRuntime& runtime) noexcept
 	CoopSession::CoopCampaignStatus campaign;
 	const Wish::Kind kind = MapView.wish()->kind;
 	const bool ready = !MapView.open() && runtime.campaignStatus(campaign, localLeader) && MapPanelShown &&
-		(kind == Wish::Kind::Time ? MapTimeAllowed(runtime, campaign, localLeader) : kind != Wish::Kind::Laptop
-			? MapPlotEnabled(runtime, campaign) : MapExitsEnabled(runtime, campaign)[MapExitIndex(FullEngineCoopClientMapPanelHit::Laptop)]);
+		(kind == Wish::Kind::Time ? MapTimeAllowed(runtime, campaign, localLeader) : MapPlotEnabled(runtime, campaign));
 	const std::optional<Wish> wish = MapView.take(ready, FullEngineCoopClientMessageClock());
 	if (!wish) return;
 	if (kind == Wish::Kind::Time) HandleMapTime(runtime, wish->control, campaign, localLeader);
-	else if (kind == Wish::Kind::Laptop) HandleMapExit(runtime, FullEngineCoopClientMapPanelHit::Laptop, campaign);
 	else if (kind == Wish::Kind::Route) SendMapWishRoute(runtime, *wish);
 	else (void)SendMapTeamAction(runtime, wish->order);
 }
@@ -10121,7 +9973,7 @@ bool HandleMapTeamKey(const FullEngineCoopClientRuntime& runtime, const InputAto
 	const CoopSession::CoopCampaignGroups* groups) noexcept
 {
 	using Does = CoopClientMapKey::Does;
-	if (!MapTeamShown || event.usEvent != KEY_DOWN || CampaignHireInput.open()) return false;
+	if (!MapTeamShown || event.usEvent != KEY_DOWN) return false;
 	const bool alt = (event.usKeyState & ALT_DOWN) != 0;
 	const CoopClientMapKey key = CoopClientMapKeyOf(event.usParam, alt);
 	switch (key.does)
@@ -10165,7 +10017,7 @@ bool HandleMapEscape(FullEngineCoopClientRuntime& runtime, const InputAtom& even
 	const CoopSession::CoopCampaignStatus* campaign) noexcept
 {
 	if (event.usEvent != KEY_DOWN || event.usParam != ESC || campaign == nullptr || !MapPanelShown || MapBattleShown ||
-		MapPlot.plotting() || CoopClientHelicopterPlotting() || CampaignHireInput.open() ||
+		MapPlot.plotting() || CoopClientHelicopterPlotting() ||
 		RetirementConfirmation.pending() || !MapUncovered()) return false;
 	if (MapTeam.several()) MapTeam.chooseAlone();
 	else if (FullEngineCoopClientMessageClock() < MapEscapeRests) return true;
@@ -10647,22 +10499,6 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		// first: the leader line and the held-time note go last, where the
 		// box's foot drops them when nothing else is left to show.
 		if (!compact) Column.print(164, L"%ls", text.leader.data());
-		CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
-		CoopSession::CoopCampaignHireResult hireResult; CoopSession::CoopCampaignActionResult heldAction; CoopSession::CoopCampaignTimeResult heldTime;
-		bool hirePending = false, heldActionPending = false, heldTimePending = false;
-		const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
-		const bool haveHireResult = runtime.campaignHireFeedback(hireResult,hirePending);
-		(void)runtime.campaignActionFeedback(heldAction,heldActionPending); (void)runtime.campaignTimeFeedback(heldTime,heldTimePending);
-		CampaignHireInput.synchronize(&campaign,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,
-			!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(),hirePending || heldActionPending || heldTimePending);
-		if (CampaignHireInput.open())
-		{
-			RenderCampaignHiring(runtime,campaign,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,haveHireResult ? &hireResult : nullptr,hirePending);
-			RenderMapContract(runtime);
-			RenderMapAssign(runtime);
-			RenderFullEngineCoopClientMapPaused(false);
-			return;
-		}
 		if (campaign.arrival.decision && !compact)
 			Column.print(190, L"Time is held until a player resolves this arrival.");
 		if (campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
@@ -10694,13 +10530,11 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		}
 		CoopSession::CoopCampaignGroups groups;
 		CoopSession::CoopCampaignActionResult actionResult;
-		CoopSession::CoopCampaignTimeResult currentTimeResult;
-		bool actionPending = false, timePending = false;
+		bool actionPending = false;
 		const bool haveGroups = runtime.campaignGroups(groups);
 		const bool haveActionResult = runtime.campaignActionFeedback(actionResult, actionPending);
-		(void)runtime.campaignTimeFeedback(currentTimeResult, timePending);
 		CampaignActionInput.synchronize(&campaign, haveGroups ? &groups : nullptr,
-			!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(), actionPending || timePending || hirePending);
+			!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(), CampaignRequestPending(runtime));
 		if (campaign.phase == CoopSession::CoopCampaignPhase::Strategic)
 		{
 			SetFontForeground(FONT_MCOLOR_LTGRAY);
@@ -10779,16 +10613,10 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 			}
 			if (!campaign.arrival.decision)
 			{
-				if (haveEconomy && economy.available)
-				{
-					if (!compact) Column.only(358, L"Shared funds: $%d",int(economy.balance));
-				}
-				else Column.only(358, L"Waiting for the server's campaign balance and AIM offers...");
-				const wchar_t* const hired = FullEngineCoopClientCampaignHireOutcomeText(hireResult.outcome);
-				if (hirePending) Column.only(380, L"Waiting for the server's hire result...");
-				else if (haveHireResult && hireResult.outcome == CoopSession::CoopCampaignHireOutcome::Applied)
-					Column.only(380, L"Last hire: %ls", hired);
-				else if (haveHireResult) Column.answer(380, hireResult.request.requestId, L"%ls", hired);
+				CoopSession::CoopCampaignEconomy economy;
+				if (!runtime.campaignEconomy(economy) || !economy.available)
+					Column.only(358, L"Waiting for the server's campaign balance...");
+				else if (!compact) Column.only(358, L"Shared funds: $%d",int(economy.balance));
 			}
 		}
 		if (compact)
@@ -11726,9 +11554,9 @@ void AdvanceScene(const FullEngineCoopClientRuntime& runtime) noexcept
 	scene.campaign = sector || known;
 	const FullEngineCoopClientConnectionPhase phase = runtime.connectionPhase();
 	scene.returning = phase != FullEngineCoopClientConnectionPhase::Failed && phase != FullEngineCoopClientConnectionPhase::Retired;
-	const bool laptop = CampaignHireInput.open() || CoopClientStockScreenOpen();
+	const bool laptop = CoopClientStockScreenOpen();
 	// One player's map over a loaded sector is the map, and so is their laptop on it.
-	scene.map = MapView.open() || (!sector && (CampaignHireInput.open() || MapExpected(runtime, known ? &campaign : nullptr)));
+	scene.map = MapView.open() || (!sector && MapExpected(runtime, known ? &campaign : nullptr));
 	scene.entering = sector || (known && (campaign.phase == Phase::Starting || campaign.phase == Phase::Tactical));
 	scene.laptop = laptop && (!sector || MapView.open());
 	// The map does not zoom out of the options, nor a loaded sector out of the laptop.
@@ -12040,7 +11868,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	// and the input while one is open.
 	if (ServeCoopClientPages(presentationReady, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		// The page gets the release of a button that was held: no menu may wait for it.
 		CloseBattleMenus();
 		MapCharacterPressed = CoopClientMapCharacterPart::None;
@@ -12060,7 +11888,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientMeanwhileControls sceneControls;
 	if (CaptureFullEngineCoopClientMeanwhileControls(sceneControls))
 	{
-		BattleNoticeInput.reset(); SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		BattleNoticeInput.reset(); SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		InputAtom event;
 		while (DequeueEvent(&event))
@@ -12099,7 +11927,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientBattleNoticeControls notice;
 	if (CaptureFullEngineCoopClientBattleNoticeControls(notice))
 	{
-		SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		SurrenderInput.reset(); NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		InputAtom event;
 		while (DequeueEvent(&event))
@@ -12124,7 +11952,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientSurrenderControls surrender;
 	if (CaptureFullEngineCoopClientSurrenderControls(surrender))
 	{
-		NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		NpcQuestionInput.reset(); RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		CloseBattleMenus();
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		InputAtom event;
@@ -12157,7 +11985,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	FullEngineCoopClientNpcQuestionControls question;
 	if (CaptureFullEngineCoopClientNpcQuestionControls(question))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		InputAtom event;
 		while (DequeueEvent(&event))
@@ -12183,7 +12011,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	// Stock's box about the helicopter (CoopClientVehicles.h); it waits behind the windows of a battle.
 	if (CoopClientVehicleBoxShown() && (presentationReady || !(ServeCoopClientAutoResolve() || ServeCoopClientPlacement())))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+		RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		InputAtom event;
 		while (DequeueEvent(&event)) AnswerCoopClientVehicleBox(event);
@@ -12193,7 +12021,7 @@ void HandleFullEngineCoopClientInput() noexcept
 	// The windows of a battle cover them, and they wait behind.
 	if (CoopClientAssignmentAsks() && (presentationReady || !(ServeCoopClientAutoResolve() || ServeCoopClientPlacement())))
 	{
-		RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();
+		RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract();
 		Controller.hold(presentationReady ? ControllerView(presentation) : FullEngineCoopClientControllerView{});
 		InputAtom event;
 		while (DequeueEvent(&event)) AnswerCoopClientAssignmentAsk(event);
@@ -12219,7 +12047,7 @@ void HandleFullEngineCoopClientInput() noexcept
 		const bool clear = !TalkPanelDrawn && !TacticalBoxShown() && !spoken.faceShown && !spoken.textShown && !spoken.boxShown;
 		if (ServeCoopClientShop(clear, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }, [] { (void)RequestSelfRetirement(); }))
 		{
-			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign(); HandOverInput.reset();
+			RetirementConfirmation.cancel(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign(); HandOverInput.reset();
 			// Stock leaves the panel of whoever traded last on the screen.
 			const FullEngineCoopClientControllerView behind = ControllerView(presentation);
 			Controller.hold(behind);
@@ -12236,7 +12064,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Esc pressed in there is not for the map behind it, which it would leave.
 			MapCharacterPressed = CoopClientMapCharacterPart::None;
 			MapEscapeRests = FullEngineCoopClientMessageClock() + 1000;
-			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+			RetirementConfirmation.cancel(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 			for (InputAtom event; DequeueEvent(&event);) HandleCoopClientAutoResolveInput(event);
 			return;
 		}
@@ -12245,7 +12073,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Esc pressed in there is not for the map behind it, which it would leave.
 			MapCharacterPressed = CoopClientMapCharacterPart::None;
 			MapEscapeRests = FullEngineCoopClientMessageClock() + 1000;
-			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
+			RetirementConfirmation.cancel(); CampaignActionInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign();
 			for (InputAtom event; DequeueEvent(&event);) HandleCoopClientPlacementInput(event);
 			return;
 		}
@@ -12261,7 +12089,6 @@ void HandleFullEngineCoopClientInput() noexcept
 		ServeCoopClientWorldUse(nullptr);
 		SendKeptMapStop(runtime);
 		OpenMapStartLaptop(runtime);
-		RepeatRefusedHire(runtime);
 		ServeMapWish(runtime);
 		// Over a loaded sector stock's code finds the map's people from here on.
 		const CoopClientMapStage stage;
@@ -12271,21 +12098,11 @@ void HandleFullEngineCoopClientInput() noexcept
 		{
 			CoopSession::CoopCampaignStatus campaign;
 			CoopSession::CoopCampaignGroups groups;
-			CoopSession::CoopCampaignActionResult actionResult;
-			CoopSession::CoopCampaignTimeResult timeResult;
-			CoopSession::CoopCampaignHireResult hireResult;
-			CoopSession::CoopCampaignEconomy economy;
-			CoopSession::CoopCampaignAimQuotes quotes;
-			bool localLeader = false, pending = false, actionPending = false;
-			bool hirePending = false;
+			bool localLeader = false;
 			// The boxes over a loaded sector's map come first.
 			if (overSector && HandleTacticalBoxInput(event, presentation, sectorView)) continue;
 			const bool haveCampaign = MapCampaignStatus(runtime, campaign, localLeader);
 			const bool haveGroups = runtime.campaignGroups(groups);
-			(void)runtime.campaignActionFeedback(actionResult, actionPending);
-			(void)runtime.campaignTimeFeedback(timeResult, pending);
-			(void)runtime.campaignHireFeedback(hireResult, hirePending);
-			const bool haveEconomy = runtime.campaignEconomy(economy), haveQuotes = runtime.campaignAimQuotes(quotes);
 			// Stock's reinforcement question first (S4b), the coordination
 			// question (wall 2) and a squad's notice (S4c): their box takes
 			// every key and click. Then stock's
@@ -12343,7 +12160,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			if (HandleMapAssignInput(runtime, event)) continue;
 			// Stock's inventories over the map and the list, and the item's box in them. Esc
 			// ends a plotted route and the question about leaving before it closes them.
-			if (!CampaignHireInput.open() && !(event.usEvent == KEY_DOWN && event.usParam == ESC &&
+			if (!(event.usEvent == KEY_DOWN && event.usParam == ESC &&
 					(MapPlot.plotting() || RetirementConfirmation.pending())) &&
 				HandleMapInventoryInput(event)) continue;
 			// The leader's right click on stock's clock offers the time controls
@@ -12451,7 +12268,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				haveGroups ? &groups : nullptr)) continue;
 			// And the character panel under or beside it.
 			if (HandleMapCharacterMouse(runtime, event, squads)) continue;
-			if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+			if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN &&
 				(event.usParam == SPACE || event.usParam == '+' || event.usParam == '=' || event.usParam == '-' ||
 				 event.usParam == '_' || event.usParam == PAUSE))
 			{
@@ -12469,7 +12286,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Stock's message-list keys (S3d): Home and End jump to its ends,
 			// Shift+PgUp and Shift+PgDn step a page, and (S5b) the Up and Down
 			// arrows a line, as stock's map keys scroll its list by one.
-			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+			if (MapPanelShown && event.usEvent == KEY_DOWN &&
 				(event.usParam == HOME || event.usParam == END || event.usParam == SHIFT_PGUP ||
 				 event.usParam == SHIFT_PGDN || event.usParam == UPARROW || event.usParam == DNARROW))
 			{
@@ -12481,7 +12298,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				continue;
 			}
 			// Stock's keys for its options, help, saves and chat.
-			if (MapPanelShown && haveCampaign && !CampaignHireInput.open() && TakeCoopClientPageKey(event, false))
+			if (MapPanelShown && haveCampaign && TakeCoopClientPageKey(event, false))
 			{
 				RetirementConfirmation.cancel();
 				continue;
@@ -12493,7 +12310,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			// stock's key handler, an open contract or assignment menu does not
 			// stop them (the menu keeps the merc it opened for); their YES/NO
 			// and OK boxes took every key above, as stock's message box does.
-			if (MapTeamShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+			if (MapTeamShown && event.usEvent == KEY_DOWN &&
 				(event.usParam == LEFTARROW || event.usParam == RIGHTARROW || event.usParam == PGUP ||
 				 event.usParam == PGDN))
 			{
@@ -12520,14 +12337,14 @@ void HandleFullEngineCoopClientInput() noexcept
 			// Stock's filter keys (S6a): lower-case t, w, m, z, a, i, q and r on the
 			// press, with stock's modifier rules; a hatched filter's key does nothing.
 			FullEngineCoopClientMapFilter filterKey = FullEngineCoopClientMapFilter::Count;
-			if (MapPanelShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&
+			if (MapPanelShown && event.usEvent == KEY_DOWN &&
 				FullEngineCoopClientMapFilters::key(event.usParam, (event.usKeyState & ALT_DOWN) != 0,
 					(event.usKeyState & CTRL_DOWN) != 0, MapBattleShown, filterKey))
 			{
 				PressMapFilter(filterKey);
 				continue;
 			}
-			if (MapPanelShown && !CampaignHireInput.open() && HandleCoopClientSettingsKey(event)) continue;
+			if (MapPanelShown && HandleCoopClientSettingsKey(event)) continue;
 			// The stock strategic map's route plot (S1): left clicks plot and
 			// confirm; a right click or Esc cancels.
 			if (event.usEvent == LEFT_BUTTON_UP || event.usEvent == RIGHT_BUTTON_UP)
@@ -12546,24 +12363,11 @@ void HandleFullEngineCoopClientInput() noexcept
 			if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot();
 			// Stock's key for the laptop (GetMapKeyboardInput).
 			if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && event.usParam == 'l' &&
-				!(event.usKeyState & (ALT_DOWN | CTRL_DOWN)) && !CampaignHireInput.open())
+				!(event.usKeyState & (ALT_DOWN | CTRL_DOWN)))
 			{
 				HandleMapExit(runtime, FullEngineCoopClientMapPanelHit::Laptop, campaign);
 				continue;
 			}
-			const bool hireWasOpen = CampaignHireInput.open();
-			const auto hire = CampaignHireInput.handle(CampaignHireKey(event.usParam),event.usEvent == KEY_DOWN,event.usEvent == KEY_UP,
-				haveCampaign ? &campaign : nullptr,haveEconomy ? &economy : nullptr,haveQuotes ? &quotes : nullptr,
-				!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(),pending || actionPending || hirePending);
-			const bool hireOwnsKey = hireWasOpen || CampaignHireInput.open();
-			if (hire)
-			{
-				LastSendResult = runtime.requestCampaignHire(hire->profile,hire->days,hire->buyGear);
-				HaveSendResult = LastSendResult != CoopSession::FullEngineCoopClientResult::Success; LastSendWorldGeneration = 0;
-			}
-			// Time runs from stock's controls under the map (S3): its arrows,
-			// Space, + and -. The P, 1, 2 and 3 keys are gone (S5a).
-			if (hireOwnsKey) { RetirementConfirmation.cancel(); continue; }
 			const bool leaveKey = (event.usParam == 'x' || event.usParam == 'X') &&
 				(event.usEvent == KEY_UP || (event.usKeyState & ALT_DOWN) != 0);
 			if (retirementEligible && leaveKey && event.usEvent == KEY_UP)
@@ -12583,7 +12387,6 @@ void HandleFullEngineCoopClientInput() noexcept
 	// Tactical input owns key releases while its presentation is active. Do not
 	// retain a strategic key latch across that different input owner.
 	CampaignActionInput.reset();
-	CampaignHireInput.reset();
 	FullEngineCoopClientControllerView view = ControllerView(presentation);
 	Controller.synchronize(view);
 	if (Controller.interruptFocusDue() &&
@@ -12669,12 +12472,9 @@ bool CaptureFullEngineCoopClientMeanwhileControls(FullEngineCoopClientMeanwhileC
 	output = {};
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
-	bool leader = false, actionPending = false, timePending = false, hirePending = false;
+	bool leader = false;
 	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) || !status.meanwhile.id) return false;
-	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	output.pending = actionPending || timePending || hirePending;
+	output.pending = CampaignRequestPending(runtime);
 	MeanwhileInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.notice = status.meanwhile.id;
@@ -12688,12 +12488,9 @@ bool CaptureFullEngineCoopClientBattleNoticeControls(FullEngineCoopClientBattleN
 	output = {};
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
-	bool leader = false, actionPending = false, timePending = false, hirePending = false;
+	bool leader = false;
 	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) || !status.battleNotice.id) return false;
-	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	output.pending = actionPending || timePending || hirePending;
+	output.pending = CampaignRequestPending(runtime);
 	BattleNoticeInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.notice = status.battleNotice.id;
@@ -12721,16 +12518,13 @@ bool CaptureFullEngineCoopClientReturnToMapControls(FullEngineCoopClientReturnTo
 	output.mapPanel = MapView.panel() && MapBattleShown;
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
-	bool leader = false, actionPending = false, timePending = false, hirePending = false;
+	bool leader = false;
 	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups)) return false;
 	const std::uint64_t battle = BattleToWalkOutOf(status);
 	const bool retreats = FullEngineCoopClientReturnToMapInput::retreatAvailable(&status, &groups, battle);
 	if (!retreats && !FullEngineCoopClientReturnToMapInput::available(&status, &groups)) return false;
 	output.battle = retreats ? battle : 0;
-	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	output.pending = actionPending || timePending || hirePending;
+	output.pending = CampaignRequestPending(runtime);
 	ReturnToMapInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending, battle);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.securedSector = status.securedSector;
@@ -12834,12 +12628,9 @@ bool CaptureFullEngineCoopClientSurrenderControls(FullEngineCoopClientSurrenderC
 	output = {};
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time; CoopSession::CoopCampaignHireResult hire;
-	bool leader = false, actionPending = false, timePending = false, hirePending = false;
+	bool leader = false;
 	if (!runtime.campaignStatus(status, leader) || !runtime.campaignGroups(groups) || !status.surrenderOffer) return false;
-	(void)runtime.campaignActionFeedback(action, actionPending); (void)runtime.campaignTimeFeedback(time, timePending);
-	(void)runtime.campaignHireFeedback(hire, hirePending);
-	output.pending = actionPending || timePending || hirePending;
+	output.pending = CampaignRequestPending(runtime);
 	SurrenderInput.synchronize(&status, &groups, !runtime.selfRetirementPending() && !runtime.retired(), output.pending);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.offer = status.surrenderOffer;
@@ -12871,45 +12662,19 @@ bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignCon
 	auto& runtime = GetFullEngineCoopClientRuntime();
 	CoopSession::CoopCampaignStatus status;
 	CoopSession::CoopCampaignGroups groups;
-	CoopSession::CoopCampaignActionResult actionResult;
-	CoopSession::CoopCampaignTimeResult timeResult;
-	CoopSession::CoopCampaignHireResult hireResult;
-	bool localLeader = false, actionPending = false, timePending = false, hirePending = false;
+	bool localLeader = false;
 	if (!runtime.campaignStatus(status, localLeader) || !runtime.campaignGroups(groups) ||
 		status.phase != CoopSession::CoopCampaignPhase::Strategic || groups.sessionEpoch != status.sessionEpoch ||
 		!CoopSession::ValidCoopCampaignStatus(status) || !CoopSession::ValidCoopCampaignGroups(groups)) return false;
-	(void)runtime.campaignActionFeedback(actionResult, actionPending);
-	(void)runtime.campaignTimeFeedback(timeResult, timePending);
-	(void)runtime.campaignHireFeedback(hireResult, hirePending);
-	const bool eligible = !status.meanwhile.id && !runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending() && !CampaignHireInput.open();
-	CampaignActionInput.synchronize(&status, &groups, eligible, actionPending || timePending || hirePending);
+	const bool pending = CampaignRequestPending(runtime);
+	const bool eligible = !status.meanwhile.id && !runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending();
+	CampaignActionInput.synchronize(&status, &groups, eligible, pending);
 	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
 	output.groupsRevision = groups.revision; output.decision = status.arrival.decision;
 	output.selected = CampaignActionInput.selected();
 	// Stock's YES/NO box asks about the time controls (S5d): it takes every key.
 	output.timeLeadArmed = MapTimeLead.question();
-	output.enabled = eligible && !actionPending && !timePending && !hirePending;
-	return true;
-}
-
-void UseFullEngineCoopClientHiringPanel(bool text) noexcept { TextHiringPanel = text; }
-
-bool CaptureFullEngineCoopClientCampaignHireControls(FullEngineCoopClientCampaignHireControls& output) noexcept
-{
-	output = {};
-	auto& runtime = GetFullEngineCoopClientRuntime();
-	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
-	CoopSession::CoopCampaignHireResult hire; CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time;
-	bool leader = false, hirePending = false, actionPending = false, timePending = false;
-	if (!runtime.campaignStatus(status,leader) || !runtime.campaignEconomy(economy) || !runtime.campaignAimQuotes(quotes) ||
-		status.phase != CoopSession::CoopCampaignPhase::Strategic || status.arrival.decision || status.meanwhile.id) return false;
-	(void)runtime.campaignHireFeedback(hire,hirePending); (void)runtime.campaignActionFeedback(action,actionPending); (void)runtime.campaignTimeFeedback(time,timePending);
-	CampaignHireInput.synchronize(&status,&economy,&quotes,!runtime.selfRetirementPending() && !runtime.retired() && !RetirementConfirmation.pending(),
-		hirePending || actionPending || timePending);
-	output.sessionEpoch = status.sessionEpoch; output.controlRevision = status.timeControlRevision;
-	output.economyRevision = economy.revision; output.quoteRevision = quotes.revision; output.profile = CampaignHireInput.profile(); output.days = CampaignHireInput.days();
-	output.open = CampaignHireInput.open(); output.armed = CampaignHireInput.armed(); output.enabled = CampaignHireInput.enabled();
-	output.canHire = CampaignHireInput.canHire(status,economy,quotes); output.buyGear = CampaignHireInput.buyGear();
+	output.enabled = eligible && !pending;
 	return true;
 }
 

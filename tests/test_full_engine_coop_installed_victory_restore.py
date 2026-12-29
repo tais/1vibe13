@@ -255,7 +255,7 @@ class VictoryRestoreTests(unittest.TestCase):
             def send(self, *_args):
                 raise AssertionError('underlying probe must not receive a gameplay command')
         probe = restore.ReadOnlyProbe(NeverSend())
-        for verb in ('FIRE', 'MOVE', 'ENDTURN', 'CAMPAIGN_INPUT', 'AIM_INPUT', 'TIME_INPUT', 'RELOAD'):
+        for verb in ('FIRE', 'MOVE', 'ENDTURN', 'CAMPAIGN_INPUT', 'AIM_HIRE', 'TIME_INPUT', 'RELOAD'):
             with self.subTest(verb=verb), self.assertRaises(restore.SmokeFailure):
                 probe.send(verb)
 

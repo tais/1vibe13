@@ -51,20 +51,19 @@ def source_evidence():
         initial["economy"][index].update(revision=2, balance=19140, mercenary_count=4)
         initial["economy"][index]["roster"].pop()
         initial["quotes"][index].update(revision=2, economy_revision=2, quotes=[deepcopy(quote)])
-    armed = {"request": 5, "kind": "aim_ui", "ready": True, "hire_pending": False, "action_pending": False,
-             "time_pending": False, "hire_result": None, "session": 2, "control_revision": 3, "economy_revision": 2,
-             "quote_revision": 2, "profile": 6, "days": 7, "open": True, "armed": True, "enabled": True, "can_hire": True, "buy_gear": False}
-    receipt = {"request_id": 1, "session": 2, "control_revision": 3, "economy_revision": 2, "quote_revision": 2,
-               "profile": 6, "days": 7, "buy_gear": False, "outcome": 1, "native_attempted": True, "native_detail": 0,
-               "actor": [4, 5], "charged_total": 5500, "result_control_revision": 4,
-               "result_economy_revision": 2, "result_quote_revision": 2}
-    flags = dict.fromkeys(("passed", "no_gear", "restored_four_mercs_verified", "same_economy_quotes_verified", "confirmation_verified",
+    order = {"profile": 6, "days": 7, "buy_gear": False, "price": 5500}
+    flags = dict.fromkeys(("passed", "no_gear", "restored_four_mercs_verified", "same_economy_quotes_verified",
                           "native_hire_verified", "single_debit_verified", "final_checkpoint_verified", "stopped_before_time_resume",
                           "installed_inputs_unchanged", "source_evidence_and_private_state_unchanged"), True)
     return {**flags, "qualification_scope": "hire_pending_checkpoint", "contract_days": 7, "native_arrival_verified": False,
             "leader_time_verified": False, "process_exit_codes": dict.fromkeys(restore.NAMES, 0), "initial": initial, "hired": hired,
             "final_paused": deepcopy(hired), "hired_actor": deepcopy(hired["economy"][0]["roster"][-1]), "selected_quote": quote,
-            "armed": armed, "hire_feedback": {"hire_result": receipt}}
+            "order": order}
+
+
+def idle_ui():
+    return {"request": 5, "kind": "aim_ui", "ready": True, "order_pending": False, "action_pending": False, "time_pending": False,
+            "session": 2, "control_revision": 4, "economy_revision": 3, "quote_revision": 3}
 
 
 def checkpoint(root, balance=13640, count=5, minute=1870, loaded=False):
@@ -195,14 +194,14 @@ class PendingHireRestoreTests(unittest.TestCase):
         for verb in ("CAMPAIGN", "GROUPS", "ECONOMY", "AIM_QUOTES", "AIM_UI"):
             probe.send(verb)
         self.assertEqual(underlying.send.call_count, 5)
-        for verb, args in (("AIM_INPUT", (1,)), ("CAMPAIGN_INPUT", ()), ("MOVE", ()), ("AIM_CAPTURE", ()), ("ECONOMY", (1,))):
+        for verb, args in (("AIM_HIRE", (6, 7, 0, 5500)), ("CAMPAIGN_INPUT", ()), ("MOVE", ()), ("LAPTOP_UI", ()), ("ECONOMY", (1,))):
             with self.subTest(verb=verb), self.assertRaises(restore.SmokeFailure):
                 probe.send(verb, *args)
         self.assertEqual(underlying.send.call_count, 5)
 
     def test_hold_samples_both_clients_and_checks_idle_ui_without_gameplay(self):
         before = snapshot()
-        ui = dict(source_evidence()["armed"], armed=False, open=False, control_revision=4, economy_revision=3, quote_revision=3)
+        ui = idle_ui()
         by_kind = {verb: key for key, verb, _, _ in restore.OBSERVATIONS}
         def observe(probes, verb, kind, deadline, guard):
             return deepcopy(before[by_kind[verb]])
@@ -219,10 +218,10 @@ class PendingHireRestoreTests(unittest.TestCase):
         self.assertEqual(ui_query.call_count, 4)
         self.assertTrue(all(call.args[1] == "AIM_UI" for call in ui_query.call_args_list))
 
-    def test_fresh_client_has_no_armed_choice_pending_work_or_receipt(self):
-        ui = dict(source_evidence()["armed"], armed=False, open=False, control_revision=4, economy_revision=3, quote_revision=3)
+    def test_fresh_client_has_no_pending_work(self):
+        ui = idle_ui()
         restore.require_idle_ui(ui, snapshot())
-        for key, value in (("open", True), ("armed", True), ("hire_pending", True), ("action_pending", True),
+        for key, value in (("order_pending", True), ("action_pending", True),
                            ("time_pending", True), ("quote_revision", 2)):
             with self.subTest(key=key), self.assertRaises(restore.SmokeFailure):
                 restore.require_idle_ui(dict(ui, **{key: value}), snapshot())
@@ -237,7 +236,7 @@ class PendingHireRestoreTests(unittest.TestCase):
                            ("process_exit_codes", dict.fromkeys(restore.NAMES, False))):
             with self.subTest(key=key), self.assertRaises(restore.SmokeFailure):
                 restore.validate_source(dict(deepcopy(source), **{key: value}))
-        source["hire_feedback"]["hire_result"]["charged_total"] = 5499
+        source["order"]["price"] = 5499
         with self.assertRaises(restore.SmokeFailure):
             restore.validate_source(source)
 

@@ -25,19 +25,6 @@ struct FullEngineCoopClientCampaignControls
 // No live native group, map selection, clock or simulation state is exposed.
 bool CaptureFullEngineCoopClientCampaignControls(FullEngineCoopClientCampaignControls& output) noexcept;
 
-struct FullEngineCoopClientCampaignHireControls
-{
-	std::uint64_t sessionEpoch = 0, controlRevision = 0, economyRevision = 0, quoteRevision = 0;
-	std::uint16_t profile = UINT16_MAX;
-	std::uint8_t days = 7;
-	bool buyGear = false;
-	bool open = false, armed = false, enabled = false, canHire = false;
-};
-bool CaptureFullEngineCoopClientCampaignHireControls(FullEngineCoopClientCampaignHireControls& output) noexcept;
-// The Laptop button opens stock's laptop. The installed probes that hire through the old text
-// panel ask for it; it goes with them.
-void UseFullEngineCoopClientHiringPanel(bool text) noexcept;
-
 struct FullEngineCoopClientPresentationInventoryControls;
 
 // Small allocation-free UI ledger for irreversible voluntary retirement.

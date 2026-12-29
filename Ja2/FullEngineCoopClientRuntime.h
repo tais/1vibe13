@@ -7,7 +7,7 @@
 
 #include <Multiplayer/CoopCampaignBootstrapProtocol.h>
 #include <Multiplayer/CoopCampaignAction.h>
-#include <Multiplayer/CoopCampaignHire.h>
+#include <Multiplayer/CoopCampaignEconomy.h>
 #include <Multiplayer/CoopInventoryProtocol.h>
 #include <Multiplayer/CoopMineFlags.h>
 #include <Multiplayer/CoopTacticalIntent.h>
@@ -500,10 +500,6 @@ public:
 	// false (nothing kept) before opening or for an empty line.
 	bool addLocalMessage(const CoopSession::CoopMessageLine& line) noexcept;
 	const FullEngineCoopClientLocalMessages* localMessages() const noexcept;
-	// Display label from the synchronized passive checkpoint; never offer,
-	// price or hiring authority. Empty/invalid labels use a caller fallback.
-	bool campaignProfileNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept;
-	CoopSession::FullEngineCoopClientResult requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept;
 	// A shot preview (10.8): see FullEngineCoopClient::requestTacticalPreview.
 	CoopSession::FullEngineCoopClientResult requestTacticalPreview(
 		const CoopSession::CoopTacticalPreviewRequest& request) noexcept;
@@ -518,7 +514,6 @@ public:
 	// when absent); false while the campaign is not ready.
 	bool travelPreview(CoopSession::CoopCampaignTravelPreviewResult& answered,
 		CoopSession::CoopCampaignTravelPreviewRequest& pending) const noexcept;
-	bool campaignHireFeedback(CoopSession::CoopCampaignHireResult& output, bool& pending) const noexcept;
 	// Copied server observation, independent of tactical geometry/baseline.
 	// Never exposes the paused local checkpoint's clock as live campaign time.
 	bool campaignStatus(CoopSession::CoopCampaignStatus& output,

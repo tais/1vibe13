@@ -43,8 +43,6 @@ static_assert(MaximumCoopCampaignEconomyWireSize <= MaximumFullEngineCoopClientI
 	"the client callback FIFO must retain the full campaign economy replacement");
 static_assert(MaximumCoopCampaignAimQuotesWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain all current AIM quotes");
-static_assert(CoopCampaignHireResultWireSize <= MaximumFullEngineCoopClientInboundWireSize,
-	"the client callback FIFO must retain the terminal hire result");
 static_assert(MaximumCoopMessageLogWireSize <= MaximumFullEngineCoopClientInboundWireSize,
 	"the client callback FIFO must retain the message-log window");
 static_assert(MaximumCoopExitGridsWireSize <= MaximumFullEngineCoopClientInboundWireSize,
@@ -202,7 +200,6 @@ private:
 		BookPage,
 		TacticalPreviewResult,
 		TravelPreviewResult,
-		CampaignHireResult,
 		SelfRetirementResult,
 		CampaignMetadata,
 		CampaignChunk,
@@ -264,8 +261,6 @@ private:
 	static void HandleTravelPreviewResult(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignAimQuotes(
-		ja2::mp::net::SdlNetMessage* message, void* context);
-	static void HandleCampaignHireResult(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleSelfRetirementResult(
 		ja2::mp::net::SdlNetMessage* message, void* context);

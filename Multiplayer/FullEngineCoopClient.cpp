@@ -933,7 +933,7 @@ FullEngineCoopClient::requestSelfRetirement() noexcept
 	if ((state_ != FullEngineCoopClientState::AwaitingBaseline &&
 		 state_ != FullEngineCoopClientState::Active) ||
 		!hasReconnectCredential() || sessionEpoch_ == 0 ||
-		outstandingCommandId_ != 0 || campaignTimePending() || campaignActionPending() || campaignHirePending() || selfRetirementAwaitingOutcome_ ||
+		outstandingCommandId_ != 0 || campaignTimePending() || campaignActionPending() || selfRetirementAwaitingOutcome_ ||
 		nextSelfRetirementRequestId_ == 0)
 		return FullEngineCoopClientResult::InvalidState;
 
@@ -1022,7 +1022,6 @@ FullEngineCoopClientResult FullEngineCoopClient::fail(
 	book_.disconnected();
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
-	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {};
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
 	clearReplicaState();
@@ -1145,7 +1144,6 @@ void FullEngineCoopClient::clearCredentials() noexcept
 	book_.disconnected();
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
-	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
 	pendingCampaignAction_ = {}; lastCampaignActionResult_ = {};
 	pendingCampaignTime_ = {}; lastCampaignTimeResult_ = {};
 	peerIdentity_.fill(0);
@@ -1233,7 +1231,6 @@ void FullEngineCoopClient::clearConnectionState() noexcept
 	book_.disconnected();
 	pendingTacticalPreview_ = {}; tacticalPreview_ = {};
 	pendingTravelPreview_ = {}; travelPreview_ = {};
-	pendingCampaignHire_ = {}; lastCampaignHireResult_ = {}; pendingCampaignHireQuotedTotal_ = 0;
 	// A lost campaign, hire or time request has an unknown outcome. Observe fresh server state on
 	// reconnect; never replay a resume (unlike deliberate permanent retirement).
 	// The next request's number goes on counting: a new refusal after a save is
@@ -1649,33 +1646,6 @@ const CoopCampaignTravelPreviewResult* FullEngineCoopClient::travelPreview() con
 		? &travelPreview_ : nullptr;
 }
 
-FullEngineCoopClientResult FullEngineCoopClient::requestCampaignHire(std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept
-{
-	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !campaignStatus())
-		return FullEngineCoopClientResult::InvalidState;
-	if (campaignTimePending() || campaignActionPending() || campaignHirePending()) return FullEngineCoopClientResult::IntentOutstanding;
-	if (!campaignEconomy() || !campaignAimQuotes()) return FullEngineCoopClientResult::InvalidState;
-	if (!nextCampaignHireRequestId_) return FullEngineCoopClientResult::SequenceExhausted;
-	CoopCampaignHireRequest request;
-	request.sessionEpoch = sessionEpoch_; request.controlRevision = campaignStatus_.timeControlRevision;
-	request.economyRevision = campaignEconomy_.revision; request.quoteRevision = campaignAimQuotes_.revision;
-	request.requestId = nextCampaignHireRequestId_; request.profile = profile; request.days = days; request.buyGear = buyGear;
-	if (!ValidCoopCampaignHireRequest(request)) return FullEngineCoopClientResult::InvalidIntent;
-	if (ValidateCoopCampaignHireRequest(request, campaignStatus_, campaignEconomy_, campaignAimQuotes_, true, true, true) !=
-		CoopCampaignHireOutcome::Applied) return FullEngineCoopClientResult::InvalidState;
-	const auto* quote = FindCoopCampaignAimQuote(campaignAimQuotes_, profile);
-	const auto quotedTotal = quote->total[CoopCampaignHireChoiceIndex(days, buyGear)];
-	CoopCampaignHireRequestBytes bytes;
-	if (!EncodeCoopCampaignHireRequest(request, bytes)) return FullEngineCoopClientResult::InvalidMessage;
-	if (!sendFrame(CoopCampaignHireRequestMessageName, bytes.data(), bytes.size()))
-		return fail(FullEngineCoopClientResult::WireFailure);
-	pendingCampaignHire_ = request; pendingCampaignHireQuotedTotal_ = quotedTotal;
-	// Keep the previous receipt internally: an exact historical retransmission
-	// cannot release this newer request or depend on an actor still being hired.
-	nextCampaignHireRequestId_ = request.requestId == UINT64_MAX ? 0 : request.requestId + 1;
-	return FullEngineCoopClientResult::Success;
-}
-
 // Leaving hides observations from the UI, but an exact terminal duplicate
 // may already be queued on this connection. Keep validating it against the
 // retained private context without exposing controls or replaying requests.
@@ -1686,44 +1656,11 @@ bool FullEngineCoopClient::canReceiveCampaignResult() const noexcept
 		 state_ == FullEngineCoopClientState::ResyncRequired || state_ == FullEngineCoopClientState::Retiring);
 }
 
-FullEngineCoopClientResult FullEngineCoopClient::receiveCampaignHireResult(const std::uint8_t* bytes, std::size_t size) noexcept
-{
-	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !canReceiveCampaignResult() ||
-		campaignEconomy_.sessionEpoch != sessionEpoch_ || !campaignEconomy_.revision)
-		return FullEngineCoopClientResult::InvalidState;
-	CoopCampaignHireResult result;
-	if (!DecodeCoopCampaignHireResult(bytes, size, result) || result.request.sessionEpoch != sessionEpoch_ ||
-		result.controlRevision > campaignStatus_.timeControlRevision || result.economyRevision > campaignEconomy_.revision ||
-		result.quoteRevision > campaignAimQuotes_.revision)
-		return fail(FullEngineCoopClientResult::InvalidMessage);
-	if (SameCoopCampaignHireRequest(result.request, lastCampaignHireResult_.request) &&
-		result.controlRevision == lastCampaignHireResult_.controlRevision && result.economyRevision == lastCampaignHireResult_.economyRevision &&
-		result.quoteRevision == lastCampaignHireResult_.quoteRevision && result.actor == lastCampaignHireResult_.actor &&
-		result.chargedTotal == lastCampaignHireResult_.chargedTotal && result.outcome == lastCampaignHireResult_.outcome &&
-		result.nativeDetail == lastCampaignHireResult_.nativeDetail && result.nativeAttempted == lastCampaignHireResult_.nativeAttempted)
-		return FullEngineCoopClientResult::Success;
-	if (!campaignAimQuotes() || !SameCoopCampaignHireRequest(result.request, pendingCampaignHire_))
-		return fail(FullEngineCoopClientResult::InvalidMessage);
-	if (result.outcome == CoopCampaignHireOutcome::Failed)
-		return fail(FullEngineCoopClientResult::InvalidState);
-	if (result.outcome == CoopCampaignHireOutcome::Applied)
-	{
-		bool found = false;
-		if (campaignEconomy_.available && result.chargedTotal == pendingCampaignHireQuotedTotal_)
-			for (std::size_t i = 0; i < campaignEconomy_.rosterCount; ++i)
-				if (campaignEconomy_.roster[i].actor == result.actor && campaignEconomy_.roster[i].profile == result.request.profile &&
-					!campaignEconomy_.roster[i].vehicle) { found = true; break; }
-		if (!found) return fail(FullEngineCoopClientResult::InvalidMessage);
-	}
-	lastCampaignHireResult_ = result; pendingCampaignHire_ = {}; pendingCampaignHireQuotedTotal_ = 0;
-	return FullEngineCoopClientResult::Success;
-}
-
 FullEngineCoopClientResult FullEngineCoopClient::requestCampaignTime(CoopCampaignTimeAction action) noexcept
 {
 	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !campaignStatus())
 		return FullEngineCoopClientResult::InvalidState;
-	if (campaignTimePending() || campaignActionPending() || campaignHirePending()) return FullEngineCoopClientResult::IntentOutstanding;
+	if (campaignTimePending() || campaignActionPending()) return FullEngineCoopClientResult::IntentOutstanding;
 	if (!ValidCoopCampaignTimeAction(action)) return FullEngineCoopClientResult::InvalidIntent;
 	if (!nextCampaignTimeRequestId_) return FullEngineCoopClientResult::SequenceExhausted;
 	CoopCampaignTimeRequest request{sessionEpoch_, campaignStatus_.timeControlRevision, nextCampaignTimeRequestId_, action};
@@ -1744,7 +1681,7 @@ FullEngineCoopClientResult FullEngineCoopClient::requestCampaignAction(
 {
 	if (replicaApplying_ || wireCalling_ || credentialStoreCalling_ || !campaignStatus() || !campaignGroups())
 		return FullEngineCoopClientResult::InvalidState;
-	if (campaignActionPending() || campaignTimePending() || campaignHirePending()) return FullEngineCoopClientResult::IntentOutstanding;
+	if (campaignActionPending() || campaignTimePending()) return FullEngineCoopClientResult::IntentOutstanding;
 	if (!nextCampaignActionRequestId_) return FullEngineCoopClientResult::SequenceExhausted;
 	auto request = selection;
 	request.sessionEpoch = sessionEpoch_;

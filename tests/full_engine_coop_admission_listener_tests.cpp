@@ -293,7 +293,6 @@ struct LiveClient
 	Capture campaignActionResult;
 	Capture campaignEconomy;
 	Capture campaignAimQuotes;
-	Capture campaignHireResult;
 	ClientEvents events;
 };
 
@@ -335,7 +334,6 @@ bool StartClient(LiveClient& client, std::uint16_t port)
 		!client.peer->RegisterMessage(CoopCampaignActionResultMessageName, CaptureMessage, &client.campaignActionResult) ||
 		!client.peer->RegisterMessage(CoopCampaignEconomyMessageName, CaptureMessage, &client.campaignEconomy) ||
 		!client.peer->RegisterMessage(CoopCampaignAimQuotesMessageName, CaptureMessage, &client.campaignAimQuotes) ||
-		!client.peer->RegisterMessage(CoopCampaignHireResultMessageName, CaptureMessage, &client.campaignHireResult) ||
 		!client.peer->RegisterMessage(
 			CoopCampaignSyncRejectMessageName,
 			CaptureMessage, &client.campaignReject))
@@ -1052,24 +1050,6 @@ void TestAuthenticatedCampaignQueueAndTargetedDelivery()
 		!listener.popCampaignInbound(queued) && sink.calls == 0,
 		"action requests retain opaque bytes and authenticated attribution in campaign FIFO order");
 	CoopCampaignActionResultBytes actionResult{};
-	CoopCampaignHireRequestBytes hireRequest{}; hireRequest.fill(0xbau);
-	CHECK(client.peer->SendMessage(CoopCampaignHireRequestMessageName, hireRequest.data(), hireRequest.size(), client.events.server, false) &&
-		client.peer->SendMessage(CoopCampaignTimeRequestMessageName, timeRequest.data(), timeRequest.size(), client.events.server, false) &&
-		PumpManyUntil(listener, {&client}, [&] { return listener.pendingCampaignInboundCount() == 2; }) &&
-		listener.popCampaignInbound(queued) && queued.kind == FullEngineCoopCampaignInboundKind::HireRequest &&
-		queued.peerIdentity == admitted.peerIdentity && queued.transport == authenticatedTransport && queued.size == hireRequest.size() &&
-		std::equal(hireRequest.begin(), hireRequest.end(), queued.bytes.begin()) && listener.popCampaignInbound(queued) &&
-		queued.kind == FullEngineCoopCampaignInboundKind::TimeRequest && !listener.popCampaignInbound(queued) && sink.calls == 0,
-		"hire callbacks copy opaque bounded bytes with authenticated attribution before native decoding");
-	CoopCampaignHireResultBytes hireResult{}; hireResult.fill(0xcbu);
-	CHECK(listener.sendToPeer(admitted.peerIdentity, CoopCampaignHireResultMessageName, hireResult.data(), hireResult.size()) &&
-		PumpManyUntil(listener, {&client}, [&] { return client.campaignHireResult.count == 1; }) &&
-		client.campaignHireResult.bytes == std::vector<std::uint8_t>(hireResult.begin(),hireResult.end()) &&
-		!listener.sendToPeer(admitted.peerIdentity, CoopCampaignHireResultMessageName, hireResult.data(), hireResult.size() - 1) &&
-		!listener.sendToPeer(admitted.peerIdentity, CoopCampaignHireResultMessageName, hireResult.data(), hireResult.size() + 1) &&
-		!listener.sendToPeer(admitted.peerIdentity, CoopCampaignHireRequestMessageName, hireRequest.data(), hireRequest.size()) &&
-		!listener.sendToPeer(PeerIdentity{}, CoopCampaignHireResultMessageName, hireResult.data(), hireResult.size()),
-		"only exact hire results unicast to authenticated peers in server direction");
 	const std::vector<std::uint8_t> roomBytes(MaximumCoopRevealedRoomsWireSize + 2, 0x5au);
 	const auto sendRooms = [&](std::size_t size) {
 		return listener.sendToPeer(admitted.peerIdentity, CoopRevealedRoomsMessageName, roomBytes.data(), size); };
@@ -2523,13 +2503,10 @@ int main()
 		CoopCampaignTimeRequestWireSize);
 	TestUnauthenticatedCampaignTrafficFailsClosed(CoopCampaignActionRequestMessageName,
 		CoopCampaignActionRequestWireSize);
-	TestUnauthenticatedCampaignTrafficFailsClosed(CoopCampaignHireRequestMessageName,
-		CoopCampaignHireRequestWireSize);
 	TestAuthenticatedCampaignQueueAndTargetedDelivery();
 	for (const bool enabled : {false, true})
 	{
 		TestCampaignRequestValidation(CoopCampaignActionRequestMessageName, CoopCampaignActionRequestWireSize, enabled);
-		TestCampaignRequestValidation(CoopCampaignHireRequestMessageName, CoopCampaignHireRequestWireSize, enabled);
 		TestCampaignRequestValidation(CoopCampaignTimeRequestMessageName, CoopCampaignTimeRequestWireSize, enabled);
 	}
 	TestCampaignQueueSaturationFailsClosed();

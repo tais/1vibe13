@@ -3,6 +3,7 @@ import contextlib
 from copy import deepcopy
 import io
 import unittest
+from unittest.mock import Mock, patch
 
 import full_engine_coop_installed_hiring as hire
 from full_engine_coop_installed_campaign_status import EMPTY_ARRIVAL
@@ -26,15 +27,12 @@ def quotes():
 
 
 def ui():
-    return {"request": 3, "kind": "aim_ui", "ready": True, "hire_pending": False, "action_pending": False, "time_pending": False,
-            "hire_result": None, "session": 2, "control_revision": 5, "economy_revision": 3, "quote_revision": 4,
-            "profile": 0, "days": 7, "open": True, "armed": True, "enabled": True, "can_hire": True, "buy_gear": False}
+    return {"request": 3, "kind": "aim_ui", "ready": True, "order_pending": False, "action_pending": False, "time_pending": False,
+            "session": 2, "control_revision": 5, "economy_revision": 3, "quote_revision": 4}
 
 
-def receipt():
-    return {"request_id": 1, "session": 2, "control_revision": 5, "economy_revision": 3, "quote_revision": 4,
-            "profile": 0, "days": 7, "buy_gear": False, "outcome": 1, "native_attempted": True, "native_detail": 0,
-            "actor": [5, 6], "charged_total": 900, "result_control_revision": 6, "result_economy_revision": 3, "result_quote_revision": 4}
+def order(**changes):
+    return dict({"profile": 0, "days": 7, "buy_gear": False, "price": 900}, **changes)
 
 
 def snapshot():
@@ -185,7 +183,7 @@ class InstalledHiringTests(unittest.TestCase):
         self.assertTrue(hire.validate_quotes(value), "free gear remains an explicit flag even though current native offers disable gear")
 
     def test_unknown_fields_and_unavailable_offer_prices_are_rejected(self):
-        for factory, validator in ((economy, hire.validate_economy), (quotes, hire.validate_quotes), (ui, hire.validate_aim_ui), (receipt, hire.validate_receipt)):
+        for factory, validator in ((economy, hire.validate_economy), (quotes, hire.validate_quotes), (ui, hire.validate_aim_ui)):
             value = factory()
             value["unexpected"] = 1
             with self.subTest(factory=factory.__name__), self.assertRaises(hire.SmokeFailure):
@@ -195,40 +193,32 @@ class InstalledHiringTests(unittest.TestCase):
         with self.assertRaises(hire.SmokeFailure):
             hire.validate_quotes(value)
 
-    def test_receipt_attempt_and_eligibility_stamps_cannot_be_forged(self):
-        self.assertTrue(hire.validate_receipt(receipt()))
-        for change in ({"native_attempted": False}, {"result_control_revision": 5}, {"result_economy_revision": 2},
-                       {"result_quote_revision": 3}, {"actor": [5, 0]}, {"charged_total": -1}, {"days": True}):
-            with self.subTest(change=change), self.assertRaises(hire.SmokeFailure):
-                hire.validate_receipt(dict(receipt(), **change))
-        rejected = dict(receipt(), outcome=5, native_attempted=False, actor=[65535, 0], charged_total=0,
-                        result_control_revision=4, result_economy_revision=2, result_quote_revision=3)
-        self.assertTrue(hire.validate_receipt(rejected), "preflight stale reply may carry lower current stamps")
-        rejected["charged_total"] = 1
-        with self.assertRaises(hire.SmokeFailure):
-            hire.validate_receipt(rejected)
-
-    def test_pending_or_unopened_screen_cannot_claim_confirmation(self):
+    def test_the_observation_carries_the_revisions_it_was_read_at(self):
         self.assertTrue(hire.validate_aim_ui(ui()))
-        for change in ({"open": False}, {"enabled": False}, {"can_hire": False}, {"hire_pending": True},
-                       {"profile": 255}, {"profile": 65535}):
+        for change in ({"session": 0}, {"quote_revision": True}, {"order_pending": 1}, {"kind": "economy"}):
             with self.subTest(change=change), self.assertRaises(hire.SmokeFailure):
                 hire.validate_aim_ui(dict(ui(), **change))
+        closed = {key: value for key, value in ui().items() if key not in hire.UI_READY}
+        self.assertFalse(hire.validate_aim_ui(dict(closed, ready=False)))
 
-    def test_equipment_selection_must_be_observed_and_boolean(self):
-        self.assertTrue(hire.validate_aim_ui(dict(ui(), buy_gear=True)))
-        missing = ui()
-        del missing["buy_gear"]
-        for value in (missing, dict(ui(), buy_gear=1), dict(ui(), buy_gear="false")):
-            with self.subTest(value=value), self.assertRaises(hire.SmokeFailure):
-                hire.validate_aim_ui(value)
-        with self.assertRaises(hire.SmokeFailure):
-            hire.require_hired(hired_snapshot(), snapshot(), dict(ui(), buy_gear=True), quotes()["quotes"][0], receipt())
+    def test_an_order_waits_for_an_idle_client_and_names_the_price_on_offer(self):
+        quote = dict(quotes()["quotes"][0], gear_available=True, gear_cost=50, total=[400, 450, 900, 950, 1400, 1450])
+        probe = Mock()
+        probe.send.return_value = 7
+        probe.receive.return_value = dict(order(days=14, buy_gear=True, price=1450), request=7, kind="aim_hire", sent=True)
+        answers = [dict(ui(), order_pending=True), ui()]
+        with patch.object(hire, "query", side_effect=answers) as asked, patch.object(hire.time, "sleep"):
+            sent = hire.aim_hire(probe, quote, 14, True, hire.time.monotonic() + 60, Mock())
+        self.assertEqual((asked.call_count, sent), (2, order(days=14, buy_gear=True, price=1450)))
+        probe.send.assert_called_once_with("AIM_HIRE", 0, 14, 1, 1450)
+        probe.receive.return_value["price"] = 1400
+        with patch.object(hire, "query", return_value=ui()), self.assertRaises(hire.SmokeFailure):
+            hire.aim_hire(probe, quote, 14, True, hire.time.monotonic() + 60, Mock())
 
     def test_exact_native_hire_is_one_actor_and_one_quoted_debit(self):
         value = hired_snapshot()
         before = deepcopy(value)
-        added = hire.require_hired(value, snapshot(), ui(), quotes()["quotes"][0], receipt())
+        added = hire.require_hired(value, snapshot(), order(), quotes()["quotes"][0])
         self.assertEqual(added["actor"], [5, 6])
         self.assertEqual(value, before)
         for fault in range(8):
@@ -236,7 +226,7 @@ class InstalledHiringTests(unittest.TestCase):
             if fault == 0:
                 value["economy"][0]["balance"] -= 900
             elif fault == 1:
-                value["economy"][0]["roster"][-1]["actor"][1] += 1
+                value["economy"][0]["roster"][-1]["actor"][1] = 0
             elif fault == 2:
                 value["economy"][0]["roster"][0]["profile"] += 1
             elif fault == 3:
@@ -250,20 +240,15 @@ class InstalledHiringTests(unittest.TestCase):
             else:
                 value["campaign"][0]["leader"][0] = 2
             with self.subTest(fault=fault), self.assertRaises(hire.SmokeFailure):
-                hire.require_hired(value, snapshot(), ui(), quotes()["quotes"][0], receipt())
+                hire.require_hired(value, snapshot(), order(), quotes()["quotes"][0])
 
-    def test_receipt_cannot_substitute_profile_contract_or_quote(self):
-        for change in ({"profile": 7}, {"days": 14}, {"buy_gear": True}, {"quote_revision": 3},
-                       {"request_id": 0}, {"charged_total": 901}):
+    def test_the_order_must_be_the_offer_that_was_paid(self):
+        for change in ({"profile": 7}, {"days": 14}, {"days": 2}, {"buy_gear": True}, {"price": 901}):
             with self.subTest(change=change), self.assertRaises(hire.SmokeFailure):
-                hire.require_hired(hired_snapshot(), snapshot(), ui(), quotes()["quotes"][0], dict(receipt(), **change))
-        old = ui()
-        old["hire_result"] = receipt()
-        with self.assertRaises(hire.SmokeFailure):
-            hire.require_hired(hired_snapshot(), snapshot(), old, quotes()["quotes"][0], receipt())
+                hire.require_hired(hired_snapshot(), snapshot(), order(**change), quotes()["quotes"][0])
         wrong_quote = dict(quotes()["quotes"][0], profile=7)
         with self.assertRaises(hire.SmokeFailure):
-            hire.require_hired(hired_snapshot(), snapshot(), ui(), wrong_quote, receipt())
+            hire.require_hired(hired_snapshot(), snapshot(), order(), wrong_quote)
 
     def test_arrival_needs_exact_actor_group_assignment_clock_and_unchanged_balance(self):
         pending = hired_snapshot()

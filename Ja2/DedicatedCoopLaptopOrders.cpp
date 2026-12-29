@@ -212,7 +212,7 @@ CoopBookAnswer HireAim(const CoopAimHireOrder& asked, std::uint8_t& hiredProfile
 		default: return Refused();
 	}
 	CoopCampaignHireRequest request;
-	request.sessionEpoch = request.controlRevision = request.economyRevision = request.quoteRevision = request.requestId = 1;
+	request.sessionEpoch = request.economyRevision = request.quoteRevision = 1;
 	request.profile = asked.profile;
 	request.days = asked.days;
 	request.buyGear = asked.gear;

@@ -242,8 +242,7 @@ struct LoopbackServer
 		{CoopCampaignSyncResultMessageName, {}},
 		{CoopCampaignSyncResyncMessageName, {}},
 		{CoopCampaignTimeRequestMessageName, {}},
-		{CoopCampaignActionRequestMessageName, {}},
-		{CoopCampaignHireRequestMessageName, {}}
+		{CoopCampaignActionRequestMessageName, {}}
 	}};
 
 	std::size_t count(const char* name) const noexcept
@@ -1268,84 +1267,54 @@ void TestCampaignActionWireDelivery(bool skipScene = false)
 	StopServer(server);
 }
 
-void TestCampaignHireWireDelivery()
+// The balance and A.I.M.'s offers, at the most there can be, and what a hire makes of them.
+void TestCampaignOffersWireDelivery()
 {
-	for (unsigned fault = 0; fault < 4; ++fault)
-	{
-		LoopbackServer server; CHECK(StartServer(server), "hire socket server starts");
-		FullEngineCoopClientTransport transport; RecordingReplica replica; FullEngineCoopClient client(transport,replica);
-		CHECK(ConnectClient(server,transport,client,TransportConfiguration(server.port)), "hire socket client connects");
-		const auto hello = HelloBytes(ClientConfiguration(),914); const auto admission = ResponseBytes(914,Identity(10),Token(30));
-		CoopCampaignStatus status; status.sessionEpoch = 914; status.revision = 1; status.phase = CoopCampaignPhase::Strategic;
-		status.timeLeader = Identity(20); status.leadershipRevision = 1; status.timeLeaderReady = true; status.readyPeers = 2;
-		CoopCampaignEconomy economy; economy.sessionEpoch = 914; economy.revision = 1; economy.available = true;
-		economy.balance = 10000; economy.mercenaryLimit = 32; economy.mercenaryCount = economy.rosterCount = 1;
-		economy.roster[0].actor = {0,1}; economy.roster[0].profile = 238; economy.roster[0].x = 9; economy.roster[0].y = 1;
-		CoopCampaignAimQuotes quotes; quotes.sessionEpoch = 914; quotes.revision = quotes.economyRevision = 1; quotes.available = true;
-		quotes.arrivalMinutes = 1900; quotes.landingX = 9; quotes.landingY = 1; quotes.quoteCount = 255;
-		for (std::size_t i = 0; i < quotes.quoteCount; ++i) quotes.quotes[i].profile = static_cast<std::uint16_t>(i);
-		auto& offer = quotes.quotes[0]; offer.status = CoopCampaignAimQuoteStatus::Available; offer.gearAvailable = true;
-		offer.salary = {100,600,1100}; offer.medicalDeposit = 300; offer.gearCost = 50; offer.total = {400,450,900,950,1400,1450};
-		CoopCampaignStatusBytes statusBytes; CoopCampaignEconomyBytes economyBytes; CoopCampaignAimQuotesBytes quoteBytes;
-		std::size_t economySize = 0, quoteSize = 0;
-		CHECK(EncodeCoopCampaignStatus(status,statusBytes) && EncodeCoopCampaignEconomy(economy,economyBytes,economySize) &&
-			EncodeCoopCampaignAimQuotes(quotes,quoteBytes,quoteSize) && quoteSize == MaximumCoopCampaignAimQuotesWireSize &&
-			Send(server,CoopServerHelloMessageName,hello.data(),hello.size()) && Send(server,CoopAdmissionResponseMessageName,admission.data(),admission.size()) &&
-			Send(server,CoopCampaignStatusMessageName,statusBytes.data(),statusBytes.size()) && Send(server,CoopCampaignEconomyMessageName,economyBytes.data(),economySize) &&
-			Send(server,CoopCampaignAimQuotesMessageName,quoteBytes.data(),quoteSize) && PumpUntil(server,transport,[&] { return client.campaignAimQuotes() != nullptr; }),
-			"ordered admission and maximum quote replacement cross bounded callback FIFO without tactical state");
-		CHECK(client.requestCampaignHire(0,7,true) == FullEngineCoopClientResult::Success && client.campaignHirePending() &&
-			PumpUntil(server,transport,[&] { return server.count(CoopCampaignHireRequestMessageName) == 1; }), "nonleader hire reaches server through request-only namespace");
-		CoopCampaignHireRequest request; const auto& captured = server.captures.back().messages;
-		CHECK(captured.size() == 1 && DecodeCoopCampaignHireRequest(captured.front().data(),captured.front().size(),request) &&
-			request.sessionEpoch == 914 && request.controlRevision == 1 && request.economyRevision == 1 && request.quoteRevision == 1 &&
-			request.requestId == 1 && request.profile == 0 && request.days == 7 && request.buyGear, "socket request carries exact core-selected terms and current revision stamps");
-		CoopCampaignHireResult result; result.request = request; result.controlRevision = 2; result.economyRevision = result.quoteRevision = 1;
-		result.actor = {5,7}; result.chargedTotal = 950; result.outcome = CoopCampaignHireOutcome::Applied; result.nativeAttempted = true;
-		++status.revision; ++status.timeControlRevision; ++economy.revision; economy.balance -= 950;
-		economy.rosterCount = economy.mercenaryCount = 2; economy.roster[1] = economy.roster[0]; economy.roster[1].actor = result.actor;
-		economy.roster[1].profile = 0; economy.roster[1].pendingHire = true; economy.roster[1].arrivalMinutes = 1900;
-		if (fault == 1) ++economy.roster[1].actor.incarnation;
-		++quotes.revision; quotes.economyRevision = economy.revision;
-		CoopCampaignHireResultBytes resultBytes; CHECK(EncodeCoopCampaignHireResult(result,resultBytes), "socket native hire receipt encodes");
-		if (fault == 2) resultBytes[94] = 1;
-		CHECK(EncodeCoopCampaignStatus(status,statusBytes) && EncodeCoopCampaignEconomy(economy,economyBytes,economySize) &&
-			EncodeCoopCampaignAimQuotes(quotes,quoteBytes,quoteSize), "socket post-hire observations encode");
-		if (fault != 3) CHECK(Send(server,CoopCampaignStatusMessageName,statusBytes.data(),statusBytes.size()) &&
-			Send(server,CoopCampaignEconomyMessageName,economyBytes.data(),economySize) && Send(server,CoopCampaignAimQuotesMessageName,quoteBytes.data(),quoteSize),
-			"server queues committed observations before terminal receipt");
-		CHECK(Send(server,CoopCampaignHireResultMessageName,resultBytes.data(),resultBytes.size()), "server queues exact bounded terminal hire frame");
-		if (fault)
-		{
-			CHECK(PumpUntil(server,transport,[&] { return !transport.running(); }) && !client.campaignHirePending() && !client.campaignEconomy() &&
-				transport.lastFailure() == FullEngineCoopClientTransportFailure::ClientRejected && !replica.baselineCalls && !replica.deltaCalls,
-				"wrong actor, malformed authenticated receipt or observation ordering closes without tactical execution");
-		}
-		else
-		{
-			CHECK(PumpUntil(server,transport,[&] { return client.lastCampaignHireResult() != nullptr; }) && !client.campaignHirePending() &&
-				client.lastCampaignHireResult()->actor == result.actor && client.campaignEconomy()->balance == 9050 &&
-				client.campaignEconomy()->roster[1].pendingHire && client.campaignAimQuotes()->economyRevision == 2 &&
-				!replica.baselineCalls && !replica.deltaCalls, "hire receipt releases input only after exact native pending actor is published");
-			++status.revision;
-			CHECK(EncodeCoopCampaignStatus(status,statusBytes) && Send(server,CoopCampaignHireResultMessageName,resultBytes.data(),resultBytes.size()) &&
-				Send(server,CoopCampaignStatusMessageName,statusBytes.data(),statusBytes.size()) &&
-				PumpUntil(server,transport,[&] { return client.campaignStatus() && client.campaignStatus()->revision == status.revision; }) && transport.running(),
-				"duplicate socket receipt is harmless before a later ordered observation marker");
-			CHECK(!transport.send(CoopCampaignHireResultMessageName,resultBytes.data(),resultBytes.size()), "client cannot send server-only hire result");
-			transport.poll(); CHECK(!transport.running(), "reversed hire namespace closes transport");
-		}
-		StopServer(server);
-	}
+	LoopbackServer server; CHECK(StartServer(server), "offers socket server starts");
+	FullEngineCoopClientTransport transport; RecordingReplica replica; FullEngineCoopClient client(transport,replica);
+	CHECK(ConnectClient(server,transport,client,TransportConfiguration(server.port)), "offers socket client connects");
+	const auto hello = HelloBytes(ClientConfiguration(),914); const auto admission = ResponseBytes(914,Identity(10),Token(30));
+	CoopCampaignStatus status; status.sessionEpoch = 914; status.revision = 1; status.phase = CoopCampaignPhase::Strategic;
+	status.timeLeader = Identity(20); status.leadershipRevision = 1; status.timeLeaderReady = true; status.readyPeers = 2;
+	CoopCampaignEconomy economy; economy.sessionEpoch = 914; economy.revision = 1; economy.available = true;
+	economy.balance = 10000; economy.mercenaryLimit = 32; economy.mercenaryCount = economy.rosterCount = 1;
+	economy.roster[0].actor = {0,1}; economy.roster[0].profile = 238; economy.roster[0].x = 9; economy.roster[0].y = 1;
+	CoopCampaignAimQuotes quotes; quotes.sessionEpoch = 914; quotes.revision = quotes.economyRevision = 1; quotes.available = true;
+	quotes.arrivalMinutes = 1900; quotes.landingX = 9; quotes.landingY = 1; quotes.quoteCount = 255;
+	for (std::size_t i = 0; i < quotes.quoteCount; ++i) quotes.quotes[i].profile = static_cast<std::uint16_t>(i);
+	auto& offer = quotes.quotes[0]; offer.status = CoopCampaignAimQuoteStatus::Available; offer.gearAvailable = true;
+	offer.salary = {100,600,1100}; offer.medicalDeposit = 300; offer.gearCost = 50; offer.total = {400,450,900,950,1400,1450};
+	CoopCampaignStatusBytes statusBytes; CoopCampaignEconomyBytes economyBytes; CoopCampaignAimQuotesBytes quoteBytes;
+	std::size_t economySize = 0, quoteSize = 0;
+	CHECK(EncodeCoopCampaignStatus(status,statusBytes) && EncodeCoopCampaignEconomy(economy,economyBytes,economySize) &&
+		EncodeCoopCampaignAimQuotes(quotes,quoteBytes,quoteSize) && quoteSize == MaximumCoopCampaignAimQuotesWireSize &&
+		Send(server,CoopServerHelloMessageName,hello.data(),hello.size()) && Send(server,CoopAdmissionResponseMessageName,admission.data(),admission.size()) &&
+		Send(server,CoopCampaignStatusMessageName,statusBytes.data(),statusBytes.size()) && Send(server,CoopCampaignEconomyMessageName,economyBytes.data(),economySize) &&
+		Send(server,CoopCampaignAimQuotesMessageName,quoteBytes.data(),quoteSize) && PumpUntil(server,transport,[&] { return client.campaignAimQuotes() != nullptr; }),
+		"ordered admission and maximum quote replacement cross bounded callback FIFO without tactical state");
+	++status.revision; ++economy.revision; economy.balance -= 950;
+	economy.rosterCount = economy.mercenaryCount = 2; economy.roster[1] = economy.roster[0]; economy.roster[1].actor = {5,7};
+	economy.roster[1].profile = 0; economy.roster[1].pendingHire = true; economy.roster[1].arrivalMinutes = 1900;
+	++quotes.revision; quotes.economyRevision = economy.revision;
+	CHECK(EncodeCoopCampaignStatus(status,statusBytes) && EncodeCoopCampaignEconomy(economy,economyBytes,economySize) &&
+		EncodeCoopCampaignAimQuotes(quotes,quoteBytes,quoteSize) &&
+		Send(server,CoopCampaignStatusMessageName,statusBytes.data(),statusBytes.size()) &&
+		Send(server,CoopCampaignEconomyMessageName,economyBytes.data(),economySize) &&
+		Send(server,CoopCampaignAimQuotesMessageName,quoteBytes.data(),quoteSize) &&
+		PumpUntil(server,transport,[&] { return client.campaignAimQuotes() && client.campaignAimQuotes()->revision == 2; }) &&
+		client.campaignEconomy()->balance == 9050 && client.campaignEconomy()->roster[1].pendingHire &&
+		client.campaignAimQuotes()->economyRevision == 2 && transport.running() && !replica.baselineCalls && !replica.deltaCalls,
+		"the roster and the balance after a hire arrive with the new offers, without a battle");
+	StopServer(server);
 }
 
-void TestCampaignActionWireWidthsFailClosed(bool hire = false)
+void TestCampaignActionWireWidthsFailClosed()
 {
-	const auto requestName = hire ? CoopCampaignHireRequestMessageName : CoopCampaignActionRequestMessageName;
-	const auto resultName = hire ? CoopCampaignHireResultMessageName : CoopCampaignActionResultMessageName;
+	const auto requestName = CoopCampaignActionRequestMessageName;
+	const auto resultName = CoopCampaignActionResultMessageName;
 	for (const bool inbound : {false, true})
 	{
-		const std::size_t exactSize = inbound ? (hire ? CoopCampaignHireResultWireSize : CoopCampaignActionResultWireSize) : (hire ? CoopCampaignHireRequestWireSize : CoopCampaignActionRequestWireSize);
+		const std::size_t exactSize = inbound ? CoopCampaignActionResultWireSize : CoopCampaignActionRequestWireSize;
 		for (const std::size_t size : {std::size_t{0}, exactSize - 1, exactSize + 1})
 		{
 			LoopbackServer server;
@@ -1355,7 +1324,7 @@ void TestCampaignActionWireWidthsFailClosed(bool hire = false)
 			FullEngineCoopClient client(transport, replica);
 			CHECK(ConnectClient(server, transport, client, TransportConfiguration(server.port)),
 				"action width socket client connects");
-			std::array<std::uint8_t, CoopCampaignHireResultWireSize + 1> bytes{};
+			std::array<std::uint8_t, CoopCampaignActionResultWireSize + 1> bytes{};
 			if (inbound)
 				CHECK(Send(server, resultName, bytes.data(), size),
 					"noncanonical result width reaches the client callback");
@@ -1574,9 +1543,8 @@ int main()
 	TestCampaignMapWireDelivery();
 	TestCampaignActionWireDelivery();
 	TestCampaignActionWireDelivery(true);
-	TestCampaignHireWireDelivery();
+	TestCampaignOffersWireDelivery();
 	TestCampaignActionWireWidthsFailClosed();
-	TestCampaignActionWireWidthsFailClosed(true);
 	TestCampaignStatusWireDelivery();
 	TestCallbackBatchConfigurationInvariant();
 	TestSilenceOfTheServer();

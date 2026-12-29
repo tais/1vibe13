@@ -20,8 +20,8 @@
 // that sector.
 struct FullEngineCoopClientMapWish
 {
-	enum class Kind : std::uint8_t { Order, Route, Time, Laptop };
-	Kind kind = Kind::Laptop;
+	enum class Kind : std::uint8_t { Order, Route, Time };
+	Kind kind = Kind::Order;
 	CoopSession::CoopCampaignActionRequest order{};
 	FullEngineCoopClientMapTime::Control control = FullEngineCoopClientMapTime::Control::Toggle;
 	// A confirmed route and the squads who take it.

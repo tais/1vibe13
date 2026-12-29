@@ -2072,20 +2072,10 @@ FullEngineCoopClientResult DeliverQuotes(Harness& harness, const CoopCampaignAim
 	CHECK(EncodeCoopCampaignAimQuotes(value, bytes, size), "client quote fixture encodes");
 	return harness.client.receiveCampaignAimQuotes(bytes.data(), size);
 }
-CoopCampaignHireRequest LastHireRequest(const Harness& harness)
-{
-	CoopCampaignHireRequest request; const auto& wire = harness.wire.messages.back().bytes;
-	CHECK(DecodeCoopCampaignHireRequest(wire.data(),wire.size(),request), "core hire request decodes"); return request;
-}
-FullEngineCoopClientResult DeliverHireResult(Harness& harness, const CoopCampaignHireResult& result)
-{
-	CoopCampaignHireResultBytes bytes; CHECK(EncodeCoopCampaignHireResult(result,bytes), "client hire receipt fixture encodes");
-	return harness.client.receiveCampaignHireResult(bytes.data(),bytes.size());
-}
 void TestCampaignReceiptsDuringRetirement()
 {
 	using R = FullEngineCoopClientResult;
-	for (unsigned kind = 0; kind < 3; ++kind)
+	for (unsigned kind = 0; kind < 2; ++kind)
 	{
 		Harness h; const auto peer = Identity(10);
 		ReachBaseline(h, Configuration(), 902, peer, Token(30));
@@ -2097,8 +2087,7 @@ void TestCampaignReceiptsDuringRetirement()
 		std::vector<std::uint8_t> receipt, unrelated;
 		const auto deliver = [&](const std::vector<std::uint8_t>& bytes) {
 			return kind == 0 ? h.client.receiveCampaignTimeResult(bytes.data(), bytes.size()) :
-				kind == 1 ? h.client.receiveCampaignActionResult(bytes.data(), bytes.size()) :
-				h.client.receiveCampaignHireResult(bytes.data(), bytes.size());
+				h.client.receiveCampaignActionResult(bytes.data(), bytes.size());
 		};
 		if (kind == 0)
 		{
@@ -2113,7 +2102,7 @@ void TestCampaignReceiptsDuringRetirement()
 			++result.request.requestId;
 			CHECK(EncodeCoopCampaignTimeResult(result, bytes), "unrelated time receipt encodes"); unrelated.assign(bytes.begin(), bytes.end());
 		}
-		else if (kind == 1)
+		else
 		{
 			CoopCampaignActionRequest request; request.group = groups.groups[0].id; request.destinationX = 10; request.destinationY = 1;
 			CHECK(h.client.requestCampaignAction(request) == R::Success, "action receipt fixture submits");
@@ -2127,29 +2116,13 @@ void TestCampaignReceiptsDuringRetirement()
 			++result.request.requestId;
 			CHECK(EncodeCoopCampaignActionResult(result, bytes), "unrelated action receipt encodes"); unrelated.assign(bytes.begin(), bytes.end());
 		}
-		else
-		{
-			CHECK(h.client.requestCampaignHire(0, 7, true) == R::Success, "hire receipt fixture submits");
-			CoopCampaignHireResult result; result.request = LastHireRequest(h);
-			++status.revision; ++status.timeControlRevision; ++economy.revision; ++quotes.revision; quotes.economyRevision = economy.revision;
-			economy.balance -= 950; economy.rosterCount = economy.mercenaryCount = 2;
-			economy.roster[1] = economy.roster[0]; economy.roster[1].actor = {5, 7}; economy.roster[1].profile = 0;
-			CHECK(DeliverStatus(h, status) == R::Success && DeliverEconomy(h, economy) == R::Success &&
-				DeliverQuotes(h, quotes) == R::Success, "hire commit observed");
-			result.controlRevision = status.timeControlRevision; result.economyRevision = economy.revision; result.quoteRevision = quotes.revision;
-			result.actor = {5, 7}; result.chargedTotal = 950; result.nativeAttempted = true; result.outcome = CoopCampaignHireOutcome::Applied;
-			CoopCampaignHireResultBytes bytes;
-			CHECK(EncodeCoopCampaignHireResult(result, bytes), "hire receipt encodes"); receipt.assign(bytes.begin(), bytes.end());
-			++result.request.requestId;
-			CHECK(EncodeCoopCampaignHireResult(result, bytes), "unrelated hire receipt encodes"); unrelated.assign(bytes.begin(), bytes.end());
-		}
 		CHECK(deliver(receipt) == R::Success && h.client.requestSelfRetirement() == R::Success,
 			"settled campaign request permits explicit retirement");
 		const auto sent = h.wire.messages.size();
 		CHECK(deliver(receipt) == R::Success && h.client.state() == FullEngineCoopClientState::Retiring &&
 			!h.client.campaignStatus() && !h.client.campaignGroups() && !h.client.campaignEconomy() &&
 			!h.client.campaignAimQuotes() && !h.client.campaignTimeResult() && !h.client.lastCampaignActionResult() &&
-			!h.client.lastCampaignHireResult() && h.wire.messages.size() == sent,
+			h.wire.messages.size() == sent,
 			"exact queued campaign receipt cannot interrupt retirement, expose controls or replay an action");
 		CHECK(deliver(unrelated) == R::InvalidMessage && h.client.state() == FullEngineCoopClientState::Failed,
 			"retirement still rejects an unrequested receipt instead of treating all results as duplicates");
@@ -2290,106 +2263,6 @@ void TestCampaignEconomyLifecycle()
 		}
 		CHECK(result == FullEngineCoopClientResult::InvalidMessage && !bad.client.campaignEconomy() && !bad.client.campaignAimQuotes() &&
 			bad.client.state() == FullEngineCoopClientState::Failed, "wrong epoch, regressed stamps, mixed quote binding or same-revision mutation closes authenticated client");
-	}
-}
-void TestCampaignHireControls()
-{
-	using R = FullEngineCoopClientResult; using O = CoopCampaignHireOutcome;
-	Harness harness; const auto peer = Identity(20), leader = Identity(10);
-	CHECK(harness.client.requestCampaignHire(0,7,true) == R::InvalidState, "hire requires admission and copied observations");
-	ReachBaseline(harness,Configuration(),902,peer,Token(30));
-	auto status = CampaignStatus(902,leader); status.phase = CoopCampaignPhase::Strategic;
-	auto economy = CampaignEconomy(902); auto quotes = CampaignQuotes(902); auto groups = CampaignGroups(902);
-	CHECK(DeliverStatus(harness,status) == R::Success && DeliverGroups(harness,groups) == R::Success && DeliverEconomy(harness,economy) == R::Success &&
-		harness.client.requestCampaignHire(0,7,true) == R::InvalidState && DeliverQuotes(harness,quotes) == R::Success, "hire needs coherent economy and quotes");
-	CHECK(harness.client.requestCampaignHire(255,7,true) == R::InvalidIntent && harness.client.requestCampaignHire(0,2,true) == R::InvalidIntent,
-		"unsupported profile and contract never emit a request");
-	CoopCampaignActionRequest travel; travel.group = {2,12}; travel.destinationX = 10; travel.destinationY = 1;
-	CoopCampaignHireResult previous;
-	for (unsigned code = 1; code <= 10; ++code)
-	{
-		CHECK(harness.client.requestCampaignHire(0,7,true) == R::Success && harness.client.campaignHirePending() && !harness.client.lastCampaignHireResult(),
-			"ready nonleader may submit shared hire without tactical baseline");
-		auto request = LastHireRequest(harness);
-		CHECK(request.requestId == code && request.sessionEpoch == 902 && request.controlRevision == status.timeControlRevision &&
-			request.economyRevision == economy.revision && request.quoteRevision == quotes.revision && request.profile == 0 && request.days == 7 && request.buyGear,
-			"core binds exact current snapshots and local monotonic sequence");
-		const auto sent = harness.wire.messages.size();
-		CHECK(harness.client.requestCampaignHire(0,7,true) == R::IntentOutstanding && harness.client.requestCampaignAction(travel) == R::IntentOutstanding &&
-			harness.client.requestCampaignTime(CoopCampaignTimeAction::Pause) == R::IntentOutstanding && harness.client.requestSelfRetirement() == R::InvalidState &&
-			harness.wire.messages.size() == sent, "one pending mutation covers hiring, travel, time and voluntary retirement");
-		if (previous.request.requestId) CHECK(DeliverHireResult(harness,previous) == R::Success && harness.client.campaignHirePending(),
-			"historical duplicate cannot clear a newer pending hire or depend on old actor still being hired");
-		CoopCampaignHireResult result; result.request = request; result.controlRevision = ++status.timeControlRevision;
-		++status.revision; result.economyRevision = economy.revision; result.quoteRevision = quotes.revision; result.outcome = static_cast<O>(code);
-		result.nativeAttempted = code == 1 || code == 9;
-		if (code == 1)
-		{
-			result.actor = {5,7}; result.chargedTotal = 950;
-			economy.rosterCount = economy.mercenaryCount = 2; economy.roster[1] = economy.roster[0];
-			economy.roster[1].actor = result.actor; economy.roster[1].profile = 0; economy.roster[1].pendingHire = true;
-			economy.roster[1].arrivalMinutes = 1900; economy.balance -= result.chargedTotal;
-		}
-		++economy.revision; ++quotes.revision; quotes.economyRevision = economy.revision;
-		CHECK(DeliverStatus(harness,status) == R::Success && DeliverEconomy(harness,economy) == R::Success && DeliverQuotes(harness,quotes) == R::Success &&
-			harness.client.campaignHirePending() && DeliverHireResult(harness,result) == R::Success && !harness.client.campaignHirePending() &&
-			harness.client.lastCampaignHireResult()->outcome == result.outcome && DeliverHireResult(harness,result) == R::Success,
-			"terminal result follows observations, verifies native actor/debit, and unlocks once");
-		previous = result;
-		if (code == 1)
-		{
-			economy.rosterCount = economy.mercenaryCount = 1; ++economy.revision; ++quotes.revision; quotes.economyRevision = economy.revision;
-			CHECK(DeliverEconomy(harness,economy) == R::Success && DeliverQuotes(harness,quotes) == R::Success, "later native roster may remove previously hired actor");
-		}
-	}
-	CHECK(harness.client.requestCampaignHire(0,7,true) == R::Success, "unresolved hire before transport loss");
-	harness.client.transportDisconnected();
-	CHECK(!harness.client.campaignHirePending() && !harness.client.lastCampaignHireResult() && !harness.client.campaignAimQuotes(), "disconnect drops unknown hire outcome without replay");
-	ReachBaseline(harness,Configuration(),902,peer,Token(30),false); const auto sent = harness.wire.messages.size();
-	CHECK(DeliverStatus(harness,status) == R::Success && DeliverEconomy(harness,economy) == R::Success && DeliverQuotes(harness,quotes) == R::Success &&
-		harness.wire.messages.size() == sent, "reconnect observations do not automatically retry a hire");
-	harness.wire.failNextSend = true;
-	CHECK(harness.client.requestCampaignHire(0,7,true) == R::WireFailure && !harness.client.campaignHirePending() && !harness.client.campaignEconomy(), "failed hire write closes and clears economic authority");
-	for (bool time : {false,true})
-	{
-		Harness h; ReachBaseline(h,Configuration(),902,leader,Token(30));
-		CHECK(DeliverStatus(h,status) == R::Success && DeliverGroups(h,groups) == R::Success && DeliverEconomy(h,economy) == R::Success && DeliverQuotes(h,quotes) == R::Success,
-			"reverse pending mutation fixture");
-		CHECK((time ? h.client.requestCampaignTime(CoopCampaignTimeAction::Pause) : h.client.requestCampaignAction(travel)) == R::Success &&
-			h.client.requestCampaignHire(0,7,true) == R::IntentOutstanding, "pending time/travel also blocks hiring");
-	}
-}
-void TestCampaignHireReceiptRejections()
-{
-	using R = FullEngineCoopClientResult; using O = CoopCampaignHireOutcome;
-	for (unsigned fault = 0; fault < 17; ++fault)
-	{
-		Harness h; ReachBaseline(h,Configuration(),902,Identity(20),Token(30));
-		auto status = CampaignStatus(902,Identity(10)); status.phase = CoopCampaignPhase::Strategic;
-		auto e = CampaignEconomy(902); auto q = CampaignQuotes(902);
-		CHECK(DeliverStatus(h,status) == R::Success && DeliverEconomy(h,e) == R::Success && DeliverQuotes(h,q) == R::Success &&
-			h.client.requestCampaignHire(0,7,true) == R::Success, "receipt rejection fixture has exact pending hire");
-		CoopCampaignHireResult result; result.request = LastHireRequest(h); result.controlRevision = status.timeControlRevision + 2;
-		result.economyRevision = e.revision; result.quoteRevision = q.revision; result.outcome = O::Applied;
-		result.nativeAttempted = true; result.actor = {5,7}; result.chargedTotal = 950;
-		status.timeControlRevision += 2; ++status.revision; ++e.revision; e.rosterCount = e.mercenaryCount = 2;
-		e.roster[1] = e.roster[0]; e.roster[1].actor = result.actor; e.roster[1].profile = 0;
-		if (fault == 0) ++result.request.sessionEpoch; if (fault == 1) ++result.request.requestId;
-		if (fault == 2) ++result.request.controlRevision; if (fault == 3) ++result.request.profile;
-		if (fault == 4) result.request.days = 14; if (fault == 5) result.request.buyGear = false;
-		if (fault == 6) ++result.controlRevision; if (fault == 7) result.economyRevision = e.revision + 1;
-		if (fault == 8) result.quoteRevision = q.revision + 2;
-		if (fault == 9) ++result.actor.incarnation; if (fault == 10) ++e.roster[1].profile;
-		if (fault == 11) result.chargedTotal--; if (fault == 12) e.rosterCount = e.mercenaryCount = 1;
-		if (fault == 13) { result.outcome = O::Failed; result.actor = {}; result.chargedTotal = 0; }
-		++q.revision; q.economyRevision = e.revision;
-		CHECK(DeliverStatus(h,status) == R::Success && DeliverEconomy(h,e) == R::Success, "receipt rejection fixture observes completed economic mutation");
-		if (fault != 16) CHECK(DeliverQuotes(h,q) == R::Success, "receipt rejection fixture receives coherent current quotes");
-		CoopCampaignHireResultBytes bytes; CHECK(EncodeCoopCampaignHireResult(result,bytes), "wrong semantic receipt remains structurally valid");
-		if (fault == 14) bytes[94] = 1;
-		CHECK(h.client.receiveCampaignHireResult(bytes.data(),bytes.size() - (fault == 15 ? 1 : 0)) == (fault == 13 ? R::InvalidState : R::InvalidMessage) &&
-			h.client.state() == FullEngineCoopClientState::Failed && !h.client.campaignHirePending() && !h.client.lastCampaignHireResult() && !h.client.campaignEconomy(),
-			"wrong echo/stamps/actor/profile/debit, missing observations, malformed or failed receipt closes and clears client");
 	}
 }
 void TestCampaignGroupsLifecycle()
@@ -3044,8 +2917,6 @@ int main()
 	TestRevealedRoomsLifecycle();
 	TestLampsLifecycle();
 	TestCampaignEconomyLifecycle();
-	TestCampaignHireControls();
-	TestCampaignHireReceiptRejections();
 	TestCampaignStatusLifecycle();
 	TestCampaignArrivalLifecycle();
 	TestCampaignTimeControls();

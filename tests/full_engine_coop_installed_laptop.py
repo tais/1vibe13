@@ -245,7 +245,6 @@ def over_the_won_sector(leg, evidence):
     _input(mine, stands(mine, "the won sector was never shown"), MAP_KEY, deadline, leg.guard)
     stands(mine, "m did not show the map over the won sector", viewed=True)
     laptop = Laptop(leg.clients[0], leg.guard, leg.timeout)
-    laptop.ask("LAPTOP_STOCK", kind="laptop_ui")
     laptop.open()
     for page in ((None, PERSONNEL, 0), (None, FINANCES, 0), (SITE_AIM, AIM_FACES, 0), (SITE_INSURANCE, INSURANCE, 0)):
         if not laptop.go(page):
@@ -416,7 +415,6 @@ def main(argv=None):
         if args.shop:
             wait_for_marker(server, SHOP_MARKER, timeout)
         laptop = Laptop(clients[0], leg.guard, timeout)
-        laptop.ask("LAPTOP_STOCK", kind="laptop_ui")
         laptop.open()
         evidence["fresh"] = laptop.same("opening the laptop")["copy"]
 

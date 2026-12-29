@@ -103,7 +103,7 @@ def exit_works(name):
 
 def press_exit(probe, guard, deadline, name, within=20):
     """A left click on one of stock's exit buttons under the map (S3e), once
-    it is drawn working: Laptop opens the hiring panel, Tactical has the
+    it is drawn working: Laptop opens stock's laptop, Tactical has the
     server load the selected squad's sector. The client acts on the release
     over the button, as stock's buttons do. Returns the panel it clicked."""
     shown = panel(probe, guard, deadline, exit_works(name), f"stock's {name} button working", within)

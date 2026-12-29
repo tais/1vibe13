@@ -1426,24 +1426,6 @@ bool FullEngineCoopClientRuntime::conversationNpcNickname(const CoopSession::Coo
 	return view && PassiveCampaignNickname(*view, conversation.npcProfile, output);
 }
 
-bool FullEngineCoopClientRuntime::campaignProfileNickname(std::uint16_t profile, std::array<wchar_t,32>& output) const noexcept
-{
-	output = {};
-	if (!campaignReady() || failed()) return false;
-	const auto* quotes = impl_->composition->client.campaignAimQuotes();
-	if (!quotes || !CoopSession::FindCoopCampaignAimQuote(*quotes,profile)) return false;
-	const auto* view = impl_->scratch.activeView();
-	return view && PassiveCampaignNickname(*view, profile, output);
-}
-
-CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestCampaignHire(
-	std::uint16_t profile, std::uint8_t days, bool buyGear) noexcept
-{
-	if (!campaignReady() || failed() || selfRetirementPending() || retired())
-		return CoopSession::FullEngineCoopClientResult::InvalidState;
-	return impl_->composition->client.requestCampaignHire(profile, days, buyGear);
-}
-
 CoopSession::FullEngineCoopClientResult FullEngineCoopClientRuntime::requestTacticalPreview(
 	const CoopSession::CoopTacticalPreviewRequest& request) noexcept
 {
@@ -1482,17 +1464,6 @@ bool FullEngineCoopClientRuntime::travelPreview(CoopSession::CoopCampaignTravelP
 	if (const auto* value = client.travelPreview()) answered = *value;
 	if (const auto* value = client.pendingTravelPreview()) pending = *value;
 	return true;
-}
-
-bool FullEngineCoopClientRuntime::campaignHireFeedback(CoopSession::CoopCampaignHireResult& output, bool& pending) const noexcept
-{
-	output = {}; pending = false;
-	if (!campaignReady() || failed() || selfRetirementPending() || retired()) return false;
-	const auto& client = impl_->composition->client;
-	pending = client.campaignHirePending();
-	const auto* result = client.lastCampaignHireResult();
-	if (!result) return false;
-	output = *result; return true;
 }
 
 bool FullEngineCoopClientRuntime::campaignStatus(CoopSession::CoopCampaignStatus& output,

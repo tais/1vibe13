@@ -1,3 +1,4 @@
+#include <Ja2/CoopClientBook.h>
 #include <Ja2/CoopClientStockPanels.h>
 #include <Ja2/CoopClientShop.h>
 #include <Ja2/MessageBoxScreen.h>
@@ -63,6 +64,7 @@
 #include <sgp/video.h>
 
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
+#include <Multiplayer/CoopLaptopOrders.h>
 
 #include <Laptop/laptop.h>
 #include <Ja2/CoopClientMirror.h>
@@ -122,11 +124,9 @@ constexpr unsigned MaximumInventoryUiInputs = 32;
 constexpr unsigned MaximumInventoryUiActorKeys = 4;
 constexpr unsigned MaximumInventoryUiSwapClicks = 2;
 constexpr unsigned MaximumCampaignUiInputs = 128;
-constexpr unsigned MaximumAimUiInputs = 512;
 using InventoryUiArguments = std::array<std::uint64_t, 8>;
 using DropInputArguments = std::array<std::uint64_t, 10>;
 using CampaignInputArguments = std::array<std::uint64_t, 10>;
-using AimInputArguments = std::array<std::uint64_t, 10>;
 
 // One ordered Screen-only experiment per process. Consumed steps cannot be
 // replayed even if the input queue or eventual network result is ambiguous.
@@ -544,73 +544,35 @@ void ReplyAimQuotes(std::uint64_t request) noexcept
 	std::fputs("}",stdout); FlushReply();
 }
 
+// AIM_UI: what a hire is ordered at, and whether an order is still under way.
 void ReplyAimUi(std::uint64_t request) noexcept
 {
-	FullEngineCoopClientCampaignHireControls controls;
-	const bool ready = CaptureFullEngineCoopClientCampaignHireControls(controls);
-	CoopSession::CoopCampaignHireResult result; CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time;
-	bool pending = false, actionPending = false, timePending = false; auto& runtime = GetFullEngineCoopClientRuntime();
-	const bool haveResult = runtime.campaignHireFeedback(result,pending);
+	auto& runtime = GetFullEngineCoopClientRuntime();
+	CoopSession::CoopCampaignStatus status; CoopSession::CoopCampaignEconomy economy; CoopSession::CoopCampaignAimQuotes quotes;
+	CoopSession::CoopCampaignActionResult action; CoopSession::CoopCampaignTimeResult time;
+	bool leader = false, actionPending = false, timePending = false;
+	const bool ready = runtime.campaignStatus(status,leader) && runtime.campaignEconomy(economy) && runtime.campaignAimQuotes(quotes) &&
+		status.phase == CoopSession::CoopCampaignPhase::Strategic && !status.arrival.decision && !status.meanwhile.id;
 	(void)runtime.campaignActionFeedback(action,actionPending); (void)runtime.campaignTimeFeedback(time,timePending);
-	std::printf("%s{\"request\":%llu,\"kind\":\"aim_ui\",\"ready\":%s,\"hire_pending\":%s,\"action_pending\":%s,\"time_pending\":%s,\"hire_result\":",
-		ReplyPrefix,static_cast<unsigned long long>(request),ready ? "true" : "false",pending ? "true" : "false",actionPending ? "true" : "false",timePending ? "true" : "false");
-	if (haveResult)
-	{
-		const auto& r = result.request;
-		std::printf("{\"request_id\":%llu,\"session\":%llu,\"control_revision\":%llu,\"economy_revision\":%llu,\"quote_revision\":%llu,"
-			"\"profile\":%u,\"days\":%u,\"buy_gear\":%s,\"outcome\":%u,\"native_attempted\":%s,\"native_detail\":%u,\"actor\":[%u,%u],"
-			"\"charged_total\":%d,\"result_control_revision\":%llu,\"result_economy_revision\":%llu,\"result_quote_revision\":%llu}",
-			static_cast<unsigned long long>(r.requestId),static_cast<unsigned long long>(r.sessionEpoch),static_cast<unsigned long long>(r.controlRevision),
-			static_cast<unsigned long long>(r.economyRevision),static_cast<unsigned long long>(r.quoteRevision),unsigned(r.profile),unsigned(r.days),r.buyGear ? "true" : "false",
-			unsigned(result.outcome),result.nativeAttempted ? "true" : "false",unsigned(result.nativeDetail),unsigned(result.actor.slot),unsigned(result.actor.incarnation),int(result.chargedTotal),
-			static_cast<unsigned long long>(result.controlRevision),static_cast<unsigned long long>(result.economyRevision),static_cast<unsigned long long>(result.quoteRevision));
-	}
-	else std::fputs("null",stdout);
+	std::printf("%s{\"request\":%llu,\"kind\":\"aim_ui\",\"ready\":%s,\"order_pending\":%s,\"action_pending\":%s,\"time_pending\":%s",
+		ReplyPrefix,static_cast<unsigned long long>(request),ready ? "true" : "false",CoopClientBookOrderPending() ? "true" : "false",
+		actionPending ? "true" : "false",timePending ? "true" : "false");
 	if (ready)
-		std::printf(",\"session\":%llu,\"control_revision\":%llu,\"economy_revision\":%llu,\"quote_revision\":%llu,\"profile\":%u,\"days\":%u,"
-			"\"open\":%s,\"armed\":%s,\"enabled\":%s,\"can_hire\":%s,\"buy_gear\":%s",static_cast<unsigned long long>(controls.sessionEpoch),
-			static_cast<unsigned long long>(controls.controlRevision),static_cast<unsigned long long>(controls.economyRevision),static_cast<unsigned long long>(controls.quoteRevision),
-			unsigned(controls.profile),unsigned(controls.days),controls.open ? "true" : "false",controls.armed ? "true" : "false",controls.enabled ? "true" : "false",controls.canHire ? "true" : "false",controls.buyGear ? "true" : "false");
+		std::printf(",\"session\":%llu,\"control_revision\":%llu,\"economy_revision\":%llu,\"quote_revision\":%llu",
+			static_cast<unsigned long long>(status.sessionEpoch),static_cast<unsigned long long>(status.timeControlRevision),
+			static_cast<unsigned long long>(economy.revision),static_cast<unsigned long long>(quotes.revision));
 	std::fputs("}",stdout); FlushReply();
 }
 
-void ReplyAimInput(std::uint64_t request, const AimInputArguments& values, unsigned& count) noexcept
+// AIM_HIRE profile days gear price: the order stock's A.I.M. pages send (CoopClientLaptopOrders.cpp).
+void ReplyAimHire(std::uint64_t request, std::uint8_t profile, std::uint8_t days, bool gear, std::int32_t price) noexcept
 {
-	FullEngineCoopClientCampaignHireControls c;
-	if (count >= MaximumAimUiInputs || GetCurrentScreen() != INIT_SCREEN || GetInputQueueStatistics().queued ||
-		!CaptureFullEngineCoopClientCampaignHireControls(c) || !c.enabled || c.sessionEpoch != values[0] || c.controlRevision != values[1] ||
-		c.economyRevision != values[2] || c.quoteRevision != values[3] || c.profile != values[4] || c.days != values[5] ||
-		c.open != (values[6] != 0) || c.armed != (values[7] != 0) || c.buyGear != (values[8] != 0))
-	{ ReplyError(request,"AIM input requires exact current screen choices and an idle input queue"); return; }
-	// Key 1 was 'h', which opened the panel; stock's Laptop button under the
-	// map opens it now (S3e, a MAP_CLICK), so the keys only work while it is
-	// open. The later keys keep their numbers.
-	constexpr std::array<UINT32,9> keys{{0,DNARROW,UPARROW,'1','2','3',ENTER,ESC,'g'}};
-	const auto key = static_cast<unsigned>(values[9]);
-	if (!key || key > keys.size() || !keys[key - 1] || !c.open) { ReplyError(request,"unknown or inactive AIM key"); return; }
-	++count; const auto before = GetInputQueueStatistics();
-	QueueEvent(KEY_DOWN,keys[key - 1],0); QueueEvent(KEY_UP,keys[key - 1],0);
-	const auto after = GetInputQueueStatistics();
-	if (after.accepted - before.accepted != 2 || after.queued != 2 || after.dropped != before.dropped || after.evictedForRelease != before.evictedForRelease)
-	{ ReplyError(request,"AIM keyboard pair was not completely queued; input budget consumed"); return; }
-	std::printf("%s{\"request\":%llu,\"kind\":\"aim_input\",\"queued\":true,\"key\":%u,\"queued_events\":2,\"input_count\":%u}",
-		ReplyPrefix,static_cast<unsigned long long>(request),key,count); FlushReply();
-}
-
-void ReplyAimCapture(std::uint64_t request, const AimInputArguments& values, bool& captured) noexcept
-{
-	FullEngineCoopClientCampaignHireControls c;
-	if (captured || GetCurrentScreen() != INIT_SCREEN || !CaptureFullEngineCoopClientCampaignHireControls(c) || !c.open || !c.enabled ||
-		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.economyRevision != values[2] || c.quoteRevision != values[3] ||
-		c.profile != values[4] || c.days != values[5] || c.open != (values[6] != 0) || c.armed != (values[7] != 0) || c.buyGear != (values[8] != 0))
-	{ ReplyError(request,"AIM capture requires exact current open panel; no retry"); return; }
-	struct stat info{}; const int directory = lstat("Screenshots",&info);
-	if ((directory == 0 && !S_ISDIR(info.st_mode)) || (directory != 0 && errno != ENOENT) || lstat(InventoryScreenshot,&info) == 0 || errno != ENOENT)
-	{ ReplyError(request,"AIM capture requires a fresh private native screenshot path"); return; }
-	captured = true; PrintScreen();
-	std::printf("%s{\"request\":%llu,\"kind\":\"aim_capture\",\"queued\":true,\"session\":%llu,\"profile\":%u,\"days\":%u,\"armed\":%s,\"buy_gear\":%s,\"screenshot\":\"%s\"}",
-		ReplyPrefix,static_cast<unsigned long long>(request),static_cast<unsigned long long>(c.sessionEpoch),unsigned(c.profile),unsigned(c.days),c.armed ? "true" : "false",c.buyGear ? "true" : "false",InventoryScreenshot);
-	FlushReply();
+	CoopSession::CoopAimHireOrder order;
+	order.profile = profile; order.days = days; order.gear = gear; order.price = price;
+	if (!SendCoopClientBookOrder(CoopSession::CoopLaptopOrderKind(CoopSession::CoopLaptopOrder::HireAim), CoopSession::WriteCoopLaptopOrder(order)))
+	{ ReplyError(request,"AIM_HIRE could not send its order now"); return; }
+	std::printf("%s{\"request\":%llu,\"kind\":\"aim_hire\",\"sent\":true,\"profile\":%u,\"days\":%u,\"buy_gear\":%s,\"price\":%d}",
+		ReplyPrefix,static_cast<unsigned long long>(request),unsigned(profile),unsigned(days),gear ? "true" : "false",int(price)); FlushReply();
 }
 
 void ReplyCampaignUi(std::uint64_t request) noexcept
@@ -4832,8 +4794,6 @@ private:
 	bool initialize() noexcept
 	{
 		initialized_ = true;
-		// The older probes hire through the text panel; LAPTOP_STOCK turns to the player's laptop.
-		UseFullEngineCoopClientHiringPanel(true);
 		const int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
 		if (flags < 0 || fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK) < 0)
 		{
@@ -5347,21 +5307,18 @@ private:
 			else ReplyAimUi(request);
 			return;
 		}
-		if (operation == "AIM_INPUT" || operation == "AIM_CAPTURE")
+		if (operation == "AIM_HIRE")
 		{
-			AimInputArguments values{}; bool parsed = true;
-			const auto count = operation == "AIM_INPUT" ? values.size() : values.size() - 1;
-			for (std::size_t i = 0; i < count; ++i)
+			std::array<std::uint64_t, 4> values{}; bool parsed = true;
+			for (std::uint64_t& value : values)
 			{
 				std::string_view token;
-				if (!cursor.next(token) || !ParseInteger(token,values[i])) { parsed = false; break; }
+				parsed = parsed && cursor.next(token) && ParseInteger(token,value);
 			}
-			if (!parsed || !cursor.exhausted() || !values[0] || !values[1] || !values[2] || !values[3] || values[4] > UINT16_MAX ||
-				(values[5] != 1 && values[5] != 7 && values[5] != 14) || values[6] > 1 || values[7] > 1 || values[8] > 1 ||
-				(operation == "AIM_INPUT" && (!values[9] || values[9] > 9)))
-				ReplyError(request,"AIM command requires exact session/control/economy/quote/profile/days/open/armed/gear state and INPUT key 1..9");
-			else if (operation == "AIM_INPUT") ReplyAimInput(request,values,aimUiInputs_);
-			else ReplyAimCapture(request,values,campaignCaptured_);
+			if (!parsed || !cursor.exhausted() || values[0] > UINT8_MAX || values[1] > UINT8_MAX || values[2] > 1 || values[3] > INT32_MAX)
+				ReplyError(request,"AIM_HIRE takes a profile, days, equipment 0 or 1, and the price");
+			else ReplyAimHire(request,static_cast<std::uint8_t>(values[0]),static_cast<std::uint8_t>(values[1]),values[2] != 0,
+				static_cast<std::int32_t>(values[3]));
 			return;
 		}
 		if (operation == "CAMPAIGN_INPUT")
@@ -5436,11 +5393,10 @@ private:
 			ReplyDropInput(request, values, dropInputSequence_);
 			return;
 		}
-		if (operation == "LAPTOP_STOCK" || operation == "LAPTOP_UI")
+		if (operation == "LAPTOP_UI")
 		{
-			if (!cursor.exhausted()) { ReplyError(request, "LAPTOP_STOCK and LAPTOP_UI take only a request id"); return; }
-			if (operation == "LAPTOP_STOCK") UseFullEngineCoopClientHiringPanel(false);
-			ReplyLaptopUi(request);
+			if (!cursor.exhausted()) ReplyError(request, "LAPTOP_UI takes only a request id");
+			else ReplyLaptopUi(request);
 			return;
 		}
 		if (operation == "LAPTOP_SITE" || operation == "LAPTOP_GO")
@@ -6172,7 +6128,6 @@ private:
 	bool discardingOversizedLine_ = false;
 	unsigned inventoryUiInputs_ = 0;
 	unsigned campaignUiInputs_ = 0;
-	unsigned aimUiInputs_ = 0;
 	bool inventoryCaptured_ = false;
 	bool rosterCaptured_ = false;
 	bool campaignCaptured_ = false;

@@ -4,7 +4,6 @@
 #include <Engine/Core/FrameDriver.h>
 #include "CoopCampaignTimeAuthority.h"
 #include "CoopCampaignActionAuthority.h"
-#include "CoopCampaignHireAuthority.h"
 #include "FullEngineCoopAdmissionListener.h"
 #include "FullEngineCoopCampaignSyncServer.h"
 #include "FullEngineCoopTacticalServer.h"
@@ -59,7 +58,6 @@ struct DedicatedCheckpointRuntimeEvidence
 		bool resultDeliveriesObserved = false;
 		std::size_t pendingTimeResults = 0;
 		std::size_t pendingActionResults = 0;
-		std::size_t pendingHireResults = 0;
 		bool observationDeliveriesObserved = false;
 		std::size_t readyPeers = 0;
 		// Revision counts below cover ready peers with a current transport;
@@ -99,7 +97,6 @@ using DedicatedCampaignObservationDeliveries = std::array<
 inline void CaptureDedicatedCampaignResultEvidence(
 	const CoopSession::CoopCampaignTimeAuthority& time,
 	const CoopSession::CoopCampaignActionAuthority& action,
-	const CoopSession::CoopCampaignHireAuthority& hire,
 	DedicatedCheckpointRuntimeEvidence::Campaign& output) noexcept
 {
 	const auto count = [](const auto& deliveries) noexcept {
@@ -108,7 +105,6 @@ inline void CaptureDedicatedCampaignResultEvidence(
 	};
 	output.pendingTimeResults = count(time.deliveries());
 	output.pendingActionResults = count(action.deliveries());
-	output.pendingHireResults = count(hire.deliveries());
 	output.resultDeliveriesObserved = true;
 }
 

@@ -16065,16 +16065,23 @@ them stayed in the code beside them, partly unreachable. It is removed, so that 
   (`FullEngineCoopClientMedicalInput`), the old list of things to pick up, dropping with a key and a confirmation, the
   "inspected" pocket of the hand-made panel, and the translator from keys to orders of the very first client
   (`FullEngineCoopClientCommandTranslator`).
+- **The text panel for hiring** (`H`, `1` to `3` for the days, Enter twice), with the switch that brought it back in place of
+  stock's laptop and `FullEngineCoopClientCampaignHireInput.h` behind it. Its own request on the wire went too
+  (`coop.campaign.hire.request` and `.result`, `CoopCampaignHireAuthority.h`): there is one way to hire now, the order of stock's
+  A.I.M. pages (`CoopLaptopOrder::HireAim`), and the server reads the balance and the offers anew for it.
 - **Words:** an order that could not be sent showed only in the strip. Now the player reads "That order did not go out" and why
   in stock's message lines.
 
 Tests that only pinned these went with them: `full_engine_coop_client_command_translator`,
-`full_engine_coop_client_presentation_loot`, `full_engine_coop_client_presentation_control_feedback`, and in the tests of the
-controller, the clicks, the input, the inventory, the passive overlay and the command feedback the cases of the removed modes.
+`full_engine_coop_client_presentation_loot`, `full_engine_coop_client_presentation_control_feedback`,
+`full_engine_coop_client_campaign_hire_input`, and in the tests of the controller, the clicks, the input, the inventory, the
+passive overlay and the command feedback the cases of the removed modes.
 `native_coop_medical_input` keeps the first-aid click of two owners and the poses, without the key router. In the architecture
 rules the checks of the removed code are gone or name what does the work now: stock's action cursor, the lock on a target or
 tile, stock's door menu, the receipt lane, the order in which scenes, questions, the map and the battle take the input. The rule
 "the hand-made panel may not come back" also names the removed parts.
 
 The installed test client no longer uses the removed modes either: it aims with stock's action cursor, opens stock's door menu,
-and takes an item onto the cursor and puts it back where it used to "inspect" one. Its scripts have not run since.
+and takes an item onto the cursor and puts it back where it used to "inspect" one. It hires with `AIM_HIRE`, the order the
+laptop's page sends, where it used to press the text panel's keys (`AIM_INPUT`, `AIM_CAPTURE`, `LAPTOP_STOCK` are gone). Its
+scripts have not run since.

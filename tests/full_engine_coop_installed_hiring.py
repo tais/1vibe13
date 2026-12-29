@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in two-client native AIM hire, arrival and cold-checkpoint qualification.
 
-Stock's Laptop button under the strategic map opens the hiring panel (S3e; the
-H key is gone) and Esc closes it."""
+The client sends the same laptop order that stock's A.I.M. pages send; the
+laptop probe goes through the video call itself."""
 import argparse
 import hashlib
 import json
@@ -34,11 +34,9 @@ ECONOMY = {"session", "revision", "available", "balance", "mercenary_count", "me
 ACTOR = {"actor", "profile", "assignment", "sector", "pending_hire", "between", "in_sector", "vehicle", "arrival_minutes", "contract_end_minutes", "group"}
 QUOTES = {"session", "revision", "economy_revision", "available", "arrival_minutes", "landing", "quotes"}
 QUOTE = {"profile", "status", "willingness_reason", "gear_available", "salary", "medical_deposit", "gear_cost", "total"}
-UI_BASE = {"request", "kind", "ready", "hire_pending", "action_pending", "time_pending", "hire_result"}
-UI_READY = {"session", "control_revision", "economy_revision", "quote_revision", "profile", "days", "open", "armed", "enabled", "can_hire", "buy_gear"}
-RECEIPT = {"request_id", "session", "control_revision", "economy_revision", "quote_revision", "profile", "days", "buy_gear", "outcome",
-           "native_attempted", "native_detail", "actor", "charged_total", "result_control_revision", "result_economy_revision", "result_quote_revision"}
-TERMS = ("session", "control_revision", "economy_revision", "quote_revision", "profile", "days", "open", "armed", "buy_gear")
+UI_BASE = {"request", "kind", "ready", "order_pending", "action_pending", "time_pending"}
+UI_READY = {"session", "control_revision", "economy_revision", "quote_revision"}
+ORDER = ("profile", "days", "buy_gear", "price")
 
 
 def parse_arguments(argv=None):
@@ -141,46 +139,13 @@ def validate_quotes(value):
     return True
 
 
-def validate_receipt(value):
-    if value is None:
-        return False
-    if (not isinstance(value, dict) or set(value) != RECEIPT or
-            any(not integer(value[key], 1) for key in ("request_id", "session", "control_revision", "economy_revision", "quote_revision",
-                                                     "result_control_revision", "result_economy_revision", "result_quote_revision")) or
-            not integer(value["profile"], 0, 254) or not integer(value["days"], 1, 14) or value["days"] not in (1, 7, 14) or
-            type(value["buy_gear"]) is not bool or type(value["native_attempted"]) is not bool or not integer(value["outcome"], 1, 11) or
-            not integer(value["native_detail"], 0, 65535) or not integer(value["charged_total"], 0, I32) or not vector(value["actor"], 2)):
-        raise SmokeFailure("malformed authoritative hire receipt")
-    if value["native_attempted"]:
-        if (value["outcome"] not in (1, 9, 10, 11) or value["result_control_revision"] <= value["control_revision"] or
-                value["result_economy_revision"] < value["economy_revision"] or value["result_quote_revision"] < value["quote_revision"]):
-            raise SmokeFailure("native hire receipt has no consumed shared barrier or regressed eligibility stamps")
-    elif value["native_detail"] or value["outcome"] in (1, 9):
-        raise SmokeFailure("unattempted hire receipt claims native work")
-    if value["outcome"] == 1:
-        if not entity(value["actor"]):
-            raise SmokeFailure("Applied hire receipt has no native actor")
-    elif value["actor"] != [65535, 0] or value["charged_total"]:
-        raise SmokeFailure("rejected hire receipt claims an actor or debit")
-    return True
-
-
 def validate_aim_ui(value):
     if (not isinstance(value, dict) or value.get("kind") != "aim_ui" or not integer(value.get("request"), 1) or
-            any(type(value.get(key)) is not bool for key in ("ready", "hire_pending", "action_pending", "time_pending")) or
+            any(type(value.get(key)) is not bool for key in ("ready", "order_pending", "action_pending", "time_pending")) or
             set(value) != UI_BASE | (UI_READY if value["ready"] else set())):
-        raise SmokeFailure("malformed AIM screen observation")
-    validate_receipt(value["hire_result"])
-    if sum(value[key] for key in ("hire_pending", "action_pending", "time_pending")) > 1 or value["hire_pending"] and value["hire_result"] is not None:
-        raise SmokeFailure("AIM screen contradicts its shared pending mutation")
-    if value["ready"] and (any(not integer(value[key], 1) for key in ("session", "control_revision", "economy_revision", "quote_revision")) or
-            not integer(value["profile"], 0, 65535) or value["profile"] not in range(255) and value["profile"] != 65535 or
-            not integer(value["days"], 1, 14) or value["days"] not in (1, 7, 14) or
-            any(type(value[key]) is not bool for key in ("open", "armed", "enabled", "can_hire", "buy_gear")) or
-            value["armed"] and (not value["open"] or not value["enabled"] or not value["can_hire"]) or
-            value["enabled"] and any(value[key] for key in ("hire_pending", "action_pending", "time_pending")) or
-            value["can_hire"] and (not value["enabled"] or value["profile"] == 65535)):
-        raise SmokeFailure("invalid AIM selection, confirmation or lineage")
+        raise SmokeFailure("malformed AIM observation")
+    if value["ready"] and any(not integer(value[key], 1) for key in UI_READY):
+        raise SmokeFailure("AIM observation without the revisions it was read at")
     return value["ready"]
 
 
@@ -236,92 +201,54 @@ def wait_aim(probe, deadline, guard, predicate):
         if predicate(value):
             return value
         time.sleep(0.05)
-    raise SmokeFailure("AIM screen did not expose the expected exact choice or receipt")
+    raise SmokeFailure("AIM observation did not reach the expected state")
 
 
-def aim_input(probe, ui, key, deadline, guard):
-    if not validate_aim_ui(ui) or not ui["enabled"] or any(ui[field] for field in ("hire_pending", "action_pending", "time_pending")):
-        raise SmokeFailure("AIM input unavailable while state or receipt is pending")
-    request = probe.send("AIM_INPUT", *(int(ui[field]) for field in TERMS), key)
-    value = probe.receive(request, "aim_input", deadline, guard)
-    if (set(value) != {"request", "kind", "queued", "key", "queued_events", "input_count"} or not integer(value["request"], 1) or value["request"] != request or
-            value["kind"] != "aim_input" or value["queued"] is not True or type(value["key"]) is not int or value["key"] != key or
-            type(value["queued_events"]) is not int or value["queued_events"] != 2 or not integer(value["input_count"], 1, 512)):
-        raise SmokeFailure("AIM driver did not queue the exact released shipping key pair")
-    return {"client": probe.managed.name, "before": ui, "reply": value}
+def week_choice(days, gear):
+    return (1, 7, 14).index(days) * 2 + int(gear)
 
 
-# AIM_INPUT's Esc (Key 1 was H, which stock's Laptop button replaced).
-AIM_ESC = 8
-EQUIPMENT = 9
+def aim_hire(probe, quote, days, gear, deadline, guard):
+    """The player hires this merc: one laptop order at the price on offer. Returns what was ordered."""
+    wait_aim(probe, deadline, guard, lambda v: v["ready"] and not any(v[key] for key in ("order_pending", "action_pending", "time_pending")))
+    order = {"profile": quote["profile"], "days": days, "buy_gear": gear, "price": quote["total"][week_choice(days, gear)]}
+    request = probe.send("AIM_HIRE", order["profile"], days, int(gear), order["price"])
+    value = probe.receive(request, "aim_hire", deadline, guard)
+    if value != {"request": request, "kind": "aim_hire", "sent": True, **order}:
+        raise SmokeFailure(f"the client did not send the exact order: {value}")
+    return order
 
 
-def open_laptop(probe, deadline, guard):
-    """Stock's Laptop button under the map opens the hiring panel (S3e)."""
-    from full_engine_coop_installed_map_time import press_exit
-    shown = press_exit(probe, guard, deadline, "laptop")
-    return {"client": probe.managed.name, "laptop": shown["laptop_rect"]}
-
-
-def select_offer(probe, profile, deadline, guard, steps):
-    ui = wait_aim(probe, deadline, guard, lambda v: v["ready"] and v["enabled"])
-    if not ui["open"]:
-        steps.append(open_laptop(probe, deadline, guard))
-        ui = wait_aim(probe, deadline, guard, lambda v: v["ready"] and v["open"])
-    for _ in range(255):
-        if ui["profile"] == profile:
-            return ui
-        old = ui["profile"]
-        steps.append(aim_input(probe, ui, 2, deadline, guard))
-        ui = wait_aim(probe, deadline, guard, lambda v: v["ready"] and v["profile"] != old)
-    raise SmokeFailure("AIM panel did not select the server-offered profile within its bounded rows")
-
-
-def capture_panel(probe, client, ui, deadline, guard):
-    if not validate_aim_ui(ui) or not ui["open"] or not ui["enabled"]:
-        raise SmokeFailure("AIM capture requires a current open panel")
-    request = probe.send("AIM_CAPTURE", *(int(ui[field]) for field in TERMS))
-    value = probe.receive(request, "aim_capture", deadline, guard)
-    if (set(value) != {"request", "kind", "queued", "session", "profile", "days", "armed", "buy_gear", "screenshot"} or
-            not integer(value["request"], 1) or value["request"] != request or value["kind"] != "aim_capture" or value["queued"] is not True or
-            any(type(value[key]) is not type(ui[key]) or value[key] != ui[key] for key in ("session", "profile", "days", "armed", "buy_gear")) or
-            value["screenshot"] != "Screenshots/SCREEN00000.png"):
-        raise SmokeFailure("AIM screenshot capture was not scoped to exact current confirmation")
-    wait_for_marker(client, "[video] Saved screenshot: Screenshots/SCREEN00000.png", max(1, deadline - time.monotonic()))
-    image = client.log_path.parent / value["screenshot"]
-    if image.is_symlink() or image.parent.is_symlink() or not image.is_file() or not image.stat().st_size:
-        raise SmokeFailure("AIM screenshot missing or redirected")
-    return {"client": client.name, "ui": ui, "reply": value, "path": str(image), "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}
-
-
-def require_hired(snapshot, before, ui, quote, receipt):
-    if not validate_aim_ui(ui) or not validate_receipt(receipt) or receipt["outcome"] != 1 or not receipt["native_attempted"] or receipt["buy_gear"] or ui["buy_gear"]:
-        raise SmokeFailure("no exact no-gear native Applied hire receipt")
-    previous_id = ui["hire_result"]["request_id"] if ui["hire_result"] else 0
-    if receipt["request_id"] <= previous_id or quote["profile"] != ui["profile"] or quote["status"] != 1:
-        raise SmokeFailure("hire receipt is stale or the confirmed quote belongs to another profile")
-    if any(receipt[key] != ui[key] for key in ("session", "control_revision", "economy_revision", "quote_revision", "profile", "days")):
-        raise SmokeFailure("hire receipt changed confirmed terms or shared revision binding")
+def require_paid(snapshot, before, order, quote):
+    """Exactly one new merc, on the way, and exactly the price on offer paid. Returns the merc's row."""
+    if set(order) != set(ORDER) or quote["profile"] != order["profile"] or quote["status"] != 1 or order["days"] not in (1, 7, 14):
+        raise SmokeFailure("the order is not for the merc on offer")
+    cost = quote["total"][week_choice(order["days"], order["buy_gear"])]
     current, old = snapshot["economy"][0], before["economy"][0]
-    cost = quote["total"][(1, 7, 14).index(ui["days"]) * 2]
-    if (not current["available"] or receipt["charged_total"] != cost or old["balance"] - current["balance"] != cost or
+    if (not current["available"] or order["price"] != cost or old["balance"] - current["balance"] != cost or
             current["mercenary_count"] != old["mercenary_count"] + 1 or len(current["roster"]) != len(old["roster"]) + 1 or
-            current["revision"] <= old["revision"] or current["revision"] < receipt["result_economy_revision"] or
-            snapshot["quotes"][0]["revision"] < receipt["result_quote_revision"]):
+            current["revision"] <= old["revision"] or snapshot["quotes"][0]["revision"] <= before["quotes"][0]["revision"]):
         raise SmokeFailure("hire did not publish exactly one new actor and one quoted salary/deposit debit")
     originals = {tuple(actor["actor"]): actor for actor in old["roster"]}
     added = [actor for actor in current["roster"] if tuple(actor["actor"]) not in originals]
     if (len(added) != 1 or any(actor != originals[tuple(actor["actor"])] for actor in current["roster"] if tuple(actor["actor"]) in originals) or
-            added[0]["actor"] != receipt["actor"] or added[0]["profile"] != ui["profile"] or not added[0]["pending_hire"] or
+            not entity(added[0]["actor"]) or added[0]["profile"] != order["profile"] or not added[0]["pending_hire"] or
             added[0]["vehicle"] or added[0]["in_sector"] or added[0]["arrival_minutes"] != before["quotes"][0]["arrival_minutes"]):
-        raise SmokeFailure("new IN_TRANSIT actor or unchanged prior roster does not match the authoritative hire")
-    offers = [offer for offer in snapshot["quotes"][0]["quotes"] if offer["profile"] == ui["profile"]]
-    status = snapshot["campaign"][0]
-    if (len(offers) != 1 or offers[0]["status"] != 3 or status["world_seconds"] != before["campaign"][0]["world_seconds"] or
-            not status["paused"] or status["compression_active"] or status["arrival"]["decision"] or status["phase"] != 2 or
-            status["time_control_revision"] < receipt["result_control_revision"] or status["leader"] != before["campaign"][0]["leader"]):
-        raise SmokeFailure("hire changed paused time/leadership or failed to mark the offer AlreadyHired")
+        raise SmokeFailure("new IN_TRANSIT actor or unchanged prior roster does not match the hire")
+    offers = [offer for offer in snapshot["quotes"][0]["quotes"] if offer["profile"] == order["profile"]]
+    if len(offers) != 1 or offers[0]["status"] != 3:
+        raise SmokeFailure("the hired merc is still on offer")
     return added[0]
+
+
+def require_hired(snapshot, before, order, quote):
+    added = require_paid(snapshot, before, order, quote)
+    status = snapshot["campaign"][0]
+    if (order["buy_gear"] or status["world_seconds"] != before["campaign"][0]["world_seconds"] or
+            not status["paused"] or status["compression_active"] or status["arrival"]["decision"] or status["phase"] != 2 or
+            status["leader"] != before["campaign"][0]["leader"]):
+        raise SmokeFailure("hire changed paused time, leadership or the ordered terms")
+    return added
 
 
 def hired_arrival_reached(snapshot, actor):
@@ -402,9 +329,9 @@ def main():
                 "shipping_server": str(server_exe), "contract_days": args.contract_days, "no_gear": True, "passed": False,
                 "qualification_scope": "hire_pending_checkpoint" if args.stop_after_hire else "hire_arrival_checkpoint",
                 "physical_input_verified": False, "paint_verified": False, "saved_individual_roster_decoded": False,
-                "restored_four_mercs_verified": False, "same_economy_quotes_verified": False, "confirmation_verified": False,
+                "restored_four_mercs_verified": False, "same_economy_quotes_verified": False,
                 "native_hire_verified": False, "single_debit_verified": False, "native_arrival_verified": False,
-                "leader_time_verified": False, "final_checkpoint_verified": False, "screen_inputs": [], "screenshots": []}
+                "leader_time_verified": False, "final_checkpoint_verified": False}
     supervisor = ProcessSupervisor()
     try:
         for name in names:
@@ -428,50 +355,12 @@ def main():
         quote = min(candidates, key=lambda q: (not bool(q["medical_deposit"]), q["profile"]))
         leader = next(i for i, status in enumerate(initial["campaign"]) if status["local_leader"]); follower = 1 - leader
         evidence.update(selected_quote=quote, same_economy_quotes_verified=True, leader=clients[leader].name, hire_sender=clients[follower].name)
-        deadline = time.monotonic() + args.timeout_seconds; steps = evidence["screen_inputs"]
-        for index in (leader, follower):
-            ui = select_offer(probes[index], quote["profile"], deadline, guard, steps)
-            if ui["buy_gear"]:
-                # The merc comes with their equipment unless the player says no, as in stock.
-                steps.append(aim_input(probes[index], ui, EQUIPMENT, deadline, guard))
-                ui = wait_aim(probes[index], deadline, guard, lambda v: v["ready"] and not v["buy_gear"])
-            for days in (1, 14, 7, args.contract_days):
-                if ui["days"] == days:
-                    continue
-                steps.append(aim_input(probes[index], ui, {1: 4, 7: 5, 14: 6}[days], deadline, guard))
-                ui = wait_aim(probes[index], deadline, guard, lambda v: v["ready"] and v["days"] == days)
-            if index == leader:
-                evidence["screenshots"].append(capture_panel(probes[index], clients[index], ui, deadline, guard))
-        before = wait_aim(probes[follower], deadline, guard, lambda v: v["ready"] and v["enabled"] and v["can_hire"] and not v["armed"])
-        steps.append(aim_input(probes[follower], before, 7, deadline, guard))
-        armed = wait_aim(probes[follower], deadline, guard, lambda v: v["ready"] and v["armed"])
-        if any(armed[key] != before[key] for key in UI_READY - {"armed"}) or armed["hire_result"] != before["hire_result"]:
-            raise SmokeFailure("first released Enter changed terms or hired before confirmation")
-        unspent = wait_snapshot(probes, guard, args.timeout_seconds, lambda s: True, evidence, initial)
-        if any(payload(unspent[key][0]) != payload(initial[key][0]) for key in ("economy", "quotes")):
-            raise SmokeFailure("selection or arming changed authoritative funds, roster or offers")
-        evidence.update(armed=armed, before_confirmation=unspent, confirmation_armed_verified=True)
-        evidence["screenshots"].append(capture_panel(probes[follower], clients[follower], armed, deadline, guard))
-        steps.append(aim_input(probes[follower], armed, 7, deadline, guard))
-        outcome = wait_aim(probes[follower], time.monotonic() + args.timeout_seconds, guard, lambda v: not v["hire_pending"] and v["hire_result"] is not None)
-        evidence["hire_feedback"] = outcome
-        if not validate_receipt(outcome["hire_result"]) or outcome["hire_result"]["outcome"] != 1:
-            raise SmokeFailure("shipping confirmation did not receive a native Applied hire receipt")
+        # The player who has not the time controls hires as well as the leader.
+        order = evidence["order"] = aim_hire(probes[follower], quote, args.contract_days, False, time.monotonic() + args.timeout_seconds, guard)
         hired = wait_snapshot(probes, guard, args.timeout_seconds, lambda s: s["economy"][0]["mercenary_count"] == economy["mercenary_count"] + 1, evidence, initial)
-        actor = require_hired(hired, initial, armed, quote, outcome["hire_result"])
-        evidence.update(hired=hired, hired_actor=actor, native_hire_verified=True, single_debit_verified=True, confirmation_verified=True)
-        print("Nonleader AIM confirmation hired one native IN_TRANSIT mercenary; both clients agree on the exact actor, offer and single salary/deposit debit.", flush=True)
-        for probe in probes:
-            ui = wait_aim(probe, time.monotonic() + args.timeout_seconds, guard, lambda v: v["ready"] and v["enabled"])
-            if ui["open"]:
-                # Esc disarms an armed choice first, then closes the panel.
-                for _ in range(2):
-                    steps.append(aim_input(probe, ui, AIM_ESC, time.monotonic() + args.timeout_seconds, guard))
-                    ui = wait_aim(probe, time.monotonic() + args.timeout_seconds, guard,
-                                  lambda v, before=ui: v["ready"] and (not v["open"] or v["armed"] != before["armed"]))
-                    if not ui["open"]:
-                        break
-                wait_aim(probe, time.monotonic() + args.timeout_seconds, guard, lambda v: v["ready"] and not v["open"])
+        actor = require_hired(hired, initial, order, quote)
+        evidence.update(hired=hired, hired_actor=actor, native_hire_verified=True, single_debit_verified=True)
+        print("The nonleader's laptop order hired one native IN_TRANSIT mercenary; both clients agree on the exact actor, offer and single salary/deposit debit.", flush=True)
         # A driver refusal establishes UI scoping only; authoritative leader
         # enforcement is separately covered by the protocol/socket tests.
         follower_ui = wait_ui(probes[follower], time.monotonic() + args.timeout_seconds, guard, lambda v: v["ready"] and v["enabled"])

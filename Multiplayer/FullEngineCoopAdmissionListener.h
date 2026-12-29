@@ -59,15 +59,6 @@ static_assert(CoopCampaignTimeRequestWireSize <= MaximumCoopCampaignInboundWireS
 	"the bounded campaign inbox must hold a time request");
 static_assert(CoopCampaignActionRequestWireSize <= MaximumCoopCampaignInboundWireSize,
 	"the bounded campaign inbox must hold a campaign action request");
-static_assert(CoopCampaignHireRequestWireSize <= MaximumCoopCampaignInboundWireSize,
-	"the bounded campaign inbox must hold a hire request");
-
-static_assert(CoopCampaignTimeRequestWireSize <= MaximumCoopCampaignInboundWireSize,
-	"the bounded campaign inbox must hold a time request");
-static_assert(CoopCampaignActionRequestWireSize <= MaximumCoopCampaignInboundWireSize,
-	"the bounded campaign inbox must hold a campaign action request");
-static_assert(CoopCampaignHireRequestWireSize <= MaximumCoopCampaignInboundWireSize,
-	"the bounded campaign inbox must hold a hire request");
 
 enum class FullEngineCoopTacticalInboundKind : std::uint8_t
 {
@@ -97,13 +88,12 @@ enum class FullEngineCoopCampaignInboundKind : std::uint8_t
 	Resync = 3,
 	TimeRequest = 4,
 	ActionRequest = 5,
-	HireRequest = 6,
 	// A read-only question about a shot (10.8); answered to the asking peer only.
-	PreviewRequest = 7,
+	PreviewRequest = 6,
 	// A read-only question about a squad's route (map E1); answered the same way.
-	TravelPreviewRequest = 8,
+	TravelPreviewRequest = 7,
 	// An order of the shared book (CoopBook.h).
-	BookOrder = 9
+	BookOrder = 8
 };
 
 // Campaign-control callbacks use the same transport-authenticated identity as
@@ -310,8 +300,6 @@ private:
 	static void HandleCampaignTimeRequestMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleCampaignActionRequestMessage(
-		ja2::mp::net::SdlNetMessage* message, void* context);
-	static void HandleCampaignHireRequestMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);
 	static void HandleTacticalPreviewRequestMessage(
 		ja2::mp::net::SdlNetMessage* message, void* context);

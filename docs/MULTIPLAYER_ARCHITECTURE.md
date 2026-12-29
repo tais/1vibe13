@@ -920,44 +920,29 @@ active-battle persistence still require implementation or qualification as
 tracked in [COOP_COMPLETION.md](COOP_COMPLETION.md).
 
 Global protocol 15 adds `coop.campaign.economy` (40-byte header plus up to
-260 32-byte roster entries), `coop.campaign.aim.quotes` (48-byte header plus up
-to 255 52-byte offers), and `coop.campaign.hire.request` / `.result` (56 / 96
-bytes). Economy and quotes have independent monotonic observation revisions;
+260 32-byte roster entries) and `coop.campaign.aim.quotes` (48-byte header plus up
+to 255 52-byte offers). Economy and quotes have independent monotonic observation revisions;
 every quote replacement binds to its exact economy revision. A quote includes
 native willingness/availability, three salaries, the enabled medical deposit
 and checked totals. Optional equipment is currently unavailable because its
 legacy copy routine does not report complete transfer. No local laptop price,
 gear selection or hire function authorizes a remote request.
 
-Any campaign-ready player may hire. The exact authenticated transport's
-request binds to current control/economy/quote revisions. The hire authority
-consumes the same control barrier as travel and leader time before invoking
-native code, retaining the result across backpressure and same-transport resync.
-Native revalidation includes profile availability, willingness, duplicate
+Any campaign-ready player may hire, in stock's own laptop: the page asks with
+`CoopLaptopOrder::HireAim` in a book order and names the most it agreed to pay.
+The server reads the balance and the offers anew for every such order. Native
+revalidation includes profile availability, willingness, duplicate
 actors including IN_TRANSIT, native capacity, current landing/arrival context,
 signed price limits, sufficient funds and read-only finance/history append
 readiness. Checked actor creation and one delayed event precede the checked
 salary/deposit/history writes. Any partial failure stops the dedicated process
 without an assertion autosave; an old checkpoint remains the recovery boundary.
+A price that went up is answered in words and hires nobody.
 
-The server recaptures status/groups/economy/quotes after each queued action.
-Quote delivery waits until the referenced economy is queued for that exact
-transport, and receipts wait for the current observations. Receipt economic
-stamps describe eligibility, not a committed checkpoint. A first Applied client
-checks the echoed request and quoted total plus the exact actor/profile in its
-current roster before releasing input. Exact historical receipts remain
-unchanged and cannot release a newer request. Reconnect clears unknown pending
-hires without replay. Time, travel and hiring share one client pending guard.
-
-The worldless Screen's `H` panel displays synchronized profile labels and server
-offers, shared funds and capacity. `1`/`2`/`3` select one/seven/fourteen days;
-`Enter` arms the exact price summary, then a released second `Enter` confirms.
-Changed session/control/economy/quote context cancels confirmation. The panel
-suppresses travel/time keys while open and performs no campaign simulation.
-The opt-in installed driver uses those same shipping key events; its probes
-copy observations and never invoke the hire function directly. Native arrival,
-in-transit persistence, optional gear and renewal remain separate qualification
-and implementation work.
+The hire request of protocol 15 (`coop.campaign.hire.request` / `.result`) and
+the text panel that sent it are gone. The economy stays, the map shows the
+balance from it; the offers stay on the wire for the installed probes, which
+take the terms of a hire from them.
 
 Clock commands use the bounded `coop.campaign.time.request` (32 bytes) and
 `coop.campaign.time.result` (40 bytes) namespaces at the current development

@@ -147,11 +147,11 @@ def require_stable(snapshot, before):
 
 
 def require_idle_ui(ui, snapshot):
-    if (not validate_aim_ui(ui) or any(ui[key] for key in ("hire_pending", "action_pending", "time_pending", "open", "armed")) or
-            ui["hire_result"] is not None or ui["session"] != snapshot["campaign"][0]["session"] or
+    if (not validate_aim_ui(ui) or any(ui[key] for key in ("order_pending", "action_pending", "time_pending")) or
+            ui["session"] != snapshot["campaign"][0]["session"] or
             ui["control_revision"] != snapshot["campaign"][0]["time_control_revision"] or
             ui["economy_revision"] != snapshot["economy"][0]["revision"] or ui["quote_revision"] != snapshot["quotes"][0]["revision"]):
-        raise SmokeFailure("restored client has an input, hire receipt or stale UI revision instead of an idle observation")
+        raise SmokeFailure("restored client has an order under way or a stale revision instead of an idle observation")
 
 
 def sha256_file(path):
@@ -204,7 +204,7 @@ def pending_checkpoint_record(state_root):
 
 
 def validate_source(source):
-    required = ("passed", "no_gear", "restored_four_mercs_verified", "same_economy_quotes_verified", "confirmation_verified",
+    required = ("passed", "no_gear", "restored_four_mercs_verified", "same_economy_quotes_verified",
                 "native_hire_verified", "single_debit_verified", "final_checkpoint_verified", "stopped_before_time_resume",
                 "installed_inputs_unchanged", "source_evidence_and_private_state_unchanged")
     if (not isinstance(source, dict) or any(source.get(key) is not True for key in required) or
@@ -218,9 +218,9 @@ def validate_source(source):
     require_pending(source["final_paused"])
     if observation_payloads(source["hired"]) != observation_payloads(source["final_paused"]):
         raise SmokeFailure("source final observations changed after the exact pending hire")
-    actor = require_hired(source["hired"], source["initial"], source["armed"], source["selected_quote"], source["hire_feedback"]["hire_result"])
+    actor = require_hired(source["hired"], source["initial"], source["order"], source["selected_quote"])
     if actor != source["hired_actor"] or actor["profile"] != 6:
-        raise SmokeFailure("source hire receipt does not name the exact Grunty pending actor")
+        raise SmokeFailure("source hire does not name the exact Grunty pending actor")
     return source["final_paused"]
 
 

@@ -28,9 +28,7 @@ from full_engine_coop_installed_decision_resume import answer
 from full_engine_coop_installed_defensive_entry import ASSIGNMENT_DEAD
 from full_engine_coop_installed_drassen_leg import BATTLE_DECISION, CHECKPOINT_MARKER, Leg
 from full_engine_coop_installed_exit_grid import seed_victory, wait_count
-from full_engine_coop_installed_hiring import (
-    AIM_ESC, aim_input, select_offer, validate_receipt, wait_aim, wait_snapshot,
-)
+from full_engine_coop_installed_hiring import aim_hire, require_paid, wait_snapshot
 from full_engine_coop_installed_map_time import middle
 from full_engine_coop_installed_movement import MovementFailure, _states
 from full_engine_coop_installed_process_smoke import (
@@ -45,7 +43,7 @@ STRATEGIC, PREPARED, A9 = 2, 2, [9, 1, 0]
 DEFEATED = 1                            # the battle notice's kind
 NO_USABLE_MERCS = 7                     # CoopCampaignTimeOutcome
 HIRE_FIRST_TEXT = "You can't compress time until you hire some new mercs!"    # stock's pMapErrorString[39]
-SEVEN_DAYS, ENTER, DAYS = 5, 7, 7       # AIM_INPUT's keys for a week and Enter; the contract
+DAYS = 7                                # the contract
 
 
 def parse_arguments(argv=None):
@@ -74,20 +72,17 @@ def cheapest(quotes, balance):
     return offers[0][1] if offers and offers[0][0] <= balance else None
 
 
-def hire_squad(leg, player, wanted, steps):
-    """The player hires `wanted` mercs for a week, the cheapest on offer each time. Returns the receipts."""
-    receipts = []
-    while len(receipts) < wanted:
+def hire_squad(leg, player, wanted):
+    """The player hires `wanted` mercs for a week, the cheapest on offer each time. Returns who came."""
+    hired = []
+    while len(hired) < wanted:
         offers = wait_snapshot(leg.probes, leg.guard, leg.timeout, lambda s: s["quotes"][0]["available"] and
                                s["quotes"][0]["economy_revision"] == s["economy"][0]["revision"], leg.evidence)
         profile = cheapest(offers["quotes"][0]["quotes"], offers["economy"][0]["balance"])
         if profile is None:
-            raise SmokeFailure(f"nobody else can be hired after {len(receipts)} of {wanted} mercs")
-        receipts.append(hire(leg, player, profile, steps))
-        quote = next(quote for quote in offers["quotes"][0]["quotes"] if quote["profile"] == profile)
-        if receipts[-1]["buy_gear"] != bool(quote["gear_available"] and quote["gear_cost"]):
-            raise SmokeFailure(f"the laptop did not offer profile {profile} with their equipment: {receipts[-1]}")
-    return receipts
+            raise SmokeFailure(f"nobody else can be hired after {len(hired)} of {wanted} mercs")
+        hired.append(hire(leg, player, profile, offers))
+    return hired
 
 
 def unarmed(actors, receipts):
@@ -96,32 +91,14 @@ def unarmed(actors, receipts):
     return [receipt["actor"] for receipt in receipts if receipt["buy_gear"] and not hands.get(tuple(receipt["actor"]))]
 
 
-def hire(leg, index, profile, steps):
-    """Player `index` hires this merc for a week: pick the row, a week, Enter and Enter again. Returns the receipt."""
-    probe, deadline = leg.probes[index], time.monotonic() + leg.timeout
-    ui = select_offer(probe, profile, deadline, leg.guard, steps)
-    if ui["days"] != DAYS:
-        steps.append(aim_input(probe, ui, SEVEN_DAYS, deadline, leg.guard))
-    ui = wait_aim(probe, deadline, leg.guard, lambda v: v["ready"] and v["enabled"] and v["can_hire"] and
-                  not v["armed"] and v["profile"] == profile and v["days"] == DAYS)
-    earlier = (ui["hire_result"] or {}).get("request_id", 0)
-    steps.append(aim_input(probe, ui, ENTER, deadline, leg.guard))
-    armed = wait_aim(probe, deadline, leg.guard, lambda v: v["ready"] and v["armed"])
-    steps.append(aim_input(probe, armed, ENTER, deadline, leg.guard))
-    done = wait_aim(probe, deadline, leg.guard, lambda v: not v["hire_pending"] and v["hire_result"] is not None and
-                    v["hire_result"]["request_id"] > earlier)["hire_result"]
-    if not validate_receipt(done) or done["outcome"] != 1:
-        raise SmokeFailure(f"the hire of profile {profile} was not applied: {done}")
-    return done
-
-
-def close_laptop(leg, index, steps):
-    probe, deadline = leg.probes[index], time.monotonic() + leg.timeout
-    ui = wait_aim(probe, deadline, leg.guard, lambda v: v["ready"] and v["enabled"])
-    while ui["open"]:
-        steps.append(aim_input(probe, ui, AIM_ESC, deadline, leg.guard))
-        ui = wait_aim(probe, deadline, leg.guard, lambda v, before=ui: v["ready"] and v["enabled"] and
-                      (not v["open"] or v["armed"] != before["armed"]))
+def hire(leg, index, profile, offers):
+    """Player `index` hires this merc for a week, with their equipment when there is any to buy."""
+    quote = next(quote for quote in offers["quotes"][0]["quotes"] if quote["profile"] == profile)
+    order = aim_hire(leg.probes[index], quote, DAYS, bool(quote["gear_available"] and quote["gear_cost"]),
+                     time.monotonic() + leg.timeout, leg.guard)
+    after = wait_snapshot(leg.probes, leg.guard, leg.timeout, lambda s: s["quotes"][0]["available"] and
+                          s["economy"][0]["mercenary_count"] == offers["economy"][0]["mercenary_count"] + 1, leg.evidence, offers)
+    return dict(order, actor=require_paid(after, offers, order, quote)["actor"])
 
 
 def landed(economy, actors):
@@ -226,9 +203,7 @@ def lose_and_come_back(leg, hires, choice):
     time_waits_for_a_squad(leg)
     quotes = before["quotes"][0]
     evidence["landing"] = {"sector": quotes["landing"], "minute": quotes["arrival_minutes"]}
-    player, steps = 1, evidence.setdefault("laptop", [])
-    receipts = evidence["hires"] = hire_squad(leg, player, hires, steps)
-    close_laptop(leg, player, steps)
+    receipts = evidence["hires"] = hire_squad(leg, 1, hires)
     actors = [receipt["actor"] for receipt in receipts]
     print(f"The squad is dead; a player hired {len(actors)} new mercs, due in "
           f"{quotes['landing']} at minute {quotes['arrival_minutes']}.", flush=True)

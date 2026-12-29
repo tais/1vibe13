@@ -98,8 +98,6 @@ bool ValidOutboundMessage(
 		return size >= CoopCampaignEconomyHeaderSize && size <= MaximumCoopCampaignEconomyWireSize;
 	if (std::strcmp(name, CoopCampaignAimQuotesMessageName) == 0)
 		return size >= CoopCampaignAimQuotesHeaderSize && size <= MaximumCoopCampaignAimQuotesWireSize;
-	if (std::strcmp(name, CoopCampaignHireResultMessageName) == 0)
-		return size == CoopCampaignHireResultWireSize;
 	if (std::strcmp(name, CoopConversationMessageName) == 0)
 		return size == CoopConversationWireSize;
 	if (std::strcmp(name, CoopMessageLogMessageName) == 0)
@@ -294,8 +292,6 @@ FullEngineCoopAdmissionListener::start(
 			&FullEngineCoopAdmissionListener::HandleCampaignTimeRequestMessage, this) ||
 		!transport_->RegisterMessage(CoopCampaignActionRequestMessageName,
 			&FullEngineCoopAdmissionListener::HandleCampaignActionRequestMessage, this) ||
-		!transport_->RegisterMessage(CoopCampaignHireRequestMessageName,
-			&FullEngineCoopAdmissionListener::HandleCampaignHireRequestMessage, this) ||
 		!transport_->RegisterMessage(CoopTacticalPreviewRequestMessageName,
 			&FullEngineCoopAdmissionListener::HandleTacticalPreviewRequestMessage, this) ||
 		!transport_->RegisterMessage(CoopCampaignTravelPreviewRequestMessageName,
@@ -1025,16 +1021,6 @@ void FullEngineCoopAdmissionListener::HandleCampaignActionRequestMessage(
 	listener.finishHandler();
 }
 
-void FullEngineCoopAdmissionListener::HandleCampaignHireRequestMessage(
-	ja2::mp::net::SdlNetMessage* message, void* context)
-{
-	if (!message || !context) return;
-	auto& listener = *static_cast<FullEngineCoopAdmissionListener*>(context);
-	++listener.handlerDepth_;
-	listener.handleCampaignMessage(*message, FullEngineCoopCampaignInboundKind::HireRequest);
-	listener.finishHandler();
-}
-
 void FullEngineCoopAdmissionListener::HandleTacticalPreviewRequestMessage(
 	ja2::mp::net::SdlNetMessage* message, void* context)
 {
@@ -1271,8 +1257,6 @@ bool FullEngineCoopAdmissionListener::validCampaignInboundSize(
 			return size == CoopCampaignTimeRequestWireSize;
 		case FullEngineCoopCampaignInboundKind::ActionRequest:
 			return size == CoopCampaignActionRequestWireSize;
-		case FullEngineCoopCampaignInboundKind::HireRequest:
-			return size == CoopCampaignHireRequestWireSize;
 		case FullEngineCoopCampaignInboundKind::PreviewRequest:
 			return size == CoopTacticalPreviewRequestWireSize;
 		case FullEngineCoopCampaignInboundKind::TravelPreviewRequest:

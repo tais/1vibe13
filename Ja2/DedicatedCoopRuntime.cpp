@@ -12,14 +12,12 @@
 #include "DedicatedCoopMapOrders.h"
 #include "DedicatedCoopQuestions.h"
 #include "DedicatedCoopTimeRefusal.h"
-#include "DedicatedCoopAimHire.h"
 #include "DedicatedCoopCampaignEconomy.h"
 #include "DedicatedCoopCampaignAimQuotes.h"
 #include "DedicatedCoopCampaignGroups.h"
 #include "CoopCampaignStatus.h"
 #include "CoopCampaignTimeAuthority.h"
 #include "CoopCampaignActionAuthority.h"
-#include "CoopCampaignHireAuthority.h"
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "TacticalInterruptHost.h"
@@ -113,7 +111,6 @@
 #include "DedicatedCoopSurrender.h"
 #include "DedicatedCoopBattleNotice.h"
 #include "DedicatedCoopMeanwhile.h"
-#include "CoopCampaignHireAuthority.h"
 #include "FullEngineCoopCampaignSyncServer.h"
 #include "FullEngineCoopTacticalServer.h"
 #include "OsAdmissionTokenSource.h"
@@ -2680,85 +2677,6 @@ struct DedicatedCoopRuntime::Impl
 		return true;
 	}
 
-	bool reconcileCampaignHirePeers() noexcept
-	{
-		std::array<CoopSession::FullEngineCoopAuthenticatedPeer, CoopSession::MaximumAuthorityPeers> authenticated{};
-		std::array<CoopSession::CoopCampaignHireAuthority::Peer, CoopSession::MaximumAuthorityPeers> peers{};
-		const auto count = tactical->listener.authenticatedPeers(authenticated);
-		for (std::size_t i = 0; i < count; ++i) peers[i] = {authenticated[i].peerIdentity, authenticated[i].transport};
-		if (campaignHireAuthority.reconcile(peers.data(), count)) return true;
-		fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "campaign.hire.reconcile", "invalid authenticated hiring peers");
-		return false;
-	}
-
-	bool handleCampaignHireRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept
-	{
-		CoopSession::TransportPeer current;
-		CoopSession::CoopCampaignHireRequest request;
-		if (!tactical->listener.authenticatedTransportForPeer(message.peerIdentity, current) || current != message.transport ||
-			!CoopSession::DecodeCoopCampaignHireRequest(message.bytes.data(), message.size, request)) return true;
-		(void)campaignHireAuthority.submit(request, {message.peerIdentity, current}, campaignTimePeerReady(message.peerIdentity),
-			true, worldlessStrategicTimeControl() && !selfRetirementActive, campaignStatusLedger,
-			campaignEconomyLedger.value(), campaignQuotesLedger.value(), [&](const auto& accepted) {
-				using Outcome = CoopSession::CoopCampaignHireOutcome;
-				const auto hired = HireDedicatedCoopAimMerc(accepted, campaignEconomyLedger.value(), campaignQuotesLedger.value());
-				CoopSession::CoopCampaignHireNativeResult result;
-				result.nativeDetail = static_cast<std::uint16_t>((static_cast<unsigned>(hired.code) << 8) | hired.nativeDetail);
-				if (hired.code == DedicatedCoopAimHireCode::Applied)
-				{
-					result.outcome = Outcome::Applied; result.actor = hired.actor; result.chargedTotal = hired.chargedTotal;
-					// Your own hire is your merc, and whoever still hires is not ready to land.
-					(void)actorOwnership.claim(hired.actor, message.peerIdentity);
-					DedicatedCoopFirstTeamHired(message.peerIdentity);
-				}
-				else
-				{
-					result.outcome = hired.mutationMayHaveStarted || hired.code == DedicatedCoopAimHireCode::NativeFailure
-						? Outcome::Failed : Outcome::NativeRejected;
-					std::fprintf(stderr, "[dedicated] AIM hire rejected: stage=%u detail=%u mutation=%u\n",
-						static_cast<unsigned>(hired.code), hired.nativeDetail, hired.mutationMayHaveStarted ? 1 : 0);
-				}
-				return result;
-			});
-		if (campaignHireAuthority.failed())
-		{
-			fail(DedicatedCoopRuntimeError::InvalidState, "campaign.hire", "native hiring operation failed");
-			return false;
-		}
-		// A second queued player request sees the new roster, balance, offers and
-		// shared control barrier. Every receipt waits for those observations.
-		return publishCampaignStatus() && publishCampaignGroups() && publishCampaignTeam() && publishCampaignEconomyAndQuotes() && publishCampaignMap() && publishConversation();
-	}
-
-	bool flushCampaignHireResults() noexcept
-	{
-		const auto& deliveries = campaignHireAuthority.deliveries();
-		for (std::size_t i = 0; i < deliveries.size(); ++i)
-		{
-			const auto& delivery = deliveries[i];
-			if (!delivery.pending) continue;
-			CoopSession::TransportPeer current;
-			if (!tactical->listener.authenticatedTransportForPeer(delivery.peer.identity, current) || current != delivery.peer.transport ||
-				!campaignTimePeerReady(delivery.peer.identity) || !campaignEconomicObservationsDelivered(delivery.peer.identity, current)) continue;
-			const auto sent = [&](const auto& observations, std::uint64_t revision) {
-				return std::any_of(observations.begin(), observations.end(), [&](const auto& value) {
-					return value.peer == delivery.peer.identity && value.transport == current && value.revision == revision;
-				});
-			};
-			if (!sent(campaignStatusDeliveries, campaignStatusLedger.value().revision) ||
-				!sent(campaignGroupsDeliveries, campaignGroupsLedger.value().revision)) continue;
-			CoopSession::CoopCampaignHireResultBytes bytes;
-			if (!CoopSession::EncodeCoopCampaignHireResult(delivery.result, bytes))
-			{
-				fail(DedicatedCoopRuntimeError::CampaignSyncFailed, "campaign.hire.result", "invalid hiring receipt");
-				return false;
-			}
-			if (tactical->listener.sendToPeer(delivery.peer.identity, CoopSession::CoopCampaignHireResultMessageName, bytes.data(), bytes.size()))
-				campaignHireAuthority.delivered(i);
-		}
-		return true;
-	}
-
 	// A shot preview (10.8): answered at once to the asking peer only, from the
 	// live world, changing nothing. A malformed request, a second one from the
 	// same peer in one frame (the listener keeps only the newest of a burst) and
@@ -2833,9 +2751,8 @@ struct DedicatedCoopRuntime::Impl
 		{
 			using Inbound = CoopSession::FullEngineCoopCampaignInboundKind;
 			if (message.peerIdentity == campaignStatusLedger.value().timeLeader &&
-				(message.kind == Inbound::TravelPreviewRequest || message.kind == Inbound::HireRequest ||
-				 message.kind == Inbound::ActionRequest || message.kind == Inbound::TimeRequest ||
-				 message.kind == Inbound::BookOrder)) ++timeLeaderRequests;
+				(message.kind == Inbound::TravelPreviewRequest || message.kind == Inbound::ActionRequest ||
+				 message.kind == Inbound::TimeRequest || message.kind == Inbound::BookOrder)) ++timeLeaderRequests;
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::PreviewRequest)
 			{
 				answerTacticalPreview(message, previewed, previewedCount);
@@ -2849,11 +2766,6 @@ struct DedicatedCoopRuntime::Impl
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::BookOrder)
 			{
 				if (!handleBookOrder(message)) return false;
-				continue;
-			}
-			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::HireRequest)
-			{
-				if (!handleCampaignHireRequest(message)) return false;
 				continue;
 			}
 			if (message.kind == CoopSession::FullEngineCoopCampaignInboundKind::ActionRequest)
@@ -3181,7 +3093,6 @@ struct DedicatedCoopRuntime::Impl
 			lastCampaignMapDiagnostic = nullptr;
 			campaignTimeAuthority.clear();
 			campaignActionAuthority.clear();
-			campaignHireAuthority.clear();
 			campaignEconomyLedger.clear(); campaignQuotesLedger.clear(); conversationLedger.clear();
 			campaignEconomyDeliveries = {}; campaignQuotesDeliveries = {}; conversationDeliveries = {};
 			messageLogLedger.clear(); messageLogDeliveries = {}; messageLogEncodedRevision = 0;
@@ -4110,15 +4021,14 @@ struct DedicatedCoopRuntime::Impl
 		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
 			!publishMessageLog() || !reconcileCampaignTimePeers() ||
-			!reconcileCampaignActionPeers() || !reconcileCampaignHirePeers() || !pumpCampaignInboundAndOutbound(runtime))
+			!reconcileCampaignActionPeers() || !pumpCampaignInboundAndOutbound(runtime))
 			return false;
 		// A resync in this FIFO can remove readiness too. Never auto-resume on
 		// reconnect or overwrite a native event pause on a later frame.
 		pauseStrategicTimeWithoutLeader();
 		if (!publishCampaignStatus() || !publishCampaignGroups() || !publishCampaignTeam() || !publishRevealedRooms() || !publishLamps() || !publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation() ||
 			!publishExitGrids() ||
-			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !flushCampaignHireResults() ||
-			!publishBook())
+			!publishMessageLog() || !flushCampaignTimeResults() || !flushCampaignActionResults() || !publishBook())
 			return false;
 		const CoopSession::FullEngineCoopTacticalServerResult reconciled =
 			tactical->server.reconcilePeers();
@@ -4300,7 +4210,6 @@ struct DedicatedCoopRuntime::Impl
 	std::uint64_t campaignMapEncodedRevision = 0;
 	CoopSession::CoopCampaignTimeAuthority campaignTimeAuthority;
 	CoopSession::CoopCampaignActionAuthority campaignActionAuthority;
-	CoopSession::CoopCampaignHireAuthority campaignHireAuthority;
 	CoopSession::CoopCampaignEconomyLedger campaignEconomyLedger;
 	CoopSession::CoopCampaignAimQuotesLedger campaignQuotesLedger;
 	CoopSession::CoopConversationLedger conversationLedger;
@@ -4587,7 +4496,7 @@ DedicatedCoopRuntime::captureCheckpointRuntimeEvidence(
 	result.campaign.holdAdmissionAfterWorldDrain = impl_->holdAdmissionAfterWorldDrain;
 	result.campaign.runtimeFailed = impl_->fatal;
 	CaptureDedicatedCampaignResultEvidence(impl_->campaignTimeAuthority,
-		impl_->campaignActionAuthority, impl_->campaignHireAuthority, result.campaign);
+		impl_->campaignActionAuthority, result.campaign);
 	if (impl_->tactical == nullptr) return result;
 	const TacticalComposition& tactical = *impl_->tactical;
 	result.localCommands.hostObserved = true;

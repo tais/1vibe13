@@ -79,7 +79,7 @@ class PendingFlightTests(unittest.TestCase):
     def test_flight_probe_only_permits_observation_and_scoped_time(self):
         underlying = Mock()
         probe = flight.FlightProbe(underlying)
-        for verb, args in (('HIRE', ()), ('FIRE', (1,)), ('AIM_INPUT', (1,) * 5), ('STATE', ()),
+        for verb, args in (('HIRE', ()), ('FIRE', (1,)), ('AIM_HIRE', (1,) * 4), ('STATE', ()),
                            ('CAMPAIGN_INPUT', (1,) * 9), ('CAMPAIGN_INPUT', (1,) * 9 + (11,)),
                            ('CAMPAIGN_INPUT', (1,) * 9 + (16,)), ('CAMPAIGN_INPUT', (1,) * 9 + (13,)),
                            ('MAP_KEY', ()), ('MAP_KEY', ('MINUS',)),

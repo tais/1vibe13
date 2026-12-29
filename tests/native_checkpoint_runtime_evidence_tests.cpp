@@ -141,11 +141,9 @@ void TestRealCampaignAuthorities()
 	CHECK(status.beginSession(1) && status.observe(clock, &identity, 1), "real campaign status starts");
 	CoopCampaignTimeAuthority time;
 	CoopCampaignActionAuthority action;
-	CoopCampaignHireAuthority hire;
 	CoopCampaignTimeAuthority::Peer tp{identity, TransportPeer{11}};
 	CoopCampaignActionAuthority::Peer ap{identity, TransportPeer{11}};
-	CoopCampaignHireAuthority::Peer hp{identity, TransportPeer{11}};
-	CHECK(time.reconcile(&tp, 1) && action.reconcile(&ap, 1) && hire.reconcile(&hp, 1),
+	CHECK(time.reconcile(&tp, 1) && action.reconcile(&ap, 1),
 		"actual authorities bind exact authenticated transport");
 	unsigned nativeCalls = 0;
 	CoopCampaignTimeRequest tr{1, status.value().timeControlRevision, 1, CoopCampaignTimeAction::FiveMinutes};
@@ -157,37 +155,28 @@ void TestRealCampaignAuthorities()
 	CHECK(action.submit(ar, ap, false, true, true, status, groups, [&](auto) {
 		++nativeCalls; return CoopCampaignActionNativeResult{};
 	}), "actual not-ready action still retains its terminal result");
-	CoopCampaignEconomy economy; economy.revision = 2;
-	CoopCampaignAimQuotes quotes; quotes.revision = 3;
-	CoopCampaignHireRequest hr; hr.sessionEpoch = 1; hr.controlRevision = status.value().timeControlRevision;
-	hr.economyRevision = 2; hr.quoteRevision = 3; hr.requestId = 3; hr.profile = 0; hr.days = 7; hr.buyGear = true;
-	CHECK(hire.submit(hr, hp, false, true, true, status, economy, quotes, [&](auto) {
-		++nativeCalls; return CoopCampaignHireNativeResult{};
-	}), "actual not-ready hire retains its terminal result");
 	const auto revision = status.value().timeControlRevision;
 	for (unsigned i = 0; i < 2; ++i)
 	{
 		DedicatedCheckpointRuntimeEvidence::Campaign captured;
-		CaptureDedicatedCampaignResultEvidence(time, action, hire, captured);
+		CaptureDedicatedCampaignResultEvidence(time, action, captured);
 		CHECK(captured.resultDeliveriesObserved && captured.pendingTimeResults == 1 &&
-			captured.pendingActionResults == 1 && captured.pendingHireResults == 1 &&
+			captured.pendingActionResults == 1 &&
 			nativeCalls == 1 && status.value().timeControlRevision == revision &&
 			SameCoopCampaignTimeRequest(time.deliveries()[0].result.request, tr) &&
-			SameCoopCampaignActionRequest(action.deliveries()[0].result.request, ar) &&
-			SameCoopCampaignHireRequest(hire.deliveries()[0].result.request, hr),
+			SameCoopCampaignActionRequest(action.deliveries()[0].result.request, ar),
 			"production scan preserves actual pending terminal outcomes and control revision");
 	}
-	CHECK(time.reconcile(&tp, 1) && action.reconcile(&ap, 1) && hire.reconcile(&hp, 1),
+	CHECK(time.reconcile(&tp, 1) && action.reconcile(&ap, 1),
 		"same-transport resync retains deliveries");
 	DedicatedCheckpointRuntimeEvidence::Campaign captured;
-	CaptureDedicatedCampaignResultEvidence(time, action, hire, captured);
-	CHECK(captured.pendingTimeResults == 1 && captured.pendingActionResults == 1 && captured.pendingHireResults == 1,
+	CaptureDedicatedCampaignResultEvidence(time, action, captured);
+	CHECK(captured.pendingTimeResults == 1 && captured.pendingActionResults == 1,
 		"resync evidence retains all actual obligations");
-	time.delivered(0); action.delivered(0); hire.delivered(0);
-	CaptureDedicatedCampaignResultEvidence(time, action, hire, captured);
-	CHECK(captured.pendingTimeResults == 0 && captured.pendingActionResults == 0 && captured.pendingHireResults == 0 &&
-		time.deliveries()[0].result.request.requestId == 1 && action.deliveries()[0].result.request.requestId == 2 &&
-		hire.deliveries()[0].result.request.requestId == 3,
+	time.delivered(0); action.delivered(0);
+	CaptureDedicatedCampaignResultEvidence(time, action, captured);
+	CHECK(captured.pendingTimeResults == 0 && captured.pendingActionResults == 0 &&
+		time.deliveries()[0].result.request.requestId == 1 && action.deliveries()[0].result.request.requestId == 2,
 		"explicit delivery clears counts while immutable result history is excluded");
 }
 }

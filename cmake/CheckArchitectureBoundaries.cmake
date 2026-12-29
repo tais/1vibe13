@@ -7577,7 +7577,7 @@ require_ordered_fragments(coop_stock_keys_screen_source
   "EndTurnOrInterrupt(view);")
 extract_bounded_slice(coop_stock_keys_screen_source
   "// Stock's tactical keys (Turn Based Input.cpp, 11.3)."
-  "std::array<wchar_t,32> CampaignProfileLabel("
+  "// Stock's message box over the campaign's shared decisions (11.25)"
   coop_stock_keys_switch_source
   "Cannot bound the co-op tactical key switch")
 foreach(coop_stock_keys_forbidden IN ITEMS
@@ -8093,7 +8093,7 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op Screen's map clicks must plot, and only the confirming click sends the existing Travel action"
   "bool MapPlotEnabled(const FullEngineCoopClientRuntime& runtime, const CoopSession::CoopCampaignStatus& campaign) noexcept"
   "!campaign.meanwhile.id && !campaign.battleNotice.id && !campaign.surrenderOffer && !campaign.campaignComplete &&"
-  "!actionPending && !timePending && !hirePending && !CampaignHireInput.open() &&"
+  "!CampaignRequestPending(runtime) && !runtime.selfRetirementPending() && !runtime.retired() &&"
   "if (MapPlot.confirms(sector) && FullEngineCoopClientMapRoutesWaiting()) return;"
   "const auto click = MapPlot.leftClick(sameSession ? groups : nullptr, sector, MapPlotEnabled(runtime, *campaign));"
   "if (click.answer != FullEngineCoopClientMapPlot::Answer::Send) return;"
@@ -8794,18 +8794,16 @@ endforeach()
 # stock's laptop, so the H key is gone; the panel draws all three from
 # stock's map_border_buttons.sti, hatched while disabled.
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignActionInput.h" coop_map_exit_keys_source)
-file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientCampaignHireInput.h" coop_map_exit_hire_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_map_exit_screen_source)
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapPanel.cpp" coop_map_exit_panel_source)
 foreach(coop_map_exit_pair IN ITEMS
     "coop_map_exit_keys_source|enterArmed"
-    "coop_map_exit_hire_source|Toggle"
     "coop_map_exit_screen_source|return Key::Toggle"
     "coop_map_exit_screen_source|enterArmed"
     "coop_map_exit_screen_source|E: enter this sector"
-    "coop_map_exit_screen_source|H: AIM hiring"
-    "coop_map_exit_screen_source|H: close AIM"
-    "coop_map_exit_screen_source|H / Esc: close")
+    "coop_map_exit_screen_source|AIM hiring"
+    "coop_map_exit_screen_source|CampaignHire"
+    "coop_map_exit_screen_source|HiringPanel")
   string(FIND "${coop_map_exit_pair}" "|" coop_map_exit_bar)
   string(SUBSTRING "${coop_map_exit_pair}" 0 ${coop_map_exit_bar} coop_map_exit_variable)
   math(EXPR coop_map_exit_bar "${coop_map_exit_bar} + 1")
@@ -8817,7 +8815,6 @@ foreach(coop_map_exit_pair IN ITEMS
 endforeach()
 foreach(coop_map_exit_pair IN ITEMS
     "coop_map_exit_keys_source|request.action = CoopSession::CoopCampaignAction::EnterSector"
-    "coop_map_exit_hire_source|bool laptop("
     "coop_map_exit_screen_source|MapExitsEnabled(runtime, campaign)[exit]"
     "coop_map_exit_screen_source|HandleMapExit(runtime, hit, campaign)"
     "coop_map_exit_screen_source|if (RunStockLaptop(runtime)) return;"
@@ -9101,7 +9098,7 @@ endforeach()
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen's map time must come only from stock's controls under the map"
   ": L\"Stock's time controls could not be shown; see the client log.\");"
-  "if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&"
+  "if (MapPanelShown && haveCampaign && event.usEvent == KEY_DOWN &&"
   "HandleMapTime(runtime, event.usParam == SPACE ? FullEngineCoopClientMapTime::Control::Toggle")
 # Stock's pause on the map (S5a, S5c), the stock replacement for the P key:
 # the Pause key and a click on the clock (HandlePlayerPauseUnPauseOfGame) ask
@@ -9204,7 +9201,7 @@ require_ordered_fragments(coop_map_battle_screen_source
   "L\"To travel, click the squad's sector twice, say who goes, then click the destination twice.\""
   "event.usParam == SHIFT_PGDN || event.usParam == UPARROW || event.usParam == DNARROW))"
   "else StepMapMessages(event.usParam == SHIFT_PGUP || event.usParam == UPARROW"
-  "if (MapTeamShown && event.usEvent == KEY_DOWN && !CampaignHireInput.open() &&"
+  "if (MapTeamShown && event.usEvent == KEY_DOWN &&"
   "(event.usParam == LEFTARROW || event.usParam == RIGHTARROW || event.usParam == PGUP ||"
   "event.usParam == PGDN))"
   "if (!page || !MapBattleShown)"
@@ -12695,7 +12692,6 @@ require_ordered_fragments(coop_campaign_map_runtime_source
   "static_cast<unsigned long long>(map.revision)"
   "return queueCampaignEconomicObservation(CoopSession::CoopCampaignMapMessageName, campaignMapBytes.data(),"
   "publishCampaignEconomyAndQuotes() && publishCampaignMap() && publishConversation()"
-  "publishCampaignEconomyAndQuotes() && publishCampaignMap() && publishConversation()"
   "!publishCampaignEconomyAndQuotes() || !publishCampaignMap() || !publishConversation())"
   "campaignMapLedger.clear()"
   "if (!campaignMapLedger.beginSession(epoch)) return false"
@@ -13473,7 +13469,9 @@ foreach(coop_handmade_panel_file IN ITEMS
     # keys drove before stock's mouse: a typed tile, a chosen target, door or patient.
     "PresentationLoot" "RadarGrid" "DestinationEntry" "MedicalInput" "CommandTranslator"
     "beginAttackTargeting" "beginDoorSelection" "FirstAidSelection" "inspectedSlot"
-    "toggleReverse" "submitRelativeMove")
+    "toggleReverse" "submitRelativeMove"
+    # The text panel for hiring, its switch and its own request: stock's laptop hires.
+    "HiringPanel" "CampaignHireInput" "CampaignHireKey" "requestCampaignHire" "LAPTOP_STOCK")
   # Only the host names the pictures of stock's panels.
   if(NOT coop_handmade_panel_file STREQUAL "Ja2/CoopClientStockPanels.cpp")
     list(APPEND coop_handmade_panel_words "gold_front" "inventory_bottom_panel" "inventory_buttons" "bottom_bar")
@@ -15540,8 +15538,6 @@ require_ordered_fragments(dedicated_live_client_inventory_synchronize_slice
 # Stock's keys of the tactical screen: arrows scroll the view, brackets and Shift with
 # the arrows walk through the mercs. None of them moves anybody.
 foreach(dedicated_live_client_direct_input_contract IN ITEMS
-    "case ']'"
-    "case '['"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, -1, -1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, 1)"
     "ScrollFullEngineCoopClientPresentationCamera(presentation.state.worldGeneration, 1, -1)"
@@ -15716,8 +15712,7 @@ require_ordered_fragments(shared_campaign_input
   "CaptureFullEngineCoopClientBattleNoticeControls(notice)" "FeedCampaignBox(BattleNoticeInput,"
   "CaptureFullEngineCoopClientSurrenderControls(surrender)" "FeedCampaignBox(SurrenderInput,"
   "if (!presentationReady || MapView.open())" "Controller.synchronize(FullEngineCoopClientControllerView{})"
-  "CampaignHireInput.handle(" "runtime.requestCampaignHire("
-  "CampaignActionInput.reset()" "CampaignHireInput.reset()"
+  "CampaignActionInput.reset()"
   "HandleInput(presentation, view, retirementEligible")
 foreach(shared_observation IN ITEMS Groups Economy AimQuotes)
   set(shared_type "CoopCampaign${shared_observation}")
@@ -18215,7 +18210,6 @@ require_ordered_fragments(dedicated_live_listener_start_slice
   "RegisterMessage(CoopCampaignSyncResyncMessageName"
   "RegisterMessage(CoopCampaignTimeRequestMessageName"
   "RegisterMessage(CoopCampaignActionRequestMessageName"
-  "RegisterMessage(CoopCampaignHireRequestMessageName"
   "transport_->Start("
   "transport_->SetTimeout(configuration.timeoutMilliseconds)"
   "handshakeTimeoutMilliseconds_ = configuration.handshakeTimeoutMilliseconds"
@@ -18241,7 +18235,6 @@ foreach(dedicated_live_listener_registration IN ITEMS
     "CoopCampaignSyncResyncMessageName"
     "CoopCampaignTimeRequestMessageName"
     "CoopCampaignActionRequestMessageName"
-    "CoopCampaignHireRequestMessageName"
     "CoopTacticalPreviewRequestMessageName"
     "CoopCampaignTravelPreviewRequestMessageName"
     "CoopBookOrderMessageName")
@@ -18260,9 +18253,9 @@ string(REGEX MATCHALL "RegisterMessage\\(" dedicated_live_listener_handlers
   "${dedicated_live_listener_start_slice}")
 list(LENGTH dedicated_live_listener_handlers
   dedicated_live_listener_handler_count)
-if(NOT dedicated_live_listener_handler_count EQUAL 17)
+if(NOT dedicated_live_listener_handler_count EQUAL 16)
   message(FATAL_ERROR
-    "Full-engine co-op listener must register exactly seventeen isolated handlers")
+    "Full-engine co-op listener must register exactly sixteen isolated handlers")
 endif()
 
 set(dedicated_live_listener_admission_marker
@@ -18631,8 +18624,6 @@ require_ordered_fragments(dedicated_live_listener_outbound_validation_slice
   "CoopCampaignAimQuotesMessageName"
   "CoopCampaignAimQuotesHeaderSize"
   "MaximumCoopCampaignAimQuotesWireSize"
-  "CoopCampaignHireResultMessageName"
-  "CoopCampaignHireResultWireSize"
   "CoopCampaignSyncMetadataMessageName"
   "CoopCampaignSyncMetadataWireSize"
   "CoopCampaignSyncChunkMessageName"
@@ -18658,8 +18649,7 @@ foreach(dedicated_live_listener_outbound_forbidden IN ITEMS
     "CoopCampaignSyncResultMessageName"
     "CoopCampaignSyncResyncMessageName"
     "CoopCampaignTimeRequestMessageName"
-    "CoopCampaignActionRequestMessageName"
-    "CoopCampaignHireRequestMessageName")
+    "CoopCampaignActionRequestMessageName")
   string(FIND "${dedicated_live_listener_outbound_validation_slice}"
     "${dedicated_live_listener_outbound_forbidden}"
     dedicated_live_listener_outbound_forbidden_position)
@@ -23689,7 +23679,6 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopCampaignActionResultMessageName"
     "CoopCampaignEconomyMessageName"
     "CoopCampaignAimQuotesMessageName"
-    "CoopCampaignHireResultMessageName"
     "CoopTacticalIntentReceiptMessageName"
     "CoopOwnerInventoryMessageName"
     "CoopCampaignStatusMessageName"
@@ -23706,7 +23695,6 @@ foreach(dedicated_live_client_inbound_name IN ITEMS
     "CoopBookPageMessageName"
     "CoopTacticalPreviewResultMessageName"
     "CoopCampaignTravelPreviewResultMessageName"
-    "CoopCampaignHireResultMessageName"
     "CoopAdmissionSelfRetirementResultMessageName"
     "CoopCampaignSyncMetadataMessageName"
     "CoopCampaignSyncChunkMessageName"
@@ -23728,9 +23716,9 @@ string(REGEX MATCHALL "RegisterMessage\\("
   "${dedicated_live_client_transport_register_slice}")
 list(LENGTH dedicated_live_client_inbound_handlers
   dedicated_live_client_inbound_handler_count)
-if(NOT dedicated_live_client_inbound_handler_count EQUAL 28)
+if(NOT dedicated_live_client_inbound_handler_count EQUAL 27)
   message(FATAL_ERROR
-    "Co-op client transport must register exactly twenty-eight inbound handlers")
+    "Co-op client transport must register exactly twenty-seven inbound handlers")
 endif()
 
 # Friendly strategic groups are an independent read-only observation. Neither
@@ -24558,8 +24546,6 @@ require_ordered_fragments(dedicated_live_client_transport_outbound_slice
   "CoopCampaignTimeRequestWireSize"
   "CoopCampaignActionRequestMessageName"
   "CoopCampaignActionRequestWireSize"
-  "CoopCampaignHireRequestMessageName"
-  "CoopCampaignHireRequestWireSize"
   "CoopTacticalPreviewRequestMessageName"
   "CoopTacticalPreviewRequestWireSize"
   "CoopCampaignTravelPreviewRequestMessageName"
@@ -24571,9 +24557,9 @@ string(REGEX MATCHALL "SameName\\(" dedicated_live_client_outbound_names
   "${dedicated_live_client_transport_outbound_slice}")
 list(LENGTH dedicated_live_client_outbound_names
   dedicated_live_client_outbound_name_count)
-if(NOT dedicated_live_client_outbound_name_count EQUAL 17)
+if(NOT dedicated_live_client_outbound_name_count EQUAL 16)
   message(FATAL_ERROR
-    "Co-op client transport must admit exactly seventeen outbound namespaces")
+    "Co-op client transport must admit exactly sixteen outbound namespaces")
 endif()
 
 set(dedicated_live_client_transport_callback_marker
@@ -24655,8 +24641,6 @@ require_ordered_fragments(dedicated_live_client_transport_inbound_validation_sli
   "InboundKind::CampaignAimQuotes"
   "CoopCampaignAimQuotesHeaderSize"
   "MaximumCoopCampaignAimQuotesWireSize"
-  "InboundKind::CampaignHireResult"
-  "CoopCampaignHireResultWireSize"
   "InboundKind::CampaignMetadata"
   "CoopCampaignSyncMetadataWireSize"
   "InboundKind::CampaignChunk"
@@ -54330,18 +54314,17 @@ require_ordered_fragments(dedicated_live_runtime_tactical_pump_slice
   "tactical->listener.poll()" "reconcileCampaignPeersAndGateTactical()"
   "pauseStrategicTimeWithoutLeader()" "publishCampaignStatus()" "publishCampaignGroups()"
   "publishCampaignEconomyAndQuotes()" "reconcileCampaignTimePeers()"
-  "reconcileCampaignActionPeers()" "reconcileCampaignHirePeers()"
+  "reconcileCampaignActionPeers()"
   "pumpCampaignInboundAndOutbound(runtime)" "pauseStrategicTimeWithoutLeader()"
   "publishCampaignStatus()" "publishCampaignGroups()" "publishCampaignEconomyAndQuotes()"
-  "flushCampaignTimeResults()" "flushCampaignActionResults()" "flushCampaignHireResults()"
+  "flushCampaignTimeResults()" "flushCampaignActionResults()"
   "tactical->server.reconcilePeers()")
 extract_brace_bounded_slice(dedicated_live_runtime_code
   "bool pumpCampaignInboundAndOutbound(DedicatedCoopRuntime& runtime) noexcept"
   campaign_runtime_fifo "Cannot bound the native campaign FIFO")
 require_ordered_fragments(campaign_runtime_fifo
   "Campaign mutations must be dispatched explicitly and never become sync requests"
-  "popCampaignInbound(message)" "FullEngineCoopCampaignInboundKind::HireRequest"
-  "handleCampaignHireRequest(message)" "FullEngineCoopCampaignInboundKind::ActionRequest"
+  "popCampaignInbound(message)" "FullEngineCoopCampaignInboundKind::ActionRequest"
   "handleCampaignActionRequest(message, runtime)" "FullEngineCoopCampaignInboundKind::TimeRequest"
   "handleCampaignTimeRequest(message)" "publishCampaignStatus()" "publishCampaignGroups()"
   "publishCampaignEconomyAndQuotes()" "switch (message.kind)"
@@ -54352,20 +54335,26 @@ require_ordered_fragments(campaign_runtime_fifo
 require_ordered_fragments(dedicated_live_runtime_code
   "Native coordinator must opt into campaign requests only with its complete handlers and fresh per-epoch ledgers"
   "campaignStatusLedger.clear()" "campaignTimeAuthority.clear()"
-  "campaignActionAuthority.clear()" "campaignHireAuthority.clear()"
+  "campaignActionAuthority.clear()"
   "campaignStatusLedger.beginSession(epoch)" "campaignGroupsLedger.beginSession(epoch)"
   "campaignEconomyLedger.beginSession(epoch)" "campaignQuotesLedger.beginSession(epoch)"
   "configuration.enableCampaignRequests = true")
-extract_brace_bounded_slice(dedicated_live_runtime_code "bool handleCampaignHireRequest(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept"
-  campaign_runtime_hire "Cannot bound native shared hiring")
-require_ordered_fragments(campaign_runtime_hire
-  "Paid hiring must bind the current transport and readiness, serialize against current offers, then recapture all changed state"
-  "authenticatedTransportForPeer(" "current != message.transport" "DecodeCoopCampaignHireRequest("
-  "campaignHireAuthority.submit(" "campaignTimePeerReady(message.peerIdentity)"
-  "worldlessStrategicTimeControl() && !selfRetirementActive" "campaignStatusLedger"
-  "campaignEconomyLedger.value()" "campaignQuotesLedger.value()" "HireDedicatedCoopAimMerc("
-  "hired.mutationMayHaveStarted" "campaignHireAuthority.failed()" "fail(DedicatedCoopRuntimeError::InvalidState"
-  "publishCampaignStatus() && publishCampaignGroups() && publishCampaignTeam() && publishCampaignEconomyAndQuotes()")
+# A merc is hired by an order of stock's laptop, at the offer the server has now. The request the
+# old text panel had of its own is gone.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopLaptopOrders.cpp" coop_laptop_hire_source)
+require_ordered_fragments(coop_laptop_hire_source
+  "Paid hiring must read the balance and the offers anew and hire at no more than the agreed price"
+  "CoopBookAnswer HireAim(const CoopAimHireOrder& asked, std::uint8_t& hiredProfile)"
+  "CaptureDedicatedCoopCampaignEconomy(*economy)" "CaptureDedicatedCoopCampaignAimQuotes(*economy, *quotes)"
+  "if (total > asked.price) return Changed();" "if (total > economy->balance) return Refused(CoopLaptopRefusal::NoMoney);"
+  "HireDedicatedCoopAimMerc(request, *economy, *quotes)" "if (hired.mutationMayHaveStarted) Broken(")
+foreach(coop_hire_file IN ITEMS Ja2/DedicatedCoopRuntime.cpp Ja2/FullEngineCoopClientRuntime.cpp
+    Multiplayer/CoopCampaignHire.h Multiplayer/FullEngineCoopClient.cpp Multiplayer/FullEngineCoopAdmissionListener.cpp)
+  file(READ "${SOURCE_ROOT}/${coop_hire_file}" coop_hire_file_source)
+  if(coop_hire_file_source MATCHES "coop\\.campaign\\.hire|HireRequestMessage|[cC]ampaignHireResult|HireAuthority")
+    message(FATAL_ERROR "${coop_hire_file} has a second way to hire beside the laptop's order")
+  endif()
+endforeach()
 extract_brace_bounded_slice(dedicated_live_runtime_code "bool publishCampaignEconomyAndQuotes() noexcept"
   campaign_runtime_economy "Cannot bound native campaign economic observation")
 require_ordered_fragments(campaign_runtime_economy
@@ -54383,7 +54372,7 @@ require_ordered_fragments(campaign_runtime_economic_delivery
   "authenticatedTransportForPeer(" "if (prerequisite && !std::any_of("
   "sent.peer == ready[i] && sent.transport == transport && sent.revision == prerequisiteRevision"
   "listener.sendToPeer(ready[i], message, bytes, size)" "*found = {ready[i], transport, revision}")
-foreach(campaign_receipt_domain IN ITEMS Time Action Hire)
+foreach(campaign_receipt_domain IN ITEMS Time Action)
   extract_brace_bounded_slice(dedicated_live_runtime_code "bool flushCampaign${campaign_receipt_domain}Results() noexcept"
     campaign_runtime_receipt "Cannot bound a campaign receipt publication path")
   require_ordered_fragments(campaign_runtime_receipt
