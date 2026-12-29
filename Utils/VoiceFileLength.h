@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <cstring>
 
+// Nobody talks for longer: a broken file that says so must not hold the game.
+inline constexpr std::uint32_t LongestVoiceMilliseconds = 60000;
+
 // How long a voice file (.wav, .ogg or .mp3) plays, read from the bytes of the file
 // itself, for a server that has no sound card to play it. 0 when the file does not say.
 namespace VoiceFileDetail
@@ -20,7 +23,8 @@ inline std::uint32_t Milliseconds(std::uint64_t units, std::uint64_t perSecond) 
 {
 	if (!perSecond) return 0;
 	const std::uint64_t seconds = units / perSecond;
-	return seconds > 3600u ? 0u : static_cast<std::uint32_t>(seconds * 1000u + units % perSecond * 1000u / perSecond);
+	return seconds >= LongestVoiceMilliseconds / 1000u ? 0u :
+		static_cast<std::uint32_t>(seconds * 1000u + units % perSecond * 1000u / perSecond);
 }
 
 inline std::uint32_t Wave(const std::uint8_t* bytes, std::size_t size) noexcept

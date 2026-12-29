@@ -62,6 +62,7 @@
 #include <Ja2/MessageBoxScreen.h>
 #include "coop_laptop_watch.h"
 #include "full_engine_coop_installed_shades.h"
+#include "installed_gallery.h"
 
 #include <array>
 #include <cerrno>
@@ -752,7 +753,7 @@ void ReplyMeanwhileInput(std::uint64_t request, const std::array<std::uint64_t, 
 		c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.notice != values[3] || !values[4] || values[4] > 4)
 	{ ReplyError(request, "meanwhile input requires the exact visible scene and an idle input queue"); return; }
-	// Stock's message-box keys; on the scene's box of one button each answers it.
+	// Stock's message-box keys: the first two are the scene's OK, the others its SKIP.
 	constexpr std::array<UINT32, 4> keys{{ENTER, 'o', ESC, 'n'}};
 	++count;
 	const auto before = GetInputQueueStatistics();
@@ -852,6 +853,7 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 		c.armed ? "true" : "false", c.exitArmed ? "true" : "false", unsigned(c.exitGroup.slot), unsigned(c.exitGroup.incarnation),
 		c.edgeArmed ? "true" : "false", unsigned(c.edgeX), unsigned(c.edgeY), c.bandageArmed ? "true" : "false",
 		c.enabled ? "true" : "false", c.pending ? "true" : "false");
+	if (ready) std::printf(",\"map_view\":%s,\"map_panel\":%s", c.mapView ? "true" : "false", c.mapPanel ? "true" : "false");
 	if (ready)
 	{
 		std::printf(",\"ui_message\":{\"shown\":%s,\"box\":[%d,%d,%d,%d],\"text\":\"",
@@ -872,8 +874,11 @@ void ReplyReturnMapUi(std::uint64_t request, bool battle) noexcept
 	std::fputs("}", stdout); FlushReply();
 }
 
-// Queues one shipping Screen key pair: 1 = m (arm return, stock's map key),
-// 2 = Enter (YES), 3 = Esc (NO). An exit grid is armed and taken by clicking it
+// Queues one shipping Screen key pair: 1 = m (stock's map key: this player's map over
+// the loaded sector, and back), 2 = Enter (YES), 3 = Esc (NO), 4 = - (stock's slower
+// time: over a won sector every time key first asks to leave for the map, which arms
+// the return, and this one runs no time afterwards). An exit grid is armed and taken by
+// clicking it
 // (stock's exit arrows, 11.5), a map edge by clicking its exit arrow (1.3).
 // `armed` is the confirmation mask: 1 return and 8 auto-bandage (stock's
 // Alt+A, sent with TACTICAL_KEY ALT_A), each asked in stock's YES/NO box
@@ -886,9 +891,9 @@ void ReplyReturnMapInput(std::uint64_t request, const std::array<std::uint64_t, 
 		c.battle || c.sessionEpoch != values[0] || c.controlRevision != values[1] || c.groupsRevision != values[2] ||
 		c.securedSector != values[3] ||
 		((c.armed ? 1u : 0u) | (c.exitArmed ? 2u : 0u) | (c.edgeArmed ? 4u : 0u) | (c.bandageArmed ? 8u : 0u)) != values[4] ||
-		!values[5] || values[5] > 3)
+		!values[5] || values[5] > 4)
 	{ ReplyError(request, "return-to-map input requires the exact visible secured sector/confirmation and an idle input queue"); return; }
-	constexpr std::array<UINT32, 3> keys{{'m', ENTER, ESC}};
+	constexpr std::array<UINT32, 4> keys{{'m', ENTER, ESC, '-'}};
 	++count;
 	const auto before = GetInputQueueStatistics();
 	QueueEvent(KEY_DOWN, keys[values[5] - 1], 0); QueueEvent(KEY_UP, keys[values[5] - 1], 0);
@@ -4924,6 +4929,7 @@ private:
 			ReplyError(0, "malformed command header");
 			return;
 		}
+		if (InstalledGallery::View(operation, request, {cursor.remaining})) return;
 		if (operation == "STATE")
 		{
 			if (!cursor.exhausted())
@@ -6175,4 +6181,5 @@ void FullEngineCoopInstalledTestGameLoop()
 	GameLoop();
 	static InstalledClientDriver driver;
 	driver.pump();
+	InstalledGallery::ViewFrame();
 }

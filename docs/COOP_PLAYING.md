@@ -194,11 +194,15 @@ options, or just close the game.
   does nothing for a minute, the other one can close it with Done. If they drop out, whoever gets the merc can go on
   with the talk.
 - **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
-  when something on the map needs you. Hiring and buying has to wait until the squads have left the sector.
+  when something on the map needs you. It also opens from the map over a sector you have won, while the others go on
+  there; only in a battle it stays closed, and hiring and buying wait for its end.
 - **Bobby Ray sells to both of you from one shelf.** Each has their own cart; the last item goes to who orders first. If
   something is gone, your cart keeps the rest, and you press Accept once more. The parcel is for the whole team.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
-  other player hears it out. In a talk you started, it goes on for both of you.
+  other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
+  Talk) keeps that merc quiet for both of you.
+- **Songs, sounds, weather and loading pictures** are the game's own, with the volumes and the subtitles of your own
+  options. Each player hears "OK" and "attention" only from the mercs they command.
 - **Talk to each other** with Y: the message box of the old multiplayer. What is said stands in everybody's message lines.
 - **Your options are your own:** sound, subtitles, tree tops and the like stay on your computer, also for the next
   evening; from the main menu, the first one begins with those of your own games. A few change the campaign for all: zombies,
@@ -210,16 +214,23 @@ options, or just close the game.
 - **Boxes on the map** come up as in single player. News about finished work or tired mercs shows on both screens, and the
   first answer counts: Continue lets time run, Stop keeps it stopped. When a merc leaves, the player who dismissed them,
   or whose merc it is, says where the equipment goes. Rehire keeps an A.I.M. merc and opens their contract again.
+- **Work is chosen as in single player:** click the merc's assignment on the map, or hold the right button on them in a
+  sector you won. All kinds of work are there: training, the facilities with their prices, repairs, prisoners, moving items.
+  Where prisoners go and whether to train more militia is asked on both screens; the first answer counts, and the game goes
+  on meanwhile.
 - **The big decisions are shared too:** a battle, militia reinforcements, a surrender offer. Either player can answer them.
 - **When somebody asks the squad something,** such as pay, an escort or treatment, the question appears on both
   screens and the game waits. The first answer counts, so talk it over first.
 - **People you escort** walk with your squad. To talk to them, open a merc's panel, click its Talk button (the lips) and then the person.
+  The same button works on your own mercs: they say what they think.
   To leave them behind, choose Unescort in the menu on their assignment, on the map or in a sector you won.
 - **One player holds the time controls.** To hand them over, right-click the clock on the map. If that player is
   disconnected, or has done nothing for a minute, the other one can take them over with a click on the time controls.
 - **Losing the whole squad does not end the campaign.** Time stands still until you hire somebody: the Laptop button on the map.
 - **In a battle you share the turn.** Move your mercs at the same time; the turn ends when a player ends it.
-- **Cutscenes are skipped,** but what they change in the campaign still happens.
+- **Meanwhile scenes** play on both screens once a player clicks OK; Skip ends the scene for both. While you watch, Space
+  or a click goes to the next line and Esc ends the scene for you alone; the campaign goes on when both are through. The
+  end of the campaign, with its film and credits, plays on each screen by itself.
 
 ## Controls
 
@@ -263,17 +274,23 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Load Madlab's robot, or give it a part | In the inventory, take the ammunition or the part and click the robot. For ammunition the merc walks up to it |
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
-| Leave for the next sector | Click at the map's edge, or on the stairs |
-| Retreat from a battle | Bring everyone in the squad who can walk to the map's edge, then click there in your turn |
-| Back to the map, once the sector is won | M |
+| Leave for the next sector | Click at the map's edge, or on the stairs. The game's menu asks: this merc alone or the whole squad, and whether to go there at once |
+| Retreat from a battle | The same, in your turn. Whoever stays fights on |
+| Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
 | Options, help, chat | O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
+
+The map takes your orders while a sector is open. Mercs elsewhere set out, change their work, sleep or go home at once, also
+during a battle. Mercs in a sector you have won can be sent off or dismissed too; the others stay there. Time does not run
+while a sector is open. If you start it, or send away the last mercs in the sector, the game first asks "Go back to the map?
+Every player leaves this sector."; after a yes it is carried out. Mercs in a battle stay until it is over; only one who was at
+work when the enemy came can be called back to a squad, in your own turn.
 
 | On the map | |
 |---|---|
 | Travel | Click the squad's sector, then the destination twice |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
-| Before a battle | The panel's buttons, or E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
+| Before a battle | The panel's buttons, or A for autoresolve, E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire, buy, insure, read mail | The Laptop button, or L: the whole laptop, as in single player |
 | The campaign's difficulty and settings | V, here and in a sector |
@@ -287,14 +304,13 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 
 ## What is not there yet
 
-- **Battles:** no autoresolve with mercs in the battle (the server settles battles that only militia fight), and no
-  retreat down the stairs. A retreat over the map's edge leaves the unconscious behind.
-- **Travel:** no vehicles and no helicopter. A squad leaves a sector as a whole.
+- **Battles:** a retreat leaves the unconscious behind.
+- **Travel:** no vehicles and no helicopter.
 - **Map:** only the surface, and no list of the items lying in a sector.
 - **Shops and laptop:** no trading. The laptop does not show the later sites (campaign history, W.H.O., private
   military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
-- **What people ask you:** the server says no for you to boxing, a vehicle for sale, repairs to the helicopter and
-  Daryl's proposal, and a line in the messages says so.
+- **What people ask you:** the server says no for you to a vehicle for sale and repairs to the helicopter, and a line in
+  the messages says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

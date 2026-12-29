@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Installed laptop probe: stock's own laptop on the co-op client.
 
-After the starter victory at A9 one player opens stock's laptop with the
-Laptop button under the map.
+After the starter victory at A9 one player looks at the map over the won
+sector (m) and opens stock's laptop there, while the other player stays in the
+sector; the Tactical button then shows the sector again. Once everybody is back
+on the map, the Laptop button opens it again.
 1. Every page is opened: finances, personnel, history, files, mail and the
    sites A.I.M., M.E.R.C., Bobby Ray, I.M.P., florist, funeral, insurance.
 2. On every page everything that a click presses is pressed once, each time
@@ -30,9 +32,10 @@ from full_engine_coop_installed_drassen_leg import STRATEGIC, Leg
 from full_engine_coop_installed_map_time import press_exit
 from full_engine_coop_installed_map_travel import screenshot, set_resolution
 from full_engine_coop_installed_movement import _Probe
+from full_engine_coop_installed_peaceful_sector import MAP_KEY, RETURNING_MARKER, _input, _ui
 from full_engine_coop_installed_process_smoke import (
     READY_MARKER, TACTICAL_PRESENTATION_READY_MARKER, TACTICAL_SERVER_MARKER, ProcessSupervisor, SmokeFailure,
-    client_command, free_loopback_port, installed_content_roots, make_private_directory, make_run_root,
+    client_command, free_loopback_port, installed_content_roots, log_text, make_private_directory, make_run_root,
     process_environment, selected_configuration, server_command, wait_for_marker, wait_for_markers,
 )
 
@@ -198,6 +201,48 @@ class Laptop:
         return self.wait(lambda state: not foreign(state), f"the server's campaign after {what}", 10)
 
 
+def in_the_sector(ui, camera, viewed=False):
+    """The won sector is on the screen (`viewed`: behind this player's map), and nothing is asked there."""
+    return (ui["ready"] and ui["enabled"] and ui["map_view"] == viewed and not ui["armed"] and
+            (viewed or camera["ready"]))
+
+
+def over_the_won_sector(leg, evidence):
+    """One player's laptop over the sector that was just won. Nobody else notices."""
+    mine, other = leg.probes
+    deadline = time.monotonic() + leg.timeout
+    returns = log_text(leg.server).count(RETURNING_MARKER)
+
+    def stands(probe, what, viewed=False):
+        ui = camera = None
+        while time.monotonic() < deadline:
+            ui, camera = _ui(probe, deadline, leg.guard), query(probe, "CAMERA", "camera", deadline, leg.guard)
+            if in_the_sector(ui, camera, viewed):
+                return ui
+            time.sleep(0.1)
+        raise SmokeFailure(f"{what}: {ui} {camera}")
+
+    stands(other, "the other player never saw the won sector")
+    _input(mine, stands(mine, "the won sector was never shown"), MAP_KEY, deadline, leg.guard)
+    stands(mine, "m did not show the map over the won sector", viewed=True)
+    laptop = Laptop(leg.clients[0], leg.guard, leg.timeout)
+    laptop.ask("LAPTOP_STOCK", kind="laptop_ui")
+    laptop.open()
+    for page in ((None, PERSONNEL, 0), (None, FINANCES, 0), (SITE_AIM, AIM_FACES, 0), (SITE_INSURANCE, INSURANCE, 0)):
+        if not laptop.go(page):
+            raise SmokeFailure(f"the page {page} did not open over the won sector")
+        evidence["copy"] = laptop.same(f"opening page {page} over the won sector")["copy"]
+        if not in_the_sector(_ui(other, deadline, leg.guard), query(other, "CAMERA", "camera", deadline, leg.guard)):
+            raise SmokeFailure("one player's laptop took the sector from the other player")
+    laptop.close()
+    stands(mine, "the map over the won sector was gone after the laptop", viewed=True)
+    press_exit(mine, leg.guard, deadline, "tactical")
+    stands(mine, "the sector was not shown again after the laptop")
+    if log_text(leg.server).count(RETURNING_MARKER) != returns:
+        raise SmokeFailure("a visit to the laptop took everybody back to the map")
+    evidence["passed"] = True
+
+
 def press_everything(laptop, page):
     """Every spot of the page once. Returns what was pressed."""
     pressed = []
@@ -342,7 +387,7 @@ def main(argv=None):
                           (clients[0], TACTICAL_PRESENTATION_READY_MARKER),
                           (clients[1], TACTICAL_PRESENTATION_READY_MARKER)], timeout)
         leg = Leg(server, clients, run, timeout, evidence.setdefault("leg", {}))
-        evidence["starter"] = leg.win_here()
+        evidence["starter"] = leg.win_here(lambda: over_the_won_sector(leg, evidence.setdefault("won_sector", {})))
         wait_shared(leg.probes, leg.guard, timeout,
                     lambda value: value["campaign"][0]["phase"] == STRATEGIC and
                     not value["campaign"][0]["compression_active"])

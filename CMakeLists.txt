@@ -485,6 +485,11 @@ foreach(app IN LISTS ApplicationTargets)
 	if(${lib} STREQUAL "Utils")
 	  target_link_libraries(${game_library} PRIVATE SDL3::SDL3 libsmacker)
 	endif()
+	# The co-op start (its window while waiting, its folder for saved games) asks
+	# SDL3 directly.
+	if(${lib} STREQUAL "Ja2")
+	  target_link_libraries(${game_library} PRIVATE SDL3::SDL3)
+	endif()
 
     # Precompile a deliberately-STABLE core header set for the highest fan-in
     # libraries. These headers are pulled (directly or transitively) by nearly
@@ -795,6 +800,12 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
   add_test(NAME native_coop_meanwhile_foreign_lock COMMAND native_coop_meanwhile_tests --foreign-lock)
   set_tests_properties(native_coop_meanwhile native_coop_meanwhile_stale native_coop_meanwhile_stale_after_ack native_coop_meanwhile_failure
     native_coop_meanwhile_after_a_line native_coop_meanwhile_foreign_lock PROPERTIES TIMEOUT 30)
+  add_executable(native_coop_scenes_tests tests/native_coop_scenes_tests.cpp)
+  target_compile_definitions(native_coop_scenes_tests PRIVATE ${debugFlags})
+  target_link_libraries(native_coop_scenes_tests PRIVATE ${campaign_aim_native_libraries})
+  add_test(NAME native_coop_scenes COMMAND native_coop_scenes_tests)
+  set_tests_properties(native_coop_scenes PROPERTIES TIMEOUT 60)
+  add_dependencies(ja2_headless_tests native_coop_scenes_tests)
   add_dependencies(ja2_headless_tests native_coop_meanwhile_tests coop_campaign_meanwhile_tests)
   target_link_libraries(native_campaign_aim_hire_tests PRIVATE ${campaign_aim_native_libraries})
   target_link_libraries(native_campaign_aim_arrival_tests PRIVATE ${campaign_aim_native_libraries})
@@ -1005,6 +1016,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     endif()
     add_test(NAME ${native_dispatch_test} COMMAND ${native_dispatch_test}_tests)
   endforeach()
+  add_test(NAME native_coop_exit_grid_menu COMMAND native_coop_exit_grid_tests --menu)
   target_compile_definitions(native_coop_travel_commit_tests PRIVATE
     NATIVE_COOP_TRAVEL_FIXTURE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/coop_travel")
   target_compile_definitions(native_coop_routes_tests PRIVATE
@@ -1096,6 +1108,7 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
       SDL3::SDL3 JA2::RuntimeAdapter)
     add_executable(full_engine_coop_installed_client EXCLUDE_FROM_ALL
       tests/full_engine_coop_installed_client.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_client PRIVATE
       ${debugFlags})
@@ -1122,6 +1135,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     # loader. Scenario setup is confined to this executable, never the apps.
     add_executable(full_engine_coop_installed_entry EXCLUDE_FROM_ALL
       tests/full_engine_coop_installed_entry.cpp
+      tests/installed_gallery_stage.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(full_engine_coop_installed_entry PRIVATE ${debugFlags})
     get_target_property(coop_installed_driver_libraries full_engine_coop_installed_client LINK_LIBRARIES)
@@ -1130,6 +1145,8 @@ if(("JA2" IN_LIST ApplicationTargets) AND ("ENGLISH" IN_LIST LangTargets))
     # wrapper around the real loop (tests/installed_single_player.py).
     add_executable(installed_single_player EXCLUDE_FROM_ALL
       tests/installed_single_player.cpp
+      tests/installed_gallery_stage.cpp
+      tests/installed_gallery_view.cpp
       $<TARGET_OBJECTS:ja2_coop_installed_test_entry>)
     target_compile_definitions(installed_single_player PRIVATE ${debugFlags})
     target_link_libraries(installed_single_player PRIVATE ${coop_installed_driver_libraries})

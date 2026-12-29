@@ -47,6 +47,8 @@ private:
 bool BindDedicatedCoopMeanwhileState(DedicatedCoopMeanwhileState&) noexcept;
 void UnbindDedicatedCoopMeanwhileState(DedicatedCoopMeanwhileState&) noexcept;
 bool DedicatedCoopMeanwhilePending() noexcept;
+// The scene that waits and that nobody has let go on yet; null when there is none.
+const DedicatedCoopMeanwhileNotice* PendingDedicatedCoopMeanwhile() noexcept;
 // A scene waits for its Skip, or will as soon as nobody talks. Arrivals and map
 // notices that came due in the same minute wait for it: players answer one question
 // at a time, and a battle is only prepared once the scene's own effects are in.

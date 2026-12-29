@@ -29,10 +29,20 @@ void NoteDedicatedCoopSectorLossWords(std::int32_t x, std::int32_t y, const wcha
 void AddDedicatedCoopUpdateMerc(const TacticalActor& merc) noexcept;
 void ShowDedicatedCoopUpdateBox(std::int32_t reason) noexcept;
 
-// A merc goes home unasked. On the map their owner is asked where the gear goes, and until
-// the answer they stay on the team. `rehire`: stock would offer to keep them. False (a
-// sector is loaded, somebody who was only escorted, no co-op server): stock goes on as ever.
+// A merc goes home unasked. Their owner is asked where the gear goes, on the map or in the
+// sector the players are in, and until the answer they stay on the team. `rehire`: stock
+// would offer to keep them. False (somebody who was only escorted, no co-op server): stock
+// goes on as ever.
 bool AskDedicatedCoopLeavingGear(TacticalActor* merc, bool rehire) noexcept;
+// Somebody unpaid goes with all they carry, and nobody is asked. True when they have to wait:
+// as the last one in the loaded sector, which stock would unload under the players, until
+// everybody is back on the map; and until a battle that stands (its panel, its autoresolve or
+// placement window, its news) is over, as it counts them already.
+bool HoldDedicatedCoopDeparture(TacticalActor* merc) noexcept;
+// Whether the last merc in the loaded sector is leaving: that needs the map.
+bool DedicatedCoopDepartureWaitsForMap() noexcept;
+// Once a frame, when the players' orders have been carried out: whoever's gear is settled goes.
+void SettleDedicatedCoopDepartures() noexcept;
 // Stock has made the words and buttons for its box about a leaving merc's gear. True when
 // they were wanted for a page and no box is to open. No drop-off: only OK; `rehire`: stock's
 // Rehire button as well.

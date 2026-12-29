@@ -1,5 +1,6 @@
 #include "FullEngineCoopClientPresentationRuntime.h"
 
+#include "CoopClientLanding.h"
 #include "CoopClientAtmosphere.h"
 #include "CoopClientBattleEvents.h"
 #include "CoopClientMessages.h"
@@ -359,6 +360,7 @@ public:
 		cameraInitialized_ = false;
 		cameraPolicy_.reset();
 		focusedActor_ = {};
+		EndCoopClientLanding();
 		// The effects on the drawn world are guests of it: out before it goes.
 		ClearCoopClientBattleEvents();
 		walk_.clear();
@@ -621,6 +623,9 @@ public:
 		}
 		FullEngineCoopClientPresentationLootModel current;
 		(void)prepareLoot(current);
+		if (interfaceReady_ && actors_.active() && GetFullEngineCoopClientRuntime().presentationView(view) &&
+			view.snapshot != nullptr && !view.resynchronizing &&
+			DressCoopClientLanding(actors_, *view.snapshot, view.state.worldGeneration)) SetRenderFlags(RENDER_FLAG_FULL);
 		if (lootRedraw_.beforeWorld(current.count != 0)) SetRenderFlags(RENDER_FLAG_FULL);
 		// The player's own choice of how smoke, blood and items look.
 		if (geometry_.sectorPictureOptionsChanged() && GetFullEngineCoopClientRuntime().presentationView(view) &&
@@ -793,6 +798,7 @@ public:
 		// Stock's overhead map covers the view: nothing that belongs to a tile
 		// or to a person's body is drawn over it.
 		const bool overheadMap = CoopClientOverheadMapOpen();
+		if (!overheadMap) DrawCoopClientLanding();
 		if (!overheadMap && !renderLoot())
 		{
 			lastFailureDetail_ = "passive nearby-loot overlay rendering failed";
@@ -1208,6 +1214,19 @@ bool SameAttempt(const CoopSession::CoopTacticalStateIdentity& left,
 }
 }
 
+namespace
+{
+// Stock's laptop puts the campaign's mercs into the soldier table that a sector needs for its
+// own people, so a loaded sector goes away while the laptop is open. After that it is loaded
+// again when the player goes back to it, not already behind the map.
+bool SectorPutAway() noexcept
+{
+	static bool away = false;
+	away = CoopClientStockScreenOpen() || (away && FullEngineCoopClientMapViewOpen());
+	return away;
+}
+}
+
 bool SynchronizeFullEngineCoopClientPresentation() noexcept
 {
 	PresentationComposition& composition = Composition();
@@ -1215,6 +1234,7 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 	if (!GetFullEngineCoopClientRuntime().presentationView(view) ||
 		view.snapshot == nullptr || view.mapPlan == nullptr ||
 		view.resynchronizing ||
+		SectorPutAway() ||
 		// The map's zoom or the last sector's fade is not over yet.
 		CoopClientSceneHoldsSectorLoad())
 	{
@@ -1231,9 +1251,6 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 		return false;
 	composition.failedStateLatched = false;
 	composition.failureReported = false;
-	// Stock's laptop takes its mercs out of the soldier table it knows, before the sector's
-	// own table takes that one's place.
-	CloseCoopClientStockScreen();
 	composition.adapter.configureFocus(
 		view.assignedActors, view.assignedActorCount,
 		view.state.revision != composition.host.materializedRevision());
@@ -1457,6 +1474,8 @@ const char* GetFullEngineCoopClientPresentationFailureDetail() noexcept
 
 void ShutdownFullEngineCoopClientPresentation() noexcept
 {
+	// A scene takes the screen from the laptop as well.
+	CloseCoopClientStockScreen();
 	PresentationComposition& composition = Composition();
 	composition.host.reset(composition.adapter);
 	composition.result =

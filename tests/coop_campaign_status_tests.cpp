@@ -1,8 +1,12 @@
 #include "CoopCampaignStatus.h"
-#include <Ja2/FullEngineCoopClientCampaignStatusText.h>
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cwchar>
+// The Screen may have sgp/msvc_compat.h's macro of this name before it includes the header.
+#define swprintf(buffer, ...) TheMacroOfMsvcCompat(buffer)
+#include <Ja2/FullEngineCoopClientCampaignStatusText.h>
+#undef swprintf
 
 using namespace CoopSession;
 namespace

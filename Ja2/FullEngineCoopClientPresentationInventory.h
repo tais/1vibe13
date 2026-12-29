@@ -33,6 +33,8 @@ struct FullEngineCoopClientPresentationInventoryControls
 	TacticalWorldItemId groundItem;
 	// Stock's talk cursor is up: the panel's Talk button is pressed.
 	bool talkCursor = false;
+	// The merc keeps quiet: the panel's Mute button is pressed.
+	bool muted = false;
 	// How many of the selected stack hang on stock's item cursor; 0: all of it.
 	std::uint8_t heldCount = 0;
 };
@@ -50,6 +52,8 @@ struct FullEngineCoopClientPresentationInventoryClick
 	bool money = false;
 	// Stock's Talk button (BtnTalkCallback): the talk cursor, up or away.
 	bool talk = false;
+	// Stock's Mute button (BtnMuteCallback): the merc keeps quiet, or no longer.
+	bool mute = false;
 };
 
 enum class FullEngineCoopClientInventorySlotKind : std::uint8_t
@@ -108,6 +112,7 @@ struct FullEngineCoopClientPresentationInventoryModel
 	std::size_t groundItemCount = 0;
 	bool groundItemsTruncated = false;
 	bool talkCursor = false;
+	bool muted = false;
 	std::uint8_t heldCount = 0;
 	FullEngineCoopClientPresentationCommandFeedbackTextPlan commandFeedback;
 };
@@ -135,6 +140,8 @@ struct FullEngineCoopClientPresentationInventoryLayout
 	FullEngineCoopClientPassiveUiRect money;
 	// Stock's Talk button (SM_TALKB_X/Y; inventory_buttons.sti draws it 21 by 21).
 	FullEngineCoopClientPassiveUiRect talk;
+	// Stock's Mute button beside it (SM_MUTEB_X/Y).
+	FullEngineCoopClientPassiveUiRect mute;
 	std::array<FullEngineCoopClientPassiveUiRect,
 		FullEngineCoopClientInventoryNativeSlots> slots{};
 	std::uint16_t panelWidth = 0;

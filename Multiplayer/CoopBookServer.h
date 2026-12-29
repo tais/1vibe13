@@ -41,7 +41,7 @@ struct CoopBookView
 	std::uint64_t worldGeneration = 0;
 	// The mercs this player controls in the loaded sector.
 	std::vector<TacticalEntityId> mercs;
-	// On the map: whose mercs they are, as far as that player is here. Whoever is not
+	// Whose mercs they are in the campaign, as far as that player is here. Whoever is not
 	// in it obeys everybody.
 	std::vector<CoopBookOwner> owners;
 	// Only for an order: this player's pages, its own chapter written afresh.
@@ -49,6 +49,8 @@ struct CoopBookView
 	// The time leader's own pause stands (stock's Pause key).
 	bool playerPaused = false;
 
+	// Stock's map screen takes orders with and without a loaded sector.
+	bool map() const noexcept { return strategic || tactical; }
 	bool controls(const TacticalEntityId& merc) const noexcept
 	{
 		return std::find(mercs.begin(), mercs.end(), merc) != mercs.end();

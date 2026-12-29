@@ -794,6 +794,11 @@ bool ServeCoopClientPages(bool battle, void (*tell)(const wchar_t* text)) noexce
 
 bool CoopClientPageOpen() noexcept { return ThePages().shown != Shown::None; }
 
+bool CoopClientPlayerWanted(const CoopSession::CoopCampaignStatus& status) noexcept
+{
+	return PlayerAsked(status) || BattleWaits(status);
+}
+
 bool CoopClientPageAllowed(CoopClientPage page) noexcept
 {
 	CoopSession::CoopCampaignStatus status;

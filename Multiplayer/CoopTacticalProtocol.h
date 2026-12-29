@@ -168,6 +168,9 @@ enum class CoopTacticalIntentReceiptReason : std::uint8_t
 	// that is not for the robot's gun. Only ever rejections.
 	NoRoom = 27,
 	WrongAmmunition = 28,
+	// Somebody the merc wants to talk to but cannot see: stock's "%s cannot see %s."
+	// (Handle UI.cpp, HandleTalkInit). Only ever a rejection.
+	NoSightToTalk = 29,
 	// Stock's use of the item in hand (UseHandItem) asks the player something
 	// first: the numbers follow HandItemQuestion, whose box the client puts up
 	// before it sends the order again with the answer. Only ever rejections.

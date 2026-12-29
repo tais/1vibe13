@@ -44,6 +44,7 @@
 #include "FullEngineCoopClientGameScreenPolicy.h"
 #include "FullEngineCoopClientOptions.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
+#include "FullEngineCoopClientScreen.h"
 #include "CoopClientOverheadMap.h"
 #include "SoldierRepository.h"
 
@@ -447,6 +448,8 @@ UINT32 HandleFullEngineCoopClientGameScreenPresentationFrame(
 	if (!policy.runs(FullEngineCoopClientGameScreenPhase::
 			NormalTacticalPresentation))
 		return GAME_SCREEN;
+	// This player looks at the map; the sector stays as it is behind it.
+	if (RenderFullEngineCoopClientMapView()) return GAME_SCREEN;
 
 	// This normal view is the ordinary map/actor renderer plus adapter-owned
 	// camera, TEAM chrome, stock's radar and, in place of the world, stock's

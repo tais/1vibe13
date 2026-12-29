@@ -15,6 +15,7 @@
 #include "CoopClientSpeech.h"
 #include "CoopClientBattleMenus.h"
 #include "FullEngineCoopClientRuntime.h"
+#include "FullEngineCoopClientSectorExit.h"
 
 #include <algorithm>
 
@@ -29,6 +30,7 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::Laptop, &TakeCoopClientLaptopAnswer},
 		{CoopSession::CoopBookChapter::AutoResolve, TakeCoopClientAutoResolveAnswer},
 		{CoopSession::CoopBookChapter::Placement, TakeCoopClientPlacementAnswer},
+		{CoopSession::CoopBookChapter::SectorExit, &TakeCoopClientSectorExitAnswer},
 		{CoopSession::CoopBookChapter::Country, TakeCoopClientCountryAnswer},
 		{CoopSession::CoopBookChapter::SquadOrders, &TakeCoopClientSquadAnswer},
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},

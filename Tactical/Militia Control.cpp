@@ -1079,23 +1079,19 @@ void HandleShadingOfLinesForMilitiaControlMenu( void )
 BOOLEAN CheckIfRadioIsEquipped( void )
 {
 	TacticalActor *pSoldier = NULL;
-	INT8 bSlot = NO_SLOT;
 
-	if ( GetSoldier( &pSoldier, gusSelectedSoldier )  )
-	{
-		// Flugente: active radio sets also count as radio
-		if (TacticalActorRadio::canUse(*pSoldier, false))
-			return TRUE;
+	return GetSoldier( &pSoldier, gusSelectedSoldier ) && RadioIsEquipped( pSoldier );
+}
 
-		bSlot = FindHearingAid(pSoldier);
-	}
-
-	if (bSlot == HEAD1POS || bSlot == HEAD2POS)
-	{
+BOOLEAN RadioIsEquipped( TacticalActor *pSoldier )
+{
+	// Flugente: active radio sets also count as radio
+	if (TacticalActorRadio::canUse(*pSoldier, false))
 		return TRUE;
-	}
-	
-	return FALSE;
+
+	const INT8 bSlot = FindHearingAid(pSoldier);
+
+	return bSlot == HEAD1POS || bSlot == HEAD2POS;
 }
 
 

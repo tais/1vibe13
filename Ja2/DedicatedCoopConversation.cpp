@@ -9,6 +9,8 @@
 #include "Simulation Commands.h"
 #include "TacticalWorldAdapter.h"
 #include "Isometric Utils.h"
+#include "LOS.h"
+#include "Militia Control.h"
 #include "Overhead.h"
 #include "NPC.h"
 #include "PATHAI.H"
@@ -103,14 +105,17 @@ DedicatedCoopTalkCode PrepareDedicatedCoopTalk(TacticalEntityId actor, TacticalE
 	// Of the players' own people only somebody they escort (IsValidTalkableNPC).
 	if (!npc || npc == merc || !npc->roster().active() || !npc->roster().inSector() ||
 		(npc->roster().team() == OUR_TEAM && npc->employment().mercenaryType() != MERC_TYPE__EPC) ||
-		npc->vitals().health() < OKLIFE ||
+		npc->vitals().health() < OKLIFE || npc->collapseState().tactical() ||
 		(npc->identity().profile() == NO_PROFILE && !SaysALine(*merc, *npc))) return Code::TargetUnavailable;
 	if (npc->position().level() != merc->position().level()) return Code::OutOfRange;
+	const bool radio = RadioIsEquipped(merc) != FALSE;
+	if (!(radio && npc->roster().team() == MILITIA_TEAM) &&
+		!SoldierToSoldierLineOfSightTest(merc, npc, TRUE, CALC_FROM_ALL_DIRS)) return Code::NoSight;
 	// A battle is fought in points; outside one, talking costs nothing.
 	if (!EnoughPoints(merc, APBPConstants[AP_TALK], 0, FALSE)) return Code::TooFewPoints;
-	// The militia hear a merc from farther away.
+	// The militia hear a merc from farther away, and over a radio everybody does.
 	const INT32 radius = npc->roster().team() == MILITIA_TEAM ? TACTICAL_RANGE : NPC_TALK_RADIUS;
-	if (PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)
+	if (radio || PythSpacesAway(merc->position().gridNo(), npc->position().gridNo()) <= radius)
 	{
 		output = StartConversationCommand{actor, target, SimulationCommandSource::NetworkPeer};
 		return Code::Prepared;

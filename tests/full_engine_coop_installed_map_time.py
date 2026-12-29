@@ -317,6 +317,11 @@ def main(argv=None):
         if quiet["time_pending"] or quiet["time_result"] is not None or not status.get("player_paused") or \
                 status["time_control_revision"] != revision:
             raise SmokeFailure(f"the other player's click or key changed the paused game: {quiet} {status}")
+        # Their key says who holds the time controls, over the paused game; OK takes that box away.
+        why = wait_map(leg.probes[other], leg.guard, deadline, A9, lambda value: value["assign"]["message_shown"] and
+                       value["assign"]["text"] == "The other player holds the time controls.",
+                       "who holds the time controls")["assign"]
+        click(leg.probes[other], leg.guard, deadline, *middle(why["button"]), "LEFT")
         paused_boxes(leg, deadline, True, "the box still standing after the other player's click and key")
         evidence["other_unpause_ignored"] = True
         steps.append(time_step(leg, leader, deadline, lambda: map_key(leg.probes[leader], leg.guard, deadline, "MINUS"),

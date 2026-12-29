@@ -72,7 +72,7 @@ public:
 	// Militia this model never opens: they are drawn beside its main box from
 	// the server's menu (CoopClientAssignments.h).
 	enum class Box : std::uint8_t { None, Main, Epc, Remove, Training, RepairItems, Attribute, Squad, Militia,
-		Snitch, SnitchToggle, SnitchSector, Spy, MoveItems, Facility, FacilityWork, Prisoners };
+		Snitch, SnitchToggle, SnitchSector, Spy, MoveItems, Facility, FacilityWork, Prisoners, Disease };
 	// Stock's line colours: FONT_LTGREEN, the secondary FONT_YELLOW, the shaded FONT_GRAY7.
 	enum class Shade : std::uint8_t { Green, Yellow, Gray };
 	// Stock's OK boxes: pMapErrorString[41], zMarksMapScreenText[19] and [18];
