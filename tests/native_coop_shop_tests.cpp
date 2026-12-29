@@ -140,6 +140,19 @@ void MakeItems()
 	item(Lamp, IC_MISC, 700);
 	item(Knife, IC_MISC, 500);
 	Item[Knife].usItemFlag |= ITEM_repairable;
+	// A gun, what goes on it and what goes into it.
+	item(SW38, IC_GUN, 300);
+	item(SILENCER, IC_MISC, 200);
+	item(CLIP38_6, IC_AMMO, 20);
+	Item[SW38].ubPerPocket = 1;
+	Item[SW38].ubClassIndex = SW38;
+	Item[SW38].ulAvailableAttachmentPoint = 1;
+	Item[SILENCER].ulAttachmentPoint = 1;
+	Item[SILENCER].usItemFlag |= ITEM_attachment;
+	Item[CLIP38_6].ubClassIndex = 1;
+	Weapon[SW38].ubCalibre = Magazine[1].ubCalibre = 1;
+	Weapon[SW38].ubMagSize = Magazine[1].ubMagSize = 6;
+	Weapon[SW38].ubShotsPer4Turns = 10;
 	Item[MONEY].usItemClass = IC_MONEY;
 	Item[MONEY].ubPerPocket = 1;
 	Item[MONEY].ItemSize = 0;
@@ -167,6 +180,8 @@ void Add(Totals& totals, const OBJECTTYPE& object)
 	if (!object.exists()) return;
 	if (object.usItem == MONEY) totals[Money] += const_cast<OBJECTTYPE&>(object)[0]->data.money.uiMoneyAmount;
 	else totals[object.usItem] += object.ubNumberOfObjects;
+	for (const StackedObjectData& one : object.objectStack)
+		for (const OBJECTTYPE& attachment : one.attachments) Add(totals, attachment);
 }
 Totals Count()
 {
@@ -271,6 +286,24 @@ struct Player
 		CoopBookWriter bytes;
 		WriteCoopShopPocket(bytes, {state.shop, static_cast<std::uint8_t>(place), all, offer, item});
 		return send(run, bytes);
+	}
+	CoopBookOutcome takeOne(int place, std::uint16_t item, std::uint8_t object, bool offer)
+	{
+		CoopBookWriter bytes;
+		WriteCoopShopPocket(bytes, {state.shop, static_cast<std::uint8_t>(place), false, offer, item, object});
+		return send(&TakeForDedicatedCoopShop, bytes);
+	}
+	CoopBookOutcome change(ItemBoxOrder order, bool hand)
+	{
+		CoopBookWriter bytes;
+		WriteCoopShopThing(bytes, {state.shop, hand, order});
+		return send(&ChangeAtDedicatedCoopShop, bytes);
+	}
+	CoopBookOutcome money(int place, std::uint32_t amount)
+	{
+		CoopBookWriter bytes;
+		WriteCoopShopMoney(bytes, {state.shop, static_cast<std::uint8_t>(place), amount});
+		return send(&TakeMoneyAtDedicatedCoopShop, bytes);
 	}
 	CoopBookOutcome deal(std::uint32_t table)
 	{
@@ -447,6 +480,166 @@ void BuyAndSell(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fo
 	Strip(ivan);
 }
 
+const OBJECTTYPE* Hand()
+{
+	const INVENTORY_IN_SLOT* const held = ShopTableHand();
+	return held ? &held->ItemObject : nullptr;
+}
+ItemBoxOrder On(ItemBoxAct act, int slot, UINT16 item)
+{
+	ItemBoxOrder order;
+	order.act = act;
+	order.slot = static_cast<std::uint8_t>(slot);
+	order.item = item;
+	return order;
+}
+
+// Stock's item box, its stack popup, its money box and its Ctrl-click, over the merc's pockets.
+void Pockets(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox)
+{
+	Restock();
+	Strip(ivan);
+	auto& pockets = ivan.inventory();
+	Give(pockets[SMALLPOCK1POS], SW38, {80});
+	Give(pockets[SMALLPOCK2POS], SILENCER, {70, 60});
+	Give(pockets[SMALLPOCK3POS], Knife, {80, 70, 60});
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	const Totals before = Count();
+
+	CHECK(one.takeOne(SMALLPOCK3POS, Knife, 3, false) != CoopBookOutcome::Applied && !Hand(), "there is no fourth of three knives");
+	CHECK(one.takeOne(SMALLPOCK3POS, Knife, 1, false) == CoopBookOutcome::Applied && Hand() && Hand()->usItem == Knife &&
+		(*const_cast<OBJECTTYPE*>(Hand()))[0]->data.objectStatus == 70 && pockets[SMALLPOCK3POS].ubNumberOfObjects == 2 && Count() == before,
+		"the one that was clicked comes off the stack");
+	CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK3POS, Knife, false, false) == CoopBookOutcome::Applied && !Hand() &&
+		pockets[SMALLPOCK3POS].ubNumberOfObjects == 3 && Count() == before, "and goes back on it");
+
+	// A silencer onto the gun, and off again.
+	ItemBoxOrder on = On(ItemBoxAct::Attach, SMALLPOCK1POS, SW38);
+	on.place = 0;
+	CHECK(one.change(on, true) != CoopBookOutcome::Applied, "nothing in hand is nothing to put on");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK2POS, SILENCER, false, false) == CoopBookOutcome::Applied && Hand(), "a silencer in hand");
+	on.item = Knife;
+	CHECK(one.change(on, true) == CoopBookOutcome::Stale && Hand(), "not onto something else than the player saw");
+	on.item = SW38;
+	CHECK(one.change(on, true) == CoopBookOutcome::Applied && !Hand() && !pockets[SMALLPOCK1POS][0]->attachments.empty() &&
+		pockets[SMALLPOCK1POS][0]->attachments.front().usItem == SILENCER && Count() == before, "goes onto the gun");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK3POS, Knife, false, false) == CoopBookOutcome::Applied, "a knife in hand");
+	CHECK(one.change(on, true) != CoopBookOutcome::Applied && Hand() && Hand()->usItem == Knife && Count() == before, "goes onto no gun and stays in hand");
+	ItemBoxOrder off = On(ItemBoxAct::Detach, SMALLPOCK1POS, SW38);
+	off.place = 0;
+	off.there = SILENCER;
+	CHECK(one.change(off, false) == CoopBookOutcome::Stale && Count() == before, "stock takes nothing off with a full hand");
+	CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK3POS, Knife, false, false) == CoopBookOutcome::Applied && !Hand(), "without it");
+	CHECK(one.change(off, false) == CoopBookOutcome::Applied && Hand() && Hand()->usItem == SILENCER && Hand()->ubNumberOfObjects == 1 &&
+		Count() == before, "it comes off, and into the hand");
+	CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK2POS, SILENCER, false, false) == CoopBookOutcome::Applied &&
+		pockets[SMALLPOCK2POS].ubNumberOfObjects == 2 && Count() == before, "to the other one");
+
+	// The magazine out of the gun.
+	pockets[SMALLPOCK1POS][0]->data.gun.ubGunShotsLeft = 5;
+	pockets[SMALLPOCK1POS][0]->data.gun.usGunAmmoItem = CLIP38_6;
+	ItemBoxOrder rounds = On(ItemBoxAct::Ammunition, SMALLPOCK1POS, SW38);
+	rounds.there = 5;
+	CHECK(one.change(rounds, false) == CoopBookOutcome::Applied && Hand() && Hand()->usItem == CLIP38_6 &&
+		(*const_cast<OBJECTTYPE*>(Hand()))[0]->data.ubShotsLeft == 5 && pockets[SMALLPOCK1POS][0]->data.gun.ubGunShotsLeft == 0,
+		"the rounds come into the hand");
+	CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK4POS, CLIP38_6, false, false) == CoopBookOutcome::Applied, "and into a pocket");
+	Give(pockets[SMALLPOCK5POS], CLIP38_6, {4, 3});
+	CHECK(one.pocket(&TidyAtDedicatedCoopShop, SMALLPOCK5POS, Knife, false, false) == CoopBookOutcome::Stale, "nothing is tidied that is not there");
+	CHECK(one.pocket(&TidyAtDedicatedCoopShop, SMALLPOCK5POS, CLIP38_6, false, false) == CoopBookOutcome::Applied, "a stack is tidied");
+	int full = 0, shots = 0;
+	for (StackedObjectData& clip : pockets[SMALLPOCK5POS].objectStack)
+	{
+		full += clip.data.ubShotsLeft == 6;
+		shots += clip.data.ubShotsLeft;
+	}
+	CHECK(full == 1 && shots == 7, "one magazine is full, and no round is lost");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK4POS, CLIP38_6, false, false) == CoopBookOutcome::Applied &&
+		one.pocket(&TidyAtDedicatedCoopShop, SMALLPOCK5POS, CLIP38_6, false, false) == CoopBookOutcome::Applied, "from what is in hand, too");
+	shots = 0;
+	for (StackedObjectData& clip : pockets[SMALLPOCK5POS].objectStack) shots += clip.data.ubShotsLeft;
+	if (Hand()) shots += (*const_cast<OBJECTTYPE*>(Hand()))[0]->data.ubShotsLeft;
+	CHECK(shots == 12, "again without a loss");
+	if (Hand())
+		CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK4POS, CLIP38_6, false, false) == CoopBookOutcome::Applied, "the rest goes back");
+
+	// A bomb is not set in a shop, and what lies on the table is in no box.
+	ItemBoxOrder arm = On(ItemBoxAct::Arm, SMALLPOCK1POS, SW38);
+	arm.choice = 1;
+	CHECK(one.change(arm, false) == CoopBookOutcome::Stale, "nothing is set to go off");
+	CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK2POS, SILENCER, true, true) == CoopBookOutcome::Applied &&
+		one.playersOffer().size() == 1, "the silencers are offered");
+	const Totals offered = Count();
+	CHECK(one.takeOne(SMALLPOCK2POS, SILENCER, 0, false) != CoopBookOutcome::Applied &&
+		one.pocket(&TidyAtDedicatedCoopShop, SMALLPOCK2POS, SILENCER, false, false) != CoopBookOutcome::Applied &&
+		Count() == offered, "and their pocket is hatched out");
+	EndDedicatedCoopShop("done");
+	CHECK(Count() == offered, "they stay where they are when the shop closes");
+
+	// Money out of a pocket and out of the account.
+	Strip(ivan);
+	CreateMoney(900, &pockets[SMALLPOCK3POS]);
+	Talk(one, ivan, FranzId);
+	Serve(one, two);
+	const Totals rich = Count();
+	const INT32 account = LaptopSaveInfo.iCurrentBalance;
+	const auto held = [] { return Hand() && Hand()->usItem == MONEY ? (*const_cast<OBJECTTYPE*>(Hand()))[0]->data.money.uiMoneyAmount : 0u; };
+	CHECK(one.money(SMALLPOCK3POS, 300) == CoopBookOutcome::Applied && held() == 300 && Count() == rich, "300 out of 900");
+	CHECK(one.money(SMALLPOCK3POS, 100) == CoopBookOutcome::Applied && held() == 400 && Count() == rich, "and 100 more");
+	CHECK(one.money(SMALLPOCK3POS, 600) != CoopBookOutcome::Applied && held() == 400 && Count() == rich, "never more than there is");
+	CHECK(one.money(CoopShopAccount, 500) == CoopBookOutcome::Applied && held() == 900 && LaptopSaveInfo.iCurrentBalance == account - 500 &&
+		Count() == rich, "the account gives, too");
+	CHECK(one.money(CoopShopAccount, static_cast<std::uint32_t>(account)) == CoopBookOutcome::Refused &&
+		one.money(CoopShopAccount, 30000) == CoopBookOutcome::Refused && held() == 900 && Count() == rich,
+		"but not what it has not, nor more than one can hold");
+	CHECK(two.money(CoopShopAccount, 5) == CoopBookOutcome::Stale && Count() == rich, "and to nobody but the customer");
+	CHECK(one.pocket(&PutFromDedicatedCoopShop, SMALLPOCK4POS, MONEY, false, false) == CoopBookOutcome::Applied && Count() == rich, "it goes into a pocket");
+
+	// Somebody the players only escort has no pockets to trade out of.
+	const auto flags = gMercProfiles[FoxId].ubMiscFlags;
+	gMercProfiles[FoxId].ubMiscFlags |= PROFILE_MISC_FLAG_EPCACTIVE;
+	CHECK(one.customer(fox) != CoopBookOutcome::Applied && one.state.customer == GetJa2TacticalEntityId(ivan), "an escorted person does not trade");
+	gMercProfiles[FoxId].ubMiscFlags = flags;
+
+	// The lamp, paid with more than it costs: a fitting dealer gives the rest back.
+	const auto goods = one.goods();
+	const CoopShopSlot* const lamp = Find(goods, Lamp);
+	CHECK(lamp && one.click(CoopShopPlace::Goods, lamp->place, Lamp) == CoopBookOutcome::Applied, "the lamp is chosen");
+	const std::uint32_t price = one.dealersOffer().empty() ? 0 : one.dealersOffer()[0].price;
+	CHECK(price > 0 && price < 900 && one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK4POS, MONEY, true, true) == CoopBookOutcome::Applied &&
+		one.playersOffer().size() == 1 && one.playersOffer()[0].price == 900, "900 for it");
+	CHECK(one.deal(one.state.table) == CoopBookOutcome::Applied && !one.state.question && Count() == rich, "nobody has to ask anything");
+	const auto got = one.playersOffer();
+	const CoopShopSlot* const change = Find(got, MONEY);
+	CHECK(got.size() == 2 && Find(got, Lamp) && change && change->price == 900 - price && one.state.dealersCash == Cash + price,
+		"the lamp and the change");
+	EndDedicatedCoopShop("done");
+	CHECK(Count() == rich, "both are the merc's");
+
+	// Money for nothing: this one keeps it, and the other sort gives it back.
+	const UINT32 kind = armsDealerInfo[FranzShop].uiFlags;
+	for (const bool takes : {true, false})
+	{
+		Strip(ivan);
+		CreateMoney(200, &pockets[SMALLPOCK3POS]);
+		armsDealerInfo[FranzShop].uiFlags = takes ? kind | ARMS_DEALER_ACCEPTS_GIFTS : kind & ~static_cast<UINT32>(ARMS_DEALER_ACCEPTS_GIFTS);
+		Talk(one, ivan, FranzId);
+		Serve(one, two);
+		const Totals bribe = Count();
+		const std::uint32_t cash = one.state.dealersCash;
+		CHECK(one.pocket(&TakeForDedicatedCoopShop, SMALLPOCK3POS, MONEY, true, true) == CoopBookOutcome::Applied, "200 on the table");
+		(void)one.deal(one.state.table);
+		CHECK(one.playersOffer().size() == (takes ? 0u : 1u) && one.state.dealersCash == cash + (takes ? 200u : 0u) && Count() == bribe,
+			takes ? "a bribe is kept" : "or refused");
+		EndDedicatedCoopShop("done");
+		CHECK(Count() == bribe, "and no coin is lost");
+	}
+	armsDealerInfo[FranzShop].uiFlags = kind;
+	Strip(ivan);
+	ClearGround();
+}
+
 void DropOut(Player& one, Player& two, TacticalActor& ivan)
 {
 	Restock();
@@ -587,6 +780,8 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 	Give(ivan.inventory()[SMALLPOCK2POS], Rag, {90, 100});
 	Give(fox.inventory()[SMALLPOCK1POS], Knife, {30});
 	CreateMoney(900, &fox.inventory()[SMALLPOCK3POS]);
+	Give(ivan.inventory()[SMALLPOCK3POS], SW38, {80});
+	Give(ivan.inventory()[SMALLPOCK4POS], SILENCER, {70, 60});
 	const Totals before = Count();
 	std::mt19937 dice(seed);
 	const auto roll = [&](unsigned below) { return static_cast<unsigned>(dice() % below); };
@@ -605,7 +800,7 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 			return one.click(place, slot, item, roll(4) == 0, roll(3) == 0);
 		};
 		TacticalActor& customer = one.state.customer == GetJa2TacticalEntityId(fox) ? fox : ivan;
-		switch (roll(12))
+		switch (roll(14))
 		{
 			case 0: case 1: outcome = any(CoopShopPlace::Goods, one.goods()); break;
 			case 2: outcome = any(CoopShopPlace::DealersOffer, one.dealersOffer()); break;
@@ -625,6 +820,22 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 				else outcome = one.plain(&DepositAtDedicatedCoopShop);
 				break;
 			case 10: outcome = one.customer(roll(2) ? ivan : fox); break;
+			case 11: outcome = one.money(roll(2) ? CoopShopAccount : SMALLPOCK1POS + static_cast<int>(roll(4)), 1 + roll(400)); break;
+			case 12:
+			{
+				const int place = SMALLPOCK1POS + static_cast<int>(roll(4));
+				const std::uint16_t item = customer.inventory()[place].exists() ? customer.inventory()[place].usItem : 0;
+				if (roll(3)) outcome = one.takeOne(place, item, static_cast<std::uint8_t>(roll(4)), roll(2) != 0);
+				else
+				{
+					ItemBoxOrder order = On(roll(2) ? ItemBoxAct::Attach : ItemBoxAct::Detach, place, item);
+					order.place = 0;
+					if (order.act == ItemBoxAct::Detach) order.there = SILENCER;
+					else if (roll(2) && item && customer.inventory()[place][0]->attachments.size()) order.there = customer.inventory()[place][0]->attachments.front().usItem;
+					outcome = one.change(order, order.act == ItemBoxAct::Attach);
+				}
+				break;
+			}
 			default:
 				if (!roll(6)) EndDedicatedCoopShop("the dice say so");
 				else outcome = one.plain(&QuietDedicatedCoopShop);
@@ -757,6 +968,8 @@ int main()
 
 	std::puts("buying and selling");
 	BuyAndSell(one, two, ivan, fox);
+	std::puts("the pockets");
+	Pockets(one, two, ivan, fox);
 	// The first deals changed the account; the later ones only compare.
 	std::puts("dropping out");
 	DropOut(one, two, ivan);

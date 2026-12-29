@@ -469,8 +469,10 @@ void BoxFrame(Shop& shop)
 	const auto x = static_cast<UINT16>(gusMouseXPos), y = static_cast<UINT16>(gusMouseYPos);
 	MouseSystemHook(MOUSE_POS, x, y, _LeftButtonDown, _RightButtonDown);
 	InputAtom event;
-	while (DequeueSpecificEvent(&event, LEFT_BUTTON_REPEAT | RIGHT_BUTTON_REPEAT | LEFT_BUTTON_DOWN | LEFT_BUTTON_UP |
-		RIGHT_BUTTON_DOWN | RIGHT_BUTTON_UP) == TRUE)
+	// Everything but the keys, which the box reads itself: whatever nobody takes, a turn of
+	// the wheel or the second half of a double-click, would keep all that comes after it.
+	constexpr UINT32 Keys = KEY_DOWN | KEY_UP | KEY_REPEAT;
+	while (DequeueSpecificEvent(&event, 0xffffu & ~Keys) == TRUE)
 		MouseSystemHook(event.usEvent, x, y, _LeftButtonDown, _RightButtonDown);
 	(void)MessageBoxScreenHandle();
 	if (!gfInMsgBox) BoxGone(shop);
@@ -586,13 +588,20 @@ void ChangeCustomer(const Shop& shop, TacticalEntityId merc)
 	Ask(CoopShopOrder::Customer, std::move(order));
 }
 
+// Whoever trades next has other things.
+void CloseItemBoxes()
+{
+	if (LooksAtGoods()) DeleteItemDescriptionBox();
+	else CloseCoopClientItemBox();
+}
+
 void Mouse(Shop& shop, const InputAtom& event)
 {
 	CoopClientPanelPress press;
 	const bool button = HandleCoopClientStockPanelsInput(event, press);
 	if (press.action == TacticalPanelAction::PreviousMerc || press.action == TacticalPanelAction::NextMerc)
 	{
-		if (LooksAtGoods()) DeleteItemDescriptionBox();
+		CloseItemBoxes();
 		ChangeCustomer(shop, press.target);
 	}
 	ServeItemBox(shop);
@@ -635,7 +644,7 @@ void Key(Shop& shop, const InputAtom& event)
 	{
 		case ESC: Pressed(ShopScreenPart::Leave, 0, FALSE); break;
 		case SPACE:
-			if (InItemDescriptionBox()) DeleteItemDescriptionBox();
+			CloseItemBoxes();
 			ChangeCustomer(shop, NextCustomer(shop));
 			gubSkiDirtyLevel = SKI_DIRTY_LEVEL2;
 			break;

@@ -190,6 +190,48 @@ void Orders()
 	CHECK(ReadCoopShopPocket(other.bytes(), taken) && taken.shop == 4 && taken.pocket == 12 && taken.all && taken.offer &&
 		taken.item == 301, "a pocket comes out as it went in");
 	CHECK(OnlyWhole(other.bytes(), pocket, ReadCoopShopPocket), "half a pocket is none");
+	CHECK(taken.object == AnyItemBoxObject, "and without a word about one of the stack");
+	pocket.object = 3;
+	CoopBookWriter one;
+	WriteCoopShopPocket(one, pocket);
+	CHECK(ReadCoopShopPocket(one.bytes(), taken) && taken.object == 3, "or with one");
+
+	// What is in a shop's hand lies in no slot of the merc, and an order may name none for it.
+	CoopShopThing thing;
+	thing.shop = 4;
+	thing.hand = true;
+	thing.order.act = ItemBoxAct::Attach;
+	thing.order.slot = 0;
+	thing.order.place = 2;
+	thing.order.item = 77;
+	thing.order.there = 78;
+	CoopBookWriter change;
+	WriteCoopShopThing(change, thing);
+	CoopShopThing changed;
+	CHECK(change.bytes().size() == 4 + ItemBoxOrderBytes && change.bytes()[4 + 5] == CoopShopHandSlot, "the order says that it is in the hand");
+	CHECK(ReadCoopShopThing(change.bytes(), changed) && changed.shop == 4 && changed.hand && changed.order.slot == 0 &&
+		changed.order.heldSlot < MaximumItemBoxSlots && changed.order.heldSlot != 0 && changed.order.place == 2 &&
+		changed.order.item == 77 && changed.order.there == 78, "and is a proper one when it is read");
+	CHECK(OnlyWhole(change.bytes(), thing, ReadCoopShopThing), "half a change is none");
+	thing.hand = false;
+	thing.order.act = ItemBoxAct::Detach;
+	CoopBookWriter off;
+	WriteCoopShopThing(off, thing);
+	CHECK(ReadCoopShopThing(off.bytes(), changed) && !changed.hand && changed.order == thing.order, "one without anything in hand, too");
+	thing.order.item = 0;
+	CoopBookWriter nothing;
+	WriteCoopShopThing(nothing, thing);
+	CHECK(!ReadCoopShopThing(nothing.bytes(), changed), "and one about nothing is none");
+
+	const CoopShopMoney money{4, 12, 350};
+	CoopBookWriter coins;
+	WriteCoopShopMoney(coins, money);
+	CoopShopMoney got;
+	CHECK(ReadCoopShopMoney(coins.bytes(), got) && got.shop == 4 && got.pocket == 12 && got.amount == 350, "money comes out as it went in");
+	CHECK(OnlyWhole(coins.bytes(), money, ReadCoopShopMoney), "half of it is none");
+	CoopBookWriter none;
+	WriteCoopShopMoney(none, {4, 12, 0});
+	CHECK(!ReadCoopShopMoney(none.bytes(), got), "nor is no money at all");
 	CHECK(CoopBookOrderChapter(CoopShopOrderKind(CoopShopOrder::Deposit)) == CoopBookChapter::Shop,
 		"every order is one of this chapter");
 }
