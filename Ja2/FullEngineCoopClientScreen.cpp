@@ -390,7 +390,9 @@ bool Submit(FullEngineCoopClientIntentRequest request,
 		(void)SayWhyNoOrder(view);
 		return false;
 	}
+	// Whoever drives has their feet on the pedals: an open pack holds only people on foot.
 	if (std::holds_alternative<CoopSession::MoveTacticalIntent>(request.payload) && view.snapshot != nullptr &&
+		CoopClientRideOf(request.actor) == CoopClientRide::OnFoot &&
 		CoopClientPackHoldsTheMerc(*view.snapshot, request.actor)) return false;
 	// Any command sent ends stock's turn-based confirm mode (11.20).
 	Controller.disarmMove();
