@@ -14406,8 +14406,8 @@ with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc
 shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
 all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
 soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
-campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
-the next battle on the screen takes the same pages in again and lays the panels out anew.
+campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens,
+the item box and its copies too, and the next battle on the screen takes the same pages in again and lays the panels out anew.
 
 **The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
 frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
@@ -15317,6 +15317,13 @@ its cursor goes to a free pocket or hand, from where the client shows it held; w
 What a click could still cost by surprise is asked first, in stock's words: an attachment that never comes off, a merge, a
 whole stack to change, the timer or frequency of a bomb. New receipt reasons: `ItemDoesNotFit` (70), `ItemNotInBattle` (71).
 
+**What does not go together.** Client and server ask the same function, `ItemBoxPlaceTakes`, which is stock's own check for
+that place of that thing. On the client it speaks: "already got one of those attached", "cannot use your ... and your ... at
+the same time" and "cannot attach ... to this slot" are stock's lines, and no order goes out. A click on a thing in the
+panel fits something onto it only where stock lets the held thing be put down at all, so plates go into a worn vest through
+its box. The ammunition button takes the rounds out also when something else than ammunition of that gun is on the cursor,
+which stays there; only a box or crate of rounds is refused. Of a held stack one goes on, and the rest stays held.
+
 **For other screens.** The map's inventory and the shop open the same box: they give the item's record or a way to find it,
 the place on the screen, and whether anything may be changed; the header lists what to call in a frame.
 
@@ -15325,11 +15332,17 @@ the battle's panel is gone, the box puts its merc back into the list stock finds
 `DoItemBoxOrderOnMap` does the same orders for a merc who is on no battle map; there a bomb that goes off hurts the merc and
 their things, as in stock.
 
+**Beside the client's other boxes.** A question of the item box holds back what every box over the battle holds back: the
+menus of a held button, the scrolling at the edge, the group's keys, and a walk to a mine or an exit that would ask next.
+Another question that comes while it stands, such as a booby trap or a refusal, lies over it and is answered first. When a
+talk begins the box and its question go.
+
 **Different from single player.** An item that hangs on the cursor is still in its pocket until the server says otherwise.
 Stock tells once in a campaign how attaching works; the client does not. A gun fitted onto another gun cannot be changed
 from its own box: stock loses what is in it. Stock's own faults found on the way are fixed for single player as well: a box
-that closed itself was asked for its merc once more (a crash), and a merge of two equal magazines or money took a random
-number of points.
+that closed itself was asked for its merc once more (a crash), a merge of two equal magazines or money took a random
+number of points, and what was fitted in the new attachment system to a thing of a stack other than its first was gone,
+because only the first had places.
 
 **In hand.** Shift with O, P, L, Y and T changes the scope, the stock, the light, the laser and the thing itself, for what the
 merc has in hand, as in stock.

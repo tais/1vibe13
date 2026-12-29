@@ -7706,11 +7706,13 @@ endforeach()
 
 # 11.13: stock's item cursor fits a held item onto the item it is placed on
 # (an attachment onto a gun, a grenade into a launcher), checked against the
-# native attachment and launcher tables; the client's A key is gone.
+# native attachment and launcher tables; the client's A key is gone. Only where stock
+# lets the held item be put down: plates go into a worn vest through its own box.
 require_ordered_fragments(coop_stock_talk_screen_source
   "The co-op inventory must fit a held item by a click on the item it fits onto"
   "FullEngineCoopClientIntentRequest InventorySlotClick(FullEngineCoopClientControllerView& view, std::uint16_t slot,"
-  "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem))"
+  "if (FullEngineCoopClientItemFitsOnto(heldItem, targetItem) && slot < NoItemBoxSlot &&"
+  "CoopClientHeldItemMayLieIn(Controller.selectedActor(), static_cast<std::uint8_t>(slot)))"
   "return Controller.attachInventoryItem(view, held, slot);"
   "return Controller.clickInventorySlot(view, slot, wholeStack);"
   "(void)Submit(InventorySlotClick(view, inventoryClick.slot, (event.usKeyState & SHIFT_DOWN) != 0), view);")
@@ -7821,7 +7823,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
 # Stock's own item box, stack popup, money box and key ring stand over the merc's panel. What
 # they ask for comes to the Screen as wishes, and every order goes through the controller.
 require_ordered_fragments(coop_stock_talk_screen_source
-  "Stock's item box must give its orders through the controller, with the held item it saw"
+  "Stock's item box must give its orders through the controller, with the held item it saw, and its questions hold back what every box holds back"
+  "return CurrentTacticalBox() != TacticalBox::None || CoopClientItemBoxAsks();"
   "void ServeItemBox(FullEngineCoopClientControllerView& view) noexcept"
   "if (wish.merc != Controller.selectedActor()) continue;"
   "if (Submit(Controller.itemBoxOrder(view, wish.order, wish.arrives, wish.arriving), view) && !wish.words.empty())"
@@ -7830,7 +7833,8 @@ require_ordered_fragments(coop_stock_talk_screen_source
   "OpenCoopClientItemPocket(Controller.selectedActor(), static_cast<std::uint8_t>(pocket.slot),"
   "OfferCoopClientItemBox(Controller.selectedActor(), static_cast<std::uint8_t>(inventoryClick.slot)))"
   "else if (Controller.moneyBoxAllowed(view)) (void)OpenCoopClientMoneyBox(Controller.selectedActor(), AccountMoney);"
-  "RenderCoopClientItemBoxQuestion(true);")
+  "RenderCoopClientItemBoxQuestion(true);"
+  "RenderTacticalBox();")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientItemBox.cpp" coop_item_box_raw)
 strip_cxx_comments(coop_item_box_raw coop_item_box_source)
 require_ordered_fragments(coop_item_box_source
@@ -7849,7 +7853,7 @@ foreach(coop_item_box_required "InternalInitItemDescriptionBox(" "InitItemStackP
   endif()
 endforeach()
 foreach(coop_item_box_forbidden "Text.h" "sendIntent" "LaptopSaveInfo" "AttachObject(" "RemoveAttachment(" "AutoPlaceObject("
-    "PlaceObject(" "DeductPoints(")
+    "PlaceObject(" "DeductPoints(" "SetFactTrue(")
   string(FIND "${coop_item_box_source}" "${coop_item_box_forbidden}" coop_item_box_position)
   if(NOT coop_item_box_position EQUAL -1)
     message(FATAL_ERROR "The co-op item box only shows and asks; it must not use '${coop_item_box_forbidden}'")

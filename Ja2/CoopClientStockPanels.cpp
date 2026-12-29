@@ -1014,6 +1014,8 @@ void CloseCoopClientStockPanels() noexcept
 
 void ReleaseCoopClientStockPanels() noexcept
 {
+	// On the map it stands without a panel, and its copies have packs of their own.
+	CloseCoopClientItemBox();
 	CloseCoopClientStockPanels();
 	ForgetCoopClientMercRecords();
 	Panels().rules = 0;

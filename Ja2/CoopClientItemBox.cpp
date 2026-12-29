@@ -17,17 +17,21 @@
 // It needs the types of Interface Items.h.
 #include "Interface Enhanced.h"
 #include "Item Types.h"
+#include "ItemBoxActions.h"
 #include "ItemBoxHost.h"
 #include "Items.h"
 #include "Keys.h"
 #include "Map Screen Interface.h"
+#include "message.h"
 #include "mousesystem.h"
 #include "Overhead.h"
+#include "Points.h"
 #include "PopUpBox.h"
 #include "popup_class.h"
 #include "Quests.h"
 #include "renderworld.h"
 #include "screenids.h"
+#include "ScreenMessageObserver.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
@@ -39,6 +43,7 @@
 #include <cstdio>
 #include <deque>
 #include <iterator>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -320,8 +325,9 @@ bool ShowBox(State& state, int inside = -1)
 	if (!soldier || !state.copy.exists() || !PicturesExist(state.thing.screen)) return false;
 	state.shows = Shows::Box;
 	const CoopClientItemBoxHands hands;
-	// Stock's first words about attachments stop the game's clock, which is not ours.
-	if (gpItemPointer) SetFactTrue(FACT_ATTACHED_ITEM_BEFORE);
+	// Stock's first words about attachments stop the game's clock, which is not ours. After a
+	// visit to the laptop SetFactTrue leaves the client's copy of the facts alone.
+	if (gpItemPointer) gubFact[FACT_ATTACHED_ITEM_BEFORE] = TRUE;
 	OBJECTTYPE* const attachment = AttachmentAt(state.copy, state.thing.object, inside);
 	if (attachment)
 	{
@@ -474,6 +480,52 @@ bool OutOfTheBox(const State& state) noexcept
 	return state.held.slot != NoItemBoxSlot && state.held.slot == state.thing.slot;
 }
 
+// What stock says while this lives comes to the box, which has it told where the client
+// tells everything; stock's own lines would show it a second time.
+class StockSays
+{
+public:
+	StockSays()
+	{
+		Words().clear();
+		// None of its answers to a click has this mark.
+		SetTacticalMessageFilter(MSG_DIALOG);
+		SetScreenFeedbackObserver(&Take);
+	}
+	~StockSays()
+	{
+		SetScreenFeedbackObserver(nullptr);
+		RemoveTacticalMessageFilter();
+	}
+	StockSays(const StockSays&) = delete;
+	StockSays& operator=(const StockSays&) = delete;
+	static const std::wstring& words() { return Words(); }
+
+private:
+	static std::wstring& Words()
+	{
+		static std::wstring* const words = new std::wstring;
+		return *words;
+	}
+	static void Take(const CHAR16* text) { if (text && Words().empty()) Words() = text; }
+};
+
+// Stock's own answer whether the held thing goes there, and the two may still become one.
+// Where it does not stock says why, and there is nothing to order.
+bool GoesThere(State& state, std::uint8_t place)
+{
+	const UINT16 held = state.heldCopy.usItem;
+	std::wstring why;
+	bool fits;
+	{
+		const StockSays stock;
+		fits = ItemBoxPlaceTakes(state.copy, state.thing.object, held, place, TRUE) != FALSE;
+		why = stock.words();
+	}
+	if (!why.empty()) Tell(state, why.c_str());
+	return fits || why.empty() || ValidMerge(held, state.copy.usItem);
+}
+
 void PressAttachment(State& state, UINT32 place)
 {
 	// Stock takes no click on the places of an attachment's own box.
@@ -488,7 +540,9 @@ void PressAttachment(State& state, UINT32 place)
 		order.there = was;
 		return Send(state, OrderFor(order, was, 1));
 	}
-	if (OutOfTheBox(state)) return;
+	if (!GoesThere(state, static_cast<std::uint8_t>(place)) || OutOfTheBox(state)) return;
+	// The rest of a held stack stays on the cursor, and what was there goes to a pocket.
+	const std::uint16_t arrives = state.heldCopy.ubNumberOfObjects > 1 ? std::uint16_t{0} : was;
 	ItemBoxOrder order = Order(state, Act::Attach);
 	order.place = static_cast<std::uint8_t>(place);
 	order.there = was;
@@ -497,9 +551,9 @@ void PressAttachment(State& state, UINT32 place)
 	if (Item[state.heldCopy.usItem].inseparable == 1 && ValidAttachment(state.heldCopy.usItem, &state.copy))
 	{
 		order.choice = 1;
-		return Ask(state, Asks::Permanent, OrderFor(order, was, 1));
+		return Ask(state, Asks::Permanent, OrderFor(order, arrives, 1));
 	}
-	Send(state, OrderFor(order, was, 1));
+	Send(state, OrderFor(order, arrives, 1));
 }
 
 void PressAmmunition(State& state, OBJECTTYPE& gun, UINT8 unit)
@@ -508,20 +562,24 @@ void PressAmmunition(State& state, OBJECTTYPE& gun, UINT8 unit)
 	const auto& loaded = gun[unit]->data.gun;
 	ItemBoxOrder order = Order(state, Act::Ammunition);
 	order.there = loaded.ubGunShotsLeft;
-	const bool holds = state.heldCopy.exists();
-	if (holds)
+	const UINT16 held = state.heldCopy.exists() ? state.heldCopy.usItem : UINT16{0};
+	const MAGTYPE* const magazine = (Item[held].usItemClass & IC_AMMO) != 0 ? &Magazine[Item[held].ubClassIndex] : nullptr;
+	// Stock loads no gun out of a crate and leaves its box open; the server says so.
+	const bool crate = magazine && magazine->ubMagType >= AMMO_BOX;
+	// Whatever else hangs on the cursor stays there, and the rounds come out all the same.
+	const bool loads = crate || (magazine && magazine->ubCalibre == Weapon[Item[gun.usItem].ubClassIndex].ubCalibre);
+	if (loads)
 	{
-		// Stock loads no gun out of a crate, and only ammunition goes in here.
-		if (OutOfTheBox(state) ||
-			(Item[state.heldCopy.usItem].usItemClass & IC_AMMO) == 0 ||
-			Magazine[Item[state.heldCopy.usItem].ubClassIndex].ubMagType >= AMMO_BOX) return;
 		order.heldSlot = state.held.slot;
 		order.heldObject = state.held.object;
 	}
-	else if (loaded.ubGunShotsLeft == 0) return;
-	Send(state, OrderFor(order, loaded.ubGunShotsLeft ? loaded.usGunAmmoItem : UINT16{0}, 1));
+	// With more magazines on the cursor the old one goes to a pocket.
+	const bool arrives = loaded.ubGunShotsLeft != 0 && !crate && !(loads && state.heldCopy.ubNumberOfObjects > 1);
+	if (loads || loaded.ubGunShotsLeft != 0) Send(state, OrderFor(order, arrives ? loaded.usGunAmmoItem : UINT16{0}, 1));
+	TacticalActor* const soldier = ResolveJa2TacticalEntity(state.thing.merc);
 	// In a battle the box goes with it, on the map it stays.
-	if (state.shows == Shows::Box && state.thing.screen == Place::Battle) state.later = Later::Close;
+	if (state.shows == Shows::Box && state.thing.screen == Place::Battle && !crate && soldier &&
+		EnoughPoints(soldier, APBPConstants[AP_RELOAD_GUN], 0, FALSE)) state.later = Later::Close;
 }
 
 void PressTransform(State& state, UINT32 which)
@@ -1080,6 +1138,16 @@ bool Offer(State& state, TacticalEntityId merc, std::uint8_t slot)
 	return state.asks == Asks::Merge;
 }
 
+// Whether stock lets the held thing be put down in that slot at all, with whatever lies in
+// it: no plates into a worn vest, which has to be opened first.
+bool MayLieIn(const State& state, TacticalEntityId merc, std::uint8_t slot)
+{
+	TacticalActor* const soldier = ResolveJa2TacticalEntity(merc);
+	if (!soldier || merc != state.panel || !state.heldCopy.exists() || slot >= NUM_INV_SLOTS) return true;
+	OBJECTTYPE held(state.heldCopy);
+	return CanItemFitInPosition(soldier, &held, static_cast<INT8>(slot), FALSE) != FALSE;
+}
+
 bool OpenPocket(State& state, TacticalEntityId merc, std::uint8_t slot, bool box)
 {
 	TacticalActor* const soldier = ResolveJa2TacticalEntity(merc);
@@ -1153,6 +1221,12 @@ bool OfferCoopClientItemBox(TacticalEntityId merc, std::uint8_t slot) noexcept
 {
 	try { return Offer(Box(), merc, slot); }
 	catch (...) { CloseCoopClientItemBox(); return false; }
+}
+
+bool CoopClientHeldItemMayLieIn(TacticalEntityId merc, std::uint8_t slot) noexcept
+{
+	try { return MayLieIn(Box(), merc, slot); }
+	catch (...) { return true; }
 }
 
 bool OpenCoopClientKeyRing(TacticalEntityId merc, CoopClientItemBoxScreen screen) noexcept
