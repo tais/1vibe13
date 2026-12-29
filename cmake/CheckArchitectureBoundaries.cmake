@@ -13054,9 +13054,15 @@ require_ordered_fragments(coop_stock_panels_source
   "RenderSMPanel(&fInterfacePanelDirty);"
   "gfPauseDueToPlayerGamePause = pause_;"
   "fRenderRadarScreen = radar_;"
+  "one.soldier->status().flags() = one.status;"
+  "one.soldier->deployment().vehicleId() = one.rides;"
+  "one.soldier->vehicleState().tacticalVehicleId() = one.own;"
+  "HandleAutoFaces();"
+  "gsSelectedGuy = guy;"
+  "const SeatedRiders riders(host);"
   "const StockSwitches switches(host);"
   "else RenderTEAMPanel(fInterfacePanelDirty);"
-  "HandleAutoFaces();"
+  "DrawFaces(host);"
   "SaveBackgroundRects();"
   "try { RenderButtonsFastHelp(); }")
 foreach(coop_stock_panels_forbidden IN ITEMS
@@ -13113,8 +13119,13 @@ require_ordered_fragments(coop_stock_panels_screen
   "if (HandleTacticalBoxInput(event, presentation, view))"
   "if (HandleTalkPanelInput(event, view))"
   "HandleCoopClientStockPanelsInput(event, press);"
-  "HandleStockPanelPress(presentation, view, press, (event.usKeyState & SHIFT_DOWN) != 0);"
+  "if (HandleStockPanelPress(presentation, view, press, (event.usKeyState & SHIFT_DOWN) != 0)) return;"
   "const auto medical = RouteFullEngineCoopClientMedicalInput(")
+require_ordered_fragments(coop_stock_panels_screen
+  "Stock's Map button and its m both open the map, in and out of battle"
+  "bool OpenMapView() noexcept"
+  "bool HandleStockPanelPress("
+  "case Order::Map: return OpenMapView();")
 extract_bounded_slice(coop_stock_panels_screen
   "void RenderFullEngineCoopClientCampaignStatus() noexcept"
   "void RenderFullEngineCoopClientBoxes() noexcept"

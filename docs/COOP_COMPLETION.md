@@ -14341,6 +14341,16 @@ with the keys.
 While the others have the turn, the bar at the top says how far they are, as in single player: the server tells how many
 of them are on its list and how many have begun (`CoopTurnProgress.h`), and stock lets its bar creep there.
 
+**Who rides.** A merc in a vehicle stands in the vehicle's squad, right after it and by the seats, as stock's
+`AddPassangersToTeamPanel` puts them. The driver has stock's wheel instead of the first hand, with the bars, the points and
+the tooltip of the vehicle; both have the way out in the place of the second hand, and the name of the seat in the tooltip
+of the face. For that the sheet says which vehicle, which seat and what kind of vehicle; the list of the vehicles itself
+stays with the server. `SeatedRiders` puts stock's marks on the soldiers only while stock draws.
+
+**What is new glows.** An item the merc did not have a moment ago glows in its pocket (stock's `SetNewItem`). What only went
+to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
+world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
+
 Not there: the key ring, the item box and the stack box from the merc panel (their own slices), and the stealing the hand
 cursor does in single player.
 

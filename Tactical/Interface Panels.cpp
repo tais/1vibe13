@@ -5814,6 +5814,11 @@ void RenderTEAMPanel( BOOLEAN fDirty )
 							// clear pStr value
 							swprintf( pStr, L"");
 			
+							if( const CHAR16* pSeatName = TacticalPanelHostSeat( *pSoldier ) )
+							{
+								swprintf( pStr, L"%s\n", pSeatName );
+							}
+
 							INT8 bSeatIndex = GetSeatIndexFromSoldier( pSoldier );
 							if( bSeatIndex != (-1) )
 							{					
