@@ -7,6 +7,7 @@
 #include "files.h"
 #include "CampaignClockAdapter.h"
 #include "CoopClientLaptopOrders.h"
+#include "CoopClientMapPeople.h"
 #include "CoopClientMirror.h"
 #include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -173,6 +174,8 @@ void Enter(StockScreens& screens)
 	screens.entered = true;
 	screens.screen = LAPTOP_SCREEN;
 	screens.pending = NO_PENDING_SCREEN;
+	// The map's people give back the clock they found, before the laptop keeps it for the end.
+	CloseCoopClientMapPeople();
 	screens.paused = gfGamePaused;
 	screens.interfaceFlags = guiTacticalInterfaceFlags;
 	screens.radar = (gRadarRegion.uiFlags & MSYS_REGION_ENABLED) ? TRUE : FALSE;

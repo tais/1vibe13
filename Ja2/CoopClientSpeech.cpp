@@ -166,7 +166,7 @@ struct Speech
 	// The box over somebody.
 	std::uint32_t boxNumber = 0;
 	std::uint64_t boxBegan = 0;
-	bool boxPlaced = false;
+	bool boxPlaced = false, boxOutOfView = false;
 	std::int32_t boxX = 0, boxY = 0;
 
 	// What the server still has to be told.
@@ -449,6 +449,10 @@ void PlaceBox(const CoopSpokenLine& box)
 		x = tile.x;
 		y = tile.y - 60 - (box.level > 0 ? 50 : 0);
 	}
+	// Excerpts of a talk that distracts somebody (CheckChatPartners) show only over
+	// people in the view; every other box is moved to its edge.
+	speech.boxOutOfView = box.raise == CoopSession::CoopChatBoxRaise &&
+		(x < gsVIEWPORT_START_X || x > gsVIEWPORT_END_X || y < gsVIEWPORT_WINDOW_START_Y || y > gsVIEWPORT_WINDOW_END_Y);
 	x -= speech.boxWords.width / 2;
 	y -= box.raise + speech.boxWords.height / 2;
 	x = (std::max)(0, (std::min)(x, static_cast<std::int32_t>(SCREEN_WIDTH) - speech.boxWords.width));
@@ -484,10 +488,10 @@ void Render(bool map, TacticalEntityId acting)
 	}
 	if (!speech.wordsAt.width) speech.words.release();
 	const CoopSpokenLine& box = speech.ear.box();
-	if (box.number && !map && speech.boxWords.prepare(box.text))
+	if (box.number && !map && !(speech.boxPlaced && speech.boxOutOfView) && speech.boxWords.prepare(box.text))
 	{
 		if (!speech.boxPlaced) PlaceBox(box);
-		speech.boxAt = speech.boxWords.draw(speech.boxX, speech.boxY);
+		if (!speech.boxOutOfView) speech.boxAt = speech.boxWords.draw(speech.boxX, speech.boxY);
 	}
 	if (!speech.boxAt.width) speech.boxWords.release();
 	// What a box that went away or changed leaves behind goes with the next whole picture.

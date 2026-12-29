@@ -4,7 +4,9 @@
 #include "CoopClientBattleEvents.h"
 #include "CoopClientSquadOrders.h"
 #include "CoopClientSkills.h"
+#include "CoopClientWorldUse.h"
 #include "CoopClientMapBoxes.h"
+#include "CoopClientMapGroup.h"
 
 #include "CoopClientAutoResolve.h"
 #include "CoopClientPlacement.h"
@@ -40,11 +42,13 @@ const std::vector<CoopClientBookAnswerRow>& CoopClientBookAnswers()
 		{CoopSession::CoopBookChapter::CampaignStart, TakeCoopClientCampaignStartAnswer},
 		{CoopSession::CoopBookChapter::Assignments, TakeCoopClientAssignmentAnswer},
 		{CoopSession::CoopBookChapter::Skills, &TakeCoopClientSkillAnswer},
+		{CoopSession::CoopBookChapter::WorldUse, &TakeCoopClientWorldUseAnswer},
 		{CoopSession::CoopBookChapter::Routes, TakeFullEngineCoopClientMapRoutesAnswer},
 		{CoopSession::CoopBookChapter::Speech, &TakeCoopClientSpeechAnswer},
 		{CoopSession::CoopBookChapter::Shop, &TakeCoopClientShopAnswer},
 		{CoopSession::CoopBookChapter::BattleMenus, TakeCoopClientBattleMenusAnswer},
 		{CoopSession::CoopBookChapter::MapBoxes, &TakeCoopClientMapBoxAnswer},
+		{CoopSession::CoopBookChapter::MapCharacter, &TakeCoopClientMapGroupAnswer},
 	};
 	return rows;
 }

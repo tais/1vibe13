@@ -31,6 +31,14 @@ inline bool CoopClientSaysALine(const TacticalActorSnapshot& actor) noexcept
 	}
 }
 
+// Whoever can be captured talks about giving up (TacticalActorConditions::canBeCaptured);
+// the server knows the rest of that rule.
+inline bool CoopClientMayGiveUp(const TacticalActorSnapshot& actor) noexcept
+{
+	return (actor.team == ENEMY_TEAM || actor.team == CREATURE_TEAM) && !CoopClientHasName(actor) &&
+		actor.presentation.bodyType <= REGFEMALE;
+}
+
 // Nobody is stopped on their way for a talk, except in a battle.
 inline bool CoopClientWalksBy(const TacticalActorSnapshot& actor, bool inCombat) noexcept
 {

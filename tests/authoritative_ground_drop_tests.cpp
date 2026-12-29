@@ -23,6 +23,7 @@
 #include "Squads.h"
 #include "TacticalActor.h"
 #include "TacticalActorPendingActionTypes.h"
+#include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
@@ -639,6 +640,29 @@ int main(int argc, char** argv)
 		CHECK(wireOf(1, TRIPWIRE_NETWORK_NET_1 | TRIPWIRE_NETWORK_LVL_1), "as a wire of its own network");
 		UINT8 left = 0;
 		CHECK(!TakeHandItemAnswer(actor, HandItemQuestion::TripwireNetwork, left), "and no answer stays behind");
+
+		// Cutters at a wire of ours: stock's yes takes it up, without a box. A merc
+		// this skilled cannot fail.
+		constexpr UINT16 Cutters = 4;
+		Item[Cutters] = INVTYPE{};
+		Item[Cutters].usItemClass = IC_MISC; Item[Cutters].ubCursor = WIRECUTCURS; Item[Cutters].usItemFlag2 = ITEM_wirecutters;
+		actor.identity().profile() = NO_PROFILE; actor.status().flags() |= SOLDIER_MUTE; actor.renderBindings().faceIndex() = -1;
+		actor.statistics().mechanical() = actor.statistics().dexterity() = 100;
+		MakeObject(hand, Cutters, 1, 100);
+		plan = {};
+		plan.kind = HandItemUseKind::DisarmWire; plan.result = HandItemUseResult::Ready;
+		plan.question = HandItemQuestion::DisarmTripwire;
+		plan.actionGrid = plan.usedGrid = origin;
+		const auto carriesWire = [&] {
+			for (INT32 slot = 0; slot < static_cast<INT32>(actor.inventory().size()); ++slot)
+				if (actor.inventory()[slot].exists() && actor.inventory()[slot].usItem == Wire)
+					return (actor.inventory()[slot].fFlags & OBJECT_ARMED_BOMB) == 0;
+			return false;
+		};
+		CHECK(!BeginHandItemUse(actor, plan, 0) && !BeginHandItemUse(actor, plan, 2) && !carriesWire() &&
+			GetJa2TacticalWorldItemDirectory().activeCount() == 2, "nobody touches the wire without the yes");
+		CHECK(BeginHandItemUse(actor, plan, 1) && GetJa2TacticalWorldItemDirectory().activeCount() == 1 &&
+			carriesWire() && hand.usItem == Cutters && gpItemPointer == nullptr, "the wire goes to the merc, and it is off");
 		InstallDedicatedServerOptions(DedicatedServerOptions{});
 	}
 	cleanup();

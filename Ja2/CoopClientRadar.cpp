@@ -3,6 +3,7 @@
 #include "CoopClientMessages.h"
 #include "CoopClientOverheadMap.h"
 #include "CoopClientRadarPolicy.h"
+#include "CoopClientWorldUse.h"
 #include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientPresentationInventory.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
@@ -96,6 +97,9 @@ void RenderCoopClientRadar(const TacticalWorldSnapshot& snapshot) noexcept
 		(void)RenderRadarScreenForStaticPresentation(static_cast<INT16>(Left()), static_cast<INT16>(Top()),
 			CoopClientRadarNight(CoopClientNight(), snapshot.sector().z) ? TRUE : FALSE,
 			CoopClientRadarFlash(FullEngineCoopClientMessageClock()) ? TRUE : FALSE);
+		// Whom the X-ray device shows, and nobody sees.
+		for (const CoopSession::CoopXRayPerson& person : CoopClientXRay())
+			DrawRadarPersonForStaticPresentation(person.tile, person.team, person.hostile ? TRUE : FALSE, person.helpless ? TRUE : FALSE);
 	}
 	catch (...) {}
 }

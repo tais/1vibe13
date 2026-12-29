@@ -2,6 +2,7 @@
 #include "DedicatedCoopRuntime.h"
 #include "TacticalActor.h"
 #include "TacticalActorAnimationState.h"
+#include "TacticalActorEquipment.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Items.h"
@@ -18,8 +19,9 @@ TacticalEntityId chainStarter;
 // minutes at the default 60 frames a second) has stalled.
 // Below the 3600 boundaries after which an unanswered order ends the session.
 constexpr std::uint32_t ApproachFrameLimit = 3000;
-// A gun (with its rounds), a melee weapon: a blade, a punching item or an empty
-// hand, which punches (item NOTHING is of the punch class); or throwing knives
+// A gun (with its rounds), a melee weapon: a blade, a punching item, an empty
+// hand, which punches (item NOTHING is of the punch class), or a gun set to the
+// bayonet under it, whose rounds have no part in it; or throwing knives
 // (with how many) or a rocket launcher.
 bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
 	std::uint16_t& ammunition, bool& melee) noexcept
@@ -44,6 +46,8 @@ bool NativeWeapon(const TacticalActor& actor, std::uint16_t& item,
 	if (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH)
 		return melee = true;
 	if (Item[item].usItemClass != IC_GUN) return false;
+	if (actor.attackSelection().weaponMode() == WM_ATTACHED_BAYONET)
+		return melee = DedicatedCoopMeleeWeapon(actor) < MAXITEMS;
 	ammunition = hand[0]->data.gun.ubGunShotsLeft;
 	return true;
 }
@@ -94,12 +98,24 @@ bool IsDedicatedCoopAimedWeapon(std::uint16_t item) noexcept
 		(itemClass == IC_LAUNCHER && ItemIsRocketLauncher(item));
 }
 
+std::uint16_t DedicatedCoopMeleeWeapon(const TacticalActor& actor) noexcept
+{
+	const OBJECTTYPE& hand = actor.inventory()[HANDPOS];
+	std::uint16_t item = hand.exists() ? hand.usItem : NOTHING;
+	if (item >= MAXITEMS) return MAXITEMS;
+	// The stock helper takes a plain pointer and only reads. Without a bayonet it
+	// names the gun.
+	if (Item[item].usItemClass == IC_GUN && actor.attackSelection().weaponMode() == WM_ATTACHED_BAYONET)
+		item = TacticalActorEquipment::usedWeaponNumber(actor, const_cast<OBJECTTYPE*>(&hand));
+	return item < MAXITEMS && (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH) ? item : MAXITEMS;
+}
+
 DedicatedCoopAttackState::~DedicatedCoopAttackState()
 { UnbindDedicatedCoopAttackState(*this); }
 void DedicatedCoopAttackState::reset() noexcept
 {
 	occupied_ = false; sequence_ = world_ = 0; actor_ = {};
-	handItem_ = ammunition_ = 0; roundCommitted_ = false; melee_ = launch_ = false;
+	handItem_ = strikeItem_ = ammunition_ = 0; roundCommitted_ = false; melee_ = launch_ = false;
 	approaching_ = false; approachAction_ = approachDirection_ = 0;
 	approachStrikeGrid_ = 0; approachFrames_ = 0;
 	observedX_ = observedY_ = 0; observedAnimation_ = 0; observedDirection_ = 0;
@@ -136,6 +152,7 @@ bool BeginDedicatedCoopAttack(std::uint64_t sequence, TacticalActor& actor) noex
 	bound->occupied_ = true; bound->sequence_ = sequence;
 	bound->world_ = world.worldGeneration; bound->actor_ = id;
 	bound->handItem_ = item; bound->ammunition_ = ammunition; bound->melee_ = melee;
+	bound->strikeItem_ = melee ? DedicatedCoopMeleeWeapon(actor) : item;
 	bound->launch_ = !melee && Item[item].usItemClass != IC_GUN;
 	bound->outcome_ = DedicatedCoopAttackOutcome::Pending;
 	return true;
@@ -148,7 +165,7 @@ bool BeginDedicatedCoopMeleeApproach(std::uint64_t sequence, TacticalActor& acto
 	if (!BeginDedicatedCoopAttack(sequence, actor)) return false;
 	if (!bound->melee_) { bound->reset(); return false; }
 	bound->approaching_ = true;
-	bound->approachAction_ = Item[bound->handItem_].usItemClass == IC_BLADE
+	bound->approachAction_ = Item[bound->strikeItem_].usItemClass == IC_BLADE
 		? static_cast<std::uint8_t>(MERC_KNIFEATTACK) : static_cast<std::uint8_t>(MERC_PUNCH);
 	bound->approachStrikeGrid_ = strikeGrid;
 	bound->approachDirection_ = direction;
@@ -383,7 +400,7 @@ void RecordDedicatedCoopAttackStrike(TacticalActor& actor, std::uint16_t item) n
 	if (bound->approaching_)
 	{ bound->failure_ = "native attack struck before its walk-up arrived"; return; }
 	TacticalActor* exact = nullptr;
-	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || !bound->melee_ || item != bound->handItem_)
+	if (!ResolveDedicatedCoopAttackOwner(exact) || exact != &actor || !bound->melee_ || item != bound->strikeItem_)
 	{ bound->failure_ = "native attack struck with a different weapon or actor"; return; }
 	bound->roundCommitted_ = true;
 }

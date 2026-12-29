@@ -1023,6 +1023,7 @@ void ReleaseCoopClientStockPanels() noexcept
 }
 
 void CoopClientStockPanelsDirty() noexcept { Panels().dirty = true; }
+void CoopClientStockPanelsLayOutAgain() noexcept { Panels().laidOut = false; }
 
 bool HandleCoopClientStockPanelsInput(const InputAtom& event, CoopClientPanelPress& press) noexcept
 {

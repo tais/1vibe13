@@ -34,6 +34,8 @@ inline constexpr std::size_t MaximumCoopSpokenName = 32;
 inline constexpr std::size_t MaximumCoopSpokenPlace = 50;
 inline constexpr std::size_t MaximumCoopSpokenVoices = 3;
 inline constexpr std::size_t MaximumCoopVoicePath = 63;
+// How much higher BeginChatQuote puts its box; no other box of stock's has this number.
+inline constexpr std::uint8_t CoopChatBoxRaise = 30;
 inline constexpr std::size_t MaximumCoopMutedMercs = 128;
 // Nothing anybody says lasts longer; a broken voice file must not hold the game.
 inline constexpr std::uint32_t MaximumCoopSpokenMilliseconds = 60000;
@@ -143,7 +145,7 @@ struct CoopSpokenLine
 	// Box: the tile and level the person stands on, and how much higher the box goes.
 	std::int32_t grid = -1;
 	std::int8_t level = 0;
-	std::uint8_t raise = 0;
+	std::uint8_t raise = 0; // pixels stock lifts the box: CoopChatBoxRaise over a talk that distracts
 };
 
 // A voice file somebody's machine may open: a plain path inside the game's data.

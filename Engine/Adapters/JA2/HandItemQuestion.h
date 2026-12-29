@@ -17,7 +17,8 @@ enum class HandItemQuestion : std::uint8_t
 	TriggerFrequency = 4,  // the detonator: 1-4 set off, A-D disarm
 	TimerAndDefuse = 5,    // the turns, and the frequency that disarms it
 	RemoteAndDefuse = 6,   // both frequencies
-	TripwireNetwork = 7    // the network and the place in it
+	TripwireNetwork = 7,   // the network and the place in it
+	DisarmTripwire = 8     // cutters at a known wire: stock's yes; a no is no order
 };
 
 // Stock's buttons count from 1.
@@ -32,6 +33,7 @@ constexpr std::uint8_t HandItemQuestionButtons(HandItemQuestion question) noexce
 		case HandItemQuestion::TimerAndDefuse:
 		case HandItemQuestion::RemoteAndDefuse:
 		case HandItemQuestion::TripwireNetwork: return 16;
+		case HandItemQuestion::DisarmTripwire: return 1;
 		case HandItemQuestion::None: break;
 	}
 	return 0;

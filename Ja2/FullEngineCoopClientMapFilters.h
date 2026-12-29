@@ -4,16 +4,14 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 
 // Stock's filter buttons under the strategic map (Map Screen Interface
-// Border.cpp): which layers the map shows, and beside them the weather and
-// what the team has learned (intel). They are each player's own view,
+// Border.cpp): which layers the map shows. They are each player's own view,
 // as in stock; nothing goes to the server. A session starts at stock's
 // new-game defaults (InitMapScreenFlags) and keeps its filters across map
 // visits and reconnects; stock keeps them in its save. Pure, so stock's rules
 // are unit-tested without the renderer.
-enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Weather, Intel, Count };
+enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Disease, Weather, Intel, Count };
 inline constexpr std::size_t FullEngineCoopClientMapFilterCount =
 	static_cast<std::size_t>(FullEngineCoopClientMapFilter::Count);
 
@@ -21,8 +19,8 @@ class FullEngineCoopClientMapFilters
 {
 public:
 	using Filter = FullEngineCoopClientMapFilter;
-	// gusMapDisplayColourMode's states, less disease.
-	enum class Colour : std::uint8_t { Normal, Airspace, AirspaceSams, Weather, Intel };
+	// gusMapDisplayColourMode.
+	enum class Colour : std::uint8_t { Normal, Airspace, AirspaceSams, Disease, Weather, Intel };
 
 	FullEngineCoopClientMapFilters() noexcept { reset(); }
 
@@ -43,17 +41,15 @@ public:
 		set(Filter::Towns, true);
 		set(Filter::Teams, true);
 		colour_ = Colour::Normal;
-		intelSeen_ = false;
 	}
 
 	// A press on a filter's button or key, as stock's toggles do it
 	// (ToggleShowTownsMode, ToggleShowMinesMode, ToggleShowTeamsMode,
-	// ToggleShowMilitiaMode, ToggleAirspaceMode, ToggleItemsFilter,
-	// ToggleWeatherFilter, ToggleIntelFilter). Turning a
+	// ToggleShowMilitiaMode, ToggleAirspaceMode, ToggleItemsFilter). Turning a
 	// filter on turns the ones it excludes off; turning one off turns nothing
 	// on. True when stock ends a route being plotted with it
-	// (AbortMovementPlottingMode): each press that turns airspace, Items, the
-	// weather or intel on, and Militia on (stock's CheckIfPlottingForCharacterWhileAirCraft
+	// (AbortMovementPlottingMode): each press that turns airspace on, Items
+	// on, and Militia on (stock's CheckIfPlottingForCharacterWhileAirCraft
 	// aborts a merc's route, plotting or confirming, in the same frame while
 	// Militia is on).
 	bool press(Filter filter) noexcept
@@ -81,9 +77,8 @@ public:
 					colour_ = Colour::Normal;
 					return false;
 				}
-				// TurnOnAirSpaceMode: any other colours to airspace, airspace to the
-				// coloured SAM sites; Towns, Mines and Items go off, Teams and
-				// Militia stay.
+				// TurnOnAirSpaceMode: normal to airspace, airspace to the coloured
+				// SAM sites; Towns, Mines and Items go off, Teams and Militia stay.
 				colour_ = colour_ == Colour::Airspace ? Colour::AirspaceSams : Colour::Airspace;
 				set(Filter::Towns, false);
 				set(Filter::Mines, false);
@@ -102,8 +97,21 @@ public:
 				set(Filter::Teams, false);
 				set(Filter::Militia, false);
 				return true;
-			case Filter::Weather: return turnColourOver(Colour::Weather);
-			case Filter::Intel: return turnColourOver(Colour::Intel);
+			case Filter::Disease:
+			case Filter::Weather:
+			case Filter::Intel:
+				// TurnOnDiseaseFilterMode, TurnOnWeatherFilterMode, TurnOnIntelFilterMode:
+				// the map in that colour with every other filter off. The others may go on
+				// again over it, but Airspace takes its place.
+				if (on(filter))
+				{
+					colour_ = Colour::Normal;
+					return false;
+				}
+				colour_ = colourOf(filter);
+				for (const Filter other : {Filter::Towns, Filter::Mines, Filter::Teams, Filter::Militia, Filter::Items})
+					set(other, false);
+				return true;
 			case Filter::Count:
 				break;
 		}
@@ -115,11 +123,11 @@ public:
 	void plotStartedOnMap() noexcept { turnOnTeams(); }
 	// A route plot started from the team list's destination column
 	// (MakeMapModesSuitableForDestPlotting, for a squad on foot): Teams on and
-	// airspace off; the weather and intel stay.
+	// the map out of airspace.
 	void plotStartedFromList() noexcept
 	{
 		turnOnTeams();
-		if (airspace()) colour_ = Colour::Normal;
+		if (on(Filter::Airspace)) colour_ = Colour::Normal;
 	}
 	// Stock's pre-battle panel turns Teams on when it opens (InitPreBattleInterface).
 	void battleShown() noexcept { turnOnTeams(); }
@@ -129,35 +137,30 @@ public:
 	// start a merc's route.
 	bool mapClickMayPlot() const noexcept
 	{
-		return !airspace() && !on(Filter::Militia) && !on(Filter::Items);
+		return !on(Filter::Airspace) && !on(Filter::Militia) && !on(Filter::Items);
 	}
 
 	bool on(Filter filter) const noexcept
 	{
-		if (filter == Filter::Airspace) return airspace();
-		if (filter == Filter::Weather) return colour_ == Colour::Weather;
-		if (filter == Filter::Intel) return colour_ == Colour::Intel;
+		if (filter == Filter::Airspace) return colour_ == Colour::Airspace || colour_ == Colour::AirspaceSams;
+		if (coloursTheMap(filter)) return colour_ == colourOf(filter);
 		const std::size_t index = static_cast<std::size_t>(filter);
 		return index < on_.size() && on_[index];
 	}
 	Colour colour() const noexcept { return colour_; }
-	bool airspace() const noexcept { return colour_ == Colour::Airspace || colour_ == Colour::AirspaceSams; }
-
-	// Stock explains the weather map and the intel map on their first showing
-	// since the program started: true once for each, while it is on.
-	bool firstLook(Filter filter) noexcept
+	// The three that colour the whole map with something else than the airspace.
+	static constexpr bool coloursTheMap(Filter filter) noexcept
 	{
-		if ((filter != Filter::Weather && filter != Filter::Intel) || !on(filter)) return false;
-		bool& explained = explained_[filter == Filter::Intel];
-		return !std::exchange(explained, true);
+		return filter == Filter::Disease || filter == Filter::Weather || filter == Filter::Intel;
 	}
-	// Stock works its intel out as it draws that map, so a sector's information
-	// box has none before the player has looked at it once.
-	bool intelSeen() const noexcept { return intelSeen_; }
+	static constexpr bool coloursTheMap(Colour colour) noexcept
+	{
+		return colour == Colour::Disease || colour == Colour::Weather || colour == Colour::Intel;
+	}
 
 	// Stock's map keys for the filters (GetMapKeyboardInput; lower case only,
-	// cheats off): t, m, i, q and r with any modifier, z without Ctrl, w and a
-	// without Alt or Ctrl. Over the pre-battle panel a and r are its buttons.
+	// cheats off): t, m, i, d, r and q with any modifier, z without Ctrl, w and a
+	// without Alt or Ctrl. Over the pre-battle panel a and r are its own buttons.
 	static bool key(std::uint32_t key, bool alt, bool ctrl, bool battlePanel, Filter& filter) noexcept
 	{
 		switch (key)
@@ -168,8 +171,9 @@ public:
 			case 'z': filter = Filter::Militia; return !ctrl;
 			case 'w': filter = Filter::Towns; return !alt && !ctrl;
 			case 'a': filter = Filter::Airspace; return !alt && !ctrl && !battlePanel;
-			case 'q': filter = Filter::Intel; return true;
+			case 'd': filter = Filter::Disease; return true;
 			case 'r': filter = Filter::Weather; return !battlePanel;
+			case 'q': filter = Filter::Intel; return true;
 			default: return false;
 		}
 	}
@@ -186,6 +190,7 @@ public:
 			case Filter::Militia: return on ? 17 : 8;
 			case Filter::Airspace: return on ? 11 : 2;
 			case Filter::Items: return on ? 10 : 1;
+			case Filter::Disease: return on ? 32 : 31;
 			case Filter::Weather: return on ? 38 : 37;
 			case Filter::Intel: return on ? 40 : 39;
 			case Filter::Count: break;
@@ -194,20 +199,6 @@ public:
 	}
 
 private:
-	// TurnOnWeatherFilterMode, TurnOnIntelFilterMode: every plain filter goes
-	// off. Back to the normal map turns nothing on.
-	bool turnColourOver(Colour colour) noexcept
-	{
-		if (colour_ == colour)
-		{
-			colour_ = Colour::Normal;
-			return false;
-		}
-		colour_ = colour;
-		on_ = {};
-		if (colour == Colour::Intel) intelSeen_ = true;
-		return true;
-	}
 	// TurnOnShowTeamsMode: Teams on, Militia and Items off.
 	void turnOnTeams() noexcept
 	{
@@ -219,7 +210,11 @@ private:
 	void set(Filter filter, bool value) noexcept
 	{
 		const std::size_t index = static_cast<std::size_t>(filter);
-		if (filter != Filter::Airspace && index < on_.size()) on_[index] = value;
+		if (filter != Filter::Airspace && !coloursTheMap(filter) && index < on_.size()) on_[index] = value;
+	}
+	static constexpr Colour colourOf(Filter filter) noexcept
+	{
+		return filter == Filter::Disease ? Colour::Disease : filter == Filter::Weather ? Colour::Weather : Colour::Intel;
 	}
 	// Turns a plain filter over; true when it is now on.
 	bool flip(Filter filter) noexcept
@@ -232,8 +227,6 @@ private:
 	Colour colour_ = Colour::Normal;
 	std::uint64_t epoch_ = 0;
 	bool haveEpoch_ = false;
-	bool intelSeen_ = false;
-	std::array<bool, 2> explained_{};
 };
 
 #endif

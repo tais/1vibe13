@@ -133,11 +133,6 @@ bool FullEngineCoopClientItemFitsOnto(std::uint16_t held, std::uint16_t target) 
 	catch (...) { return false; }
 }
 
-bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept
-{
-	return item < MAXITEMS && (Item[item].usItemClass == IC_BLADE || Item[item].usItemClass == IC_PUNCH);
-}
-
 bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept
 {
 	return item < MAXITEMS && (Item[item].usItemClass & IC_GUN) != 0;
@@ -171,7 +166,8 @@ HandUse HandUseOf(std::uint16_t item) noexcept
 	switch (hand.ubCursor)
 	{
 		case BOMBCURS: return HandUse::Bomb;
-		case REMOTECURS: return ItemHasXRay(item) ? HandUse::None : HandUse::Remote;
+		// The X-ray device has the same cursor.
+		case REMOTECURS: return HandUse::Remote;
 		case WIRECUTCURS: return HandUse::Wirecutters;
 		case REPAIRCURS: return HandUse::Repair;
 		case JARCURS: return HandUse::Jar;
@@ -215,9 +211,8 @@ std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t
 	// attached launcher's modes are stock's trajectory cursor; co-op's aimed
 	// path takes them and launches the grenade at the target (FireWeapon
 	// treats those modes as IC_LAUNCHER): the gun's cursor. An underbarrel
-	// gun is stock's target cursor. A bayonet is stock's knife, but co-op's
-	// melee takes only a blade or a fist in the hand: no cursor.
-	if (weaponMode == WM_ATTACHED_BAYONET) return 0;
+	// gun is stock's target cursor, and a bayonet stock's knife.
+	if (weaponMode == WM_ATTACHED_BAYONET) return (hand.usItemClass & IC_GUN) ? 2 : 0;
 	if (weaponMode >= WM_ATTACHED_GL && weaponMode <= WM_ATTACHED_UB_AUTO) return (hand.usItemClass & IC_GUN) ? 1 : 0;
 	if (HandUseOf(item) != HandUse::None) return 5;
 	// Stock's own cursors for special items, which no co-op action takes.

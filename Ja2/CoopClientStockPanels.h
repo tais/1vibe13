@@ -98,6 +98,8 @@ void CloseCoopClientStockPanels() noexcept;
 // the server's pages in again and lays the panels out anew.
 void ReleaseCoopClientStockPanels() noexcept;
 void CoopClientStockPanelsDirty() noexcept;
+// The campaign's rules changed while no panel was up: the next one is laid out anew.
+void CoopClientStockPanelsLayOutAgain() noexcept;
 
 bool HandleCoopClientStockPanelsInput(const InputAtom& event, CoopClientPanelPress& press) noexcept;
 

@@ -24,6 +24,7 @@ extern UILayout_Map UI_MAP;
 
 static_assert(FullEngineCoopClientMapTeam::OnDuty == ON_DUTY && FullEngineCoopClientMapTeam::Vehicle == VEHICLE &&
 	FullEngineCoopClientMapTeam::InTransit == IN_TRANSIT && FullEngineCoopClientMapTeam::Dead == ASSIGNMENT_DEAD &&
+	FullEngineCoopClientMapTeam::TrainTeammate == TRAIN_TEAMMATE && FullEngineCoopClientMapTeam::TrainByOther == TRAIN_BY_OTHER &&
 	FullEngineCoopClientMapTeam::Pow == ASSIGNMENT_POW && FullEngineCoopClientMapTeam::Concealed == CONCEALED &&
 	FullEngineCoopClientMapTeam::GatherIntel == GATHERINTEL && FullEngineCoopClientMapTeam::MiniEvent == ASSIGNMENT_MINIEVENT &&
 	FullEngineCoopClientMapTeam::RebelCommand == ASSIGNMENT_REBELCOMMAND,

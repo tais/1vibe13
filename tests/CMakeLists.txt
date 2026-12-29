@@ -182,6 +182,14 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_map_character_tests coop_map_character_tests.cpp)
+target_include_directories(coop_map_character_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_compile_features(coop_map_character_tests PRIVATE cxx_std_17)
+add_test(NAME coop_map_character COMMAND coop_map_character_tests)
+
 add_executable(coop_campaign_sections_tests coop_campaign_sections_tests.cpp
   ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSections.cpp)
 target_include_directories(coop_campaign_sections_tests PRIVATE
@@ -313,6 +321,17 @@ target_include_directories(coop_battle_view_tests PRIVATE
 target_link_libraries(coop_battle_view_tests PRIVATE bfVFS JA2::RuntimeAdapter)
 target_compile_features(coop_battle_view_tests PRIVATE cxx_std_17)
 add_test(NAME coop_battle_view COMMAND coop_battle_view_tests)
+
+add_executable(coop_world_use_tests coop_world_use_tests.cpp)
+target_include_directories(coop_world_use_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Ja2
+  ${CMAKE_SOURCE_DIR}/Multiplayer
+  ${CMAKE_SOURCE_DIR}/Tactical
+  ${CMAKE_SOURCE_DIR}/sgp)
+target_link_libraries(coop_world_use_tests PRIVATE bfVFS JA2::RuntimeAdapter)
+target_compile_features(coop_world_use_tests PRIVATE cxx_std_17)
+add_test(NAME coop_world_use COMMAND coop_world_use_tests)
 
 add_executable(coop_routes_tests coop_routes_tests.cpp)
 target_include_directories(coop_routes_tests PRIVATE
