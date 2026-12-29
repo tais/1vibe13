@@ -64,8 +64,10 @@ void DrawBoxFiles(const std::filesystem::path& root)
 		"INFOBOX_Transform_Icon", "infobox", "info_bil", "popup", "itemdescdonebutton", "iteminfotabbutton",
 		"iteminfotacticaltabbutton", "iteminfoadvancedbutton", "ItemInfoWeaponIcons", "ItemInfoAmmoIcons",
 		"ItemInfoExplosiveIcons", "ItemInfoArmorIcons", "ItemInfoSecondaryIcons", "ItemInfoAdvancedIcons", "ItemInfoWH40KIcons",
-		"popupbuttons", "PreferencesButtons", "msgboxicons", "msgboxiconskull", "TactPopUp", "TactPopUpMain"})
+		"popupbuttons", "PreferencesButtons", "msgboxicons", "msgboxiconskull"})
 		Picture(pictures / (std::string(name) + ".sti"), 160, 16, 16, OtherColour);
+	// The border of stock's questions, which it draws up to four from the edge.
+	for (const char* const name : {"TactPopUp", "TactPopUpMain"}) Picture(pictures / (std::string(name) + ".sti"), 8, 4, 4, OtherColour);
 	Picture(pictures / "extra_inventory.sti", 4, 60, 30, PanelColour);
 	Pcx(pictures / "popupbackground.pcx", 640, 480);
 	for (const char* const name : {"TactPopupBackground.pcx", "TactPopupBackgroundMain.pcx"}) Pcx(pictures / name, 350, 200);
@@ -121,7 +123,18 @@ void MakeMoreItems()
 	Weapon[SW38].ubCalibre = Magazine[0].ubCalibre = 1;
 	Magazine[0].ubMagSize = 6;
 	Weapon[MORTAR].ubMagSize = 1;
-	Item[SPECTRA_HELMET].ubClassIndex = 1;
+	// Without these a shot costs less than nothing, and stock's box takes that for a weapon
+	// that was just thrown and shuts itself.
+	for (FLOAT& pace : gItemSettings.fShotsPer4TurnsModifierGun) pace = 1.0f;
+	gItemSettings.fShotsPer4TurnsModifierLauncher = gItemSettings.fShotsPer4TurnsModifierBlade =
+		gItemSettings.fShotsPer4TurnsModifierPunch = gItemSettings.fShotsPer4TurnsModifierTentacle =
+		gItemSettings.fShotsPer4TurnsModifierThrowKnife = 1.0f;
+	// Stock reads past the end of a list that has nothing in it.
+	Launchable[0][0] = MORTAR_SHELL;
+	Launchable[0][1] = MORTAR;
+	// The best of each kind of armour is what stock's tooltip compares with.
+	for (const UINT16 best : {SPECTRA_HELMET, SPECTRA_HELMET_18, SPECTRA_VEST_18, SPECTRA_LEGGINGS_18, CERAMIC_PLATES})
+		Item[best].ubClassIndex = 1;
 	Armour[1].ubArmourClass = ARMOURCLASS_HELMET;
 	Armour[1].ubProtection = 20;
 
@@ -139,7 +152,8 @@ void MakeMoreItems()
 	Item[LASERSCOPE].nasAttachmentClass = 4;
 	Item[DETONATOR].nasAttachmentClass = 8;
 	Item[SW38].nasLayoutClass = Item[TNT].nasLayoutClass = 1;
-	for (UINT16 slot = 1; slot <= 3; ++slot)
+	// The fourth takes nothing here; every item without places of its own has it, too.
+	for (UINT16 slot = 1; slot <= 4; ++slot)
 	{
 		AttachmentSlots[slot].uiSlotIndex = slot;
 		AttachmentSlots[slot].nasAttachmentClass = UINT64{1} << slot;
@@ -700,6 +714,20 @@ void HandKeys()
 	HoldNothing();
 }
 
+// A click on another screen, which has its own mouse.
+void Poke(Point point)
+{
+	{
+		const CoopClientItemBoxHands hands;
+		for (const UINT16 event : {LEFT_BUTTON_DOWN, LEFT_BUTTON_UP})
+		{
+			gfLeftButtonState = event == LEFT_BUTTON_DOWN;
+			MouseSystemHook(event, static_cast<UINT16>(point.x), static_cast<UINT16>(point.y), gfLeftButtonState, FALSE);
+		}
+	}
+	SettleCoopClientItemBox();
+}
+
 // Another screen: the thing lies anywhere, and the box stands where that screen says.
 void Elsewhere()
 {
@@ -724,18 +752,28 @@ void Elsewhere()
 	FollowCoopClientItemBox(Id(0), {});
 	DrawCoopClientItemBox(false);
 	CHECK(CoopClientItemBoxOpen() && (*gpItemDescObject)[0]->data.objectStatus == 33, "it follows the thing there");
+	// Something else of the sector hangs on the cursor, in no pocket of the merc either.
+	static CoopItem loose;
+	loose = CaptureCoopItem(Thing(SILENCER));
+	CoopClientItemBoxHeld held;
+	held.item = &loose;
+	FollowCoopClientItemBox(Id(0), held);
+	loose = {};
+	DrawCoopClientItemBox(true);
+	box = Seen();
+	CHECK(!box.places.empty(), "the gun has its places");
+	if (box.places.empty()) return CloseCoopClientItemBox();
+	Poke(box.places[0]);
+	const Wish wish = Wanted();
+	CHECK(wish.kind == Wish::Kind::Order && wish.order.act == Act::Attach && wish.order.slot == NoItemBoxSlot && wish.order.place == 0 &&
+		wish.order.item == SW38 && wish.order.heldSlot == NoItemBoxSlot, "it is to go onto the gun; the screen knows where both are");
 	pile = {};
 	FollowCoopClientItemBox(Id(0), {});
 	CHECK(!CoopClientItemBoxOpen() && Nothing(), "until it is gone");
 	pile = CaptureCoopItem(Gun());
 	thing.mayChange = false;
 	CHECK(OpenCoopClientItemBox(thing), "a dealer's thing");
-	{
-		const CoopClientItemBoxHands hands;
-		for (const UINT16 event : {LEFT_BUTTON_DOWN, LEFT_BUTTON_UP})
-			MouseSystemHook(event, static_cast<UINT16>(Seen().ammunition.x), static_cast<UINT16>(Seen().ammunition.y), event == LEFT_BUTTON_DOWN, FALSE);
-	}
-	SettleCoopClientItemBox();
+	Poke(Seen().ammunition);
 	CHECK(CoopClientItemBoxOpen() && Nothing(), "is only to look at");
 	CloseCoopClientItemBox();
 	CHECK(!CoopClientItemBoxOpen() && Buttons() == buttons, "and nothing of it stays");

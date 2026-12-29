@@ -644,7 +644,7 @@ CoopClientItemBoxHeld HeldBy(const Host& host, const CoopClientStockPanelsView& 
 	CoopClientItemBoxHeld held;
 	if (view.heldElsewhere)
 	{
-		held.elsewhere = view.heldElsewhere;
+		held.item = view.heldElsewhere;
 		held.slot = view.heldElsewhereSlot;
 		return held;
 	}

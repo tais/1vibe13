@@ -21,10 +21,10 @@
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
-#include "DedicatedCoopRoutes.h"
-#include "DedicatedCoopShop.h"
 #include "DedicatedCoopScenes.h"
 #include <Multiplayer/CoopScenes.h>
+#include "DedicatedCoopRoutes.h"
+#include "DedicatedCoopShop.h"
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
 #include "DedicatedCoopMapBoxes.h"

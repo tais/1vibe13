@@ -37,6 +37,9 @@
 #include <cstdlib>
 #include <iterator>
 
+extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gusNothingBreath[];
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE;
 BOOLEAN gfDedicatedServer = FALSE;
@@ -170,11 +173,13 @@ void MakeItems()
 	APBPConstants[AP_RELOAD_GUN] = 5;
 	APBPConstants[AP_GRENADE_MODE] = 2;
 	APBPConstants[AP_INVENTORY_ARM] = 3;
+	APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
+	APBPConstants[AP_MAXIMUM] = 100;
 	// A size nothing here has: stock calls items of it illegal in the new inventory.
 	gGameExternalOptions.guiOIVSizeNumber = 99;
 	struct Kind { UINT16 item; UINT32 itemClass; UINT8 perPocket; };
 	for (const Kind& kind : {Kind{SW38, IC_GUN, 1}, {CLIP38_6, IC_AMMO, 4}, {CLIP9_30, IC_AMMO, 1}, {SILENCER, IC_MISC, 4},
-		{LASERSCOPE, IC_MISC, 4}, {DETONATOR, IC_MISC, 4}, {TNT, IC_BOMB, 1}, {HAND_GRENADE, IC_GRENADE, 4}, {TOOLKIT, IC_KIT, 1},
+		{BIPOD, IC_MISC, 4}, {LASERSCOPE, IC_MISC, 4}, {DETONATOR, IC_MISC, 4}, {TNT, IC_BOMB, 1}, {HAND_GRENADE, IC_GRENADE, 4}, {TOOLKIT, IC_KIT, 1},
 		{LOCKSMITHKIT, IC_KIT, 1}, {FIRSTAIDKIT, IC_MEDKIT, 4}, {COMBAT_KNIFE, IC_BLADE, 1}, {KEY_1, IC_KEY, 4}})
 	{
 		Item[kind.item].usItemClass = kind.itemClass;
@@ -197,18 +202,18 @@ void MakeItems()
 	Magazine[2].ubMagSize = 200;
 	Magazine[2].ubMagType = AMMO_CRATE;
 
-	for (const UINT16 attachment : {SILENCER, LASERSCOPE, DETONATOR})
+	for (const UINT16 attachment : {SILENCER, BIPOD, LASERSCOPE, DETONATOR})
 	{
 		Item[attachment].usItemFlag |= ITEM_attachment;
 		Item[attachment].ubAttachToPointAPCost = 6;
 	}
 	Item[SW38].ulAvailableAttachmentPoint = 3;
 	Item[TNT].ulAvailableAttachmentPoint = 4;
-	Item[SILENCER].ulAttachmentPoint = 1;
+	Item[SILENCER].ulAttachmentPoint = Item[BIPOD].ulAttachmentPoint = 1;
 	Item[LASERSCOPE].ulAttachmentPoint = 2;
 	Item[DETONATOR].ulAttachmentPoint = 4;
 	Item[DETONATOR].attachmentclass = AC_DETONATOR;
-	Item[SILENCER].nasAttachmentClass = 2;
+	Item[SILENCER].nasAttachmentClass = Item[BIPOD].nasAttachmentClass = 2;
 	Item[LASERSCOPE].nasAttachmentClass = 4;
 	Item[DETONATOR].nasAttachmentClass = 8;
 	Item[SW38].nasLayoutClass = 1;
@@ -476,13 +481,16 @@ void ChosenPlaces()
 	on.place = 0;
 	CHECK(Plan(on) == Answer::NotNow, "a place in use is no empty place");
 	on.there = SILENCER;
-	CHECK(Done(on) && Fitted(HANDPOS, 0, SILENCER, 63) && Count(SILENCER) == 2 && At(SECONDHANDPOS).usItem == SILENCER &&
-		At(SECONDHANDPOS)[0]->data.objectStatus == 61, "an exchange: the old one is where the new one was");
+	CHECK(Plan(on) == Answer::DoesNotFit, "stock puts no second one of the same on a gun");
+	Put(SECONDHANDPOS, BIPOD, 1, 63);
+	CHECK(Done(on) && Fitted(HANDPOS, 0, BIPOD, 63) && Count(BIPOD) == 1 && Count(SILENCER) == 1 &&
+		At(SECONDHANDPOS).usItem == SILENCER && At(SECONDHANDPOS)[0]->data.objectStatus == 61,
+		"an exchange: the old one is where the new one was");
 	At(SECONDHANDPOS).initialize();
 	ItemBoxOrder off = Order(Act::Detach, HANDPOS, SW38);
 	off.place = 0;
-	off.there = SILENCER;
-	CHECK(Done(off) && On(HANDPOS, 0) && !On(HANDPOS, 0)->exists() && Fitted(HANDPOS, 1, LASERSCOPE, 62) && Count(SILENCER) == 1,
+	off.there = BIPOD;
+	CHECK(Done(off) && On(HANDPOS, 0) && !On(HANDPOS, 0)->exists() && Fitted(HANDPOS, 1, LASERSCOPE, 62) && Count(BIPOD) == 1,
 		"one comes off, and the other stays in its place");
 
 	// The attachment's own box: what it does there is done to the attachment.
@@ -571,6 +579,10 @@ int main()
 	gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
 	gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT;
 	gAnimSurfaceDatabase[0].bProfile = -1;
+	// The merc stands the same with a gun and without one.
+	gubAnimSurfaceIndex[REGMALE][STANDING] = 0;
+	gubAnimSurfaceItemSubIndex[REGMALE][STANDING] = INVALID_ANIMATION;
+	gusNothingBreath[REGMALE] = 0;
 	MakeItems();
 
 	Attachments();

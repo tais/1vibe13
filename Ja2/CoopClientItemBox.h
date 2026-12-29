@@ -37,10 +37,15 @@ class OBJECTTYPE;
 //   RenderCoopClientItemBoxQuestion  with the screen's other boxes.
 //   CloseCoopClientItemBox        before the merc's panel or the soldiers go.
 // The merc must be a soldier that stock finds (ResolveJa2TacticalEntity).
+//
+// Under a shop stands the same merc panel as in the battle, and so does the box: the shop
+// makes these calls while SHOPKEEPER_SCREEN is the current screen (OverrideCurrentScreen),
+// and the wishes are the battle's. The dealer's own goods need nothing of this: stock's shop
+// has a box for them in which nothing can be changed.
 
 enum class CoopClientItemBoxScreen : std::uint8_t
 {
-	Battle,  // where stock puts it over the merc panel
+	Battle,  // where stock puts it over the merc panel, in the battle or under a shop
 	Map,     // at the place the screen gives, as stock's map screen does
 };
 
@@ -65,9 +70,10 @@ struct CoopClientItemBoxHeld
 	std::uint8_t slot = NoItemBoxSlot;
 	std::uint8_t object = AnyItemBoxObject;
 	std::uint8_t count = 0;  // how many of the stack, 0 for all
-	// It lies in no pocket, as what is in hand in a shop: this is its record, and `slot`
-	// says to whoever gets the orders where it is.
-	const CoopSession::CoopItem* elsewhere = nullptr;
+	// On the map it may come from a sector's pile or from another merc, and in a shop it is in
+	// no pocket either: exactly what is held, only read during the call. The wish then has for
+	// it what `slot` says, NoItemBoxSlot unless the screen has a number of its own for that.
+	const CoopSession::CoopItem* item = nullptr;
 };
 
 struct CoopClientItemBoxWish

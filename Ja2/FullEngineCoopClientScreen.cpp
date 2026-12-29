@@ -4237,6 +4237,8 @@ bool OpenMapView() noexcept
 	ReturnToMapInput.reset();
 	HandOverInput.reset();
 	TacticalNotice = nullptr;
+	// Stock leaves no box of the panel open behind the map.
+	CloseCoopClientItemBox();
 	return true;
 }
 
