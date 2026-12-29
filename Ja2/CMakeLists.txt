@@ -112,6 +112,8 @@ set(Ja2Src
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientAtmosphere.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopSkills.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientSkills.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/CoopClientItemGestures.cpp"
+"${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopItemGestures.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/DedicatedCoopWorldUse.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientWorldUse.cpp"
 "${CMAKE_CURRENT_SOURCE_DIR}/CoopClientTacticalKeys.cpp"

@@ -8885,7 +8885,8 @@ void HandleTacticalAmmoCrates( UINT8 magType )
 					//look through world items first
 					for(unsigned int loop=0; loop < guiNumWorldItems; ++loop)
 					{
-						if(gWorldItems[loop].object.usItem == crateItem)
+						// Not a crate that was taken away: its old place in the list still tells what it was.
+						if(gWorldItems[loop].fExists && gWorldItems[loop].object.usItem == crateItem)
 						{
 							DistributeStatus(&gWorldItems[wItem].object, &gWorldItems[loop].object, Magazine[Item[crateItem].ubClassIndex].ubMagSize);
 							if(gWorldItems[wItem].object.ubNumberOfObjects < 1)

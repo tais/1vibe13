@@ -17,6 +17,7 @@
 #include "Interface.h"
 #include "Isometric Utils.h"
 #include "GameSettings.h"
+#include "Handle Items.h"
 #include "MovementDestinationPolicy.h"
 #include "Items.h"
 #include "Overhead.h"
@@ -518,6 +519,19 @@ void returnPendingItem(TacticalActor& actor)
 			&actor,
 			actor.pendingItem().object(),
 			FALSE);
+	}
+	// Where no pocket takes it, it lies at their feet; stock lost it then. What an enemy
+	// lays down is found by looking, as in stock.
+	if (OBJECTTYPE* const left = actor.pendingItem().object();
+		left != nullptr && left->exists() && !TileIsOutOfBounds(actor.position().gridNo()))
+	{
+		(void)AddItemToPool(
+			actor.position().gridNo(),
+			left,
+			actor.roster().team() == gbPlayerNum ? VISIBLE : INVISIBLE,
+			static_cast<UINT8>(actor.position().level()),
+			0,
+			-1);
 	}
 
 	actor.pendingItem().clearThrowTransaction();
