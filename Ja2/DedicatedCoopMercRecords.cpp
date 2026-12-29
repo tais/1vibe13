@@ -16,6 +16,7 @@
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Vehicles.h"
 #include "Weapons.h"
 #include "World Items.h"
 
@@ -227,7 +228,13 @@ CoopMercSheet CaptureCoopMercSheet(TacticalActor& merc, bool full, bool here)
 	sheet.morale = merc.morale().morale();
 	sheet.assignment = merc.assignment().current();
 	sheet.previousAssignment = merc.assignment().previous();
-	sheet.vehicle = merc.deployment().vehicleId();
+	const UINT32 status = merc.status().flags();
+	sheet.vehicle = (status & SOLDIER_VEHICLE) ? merc.vehicleState().tacticalVehicleId() : merc.deployment().vehicleId();
+	if ((status & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) && sheet.vehicle >= 0 && sheet.vehicle < ubNumberOfVehicles)
+	{
+		sheet.seat = GetSeatIndexFromSoldier(&merc);
+		sheet.vehicleType = pVehicleList[sheet.vehicle].ubVehicleType;
+	}
 	sheet.asleep = merc.assignment().isAsleep();
 	sheet.aidProviders = merc.service().providerCount();
 	if (merc.service().hasPartner()) sheet.aidPartner = merc.service().partner().i;

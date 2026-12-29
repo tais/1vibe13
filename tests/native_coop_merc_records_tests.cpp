@@ -19,6 +19,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Timer Control.h"
 #include "Weapons.h"
 #include "World Items.h"
 #include "connect.h"
@@ -310,6 +311,23 @@ int main()
 	for (unsigned part = 0; part < pages.size(); ++part) Put(CoopBookChapter::MercItems, part, pages[part]);
 	CHECK(records->take(&PageOf) && merc.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft == 4 && &LBEArray.front() == pockets &&
 		LBEArray.size() == 1, "a shot is one new gun");
+
+	// Something found on the way glows in its pocket; what the first moments brought does not.
+	const auto glows = [&](unsigned slot) { return merc.inventory().newItemCount(slot) == -1; };
+	CHECK(!glows(HANDPOS) && !glows(BPACKPOCKPOS) && !merc.inventory().checkForNewItems(), "nothing the merc came with is new");
+	OBJECTTYPE kit;
+	MakeObject(kit, FIRSTAIDKIT, 1, 80);
+	const auto find = [&](bool found) {
+		CoopMercItems now = after;
+		if (found) now.slots.push_back({BIGPOCK2POS, CaptureCoopItem(kit)});
+		const auto things = WriteCoopMercItems(now, BIGPOCK1POS);
+		for (unsigned part = 0; part < things.size(); ++part) Put(CoopBookChapter::MercItems, part, things[part]);
+		return records->take(&PageOf) && merc.inventory()[BIGPOCK2POS].exists() == found;
+	};
+	CHECK(find(true) && !glows(BIGPOCK2POS) && find(false), "the pages come one by one, and that is no news");
+	guiBaseJA2Clock += 6000;
+	CHECK(find(true) && glows(BIGPOCK2POS) && !glows(HANDPOS) && merc.inventory().checkForNewItems(), "a kit from the ground is");
+	CHECK(find(false), "and given away again");
 	CoopMercSheet better = *records->sheet(id);
 	better.stats[CoopMercSheet::Strength] = 72;
 	better.changed[CoopMercSheet::Strength] = 6000;
