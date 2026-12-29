@@ -14,13 +14,17 @@
 #include "Interface Panels.h"
 #include "Item Types.h"
 #include "Items.h"
+#include "Map Information.h"
+#include "MemMan.h"
 #include "Overhead.h"
+#include "PATHAI.H"
 #include "Points.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
 #include "Squads.h"
 #include "TacticalActor.h"
+#include "TacticalActorRouteExecution.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalActorVisibility.h"
 #include "TacticalEntityHost.h"
@@ -42,6 +46,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <random>
@@ -65,9 +70,11 @@ namespace
 int failures = 0;
 #define CHECK(c, m) do { if (!(c)) { ++failures; std::printf("FAIL %d: %s\n", __LINE__, m); } } while (0)
 
-constexpr UINT16 Rag = 900, Pistol = 901, Rifle = 902, Clip = 903, Box = 904, Kit = 905, Helmet = 906, Pack = 907, BigThing = 908, Tracer = 909;
+constexpr UINT16 Rag = 900, Pistol = 901, Rifle = 902, Clip = 903, Box = 904, Kit = 905, Helmet = 906, Pack = 907, BigThing = 908, Tracer = 909,
+	Scope = 910, Crate = 911, NightGoggles = 912, SunGoggles = 913, GasMask = 914, Canteen = 915, Bomb = 916;
 constexpr UINT8 Here = 1, Full = 2;                  // pocket kinds
-constexpr UINT8 PistolRounds = 6, BoxRounds = 20;
+constexpr UINT8 PistolRounds = 6, BoxRounds = 20, CrateRounds = 40;
+constexpr UINT8 RobotProfile = 200;
 
 INT32 Middle() { return (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2; }
 
@@ -144,7 +151,11 @@ Totals Count()
 	{
 		const TacticalActor& merc = *GetJa2SoldierRepository().resolve(slot);
 		if (merc.roster().active())
+		{
 			for (int place = 0; place < NUM_INV_SLOTS; ++place) Add(totals, CaptureCoopItem(merc.inventory()[place]));
+			// About to be thrown.
+			if (merc.pendingItem().hasObject()) Add(totals, CaptureCoopItem(*merc.pendingItem().object()));
+		}
 	}
 	for (std::size_t index = 0; index < gWorldItems.size(); ++index)
 		if (gWorldItems[index].fExists) Add(totals, CaptureCoopItem(gWorldItems[index].object));
@@ -180,6 +191,10 @@ CoopBookAnswer Do(const CoopBookView& view, const CoopItemHand& hand) { return R
 CoopBookAnswer Do(const CoopBookView& view, const CoopItemUse& use) { return Run(view, &WriteCoopItemUse, use, &UseDedicatedCoopItem); }
 CoopBookAnswer Do(const CoopBookView& view, const CoopItemKeyOrder& key) { return Run(view, &WriteCoopItemKey, key, &PressDedicatedCoopItemKey); }
 CoopBookAnswer Do(const CoopBookView& view, const CoopPackOrder& pack) { return Run(view, &WriteCoopPackOrder, pack, &HandleDedicatedCoopPacks); }
+CoopBookAnswer Do(const CoopBookView& view, const CoopSectorItemsOrder& sector)
+{
+	return Run(view, &WriteCoopSectorItemsOrder, sector, &ArrangeDedicatedCoopSectorItems);
+}
 bool Works(const CoopBookAnswer& answer) { return answer.outcome == CoopBookOutcome::Applied; }
 
 void Strip(TacticalActor& merc)
@@ -202,7 +217,7 @@ std::size_t OnGround()
 
 void MakeItems()
 {
-	gMAXITEMS_READ = Tracer + 1;
+	gMAXITEMS_READ = Bomb + 1;
 	const auto item = [](UINT16 number, UINT32 itemClass, UINT8 perPocket, UINT16 size) {
 		Item[number].usItemClass = itemClass;
 		Item[number].ubPerPocket = perPocket;
@@ -221,12 +236,30 @@ void MakeItems()
 	item(Helmet, IC_ARMOUR, 1, 1);
 	item(Pack, IC_LBEGEAR, 1, 1);
 	item(BigThing, IC_MISC, 1, 2);
+	item(Scope, IC_MISC, 4, 0);
+	item(Crate, IC_AMMO, 1, 1);
+	item(NightGoggles, IC_FACE, 4, 0);
+	item(SunGoggles, IC_FACE, 4, 0);
+	item(GasMask, IC_FACE, 4, 0);
+	item(Canteen, IC_MISC, 4, 0);
+	item(Bomb, IC_BOMB, 4, 0);
+	Item[NightGoggles].nightvisionrangebonus = 10;
+	Item[SunGoggles].dayvisionrangebonus = 5;
+	Item[SunGoggles].brightlightvisionrangebonus = 10;
+	Item[GasMask].usItemFlag |= ITEM_gasmask;
+	Item[Canteen].usItemFlag2 |= ITEM_canteen;
+	Item[Canteen].usPortionSize = 20;
+	// A scope goes on the pistol, for five points.
+	Item[Scope].usItemFlag |= ITEM_attachment;
+	Item[Scope].ulAttachmentPoint = Item[Pistol].ulAvailableAttachmentPoint = 1;
+	Item[Scope].ubAttachToPointAPCost = 5;
 	// The class index of a gun is its own number, as in the game's tables.
 	Item[Pistol].ubClassIndex = Pistol;
 	Item[Rifle].ubClassIndex = Rifle;
 	Item[Clip].ubClassIndex = 1;
 	Item[Box].ubClassIndex = 2;
 	Item[Tracer].ubClassIndex = 3;
+	Item[Crate].ubClassIndex = 4;
 	// The same number as the box has among the magazines: a helmet is no box for all that.
 	Item[Helmet].ubClassIndex = 2;
 	Armour[2].ubArmourClass = ARMOURCLASS_HELMET;
@@ -242,6 +275,7 @@ void MakeItems()
 	Magazine[1] = {1, PistolRounds, 0, AMMO_MAGAZINE, Clip};
 	Magazine[2] = {1, BoxRounds, 0, AMMO_BOX, Box};
 	Magazine[3] = {1, PistolRounds, 1, AMMO_MAGAZINE, Tracer};
+	Magazine[4] = {1, CrateRounds, 0, AMMO_CRATE, Crate};
 	// By daylight everybody sees across the field.
 	gGameExternalOptions.ubStraightSightRange = 13;
 	for (INT8& share : gGameExternalOptions.ubBrightnessVisionMod) share = 100;

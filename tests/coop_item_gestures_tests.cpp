@@ -257,9 +257,6 @@ void OverTheWorld()
 	CHECK(ChooseAimAct(aim) == AimAct::Drop, "on the own tile it is put down");
 	aim.away = 1;
 	CHECK(ChooseAimAct(aim) == AimAct::Drop && OfferOf(AimAct::Drop, aim) == Offer::None, "beside the merc as well");
-	aim.sameLevel = false;
-	CHECK(ChooseAimAct(aim) == AimAct::Throw, "up on a roof it is thrown");
-	aim.sameLevel = true;
 	aim.away = 2;
 	CHECK(ChooseAimAct(aim) == AimAct::Throw && OfferOf(AimAct::Throw, aim) == Offer::None, "farther away it is thrown");
 	aim.person = aim.ours = true;
@@ -312,6 +309,9 @@ void Keys()
 		sector('S', false, CoopSectorItemsAct::SortAmmo), "what lies about, and Alt+A stays first aid");
 	CHECK(ChooseKey('B', false, false).does == KeyDoes::Pack && ChooseKey('B', false, false).pack == CoopPackAct::Everyone, "everybody's pack");
 	CHECK(ChooseKey('v', true, false).does == KeyDoes::Menu && nothing('v', false, false), "Ctrl+v is the menu");
+	CHECK(ChooseKey('B', false, false).newInventory && ChooseKey('q', false, true).newInventory && !ChooseKey('K', false, false).newInventory &&
+		!ChooseKey('Q', false, false).newInventory && !ChooseKey('M', false, false).newInventory,
+		"packs and the second set need stock's new inventory; Shift+K looks through the old one as well");
 	CHECK(ChooseKey('n', false, false).does == KeyDoes::NextUnderMouse && nothing('n', true, false), "n goes through who stands there");
 	CHECK(nothing('s', false, false) && nothing('b', false, false) && nothing('k', false, false) && nothing('a', false, true),
 		"small letters belong to others");

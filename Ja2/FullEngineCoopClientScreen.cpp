@@ -5418,6 +5418,10 @@ void AttachItemGestures() noexcept
 		if (GetFullEngineCoopClientRuntime().presentationView(shown)) ReloadCoopClientSquad(SquadView(shown, ControllerView(shown)));
 	};
 	hands.nextUnderMouse = [] { StepFullEngineCoopClientPresentationHover(); };
+	hands.whyNoOrder = [] {
+		FullEngineCoopClientPresentationView shown;
+		if (GetFullEngineCoopClientRuntime().presentationView(shown)) (void)SayWhyNoOrder(ControllerView(shown));
+	};
 	hands.escorted = [](TacticalEntityId person) { return Escorted(person); };
 	hands.notYet = FullEngineCoopClientOrderRefusalWords(FullEngineCoopClientOrderRefusal::CatchingUp);
 	hands.drop = pMessageStrings[MSG_DROP];

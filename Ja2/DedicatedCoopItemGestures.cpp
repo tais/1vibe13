@@ -490,13 +490,33 @@ OBJECTTYPE* ExchangedFor(TacticalActor& merc, OBJECTTYPE& held, int slot)
 	return &there;
 }
 
-// Why stock would not put it there, in words where it is silent; null when it would.
-const wchar_t* WhyNot(TacticalActor& merc, OBJECTTYPE& held, int slot, std::wstring& words)
+// The robot's weapon is built in, and stock's box that says so would stop the server. What it
+// fires goes in before stock asks; magazines out of a box would end in pockets it has not got.
+bool LoadsRobot(TacticalActor& robot, OBJECTTYPE& held)
+{
+	const OBJECTTYPE& weapon = robot.inventory()[HANDPOS];
+	if (LoadedWith(robot, held, HANDPOS)) return MagazineOf(held).ubMagType < AMMO_BOX;
+	return Item[weapon.usItem].usItemClass == IC_LAUNCHER && ValidLaunchable(held.usItem, weapon.usItem);
+}
+
+// Stock asks about a merge only on what is worn or in the hands, and only where its table
+// makes something of the two (SMInvClickCallback).
+bool Merges(const OBJECTTYPE& held, const OBJECTTYPE& there, int slot)
+{
+	return (slot == HELMETPOS || slot == VESTPOS || slot == LEGPOS || slot == HANDPOS || slot == SECONDHANDPOS) &&
+		ValidMerge(held.usItem, there.usItem);
+}
+
+// Why stock would not put it there, in words where it is silent; null when it would. In the
+// own pockets stock asks for room whatever the click means, and else where something is put
+// down.
+const wchar_t* WhyNot(TacticalActor& merc, OBJECTTYPE& held, int slot, CoopItemPutMode mode, bool own, std::wstring& words)
 {
 	OBJECTTYPE& there = merc.inventory()[slot];
-	// Its weapon is built in; the box that says so would stop the server.
-	if (AM_A_ROBOT((&merc)) && slot == HANDPOS && there.exists()) return szRobotText[0];
-	if (!CanItemFitInPosition(&merc, &held, static_cast<INT8>(slot), FALSE)) return DoesNotFit;
+	const bool place = mode == CoopItemPutMode::Place;
+	if (mode == CoopItemPutMode::Merge && !Merges(held, there, slot)) return DoesNotFit;
+	if (place && AM_A_ROBOT((&merc)) && slot == HANDPOS && there.exists() && !LoadsRobot(merc, held)) return szRobotText[0];
+	if ((own || place) && !CanItemFitInPosition(&merc, &held, static_cast<INT8>(slot), FALSE)) return DoesNotFit;
 	if (slot == HEAD1POS || slot == HEAD2POS)
 	{
 		const OBJECTTYPE& other = merc.inventory()[slot == HEAD1POS ? HEAD2POS : HEAD1POS];
@@ -526,13 +546,29 @@ bool BackpackMoves(TacticalActor& merc, bool comesOff)
 	if (!comesOff) merc.inventory().dropPackFlag() = FALSE;
 	else
 		for (UINT32 index = 0; index < guiNumWorldItems; ++index)
-			if (gWorldItems[index].soldierID == merc.identity().id() && gWorldItems[index].object.exists())
+			if (gWorldItems[index].fExists && gWorldItems[index].soldierID == merc.identity().id() && gWorldItems[index].object.exists())
 			{
 				merc.inventory().dropPackFlag() = TRUE;
 				break;
 			}
 	return true;
 }
+
+// Stock's button and its B key work on a pack that is worn or on one that was left behind.
+// However a gesture ends, a merc with a pack on the back has left none behind.
+class PackButton
+{
+public:
+	explicit PackButton(TacticalActor& merc) noexcept : merc_(merc) {}
+	~PackButton()
+	{
+		if (UsingNewInventorySystem() && merc_.inventory()[BPACKPOCKPOS].exists()) merc_.inventory().dropPackFlag() = FALSE;
+	}
+	PackButton(const PackButton&) = delete;
+	PackButton& operator=(const PackButton&) = delete;
+private:
+	TacticalActor& merc_;
+};
 
 // Ctrl on another item: one of the held ones to each in the stack, and in a fight each
 // costs what the item box would ask (SMInvClickCallback).
@@ -578,14 +614,16 @@ CoopBookAnswer Put(const CoopBookView& view, const CoopItemPut& put)
 	if (!part.exists()) return Stale();
 	const UINT16 item = part.usItem;
 	std::wstring words;
-	if (const wchar_t* const why = WhyNot(*taker, part, to, words)) return Refused(why);
+	if (const wchar_t* const why = WhyNot(*taker, part, to, put.mode, own, words)) return Refused(why);
 	const INT32 cost = own ? MoveCost(*giver, part, from, to) : 0;
 	if (own ? giver->actionPoints().current() < cost : !BothMayPass(*giver, *taker)) return Refused(TacticalStr[NotEnoughPoints]);
+	bool packs = false; // one pack or vest for another, which may be of the same kind
 	if (put.mode == CoopItemPutMode::Place)
 	{
 		// Nothing is exchanged that would have no place afterwards.
 		if (OBJECTTYPE* const exchanged = ExchangedFor(*taker, part, to))
 		{
+			packs = LbePlace(to);
 			const bool emptied = put.held.count >= source.ubNumberOfObjects;
 			const bool bothHands = ItemIsTwoHanded(item) && to == HANDPOS;
 			const bool home = emptied && Fits(*giver, *exchanged, from, true) && !(own && bothHands && from == SECONDHANDPOS);
@@ -599,6 +637,7 @@ CoopBookAnswer Put(const CoopBookView& view, const CoopItemPut& put)
 	Wake(*giver);
 	SelectedMerc selected(*giver);
 	Worn givers(*giver), takers(*taker);
+	const PackButton giversPack(*giver), takersPack(*taker);
 	if (from == BPACKPOCKPOS && UsingNewInventorySystem() && !BackpackMoves(*giver, true)) return Said(false);
 	const std::uint32_t before = MarkOf(target, false);
 	CoopItemNextHeld next;
@@ -620,7 +659,7 @@ CoopBookAnswer Put(const CoopBookView& view, const CoopItemPut& put)
 		}
 		changed = MarkOf(target, false) != before || MarkOf(held.object, false) != lifted;
 		// The rest goes back; whatever else is on the cursor now came out of the slot.
-		next = held.object.usItem == item || !changed ? held.putBack() : held.putAway(*taker);
+		next = (held.object.usItem == item && !packs) || !changed ? held.putBack() : held.putAway(*taker);
 		onGround = held.onGround;
 	}
 	if (changed)
@@ -821,6 +860,7 @@ CoopBookAnswer Hand(const CoopBookView& view, const CoopItemHand& hand)
 		level = static_cast<UINT8>(person->position().level());
 	}
 	if (TileIsOutOfBounds(tile)) return Refused(TacticalStr[PathBlocked]);
+	const PackButton pack(*giver);
 	if (from == BPACKPOCKPOS && UsingNewInventorySystem() && !BackpackMoves(*giver, true)) return Said(false);
 
 	const bool ours = person && person->roster().team() == gbPlayerNum && !AM_AN_EPC(person) &&
@@ -833,7 +873,8 @@ CoopBookAnswer Hand(const CoopBookView& view, const CoopItemHand& hand)
 	}
 	const INT16 away = PythSpacesAway(giver->position().gridNo(), tile);
 	if (ours && person != giver && away <= PASSING_ITEM_DISTANCE_OKLIFE) return Pass(*giver, *person, hand.held);
-	if (away <= 1 && (!person || person == giver) && level == giver->position().level()) return LayDown(*giver, hand.held, tile);
+	// Beside the merc it is laid down on the merc's own level, whichever one the player looks at.
+	if (away <= 1 && (!person || person == giver)) return LayDown(*giver, hand.held, tile);
 	return Throw(*giver, ours && person->vitals().health() >= OKLIFE && !(person->status().flags() & SOLDIER_VEHICLE) ? person : nullptr,
 		hand.held, tile, level);
 }

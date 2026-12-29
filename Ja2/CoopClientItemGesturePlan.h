@@ -72,7 +72,6 @@ struct Aim
 	bool ours = false;      // of the team, whoever commands them, and not a vehicle or an escorted person
 	bool robot = false;
 	bool talkable = false;
-	bool sameLevel = true;
 	std::int32_t away = 0;  // in tiles, as stock counts them
 };
 constexpr std::int32_t PassingDistance = 3; // PASSING_ITEM_DISTANCE_OKLIFE
@@ -85,7 +84,8 @@ constexpr AimAct ChooseAimAct(const Aim& aim) noexcept
 		if (aim.ours && aim.away <= PassingDistance) return AimAct::Pass;
 		return AimAct::Throw;
 	}
-	return aim.away <= 1 && aim.sameLevel ? AimAct::Drop : AimAct::Throw;
+	// Beside the merc stock lays it down on the merc's own level, whichever one is in view.
+	return aim.away <= 1 ? AimAct::Drop : AimAct::Throw;
 }
 constexpr Offer OfferOf(AimAct act, const Aim& aim) noexcept
 {
@@ -110,6 +110,7 @@ struct KeyChoice
 	CoopSession::CoopPackAct pack = CoopSession::CoopPackAct::Button;
 	CoopSession::CoopSectorItemsAct sector = CoopSession::CoopSectorItemsAct::Gather;
 	std::uint8_t quick = 0; // of Draw: which of the player's ten quick items, 0 to 9
+	bool newInventory = false; // stock has it only with its new inventory
 };
 constexpr KeyChoice Presses(CoopSession::CoopItemKey key, std::uint8_t quick = 0) noexcept
 {
@@ -124,6 +125,7 @@ constexpr KeyChoice Presses(CoopSession::CoopPackAct act) noexcept
 	KeyChoice choice;
 	choice.does = KeyDoes::Pack;
 	choice.pack = act;
+	choice.newInventory = true;
 	return choice;
 }
 constexpr KeyChoice Presses(CoopSession::CoopSectorItemsAct act) noexcept
@@ -162,7 +164,13 @@ constexpr KeyChoice ChooseKey(std::uint32_t key, bool ctrl, bool alt) noexcept
 		case 'M': return alt ? KeyChoice{} : Presses(ctrl ? Sector::Merge : Sector::Gather);
 		case 'N': return Presses(alt ? Item::GasMasks : ctrl ? Item::DayNight : Item::Goggles);
 		case 'n': return ctrl || alt ? KeyChoice{} : Presses(KeyDoes::NextUnderMouse);
-		case 'q': return alt && !ctrl ? Presses(Item::Sling) : KeyChoice{};
+		case 'q':
+		{
+			// HandleTBSwapGunsling, where Shift+K looks through the pockets of the old inventory too.
+			KeyChoice sling = alt && !ctrl ? Presses(Item::Sling) : KeyChoice{};
+			sling.newInventory = sling.does == KeyDoes::Item;
+			return sling;
+		}
 		case 'Q': return Presses(Item::DropHand);
 		case 'S': return Presses(Sector::SortAmmo);
 		case 'v': return ctrl && !alt ? Presses(KeyDoes::Menu) : KeyChoice{};

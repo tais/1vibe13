@@ -94,6 +94,13 @@ bool Held(const CoopClientItemView& view, CoopHeldItem& held) noexcept
 	return true;
 }
 
+// The selected merc takes an order now; else the player hears why not.
+bool TakesOrders(const CoopClientItemView& view) noexcept
+{
+	if (!view.mayAct && hands.whyNoOrder) hands.whyNoOrder();
+	return view.mayAct;
+}
+
 // ---- one order at a time ----
 
 constexpr std::uint64_t OrderWaits = 3000;  // for the line
@@ -314,7 +321,6 @@ Aim AimAt(const CoopClientItemView& view, TacticalEntityId target, bool talkable
 		aim.ours = team && !vehicle && !aim.robot && !(hands.escorted && hands.escorted(person->id));
 		aim.talkable = talkable;
 	}
-	aim.sameLevel = holder->level == (person ? person->level : view.level);
 	aim.away = TilesAway(holder->grid, person ? person->grid : tile, view.snapshot->dimensions().columns);
 	return aim;
 }
@@ -467,10 +473,9 @@ void Do(const KeyChoice& choice, const CoopClientItemView& view)
 		case KeyDoes::Pack:
 		case KeyDoes::Sector: break;
 	}
-	if (Busy() || !view.mayAct || !view.selected.valid()) return;
-	// Stock has these only with its new inventory.
-	const bool sling = choice.does == KeyDoes::Item && choice.key == CoopItemKey::Sling;
-	if ((sling || choice.does == KeyDoes::Pack) && !UsingNewInventorySystem()) return;
+	if (Busy() || !view.selected.valid()) return;
+	if (choice.newInventory && !UsingNewInventorySystem()) return;
+	if (!TakesOrders(view)) return;
 	if (choice.does == KeyDoes::Item)
 		PressKey(view.selected, choice.key, choice.key == CoopItemKey::Draw ? QuickItem(choice.quick) : 0);
 	else if (choice.does == KeyDoes::Pack) PressPack(view.selected, choice.pack, false);
@@ -626,13 +631,13 @@ CoopClientPocketClick ClickCoopClientPocket(const CoopClientItemView& view, std:
 
 void AttachCoopClientHeldItem(const CoopClientItemView& view, std::uint16_t slot) noexcept
 {
-	try { if (!Busy() && view.mayAct) Put(view, slot, CoopItemPutMode::Attach); }
+	try { if (!Busy() && TakesOrders(view)) Put(view, slot, CoopItemPutMode::Attach); }
 	catch (...) {}
 }
 
 void MergeCoopClientHeldItem(const CoopClientItemView& view, std::uint16_t slot, bool merge) noexcept
 {
-	try { if (!Busy() && view.mayAct) Put(view, slot, merge ? CoopItemPutMode::Merge : CoopItemPutMode::Place); }
+	try { if (!Busy() && TakesOrders(view)) Put(view, slot, merge ? CoopItemPutMode::Merge : CoopItemPutMode::Place); }
 	catch (...) {}
 }
 
@@ -641,7 +646,7 @@ void UseCoopClientHeldItem(const CoopClientItemView& view) noexcept
 	try
 	{
 		CoopItemUse use;
-		if (Busy() || !view.mayAct || !view.shown.valid() || !CoopClientMercPanelInReach() || !Held(view, use.held)) return;
+		if (Busy() || !view.shown.valid() || !CoopClientMercPanelInReach() || !TakesOrders(view) || !Held(view, use.held)) return;
 		use.on = view.shown;
 		CoopBookWriter order;
 		WriteCoopItemUse(order, use);
@@ -652,7 +657,7 @@ void UseCoopClientHeldItem(const CoopClientItemView& view) noexcept
 
 void HandCoopClientHeldItem(const CoopClientItemView& view, TacticalEntityId person, std::int32_t tile) noexcept
 {
-	try { if (view.mayAct) Hand(view, person, tile); }
+	try { if (TakesOrders(view)) Hand(view, person, tile); }
 	catch (...) {}
 }
 
@@ -660,7 +665,7 @@ void PressCoopClientPack(const CoopClientItemView& view, bool zipper, bool squad
 {
 	try
 	{
-		if (!Busy() && view.mayAct && view.shown.valid() && !Holding(view))
+		if (!Busy() && view.shown.valid() && !Holding(view) && TakesOrders(view))
 			PressPack(view.shown, zipper ? CoopPackAct::Zipper : CoopPackAct::Button, squad);
 	}
 	catch (...) {}
