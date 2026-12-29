@@ -385,6 +385,25 @@ bool DedicatedCoopTacticalJa2LiveState::prepareTakeMoney(
 	return onMainThread() && PrepareAuthoritativeTakeMoneyCommand(actor, sourceSlot, amount, command);
 }
 
+bool DedicatedCoopTacticalJa2LiveState::prepareVehicle(
+	TacticalEntityId actor,
+	TacticalEntityId vehicle,
+	AuthoritativeVehicleUse use,
+	std::uint8_t seat,
+	AuthoritativeVehicleCommand& command) const noexcept
+{
+	return onMainThread() && PrepareAuthoritativeVehicleCommand(actor, vehicle, use, seat, command);
+}
+
+DedicatedCoopMover DedicatedCoopTacticalJa2LiveState::moverFor(
+	TacticalEntityId actor,
+	std::uint16_t movementMode) const noexcept
+{
+	if (!onMainThread()) return {};
+	TacticalEntityId body = actor;
+	return TacticalMoverFor(actor, body, movementMode) ? DedicatedCoopMover{body, movementMode} : DedicatedCoopMover{};
+}
+
 DedicatedCoopApproach DedicatedCoopTacticalJa2LiveState::prepareTrapAnswer(
 	TacticalEntityId actor,
 	std::int32_t grid,

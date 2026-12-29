@@ -9,6 +9,7 @@
 #include "CoopClientSectorPicture.h"
 #include "CoopClientBattleView.h"
 #include "CoopClientPlacement.h"
+#include "CoopClientVehicleSeats.h"
 #include "FullEngineCoopClientPresentationActorProxyBank.h"
 #include "FullEngineCoopClientPresentationClickResolver.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -710,6 +711,7 @@ public:
 			hover = {};
 			return false;
 		}
+		NameCoopClientVehicle(*view.snapshot, hover);
 		return true;
 	}
 

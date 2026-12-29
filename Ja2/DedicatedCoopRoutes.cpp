@@ -12,6 +12,7 @@
 #include "Strategic Movement.h"
 #include "Strategic Path Types.h"
 #include "Strategic Pathing.h"
+#include "Map Screen Helicopter.h"
 #include "Map Screen Interface.h"
 #include "Campaign Types.h"
 #include "Assignments.h"
@@ -35,13 +36,7 @@ using CoopSession::MakeCoopBookAnswer;
 
 namespace
 {
-std::vector<TacticalEntityId> MembersOf(const CoopSession::CoopCampaignGroups& groups, const CoopSession::CoopCampaignGroup& group)
-{
-	std::vector<TacticalEntityId> members;
-	for (std::size_t i = 0; i < group.memberCount; ++i) members.push_back(groups.members[group.firstMember + i].actor);
-	return members;
-}
-
+// The people of a group. A car is a member of its own group too, but nobody's merc.
 const CoopSession::CoopCampaignGroup* Find(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId id) noexcept
 {
 	for (std::size_t i = 0; i < groups.groupCount; ++i)
@@ -58,13 +53,12 @@ std::int8_t ReasonNotToTravel(TacticalActor& merc)
 	return said >= 0 && said <= CoopSession::MaximumCoopRouteReason ? said : CoopSession::CoopRouteNoReason;
 }
 
-// The way a squad still has, from its mercs' own path: that names every sector, where
-// the squad's waypoints may only name the turns.
-void ReadWay(GROUP& group, const TacticalActor& first, CoopSession::CoopRouteSquad& squad)
+// The way a squad still has, from its mercs' own path, or a car from the car's: that names
+// every sector, where the squad's waypoints may only name the turns.
+void ReadWay(GROUP& group, const PathSt* node, CoopSession::CoopRouteSquad& squad)
 {
 	const CoopRouteSector here{group.ubSectorX, group.ubSectorY};
 	squad.way.push_back({here, 0});
-	const PathSt* node = first.strategicPath().head();
 	const auto sectorOf = [](const PathSt& at) {
 		return CoopRouteSector{static_cast<std::uint8_t>(at.uiSectorId % MAP_WORLD_X), static_cast<std::uint8_t>(at.uiSectorId / MAP_WORLD_X)};
 	};
@@ -82,14 +76,15 @@ void ReadWay(GROUP& group, const TacticalActor& first, CoopSession::CoopRouteSqu
 }
 
 template <class Visit>
-void ForEachMerc(Visit&& visit)
+void ForEachMerc(Visit&& visit, bool carsToo = false)
 {
 	auto& repository = GetJa2SoldierRepository();
 	const std::size_t last = gTacticalStatus.Team[OUR_TEAM].bLastID.i;
 	for (std::size_t slot = gTacticalStatus.Team[OUR_TEAM].bFirstID.i; slot <= last && slot < repository.capacity(); ++slot)
 	{
 		TacticalActor* const merc = repository.resolve(slot);
-		if (merc && merc->roster().active() && merc->roster().team() == OUR_TEAM && !(merc->status().flags() & SOLDIER_VEHICLE) &&
+		if (merc && merc->roster().active() && merc->roster().team() == OUR_TEAM &&
+			(carsToo || !(merc->status().flags() & SOLDIER_VEHICLE)) &&
 			GetJa2TacticalEntityId(*merc).valid()) visit(*merc);
 	}
 }
@@ -138,6 +133,19 @@ bool WalkedOut(const CoopSession::CoopRouteOrder& route, std::vector<DedicatedCo
 }
 }
 
+std::vector<TacticalEntityId> DedicatedCoopSquadMembers(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId squad)
+{
+	std::vector<TacticalEntityId> members;
+	const auto* const group = Find(groups, squad);
+	for (std::size_t i = 0; group && i < group->memberCount; ++i)
+	{
+		const TacticalEntityId actor = groups.members[group->firstMember + i].actor;
+		const TacticalActor* const member = ResolveJa2TacticalEntity(actor);
+		if (!member || !(member->status().flags() & SOLDIER_VEHICLE)) members.push_back(actor);
+	}
+	return members;
+}
+
 void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
 {
 	CoopSession::CoopCampaignGroups groups;
@@ -152,18 +160,21 @@ void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession
 			const auto& group = groups.groups[i];
 			GROUP* const native = ResolveJa2StrategicGroup(group.id);
 			const TacticalActor* const first = ResolveJa2TacticalEntity(groups.members[group.firstMember].actor);
-			if (group.z || group.vehicle || group.transportationMask != FOOT || !native || !first) continue;
+			if (group.z || !native || !first) continue;
+			const INT32 vehicle = DedicatedCoopRoadVehicleOf(*native);
+			if (vehicle < 0 && (group.vehicle || group.transportationMask != FOOT)) continue;
 			CoopSession::CoopRouteSquad squad;
 			squad.group = group.id;
-			squad.mayOrder = DedicatedCoopSquadObeys(view, MembersOf(groups, group));
+			squad.mayOrder = DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, group.id));
 			squad.onTheRoad = group.betweenSectors;
-			ReadWay(*native, *first, squad);
+			ReadWay(*native, vehicle < 0 ? first->strategicPath().head() : pVehicleList[vehicle].pMercPath, squad);
 			value.squads.push_back(std::move(squad));
 		}
 		ForEachMerc([&](TacticalActor& merc) {
 			const TacticalEntityId actor = GetJa2TacticalEntityId(merc);
-			value.mercs.push_back({actor, DedicatedCoopMercObeys(view, actor), ReasonNotToTravel(merc)});
-		});
+			const bool car = (merc.status().flags() & SOLDIER_VEHICLE) != 0;
+			value.mercs.push_back({actor, !car && DedicatedCoopMercObeys(view, actor), ReasonNotToTravel(merc)});
+		}, true);
 		CoopSession::WriteCoopRoutes(value, page);
 	}
 	(void)book.write(CoopBookChapter::Routes, CoopSession::CoopRoutesPage, page.bytes());
@@ -183,9 +194,9 @@ CoopBookAnswer RunDedicatedCoopRouteOrder(const CoopSession::CoopBookView& view,
 		const auto* const group = Find(groups, id);
 		if (!group || group->z || group->x != route.from.x || group->y != route.from.y || group->betweenSectors != route.onTheRoad)
 			return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-		if (!DedicatedCoopSquadObeys(view, MembersOf(groups, *group)))
+		if (!DedicatedCoopSquadObeys(view, DedicatedCoopSquadMembers(groups, id)))
 			return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersSquad);
-		for (const TacticalEntityId member : MembersOf(groups, *group))
+		for (const TacticalEntityId member : DedicatedCoopSquadMembers(groups, id))
 			if (const TacticalActor* const merc = ResolveJa2TacticalEntity(member);
 				merc && DedicatedCoopMapMercNow(view, *merc) != DedicatedCoopMapMerc::Elsewhere) standsHere = merc;
 	}
@@ -249,19 +260,24 @@ CoopBookAnswer RunDedicatedCoopSquadSplitOrder(const CoopSession::CoopBookView& 
 		if (squad >= goes.size()) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 		goes[squad] = true;
 	}
+	const auto drives = [&split](INT32 vehicle) {
+		return std::find(split.vehicles.begin(), split.vehicles.end(), vehicle) != split.vehicles.end();
+	};
 	struct Person { TacticalActor* merc; TacticalEntityId actor; bool goes, parts; };
 	std::vector<Person> people;
 	std::size_t found = 0;
 	ForEachMerc([&](TacticalActor& merc) {
 		const auto& place = merc.deployment();
 		const INT8 assignment = merc.assignment().current();
-		// SetUpMovingListsForSector's people; vehicles are the vehicles' own subject.
+		const INT32 vehicle = assignment == VEHICLE ? merc.deployment().vehicleId() : -1;
+		// SetUpMovingListsForSector's people; whoever is aboard Skyrider stays there.
 		if (place.sectorX() != split.sector.x || place.sectorY() != split.sector.y || place.sectorZ() || merc.vitals().health() < OKLIFE ||
 			assignment == IN_TRANSIT || assignment == ASSIGNMENT_POW || SPY_LOCATION(assignment) || assignment == ASSIGNMENT_MINIEVENT ||
-			assignment == ASSIGNMENT_REBELCOMMAND || assignment == VEHICLE || assignment < 0) return;
+			assignment == ASSIGNMENT_REBELCOMMAND || assignment < 0 ||
+			(assignment == VEHICLE && (!VehicleIdIsValid(vehicle) || vehicle == iHelicopterVehicleId))) return;
 		Person person{&merc, GetJa2TacticalEntityId(merc), false, false};
 		person.goes = std::find(split.going.begin(), split.going.end(), person.actor) != split.going.end();
-		person.parts = assignment < ON_DUTY ? person.goes != goes[static_cast<std::size_t>(assignment)] : person.goes;
+		person.parts = person.goes != (assignment < ON_DUTY ? goes[static_cast<std::size_t>(assignment)] : assignment == VEHICLE && drives(vehicle));
 		found += person.goes ? 1 : 0;
 		people.push_back(person);
 	});
@@ -269,10 +285,24 @@ CoopBookAnswer RunDedicatedCoopSquadSplitOrder(const CoopSession::CoopBookView& 
 	for (const Person& person : people)
 		if (person.parts && DedicatedCoopMapMercNow(view, *person.merc) == DedicatedCoopMapMerc::Fighting)
 			return DedicatedCoopMapMercRefusal(view, DedicatedCoopMapMerc::Fighting, *person.merc);
+	// A car without anybody who goes would be left with nobody, on its way nowhere.
+	for (const std::uint8_t vehicle : split.vehicles)
+		if (std::none_of(people.begin(), people.end(), [&](const Person& person) {
+			return person.goes && person.merc->assignment().current() == VEHICLE && person.merc->deployment().vehicleId() == vehicle; }))
+			return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 	const auto squadMembers = [](INT8 squad) {
 		std::vector<TacticalEntityId> members;
 		for (INT32 slot = 0; slot < NUMBER_OF_SOLDIERS_PER_SQUAD; ++slot)
 			if (const TacticalActor* const member = ResolveSquadMember(squad, slot)) members.push_back(GetJa2TacticalEntityId(*member));
+		return members;
+	};
+	// Everybody who goes with this merc, in their squad or their car.
+	const auto companions = [&](const TacticalActor& merc) {
+		if (merc.assignment().current() != VEHICLE) return squadMembers(merc.assignment().current());
+		std::vector<TacticalEntityId> members;
+		for (INT32 seat = 0; seat < MAXPASSENGERS; ++seat)
+			if (const TacticalActor* const rider = ResolveVehiclePassenger(merc.deployment().vehicleId(), seat))
+				members.push_back(GetJa2TacticalEntityId(*rider));
 		return members;
 	};
 	for (const Person& person : people)
@@ -283,7 +313,7 @@ CoopBookAnswer RunDedicatedCoopSquadSplitOrder(const CoopSession::CoopBookView& 
 		if (person.parts && person.merc->deployment().isBetweenSectors())
 			return MakeCoopBookAnswer(CoopBookOutcome::Refused, pMapErrorString[41]);
 		if (person.parts && !DedicatedCoopMercObeys(view, person.actor)) return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersMerc);
-		if (person.goes && !person.parts && !DedicatedCoopSquadObeys(view, squadMembers(person.merc->assignment().current())))
+		if (person.goes && !person.parts && !DedicatedCoopSquadObeys(view, companions(*person.merc)))
 			return MakeCoopBookAnswer(CoopBookOutcome::Refused, CoopSession::CoopRouteOthersSquad);
 	}
 	for (const Person& person : people)

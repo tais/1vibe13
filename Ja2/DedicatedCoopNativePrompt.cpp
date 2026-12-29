@@ -64,25 +64,25 @@ bool AskedNpcRequestor(UINT16 type) noexcept
 		// Daryl asks the merc who talks to him; "yes" takes them off the team, which either
 		// player may do on the map as well.
 		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
+		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
+		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
 			return true;
 		default:
-			return false;
+			return type == JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR;
 	}
 }
 
-// What an NPC asks and co-op cannot do yet (vehicles, the helicopter's repairs): the
-// server gives the stock "No", and they ask again when somebody talks to them once
-// more. The queen's prisoner answers her in the scene (Ja2/DedicatedCoopScenes.h).
+// What an NPC asks and co-op cannot do: the server gives the stock "No". Only the queen's
+// question to her prisoner is left here, for when it does not come in the scene, where a
+// player answers her (Ja2/DedicatedCoopScenes.h).
 bool DeclinedNpcRequestor(UINT16 type) noexcept
 {
 	switch (type)
 	{
-		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
-		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
 		case NPC_ACTION_PROMPT_PLAYER_TO_LIE:
 			return true;
 		default:
-			return type == JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR;
+			return false;
 	}
 }
 
