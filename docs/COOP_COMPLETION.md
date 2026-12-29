@@ -15234,7 +15234,8 @@ What a click could still cost by surprise is asked first, in stock's words: an a
 whole stack to change, the timer or frequency of a bomb. New receipt reasons: `ItemDoesNotFit` (70), `ItemNotInBattle` (71).
 
 **For other screens.** The map's inventory and the shop open the same box: they give the item's record or a way to find it,
-the place on the screen, and whether anything may be changed; the header lists what to call in a frame.
+the place on the screen, and whether anything may be changed; the header lists what to call in a frame. On the map, where
+the battle's panel is gone, the box puts its merc back into the list stock finds soldiers in.
 `DoItemBoxOrderOnMap` does the same orders for a merc who is on no battle map; there a bomb that goes off hurts the merc and
 their things, as in stock.
 
