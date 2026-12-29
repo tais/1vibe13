@@ -28,6 +28,7 @@
 #include "Quests.h"
 #include "renderworld.h"
 #include "screenids.h"
+#include "SoldierRepository.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
@@ -185,6 +186,17 @@ const CoopItem* Newest(const State& state)
 
 SoldierID OwnerOf(TacticalEntityId merc) { return SoldierID{merc.slot}; }
 
+// The panel of the battle keeps the list stock finds its mercs in, and takes it away
+// with it. Another screen's box puts its own merc there.
+void PutIntoDirectory(TacticalEntityId merc, Place place)
+{
+	auto& repository = GetJa2SoldierRepository();
+	if (place != Place::Map || !merc.valid() || merc.slot >= repository.capacity() || ResolveJa2TacticalEntity(merc)) return;
+	const TacticalActor* const soldier = repository.resolve(merc.slot);
+	if (soldier && soldier->roster().active() && soldier->identity().incarnation() == merc.incarnation)
+		(void)GetJa2TacticalEntityDirectory().activate(merc);
+}
+
 // The place of the attachment whose own box is open, -1 for the item itself.
 int Inside(State& state)
 {
@@ -271,7 +283,12 @@ void Forget(State& state) noexcept
 
 void Close(State& state)
 {
-	if (state.shows == Shows::Nothing) return;
+	if (state.shows == Shows::Nothing)
+	{
+		// One that did not open leaves nothing for the next one.
+		state.thing = {};
+		return;
+	}
 	{
 		const CoopClientItemBoxHands hands;
 		if (InItemDescriptionBox()) DeleteItemDescriptionBox();
@@ -330,6 +347,7 @@ bool OpenBox(State& state, const CoopClientItemBoxThing& thing)
 {
 	Close(state);
 	state.thing = thing;
+	PutIntoDirectory(thing.merc, thing.screen);
 	const CoopItem* const item = Newest(state);
 	if (!item || thing.object >= item->count()) return false;
 	if (item->item == MONEY && state.heldCopy.exists() && state.heldCopy.usItem != MONEY)
@@ -696,6 +714,7 @@ void Follow(State& state)
 			!state.heldCopy.exists()) DropQuestion(state);
 	}
 	if (state.shows == Shows::Nothing) return;
+	PutIntoDirectory(state.thing.merc, state.thing.screen);
 	if (!ResolveJa2TacticalEntity(state.thing.merc)) return Close(state);
 	if (state.shows == Shows::Ring)
 	{
@@ -771,6 +790,7 @@ void OpenKeyCell(State& state, UINT32 place)
 bool OpenRing(State& state, TacticalEntityId merc, Place screen)
 {
 	Close(state);
+	PutIntoDirectory(merc, screen);
 	TacticalActor* const soldier = ResolveJa2TacticalEntity(merc);
 	if (!soldier || !PicturesExist(screen)) return false;
 	state.thing.merc = merc;
