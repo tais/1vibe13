@@ -88,6 +88,17 @@ def door_point(probe, guard, deadline, grid):
     raise SmokeFailure(f"the door's tile {grid} never showed on the map view: {reply}")
 
 
+def raise_hand(probe, guard, deadline, point):
+    """Stock's hand cursor, which alone finds an open door: the right button held over the battle opens the menu of
+    ways to act, with its first button under the mouse; the hand is the middle button of the lowest row. False when
+    the menu did not open (the merc is busy), so that no click lands on the ground."""
+    probe.receive(probe.send("G_PRESS", *point, "RIGHT", 600), ("done", "error"), deadline, guard)
+    if not cursor_reply(probe, guard, deadline).get("action_menu"):
+        return False
+    click(probe, guard, deadline, point[0] + 21, point[1] + 40, "LEFT")
+    return True
+
+
 def door_menu(probe, guard, deadline, door, within=15):
     """Polls until stock's door menu is open on `door`; returns it."""
     until = min(deadline, time.monotonic() + within)
@@ -101,6 +112,7 @@ def door_menu(probe, guard, deadline, door, within=15):
 
 
 UNLOCK = 6  # HANDLE_DOOR_UNLOCK: stock's key row
+OK_HAND = 13  # FullEngineCoopClientCursor::PickupCombat, the hand cursor over what it can use
 
 
 def greyed_menu(probe, guard, deadline, door, within=15):
@@ -421,9 +433,25 @@ def main(argv=None):
         evidence["images"] = {"closed": closed_images, "open": door_images(probes, guard, deadline, seed["door"], True)}
         if any(image in closed_images for image in evidence["images"]["open"]):
             raise SmokeFailure(f"the open door still has the picture of the closed one: {evidence['images']}")
+        # An ordinary click walks through an open door; the hand cursor closes it.
+        on_door = picture_of(probe, guard, deadline, seed["door"])["points"]
+        if not on_door:
+            raise SmokeFailure("no point of the open door's picture is free")
+        point = tuple(on_door[len(on_door) // 2])
+        mouse_at(probe, guard, deadline, *point)
+        time.sleep(0.5)
+        evidence["cursor_over_open_door"] = cursor_reply(probe, guard, deadline).get("cursor")
+        if evidence["cursor_over_open_door"] == DOOR:
+            raise SmokeFailure("the ordinary cursor takes the open door")
         refused = []
         for _ in range(20):
             previous = (_states(probes, deadline, guard)[owner].get("receipt") or {}).get("command", 0)
+            if not raise_hand(probe, guard, deadline, point):
+                refused.append("no menu")
+                time.sleep(0.5)
+                continue
+            mouse_at(probe, guard, deadline, *point)
+            wait_cursor(probe, guard, deadline, OK_HAND)
             click(probe, guard, deadline, *point, "LEFT")
             try:
                 opened = wait_receipt(probes, guard, deadline, owner, previous, within=4)
