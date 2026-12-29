@@ -307,9 +307,6 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **What people ask you:** the server says no for you to a vehicle for sale and repairs to the helicopter, and a line in
   the messages says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
-- **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
-  them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the
-  sector open you fight them yourselves. The optional raids by bloodcats, zombies or bandits are not supported.
 - **Language:** English only.
 
 ## When something goes wrong

@@ -9,6 +9,7 @@
 #include "Auto Resolve.h"
 #include "Auto Resolve Coop.h"
 #include "Queen Command.h"
+#include "Creature Spreading.h"
 #include "Game Clock.h"
 #include "gameloop.h"
 #include "screenids.h"
@@ -33,6 +34,9 @@ namespace
 DedicatedCoopArrivalState* bound = nullptr;
 bool arrivalWaitsForMap = false;
 std::optional<DedicatedCoopArrivalSaveState> staged;
+static_assert(CREATURE_BATTLE_CODE_PREBATTLEINTERFACE == DedicatedCoopArrivalSavedCreatures::PlayersBattle &&
+	CREATURE_BATTLE_CODE_AUTORESOLVE == DedicatedCoopArrivalSavedCreatures::OthersBattle &&
+	CREATURE_ATTACK_TYPE_BANDIT == DedicatedCoopArrivalSavedCreatures::LastType, "saved attackers name these codes");
 static_assert(static_cast<unsigned>(DedicatedCoopArrivalKind::Battle) == 2 &&
 	static_cast<unsigned>(DedicatedCoopArrivalKind::MilitiaBattle) == 3 &&
 	DedicatedCoopArrivalState::Capacity == DedicatedCoopArrivalSaveMaximumDecisions, "saved arrivals name these kinds");
@@ -42,6 +46,11 @@ bool FitsCampaign(const GROUP* group, std::uint8_t x, std::uint8_t y, std::uint8
 {
 	return group && !group->fBetweenSectors && group->ubSectorX == x && group->ubSectorY == y && group->ubSectorZ == z &&
 		worldSeconds == GetWorldTotalSeconds();
+}
+// Nobody arrived: the attack itself has to wait still.
+bool AttackWaits(std::uint8_t x, std::uint8_t y, std::uint8_t z, std::uint32_t worldSeconds) noexcept
+{
+	return !z && worldSeconds == GetWorldTotalSeconds() && CreaturesAreAttacking(x, y);
 }
 bool SameContext(const DedicatedCoopArrivalDecision& a, const DedicatedCoopArrivalDecision& b) noexcept
 {
@@ -253,14 +262,18 @@ bool CaptureDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>& 
 		for (std::size_t i = 0; i < bound->count_; ++i)
 		{
 			const auto& pending = bound->decisions_[i];
-			const GROUP* group = ResolveJa2StrategicGroup(pending.group);
+			const GROUP* group = pending.group.valid() ? ResolveJa2StrategicGroup(pending.group) : nullptr;
 			const GROUP* dialog = pending.dialogGroup.valid() ? ResolveJa2StrategicGroup(pending.dialogGroup) : nullptr;
-			if (!FitsCampaign(group, pending.x, pending.y, pending.z, pending.worldSeconds) ||
+			if (pending.withoutGroup())
+			{
+				if (!AttackWaits(pending.x, pending.y, pending.z, pending.worldSeconds)) return false;
+			}
+			else if (!FitsCampaign(group, pending.x, pending.y, pending.z, pending.worldSeconds) ||
 				(pending.dialogGroup.valid() && !FitsCampaign(dialog, pending.x, pending.y, pending.z, pending.worldSeconds)))
 				return false;
 			DedicatedCoopArrivalSavedDecision decision;
 			decision.kind = static_cast<std::uint8_t>(pending.kind);
-			decision.group = group->ubGroupID; decision.dialogGroup = dialog ? dialog->ubGroupID : 0;
+			decision.group = group ? group->ubGroupID : 0; decision.dialogGroup = dialog ? dialog->ubGroupID : 0;
 			decision.reinforcement = static_cast<std::uint8_t>(pending.reinforcement);
 			decision.x = pending.x; decision.y = pending.y; decision.z = pending.z;
 			decision.encounterCode = pending.encounterCode; decision.squad = pending.squad;
@@ -270,6 +283,9 @@ bool CaptureDedicatedCoopArrivals(std::optional<DedicatedCoopArrivalSaveState>& 
 			decision.autoAmbush = pending.autoAmbush; decision.cantRetreat = pending.cantRetreat;
 			decision.worldSeconds = pending.worldSeconds;
 			saved.decisions.push_back(decision);
+			if (CreaturesAreAttacking(pending.x, pending.y) && !pending.z)
+				saved.creatures = {gubNumCreaturesAttackingTown, gubSectorIDOfCreatureAttack, guCreatureAttackType,
+					gubCreatureBattleCode, gsCreatureInsertionCode, gsCreatureInsertionGridNo};
 		}
 		if (!ValidDedicatedCoopArrivalSaveState(saved)) return false;
 		output = std::move(saved);
@@ -292,15 +308,27 @@ void AdoptStagedDedicatedCoopArrivals(DedicatedCoopArrivalState& state) noexcept
 	SetEnemyEncounterCode(saved.encounterCode);
 	gfHighPotentialForAmbush = saved.highPotentialForAmbush; gfAutoAmbush = saved.autoAmbush;
 	gfCantRetreatInPBI = saved.cantRetreat;
+	if (saved.creatures.number)
+	{
+		ResetCreatureAttackVariables();
+		gubNumCreaturesAttackingTown = saved.creatures.number;
+		gubSectorIDOfCreatureAttack = saved.creatures.sector;
+		guCreatureAttackType = saved.creatures.type;
+		gubCreatureBattleCode = saved.creatures.battleCode;
+		gsCreatureInsertionCode = saved.creatures.insertionCode;
+		gsCreatureInsertionGridNo = saved.creatures.insertionGridNo;
+	}
 	for (const auto& decision : saved.decisions)
 	{
 		DedicatedCoopArrivalDecision pending;
 		pending.kind = static_cast<DedicatedCoopArrivalKind>(decision.kind);
-		pending.group = GetJa2StrategicGroupId(decision.group);
+		if (decision.group) pending.group = GetJa2StrategicGroupId(decision.group);
 		if (decision.dialogGroup) pending.dialogGroup = GetJa2StrategicGroupId(decision.dialogGroup);
-		if (!FitsCampaign(ResolveJa2StrategicGroup(pending.group), decision.x, decision.y, decision.z, decision.worldSeconds) ||
-			(decision.dialogGroup && !FitsCampaign(ResolveJa2StrategicGroup(pending.dialogGroup), decision.x, decision.y,
-				decision.z, decision.worldSeconds))) return refuse();
+		if (!decision.group && !AttackWaits(decision.x, decision.y, decision.z, decision.worldSeconds)) return refuse();
+		if (decision.group &&
+			!FitsCampaign(ResolveJa2StrategicGroup(pending.group), decision.x, decision.y, decision.z, decision.worldSeconds)) return refuse();
+		if (decision.dialogGroup && !FitsCampaign(ResolveJa2StrategicGroup(pending.dialogGroup), decision.x, decision.y,
+				decision.z, decision.worldSeconds)) return refuse();
 		pending.worldSeconds = decision.worldSeconds;
 		pending.x = decision.x; pending.y = decision.y; pending.z = decision.z;
 		pending.encounterCode = decision.encounterCode; pending.squad = decision.squad;
@@ -516,6 +544,46 @@ bool DeferDedicatedCoopArrival(DedicatedCoopArrivalKind kind, const GROUP* group
 	candidate.id = bound->nextId_++;
 	bound->decisions_[bound->count_++] = candidate;
 	return true;
+}
+
+DedicatedCoopCreatureAttackResult DeferDedicatedCoopCreatureAttack() noexcept
+{
+	using Result = DedicatedCoopCreatureAttackResult;
+	const std::uint8_t x = SECTORX(gubSectorIDOfCreatureAttack), y = SECTORY(gubSectorIDOfCreatureAttack);
+	if (!bound || !CreaturesAreAttacking(x, y)) return Result::NoBattle;
+	if (!IsDedicatedCoopStarterMissionMapReady())
+	{
+		// Another sector is loaded and quiet: as an army's arrival, this waits a minute for the map.
+		if (GetCurrentScreen() != GAME_SCREEN || !IsJa2TacticalWorldLoaded() || IsJa2TacticalCombatActive() ||
+			gTacticalStatus.fEnemyInSector) return Result::NoBattle;
+		arrivalWaitsForMap = true;
+		std::printf("[dedicated] creatures wait for the map: sector=%u,%u; world=%d,%d,%d\n", unsigned(x), unsigned(y),
+			static_cast<int>(gWorldSectorX), static_cast<int>(gWorldSectorY), static_cast<int>(gbWorldSectorZ));
+		std::fflush(stdout);
+		return Result::WaitsForMap;
+	}
+	GROUP* const squad = FindNativePreBattleSquad(x, y);
+	if (!squad && !NativeOnlyUnconsciousMercsDefend(x, y) &&
+		(!NumNonPlayerTeamMembersInSector(x, y, MILITIA_TEAM) || !NoPlayerGroupInSector(x, y))) return Result::NoBattle;
+	SetEnemyEncounterCode(CreatureAttackEncounterCode());
+	std::printf("[dedicated] creatures attack: sector=%u,%u; number=%u; encounter=%u; by=%s\n", unsigned(x), unsigned(y),
+		unsigned(gubNumCreaturesAttackingTown), unsigned(GetEnemyEncounterCode()), squad ? "the players" : "autoresolve");
+	std::fflush(stdout);
+	if (squad) return DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, squad, squad) ? Result::Pending : Result::NoBattle;
+	InterruptTime(); StopTimeCompression(); PauseGame();
+	if (bound->failure_) return Result::Pending;
+	DedicatedCoopArrivalDecision candidate;
+	candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;
+	candidate.worldSeconds = GetWorldTotalSeconds();
+	candidate.x = x; candidate.y = y;
+	candidate.encounterCode = GetEnemyEncounterCode();
+	for (std::size_t i = 0; i < bound->count_; ++i)
+		if (SameContext(bound->decisions_[i], candidate)) return Result::Pending;
+	if (bound->count_ == bound->decisions_.size() || !bound->nextId_)
+	{ bound->failure_ = "arrival decision capacity exhausted"; return Result::Pending; }
+	candidate.id = bound->nextId_++;
+	bound->decisions_[bound->count_++] = candidate;
+	return Result::Pending;
 }
 
 DedicatedCoopArrivalReplyResult ReplyToDedicatedCoopArrival(std::uint64_t decision,
@@ -773,8 +841,10 @@ DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t
 		GetPendingNewScreen() == MSG_BOX_SCREEN || gfPreBattleInterfaceActive || gfTacticalTraversal || IsAutoResolveActive())
 		return Result::NativeContextUnavailable;
 	CoopSession::CoopCampaignGroups groups;
-	GROUP* group = CaptureDedicatedCoopCampaignGroups(groups) ? nullptr : ResolveJa2StrategicGroup(pending.group);
-	if (!group || (group->usGroupTeam != ENEMY_TEAM && group->usGroupTeam != OUR_TEAM) || group->fBetweenSectors ||
+	const bool bounded = !CaptureDedicatedCoopCampaignGroups(groups), creatures = pending.withoutGroup();
+	GROUP* group = bounded && !creatures ? ResolveJa2StrategicGroup(pending.group) : nullptr;
+	if (creatures ? !bounded || !CreaturesAreAttacking(pending.x, pending.y) :
+		!group || (group->usGroupTeam != ENEMY_TEAM && group->usGroupTeam != OUR_TEAM) || group->fBetweenSectors ||
 		group->ubSectorX != pending.x || group->ubSectorY != pending.y || group->ubSectorZ != pending.z)
 	{ bound->failure_ = "militia battle attacker changed before autoresolve"; return Result::Failed; }
 	auto* random = GetGameSimulationRandomSource();
@@ -782,7 +852,11 @@ DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t
 	{ bound->failure_ = "headless autoresolve simulation RNG unavailable"; return Result::Failed; }
 	NativeHeadlessAutoResolveSummary summary;
 	NativeHeadlessAutoResolveResult result;
-	try { result = RunHeadlessMilitiaAutoResolve(*group, summary); }
+	try
+	{
+		if (creatures) result = RunHeadlessCreatureAutoResolve(pending.x, pending.y, summary);
+		else result = RunHeadlessMilitiaAutoResolve(*group, summary);
+	}
 	catch (...) { bound->failure_ = "headless militia autoresolve threw"; return Result::Failed; }
 	if (!random->healthy()) { bound->failure_ = "headless autoresolve simulation RNG failed"; return Result::Failed; }
 	switch (result)
@@ -829,8 +903,10 @@ DedicatedCoopArrivalFightResult BeginDedicatedCoopArrivalFight(std::uint64_t dec
 	else
 	{
 		CoopSession::CoopCampaignGroups groups;
-		group = CaptureDedicatedCoopCampaignGroups(groups) ? nullptr : ResolveJa2StrategicGroup(pending.group);
-		if (!group || group->fBetweenSectors || group->ubSectorX != pending.x || group->ubSectorY != pending.y || group->ubSectorZ != pending.z)
+		const bool bounded = !CaptureDedicatedCoopCampaignGroups(groups);
+		if (bounded && !pending.withoutGroup()) group = ResolveJa2StrategicGroup(pending.group);
+		if (pending.withoutGroup() ? !bounded || !CreaturesAreAttacking(pending.x, pending.y) :
+			!group || group->fBetweenSectors || group->ubSectorX != pending.x || group->ubSectorY != pending.y || group->ubSectorZ != pending.z)
 			return Result::GroupChanged;
 	}
 	auto* random = GetGameSimulationRandomSource();
@@ -841,7 +917,8 @@ DedicatedCoopArrivalFightResult BeginDedicatedCoopArrivalFight(std::uint64_t dec
 	}
 	try
 	{
-		switch (prepared ? BeginPreparedPacedBattle() : BeginMilitiaPacedBattle(*group))
+		switch (prepared ? BeginPreparedPacedBattle() : group ? BeginMilitiaPacedBattle(*group) :
+			BeginCreaturePacedBattle(pending.x, pending.y))
 		{
 			case NativePacedBattleStart::InvalidContext: return Result::NativeContextUnavailable;
 			case NativePacedBattleStart::UnsupportedContext: return Result::NotOffered;

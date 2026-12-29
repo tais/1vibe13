@@ -191,6 +191,19 @@ NativePacedBattleStart BeginMilitiaPacedBattle( GROUP& attacker )
 	return NativePacedBattleStart::Started;
 }
 
+NativePacedBattleStart BeginCreaturePacedBattle( UINT8 ubSectorX, UINT8 ubSectorY )
+{
+	using Result = NativeHeadlessAutoResolveResult;
+	if( gfPacedBattle ) return NativePacedBattleStart::InvalidContext;
+	bool unconscious = false;
+	const Result refused = CheckCreatureAutoResolve( ubSectorX, ubSectorY, unconscious );
+	if( refused != Result::Victory )
+		return refused == Result::InvalidContext ? NativePacedBattleStart::InvalidContext : NativePacedBattleStart::UnsupportedContext;
+	SetEnemyEncounterCode( CreatureAttackEncounterCode() );
+	Start( ubSectorX, ubSectorY, unconscious );
+	return NativePacedBattleStart::Started;
+}
+
 void StepPacedBattle( UINT64 uiNowMilliseconds )
 {
 	if( !gfPacedBattle || !gpAR ) return;

@@ -5812,6 +5812,16 @@ static INT32 AutoResolveCorpseGridNo()
 	return RandomGridNo();
 }
 
+// Our own squads stand there, and fight their own battles.
+static bool PlayerGroupStandsThere( UINT8 x, UINT8 y )
+{
+	for( GROUP* group = gpGroupList; group; group = group->next )
+		if( group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors &&
+			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ && !GroupHasInTransitDeadOrPOWMercs( group ) )
+			return true;
+	return false;
+}
+
 // Whether the army's battle over this sector is one nobody of ours can fight. Victory: it is.
 NativeHeadlessAutoResolveResult CheckMilitiaAutoResolve( GROUP& attacker, bool& unconscious )
 {
@@ -5821,18 +5831,29 @@ NativeHeadlessAutoResolveResult CheckMilitiaAutoResolve( GROUP& attacker, bool& 
 		x < 1 || x > 16 || y < 1 || y > 16 )
 		return Result::InvalidContext;
 	// Battles with the army where no merc of ours can fight, whichever side
-	// arrived: creatures, bloodcats, zombies and bandits keep their own
-	// town-attack bookkeeping and are not covered here.
+	// arrived. Creatures, bloodcats, zombies and bandits come without a group.
 	unconscious = NativeOnlyUnconsciousMercsDefend( x, y );
 	const bool arrived = unconscious && attacker.usGroupTeam == OUR_TEAM && attacker.pPlayerList;
 	if( ( !arrived && ( attacker.usGroupTeam != ENEMY_TEAM || !attacker.pEnemyGroup ) ) || attacker.fBetweenSectors || attacker.ubSectorZ ||
 		( IsJa2TacticalWorldLoaded() && gWorldSectorX == x && gWorldSectorY == y && !gbWorldSectorZ ) ||
 		( !unconscious && !NumNonPlayerTeamMembersInSector( x, y, MILITIA_TEAM ) ) || !NumNonPlayerTeamMembersInSector( x, y, ENEMY_TEAM ) )
 		return Result::UnsupportedContext;
-	for( GROUP* group = gpGroupList; group && !unconscious; group = group->next )
-		if( group->usGroupTeam == OUR_TEAM && group->ubGroupSize && !group->fBetweenSectors &&
-			group->ubSectorX == x && group->ubSectorY == y && !group->ubSectorZ && !GroupHasInTransitDeadOrPOWMercs( group ) )
-			return Result::UnsupportedContext; // mercs fight their own battles
+	if( !unconscious && PlayerGroupStandsThere( x, y ) )
+		return Result::UnsupportedContext; // mercs fight their own battles
+	return Result::Victory;
+}
+
+// The same for creatures who attack a town, or a raid.
+NativeHeadlessAutoResolveResult CheckCreatureAutoResolve( UINT8 x, UINT8 y, bool& unconscious )
+{
+	using Result = NativeHeadlessAutoResolveResult;
+	if( gpAR || gfHeadlessAutoResolve || gfPreBattleInterfaceActive || IsHeadlessPreBattleActive() || ResolvePreBattleGroup() ||
+		x < 1 || x > 16 || y < 1 || y > 16 || !CreaturesAreAttacking( x, y ) )
+		return Result::InvalidContext;
+	unconscious = NativeOnlyUnconsciousMercsDefend( x, y );
+	if( ( IsJa2TacticalWorldLoaded() && gWorldSectorX == x && gWorldSectorY == y && !gbWorldSectorZ ) ||
+		( !unconscious && ( !NumNonPlayerTeamMembersInSector( x, y, MILITIA_TEAM ) || PlayerGroupStandsThere( x, y ) ) ) )
+		return Result::UnsupportedContext;
 	return Result::Victory;
 }
 
@@ -5855,20 +5876,11 @@ void SetUpHeadlessAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN fWakeUp
 	gpAR->fExpanding = FALSE;
 }
 
-NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
+// The whole battle at once, from stock's window to its Done button.
+static NativeHeadlessAutoResolveResult FightHeadlessAutoResolve( UINT8 x, UINT8 y, bool unconscious,
 	NativeHeadlessAutoResolveSummary& summary )
 {
 	using Result = NativeHeadlessAutoResolveResult;
-	const UINT8 x = attacker.ubSectorX, y = attacker.ubSectorY;
-	bool unconscious = false;
-	if( const Result refused = CheckMilitiaAutoResolve( attacker, unconscious ); refused != Result::Victory )
-		return refused;
-
-	// As the stock pre-battle interface does: an attack on a town or a SAM site
-	// is an invasion, and gives its defenders no advantage.
-	SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );
-	if( !SetPreBattleGroup( &attacker ) )
-		return Result::InvalidContext;
 	// Stock has its autoresolve screen open from here on, and gives both sides soldiers of their own
 	// because of it. Without it they would need places in the loaded sector, 64 for each side, and the
 	// queen's bigger attacks have more. No loaded sector's soldiers take part: a battle that came out of
@@ -5918,6 +5930,36 @@ NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
 		case BATTLE_RETREAT: return Result::Retreat;
 		default: return Result::Stalled;
 	}
+}
+
+NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,
+	NativeHeadlessAutoResolveSummary& summary )
+{
+	using Result = NativeHeadlessAutoResolveResult;
+	bool unconscious = false;
+	if( const Result refused = CheckMilitiaAutoResolve( attacker, unconscious ); refused != Result::Victory )
+		return refused;
+
+	// As the stock pre-battle interface does: an attack on a town or a SAM site
+	// is an invasion, and gives its defenders no advantage.
+	SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );
+	const UINT8 x = attacker.ubSectorX, y = attacker.ubSectorY; // who loses is gone afterwards
+	if( !SetPreBattleGroup( &attacker ) )
+		return Result::InvalidContext;
+	return FightHeadlessAutoResolve( x, y, unconscious, summary );
+}
+
+NativeHeadlessAutoResolveResult RunHeadlessCreatureAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY,
+	NativeHeadlessAutoResolveSummary& summary )
+{
+	using Result = NativeHeadlessAutoResolveResult;
+	bool unconscious = false;
+	if( const Result refused = CheckCreatureAutoResolve( ubSectorX, ubSectorY, unconscious ); refused != Result::Victory )
+		return refused;
+	SetEnemyEncounterCode( CreatureAttackEncounterCode() );
+	const Result result = FightHeadlessAutoResolve( ubSectorX, ubSectorY, unconscious, summary );
+	ResetCreatureAttackVariables(); // whoever won
+	return result;
 }
 
 void ApplyHeadlessAutoResolveSectorLoss()

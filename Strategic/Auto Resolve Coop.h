@@ -16,6 +16,8 @@ NativePacedBattleStart BeginPreparedPacedBattle();
 // The battle of militia or unconscious mercs alone, for which stock opens autoresolve by
 // itself. Refuses what RunHeadlessMilitiaAutoResolve refuses.
 NativePacedBattleStart BeginMilitiaPacedBattle( GROUP& attacker );
+// The same against creatures, or a raid.
+NativePacedBattleStart BeginCreaturePacedBattle( UINT8 ubSectorX, UINT8 ubSectorY );
 bool IsPacedBattleActive() noexcept;
 
 // One frame, at the caller's own real time: a long gap counts as a short one.

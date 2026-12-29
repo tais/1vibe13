@@ -1,7 +1,8 @@
 // Stock's autoresolve on a co-op server: the army meets two mercs of two players (or the
 // militia), and the battle is fought by the real autoresolve code, step by step, through
 // the orders and pages of the shared book. No battle rule is replaced; the enemies are
-// only made easy to hit. Each case runs in its own process.
+// only made easy to hit. Creatures who attack the sector come without a group, and are met
+// in the same panel and the same window. Each case runs in its own process.
 #include "DedicatedCoopArrival.h"
 #include "DedicatedCoopAutoResolve.h"
 #include "DedicatedCoopBook.h"
@@ -22,6 +23,7 @@
 #include "Map Screen Interface.h"
 #include "Map Screen Interface Map.h"
 #include "Queen Command.h"
+#include "Creature Spreading.h"
 #include "strategic.h"
 #include "Strategic AI.h"
 #include "Animation Data.h"
@@ -421,6 +423,159 @@ void Militia(DedicatedCoopArrivalState& state, std::uint64_t decision, UINT8 arm
 		"the campaign goes on");
 	CHECK(!GetGroup(army), "without the army");
 }
+
+// Stock has chosen the sector and the number, and would open its screens now.
+void CreaturesCome(UINT8 code)
+{
+	ResetCreatureAttackVariables();
+	guCreatureAttackType = CREATURE_ATTACK_TYPE_CREATURE;
+	gubNumCreaturesAttackingTown = 3; gubSectorIDOfCreatureAttack = SECTOR(9, 1); gubCreatureBattleCode = code;
+	gsCreatureInsertionCode = INSERTION_CODE_WEST; gsCreatureInsertionGridNo = 12345;
+}
+bool NoCreaturesLeft() { return !gubNumCreaturesAttackingTown && !gubCreatureBattleCode && !CreaturesAreAttacking(9, 1); }
+
+// The server stops while the players still think, and another process goes on.
+void StopAndResume(DedicatedCoopArrivalState& state, bool withoutGroup)
+{
+	std::optional<DedicatedCoopArrivalSaveState> saved;
+	std::vector<std::uint8_t> bytes, again;
+	DedicatedCoopArrivalSaveState loaded;
+	CHECK(DedicatedCoopArrivalsSavable() && CaptureDedicatedCoopArrivals(saved) && saved && saved->creatures.number == 3 &&
+		(saved->decisions[0].group == 0) == withoutGroup && EncodeDedicatedCoopArrivalSaveState(*saved, bytes) &&
+		DecodeDedicatedCoopArrivalSaveState(bytes, loaded) && EncodeDedicatedCoopArrivalSaveState(loaded, again) && again == bytes,
+		"the attack survives its own bytes");
+	if (failures) return;
+	auto damaged = bytes;
+	damaged.resize(bytes.size() - 12); damaged[0] = 1;
+	DedicatedCoopArrivalSaveState other;
+	CHECK(DecodeDedicatedCoopArrivalSaveState(damaged, other) != withoutGroup, "nobody is asked about nobody, and an older save keeps its form");
+	damaged = bytes; damaged[bytes.size() - 10] ^= 1;
+	CHECK(!DecodeDedicatedCoopArrivalSaveState(damaged, other), "nor about creatures who attack somewhere else");
+	const auto persistent = gfPersistantPBI; const auto code = GetEnemyEncounterCode();
+	const auto x = gubPBSectorX, y = gubPBSectorY, z = gubPBSectorZ;
+	UnbindDedicatedCoopArrivalState(state); state.reset();
+	ResetCreatureAttackVariables(); guCreatureAttackType = CREATURE_ATTACK_TYPE_BANDIT; SetEnemyEncounterCode(NO_ENCOUNTER_CODE);
+	gfPersistantPBI = persistent; gubPBSectorX = x; gubPBSectorY = y; gubPBSectorZ = z;
+	StageDedicatedCoopArrivals(std::move(loaded));
+	CHECK(BindDedicatedCoopArrivalState(state) && !state.failure() && state.size() == 1 && state.front() && state.front()->withoutGroup() == withoutGroup &&
+		CreaturesAreAttacking(9, 1) && gubNumCreaturesAttackingTown == 3 && guCreatureAttackType == CREATURE_ATTACK_TYPE_CREATURE &&
+		gsCreatureInsertionCode == INSERTION_CODE_WEST && gsCreatureInsertionGridNo == 12345 && GetEnemyEncounterCode() == code,
+		"the next server knows them all");
+}
+
+bool AreCreatures(const CoopAutoResolveFight& fight)
+{
+	return std::all_of(fight.enemies.begin(), fight.enemies.end(), [](const CoopAutoResolveOther& other) {
+		return other.cell == CoopAutoResolveKind::YoungMale || other.cell == CoopAutoResolveKind::YoungFemale ||
+			other.cell == CoopAutoResolveKind::AdultMale || other.cell == CoopAutoResolveKind::AdultFemale;
+	});
+}
+
+// Creatures attack the sector two mercs are in: the players' panel, and stock's autoresolve if they want it.
+int CreaturesMeetMercs(DedicatedCoopArrivalState& state, TacticalActor& ann)
+{
+	using Prepared = DedicatedCoopArrivalPrepareResult;
+	GROUP* const own = GetGroup(ann.deployment().groupId());
+	CreaturesCome(CREATURE_BATTLE_CODE_PREBATTLEINTERFACE);
+	CHECK(FindNativePreBattleSquad(9, 1) && !FindNativePreBattleSquad(8, 1), "somebody there can speak for the battle");
+	CHECK(DeferDedicatedCoopCreatureAttack() == DedicatedCoopCreatureAttackResult::Pending && state.size() == 1 && !state.failure() &&
+		state.front()->kind == DedicatedCoopArrivalKind::Battle && !state.front()->withoutGroup(), "the players are asked");
+	CHECK(DeferDedicatedCoopCreatureAttack() == DedicatedCoopCreatureAttackResult::Pending && state.size() == 1, "once");
+	if (failures) return 1;
+	StopAndResume(state, false);
+	if (failures) return 1;
+	auto decision = state.front()->id;
+	NativePreBattlePreparation report;
+	const auto prepared = PrepareDedicatedCoopArrivalBattle(decision, report);
+	CHECK(prepared == Prepared::Prepared && report.involvedMercs == 2, "the panel opens for both");
+	CHECK(report.encounterCode == CREATURE_ATTACK_CODE && !report.enemiesKnown && !report.enemies, "about creatures, and nobody knows how many");
+	CHECK(report.actions.autoResolve && report.actions.enterSector && !report.actions.retreat && !report.actions.tacticalPlacement,
+		"who can be met by themselves or in the sector, but not left");
+	CHECK(own && ResolvePreBattleGroup() == FindNativePreBattleSquad(9, 1) && gubPBSectorX == 9 && gubPBSectorY == 1 && !gubPBSectorZ, "in the sector they attack");
+	CHECK(PrepareDedicatedCoopArrivalBattle(decision, report) == Prepared::Prepared, "a second look changes nothing");
+	StopAndResume(state, false);
+	if (failures) return 1;
+	decision = state.front()->id;
+	Table table;
+	CHECK(table.order(0, Order::Start, decision).outcome == Outcome::Applied && table.frame() && gpAR, "autoresolve begins");
+	if (!gpAR) return 1;
+	CoopAutoResolveFight fight;
+	CHECK(table.fight(0, fight) && fight.encounterCode == CREATURE_ATTACK_CODE && fight.mercs.size() == 2 && fight.enemyCount == 3 &&
+		fight.enemies.size() == 3 && AreCreatures(fight), "against three creatures");
+	Uneven();
+	CHECK(table.fightOn(decision), "the battle comes to an end");
+	CoopAutoResolveState now;
+	CHECK(table.state(1, now) && now.status == Status::Victory && now.aliveMercs == 2, "which the mercs win");
+	CHECK(table.order(1, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() &&
+		!state.size(), "the campaign goes on");
+	CHECK(NoCreaturesLeft() && !StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled, "without the creatures, and the sector is ours");
+	return failures ? 1 : 0;
+}
+
+// Nobody of the players can fight them: the militia do, before their eyes, or the creatures win.
+int CreaturesMeetOthers(DedicatedCoopArrivalState& state, bool creaturesWin)
+{
+	CreaturesCome(CREATURE_BATTLE_CODE_AUTORESOLVE);
+	CHECK(DeferDedicatedCoopCreatureAttack() == DedicatedCoopCreatureAttackResult::Pending && state.size() == 1 && !state.failure() &&
+		state.front()->withoutGroup() && state.front()->x == 9 && state.front()->y == 1, "nobody is asked, and nobody arrived");
+	CHECK(DeferDedicatedCoopCreatureAttack() == DedicatedCoopCreatureAttackResult::Pending && state.size() == 1, "once");
+	CoopCampaignArrival shown;
+	CHECK(state.captureObservation(shown) && !shown.decision, "no panel opens");
+	if (failures) return 1;
+	StopAndResume(state, true);
+	if (failures) return 1;
+	auto decision = state.front()->id;
+	Table table;
+	table.militia = decision;
+	CHECK(table.frame() && DedicatedCoopAutoResolveActive() && gpAR, "the window opens by itself");
+	if (!gpAR) return 1;
+	CoopAutoResolveFight fight;
+	CoopAutoResolveState now;
+	CHECK(table.fight(0, fight) && fight.militiaCount == (creaturesWin ? 0 : 9) && fight.mercs.size() == 2 && fight.enemyCount == 3 && AreCreatures(fight),
+		"three creatures against whoever is there");
+	if (creaturesWin)
+	{
+		for (INT32 i = 0; i < gpAR->ubEnemies; ++i) gpEnemies[i].usAttack = 1000;
+		CHECK(table.fightOn(decision) && table.state(0, now) && now.status == Status::Defeat && !now.aliveMercs, "two unconscious mercs stop nobody");
+		CHECK(table.order(0, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() &&
+			!state.size() && NoCreaturesLeft(), "the campaign goes on");
+		CHECK(!StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled, "and creatures hold no sector");
+		return failures ? 1 : 0;
+	}
+	Uneven();
+	CHECK(table.fightOn(decision), "the battle comes to an end");
+	CHECK(table.state(0, now) && now.status == Status::Victory && now.aliveMilitia, "the militia hold the town");
+	CHECK(table.order(0, Order::Done, decision).outcome == Outcome::Applied && table.frame() && !table.failure && !DedicatedCoopAutoResolveActive() &&
+		!state.size() && NoCreaturesLeft(), "the campaign goes on");
+	if (failures) return 1;
+	// They come again, and no player watches: the server settles it at once, whoever wins.
+	CreaturesCome(CREATURE_BATTLE_CODE_AUTORESOLVE);
+	CHECK(DeferDedicatedCoopCreatureAttack() == DedicatedCoopCreatureAttackResult::Pending && state.front() && state.front()->id > decision, "another attack");
+	if (failures) return 1;
+	decision = state.front()->id;
+	DedicatedCoopMilitiaBattleOutcome outcome;
+	CHECK(ResolveDedicatedCoopMilitiaBattle(decision, outcome) == DedicatedCoopMilitiaBattleResult::Resolved && outcome.x == 9 && outcome.y == 1 &&
+		outcome.enemies == 3 && outcome.militia, "is fought to its end");
+	ApplyHeadlessAutoResolveSectorLoss();
+	CHECK(!state.size() && !state.failure() && !gpAR && NoCreaturesLeft() && !StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled,
+		"and the sector is ours after it, too");
+	return failures ? 1 : 0;
+}
+
+// What the server cannot offer leaves the attack to its caller, untouched.
+void NoCreatureBattle(DedicatedCoopArrivalState& state)
+{
+	using Result = DedicatedCoopCreatureAttackResult;
+	const auto code = GetEnemyEncounterCode();
+	CHECK(DeferDedicatedCoopCreatureAttack() == Result::NoBattle && !state.size(), "no attack, no battle");
+	CreaturesCome(CREATURE_BATTLE_CODE_TACTICALLYADD);
+	CHECK(DeferDedicatedCoopCreatureAttack() == Result::NoBattle && !state.size(), "in the loaded sector they come as in stock");
+	CreaturesCome(CREATURE_BATTLE_CODE_PREBATTLEINTERFACE);
+	gubSectorIDOfCreatureAttack = SECTOR(8, 1);
+	CHECK(DeferDedicatedCoopCreatureAttack() == Result::NoBattle && !state.size() && gubNumCreaturesAttackingTown == 3 && GetEnemyEncounterCode() == code &&
+		!DedicatedCoopArrivalWaitsForMap(), "nobody of ours is in that sector");
+	ResetCreatureAttackVariables();
+}
 }
 
 int main(int argc, char** argv)
@@ -429,7 +584,9 @@ int main(int argc, char** argv)
 	const auto wanted = [&](const char* name) { return argc == 2 && std::strcmp(argv[1], name) == 0; };
 	const bool militia = wanted("--militia"), atOnce = wanted("--server-stops"), leave = wanted("--retreat"),
 		captured = wanted("--surrender"), prisoner = wanted("--one-surrenders");
-	if (argc > 2 || (argc == 2 && !militia && !atOnce && !leave && !captured && !prisoner)) return 2;
+	const bool creatures = wanted("--creatures"), creaturesMilitia = wanted("--creatures-militia"), creaturesWin = wanted("--creatures-win");
+	const bool attacked = creatures || creaturesMilitia || creaturesWin;
+	if (argc > 2 || (argc == 2 && !militia && !atOnce && !leave && !captured && !prisoner && !attacked)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	// As on a server: a failed assertion ends the step with its own words.
 	DedicatedServerOptions options; options.enabled = true; options.mode = DedicatedServerMode::Coop;
@@ -504,9 +661,24 @@ int main(int argc, char** argv)
 		gModSettings.iInitialPOWItemGridNo[place] = 2000 + place;
 	}
 	InitSquads();
-	TacticalActor& ann = Merc(0, militia ? 1 : 100);
-	TacticalActor& bob = Merc(1, militia ? 1 : 100);
-	if (militia) SectorInfo[SECTOR(9, 1)].ubNumberOfCivsAtLevel[REGULAR_MILITIA] = 9;
+	const INT8 health = militia || creaturesMilitia || creaturesWin ? 1 : 100;
+	TacticalActor& ann = Merc(0, health);
+	TacticalActor& bob = Merc(1, health);
+	if (militia || creaturesMilitia) SectorInfo[SECTOR(9, 1)].ubNumberOfCivsAtLevel[REGULAR_MILITIA] = 9;
+	if (attacked)
+	{
+		DedicatedCoopArrivalState state;
+		CHECK(!failures && BindDedicatedCoopArrivalState(state), "the server keeps arrivals");
+		if (!failures) NoCreatureBattle(state);
+		if (!failures) (void)(creatures ? CreaturesMeetMercs(state, ann) : CreaturesMeetOthers(state, creaturesWin));
+		CHECK(GetPendingNewScreen() != MSG_BOX_SCREEN && !PauseStateLocked() && !IsJa2TacticalWorldLoaded(), "no box waits, and no sector is open");
+		ResetDedicatedCoopAutoResolve();
+		UnbindDedicatedCoopArrivalState(state);
+		RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+		std::error_code ignored; std::filesystem::remove_all(root, ignored);
+		if (!failures) std::printf("co-op autoresolve (%s) passed\n", argv[1] + 2);
+		return failures ? 1 : 0;
+	}
 	GROUP* const attacker = CreateNewEnemyGroupDepartingFromSector(SECTOR(10, 1), 0, 3, 0, 0, 0, 0);
 	CHECK(attacker && attacker->ubGroupID, "the army has a real group");
 	if (failures) return 1;

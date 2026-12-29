@@ -14164,21 +14164,35 @@ fought there since (`zc4ndltw`) went on to its end without such an interrupt.
 ### Creatures in a town
 
 Holding three of the four mine towns that creatures can infest starts stock's creature quest, and from then on creatures
-may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. The server
-has neither for creatures, so the campaign stood still for good, and a stop of the server ended without a save. Decided on
-2026-12-24, until such battles exist: whoever is there beats the creatures off (`CoopTownBeatsOffCreatures`, Strategic/Creature
-Spreading.cpp). `full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and
-event:
+may attack a town at night. Stock settles that in its autoresolve or its pre-battle screen, behind a pause lock. On the
+server that held the campaign for good; from 2026-12-24 until 2026-12-29 whoever was there beat the creatures off without a
+battle. Now the attack is the players' own battle, in the windows they know (`DeferDedicatedCoopCreatureAttack`,
+Ja2/DedicatedCoopArrival.cpp):
+- **A squad of theirs is there:** the pre-battle panel opens, with stock's heading for the attack and no number. Autoresolve
+  shows the creatures in stock's window, and Go to Sector starts the fight there: stock puts the creatures at the edge or
+  the mine entrance they come from. There is no Retreat, as in stock.
+- **Only militia, or mercs who are unconscious:** stock's autoresolve window opens by itself, as for any battle the militia
+  fight alone. With nobody connected it is settled at once.
+- **The server has another sector open:** a quiet one is closed first and the creatures come a minute later. While a fight is
+  on there, whoever is in the attacked town beats them off as before (`CoopTownBeatsOffCreatures`): there is room for one
+  battle at a time.
+- **The save:** stock keeps the attack in memory only, because nobody can save before that battle. The server saves it with
+  the open question (section `ARRV`, version 2 only while creatures wait), and asks again when the campaign goes on.
+- The raids by bloodcats, zombies and bandits (off in the installed settings) go the same way.
+
+**A stock fault repaired on the way.** Creatures bring no group, so stock borrows the group of the first merc in the sector for
+its panel. Since the pre-battle code was split up (0.8.0) that made the attack a meeting with the army, in single player
+too: the panel had the wrong heading, and autoresolve found no enemies. `PrepareNativePreBattleParticipants` remembers now that
+the attack came without a group.
+
+Tests: `native_coop_auto_resolve` with `--creatures`, `--creatures-militia` and `--creatures-win`, each over a stop of the server.
+`full_engine_coop_installed_creatures.py` brings an attack about in Drassen (D13) with stock's own quest and event:
 - **Nobody there** (`--who nobody`): the town loses civilians and loyalty as in stock, and both players read it.
-- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): they beat the creatures off
-  without a loss, both players read who did, and the clock runs on. Nothing of the attack is left for the next sector that
-  loads.
+- **Militia only** (`militia`), or **the squad there with the server on the map** (`squad`): the battle in the window, and for
+  the squad the panel before it. Not run yet since the attack became a battle.
 - **The squad in the loaded sector** (`loaded`): the fight comes and can be played. Both squads that met creatures at full
   strength (`--strong`) were beaten or nearly so. Against weakened ones the players won by shooting (6 turns, `loaded`). After a
   win and after a defeat alike the server went back to the map and saved, and after the win the clock ran on.
-
-Raids by bloodcats, zombies or bandits (`CreatureAttackTown_OtherCreatures`) still go stock's way. They are off in the
-installed settings.
 
 ### Weeks with most of the country held
 
@@ -15175,6 +15189,9 @@ Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through th
 - **A crate or a door whose other half finds no room** stays as it was. The server ended the game over it.
 - **A question** nobody has answered is in the save (section `QSTN`), and is asked again when the campaign goes on. An older
   build refuses such a save.
+- **On the way out of a sector** the client keeps the picture of the sector until the map is there, as stock does, instead of a
+  black or half drawn screen.
+- **The hint of a loading picture** stands among the messages afterwards, as in stock.
 - **Names of sectors** follow what the team knows, not what the client's own tables start with (`TellStockWhatTheTeamKnows`).
 - **In stock itself:** two walks over lists of groups that never ended, a landing sector moved under the enemy's missiles,
   `ANITILE_PARAMS` with leftovers in them, a read before the list of messages, and a disarmed gun, key or sum of money that lost

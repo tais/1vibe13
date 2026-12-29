@@ -35,6 +35,7 @@
 #include "GameContext.h"
 #include "connect.h"
 #include "DedicatedServerOptions.h"
+#include "DedicatedCoopArrival.h"
 #include <cstdio>
 
 #include "GameInitOptionsScreen.h"
@@ -1128,17 +1129,10 @@ static void ChooseTownSectorToAttack( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 	gubSectorIDOfCreatureAttack = ubAttackSectorID;
 }
 
-// Stock settles a town attack in its autoresolve or its pre-battle screen. The dedicated co-op server
-// has neither for creatures, and the campaign stood still behind the pause lock. Until there is such a
-// battle, whoever is there beats the creatures off and the players read it in their messages. In the
-// loaded sector they come as in stock.
+// A battle the dedicated co-op server cannot offer: only a vehicle with its driver is there, say, or a
+// spy. Whoever is there beats the attackers off, and the players read it in their messages.
 static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )
 {
-	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
-	if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||
-		gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )
-		return( FALSE );
-
 	CHAR16 sector[ 128 ];
 	GetSectorIDString( ubSectorX, ubSectorY, 0, sector, TRUE );
 	ScreenMsg( FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, gubCreatureBattleCode == CREATURE_BATTLE_CODE_AUTORESOLVE ?
@@ -1151,11 +1145,37 @@ static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )
 	return( TRUE );
 }
 
+// Stock settles an attack in its pre-battle panel or its autoresolve, on the local screen and behind a
+// pause lock that nobody could open on the dedicated co-op server. There the players get the same panel
+// and the same battle through the arrivals. In the loaded sector the attackers come as in stock.
+// TRUE: nothing of stock's screens may follow. fComeAgain: the players return to the map first, and the
+// caller books the attack again.
+static BOOLEAN CoopMeetsCreatures( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN& fComeAgain )
+{
+	const DedicatedServerOptions& dedicated = GetDedicatedServerOptions();
+	fComeAgain = FALSE;
+	if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||
+		gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )
+		return( FALSE );
+	switch( DeferDedicatedCoopCreatureAttack() )
+	{
+		case DedicatedCoopCreatureAttackResult::Pending:
+			return( TRUE );
+		case DedicatedCoopCreatureAttackResult::WaitsForMap:
+			fComeAgain = TRUE;
+			return( TRUE );
+		case DedicatedCoopCreatureAttackResult::NoBattle:
+			break;
+	}
+	return( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) );
+}
+
 void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 {
 	//This is the launching point of the creature attack.
-	UNDERGROUND_SECTORINFO *pSector;
+	UNDERGROUND_SECTORINFO *pSector = NULL;
 	UINT8 ubSectorX, ubSectorY;
+	BOOLEAN fComeAgain;
 
 	if( IsJa2TacticalWorldLoaded() && gTacticalStatus.fEnemyInSector )
 	{ //Battle currently in progress, repost the event
@@ -1232,8 +1252,16 @@ void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )
 	}
 
 	SectorInfo[ ubSectorID ].ubDayOfLastCreatureAttack = (UINT8)GetWorldDay();
-	if( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) )
+	if( CoopMeetsCreatures( ubSectorX, ubSectorY, fComeAgain ) )
+	{
+		if( fComeAgain )
+		{
+			if( pSector ) pSector->ubNumCreatures = gubNumCreaturesAttackingTown;
+			ResetCreatureAttackVariables();
+			AddStrategicEvent( EVENT_CREATURE_ATTACK, GetWorldTotalMin() + 1, ubSectorID );
+		}
 		return;
+	}
 
 	switch( gubCreatureBattleCode )
 	{
@@ -1417,26 +1445,21 @@ void CreatureAttackTown_OtherCreatures( UINT8 ubSectorID, UINT8 ubType )
 		return;
 	}
 
-	switch ( guCreatureAttackType )
-	{
-	case CREATURE_ATTACK_TYPE_BLOODCAT:
-		SetEnemyEncounterCode( BLOODCAT_ATTACK_CODE );
-		break;
-
-	case CREATURE_ATTACK_TYPE_ZOMBIE:
-		SetEnemyEncounterCode( ZOMBIE_ATTACK_CODE );
-		break;
-
-	case CREATURE_ATTACK_TYPE_BANDIT:
-		SetEnemyEncounterCode( BANDIT_ATTACK_CODE );
-		break;
-
-	default:
-		SetEnemyEncounterCode( CREATURE_ATTACK_CODE );
-		break;
-	}
+	SetEnemyEncounterCode( CreatureAttackEncounterCode() );
 
 	SectorInfo[ubSectorID].ubDayOfLastCreatureAttack = (UINT8)GetWorldDay();
+
+	BOOLEAN fComeAgain;
+	if ( CoopMeetsCreatures( ubSectorX, ubSectorY, fComeAgain ) )
+	{
+		if ( fComeAgain )
+		{
+			ResetCreatureAttackVariables();
+			AddStrategicEvent( static_cast<UINT8>( ubType == CREATURE_ATTACK_TYPE_BLOODCAT ? EVENT_BLOODCAT_ATTACK :
+				ubType == CREATURE_ATTACK_TYPE_ZOMBIE ? EVENT_ZOMBIE_ATTACK : EVENT_BANDIT_ATTACK ), GetWorldTotalMin() + 1, ubSectorID );
+		}
+		return;
+	}
 
 	switch ( gubCreatureBattleCode )
 	{
@@ -2452,4 +2475,21 @@ void ResetCreatureAttackVariables()
 	gubAdultFemalesAttackingTown = 0;
 	gubCreatureBattleCode = CREATURE_BATTLE_CODE_NONE;
 	gubSectorIDOfCreatureAttack = 0;
+}
+
+BOOLEAN CreaturesAreAttacking( UINT8 ubSectorX, UINT8 ubSectorY )
+{
+	return gubNumCreaturesAttackingTown && gubSectorIDOfCreatureAttack == SECTOR( ubSectorX, ubSectorY ) &&
+		( gubCreatureBattleCode == CREATURE_BATTLE_CODE_PREBATTLEINTERFACE || gubCreatureBattleCode == CREATURE_BATTLE_CODE_AUTORESOLVE );
+}
+
+UINT8 CreatureAttackEncounterCode()
+{
+	switch( guCreatureAttackType )
+	{
+		case CREATURE_ATTACK_TYPE_BLOODCAT:	return BLOODCAT_ATTACK_CODE;
+		case CREATURE_ATTACK_TYPE_ZOMBIE:	return ZOMBIE_ATTACK_CODE;
+		case CREATURE_ATTACK_TYPE_BANDIT:	return BANDIT_ATTACK_CODE;
+		default:							return CREATURE_ATTACK_CODE;
+	}
 }

@@ -65,6 +65,9 @@ std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker);
 // False when anybody there can fight, or is a robot, an escorted person or in
 // a vehicle, which co-op does not autoresolve.
 bool NativeOnlyUnconsciousMercsDefend(std::uint8_t x, std::uint8_t y);
+// Our first squad on foot in this surface sector that can meet an attack there: all of it can take part, and
+// somebody in it can speak for it. Null: none.
+GROUP* FindNativePreBattleSquad(std::uint8_t x, std::uint8_t y);
 // The panel's COND column for a merc: the index of stock's pConditionStrings
 // that GetSoldierConditionInfo prints (0 excellent .. 8 dead).
 std::uint8_t NativeSoldierConditionIndex(TacticalActor& soldier);
@@ -76,6 +79,8 @@ bool IsHeadlessPreBattleActive() noexcept;
 // preparation consumes native RNG, wakes mercs and applies native records.
 // An unanswered reinforcement question (militia adjacent, reinforcements on)
 // returns ReinforcementDecisionRequired with no side effects.
+// Creatures (or a raid) that attack the sector have no group: battleGroup and
+// dialogGroup are then the squad that stands there (FindNativePreBattleSquad).
 NativePreBattlePrepareResult PrepareHeadlessPreBattle(GROUP& battleGroup,
 	GROUP& dialogGroup, bool justRetreated, NativePreBattleReinforcement reinforcement,
 	NativePreBattlePreparation& output);

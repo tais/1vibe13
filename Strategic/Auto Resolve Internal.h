@@ -260,6 +260,7 @@ void SetUpHeadlessAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN fWakeUp
 struct GROUP;
 enum class NativeHeadlessAutoResolveResult : unsigned char;
 NativeHeadlessAutoResolveResult CheckMilitiaAutoResolve( GROUP& attacker, bool& unconscious );
+NativeHeadlessAutoResolveResult CheckCreatureAutoResolve( UINT8 x, UINT8 y, bool& unconscious );
 
 // "Auto Resolve Coop.cpp": what a battle without a screen would let its players hear.
 void RecordAutoResolveSample( UINT32 usNum, UINT32 ubVolume );

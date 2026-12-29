@@ -6083,9 +6083,25 @@ extract_brace_bounded_slice(coop_headless_autoresolve_source
   "NativeHeadlessAutoResolveResult RunHeadlessMilitiaAutoResolve( GROUP& attacker,\n\tNativeHeadlessAutoResolveSummary& summary )"
   coop_headless_autoresolve_driver "Cannot bound the headless militia autoresolve")
 require_ordered_fragments(coop_headless_autoresolve_driver
-  "Headless militia autoresolve must run the stock battle steps in stock order"
+  "Headless militia autoresolve must run only a battle nobody of ours can fight"
   "if( const Result refused = CheckMilitiaAutoResolve( attacker, unconscious ); refused != Result::Victory )"
   "SetEnemyEncounterCode( NativeGroupAttackEncounterCode( attacker ) );"
+  "if( !SetPreBattleGroup( &attacker ) )"
+  "return FightHeadlessAutoResolve( x, y, unconscious, summary );")
+require_ordered_fragments(coop_headless_autoresolve_source
+  "Creatures without a group must get the same battle, and their attack must be over after it"
+  "NativeHeadlessAutoResolveResult CheckCreatureAutoResolve( UINT8 x, UINT8 y, bool& unconscious )"
+  "!CreaturesAreAttacking( x, y ) )"
+  "NativeHeadlessAutoResolveResult RunHeadlessCreatureAutoResolve( UINT8 ubSectorX, UINT8 ubSectorY,"
+  "refused = CheckCreatureAutoResolve( ubSectorX, ubSectorY, unconscious ); refused != Result::Victory )"
+  "SetEnemyEncounterCode( CreatureAttackEncounterCode() );"
+  "FightHeadlessAutoResolve( ubSectorX, ubSectorY, unconscious, summary );"
+  "ResetCreatureAttackVariables();")
+extract_brace_bounded_slice(coop_headless_autoresolve_source
+  "static NativeHeadlessAutoResolveResult FightHeadlessAutoResolve( UINT8 x, UINT8 y, bool unconscious,\n\tNativeHeadlessAutoResolveSummary& summary )"
+  coop_headless_autoresolve_fight "Cannot bound the headless battle")
+require_ordered_fragments(coop_headless_autoresolve_fight
+  "A headless autoresolve must run the stock battle steps in stock order"
   "OverrideCurrentScreen( AUTORESOLVE_SCREEN );"
   "gfPersistantPBI = TRUE;"
   "SetUpHeadlessAutoResolve( x, y, unconscious );"
@@ -6130,6 +6146,7 @@ require_ordered_fragments(coop_paced_battle_source
   "HandleAutoResolveBattleEnd();"
   "if( !HeadlessPreBattleOffersAutoResolve() )"
   "const Result refused = CheckMilitiaAutoResolve( attacker, unconscious );"
+  "const Result refused = CheckCreatureAutoResolve( ubSectorX, ubSectorY, unconscious );"
   "if( gpAR->ubBattleStatus != BATTLE_IN_PROGRESS || gpAR->fPendingSurrender ) return;"
   "ProcessBattleFrame();"
   "RemoveAutoResolveInterface( TRUE );"
@@ -13128,19 +13145,25 @@ require_ordered_fragments(coop_refused_screen_leave_source
   "void InternalLeaveTacticalScreen( UINT32 uiNewScreen )"
   "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
   "CheckAndHandleUnloadingOfCurrentWorld();")
-# Creatures attack a held town while nobody has the sector open: stock's battle
-# screens would lock the co-op campaign for good, so whoever is there beats them off.
+# Creatures (or a raid) attack a held town while nobody has the sector open: stock's battle
+# screens would lock the co-op campaign for good, so the players' own panel and window open.
 file(READ "${SOURCE_ROOT}/Strategic/Creature Spreading.cpp" coop_creature_attack_source)
 require_ordered_fragments(coop_creature_attack_source
-  "The co-op server must settle a creature attack before stock's battle screens and pause lock"
+  "The co-op server must bring a creature attack to the players before stock's battle screens and pause lock"
   "static BOOLEAN CoopTownBeatsOffCreatures( UINT8 ubSectorX, UINT8 ubSectorY )"
+  "ResetCreatureAttackVariables();"
+  "static BOOLEAN CoopMeetsCreatures( UINT8 ubSectorX, UINT8 ubSectorY, BOOLEAN& fComeAgain )"
   "if( !dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||"
   "gubCreatureBattleCode == CREATURE_BATTLE_CODE_TACTICALLYADD )"
-  "ResetCreatureAttackVariables();"
+  "switch( DeferDedicatedCoopCreatureAttack() )"
+  "return( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) );"
   "void CreatureAttackTown( UINT8 ubSectorID, BOOLEAN fOverrideTest )"
-  "if( CoopTownBeatsOffCreatures( ubSectorX, ubSectorY ) )"
+  "if( CoopMeetsCreatures( ubSectorX, ubSectorY, fComeAgain ) )"
   "InitPreBattleInterface( NULL, TRUE );"
-  "LockPauseState( 2 );")
+  "LockPauseState( 2 );"
+  "void CreatureAttackTown_OtherCreatures( UINT8 ubSectorID, UINT8 ubType )"
+  "if ( CoopMeetsCreatures( ubSectorX, ubSectorY, fComeAgain ) )"
+  "InitPreBattleInterface( NULL, TRUE );")
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopRuntime.cpp" coop_native_prompt_runtime_source)
 require_ordered_fragments(coop_native_prompt_runtime_source
   "The dedicated runtime must fail by name on a native prompt that keeps coming back"
@@ -24244,11 +24267,13 @@ require_ordered_fragments(coop_arrival_stop_paths "NPC stop must reject aliased/
 # The battle nobody can fight is the one stock autoresolve-only arrival (no player choice
 # in stock either). Its single headless call is pinned inside the resolver; blank
 # exactly that call before scanning for implicit choices.
-string(REGEX MATCHALL "RunHeadlessMilitiaAutoResolve\\(" coop_arrival_militia_calls "${coop_arrival_source}")
-list(LENGTH coop_arrival_militia_calls coop_arrival_militia_call_count)
-if(NOT coop_arrival_militia_call_count EQUAL 1)
-  message(FATAL_ERROR "The arrival adapter must call the headless militia autoresolve exactly once (resolver only)")
-endif()
+foreach(coop_arrival_own_battle IN ITEMS Militia Creature)
+  string(REGEX MATCHALL "RunHeadless${coop_arrival_own_battle}AutoResolve\\(" coop_arrival_militia_calls "${coop_arrival_source}")
+  list(LENGTH coop_arrival_militia_calls coop_arrival_militia_call_count)
+  if(NOT coop_arrival_militia_call_count EQUAL 1)
+    message(FATAL_ERROR "The arrival adapter must call the headless ${coop_arrival_own_battle} autoresolve exactly once (resolver only)")
+  endif()
+endforeach()
 extract_brace_bounded_slice(coop_arrival_source
   "DedicatedCoopMilitiaBattleResult ResolveDedicatedCoopMilitiaBattle(std::uint64_t decision,\n\tDedicatedCoopMilitiaBattleOutcome& outcome) noexcept"
   coop_arrival_militia_resolver "Cannot bound the militia battle resolver")
@@ -24257,7 +24282,9 @@ require_ordered_fragments(coop_arrival_militia_resolver
   "pending.kind != DedicatedCoopArrivalKind::MilitiaBattle"
   "gfProcessingGameEvents || GetWorldTotalSeconds() != pending.worldSeconds"
   "ResolveJa2StrategicGroup(pending.group)"
+  "if (creatures ? !bounded || !CreaturesAreAttacking(pending.x, pending.y) :"
   "bound->failure_ = \"militia battle attacker changed before autoresolve\";"
+  "if (creatures) result = RunHeadlessCreatureAutoResolve(pending.x, pending.y, summary);"
   "result = RunHeadlessMilitiaAutoResolve(*group, summary);"
   "bound->failure_ = \"militia battle context not supported by headless autoresolve\";"
   "bound->failure_ = \"headless militia autoresolve did not finish\";"
@@ -24280,7 +24307,19 @@ require_ordered_fragments(coop_arrival_source
   "NumNonPlayerTeamMembersInSector(group->ubSectorX, group->ubSectorY, ENEMY_TEAM) &&"
   "NativeOnlyUnconsciousMercsDefend(group->ubSectorX, group->ubSectorY))"
   "candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;")
+require_ordered_fragments(coop_arrival_source
+  "Creatures come without a group: the players in the sector are asked, and only a sector nobody of theirs can fight for is settled without them"
+  "DedicatedCoopCreatureAttackResult DeferDedicatedCoopCreatureAttack() noexcept"
+  "if (!bound || !CreaturesAreAttacking(x, y)) return Result::NoBattle;"
+  "arrivalWaitsForMap = true;"
+  "GROUP* const squad = FindNativePreBattleSquad(x, y);"
+  "if (!squad && !NativeOnlyUnconsciousMercsDefend(x, y) &&"
+  "SetEnemyEncounterCode(CreatureAttackEncounterCode());"
+  "if (squad) return DeferDedicatedCoopArrival(DedicatedCoopArrivalKind::Battle, squad, squad)"
+  "candidate.kind = DedicatedCoopArrivalKind::MilitiaBattle;"
+  "candidate.id = bound->nextId_++;")
 string(REPLACE "RunHeadlessMilitiaAutoResolve(" "" coop_arrival_choice_scan "${coop_arrival_source}")
+string(REPLACE "RunHeadlessCreatureAutoResolve(" "" coop_arrival_choice_scan "${coop_arrival_choice_scan}")
 foreach(arrival_shortcut IN ITEMS "UnPauseGame(" "UnLockPauseState(" "WarpGameTime(" "RestoreJa2CampaignClock("
     "RebuildWayPointsForGroupPath(" "InitPreBattleInterface(" "PrepareForPreBattleInterface(" "SetCurrentWorldSector("
     "AutoResolve(" "EnterAutoResolveMode(" "AutoResolveScreenHandle(" "ChangeSelectedMapSector(" "DoScreenIndependantMessageBox(")
@@ -24329,9 +24368,21 @@ require_ordered_fragments(coop_prebattle_prepare "Native preparation lost side-e
   "Random(speakers)" "reinforcementsOffered && reinforcement == NativePreBattleReinforcement::Accepted"
   "gTacticalStatus.uiFlags |= WANT_MILITIA_REINFORCEMENTS;"
   "DoMilitiaHelpFromAdjacentSectors(battleGroup.ubSectorX, battleGroup.ubSectorY);"
+  "GROUP* preparedGroup = creatures ? nullptr : &battleGroup;"
   "PrepareNativePreBattleParticipants(preparedGroup, plural, retreat)"
+  "if (creatures) (void)SetPreBattleGroup(preparedGroup);"
   "RecordNativePreBattleEnemyKnowledge()" "PrepareNativePreBattleActions(preparedGroup, plural, retreat)"
   "PauseGame()" "output = prepared")
+# Creatures bring no group. The first of our mercs there lends the battle his, and until 2026-12-29 that made
+# their attack a meeting with the army, in single player too: no creatures came to the autoresolve.
+extract_brace_bounded_slice(coop_prebattle_source
+  "void PrepareNativePreBattleParticipants(GROUP*& pBattleGroup,\n\tBOOLEAN& fUsePluralVersion, BOOLEAN& fRetreatAnOption)"
+  coop_prebattle_participants "Cannot bound the native battle participants")
+require_ordered_fragments(coop_prebattle_participants "An attack without a group must stay one after a squad of ours lent the battle its own"
+  "const bool fAttackWithoutGroup = pBattleGroup == NULL;"
+  "pBattleGroup = GetGroup( ubGroupID );"
+  "if( fAttackWithoutGroup )"
+  "SetEnemyEncounterCode( CreatureAttackEncounterCode() );")
 extract_brace_bounded_slice(coop_prebattle_source
   "void InitPreBattleInterface( GROUP *pBattleGroup, BOOLEAN fPersistantPBI )"
   coop_prebattle_ui "Cannot bound native PBI entry")
@@ -54820,7 +54871,9 @@ require_ordered_fragments(coop_saved_arrival_source
   "A save and its resume must ask the same of a pending decision, and the resume must repeat no preparation"
   "bool FitsCampaign(" "worldSeconds == GetWorldTotalSeconds();"
   "bool CaptureDedicatedCoopArrivals(" "if (!bound->savable()) return false;" "if (!FitsCampaign(group,"
-  "void AdoptStagedDedicatedCoopArrivals(" "staged.reset();" "if (!FitsCampaign(ResolveJa2StrategicGroup(pending.group),"
+  "void AdoptStagedDedicatedCoopArrivals(" "staged.reset();"
+  "if (!decision.group && !AttackWaits(decision.x, decision.y, decision.z, decision.worldSeconds)) return refuse();"
+  "!FitsCampaign(ResolveJa2StrategicGroup(pending.group),"
   "if (!RestoreHeadlessPreBattle(" "state.battlePreparationStarted_ = state.battlePrepared_ = true;"
   "bool BindDedicatedCoopArrivalState(" "AdoptStagedDedicatedCoopArrivals(state);")
 file(READ "${SOURCE_ROOT}/Strategic/PreBattle Interface.cpp" coop_saved_battle_source)

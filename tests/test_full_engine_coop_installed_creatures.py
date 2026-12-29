@@ -3,7 +3,11 @@ import contextlib
 import io
 import unittest
 
-from full_engine_coop_installed_creatures import INFESTED, TOLD, parse_arguments
+from full_engine_coop_installed_creatures import INFESTED, TOLD, SmokeFailure, check_the_battle, parse_arguments
+
+ATTACKED = "[dedicated] creatures attack: sector=13,4; number=5; encounter=3; by={}\n"
+CLOSED = ("[dedicated] autoresolve closed: id=4; sector=13,4; outcome={}; mercs={}; mercs_killed=0; militia={}; "
+          "militia_lost=1; enemies=5; enemies_killed=5; battle_seconds=80; sector_lost=0\n")
 
 
 class CreatureProbeTests(unittest.TestCase):
@@ -22,12 +26,19 @@ class CreatureProbeTests(unittest.TestCase):
         self.assertIsNone(INFESTED.search("[co-op entry test] scenario 2: shades"))
 
     def test_what_the_players_read(self):
-        said = {"militia": "Creatures attacked D13: Drassen Mine. The militia beat them off.",
-                "squad": "Creatures attacked D13: Drassen Mine. Your mercs beat them off.",
-                "nobody": "Creatures attack and kill 5 civilians in sector D13: Drassen Mine."}
-        self.assertEqual(set(TOLD), set(said))
-        for who, wanted in TOLD.items():
-            self.assertEqual([other for other, line in said.items() if wanted.search(line)], [who])
+        self.assertEqual(set(TOLD), {"nobody"})
+        self.assertTrue(TOLD["nobody"].search("Creatures attack and kill 5 civilians in sector D13: Drassen Mine."))
+        self.assertIsNone(TOLD["nobody"].search("Creatures attack and kill 5 civilians in sector D14: Drassen."))
+
+    def test_the_battle_fits_who_was_there(self):
+        self.assertTrue(check_the_battle("militia", ATTACKED.format("autoresolve") + CLOSED.format("won", 0, 12)))
+        self.assertFalse(check_the_battle("squad", ATTACKED.format("the players") + CLOSED.format("lost or left", 2, 0)))
+        for who, said in (("militia", ATTACKED.format("autoresolve")), ("squad", CLOSED.format("won", 2, 0)),
+                          ("squad", ATTACKED.format("the players") + CLOSED.format("won", 0, 12)),
+                          ("militia", ATTACKED.format("autoresolve") + CLOSED.format("won", 2, 12)),
+                          ("militia", ATTACKED.format("autoresolve").replace("number=5", "number=4") + CLOSED.format("won", 0, 12))):
+            with self.assertRaises(SmokeFailure):
+                check_the_battle(who, said)
 
 
 if __name__ == "__main__":
