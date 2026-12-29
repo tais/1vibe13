@@ -775,6 +775,21 @@ void ExitIntelmarket_Sell()
 	gIntelMarketPageResources.clear();
 }
 
+// Co-op: another player took or handed in a photo, and the lists moved. The page goes on with
+// the photo it showed; once that is gone, with the one in its place, as stock.
+static void KeepShownPhoto( const std::vector<std::pair<INT16, STR16> >& photos, INT16 shown, INT16& current )
+{
+	const auto place = std::find_if( photos.begin(), photos.end(),
+		[&]( const std::pair<INT16, STR16>& photo ) { return photo.first == shown; } );
+	if ( gLaptopGate.mirror && place != photos.end() )
+		current = static_cast<INT16>( place - photos.begin() );
+}
+
+static INT16 ShownPhoto( const std::vector<std::pair<INT16, STR16> >& photos, INT16 current )
+{
+	return LaptopUiStateModel::IsValidIndex( photos.size(), current ) ? photos[current].first : -1;
+}
+
 void HandleIntelmarket_Sell()
 {
 	if ( guiIntelRecords != gLaptopGate.records )
@@ -785,6 +800,9 @@ void HandleIntelmarket_Sell()
 
 	if ( fIntelRedraw )
 	{
+		const INT16 shownTaken = ShownPhoto( gPhotoFactsTakenVector, gPhotoFactsCurrentTaken );
+		const INT16 shownVerified = ShownPhoto( gPhotoFactsVerifiedVector, gPhotoFactsCurrentVerified );
+
 		// fill dropdowns
 		gPhotoFactsTakenVector.clear();
 		gPhotoFactsVerifiedVector.clear();
@@ -794,7 +812,10 @@ void HandleIntelmarket_Sell()
 
 		// fill vector with list of all verified facts
 		LuaGetPhotoData( PHOTOFACT_VERIFIED );
-		
+
+		KeepShownPhoto( gPhotoFactsTakenVector, shownTaken, gPhotoFactsCurrentTaken );
+		KeepShownPhoto( gPhotoFactsVerifiedVector, shownVerified, gPhotoFactsCurrentVerified );
+
 		const auto taken = LaptopUiStateModel::NormalizeIndex(
 			gPhotoFactsTakenVector.size(), gPhotoFactsCurrentTaken);
 		const auto verified = LaptopUiStateModel::NormalizeIndex(

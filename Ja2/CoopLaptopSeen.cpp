@@ -1,6 +1,7 @@
 #include "types.h"
 #include "CoopLaptopSeen.h"
 
+#include "GameSettings.h"
 #include "laptop.h"
 #include "LaptopSave.h"
 #include "mercs.h"
@@ -20,6 +21,21 @@ static_assert(TEXT_NUM_LAPTOP_BOOKMARKS <= 32);
 bool Mourned(std::size_t profile)
 {
 	return (gMercProfiles[profile].ubMiscFlags3 & PROFILE_MISC_FLAG3_MERC_MERC_IS_DEAD_AND_QUOTE_SAID) != 0;
+}
+// Stock's laptop takes the mark of a site away that this machine's settings do not have.
+// Another player's settings close no site of the campaign: its mail comes only once.
+bool SiteClosed(INT32 bookmark)
+{
+	const GAME_EXTERNAL_OPTIONS& options = gGameExternalOptions;
+	switch (bookmark)
+	{
+		case CAMPAIGNHISTORY_BOOKMARK: return !options.fCampaignHistoryWebSite;
+		case MERCCOMPARE_BOOKMARK: return !options.fDynamicOpinions;
+		case WHO_BOOKMARK: return !options.fDisease || !options.fDiseaseStrategic;
+		case INTELMARKET_BOOKMARK: return !options.fIntelResource;
+		case PRODUCTION_BOOKMARK: return !options.fFactories;
+		default: return true;
+	}
 }
 std::uint32_t Bookmarks()
 {
@@ -94,7 +110,7 @@ void ApplyCoopLaptopSeen(const Seen& seen)
 	for (INT32 bookmark = 0; bookmark < TEXT_NUM_LAPTOP_BOOKMARKS; ++bookmark)
 	{
 		if (seen.bookmarks & (1u << bookmark)) SetBookMark(bookmark);
-		if (seen.removedBookmarks & (1u << bookmark)) (void)RemoveBookMark(bookmark);
+		if ((seen.removedBookmarks & (1u << bookmark)) && SiteClosed(bookmark)) (void)RemoveBookMark(bookmark);
 	}
 	for (const std::uint8_t profile : seen.mourned)
 	{

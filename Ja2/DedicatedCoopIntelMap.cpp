@@ -6,6 +6,7 @@
 
 #include <Multiplayer/CoopIntelMap.h>
 
+#include <cstdio>
 #include <cwchar>
 
 // Stock works its intel map out each time it draws it (DrawMap); not in a header.
@@ -28,7 +29,15 @@ bool SomeoneHasTheMap(const CoopBookView& view) { return view.strategic || view.
 void WriteDedicatedCoopIntelMap(const CoopBookView& view, CoopBookPublisher& book)
 {
 	if (!SomeoneHasTheMap(view)) return;
-	DetermineMapIntelData(0);
+	// It ends in a script of the campaign. Where that fails, the team still sees what it found
+	// out and bought.
+	try { DetermineMapIntelData(0); }
+	catch (...)
+	{
+		static bool said = false;
+		if (!said) std::fputs("[dedicated] the campaign's script about the intel map failed\n", stderr);
+		said = true;
+	}
 	CoopIntelMap map;
 	map.available = true;
 	for (std::size_t sector = 0; sector < CoopIntelSectors; ++sector)

@@ -233,7 +233,9 @@ void BesideTheWindow()
 		CHECK(DedicatedCoopOrderGoesWith(window, CoopPlayerNameOrder), "whoever comes back says their name, which their game sends once");
 		CHECK(DedicatedCoopOrderGoesWith(window, CoopCampaignHaveOrder), "and what they still have of the campaign");
 		CHECK(DedicatedCoopOrderGoesWith(window, CoopLoadAnswerOrder), "a question that was open before can still be answered");
-		CHECK(DedicatedCoopOrderGoesWith(window, CoopCampaignHaveOrder) && DedicatedCoopOrderGoesWith(window, CoopLaptopOrderKind(CoopLaptopOrder::Seen)) &&
+		CHECK(DedicatedCoopOrderGoesWith(window, CoopLaptopOrderKind(CoopLaptopOrder::Mail)) &&
+			DedicatedCoopOrderGoesWith(window, CoopLaptopOrderKind(CoopLaptopOrder::ReadFile)) &&
+			DedicatedCoopOrderGoesWith(window, CoopLaptopOrderKind(CoopLaptopOrder::Seen)) &&
 			!DedicatedCoopOrderGoesWith(window, CoopLaptopOrderKind(CoopLaptopOrder::HireAim)) &&
 			!DedicatedCoopOrderGoesWith(window, CoopLaptopOrderKind(CoopLaptopOrder::BuyIntel)), "a laptop that closed keeps what was read, and buys nothing");
 		CHECK(!DedicatedCoopOrderGoesWith(window, CoopSaveOrder) && !DedicatedCoopOrderGoesWith(window, CoopLoadOrder) &&

@@ -300,8 +300,10 @@ bool RunCoopClientStockScreen() noexcept
 	{
 		if (!screens.entered) Enter(screens);
 		ShowServerClock(screens);
-		// Not under a box: the page behind it waits with what it had.
-		if (screens.screen == LAPTOP_SCREEN && !gfInMsgBox)
+		// Not under a box: the page behind it waits with what it had. Nor while the player holds
+		// the button down: many pages make their buttons anew when they are drawn again, and the
+		// click would be lost.
+		if (screens.screen == LAPTOP_SCREEN && !gfInMsgBox && !_LeftButtonDown)
 		{
 			TakeRecords(screens);
 			const auto shown = OverrideCurrentScreen(LAPTOP_SCREEN);

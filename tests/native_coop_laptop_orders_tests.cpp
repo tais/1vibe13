@@ -129,6 +129,7 @@ extern INT32 gPMCButton[4], gIntelBuyButton[2], gIntelSellButton[5];
 extern LaptopIntelOffer sIntelInfo[LaptopIntelOffers];
 extern std::vector<std::pair<INT16, STR16>> gPhotoFactsTakenVector;
 extern INT16 gPhotoFactsCurrentTaken;
+extern UINT32 guiMercCompareBulletImage;
 // Quests.cpp: what the scripts of the campaign remember.
 extern INT32 gubModderLuaData[MODDER_LUA_DATA_MAX];
 extern CPostalService gPostalService;
@@ -219,6 +220,7 @@ struct Fixture
 			CHECK(script.good(), "a script is written");
 			std::ofstream map(root / "scripts" / "strategicmap.lua");
 			map << "function GetIntelAndQuestMapData(level)\n"
+				"if GetModderLUAFact(320) == 1 then error('a broken script') end\n"
 				"if level == 0 then\n"
 				"SetIntelAndQuestMapDataForSector(13, 3, -1, 8, 'Find somebody', '')\n"
 				"SetIntelAndQuestMapDataForSector(13, 3, -1, 9, 'Gr\\195\\188\\195\\159e', 'W')\n"
@@ -993,6 +995,10 @@ void Intel(Fixture& fixture)
 	CHECK(ReadCoopIntelMap(MapPage(&WriteDedicatedCoopIntelMap), map) && map.sectors.size() == 2 && map.at(SECTOR(5, 5)) &&
 		map.at(SECTOR(5, 5))->colour == MAP_SHADE_LT_RED && map.at(SECTOR(5, 5))->symbols == std::vector<std::uint8_t>{5} &&
 		map.at(SECTOR(5, 5))->lines.size() > 1, "and sees it on the map");
+	gubModderLuaData[320] = 1;
+	CHECK(ReadCoopIntelMap(MapPage(&WriteDedicatedCoopIntelMap), map) && map.sectors.size() == 1 && map.at(SECTOR(5, 5)),
+		"a script that fails takes nothing away from what the team found out");
+	gubModderLuaData[320] = 0;
 	CHECK(Send(CoopLaptopOrder::BuyIntel, line).outcome == CoopBookOutcome::Stale && GetIntel() == 70, "and pays once");
 	StrategicMap[Hill].usFlags = 0;
 	gStrategicStatus.usVIPsTotal = gStrategicStatus.usVIPsLeft = 0;
@@ -1015,6 +1021,42 @@ void Intel(Fixture& fixture)
 }
 
 // The World Health Organization: its data is paid once, whoever of the players asks.
+// Two players at the photos of the intel market: the page of one goes on with the photo it shows.
+void ShownPhoto(Fixture& fixture)
+{
+	fixture.campaign();
+	std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+	for (const int photo : {201, 203, 205}) gubModderLuaData[photo] = PHOTOFACT_TAKEN;
+	gPhotoFactsTakenVector.clear();
+	gPhotoFactsCurrentTaken = -1;
+	// Without its pictures the page draws nothing.
+	const UINT32 picture = std::exchange(guiMercCompareBulletImage, UINT32{0xFFFFFFFF});
+	gLaptopGate.mirror = true;
+	const auto shown = [] {
+		++gLaptopGate.records;
+		HandleIntelmarket_Sell();
+		return gPhotoFactsTakenVector.empty() ? -1 : gPhotoFactsTakenVector[gPhotoFactsCurrentTaken].first;
+	};
+	CHECK(shown() == 201, "the first photo is shown first");
+	gPhotoFactsCurrentTaken = 1;
+	CHECK(shown() == 203, "the player looks at the next");
+	gubModderLuaData[201] = PHOTOFACT_UPLOADED;
+	CHECK(shown() == 203 && gPhotoFactsCurrentTaken == 0, "it stays when the other player hands the first one in");
+	gubModderLuaData[200] = PHOTOFACT_TAKEN;
+	CHECK(shown() == 203 && gPhotoFactsCurrentTaken == 1, "and when somebody takes a new one");
+	gubModderLuaData[203] = PHOTOFACT_UPLOADED;
+	CHECK(shown() == 205, "once it is handed in, the next is shown");
+	// Single player goes by the place in the list, as ever.
+	gLaptopGate.mirror = false;
+	gubModderLuaData[200] = PHOTOFACT_UPLOADED; gubModderLuaData[204] = PHOTOFACT_TAKEN;
+	gPhotoFactsCurrentTaken = 0;
+	CHECK(shown() == 204, "without a server nothing is looked for");
+	guiMercCompareBulletImage = picture;
+	gPhotoFactsTakenVector.clear();
+	gPhotoFactsCurrentTaken = -1;
+	std::fill(std::begin(gubModderLuaData), std::end(gubModderLuaData), 0);
+}
+
 void Subscription(Fixture& fixture)
 {
 	fixture.campaign();
@@ -1164,6 +1206,20 @@ void Seen(Fixture& fixture)
 	old.mercVisits = 0; old.mourned = {AimMerc};
 	CHECK(Send(CoopLaptopOrder::Seen, old).outcome == CoopBookOutcome::Applied &&
 		LaptopSaveInfo.ubPlayerBeenToMercSiteStatus == 1 && !gMercProfiles[AimMerc].ubMiscFlags3, "the living are not mourned");
+
+	// Stock's laptop takes the mark of a site away that its own settings do not have.
+	const auto marked = [](INT32 bookmark) {
+		return std::count(std::begin(LaptopSaveInfo.iBookMarkList), std::end(LaptopSaveInfo.iBookMarkList), bookmark) == 1;
+	};
+	CoopLaptopSeenOrder closed;
+	closed.removedBookmarks = 1u << INTELMARKET_BOOKMARK;
+	SetBookMark(INTELMARKET_BOOKMARK);
+	gGameExternalOptions.fIntelResource = TRUE;
+	CHECK(Send(CoopLaptopOrder::Seen, closed).outcome == CoopBookOutcome::Applied && marked(INTELMARKET_BOOKMARK),
+		"one player's settings close no site of the campaign");
+	gGameExternalOptions.fIntelResource = FALSE;
+	CHECK(Send(CoopLaptopOrder::Seen, closed).outcome == CoopBookOutcome::Applied && !marked(INTELMARKET_BOOKMARK) &&
+		marked(AIM_BOOKMARK), "the server's do");
 }
 
 // What the pages asked the server for.
@@ -1301,14 +1357,16 @@ void NothingHappensOnACopy(Fixture& fixture)
 	std::fill(std::begin(gIntelBuyButton), std::end(gIntelBuyButton), -1);
 	DropDownTemplate<DROPDOWN_INTEL_BUY>::getInstance().ClearEntries();
 	const LaptopIntelOffer general{0, 8, 50}, sold{-1, 7, 0}, dear{1, 9, 5000};
-	sIntelInfo[0] = general; sIntelInfo[1] = sold; sIntelInfo[2] = dear;
+	sIntelInfo[0] = general; sIntelInfo[1] = sold;
 	MOUSE_REGION line{};
 	const auto click = [&](INT32 number) {
 		MSYS_SetRegionUserData(&line, 0, number);
 		BuyLinkRegionCallBack(&line, MSYS_CALLBACK_REASON_LBUTTON_UP);
 	};
 	quiet("something to know", [&] { click(0); }, "intel");
-	quiet("what is sold or too dear", [&] { click(1); click(2); }, nullptr);
+	quiet("what is sold", [&] { click(1); }, nullptr);
+	sIntelInfo[1] = dear;
+	quiet("what is too dear, and no line at all", [&] { click(1); click(2); click(-1); }, nullptr);
 	std::fill(std::begin(sIntelInfo), std::end(sIntelInfo), LaptopIntelOffer{});
 	gPhotoFactsTakenVector.assign(1, {203, place.data()});
 	gPhotoFactsCurrentTaken = 0;
@@ -1383,6 +1441,7 @@ int main()
 	FlowersForTheQueen(fixture);
 	Company(fixture);
 	Intel(fixture);
+	ShownPhoto(fixture);
 	WeatherMap();
 	Subscription(fixture);
 	Factories(fixture);

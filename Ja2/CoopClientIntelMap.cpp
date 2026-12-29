@@ -39,6 +39,6 @@ const CoopSession::CoopIntelMap* CoopClientIntelMap() noexcept
 const CoopSession::CoopWeatherMap* CoopClientWeatherMap() noexcept
 {
 	try { Read(); }
-	catch (...) { Intel = {}; }
+	catch (...) { Weather = {}; }
 	return Weather.available ? &Weather : nullptr;
 }

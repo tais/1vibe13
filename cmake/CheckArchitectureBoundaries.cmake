@@ -8867,6 +8867,15 @@ require_ordered_fragments(coop_client_screens_source
   "(void)ReloadCoopClientMirror();"
   "void Leave(StockScreens& screens)"
   "ReleaseCoopClientMirror();")
+# Many pages make their buttons anew when new records draw them again: a click that has begun
+# would be lost with the old button.
+require_ordered_fragments(coop_client_screens_source
+  "No records and no answer may come to the laptop's page under a box or while the player holds the button down"
+  "bool RunCoopClientStockScreen() noexcept"
+  "if (screens.screen == LAPTOP_SCREEN && !gfInMsgBox && !_LeftButtonDown)"
+  "TakeRecords(screens);"
+  "TellCoopClientLaptopAnswer();"
+  "Frame(screens);")
 
 # S4a: stock's pre-battle panel on the client's map answers a prepared
 # battle. Go to Sector and Retreat are campaign actions and Autoresolve an

@@ -14503,7 +14503,7 @@ function and checks it first; everything else on the pages only looks at the cop
 | E-mail | "read", delete; a bookmark that a mail brings (I.M.P., M.E.R.C., the company, the roster, the market) | orders |
 | A.I.M. | hiring, a message, a merc who hangs up; the members' lists, archives, policies, links change nothing | orders |
 | M.E.R.C. | opening the account, paying it, hiring, what its owner said already | orders |
-| Bobby Ray | the cart and its parcel | order; its own chapter follows with the shop's branch |
+| Bobby Ray | the cart and its parcel | order ("Bobby Ray" above) |
 | I.M.P. | the finished character | order |
 | Florist | flowers with a card: price, day, destination, and what the queen answers in Meduna | order |
 | Funeral service | nothing: a link to the florist and words of sympathy | works |
@@ -14533,6 +14533,11 @@ Enrico waits for an answer belongs to Unfinished Business.
   only the most the player agreed to.
 - **Once.** A lost answer does not matter: the order comes again with its number and the server gives the old answer. What
   two players ask for at the same time is paid by one of them.
+- **While somebody clicks.** These pages make their buttons anew when they are drawn again, and with two players the records
+  change while one of them clicks. So neither records nor an answer come to the page while the left mouse button is down. A
+  photo stays on the page when the other player hands in the one before it.
+- **Settings.** Prices come from each machine's own settings. Where a client's differ, the server refuses a price that is too
+  low as "changed", every time. A site that only one player's settings switch off stays open for the others.
 - **Orders.** `Multiplayer/CoopLaptopOrders.h`: the chapter Laptop has fifteen kinds in use; the last three
   (`SubscribeWho`, `SwitchFactories`, `DismissMilitia`) are in the chapter LaptopOrders2.
 
