@@ -16,10 +16,7 @@ enum class FullEngineCoopClientPresentationClickKind : std::uint8_t
 	None,
 	RosterActor,
 	RadarGrid,
-	WorldGrid,
-	// The turn banner's end-turn button: ends the players' turn or passes
-	// this player's interrupt, as D does.
-	EndTurn
+	WorldGrid
 };
 
 struct FullEngineCoopClientPresentationClick
@@ -34,8 +31,6 @@ struct FullEngineCoopClientPresentationClick
 	FullEngineCoopClientPresentationLootHit loot;
 	// The level `grid` lies on: the one the view shows.
 	std::int8_t level = 0;
-	// The merc's second hand in the TEAM panel, where stock lets a rider get out.
-	bool secondHand = false;
 };
 
 // Immutable renderer state required to invert one logical-screen point into

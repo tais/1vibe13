@@ -250,6 +250,12 @@ public:
 		CoopBattleEvent event;
 		event.kind = Kind::PersonMark;
 		mark(event, actor, Now(), MarkFrameMs, 5 * MarkFrames * MarkFrameMs);
+		pointed_ = actor;
+		pointedUntil_ = Now() + 5 * MarkFrames * MarkFrameMs;
+	}
+	bool pointsAt(TacticalEntityId actor) const noexcept
+	{
+		return drawnWorld_ && actor.valid() && actor == pointed_ && Now() < pointedUntil_;
 	}
 
 	bool takeCamera(CoopClientBattleCamera& output) noexcept
@@ -680,6 +686,8 @@ private:
 	std::vector<CoopSession::CoopBattleCountdown> bombs_;
 	std::uint64_t bombsWorld_ = 0;
 	std::uint64_t drawnWorld_ = 0;
+	TacticalEntityId pointed_;
+	std::uint64_t pointedUntil_ = 0;
 	std::uint64_t drawnAt_ = 0;
 	std::vector<Tile> tiles_;
 	std::vector<Mover> movers_;
@@ -714,6 +722,7 @@ void PointCoopClientBattleAt(TacticalEntityId actor) noexcept
 	try { TheShow().point(actor); }
 	catch (...) {}
 }
+bool CoopClientBattlePointsAt(TacticalEntityId actor) noexcept { return TheShow().pointsAt(actor); }
 bool TakeCoopClientBattleCamera(CoopClientBattleCamera& output) noexcept { return TheShow().takeCamera(output); }
 bool TakeCoopClientBattleLife(CoopClientBattleLife& output) noexcept { return TheShow().takeLife(output); }
 bool CoopClientBattleLifeIsTold(std::uint64_t worldGeneration) noexcept { return TheShow().lifeIsTold(worldGeneration); }

@@ -4989,7 +4989,8 @@ handling" and the run fails with `campaign.native-prompt`.
   team's turn is named even while the server resolves its moves. While a
   player action resolves it stays "Your team's turn" with the button hidden,
   so the banner does not flicker.
-- The banner geometry is fixed (340×16, button 96 wide), header-only and
+- (The banner made way for stock's own bar and button, see "stock's own team panel, merc panel and turn bar" of 2026-12-25.)
+  The banner geometry was fixed (340×16, button 96 wide), header-only and
   shared by drawing, click resolution and diagnostics. A click on the offered
   button resolves before the roster, radar and terrain to a new click kind,
   `EndTurn`. The Screen submits the same `Controller.endTurn` as the T key:
@@ -14320,8 +14321,8 @@ stock's own code. It replaces the co-op text panel, which only the older install
   travel. After a break in the connection the client says what it still has.
 - **The screen.** `Ja2/CoopClientStockScreens.*` does for the laptop and stock's message boxes what the game loop does in
   single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
-  player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player, also the
-  question whether to go back to an older save, which then lies over the map.
+  player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player, also one about
+  a vehicle or whether to go back to an older save, which then lies over the map.
 - **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
   A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, reading a file, a M.E.R.C. account, its bill and its mercs, a
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
@@ -14361,6 +14362,93 @@ server, what is refused, the first team of two players, and that a page changes 
 site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
 server's after every press, and hires through stock's video call. Before that one player looks into the laptop over the
 sector that was just won, while the other player stays in it. It has not run on the installed game yet.
+
+**Bobby Ray.** Stock's shop, form, shipments page and post, with the stock and the open parcels of the server. No own chapter
+of the book: both lists of goods, the parcels and the money are in the records `Laptop` and `Shipments` anyway, which the
+server reads again right after every order, and every second or two besides.
+- *The shelf stays open.* The records used to wait while a player looked at a shelf. They come in now, and the page counts the
+  same shelf again, with the same page and filter (`RecountBobbyRayShelf`); the shipments page keeps the parcel the player
+  picked (`RefreshBobbyRShipments`).
+- *The cart is the player's own,* and one order carries all of it. The server sells the whole cart at no more than the price
+  of the form, or nothing. Of the last item the second player hears stock's "no more in stock"; the cart keeps what is left,
+  and the next press on Accept orders that. An answer "out of date" now comes with the records that made it so.
+  If the player left the form before the answer, only what was sold leaves the cart (`TakeSoldCartOut`); a form that is
+  still loading then counts as left, else it lost the stamp and offered the same goods once more. Goods put in while the
+  server packed the parcel stay in the cart when the stamp is clicked away. Whoever leaves the stamp by a key or another page
+  loses the ordered cart as well: it stayed, in single player too, and could be ordered and paid again.
+- *How long a cart may be* is a setting of each computer (`BOBBY_RAY_MAX_PURCHASE_AMOUNT`). The server's counts, and it says
+  so in words when a client's is longer.
+- *The post carries 255 parcels.* One more stopped the server; the shop now says "not now" and takes no money. A new parcel
+  takes the first free number. Stock never gave the last one again, so parcel 256 could follow, and no game could be saved.
+- *A parcel nobody waits for.* The list has fifteen places abroad. A parcel to one of them stopped the campaign when it
+  arrived, in single player too; it stays there now, as in stock 1.13. The question before such an order is asked on a client
+  as well: a new game gives "abroad" to the enemy, which only the server knew.
+- *Pablo takes what is in the parcel.* While nobody was in Drassen, he put some other thing aside in its place.
+- After a restart of the server the mail about a parcel had no place in it.
+- The stamp of an accepted order and the open list of places stay when the page is drawn again, and the site's signs work
+  when the shop opens while a player stands before it.
+
+Tests: `native_coop_bobby_ray` (the last item for two players, one entry in the finances per order, refusals, an arrival with
+nobody there, theft, a lost plane, the enemy's airport, abroad, the pages, an answer after the form was left, the ways out
+of the stamp, an order beside a won sector). Not seen on the installed game yet:
+`full_engine_coop_installed_laptop.py --shop` opens the shop, sends a parcel, presses everything on all eight pages, and
+orders through the form with the mouse, to a place abroad.
+
+## UI parity: stock's own team panel, merc panel and turn bar on the client (2026-12-25)
+
+What lies under the world on a client's screen is now stock itself: `RenderTEAMPanel`, `RenderSMPanel` with the whole
+inventory, the faces, tooltips and buttons, and `HandleTopMessages` for the bar that says whose turn it is. The plain
+panel, the turn banner with its button, the two black strips over the battle and the yellow line for a secured sector are
+gone from the screen.
+
+**Records.** Stock draws from soldiers, so the client's soldiers now hold what stock looks for. Three chapters of the
+shared book carry it: how the campaign is played (`CoopCampaignRules`: inventory, attachments, squad size, traits and what
+else decides how something is drawn), a sheet for each merc of the team (`CoopMercSheet`) and every item in every slot
+with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc the sheet is the short one: what stock
+shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
+all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
+soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
+campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
+the next battle on the screen takes the same pages in again and lays the panels out anew.
+
+**The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
+frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does
+nothing else, and the regions under faces, hands and slots do nothing at all. What the host hears becomes the order the
+client already gives for the key (`CoopClientPanelOrders`): the end of the turn, the map, the stances, climbing, stealth,
+the fire mode, looking, the hand and the talk cursor, the next merc, the next squad, the view of the roofs. No single
+player code path changed: without a host each gate is one test that fails.
+
+**Differences from single player, on purpose.** An item that hangs on the cursor is still the merc's until it is put
+somewhere, so the panel is drawn with that slot empty while the soldier keeps the item. Swapping both hands by a
+right-click costs what the server asks for a swap. The panel of a merc stays open while the player gives orders beside it;
+with an item on the cursor it takes every click, as before.
+
+The panel made by hand is gone: its roster, its portraits, its turn banner with the button, and the switch back to it.
+When a picture of stock's panels is missing nothing stands in for them; the client says so in the terminal and plays on
+with the keys.
+
+While the others have the turn, the bar at the top says how far they are, as in single player: the server tells how many
+of them are on its list and how many have begun (`CoopTurnProgress.h`), and stock lets its bar creep there.
+
+**Who rides.** A merc in a vehicle stands in the vehicle's squad, right after it and by the seats, as stock's
+`AddPassangersToTeamPanel` puts them. The driver has stock's wheel instead of the first hand, with the bars, the points and
+the tooltip of the vehicle; both have the way out in the place of the second hand, and the name of the seat in the tooltip
+of the face. For that the sheet says which vehicle, which seat and what kind of vehicle; the list of the vehicles itself
+stays with the server. `SeatedRiders` puts stock's marks on the soldiers only while stock draws.
+
+**What is new glows.** An item the merc did not have a moment ago glows in its pocket (stock's `SetNewItem`). What only went
+to another pocket does not, and neither does what the first pages of a session bring. A merc under the mouse in the
+world has stock's white frame round the face. The panel's Map button opens the map as M does, also in a battle.
+
+Not there: the key ring, the item box and the stack box from the merc panel (their own slices), the backpack and zip
+buttons, and the stealing the hand cursor does in single player.
+
+Tests: `coop_merc_records`, `native_coop_merc_records` (records there and back, hostile bytes, stock's objects built
+again), `coop_panel_plan` (which squad, which bar, which order), `native_coop_stock_panels_640`, `_1024` and `_1280`
+(stock's real drawing on three screens over pictures made by the test: places, colours, tooltips, buttons, and that no
+soldier, item or command changed); `architecture_boundaries` keeps the gate in every callback. For the installed game,
+`tests/full_engine_coop_installed_stock_panels.py` puts the client's two panels beside single player's for the same save;
+it has not been run yet.
 
 ## Leaving a sector as stock does, and the map as one player's view
 
@@ -15302,8 +15390,8 @@ which was meant.
 
 **Questions.** Nothing on the server waits for a click. Whether passengers get out before he flies home, and Waldo's offer,
 go to both players; the first answer counts, and after five game minutes, or when nothing is left to decide, it is stock's
-"No". What Skyrider and Waldo say to everybody comes with the chapter Speech; what he answers to the player who plots, only
-that one hears.
+"No". So the laptop and stock's pages close for such a question (`CoopClientPlayerWanted`). What Skyrider and Waldo say
+to everybody comes with the chapter Speech; what he answers to the player who plots, only that one hears.
 
 Faults of the game itself, repaired: once everybody had got out, a car no longer knew its own group, and the server showed no
 squad at all on the map; a dead passenger saved everybody behind them when the vehicle was destroyed; whoever got out stood

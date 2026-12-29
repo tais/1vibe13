@@ -333,6 +333,13 @@ void StandingAnswers()
 		"until the new one is here");
 	standing.refresh(2, 7, nullptr, nullptr);
 	CHECK(!standing.priced && !standing.said, "another question starts without one");
+
+	CoopBattlePointer way;
+	CHECK(!CoopClientMayGoOn(way), "without a way nobody goes on");
+	way.steps = {{101, 1, 9, 2}, {102, 1, 9, 4}};
+	CHECK(CoopClientMayGoOn(way), "points for the first step are enough");
+	way.steps.front().colour = 4;
+	CHECK(!CoopClientMayGoOn(way), "but those it takes");
 }
 
 void OtherCursors()

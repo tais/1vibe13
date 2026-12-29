@@ -21,8 +21,8 @@ bool ServeCoopClientPages(bool battle, void (*tell)(const wchar_t* text)) noexce
 bool CoopClientPageOpen() noexcept;
 // Whether a click or a key may open one now. The chat needs no more than a session.
 bool CoopClientPageAllowed(CoopClientPage page) noexcept;
-// Something of the campaign has the players' attention first: a question, or a battle on the
-// map. No page and no laptop opens over it, and an open one closes.
+// Something of the campaign has the players' attention first: a question, also one about a
+// vehicle, or a battle on the map. No page and no laptop opens over it, and an open one closes.
 bool CoopClientPlayerWanted(const CoopSession::CoopCampaignStatus& status) noexcept;
 // It has the screen from the next frame on.
 bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept;

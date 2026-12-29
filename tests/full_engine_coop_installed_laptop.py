@@ -14,6 +14,9 @@ on the map, the Laptop button opens it again.
    for byte, but for what a visit leaves: pages visited, the last hired merc,
    bookmarks, mail read, words of the M.E.R.C. site heard (the list stands in
    tests/coop_laptop_watch.h), and a kit tried on while its page is open.
+   With --shop Bobby Ray's site is open, and all of his pages have to be.
+   Then a cart goes through his order form to a place abroad: stock asks first,
+   the stamp lies over the form, and both players see that it was paid.
 3. A merc is hired at A.I.M. through stock's video call, and lands on both
    clients' rosters, paid once.
 Queued input, not physical input or pixels. --miss-transfer is the negative
@@ -50,6 +53,7 @@ HISTORY_SUMMARY, HISTORY_IMPORTANT, HISTORY_NEWS, HISTORY_ABOUT = range(44, 48)
 COMPARE, COMPARE_MATRIX, COMPARE_ANALYZE, COMPARE_CUSTOMERS = range(48, 52)
 COMPANY, COMPANY_CONTRACT = 55, 56
 INTEL_BUY, INTEL_SELL, INTEL_ABOUT = 59, 60, 61
+BOBBY_R_SHIPMENTS = 63
 SITE_AIM, SITE_BOBBY_R, SITE_IMP, SITE_MERC, SITE_FUNERAL, SITE_FLORIST, SITE_INSURANCE = range(7)
 SITE_HISTORY, SITE_COMPARE, SITE_WHO, SITE_COMPANY, SITE_ROSTER, SITE_INTEL = range(10, 16)
 # The pages: how to get there (a site's bookmark, or none for the laptop's own programs), the page, its index.
@@ -58,7 +62,7 @@ PAGES = (
     [(SITE_AIM, mode, 0) for mode in (AIM, AIM_FACES, AIM_MEMBERS, AIM_SORT, AIM_ARCHIVES, AIM_POLICIES, AIM_HISTORY, AIM_LINKS)] +
     [(SITE_MERC, mode, 0) for mode in (MERC, MERC_NO_ACCOUNT, MERC_ACCOUNT, MERC_FILES)] +
     [(SITE_BOBBY_R, mode, 0) for mode in (BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR, BOBBY_R_MISC, BOBBY_R_USED,
-                                          BOBBY_R_MAILORDER)] +
+                                          BOBBY_R_MAILORDER, BOBBY_R_SHIPMENTS)] +
     [(SITE_IMP, CHAR_PROFILE, page) for page in (0, 1, 12)] +
     [(SITE_FLORIST, mode, 0) for mode in (FLORIST, FLORIST_GALLERY, FLORIST_ORDERFORM, FLORIST_CARDS)] +
     [(SITE_INSURANCE, mode, 0) for mode in (INSURANCE, INSURANCE_INFO, INSURANCE_CONTRACT, INSURANCE_COMMENTS)] +
@@ -70,7 +74,11 @@ PAGES = (
 # Pages stock itself shows only sometimes: M.E.R.C. and Bobby Ray open their
 # sites after some days, and M.E.R.C.'s files need an account.
 SOMETIMES = {MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES, BOBBY_R, BOBBY_R_GUNS, BOBBY_R_AMMO, BOBBY_R_ARMOR,
-             BOBBY_R_MISC, BOBBY_R_USED, BOBBY_R_MAILORDER}
+             BOBBY_R_MISC, BOBBY_R_USED, BOBBY_R_MAILORDER, BOBBY_R_SHIPMENTS}
+SHOP = {page for page in SOMETIMES if page not in (MERC, MERC_ACCOUNT, MERC_NO_ACCOUNT, MERC_FILES)}
+SHOP_MARKER = "[co-op entry test] shop seeded: "
+# On Bobby Ray's form (BobbyRayLayout.h): the box that opens the list of places, and how wide a place in it is.
+PLACE_BOX, PLACE_WIDTH = [197, 18], 174
 # CoopCampaignSection::Profiles: a kit is tried on in the merc's profile while the page is open.
 PROFILES = 5
 KIT_PAGES = {AIM_MEMBERS, MERC_FILES}
@@ -88,6 +96,8 @@ def parse_arguments(argv=None):
                              "instead of the installed Ja2.ini's")
     parser.add_argument("--screenshot", action="store_true", help="evidence only: save a frame of every page")
     parser.add_argument("--only-open", action="store_true", help="open the pages and hire, without the presses")
+    parser.add_argument("--shop", action="store_true",
+                        help="Bobby Ray's site is open and a parcel is on its way: all of his pages have to open")
     parser.add_argument("--miss-transfer", action="store_true",
                         help="negative control: click beside TRANSFER FUNDS instead of on it")
     args = parser.parse_args(argv)
@@ -271,6 +281,53 @@ def press_everything(laptop, page):
     return pressed + [{"left_by_visits": left["copy"]}]
 
 
+def places_to_send(state):
+    """The open list of places on the order form, from the top."""
+    return sorted((spot for spot in state["spots"] if not spot["button"] and spot["rect"][2] == PLACE_WIDTH),
+                  key=lambda spot: spot["rect"][1])
+
+
+def buy(laptop, probes, evidence):
+    """Bobby Ray's order form: something of two shelves, the first place of the list, Accept Order."""
+    laptop.deadline = time.monotonic() + laptop.timeout
+    before = laptop.ask("ECONOMY", kind="economy")["balance"]
+    for shelf in (BOBBY_R_AMMO, BOBBY_R_MISC):
+        state = laptop.go((SITE_BOBBY_R, shelf, 0))
+        if not state:
+            raise SmokeFailure(f"the shelf {shelf} did not open")
+        if not state["box"]:  # Stock's note that a shelf is empty.
+            laptop.ask("LAPTOP_KEY", ord("1"), kind="laptop_key")  # Stock's key: the first thing on the page.
+            time.sleep(0.5)
+            state = laptop.state()
+        if state["box"]:
+            laptop.press(refusal(state))
+            laptop.wait(lambda state: not state["box"], "the shelf again")
+    form = laptop.go((None, BOBBY_R_MAILORDER, 0))
+    box = next((spot for spot in form["spots"] if not spot["button"] and spot["rect"][2:] == PLACE_BOX), None) if form else None
+    if not box:
+        raise SmokeFailure("the order form shows no place to send to")
+    laptop.press(box)
+    laptop.press(places_to_send(laptop.wait(places_to_send, "the list of places"))[0])
+    accept = named(laptop.wait(lambda state: named(state, "Accept Order"), "a form that can be sent"), "Accept Order")
+    laptop.press(accept)
+    # The list begins with the places abroad: stock asks whether that is meant.
+    laptop.press(named(laptop.wait(lambda state: named(state, "YES"), "the question about a place abroad"), "YES"))
+    # The stamp takes every click on the page: nothing can press the button under it.
+    laptop.wait(lambda state: not state["box"] and state["mode"] == BOBBY_R_MAILORDER and not named(state, "Accept Order"),
+                "the stamp of an accepted order")
+    laptop.same("the order")
+    laptop.press(accept)
+    laptop.wait(lambda state: state["mode"] == state["shown_mode"] == BOBBY_R and not state["loading"], "the shop after the stamp")
+    until, seen = min(laptop.deadline, time.monotonic() + 20), []
+    while time.monotonic() < until:
+        seen = [query(probe, "ECONOMY", "economy", laptop.deadline, laptop.guard)["balance"] for probe in probes]
+        if len(set(seen)) == 1 and seen[0] < before:
+            evidence.update(balance=before, paid=before - seen[0])
+            return
+        time.sleep(0.2)
+    raise SmokeFailure(f"the order was not paid for both players: {seen} after {before}")
+
+
 def hire(laptop, probes, evidence, miss):
     """Stock's video call: Contact, HIRE, One Week, No Equipment, TRANSFER FUNDS."""
     laptop.deadline = time.monotonic() + laptop.timeout
@@ -331,7 +388,8 @@ def main(argv=None):
     try:
         port = free_loopback_port()
         server = supervisor.start("server", server_command(fixture, run / "server-state", port, "new"), run / "server",
-                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory"))
+                                  dict(environment, JA2_COOP_ENTRY_TEST_MODE="starter-victory",
+                                       **({"JA2_COOP_ENTRY_SHOP": "1"} if args.shop else {})))
         wait_for_marker(server, f"[dedicated] co-op campaign created; admission listening on 127.0.0.1:{port}", timeout)
         clients = [supervisor.start(name, client_command(client_exe, run / f"{name}-state", port), run / name,
                                     environment, driven=True) for name in ("client-a", "client-b")]
@@ -344,6 +402,8 @@ def main(argv=None):
                     lambda value: value["campaign"][0]["phase"] == STRATEGIC and
                     not value["campaign"][0]["compression_active"])
 
+        if args.shop:
+            wait_for_marker(server, SHOP_MARKER, timeout)
         laptop = Laptop(clients[0], leg.guard, timeout)
         laptop.ask("LAPTOP_STOCK", kind="laptop_ui")
         laptop.open()
@@ -355,7 +415,7 @@ def main(argv=None):
             state = laptop.go(page)
             if not state:
                 missing.append(page)
-                if page[1] not in SOMETIMES:
+                if page[1] not in SOMETIMES or args.shop and page[1] in SHOP:
                     raise SmokeFailure(f"the page {page} did not open")
                 continue
             laptop.same(f"opening page {page}")
@@ -369,6 +429,8 @@ def main(argv=None):
                 laptop.deadline = time.monotonic() + timeout
                 pressed[str(page)] = press_everything(laptop, page)
 
+        if args.shop:
+            buy(laptop, leg.probes, evidence.setdefault("shop", {}))
         hire(laptop, leg.probes, evidence.setdefault("hire", {}), args.miss_transfer)
         laptop.close()
 

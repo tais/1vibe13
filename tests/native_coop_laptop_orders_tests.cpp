@@ -788,6 +788,7 @@ void ShopAndFlowers(Fixture& fixture)
 	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = FALSE;
 	CHECK(Send(CoopLaptopOrder::BuyFromBobbyRay, cart).outcome == CoopBookOutcome::Invalid, "a closed shop sells nothing");
 	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = TRUE; cart.destination = 60000;
+	gGameExternalOptions.ubBobbyRayMaxPurchaseAmount = 10;
 	CHECK(Send(CoopLaptopOrder::BuyFromBobbyRay, cart).outcome == CoopBookOutcome::Invalid &&
 		LaptopSaveInfo.iCurrentBalance == Money, "nor one that delivers nowhere");
 

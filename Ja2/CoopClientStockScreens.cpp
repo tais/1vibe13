@@ -2,10 +2,13 @@
 #include "CoopClientStockScreens.h"
 
 #include "aim.h"
+#include "BobbyRGuns.h"
+#include "BobbyRShipments.h"
 #include "files.h"
 #include "CampaignClockAdapter.h"
 #include "CoopClientLaptopOrders.h"
 #include "CoopClientMirror.h"
+#include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientRuntime.h"
 #include "Game Clock.h"
 #include "gameloop.h"
@@ -107,11 +110,6 @@ void ShowServerClock(StockScreens& screens)
 		static_cast<unsigned>(clock.day), static_cast<unsigned>(clock.hour), static_cast<unsigned>(clock.minute));
 }
 
-bool Between(UINT32 first, UINT32 last) noexcept
-{
-	return guiCurrentLaptopMode >= first && guiCurrentLaptopMode <= last;
-}
-
 // What the page on the screen is in the middle of stays as it is until the player is done.
 bool HoldMail(CoopCampaignSection section)
 {
@@ -125,8 +123,6 @@ bool HoldPage(CoopCampaignSection section)
 		// The kit a player looks at is tried on in the merc's profile.
 		case CoopCampaignSection::Profiles:
 			return guiCurrentLaptopMode == LAPTOP_MODE_AIM_MEMBERS || guiCurrentLaptopMode == LAPTOP_MODE_MERC_FILES;
-		// The cart counts by the places in the shop's list.
-		case CoopCampaignSection::Laptop: return Between(LAPTOP_MODE_BOBBY_R_GUNS, LAPTOP_MODE_BOBBY_R_MAILORDER);
 		default: return HoldMail(section);
 	}
 }
@@ -167,6 +163,8 @@ void TakeRecords(StockScreens& screens)
 	LookForUnreadFiles();
 	CoopClientLaptopLoaded();
 	++gLaptopGate.records;
+	RecountBobbyRayShelf();
+	RefreshBobbyRShipments();
 	fPausedReDrawScreenFlag = TRUE;
 }
 
@@ -182,6 +180,8 @@ void Enter(StockScreens& screens)
 	screens.shownMinute = 0;
 	// A cheat would only change the copy.
 	gubCheatLevel = 0;
+	// The copy takes stock's soldiers, options and the contents of all packs for itself.
+	ReleaseCoopClientStockPanels();
 	Prepare(screens);
 	(void)ReloadCoopClientMirror();
 	// Only who hires someone here hears where they land.
