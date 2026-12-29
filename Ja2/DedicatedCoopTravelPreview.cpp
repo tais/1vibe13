@@ -32,7 +32,7 @@ CoopSession::CoopCampaignTravelPreviewResult AnswerDedicatedCoopTravelPreview(
 			request.fromX ? &from : nullptr);
 	result.planCode = static_cast<std::uint8_t>(planned.code);
 	result.nativeError = planned.nativeError;
-	// No campaign map to plan on (a sector is loaded, say).
+	// No campaign map to plan on (a sector is being loaded, say).
 	if (planned.code == DedicatedCoopTravelPlanCode::HostUnavailable) return result;
 	// The planner refuses the squad or the destination, or the route is longer
 	// than one travel order may name (DedicatedCoopTravelCommit.cpp refuses it):

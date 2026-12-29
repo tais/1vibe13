@@ -91,6 +91,12 @@ inline bool ValidCoopCampaignAction(CoopCampaignAction action) noexcept
 {
 	return action >= CoopCampaignAction::Travel && action <= CoopCampaignAction::RetreatFromSector;
 }
+// Stock's map screen gives these about one merc with a sector loaded as well.
+constexpr bool CoopCampaignActionWorksOverASector(CoopCampaignAction action) noexcept
+{
+	return action == CoopCampaignAction::SetAssignment || action == CoopCampaignAction::ExtendContract ||
+		action == CoopCampaignAction::DismissMerc;
+}
 inline bool ValidCoopCampaignActionRequest(const CoopCampaignActionRequest& request) noexcept
 {
 	if (!request.sessionEpoch || !request.controlRevision || !request.groupsRevision || !request.requestId ||
@@ -330,6 +336,10 @@ inline CoopCampaignActionOutcome ValidateCoopCampaignActionRequest(const CoopCam
 		if (status.phase != CoopCampaignPhase::Tactical) return Outcome::Unavailable;
 		return request.decision == status.surrenderOffer ? Outcome::Applied : Outcome::Stale;
 	}
+	// Over a loaded sector, won or not: the server looks where the merc stands.
+	if (status.phase == CoopCampaignPhase::Tactical && CoopCampaignActionWorksOverASector(request.action))
+		return status.surrenderOffer || status.battleNotice.id || status.arrival.decision || status.campaignComplete || status.autoBandage
+			? Outcome::Unavailable : Outcome::Applied;
 	// Peaceful or in battle; the server checks the requester controls the merc.
 	if (request.action == CoopCampaignAction::HandOverMerc)
 		return status.phase == CoopCampaignPhase::Tactical && !status.surrenderOffer && !status.battleNotice.id

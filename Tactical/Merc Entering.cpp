@@ -38,6 +38,7 @@
 	#include "Overhead.h"
 	#include "Map Information.h"	// added by Flugente
 #include "CampaignMercenaryPolicy.h"
+#include "DedicatedCoopScenes.h"
 #include "GameContext.h"
 #include "ub_config.h"
 
@@ -560,6 +561,9 @@ void HandleHeliDrop( BOOLEAN fPlayer )
 		if ( !ShouldRunInteractiveHelicopterArrival(
 				gfDedicatedServer != FALSE ) || _KeyDown( ESC ) )
 		{
+			// Co-op server: the players' own screens show the helicopter.
+			NoteDedicatedCoopLanding( gsGridNoSweetSpot, gHeliEnterDirection, &gusHeliSeats[ gbCurDrop ], gbNumHeliSeatsOccupied - gbCurDrop );
+
 			// Loop through all mercs not yet placed
 			for ( cnt = gbCurDrop; cnt < gbNumHeliSeatsOccupied; cnt++ )
 			{

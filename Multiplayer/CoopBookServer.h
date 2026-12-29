@@ -47,6 +47,8 @@ struct CoopBookView
 	// The time leader's own pause stands (stock's Pause key).
 	bool playerPaused = false;
 
+	// Stock's map screen takes orders with and without a loaded sector.
+	bool map() const noexcept { return strategic || tactical; }
 	bool controls(const TacticalEntityId& merc) const noexcept
 	{
 		return std::find(mercs.begin(), mercs.end(), merc) != mercs.end();

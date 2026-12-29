@@ -4706,6 +4706,12 @@ BOOLEAN SoldierOKForSectorExit( TacticalActor * pSoldier, INT8 bExitDirection, I
 //ATE: Returns FALSE if NOBODY is close enough, 1 if ONLY selected guy is and 2 if all on squad are...
 BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *puiTraverseTimeInMinutes )//dnl ch56 151009
 {
+	return( OKForSectorExitOf( gusSelectedSoldier, CurrentSquad( ), bExitDirection, usAdditionalData, puiTraverseTimeInMinutes ) );
+}
+
+// The same for any merc and their squad: a co-op server has nobody selected.
+BOOLEAN OKForSectorExitOf( SoldierID usSelected, INT32 iSquad, INT8 bExitDirection, INT32 usAdditionalData, UINT32 *puiTraverseTimeInMinutes )
+{
 	TacticalActor		*pSoldier;
 	BOOLEAN		fAtLeastOneMercControllable = FALSE;
 	BOOLEAN		fOnlySelectedGuy = FALSE;
@@ -4715,13 +4721,13 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
 	UINT8		  ubNumMercs = 0, ubNumEPCs = 0;
 	UINT8     ubPlayerControllableMercsInSquad = 0;
 
-	if ( gusSelectedSoldier >= NOBODY )
+	if ( usSelected >= NOBODY )
 	{ //must have a selected soldier to be allowed to tactically traverse.
 		return FALSE;
 	}
 
 	// anv: vehicles can't use inner exit grids
-	if ( bExitDirection == (-1) && GetJa2SoldierRepository().resolve(gusSelectedSoldier)->assignment().current() == VEHICLE )
+	if ( bExitDirection == (-1) && GetJa2SoldierRepository().resolve(usSelected)->assignment().current() == VEHICLE )
 	{
 		return FALSE;
 	}
@@ -4755,8 +4761,8 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
 	{
 		pSoldier = GetJa2SoldierRepository().resolve(cnt);
 		// If we are controllable
-		if ( OK_CONTROLLABLE_MERC( pSoldier ) && (pSoldier->assignment().current() == CurrentSquad( ) ||
-			(pSoldier->assignment().current() == VEHICLE && pSoldier->deployment().vehicleId() != iHelicopterVehicleId && GetSoldierStructureForVehicle( pSoldier->deployment().vehicleId() )->assignment().current() == CurrentSquad( ))) )
+		if ( OK_CONTROLLABLE_MERC( pSoldier ) && (pSoldier->assignment().current() == iSquad ||
+			(pSoldier->assignment().current() == VEHICLE && pSoldier->deployment().vehicleId() != iHelicopterVehicleId && GetSoldierStructureForVehicle( pSoldier->deployment().vehicleId() )->assignment().current() == iSquad)) )
 		{
 			//Need to keep a copy of a good soldier, so we can access it later, and
 			//not more than once.
@@ -4788,7 +4794,7 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
 			{
 				fAtLeastOneMercControllable++;
 
-				if ( cnt == gusSelectedSoldier )
+				if ( cnt == usSelected )
 				{
 					fOnlySelectedGuy = TRUE;
 				}
@@ -4836,12 +4842,12 @@ BOOLEAN OKForSectorExit( INT8 bExitDirection, INT32 usAdditionalData, UINT32 *pu
 	// If we are here, at least one guy is controllable in this sector, at least he can go!
 	if ( fAtLeastOneMercControllable )
 	{
-		ubPlayerControllableMercsInSquad = (UINT8)NumberOfPlayerControllableMercsInSquad( GetJa2SoldierRepository().resolve(gusSelectedSoldier)->assignment().current() );
+		ubPlayerControllableMercsInSquad = (UINT8)NumberOfPlayerControllableMercsInSquad( GetJa2SoldierRepository().resolve(usSelected)->assignment().current() );
 		if ( fAtLeastOneMercControllable <= ubPlayerControllableMercsInSquad )
 		{ //if the selected merc is an EPC and we can only leave with that merc, then prevent it
 			//as EPCs aren't allowed to leave by themselves.  Instead of restricting this in the
 			//exiting sector gui, we restrict it by explaining it with a message box.
-			if ( AM_AN_EPC( GetJa2SoldierRepository().resolve(gusSelectedSoldier) ) )
+			if ( AM_AN_EPC( GetJa2SoldierRepository().resolve(usSelected) ) )
 			{
 				if ( AM_A_ROBOT( pSoldier ) && !TacticalActorRobotics::canBeControlled(*pSoldier) )
 				{
@@ -6681,7 +6687,7 @@ BOOLEAN UnloadCurrentWorldForDedicatedCoopRetreat()
 	if (!dedicated.enabled || dedicated.mode != DedicatedServerMode::Coop ||
 		GetCurrentScreen() != GAME_SCREEN ||
 		!IsJa2TacticalWorldLoaded() || gWorldSectorX < 1 || gWorldSectorX > 16 ||
-		gWorldSectorY < 1 || gWorldSectorY > 16 || gbWorldSectorZ != 0 || gfTacticalTraversal ||
+		gWorldSectorY < 1 || gWorldSectorY > 16 || gbWorldSectorZ < 0 || gbWorldSectorZ > 3 || gfTacticalTraversal ||
 		PlayerMercsInSector((UINT8)gWorldSectorX, (UINT8)gWorldSectorY, (UINT8)gbWorldSectorZ) != 0)
 	{
 		return FALSE;
@@ -6690,8 +6696,9 @@ BOOLEAN UnloadCurrentWorldForDedicatedCoopRetreat()
 	(void)KillIncapacitatedMilitiaInSector();
 	// Enemies on their way elsewhere stay in the sector they fought for, and five
 	// minutes pass, so that nobody comes straight back into a better position.
-	ResetMovementForNonPlayerGroupsInLocation((UINT8)gWorldSectorX, (UINT8)gWorldSectorY);
-	WarpGameTime(300, WARPTIME_NO_PROCESSING_OF_EVENTS);
+	// Underground nobody travels, and the way takes stock's one minute.
+	if (gbWorldSectorZ == 0) ResetMovementForNonPlayerGroupsInLocation((UINT8)gWorldSectorX, (UINT8)gWorldSectorY);
+	WarpGameTime(gbWorldSectorZ == 0 ? 300 : 60, WARPTIME_NO_PROCESSING_OF_EVENTS);
 	memset(&(gTacticalStatus.bNumFoughtInBattle), 0, MAXTEAMS);
 	if (IsJa2TacticalCombatActive()) ExitCombatMode();
 	return UnloadCurrentWorldAndItsScene();

@@ -769,6 +769,12 @@ bool CoopClientGamePaused() noexcept
 	catch (...) { return false; }
 }
 
+void RenderCoopClientPauseBox() noexcept
+{
+	try { DrawPauseBox(); }
+	catch (...) {}
+}
+
 void HandleCoopClientPausedInput() noexcept
 {
 	InputAtom event;
