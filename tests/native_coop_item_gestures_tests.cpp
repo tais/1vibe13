@@ -74,7 +74,8 @@ constexpr UINT16 Rag = 900, Pistol = 901, Rifle = 902, Clip = 903, Box = 904, Ki
 	Scope = 910, Crate = 911, NightGoggles = 912, SunGoggles = 913, GasMask = 914, Canteen = 915, Bomb = 916;
 constexpr UINT8 Here = 1, Full = 2;                  // pocket kinds
 constexpr UINT8 PistolRounds = 6, BoxRounds = 20, CrateRounds = 40;
-constexpr UINT8 RobotProfile = 200;
+constexpr UINT8 RobotProfile = 150;
+static_assert(RobotProfile != NO_PROFILE);
 
 INT32 Middle() { return (WORLD_ROWS / 2) * WORLD_COLS + WORLD_COLS / 2; }
 
@@ -709,18 +710,24 @@ void Packs(CoopBookView& view, TacticalActor& ivan, TacticalActor& fox)
 		"and stays so when it could not be laid down");
 	Fight(false);
 
-	// A full one for an empty one of the same kind; full it is too big for any pocket, and the
-	// hands and the shoulder hold something.
+	// A full one for an empty one of the same kind. Full to the top it is too big for any
+	// pocket, and the hands and the shoulder hold something.
 	Strip(ivan);
 	ClearGround();
 	for (const int place : {int(HANDPOS), int(SECONDHANDPOS), int(GUNSLINGPOCKPOS)}) Give(ivan.inventory()[place], Rag, {80});
 	LoadBearingEquipment[1].lbeFilledSize = 2;
 	Give(ivan.inventory()[BPACKPOCKPOS], Pack, {90});
-	Give(ivan.inventory()[BIGPOCK4POS], Rag, {50});
+	int inside = 0;
+	for (int place = BIGPOCK1POS; place < NUM_INV_SLOTS; ++place)
+		if (icLBE[place] == BPACKPOCKPOS)
+		{
+			Give(ivan.inventory()[place], Rag, {50});
+			++inside;
+		}
 	Give(ivan.inventory()[BIGPOCK1POS], Pack, {70});
 	before = Count();
 	const CoopBookAnswer answer = Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), ivan, BPACKPOCKPOS));
-	CHECK(Works(answer) && (answer.detail & CoopItemOnGround) != 0 && ivan.inventory()[BPACKPOCKPOS][0]->data.objectStatus == 70 &&
+	CHECK(inside > 6 && Works(answer) && (answer.detail & CoopItemOnGround) != 0 && ivan.inventory()[BPACKPOCKPOS][0]->data.objectStatus == 70 &&
 		!ivan.inventory()[BIGPOCK4POS].exists() && OnGroundOf(Pack) == 1 && Count() == before, "the full one lies on the ground with what it holds");
 	LoadBearingEquipment[1].lbeFilledSize = 1;
 	ClearGround();
