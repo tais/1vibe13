@@ -87,6 +87,7 @@ extern STR16 NewInvMessage[];
 extern STR16 pMessageStrings[];
 extern STR16 pImpButtonText[];
 extern STR16 szRobotText[];
+extern STR16 pMapInventoryErrorString[];
 
 namespace
 {
@@ -99,6 +100,7 @@ constexpr std::size_t CantUseTwoItems = 44;                                     
 constexpr std::size_t PassedToMerc = 48, NoRoomToPass = 49;                       // pMessageStrings
 constexpr std::size_t ZipperOnlyInCombat = 3, DropsBackpack = 10, PicksUpBackpack = 11; // NewInvMessage
 constexpr std::size_t DoneWord = 11;                                              // pImpButtonText
+constexpr std::size_t NoCrateInCombat = 6;                                        // pMapInventoryErrorString
 
 constexpr const wchar_t* PackIsClosed = L"The backpack is closed.";
 constexpr const wchar_t* DoesNotFit = L"That does not fit there.";
@@ -460,6 +462,15 @@ void ChargePass(TacticalActor& giver, TacticalActor& taker, INT16 points)
 bool Ammunition(const OBJECTTYPE& object) { return Item[object.usItem].usItemClass == IC_AMMO; }
 const MAGTYPE& MagazineOf(const OBJECTTYPE& object) { return Magazine[Item[object.usItem].ubClassIndex]; }
 
+// The gun, or what hangs under it, that stock's PlaceObject would load with it; null for none.
+OBJECTTYPE* LoadedWith(TacticalActor& merc, OBJECTTYPE& held, int slot)
+{
+	OBJECTTYPE& there = merc.inventory()[slot];
+	if (!there.exists() || Item[there.usItem].usItemClass != IC_GUN || !Ammunition(held)) return nullptr;
+	OBJECTTYPE* const gun = TacticalActorEquipment::usedWeapon(merc, &there);
+	return gun && Weapon[gun->usItem].ubCalibre == MagazineOf(held).ubCalibre ? gun : nullptr;
+}
+
 // The thing stock's PlaceObject would hang on the cursor instead of `held`; null for none.
 OBJECTTYPE* ExchangedFor(TacticalActor& merc, OBJECTTYPE& held, int slot)
 {
@@ -467,11 +478,7 @@ OBJECTTYPE* ExchangedFor(TacticalActor& merc, OBJECTTYPE& held, int slot)
 	OBJECTTYPE& second = merc.inventory()[SECONDHANDPOS];
 	if (!there.exists()) return slot == HANDPOS && ItemIsTwoHanded(held.usItem) && second.exists() ? &second : nullptr;
 	const UINT32 itemClass = Item[there.usItem].usItemClass;
-	if (itemClass == IC_GUN && Ammunition(held))
-	{
-		const OBJECTTYPE* const gun = TacticalActorEquipment::usedWeapon(merc, &there);
-		if (gun && Weapon[gun->usItem].ubCalibre == MagazineOf(held).ubCalibre) return nullptr;
-	}
+	if (LoadedWith(merc, held, slot)) return nullptr;
 	if (itemClass == IC_LAUNCHER && ValidLaunchable(held.usItem, there.usItem)) return nullptr;
 	// Magazines are poured into a box of the same rounds.
 	if (Ammunition(there) && Ammunition(held) && MagazineOf(there).ubMagType >= AMMO_BOX && MagazineOf(held).ubMagType < AMMO_BOX &&
@@ -498,6 +505,11 @@ const wchar_t* WhyNot(TacticalActor& merc, OBJECTTYPE& held, int slot, std::wstr
 			words = Filled(Message[CantUseTwoItems], ItemNames[held.usItem], ItemNames[other.usItem]);
 			return words.c_str();
 		}
+	}
+	if (OBJECTTYPE* const gun = LoadedWith(merc, held, slot); gun && IsJa2TacticalCombatActive())
+	{
+		if (MagazineOf(held).ubMagType >= AMMO_BOX) return pMapInventoryErrorString[NoCrateInCombat];
+		if (!EnoughPoints(&merc, GetAPsToReloadGunWithAmmo(&merc, gun, &held), 0, FALSE)) return TacticalStr[NotEnoughPoints];
 	}
 	// Stock counts amounts with their condition in 32 bits.
 	if ((Item[held.usItem].usItemClass & IC_MONEY) && there.exists() && there.usItem == held.usItem &&

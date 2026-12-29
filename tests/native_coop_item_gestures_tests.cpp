@@ -22,6 +22,7 @@
 #include "Squads.h"
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
+#include "TacticalActorVisibility.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
@@ -225,25 +226,31 @@ void MakeItems()
 	item(Helmet, IC_ARMOUR, 1, 1);
 	item(Pack, IC_LBEGEAR, 1, 1);
 	item(BigThing, IC_MISC, 1, 2);
-	Item[Pistol].ubClassIndex = 1;
-	Item[Rifle].ubClassIndex = 2;
+	// The class index of a gun is its own number, as in the game's tables.
+	Item[Pistol].ubClassIndex = Pistol;
+	Item[Rifle].ubClassIndex = Rifle;
 	Item[Clip].ubClassIndex = 1;
 	Item[Box].ubClassIndex = 2;
 	Item[Tracer].ubClassIndex = 3;
-	Item[Helmet].ubClassIndex = 1;
-	Armour[1].ubArmourClass = ARMOURCLASS_HELMET;
-	for (const UINT8 gun : {UINT8(1), UINT8(2)})
+	// The same number as the box has among the magazines: a helmet is no box for all that.
+	Item[Helmet].ubClassIndex = 2;
+	Armour[2].ubArmourClass = ARMOURCLASS_HELMET;
+	for (const UINT16 gun : {Pistol, Rifle})
 	{
-		Weapon[gun].ubCalibre = gun;
+		Weapon[gun].ubCalibre = gun == Pistol ? 1 : 2;
 		Weapon[gun].ubMagSize = PistolRounds;
-		Weapon[gun].ubWeaponClass = gun == 1 ? HANDGUNCLASS : RIFLECLASS;
-		Weapon[gun].ubWeaponType = gun == 1 ? GUN_PISTOL : GUN_RIFLE;
+		Weapon[gun].ubWeaponClass = gun == Pistol ? HANDGUNCLASS : RIFLECLASS;
+		Weapon[gun].ubWeaponType = gun == Pistol ? GUN_PISTOL : GUN_RIFLE;
 		Weapon[gun].swapClips = 1;
 		Weapon[gun].APsToReload = 5;
 	}
 	Magazine[1] = {1, PistolRounds, 0, AMMO_MAGAZINE, Clip};
 	Magazine[2] = {1, BoxRounds, 0, AMMO_BOX, Box};
 	Magazine[3] = {1, PistolRounds, 1, AMMO_MAGAZINE, Tracer};
+	// By daylight everybody sees across the field.
+	gGameExternalOptions.ubStraightSightRange = 13;
+	for (INT8& share : gGameExternalOptions.ubBrightnessVisionMod) share = 100;
+	TacticalActorVisibility::initializeRanges();
 	// What is worn changes a merc's morale, and that asks how far the campaign is, which
 	// divides by these; x86 traps on a missing divisor where ARM gives zero.
 	gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
@@ -378,6 +385,14 @@ void Ammunition(CoopBookView& view, TacticalActor& ivan)
 		next.holds && next.place == SMALLPOCK1POS && Count() == before, "magazines are poured into a box until it is full");
 
 	Strip(ivan);
+	Give(ivan.inventory()[BIGPOCK1POS], Helmet, {40});
+	Give(ivan.inventory()[SMALLPOCK1POS], Clip, {6});
+	before = Count();
+	CHECK(Works(Do(view, Onto(Held(ivan, SMALLPOCK1POS, 1), ivan, BIGPOCK1POS))) && ivan.inventory()[BIGPOCK1POS].usItem == Clip &&
+		ivan.inventory()[SMALLPOCK1POS].usItem == Helmet && ivan.inventory()[SMALLPOCK1POS][0]->data.objectStatus == 40 && Count() == before,
+		"nothing is poured into a helmet");
+
+	Strip(ivan);
 	Give(ivan.inventory()[SMALLPOCK1POS], Clip, {2, 3});
 	Give(ivan.inventory()[SMALLPOCK2POS], Clip, {4, 1});
 	before = Count();
@@ -402,7 +417,10 @@ void BetweenMercs(CoopBookView& view, CoopBookView& other, TacticalActor& ivan, 
 	CoopItemNextHeld next = ReadCoopItemHolds(answer.detail);
 	CHECK(Works(answer) && fox.inventory()[BIGPOCK1POS].usItem == Rag && ivan.inventory()[BIGPOCK1POS].usItem == Helmet &&
 		next.holds && !next.other && next.place == BIGPOCK1POS && Count() == before, "an exchange with a teammate");
-	CHECK(ivan.actionPoints().current() == 98 && fox.actionPoints().current() == 98, "costs both of them two points");
+	CHECK(ivan.actionPoints().current() == 100 && fox.actionPoints().current() == 100, "costs nothing while there is time");
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	CHECK(Works(Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), fox, BIGPOCK1POS))) && ivan.inventory()[BIGPOCK1POS].usItem == Rag && Count() == before &&
+		ivan.actionPoints().current() == 98 && fox.actionPoints().current() == 98, "and both of them two points in a fight");
 	fox.position().gridNo() = Middle() + 20;
 	answer = Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), fox, BIGPOCK2POS));
 	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && Count() == before, "too far away is said");
@@ -411,6 +429,7 @@ void BetweenMercs(CoopBookView& view, CoopBookView& other, TacticalActor& ivan, 
 	CHECK(Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), fox, BIGPOCK2POS)).outcome == CoopBookOutcome::Refused && Count() == before,
 		"and a teammate without points takes nothing");
 	fox.actionPoints().current() = 100;
+	RestoreJa2TacticalTurnState(ACTIVE | REALTIME, OUR_TEAM, 0);
 
 	// The other player's merc: stock's pass finds a pocket, and nobody reaches into theirs.
 	CHECK(Do(view, Onto(Held(ivan, BIGPOCK1POS, 1), guest, BIGPOCK1POS)).outcome == CoopBookOutcome::Refused && Count() == before,
@@ -557,6 +576,10 @@ void AtRandom(CoopBookView& one, CoopBookView& two, std::vector<TacticalActor*> 
 				constant = false;
 				std::printf("step %d: what %d, from %d:%d to %d:%d, count %d, answer %d\n", step, what, from, source, to, target,
 					held.count, static_cast<int>(answer.outcome));
+				Totals now = Count();
+				for (const auto& [what, sum] : before) std::printf("  %u: %llu, then %llu\n", what, static_cast<unsigned long long>(sum),
+					static_cast<unsigned long long>(now[what]));
+				break;
 			}
 		}
 		// The gesture of passing leaves them turning; here they stand still again.

@@ -14889,7 +14889,7 @@ require_ordered_fragments(dedicated_live_client_inventory_synchronize_slice
   "inventorySessionEpoch_ != inventory->sessionEpoch"
   "inventoryBaselineId_ != inventory->baselineId"
   "closeInventory()"
-  "!actionsEnabled(view) || inventorySourceRevision_ != inventory->inventoryRevision"
+  "!mayHold(view) || inventorySourceRevision_ != inventory->inventoryRevision"
   "inventorySourceSlot_ = 0xffff"
   "inventorySourceRevision_ = 0")
 
