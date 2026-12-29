@@ -360,9 +360,13 @@ CoopBookAnswer Insure(const CoopInsuranceOrder& asked)
 
 CoopBookAnswer BuyFromBobbyRay(const CoopBobbyRayOrder& asked)
 {
-	// Of a longer cart than the pages allow only the first items would leave the shop.
-	if (!LaptopSaveInfo.fBobbyRSiteCanBeAccessed ||
-		asked.items.size() > BobbyRayCommerceModel::PurchaseLimit(gGameExternalOptions.ubBobbyRayMaxPurchaseAmount)) return Invalid();
+	if (!LaptopSaveInfo.fBobbyRSiteCanBeAccessed) return Invalid();
+	// A player's own Ja2_Options.ini may allow a longer cart than the server's. Of that only the
+	// first items would leave the shop.
+	const std::size_t most = BobbyRayCommerceModel::PurchaseLimit(gGameExternalOptions.ubBobbyRayMaxPurchaseAmount);
+	if (asked.items.size() > most)
+		return Refused(CoopLaptopRefusal::Other, (L"In this game Bobby Ray packs at most " + std::to_wstring(most) +
+			L" different items for one order. Take something out of the cart.").c_str());
 	std::memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
 	for (std::size_t i = 0; i < asked.items.size(); ++i)
 	{

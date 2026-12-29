@@ -171,9 +171,31 @@ static UINT8 GetConfiguredBobbyRayPurchaseLimit()
 		gGameExternalOptions.ubBobbyRayMaxPurchaseAmount));
 }
 
+// On a co-op client: the cart as it was sent to the server, less what the player threw away.
+static std::vector<BobbyRayPurchaseStruct> gOrderedPurchases;
+
 static void ClearBobbyRayPurchases()
 {
 	memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
+	gOrderedPurchases.clear();
+}
+
+// sorts the list of selected items for the mail order screen
+void SortBobbyRayPurchases();
+
+// What was ordered leaves the cart. On a co-op client the player may have put more in while the
+// server packed the parcel: that stays.
+static void EmptyAcceptedCart()
+{
+	if( !gLaptopGate.mirror )
+	{
+		ClearBobbyRayPurchases();
+		return;
+	}
+	TakeSoldCartOut( gOrderedPurchases );
+	gOrderedPurchases.clear();
+	SortBobbyRayPurchases();
+	gubPurchaseAtTopOfList = 0;
 }
 
 struct NewBobbyRayOrderAllocationDeleter
@@ -381,8 +403,6 @@ void PurchaseBobbyOrder();
 UINT32	CalcPackageTotalWeight();
 void DisplayPackageWeight( );
 void ShutDownBobbyRNewMailOrders();
-// sorts the list of selected items for the mail order screen
-void SortBobbyRayPurchases();
 //ppp
 
 void DrawOrderGoldRectangle(UINT16 usGridX, UINT16 usGridY);
@@ -628,6 +648,9 @@ void ExitBobbyRMailOrder()
 	{
 		//Remove the items for Boby Rqys Inventory
 		RemovePurchasedItemsFromBobbyRayInventory();
+		// The stamp was left by a key or another page, not clicked away: the same goods could be
+		// ordered and paid once more.
+		EmptyAcceptedCart();
 	}
 
 
@@ -1422,7 +1445,7 @@ void SelectConfirmOrderRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 		RemovePurchasedItemsFromBobbyRayInventory();
 
 			//delete the order
-		ClearBobbyRayPurchases();
+		EmptyAcceptedCart();
 		gubSelectedLight = 0;
 		gfDestroyConfirmGrphiArea = TRUE;
 		gubSelectedLight = 0;
@@ -1437,7 +1460,7 @@ void SelectConfirmOrderRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 		RemovePurchasedItemsFromBobbyRayInventory();
 
 		//delete the order
-		ClearBobbyRayPurchases();
+		EmptyAcceptedCart();
 		gubSelectedLight = 0;
 		gfDestroyConfirmGrphiArea = TRUE;
 		gubSelectedLight = 0;
@@ -2525,9 +2548,6 @@ static bool IsBobbyRayCartStillThere()
 	return false;
 }
 
-// On a co-op client: the cart as it was sent to the server.
-static std::vector<BobbyRayPurchaseStruct> gOrderedPurchases;
-
 // On a co-op client: the server packed the parcel, was paid and took it out of the shop.
 static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
 {
@@ -2541,7 +2561,7 @@ static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
 				ShowBobbyOrderAccepted();
 			else
 			{
-				TakeSoldCartOut( gOrderedPurchases );
+				EmptyAcceptedCart();
 				fPausedReDrawScreenFlag = TRUE;
 			}
 			break;

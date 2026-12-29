@@ -21,6 +21,7 @@
 #include "LaptopGate.h"
 #include "LaptopSave.h"
 #include "MemMan.h"
+#include "mousesystem.h"
 #include "PostalService.h"
 #include "Quests.h"
 #include "strategic.h"
@@ -66,6 +67,7 @@ extern UINT32 guiPreviousLaptopMode;
 extern UINT16 gubCurPage, gubNumPages, gusFirstItemIndex;
 void PurchaseBobbyOrder();
 void KeepBobbyRDropDownShown();
+void SelectConfirmOrderRegionCallBack(MOUSE_REGION*, INT32);
 extern WorldItems gAllWorldItems;
 
 namespace
@@ -190,11 +192,12 @@ struct Fixture
 	}
 };
 
-CoopBookAnswer Buy(const CoopBobbyRayOrder& cart, std::uint8_t player = 1, bool onTheMap = true)
+enum class Where { Map, Won, Battle };
+CoopBookAnswer Buy(const CoopBobbyRayOrder& cart, std::uint8_t player = 1, Where where = Where::Map)
 {
 	CoopBookView view;
 	view.player[0] = player;
-	view.strategic = onTheMap; view.tactical = !onTheMap;
+	view.strategic = where == Where::Map; view.tactical = !view.strategic; view.securedSector = where == Where::Won;
 	CoopBookOrder order;
 	order.sessionEpoch = order.number = 1;
 	order.kind = CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay);
@@ -258,8 +261,8 @@ void OneOrder(Fixture& fixture)
 	const ShipmentStruct& parcel = gPostalService.LookupShipmentList().front();
 	CHECK(parcel.ShipmentPackages.size() == 2 && parcel.ShipmentStatus == SHIPMENT_INTRANSIT && parcel.pDestination &&
 		parcel.pDestination->usID == fixture.drassen, "with both things, to Drassen");
-	CHECK(Buy(fixture.cart(Rope, 1, 100 + SmallParcel)).outcome == CoopBookOutcome::Applied &&
-		fixture.booked() - before == 2 * entry, "and every order is one entry");
+	CHECK(Buy(fixture.cart(Rope, 1, 100 + SmallParcel), 2, Where::Won).outcome == CoopBookOutcome::Applied &&
+		fixture.booked() - before == 2 * entry, "and every order is one entry, also beside a sector that is won");
 }
 
 void TheLastOne(Fixture& fixture)
@@ -296,12 +299,14 @@ void Refusals(Fixture& fixture)
 	wrong = cart; wrong.items.clear();
 	CHECK(Buy(wrong).outcome == CoopBookOutcome::Stale && nothing(), "an empty cart is no order");
 	wrong = cart; wrong.items.assign(11, {Rope, Fixture::place(Rope), 0, false});
-	CHECK(Buy(wrong).outcome == CoopBookOutcome::Invalid && nothing(), "nor one that is too long");
+	const CoopBookAnswer longer = Buy(wrong);
+	CHECK(longer.outcome == CoopBookOutcome::Refused && longer.text.find(L" 10 ") != std::wstring::npos && nothing(),
+		"nor one that is too long, and the player hears how long it may be");
 	wrong = cart; wrong.service = 3;
 	CHECK(Buy(wrong).outcome == CoopBookOutcome::Invalid && nothing(), "nor one with an unknown speed");
 	wrong = cart; wrong.destination = 77;
 	CHECK(Buy(wrong).outcome == CoopBookOutcome::Invalid && nothing(), "nor one to an unknown place");
-	CHECK(Buy(cart, 1, false).outcome == CoopBookOutcome::NotNow && nothing(), "nor one from a sector");
+	CHECK(Buy(cart, 1, Where::Battle).outcome == CoopBookOutcome::NotNow && nothing(), "nor one during a battle");
 	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = FALSE;
 	CHECK(Buy(cart).outcome == CoopBookOutcome::Invalid && nothing(), "a closed shop sells nothing");
 	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = TRUE;
@@ -481,6 +486,28 @@ void OrderForm(Fixture& fixture)
 	answer(LAPTOP_MODE_BOBBY_R_MAILORDER, LAPTOP_MODE_BOBBY_R_MAILORDER);
 	CHECK(!gfCanAcceptOrder && gbSelectedCity == -1 && BobbyRayPurchases[0].ubNumberPurchased == 2,
 		"the form gets its stamp, over what was ordered");
+	SelectConfirmOrderRegionCallBack(nullptr, MSYS_CALLBACK_REASON_RBUTTON_UP);
+	CHECK(!BobbyRayPurchases[0].ubNumberPurchased && !BobbyRayPurchases[1].ubNumberPurchased, "which leaves the cart with the stamp");
+	order();
+	PutInCart(2, Kit, Fixture::place(Kit), 1);
+	answer(LAPTOP_MODE_BOBBY_R_MAILORDER, LAPTOP_MODE_BOBBY_R_MAILORDER);
+	SelectConfirmOrderRegionCallBack(nullptr, MSYS_CALLBACK_REASON_LBUTTON_UP);
+	CHECK(guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R && BobbyRayPurchases[0].usItemIndex == Kit &&
+		BobbyRayPurchases[0].ubNumberPurchased == 1 && !BobbyRayPurchases[1].ubNumberPurchased && !BobbyRayPurchases[2].ubNumberPurchased,
+		"alone, when more was put in since");
+	for (const bool client : {true, false})
+	{
+		order();
+		answer(LAPTOP_MODE_BOBBY_R_MAILORDER, LAPTOP_MODE_BOBBY_R_MAILORDER);
+		gLaptopGate.mirror = client;
+		ExitBobbyRMailOrder();
+		CHECK(!BobbyRayPurchases[0].ubNumberPurchased && !BobbyRayPurchases[1].ubNumberPurchased,
+			"whoever leaves the stamp by another way cannot pay for the same goods again");
+	}
+	// Alone the player's own shop packed it.
+	CHECK(Fixture::stock(Rope).ubQtyOnHand == 3 && !LaptopSaveInfo.BobbyRayUsedInventory[0].ubQtyOnHand, "in single player from the shelf");
+	Fixture::stock(Rope).ubQtyOnHand = 5; LaptopSaveInfo.BobbyRayUsedInventory[0].ubQtyOnHand = 1;
+	gLaptopGate.mirror = true;
 	order();
 	answer(LAPTOP_MODE_BOBBY_R_GUNS, LAPTOP_MODE_BOBBY_R_MAILORDER);
 	CHECK(gfCanAcceptOrder && !BobbyRayPurchases[0].ubNumberPurchased && !BobbyRayPurchases[1].ubNumberPurchased,
@@ -491,9 +518,9 @@ void OrderForm(Fixture& fixture)
 	PutInCart(3, Lamp, Fixture::place(Lamp), 1);
 	answer(LAPTOP_MODE_BOBBY_R_MISC, LAPTOP_MODE_BOBBY_R_MISC);
 	CHECK(gfCanAcceptOrder && BobbyRayPurchases[0].usItemIndex == Rope && BobbyRayPurchases[0].ubNumberPurchased == 1 &&
-		!BobbyRayPurchases[1].ubNumberPurchased && BobbyRayPurchases[2].usItemIndex == Kit &&
-		BobbyRayPurchases[2].ubNumberPurchased == 1 && BobbyRayPurchases[3].usItemIndex == Lamp &&
-		BobbyRayPurchases[3].ubNumberPurchased == 1, "what the player put in since the order stays in the cart");
+		BobbyRayPurchases[1].usItemIndex == Kit && BobbyRayPurchases[1].ubNumberPurchased == 1 &&
+		BobbyRayPurchases[2].usItemIndex == Lamp && !BobbyRayPurchases[2].fUsed && BobbyRayPurchases[2].ubNumberPurchased == 1 &&
+		!BobbyRayPurchases[3].ubNumberPurchased, "what the player put in since the order stays in the cart");
 
 	// Records come in while the list of places is open.
 	constexpr UINT8 Nothing = 0, Close = 2, Draw = 3;
