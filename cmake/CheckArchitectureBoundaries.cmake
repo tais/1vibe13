@@ -8832,6 +8832,14 @@ foreach(coop_laptop_guard IN ITEMS
     "Laptop/history.cpp|if (gLaptopGate.mirror) return 0;"
     "Laptop/email.cpp|if (gLaptopGate.mirror) return;"
     "Laptop/files.cpp|if (gLaptopGate.mirror) return kInvalidFileRecordId;"
+    "Laptop/PMC.cpp|gLaptopGate.orders->hirePmcTeam( "
+    "Laptop/Intelmarket.cpp|gLaptopGate.orders->buyIntelOffer( "
+    "Laptop/Intelmarket.cpp|gLaptopGate.orders->buyIntelScan( "
+    "Laptop/Intelmarket.cpp|gLaptopGate.orders->handInPhoto( "
+    "Laptop/florist Order Form.cpp|gLaptopGate.orders->sendFlowers( "
+    "Laptop/WHO.cpp|gLaptopGate.orders->subscribeWho( "
+    "Laptop/FacilityProduction.cpp|gLaptopGate.orders->switchFactories( "
+    "Laptop/MilitiaInterface.cpp|gLaptopGate.orders->dismissMilitia( "
     "Strategic/Game Events.cpp|if( gLaptopGate.mirror )"
     "Strategic/Game Init.cpp|if( gLaptopGate.mirror )"
     "Strategic/Quests.cpp|usFact >= NUM_FACTS || gLaptopGate.mirror"
@@ -8878,6 +8886,15 @@ require_ordered_fragments(coop_client_screens_source
   "(void)ReloadCoopClientMirror();"
   "void Leave(StockScreens& screens)"
   "ReleaseCoopClientMirror();")
+# Many pages make their buttons anew when new records draw them again: a click that has begun
+# would be lost with the old button.
+require_ordered_fragments(coop_client_screens_source
+  "No records and no answer may come to the laptop's page under a box or while the player holds the button down"
+  "bool RunCoopClientStockScreen() noexcept"
+  "if (screens.screen == LAPTOP_SCREEN && !gfInMsgBox && !_LeftButtonDown)"
+  "TakeRecords(screens);"
+  "TellCoopClientLaptopAnswer();"
+  "Frame(screens);")
 
 # S4a: stock's pre-battle panel on the client's map answers a prepared
 # battle. Go to Sector and Retreat are campaign actions and Autoresolve an
@@ -9184,7 +9201,7 @@ require_ordered_fragments(coop_map_battle_driver_source
   "constexpr std::array<UINT32, 22> keys{{0, 0, 0, 0, 0, 0,"
   "{\"LEFT\", LEFTARROW}, {\"RIGHT\", RIGHTARROW},"
   "{\"UP\", UPARROW}, {\"DOWN\", DNARROW}, {\"PGUP\", PGUP}, {\"PGDN\", PGDN}, {\"T\", 't'}, {\"W\", 'w'},"
-  "{\"M\", 'm'}, {\"Z\", 'z'}, {\"A\", 'a'}, {\"I\", 'i'}};")
+  "{\"M\", 'm'}, {\"Z\", 'z'}, {\"A\", 'a'}, {\"I\", 'i'}, {\"Q\", 'q'}};")
 
 # S4c: stock's notice when a squad comes upon someone nobody has spoken to in
 # the wilderness (HandlePlayerGroupEnteringSectorToCheckForNPCsOfNote). The
@@ -11207,6 +11224,17 @@ require_ordered_fragments(coop_book_runtime_code
   "book.linesGone();"
   "!pumpCampaignInboundAndOutbound(runtime))"
   "!publishBook())")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_laptop_place_source)
+require_ordered_fragments(coop_laptop_place_source
+  "The laptop must close for a question or a battle, for one of stock's other pages and for a sector that is not won"
+  "bool LaptopMayShow("
+  "!CoopClientPlayerWanted(campaign) && !campaign.campaignComplete && !runtime.selfRetirementPending() &&"
+  "bool RunStockLaptop("
+  "if (!MapView.laptop() || CoopClientPageOpen() || !runtime.campaignStatus(status, leader) || CoopClientPlayerWanted(status) ||"
+  "!MapCampaignStatus(runtime, status, leader) || !LaptopMayShow(runtime, status))"
+  "CloseCoopClientStockScreen();"
+  "return RunCoopClientStockScreen();")
+
 # The songs, sounds and pictures around the co-op game: the
 # server says the situation, the client makes the sounds with stock's functions and
 # without a clock of its own, and loads a sector behind stock's loading picture.
@@ -12067,12 +12095,14 @@ require_ordered_fragments(coop_throw_level_screen_source
   "case Cursor::Aid: return CURSOR_CROSS_REG;"
   "case Cursor::AidActive: return CURSOR_CROSS_ACTIVE;")
 
-# S6a: stock's six map filter buttons (Map Screen Interface Border.cpp) are
+# S6a: stock's map filter buttons (Map Screen Interface Border.cpp) are
 # each player's own view, with stock's toggles: Towns and Mines exclude each
 # other, Militia and Teams too, Items turns the rest off, airspace cycles
 # through its two colourings; a map click starts a merc's route only with
 # none of Items, Militia or airspace on, and turns Teams on (stock's
 # TurnOnShowTeamsMode), as the team list's plot and the pre-battle panel do.
+# The weather and the intel are colours of the map as airspace is: one at a
+# time, with every plain filter off, and stock's own keys and pictures.
 # Turning airspace, Items or (M1b) Militia on ends a route being plotted
 # (AbortMovementPlottingMode; for Militia stock's
 # CheckIfPlottingForCharacterWhileAirCraft, in the same frame).
@@ -12082,7 +12112,7 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapFilters.h" coop_map_filters
 strip_cxx_comments(coop_map_filters_raw coop_map_filters_source)
 require_ordered_fragments(coop_map_filters_source
   "The client's map filters must follow stock's toggles, defaults, keys and button pictures, and end a plot where stock does"
-  "enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Count };"
+  "enum class FullEngineCoopClientMapFilter : std::uint8_t { Towns, Mines, Teams, Militia, Airspace, Items, Weather, Intel, Count };"
   "if (haveEpoch_ && sessionEpoch == epoch_) return;"
   "set(Filter::Towns, true);"
   "set(Filter::Teams, true);"
@@ -12101,21 +12131,30 @@ require_ordered_fragments(coop_map_filters_source
   "set(Filter::Teams, false);"
   "set(Filter::Militia, false);"
   "return true;"
+  "case Filter::Weather: return turnColourOver(Colour::Weather);"
+  "case Filter::Intel: return turnColourOver(Colour::Intel);"
   "void plotStartedOnMap() noexcept { turnOnTeams(); }"
   "void battleShown() noexcept { turnOnTeams(); }"
-  "return colour_ == Colour::Normal && !on(Filter::Militia) && !on(Filter::Items);"
+  "return !airspace() && !on(Filter::Militia) && !on(Filter::Items);"
   "case 't': filter = Filter::Teams; return true;"
   "case 'm': filter = Filter::Mines; return true;"
   "case 'i': filter = Filter::Items; return true;"
   "case 'z': filter = Filter::Militia; return !ctrl;"
   "case 'w': filter = Filter::Towns; return !alt && !ctrl;"
   "case 'a': filter = Filter::Airspace; return !alt && !ctrl && !battlePanel;"
+  "case 'q': filter = Filter::Intel; return true;"
+  "case 'r': filter = Filter::Weather; return !battlePanel;"
   "case Filter::Towns: return on ? 14 : 5;"
   "case Filter::Mines: return on ? 13 : 4;"
   "case Filter::Teams: return on ? 12 : 3;"
   "case Filter::Militia: return on ? 17 : 8;"
   "case Filter::Airspace: return on ? 11 : 2;"
   "case Filter::Items: return on ? 10 : 1;"
+  "case Filter::Weather: return on ? 38 : 37;"
+  "case Filter::Intel: return on ? 40 : 39;"
+  "colour_ = colour;"
+  "on_ = {};"
+  "return true;"
   "if (on(Filter::Teams)) return;"
   "set(Filter::Teams, true);"
   "set(Filter::Militia, false);"
@@ -12129,8 +12168,10 @@ require_ordered_fragments(coop_map_panel_source
   "case FullEngineCoopClientMapFilter::Teams: return UI_MAP.Button.Teams;"
   "case FullEngineCoopClientMapFilter::Militia: return UI_MAP.Button.Militia;"
   "case FullEngineCoopClientMapFilter::Airspace: return UI_MAP.Button.Airspace;"
+  "case FullEngineCoopClientMapFilter::Weather: return {row, UI_MAP.Button.Weather_Y};"
+  "case FullEngineCoopClientMapFilter::Intel: return {row + (WeatherButton ? Step : 0), UI_MAP.Button.Intel_Y};"
   "default: return UI_MAP.Button.Inventory;"
-  "filterFrames[index] = FullEngineCoopClientMapFilters::frame(filter, view.filterOn[index]);"
+  "filterFrames[index] = FilterFrame(borders, filter, view.filterOn[index]);"
   "if (!view.filterEnabled[index] && FilterRegion(filter, region))")
 require_ordered_fragments(coop_strategic_map_source
   "The client's map must draw the towns' names and lines only with Towns on, and the squads only with Teams on"
@@ -12644,6 +12685,8 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopBook.cpp" coop_country_book_source)
 require_ordered_fragments(coop_country_book_source
   "The shared book must carry the country and the landing zone's order"
   "{CoopSession::CoopBookChapter::Country, 300, WriteDedicatedCoopCountry}"
+  "{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopIntelMap}"
+  "{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopWeatherMap}"
   "{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder}")
 # The client draws the country in DrawMap's order: the shades on the picture
 # itself, sites before towns, the landing zone before the squads, the enemies'
@@ -12656,13 +12699,14 @@ require_ordered_fragments(coop_strategic_map_source
   "Drawn.townLabels = layers.towns ?"
   "DrawFullEngineCoopClientMapLanding(layers.country)"
   "DrawFullEngineCoopClientMapForces(layers.country, layers.teams ? Places : Drawn.militiaPlaces)"
-  "DrawFullEngineCoopClientMapHelicopters(layers.country)")
+  "DrawFullEngineCoopClientMapHelicopters(layers.country)"
+  "DrawFullEngineCoopClientMapIntel(layers.country)")
 foreach(coop_country_client_path IN ITEMS "Ja2/FullEngineCoopClientMapKnowledgeLayers.cpp"
-    "Ja2/FullEngineCoopClientMapSectorBox.cpp" "Ja2/CoopClientCountry.cpp")
+    "Ja2/FullEngineCoopClientMapSectorBox.cpp" "Ja2/CoopClientCountry.cpp" "Ja2/CoopClientIntelMap.cpp")
   file(READ "${SOURCE_ROOT}/${coop_country_client_path}" coop_country_client_raw)
   strip_cxx_comments(coop_country_client_raw coop_country_client_source)
   foreach(coop_country_client_forbidden IN ITEMS "guiSAVEBUFFER" "SectorInfo" "gpGroupList" "gMineStatus"
-      "gTownLoyalty" "fSamSiteFound" "KnowledgeOfEnemiesInSector(" "KnowsAboutEnemiesInSector(" "gsMercArriveSector"
+      "gMapIntelData" "DetermineMapIntelData" "gTownLoyalty" "fSamSiteFound" "KnowledgeOfEnemiesInSector(" "KnowsAboutEnemiesInSector(" "gsMercArriveSector"
       "MapScreenMessage(" "MSYS_DefineRegion")
     string(FIND "${coop_country_client_source}" "${coop_country_client_forbidden}" coop_country_client_position)
     if(NOT coop_country_client_position EQUAL -1)

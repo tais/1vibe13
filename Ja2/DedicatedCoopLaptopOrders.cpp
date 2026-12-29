@@ -12,34 +12,45 @@
 #include "DedicatedCoopMercOwners.h"
 #include "DedicatedCoopSections.h"
 #include "email.h"
+#include "FacilityProduction.h"
 #include "files.h"
 #include "finances.h"
+#include "florist Order Form.h"
 #include "Game Clock.h"
 #include "Game Event Hook.h"
 #include "Game Events.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "insurance Contract.h"
+#include "Intelmarket.h"
 #include "laptop.h"
+#include "LaptopGate.h"
 #include "LaptopSave.h"
-#include "Meanwhile.h"
 #include "Merc Contract.h"
 #include "Merc Hiring.h"
 #include "MercGearKit.h"
 #include "mercs.h"
 #include "mercs Account.h"
+#include "MilitiaInterface.h"
 #include "Overhead.h"
+#include "PMC.h"
 #include "PostalService.h"
+#include "Quests.h"
 #include "random.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
+#include "strategic.h"
+#include "strategicmap.h"
 #include "TacticalActor.h"
 #include "TacticalEntityHost.h"
+#include "Town Militia.h"
+#include "WHO.h"
 
 #include <Multiplayer/CoopLaptopOrders.h>
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
 
@@ -388,15 +399,99 @@ CoopBookAnswer BuyFromBobbyRay(const CoopBobbyRayOrder& asked)
 	Broken("Bobby Ray's parcel was packed only partly");
 }
 
-CoopBookAnswer SendFlowers(const CoopFlowerOrder& asked)
+CoopBookAnswer OrderFlowers(const CoopFlowerOrder& asked)
 {
-	if (asked.price < 0) return Invalid();
-	if (asked.price > LaptopSaveInfo.iCurrentBalance) return Refused(CoopLaptopRefusal::NoMoney);
-	AddTransactionToPlayersBook(PURCHASED_FLOWERS, 0, GetWorldTotalMin(), -asked.price);
-	// Stock's own number for the capital in its list of towns.
-	if (asked.destination == 7) HandleFlowersMeanwhileScene(asked.signedCard ? 0 : 1);
-	LaptopSaveInfo.uiFlowerOrderNumber += 1 + Random(2);
+	LaptopFlowers flowers;
+	flowers.bouquet = asked.bouquet; flowers.extras = asked.extras; flowers.nextDay = asked.nextDay;
+	flowers.destination = asked.destination; flowers.price = asked.price;
+	const INT32 price = FlowersPrice(flowers);
+	if (price < 0 || flowers.extras > 15) return Invalid();
+	if (price > flowers.price) return Changed();
+	if (price > LaptopSaveInfo.iCurrentBalance) return Refused(CoopLaptopRefusal::NoMoney);
+	SendFlowers(flowers, price);
 	return Applied();
+}
+
+CoopBookAnswer HirePmc(const CoopPmcOrder& asked)
+{
+	if (!gGameExternalOptions.fPMC || (!asked.regulars && !asked.veterans)) return Invalid();
+	const std::vector<UINT8> sectors = PMCLandingSectors();
+	// Another player hired some of them, or the sector is no longer quiet.
+	if (asked.regulars > gPMCData.usRegularsAvailable || asked.veterans > gPMCData.usVeteransAvailable ||
+		std::find(sectors.begin(), sectors.end(), asked.sector) == sectors.end()) return Changed();
+	const INT32 cost = PMCTeamCost(asked.regulars, asked.veterans);
+	if (cost > asked.price) return Changed();
+	if (cost > LaptopSaveInfo.iCurrentBalance) return Refused(CoopLaptopRefusal::NoMoney);
+	return HirePMCTeam(asked.regulars, asked.veterans, asked.sector) ? Applied() :
+		Refused(CoopLaptopRefusal::Other, L"The company cannot send more teams now.");
+}
+
+CoopBookAnswer BuyIntel(const CoopIntelOrder& asked)
+{
+	constexpr const wchar_t* NotEnough = L"You do not have enough intel for that.";
+	if (!gGameExternalOptions.fIntelResource || asked.price <= 0 || asked.what > CoopIntelOrder::Line) return Invalid();
+	if (asked.what == CoopIntelOrder::Line)
+	{
+		LaptopIntelOffer offers[LaptopIntelOffers];
+		ReadIntelOffers(offers);
+		LaptopIntelOffer wanted;
+		wanted.number = asked.number; wanted.text = asked.text; wanted.price = asked.price;
+		const auto offer = std::find_if(std::begin(offers), std::end(offers), [&](const LaptopIntelOffer& line) {
+			return line.number == wanted.number && line.text == wanted.text && line.price <= wanted.price;
+		});
+		// Another player bought it, or the hour changed.
+		if (offer == std::end(offers)) return Changed();
+		if (GetIntel() < offer->price) return Refused(CoopLaptopRefusal::Other, NotEnough);
+		return BuyIntelOffer(*offer) ? Applied() : Changed();
+	}
+	if (asked.number >= 16) return Invalid();
+	const bool advanced = asked.what == CoopIntelOrder::AdvancedScan;
+	// Nobody pays twice for the same look.
+	if ((LaptopSaveInfo.usMapIntelFlags & (UINT32{1} << asked.number)) || IntelMapScanPrice(advanced) > asked.price) return Changed();
+	return BuyIntelMapScan(asked.number, advanced) ? Applied() : Refused(CoopLaptopRefusal::Other, NotEnough);
+}
+
+CoopBookAnswer SubscribeWho(const CoopWhoOrder& asked)
+{
+	if (!gGameExternalOptions.fDisease || !gGameExternalOptions.fDiseaseStrategic) return Invalid();
+	// Another player was faster: it is as it was asked, and nobody pays twice.
+	if ((gubFact[FACT_DISEASE_WHODATA_SUBSCRIBED] != FALSE) == asked.subscribe) return Applied();
+	if (asked.subscribe && !gubFact[FACT_DISEASE_WHODATA_ACCESS] && gGameExternalOptions.sDiseaseWHOSubscriptionCost > asked.price)
+		return Changed();
+	SubscribeToWHO(asked.subscribe ? TRUE : FALSE);
+	return Applied();
+}
+
+CoopBookAnswer SwitchFactories(const CoopFactoriesOrder& asked)
+{
+	if (!gGameExternalOptions.fFactories || asked.lines.empty()) return Invalid();
+	for (const CoopFactoriesOrder::Line& line : asked.lines)
+	{
+		if (!HasFactoryLine(line.sector, line.facility, line.line)) return Invalid();
+		if (StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(line.sector)].fEnemyControlled ||
+			!ReadFactoryLine(line.sector, line.facility, line.line).can_turnon) return Changed();
+	}
+	// A line that runs already goes on with what it has made so far.
+	for (const CoopFactoriesOrder::Line& line : asked.lines)
+		if (ReadFactoryLine(line.sector, line.facility, line.line).active != line.on)
+			SwitchFactoryLine(line.sector, line.facility, line.line, line.on);
+	return Applied();
+}
+
+CoopBookAnswer LetMilitiaGo(const CoopMilitiaDismissOrder& asked)
+{
+	MILITIA militia;
+	if (!GetMilitia(asked.militia, &militia)) return Invalid();
+	if (militia.flagmask & (MILITIAFLAG_DEAD | MILITIAFLAG_FIRED | MILITIAFLAG_DESERTION)) return Changed();
+	if (!MilitiaMayLeaveSector(militia.sector))
+		return Refused(CoopLaptopRefusal::Other, L"They can only be dismissed where the sector is ours and quiet.");
+	return DismissMilitia(asked.militia) ? Applied() : Changed();
+}
+
+CoopBookAnswer HandInPhoto(const CoopPhotoOrder& asked)
+{
+	if (!gGameExternalOptions.fIntelResource) return Invalid();
+	return HandInIntelPhoto(asked.photo) ? Applied() : Changed();
 }
 }
 
@@ -424,8 +519,14 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 		{CoopLaptopOrderKind(CoopLaptopOrder::HireImp), [](View view, Order order) { return CarryHire(view, order, &HireImp); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::Insure), [](View view, Order order) { return CarryTrade(view, order, &Insure); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryTrade(view, order, &BuyFromBobbyRay); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryTrade(view, order, &SendFlowers); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryTrade(view, order, &OrderFlowers); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::ReadFile), [](View view, Order order) { return Carry(view, order, &FileWasRead); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HirePmcTeam), [](View view, Order order) { return CarryTrade(view, order, &HirePmc); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::BuyIntel), [](View view, Order order) { return Carry(view, order, &BuyIntel); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HandInPhoto), [](View view, Order order) { return Carry(view, order, &HandInPhoto); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SubscribeWho), [](View view, Order order) { return CarryTrade(view, order, &SubscribeWho); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SwitchFactories), [](View view, Order order) { return Carry(view, order, &SwitchFactories); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::DismissMilitia), [](View view, Order order) { return CarryTrade(view, order, &LetMilitiaGo); }},
 	};
 	return rows;
 }
