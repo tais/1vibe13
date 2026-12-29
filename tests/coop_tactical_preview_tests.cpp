@@ -89,6 +89,8 @@ void MoveRequestCodec()
 		SameCoopTacticalPreviewRequest(answered.request, request) && answered.actionPoints == 30 &&
 		answered.availablePoints == 22 && answered.outcome == CoopTacticalPreviewOutcome::Refused,
 		"a move the merc can't pay for now still carries its price");
+	auto aimed = result; aimed.aim = 1;
+	CHECK(!EncodeCoopTacticalPreviewResult(aimed, answer), "a move has no aim");
 }
 
 void ResultCodec()
@@ -107,6 +109,20 @@ void ResultCodec()
 		SameCoopTacticalPreviewRequest(decoded.request, result.request) && decoded.chance == 63 &&
 		decoded.actionPoints == 8 && decoded.availablePoints == 22 && decoded.turnSerial == 5,
 		"the result roundtrips exactly");
+	{
+		// A shot that starts at the highest aim the merc can pay: the answer says which one.
+		auto starting = result;
+		starting.request.aim = CoopTacticalPreviewHighestAim;
+		starting.aim = 3;
+		CHECK(EncodeCoopTacticalPreviewResult(starting, bytes) && bytes[88] == 3 &&
+			DecodeCoopTacticalPreviewResult(bytes.data(), bytes.size(), decoded) && decoded.aim == 3 &&
+			decoded.request.aim == CoopTacticalPreviewHighestAim, "the aim of the numbers comes with them");
+		auto wild = bytes; wild[88] = MaximumTacticalFirearmAimTime + 1;
+		CHECK(!DecodeCoopTacticalPreviewResult(wild.data(), wild.size(), decoded), "no shot has nine levels");
+		starting.computed = false; starting.outcome = CoopTacticalPreviewOutcome::Refused;
+		starting.chance = 0; starting.maximumAim = 0; starting.actionPoints = 0; starting.availablePoints = 0;
+		CHECK(!EncodeCoopTacticalPreviewResult(starting, bytes), "without numbers there is no aim");
+	}
 	auto refused = result; refused.outcome = CoopTacticalPreviewOutcome::Refused;
 	CHECK(EncodeCoopTacticalPreviewResult(refused, bytes), "a refused shot can still carry its numbers");
 	auto blind = result; blind.outcome = CoopTacticalPreviewOutcome::Ready; blind.computed = false;
@@ -316,7 +332,7 @@ void FireControlCodec()
 	result.loadedRounds = 28; result.chanceCount = 2; result.chances = {63, 20};
 	CoopTacticalPreviewResultBytes answer{};
 	CoopTacticalPreviewResult back;
-	CHECK(EncodeCoopTacticalPreviewResult(result, answer) && answer.size() == 88 && answer[64] == 12 && answer[65] == 3 &&
+	CHECK(EncodeCoopTacticalPreviewResult(result, answer) && answer.size() == 89 && answer[64] == 12 && answer[65] == 3 &&
 		answer[72] == 11 && answer[73] == 14 && answer[74] == 1 && answer[75] == 9 && answer[76] == 28 && answer[77] == 2 &&
 		answer[78] == 63 && answer[79] == 20 && answer[87] == 0 &&
 		DecodeCoopTacticalPreviewResult(answer.data(), answer.size(), back) &&

@@ -867,7 +867,8 @@ void BackFromTheLaptop(INT32 grid)
 	std::int32_t x = 0, y = 0;
 	CHECK(Frame() && CoopClientStockPanelMercPoint(Id(1), x, y) && Shows(x, y, FaceColour) && Shows(gTEAM_FirstHandInv[0], GunColour),
 		"the panel, with the face and the gun of the one who stands first now");
-	CHECK(gGameOptions.ubSquadSize == (SCREEN_WIDTH == 640 ? 6 : SCREEN_WIDTH == 1280 ? 10 : 8), "as many places as this screen has room for");
+	// Stock gives 1024x768 the ten places too (_1280x720 comes before it in Ja2/local.h).
+	CHECK(gGameOptions.ubSquadSize == (SCREEN_WIDTH == 640 ? 6 : 10), "as many places as this screen has room for");
 }
 
 int Run(int argc, char** argv)

@@ -144,11 +144,16 @@ public:
 	ActionCursor actionCursor() const noexcept;
 	void cancelActionCursor() noexcept;
 	// A lock on an actor or a tile keeps the action cursor; a new lock starts
-	// at stock's first aim level (REFINE_AIM_1, 0).
+	// at stock's first aim level (REFINE_AIM_1, 0), or at the one below.
 	bool lockAttackTarget(const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept;
 	bool lockAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept;
 	void clearAttackLock() noexcept;
 	bool attackLocked() const noexcept { return targetingAttack_ && (attackTarget_.valid() || attackTileGrid_ >= 0); }
+	// Stock's TOPTION_ALT_START_AIM: a new shot starts at the highest aim the merc can pay,
+	// which only the authority knows. Until it is taken, or the player has aimed, the shot's
+	// aim is the one it starts with.
+	bool attackAimStarting() const noexcept { return attackAimStarting_ && attackLocked(); }
+	void startAttackAim(std::uint8_t aim) noexcept;
 	// Stock's right-click on a locked target: one more aim level up to
 	// `maximum` (the shot's allowed aiming levels), then back to the first. A
 	// blade and a fist have one level.
@@ -586,6 +591,7 @@ private:
 	TacticalEntityId attackTarget_{};
 	std::uint64_t attackWorldEpoch_ = 0;
 	std::uint8_t attackAimTime_ = 1;
+	bool attackAimStarting_ = false;
 	std::uint8_t attackRounds_ = 0;
 	bool attackRoundsLast_ = false;
 	std::uint8_t attackBodyPart_ = 0;

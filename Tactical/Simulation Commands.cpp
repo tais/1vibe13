@@ -6827,6 +6827,8 @@ bool PreviewAimedFirearmAttack(
 {
 	output = {};
 	const bool atTile = !target.valid();
+	const bool highestAim = aimTime == TacticalHighestPayableAim;
+	if (highestAim) aimTime = 0;
 	if (!actor.valid() || actor == target || aimTime > TacticalMaximumAimedFirearmAimTime ||
 		details.rounds > TacticalMaximumAutofireRounds || details.bodyPart > TacticalMaximumAimedBodyPart ||
 		(atTile && (details.tile < 0 || (details.level != 0 && details.level != 1))) || !IsJa2TacticalWorldLoaded())
@@ -6851,6 +6853,17 @@ bool PreviewAimedFirearmAttack(
 	const std::uint8_t wanted = !fullAuto ? 0 : details.rounds != 0 ? details.rounds
 		: ProposedAutofireRounds(*shooter, grid, aimTime);
 	OrderedFireControl control(*shooter, wanted, details.bodyPart);
+	const UINT8 allowedAim = AllowedAimingLevels(shooter, grid);
+	if (highestAim && IsJa2TacticalTurnBasedCombat())
+	{
+		// HandleActivatedTargetCursor (TOPTION_ALT_START_AIM): the rounds of full auto are
+		// counted without aim, and the aim comes down until the merc can pay it with them.
+		const auto enough = CanPay(*shooter);
+		if (fullAuto) shooter->fireControl().autofireShots() = static_cast<UINT8>(FireControlModel::AffordedRounds(
+			wanted, LoadedAutofireRounds(*shooter), AutofirePrice(*shooter, grid, 0), enough));
+		aimTime = (std::min)(allowedAim, TacticalMaximumAimedFirearmAimTime);
+		while (aimTime > 0 && !enough(CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime)))) --aimTime;
+	}
 	preview.rounds = 1;
 	if (fullAuto)
 	{
@@ -6874,7 +6887,6 @@ bool PreviewAimedFirearmAttack(
 	// The cost exactly as the shot's own checks compute it.
 	const INT16 cost = CalcTotalAPsToAttack(shooter, grid, TRUE, static_cast<INT16>(aimTime));
 	if (cost < 0) return true;
-	const UINT8 allowedAim = AllowedAimingLevels(shooter, grid);
 	// The chance as stock's own readout computes it (DisplayCover.cpp): the
 	// weapon actually used and the target's level set, restored afterwards,
 	// and the approximation a player sees when INACCURATE_CTH_READOUT is on.
@@ -6933,8 +6945,8 @@ bool PreviewAimedFirearmAttack(
 	preview.computed = true;
 	preview.actionPointCost = cost;
 	preview.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, shooter->actionPoints().current()));
-	preview.maximumAim = static_cast<std::uint8_t>(allowedAim > TacticalMaximumAimedFirearmAimTime
-		? TacticalMaximumAimedFirearmAimTime : allowedAim);
+	preview.maximumAim = (std::min)(allowedAim, TacticalMaximumAimedFirearmAimTime);
+	preview.aim = aimTime;
 	output = preview;
 	return true;
 }
@@ -6972,6 +6984,7 @@ bool PreviewMeleeAttack(
 	output.actionPointCost = cost;
 	output.actionPointsAvailable = static_cast<std::int16_t>(std::max<INT32>(0, attacker->actionPoints().current()));
 	output.maximumAim = 1;
+	output.aim = aimed ? 1 : 0;
 	return true;
 }
 

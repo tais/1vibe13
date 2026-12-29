@@ -590,6 +590,7 @@ bool FullEngineCoopClientController::lockAttackTarget(
 		attackTarget_ = target;
 		attackTileGrid_ = -1;
 		resetFireControl();
+		attackAimStarting_ = !meleeTargeting_;
 	}
 	return true;
 }
@@ -599,7 +600,11 @@ bool FullEngineCoopClientController::lockAttackTile(
 {
 	const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;
 	if (!selectAttackTile(view, grid, level)) return false;
-	if (!same) resetFireControl();
+	if (!same)
+	{
+		resetFireControl();
+		attackAimStarting_ = true;
+	}
 	return true;
 }
 
@@ -616,10 +621,18 @@ void FullEngineCoopClientController::clearAttackLock() noexcept
 void FullEngineCoopClientController::resetFireControl() noexcept
 {
 	attackAimTime_ = 0;
+	attackAimStarting_ = false;
 	attackRounds_ = 0;
 	attackRoundsLast_ = false;
 	attackBodyPart_ = 0;
 	wheelRounds_ = false;
+}
+
+void FullEngineCoopClientController::startAttackAim(std::uint8_t aim) noexcept
+{
+	if (!attackAimStarting() || aim > CoopSession::MaximumTacticalFirearmAimTime) return;
+	attackAimTime_ = aim;
+	attackAimStarting_ = false;
 }
 
 bool FullEngineCoopClientController::cycleAttackRounds(const AttackRoundsSteps& steps) noexcept
@@ -756,6 +769,7 @@ bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexce
 	const std::uint8_t top = meleeTargeting_ ? 1 : maximum < CoopSession::MaximumTacticalFirearmAimTime
 		? maximum : static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
 	attackAimTime_ = attackAimTime_ >= top ? 0 : static_cast<std::uint8_t>(attackAimTime_ + 1);
+	attackAimStarting_ = false;
 	return true;
 }
 
@@ -767,6 +781,7 @@ bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maxim
 	const int next = static_cast<int>(attackAimTime_) + delta;
 	if (next < 0 || next > top) return false;
 	attackAimTime_ = static_cast<std::uint8_t>(next);
+	attackAimStarting_ = false;
 	return true;
 }
 
@@ -829,6 +844,7 @@ bool FullEngineCoopClientController::adjustAttackAim(int delta) noexcept
 		static_cast<int>(CoopSession::MaximumTacticalFirearmAimTime))
 		return false;
 	attackAimTime_ = static_cast<std::uint8_t>(adjusted);
+	attackAimStarting_ = false;
 	return true;
 }
 
