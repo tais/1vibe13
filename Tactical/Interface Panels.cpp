@@ -36,6 +36,7 @@
 	#include "Sound Control.h"
 	#include "Interface Panels.h"
 	#include "PanelHost.h"
+	#include "ItemBoxHost.h"
 	#include "Animation Control.h"
 	#include "TacticalActor.h"
 	#include "PATHAI.H"
@@ -7637,6 +7638,8 @@ void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
 	if ( TacticalPanelHosted() )
 	{
+		if ( iReason & MSYS_CALLBACK_REASON_LBUTTON_UP )
+			ItemBoxHostTakes( ItemBoxPress::KeyRing );
 		return;
 	}
 
@@ -7710,8 +7713,12 @@ void KeyRingItemPanelButtonCallback( MOUSE_REGION * pRegion, INT32 iReason )
 
 void KeyRingSlotInvClickCallback( MOUSE_REGION * pRegion, INT32 iReason )
 {
-	if ( TacticalPanelHosted() )
+	if ( TacticalPanelHosted() || ItemBoxHosted( ) )
 	{
+		if ( iReason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
+			ItemBoxHostTakes( ItemBoxPress::KeyCell, MSYS_GetRegionUserData( pRegion, 0 ) );
+		else if ( iReason & MSYS_CALLBACK_REASON_RBUTTON_UP )
+			ItemBoxHostTakes( ItemBoxPress::KeyCellBox, MSYS_GetRegionUserData( pRegion, 0 ) );
 		return;
 	}
 

@@ -377,7 +377,8 @@ void TestNativeAttackInterruptionReceipt()
 		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork, 47),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemAsksTripwireDisarm, 48),
 		std::pair(CoopTacticalIntentReceiptReason::HandItemNothingThere, 50),
-		std::pair(CoopTacticalIntentReceiptReason::HandItemNoBuilding, 55)})
+		std::pair(CoopTacticalIntentReceiptReason::HandItemNoBuilding, 55),
+		std::pair(CoopTacticalIntentReceiptReason::ItemDoesNotFit, 70), std::pair(CoopTacticalIntentReceiptReason::ItemNotInBattle, 71)})
 	{
 		auto stance = value;
 		stance.status = CoopTacticalIntentReceiptStatus::Rejected; stance.reason = reason; stance.authoritativeSequence = 0;

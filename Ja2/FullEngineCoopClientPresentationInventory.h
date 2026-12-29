@@ -31,8 +31,6 @@ struct FullEngineCoopClientPresentationInventoryControls
 	TacticalWorldItemId groundItem;
 	// Stock's talk cursor is up: the panel's Talk button is pressed.
 	bool talkCursor = false;
-	// Stock's merc panel is up and the mouse is off it: the world takes the clicks.
-	bool aside = false;
 	// How many of the selected stack hang on stock's item cursor; 0: all of it.
 	std::uint8_t heldCount = 0;
 };

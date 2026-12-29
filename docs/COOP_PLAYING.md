@@ -243,7 +243,7 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Use a tool, a bomb, a can, handcuffs... | Take it in the hand, right-click for its cursor, then click the tile or the person. The merc walks there; a bomb's delay or frequency is asked first |
 | Use a computer, a tap or a machine | Empty the hand, right-click for the action cursor, then click it. A grey cursor means that the merc knows how |
 | Rob somebody, or feel for something hidden | Hold Ctrl and click the person or the tile. What the merc finds comes in a list |
-| Ask an enemy to give up, or talk to one | The Talk button on the merc's panel, then click the enemy. The game's menu asks what you want |
+| Ask an enemy to give up, or talk to one | The Talk button on the merc's panel, then click the enemy. The game's menu asks what you want. Giving up yourselves is for the mercs of both of you |
 | Take a head or clothes off a body | A knife in the hand, right-click for its cursor, then click the body |
 | Aim longer | Right-click while the cursor is on the target (turn-based) |
 | Next merc | Space, or the mouse wheel |
@@ -279,7 +279,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Finish a move that ran out of action points | Click on the merc's portrait: it says so, and the way lies on the ground |
 | Pick up from a pile | Click it, choose lines in the list (or all of them), then OK |
 | Move one thing of a stack, or all | In the inventory, click it, or Shift+click for the whole stack; then click where it goes |
-| Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
+| Look at an item, or into a stack | Right-click it in the inventory; Ctrl+right-click opens the box of a stacked item. Right-click or Esc closes it |
+| Fit an attachment, or take one off | Take the attachment and click the item, then the place in its box. With an empty cursor a click takes it off, and a right-click shows it |
+| Change, arm or split an item | Click its picture in the box for the menu |
+| Take the rounds out of a gun | The button with the number in its box, or Shift+right-click on the gun |
+| Change what is in hand | Shift with O (scope), P (stock), L (light), Y (laser) or T (the item itself) |
+| Keys on the key ring | K, with the merc's panel open |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |
