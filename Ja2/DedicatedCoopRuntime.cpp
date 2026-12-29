@@ -205,6 +205,8 @@ constexpr auto SecuredSectorStopReturnTimeout = std::chrono::seconds(90);
 // How long a stop on the map waits for what a merc is saying.
 constexpr auto StopLineTimeout = std::chrono::seconds(60);
 constexpr auto BattleStopTimeout = std::chrono::seconds(120);
+// How long a sector plays on without any connection. A lost line is back sooner.
+constexpr auto NobodyPlaysGrace = std::chrono::seconds(10);
 
 static_assert(CoopSession::MaximumAuthorityPeers ==
 	DedicatedCoopStarterRosterSize,
@@ -1729,9 +1731,6 @@ struct DedicatedCoopRuntime::Impl
 					playerPauseResume = resume;
 				}
 				else if (applied && action != Action::PlayerPause) playerPaused = false;
-				// Only the ready time leader's request is applied: that pause on
-				// the map asks for an autosave (autosaveOnPause).
-				if (applied && (action == Action::Pause || action == Action::PlayerPause)) pauseAutosaveRequested = true;
 				// A refusal says why where stock's box does.
 				return applied ? Outcome::Applied : DedicatedCoopTimeRefusal();
 			});
@@ -2123,11 +2122,18 @@ struct DedicatedCoopRuntime::Impl
 	// A stop while a box with a single button is open: a battle's outcome, a lost
 	// sector, or a scene to skip. Such a box holds every save and leaves nothing to
 	// decide, so the server presses its button as a player would. True until the
-	// box and its consequences are gone. An open question gets stock's "No".
+	// box and its consequences are gone. An open question gets stock's "No", and so does
+	// an enemy who asks them to surrender.
 	bool answerSingleButtonBoxes() noexcept
 	{
 		const auto* notice = battleNotice.pending();
 		const auto* scene = meanwhile.pending();
+		if (const auto* const offer = surrenderDecision.pending(); offer != nullptr &&
+			ReplyToDedicatedCoopSurrender(offer->id, DedicatedCoopSurrenderReply::ContinueFighting) == DedicatedCoopSurrenderResult::Applied)
+		{
+			std::printf("[dedicated] stop: the server fights on for the players\n");
+			std::fflush(stdout);
+		}
 		declineNpcQuestion("the server stops");
 		DeclineDedicatedCoopVehicleQuestion("the server stops");
 		if (notice && !battleNotice.acknowledged() &&
@@ -3122,6 +3128,7 @@ struct DedicatedCoopRuntime::Impl
 			if (!revealedRoomsLedger.beginSession(epoch) || !lampsLedger.beginSession(epoch)) return false;
 			if (!campaignMapLedger.beginSession(epoch)) return false;
 			BindDedicatedCoopMessageLog(messageLogLedger);
+			AppendDedicatedCoopSavedMessages();
 			BindDedicatedCoopBattleEvents();
 			BindDedicatedCoopSpeech();
 			admissionConfigured = true;
@@ -3179,6 +3186,23 @@ struct DedicatedCoopRuntime::Impl
 		if (EvaluateJa2TacticalBattleCheckpoint(CaptureJa2TacticalCheckpointReadiness()) !=
 			Ja2TacticalBattleCheckpointReason::None)
 			return DedicatedCheckpointEligibilityReason::CombatActive;
+		return LoadedCheckpointEligibility(snapshot);
+	}
+
+	// A sector in the middle of its real time.
+	static DedicatedCheckpointEligibilityReason RealTimeCheckpointEligibility(
+		DedicatedCheckpointEligibilitySnapshot snapshot) noexcept
+	{
+		if (EvaluateJa2TacticalRealTimeCheckpoint(CaptureJa2TacticalCheckpointReadiness()) !=
+			Ja2TacticalBattleCheckpointReason::None)
+			return DedicatedCheckpointEligibilityReason::RealtimeAiActive;
+		snapshot.realtimeAiActive = false;
+		return LoadedCheckpointEligibility(snapshot);
+	}
+
+	static DedicatedCheckpointEligibilityReason LoadedCheckpointEligibility(
+		DedicatedCheckpointEligibilitySnapshot snapshot) noexcept
+	{
 		snapshot.tacticalWorldLoaded = false;
 		snapshot.worldItemsLoaded = false;
 		snapshot.combatActive = false;
@@ -3192,7 +3216,7 @@ struct DedicatedCoopRuntime::Impl
 		return EvaluateDedicatedCheckpointEligibility(snapshot);
 	}
 
-	bool checkpointNow(GameContext& context, bool required, bool battle = false, bool autosave = false) noexcept
+	bool checkpointNow(GameContext& context, bool required, bool battle = false) noexcept
 	{
 		if (context.campaignSimulation().failed())
 		{
@@ -3204,10 +3228,8 @@ struct DedicatedCoopRuntime::Impl
 		// client and reloading its campaign. An optional timer must not interrupt
 		// admission, campaign input or an outstanding receipt. Defer it while any
 		// transport is attached, including peers still joining or syncing.
-		// Required shutdown/victory checkpoints retain their explicit drain path,
-		// as does the autosave on the time leader's pause (autosaveOnPause),
-		// which only skips when it is not eligible.
-		if (!required && !autosave && tactical != nullptr && tactical->listener.hasConnections())
+		// Required shutdown/victory checkpoints retain their explicit drain path.
+		if (!required && tactical != nullptr && tactical->listener.hasConnections())
 		{
 			lastEligibility = DedicatedCheckpointEligibilityReason::NetworkQueueNotDrained;
 			return false;
@@ -3293,15 +3315,29 @@ struct DedicatedCoopRuntime::Impl
 	}
 
 	// Every checkpoint is also kept in the places of the server's own saves, for the
-	// players to go back to. The campaign does not need it, so nothing hangs on it.
+	// players to go back to. The campaign does not need it, so nothing hangs on it. Stock
+	// makes no such save when iron man forbids the players one.
 	void keepAutoSave() noexcept
 	{
+		if (!CanGameBeSaved()) return;
 		try
 		{
 			DedicatedCampaignCheckpointReader checkpoint;
 			if (boot.openActiveCheckpointReader(checkpoint)) (void)KeepDedicatedCoopAutoSave(checkpoint);
 		}
 		catch (...) {}
+	}
+
+	// A sector plays in real time, won or peaceful or before its fight, and nobody is leaving
+	// it. Whoever leaves, a scene and a gift on its way go on from what no save holds.
+	bool sectorPlaysInRealTime() const noexcept
+	{
+		return (starterMission == StarterMissionState::Playable ||
+				(starterMission == StarterMissionState::PeacefulTactical && securedSector != 0)) &&
+			!worldDraining && IsJa2TacticalWorldLoaded() && !IsJa2TacticalCombatActive() &&
+			!returnToMapRequested && !retreatPending && !exitGridPending &&
+			!sectorLeavePending && !autoBandageRunning && !DedicatedCoopMapDepartureWaits() &&
+			!DedicatedCoopSceneHoldsClock() && !DedicatedCoopNpcGiftUnderWay();
 	}
 
 	// A save while everybody plays on. Nobody is reconnected for it: their screens show
@@ -3312,10 +3348,12 @@ struct DedicatedCoopRuntime::Impl
 	{
 		const bool map = tactical != nullptr && worldlessStrategicTimeControl();
 		const bool battle = tactical != nullptr && !map && !worldDraining && IsJa2TacticalWorldLoaded() &&
-			starterMission == StarterMissionState::Playable;
-		if ((!map && !battle) || context.campaignSimulation().failed() || !ordersSettled()) return InPlace::NotNow;
+			starterMission == StarterMissionState::Playable && IsJa2TacticalCombatActive();
+		const bool realTime = tactical != nullptr && !map && sectorPlaysInRealTime();
+		if ((!map && !battle && !realTime) || context.campaignSimulation().failed() || !ordersSettled()) return InPlace::NotNow;
 		const auto snapshot = CollectCheckpointEligibility(context, true, tacticalCommandsDrained(), true);
-		if ((battle ? BattleCheckpointEligibility(snapshot) : EvaluateDedicatedCheckpointEligibility(snapshot)) !=
+		if ((battle ? BattleCheckpointEligibility(snapshot) : realTime ? RealTimeCheckpointEligibility(snapshot)
+				: EvaluateDedicatedCheckpointEligibility(snapshot)) !=
 			DedicatedCheckpointEligibilityReason::None) return InPlace::NotNow;
 		const auto saved = boot.checkpoint(GetWorldTotalMin(), true);
 		if (saved)
@@ -3338,27 +3376,27 @@ struct DedicatedCoopRuntime::Impl
 		// behind it by every pause of the evening, and so long the older game would wait.
 		const auto now = static_cast<std::uint64_t>(
 			std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-		if (DedicatedCoopSaveWish* const wish = WantedDedicatedCoopSave())
+		const CoopKeptGame* const agreed = AgreedDedicatedCoopLoad(now);
+		if (DedicatedCoopSaveWaits(now))
 		{
 			const InPlace saved = checkpointInPlace(context);
 			if (fatal) return;
-			if (saved == InPlace::NotNow)
+			if (saved != InPlace::NotNow)
 			{
-				if (!wish->told && now - wish->asked >= 1500)
-				{
-					wish->told = true;
-					ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s",
-						L"The game is saved as soon as it can be: on the map, or at your own turn of a battle.");
-				}
+				DedicatedCampaignCheckpointReader checkpoint;
+				const bool open = saved == InPlace::Saved && boot.openActiveCheckpointReader(checkpoint);
+				FinishDedicatedCoopSaves(open ? &checkpoint : nullptr);
 				return;
 			}
-			DedicatedCampaignCheckpointReader checkpoint;
-			FinishDedicatedCoopSave(saved == InPlace::Saved && boot.openActiveCheckpointReader(checkpoint) &&
-				KeepDedicatedCoopSave(checkpoint, wish->slot, wish->name));
+			// Everybody wants the older game: it does not wait for a save of this one.
+			if (!agreed) return;
+			DropDedicatedCoopSaves(L"The game could not be saved before the older one is loaded.");
+		}
+		if (!agreed)
+		{
+			autosaveWhenDue(context);
 			return;
 		}
-		const CoopKeptGame* const agreed = AgreedDedicatedCoopLoad(now);
-		if (!agreed) return;
 		// Where they are now stays in the list, when it can be saved at this moment.
 		const CoopKeptGame game = *agreed;
 		const std::filesystem::path file = DedicatedCoopSaveFile(game);
@@ -3385,46 +3423,37 @@ struct DedicatedCoopRuntime::Impl
 	}
 	bool startsAgain = false;
 
-	// Saving while players are connected (the user's choice, 2026-12-08): the
-	// time leader's pause on the map saves the campaign through the drain path a
-	// map return uses, so every client reconnects for about a second. At most
-	// one such save per --checkpoint-autosave-seconds (ten minutes by default),
-	// and only once the pause's result is sent to the leader. The reconnect can
-	// still beat the leader's client to it: that client then forgets the
-	// request, as after any lost connection, and its clock shows the pause. A
-	// save that is not eligible at that moment waits for the leader's next pause.
-	bool pauseAutosaveRequested = false;
+	// The server's own save, as stock saves by itself every few hours: once per
+	// --checkpoint-autosave-seconds (ten minutes by default), wherever the players are, and
+	// they play on. A moment that allows none is tried again a second later.
+	// Once more when nobody is left in a sector: what they did there is safe then.
+	Clock::time_point nextAutosaveTry{};
+	bool triedAlone = true;
+	void autosaveWhenDue(GameContext& context) noexcept
+	{
+		const auto now = Clock::now();
+		const bool alone = leftAlone() && !std::exchange(triedAlone, true);
+		if (!alone && (now - lastCheckpoint < autosaveInterval || now < nextAutosaveTry)) return;
+		nextAutosaveTry = now + std::chrono::seconds(1);
+		const InPlace saved = checkpointInPlace(context);
+		if (fatal || saved == InPlace::NotNow) return;
+		if (saved == InPlace::Failed)
+		{
+			nextAutosaveTry = now + autosaveInterval;
+			ScreenMsg(FONT_MCOLOR_LTRED, MSG_INTERFACE,
+				L"%s", L"The server could not save the campaign (is its disk full?). The last save is still good.");
+			return;
+		}
+		keepAutoSave();
+		std::printf("[dedicated] autosave committed at world minute %u; everybody plays on\n",
+			static_cast<unsigned>(GetWorldTotalMin()));
+		std::fflush(stdout);
+	}
+
 	// Stock's pause by the player (S5c): set by the time leader's PlayerPause,
 	// with the compression mode time ran at (X0: it was stopped).
 	bool playerPaused = false;
 	UINT32 playerPauseResume = TIME_COMPRESS_X0;
-
-	void autosaveOnPause(GameContext& context, Clock::time_point now) noexcept
-	{
-		bool resultPending = false;
-		for (const auto& delivery : campaignTimeAuthority.deliveries())
-			resultPending = resultPending || delivery.pending;
-		const auto since = now - lastCheckpoint;
-		const auto step = EvaluateDedicatedCoopPauseAutosave(
-			tactical != nullptr && worldlessStrategicTimeControl(), giTimeCompressMode == TIME_COMPRESS_X0,
-			since >= autosaveInterval, resultPending);
-		if (step == DedicatedCoopPauseAutosaveStep::Wait) return;
-		pauseAutosaveRequested = false;
-		if (step == DedicatedCoopPauseAutosaveStep::NotDue)
-			std::printf("[dedicated] pause autosave not due: %lld s since the last save\n",
-				static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(since).count()));
-		if (step == DedicatedCoopPauseAutosaveStep::Save)
-		{
-			const UINT32 minute = GetWorldTotalMin();
-			if (checkpointNow(context, false, false, true))
-				std::printf("[dedicated] pause autosave committed at world minute %u; clients reconnect\n",
-					static_cast<unsigned>(minute));
-			else if (!fatal)
-				std::printf("[dedicated] pause autosave skipped: %s\n", lastEligibility == DedicatedCheckpointEligibilityReason::None
-					? "not written" : DedicatedCheckpointEligibilityReasonName(lastEligibility));
-		}
-		std::fflush(stdout);
-	}
 
 	// Every order is carried out and no message of a player waits here. What is
 	// still on its way to them is no obstacle: over a slow line something always
@@ -3888,9 +3917,35 @@ struct DedicatedCoopRuntime::Impl
 	// A player's pause ends with whoever goes on, and by itself with the sector it
 	// was in, or when only the running game can bring somebody back or let them go.
 	bool pauseKeepsSomebodyOut = false;
+	// The server's own pause, as stock's game stands still while nobody plays it. It ends as
+	// soon as somebody connects, so that the running game can hand them their mercs.
+	std::chrono::steady_clock::time_point nobodySince{};
+	bool stopAsked = false;
+	bool leftAlone() const noexcept
+	{
+		return DedicatedCoopPlayersPaused() && CoopSession::IsZero(DedicatedCoopPlayerPause().by());
+	}
+	void pauseWithoutPlayers() noexcept
+	{
+		const bool sector = IsJa2TacticalWorldLoaded() && !worldDraining && !returnToMapRequested &&
+			(starterMission == StarterMissionState::Playable || starterMission == StarterMissionState::PeacefulTactical);
+		if (!sector || stopAsked || tactical == nullptr || tactical->listener.hasConnections() || nativeFramesHeld())
+		{
+			nobodySince = {};
+			return;
+		}
+		const auto now = std::chrono::steady_clock::now();
+		if (nobodySince == std::chrono::steady_clock::time_point{}) nobodySince = now;
+		if (now - nobodySince < NobodyPlaysGrace) return;
+		nobodySince = {};
+		try { triedAlone = !BeginDedicatedCoopPlayerPause({}, {}); }
+		catch (...) {}
+	}
 	void servePlayerPause() noexcept
 	{
 		if (!DedicatedCoopPlayersPaused()) return;
+		if (leftAlone() && tactical != nullptr && tactical->listener.hasConnections())
+			return EndDedicatedCoopPlayerPause("somebody is back");
 		if (worldDraining || !IsJa2TacticalWorldLoaded() || (starterMission != StarterMissionState::Playable &&
 			starterMission != StarterMissionState::PeacefulTactical)) EndDedicatedCoopPlayerPause("the sector is left");
 		else DedicatedCoopPlayerPauseHoldsUp(pauseKeepsSomebodyOut || (selfRetirementActive && !tacticalCommandsDrained()));
@@ -4712,15 +4767,16 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 			if (IsJa2TacticalWorldLoaded())
 			{
 				// A battle checkpoint (Phase 8.6): the loaded world is the battle,
-				// saved at a quiet player turn. It must still be one by the same
-				// native policy, and it is adopted as is: no sector entry, arrival
-				// or turn start runs.
+				// saved at a quiet player turn, or a sector saved in its real time.
+				// It must still be one by the same native policy, and it is adopted
+				// as is: no sector entry, arrival or turn start runs.
 				auto loadedReadiness = CaptureJa2TacticalCheckpointReadiness();
 				// The load itself queues the stock reset of the tactical interface
 				// to idle (consumed by the next tactical frame); it is not work.
 				if (guiPendingOverrideEvent == I_CHANGE_TO_IDLE && gfEnteringMapScreen == FALSE)
 					loadedReadiness.continuations.uiTransition = false;
-				const auto battle = EvaluateJa2TacticalBattleCheckpoint(loadedReadiness);
+				const auto battle = IsJa2TacticalCombatActive() ? EvaluateJa2TacticalBattleCheckpoint(loadedReadiness)
+					: EvaluateJa2TacticalRealTimeCheckpoint(loadedReadiness);
 				if (battle != Ja2TacticalBattleCheckpointReason::None)
 				{
 					const auto& c = loadedReadiness.continuations;
@@ -4733,8 +4789,12 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 					return;
 				}
 				restoredBattle = true;
+				// Without an enemy it is a won or peaceful sector again as soon as somebody
+				// is there, whatever stock remembers of the last battle.
+				impl_->reopenedWithoutCombat = !IsJa2TacticalCombatActive();
 				SetPendingNewScreen(GAME_SCREEN);
-				std::printf("[dedicated] resumed a saved battle in sector (%d,%d,%d)\n", int(gWorldSectorX),
+				std::printf(IsJa2TacticalCombatActive() ? "[dedicated] resumed a saved battle in sector (%d,%d,%d)\n"
+					: "[dedicated] resumed a sector saved in real time (%d,%d,%d)\n", int(gWorldSectorX),
 					int(gWorldSectorY), int(gbWorldSectorZ));
 				std::fflush(stdout);
 			}
@@ -5108,6 +5168,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		}
 	}
 	if (!impl_->pumpTactical(context, *this)) return;
+	impl_->pauseWithoutPlayers();
 	if (impl_->meanwhile.acknowledged())
 	{
 		if (!impl_->campaignAnswersSent()) return;
@@ -5439,9 +5500,11 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		// The campaign clock runs at the tactical rate, as in stock, so wounds
 		// bleed, bandages take, breath returns and schedules move. It holds for
 		// any pending campaign decision or notice, an ended contract, the end of
-		// the campaign, while an accepted return to the map waits for quiet, and
-		// during stock auto-bandage (stock pauses it and warps at the end).
+		// the campaign, while an accepted return to the map waits for quiet, while
+		// nobody plays, and during stock auto-bandage (stock pauses it and warps at
+		// the end).
 		const bool holdClock = impl_->returnToMapRequested || DedicatedCoopArrivalDecisionPending() ||
+			impl_->campaignReadyPeerCount() == 0 ||
 			DedicatedCoopDepartureWaitsForMap() || DedicatedCoopArrivalWaitsForMap() ||
 			DedicatedCoopSurrenderPending() || DedicatedCoopBattleNoticePending() || DedicatedCoopMeanwhilePending() ||
 			CountDedicatedCoopExpiredContracts() != 0 || DedicatedCoopCampaignWon() || DedicatedCoopSceneHoldsClock() ||
@@ -5723,11 +5786,6 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 		else impl_->runMapDeparture();
 		return;
 	}
-	if (impl_->pauseAutosaveRequested)
-	{
-		impl_->autosaveOnPause(context, now);
-		if (impl_->fatal) return;
-	}
 	if (now < impl_->nextCheckpointAttempt) return;
 	if (!impl_->checkpointNow(context, false) && !impl_->fatal)
 		impl_->nextCheckpointAttempt = now + IneligibleRetryDelay;
@@ -5851,11 +5909,13 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 		return false;
 	}
 	const bool battle = impl_->battleStopReady && IsJa2TacticalWorldLoaded();
+	// Nobody has come since this save was loaded: there is nothing new to save.
+	const bool untouched = impl_->starterMission == StarterMissionState::WaitingForRestoredBattlePeer;
 	if (impl_->tactical != nullptr && impl_->tactical->server.active())
 	{
 		if (impl_->tactical->server.worldActive())
 		{
-			if (!battle)
+			if (!battle && !untouched)
 			{
 				impl_->fail(DedicatedCoopRuntimeError::CheckpointNotEligible,
 					"shutdown.checkpoint", "tactical world is still active");
@@ -5873,7 +5933,7 @@ bool DedicatedCoopRuntime::shutdownAtCommittedBoundary(
 			(void)impl_->tactical->server.takeTransportRestartRequired();
 		}
 	}
-	if (!impl_->checkpointNow(context, true, battle)) return false;
+	if (!untouched && !impl_->checkpointNow(context, true, battle)) return false;
 	if (battle)
 	{
 		std::printf("[dedicated] battle checkpoint committed in sector (%d,%d,%d)\n", int(gWorldSectorX),
@@ -5992,6 +6052,11 @@ bool DedicatedCoopRuntime::deferStopForSecuredSectorReturn(bool forced) noexcept
 {
 	if (!impl_) return false;
 	EndDedicatedCoopPlayerPause("the server stops");
+	impl_->stopAsked = true;
+	// Somebody is just landing, or a sector has just loaded. It has its own deadline, and
+	// what follows it can be saved.
+	if (!forced && impl_->campaignEntered && !impl_->fatal && IsJa2TacticalWorldLoaded() &&
+		impl_->starterMission == StarterMissionState::WaitingForControllableActor) return true;
 	const bool answering = !forced && impl_->campaignEntered && !impl_->fatal && impl_->answerSingleButtonBoxes();
 	// A battle (Phase 8.5): keep playing until the native policy reports a quiet
 	// player turn and every retained command has its receipt, then stop; the

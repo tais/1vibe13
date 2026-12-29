@@ -112,6 +112,9 @@ void ClearTacticalMessageQueue( void );
 BOOLEAN LoadMapScreenMessagesFromSaveGameFile( HWFILE hFile );
 BOOLEAN SaveMapScreenMessagesToSaveGameFile( HWFILE hFile );
 
+// Every line of the list under the map, the oldest first, as it was wrapped.
+void VisitMapScreenMessages( void ( *pVisit )( UINT16 usColor, BOOLEAN fBeginningOfMessage, const CHAR16* pText ) );
+
 // use these if you are not Kris
 void HideMessagesDuringNPCDialogue( void );
 void UnHideMessagesDuringNPCDialogue( void );

@@ -80,9 +80,23 @@ int main()
 		r = realTime(Hazard::RouteContinuation); r.continuations.arrivalDecision = true;
 		CHECK(!Ja2TacticalCombatMayStartForSave(r), "a decision the players owe comes first");
 		CHECK(EvaluateJa2TacticalBattleCheckpoint(realTime(Hazard::DormantAiState)) == Reason::NotTurnBasedCombat,
-			"and real time itself is still never saved");
+			"and a battle is never saved in real time");
+		// A won or peaceful sector is saved as it plays on.
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(realTime(Hazard::RouteContinuation)) == Reason::None,
+			"a sector is saved while people walk about in it");
+		r = realTime(Hazard::RouteContinuation); r.turn.turnBased = false;
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::None, "with or without stock's turn mode");
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(realTime(Hazard::MedicalService)) == Reason::ActorBusy,
+			"first aid under way ends first");
+		r = realTime(Hazard::RouteContinuation); r.effects.timedWorldBombs = 1;
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::ExplosionActive, "so does a bomb that ticks");
+		r = realTime(Hazard::RouteContinuation); r.turn.worldLoaded = false;
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::WorldNotLoaded, "and it needs a sector");
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(Quiet()) == Reason::NotRealTime, "a battle keeps to its own rule");
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(Ja2TacticalCheckpointReadiness{}) == Reason::NotObserved,
+			"nothing observed authorizes nothing here either");
 	}
-	for (unsigned value = 0; value <= static_cast<unsigned>(Reason::SightPending); ++value)
+	for (unsigned value = 0; value <= static_cast<unsigned>(Reason::NotRealTime); ++value)
 		CHECK(std::string_view(Ja2TacticalBattleCheckpointReasonName(static_cast<Reason>(value))) != "unknown",
 			"every reason has a name");
 	if (failures) return 1;

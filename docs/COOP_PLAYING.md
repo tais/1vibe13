@@ -171,13 +171,15 @@ for example when one merc trains while the others travel. The save is not damage
 
 **Saved games.** Save and load as in the normal game: in the options (O), with Ctrl+S and Ctrl+L, or with Alt+S and Alt+L for a
 quick save. The list is the server's, so it is the same for everybody. The server saves as soon as it can: at once on the
-map, and in a battle at your own turn. Its own saves of now and then are in the list too. Loading an older game needs a yes
+map and in a sector without a battle, and in a battle at your own turn. Its own saves are in the list too. Loading an older game needs a yes
 of everybody who plays, because what happened since then is lost for all; where you are now is saved first, if that is
 possible. The server then starts again, and your games come back to it by themselves. A game that another version of the
 game saved cannot be loaded.
 
-The server also saves when a sector is left for the map, and when the player with the time controls pauses on the
-map (at most every ten minutes). Players are then disconnected for a moment and come back by themselves.
+The server also saves by itself, every ten minutes and when a sector is left for the map. You play on while it saves; only
+when a sector is left you are disconnected for a moment, and come back by yourselves. With an iron man rule its own saves
+are not in the list, but the campaign still goes on from them. When nobody is connected, the server saves and the game
+stands still until somebody is back.
 
 **Do not press Alt+X to stop for the day.** It leaves the campaign for good, and you give up your place. Choose Quit in the
 options, or just close the game.

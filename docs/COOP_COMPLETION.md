@@ -15337,3 +15337,27 @@ installed game yet.
 
 Tests: `coop_vehicles`, `native_coop_vehicles` (seven cases), `full_engine_coop_client_map_routes`, `coop_routes`,
 `native_coop_surrender` (the assignment menu), `dedicated_coop_tactical_host`.
+
+## Saving anywhere, as in single player (2026-12-29)
+
+Until now a campaign was saved on the map, at the end of a sector and at a quiet turn of a battle, but not in a sector
+that was won or had no enemy: a save asked there waited, held every later one up, and a server that died took the whole
+visit with it. The server's own save hung on the time leader's pause and reconnected everybody.
+
+- A sector that plays in real time is saved as it stands (`EvaluateJa2TacticalRealTimeCheckpoint`). People who walk, turn
+  or change pose are no obstacle: the save holds their way and their pose, and they go on. A shot, a blast, first aid, a
+  talk, a question or somebody leaving the sector is over in a moment, and the save waits that long.
+- The server saves by itself once per `--checkpoint-autosave-seconds` (ten minutes), wherever the players are, and nobody
+  is reconnected for it (`autosaveWhenDue`, `checkpointInPlace`). The save on the leader's pause is gone.
+- Several saves may wait; one checkpoint serves them all. A save that waits no longer blocks loading an older game.
+- A resumed server adopts such a sector as it adopts a battle, and calls it won again without a fight.
+- The messages under the map are back after a restart (`AppendDedicatedCoopSavedMessages`, from stock's own list).
+- When nobody has been connected for ten seconds in a sector, the game stands still as with a player's pause, after one
+  save; it goes on as soon as somebody connects (`pauseWithoutPlayers`).
+- A server that is stopped tells an enemy who asks for surrender that the players fight on, and waits for whoever is just
+  landing instead of giving up. Stopped before anybody came back, it leaves the save it was started from alone.
+- Iron man: `--campaign-extra-difficulty=iron-man` and `soft-iron-man` were swapped, on the server and in stock's own line
+  about the settings. With extreme iron man the clock stops at the hour that allows a save, and the players are told.
+
+Tests: `tactical_battle_checkpoint_policy`, `native_coop_saves`, `dedicated_server_options`, and in the installed game
+`full_engine_coop_installed_sector_save.py`: win, walk, the server's own save, kill the server, go on there, leave.

@@ -31,7 +31,7 @@ struct DedicatedCoopCampaignChoices
 	std::optional<std::uint8_t> bobbyRayQuality;  // 1 to 10
 	std::optional<std::uint8_t> bobbyRayQuantity; // 1 to 10
 	std::optional<bool> tonsOfGuns;
-	std::optional<std::uint8_t> extraDifficulty;  // 0 none, 1 soft iron man, 2 iron man, 3 extreme iron man
+	std::optional<std::uint8_t> extraDifficulty;  // 0 none, 1 iron man, 2 soft iron man, 3 extreme iron man
 	// The 1.13 features named on the command line, and those of them that are on.
 	std::uint64_t featuresNamed = 0;
 	std::uint64_t featuresOn = 0;
@@ -129,7 +129,7 @@ inline DedicatedCoopCampaignChoiceResult TakeDedicatedCoopCampaignChoice(
 	static constexpr Word Styles[] = {{"realistic", 0}, {"scifi", 1}};
 	static constexpr Word Speeds[] = {{"very-slow", 0}, {"slow", 1}, {"normal", 2}, {"fast", 3}, {"very-fast", 4}};
 	static constexpr Word Selections[] = {{"normal", 1}, {"great", 2}, {"excellent", 4}, {"awesome", 10}};
-	static constexpr Word Extras[] = {{"none", 0}, {"soft-iron-man", 1}, {"iron-man", 2}, {"extreme-iron-man", 3}};
+	static constexpr Word Extras[] = {{"none", 0}, {"iron-man", 1}, {"soft-iron-man", 2}, {"extreme-iron-man", 3}};
 	const auto one = [&](auto& choice, auto&& choose) {
 		if (value.empty()) return Result::Missing;
 		if (choice.has_value()) return Result::Twice;

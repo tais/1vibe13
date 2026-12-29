@@ -34,7 +34,8 @@ enum class Ja2TacticalBattleCheckpointReason : std::uint8_t
 	DialogueOrTimerPending,
 	DecisionPending,
 	TransitionPending,
-	SightPending
+	SightPending,
+	NotRealTime
 };
 
 inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalBattleCheckpoint(
@@ -101,6 +102,17 @@ inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalCombatStartForSave(
 	return EvaluateJa2TacticalBattleCheckpoint(readiness);
 }
 
+// May a sector be saved while it plays on in real time, as stock saves it at any moment?
+// People who walk, turn or change pose go on from there after a load: the save carries
+// their way and their pose. A shot, a blast, first aid, a talk or a question it does not
+// carry, and those are over in a moment.
+inline Ja2TacticalBattleCheckpointReason EvaluateJa2TacticalRealTimeCheckpoint(
+	const Ja2TacticalCheckpointReadiness& readiness) noexcept
+{
+	if (readiness.turn.inCombat) return Ja2TacticalBattleCheckpointReason::NotRealTime;
+	return EvaluateJa2TacticalCombatStartForSave(readiness);
+}
+
 inline bool Ja2TacticalCombatMayStartForSave(const Ja2TacticalCheckpointReadiness& readiness) noexcept
 {
 	return EvaluateJa2TacticalCombatStartForSave(readiness) == Ja2TacticalBattleCheckpointReason::None;
@@ -131,6 +143,7 @@ inline const char* Ja2TacticalBattleCheckpointReasonName(Ja2TacticalBattleCheckp
 		case Reason::DecisionPending: return "decision pending";
 		case Reason::TransitionPending: return "transition pending";
 		case Reason::SightPending: return "sight pending";
+		case Reason::NotRealTime: return "not real time";
 	}
 	return "unknown";
 }

@@ -4747,7 +4747,7 @@ std::vector<std::wstring> DescribeCampaignSettings( )
 		gzGIOScreenText[ gGameOptions.ubInventorySystem == INVENTORY_OLD ? GIO_INV_SETTING_OLD_TEXT :
 			gGameOptions.ubAttachmentSystem == ATTACHMENT_OLD ? GIO_INV_SETTING_NEW_TEXT : GIO_INV_SETTING_NEW_NAS_TEXT ] );
 	SettingsLine( &lines, L"%s: %d", gzGIOScreenText[ GIO_SQUAD_SIZE_TITLE_TEXT ], gGameOptions.ubSquadSize );
-	const int extra[] = { GIO_SAVE_ANYWHERE_TEXT, GIO_ALMOST_IRON_MAN_TEXT, GIO_IRON_MAN_TEXT, GIO_EXTREME_IRON_MAN_TEXT };
+	const int extra[] = { GIO_SAVE_ANYWHERE_TEXT, GIO_IRON_MAN_TEXT, GIO_ALMOST_IRON_MAN_TEXT, GIO_EXTREME_IRON_MAN_TEXT };
 	SettingsLine( &lines, L"%s: %s", gzGIOScreenText[ GIO_GAME_SAVE_STYLE_TEXT ],
 		gzGIOScreenText[ extra[ gGameOptions.ubIronManMode < 4 ? gGameOptions.ubIronManMode : 0 ] ] );
 
