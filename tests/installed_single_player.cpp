@@ -183,6 +183,7 @@ public:
 					// The menu's "continue", straight into the quick save.
 					begun_ = true;
 					gGameSettings.bLastSavedGameSlot = 0;
+					SaveGameSettings(); // The menu reads the settings file again on the way.
 					gfLoadGameUponEntry = TRUE;
 					Press(SDLK_C, SDL_SCANCODE_C);
 					Wait(2000);
