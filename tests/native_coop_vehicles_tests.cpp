@@ -461,8 +461,14 @@ int InSector(bool menu)
 		});
 		return answer.requestId == 5 && (answer.flags & CoopPointerCannotMove) != 0;
 	};
-	CHECK(cannotMove(id) && !cannotMove(otherId), "the cursor says so to the driver, and to nobody on foot");
+	// Stock keeps the riders on the car's own tile; this car has no place in the picture to do it by.
+	const INT32 riderTile = merc.position().gridNo();
+	merc.position().gridNo() = middle;
+	CHECK(cannotMove(id), "the cursor says so to the driver");
+	CHECK(!cannotMove(otherId), "and to nobody on foot");
 	gGameExternalOptions.fAllowDrivingVehiclesInTactical = TRUE;
+	CHECK(!cannotMove(id), "a car that may drive goes there");
+	merc.position().gridNo() = riderTile;
 
 	CHECK(!ready(id, Use::Seat, 0) && ready(id, Use::Seat, 2) && run() && page()[2] == id && !page()[0].valid(), "to the back seat");
 	CHECK(!TacticalMoverFor(id, moves, mode), "where nobody drives");
