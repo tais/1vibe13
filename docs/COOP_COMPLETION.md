@@ -14307,6 +14307,60 @@ Tests: `full_engine_coop_server_session`, `full_engine_coop_admission_listener`,
 `full_engine_coop_campaign_sync_client`, `full_engine_coop_campaign_sync_loopback`, `mp_sdl_net_transport`,
 `coop_campaign_action`, `coop_campaign_time`, and the client's input tests.
 
+## Stock's own laptop
+
+The Laptop button (and stock's L) opens stock's laptop on a client: the same pages, pictures, sounds, mouse and keys, run by
+stock's own code. It replaces the co-op text panel, which only the older installed probes still open.
+
+- **A copy of the campaign.** The server reads eleven parts of the running campaign with stock's own savers (options, quests
+  and dates, who is on the sites, parcels, the laptop's record, profiles, mail, the three ledgers, the team) and the clients
+  put them into stock's own data (`Multiplayer/CoopCampaignSections.*`, `Ja2/DedicatedCoopSections.*`,
+  `Ja2/CoopCampaignSectionData.*`, `Ja2/CoopClientMirror.*`; chapter `Campaign` of the shared book). Only blocks that changed
+  travel. After a break in the connection the client says what it still has.
+- **The screen.** `Ja2/CoopClientStockScreens.*` does for the laptop and stock's message boxes what the game loop does in
+  single player, once a frame, and nothing more: no campaign time, no events, no saves. The server's clock is shown. One
+  player's laptop stops nobody; it closes by itself when a battle, a landing or a question needs that player, also one about
+  a vehicle.
+- **Changing something is an order.** Where a page would change the campaign it asks `gLaptopGate` (`Laptop/LaptopGate.h`):
+  A.I.M. hiring and a merc who hangs up in anger, reading and deleting mail, reading a file, a M.E.R.C. account, its bill and its mercs, a
+  finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
+  it out with stock's functions (`Ja2/DedicatedCoopLaptopOrders.*`) and answers; the page then goes on as stock does, with
+  stock's words for too little money or a full team. An order is refused as out of date only when it would now cost more than
+  the player saw. Hiring and buying work on the map and beside a loaded sector that is won; in a battle they wait for its end.
+- **Nothing else can change the copy.** Money, history, mail, facts, events, hiring, saving and starting a campaign do nothing
+  on a client, in stock's own functions. What a page writes down itself (words of the M.E.R.C. site that were spoken,
+  bookmarks) is noticed after the frame and sent (`Ja2/CoopLaptopSeen.*`). Whatever a page tried out, such as a weapon kit in
+  a merc's profile, is gone when the page is left. Which sectors the army holds travels too, so Bobby Ray's form asks before
+  a parcel goes to one of them.
+- **Answers.** The book sends an answer before the campaign's pages. The campaign's last page says which order is in it, and
+  the page of the laptop hears the answer only then. A refusal that finds the laptop closed is told in the usual line.
+- **On the map** stock's letter blinks on the Laptop button when a mail comes, until the laptop was opened or somebody read
+  it. A battle that starts closes the laptop before the sector is shown: both use stock's soldier table, one after the other.
+- **Over a loaded sector** that is won the laptop opens from the map that M shows, as in stock. This client puts its picture
+  of the sector away for that time (`SectorPutAway`) and loads it again when the player goes back to the sector; the server
+  and the other player keep playing in it. In a battle the button is gray: the team would wait for a player who reads mail.
+
+Left out on purpose: the sites whose records do not travel are hidden (campaign history, W.H.O., the private military
+company, militia roster, intelligence, production, rebel command, briefing room, encyclopedia). Mister Kulba cannot be hired
+in the main campaign's M.E.R.C. Where people are who never worked for the players does not travel at all: no page shows it.
+
+**The first team.** The new game's laptop is this one too. Whoever is hired there, at A.I.M., at M.E.R.C. or as an I.M.P.
+character, lands with the helicopter that opens the campaign. A merc belongs to the player who hired them, on every site and
+at any time, and who still hires is not ready to land (`CarryHire`). Whoever lands without a character of their own gets
+stock's reminder of I.M.P. the next morning. Equipment that cannot be had any more is never left out in silence: the order is
+out of date, or refused with a reason.
+
+Found on the way: the laptop's picture that grows and shrinks waited in a loop for a clock that only moves once a frame, so
+single player hung there unless the animation was switched off in the options; it uses the running clock now. The landing of a merc
+who was not hired at A.I.M., or who was insured on the way, stopped the server.
+
+Tests: `coop_campaign_sections` and `coop_laptop_orders` (bytes there and back, broken ones, a line that breaks),
+`native_campaign_sections` (stock's data out and in again, byte for byte), `native_coop_laptop_orders` (every order on the
+server, what is refused, the first team of two players, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
+site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
+server's after every press, and hires through stock's video call. Before that one player looks into the laptop over the
+sector that was just won, while the other player stays in it. It has not run on the installed game yet.
+
 ## Leaving a sector as stock does, and the map as one player's view
 
 **The exit menu is stock's.** A click on an exit arrow or an exit tile asks the server (chapter `SectorExit` of the shared
@@ -14333,14 +14387,14 @@ stands: elsewhere, here in a won sector, here in a fight, or here and led by the
 - Out of a won sector a route or a dismissal is accepted and waits until nothing the team does is half done
   (`runMapDeparture`); then only those people go and the sector stays loaded for the others. When nobody would be left to
   hold it, the client asks "Go back to the map? Every player leaves this sector." and sends the order once everybody is
-  out. The time controls and the Laptop button ask the same.
+  out. The time controls ask the same. The Laptop button asks nothing: stock's laptop opens over a won sector.
 - Nobody is taken out of a fight, and nobody commands the other player's mercs in a won sector: the server says so in words.
   Work is judged by the same function as the menu beside a merc in the sector (`MayAssignInDedicatedCoopSector`), so whoever
   was at work when the enemy came can be called back to a squad from the map too. A contract is extended anywhere, as in stock.
 - A sector that becomes contested again forgets a departure that was still waiting.
 
 Differences from stock that stay: stock also dismisses a merc in the middle of a battle and lets the computer finish some
-running battles; stock's laptop opens over a loaded sector; and M, which on stock's map switches the mines on, goes back to
+running battles; stock's laptop opens during a battle too; and M, which on stock's map switches the mines on, goes back to
 the sector here (the Mines button still does it). The creature lair's warp question does not come up.
 
 Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
@@ -15182,8 +15236,8 @@ which was meant.
 
 **Questions.** Nothing on the server waits for a click. Whether passengers get out before he flies home, and Waldo's offer,
 go to both players; the first answer counts, and after five game minutes, or when nothing is left to decide, it is stock's
-"No". What Skyrider and Waldo say to everybody comes with the chapter Speech; what he answers to the player who plots, only
-that one hears.
+"No". So the laptop and stock's pages close for such a question (`CoopClientPlayerWanted`). What Skyrider and Waldo say
+to everybody comes with the chapter Speech; what he answers to the player who plots, only that one hears.
 
 Faults of the game itself, repaired: once everybody had got out, a car no longer knew its own group, and the server showed no
 squad at all on the map; a dead passenger saved everybody behind them when the vehicle was destroyed; whoever got out stood

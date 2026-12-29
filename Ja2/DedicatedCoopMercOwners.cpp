@@ -59,6 +59,11 @@ void BindDedicatedCoopMercOwners(CoopSession::CoopActorOwnershipLedger* ledger) 
 	std::fflush(stdout);
 }
 
+bool ClaimDedicatedCoopHire(const TacticalEntityId& actor, const CoopSession::PeerIdentity& player) noexcept
+{
+	return bound && bound->claim(actor, player);
+}
+
 bool CaptureDedicatedCoopMercOwners(std::optional<DedicatedCoopMercOwnerSaveState>& output) noexcept
 {
 	output.reset();

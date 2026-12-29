@@ -74,6 +74,9 @@ void RenderCoopClientHelicopter(FullEngineCoopClientMapPlot::Sector mouse, bool 
 // is up it takes all input.
 void RenderCoopClientVehicleBox(bool wholeScreen) noexcept;
 bool CoopClientVehicleBoxShown() noexcept;
+// Such a question waits for this player, drawn or not: whether the passengers get out before he
+// flies home, or Waldo's offer. Nobody's answer is a "No" after a while.
+bool CoopClientVehicleAsks() noexcept;
 void AnswerCoopClientVehicleBox(const InputAtom& event) noexcept;
 
 // The row in CoopClientBook.cpp: false leaves the usual words to it.

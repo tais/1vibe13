@@ -136,8 +136,9 @@ class Leg:
             time.sleep(1.0)
         raise SmokeFailure("the battle never settled at an idle player boundary")
 
-    def win_here(self):
-        """Win the loaded battle, by fighting or seeded, then return to the map once the sector is secured."""
+    def win_here(self, meanwhile=None):
+        """Win the loaded battle, by fighting or seeded, then return to the map once the sector is secured.
+        `meanwhile` is what happens in the won sector before."""
         previous = max(_secured_marker_sectors(self.server), default=0)
         if self.to_fight > 0:
             self.to_fight -= 1
@@ -148,6 +149,8 @@ class Leg:
             ended = self.bandage()
             if ended != "nobody bleeds":
                 self.evidence.setdefault("bandaged", []).append(ended)
+        if meanwhile:
+            meanwhile()
         returned = return_from_secured_sector(self.probes, self.guard, self.server, self.timeout, previous=previous)
         self.checkpoints += 1
         self.planned += 1

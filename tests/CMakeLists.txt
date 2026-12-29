@@ -182,6 +182,21 @@ target_include_directories(coop_book_tests PRIVATE
 target_compile_features(coop_book_tests PRIVATE cxx_std_17)
 add_test(NAME coop_book COMMAND coop_book_tests)
 
+add_executable(coop_campaign_sections_tests coop_campaign_sections_tests.cpp
+  ${CMAKE_SOURCE_DIR}/Multiplayer/CoopCampaignSections.cpp)
+target_include_directories(coop_campaign_sections_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_campaign_sections_tests PRIVATE cxx_std_17)
+add_test(NAME coop_campaign_sections COMMAND coop_campaign_sections_tests)
+
+add_executable(coop_laptop_orders_tests coop_laptop_orders_tests.cpp)
+target_include_directories(coop_laptop_orders_tests PRIVATE
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/Multiplayer)
+target_compile_features(coop_laptop_orders_tests PRIVATE cxx_std_17)
+add_test(NAME coop_laptop_orders COMMAND coop_laptop_orders_tests)
+
 # The kept games of a co-op campaign, the vote about loading one, the players'
 # names and the chat, with real files in a temporary folder.
 add_executable(coop_saves_tests
@@ -2559,6 +2574,11 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
       -s ${CMAKE_CURRENT_SOURCE_DIR}
       -p test_full_engine_coop_installed_map_time.py)
+  add_test(
+    NAME full_engine_coop_installed_laptop_probe
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+      -s ${CMAKE_CURRENT_SOURCE_DIR}
+      -p test_full_engine_coop_installed_laptop.py)
   add_test(
     NAME full_engine_coop_installed_map_messages_probe
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
