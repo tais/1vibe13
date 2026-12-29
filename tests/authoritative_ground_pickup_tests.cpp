@@ -1589,7 +1589,15 @@ int main(int argc, char** argv)
 					CHECK(ready(table, {}, answer) == Ready::Refused, "nobody touches a mine that is about to blow up");
 				calm();
 				actor.statistics().explosives() = 0;
-				CHECK(ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready && dispatchAnswer() == Status::Applied &&
+				CHECK(ready(table, {}, AuthoritativeTrapDisarm) == Ready::Ready, "they may try it all the same");
+				// A roll of nought is luck: stock lets even them do it then.
+				for (auto roll = simulationRandom->checkpoint(); ; roll = simulationRandom->checkpoint())
+					if (PreRandom(115) != 0)
+					{
+						CHECK(simulationRandom->restoreCheckpoint(roll) == SimulationRandomCheckpointError::None, "the roll is still to come");
+						break;
+					}
+				CHECK(dispatchAnswer() == Status::Applied &&
 					goesOff(doomed) && gpItemPointer == nullptr && actor.actionPoints().current() == 13,
 					"a merc who knows nothing of explosives sets it off while they try to disarm it");
 				calm();

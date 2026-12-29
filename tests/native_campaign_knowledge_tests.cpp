@@ -229,6 +229,7 @@ void Details(TacticalActor& hired)
 	CHECK(details.dailyExpenses == 0, "nobody hired costs nothing");
 
 	// Stock counts the pay over a list the map screen keeps, which nobody shows on a server.
+	hired.identity().id() = SoldierID{1};
 	hired.roster().active() = TRUE; hired.roster().team() = OUR_TEAM; hired.identity().profile() = 40;
 	hired.employment().mercenaryType() = MERC_TYPE__MERC; hired.assignment().current() = ON_DUTY; hired.vitals().health() = 80;
 	gMercProfiles[40].sSalary = 150;
