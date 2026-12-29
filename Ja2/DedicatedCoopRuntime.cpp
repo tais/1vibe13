@@ -205,6 +205,7 @@ constexpr auto PostCombatCheckpointTimeout = std::chrono::minutes(2);
 constexpr auto SecuredSectorStopReturnTimeout = std::chrono::seconds(90);
 // How long a stop on the map waits for what a merc is saying.
 constexpr auto StopLineTimeout = std::chrono::seconds(60);
+constexpr auto HidingTimeout = std::chrono::seconds(60);
 constexpr auto BattleStopTimeout = std::chrono::seconds(120);
 
 static_assert(CoopSession::MaximumAuthorityPeers ==
@@ -2471,7 +2472,11 @@ struct DedicatedCoopRuntime::Impl
 	// goes back to the map. True when this frame has nothing more to do in the sector.
 	bool runHiding() noexcept
 	{
-		if (TakeDedicatedCoopHiding(hiding)) hidingPending = true;
+		if (TakeDedicatedCoopHiding(hiding))
+		{
+			hidingPending = true;
+			hidingDeadline = Clock::now() + HidingTimeout;
+		}
 		if (!hidingPending) return false;
 		const auto drop = [this](const char* reason) noexcept {
 			hidingPending = false;
@@ -2489,7 +2494,9 @@ struct DedicatedCoopRuntime::Impl
 			field.dialogueActive || field.dialogueQueued || field.triggerTimerPending || field.autoResolveActive ||
 			field.autoResolvePending || field.meanwhileActive || field.meanwhilePending || field.tacticalTraversal ||
 			field.autoBandageActive || field.boxingActive || field.saveLoadActive || field.uiTransitionPending ||
-			field.customTimerPending || !campaignAnswersSent() || !ordersSettled()) return false;
+			field.customTimerPending || !campaignAnswersSent() || !ordersSettled())
+			// Every other way out of the sector is closed as long as this one is open.
+			return Clock::now() < hidingDeadline ? false : drop("the sector did not come to rest");
 		hidingPending = false;
 		rememberHideoutSurface();
 		if (!stopAdmissionForPostCombatReturn()) return true;
@@ -4369,6 +4376,7 @@ struct DedicatedCoopRuntime::Impl
 	// Somebody who goes into hiding among the enemies (runHiding).
 	DedicatedCoopHiding hiding{};
 	bool hidingPending = false;
+	Clock::time_point hidingDeadline{};
 	// `exitGrid` is there already: the last ones out of a battle, next door at once.
 	bool exitGridArrived = false;
 	// Somebody on the way out of a quiet sector that stays loaded (runSectorLeave).

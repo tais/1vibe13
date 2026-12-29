@@ -869,6 +869,8 @@ CoopBookAnswer RunDedicatedCoopFunction(const CoopBookView& view, const CoopBook
 			case CoopUseFunction::MilitiaDrop:
 			case CoopUseFunction::MilitiaPickUp:
 				if (!gGameExternalOptions.fMilitiaUseSectorInventory) return Refused(CoopUseReason::NotPossible);
+				// Stock's functions do nothing in a battle, without a word.
+				if (IsJa2TacticalCombatActive()) return Refused(CoopUseReason::EnemyNear);
 				if (static_cast<CoopUseFunction>(use.which) == CoopUseFunction::MilitiaDrop) TeamDropAll(MILITIA_TEAM);
 				else TeamRestock(MILITIA_TEAM);
 				return Applied();

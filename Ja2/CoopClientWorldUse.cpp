@@ -286,6 +286,8 @@ void Press(std::uint8_t button)
 		case Kind::Surgery:
 		case Kind::SurgeryWithBlood:
 		{
+			// Esc in the box with four buttons is no answer: nobody is bandaged either.
+			if (!button) break;
 			const std::uint8_t choice = kind == Kind::Surgery ? (button == 1 ? CoopSurgeryYes : CoopSurgeryNo)
 				: button == 1 ? CoopSurgeryWithBlood : button == 2 ? CoopSurgeryYes : CoopSurgeryNo;
 			(void)SendAid({aid.merc, aid.person, choice});

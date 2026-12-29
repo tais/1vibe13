@@ -10597,8 +10597,30 @@ void DeathTimerCallback( )
     }
 }
 
+// The enemy takes three prisoners at most, and the way out may be closed: whoever is left fights on.
+// Stock's box closes over them again. A dedicated server's notice would end a battle that is not over.
+static bool DedicatedCoopFightGoesOnAfterCapture()
+{
+    if (!DedicatedCoopProcessConfigured()) return false;
+    if (IsJa2TacticalCombatActive()) return true;
+    for (SoldierID id = gTacticalStatus.Team[gbPlayerNum].bFirstID; id <= gTacticalStatus.Team[gbPlayerNum].bLastID; ++id)
+    {
+        const TacticalActor* const merc = GetJa2SoldierRepository().resolve(id.i);
+        if (merc && merc->roster().active() && merc->roster().inSector() && merc->vitals().health() > 0 &&
+            !merc->deployment().isBetweenSectors() && !(merc->status().flags() & SOLDIER_VEHICLE) &&
+            merc->assignment().current() != ASSIGNMENT_POW) return true;
+    }
+    return false;
+}
+
 void CaptureTimerCallback( )
 {
+    if (DedicatedCoopFightGoesOnAfterCapture())
+    {
+        ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, LargeTacticalStr[gfSurrendered ? 3 : LARGESTR_HAVE_BEEN_CAPTURED]);
+        gfSurrendered = FALSE;
+        return;
+    }
     if (DeferDedicatedCoopBattleNotice(gfSurrendered ? DedicatedCoopBattleNoticeKind::Surrendered :
             DedicatedCoopBattleNoticeKind::Captured))
     {

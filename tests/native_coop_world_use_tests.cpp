@@ -46,6 +46,7 @@
 #include "tiledef.h"
 #include "worlddef.h"
 #include "worldman.h"
+#include "native_message_lines.h"
 
 #include <Engine/Core/SimulationRandom.h>
 
@@ -401,6 +402,14 @@ int main()
 	};
 	CHECK(Refuses(function(static_cast<std::uint8_t>(CoopUseFunction::Canteens)), CoopUseReason::EnemyNear) &&
 		Refuses(function(static_cast<std::uint8_t>(CoopUseFunction::ImproveGear)), CoopUseReason::EnemyNear), "not in the middle of a battle");
+	for (const CoopUseFunction militia : {CoopUseFunction::MilitiaDrop, CoopUseFunction::MilitiaPickUp})
+	{
+		gGameExternalOptions.fMilitiaUseSectorInventory = FALSE;
+		CHECK(Refuses(function(static_cast<std::uint8_t>(militia)), CoopUseReason::NotPossible), "the militia have no such orders here");
+		gGameExternalOptions.fMilitiaUseSectorInventory = TRUE;
+		CHECK(Refuses(function(static_cast<std::uint8_t>(militia)), CoopUseReason::EnemyNear), "stock does nothing in a battle, and the player hears so");
+	}
+	gGameExternalOptions.fMilitiaUseSectorInventory = FALSE;
 	CHECK(Refuses(function(static_cast<std::uint8_t>(CoopUseFunction::TestDisguise)), CoopUseReason::NotPossible), "no disguise to test");
 	CHECK(function(3).outcome == CoopBookOutcome::Invalid && function(99).outcome == CoopBookOutcome::Invalid, "stock's unused button does nothing");
 	CHECK(PutDedicatedCoopAway(one, Order<CoopUseChoice>(CoopWorldUseOrder::PutAway, &WriteCoopUseChoice, {ivanId, 0})).outcome ==
@@ -417,6 +426,8 @@ int main()
 
 	// What an order sets going. From here on there is ground to walk on, people are found on
 	// their tiles, and stock's animations have a picture.
+	NativeMessageLines lines;
+	CHECK(lines.start(), "stock's lines can be written");
 	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
 	if (!gubWorldMovementCosts) return 1;
 	std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
@@ -622,6 +633,7 @@ int main()
 	first.write(one);
 	CHECK(first.questions.parleys.empty() && first.questions.steals.empty(), "the old questions are gone");
 
+	lines.stop();
 	InstallDedicatedServerOptions(DedicatedServerOptions{});
 	MemFree(gubWorldMovementCosts);
 	gubWorldMovementCosts = nullptr;
