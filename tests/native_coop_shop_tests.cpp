@@ -663,6 +663,13 @@ int main()
 		std::ofstream file(books / "TEMP" / "finances.dat", std::ios::binary);
 		file.write(reinterpret_cast<const char*>(&Balance), sizeof(Balance));
 	}
+	// Stock asks this script which dealers trade in intel each time a table is laid out.
+	std::filesystem::create_directories(books / "scripts");
+	{
+		std::ofstream script(books / "scripts" / "Overhead.lua");
+		script << "function AddArmsDealerAdditionalIntelData() end\n";
+		CHECK(script.good(), "the dealers' script is written");
+	}
 	vfs_init::VfsConfig config;
 	auto* profile = new vfs_init::Profile();
 	profile->m_name = L"native-coop-shop-books";
