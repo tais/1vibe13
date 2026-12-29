@@ -481,6 +481,8 @@ void Campaign()
 	car.vehicleState().tacticalVehicleId() = CarNumber;
 	car.assignment().current() = SQUAD_2;
 	car.employment().mercenaryType() = MERC_TYPE__VEHICLE;
+	// As in the game's list of people; IsVehicle asks for it.
+	gMercProfiles[car.identity().profile()].Type = PROFILETYPE_VEHICLE;
 	car.vitals().breath() = 40;
 	pVehicleList[CarNumber].ubProfileID = car.identity().profile();
 	Soldier(Passenger).assignment().current() = VEHICLE;

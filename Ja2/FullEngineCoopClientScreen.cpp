@@ -7582,7 +7582,8 @@ CoopClientMapMarks MapMarks(const FullEngineCoopClientRuntime& runtime, const Co
 // contract menu by itself, once. So it does after the gear box's Rehire.
 void OpenEndedMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 {
-	if (!MapTeamShown || !MapTeamKnown || CoopClientMapBoxShown() || MapPlot.plotting() || MapAssign.active() || MapPausedShown ||
+	if (!MapTeamShown || !MapTeamKnown || CoopClientMapBoxShown() || CoopClientVehicleBoxShown() || MapPlot.plotting() ||
+		CoopClientHelicopterPlotting() || MapAssign.active() || MapPausedShown ||
 		MapTimeLead.shown() || MapTravelRefusal.shown() || MapContract.state() != FullEngineCoopClientMapContract::State::Closed ||
 		!MapContractAllowed(runtime) || !FullEngineCoopClientMapContractReady()) return;
 	const TacticalEntityId merc = NextCoopClientContractEnd(MapTeamReplica);
@@ -7807,10 +7808,11 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	if (marks.retreat) layers.emptied = {marks.battle.x, marks.battle.y};
 	RenderFullEngineCoopClientStrategicMap(haveGroups ? &groups : nullptr, MapPlot, hovered, selected, yellow, layers,
 		&MapEta);
-	std::int32_t balance = 0;
-	const bool haveBalance = MapContractBalance(runtime, balance);
+	// His helicopter and the marks are the surface's.
 	if (!chosen.z)
 	{
+		std::int32_t balance = 0;
+		const bool haveBalance = MapContractBalance(runtime, balance);
 		RenderCoopClientHelicopter(hovered, MapFilters.on(FullEngineCoopClientMapFilter::Airspace), haveBalance ? &balance : nullptr);
 		RenderCoopClientMapMarks(marks);
 	}
@@ -7859,8 +7861,8 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 	if (!MapFilterEnabled(filter)) return;
 	const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting();
 	if (endedPlot) CancelMapPlot();
-	// Airspace off also ends Skyrider's plot (ToggleAirspaceMode).
-	if (filter == FullEngineCoopClientMapFilter::Airspace && !MapFilters.on(filter)) CancelCoopClientHelicopterPlot();
+	// Airspace off, by its own button or another one's, also ends Skyrider's plot (ToggleAirspaceMode).
+	if (!MapFilters.on(FullEngineCoopClientMapFilter::Airspace)) CancelCoopClientHelicopterPlot();
 	// Airspace on or off, Items and the three other maps on also put the landing zone back
 	// (ToggleAirspaceMode, TurnOnAirSpaceMode, TurnOnItemFilterMode, TurnOnWeatherFilterMode).
 	if (filter == FullEngineCoopClientMapFilter::Airspace || (MapFilters.on(filter) &&
@@ -8020,14 +8022,16 @@ void HandleMapClick(FullEngineCoopClientRuntime& runtime, const InputAtom& event
 	// A release over the map ends stock's map message and does nothing else
 	// (M1b), unless it puts the landing zone down.
 	if (overMap && EndMapNote() && !MapLanding.choosing()) return;
-	// The landing zone right under Skyrider: stock asks which of the two was meant.
+	// The landing zone right under Skyrider: stock asks which of the two was meant. Below the
+	// ground neither of them is there.
+	const bool airspace = MapFilters.on(FullEngineCoopClientMapFilter::Airspace) && !MapTeam.selectedSector().z;
 	if (overMap && event.usEvent != RIGHT_BUTTON_UP && !MapLanding.choosing() && !MapPlot.plotting() && MapPlotEnabled(runtime, *campaign) &&
-		MapFilters.on(FullEngineCoopClientMapFilter::Airspace) && FullEngineCoopClientMapLanding::movable(MapKnowledge, clicked) &&
+		airspace && FullEngineCoopClientMapLanding::movable(MapKnowledge, clicked) &&
 		AskCoopClientHelicopterOrLanding(clicked)) return;
 	// While Skyrider is plotted for, the map's clicks are his; with the airspace
 	// shown a click on his helicopter starts that.
 	if (overMap && !MapLanding.choosing() && MapPlotEnabled(runtime, *campaign) && ClickCoopClientHelicopter(clicked,
-		event.usEvent == RIGHT_BUTTON_UP, MapFilters.on(FullEngineCoopClientMapFilter::Airspace) && !MapPlot.plotting())) return;
+		event.usEvent == RIGHT_BUTTON_UP, airspace && !MapPlot.plotting())) return;
 	// Off the map a right click only ends the plot, and the note with it (M1b).
 	if (event.usEvent == RIGHT_BUTTON_UP && !overMap)
 	{
@@ -9387,6 +9391,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 			(void)StartCoopClientHelicopterPlot(MapTeam.actor(row));
 			if (MapFilterEnabled(FullEngineCoopClientMapFilter::Airspace) && !MapFilters.on(FullEngineCoopClientMapFilter::Airspace))
 				(void)MapFilters.press(FullEngineCoopClientMapFilter::Airspace);
+			SelectMapLevel(0);
 			return true;
 		}
 		// Stock says at this click why somebody cannot travel (CanEntireMovementGroupMercIsInMove).
@@ -9413,8 +9418,15 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		MapTeam.chooseAmong(at);
 		SelectMapTeamSquad(squads);
 		StrategicGroupId group{};
-		if (campaign == nullptr || !MapPlotEnabled(runtime, *campaign) || FullEngineCoopClientMapRoutesWaiting() ||
-			!MapTeamSquadOf(squads, MapTeam.actor(row), group) || !FullEngineCoopClientMayTravel(group, true) ||
+		if (campaign == nullptr || squads == nullptr || !MapPlotEnabled(runtime, *campaign) || FullEngineCoopClientMapRoutesWaiting())
+			return true;
+		// Somebody aboard the helicopter ends Skyrider's.
+		if (EndCoopClientHelicopterWay(MapTeam.actor(row)))
+		{
+			EndCoopClientMapWays(MapTeam.actor(row), group, *squads);
+			return true;
+		}
+		if (!MapTeamSquadOf(squads, MapTeam.actor(row), group) || !FullEngineCoopClientMayTravel(group, true) ||
 			!StartMapPlot(squads, {group}, true)) return true;
 		const auto click = MapPlot.rightClick(MapPlot.from());
 		if (click.hadRoute) EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2]);
@@ -9508,7 +9520,7 @@ bool MapUncovered() noexcept
 	bool pending = false;
 	return MapShown && !MapReinforcementShown && !MapCoordinationShown && !MapNoticeShown && !MapTimeLead.shown() &&
 		!MapTravelRefusal.shown() && !MapPausedShown && !MapSectorBox.valid() && !MapAssign.active() &&
-		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !CoopClientMapBoxShown() &&
+		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !CoopClientMapBoxShown() && !CoopClientVehicleBoxShown() &&
 		!CoopClientMapInventoryAsks() && !CoopClientAssignmentAsks() && CoopClientMapStart().box() == FullEngineCoopClientMapStart::Box::None &&
 		!FullEngineCoopClientMapRoutesBusy() && StandingCampaignBox(decision, pending) == CampaignBox::None &&
 		!(MapView.open() && TacticalBoxShown());
@@ -9586,7 +9598,7 @@ bool HandleMapTeamKey(const FullEngineCoopClientRuntime& runtime, const InputAto
 			break;
 		case Does::Squad:
 			if (MapTeamKnown && MapTeam.chooseSquad(MapTeamReplica, static_cast<std::int8_t>(key.which), &CoopClientMapMine,
-				MapPlot.plotting())) SelectMapTeamSquad(groups);
+				MapPlot.plotting() || CoopClientHelicopterPlotting())) SelectMapTeamSquad(groups);
 			break;
 		case Does::Up:
 			ShowMapLevel(MapTeam.selectedSector().z - 1);
@@ -9605,7 +9617,8 @@ bool HandleMapEscape(FullEngineCoopClientRuntime& runtime, const InputAtom& even
 	const CoopSession::CoopCampaignStatus* campaign) noexcept
 {
 	if (event.usEvent != KEY_DOWN || event.usParam != ESC || campaign == nullptr || !MapPanelShown || MapBattleShown ||
-		MapPlot.plotting() || CampaignHireInput.open() || RetirementConfirmation.pending() || !MapUncovered()) return false;
+		MapPlot.plotting() || CoopClientHelicopterPlotting() || CampaignHireInput.open() ||
+		RetirementConfirmation.pending() || !MapUncovered()) return false;
 	if (MapTeam.several()) MapTeam.chooseAlone();
 	else if (FullEngineCoopClientMessageClock() < MapEscapeRests) return true;
 	else if (MapView.open()) CloseMapView();
@@ -11852,7 +11865,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			if (HandleMapEscape(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			// Also where the map's panel is missing: nobody stays on the map over a sector.
 			if (overSector && event.usEvent == KEY_DOWN && event.usParam == ESC && !MapPlot.plotting() &&
-				!RetirementConfirmation.pending() && !MapTeam.several())
+				!CoopClientHelicopterPlotting() && !RetirementConfirmation.pending())
 			{
 				CloseMapView();
 				continue;

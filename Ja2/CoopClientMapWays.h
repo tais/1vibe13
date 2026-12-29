@@ -1,6 +1,8 @@
 #ifndef COOP_CLIENT_MAP_WAYS_H
 #define COOP_CLIENT_MAP_WAYS_H
 
+#include "FullEngineCoopClientMapPlot.h"
+
 #include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopRoutes.h>
 
@@ -14,13 +16,14 @@
 class CoopClientMapWays
 {
 public:
-	// The squads of these mercs that have a way, except the one whose order went out already.
+	// The squads and cars of these mercs that have a way, except the one whose order went out
+	// already. Skyrider has orders of his own.
 	void end(const CoopSession::CoopCampaignGroups& groups, const std::vector<TacticalEntityId>& mercs, StrategicGroupId gone)
 	{
 		for (const TacticalEntityId merc : mercs)
 		{
 			const CoopSession::CoopCampaignGroup* const squad = SquadOf(groups, merc);
-			if (squad && squad->destinationX && !(squad->id == gone) &&
+			if (squad && squad->destinationX && !(squad->id == gone) && FullEngineCoopClientMapPlot::Routable(groups, *squad) &&
 				std::find(squads_.begin(), squads_.end(), squad->id) == squads_.end()) squads_.push_back(squad->id);
 		}
 	}

@@ -503,6 +503,24 @@ bool StartCoopClientHelicopterPlot(TacticalEntityId merc) noexcept
 	}
 }
 
+bool EndCoopClientHelicopterWay(TacticalEntityId merc) noexcept
+{
+	try
+	{
+		const CoopHelicopter* const heli = Helicopter();
+		if (!heli || !CoopClientHelicopterCarries(merc)) return false;
+		if (heli->way.size() < 2) return true;
+		const auto started = Plot.start(heli, Aboard(*heli));
+		if (Plot.plotting()) Take(Plot.rightClick(*heli, Plot.way().front()));
+		else Take(started);
+		return true;
+	}
+	catch (...)
+	{
+		return true;
+	}
+}
+
 void RenderCoopClientHelicopter(MapSector mouse, bool airspace, const std::int32_t* balance) noexcept
 {
 	const CoopHelicopter* const heli = Helicopter();

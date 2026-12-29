@@ -11459,7 +11459,7 @@ require_ordered_fragments(coop_map_team_screen_source
   "Nobody plots a way, moves the landing zone or sees the sky while the map shows a level below the ground"
   "if (MapTeam.selectedSector().z && MapFilters.on(FullEngineCoopClientMapFilter::Airspace))"
   "if (!chosen.z)"
-  "RenderCoopClientHelicopter("
+  "RenderCoopClientHelicopter(hovered,"
   "RenderCoopClientMapMarks(marks);"
   "void ShowMapLevel(std::int32_t level) noexcept"
   "if (!MapShown || MapBattleShown) return;"

@@ -65,6 +65,9 @@ bool TakeCoopClientLandingWish() noexcept;
 // The destination column of somebody who sits in the helicopter.
 bool CoopClientHelicopterCarries(TacticalEntityId merc) noexcept;
 bool StartCoopClientHelicopterPlot(TacticalEntityId merc) noexcept;
+// The right button there (CancelPathsOfAllSelectedCharacters): his way ends, or he says why he
+// does not fly. False: this one does not sit in the helicopter.
+bool EndCoopClientHelicopterWay(TacticalEntityId merc) noexcept;
 // The sector the second click confirms.
 FullEngineCoopClientMapPlot::Sector CoopClientHelicopterEnd() noexcept;
 // Over the drawn map: his way, the sectors he talks about, and the box of figures.
