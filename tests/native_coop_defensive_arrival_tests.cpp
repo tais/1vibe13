@@ -208,6 +208,16 @@ int main(int argc, char** argv)
 		CHECK(state.size() == 1 && !state.failure() && state.front()->kind == DedicatedCoopArrivalKind::Battle && state.front()->x == 9 &&
 			state.front()->y == 1 && state.front()->group == GetJa2StrategicGroupId(army->ubGroupID) && !army->fBetweenSectors && !PauseStateLocked() &&
 			!gfPreBattleInterfaceActive && GetPendingNewScreen() == NO_PENDING_SCREEN, "the players are asked about it as about any army");
+		if (failures) return 1;
+		NativePreBattlePreparation report;
+		CHECK(PrepareDedicatedCoopArrivalBattle(state.front()->id, report) == Prepared::Prepared && report.encounterCode == ENEMY_INVASION_AIRDROP_CODE &&
+			report.involvedMercs == 2 && report.actions.enterSector && report.actions.autoResolve && report.actions.retreat,
+			"in the panel stock has for an attack from the air");
+		// Once they go on they are an army as any other.
+		CHECK(AddWaypointToPGroup(army, 10, 1), "the queen sends them on");
+		InitiateGroupMovementToNextSector(army);
+		CHECK(army->fBetweenSectors && army->ubNextX == 10 && NativeGroupAttackEncounterCode(*army) != ENEMY_INVASION_AIRDROP_CODE,
+			"and nobody says any more that they came through the air");
 		UnbindDedicatedCoopArrivalState(state);
 		RemovePGroup(army);
 		gpGroupList = nullptr; ResetJa2StrategicGroupDirectory(); queue.clear();

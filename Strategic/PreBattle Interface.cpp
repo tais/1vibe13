@@ -944,6 +944,8 @@ std::uint8_t NativeGroupAttackEncounterCode(const GROUP& attacker)
 		return NumStationaryEnemiesInSector(attacker.ubSectorX, attacker.ubSectorY) ? ENTERING_ENEMY_SECTOR_CODE :
 			NativeSquadMeetsTransport(attacker) ? TRANSPORT_INTERCEPT_CODE : ENEMY_ENCOUNTER_CODE;
 	if (attacker.usGroupTeam == ENEMY_TEAM && attacker.pEnemyGroup->ubIntention == TRANSPORT) return TRANSPORT_INTERCEPT_CODE;
+	// Out of the queen's helicopters, for which stock has a panel without a group.
+	if (attacker.usGroupTeam == ENEMY_TEAM && (attacker.uiFlags & GROUPFLAG_LANDED_FROM_AIR)) return ENEMY_INVASION_AIRDROP_CODE;
 	//SAM sites not in towns will also be considered to be important
 	if (GetTownIdForSector(attacker.ubSectorX, attacker.ubSectorY) ||
 		(SectorInfo[SECTOR(attacker.ubSectorX, attacker.ubSectorY)].uiFlags & SF_SAM_SITE)) return ENEMY_INVASION_CODE;

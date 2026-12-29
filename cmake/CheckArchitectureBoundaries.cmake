@@ -6197,7 +6197,7 @@ extract_brace_bounded_slice(coop_unconscious_source "std::uint8_t NativeGroupAtt
 require_ordered_fragments(coop_encounter_code_rule
   "Attacks on towns and SAM sites must stay invasions: an encounter gives the defenders an advantage in autoresolve"
   "if (attacker.usGroupTeam == OUR_TEAM)" "ENTERING_ENEMY_SECTOR_CODE" "NativeSquadMeetsTransport(attacker)"
-  "return TRANSPORT_INTERCEPT_CODE" "GetTownIdForSector(" "SF_SAM_SITE" "return ENEMY_INVASION_CODE" "return ENEMY_ENCOUNTER_CODE")
+  "return TRANSPORT_INTERCEPT_CODE" "GROUPFLAG_LANDED_FROM_AIR)) return ENEMY_INVASION_AIRDROP_CODE;" "GetTownIdForSector(" "SF_SAM_SITE" "return ENEMY_INVASION_CODE" "return ENEMY_ENCOUNTER_CODE")
 string(REGEX MATCHALL "SetEnemyEncounterCode\\( ENEMY_INVASION_CODE \\)" coop_encounter_code_copies "${coop_unconscious_source}")
 if(coop_encounter_code_copies)
   message(FATAL_ERROR "Stock's panel and the headless autoresolve must share NativeGroupAttackEncounterCode")
@@ -13379,7 +13379,9 @@ require_ordered_fragments(coop_refused_screen_leave_source
 file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" coop_landed_soldiers_source)
 require_ordered_fragments(coop_landed_soldiers_source
   "Soldiers who land from the air must arrive as an army on the co-op server, before stock's boxes and panel"
+  "pGroup->uiFlags &= ~GROUPFLAG_LANDED_FROM_AIR;"
   "static void LandedSoldiersArriveAsGroup( UINT8 ubSectorX, UINT8 ubSectorY )"
+  "pGroup->uiFlags |= GROUPFLAG_LANDED_FROM_AIR;"
   "void CheckCombatInSectorDueToUnusualEnemyArrival( UINT8 aTeam, INT16 sX, INT16 sY, INT8 sZ )"
   "if( aTeam == ENEMY_TEAM && !sZ && DedicatedCoopArrivalsKept() )"
   "LandedSoldiersArriveAsGroup( (UINT8)sX, (UINT8)sY );"

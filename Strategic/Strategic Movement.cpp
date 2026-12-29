@@ -2924,6 +2924,7 @@ void InitiateGroupMovementToNextSector( GROUP *pGroup )
 	UINT32 uiSleepMinutes = 0;
 
 	Assert( pGroup );
+	pGroup->uiFlags &= ~GROUPFLAG_LANDED_FROM_AIR;
 
 	wp = GetWaypointAtIndex( pGroup->pWaypoints, pGroup->ubNextWaypointID );
 
@@ -6443,6 +6444,7 @@ static void LandedSoldiersArriveAsGroup( UINT8 ubSectorX, UINT8 ubSectorY )
 	}
 	sector.ubNumElites -= pGroup->pEnemyGroup->ubNumElites;
 	pGroup->pEnemyGroup->ubIntention = PURSUIT; // the queen has another use for them if there is nobody left to fight
+	pGroup->uiFlags |= GROUPFLAG_LANDED_FROM_AIR; // stock's panel says how they came
 	pGroup->ubMoveType = ONE_WAY;
 	pGroup->ubNextX = ubSectorX;
 	pGroup->ubNextY = ubSectorY;
