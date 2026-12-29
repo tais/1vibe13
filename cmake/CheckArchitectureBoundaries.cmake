@@ -11240,6 +11240,14 @@ require_ordered_fragments(coop_atmosphere_client_code
   "!CoopClientOverheadMapOpen()"
   "RenderRainFor(weather, light, static_cast<UINT32>(now));"
   "ServiceRain(state, sector, now);")
+file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_rain_screen_source)
+strip_cxx_comments(coop_rain_screen_source coop_rain_screen_code)
+require_ordered_fragments(coop_rain_screen_code
+  "No rain may fall on one player's map, which stands before the loaded sector"
+  "bool FullEngineCoopClientBattleCovered() noexcept"
+  "return MapView.open() ||")
+unset(coop_rain_screen_source)
+unset(coop_rain_screen_code)
 file(READ "${SOURCE_ROOT}/Tactical/Rain.cpp" stock_rain_source)
 strip_cxx_comments(stock_rain_source stock_rain_code)
 require_ordered_fragments(stock_rain_code

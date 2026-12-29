@@ -613,6 +613,14 @@ int main(int argc, char** argv)
 		script << "function InternalStartQuest(q, x, y, history) SetQuest(q, 1) end\n";
 		CHECK(script.good(), "the quest script is written");
 	}
+	if (attacked)
+	{
+		// Creatures come without a group, and stock takes such a sector twice: when the battle is won, and when
+		// what is left of the enemy goes. The fixture's own script allows a second time only in A10.
+		std::ofstream script(root / "scripts" / "strategicmap.lua");
+		script << "function HandleSectorLiberation(x, y, z, firstTime) assert(x == 9 and y == 1 and z == 0) end\n";
+		CHECK(script.good(), "the script of a sector that is taken is written");
+	}
 	auto* files = new vfs_init::Profile();
 	files->m_name = L"native-coop-auto-resolve-files";
 	files->m_root = vfs::Path(root.generic_u8string()); files->m_writable = true;

@@ -10984,7 +10984,8 @@ bool FullEngineCoopClientBattleCovered() noexcept
 {
 	CoopSession::CoopConversation conversation;
 	const TacticalBox box = CurrentTacticalBox();
-	return (box != TacticalBox::None && !DrawsItself(box)) || CampaignBoxDrawn || OtherBoxOverBattle() ||
+	// One player's map stands before the whole sector: no rain falls on it.
+	return MapView.open() || (box != TacticalBox::None && !DrawsItself(box)) || CampaignBoxDrawn || OtherBoxOverBattle() ||
 		(GetFullEngineCoopClientRuntime().conversation(conversation) && conversation.conversation);
 }
 
