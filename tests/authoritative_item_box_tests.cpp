@@ -37,6 +37,9 @@
 #include <cstdlib>
 #include <iterator>
 
+extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gusNothingBreath[];
 int iWindowedMode = 1;
 BOOLEAN gfProgramIsRunning = TRUE;
 BOOLEAN gfDedicatedServer = FALSE;
@@ -571,6 +574,10 @@ int main()
 	gAnimSurfaceDatabase[0].uiNumFramesPerDir = 1;
 	gAnimSurfaceDatabase[0].bStructDataType = NO_STRUCT;
 	gAnimSurfaceDatabase[0].bProfile = -1;
+	// The merc stands the same with a gun and without one.
+	gubAnimSurfaceIndex[REGMALE][STANDING] = 0;
+	gubAnimSurfaceItemSubIndex[REGMALE][STANDING] = INVALID_ANIMATION;
+	gusNothingBreath[REGMALE] = 0;
 	MakeItems();
 
 	Attachments();
