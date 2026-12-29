@@ -9358,6 +9358,8 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	else if (mapShown) SetFontDestBuffer(FRAME_BUFFER, 0, 0, mapLeft - 2, columnBottom, FALSE);
 	StatusColumn Column(compact ? statusBox.x + 8 : 24, compact ? statusBox.y + 8 : 24,
 		compact ? statusBox.x + statusBox.width - 8 : mapShown ? mapLeft - 4 : SCREEN_WIDTH - 24, columnBottom);
+	// Between the map and the sectors stock's picture speaks for itself.
+	const bool quiet = !mapShown && CoopClientSceneQuiet();
 	SetFont(FONT12ARIAL);
 	SetFontForeground(FONT_MCOLOR_LTYELLOW);
 	if (RetirementConfirmation.pending())
@@ -9368,20 +9370,21 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		Column.print(58, L"This client state directory permanently left. A different client state directory may take the seat.");
 	else if (runtime.selfRetirementPending())
 		Column.print(58, L"Leaving the server at its next committed boundary...");
-	else if (phase == FullEngineCoopClientConnectionPhase::Reconnecting)
-	{
-		SetFontForeground(FONT_MCOLOR_LTRED);
-		Column.print(58, L"Connection unavailable. Reconnecting to the server automatically...");
-	}
 	else if (phase == FullEngineCoopClientConnectionPhase::Failed)
 	{
 		SetFontForeground(FONT_MCOLOR_LTRED);
 		Column.print(58, L"The server session failed. See the client log for details.");
 	}
+	else if (quiet) {}
+	else if (phase == FullEngineCoopClientConnectionPhase::Reconnecting)
+	{
+		SetFontForeground(FONT_MCOLOR_LTRED);
+		Column.print(58, L"Connection unavailable. Reconnecting to the server automatically...");
+	}
 	else if (phase == FullEngineCoopClientConnectionPhase::OpeningSession)
 		Column.print(58, L"Opening the server session...");
 	else if (phase == FullEngineCoopClientConnectionPhase::SynchronizingCampaign)
-		Column.print(58, L"Synchronizing the passive campaign checkpoint...");
+		Column.print(58, L"Waiting for the campaign from the server...");
 	else if (haveCampaign && campaign.arrival.decision)
 	{
 		// The short form shows the arrival itself; see below.
@@ -9391,6 +9394,7 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	{
 		if (!compact) Column.print(58, L"Strategic campaign: either player can order shared travel and arrival actions.");
 	}
+	if (quiet) Column.stop();
 	// A retained command result is historical feedback. It must never replace
 	// the current connection/recovery phase while presentation is unavailable.
 	if (HaveSendResult)
@@ -9398,8 +9402,6 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 		SetFontForeground(FONT_MCOLOR_LTRED);
 		Column.print(118, L"Last command: %ls", SendResultName(LastSendResult));
 	}
-	// On the way to a sector, or behind a box, stock's picture speaks for itself.
-	if (!mapShown && CoopClientSceneOnItsWay()) Column.stop();
 	if (haveCampaign)
 	{
 		const auto text = BuildFullEngineCoopClientCampaignStatusText(&campaign, localLeader);
@@ -10391,6 +10393,8 @@ void AdvanceScene(const FullEngineCoopClientRuntime& runtime) noexcept
 	using Phase = CoopSession::CoopCampaignPhase;
 	CoopClientSceneInput scene;
 	scene.campaign = sector || known;
+	const FullEngineCoopClientConnectionPhase phase = runtime.connectionPhase();
+	scene.returning = phase != FullEngineCoopClientConnectionPhase::Failed && phase != FullEngineCoopClientConnectionPhase::Retired;
 	scene.map = !sector && (CampaignHireInput.open() || MapExpected(runtime, known ? &campaign : nullptr));
 	scene.entering = sector || (known && (campaign.phase == Phase::Starting || campaign.phase == Phase::Tactical));
 	scene.laptop = !sector && CampaignHireInput.open();

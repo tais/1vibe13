@@ -177,6 +177,9 @@ private:
 inline constexpr std::uint64_t CoopClientZoomMilliseconds = 2000;
 // One fade, as Fade Screen.cpp's FADE_TOTAL_MS.
 inline constexpr std::uint64_t CoopClientFadeMilliseconds = 220;
+// So long the line may be away before the player reads about it: the server hangs up
+// whenever a sector is loaded or left, and is back in a moment.
+inline constexpr std::uint64_t CoopClientQuietMilliseconds = 5000;
 
 struct CoopClientZoomFrame
 {
@@ -235,6 +238,8 @@ struct CoopClientSceneNow
 	std::uint64_t nowMilliseconds = 0;
 	// There is a campaign and a connection to it.
 	bool campaign = false;
+	// Without one: the client is getting it back.
+	bool returning = false;
 	// The strategic map is to be seen now.
 	bool map = false;
 	// The server is in a sector, or on the way into one.
@@ -261,6 +266,14 @@ public:
 	{
 		return nowMilliseconds > started_ ? nowMilliseconds - started_ : 0;
 	}
+	// The connection is away for a moment, and what the player saw last stands.
+	bool away() const noexcept { return away_ != 0; }
+	// A picture between the map and the sectors is up, and speaks for itself. When the
+	// connection does not come back soon, the player must be told.
+	bool quiet(std::uint64_t nowMilliseconds) const noexcept
+	{
+		return onItsWay() && (!away() || nowMilliseconds < away_ + CoopClientQuietMilliseconds);
+	}
 
 	// Once a frame, before anything is drawn. `capture`: the picture on the screen must
 	// be kept now, it goes away.
@@ -268,6 +281,18 @@ public:
 	{
 		using Part = CoopClientScenePart;
 		capture = false;
+		if (now.campaign || !now.returning || (last_ == Picture::None && !onItsWay())) away_ = 0;
+		else if (!away_) away_ = now.nowMilliseconds ? now.nowMilliseconds : 1;
+		if (away())
+		{
+			if (last_ != Picture::None)
+			{
+				capture = part_ != Part::Held;
+				part_ = Part::Held;
+			}
+			else if (!running(now.nowMilliseconds)) part_ = Part::Loading;
+			return part_;
+		}
 		if (!now.campaign)
 		{
 			last_ = Picture::None;
@@ -306,6 +331,7 @@ public:
 private:
 	enum class Picture : std::uint8_t { None, Map, Sector };
 
+	bool onItsWay() const noexcept { return part_ != CoopClientScenePart::None && part_ != CoopClientScenePart::Title; }
 	bool running(std::uint64_t nowMilliseconds) const noexcept
 	{
 		return (part_ == CoopClientScenePart::Zoom && elapsed(nowMilliseconds) < CoopClientZoomMilliseconds) ||
@@ -314,7 +340,7 @@ private:
 
 	Picture last_ = Picture::None;
 	CoopClientScenePart part_ = CoopClientScenePart::Title;
-	std::uint64_t started_ = 0;
+	std::uint64_t started_ = 0, away_ = 0;
 };
 
 // ---- Buttons ------------------------------------------------------------------------

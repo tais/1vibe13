@@ -269,7 +269,8 @@ void ServiceMusic(AtmosphereState& state, bool sector, bool scene, std::uint64_t
 	const UINT8 mode = GetMusicMode();
 	const bool triumph = IsMusicPlaying() && (mode == MUSIC_TACTICAL_VICTORY || mode == MUSIC_TACTICAL_DEATH);
 	const CoopClientSong song = CoopClientSongFor(sector || state.screen.campaign, !sector && state.screen.laptop, page);
-	if (!scene && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
+	// While the connection is away the song goes on; the title's is for who has no campaign.
+	if (!scene && !state.scene.away() && state.song.choose(song, triumph)) SetMusicMode(MusicModeFor(song));
 	// Stock's counters stand still on a client, which has no clock of its own to run.
 	if (now >= state.musicAt + MusicStepMilliseconds)
 	{
@@ -577,6 +578,7 @@ void AdvanceCoopClientScene(const CoopClientSceneInput& input) noexcept
 	CoopClientSceneNow now;
 	now.nowMilliseconds = GetJA2MonotonicMilliseconds();
 	now.campaign = input.campaign;
+	now.returning = input.returning;
 	now.map = input.map;
 	now.entering = input.entering;
 	now.zoom = !gGameExternalOptions.fDisableStrategicTransition;
@@ -663,6 +665,8 @@ bool DrawCoopClientScene() noexcept
 			}
 			key.night = CoopClientNightTime(state.minuteOfDay);
 			if (key.valid()) DrawLoading(state, key);
+			// The connection is away, and with it the page that names the sector.
+			else if (state.saved == SavedPicture::Loading) RestoreFrame();
 			// The server says in a moment which sector it is, or it has none yet.
 			else if (elapsed > 2 * CoopClientZoomMilliseconds) DrawTitle(state);
 			break;
@@ -671,12 +675,7 @@ bool DrawCoopClientScene() noexcept
 	return true;
 }
 
-bool CoopClientSceneOnItsWay() noexcept
-{
-	const CoopClientScenePart part = State().scene.part();
-	return part == CoopClientScenePart::Held || part == CoopClientScenePart::Zoom ||
-		part == CoopClientScenePart::FadeOut || part == CoopClientScenePart::Loading;
-}
+bool CoopClientSceneQuiet() noexcept { return State().scene.quiet(GetJA2MonotonicMilliseconds()); }
 
 bool CoopClientSceneHoldsSectorLoad() noexcept
 {

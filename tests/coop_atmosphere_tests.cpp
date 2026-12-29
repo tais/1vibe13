@@ -376,6 +376,41 @@ void FromASectorOn()
 	CHECK(scene.advance(At(7200, false, false), capture) == Part::Loading, "the loading picture stands until another comes");
 }
 
+// The server hangs up at every way into a sector and out of it, and is back in a moment.
+void TheConnectionIsAwayForAMoment()
+{
+	using Part = CoopClientScenePart;
+	const auto away = [](std::uint64_t milliseconds) {
+		CoopClientSceneNow now;
+		now.nowMilliseconds = milliseconds;
+		now.returning = true;
+		return now;
+	};
+	CoopClientScene scene;
+	bool capture = true;
+	CHECK(scene.advance(away(100), capture) == Part::Title && !capture && !scene.away() && !scene.quiet(100),
+		"before the first campaign it is the title picture, with its words");
+	scene.sectorShown();
+	CHECK(scene.advance(away(1000), capture) == Part::Held && capture && scene.away() && scene.quiet(1000), "a sector that is left stands");
+	CHECK(scene.advance(away(1016), capture) == Part::Held && !capture && scene.quiet(1000 + CoopClientQuietMilliseconds - 1),
+		"without a word");
+	CHECK(!scene.quiet(1000 + CoopClientQuietMilliseconds), "until it takes too long");
+	CHECK(scene.advance(At(2000, true, false), capture) == Part::None && !capture && !scene.away() && !scene.quiet(2000),
+		"and the map follows it at once");
+	scene.mapShown();
+	CHECK(scene.advance(At(3000, false, true), capture) == Part::Zoom && capture, "the map zooms");
+	CHECK(scene.advance(away(3500), capture) == Part::Zoom && !capture && scene.quiet(3500) && scene.holdsLoading(3500, true),
+		"and goes on with it while the server loads the sector");
+	CHECK(scene.advance(away(3000 + CoopClientZoomMilliseconds), capture) == Part::Loading && !capture, "then the loading picture");
+	CHECK(scene.advance(At(5100, false, true), capture) == Part::Loading && !scene.away() && scene.quiet(90000), "which has no words however long");
+	scene.sectorShown();
+	(void)scene.advance(away(9000), capture);
+	CHECK(scene.advance(At(9100, false, true), capture) == Part::FadeOut && !capture, "the way from sector to sector fades the kept picture");
+	CoopClientSceneNow gone;
+	gone.nowMilliseconds = 9200;
+	CHECK(scene.advance(gone, capture) == Part::Title && !scene.away(), "who has left the server for good is back at the title");
+}
+
 void TheTurnBegins()
 {
 	CoopClientTurnSound turn;
@@ -435,6 +470,7 @@ int main()
 	TheZoom();
 	FromTheMapToASector();
 	FromASectorOn();
+	TheConnectionIsAwayForAMoment();
 	TheTurnBegins();
 	ButtonsAndAnswers();
 	std::printf("co-op atmosphere: %d failures\n", failures);
