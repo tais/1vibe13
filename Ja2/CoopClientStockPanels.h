@@ -85,6 +85,10 @@ bool CoopClientStockPanelsStay() noexcept;
 bool RenderCoopClientStockPanels() noexcept;
 void RenderCoopClientStockPanelTips() noexcept;
 void CloseCoopClientStockPanels() noexcept;
+// Closed, and nothing of the panels or the mercs' records is left in stock's data: stock's
+// laptop puts the campaign's own options, soldiers and packs there. The next Prepare takes
+// the server's pages in again and lays the panels out anew.
+void ReleaseCoopClientStockPanels() noexcept;
 void CoopClientStockPanelsDirty() noexcept;
 // The campaign's rules changed while no panel was up: the next one is laid out anew.
 void CoopClientStockPanelsLayOutAgain() noexcept;

@@ -59,6 +59,9 @@ private:
 // The one of this client, served once a frame by the panels' host.
 CoopClientMercRecords& GetCoopClientMercRecords();
 bool SynchronizeCoopClientMercRecords() noexcept;
+// Everything is released, and the same pages are news to the next Synchronize. For a screen
+// that fills stock's soldiers and its list of the packs' contents with things of its own.
+void ForgetCoopClientMercRecords() noexcept;
 const CoopSession::CoopMercSheet* CoopClientMercSheet(TacticalEntityId merc) noexcept;
 const CoopSession::CoopMercItems* CoopClientMercItems(TacticalEntityId merc) noexcept;
 

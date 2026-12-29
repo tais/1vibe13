@@ -14321,7 +14321,9 @@ else decides how something is drawn), a sheet for each merc of the team (`CoopMe
 with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc the sheet is the short one: what stock
 shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
 all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
-soldiers.
+soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
+campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens, and
+the next battle on the screen takes the same pages in again and lays the panels out anew.
 
 **The host.** `Ja2/CoopClientStockPanels.h` tells what a panel needs of its surroundings and in which order it is asked in a
 frame. `Tactical/PanelHost.h` is the gate in stock's callbacks: with a host bound a button says which one it was and does

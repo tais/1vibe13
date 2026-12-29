@@ -967,6 +967,14 @@ void CloseCoopClientStockPanels() noexcept
 	Panels().shown = false;
 }
 
+void ReleaseCoopClientStockPanels() noexcept
+{
+	CloseCoopClientStockPanels();
+	ForgetCoopClientMercRecords();
+	Panels().rules = 0;
+	Panels().laidOut = false;
+}
+
 void CoopClientStockPanelsDirty() noexcept { Panels().dirty = true; }
 void CoopClientStockPanelsLayOutAgain() noexcept { Panels().laidOut = false; }
 

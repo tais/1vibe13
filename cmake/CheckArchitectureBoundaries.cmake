@@ -8849,6 +8849,15 @@ foreach(coop_client_screen_file IN LISTS coop_client_screen_files)
     message(FATAL_ERROR "Only CoopClientStockScreens.cpp runs stock's screens on a co-op client, not ${coop_client_screen_file}")
   endif()
 endforeach()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientStockScreens.cpp" coop_client_screens_source)
+require_ordered_fragments(coop_client_screens_source
+  "What the map's people and the battle's panels keep in stock's data must go before the laptop's copy comes: that empties the list of the packs' contents"
+  "void Enter(StockScreens& screens)"
+  "CloseCoopClientMapPeople();"
+  "ReleaseCoopClientStockPanels();"
+  "(void)ReloadCoopClientMirror();"
+  "void Leave(StockScreens& screens)"
+  "ReleaseCoopClientMirror();")
 
 # S4a: stock's pre-battle panel on the client's map answers a prepared
 # battle. Go to Sector and Retreat are campaign actions and Autoresolve an
@@ -11431,11 +11440,6 @@ require_ordered_fragments(coop_map_team_screen_source
   "ShowMapPeople(campaign);"
   "void LeaveMapForTactical("
   "ShowMapPeople(nullptr);")
-require_ordered_fragments(coop_map_team_screen_source
-  "Stock's laptop puts the campaign's mercs into stock's places, so the map's people go before it runs"
-  "bool RunStockLaptop("
-  "CloseCoopClientMapPeople();"
-  "return RunCoopClientStockScreen();")
 require_ordered_fragments(coop_map_team_screen_source
   "Esc on the map must close what is open, then the selection of several, and only then leave for the sector"
   "bool HandleMapEscape("

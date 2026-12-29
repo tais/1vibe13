@@ -466,19 +466,31 @@ CoopClientMercRecords& GetCoopClientMercRecords()
 	return *records;
 }
 
+namespace
+{
+// The changes of the two chapters when they were taken in last.
+std::uint64_t SheetsTaken = 0, ItemsTaken = 0;
+}
+
 bool SynchronizeCoopClientMercRecords() noexcept
 {
 	try
 	{
-		static std::uint64_t sheets = 0, items = 0;
 		const std::uint64_t newSheets = CoopClientBookChanges(CoopBookChapter::MercSheets);
 		const std::uint64_t newItems = CoopClientBookChanges(CoopBookChapter::MercItems);
-		if (sheets == newSheets && items == newItems) return false;
-		sheets = newSheets;
-		items = newItems;
+		if (SheetsTaken == newSheets && ItemsTaken == newItems) return false;
+		SheetsTaken = newSheets;
+		ItemsTaken = newItems;
 		return GetCoopClientMercRecords().take(&CoopClientBookPage);
 	}
 	catch (...) { return false; }
+}
+
+void ForgetCoopClientMercRecords() noexcept
+{
+	SheetsTaken = ItemsTaken = 0;
+	try { GetCoopClientMercRecords().clear(); }
+	catch (...) {}
 }
 
 const CoopMercSheet* CoopClientMercSheet(TacticalEntityId merc) noexcept { return GetCoopClientMercRecords().sheet(merc); }

@@ -8315,8 +8315,6 @@ bool RunStockLaptop(const FullEngineCoopClientRuntime& runtime) noexcept
 		CloseCoopClientStockScreen();
 		return false;
 	}
-	// The map's people stand where the laptop puts its own, and nobody draws the map under it.
-	CloseCoopClientMapPeople();
 	MapCharacterPressed = CoopClientMapCharacterPart::None;
 	// The Esc that ends the laptop is not for the map behind it, which it would leave.
 	MapEscapeRests = FullEngineCoopClientMessageClock() + 1000;
