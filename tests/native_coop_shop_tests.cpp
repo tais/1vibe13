@@ -925,7 +925,13 @@ void AtRandom(Player& one, Player& two, TacticalActor& ivan, TacticalActor& fox,
 			CHECK(false, "stock's shop takes every order");
 			return;
 		}
-		CHECK(ivan.inventory().size() == NUM_INV_SLOTS && fox.inventory().size() == NUM_INV_SLOTS, "nobody gets pockets they do not have");
+		if (ivan.inventory().size() != NUM_INV_SLOTS || fox.inventory().size() != NUM_INV_SLOTS)
+		{
+			std::printf("step %d of seed %u, order %u\n", step, seed, what);
+			TellTable();
+			CHECK(false, "nobody gets pockets they do not have");
+			return;
+		}
 		const Totals now = Count();
 		if (now == before) continue;
 		whole = false;
