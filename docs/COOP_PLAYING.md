@@ -196,6 +196,8 @@ options, or just close the game.
 - **The laptop is yours alone.** The other player goes on playing, time does not stop for it, and it closes by itself
   when something on the map needs you. It also opens from the map over a sector you have won, while the others go on
   there; only in a battle it stays closed, and hiring and buying wait for its end.
+- **Bobby Ray sells to both of you from one shelf.** Each has their own cart; the last item goes to who orders first. If
+  something is gone, your cart keeps the rest, and you press Accept once more. The parcel is for the whole team.
 - **Everybody hears everybody.** A click on the face or the text, Backspace or Esc ends a line for you alone; the
   other player hears it out. In a talk you started, it goes on for both of you. The Mute button on a merc's panel (beside
   Talk) keeps that merc quiet for both of you.
@@ -310,8 +312,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** only the surface, and no list of the items lying in a sector.
-- **Shops and laptop:** no trading. The laptop does not show the later sites (campaign history, W.H.O., private
-  military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
+- **Shops and laptop:** no trading with the dealers in Arulco. The laptop does not show the later sites (campaign
+  history, W.H.O., private military company, militia roster, intelligence, production, rebel command) nor the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

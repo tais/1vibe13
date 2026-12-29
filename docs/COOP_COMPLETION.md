@@ -14361,6 +14361,37 @@ site). `full_engine_coop_installed_laptop.py` opens every page, presses everythi
 server's after every press, and hires through stock's video call. Before that one player looks into the laptop over the
 sector that was just won, while the other player stays in it. It has not run on the installed game yet.
 
+**Bobby Ray.** Stock's shop, form, shipments page and post, with the stock and the open parcels of the server. No own chapter
+of the book: both lists of goods, the parcels and the money are in the records `Laptop` and `Shipments` anyway, which the
+server reads again right after every order, and every second or two besides.
+- *The shelf stays open.* The records used to wait while a player looked at a shelf. They come in now, and the page counts the
+  same shelf again, with the same page and filter (`RecountBobbyRayShelf`); the shipments page keeps the parcel the player
+  picked (`RefreshBobbyRShipments`).
+- *The cart is the player's own,* and one order carries all of it. The server sells the whole cart at no more than the price
+  of the form, or nothing. Of the last item the second player hears stock's "no more in stock"; the cart keeps what is left,
+  and the next press on Accept orders that. An answer "out of date" now comes with the records that made it so.
+  If the player left the form before the answer, only what was sold leaves the cart (`TakeSoldCartOut`); a form that is
+  still loading then counts as left, else it lost the stamp and offered the same goods once more. Goods put in while the
+  server packed the parcel stay in the cart when the stamp is clicked away. Whoever leaves the stamp by a key or another page
+  loses the ordered cart as well: it stayed, in single player too, and could be ordered and paid again.
+- *How long a cart may be* is a setting of each computer (`BOBBY_RAY_MAX_PURCHASE_AMOUNT`). The server's counts, and it says
+  so in words when a client's is longer.
+- *The post carries 255 parcels.* One more stopped the server; the shop now says "not now" and takes no money. A new parcel
+  takes the first free number. Stock never gave the last one again, so parcel 256 could follow, and no game could be saved.
+- *A parcel nobody waits for.* The list has fifteen places abroad. A parcel to one of them stopped the campaign when it
+  arrived, in single player too; it stays there now, as in stock 1.13. The question before such an order is asked on a client
+  as well: a new game gives "abroad" to the enemy, which only the server knew.
+- *Pablo takes what is in the parcel.* While nobody was in Drassen, he put some other thing aside in its place.
+- After a restart of the server the mail about a parcel had no place in it.
+- The stamp of an accepted order and the open list of places stay when the page is drawn again, and the site's signs work
+  when the shop opens while a player stands before it.
+
+Tests: `native_coop_bobby_ray` (the last item for two players, one entry in the finances per order, refusals, an arrival with
+nobody there, theft, a lost plane, the enemy's airport, abroad, the pages, an answer after the form was left, the ways out
+of the stamp, an order beside a won sector). Not seen on the installed game yet:
+`full_engine_coop_installed_laptop.py --shop` opens the shop, sends a parcel, presses everything on all eight pages, and
+orders through the form with the mouse, to a place abroad.
+
 ## Leaving a sector as stock does, and the map as one player's view
 
 **The exit menu is stock's.** A click on an exit arrow or an exit tile asks the server (chapter `SectorExit` of the shared
