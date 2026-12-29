@@ -404,7 +404,7 @@ void Dress(TacticalActor& soldier, std::size_t merc, INT32 grid)
 	soldier.assignment().current() = merc == 3 ? SQUAD_2 : SQUAD_1;
 }
 
-TacticalWorldSnapshot Battle(INT32 grid, std::uint8_t team, std::int16_t firstLife = 80)
+TacticalWorldSnapshot Battle(INT32 grid, std::uint8_t team, std::int16_t firstLife = 80, bool fight = true)
 {
 	std::vector<TacticalActorSnapshot> actors;
 	for (std::size_t merc = 0; merc < Mercs; ++merc)
@@ -424,7 +424,7 @@ TacticalWorldSnapshot Battle(INT32 grid, std::uint8_t team, std::int16_t firstLi
 		actors.push_back(actor);
 	}
 	TacticalTurnSnapshot turn;
-	turn.turnBased = turn.inCombat = true;
+	turn.turnBased = turn.inCombat = fight;
 	turn.activeTeam = team;
 	turn.serial = 7;
 	TacticalWorldSnapshot snapshot;

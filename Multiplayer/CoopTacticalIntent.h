@@ -10,6 +10,7 @@
 #include <vector>
 
 #include <Engine/Adapters/JA2/HandItemQuestion.h>
+#include <Engine/Adapters/JA2/ItemBoxOrder.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Engine/Adapters/JA2/TacticalWorldItem.h>
 
@@ -58,7 +59,8 @@ enum class TacticalIntentKind : std::uint8_t
 	PickupPile = 34,
 	DetachItem = 35,
 	ReloadRobot = 36,
-	UseVehicle = 45
+	UseVehicle = 45,
+	ItemBox = 70
 };
 
 enum class TacticalIntentStance : std::uint8_t
@@ -313,6 +315,13 @@ struct ReloadRobotTacticalIntent
 	std::uint64_t expectedInventoryRevision = 0;
 };
 
+// A click in stock's item description box or on its key ring.
+struct ItemBoxTacticalIntent
+{
+	ItemBoxOrder order;
+	std::uint64_t expectedInventoryRevision = 0;
+};
+
 // What a merc does with a mine the team has found (stock's box of four
 // answers), or with a booby trap it has noticed on an item within reach (its
 // YES). Without an item, `grid` is the flagged tile, and the authority picks the
@@ -458,7 +467,8 @@ using TacticalIntentPayload = std::variant<
 	PickupPileTacticalIntent,
 	DetachItemTacticalIntent,
 	ReloadRobotTacticalIntent,
-	UseVehicleTacticalIntent>;
+	UseVehicleTacticalIntent,
+	ItemBoxTacticalIntent>;
 
 struct TacticalIntent
 {

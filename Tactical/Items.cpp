@@ -2831,24 +2831,25 @@ BOOLEAN EvaluateValidMerge( UINT16 usMerge, UINT16 usItem, UINT16 * pusResult, U
 	// "usItem" is the item being merged "onto" (e.g. kevlar vest)
 	INT32 iLoop = 0;
 
+	// The two merges just below name neither: stock then took whatever points the caller's
+	// uninitialized variable held.
+	*pusResult2 = NOTHING;
+	*pubAPCost = 0;
+
 	//CHRISL: Update this so we can also merge IC_MONEY like wallets and nuggets.
 	if (usMerge == usItem )
 	{
 		if ( (Item[usItem].usItemClass == IC_AMMO || Item[usItem].usItemClass == IC_MONEY) )
 		{
 			*pusResult = usItem;
-			*pusResult2 = NOTHING;
 			*pubType = COMBINE_POINTS;
-			*pubAPCost = 0;
 			return( TRUE );
 		}
 		// Flugente: guns can be merged to cannibalize them
 		else if ( (Item[usItem].usItemClass & (IC_GUN | IC_LAUNCHER) ) )
 		{
 			*pusResult = usItem;
-			*pusResult2 = NOTHING;
 			*pubType = CANNIBALIZE;
-			*pubAPCost = 0;
 			return(TRUE);
 		}
 	}
@@ -5915,13 +5916,13 @@ std::vector<UINT16> GetItemSlots(OBJECTTYPE* pObj, UINT8 subObject, BOOLEAN fAtt
 	return tempItemSlots;
 }
 
-void InitItemAttachments(OBJECTTYPE* pObj){
+void InitItemAttachments(OBJECTTYPE* pObj, UINT8 subObject){
 
 	if(UsingNewAttachmentSystem()==false)
 		return;
 
 	//pObj->usAttachmentSlotIndexVector = GetItemSlots(pObj);
-	(*pObj)[0]->attachments.resize((GetItemSlots(pObj).size()));
+	(*pObj)[subObject]->attachments.resize((GetItemSlots(pObj, subObject).size()));
 }
 /*
 //WarmSteel - Changed this function for NAS, because when the slots change many items will become invalid IN THAT SLOT, but not on the weapon.

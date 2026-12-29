@@ -1,6 +1,7 @@
 #include "CoopClientStockPanels.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientItemBox.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientOverheadMap.h"
 
@@ -355,6 +356,8 @@ void Bind(Host& host)
 void ShutPanel(Host& host)
 {
 	if (host.panel == Panel::None) return;
+	// It asks for the soldier and the panel it lies on.
+	CloseCoopClientItemBox();
 	host.panel = Panel::None;
 	host.merc = {};
 	SetAllAutoFacesInactive();
@@ -572,6 +575,7 @@ bool ShowPanel(Host& host, Panel panel, TacticalEntityId merc, bool layOut)
 	}
 	if (panel == Panel::Merc && host.merc != merc)
 	{
+		CloseCoopClientItemBox();
 		host.merc = merc;
 		SetCurrentTacticalPanelCurrentMerc(SoldierID{merc.slot});
 		host.dirty = true;
@@ -673,6 +677,29 @@ bool OutOfReach(const Host& host)
 	return tooDistant;
 }
 
+// Stock's mouse, for the panel and for what lies over it. A click there may open or close a
+// box, which waits until the mouse is through.
+void RunMouse(std::uint16_t event, std::int32_t x, std::int32_t y)
+{
+	{
+		const CoopClientItemBoxHands hands;
+		MouseSystemHook(event, static_cast<UINT16>(x), static_cast<UINT16>(y), _LeftButtonDown, _RightButtonDown);
+	}
+	SettleCoopClientItemBox();
+	if (CoopClientItemBoxChanged()) Panels().dirty = true;
+}
+
+// The box knows only what comes out of a pocket of the merc it lies over.
+CoopClientItemBoxHeld HeldBy(const Host& host) noexcept
+{
+	CoopClientItemBoxHeld held;
+	if (host.heldSlot >= NoItemBoxSlot || host.holder != host.merc) return held;
+	held.slot = static_cast<std::uint8_t>(host.heldSlot);
+	held.object = host.heldObject;
+	held.count = host.heldCount;
+	return held;
+}
+
 bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 {
 	const bool rules = TakeRules(host);
@@ -762,6 +789,8 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	ShowGoesOn(host.picture.goesOn, picture.goesOn, view.goesOnWord);
 	if (records || picture != host.picture) host.dirty = true;
 	host.picture = std::move(picture);
+	FollowCoopClientItemBox(merc ? view.merc : TacticalEntityId{}, HeldBy(host));
+	if (CoopClientItemBoxChanged()) host.dirty = true;
 	ShowBar(host, turn, view);
 	MoveBar(host, view.progress);
 
@@ -769,7 +798,7 @@ bool Prepare(Host& host, const CoopClientStockPanelsView& view)
 	if (MouseWelcome(host))
 	{
 		const QuietCursors quiet;
-		MouseSystemHook(MOUSE_POS, gusMouseXPos, gusMouseYPos, _LeftButtonDown, _RightButtonDown);
+		RunMouse(MOUSE_POS, gusMouseXPos, gusMouseYPos);
 	}
 	return true;
 }
@@ -852,7 +881,10 @@ private:
 void DrawMercPanel(const Host& host, bool whole)
 {
 	const LiftedItem lifted(host, whole);
-	RenderSMPanel(&fInterfacePanelDirty);
+	{
+		const CoopClientItemBoxHands hands;
+		RenderSMPanel(&fInterfacePanelDirty);
+	}
 	if (host.covered)
 		for (const int button : {SM_DONE_BUTTON, OPTIONS_BUTTON, SM_MAP_SCREEN_BUTTON}) DisableButton(iSMPanelButtons[button]);
 	// The other two stock asks about each time itself.
@@ -970,6 +1002,7 @@ bool Draw(Host& host)
 			if (soldier->renderBindings().faceIndex() >= 0) HandlePanelFaceAnimations(soldier);
 	if (whole) MarkButtonsDirty();
 	RenderButtons();
+	DrawCoopClientItemBox(whole);
 	fInterfacePanelDirty = DIRTYLEVEL0;
 	DrawBar();
 	// The client draws the radar itself, from its bitmap, on every frame, or the squad list.
@@ -1030,6 +1063,8 @@ void CloseCoopClientStockPanels() noexcept
 
 void ReleaseCoopClientStockPanels() noexcept
 {
+	// On the map it stands without a panel, and its copies have packs of their own.
+	CloseCoopClientItemBox();
 	CloseCoopClientStockPanels();
 	ForgetCoopClientMercRecords();
 	Panels().rules = 0;
@@ -1048,12 +1083,12 @@ bool HandleCoopClientStockPanelsInput(const InputAtom& event, CoopClientPanelPre
 	try
 	{
 		const auto x = _EvMouseX(&event), y = _EvMouseY(&event);
-		const bool list = OverSquadList(host, x, y), over = list || OverButton(x, y);
+		const bool list = OverSquadList(host, x, y), over = list || OverButton(x, y) || CoopClientItemBoxTakes(x, y);
 		bool& down = left ? host.leftDown : host.rightDown;
 		host.presses.clear();
 		{
 			const QuietCursors quiet;
-			MouseSystemHook(event.usEvent, x, y, _LeftButtonDown, _RightButtonDown);
+			RunMouse(event.usEvent, x, y);
 		}
 		if (event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_DOWN)
 		{

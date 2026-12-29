@@ -272,7 +272,12 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Goggles for day or night, gas masks | Shift+N, Ctrl+Shift+N, Alt+Shift+N |
 | Gather and sort what lies in the sector, once it is won | Ctrl+V for the menu, or Shift+M, Ctrl+Shift+M, Shift+S, Shift+F, Shift+A |
 | Take up a bomb you put down | Pick it up like anything else; the game asks whether to disarm it |
-| Look into a stack, take an attachment off | Right-click it in the inventory, then click what you want to take |
+| Look at an item, or into a stack | Right-click it in the inventory; Ctrl+right-click opens the box of a stacked item. Right-click or Esc closes it |
+| Fit an attachment, or take one off | Take the attachment and click the item, then the place in its box; Ctrl+click fits it at once. With an empty cursor a click in the box takes it off, and a right-click shows it |
+| Change, arm or split an item | Click its picture in the box for the menu |
+| Take the rounds out of a gun | The button with the number in its box, or Shift+right-click on the gun |
+| Change what is in hand | Shift with O (scope), P (stock), L (light), Y (laser) or T (the item itself) |
+| Keys on the key ring | K, with the merc's panel open |
 | Pay money into the account | In the inventory, click the money, then the money button |
 | Take money out of the account | In the inventory, hold nothing and click the money button |
 | Split money | Right-click it in the inventory |

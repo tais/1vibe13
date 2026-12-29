@@ -1,6 +1,7 @@
 #include "CoopClientItemGestures.h"
 
 #include "CoopClientBook.h"
+#include "CoopClientItemBox.h"
 #include "CoopClientItemGesturePlan.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientStockBox.h"
@@ -258,7 +259,9 @@ CoopClientPocketClick ClickPocket(const CoopClientItemView& view, std::uint16_t 
 		click.heldSlot = static_cast<std::uint8_t>(view.heldSlot);
 		click.held = held->item;
 		click.ammunition = held->item < gMAXITEMS_READ && (Item[held->item].usItemClass & IC_AMMO) != 0;
-		click.fits = there && FullEngineCoopClientItemFitsOnto(held->item, there->item);
+		// No plates into a worn vest: that takes the vest's own box.
+		click.fits = there && FullEngineCoopClientItemFitsOnto(held->item, there->item) && slot < NoItemBoxSlot &&
+			CoopClientHeldItemMayLieIn(view.shown, static_cast<std::uint8_t>(slot));
 		click.merges = there && ValidMerge(held->item, there->item) != FALSE;
 	}
 	const PocketAct act = ChoosePocketAct(click);

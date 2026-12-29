@@ -35,8 +35,10 @@ struct InputAtom;
 // gTeamPanel, whose turn it is, the sector, the clock's text, and a running JA2 clock.
 // No callback of a panel changes anything: Tactical/PanelHost.h is asked first.
 //
-// For a slice that opens more of stock over the merc panel (the item box, the stack popup,
-// the key ring): it needs nothing from the server to draw. Give the callbacks of the box
+// Stock's item box, stack popup and key ring lie over the merc panel and have their own host
+// (CoopClientItemBox.h), which this one feeds and draws.
+//
+// For a slice that opens more of stock over the merc panel: it needs nothing from the server to draw. Give the callbacks of the box
 // the one line PanelHost.h describes, open it with stock's own function between Prepare and
 // Render, and call CoopClientStockPanelsDirty() when it opens and when it goes. The regions
 // and buttons of the box get their mouse from this host.
