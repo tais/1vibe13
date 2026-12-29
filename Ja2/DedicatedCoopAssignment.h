@@ -44,11 +44,10 @@ enum class DedicatedCoopAssignmentCode : std::uint8_t
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId merc, std::uint8_t kind,
 	std::uint8_t parameter, bool inSector = false) noexcept;
 
-// Squad changes co-op leaves out of stock's SquadMenuBtnCallback: a merc
+// A squad change co-op leaves out of stock's SquadMenuBtnCallback: a merc
 // leaving the helicopter over a hostile sector (stock starts everyone
-// aboard's battle) and a spy leaving cover (stock checks whether the spy now
-// meets the enemy). The server refuses them and the squad box shows them as
-// squads the merc can't join.
+// aboard's battle). The server refuses it and the squad box shows squads the
+// merc can't join.
 bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept;
 
 #endif

@@ -8619,8 +8619,8 @@ require_ordered_fragments(coop_map_team_screen_source
 require_ordered_fragments(coop_assignment_source
   "The server's squad orders (a squad, or any squad) must follow stock's SquadMenuBtnCallback and refuse what co-op leaves out"
   "bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept"
-  "return SPY_LOCATION(assignment) || (assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&"
-  "NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0);"
+  "return assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&"
+  "NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0;"
   "if (squad >= 0 && CanCharacterSquad(merc, squad) != CHARACTER_CAN_JOIN_SQUAD) return Code::Refused;"
   "if (DedicatedCoopSquadChangeDeferred(*merc)) return Code::Refused;"
   "merc->assignment().previous() = before;"
@@ -8628,7 +8628,8 @@ require_ordered_fragments(coop_assignment_source
   ": AddCharacterToSquad(merc, squad) != FALSE && merc->assignment().current() == squad;"
   "SetSoldierExitVehicleInsertionData(merc, merc->deployment().vehicleId(), merc->deployment().groupId());"
   "merc->assignment().mergeTraversalAllowance() = 0;"
-  "merc->assignment().desiredSquad() = NO_ASSIGNMENT;")
+  "merc->assignment().desiredSquad() = NO_ASSIGNMENT;"
+  "if (SPY_LOCATION(before)) ArriveOutOfHiding(*merc);")
 
 # S2e, stock's militia box from the main box's Militia line: stock's militia
 # error report becomes MilitiaTrainingRefusal's reasons (its boxes stay, over
@@ -54419,7 +54420,7 @@ require_ordered_fragments(wall1_retreat "A group from nowhere moves in the inner
   "CalculateGroupRetreatSector( pGroup );" "RetreatGroupToPreviousSector( pGroup );" "return;" "//Calc time to get to next waypoint")
 file(READ "${SOURCE_ROOT}/CMakeLists.txt" wall1_root_build)
 require_ordered_fragments(wall1_root_build "The wall 1 native cases must stay registered"
-  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector)"
+  "foreach(assignment_case IN ITEMS patient with-squad dead landed unconscious captive spy vehicle closed escort escorted robot in-sector hiding)"
   "native_coop_on_assignment_battle_tests --\${assignment_case}")
 file(READ "${SOURCE_ROOT}/tests/CMakeLists.txt" wall1_probe_build)
 require_ordered_fragments(wall1_probe_build "The wall 1 installed probe's helper tests must stay registered"
