@@ -123,5 +123,11 @@ bool TakeCoopClientMapGroupAnswer(const CoopBookAnswer& given)
 		answer.kind = CoopAssignWorkOrder;
 		return TakeCoopClientAssignmentAnswer(answer);
 	}
+	// What the loaded sector does not allow the server says in words.
+	if (answer.outcome != CoopBookOutcome::Applied && !answer.text.empty())
+	{
+		TellCoopClientMapBox(answer.text.c_str());
+		return true;
+	}
 	return answer.outcome == CoopBookOutcome::Applied;
 }

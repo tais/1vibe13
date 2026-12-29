@@ -15213,6 +15213,14 @@ insurance, arrival and what the merc's owner may do), and takes them away again 
 stood in the text lines goes to the message list, once each (`CoopClientMapNotes.h`), or is said by stock's boxes. Only
 when the panel's pictures are missing do the text lines come back.
 
+**Over a loaded sector** (M) the panel, the selection of several, the levels and the other maps are the same. There the
+client's soldiers are the battle's, so the map's people get soldiers of their own, and stock's code finds those only while
+the map is drawn or reads its input (`CoopClientMapStage` in `Ja2/CoopClientMapPeople.h`). What the mercs carry and their
+faces exist once and change over with them. The server sends the sheet of every merc of the team, wherever they are and
+whoever leads them, also while a sector is loaded, and the pages of the panel, the levels and the other maps too. An order
+for several mercs goes by the same rules there as one for a merc alone (`AssignDedicatedCoopMapMerc`): in a fight, or when
+the clicked merc is the other player's, nobody does it and a box says why; of the others each who may does it.
+
 **Several mercs.** Ctrl and a click on a name adds somebody or takes them out, Shift and a click selects everybody up to that
 row, a right click with Shift everybody alike, and 1 to 0 the squads (Shift: 11 to 20). An assignment, sleep, a squad, a
 place in a vehicle or a contract then goes to the server as one order (`Multiplayer/CoopMapCharacter.h`, order
@@ -15229,13 +15237,13 @@ kept: going down with it on presses the button once more. Nobody plans a way bel
 **Weather, Intel and Disease.** The last three buttons under the map, and D, R and Q, show stock's other maps: the weather of
 every sector, what the open quests and bought news say of places (the marks, the words, and a line in the sector's box), and
 the sickness the team found. Stock's own code makes them on the server (`GetMapColourForWeather`, `GetMapColourForDisease`,
-`DetermineMapIntelData`), which sends them every five seconds while the map is open as page 2 of the chapter Country
-(`Multiplayer/CoopMapColours.h`). As in stock the Weather button is there only when the campaign has rain, snow or sandstorms,
+`DetermineMapIntelData`), which looks every five seconds, and over a loaded sector when the campaign's minute has changed, and
+sends them as page 2 of the chapter Country (`Multiplayer/CoopMapColours.h`). As in stock the Weather button is there only when the campaign has rain, snow or sandstorms,
 and Disease only with the strategic disease on; each says once what it shows. A page has room for about thirty
 sectors with long texts; what comes after them is left out.
 
 **Under the map** stand the name of the selected sector and its radar picture, once the team has been there. Income and
-expenses stay empty: the server does not send them.
+expenses are empty here; the part "leftovers" of the full-UI plan sends them.
 
 ### Every key and click of stock's map screen
 
@@ -15243,7 +15251,7 @@ expenses stay empty: the server does not send them.
 
 | Stock | In co-op |
 |---|---|
-| Esc: closes what is open, then the selection of several, then leaves for the sector | Yes. For one second after a box has closed, Esc leaves nothing |
+| Esc: closes what is open, then the selection of several, then leaves for the sector | Yes, over a loaded sector always to that one. For one second after a box has closed, Esc leaves nothing |
 | Pause; Space, + = and -, _ | Yes, for the player with the time controls. For the other one a box says who has them |
 | Left, Right, Page Up, Page Down; the wheel on the list and the panel | Yes: the merc before and after, the first and the last |
 | Up, Down, Home, End, Shift+Page Up, Shift+Page Down; the wheel, arrows and bar of the message list | Yes |
@@ -15251,7 +15259,7 @@ expenses stay empty: the server does not send them.
 | F1 to F6; the six buttons over the list | Yes, again for the other way round. Alt+F1 sorts by number |
 | 1 to 0, Shift+1 to 0 | Yes: the squads 1 to 20, one's own mercs of them |
 | Alt+A; C; a click on assignment, sleep, contract | Yes, for several mercs too. C is for the merc in the panel alone |
-| A, I, M, T, W, Z; the six filter buttons | Yes |
+| A, I, M, T, W, Z; the six filter buttons | Yes. Over a loaded sector M goes back to it, and the Mines button is for the mines |
 | V; O; H; Y | Yes: the campaign's settings, options, help, chat |
 | Ctrl+S, Ctrl+L, Alt+S, Alt+L; Alt+X | Yes. Loading asks everybody first |
 | E, R, A, Page Up, Page Down, Esc over the pre-battle panel | Yes |
@@ -15284,6 +15292,7 @@ expenses stay empty: the server does not send them.
 Tests: `coop_map_character` (the page, the order, the keys, the notes), `native_coop_map_character_orders` (the server's
 answer for each merc of a group), `native_coop_map_character_640`, `_1024` and `_1280` (stock draws twelve mercs, the client
 draws them from the server's pages, and no dot differs: healthy, wounded, asleep, on the road, on the way from the airport,
-dead, repairing, the robot, a car, a passenger, a trainee, a captive; then the three levels below the ground the same way),
+dead, repairing, the robot, a car, a passenger, a trainee, a captive; all once more over a loaded sector, whose own soldier
+keeps their place, life and gun; then the three levels below the ground the same way),
 `coop_client_map_knowledge` and `native_campaign_knowledge` (the pages of the levels and of the other maps), and `MapTeamSeveral`
 and `MapFilters` in `full_engine_coop_client_campaign_action_input`. Not seen on the installed game yet.

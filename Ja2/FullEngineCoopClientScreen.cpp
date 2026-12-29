@@ -4509,6 +4509,9 @@ bool OpenMapView() noexcept
 	ReturnToMapInput.reset();
 	HandOverInput.reset();
 	TacticalNotice = nullptr;
+	// Stock takes its team or merc panel down before another screen comes; the sector puts it
+	// up again. Its faces would go on blinking over the map.
+	CloseCoopClientStockPanels();
 	return true;
 }
 
@@ -6714,7 +6717,7 @@ void ShowMapPeople(const CoopSession::CoopCampaignStatus* campaign) noexcept
 	FollowCoopClientMapGroup(known ? &MapTeam : nullptr);
 	if (known)
 	{
-		MapPeopleChanged = ShowCoopClientMapPeople({&MapTeamReplica, &MapTeam, campaign->worldSeconds});
+		MapPeopleChanged = ShowCoopClientMapPeople({&MapTeamReplica, &MapTeam, campaign->worldSeconds, nullptr, MapView.open()});
 		return;
 	}
 	MapPeopleChanged = false;
@@ -9920,6 +9923,7 @@ struct FontDestinationRestore
 
 void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 {
+	const CoopClientMapStage stage;
 	CoopSession::CoopCampaignStatus campaign;
 	bool localLeader = false;
 	const bool haveCampaign = MapCampaignStatus(runtime, campaign, localLeader);
@@ -11490,6 +11494,8 @@ void HandleFullEngineCoopClientInput() noexcept
 		OpenMapStartLaptop(runtime);
 		RepeatRefusedHire(runtime);
 		ServeMapWish(runtime);
+		// Over a loaded sector stock's code finds the map's people from here on.
+		const CoopClientMapStage stage;
 		InputAtom event;
 		// Back in the sector, what is still in the queue is the tactical view's.
 		while (MapView.open() == overSector && DequeueEvent(&event))

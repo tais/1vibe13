@@ -10881,11 +10881,14 @@ require_ordered_fragments(coop_map_orders_source
   "The server must judge the map's orders by where the merc stands"
   "DedicatedCoopMapMerc DedicatedCoopMapMercNow("
   "if (!view.securedSector) return DedicatedCoopMapMerc::Fighting;"
+  "DedicatedCoopAssignmentCode AssignDedicatedCoopMapMerc("
+  "if (there && !MayAssignInDedicatedCoopSector(view, *merc, kind, refusal))"
+  "Code::OthersMerc"
+  "if (there && DedicatedCoopSectorExitBusy()) return Code::WorldLoaded;"
+  "ApplyDedicatedCoopAssignment(identity, kind, parameter, here);"
   "RunDedicatedCoopMapActionOverSector("
   "case CoopCampaignAction::SetAssignment:"
-  "if (there && !MayAssignInDedicatedCoopSector(view, *merc, request.destinationX, refusal))"
-  "DedicatedCoopAssignmentCode::OthersMerc"
-  "if (there && DedicatedCoopSectorExitBusy()) return assigned(DedicatedCoopAssignmentCode::WorldLoaded);"
+  "return assigned(AssignDedicatedCoopMapMerc(view, identity, request.destinationX, request.destinationY, refusal));"
   "const char* RunDedicatedCoopMapDeparture() noexcept"
   "if (DedicatedCoopArrivalDecisionPending()) return"
   "if (IsJa2TacticalWorldLoaded() && !DedicatedCoopSectorHeldWithout(Leaving(who))) return"
@@ -11324,13 +11327,21 @@ require_ordered_fragments(coop_map_group_server_source
   "CoopBookAnswer Extend(const CoopBookView& view, const CoopMapGroupOrder& order)"
   "if (!merc || view.ownedByOther(id) ||"
   "CoopBookAnswer RunDedicatedCoopMapGroup("
-  "if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);"
+  "AssignDedicatedCoopMapMerc(view, order.first, order.kind, order.parameter, refusal);"
   "if (!merc || view.ownedByOther(id)) { ++cannot; continue; }"
   "if (Follow(view, bytes, order, *merc)) ++done;")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapPeople.cpp" coop_map_people_source)
 strip_cxx_comments(coop_map_people_source coop_map_people_code)
 require_ordered_fragments(coop_map_people_code
-  "The map's people are copies in the bank they were put into; another bank takes them away first"
+  "The map's people are copies in the bank they were put into, or over a loaded sector in one of their own, which takes the places and what the mercs carry only for the map's frame"
+  "void Enter(People& people) noexcept"
+  "GetCoopClientMercRecords().undress();"
+  "BindJa2SoldierRepository(people.own->repository);"
+  "void Leave(People& people) noexcept"
+  "GetCoopClientMercRecords().undress();"
+  "BindJa2SoldierRepository(*people.sector);"
+  "GetCoopClientMercRecords().dress();"
   "CloseCoopClientMapCharacter();")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapCharacter.cpp" coop_map_character_source)
 strip_cxx_comments(coop_map_character_source coop_map_character_code)
@@ -11370,7 +11381,8 @@ require_ordered_fragments(coop_map_team_screen_source
   "bool HandleMapEscape("
   "RetirementConfirmation.pending() || !MapUncovered()) return false;"
   "if (MapTeam.several()) MapTeam.chooseAlone();"
-  "FullEngineCoopClientMessageClock() >= MapEscapeRests"
+  "if (FullEngineCoopClientMessageClock() < MapEscapeRests) return true;"
+  "else if (MapView.open()) CloseMapView();"
   "if (HandleMapEscape(runtime, event, haveCampaign ? &campaign : nullptr)) continue;")
 file(READ "${SOURCE_ROOT}/Strategic/mapscreen.cpp" coop_map_character_stock_source)
 require_ordered_fragments(coop_map_character_stock_source
@@ -11382,13 +11394,14 @@ require_ordered_fragments(coop_map_character_stock_source
 file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapColours.cpp" coop_map_colours_server_source)
 strip_cxx_comments(coop_map_colours_server_source coop_map_colours_server_code)
 require_ordered_fragments(coop_map_colours_server_code
-  "The server must take the three maps from stock, keep an unknown disease to itself, and run stock's script only over the map"
+  "The server must take the three maps from stock, keep an unknown disease to itself, and over a loaded sector run stock's script once a minute at most"
   "try { DetermineMapIntelData(0); }"
   "gfAllowRain || gGameExternalOptions.gfAllowSandStorms || gGameExternalOptions.gfAllowSnow;"
   "gGameExternalOptions.fDisease && gGameExternalOptions.fDiseaseStrategic;"
   "(info.usInfectionFlag & SECTORDISEASE_DIAGNOSED_PLAYER) || gubFact[FACT_DISEASE_WHODATA_ACCESS]"
-  "if (!view.strategic) return;"
-  "book.write(CoopBookChapter::Country, CoopMapColoursPage, page.bytes())")
+  "if (!view.map()) return;"
+  "if (view.strategic || last.empty() || world != view.worldGeneration || minute != GetWorldTotalMin())"
+  "book.write(CoopBookChapter::Country, CoopMapColoursPage, last)")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapColours.cpp" coop_map_colours_client_source)
 strip_cxx_comments(coop_map_colours_client_source coop_map_colours_client_code)
 foreach(coop_map_colours_forbidden IN ITEMS "guiSAVEBUFFER" "gMapIntelData" "DetermineMapIntelData" "SectorInfo["
