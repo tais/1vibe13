@@ -6707,7 +6707,8 @@ bool MapTeamSquadOf(const CoopSession::CoopCampaignGroups* groups, TacticalEntit
 	return false;
 }
 
-// The Tactical button's squad follows the list's selected merc.
+// The map's squad follows the list's selected merc; when it stands in the yellow sector the
+// Tactical button opens that sector for it.
 void SelectMapTeamSquad(const CoopSession::CoopCampaignGroups* groups) noexcept
 {
 	StrategicGroupId group{};
@@ -8117,8 +8118,17 @@ bool LoadedSectorSelected() noexcept
 	return !selected.x || MapView.here(selected.x, selected.y, selected.z);
 }
 
+// The order stock's Tactical button gives: into the map's yellow sector. Without anybody of
+// the team there the button is dead, as in stock.
+std::optional<CoopSession::CoopCampaignActionRequest> MapTacticalOrder(const CoopSession::CoopCampaignStatus& campaign,
+	const MapExitInputs& inputs, bool usable) noexcept
+{
+	return CampaignActionInput.tactical(&campaign, inputs.haveGroups ? &inputs.groups : nullptr,
+		MapTeamKnown ? &MapTeamReplica : nullptr, MapTeam.selectedSector(), usable, inputs.pending);
+}
+
 // Whether each exit button works now. Laptop opens stock's laptop and
-// Tactical has the server load the selected squad's sector, for any ready
+// Tactical has the server load the map's yellow sector, for any ready
 // player, as the server allows; Options opens stock's own screen
 // (CoopClientPages.h). Stock disables an exit the same way when it may not
 // leave the map (AllowedToExitFromMapscreenTo).
@@ -8135,8 +8145,7 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 	{
 		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Laptop)] = laptop && (!TextHiringPanel || !inputs.pending);
 		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = LoadedSectorSelected() ||
-			(!MapView.battle() && CampaignActionInput.tacticalAvailable(
-				&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable, inputs.pending));
+			(!MapView.battle() && MapTacticalOrder(campaign, inputs, inputs.usable));
 		enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Options)] = inputs.usable &&
 			CoopClientPageAllowed(CoopClientPage::Options);
 		return enabled;
@@ -8145,8 +8154,8 @@ std::array<bool, FullEngineCoopClientMapExitCount> MapExitsEnabled(const FullEng
 		? CampaignHireInput.laptopAvailable(&campaign, inputs.haveEconomy ? &inputs.economy : nullptr,
 			inputs.haveQuotes ? &inputs.quotes : nullptr, inputs.usable, inputs.pending)
 		: laptop;
-	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] = CampaignActionInput.tacticalAvailable(
-		&campaign, inputs.haveGroups ? &inputs.groups : nullptr, inputs.usable && !CampaignHireInput.open(), inputs.pending);
+	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)] =
+		MapTacticalOrder(campaign, inputs, inputs.usable && !CampaignHireInput.open()).has_value();
 	enabled[static_cast<std::size_t>(FullEngineCoopClientMapExit::Options)] = inputs.usable && !CampaignHireInput.open() &&
 		CoopClientPageAllowed(CoopClientPage::Options);
 	return enabled;
@@ -8209,9 +8218,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 			(void)OpenCoopClientPage(CoopClientPage::Options, false);
 			return;
 		}
-		const auto other = LoadedSectorSelected()
-			? std::nullopt : CampaignActionInput.tactical(&campaign, inputs.haveGroups ? &inputs.groups : nullptr,
-				inputs.usable, inputs.pending);
+		const auto other = LoadedSectorSelected() ? std::nullopt : MapTacticalOrder(campaign, inputs, inputs.usable);
 		if (other) AskToLeaveForMapOrder(*other);
 		else CloseMapView();
 		return;
@@ -8230,8 +8237,7 @@ void HandleMapExit(FullEngineCoopClientRuntime& runtime, FullEngineCoopClientMap
 		return;
 	}
 	if (exit != FullEngineCoopClientMapPanelHit::Tactical) return;
-	const auto request = CampaignActionInput.tactical(&campaign, inputs.haveGroups ? &inputs.groups : nullptr,
-		inputs.usable && !CampaignHireInput.open(), inputs.pending);
+	const auto request = MapTacticalOrder(campaign, inputs, inputs.usable && !CampaignHireInput.open());
 	if (!request) return;
 	CancelMapPlot();
 	LastSendResult = runtime.requestCampaignAction(*request);
@@ -9789,9 +9795,9 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 					Column.print(282, L"On the way to %lc%u, there on day %u at %02u:%02u. It can be sent on from there.",
 						static_cast<wint_t>(L'A' + group->nextY - 1), static_cast<unsigned>(group->nextX),
 						group->arrivalMinutes / 1440u, (group->arrivalMinutes / 60u) % 24u, group->arrivalMinutes % 60u);
-				else if (group->vehicle || group->z)
-					Column.print(282, group->vehicle ? L"This squad cannot be sent from the map right now."
-						: L"The Tactical button under the map enters this sector.");
+				else if (group->z) Column.print(282, L"The Tactical button under the map enters this sector.");
+				else if (group->vehicle && !FullEngineCoopClientMapPlot::Routable(groups, *group))
+					Column.print(282, L"This squad cannot be sent from the map right now.");
 				else Column.print(282, L"To travel, click the squad's sector twice, say who goes, then click the destination twice.");
 				// The leader hands the time controls on from stock's clock (S5d).
 				if (localLeader && campaign.timeLeaderReady && campaign.readyPeers >= 2 && !actionPending)

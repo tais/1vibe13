@@ -2,11 +2,37 @@
 #define JA2_FULL_ENGINE_COOP_CLIENT_CAMPAIGN_ACTION_INPUT_H
 
 #include "FullEngineCoopClientMapPlot.h"
+#include "FullEngineCoopClientMapTeam.h"
 
 #include <Multiplayer/CoopCampaignAction.h>
 #include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopCampaignStatus.h>
+#include <Multiplayer/CoopCampaignTeam.h>
 #include <optional>
+
+// Whether a group can open the sector it stands in, as stock's CanGoToTacticalInSector
+// counts the team: whoever is alive and really there will do, at work or in a car too. Not
+// a car nobody sits in, nor Skyrider's passengers, who are above the sector. `team` says who
+// is alive; without it everybody counts who is not known to be dead or away.
+inline bool FullEngineCoopClientGroupOpensSector(const CoopSession::CoopCampaignGroups& groups,
+	const CoopSession::CoopCampaignGroup& group, const CoopSession::CoopCampaignTeam* team) noexcept
+{
+	using Team = FullEngineCoopClientMapTeam;
+	constexpr std::uint8_t Air = 0x10;   // stock's transportation mask
+	if (group.betweenSectors || group.destinationX || (group.transportationMask & Air)) return false;
+	if (group.vehicle && !FullEngineCoopClientVehicleCrewed(groups, group)) return false;
+	for (std::size_t index = group.firstMember; index < std::size_t(group.firstMember) + group.memberCount &&
+		index < groups.memberCount && index < groups.members.size(); ++index)
+	{
+		const auto& member = groups.members[index];
+		if (group.vehicle && member.assignment != Team::Vehicle) continue;   // the car itself
+		if (member.assignment == Team::InTransit || member.assignment == Team::Dead || member.assignment == Team::Pow ||
+			member.assignment == Team::MiniEvent || member.assignment == Team::RebelCommand) continue;
+		const auto* const known = team && team->available ? CoopSession::FindCoopCampaignTeamMember(*team, member.actor) : nullptr;
+		if (!known || (known->life && !known->vehicleActor)) return true;
+	}
+	return false;
+}
 
 // The squad stock's map acts on, and stock's Tactical button under the map
 // (S3e). No key reaches this input any more: travel is ordered with the
@@ -36,27 +62,27 @@ public:
 		else if (!selectedGroup(*groups)) selected_ = firstSquad(*groups);
 	}
 
-	// Stock's Tactical button under the map (S3e), which replaced E and Enter:
-	// stock goes to tactical in the selected sector; here the server loads the
-	// selected squad's own sector (underground included), for peaceful play or,
-	// with enemies there, for the battle. Any ready player may; the server and
-	// the native rules decide.
-	bool tacticalAvailable(const CoopSession::CoopCampaignStatus* status,
-		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
+	// Stock's Tactical button under the map (S3e), which replaced E and Enter: as in stock
+	// it goes to the map's yellow sector (underground included), whoever is selected in the
+	// list, for peaceful play or, with enemies there, for the battle; without anybody of the
+	// team there it is dead. The order names the group the sector opens for: the list's when
+	// it stands there, else the first with somebody on duty, else the first there is. Any
+	// ready player may; the server and the native rules decide.
+	using Sector = FullEngineCoopClientMapTeam::Sector;
+	bool tacticalAvailable(const CoopSession::CoopCampaignStatus* status, const CoopSession::CoopCampaignGroups* groups,
+		const CoopSession::CoopCampaignTeam* team, Sector sector, bool enabled, bool pending) noexcept
 	{
-		synchronize(status, groups, enabled, pending);
-		if (!enabled_ || status->arrival.decision || !groupsRevision_) return false;
-		const auto* group = selectedGroup(*groups);
-		return group && !group->betweenSectors && !group->vehicle && !group->destinationX;
+		return entrance(status, groups, team, sector, enabled, pending) != nullptr;
 	}
 	std::optional<CoopSession::CoopCampaignActionRequest> tactical(const CoopSession::CoopCampaignStatus* status,
-		const CoopSession::CoopCampaignGroups* groups, bool enabled, bool pending) noexcept
+		const CoopSession::CoopCampaignGroups* groups, const CoopSession::CoopCampaignTeam* team, Sector sector,
+		bool enabled, bool pending) noexcept
 	{
-		if (!tacticalAvailable(status, groups, enabled, pending)) return {};
-		const auto* group = selectedGroup(*groups);
+		const auto* const group = entrance(status, groups, team, sector, enabled, pending);
+		if (!group) return {};
 		CoopSession::CoopCampaignActionRequest request;
 		request.action = CoopSession::CoopCampaignAction::EnterSector;
-		request.group = selected_;
+		request.group = group->id;
 		request.destinationX = group->x;
 		request.destinationY = group->y;
 		return request;
@@ -77,12 +103,35 @@ public:
 		return nullptr;
 	}
 	StrategicGroupId selected() const noexcept { return selected_; }
-	// The team list's selection (S2a): the Tactical button's squad follows the
-	// merc chosen in the list (by a click or stock's Left and Right arrows).
-	// Assignments go through stock's assignment menu on the list (S2c-S2e).
+	// The team list's selection (S2a): the squad of the merc chosen in the list
+	// (by a click or stock's Left and Right arrows). Assignments go through
+	// stock's assignment menu on the list (S2c-S2e).
 	void select(StrategicGroupId group) noexcept { selected_ = group; }
 
 private:
+	const CoopSession::CoopCampaignGroup* entrance(const CoopSession::CoopCampaignStatus* status,
+		const CoopSession::CoopCampaignGroups* groups, const CoopSession::CoopCampaignTeam* team, Sector sector,
+		bool enabled, bool pending) noexcept
+	{
+		synchronize(status, groups, enabled, pending);
+		if (!enabled_ || status->arrival.decision || !groupsRevision_ || !sector.valid()) return nullptr;
+		if (team && team->sessionEpoch != session_) team = nullptr;
+		const CoopSession::CoopCampaignGroup* first = nullptr;
+		bool firstOnDuty = false;
+		for (std::size_t index = 0; index < groups->groupCount && index < groups->groups.size(); ++index)
+		{
+			const auto& group = groups->groups[index];
+			if (group.x != sector.x || group.y != sector.y || group.z != sector.z ||
+				!FullEngineCoopClientGroupOpensSector(*groups, group, team)) continue;
+			if (group.id == selected_) return &group;
+			const bool onDuty = group.vehicle || FullEngineCoopClientSquadOnDuty(*groups, group);
+			if (first && (firstOnDuty || !onDuty)) continue;
+			first = &group;
+			firstOnDuty = onDuty;
+		}
+		return first;
+	}
+
 	StrategicGroupId selected_{};
 	std::uint64_t session_ = 0, groupsRevision_ = 0;
 	bool enabled_ = false;

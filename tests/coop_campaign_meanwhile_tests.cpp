@@ -136,7 +136,8 @@ void Input()
 	CoopSession::CoopCampaignStatus led = s;
 	if (CoopSession::IsZero(led.timeLeader)) { led.timeLeader[0] = 9; led.leadershipRevision = 1; }
 	led.timeLeaderReady = false;
-	CHECK(CoopSession::ValidCoopCampaignStatus(led) && !campaignInput.tacticalAvailable(&s,&g,true,false) &&
+	CHECK(CoopSession::ValidCoopCampaignStatus(led) && 
+		!campaignInput.tacticalAvailable(&s,&g,nullptr,{g.groups[0].x,g.groups[0].y,g.groups[0].z},true,false) &&
 		!lead.clickControl(led,false,true) && !lead.clickClock(led,true,true),
 		"ordinary campaign input stays disabled behind the scene");
 }

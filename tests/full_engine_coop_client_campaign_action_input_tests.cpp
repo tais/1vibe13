@@ -891,27 +891,40 @@ void MapTimeLeadStale()
 }
 
 // Stock's Tactical button under the map (S3e) replaced E and Enter for
-// peaceful entry: one release loads the selected squad's own sector.
+// peaceful entry: one release loads the map's yellow sector.
+using MapSector = FullEngineCoopClientMapTeam::Sector;
 void TacticalButton()
 {
 	Fixture f;
-	const auto tactical = [&f] { return f.input.tactical(&f.status, &f.groups, f.enabled, f.pending); };
-	const auto available = [&f] { return f.input.tacticalAvailable(&f.status, &f.groups, f.enabled, f.pending); };
-	CHECK(available(), "Tactical works for the selected squad in its sector");
+	MapSector yellow{9, 1, 0};
+	const auto tactical = [&] { return f.input.tactical(&f.status, &f.groups, nullptr, yellow, f.enabled, f.pending); };
+	const auto available = [&] { return f.input.tacticalAvailable(&f.status, &f.groups, nullptr, yellow, f.enabled, f.pending); };
+	CHECK(available(), "Tactical works where a squad stands");
 	auto request = tactical();
 	CHECK(request && request->action == CoopCampaignAction::EnterSector && request->group == (StrategicGroupId{1, 10}) &&
 		request->destinationX == 9 && request->destinationY == 1 && !request->decision,
-		"Tactical sends the exact selected squad and its sector");
-	f.input.select({2, 20});
+		"Tactical sends the exact squad and its sector");
+	yellow = {4, 8, 0};
 	request = tactical();
 	CHECK(request && request->group == (StrategicGroupId{2, 20}) && request->destinationX == 4 && request->destinationY == 8,
-		"Tactical follows the list's selection");
-	f.input.reset(); f.groups.groups[0].z = 1;
+		"Tactical goes to the yellow sector, whoever is selected in the list");
+	f.input.select({1, 10});
+	request = tactical();
+	CHECK(request && request->group == (StrategicGroupId{2, 20}) && f.input.selected() == (StrategicGroupId{1, 10}),
+		"and leaves that selection alone");
+	yellow = {5, 5, 0};
+	CHECK(!available() && !tactical(), "where nobody of the team is the button is dead");
+	yellow = {};
+	CHECK(!available(), "nor does it work without a yellow sector");
+	yellow = {9, 1, 0}; f.input.reset(); f.groups.groups[0].z = 1;
+	CHECK(!available(), "the surface is not the level below it");
+	yellow.z = 1;
 	CHECK(tactical() && f.groups.groups[0].z == 1, "an underground squad may enter its level");
-	f.input.reset(); f.groups.groups[0].z = 0;
+	yellow.z = 0;
 	for (int change = 0; change < 6; ++change)
 	{
 		Fixture g;
+		// Nobody sits in the car, so nobody is there.
 		if (change == 0) g.groups.groups[0].vehicle = true;
 		// A valid moving squad names its next sector, and a destination both coordinates.
 		if (change == 1) { g.groups.groups[0].betweenSectors = true; g.groups.groups[0].nextX = 10; g.groups.groups[0].nextY = 1; }
@@ -920,17 +933,62 @@ void TacticalButton()
 		if (change == 3) g.battle();
 		if (change == 4) g.pending = true;
 		if (change == 5) g.enabled = false;
-		CHECK(!g.input.tacticalAvailable(&g.status, &g.groups, g.enabled, g.pending) &&
-			!g.input.tactical(&g.status, &g.groups, g.enabled, g.pending),
-			"Tactical is disabled for a vehicle, a moving squad, an arrival, a pending request or a retired player");
+		CHECK(!g.input.tacticalAvailable(&g.status, &g.groups, nullptr, yellow, g.enabled, g.pending) &&
+			!g.input.tactical(&g.status, &g.groups, nullptr, yellow, g.enabled, g.pending),
+			"Tactical is disabled for an empty car, a moving squad, an arrival, a pending request or a retired player");
 	}
 	Fixture none;
 	none.groups.available = false;
-	CHECK(!none.input.tacticalAvailable(&none.status, &none.groups, true, false), "Tactical needs the replicated groups");
-	CHECK(!none.input.tacticalAvailable(nullptr, nullptr, true, false), "Tactical needs the campaign status");
+	CHECK(!none.input.tacticalAvailable(&none.status, &none.groups, nullptr, yellow, true, false), "Tactical needs the replicated groups");
+	CHECK(!none.input.tacticalAvailable(nullptr, nullptr, nullptr, yellow, true, false), "Tactical needs the campaign status");
 	Fixture battle; battle.battle();
-	CHECK(!battle.input.tacticalAvailable(&battle.status, &battle.groups, true, false),
+	CHECK(!battle.input.tacticalAvailable(&battle.status, &battle.groups, nullptr, yellow, true, false),
 		"with a pending battle, Tactical stays disabled and the pre-battle panel answers the arrival");
+}
+
+// Who opens a sector: stock's CanGoToTacticalInSector counts whoever is alive there, in a car
+// or at work too. Two groups stand in one sector, a doctor's first.
+void TacticalButtonCounts()
+{
+	constexpr std::int8_t Doctor = 41, Rider = 43;
+	constexpr std::uint8_t Car = 0x02, Air = 0x10;
+	const MapSector yellow{9, 1, 0};
+	Fixture f;
+	f.groups.groups[1].x = 9; f.groups.groups[1].y = 1;
+	const auto entered = [&](const CoopCampaignTeam* team) {
+		const auto request = f.input.tactical(&f.status, &f.groups, team, yellow, true, false);
+		return request ? request->group : StrategicGroupId{};
+	};
+	const StrategicGroupId first{1, 10}, second{2, 20};
+	f.groups.members[0].assignment = Doctor;
+	f.input.select({9, 90});
+	CHECK(entered(nullptr) == second, "a squad on duty comes before one merc at work");
+	f.input.select(first);
+	CHECK(entered(nullptr) == first, "the list's merc comes before both");
+	f.input.select({9, 90}); f.groups.groupCount = f.groups.memberCount = 1;
+	CHECK(entered(nullptr) == first, "somebody at work opens their sector too");
+
+	// Everybody drove there: the car and who sits in it are one group.
+	f.groups.groups[0].memberCount = f.groups.memberCount = 2;
+	f.groups.groups[0].vehicle = true; f.groups.groups[0].transportationMask = Car;
+	f.groups.members[0].assignment = 0; f.groups.members[1].assignment = Rider;
+	CHECK(ValidCoopCampaignGroups(f.groups) && entered(nullptr) == first, "a squad in a car enters its sector");
+	f.groups.members[1].assignment = 0;
+	CHECK(!entered(nullptr).valid(), "an empty car does not");
+	f.groups.members[1].assignment = Rider; f.groups.groups[0].transportationMask = Air;
+	CHECK(!entered(nullptr).valid(), "nor does the helicopter");
+	f.groups.groups[0].transportationMask = Car;
+
+	static CoopCampaignTeam team; // off the stack
+	team = {};
+	team.sessionEpoch = 7; team.revision = 1; team.available = true; team.memberCount = 2;
+	team.members[0].actor = f.groups.members[0].actor; team.members[0].vehicleActor = true; team.members[0].life = 100;
+	team.members[1].actor = f.groups.members[1].actor; team.members[1].assignment = Rider; team.members[1].life = 9;
+	CHECK(entered(&team) == first, "alive is enough, awake or not");
+	team.members[1].life = 0;
+	CHECK(!entered(&team).valid(), "the dead open nothing");
+	team.sessionEpoch = 8;
+	CHECK(entered(&team) == first, "another session's team says nothing about it");
 }
 
 // An arrival is answered in stock's own boxes and panel (S4a-S4c), never by
@@ -2727,4 +2785,4 @@ void MapEta()
 		"the plot's end clears the box");
 }
 
-int main() { MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }
+int main() { TacticalButtonCounts(); MapTimeRefused(); MapTravelRefusal(); MapPlot(); MapEta(); MapFilters(); SquadBoxes(); MapMilitiaBoxes(); MapTime(); MapMessages(); MapTeam(); TextWrap(); BattleNoticeConfirmation(); ReturnToMapConfirmation(); ExitGridConfirmation(); MapEdgeConfirmation(); RetreatConfirmation(); AutoBandageConfirmation(); RefusedBeforeWon(); SectorOrderRefusals(); NoSquadWords(); SurrenderConfirmation(); NpcQuestionBox(); MapContract(); MapAssign(); MapAssignSquads(); MapAssignMilitia(); MapTimeLeadBoxes(); TacticalButton(); MapTimeLeadStale(); Arrival(); MapReinforcement(); MapCoordination(); MapNotice(); MapBattle(); AssignMenuBoxes(); return failures ? 1 : 0; }
