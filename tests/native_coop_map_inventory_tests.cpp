@@ -954,7 +954,7 @@ int main()
 		TestTrunk(*one, *two, fox, wolf, car);
 		TestGear(*one, *two, fox);
 		one->view.securedSector = 0;
-		CHECK(Move(*one, GetJa2TacticalEntityId(fox), CoopItemPlace::InSector(one->handle(FIRSTAIDKIT)), FIRSTAIDKIT,
+		CHECK(Move(*one, GetJa2TacticalEntityId(fox), CoopItemPlace::InSector(one->handle(COMBAT_KNIFE)), COMBAT_KNIFE,
 			CoopItemPlace::OnMerc(GetJa2TacticalEntityId(fox))).outcome == Outcome::NotNow, "nobody empties a sector that is not won");
 
 		TrashWorldItems();

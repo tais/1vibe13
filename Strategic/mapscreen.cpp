@@ -1585,6 +1585,10 @@ BOOLEAN InitializeInvPanelCoordsOld()
 		// For extern use
 		PLAYER_INFO_X = x;
 		PLAYER_INFO_Y = y;
+		UI_CHARINV_REGION_X = UI_CHARINV.Region.x;
+		UI_CHARINV_REGION_Y = UI_CHARINV.Region.y;
+		UI_CHARINV_REGION_W = UI_CHARINV.Region.width;
+		UI_CHARINV_REGION_H = UI_CHARINV.Region.height;
 
 		// item description region
 		MAP_ITEMDESC_START_X = x;

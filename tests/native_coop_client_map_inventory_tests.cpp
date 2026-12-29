@@ -476,7 +476,7 @@ void OneTrunk()
 	const bool open = State().merc;
 	gGameExternalOptions.fVehicleInventory = FALSE;
 	Selected = Car;
-	CHECK(Frame() && !State().merc && !Key(ENTER), "without the setting for it a car has none");
+	CHECK(Frame() && !State().merc && Key(ENTER) && !State().merc, "without the setting for it a car has none");
 	gGameExternalOptions.fVehicleInventory = TRUE;
 	CHECK(Frame() && (Wide || Key(ENTER)) && State().merc && !GunIn(Boot), "with it it opens as a merc's does");
 	Wear(Car, Boot, Thing(SW38));
