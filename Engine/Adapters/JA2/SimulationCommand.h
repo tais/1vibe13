@@ -1628,6 +1628,33 @@ constexpr bool IsStructurallyValidAuthoritativeTakeMoneyCommand(const Authoritat
 		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
 }
 
+// A co-op merc and a vehicle in the sector: walk there and get in, get out, or take
+// another seat, as stock's menu of seats and its panel do. Stock's own rules decide again
+// as it runs, and it takes stock's points.
+enum class AuthoritativeVehicleUse : std::uint8_t { Enter = 0, Leave = 1, Seat = 2 };
+struct AuthoritativeVehicleCommand
+{
+	TacticalEntityId soldier;
+	TacticalEntityId vehicle;
+	AuthoritativeVehicleUse use = AuthoritativeVehicleUse::Enter;
+	std::uint8_t seat = 0;
+	std::uint64_t expectedWorldGeneration = 0;
+	std::uint64_t expectedTurnSerial = 0;
+	SimulationCommandSource source = SimulationCommandSource::NetworkPeer;
+	TacticalCommandAuthorityPolicy authority = TacticalCommandAuthorityPolicy::DedicatedCoop;
+};
+static_assert(std::is_trivially_copyable<AuthoritativeVehicleCommand>::value,
+	"vehicle commands must remain pointer-free values");
+constexpr bool IsStructurallyValidAuthoritativeVehicleCommand(const AuthoritativeVehicleCommand& command) noexcept
+{
+	return command.soldier.valid() && command.vehicle.valid() && command.soldier != command.vehicle &&
+		command.use <= AuthoritativeVehicleUse::Seat &&
+		(command.use == AuthoritativeVehicleUse::Leave ? command.seat == 0 : command.seat < 10) &&
+		command.expectedWorldGeneration != 0 && command.expectedTurnSerial != 0 &&
+		(command.source == SimulationCommandSource::NetworkPeer || command.source == SimulationCommandSource::Replay) &&
+		command.authority == TacticalCommandAuthorityPolicy::DedicatedCoop;
+}
+
 inline constexpr std::uint32_t TacticalMaximumWorldItemSlot =
 	static_cast<std::uint32_t>(
 		std::numeric_limits<std::int32_t>::max());
@@ -2401,6 +2428,7 @@ using SimulationCommand = std::variant<
 	AuthoritativePickupPileCommand,
 	AuthoritativeDetachItemCommand,
 	AuthoritativeReloadRobotCommand,
+	AuthoritativeVehicleCommand,
 	AuthoritativeItemBoxCommand>;
 
 // EngineRuntime fixes this policy into its CommandStream type. Playback gets a
@@ -2624,6 +2652,10 @@ inline bool IsStructurallyValidSimulationCommand(
 		else if constexpr (std::is_same<Command, AuthoritativeTakeMoneyCommand>::value)
 		{
 			return IsStructurallyValidAuthoritativeTakeMoneyCommand(value);
+		}
+		else if constexpr (std::is_same<Command, AuthoritativeVehicleCommand>::value)
+		{
+			return IsStructurallyValidAuthoritativeVehicleCommand(value);
 		}
 		else if constexpr (std::is_same<Command, AuthoritativeTrapAnswerCommand>::value)
 		{

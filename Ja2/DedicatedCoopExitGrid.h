@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 
+struct GROUP;
+
 // A whole on-foot player group leaving a secured, loaded sector through a
 // native exit grid (stairs, trapdoor, tunnel): the stock exit-grid insertion and
 // strategic group relocation without the walk-off animation or exit dialog.
@@ -115,7 +117,8 @@ DedicatedCoopExitGridCode PlanDedicatedCoopScriptedTraversal(StrategicGroupId gr
 // edge of the loaded one: the same whole-group readiness, every member near
 // that edge (stock's SoldierOKForSectorExit for an all-squad move) and a native
 // crossing (GetSectorMvtTimeForGroup). Five minutes or less into a hostile-free
-// sector enters it at once; otherwise `edgeTravel` sends the squad on the map.
+// sector enters it at once; otherwise `edgeTravel` sends the squad on the map, as it
+// always does a vehicle, which leaves with everybody in it.
 DedicatedCoopExitGridCode PlanDedicatedCoopEdgeTraversal(StrategicGroupId group,
 	std::uint8_t x, std::uint8_t y, DedicatedCoopExitGridPlan& output) noexcept;
 
@@ -133,6 +136,9 @@ DedicatedCoopRetreatRemainder ObserveDedicatedCoopRetreatRemainder(const Dedicat
 // stays loaded: the caller ends the battle or unloads it for those who are
 // left. Returns Changed (no mutation) when the squad no longer matches.
 DedicatedCoopExitGridCode ApplyDedicatedCoopBattleRetreat(const DedicatedCoopExitGridPlan& plan) noexcept;
+// Stock takes the riders of a group that drives off out of the loaded sector
+// (RetreatGroupToPreviousSector); what they sit in goes with them. Nothing for one on foot.
+void TakeDedicatedCoopVehicleOffTheField(const GROUP& group);
 
 // Read-only, for the menu's OK: the merc, alone or with everybody of their squad who
 // can walk, over an edge or through the exit grid under their feet. Whoever lies

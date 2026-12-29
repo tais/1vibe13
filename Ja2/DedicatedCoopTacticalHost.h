@@ -48,6 +48,13 @@ struct DedicatedCoopTacticalActorState
 	bool interruptActionEligible = false;
 };
 
+// Who goes where a player clicks, and how (moverFor).
+struct DedicatedCoopMover
+{
+	TacticalEntityId body;
+	std::uint16_t movementMode = 0;
+};
+
 struct DedicatedCoopTacticalTurnState
 {
 	bool worldLoaded = false;
@@ -232,6 +239,18 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept = 0;
+	// Into, out of, or across a vehicle in the sector.
+	virtual bool prepareVehicle(
+		TacticalEntityId actor,
+		TacticalEntityId vehicle,
+		AuthoritativeVehicleUse use,
+		std::uint8_t seat,
+		AuthoritativeVehicleCommand& command) const noexcept = 0;
+	// Whose body goes where the player clicks: the merc's own, or the vehicle a driver
+	// sits in, in a mode it knows. None for a passenger.
+	virtual DedicatedCoopMover moverFor(
+		TacticalEntityId actor,
+		std::uint16_t movementMode) const noexcept = 0;
 	// An answer to a flagged mine (`grid`, no item) or to the booby trap on an item
 	// within reach; AuthoritativeTrapTouch reaches for one nobody has noticed.
 	virtual DedicatedCoopApproach prepareTrapAnswer(
@@ -488,6 +507,15 @@ public:
 		std::uint8_t sourceSlot,
 		std::uint32_t amount,
 		AuthoritativeTakeMoneyCommand& command) const noexcept override;
+	bool prepareVehicle(
+		TacticalEntityId actor,
+		TacticalEntityId vehicle,
+		AuthoritativeVehicleUse use,
+		std::uint8_t seat,
+		AuthoritativeVehicleCommand& command) const noexcept override;
+	DedicatedCoopMover moverFor(
+		TacticalEntityId actor,
+		std::uint16_t movementMode) const noexcept override;
 	DedicatedCoopApproach prepareTrapAnswer(
 		TacticalEntityId actor,
 		std::int32_t grid,
