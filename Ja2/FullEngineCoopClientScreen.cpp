@@ -5134,10 +5134,13 @@ bool HandleStockPanelClick(const FullEngineCoopClientPresentationView& presentat
 		return true;
 	}
 	if (part == CoopClientPanelPart::Face || part == CoopClientPanelPart::Enemies) return false;
-	// A rider's second hand is stock's way out of the vehicle (TMClickSecondHandInvCallback).
+	// A rider's second hand is stock's way out of the vehicle, and no hand to swap.
 	if (part == CoopClientPanelPart::SecondHand && CoopClientRideOf(merc) != CoopClientRide::OnFoot)
 	{
-		if (!right) (void)Submit(LeaveCoopClientVehicle(merc), view);
+		const auto* const last = view.assignedActors + view.assignedActorCount;
+		if (right) return true;
+		if (std::find(view.assignedActors, last, merc) == last) SayAnotherPlayersMerc(view, merc);
+		else (void)Submit(LeaveCoopClientVehicle(merc), view);
 		return true;
 	}
 	if (right)
@@ -5354,6 +5357,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		{
 			RetirementConfirmation.cancel();
 			if (seat) (void)Submit(seat, view);
+			if (release) (void)HandleCoopClientStockPanelsInput(event, press);
 			continue;
 		}
 		// The door menu and the held button's menu cover the panel's buttons, and stock
