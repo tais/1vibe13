@@ -31588,6 +31588,28 @@ int main( int argc, char** argv )
 			}
 			UnLockVideoSurface( guiRainRenderSurface );
 			CHECK( beside && onBox == 0 && besideBox > 0 && besideBox < flakes, "no flake falls on a box, and it goes on snowing beside it" );
+			// Stock's shop stands before the battle: its place is clear, and the flakes beside it hang still.
+			RenderRainFor( WEATHER_FORECAST_SNOW, 3, 1150 );
+			const auto fallen = [&]( size_t& onShop, size_t& besideShop ) {
+				onShop = besideShop = 0;
+				const size_t left = (size_t)( SCREEN_WIDTH - 536 ) / 2, top = (size_t)( SCREEN_HEIGHT - 140 - 340 ) / 2;
+				const PIXEL* const there = (const PIXEL*)LockVideoSurface( guiRainRenderSurface, &dropPitch );
+				for ( size_t place = 0; there && place < (size_t)SCREEN_WIDTH * SCREEN_HEIGHT; ++place )
+				{
+					if ( there[ place ] == through || there[ place ] == 0 ) continue;
+					const size_t column = place % SCREEN_WIDTH, row = place / SCREEN_WIDTH;
+					( column >= left && column < left + 536 && row >= top && row < top + 340 ? onShop : besideShop )++;
+				}
+				UnLockVideoSurface( guiRainRenderSurface );
+			};
+			size_t onShop = 0, besideShop = 0, onShopAfter = 0, besideShopAfter = 0;
+			fallen( onShop, besideShop );
+			{
+				const auto shop = OverrideCurrentScreen( SHOPKEEPER_SCREEN );
+				RenderRainFor( WEATHER_FORECAST_SNOW, 3, 1250 );
+			}
+			fallen( onShopAfter, besideShopAfter );
+			CHECK( onShop > 0 && onShopAfter == 0 && besideShop > 0 && besideShopAfter == besideShop, "no flake falls on the shop's screen" );
 			RenderRainFor( WEATHER_FORECAST_NORMAL, 3, 1200 );
 			RefreshScreen( NULL );
 			CHECK( drops && dropPitch == SCREEN_WIDTH * sizeof( PIXEL ) && flakes > 0 && onPanel == 0 &&

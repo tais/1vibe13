@@ -11324,6 +11324,9 @@ require_ordered_fragments(coop_atmosphere_client_code
   "FullEngineCoopClientDryBoxes(dry);"
   "RenderRainFor(weather, light, static_cast<UINT32>(now), dry, static_cast<UINT32>(boxes));"
   "ServiceRain(state, sector, now);")
+require_ordered_fragments(coop_atmosphere_client_code
+  "No drop may fall over the pictures of stock's shop, which Rain.cpp knows by its screen"
+  "void ServiceRain(" "if (CoopClientShopOpen())" "OverrideCurrentScreen(SHOPKEEPER_SCREEN);" "else fall();")
 file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientScreen.cpp" coop_rain_screen_source)
 strip_cxx_comments(coop_rain_screen_source coop_rain_screen_code)
 require_ordered_fragments(coop_rain_screen_code
@@ -11331,6 +11334,7 @@ require_ordered_fragments(coop_rain_screen_code
   "bool FullEngineCoopClientBattleCovered() noexcept"
   "return MapView.open() || CoopClientPageOpen() || CoopClientStockScreenOpen() ||"
   "CoopClientSkillQuestionUp() || CoopClientItemMenuUp() || CoopClientGamePaused()"
+  "CoopClientShopBoxUp();"
   "std::size_t FullEngineCoopClientDryBoxes("
   "if (TalkPanelDrawn && panel.shown) add(panel.panel, panel.width, panel.height);")
 unset(coop_rain_screen_source)

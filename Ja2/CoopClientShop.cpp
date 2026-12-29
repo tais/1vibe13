@@ -974,6 +974,7 @@ bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text), void (*l
 }
 
 bool CoopClientShopOpen() noexcept { return TheShop().drew; }
+bool CoopClientShopBoxUp() noexcept { return TheShop().shown && gfInMsgBox; }
 
 TacticalEntityId CoopClientShopCustomer() noexcept
 {
@@ -1074,7 +1075,7 @@ CoopClientShopView CaptureCoopClientShop() noexcept
 	CoopClientShopView view;
 	view.shop = shop.state.mine ? shop.state.shop : 0;
 	view.shown = shop.shown;
-	view.box = shop.shown && gfInMsgBox;
+	view.box = CoopClientShopBoxUp();
 	view.words = !shop.words.empty();
 	view.talks = shop.talks;
 	view.goods = shop.goods.size();

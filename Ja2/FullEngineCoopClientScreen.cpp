@@ -12031,10 +12031,11 @@ bool FullEngineCoopClientBattleCovered() noexcept
 	const TacticalBox box = CurrentTacticalBox();
 	// One player's map stands before the whole sector: no rain falls on it. Under stock's menus (skills, militia, seats)
 	// the battle is on the screen, and it rains on. The inventory menu (Ctrl+v) is one of stock's message boxes.
+	// The shop keeps the drops beside it, as in stock; a box over the shop has none.
 	return MapView.open() || CoopClientPageOpen() || CoopClientStockScreenOpen() ||
 		(box != TacticalBox::None && !DrawsItself(box)) || CoopClientItemBoxAsks() || CampaignBoxDrawn || CoopClientOverheadMapOpen() ||
 		CoopClientSkillQuestionUp() || CoopClientItemMenuUp() || CoopClientGamePaused() || CoopClientMapBoxShown() ||
-		CoopClientVehicleBoxShown();
+		CoopClientVehicleBoxShown() || CoopClientShopBoxUp();
 }
 
 std::size_t FullEngineCoopClientDryBoxes(SGPRect (&places)[FullEngineCoopClientDryPlaces]) noexcept

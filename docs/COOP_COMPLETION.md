@@ -15984,7 +15984,8 @@ stock, repair times, facts, records and quotes are stock's, and are saved with t
 **The client shows it.** `Ja2/CoopClientShop.cpp` hosts stock's screen (`Tactical/ShopKeeper Interface.cpp`) on a copy.
 Every click that would move something is an order; what comes back changes the picture. Nothing is priced, moved or paid on
 the client. A shared question, a Meanwhile scene, the map or a lost connection takes the screen down and not the shop: it
-comes back as long as the server keeps the shop open, with the same table and with a question that still stands.
+comes back as long as the server keeps the shop open, with the same table and with a question that still stands. In rain or
+snow no drop falls on the screen: those beside it hang still, and behind stock's boxes there are none, as in stock.
 
 **Chapter Shop (16) of the shared book** (`Multiplayer/CoopShop.h`). Page 0 says which shop is open and whose it is, for
 both players; page 1 who in the sector is a dealer and of what kind, for the talk panel; the pages after it are the
@@ -15998,7 +15999,8 @@ on playing: only the dealer stands still. A second player who wants to trade or 
 busy, and one shop is open at a time in a sector: whoever asks another dealer reads that they have to wait. Goods that
 arrive at midnight, a repair that is done or an item that left its pocket meanwhile change the table under the customer's
 eyes. A deal, and a yes to the money for it, count only for the table and the sum the player saw; else nothing is dealt, and
-the player reads that it changed.
+the player reads that it changed. The other player can sort the sector's items on the map meanwhile and hand things to the
+customer's merc: before every order the table looks into the pockets again.
 
 **Nothing gets lost.** The shop closes when the customer or their player is gone, when the customer walks away or is hurt
 badly, when a fight begins, when the dealer dies or turns against the players (the players read why), and before the sector

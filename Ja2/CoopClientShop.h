@@ -34,6 +34,8 @@ public:
 bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text), void (*leave)()) noexcept;
 // The shop drew the last frame: nothing else draws or picks a cursor.
 bool CoopClientShopOpen() noexcept;
+// One of stock's message boxes stands over it, which is a screen of its own there.
+bool CoopClientShopBoxUp() noexcept;
 // Whose panel stands under it; invalid while the shop is not on the screen.
 TacticalEntityId CoopClientShopCustomer() noexcept;
 bool RefreshCoopClientShopCursor() noexcept;
