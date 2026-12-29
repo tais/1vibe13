@@ -11571,7 +11571,7 @@ strip_cxx_comments(coop_mine_screen_source coop_mine_screen_code)
 require_ordered_fragments(coop_mine_screen_code
   "The client must ask stock's questions about a mine and a trapped item, and send only the answer"
   "if (MineAsked >= 0) return TacticalBox::Mine;"
-  "if (TrapAsked) return TacticalBox::Trap;"
+  "if (TrapAsked || HandItemOrder.question() == HandItemQuestion::DisarmTripwire) return TacticalBox::Trap;"
   "!Controller.flaggedMineInReach(view, MineAsked)))"
   "TrapAsked = shown && Controller.trapQuestion(view);"
   "DISARM_DIALOG_DISARM, DISARM_DIALOG_INSPECT,"
