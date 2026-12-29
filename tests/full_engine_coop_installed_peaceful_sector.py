@@ -1,8 +1,9 @@
 """Installed secured-sector hold and shared return through queued Screen input.
 
 After a native victory the server keeps the sector loaded for peaceful play
-instead of returning to the map immediately. Either player then arms (M) and
-separately confirms (Enter) the shared return. This proves queued Screen input
+instead of returning to the map immediately. M shows a player the map alone, the
+sector stays loaded; what only the map can do asks there for the shared return,
+and Enter confirms it. This proves queued Screen input
 and replicated state only; it does not prove physical OS input or painted text.
 """
 import time
@@ -13,24 +14,27 @@ SECURED_MARKER = "[dedicated] co-op sector secured; peaceful tactical play ("
 RETURNING_MARKER = "[dedicated] secured sector returning to the strategic map"
 UI_KEYS = {"request", "kind", "ready", "session", "control_revision", "groups_revision",
            "sector", "armed", "exit_armed", "exit_group", "edge_armed", "edge", "bandage_armed", "enabled", "pending",
-           "ui_message", "box", "money_box", "item_lists", "menu", "exit_tile", "exit_walking"}
+            "ui_message", "box", "money_box", "item_lists", "menu", "exit_tile", "exit_walking", "map_view", "map_panel"}
+# RETURN_MAP_INPUT's keys: m, Enter, Esc, and - (a time key).
+MAP_KEY, YES_KEY, NO_KEY, TIME_KEY = 1, 2, 3, 4
 # Stock's YES/NO box asks before the shared return (11.24).
 RETURN_TEXT = "Go back to the map? Every player leaves this sector."
-# Stock's "Exiting Sector" menu (11.26): its buttons, and its options as co-op
-# offers them (word, on, enabled): the squad leaves whole, and the check box
-# stands locked to where it goes (stock's "Go to Sector" for an exit grid or a
-# town crossing, "Go to Map" for any other crossing).
+# Stock's "Exiting Sector" menu (11.26): its buttons, and its options as stock opens
+# it for a squad that stands together with nobody else in the sector (word, on,
+# enabled): the squad leaves whole, and the check box stands locked to where it
+# goes (stock's "Go to Sector" for an exit grid or a town crossing, "Go to Map" for
+# any other crossing). The single merc can be chosen, unless the squad is that merc.
 EXIT_MENU_LABELS = ["OK", "Cancel"]
 GO_TO_SECTOR, GO_TO_MAP = "Go to Sector", "Go to Map"
 
 
-def exit_menu_options(load_word):
-    return [["Selected Merc", False, False], ["All Mercs in Squad", True, True], [load_word, True, False]]
+def exit_menu_options(load_word, single=True):
+    return [["Selected Merc", False, single], ["All Mercs in Squad", True, True], [load_word, True, False]]
 
 
 def wait_exit_menu(probe, guard, deadline, opened, load_word, taken_already):
     """Polls until stock's exit menu stands for the exit `opened(ui)` names,
-    with stock's words and co-op's states and nothing sent. Returns the ui."""
+    with stock's words and states and nobody gone. Returns the ui."""
     ui = {}
     until = min(deadline, time.monotonic() + 15)
     while time.monotonic() < until:
@@ -43,7 +47,8 @@ def wait_exit_menu(probe, guard, deadline, opened, load_word, taken_already):
     else:
         raise SmokeFailure(f"the click did not open stock's exit menu: {ui}")
     menu = ui["menu"]
-    if menu["labels"] != EXIT_MENU_LABELS or menu["options"] != exit_menu_options(load_word):
+    if menu["labels"] != EXIT_MENU_LABELS or menu["options"] not in (exit_menu_options(load_word),
+                                                                     exit_menu_options(load_word, single=False)):
         raise SmokeFailure(f"stock's exit menu showed {menu['labels']} {menu['options']}, "
                            f"not {EXIT_MENU_LABELS} {exit_menu_options(load_word)}")
     for name in ("rect", "ok", "cancel"):
@@ -153,20 +158,30 @@ def return_from_secured_sector(probes, guard, server, timeout_seconds, hold_seco
         samples += 1
         time.sleep(0.2)
     actor = probes[actor_index]
-    armed_from = _ui(actor, deadline, guard)
-    _input(actor, armed_from, 1, deadline, guard)
+    _input(actor, _ui(actor, deadline, guard), MAP_KEY, deadline, guard)
+    while time.monotonic() < deadline:
+        viewed = _ui(actor, deadline, guard)
+        if viewed["ready"] and viewed["map_view"]:
+            break
+        time.sleep(0.05)
+    else:
+        raise SmokeFailure("m did not show the map over the loaded sector")
+    if viewed["armed"] or viewed["box"]["shown"] or any(
+            _ui(probe, deadline, guard).get("map_view") for probe in probes if probe is not actor):
+        raise SmokeFailure(f"m is one player's look at the map and asks nothing: {viewed}")
+    _input(actor, viewed, TIME_KEY, deadline, guard)
     while time.monotonic() < deadline:
         armed = _ui(actor, deadline, guard)
         if armed["ready"] and armed["armed"] and armed["box"]["shown"]:
             break
         time.sleep(0.05)
     else:
-        raise SmokeFailure("m did not open stock's YES/NO box for the return to the map")
+        raise SmokeFailure("a time key did not open stock's YES/NO box for the return to the map")
     if armed["box"]["text"] != RETURN_TEXT or armed["box"]["button_count"] != 2:
         raise SmokeFailure(f"the return's box is not stock's YES/NO box asking {RETURN_TEXT!r}: {armed['box']}")
     if log_text(server).count(RETURNING_MARKER) != returns_before:
         raise SmokeFailure("arming alone must not return to the map")
-    _input(actor, armed, 2, deadline, guard)
+    _input(actor, armed, YES_KEY, deadline, guard)
     while time.monotonic() < deadline:
         guard()
         if log_text(server).count(RETURNING_MARKER) > returns_before:

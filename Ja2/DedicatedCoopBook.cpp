@@ -12,6 +12,7 @@
 #include <Multiplayer/CoopPlayers.h>
 #include <Multiplayer/CoopSaves.h>
 #include "DedicatedCoopBattleEvents.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopSquadOrders.h"
 #include "DedicatedCoopCampaignStart.h"
 #include <Multiplayer/CoopCampaignStart.h>
@@ -20,6 +21,8 @@
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
+#include "DedicatedCoopScenes.h"
+#include <Multiplayer/CoopScenes.h>
 #include "DedicatedCoopRoutes.h"
 #include "DedicatedCoopSpeech.h"
 #include "DedicatedCoopBattleMenus.h"
@@ -57,6 +60,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::TurnBar, 100, &WriteDedicatedCoopTurnBar},
 		{CoopBookChapter::AutoResolve, 0, WriteDedicatedCoopAutoResolve},
 		{CoopBookChapter::Placement, 0, WriteDedicatedCoopPlacement},
+		{CoopSession::CoopBookChapter::Scenes, 250, &WriteDedicatedCoopScenes},
 		{CoopSession::CoopBookChapter::CampaignStart, 0, WriteDedicatedCoopCampaignStart},
 		{CoopSession::CoopBookChapter::CampaignStart, 5000, WriteDedicatedCoopCampaignSettings},
 		{CoopSession::CoopBookChapter::SquadOrders, 0, &WriteDedicatedCoopSquadOrders},
@@ -104,6 +108,11 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopPlacementOrderKind(CoopPlacementOrder::Spread), OrderDedicatedCoopPlacement},
 		{CoopPlacementOrderKind(CoopPlacementOrder::Clear), OrderDedicatedCoopPlacement},
 		{CoopPlacementOrderKind(CoopPlacementOrder::Done), OrderDedicatedCoopPlacement},
+		{CoopSession::CoopSectorExitAskOrder, &AskDedicatedCoopSectorExit},
+		{CoopSession::CoopSectorExitLeaveOrder, &LeaveDedicatedCoopSector},
+		{CoopSession::CoopScenePlayOrder, &PlayDedicatedCoopScene},
+		{CoopSession::CoopSceneSeenOrder, &SeenDedicatedCoopScene},
+		{CoopSession::CoopSceneAnswerOrder, &AnswerDedicatedCoopScene},
 		{CoopSession::CoopCampaignLandingOrder, RunDedicatedCoopLandingZoneOrder},
 		{CoopSession::CoopSaveOrder, &RunDedicatedCoopSave},
 		{CoopSession::CoopLoadOrder, &RunDedicatedCoopLoad},

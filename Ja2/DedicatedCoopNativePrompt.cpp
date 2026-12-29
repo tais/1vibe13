@@ -12,6 +12,7 @@
 #include "message.h"
 #include "screenids.h"
 
+#include "DedicatedCoopScenes.h"
 #include "DedicatedServerOptions.h"
 
 #include <cstdio>
@@ -57,25 +58,27 @@ bool AskedNpcRequestor(UINT16 type) noexcept
 		case NPC_ACTION_MEDICAL_REQUESTOR:
 		case NPC_ACTION_MEDICAL_REQUESTOR_2:
 		case NPC_ACTION_KROTT_REQUESTOR:
+		// Darren's ring in San Mona: the match runs on the server like any other fight.
+		case NPC_ACTION_DARREN_REQUESTOR:
+		case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:
+		// Daryl asks the merc who talks to him; "yes" takes them off the team, which either
+		// player may do on the map as well.
+		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
 			return true;
 		default:
 			return false;
 	}
 }
 
-// What an NPC asks and co-op cannot do yet (boxing, vehicles, the helicopter's
-// repairs): the server gives the stock "No". Most ask again when somebody talks to
-// them once more; Daryl does not ask the same woman twice, but a "yes" would take
-// her away from her player. The queen's prisoner tells her "no" and does not lie.
+// What an NPC asks and co-op cannot do yet (vehicles, the helicopter's repairs): the
+// server gives the stock "No", and they ask again when somebody talks to them once
+// more. The queen's prisoner answers her in the scene (Ja2/DedicatedCoopScenes.h).
 bool DeclinedNpcRequestor(UINT16 type) noexcept
 {
 	switch (type)
 	{
-		case NPC_ACTION_DARREN_REQUESTOR:
-		case NPC_ACTION_FIGHT_AGAIN_REQUESTOR:
 		case NPC_ACTION_BUY_VEHICLE_REQUESTOR:
 		case NPC_ACTION_WALDO_REPAIR_REQUESTOR:
-		case NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT:
 		case NPC_ACTION_PROMPT_PLAYER_TO_LIE:
 			return true;
 		default:
@@ -314,7 +317,9 @@ bool RefuseDedicatedCoopScreen(UINT32 screen) noexcept
 			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"Trading is not possible in co-op yet.");
 			break;
 		case SEX_SCREEN:
-			// The scene itself is only a picture; its time passes as in stock.
+			// The scene itself is only a picture, which every player sees on their own
+			// screen; its time passes as in stock.
+			NoteDedicatedCoopSmile();
 			WarpGameTime((5 + Random(20)) * NUM_SEC_IN_MIN, WARPTIME_NO_PROCESSING_OF_EVENTS);
 			break;
 		case MINIGAME_SCREEN: // a script's picture or game

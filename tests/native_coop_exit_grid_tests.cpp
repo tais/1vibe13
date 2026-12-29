@@ -2,6 +2,7 @@
 // native exit-grid table, then worldless group relocation with the stock
 // exit-grid insertion values. No client command, walk-off animation or dialog.
 #include "DedicatedCoopExitGrid.h"
+#include "DedicatedCoopSectorExit.h"
 #include "DedicatedCoopExitGrids.h"
 #include "DedicatedCoopRevealedRooms.h"
 #include "DedicatedCoopLamps.h"
@@ -14,6 +15,7 @@
 #include "Strategic Movement.h"
 #include "Queen Command.h"
 #include "StrategicGroupHost.h"
+#include "StrategicSquadHost.h"
 #include "Exit Grids.h"
 #include "SoldierRepository.h"
 #include "TacticalActor.h"
@@ -295,7 +297,203 @@ void RetreatOutOfABattle(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
 }
 }
 
-int main()
+namespace
+{
+// Stock's exit menu on the server (DedicatedCoopSectorExit.h): what it offers at an edge
+// of a quiet sector, who goes with which OK, and that the sector stays for the others.
+void LeavingByTheMenu(INT32 atEdge, INT32 alsoAtEdge, INT32 inside)
+{
+	using Code = DedicatedCoopExitGridCode;
+	using CoopSession::CoopBookOutcome;
+	using CoopSession::CoopSectorExitMenu;
+	using Refusal = CoopSession::CoopSectorExitRefusal;
+	using Way = CoopSession::CoopSectorExitWay;
+	constexpr UINT32 Minute = 1900;
+	auto& repository = GetJa2SoldierRepository();
+	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();
+	CHECK(InitializeMemoryManager(), "native allocator starts");
+	RestoreJa2CampaignClock(Minute * 60, Minute * 60);
+	gGameOptions.fNewTraitSystem = FALSE; gGameOptions.ubSquadSize = 6; gGameOptions.ubDifficultyLevel = DIF_LEVEL_EASY;
+	gGameExternalOptions.fDynamicOpinions = FALSE; gGameExternalOptions.fDisease = FALSE;
+	gTacticalStatus.fDidGameJustStart = FALSE; gusSelectedSoldier = NOBODY;
+	gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{2};
+	gTacticalStatus.Team[MILITIA_TEAM].bFirstID = gTacticalStatus.Team[MILITIA_TEAM].bLastID = SoldierID{5};
+	InitSquads();
+	for (unsigned slot = 0; slot < 3; ++slot)
+	{
+		auto& merc = *repository.resolve(slot);
+		merc.identity().id() = SoldierID{static_cast<UINT16>(slot)}; merc.identity().incarnation() = 401 + slot;
+		merc.identity().profile() = static_cast<UINT8>(21 + slot); merc.identity().bodyType() = REGMALE;
+		merc.roster().active() = merc.roster().inSector() = TRUE; merc.roster().team() = OUR_TEAM; merc.roster().side() = gbPlayerNum;
+		merc.deployment().groupId() = 0; merc.deployment().setSector(10, 1, 0);
+		merc.assignment().current() = NO_ASSIGNMENT;
+		merc.vitals().health() = merc.vitals().maximumHealth() = 100;
+		merc.position().level() = 0;
+		merc.position().gridNo() = slot == 0 ? atEdge : slot == 1 ? alsoAtEdge : inside;
+		CHECK(AdoptJa2TacticalEntity(merc) && AddCharacterToSquad(&merc, slot < 2 ? FIRST_SQUAD : FIRST_SQUAD + 1), "merc joins a native squad");
+		gMercProfiles[21 + slot].records.usBattlesRetreated = 0;
+	}
+	auto& walker = *repository.resolve(0); auto& mate = *repository.resolve(1); auto& other = *repository.resolve(2);
+	SectorInfo[SECTOR(10, 1)].ubTraversability[EAST_STRATEGIC_MOVE] = TOWN;
+	SectorInfo[SECTOR(10, 1)].ubTraversability[WEST_STRATEGIC_MOVE] = GROUNDBARRIER;
+	SectorInfo[SECTOR(10, 1)].ubNumTroops = SectorInfo[SECTOR(11, 1)].ubNumTroops = 0;
+	NotifyJa2TacticalWorldLoaded(3); SetJa2TacticalWorldSector(10, 1, 0);
+	gTacticalStatus.fEnemyInSector = FALSE; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+
+	CoopSession::CoopBookView view;
+	view.tactical = true; view.securedSector = 4; view.worldGeneration = 77;
+	view.mercs = {GetJa2TacticalEntityId(walker), GetJa2TacticalEntityId(mate)};
+	CoopSession::CoopSectorExitOrder wish;
+	wish.world = 77; wish.merc = view.mercs[0]; wish.way = Way::East;
+	const auto order = [&](bool leave) {
+		CoopSession::CoopBookWriter bytes;
+		CoopSession::WriteCoopSectorExitOrder(wish, leave, bytes);
+		CoopSession::CoopBookOrder out;
+		out.kind = leave ? CoopSession::CoopSectorExitLeaveOrder : CoopSession::CoopSectorExitAskOrder;
+		out.bytes = bytes.bytes();
+		return out;
+	};
+	const auto refusal = [](const CoopSession::CoopBookAnswer& answer) {
+		Refusal why = Refusal::None;
+		bool female = false;
+		return CoopSession::UnpackCoopSectorExitRefusal(answer.detail, why, female) ? why : Refusal::None;
+	};
+	CoopSession::CoopSectorExitFacts facts, expected;
+	expected.squad = expected.instant = expected.others = expected.company = true;
+	auto answer = AskDedicatedCoopSectorExit(view, order(false));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && CoopSession::UnpackCoopSectorExitFacts(answer.detail, facts) && facts == expected,
+		"the squad stands at the edge of a town with another squad in the sector");
+	mate.position().gridNo() = inside;
+	answer = AskDedicatedCoopSectorExit(view, order(false));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && CoopSession::UnpackCoopSectorExitFacts(answer.detail, facts) && !facts.squad &&
+		CoopSectorExitMenu::offers(facts, false) && !CoopSectorExitMenu::offers(facts, true), "with one of them elsewhere only the merc may go");
+	wish.whole = true;
+	CHECK(LeaveDedicatedCoopSector(view, order(true)).outcome == CoopBookOutcome::Stale, "an OK the menu does not offer any more moves nobody");
+	wish.whole = false;
+	mate.position().gridNo() = alsoAtEdge; walker.position().gridNo() = inside;
+	CHECK(refusal(AskDedicatedCoopSectorExit(view, order(false))) == Refusal::TooFar, "the merc has to be there");
+	walker.position().gridNo() = atEdge;
+	wish.way = Way::West;
+	CHECK(refusal(AskDedicatedCoopSectorExit(view, order(false))) == Refusal::Impassable, "nobody walks across a barrier");
+	wish.way = Way::East;
+	SetDedicatedCoopSectorExitBusy(true);
+	answer = AskDedicatedCoopSectorExit(view, order(false));
+	CHECK(answer.outcome == CoopBookOutcome::NotNow && refusal(answer) == Refusal::Leaving, "one way out at a time");
+	SetDedicatedCoopSectorExitBusy(false);
+	auto broken = order(false); broken.bytes.pop_back();
+	CHECK(AskDedicatedCoopSectorExit(view, broken).outcome == CoopBookOutcome::Invalid, "a broken order is refused");
+	view.worldGeneration = 78;
+	CHECK(AskDedicatedCoopSectorExit(view, order(false)).outcome == CoopBookOutcome::Stale, "so is one from an earlier sector");
+	view.worldGeneration = 77; wish.merc = GetJa2TacticalEntityId(other);
+	CHECK(AskDedicatedCoopSectorExit(view, order(false)).outcome == CoopBookOutcome::Stale, "and one for somebody else's merc");
+	wish.merc = view.mercs[0];
+	view.securedSector = 0; RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, ENEMY_TEAM, 0);
+	CHECK(refusal(AskDedicatedCoopSectorExit(view, order(false))) == Refusal::NotNow, "nobody walks out in the enemies' turn");
+	view.securedSector = 4; RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+
+	CHECK(DedicatedCoopLoadedSectorHeldWithout(view.mercs.data(), 2), "the other squad would hold the sector");
+	other.assignment().current() = ASSIGNMENT_POW;
+	CHECK(!DedicatedCoopLoadedSectorHeldWithout(view.mercs.data(), 2) && DedicatedCoopLoadedSectorHeldWithout(view.mercs.data(), 1),
+		"a prisoner does not, a squad mate does");
+	other.assignment().current() = static_cast<INT8>(FIRST_SQUAD + 1);
+
+	DedicatedCoopSectorLeave leave;
+	leave.merc = view.mercs[0]; leave.way = EAST_STRATEGIC_MOVE; leave.whole = leave.load = false;
+	DedicatedCoopExitGridPlan plan;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.menu && plan.alone && plan.memberCount == 1 &&
+		plan.members[0] == view.mercs[0] && plan.keepWorld && plan.edgeTravel && !plan.retreat, "alone and without loading: a walk on the map");
+	leave.load = true;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.alone && !plan.keepWorld && !plan.edgeTravel,
+		"alone and on into the next sector: this one is put away");
+	leave.whole = true; leave.load = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && !plan.alone && plan.memberCount == 2 && plan.keepWorld && plan.edgeTravel,
+		"the squad goes and the other squad keeps the sector");
+	other.roster().inSector() = FALSE;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && !plan.keepWorld && !plan.edgeTravel, "nobody is left to keep it");
+	other.roster().inSector() = TRUE;
+	mate.position().gridNo() = inside;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NotAtEdge, "a squad goes together or not at all");
+	mate.vitals().health() = 8;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.memberCount == 1 && plan.downCount == 1 && !plan.alone,
+		"but the unconscious stay where they lie");
+	mate.vitals().health() = 100; mate.position().gridNo() = alsoAtEdge;
+	// Every other squad is taken: whoever goes alone, or stays unconscious, needs one.
+	for (INT8 squad = 0; squad < NUMBER_OF_SQUADS; ++squad)
+	{
+		if (!SquadIsEmpty(squad)) continue;
+		auto& filler = *repository.resolve(10u + squad);
+		filler.identity().id() = SoldierID{static_cast<UINT16>(10 + squad)}; filler.identity().incarnation() = 501 + squad;
+		filler.identity().profile() = NO_PROFILE; filler.identity().bodyType() = REGMALE;
+		filler.roster().active() = TRUE; filler.roster().team() = OUR_TEAM;
+		filler.vitals().health() = filler.vitals().maximumHealth() = 100;
+		CHECK(AdoptJa2TacticalEntity(filler) && AddJa2StrategicSquadActor(squad, GetJa2TacticalEntityId(filler)) >= 0, "a squad is taken");
+	}
+	leave.whole = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NoFreeSquad, "nobody goes alone without a squad to go in");
+	leave.whole = true;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned, "the squad needs no other one");
+	mate.vitals().health() = 8;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NoFreeSquad, "unless somebody of it stays behind");
+	mate.vitals().health() = 100;
+	for (INT8 squad = 0; squad < NUMBER_OF_SQUADS; ++squad)
+	{
+		auto& filler = *repository.resolve(10u + squad);
+		if (!filler.roster().active()) continue;
+		CHECK(RemoveJa2StrategicSquadActor(GetJa2TacticalEntityId(filler)) && ReleaseJa2TacticalEntity(filler), "and is free again");
+		filler.roster().active() = FALSE;
+	}
+	leave.battle = leave.load = true;
+	SectorInfo[SECTOR(10, 1)].ubNumTroops = 3; gTacticalStatus.fEnemyInSector = TRUE;
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.retreat && plan.keepWorld && plan.edgeTravel,
+		"out of a battle others fight on in nobody loads the next sector");
+	SectorInfo[SECTOR(10, 1)].ubNumTroops = 0; gTacticalStatus.fEnemyInSector = FALSE;
+	RestoreJa2TacticalTurnState(0, OUR_TEAM, 0);
+
+	const StrategicGroupId squad = GetJa2StrategicGroupId(walker.deployment().groupId());
+	CHECK(!TakeDedicatedCoopSectorLeave(plan), "nobody has answered the menu yet");
+	answer = LeaveDedicatedCoopSector(view, order(true));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && answer.detail == 1, "the merc may go alone, and the sector stays loaded");
+	CHECK(refusal(LeaveDedicatedCoopSector(view, order(true))) == Refusal::Leaving, "an accepted OK is done first");
+	CHECK(TakeDedicatedCoopSectorLeave(plan) && plan.alone && plan.keepWorld && !TakeDedicatedCoopSectorLeave(plan), "the frame loop takes it once");
+	CHECK(walker.roster().inSector() && walker.deployment().groupId() == mate.deployment().groupId(), "so far nobody has moved");
+	CHECK(ApplyDedicatedCoopSectorLeave(plan) == Code::Planned, "the merc goes");
+	const GROUP* const gone = GetGroup(walker.deployment().groupId());
+	CHECK(!walker.roster().inSector() && walker.deployment().isBetweenSectors() && gone && gone->fBetweenSectors && gone->ubNextX == 11 &&
+		gone->ubNextY == 1 && gone->ubGroupSize == 1 && !(gone->uiFlags & GROUPFLAG_JUST_RETREATED_FROM_BATTLE),
+		"on the road to the next sector, and not as somebody who fled");
+	CHECK(mate.roster().inSector() && other.roster().inSector() && GetJa2StrategicGroupId(mate.deployment().groupId()) == squad &&
+		mate.deployment().groupId() != walker.deployment().groupId() && IsJa2TacticalWorldLoaded(), "the others play on in the same sector");
+	CHECK(walker.assignment().desiredSquad() == FIRST_SQUAD && walker.assignment().mergeTraversalAllowance() == 2 &&
+		mate.assignment().current() == FIRST_SQUAD && gMercProfiles[21].records.usBattlesRetreated == 0, "whoever left remembers the squad");
+	CHECK(ApplyDedicatedCoopSectorLeave(plan) != Code::Planned, "nobody leaves twice");
+
+	// Down the stairs at once, while the one who is left plays on up here.
+	EXITGRID basement; basement.ubGotoSectorX = 10; basement.ubGotoSectorY = 1; basement.ubGotoSectorZ = 1; basement.usGridNo = 12722;
+	AddExitGridToWorld(inside, &basement);
+	other.position().gridNo() = alsoAtEdge; mate.position().gridNo() = atEdge;
+	leave.merc = view.mercs[1]; leave.way = -1; leave.whole = true; leave.battle = leave.load = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::NotOnExitGrid, "the merc has to stand on the stairs");
+	mate.position().gridNo() = inside;
+	leave.load = true;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && !plan.keepWorld && !plan.edgeTravel, "with the basement loaded everybody sees it");
+	leave.load = false;
+	CHECK(PlanDedicatedCoopSectorLeave(leave, plan) == Code::Planned && plan.keepWorld && !plan.edgeTravel && !plan.alone &&
+		plan.memberCount == 1 && plan.sourceGrid == inside && plan.destinationGrid == 12722 && plan.x == 10 && plan.y == 1 && plan.z == 1,
+		"the last of a squad leaves with all of it");
+	CHECK(ApplyDedicatedCoopSectorLeave(plan) == Code::Planned, "the merc goes down");
+	const GROUP* const down = GetGroup(mate.deployment().groupId());
+	CHECK(!mate.roster().inSector() && !mate.deployment().isBetweenSectors() && mate.deployment().sectorX() == 10 &&
+		mate.deployment().sectorY() == 1 && mate.deployment().sectorZ() == 1 && down && !down->fBetweenSectors && down->ubSectorZ == 1,
+		"and is there without any time passing");
+	CHECK(mate.deployment().strategicInsertionCode() == INSERTION_CODE_GRIDNO && mate.deployment().strategicInsertionData() == 12722 &&
+		mate.deployment().useExitGridForReentryDirection(), "at the foot of the stairs, for whoever loads the basement later");
+	CHECK(other.roster().inSector() && IsJa2TacticalWorldLoaded() && !gfTacticalTraversal, "the sector upstairs stays as it is");
+	NotifyJa2TacticalWorldUnloaded();
+}
+}
+
+int main(int argc, char**)
 {
 	using Code = DedicatedCoopExitGridCode;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -632,7 +830,9 @@ int main()
 		!shut.revision(CoopSession::CoopBookChapter::MineFlags, 0), "and no flags");
 	gusWorldRoomInfo = savedRooms;
 
-	RetreatOutOfABattle(east[0], east[1], stairs);
+	// Each needs the native squads of a fresh process.
+	if (argc > 1) LeavingByTheMenu(east[0], east[1], stairs);
+	else RetreatOutOfABattle(east[0], east[1], stairs);
 
 	TrashExitGridTable();
 	gpGroupList = nullptr; ResetJa2StrategicGroupDirectory();

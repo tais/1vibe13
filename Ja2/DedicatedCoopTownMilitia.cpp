@@ -2,6 +2,7 @@
 
 #include "Campaign Types.h"
 #include "GameSettings.h"
+#include "TacticalWorldAdapter.h"
 #include "Militia Control.h"
 #include "MilitiaIndividual.h"
 #include "Queen Command.h"
@@ -50,6 +51,12 @@ CoopTownMilitiaSector SectorNow(CoopRouteSector at)
 	return sector;
 }
 
+bool LoadedSector(CoopRouteSector at) noexcept
+{
+	return IsJa2TacticalWorldLoaded() && gbWorldSectorZ == 0 && at == CoopRouteSector{static_cast<std::uint8_t>(gWorldSectorX),
+		static_cast<std::uint8_t>(gWorldSectorY)};
+}
+
 // The sectors of a town in stock's own order (HandleEveningOutOfTroopsAmongstSectors).
 std::vector<CoopTownMilitiaSector> SectorsOf(UINT8 town)
 {
@@ -69,7 +76,7 @@ void WriteDedicatedCoopTownsMilitia(const CoopSession::CoopBookView& view, CoopS
 {
 	CoopSession::CoopTownsMilitia value;
 	CoopSession::CoopBookWriter page;
-	if (view.strategic)
+	if (view.map())
 	{
 		value.mostPerSector = static_cast<std::uint16_t>((std::min)(static_cast<UINT32>(gGameExternalOptions.iMaxMilitiaPerSector),
 			static_cast<UINT32>(UINT16_MAX)));
@@ -102,20 +109,24 @@ CoopBookAnswer RunDedicatedCoopTownMilitiaOrder(const CoopSession::CoopBookView&
 {
 	CoopSession::CoopTownMilitiaOrder spread;
 	if (!CoopSession::ReadCoopTownMilitiaOrder(order.bytes, spread)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+	if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 	if (spread.town < FIRST_TOWN || spread.town >= NUM_TOWNS || spread.town >= MAX_TOWNS || !gfHiddenTown[spread.town] ||
 		!MilitiaTrainingAllowedInTown(static_cast<INT8>(spread.town)))
 		return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 	if (!CanRedistributeMilitiaInSector(spread.rows.front().sector.x, spread.rows.front().sector.y, static_cast<INT8>(spread.town)))
 		return MakeCoopBookAnswer(CoopBookOutcome::Refused, pMilitiaString[2]);
 	std::array<UINT32, CoopTownMilitiaRanks> before{}, after{};
+	const BOOLEAN changedBefore = gfStrategicMilitiaChangesMade;
+	bool loaded = false;
 	for (const auto& row : spread.rows)
 	{
 		if (GetTownIdForSector(row.sector.x, row.sector.y) != spread.town) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
 		const CoopTownMilitiaSector now = SectorNow(row.sector);
 		if (now.count != row.before) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 		if (row.count == row.before) continue;
-		if (!now.peaceful) return MakeCoopBookAnswer(CoopBookOutcome::Refused, pMilitiaString[2]);
+		const bool here = LoadedSector(row.sector);
+		loaded = loaded || here;
+		if (!now.peaceful || (here && !view.securedSector)) return MakeCoopBookAnswer(CoopBookOutcome::Refused, pMilitiaString[2]);
 		UINT32 total = now.onTheMove, wanted = now.onTheMove;
 		for (std::size_t rank = 0; rank < CoopTownMilitiaRanks; ++rank)
 		{
@@ -160,6 +171,10 @@ CoopBookAnswer RunDedicatedCoopTownMilitiaOrder(const CoopSession::CoopBookView&
 			(std::max)(static_cast<UINT32>(1), static_cast<UINT32>(gGameExternalOptions.iTrainingSquadSize)));
 		DisbandIndividualMilitia(left, gone[GREEN_MILITIA], gone[REGULAR_MILITIA], gone[ELITE_MILITIA]);
 	}
+	// Stock's box puts them on the field of the loaded sector when it closes; any other
+	// sector gets them when it loads.
+	if (loaded) ResetMilitia();
+	else if (IsJa2TacticalWorldLoaded()) gfStrategicMilitiaChangesMade = changedBefore;
 	std::printf("[dedicated] militia of town %u spread: sectors=%zu; disbanded=%u,%u,%u\n", unsigned(spread.town), spread.rows.size(),
 		unsigned(gone[GREEN_MILITIA]), unsigned(gone[REGULAR_MILITIA]), unsigned(gone[ELITE_MILITIA]));
 	std::fflush(stdout);
