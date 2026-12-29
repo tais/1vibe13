@@ -4,14 +4,16 @@
 Two clients join the untouched starter battle and wait for the players' turn.
 On client A the camera is put on a seen enemy. With the mouse on its body the
 move cursor turns into the selected merc's gun cursor by itself and locks
-onto the enemy at the first aim level, as stock's does in turn-based combat;
-off the enemy the walk cursor comes back. The server answers a preview for
+onto the enemy at the highest aim the merc can pay, as stock's does in
+turn-based combat with its option "start at maximum aim" (a throwing knife
+starts unaimed); off the enemy the walk cursor comes back. The server answers a preview for
 exactly the locked shot and the target cursor carries stock's decoration
 (slice 8): the shot's cost centred on it and one chance bar for the
 server's chance, smoothed as stock's (it settles on the chance, or one
 below after a rise), with stock's geometry and fill on the 35 x 35 cursor.
-Off the enemy no bar shows. A right-click adds an aim level (stock) and the
-numbers follow. A left-click fires at that aim: the shot is applied and the
+Off the enemy no bar shows. At the highest aim one right-click shows stock's
+yellow ring and the next starts over without aim; from there a right-click adds
+an aim level and the numbers follow. A left-click fires at that aim: the shot is applied and the
 merc spends exactly the previewed points on both clients. A set mouse
 position, queued mouse input and what the client reports drawing on its
 cursor, not painted pixels.
@@ -46,10 +48,9 @@ from full_engine_coop_installed_process_smoke import (
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLIED, TERMINAL_REFUSALS = 3, (2, 4, 5)
-# Stock's target cursor in this install: 35 x 35, hotspot (17,17); its one
-# bar (DrawChanceToHitBars) runs from column 0 to 34 on row 0 with 33 pixels
-# inside.
-TARGET_BOX, BAR_LEFT, BAR_TOP, BAR_INTERIOR = [17, 17, 35, 35], 0, 0, 33
+# Stock's target cursor in this install: 35 x 35 with the hotspot in its middle, larger with more aim; its
+# one bar (DrawChanceToHitBars) begins 17 pixels up and left of the hotspot, with 33 pixels inside.
+SMALLEST_TARGET, BAR_BEFORE, BAR_INTERIOR = 35, 17, 33
 PLACED = re.compile(r"\[co-op entry test\] shot placed: actor=(\d+):(\d+); target=(\d+):(\d+); grid=(-?\d+); "
                     r"target-grid=(-?\d+); distance=(\d+); cost=(-?\d+); ap=(-?\d+)")
 GIVEN = re.compile(r"\[co-op entry test\] weapon given: actor=(\d+):(\d+); kind=(\w+); item=(\d+); count=(\d+); "
@@ -114,9 +115,12 @@ def check_target_decoration(cursor, preview):
         raise SmokeFailure(f"the target cursor's number is not the shot's cost {preview}, centred: {number}")
     if bar["chance"] != preview["chance"] or not bar["option"]:
         raise SmokeFailure(f"the bar does not show the server's chance {preview['chance']}: {bar}")
-    if (box != TARGET_BOX or (bar["left"], bar["top"], bar["interior"]) != (BAR_LEFT, BAR_TOP, BAR_INTERIOR) or
+    side = box[2] if box else 0
+    begins = side // 2 - BAR_BEFORE
+    if (side < SMALLEST_TARGET or box != [side // 2, side // 2, side, side] or
+            (bar["left"], bar["top"], bar["interior"]) != (begins, begins, BAR_INTERIOR) or
             bar["fill"] != bar_fill(bar["value"])):
-        raise SmokeFailure(f"the bar is not stock's on the box {TARGET_BOX}: box {box}, bar {bar}")
+        raise SmokeFailure(f"the bar is not stock's on this cursor: box {box}, bar {bar}")
     return number, bar
 
 
@@ -149,6 +153,22 @@ def wait_answered(probe, guard, deadline, aim=None, within=20, settle=1.0):
             raise SmokeFailure(f"the bar never settled on the chance {bar['chance']} within {settle} s: {bar}")
         time.sleep(0.05)
         cursor = cursor_reply(probe, guard, deadline)
+
+
+def start_over(probe, guard, deadline, point, thrown):
+    """The aim a new shot started with, and the same shot without aim: at the highest aim the merc can pay
+    (always, but for a thrown knife) one right-click shows the yellow ring and a second one starts over."""
+    started = wait_answered(probe, guard, deadline)
+    if thrown or not started["preview"]["max_aim"]:
+        if started["aim"]:
+            raise SmokeFailure(f"this shot has no aim to start with: {started}")
+        return started, started
+    if not started["aim"] or started["preview"]["ap"] > started["preview"]["available"]:
+        raise SmokeFailure(f"the shot does not start at the highest aim the merc can pay: {started}")
+    time.sleep(0.5)     # what one aim more would cost comes a moment after the price
+    click(probe, guard, deadline, *point, "RIGHT")
+    click(probe, guard, deadline, *point, "RIGHT")
+    return started, wait_answered(probe, guard, deadline, aim=0)
 
 
 def check_walk_off_target(probe, guard, deadline):
@@ -335,7 +355,7 @@ def main(argv=None):
         # Stock's mouse over a seen enemy: the gun's cursor, locked, no click.
         mouse_at(owner, guard, deadline, *point)
         wait_cursor(owner, guard, deadline, TARGET)
-        wait_answered(owner, guard, deadline, aim=0)
+        wait_answered(owner, guard, deadline)
         # Off the enemy the walk cursor comes back; back on it, it locks again.
         away = empty_point(owner, guard, deadline, point)
         evidence["away"] = list(away)
@@ -343,7 +363,7 @@ def main(argv=None):
         evidence["away_cursor"] = check_walk_off_target(owner, guard, deadline)
         mouse_at(owner, guard, deadline, *point)
         wait_cursor(owner, guard, deadline, TARGET)
-        first = wait_answered(owner, guard, deadline, aim=0)
+        evidence["started"], first = start_over(owner, guard, deadline, point, args.weapon == "knife")
         evidence["first"] = first
         if args.close_shot and (first["preview"]["chance"] <= 0 or shown_bar(first["cursor"])["fill"] <= 0):
             raise SmokeFailure(f"the close shot's chance or bar is empty: {first['preview']}, "
@@ -401,7 +421,7 @@ def main(argv=None):
         for client in clients:
             supervisor.stop(client, expected_exit=0, timeout_seconds=30)
         evidence["passed"] = True
-        aims = f"aim {first['aim']}: hit {first['preview']['chance']}%, {first['preview']['ap']} AP"
+        aims = f"it started at aim {evidence['started']['aim']}; aim {first['aim']}: hit {first['preview']['chance']}%, {first['preview']['ap']} AP"
         if "second" in evidence:
             aims += f"; aim {answered['aim']}: hit {chance}%, {cost} AP"
         bar = shown_bar(answered["cursor"])

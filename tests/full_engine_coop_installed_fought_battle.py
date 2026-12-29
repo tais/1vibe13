@@ -58,6 +58,8 @@ CELL = 12               # tiles; the search looks at the sector in squares of th
 SEEN_WITHIN = 12        # tiles; a square this close to a merc counts as looked at
 CLOSE = 2               # tiles; nearer than this, a merc without a shot stays put
 STANDOFF = 60           # player turns without a shot or a walk by anyone: the battle hangs
+LOOK_AROUND = 10        # such turns before a merc looks at the last place an enemy was from another side
+AROUND = 8              # tiles; how far from it (close to a house nobody sees who lies on its roof)
 STRIDE = 5              # tiles walked towards an enemy before looking again
 STEP = 8                # points: what a step costs at most on open ground, standing
 RESERVE = 40            # points kept when walking, so the merc can still react in the enemy's turn
@@ -145,6 +147,13 @@ def towards(columns, start, goal, stride):
         return goal
     (row, column), (goal_row, goal_column) = divmod(start, columns), divmod(goal, columns)
     return (row + round((goal_row - row) * stride / steps)) * columns + column + round((goal_column - column) * stride / steps)
+
+
+def around(columns, rows, middle, turn, far=AROUND):
+    """A tile `far` steps from `middle` in one of the eight directions, the next one each turn; None off the map."""
+    down, right = ((-1, 0), (0, 1), (1, 0), (0, -1), (-1, 1), (1, 1), (1, -1), (-1, -1))[turn % 8]
+    row, column = middle // columns + down * far, middle % columns + right * far
+    return row * columns + column if 0 <= row < rows and 0 <= column < columns else None
 
 
 def friend_in_the_way(columns, start, goal, friends):
@@ -435,6 +444,14 @@ class Fight:
             now = self.stand_still(sender, merc)
             if now is None or now["grid"] != merc["grid"]:
                 return now is not None
+        # The enemy does not come and nobody sees them: a player looks from somewhere else.
+        turns = self.record["turns"]
+        if goal is not None and not targets and stride and key(merc) not in self.out and turns - self.busy_turn >= LOOK_AROUND:
+            place = around(columns, state["rows"], goal, turns)
+            if place is not None and self.walk(sender, merc, towards(columns, merc["grid"], place, stride), columns):
+                self.record["looked_around"] = self.record.get("looked_around", 0) + 1
+                self.stand_still(sender, merc)
+                return False
         # Otherwise wait for the enemy, low and with points left to react.
         if merc["stance"] == STANDING:
             self.order(sender, "CROUCH", *key(merc))

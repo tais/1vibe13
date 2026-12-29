@@ -12,6 +12,8 @@
 #include "TacticalActor.h"
 #include "TacticalActorStateFlags.h"
 #include "World Tile Map.h"
+#include "renderworld.h"
+#include "Structure Wrap.h"
 #include "worlddef.h"
 #include "worldman.h"
 
@@ -245,8 +247,22 @@ bool ProjectActor(const TacticalActorSnapshot& source,
 		destination.status().set(SOLDIER_MULTITILE_NZ);
 	if ((presentation.flags & TacticalActorMultiTileZ) != 0)
 		destination.status().set(SOLDIER_MULTITILE_Z);
+	// An empty record forces the lowest depth there is: behind the road they stand on.
+	destination.animationActivity().clearRenderZOverride();
 	destination.awareness().setVisibilityAndRendered(TRUE);
 	return true;
+}
+
+// AdjustToNextAnimationFrame and EVENT_SetSoldierPosition: over a fence and at the top of
+// a climb stock forces the highest depth.
+bool DrawnOverEverything(const TacticalActor& person) noexcept
+{
+	const UINT16 state = person.animationPlayback().state(), surface = person.animationPlayback().surface();
+	if (IsJumpableFencePresentAtGridNo(person.position().gridNo())) return true;
+	if (state >= MAX_ANIMATIONS || surface >= NUMANIMATIONSURFACETYPES) return false;
+	const UINT32 pictures = gAnimSurfaceDatabase[surface].uiNumFramesPerDir;
+	return pictures != 0 && FullEngineCoopClientClimbsOverEverything(gusAnimInst[state], MAX_FRAMES_PER_ANIM,
+		static_cast<std::uint16_t>(person.animationPlayback().frame() % pictures + 1), person.position().direction());
 }
 
 Result MapDirectoryResult(DirectoryResult result) noexcept
@@ -294,6 +310,22 @@ const char* FullEngineCoopClientPresentationActorProxyResultName(
 		case Result::RollbackFailure: return "actor proxy rollback failure";
 	}
 	return "unknown actor proxy result";
+}
+
+bool FullEngineCoopClientClimbsOverEverything(const std::uint16_t* script, std::size_t length,
+	std::uint16_t picture, std::uint8_t direction) noexcept
+{
+	constexpr std::uint16_t Codes = 400, Start = 451, End = 452, Over = 999;
+	const bool away = direction == NORTH || direction == WEST;
+	const bool toward = direction == SOUTH || direction == EAST;
+	bool top = false;
+	for (std::size_t at = 0; script && at < length && script[at] != 0 && script[at] != Over; ++at)
+	{
+		if (script[at] == Start && away) top = true;
+		else if (script[at] == End && (away || toward)) top = toward;
+		else if (script[at] < Codes && script[at] == picture) return top;
+	}
+	return false;
 }
 
 bool FullEngineCoopClientLegacyPresentationActorProxyServices::
@@ -347,6 +379,7 @@ prepareExactResources(TacticalActor& proxy,
 	palette.adoptBase16(converted);
 	if (!RenderPaletteEffects::populateActorShades(palette)) return false;
 	proxy.palette().swapStorage(palette);
+	if (DrawnOverEverything(proxy)) proxy.animationActivity().setRenderZOverride(TOPMOST_Z_LEVEL);
 	return true;
 }
 
