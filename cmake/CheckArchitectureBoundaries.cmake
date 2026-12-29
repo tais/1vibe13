@@ -13147,6 +13147,16 @@ require_ordered_fragments(coop_refused_screen_leave_source
   "void InternalLeaveTacticalScreen( UINT32 uiNewScreen )"
   "if ( RefuseDedicatedCoopScreen( uiNewScreen ) ) return;"
   "CheckAndHandleUnloadingOfCurrentWorld();")
+# So would soldiers who land from the air, whom stock gives no group.
+file(READ "${SOURCE_ROOT}/Strategic/Strategic Movement.cpp" coop_landed_soldiers_source)
+require_ordered_fragments(coop_landed_soldiers_source
+  "Soldiers who land from the air must arrive as an army on the co-op server, before stock's boxes and panel"
+  "static void LandedSoldiersArriveAsGroup( UINT8 ubSectorX, UINT8 ubSectorY )"
+  "void CheckCombatInSectorDueToUnusualEnemyArrival( UINT8 aTeam, INT16 sX, INT16 sY, INT8 sZ )"
+  "if( aTeam == ENEMY_TEAM && !sZ && DedicatedCoopArrivalsKept() )"
+  "LandedSoldiersArriveAsGroup( (UINT8)sX, (UINT8)sY );"
+  "SetEnemyEncounterCode( ENEMY_INVASION_AIRDROP_CODE );"
+  "PrepareForPreBattleInterface( pPlayerDialogGroup, NULL );")
 # Creatures (or a raid) attack a held town while nobody has the sector open: stock's battle
 # screens would lock the co-op campaign for good, so the players' own panel and window open.
 file(READ "${SOURCE_ROOT}/Strategic/Creature Spreading.cpp" coop_creature_attack_source)

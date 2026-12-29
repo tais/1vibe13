@@ -14180,6 +14180,9 @@ Ja2/DedicatedCoopArrival.cpp):
 - **The save:** stock keeps the attack in memory only, because nobody can save before that battle. The server saves it with
   the open question (section `ARRV`, version 2 only while creatures wait), and asks again when the campaign goes on.
 - The raids by bloodcats, zombies and bandits (off in the installed settings) go the same way.
+- **The queen's helicopters** (off as well) set soldiers down without a group, and stock opens its panel for them at once. On
+  the server they become an army that arrives from next door a minute later (`LandedSoldiersArriveAsGroup`), and everything after
+  that is as for any army. The panel then says "invasion" where stock says that they came by air.
 
 **A stock fault repaired on the way.** Creatures bring no group, so stock borrows the group of the first merc in the sector for
 its panel. Since the pre-battle code was split up (0.8.0) that made the attack a meeting with the army, in single player
