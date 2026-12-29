@@ -2,6 +2,7 @@
 
 #include "CoopClientAskBox.h"
 #include "CoopClientBook.h"
+#include "CoopClientWorldUsePolicy.h"
 #include "FullEngineCoopClientHoverPolicy.h"
 #include "FullEngineCoopClientMessageLogPolicy.h"
 #include "FullEngineCoopClientPresentationInput.h"
@@ -24,7 +25,6 @@
 #include "worldman.h"
 
 #include <algorithm>
-#include <cwchar>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,21 +52,9 @@ void Line(const std::wstring& text, UINT8 colour)
 	if (!text.empty()) (void)GetFullEngineCoopClientRuntime().addLocalMessage(FullEngineCoopClientLocalLine(text.c_str(), colour, MSG_INTERFACE));
 }
 
-// A stock line with one %s, and numbers after it.
 std::wstring Fill(const wchar_t* format, const std::wstring& name, unsigned first = 0, unsigned second = 0)
 {
-	if (!format) return {};
-	std::wstring text = format;
-	const auto put = [&](const wchar_t* place, const std::wstring& what) {
-		const std::size_t at = text.find(place);
-		if (at != std::wstring::npos) text.replace(at, std::wcslen(place), what);
-	};
-	put(L"%s", name);
-	put(L"%d", std::to_wstring(first));
-	put(L"%d", std::to_wstring(second));
-	const std::size_t percent = text.find(L"%%");
-	if (percent != std::wstring::npos) text.erase(percent, 1);
-	return text;
+	return CoopClientFillWords(format, name, first, second);
 }
 
 std::wstring NameOf(const TacticalEntityId& person)
@@ -92,63 +80,110 @@ TacticalEntityId Hovered() noexcept
 
 // ---- the orders ----
 
+// What an order is about: the answer names nobody.
+struct About
+{
+	CoopUsePerson aid;
+	TacticalEntityId meant;
+	std::int32_t tile = -1;
+};
+// The order on its way, whose answer comes next.
+About about;
+
 // One order goes at a time: the next one waits for the line, but not for long.
 struct
 {
 	bool set = false;
 	std::uint16_t kind = 0;
 	CoopBookWriter order;
+	About about;
 	std::uint64_t since = 0;
 } waiting;
 constexpr std::uint64_t OrderWaits = 3000;
+constexpr const wchar_t* NotNow = L"That is not possible right now.";
 
-void Order(std::uint16_t kind, const CoopBookWriter& order)
-{
-	if (!waiting.set && SendCoopClientBookOrder(kind, order)) return;
-	waiting.set = true;
-	waiting.kind = kind;
-	waiting.order = order;
-	waiting.since = FullEngineCoopClientMessageClock();
-}
-void ServeOrder()
-{
-	if (!waiting.set) return;
-	if (FullEngineCoopClientMessageClock() - waiting.since > OrderWaits || SendCoopClientBookOrder(waiting.kind, waiting.order))
-		waiting.set = false;
-}
-
-// Whom the last orders were about: the answers name nobody.
-CoopUsePerson aided;
-TacticalEntityId meant;
-std::int32_t rangeTile = -1;
 // Questions this player has answered; the page still shows them for a moment.
 std::uint32_t answeredSteal = 0, answeredParley = 0;
 // The merc who is to win somebody over as soon as the talk is closed.
 CoopParleyQuestion winning;
 
+// The answer to a question never got there: it is asked again while it stands.
+void AskAgain(std::uint16_t kind) noexcept
+{
+	if (kind == CoopWorldUseOrder::TakeStolen) answeredSteal = 0;
+	if (kind != CoopWorldUseOrder::Parley) return;
+	answeredParley = 0;
+	winning = {};
+}
+
+void Order(std::uint16_t kind, const CoopBookWriter& order, const About& what)
+{
+	// The one that waits keeps its place: neither of them is lost without a word.
+	if (waiting.set)
+	{
+		AskAgain(kind);
+		return Tell(NotNow);
+	}
+	if (SendCoopClientBookOrder(kind, order))
+	{
+		about = what;
+		return;
+	}
+	waiting.set = true;
+	waiting.kind = kind;
+	waiting.order = order;
+	waiting.about = what;
+	waiting.since = FullEngineCoopClientMessageClock();
+}
+void ServeOrder()
+{
+	if (!waiting.set) return;
+	const bool sent = SendCoopClientBookOrder(waiting.kind, waiting.order);
+	if (!sent && FullEngineCoopClientMessageClock() - waiting.since <= OrderWaits) return;
+	waiting.set = false;
+	if (sent)
+	{
+		about = waiting.about;
+		return;
+	}
+	AskAgain(waiting.kind);
+	Tell(NotNow);
+}
+
+// True: the order goes, or the player has heard why not.
 template <class Write, class Value>
-bool SendTo(std::uint16_t kind, Write write, const Value& value)
+bool SendTo(std::uint16_t kind, Write write, const Value& value, const About& what)
 {
 	CoopBookWriter order;
 	write(order, value);
-	Order(kind, order);
+	Order(kind, order, what);
 	return true;
+}
+bool SendAid(const CoopUsePerson& aid)
+{
+	About what;
+	what.aid = aid;
+	what.meant = aid.person;
+	return SendTo(CoopWorldUseOrder::Aid, WriteCoopUsePerson, aid, what);
+}
+About Of(const TacticalEntityId& meant) noexcept
+{
+	About what;
+	what.meant = meant;
+	return what;
 }
 
 bool SendTile(const CoopClientUseView& view, std::uint16_t kind, std::int32_t tile, std::uint8_t level, bool held)
 {
 	if (!view.mayAct || !view.selected.valid() || tile < 0) return false;
-	meant = view.selected;
-	return SendTo(kind, WriteCoopUseTile, CoopUseTile{view.selected, tile, level, held});
+	return SendTo(kind, WriteCoopUseTile, CoopUseTile{view.selected, tile, level, held}, Of(view.selected));
 }
 
 bool SendPerson(const CoopClientUseView& view, std::uint16_t kind, const TacticalEntityId& person, std::uint8_t choice)
 {
 	if (!view.mayAct || !view.selected.valid() || !person.valid() || person == view.selected) return false;
 	const CoopUsePerson order{view.selected, person, choice};
-	if (kind == CoopWorldUseOrder::Aid) aided = order;
-	meant = person;
-	return SendTo(kind, WriteCoopUsePerson, order);
+	return kind == CoopWorldUseOrder::Aid ? SendAid(order) : SendTo(kind, WriteCoopUsePerson, order, Of(person));
 }
 
 // ---- the boxes ----
@@ -211,6 +246,7 @@ void OpenParley(const CoopParleyQuestion& parley)
 void OpenSurgery(std::uint32_t detail)
 {
 	const bool bleeds = CoopSurgeryBleeds(detail);
+	const CoopUsePerson aided = about.aid;
 	const std::wstring patient = NameOf(aided.person);
 	if (CoopSurgeryQuestionOf(detail) == CoopSurgeryQuestion::WithBlood)
 		Open(Kind::SurgeryWithBlood, aided.merc, Fill(bleeds ? words.surgeryBloodFirst : words.surgeryBlood, patient,
@@ -228,7 +264,7 @@ void AnswerParley(std::uint8_t button)
 	answeredParley = parley.number;
 	// Stock opens the box with the ways to win them over at once; here the talk ends first.
 	if (parley.about == CoopParley::Surrender && button == 4 && (parley.buttons & CoopParleyRecruit)) winning = parley;
-	(void)SendTo(CoopWorldUseOrder::Parley, WriteCoopParleyAnswer, CoopParleyAnswer{parley.merc, parley.number, button});
+	(void)SendTo(CoopWorldUseOrder::Parley, WriteCoopParleyAnswer, CoopParleyAnswer{parley.merc, parley.number, button}, Of(parley.merc));
 }
 
 // `button` counts from 1, 0: closed with Esc.
@@ -237,14 +273,13 @@ void Press(std::uint8_t button)
 	const Kind kind = box.kind;
 	const TacticalEntityId merc = box.merc;
 	const CoopUsePerson aid = box.aid;
-	meant = kind == Kind::Surgery || kind == Kind::SurgeryWithBlood ? aid.person : merc;
 	switch (kind)
 	{
 		case Kind::None: return;
 		case Kind::Functions:
 			// Stock's own does nothing for a button that says so.
 			if (button && button <= box.buttons.size() && box.buttons[button - 1u] != Words(words.unused))
-				(void)SendTo(CoopWorldUseOrder::Function, WriteCoopUseChoice, CoopUseChoice{merc, button});
+				(void)SendTo(CoopWorldUseOrder::Function, WriteCoopUseChoice, CoopUseChoice{merc, button}, Of(merc));
 			break;
 		case Kind::Surrender: AnswerParley(button); break;
 		case Kind::Ring: AnswerParley(button == 1 ? 1 : 0); break;
@@ -253,8 +288,7 @@ void Press(std::uint8_t button)
 		{
 			const std::uint8_t choice = kind == Kind::Surgery ? (button == 1 ? CoopSurgeryYes : CoopSurgeryNo)
 				: button == 1 ? CoopSurgeryWithBlood : button == 2 ? CoopSurgeryYes : CoopSurgeryNo;
-			aided = {aid.merc, aid.person, choice};
-			(void)SendTo(CoopWorldUseOrder::Aid, WriteCoopUsePerson, aided);
+			(void)SendAid({aid.merc, aid.person, choice});
 			break;
 		}
 	}
@@ -293,8 +327,9 @@ void AskRange(const CoopClientUseView& view)
 	range.place = {view.selected, there ? there->grid : ground.grid,
 		static_cast<std::uint8_t>(there ? there->level > 0 : ground.level > 0), false};
 	if (there) range.person = person;
-	rangeTile = tile ? ground.grid : range.place.tile;
-	(void)SendTo(CoopWorldUseOrder::Range, WriteCoopUseRange, range);
+	About what = Of(view.selected);
+	what.tile = tile ? ground.grid : range.place.tile;
+	(void)SendTo(CoopWorldUseOrder::Range, WriteCoopUseRange, range, what);
 }
 
 // The picture that stands there, for who builds fortifications (PRINTOUTTILESET in the ini).
@@ -326,6 +361,7 @@ void SayRange(const std::wstring& text)
 		line.clear();
 	}
 	Line(line, FONT_MCOLOR_LTYELLOW);
+	const std::int32_t rangeTile = about.tile;
 	if (TileIsOutOfBounds(rangeTile)) return;
 	const std::wstring tile = std::to_wstring(rangeTile);
 	if (words.tile) Line(std::wstring(words.tile) + L": " + tile, FONT_MCOLOR_LTYELLOW);
@@ -387,6 +423,7 @@ void Serve(const CoopClientUseView* view)
 		world = view ? view->world : 0;
 		Close();
 		waiting.set = false;
+		about = {};
 		winning = {};
 		answeredSteal = answeredParley = 0;
 		changes = 0;
@@ -447,14 +484,14 @@ std::wstring ReasonWords(CoopUseReason why, std::uint16_t kind)
 		case CoopUseReason::TooFewPoints: return Words(words.tooFewPoints);
 		case CoopUseReason::NoPath: return Words(words.noPath);
 		case CoopUseReason::NothingThere: return L"There is nothing to use there.";
-		case CoopUseReason::Unavailable: return Fill(words.unavailable, NameOf(meant));
+		case CoopUseReason::Unavailable: return Fill(words.unavailable, NameOf(about.meant));
 		case CoopUseReason::EnemyNear: return L"Not while there are enemies here.";
 		case CoopUseReason::Theirs: return L"That merc is the other player's.";
 		case CoopUseReason::Escorted: return Words(words.escorted);
-		case CoopUseReason::NoNeed: return aid ? Fill(words.noNeed, NameOf(aided.person)) : std::wstring();
-		case CoopUseReason::NeedsRest: return aid ? Fill(words.needsRest, NameOf(aided.person)) : std::wstring();
-		case CoopUseReason::CannotTreat: return aid ? Fill(words.cannotTreat, NameOf(aided.person)) : std::wstring();
-		case CoopUseReason::NoMedicalSkill: return aid ? Fill(words.noMedicalSkill, NameOf(aided.merc)) : std::wstring();
+		case CoopUseReason::NoNeed: return aid ? Fill(words.noNeed, NameOf(about.aid.person)) : std::wstring();
+		case CoopUseReason::NeedsRest: return aid ? Fill(words.needsRest, NameOf(about.aid.person)) : std::wstring();
+		case CoopUseReason::CannotTreat: return aid ? Fill(words.cannotTreat, NameOf(about.aid.person)) : std::wstring();
+		case CoopUseReason::NoMedicalSkill: return aid ? Fill(words.noMedicalSkill, NameOf(about.aid.merc)) : std::wstring();
 		case CoopUseReason::NotPossible: return L"That is not possible.";
 		case CoopUseReason::None:
 		case CoopUseReason::SaidIt: break;
@@ -474,7 +511,7 @@ void TellWinning()
 
 bool TakeAnswer(const CoopBookAnswer& answer)
 {
-	const bool parley = answer.kind == CoopWorldUseOrder::Parley, steal = answer.kind == CoopWorldUseOrder::TakeStolen;
+	const bool parley = answer.kind == CoopWorldUseOrder::Parley;
 	if (answer.outcome == CoopBookOutcome::Applied)
 	{
 		if (answer.kind == CoopWorldUseOrder::Range) SayRange(answer.text);
@@ -482,18 +519,14 @@ bool TakeAnswer(const CoopBookAnswer& answer)
 		else if (answer.kind == CoopWorldUseOrder::Aid)
 		{
 			const CoopSurgeryQuestion question = CoopSurgeryQuestionOf(answer.detail);
-			if (question == CoopSurgeryQuestion::TooSmall) Tell(Fill(words.needsRest, NameOf(aided.person)).c_str());
+			if (question == CoopSurgeryQuestion::TooSmall) Tell(Fill(words.needsRest, NameOf(about.aid.person)).c_str());
 			else if (question != CoopSurgeryQuestion::None) OpenSurgery(answer.detail);
 		}
 		return true;
 	}
 	if (parley) winning = {};
 	// Not lost for good: the question is asked again while it stands.
-	if (answer.outcome == CoopBookOutcome::NotNow || answer.outcome == CoopBookOutcome::Lost)
-	{
-		if (parley) answeredParley = 0;
-		if (steal) answeredSteal = 0;
-	}
+	if (answer.outcome == CoopBookOutcome::NotNow || answer.outcome == CoopBookOutcome::Lost) AskAgain(answer.kind);
 	if (answer.outcome != CoopBookOutcome::Refused) return false;
 	const CoopUseReason why = static_cast<CoopUseReason>(answer.detail);
 	if (why == CoopUseReason::SaidIt) return true;
@@ -561,7 +594,7 @@ bool OrderCoopClientAid(const CoopClientUseView& view, TacticalEntityId patient)
 }
 bool OrderCoopClientPutAway(const CoopClientUseView& view) noexcept
 {
-	try { return view.mayAct && view.selected.valid() && SendTo(CoopWorldUseOrder::PutAway, WriteCoopUseChoice, CoopUseChoice{view.selected, 0}); }
+	try { return view.mayAct && view.selected.valid() && SendTo(CoopWorldUseOrder::PutAway, WriteCoopUseChoice, CoopUseChoice{view.selected, 0}, Of(view.selected)); }
 	catch (...) { return false; }
 }
 
@@ -577,8 +610,7 @@ void AnswerCoopClientSteal(const CoopStealQuestion& question, const std::vector<
 	try
 	{
 		answeredSteal = question.number;
-		meant = question.thief;
-		(void)SendTo(CoopWorldUseOrder::TakeStolen, WriteCoopTakeStolen, CoopTakeStolen{question.thief, question.number, slots});
+		(void)SendTo(CoopWorldUseOrder::TakeStolen, WriteCoopTakeStolen, CoopTakeStolen{question.thief, question.number, slots}, Of(question.thief));
 	}
 	catch (...) {}
 }

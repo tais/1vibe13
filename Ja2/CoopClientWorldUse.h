@@ -91,7 +91,8 @@ void CloseCoopClientWorldUseBox() noexcept;
 std::uint8_t CoopClientPlaceAt(std::int32_t tile) noexcept;
 bool CoopClientKnowsPlace(TacticalEntityId merc, std::uint8_t action) noexcept;
 
-// The orders; the answer says what became of them. False: nothing went out.
+// The orders; the answer says what became of them. False: the merc takes no order now, and
+// nobody has told the player.
 bool OrderCoopClientPlace(const CoopClientUseView& view, std::int32_t tile, std::uint8_t level) noexcept;
 bool OrderCoopClientSearch(const CoopClientUseView& view, std::int32_t tile, std::uint8_t level) noexcept;
 bool OrderCoopClientJump(const CoopClientUseView& view, std::int32_t tile, std::uint8_t level, bool held) noexcept;

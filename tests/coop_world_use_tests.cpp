@@ -202,8 +202,19 @@ void Mouse()
 }
 }
 
+// Stock's own lines (New113Message, TacticalStr): the numbers in them are %i.
+void Words()
+{
+	CHECK(CoopClientFillWords(L"Do you want to perform surgery on %s? (You can heal about %i Health, *: %i by blood bag use.)", L"Fox", 8, 12) ==
+		L"Do you want to perform surgery on Fox? (You can heal about 8 Health, *: 12 by blood bag use.)", "both numbers of a surgery");
+	CHECK(CoopClientFillWords(L"%s is unavailable. %d%% of %d", L"100% %d", 1, 2) == L"100% %d is unavailable. 1% of 2",
+		"a name with a percent sign stays a name");
+	CHECK(CoopClientFillWords(nullptr, L"Fox").empty() && CoopClientFillWords(L"Not now%", L"Fox") == L"Not now%", "a line without a place");
+}
+
 int main()
 {
+	Words();
 	Pages();
 	Orders();
 	Cursors();

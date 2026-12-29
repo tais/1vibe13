@@ -4,8 +4,34 @@
 #include <Engine/Adapters/JA2/TacticalWorldSnapshot.h>
 
 #include <cstdint>
+#include <string>
 
 // The part of these clicks that needs neither the screen nor the server, for the tests.
+
+// A line of stock's with a name (%s) and up to two numbers (%d or %i, as the line has them).
+inline std::wstring CoopClientFillWords(const wchar_t* format, const std::wstring& name, unsigned first = 0, unsigned second = 0)
+{
+	std::wstring text;
+	if (!format) return text;
+	unsigned numbers = 0;
+	for (const wchar_t* at = format; *at; ++at)
+	{
+		if (*at != L'%' || !at[1])
+		{
+			text.push_back(*at);
+			continue;
+		}
+		switch (*++at)
+		{
+			case L'%': text.push_back(L'%'); break;
+			case L's': text += name; break;
+			case L'd':
+			case L'i': text += std::to_wstring(numbers++ ? second : first); break;
+			default: text.push_back(L'%'); text.push_back(*at); break;
+		}
+	}
+	return text;
+}
 
 // Which jump of stock's the mouse could mean (MayJumpTo): over somebody who lies between
 // the merc and a tile two away, or with Shift and Alt held over anything low, two or three
