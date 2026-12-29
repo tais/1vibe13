@@ -6,6 +6,7 @@
 #include "DedicatedCoopMapOrders.h"
 #include "DedicatedCoopRuntime.h"
 #include "DedicatedCoopSectorExit.h"
+#include "DedicatedCoopVehicles.h"
 #include "Facilities.h"
 #include "Font Control.h"
 #include "GameSettings.h"
@@ -42,6 +43,7 @@
 // Stock's words. The numbers below are the lines of the text files.
 extern STR16 New113HAMMessage[];
 extern STR16 gzFacilityAssignmentStrings[];
+extern STR16 gzLateLocalizedString[];
 extern STR16 pAttributeMenuStrings[];
 extern STR16 pMilitiaConfirmStrings[];
 extern STR16 pPrisonerMenuStrings[];
@@ -61,7 +63,8 @@ namespace
 {
 constexpr std::size_t CostPerHourWords = 13;       // New113HAMMessage: "This facility costs %d per hour..."
 constexpr std::size_t DiagnosisWords = 14;         // szDiseaseText: the first of the disease box's three lines
-constexpr std::size_t CancelWords = 17;            // and the cancel line of the newer boxes
+constexpr std::size_t VehicleFullWords = 18;       // gzLateLocalizedString: "The %s is full!"
+constexpr std::size_t CancelWords = 17;            // szDiseaseText: the cancel line of the newer boxes
 constexpr unsigned MostMoveItemSectors = 31;       // twice, and the cancel line: a box takes 64
 // Two mercs a turn: a whole team is rebuilt in a few seconds, and a merc just worked on at once.
 constexpr unsigned MenusPerTurn = 2;
@@ -293,6 +296,19 @@ std::uint8_t RepairBox(MenuWriter& menu, TacticalActor& merc)
 	return box;
 }
 
+// DisplayVehicleMenu and HandleShadingOfLinesForVehicleMenu. A click on a full one says so.
+std::uint8_t VehicleBox(MenuWriter& menu, TacticalActor& merc)
+{
+	const std::uint8_t box = menu.open(Box::Vehicle);
+	if (!box) return 0;
+	for (INT32 vehicle = 0; vehicle < ubNumberOfVehicles && vehicle <= 0xFF; ++vehicle)
+		if (IsThisVehicleAccessibleToSoldier(&merc, vehicle))
+			menu.order(box, gNewVehicle[pVehicleList[vehicle].ubVehicleType].NewVehicleStrings,
+				IsEnoughSpaceInVehicle(vehicle) ? Shade::Green : Shade::Yellow, Work::BoardVehicle, static_cast<unsigned>(vehicle));
+	menu.cancel(box, pSquadMenuStrings[SQUAD_MENU_CANCEL]);
+	return box;
+}
+
 // The three snitch boxes.
 std::uint8_t SnitchBox(MenuWriter& menu, TacticalActor& merc)
 {
@@ -451,6 +467,8 @@ CoopAssignMenu MenuOf(TacticalActor& merc)
 		menu.place(place);
 	};
 	if (PatientMayBeOperated(merc)) order(escorted ? EPC_MENU_PATIENT : ASSIGN_MENU_PATIENT, Work::Patient);
+	if (DedicatedCoopMayRide(merc) == CoopVehicleRefusal::None && AnyAccessibleVehiclesInSoldiersSector(&merc))
+		opens(escorted ? EPC_MENU_VEHICLE : ASSIGN_MENU_VEHICLE, VehicleBox(menu, merc));
 	if (escorted) return std::move(menu.menu);
 	const bool ground = merc.deployment().sectorZ() == 0;
 	if (DoctorMayOperate(merc)) order(ASSIGN_MENU_DOCTOR, Work::Doctor);
@@ -935,6 +953,17 @@ CoopBookAnswer CarryOut(TacticalActor& merc, const CoopAssignOrder& order)
 		case Work::Operate:
 			if (order.a > 1 || order.b > 1) break;
 			return Operate(merc, order.a != 0, order.b != 0);
+		case Work::BoardVehicle:
+		{
+			const CoopVehicleRefusal refusal = BoardDedicatedCoopVehicle(GetJa2TacticalEntityId(merc), order.a);
+			if (refusal == CoopVehicleRefusal::None) return Ok();
+			const std::uint32_t detail = PackCoopAssignAsk(CoopAssignAsk::None, static_cast<std::uint32_t>(refusal));
+			if (refusal != CoopVehicleRefusal::Full) return No(DedicatedCoopVehicleWords(refusal), detail);
+			CHAR16 text[256] = {};
+			(void)sgp_swprintf(text, std::size(text), gzLateLocalizedString[VehicleFullWords],
+				gNewVehicle[pVehicleList[order.a].ubVehicleType].NewVehicleStrings);
+			return No(text, detail);
+		}
 		case Work::None: break;
 	}
 	return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
