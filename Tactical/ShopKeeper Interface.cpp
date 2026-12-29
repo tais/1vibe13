@@ -7673,6 +7673,12 @@ void AskShopScreenDeposit( UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) )
 	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, zText, SHOPKEEPER_SCREEN, MSG_BOX_FLAG_YESNO, answer );
 }
 
+void AskShopScreenToLeaveGame( void (*answer)( UINT8 ubAnswer ) )
+{
+	// as HandleShortCutExitState does here
+	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, pMessageStrings[ MSG_EXITGAME ], SHOPKEEPER_SCREEN, MSG_BOX_FLAG_YESNO, answer );
+}
+
 void TellShopScreenNoRoom( )
 {
 	DoSkiMessageBox( MSG_BOX_BASIC_STYLE, SKI_Text[ SKI_TEXT_NO_MORE_ROOM_IN_PLAYER_OFFER_AREA ], SHOPKEEPER_SCREEN, MSG_BOX_FLAG_OK, NULL );

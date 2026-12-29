@@ -642,6 +642,12 @@ void RunMouse(std::uint16_t event, std::int32_t x, std::int32_t y)
 CoopClientItemBoxHeld HeldBy(const Host& host, const CoopClientStockPanelsView& view) noexcept
 {
 	CoopClientItemBoxHeld held;
+	if (view.heldElsewhere)
+	{
+		held.elsewhere = view.heldElsewhere;
+		held.slot = view.heldElsewhereSlot;
+		return held;
+	}
 	if (host.heldSlot >= NoItemBoxSlot) return held;
 	held.slot = static_cast<std::uint8_t>(host.heldSlot);
 	held.object = view.heldObject;

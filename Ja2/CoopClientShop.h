@@ -30,8 +30,8 @@ public:
 
 // True: the shop drew this frame and has had the input. `clear`: nothing of the battle's own
 // boxes is on the picture, which stock keeps behind its screen. `tell` shows one line the way
-// stock does.
-bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text)) noexcept;
+// stock does; `leave` takes this player out of the game, as stock's Alt+X.
+bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text), void (*leave)()) noexcept;
 // The shop drew the last frame: nothing else draws or picks a cursor.
 bool CoopClientShopOpen() noexcept;
 // Whose panel stands under it; invalid while the shop is not on the screen.

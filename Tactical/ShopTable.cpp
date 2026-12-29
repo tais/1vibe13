@@ -15,9 +15,11 @@
 #include "input.h"
 #include "english.h"
 #include "Interface Items.h"
+#include "Interface Panels.h"
 #include "InterfaceItemImages.h"
 #include "Isometric Utils.h"
 #include "Items.h"
+#include "ItemBoxActions.h"
 #include "Item Types.h"
 #include "LaptopSave.h"
 #include "MessageBoxScreen.h"
@@ -41,8 +43,11 @@
 #include "worldman.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <exception>
 #include <memory>
+#include <utility>
 
 // Stock's table, all of it in ShopKeeper Interface.cpp.
 extern INT8 gbSelectedArmsDealerID;
@@ -279,6 +284,24 @@ namespace
 		if ( gMoveingItem.bSlotIdInOtherLocation < 0 ) return;
 		const OBJECTTYPE* const pocket = PocketOf( gMoveingItem );
 		if ( !pocket || pocket->exists( ) ) gMoveingItem.bSlotIdInOtherLocation = -1;
+	}
+
+	// After something was done with what is in hand: it may be gone, or another thing now,
+	// which belongs to no pocket.
+	void KeepInHand( )
+	{
+		if ( gMoveingItem.sItemIndex == 0 ) return;
+		if ( !gMoveingItem.ItemObject.exists( ) )
+		{
+			SetSkiCursor( CURSOR_NORMAL );
+			gfHandFromDealer = false;
+		}
+		else if ( gMoveingItem.ItemObject.usItem != gMoveingItem.sItemIndex )
+		{
+			gpItemPointer = &gMoveingItem.ItemObject;
+			BeginSkiItemPointer( PLAYERS_INVENTORY, -1, FALSE );
+			gfHandFromDealer = false;
+		}
 	}
 
 	// What the screen does each time it draws the player's offer: worth depends on who trades.
@@ -535,13 +558,14 @@ bool ClickShopTable( TacticalActor& customer, ShopTablePlace place, UINT16 usSlo
 	return true;
 }
 
-bool TakeFromShopPocket( TacticalActor& customer, UINT8 ubPocket, bool fAll, bool fOffer )
+bool TakeFromShopPocket( TacticalActor& customer, UINT8 ubPocket, bool fAll, bool fOffer, UINT8 ubObject )
 {
 	if ( !gfTableOpen || gfUserHasRequestedToLeave || HandFull( ) || ubPocket >= customer.inventory( ).size( ) ) return false;
 	const Turn turn( customer, fAll );
 	const UINT8 profile = customer.identity( ).profile( );
 	OBJECTTYPE& pocket = customer.inventory( )[ ubPocket ];
 	if ( gfSMDisableForItems || !pocket.exists( ) || ShouldSoldierDisplayHatchOnItem( profile, ubPocket ) ||
+		( ubObject != AnyItemBoxObject && ubObject >= pocket.ubNumberOfObjects ) ||
 		HandleNailsVestFetish( &customer, ubPocket, NOTHING ) ) return false;
 	const bool pack = UsingNewInventorySystem( ) && Item[ pocket.usItem ].usItemClass == IC_LBEGEAR;
 	if ( UsingNewInventorySystem( ) && ubPocket == BPACKPOCKPOS )
@@ -561,7 +585,9 @@ bool TakeFromShopPocket( TacticalActor& customer, UINT8 ubPocket, bool fAll, boo
 	const UINT16 before = pocket.usItem;
 	OBJECTTYPE taken;
 	const int count = fAll ? ALL_OBJECTS : 1;
-	pocket.MoveThisObjectTo( taken, count, &customer, ubPocket );
+	// Stock's popup of a stack gives the one that was clicked.
+	if ( ubObject != AnyItemBoxObject && pocket.ubNumberOfObjects > 1 ) pocket.RemoveObjectAtIndex( ubObject, &taken );
+	else pocket.MoveThisObjectTo( taken, count, &customer, ubPocket );
 	if ( !taken.exists( ) ) pocket.MoveThisObjectTo( taken, count );
 	if ( !taken.exists( ) ) return false;
 
@@ -645,6 +671,130 @@ bool DepositShopMoney( TacticalActor& customer )
 	gfHandFromDealer = false;
 	Changed( );
 	return true;
+}
+
+bool TakeShopMoney( TacticalActor& customer, UINT8 ubPocket, UINT32 uiAmount )
+{
+	const bool account = ubPocket == NoItemBoxSlot;
+	if ( !gfTableOpen || gfUserHasRequestedToLeave || uiAmount == 0 || ( !account && ubPocket >= customer.inventory( ).size( ) ) ) return false;
+	const Turn turn( customer );
+	const UINT32 held = !HandFull( ) ? 0 : gMoveingItem.ItemObject.usItem == MONEY ? gMoveingItem.ItemObject[ 0 ]->data.money.uiMoneyAmount : 0;
+	if ( gfSMDisableForItems || ( HandFull( ) && !held ) || uiAmount > MAX_MONEY_PER_SLOT || held > MAX_MONEY_PER_SLOT - uiAmount ) return false;
+	const UINT8 profile = customer.identity( ).profile( );
+	if ( account )
+	{
+		if ( LaptopSaveInfo.iCurrentBalance < (INT32)uiAmount ) return false;
+	}
+	else
+	{
+		OBJECTTYPE& purse = customer.inventory( )[ ubPocket ];
+		// All of it is no splitting: that one is taken out of its pocket.
+		if ( !purse.exists( ) || purse.usItem != MONEY || ShouldSoldierDisplayHatchOnItem( profile, ubPocket ) ||
+			purse[ 0 ]->data.money.uiMoneyAmount <= uiAmount ) return false;
+	}
+	OBJECTTYPE taken;
+	if ( !CreateMoney( held + uiAmount, &taken ) ) return false;
+	DropQuestion( );
+	if ( account ) AddTransactionToPlayersBook( TRANSFER_FUNDS_TO_MERC, profile, GetWorldTotalMin( ), -(INT32)uiAmount );
+	else customer.inventory( )[ ubPocket ][ 0 ]->data.money.uiMoneyAmount -= uiAmount;
+	gpItemPointer = &taken;
+	BeginSkiItemPointer( PLAYERS_INVENTORY, -1, FALSE );
+	gfHandFromDealer = false;
+	Changed( );
+	return true;
+}
+
+bool TidyShopPocket( TacticalActor& customer, UINT8 ubPocket )
+{
+	if ( !gfTableOpen || gfUserHasRequestedToLeave || ubPocket >= customer.inventory( ).size( ) ) return false;
+	const Turn turn( customer );
+	LoosenHand( );
+	OBJECTTYPE& pocket = customer.inventory( )[ ubPocket ];
+	OBJECTTYPE& held = gMoveingItem.ItemObject;
+	if ( gfSMDisableForItems || !pocket.exists( ) || ShouldSoldierDisplayHatchOnItem( customer.identity( ).profile( ), ubPocket ) ||
+		HandleNailsVestFetish( &customer, ubPocket, HandFull( ) ? held.usItem : NOTHING ) ) return false;
+	DropQuestion( );
+	const OwnersBefore owners( customer );
+	if ( !HandFull( ) ) CleanUpStack( &pocket, NULL );
+	else if ( held.usItem == pocket.usItem ) CleanUpStack( &pocket, &held );
+	else
+	{
+		const UINT8 count = (std::min)( pocket.ubNumberOfObjects, held.ubNumberOfObjects );
+		for ( UINT8 cnt = 0; cnt < count && held.exists( ) && pocket.exists( ); ++cnt )
+			pocket.AttachObject( &customer, &held, TRUE, cnt );
+	}
+	KeepInHand( );
+	Changed( );
+	return true;
+}
+
+DedicatedCoopItemAnswer ChangeShopPocket( TacticalActor& customer, ItemBoxOrder order, bool fHand )
+{
+	using Answer = DedicatedCoopItemAnswer;
+	if ( !gfTableOpen || gfUserHasRequestedToLeave || order.slot >= customer.inventory( ).size( ) ||
+		order.act == ItemBoxAct::Arm || order.act == ItemBoxAct::Disarm || order.act == ItemBoxAct::SetOff ) return Answer::NotNow;
+	const Turn turn( customer );
+	LookIntoPockets( );
+	LoosenHand( );
+	auto& pockets = customer.inventory( );
+	// What is held in a shop is in hand, and what lies on the table is not in the box.
+	if ( gfSMDisableForItems || fHand != HandFull( ) || ( !fHand && order.heldSlot != NoItemBoxSlot ) ||
+		ShouldSoldierDisplayHatchOnItem( customer.identity( ).profile( ), order.slot ) ) return Answer::NotNow;
+	// Stock's detonator takes the whole bomb with it here. Nobody would want that.
+	if ( order.act == ItemBoxAct::Detach && pockets[ order.slot ].exists( ) &&
+		( Item[ pockets[ order.slot ].usItem ].usItemClass & IC_BOMB ) && order.object < pockets[ order.slot ].ubNumberOfObjects &&
+		( pockets[ order.slot ][ order.object ]->data.misc.bDetonatorType == BOMB_TIMED ||
+			pockets[ order.slot ][ order.object ]->data.misc.bDetonatorType == BOMB_REMOTE ) ) return Answer::DoesNotFit;
+
+	// The order knows pockets only: for as long as it is carried out the hand is one of them.
+	UINT8 hand = NoItemBoxSlot;
+	if ( fHand )
+	{
+		for ( int slot = NUM_INV_SLOTS; slot-- > BODYPOSFINAL && hand == NoItemBoxSlot; )
+			if ( slot != order.slot && !pockets[ slot ].exists( ) ) hand = (UINT8)slot;
+		if ( hand == NoItemBoxSlot ) return Answer::NoRoom;
+		order.heldSlot = hand;
+		order.heldObject = AnyItemBoxObject;
+		std::swap( pockets[ hand ], gMoveingItem.ItemObject );
+	}
+	const auto letGo = [ & ] { if ( fHand ) std::swap( pockets[ hand ], gMoveingItem.ItemObject ); };
+	// Nothing may take the hand for a cursor: it is empty now.
+	gpItemPointer = NULL;
+	INT16 cost = 0;
+	const Answer answer = PlanItemBoxOrder( customer, order, true, cost );
+	if ( answer != Answer::Ready ) { letGo( ); return answer; }
+
+	DropQuestion( );
+	std::vector<bool> empty( NUM_INV_SLOTS );
+	for ( int slot = 0; slot < NUM_INV_SLOTS; ++slot ) empty[ slot ] = !pockets[ slot ].exists( );
+	bool changed = false;
+	{
+		const OwnersBefore owners( customer );
+		// Whatever goes wrong in there, what was in hand comes back into it.
+		try { changed = CarryOutItemBoxOrder( customer, order, true ); }
+		catch ( const std::exception& error ) { std::fprintf( stderr, "[dedicated] the shop's item box: %s\n", error.what( ) ); }
+		letGo( );
+		KeepInHand( );
+		// What came off hangs on stock's cursor, and lies in a pocket that was free here.
+		if ( changed && !HandFull( ) && ( order.act == ItemBoxAct::Detach || order.act == ItemBoxAct::Ammunition ) )
+			for ( int slot = 0; slot < NUM_INV_SLOTS; ++slot )
+			{
+				if ( !empty[ slot ] || !pockets[ slot ].exists( ) || ( order.act == ItemBoxAct::Detach
+						? pockets[ slot ].usItem != order.there : !( Item[ pockets[ slot ].usItem ].usItemClass & IC_AMMO ) ) ) continue;
+				OBJECTTYPE arrived;
+				std::swap( arrived, pockets[ slot ] );
+				gpItemPointer = &arrived;
+				BeginSkiItemPointer( PLAYERS_INVENTORY, -1, FALSE );
+				gfHandFromDealer = false;
+				break;
+			}
+	}
+	ApplyEquipmentBonuses( &customer );
+	TacticalActorEquipment::refreshFlashlights( customer );
+	RefreshSoldierMorale( &customer );
+	ValueOffer( );
+	Changed( );
+	return changed ? Answer::Ready : Answer::NotNow;
 }
 
 namespace

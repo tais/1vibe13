@@ -5,9 +5,11 @@
 #include "CoopItemRecord.h"
 #include "CoopSpeech.h"
 
+#include <Engine/Adapters/JA2/ItemBoxOrder.h>
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -29,7 +31,9 @@
 //   Boxes: the boxes of the dealer's and of the player's offer (u8, u8);
 //   Click: CoopShopClick;  Take, Put: CoopShopPocket;
 //   Deal: CoopShopState::table (u32);  Answer: the question (u32) and yes or no (flag);
-//   Customer: the merc (u16, u32);  Quiet, Leave, Deposit: nothing.
+//   Customer: the merc (u16, u32);  Quiet, Leave, Deposit: nothing;
+//   Thing: what stock's item box does with something in the merc's pockets, in the bytes of
+//     ItemBoxOrder.h;  Money: CoopShopMoney;  Tidy: CoopShopPocket.
 namespace CoopSession
 {
 inline constexpr std::uint8_t CoopShopStatePage = 0;
@@ -46,6 +50,12 @@ inline constexpr std::size_t MaximumCoopShopKeepers = 64;
 // What one slot may take of its page; more, and only the thing itself is told.
 inline constexpr std::size_t MaximumCoopShopSlotBytes = 1000;
 inline constexpr std::uint8_t CoopShopNobody = 200; // stock's NO_PROFILE
+// In an ItemBoxOrder what is held lies in a slot of the merc. In a shop it is in none: this
+// number stands there for the hand, and only between here and the server's shop.
+inline constexpr std::uint8_t CoopShopHandSlot = 254;
+// The money box of the players' account instead of a pocket's.
+inline constexpr std::uint8_t CoopShopAccount = 255;
+static_assert(CoopShopHandSlot >= MaximumItemBoxSlots && CoopShopHandSlot != NoItemBoxSlot, "the hand is no slot of a merc");
 
 enum class CoopShopOrder : std::uint8_t
 {
@@ -59,6 +69,9 @@ enum class CoopShopOrder : std::uint8_t
 	Leave = 7,
 	Customer = 8,  // another of the player's mercs trades
 	Deposit = 9,   // money in hand to the account
+	Thing = 10,    // a change in the item box of one of the merc's things
+	Money = 11,    // out of stock's money box into the hand
+	Tidy = 12,     // stock's Ctrl and a click on a pocket
 };
 constexpr std::uint16_t CoopShopOrderKind(CoopShopOrder order) noexcept
 {
@@ -134,6 +147,21 @@ struct CoopShopPocket
 	std::uint8_t pocket = 0;
 	bool all = false, offer = false;
 	std::uint16_t item = 0;
+	std::uint8_t object = AnyItemBoxObject; // Take: this one of the stack, out of its popup
+};
+
+struct CoopShopThing
+{
+	std::uint32_t shop = 0;
+	bool hand = false;  // what is in hand is what the order holds
+	ItemBoxOrder order; // then with a slot in it that says nothing
+};
+
+struct CoopShopMoney
+{
+	std::uint32_t shop = 0;
+	std::uint8_t pocket = CoopShopAccount;
+	std::uint32_t amount = 0;
 };
 
 inline void WriteCoopShopState(CoopBookWriter& page, const CoopShopState& state)
@@ -381,6 +409,7 @@ inline void WriteCoopShopPocket(CoopBookWriter& order, const CoopShopPocket& poc
 	order.flag(pocket.all);
 	order.flag(pocket.offer);
 	order.u16(pocket.item);
+	order.u8(pocket.object);
 }
 inline bool ReadCoopShopPocket(const std::vector<std::uint8_t>& bytes, CoopShopPocket& output)
 {
@@ -391,8 +420,50 @@ inline bool ReadCoopShopPocket(const std::vector<std::uint8_t>& bytes, CoopShopP
 	pocket.all = read.flag();
 	pocket.offer = read.flag();
 	pocket.item = read.u16();
+	pocket.object = read.u8();
 	if (!read.done()) return false;
 	output = pocket;
+	return true;
+}
+
+inline void WriteCoopShopThing(CoopBookWriter& order, const CoopShopThing& thing)
+{
+	order.u32(thing.shop);
+	ItemBoxOrder named = thing.order;
+	if (thing.hand) named.heldSlot = CoopShopHandSlot;
+	for (const std::uint8_t byte : EncodeItemBoxOrder(named)) order.u8(byte);
+}
+inline bool ReadCoopShopThing(const std::vector<std::uint8_t>& bytes, CoopShopThing& output)
+{
+	CoopBookReader read(bytes);
+	CoopShopThing thing;
+	thing.shop = read.u32();
+	std::array<std::uint8_t, ItemBoxOrderBytes> order{};
+	for (std::uint8_t& byte : order) byte = read.u8();
+	if (!read.done()) return false;
+	constexpr std::size_t Slot = 1, HeldSlot = 5;
+	thing.hand = order[HeldSlot] == CoopShopHandSlot;
+	if (thing.hand) order[HeldSlot] = order[Slot] == 0 ? 1 : 0;
+	if (!DecodeItemBoxOrder(order, thing.order)) return false;
+	output = thing;
+	return true;
+}
+
+inline void WriteCoopShopMoney(CoopBookWriter& order, const CoopShopMoney& money)
+{
+	order.u32(money.shop);
+	order.u8(money.pocket);
+	order.u32(money.amount);
+}
+inline bool ReadCoopShopMoney(const std::vector<std::uint8_t>& bytes, CoopShopMoney& output)
+{
+	CoopBookReader read(bytes);
+	CoopShopMoney money;
+	money.shop = read.u32();
+	money.pocket = read.u8();
+	money.amount = read.u32();
+	if (!read.done() || !money.amount) return false;
+	output = money;
 	return true;
 }
 }

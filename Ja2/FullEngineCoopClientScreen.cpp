@@ -10856,11 +10856,11 @@ void HandleFullEngineCoopClientInput() noexcept
 	}
 	// Stock's shop, while a merc of this player trades. Stock keeps the battle's last picture
 	// behind it: one without a talk panel, somebody's words or a box.
-	if (presentationReady && !MapView.open() && GetCurrentScreen() == GAME_SCREEN)
+	if (presentationReady && !MapView.open())
 	{
 		const CoopClientSpeechView spoken = CaptureCoopClientSpeech();
 		const bool clear = !TalkPanelDrawn && !TacticalBoxShown() && !spoken.faceShown && !spoken.textShown && !spoken.boxShown;
-		if (ServeCoopClientShop(clear, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }))
+		if (ServeCoopClientShop(clear, [](const wchar_t* text) { ScreenFeedback(text, nullptr); }, [] { (void)RequestSelfRetirement(); }))
 		{
 			RetirementConfirmation.cancel(); CampaignHireInput.reset(); CampaignActionInput.reset(); ReturnToMapInput.reset(); CancelMapPlot(); CloseMapContract(); CloseMapAssign(); HandOverInput.reset();
 			CloseBattleMenus();

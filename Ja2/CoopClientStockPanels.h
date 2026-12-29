@@ -12,6 +12,7 @@
 
 class TacticalWorldSnapshot;
 struct InputAtom;
+namespace CoopSession { struct CoopItem; }
 
 // The host of stock's own team panel, merc panel and turn bar on the co-op client. What is
 // on the screen is drawn by stock (RenderTEAMPanel, RenderSMPanel, HandleTopMessages) out
@@ -58,6 +59,9 @@ struct CoopClientStockPanelsView
 	// Which one of its stack, 255 for no single one, and how many of it; 0 for all.
 	std::uint8_t heldObject = 255, heldCount = 0;
 	std::uint32_t worldSeconds = 0;
+	// What is held and lies in no pocket, as in a shop, and the slot the item box says for it.
+	const CoopSession::CoopItem* heldElsewhere = nullptr;
+	std::uint8_t heldElsewhereSlot = 0;
 	// The cursor one of the panel's buttons called up: that button stays down.
 	TacticalPanelAction cursor = TacticalPanelAction::None;
 	// Stock's words for the bar at the top, for what the bar has to say.

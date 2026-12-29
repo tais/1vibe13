@@ -3,6 +3,7 @@
 
 #include "Arms Dealer Init.h"
 #include "CoopClientBook.h"
+#include "CoopClientItemBox.h"
 #include "CoopClientRadar.h"
 #include "CoopClientSpeech.h"
 #include "CoopClientStockPanels.h"
@@ -49,6 +50,7 @@
 extern BOOLEAN gfInMsgBox, gfRenderScreenOnNextLoop, gfUserHasRequestedToLeave, gfSMDisableForItems;
 extern MOUSE_REGION gSMInvRegion[NUM_INV_SLOTS];
 extern MOUSE_REGION gSM_SELMERCMoneyRegion;
+extern BOOLEAN gfItemDescTransformPopupVisible;
 // Stock's table, of which this program only has a copy.
 extern std::vector<INVENTORY_IN_SLOT> gpTempDealersInventory;
 extern INVENTORY_IN_SLOT ArmsDealerOfferArea[];
@@ -77,7 +79,7 @@ struct Order
 	Clock::time_point asked{};
 };
 
-enum class Box : std::uint8_t { None, Notice, Question, Deposit };
+enum class Box : std::uint8_t { None, Notice, Question, Deposit, LeaveGame };
 
 struct Shop
 {
@@ -93,7 +95,7 @@ struct Shop
 	std::uint32_t gaveUp = 0;    // the shop this machine cannot show
 	std::deque<Order> orders;
 	std::wstring notice;
-	bool deposit = false;
+	bool deposit = false, leaveGame = false;
 
 	// The way to the screen.
 	std::uint32_t waitsFor = 0;
@@ -107,14 +109,21 @@ struct Shop
 	std::vector<INVENTORY_IN_SLOT> goods;
 	std::size_t dealersOffer = 0, playersOffer = 0;
 	INVENTORY_IN_SLOT hand;
+	CoopItem handItem;
 	std::wstring words;
 	bool talks = false;
 	Box box = Box::None;
 	std::uint32_t boxAsks = 0;
 	std::uint32_t worldSeconds = 0;
 	int dealersBoxes = 0, playersBoxes = 0;
+	// Stock's item box over the merc panel: what of it was up in the last frame, and where the
+	// mouse with something on it has to stay when no question of the box stands any more.
+	int itemBox = 0;
+	bool mouseFreed = false;
+	SGPRect mouseArea{};
 
 	void (*tell)(const wchar_t* text) = nullptr;
+	void (*leave)() = nullptr;
 };
 
 Shop& TheShop()
@@ -144,7 +153,7 @@ void ReadState(Shop& shop)
 		shop.noRoom = shop.asked = 0;
 		shop.orders.clear();
 		shop.notice.clear();
-		shop.deposit = false;
+		shop.deposit = shop.leaveGame = false;
 	}
 	shop.state = std::move(state);
 }
@@ -231,8 +240,10 @@ void TakeHand(Shop& shop)
 	DropShopScreenHand();
 	INVENTORY_IN_SLOT before = std::move(shop.hand);
 	shop.hand.initialize();
+	shop.handItem = {};
 	ReadSlots(shop, CoopShopHandPage, 1, [&](std::size_t, const CoopShopSlot& slot) {
 		shop.hand = Build(shop, slot, PLAYERS_INVENTORY);
+		if (slot.count) shop.handItem = WholeCoopShopItem(slot);
 	});
 	if (shop.hand.sItemIndex && shop.hand.ItemObject.exists())
 	{
@@ -389,6 +400,11 @@ void DepositAnswered(UINT8 answer)
 	if (answer == MSG_BOX_RETURN_YES) Ask(CoopShopOrder::Deposit, ForShop());
 }
 
+void LeaveGameAnswered(UINT8 answer)
+{
+	if (answer == MSG_BOX_RETURN_YES && TheShop().leave) TheShop().leave();
+}
+
 // Stock captures what lies under a box when it is made: only over a finished picture.
 void OpenBox(Shop& shop)
 {
@@ -418,6 +434,11 @@ void OpenBox(Shop& shop)
 	{
 		shop.box = Box::Deposit;
 		AskShopScreenDeposit(gMoveingItem.ItemObject[0]->data.money.uiMoneyAmount, &DepositAnswered);
+	}
+	else if (std::exchange(shop.leaveGame, false))
+	{
+		shop.box = Box::LeaveGame;
+		AskShopScreenToLeaveGame(&LeaveGameAnswered);
 	}
 	SetPendingNewScreen(NO_PENDING_SCREEN);
 }
@@ -464,31 +485,97 @@ bool Under(const MOUSE_REGION& region, std::int32_t x, std::int32_t y) noexcept
 		x >= region.RegionTopLeftX && x <= region.RegionBottomRightX && y >= region.RegionTopLeftY && y <= region.RegionBottomRightY;
 }
 
-// SMInvClickCallback: what a press on a pocket of the merc does while stock's shop is open.
-void PressPocket(Shop& shop, std::size_t slot)
+// A pocket of the customer, and what lies in it. Null when stock takes no click on it.
+const OBJECTTYPE* PocketAt(const Shop& shop, std::size_t slot)
 {
 	const TacticalActor* const merc = ResolveJa2TacticalEntity(shop.state.customer);
-	if (!merc || slot >= merc->inventory().size()) return;
-	const OBJECTTYPE& lies = merc->inventory()[slot];
-	// The thing is on the player's side of the table, and this is where it came from.
-	if (ShouldSoldierDisplayHatchOnItem(merc->identity().profile(), static_cast<INT16>(slot))) return;
+	// Hatched out: the thing is on the player's side of the table, and this is where it came from.
+	return !merc || slot >= merc->inventory().size() ||
+		ShouldSoldierDisplayHatchOnItem(merc->identity().profile(), static_cast<INT16>(slot)) ? nullptr : &merc->inventory()[slot];
+}
+
+void AskAboutPocket(CoopShopOrder what, const CoopShopPocket& pocket)
+{
+	CoopBookWriter order;
+	WriteCoopShopPocket(order, pocket);
+	Ask(what, std::move(order));
+}
+
+CoopShopPocket Pocket(const Shop& shop, std::size_t slot, std::uint16_t item)
+{
 	CoopShopPocket pocket;
 	pocket.shop = shop.state.shop;
 	pocket.pocket = static_cast<std::uint8_t>(slot);
-	const bool put = gMoveingItem.sItemIndex != 0;
-	if (put) pocket.item = static_cast<std::uint16_t>(gMoveingItem.sItemIndex);
-	else
-	{
-		if (!lies.exists()) return;
-		pocket.item = lies.usItem;
-		pocket.all = _KeyDown(SHIFT) != FALSE;
-		// BeginSkiItemPointer: with Ctrl the thing only comes into the hand.
-		pocket.offer = !_KeyDown(CTRL);
-	}
-	CoopBookWriter order;
-	WriteCoopShopPocket(order, pocket);
-	Ask(put ? CoopShopOrder::Put : CoopShopOrder::Take, std::move(order));
+	pocket.item = item;
+	return pocket;
 }
+
+// What the player did in stock's item box, its stack popup and its money box.
+void ServeItemBox(Shop& shop)
+{
+	using Kind = CoopClientItemBoxWish::Kind;
+	for (CoopClientItemBoxWish wish; TakeCoopClientItemBoxWish(wish);)
+	{
+		if (wish.merc != shop.state.customer) continue;
+		const OBJECTTYPE* const lies = wish.slot == NoItemBoxSlot ? nullptr : PocketAt(shop, wish.slot);
+		CoopBookWriter order;
+		switch (wish.kind)
+		{
+			case Kind::None: break;
+			case Kind::Order:
+				WriteCoopShopThing(order, {shop.state.shop, wish.order.heldSlot == CoopShopHandSlot, wish.order});
+				Ask(CoopShopOrder::Thing, std::move(order));
+				break;
+			case Kind::TakeMoney:
+				WriteCoopShopMoney(order, {shop.state.shop, wish.slot, wish.amount});
+				Ask(CoopShopOrder::Money, std::move(order));
+				break;
+			case Kind::Lift:
+				if (lies && lies->exists())
+				{
+					CoopShopPocket pocket = Pocket(shop, wish.slot, lies->usItem);
+					// All of the money in the box is no part of a stack, and stock offers it to nobody.
+					pocket.all = wish.object == AnyItemBoxObject;
+					pocket.object = wish.object;
+					pocket.offer = !pocket.all && !_KeyDown(CTRL);
+					AskAboutPocket(CoopShopOrder::Take, pocket);
+				}
+				break;
+			case Kind::Place:
+				if (lies && gMoveingItem.sItemIndex)
+					AskAboutPocket(CoopShopOrder::Put, Pocket(shop, wish.slot, static_cast<std::uint16_t>(gMoveingItem.sItemIndex)));
+				break;
+			case Kind::Tell: shop.notice = wish.words; break;
+		}
+	}
+}
+
+// SMInvClickCallback: what a press on a pocket of the merc does while stock's shop is open.
+void PressPocket(Shop& shop, std::size_t slot)
+{
+	const OBJECTTYPE* const lies = PocketAt(shop, slot);
+	if (!lies) return;
+	if (_KeyDown(CTRL))
+	{
+		if (lies->exists()) AskAboutPocket(CoopShopOrder::Tidy, Pocket(shop, slot, lies->usItem));
+	}
+	else if (gMoveingItem.sItemIndex)
+	{
+		// Onto a thing it belongs to: stock opens that one's box, or asks whether the two
+		// shall become one. With Alt they change places all the same.
+		if (_KeyDown(ALT) || !OfferCoopClientItemBox(shop.state.customer, static_cast<std::uint8_t>(slot)))
+			AskAboutPocket(CoopShopOrder::Put, Pocket(shop, slot, static_cast<std::uint16_t>(gMoveingItem.sItemIndex)));
+	}
+	else if (lies->exists())
+	{
+		CoopShopPocket pocket = Pocket(shop, slot, lies->usItem);
+		pocket.all = _KeyDown(SHIFT) != FALSE;
+		pocket.offer = true;
+		AskAboutPocket(CoopShopOrder::Take, pocket);
+	}
+}
+
+std::uint32_t AccountMoney() { return static_cast<std::uint32_t>((std::max)(TheShop().state.money, 0)); }
 
 void ChangeCustomer(const Shop& shop, TacticalEntityId merc)
 {
@@ -508,31 +595,52 @@ void Mouse(Shop& shop, const InputAtom& event)
 		if (LooksAtGoods()) DeleteItemDescriptionBox();
 		ChangeCustomer(shop, press.target);
 	}
-	if (button || event.usEvent != LEFT_BUTTON_DOWN || LooksAtGoods() || gfSMDisableForItems) return;
+	ServeItemBox(shop);
+	const bool right = event.usEvent == RIGHT_BUTTON_UP;
+	if (button || (event.usEvent != LEFT_BUTTON_DOWN && !right) || LooksAtGoods() || gfSMDisableForItems) return;
 	const auto x = static_cast<std::int32_t>(_EvMouseX(&event)), y = static_cast<std::int32_t>(_EvMouseY(&event));
-	if (Under(gSM_SELMERCMoneyRegion, x, y))
+	if (!right && Under(gSM_SELMERCMoneyRegion, x, y))
 	{
-		shop.deposit = gMoveingItem.sItemIndex != 0;
+		if (gMoveingItem.sItemIndex) shop.deposit = true;
+		else (void)OpenCoopClientMoneyBox(shop.state.customer, AccountMoney);
 		return;
 	}
 	for (std::size_t slot = 0; slot < std::size(gSMInvRegion); ++slot)
 		if (Under(gSMInvRegion[slot], x, y))
 		{
-			PressPocket(shop, slot);
+			if (!right) PressPocket(shop, slot);
+			else if (PocketAt(shop, slot)) (void)OpenCoopClientItemPocket(shop.state.customer, static_cast<std::uint8_t>(slot), _KeyDown(CTRL) != FALSE);
+			ServeItemBox(shop);
 			return;
 		}
 }
 
-// GetShopKeeperInterfaceUserInput.
-void Key(Shop& shop, UINT32 key)
+// Stock's Space passes over whoever has no merc panel.
+TacticalEntityId NextCustomer(const Shop& shop)
 {
-	switch (key)
+	TacticalEntityId next = shop.state.customer;
+	for (int step = 0; step < CODE_MAXIMUM_NUMBER_OF_PLAYER_SLOTS; ++step)
+	{
+		next = CoopClientStockPanelsStep(next, true, false);
+		if (!next.valid() || next == shop.state.customer) return {};
+		if (!CoopClientMercPanelRefused(next)) return next;
+	}
+	return {};
+}
+
+// GetShopKeeperInterfaceUserInput.
+void Key(Shop& shop, const InputAtom& event)
+{
+	switch (event.usParam)
 	{
 		case ESC: Pressed(ShopScreenPart::Leave, 0, FALSE); break;
 		case SPACE:
 			if (InItemDescriptionBox()) DeleteItemDescriptionBox();
-			ChangeCustomer(shop, CoopClientStockPanelsStep(shop.state.customer, true, false));
+			ChangeCustomer(shop, NextCustomer(shop));
 			gubSkiDirtyLevel = SKI_DIRTY_LEVEL2;
+			break;
+		case 'x':
+			if ((event.usKeyState & ALT_DOWN) != 0) shop.leaveGame = true;
 			break;
 		default: break;
 	}
@@ -540,9 +648,42 @@ void Key(Shop& shop, UINT32 key)
 
 void Input(Shop& shop)
 {
+	ServeItemBox(shop);
 	for (InputAtom event; DequeueEvent(&event);)
-		if (event.usEvent == KEY_DOWN) Key(shop, event.usParam);
+	{
+		if (CoopClientItemBoxAsks())
+		{
+			// A question of the item box takes everything; a button of the panel that was down
+			// when it came is not down any more.
+			CoopClientPanelPress press;
+			(void)HandleCoopClientItemBoxInput(event);
+			if (event.usEvent == LEFT_BUTTON_UP || event.usEvent == RIGHT_BUTTON_UP) (void)HandleCoopClientStockPanelsInput(event, press);
+			ServeItemBox(shop);
+		}
+		else if (event.usEvent == KEY_DOWN) Key(shop, event);
 		else if (event.usEvent != KEY_UP && event.usEvent != KEY_REPEAT) Mouse(shop, event);
+	}
+}
+
+// Stock lets the mouse go before it asks something: a question stands where a mouse with
+// something on it may not go.
+void FreeMouse(Shop& shop)
+{
+	if (CoopClientItemBoxAsks())
+	{
+		if (!IsCursorRestricted()) return;
+		GetRestrictedClipCursor(&shop.mouseArea);
+		FreeMouseCursor(FALSE);
+		shop.mouseFreed = true;
+	}
+	else if (std::exchange(shop.mouseFreed, false) && gMoveingItem.sItemIndex) RestrictMouseCursor(&shop.mouseArea);
+}
+
+// The item box reaches over stock's table where the screen is low, and its menu always may.
+void FollowItemBox(Shop& shop)
+{
+	const int now = (CoopClientItemBoxOpen() ? 1 : 0) + (gfItemDescTransformPopupVisible ? 2 : 0) + (CoopClientItemBoxAsks() ? 4 : 0);
+	if (std::exchange(shop.itemBox, now) != now) gubSkiDirtyLevel = SKI_DIRTY_LEVEL2;
 }
 
 // ---- The screen ----------------------------------------------------------------------
@@ -600,6 +741,8 @@ void Suspend(Shop& shop) noexcept
 		const auto screen = OverrideCurrentScreen(SHOPKEEPER_SCREEN);
 		const Customer customer(shop.state.customer);
 		CloseBox(shop);
+		CloseCoopClientItemBox();
+		RenderCoopClientItemBoxQuestion(true);
 		for (INVENTORY_IN_SLOT* const area : {ArmsDealerOfferArea, PlayersOfferArea})
 			for (int box = 0; box < (std::max)(gDealersOfferActiveRegions, gPlayersOfferActiveRegions); ++box) Release(area[box]);
 		CloseShopScreen();
@@ -608,6 +751,9 @@ void Suspend(Shop& shop) noexcept
 	}
 	catch (...) {}
 	shop.goods.clear();
+	shop.handItem = {};
+	shop.itemBox = 0;
+	shop.mouseFreed = false;
 	shop.dealersOffer = shop.playersOffer = 0;
 	shop.words.clear();
 	shop.talks = false;
@@ -645,6 +791,8 @@ bool PreparePanel(Shop& shop, CoopClientStockPanelsView& view)
 	shop.worldSeconds = view.worldSeconds;
 	view.merc = view.selected = shop.state.customer;
 	view.heldSlot = 65535;
+	view.heldElsewhere = shop.shown && shop.handItem.exists() ? &shop.handItem : nullptr;
+	view.heldElsewhereSlot = CoopShopHandSlot;
 	view.cursor = TacticalPanelAction::None;
 	view.goesOn = {};
 	view.covered = false;
@@ -670,6 +818,8 @@ bool Open(Shop& shop, bool clear)
 	// The battle's last picture stays behind stock's screen: one without a talk panel on it.
 	shop.clear = clear ? shop.clear + 1 : 0;
 	if (shop.clear < 2 && now - shop.since < PicturePatience) return false;
+	// The battle's item box is none of the shop's.
+	CloseCoopClientItemBox();
 	CoopClientStockPanelsView view;
 	if (!PreparePanel(shop, view))
 	{
@@ -733,16 +883,22 @@ void Frame(Shop& shop)
 	Input(shop);
 	TakeTable(shop);
 	Talk(shop);
+	FreeMouse(shop);
+	FollowItemBox(shop);
 	RestoreBackgroundRects();
+	const bool whole = gubSkiDirtyLevel == SKI_DIRTY_LEVEL2 || gfRenderScreenOnNextLoop;
 	if (!LooksAtGoods())
 	{
 		// Stock keeps the whole picture as its background: the panel is whole on it, too.
-		if (gubSkiDirtyLevel == SKI_DIRTY_LEVEL2 || gfRenderScreenOnNextLoop) CoopClientStockPanelsDirty();
+		if (whole) CoopClientStockPanelsDirty();
 		DrawPanel(view);
 	}
 	(void)ShopKeeperScreenHandle();
 	SetPendingNewScreen(NO_PENDING_SCREEN);
-	if (!LooksAtGoods()) OpenBox(shop);
+	// The table may have been drawn over the upper edge of the item box.
+	if (whole && CoopClientItemBoxOpen()) CoopClientStockPanelsDirty();
+	RenderCoopClientItemBoxQuestion(true);
+	if (!LooksAtGoods() && !CoopClientItemBoxAsks()) OpenBox(shop);
 }
 
 bool Serve(Shop& shop, bool clear)
@@ -769,12 +925,15 @@ CoopClientShopTurn::~CoopClientShopTurn()
 	if (!TheShop().served) Suspend(TheShop());
 }
 
-bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text)) noexcept
+bool ServeCoopClientShop(bool clear, void (*tell)(const wchar_t* text), void (*leave)()) noexcept
 {
 	Shop& shop = TheShop();
+	// Only the battle can stand behind a shop.
+	if (GetCurrentScreen() != GAME_SCREEN) return false;
 	try
 	{
 		shop.tell = tell;
+		shop.leave = leave;
 		shop.served = Serve(shop, clear);
 		return shop.served;
 	}
@@ -800,7 +959,7 @@ bool RefreshCoopClientShopCursor() noexcept
 	const Shop& shop = TheShop();
 	std::uint32_t picture = 0;
 	std::uint16_t frame = 0;
-	if (!gfInMsgBox && shop.hand.sItemIndex &&
+	if (!gfInMsgBox && !CoopClientItemBoxAsks() && shop.hand.sItemIndex &&
 		FullEngineCoopClientItemCursorGraphic(static_cast<std::uint16_t>(shop.hand.sItemIndex), picture, frame) &&
 		SetPresentationItemCursor(picture, frame)) return true;
 	return SetPresentationCursorFromDatabase(CURSOR_NORMAL) != FALSE;

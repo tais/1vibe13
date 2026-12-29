@@ -65,6 +65,9 @@ struct CoopClientItemBoxHeld
 	std::uint8_t slot = NoItemBoxSlot;
 	std::uint8_t object = AnyItemBoxObject;
 	std::uint8_t count = 0;  // how many of the stack, 0 for all
+	// It lies in no pocket, as what is in hand in a shop: this is its record, and `slot`
+	// says to whoever gets the orders where it is.
+	const CoopSession::CoopItem* elsewhere = nullptr;
 };
 
 struct CoopClientItemBoxWish

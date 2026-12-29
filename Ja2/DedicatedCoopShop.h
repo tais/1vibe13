@@ -37,5 +37,8 @@ CoopSession::CoopBookAnswer QuietDedicatedCoopShop(const CoopSession::CoopBookVi
 CoopSession::CoopBookAnswer LeaveDedicatedCoopShop(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 CoopSession::CoopBookAnswer ChangeDedicatedCoopShopCustomer(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 CoopSession::CoopBookAnswer DepositAtDedicatedCoopShop(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+CoopSession::CoopBookAnswer ChangeAtDedicatedCoopShop(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+CoopSession::CoopBookAnswer TakeMoneyAtDedicatedCoopShop(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
+CoopSession::CoopBookAnswer TidyAtDedicatedCoopShop(const CoopSession::CoopBookView& view, const CoopSession::CoopBookOrder& order);
 
 #endif

@@ -153,6 +153,9 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Leave), &LeaveDedicatedCoopShop},
 		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Customer), &ChangeDedicatedCoopShopCustomer},
 		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Deposit), &DepositAtDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Thing), &ChangeAtDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Money), &TakeMoneyAtDedicatedCoopShop},
+		{CoopSession::CoopShopOrderKind(CoopSession::CoopShopOrder::Tidy), &TidyAtDedicatedCoopShop},
 	};
 	return rows;
 }

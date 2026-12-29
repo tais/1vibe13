@@ -134,6 +134,8 @@ void ShowShopScreenTalks( BOOLEAN fTalks, BOOLEAN fPauses );
 // Stock's boxes. `answer` gets MSG_BOX_RETURN_YES, _NO or _OK.
 void AskShopScreenQuestion( ShopTableQuestion question, UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) );
 void AskShopScreenDeposit( UINT32 uiAmount, void (*answer)( UINT8 ubAnswer ) );
+// Stock's Alt+X.
+void AskShopScreenToLeaveGame( void (*answer)( UINT8 ubAnswer ) );
 void TellShopScreenNoRoom( );
 void TellShopScreen( const CHAR16* pWords );
 // Stock's word for the talk panel's row "Give" with a dealer: Buy/Sell, Buy, Sell or

@@ -612,7 +612,8 @@ void Press(State& state, ItemBoxPress press, UINT32 which)
 			PressAmmunition(state, *gpItemDescObject, inside >= 0 ? UINT8{0} : state.thing.object);
 			return;
 		case ItemBoxPress::Transform: PressTransform(state, which); return;
-		case ItemBoxPress::Arm: PressArm(state); return;
+		// Stock sets no bomb in a shop.
+		case ItemBoxPress::Arm: if (GetCurrentScreen() != SHOPKEEPER_SCREEN) PressArm(state); return;
 		case ItemBoxPress::SplitCrate: if (inside < 0) Send(state, OrderFor(Order(state, Act::SplitCrate))); return;
 		case ItemBoxPress::GrenadeMode:
 		{
@@ -645,7 +646,7 @@ const ItemBoxHost StockHost{Pressed, Original};
 
 void TakeHeld(State& state, TacticalEntityId merc, const CoopClientItemBoxHeld& held)
 {
-	const CoopItem* const stack = held.slot == NoItemBoxSlot ? nullptr : PocketOf(merc, held.slot);
+	const CoopItem* const stack = held.slot == NoItemBoxSlot ? nullptr : held.elsewhere ? held.elsewhere : PocketOf(merc, held.slot);
 	CoopItem now;
 	if (stack)
 	{
@@ -659,6 +660,7 @@ void TakeHeld(State& state, TacticalEntityId merc, const CoopClientItemBoxHeld& 
 	}
 	const bool same = held.slot == state.held.slot && held.object == state.held.object && SameCoopItem(now, state.heldRecord);
 	state.held = held;
+	state.held.elsewhere = nullptr;
 	if (same) return;
 	state.changed = state.changed || state.shows != Shows::Nothing;
 	if (!BuildCoopItem(now, state.heldCopy, OwnerOf(merc))) now = {};

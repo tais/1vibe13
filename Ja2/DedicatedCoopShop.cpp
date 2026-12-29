@@ -16,6 +16,7 @@
 #include "Overhead.h"
 #include "ShopKeeper Interface.h"
 #include "ShopTable.h"
+#include "Soldier macros.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "SoldierRepository.h"
@@ -498,7 +499,7 @@ CoopBookAnswer TakeForDedicatedCoopShop(const CoopBookView& view, const CoopBook
 	if (!customer) return answer;
 	if (pocket.pocket >= customer->inventory().size() || !customer->inventory()[pocket.pocket].exists() ||
 		customer->inventory()[pocket.pocket].usItem != pocket.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
-	return Said(TakeFromShopPocket(*customer, pocket.pocket, pocket.all, pocket.offer));
+	return Said(TakeFromShopPocket(*customer, pocket.pocket, pocket.all, pocket.offer, pocket.object));
 }
 
 CoopBookAnswer PutFromDedicatedCoopShop(const CoopBookView& view, const CoopBookOrder& order)
@@ -576,7 +577,8 @@ CoopBookAnswer ChangeDedicatedCoopShopCustomer(const CoopBookView& view, const C
 	CoopBookAnswer answer;
 	if (!Customer(view, number, answer)) return answer;
 	TacticalActor* const next = view.controls(id) ? InSector(id) : nullptr;
-	if (!next || (next->status().flags() & SOLDIER_VEHICLE)) return Said(false);
+	// Stock's keys pass over whoever has no merc panel to trade out of.
+	if (!next || (next->status().flags() & SOLDIER_VEHICLE) || AM_AN_EPC(next) || AM_A_ROBOT(next)) return Said(false);
 	shop.customer = id;
 	shop.inReach = false;
 	shop.looked = {};
@@ -586,4 +588,52 @@ CoopBookAnswer ChangeDedicatedCoopShopCustomer(const CoopBookView& view, const C
 CoopBookAnswer DepositAtDedicatedCoopShop(const CoopBookView& view, const CoopBookOrder& order)
 {
 	return ForShop(view, order, [](TacticalActor& customer) { return Said(DepositShopMoney(customer)); });
+}
+
+CoopBookAnswer ChangeAtDedicatedCoopShop(const CoopBookView& view, const CoopBookOrder& order)
+{
+	CoopShopThing thing;
+	if (!ReadCoopShopThing(order.bytes, thing)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	CoopBookAnswer answer;
+	TacticalActor* const customer = Customer(view, thing.shop, answer);
+	if (!customer) return answer;
+	// Stock keeps silent about most of these; the box stays as it is, and the player is told why.
+	switch (ChangeShopPocket(*customer, thing.order, thing.hand))
+	{
+		case DedicatedCoopItemAnswer::Ready: return Said(true);
+		case DedicatedCoopItemAnswer::NotNow: return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+		case DedicatedCoopItemAnswer::NoRoom:
+			return MakeCoopBookAnswer(CoopBookOutcome::Refused, L"There is no pocket left to do that with.");
+		case DedicatedCoopItemAnswer::TooFewPoints: return MakeCoopBookAnswer(CoopBookOutcome::Refused, L"The merc is too tired for that.");
+		default: break;
+	}
+	return MakeCoopBookAnswer(CoopBookOutcome::Refused, thing.order.act == ItemBoxAct::Detach
+		? L"Nobody takes the detonator off a set bomb in a shop." : L"These two do not go together.");
+}
+
+CoopBookAnswer TakeMoneyAtDedicatedCoopShop(const CoopBookView& view, const CoopBookOrder& order)
+{
+	CoopShopMoney money;
+	if (!ReadCoopShopMoney(order.bytes, money)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	CoopBookAnswer answer;
+	TacticalActor* const customer = Customer(view, money.shop, answer);
+	if (!customer) return answer;
+	const bool account = money.pocket == CoopShopAccount;
+	if (TakeShopMoney(*customer, account ? NoItemBoxSlot : money.pocket, money.amount)) return Said(true);
+	// The other player may have spent it while the box was open.
+	return account && LaptopSaveInfo.iCurrentBalance < static_cast<std::int64_t>(money.amount)
+		? MakeCoopBookAnswer(CoopBookOutcome::Refused, L"There is not so much money in the account any more.")
+		: MakeCoopBookAnswer(CoopBookOutcome::Refused, L"So much money cannot be held at once.");
+}
+
+CoopBookAnswer TidyAtDedicatedCoopShop(const CoopBookView& view, const CoopBookOrder& order)
+{
+	CoopShopPocket pocket;
+	if (!ReadCoopShopPocket(order.bytes, pocket)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
+	CoopBookAnswer answer;
+	TacticalActor* const customer = Customer(view, pocket.shop, answer);
+	if (!customer) return answer;
+	if (pocket.pocket >= customer->inventory().size() || !customer->inventory()[pocket.pocket].exists() ||
+		customer->inventory()[pocket.pocket].usItem != pocket.item) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
+	return Said(TidyShopPocket(*customer, pocket.pocket));
 }
