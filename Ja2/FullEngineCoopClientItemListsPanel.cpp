@@ -1,12 +1,10 @@
 #include "FullEngineCoopClientItemListsPanel.h"
-#include "FullEngineCoopClientPresentationInventory.h"
 
 #include "Font Control.h"
 #include "Interface Items.h"
 #include "Interface.h"
 #include "Items.h"
 #include "Utilities.h"
-#include "Weapons.h"
 #include "local.h"
 #include "renderworld.h"
 #include "tiledef.h"
@@ -24,10 +22,9 @@ namespace
 {
 constexpr UINT8 NameShadow = 32; // stock's ITEMDESC_FONTSHADOW2
 enum class Load : std::uint8_t { NotTried, Ready, Failed };
-Load MenuPictures = Load::NotTried, PopupPictures = Load::NotTried;
-UINT32 Menu = 0, Popup = 0;
+Load MenuPictures = Load::NotTried;
+UINT32 Menu = 0;
 FullEngineCoopClientPickupFrames Frames;
-std::int32_t SmallWidth = 0, CellHeight = 0;
 FullEngineCoopClientItemListsDrawn Drawn;
 bool HelpShown = false;
 std::int32_t HelpLeft = 0, HelpTop = 0;
@@ -129,34 +126,6 @@ void Line(const FullEngineCoopClientPickupMenuView& view, std::size_t index) noe
 	SetFontShadow(DEFAULT_SHADOW);
 }
 
-// DrawItemUIBarEx: from the bottom up, two pixels wide.
-void Bar(std::int32_t x, std::int32_t bottom, std::uint8_t value) noexcept
-{
-	const std::int32_t shown = value > 1 && value < 100 ? value - 1 : value;
-	const std::int32_t height = shown * 20 / 100;
-	if (height <= 0) return;
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, x, bottom - height, x + 1, bottom + 1, Get16BPPColor(FROMRGB(201, 172, 133)));
-	ColorFillVideoSurfaceArea(FRAME_BUFFER, x + 1, bottom - height, x + 2, bottom + 1, Get16BPPColor(FROMRGB(140, 136, 119)));
-}
-
-void Cell(const FullEngineCoopClientStackPopupLayout& layout, std::size_t index, const FullEngineCoopClientListedItem& held) noexcept
-{
-	const auto at = layout.at(index);
-	BltVideoObjectFromIndex(FRAME_BUFFER, Popup, static_cast<UINT16>(layout.cell), at.x, at.y, VO_BLT_SRCTRANSPARENCY, nullptr);
-	std::uint32_t picture = 0;
-	std::uint16_t frame = 0;
-	HVOBJECT object = nullptr;
-	if (held.item == 0 || !FullEngineCoopClientItemCursorGraphic(held.item, picture, frame) ||
-		!GetVideoObject(&object, picture) || object == nullptr || object->pETRLEObject == nullptr ||
-		frame >= object->usNumberOfObjects) return;
-	const ETRLEObject& image = object->pETRLEObject[frame];
-	const SGPRect clip{at.x + 11, at.y + 3, at.x + 11 + layout.itemWidth(), at.y + 26};
-	(void)BltVideoObjectEffectToSurface(FRAME_BUFFER, object, frame,
-		clip.iLeft + (layout.itemWidth() - image.usWidth) / 2 - image.sOffsetX,
-		clip.iTop + (23 - image.usHeight) / 2 - image.sOffsetY, VOBJECT_DRAW_SOURCE_TRANSPARENCY, &clip);
-	if (held.hasCondition) Bar(at.x + 7, at.y + INV_BAR_DY + 3, held.condition);
-}
-
 void Log(const char* what) noexcept
 {
 	std::fprintf(stderr, "[co-op client] stock's pictures for the %s could not be loaded\n", what);
@@ -188,28 +157,6 @@ bool FullEngineCoopClientPickupMenuReady(FullEngineCoopClientPickupFrames& frame
 	}
 	frames = Frames;
 	return MenuPictures == Load::Ready;
-}
-
-bool FullEngineCoopClientStackPopupReady(std::int32_t& smallWidth, std::int32_t& height) noexcept
-{
-	if (PopupPictures == Load::NotTried)
-	{
-		PopupPictures = Load::Failed;
-		try
-		{
-			if (HVOBJECT const picture = LoadPicture("INTERFACE\\extra_inventory.STI", 3, Popup))
-			{
-				SmallWidth = picture->pETRLEObject[0].usWidth;
-				CellHeight = picture->pETRLEObject[0].usHeight;
-				if (SmallWidth > 0 && CellHeight > 0) PopupPictures = Load::Ready;
-			}
-		}
-		catch (...) {}
-		if (PopupPictures != Load::Ready) Log("stack popup");
-	}
-	smallWidth = SmallWidth;
-	height = CellHeight;
-	return PopupPictures == Load::Ready;
 }
 
 void RenderFullEngineCoopClientPickupMenu(const FullEngineCoopClientPickupMenuView* view) noexcept
@@ -252,41 +199,4 @@ void RenderFullEngineCoopClientPickupMenu(const FullEngineCoopClientPickupMenuVi
 		SetRenderFlags(RENDER_FLAG_FULL);
 }
 
-void RenderFullEngineCoopClientStackPopup(const FullEngineCoopClientStackPopupView* view) noexcept
-{
-	const bool before = Drawn.popup;
-	const std::size_t cellsBefore = Drawn.cells;
-	Drawn.popup = false;
-	Drawn.cells = 0;
-	try
-	{
-		if (view != nullptr && PopupPictures == Load::Ready && view->count != 0)
-		{
-			for (std::size_t index = 0; index < view->count && index < view->cells.size(); ++index)
-				Cell(view->layout, index, view->cells[index]);
-			Drawn.popup = true;
-			Drawn.popupLayout = view->layout;
-			Drawn.cells = view->count;
-			++Drawn.frames;
-		}
-	}
-	catch (...) { Drawn.popup = false; }
-	if (before && Drawn.cells < cellsBefore) SetRenderFlags(RENDER_FLAG_FULL);
-}
-
 const FullEngineCoopClientItemListsDrawn& GetFullEngineCoopClientItemListsDrawn() noexcept { return Drawn; }
-
-std::uint8_t FullEngineCoopClientItemBar(std::uint16_t item, std::uint16_t status) noexcept
-{
-	if (item == 0 || item >= MAXITEMS || item >= gMAXITEMS_READ) return 0;
-	const UINT32 itemClass = Item[item].usItemClass;
-	if (itemClass & IC_KEY) return 100;
-	std::uint32_t value = status;
-	if (itemClass & IC_AMMO)
-	{
-		const std::uint32_t full = Item[item].ubClassIndex < MAXITEMS ? Magazine[Item[item].ubClassIndex].ubMagSize : 0;
-		if (full == 0) return 0;
-		value = value * 100 / full;
-	}
-	return static_cast<std::uint8_t>((std::min)(value, std::uint32_t{100}));
-}
