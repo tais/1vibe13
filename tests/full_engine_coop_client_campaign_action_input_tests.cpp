@@ -1911,6 +1911,14 @@ void MapTeam()
 		list.stepped(Step::Last) == 4, "from a middle row: one each way");
 	list.choose(4);
 	CHECK(list.stepped(Step::Next) == 0 && list.stepped(Step::Previous) == 3, "from the last row: Right wraps to the first");
+	static TacticalEntityId hidden{};
+	hidden = list.actor(0);
+	bool (*const may)(TacticalEntityId) noexcept = [](TacticalEntityId merc) noexcept { return merc != hidden; };
+	bool (*const none)(TacticalEntityId) noexcept = [](TacticalEntityId) noexcept { return false; };
+	CHECK(list.stepped(Step::Next, may) == 1 && list.stepped(Step::First, may) == 1 && list.stepped(Step::Last, may) == 4 &&
+		list.stepped(Step::Next, none) == -1, "whoever may not be shown is passed over");
+	list.choose(1);
+	CHECK(list.stepped(Step::Previous, may) == 4, "also around the end");
 	list.choose(-1);
 	CHECK(list.selectedRow() == -1 && list.stepped(Step::Next) == 0 && list.stepped(Step::Previous) == 4 &&
 		list.stepped(Step::First) == 0 && list.stepped(Step::Last) == 4,

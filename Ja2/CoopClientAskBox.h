@@ -28,6 +28,9 @@ struct CoopClientAskView
 	std::vector<std::wstring> choices;
 	std::size_t choice = 0;
 	bool dropped = false;
+	// Without buttons: room for a line to type in at the foot (MSG_BOX_FLAG_INPUTBOX), which
+	// the owner draws.
+	bool entry = false;
 	// Tactical centres on the whole screen, the map above the panel's line.
 	bool wholeScreen = false;
 };

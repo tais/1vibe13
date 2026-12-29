@@ -9211,16 +9211,17 @@ file(READ "${SOURCE_ROOT}/Ja2/FullEngineCoopClientMapTeam.h" coop_travel_keys_te
 require_ordered_fragments(coop_travel_keys_team_source
   "The co-op team list must step as stock's merc keys do: wrapping, from nobody to an end, PgUp and PgDn to the ends"
   "enum class Step : std::uint8_t { Previous, Next, First, Last };"
-  "std::int32_t stepped(Step step) const noexcept"
-  "if (count_ == 0) return -1;"
-  "if (step == Step::First || (step == Step::Next && row < 0)) return 0;"
-  "if (step == Step::Last || (step == Step::Previous && row < 0)) return count - 1;"
-  "return step == Step::Next ? (row + 1) % count : (row + count - 1) % count;")
+  "std::int32_t stepped(Step step, bool (*may)(TacticalEntityId) noexcept = nullptr) const noexcept"
+  "const bool ahead = step == Step::Next || step == Step::First;"
+  "std::int32_t at = step == Step::First || row < 0 ? (ahead ? 0 : count - 1) : step == Step::Last ? count - 1 : ahead ? row + 1 : row - 1;"
+  "at = (at + count) % count;"
+  "if (!may || may(order_[static_cast<std::size_t>(at)])) return at;"
+  "return -1;")
 require_ordered_fragments(coop_map_battle_screen_source
   "The co-op Screen's merc keys must step the team list as stock's do, ending a plot"
   "void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept"
   "CancelMapPlot();"
-  "const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;"
+  "const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step, &CoopClientMapInventoryMayShow) : -1;"
   "MapTeam.choose(row);"
   "SelectMapTeamSquad(groups);")
 require_ordered_fragments(coop_map_battle_screen_source
@@ -11654,6 +11655,94 @@ require_ordered_fragments(coop_skills_server_code
 if(coop_skills_server_code MATCHES "DoMessageBox|HandleTurncoatAttempt[(]")
   message(FATAL_ERROR "The server's skills must not open one of stock's boxes")
 endif()
+# The sector inventory on the strategic map (Multiplayer/CoopMapInventory.h). Only what
+# stock's map would show is told, an item is known by the handle it was shown with, and an
+# order that cannot be carried out to the end changes neither the sector nor a merc.
+file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopMapInventory.cpp" coop_map_inventory_server_source)
+strip_cxx_comments(coop_map_inventory_server_source coop_map_inventory_server_code)
+require_ordered_fragments(coop_map_inventory_server_code
+  "The server must show a sector's items as stock's map does and move them all or not at all"
+  "return IsMapScreenWorldItemVisibleInMapInventory(const_cast<WORLDITEM*>(&item)) != FALSE;"
+  "if (SeenByPlayers((*items)[i])) seen.push_back(&(*items)[i]);"
+  "~Bench() { leave(); }"
+  "for (auto& [merc, before] : mercs_) merc->inventory() = before;"
+  "LBEArray = packs_;"
+  "if (view.strategic) return !view.ownedByOther(merc);"
+  "if (view.controls(merc)) return true;"
+  "return person && !view.ownedByOther(merc) && (!person->roster().inSector() ||"
+  "if (!merc || !Obeys(view, id))"
+  "if (!CanPlayerUseSectorInventory(merc))"
+  "if (at == Bench::Nowhere || bench.list()[at].object.usItem != item)"
+  "answer = Gone(handle, item);"
+  "CoopBookAnswer MoveDedicatedCoopMapItem("
+  "if ((fromSector || toSector) && !looking) return Say(CoopBookOutcome::Stale);"
+  "if (!giver || !Obeys(view, wanted.from.merc) || !Accessible(*giver))"
+  "if (!Obeys(view, wanted.to.merc) && there.exists() && (wanted.merge || there.usItem != wanted.item))"
+  "Pockets pockets;"
+  "Bench bench(place, beside);"
+  "if (bench.overflowed()) return NoRoom(item, *beside);"
+  "bench.keep();"
+  "pockets.keep();"
+  "CoopBookAnswer EquipDedicatedCoopMapMerc("
+  "if (!LooksInto(view, wanted.sector)) return Say(CoopBookOutcome::Stale);"
+  "if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;"
+  "const UINT32 sound = EquipFromTemplate(merc, std::move(gear), &notes);"
+  "bench.renew(before);"
+  "CoopBookAnswer FillDedicatedCoopMagazines("
+  "if (!MayReach(view, wanted.merc, wanted.sector, false, merc, answer)) return answer;"
+  "from[0]->data.ubShotsLeft = static_cast<UINT16>(left);")
+if(coop_map_inventory_server_code MATCHES "DoMessageBox|DoMapMessageBox|DoScreenIndependantMessageBox")
+  message(FATAL_ERROR "The server's sector inventory must not open one of stock's boxes")
+endif()
+file(READ "${SOURCE_ROOT}/Ja2/CoopClientMapInventory.cpp" coop_map_inventory_client_raw)
+strip_cxx_comments(coop_map_inventory_client_raw coop_map_inventory_client_source)
+foreach(coop_map_inventory_required "CreateMapInventoryPoolSlots();" "CreateMapInventoryButtons();" "BltCharInvPanel();"
+    "BlitInventoryPoolGraphic();" "if (!Book.send(kind, order)) return false;" "Send(host, Orders::Move,")
+  string(FIND "${coop_map_inventory_client_source}" "${coop_map_inventory_required}" coop_map_inventory_position)
+  if(coop_map_inventory_position EQUAL -1)
+    message(FATAL_ERROR "The co-op map's inventories must be stock's own on the server's records ('${coop_map_inventory_required}')")
+  endif()
+endforeach()
+foreach(coop_map_inventory_forbidden "Text.h" "sendIntent" "LaptopSaveInfo" "PlaceObject(" "AttachObject(" "AddItemToPool("
+    "MoveThisObjectTo(" "AddObjectsToStack(" "SwapObjs(" "DeductPoints(" "EquipFromTemplate(" "ReadEquipmentTable(")
+  string(FIND "${coop_map_inventory_client_source}" "${coop_map_inventory_forbidden}" coop_map_inventory_position)
+  if(NOT coop_map_inventory_position EQUAL -1)
+    message(FATAL_ERROR "The co-op map's inventories only show and ask; they must not use '${coop_map_inventory_forbidden}'")
+  endif()
+endforeach()
+require_ordered_fragments(coop_map_battle_screen_source
+  "The questions of the map's inventories must lie under every box that takes the click before them"
+  "if (mapShown) RenderCoopClientMapInventory();"
+  "RenderFullEngineCoopClientMapNote();"
+  "RenderCoopClientMapInventoryQuestion();"
+  "RenderMapReinforcement(haveCampaign ? &campaign : nullptr);"
+  "RenderMapCoordination(haveCampaign ? &campaign : nullptr);"
+  "RenderMapTimeLead();"
+  "if (HandleCoopClientMapBoxInput(event)) continue;"
+  "if (HandleMapReinforcementInput(runtime, event, haveCampaign ? &campaign : nullptr)) continue;"
+  "if (HandleMapTimeLeadInput(runtime, event, haveCampaign ? &campaign : nullptr, localLeader)) continue;"
+  "HandleMapInventoryInput(event)) continue;")
+# What stock puts beside a merc goes to the server's own order while one is under way, and
+# is stock's business at any other time.
+file(READ "${SOURCE_ROOT}/Tactical/SectorInventoryHost.h" sector_inventory_host_source)
+require_ordered_fragments(sector_inventory_host_source
+  "Stock's own way of putting things down must stay as it is when nobody hosts it"
+  "inline SectorInventoryHost gSectorInventoryHost = nullptr;"
+  "return gSectorInventoryHost && gSectorInventoryHost(object);")
+# Stock's menu over an empty pocket: on the client a choice is an order and moves nothing.
+file(READ "${SOURCE_ROOT}/Tactical/PocketPopupHost.h" pocket_popup_host_source)
+file(READ "${SOURCE_ROOT}/Tactical/Interface Items.cpp" pocket_popup_source)
+string(REPLACE "\r\n" "\n" pocket_popup_source "${pocket_popup_source}")
+require_ordered_fragments(pocket_popup_host_source
+  "Stock's menu over an empty pocket must stay as it is when nobody hosts it"
+  "inline const PocketPopupHost* gpPocketPopupHost = nullptr;")
+require_ordered_fragments(pocket_popup_source
+  "A choice in stock's menu over an empty pocket must go to its host before anything moves"
+  "void popupCallbackAmmo("
+  "gpPocketPopupHost->magazines("
+  "void popupCallbackPlaceLeastDamagedFromStack("
+  "if ( gpPocketPopupHost ) {"
+  "if ( CanItemFitInPosition(pSoldier, pObj, pocket, false)")
 # The gestures with a held item: whole or not at all on the server. It compares both pockets
 # with what the player saw, asks for a place before anything is lifted, and never puts
 # something on stock's cursor, which nobody on a server could take off again.

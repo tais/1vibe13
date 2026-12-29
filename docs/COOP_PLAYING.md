@@ -340,6 +340,9 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
 | Weather, and what you heard of places | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
+| What lies in a sector | Items on (I), then click the sector; or U for the selected one, or Inventory in the sector's box. A merc has to be there to take or sell something. The gear template buttons work too; the files are on your own computer |
+| Fill an empty pocket on the map | With the sector's inventory open, click the empty pocket and choose; Ctrl+click lists everything. Needs the option "Enable Inventory Popups" |
+| A merc's things | Enter, or right-click the merc's name. Hold Ctrl to send an item straight across, Alt to sell and Delete to throw away; right-click an item for its box. A car's name opens its trunk the same way |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
 | Where hired mercs land | Airspace on (A), click the bullseye, then the sector. Any player may do it, for everyone |
@@ -347,8 +350,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 ## What is not there yet
 
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
-- **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
-- **Map:** no list of the items lying in a sector.
+- **Vehicles:** nobody is run over on purpose, and cars take no stairs.
 - **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
   them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.

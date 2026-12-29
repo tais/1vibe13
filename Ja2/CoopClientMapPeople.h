@@ -17,7 +17,6 @@ class TacticalActor;
 // own code can draw the character panel, the inventory and more of any of them.
 //
 // They are copies. Nobody may change them: send an order and wait for the server's word.
-// The things a merc carries are complete for this player's own mercs only.
 //
 // Stock's map opens over a loaded sector too (m), and there stock's places belong to the
 // sector's soldiers, whom the battle's picture goes on changing. The map's people then have

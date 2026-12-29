@@ -3,6 +3,7 @@
 #include "CampaignClockAdapter.h"
 #include "CoopClientBook.h"
 #include "CoopClientMapCharacter.h"
+#include "CoopClientMapInventory.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientStockPanels.h"
 
@@ -422,7 +423,8 @@ void Close(People& people) noexcept
 {
 	if (!people.shown) return;
 	Enter(people);
-	// The panel shows these soldiers and one of their faces.
+	// The panel shows these soldiers and one of their faces, the inventory their pockets.
+	CloseCoopClientMapInventory();
 	CloseCoopClientMapCharacter();
 	people.shown = false;
 	TakeAway(people);

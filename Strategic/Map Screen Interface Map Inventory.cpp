@@ -42,6 +42,7 @@
 #include "SaveLoadGame.h"//dnl ch51 081009
 #include "Food.h"	// added by Flugente
 #include "mapscreen.h"
+#include "GearTemplates.h"
 
 //forward declarations of common classes to eliminate includes
 class OBJECTTYPE;
@@ -3022,7 +3023,6 @@ void MapInventoryPoolFilterBtnMoveItemDisplay( GUI_BUTTON *btn, INT32 reason )
 }
 
 // Flugente: gear templates
-extern void WriteEquipmentTemplate(TacticalActor* pSoldier, STR16 name);
 extern void EquipmentListMenu( );
 
 void TemplateNameInputCallBack(UINT8 ubResult)

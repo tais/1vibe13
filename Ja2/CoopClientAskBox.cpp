@@ -175,7 +175,9 @@ void CoopClientAskBox::render(const CoopClientAskView* view) noexcept
 		const bool medium = list || form == CoopClientAskShape::Column || form == CoopClientAskShape::Eight;
 		const bool grid = form == CoopClientAskShape::Eight;
 		Picture& picture = medium ? MediumButtons : SmallButtons;
-		if (!view || !view->text || !buttons || buttons != ButtonsOf(form, buttons) || (list && buttons != 1) || !picture.ready())
+		// A box to type in has no buttons, any other as many as its shape.
+		const bool complete = view && (view->entry ? !buttons && !list : buttons && buttons == ButtonsOf(form, buttons));
+		if (!view || !view->text || !complete || (list && buttons != 1) || !picture.ready())
 		{
 			release();
 			return;

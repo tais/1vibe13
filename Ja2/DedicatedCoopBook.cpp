@@ -35,6 +35,8 @@
 #include "DedicatedCoopMapColours.h"
 #include "DedicatedCoopUnderground.h"
 #include <Multiplayer/CoopMapBoxes.h>
+#include "DedicatedCoopMapInventory.h"
+#include <Multiplayer/CoopMapInventory.h>
 
 #include "DedicatedCoopLaptopOrders.h"
 #include "DedicatedCoopSections.h"
@@ -97,6 +99,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
+		{CoopSession::CoopBookChapter::MapInventory, 250, &WriteDedicatedCoopMapInventory},
 		{CoopSession::CoopBookChapter::WorldUse, 100, &WriteDedicatedCoopWorldUse},
 		{CoopSession::CoopBookChapter::MapCharacter, 250, &WriteDedicatedCoopMapCharacter},
 		{CoopSession::CoopBookChapter::Campaign, 0, &WriteDedicatedCoopSections},
@@ -176,6 +179,21 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopMapInventoryOrder::Open, &OpenDedicatedCoopSectorPool},
+		{CoopSession::CoopMapInventoryOrder::Move, &MoveDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Discard, &DiscardDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Sell, &SellDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Convert, &ConvertDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Tidy, &TidyDedicatedCoopSectorPool},
+		{CoopSession::CoopMapInventoryOrder::Mark, &MarkDedicatedCoopPoolItem},
+		{CoopSession::CoopMapInventoryOrder::Hands, &UseDedicatedCoopHandsKey},
+		{CoopSession::CoopMapInventoryOrder::Unload, &UnloadDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::All, &MoveAllDedicatedCoopMapItems},
+		{CoopSession::CoopMapInventoryOrder::Apply, &ApplyDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Box, &ChangeDedicatedCoopMapItem},
+		{CoopSession::CoopMapInventoryOrder::Money, &SplitDedicatedCoopMapMoney},
+		{CoopSession::CoopMapInventoryOrder::Gear, &EquipDedicatedCoopMapMerc},
+		{CoopSession::CoopMapInventoryOrder::Magazines, &FillDedicatedCoopMagazines},
 		{CoopSession::CoopItemOrder::Put, &PutDedicatedCoopItem},
 		{CoopSession::CoopItemOrder::Tidy, &TidyDedicatedCoopItem},
 		{CoopSession::CoopItemOrder::Hand, &HandDedicatedCoopItem},
