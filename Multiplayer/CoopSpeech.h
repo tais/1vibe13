@@ -86,6 +86,34 @@ struct CoopSpokenFace
 	}
 };
 
+inline bool ValidCoopSpokenFace(const CoopSpokenFace& face) noexcept
+{
+	return face.family <= 2 && face.camouflage <= 4 && (!face.variant || (face.variant >= 'a' && face.variant <= 'z'));
+}
+
+inline void WriteCoopSpokenFace(const CoopSpokenFace& face, CoopBookWriter& page)
+{
+	const auto spots = [&](const CoopFaceSpots& at) {
+		page.u16(at.eyesX); page.u16(at.eyesY); page.u16(at.mouthX); page.u16(at.mouthY);
+	};
+	page.u8(face.family); page.u8(face.index); page.u8(face.camouflage); page.u8(face.variant);
+	page.u16(face.blinkEvery); page.u16(face.expressionEvery);
+	spots(face.smallSpots); spots(face.bigSpots);
+}
+
+inline CoopSpokenFace ReadCoopSpokenFace(CoopBookReader& read)
+{
+	CoopSpokenFace face;
+	const auto spots = [&](CoopFaceSpots& at) {
+		at.eyesX = read.u16(); at.eyesY = read.u16(); at.mouthX = read.u16(); at.mouthY = read.u16();
+	};
+	face.family = read.u8(); face.index = read.u8();
+	face.camouflage = read.u8(); face.variant = read.u8();
+	face.blinkEvery = read.u16(); face.expressionEvery = read.u16();
+	spots(face.smallSpots); spots(face.bigSpots);
+	return face;
+}
+
 struct CoopSpokenLine
 {
 	std::uint32_t number = 0;
@@ -135,8 +163,7 @@ inline bool ValidCoopSpokenLine(const CoopSpokenLine& line) noexcept
 {
 	if (!line.number || line.kind > CoopLineKind::Last || line.text.empty() ||
 		!line.milliseconds || line.milliseconds > MaximumCoopSpokenMilliseconds ||
-		line.voices.size() > MaximumCoopSpokenVoices || line.face.family > 2 || line.face.camouflage > 4 ||
-		(line.face.variant && (line.face.variant < 'a' || line.face.variant > 'z')) ||
+		line.voices.size() > MaximumCoopSpokenVoices || !ValidCoopSpokenFace(line.face) ||
 		line.life > 100 || line.lifeMax > 100 || line.bleeding > 100 || line.breath > 100 || line.breathMax > 100 ||
 		line.morale > 100 || (line.kind == CoopLineKind::Box && line.grid < 0)) return false;
 	return std::all_of(line.voices.begin(), line.voices.end(),
@@ -145,9 +172,6 @@ inline bool ValidCoopSpokenLine(const CoopSpokenLine& line) noexcept
 
 inline void WriteCoopSpokenLine(const CoopSpokenLine& line, CoopBookWriter& page)
 {
-	const auto spots = [&](const CoopFaceSpots& at) {
-		page.u16(at.eyesX); page.u16(at.eyesY); page.u16(at.mouthX); page.u16(at.mouthY);
-	};
 	page.u32(line.number);
 	page.u8(static_cast<std::uint8_t>(line.kind));
 	page.u8(line.profile);
@@ -162,9 +186,7 @@ inline void WriteCoopSpokenLine(const CoopSpokenLine& line, CoopBookWriter& page
 		page.u8(static_cast<std::uint8_t>(path.size()));
 		page.raw(reinterpret_cast<const std::uint8_t*>(path.data()), path.size());
 	}
-	page.u8(line.face.family); page.u8(line.face.index); page.u8(line.face.camouflage); page.u8(line.face.variant);
-	page.u16(line.face.blinkEvery); page.u16(line.face.expressionEvery);
-	spots(line.face.smallSpots); spots(line.face.bigSpots);
+	WriteCoopSpokenFace(line.face, page);
 	page.flag(line.here);
 	page.u8(line.life); page.u8(line.lifeMax); page.u8(line.bleeding);
 	page.u8(line.breath); page.u8(line.breathMax); page.u8(line.morale);
@@ -177,9 +199,6 @@ inline bool ReadCoopSpokenLine(const std::vector<std::uint8_t>& bytes, CoopSpoke
 {
 	CoopBookReader read(bytes);
 	CoopSpokenLine line;
-	const auto spots = [&](CoopFaceSpots& at) {
-		at.eyesX = read.u16(); at.eyesY = read.u16(); at.mouthX = read.u16(); at.mouthY = read.u16();
-	};
 	line.number = read.u32();
 	line.kind = static_cast<CoopLineKind>(read.u8());
 	line.profile = read.u8();
@@ -197,10 +216,7 @@ inline bool ReadCoopSpokenLine(const std::vector<std::uint8_t>& bytes, CoopSpoke
 		if (length > path.size() || !read.raw(path.data(), length)) return false;
 		line.voices.emplace_back(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(length));
 	}
-	line.face.family = read.u8(); line.face.index = read.u8();
-	line.face.camouflage = read.u8(); line.face.variant = read.u8();
-	line.face.blinkEvery = read.u16(); line.face.expressionEvery = read.u16();
-	spots(line.face.smallSpots); spots(line.face.bigSpots);
+	line.face = ReadCoopSpokenFace(read);
 	line.here = read.flag();
 	line.life = read.u8(); line.lifeMax = read.u8(); line.bleeding = read.u8();
 	line.breath = read.u8(); line.breathMax = read.u8(); line.morale = read.u8();

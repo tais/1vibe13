@@ -775,9 +775,9 @@ int TestNativePrompts()
 			told[0].priority == MSG_INTERFACE;
 	};
 
-	CHECK(ask(NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT, L"Agree to marry Daryl?") == MSG_BOX_RETURN_NO &&
-		toldOnce(L"Not possible in co-op yet, so the server said no to Daryl: \"Agree to marry Daryl?\""),
-		"Daryl's proposal is declined and both players read it once");
+	CHECK(ask(NPC_ACTION_WALDO_REPAIR_REQUESTOR, L"Repair it?") == MSG_BOX_RETURN_NO &&
+		toldOnce(L"Not possible in co-op yet, so the server said no to Daryl: \"Repair it?\""),
+		"what co-op cannot do is declined and both players read it once");
 	// What the players answer: the box stays open with the clock stopped, and the
 	// answer is the value stock's own button gives it.
 	npc.identity().profile() = SERGEANT;
@@ -785,7 +785,8 @@ int TestNativePrompts()
 		NPC_ACTION_ASK_ABOUT_ESCORTING_EPC, NPC_ACTION_ASK_ABOUT_PAYING_RPC,
 		NPC_ACTION_ASK_ABOUT_PAYING_RPC_WITH_DAILY_SALARY, NPC_ACTION_REDUCE_CONRAD_SALARY_CONDITIONS,
 		NPC_ACTION_BUY_LEATHER_KEVLAR_VEST, NPC_ACTION_MEDICAL_REQUESTOR, NPC_ACTION_MEDICAL_REQUESTOR_2,
-		NPC_ACTION_KROTT_REQUESTOR};
+		NPC_ACTION_KROTT_REQUESTOR, NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR,
+		NPC_ACTION_TRIGGER_MARRY_DARYL_PROMPT};
 	using Answer = DedicatedCoopNpcAnswerResult;
 	std::uint32_t last = 0;
 	for (const UINT16 type : asked)
@@ -825,15 +826,14 @@ int TestNativePrompts()
 		"a box that is gone holds nobody up");
 	npc.identity().profile() = DARREN;
 	const UINT16 declined[] = {
-		NPC_ACTION_DARREN_REQUESTOR, NPC_ACTION_FIGHT_AGAIN_REQUESTOR, NPC_ACTION_BUY_VEHICLE_REQUESTOR,
-		NPC_ACTION_WALDO_REPAIR_REQUESTOR, JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
+		NPC_ACTION_BUY_VEHICLE_REQUESTOR, NPC_ACTION_WALDO_REPAIR_REQUESTOR, JA25_NPC_ACTION_WALDO_REPAIR_REQUESTOR};
 	for (const UINT16 type : declined)
-		CHECK(ask(type, L"You want to fight?") == MSG_BOX_RETURN_NO &&
-			toldOnce(L"Not possible in co-op yet, so the server said no to Darren: \"You want to fight?\""),
+		CHECK(ask(type, L"You want to drive?") == MSG_BOX_RETURN_NO &&
+			toldOnce(L"Not possible in co-op yet, so the server said no to Darren: \"You want to drive?\""),
 			"every declined request names the person and what they asked, once");
 	SetDialogueDestinationSoldier(TacticalEntityId{});
-	CHECK(ask(NPC_ACTION_DARREN_REQUESTOR, L"You want to fight?") == MSG_BOX_RETURN_NO &&
-		toldOnce(L"Not possible in co-op yet, so the server said no: \"You want to fight?\""),
+	CHECK(ask(NPC_ACTION_BUY_VEHICLE_REQUESTOR, L"You want to drive?") == MSG_BOX_RETURN_NO &&
+		toldOnce(L"Not possible in co-op yet, so the server said no: \"You want to drive?\""),
 		"a request from somebody unknown still gives the line");
 	CHECK(ask(NPC_ACTION_ASK_ABOUT_PAYING_RPC, L"Hire somebody?") == MSG_BOX_RETURN_NO && !DedicatedCoopNpcQuestionPending(),
 		"and nobody can be asked for them");
