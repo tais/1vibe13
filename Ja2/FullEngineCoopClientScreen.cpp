@@ -7822,8 +7822,8 @@ void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept
 	if (!MapFilterEnabled(filter)) return;
 	const bool endedPlot = MapFilters.press(filter) && MapPlot.plotting();
 	if (endedPlot) CancelMapPlot();
-	// Airspace off also ends Skyrider's plot (ToggleAirspaceMode).
-	if (filter == FullEngineCoopClientMapFilter::Airspace && !MapFilters.on(filter)) CancelCoopClientHelicopterPlot();
+	// Airspace off, by its own button or another one's, also ends Skyrider's plot (ToggleAirspaceMode).
+	if (!MapFilters.on(FullEngineCoopClientMapFilter::Airspace)) CancelCoopClientHelicopterPlot();
 	// Airspace on or off, and Items, the weather or intel on, also put the
 	// landing zone back (ToggleAirspaceMode, TurnOnAirSpaceMode,
 	// TurnOnItemFilterMode, TurnOnWeatherFilterMode, TurnOnIntelFilterMode).
