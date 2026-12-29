@@ -48,7 +48,10 @@ int main()
 	Expect(Reason::EffectScanIncomplete, [](auto& r) { r.effects.complete = false; }, "an incomplete effect scan fails closed");
 	Expect(Reason::ProjectileActive, [](auto& r) { r.effects.physicsObjects = 1; }, "a flying grenade waits");
 	Expect(Reason::ProjectileActive, [](auto& r) { r.effects.bullets = 1; }, "a bullet in flight waits");
-	Expect(Reason::ExplosionActive, [](auto& r) { r.effects.timedWorldBombs = 1; }, "a timed bomb is not yet supported");
+	Expect(Reason::ExplosionActive, [](auto& r) { r.effects.queuedExplosions = 1; }, "a blast about to come waits");
+	Expect(Reason::None, [](auto& r) { r.effects.timedWorldBombs = 1; }, "a bomb that ticks is saved with the time it has left");
+	Expect(Reason::None, [](auto& r) { r.actors.hazards = static_cast<std::uint32_t>(Ja2TacticalCheckpointActorHazard::Interaction); },
+		"so is a merc who drags a body or keeps an enemy talking");
 	Expect(Reason::None, [](auto& r) { r.effects.smokeEffects = 3; r.effects.lightEffects = 1; }, "smoke, fire and flares are saved with the battle");
 	Expect(Reason::AnimationTileActive, [](auto& r) { r.effects.animationTilesPresent = true; }, "a transient tile waits");
 	Expect(Reason::DialogueOrTimerPending, [](auto& r) { r.continuations.dialogueQueued = true; }, "queued dialogue waits");
@@ -87,9 +90,10 @@ int main()
 		r = realTime(Hazard::RouteContinuation); r.turn.turnBased = false;
 		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::None, "with or without stock's turn mode");
 		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(realTime(Hazard::MedicalService)) == Reason::ActorBusy,
-			"first aid under way ends first");
+			"first aid that auto-bandage hands out ends first");
 		r = realTime(Hazard::RouteContinuation); r.effects.timedWorldBombs = 1;
-		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::ExplosionActive, "so does a bomb that ticks");
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::None, "a bomb that ticks does not hold it up");
+		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(realTime(Hazard::Interaction)) == Reason::None, "nor does who drags a body");
 		r = realTime(Hazard::RouteContinuation); r.turn.worldLoaded = false;
 		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(r) == Reason::WorldNotLoaded, "and it needs a sector");
 		CHECK(EvaluateJa2TacticalRealTimeCheckpoint(Quiet()) == Reason::NotRealTime, "a battle keeps to its own rule");

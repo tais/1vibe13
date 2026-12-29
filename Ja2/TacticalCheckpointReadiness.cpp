@@ -120,8 +120,8 @@ std::uint32_t ActorHazards(const TacticalActor& actor, std::uint8_t actingTeam) 
 	if (actor.pendingItem().hasObject() || actor.pendingItem().hasThrowParameters())
 		add(Hazard::PendingItem);
 	const auto& service = actor.service();
-	if (service.active() || service.hasProviders() || service.hasPartner() ||
-		service.hasAutoBandagingMedic()) add(Hazard::MedicalService);
+	if (service.active() || service.hasAutoBandagingMedic() ||
+		(service.hasPartner() && !TacticalActorConditions::isGivingAid(actor))) add(Hazard::MedicalService);
 	// postHitStance is no work of its own: it is chosen at the hit and read at the
 	// end of the hit animation. A merc who cowers or falls instead keeps the old
 	// choice. The way to fall (tryingToFall) is settled once they lie there, and a

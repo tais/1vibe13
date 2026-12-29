@@ -376,6 +376,26 @@ int main()
 	actor.animationActivity().beginHit(); ExpectHazard(Hazard::DamageRecovery, "active hit recovery observed"); actor.animationActivity().clearHit();
 	actor.animationActivity().holdAttackerUntilDone() = TRUE; ExpectHazard(Hazard::DamageRecovery, "held attacker observed"); actor.animationActivity().holdAttackerUntilDone() = FALSE;
 	actor.service().beginProvidingTo(civilian.identity().id()); ExpectHazard(Hazard::MedicalService, "medical relationship observed"); actor.service().finishProviding();
+	{
+		// A medic at work from turn to turn: the save holds both, and the pose.
+		const auto stood = actor.animationPlayback().state();
+		actor.service().beginProvidingTo(civilian.identity().id()); civilian.service().addProvider();
+		for (const UINT16 aid : {GIVING_AID, GIVING_AID_PRN})
+		{
+			actor.animationPlayback().state() = aid;
+			CHECK(CaptureJa2TacticalCheckpointReadiness().actors.busyActors == 0, "first aid that goes on over turns holds no save up");
+		}
+		actor.animationPlayback().state() = START_AID;
+		ExpectHazard(Hazard::NonIdleAnimation, "kneeling down for it does");
+		actor.animationPlayback().state() = GIVING_AID; civilian.service().assignAutoBandagingMedic(actor.identity().id());
+		ExpectHazard(Hazard::MedicalService, "and so does what auto-bandage hands out");
+		civilian.service().clearAutoBandagingMedic(); civilian.service().clearProviders();
+		actor.service().finishProviding(); actor.animationPlayback().state() = stood;
+		actor.interaction().dragCorpse(3);
+		const auto dragging = CaptureJa2TacticalCheckpointReadiness();
+		CHECK(Has(dragging, Hazard::Interaction) && dragging.actors.busyActors == 0, "whoever drags a body is seen, and is not busy");
+		actor.interaction().clearDrag();
+	}
 	actor.pendingItem().beginThrow(); ExpectHazard(Hazard::PendingItem, "prepared throw observed"); actor.pendingItem().clearThrowParameters();
 	away.pendingAction().begin(1);
 	const auto awayPending = CaptureJa2TacticalCheckpointReadiness();

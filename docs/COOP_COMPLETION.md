@@ -15345,8 +15345,11 @@ that was won or had no enemy: a save asked there waited, held every later one up
 visit with it. The server's own save hung on the time leader's pause and reconnected everybody.
 
 - A sector that plays in real time is saved as it stands (`EvaluateJa2TacticalRealTimeCheckpoint`). People who walk, turn
-  or change pose are no obstacle: the save holds their way and their pose, and they go on. A shot, a blast, first aid, a
+  or change pose are no obstacle: the save holds their way and their pose, and they go on. A shot, a blast, a
   talk, a question or somebody leaving the sector is over in a moment, and the save waits that long.
+- In a battle too, first aid that goes on from turn to turn, a merc who drags a body or keeps an enemy talking, and a bomb
+  that ticks no longer hold a save up: stock's save holds all of them (`loopsInPlace`, `Ja2TacticalCheckpointReadiness`).
+  Only a prize fight and auto-bandage still do.
 - The server saves by itself once per `--checkpoint-autosave-seconds` (ten minutes), wherever the players are, and nobody
   is reconnected for it (`autosaveWhenDue`, `checkpointInPlace`). The save on the leader's pause is gone.
 - Several saves may wait; one checkpoint serves them all. A save that waits no longer blocks loading an older game.
