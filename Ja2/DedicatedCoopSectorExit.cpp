@@ -13,6 +13,7 @@
 #include "Exit Grids.h"
 #include "GameSettings.h"
 #include "Isometric Utils.h"
+#include "Map Screen Helicopter.h"
 #include "Overhead.h"
 #include "PreBattle Interface.h"
 #include "Quests.h"
@@ -23,6 +24,7 @@
 #include "Strategic Movement.h"
 #include "Strategic Pathing.h"
 #include "Strategic Town Loyalty.h"
+#include "Vehicles.h"
 
 extern UINT32 UndergroundTacticalTraversalTime(INT8 bExitDirection); // strategicmap.cpp
 extern void HandlePotentialMoraleHitForSkimmingSectors(GROUP* pGroup); // strategicmap.cpp
@@ -90,13 +92,17 @@ CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSectorExitOrder& 
 	facts = {};
 	const TacticalActor* const merc = ResolveJa2TacticalEntity(wish.merc);
 	if (!merc || !IsJa2TacticalWorldLoaded() || !merc->roster().inSector()) return Refusal::Unavailable;
-	if (merc->assignment().current() == VEHICLE ||
-		(merc->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0) return Refusal::Vehicle;
+	const bool grid = wish.way == CoopSectorExitWay::Grid;
+	const bool rides = merc->assignment().current() == VEHICLE;
+	// Everybody aboard leaves with a vehicle on the road; it takes no stairs.
+	const TacticalActor* const vehicle = rides && VehicleIdIsValid(merc->deployment().vehicleId()) &&
+		merc->deployment().vehicleId() != iHelicopterVehicleId ? GetSoldierStructureForVehicle(merc->deployment().vehicleId()) : nullptr;
+	if ((merc->status().flags() & SOLDIER_VEHICLE) || (rides ? grid || !vehicle || !vehicle->roster().inSector() :
+		(merc->status().flags() & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) != 0)) return Refusal::Vehicle;
 	if (!OK_CONTROLLABLE_MERC(merc)) return Refusal::Unavailable;
 	const bool turns = IsJa2TacticalTurnBasedCombat();
 	if (battle ? turns && (GetJa2TacticalCurrentTeam() != gbPlayerNum || CaptureJa2TacticalInterruptState().pending != 0)
 		: IsJa2TacticalCombatActive()) return Refusal::NotNow;
-	const bool grid = wish.way == CoopSectorExitWay::Grid;
 	const INT8 way = StockWay(wish.way);
 	const INT32 tile = grid ? wish.tile : 0;
 	GROUP* const group = GetGroup(merc->deployment().groupId());
@@ -116,12 +122,15 @@ CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSectorExitOrder& 
 			? (UndergroundTacticalTraversalTime(way) == 0 ? 0 : -1)
 			: GetSectorMvtTimeForGroupWithoutUiCache(static_cast<UINT8>(SECTOR(gWorldSectorX, gWorldSectorY)), way, group);
 		if (minutes < 0 || (minutes == 0 && gbWorldSectorZ <= 0)) return Refusal::Impassable;
-		now.instant = minutes <= 5;
+		// A vehicle takes the road over the map, however short it is (PlanDedicatedCoopSectorLeave).
+		now.instant = minutes <= 5 && !rides;
 	}
+	now.vehicle = rides;
 	const INT8 squad = merc->assignment().current();
 	UINT32 minutes = 0;
 	gfRobotWithoutControllerAttemptingTraversal = FALSE;
-	const BOOLEAN stock = OKForSectorExitOf(merc->identity().id(), squad, way, tile, &minutes);
+	// Stock counts the riders by the squad their vehicle is in.
+	const BOOLEAN stock = OKForSectorExitOf(merc->identity().id(), rides ? vehicle->assignment().current() : squad, way, tile, &minutes);
 	const bool invalid = gfInvalidTraversal != FALSE, robot = gfRobotWithoutControllerAttemptingTraversal != FALSE;
 	const bool lone = gfLoneEPCAttemptingTraversal != FALSE;
 	const unsigned isolated = gubLoneMercAttemptingToAbandonEPCs;
@@ -159,13 +168,14 @@ CoopSectorExitRefusal CaptureDedicatedCoopSectorExit(const CoopSectorExitOrder& 
 		if (OK_INSECTOR_MERC(other)) ++present;
 		if (other == merc) continue;
 		const INT8 assignment = other->assignment().current();
-		// Conscious mercs of another squad here (InternalInitSectorExitMenu).
+		const bool together = assignment == squad && (!rides || other->deployment().vehicleId() == merc->deployment().vehicleId());
+		// Conscious mercs of another squad or vehicle here (InternalInitSectorExitMenu).
 		if (!other->deployment().isBetweenSectors() && other->deployment().sectorX() == gWorldSectorX &&
 			other->deployment().sectorY() == gWorldSectorY && other->deployment().sectorZ() == gbWorldSectorZ &&
-			other->vitals().health() >= OKLIFE && assignment != squad && assignment != ASSIGNMENT_POW && assignment != IN_TRANSIT &&
+			other->vitals().health() >= OKLIFE && !together && assignment != ASSIGNMENT_POW && assignment != IN_TRANSIT &&
 			assignment != ASSIGNMENT_DEAD && assignment != ASSIGNMENT_MINIEVENT && assignment != ASSIGNMENT_REBELCOMMAND &&
 			!(other->status().flags() & SOLDIER_VEHICLE)) now.others = true;
-		if (assignment != squad) continue;
+		if (!together) continue;
 		if (!AM_AN_EPC(other)) now.alone = false;
 		else
 		{
@@ -302,7 +312,7 @@ DedicatedCoopExitGridCode ApplyDedicatedCoopSectorLeave(const DedicatedCoopExitG
 		if (NumEnemiesInAnySector(gWorldSectorX, gWorldSectorY, gbWorldSectorZ))
 		{
 			// The last of the players' mercs to leave enemies behind pays for it.
-			if (group->ubGroupSize >= PlayerMercsInSector(plan.originX, plan.originY, plan.originZ))
+			if (going.memberCount >= PlayerMercsInSector(plan.originX, plan.originY, plan.originZ))
 			{
 				HandleLoyaltyImplicationsOfMercRetreat(RETREAT_TACTICAL_TRAVERSAL, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
 				HandlePOWQuestState(Q_END, QUEST_INTERROGATION, gWorldSectorX, gWorldSectorY, gbWorldSectorZ);
@@ -323,6 +333,7 @@ DedicatedCoopExitGridCode ApplyDedicatedCoopSectorLeave(const DedicatedCoopExitG
 			group->ubPrevX = plan.x;
 			group->ubPrevY = plan.y;
 			RetreatGroupToPreviousSector(group);
+			TakeDedicatedCoopVehicleOffTheField(*group);
 			// Out of a quiet sector it is a walk, no flight.
 			if (!plan.retreat) group->uiFlags &= ~GROUPFLAG_JUST_RETREATED_FROM_BATTLE;
 			return Code::Planned;

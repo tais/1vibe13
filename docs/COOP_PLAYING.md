@@ -272,6 +272,9 @@ Co-op uses the original mouse controls, menus and keys. The ones you need most:
 | Stop a merc | Esc |
 | End the turn, or let an interrupt pass | D |
 | Leave for the next sector | Click at the map's edge, or on the stairs. The game's menu asks: this merc alone or the whole squad, and whether to go there at once |
+| Get into a vehicle | Click it: the merc walks there. A right-click asks for the seat, also later to change it |
+| Drive, get out | With the driver selected, click where to go. Click the picture in their second hand to get out |
+| Leave in a vehicle | Drive to the map's edge where a road goes on, then click there. Everybody aboard comes along, over the map |
 | Retreat from a battle | The same, in your turn. Whoever stays fights on |
 | Look at the map | M, and M or Esc to go back. Only you see it; the sector and the other player go on |
 | Options, help, chat | The Options button in a merc's panel, or O, H, Y |
@@ -286,6 +289,8 @@ work when the enemy came can be called back to a squad, in your own turn.
 | On the map | |
 |---|---|
 | Travel | Click the squad's sector, then the destination twice |
+| Get into a vehicle or the helicopter | The merc's assignment, then Vehicle; a squad gets them out again. In the sector's move box a car takes along who is in it |
+| Send Skyrider | Airspace on (A), click his helicopter, then the sectors one after the other, the last one twice. Either player may; the money is shared. If he stands in the open sector, leave it first |
 | Run time | The arrows under the map, + and - ; Space stops and starts it |
 | Before a battle | The panel's buttons, or A for autoresolve, E to go to the sector and R to retreat; Page Up and Page Down scroll the lists |
 | Go into a sector | Select a merc there, then the Tactical button |
@@ -305,13 +310,11 @@ work when the enemy came can be called back to a squad, in your own turn.
 
 ## What is not there yet
 
-- **Battles:** a retreat leaves the unconscious behind.
+- **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
-- **Travel:** no vehicles and no helicopter.
+- **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
 - **Map:** no list of the items lying in a sector.
 - **Shops and laptop:** no trading, and no laptop sites other than A.I.M.
-- **What people ask you:** the server says no for you to a vehicle for sale and repairs to the helicopter, and a line in
-  the messages says so.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.
 - **Creatures:** when they attack a town while nobody has the sector open, your militia or mercs there always beat
   them off, and a line in the messages says so. With nobody there, the town loses civilians and loyalty. With the

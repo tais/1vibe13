@@ -194,8 +194,8 @@ void TheWays()
 {
 	const auto groups = std::make_unique<CoopCampaignGroups>();
 	groups->available = true;
-	groups->groupCount = 5;
-	groups->memberCount = 6;
+	groups->groupCount = 6;
+	groups->memberCount = 7;
 	const auto squad = [&](std::size_t at, std::uint8_t x, std::uint8_t to, std::uint16_t members) {
 		CoopCampaignGroup& group = groups->groups[at];
 		group.id = {static_cast<std::uint8_t>(20 + at), 1};
@@ -211,11 +211,15 @@ void TheWays()
 	squad(2, 5, 0, 1);     // goes nowhere
 	squad(3, 6, 8, 1);
 	squad(4, 7, 8, 1);     // nobody of it is selected
+	squad(5, 8, 9, 1);     // the helicopter, which takes no such order
 	groups->groups[3].betweenSectors = true;
+	groups->groups[3].nextX = 7; groups->groups[3].nextY = 2;
+	groups->groups[5].vehicle = true; groups->groups[5].transportationMask = 0x10;
+	groups->members[6].assignment = 43;
 	CoopClientMapWays ways;
 	CoopRouteOrder order;
 	CHECK(!ways.waiting() && !ways.next(*groups, order), "nothing to end at first");
-	ways.end(*groups, {{0, 7}, {1, 7}, {2, 7}, {3, 7}, {4, 7}, {4, 6}}, {20, 1});
+	ways.end(*groups, {{0, 7}, {1, 7}, {2, 7}, {3, 7}, {4, 7}, {4, 6}, {6, 7}}, {20, 1});
 	CHECK(ways.next(*groups, order) && order.groups.size() == 1 && order.groups.front().slot == 21 && order.from.x == 4 && order.from.y == 2 &&
 		!order.onTheRoad && order.stops.empty(), "one order for a squad, however many of it are selected");
 	CHECK(ways.next(*groups, order) && order.groups.front().slot == 21, "which is asked for again until it went out");

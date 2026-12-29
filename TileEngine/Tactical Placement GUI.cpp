@@ -50,6 +50,7 @@
 #include "TacticalDeployment.h"
 #include "TacticalWorldAdapter.h"
 #include "Assignments.h"
+#include "Map Screen Helicopter.h"
 #include <array>
 
 struct NativeTacticalPlacement
@@ -2416,6 +2417,12 @@ void WishHeadlessPreBattlePlacements(std::vector<NativePlacementWish> wishes) no
 	gHeadlessPlacementWishes = std::move(wishes);
 }
 
+// Whoever flies over the sector takes no part in its battle (PlayerMercInvolvedInThisCombat).
+static bool IsHeadlessPlacementMerc(TacticalActor* actor)
+{
+	return IsNativePlacementMerc(actor) && !SoldierAboardAirborneHeli(actor);
+}
+
 bool ListHeadlessPreBattlePlacements(std::vector<NativePlacementMerc>& mercs)
 {
 	mercs.clear();
@@ -2423,7 +2430,7 @@ bool ListHeadlessPreBattlePlacements(std::vector<NativePlacementMerc>& mercs)
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
 		auto* actor = GetJa2SoldierRepository().resolve(i);
-		if (!IsNativePlacementMerc(actor)) continue;
+		if (!IsHeadlessPlacementMerc(actor)) continue;
 		// The same sides as InitializeNativePlacement finds.
 		UINT8 side = actor->deployment().strategicInsertionCode();
 		if (side == INSERTION_CODE_PRIMARY_EDGEINDEX || side == INSERTION_CODE_SECONDARY_EDGEINDEX)
@@ -2466,7 +2473,7 @@ bool SpreadHeadlessPreBattleMercs()
 	for (SoldierID i = gTacticalStatus.Team[OUR_TEAM].bFirstID; i <= gTacticalStatus.Team[OUR_TEAM].bLastID; ++i)
 	{
 		auto* actor = GetJa2SoldierRepository().resolve(i);
-		if (!IsNativePlacementMerc(actor)) continue;
+		if (!IsHeadlessPlacementMerc(actor)) continue;
 		// Who flew in gets no place at an edge: the sector's own entry puts them
 		// in the middle of the map, as stock's helicopter does.
 		if (actor->deployment().strategicInsertionCode() == INSERTION_CODE_CENTER &&
