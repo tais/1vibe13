@@ -400,6 +400,7 @@ bool IsKnownCoopTacticalIntentReceiptReason(
 		case CoopTacticalIntentReceiptReason::HandItemAsksTimerAndDefuse:
 		case CoopTacticalIntentReceiptReason::HandItemAsksRemoteAndDefuse:
 		case CoopTacticalIntentReceiptReason::HandItemAsksTripwireNetwork:
+		case CoopTacticalIntentReceiptReason::HandItemAsksTripwireDisarm:
 		case CoopTacticalIntentReceiptReason::HandItemNothingThere:
 		case CoopTacticalIntentReceiptReason::HandItemRefused:
 		case CoopTacticalIntentReceiptReason::HandItemBroken:

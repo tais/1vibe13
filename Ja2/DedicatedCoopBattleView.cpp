@@ -1,4 +1,6 @@
 #include "DedicatedCoopBattleView.h"
+#include "DedicatedCoopAttack.h"
+#include "DedicatedCoopWorldUse.h"
 
 #include "Animation Control.h"
 #include "DEBUG.H"
@@ -6,6 +8,7 @@
 #include "GameSettings.h"
 #include "Grid Direction.h"
 #include "Handle Items.h"
+#include "Handle UI.h"
 #include "Interface.h"
 #include "Isometric Utils.h"
 #include "Item Types.h"
@@ -15,6 +18,7 @@
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
+#include "Simulation Commands.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "soldier profile type.h"
@@ -244,8 +248,8 @@ INT32 StrikeGrid(TacticalActor& merc, INT32 grid, INT16& cost, INT16 aim = 0)
 {
 	UINT8 direction = 0;
 	INT32 struck = NOWHERE;
-	const std::uint16_t item = merc.inventory()[HANDPOS].usItem;
-	return FindMeleeActionGrid(merc, grid, item != NOTHING && Item[item].usItemClass == IC_BLADE, direction, struck, cost, aim);
+	const std::uint16_t item = DedicatedCoopMeleeWeapon(merc);
+	return FindMeleeActionGrid(merc, grid, item < MAXITEMS && Item[item].usItemClass == IC_BLADE, direction, struck, cost, aim);
 }
 
 // The aim a shot was priced at; none where it has no price.
@@ -259,9 +263,10 @@ std::uint8_t PricedAim(const CoopTacticalPreviewResult& answered) noexcept
 bool NextAimPrice(const CoopTacticalPreviewResult& answered, TacticalActor& merc, INT32 grid, INT32& points)
 {
 	const INT16 aim = PricedAim(answered);
-	const std::uint32_t kind = Item[merc.inventory()[HANDPOS].usItem].usItemClass;
-	if (kind == IC_BLADE || kind == IC_PUNCH)
+	const std::uint16_t weapon = DedicatedCoopMeleeWeapon(merc);
+	if (weapon < MAXITEMS)
 	{
+		const std::uint32_t kind = Item[weapon].usItemClass;
 		// A blow has one level, which counts as half of stock's number (PreviewMeleeAttack).
 		INT16 cost = 0;
 		if (aim != 0 || TileIsOutOfBounds(StrikeGrid(merc, grid, cost,
@@ -312,11 +317,19 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			// UIOKMoveDestination, on the merc's own level: what is hidden there stays so.
 			BOOLEAN visible = FALSE;
 			const bool secret = DoesGridNoContainHiddenStruct(request.destination, &visible) && !visible;
-			if (!secret && (!NewOKDestination(&merc, request.destination, FALSE, merc.position().level()) ||
+			// Whoever drives moves the vehicle: its way, not that of the merc inside.
+			TacticalEntityId body = request.shooter;
+			std::uint16_t gait = CoopMoveGait(request.aim);
+			TacticalActor* const mover = TacticalMoverFor(request.shooter, body, gait) ? ResolveJa2TacticalEntity(body) : nullptr;
+			if (!secret && (!mover || !NewOKDestination(mover, request.destination, FALSE, mover->position().level()) ||
 					(merc.status().hasAny(SOLDIER_ROBOT) && !TacticalActorRobotics::canBeControlled(merc))))
 				AddFlag(pointer, true, CoopPointerCannotMove);
 			// No price means no way: do not look for it a second time.
-			else if (answered.computed) AddPath(pointer, merc, request.destination, request.aim);
+			else if (mover && answered.computed)
+			{
+				const WalkBackwardsScope way((request.aim & CoopMoveBackwards) != 0);
+				AddPath(pointer, *mover, request.destination, gait);
+			}
 			return;
 		}
 		case CoopTacticalPreviewKind::FirstAid:
@@ -383,6 +396,12 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			INT32 cost = 0;
 			bool facing = false;
 			if (LookPrice(merc, grid, cost, facing) && facing) pointer.actionGrid = grid;
+			return;
+		}
+		default:
+		{
+			INT32 from = NOWHERE, cost = 0;
+			if (PriceDedicatedCoopWorldUse(merc, static_cast<CoopPointerAsk>(request.aim), grid, from, cost)) AddWalkUp(pointer, merc, from);
 			return;
 		}
 	}
@@ -488,6 +507,12 @@ void AnswerDedicatedCoopPointer(const CoopTacticalPreviewRequest& request, CoopT
 			case CoopPointerAsk::Look:
 				if (!LookPrice(*merc, grid, cost, refused)) return;
 				break;
+			default:
+			{
+				INT32 from = NOWHERE;
+				if (!PriceDedicatedCoopWorldUse(*merc, static_cast<CoopPointerAsk>(request.aim), grid, from, cost)) return;
+				break;
+			}
 		}
 		if (cost < 0 || cost > (std::numeric_limits<std::int16_t>::max)()) return;
 		result.computed = true;

@@ -38,6 +38,7 @@
 #include "DedicatedCoopMissionBootstrap.h"
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopSectorExit.h"
+#include "DedicatedCoopSkills.h"
 #include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopAssignments.h"
 #include "DedicatedCoopContract.h"
@@ -204,6 +205,7 @@ constexpr auto PostCombatCheckpointTimeout = std::chrono::minutes(2);
 constexpr auto SecuredSectorStopReturnTimeout = std::chrono::seconds(90);
 // How long a stop on the map waits for what a merc is saying.
 constexpr auto StopLineTimeout = std::chrono::seconds(60);
+constexpr auto HidingTimeout = std::chrono::seconds(60);
 constexpr auto BattleStopTimeout = std::chrono::seconds(120);
 // How long a sector plays on without any connection. A lost line is back sooner.
 constexpr auto NobodyPlaysGrace = std::chrono::seconds(10);
@@ -1543,8 +1545,8 @@ struct DedicatedCoopRuntime::Impl
 	// every order.
 	void noteSectorExits() const noexcept
 	{
-		SetDedicatedCoopSectorExitBusy(returnToMapRequested || retreatPending || sectorLeavePending || autoBandageRunning ||
-			DedicatedCoopMapDepartureWaits());
+		SetDedicatedCoopSectorExitBusy(returnToMapRequested || retreatPending || hidingPending || sectorLeavePending ||
+			autoBandageRunning || DedicatedCoopHidingAccepted() || DedicatedCoopMapDepartureWaits());
 	}
 
 	bool handleBookOrder(const CoopSession::FullEngineCoopCampaignInboundMessage& message) noexcept
@@ -1870,7 +1872,7 @@ struct DedicatedCoopRuntime::Impl
 		// once the field is quiet and this result has been delivered.
 		if (request.action == Action::RetreatFromSector)
 		{
-			if (selfRetirementActive || starterMission != StarterMissionState::Playable || retreatPending ||
+			if (selfRetirementActive || starterMission != StarterMissionState::Playable || retreatPending || hidingPending ||
 				worldDraining || tactical == nullptr || !tactical->server.worldActive() ||
 				request.decision != observedWorldGeneration)
 				return {Outcome::NativeRejected, 0};
@@ -2468,6 +2470,54 @@ struct DedicatedCoopRuntime::Impl
 			return true;
 		}
 		if (code == DedicatedCoopExitGridCode::Planned && left.lost()) (void)CheckForEndOfBattle(FALSE);
+		return true;
+	}
+
+	// "Hide" or "Get intel" out of the skills menu (DedicatedCoopSkills.h). Like the last
+	// ones out of a battle, only that the merc stays behind among the enemies: everybody
+	// goes back to the map. True when this frame has nothing more to do in the sector.
+	bool runHiding() noexcept
+	{
+		if (TakeDedicatedCoopHiding(hiding))
+		{
+			hidingPending = true;
+			hidingDeadline = Clock::now() + HidingTimeout;
+		}
+		if (!hidingPending) return false;
+		const auto drop = [this](const char* reason) noexcept {
+			hidingPending = false;
+			std::printf("[dedicated] hiding abandoned: %s\n", reason);
+			std::fflush(stdout);
+			ScreenMsg(FONT_MCOLOR_LTYELLOW, MSG_INTERFACE, L"%s", L"Nobody went into hiding: something changed first.");
+			return false;
+		};
+		if (!IsJa2TacticalWorldLoaded() || tactical == nullptr || !tactical->server.worldActive())
+			return drop("the sector is gone");
+		if (returnToMapRequested || retreatPending) return drop("somebody leaves the sector");
+		if (!DedicatedCoopMayHide(hiding)) return drop("the merc is not alone and unseen any more");
+		const auto field = captureSecuredSectorEvidence();
+		if (field.tacticalActionsPending || field.interruptPending || field.bulletsPending || field.explosionsPending ||
+			field.dialogueActive || field.dialogueQueued || field.triggerTimerPending || field.autoResolveActive ||
+			field.autoResolvePending || field.meanwhileActive || field.meanwhilePending || field.tacticalTraversal ||
+			field.autoBandageActive || field.boxingActive || field.saveLoadActive || field.uiTransitionPending ||
+			field.customTimerPending || !campaignAnswersSent() || !ordersSettled())
+			// Every other way out of the sector is closed as long as this one is open.
+			return Clock::now() < hidingDeadline ? false : drop("the sector did not come to rest");
+		hidingPending = false;
+		rememberHideoutSurface();
+		if (!stopAdmissionForPostCombatReturn()) return true;
+		const bool hidden = HideDedicatedCoopMerc(hiding);
+		std::printf("[dedicated] merc %u:%u went into hiding (%s): %s\n", unsigned(hiding.merc.slot),
+			unsigned(hiding.merc.incarnation), hiding.skill == CoopSession::CoopSkill::Hide ? "hide" : "intel", hidden ? "done" : "failed");
+		std::fflush(stdout);
+		if (!hidden)
+		{
+			fail(DedicatedCoopRuntimeError::MissionReturnFailed, "mission.hiding", "the merc could not leave the sector");
+			return true;
+		}
+		settleHideoutSurface();
+		holdAdmissionAfterWorldDrain = true;
+		(void)beginWorldDrain();
 		return true;
 	}
 
@@ -3791,7 +3841,8 @@ struct DedicatedCoopRuntime::Impl
 		actorOwnership.beginWorld();
 		worldDraining = false;
 		postCombatReturnArmed = false;
-		retreatPending = false;
+		retreatPending = hidingPending = false;
+		DropDedicatedCoopHiding();
 		if (holdAdmissionAfterWorldDrain)
 		{
 			holdAdmissionAfterWorldDrain = false;
@@ -4381,6 +4432,10 @@ struct DedicatedCoopRuntime::Impl
 	// An accepted retreat out of the loaded battle (runBattleRetreat).
 	DedicatedCoopExitGridPlan retreat{};
 	bool retreatPending = false, retreatWaitLogged = false;
+	// Somebody who goes into hiding among the enemies (runHiding).
+	DedicatedCoopHiding hiding{};
+	bool hidingPending = false;
+	Clock::time_point hidingDeadline{};
 	// `exitGrid` is there already: the last ones out of a battle, next door at once.
 	bool exitGridArrived = false;
 	// Somebody on the way out of a quiet sector that stays loaded (runSectorLeave).
@@ -5440,6 +5495,7 @@ void DedicatedCoopRuntime::pumpAfterCommittedFrame(GameContext& context) noexcep
 	{
 		impl_->adoptSectorLeave();
 		if (impl_->retreatPending && impl_->runBattleRetreat()) return;
+		if (impl_->runHiding()) return;
 		const DedicatedCoopPostCombatReturnEvidence evidence =
 			impl_->captureSecuredSectorEvidence();
 		if (DedicatedCoopPostCombatReturnReady(evidence))
@@ -6028,7 +6084,8 @@ void DedicatedCoopRuntime::close() noexcept
 	impl_->worldDraining = false;
 	impl_->postCombatReturnArmed = false;
 	impl_->holdAdmissionAfterWorldDrain = false;
-	impl_->retreatPending = false;
+	impl_->retreatPending = impl_->hidingPending = false;
+	DropDedicatedCoopHiding();
 	impl_->minimumControllableActors = 0;
 	impl_->starterMission = StarterMissionState::Unprepared;
 }

@@ -41,14 +41,15 @@ enum class DedicatedCoopAssignmentCode : std::uint8_t
 // `inSector` is for a merc who stands in the loaded sector: stock's menu there
 // (DedicatedCoopBattleMenus) and the map over it (DedicatedCoopMapOrders). Without it
 // the order is for somebody on the map, with or without a loaded sector elsewhere.
+// `clicked`: a click on somebody's sleep takes who trains with them along when the
+// campaign's options say so; the others selected with them take nobody along.
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId merc, std::uint8_t kind,
-	std::uint8_t parameter, bool inSector = false) noexcept;
+	std::uint8_t parameter, bool inSector = false, bool clicked = true) noexcept;
 
-// Squad changes co-op leaves out of stock's SquadMenuBtnCallback: a merc
+// A squad change co-op leaves out of stock's SquadMenuBtnCallback: a merc
 // leaving the helicopter over a hostile sector (stock starts everyone
-// aboard's battle) and a spy leaving cover (stock checks whether the spy now
-// meets the enemy). The server refuses them and the squad box shows them as
-// squads the merc can't join.
+// aboard's battle). The server refuses it and the squad box shows squads the
+// merc can't join.
 bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept;
 
 #endif

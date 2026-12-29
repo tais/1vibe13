@@ -62,15 +62,34 @@ bool LeaveEscortBehind(UINT8 profile)
 }
 }
 
+namespace
+{
+// Out of hiding among the enemies: the merc stands where they vanished, and stock lets the
+// squad arrive in its own sector, which starts the battle if anybody is there to fight.
+// (Stock also puts everybody of a loaded sector back where they came in; a squad that
+// arrives in a loaded sector is put there by its arrival.)
+void ArriveOutOfHiding(TacticalActor& merc)
+{
+	auto& deployment = merc.deployment();
+	deployment.strategicInsertionCode() = INSERTION_CODE_GRIDNO;
+	deployment.strategicInsertionData() = merc.longAction().contextGrid();
+	GROUP* const group = GetGroup(deployment.groupId());
+	if (!group) return;
+	// An arrival that has to wait is put off from now on, not from the last journey.
+	group->uiArrivalTime = GetWorldTotalMin();
+	GroupArrivedAtSector(group->ubGroupID, TRUE, TRUE);
+}
+}
+
 bool DedicatedCoopSquadChangeDeferred(const TacticalActor& merc) noexcept
 {
 	const INT8 assignment = merc.assignment().current();
-	return SPY_LOCATION(assignment) || (assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&
-		NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0);
+	return assignment == VEHICLE && merc.deployment().vehicleId() == iHelicopterVehicleId &&
+		NumNonPlayerTeamMembersInSector(merc.deployment().sectorX(), merc.deployment().sectorY(), ENEMY_TEAM) > 0;
 }
 
 DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identity, std::uint8_t kind,
-	std::uint8_t parameter, bool inSector) noexcept
+	std::uint8_t parameter, bool inSector, bool clicked) noexcept
 {
 	using Code = DedicatedCoopAssignmentCode;
 	using Kind = DedicatedCoopAssignmentKind;
@@ -120,6 +139,7 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 				// The player has physically changed the squad: no desired squad remains.
 				merc->assignment().mergeTraversalAllowance() = 0;
 				merc->assignment().desiredSquad() = NO_ASSIGNMENT;
+				if (SPY_LOCATION(before)) ArriveOutOfHiding(*merc);
 				return settle(true);
 			}
 			case Kind::Doctor:
@@ -153,10 +173,15 @@ DedicatedCoopAssignmentCode ApplyDedicatedCoopAssignment(TacticalEntityId identi
 			}
 			case Kind::Rest:
 				if (merc->assignment().isAsleep()) return Code::Unchanged;
-				return settle(SetMercAsleep(merc, FALSE) != FALSE && merc->assignment().isAsleep());
+				if (SetMercAsleep(merc, FALSE) == FALSE || !merc->assignment().isAsleep()) return settle(false);
+				// TeamListSleepRegionBtnCallBack.
+				if (clicked) HandleTrainingSleepSynchronize(merc);
+				return settle(true);
 			case Kind::Wake:
 				if (!merc->assignment().isAsleep()) return Code::Unchanged;
-				return settle(SetMercAwake(merc, FALSE, FALSE) != FALSE && !merc->assignment().isAsleep());
+				if (SetMercAwake(merc, FALSE, FALSE) == FALSE || merc->assignment().isAsleep()) return settle(false);
+				if (clicked) HandleTrainingWakeSynchronize(merc);
+				return settle(true);
 			case Kind::Unescort:
 			{
 				// AssignmentMenuBtnCallback's Unescort: John and Mary only go together.

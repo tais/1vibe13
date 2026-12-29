@@ -7384,14 +7384,15 @@ Differences from stock, for later slices:
   menus come later (S2b, below, brings the sleep and contract columns). A right click on a name only selects (stock also opens
   the inventory outside the 1280x720 layout); stock's right click selects
   the sector only for rebel command, and that quirk is kept.
-- A right click on the destination ends only the local plot; stock also
-  cancels the squad's route, which the server does not offer yet.
-- No Ctrl or Shift multi-select. The selection is kept by merc, where stock
-  keeps a row number.
+- A right click on the destination ended only the local plot then. Since
+  2026-12-26 it takes the squad's way away as in stock, and those of all the
+  others selected with it (same section as the next line).
+- The selection is kept by merc, where stock keeps a row number. Several
+  mercs can be selected since 2026-12-26 ("The character panel, several mercs
+  and the levels of the map").
 - Once the list scrolls (more mercs than rows), stock mixes shown rows and
   list rows in its highlights; the client uses list rows.
-- The underground map is not drawn; an underground merc's sector shows its
-  surface box.
+- The levels below the ground are drawn since 2026-12-26 (same section).
 - The flashes and the glow run on the client's own millisecond clock.
 
 Tests: `MapTeam` in `full_engine_coop_client_campaign_action_input_tests`
@@ -7842,6 +7843,8 @@ features come (`DedicatedCoopSquadChangeDeferred`):
 - a merc leaving the helicopter over a hostile sector (stock starts everyone
   aboard's battle);
 - a spy leaving cover (stock checks whether the spy now meets the enemy).
+  Done since 2026-12-29, see "Using the world, and every key and click of a
+  sector".
 
 The server sends these mercs' joinable squads as squads they can't join, so
 the box shows them grey and a click brings stock's "can't join" box
@@ -7853,7 +7856,7 @@ with 64-bit shading masks, so a squad box listing all 40 squads fits.
 Differences from stock, for later slices:
 - There is no multi-selection, so an order goes to one merc (stock's
   `SetAssignmentForList` gives it to every selected merc).
-- The helicopter over a hostile sector and spies can't change squads, as
+- Mercs in the helicopter over a hostile sector can't change squads, as
   above.
 
 Tests:
@@ -9813,7 +9816,7 @@ in `Ja2/FullEngineCoopClientPresentationInventoryNative.cpp`):
   click does, so the gun's cursor is the one that works.
 - A bayonet (`WM_ATTACHED_BAYONET`) gets no cursor. Stock shows the knife,
   but co-op's melee command takes only a blade or a fist in the hand. See the
-  server gap below.
+  server gap below. (Since 2026-12-29 it has stock's knife and stabs.)
 - Otherwise the item's own cursor: the target cursor for a gun, the knife or
   punch cursor for a blade or fist, the toss cursor for a grenade or thrown
   item, the trajectory cursor for a launcher (a grenade launcher or mortar;
@@ -10112,9 +10115,8 @@ Negative controls:
   distance and the choice of exactly the placed pair.
 
 Left:
-- A bayonet attack has no co-op action. Stock attacks with the bayonet
-  through the knife cursor; co-op's melee takes only a blade or a fist in
-  the hand.
+- Nothing: since 2026-12-29 the melee command takes the bayonet too, with
+  stock's knife cursor.
 
 ## Slice 8, part 1: sgp draws stock's cursor decorations (no client change yet)
 
@@ -14404,8 +14406,8 @@ gone from the screen.
 **Records.** Stock draws from soldiers, so the client's soldiers now hold what stock looks for. Three chapters of the
 shared book carry it: how the campaign is played (`CoopCampaignRules`: inventory, attachments, squad size, traits and what
 else decides how something is drawn), a sheet for each merc of the team (`CoopMercSheet`) and every item in every slot
-with its attachments, contents and load (`CoopItemRecord`). Of a teammate's merc the sheet is the short one: what stock
-shows of a merc in the team panel, no skills, no contract. Only a page that changed is sent. `CoopClientMercRecords` puts
+with its attachments, contents and load (`CoopItemRecord`). The sheets are complete, for the map's panel shows every merc of
+the team; of a teammate's merc only the face's gear and the hands are sent. Only a page that changed is sent. `CoopClientMercRecords` puts
 all of it on the client's soldiers as real `OBJECTTYPE`s and keeps it, and the loaded faces, over every exchange of those
 soldiers. Stock's laptop fills the same soldiers, options and list of the packs' contents (`LBEArray`) with its copy of the
 campaign and empties them when it closes. So `ReleaseCoopClientStockPanels` lets go of everything before the laptop opens,
@@ -14540,21 +14542,17 @@ Enrico waits for an answer belongs to Unfinished Business.
 - **Orders.** `Multiplayer/CoopLaptopOrders.h`: the chapter Laptop has fifteen kinds in use; the last three
   (`SubscribeWho`, `SwitchFactories`, `DismissMilitia`) are in the chapter LaptopOrders2.
 
-**What the market tells, on the map.** Stock's two last buttons beside the filters are there: Weather (R) and Intel (Q), with
-stock's pictures, colours, symbols, words and the note that comes with the first look. The server works both maps out with
-stock's own `DetermineMapIntelData` and sends them as pages 0 and 1 of the chapter Intel (`Multiplayer/CoopIntelMap.h`,
-`Ja2/DedicatedCoopIntelMap.*`, `Ja2/CoopClientIntelMap.*`): generals and terrorists the team knows of, raids, transports,
-turncoats, factories and the places the quests' script marks. Both also come while a sector is loaded, because the map can
-be opened over it. Once the intel map was looked at, a sector's box says the same
-in words, as in stock. The Weather button is only there when the settings allow rain, storms or snow. The button of the
-disease map is missing (the setting is off); its place stays free.
+**What the market tells, on the map.** What the team bought or found out is on stock's Intel map (Q) and in a sector's box:
+generals and terrorists the team knows of, raids, transports, turncoats, factories and the places the quests' script marks
+("The character panel, several mercs and the levels of the map" says how it gets there). Something just bought shows
+within seconds, also on the map over a loaded sector.
 
 Found on the way: a second line of text for the same sector on the intel map was built with the text as an argument of its
 own `swprintf`, which on some systems loses the first line, in single player too. A client whose own setting keeps only a
 few reports of battles in its saves would also have cut the server's history.
 
 Tests: `coop_laptop_orders`, `native_coop_laptop_orders` (the company, the market, photos, the subscription, the factories,
-the roster, flowers and the queen, the two maps, and that the pages change nothing on a client), `native_campaign_sections`,
+the roster, flowers and the queen, what the Intel map shows after buying, and that the pages change nothing on a client), `native_campaign_sections`,
 `coop_client_map_knowledge`, `full_engine_coop_client_campaign_action_input` (buttons and keys). The probes
 `full_engine_coop_installed_laptop.py` (thirteen pages more) and `full_engine_coop_installed_map_filters.py` (weather, intel)
 have not run on the installed game yet.
@@ -14847,8 +14845,8 @@ mercs on the way about that move; it lands them where the zone is when they arri
 follows the zone (`PostponeDedicatedCoopAimLanding`): the checked landing refuses a merc bound for the old place, and that
 refusal ended the server.
 
-Weather and intel came later with the laptop's sites ("Every page of the laptop"). Left: disease on the map, the levels below
-the ground, the items' list, militia orders with a right click, and flying the helicopter.
+Left: the items' list, militia orders with a right click, and flying the
+helicopter. The levels below the ground are in "The character panel, several mercs and the levels of the map".
 
 Tests: `coop_campaign_knowledge`, `coop_client_map_knowledge`, `native_campaign_knowledge`,
 `native_campaign_aim_arrival_dispatch` (the zone moved while a merc was on the way), and
@@ -15008,8 +15006,7 @@ order of Alt+Shift+V, every key); `native_coop_skills` (the server against stock
 operator with militia who have mortars next door, a skill used and refused and who says so, a display on and off, the coloured
 tiles, the plan, a part for the robot, another sector).
 
-Not done: "Hide" and "Get Intel" (stock takes the merc off the map and leaves the sector at once; the server says so in words);
-the robot's own inventory panel, so nothing can be taken out of it; the small signs on
+"Hide" and "Get Intel": see "Using the world, and every key and click of a sector". Not done: the robot's own inventory panel, so nothing can be taken out of it; the small signs on
 a face for a merc who spots, focuses, drags or listens. Stock's planning mode has no key and no code that starts it, so there
 is nothing to rebuild. None of this has been tried on the installed game yet.
 
@@ -15255,7 +15252,8 @@ the server checks it again and carries it out as stock's menu does (`Ja2/Dedicat
 - The menus of all mercs are kept up to date a few at a time, so a page is at most some seconds old; after an order the
   sector's menus follow at once.
 
-The Vehicle line stays grey: co-op has no vehicles. As in stock, the spy's box works on somebody who is in hiding already.
+The Vehicle line stays grey: co-op has no vehicles. As in stock, the spy's box works on somebody who is in hiding already; the way
+into hiding is the skills menu in the sector, the way out the squad box.
 
 Tests: `coop_book` (pages and orders), `full_engine_coop_client_campaign_action_input` (the chain of boxes),
 `native_coop_assignments` (lines against stock's rules, prices and debts, both questions, a stranger's order, a won sector and
@@ -15316,10 +15314,158 @@ The server answers about what the side sees and nothing else. A price would tell
 or a locked blow at an enemy who was lost, a blow at a tile where nobody visible stands and a hand over a tile without
 visible items get no number (`PreviewAimedFirearmAttack`, `PreviewMeleeAttack`, `AnswerDedicatedCoopPointer`).
 
-Not done: a passenger's name shows the squad instead of the vehicle, the marks of a move for the whole squad, exchanging
-places, and the mouse picks people by the box of their picture instead of its pixels.
+Not done: a passenger's name shows the squad instead of the vehicle, the marks of a move for the whole squad,
+and the mouse picks people by the box of their picture instead of its pixels.
 
 Tests: `coop_battle_view`, `native_coop_battle_view`, `native_coop_move_preflight`, `full_engine_coop_client_cursor_policy`.
+
+## Using the world, and every key and click of a sector (2026-12-26)
+
+The chapter WorldUse of the shared book (`Multiplayer/CoopWorldUse.h`; server `Ja2/DedicatedCoopWorldUse.cpp`, client
+`Ja2/CoopClientWorldUse.cpp`) is what a merc does with the world that had no order yet. Page 0 has the places in the sector
+that can be used and what each merc knows of them, page 1 the questions open for this player's mercs, page 2 the people the
+X-ray device shows. The mouse asks for the price in the pointer preview (`CoopPointerAsk` 8 to 14), stock's functions do
+the work, and a refusal carries its reason as a number, which the client says in stock's words.
+
+No question holds the server up. Stock's functions `StealItems` and `startConversation` leave theirs on page 1 instead of
+opening a box; it stands until it is answered or until what it is about is over (somebody walked away, is down, the turn
+ended, another sector). When a player leaves, whoever gets the merc sees the open question. The first answer counts, and a
+late one is told as too late.
+
+| Stock | In co-op |
+|---|---|
+| Computers, file cabinets, taps, soda machines, games, wheels (`HandleHackCursor`) | the action cursor over it, grey for a merc who knows how, red otherwise; the walk there and the action |
+| Hand cursor with Ctrl: rob an enemy, or a merc of your own with "access other mercs' inventories" | the price, the walk, the struggle, and stock's list of what was found. Another player's merc is refused |
+| Hand cursor on an empty tile: feel for something hidden | yes; not on a tile with your own mine flag, which has its own question |
+| Jump over somebody who lies in the way, or with Shift+Alt over a gap or something low | the jump cursor, only where the server says it is possible |
+| Function menu (Ctrl+.) | canteens, clothes and disguise off, its test, better gear (your own mercs only), the militia's gear |
+| Talk with an enemy who can be captured | stock's four buttons: demand, give up, distract, recruit; in the ring "Abandon fight?" |
+| Prisoners | an enemy side that gives up is captured as in stock; handcuffs and fists on a prisoner were there already |
+| Surgery question on first aid, with or without a blood bag | asked before the medic goes; the bag is used up only once the medic can go |
+| First aid for militia, civilians and others | yes |
+| X-ray device | in the hand, used like stock's; the people show on the radar |
+| Range key (F) | stock's lines, only for the player who asks, and the tile's number, room and height |
+| Changing places by mouse with a bystander | stock's cursor in turn with the talk cursor, a second each |
+| Walking backwards | Alt with the move cursor, also in the price |
+| Esc with nobody walking | puts down what the merc drags, then the raised weapon |
+
+Already there before: switches with their question, booby traps, blue flags, bombs, timers and remotes, wire cutters, repair
+kit, jar, can, refuelling, camera, blood bag, splint, handcuffs, applying an item, the corpse box
+(`Tactical/HandItemUse.cpp`), breaking a window, dragging, turncoats (`Ja2/DedicatedCoopSkills.cpp`), J and Shift+J.
+
+Added on 2026-12-29:
+
+- **Cutters on a tripwire** the team knows of: stock's question first, then the merc goes and disarms it. Stock from afar
+  cuts the fence without looking for the wire; co-op asks before the walk.
+- **The bayonet.** A gun set to it has stock's knife cursor, a stab's price and stock's stab, with the walk up to the enemy
+  (`DedicatedCoopMeleeWeapon`). Fire at a tile or a person in that mode is still refused.
+- **Excerpts of a talk that distracts** show over whoever talks, to every player who has them in view.
+- **Hide and Get Intel** of the skills menu. The server takes the order, waits until nothing in the sector is half done, asks
+  stock again (alone, unseen, taken for one of them) and runs stock's skill; everybody goes back to the map as after a
+  retreat (`runHiding`). When something changed first, both players read so. The squad box brings the merc out again where they
+  vanished, and enemies there are a battle without a retreat, as in stock (`ArriveOutOfHiding`).
+- **The mercs' lights** (G) are stock's own files. Only the player who switched them on sees them, and only at night.
+- **N** goes through the people under the mouse from front to back, then to the ground, then to the front again; stock goes by
+  slot number. **Shift** with the mouse beside somebody counts only who stands on the tile itself.
+
+### Every key and click
+
+From `Turn Based Input.cpp`, `Real Time Input.cpp` and `Handle UI.cpp`. "Gestures" is a slice of its own that was not joined
+when this was written; the panels, the item box, the vehicles, the exit menu and the laptop are.
+
+| Key or click | Stock | Co-op |
+|---|---|---|
+| Left click, double click, both buttons, rubber band | walk, run, act, squad walks, pick several | works |
+| Right click, held right button, Alt+right click | action cursor, movement menu, skills menu | works |
+| Ctrl+right click | vehicle menu | works, a right click on the vehicle is enough |
+| Alt or Ctrl held | walk backwards; hand cursor | works |
+| Shift held beside somebody | walk there instead of talking | works |
+| Wheel, Alt+wheel | previous or next merc; stance | works |
+| Middle button, Alt+middle | look; fire mode | works |
+| Fourth button, with Alt, with Shift | level in view; climb; through a window | works |
+| Fifth button, with Alt | stealth for all; reload | works |
+| ALTERNATE_MOUSE_COMMANDS in the ini | another set for wheel and buttons | no: off by default, every one of them has a key |
+| Arrows, `/`, Tab, Insert, Backspace, F12 | scroll, centre, roofs, overhead map, radar, messages | works |
+| Page Up, Page Down | climb, or stance | works |
+| Home | raised cursor | works |
+| Delete, End | line of sight, cover | works |
+| Esc | stop, close, put away | works |
+| Enter | next known enemy, in your turn | works |
+| Ctrl+Enter | unlock a stuck screen | no: the client's screen is never locked |
+| Space, Shift+Space, 1 to 0, F1 to F10 | choose a merc or a squad | works |
+| Ctrl+Left, Ctrl+Right, Alt+Shift+T | order of the portraits | works |
+| Pause | pause | works, for both players |
+| `` ` `` | the merc's panel | works |
+| Alt+`` ` ``, Alt+1 to 0 | gear templates and quick items | gestures |
+| `=` | group of all mercs | works |
+| Alt+`-` | music softer (louder only in test builds) | works |
+| `,` `.` `q` | locked shot, sights | works |
+| Ctrl+`.` | function menu | works |
+| `\` | break the window ahead, or drag | works |
+| `*` with Ctrl | red item glow | works |
+| `$` with Ctrl | item list of the sector | no: a display helper of the ini |
+| `$`, A, Alt+A | skills menu; bandage all | works |
+| Ctrl+A, Ctrl+B, Ctrl+Alt+A | building plan | works |
+| B, Alt+B | fire mode | works |
+| C, Alt+C, Ctrl+C, Shift+C | crouch, traps, cover menu, danger | works |
+| D, Ctrl+D | end the turn, turns now | works |
+| Shift+D | tooltips on and off | works |
+| E | next enemy the merc sees | works |
+| Shift+E, H, K, N, Q, Shift+B, F, M, S and A with their Ctrl and Alt forms | moving gear between hands, slings, backpacks, floor and pockets | gestures |
+| F | range, tile, and the tile set when the ini asks for it | works |
+| Alt+F | camera goes along | works, with the selected merc |
+| Ctrl+F | pictures a second | no: a cheat |
+| G | the mercs' lights | works, for the player who presses it |
+| Ctrl+Q | high angle for grenade launchers | works, for both players; the message names who changed it |
+| Shift+G | cursor of a launcher's burst | no: a burst uses the gun's cursor |
+| Ctrl+Alt+G | formation | works |
+| Ctrl+Alt+I | item glow | works |
+| J, Shift+J, Alt+J | climb, window; hand over a merc (co-op's own) | works |
+| L, Ctrl+L, Alt+L | look; load | works |
+| Shift with L, O, P, T and Y; k | light, scope, stock, the thing itself, laser; key ring | works |
+| M | map | works |
+| N | cycle the target under the mouse | works |
+| O, H, Y | options, help, chat | works |
+| P, S, C, Alt+S | stances; save | works |
+| R, Alt+R, Shift+R | run, reload, reload all | works |
+| U | the action cursor | works |
+| T | tree tops | works |
+| Ctrl+T | forced turns | works |
+| Shift+V, Alt+V, V | sight, traps, difficulty and settings (co-op's own) | works |
+| Ctrl+V, Ctrl+Shift menus of gear | gear menus | gestures |
+| W, Ctrl+Alt+W | turn; wire frames | works |
+| X, Ctrl+X, Alt+X | change places, or lie down with nobody there; sneak into turns; leave | works |
+| Z, Alt+Z | stealth | works |
+| Ctrl+Alt+S | takes the merc out of every squad | no: the assignment menu gives them another squad or other work |
+| Ctrl+Z | locks the mouse into the window | no: the system's own window |
+| Keys that ask for a cheat level or a test build | | never |
+
+**Rules that need saying.**
+
+- "Give up" is for the whole squad, the other player's mercs too, just as the answer to the enemy's own offer is; either
+  player may say it. The enemy takes three prisoners at most. When somebody able is left in the sector the fight goes on: the
+  server writes stock's line into the log and does not close the battle (`DedicatedCoopFightGoesOnAfterCapture`).
+- Esc closes a question and does nothing. In stock's box for a prisoner Esc counts as its last button, which costs points for a
+  talk or tries to win the enemy over; co-op leaves that out.
+- The militia drops or picks up gear only without a battle, and the player reads why not.
+- Hide and Get Intel give up after a minute when the sector does not come to rest, and both players read so.
+- A place is used only when the merc can pay the whole price shown. Stock asks only for the points of the walk and then says
+  no at the machine.
+- An order that could not go out, because another one was under way, is said aloud. It is never dropped without a word. Nor
+  does one that waited longer than three seconds, behind the options or in the paused game, still go out afterwards.
+- With Ctrl held the hand cursor is up, but the merc's panel keeps its own clicks: Ctrl with a right-click still opens the box
+  of a stack.
+
+Not done, on purpose: a merc on a roof does not reach a tap or a computer in the room below, which stock allows because it
+only looks at the ground (`InteractiveActionPossibleAtGridNo`). A car does not drive backwards with Alt, and nobody aboard
+uses the hand cursor. None of this has been tried on the installed game yet.
+
+Tests: `coop_world_use` (the messages, stock's cursors, what the mouse may mean), `native_coop_world_use` (applied, refused,
+too late, a player who drops out with a question open, no box on the server), `full_engine_coop_client_cursor_policy`,
+`native_coop_move_preflight` and `authoritative_ground_drop` (the tripwire), `native_coop_melee_approach` (the bayonet),
+`native_coop_skills` and `native_coop_on_assignment_battle_hiding` (into hiding and out of it),
+`native_campaign_economy` (the accounts while somebody hides), `full_engine_coop_client_presentation_interaction` (N and Shift).
+The unloading of the sector when somebody hides has no test: it needs the installed game.
 
 ## Autoresolve and placement
 
@@ -15366,6 +15512,104 @@ Not seen on the installed game yet: both windows were built and tested without i
 Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
 `--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
+
+## The character panel, several mercs and the levels of the map
+
+**The panel.** The place at the left of the strategic map held the client's own text lines. It now has stock's character
+panel: portrait and names, the ten stats with their bars and the arrows of what improved, life, energy, morale and health,
+the item in the hand, assignment, contract, salary, deposit, insurance, how a merc arrived and when they are due. Stock's
+own code draws it (`RenderCharacterInfoBackground`, `DrawFace`, `HandleCharBarRender` in `Strategic/mapscreen.cpp`, opened in
+`Strategic/MapCharacterHost.h`). `Ja2/CoopClientMapPeople.*` puts copies of the team's soldiers into the client's empty
+campaign for it, out of the merc records and the page `Multiplayer/CoopMapCharacter.h` (chapter `MapCharacter`: contract, pay,
+insurance, arrival and what the merc's owner may do), and takes them away again before a sector's own soldiers come. What
+stood in the text lines goes to the message list, once each (`CoopClientMapNotes.h`), or is said by stock's boxes. Only
+when the panel's pictures are missing do the text lines come back.
+
+**Over a loaded sector** (M) the panel, the selection of several, the levels and the other maps are the same. There the
+client's soldiers are the battle's, so the map's people get soldiers of their own, and stock's code finds those only while
+the map is drawn or reads its input (`CoopClientMapStage` in `Ja2/CoopClientMapPeople.h`). What the mercs carry and their
+faces exist once and change over with them. The server sends the sheet of every merc of the team, wherever they are and
+whoever leads them, also while a sector is loaded, and the pages of the panel, the levels and the other maps too. An order
+for several mercs goes by the same rules there as one for a merc alone (`AssignDedicatedCoopMapMerc`): in a fight, or when
+the clicked merc is the other player's, nobody does it and a box says why; of the others each who may does it.
+
+**Several mercs.** Ctrl and a click on a name adds somebody or takes them out, Shift and a click selects everybody up to that
+row, a right click with Shift everybody alike, and 1 to 0 the squads (Shift: 11 to 20). An assignment, sleep, a squad, a
+place in a vehicle or a contract then goes to the server as one order (`Multiplayer/CoopMapCharacter.h`, order
+`CoopMapGroupOrder`). The server asks stock's rules for each merc: whoever can, does it, and one box says who could not, as
+stock's multi-select does. Only one's own mercs can be among several. A contract asks for the sum first; Dismiss, the
+insurance and the gear are for one merc. Militia training asks once for the fees of every unpaid sector the selected can train
+in, with stock's words, and the server pays each of those sectors once. With a car go who rides in it, and of teachers and
+pupils those with the same stat. When the campaign's options say so, pupils sleep and wake with the teacher who was clicked.
+Stock has no selecting by dragging, so co-op has none.
+
+**Below the ground.** Insert and Delete, or the four places beside the filter buttons, show the levels: stock's picture of
+the level, black where nobody has been, the squads there, the items with the Items filter on, and the sector box with the
+two lines stock has there. The server sends the sectors as page 1 of the chapter Country (`Multiplayer/CoopUnderground.h`),
+and only those the team has been in: stock's client process would know the whole list. Stock's odd rule for Airspace is
+kept: going down with it on presses the button once more. Nobody plans a way below the ground, as in stock.
+
+**Weather, Intel and Disease.** The last three buttons under the map, and D, R and Q, show stock's other maps: the weather of
+every sector, what the open quests and bought news say of places (the marks, the words, and a line in the sector's box), and
+the sickness the team found. Stock's own code makes them on the server (`GetMapColourForWeather`, `GetMapColourForDisease`,
+`DetermineMapIntelData`), which looks every five seconds, and over a loaded sector when the campaign's minute or the team's
+intel has changed, and sends them as page 2 of the chapter Country (`Multiplayer/CoopMapColours.h`). As in stock the
+Weather button is there only when the campaign has rain, snow or sandstorms, and Disease only with the strategic disease on; each says once what it shows. A page has room for about thirty
+sectors with long texts; what comes after them is left out.
+
+**Under the map** stand the name of the selected sector and its radar picture, once the team has been there. Income and
+expenses are empty here; the part "leftovers" of the full-UI plan sends them.
+
+### Every key and click of stock's map screen
+
+"Yes" works as in single player. The names are the parts of the full-UI plan that own what is missing.
+
+| Stock | In co-op |
+|---|---|
+| Esc: closes what is open, then the selection of several, then leaves for the sector | Yes, over a loaded sector always to that one. For one second after a box has closed, Esc leaves nothing |
+| Pause; Space, + = and -, _ | Yes, for the player with the time controls. For the other one a box says who has them |
+| Left, Right, Page Up, Page Down; the wheel on the list and the panel | Yes: the merc before and after, the first and the last |
+| Up, Down, Home, End, Shift+Page Up, Shift+Page Down; the wheel, arrows and bar of the message list | Yes |
+| Insert, Delete; the four levels | Yes. Ctrl+Delete, everything in the sector inventory, belongs to map-inventory |
+| F1 to F6; the six buttons over the list | Yes, again for the other way round. Alt+F1 sorts by number |
+| 1 to 0, Shift+1 to 0 | Yes: the squads 1 to 20, one's own mercs of them |
+| Alt+A; C; a click on assignment, sleep, contract | Yes, for several mercs too. C is for the merc in the panel alone |
+| A, I, M, T, W, Z; the six filter buttons | Yes. Over a loaded sector M goes back to it, and the Mines button is for the mines |
+| V; O; H; Y | Yes: the campaign's settings, options, help, chat |
+| Ctrl+S, Ctrl+L, Alt+S, Alt+L; Alt+X | Yes. Loading asks everybody first |
+| E, R, A, Page Up, Page Down, Esc over the pre-battle panel | Yes |
+| Backspace; a click on the face | Yes: ends what is being said |
+| L; the Laptop button | Yes: stock's own laptop. The map's people make room for it |
+| Enter, `; a click on the hand; a right click on the face | Ready (`BindCoopClientMapInventory`), waiting for map-inventory, which has the panel they open |
+| U, K, S, comma, full stop, < > / ? and the \\ key; Ctrl+Tab | map-inventory: the sector inventory, the key ring and the item box |
+| Shift+E, H, K, N, W, D and Ctrl+Shift+S | map-inventory: drop, swap hands, sling, goggles, drop all, delete, sell |
+| D, Q, R; the Disease, Intel and Weather buttons | Yes. Weather and Disease only when the campaign has them, as in stock |
+| F7 to F12, ', F, G, and the cheats with Ctrl or Alt (A, T, W, Z) | No: they are test keys, and G is for the old multiplayer |
+| Left click on the map: selects a sector; again: who goes, and the way | Yes |
+| Left click with Items on | map-inventory: the sector's items |
+| Left click with Militia on, right click with it on a town | The right click opens the militia box. Sending militia about, which is off in the options this game comes with, is not done |
+| Left click in airspace: the landing zone, the helicopter | Yes |
+| Right click on the map: ends or shortens a way, or the sector box | Yes. The box's Inventory button is map-inventory's |
+| The list: name, assignment, location, destination, contract, sleep, with left, right, Ctrl and Shift | Yes. A right click on a destination ends the ways of all the selected, wherever they are (`CoopClientMapWays.h`) |
+| The panel: contract button, the arrows from merc to merc, the bars' help text | Yes |
+| The clock and the time arrows; Tactical, Options | Yes. Co-op's own: a right click on the clock offers the time controls to the other player |
+| Trash can, weight, camouflage | map-inventory: they are on the panel with the pockets |
+| All help texts | Yes |
+
+**Different from stock.**
+
+- Only one's own mercs can be selected together and ordered. The other player's are shown.
+- When a vehicle has no place for one of the others selected, the box for several says so, not stock's own words about the
+  vehicle.
+- The points of work over the face of a doctor, mechanic or pupil are worked out with the client's own `Ja2_Options.ini`.
+
+Tests: `coop_map_character` (the page, the order, the keys, the notes), `native_coop_map_character_orders` (the server's
+answer for each merc of a group), `native_coop_map_character_640`, `_1024` and `_1280` (stock draws twelve mercs, the client
+draws them from the server's pages, and no dot differs: healthy, wounded, asleep, on the road, on the way from the airport,
+dead, repairing, the robot, a car, a passenger, a trainee, a captive; all once more over a loaded sector, whose own soldier
+keeps their place, life and gun; then the three levels below the ground the same way),
+`coop_client_map_knowledge` and `native_campaign_knowledge` (the pages of the levels and of the other maps), and `MapTeamSeveral`,
+`MapTeamCars`, `MapAssignMilitiaSeveral` and `MapFilters` in `full_engine_coop_client_campaign_action_input`. Not seen on the installed game yet.
 
 ## Stock's item box, stack popup, money box and key ring (2026-12-26)
 

@@ -1,5 +1,6 @@
 #include "DedicatedCoopTacticalPreview.h"
 #include "DedicatedCoopBattleView.h"
+#include "Handle UI.h"
 #include "Simulation Commands.h"
 #include "TacticalWorldAdapter.h"
 
@@ -59,7 +60,8 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 		TacticalMovePreview move;
 		// Whoever drives moves the vehicle, on its points.
 		TacticalEntityId body = request.shooter;
-		std::uint16_t mode = request.aim;
+		std::uint16_t mode = CoopSession::CoopMoveGait(request.aim);
+		const WalkBackwardsScope way((request.aim & CoopSession::CoopMoveBackwards) != 0);
 		if (!TacticalMoverFor(request.shooter, body, mode) ||
 			!PreviewTacticalMove(body, request.destination, mode, move) || !move.computed)
 			return result;

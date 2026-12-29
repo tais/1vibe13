@@ -211,6 +211,17 @@ extern BOOLEAN		gfUIInDeadlock;
 extern BOOLEAN		gfUIMouseOnValidCatcher;
 extern SoldierID		gubUIValidCatcherID;
 extern BOOLEAN		gUIUseReverse;
+// A route looked for as with stock's Alt held (backwards), or without it.
+class WalkBackwardsScope
+{
+public:
+	explicit WalkBackwardsScope(bool backwards) noexcept : before(gUIUseReverse) { gUIUseReverse = backwards ? TRUE : FALSE; }
+	~WalkBackwardsScope() { gUIUseReverse = before; }
+	WalkBackwardsScope(const WalkBackwardsScope&) = delete;
+	WalkBackwardsScope& operator=(const WalkBackwardsScope&) = delete;
+private:
+	const BOOLEAN before;
+};
 
 
 extern BOOLEAN		gfUIHandleShowMoveGrid;
@@ -352,6 +363,7 @@ void UnSetUIBusy( SoldierID ubID );
 
 UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent );
 UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent );
+UINT32 UIHandleLABeginLockOurTurn( UI_EVENT *pUIEvent );
 void CheckForDisabledRegionRemove( );
 
 void BeginDisplayTimedCursor( UINT32 uiCursorID, UINT32 uiDelay );
@@ -379,6 +391,9 @@ void GotoLowerStance( TacticalActor *pSoldier );
 void GotoHeigherStance( TacticalActor *pSoldier );
 
 BOOLEAN IsValidJumpLocation( TacticalActor *pSoldier, INT32 sGridNo , BOOLEAN fCheckForPath);
+// The rule and the jump themselves, for a player whose mouse and keys are on another machine.
+BOOLEAN MayJumpTo( TacticalActor *pSoldier, INT32 sGridNo, INT8 bLevel, BOOLEAN fOverPerson, BOOLEAN fKeysHeld );
+void BeginJumpTo( TacticalActor& soldier, INT32 usMapPos );
 
 void PopupAssignmentMenuInTactical( TacticalActor *pSoldier );
 void PopupMilitiaControlMenu( TacticalEntityId actor ); //lal

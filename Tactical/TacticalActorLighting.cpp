@@ -96,7 +96,9 @@ bool hasValidLightHandle(
 		 actor.renderState().lightSprite() < MAX_LIGHT_SPRITES);
 }
 
-const char* lightTemplateFor(
+}
+
+const char* TacticalActorLighting::personalLightFile(
 	TacticalActor& actor)
 {
 	const std::int16_t visionRangeBonus =
@@ -108,7 +110,6 @@ const char* lightTemplateFor(
 	if (visionRangeBonus >= NIGHTSIGHTGOGGLES_BONUS)
 		return "Light3";
 	return "Light2";
-}
 }
 
 bool TacticalActorLighting::createPersonalLight(
@@ -125,7 +126,7 @@ bool TacticalActorLighting::createPersonalLight(
 		return true;
 
 	const std::int32_t sprite =
-		LightSpriteCreate(lightTemplateFor(actor), 0);
+		LightSpriteCreate(personalLightFile(actor), 0);
 	if (sprite < 0 || sprite >= MAX_LIGHT_SPRITES)
 	{
 		DebugMsg(

@@ -3834,7 +3834,7 @@ INT16 GetAPsToUseRemote( TacticalActor *pSoldier )
 }
 
 
-INT16 GetAPsToStealItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, INT16 sMapPos ) // SANDRO - added target
+INT16 GetAPsToStealItem( TacticalActor *pSoldier, TacticalActor *pTargetSoldier, INT32 sMapPos ) // SANDRO - added target
 {
 	INT16	sAPCost = 0;
 

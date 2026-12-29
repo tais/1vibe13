@@ -17,6 +17,7 @@
 #include "TacticalWorldAdapter.h"
 #include "connect.h"
 #include "sgp.h"
+#include "native_message_lines.h"
 #include "random.h"
 #include <Engine/Core/SimulationRandom.h>
 #include <cstdio>
@@ -175,6 +176,32 @@ int main(int argc, char** argv)
 	is_networked = false;
 	if (creatures) CHECK(SetTacticalTeamPopulation(CREATURE_TEAM, 1, TRUE), "native creature population set");
 	CHECK(!DeferDedicatedCoopBattleSectorLoss(9, 1, 0), "unrelated strategic loss cannot create a tactical outcome");
+	if (capture)
+	{
+		// The enemy took three and a fourth still stands there, with the way out closed. Stock's box closes
+		// over them and the fight goes on; a notice would unload the battle under them.
+		NativeMessageLines lines;
+		CHECK(lines.start(), "stock's lines can be written");
+		if (failures) return 1;
+		auto& left = *GetJa2SoldierRepository().resolve(0);
+		left.identity().id() = SoldierID{0};
+		left.roster().active() = left.roster().inSector() = TRUE;
+		left.roster().team() = OUR_TEAM;
+		left.vitals().health() = left.vitals().maximumHealth() = 80;
+		gTacticalStatus.Team[OUR_TEAM].bFirstID = gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{0};
+		for (const bool fighting : {true, false})
+		{
+			RestoreJa2TacticalTurnState(fighting ? ACTIVE | TURNBASED | INCOMBAT : ACTIVE | TURNBASED, OUR_TEAM, 0);
+			UnPauseGame();
+			lines.said().clear();
+			gfSurrendered = TRUE;
+			CaptureTimerCallback();
+			CHECK(!state.pending() && !state.failure() && !GamePaused() && !gfSurrendered,
+				"with somebody left the fight goes on, and no notice waits for an answer");
+			CHECK(lines.said().size() == 1 && !lines.said()[0].empty(), "the players read stock's words once");
+		}
+		left.roster().active() = left.roster().inSector() = FALSE;
+	}
 	const auto randomBefore = GetGameSimulationRandomSource()->checkpoint();
 	if (capture) { gfSurrendered = TRUE; CaptureTimerCallback(); }
 	else DeathTimerCallback();
@@ -200,6 +227,9 @@ int main(int argc, char** argv)
 	if (capture)
 	{
 		CHECK(!gfSurrendered, "native capture timer clears its original surrender flag");
+		CHECK(DeferDedicatedCoopBattleNotice(Kind::Defeated) && !state.failure() && state.pending() &&
+			state.pending()->id == notice.id && state.pending()->kind == Kind::Surrendered,
+			"those who lay there and died as the others gave up are part of the same end");
 		state.reset();
 		CaptureTimerCallback();
 		CHECK(state.pending() && state.pending()->kind == Kind::Captured && state.pending()->id > notice.id,
