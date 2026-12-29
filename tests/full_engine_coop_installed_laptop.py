@@ -244,6 +244,7 @@ def over_the_won_sector(leg, evidence):
         if not in_the_sector(_ui(other, deadline, leg.guard), query(other, "CAMERA", "camera", deadline, leg.guard)):
             raise SmokeFailure("one player's laptop took the sector from the other player")
     laptop.close()
+    mine = _Probe(leg.clients[0])  # The laptop's questions had numbers of their own: read on from here.
     stands(mine, "the map over the won sector was gone after the laptop", viewed=True)
     press_exit(mine, leg.guard, deadline, "tactical")
     stands(mine, "the sector was not shown again after the laptop")

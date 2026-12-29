@@ -204,7 +204,12 @@ public:
 				gfProgramIsRunning = FALSE;
 				break;
 			case LAPTOP_SCREEN: Laptop(); break;
-			case MAP_SCREEN: Map(); break;
+			case MAP_SCREEN:
+				if (!panels_) { Map(); break; }
+				// The server's save opens on the map: stock's Esc goes to the sector.
+				Press(SDLK_ESCAPE, SDL_SCANCODE_ESCAPE);
+				Wait(2000);
+				break;
 			case GAME_SCREEN:
 				if (panels_) Panels(); else Tactical();
 				break;
