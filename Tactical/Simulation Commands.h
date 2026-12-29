@@ -192,6 +192,8 @@ struct AimedFirearmAttackPreview
 	std::int16_t actionPointsAvailable = 0;
 	std::uint8_t chanceToHit = 0;
 	std::uint8_t maximumAim = 0;
+	// The aim these numbers are for.
+	std::uint8_t aim = 0;
 	// The rounds these numbers are for: in full auto as many of the wanted ones
 	// as can be paid, in a burst what the gun fires, else 1.
 	std::uint8_t rounds = 0;
@@ -216,6 +218,8 @@ struct TacticalShotDetails
 	std::int32_t tile = -1;
 	std::int8_t level = 0;
 };
+// As aimTime: the highest aim the merc can pay, with which stock's cursor starts a shot.
+inline constexpr std::uint8_t TacticalHighestPayableAim = 0xFF;
 bool PreviewAimedFirearmAttack(
 	TacticalEntityId actor,
 	TacticalEntityId target,

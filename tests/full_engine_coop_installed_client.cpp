@@ -1,3 +1,4 @@
+#include <Ja2/CoopClientStockPanels.h>
 #include <Ja2/CoopClientOverheadMap.h>
 #include <Ja2/CoopClientRadar.h>
 #include <Ja2/CoopClientCountry.h>
@@ -31,6 +32,7 @@
 #include <Ja2/FullEngineCoopClientMapAssignPanel.h>
 #include <Ja2/CoopClientAskBox.h>
 #include <Ja2/CoopClientAssignments.h>
+#include <Ja2/CoopClientBattleMenus.h>
 #include <Ja2/FullEngineCoopClientMapBattlePanel.h>
 #include <Ja2/FullEngineCoopClientMapTeamPanel.h>
 #include <Ja2/FullEngineCoopClientStrategicMap.h>
@@ -64,6 +66,7 @@
 #include "full_engine_coop_installed_shades.h"
 #include "installed_gallery.h"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
@@ -2903,13 +2906,14 @@ void ReplyCursor(std::uint64_t request) noexcept
 	if (held == 0 || !FullEngineCoopClientItemCursorGraphic(held, picture, frame)) picture = frame = 0;
 	std::printf("%s{\"request\":%llu,\"kind\":\"cursor\",\"cursor\":%u,\"mouse\":[%d,%d],"
 		"\"screen\":[%d,%d],\"viewport_bottom\":%d,\"selected\":[%u,%u],\"held_item\":%u,"
-		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u]",
+		"\"held_picture\":[%u,%u],\"extern_picture\":[%u,%u],\"action_menu\":%s",
 		ReplyPrefix, static_cast<unsigned long long>(request),
 		static_cast<unsigned>(GetFullEngineCoopClientCursorChoice()),
 		static_cast<int>(gusMouseXPos), static_cast<int>(gusMouseYPos),
 		static_cast<int>(SCREEN_WIDTH), static_cast<int>(SCREEN_HEIGHT), static_cast<int>(gsVIEWPORT_WINDOW_END_Y),
 		static_cast<unsigned>(selected.slot), static_cast<unsigned>(selected.incarnation), unsigned(held),
-		unsigned(picture), unsigned(frame), unsigned(guiExternVo), unsigned(gusExternVoSubIndex));
+		unsigned(picture), unsigned(frame), unsigned(guiExternVo), unsigned(gusExternVoSubIndex),
+		CoopClientActionMenuOpen() ? "true" : "false");
 	// Stock's AP number and chance bar on the cursor (slice 8): what the
 	// policy composed and what sgp reported drawing.
 	FullEngineCoopClientCursorDecorationRecord decoration;
@@ -3038,26 +3042,49 @@ void ReplyWheel(std::uint64_t request, std::uint64_t x, std::uint64_t y, bool up
 	FlushReply();
 }
 
-// TURN_UI: the turn banner the client's tactical view shows and its button.
+// TURN_UI: whose turn stock's bar at the top names, and the panel's button that ends it.
+// The numbers are the ones of the tests: 0 no bar, 1 the players, 2 another team, 3 an
+// interrupt of this player, 4 of another player, 5 the server works something out.
 void ReplyTurnUi(std::uint64_t request) noexcept
 {
-	FullEngineCoopClientPassiveTurnBanner banner;
-	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
-	const bool ready = GetCurrentScreen() == GAME_SCREEN &&
-		CaptureFullEngineCoopClientPresentationTurnBanner(banner, geometry);
-	if (!ready)
+	CoopClientPanelButton done;
+	if (GetCurrentScreen() != GAME_SCREEN || !CoopClientStockPanelsShown() ||
+		!CoopClientStockPanelButton(TacticalPanelAction::EndTurn, done))
 	{
 		std::printf("%s{\"request\":%llu,\"kind\":\"turn_ui\",\"ready\":false}",
 			ReplyPrefix, static_cast<unsigned long long>(request));
 		FlushReply();
 		return;
 	}
+	const CoopClientPanelTurn turn = CoopClientStockPanelsTurn();
+	unsigned state = 0;
+	switch (turn.bar)
+	{
+		case CoopClientTurnBar::None: break;
+		case CoopClientTurnBar::Players: state = 1; break;
+		case CoopClientTurnBar::Others: state = 2; break;
+		case CoopClientTurnBar::Interrupt: state = 3; break;
+		case CoopClientTurnBar::TeamInterrupt: state = 4; break;
+		case CoopClientTurnBar::Keep: state = 5; break;
+	}
 	std::printf("%s{\"request\":%llu,\"kind\":\"turn_ui\",\"ready\":true,\"state\":%u,"
-		"\"active_team\":%u,\"end_turn\":%s,\"banner\":[%d,%d,%d,%d],\"button\":[%d,%d,%d,%d]}",
-		ReplyPrefix, static_cast<unsigned long long>(request), static_cast<unsigned>(banner.state),
-		static_cast<unsigned>(banner.activeTeam), banner.endTurnAvailable ? "true" : "false",
-		geometry.banner.left, geometry.banner.top, geometry.banner.right, geometry.banner.bottom,
-		geometry.endTurn.left, geometry.endTurn.top, geometry.endTurn.right, geometry.endTurn.bottom);
+		"\"active_team\":%u,\"end_turn\":%s,\"button\":[%d,%d,%d,%d]}",
+		ReplyPrefix, static_cast<unsigned long long>(request), state, static_cast<unsigned>(turn.team),
+		state != 0 && done.enabled ? "true" : "false", int(done.left), int(done.top), int(done.right), int(done.bottom));
+	FlushReply();
+}
+
+// STOCK_PANEL: whether stock's own panel is on the screen, which one, from where down it
+// reaches, and the place of the radar in it, which the client draws itself.
+void ReplyStockPanel(std::uint64_t request) noexcept
+{
+	const bool shown = GetCurrentScreen() == GAME_SCREEN && CoopClientStockPanelsShown();
+	const bool merc = shown && CoopClientMercPanelShown();
+	std::printf("%s{\"request\":%llu,\"kind\":\"stock_panel\",\"shown\":%s,\"merc\":%s,\"top\":%d,\"size\":[%d,%d],"
+		"\"radar\":[%d,%d,%d,%d]}", ReplyPrefix, static_cast<unsigned long long>(request), shown ? "true" : "false",
+		merc ? "true" : "false", int(gsVIEWPORT_WINDOW_END_Y), int(SCREEN_WIDTH), int(SCREEN_HEIGHT),
+		int(merc ? RADAR_WINDOW_SM_X : RADAR_WINDOW_TM_X), int(merc ? RADAR_WINDOW_SM_Y : RADAR_WINDOW_TM_Y),
+		int(RADAR_WINDOW_WIDTH), int(RADAR_WINDOW_HEIGHT));
 	FlushReply();
 }
 
@@ -3278,7 +3305,7 @@ void ReplyPortraitPoint(std::uint64_t request, TacticalEntityId actor) noexcept
 {
 	std::int32_t x = 0, y = 0;
 	const bool found = GetCurrentScreen() == GAME_SCREEN &&
-		CaptureFullEngineCoopClientPresentationPortraitPoint(actor, x, y);
+		CoopClientStockPanelMercPoint(actor, x, y);
 	std::printf("%s{\"request\":%llu,\"kind\":\"portrait_point\",\"found\":%s", ReplyPrefix,
 		static_cast<unsigned long long>(request), found ? "true" : "false");
 	if (found) std::printf(",\"point\":[%d,%d]", int(x), int(y));
@@ -3337,6 +3364,10 @@ bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::arr
 			std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
 			if (ProjectFullEngineCoopClientPresentationActor(actor.id, body, name)) bodies.push_back(body);
 		}
+	// A closed door is clicked on its picture, wherever that lies.
+	const STRUCTURE* const door = IsWorldPreparedForStaticPresentation() && grid <= static_cast<std::uint64_t>(INT32_MAX) &&
+		!TileIsOutOfBounds(static_cast<INT32>(grid)) ? FindStructure(static_cast<INT32>(grid), STRUCTURE_ANYDOOR) : nullptr;
+	const bool closedDoor = door != nullptr && (door->fFlags & STRUCTURE_OPEN) == 0;
 	if (GetCurrentScreen() == GAME_SCREEN && grid <= static_cast<std::uint64_t>(INT32_MAX))
 		for (std::int32_t y = 0; y < gsVIEWPORT_WINDOW_END_Y; y += 4)
 			for (std::int32_t x = 0; x < SCREEN_WIDTH; x += 4)
@@ -3347,7 +3378,8 @@ bool FindUncoveredGridPoint(std::uint64_t grid, bool offInventoryPanel, std::arr
 				FullEngineCoopClientPresentationClick click;
 				if (!covered && ResolveFullEngineCoopClientPresentationClick(x, y, click) &&
 					click.kind == FullEngineCoopClientPresentationClickKind::WorldGrid &&
-					click.grid == static_cast<std::int32_t>(grid))
+					(closedDoor ? FullEngineCoopClientDoorPictureAt(static_cast<std::int32_t>(grid), x, y) >= 0
+						: click.grid == static_cast<std::int32_t>(grid)))
 				{
 					FullEngineCoopClientPresentationInventoryClick panel;
 					if (offInventoryPanel && ResolveFullEngineCoopClientPresentationInventoryClick(x, y, panel) &&
@@ -3455,20 +3487,20 @@ void ReplyActorScreen(std::uint64_t request, TacticalEntityId actor) noexcept
 	FlushReply();
 }
 
-// END_TURN_CLICK: one physical left click on the banner's end-turn button
-// (only while the banner offers it), queued like a player's click.
+// END_TURN_CLICK: one physical left click on the panel's button that ends the turn
+// (only while stock has it enabled), queued like a player's click.
 void ReplyEndTurnClick(std::uint64_t request) noexcept
 {
-	FullEngineCoopClientPassiveTurnBanner banner;
-	FullEngineCoopClientPassiveTurnBannerGeometry geometry;
-	if (GetCurrentScreen() != GAME_SCREEN ||
-		!CaptureFullEngineCoopClientPresentationTurnBanner(banner, geometry) || !banner.endTurnAvailable)
+	CoopClientPanelButton done;
+	if (GetCurrentScreen() != GAME_SCREEN || !CoopClientStockPanelsShown() ||
+		CoopClientStockPanelsTurn().bar == CoopClientTurnBar::None ||
+		!CoopClientStockPanelButton(TacticalPanelAction::EndTurn, done) || !done.enabled)
 	{
-		ReplyError(request, "the turn banner offers no end-turn button");
+		ReplyError(request, "stock's panel offers no button that ends the turn");
 		return;
 	}
-	const std::int32_t x = (geometry.endTurn.left + geometry.endTurn.right) / 2;
-	const std::int32_t y = (geometry.endTurn.top + geometry.endTurn.bottom) / 2;
+	const std::int32_t x = (done.left + done.right) / 2;
+	const std::int32_t y = (done.top + done.bottom) / 2;
 	std::uint64_t accepted = 0;
 	const bool queued = QueueInventoryUiPair(true,
 		(static_cast<UINT32>(y) << 16) | static_cast<UINT32>(x), accepted);
@@ -3531,7 +3563,7 @@ void ReplyLootUi(std::uint64_t request) noexcept
 }
 
 // The crate, locker or cupboard on this tile as the client draws it: open or
-// not, which picture, and points on it over another ground tile.
+// not, which picture, and points on it over another ground tile (of a door: any off the people).
 void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
 {
 	const STRUCTURE* const box = IsWorldPreparedForStaticPresentation() && !TileIsOutOfBounds(grid) ?
@@ -3540,12 +3572,25 @@ void ReplyPicture(std::uint64_t request, std::int32_t grid) noexcept
 	std::printf("%s{\"request\":%llu,\"kind\":\"picture\",\"found\":%s,\"open\":%s,\"image\":%d,\"points\":[", ReplyPrefix,
 		static_cast<unsigned long long>(request), node ? "true" : "false",
 		box && (box->fFlags & STRUCTURE_OPEN) != 0 ? "true" : "false", node ? static_cast<int>(node->usIndex) : -1);
+	const bool door = box && (box->fFlags & STRUCTURE_ANYDOOR) != 0;
+	std::vector<FullEngineCoopClientActorScreenBox> bodies;
+	FullEngineCoopClientPresentationView presentation;
+	if (door && GetFullEngineCoopClientRuntime().presentationView(presentation) && presentation.snapshot != nullptr)
+		for (const TacticalActorSnapshot& actor : presentation.snapshot->actors())
+		{
+			FullEngineCoopClientActorScreenBox body;
+			std::array<std::uint16_t, TacticalActorDisplayNameCodeUnits> name{};
+			if (ProjectFullEngineCoopClientPresentationActor(actor.id, body, name)) bodies.push_back(body);
+		}
+	const auto uncovered = [&](std::int32_t x, std::int32_t y) {
+		return std::none_of(bodies.begin(), bodies.end(), [&](const auto& body) { return body.contains(x, y); }); };
 	unsigned points = 0;
 	FullEngineCoopClientPresentationClick under;
 	for (std::int32_t y = gsVIEWPORT_WINDOW_START_Y; node && y < gsVIEWPORT_WINDOW_END_Y && points < 24; y += 5)
 		for (std::int32_t x = gsVIEWPORT_START_X; x < gsVIEWPORT_END_X && points < 24; x += 5)
-			if (FullEngineCoopClientFurniturePictureAt(grid, x, y) &&
-				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && under.grid != grid &&
+			if ((door ? FullEngineCoopClientDoorPictureAt(grid, x, y) >= 0 && uncovered(x, y) :
+					FullEngineCoopClientFurniturePictureAt(grid, x, y)) &&
+				ResolveFullEngineCoopClientPresentationClick(x, y, under) && !under.hasLoot && (door || under.grid != grid) &&
 				under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid)
 				std::printf("%s[%d,%d]", points++ ? "," : "", x, y);
 	std::fputs("]}", stdout);
@@ -3643,12 +3688,11 @@ void ReplyInventoryUi(std::uint64_t request) noexcept
 		static_cast<unsigned long long>(ready ? observation.presentation.outstandingCommandId : 0),
 		giving ? "true" : "false", static_cast<unsigned>(shown.slot), static_cast<unsigned>(shown.incarnation));
 	// The middle of stock's Talk button, and whether its cursor is up.
-	FullEngineCoopClientPresentationInventoryLayout layout;
-	if (ready && observation.controls.open && INTERFACE_WIDTH >= 0 && INTERFACE_WIDTH <= UINT16_MAX &&
-		BuildFullEngineCoopClientPresentationInventoryLayout(SCREEN_WIDTH, SCREEN_HEIGHT,
-			static_cast<std::uint16_t>(INTERFACE_WIDTH), owner->usesNewInventory, layout))
-		std::printf(",\"talk\":[%d,%d],\"talk_cursor\":%s", int(layout.talk.left + layout.talk.right) / 2,
-			int(layout.talk.top + layout.talk.bottom) / 2, observation.controls.talkCursor ? "true" : "false");
+	CoopClientPanelButton talk;
+	if (ready && observation.controls.open)
+		std::printf(",\"talk_cursor\":%s", observation.controls.talkCursor ? "true" : "false");
+	if (ready && observation.controls.open && CoopClientStockPanelButton(TacticalPanelAction::Talk, talk))
+		std::printf(",\"talk\":[%d,%d]", int(talk.left + talk.right) / 2, int(talk.top + talk.bottom) / 2);
 	std::fputs(",\"receipt\":", stdout);
 	if (ready && observation.presentation.hasLastReceipt)
 	{
@@ -5556,6 +5600,12 @@ private:
 			if (!cursor.exhausted()) ReplyError(request, "turn banner verbs take only a request id");
 			else if (operation == "TURN_UI") ReplyTurnUi(request);
 			else ReplyEndTurnClick(request);
+			return;
+		}
+		if (operation == "STOCK_PANEL")
+		{
+			if (!cursor.exhausted()) ReplyError(request, "STOCK_PANEL takes only a request id");
+			else ReplyStockPanel(request);
 			return;
 		}
 		if (operation == "AIM_PREVIEW")

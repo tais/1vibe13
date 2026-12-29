@@ -378,7 +378,7 @@ bool FullEngineCoopClientController::selectActor(
 	selectedActor_ = actor;
 	if (changed)
 	{
-		closeInventory();
+		followSelection(view);
 		cancelDestinationEntry();
 		cancelAttackTargeting();
 		cancelDoorSelection();
@@ -431,7 +431,7 @@ bool FullEngineCoopClientController::selectRelative(
 		selectedActor_ = candidate;
 		if (changed)
 		{
-			closeInventory();
+			followSelection(view);
 			cancelDestinationEntry();
 			cancelAttackTargeting();
 			cancelDoorSelection();
@@ -446,7 +446,7 @@ bool FullEngineCoopClientController::beginDestinationEntry(
 	const FullEngineCoopClientControllerView& view) noexcept
 {
 	if (!actionsEnabled(view)) return false;
-	closeInventory();
+	clearInventoryAway();
 	cancelAttackTargeting();
 	cancelDoorSelection();
 	cancelFirstAidSelection();
@@ -523,7 +523,7 @@ bool FullEngineCoopClientController::beginAttackTargeting(
 	const FullEngineCoopClientControllerView& view, bool melee) noexcept
 {
 	if (!actionsEnabled(view)) return false;
-	closeInventory();
+	clearInventoryAway();
 	cancelDestinationEntry();
 	cancelDoorSelection();
 	cancelFirstAidSelection();
@@ -543,7 +543,7 @@ bool FullEngineCoopClientController::beginActionCursor(
 	const FullEngineCoopClientControllerView& view, ActionCursor kind, bool byHover) noexcept
 {
 	if (kind == ActionCursor::None || !actionsEnabled(view)) return false;
-	closeInventory();
+	clearInventoryAway();
 	cancelDestinationEntry();
 	cancelDoorSelection();
 	cancelFirstAidSelection();
@@ -589,6 +589,7 @@ bool FullEngineCoopClientController::lockAttackTarget(
 		attackTarget_ = target;
 		attackTileGrid_ = -1;
 		resetFireControl();
+		attackAimStarting_ = !meleeTargeting_;
 	}
 	return true;
 }
@@ -598,7 +599,11 @@ bool FullEngineCoopClientController::lockAttackTile(
 {
 	const bool same = attackTileGrid_ == grid && attackTileLevel_ == level;
 	if (!selectAttackTile(view, grid, level)) return false;
-	if (!same) resetFireControl();
+	if (!same)
+	{
+		resetFireControl();
+		attackAimStarting_ = true;
+	}
 	return true;
 }
 
@@ -615,10 +620,18 @@ void FullEngineCoopClientController::clearAttackLock() noexcept
 void FullEngineCoopClientController::resetFireControl() noexcept
 {
 	attackAimTime_ = 0;
+	attackAimStarting_ = false;
 	attackRounds_ = 0;
 	attackRoundsLast_ = false;
 	attackBodyPart_ = 0;
 	wheelRounds_ = false;
+}
+
+void FullEngineCoopClientController::startAttackAim(std::uint8_t aim) noexcept
+{
+	if (!attackAimStarting() || aim > CoopSession::MaximumTacticalFirearmAimTime) return;
+	attackAimTime_ = aim;
+	attackAimStarting_ = false;
 }
 
 bool FullEngineCoopClientController::cycleAttackRounds(const AttackRoundsSteps& steps) noexcept
@@ -755,6 +768,7 @@ bool FullEngineCoopClientController::cycleAttackAim(std::uint8_t maximum) noexce
 	const std::uint8_t top = meleeTargeting_ ? 1 : maximum < CoopSession::MaximumTacticalFirearmAimTime
 		? maximum : static_cast<std::uint8_t>(CoopSession::MaximumTacticalFirearmAimTime);
 	attackAimTime_ = attackAimTime_ >= top ? 0 : static_cast<std::uint8_t>(attackAimTime_ + 1);
+	attackAimStarting_ = false;
 	return true;
 }
 
@@ -766,6 +780,7 @@ bool FullEngineCoopClientController::stepAttackAim(int delta, std::uint8_t maxim
 	const int next = static_cast<int>(attackAimTime_) + delta;
 	if (next < 0 || next > top) return false;
 	attackAimTime_ = static_cast<std::uint8_t>(next);
+	attackAimStarting_ = false;
 	return true;
 }
 
@@ -828,6 +843,7 @@ bool FullEngineCoopClientController::adjustAttackAim(int delta) noexcept
 		static_cast<int>(CoopSession::MaximumTacticalFirearmAimTime))
 		return false;
 	attackAimTime_ = static_cast<std::uint8_t>(adjusted);
+	attackAimStarting_ = false;
 	return true;
 }
 
@@ -868,7 +884,7 @@ bool FullEngineCoopClientController::doorReachable(
 FullEngineCoopClientIntentRequest FullEngineCoopClientController::clickDoor(
 	const FullEngineCoopClientControllerView& view, std::int32_t baseGrid) noexcept
 {
-	if (inventoryOpen_ || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ || useTargeting_ ||
+	if (inventoryOpen() || enteringDestination_ || targetingAttack_ || throwTargeting_ || aidTargeting_ || useTargeting_ ||
 		selectingDoor_ || selectingFirstAid_ || !doorReachable(view, baseGrid))
 		return {};
 	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
@@ -881,7 +897,7 @@ bool FullEngineCoopClientController::openDoorMenu(
 	if (!doorUsable(view, baseGrid)) return false;
 	const TacticalDoorSnapshot* const door = view.snapshot->findDoor(baseGrid);
 	if (door->open) return false;
-	closeInventory();
+	clearInventoryAway();
 	cancelDestinationEntry();
 	cancelAttackTargeting();
 	cancelDoorSelection();
@@ -899,7 +915,7 @@ bool FullEngineCoopClientController::beginDoorSelection(
 	const FullEngineCoopClientControllerView& view) noexcept
 {
 	if (!actionsEnabled(view)) return false;
-	closeInventory();
+	clearInventoryAway();
 	cancelDestinationEntry();
 	cancelAttackTargeting();
 	cancelDoorSelection();
@@ -1111,7 +1127,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 		// Stock's D ends the interrupt whoever is selected, so it passes for
 		// a merc who may act when the player looks at another.
 		if (view.resynchronizing || view.outstandingCommandId != 0 ||
-			turn.commandsBlocked || inventoryOpen_)
+			turn.commandsBlocked || inventoryOpen())
 			return {};
 		FullEngineCoopClientIntentRequest output;
 		output.actor = FirstInterruptActor(view);
@@ -1124,7 +1140,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 	FullEngineCoopClientIntentRequest output;
 	const TacticalActorSnapshot* const selected = ready(view) ? view.snapshot->find(selectedActor_) : nullptr;
 	if (selected != nullptr && selected->life < StandingLife && !view.resynchronizing &&
-		view.outstandingCommandId == 0 && !turn.commandsBlocked && !inventoryOpen_ && turn.activeTeam == selected->team &&
+		view.outstandingCommandId == 0 && !turn.commandsBlocked && !inventoryOpen() && turn.activeTeam == selected->team &&
 		turn.interruptPhase == TacticalInterruptPhase::None)
 		for (std::size_t index = 0; index < view.assignedActorCount; ++index)
 		{
@@ -1141,7 +1157,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::endTurn(
 std::uint64_t FullEngineCoopClientController::teammatesInterrupt(
 	const FullEngineCoopClientControllerView& view) const noexcept
 {
-	if (!ValidView(view) || view.resynchronizing || view.outstandingCommandId != 0 || inventoryOpen_) return 0;
+	if (!ValidView(view) || view.resynchronizing || view.outstandingCommandId != 0 || inventoryOpen()) return 0;
 	const TacticalTurnSnapshot& turn = view.snapshot->turn();
 	return turn.turnBased && turn.inCombat && !turn.commandsBlocked &&
 		turn.interruptPhase == TacticalInterruptPhase::Active && !FirstInterruptActor(view).valid()
@@ -1470,7 +1486,7 @@ FullEngineCoopClientIntentRequest FullEngineCoopClientController::request(
 	const FullEngineCoopClientControllerView& view,
 	const CoopSession::TacticalIntentPayload& payload) const noexcept
 {
-	if (!actionsEnabled(view) || inventoryOpen_) return {};
+	if (!actionsEnabled(view) || inventoryOpen()) return {};
 	FullEngineCoopClientIntentRequest output;
 	output.actor = selectedActor_;
 	output.payload = payload;
@@ -1510,7 +1526,7 @@ bool FullEngineCoopClientController::beginFirstAidSelection(
 	const FullEngineCoopClientControllerView& view) noexcept
 {
 	synchronize(view);
-	if (!actionsEnabled(view) || targetingAttack_ || enteringDestination_ || selectingDoor_ || inventoryOpen_)
+	if (!actionsEnabled(view) || targetingAttack_ || enteringDestination_ || selectingDoor_ || inventoryOpen())
 		return false;
 	cancelFirstAidSelection();
 	const auto* inventory = view.inventoryFor(selectedActor_);
@@ -1604,13 +1620,35 @@ bool FullEngineCoopClientController::openInventory(
 	cancelDoorSelection();
 	cancelFirstAidSelection();
 	closeInventory();
+	showInventory(view, *inventory);
+	return true;
+}
+
+void FullEngineCoopClientController::showInventory(const FullEngineCoopClientControllerView& view,
+	const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept
+{
 	inventoryOpen_ = true;
 	inventoryActor_ = selectedActor_;
-	inventoryOwner_ = inventory->owner;
+	inventoryOwner_ = inventory.owner;
 	inventoryWorldEpoch_ = view.snapshot->epoch();
-	inventorySessionEpoch_ = inventory->sessionEpoch;
-	inventoryBaselineId_ = inventory->baselineId;
-	return true;
+	inventorySessionEpoch_ = inventory.sessionEpoch;
+	inventoryBaselineId_ = inventory.baselineId;
+}
+
+void FullEngineCoopClientController::clearInventoryAway() noexcept
+{
+	if (inventoryAside_) return;
+	closeInventory();
+}
+
+void FullEngineCoopClientController::followSelection(
+	const FullEngineCoopClientControllerView& view) noexcept
+{
+	const bool follows = inventoryOpen_ && inventoryAside_;
+	closeInventory();
+	const auto* inventory = follows ? view.inventoryFor(selectedActor_) : nullptr;
+	if (!inventory || view.resynchronizing) return;
+	showInventory(view, *inventory);
 }
 
 void FullEngineCoopClientController::closeInventory() noexcept

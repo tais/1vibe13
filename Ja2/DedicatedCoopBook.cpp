@@ -1,4 +1,5 @@
 #include "DedicatedCoopBook.h"
+#include "DedicatedCoopMercRecords.h"
 #include "DedicatedCoopVehicles.h"
 #include "DedicatedCoopMineFlags.h"
 #include "DedicatedCoopSectorPicture.h"
@@ -21,7 +22,6 @@
 #include <Multiplayer/CoopAssignments.h>
 #include "DedicatedCoopSkills.h"
 #include "DedicatedCoopBattleView.h"
-
 #include "DedicatedCoopScenes.h"
 #include <Multiplayer/CoopScenes.h>
 #include "DedicatedCoopRoutes.h"
@@ -56,6 +56,10 @@ bool DedicatedCoopOrderGoesWith(CoopBookChapter window, std::uint16_t kind) noex
 const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 {
 	static const std::vector<CoopSession::CoopBookChapterRow> rows{
+		{CoopSession::CoopBookChapter::CampaignRules, 1000, &WriteDedicatedCoopCampaignRules},
+		{CoopSession::CoopBookChapter::MercSheets, 100, &WriteDedicatedCoopMercSheets},
+		{CoopSession::CoopBookChapter::MercItems, 100, &WriteDedicatedCoopMercItems},
+		{CoopSession::CoopBookChapter::TurnBar, 100, &WriteDedicatedCoopTurnBar},
 		{CoopBookChapter::AutoResolve, 0, WriteDedicatedCoopAutoResolve},
 		{CoopBookChapter::Placement, 0, WriteDedicatedCoopPlacement},
 		{CoopSession::CoopBookChapter::Scenes, 250, &WriteDedicatedCoopScenes},

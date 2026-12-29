@@ -4,6 +4,7 @@
 #include "CoopClientOverheadMap.h"
 #include "CoopClientRadarPolicy.h"
 #include "CoopClientWorldUse.h"
+#include "CoopClientStockPanels.h"
 #include "FullEngineCoopClientPresentationInventory.h"
 #include "FullEngineCoopClientPresentationRuntime.h"
 #include "FullEngineCoopClientRuntime.h"
@@ -24,6 +25,10 @@ CoopClientRadarInput Input;
 TacticalMapAssetKey PictureKey;
 UINT32 Picture = 0;
 bool PictureFailed = false;
+
+// Stock's merc panel has the radar in another place than its team panel.
+std::int32_t Left() noexcept { return CoopClientMercPanelShown() ? RADAR_WINDOW_SM_X : RADAR_WINDOW_TM_X; }
+std::int32_t Top() noexcept { return CoopClientMercPanelShown() ? RADAR_WINDOW_SM_Y : RADAR_WINDOW_TM_Y; }
 
 // The map screens load a picture of their own, so the handle is compared too.
 void LoadPicture(const TacticalMapAssetKey& key)
@@ -82,8 +87,14 @@ void RenderCoopClientRadar(const TacticalWorldSnapshot& snapshot) noexcept
 {
 	try
 	{
+		// Stock's squad list takes the place of the radar until a squad is chosen.
+		if (CoopClientSquadListShown())
+		{
+			RenderCoopClientSquadList();
+			return;
+		}
 		LoadPicture(snapshot.sector().mapAssetKey);
-		(void)RenderRadarScreenForStaticPresentation(RADAR_WINDOW_TM_X, RADAR_WINDOW_TM_Y,
+		(void)RenderRadarScreenForStaticPresentation(static_cast<INT16>(Left()), static_cast<INT16>(Top()),
 			CoopClientRadarNight(CoopClientNight(), snapshot.sector().z) ? TRUE : FALSE,
 			CoopClientRadarFlash(FullEngineCoopClientMessageClock()) ? TRUE : FALSE);
 		// Whom the X-ray device shows, and nobody sees.
@@ -95,8 +106,7 @@ void RenderCoopClientRadar(const TacticalWorldSnapshot& snapshot) noexcept
 
 bool CoopClientRadarAt(std::int32_t x, std::int32_t y) noexcept
 {
-	return x >= RADAR_WINDOW_TM_X && x < RADAR_WINDOW_TM_X + RADAR_WINDOW_WIDTH &&
-		y >= RADAR_WINDOW_TM_Y && y < RADAR_WINDOW_TM_Y + RADAR_WINDOW_HEIGHT;
+	return !CoopClientSquadListShown() && x >= Left() && x < Left() + RADAR_WINDOW_WIDTH && y >= Top() && y < Top() + RADAR_WINDOW_HEIGHT;
 }
 
 bool CoopClientNight() noexcept

@@ -109,7 +109,8 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 	details.bodyPart = request.bodyPart;
 	details.tile = request.destination;
 	details.level = static_cast<std::int8_t>(request.level);
-	if (!PreviewAimedFirearmAttack(request.shooter, request.target, request.aim, preview, details)) return result;
+	const std::uint8_t aim = request.aim == CoopSession::CoopTacticalPreviewHighestAim ? TacticalHighestPayableAim : request.aim;
+	if (!PreviewAimedFirearmAttack(request.shooter, request.target, aim, preview, details)) return result;
 	// No gun in the hand: the blow of a blade or a fist, where the merc has one.
 	if (!preview.computed && request.target.valid() &&
 		!PreviewMeleeAttack(request.shooter, request.target, request.aim != 0, request.bodyPart, preview))
@@ -119,6 +120,7 @@ CoopSession::CoopTacticalPreviewResult AnswerDedicatedCoopTacticalPreview(
 	result.computed = true;
 	result.chance = preview.chanceToHit;
 	result.maximumAim = preview.maximumAim;
+	result.aim = preview.aim;
 	result.actionPoints = preview.actionPointCost;
 	result.availablePoints = preview.actionPointsAvailable;
 	result.rounds = preview.rounds;

@@ -1373,6 +1373,35 @@ int main()
 		CHECK(state() == before && actor.fireControl().autofireShots() == 1 && actor.fireControl().burstCounter() == 1 &&
 			actor.fireControl().spreadIndex() == FALSE && actor.attackSelection().shotLocation() == AIM_SHOT_RANDOM,
 			"a preview leaves nothing behind on the merc");
+		// Stock's cursor starts at the highest aim the merc can pay (TOPTION_ALT_START_AIM).
+		{
+			const auto aimPoints = APBPConstants[AP_CLICK_AIM];
+			APBPConstants[AP_CLICK_AIM] = 3;
+			const auto at = [&](std::uint8_t aim) {
+				AimedFirearmAttackPreview shot;
+				CHECK(PreviewAimedFirearmAttack(id, enemyId, aim, shot) && shot.computed, "a shot at this aim is priced");
+				return shot;
+			};
+			for (const INT8 mode : {WM_NORMAL, WM_BURST, WM_AUTOFIRE})
+			{
+				armed(mode, PRONE);
+				const auto unaimed = at(0), once = at(1);
+				const std::uint8_t top = unaimed.maximumAim;
+				CHECK(unaimed.aim == 0 && once.aim == 1 && top >= 2 && once.actionPointCost > unaimed.actionPointCost,
+					"aim costs points");
+				const auto best = at(TacticalHighestPayableAim);
+				CHECK(best.aim == top && best.rounds == unaimed.rounds && best.actionPointCost > once.actionPointCost,
+					"with points enough it is the highest there is");
+				actor.actionPoints().current() = best.actionPointCost - 1;
+				CHECK(at(TacticalHighestPayableAim).aim == top - 1, "else the highest that can be paid");
+				actor.actionPoints().current() = once.actionPointCost - 1;
+				const auto poor = at(TacticalHighestPayableAim);
+				CHECK(poor.aim == 0 && poor.rounds == unaimed.rounds && poor.actionPointCost == unaimed.actionPointCost,
+					"or none, with the rounds and the price of a shot without aim");
+			}
+			APBPConstants[AP_CLICK_AIM] = aimPoints;
+			armed(WM_AUTOFIRE, PRONE);
+		}
 		AimedFirearmAttackCommand order;
 		actor.inventory()[HANDPOS][0]->data.gun.ubGunShotsLeft = 3;
 		CHECK(!PrepareAimedFirearmAttackCommand(id, enemyId, 0, order, 4) &&

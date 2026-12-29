@@ -124,4 +124,10 @@ private:
 bool FullEngineCoopClientFurniturePictureAt(
 	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept;
 
+// The same for the picture of the door on this ground tile, which reaches well above the
+// tile: where the picture ends below, so that of two doors the front one can be told, or -1.
+// A door no uncovered room lies beside is under a roof and not to be seen.
+std::int32_t FullEngineCoopClientDoorPictureAt(
+	std::int32_t grid, std::int32_t screenX, std::int32_t screenY) noexcept;
+
 #endif

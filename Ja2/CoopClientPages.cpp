@@ -3,6 +3,7 @@
 
 #include "Button System.h"
 #include "CoopClientBook.h"
+#include "CoopClientStockPanels.h"
 #include "CoopClientVehicles.h"
 #include "CoopLobbyFolders.h"
 #include "CoopProcessFlow.h"
@@ -529,6 +530,9 @@ void BeginHelp(const Pages& pages)
 
 void Enter(Pages& pages)
 {
+	// Stock takes its team or merc panel down before another screen comes. The battle puts
+	// it up again.
+	CloseCoopClientStockPanels();
 	pages.entered = true;
 	pages.pending = pages.running = NO_PENDING_SCREEN;
 	pages.screen = OPTIONS_SCREEN;

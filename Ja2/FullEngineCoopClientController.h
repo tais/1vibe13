@@ -144,11 +144,16 @@ public:
 	ActionCursor actionCursor() const noexcept;
 	void cancelActionCursor() noexcept;
 	// A lock on an actor or a tile keeps the action cursor; a new lock starts
-	// at stock's first aim level (REFINE_AIM_1, 0).
+	// at stock's first aim level (REFINE_AIM_1, 0), or at the one below.
 	bool lockAttackTarget(const FullEngineCoopClientControllerView& view, TacticalEntityId target) noexcept;
 	bool lockAttackTile(const FullEngineCoopClientControllerView& view, std::int32_t grid, std::int8_t level) noexcept;
 	void clearAttackLock() noexcept;
 	bool attackLocked() const noexcept { return targetingAttack_ && (attackTarget_.valid() || attackTileGrid_ >= 0); }
+	// Stock's TOPTION_ALT_START_AIM: a new shot starts at the highest aim the merc can pay,
+	// which only the authority knows. Until it is taken, or the player has aimed, the shot's
+	// aim is the one it starts with.
+	bool attackAimStarting() const noexcept { return attackAimStarting_ && attackLocked(); }
+	void startAttackAim(std::uint8_t aim) noexcept;
 	// Stock's right-click on a locked target: one more aim level up to
 	// `maximum` (the shot's allowed aiming levels), then back to the first. A
 	// blade and a fist have one level.
@@ -239,7 +244,14 @@ public:
 
 	bool openInventory(const FullEngineCoopClientControllerView& view) noexcept;
 	void closeInventory() noexcept;
-	bool inventoryOpen() const noexcept { return inventoryOpen_; }
+	bool inventoryOpen() const noexcept { return inventoryOpen_ && !inventoryAside_; }
+	// Stock's merc panel stays up while the player plays on (Interface Panels.cpp,
+	// SM_PANEL). While it stands aside it blocks no order and no cursor, and goes along
+	// to the merc who is selected next; `inventoryOpen` is then false. The screen puts it
+	// aside whenever the mouse is off the panel and nothing is on the cursor.
+	void setInventoryAside(bool aside) noexcept { inventoryAside_ = aside; }
+	bool inventoryAside() const noexcept { return inventoryAside_; }
+	bool inventoryShown() const noexcept { return inventoryOpen_; }
 	std::uint16_t inventorySourceSlot() const noexcept { return inventorySourceSlot_; }
 	std::uint16_t inventoryInspectedSlot() const noexcept { return inventoryInspectedSlot_; }
 	// Reading an owned item is independent of command eligibility or swap support.
@@ -565,6 +577,7 @@ private:
 	TacticalEntityId attackTarget_{};
 	std::uint64_t attackWorldEpoch_ = 0;
 	std::uint8_t attackAimTime_ = 1;
+	bool attackAimStarting_ = false;
 	std::uint8_t attackRounds_ = 0;
 	bool attackRoundsLast_ = false;
 	std::uint8_t attackBodyPart_ = 0;
@@ -598,7 +611,15 @@ private:
 	std::uint64_t firstAidInventoryRevision_ = 0;
 	// The shown teammate (give mode) only; the held item stays.
 	void clearInventoryRecipient() noexcept;
+	// Another mode begins: a panel in the way closes, one that stands aside stays.
+	void clearInventoryAway() noexcept;
+	// The panel shows the merc who was just selected.
+	void followSelection(const FullEngineCoopClientControllerView& view) noexcept;
+	void showInventory(const FullEngineCoopClientControllerView& view,
+		const CoopSession::CoopOwnerInventorySnapshot& inventory) noexcept;
+
 	bool inventoryOpen_ = false;
+	bool inventoryAside_ = false;
 	TacticalEntityId inventoryActor_;
 	// Owner stream that opened the modal; a different owner closes it.
 	CoopSession::PeerIdentity inventoryOwner_{};

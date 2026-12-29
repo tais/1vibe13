@@ -83,6 +83,8 @@
 #include "worldman.h"
 #include "soldier tile.h"
 #include "LaptopSave.h"
+#include "BobbyRMailOrder.h"
+#include "PostalService.h"
 #include "finances.h"
 #include "Tactical Save.h"
 #include "mapscreen.h"
@@ -125,6 +127,7 @@
 #include <vector>
 extern BOOLEAN gfCreatureMeanwhileScenePlayed;
 extern WorldItems gAllWorldItems;
+extern CPostalService gPostalService;
 extern UINT32 guiArrived;
 extern UINT32 guiMilitiaArrived;
 
@@ -773,6 +776,22 @@ void PollConversationExperiment()
 			std::printf("[co-op entry test] npc profile=%u grid=%d level=%d team=%d life=%d world=%llu\n", unsigned(profile),
 				int(npc->position().gridNo()), int(npc->position().level()), int(npc->roster().team()), int(npc->vitals().health()),
 				static_cast<unsigned long long>(world));
+			// From where a merc sees Fatima in her hut and still has to walk up to talk to her.
+			if (TacticalActor* const watched = profile == 101 ? GetJa2SoldierRepository().resolve(id) : nullptr)
+			{
+				std::string tiles;
+				for (INT32 row = -7; row <= 7; ++row)
+					for (INT32 column = -7; column <= 7; ++column)
+					{
+						const INT32 tile = npc->position().gridNo() + row * WORLD_COLS + column;
+						const INT32 away = TileIsOutOfBounds(tile) ? 0 : PythSpacesAway(tile, npc->position().gridNo());
+						if (away >= 5 && away <= 7 && NewOKDestination(watched, tile, FALSE, npc->position().level()) &&
+							SoldierToVirtualSoldierLineOfSightTest(watched, tile, npc->position().level(), ANIM_STAND, TRUE) != 0)
+							tiles += (tiles.empty() ? "" : ",") + std::to_string(tile);
+					}
+				std::printf("[co-op entry test] npc-view profile=%u grid=%d tiles=%s\n", unsigned(profile),
+					int(npc->position().gridNo()), tiles.c_str());
+			}
 			std::fflush(stdout);
 		}
 	}
@@ -1646,6 +1665,39 @@ void PollHurtMercSeed()
 		std::fflush(stdout);
 		return;
 	}
+}
+
+// Fixture-only (JA2_COOP_ENTRY_SHOP=1, starter-victory mode): once the players
+// are back on the worldless map, Bobby Ray's site is open as after the airport
+// was taken, and one parcel with the first thing of his shelf is on its way to
+// the first place in the country.
+void PollShopSeed()
+{
+	static bool seeded = false;
+	if (seeded || !std::getenv("JA2_COOP_ENTRY_SHOP") || !gfProgramIsRunning ||
+		!GetDedicatedCoopRuntime().campaignEntered() || !IsDedicatedCoopStarterMissionMapReady() ||
+		IsJa2TacticalWorldLoaded() || DedicatedCoopArrivalDecisionPending() ||
+		StrategicMap[CALCULATE_STRATEGIC_INDEX(9, 1)].fEnemyControlled || NumEnemiesInAnySector(9, 1, 0)) return;
+	seeded = true;
+	LaptopSaveInfo.fBobbyRSiteCanBeAccessed = TRUE;
+	std::vector<BobbyRayPurchaseStruct> cart(BobbyRayCommerceModel::PurchaseCapacity);
+	for (UINT16 place = 0; place < LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_NEW] && !cart[0].ubNumberPurchased; ++place)
+		if (LaptopSaveInfo.BobbyRayInventory[place].ubQtyOnHand)
+		{
+			cart[0].usItemIndex = LaptopSaveInfo.BobbyRayInventory[place].usItemIndex;
+			cart[0].usBobbyItemIndex = place;
+			cart[0].ubNumberPurchased = 1;
+			cart[0].bItemQuality = 100;
+		}
+	UINT16 home = 0;
+	for (const DestinationStruct& destination : gPostalService.LookupDestinationList())
+		if (!home && destination.ubMapX && destination.ubMapY) home = destination.usID;
+	if (!cart[0].ubNumberPurchased || !home || !AddNewBobbyRShipment(cart.data(), home, 0, TRUE, 0))
+	{ Finish(false, "shop fixture sent no parcel"); return; }
+	std::printf("[co-op entry test] shop seeded: item=%u; to=%u; new=%u; used=%u; balance=%d\n",
+		unsigned(cart[0].usItemIndex), unsigned(home), unsigned(LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_NEW]),
+		unsigned(LaptopSaveInfo.usInventoryListLength[BOBBY_RAY_USED]), int(LaptopSaveInfo.iCurrentBalance));
+	std::fflush(stdout);
 }
 
 // Fixture-only (JA2_COOP_ENTRY_REPAIR=1, starter-victory mode): once the
@@ -4600,6 +4652,7 @@ void FullEngineCoopInstalledTestGameLoop()
 	PollDrassenSeed();
 	PollRepairSeed();
 	PollHurtMercSeed();
+	PollShopSeed();
 	PollCombatBurstSeed();
 	PollCombatBayonetSeed();
 	PollCombatGrenadeSeed();

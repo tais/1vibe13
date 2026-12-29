@@ -70,6 +70,13 @@ CoopBookAnswer Refused(CoopLaptopRefusal why = CoopLaptopRefusal::Other, const w
 // campaign goes on from its last save.
 [[noreturn]] void Broken(const char* what) { throw std::runtime_error(what); }
 
+// The page goes on with what the order changed, or looks again at what changed before it: the
+// records follow at once, and the client waits for them (CoopClientLaptopAnswered).
+bool NeedsRecords(const CoopBookAnswer& answer)
+{
+	return answer.outcome == CoopBookOutcome::Applied || answer.outcome == CoopBookOutcome::Stale;
+}
+
 // The people and the money of the campaign change on the map and beside a sector that is
 // won, as in stock; not in a battle, and not while a sector loads.
 constexpr const wchar_t* NotInABattle = L"Hiring and buying has to wait until the battle is over.";
@@ -85,7 +92,7 @@ CoopBookAnswer Carry(const CoopBookView& view, const CoopBookOrder& order, CoopB
 	Order asked;
 	if (!ReadCoopLaptopOrder(order.bytes, asked)) return Invalid();
 	const CoopBookAnswer answer = run(asked);
-	if (answer.outcome == CoopBookOutcome::Applied) DedicatedCoopSectionsChanged(view, order);
+	if (NeedsRecords(answer)) DedicatedCoopSectionsChanged(view, order);
 	return answer;
 }
 template <class Order>
@@ -105,8 +112,8 @@ CoopBookAnswer CarryHire(const CoopBookView& view, const CoopBookOrder& order,
 	if (!ReadCoopLaptopOrder(order.bytes, asked)) return Invalid();
 	std::uint8_t hired = NO_PROFILE;
 	const CoopBookAnswer answer = run(asked, hired);
+	if (NeedsRecords(answer)) DedicatedCoopSectionsChanged(view, order);
 	if (answer.outcome != CoopBookOutcome::Applied) return answer;
-	DedicatedCoopSectionsChanged(view, order);
 	DedicatedCoopFirstTeamHired(view.player);
 	if (const TacticalActor* const merc = FindSoldierByProfileID(hired, TRUE))
 		(void)ClaimDedicatedCoopHire(GetJa2TacticalEntityId(*merc), view.player);
@@ -353,9 +360,13 @@ CoopBookAnswer Insure(const CoopInsuranceOrder& asked)
 
 CoopBookAnswer BuyFromBobbyRay(const CoopBobbyRayOrder& asked)
 {
-	// Of a longer cart than the pages allow only the first items would leave the shop.
-	if (!LaptopSaveInfo.fBobbyRSiteCanBeAccessed ||
-		asked.items.size() > BobbyRayCommerceModel::PurchaseLimit(gGameExternalOptions.ubBobbyRayMaxPurchaseAmount)) return Invalid();
+	if (!LaptopSaveInfo.fBobbyRSiteCanBeAccessed) return Invalid();
+	// A player's own Ja2_Options.ini may allow a longer cart than the server's. Of that only the
+	// first items would leave the shop.
+	const std::size_t most = BobbyRayCommerceModel::PurchaseLimit(gGameExternalOptions.ubBobbyRayMaxPurchaseAmount);
+	if (asked.items.size() > most)
+		return Refused(CoopLaptopRefusal::Other, (L"In this game Bobby Ray packs at most " + std::to_wstring(most) +
+			L" different items for one order. Take something out of the cart.").c_str());
 	std::memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
 	for (std::size_t i = 0; i < asked.items.size(); ++i)
 	{
@@ -371,6 +382,7 @@ CoopBookAnswer BuyFromBobbyRay(const CoopBobbyRayOrder& asked)
 		case BobbyRaySale::Invalid: return Invalid();
 		case BobbyRaySale::Changed: return Changed();
 		case BobbyRaySale::NoMoney: return Refused(CoopLaptopRefusal::NoMoney);
+		case BobbyRaySale::TooMany: return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		case BobbyRaySale::Failed: break;
 	}
 	Broken("Bobby Ray's parcel was packed only partly");

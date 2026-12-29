@@ -240,7 +240,7 @@ def talk_by_button(probes, guard, owner, person, timeout, evidence):
     probe.receive(probe.send("SCREENSHOT"), ("screenshot", "error"), deadline, guard)
     time.sleep(1)
     for _ in range(MAXIMUM_STALE_RETRIES):
-        if not wait_inventory_ui(probe, guard, lambda ui: ui["open"], timeout, "the merc's panel")["talk_cursor"]:
+        if not wait_inventory_ui(probe, guard, lambda ui: ui["open"] and "talk" in ui, timeout, "the merc's panel")["talk_cursor"]:
             click(probe, guard, deadline, *ui["talk"], "LEFT")
         wait_inventory_ui(probe, guard, lambda ui: ui["talk_cursor"], timeout, "the Talk button pressed")
         # Off every body: the middle of the screen's upper edge.

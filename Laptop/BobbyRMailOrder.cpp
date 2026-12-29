@@ -26,6 +26,7 @@
 	#include "Isometric Utils.h"
 	#include "PostalService.h"
 	#include "english.h"
+	#include <iterator>
 	#include <list>
 	#include <memory>
 	#include <vector>
@@ -170,9 +171,31 @@ static UINT8 GetConfiguredBobbyRayPurchaseLimit()
 		gGameExternalOptions.ubBobbyRayMaxPurchaseAmount));
 }
 
+// On a co-op client: the cart as it was sent to the server, less what the player threw away.
+static std::vector<BobbyRayPurchaseStruct> gOrderedPurchases;
+
 static void ClearBobbyRayPurchases()
 {
 	memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
+	gOrderedPurchases.clear();
+}
+
+// sorts the list of selected items for the mail order screen
+void SortBobbyRayPurchases();
+
+// What was ordered leaves the cart. On a co-op client the player may have put more in while the
+// server packed the parcel: that stays.
+static void EmptyAcceptedCart()
+{
+	if( !gLaptopGate.mirror )
+	{
+		ClearBobbyRayPurchases();
+		return;
+	}
+	TakeSoldCartOut( gOrderedPurchases );
+	gOrderedPurchases.clear();
+	SortBobbyRayPurchases();
+	gubPurchaseAtTopOfList = 0;
 }
 
 struct NewBobbyRayOrderAllocationDeleter
@@ -380,8 +403,6 @@ void PurchaseBobbyOrder();
 UINT32	CalcPackageTotalWeight();
 void DisplayPackageWeight( );
 void ShutDownBobbyRNewMailOrders();
-// sorts the list of selected items for the mail order screen
-void SortBobbyRayPurchases();
 //ppp
 
 void DrawOrderGoldRectangle(UINT16 usGridX, UINT16 usGridY);
@@ -627,6 +648,9 @@ void ExitBobbyRMailOrder()
 	{
 		//Remove the items for Boby Rqys Inventory
 		RemovePurchasedItemsFromBobbyRayInventory();
+		// The stamp was left by a key or another page, not clicked away: the same goods could be
+		// ordered and paid once more.
+		EmptyAcceptedCart();
 	}
 
 
@@ -686,6 +710,14 @@ void HandleBobbyRMailOrder()
 	}
 
 	HandleBobbyRMailOrderKeyBoardInput();
+}
+
+// The page of a co-op client is drawn again whenever records come from the server. The open list
+// of places lies over it, and stock only draws it when the mouse moves on it.
+void KeepBobbyRDropDownShown()
+{
+	if( gLaptopGate.mirror && gfBobbyRDropDownRegionsCreated && gubDropDownAction == BR_DROP_DOWN_NO_ACTION )
+		gubDropDownAction = BR_DROP_DOWN_DISPLAY;
 }
 
 void RenderBobbyRMailOrder()
@@ -794,6 +826,12 @@ void RenderBobbyRMailOrder()
 
 	//Calculate and display the total package weight
 	DisplayPackageWeight( );
+
+	// The stamp of an accepted order stays until the player clicks it away, also when the page
+	// under it is drawn again.
+	if( !gfCanAcceptOrder )
+		gfDrawConfirmOrderGrpahic = TRUE;
+	KeepBobbyRDropDownShown();
 
 	MarkButtonsDirty( );
 	RenderWWWProgramTitleBar( );
@@ -1407,7 +1445,7 @@ void SelectConfirmOrderRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 		RemovePurchasedItemsFromBobbyRayInventory();
 
 			//delete the order
-		ClearBobbyRayPurchases();
+		EmptyAcceptedCart();
 		gubSelectedLight = 0;
 		gfDestroyConfirmGrphiArea = TRUE;
 		gubSelectedLight = 0;
@@ -1422,7 +1460,7 @@ void SelectConfirmOrderRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 		RemovePurchasedItemsFromBobbyRayInventory();
 
 		//delete the order
-		ClearBobbyRayPurchases();
+		EmptyAcceptedCart();
 		gubSelectedLight = 0;
 		gfDestroyConfirmGrphiArea = TRUE;
 		gubSelectedLight = 0;
@@ -2497,26 +2535,43 @@ static void ShowBobbyOrderAccepted()
 	gbSelectedCity = -1;
 }
 
+// On a co-op client the other player shops here too. False when something in the cart was sold
+// since: only what is left stays in it, and the player looks at the form again.
+static bool IsBobbyRayCartStillThere()
+{
+	if( KeepWhatBobbyRayHas() )
+		return true;
+	SortBobbyRayPurchases();
+	gubPurchaseAtTopOfList = 0;
+	gfReDrawBobbyOrder = TRUE;
+	DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyRText[ BOBBYR_MORE_NO_MORE_IN_STOCK ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+	return false;
+}
+
 // On a co-op client: the server packed the parcel, was paid and took it out of the shop.
 static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
 {
-	const bool onOrderForm = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER;
+	// A form that is still loading has no place for the stamp, and starts without one.
+	const bool onOrderForm = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER &&
+		guiPreviousLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER;
 	switch( answer )
 	{
 		case LaptopAnswer::Done:
 			if( onOrderForm )
 				ShowBobbyOrderAccepted();
 			else
-				memset( BobbyRayPurchases, 0, sizeof( BobbyRayPurchases ) );
+			{
+				EmptyAcceptedCart();
+				fPausedReDrawScreenFlag = TRUE;
+			}
 			break;
 		case LaptopAnswer::NoMoney:
 			DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyROrderFormText[BOBBYR_CANT_AFFORD_PURCHASE], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
 			break;
 		case LaptopAnswer::Changed:
-			// Someone else was here: only what is left stays in the cart.
-			KeepWhatBobbyRayHas();
-			SortBobbyRayPurchases();
 			gfReDrawBobbyOrder = TRUE;
+			if( !IsBobbyRayCartStillThere() )
+				break;
 			[[fallthrough]];
 		default:
 			gLaptopGate.orders->explain( answer );
@@ -2535,8 +2590,10 @@ void PurchaseBobbyOrder()
 
 	if (gLaptopGate.mirror)
 	{
-		gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
-			gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered);
+		if (IsBobbyRayCartStillThere() &&
+			gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
+				gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered))
+			gOrderedPurchases.assign(std::begin(BobbyRayPurchases), std::end(BobbyRayPurchases));
 		return;
 	}
 

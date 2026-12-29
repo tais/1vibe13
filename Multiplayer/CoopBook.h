@@ -45,7 +45,9 @@ enum class CoopBookChapter : std::uint8_t
 	Routes = 7, MapBoxes = 8, Assignments = 9, Vehicles = 10, AutoResolve = 11,
 	Placement = 12, Scenes = 13, Saves = 14, Chat = 15, Shop = 16, Speech = 17,
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
+	CampaignRules = 23, MercSheets = 24, MercItems = 25,
 	MineFlags = 26, WorldUse = 27,
+	TurnBar = 29,
 	CampaignStart = 30,
 	BattleMenus = 35,
 	// The campaign's records for stock's own laptop, shop and map screens
