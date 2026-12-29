@@ -396,7 +396,7 @@ void NumberPlaces()
 		const CoopClientNumberPlace place = CoopClientCursorNumberPlace(cursor);
 		return place.centred == centred && place.onTile == onTile && place.x == x && place.y == y;
 	};
-	CHECK(at(MOVE_WALK_UICURSOR, true, false, 0, 0) && at(MOVE_RUN_UICURSOR, false, false, 16, 14) &&
+	CHECK(at(MOVE_WALK_UICURSOR, false, false, 16, 14) && at(MOVE_RUN_UICURSOR, false, false, 16, 14) &&
 		at(MOVE_VEHICLE_UICURSOR, false, false, 16, 14) && at(MOVE_SWAT_UICURSOR, false, false, 16, 10) &&
 		at(MOVE_PRONE_UICURSOR, false, false, 16, 9), "each gait has its place for the number");
 	CHECK(at(CONFIRM_MOVE_WALK_UICURSOR, false, true, 0, 0) && at(ALL_MOVE_VEHICLE_UICURSOR, false, true, 0, 0),

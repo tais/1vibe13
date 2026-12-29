@@ -355,6 +355,11 @@ def talk_from_afar(probes, guard, npc, timeout, evidence):
     while True:
         previous = last_command(conversations([probes[1]], guard, time.monotonic() + timeout)[0])
         talk_click(probes[1], guard, seen, timeout)
+        if not order_sent(probes[1], guard, previous):
+            stale += 1  # the click ended somebody's line
+            if stale == MAXIMUM_STALE_RETRIES:
+                raise SmokeFailure("client B's clicks from afar never made an order")
+            continue
         outcome = command_outcome(probes[1], guard, previous, lambda r: r["conversation"] != 0, timeout,
                                   may_be_unseen=True)
         if outcome == "done":
@@ -509,6 +514,8 @@ def talk_to_npc(probes, guard, server, npc_profile, timeout, evidence=None, from
     for attempt in range(MAXIMUM_STALE_RETRIES):
         previous = last_command(conversations([probes[0]], guard, time.monotonic() + timeout)[0])
         talk_click(probes[0], guard, npc, timeout)
+        if not order_sent(probes[0], guard, previous):
+            continue  # the click ended somebody's line
         if command_outcome(probes[0], guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
             break
         evidence["stale_talk_retries"] = attempt + 1
@@ -550,6 +557,8 @@ def give_from_panel(probes, guard, npc, merc, timeout, evidence):
     for _ in range(MAXIMUM_STALE_RETRIES):
         previous = last_command(conversations([probes[0]], guard, time.monotonic() + timeout)[0])
         talk_click(probes[0], guard, npc, timeout)
+        if not order_sent(probes[0], guard, previous):
+            continue  # the click ended somebody's line
         if command_outcome(probes[0], guard, previous, lambda r: r["conversation"] != 0, timeout) == "done":
             break
         time.sleep(0.5)

@@ -60,7 +60,7 @@ MERCS_CAN_BE_ON_ASSIGNMENT = 2
 MERCS_RANDOM_START_SALARY = FALSE
 """
 KINDS = ("look", "cells", "spot", "tile", "regions", "done", "people", "stage", "state", "inventory_ui", "center",
-         "map_boxes", "conversation", "door_menu", "grid_point", "actor_screen", "error")
+         "map_boxes", "conversation", "door_menu", "grid_point", "actor_screen", "cursor", "error")
 NOT_YET = ("somebody still acts", "not the players' turn", "not in the sector", "no sector is loaded",
            "no squad on the map")
 
@@ -701,18 +701,23 @@ def pickup(side):
 
 @scene("quiet", "the menu at a locked door")
 def door(side):
-    for up in (12, 25, 0, 40):                  # the door's picture stands above its tile
+    def spot():                                 # the door's picture stands above its tile, beside the merc in front of it
+        x, y = side.tile(found["door"], up)
+        return x + beside, y
+
+    for beside, up in ((-14, 25), (-14, 12), (14, 25), (0, 12), (0, 40)):
         found = side.stage("S_DOOR")
         side.camera(found["door"])
         try:
-            side.mouse(side.tile(found["door"], up))
+            side.mouse(spot())
             time.sleep(1)
-            side.opens("door_menu", lambda height=up: side.press(side.tile(found["door"], height)), 6)
+            side.opens("door_menu", lambda: side.press(spot()), 6)
             break
         except SceneFailure:
             continue
     else:
-        raise SceneFailure("the door's menu never came")
+        cursor = side.ask(side.view, "CURSOR") if side.kind == "coop" else {}
+        raise SceneFailure(f"the door's menu never came (cursor {cursor.get('cursor')} at {cursor.get('mouse')})")
     yield
     side.closes("door_menu", lambda: side.key("ESC"))
 

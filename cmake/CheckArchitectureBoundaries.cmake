@@ -7091,6 +7091,13 @@ require_ordered_fragments(coop_hover_presentation_source
   "bool renderInterface() noexcept\n\t{\n\t\tEndCoopClientBattleWorld();"
   "hover.labelled = !overheadMap && DrawCoopClientBattleLabels(*view.snapshot, hover.actor);")
 file(READ "${SOURCE_ROOT}/Ja2/CoopClientBattleView.cpp" coop_battle_view_source)
+require_ordered_fragments(coop_battle_view_source
+  "The players' hired people lost their life bars, or a borrowed profile is not given back"
+  "type = profile->Type;"
+  "if (type == PROFILETYPE_NONE && merc->roster().team() == gbPlayerNum &&"
+  "!facts->has(CoopBattleRecruited) && !facts->has(CoopBattleEscorted)) profile->Type = PROFILETYPE_AIM;"
+  "profile->ubMiscFlags = kept;"
+  "profile->Type = type;")
 foreach(coop_battle_view_forbidden IN ITEMS "HandleTacticalUI" "FindBestPath(" "PlotPath(" "Random(" "PumpJA2Clock("
     "SelectSoldier(" "SetUICursor(" "HandleSight(")
   string(FIND "${coop_battle_view_source}" "${coop_battle_view_forbidden}" coop_battle_view_forbidden_position)
@@ -52410,6 +52417,19 @@ require_ordered_fragments(passive_static_renderworld_internal_slice
   "else"
   "ApplyScrolling("
   "ResetLayerOptimizing()")
+# The marks on the tile under the mouse lie in the layer that legacy play draws while it
+# looks for the thing under the mouse: a passive client draws it without looking.
+extract_brace_bounded_slice(passive_static_renderworld_code
+  "static void RenderDynamicWorldInternal( BOOLEAN fStaticPresentation )\n"
+  passive_static_dynamic_world_slice
+  "Cannot bound the static presentation's moving layers")
+require_ordered_fragments(passive_static_dynamic_world_slice
+  "A passive client lost the marks on the tile under the mouse, or looks for things there"
+  "if ( !fStaticPresentation )"
+  "RenderTacticalInterface( );"
+  "uiLevelFlags[0] = TILES_DYNAMIC_TOPMOST;"
+  "RenderTiles( fStaticPresentation ? 0 : TILES_DYNAMIC_CHECKFOR_INT_TILE,"
+  "SumAddiviveLayerOptimization( );")
 extract_bounded_slice(passive_static_renderworld_code
   "BOOLEAN ApplyScrollingWithPolicy("
   "BOOLEAN ApplyScrolling("

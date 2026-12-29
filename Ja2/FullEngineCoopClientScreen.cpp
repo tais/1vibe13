@@ -6398,6 +6398,11 @@ void SynchronizeMapTeam(const FullEngineCoopClientRuntime& runtime, const CoopSe
 			!MapTeamKnown || MapTeamReplica.memberCount != 0);
 		MapTeamTacticalSector = {};
 	}
+	// InitPreBattleInterface selects the battle's sector as its panel comes up.
+	static bool battleSelected = false;
+	if (MapBattleShown && !battleSelected)
+		MapTeam.selectSector({campaign->arrival.x, campaign->arrival.y, campaign->arrival.z}, MapPlot.plotting());
+	battleSelected = MapBattleShown;
 	MapTeam.show(MapTeamShown ? FullEngineCoopClientMapTeamShown() : 0);
 }
 

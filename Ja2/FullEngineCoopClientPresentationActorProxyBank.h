@@ -31,6 +31,13 @@ enum class FullEngineCoopClientPresentationActorProxyResult : std::uint8_t
 const char* FullEngineCoopClientPresentationActorProxyResultName(
 	FullEngineCoopClientPresentationActorProxyResult result) noexcept;
 
+// Whether stock draws somebody over all else at this point of their animation: climbing a
+// roof, from the script's own marks (AdjustToNextAnimationFrame: 451 for who faces north
+// or west, 452 for the end of it and for the others). `script` is the animation's row of
+// gusAnimInst, `picture` the frame within one direction, counted from 1.
+bool FullEngineCoopClientClimbsOverEverything(const std::uint16_t* script, std::size_t length,
+	std::uint16_t picture, std::uint8_t direction) noexcept;
+
 // Narrow renderer-resource seam. The production implementation below uses
 // the exact replicated animation surface, JA2's per-slot animation cache,
 // manifest-covered palette replacement table, and merc-only world nodes.

@@ -517,7 +517,9 @@ struct LabelScope
 	const BOOLEAN tooltips;
 };
 
-// Recruited and escorted people have bars; the campaign's record says who is.
+// Stock gives hired, recruited and escorted people bars, and others a word for their health.
+// The campaign's record says who was recruited or is escorted; whoever else stands on the
+// players' side was hired, and the client has no list of whom one can hire.
 struct ProfileScope
 {
 	explicit ProfileScope(TacticalEntityId id) noexcept
@@ -527,15 +529,24 @@ struct ProfileScope
 		if (!merc || !facts || merc->identity().profile() == NO_PROFILE || merc->identity().profile() >= NUM_PROFILES) return;
 		profile = &gMercProfiles[merc->identity().profile()];
 		kept = profile->ubMiscFlags;
+		type = profile->Type;
 		profile->ubMiscFlags &= ~(PROFILE_MISC_FLAG_RECRUITED | PROFILE_MISC_FLAG_EPCACTIVE);
 		if (facts->has(CoopBattleRecruited)) profile->ubMiscFlags |= PROFILE_MISC_FLAG_RECRUITED;
 		if (facts->has(CoopBattleEscorted)) profile->ubMiscFlags |= PROFILE_MISC_FLAG_EPCACTIVE;
+		if (type == PROFILETYPE_NONE && merc->roster().team() == gbPlayerNum &&
+			!facts->has(CoopBattleRecruited) && !facts->has(CoopBattleEscorted)) profile->Type = PROFILETYPE_AIM;
 	}
-	~ProfileScope() { if (profile) profile->ubMiscFlags = kept; }
+	~ProfileScope()
+	{
+		if (!profile) return;
+		profile->ubMiscFlags = kept;
+		profile->Type = type;
+	}
 	ProfileScope(const ProfileScope&) = delete;
 	ProfileScope& operator=(const ProfileScope&) = delete;
 	MERCPROFILESTRUCT* profile = nullptr;
 	decltype(MERCPROFILESTRUCT::ubMiscFlags) kept = 0;
+	decltype(MERCPROFILESTRUCT::Type) type = 0;
 };
 }
 
