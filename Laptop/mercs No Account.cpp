@@ -12,6 +12,7 @@
 	#include "Speck Quotes.h"
 	#include "CampaignMercSitePolicy.h"
 	#include "GameContext.h"
+	#include "LaptopGate.h"
 
 #include <utility>
 
@@ -137,6 +138,25 @@ void RenderMercsNoAccount()
 }
 
 
+static void ShowMercAccountOpened()
+{
+	if (CampaignMercSitePolicy(GetGameContext().capabilities())
+			.hasAccountManagement())
+	{
+		gusMercVideoSpeckSpeech = SPECK_QUOTE_THANK_PLAYER_FOR_OPENING_ACCOUNT;
+	}
+	guiCurrentLaptopMode = LAPTOP_MODE_MERC;
+	gubArrivedFromMercSubSite = MERC_CAME_FROM_ACCOUNTS_PAGE;
+}
+
+static void MercAccountAnswered( LaptopAnswer answer, INT32 )
+{
+	if (answer != LaptopAnswer::Done)
+		gLaptopGate.orders->explain( answer );
+	else if (guiCurrentLaptopMode == LAPTOP_MODE_MERC_NO_ACCOUNT)
+		ShowMercAccountOpened();
+}
+
 void BtnOpenAccountBoxButtonCallback(GUI_BUTTON *btn,INT32 reason)
 {
 	if(reason & MSYS_CALLBACK_REASON_LBUTTON_DWN )
@@ -151,18 +171,17 @@ void BtnOpenAccountBoxButtonCallback(GUI_BUTTON *btn,INT32 reason)
 		{
 			btn->uiFlags &= (~BUTTON_CLICKED_ON );
 
-			//open an account
-			LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_ACCOUNT_VALID;
+			if (gLaptopGate.mirror)
+				gLaptopGate.orders->openMercAccount( MercAccountAnswered );
+			else
+			{
+				//open an account
+				LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_ACCOUNT_VALID;
 
-			//Get an account number
-			LaptopSaveInfo.guiPlayersMercAccountNumber = Random( 99999 );
-		if (CampaignMercSitePolicy(GetGameContext().capabilities())
-				.hasAccountManagement())
-		{
-			gusMercVideoSpeckSpeech = SPECK_QUOTE_THANK_PLAYER_FOR_OPENING_ACCOUNT;
-		}
-			guiCurrentLaptopMode = LAPTOP_MODE_MERC;
-			gubArrivedFromMercSubSite = MERC_CAME_FROM_ACCOUNTS_PAGE;
+				//Get an account number
+				LaptopSaveInfo.guiPlayersMercAccountNumber = Random( 99999 );
+				ShowMercAccountOpened();
+			}
 
 			InvalidateRegion(btn->Area.RegionTopLeftX, btn->Area.RegionTopLeftY, btn->Area.RegionBottomRightX, btn->Area.RegionBottomRightY);
 		}

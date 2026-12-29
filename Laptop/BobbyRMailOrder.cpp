@@ -26,6 +26,7 @@
 	#include "Isometric Utils.h"
 	#include "PostalService.h"
 	#include "english.h"
+	#include <iterator>
 	#include <list>
 	#include <memory>
 	#include <vector>
@@ -36,6 +37,8 @@
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/File/vfs_file.h>
 #include <language.hpp>
+#include "BobbyRayCart.h"
+#include "LaptopGate.h"
 
 namespace
 {
@@ -168,9 +171,31 @@ static UINT8 GetConfiguredBobbyRayPurchaseLimit()
 		gGameExternalOptions.ubBobbyRayMaxPurchaseAmount));
 }
 
+// On a co-op client: the cart as it was sent to the server, less what the player threw away.
+static std::vector<BobbyRayPurchaseStruct> gOrderedPurchases;
+
 static void ClearBobbyRayPurchases()
 {
 	memset(BobbyRayPurchases, 0, sizeof(BobbyRayPurchases));
+	gOrderedPurchases.clear();
+}
+
+// sorts the list of selected items for the mail order screen
+void SortBobbyRayPurchases();
+
+// What was ordered leaves the cart. On a co-op client the player may have put more in while the
+// server packed the parcel: that stays.
+static void EmptyAcceptedCart()
+{
+	if( !gLaptopGate.mirror )
+	{
+		ClearBobbyRayPurchases();
+		return;
+	}
+	TakeSoldCartOut( gOrderedPurchases );
+	gOrderedPurchases.clear();
+	SortBobbyRayPurchases();
+	gubPurchaseAtTopOfList = 0;
 }
 
 struct NewBobbyRayOrderAllocationDeleter
@@ -378,8 +403,6 @@ void PurchaseBobbyOrder();
 UINT32	CalcPackageTotalWeight();
 void DisplayPackageWeight( );
 void ShutDownBobbyRNewMailOrders();
-// sorts the list of selected items for the mail order screen
-void SortBobbyRayPurchases();
 //ppp
 
 void DrawOrderGoldRectangle(UINT16 usGridX, UINT16 usGridY);
@@ -625,6 +648,9 @@ void ExitBobbyRMailOrder()
 	{
 		//Remove the items for Boby Rqys Inventory
 		RemovePurchasedItemsFromBobbyRayInventory();
+		// The stamp was left by a key or another page, not clicked away: the same goods could be
+		// ordered and paid once more.
+		EmptyAcceptedCart();
 	}
 
 
@@ -684,6 +710,14 @@ void HandleBobbyRMailOrder()
 	}
 
 	HandleBobbyRMailOrderKeyBoardInput();
+}
+
+// The page of a co-op client is drawn again whenever records come from the server. The open list
+// of places lies over it, and stock only draws it when the mouse moves on it.
+void KeepBobbyRDropDownShown()
+{
+	if( gLaptopGate.mirror && gfBobbyRDropDownRegionsCreated && gubDropDownAction == BR_DROP_DOWN_NO_ACTION )
+		gubDropDownAction = BR_DROP_DOWN_DISPLAY;
 }
 
 void RenderBobbyRMailOrder()
@@ -792,6 +826,12 @@ void RenderBobbyRMailOrder()
 
 	//Calculate and display the total package weight
 	DisplayPackageWeight( );
+
+	// The stamp of an accepted order stays until the player clicks it away, also when the page
+	// under it is drawn again.
+	if( !gfCanAcceptOrder )
+		gfDrawConfirmOrderGrpahic = TRUE;
+	KeepBobbyRDropDownShown();
 
 	MarkButtonsDirty( );
 	RenderWWWProgramTitleBar( );
@@ -1405,7 +1445,7 @@ void SelectConfirmOrderRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 		RemovePurchasedItemsFromBobbyRayInventory();
 
 			//delete the order
-		ClearBobbyRayPurchases();
+		EmptyAcceptedCart();
 		gubSelectedLight = 0;
 		gfDestroyConfirmGrphiArea = TRUE;
 		gubSelectedLight = 0;
@@ -1420,7 +1460,7 @@ void SelectConfirmOrderRegionCallBack(MOUSE_REGION * pRegion, INT32 iReason )
 		RemovePurchasedItemsFromBobbyRayInventory();
 
 		//delete the order
-		ClearBobbyRayPurchases();
+		EmptyAcceptedCart();
 		gubSelectedLight = 0;
 		gfDestroyConfirmGrphiArea = TRUE;
 		gubSelectedLight = 0;
@@ -1947,6 +1987,13 @@ void RemovePurchasedItemsFromBobbyRayInventory()
 {
 	INT16 i;
 
+	// The shop of a co-op client is the server's, which took them out already.
+	if( gLaptopGate.mirror )
+	{
+		gfRemoveItemsFromStock = FALSE;
+		return;
+	}
+
 	for(i=0; i<GetConfiguredBobbyRayPurchaseLimit(); i++)
 	{
 		//if the item was purchased
@@ -2472,26 +2519,9 @@ INT8 CalculateOrderDelay( UINT8 ubSelectedService )
 	return( bDaysAhead );
 }
 
-void PurchaseBobbyOrder()
+static void ShowBobbyOrderAccepted()
 {
-	if (!IsValidLaptopIndex(gDestinationTable.size(), gbSelectedCity) ||
-		!gDestinationTable[gbSelectedCity])
-	{
-		Assert(0);
-		return;
-	}
-
-	if (!AddNewBobbyRShipment(BobbyRayPurchases,
-			gDestinationTable[gbSelectedCity]->usID, gubSelectedLight, TRUE,
-			CalcPackageTotalWeight()))
-	{
-		Assert(0);
-		return;
-	}
 	gfCanAcceptOrder = FALSE;
-
-	//Add the transaction to the finance page
-	AddTransactionToPlayersBook(BOBBYR_PURCHASE, 0, GetWorldTotalMin(), -giGrandTotal);
 
 	//display the confirm order graphic
 	gfDrawConfirmOrderGrpahic = TRUE;
@@ -2503,6 +2533,82 @@ void PurchaseBobbyOrder()
 	gfRemoveItemsFromStock = TRUE;
 
 	gbSelectedCity = -1;
+}
+
+// On a co-op client the other player shops here too. False when something in the cart was sold
+// since: only what is left stays in it, and the player looks at the form again.
+static bool IsBobbyRayCartStillThere()
+{
+	if( KeepWhatBobbyRayHas() )
+		return true;
+	SortBobbyRayPurchases();
+	gubPurchaseAtTopOfList = 0;
+	gfReDrawBobbyOrder = TRUE;
+	DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyRText[ BOBBYR_MORE_NO_MORE_IN_STOCK ], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+	return false;
+}
+
+// On a co-op client: the server packed the parcel, was paid and took it out of the shop.
+static void BobbyRayOrderAnswered( LaptopAnswer answer, INT32 )
+{
+	// A form that is still loading has no place for the stamp, and starts without one.
+	const bool onOrderForm = guiCurrentLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER &&
+		guiPreviousLaptopMode == LAPTOP_MODE_BOBBY_R_MAILORDER;
+	switch( answer )
+	{
+		case LaptopAnswer::Done:
+			if( onOrderForm )
+				ShowBobbyOrderAccepted();
+			else
+			{
+				EmptyAcceptedCart();
+				fPausedReDrawScreenFlag = TRUE;
+			}
+			break;
+		case LaptopAnswer::NoMoney:
+			DoLapTopMessageBox( MSG_BOX_LAPTOP_DEFAULT, BobbyROrderFormText[BOBBYR_CANT_AFFORD_PURCHASE], LAPTOP_SCREEN, MSG_BOX_FLAG_OK, NULL );
+			break;
+		case LaptopAnswer::Changed:
+			gfReDrawBobbyOrder = TRUE;
+			if( !IsBobbyRayCartStillThere() )
+				break;
+			[[fallthrough]];
+		default:
+			gLaptopGate.orders->explain( answer );
+			break;
+	}
+}
+
+void PurchaseBobbyOrder()
+{
+	if (!IsValidLaptopIndex(gDestinationTable.size(), gbSelectedCity) ||
+		!gDestinationTable[gbSelectedCity])
+	{
+		Assert(0);
+		return;
+	}
+
+	if (gLaptopGate.mirror)
+	{
+		if (IsBobbyRayCartStillThere() &&
+			gLaptopGate.orders->orderFromBobbyRay(gDestinationTable[gbSelectedCity]->usID,
+				gubSelectedLight, giGrandTotal, BobbyRayOrderAnswered))
+			gOrderedPurchases.assign(std::begin(BobbyRayPurchases), std::end(BobbyRayPurchases));
+		return;
+	}
+
+	if (!AddNewBobbyRShipment(BobbyRayPurchases,
+			gDestinationTable[gbSelectedCity]->usID, gubSelectedLight, TRUE,
+			CalcPackageTotalWeight()))
+	{
+		Assert(0);
+		return;
+	}
+
+	//Add the transaction to the finance page
+	AddTransactionToPlayersBook(BOBBYR_PURCHASE, 0, GetWorldTotalMin(), -giGrandTotal);
+
+	ShowBobbyOrderAccepted();
 }
 
 void AddJohnsGunShipment()
