@@ -24,6 +24,9 @@ bool HandleCoopClientSpeechInput(const InputAtom& event, bool escape) noexcept;
 // Ends the line that is said here, for this player. True when there was one, also when it
 // is too young to end yet, as in stock.
 bool EndCoopClientLine() noexcept;
+// Somebody answers this player alone, when nobody talks any more: Skyrider, about the way
+// that is being plotted for him. False when it could not be said.
+bool SayCoopClientLine(CoopSession::CoopSpokenLine line) noexcept;
 // Takes the box over somebody away; a young one stays unless `force`. True when there was one.
 bool EndCoopClientBox(bool force = false) noexcept;
 // Somebody says something in a box now.

@@ -13961,8 +13961,9 @@ When somebody asks for pay, an escort or treatment, stock closes the talk panel 
 server said no for the players (10.2). Now both players see stock's box with stock's words, and the first answer counts.
 - **Asked:** recruits who want to be paid (both kinds), Conrad's lower salary, an escort, the hospital (paid and free),
   Angel's vest, and whether to spare Sergeant Krott, which the server used to answer with yes.
-- **Still declined by the server, with a line in the messages:** boxing, Dave's vehicle, Waldo's repairs and Daryl's
-  proposal. The lie to the queen still stops the run: her interrogation is a scene that co-op skips.
+- **Asked since then too:** boxing, Daryl's proposal and, with "Vehicles and Skyrider", Dave's vehicle and Waldo's repairs.
+  The server's own "No", with a line in the messages, is left only for the queen's question to her prisoner when it does not
+  come in its scene.
 - **On the server** the native box stays open. Native frames, orders and saves wait, and the clock is paused, as for a
   surrender offer. An answer is the value stock's own button gives (`gMsgBox.bHandled`), so stock's callback does the
   rest in the next frame. The clock runs again only if it ran before.
@@ -14326,7 +14327,7 @@ stock's own code. It replaces the co-op text panel, which only the older install
   finished I.M.P. character, insurance, Bobby Ray's cart as one order, flowers. The server checks with stock's rules, carries
   it out with stock's functions (`Ja2/DedicatedCoopLaptopOrders.*`) and answers; the page then goes on as stock does, with
   stock's words for too little money or a full team. An order is refused as out of date only when it would now cost more than
-  the player saw. Hiring and buying need the map: no squad stands in a loaded sector then.
+  the player saw. Hiring and buying work on the map and beside a loaded sector that is won; in a battle they wait for its end.
 - **Nothing else can change the copy.** Money, history, mail, facts, events, hiring, saving and starting a campaign do nothing
   on a client, in stock's own functions. What a page writes down itself (words of the M.E.R.C. site that were spoken,
   bookmarks) is noticed after the frame and sent (`Ja2/CoopLaptopSeen.*`). Whatever a page tried out, such as a weapon kit in
@@ -14336,6 +14337,9 @@ stock's own code. It replaces the co-op text panel, which only the older install
   the page of the laptop hears the answer only then. A refusal that finds the laptop closed is told in the usual line.
 - **On the map** stock's letter blinks on the Laptop button when a mail comes, until the laptop was opened or somebody read
   it. A battle that starts closes the laptop before the sector is shown: both use stock's soldier table, one after the other.
+- **Over a loaded sector** that is won the laptop opens from the map that M shows, as in stock. This client puts its picture
+  of the sector away for that time (`SectorPutAway`) and loads it again when the player goes back to the sector; the server
+  and the other player keep playing in it. In a battle the button is gray: the team would wait for a player who reads mail.
 
 Left out on purpose: the sites whose records do not travel are hidden (rebel command, briefing room, encyclopedia; all three
 are switched off in the installed game's settings). Mister Kulba cannot be hired
@@ -14355,7 +14359,48 @@ Tests: `coop_campaign_sections` and `coop_laptop_orders` (bytes there and back, 
 `native_campaign_sections` (stock's data out and in again, byte for byte), `native_coop_laptop_orders` (every order on the
 server, what is refused, the first team of two players, and that a page changes nothing on a client), `native_campaign_aim_arrival` (who lands from which
 site). `full_engine_coop_installed_laptop.py` opens every page, presses everything on it once, compares the copy with the
-server's after every press, and hires through stock's video call; it has not run on the installed game yet.
+server's after every press, and hires through stock's video call. Before that one player looks into the laptop over the
+sector that was just won, while the other player stays in it. It has not run on the installed game yet.
+
+## Leaving a sector as stock does, and the map as one player's view
+
+**The exit menu is stock's.** A click on an exit arrow or an exit tile asks the server (chapter `SectorExit` of the shared
+book, layouts in `Multiplayer/CoopSectorExit.h`). `CaptureDedicatedCoopSectorExit` lets stock's own `OKForSectorExitOf`
+judge it and answers with the facts stock's menu is built from, or with the reason, which the client says in stock's words.
+`CoopSectorExitMenu` is `InternalInitSectorExitMenu`, `SingleMoveAction` and `AllMoveAction`: the selected merc or the whole
+squad, the check box for the next sector, and the help text of each line. The server plays the same menu again before it
+accepts the OK. A merc who goes alone gets a squad of their own and remembers the old one (stock's merge allowance), the
+unconscious stay, and the frame loop lets them go once nothing they do is still under way (`runSectorLeave`). While others
+stay, the sector stays loaded and whoever left travels on the map; that also works on stairs, underground and out of a
+battle. "Every player goes" is still the old way: the world is put away, saved and the next sector opened.
+
+**M shows the map to one player.** `FullEngineCoopClientMapView` lets the map's own rules read the campaign as if no sector
+were loaded, on this client's screen alone; the server knows nothing of it and judges every order as before. The team list,
+the filters, the messages and the sleep, contract and assignment menus are the map's own. A click on the battle or on the
+time controls shows stock's small "BATTLE IN PROGRESS" panel, whose Go to Sector goes back. The view closes by itself when a
+question, a conversation of the player's merc, their interrupt or the enemy's offer to surrender needs them. Options, help,
+saves and chat open over it as over the campaign's own map.
+
+**The map's orders work over a loaded sector.** `DedicatedCoopMapMercNow` (`Ja2/DedicatedCoopMapOrders.h`) says where a merc
+stands: elsewhere, here in a won sector, here in a fight, or here and led by the other player.
+- Elsewhere everything works at once, also during a battle: routes with their travel box, assignments, sleep, dismissals and
+  the militia of other sectors.
+- Out of a won sector a route or a dismissal is accepted and waits until nothing the team does is half done
+  (`runMapDeparture`); then only those people go and the sector stays loaded for the others. When nobody would be left to
+  hold it, the client asks "Go back to the map? Every player leaves this sector." and sends the order once everybody is
+  out. The time controls ask the same. The Laptop button asks nothing: stock's laptop opens over a won sector.
+- Nobody is taken out of a fight, and nobody commands the other player's mercs in a won sector: the server says so in words.
+  Work is judged by the same function as the menu beside a merc in the sector (`MayAssignInDedicatedCoopSector`), so whoever
+  was at work when the enemy came can be called back to a squad from the map too. A contract is extended anywhere, as in stock.
+- A sector that becomes contested again forgets a departure that was still waiting.
+
+Differences from stock that stay: stock also dismisses a merc in the middle of a battle and lets the computer finish some
+running battles; stock's laptop opens during a battle too; and M, which on stock's map switches the mines on, goes back to
+the sector here (the Mines button still does it). The creature lair's warp question does not come up.
+
+Tests: `coop_sector_exit`, `coop_campaign_action`, `native_coop_exit_grid`, `native_coop_exit_grid_menu`,
+`native_coop_routes`, `native_coop_map_boxes`, `native_coop_map_boxes_dismiss`, `native_coop_on_assignment_battle_in-sector`,
+`full_engine_coop_client_campaign_action_input`, and the Python tests of the peaceful-sector and retreat probes.
 
 ### Every page of the laptop, and what it changes
 
@@ -14927,6 +14972,49 @@ options over two evenings), `native_coop_saves` (the server's answers, and whose
 Known limits: a new campaign's settings other than the difficulty come from the last new game of the host's own; the names of the
 players are not kept over a restart of the server, their games send them again; the host's computer must stay awake.
 
+### Scenes, the ending, the helicopter and the ring are shown
+
+**Meanwhile.** The server does not load the palace and does not wait for a screen. It reads the scene from stock's own
+scripts (`NPCData\NNN.npc`) with stock's own rules, `NPCConsiderQuote` included, and writes who stands where and what each
+of them does and says, one step after the other (`Ja2/DedicatedCoopScenes.*`, `Multiplayer/CoopSceneScript.h`). Every
+client draws the room from its own map file, walks the people about and lets them speak with its own voices and words
+(`Ja2/CoopClientScenes.*`, `Ja2/CoopClientSceneStage.*`, `Multiplayer/CoopScenePlayer.h`). The box is stock's: OK plays the
+scene for both, Skip ends it for both. When every player who is there has seen it, the server gives the answer it always
+gave, and the campaign goes on; after fifteen minutes it does so anyway. A player who joins in the middle sees the scene
+from its beginning. In the interrogation either player answers the queen; after five minutes without an answer she takes
+silence for a no. What cannot be shown falls back to the text. The room has the lamps its map has at that hour, faces move
+their eyes and lips as everywhere else, Elliot's face shows the shot, Joe runs where stock lets him run, and whoever
+punches walks up first. A scene waits up to ten seconds for a merc who is still speaking, and has its own song and fade.
+
+**The interrogation** is asked like every other scene, but nobody leaves it once it plays. Without a prisoner in the cell
+(they died, or were fired) it is left out, as in stock. Stock then opens the prison's sector, so that the prisoners can
+fight their way out; co-op always takes stock's other way, Skip: they stay prisoners and can be freed.
+
+**The ending** plays once the queen is dead and her last words are over: the square, every merc's goodbye, the film and
+the credits, on each screen by itself. A campaign that was won before the server started does not end again. **While the
+creatures still have their queen, Deidranna's death does not end the campaign**, as in stock: once the sector is quiet the
+people cheer and ask the squad to go on, the clock waits for the scene, and the campaign is won when the creatures' queen
+is dead, too (`DedicatedCoopCampaignWon`). Before, co-op stopped the campaign there.
+
+**The helicopter.** The mercs are on the ground at once, as before. The clients play stock's script over it: the shadow,
+the noise, three mercs at a time down the ropes and a few steps aside (`Ja2/CoopClientLanding.*`,
+`Multiplayer/CoopLandingShow.h`). An order for a merc, a fight or Esc ends it.
+
+**Boxing and Daryl.** Darren's questions and Daryl's proposal go to the players like every other question; before, the
+server said no. The match runs on the server as in single player, and the bell rings on both screens.
+A match uses combat mode, which made the server take the ring for a new battle that nobody could win any more: the squad
+could never have left San Mona. The sector now stays secured during a match (`EvaluateDedicatedCoopPeacefulTacticalStep`),
+and the victory that combat mode forgets is put back after it (`keepVictoryThroughBoxing`).
+
+**Not shown.** The mercs' weapons in the last scene. An air raid cannot happen in this version of the game, in single
+player neither: nothing schedules one.
+
+Tests: `coop_scenes_tests` (pages, scripts, the player of a scene, the helicopter's timetable), `native_coop_scenes_tests`
+(the server's side on stock's own rules: a scene seen by both, somebody who joins in the middle, a scene without files, the
+queen's question, the people who cheer and the last scene, a landing, the bell, the smile), `native_coop_meanwhile_tests` (the
+interrogation without a prisoner), `native_coop_surrender_tests` (who is asked), `dedicated_coop_mission_bootstrap_tests`
+(a match is no encounter). Not yet tried on the installed game.
+
 ## Stock's battle menus in a sector
 
 - **The right button held** on the ground for a quarter of a second opens stock's menu of ways to move and act, with its
@@ -14983,7 +15071,8 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
 - **The same question over a loaded sector**, for a merc who can't stand a colleague any longer. They leave between two
   orders, never in the middle of a shot or in the enemy's turn (`SettleDedicatedCoopDepartures`). Stock unloads a sector with
   its last merc, and here both players still look at it: so that one leaves, paid or not, once everybody is back on the map,
-  where the server takes the players then (`DedicatedCoopDepartureWaitsForMap`). Dismissing somebody stays on the map.
+  where the server takes the players then (`DedicatedCoopDepartureWaitsForMap`). Whoever a player dismisses from the map over
+  that sector leaves once nothing there is half done (`AcceptDedicatedCoopMapDeparture`), never out of a battle.
   While a battle stands on the map (its panel, the autoresolve or placement window, its news) nobody leaves at all.
 - **Fired too soon.** Whoever is dismissed within three hours of signing stays away for some days, and an A.I.M. merc tells
   A.I.M. and their friends, as in stock. It counts when they leave, not when somebody only opens the box.
@@ -14994,8 +15083,7 @@ writes the pages and carries out the answers, `Ja2/CoopClientMapBoxes.*` draws t
   site), an invasion, and the enemy's offer. The sector flashes red on the map, as does the mine of a head miner who warns.
 - **The pre-battle panel** grows out of the battle's sector with stock's sound, its sector blinks, E and R press its buttons,
   Page Up and Page Down scroll the lists, the buttons have their help text, and the orange arrows show the ways back while
-  the mouse is on Retreat. Stock's box about bloodcats comes before it. The Autoresolve button keeps its place and its key A;
-  it stays grey until something gives `SetCoopClientAutoResolve` its two functions.
+  the mouse is on Retreat. Stock's box about bloodcats comes before it. The Autoresolve button has its place and its key A.
 
 Boxes are not in the save. After a restart of the server nothing old opens, and a merc who was about to leave stays until
 stock lets them go again.
@@ -15069,8 +15157,9 @@ the server checks it again and carries it out as stock's menu does (`Ja2/Dedicat
 - **Questions that come later.** Where the prisoners go, and whether to train more militia, stand for both players and the
   first answer counts. They hold nothing up. Prisoners wait in the first prison meanwhile; trainers go back to the same work.
 - **In a won sector** the same menu works on whoever stands there. The other player's mercs stay theirs, except those who are
-  at work already: nobody commands them, and any player may send them elsewhere. Militia are trained again from there too when
-  the question is about that sector; about another one it waits for the map, and it also waits while auto-bandage runs.
+  at work already: nobody commands them, and any player may send them elsewhere. The map opened over the sector has the menu
+  for the mercs elsewhere too, also during a battle; whoever stands in that battle has none. Militia are trained again from a
+  won sector, there or elsewhere; in a battle, and while auto-bandage runs, that question waits.
 - The menus of all mercs are kept up to date a few at a time, so a page is at most some seconds old; after an order the
   sector's menus follow at once.
 
@@ -15185,3 +15274,42 @@ Not seen on the installed game yet: both windows were built and tested without i
 Tests: `coop_auto_resolve`, `native_coop_auto_resolve` (whole battles through the orders and pages, also with
 `--retreat`, `--surrender`, `--one-surrenders`, `--militia` and `--server-stops`), `coop_placement`,
 `native_coop_arrival` (`--battle` and `--deployment` place the mercs before they enter).
+
+## Vehicles and Skyrider
+
+The Hummer and the ice cream truck can be bought, boarded, driven, refuelled and sent over the map, and Skyrider flies. The
+chapter Vehicles of the shared book (`Multiplayer/CoopVehicles.h`) has one page, the same for all: every vehicle with who
+sits where, its fuel and state, the helicopter's flight, prices, refuelling places and dangerous airspace, and the question
+somebody has to answer. Its orders are the flight and the answer.
+
+**In a sector.** One tactical intent, `UseVehicle` (kind 45), gets a merc in, out, or to another seat; the server finds the
+way to the door and keeps the seat for the arrival. A driver's move and its price are those of the vehicle
+(`TacticalMoverFor`); a passenger goes nowhere. The client shows stock's wheel, its menu of seats, the exit in the rider's
+second hand and stock's cursors (`Ja2/CoopClientVehicleSeats.cpp`). A vehicle leaves over the edge through stock's exit
+menu, which offers only everybody aboard, and always by the road on the map; stairs are for people on foot. Riders get out
+when a battle is entered and drive off in the vehicle when it is left.
+
+**On the map**, also while a sector stays loaded. Getting in is the Vehicle line of the assignment menu; in the loaded
+sector the vehicle has to stand there too. A helicopter on the ground of the loaded sector takes neither passengers nor a
+way until everybody is back on the map: stock puts nobody on the ground who climbs out of it there. A car is a group with a
+way of its own: it takes the orders of `CoopRoutes.h`, stands in the move box with its riders, and turns back on the road.
+The car itself is nobody's merc, so only a player with somebody in it sends it, and no player puts the other one's merc out.
+Skyrider has a plot of his own (`FullEngineCoopClientMapHelicopter.h`) with stock's box of figures; the server checks the
+whole way, the range to a refuelling place and why he does not fly. Where the landing zone lies under him, stock's box asks
+which was meant.
+
+**Questions.** Nothing on the server waits for a click. Whether passengers get out before he flies home, and Waldo's offer,
+go to both players; the first answer counts, and after five game minutes, or when nothing is left to decide, it is stock's
+"No". What Skyrider and Waldo say to everybody comes with the chapter Speech; what he answers to the player who plots, only
+that one hears.
+
+Faults of the game itself, repaired: once everybody had got out, a car no longer knew its own group, and the server showed no
+squad at all on the map; a dead passenger saved everybody behind them when the vehicle was destroyed; whoever got out stood
+where the seat had been; and asking for the helicopter before there is one read outside the list. Left alone: Waldo's
+repair can push the account below zero, and stock's retreat over the map leaves an empty vehicle behind.
+
+Not done: the trunk, which needs the inventory on the map; ramming (Shift); stairs and exit tiles by car. Not tried on the
+installed game yet.
+
+Tests: `coop_vehicles`, `native_coop_vehicles` (seven cases), `full_engine_coop_client_map_routes`, `coop_routes`,
+`native_coop_surrender` (the assignment menu), `dedicated_coop_tactical_host`.

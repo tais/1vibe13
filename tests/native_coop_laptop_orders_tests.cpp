@@ -357,11 +357,15 @@ PeerIdentity Player(std::uint8_t number)
 // Who sits at the laptop.
 PeerIdentity Someone = Player(1);
 
-CoopBookAnswer Run(CoopLaptopOrder kind, Bytes bytes, bool onTheMap = true)
+// The map, a loaded sector that is won, or one that is not.
+enum class Where { Map, Won, Battle, Loading };
+
+CoopBookAnswer Run(CoopLaptopOrder kind, Bytes bytes, Where where = Where::Map)
 {
 	CoopBookView view;
 	view.player = Someone;
-	view.strategic = onTheMap; view.tactical = !onTheMap;
+	view.strategic = where == Where::Map; view.tactical = where == Where::Won || where == Where::Battle;
+	view.securedSector = where == Where::Won ? 1 : 0;
 	CoopBookOrder order;
 	order.sessionEpoch = order.number = 1;
 	order.kind = CoopLaptopOrderKind(kind);
@@ -372,9 +376,9 @@ CoopBookAnswer Run(CoopLaptopOrder kind, Bytes bytes, bool onTheMap = true)
 	return {};
 }
 template <class Order>
-CoopBookAnswer Send(CoopLaptopOrder kind, const Order& order, bool onTheMap = true)
+CoopBookAnswer Send(CoopLaptopOrder kind, const Order& order, Where where = Where::Map)
 {
-	return Run(kind, WriteCoopLaptopOrder(order).bytes(), onTheMap);
+	return Run(kind, WriteCoopLaptopOrder(order).bytes(), where);
 }
 bool Says(const CoopBookAnswer& answer, CoopLaptopRefusal why)
 {
@@ -403,7 +407,7 @@ void Mail(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::Mail, order).outcome == CoopBookOutcome::Applied && !GetEmailMessage(0)->fRead,
 		"another mail with its number is left alone");
 	order.date = static_cast<std::uint32_t>(first->iDate);
-	CHECK(Send(CoopLaptopOrder::Mail, order, false).outcome == CoopBookOutcome::Applied && GetEmailMessage(0)->fRead,
+	CHECK(Send(CoopLaptopOrder::Mail, order, Where::Battle).outcome == CoopBookOutcome::Applied && GetEmailMessage(0)->fRead,
 		"a mail is read, in a sector too");
 	order.remove = true;
 	CHECK(Send(CoopLaptopOrder::Mail, order).outcome == CoopBookOutcome::Applied && pEmailList && !pEmailList->Next,
@@ -425,7 +429,7 @@ void Files(Fixture& fixture)
 	order.date = 3;
 	CHECK(Send(CoopLaptopOrder::ReadFile, order).outcome == CoopBookOutcome::Applied && unread(), "one is read, one is new");
 	order.code = REXALL_BACKGROUND; order.date = 9;
-	CHECK(Send(CoopLaptopOrder::ReadFile, order, false).outcome == CoopBookOutcome::Applied && !unread(),
+	CHECK(Send(CoopLaptopOrder::ReadFile, order, Where::Battle).outcome == CoopBookOutcome::Applied && !unread(),
 		"both are read, in a sector too");
 }
 
@@ -434,8 +438,11 @@ void Aim(Fixture& fixture)
 	fixture.campaign();
 	CoopAimHireOrder order;
 	order.profile = AimMerc; order.days = 7; order.price = 600;
-	CHECK(Send(CoopLaptopOrder::HireAim, order, false).outcome == CoopBookOutcome::NotNow && !Hired(AimMerc),
-		"nobody is hired while a sector is loaded");
+	const CoopBookAnswer fight = Send(CoopLaptopOrder::HireAim, order, Where::Battle);
+	CHECK(fight.outcome == CoopBookOutcome::NotNow && !fight.text.empty() && !Hired(AimMerc),
+		"nobody is hired during a battle, and the player hears why");
+	CHECK(Send(CoopLaptopOrder::HireAim, order, Where::Loading).outcome == CoopBookOutcome::NotNow && !Hired(AimMerc),
+		"nor while a sector loads");
 	order.price = 599;
 	CHECK(Send(CoopLaptopOrder::HireAim, order).outcome == CoopBookOutcome::Stale && !Hired(AimMerc),
 		"the player never pays more than they saw");
@@ -501,7 +508,7 @@ void Merc(Fixture& fixture)
 	CoopMercHireOrder order;
 	order.profile = MercMerc;
 	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Refused, "M.E.R.C. wants an account first");
-	CHECK(Run(CoopLaptopOrder::OpenMercAccount, {}, false).outcome == CoopBookOutcome::Applied &&
+	CHECK(Run(CoopLaptopOrder::OpenMercAccount, {}, Where::Battle).outcome == CoopBookOutcome::Applied &&
 		LaptopSaveInfo.gubPlayersMercAccountStatus == MERC_ACCOUNT_VALID, "an account is opened");
 	gConditionsForMercAvailability[0].StartMercsAvailable = FALSE;
 	CHECK(Send(CoopLaptopOrder::HireMerc, order).outcome == CoopBookOutcome::Stale && !Hired(MercMerc),
@@ -704,6 +711,42 @@ void FirstTeam(Fixture& fixture)
 	gTacticalStatus.fDidGameJustStart = FALSE;
 }
 
+// The laptop over a sector the players have won, while the others go on in it.
+void BesideAWonSector(Fixture& fixture)
+{
+	fixture.campaign();
+	SetJa2TacticalWorldSector(4, 4, 0);
+	NotifyJa2TacticalWorldLoaded(1);
+	const PeerIdentity ann = Player(1);
+	const auto owners = std::make_unique<CoopActorOwnershipLedger>();
+	BindDedicatedCoopMercOwners(owners.get());
+	const auto onTheWay = [&](std::uint8_t profile) {
+		const TacticalActor* const merc = Hired(profile);
+		const PeerIdentity* const owner = merc ? owners->ownerOf(GetJa2TacticalEntityId(*merc)) : nullptr;
+		return owner && *owner == ann && Landings(profile) == 1 && merc->assignment().current() == IN_TRANSIT &&
+			!merc->roster().inSector();
+	};
+	CoopAimHireOrder aim;
+	aim.profile = AimMerc; aim.days = 7; aim.price = 600;
+	CHECK(Send(CoopLaptopOrder::HireAim, aim, Where::Won).outcome == CoopBookOutcome::Applied && onTheWay(AimMerc),
+		"A.I.M. sends who is hired beside a loaded sector");
+	LaptopSaveInfo.gubPlayersMercAccountStatus = MERC_ACCOUNT_VALID;
+	CoopMercHireOrder merc;
+	merc.profile = MercMerc;
+	CHECK(Send(CoopLaptopOrder::HireMerc, merc, Where::Won).outcome == CoopBookOutcome::Applied && onTheWay(MercMerc),
+		"and so does M.E.R.C.");
+	CHECK(Send(CoopLaptopOrder::HireImp, NewImp(), Where::Won).outcome == CoopBookOutcome::Applied && onTheWay(ImpSlot),
+		"and I.M.P.");
+	CoopFlowerOrder flowers;
+	flowers.price = 100; flowers.destination = 1;
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers, Where::Won).outcome == CoopBookOutcome::Applied, "flowers are sold there too");
+	CHECK(Send(CoopLaptopOrder::SendFlowers, flowers, Where::Battle).outcome == CoopBookOutcome::NotNow, "but not in a battle");
+	CHECK(IsJa2TacticalWorldLoaded() && gWorldSectorX == 4 && gWorldSectorY == 4, "and the sector stays as it is");
+	BindDedicatedCoopMercOwners(nullptr);
+	NotifyJa2TacticalWorldUnloaded();
+	ClearJa2TacticalWorldSector();
+}
+
 void ShopAndFlowers(Fixture& fixture)
 {
 	fixture.campaign();
@@ -791,7 +834,7 @@ void Company(Fixture& fixture)
 	order.regulars = 6; order.veterans = 2; order.sector = Airport;
 	order.price = PMCTeamCost(order.regulars, order.veterans);
 	CHECK(order.price > 0 && order.price <= Money, "a team costs something");
-	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order, false).outcome == CoopBookOutcome::NotNow, "not while a sector is loaded");
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order, Where::Battle).outcome == CoopBookOutcome::NotNow, "not in a battle");
 	const auto untouched = [] {
 		return LaptopSaveInfo.iCurrentBalance == Money && gPMCHiringEvents.empty() && gPMCData.usRegularsAvailable == 10 &&
 			gPMCData.usVeteransAvailable == 4 && GetJa2CampaignEventQueue().empty();
@@ -813,8 +856,8 @@ void Company(Fixture& fixture)
 
 	const std::int32_t price = order.price;
 	order.price += 100;
-	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order).outcome == CoopBookOutcome::Applied &&
-		LaptopSaveInfo.iCurrentBalance == Money - price, "a team is hired for what it costs");
+	CHECK(Send(CoopLaptopOrder::HirePmcTeam, order, Where::Won).outcome == CoopBookOutcome::Applied &&
+		LaptopSaveInfo.iCurrentBalance == Money - price, "a team is hired for what it costs, also beside a sector that is won");
 	CHECK(gPMCData.usRegularsAvailable == 4 && gPMCData.usVeteransAvailable == 2 && gPMCHiringEvents.size() == 1 &&
 		gPMCHiringEvents[0].usRegulars == 6 && gPMCHiringEvents[0].usVeterans == 2 &&
 		gPMCHiringEvents[0].usSectorToArrive == Airport && Events(EVENT_PMC_REINFORCEMENT_ARRIVAL, gPMCHiringEvents[0].usId) == 1,
@@ -885,7 +928,7 @@ void Intel(Fixture& fixture)
 	scan.number = 6; scan.price = 49;
 	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Stale && GetIntel() == 100, "a look has its price");
 	scan.price = 50;
-	CHECK(Send(CoopLaptopOrder::BuyIntel, scan, false).outcome == CoopBookOutcome::Applied && GetIntel() == 50 &&
+	CHECK(Send(CoopLaptopOrder::BuyIntel, scan, Where::Battle).outcome == CoopBookOutcome::Applied && GetIntel() == 50 &&
 		LaptopSaveInfo.usMapIntelFlags == 1u << 6, "a part of the map is looked at, also during a battle");
 	CHECK(Send(CoopLaptopOrder::BuyIntel, scan).outcome == CoopBookOutcome::Stale && GetIntel() == 50, "nobody pays twice for it");
 	scan.number = 7; scan.what = CoopIntelOrder::AdvancedScan; scan.price = 70;
@@ -941,7 +984,7 @@ void Intel(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo).outcome == CoopBookOutcome::Stale && GetJa2CampaignEventQueue().empty(),
 		"a photo nobody took is not handed in");
 	photo.photo = Photo;
-	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo, false).outcome == CoopBookOutcome::Applied &&
+	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo, Where::Battle).outcome == CoopBookOutcome::Applied &&
 		gubModderLuaData[Photo] == PHOTOFACT_UPLOADED && Events(EVENT_INTEL_PHOTOFACT_VERIFY, Photo) == 1, "one that was is judged later");
 	CHECK(Send(CoopLaptopOrder::HandInPhoto, photo).outcome == CoopBookOutcome::Stale &&
 		Events(EVENT_INTEL_PHOTOFACT_VERIFY, Photo) == 1, "once");
@@ -966,8 +1009,8 @@ void Subscription(Fixture& fixture)
 	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Stale && now(false, false, Money),
 		"nobody subscribes for more than they saw");
 	order.price = 2000;
-	CHECK(Send(CoopLaptopOrder::SubscribeWho, order, false).outcome == CoopBookOutcome::NotNow && now(false, false, Money),
-		"money waits until the squads are out of the sector");
+	CHECK(Send(CoopLaptopOrder::SubscribeWho, order, Where::Battle).outcome == CoopBookOutcome::NotNow && now(false, false, Money),
+		"money waits until the battle is over");
 	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Applied && now(true, true, Money - 2000),
 		"the first subscription is paid");
 	CHECK(Send(CoopLaptopOrder::SubscribeWho, order).outcome == CoopBookOutcome::Applied && now(true, true, Money - 2000),
@@ -1011,7 +1054,7 @@ void Factories(Fixture& fixture)
 	gubModderLuaData[301] = 41;
 	CoopFactoriesOrder order;
 	order.lines = {{FactorySector, 1, 0, true}, {FactorySector, 1, 1, true}};
-	CHECK(Send(CoopLaptopOrder::SwitchFactories, order, false).outcome == CoopBookOutcome::Applied && gubModderLuaData[300] == 1 &&
+	CHECK(Send(CoopLaptopOrder::SwitchFactories, order, Where::Battle).outcome == CoopBookOutcome::Applied && gubModderLuaData[300] == 1 &&
 		gubModderLuaData[301] == 41, "a line starts, and one that runs keeps what it has made");
 	order.lines = {{FactorySector, 1, 1, false}, {FactorySector, 1, 2, true}};
 	CHECK(Send(CoopLaptopOrder::SwitchFactories, order).outcome == CoopBookOutcome::Stale && gubModderLuaData[301] == 41,
@@ -1064,8 +1107,8 @@ void Roster(Fixture& fixture)
 	const auto there = [] { return SectorInfo[FactorySector].ubNumberOfCivsAtLevel[GREEN_MILITIA]; };
 	CoopMilitiaDismissOrder order;
 	order.militia = 2;
-	CHECK(Send(CoopLaptopOrder::DismissMilitia, order, false).outcome == CoopBookOutcome::NotNow && there() == 2,
-		"nobody goes home while a sector is loaded");
+	CHECK(Send(CoopLaptopOrder::DismissMilitia, order, Where::Battle).outcome == CoopBookOutcome::NotNow && there() == 2,
+		"nobody goes home in a battle");
 	StrategicMap[SECTOR_INFO_TO_STRATEGIC_INDEX(FactorySector)].fEnemyControlled = TRUE;
 	const CoopBookAnswer held = Send(CoopLaptopOrder::DismissMilitia, order);
 	CHECK(Says(held, CoopLaptopRefusal::Other) && !held.text.empty() && there() == 2, "nor through the army");
@@ -1094,7 +1137,7 @@ void Seen(Fixture& fixture)
 	CHECK(seen.told == CoopLaptopSeenOrder::NewMercs && seen.mercVisits == 1 && seen.bookmarks == 1u << AIM_BOOKMARK &&
 		!seen.removedBookmarks && seen.mourned.empty(), "a visit is what the pages remember of it");
 	fixture.campaign();
-	CHECK(Send(CoopLaptopOrder::Seen, seen, false).outcome == CoopBookOutcome::Applied &&
+	CHECK(Send(CoopLaptopOrder::Seen, seen, Where::Battle).outcome == CoopBookOutcome::Applied &&
 		!LaptopSaveInfo.fNewMercsAvailableAtMercSite && LaptopSaveInfo.ubPlayerBeenToMercSiteStatus == 1 &&
 		LaptopSaveInfo.iBookMarkList[0] == AIM_BOOKMARK, "and the server remembers it for everyone");
 	CoopLaptopSeenOrder old;
@@ -1260,6 +1303,7 @@ int main()
 	Merc(fixture);
 	Imp(fixture);
 	FirstTeam(fixture);
+	BesideAWonSector(fixture);
 	ShopAndFlowers(fixture);
 	FlowersForTheQueen(fixture);
 	Company(fixture);

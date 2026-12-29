@@ -81,9 +81,14 @@ CoopBookAnswer Refused(CoopLaptopRefusal why = CoopLaptopRefusal::Other, const w
 // campaign goes on from its last save.
 [[noreturn]] void Broken(const char* what) { throw std::runtime_error(what); }
 
-// The people and the money of the campaign are changed on the map only, like every other
-// hire: no squad stands in a loaded sector then.
-constexpr const wchar_t* OnlyOnTheMap = L"Hiring and buying has to wait until the squads have left the sector.";
+// The people and the money of the campaign change on the map and beside a sector that is
+// won, as in stock; not in a battle, and not while a sector loads.
+constexpr const wchar_t* NotInABattle = L"Hiring and buying has to wait until the battle is over.";
+bool MayTrade(const CoopBookView& view) { return view.strategic || (view.tactical && view.securedSector); }
+CoopBookAnswer TradeWaits(const CoopBookView& view)
+{
+	return MakeCoopBookAnswer(CoopBookOutcome::NotNow, view.tactical ? NotInABattle : nullptr);
+}
 
 template <class Order>
 CoopBookAnswer Carry(const CoopBookView& view, const CoopBookOrder& order, CoopBookAnswer (*run)(const Order& asked))
@@ -95,10 +100,9 @@ CoopBookAnswer Carry(const CoopBookView& view, const CoopBookOrder& order, CoopB
 	return answer;
 }
 template <class Order>
-CoopBookAnswer CarryOnTheMap(const CoopBookView& view, const CoopBookOrder& order, CoopBookAnswer (*run)(const Order& asked))
+CoopBookAnswer CarryTrade(const CoopBookView& view, const CoopBookOrder& order, CoopBookAnswer (*run)(const Order& asked))
 {
-	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, OnlyOnTheMap);
-	return Carry(view, order, run);
+	return MayTrade(view) ? Carry(view, order, run) : TradeWaits(view);
 }
 
 // A hire: the run says whom. Whoever hires a merc owns them, and whoever still hires is not
@@ -107,7 +111,7 @@ template <class Order>
 CoopBookAnswer CarryHire(const CoopBookView& view, const CoopBookOrder& order,
 	CoopBookAnswer (*run)(const Order& asked, std::uint8_t& hired))
 {
-	if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, OnlyOnTheMap);
+	if (!MayTrade(view)) return TradeWaits(view);
 	Order asked;
 	if (!ReadCoopLaptopOrder(order.bytes, asked)) return Invalid();
 	std::uint8_t hired = NO_PROFILE;
@@ -495,22 +499,22 @@ const std::vector<CoopBookOrderRow>& DedicatedCoopLaptopOrders()
 		}},
 		{CoopLaptopOrderKind(CoopLaptopOrder::PayMercs), [](View view, Order order) {
 			if (!order.bytes.empty()) return Invalid();
-			if (!view.strategic) return MakeCoopBookAnswer(CoopBookOutcome::NotNow, OnlyOnTheMap);
+			if (!MayTrade(view)) return TradeWaits(view);
 			DedicatedCoopSectionsChanged(view, order);
 			return PayMercs();
 		}},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HireMerc), [](View view, Order order) { return CarryHire(view, order, &HireMercFromMerc); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HireImp), [](View view, Order order) { return CarryHire(view, order, &HireImp); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::Insure), [](View view, Order order) { return CarryOnTheMap(view, order, &Insure); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryOnTheMap(view, order, &BuyFromBobbyRay); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryOnTheMap(view, order, &OrderFlowers); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::Insure), [](View view, Order order) { return CarryTrade(view, order, &Insure); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::BuyFromBobbyRay), [](View view, Order order) { return CarryTrade(view, order, &BuyFromBobbyRay); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SendFlowers), [](View view, Order order) { return CarryTrade(view, order, &OrderFlowers); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::ReadFile), [](View view, Order order) { return Carry(view, order, &FileWasRead); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::HirePmcTeam), [](View view, Order order) { return CarryOnTheMap(view, order, &HirePmc); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::HirePmcTeam), [](View view, Order order) { return CarryTrade(view, order, &HirePmc); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::BuyIntel), [](View view, Order order) { return Carry(view, order, &BuyIntel); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::HandInPhoto), [](View view, Order order) { return Carry(view, order, &HandInPhoto); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::SubscribeWho), [](View view, Order order) { return CarryOnTheMap(view, order, &SubscribeWho); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::SubscribeWho), [](View view, Order order) { return CarryTrade(view, order, &SubscribeWho); }},
 		{CoopLaptopOrderKind(CoopLaptopOrder::SwitchFactories), [](View view, Order order) { return Carry(view, order, &SwitchFactories); }},
-		{CoopLaptopOrderKind(CoopLaptopOrder::DismissMilitia), [](View view, Order order) { return CarryOnTheMap(view, order, &LetMilitiaGo); }},
+		{CoopLaptopOrderKind(CoopLaptopOrder::DismissMilitia), [](View view, Order order) { return CarryTrade(view, order, &LetMilitiaGo); }},
 	};
 	return rows;
 }

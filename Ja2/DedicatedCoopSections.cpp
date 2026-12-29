@@ -14,28 +14,33 @@ using namespace CoopSession;
 
 namespace
 {
-// How often a section is read, in milliseconds: on the map, and while a sector is loaded.
-// Zero = not then. In a battle nobody has the laptop open and the mercs change with
+// How often a section is read, in milliseconds: on the map, in a sector that is won, and in
+// a battle. Zero = not then. In a battle nobody has the laptop open and the mercs change with
 // every step; the shop reads the rest. While time runs the mercs change all the time too,
 // and they are the largest: an order reads them at once, so they can wait here.
-struct Pace { std::uint16_t map; std::uint16_t sector; };
+struct Pace { std::uint16_t map, won, battle; };
 constexpr std::array<Pace, CoopCampaignSectionCount> Paces{{
-	{5000, 5000}, // Options
-	{1000, 2000}, // World
-	{2000, 5000}, // Availability
-	{2000, 5000}, // Shipments
-	{1000, 2000}, // Laptop
-	{2000, 5000}, // Profiles
-	{1000, 2000}, // Mail
-	{1000, 2000}, // Finances
-	{2000, 5000}, // History
-	{2000, 5000}, // Files
-	{5000, 0},    // Mercs
-	{2000, 5000}, // Company
-	{2000, 5000}, // Intel
-	{3000, 5000}, // Battles
-	{3000, 5000}  // Militia
+	{5000, 5000, 5000}, // Options
+	{1000, 2000, 2000}, // World
+	{2000, 5000, 5000}, // Availability
+	{2000, 5000, 5000}, // Shipments
+	{1000, 2000, 2000}, // Laptop
+	{2000, 5000, 5000}, // Profiles
+	{1000, 2000, 2000}, // Mail
+	{1000, 2000, 2000}, // Finances
+	{2000, 5000, 5000}, // History
+	{2000, 5000, 5000}, // Files
+	{5000, 10000, 0},   // Mercs
+	{2000, 5000, 5000}, // Company
+	{2000, 5000, 5000}, // Intel
+	{3000, 5000, 5000}, // Battles
+	{3000, 5000, 5000}  // Militia
 }};
+std::uint16_t PaceNow(const CoopBookView& view, std::size_t section)
+{
+	const Pace& pace = Paces[section];
+	return view.strategic ? pace.map : view.tactical && view.securedSector ? pace.won : pace.battle;
+}
 
 struct Stream
 {
@@ -89,11 +94,11 @@ void Read(Stream& stream, std::size_t which, std::uint64_t now)
 	stream.complained[which] = true;
 }
 
-void ReadSections(Stream& stream, bool strategic, std::uint64_t now)
+void ReadSections(Stream& stream, const CoopBookView& view, std::uint64_t now)
 {
 	for (std::size_t i = 0; i < CoopCampaignSectionCount; ++i)
 	{
-		const std::uint64_t pace = strategic ? Paces[i].map : Paces[i].sector;
+		const std::uint64_t pace = PaceNow(view, i);
 		if (!pace) continue;
 		if (stream.touched) { Read(stream, i, now); continue; }
 		if (stream.readAt[i] && now - stream.readAt[i] < pace) continue;
@@ -111,7 +116,7 @@ void WriteDedicatedCoopSections(const CoopBookView& view, CoopBookPublisher& boo
 	CoopCampaignSectionSeat* const seat = SeatFor(stream, view.player);
 	if (!seat) return;
 	const std::uint64_t now = Now();
-	ReadSections(stream, view.strategic, now);
+	ReadSections(stream, view, now);
 	seat->publish(stream.source, view.connection, now, book);
 }
 

@@ -116,7 +116,7 @@ def roster_row(economy, actor):
 
 
 def skip_scene(probes, guard, timeout, evidence):
-    """Skip a shared Meanwhile scene from the non-leader with stock box's Enter."""
+    """Skip a shared Meanwhile scene from the non-leader with the N of stock's box."""
     deadline = time.monotonic() + timeout
     views = paired_query(probes, "MEANWHILE_UI", "meanwhile_ui", deadline, guard)
     if not all(view.get("ready") and view.get("enabled") and not view.get("pending") for view in views):
@@ -127,13 +127,13 @@ def skip_scene(probes, guard, timeout, evidence):
     scope = (view["session"], view["control_revision"], view["groups_revision"], view["notice"])
     before = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)
     previous = (before["action_result"] or {}).get("request_id", 0)
-    # Stock's box answers on one key: Enter on its Skip button (11.25).
+    # Stock's box answers on one key: N, or Esc, is its Skip button.
     while time.monotonic() < deadline and not view["box"]["shown"]:
         time.sleep(0.02)
         view = query(probes[sender], "MEANWHILE_UI", "meanwhile_ui", deadline, guard)
         if not view.get("ready") or (view["session"], view["control_revision"], view["groups_revision"], view["notice"]) != scope:
             raise SmokeFailure("the Meanwhile scene changed before its box was drawn")
-    request = probes[sender].send("MEANWHILE_INPUT", *scope, 1)
+    request = probes[sender].send("MEANWHILE_INPUT", *scope, 4)
     probes[sender].receive(request, "meanwhile_input", deadline, guard)
     while time.monotonic() < deadline:
         ui = query(probes[sender], "CAMPAIGN_UI", "campaign_ui", deadline, guard)

@@ -174,7 +174,7 @@ void PolicyAndState()
 	r.destinationX = f.groups.groups[0].x; r.destinationY = f.groups.groups[0].y;
 	CHECK(allowed(r) == CoopCampaignActionOutcome::Unsupported, "the group's own sector is no destination");
 	f.groups.groups[0].vehicle = true;
-	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Unsupported, "vehicles await native travel implementation");
+	CHECK(allowed(f.request()) == CoopCampaignActionOutcome::Applied, "a vehicle on the ground travels as a squad does");
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].betweenSectors = true; f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
 	auto onward = f.request();
 	CHECK(allowed(onward) == CoopCampaignActionOutcome::Applied, "a squad on the road takes a new way from the next sector");
@@ -366,7 +366,7 @@ void EnterSectorForPeacefulPlay()
 	f.groups.groups[0].z = 1;
 	CHECK(allowed(enter) == CoopCampaignActionOutcome::Applied, "an underground level may be entered peacefully");
 	f.groups.groups[0].z = 0; f.groups.groups[0].vehicle = true;
-	CHECK(allowed(enter) == CoopCampaignActionOutcome::Unsupported, "vehicle groups await native vehicle support");
+	CHECK(allowed(enter) == CoopCampaignActionOutcome::Applied, "the sector a vehicle stands in is entered too");
 	f.groups.groups[0].vehicle = false; f.groups.groups[0].betweenSectors = true;
 	f.groups.groups[0].nextX = 10; f.groups.groups[0].nextY = 1;
 	CHECK(allowed(enter) == CoopCampaignActionOutcome::Unavailable, "a travelling group cannot enter a sector");
@@ -868,6 +868,58 @@ void MilitiaBattleNoticeOnTheMap()
 		CoopCampaignActionOutcome::Applied, "a sector-lost notice is acknowledged on the map");
 }
 
+// The map a player opens over a loaded sector takes these three as well; whether this
+// merc can be reached is the server's to find out.
+void MapOrdersOverASector()
+{
+	Fixture f;
+	auto clock = f.status.value(); clock.phase = CoopCampaignPhase::Tactical;
+	CHECK(f.status.observe(clock, f.identities, 2), "a battle in a loaded sector");
+	const auto order = [&](CoopCampaignAction action) {
+		auto request = f.request();
+		request.action = action; request.group = {}; request.destinationX = request.destinationY = 0;
+		request.decision = 0x0003u | (std::uint64_t(0x01020304u) << 16);
+		if (action != CoopCampaignAction::DismissMerc) request.destinationX = 2;
+		request.controlRevision = f.status.value().timeControlRevision;
+		return request;
+	};
+	const auto judged = [&](const CoopCampaignActionRequest& request) {
+		return ValidateCoopCampaignActionRequest(request, f.status.value(), f.groups, f.identities[1], true, true, false);
+	};
+	constexpr CoopCampaignAction Orders[] = {CoopCampaignAction::SetAssignment, CoopCampaignAction::ExtendContract,
+		CoopCampaignAction::DismissMerc};
+	for (const CoopCampaignAction action : Orders)
+		CHECK(CoopCampaignActionWorksOverASector(action) && judged(order(action)) == CoopCampaignActionOutcome::Applied,
+			"an order about one merc goes to the server from the battle too");
+	auto travel = f.request();
+	travel.controlRevision = f.status.value().timeControlRevision;
+	CHECK(!CoopCampaignActionWorksOverASector(CoopCampaignAction::Travel) && judged(travel) == CoopCampaignActionOutcome::Unavailable,
+		"the travel order stays one for the map alone");
+	unsigned executions = 0;
+	const auto apply = [&](const auto&) { ++executions; return CoopCampaignActionNativeResult{CoopCampaignActionOutcome::Applied, 1}; };
+	const auto extend = order(CoopCampaignAction::ExtendContract);
+	CHECK(f.authority.submit(extend, f.peers[1], true, true, false, f.status, f.groups, apply) && executions == 1 &&
+		f.authority.submit(extend, f.peers[1], true, true, false, f.status, f.groups, apply) && executions == 1,
+		"a contract is paid once");
+	const auto refusedWhile = [&](const char* what) {
+		CHECK(f.status.observe(clock, f.identities, 2), "the sector changes");
+		for (const CoopCampaignAction action : Orders)
+			CHECK(judged(order(action)) == CoopCampaignActionOutcome::Unavailable, what);
+	};
+	clock = f.status.value(); clock.surrenderOffer = 8;
+	refusedWhile("not while the enemies ask for a surrender");
+	clock = f.status.value(); clock.surrenderOffer = 0; clock.battleNotice = {9, CoopCampaignBattleNoticeKind::Defeated, 9, 1, 0};
+	refusedWhile("not while the end of a battle is told");
+	clock = f.status.value(); clock.battleNotice = {}; clock.phase = CoopCampaignPhase::Transition;
+	refusedWhile("not while the sector is left");
+	clock = f.status.value(); clock.phase = CoopCampaignPhase::Tactical; clock.securedSector = 5;
+	CHECK(f.status.observe(clock, f.identities, 2), "a won sector");
+	for (const CoopCampaignAction action : Orders)
+		CHECK(judged(order(action)) == CoopCampaignActionOutcome::Applied, "in a won sector as well");
+	clock = f.status.value(); clock.autoBandage = true;
+	refusedWhile("not while stock bandages the team");
+}
+
 void SurrenderSerialization()
 {
 	Fixture f;
@@ -933,4 +985,4 @@ void TravelRefusal()
 }
 
 }
-int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); RetreatFromABattle(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); NpcQuestions(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }
+int main() { TravelRefusal(); BattleNoticeSerialization(); MilitiaBattleNoticeOnTheMap();  Codec(); MapOrdersOverASector(); SurrenderSerialization(); PolicyAndState(); CoordinationQuestion(); HandOverInALoadedSector(); ReturnToMapFromSecuredSector(); EnterSectorForPeacefulPlay(); TakeExitGridFromSecuredSector(); ExitSectorFromSecuredSector(); RetreatFromABattle(); AutoBandageInSecuredSector(); SetAssignmentOnTheMap(); ContractDecisions(); TimeLeadTransfer(); NpcQuestions(); ReceiptsAndSerialization(); TransportAndFailure(); return failures ? 1 : 0; }

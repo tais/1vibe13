@@ -908,10 +908,16 @@ void TestEstablishedActorRolePolicy()
 		"a non-squad duty assignment must be rejected");
 	Check(!DedicatedCoopEstablishedActorRoleEligible(true, true, false, false),
 		"a vehicle body must not be a direct co-op actor");
-	Check(!DedicatedCoopEstablishedActorRoleEligible(true, false, true, false),
-		"a vehicle driver must not be a direct co-op actor");
-	Check(!DedicatedCoopEstablishedActorRoleEligible(true, false, false, true),
-		"a vehicle passenger must not be a direct co-op actor");
+	Check(DedicatedCoopEstablishedActorRoleEligible(false, false, true, false),
+		"the driver of a vehicle takes orders");
+	Check(DedicatedCoopEstablishedActorRoleEligible(false, false, false, true),
+		"somebody else in a vehicle takes orders");
+	Check(!DedicatedCoopEstablishedActorRoleEligible(false, true, true, false) &&
+		!DedicatedCoopEstablishedActorRoleEligible(false, true, false, true),
+		"a vehicle body stays no actor with a seat flag on it");
+	Check(!DedicatedCoopEstablishedActorRoleEligible(true, false, true, false) &&
+		!DedicatedCoopEstablishedActorRoleEligible(true, false, false, true),
+		"a seat on a squad is a broken record");
 }
 
 DedicatedCoopPostCombatReturnEvidence ReadyPostCombatEvidence()
@@ -1043,6 +1049,17 @@ void TestSecuredSectorStaysLoadedUntilExplicitReturn()
 			Check(EvaluateDedicatedCoopPeacefulTacticalStep(contested, requested) == Step::ResumeEncounter,
 				"hostiles in a secured sector reopen the encounter, even after a return request");
 		}
+	{
+		// Darren's ring: turns, and a fighter who is nobody's friend.
+		DedicatedCoopPostCombatReturnEvidence match = ready;
+		match.boxingActive = match.combatActive = match.enemiesRemaining = true;
+		Check(EvaluateDedicatedCoopPeacefulTacticalStep(match, false) == Step::Stay &&
+			EvaluateDedicatedCoopPeacefulTacticalStep(match, true) == Step::Stay,
+			"a boxing match is no encounter, and nobody leaves before it is over");
+		match.boxingActive = false;
+		Check(EvaluateDedicatedCoopPeacefulTacticalStep(match, false) == Step::ResumeEncounter,
+			"a match that became a real fight is one");
+	}
 	for (bool DedicatedCoopPostCombatReturnEvidence::* busy :
 		{&DedicatedCoopPostCombatReturnEvidence::dialogueActive,
 		 &DedicatedCoopPostCombatReturnEvidence::dialogueQueued,

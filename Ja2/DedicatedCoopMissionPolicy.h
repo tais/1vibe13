@@ -395,16 +395,17 @@ inline constexpr bool DedicatedCoopStarterLaunchReady(
 }
 
 // Direct co-op control is deliberately narrower than the legacy
-// OK_CONTROLLABLE_MERC predicate.  The current wire protocol has no vehicle
-// enter/leave command, so a vehicle body, driver, passenger, or actor assigned
-// to the VEHICLE duty must never become a tactical authority subject.
+// OK_CONTROLLABLE_MERC predicate. Somebody in a vehicle takes orders like a merc
+// on a squad: to drive, to change seats, to get out, to shoot. The vehicle itself
+// never does; its driver drives it.
 inline constexpr bool DedicatedCoopEstablishedActorRoleEligible(
 	bool ordinarySquadAssignment,
 	bool vehicleBody,
 	bool driver,
 	bool passenger) noexcept
 {
-	return ordinarySquadAssignment && !vehicleBody && !driver && !passenger;
+	if (ordinarySquadAssignment) return !vehicleBody && !driver && !passenger;
+	return !vehicleBody && (driver || passenger);
 }
 
 struct DedicatedCoopEstablishedActorEvidence
@@ -498,6 +499,8 @@ inline constexpr bool DedicatedCoopPostCombatReturnReady(
 // the encounter; otherwise an accepted shared return waits for the same full
 // quiescence proof as the original post-combat return (no pending dialogue,
 // effects, actions, timers or schedules beyond the native-owned exception).
+// Darren's boxing match is a fight, but no battle: the sector stays secured, and
+// nobody leaves before it is over, as in stock.
 enum class DedicatedCoopPeacefulTacticalStep : std::uint8_t
 {
 	Stay,
@@ -508,6 +511,7 @@ enum class DedicatedCoopPeacefulTacticalStep : std::uint8_t
 inline constexpr DedicatedCoopPeacefulTacticalStep EvaluateDedicatedCoopPeacefulTacticalStep(
 	const DedicatedCoopPostCombatReturnEvidence& evidence, bool returnRequested) noexcept
 {
+	if (evidence.boxingActive) return DedicatedCoopPeacefulTacticalStep::Stay;
 	if (evidence.combatActive || evidence.enemyInSector || evidence.enemiesRemaining)
 		return DedicatedCoopPeacefulTacticalStep::ResumeEncounter;
 	return returnRequested && DedicatedCoopPostCombatReturnReady(evidence)

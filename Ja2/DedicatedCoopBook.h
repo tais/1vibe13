@@ -13,8 +13,8 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders();
 // An autoresolved battle and the placement before one each hold the whole campaign: beside
 // `window`, the chapter of its own screen, only what the players do around the game goes
 // on. That is their chat, their names, the shared options, the answer to a question about
-// an older save that was asked before the battle, what a client has of the campaign, and
-// what was read on a laptop that the battle closed.
+// an older save that was asked before the battle, what a client has of the campaign, also
+// one that comes back, and what was read on a laptop that the battle closed.
 bool DedicatedCoopOrderGoesWith(CoopSession::CoopBookChapter window, std::uint16_t kind) noexcept;
 
 #endif

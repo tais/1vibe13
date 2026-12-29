@@ -2,12 +2,15 @@
 #define DEDICATED_COOP_ROUTES_H
 
 #include <Multiplayer/CoopBookServer.h>
+#include <Multiplayer/CoopCampaignGroups.h>
 #include <Multiplayer/CoopRoutes.h>
 
 #include <cstddef>
+#include <vector>
 
 // The server's side of the shared book's chapter Routes (Multiplayer/CoopRoutes.h),
-// with stock's rules and functions on the strategic map. Main thread.
+// with stock's rules and functions on the strategic map, also over a loaded sector: a won
+// one lets its squads go (DedicatedCoopMapOrders.h). Main thread.
 void WriteDedicatedCoopRoutes(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 void WriteDedicatedCoopTownsMilitia(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book);
 
@@ -36,5 +39,8 @@ bool DedicatedCoopSquadObeys(const CoopSession::CoopBookView& view, const Member
 	}
 	return !any;
 }
+// The people of a squad or in a car, for the question above: the car itself, a member of its
+// own group, is nobody's merc and says nothing about who may send it.
+std::vector<TacticalEntityId> DedicatedCoopSquadMembers(const CoopSession::CoopCampaignGroups& groups, StrategicGroupId squad);
 
 #endif
