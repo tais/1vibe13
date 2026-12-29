@@ -5,6 +5,8 @@
 #include "email.h"
 #include "LaptopSave.h"
 #include "mousesystem.h"
+#include "SoldierRepository.h"
+#include "TacticalActor.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -35,6 +37,11 @@ inline void TurnLaptopVisit(CoopSession::CoopCampaignSection section)
 {
 	if (section == CoopSession::CoopCampaignSection::Mail)
 		for (EmailPtr mail = pEmailList; mail; mail = mail->Next) mail->fRead = mail->fRead ? FALSE : TRUE;
+	// The number of a merc's face among those loaded on this computer.
+	if (section == CoopSession::CoopCampaignSection::Mercs)
+		for (std::size_t slot = 0; slot < GetJa2SoldierRepository().capacity(); ++slot)
+			if (TacticalActor& actor = GetJa2SoldierRepository().record(slot); actor.roster().active())
+				actor.renderBindings().faceIndex() = ~actor.renderBindings().faceIndex();
 	if (section != CoopSession::CoopCampaignSection::Laptop) return;
 	TurnLaptopVisitFields([](auto& field) {
 		unsigned char bytes[sizeof(field)];
